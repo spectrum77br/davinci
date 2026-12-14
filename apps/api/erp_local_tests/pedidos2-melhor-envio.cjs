@@ -66,14 +66,19 @@ async function setup(opts={}){
  const dom=new JSDOM(html.replace('<body>','<body data-erp-portao="1" class="embedded">'),{url:`${ORIGEM}/erp?embed=1#orders/store`,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document;
  // O DaVinci de mentira: os envios por pedido, o que cada etapa responde e as falhas pedidas pelo teste.
- const r={envios:{},falha:{},ambiente:opts.ambiente||'sandbox',token:opts.token!==false,projetado:opts.projetado===undefined?'35.00':opts.projetado,frete:opts.frete||'32.50',remetente:{dados:plain(REM),faltas:[],atualizado_por:'adm',atualizado_em:'2026-12-12T20:00:00-03:00'}};
+ // 14/12/2026: o Imprimir guarda a etiqueta (guardar), traz o rastreio (rastreioNoImprimir) e avisa a Amazon (amazon:
+ // 'avisada' | a frase de por que não foi); danfe = a DANFE simplificada já chegou.
+ const r={envios:{},falha:{},guardar:opts.guardar!==false,danfe:opts.danfe===true,rastreioNoImprimir:opts.rastreioNoImprimir!==false,amazon:opts.amazon||'Envio de teste (sandbox): a Amazon não é avisada.',ambiente:opts.ambiente||'sandbox',token:opts.token!==false,projetado:opts.projetado===undefined?'35.00':opts.projetado,frete:opts.frete||'32.50',remetente:{dados:plain(REM),faltas:[],atualizado_por:'adm',atualizado_em:'2026-12-12T20:00:00-03:00'}};
  const cab=()=>({ambiente:r.ambiente,token:r.token,etapas:ETAPAS,pode:podeDe(me)});
  const envioOut=e=>e?{...plain(e),status_nome:NOMES[e.status],acoes:acoesDe(e),valor_a_pagar:e.me_preco||e.frete_cotado||null}:null;
  const detalhe=n=>{const p=PEDIDOS.find(x=>x.numero===n)||{numero:n,pedido_marketplace:'MK-'+n,conta:'kia',plataforma:'Amazon',situacao:'Em aberto'};
   return {...cab(),pedido:{numero:n,pedido_marketplace:p.pedido_marketplace,data:p.data,situacao:p.situacao,conta:p.conta,plataforma:p.plataforma,total:p.total,envio_modo:'proprio',envio_nome:'Envio próprio',rastreio_logistica:null},
    sugestao:{servico_id:2,servico_nome:'SEDEX',altura:15,largura:15,comprimento:15,peso:'0.500',valor_declarado:'1000.00',destinatario:plain(DEST),remetente:plain(REM),produtos:[{name:'Mala de bordo',quantity:1,unitary_value:'199.90'}],
     nf_chave:CHAVE,nf_numero:'12345',nf_emitente:'LOJA KIA LTDA',frete_projetado:r.projetado,avisos:opts.avisos||[]},
-   envio:envioOut(r.envios[n]),acoes:acoesDe(r.envios[n])};};
+   envio:envioOut(r.envios[n]),acoes:acoesDe(r.envios[n]),
+   etiqueta_davinci:{guardada:!!r.envios[n]?.etiqueta_guardada_em,danfe:r.danfe,impressa_em:null},
+   amazon:p.plataforma==='Amazon'?{avisado_em:r.envios[n]?.amazon_avisado_em||null,aviso:r.envios[n]?.amazon_aviso||null,pode_avisar:!!(r.envios[n]?.rastreio&&!r.envios[n].amazon_avisado_em&&r.envios[n].ambiente==='producao'&&r.envios[n].status!=='cancelado')}:null};};
+ const avisarAmazon=e=>{if(r.amazon==='avisada'){e.amazon_avisado_em='2026-12-13T23:13:05-03:00';e.amazon_aviso=`Amazon avisada: Correios, SEDEX, ${e.rastreio}.`;}else e.amazon_aviso=r.amazon;};
  const recusa=(status,code,message)=>resposta(status,{detail:{code,message}});
  const rotas=({u,method,body})=>{
   const p=u.pathname;
@@ -89,7 +94,7 @@ async function setup(opts={}){
    if(method==='PUT'){r.remetente={...r.remetente,dados:plain(body?.dados||{}),atualizado_por:me.name};}
    return resposta(200,r.remetente);
   }
-  const m=p.match(/^\/api\/pedidos-venda\/melhor-envio\/(\d+)(?:\/([a-z]+))?$/);if(!m)return resposta(404,{});
+  const m=p.match(/^\/api\/pedidos-venda\/melhor-envio\/(\d+)(?:\/([a-z-]+))?$/);if(!m)return resposta(404,{});
   const [,n,acao]=m;
   if(method==='GET')return resposta(200,detalhe(n));
   let e=r.envios[n];
@@ -100,6 +105,7 @@ async function setup(opts={}){
    return resposta(200,detalhe(n));
   }
   if(r.falha[acao]){const [s,c,t]=r.falha[acao];delete r.falha[acao];if(e){e.erro=t;e.erro_etapa=acao;}return recusa(s,c,t);}
+  if(acao==='avisar-amazon'){if(!e?.rastreio)return recusa(409,'sem_aviso','Só pedido da Amazon com o rastreio dos Correios é avisado.');if(!e.amazon_avisado_em)avisarAmazon(e);return resposta(200,detalhe(n));}
   if(!acoesDe(e).includes(acao))return recusa(409,'etapa_fora_de_ordem','Não dá para fazer isso agora.');
   if(acao==='cotar')Object.assign(e,{status:'cotado',frete_cotado:r.frete,prazo_dias:2,frete_projetado:r.projetado,autorizado_em:null});
   else if(acao==='autorizar'){
@@ -113,8 +119,12 @@ async function setup(opts={}){
    Object.assign(e,{status:'etiqueta_gerada',comprado_em:'2026-12-13T23:12:00-03:00',comprado_por:me.name,gerado_em:'2026-12-13T23:12:01-03:00'});
   }
   else if(acao==='gerar')Object.assign(e,{status:'etiqueta_gerada'});
-  else if(acao==='imprimir')Object.assign(e,{status:'impressa',etiqueta_url:'https://sandbox.melhorenvio.com.br/imprimir/abc.pdf',impresso_em:'2026-12-13T23:13:00-03:00'});
-  else if(acao==='rastreio')Object.assign(e,{status:'postado',rastreio:'AA123456789BR'});
+  else if(acao==='imprimir'){
+   Object.assign(e,{status:e.rastreio?'postado':'impressa',etiqueta_url:'https://sandbox.melhorenvio.com.br/imprimir/abc.pdf',impresso_em:'2026-12-13T23:13:00-03:00'});
+   if(r.guardar)e.etiqueta_guardada_em='2026-12-13T23:13:01-03:00';
+   if(r.rastreioNoImprimir&&!e.rastreio){Object.assign(e,{status:'postado',rastreio:'AA123456789BR'});avisarAmazon(e);}
+  }
+  else if(acao==='rastreio'){if(!e.rastreio){Object.assign(e,{status:'postado',rastreio:'AA123456789BR'});}if(!e.amazon_avisado_em)avisarAmazon(e);}
   else if(acao==='cancelar'){Object.assign(e,{status:'cancelado',cancelado_em:'2026-12-13T23:14:00-03:00',cancelado_por:me.name});const d2=detalhe(n);delete r.envios[n];return resposta(200,{...d2,envio:null,acoes:acoesDe(null)});}
   e.erro=null;
   return resposta(200,detalhe(n));
@@ -299,15 +309,19 @@ test('Envios Melhor Envio: the whole path — Cotar saves the form and quotes; A
  assert.deepEqual(e.calls(`${ROTA}/312500/comprar`).map(c=>c.body),[{valor:'32.50'}]);
  assert.equal(e.janela(),null);assert.equal(e.atual(),'etiqueta_gerada');
  assert.deepEqual(e.botoes(),['Imprimir etiqueta','Buscar rastreio','Cancelar envio']);
- // Imprimir: abre o PDF (e o link fica no cartão).
+ // Imprimir (14/12/2026): a etiqueta guardada no DaVinci abre pelo DaVinci (sai junto com a DANFE simplificada) e o
+ // rastreio já vem; no sandbox a Amazon não é avisada (fica escrito, sem botão).
  await e.clicar('Imprimir etiqueta');
- assert.deepEqual(e.abertas,['https://sandbox.melhorenvio.com.br/imprimir/abc.pdf']);
- assert.equal(d.querySelector('[data-pme-pdf]').getAttribute('href'),'https://sandbox.melhorenvio.com.br/imprimir/abc.pdf');
- assert.equal(e.atual(),'impressa');assert.deepEqual(e.botoes(),['Imprimir de novo','Buscar rastreio','Cancelar envio']);
- await e.clicar('Buscar rastreio');
+ assert.deepEqual(e.meCalls().slice(-1),['POST /312500/imprimir']);
+ assert.deepEqual(e.abertas,[`${ROTA}/312500/etiqueta`]);
+ const frete=()=>d.querySelector('[data-pme-cartao="frete"]').textContent;
+ assert.equal(d.querySelector('[data-pme-pdf]').getAttribute('href'),`${ROTA}/312500/etiqueta`);
+ assert.equal(d.querySelector('[data-pme-pdf]').textContent,'Abrir etiqueta');
+ assert.match(frete(),/A DANFE simplificada ainda não chegou ao DaVinci: por enquanto sai só a etiqueta\./);
  assert.equal(e.atual(),'postado');assert.equal(e.feitas().length,8);
- assert.match(d.querySelector('[data-pme-cartao="frete"]').textContent,/RastreioAA123456789BR/);
- assert.deepEqual(e.botoes(),['Imprimir de novo','Buscar rastreio'],'com o rastreio, não cancela mais');
+ assert.match(frete(),/RastreioAA123456789BR/);
+ assert.match(d.querySelector('[data-pme-amazon]').textContent,/Amazon não avisada: Envio de teste \(sandbox\): a Amazon não é avisada\./);
+ assert.deepEqual(e.botoes(),['Imprimir de novo'],'com o rastreio, não cancela mais nem busca de novo; sandbox: sem "Avisar a Amazon"');
  assert.match(d.querySelector('[data-pme-cartao="historico"]').textContent,/formulário salvo/);
  assert.deepEqual([...e.w.__pme.barrados()],[]);
  // A lista, de volta: a etapa e o frete do pedido.
@@ -391,7 +405,7 @@ test('Envios Melhor Envio in the Pedidos of consulta: only with the "Envios Melh
  assert.deepEqual(v.botoes(),[]);assert.match(v.d.querySelector('[data-pme-botoes]').textContent,/Só consulta/);
  assert.ok(v.campo('peso').disabled);assert.ok(v.campo('destinatario.name').disabled);assert.equal(v.d.querySelector('[data-pme-guardar]'),null);
  assert.deepEqual([...v.w.__pme.barrados()],[]);
- for(const [url,m,esperado] of [[ROTA,'GET','saiu'],[`${ROTA}/312500`,'GET','saiu'],[`${ROTA}/remetente`,'GET','saiu'],[`${ROTA}/312500`,'PUT','barrada'],[`${ROTA}/312500/cotar`,'POST','barrada'],[`${ROTA}/312500/comprar`,'POST','barrada'],[`${ROTA}/312500/cancelar`,'POST','barrada'],[`${ROTA}/remetente`,'PUT','barrada'],[`${ROTA}/312500/apagar`,'POST','barrada']])
+ for(const [url,m,esperado] of [[ROTA,'GET','saiu'],[`${ROTA}/312500`,'GET','saiu'],[`${ROTA}/remetente`,'GET','saiu'],[`${ROTA}/312500`,'PUT','barrada'],[`${ROTA}/312500/cotar`,'POST','barrada'],[`${ROTA}/312500/comprar`,'POST','barrada'],[`${ROTA}/312500/cancelar`,'POST','barrada'],[`${ROTA}/remetente`,'PUT','barrada'],[`${ROTA}/312500/apagar`,'POST','barrada'],[`${ROTA}/312500/etiqueta`,'GET','saiu'],[`${ROTA}/312500/etiqueta`,'POST','barrada'],[`${ROTA}/312500/avisar-amazon`,'POST','barrada'],[`${ROTA}/remetente/etiqueta`,'GET','barrada']])
   assert.equal(await saida(v,url,m),esperado,`${m} ${url}`);
 
  // "editar" sem "comprar": cota, autoriza, põe no carrinho; o Comprar não aparece (e a cerca barra).
@@ -400,6 +414,7 @@ test('Envios Melhor Envio in the Pedidos of consulta: only with the "Envios Melh
  assert.deepEqual(ed.botoes(),[]);assert.match(ed.d.querySelector('[data-pme-botoes]').textContent,/permissão "comprar"/);
  assert.equal(await saida(ed,`${ROTA}/312500/comprar`,'POST'),'barrada');assert.equal(await saida(ed,`${ROTA}/312500/cancelar`,'POST'),'barrada');
  assert.equal(await saida(ed,`${ROTA}/312500/rastreio`,'POST'),'saiu','POST rastreio');assert.equal(await saida(ed,`${ROTA}/remetente`,'PUT'),'saiu','PUT remetente');
+ assert.equal(await saida(ed,`${ROTA}/312500/avisar-amazon`,'POST'),'saiu','POST avisar-amazon');
  assert.deepEqual([...ed.w.__pme.barrados()].filter(c=>!c.endsWith('/comprar')&&!c.endsWith('/cancelar')),[]);
  // "editar" e "comprar": compra (com a janela).
  const c=await setup({me:ME_COMPRA});await c.entrar();await c.abrir('312500');await c.clicar('Cotar frete');await c.clicar('Autorizar');
@@ -435,4 +450,41 @@ test('Envios Melhor Envio from the "Envio do pedido" panel: an envio-próprio or
  // Na consulta sem a linha dos grupos: sem o botão.
  const s=await setup({me:SO_PEDIDOS,envios:{'311299':{modo:'proprio',nome:'Envio próprio',detalhe:null,fonte:'plataforma'}}});
  assert.equal(s.w.__pme.temSubaba('melhorenvio'),false);
+});
+
+test('Envios Melhor Envio after the label (owner, 14/12/2026: "1, 3 e igual sempre, fazemos no bling 104, pegamos a danfe simplficada e anexamos junto, com a etiqueta melhor envio"): the label kept in the DaVinci opens with the DANFE simplificada; the Amazon is told by itself (Correios, SEDEX and the code) and, when it was not, the reason shows in red with "Avisar a Amazon"; without the label kept, the Melhor Envio link and a warning; without the code yet, "Buscar rastreio"',async()=>{
+ const ate=async e=>{await e.entrar();await e.abrir('312500');await e.clicar('Cotar frete');await e.clicar('Autorizar');await e.clicar('Comprar etiqueta');e.janela().querySelector('[data-pme-ir]').click();await settle(30);};
+ // Produção, com a DANFE já no DaVinci e a Amazon avisada.
+ const a=await setup({ambiente:'producao',danfe:true,amazon:'avisada'});await ate(a);
+ await a.clicar('Imprimir etiqueta');
+ assert.deepEqual(a.abertas,[`${ROTA}/312500/etiqueta`]);
+ const fa=a.d.querySelector('[data-pme-cartao="frete"]').textContent;
+ assert.equal(a.d.querySelector('[data-pme-pdf]').textContent,'Abrir etiqueta + DANFE');
+ assert.match(fa,/Sai junto com a DANFE simplificada do Bling 104\./);
+ assert.match(fa,/Amazonavisada em 13\/12\/2026,? 23:13/);
+ assert.match(fa,/Amazon avisada: Correios, SEDEX, AA123456789BR\./);
+ assert.equal(a.d.querySelector('[data-pme-amazon]'),null);
+ assert.deepEqual(a.botoes(),['Imprimir de novo']);
+ // Produção, a Amazon recusou: a frase em vermelho e o botão; de novo, avisada.
+ const b=await setup({ambiente:'producao',amazon:'A Amazon recusou o aviso (400): Rastreio ruim'});await ate(b);
+ await b.clicar('Imprimir etiqueta');
+ assert.match(b.d.querySelector('[data-pme-amazon]').textContent,/Amazon não avisada: A Amazon recusou o aviso \(400\): Rastreio ruim/);
+ assert.deepEqual(b.botoes(),['Imprimir de novo','Avisar a Amazon']);
+ assert.match(b.botao('Avisar a Amazon').title,/Correios, SEDEX e o rastreio/);
+ b.r.amazon='avisada';
+ await b.clicar('Avisar a Amazon');
+ assert.deepEqual(b.meCalls().slice(-1),['POST /312500/avisar-amazon']);
+ assert.equal(b.d.querySelector('[data-pme-amazon]'),null);
+ assert.deepEqual(b.botoes(),['Imprimir de novo']);
+ // A etiqueta não ficou guardada e o rastreio ainda não veio: o link do Melhor Envio, o aviso e o "Buscar rastreio".
+ const c=await setup({guardar:false,rastreioNoImprimir:false});await ate(c);
+ await c.clicar('Imprimir etiqueta');
+ assert.deepEqual(c.abertas,['https://sandbox.melhorenvio.com.br/imprimir/abc.pdf']);
+ assert.equal(c.d.querySelector('[data-pme-pdf]').textContent,'Abrir o PDF');
+ assert.match(c.d.querySelector('[data-pme-cartao="frete"]').textContent,/A etiqueta não ficou guardada no DaVinci: abra pelo Melhor Envio e imprima a DANFE simplificada à parte\./);
+ assert.equal(c.atual(),'impressa');assert.deepEqual(c.botoes(),['Imprimir de novo','Buscar rastreio','Cancelar envio']);
+ await c.clicar('Buscar rastreio');
+ assert.equal(c.atual(),'postado');assert.match(c.d.querySelector('[data-pme-cartao="frete"]').textContent,/RastreioAA123456789BR/);
+ assert.deepEqual(c.botoes(),['Imprimir de novo']);
+ for(const e of [a,b,c])assert.deepEqual([...e.w.__pme.barrados()],[]);
 });

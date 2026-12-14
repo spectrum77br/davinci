@@ -80,17 +80,19 @@ const erpRotaDePedidoProdutos=c=>c==='/api/pedidos-consulta/resumo'||ERP_ROTAS_P
 // Pedidos e tem a linha "Pedidos — Envios Melhor Envio" dos grupos. LER (GET) com "ver": a lista, o formulário de um
 // pedido e o remetente padrão. GRAVAR com "editar": o formulário (PUT …/<pedido>), o remetente padrão (PUT …/remetente)
 // e as etapas cotar, autorizar, carrinho, gerar, imprimir e rastreio; comprar, com a linha "comprar" (gasta o saldo);
-// cancelar, com "excluir". O DaVinci confere tudo de novo (routers/melhor_envio_envios.py).
+// cancelar, com "excluir". 14/12/2026: a etiqueta guardada no DaVinci (GET …/<pedido>/etiqueta, com a DANFE) com
+// "ver"; o aviso à Amazon de novo (POST …/<pedido>/avisar-amazon) com "editar". O DaVinci confere tudo de novo
+// (routers/melhor_envio_envios.py).
 const ERP_ROTA_ME='/api/pedidos-venda/melhor-envio';
-const ERP_ROTA_ME_RE=/^\/api\/pedidos-venda\/melhor-envio\/(?:remetente|[0-9]{1,20})(?:\/(cotar|autorizar|carrinho|comprar|gerar|imprimir|rastreio|cancelar))?$/;
+const ERP_ROTA_ME_RE=/^\/api\/pedidos-venda\/melhor-envio\/(?:remetente|[0-9]{1,20})(?:\/(cotar|autorizar|carrinho|comprar|gerar|imprimir|rastreio|cancelar|avisar-amazon|etiqueta))?$/;
 const erpRotaDeMelhorEnvio=(c,metodo)=>{
  if(erpPessoa?.pedidos!==true||erpPessoa?.melhorEnvio!==true)return false;
  const m=String(metodo||'GET').toUpperCase();
  if(c===ERP_ROTA_ME)return m==='GET';
  const r=ERP_ROTA_ME_RE.exec(c);if(!r)return false;
- if(m==='GET')return !r[1];
+ if(m==='GET')return !r[1]||(r[1]==='etiqueta'&&!c.includes('/remetente/'));
  if(m==='PUT')return !r[1]&&erpPessoa?.melhorEnvioEdita===true;
- if(m!=='POST'||!r[1]||c.includes('/remetente/'))return false;
+ if(m!=='POST'||!r[1]||r[1]==='etiqueta'||c.includes('/remetente/'))return false;
  if(r[1]==='comprar')return erpPessoa?.melhorEnvioCompra===true;
  if(r[1]==='cancelar')return erpPessoa?.melhorEnvioExclui===true;
  return erpPessoa?.melhorEnvioEdita===true;

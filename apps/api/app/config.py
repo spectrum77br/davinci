@@ -171,6 +171,10 @@ class Settings(BaseSettings):
     # Inerte vazio — sem token o cálculo levanta MelhorEnvioConfigError.
     melhor_envio_token: str = ""
     melhor_envio_sandbox: bool = False
+    # Pedidos › Envios Melhor Envio (14/12/2026): com o rastreio dos Correios, o DaVinci avisa a
+    # Amazon que o pedido saiu (transportadora "Correios"). Só no servidor e fora do sandbox.
+    # false = não avisa (a tela mostra que ficou para fazer à mão).
+    melhor_envio_avisar_amazon: bool = True
     # CEP de ORIGEM da postagem (remetente) usado no confere-frete automático.
     # Não fica no cadastro de empresa/loja — vem do .env. Inerte vazio: o
     # prefill do confere-frete AUTO levanta 400 nf_origem_cep_missing.

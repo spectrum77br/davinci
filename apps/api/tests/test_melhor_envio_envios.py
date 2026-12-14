@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import fitz
 import httpx
 import pytest
 from alembic.migration import MigrationContext
@@ -33,12 +35,15 @@ from app.models import (
     Logistica,
     MelhorEnvioEnvio,
     MelhorEnvioRemetente,
+    NfEtiquetaArquivo,
     SituacaoBling,
     StoreInfo,
     UserRole,
 )
+from app.routers import melhor_envio_envios as rota
 from app.services import acesso_grupos, erp_acesso, pedidos_consulta
 from app.services import melhor_envio as me
+from app.services import melhor_envio_amazon as amz
 from app.services import melhor_envio_fluxo as fx
 
 ROTA = "/api/pedidos-venda/melhor-envio"
@@ -49,6 +54,18 @@ MK_DBA = "702-1752389-4434656"
 CHAVE = "35261267568697000172550010000026171000026170"
 ME_ID = "9a7c4c1e-1111-4222-8333-444455556666"
 SANDBOX = "https://sandbox.melhorenvio.com.br"
+# Onde o "imprimir em arquivo" deixa o PDF (na produção, um link do S3 do Melhor Envio).
+ARQUIVO = "https://arquivos-de-mentira.s3.amazonaws.com"
+
+
+def _pdf(texto: str, largura: float = 283, altura: float = 425) -> bytes:
+    doc = fitz.open()
+    doc.new_page(width=largura, height=altura).insert_text((20, 40), texto)
+    return doc.tobytes()
+
+
+ETIQUETA_PDF = _pdf("ETIQUETA DE MENTIRA SEDEX")
+DANFE_PDF = _pdf("DANFE DE MENTIRA SIMPLIFICADA", 612, 792)
 _MIGRATION = Path(__file__).resolve().parents[1] / "alembic/versions/0645_melhor_envio_envios.py"
 
 REMETENTE = {
@@ -85,10 +102,17 @@ class MelhorEnvioFalso:
         caminho = request.url.path
         corpo = json.loads(request.content) if request.content else {}
         self.chamadas.append((request.method, caminho, corpo, dict(request.headers)))
-        assert str(request.url).startswith(SANDBOX), "só o sandbox nos testes"
+        assert str(request.url).startswith((SANDBOX, ARQUIVO)), "só o sandbox nos testes"
         if caminho in self.respostas:
             status, dados = self.respostas[caminho]
+            if isinstance(dados, bytes):
+                return httpx.Response(status, content=dados)
             return httpx.Response(status, json=dados)
+        if str(request.url).startswith(ARQUIVO):
+            return httpx.Response(200, content=ETIQUETA_PDF)
+        if caminho == f"/api/v2/me/imprimir/pdf/{ME_ID}":
+            # A doc: a resposta é o link do arquivo, como texto JSON.
+            return httpx.Response(200, json=f"{ARQUIVO}/etiqueta.pdf")
         if caminho == "/api/v2/me/shipment/calculate":
             return httpx.Response(
                 200,
@@ -483,16 +507,27 @@ async def test_caminho_inteiro_ate_o_rastreio_no_pedido(client, db, pedidos, me_
 
     r = await client.post(f"{ROTA}/{NUM}/imprimir")
     assert r.status_code == 200, r.text
-    assert r.json()["envio"]["etiqueta_url"] == f"{SANDBOX}/imprimir/abc123"
+    d = r.json()
+    e = d["envio"]
+    assert e["etiqueta_url"] == f"{SANDBOX}/imprimir/abc123"
     assert me_falso.corpo("/api/v2/me/shipment/print") == {"mode": "public", "orders": [ME_ID]}
-
-    r = await client.post(f"{ROTA}/{NUM}/rastreio")
-    assert r.status_code == 200, r.text
-    e = r.json()["envio"]
+    # Na mesma hora: o PDF guardado no DaVinci (para sair com a DANFE) e o rastreio.
+    assert d["etiqueta_davinci"] == {"guardada": True, "danfe": False, "impressa_em": None}
+    assert e["etiqueta_guardada_em"]
+    arquivo = (
+        await db.execute(select(NfEtiquetaArquivo).where(NfEtiquetaArquivo.pedido_bling == NUM))
+    ).scalar_one()
+    assert arquivo.blob == ETIQUETA_PDF and arquivo.nf_pdf is None
     assert (e["status"], e["rastreio"]) == ("postado", "AD123456789BR")
     caso = (await db.execute(select(Logistica).where(Logistica.pedido_bling == NUM))).scalar_one()
     await db.refresh(caso)
     assert caso.rastreio == "AD123456789BR"
+    # Sandbox: a Amazon nunca é avisada (o rastreio é de mentira); fica escrito, sem o botão.
+    assert d["amazon"] == {
+        "avisado_em": None,
+        "aviso": "Envio de teste (sandbox): a Amazon não é avisada.",
+        "pode_avisar": False,
+    }
 
     etapas = [h["etapa"] for h in e["historico"]]
     assert etapas == [
@@ -503,13 +538,20 @@ async def test_caminho_inteiro_ate_o_rastreio_no_pedido(client, db, pedidos, me_
         "comprado",
         "etiqueta gerada",
         "impressa",
+        "etiqueta guardada",
         "rastreio",
         "rastreio no pedido",
+        "Amazon não avisada",
     ]
-    # Toda chamada foi ao sandbox, com o token do .env e o User-Agent com contato.
-    for _m, _c, _corpo, headers in me_falso.chamadas:
-        assert headers["authorization"] == "Bearer tok-sandbox-de-mentira"
+    # Toda chamada foi ao sandbox, com o token do .env e o User-Agent com contato; o arquivo do
+    # PDF (outro servidor) foi baixado SEM o token.
+    for _m, caminho, _corpo, headers in me_falso.chamadas:
         assert "contato" in headers["user-agent"]
+        if caminho == "/etiqueta.pdf":
+            assert "authorization" not in headers
+        else:
+            assert headers["authorization"] == "Bearer tok-sandbox-de-mentira"
+    assert "/etiqueta.pdf" in me_falso.caminhos()
     assert me_falso.caminhos().count("/api/v2/me/shipment/checkout") == 1
 
 
@@ -520,7 +562,8 @@ async def test_rastreio_nao_troca_o_que_a_logistica_ja_tem(client, db, pedidos, 
     await db.commit()
     e = (await client.post(f"{ROTA}/{NUM}/rastreio")).json()["envio"]
     assert e["rastreio"] == "AD123456789BR"
-    assert "não trocado" in e["historico"][-1]["detalhe"]
+    no_pedido = next(h for h in e["historico"] if h["etapa"] == "rastreio no pedido")
+    assert "não trocado" in no_pedido["detalhe"]
     await db.refresh(caso)
     assert caso.rastreio == "AE999999999BR"
 
@@ -533,7 +576,385 @@ async def test_rastreio_que_ainda_nao_saiu(client, pedidos, me_falso):
     )
     e = (await client.post(f"{ROTA}/{NUM}/rastreio")).json()["envio"]
     assert e["status"] == "etiqueta_gerada" and e["rastreio"] is None
-    assert e["erro"] == "O Melhor Envio ainda não tem o rastreio deste envio."
+    assert e["erro"] == "O Melhor Envio ainda não tem o rastreio dos Correios deste envio."
+
+
+async def test_codigo_do_proprio_melhor_envio_nao_e_rastreio(client, db, pedidos, me_falso):
+    """O "ME…BR" do Melhor Envio não é dos Correios: nem a Logística nem a Amazon o recebem."""
+    await _ate(client, "comprar")
+    me_falso.respostas["/api/v2/me/shipment/tracking"] = (
+        200,
+        {
+            ME_ID: {
+                "id": ME_ID,
+                "tracking": "ME23002OWZ7BR",
+                "melhorenvio_tracking": "ME23002OWZ7BR",
+            }
+        },
+    )
+    e = (await client.post(f"{ROTA}/{NUM}/rastreio")).json()["envio"]
+    assert e["rastreio"] is None and e["status"] == "etiqueta_gerada"
+    caso = (await db.execute(select(Logistica).where(Logistica.pedido_bling == NUM))).scalar_one()
+    await db.refresh(caso)
+    assert caso.rastreio is None
+
+
+# ─── A etiqueta guardada no DaVinci, com a DANFE simplificada (14/12/2026) ───────────────────────
+def _danfe_ja_subiu(db: AsyncSession) -> None:
+    """Como o `/agent/nf` deixa a linha quando a DANFE chega antes da etiqueta: blob vazio."""
+    db.add(
+        NfEtiquetaArquivo(
+            pedido_bling=NUM,
+            filename=f"nf_{NUM}.pdf",
+            content_type="application/pdf",
+            size_bytes=0,
+            blob=b"",
+            nf_pdf=DANFE_PDF,
+            nf_size_bytes=len(DANFE_PDF),
+        )
+    )
+
+
+async def test_imprimir_guarda_a_etiqueta_e_sai_com_a_danfe(client, db, pedidos, me_falso):
+    _danfe_ja_subiu(db)
+    await db.commit()
+    await _ate(client, "comprar")
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["etiqueta_davinci"] == {"guardada": True, "danfe": True, "impressa_em": None}
+    guardada = next(h for h in d["envio"]["historico"] if h["etapa"] == "etiqueta guardada")
+    assert guardada["detalhe"] == "com a DANFE simplificada"
+
+    r = await client.get(f"{ROTA}/{NUM}/etiqueta")
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.headers["cache-control"].startswith("no-store")
+    doc = fitz.open(stream=r.content, filetype="pdf")
+    textos = [pagina.get_text() for pagina in doc]
+    assert len(textos) == 2
+    assert "ETIQUETA DE MENTIRA" in textos[0] and "DANFE DE MENTIRA" in textos[1]
+
+    arquivo = (
+        await db.execute(
+            select(NfEtiquetaArquivo)
+            .where(NfEtiquetaArquivo.pedido_bling == NUM)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    # A DANFE ficou; a etiqueta entrou como veio do Melhor Envio; a impressão foi carimbada
+    # (a coluna "Impressa" do Controle de Estoque).
+    assert arquivo.nf_pdf == DANFE_PDF and arquivo.blob == ETIQUETA_PDF
+    assert arquivo.impressa_em is not None
+    d = (await client.get(f"{ROTA}/{NUM}")).json()
+    assert d["etiqueta_davinci"]["impressa_em"]
+
+
+async def test_pdf_direto_tambem_serve(client, db, pedidos, me_falso):
+    me_falso.respostas[f"/api/v2/me/imprimir/pdf/{ME_ID}"] = (200, ETIQUETA_PDF)
+    await _ate(client, "comprar")
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["etiqueta_davinci"]["guardada"] is True
+    assert "/etiqueta.pdf" not in me_falso.caminhos()
+
+
+@pytest.mark.parametrize(
+    ("resposta", "mensagem"),
+    [
+        (
+            {f"/api/v2/me/imprimir/pdf/{ME_ID}": (422, {"message": "No Sandbox só Jadlog"})},
+            "Jadlog",
+        ),
+        (
+            {f"/api/v2/me/imprimir/pdf/{ME_ID}": (200, "http://inseguro.example/x.pdf")},
+            "a resposta não trouxe o arquivo",
+        ),
+        ({"/etiqueta.pdf": (200, b"<html>entre no Melhor Envio</html>")}, "não é um PDF"),
+        ({"/etiqueta.pdf": (403, b"AccessDenied")}, "o arquivo da etiqueta não abriu"),
+    ],
+)
+async def test_sem_o_pdf_fica_o_link(client, db, pedidos, me_falso, resposta, mensagem):
+    me_falso.respostas.update(resposta)
+    await _ate(client, "comprar")
+    r = await client.post(f"{ROTA}/{NUM}/imprimir")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["envio"]["etiqueta_url"] == f"{SANDBOX}/imprimir/abc123"
+    assert d["etiqueta_davinci"]["guardada"] is False and not d["envio"]["etiqueta_guardada_em"]
+    falha = next(h for h in d["envio"]["historico"] if h["etapa"] == "etiqueta não guardada")
+    assert mensagem in falha["detalhe"]
+    # O rastreio vem mesmo assim.
+    assert d["envio"]["rastreio"] == "AD123456789BR"
+    r = await client.get(f"{ROTA}/{NUM}/etiqueta")
+    assert r.status_code == 404
+    assert r.json()["detail"]["message"] == "A etiqueta ainda não está guardada no DaVinci."
+
+
+async def test_etiqueta_de_quem_so_ve_nao_carimba(client, db, pedidos, pessoa):
+    _danfe_ja_subiu(db)
+    await db.flush()
+    arquivo = (
+        await db.execute(select(NfEtiquetaArquivo).where(NfEtiquetaArquivo.pedido_bling == NUM))
+    ).scalar_one()
+    arquivo.blob, arquivo.size_bytes = ETIQUETA_PDF, len(ETIQUETA_PDF)
+    await db.commit()
+    await pessoa(melhor_envio="view")
+    r = await client.get(f"{ROTA}/{NUM}/etiqueta")
+    assert r.status_code == 200
+    await db.refresh(arquivo)
+    assert arquivo.impressa_em is None
+    await pessoa()
+    assert (await client.get(f"{ROTA}/{NUM}/etiqueta")).status_code == 403
+
+
+async def test_pedido_cancelado_nao_imprime_a_etiqueta(client, db, pedidos, me_falso):
+    await _ate(client, "comprar")
+    await client.post(f"{ROTA}/{NUM}/imprimir")
+    pedido = (await db.execute(select(BlingOrder).where(BlingOrder.numero == NUM))).scalar_one()
+    pedido.situacao = "12"
+    await db.commit()
+    r = await client.get(f"{ROTA}/{NUM}/etiqueta")
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "pedido_cancelado"
+
+
+# ─── O aviso à Amazon de que o pedido saiu (14/12/2026) ──────────────────────────────────────────
+class AmazonFalsa:
+    """A SP-API de mentira: anota as chamadas; o pedido, os itens e a resposta do POST mudam."""
+
+    def __init__(self) -> None:
+        self.chamadas: list[tuple[str, str, object]] = []
+        self.pedido: dict = {
+            "AmazonOrderId": MK,
+            "FulfillmentChannel": "MFN",
+            "OrderStatus": "Unshipped",
+            "ShipServiceLevel": "Std Dom 9",
+        }
+        self.itens: list[dict] = [
+            {"OrderItemId": "11122233344455", "QuantityOrdered": 1, "QuantityShipped": 0}
+        ]
+        self.post: tuple[int, object] = (204, None)
+
+    def posts(self) -> list[tuple[str, str, object]]:
+        return [c for c in self.chamadas if c[0] == "POST"]
+
+    async def _request(self, metodo, caminho, *, params=None, json=None):
+        self.chamadas.append((metodo, caminho, json))
+        req = httpx.Request(metodo, f"https://sellingpartnerapi-na.amazon.com{caminho}")
+        if metodo == "GET" and caminho.endswith("/orderItems"):
+            return httpx.Response(200, json={"payload": {"OrderItems": self.itens}}, request=req)
+        if metodo == "GET":
+            return httpx.Response(200, json={"payload": self.pedido}, request=req)
+        status, corpo = self.post
+        if corpo is None:
+            return httpx.Response(status, request=req)
+        return httpx.Response(status, json=corpo, request=req)
+
+
+@pytest.fixture
+def amazon(monkeypatch) -> AmazonFalsa:
+    """O servidor de verdade (fora do sandbox) e a conta kia com a SP-API de mentira."""
+    falsa = AmazonFalsa()
+    monkeypatch.setattr(amz, "liberado", lambda: (True, None))
+
+    async def _cliente(session, conta):
+        assert conta == "kia"
+        return falsa
+
+    monkeypatch.setattr(rota, "_cliente_amazon", _cliente)
+    return falsa
+
+
+async def _producao(db: AsyncSession) -> None:
+    """O envio comprado na produção (os testes compram no sandbox)."""
+    envio = await _envio(db)
+    envio.ambiente = "producao"
+    await db.commit()
+
+
+async def test_com_o_rastreio_o_davinci_avisa_a_amazon(client, db, pedidos, me_falso, amazon):
+    await _ate(client, "comprar")
+    await _producao(db)
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["amazon"]["avisado_em"] and d["amazon"]["pode_avisar"] is False
+    assert d["amazon"]["aviso"] == "Amazon avisada: Correios, SEDEX, AD123456789BR."
+    assert [c[:2] for c in amazon.chamadas] == [
+        ("GET", f"/orders/v0/orders/{MK}"),
+        ("GET", f"/orders/v0/orders/{MK}/orderItems"),
+        ("POST", f"/orders/v0/orders/{MK}/shipmentConfirmation"),
+    ]
+    corpo = amazon.posts()[0][2]
+    assert corpo["marketplaceId"] == "A2Q3Y263D00KWC"
+    pacote = corpo["packageDetail"]
+    assert {k: pacote[k] for k in pacote if k != "shipDate"} == {
+        "packageReferenceId": "1",
+        "carrierCode": "Correios",
+        "carrierName": "Correios",
+        "shippingMethod": "SEDEX",
+        "trackingNumber": "AD123456789BR",
+        "orderItems": [{"orderItemId": "11122233344455", "quantity": 1}],
+    }
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", pacote["shipDate"])
+    assert "Amazon avisada" in [h["etapa"] for h in d["envio"]["historico"]]
+    # Imprimir de novo, buscar rastreio e o botão não avisam duas vezes.
+    await client.post(f"{ROTA}/{NUM}/imprimir")
+    await client.post(f"{ROTA}/{NUM}/rastreio")
+    assert (await client.post(f"{ROTA}/{NUM}/avisar-amazon")).status_code == 200
+    assert len(amazon.posts()) == 1
+
+
+async def test_amazon_ja_enviado_nao_manda_e_o_botao_tenta_de_novo(
+    client, db, pedidos, me_falso, amazon
+):
+    amazon.pedido["OrderStatus"] = "Shipped"
+    await _ate(client, "comprar")
+    await _producao(db)
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["amazon"] == {
+        "avisado_em": None,
+        "aviso": "A Amazon já mostra o pedido como enviado: nada foi mandado.",
+        "pode_avisar": True,
+    }
+    assert amazon.posts() == []
+    amazon.pedido["OrderStatus"] = "Unshipped"
+    d = (await client.post(f"{ROTA}/{NUM}/avisar-amazon")).json()
+    assert d["amazon"]["avisado_em"] and len(amazon.posts()) == 1
+
+
+@pytest.mark.parametrize(
+    ("mexer", "aviso"),
+    [
+        (
+            lambda a: a.pedido.update(EasyShipShipmentStatus="PendingPickUp"),
+            "Pedido Easy Ship (a Amazon coleta): nada foi mandado.",
+        ),
+        (
+            lambda a: a.pedido.update(OrderStatus="Canceled"),
+            "O pedido está “Canceled” na Amazon: nada foi mandado.",
+        ),
+        (
+            lambda a: a.pedido.update(FulfillmentChannel="AFN"),
+            "Pedido enviado pela própria Amazon: nada a avisar.",
+        ),
+        (
+            lambda a: a.pedido.update(AmazonOrderId="999-0000000-0000000"),
+            "A Amazon devolveu outro pedido: nada foi mandado.",
+        ),
+        (
+            lambda a: setattr(a, "itens", [{"OrderItemId": "", "QuantityOrdered": 1}]),
+            "Não deu para ler os itens do pedido: nada foi mandado.",
+        ),
+        (
+            lambda a: setattr(
+                a, "post", (400, {"errors": [{"code": "InvalidInput", "message": "Rastreio ruim"}]})
+            ),
+            "A Amazon recusou o aviso (400): Rastreio ruim",
+        ),
+    ],
+)
+async def test_amazon_nao_avisada_fica_escrito(client, db, pedidos, me_falso, amazon, mexer, aviso):
+    mexer(amazon)
+    await _ate(client, "comprar")
+    await _producao(db)
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["amazon"] == {"avisado_em": None, "aviso": aviso, "pode_avisar": True}
+    assert d["envio"]["status"] == "postado"
+    ultimo = [h for h in d["envio"]["historico"] if h["etapa"] == "Amazon não avisada"][-1]
+    assert ultimo["detalhe"] == aviso
+    if "recusou" not in aviso:
+        assert amazon.posts() == []
+
+
+async def test_conta_sem_integracao_amazon(client, db, pedidos, me_falso, monkeypatch):
+    monkeypatch.setattr(amz, "liberado", lambda: (True, None))
+    await _ate(client, "comprar")
+    await _producao(db)
+    d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
+    assert d["amazon"]["aviso"] == "A conta kia não tem a integração da Amazon no DaVinci."
+
+
+async def test_avisar_amazon_quem_pode_e_quando(client, db, pedidos, me_falso, amazon, pessoa):
+    r = await client.post(f"{ROTA}/{NUM}/avisar-amazon")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "sem_aviso"
+    await _ate(client, "comprar")
+    r = await client.post(f"{ROTA}/{NUM}/avisar-amazon")
+    assert r.status_code == 409  # ainda sem rastreio
+    await pessoa(melhor_envio="view")
+    assert (await client.post(f"{ROTA}/{NUM}/avisar-amazon")).status_code == 403
+    assert amazon.chamadas == []
+
+
+def test_liberado(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "melhor_envio_sandbox", False)
+    monkeypatch.setattr(s, "env", "production")
+    monkeypatch.setattr(s, "melhor_envio_avisar_amazon", True)
+    assert amz.liberado() == (True, None)
+    monkeypatch.setattr(s, "env", "development")
+    assert amz.liberado() == (False, "Só o servidor do DaVinci avisa a Amazon.")
+    monkeypatch.setattr(s, "melhor_envio_sandbox", True)
+    assert amz.liberado()[1] == "Envio de teste (sandbox): a Amazon não é avisada."
+    monkeypatch.setattr(s, "melhor_envio_avisar_amazon", False)
+    assert "desligado" in amz.liberado()[1]
+
+
+def test_itens_a_enviar():
+    assert amz.itens_a_enviar(
+        {
+            "OrderItems": [
+                {"OrderItemId": "1", "QuantityOrdered": 2, "QuantityShipped": 1},
+                {"OrderItemId": "2", "QuantityOrdered": 1, "QuantityShipped": 1},
+                {"OrderItemId": "3", "QuantityOrdered": "3"},
+            ]
+        }
+    ) == [{"orderItemId": "1", "quantity": 1}, {"orderItemId": "3", "quantity": 3}]
+    assert amz.itens_a_enviar({"OrderItems": [{"OrderItemId": "1"}]}) is None
+    assert amz.itens_a_enviar({"NextToken": "x", "OrderItems": []}) is None
+    assert amz.itens_a_enviar({"OrderItems": []}) is None
+
+
+async def test_avisar_confere_antes_e_espera_o_429():
+    falsa = AmazonFalsa()
+    esperas: list[float] = []
+
+    async def _dormir(s: float) -> None:
+        esperas.append(s)
+
+    quando = datetime(2026, 12, 14, 15, 30, 5, tzinfo=UTC)
+    a = await amz.avisar(falsa, "123", "AD123456789BR", quando, dormir=_dormir)
+    assert (a.codigo, a.ok) == ("pedido_invalido", False)
+    a = await amz.avisar(falsa, MK, "ME23002OWZ7BR", quando, dormir=_dormir)
+    assert a.codigo == "rastreio_invalido" and falsa.chamadas == []
+
+    original = falsa._request
+    vezes = {"n": 0}
+
+    async def _com_429(metodo, caminho, **kw):
+        if metodo == "POST" and vezes["n"] < 1:
+            vezes["n"] += 1
+            return httpx.Response(429, request=httpx.Request(metodo, "https://x" + caminho))
+        return await original(metodo, caminho, **kw)
+
+    falsa._request = _com_429
+    a = await amz.avisar(falsa, MK, "ad123456789br", quando, dormir=_dormir)
+    assert a.ok and esperas == [2.0]
+    assert falsa.posts()[0][2]["packageDetail"]["shipDate"] == "2026-12-14T15:30:05Z"
+    assert falsa.posts()[0][2]["packageDetail"]["trackingNumber"] == "AD123456789BR"
+
+
+def test_link_do_arquivo_e_codigo_correios():
+    assert fx.link_do_arquivo("https://s3/x.pdf") == "https://s3/x.pdf"
+    assert fx.link_do_arquivo({"url": "https://s3/y.pdf"}) == "https://s3/y.pdf"
+    assert fx.link_do_arquivo("http://s3/x.pdf") is None
+    assert fx.link_do_arquivo({}) is None
+    assert fx.codigo_correios({"tracking": "ad123456789br"}) == "AD123456789BR"
+    assert fx.codigo_correios({"tracking": "ME23002OWZ7BR"}) is None
+    assert (
+        fx.codigo_correios({"tracking": "ME23002OWZ7BR", "melhorenvio_tracking": "AE1234567890BR"})
+        is None
+    )
+    assert (
+        fx.codigo_correios({"tracking": None, "melhorenvio_tracking": "AE123456789BR"})
+        == "AE123456789BR"
+    )
 
 
 # ─── Autorizar: a regra do frete projetado ───────────────────────────────────────────────────────

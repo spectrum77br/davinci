@@ -358,10 +358,37 @@ function pmeFrete(){
   e?.me_protocolo?linha('Pedido no Melhor Envio',esc(e.me_protocolo)):'',
   e?.me_preco?linha('Valor da etiqueta',esc(pmeReais(e.me_preco))):'',
   e?.comprado_em?linha('Comprada',`${esc(pmeData(e.comprado_em,true))}${e.comprado_por?` · ${esc(e.comprado_por)}`:''}`):'',
-  e?.etiqueta_url||pmeFicha.pdf?linha('Etiqueta',`<a href="${esc(pmeFicha.pdf||e.etiqueta_url)}" target="_blank" rel="noopener" data-pme-pdf>Abrir o PDF</a>`):'',
-  e?.rastreio?linha('Rastreio',`${esc(e.rastreio)}<button type="button" class="pv-copiar" data-copy="${esc(e.rastreio)}" title="Copiar o rastreio" aria-label="Copiar o rastreio">${icon('copy')}</button>`):''
+  pmeEtiquetaLinhas(e,linha),
+  e?.rastreio?linha('Rastreio',`${esc(e.rastreio)}<button type="button" class="pv-copiar" data-copy="${esc(e.rastreio)}" title="Copiar o rastreio" aria-label="Copiar o rastreio">${icon('copy')}</button>`):'',
+  pmeAmazonLinhas(linha)
  ];
  return `<section class="pme-cartao" data-pme-cartao="frete"><h3>Frete e etiqueta</h3>${partes.join('')}</section>`;
+}
+// 14/12/2026: a etiqueta guardada no DaVinci sai junto com a DANFE simplificada do Bling 104 (a mesma junção do
+// Controle de Estoque); sem ela guardada, o link do Melhor Envio.
+function pmeEtiquetaDaVinci(){
+ const g=pmeFicha.dados?.etiqueta_davinci;
+ return g?.guardada?`${PME_ROTA}/${encodeURIComponent(pmeAberto)}/etiqueta`:'';
+}
+function pmeEtiquetaLinhas(e,linha){
+ const g=pmeFicha.dados?.etiqueta_davinci||{},nossa=pmeEtiquetaDaVinci();
+ if(nossa){
+  const texto=g.danfe?'Abrir etiqueta + DANFE':'Abrir etiqueta';
+  const nota=g.danfe?'<p class="pme-nota">Sai junto com a DANFE simplificada do Bling 104.</p>':'<p class="pme-aviso">A DANFE simplificada ainda não chegou ao DaVinci: por enquanto sai só a etiqueta.</p>';
+  return linha('Etiqueta',`<a href="${esc(nossa)}" target="_blank" rel="noopener" data-pme-pdf>${texto}</a>`)+nota;
+ }
+ const url=pmeFicha.pdf||e?.etiqueta_url;
+ if(!url)return '';
+ const nota=e?.impresso_em?'<p class="pme-aviso">A etiqueta não ficou guardada no DaVinci: abra pelo Melhor Envio e imprima a DANFE simplificada à parte.</p>':'';
+ return linha('Etiqueta',`<a href="${esc(url)}" target="_blank" rel="noopener" data-pme-pdf>Abrir o PDF</a>`)+nota;
+}
+// O aviso à Amazon de que o pedido saiu (Correios, SEDEX e o rastreio): o DaVinci faz sozinho quando o rastreio chega.
+function pmeAmazonLinhas(linha){
+ const a=pmeFicha.dados?.amazon;
+ if(!a)return '';
+ if(a.avisado_em)return linha('Amazon',`avisada em ${esc(pmeData(a.avisado_em,true))}`)+(a.aviso?`<p class="pme-nota">${esc(a.aviso)}</p>`:'');
+ if(a.aviso)return `<p class="pme-aviso" data-pme-amazon>Amazon não avisada: ${esc(a.aviso)}</p>`;
+ return '';
 }
 function pmeHistorico(){
  const h=(pmeFicha.dados?.envio?.historico||[]).slice().reverse();
@@ -383,7 +410,8 @@ function pmeBotoes(){
  if(p.editar){
   if(a.has('gerar'))lista.push(b('gerar','Gerar etiqueta'));
   if(a.has('imprimir'))lista.push(b('imprimir',e?.impresso_em?'Imprimir de novo':'Imprimir etiqueta'));
-  if(a.has('rastreio'))lista.push(b('rastreio','Buscar rastreio','secondary'));
+  if(a.has('rastreio')&&!e?.rastreio)lista.push(b('rastreio','Buscar rastreio','secondary'));
+  if(pmeFicha.dados?.amazon?.pode_avisar)lista.push(b('avisar-amazon','Avisar a Amazon','secondary','Confirma na Amazon que o pedido saiu: Correios, SEDEX e o rastreio'));
  }
  if(p.excluir&&a.has('cancelar'))lista.push(b('cancelar','Cancelar envio','danger'));
  if(!p.editar&&!lista.length)lista.push('<span class="pme-nota">Só consulta: sem a permissão Editar de Envios Melhor Envio.</span>');
@@ -529,8 +557,8 @@ async function pmeAcao(acao){
  if(acao==='cancelar'){pmeCancelarAbrir();return;}
  if(acao==='imprimir'){
   if(await pmeFazer('imprimir',{}))return;
-  const url=pmeFicha.dados?.envio?.etiqueta_url;
-  if(url&&/^https:\/\//.test(url)){pmeFicha={...pmeFicha,pdf:url};pmeDesenhar();try{window.open(url,'_blank','noopener');}catch(_){}}
+  const url=pmeEtiquetaDaVinci()||pmeFicha.dados?.envio?.etiqueta_url;
+  if(url&&(/^https:\/\//.test(url)||url.startsWith(PME_ROTA))){pmeFicha={...pmeFicha,pdf:url};pmeDesenhar();try{window.open(url,'_blank','noopener');}catch(_){}}
   return;
  }
  await pmeFazer(acao,{});

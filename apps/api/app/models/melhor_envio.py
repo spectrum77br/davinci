@@ -103,6 +103,17 @@ class MelhorEnvioEnvio(Base, TimestampMixin):
     # Rastreio (POST /api/v2/me/shipment/tracking)
     rastreio: Mapped[str | None] = mapped_column(Text, nullable=True)
     rastreio_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A etiqueta em PDF guardada no DaVinci (`nf_etiqueta_arquivo`, 14/12/2026): o "Imprimir"
+    # junta com a DANFE simplificada do Bling 104, como nas outras etiquetas.
+    etiqueta_guardada_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # O aviso à Amazon de que o pedido saiu (Correios + rastreio, 14/12/2026). `amazon_aviso` é
+    # a última mensagem (avisada, ou por que não foi).
+    amazon_avisado_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    amazon_aviso: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Cancelar
     cancelado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelado_por: Mapped[str | None] = mapped_column(Text, nullable=True)

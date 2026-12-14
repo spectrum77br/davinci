@@ -26,12 +26,13 @@ acima do frete projetado (ou sem projetado) é só do administrador.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
 
+import httpx
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +43,7 @@ from app.models import (
     BlingOrder,
     MelhorEnvioEnvio,
     MelhorEnvioRemetente,
+    NfEtiquetaArquivo,
     NfImpressao,
     SituacaoBling,
     StoreInfo,
@@ -50,6 +52,7 @@ from app.models import (
 from app.routers import pedido_logistica
 from app.services import envio_modo, erp_acesso, pedidos_consulta
 from app.services import melhor_envio as me
+from app.services import melhor_envio_amazon as amz
 from app.services import melhor_envio_fluxo as fx
 
 logger = structlog.get_logger()
@@ -190,6 +193,9 @@ def envio_out(e: MelhorEnvioEnvio | None) -> dict[str, Any] | None:
         "impresso_em": _quando(e.impresso_em),
         "rastreio": e.rastreio,
         "rastreio_em": _quando(e.rastreio_em),
+        "etiqueta_guardada_em": _quando(e.etiqueta_guardada_em),
+        "amazon_avisado_em": _quando(e.amazon_avisado_em),
+        "amazon_aviso": e.amazon_aviso,
         "cancelado_em": _quando(e.cancelado_em),
         "cancelado_por": e.cancelado_por,
         "erro": e.erro,
@@ -449,6 +455,49 @@ async def _detalhe(session: AsyncSession, user: User, numero: str) -> dict[str, 
         "sugestao": await _sugestao(session, pedido),
         "envio": envio_out(envio),
         "acoes": fx.acoes(envio),
+        "etiqueta_davinci": await _etiqueta_davinci(session, numero),
+        "amazon": _amazon(pedido, envio),
+    }
+
+
+def _eh_amazon(pedido: fx.Pedido) -> bool:
+    return (pedido.plataforma or "").strip().lower() == "amazon"
+
+
+def _amazon(pedido: fx.Pedido, envio: MelhorEnvioEnvio | None) -> dict[str, Any] | None:
+    """O aviso à Amazon de que o pedido saiu (só pedido da Amazon)."""
+    if not _eh_amazon(pedido):
+        return None
+    return {
+        "avisado_em": _quando(envio.amazon_avisado_em) if envio else None,
+        "aviso": envio.amazon_aviso if envio else None,
+        # Envio de teste (sandbox) nunca avisa: sem o botão.
+        "pode_avisar": bool(
+            envio is not None
+            and envio.ambiente == "producao"
+            and envio.status != fx.CANCELADO
+            and envio.rastreio
+            and envio.amazon_avisado_em is None
+        ),
+    }
+
+
+async def _etiqueta_davinci(session: AsyncSession, numero: str) -> dict[str, Any]:
+    """A etiqueta guardada no DaVinci (a mesma tabela das outras etiquetas) e se a DANFE
+    simplificada do Bling 104 já chegou para sair junto."""
+    linha = (
+        await session.execute(
+            select(
+                NfEtiquetaArquivo.size_bytes,
+                NfEtiquetaArquivo.nf_size_bytes,
+                NfEtiquetaArquivo.impressa_em,
+            ).where(NfEtiquetaArquivo.pedido_bling == numero)
+        )
+    ).first()
+    return {
+        "guardada": bool(linha and linha[0]),
+        "danfe": bool(linha and linha[1]),
+        "impressa_em": _quando(linha[2]) if linha else None,
     }
 
 
@@ -799,6 +848,13 @@ async def gerar(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
 
 @router.post("/{numero}/imprimir")
 async def imprimir(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
+    """O link da etiqueta e, na mesma hora (14/12/2026):
+
+    * o PDF guardado no DaVinci (`nf_etiqueta_arquivo`, como as outras etiquetas): o "Imprimir"
+      junta a DANFE simplificada do Bling 104 quando ela já chegou;
+    * o rastreio, se ainda não veio, e com ele o aviso à Amazon.
+
+    Cada um é tentativa: falhando, fica escrito no envio e os botões continuam."""
     envio = await _envio_para(session, user, numero, "imprimir")
     quem = _nome(user)
     cli = await fx.cliente(session)
@@ -815,7 +871,155 @@ async def imprimir(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any
     envio.erro = envio.erro_etapa = None
     fx.registrar(envio, "impressa", quem)
     await session.commit()
+    envio = await _travar(session, numero)
+    if envio is None:
+        return await _detalhe(session, user, numero)
+    await _guardar_etiqueta(session, envio, cli, quem, numero)
+    if not envio.rastreio:
+        await _buscar_rastreio(session, envio, cli, quem, numero)
+    await session.commit()
     return await _detalhe(session, user, numero)
+
+
+async def _guardar_etiqueta(
+    session: AsyncSession,
+    envio: MelhorEnvioEnvio,
+    cli: fx.MelhorEnvioEtiquetas,
+    quem: str,
+    numero: str,
+) -> bool:
+    """Baixa o PDF da etiqueta e grava na tabela das etiquetas do pedido, como veio do Melhor
+    Envio (a etiqueta dos Correios não passa pela regra de visualização das etiquetas de
+    marketplace). A DANFE que já estiver na linha (`nf_pdf`) fica."""
+    try:
+        pdf = await cli.baixar_pdf(envio.me_id)
+    except (me.MelhorEnvioApiError, me.MelhorEnvioConfigError, httpx.HTTPError) as exc:
+        detalhe = getattr(exc, "body", None) or type(exc).__name__
+        fx.registrar(
+            envio, "etiqueta não guardada", quem, f"use o link do Melhor Envio ({detalhe})"
+        )
+        logger.warning("melhor_envio_pdf_nao_guardado", pedido=numero, err=str(detalhe)[:200])
+        return False
+    row = (
+        await session.execute(
+            select(NfEtiquetaArquivo).where(NfEtiquetaArquivo.pedido_bling == numero)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = NfEtiquetaArquivo(pedido_bling=numero)
+        session.add(row)
+    row.filename = f"etiqueta_{numero}.pdf"
+    row.content_type = "application/pdf"
+    row.size_bytes = len(pdf)
+    row.blob = pdf
+    row.rastreio_impresso = None
+    envio.etiqueta_guardada_em = fx.agora()
+    fx.registrar(
+        envio,
+        "etiqueta guardada",
+        quem,
+        "com a DANFE simplificada" if row.nf_pdf else "a DANFE simplificada ainda não chegou",
+    )
+    await session.flush()
+    return True
+
+
+async def _buscar_rastreio(
+    session: AsyncSession,
+    envio: MelhorEnvioEnvio,
+    cli: fx.MelhorEnvioEtiquetas,
+    quem: str,
+    numero: str,
+    *,
+    falha_levanta: bool = False,
+) -> bool:
+    """O rastreio dos Correios do envio: gravado no envio e na Logística do pedido e, no pedido da
+    Amazon, o aviso de que saiu. Sem o código dos Correios ainda → mensagem no envio."""
+    try:
+        resposta = await _chamar(session, envio, "rastreio", quem, cli.rastrear(envio.me_id))
+    except HTTPException:
+        if falha_levanta:
+            raise
+        return False
+    r = fx.ler_por_envio(resposta, envio.me_id)
+    codigo = fx.codigo_correios(r)
+    if not codigo:
+        envio.erro, envio.erro_etapa = (
+            "O Melhor Envio ainda não tem o rastreio dos Correios deste envio.",
+            "rastreio",
+        )
+        return False
+    envio.rastreio, envio.rastreio_em = codigo, fx.agora()
+    envio.status = fx.POSTADO
+    envio.erro = envio.erro_etapa = None
+    fx.registrar(envio, "rastreio", quem, codigo)
+    # O rastreio volta para o pedido: o caso da Logística (o painel "Envio do pedido" mostra), só
+    # quando ele ainda não tem um (o que a Logística já tem não é trocado).
+    casos = await pedido_logistica._casos(session, [numero])
+    caso = casos.get(numero)
+    if caso is not None and not (caso.rastreio or "").strip():
+        caso.rastreio = codigo
+        fx.registrar(envio, "rastreio no pedido", quem, "gravado na Logística do pedido")
+    elif caso is not None and (caso.rastreio or "").strip() != codigo:
+        fx.registrar(
+            envio, "rastreio no pedido", quem, f"a Logística já tinha {caso.rastreio}: não trocado"
+        )
+    await session.flush()
+    pedido = await fx.ler_pedido(session, numero)
+    if pedido is not None and _eh_amazon(pedido):
+        await _avisar_amazon(session, envio, pedido, quem, (caso.conta if caso else None))
+    return True
+
+
+async def _cliente_amazon(session: AsyncSession, conta: str | None) -> Any | None:
+    """O cliente SP-API da conta (a integração Amazon com o mesmo nome). Os testes trocam."""
+    from app.services.logistica_amazon import _amazon_integration_for_conta, _build_amazon_client
+
+    integ = await _amazon_integration_for_conta(session, conta)
+    if integ is None or integ.archived_at is not None:
+        return None
+    return _build_amazon_client(session, integ)
+
+
+async def _avisar_amazon(
+    session: AsyncSession,
+    envio: MelhorEnvioEnvio,
+    pedido: fx.Pedido,
+    quem: str,
+    conta: str | None = None,
+) -> None:
+    """Avisa a Amazon de que o pedido saiu (Correios, SEDEX, o rastreio). Nunca levanta: o
+    resultado fica no envio (`amazon_aviso`) e no histórico."""
+    if envio.amazon_avisado_em is not None or not envio.rastreio:
+        return
+    ok, motivo = amz.liberado()
+    if ok and envio.ambiente != "producao":
+        ok, motivo = False, "Envio de teste (sandbox): a Amazon não é avisada."
+    aviso: amz.Aviso | None = None
+    if ok:
+        conta = conta or pedido.conta
+        try:
+            client = await _cliente_amazon(session, conta)
+        except Exception as exc:  # noqa: BLE001 — credencial quebrada não derruba a etiqueta
+            logger.warning("melhor_envio_amazon_sem_cliente", conta=conta, err=str(exc)[:200])
+            client = None
+        if client is None:
+            motivo = f"A conta {conta or '?'} não tem a integração da Amazon no DaVinci."
+        else:
+            aviso = await amz.avisar(
+                client,
+                pedido.pedido_marketplace or "",
+                envio.rastreio,
+                envio.rastreio_em or fx.agora(),
+            )
+            motivo = aviso.mensagem
+    if aviso is not None and aviso.ok:
+        envio.amazon_avisado_em = fx.agora()
+        fx.registrar(envio, "Amazon avisada", quem, motivo)
+    else:
+        fx.registrar(envio, "Amazon não avisada", quem, motivo)
+    envio.amazon_aviso = motivo
+    await session.flush()
 
 
 @router.post("/{numero}/rastreio")
@@ -823,33 +1027,87 @@ async def rastreio(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any
     envio = await _envio_para(session, user, numero, "rastreio")
     quem = _nome(user)
     cli = await fx.cliente(session)
-    resposta = await _chamar(session, envio, "rastreio", quem, cli.rastrear(envio.me_id))
-    r = fx.ler_por_envio(resposta, envio.me_id)
-    codigo = str(r.get("tracking") or r.get("melhorenvio_tracking") or "").strip()
-    if not codigo:
-        envio.erro, envio.erro_etapa = (
-            "O Melhor Envio ainda não tem o rastreio deste envio.",
-            "rastreio",
-        )
-        await session.commit()
-        return await _detalhe(session, user, numero)
-    envio.rastreio, envio.rastreio_em = codigo[:40], fx.agora()
-    envio.status = fx.POSTADO
-    envio.erro = envio.erro_etapa = None
-    fx.registrar(envio, "rastreio", quem, codigo[:40])
-    # O rastreio volta para o pedido: o caso da Logística (o painel "Envio do pedido" mostra), só
-    # quando ele ainda não tem um (o que a Logística já tem não é trocado).
-    casos = await pedido_logistica._casos(session, [numero])
-    caso = casos.get(numero)
-    if caso is not None and not (caso.rastreio or "").strip():
-        caso.rastreio = codigo[:40]
-        fx.registrar(envio, "rastreio no pedido", quem, "gravado na Logística do pedido")
-    elif caso is not None and (caso.rastreio or "").strip() != codigo:
-        fx.registrar(
-            envio, "rastreio no pedido", quem, f"a Logística já tinha {caso.rastreio}: não trocado"
-        )
+    if envio.rastreio:
+        # Já tem: só tenta de novo o aviso à Amazon que ficou para trás.
+        pedido = await fx.ler_pedido(session, numero)
+        if pedido is not None and _eh_amazon(pedido):
+            caso = (await pedido_logistica._casos(session, [numero])).get(numero)
+            await _avisar_amazon(session, envio, pedido, quem, caso.conta if caso else None)
+    else:
+        await _buscar_rastreio(session, envio, cli, quem, numero, falha_levanta=True)
     await session.commit()
     return await _detalhe(session, user, numero)
+
+
+@router.post("/{numero}/avisar-amazon")
+async def avisar_amazon(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
+    """De novo o aviso à Amazon que não foi (Amazon fora do ar, conta sem integração…)."""
+    _exigir(user, "editar")
+    await _na_cerca(session, user, numero)
+    envio = await _travar(session, numero)
+    pedido = await _pedido_ou_404(session, numero)
+    if (
+        envio is None
+        or not envio.rastreio
+        or envio.status == fx.CANCELADO
+        or not _eh_amazon(pedido)
+    ):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "sem_aviso",
+                "message": "Só pedido da Amazon com o rastreio dos Correios é avisado.",
+            },
+        )
+    caso = (await pedido_logistica._casos(session, [numero])).get(numero)
+    await _avisar_amazon(session, envio, pedido, _nome(user), caso.conta if caso else None)
+    await session.commit()
+    return await _detalhe(session, user, numero)
+
+
+@router.get("/{numero}/etiqueta")
+async def etiqueta(numero: Numero, request: Request, session: Sessao, user: Quem) -> Response:
+    """A etiqueta guardada + a DANFE simplificada, juntas como no Controle de Estoque (a mesma
+    montagem, `estoque._pdf_para_impressao`). Quem pode Editar carimba a primeira impressão
+    (a coluna "Impressa" do Controle de Estoque); quem só vê, consulta. Pedido em Aguardando
+    cancelamento ou Cancelado não imprime."""
+    from app.routers import estoque
+    from app.services.nf_etiqueta_itens import itens_para_declaracao, plataformas_dos_pedidos
+
+    await _na_cerca(session, user, numero)
+    preso = (await estoque.pedidos_que_nao_imprimem(session, [numero])).get(numero)
+    if preso:
+        frase = estoque._frase_nao_imprime(numero, preso)
+        if "text/html" in (request.headers.get("accept") or ""):
+            return estoque._pagina_da_recusa(frase)
+        raise HTTPException(409, detail={"code": preso["code"], "message": frase})
+    row = (
+        await session.execute(
+            select(NfEtiquetaArquivo).where(NfEtiquetaArquivo.pedido_bling == numero)
+        )
+    ).scalar_one_or_none()
+    if row is None or not row.blob:
+        raise HTTPException(
+            404,
+            detail={
+                "code": "nf_etiqueta_nao_encontrada",
+                "message": "A etiqueta ainda não está guardada no DaVinci.",
+            },
+        )
+    itens = (await itens_para_declaracao(session, [numero], origem="impressao")).get(numero)
+    plataforma = (await plataformas_dos_pedidos(session, [numero], origem="impressao")).get(numero)
+    conteudo = estoque._pdf_para_impressao(row, itens, plataforma=plataforma)
+    if row.impressa_em is None and pode(user)["editar"]:
+        row.impressa_em = datetime.now(UTC)
+        await session.commit()
+    return Response(
+        content=conteudo,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{row.filename}"',
+            "Cache-Control": "no-store, must-revalidate",
+        },
+    )
 
 
 class CancelarIn(BaseModel):

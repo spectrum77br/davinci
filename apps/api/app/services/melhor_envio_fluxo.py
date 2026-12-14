@@ -99,6 +99,7 @@ _UA = "DaVinci Envios (contato@davinci)"
 _DIGITOS = re.compile(r"\D+")
 _CHAVE_NF = re.compile(r"^\d{44}$")
 _ME_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+_RASTREIO_CORREIOS = re.compile(r"[A-Z]{2}\d{9}BR")
 UFS = frozenset(
     "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split()
 )
@@ -524,6 +525,31 @@ class MelhorEnvioEtiquetas:
             "POST", "/api/v2/me/shipment/print", {"mode": "public", "orders": [me_id]}
         )
 
+    async def baixar_pdf(self, me_id: str) -> bytes:
+        """O PDF da etiqueta (GET /api/v2/me/imprimir/pdf/{id}, "Impressão de etiquetas em
+        arquivo"): a resposta é o link do arquivo (ou o próprio PDF); o arquivo é baixado SEM o
+        token (o link é de outro servidor). Não sendo um PDF → MelhorEnvioApiError."""
+        if not self.token:
+            raise me.MelhorEnvioConfigError("melhor_envio_token_missing")
+        headers = {"Authorization": f"Bearer {self.token}", "User-Agent": _UA}
+        async with httpx.AsyncClient(
+            timeout=40, transport=self.transport, follow_redirects=True
+        ) as cli:
+            r = await cli.get(f"{self.base_url}/api/v2/me/imprimir/pdf/{me_id}", headers=headers)
+            if r.status_code // 100 != 2:
+                logger.warning("melhor_envio_pdf_falhou", status=r.status_code)
+                raise me.MelhorEnvioApiError(r.status_code, mensagem_do_me(_json_ou_texto(r)))
+            if not r.content.startswith(b"%PDF"):
+                link = link_do_arquivo(_json_ou_texto(r))
+                if not link:
+                    raise me.MelhorEnvioApiError(r.status_code, "a resposta não trouxe o arquivo")
+                r = await cli.get(link, headers={"User-Agent": _UA})
+                if r.status_code // 100 != 2:
+                    raise me.MelhorEnvioApiError(r.status_code, "o arquivo da etiqueta não abriu")
+        if not r.content.startswith(b"%PDF") or len(r.content) > MAX_PDF_BYTES:
+            raise me.MelhorEnvioApiError(r.status_code, "o arquivo da etiqueta não é um PDF")
+        return r.content
+
     async def rastrear(self, me_id: str) -> Any:
         return await self._pedir("POST", "/api/v2/me/shipment/tracking", {"orders": [me_id]})
 
@@ -533,6 +559,36 @@ class MelhorEnvioEtiquetas:
             "/api/v2/me/shipment/cancel",
             {"order": {"id": me_id, "reason_id": "2", "description": descricao[:200]}},
         )
+
+
+MAX_PDF_BYTES = 8 * 1024 * 1024
+
+
+def _json_ou_texto(r: httpx.Response) -> Any:
+    try:
+        return r.json() if r.content else {}
+    except ValueError:
+        return r.text[:500]
+
+
+def link_do_arquivo(dados: Any) -> str | None:
+    """O link do arquivo na resposta do "imprimir em arquivo": texto puro ou {"url": …}. Só
+    https."""
+    if isinstance(dados, dict):
+        dados = dados.get("url") or dados.get("link")
+    link = str(dados or "").strip().strip('"')
+    return link if link.startswith("https://") else None
+
+
+def codigo_correios(resposta: Mapping[str, Any]) -> str | None:
+    """O rastreio dos Correios na resposta do tracking (`tracking`, senão
+    `melhorenvio_tracking`). O código do próprio Melhor Envio ("ME…") não serve: nem o 17track
+    nem a Amazon o conhecem."""
+    for campo in ("tracking", "melhorenvio_tracking"):
+        codigo = str(resposta.get(campo) or "").strip().upper()
+        if _RASTREIO_CORREIOS.fullmatch(codigo):
+            return codigo
+    return None
 
 
 # Os testes trocam por um MockTransport (nenhuma chamada de verdade sai deles).
