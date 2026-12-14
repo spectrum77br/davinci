@@ -750,8 +750,27 @@ async def test_migration_0636_sobe_igual_ao_modelo_e_desce(db):
         assert await _check(db, r) == await _check(db, modelo)
         assert "'chamado'" in await _check(db, r)
         await db.execute(text(f"INSERT INTO \"{r}\".reembolsos VALUES (2, 'chamado')"))  # noqa: S608 - schema do teste
+        await db.execute(
+            text(f'INSERT INTO "{r}".chamados (id, valor_cobrado) VALUES (7, 110.00)')  # noqa: S608 - schema do teste
+        )
         await db.commit()
-        # Desce COM a linha "chamado" no banco: nada apagado, nada quebra.
+        # Chamado com o valor cobrado: descer apagaria → recusa e nada muda.
+        with pytest.raises(RuntimeError, match="0636: 1 chamado"):
+            await _passo(db, mod, "downgrade")
+        await db.rollback()
+        assert await _colunas(db, r) == esperado
+        assert "'chamado'" in await _check(db, r)
+        # Também pela lista das peças (cobranca) sem o valor.
+        await db.execute(
+            text(f"UPDATE \"{r}\".chamados SET valor_cobrado = NULL, cobranca = '[]'")  # noqa: S608 - schema do teste
+        )
+        await db.commit()
+        with pytest.raises(RuntimeError, match="0636: 1 chamado"):
+            await _passo(db, mod, "downgrade")
+        await db.rollback()
+        await db.execute(text(f'UPDATE "{r}".chamados SET cobranca = NULL'))  # noqa: S608 - schema do teste
+        await db.commit()
+        # Sem cobrança e COM a linha "chamado" em Reembolsos: desce, nada apagado.
         await _passo(db, mod, "downgrade")
         assert await _colunas(db, r) == []
         assert "'chamado'" not in await _check(db, r)

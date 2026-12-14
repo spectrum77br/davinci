@@ -15,7 +15,9 @@ ESTRUTURA (só aditiva / relaxa):
     nunca duplica).
 As linhas que existem ficam como estão (NULL; nenhuma origem muda).
 
-DOWNGRADE: tira as duas colunas e volta o CHECK (só se não houver linha com origem 'chamado').
+DOWNGRADE: recusa (RuntimeError, nada feito) se algum chamado tiver `valor_cobrado` ou `cobranca`
+preenchidos — descer apagaria o que foi cobrado. Sem nenhum: tira as duas colunas e volta o CHECK
+antigo NOT VALID (uma linha 'chamado' que exista em Reembolsos fica como está; nada apagado).
 
 Revision ID: 0636_chamados_valor_cobrado
 Revises: 0635_devolucao_pecas
@@ -71,6 +73,21 @@ def _trocar_check(origens: tuple[str, ...], *, validar: bool = True) -> None:
 
 
 def downgrade() -> None:
+    # Descer apagaria o que os chamados cobraram: recusa se houver algum (como a 0633/0634/0635).
+    n = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                f'SELECT count(*) FROM "{SCHEMA}".chamados'  # noqa: S608 - SCHEMA é a constante
+                " WHERE valor_cobrado IS NOT NULL OR cobranca IS NOT NULL"
+            )
+        )
+        .scalar()
+    )
+    if n:
+        raise RuntimeError(
+            f"0636: {n} chamado(s) com o valor cobrado das peças; descer apagaria. Nada foi feito."
+        )
     op.execute("SET LOCAL lock_timeout = '5s'")  # ver o upgrade
     # As linhas "chamado" já criadas ficam (nada apagado): o CHECK antigo volta só para as novas.
     _trocar_check(ORIGENS_ANTES, validar=False)
