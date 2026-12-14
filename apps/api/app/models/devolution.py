@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -7,7 +8,9 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
+    Numeric,
     SmallInteger,
     Text,
     text,
@@ -21,6 +24,14 @@ from app.models.base import Base, TimestampMixin
 
 class Devolution(Base, TimestampMixin):
     __tablename__ = "devolutions"
+    # M-834 (migration 0635): as peças lançadas pela janela do Pedidos, pelo pedido.
+    __table_args__ = (
+        Index(
+            "ix_devolutions_peca_pedido",
+            "pedido_bling",
+            postgresql_where=text("peca_situacao_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -148,3 +159,27 @@ class Devolution(Base, TimestampMixin):
     estoque_auto_tentativas: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, default=0, server_default=text("0")
     )
+
+    # M-834 (13/12/2026, migration 0635, parte B da "Devolução vai para Pedidos"): a PEÇA lançada
+    # pela janela "Devolução do pedido N" do Pedidos (services/devolucao_pecas.py), sem Bling.
+    # `peca_situacao_id` NULL = linha antiga (segue pela condição e pelo robô antigo). Nas linhas
+    # novas `condicao_produto` e `motivo_devolucao` ficam NULL.
+    peca_situacao_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    peca_chegou: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    peca_fabrica: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # [{"nome": "Limpeza", "valor": 30.0}] (só Manutenção).
+    peca_servicos: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    peca_armazem: Mapped[str | None] = mapped_column(Text, nullable=True)
+    peca_entrada_sku: Mapped[str | None] = mapped_column(Text, nullable=True)
+    peca_entrada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    peca_produto_veio: Mapped[str | None] = mapped_column(Text, nullable=True)
+    peca_custo: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    peca_valor_cobrar: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    peca_responsavel_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    peca_salva_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    peca_salva_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    peca_chave: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -641,6 +641,12 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/pedidos-venda/{numero}/situacao",
     ): "mudou a situação do pedido (Pedidos)",
+    # M-834 (13/12/2026): o Salvar da janela "Devolução do pedido N" (a devolução por peça). As
+    # peças vêm do gatilho, nas linhas da `devolutions`.
+    (
+        "POST",
+        "/api/pedidos-venda/{numero}/devolucao",
+    ): "salvou a devolução do pedido por peça (Pedidos)",
     # M-694 (10/12/2026): Técnico, Serviço ou Valor na subaba Manutenção do Pedidos. O antes e o
     # depois vêm do gatilho, na linha da `devolutions` (o mesmo lançamento da Devolução).
     (

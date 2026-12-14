@@ -119,6 +119,7 @@ from app.routers import pedido_reembolsos as pedido_reembolsos_router
 from app.routers import pedido_manutencao as pedido_manutencao_router
 from app.routers import pedidos_consulta as pedidos_consulta_router
 from app.routers import pedido_situacoes as pedido_situacoes_router
+from app.routers import pedido_devolucao as pedido_devolucao_router
 from app.routers import pedido_transicoes as pedido_transicoes_router
 from app.routers import reembolso_tipos as reembolso_tipos_router
 from app.routers import pedido_servicos as pedido_servicos_router
@@ -421,6 +422,7 @@ app.include_router(reembolso_tipos_router.router)
 # M-832 (13/12/2026, migration 0633): Cadastros › Pedidos › Serviços.
 app.include_router(pedido_servicos_router.router)
 app.include_router(pedido_situacoes_router.router)
+app.include_router(pedido_devolucao_router.router)
 app.include_router(pedido_alteracoes_router.router)
 # 01/12/2026: o status na plataforma, o envio e a localização no Pedidos 2 (lê a Logística).
 app.include_router(pedido_logistica_router.router)

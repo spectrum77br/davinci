@@ -1,0 +1,1278 @@
+"""Devolução por peça no DaVinci (M-834, parte B de 8 da "Devolução vai para Pedidos", prévia
+aprovada pelo dono em 13/12/2026). Só servidor; a janela é a parte D (M-836) e o painel a E (M-837).
+
+Cada PEÇA do pedido (kit aberto, uma por unidade, como a busca da Devolução já expande:
+routers/devolutions.pecas_do_pedido) vira uma linha de `devolutions` com a situação dela
+(`peca_situacao_id`) e o resto da peça (migration 0635). `peca_situacao_id` NULL = linha antiga:
+segue pela condição e pelo robô antigo, como hoje, até a parte H. Nas linhas daqui a
+`condicao_produto` e o `motivo_devolucao` ficam NULL, e o robô antigo pula o pedido (sem Bling).
+
+NADA VAI AO BLING. O que muda no estoque muda no Estoque do DaVinci (o ERP):
+  * Resolvido: Entrada de 1 no MESMO código, sem tag, no armazém escolhido (o ERP abre o armazém
+    na Entrada). Celular nunca .cd/.dv; mala e eletro ficam no .cd (o saldo deles mora no próprio
+    código). Código sem tag inativo ou excluído: volta ativo (reabilitar_no_erp) e Vendas = Sim.
+    REGRA SEM TAG: só o código sem tag é reabilitado; registro com tag é recusado com aviso.
+  * Perdimento com o produto que veio no lugar: nasce pelo Novo produto (Ativo, Vendas = Sim), com
+    o código seguinte da série, sem tag; Entrada de 1 como no Resolvido.
+  * Manutenção, Entregue, Problemas, Perdimento sem produto: nada no estoque.
+Estoque fora (503) ou recusa (409): nada é gravado no DaVinci.
+
+A situação do pedido é a PIOR das peças: Problemas › Perdimento › Manutenção › Aguardando ›
+Resolvido (Entregue só quando todas são Entregue, o "não chegou"). Vai ao espelho
+(espelho_situacao.adiantar_situacao) e ao histórico de situação (origem DaVinci), com a Observação
+"Devolução: dg060 Manutenção · a003 Resolvido · a004 Perdimento". O sync não troca essa situação
+(services/bling_orders: pedido com peça daqui).
+
+O contrato com as partes C, D, E e F: side-session-notes/…/contrato_devolucao_1412.md.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+import httpx
+import structlog
+from sqlalchemy import func, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app.models import BlingOrder, Devolution, User
+from app.models.enums import UserStatus
+from app.models.pedido_situacao import ORIGEM_DAVINCI, PedidoSituacaoHistorico
+from app.models.produto_regras import ProdutoRegra
+from app.services import devolucao_erp, espelho_situacao
+from app.services import pedido_manutencao as pm
+from app.services.importacao_estoque import codigo_sem_tag
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = structlog.get_logger(__name__)
+
+# ------------------------------------------------------------------ as situações
+
+ENTREGUE = 83953
+MANUTENCAO = 84677
+PERDIMENTO = 83956
+PROBLEMAS = 83960
+RESOLVIDO = 545902
+AGUARDANDO = 83957
+
+NOMES: dict[int, str] = {
+    ENTREGUE: "Entregue",
+    MANUTENCAO: "Manutenção",
+    PERDIMENTO: "Perdimento",
+    PROBLEMAS: "Problemas",
+    RESOLVIDO: "Resolvido",
+    AGUARDANDO: "Aguardando Devolução",
+}
+# A pior primeiro. Entregue fica de fora: só vale quando todas as peças são Entregue.
+ORDEM_PIOR: tuple[int, ...] = (PROBLEMAS, PERDIMENTO, MANUTENCAO, AGUARDANDO, RESOLVIDO)
+DA_PECA = frozenset({ENTREGUE, MANUTENCAO, PERDIMENTO, PROBLEMAS, RESOLVIDO})
+# O que cada resposta de "O pacote chegou?" deixa escolher.
+COM_CHEGOU = frozenset({MANUTENCAO, PERDIMENTO, RESOLVIDO})
+SEM_CHEGOU = frozenset({ENTREGUE, PERDIMENTO, PROBLEMAS})
+PEDEM_FABRICA = frozenset({MANUTENCAO, PERDIMENTO})
+
+CENTAVO = Decimal("0.01")
+VIDEO_MAX = 2000
+OBS_MAX = 500
+# Armazéns que o celular nunca recebe; o de mala e eletro (o saldo mora no próprio código).
+SO_MALA_ELETRO = frozenset({".cd", ".dv"})
+ARMAZEM_MALA = ".cd"
+GERAL = "geral"
+TIMEOUT_DISPONIVEL = 8.0
+
+MSG = {
+    "pedido_nao_encontrado": "Pedido não encontrado.",
+    "nao_aguardando": "O pedido não está mais em Aguardando Devolução. Abra o pedido de novo.",
+    "ja_salva": (
+        "A devolução deste pedido já foi salva. Para mudar uma peça, use Situações do pedido."
+    ),
+    "lancada_na_tela_antiga": (
+        "Este pedido já tem peça lançada na tela Devolução: termine por lá."
+    ),
+    "pecas_mudaram": "As peças do pedido mudaram. Abra a janela de novo.",
+    "sem_pecas": "Este pedido não tem peças para devolver.",
+    "estoque_fora": "Não foi possível falar com o Estoque agora: tente de novo em instantes.",
+    "sem_permissao": "Você não pode mudar a situação deste pedido.",
+    "sem_chave": "Falta a chave do envio (Idempotency-Key). Abra a janela de novo.",
+    "em_manutencao": "Finalize esta peça em Pedidos › Manutenção.",
+    "peca_nao_encontrada": "Peça não encontrada: abra o pedido de novo.",
+}
+
+
+class PecaRecusada(Exception):  # noqa: N818 — nome do domínio
+    """Recusa da gravação: nada foi gravado. `status` 404/409/422/503."""
+
+    def __init__(self, status: int, code: str, message: str | None = None) -> None:
+        self.status = status
+        self.code = code
+        self.message = message or MSG.get(code, code)
+        super().__init__(code)
+
+
+def _falta(texto: str) -> PecaRecusada:
+    return PecaRecusada(422, "falta", f"Falta: {texto}")
+
+
+# ------------------------------------------------------------------ contas PURAS
+
+
+def dinheiro(v: Any) -> Decimal | None:
+    """Valor em centavos (aceita "40,00"); None = vazio. Recusa (ValueError) o que não é número."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if isinstance(v, bool):
+        raise ValueError("valor")
+    bruto = str(v).strip().replace("R$", "").strip()
+    if "," in bruto:
+        bruto = bruto.replace(".", "").replace(",", ".")
+    try:
+        d = Decimal(bruto)
+    except InvalidOperation as e:
+        raise ValueError("valor") from e
+    if not d.is_finite():
+        raise ValueError("valor")
+    return d.quantize(CENTAVO, rounding=ROUND_HALF_UP)
+
+
+def brl(v: Decimal | float | None) -> str:
+    return pm.brl(Decimal(str(v or 0)))
+
+
+def pior_situacao(ids: Iterable[int | None]) -> int | None:
+    """PURA. A situação do pedido pela pior peça: Problemas › Perdimento › Manutenção › Aguardando
+    › Resolvido. Entregue só quando TODAS são Entregue (o "não chegou"); misturada, não conta.
+    Nenhuma peça: None."""
+    lista = [int(i) for i in ids if i is not None]
+    if not lista:
+        return None
+    if all(i == ENTREGUE for i in lista):
+        return ENTREGUE
+    return next((s for s in ORDEM_PIOR if s in lista), None)
+
+
+def soma_servicos(servicos: Sequence[Mapping[str, Any]] | None) -> Decimal:
+    total = Decimal("0.00")
+    for s in servicos or []:
+        total += dinheiro(s.get("valor")) or Decimal("0.00")
+    return total.quantize(CENTAVO)
+
+
+def valor_a_cobrar(
+    situacao_id: int | None,
+    chegou: bool | None,
+    fabrica: bool | None,
+    custo: Decimal | float | None,
+    servicos: Sequence[Mapping[str, Any]] | None,
+) -> Decimal:
+    """PURA. O que o chamado (parte C) cobra desta peça. Chegou: Manutenção não de fábrica = a soma
+    dos serviços; Perdimento não de fábrica = o custo. Não chegou: Perdimento e Problemas = o
+    custo. De fábrica, Resolvido e Entregue: 0."""
+    zero = Decimal("0.00")
+    custo_d = dinheiro(custo) or zero
+    if chegou is False:
+        return custo_d if situacao_id in (PERDIMENTO, PROBLEMAS) else zero
+    if fabrica is not False:
+        return zero
+    if situacao_id == MANUTENCAO:
+        return soma_servicos(servicos)
+    if situacao_id == PERDIMENTO:
+        return custo_d
+    return zero
+
+
+def codigo_da_linha(row: Any, tags: Sequence[str]) -> str:
+    return codigo_sem_tag((getattr(row, "sku", None) or "").strip(), tags) or "—"
+
+
+def observacao_do_pedido(pecas: Sequence[tuple[str, int | None]]) -> str:
+    """PURA. "Devolução: dg060 Manutenção · a003 Resolvido · a004 Perdimento" (código sem tag e a
+    situação de cada peça, na ordem das peças)."""
+    partes = [f"{c} {NOMES.get(int(s), str(s))}" for c, s in pecas if s is not None]
+    return "Devolução: " + " · ".join(partes)
+
+
+def detalhe_da_peca(row: Any) -> str:
+    """PURA. O Detalhe da peça (janela D e painel E): o que foi gravado nela."""
+    sit = getattr(row, "peca_situacao_id", None)
+    fabrica = getattr(row, "peca_fabrica", None)
+    valor = dinheiro(getattr(row, "peca_valor_cobrar", None)) or Decimal("0.00")
+    partes: list[str] = []
+    if sit == MANUTENCAO or (sit == RESOLVIDO and getattr(row, "peca_servicos", None)):
+        servs = getattr(row, "peca_servicos", None) or []
+        if servs:
+            partes.append(
+                " + ".join(f"{s.get('nome')} R$ {brl(dinheiro(s.get('valor')))}" for s in servs)
+            )
+    if sit == RESOLVIDO and getattr(row, "peca_entrada_sku", None):
+        arm = getattr(row, "peca_armazem", None)
+        partes.append(f"+1 no {arm}" if arm and arm != GERAL else "+1 no estoque")
+    if sit == PERDIMENTO and getattr(row, "peca_produto_veio", None):
+        arm = getattr(row, "peca_armazem", None)
+        onde = f" no {arm}" if arm and arm != GERAL else ""
+        partes.append(f"veio {row.peca_produto_veio}: +1{onde}")
+    if fabrica is True:
+        partes.append("defeito de fábrica")
+    if valor > 0:
+        origem = "serviços" if getattr(row, "peca_servicos", None) else "custo"
+        partes.append(f"cobrado R$ {brl(valor)} ({origem})")
+    return " · ".join(partes)
+
+
+def gravar_servicos(row: Devolution, servicos: Sequence[Mapping[str, Any]] | None) -> None:
+    """PURA sobre a linha (parte F usa): a lista [{nome, valor}] vai para a peça, a soma para o
+    `custo_manutencao` (o Valor da Manutenção), os nomes para o `servico` e o valor a cobrar é
+    refeito. Quem chama confere o máximo de cada serviço e chama o gancho depois."""
+    lista = [
+        {"nome": str(s.get("nome") or "").strip(), "valor": float(dinheiro(s.get("valor")) or 0)}
+        for s in servicos or []
+        if str(s.get("nome") or "").strip()
+    ]
+    row.peca_servicos = lista or None
+    soma = soma_servicos(lista)
+    row.custo_manutencao = float(soma) if lista else None
+    row.servico = ", ".join(s["nome"] for s in lista)[: pm.NOME_MAX * 4] or None
+    row.peca_valor_cobrar = valor_a_cobrar(
+        row.peca_situacao_id, row.peca_chegou, row.peca_fabrica, row.peca_custo, lista
+    )
+
+
+# ------------------------------------------------------------------ o gancho da parte C
+
+
+async def depois_de_gravar(
+    session: AsyncSession, numero: str, *, pecas: Sequence[Devolution], motivo: str
+) -> Any:
+    """GANCHO da parte C (M-835): abrir, refazer ou encerrar o chamado do pedido pelo
+    `peca_valor_cobrar` das peças. Chamado DEPOIS de gravar as peças e a situação, na MESMA
+    transação, antes do commit. Exceção aqui = rollback (nada gravado). Hoje não faz nada."""
+    del session, numero, pecas, motivo
+    return None
+
+
+# ------------------------------------------------------------------ o pedido e as peças
+
+
+@dataclass
+class Pedido:
+    numero: str
+    bling_id: int | None
+    situacao: int | None
+    pedido_marketplace: str | None = None
+    conta: str | None = None
+
+
+def _int(v: Any) -> int | None:
+    try:
+        return int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+async def _lock(session: AsyncSession, numero: str) -> None:
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"devolucao_pecas:{numero}"}
+    )
+
+
+async def _pedido(session: AsyncSession, numero: str) -> Pedido | None:
+    """O pedido no espelho (o mais novo com o número; o número se repete entre anos)."""
+    linha = (
+        await session.execute(
+            select(BlingOrder.bling_id, BlingOrder.situacao, BlingOrder.numeroloja)
+            .where(BlingOrder.numero == numero, BlingOrder.bling_id.is_not(None))
+            .order_by(BlingOrder.data.desc().nullslast())
+            .limit(1)
+        )
+    ).first()
+    if linha is None:
+        return None
+    return Pedido(
+        numero=numero,
+        bling_id=int(linha.bling_id),
+        situacao=_int(linha.situacao),
+        pedido_marketplace=linha.numeroloja,
+    )
+
+
+async def linhas_do_pedido(session: AsyncSession, numero: str) -> list[Devolution]:
+    return list(
+        (
+            await session.execute(
+                select(Devolution)
+                .where(func.btrim(Devolution.pedido_bling) == numero)
+                .order_by(Devolution.created_at, Devolution.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def tem_pecas(session: AsyncSession, numero: str | None) -> bool:
+    """O pedido tem peça gravada por aqui? (o robô antigo e o sync pulam esse pedido)."""
+    n = (numero or "").strip()
+    if not n:
+        return False
+    achou = await session.scalar(
+        select(Devolution.id)
+        .where(func.btrim(Devolution.pedido_bling) == n, Devolution.peca_situacao_id.is_not(None))
+        .limit(1)
+    )
+    return achou is not None
+
+
+async def numeros_com_pecas(session: AsyncSession, numeros: Iterable[str]) -> set[str]:
+    alvo = sorted({(n or "").strip() for n in numeros if (n or "").strip()})
+    if not alvo:
+        return set()
+    rows = await session.execute(
+        select(func.btrim(Devolution.pedido_bling))
+        .where(
+            func.btrim(Devolution.pedido_bling).in_(alvo), Devolution.peca_situacao_id.is_not(None)
+        )
+        .distinct()
+    )
+    return {r[0] for r in rows}
+
+
+async def _pecas_vendidas(session: AsyncSession, numero: str) -> list[dict[str, Any]]:
+    """As peças do pedido (unidades, kit aberto), como a busca da Devolução as expande, cada uma
+    com a `chave` "<código vendido>#<n>" (n = a unidade daquele código, na ordem)."""
+    from app.routers.devolutions import pecas_do_pedido  # tardio: roteador pesado
+
+    pecas = [
+        p
+        for p in await pecas_do_pedido(session, numero, exato=True)
+        if (p.get("pedido_bling") or "").strip() == numero
+    ]
+    vistos: dict[str, int] = {}
+    for p in pecas:
+        sku = (p.get("sku") or "").strip()
+        vistos[sku.lower()] = vistos.get(sku.lower(), 0) + 1
+        p["chave"] = f"{sku}#{vistos[sku.lower()]}"
+    return pecas
+
+
+async def _tags(session: AsyncSession) -> list[str]:
+    from app.services.sku_tag_envio import tags_de_envio
+
+    return await tags_de_envio(session)
+
+
+def armazens_da_lista(tags: Sequence[str]) -> list[str]:
+    """Os armazéns: as tags da lista Tag de envio que começam com ponto, A–Z."""
+    return sorted({t for t in tags if t.startswith(".")})
+
+
+def _fica_no_geral(codigo: str, centro: str | None) -> bool:
+    return (centro or "") in ("Mala", "Eletro") or bool(re.fullmatch(r"z\d{4,}", codigo or ""))
+
+
+def armazens_da_peca(codigo: str, centro: str | None, tags: Sequence[str]) -> list[str]:
+    """PURA. Para onde o Resolvido pode entrar: mala e eletro só .cd (o saldo mora no próprio
+    código); o z da Devolução, no próprio código ("geral"); o resto (celular, acessório) em todo
+    armazém menos .cd e .dv."""
+    if (centro or "") in ("Mala", "Eletro"):
+        return [ARMAZEM_MALA]
+    if re.fullmatch(r"z\d{4,}", codigo or ""):
+        return [GERAL]
+    return [a for a in armazens_da_lista(tags) if a not in SO_MALA_ELETRO]
+
+
+def codigo_da_entrada(codigo: str, armazem: str, centro: str | None) -> str:
+    """PURA. O código que a Entrada manda ao Estoque: o número sem tag + o armazém (o ERP põe a
+    unidade no armazém do mesmo produto e o abre se preciso; pedido_manutencao.registro_do_armazem
+    é a tradução); mala, eletro e z, o próprio código."""
+    if _fica_no_geral(codigo, centro) or armazem == GERAL:
+        return codigo
+    return pm.registro_do_armazem(codigo, armazem)
+
+
+def estado_no_estoque(codigo: str, estoque: Mapping[str, pm.NoEstoque] | None) -> str | None:
+    """ativo | inativo | excluido | sem_cadastro (None sem a leitura)."""
+    if estoque is None:
+        return None
+    p = estoque.get(codigo.lower())
+    if p is None:
+        return "sem_cadastro"
+    if p.ativo:
+        return "ativo"
+    return "excluido" if p.excluido else "inativo"
+
+
+def registro_com_tag_parado(
+    codigo: str, estoque: Mapping[str, pm.NoEstoque] | None, tags: Sequence[str]
+) -> str | None:
+    """PURA. Sem o código sem tag no Estoque: o registro COM tag do mesmo número que está
+    inativo ou excluído (a forma antiga). Ele nunca é reabilitado (REGRA SEM TAG)."""
+    if estoque is None or estoque.get(codigo.lower()) is not None:
+        return None
+    for t in armazens_da_lista(tags):
+        p = estoque.get(pm.registro_do_armazem(codigo, t).lower())
+        if p is not None and not p.ativo:
+            return p.sku or pm.registro_do_armazem(codigo, t)
+    return None
+
+
+def proximo_da_serie(codigo: str, existentes: Iterable[str], *, manter_tamanho: bool) -> str | None:
+    """PURA. O código seguinte da série do código da peça: as letras do começo + o maior número já
+    usado nelas + 1, com os mesmos dígitos (a003 → a031 se a030 é o maior). Mala/eletro guardam o
+    tamanho do fim (b098.20 → b099.20). None = o código não tem série (sem letras + número)."""
+    m = re.fullmatch(r"([a-z]+)(\d+)(\..*)?", (codigo or "").strip().lower())
+    if not m:
+        return None
+    letras, digitos, resto = m.group(1), m.group(2), m.group(3) or ""
+    padrao = re.compile(rf"{re.escape(letras)}(\d+)(\..*)?")
+    maior = int(digitos)
+    for c in existentes:
+        mm = padrao.fullmatch((c or "").strip().lower())
+        if mm:
+            maior = max(maior, int(mm.group(1)))
+    novo = f"{letras}{str(maior + 1).zfill(len(digitos))}"
+    return novo + (resto if manter_tamanho else "")
+
+
+# ------------------------------------------------------------------ a saída (GET e respostas)
+
+
+def peca_out(row: Devolution, tags: Sequence[str]) -> dict[str, Any]:
+    sit = row.peca_situacao_id
+    valor = dinheiro(row.peca_valor_cobrar)
+    return {
+        "id": str(row.id),
+        "chave": _chave_da_linha(row),
+        "codigo": codigo_da_linha(row, tags),
+        "nome": (row.produtos or "").strip() or None,
+        "custo": float(row.peca_custo) if row.peca_custo is not None else None,
+        "situacao": {"id": int(sit), "nome": NOMES.get(int(sit), str(sit))} if sit else None,
+        "detalhe": detalhe_da_peca(row),
+        "valor_cobrar": float(valor) if valor is not None else None,
+        "fabrica": row.peca_fabrica,
+        "chegou": row.peca_chegou,
+        "servicos": row.peca_servicos or [],
+        "armazem": row.peca_armazem,
+        "produto_veio": row.peca_produto_veio,
+    }
+
+
+def _chave_da_linha(row: Devolution) -> str | None:
+    """A chave guardada na peça: "sku#n" fica no fim da peca_chave ("<envio>|<sku#n>")."""
+    c = row.peca_chave or ""
+    return c.split("|", 1)[1] if "|" in c else None
+
+
+async def pecas_salvas(session: AsyncSession, numero: str) -> list[dict[str, Any]]:
+    """As peças gravadas por aqui (para o painel da E), na ordem; [] = pedido sem peças."""
+    linhas = [r for r in await linhas_do_pedido(session, numero) if r.peca_situacao_id is not None]
+    if not linhas:
+        return []
+    tags = await _tags(session)
+    return [peca_out(r, tags) for r in linhas]
+
+
+async def _responsaveis(session: AsyncSession) -> list[dict[str, str]]:
+    rows = await session.execute(
+        select(User.id, User.name, User.email).where(User.status == UserStatus.ACTIVE)
+    )
+    out = [
+        {"id": str(r.id), "nome": (r.name or "").strip() or (r.email or "").strip()}
+        for r in rows
+    ]
+    out.sort(key=lambda u: u["nome"].casefold())
+    return out
+
+
+async def _disponiveis(entradas: Sequence[str]) -> dict[str, int | None]:
+    """{código da entrada: Disponível} pelo ERP (GET /estoque/disponivel). Não aberto: 0; falhou:
+    None. Só para a janela (o Salvar não depende disto)."""
+    if not entradas:
+        return {}
+
+    async def um(erp: httpx.AsyncClient, sku: str) -> tuple[str, int | None]:
+        try:
+            r = await erp.get("/api/erp-local/estoque/disponivel", params={"sku": sku})
+            if r.status_code in (404, 409, 422):
+                return sku, 0
+            r.raise_for_status()
+            return sku, int(r.json().get("disponivel") or 0)
+        except Exception:  # noqa: BLE001 — sem o número, a janela mostra "—"
+            return sku, None
+
+    try:
+        async with devolucao_erp._erp() as erp:
+            pares = await asyncio.wait_for(
+                asyncio.gather(*(um(erp, s) for s in dict.fromkeys(entradas))),
+                TIMEOUT_DISPONIVEL,
+            )
+    except Exception:  # noqa: BLE001
+        return dict.fromkeys(entradas)
+    return dict(pares)
+
+
+async def previa(session: AsyncSession, numero: str, *, pode: bool) -> dict[str, Any]:
+    """GET /api/pedidos-venda/{numero}/devolucao (a janela D). Só lê."""
+    p = await _pedido(session, numero)
+    if p is None:
+        raise PecaRecusada(404, "pedido_nao_encontrado")
+    linhas = await linhas_do_pedido(session, numero)
+    salvas = [r for r in linhas if r.peca_situacao_id is not None]
+    tags = await _tags(session)
+    vendidas = await _pecas_vendidas(session, numero)
+    estoque = await pm.ler_estoque() if vendidas else {}
+    centros = await pm.centros_das_pecas(session, [(v.get("sku") or "") for v in vendidas])
+    servicos = await pm.servicos_do_cadastro(session)
+    motivo = None
+    if not pode:
+        motivo = MSG["sem_permissao"]
+    elif salvas:
+        motivo = MSG["ja_salva"]
+    elif linhas:
+        motivo = MSG["lancada_na_tela_antiga"]
+    elif p.situacao != AGUARDANDO:
+        motivo = MSG["nao_aguardando"]
+    elif not vendidas:
+        motivo = MSG["sem_pecas"]
+
+    por_chave = {_chave_da_linha(r): r for r in salvas}
+    existentes = list((estoque or {}).keys())
+    pecas: list[dict[str, Any]] = []
+    entradas: list[str] = []
+    planos: list[tuple[dict[str, Any], list[tuple[str, str]]]] = []
+    for v in vendidas:
+        sku = (v.get("sku") or "").strip()
+        codigo = codigo_sem_tag(sku, tags)
+        centro = centros.get(sku)
+        cc = pm.codigo_e_custo(sku, 1, v.get("custo_produto"), estoque, tags)
+        estado = estado_no_estoque(codigo, estoque)
+        aviso = None
+        if estado in ("inativo", "excluido"):
+            palavra = "excluído" if estado == "excluido" else "inativo"
+            aviso = (
+                f"{codigo} está {palavra}. Ao salvar ele volta ativo, com Vendas = Sim, "
+                "no mesmo código"
+            )
+        elif estado == "sem_cadastro" and (tag := registro_com_tag_parado(codigo, estoque, tags)):
+            aviso = f"{tag} está parado no Estoque e tem tag no código: não volta pelo Resolvido."
+        arms = armazens_da_peca(codigo, centro, tags)
+        destinos = [(a, codigo_da_entrada(codigo, a, centro)) for a in arms]
+        entradas += [e for _a, e in destinos]
+        salva = por_chave.get(v["chave"])
+        item = {
+            "chave": v["chave"],
+            "codigo": codigo,
+            "nome": (v.get("produtos") or "").strip() or cc.codigo,
+            "custo": cc.custo if cc.caso != "sem_leitura" else None,
+            "celular": (centro or "Celular") == "Celular",
+            "situacao": None,
+            "detalhe": "",
+            "valor_cobrar": None,
+            "estoque": estado,
+            "aviso": aviso,
+            "armazens": [],
+            "codigo_sugerido": proximo_da_serie(
+                codigo, existentes, manter_tamanho=(centro or "") in ("Mala", "Eletro")
+            ),
+        }
+        if salva is not None:
+            item.update({k: w for k, w in peca_out(salva, tags).items() if k != "nome"})
+        pecas.append(item)
+        planos.append((item, destinos))
+    disp = await _disponiveis(entradas) if motivo is None and estoque is not None else {}
+    for item, destinos in planos:
+        item["armazens"] = [{"armazem": a, "disponivel": disp.get(e)} for a, e in destinos]
+    video = next((r.link_abertura for r in linhas if (r.link_abertura or "").strip()), None)
+    return {
+        "numero": numero,
+        "pedido_marketplace": p.pedido_marketplace
+        or next((v.get("pedido_marketplace") for v in vendidas), None),
+        "conta": next((v.get("conta") for v in vendidas), None),
+        "situacao": (
+            {"id": p.situacao, "nome": NOMES.get(p.situacao) or str(p.situacao)}
+            if p.situacao
+            else None
+        ),
+        "pode_salvar": motivo is None,
+        "motivo": motivo,
+        "salva": bool(salvas),
+        "video": video,
+        "responsaveis": await _responsaveis(session),
+        "servicos": [
+            {"nome": s.nome, "valor_maximo": _maximo_float(s)} for s in servicos
+        ],
+        "estoque_ok": estoque is not None,
+        "pecas": pecas,
+    }
+
+
+def _maximo_float(s: Any) -> float | None:
+    m = getattr(s, "valor_maximo", None)
+    return float(m) if m is not None else None
+
+
+# ------------------------------------------------------------------ o recálculo pela pior
+
+
+async def _gravar_historico(
+    session: AsyncSession,
+    p: Pedido,
+    de: int | None,
+    para: int,
+    *,
+    usuario_id: UUID | None,
+    usuario_nome: str | None,
+    observacao: str,
+) -> None:
+    from app.services.pedido_situacao_historico import _conferir
+
+    fora, acoes = await _conferir(session, de, int(para)) if de != para else (False, None)
+    session.add(
+        PedidoSituacaoHistorico(
+            bling_id=int(p.bling_id),
+            numero=p.numero,
+            de_id=de,
+            para_id=int(para),
+            quando=datetime.now(UTC),
+            usuario_id=usuario_id,
+            usuario_nome=(usuario_nome or "").strip() or "Devolução",
+            observacao=observacao[:2000],
+            fora_da_tabela=bool(fora),
+            acoes_previstas=acoes,
+            origem=ORIGEM_DAVINCI,
+        )
+    )
+
+
+async def recalcular_pedido(
+    session: AsyncSession,
+    numero: str,
+    *,
+    usuario_id: UUID | None = None,
+    usuario_nome: str | None = None,
+    observacao: str | None = None,
+    so_estas: Sequence[Devolution] | None = None,
+) -> dict[str, Any] | None:
+    """A situação do pedido pela pior peça: espelho + uma linha no histórico (origem DaVinci). A
+    pior não mudou: a linha fica com de = para ("só observação"). Sem commit. Sem Bling.
+    `so_estas` = as peças que a Observação cita (padrão: todas). Sem peça: None."""
+    await session.flush()
+    p = await _pedido(session, numero)
+    if p is None or p.bling_id is None:
+        return None
+    linhas = [r for r in await linhas_do_pedido(session, numero) if r.peca_situacao_id is not None]
+    if not linhas:
+        return None
+    tags = await _tags(session)
+    para = pior_situacao(r.peca_situacao_id for r in linhas)
+    if para is None:
+        return None
+    citar = list(so_estas) if so_estas is not None else linhas
+    obs = observacao_do_pedido([(codigo_da_linha(r, tags), r.peca_situacao_id) for r in citar])
+    extra = (observacao or "").strip()
+    if extra:
+        obs = f"{obs} · {extra}"
+    de = p.situacao
+    if de != para:
+        await espelho_situacao.adiantar_situacao(session, p.bling_id, para)
+    await _gravar_historico(
+        session, p, de, para, usuario_id=usuario_id, usuario_nome=usuario_nome, observacao=obs
+    )
+    pior = next(
+        (codigo_da_linha(r, tags) for r in linhas if r.peca_situacao_id == para), None
+    )
+    logger.info("devolucao_pecas.recalculado", numero=numero, de=de, para=para)
+    return {
+        "de": de,
+        "para": para,
+        "nome": NOMES.get(para, str(para)),
+        "mudou": de != para,
+        "observacao": obs,
+        "pior_peca": pior,
+        "situacao": {"id": para, "nome": NOMES.get(para, str(para))},
+    }
+
+
+# ------------------------------------------------------------------ o Estoque (ERP)
+
+
+async def _entrada(sku: str, observacao: str, chave: str) -> None:
+    """Entrada de 1 no Estoque (o ERP abre o armazém se preciso). Recusa → 409; fora → 503."""
+    try:
+        async with devolucao_erp._erp() as erp:
+            r = await erp.post(
+                "/api/erp-local/estoque/entradas",
+                headers={"Idempotency-Key": chave[:200]},
+                json={"sku": sku, "quantidade": 1, "observacao": observacao[:500]},
+            )
+    except httpx.HTTPError as e:
+        logger.warning("devolucao_pecas.entrada_fora", sku=sku, erro=type(e).__name__)
+        raise PecaRecusada(503, "estoque_fora") from e
+    if r.status_code >= 500:
+        raise PecaRecusada(503, "estoque_fora")
+    if r.status_code >= 400:
+        try:
+            corpo = r.json()
+        except ValueError:
+            corpo = {}
+        msg = str((corpo or {}).get("message") or (corpo or {}).get("detail") or r.text)[:300]
+        raise PecaRecusada(
+            409, "estoque_recusou", f"O Estoque recusou a entrada de {sku}: {msg}. Nada foi gravado."
+        )
+    logger.info("devolucao_pecas.entrada", sku=sku, observacao=observacao)
+
+
+async def _reabilitar(codigo: str) -> None:
+    from app.services import manutencao_finalizar as mf
+
+    try:
+        await mf.reabilitar_no_erp(codigo)
+    except mf.RecusaError as e:
+        raise PecaRecusada(e.status, e.code, e.message) from e
+
+
+async def _vendas_sim(session: AsyncSession, codigo: str, usuario_id: UUID | None) -> None:
+    """Vendas = Sim no cadastro do DaVinci do número (produto_regras), sem mexer no resto."""
+    from app.services.produto_regras import sku_base
+
+    base = sku_base(codigo, [])
+    stmt = pg_insert(ProdutoRegra).values(sku_base=base, vendas=True, atualizado_por=usuario_id)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[ProdutoRegra.sku_base],
+        set_={
+            "vendas": True,
+            "vendas_desligado_pelo_sistema_em": None,
+            "atualizado_por": usuario_id,
+            "atualizado_em": func.now(),
+        },
+        where=ProdutoRegra.vendas.is_(False),
+    )
+    await session.execute(stmt)
+
+
+async def _criar_produto_veio(user: User, corpo: dict[str, Any], sku: str, chave: str) -> str:
+    """O produto que veio no lugar, pelo Novo produto (Ativo, Vendas = Sim), numa sessão à parte
+    (o cadastro do DaVinci dá commit). Devolve o código."""
+    from app.db import session_scope
+    from app.services import produto_incluir
+
+    try:
+        async with session_scope() as s:
+            feito = await produto_incluir.criar(s, user, {**corpo, "sku": sku}, chave[:200])
+    except produto_incluir.RecusaError as e:
+        status = getattr(e, "status", 422)
+        code = getattr(e, "code", "produto_recusado")
+        raise PecaRecusada(
+            503 if status == 503 else 409 if status == 409 else 422,
+            "estoque_fora" if status == 503 else code,
+            f"Produto que veio: {getattr(e, 'message', str(e))}",
+        ) from e
+    return str(feito.get("sku_abrir") or sku).strip().lower()
+
+
+# ------------------------------------------------------------------ o plano de cada peça
+
+
+@dataclass
+class Plano:
+    chave: str
+    venda: dict[str, Any]
+    codigo: str
+    centro: str | None
+    situacao_id: int
+    fabrica: bool | None = None
+    servicos: list[dict[str, Any]] = field(default_factory=list)
+    armazem: str | None = None
+    entrada_sku: str | None = None
+    reabilitar: bool = False
+    produto_veio: dict[str, Any] | None = None
+    produto_veio_sku: str | None = None
+    custo: Decimal | None = None
+
+
+def _bool(v: Any) -> bool | None:
+    return v if isinstance(v, bool) else None
+
+
+def _servicos_validos(
+    bruto: Any, cadastro: Sequence[Any], codigo: str
+) -> list[dict[str, Any]]:
+    if not isinstance(bruto, list) or not bruto:
+        raise _falta(f"os serviços de {codigo}.")
+    if not cadastro:
+        raise _falta("cadastre os serviços em Cadastros › Pedidos › Serviços.")
+    por_nome = {str(s.nome).strip().casefold(): s for s in cadastro}
+    out: list[dict[str, Any]] = []
+    vistos: set[str] = set()
+    for s in bruto:
+        if not isinstance(s, dict):
+            raise _falta(f"os serviços de {codigo}.")
+        nome = str(s.get("nome") or "").strip()
+        cad = por_nome.get(nome.casefold())
+        if cad is None:
+            raise PecaRecusada(422, "falta", f'"{nome}" não está no cadastro de Serviços.')
+        if nome.casefold() in vistos:
+            raise PecaRecusada(422, "falta", f"{cad.nome} repetido em {codigo}.")
+        vistos.add(nome.casefold())
+        try:
+            valor = dinheiro(s.get("valor"))
+        except ValueError:
+            valor = None
+        if valor is None or valor <= 0:
+            raise _falta(f"o valor de {cad.nome} em {codigo}.")
+        maximo = getattr(cad, "valor_maximo", None)
+        if maximo is not None and valor > Decimal(str(maximo)):
+            raise PecaRecusada(
+                422, "falta", f"{cad.nome}: máximo R$ {brl(Decimal(str(maximo)))}"
+            )
+        out.append({"nome": cad.nome, "valor": float(valor)})
+    return out
+
+
+def _plano_da_peca(
+    venda: dict[str, Any],
+    pedido: Mapping[str, Any],
+    *,
+    chegou: bool,
+    situacao_sem_chegar: int | None,
+    tags: Sequence[str],
+    centro: str | None,
+    estoque: Mapping[str, pm.NoEstoque],
+    cadastro: Sequence[Any],
+) -> Plano:
+    """Confere a escolha de UMA peça (sem gravar nada). `pedido` = o que veio no corpo para a
+    peça ({} quando chegou = Não)."""
+    sku = (venda.get("sku") or "").strip()
+    codigo = codigo_sem_tag(sku, tags)
+    sit = situacao_sem_chegar if not chegou else _int(pedido.get("situacao_id"))
+    if sit is None:
+        raise _falta(f"o que fazer com {codigo}.")
+    validas = COM_CHEGOU if chegou else SEM_CHEGOU
+    if sit not in validas:
+        nome = NOMES.get(sit, str(sit))
+        quando = "só quando o pacote chegou" if chegou is False else "só quando o pacote não chegou"
+        raise PecaRecusada(422, "falta", f"{nome} {quando} ({codigo}).")
+    plano = Plano(chave=venda["chave"], venda=venda, codigo=codigo, centro=centro, situacao_id=sit)
+    if chegou and sit in PEDEM_FABRICA:
+        plano.fabrica = _bool(pedido.get("fabrica"))
+        if plano.fabrica is None:
+            raise _falta(f'"Foi defeito de fábrica?" de {codigo}.')
+    if sit == MANUTENCAO:
+        plano.servicos = _servicos_validos(pedido.get("servicos"), cadastro, codigo)
+    if sit == RESOLVIDO:
+        plano.armazem = _armazem_valido(pedido.get("armazem"), codigo, centro, tags)
+        estado = estado_no_estoque(codigo, estoque)
+        if estado == "sem_cadastro":
+            tag = registro_com_tag_parado(codigo, estoque, tags)
+            if tag:
+                raise PecaRecusada(
+                    409,
+                    "codigo_com_tag",
+                    f"O {tag} está parado no Estoque e tem tag no código: não dá para "
+                    "reabilitar. Ajuste no Estoque antes de salvar. Nada foi gravado.",
+                )
+            raise PecaRecusada(
+                409, "sem_cadastro", f"O {codigo} não tem cadastro no Estoque. Nada foi gravado."
+            )
+        plano.reabilitar = estado in ("inativo", "excluido")
+        plano.entrada_sku = codigo_da_entrada(codigo, plano.armazem, centro)
+    if sit == PERDIMENTO and chegou and isinstance(pedido.get("produto_veio"), dict):
+        corpo = dict(pedido["produto_veio"])
+        plano.armazem = _armazem_valido(corpo.pop("armazem", None), codigo, centro, tags)
+        corpo.pop("sku", None)
+        plano.produto_veio = corpo
+    custo = pm.codigo_e_custo(sku, 1, venda.get("custo_produto"), estoque, tags).custo
+    plano.custo = dinheiro(custo) if custo is not None else None
+    precisa_custo = (not chegou and sit in (PERDIMENTO, PROBLEMAS)) or (
+        chegou and sit == PERDIMENTO and plano.fabrica is False
+    )
+    if precisa_custo and plano.custo is None:
+        raise PecaRecusada(
+            422, "falta", f"o custo de {codigo} no Estoque › Produtos (o chamado cobra o custo)."
+        )
+    return plano
+
+
+def _armazem_valido(bruto: Any, codigo: str, centro: str | None, tags: Sequence[str]) -> str:
+    arm = str(bruto or "").strip().lower()
+    if not arm:
+        raise _falta(f"o armazém de {codigo}.")
+    opcoes = armazens_da_peca(codigo, centro, tags)
+    if arm not in opcoes:
+        if arm in SO_MALA_ELETRO and (centro or "Celular") not in ("Mala", "Eletro"):
+            raise PecaRecusada(422, "falta", f"Celular nunca vai para {arm} ({codigo}).")
+        raise PecaRecusada(422, "falta", f"Escolha um dos armazéns da janela para {codigo}.")
+    return arm
+
+
+# ------------------------------------------------------------------ o Salvar da janela
+
+
+async def _resultado(
+    session: AsyncSession, numero: str, *, repetido: bool, rec: dict | None, chamado: Any
+) -> dict[str, Any]:
+    tags = await _tags(session)
+    linhas = [r for r in await linhas_do_pedido(session, numero) if r.peca_situacao_id is not None]
+    p = await _pedido(session, numero)
+    sit = p.situacao if p else None
+    pecas = [peca_out(r, tags) for r in linhas]
+    cobrar = [
+        {"chave": x["chave"], "codigo": x["codigo"], "valor": x["valor_cobrar"]}
+        for x in pecas
+        if (x["valor_cobrar"] or 0) > 0
+    ]
+    return {
+        "numero": numero,
+        "repetido": repetido,
+        "situacao": {"id": sit, "nome": NOMES.get(sit or 0, str(sit))} if sit else None,
+        "observacao": (rec or {}).get("observacao")
+        or observacao_do_pedido([(codigo_da_linha(r, tags), r.peca_situacao_id) for r in linhas]),
+        "pecas": pecas,
+        "cobrar": {
+            "total": float(sum((Decimal(str(c["valor"])) for c in cobrar), Decimal("0.00"))),
+            "pecas": cobrar,
+        },
+        "chamado": chamado,
+    }
+
+
+def _video(bruto: Any) -> str | None:
+    v = str(bruto or "").strip()
+    if not v:
+        return None
+    if len(v) > VIDEO_MAX or not re.match(r"^https?://\S+$", v, re.IGNORECASE):
+        raise PecaRecusada(422, "falta", "o link do vídeo da devolução (começa com http).")
+    return v
+
+
+async def salvar(
+    session: AsyncSession, numero: str, corpo: Mapping[str, Any], *, chave: str, user: User
+) -> dict[str, Any]:
+    """O Salvar da janela "Devolução do pedido N" (rota em routers/pedido_devolucao.py).
+    Ordem: trava o pedido; a mesma chave de novo devolve o gravado; confere TUDO (o Estoque só é
+    lido); depois o Estoque (reabilita, cria o produto que veio, dá as entradas); por fim grava
+    as peças, a situação pela pior e chama o gancho da C, e dá o commit. Recusa = nada gravado."""
+    numero = (numero or "").strip()
+    chave = (chave or "").strip()
+    if not chave:
+        raise PecaRecusada(422, "sem_chave")
+    usuario_id = user.id
+    usuario_nome = (user.name or "").strip() or (user.email or "").strip() or str(user.id)
+    await _lock(session, numero)
+    p = await _pedido(session, numero)
+    if p is None:
+        raise PecaRecusada(404, "pedido_nao_encontrado")
+    linhas = await linhas_do_pedido(session, numero)
+    salvas = [r for r in linhas if r.peca_situacao_id is not None]
+    if salvas:
+        if all((r.peca_chave or "").split("|", 1)[0] == chave for r in salvas):
+            return await _resultado(session, numero, repetido=True, rec=None, chamado=None)
+        raise PecaRecusada(409, "ja_salva")
+    if linhas:
+        raise PecaRecusada(409, "lancada_na_tela_antiga")
+    if p.situacao != AGUARDANDO:
+        raise PecaRecusada(409, "nao_aguardando")
+
+    # ---- o corpo
+    resp_id = corpo.get("responsavel_id")
+    try:
+        resp_uuid = UUID(str(resp_id)) if resp_id else None
+    except ValueError:
+        resp_uuid = None
+    if resp_uuid is None:
+        raise _falta("o responsável pela devolução.")
+    responsavel = await session.get(User, resp_uuid)
+    if responsavel is None or responsavel.status != UserStatus.ACTIVE:
+        raise _falta("o responsável pela devolução (um usuário ativo).")
+    chegou = _bool(corpo.get("chegou"))
+    if chegou is None:
+        raise _falta('"O pacote chegou?".')
+    video = _video(corpo.get("video"))
+    if chegou and not video:
+        raise _falta("o vídeo da devolução.")
+    sem_chegar = None
+    if not chegou:
+        sem_chegar = _int(corpo.get("o_que_aconteceu"))
+        if sem_chegar is None:
+            raise _falta('"O que aconteceu?".')
+
+    vendidas = await _pecas_vendidas(session, numero)
+    if not vendidas:
+        raise PecaRecusada(409, "sem_pecas")
+    pedidas: dict[str, Mapping[str, Any]] = {}
+    for x in corpo.get("pecas") or []:
+        if not isinstance(x, dict) or not str(x.get("chave") or "").strip():
+            raise PecaRecusada(409, "pecas_mudaram")
+        k = str(x["chave"]).strip()
+        if k in pedidas:
+            raise PecaRecusada(409, "pecas_mudaram")
+        pedidas[k] = x
+    chaves = [v["chave"] for v in vendidas]
+    if chegou and set(pedidas) != set(chaves):
+        raise PecaRecusada(409, "pecas_mudaram")
+    if not chegou and pedidas and not set(pedidas) <= set(chaves):
+        raise PecaRecusada(409, "pecas_mudaram")
+
+    tags = await _tags(session)
+    estoque = await pm.ler_estoque()
+    if estoque is None:
+        raise PecaRecusada(503, "estoque_fora")
+    centros = await pm.centros_das_pecas(session, [(v.get("sku") or "") for v in vendidas])
+    cadastro = await pm.servicos_do_cadastro(session)
+    planos = [
+        _plano_da_peca(
+            v,
+            pedidas.get(v["chave"], {}),
+            chegou=chegou,
+            situacao_sem_chegar=sem_chegar,
+            tags=tags,
+            centro=centros.get((v.get("sku") or "").strip()),
+            estoque=estoque,
+            cadastro=cadastro,
+        )
+        for v in vendidas
+    ]
+    obs_mov = f"Devolução pedido {numero}"
+
+    # ---- o Estoque (nada no DaVinci ainda)
+    for pl in planos:
+        if pl.reabilitar:
+            await _reabilitar(pl.codigo)
+    existentes = list(estoque.keys())
+    for pl in planos:
+        if pl.produto_veio is not None:
+            novo = proximo_da_serie(
+                pl.codigo, existentes, manter_tamanho=(pl.centro or "") in ("Mala", "Eletro")
+            )
+            if novo is None:
+                raise PecaRecusada(
+                    422, "falta", f"O código de {pl.codigo} não tem série para o produto que veio."
+                )
+            pl.produto_veio_sku = await _criar_produto_veio(
+                user, pl.produto_veio, novo, f"devolucao-peca:{numero}:{pl.chave}:novo:{chave}"
+            )
+            existentes.append(pl.produto_veio_sku)
+            pl.entrada_sku = codigo_da_entrada(pl.produto_veio_sku, pl.armazem or GERAL, pl.centro)
+    entradas_feitas: list[str] = []
+    for pl in planos:
+        if pl.entrada_sku:
+            await _entrada(
+                pl.entrada_sku, obs_mov, f"devolucao-peca:{numero}:{pl.chave}:{pl.entrada_sku}"
+            )
+            entradas_feitas.append(pl.entrada_sku)
+
+    # ---- o DaVinci
+    agora = datetime.now(UTC)
+    novas: list[Devolution] = []
+    for pl in planos:
+        v = pl.venda
+        row = Devolution(
+            data=v.get("data"),
+            pedido_bling=numero,
+            pedido_marketplace=v.get("pedido_marketplace") or p.pedido_marketplace,
+            conta=v.get("conta") or "Sem loja",
+            sku=(v.get("sku") or "").strip() or None,
+            produtos=v.get("produtos"),
+            custo_produto=float(pl.custo) if pl.custo is not None else None,
+            quantidade=1,
+            link_abertura=video if chegou else None,
+            peca_situacao_id=pl.situacao_id,
+            peca_chegou=chegou,
+            peca_fabrica=pl.fabrica,
+            peca_armazem=pl.armazem,
+            peca_entrada_sku=pl.entrada_sku,
+            peca_entrada_em=agora if pl.entrada_sku else None,
+            peca_produto_veio=pl.produto_veio_sku,
+            peca_custo=pl.custo,
+            peca_responsavel_id=resp_uuid,
+            peca_salva_em=agora,
+            peca_salva_por=usuario_id,
+            peca_chave=f"{chave}|{pl.chave}",
+        )
+        gravar_servicos(row, pl.servicos)
+        session.add(row)
+        novas.append(row)
+    for pl in planos:
+        if pl.reabilitar:
+            await _vendas_sim(session, pl.codigo, usuario_id)
+    rec = await recalcular_pedido(
+        session, numero, usuario_id=usuario_id, usuario_nome=usuario_nome
+    )
+    chamado = await depois_de_gravar(session, numero, pecas=novas, motivo="salvar")
+    await session.commit()
+    logger.info(
+        "devolucao_pecas.salva",
+        numero=numero,
+        pecas=len(novas),
+        entradas=entradas_feitas,
+        situacao=(rec or {}).get("para"),
+    )
+    return await _resultado(session, numero, repetido=False, rec=rec, chamado=chamado)
+
+
+# ------------------------------------------------------------------ uma peça (E) e a Manutenção (F)
+
+
+async def _peca(session: AsyncSession, numero: str, peca_id: Any) -> Devolution:
+    linhas = [r for r in await linhas_do_pedido(session, numero) if r.peca_situacao_id is not None]
+    alvo = str(peca_id or "").strip()
+    for r in linhas:
+        if str(r.id) == alvo or _chave_da_linha(r) == alvo:
+            return r
+    raise PecaRecusada(404, "peca_nao_encontrada")
+
+
+async def gravar_peca(
+    session: AsyncSession,
+    numero: str,
+    peca_id: Any,
+    *,
+    situacao_id: int,
+    fabrica: bool | None = None,
+    servicos: Sequence[Mapping[str, Any]] | None = None,
+    armazem: str | None = None,
+    produto_veio: Mapping[str, Any] | None = None,
+    observacao: str | None = None,
+    usuario_id: UUID | None = None,
+    usuario_nome: str | None = None,
+    user: User | None = None,
+) -> dict[str, Any]:
+    """Grava UMA peça (o POST de situação da parte E). As regras da Salvar para a situação nova;
+    recalcula pela pior (Observação "Devolução: a003 Resolvido" + a digitada) e chama o gancho.
+    A peça em Manutenção só sai pela parte F. Sem commit. Recusa = nada gravado."""
+    numero = (numero or "").strip()
+    await _lock(session, numero)
+    row = await _peca(session, numero, peca_id)
+    if row.peca_situacao_id == MANUTENCAO and int(situacao_id) != MANUTENCAO:
+        raise PecaRecusada(409, "em_manutencao")
+    tags = await _tags(session)
+    estoque = await pm.ler_estoque()
+    if estoque is None:
+        raise PecaRecusada(503, "estoque_fora")
+    sku = (row.sku or "").strip()
+    centro = (await pm.centros_das_pecas(session, [sku])).get(sku)
+    cadastro = await pm.servicos_do_cadastro(session)
+    pedido = {
+        "situacao_id": situacao_id,
+        "fabrica": fabrica,
+        "servicos": list(servicos or []),
+        "armazem": armazem,
+        "produto_veio": dict(produto_veio) if produto_veio else None,
+    }
+    venda = {
+        "chave": _chave_da_linha(row) or str(row.id),
+        "sku": sku,
+        "custo_produto": row.custo_produto,
+    }
+    sit = _int(situacao_id)
+    if sit not in DA_PECA or sit == ENTREGUE:
+        raise PecaRecusada(
+            422, "falta", "Entregue é só para o pedido todo (pelo Iniciar)."
+            if sit == ENTREGUE
+            else "a situação da peça."
+        )
+    # Manutenção e Resolvido: a peça está aqui (chegou). Problemas: não chegou. Perdimento: como
+    # estava (o cliente ficou com ela, ou chegou e se perdeu).
+    chegou = True if sit in (MANUTENCAO, RESOLVIDO) else False if sit == PROBLEMAS else bool(
+        row.peca_chegou
+    )
+    pl = _plano_da_peca(
+        venda,
+        pedido,
+        chegou=chegou,
+        situacao_sem_chegar=sit,
+        tags=tags,
+        centro=centro,
+        estoque=estoque,
+        cadastro=cadastro,
+    )
+    if pl.reabilitar:
+        await _reabilitar(pl.codigo)
+    if pl.produto_veio is not None:
+        if user is None:
+            raise PecaRecusada(422, "falta", "quem cadastra o produto que veio.")
+        novo = proximo_da_serie(
+            pl.codigo, estoque.keys(), manter_tamanho=(centro or "") in ("Mala", "Eletro")
+        )
+        if novo is None:
+            raise PecaRecusada(
+                422, "falta", f"O código de {pl.codigo} não tem série para o produto que veio."
+            )
+        pl.produto_veio_sku = await _criar_produto_veio(
+            user, pl.produto_veio, novo, f"devolucao-peca:{numero}:{venda['chave']}:novo:{row.id}"
+        )
+        pl.entrada_sku = codigo_da_entrada(pl.produto_veio_sku, pl.armazem or GERAL, centro)
+    if pl.entrada_sku:
+        await _entrada(
+            pl.entrada_sku,
+            f"Devolução pedido {numero}",
+            f"devolucao-peca:{numero}:{venda['chave']}:{pl.entrada_sku}",
+        )
+    agora = datetime.now(UTC)
+    row.peca_situacao_id = pl.situacao_id
+    row.peca_chegou = chegou
+    row.peca_fabrica = pl.fabrica
+    if pl.armazem is not None:
+        row.peca_armazem = pl.armazem
+    if pl.entrada_sku:
+        row.peca_entrada_sku = pl.entrada_sku
+        row.peca_entrada_em = agora
+    if pl.produto_veio_sku:
+        row.peca_produto_veio = pl.produto_veio_sku
+    if pl.custo is not None and pl.situacao_id in (PERDIMENTO, PROBLEMAS):
+        row.peca_custo = pl.custo
+        row.custo_produto = float(pl.custo)
+    row.peca_salva_em = agora
+    row.peca_salva_por = usuario_id
+    gravar_servicos(row, pl.servicos if pl.situacao_id == MANUTENCAO else row.peca_servicos)
+    if pl.reabilitar:
+        await _vendas_sim(session, pl.codigo, usuario_id)
+    rec = await recalcular_pedido(
+        session,
+        numero,
+        usuario_id=usuario_id,
+        usuario_nome=usuario_nome,
+        observacao=observacao,
+        so_estas=[row],
+    )
+    chamado = await depois_de_gravar(session, numero, pecas=[row], motivo="peca")
+    return {**(rec or {}), "peca": peca_out(row, tags), "chamado": chamado}
+
+
+async def finalizar_manutencao_da_peca(
+    session: AsyncSession,
+    devolution_id: Any,
+    *,
+    usuario_id: UUID | None = None,
+    usuario_nome: str | None = None,
+) -> dict[str, Any]:
+    """A parte F finalizou a Manutenção desta peça: ela vira Resolvido (serviços e valor ficam),
+    o pedido recalcula pela pior e o gancho da C é chamado. Não cria z nem dá entrada. Sem
+    commit. Devolve o dict do recalcular_pedido (`situacao`, `pior_peca`…)."""
+    row = await session.get(Devolution, devolution_id)
+    if row is None or row.peca_situacao_id is None:
+        raise PecaRecusada(404, "peca_nao_encontrada")
+    numero = (row.pedido_bling or "").strip()
+    await _lock(session, numero)
+    if row.peca_situacao_id != MANUTENCAO:
+        raise PecaRecusada(409, "fora_da_manutencao", "Esta peça não está mais em Manutenção.")
+    row.peca_situacao_id = RESOLVIDO
+    row.peca_salva_em = datetime.now(UTC)
+    row.peca_salva_por = usuario_id
+    rec = await recalcular_pedido(
+        session,
+        numero,
+        usuario_id=usuario_id,
+        usuario_nome=usuario_nome,
+        observacao="manutenção finalizada",
+        so_estas=[row],
+    )
+    chamado = await depois_de_gravar(session, numero, pecas=[row], motivo="manutencao")
+    return {**(rec or {}), "chamado": chamado}
