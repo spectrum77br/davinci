@@ -252,20 +252,20 @@ test('M-748 item 2: the Excel takes the marked rows or, without them, the filter
  assert.deepEqual(plain(e.w.__pr.planilhas.at(-1).corpo),[['Mala','2611070MEUH6DQQ',null,-45.9,'Finalizado','Chamado 4455 · Manutenção · troca da roda']]);
 });
 
-test('M-748 item 4 (M-833): + Incluir asks Pedido, Situação, Valor and Observações; the DaVinci answer goes to the top as "Gerar conta"; its refusals show in the window, and different centres of cost bring the Centro de custo field',async()=>{
+test('M-748 item 4 (14/12: without Situação): + Incluir asks Pedido, Valor and Observações; the DaVinci answer goes to the top as "Gerar conta"; its refusals show in the window, and different centres of cost bring the Centro de custo field',async()=>{
  const e=await setup(),d=e.d;await e.entrar();
  await e.click('[data-pr-incluir]');
  const j=e.janela('pr-incluir');
  assert.equal(j.querySelector('h2').textContent,'Incluir reembolso');
- assert.deepEqual([...j.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Pedido *','Situação *','Valor *','Observações']);
- assert.deepEqual([...e.campo(j,'situacao').options].map(o=>[o.value,o.textContent]),[['','Escolha…'],['83953','Entregue'],['84677','Manutenção'],['83956','Perdimento'],['83960','Problemas'],['545902','Resolvido'],['-','— (sem situação)']]);
+ // 14/12/2026 (Marco: "essa situação aqui não é pra estar aqui nessa parte de reembolso"): sem o campo Situação.
+ assert.deepEqual([...j.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Pedido *','Valor *','Observações']);
+ assert.equal(j.querySelector('[data-pr-campo="situacao"]'),null);assert.doesNotMatch(j.textContent,/Situação/);
  assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Incluir']);
- // Sem o pedido ou sem a Situação: a janela diz, sem chamar o DaVinci.
+ // Sem o pedido: a janela diz, sem chamar o DaVinci.
  await e.ir(j);assert.equal(e.erro(j),'Digite o número do pedido.');
- await e.type(e.campo(j,'pedido'),' 2000016301250687 ');await e.ir(j);assert.equal(e.erro(j),'Escolha a Situação do reembolso.');
  assert.equal(e.calls(ROTA,'POST').length,0);
  // A recusa do DaVinci (o valor) aparece na janela, que segue aberta com o que foi digitado.
- e.campo(j,'situacao').value='84677';await e.change(e.campo(j,'situacao'));await e.type(e.campo(j,'valor'),'abc');await e.type(e.campo(j,'observacoes'),' pix ');
+ await e.type(e.campo(j,'pedido'),' 2000016301250687 ');await e.type(e.campo(j,'valor'),'abc');await e.type(e.campo(j,'observacoes'),' pix ');
  e.r.incluir=[422,{detail:{code:'valor_invalido',mensagem:'Valor inválido. Use o formato 1.500,00 ou -50,00.'}}];await e.ir(j);
  assert.equal(e.erro(j),'Valor inválido. Use o formato 1.500,00 ou -50,00.');assert.equal(e.campo(j,'valor').value,'abc');
  // Produtos com centros diferentes: o campo Centro de custo aparece com as opções da recusa.
@@ -274,7 +274,7 @@ test('M-748 item 4 (M-833): + Incluir asks Pedido, Situação, Valor and Observa
  assert.deepEqual([...e.campo(j,'centro_custo_id').options].map(o=>o.textContent),['Escolha…','Mala','Celular']);
  e.campo(j,'centro_custo_id').value='c-cel';await e.change(e.campo(j,'centro_custo_id'));
  e.r.incluir=null;await e.ir(j);
- assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',situacao_id:84677,valor:'-50,00',observacoes:'pix',centro_custo_id:'c-cel'},'o valor vai como foi digitado: quem confere é o DaVinci');
+ assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',situacao_id:null,valor:'-50,00',observacoes:'pix',centro_custo_id:'c-cel'},'o valor vai como foi digitado (quem confere é o DaVinci) e a linha vai sem situação, com a chave no corpo');
  assert.equal(e.janela('pr-incluir'),null);assert.equal(e.ids()[0],'n1');assert.equal(e.texto('n1','Contas'),'Gerar conta');assert.equal(e.contagem(),'7 reembolsos · 0 selecionados');
  assert.equal(e.calls(ROTA,'GET').length,1,'sem ler a lista de novo');
  // 11/12/2026 (Marco): a etapa seguinte é a conta, na janela do pedido — ela abre já em "Gerar conta a pagar" do
@@ -449,7 +449,8 @@ test('11/12: the sales teams (Pedidos de consulta + Reembolso) get the Reembolso
  assert.ok(j.querySelector('[data-pr-estornar-um="r1"]'));assert.ok(j.querySelector('[data-pr-bloco="incluir"]'));
  assert.doesNotMatch(j.querySelector('[data-pr-bloco="incluir"]').textContent,/a janela pede a conta/);
  // Incluir: fica na lista do pedido, com o que foi feito escrito; a etapa da conta não abre e nada de conta é pedido.
- e.campo(j,'situacao').value='-';await e.change(e.campo(j,'situacao'));await e.type(e.campo(j,'valor'),'-25,00');await e.ir(j);
+ assert.equal(j.querySelector('[data-pr-campo="situacao"]'),null,'14/12: sem o campo Situação');
+ await e.type(e.campo(j,'valor'),'-25,00');await e.ir(j);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',situacao_id:null,valor:'-25,00',observacoes:null,centro_custo_id:null});
  assert.equal(j.querySelector('[data-pr-feito]').textContent,'Reembolso incluído.');
  assert.equal(j.querySelector('[data-pr-sub]').textContent,'2 reembolsos · o novo que não foi pago pode ser estornado');
@@ -460,7 +461,8 @@ test('11/12: the sales teams (Pedidos de consulta + Reembolso) get the Reembolso
  await e.click(j.querySelector('[data-pr-cancelar]'));assert.equal(e.janela('pr-pedido'),null);
  // + Incluir da subaba: depois de incluir, a janela do pedido NÃO abre na etapa da conta.
  await e.click('[data-pr-incluir]');const i=e.janela('pr-incluir');
- await e.type(e.campo(i,'pedido'),'261130KQCTTCRB');e.campo(i,'situacao').value='83956';await e.change(e.campo(i,'situacao'));await e.type(e.campo(i,'valor'),'-5,00');await e.ir(i);
+ await e.type(e.campo(i,'pedido'),'261130KQCTTCRB');await e.type(e.campo(i,'valor'),'-5,00');await e.ir(i);
+ assert.equal(e.calls(ROTA,'POST').at(-1).body.situacao_id,null);
  assert.equal(e.janela('pr-incluir'),null);assert.equal(e.janela('pr-pedido'),null);assert.equal(e.notice(),'Reembolso incluído.');
  // O pedido de outra equipe: a frase do DaVinci na janela.
  e.r.doPedido['2000019863142634']=403;
@@ -517,15 +519,14 @@ test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "�
  assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>{const b=tr.children[2].querySelector('button.pv-link');return b?Object.keys(b.dataset)[0]:'';}),['prGerarUm','prContaUm','','']);
  const bloco=j.querySelector('[data-pr-bloco="incluir"]');
  assert.equal(bloco.querySelector('legend').textContent,'Incluir reembolso');
- assert.deepEqual([...bloco.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Situação *','Valor *','Observações','Centro de custo']);
+ assert.deepEqual([...bloco.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Valor *','Observações','Centro de custo'],'14/12: sem o campo Situação');
+ assert.equal(bloco.querySelector('[data-pr-campo="situacao"]'),null);
  assert.equal(bloco.querySelector('.is-lido output').textContent,'Mala','um centro só: só mostra');
  assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Incluir']);
  // Incluir pela janela: grava no pedido clicado, a janela lê de novo e a soma da página também.
  const somas=e.calls('/api/pedidos-venda/reembolso').length;
- await e.ir(j);assert.equal(e.erro(j),'Escolha a Situação do reembolso.');
- assert.deepEqual([...e.campo(j,'situacao').options].map(o=>o.textContent).slice(-1),['— (sem situação)']);
- e.campo(j,'situacao').value='545902';await e.change(e.campo(j,'situacao'));await e.type(e.campo(j,'valor'),'10,00');await e.ir(j);
- assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',situacao_id:545902,valor:'10,00',observacoes:null,centro_custo_id:null});
+ await e.type(e.campo(j,'valor'),'10,00');await e.ir(j);
+ assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',situacao_id:null,valor:'10,00',observacoes:null,centro_custo_id:null});
  // Incluído: a janela fica e passa para a etapa da conta do reembolso que entrou (positivo: a receber, com a
  // plataforma do pedido). "Agora não" volta para a lista, com o reembolso como "Gerar conta".
  assert.equal(e.janela('pr-pedido'),j,'a janela fica');assert.equal(j.querySelector('[data-pr-sub]').textContent,'Reembolso incluído. Gerar conta a receber');
@@ -566,7 +567,7 @@ test('M-751: Estornar in the window asks first (Voltar returns to the list, Esc 
  const v=e.janela('pr-pedido');
  assert.equal(v.querySelector('[data-pr-sub]').textContent,'Sem reembolso: inclua abaixo');assert.equal(v.querySelector('.pr-tabela'),null);
  assert.deepEqual([...e.campo(v,'centro_custo_id').options].map(o=>o.textContent),['Escolha…','Mala','Celular']);
- e.campo(v,'situacao').value='83953';await e.change(e.campo(v,'situacao'));await e.type(e.campo(v,'valor'),'-5,00');await e.ir(v);
+ await e.type(e.campo(v,'valor'),'-5,00');await e.ir(v);
  assert.equal(e.erro(v),'Escolha o Centro de custo.');
  // O pedido que o DaVinci não acha: a janela diz e não deixa incluir.
  await e.click(v.querySelector('[data-pr-fechar]'));e.r.doPedido['2611SEMNUMERO']=404;
