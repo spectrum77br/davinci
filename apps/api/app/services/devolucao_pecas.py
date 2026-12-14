@@ -32,7 +32,7 @@ import asyncio
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -1073,9 +1073,11 @@ async def salvar(
     # ---- o DaVinci
     agora = datetime.now(UTC)
     novas: list[Devolution] = []
-    for pl in planos:
+    for i, pl in enumerate(planos):
         v = pl.venda
         row = Devolution(
+            # A ordem das peças é a da venda (o created_at desempata a leitura).
+            created_at=agora + timedelta(microseconds=i),
             data=v.get("data"),
             pedido_bling=numero,
             pedido_marketplace=v.get("pedido_marketplace") or p.pedido_marketplace,
