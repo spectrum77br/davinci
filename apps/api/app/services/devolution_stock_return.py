@@ -679,16 +679,14 @@ async def apply_order_situacao(
     pedido = (pedido_bling or "").strip()
     if not pedido:
         return None
-    # M-834 (13/12/2026): o pedido com peça lançada pela janela do Pedidos sai deste robô: a
-    # situação dele é a pior das peças, só no DaVinci (services/devolucao_pecas), nunca no Bling.
-    from app.services.devolucao_pecas import tem_pecas
-
-    if await tem_pecas(session, pedido):
-        logger.info("devolution_situacao_pecas_no_davinci", pedido_bling=pedido)
-        return None
     rows = (
         await session.execute(select(Devolution).where(Devolution.pedido_bling == pedido))
     ).scalars().all()
+    # M-834 (13/12/2026): o pedido com peça lançada pela janela do Pedidos sai deste robô: a
+    # situação dele é a pior das peças, só no DaVinci (services/devolucao_pecas), nunca no Bling.
+    if any(getattr(r, "peca_situacao_id", None) is not None for r in rows):
+        logger.info("devolution_situacao_pecas_no_davinci", pedido_bling=pedido)
+        return None
     target = _order_situacao_target(list(rows))
     if target is None:
         return None
