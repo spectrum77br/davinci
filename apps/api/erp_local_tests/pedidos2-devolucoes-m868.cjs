@@ -312,6 +312,15 @@ test('M-868 item 8, com a janela de verdade (financeiro-lancar.js): 2 pedidos = 
  assert.equal(j(),null);assert.equal(e.botao().textContent,'Financeiro');assert.equal(e.fin('d8031'),null);assert.match(e.texto('d8036','Financeiro'),/^\d{2}\/\d{2}$/);
 });
 
+test('M-868 item 8, com a janela de verdade: mudar e salvar o Valor por pedido refaz o total, deixa o valor novo no campo e libera o Lançar',async()=>{
+ const e=await setup({janela:'verdade'});await e.entrar();e.fin('d802').click();e.fin('d8031').click();e.botao().click();await settle();
+ const q=s=>e.d.querySelector('dialog.fin-lancar-dialog').querySelector(s),agente=q('[data-fin-lancar-agente]');agente.value='22222222-2222-4222-8222-222222222222';e.change(agente);
+ const valor=q('[data-fin-lancar-regra="valor_pedido"]');valor.value='13,50';valor.dispatchEvent(new e.w.Event('input',{bubbles:true}));assert.equal(q('[data-fin-lancar-ir]').disabled,true,'a regra mudada e não salva segura o Lançar');
+ q('[data-fin-lancar-salvar]').click();await settle();
+ assert.deepEqual(plain(e.calls('/api/financeiro/regras/devolucao','PUT').map(c=>c.body)),[{valor_pedido:13.5}]);
+ assert.equal(q('[data-fin-lancar-regra="valor_pedido"]').value,'13,50');assert.match(q('[data-fin-lancar-total]').textContent,/27,00$/);assert.equal(q('[data-fin-lancar-ir]').disabled,false);
+});
+
 test('M-868: o Atualizar tira a marca do pedido que saiu da lista ou voltou a esperar',async()=>{
  const e=await setup();await e.entrar();
  e.change(e.fin('d802'),true);e.change(e.fin('d8031'),true);e.change(e.fin('d902'),true);assert.equal(e.botao().textContent,'Financeiro (3)');
