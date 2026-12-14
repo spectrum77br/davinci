@@ -388,6 +388,28 @@ function tabDaRota(): AbaChamados {
 }
 const tab = ref<AbaChamados>(tabDaRota())
 const gerenteAba = ref(typeof rota.query.gerente === 'string' ? rota.query.gerente : 'tarefas')
+// M-830: para quem vê o Gerente (o administrador), a aba vai para o endereço (?tab=, e o ?gerente= com o Gerente
+// aberto), para o F5 e o link do sino voltarem ao lugar, como no Jurídico; para os demais, o endereço fica como chegou.
+const roteador = useRouter()
+watch([tab, gerenteAba], ([t, g]) => {
+  if (!veGerente.value) return
+  const query: Record<string, any> = { ...rota.query }
+  if (t === 'chamados') delete query.tab
+  else query.tab = t
+  if (t === 'gerente') query.gerente = g
+  else delete query.gerente
+  if (query.tab === rota.query.tab && query.gerente === rota.query.gerente) return
+  void roteador.replace({ query })
+})
+// O endereço muda com a tela aberta (o sino do Resumo da Chamados): abre a aba e a sub-aba pedidas.
+watch(() => [rota.query.tab, rota.query.gerente], ([t, g]) => {
+  if (!veGerente.value) return
+  if (t === 'gerente') {
+    tab.value = 'gerente'
+    if (typeof g === 'string') gerenteAba.value = g
+  } else if (t === 'ia') tab.value = 'ia'
+  else if (t === undefined) tab.value = 'chamados'
+})
 // M-827 (13/12/2026): a fileira de subabas embaixo do título, num lugar só; a M-830 põe o "Gerente" na frente.
 const ABAS_CHAMADOS = computed<ReadonlyArray<{ chave: AbaChamados; rotulo: string }>>(() => [
   ...(veGerente.value ? [{ chave: 'gerente' as const, rotulo: 'Gerente' }] : []),

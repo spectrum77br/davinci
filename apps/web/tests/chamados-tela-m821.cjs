@@ -62,7 +62,9 @@ const AUTO = {
   }),
   useAuthStore: () => ({ user: G.user }),
   useCan: (r, a) => Vue.computed(() => G.user?.role === 'admin' || G.user?.permissions?.[r]?.[a] === true),
-  useRoute: () => ({ query: G.query || {} }),
+  useRoute: () => (G.rota ??= { query: G.query || {} }),
+  // M-830: a aba do administrador vai para o endereço (router.replace); guarda o que foi pedido e troca o endereço.
+  useRouter: () => ({ replace: async (to) => { (G.trocas ??= []).push(JSON.parse(JSON.stringify(to))); G.rota.query = to.query } }),
 }
 function componente(rel) {
   const fonte = ler(rel)
@@ -591,6 +593,8 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.ok(t.$('[data-tabela-chamados]'), 'volta para a lista')
     assert.equal(t.$('[data-gerente-dubla]'), null)
     assert.equal(leituras(), antes + 1, 'voltar relê a lista (como ao voltar da IA)')
+    // a aba vai para o endereço (F5 e link): ?tab=gerente&gerente=tarefas; de volta à lista, sem tab
+    assert.deepEqual(w.trocas, [{ query: { tab: 'gerente', gerente: 'tarefas' } }, { query: {} }])
     t.fechar()
     // ?tab=gerente abre no Gerente; &gerente=resumo, no Resumo (o link do sino)
     const t2 = await montar(mundo({ user: ADMIN, query: { tab: 'gerente', gerente: 'resumo' } }))
@@ -602,6 +606,8 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.deepEqual(t3.$$('[data-abas-chamados] button').map((b) => texto(b)), ['Chamados', 'IA de Chamado'])
     assert.equal(t3.$('[data-gerente-dubla]'), null)
     assert.ok(t3.$('[data-tabela-chamados]'))
+    await t3.clicar('[data-abas-chamados] [data-aba="ia"]')
+    assert.equal(G.trocas, undefined, 'quem não é administrador: o endereço fica como chegou')
     t3.fechar()
     // no modo 'gerente' (a sub-aba Chamados dos outros Gerentes): nem fileira, nem Gerente, mesmo com ?tab=gerente
     const t4 = await montar(mundo({ user: ADMIN, query: { tab: 'gerente' } }), { origens: ['estoque'], modo: 'gerente', origensAbrir: ['estoque'] })
