@@ -12,6 +12,8 @@ mentira: nada sai para fora).
 # ruff: noqa: F811 — as fixtures da cena da parte B entram por import e voltam como parâmetro
 from __future__ import annotations
 
+import json
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import select, update
@@ -397,6 +399,9 @@ async def test_pecas_todas_e_tudo_ou_nada(cena, quadro, client, db):
     assert r.status_code == 200, r.text
     assert {x["situacao"]["id"] for x in r.json()["pecas"]} == {dp.RESOLVIDO}
     assert len(await _historico(db, numero)) == antes + 1
+    # Desfazer e salvar de novo: o Estoque termina certo (+1 em cada mala), nunca zerado.
+    saldo = _saldo(cena.erp)
+    assert len(saldo) == 3 and set(saldo.values()) == {1}, (cena.erp.entradas, cena.erp.saidas)
 
 
 async def test_saida_de_aguardando_devolucao_so_pela_janela(cena, quadro, client, db):
@@ -545,6 +550,86 @@ async def test_entrada_em_duvida_o_reenvio_com_retomar_nao_poe_mais_um(
         )
         is None
     )
+    # Chave longa demais (> 113: o Estoque corta em 120 e o `:desfaz` se perderia): chave nova.
+    longa = f"devolucao-peca:{numero}:{'x' * 90}:0123456789ab"
+    assert (
+        dp._chave_retomada({"chave": longa, "sku": "a004.pi"}, numero, "x" * 90, "a004.pi") is None
+    )
+
+
+def _saldo(erp) -> dict[str, int]:
+    """Entradas − Saídas por código no Estoque de mentira (só os que mexeram)."""
+    out: dict[str, int] = {}
+    for sku, qtd, _obs in erp.entradas:
+        out[sku] = out.get(sku, 0) + qtd
+    for sku, qtd, _obs in erp.saidas:
+        out[sku] = out.get(sku, 0) - qtd
+    return {k: v for k, v in out.items() if v}
+
+
+async def test_caso_misto_uma_entrou_outra_em_duvida_termina_certo(
+    cena, quadro, client, db, monkeypatch
+):
+    """ "Todas" com 3 malas: a 1ª entra, a 2ª entra mas o Estoque não responde (dúvida). A 1ª é
+    desfeita (Saída), a 2ª não (pode ter entrado). O reenvio com `retomar`: a 1ª ganha chave
+    nova (+1 de novo), a 2ª repete a dela (o Estoque devolve o que já fez), a 3ª entra. Fim: +1
+    em cada uma — nem zerada, nem em dobro."""
+    import httpx
+
+    from app.services import devolucao_erp
+
+    numero = ML_NAO_CHEGOU[0]
+    previa = {x["codigo"]: x for x in (await _get(client, cena.harry, numero)).json()["pecas"]}
+    corpo_d = {
+        "responsavel_id": str(cena.ana_id),
+        "chegou": False,
+        "o_que_aconteceu": dp.PROBLEMAS,
+        "pecas": [],
+    }
+    assert (await _salvar(client, cena.harry, numero, corpo_d)).status_code == 200
+    db.add(
+        PedidoTransicao(
+            origem_situacao_id=dp.PROBLEMAS,
+            destino_situacao_id=dp.RESOLVIDO,
+            estornar_contas=False,
+            estornar_estoque=False,
+            lancar_estoque=False,
+            ativa=True,
+        )
+    )
+    await db.commit()
+    p = await _painel(client, cena.harry, numero)
+    pecas = [
+        {"peca": x["id"], "armazem": previa[x["codigo"]]["armazens"][0]["armazem"]}
+        for x in p["pecas"]
+    ]
+    erp, sem_resposta = cena.erp, {"n": 0}
+
+    def _estoque(request):
+        resposta = erp(request)
+        if request.url.path.endswith("/estoque/entradas"):
+            sku = json.loads(request.content)["sku"]
+            if sku.startswith("b113.20") and sem_resposta["n"] < 2:
+                sem_resposta["n"] += 1
+                raise httpx.ReadTimeout("sem resposta", request=request)
+        return resposta
+
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", httpx.MockTransport(_estoque))
+    corpo = {"de": dp.PROBLEMAS, "para": dp.RESOLVIDO, "pecas": pecas}
+    r = await _mudar(client, cena.harry, numero, corpo)
+    assert r.status_code == 503, r.text
+    retomar = r.json()["detail"]["retomar"]
+    assert retomar["sku"].startswith("b113.20")
+    # A 1ª (b113.16) foi desfeita; a 2ª, em dúvida, não: no Estoque só a 2ª ficou.
+    assert list(_saldo(erp)) == [retomar["sku"]], (erp.entradas, erp.saidas)
+    assert {x["situacao"]["id"] for x in (await _painel(client, cena.harry, numero))["pecas"]} == {
+        dp.PROBLEMAS
+    }
+    r = await _mudar(client, cena.harry, numero, {**corpo, "retomar": retomar})
+    assert r.status_code == 200, r.text
+    assert {x["situacao"]["id"] for x in r.json()["pecas"]} == {dp.RESOLVIDO}
+    saldo = _saldo(erp)
+    assert len(saldo) == 3 and set(saldo.values()) == {1}, (erp.entradas, erp.saidas)
 
 
 async def test_a_resposta_traz_o_chamado_e_o_erro_da_parte_c(cena, quadro, client, db, monkeypatch):

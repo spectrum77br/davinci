@@ -936,7 +936,8 @@ def _chave_retomada(
     if not retomar or not sku:
         return None
     k = str(retomar.get("chave") or "")
-    if str(retomar.get("sku") or "") != sku or not 0 < len(k) <= 200:
+    # ≤ 113: o Estoque corta a chave em 120 e o desfazer usa `k:desfaz` (a mesma regra da B).
+    if str(retomar.get("sku") or "") != sku or not 0 < len(k) <= 113:
         return None
     resto = k.removeprefix(f"devolucao-peca:{numero}:{chave_venda}:")
     if resto == k or not re.fullmatch(r"[0-9a-f]{12}", resto):
