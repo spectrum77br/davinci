@@ -17,6 +17,12 @@
 // Formato dos cadastros simples (molde: Estoque › Cor): barra Layout | Excel | Atualizar | + Incluir
 // e, à direita, a peça da M-550 (Selecionar todos | lixeira | "6 redes sociais · 0 selecionadas");
 // caixinha na frente de cada linha, coluna Nome; clicar na linha abre a janela de editar.
+// M-856 (Prévia 152, 13/12/2026): coluna Símbolo antes do Nome, igual à do cadastro Plataforma (M-783),
+// com a peça comum SimboloTrocarTirar: a imagem 22×22 e, para quem edita (a permissão do + Incluir),
+// "Trocar" e, só com imagem própria, "Tirar". Sem símbolo: "—" + "Trocar" (o desenho inicial das 6 é
+// carga do servidor, M-855; nada fixo aqui). Trocar/Tirar não abrem a janela. As linhas em A–Z pelo
+// Nome, só nesta tela e no Excel: o GET e o campo `ordem` não mudam (as colunas da Marcas x redes
+// sociais seguem o cadastro, M-720).
 import { computed, ref } from 'vue'
 import { AlertCircle, ChevronDown, Download, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -36,16 +42,17 @@ useAjuda({
     {
       titulo: 'Como ler a tabela',
       itens: [
-        { termo: 'Redes sociais', texto: 'cada rede é uma coluna da aba Marcas x redes sociais, nesta ordem e com este nome.' },
+        { termo: 'Redes sociais', texto: 'cada rede é uma coluna da aba Marcas x redes sociais, com este nome. Aqui ficam em ordem alfabética.' },
+        { termo: 'Símbolo', texto: 'a imagem da rede. Trocar envia outra (PNG, JPG ou SVG até 200 KB); Tirar apaga a enviada. Não abre a janela de editar.' },
         { termo: 'Renomear', texto: 'clique na linha. Muda só o nome: as contas das marcas e a publicação continuam iguais.' },
-        { termo: 'Rede nova', texto: 'entra no fim e vira coluna na Marcas x redes sociais. Ela só guarda as contas: não conecta nem publica.' },
+        { termo: 'Rede nova', texto: 'entra no lugar dela pelo nome e vira coluna na Marcas x redes sociais (no fim). Ela só guarda as contas: não conecta nem publica.' },
       ],
     },
     {
       titulo: 'Barra de botões',
       itens: [
         { termo: 'Layout', texto: 'filtra as linhas pelo Nome (Marcar todas · Limpar). Com filtro ligado, o botão fica cheio.' },
-        { termo: 'Excel', texto: 'baixa todas as redes sociais ligadas.' },
+        { termo: 'Excel', texto: 'baixa o Nome de todas as redes sociais ligadas, em ordem alfabética.' },
         { termo: 'Atualizar', texto: 'busca a lista de novo (e limpa a seleção).' },
         { termo: '+ Incluir', texto: 'rede nova, pelo nome. O nome de uma rede excluída a traz de volta, com as contas dela.' },
         { termo: 'Lixeira', texto: 'mostra antes quantas contas usam cada rede e só a desliga: nada é apagado. A coluna fica na Marcas x redes sociais, marcada "desligada", enquanto tiver conta.' },
@@ -54,8 +61,11 @@ useAjuda({
   ],
 })
 
-type Rede = { id: string; codigo: string; nome: string; ordem: number; ativo: boolean; contas: number; conecta: boolean; religada?: boolean }
+// M-856: `simbolo` = o endereço da imagem da rede (M-855), com ?v= quando muda; sem imagem, null.
+type Rede = { id: string; codigo: string; nome: string; ordem: number; ativo: boolean; contas: number; conecta: boolean; religada?: boolean; simbolo?: string | null }
 const ROTA = '/api/redes-sociais-cadastro'
+// M-856: a rota do símbolo de uma rede (M-855): PUT (multipart, `file`) troca, DELETE tira.
+const rotaSimbolo = (r: Rede) => `${ROTA}/${r.id}/simbolo`
 
 const { api } = useApi()
 const canEdit = useCan('redes_sociais', 'edit')
@@ -85,8 +95,8 @@ async function carregar() {
   erro.value = null
   try {
     const r = await api<Rede[]>(ROTA)
-    // Na ordem das colunas da Marcas x redes sociais (a do servidor).
-    redes.value = Array.isArray(r) ? r : []
+    // M-856: em A–Z pelo Nome (só aqui; o servidor segue na ordem das colunas da Marcas x redes sociais).
+    redes.value = Array.isArray(r) ? [...r].sort((a, b) => az(a.nome, b.nome)) : []
     lido.value = true
   } catch (e: any) {
     lido.value = false
@@ -144,7 +154,7 @@ function atualizar() {
 }
 
 // ── Excel ─────────────────────────────────────────────────────────────
-// Todas as redes ligadas (com ou sem filtro), na ordem das colunas, no .csv das outras abas de
+// Todas as redes ligadas (com ou sem filtro), em A–Z pelo Nome (M-856), no .csv das outras abas de
 // Cadastros (vírgula, tudo entre aspas, BOM para os acentos).
 function baixarExcel() {
   if (!redes.value.length) return
@@ -208,6 +218,17 @@ async function salvarCadastro() {
   } finally {
     cadSalvando.value = false
   }
+}
+
+// ── Símbolo (M-856): Trocar e Tirar pela peça comum ──────────────────
+// Deu certo: relê a lista (a imagem nova na hora). Recusa: o aviso vermelho de cima; a antiga fica.
+const simboloOcupado = ref(false)
+function aoMudarSimbolo() {
+  erro.value = null
+  return carregar()
+}
+function aoRecusarSimbolo(mensagem: string) {
+  erro.value = mensagem
 }
 
 await carregar()
@@ -319,23 +340,26 @@ await carregar()
 
     <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só, de 48rem. A partir de 1024px rola por
          dentro, com o cabeçalho preso (três fileiras de abas: 340px). Na frente, a caixinha de seleção
-         (32px, cabeçalho vazio); depois o Nome, à esquerda. As linhas na ordem das colunas da Marcas x
-         redes sociais. Clicar na linha (Tab até ela e Enter) abre a janela de editar. -->
+         (32px, cabeçalho vazio); depois o Símbolo (M-856, à esquerda) e o Nome, à esquerda. As linhas
+         em A–Z pelo Nome. Clicar na linha (Tab até ela e Enter) abre a janela de editar; o Trocar e o
+         Tirar do Símbolo, não. -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))] max-w-3xl" data-tabela-redes>
       <table class="tabela-padrao w-full border-collapse">
         <colgroup>
           <col class="w-8" data-coluna="selecao" />
+          <col :class="canEdit ? 'w-[150px]' : 'w-[84px]'" data-coluna="simbolo" />
           <col data-coluna="nome" />
         </colgroup>
         <thead class="sticky top-0 z-10">
           <tr>
             <th class="h-[34px] w-8 px-2 py-[5px]" aria-label="Seleção" data-coluna="selecao"></th>
+            <th class="h-[34px] whitespace-nowrap px-2 py-[5px] text-left" data-coluna="simbolo">Símbolo</th>
             <th class="h-[34px] whitespace-nowrap px-2 py-[5px] text-left" data-coluna="nome">Nome</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!visiveis.length">
-            <td colspan="2" class="py-6 text-center text-muted-foreground">
+            <td colspan="3" class="py-6 text-center text-muted-foreground">
               <Loader2 v-if="carregando" class="inline h-4 w-4 animate-spin" />
               {{ carregando ? 'Carregando...' : lido && !redes.length ? 'Nenhuma rede social' : 'Nenhuma linha' }}
             </td>
@@ -351,6 +375,20 @@ await carregar()
           >
             <td class="h-[34px] w-8 px-2 py-0 text-center" data-coluna="selecao" @click.stop>
               <SelecaoLoteCaixa :selecao="selecao" :item="r" />
+            </td>
+            <td class="h-[34px] whitespace-nowrap px-2 py-0 text-left" data-celula="simbolo">
+              <SimboloTrocarTirar
+                :src="r.simbolo"
+                :proprio="!!r.simbolo"
+                :pode-editar="canEdit"
+                :rota="rotaSimbolo(r)"
+                :rotulo="`o símbolo de ${r.nome}`"
+                :desligado="simboloOcupado"
+                @ocupado="(sim: boolean) => (simboloOcupado = sim)"
+                @trocou="aoMudarSimbolo"
+                @tirou="aoMudarSimbolo"
+                @erro="aoRecusarSimbolo"
+              />
             </td>
             <td
               class="h-[34px] whitespace-nowrap px-2 py-0 text-left"

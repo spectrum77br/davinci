@@ -86,6 +86,9 @@ type MarcaRef = {
   whatsapp_verificacao_obs: string | null
   has_logo: boolean
   updated_at: string
+  // M-856 (Prévia 152): a flag Atendimento das REDES desta marca (M-855: marcada = as redes dela aparecem na
+  // Caixa do Atendimento). Não é a da Marcas x sites (`atendimento_sites`). Servidor de antes: sem o campo.
+  atendimento?: boolean
 }
 
 type SenhaOrigem = 'conta' | 'marca' | null
@@ -590,7 +593,35 @@ function redeConecta(codigo: string | null | undefined): boolean {
 }
 
 // Marca | Fone | Usuário | Senha | redes… | Obs
-const colspan = computed(() => 4 + colunasRede.value.length + MARCA_TEXT_COLS.length)
+// M-856: + a coluna Atendimento (5 fixas: Marca, Atendimento, Fone / WhatsApp, Usuário, Senha).
+const colspan = computed(() => 5 + colunasRede.value.length + MARCA_TEXT_COLS.length)
+
+// ================================================ Atendimento (M-856)
+// A caixinha logo depois da Marca: grava na hora a flag das redes da marca (PATCH /api/redes-sociais/
+// marca/{id} {atendimento}, M-855), sem abrir janela e sem reler a tabela. Recusa: volta ao que era e
+// mostra a frase em vermelho. Só quem edita a Marcas x redes sociais clica; os outros a veem desligada.
+const DICA_ATENDIMENTO = 'Marcada: as redes desta marca aparecem na Caixa do Atendimento.'
+const atendimentoGravando = ref<string | null>(null)
+async function alternarAtendimento(row: GridRow, marcar: boolean, caixa?: HTMLInputElement | null) {
+  if (!canEdit.value || atendimentoGravando.value) {
+    if (caixa) caixa.checked = !!row.marca.atendimento
+    return
+  }
+  const antes = !!row.marca.atendimento
+  row.marca.atendimento = marcar
+  atendimentoGravando.value = row.marca.id
+  error.value = null
+  try {
+    const upd = await api<MarcaRef>(`/api/redes-sociais/marca/${row.marca.id}`, { method: 'PATCH', body: { atendimento: marcar } })
+    aplicaMarca(upd)
+  } catch (e: any) {
+    row.marca.atendimento = antes
+    if (caixa) caixa.checked = antes
+    error.value = erroComFrase(e, MARCAS_ERROS)
+  } finally {
+    atendimentoGravando.value = null
+  }
+}
 
 async function load() {
   loading.value = true
@@ -944,6 +975,10 @@ const plataformaLabel = computed(() => nomeDaRede(form.value.plataforma))
 // Marca escolhida no form — dá os placeholders "herda: …" e diz se há senha
 // da marca pra herdar.
 const marcaDoForm = computed<MarcaRef | null>(() => rowDaMarca(form.value.marca_id)?.marca ?? null)
+// M-856: o campo Atendimento da janela (logo depois da Marca) mostra a flag das redes da marca escolhida
+// e, se mudou, grava junto do Salvar (a mesma rota da coluna). Sem marca escolhida: desmarcado.
+const formAtendimento = ref(false)
+watch(() => form.value.marca_id, () => { formAtendimento.value = !!marcaDoForm.value?.atendimento }, { immediate: true })
 const emailPlaceholder = computed(() =>
   marcaDoForm.value?.sac_email ? `herda: ${marcaDoForm.value.sac_email}` : 'sem e-mail na marca — informe o da conta',
 )
@@ -1023,8 +1058,14 @@ async function saveRede() {
   try {
     const rede = modal.value.rede
     const body = montaBody(form.value, modo.value, senhaSalva.value, formConecta.value)
+    // M-856: a flag Atendimento da marca, só se mudou na janela.
+    const marcaId = form.value.marca_id
+    const atendimentoMudou = !!marcaDoForm.value && formAtendimento.value !== !!marcaDoForm.value.atendimento
     if (rede) await api(`/api/redes-sociais/${rede.id}`, { method: 'PATCH', body })
     else await api('/api/redes-sociais', { method: 'POST', body })
+    if (atendimentoMudou) {
+      await api<MarcaRef>(`/api/redes-sociais/marca/${marcaId}`, { method: 'PATCH', body: { atendimento: formAtendimento.value } })
+    }
     closeModal()
     await load()
   } catch (e: any) {
@@ -1535,6 +1576,8 @@ await load()
           <tr>
             <!-- primeira coluna fixa na rolagem horizontal (companies/index.vue) -->
             <th class="px-2 py-2 min-w-[150px] sticky left-0 z-20">Marca</th>
+            <!-- M-856: a flag das redes da marca na Caixa do Atendimento, logo depois da Marca. -->
+            <th class="px-2 py-2 w-[96px] min-w-[96px]" :title="DICA_ATENDIMENTO" data-coluna="atendimento">Atendimento</th>
             <th class="px-2 py-2 w-[130px] min-w-[130px]">Fone / WhatsApp</th>
             <th class="px-2 py-2 min-w-[110px]">
               Usuário <span>(e-mail)</span>
@@ -1614,6 +1657,20 @@ await load()
                   <ExternalLink class="size-3 text-muted-foreground" />
                 </NuxtLink>
               </div>
+            </td>
+
+            <!-- M-856: Atendimento (caixinha centralizada, cor do tema). Grava na hora; não abre nada. -->
+            <td class="px-2 py-1.5" data-celula="atendimento" @click.stop>
+              <input
+                type="checkbox"
+                class="size-4 align-middle accent-primary disabled:opacity-50"
+                :checked="!!row.marca.atendimento"
+                :disabled="!canEdit || atendimentoGravando !== null"
+                :title="canEdit ? DICA_ATENDIMENTO : `${DICA_ATENDIMENTO} (sem permissão para mudar)`"
+                :aria-label="`Atendimento de ${row.marca.nome}`"
+                data-acao="atendimento"
+                @change="alternarAtendimento(row, ($event.target as HTMLInputElement).checked, $event.target as HTMLInputElement)"
+              />
             </td>
 
             <!-- fone/whatsapp: número inline; ao lado, pontinho do status do
@@ -1851,6 +1908,12 @@ await load()
               <option value="" disabled>— escolha —</option>
               <option v-for="m in marcasOpcoes" :key="m.id" :value="m.id">{{ m.label }}</option>
             </select>
+            <!-- M-856: Atendimento, logo depois da Marca (a flag das redes da marca; grava no Salvar). -->
+            <label class="mt-1.5 flex items-center gap-2 text-xs" :title="DICA_ATENDIMENTO" data-campo="atendimento">
+              <input v-model="formAtendimento" type="checkbox" class="size-4 accent-primary" :disabled="!canEdit || !form.marca_id" />
+              Atendimento
+              <span class="text-muted-foreground">· as redes desta marca na Caixa do Atendimento</span>
+            </label>
           </div>
           <div>
             <Label>Plataforma *</Label>

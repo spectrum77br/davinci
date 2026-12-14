@@ -123,7 +123,8 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
 {
   const thead = tpl.slice(tpl.indexOf('<thead'), tpl.indexOf('</thead>'))
   // M-720 (10/12/2026): as colunas de rede vêm de Cadastros › Marketing › Redes sociais (colunasRede).
-  const pos = ['>Marca<', 'Fone / WhatsApp', 'Usuário', '>Senha<', 'v-for="col in colunasRede"', 'v-for="col in MARCA_TEXT_COLS"']
+  // M-856 (Prévia 152): + Atendimento (a caixinha da flag das redes) logo depois da Marca.
+  const pos = ['>Marca<', '>Atendimento<', 'Fone / WhatsApp', 'Usuário', '>Senha<', 'v-for="col in colunasRede"', 'v-for="col in MARCA_TEXT_COLS"']
     .map((s) => thead.indexOf(s))
   assert.ok(pos.every((p) => p >= 0), `cabeçalhos presentes: ${pos}`)
   assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'ordem das colunas da planilha')
@@ -134,7 +135,7 @@ assert.match(tpl, /@click\.stop="startEdit\(row, 'whatsapp_verificacao_status'\)
   // e a largura, sem letra, fundo, borda nem alinhamento próprios — menos a Obs (texto comprido),
   // que fica à esquerda no cabeçalho como no corpo.
   const ths = thead.match(/<th[\s>][\s\S]*?>/g) || []
-  assert.equal(ths.length, 6, 'seis <th> no molde (Marca, Fone, Usuário, Senha, redes, Obs)')
+  assert.equal(ths.length, 7, 'sete <th> no molde (Marca, Atendimento, Fone, Usuário, Senha, redes, Obs)')
   for (const th of ths) {
     assert.match(th, /class="px-2 py-2/, `cabeçalho no padrão: ${th}`)
     const obs = /MARCA_TEXT_COLS/.test(th)
@@ -748,7 +749,8 @@ async function run() {
     assert.equal(calls[0].url, '/api/redes-sociais/grid')
     assert.equal(senhaCalls(calls).length, 0, 'a carga inicial não pode buscar senha')
     // M-149: só Obs depois das redes (Função e Tipo saíram da tela).
-    assert.equal(s.colspan.value, 4 + redes.PLATAFORMAS.length + 1)
+    // M-856: + a coluna Atendimento.
+    assert.equal(s.colspan.value, 5 + redes.PLATAFORMAS.length + 1)
     assert.deepEqual(s.MARCA_TEXT_COLS.map((c) => c.key), ['obs'])
     assert.equal(s.filteredRows.value.length, 1)
     for (const q of ['poo', '@poofy', 'sac@poofy', '1198765']) {

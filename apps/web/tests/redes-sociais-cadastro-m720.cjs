@@ -175,8 +175,10 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     assert.match(barra, /<button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir"><i data-icone="Plus"[^>]*><\/i> Incluir <\/button>/, '+ Incluir branco')
     assert.match(barra, /class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="atualizar"/, 'Atualizar cheio')
     assert.equal(contagem(h), '6 redes sociais · 0 selecionadas')
-    assert.deepEqual([...tabela(h).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => texto(m[1])), ['', 'Nome'])
-    assert.deepEqual(nomesDe(h), SEIS.map(([, n]) => n), 'na ordem das colunas (a do servidor), não A–Z')
+    // M-856 (Prévia 152): a coluna Símbolo antes do Nome e as linhas em A–Z pelo Nome (o servidor manda na
+    // ordem das colunas da Marcas x redes sociais; só a tela ordena).
+    assert.deepEqual([...tabela(h).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => texto(m[1])), ['', 'Símbolo', 'Nome'])
+    assert.deepEqual(nomesDe(h), ['Facebook', 'Instagram', 'Shopee Vídeo', 'TikTok', 'X (Twitter)', 'YouTube'], 'em A–Z pelo Nome (M-856)')
     assert.match(h, /<table class="tabela-padrao w-full border-collapse">/)
     assert.ok(nova.tpl.includes('lg:max-h-[max(240px,calc(100vh-340px))] max-w-3xl'), 'moldura de três fileiras')
     for (const tr of [...tabela(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map((m) => m[0])) {
@@ -200,7 +202,7 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     h = await t.html()
     assert.deepEqual(t.chamadas.slice(1), [['POST', ROTA, { nome: 'Kwai' }], ['GET', ROTA]])
     assert.doesNotMatch(h, /data-janela="cadastro"/, 'a janela fecha')
-    assert.deepEqual(nomesDe(h), [...SEIS.map(([, n]) => n), 'Kwai'], 'a nova no fim')
+    assert.deepEqual(nomesDe(h), ['Facebook', 'Instagram', 'Kwai', 'Shopee Vídeo', 'TikTok', 'X (Twitter)', 'YouTube'], 'a nova entra no lugar dela, em A–Z (M-856)')
     assert.equal(contagem(h), '7 redes sociais · 0 selecionadas')
     // Renomear: clicar na linha do X (Twitter) abre a janela com o nome; grava só o nome.
     t.p.abrirLinha(t.p.visiveis.find((r) => r.codigo === 'twitter'))
@@ -210,7 +212,7 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     t.p.cadNome = 'X'
     await t.p.salvarCadastro()
     assert.deepEqual(t.chamadas.at(-2), ['PATCH', `${ROTA}/id-twitter`, { nome: 'X' }])
-    assert.equal(nomesDe(await t.html())[2], 'X')
+    assert.equal(nomesDe(await t.html())[5], 'X')
     // Recusa (nome repetido): a frase do servidor na janela, que fica aberta.
     t.servidor.recusaGravar = recusa(409, { code: 'rede_ja_existe', mensagem: 'Já existe a rede social “TikTok”.' })
     t.p.abrirCadastro()
@@ -260,7 +262,7 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     assert.ok(!t.chamadas.some(([m]) => m === 'DELETE'), 'nada de DELETE: a rota do lote só desliga')
     const h = await t.html()
     assert.match(t.p.selecao.textoResultado, /^2 desligadas/, '"2 desligadas"')
-    assert.deepEqual(nomesDe(h), ['Instagram', 'Facebook', 'X (Twitter)', 'Shopee Vídeo'], 'as desligadas saem da lista')
+    assert.deepEqual(nomesDe(h), ['Facebook', 'Instagram', 'Shopee Vídeo', 'X (Twitter)'], 'as desligadas saem da lista')
   }
 
   // ─────────────── sem permissão de editar/excluir; erro na leitura
@@ -381,7 +383,7 @@ async function gradeSegueOCadastro() {
       ['instagram', 'Instagram desligada'], ['facebook', 'Facebook'], ['twitter', 'X'], ['tiktok', 'TikTok'],
       ['youtube', 'YouTube'], ['shopee', 'Shopee Vídeo'], ['kwai', 'Kwai'],
     ])
-    assert.equal(t.p.colspan, 4 + 7 + 1, 'a linha "sem marca" cobre as 7 colunas')
+    assert.equal(t.p.colspan, 5 + 7 + 1, 'a linha "sem marca" cobre as 7 colunas (M-856: + Atendimento)')
     const c = celulas(h)
     assert.match(c.instagram, /@charlots_instagram/, 'a conta segue na coluna desligada')
     assert.doesNotMatch(c.instagram, /data-acao="nova-conta-celula"/, 'sem "+" na desligada')
