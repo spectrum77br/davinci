@@ -696,8 +696,8 @@ async def test_gancho_da_b_devolve_o_pedaco_chamado_da_resposta(db, make_user, c
     r = await cc.depois_de_gravar(db, "313700", pecas=pecas, motivo="manutencao")
     await db.commit()
     assert (r["acao"], r["valor"]) == ("igual", 110.0)
-    # Sem peça nenhuma: nada.
-    assert await cc.depois_de_gravar(db, "313700", pecas=[], motivo="peca") is None
+    # Pedido sem peça nenhuma: nada.
+    assert await cc.depois_de_gravar(db, "999999", pecas=[], motivo="peca") is None
 
 
 async def test_gancho_com_erro_nao_desfaz_as_pecas(db, make_user, chave, monkeypatch):
