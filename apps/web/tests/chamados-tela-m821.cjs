@@ -509,8 +509,14 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     const abas = [...fileira.children]
     assert.deepEqual(abas.map((b) => [b.tagName, texto(b), b.classList.contains('aba-padrao')]), [['BUTTON', 'Chamados', true], ['BUTTON', 'IA de Chamado', true]])
     assert.deepEqual(abas.map((b) => b.classList.contains('aba-ativa')), [true, false])
-    assert.match(t.el.querySelector('.chamados-panel').className, /\bspace-y-4\b/, '16px entre título, fileira e barra')
+    // 16px entre título e fileira (space-y-4) e entre fileira e barra (pb-1.5 + os 10px do painel);
+    // o resto do painel (barra, tabela, paginação e as janelas) segue a 10px, como antes
     assert.match(cab.className, /\bspace-y-4\b/)
+    assert.match(cab.className, /\bpb-1\.5\b/)
+    assert.match(t.el.querySelector('.chamados-panel').className, /\bspace-y-2\.5\b/)
+    assert.doesNotMatch(t.el.querySelector('.chamados-panel').className, /\bspace-y-4\b/)
+    // o limite de altura da tabela desconta o título e a fileira
+    assert.match(t.$('[data-tabela-chamados]').parentElement.className, /max-h-\[calc\(100vh-267px\)\]/)
     // a fileira troca o mesmo `tab` de antes
     await t.clicar('[data-abas-chamados] [data-aba="ia"]')
     assert.ok(t.$('[data-aba-ia]'), 'IA de Chamado abre a tela de sempre')
@@ -531,11 +537,19 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.ok(!/hover:bg-muted|\bborder-b\b/.test(linha.className), 'sem hover e traço próprios (vêm do padrão)')
     assert.ok(linha.querySelector('[data-coluna="pedido_marketplace"]').classList.contains('text-left'))
     assert.ok(!linha.querySelector('[data-coluna="cliente"]').classList.contains('text-left'))
+    // os textos em bloco (Conta, Cliente, Protocolo…) centralizados na célula (mx-auto)
+    for (const col of ['conta', 'cliente', 'protocolo', 'data']) {
+      assert.ok(linha.querySelector(`[data-coluna="${col}"] > span`).classList.contains('mx-auto'), `${col} centralizada`)
+    }
     // a linha da conversa aberta fica marcada (aria-selected): o mouse não apaga o destaque
     assert.equal(linha.getAttribute('aria-selected'), null)
     await t.clicar(t.celula('c1', 'cliente'))
     assert.equal(t.linha('c1').getAttribute('aria-selected'), 'true')
     assert.equal(t.linha('c2').getAttribute('aria-selected'), null)
+    // fechar a conversa tira a marca
+    await t.clicar(t.celula('c1', 'cliente'))
+    assert.equal(t.$('[data-conversa]'), null)
+    assert.equal(t.linha('c1').getAttribute('aria-selected'), null)
     t.fechar()
     // não administrador: a mesma fileira e a mesma tabela
     const t2 = await montar(mundo({ user: EQUIPE }))
@@ -548,6 +562,7 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.equal(t3.$('h1'), null)
     assert.ok(t3.$('[data-tabela-chamados]').classList.contains('tabela-padrao'))
     assert.match(t3.el.querySelector('.chamados-panel').className, /\bspace-y-2\.5\b/)
+    assert.match(t3.$('[data-tabela-chamados]').parentElement.className, /max-h-\[calc\(100vh-220px\)\]/, 'no Gerente, o limite de antes')
     t3.fechar()
   }
 

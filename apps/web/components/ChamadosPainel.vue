@@ -2150,11 +2150,12 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
 </script>
 
 <template>
-  <div class="chamados-panel min-w-0" :class="ehGerente ? 'space-y-2.5' : 'space-y-4'">
+  <div class="chamados-panel min-w-0 space-y-2.5">
     <!-- M-827 (13/12/2026): o título e, EMBAIXO dele, a fileira Chamados | IA de Chamado, no molde da
-         Financeiro › Contas e do Jurídico (16px entre título, fileira e barra). No Gerente, nada: a tela
-         de lá tem o seu. As abas de plataforma viraram o Plataforma ▾ da barra (M-821). -->
-    <div v-if="!ehGerente" class="space-y-4" data-cabecalho-chamados>
+         Financeiro › Contas e do Jurídico. 16px entre título, fileira e barra (o pb-1.5 + os 10px do
+         space-y-2.5); o resto do painel segue a 10px. No Gerente, nada: a tela de lá tem o seu. As abas
+         de plataforma viraram o Plataforma ▾ da barra (M-821). -->
+    <div v-if="!ehGerente" class="space-y-4 pb-1.5" data-cabecalho-chamados>
       <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Chamados</h1>
       <div class="flex max-w-full">
         <div class="abas-padrao" data-abas-chamados>
@@ -2586,7 +2587,9 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
 
     <div class="grid items-start gap-3" :class="conversaRow ? 'xl:grid-cols-[minmax(0,1fr)_400px]' : ''">
       <div class="flex min-w-0 flex-col rounded-md border bg-card">
-        <div class="max-h-[calc(100vh-220px)] min-h-[200px] overflow-auto focus:outline-none" tabindex="0">
+        <!-- M-827: o título de 22px e a fileira embaixo dele descem a tabela ~47px: o limite acompanha
+             (no Gerente, sem título e sem fileira, fica como antes). -->
+        <div class="min-h-[200px] overflow-auto focus:outline-none" :class="ehGerente ? 'max-h-[calc(100vh-220px)]' : 'max-h-[calc(100vh-267px)]'" tabindex="0">
           <!-- M-821: 11 colunas, nesta ordem e sem cores (o Layout ▾ esconde, reordena e filtra). A
                caixinha de seleção na frente (M-564); a linha abre a conversa, a caixinha não. -->
           <!-- M-827: no padrão das tabelas (.tabela-padrao): cabeçalho na cor do tema, corpo 12px
