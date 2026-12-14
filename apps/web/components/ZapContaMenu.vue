@@ -27,6 +27,8 @@ export type LinhaZap = {
   numero_ref: string | null
 }
 
+import { MARCAS_ERROS } from '~/lib/apiError'
+
 const ZAP_NUMEROS = '/api/atendimento/zap/numeros'
 const pedaco = (v: string) => encodeURIComponent(v)
 export const ROTAS_LINHA = {
@@ -40,6 +42,8 @@ export const LOGO_DA_MARCA = {
   extensoes: ['png', 'jpg', 'jpeg', 'gif'],
   maxBytes: 1024 * 1024,
   formatos: 'PNG, JPG ou GIF',
+  // A rota do logo de hoje recusa só com o código (logo_too_large, logo_tipo_invalido): a frase da Marcas.
+  erros: MARCAS_ERROS,
 }
 export const DICA_TROCAR_NUMERO = 'Imagem quadrada (o WhatsApp corta).'
 

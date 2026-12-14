@@ -138,6 +138,10 @@ async function html(props, slots = {}) {
     const p = await montarSimbolo({ api: async () => { throw recusa(403, { code: 'forbidden' }) }, props: { podeEditar: true, rota: '/r', rotulo: 'x' } })
     await p.s.aoEscolher({ target: { files: [arquivo('n.png', 'image/png', 10)] } })
     assert.deepEqual(p.emitidos.filter(([n]) => n !== 'ocupado').at(-1), ['erro', 'Você não tem permissão para trocar esta imagem.'])
+    // A recusa de validação (detail em lista): frase de gente, nunca a mensagem técnica.
+    const v = await montarSimbolo({ api: async () => { throw Object.assign(recusa(422, [{ loc: ['body', 'file'], msg: 'Field required' }]), { message: '[PUT] "/r": 422' }) }, props: { podeEditar: true, rota: '/r', rotulo: 'x' } })
+    await v.s.aoEscolher({ target: { files: [arquivo('n.png', 'image/png', 10)] } })
+    assert.deepEqual(v.emitidos.filter(([n]) => n !== 'ocupado').at(-1), ['erro', 'O servidor não aceitou esta imagem. Tente outro arquivo.'])
   }
 
   // ─────────────── Tirar: DELETE e `tirou`; sem imagem própria / sem permissão / podeTirar false: nada

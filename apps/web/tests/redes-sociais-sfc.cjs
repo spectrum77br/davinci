@@ -628,6 +628,8 @@ const conexaoDireta = () => ({
 async function page({
   canEdit = true, marcas = [marcaRef()], contas = [rede()], confirmAnswer = true, postError = null,
   conexaoResp = conexaoDireta, conectarError = null, query = {}, iniciarError = null, marcaPatchError = null,
+  // M-856: o servidor de antes da M-855 (o PATCH da marca ignora o campo e devolve a MarcaRef sem ele).
+  servidorSemAtendimento = false,
 } = {}) {
   const calls = []
   const timers = []
@@ -698,6 +700,7 @@ async function page({
       const upd = { ...m, ...rest }
       if ('sac_fone' in rest) upd.sac_fone = digits(rest.sac_fone)
       if ('sac_senha' in opts.body) upd.has_sac_senha = !!sac_senha
+      if (servidorSemAtendimento) { delete upd.atendimento; const { atendimento: _a, ...semFlag } = upd; Object.assign(m, semFlag); return Promise.resolve(semFlag) }
       Object.assign(m, upd)
       return Promise.resolve({ ...upd })
     }
@@ -1439,6 +1442,41 @@ async function atendimentoM856() {
     await s.saveRede()
     assert.deepEqual(patches(calls).filter((c) => c.url.startsWith('/api/redes-sociais/marca/')).map((c) => [c.url, c.opts.body]),
       [['/api/redes-sociais/marca/m2', { atendimento: true }]])
+  }
+  // Servidor de antes da M-855 (responde 200 sem a flag): não finge que gravou — volta e avisa.
+  {
+    const { state: s, marcas } = await page({ marcas: [marcaRef({ atendimento: false })], servidorSemAtendimento: true })
+    const row = s.grid.value.rows[0]
+    const caixa = { checked: true }
+    await s.alternarAtendimento(row, true, caixa)
+    assert.equal(row.marca.atendimento, false, 'volta ao que era')
+    assert.equal(caixa.checked, false)
+    assert.ok(!marcas[0].atendimento)
+    assert.equal(s.error.value, 'O servidor ainda não grava o Atendimento da marca; nada mudou.')
+  }
+  // Incluir: a conta grava e só a flag falha → a janela FECHA (o Salvar de novo criaria a conta outra
+  // vez), a tabela relê e o aviso diz que só o Atendimento não gravou.
+  {
+    const erro = Object.assign(new Error('x'), { data: { detail: { code: 'forbidden', mensagem: 'Sem permissão para mudar o Atendimento.' } } })
+    const { state: s, calls } = await page({ marcas: [marcaRef({ atendimento: false })], marcaPatchError: erro })
+    s.openCreate('m1')
+    await settle()
+    s.formAtendimento.value = true
+    s.form.value.conta = 'nova_ig'
+    const grids = calls.filter((c) => c.url === '/api/redes-sociais/grid').length
+    await s.saveRede()
+    assert.equal(calls.filter((c) => c.opts?.method === 'POST' && c.url === '/api/redes-sociais').length, 1, 'um POST só')
+    assert.equal(s.modal.value, null, 'a janela fecha')
+    assert.equal(calls.filter((c) => c.url === '/api/redes-sociais/grid').length, grids + 1, 'relê a tabela')
+    assert.equal(s.error.value, 'A conta foi salva, mas o Atendimento da marca não: Sem permissão para mudar o Atendimento.')
+    const t = await page({ marcas: [marcaRef({ atendimento: false })], servidorSemAtendimento: true })
+    t.state.openCreate('m1')
+    await settle()
+    t.state.formAtendimento.value = true
+    t.state.form.value.conta = 'nova_fb'
+    await t.state.saveRede()
+    assert.equal(t.state.modal.value, null)
+    assert.equal(t.state.error.value, 'A conta foi salva, mas o Atendimento da marca não: O servidor ainda não grava o Atendimento da marca; nada mudou.')
   }
   assert.match(tpl, /<Label>Marca \*<\/Label>[\s\S]{0,600}data-campo="atendimento"/, 'o campo logo depois da Marca')
   // (9) A flag da Marcas x sites (`atendimento_sites`) nunca é mandada daqui.

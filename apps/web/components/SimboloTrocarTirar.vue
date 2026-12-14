@@ -112,6 +112,8 @@ function msgErro(e: any): string {
   if (d?.mensagem) return String(d.mensagem)
   if (d?.code && props.erros[d.code]) return props.erros[d.code]
   if (d?.code === 'forbidden') return 'Você não tem permissão para trocar esta imagem.'
+  // A recusa de validação do servidor (lista de campos) não é frase para a tela.
+  if (Array.isArray(d)) return 'O servidor não aceitou esta imagem. Tente outro arquivo.'
   return d?.message || d?.code || e?.message || 'erro'
 }
 

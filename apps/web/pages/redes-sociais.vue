@@ -601,6 +601,7 @@ const colspan = computed(() => 5 + colunasRede.value.length + MARCA_TEXT_COLS.le
 // marca/{id} {atendimento}, M-855), sem abrir janela e sem reler a tabela. Recusa: volta ao que era e
 // mostra a frase em vermelho. Só quem edita a Marcas x redes sociais clica; os outros a veem desligada.
 const DICA_ATENDIMENTO = 'Marcada: as redes desta marca aparecem na Caixa do Atendimento.'
+const SEM_ATENDIMENTO_NO_SERVIDOR = 'O servidor ainda não grava o Atendimento da marca; nada mudou.'
 const atendimentoGravando = ref<string | null>(null)
 async function alternarAtendimento(row: GridRow, marcar: boolean, caixa?: HTMLInputElement | null) {
   if (!canEdit.value || atendimentoGravando.value) {
@@ -613,6 +614,8 @@ async function alternarAtendimento(row: GridRow, marcar: boolean, caixa?: HTMLIn
   error.value = null
   try {
     const upd = await api<MarcaRef>(`/api/redes-sociais/marca/${row.marca.id}`, { method: 'PATCH', body: { atendimento: marcar } })
+    // Servidor de antes da M-855: responde 200 sem gravar (ignora o campo) — não fingir que gravou.
+    if (!upd || typeof upd !== 'object' || !('atendimento' in upd)) throw new Error(SEM_ATENDIMENTO_NO_SERVIDOR)
     aplicaMarca(upd)
   } catch (e: any) {
     row.marca.atendimento = antes
@@ -1063,11 +1066,20 @@ async function saveRede() {
     const atendimentoMudou = !!marcaDoForm.value && formAtendimento.value !== !!marcaDoForm.value.atendimento
     if (rede) await api(`/api/redes-sociais/${rede.id}`, { method: 'PATCH', body })
     else await api('/api/redes-sociais', { method: 'POST', body })
+    // A conta já gravou: a falha da flag não pode deixar a janela em "Incluir" (o Salvar de novo
+    // criaria a conta outra vez). Fecha, relê e avisa em vermelho que só o Atendimento não gravou.
+    let erroAtendimento: string | null = null
     if (atendimentoMudou) {
-      await api<MarcaRef>(`/api/redes-sociais/marca/${marcaId}`, { method: 'PATCH', body: { atendimento: formAtendimento.value } })
+      try {
+        const upd = await api<MarcaRef>(`/api/redes-sociais/marca/${marcaId}`, { method: 'PATCH', body: { atendimento: formAtendimento.value } })
+        if (!upd || typeof upd !== 'object' || !('atendimento' in upd)) throw new Error(SEM_ATENDIMENTO_NO_SERVIDOR)
+      } catch (e: any) {
+        erroAtendimento = `A conta foi salva, mas o Atendimento da marca não: ${erroComFrase(e, MARCAS_ERROS)}`
+      }
     }
     closeModal()
     await load()
+    if (erroAtendimento) error.value = erroAtendimento
   } catch (e: any) {
     modalErr.value = erroComFrase(e, { ...MARCAS_ERROS, ...SHOPEE_ERROS })
   } finally {

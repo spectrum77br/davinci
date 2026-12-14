@@ -416,7 +416,11 @@ const linhaDoFinal = (ls, final) => ls.find((l) => l.final === final)
     assert.deepEqual(MENU.linhasDaTela(null), [])
     assert.deepEqual(MENU.linhaDoNumero({ id: 'x', display_phone_number: '+55 11 95109-0424', nome_na_barra: null }),
       { id: 'x', telefone: '5511951090424', display_phone_number: '+55 11 95109-0424', final: '0424', nome: null, opcoes_nome: [], simbolo: null, marca: null, tem_meta: true, numero_ref: 'x' })
-    assert.deepEqual(MENU.ROTAS_LINHA, MENU.ROTAS_LINHA)
+    assert.equal(MENU.ROTAS_LINHA.simbolo('cel-0126'), '/api/atendimento/zap/numeros/cel-0126/simbolo')
+    assert.equal(MENU.ROTAS_LINHA.logoDaMarca('marca-7buyers'), '/api/marcas/marca-7buyers/logo')
+    // A recusa do logo de hoje vem só com o código: a peça traduz pela frase da Marcas.
+    assert.match(MENU.LOGO_DA_MARCA.erros.logo_too_large, /Logo muito grande/)
+    assert.match(MENU.LOGO_DA_MARCA.erros.logo_tipo_invalido, /PNG, JPG ou GIF/)
     assert.equal(MENU.ROTAS_LINHA.nome('a/b'), '/api/atendimento/zap/numeros/a%2Fb/nome')
   }
 
