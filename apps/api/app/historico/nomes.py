@@ -101,7 +101,9 @@ PAGINAS: dict[str, str] = {
     "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
     # M-756 (11/12/2026, migration 0617): o cadastro único das plataformas.
     "/cadastros/plataforma": "Cadastros › Contas › Plataforma",
-    "/cadastros/marcas": "Cadastros › Marcas",
+    # M-857 (13/12/2026): a aba "Marcas" virou "Marcas x sites" (só o nome; o caminho fica), com o
+    # grupo no meio. O nome de antes vai para TELAS_RENOMEADAS.
+    "/cadastros/marcas": "Cadastros › Marketing › Marcas x sites",
     # M-533 (06/12/2026): as origens fiscais da M-532 (só administrador).
     "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
     # M-172 (29/11/2026, migration 0532): o quadro de transições de situação dos pedidos.
@@ -136,7 +138,7 @@ PAGINAS: dict[str, str] = {
     "/store-info": "Cadastros › Contas",
     # A aba Segmentos saiu em 05/12/2026 (M-496); fica para os registros antigos.
     "/admin/segments": "Cadastros › Segmentos",
-    "/marcas": "Cadastros › Marcas",
+    "/marcas": "Cadastros › Marketing › Marcas x sites",
     "/emissao-servico": "Cadastros › Contabilidade",
     "/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",
     "/email-padroes": "Cadastros › Atendimento › E-mails",
@@ -220,7 +222,7 @@ API: dict[str, str] = {
     "/api/cadastros": "Cadastros › Cadastros",
     "/api/stores": "Cadastros › Empresas",
     "/api/segments": "Cadastros › Segmentos",
-    "/api/marcas": "Cadastros › Marcas",
+    "/api/marcas": "Cadastros › Marketing › Marcas x sites",
     # M-74 (26/11/2026): chamadas do cadastro do produto do Produtos 2 (a página do ERP, /erp, é
     # a mesma do Pedidos 2, então o nome vem do endereço da API).
     "/api/produto-regras": "Estoque › Cadastro do produto",
@@ -373,6 +375,8 @@ TELAS_RENOMEADAS: dict[str, str] = {
     # O cadastro novo da M-720 NÃO pode usar nenhum dos dois (o filtro misturaria as telas).
     "Cadastros › Redes Sociais": "Cadastros › Marketing › Marcas x redes sociais",
     "Cadastros › Redes sociais": "Cadastros › Marketing › Marcas x redes sociais",
+    # M-857 (13/12/2026): Marcas virou Marketing › Marcas x sites.
+    "Cadastros › Marcas": "Cadastros › Marketing › Marcas x sites",
 }
 
 

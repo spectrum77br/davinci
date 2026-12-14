@@ -61,6 +61,9 @@ export default defineNuxtConfig({
     // /redes-sociais?shopee=… e chega a /cadastros/redes-sociais?shopee=…. /cadastros puro depende
     // de quem entra (a primeira sub-aba que a pessoa vê): é a página pages/cadastros/index.vue.
     '/marcas': { redirect: '/cadastros/marcas' },
+    // M-857 (Prévia 152, 13/12/2026): a subaba E-mails do Cadastros › Atendimento saiu; o que ela
+    // fazia está na janela do e-mail da Marcas x sites.
+    '/email-padroes': { redirect: '/cadastros/marcas' },
     '/redes-sociais': { redirect: '/cadastros/redes-sociais' },
     '/cadastro-centro-custo': { redirect: '/cadastros/centro-custo' },
     '/cadastro-produtos': { redirect: '/cadastros/produtos-categoria' },

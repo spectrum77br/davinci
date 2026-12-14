@@ -59,6 +59,25 @@
 // célula da Marca, Usuário, E-mail, Domínio .br, Domínio e Dono deu lugar à janela (os mesmos
 // campos). Continuam na célula, sem abrir a janela: a caixinha, a Senha (olho e copiar), os menus do
 // INPI e da Classe e o botão da coluna Ativo.
+// M-857 (Prévia 152, 13/12/2026): a subaba vira "Marcas x sites" (mesmo endereço e permissão). Colunas:
+// [caixinha] Logo | Marca | Atendimento | Fone / WhatsApp | INPI | Classe | Usuário | Senha | Login |
+// E-mail | Domínio | Dono | Validade domínio | Ativo.
+//  - Logo: a peça SimboloTrocarTirar (a coluna Símbolo do cadastro Plataforma, M-783). Mostra o logo da
+//    assinatura (`logo_url`, com `logo_fundo`); "Trocar" sobe o mesmo logo do "Escolher logo"; "Tirar" só
+//    com logo próprio (`has_logo`). Sem logo: "—" + Trocar.
+//  - Atendimento: a caixinha da flag `atendimento_sites` (NÃO é a das redes, que fica na Marcas x redes
+//    sociais). Grava na hora; se falhar, volta e avisa em vermelho.
+//  - Fone / WhatsApp: o sac_fone (dono: Marcas x redes sociais), só mostra.
+//  - Login: a coluna E-mail de antes (o campo `email`, acesso do INPI), só renomeada. Nunca entra na
+//    coluna E-mail, na assinatura nem na Caixa.
+//  - E-mail: a lista `emails` do servidor (sac_email + caixas SAC e Admin + incluídas), um por linha, A–Z.
+//    O clique abre a janela lateral com a assinatura (components/MarcaAssinaturaJanela.vue).
+//  - Domínio: a lista `dominios` ("Domínio .br" + "Domínio"), um por linha, A–Z. Saiu a coluna
+//    "Domínio .br"; os dois campos continuam no banco e no Editar marca.
+// A caixinha Atendimento, o Trocar/Tirar e o e-mail não abrem o Editar marca e são só de quem edita marca
+// (marcas:edit); quem só vê enxerga o logo, a caixinha desligada e os e-mails em texto. A subaba E-mails do
+// Cadastros › Atendimento saiu: /email-padroes leva para cá (nuxt.config.ts), e o que ela fazia (SAC, Admin,
+// Empresa, Site e a assinatura) está na janela do e-mail.
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
 import { isoToday } from '~/lib/date'
 import { fmtFone, type InpiStatus } from '~/lib/redesSociais'
@@ -108,6 +127,14 @@ type MarcaOut = {
   has_logo: boolean
   created_at: string
   updated_at: string
+  // M-857: os campos da M-855 (contrato_atendimento_1412.md, seção 2). Opcionais: o servidor de antes
+  // não manda, e a tela cai no que já existe (ver "M-857: o que vem do servidor", abaixo).
+  atendimento_sites?: boolean
+  emails?: string[]
+  emails_caixa?: EmailDaMarca[]
+  dominios?: string[]
+  logo_url?: string | null
+  logo_fundo?: string | null
 }
 
 // Colunas de texto (M-556: editadas na janela, aberta pelo clique na linha). INPI e Classe abrem
@@ -120,25 +147,97 @@ type EditField = 'inpi_status' | 'classes_inpi'
 // compacta com o texto inteiro no title.
 type Col =
   | { kind: 'text'; key: TextField; label: string; th?: string; truncate?: boolean }
-  | { kind: 'inpi' | 'classes' | 'senha' | 'validade' | 'ativo'; key: string; label: string; th?: string }
+  | { kind: 'logo' | 'atendimento' | 'fone' | 'emails' | 'dominios' | 'inpi' | 'classes' | 'senha' | 'validade' | 'ativo'; key: string; label: string; th?: string }
 
 // M-150: Marca | INPI | Classe | Usuário | Senha | E-mail | Domínio .br | Domínio | Dono |
 // Validade domínio | Ativo | (lápis/lixeira). Saíram Empresa, Site, Função, Tipo e Obs.
 // M-556: saiu a última (lápis/lixeira); antes de todas, a da caixinha de seleção (fora do COLS,
 // sem título). A Marca vai escrita à esquerda: deixou de ser a 1ª célula da linha.
+// M-857: Logo | Marca | Atendimento | Fone / WhatsApp | INPI | Classe | Usuário | Senha | Login |
+// E-mail | Domínio | Dono | Validade domínio | Ativo. Logo e Marca à esquerda; o resto no centro.
 const COLS: Col[] = [
-  { kind: 'text', key: 'nome', label: 'Marca', th: 'min-w-[140px] text-left' },
+  { kind: 'logo', key: 'logo', label: 'Logo', th: 'text-left' },
+  { kind: 'text', key: 'nome', label: 'Marca', th: 'min-w-[120px] text-left' },
+  { kind: 'atendimento', key: 'atendimento_sites', label: 'Atendimento', th: 'whitespace-nowrap' },
+  { kind: 'fone', key: 'sac_fone', label: 'Fone / WhatsApp', th: 'whitespace-nowrap' },
   { kind: 'inpi', key: 'inpi_status', label: 'INPI', th: 'min-w-[110px]' },
   { kind: 'classes', key: 'classes_inpi', label: 'Classe', th: 'whitespace-nowrap' },
   { kind: 'text', key: 'usuario', label: 'Usuário', th: 'min-w-[120px]' },
   { kind: 'senha', key: 'senha', label: 'Senha', th: 'min-w-[120px]' },
-  { kind: 'text', key: 'email', label: 'E-mail', th: 'min-w-[180px]', truncate: true },
-  { kind: 'text', key: 'dominio_br', label: 'Domínio .br', th: 'min-w-[160px]', truncate: true },
-  { kind: 'text', key: 'dominio', label: 'Domínio', th: 'min-w-[140px]', truncate: true },
+  { kind: 'text', key: 'email', label: 'Login', th: 'min-w-[180px]', truncate: true },
+  { kind: 'emails', key: 'emails', label: 'E-mail', th: 'min-w-[180px]' },
+  { kind: 'dominios', key: 'dominios', label: 'Domínio', th: 'min-w-[140px]' },
   { kind: 'text', key: 'dono_dominio', label: 'Dono' },
   { kind: 'validade', key: 'dominio_validade', label: 'Validade domínio', th: 'whitespace-nowrap' },
   { kind: 'ativo', key: 'ativo', label: 'Ativo', th: 'w-16' },
 ]
+
+// =========================================================== M-857: o que vem do servidor
+// Os nomes da M-855 (contrato_atendimento_1412.md, seção 2), num lugar só:
+//  - MarcaOut: `atendimento_sites`, `emails`, `emails_caixa` [{email, caixa: 'sac'|'admin'|null}],
+//    `dominios`, `logo_url` (o logo da assinatura: o próprio, com ?v=, ou o fixo de hoje), `logo_fundo`.
+//  - PATCH /api/marcas/{id}: { atendimento_sites } · { emails } (a lista INTEIRA; sem uma caixa SAC/Admin
+//    → 409 email_da_caixa) · { dominios } (a lista inteira).
+//  - Logo: PUT/DELETE /api/marcas/{id}/logo (PNG, JPG ou GIF até 1 MB), o mesmo do "Escolher logo".
+//  - Assinatura: GET /api/marca-emails/{marca_id}/assinatura?email=X (MarcaAssinaturaJanela.vue).
+// Com o servidor de antes (sem esses campos), a tela cai no que já existe: e-mails = o sac_email; domínios
+// = "Domínio .br" + "Domínio"; logo = o próprio, se houver.
+type EmailDaMarca = { email: string; caixa: 'sac' | 'admin' | null }
+const corpoAtendimento = (v: boolean) => ({ atendimento_sites: v })
+const corpoEmails = (lista: string[]) => ({ emails: lista })
+const corpoDominios = (lista: string[]) => ({ dominios: lista })
+const rotaLogo = (m: Pick<MarcaOut, 'id'>) => `/api/marcas/${m.id}/logo`
+
+const az = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+const semRepetir = (l: string[]) => {
+  const vistos = new Set<string>()
+  return l.filter((v) => {
+    const k = v.toLowerCase()
+    if (!v || vistos.has(k)) return false
+    vistos.add(k)
+    return true
+  })
+}
+// "Domínio .br" pode ter vários ("marca.com.br, marca.net.br"): separa por vírgula, ponto e vírgula ou espaço.
+const partesDominio = (v: string | null | undefined) => (v || '').split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter(Boolean)
+
+function atendimentoDe(m: MarcaOut): boolean {
+  return !!m.atendimento_sites
+}
+// A lista da coluna E-mail: A–Z, sem repetir e NUNCA o login (`email`).
+function emailsDe(m: MarcaOut): EmailDaMarca[] {
+  const login = (m.email || '').trim().toLowerCase()
+  const base: EmailDaMarca[] = m.emails_caixa
+    ?? (m.emails ?? (m.sac_email ? [m.sac_email] : [])).map((email) => ({ email, caixa: null }))
+  const vistos = new Set<string>()
+  return base
+    .map((e) => ({ ...e, email: e.email.trim().toLowerCase() }))
+    .filter((e) => {
+      if (!e.email || e.email === login || vistos.has(e.email)) return false
+      vistos.add(e.email)
+      return true
+    })
+    .sort((a, b) => az(a.email, b.email))
+}
+function dominiosDe(m: MarcaOut): string[] {
+  const l = m.dominios ?? [...partesDominio(m.dominio_br), ...partesDominio(m.dominio)]
+  return semRepetir(l.map((d) => d.trim().toLowerCase())).sort(az)
+}
+function logoDe(m: MarcaOut): string | null {
+  if (m.logo_url !== undefined) return m.logo_url
+  return m.has_logo ? logoSrc(m) : null
+}
+// O e-mail que só a M-855 pode tirar da lista: a caixa SAC e a Admin (mudam no Editar da janela) e o
+// e-mail do SAC das redes (dono: Marcas x redes sociais).
+function emailProtegido(m: MarcaOut, e: EmailDaMarca): boolean {
+  return !!e.caixa || e.email === (m.sac_email || '').trim().toLowerCase()
+}
+const LOGO_PECA = {
+  tipos: ['image/png', 'image/jpeg', 'image/gif'],
+  extensoes: ['png', 'jpg', 'jpeg', 'gif'],
+  maxBytes: 1_048_576,
+  formatos: 'PNG, JPG ou GIF',
+}
 // As colunas da linha: a caixinha + as do COLS (o colspan de "carregando…" e de nenhuma marca).
 const TOTAL_COLUNAS = COLS.length + 1
 
@@ -413,6 +512,54 @@ async function toggleAtivo(row: MarcaOut) {
   }
 }
 
+// =========================================================== M-857: Atendimento (flag dos sites)
+// A caixinha grava na hora (PATCH só com a flag). Muda na tela já; se o servidor recusar, volta ao que
+// era e a recusa aparece em vermelho. Uma marca por vez (a caixinha dela fica desligada enquanto grava).
+const atendimentoBusy = ref<Set<string>>(new Set())
+
+async function alternarAtendimento(row: MarcaOut) {
+  if (!canEdit.value || atendimentoBusy.value.has(row.id)) return
+  const antes = atendimentoDe(row)
+  row.atendimento_sites = !antes
+  atendimentoBusy.value.add(row.id)
+  error.value = null
+  try {
+    const updated = await api<MarcaOut>(`/api/marcas/${row.id}`, { method: 'PATCH', body: corpoAtendimento(!antes) })
+    applyRow(updated)
+  } catch (e: any) {
+    row.atendimento_sites = antes
+    error.value = `${row.nome}: ${apiErrMsg(e, MARCAS_ERROS)}`
+  } finally {
+    atendimentoBusy.value.delete(row.id)
+  }
+}
+
+// =========================================================== M-857: Logo (a peça)
+// Trocar/Tirar devolvem a MarcaOut: a linha muda no lugar (o logo novo aparece na hora).
+function aoMudarLogo(r: unknown) {
+  if (r && typeof r === 'object' && 'id' in r) applyRow(r as MarcaOut)
+}
+function aoErroLogo(row: MarcaOut, mensagem: string) {
+  error.value = `${row.nome}: ${mensagem}`
+}
+
+// =========================================================== M-857: janela do e-mail
+// Clique no e-mail (só marcas:edit): a janela lateral com a assinatura daquele e-mail. Não abre o
+// Editar marca. Salvou alguma coisa lá dentro: relê a lista (a coluna E-mail muda junto).
+const janelaEmail = ref<{ marca: MarcaOut; email: string; caixa: 'sac' | 'admin' | null } | null>(null)
+function abrirEmail(row: MarcaOut, e: EmailDaMarca) {
+  if (!canEdit.value) return
+  janelaEmail.value = { marca: row, email: e.email, caixa: e.caixa }
+}
+async function aoSalvarJanela() {
+  await load()
+  const aberta = janelaEmail.value
+  if (aberta) {
+    const marca = items.value.find((x) => x.id === aberta.marca.id)
+    if (marca) janelaEmail.value = { ...aberta, marca }
+  }
+}
+
 // =========================================================== as marcadas (M-556)
 // A peça de seleção da M-550: as linhas são as da tela (a busca e a aba Ativas/Inativas de agora);
 // não guarda seleção. Cada ação manda as marcadas à rota de lote, que faz em CADA marca a ação de
@@ -583,7 +730,52 @@ function openNew() {
   showModal.value = true
 }
 
+// M-857: a lista E-mail no Editar marca (só com o servidor da M-855, que manda `emails`). Fica na
+// janela até o Salvar; o PATCH leva a lista INTEIRA só se ela mudou.
+const formEmails = ref<string[]>([])
+const novoEmail = ref('')
+const novoEmailErr = ref<string | null>(null)
+const temListaEmails = computed(() => !!modalEditing.value && modalEditing.value.emails !== undefined)
+const linhasFormEmails = computed<EmailDaMarca[]>(() => {
+  const m = modalEditing.value
+  if (!m) return []
+  const caixas = new Map((m.emails_caixa ?? []).map((e) => [e.email.trim().toLowerCase(), e.caixa]))
+  return emailsDe({ ...m, emails_caixa: undefined, emails: formEmails.value })
+    .map((e) => ({ ...e, caixa: caixas.get(e.email) ?? null }))
+})
+function incluirEmailNoForm() {
+  const v = novoEmail.value.trim().toLowerCase()
+  novoEmailErr.value = null
+  if (!v) return
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { novoEmailErr.value = 'E-mail inválido.'; return }
+  if ((form.value.email || '').trim().toLowerCase() === v) { novoEmailErr.value = 'Esse é o Login: ele não entra na lista E-mail.'; return }
+  if (formEmails.value.some((e) => e.toLowerCase() === v)) { novoEmailErr.value = 'Esse e-mail já está na lista.'; return }
+  formEmails.value = [...formEmails.value, v]
+  novoEmail.value = ''
+}
+function tirarEmailDoForm(email: string) {
+  formEmails.value = formEmails.value.filter((e) => e.trim().toLowerCase() !== email)
+}
+const mesmaLista = (a: string[], b: string[]) => {
+  const x = semRepetir(a.map((v) => v.trim().toLowerCase())).sort()
+  const y = semRepetir(b.map((v) => v.trim().toLowerCase())).sort()
+  return x.length === y.length && x.every((v, i) => v === y[i])
+}
+// Domínio .br e Domínio mudaram no Editar: a lista `dominios` troca os de antes pelos novos (os outros
+// da lista ficam). Sem a lista (servidor de antes) ou sem mudança: nada vai.
+function dominiosDepois(m: MarcaOut, f: MarcaForm): string[] | null {
+  if (m.dominios === undefined) return null
+  const antes = [...partesDominio(m.dominio_br), ...partesDominio(m.dominio)]
+  const depois = [...partesDominio(f.dominio_br), ...partesDominio(f.dominio)]
+  if (mesmaLista(antes, depois)) return null
+  const fora = new Set(antes)
+  return semRepetir([...m.dominios.map((d) => d.trim().toLowerCase()).filter((d) => !fora.has(d)), ...depois]).sort(az)
+}
+
 function openEdit(m: MarcaOut) {
+  formEmails.value = [...(m.emails ?? [])]
+  novoEmail.value = ''
+  novoEmailErr.value = null
   form.value = {
     nome: m.nome,
     inpi_status: m.inpi_status,
@@ -673,6 +865,10 @@ async function saveModal() {
       editing: !!m, limpar: limparSenha.value, senhaSalva: senhaRevelada.value, inpiAntes: m?.inpi_status ?? null,
     })
     if (m) {
+      // M-857: a lista E-mail (inteira) e a de domínios, só quando mudaram.
+      if (m.emails !== undefined && !mesmaLista(formEmails.value, m.emails)) Object.assign(body, corpoEmails(formEmails.value))
+      const doms = dominiosDepois(m, form.value)
+      if (doms) Object.assign(body, corpoDominios(doms))
       const updated = await api<MarcaOut>(`/api/marcas/${m.id}`, { method: 'PATCH', body })
       if (updated.ativo === !showInativas.value) applyRow(updated)
       else items.value = items.value.filter((x) => x.id !== m.id) // trocou de aba
@@ -845,6 +1041,7 @@ async function removeLogo() {
               :key="col.key"
               class="px-2 py-2"
               :class="col.th"
+              :data-coluna="col.key"
             >{{ col.label }}</th>
           </tr>
         </thead>
@@ -877,9 +1074,79 @@ async function removeLogo() {
               <SelecaoLoteCaixa :selecao="selecao" :item="row" />
             </td>
             <template v-for="col in COLS" :key="col.key">
-              <!-- texto (nome, usuário, e-mail, domínios, dono): edita na janela (clique na linha) -->
+              <!-- M-857 Logo: a peça da coluna Símbolo do cadastro Plataforma (M-783). Altura 22px, largo
+                   até 64px; Trocar/Tirar não abrem o Editar marca e são só de quem edita marca. -->
+              <td v-if="col.kind === 'logo'" class="px-2 py-1 text-left whitespace-nowrap" data-coluna="logo" @click.stop>
+                <SimboloTrocarTirar
+                  :src="logoDe(row)"
+                  :fundo="row.logo_fundo ?? null"
+                  :proprio="row.has_logo"
+                  :pode-editar="canEdit"
+                  :rota="rotaLogo(row)"
+                  :tipos="LOGO_PECA.tipos"
+                  :extensoes="LOGO_PECA.extensoes"
+                  :max-bytes="LOGO_PECA.maxBytes"
+                  :formatos="LOGO_PECA.formatos"
+                  :largura-max="64"
+                  :erros="MARCAS_ERROS"
+                  :rotulo="`o logo de ${row.nome}`"
+                  @trocou="aoMudarLogo"
+                  @tirou="aoMudarLogo"
+                  @erro="(m: string) => aoErroLogo(row, m)"
+                />
+              </td>
+
+              <!-- M-857 Atendimento: a flag dos SITES (marcada = os e-mails desta marca na Caixa). Grava
+                   na hora; quem não edita marca vê a caixinha desligada. -->
+              <td v-else-if="col.kind === 'atendimento'" class="px-2 py-1 text-center" data-coluna="atendimento" @click.stop>
+                <input
+                  type="checkbox"
+                  class="size-4 align-middle accent-primary"
+                  :checked="atendimentoDe(row)"
+                  :disabled="!canEdit || atendimentoBusy.has(row.id)"
+                  :title="canEdit ? 'Marcada: os e-mails desta marca aparecem na Caixa do Atendimento.' : 'Só quem edita marca'"
+                  :aria-label="`Atendimento de ${row.nome}`"
+                  data-acao="atendimento"
+                  @change="alternarAtendimento(row)"
+                />
+              </td>
+
+              <!-- M-857 Fone / WhatsApp: o sac_fone (dono: Marcas x redes sociais), só mostra. -->
+              <td v-else-if="col.kind === 'fone'" class="px-2 py-1.5 whitespace-nowrap" data-coluna="fone">
+                <span :class="{ 'text-muted-foreground': !row.sac_fone }">{{ row.sac_fone ? fmtFone(row.sac_fone) : '—' }}</span>
+              </td>
+
+              <!-- M-857 E-mail: a lista (sem o Login), um por linha, A–Z. Quem edita marca clica e abre a
+                   janela da assinatura (não o Editar marca). -->
+              <td v-else-if="col.kind === 'emails'" class="px-2 py-1" data-coluna="emails" @click.stop>
+                <template v-if="emailsDe(row).length">
+                  <div v-for="e in emailsDe(row)" :key="e.email" class="leading-5">
+                    <button
+                      v-if="canEdit"
+                      type="button"
+                      class="text-primary hover:underline break-all"
+                      :title="`Ver a assinatura de ${e.email}`"
+                      :data-email="e.email"
+                      data-acao="email"
+                      @click="abrirEmail(row, e)"
+                    >{{ e.email }}</button>
+                    <span v-else class="break-all" :data-email="e.email">{{ e.email }}</span>
+                  </div>
+                </template>
+                <span v-else class="text-muted-foreground">—</span>
+              </td>
+
+              <!-- M-857 Domínio: "Domínio .br" + "Domínio", um por linha, A–Z. -->
+              <td v-else-if="col.kind === 'dominios'" class="px-2 py-1" data-coluna="dominios">
+                <template v-if="dominiosDe(row).length">
+                  <div v-for="d in dominiosDe(row)" :key="d" class="leading-5 break-all">{{ d }}</div>
+                </template>
+                <span v-else class="text-muted-foreground">—</span>
+              </td>
+
+              <!-- texto (nome, usuário, login, dono): edita na janela (clique na linha) -->
               <td
-                v-if="col.kind === 'text'"
+                v-else-if="col.kind === 'text'"
                 class="px-2 py-1.5"
                 :class="[
                   col.truncate ? 'max-w-[240px]' : '',
@@ -889,16 +1156,8 @@ async function removeLogo() {
                 :title="col.truncate ? (cell(row, col.key) || '') : (col.key === 'nome' ? row.slug : undefined)"
                 :data-coluna="col.key"
               >
-                <!-- Marca: miniatura do logo antes do nome (só quando tem; 20px para a linha ficar em 32px) -->
-                <span v-if="col.key === 'nome'" class="flex items-center gap-1.5">
-                  <img
-                    v-if="row.has_logo"
-                    :src="logoSrc(row)"
-                    :alt="`logo ${row.nome}`"
-                    class="h-5 max-w-[64px] rounded object-contain shrink-0"
-                  />
-                  <span class="truncate">{{ row.nome }}</span>
-                </span>
+                <!-- Marca: só o nome (M-857: o logo tem coluna própria, antes da Marca). -->
+                <span v-if="col.key === 'nome'" class="block truncate">{{ row.nome }}</span>
                 <span
                   v-else
                   :class="{ 'block truncate': col.truncate, 'text-muted-foreground': !cell(row, col.key) }"
@@ -1200,9 +1459,10 @@ async function removeLogo() {
               <button type="button" class="underline underline-offset-2" @click="limparSenha = false">desfazer</button>
             </p>
           </div>
+          <!-- M-857: o campo `email` (acesso do INPI) agora se chama Login; não entra na lista E-mail. -->
           <div>
-            <Label>E-mail</Label>
-            <Input v-model="form.email" type="email" autocomplete="off" />
+            <Label>Login</Label>
+            <Input v-model="form.email" type="email" autocomplete="off" data-campo="login" />
           </div>
           <div>
             <Label>Dono do domínio</Label>
@@ -1223,6 +1483,34 @@ async function removeLogo() {
         </div>
         <!-- M-150 / M-152: saíram Empresa e Site (editados em Cadastros › E-mails), Classe (marcada
              na tabela), Função, Tipo e Observação (ficam guardados). -->
+
+        <!-- M-857: a lista E-mail (a da coluna). SAC, Admin e o e-mail do SAC das redes sem lixeira (a caixa
+             muda no Editar da janela do e-mail; o do SAC, na Marcas x redes sociais). + Incluir põe outro.
+             Vai no Salvar, inteira, só se mudou. -->
+        <div v-if="temListaEmails" class="rounded-md border px-3 py-2 space-y-1" data-campo="emails">
+          <Label>E-mail</Label>
+          <p v-if="!linhasFormEmails.length" class="text-xs text-muted-foreground">nenhum e-mail</p>
+          <div v-for="e in linhasFormEmails" :key="e.email" class="flex items-center gap-2 text-sm" :data-email="e.email">
+            <span class="break-all">{{ e.email }}</span>
+            <span v-if="e.caixa" class="text-[11px] text-muted-foreground">caixa {{ e.caixa === 'sac' ? 'SAC' : 'Admin' }}</span>
+            <button
+              v-if="canEdit && !emailProtegido(modalEditing!, e)"
+              type="button"
+              class="ml-auto p-1 rounded text-muted-foreground hover:text-destructive hover:bg-muted"
+              :title="`Tirar ${e.email} da lista`"
+              :aria-label="`Tirar ${e.email} da lista`"
+              data-acao="tirar-email"
+              @click="tirarEmailDoForm(e.email)"
+            >
+              <Trash2 class="size-3.5" />
+            </button>
+          </div>
+          <div v-if="canEdit" class="flex items-center gap-2 pt-1">
+            <Input v-model="novoEmail" type="email" autocomplete="off" placeholder="outro@marca.com.br" class="h-8" data-campo="novo-email" @keydown.enter.prevent="incluirEmailNoForm" />
+            <Button size="sm" variant="outline" data-acao="incluir-email" @click="incluirEmailNoForm"><Plus class="size-4 mr-1" /> Incluir</Button>
+          </div>
+          <p v-if="novoEmailErr" class="text-xs text-red-500">{{ novoEmailErr }}</p>
+        </div>
 
         <!-- Fone/e-mail das redes e do SAC: só informação — o dono é a aba Redes Sociais -->
         <p v-if="modalEditing" class="text-xs text-muted-foreground">
@@ -1247,5 +1535,16 @@ async function removeLogo() {
         </div>
       </div>
     </div>
+
+    <!-- M-857: a janela lateral do e-mail (molde do painel da Pedidos): a assinatura e o Editar. -->
+    <MarcaAssinaturaJanela
+      v-if="janelaEmail"
+      :marca="janelaEmail.marca"
+      :email="janelaEmail.email"
+      :caixa="janelaEmail.caixa"
+      :emails="janelaEmail.marca.emails"
+      @fechar="janelaEmail = null"
+      @salvou="aoSalvarJanela"
+    />
   </div>
 </template>

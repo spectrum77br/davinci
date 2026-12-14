@@ -277,10 +277,13 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   nf_faturamento: 'Faturamento NF',
   emissao_servico: 'Contabilidade (Emissão de Serviço e Compra)',
   segmentos: 'Segmentos',
-  marcas: 'Marcas',
+  // M-857 (13/12/2026): a aba virou "Marcas x sites" (só o nome; a chave fica).
+  marcas: 'Marcas x sites',
   // M-719 (10/12/2026): a aba virou "Marcas x redes sociais" (só o nome; a chave fica).
   redes_sociais: 'Marcas x redes sociais',
-  email_padroes: 'E-mails (padrões)',
+  // M-857: a aba E-mails saiu; a permissão vale na janela do e-mail da Marcas x sites (ver a assinatura e
+  // mudar as caixas SAC e Admin).
+  email_padroes: 'E-mails — assinatura e caixas SAC e Admin (janela do e-mail da Marcas x sites)',
   // M-148: a tela Cadastros › Produtos virou cinco sub-abas de Cadastros (mais Centro de custo).
   // M-172: a sub-aba Pedidos transições (o quadro de transições de situação) também.
   cadastro_produtos: 'Produtos — sub-abas Venda categoria, Centro de custo, Pedidos transições, Estoque categoria, composição, condições, cor e modelo e Tag de envio (ver; criar, editar e excluir só admin)',
