@@ -1,17 +1,19 @@
-"""O que o /api/atendimento/resumo ACRESCENTA para a Caixa por origem (M-855 S, item 14; Prévia 152).
+"""O que o /api/atendimento/resumo ACRESCENTA à Caixa por origem (M-855 S, item 14; Prévia 152).
 
 Nada do resumo de antes muda: só campos novos (a C = M-860 desenha a Caixa com eles).
 
-- `lojas[].store_info_id`: a conta do Cadastros › Contas da loja. Liga por `store_info.integration_id`;
-  sem ele, por plataforma + nome (a conta da loja OU o nome da integração — "Shopee Atlas" = jlas,
-  "Shopee Marquezini" = mega), sem espaço e minúsculo. Sem ligação: None ("Sem conta").
-- `contas`: TODAS as contas do Cadastros › Contas (ativas e arquivadas), mesmo sem conversa, com a soma
-  do `nao_lidas_duoke` das lojas ligadas. `nao_lidas_arquivadas` = a soma das arquivadas.
+- `lojas[].store_info_id`: a conta do Cadastros › Contas da loja. Liga pelo
+  `store_info.integration_id`; sem ele, por plataforma + nome (a conta da loja OU o nome da
+  integração — "Shopee Atlas" = jlas, "Shopee Marquezini" = mega), sem espaço e minúsculo.
+  Sem ligação: None ("Sem conta").
+- `contas`: TODAS as contas do Cadastros › Contas (ativas e arquivadas), mesmo sem conversa, com a
+  soma do `nao_lidas_duoke` das lojas ligadas. `nao_lidas_arquivadas` = a soma das arquivadas.
   Quem não vê todas as equipes só vê as contas dele (`scope.store_info_ids`).
-- `redes`: uma linha por (marca com a flag `atendimento_redes`, rede) — as contas da marca em Marcas x
-  redes sociais; `ligado` = alguma delas está na barra (o Atendimento lê).
-- `sites`: um por e-mail da lista das marcas com `atendimento_sites`; `ligado` = o domínio é de um site
-  que o Atendimento lê (charlots.com.br, uranyx.com.br); o número do site vai na caixa sac@<domínio>.
+- `redes`: uma linha por (marca com a flag `atendimento_redes`, rede) — as contas da marca em
+  Marcas x redes sociais; `ligado` = alguma delas está na barra (o Atendimento lê).
+- `sites`: um por e-mail da lista das marcas com `atendimento_sites`; `ligado` = o domínio é de um
+  site que o Atendimento lê (charlots.com.br, uranyx.com.br); o número do site vai na caixa
+  sac@<domínio>.
 - `whatsapp`: os telefones do Zap (as linhas; telefone do Celular ainda sem linha entra sem id);
   `ligado` = número da Meta com canal; o número vem da loja daquele canal.
 Só lê (nunca grava: o /resumo roda a cada 30 s em cada aba).
@@ -190,7 +192,7 @@ async def acrescentar(session: AsyncSession, out: Any, scope: Any) -> None:
         for n in (await session.execute(select(AtendimentoZapNumero))).scalars()
     }
     marca_do_tel = {zap_linhas.digitos(m.sac_fone): m for m in marcas if m.sac_fone}
-    tels = {l.telefone for l in linhas}
+    tels = {ln.telefone for ln in linhas}
     fones = (
         (await session.execute(select(Cadastro.codigo).where(Cadastro.tipo == CadastroTipo.FONE)))
         .scalars()
@@ -198,7 +200,7 @@ async def acrescentar(session: AsyncSession, out: Any, scope: Any) -> None:
     )
     virtuais = sorted({zap_linhas.digitos(f) for f in fones} - tels - {""})
     zap_out: list[ZapAtendimentoOut] = []
-    for tel, linha in [*((l.telefone, l) for l in linhas), *((t, None) for t in virtuais)]:
+    for tel, linha in [*((ln.telefone, ln) for ln in linhas), *((t, None) for t in virtuais)]:
         n = numeros.get(tel)
         m = marca_do_tel.get(tel)
         logo_url, logo_fundo = marca_listas.logo_da_tela(m) if m is not None else (None, None)

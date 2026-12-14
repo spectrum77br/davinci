@@ -809,7 +809,7 @@ def _recusa_linha(exc: zap_linhas.Recusa) -> HTTPException:
 
 async def _linha_out(session: AsyncSession, linha_id) -> LinhaZapOut:
     ctx = await zap_linhas.contexto(session)
-    linha = next(l for l in ctx.linhas if l.id == linha_id)
+    linha = next(x for x in ctx.linhas if x.id == linha_id)
     return LinhaZapOut(**zap_linhas.linha_out(ctx, linha))
 
 
@@ -834,7 +834,9 @@ async def gravar_nome_da_linha(
     return await _linha_out(session, linha.id)
 
 
-async def _trocar_simbolo_linha(linha_id: str, file: UploadFile, session: AsyncSession) -> LinhaZapOut:
+async def _trocar_simbolo_linha(
+    linha_id: str, file: UploadFile, session: AsyncSession
+) -> LinhaZapOut:
     try:
         linha = await zap_linhas.obter(session, linha_id, travar=True)
         marca = await zap_linhas.numero_de_marca(session, linha)

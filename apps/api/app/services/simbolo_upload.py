@@ -1,6 +1,6 @@
 """A conferência do arquivo do "Trocar" de um símbolo (M-855: redes e Zap), a MESMA do símbolo da
-Plataforma (M-783, routers/plataformas.py): PNG, JPG ou SVG até 200 KB, o tipo pelos primeiros bytes,
-o SVG filtrado. As mesmas frases de recusa."""
+Plataforma (M-783, routers/plataformas.py): PNG, JPG ou SVG até 200 KB, o tipo pelos primeiros
+bytes, o SVG filtrado. As mesmas frases de recusa."""
 
 from __future__ import annotations
 
@@ -38,8 +38,8 @@ async def ler_simbolo(file: UploadFile) -> tuple[bytes, str]:
 
 
 def resposta_imagem(conteudo: bytes, mime: str, *, publica: bool = False) -> Response:
-    """A imagem com nosniff + CSP sandbox (nem um SVG aberto direto roda nada). O endereço muda a cada
-    troca (?v=), então pode guardar por um dia."""
+    """A imagem com nosniff + CSP sandbox (nem um SVG aberto direto roda nada). O endereço muda a
+    cada troca (?v=), então pode guardar por um dia."""
     return Response(
         content=conteudo,
         media_type=mime,

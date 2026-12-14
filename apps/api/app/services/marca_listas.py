@@ -83,7 +83,7 @@ def normalizar_lista(valores: list[str]) -> list[str]:
 
 
 def logo_da_tela(m: Any) -> tuple[str | None, str | None]:
-    """(logo_url, logo_fundo): o próprio (público) ou o fixo da assinatura; (None, None) sem logo."""
+    """(logo_url, logo_fundo): o próprio (público) ou o fixo da assinatura; (None, None) sem."""
     proprio = imagens_publicas.caminho_logo_marca(m)
     if proprio:
         return proprio, None

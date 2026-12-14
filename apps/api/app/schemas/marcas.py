@@ -290,7 +290,7 @@ class MarcaSocialPatch(BaseModel):
     funcao: str | None = None
     tipo: str | None = None
     obs: str | None = None
-    # M-855 item 1: a flag Atendimento das redes (a caixinha da Marcas x redes sociais). null = não mexe.
+    # M-855 item 1: a flag Atendimento das redes (caixinha da Marcas x redes). null = não mexe.
     atendimento: bool | None = None
 
     _v_texto = field_validator(

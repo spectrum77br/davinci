@@ -5,9 +5,9 @@ fone), ligados pelo número (só dígitos, sem o 55). Telefone novo no Celular g
 (`sincronizar`, chamado pelo GET da tela); telefone que sai do Celular NÃO some (a linha fica).
 
 - Nome = a "Conta": minúsculo, único sem caixa (repetido → "já usado no final XXXX"), vazio repete.
-  Só uma das opções: número que é `sac_fone` de marca = só o nome da marca; os demais = as contas que
-  usam o número no Celular (as mesmas da grade do Celular, `routers/cadastros._celulas`). No número
-  ligado à Meta o nome vai também para o `nome_na_barra` (o campo "Conta" de antes). O
+  Só uma das opções: número que é `sac_fone` de marca = só o nome da marca; os demais = as contas
+  que usam o número no Celular (as mesmas da grade do Celular, `routers/cadastros._celulas`). No
+  número ligado à Meta o nome vai também para o `nome_na_barra` (o campo "Conta" de antes). O
   `verified_name` da Meta nunca muda.
 - Símbolo = imagem própria do número (PNG/JPG/SVG até 200 KB, como o Plataforma); sem ela, o desenho
   do WhatsApp. Número de marca: o símbolo é o LOGO da marca (o upload aqui é recusado).
@@ -136,7 +136,7 @@ async def contexto(session: AsyncSession, *, com_opcoes: bool = True) -> Context
     )
     ctx.no_celular = {digitos(c.codigo) for c in cadastros}
     if com_opcoes and cadastros:
-        # As MESMAS contas da grade do Celular (vínculos + contas com o número no Cadastros › Contas).
+        # As MESMAS contas da grade do Celular (vínculos + contas com o número no Cadastros).
         from app.routers.cadastros import _celulas
 
         celulas = await _celulas(session, cadastros)
@@ -160,7 +160,7 @@ def opcoes_da_linha(ctx: Contexto, linha: AtendimentoZapLinha) -> list[str]:
 
 def usados(ctx: Contexto) -> dict[str, str]:
     """{nome: final do número que já usa}."""
-    return {l.nome.lower(): final(l.telefone) for l in ctx.linhas if l.nome}
+    return {ln.nome.lower(): final(ln.telefone) for ln in ctx.linhas if ln.nome}
 
 
 def marca_out(m: Marca | None) -> dict[str, Any] | None:

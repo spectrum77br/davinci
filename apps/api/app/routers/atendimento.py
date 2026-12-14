@@ -244,13 +244,13 @@ from app.services.atendimento import (
     instagram,
     pendente,
     respostas_prontas,
+    resumo_origens,
     robo,
     separa_email,
     sites_pessoa,
     zap_entrada,
 )
 from app.services.atendimento import brinde as brinde_svc
-from app.services.atendimento import resumo_origens
 from app.services.atendimento import etiqueta as etiqueta_svc
 from app.services.atendimento import lida as lida_svc
 from app.services.atendimento import notificacoes as notificacoes_svc

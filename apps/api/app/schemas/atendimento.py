@@ -1329,7 +1329,7 @@ class LojaResumoOut(BaseModel):
     precisa_acao: int = 0
     # Na Caixa Humano (ver PlataformaResumoOut).
     humano: int = 0
-    # M-855 (S): a conta do Cadastros › Contas desta loja (integration_id; senão plataforma + nome da
+    # M-855 (S): a conta do Cadastros › Contas desta loja (integration_id; senão plataforma + nome
     # loja ou da integração). None = "Sem conta" (marketplace) ou origem externa (site/rede/zap).
     store_info_id: UUID | None = None
 

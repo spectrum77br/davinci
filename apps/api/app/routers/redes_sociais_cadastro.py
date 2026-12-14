@@ -47,7 +47,7 @@ _delete = require_permission("redes_sociais", "delete")
 
 
 def _out(r: RedeSocialCadastro, contas: int = 0, *, religada: bool = False) -> RedeCadastroOut:
-    # Campo a campo: o `simbolo` da tabela são os bytes (deferred) e o da saída é o endereço público.
+    # Campo a campo: o `simbolo` da tabela são os bytes (deferred); o da saída, o endereço público.
     return RedeCadastroOut(
         id=r.id,
         codigo=r.codigo,
@@ -181,11 +181,14 @@ async def excluir_varios(
 
 # ---------------------------------------------------------------- símbolo (M-855 S, item 7)
 # Igual ao do cadastro Plataforma (M-783): Trocar = PUT (ou POST) multipart `file`, PNG/JPG/SVG até
-# 200 KB; Tirar = DELETE. Quem pode: a permissão do Incluir (`redes_sociais:edit`). A imagem sai pelo
+# 200 KB; Tirar = DELETE. Quem pode: a permissão do Incluir (`redes_sociais:edit`). A imagem sai
+# pelo
 # endereço público (/api/publico/rede/{id}/simbolo).
 
 
-async def _trocar_simbolo(rede_id: UUID, file: UploadFile, session: AsyncSession) -> RedeCadastroOut:
+async def _trocar_simbolo(
+    rede_id: UUID, file: UploadFile, session: AsyncSession
+) -> RedeCadastroOut:
     r = await svc.obter(session, rede_id)
     raw, mime = await ler_simbolo(file)
     r.simbolo = raw

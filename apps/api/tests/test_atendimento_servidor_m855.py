@@ -149,16 +149,32 @@ async def _cena(db, admin) -> dict:
     # As contas do Cadastros › Contas com o telefone (as opções do nome no Zap). Uma por
     # plataforma por telefone, como a grade do Celular lê.
     contas = {
-        "jlas2": StoreInfo(user_id=admin.id, platform="shopee", account_name="jlas2", phone=CELULAR["0424"], archived_at=datetime.now(UTC)),
-        "atv": StoreInfo(user_id=admin.id, platform="ml", account_name="atv", phone=CELULAR["0424"]),
-        "minas": StoreInfo(user_id=admin.id, platform="tiktok", account_name="minas", phone=CELULAR["0424"]),
-        "poofy0424": StoreInfo(user_id=admin.id, platform="amazon", account_name="poofy", phone=CELULAR["0424"]),
-        "poofy": StoreInfo(user_id=admin.id, platform="shopee", account_name="poofy", phone=CELULAR["3440"]),
-        "counhago": StoreInfo(user_id=admin.id, platform="shopee", account_name="counhago", phone=CELULAR["1532"]),
+        "jlas2": StoreInfo(
+            user_id=admin.id,
+            platform="shopee",
+            account_name="jlas2",
+            phone=CELULAR["0424"],
+            archived_at=datetime.now(UTC),
+        ),
+        "atv": StoreInfo(
+            user_id=admin.id, platform="ml", account_name="atv", phone=CELULAR["0424"]
+        ),
+        "minas": StoreInfo(
+            user_id=admin.id, platform="tiktok", account_name="minas", phone=CELULAR["0424"]
+        ),
+        "poofy0424": StoreInfo(
+            user_id=admin.id, platform="amazon", account_name="poofy", phone=CELULAR["0424"]
+        ),
+        "poofy": StoreInfo(
+            user_id=admin.id, platform="shopee", account_name="poofy", phone=CELULAR["3440"]
+        ),
+        "counhago": StoreInfo(
+            user_id=admin.id, platform="shopee", account_name="counhago", phone=CELULAR["1532"]
+        ),
     }
     db.add_all(contas.values())
     await db.commit()
-    for i, (fim, display) in enumerate(META.items()):
+    for i, display in enumerate(META.values()):
         await cadastrar(
             db,
             pnid=f"93000000000{i:04d}",
@@ -203,7 +219,11 @@ async def test_carga_faz_o_texto_guarda_o_antigo_e_rodar_de_novo_nao_muda(db, ad
 
     # 1. flags pelo nome exato
     por_nome = {m.nome: m for m in (await db.scalars(select(Marca))).all()}
-    assert {n for n, m in por_nome.items() if m.atendimento_redes} == {"7buyers", "charlots", "uranyx"}
+    assert {n for n, m in por_nome.items() if m.atendimento_redes} == {
+        "7buyers",
+        "charlots",
+        "uranyx",
+    }
     assert {n for n, m in por_nome.items() if m.atendimento_sites} == {"charlots", "uranyx"}
     assert not por_nome["locagil"].atendimento_redes
     assert not por_nome["charlots park"].atendimento_redes
@@ -211,7 +231,11 @@ async def test_carga_faz_o_texto_guarda_o_antigo_e_rodar_de_novo_nao_muda(db, ad
     # 2. o e-mail errado, nas caixas (o sac_email da charlots é outro e fica)
     caixas = {(e.marca_id, e.tipo): e.email for e in (await db.scalars(select(MarcaEmail))).all()}
     assert caixas[(cena["marcas"]["charlots"].id, "sac")] == "sac@charlots.com.br"
-    bkp = (await db.execute(text("SELECT email FROM marca_emails_bkp_1412 ORDER BY email"))).scalars().all()
+    bkp = (
+        (await db.execute(text("SELECT email FROM marca_emails_bkp_1412 ORDER BY email")))
+        .scalars()
+        .all()
+    )
     assert "sac@charlotscom.br" in bkp
 
     # 3. a lista de e-mails SEM o login
@@ -230,22 +254,33 @@ async def test_carga_faz_o_texto_guarda_o_antigo_e_rodar_de_novo_nao_muda(db, ad
     assert por_nome["uranyx"].dominios == ["uranyx.com.br"]
 
     # 5/6. uma linha por telefone, os nomes pelo final e o nome_na_barra dos ligados
-    linhas = {l.telefone[-4:]: l for l in (await db.scalars(select(AtendimentoZapLinha))).all()}
+    linhas = {x.telefone[-4:]: x for x in (await db.scalars(select(AtendimentoZapLinha))).all()}
     assert set(linhas) == set(CELULAR)
     assert linhas["1532"].nome == "counhago"
     assert linhas["3440"].nome == "poofy"
     assert linhas["2124"].nome is None and linhas["0779"].nome is None
     assert linhas["0424"].nome == "jlas2"
-    numeros = {n.display_phone_number[-4:]: n for n in (await db.scalars(select(AtendimentoZapNumero))).all()}
+    numeros = {
+        n.display_phone_number[-4:]: n
+        for n in (await db.scalars(select(AtendimentoZapNumero))).all()
+    }
     assert linhas["3440"].id == numeros["3440"].id  # o id do número ligado = o do número da Meta
     assert numeros["3440"].nome_na_barra == "poofy"
     assert numeros["0710"].nome_na_barra == "charlots"
     assert {n.verified_name for n in numeros.values()} == {"Verificado Meta"}
-    barra_antes = (await db.execute(text("SELECT count(*) FROM atendimento_zap_numeros_bkp_1412 WHERE nome_na_barra IS NULL"))).scalar()
+    barra_antes = (
+        await db.execute(
+            text(
+                "SELECT count(*) FROM atendimento_zap_numeros_bkp_1412 WHERE nome_na_barra IS NULL"
+            )
+        )
+    ).scalar()
     assert barra_antes == 3
 
     # 7. o símbolo das redes: o desenho passa pela MESMA conferência do upload
-    redes = (await db.execute(text("SELECT codigo, simbolo, simbolo_mime FROM redes_sociais_cadastro"))).all()
+    redes = (
+        await db.execute(text("SELECT codigo, simbolo, simbolo_mime FROM redes_sociais_cadastro"))
+    ).all()
     assert len(redes) == 6
     for codigo, simbolo, mime in redes:
         assert mime == "image/svg+xml", codigo
@@ -262,7 +297,11 @@ async def test_carga_faz_o_texto_guarda_o_antigo_e_rodar_de_novo_nao_muda(db, ad
     de_novo = await _carga(db)
     assert de_novo["antes"] == de_novo["depois"] == r["depois"]
     assert set(de_novo["feitos"].values()) == {0}
-    bkp2 = (await db.execute(text("SELECT email FROM marca_emails_bkp_1412 ORDER BY email"))).scalars().all()
+    bkp2 = (
+        (await db.execute(text("SELECT email FROM marca_emails_bkp_1412 ORDER BY email")))
+        .scalars()
+        .all()
+    )
     assert bkp2 == bkp
 
 
@@ -290,7 +329,7 @@ async def test_zap_as_linhas_as_opcoes_e_as_recusas(client, db, admin, zap_abert
     await _carga(db)
     r = await client.get(f"{ZAP}/numeros")
     assert r.status_code == 200, r.text
-    linhas = {l["final"]: l for l in r.json()["linhas"]}
+    linhas = {x["final"]: x for x in r.json()["linhas"]}
     assert set(linhas) == set(CELULAR)
     assert linhas["1532"]["tem_meta"] is False and linhas["1532"]["nome"] == "counhago"
     assert linhas["3440"]["tem_meta"] is True and linhas["3440"]["nome"] == "poofy"
@@ -314,7 +353,13 @@ async def test_zap_as_linhas_as_opcoes_e_as_recusas(client, db, admin, zap_abert
     # trocar para atv: vai para o nome_na_barra; o verified_name não muda
     r = await client.patch(f"{ZAP}/numeros/{linhas['0424']['id']}/nome", json={"nome": " ATV "})
     assert r.status_code == 200 and r.json()["nome"] == "atv"
-    n = (await db.scalars(select(AtendimentoZapNumero).where(AtendimentoZapNumero.display_phone_number == META["0424"]).execution_options(populate_existing=True))).one()
+    n = (
+        await db.scalars(
+            select(AtendimentoZapNumero)
+            .where(AtendimentoZapNumero.display_phone_number == META["0424"])
+            .execution_options(populate_existing=True)
+        )
+    ).one()
     assert n.nome_na_barra == "atv" and n.verified_name == "Verificado Meta"
     # vazio pode repetir
     for fim in ("2124", "0779"):
@@ -342,7 +387,9 @@ async def test_zap_simbolo_recusa_svg_com_script_e_tira(client, db, admin, zap_a
     await _carga(db)
     linha = await _linha(db, "1532")
     ruim = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
-    r = await client.put(f"{ZAP}/numeros/{linha.id}/simbolo", files=_arquivo(ruim, "x.svg", "image/svg+xml"))
+    r = await client.put(
+        f"{ZAP}/numeros/{linha.id}/simbolo", files=_arquivo(ruim, "x.svg", "image/svg+xml")
+    )
     assert r.status_code == 415
     r = await client.put(f"{ZAP}/numeros/{linha.id}/simbolo", files=_arquivo(PNG))
     assert r.status_code == 200
@@ -379,7 +426,7 @@ async def test_telefone_novo_no_celular_ganha_linha_e_nenhum_some(client, db, ad
     await db.execute(text("DELETE FROM cadastros WHERE codigo = :c"), {"c": CELULAR["2124"]})
     await db.commit()
     r = await client.get(f"{ZAP}/numeros")
-    finais = {l["final"]: l for l in r.json()["linhas"]}
+    finais = {x["final"]: x for x in r.json()["linhas"]}
     assert "9999" in finais and finais["9999"]["telefone"] == "11930009999"
     assert "2124" in finais and finais["2124"]["no_celular"] is False
 
@@ -415,7 +462,9 @@ async def test_publico_so_a_imagem_e_o_mesmo_404(client, db, admin, auth_as):
 
 async def test_simbolo_da_rede_troca_e_tira(client, db, admin, make_user, auth_as):
     await _cena(db, admin)
-    rid = (await db.execute(text("SELECT id FROM redes_sociais_cadastro WHERE codigo = 'tiktok'"))).scalar()
+    rid = (
+        await db.execute(text("SELECT id FROM redes_sociais_cadastro WHERE codigo = 'tiktok'"))
+    ).scalar()
     r = await client.put(f"/api/redes-sociais-cadastro/{rid}/simbolo", files=_arquivo(PNG))
     assert r.status_code == 200, r.text
     assert r.json()["simbolo"].startswith(f"/api/publico/rede/{rid}/simbolo?v=")
@@ -427,8 +476,15 @@ async def test_simbolo_da_rede_troca_e_tira(client, db, admin, make_user, auth_a
     # quem só vê não troca
     ve = await make_user(permissions={"redes_sociais": {"view": True, "edit": False}})
     auth_as(ve)
-    assert (await client.put(f"/api/redes-sociais-cadastro/{rid}/simbolo", files=_arquivo(PNG))).status_code == 403
-    assert (await client.put("/api/redes-sociais-cadastro/00000000-0000-0000-0000-000000000000/simbolo", files=_arquivo(PNG))).status_code in (403, 404)
+    assert (
+        await client.put(f"/api/redes-sociais-cadastro/{rid}/simbolo", files=_arquivo(PNG))
+    ).status_code == 403
+    assert (
+        await client.put(
+            "/api/redes-sociais-cadastro/00000000-0000-0000-0000-000000000000/simbolo",
+            files=_arquivo(PNG),
+        )
+    ).status_code in (403, 404)
 
 
 # ============================================================ marcas
@@ -457,10 +513,17 @@ async def test_marcas_listas_e_a_caixa_nao_sai(client, db, admin):
     # incluir um e-mail novo e um domínio
     r = await client.patch(
         f"/api/marcas/{uranyx.id}",
-        json={"emails": ["admin@uranyx.com.br", "sac@uranyx.com.br", "Vendas@Uranyx.com.br"], "dominios": ["uranyx.com.br", "Uranyx.com"]},
+        json={
+            "emails": ["admin@uranyx.com.br", "sac@uranyx.com.br", "Vendas@Uranyx.com.br"],
+            "dominios": ["uranyx.com.br", "Uranyx.com"],
+        },
     )
     assert r.status_code == 200, r.text
-    assert r.json()["emails"] == ["admin@uranyx.com.br", "sac@uranyx.com.br", "vendas@uranyx.com.br"]
+    assert r.json()["emails"] == [
+        "admin@uranyx.com.br",
+        "sac@uranyx.com.br",
+        "vendas@uranyx.com.br",
+    ]
     assert r.json()["dominios"] == ["uranyx.com", "uranyx.com.br"]
     # None não mexe
     r = await client.patch(f"/api/marcas/{uranyx.id}", json={"atendimento_sites": False})
@@ -488,11 +551,19 @@ async def test_assinatura_so_muda_com_logo_proprio(client, db, admin):
     cena = await _cena(db, admin)
     await _carga(db)
     uranyx = cena["marcas"]["uranyx"]
-    antes = (await client.get(f"/api/marca-emails/{uranyx.id}/assinatura", params={"email": "admin@uranyx.com.br"})).json()
+    antes = (
+        await client.get(
+            f"/api/marca-emails/{uranyx.id}/assinatura", params={"email": "admin@uranyx.com.br"}
+        )
+    ).json()
     assert antes["caixa"] == "admin"
     assert "/api/publico/" not in antes["html"]
     await client.put(f"/api/marcas/{uranyx.id}/logo", files=_arquivo(PNG))
-    depois = (await client.get(f"/api/marca-emails/{uranyx.id}/assinatura", params={"email": "admin@uranyx.com.br"})).json()
+    depois = (
+        await client.get(
+            f"/api/marca-emails/{uranyx.id}/assinatura", params={"email": "admin@uranyx.com.br"}
+        )
+    ).json()
     assert f"/api/publico/marca/{uranyx.id}/logo?v=" in depois["html"]
     m = await db.get(Marca, uranyx.id, populate_existing=True)
     assert assinatura_email.tem_logo(m)
@@ -517,7 +588,12 @@ async def test_resumo_acrescenta_contas_redes_sites_e_whatsapp(client, db, admin
     assert all(z["ligado"] is False for z in d["whatsapp"])  # nenhum número com canal aqui
     emails = [s["email"] for s in d["sites"]]
     assert "assessoriaempresa@gmail.com" not in emails and "gabrieli@gmail.com" not in emails
-    assert set(emails) == {"admin@uranyx.com.br", "sac@uranyx.com.br", "sac@charlots.com.br", "sac@poofy.com.br"}
+    assert set(emails) == {
+        "admin@uranyx.com.br",
+        "sac@uranyx.com.br",
+        "sac@charlots.com.br",
+        "sac@poofy.com.br",
+    }
     assert {s["email"]: s["ligado"] for s in d["sites"]}["sac@poofy.com.br"] is False
     assert {s["email"]: s["ligado"] for s in d["sites"]}["sac@charlots.com.br"] is True
     redes = {(x["marca"], x["rede"]) for x in d["redes"]}
@@ -541,13 +617,53 @@ def test_ligar_lojas_por_nome_da_integracao():
     from types import SimpleNamespace as N
     from uuid import uuid4
 
-    atlas = N(id=uuid4(), platform="shopee", account_name="jlas", integration_id=None, archived_at=None)
-    mega = N(id=uuid4(), platform="mercadolivre", account_name="mega", integration_id=None, archived_at=None)
+    atlas = N(
+        id=uuid4(), platform="shopee", account_name="jlas", integration_id=None, archived_at=None
+    )
+    mega = N(
+        id=uuid4(),
+        platform="mercadolivre",
+        account_name="mega",
+        integration_id=None,
+        archived_at=None,
+    )
     lojas = [
-        N(externo_ref=None, rede_social_id=None, integration_id=None, plataforma="shopee", conta="Shopee Atlas", integracao="jlas", store_info_id="x"),
-        N(externo_ref=None, rede_social_id=None, integration_id=None, plataforma="ml", conta="Mega", integracao=None, store_info_id="x"),
-        N(externo_ref=None, rede_social_id=None, integration_id=None, plataforma="shopee", conta="ninguém", integracao=None, store_info_id="x"),
-        N(externo_ref="site:charlots", rede_social_id=None, integration_id=None, plataforma="site", conta="x", integracao=None, store_info_id=None),
+        N(
+            externo_ref=None,
+            rede_social_id=None,
+            integration_id=None,
+            plataforma="shopee",
+            conta="Shopee Atlas",
+            integracao="jlas",
+            store_info_id="x",
+        ),
+        N(
+            externo_ref=None,
+            rede_social_id=None,
+            integration_id=None,
+            plataforma="ml",
+            conta="Mega",
+            integracao=None,
+            store_info_id="x",
+        ),
+        N(
+            externo_ref=None,
+            rede_social_id=None,
+            integration_id=None,
+            plataforma="shopee",
+            conta="ninguém",
+            integracao=None,
+            store_info_id="x",
+        ),
+        N(
+            externo_ref="site:charlots",
+            rede_social_id=None,
+            integration_id=None,
+            plataforma="site",
+            conta="x",
+            integracao=None,
+            store_info_id=None,
+        ),
     ]
     resumo_origens.ligar_lojas(lojas, [atlas, mega])
     assert [lj.store_info_id for lj in lojas] == [atlas.id, mega.id, None, None]
