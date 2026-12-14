@@ -90,7 +90,7 @@ const NOMES = [
   'escolherCobranca', 'cobrancaMarcada', 'editandoTarefa', 'valorTarefa', 'guardarCampoTarefa', 'abrirTarefa',
   'cancelarTarefa', 'gravarTarefa', 'linhasExcel', 'exportarExcel', 'podeEditar',
   // M-347
-  'pedacosPlataformas', 'itensDaTarefa', 'partesDaTarefa', 'textoParaEditar', 'crescer', 'enterNaTarefa', 'enterNaNova',
+  'plataformasDaCelula', 'itensDaTarefa', 'partesDaTarefa', 'textoParaEditar', 'crescer', 'enterNaTarefa', 'enterNaNova',
   // M-349
   'DIAS_DA_SEMANA', 'ehSemanal', 'temDiaDaSemana', 'vezesDoMenu', 'vezesMarcada', 'rodapeFrequencia', 'notaFrequencia',
   'escolherSemanal', 'escolherDia',
@@ -293,6 +293,8 @@ async function render(s) {
     setup: (p) => () => Vue.h('input', { type: 'checkbox', 'data-selecionar': p.item.id, disabled: !p.selecao.podeMarcar }),
   })
   app.component('SelecaoLoteResultado', { props: ['selecao'], setup: () => () => null })
+  // M-828 (13/12/2026): a célula Plataforma mostra o símbolo (PlataformaSimbolo): um dublê.
+  app.component('PlataformaSimbolo', { props: ['plataforma', 'tamanho', 'decorativo'], setup: (p) => () => Vue.h('i', { 'data-simbolo': p.plataforma }) })
   // Popovers do reka-ui: aqui sempre abertos, para conferir os menus.
   for (const nome of ['PopoverRoot', 'PopoverTrigger', 'PopoverPortal', 'PopoverContent']) {
     app.component(nome, { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('div', nome === 'PopoverContent' ? attrs : {}, slots.default?.()) })
@@ -524,8 +526,10 @@ async function run() {
     {
       const td = celulaHtml(html, 't2', 'plataforma')
       const botao = /data-celula="plataformas">([\s\S]*?)<\/button>/.exec(td)[1]
-      assert.equal(botao, '<span class="whitespace-nowrap">Amazon,</span> <span class="whitespace-nowrap">Shopee</span>',
-        'cada nome não quebra por dentro; a linha quebra só entre eles')
+      // M-828 (13/12/2026): só os símbolos (o nome de cada um no title, aria-hidden), e o texto de antes
+      // para o leitor de tela (sr-only).
+      assert.equal(botao.trim().replace(/>\s+</g, '><'), '<span class="sr-only">Amazon, Shopee</span><span class="inline-flex flex-wrap items-center gap-1 align-middle" aria-hidden="true" data-simbolos-plataforma><span class="inline-flex" title="Amazon" data-simbolo-plataforma="amazon"><i data-simbolo="amazon"></i></span><span class="inline-flex" title="Shopee" data-simbolo-plataforma="shopee"><i data-simbolo="shopee"></i></span></span>',
+        'um símbolo por plataforma, com o nome no title')
     }
     assert.match(linhaHtml(html, 't2'), /title="Amazon · kia, Amazon · vortan, Shopee · kia"[^>]*data-celula="contas"/,
       'com várias plataformas, "Amazon · kia" ao passar o mouse')
@@ -1047,8 +1051,12 @@ async function run() {
     ])
     assert.equal(textosDasCelulas(html, 't2').find(([c]) => c === 'cobranca')[1], 'Cobrança: heisenberg Informativo: —')
     assert.equal(textosDasCelulas(html, 't3').find(([c]) => c === 'cobranca')[1], 'Cobrança: Plataforma Informativo: —')
-    // M-347: a mesma leitura do administrador (Plataforma inteira, Conta em até 3 linhas).
-    assert.match(linhaHtml(html, 't2'), /<div title="Amazon, Shopee" data-leitura="plataformas"><span class="whitespace-nowrap">Amazon,<\/span> <span class="whitespace-nowrap">Shopee<\/span><\/div>/)
+    // M-347: a mesma leitura do administrador (Plataforma inteira, Conta em até 3 linhas). M-828: os símbolos.
+    {
+      const div = /<div title="Amazon, Shopee" data-leitura="plataformas">([\s\S]*?)<\/div>/.exec(linhaHtml(html, 't2'))
+      assert.ok(div, 'a leitura da Plataforma')
+      assert.equal(div[1].trim().replace(/>\s+</g, '><'), '<span class="sr-only">Amazon, Shopee</span><span class="inline-flex flex-wrap items-center gap-1 align-middle" aria-hidden="true" data-simbolos-plataforma><span class="inline-flex" title="Amazon" data-simbolo-plataforma="amazon"><i data-simbolo="amazon"></i></span><span class="inline-flex" title="Shopee" data-simbolo-plataforma="shopee"><i data-simbolo="shopee"></i></span></span>')
+    }
     assert.match(linhaHtml(html, 't1'), /<div class="line-clamp-3 \[overflow-wrap:anywhere\]" title="atlas, kia, nexus, vortan, VR" data-leitura="contas">Todas \(5\)<\/div>/)
     assert.doesNotMatch(html, /<textarea/, 'sem caixa de editar')
     s.alternarMenu('t1', 'plataformas', true)
@@ -1146,10 +1154,10 @@ async function run() {
       + '2. excluir de produtos que nao existem\n3. verificar…')
     assert.equal(s.textoParaEditar('ads\r\n1.ativar'), 'ads\r\n1.ativar')
     assert.equal(s.textoParaEditar('Ajustar estoque'), 'Ajustar estoque')
-    // Plataforma inteira: um pedaço por nome (com a vírgula), "Amazon, ML, Shopee, TikTok".
-    assert.deepEqual(s.pedacosPlataformas(['tiktok', 'shopee', 'mercadolivre', 'amazon']), ['Amazon,', 'ML,', 'Shopee,', 'TikTok'])
-    assert.deepEqual(s.pedacosPlataformas([]), ['—'])
-    assert.deepEqual(s.pedacosPlataformas([], '— escolha —'), ['— escolha —'])
+    // M-828 (13/12/2026): no lugar dos pedaços de nome (pedacosPlataformas), um símbolo por plataforma, A–Z
+    // pelo nome; vazio = nenhum (a célula mostra o texto de vazio).
+    assert.deepEqual(s.plataformasDaCelula(['tiktok', 'shopee', 'mercadolivre', 'amazon']).map((p) => p.rotulo), ['Amazon', 'ML', 'Shopee', 'TikTok'])
+    assert.deepEqual(s.plataformasDaCelula([]), [])
     // A caixa cresce com o texto: altura do conteúdo + a borda.
     const caixa = { style: {}, scrollHeight: 54, offsetHeight: 28, clientHeight: 26 }
     s.crescer({ target: caixa })
@@ -1166,7 +1174,9 @@ async function run() {
       tarefa({ id: 't8', tarefa: 'a\nb' }),
     ]
     const { s } = await carregado({}, lista)
-    assert.deepEqual(s.pedacosPlataformas(['shopee', 'mercadolivre', 'amazon']), ['Todas (3)'])
+    // M-828: "Todas (3)" = os 3 símbolos (todas as plataformas do centro).
+    assert.equal(s.textoPlataformas(['shopee', 'mercadolivre', 'amazon']), 'Todas (3)')
+    assert.deepEqual(s.plataformasDaCelula(['shopee', 'mercadolivre', 'amazon']).map((p) => p.valor), ['amazon', 'mercadolivre', 'shopee'])
     const html = await render(s)
     assert.deepEqual(partesNaTela(html, 't4'), [
       ['nome', 'font-bold', 'ads'],

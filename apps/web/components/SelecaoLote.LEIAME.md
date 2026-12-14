@@ -98,8 +98,8 @@ não abre a edição.
 |---|---|
 | `chave`, `rotulo` | `'arquivar'`, `'Arquivar'` (o botão; o título "Arquivar selecionadas") |
 | `pode`, `dica` | a permissão de hoje (ref/função) e a dica de hoje ("Só administrador") |
-| `titulo`, `frase(itens, detalhes)`, `lista` | a janela; `lista: false` se a frase já diz os nomes |
-| `botao`, `verbo`, `andando` | "Excluir"; o resultado vem do rótulo (Arquivar → "arquivadas", Desabilitar → "desabilitados"); troque com `verbo: 'removid'` |
+| `titulo`, `frase(itens, detalhes)`, `lista` | a janela; `lista: false` se a frase já diz os nomes. `titulo` também como função dos itens ("Excluir 3 linhas do Resumo?", M-828); frase vazia = sem parágrafo (o texto todo no slot `janela`) |
+| `botao`, `verbo`, `andando` | "Excluir" (o `botao` também como função dos itens: "Excluir 3", M-828); o resultado vem do rótulo (Arquivar → "arquivadas", Desabilitar → "desabilitados"); troque com `verbo: 'removid'` |
 | `resposta` | a chave dos que passaram na resposta da rota, se não for `feitos`, `excluidos` ou o verbo sem acento + "os" (`arquivados`, `inativados`, `desabilitados`). Nenhuma outra lista da resposta conta como feita |
 | `detalhe(itens)` | opcional: `{ id: 'em uso em 3 produtos' }` ou `{ id: { texto, …dados da tela } }`. Com ele, o botão só liga quando chega. A consulta que falhou num item: `detalheFalhouLote(motivo)` (mostra o motivo, não confirma) |
 | `podeConfirmar()` | a condição extra da tela (campo EXCLUIR preenchido, situação escolhida) |

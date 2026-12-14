@@ -126,6 +126,10 @@ function componente(rel) {
   return mod.exports.default
 }
 const Resumo = componente('../components/PrecosResumo.vue')
+// M-828 (13/12/2026): o Resumo ganhou o excluir em massa (a peça comum, M-550) e o símbolo da plataforma.
+const Barra = componente('../components/SelecaoLoteBarra.vue')
+const Caixa = componente('../components/SelecaoLoteCaixa.vue')
+const Resultado = componente('../components/SelecaoLoteResultado.vue')
 const GERENTES = requerer('~/lib/gerentes')
 const NAV = requerer('~/lib/navGroups')
 
@@ -139,10 +143,11 @@ function mundo({ resumo = [] } = {}) {
     await new Promise((r) => setTimeout(r, 0))
     if (url.startsWith('/api/pricing/resumo?') && metodo === 'GET') return { linhas: JSON.parse(JSON.stringify(w.resumo)), cortado: false }
     // Gravar a melhoria: o servidor devolve a linha sem o Centro de custo e o Agente (o padrão null).
-    const melhoria = /^\/api\/pricing\/resumo\/([^/]+)\/melhoria$/.exec(url)
+    // M-828 (13/12/2026): a rota nova da Melhoria da equipe (o campo `melhoria_equipe`).
+    const melhoria = /^\/api\/pricing\/resumo\/([^/]+)\/melhoria-equipe$/.exec(url)
     if (melhoria && metodo === 'PATCH') {
       const l = JSON.parse(JSON.stringify(w.resumo.find((x) => x.id === melhoria[1])))
-      return { ...l, centro_custo: null, agente: null, melhoria: opts.body.melhoria, melhoria_por_nome: 'adm', melhoria_em: '2026-12-10T13:00:00-03:00' }
+      return { ...l, centro_custo: null, agente: null, melhoria_equipe: opts.body.melhoria_equipe || null, melhoria_equipe_por_nome: 'adm', melhoria_equipe_em: '2026-12-10T13:00:00-03:00' }
     }
     throw recusa(404, `rota de teste não prevista: ${metodo} ${url}`)
   }
@@ -165,6 +170,11 @@ async function montar(w, Comp, props) {
   const el = document.body.appendChild(document.createElement('div'))
   const app = Vue.createApp({ render: () => Vue.h(Comp, props) })
   app.config.warnHandler = (msg) => { throw new Error(`aviso do Vue: ${msg}`) }
+  app.component('SelecaoLoteBarra', Barra)
+  app.component('SelecaoLoteCaixa', Caixa)
+  app.component('SelecaoLoteResultado', Resultado)
+  // M-828 (13/12/2026): a célula Plataforma mostra o símbolo (PlataformaSimbolo, auto-import do Nuxt): aqui, um dublê.
+  app.component('PlataformaSimbolo', { props: ['plataforma', 'tamanho', 'decorativo', 'simbolo'], setup: (p) => () => Vue.h('i', { 'data-simbolo': p.plataforma }) })
   app.mount(el)
   await esperar()
   const $ = (s) => el.querySelector(s)
@@ -438,16 +448,18 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     const barra = r.$('[data-barra-resumo]')
     const botoes = [...barra.querySelectorAll('[data-filtro-barra], [data-filtro-plataforma], [data-filtro-contas], [data-filtro-departamento], [data-filtro-equipe], [data-filtro-data], [data-acao]')]
       .map((b) => b.getAttribute('data-filtro-barra') ?? b.getAttribute('data-acao') ?? b.getAttributeNames().find((n) => n.startsWith('data-filtro')))
-    assert.deepEqual(botoes, ['centro', 'agente', 'data-filtro-equipe', 'data-filtro-data', 'layout-resumo', 'excel-resumo', 'atualizar-resumo'])
+    // M-828 (13/12/2026): à direita, a peça do excluir em massa (Selecionar todos, a lixeira, o contador).
+    assert.deepEqual(botoes, ['centro', 'agente', 'data-filtro-equipe', 'data-filtro-data', 'layout-resumo', 'excel-resumo', 'atualizar-resumo', 'selecionar-todos', 'excluir-selecionados'])
     assert.deepEqual(r.$$('[data-filtro-barra]').map(texto), ['Centro de custo', 'Agente'])
     for (const fora of ['[data-filtro-plataforma]', '[data-filtro-contas]', '[data-filtro-departamento]']) assert.equal(r.$(fora), null, `sem ${fora}`)
-    assert.equal(texto(r.$('[data-contador]')), '3 linha(s)')
-    // As colunas e as células.
+    assert.equal(texto(r.$('[data-contador]')), '3 linhas · 0 selecionadas')
+    // As colunas e as células. M-828: a 1ª é a caixinha de seleção; "Resumo" virou "Erro"; a coluna Erro
+    // (Sim/Não) saiu; a Melhoria é o campo digitado na linha (em branco: o texto da célula é vazio).
     const cab = () => [...r.$('thead tr').cells].map(texto)
-    assert.deepEqual(cab(), ['Centro de custo', 'Agente', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
-    const corpo = (n) => [...r.$$('[data-linha-resumo]')[n].cells].map(texto)
-    const linhasNaTela = () => r.$$('[data-linha-resumo]').map((tr) => texto(tr.cells[3]))
-    assert.deepEqual(corpo(0), ['Celular, Eletro', 'Fornecedores', '—', 'Tarefa r1', '10/12/2026 12:00', 'Resumo r1', 'Sim', 'Escreva a melhoria'])
+    assert.deepEqual(cab(), ['', 'Centro de custo', 'Agente', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
+    const corpo = (n) => [...r.$$('[data-linha-resumo]')[n].cells].slice(1).map(texto)
+    const linhasNaTela = () => r.$$('[data-linha-resumo]').map((tr) => texto(tr.cells[4]))
+    assert.deepEqual(corpo(0), ['Celular, Eletro', 'Fornecedores', '—', 'Tarefa r1', '10/12/2026 12:00', 'Resumo r1', ''])
     assert.deepEqual(corpo(1).slice(0, 3), ['—', 'hostinguer, vurtr', '—'], 'sem centro: "—"')
     assert.deepEqual(corpo(2).slice(0, 2), ['Mala', 'Todos'])
 
@@ -458,7 +470,7 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     await r.clicar(opC('—'))
     assert.deepEqual(linhasNaTela(), ['Tarefa r1', 'Tarefa r3'])
     assert.equal(texto(r.$('[data-filtro-barra="centro"]')), 'Centro de custo (2)')
-    assert.equal(texto(r.$('[data-contador]')), '2 linha(s)')
+    assert.equal(texto(r.$('[data-contador]')), '2 linhas · 0 selecionadas')
     await r.clicar(opC('—'))
     assert.deepEqual(linhasNaTela(), ['Tarefa r1', 'Tarefa r2', 'Tarefa r3'])
     assert.equal(texto(r.$('[data-filtro-barra="centro"]')), 'Centro de custo')
@@ -476,13 +488,15 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     assert.equal(r.$$('[data-linha-resumo]').length, 3)
     await r.clicar('[data-filtro-barra="agente"]')
 
-    // O Layout: as 8 colunas com a caixinha e o Filtrar (M-721); o Filtrar é o mesmo filtro da barra.
+    // O Layout: as colunas com a caixinha e o Filtrar (M-721); o Filtrar é o mesmo filtro da barra.
+    // M-828: sem a coluna Erro (Sim/Não); o "Resumo" se chama "Erro" (chave 'resumo').
     await r.clicar('[data-acao="layout-resumo"]')
     const menu = () => document.querySelector('[data-menu-layout-resumo]')
     assert.deepEqual([...menu().querySelectorAll('[data-layout-fixa]')].map((x) => x.getAttribute('data-layout-fixa')), ['centro', 'agente', 'equipe', 'tarefa', 'data'])
     assert.deepEqual([...menu().querySelectorAll('[data-layout-fixa] span, [data-layout-item] label span')].map(texto),
-      ['Centro de custo', 'Agente', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
-    for (const k of ['centro', 'agente', 'equipe', 'tarefa', 'data', 'resumo', 'erro', 'melhoria']) {
+      ['Centro de custo', 'Agente', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
+    assert.equal(menu().querySelector('[data-campo="layout-erro"]'), null, 'M-828: a coluna Erro (Sim/Não) saiu do Layout')
+    for (const k of ['centro', 'agente', 'equipe', 'tarefa', 'data', 'resumo', 'melhoria']) {
       assert.equal(menu().querySelector(`input[type="checkbox"][data-campo="layout-${k}"]`)?.checked, true, `caixinha ${k}`)
       assert.ok(menu().querySelector(`[data-filtrar="${k}"]`), `Filtrar ${k}`)
     }
@@ -494,30 +508,32 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     assert.equal(r.$$('[data-linha-resumo]').length, 3)
     // Tirar a coluna Agente: some da tabela e fica lembrada na chave da Contas.
     await r.clicar(menu().querySelector('[data-campo="layout-agente"]'))
-    assert.deepEqual(cab(), ['Centro de custo', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
+    assert.deepEqual(cab(), ['', 'Centro de custo', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
     assert.equal(window.localStorage.getItem('gerente.contas.resumo.colunasOcultas'), 'agente')
     await r.clicar(menu().querySelector('[data-campo="layout-agente"]'))
-    assert.equal(cab()[1], 'Agente')
+    assert.equal(cab()[2], 'Agente')
     await r.clicar('[data-acao="layout-resumo"]')
 
     // O Excel: as colunas da Contas e o nome do arquivo.
     await r.clicar('[data-acao="excel-resumo"]')
     const xl = planilhas.at(-1).linhas
-    assert.deepEqual(xl[0], ['Centro de custo', 'Agente', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
+    // M-828: o "Resumo" sai como "Erro" e a coluna Erro (Sim/Não) não sai mais.
+    assert.deepEqual(xl[0], ['Centro de custo', 'Agente', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
     assert.deepEqual(xl.slice(1).map((l) => l.slice(0, 2)), [['Celular, Eletro', 'Fornecedores'], ['', 'hostinguer, vurtr'], ['Mala', 'Todos']])
     assert.equal(baixados.at(-1), 'resumo-contas-2026-12-10.xlsx')
 
     // Gravar a melhoria (a resposta vem sem o Centro de custo e o Agente): a linha fica com os dela.
-    await r.clicar(r.$$('[data-linha-resumo]')[0].querySelector('[data-coluna="melhoria"]'))
-    const campo = r.$('input[data-campo="melhoria"]')
+    // M-828: o campo já está na linha (data-campo="melhoria-equipe"); o Enter tira o foco e grava.
+    const campo = r.$$('[data-linha-resumo]')[0].querySelector('input[data-campo="melhoria-equipe"]')
     const Jan = campo.ownerDocument.defaultView
+    campo.focus()
     campo.value = 'Conferir o boleto antes'
     campo.dispatchEvent(new Jan.Event('input'))
     campo.dispatchEvent(new Jan.KeyboardEvent('keydown', { key: 'Enter' }))
     await esperar()
-    assert.deepEqual(w.chamadas.at(-1), ['PATCH', '/api/pricing/resumo/r1/melhoria', { melhoria: 'Conferir o boleto antes' }])
+    assert.deepEqual(w.chamadas.at(-1), ['PATCH', '/api/pricing/resumo/r1/melhoria-equipe', { melhoria_equipe: 'Conferir o boleto antes' }])
     assert.deepEqual(corpo(0).slice(0, 2), ['Celular, Eletro', 'Fornecedores'])
-    assert.equal(corpo(0).at(-1), 'Conferir o boleto antes')
+    assert.equal(r.$$('[data-linha-resumo]')[0].querySelector('input[data-campo="melhoria-equipe"]').value, 'Conferir o boleto antes')
     // Nada além do Resumo (nem os centros, nem os agentes, nem os segments).
     assert.ok(w.chamadas.every((c) => c[1].startsWith('/api/pricing/resumo')))
     r.fechar()
@@ -527,8 +543,8 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     assert.equal(texto(v.$('[data-resumo-vazio]')), VAZIO_RESUMO)
     assert.ok(v.$('[data-filtro-equipe]'), 'Equipes fica mesmo vazio')
     assert.equal(v.$('[data-filtro-plataforma]'), null)
-    assert.equal(texto(v.$('[data-contador]')), '0 linha(s)')
-    assert.deepEqual([...v.$('thead tr').cells].map(texto), ['Centro de custo', 'Agente', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
+    assert.equal(texto(v.$('[data-contador]')), '0 linhas · 0 selecionadas')
+    assert.deepEqual([...v.$('thead tr').cells].map(texto), ['', 'Centro de custo', 'Agente', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
     v.fechar()
     console.log('PASS Resumo: ?area=contas; Centro de custo | Agente | Equipes | Data …; colunas; filtros; Layout; Excel; melhoria; vazio')
   }

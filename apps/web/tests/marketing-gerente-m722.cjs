@@ -186,10 +186,11 @@ function mundo({ user = { role: 'admin' }, tarefas = null, resumo = [] } = {}) {
     }
     if (url.startsWith('/api/pricing/resumo?') && metodo === 'GET') return { linhas: JSON.parse(JSON.stringify(w.resumo)), cortado: false }
     // Gravar a melhoria: o servidor devolve a linha sem as marcas e as redes (o padrão [] do ResumoOut).
-    const melhoria = /^\/api\/pricing\/resumo\/([^/]+)\/melhoria$/.exec(url)
+    // M-828 (13/12/2026): a rota nova da Melhoria da equipe (o campo `melhoria_equipe`).
+    const melhoria = /^\/api\/pricing\/resumo\/([^/]+)\/melhoria-equipe$/.exec(url)
     if (melhoria && metodo === 'PATCH') {
       const l = JSON.parse(JSON.stringify(w.resumo.find((x) => x.id === melhoria[1])))
-      return { ...l, marcas: [], redes: [], melhoria: opts.body.melhoria, melhoria_por_nome: 'adm', melhoria_em: '2026-12-10T13:00:00-03:00' }
+      return { ...l, marcas: [], redes: [], melhoria_equipe: opts.body.melhoria_equipe || null, melhoria_equipe_por_nome: 'adm', melhoria_equipe_em: '2026-12-10T13:00:00-03:00' }
     }
     throw recusa(404, `rota de teste não prevista: ${metodo} ${url}`)
   }
@@ -215,6 +216,8 @@ async function montar(w, Comp, props) {
   app.component('SelecaoLoteBarra', Barra)
   app.component('SelecaoLoteCaixa', Caixa)
   app.component('SelecaoLoteResultado', Resultado)
+  // M-828 (13/12/2026): a célula Plataforma mostra o símbolo (PlataformaSimbolo, auto-import do Nuxt): aqui, um dublê.
+  app.component('PlataformaSimbolo', { props: ['plataforma', 'tamanho', 'decorativo', 'simbolo'], setup: (p) => () => Vue.h('i', { 'data-simbolo': p.plataforma }) })
   app.mount(el)
   await esperar()
   const $ = (s) => el.querySelector(s)
@@ -444,10 +447,12 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('marketing')
     const barra = r.$('[data-barra-resumo]')
     const botoes = [...barra.querySelectorAll('[data-filtro-barra], [data-filtro-plataforma], [data-filtro-contas], [data-filtro-equipe], [data-filtro-data], [data-acao]')]
       .map((b) => b.getAttribute('data-filtro-barra') ?? b.getAttribute('data-acao') ?? b.getAttributeNames().find((n) => n.startsWith('data-filtro')))
-    assert.deepEqual(botoes, ['marcas', 'redes', 'data-filtro-equipe', 'data-filtro-data', 'layout-resumo', 'excel-resumo', 'atualizar-resumo'])
+    // M-828 (13/12/2026): à direita, a peça do excluir em massa; a 1ª coluna é a caixinha; "Resumo" virou
+    // "Erro" e a coluna Erro (Sim/Não) saiu.
+    assert.deepEqual(botoes, ['marcas', 'redes', 'data-filtro-equipe', 'data-filtro-data', 'layout-resumo', 'excel-resumo', 'atualizar-resumo', 'selecionar-todos', 'excluir-selecionados'])
     const cab = [...r.$('thead tr').cells].map(texto)
-    assert.deepEqual(cab, ['Marcas', 'Redes sociais', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
-    const corpo = (n) => [...r.$$('[data-linha-resumo]')[n].cells].map(texto)
+    assert.deepEqual(cab, ['', 'Marcas', 'Redes sociais', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
+    const corpo = (n) => [...r.$$('[data-linha-resumo]')[n].cells].slice(1).map(texto)
     assert.deepEqual(corpo(0).slice(0, 3), ['inova, Poofy', 'Instagram, TikTok', '—'])
     assert.deepEqual(corpo(1).slice(0, 3), ['—', '—', '—'], 'sem marca nem rede: "—" (e a linha fica)')
     // Marcas ▾: só a Poofy → a linha sem marca sai.
@@ -473,16 +478,17 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('marketing')
     assert.deepEqual(planilhas.at(-1).linhas[1].slice(0, 2), ['inova, Poofy', 'Instagram, TikTok'])
     assert.equal(baixados.at(-1), 'resumo-marketing-2026-12-10.xlsx')
     // Gravar a melhoria (a resposta vem sem marcas e redes): a linha fica com as dela.
-    await r.clicar(r.$$('[data-linha-resumo]')[0].querySelector('[data-coluna="melhoria"]'))
-    const campo = r.$('input[data-campo="melhoria"]')
+    // M-828: o campo já está na linha (data-campo="melhoria-equipe"); o Enter tira o foco e grava.
+    const campo = r.$$('[data-linha-resumo]')[0].querySelector('input[data-campo="melhoria-equipe"]')
     const Jan = campo.ownerDocument.defaultView
+    campo.focus()
     campo.value = 'Pedir o vídeo antes'
     campo.dispatchEvent(new Jan.Event('input'))
     campo.dispatchEvent(new Jan.KeyboardEvent('keydown', { key: 'Enter' }))
     await esperar()
-    assert.deepEqual(w.chamadas.at(-1), ['PATCH', '/api/pricing/resumo/r1/melhoria', { melhoria: 'Pedir o vídeo antes' }])
+    assert.deepEqual(w.chamadas.at(-1), ['PATCH', '/api/pricing/resumo/r1/melhoria-equipe', { melhoria_equipe: 'Pedir o vídeo antes' }])
     assert.deepEqual(corpo(0).slice(0, 3), ['inova, Poofy', 'Instagram, TikTok', '—'])
-    assert.equal(corpo(0).at(-1), 'Pedir o vídeo antes')
+    assert.equal(r.$$('[data-linha-resumo]')[0].querySelector('input[data-campo="melhoria-equipe"]').value, 'Pedir o vídeo antes')
     r.fechar()
     // Vazio: a frase da Marketing ("Resumo da Marketing nasce vazio").
     const v = await montar(mundo(), Resumo, { area: 'marketing', vazio: VAZIO_RESUMO })

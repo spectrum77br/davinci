@@ -143,7 +143,10 @@ const pr = ler('components/PrecosResumo.vue')
   const t = tabelaDe(pr.tpl, 'data-tabela-resumo')
   assert.match(t, /^<table class="tabela-padrao w-full min-w-\[1000px\] table-fixed text-xs border-collapse">/)
   assert.doesNotMatch(t, HOVERS_VELHOS)
-  assert.match(t, /class="truncate text-muted-foreground" data-escreva-melhoria>Escreva a melhoria</, '"Escreva a melhoria" cinza fica')
+  // M-828 (13/12/2026): a Melhoria virou o campo digitado na linha (em branco: "orientação ao gerente…"); saiu o
+  // "Escreva a melhoria" cinza.
+  assert.match(t, /placeholder="orientação ao gerente…"/, 'a Melhoria é o campo da linha')
+  assert.doesNotMatch(t, /Escreva a melhoria/)
   // M-722: + Marcas ▾ / Redes sociais ▾ da Marketing (um laço só).
   assert.equal(pr.tpl.split(LIGADO).length - 1, 6, 'Departamento (04/12/2026), Plataforma, Contas, Equipes, Data e os da Marketing')
   assert.ok(pr.tpl.includes(LAYOUT_LIGADO), 'Layout do Resumo cheio')

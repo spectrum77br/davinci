@@ -238,6 +238,8 @@ async function montarTarefas(w, props) {
   app.component('SelecaoLoteBarra', Barra)
   app.component('SelecaoLoteCaixa', Caixa)
   app.component('SelecaoLoteResultado', Resultado)
+  // M-828 (13/12/2026): a célula Plataforma mostra o símbolo (PlataformaSimbolo, auto-import do Nuxt): aqui, um dublê.
+  app.component('PlataformaSimbolo', { props: ['plataforma', 'tamanho', 'decorativo', 'simbolo'], setup: (p) => () => Vue.h('i', { 'data-simbolo': p.plataforma }) })
   app.mount(el)
   await esperar()
   const a = ajudantes(el)

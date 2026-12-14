@@ -284,6 +284,8 @@ async function montar(w) {
   app.component('SelecaoLoteBarra', Barra)
   app.component('SelecaoLoteCaixa', Caixa)
   app.component('SelecaoLoteResultado', Resultado)
+  // M-828 (13/12/2026): a célula Plataforma mostra o símbolo (PlataformaSimbolo, auto-import do Nuxt): aqui, um dublê.
+  app.component('PlataformaSimbolo', { props: ['plataforma', 'tamanho', 'decorativo', 'simbolo'], setup: (p) => () => Vue.h('i', { 'data-simbolo': p.plataforma }) })
   app.mount(el)
   await esperar()
   const $ = (s) => el.querySelector(s)
@@ -501,7 +503,10 @@ const CABECALHO_EXCEL = ['Centro de custo', 'Plataforma', 'Conta', 'Tarefa', 'Fr
     await marcar(t, ['anuncio', 'ads'])
     await t.clicar(t.lixeira())
     assert.deepEqual(listaDaJanela(), ['anuncio · Celular · Todas (9)', 'ads · Eletro · Todas (4)'])
+    // M-828 (13/12/2026): a célula mostra os 4 símbolos (o nome de cada um no title); o texto dela é o do
+    // leitor de tela (sr-only), o mesmo de antes.
     assert.equal(texto(t.linha('ads').querySelector('[data-celula="plataformas"]')), 'Todas (4)', 'como a célula mostra')
+    assert.deepEqual([...t.linha('ads').querySelectorAll('[data-celula="plataformas"] [data-simbolo-plataforma]')].map((x) => x.title), ['Amazon', 'ML', 'Shopee', 'TikTok'])
     await t.clicar(naJanela('[data-acao="cancelar-selecao"]'))
     assert.equal(w.lotes.length, 0, 'nenhuma tarefa de verdade foi excluída')
     t.fechar()

@@ -74,13 +74,32 @@
 // M-801 (11/12/2026): o Resumo do Gerente da Valuation e o da Compras, como o da Contas sem o Centro de
 // custo e sem o Agente: a barra é Equipes ▾ | Data ▾ | Layout ▾ | Excel | Atualizar e as colunas, Equipe,
 // Tarefa, Data e hora, Resumo, Erro e Melhoria. Nasce vazio (nada grava nele).
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { AlertCircle, Check, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
+// M-828 (13/12/2026, pedido do dono; vale em todas as abas Gerente, que usam este componente):
+//  - Plataforma = só o SÍMBOLO (PlataformaSimbolo), com o nome ao passar o mouse (e sr-only). Filtros e
+//    Excel continuam pelo nome.
+//  - Tarefa = só o título (o 1º item, tituloDaTarefa), numa coluna estreita (o texto inteiro no title e
+//    na linha aberta; o Excel continua com o texto inteiro).
+//  - O cabeçalho "Resumo" passa a se chamar "Erro" (o conteúdo é o mesmo campo `resumo`; a chave do Layout
+//    continua 'resumo', então o Layout guardado vale igual, com Visualizar e Filtrar).
+//  - A coluna Erro de antes (Sim/Não, campo `erro`) sai da tela, do Layout e do Excel. A leitura NÃO
+//    muda: a tela continua abrindo com Erro = Sim e mandando erro=true (filtrosLinhas/erroDaBusca), só
+//    que sem o "Filtrar" dele no Layout. A chave 'erro' guardada no navegador é ignorada.
+//  - Melhoria: o campo digitado na própria linha ("orientação ao gerente…"), em qualquer linha, com o
+//    campo NOVO `melhoria_equipe` (o `melhoria` antigo sai da tela); grava ao sair / Enter (PATCH
+//    /resumo/{id}/melhoria-equipe; vazio = limpa), Esc desfaz; no erro do servidor, o aviso e o texto
+//    digitado ficam (molde: as anotações da aba Contas da Tabela de Preços). Só o administrador grava.
+//  - Excluir em massa (peça comum M-550: useSelecaoLote + SelecaoLoteBarra/Caixa/Resultado, como a
+//    sub-aba Tarefas): caixinha em cada linha e no cabeçalho; à direita, "Selecionar todos" (as linhas
+//    da tela com o filtro de agora), a lixeira e "N linhas · N selecionadas". A lixeira manda SÓ os ids
+//    marcados (POST /resumo/excluir-varios {ids}), sempre depois da janela "Excluir N linhas do Resumo?".
+import { computed, onMounted, ref, watch } from 'vue'
+import { AlertCircle, ChevronDown, Download, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoToday } from '~/lib/date'
 import { gerarXlsx, TIPO_XLSX, type CelulaPlanilha } from '~/lib/planilhaXlsx'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { usePlataformas } from '~/composables/usePlataformas'
+import { numeroLote, useSelecaoLote, type RespostaLote } from '~/composables/useSelecaoLote'
 import { plataformasVendas } from '~/lib/plataformasVendas'
 
 type DepartamentoDoResumo = { slug: string; nome: string; segmentId: string }
@@ -153,6 +172,10 @@ type ResumoOut = {
   melhoria: string | null
   melhoria_por_nome: string | null
   melhoria_em: string | null
+  // M-828: a orientação ao gerente, digitada na linha (o campo novo; o `melhoria` de cima sai da tela).
+  melhoria_equipe?: string | null
+  melhoria_equipe_por_nome?: string | null
+  melhoria_equipe_em?: string | null
   // M-722 (Marketing): as marcas (nomes) e as redes (códigos) da tarefa da linha.
   marcas?: string[]
   redes?: string[]
@@ -306,13 +329,15 @@ function opcoesEquipe(linhas: ResumoOut[]): Opcao[] {
 // tabela ficam paradas. Marcar e desmarcar não mexem na ordem.
 // M-721: as 6 primeiras (paradas, na ordem da tabela) também entram, com caixinha e Filtrar.
 type ColunaFixa = 'departamento' | 'plataforma' | 'conta' | 'equipe' | 'tarefa' | 'data' | 'marcas' | 'redes' | 'centro' | 'agente'
-type ColunaDaOrdem = 'erro' | 'melhoria' | 'resumo'
+// M-828 (13/12/2026): a coluna Erro (Sim/Não) saiu do Layout; o "Resumo" de antes se chama "Erro" (a
+// chave continua 'resumo': o Layout guardado vale igual). O filtro 'erro' continua (só por dentro: a
+// leitura com erro=true de sempre), fora das colunas.
+type ColunaDaOrdem = 'melhoria' | 'resumo'
 type ColunaResumo = ColunaFixa | ColunaDaOrdem
-type FiltroResumo = ColunaResumo
+type FiltroResumo = ColunaResumo | 'erro'
 type ItemLayout = { chave: ColunaDaOrdem; rotulo: string; filtro: FiltroResumo | null }
 const ITENS_LAYOUT: ItemLayout[] = [
-  { chave: 'resumo', rotulo: 'Resumo', filtro: 'resumo' },
-  { chave: 'erro', rotulo: 'Erro', filtro: 'erro' },
+  { chave: 'resumo', rotulo: 'Erro', filtro: 'resumo' },
   { chave: 'melhoria', rotulo: 'Melhoria', filtro: 'melhoria' },
 ]
 // M-722: a Marketing tem as suas 5 primeiras (Marcas, Redes sociais, Equipe, Tarefa, Data e hora).
@@ -471,8 +496,9 @@ function diaDaLinha(iso: string | null | undefined): { valor: string; rotulo: st
   return { valor: `${a}-${m}-${d}`, rotulo: t.slice(0, 10) }
 }
 
+// M-828: a Melhoria é a orientação ao gerente (`melhoria_equipe`), em qualquer linha.
 function textoDaMelhoria(l: ResumoOut): string {
-  return l.erro ? (l.melhoria || '') : ''
+  return l.melhoria_equipe || ''
 }
 
 // Os valores da linha na coluna (as chaves do filtro).
@@ -653,7 +679,8 @@ function filtroLinhaLigado(f: FiltroResumo): boolean {
   const d = desmarcadosDa(f)
   return d.length > 0 && opcoesDaColuna(f).some((o) => d.includes(o.value))
 }
-// Algum filtro ligado: o botão Layout fica cheio na cor do tema (M-237). M-721: nas 9 colunas.
+// Algum filtro ligado: o botão Layout fica cheio na cor do tema (M-237). M-721: nas 9 colunas. M-828: o
+// Erro (Sim/Não) não está mais no Layout, então não acende o botão (a leitura com erro=true continua).
 const filtroLayoutLigado = computed(() => [...fixasNoLayout.value.map((c) => c.chave), ...ITENS_LAYOUT.map((i) => i.chave)]
   .some((f) => filtroLinhaLigado(f)))
 
@@ -871,15 +898,16 @@ watch(() => deptos.value.map((d) => d.chave).join('|'), () => {
   contasDesmarcadas.value = []
   equipesDesmarcadas.value = []
   buscaContas.value = ''
-  desistirMelhoria()
   abertas.value = new Set()
   linhas.value = []
   cortado.value = false
   void carregar()
 })
 
-// Atualizar: busca de novo, como em Cadastros › Lojas (os filtros ficam).
+// Atualizar: busca de novo, como em Cadastros › Lojas (os filtros ficam). M-828: e limpa a seleção (o
+// padrão da peça de excluir em massa, SelecaoLote.LEIAME.md).
 function atualizar() {
+  selecao.limpar()
   void carregar()
 }
 
@@ -901,26 +929,32 @@ function alternarLinha(id: string) {
 }
 // A linha aberta ocupa a tabela inteira: as 5 colunas fixas, o Departamento
 // (com vários na tela) e as do Layout que estiverem à mostra.
-// M-721: as 6 primeiras também saem pelo Layout.
+// M-721: as 6 primeiras também saem pelo Layout. M-828: + a coluna da caixinha de seleção.
 const nColunas = computed(() =>
-  fixasNoLayout.value.filter((c) => mostraColuna(c.chave)).length + ITENS_LAYOUT.filter((item) => mostraColuna(item.chave)).length)
-// "por israel em 01/12/2026 14:00" embaixo da melhoria inteira.
+  1 + fixasNoLayout.value.filter((c) => mostraColuna(c.chave)).length + ITENS_LAYOUT.filter((item) => mostraColuna(item.chave)).length)
+// "por israel em 01/12/2026 14:00" embaixo da melhoria inteira. M-828: a da equipe (`melhoria_equipe`).
 function quemEscreveuMelhoria(l: ResumoOut): string {
   return [
-    l.melhoria_por_nome ? `por ${l.melhoria_por_nome}` : '',
-    l.melhoria_em ? `em ${textoDataHora(l.melhoria_em)}` : '',
+    l.melhoria_equipe_por_nome ? `por ${l.melhoria_equipe_por_nome}` : '',
+    l.melhoria_equipe_em ? `em ${textoDataHora(l.melhoria_equipe_em)}` : '',
   ].filter(Boolean).join(' ')
 }
 
-// ---------------------------------------------------------------- Melhoria
-const editandoId = ref<string | null>(null)
-const textoMelhoria = ref('')
-// O que foi digitado e não gravou (erro do servidor): volta ao reabrir o campo.
-const rascunhos = new Map<string, string>()
-const campoMelhoria = ref<HTMLInputElement | null>(null)
-function guardarCampo(el: any) {
-  if (el) campoMelhoria.value = el
-}
+// ---------------------------------------------------------------- Melhoria (M-828)
+// O campo digitado na própria linha, sempre à mostra (em branco: "orientação ao gerente…"), em
+// qualquer linha (com ou sem erro). Molde: as anotações da aba Contas da Tabela de Preços
+// (gravarAnotacao): grava ao sair do campo, o Enter tira o foco, o Esc volta ao gravado. Vazio = limpa
+// (o servidor apaga). Igual ao gravado: nada vai ao servidor. Só o administrador grava (o servidor
+// recusa os outros com admin_only): para os outros, o campo é só leitura.
+const podeEditar = useIsAdmin()
+// O que está sendo digitado (id → texto), sem redesenhar a tabela a cada tecla: o campo mostra o
+// rascunho quando há um, então nenhum redesenho no meio (outra linha que gravou, a releitura) apaga o
+// que a pessoa digitou; no erro do servidor ele continua no campo até gravar ou desistir (Esc).
+const rascunhosMelhoria = new Map<string, string>()
+// A linha cuja gravação falhou: id → o aviso do servidor (borda vermelha e o aviso no title).
+const errosMelhoria = ref<Record<string, string>>({})
+// Uma gravação por vez em cada linha: a resposta velha não passa por cima da nova.
+const pedidosMelhoria = new Map<string, number>()
 // O verde de "gravado" da aba Contas (1,2 s).
 const gravadas = ref<Set<string>>(new Set())
 function piscarGravada(id: string) {
@@ -932,73 +966,147 @@ function piscarGravada(id: string) {
   }, 1200)
 }
 
-async function abrirMelhoria(l: ResumoOut) {
-  if (!l.erro || editandoId.value === l.id) return
-  editandoId.value = l.id
-  textoMelhoria.value = rascunhos.get(l.id) ?? l.melhoria ?? ''
-  await nextTick()
-  campoMelhoria.value?.focus()
+// O texto do campo: o rascunho (digitado e ainda não gravado) ou o gravado.
+function valorMelhoria(l: ResumoOut): string {
+  return rascunhosMelhoria.get(l.id) ?? l.melhoria_equipe ?? ''
+}
+function digitarMelhoria(l: ResumoOut, ev: Event) {
+  rascunhosMelhoria.set(l.id, (ev.target as HTMLInputElement).value)
+}
+function semErroMelhoria(id: string) {
+  if (!(id in errosMelhoria.value)) return
+  const { [id]: _fora, ...resto } = errosMelhoria.value
+  errosMelhoria.value = resto
+}
+// A dica do campo: o aviso do servidor, "Só administrador" ou quem escreveu e quando.
+function tituloMelhoria(l: ResumoOut): string | undefined {
+  const erro = errosMelhoria.value[l.id]
+  if (erro) return `Não salvou: ${erro}`
+  if (!podeEditar.value) return 'Só administrador'
+  const quem = quemEscreveuMelhoria(l)
+  return l.melhoria_equipe ? [l.melhoria_equipe, quem].filter(Boolean).join(' — ') : undefined
+}
+// O aviso do servidor em português (as recusas que vêm só com o código).
+function avisoMelhoria(e: any): string {
+  const code = e?.data?.detail?.code
+  if (code === 'resumo_not_found') return 'Esta linha não existe mais. Clique em Atualizar.'
+  if (code === 'admin_only') return 'Só administrador.'
+  return textoDoErro(e)
 }
 
-function desistirMelhoria() {
-  editandoId.value = null
-  textoMelhoria.value = ''
-}
-
-// O clique na célula da Melhoria. Linha com erro: abre o campo, como sempre, e
-// deixa a linha aberta (só abre, nunca fecha: quem está escrevendo lê o resumo
-// inteiro embaixo). Linha sem erro não tem campo: é o clique da linha.
-function cliqueNaMelhoria(l: ResumoOut) {
-  if (!l.erro) {
-    alternarLinha(l.id)
+// Sair do campo (ou o Enter, que tira o foco): grava o texto, sem os espaços das pontas.
+async function gravarMelhoria(l: ResumoOut, ev: Event) {
+  const id = l.id
+  if (!podeEditar.value) {
+    rascunhosMelhoria.delete(id)
     return
   }
-  if (!abertas.value.has(l.id)) abertas.value = new Set([...abertas.value, l.id])
-  if (editandoId.value !== l.id) void abrirMelhoria(l)
-}
-
-// Enter ou sair do campo. Vazio ou igual ao gravado: nada a gravar (o
-// servidor recusa melhoria vazia).
-async function gravarMelhoria() {
-  const id = editandoId.value
-  if (!id) return
-  const texto = textoMelhoria.value.trim()
-  editandoId.value = null
-  textoMelhoria.value = ''
-  const l = linhas.value.find((x) => x.id === id)
-  if (!l) return
-  if (!texto || texto === (l.melhoria ?? '').trim()) {
-    if (!texto) rascunhos.delete(id)
+  const el = ev.target as HTMLInputElement
+  const texto = el.value.trim()
+  if (texto === (l.melhoria_equipe ?? '').trim()) {
+    rascunhosMelhoria.delete(id)
+    semErroMelhoria(id)
+    el.value = l.melhoria_equipe ?? ''
     return
   }
-  const antes = l.melhoria
-  l.melhoria = texto
+  rascunhosMelhoria.set(id, el.value)
+  const pedido = (pedidosMelhoria.get(id) ?? 0) + 1
+  pedidosMelhoria.set(id, pedido)
   try {
-    const nova = await api<ResumoOut>(`/api/pricing/resumo/${encodeURIComponent(id)}/melhoria`, {
+    const nova = await api<ResumoOut>(`/api/pricing/resumo/${encodeURIComponent(id)}/melhoria-equipe`, {
       method: 'PATCH',
-      body: { melhoria: texto },
+      body: { melhoria_equipe: texto },
     })
-    rascunhos.delete(id)
+    if (pedidosMelhoria.get(id) !== pedido) return
+    // Só sai o rascunho se a pessoa não digitou outra coisa enquanto gravava.
+    if ((rascunhosMelhoria.get(id) ?? '').trim() === texto) rascunhosMelhoria.delete(id)
+    semErroMelhoria(id)
     const i = linhas.value.findIndex((x) => x.id === id)
-    // A resposta não traz o departamento da tela: fica o que a linha já tinha. M-722: nem as
-    // marcas e as redes da Marketing (ficam as da linha). M-728: nem o Centro de custo e o Agente da
-    // Contas (ficam os da linha).
-    if (i >= 0 && nova) {
+    if (i >= 0) {
+      // A resposta não traz o departamento da tela: fica o que a linha já tinha. M-722: nem as
+      // marcas e as redes da Marketing (ficam as da linha). M-728: nem o Centro de custo e o Agente da
+      // Contas (ficam os da linha). Sem resposta, só o texto gravado.
       const { depto, marcas, redes, centro_custo, agente } = linhas.value[i]
-      linhas.value[i] = { ...nova, depto, ...(ehMkt ? { marcas, redes } : {}), ...(ehContas ? { centro_custo, agente } : {}) }
+      linhas.value[i] = nova
+        ? { ...nova, depto, ...(ehMkt ? { marcas, redes } : {}), ...(ehContas ? { centro_custo, agente } : {}) }
+        : { ...linhas.value[i], melhoria_equipe: texto || null }
     }
     piscarGravada(id)
   } catch (e: any) {
-    l.melhoria = antes
-    rascunhos.set(id, texto)
-    toast.error('Não salvou a melhoria', textoDoErro(e))
+    if (pedidosMelhoria.get(id) !== pedido) return
+    const aviso = avisoMelhoria(e)
+    errosMelhoria.value = { ...errosMelhoria.value, [id]: aviso }
+    toast.error('Não salvou a melhoria', aviso)
   }
 }
+
+// Esc: volta ao gravado (o rascunho e o aviso saem) e sai do campo sem gravar.
+function desfazerMelhoria(l: ResumoOut, ev: Event) {
+  const el = ev.target as HTMLInputElement
+  rascunhosMelhoria.delete(l.id)
+  semErroMelhoria(l.id)
+  el.value = l.melhoria_equipe ?? ''
+  el.blur()
+}
+
+// ---------------------------------------------------------------- Excluir em massa (M-828)
+// A peça comum (M-550), como a sub-aba Tarefas: as linhas da peça são as da TELA (os filtros de agora),
+// então "Selecionar todos" marca só as que aparecem. Trocar um filtro limpa a seleção; o Atualizar
+// também. A lixeira manda SÓ os ids marcados e listados na janela (nunca filtro, tarefa, conta ou
+// "tudo"); até 1.000 de uma vez (acima, a janela avisa e o botão não liga — a peça já faz). Só o
+// administrador (o servidor confere de novo).
+// O nome da linha na janela e nos recusados: "ML · atlas · anuncio · 13/12/2026 10:00" (sem
+// Plataforma e Conta nas áreas sem elas).
+function nomeDaLinha(l: ResumoOut): string {
+  return [
+    semCentro ? '' : rotuloPlataforma(l.plataforma),
+    semCentro ? '' : (l.conta || '').trim(),
+    tituloDaTarefa(l.tarefa),
+    textoDataHora(l.executada_em),
+  ].filter((x) => x && x !== '—').join(' · ')
+}
+// "Excluir 3 linhas do Resumo?" / "Excluir 1 linha do Resumo?" (o N = os ids que vão).
+function tituloExcluir(n: number): string {
+  return `Excluir ${numeroLote(n)} ${n === 1 ? 'linha' : 'linhas'} do Resumo?`
+}
+const AVISO_EXCLUIR = 'Atenção: excluir pode afetar o trabalho do gerente.'
+const TEXTO_EXCLUIR = 'Some o erro e a orientação escrita na Melhoria destas linhas. Se o erro continuar, o gerente aponta de novo na próxima rodada.'
+const selecao = useSelecaoLote<ResumoOut>({
+  itens: linhasFiltradas,
+  idDe: (l) => l.id,
+  nomeDe: nomeDaLinha,
+  singular: 'linha',
+  plural: 'linhas',
+  genero: 'a',
+  limparAo: [deptosDesmarcados, plataformasDesmarcadas, contasDesmarcadas, equipesDesmarcadas, filtrosColunas, buscasTexto, filtrosLinhas, escolhaData],
+  excluir: {
+    pode: podeEditar,
+    dica: 'Só administrador',
+    titulo: (itens) => tituloExcluir(itens.length),
+    // A janela diz tudo no slot (o aviso amarelo e o texto); sem a lista dos nomes.
+    frase: () => '',
+    lista: false,
+    botao: (itens) => `Excluir ${numeroLote(itens.length)}`,
+    // Só os ids (o contrato responder_lote; sem o "só conferir").
+    lote: (ids) => api<RespostaLote>('/api/pricing/resumo/excluir-varios', { method: 'POST', body: { ids } }),
+  },
+  // As que saíram somem na hora (se a releitura cair, não ficam à vista como se existissem); depois,
+  // a releitura (os recusados continuam marcados, com o motivo no SelecaoLoteResultado).
+  aoTerminar: async (r) => {
+    if (r.feitos.length) {
+      const sairam = new Set(r.feitos)
+      linhas.value = linhas.value.filter((l) => !sairam.has(l.id))
+    }
+    await carregar()
+  },
+})
 
 // ---------------------------------------------------------------- Excel
 // As linhas da tela (com os filtros) e as colunas à vista, sempre na ordem de
 // fábrica (M-479).
-// Sem equipe fica em branco (não "—"); Melhoria só nas linhas com erro.
+// Sem equipe fica em branco (não "—"). M-828: sem a coluna Erro (Sim/Não); o "Resumo" sai com o nome
+// "Erro" (o mesmo texto); a Melhoria é a `melhoria_equipe`, em qualquer linha; a Plataforma, o nome em
+// texto; a Tarefa, o texto inteiro (como antes).
 // `departamentoDe` (04/12/2026): com vários departamentos na tela, a coluna
 // Departamento na frente (como na tela).
 function linhasExcel(
@@ -1022,8 +1130,7 @@ function linhasExcel(
   if (mostra('equipe')) cab.push('Equipe')
   if (mostra('tarefa')) cab.push('Tarefa')
   if (mostra('data')) cab.push('Data e hora')
-  if (mostra('resumo')) cab.push('Resumo')
-  if (mostra('erro')) cab.push('Erro')
+  if (mostra('resumo')) cab.push('Erro')
   if (mostra('melhoria')) cab.push('Melhoria')
   const out: CelulaPlanilha[][] = [cab]
   for (const l of rows) {
@@ -1039,8 +1146,7 @@ function linhasExcel(
     if (mostra('tarefa')) linha.push(l.tarefa || '')
     if (mostra('data')) linha.push(semTraco(textoDataHora(l.executada_em)))
     if (mostra('resumo')) linha.push(l.resumo || '')
-    if (mostra('erro')) linha.push(l.erro ? 'Sim' : 'Não')
-    if (mostra('melhoria')) linha.push(l.erro ? (l.melhoria || '') : '')
+    if (mostra('melhoria')) linha.push(l.melhoria_equipe || '')
     out.push(linha)
   }
   return out
@@ -1588,10 +1694,22 @@ onMounted(() => {
       <button class="btn btn-sm h-7 py-0" :disabled="carregando" data-acao="atualizar-resumo" @click="atualizar">
         <RefreshCw class="h-4 w-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
       </button>
-      <span class="ml-auto text-xs text-muted-foreground" data-contador :data-cortado="cortado ? '1' : undefined">
-        {{ linhasFiltradas.length }} linha(s)
-      </span>
+      <!-- M-828: à direita, como na sub-aba Tarefas: "Selecionar todos" (as linhas da tela), a lixeira e
+           "N linhas · N selecionadas" (no lugar do "N linha(s)"). A janela: o título "Excluir N linhas do
+           Resumo?", o aviso amarelo, o texto e [Cancelar] [Excluir N]. -->
+      <SelecaoLoteBarra :selecao="selecao" :data-cortado="cortado ? '1' : undefined">
+        <template #janela>
+          <p
+            class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
+            data-aviso="gerente"
+          >{{ AVISO_EXCLUIR }}</p>
+          <p class="text-xs" data-aviso="excluir-resumo">{{ TEXTO_EXCLUIR }}</p>
+        </template>
+      </SelecaoLoteBarra>
     </div>
+
+    <!-- M-828: o fim da lixeira — "2 excluídas" ou "1 excluída; 1 recusada:" e as recusadas com o motivo. -->
+    <SelecaoLoteResultado :selecao="selecao" />
 
     <div v-if="erroCarga" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2">
       <AlertCircle class="h-4 w-4" /> {{ erroCarga }}
@@ -1611,6 +1729,20 @@ onMounted(() => {
           <!-- Cabeçalho: 24px (h-6), 11px, peso 600, linha de 14px; Plataforma,
                Tarefa, Resumo e Melhoria à esquerda, como o conteúdo; as outras no centro. -->
           <tr>
+            <!-- M-828: a caixinha de seleção na 1ª coluna (fora do Layout): marca/desmarca as linhas da tela. -->
+            <th class="h-6 w-8 px-2 py-0 align-middle text-center" data-coluna="selecao">
+              <input
+                type="checkbox"
+                class="size-4 align-middle accent-primary"
+                :class="selecao.podeMarcar ? 'cursor-pointer' : 'cursor-not-allowed'"
+                :checked="selecao.todosMarcados"
+                :disabled="!selecao.podeMarcar || !selecao.itens.length"
+                :title="selecao.podeMarcar ? 'Selecionar todas as linhas da tela' : selecao.dicaMarcar"
+                aria-label="Selecionar todas as linhas da tela"
+                data-acao="selecionar-todos-cabecalho"
+                @change="selecao.alternarTodos()"
+              />
+            </th>
             <!-- M-721: as 6 primeiras também saem pelo Layout (mostraColuna). -->
             <th v-if="variosDeptos && mostraColuna('departamento')" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="departamento">Centro de custo</th>
             <th v-if="ehMkt && mostraColuna('marcas')" class="h-6 w-[150px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="marcas">Marcas</th>
@@ -1618,15 +1750,16 @@ onMounted(() => {
             <!-- M-728: Centro de custo e Agente só na Contas (Plataforma e Conta saem pelo mostraColuna). -->
             <th v-if="ehContas && mostraColuna('centro')" class="h-6 w-[150px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="centro">Centro de custo</th>
             <th v-if="ehContas && mostraColuna('agente')" class="h-6 w-[150px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="agente">Agente</th>
-            <th v-if="mostraColuna('plataforma')" class="h-6 w-[100px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
+            <!-- M-828: Plataforma = só o símbolo (coluna mais estreita); Tarefa = só o título (estreita). -->
+            <th v-if="mostraColuna('plataforma')" class="h-6 w-[80px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
             <th v-if="mostraColuna('conta')" class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="conta">Conta</th>
             <th v-if="mostraColuna('equipe')" class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
-            <th v-if="mostraColuna('tarefa')" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="tarefa">Tarefa</th>
+            <th v-if="mostraColuna('tarefa')" class="h-6 w-[130px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="tarefa">Tarefa</th>
             <th v-if="mostraColuna('data')" class="h-6 w-[130px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="data">Data e hora</th>
-            <!-- M-479: estas três na ordem da pessoa (colunasNaTela), aqui e nas linhas. -->
+            <!-- M-479: estas na ordem da pessoa (colunasNaTela), aqui e nas linhas. M-828: o "Resumo" se
+                 chama "Erro" (a chave continua 'resumo') e a coluna Erro (Sim/Não) saiu. -->
             <template v-for="col in colunasNaTela" :key="col.chave">
-            <th v-if="col.chave === 'resumo'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="resumo" v-bind="cabecalhoDaColuna('resumo')">Resumo</th>
-            <th v-else-if="col.chave === 'erro'" class="h-6 w-[60px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="erro" v-bind="cabecalhoDaColuna('erro')">Erro</th>
+            <th v-if="col.chave === 'resumo'" class="h-6 px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="resumo" v-bind="cabecalhoDaColuna('resumo')">Erro</th>
             <th v-else-if="col.chave === 'melhoria'" class="h-6 w-[230px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="melhoria" v-bind="cabecalhoDaColuna('melhoria')">Melhoria</th>
             </template>
           </tr>
@@ -1643,6 +1776,10 @@ onMounted(() => {
             @click="alternarLinha(l.id)"
             @keydown.enter.self.prevent="alternarLinha(l.id)"
           >
+            <!-- M-828: a caixinha só marca (o clique nela não abre a linha). -->
+            <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="l" />
+            </td>
             <td v-if="variosDeptos && mostraColuna('departamento')" class="px-2 py-1 text-left" data-coluna="departamento">
               <div class="truncate">{{ nomeDoDepto(l.depto) || '—' }}</div>
             </td>
@@ -1658,52 +1795,54 @@ onMounted(() => {
             <td v-if="ehContas && mostraColuna('agente')" class="px-2 py-1 text-left" data-coluna="agente">
               <div class="truncate" :title="textoAgente(l)">{{ textoAgente(l) }}</div>
             </td>
-            <td v-if="mostraColuna('plataforma')" class="px-2 py-1 text-left">
-              <div class="truncate">{{ rotuloPlataforma(l.plataforma) }}</div>
+            <!-- M-828: só o símbolo; o nome ao passar o mouse (title) e para o leitor de tela (sr-only). -->
+            <td v-if="mostraColuna('plataforma')" class="px-2 py-1 text-left" data-coluna="plataforma">
+              <span class="inline-flex align-middle" :title="rotuloPlataforma(l.plataforma)" :data-simbolo-plataforma="l.plataforma">
+                <PlataformaSimbolo :plataforma="l.plataforma" :tamanho="16" decorativo />
+                <span class="sr-only">{{ rotuloPlataforma(l.plataforma) }}</span>
+              </span>
             </td>
             <td v-if="mostraColuna('conta')" class="px-2 py-1 text-center">
               <div class="truncate" :title="l.conta">{{ l.conta }}</div>
             </td>
             <td v-if="mostraColuna('equipe')" class="px-2 py-1 text-center tabular-nums">{{ textoEquipe(l.equipe) }}</td>
-            <td v-if="mostraColuna('tarefa')" class="px-2 py-1 text-left">
-              <div class="truncate" :title="l.tarefa">{{ l.tarefa }}</div>
+            <!-- M-828: só o título (o 1º item do texto da tarefa); o texto inteiro ao passar o mouse e na linha aberta. -->
+            <td v-if="mostraColuna('tarefa')" class="px-2 py-1 text-left" data-coluna="tarefa">
+              <div class="truncate" :title="l.tarefa">{{ tituloDaTarefa(l.tarefa) || '—' }}</div>
             </td>
             <td v-if="mostraColuna('data')" class="px-2 py-1 text-center tabular-nums whitespace-nowrap">{{ textoDataHora(l.executada_em) }}</td>
             <template v-for="col in colunasNaTela" :key="col.chave">
-            <td v-if="col.chave === 'resumo'" class="px-2 py-1 text-left">
+            <!-- M-828: a coluna "Erro" (o texto do resumo, como antes). -->
+            <td v-if="col.chave === 'resumo'" class="px-2 py-1 text-left" data-coluna="resumo">
               <div class="truncate" :title="l.resumo || undefined">{{ l.resumo || '—' }}</div>
             </td>
-            <td v-else-if="col.chave === 'erro'" class="px-2 py-1 text-center" :title="l.erro && l.erro_detalhe ? l.erro_detalhe : undefined">{{ l.erro ? 'Sim' : 'Não' }}</td>
-            <!-- Melhoria: com erro e sem melhoria, "Escreva a melhoria" (cinza);
-                 clique abre o campo (Enter ou sair grava; Esc desiste). Sem
-                 erro: "—", sem campo. -->
+            <!-- M-828: a Melhoria digitada na linha (qualquer linha): grava ao sair ou com Enter, Esc
+                 desfaz; no erro do servidor, borda vermelha, o aviso no title e o texto continua. -->
             <td
               v-else-if="col.chave === 'melhoria'"
-              class="px-2 py-1 text-left"
-              :class="[
-                gravadas.has(l.id) ? 'bg-emerald-50 dark:bg-emerald-950' : '',
-                { 'cursor-pointer': l.erro && editandoId !== l.id, 'ring-2 ring-blue-500 ring-inset': editandoId === l.id },
-              ]"
+              class="px-1 py-1 text-left"
+              :class="gravadas.has(l.id) ? 'bg-emerald-50 dark:bg-emerald-950' : ''"
               data-coluna="melhoria"
-              @click.stop="cliqueNaMelhoria(l)"
+              @click.stop
             >
-              <template v-if="!l.erro">—</template>
               <input
-                v-else-if="editandoId === l.id"
-                :ref="guardarCampo"
-                v-model="textoMelhoria"
+                :value="valorMelhoria(l)"
                 type="text"
-                placeholder="Escreva a melhoria para o erro não voltar"
-                class="w-full text-xs bg-transparent outline-none"
-                data-campo="melhoria"
-                @keydown.enter.prevent="gravarMelhoria"
-                @keydown.escape.prevent="desistirMelhoria"
-                @blur="gravarMelhoria"
+                placeholder="orientação ao gerente…"
+                :readonly="!podeEditar"
+                class="h-6 w-full min-w-0 rounded border bg-transparent px-1 text-xs"
+                :class="errosMelhoria[l.id]
+                  ? 'border-destructive ring-1 ring-destructive'
+                  : podeEditar ? 'border-transparent focus:border-input focus:bg-background' : 'cursor-default border-transparent'"
+                :title="tituloMelhoria(l)"
+                :aria-label="`Melhoria: orientação ao gerente (${nomeDaLinha(l)})`"
+                :aria-invalid="errosMelhoria[l.id] ? 'true' : undefined"
+                data-campo="melhoria-equipe"
+                @input="digitarMelhoria(l, $event)"
+                @blur="gravarMelhoria(l, $event)"
+                @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+                @keydown.escape.prevent="desfazerMelhoria(l, $event)"
               />
-              <div v-else-if="l.melhoria" class="truncate" :title="l.melhoria">
-                {{ l.melhoria }}<Check v-if="gravadas.has(l.id)" class="inline h-3 w-3 ml-1 text-emerald-600" />
-              </div>
-              <div v-else class="truncate text-muted-foreground" data-escreva-melhoria>Escreva a melhoria</div>
             </td>
             </template>
           </tr>
@@ -1716,18 +1855,17 @@ onMounted(() => {
               <dl class="grid max-w-[1100px] grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1.5">
                 <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Tarefa</dt>
                 <dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="tarefa">{{ l.tarefa }}</dd>
-                <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Resumo</dt>
+                <!-- M-828: o texto do resumo com o nome novo da coluna ("Erro"); o detalhe técnico do erro,
+                     "Detalhe"; a Melhoria é a da equipe (`melhoria_equipe`), quando tem. -->
+                <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Erro</dt>
                 <dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="resumo">{{ l.resumo || '—' }}</dd>
                 <template v-if="l.erro && l.erro_detalhe">
-                  <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Erro</dt>
+                  <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Detalhe</dt>
                   <dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="erro">{{ l.erro_detalhe }}</dd>
                 </template>
-                <template v-if="l.erro">
+                <template v-if="l.melhoria_equipe">
                   <dt class="text-[11px] font-semibold leading-4 text-muted-foreground">Melhoria</dt>
-                  <dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="melhoria">
-                    <template v-if="l.melhoria">{{ l.melhoria }}<span v-if="quemEscreveuMelhoria(l)" class="block text-[11px] text-muted-foreground">{{ quemEscreveuMelhoria(l) }}</span></template>
-                    <span v-else class="text-muted-foreground">Ainda sem melhoria.</span>
-                  </dd>
+                  <dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="melhoria">{{ l.melhoria_equipe }}<span v-if="quemEscreveuMelhoria(l)" class="block text-[11px] text-muted-foreground">{{ quemEscreveuMelhoria(l) }}</span></dd>
                 </template>
               </dl>
             </td>

@@ -143,7 +143,8 @@ const desligado = (a: AcaoLote<any>) => !props.selecao.selecionados.length || !p
           @keydown.tab="girarFoco"
         >
           <h3 class="text-base font-semibold" data-texto="titulo">{{ selecao.titulo }}</h3>
-          <p class="text-xs" data-texto="frase">{{ selecao.frase }}</p>
+          <!-- M-828 (13/12/2026): a frase vazia (a tela que diz tudo no slot `janela`) não deixa um parágrafo em branco. -->
+          <p v-if="selecao.frase" class="text-xs" data-texto="frase">{{ selecao.frase }}</p>
           <ul v-if="selecao.mostrarLista" class="max-h-48 overflow-y-auto list-disc pl-4 text-xs space-y-0.5" data-lista-selecao>
             <li v-for="t in selecao.janelaItens" :key="selecao.idDe(t)">
               {{ selecao.nomeDe(t) }}<span v-if="selecao.detalheTexto(t)" class="text-muted-foreground" data-detalhe> — {{ selecao.detalheTexto(t) }}</span>

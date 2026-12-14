@@ -90,6 +90,10 @@
 // M-801 (11/12/2026): o Gerente da Valuation e o da Compras (`ehSoTarefa`), como a Contas sem o Centro de custo
 // e sem o Agente: as colunas Tarefa, Frequência e Observação (Cobrança: Nenhuma ou um usuário; Informativo:
 // Nenhum ou um usuário); a barra, Buscar tarefa… | Layout ▾ | Excel | + Incluir. `comoContas` = a Contas e elas.
+// M-828 (13/12/2026, pedido do dono; vale em todas as abas Gerente): a célula Plataforma mostra só o
+// SÍMBOLO de cada plataforma (PlataformaSimbolo), com o nome ao passar o mouse; "Todas (N)" vira os N
+// símbolos (plataformasDaCelula). O leitor de tela lê o texto de antes ("Amazon, ML" ou "Todas (4)", sr-only;
+// os símbolos ficam aria-hidden, com o nome de cada um no title). Filtros, busca e Excel continuam pelo nome.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Check, ChevronDown, Download, Loader2, Plus, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -1061,14 +1065,18 @@ function tituloPlataformas(lista: string[]): string | undefined {
   return lista.length ? lista.map(rotuloPlataforma).sort(comparar).join(', ') : undefined
 }
 
-// A Plataforma na célula, inteira (M-347): o texto de textoPlataformas em pedaços que não
-// quebram por dentro ("Amazon,", "ML,", "Shopee"); a linha só quebra entre os nomes.
-// "Todas (N)" e o vazio são um pedaço só.
-function pedacosPlataformas(lista: string[], vazio = '—', centros?: string[]): string[] {
-  const texto = textoPlataformas(lista, vazio, centros)
-  if (!lista.length || texto.startsWith('Todas (')) return [texto]
-  const nomes = lista.map(rotuloPlataforma).sort(comparar)
-  return nomes.map((n, i) => (i < nomes.length - 1 ? `${n},` : n))
+// M-828 (13/12/2026, pedido do dono): no lugar dos nomes em pedaços (pedacosPlataformas, M-347), na
+// célula, só o SÍMBOLO de cada plataforma (PlataformaSimbolo: a
+// imagem do Cadastros › Contas ou o desenho padrão); o nome aparece ao passar o mouse (title) e fica
+// para o leitor de tela (sr-only). Com "Todas (N)", os símbolos de TODAS as N (as do centro da linha,
+// as mesmas do "Todas") e as da linha que estiverem fora delas; A–Z pelo nome, como o texto. O Excel,
+// a busca e os filtros continuam pelo nome (textoPlataformas, rotuloPlataforma).
+function plataformasDaCelula(lista: string[], centros?: string[]): { valor: string; rotulo: string }[] {
+  if (!lista.length) return []
+  const todas = textoPlataformas(lista, '', centros).startsWith('Todas (')
+    ? (opcoesDe(centros)?.plataformas ?? []).map((o) => o.valor)
+    : []
+  return ordenarPlataformas([...todas, ...lista]).map((valor) => ({ valor, rotulo: rotuloPlataforma(valor) }))
 }
 
 // ------------------------------------------------- texto da tarefa (M-347)
@@ -2963,7 +2971,22 @@ onMounted(() => {
                     :class="{ 'text-muted-foreground': l.nova && !l.plataformas.length }"
                     :title="tituloPlataformas(l.plataformas)"
                     data-celula="plataformas"
-                  ><template v-for="(p, i) in pedacosPlataformas(l.plataformas, vazioDa(l), l.deptos)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></button>
+                  >
+                    <!-- M-828: só os símbolos (o nome no title de cada um e no sr-only); sem nenhuma, o texto de antes. -->
+                    <template v-if="l.plataformas.length">
+                      <span class="sr-only">{{ textoPlataformas(l.plataformas, '', l.deptos) }}</span>
+                      <span class="inline-flex flex-wrap items-center gap-1 align-middle" aria-hidden="true" data-simbolos-plataforma>
+                        <span
+                          v-for="p in plataformasDaCelula(l.plataformas, l.deptos)"
+                          :key="p.valor"
+                          class="inline-flex"
+                          :title="p.rotulo"
+                          :data-simbolo-plataforma="p.valor"
+                        ><PlataformaSimbolo :plataforma="p.valor" :tamanho="16" decorativo /></span>
+                      </span>
+                    </template>
+                    <template v-else>{{ vazioDa(l) }}</template>
+                  </button>
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent
@@ -2998,7 +3021,21 @@ onMounted(() => {
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
-              <div v-else :title="tituloPlataformas(l.plataformas)" data-leitura="plataformas"><template v-for="(p, i) in pedacosPlataformas(l.plataformas, '—', l.deptos)" :key="i">{{ i ? ' ' : '' }}<span class="whitespace-nowrap">{{ p }}</span></template></div>
+              <div v-else :title="tituloPlataformas(l.plataformas)" data-leitura="plataformas">
+                <template v-if="l.plataformas.length">
+                  <span class="sr-only">{{ textoPlataformas(l.plataformas, '', l.deptos) }}</span>
+                  <span class="inline-flex flex-wrap items-center gap-1 align-middle" aria-hidden="true" data-simbolos-plataforma>
+                    <span
+                      v-for="p in plataformasDaCelula(l.plataformas, l.deptos)"
+                      :key="p.valor"
+                      class="inline-flex"
+                      :title="p.rotulo"
+                      :data-simbolo-plataforma="p.valor"
+                    ><PlataformaSimbolo :plataforma="p.valor" :tamanho="16" decorativo /></span>
+                  </span>
+                </template>
+                <template v-else>—</template>
+              </div>
             </td>
 
             <!-- Conta: várias; só as das plataformas escolhidas, A–Z. Até 3 linhas e

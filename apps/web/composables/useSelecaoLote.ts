@@ -88,10 +88,12 @@ export type ContextoLote = {
 export type AcaoLote<T> = {
   chave: string // 'excluir', 'arquivar', 'inativar'…
   rotulo: string // o verbo do botão ('Excluir', 'Arquivar'); na lixeira, a dica dela
-  titulo?: string // o título da janela (padrão: "<rótulo> selecionados/as")
+  // o título da janela (padrão: "<rótulo> selecionados/as"). M-828 (13/12/2026): também uma função dos
+  // itens da janela ("Excluir 3 linhas do Resumo?").
+  titulo?: string | ((itens: T[]) => string)
   frase?: (itens: T[], detalhes: DetalhesLote | null) => string // a frase da janela
   lista?: boolean // os nomes marcados embaixo da frase (padrão: sim; não, se a frase já os diz)
-  botao?: string // o botão da janela (padrão: o rótulo)
+  botao?: string | ((itens: T[]) => string) // o botão da janela (padrão: o rótulo); M-828: ou função ("Excluir 3")
   verbo?: string // a raiz do resultado: 'excluíd' → "2 excluídas" (padrão: do rótulo)
   // A chave dos que passaram na resposta da rota (padrão: 'feitos', 'excluidos' ou o verbo sem
   // acento + "os": 'arquivados', 'inativados'). Nenhuma outra lista conta como feita.
@@ -419,7 +421,9 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
   })
   const titulo = computed(() => {
     const a = janelaAcao.value
-    return a ? a.titulo ?? `${a.rotulo} selecionad${genero}s` : ''
+    if (!a) return ''
+    const t = typeof a.titulo === 'function' ? a.titulo(janelaItens.value) : a.titulo
+    return t ?? `${a.rotulo} selecionad${genero}s`
   })
   const frase = computed(() => {
     const a = janelaAcao.value
@@ -430,7 +434,12 @@ export function useSelecaoLote<T>(o: OpcoesSelecaoLote<T>) {
     return `${a.rotulo} ${alvo}?`
   })
   const mostrarLista = computed(() => !!janelaAcao.value && janelaAcao.value.lista !== false)
-  const textoBotao = computed(() => janelaAcao.value?.botao ?? janelaAcao.value?.rotulo ?? '')
+  const textoBotao = computed(() => {
+    const a = janelaAcao.value
+    if (!a) return ''
+    const b = typeof a.botao === 'function' ? a.botao(janelaItens.value) : a.botao
+    return b ?? a.rotulo ?? ''
+  })
   // Enquanto roda: "Excluindo 2 de 5…" (com andamento) ou "Excluindo…".
   const textoRodando = computed(() => {
     const a = janelaAcao.value

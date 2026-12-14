@@ -17,6 +17,10 @@
 // arrasto e a ordem guardada em pricing-resumo-ordem-colunas.cjs).
 // M-728 (10/12/2026): a área Contas (`ehContas`, `semCentro`) é conferida em
 // contas-gerente-resumo-m728.cjs; aqui, só que a Vendas continua a mesma.
+// M-828 (13/12/2026): a coluna Erro (Sim/Não) saiu da tela, do Layout e do Excel; o "Resumo" se chama
+// "Erro" (chave 'resumo'); a Melhoria é o campo `melhoria_equipe` digitado na linha. A leitura com
+// Erro = Sim (erro=true) continua igual, só sem o Filtrar dele no Layout (o botão Layout não acende por
+// ele). O resto do M-828 (símbolo, título da Tarefa, Melhoria, excluir em massa) em gerentes-m828.cjs.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -173,15 +177,17 @@ const EXEMPLO = [
 
 // ---------- 3) Layout: Resumo, Erro (Filtrar: Não / Sim), Melhoria; abre com Erro = Sim
 {
-  assert.deepEqual(P.ITENS_LAYOUT.map((i) => i.rotulo), ['Resumo', 'Erro', 'Melhoria'], 'na ordem da tabela (M-479)')
-  // M-721: "Filtrar" nas três (e nas 6 primeiras, fora da ordem: COLUNAS_FIXAS).
-  assert.deepEqual(P.ITENS_LAYOUT.filter((i) => i.filtro).map((i) => i.rotulo), ['Resumo', 'Erro', 'Melhoria'], '"Filtrar" em todas')
+  // M-828: só duas (a chave 'resumo' com o nome "Erro", e a Melhoria).
+  assert.deepEqual(P.ITENS_LAYOUT.map((i) => [i.chave, i.rotulo]), [['resumo', 'Erro'], ['melhoria', 'Melhoria']], 'na ordem da tabela (M-479)')
+  // M-721: "Filtrar" nas duas (e nas 6 primeiras, fora da ordem: COLUNAS_FIXAS).
+  assert.deepEqual(P.ITENS_LAYOUT.filter((i) => i.filtro).map((i) => i.rotulo), ['Erro', 'Melhoria'], '"Filtrar" em todas')
   assert.deepEqual(P.COLUNAS_FIXAS.map((c) => c.rotulo), ['Centro de custo', 'Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora'])
   assert.deepEqual(P.OPCOES_FILTRO.erro.map((o) => o.label), ['Não', 'Sim'])
   assert.deepEqual([...P.filtrosIniciais().erro], ['nao'], 'começa com o "Não" desmarcado (Erro = Sim)')
   assert.notEqual(P.filtrosIniciais().erro, P.filtrosIniciais().erro, 'cada zerar ganha um conjunto novo')
   // Lembradas no navegador: só as colunas (chaves que existem).
-  assert.deepEqual(P.lerColunasOcultas('erro, melhoria,kit,,resumo'), ['erro', 'melhoria', 'resumo'])
+  // M-828: a chave 'erro' guardada antes (a coluna Sim/Não) é ignorada.
+  assert.deepEqual(P.lerColunasOcultas('erro, melhoria,kit,,resumo'), ['melhoria', 'resumo'])
   assert.deepEqual(P.lerColunasOcultas('conta,data,x'), ['conta', 'data'], 'M-721: as 6 primeiras também')
   assert.deepEqual(P.lerColunasOcultas(null), [])
 
@@ -203,7 +209,8 @@ const EXEMPLO = [
     ['13:24 atlas', '13:24 vortan', '12:39 atlas', '12:39 vortan'])
   assert.ok(m.linhasFiltradas.value.every((l) => l.erro && !l.melhoria))
   assert.equal(m.filtroLinhaLigado('erro'), true)
-  assert.equal(m.filtroLayoutLigado.value, true)
+  // M-828: o Erro (Sim/Não) não está mais no Layout: não acende o botão (a leitura continua com erro=true).
+  assert.equal(m.filtroLayoutLigado.value, false)
   assert.equal(m.opcaoFiltroMarcada('erro', 'sim'), true)
   assert.equal(m.opcaoFiltroMarcada('erro', 'nao'), false)
   // O Erro vai ao servidor (antes do teto de linhas): só "Sim" → erro=true.
@@ -248,9 +255,9 @@ const EXEMPLO = [
   assert.equal(m.linhasFiltradas.value.length, 6)
   assert.equal(m.erroDaBusca(m.filtrosLinhas.value.erro), 'false')
   assert.equal(buscas, 2)
-  // O filtro vale com a coluna Erro escondida.
-  m.mostrarColuna('erro', false)
-  assert.equal(m.mostraColuna('erro'), false)
+  // O filtro vale com uma coluna escondida (M-828: a Melhoria; a coluna Erro Sim/Não saiu).
+  m.mostrarColuna('melhoria', false)
+  assert.equal(m.mostraColuna('melhoria'), false)
   assert.equal(m.linhasFiltradas.value.length, 6)
   // O zerar próprio: volta para Erro = Sim e fecha a caixa aberta; colunas ficam.
   m.alternarFiltroLayoutAberto('erro')
@@ -259,14 +266,14 @@ const EXEMPLO = [
   assert.deepEqual([...m.filtrosLinhas.value.erro], ['nao'])
   assert.equal(m.filtroLayoutAberto.value, null)
   assert.equal(m.linhasFiltradas.value.length, 4)
-  assert.deepEqual(m.colunasOcultas.value, ['erro'], 'as colunas não voltam no zerar')
+  assert.deepEqual(m.colunasOcultas.value, ['melhoria'], 'as colunas não voltam no zerar')
   // Colunas: uma caixa cada; "Marcar todas · Limpar" do alto só nas colunas.
-  m.mostrarColuna('erro', true)
+  m.mostrarColuna('melhoria', true)
   m.mostrarColuna('resumo', false)
   assert.deepEqual(m.colunasOcultas.value, ['resumo'])
   m.marcarColunasLayout(false)
-  // M-721: as 9 (o Centro de custo só com mais de um na tela).
-  assert.deepEqual(m.colunasOcultas.value, ['plataforma', 'conta', 'equipe', 'tarefa', 'data', 'resumo', 'erro', 'melhoria'])
+  // M-721: as 9 (o Centro de custo só com mais de um na tela). M-828: sem a Erro (Sim/Não).
+  assert.deepEqual(m.colunasOcultas.value, ['plataforma', 'conta', 'equipe', 'tarefa', 'data', 'resumo', 'melhoria'])
   assert.deepEqual([...m.filtrosLinhas.value.erro], ['nao'], 'Limpar das colunas não mexe no filtro')
   m.marcarColunasLayout(true)
   assert.deepEqual(m.colunasOcultas.value, [])
@@ -299,7 +306,8 @@ const EXEMPLO = [
   const props = { segmentId: 'seg-celular', departamentoNome: 'Celular' }
   const nomes = ['OPCOES_FILTRO', 'filtrosIniciais', 'filtrosLinhas', 'filtroLayoutAberto', 'marcarOpcaoFiltro',
     'erroDaBusca', 'zerarFiltrosResumo', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas', 'buscaContas',
-    'editandoId', 'textoMelhoria', 'desistirMelhoria', 'linhas', 'cortado', 'deptos', 'deptosDesmarcados', 'abertas',
+    // M-828: sem o campo da Melhoria que abria (editandoId, textoMelhoria, desistirMelhoria): ele fica na linha.
+    'linhas', 'cortado', 'deptos', 'deptosDesmarcados', 'abertas',
     // M-721
     'filtrosColunas', 'buscasTexto', 'buscaDoFiltro', 'desmarcadosDa', 'filtrarColuna']
   const m = modulo(nomes, {
@@ -314,7 +322,6 @@ const EXEMPLO = [
   m.equipesDesmarcadas.value = ['sem']
   m.deptosDesmarcados.value = ['seg-celular']
   m.buscaContas.value = 'ki'
-  m.editandoId.value = 'r1'
   m.abertas.value = new Set(['r1', 'r2'])
   m.linhas.value = EXEMPLO
   m.cortado.value = true
@@ -327,7 +334,6 @@ const EXEMPLO = [
   assert.equal(m.filtroLayoutAberto.value, null)
   assert.deepEqual([m.plataformasDesmarcadas.value, m.contasDesmarcadas.value, m.equipesDesmarcadas.value, m.deptosDesmarcados.value], [[], [], [], []])
   assert.equal(m.buscaContas.value, '')
-  assert.equal(m.editandoId.value, null, 'o campo da Melhoria aberto fecha')
   assert.equal(m.abertas.value.size, 0, 'as linhas abertas fecham (04/12/2026)')
   assert.deepEqual(m.linhas.value, [], 'nada do departamento anterior fica na tela')
   assert.equal(m.cortado.value, false)
@@ -508,95 +514,99 @@ async function main() {
   console.log('pricing-resumo: menu Data ok')
 }
 
-// ---------- 7) Melhoria: Enter ou sair grava (PATCH), Esc desiste; vazio não grava
+// ---------- 7) Melhoria (M-828): o campo na linha; sair (ou Enter) grava a `melhoria_equipe` (PATCH
+// /melhoria-equipe), vazio = limpa; Esc volta ao gravado; o erro do servidor avisa e o texto fica.
 {
   const chamadas = []
   const avisos = []
   const piscou = []
   let falhar = null
-  const nomes = ['linhas', 'editandoId', 'textoMelhoria', 'rascunhos', 'campoMelhoria', 'textoDoErro',
-    'abrirMelhoria', 'desistirMelhoria', 'gravarMelhoria']
+  const nomes = ['linhas', 'rascunhosMelhoria', 'errosMelhoria', 'pedidosMelhoria', 'textoDoErro', 'valorMelhoria',
+    'digitarMelhoria', 'semErroMelhoria', 'avisoMelhoria', 'gravarMelhoria', 'desfazerMelhoria']
+  const admin = ref(true)
   const m = modulo(nomes, {
-    nextTick: async () => {},
+    podeEditar: admin,
     api: async (url, opts) => {
       chamadas.push({ url, opts })
       if (falhar) throw falhar
-      return { ...m.linhas.value.find((l) => url.includes(l.id)), melhoria: opts.body.melhoria, melhoria_por_nome: 'israel', melhoria_em: '2026-12-01T17:00:00Z' }
+      return { ...m.linhas.value.find((l) => url.includes(l.id)), melhoria_equipe: opts.body.melhoria_equipe || null, melhoria_equipe_por_nome: 'israel', melhoria_equipe_em: '2026-12-01T17:00:00Z' }
     },
     toast: { error: (titulo, texto) => avisos.push([titulo, texto]) },
     piscarGravada: (id) => piscou.push(id),
   }, nomes)
   m.linhas.value = P.ordenarLinhas(EXEMPLO).map((l) => ({ ...l }))
-  const atlas = m.linhas.value[0]
-  const kia = m.linhas.value[1]
-  assert.equal(atlas.conta, 'atlas')
-  assert.equal(atlas.erro, true)
-  // Linha sem erro não abre campo.
-  await m.abrirMelhoria(kia)
-  assert.equal(m.editandoId.value, null)
-  // Abre, digita e Esc: nada gravado.
-  await m.abrirMelhoria(atlas)
-  assert.equal(m.editandoId.value, atlas.id)
-  assert.equal(m.textoMelhoria.value, '')
-  m.textoMelhoria.value = 'qualquer'
-  m.desistirMelhoria()
-  assert.equal(m.editandoId.value, null)
-  await m.gravarMelhoria() // o blur depois do Esc
+  const campo = (valor) => ({ value: valor, blur() { this.saiu = true } })
+  const atlas = () => m.linhas.value[0]
+  const kia = () => m.linhas.value[1]
+  assert.equal(atlas().conta, 'atlas')
+  assert.equal(kia().erro, false)
+  // Em branco ao chegar (o placeholder); qualquer linha (com ou sem erro) tem o campo.
+  assert.equal(m.valorMelhoria(atlas()), '')
+  // Digitar guarda o rascunho (o redesenho não apaga); Esc volta ao gravado e não grava.
+  const c1 = campo('qualquer')
+  m.digitarMelhoria(atlas(), { target: c1 })
+  assert.equal(m.valorMelhoria(atlas()), 'qualquer')
+  m.desfazerMelhoria(atlas(), { target: c1 })
+  assert.equal(c1.value, '')
+  assert.equal(c1.saiu, true)
+  assert.equal(m.valorMelhoria(atlas()), '')
+  await m.gravarMelhoria(atlas(), { target: c1 }) // o blur depois do Esc
   assert.equal(chamadas.length, 0)
-  // Vazio (só espaços) não grava.
-  await m.abrirMelhoria(atlas)
-  m.textoMelhoria.value = '   '
-  await m.gravarMelhoria()
-  assert.equal(chamadas.length, 0)
-  // Enter grava; o blur logo depois não grava de novo.
-  await m.abrirMelhoria(atlas)
-  m.textoMelhoria.value = '  Cadastrar o Threema do israel  '
-  await m.gravarMelhoria()
-  await m.gravarMelhoria()
+  // Sair grava (sem os espaços das pontas), na linha SEM erro também.
+  await m.gravarMelhoria(kia(), { target: campo('  Cadastrar o Threema do israel  ') })
   assert.equal(chamadas.length, 1)
-  assert.equal(chamadas[0].url, `/api/pricing/resumo/${atlas.id}/melhoria`)
-  assert.deepEqual(chamadas[0].opts, { method: 'PATCH', body: { melhoria: 'Cadastrar o Threema do israel' } })
-  assert.equal(m.linhas.value[0].melhoria, 'Cadastrar o Threema do israel')
-  assert.equal(m.linhas.value[0].melhoria_por_nome, 'israel', 'a linha vem da resposta')
-  assert.deepEqual(piscou, [atlas.id], 'o verde de gravado')
-  // Editar: abre com o texto; igual ao gravado não chama o servidor.
-  await m.abrirMelhoria(m.linhas.value[0])
-  assert.equal(m.textoMelhoria.value, 'Cadastrar o Threema do israel')
-  await m.gravarMelhoria()
+  assert.equal(chamadas[0].url, `/api/pricing/resumo/${kia().id}/melhoria-equipe`)
+  assert.deepEqual(chamadas[0].opts, { method: 'PATCH', body: { melhoria_equipe: 'Cadastrar o Threema do israel' } })
+  assert.equal(kia().melhoria_equipe, 'Cadastrar o Threema do israel')
+  assert.equal(kia().melhoria_equipe_por_nome, 'israel', 'a linha vem da resposta')
+  assert.deepEqual(piscou, [kia().id], 'o verde de gravado')
+  // Igual ao gravado: não chama o servidor.
+  await m.gravarMelhoria(kia(), { target: campo('Cadastrar o Threema do israel ') })
   assert.equal(chamadas.length, 1)
-  // Erro do servidor: volta o que estava, aviso, e o texto digitado volta ao reabrir.
-  falhar = Object.assign(new Error('x'), { data: { detail: 'Só linha com erro recebe melhoria.' } })
-  const vortan = m.linhas.value[3]
-  assert.equal(vortan.conta, 'vortan')
-  await m.abrirMelhoria(vortan)
-  m.textoMelhoria.value = 'Conferir o token'
-  await m.gravarMelhoria()
-  assert.equal(vortan.melhoria, null)
-  assert.deepEqual(avisos, [['Não salvou a melhoria', 'Só linha com erro recebe melhoria.']])
-  await m.abrirMelhoria(vortan)
-  assert.equal(m.textoMelhoria.value, 'Conferir o token')
+  // Vazio (só espaços) = limpa: manda o texto vazio.
+  await m.gravarMelhoria(kia(), { target: campo('   ') })
+  assert.deepEqual(chamadas.at(-1).opts, { method: 'PATCH', body: { melhoria_equipe: '' } })
+  assert.equal(kia().melhoria_equipe, null)
+  // Erro do servidor: o aviso (o código em português), a borda (errosMelhoria) e o texto digitado fica.
+  falhar = Object.assign(new Error('x'), { data: { detail: { code: 'resumo_not_found' } } })
+  const c2 = campo('Conferir o token')
+  m.digitarMelhoria(atlas(), { target: c2 })
+  await m.gravarMelhoria(atlas(), { target: c2 })
+  assert.equal(atlas().melhoria_equipe ?? null, null)
+  assert.deepEqual(avisos, [['Não salvou a melhoria', 'Esta linha não existe mais. Clique em Atualizar.']])
+  assert.equal(m.errosMelhoria.value[atlas().id], 'Esta linha não existe mais. Clique em Atualizar.')
+  assert.equal(m.valorMelhoria(atlas()), 'Conferir o token', 'o texto digitado não se perde')
+  falhar = Object.assign(new Error('x'), { data: { detail: { code: 'admin_only' } } })
+  await m.gravarMelhoria(atlas(), { target: c2 })
+  assert.deepEqual(avisos.at(-1), ['Não salvou a melhoria', 'Só administrador.'])
+  // Gravou depois: o aviso e o rascunho saem.
+  falhar = null
+  await m.gravarMelhoria(atlas(), { target: c2 })
+  assert.equal(atlas().melhoria_equipe, 'Conferir o token')
+  assert.equal(m.errosMelhoria.value[atlas().id], undefined)
+  assert.equal(m.valorMelhoria(atlas()), 'Conferir o token')
+  // Quem não é administrador: o campo é só leitura e nada vai ao servidor.
+  admin.value = false
+  const n = chamadas.length
+  await m.gravarMelhoria(atlas(), { target: campo('outra') })
+  assert.equal(chamadas.length, n)
   console.log('pricing-resumo: melhoria ok')
 }
 
-// ---------- 7b) abrir a linha: o clique abre e fecha; a Melhoria com erro abre o campo e a linha
+// ---------- 7b) abrir a linha: o clique abre e fecha (M-828: o campo da Melhoria não abre nem fecha)
 {
-  const abriuCampo = []
   let selecionado = ''
-  const nomes = ['abertas', 'temTextoSelecionado', 'alternarLinha', 'nColunas', 'quemEscreveuMelhoria',
-    'editandoId', 'cliqueNaMelhoria', 'COLUNAS_FIXAS', 'fixasNoLayout']
+  const nomes = ['abertas', 'temTextoSelecionado', 'alternarLinha', 'nColunas', 'quemEscreveuMelhoria', 'COLUNAS_FIXAS', 'fixasNoLayout']
   const variosDeptos = ref(false)
   const ocultas = ref([])
   const m = modulo(nomes, {
     variosDeptos,
-    ITENS_LAYOUT: [{ chave: 'resumo' }, { chave: 'erro' }, { chave: 'melhoria' }],
+    ITENS_LAYOUT: [{ chave: 'resumo' }, { chave: 'melhoria' }],
     mostraColuna: (c) => !ocultas.value.includes(c),
     textoDataHora: P.textoDataHora,
-    abrirMelhoria: async (l) => { abriuCampo.push(l.id) },
     window: { getSelection: () => selecionado },
   }, nomes)
   const [atlas, kia] = P.ordenarLinhas(EXEMPLO).map((l) => ({ ...l }))
-  assert.equal(atlas.erro, true)
-  assert.equal(kia.erro, false)
   // Nada aberto ao chegar; o clique abre, outro clique fecha; várias de uma vez.
   assert.deepEqual([...m.abertas.value], [])
   m.alternarLinha(atlas.id)
@@ -613,21 +623,10 @@ async function main() {
   selecionado = ''
   m.alternarLinha(kia.id)
   assert.deepEqual([...m.abertas.value], [])
-  // Melhoria de linha COM erro: abre o campo e a linha; de novo, não fecha nem reabre o campo.
-  m.cliqueNaMelhoria(atlas)
-  assert.deepEqual([...m.abertas.value], [atlas.id])
-  assert.deepEqual(abriuCampo, [atlas.id])
-  m.editandoId.value = atlas.id
-  m.cliqueNaMelhoria(atlas)
-  assert.deepEqual([...m.abertas.value], [atlas.id], 'clicar no campo não fecha a linha')
-  assert.deepEqual(abriuCampo, [atlas.id])
-  // Melhoria de linha SEM erro ("—", sem campo): é o clique da linha.
-  m.cliqueNaMelhoria(kia)
-  assert.deepEqual([...m.abertas.value], [atlas.id, kia.id])
-  m.cliqueNaMelhoria(kia)
-  assert.deepEqual([...m.abertas.value], [atlas.id])
-  assert.deepEqual(abriuCampo, [atlas.id], 'sem erro não abre campo')
-  // A linha aberta ocupa a tabela inteira: 5 fixas + as do Layout à mostra + o Departamento.
+  // A célula da Melhoria e a da caixinha param o clique (não abrem a linha).
+  assert.match(tpl, /data-coluna="melhoria"\s*@click\.stop/)
+  assert.match(tpl, /data-coluna="selecao" @click\.stop/)
+  // A linha aberta ocupa a tabela inteira: a caixinha + 5 fixas + as do Layout à mostra + o Departamento.
   assert.equal(m.nColunas.value, 8)
   ocultas.value = ['resumo', 'melhoria']
   assert.equal(m.nColunas.value, 6)
@@ -639,30 +638,32 @@ async function main() {
   ocultas.value = ['conta', 'data', 'departamento']
   assert.equal(m.nColunas.value, 6)
   ocultas.value = []
-  // Quem escreveu a melhoria e quando (Brasília), embaixo do texto inteiro.
-  assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: 'israel', melhoria_em: '2026-12-01T17:00:00Z' }), 'por israel em 01/12/2026 14:00')
-  assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: null, melhoria_em: '2026-12-01T17:00:00Z' }), 'em 01/12/2026 14:00')
-  assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: 'israel', melhoria_em: null }), 'por israel')
-  assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: null, melhoria_em: null }), '')
+  // Quem escreveu a melhoria (M-828: a da equipe) e quando (Brasília), embaixo do texto inteiro.
+  assert.equal(m.quemEscreveuMelhoria({ melhoria_equipe_por_nome: 'israel', melhoria_equipe_em: '2026-12-01T17:00:00Z' }), 'por israel em 01/12/2026 14:00')
+  assert.equal(m.quemEscreveuMelhoria({ melhoria_equipe_por_nome: null, melhoria_equipe_em: '2026-12-01T17:00:00Z' }), 'em 01/12/2026 14:00')
+  assert.equal(m.quemEscreveuMelhoria({ melhoria_equipe_por_nome: 'israel', melhoria_equipe_em: null }), 'por israel')
+  assert.equal(m.quemEscreveuMelhoria({ melhoria_por_nome: 'velho', melhoria_em: null }), '', 'a melhoria antiga não aparece')
   console.log('pricing-resumo: abrir a linha ok')
 }
 
 // ---------- 8) Excel: linhas da tela e colunas à vista
 {
   const rows = P.filtrarLinhas(P.ordenarLinhas(EXEMPLO), { plataformas: [], contas: [], equipes: [], erro: new Set(['nao']) })
-  rows[0] = { ...rows[0], melhoria: 'Cadastrar o Threema' }
+  // M-828: sem a coluna Erro (Sim/Não); o "Resumo" sai como "Erro"; a Melhoria é a `melhoria_equipe`
+  // (a antiga, `melhoria`, não sai); a Plataforma, o nome em texto; a Tarefa, o texto inteiro.
+  rows[0] = { ...rows[0], melhoria: 'a antiga', melhoria_equipe: 'Cadastrar o Threema' }
   const tudo = P.linhasExcel(rows, () => true)
-  assert.deepEqual(tudo[0], ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
+  assert.deepEqual(tudo[0], ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
   assert.equal(tudo.length, 5, 'cabeçalho + as 4 linhas da tela')
-  assert.deepEqual(tudo[1], ['Amazon', 'atlas', '2', ANUNCIOS, '01/12/2026 13:24', 'Não cobrada: ninguém da equipe 2 tem Threema', 'Sim', 'Cadastrar o Threema'])
-  assert.equal(tudo[2][7], '', 'sem melhoria fica em branco (não "Escreva a melhoria")')
+  assert.deepEqual(tudo[1], ['Amazon', 'atlas', '2', ANUNCIOS, '01/12/2026 13:24', 'Não cobrada: ninguém da equipe 2 tem Threema', 'Cadastrar o Threema'])
+  assert.equal(tudo[2][6], '', 'sem melhoria fica em branco')
   const semResumo = P.linhasExcel(rows, (c) => c !== 'resumo' && c !== 'melhoria')
-  assert.deepEqual(semResumo[0], ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Erro'])
-  assert.deepEqual(semResumo[1], ['Amazon', 'atlas', '2', ANUNCIOS, '01/12/2026 13:24', 'Sim'])
-  const acerto = P.linhasExcel([linha('X', '10:00', 'x', 'kia', null, false)], () => true)[1]
+  assert.deepEqual(semResumo[0], ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora'])
+  assert.deepEqual(semResumo[1], ['Amazon', 'atlas', '2', ANUNCIOS, '01/12/2026 13:24'])
+  const acerto = P.linhasExcel([linha('X', '10:00', 'x', 'kia', null, false, { melhoria_equipe: 'Orientar' })], () => true)[1]
   assert.equal(acerto[2], '', 'sem equipe em branco (não "—")')
-  assert.equal(acerto[6], 'Não')
-  assert.equal(acerto[7], '', 'linha sem erro: Melhoria em branco')
+  assert.equal(acerto.length, 7)
+  assert.equal(acerto[6], 'Orientar', 'linha sem erro: a Melhoria da equipe também sai')
   assert.equal(P.slugDepartamento('Celular'), 'celular')
   assert.equal(P.slugDepartamento('Eletrônicos Casa'), 'eletronicos-casa')
   const exportar = declaracao('exportarExcel')
@@ -681,16 +682,19 @@ async function main() {
   const barra = tpl.slice(tpl.indexOf('data-barra-resumo'), tpl.indexOf('data-tabela-resumo'))
   // Ordem: (Departamento, só com vários) | Plataforma | Contas | Equipes | Data | Layout | Excel |
   // Atualizar … "N linha(s)".
+  // M-828 (13/12/2026): no lugar do "N linha(s)", a peça do excluir em massa (SelecaoLoteBarra: "Selecionar
+  // todos", a lixeira e "N linhas · N selecionadas"), com o `data-cortado` de antes.
   const ordem = ['data-filtro-departamento', 'data-filtro-plataforma', 'data-filtro-contas', 'data-filtro-equipe', 'data-filtro-data',
-    'data-acao="layout-resumo"', 'data-acao="excel-resumo"', 'data-acao="atualizar-resumo"', 'data-contador']
+    'data-acao="layout-resumo"', 'data-acao="excel-resumo"', 'data-acao="atualizar-resumo"', '<SelecaoLoteBarra']
   const pos = ordem.map((o) => barra.indexOf(o))
   assert.ok(pos.every((p) => p > 0), 'todos os botões na barra')
   assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'na ordem do pedido')
-  assert.match(barra, /<span class="ml-auto text-xs text-muted-foreground" data-contador[^>]*>\s*\{\{ linhasFiltradas\.length \}\} linha\(s\)\s*<\/span>/)
+  assert.match(barra, /<SelecaoLoteBarra :selecao="selecao" :data-cortado="cortado \? '1' : undefined">/)
+  assert.doesNotMatch(barra.replace(/<!--[\s\S]*?-->/g, ''), /linha\(s\)/)
   // Sem busca na barra (o "Buscar conta…" fica dentro do Contas ▾) e sem botões à direita.
   const semMenus = barra.replace(/<PopoverContent[\s\S]*?<\/PopoverContent>/g, '')
   assert.doesNotMatch(semMenus, /<input/, 'sem campo de busca na barra')
-  assert.doesNotMatch(barra.slice(barra.indexOf('data-contador')), /<button/, 'nada depois do contador')
+  assert.doesNotMatch(barra.slice(barra.indexOf('</SelecaoLoteBarra>')), /<button/, 'nada depois da peça')
   assert.doesNotMatch(tpl, /Adicionar|Vincular/)
   // Plataforma, Contas e Equipes como na aba Contas: "Marcar todas · Limpar" e borda azul com filtro.
   for (const menu of ['data-menu-plataforma', 'data-menu-contas', 'data-menu-equipe']) {
@@ -751,18 +755,22 @@ async function main() {
   assert.deepEqual(thsTodos.slice(1, 6).map((t) => /^ v-if="mostraColuna\('(\w+)'\)"/.exec(t.attrs)?.[1]), ['plataforma', 'conta', 'equipe', 'tarefa', 'data'])
   assert.match(thsTodos[0].attrs, /^ v-if="variosDeptos && mostraColuna\('departamento'\)" class="h-6 w-\[100px\] px-2 py-0 align-middle text-left text-\[11px\] font-semibold leading-\[14px\]" data-coluna="departamento"$/)
   const ths = thsTodos.slice(1)
-  assert.deepEqual(ths.map((t) => t.texto), ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Resumo', 'Erro', 'Melhoria'])
+  // M-828: o "Resumo" se chama "Erro" (chave 'resumo') e a coluna Erro (Sim/Não) saiu; Plataforma (só o
+  // símbolo) e Tarefa (só o título) mais estreitas. A caixinha de seleção (1ª, com o input) fica fora desta lista.
+  assert.deepEqual(ths.map((t) => t.texto), ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
   const largura = (t) => (/ w-\[(\d+)px\]/.exec(t.attrs) || [])[1] ?? null
-  assert.deepEqual(ths.map(largura), ['100', '110', '70', null, '130', null, '60', '230'])
+  assert.deepEqual(ths.map(largura), ['80', '110', '70', '130', '130', null, '230'])
   const lado = (t) => (/text-(left|center)/.exec(t.attrs) || [])[1]
-  assert.deepEqual(ths.map(lado), ['left', 'center', 'center', 'left', 'center', 'left', 'center', 'left'])
+  assert.deepEqual(ths.map(lado), ['left', 'center', 'center', 'left', 'center', 'left', 'left'])
+  assert.match(cab, /<th class="h-6 w-8 px-2 py-0 align-middle text-center" data-coluna="selecao">\s*<input[\s\S]*?:checked="selecao\.todosMarcados"[\s\S]*?@change="selecao\.alternarTodos\(\)"/)
+  assert.doesNotMatch(cab, /data-coluna="erro"/)
   // Cabeçalho branco de 24px, 11px/600; Resumo, Erro e Melhoria saem pelo Layout.
   assert.match(cab, /<thead class="sticky top-0 bg-background z-10">/)
   assert.ok(ths.every((t) => /class="h-6 [^"]*text-\[11px\] font-semibold leading-\[14px\]"/.test(t.attrs)))
   // M-479: um laço só sobre as que estão à vista, na ordem da pessoa; as outras, fixas antes dele.
   const LACO = '<template v-for="col in colunasNaTela" :key="col.chave">'
   assert.deepEqual(ths.map((t) => /^ v-(?:else-)?if="col\.chave === '(\w+)'"/.exec(t.attrs)?.[1] ?? null),
-    [null, null, null, null, null, 'resumo', 'erro', 'melhoria'])
+    [null, null, null, null, null, 'resumo', 'melhoria'])
   assert.match(cab, /data-coluna="data">Data e hora<\/th>\s*(?:<!--[^>]*-->\s*)?<template v-for="col in colunasNaTela" :key="col\.chave">\s*<th v-if="col\.chave === 'resumo'"/)
   assert.match(cab, />Melhoria<\/th>\s*<\/template>\s*<\/tr>/)
   assert.equal(tabela.split(LACO).length - 1, 2, 'o cabeçalho e as linhas')
@@ -785,41 +793,45 @@ async function main() {
   assert.equal((det.match(/<td\b/g) || []).length, 1, 'uma célula só')
   assert.match(det, /<td :colspan="nColunas" class="px-2 pt-1 pb-3 text-left text-xs font-normal bg-muted\/40">/)
   assert.doesNotMatch(det, /truncate|@click/, 'nada cortado; clicar no texto aberto não fecha')
-  assert.deepEqual([...det.matchAll(/<dt [^>]*>([^<]*)<\/dt>/g)].map((x) => x[1]), ['Tarefa', 'Resumo', 'Erro', 'Melhoria'])
+  // M-828: o texto do resumo com o nome novo ("Erro"); o detalhe técnico, "Detalhe"; a Melhoria da equipe.
+  assert.deepEqual([...det.matchAll(/<dt [^>]*>([^<]*)<\/dt>/g)].map((x) => x[1]), ['Tarefa', 'Erro', 'Detalhe', 'Melhoria'])
   assert.match(det, /<dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="tarefa">\{\{ l\.tarefa \}\}<\/dd>/)
   assert.match(det, /<dd class="whitespace-pre-wrap break-words leading-4" data-detalhe="resumo">\{\{ l\.resumo \|\| '—' \}\}<\/dd>/)
-  assert.match(det, /<template v-if="l\.erro && l\.erro_detalhe">\s*<dt[^>]*>Erro<\/dt>\s*<dd[^>]*data-detalhe="erro">\{\{ l\.erro_detalhe \}\}<\/dd>/)
-  assert.match(det, /<template v-if="l\.erro">\s*<dt[^>]*>Melhoria<\/dt>\s*<dd[^>]*data-detalhe="melhoria">\s*<template v-if="l\.melhoria">\{\{ l\.melhoria \}\}<span v-if="quemEscreveuMelhoria\(l\)" class="block text-\[11px\] text-muted-foreground">\{\{ quemEscreveuMelhoria\(l\) \}\}<\/span><\/template>\s*<span v-else class="text-muted-foreground">Ainda sem melhoria\.<\/span>/)
+  assert.match(det, /<template v-if="l\.erro && l\.erro_detalhe">\s*<dt[^>]*>Detalhe<\/dt>\s*<dd[^>]*data-detalhe="erro">\{\{ l\.erro_detalhe \}\}<\/dd>/)
+  assert.match(det, /<template v-if="l\.melhoria_equipe">\s*<dt[^>]*>Melhoria<\/dt>\s*<dd[^>]*data-detalhe="melhoria">\{\{ l\.melhoria_equipe \}\}<span v-if="quemEscreveuMelhoria\(l\)" class="block text-\[11px\] text-muted-foreground">\{\{ quemEscreveuMelhoria\(l\) \}\}<\/span><\/dd>/)
+  assert.doesNotMatch(det, /l\.melhoria\b(?!_)/, 'a melhoria antiga sai da tela')
   // (o corpo conferido daqui para baixo é a linha de dado, sem a aberta.)
   const corpo = tabela.slice(tabela.indexOf('<tbody>'), iDet)
   const tdsComMkt = [...corpo.matchAll(/<td\b([^>]*)>/g)].map((m) => m[1])
   assert.deepEqual(tdsComMkt.filter((a) => /ehMkt/.test(a)).map((a) => /^ v-if="ehMkt && mostraColuna\('(\w+)'\)"/.exec(a)?.[1]), ['marcas', 'redes'])
   assert.deepEqual(tdsComMkt.filter((a) => /ehContas/.test(a)).map((a) => /^ v-if="ehContas && mostraColuna\('(\w+)'\)"/.exec(a)?.[1]), ['centro', 'agente'])
-  const tds = tdsComMkt.filter((a) => !/ehMkt|ehContas/.test(a))
+  // M-828: a caixinha de seleção (1ª célula) fica fora desta lista.
+  assert.match(tdsComMkt[0], /^ class="px-2 py-1 text-center" data-coluna="selecao" @click\.stop$/)
+  assert.match(corpo, /<SelecaoLoteCaixa :selecao="selecao" :item="l" \/>/)
+  const tds = tdsComMkt.filter((a) => !/ehMkt|ehContas|data-coluna="selecao"/.test(a))
   // (a 1ª é a do Departamento, só com vários na tela.)
   assert.match(tds[0], /^ v-if="variosDeptos && mostraColuna\('departamento'\)" class="px-2 py-1 text-left" data-coluna="departamento"$/)
   assert.deepEqual(tds.slice(1, 6).map((a) => /^ v-if="mostraColuna\('(\w+)'\)"/.exec(a)?.[1]), ['plataforma', 'conta', 'equipe', 'tarefa', 'data'])
-  assert.deepEqual(tds.slice(1).map((a) => (/text-(left|center)/.exec(a) || [])[1]), ['left', 'center', 'center', 'left', 'center', 'left', 'center', 'left'])
-  // Tarefa e Resumo numa linha, cortados com "…", inteiros ao passar o mouse.
-  assert.match(corpo, /<div class="truncate" :title="l\.tarefa">\{\{ l\.tarefa \}\}<\/div>/)
+  assert.deepEqual(tds.slice(1).map((a) => (/text-(left|center)/.exec(a) || [])[1]), ['left', 'center', 'center', 'left', 'center', 'left', 'left'])
+  // Tarefa e Resumo numa linha, cortados com "…", inteiros ao passar o mouse. M-828: a Tarefa só com o título.
+  assert.match(corpo, /<div class="truncate" :title="l\.tarefa">\{\{ tituloDaTarefa\(l\.tarefa\) \|\| '—' \}\}<\/div>/)
+  // M-828: a Plataforma só com o símbolo (o nome no title e no sr-only).
+  assert.match(corpo, /<span class="inline-flex align-middle" :title="rotuloPlataforma\(l\.plataforma\)" :data-simbolo-plataforma="l\.plataforma">\s*<PlataformaSimbolo :plataforma="l\.plataforma" :tamanho="16" decorativo \/>\s*<span class="sr-only">\{\{ rotuloPlataforma\(l\.plataforma\) \}\}<\/span>/)
   assert.match(corpo, /<div class="truncate" :title="l\.resumo \|\| undefined">/)
   assert.match(corpo, /\{\{ textoDataHora\(l\.executada_em\) \}\}/)
   assert.match(corpo, /\{\{ textoEquipe\(l\.equipe\) \}\}/)
-  // Erro: "Sim"/"Não" sem cor.
-  const iErro = corpo.indexOf("v-else-if=\"col.chave === 'erro'\"")
-  const erro = corpo.slice(iErro, corpo.indexOf('</td>', iErro))
-  assert.match(erro, /\{\{ l\.erro \? 'Sim' : 'Não' \}\}/)
-  assert.doesNotMatch(erro, /text-(red|green|emerald|destructive|amber)/, 'sem cor')
-  // Melhoria: "—" sem erro; campo com o texto de fundo; "Escreva a melhoria" cinza.
+  // M-828: a coluna Erro (Sim/Não) saiu.
+  assert.doesNotMatch(corpo, /col\.chave === 'erro'/)
+  assert.doesNotMatch(tpl, /l\.erro \? 'Sim' : 'Não'/)
+  // M-828: a Melhoria é o campo da linha (qualquer linha), sempre à mostra, com a `melhoria_equipe`.
   const iMel = corpo.indexOf("v-else-if=\"col.chave === 'melhoria'\"")
   const mel = corpo.slice(iMel, corpo.indexOf('</td>', iMel))
-  assert.match(mel, /<template v-if="!l\.erro">—<\/template>/)
-  assert.match(mel, /placeholder="Escreva a melhoria para o erro não voltar"/)
-  assert.match(mel, /@keydown\.enter\.prevent="gravarMelhoria"\s*@keydown\.escape\.prevent="desistirMelhoria"\s*@blur="gravarMelhoria"/)
-  assert.match(mel, /<div v-else-if="l\.melhoria" class="truncate" :title="l\.melhoria">/)
-  assert.match(mel, /<div v-else class="truncate text-muted-foreground" data-escreva-melhoria>Escreva a melhoria<\/div>/)
-  // O clique da Melhoria é dela (.stop): com erro abre o campo e a linha; sem erro, a linha.
-  assert.match(mel, /@click\.stop="cliqueNaMelhoria\(l\)"/)
+  assert.doesNotMatch(mel, /l\.erro\b|Escreva a melhoria/)
+  assert.match(mel, /data-coluna="melhoria"\s*@click\.stop/)
+  assert.match(mel, /:value="valorMelhoria\(l\)"/)
+  assert.match(mel, /placeholder="orientação ao gerente…"/)
+  assert.match(mel, /:readonly="!podeEditar"/)
+  assert.match(mel, /@input="digitarMelhoria\(l, \$event\)"\s*@blur="gravarMelhoria\(l, \$event\)"\s*@keydown\.enter\.prevent="\(\$event\.target as HTMLInputElement\)\.blur\(\)"\s*@keydown\.escape\.prevent="desfazerMelhoria\(l, \$event\)"/)
   // Sem Ajuda nova.
   assert.doesNotMatch(setup, /useAjuda/)
   console.log('pricing-resumo: template ok')
@@ -831,9 +843,9 @@ async function main() {
   const out = compileTemplate({ source: tpl, filename, id: 'precos-resumo', compilerOptions: { isTS: true, bindingMetadata: script.bindings } })
   assert.deepEqual(out.errors, [], 'template compila')
   for (const b of ['linhasFiltradas', 'OPCOES_DATA', 'ITENS_LAYOUT', 'OPCOES_FILTRO', 'filtroLayoutLigado', 'filtroLinhaLigado',
-    'escolherData', 'aplicarPeriodo', 'gravarMelhoria', 'desistirMelhoria', 'abrirMelhoria', 'exportarExcel', 'atualizar',
+    'escolherData', 'aplicarPeriodo', 'gravarMelhoria', 'desfazerMelhoria', 'valorMelhoria', 'digitarMelhoria', 'exportarExcel', 'atualizar',
     'textoDataHora', 'textoEquipe', 'rotuloPlataforma', 'mostraColuna', 'mostrarColuna', 'marcarColunasLayout',
-    'abertas', 'alternarLinha', 'cliqueNaMelhoria', 'nColunas', 'quemEscreveuMelhoria']) {
+    'abertas', 'alternarLinha', 'nColunas', 'quemEscreveuMelhoria', 'selecao', 'tituloDaTarefa']) {
     assert.ok(script.bindings[b], `${b} exposto ao template`)
   }
   // Props do contrato: segmentId e departamentoNome, mais o slug do ?dept= (departamento);
