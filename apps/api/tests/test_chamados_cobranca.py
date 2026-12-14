@@ -882,9 +882,24 @@ async def test_com_a_b_uma_peca_so_le_as_outras_do_pedido(db, make_user, chave):
         d.pedido_bling = " 313800 "
         db.add(d)
     await db.commit()
+    # O Salvar manda todas (na ordem da janela); a E manda só a peça mexida e nada muda.
+    r = await cc.depois_de_gravar(db, "313800", pecas=pecas, motivo="salvar")
+    await db.commit()
+    assert (r["acao"], r["valor"], r["texto"]) == ("aberto", 110.0, TEXTO_SHOPEE)
     r = await cc.depois_de_gravar(db, "313800", pecas=[pecas[2]], motivo="peca")
     await db.commit()
-    assert (r["valor"], r["texto"]) == (110.0, TEXTO_SHOPEE)
+    assert (r["acao"], r["valor"], r["texto"]) == ("igual", 110.0, TEXTO_SHOPEE)
+    # A E troca a004 para Resolvido: refaz para 45 lendo a dg060 do banco.
+    pecas[2].peca_situacao_id = cc.SIT_RESOLVIDO
+    pecas[2].peca_valor_cobrar = Decimal("0")
+    r = await cc.depois_de_gravar(db, "313800", pecas=[pecas[2]], motivo="peca")
+    await db.commit()
+    assert (r["acao"], r["valor"]) == ("refeito", 45.0)
+    pecas[2].peca_situacao_id = cc.SIT_PERDIMENTO
+    pecas[2].peca_valor_cobrar = Decimal("65")
+    r = await cc.depois_de_gravar(db, "313800", pecas=[pecas[2]], motivo="peca")
+    await db.commit()
+    assert (r["acao"], r["texto"]) == ("refeito", TEXTO_SHOPEE)
     # A F finaliza a Manutenção (Resolvido, mantém serviços e valor): o chamado não muda.
     pecas[0].peca_situacao_id = cc.SIT_RESOLVIDO
     pecas[0].peca_valor_cobrar = Decimal("45.00")
