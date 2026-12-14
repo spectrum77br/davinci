@@ -343,7 +343,12 @@ async def test_resumo_metricas_e_contagens(db, cena, client, admin):
     # Os números da aba E-mail.
     r = await client.get(f"{EMAIL}/contagens")
     assert r.status_code == 200, r.text
-    assert r.json() == {
+    contagens = r.json()
+    # `nao_lidas` (10/11/2026, as notificações só das não lidas): nenhuma conversa aberta ainda —
+    # as mesmas contas, todas não lidas.
+    nao_lidas = contagens.pop("nao_lidas")
+    assert nao_lidas["aguardando"] == 2 and nao_lidas["chamados"] == 1
+    assert contagens == {
         "aguardando": 2,
         "chamados": 1,
         "chamados_por_tipo": {"sac": 1, "atacado": 0, "duvidas": 0, "laudo": 0},
