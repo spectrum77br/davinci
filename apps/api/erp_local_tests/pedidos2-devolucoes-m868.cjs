@@ -49,7 +49,7 @@ async function setup(opts={}){
  w.fetch=(url,options)=>f.handle(url,options);
  for(const [k,v] of Object.entries(opts.guardado||{}))w.localStorage.setItem(k,v);
  const janelas=[];
- w.eval(codigo(opts.janela!==false)+`;window.__pdo={subaba:()=>pvSubaba,entrada:()=>pvSubabaDeEntrada(),marcas:()=>[...pdoMarcas.values()],hoje:()=>hojeBrasilia(),antes:(d,n)=>diasAntes(d,n),
+ w.eval(codigo(opts.janela!==false)+`;window.__pdo={subaba:()=>pvSubaba,entrada:()=>pvSubabaDeEntrada(),marcas:()=>[...pdoMarcas.values()],hoje:()=>hojeBrasilia(),virarODia:n=>{const h=diasAntes(hojeBrasilia(),-n);hojeBrasilia=()=>h;return h;},antes:(d,n)=>diasAntes(d,n),
   desenhos:()=>{let n=0;const era=pdoDesenhar;pdoDesenhar=function(...a){n++;return era.apply(this,a);};return ()=>n;},filtrar:()=>{pdoMudou();return pdoFiltrados().length;},brasilia:t=>pdoBrasilia(t),tem:()=>typeof finLancarAbrir};`);
  if(opts.janela!==false&&opts.janela!=='verdade')w.finLancarAbrir=o=>{janelas.push(o);};
  await settle(20);
@@ -169,6 +169,54 @@ test('M-868 item 4: Plataforma e Contas filtram (com a busca, o Marcar todas e o
  e.change(e.d.querySelector('[data-pdo-opcao="conta"]'),true);assert.deepEqual(e.linhas(),['d805','d902']);
  e.d.body.dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(e.d.querySelector('[data-pdo-menu-box]'),null);
  e.menu('conta');e.d.querySelector('.pv-pager').click();assert.equal(e.d.querySelector('[data-pdo-menu-box]'),null);
+});
+
+test('M-868: com um menu aberto, o clique (o do navegador) numa caixinha da lista fecha o menu E marca: a do Financeiro, a do Excel e a do alto',async()=>{
+ const e=await setup();await e.entrar();
+ // Cada clique com um menu aberto; o .click() do jsdom faz como o navegador: se a caixinha sair da página no meio, não há `change`.
+ for(const menu of ['plataforma','data','layout']){
+  e.menu(menu);e.fin('d802').click();
+  assert.equal(e.d.querySelector('[data-pdo-menu-box]'),null,menu);assert.equal(e.d.querySelector(`[data-pdo-menu="${menu}"]`).getAttribute('aria-expanded'),'false');
+  assert.equal(e.fin('d802').checked,true,menu);assert.equal(e.botao().textContent,'Financeiro (1)');e.fin('d802').click();assert.equal(e.botao().textContent,'Financeiro');
+ }
+ e.menu('conta');e.row('d804').querySelector('[data-pdo-pick]').click();assert.equal(e.contagem(),'7 pedidos · 14 peças · 1 selecionado');
+ e.menu('data');e.d.querySelector('[data-pdo-pick-todos]').click();assert.equal(e.contagem(),'7 pedidos · 14 peças · 14 selecionados');assert.equal(e.d.querySelector('[data-pdo-menu-box]'),null);
+ // O botão Financeiro, com um menu aberto, abre a janela no 1º clique.
+ e.fin('d802').click();e.menu('layout');e.botao().click();assert.equal(e.janelas.length,1);assert.equal(e.d.querySelector('[data-pdo-menu-box]'),null);
+});
+
+test('M-868: digitar a data em De e Até não perde o cursor (o campo é o mesmo a cada número) e a lista, a contagem, o botão e o atalho acompanham',async()=>{
+ const e=await setup();await e.entrar();e.menu('data');e.change(e.d.querySelector('[data-pdo-data-atalho="hoje"]'),true);
+ const de=e.d.querySelector('[data-pdo-data="de"]');de.focus();
+ // O que o navegador manda enquanto a pessoa digita 13/12/2026.
+ for(const v of ['0002-12-13','0020-12-13','0202-12-13','2026-12-13']){de.value=v;e.change(de);assert.equal(e.d.querySelector('[data-pdo-data="de"]'),de,v);assert.equal(e.d.activeElement,de,v);}
+ assert.equal(e.d.querySelector('[data-pdo-data-atalho="hoje"]').checked,false);
+ const ate=e.d.querySelector('[data-pdo-data="ate"]');ate.value='2026-12-13';e.change(ate);
+ assert.equal(e.contagem(),'1 pedido · 6 peças · 0 selecionados');assert.equal(e.linhas().length,6);assert.equal(e.pagina(),'1–6 de 6');assert.ok(e.d.querySelector('[data-pdo-menu="data"]').classList.contains('is-filtered'));
+ de.value='';e.change(de);ate.value='';e.change(ate);assert.equal(e.linhas().length,14);assert.equal(e.d.querySelector('[data-pdo-menu="data"]').classList.contains('is-filtered'),false);
+});
+
+test('M-868: em Contas, o Marcar todas e o Limpar valem para as contas achadas na busca; a conta marcada que saiu da lista continua no menu, para ser desmarcada',async()=>{
+ const e=await setup();await e.entrar();e.menu('conta');
+ const buscar=t=>{const q=e.d.querySelector('[data-pdo-contas-q]');q.value=t;q.dispatchEvent(new e.w.Event('input',{bubbles:true}));},botao=()=>e.d.querySelector('[data-pdo-menu="conta"]').textContent.trim();
+ buscar('fiore');e.d.querySelector('[data-pdo-todas="conta"]').click();assert.equal(botao(),'Contas (1)');assert.deepEqual(e.linhas(),['d805','d902']);
+ buscar('');e.d.querySelector('[data-pdo-todas="conta"]').click();const todas=e.d.querySelectorAll('[data-pdo-opcao="conta"]').length;assert.equal(botao(),`Contas (${todas})`);
+ buscar('fiore');e.d.querySelector('[data-pdo-nenhuma="conta"]').click();assert.equal(botao(),`Contas (${todas-1})`);
+ buscar('');e.d.querySelector('[data-pdo-nenhuma="conta"]').click();assert.equal(botao(),'Contas');
+ e.change(e.d.querySelector('[data-pdo-opcao="conta"][value="ML Fiore"]'),true);e.f.devolucoes=e.f.devolucoes.filter(i=>i.conta!=='ML Fiore');
+ e.d.querySelector('[data-pdo-atualizar]').click();await settle();assert.equal(botao(),'Contas (1)');assert.equal(e.linhas().length,0);
+ const sumida=e.menu('conta').querySelector('[value="ML Fiore"]');assert.equal(sumida.checked,true);e.change(sumida,false);assert.equal(e.linhas().length,12);
+});
+
+test('M-868: o Voltar do navegador para a Devolução lê a lista de novo, sem menu aberto; na virada do dia, o Hoje marcado passa a ser o dia novo',async()=>{
+ const e=await setup();await e.entrar();e.menu('plataforma');
+ e.d.querySelector('[data-pv-subaba="manutencao"]').click();await settle();
+ Object.assign(e.f.devolucoes.find(i=>i.id==='d805'),{financeiro:'pode',pode_financeiro:true});
+ const volta=new Promise(r=>e.w.addEventListener('popstate',r,{once:true}));e.w.history.back();await volta;await settle();
+ assert.equal(e.p.subaba(),'devolucao');assert.equal(e.d.querySelector('[data-pdo-menu-box]'),null);assert.equal(e.calls(ROTA).length,2);assert.ok(e.fin('d805'),'o chamado encerrado no meio já pode ser marcado');
+ e.menu('data');e.change(e.d.querySelector('[data-pdo-data-atalho="hoje"]'),true);e.menu('data');
+ const amanha=e.p.virarODia(1);e.menu('data');
+ assert.deepEqual(['de','ate'].map(k=>e.d.querySelector(`[data-pdo-data="${k}"]`).value),[amanha,amanha]);assert.equal(e.d.querySelector('[data-pdo-data-atalho="hoje"]').checked,true);
 });
 
 test('M-868 item 6: a coluna Financeiro em cada estado, com as dicas do texto',async()=>{

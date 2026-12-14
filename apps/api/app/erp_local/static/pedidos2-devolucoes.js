@@ -94,9 +94,10 @@ async function pdoPedir(url){
  if(r.status===403)throw new Error('Você não tem acesso a esta ação.');
  throw new Error(davinciErrorText(d,r.status,false));
 }
-// Ao entrar na subaba a lista é lida de novo (a Devolução ou a Manutenção pode ter mudado um pedido); a de antes fica à
-// vista até a nova chegar.
+// Ao entrar na subaba (pelo botão dela ou pelo Voltar do navegador) a lista é lida de novo, porque a Devolução ou a
+// Manutenção pode ter mudado um pedido; a de antes fica à vista até a nova chegar, e nenhum menu volta aberto.
 function pdoEntrar(){pdo={...pdo,estado:''};pdoMenu='';}
+window.addEventListener('popstate',pdoEntrar); // este arquivo vem antes do navigation.js: roda antes do desenho de lá
 function pdoCarregar(forcar=false){
  if(!forcar&&pdo.estado)return;
  const seq=pdo.seq+1;pdo={...pdo,estado:'lendo',erro:'',seq};
@@ -135,9 +136,15 @@ function pdoLista(){
  return pdoGuardada;
 }
 const pdoFiltrados=()=>pdoLista().linhas;
+// As opções são as da lista; uma marcada que saiu dela (a releitura não trouxe mais a conta) continua no menu, para poder
+// ser desmarcada. Com a busca de Contas, só as achadas, e o Marcar todas e o Limpar valem só para elas (como na Pedidos).
 function pdoOpcoesBarra(key){
- const vals=new Set(pdo.itens.map(i=>(key==='plataforma'?i.plataforma:i.conta)||''));
+ const plat=key==='plataforma',vals=new Set([...pdo.itens.map(i=>(plat?i.plataforma:i.conta)||''),...(plat?pdoPlat:pdoContas)]);
  return [...vals].sort((a,b)=>(a?1:0)-(b?1:0)||pvAZ(a,b)).map(v=>[v,v||pvDash]);
+}
+function pdoOpcoesVista(key){
+ const opcoes=pdoOpcoesBarra(key),q=key==='conta'?pvNorm(pdoContaBusca.trim()):'';
+ return q?opcoes.filter(([,t])=>pvNorm(t).includes(q)):opcoes;
 }
 
 // ─── Barra ───────────────────────────────────────────────────────────────────────────────────────
@@ -146,11 +153,8 @@ function pdoFiltroBarra(key){
  const aberto=pdoMenu===key,marcadas=key==='plataforma'?pdoPlat:pdoContas,nome=PDO_BARRA_NOMES[key],on=marcadas.size>0;
  let menu='';
  if(aberto){
-  let opcoes=pdoOpcoesBarra(key),busca='';
-  if(key==='conta'){
-   busca=`<label class="lst-menu-search">${catalogBarIcons.search}<input data-pdo-contas-q data-pdo-focus="contas-q" value="${esc(pdoContaBusca)}" placeholder="Buscar conta..." aria-label="Buscar conta" autocomplete="off"></label>`;
-   const q=pvNorm(pdoContaBusca.trim());if(q)opcoes=opcoes.filter(([,t])=>pvNorm(t).includes(q));
-  }
+  let busca='';const opcoes=pdoOpcoesVista(key);
+  if(key==='conta')busca=`<label class="lst-menu-search">${catalogBarIcons.search}<input data-pdo-contas-q data-pdo-focus="contas-q" value="${esc(pdoContaBusca)}" placeholder="Buscar conta..." aria-label="Buscar conta" autocomplete="off"></label>`;
   const corpo=opcoes.map(([v,t])=>`<label><input type="checkbox" data-pdo-opcao="${key}" value="${esc(v)}" ${marcadas.has(v)?'checked':''}>${esc(t)}</label>`).join('')||`<p class="catalog-bar-note">${key==='conta'&&pdoContaBusca.trim()?'Nenhuma conta encontrada.':'Nada para filtrar ainda.'}</p>`;
   menu=`<div class="catalog-bar-menu lst-menu pv-menu" data-pdo-menu-box="${key}" role="group" aria-label="${nome}">${busca}<div class="catalog-bar-menu-head"><button type="button" data-pdo-todas="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pdo-nenhuma="${key}">Limpar</button></div><div class="catalog-bar-options">${corpo}</div></div>`;
  }
@@ -263,6 +267,16 @@ function pdoDesenhar(foco){
  const el=document.querySelector(seletor);if(!el||el.disabled)return;
  el.focus();if(pos&&pos[0]!==null&&pos[0]!==undefined)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}
 }
+// Só a lista, a contagem e o que a data muda na barra. É o desenho do De/Até: o campo manda um `change` a cada número
+// digitado, e recriar o menu no meio tiraria o cursor de dentro dele (não dava para digitar o ano).
+function pdoDesenharLista(){
+ const raiz=document.querySelector('[data-pv-devolucoes]'),lista=raiz?.querySelector('.pv-split-list');
+ if(!lista){pdoDesenhar();return;}
+ lista.innerHTML=pdoTabela()+pdoPaginador();raiz.querySelector('[data-pdo-contagem]').innerHTML=pdoContagem();
+ raiz.querySelector('[data-pdo-menu="data"]').classList.toggle('is-filtered',!!(pdoDataDe||pdoDataAte));
+ raiz.querySelectorAll('[data-pdo-data-atalho]').forEach(c=>{c.checked=c.dataset.pdoDataAtalho===pdoDataAtalho;});
+ pdoDepois();
+}
 // Depois de cada desenho (pvAfterRender chama com a subaba Devolução aberta).
 function pdoDepois(){
  pdoLarguras();
@@ -338,28 +352,32 @@ function pdoFinanceiro(){
 function pdoReler(){pdoMenu='';pdoCarregar(true);pdoDesenhar();}
 
 // ─── Cliques, caixinhas, campos e teclado ────────────────────────────────────────────────────────
-function pdoMudouFiltro(){pdoOffset=0;pdoMudou();pdoDesenhar();}
+// O atalho marcado (Hoje…) é refeito a cada mudança: a aba aberta de um dia para o outro não fica no dia de ontem.
+function pdoMudouFiltro(desenho){pdoDataAtalhoRefaz();pdoOffset=0;pdoMudou();(desenho||pdoDesenhar)();}
+// O menu sai da tela sem redesenhar nada: redesenhar no meio de um clique troca a caixinha clicada por outra, e a marca
+// dela se perde (o navegador só manda o `change` para a que continua na página).
+function pdoMenuFechar(){
+ pdoMenu='';document.querySelector('[data-pdo-menu-box]')?.remove();
+ document.querySelectorAll('[data-pdo-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));
+}
 document.addEventListener('click',e=>{
  if(!pdoNaTela())return;
  const t=e.target;
- // Clique fora fecha o menu aberto: o clique segue para onde foi e, se não fizer mais nada, a tela é desenhada sem o
- // menu no fim.
- const fechou=!!pdoMenu&&!t.closest('[data-pdo-menu-wrap]');
- if(fechou)pdoMenu='';
+ // Clique fora fecha o menu aberto, e o clique segue para onde foi.
+ if(pdoMenu&&!t.closest('[data-pdo-menu-wrap]'))pdoMenuFechar();
  const menu=t.closest('[data-pdo-menu]');
- if(menu){const k=menu.dataset.pdoMenu;if(pdoMenu===k)pdoMenu='';else{pdoMenu=k;if(k==='conta')pdoContaBusca='';}pdoDesenhar();return;}
+ if(menu){const k=menu.dataset.pdoMenu;if(pdoMenu===k)pdoMenu='';else{pdoMenu=k;if(k==='conta')pdoContaBusca='';if(k==='data')pdoDataAtalhoRefaz();}pdoDesenhar();return;}
  const todas=t.closest('[data-pdo-todas]'),nenhuma=t.closest('[data-pdo-nenhuma]');
- if(todas||nenhuma){const k=(todas||nenhuma).dataset[todas?'pdoTodas':'pdoNenhuma'],alvo=k==='plataforma'?pdoPlat:pdoContas;alvo.clear();if(todas)pdoOpcoesBarra(k).forEach(([v])=>alvo.add(v));pdoMudouFiltro();return;}
+ if(todas||nenhuma){const k=(todas||nenhuma).dataset[todas?'pdoTodas':'pdoNenhuma'],alvo=k==='plataforma'?pdoPlat:pdoContas;for(const [v] of pdoOpcoesVista(k))if(todas)alvo.add(v);else alvo.delete(v);pdoMudouFiltro();return;}
  if(t.closest('[data-pdo-data-limpar]')){pdoDataDe='';pdoDataAte='';pdoDataAtalho='';pdoMudouFiltro();return;}
  if(t.closest('[data-pdo-layout-todas]')){pdoColunaMarca(pdoColunas().map(c=>c.key),true);pdoDesenhar('[data-pdo-layout-todas]');return;}
  if(t.closest('[data-pdo-layout-nenhuma]')){pdoColunaMarca(pdoColunas().map(c=>c.key),false);pdoDesenhar('[data-pdo-layout-nenhuma]');return;}
  const pagina=t.closest('[data-pdo-pagina]');
  if(pagina&&!pagina.disabled){pdoOffset=Math.max(0,pdoOffset+Number(pagina.dataset.pdoPagina)*PDO_PAGE);pdoDesenhar();return;}
  if(t.closest('[data-pdo-picks-limpar]')){pdoPicks.clear();pdoDesenhar();return;}
- if(t.closest('[data-pdo-excel]')){pdoExcel();if(fechou)pdoDesenhar();return;}
+ if(t.closest('[data-pdo-excel]')){pdoExcel();return;}
  if(t.closest('[data-pdo-atualizar]')){pdoReler();return;}
- if(t.closest('[data-pdo-financeiro]')){if(fechou)pdoDesenhar();pdoFinanceiro();return;}
- if(fechou)pdoDesenhar();
+ if(t.closest('[data-pdo-financeiro]'))pdoFinanceiro();
 });
 document.addEventListener('change',e=>{
  if(!pdoNaTela())return;
@@ -367,8 +385,8 @@ document.addEventListener('change',e=>{
  if(t.matches?.('[data-pdo-opcao]')){const alvo=t.dataset.pdoOpcao==='plataforma'?pdoPlat:pdoContas;if(t.checked)alvo.add(t.value);else alvo.delete(t.value);pdoMudouFiltro();return;}
  if(t.matches?.('[data-pdo-coluna]')){pdoColunaMarca([t.dataset.pdoColuna],t.checked);pdoDesenhar();return;}
  if(t.matches?.('[data-pdo-data-por]')){pdoDataPor=t.dataset.pdoDataPor==='pedido'?'pedido':'devolucao';pdoMudouFiltro();return;}
- if(t.matches?.('[data-pdo-data-atalho]')){pdoDataAtalho=t.checked?t.dataset.pdoDataAtalho:'';if(pdoDataAtalho)pdoDataAtalhoRefaz();else{pdoDataDe='';pdoDataAte='';}pdoMudouFiltro();return;}
- if(t.matches?.('[data-pdo-data]')){if(t.dataset.pdoData==='de')pdoDataDe=t.value;else pdoDataAte=t.value;pdoDataAtalho='';pdoMudouFiltro();return;}
+ if(t.matches?.('[data-pdo-data-atalho]')){pdoDataAtalho=t.checked?t.dataset.pdoDataAtalho:'';pdoDataDe='';pdoDataAte='';pdoMudouFiltro();return;}
+ if(t.matches?.('[data-pdo-data]')){if(t.dataset.pdoData==='de')pdoDataDe=t.value;else pdoDataAte=t.value;pdoDataAtalho='';pdoMudouFiltro(pdoDesenharLista);return;}
  if(t.matches?.('[data-pdo-pick]')){if(t.checked)pdoPicks.add(t.dataset.pdoPick);else pdoPicks.delete(t.dataset.pdoPick);pdoDesenhar();return;}
  if(t.matches?.('[data-pdo-pick-todos]')){for(const i of pdoPaginaAtual()){if(t.checked)pdoPicks.add(i.id);else pdoPicks.delete(i.id);}pdoDesenhar();return;}
  if(t.matches?.('[data-pdo-fin]')&&pdoComJanela()){pdoMarcar(t.dataset.pdoFin,t.checked);pdoDesenhar();}
