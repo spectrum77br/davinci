@@ -260,6 +260,26 @@ test('Melhor Envio in the Envio panel: an envio already saved (the 314361 of the
  assert.match(x.avisos()[0],/Envio cancelado por adm em 14\/12\/2026,? 11:30/);
 });
 
+test('Melhor Envio in the Envio panel: the width of each field comes from a class of bling-layout.css, never from style="" — the CSP of the ERP (style-src self, erp_local/api.py) drops style="" and the fields came out squeezed in production (14/12/2026)',async()=>{
+ const api=fs.readFileSync(path.resolve(__dirname,'../app/erp_local/api.py'),'utf8');
+ assert.match(api,/style-src 'self'; /,'se a política mudar, rever este teste');
+ const e=await setup(),{d}=e;
+ await e.entrar();await e.abrir('312500');
+ const confere=(raiz,onde)=>{
+  assert.deepEqual([...raiz.querySelectorAll('[style]')].map(x=>x.outerHTML.slice(0,120)),[],`${onde}: nada de style=""`);
+  const campos=[...raiz.querySelectorAll('.pme-campo')];assert.ok(campos.length,`${onde}: tem campos`);
+  for(const c of campos){
+   const l=[...c.classList].find(x=>/^pme-l\d+$/.test(x)),nome=c.querySelector('span').textContent;
+   assert.ok(l,`${onde}: ${nome} sem a classe da largura`);
+   assert.ok(realCss.includes(`.${l}{grid-column:span ${l.slice(5)}}`),`${onde}: .${l} (${nome}) não está no bling-layout.css`);
+  }
+  return campos.length;
+ };
+ assert.equal(confere(d.querySelector('#pv-painel'),'painel'),29);
+ d.querySelector('[data-pme-remetente]').click();await settle(20);
+ assert.deepEqual([...e.janela().querySelectorAll('[style]')],[],'janela do remetente: nada de style=""');
+});
+
 test('Melhor Envio in the Envio panel: the default sender (there is no list anymore) is seen and changed from the Remetente block — saving it fills the envio whose sender is blank and the link "Preencher com o remetente padrão" brings it when the sender is another; who only sees has no Gravar',async()=>{
  const e=await setup({semRemetente:true}),{d}=e;
  await e.entrar();await e.abrir('312500');

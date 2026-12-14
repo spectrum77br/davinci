@@ -1851,6 +1851,7 @@ body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 .pv-painel .pme-botoes .pme-perigo:hover,.pme-dialog button.danger:hover{background:rgb(254,242,242);filter:none}
 .pme-campos{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px 8px}
 .pme-campo{display:grid;align-content:start;gap:2px;min-width:0;margin:0;font-size:12px;font-weight:400;color:rgb(15,23,41)}
+.pme-l2{grid-column:span 2}.pme-l3{grid-column:span 3}.pme-l4{grid-column:span 4}.pme-l6{grid-column:span 6}.pme-l8{grid-column:span 8}.pme-l12{grid-column:span 12}
 .pme-campo>span{font-size:11px;font-weight:600;line-height:16px;color:rgb(75,85,99);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pme-campo small{font-size:11px;line-height:14px;color:rgb(107,114,128)}
 .pv-painel .pme-campo input,.pv-painel .pme-campo select{width:100%;min-width:0;height:28px;min-height:28px;margin:0;padding:0 8px;border:.75px solid rgb(209,213,219);border-radius:4px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;line-height:16px;box-shadow:none}

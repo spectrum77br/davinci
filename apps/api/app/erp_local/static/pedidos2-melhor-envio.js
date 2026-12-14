@@ -193,11 +193,13 @@ function pmeEtapas(e,etapas){
   return `<li class="pme-etapa${feito?' is-feita':''}${agora?' is-atual':''}${erro?' is-erro':''}" data-pme-etapa="${k}"${agora?' aria-current="step"':''}><span class="pme-etapa-bola">${feito?'✓':i+1}</span><span class="pme-etapa-nome">${esc(nome)}</span></li>`;
  }).join('')}</ol>${cancelado?pmeAviso(`Envio cancelado${e.cancelado_por?` por ${esc(e.cancelado_por)}`:''} em ${esc(pmeData(e.cancelado_em,true))}. Salve o formulário para começar outro.`,'is-erro'):''}`;
 }
+// A largura (de 12) vai em classe (pme-l2 … pme-l12, bling-layout.css): a tela do ERP não aceita style="" no HTML (CSP style-src
+// 'self', erp_local/api.py), e sem ela os campos saem espremidos.
 function pmeCampo(m,rotulo,chave,valor,largura,{decimal=false,dica='',max=150,lista=null}={}){
  const off=pmeTravado(m)?' disabled':'',foco=`data-pme-campo="${chave}" data-pv-focus="pme.${chave}"`;
  const campo=lista?`<select ${foco}${off}>${lista.map(([v,t])=>`<option value="${esc(v)}" ${String(v)===String(valor)?'selected':''}>${esc(t)}</option>`).join('')}</select>`
   :`<input ${foco} type="text" value="${esc(valor)}" maxlength="${max}" autocomplete="off"${decimal?' inputmode="decimal"':''}${off}>`;
- return `<label class="pme-campo" style="grid-column:span ${largura}"><span>${esc(rotulo)}</span>${campo}${dica?`<small>${esc(dica)}</small>`:''}</label>`;
+ return `<label class="pme-campo pme-l${largura}"><span>${esc(rotulo)}</span>${campo}${dica?`<small>${esc(dica)}</small>`:''}</label>`;
 }
 // Os textos e links que dependem do que está digitado: trocados no lugar e só quando mudam (pmeMudou), sem redesenhar o
 // painel nem tirar o link de baixo do clique da pessoa.
