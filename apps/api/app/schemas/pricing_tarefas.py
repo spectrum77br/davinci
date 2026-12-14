@@ -229,6 +229,11 @@ class ResumoOut(BaseModel):
     melhoria: str | None = None
     melhoria_por_nome: str | None = None
     melhoria_em: datetime | None = None
+    # M-828 (13/12/2026): a Melhoria da equipe (a orientação ao gerente; a tela mostra esta, não a
+    # `melhoria` antiga).
+    melhoria_equipe: str | None = None
+    melhoria_equipe_por_nome: str | None = None
+    melhoria_equipe_em: datetime | None = None
     # M-718: a área da linha (a da tarefa no disparo).
     area: str = "vendas"
     # M-722 (Marketing): as marcas (nomes) e as redes (códigos) da tarefa da linha, de hoje.
@@ -248,3 +253,9 @@ class ResumoListaOut(BaseModel):
 
 class MelhoriaIn(BaseModel):
     melhoria: str | None = None
+
+
+class MelhoriaEquipeIn(BaseModel):
+    """M-828: a orientação da equipe na linha; vazia (ou só espaços) limpa."""
+
+    melhoria_equipe: str | None = None

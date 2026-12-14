@@ -100,6 +100,9 @@ AREA_COMPRAS = "compras"
 # a Valuation e a Compras: Tarefa, Frequência e Observação, cobrança Nenhuma ou um usuário, nada no
 # Resumo.
 AREA_JURIDICO = "juridico"
+# M-830 (13/12/2026, migration 0638): o Gerente da Pós-venda › Chamados (só do administrador), com
+# centro, plataformas e contas como a Pedidos.
+AREA_CHAMADOS = "chamados"
 AREAS: tuple[str, ...] = (
     AREA_VENDAS,
     AREA_ESTOQUE,
@@ -111,6 +114,7 @@ AREAS: tuple[str, ...] = (
     AREA_VALUATION,
     AREA_COMPRAS,
     AREA_JURIDICO,
+    AREA_CHAMADOS,
 )
 # M-722 (migration 0609): as áreas cuja tarefa não tem centro de custo (nem plataforma, nem conta).
 # A Marketing tem as marcas e as redes sociais; a Contas (M-728, Financeiro) vem depois.
@@ -417,6 +421,19 @@ class PricingTarefaResumo(Base):
     # O nome de quem escreveu, na hora (a pessoa pode sair do cadastro).
     melhoria_por_nome: Mapped[str | None] = mapped_column(Text, nullable=True)
     melhoria_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # M-828 (13/12/2026, migration 0638): a Melhoria da EQUIPE — a orientação que a equipe escreve
+    # na linha para o gerente (o robô lê, M-829). O `melhoria` acima (o texto que o robô escrevia
+    # até 13/12) fica como está e some da tela.
+    melhoria_equipe: Mapped[str | None] = mapped_column(Text, nullable=True)
+    melhoria_equipe_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    melhoria_equipe_por_nome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    melhoria_equipe_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # M-718 (10/12/2026, migration 0608): a área da tarefa na hora do disparo (a foto, como o
     # resto da linha). As linhas de antes são da Vendas.
     area: Mapped[str] = mapped_column(

@@ -36,6 +36,7 @@ from fastapi import HTTPException, status
 from app.models import User, UserRole
 from app.models.pricing_tarefa import (
     AREA_ATENDIMENTO,
+    AREA_CHAMADOS,
     AREA_COMPRAS,
     AREA_CONCILIACAO,
     AREA_CONTAS,
@@ -238,6 +239,17 @@ REGRAS: Mapping[str, RegraDaArea] = {
         "denuncia",
         so_administrador=True,
     ),
+    # M-830 (13/12/2026): a Chamados (Pós-venda › Chamados › Gerente), só do administrador (regra da
+    # M-823); o aviso vai ao sino de todos os administradores. A tarefa tem centro, plataformas e
+    # contas, como a Pedidos.
+    AREA_CHAMADOS: RegraDaArea(
+        "Chamados",
+        ninguem,
+        ninguem,
+        "chamados",
+        "chamados",
+        so_administrador=True,
+    ),
 }
 AREAS_COM_TELA: tuple[str, ...] = tuple(REGRAS)
 
@@ -290,6 +302,8 @@ LINKS_DO_RESUMO: Mapping[str, str] = {
     AREA_COMPRAS: "/importacao?cat=gerente&gerente=resumo",
     # M-825: a aba Gerente do Jurídico (?aba=gerente) no Resumo.
     AREA_JURIDICO: "/ouvidoria/juridico?aba=gerente&gerente=resumo",
+    # M-830: a aba Gerente da Chamados (?tab=gerente) no Resumo.
+    AREA_CHAMADOS: "/chamados?tab=gerente&gerente=resumo",
 }
 
 

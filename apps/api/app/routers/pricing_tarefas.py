@@ -58,6 +58,10 @@ Resumo (tabela `pricing_tarefas_resumo`, gravada pelo disparo do worker):
   havia mais).
 - PATCH /api/pricing/resumo/{id}/melhoria    — o administrador (M-823) escreve e edita a melhoria
   (só linha com erro); o aviso "Escreva a melhoria" da linha sai do sino.
+- PATCH /api/pricing/resumo/{id}/melhoria-equipe — M-828 (13/12/2026): a Melhoria da equipe (a
+  orientação ao gerente, em qualquer linha; vazia limpa). Só o administrador.
+- POST /api/pricing/resumo/excluir-varios — M-828: exclui só as linhas MARCADAS do Resumo (ids, até
+  1.000), cada uma conferida de novo. Só o administrador.
 """
 
 from __future__ import annotations
@@ -76,6 +80,7 @@ from app.deps.auth import require_active_user, require_admin
 from app.models import PricingTarefa, PricingTarefaResumo, User, UserRole
 from app.models.pricing_tarefa import AREA_CONTAS, AREA_MARKETING, AREA_VENDAS, AREAS_SEM_CENTRO
 from app.schemas.pricing_tarefas import (
+    MelhoriaEquipeIn,
     MelhoriaIn,
     ResumoListaOut,
     ResumoOut,
@@ -91,6 +96,11 @@ from app.services.precos_tarefas_disparo import itens_da_tarefa
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/pricing", tags=["pricing"])
+
+# M-828: a frase da linha que já saiu do Resumo (ou que a pessoa não lê) e o tamanho da Melhoria
+# da equipe.
+MOTIVO_RESUMO_SUMIU = "Esta linha já não está no Resumo."
+LIMITE_MELHORIA_EQUIPE = 2000
 
 
 def _recusa(e: svc.TarefaInvalidaError) -> HTTPException:
@@ -486,3 +496,118 @@ async def gravar_melhoria(
     await session.commit()
     await session.refresh(linha)
     return svc.resumo_out(linha)
+
+
+async def _linha_do_resumo(
+    session: AsyncSession, user: User, resumo_id: UUID, *, travar: bool = False
+) -> PricingTarefaResumo:
+    """A linha do Resumo dentro da cerca de quem pede (as áreas cujo Resumo lê e as equipes que vê);
+    fora dela é como se não existisse (404 `resumo_not_found`)."""
+    consulta = select(PricingTarefaResumo).where(
+        PricingTarefaResumo.id == resumo_id,
+        PricingTarefaResumo.area.in_(gerentes.areas_do_resumo(user)),
+        svc.clausula_resumo_visivel(await svc.equipes_que_ve(session, user)),
+    )
+    if travar:
+        consulta = consulta.with_for_update()
+    linha = (await session.execute(consulta)).scalar_one_or_none()
+    if linha is None:
+        raise HTTPException(
+            404, detail={"code": "resumo_not_found", "mensagem": MOTIVO_RESUMO_SUMIU}
+        )
+    return linha
+
+
+@router.patch("/resumo/{resumo_id}/melhoria-equipe", response_model=ResumoOut)
+async def gravar_melhoria_equipe(
+    resumo_id: UUID,
+    body: MelhoriaEquipeIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_le_algum_resumo)],
+) -> ResumoOut:
+    """M-828 (13/12/2026): a Melhoria da equipe — a orientação ao gerente, digitada na linha (com
+    ou sem erro). Texto vazio (ou só espaços) limpa. Grava só os campos novos (`melhoria_equipe*`);
+    o `melhoria` antigo (o texto do robô) fica como está. Só o administrador (M-823): quem não é
+    leva 403 {"code": "admin_only"} (a dependência, antes do corpo). O robô (M-829) lê a mais
+    recente da mesma tarefa, plataforma e conta."""
+    linha = await _linha_do_resumo(session, user, resumo_id, travar=True)
+    texto = (body.melhoria_equipe or "").strip()
+    if len(texto) > LIMITE_MELHORIA_EQUIPE:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"A Melhoria tem no máximo {LIMITE_MELHORIA_EQUIPE} letras.",
+        )
+    if texto:
+        linha.melhoria_equipe = texto
+        linha.melhoria_equipe_por = user.id
+        linha.melhoria_equipe_por_nome = svc.nome_do_usuario(user)
+        linha.melhoria_equipe_em = datetime.now(UTC)
+    else:
+        linha.melhoria_equipe = None
+        linha.melhoria_equipe_por = None
+        linha.melhoria_equipe_por_nome = None
+        linha.melhoria_equipe_em = None
+    await session.commit()
+    await session.refresh(linha)
+    return svc.resumo_out(linha)
+
+
+async def _nomes_do_resumo(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """O nome de cada linha marcada nos recusados: "tarefa · Plataforma · conta" (o título)."""
+    uuids: list[UUID] = []
+    for i in ids:
+        try:
+            uuids.append(UUID(i))
+        except ValueError:
+            continue
+    if not uuids:
+        return {}
+    linhas = (
+        (
+            await session.execute(
+                select(PricingTarefaResumo).where(PricingTarefaResumo.id.in_(uuids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await svc.ler_plataformas_da_vendas(session)
+    return {
+        str(r.id): " · ".join(
+            p for p in (_nome_curto(r.tarefa), svc.rotulo_plataforma(r.plataforma), r.conta) if p
+        )
+        for r in linhas
+    }
+
+
+@router.post("/resumo/excluir-varios")
+async def excluir_varias_linhas_do_resumo(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_le_algum_resumo)],
+) -> dict:
+    """M-828 (13/12/2026): exclui as linhas MARCADAS do Resumo (contrato em
+    app/services/excluir_varios.py). Só os ids enviados (até 1.000), nunca por filtro, tarefa,
+    conta ou "tudo"; cada um conferido de novo: tem de existir e ser de uma área (e equipe) cujo
+    Resumo a pessoa lê — a de fora volta recusada ("Esta linha já não está no Resumo.") e não para
+    as outras. Só o administrador (M-823; quem não é leva 403 {"code": "admin_only"} e nada sai).
+    Apaga só a linha da `pricing_tarefas_resumo` (com o erro e a Melhoria dela) e tira do sino o
+    aviso "Escreva a melhoria" da linha; nunca a tarefa, nem nada fora do Resumo. Um commit por
+    linha. Se o erro continuar, o gerente aponta de novo na próxima rodada (M-829). O "só conferir"
+    não existe aqui (é recusado sem ler nem apagar nada)."""
+
+    async def fazer_um(id_: str) -> None:
+        linha = await _linha_do_resumo(session, user, id_uuid(id_), travar=True)
+        await svc.tirar_aviso_da_melhoria(session, linha.id)
+        await session.delete(linha)
+        await session.flush()
+
+    r = await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_do_resumo(session, ids),
+    )
+    for id_ in r.get("excluidos", []):
+        logger.info("precos_resumo_excluido", id=id_, via="excluir_varios", por=str(user.id))
+    return r

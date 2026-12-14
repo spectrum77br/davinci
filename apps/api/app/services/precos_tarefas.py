@@ -1383,6 +1383,9 @@ def resumo_out(linha: PricingTarefaResumo) -> ResumoOut:
         melhoria=linha.melhoria,
         melhoria_por_nome=linha.melhoria_por_nome,
         melhoria_em=linha.melhoria_em,
+        melhoria_equipe=linha.melhoria_equipe,
+        melhoria_equipe_por_nome=linha.melhoria_equipe_por_nome,
+        melhoria_equipe_em=linha.melhoria_equipe_em,
         area=linha.area or AREA_VENDAS,
     )
 
