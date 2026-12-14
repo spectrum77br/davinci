@@ -643,7 +643,7 @@ async def reabilitar_no_erp(sku: str) -> None:
 
 async def peca_resolvida(
     session: AsyncSession, row: Devolution, user: User
-) -> tuple[str | None, str | None]:
+) -> tuple[str | None, str | None, dict[str, Any] | None]:
     """A peça vira Resolvido e o pedido recalcula pela pior peça (Problemas › Perdimento ›
     Manutenção › Aguardando › Resolvido), só no DaVinci: o serviço da parte B (M-834,
     `finalizar_manutencao_da_peca`), no lugar do apply_order_situacao (que mandava ao Bling). A
@@ -651,7 +651,8 @@ async def peca_resolvida(
     antes: o pedido passa a ser "lançado no DaVinci" (o sync não volta a situação do Bling). As
     outras linhas antigas do pedido (Novo, Não devolvido, Extraviado em 13/12) não seguravam o
     Resolvido depois de uma Manutenção finalizada (M-695): o resultado é o da regra antiga.
-    Devolve (a situação do pedido, o código da peça que segura o pedido nela). NÃO faz commit."""
+    Devolve (a situação do pedido, o código da peça que segura o pedido nela, o pedaço "chamado"
+    da parte C — com acao "erro" o chamado não foi refeito). NÃO faz commit."""
     from app.services import devolucao_pecas
 
     if row.peca_situacao_id is None:
@@ -681,7 +682,7 @@ async def peca_resolvida(
     )
     situacao = (r or {}).get("situacao") or {}
     nome = situacao.get("nome") or _SITUACAO_NOME.get(situacao.get("id"))
-    return nome, (r or {}).get("pior_peca")
+    return nome, (r or {}).get("pior_peca"), (r or {}).get("chamado")
 
 
 # --------------------------------------------------------------- o estado da linha
@@ -1031,6 +1032,18 @@ def pmfim(texto: str) -> str:
     return t if not t or t.endswith((".", "!", "?")) else f"{t}."
 
 
+async def _trava_do_pedido(session: AsyncSession, pedido_bling: Any) -> None:
+    """Conferência no ar 14/12: a trava do PEDIDO (a da parte B, "devolucao_pecas:<nº>") antes da
+    da linha, na ordem do Salvar da janela, da E e do PATCH dos serviços. Sem ela, o Finalizar
+    (linha, depois o pedido, no finalizar_manutencao_da_peca) e o PATCH (pedido, depois a linha)
+    na mesma peça se travariam. Na mesma transação a trava é reentrante; o commit a solta."""
+    numero = _txt(pedido_bling)
+    if numero:
+        from app.services import devolucao_pecas
+
+        await devolucao_pecas._lock(session, numero)
+
+
 async def _dar_entrada(
     session: AsyncSession,
     row: Devolution,
@@ -1066,6 +1079,9 @@ async def _dar_entrada(
 
             autor = await session.get(Usuario, row.manutencao_finalizada_por) or user
         erro = await criar_e_dar_entrada(row, z, ficha, qtd, autor)
+    # Depois do commit 1 a trava do pedido saiu: pega de novo antes de mexer na linha (no Tentar
+    # de novo ela já está nesta transação e não espera).
+    await _trava_do_pedido(session, row.pedido_bling)
     agora = datetime.now(UTC)
     row.estoque_tentativa_at = agora
     if erro is not None:
@@ -1082,7 +1098,7 @@ async def _dar_entrada(
     row.estoque_mov_qty = qtd
     row.data_devolvido_estoque = agora
     try:
-        situacao, segura = await peca_resolvida(session, row, user)
+        situacao, segura, chamado = await peca_resolvida(session, row, user)
     except Exception as e:  # noqa: BLE001 — a entrada já foi: o Tentar de novo refaz só o resto
         await session.rollback()
         await session.refresh(row)
@@ -1098,9 +1114,15 @@ async def _dar_entrada(
     await session.commit()
     await session.refresh(row)
     logger.info("manutencao_finalizar.z_criado", id=str(row.id), z=z, qtd=qtd, situacao=situacao)
-    return await _estado(
-        session, row, ctx, situacao=situacao, mensagem=_mensagem(situacao, segura, z)
-    )
+    mensagem = _mensagem(situacao, segura, z)
+    if (chamado or {}).get("acao") == "erro" and _txt(chamado.get("texto")):
+        # Conferência no ar 14/12: o chamado da parte C deu erro no sistema (o z e a peça ficaram
+        # gravados): a frase dela vai junto, e a tela mostra o aviso em vermelho.
+        mensagem = f"{mensagem} {pmfim(chamado['texto'])}"
+    estado = await _estado(session, row, ctx, situacao=situacao, mensagem=mensagem)
+    if chamado is not None:
+        estado["chamado"] = chamado
+    return estado
 
 
 def _armazem_da_primeira_vez(estado: dict[str, Any], pedido: str | None) -> dict[str, Any]:
@@ -1127,6 +1149,14 @@ async def finalizar(
     A ordem: (1) trava a linha e confere; (2) os campos do z e o armazém, ANTES de gravar; (3)
     commit 1, a trava: o z reservado, o cadastro dele no DaVinci e a linha finalizada; (4) o z e a
     entrada no Estoque; (5) a peça Resolvido e o pedido pela pior. Recusa = nada gravado."""
+    await _trava_do_pedido(
+        session,
+        (
+            await session.execute(
+                select(Devolution.pedido_bling).where(Devolution.id == lancamento_id)
+            )
+        ).scalar_one_or_none(),
+    )
     row = (
         await session.execute(
             select(Devolution).where(Devolution.id == lancamento_id).with_for_update()

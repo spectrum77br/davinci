@@ -678,6 +678,80 @@ async def test_peca_nova_da_parte_b_entra_na_lista_e_finaliza(client, db, cena, 
     _sem_bling(cena)
 
 
+async def test_chamado_com_erro_no_finalizar_a_mensagem_traz_a_frase_da_c(
+    client, db, cena, erp, auth_as, monkeypatch
+):
+    """Conferência no ar 14/12 (ponta-a-ponta #1): o gancho da C com erro no sistema (contrato
+    §5) não desfaz o Finalizar (o z e a peça Resolvido ficam), e a mensagem traz a frase da C; a
+    resposta leva o pedaço "chamado" (a tela mostra em vermelho)."""
+    from app.services import chamados_cobranca as cc
+    from app.services import devolucao_pecas as dp
+
+    async def _gancho_com_erro(session, numero, *, pecas, motivo):
+        return {"chamado_id": None, "texto": cc.FALHOU, "valor": 30.0, "acao": "erro"}
+
+    monkeypatch.setattr(dp, "depois_de_gravar", _gancho_com_erro)
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi", condicao_produto=None, peca_situacao_id=84677)
+    auth_as(cena.harry)
+
+    r = await _finalizar(client, row, armazem=".ra")
+
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["mensagem"].startswith("Finalizado: z") and j["mensagem"].endswith(cc.FALHOU)
+    assert j["chamado"]["acao"] == "erro" and j["tentar_de_novo"] is False
+    row = await _linha(db, row)
+    assert (row.peca_situacao_id, row.estoque_status) == (545902, "ok")
+
+
+async def test_finalizar_pega_a_trava_do_pedido_antes_da_linha(
+    client, db, cena, erp, auth_as, monkeypatch
+):
+    """Conferência no ar 14/12: o Tentar de novo e o PATCH dos serviços na MESMA peça, ao mesmo
+    tempo, não se travam (deadlock). Os dois pegam a trava do pedido antes da linha: o PATCH espera
+    o Finalizar terminar e acha a peça já Resolvido (409 ja_finalizada, nada gravado)."""
+    from decimal import Decimal
+
+    from app.services import pedido_manutencao as pm
+
+    async def _servicos(_s):
+        return [pm.ServicoDoCadastro("Limpeza", None, Decimal("40"))]
+
+    monkeypatch.setattr(pm, "servicos_do_cadastro", _servicos)
+    falha = _EntradaFalha(devolucao_erp._TRANSPORTE_ERP)
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", falha)
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi", condicao_produto=None, peca_situacao_id=84677)
+    auth_as(cena.harry)
+    assert (await _finalizar(client, row, armazem=".sp")).json()["tentar_de_novo"] is True
+    falha.falhar = False
+    # O Estoque devagar: o Tentar de novo segura a peça enquanto o PATCH chega.
+    devagar = mf.criar_e_dar_entrada
+
+    async def _entrada_devagar(*a, **k):
+        await asyncio.sleep(0.5)
+        return await devagar(*a, **k)
+
+    monkeypatch.setattr(mf, "criar_e_dar_entrada", _entrada_devagar)
+
+    async def _patch():
+        await asyncio.sleep(0.1)
+        return await client.patch(
+            f"{ROTA}/{row.id}", json={"servicos": [{"nome": "Limpeza", "valor": 30}]}
+        )
+
+    fim, patch = await asyncio.gather(
+        _finalizar(client, row, chave={"Idempotency-Key": "tela-m838-0003"}), _patch()
+    )
+
+    assert fim.status_code == 200, fim.text
+    assert fim.json()["tentar_de_novo"] is False
+    assert patch.status_code == 409 and patch.json()["detail"]["code"] == "ja_finalizada"
+    row = await _linha(db, row)
+    assert row.peca_situacao_id == 545902 and not row.peca_servicos
+
+
 # ================================================================ M-838: o Tentar de novo
 
 

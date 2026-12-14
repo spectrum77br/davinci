@@ -899,3 +899,105 @@ async def test_migration_0601_sobe_igual_ao_modelo_e_desce(db):
     finally:
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
         await db.commit()
+
+
+# ================================================== conferência no ar 14/12: a trava do pedido
+
+
+def _kit_em_manutencao(pedido_bling: str, mkt: str) -> list[Devolution]:
+    """Um kit da janela nova (parte B) com duas peças em Manutenção, ainda sem serviço e sem
+    chamado."""
+    pecas = []
+    for sku in ("dg060.pi", "a004.pi"):
+        d = _lanc(pedido_bling=pedido_bling, pedido_marketplace=mkt, sku=sku, condicao_produto=None)
+        d.conta = "atlas"
+        d.peca_situacao_id = 84677
+        d.peca_chegou = True
+        d.peca_fabrica = False
+        pecas.append(d)
+    return pecas
+
+
+async def test_duas_gravacoes_juntas_no_mesmo_pedido_abrem_um_chamado_so(
+    client, db, harry, auth_as, monkeypatch, estoque, make_user
+):
+    """Conferência no ar 14/12 (C-835 #0): duas pessoas gravam ao mesmo tempo os serviços de duas
+    peças do MESMO pedido, ainda sem chamado. O PATCH pega a trava do pedido (a do Salvar da
+    janela) antes da linha: a segunda espera a primeira e acha o chamado dela. Um chamado só, com
+    o valor das duas peças. O gancho da C é o de verdade, mais lento de propósito (sem a trava,
+    as duas leriam "sem chamado" e abririam dois)."""
+    import asyncio
+
+    from app.models import Chamado, StoreInfo
+    from app.services import chamados_cobranca as cc
+
+    _cadastro_m838(monkeypatch)
+
+    async def _tags(_s):
+        return [".pi", ".ci", ".sp"]
+
+    monkeypatch.setattr(cc.sku_tag_envio, "tags_de_envio", _tags)
+    devagar = cc.cobrar_devolucao
+
+    async def _cobrar_devagar(session, pecas, **kw):
+        await asyncio.sleep(0.4)
+        return await devagar(session, pecas, **kw)
+
+    monkeypatch.setattr(cc, "cobrar_devolucao", _cobrar_devagar)
+    dono = await make_user()
+    db.add(StoreInfo(user_id=dono.id, platform="shopee", account_name="atlas"))
+    a, b = _kit_em_manutencao("314300", "2612141TRAVA01")
+    db.add_all([a, b])
+    await db.commit()
+    auth_as(harry)
+
+    ra, rb = await asyncio.gather(
+        client.patch(f"{ROTA}/{a.id}", json={"servicos": [{"nome": "Limpeza", "valor": 30}]}),
+        client.patch(
+            f"{ROTA}/{b.id}", json={"servicos": [{"nome": "Troca de película", "valor": 15}]}
+        ),
+    )
+
+    assert (ra.status_code, rb.status_code) == (200, 200), (ra.text, rb.text)
+    chamados = (
+        await db.scalars(select(Chamado).where(Chamado.pedido_marketplace == "2612141TRAVA01"))
+    ).all()
+    assert len(chamados) == 1
+    assert float(chamados[0].valor_cobrado) == 45.0
+    # As duas respostas trazem o pedaço "chamado" da C: uma abriu, a outra refez o mesmo.
+    ids = {ra.json()["chamado"]["chamado_id"], rb.json()["chamado"]["chamado_id"]}
+    assert ids == {str(chamados[0].id)}
+
+
+async def test_chamado_com_erro_no_patch_grava_e_a_resposta_traz_a_frase(
+    client, db, harry, auth_as, monkeypatch, estoque, make_user
+):
+    """O gancho da C com erro no sistema (contrato §5): os serviços ficam gravados e a resposta
+    traz o pedaço "chamado" com acao "erro" e a frase da C (a tela mostra em vermelho)."""
+    from app.models import Chamado, StoreInfo
+    from app.services import chamados_cobranca as cc
+
+    _cadastro_m838(monkeypatch)
+
+    async def _cai(*_a, **_k):
+        raise RuntimeError("a regra caiu")
+
+    monkeypatch.setattr(cc, "cobrar_devolucao", _cai)
+    dono = await make_user()
+    db.add(StoreInfo(user_id=dono.id, platform="shopee", account_name="atlas"))
+    a, _b = _kit_em_manutencao("314301", "2612141ERRO01")
+    db.add_all([a, _b])
+    await db.commit()
+    a_id = a.id
+    auth_as(harry)
+
+    r = await client.patch(f"{ROTA}/{a_id}", json={"servicos": [{"nome": "Limpeza", "valor": 30}]})
+
+    assert r.status_code == 200, r.text
+    assert r.json()["chamado"]["acao"] == "erro"
+    assert r.json()["chamado"]["texto"] == cc.FALHOU
+    db.expire_all()
+    assert (await db.get(Devolution, a_id)).custo_manutencao == 30.0
+    assert (
+        await db.scalars(select(Chamado).where(Chamado.pedido_marketplace == "2612141ERRO01"))
+    ).all() == []

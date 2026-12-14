@@ -343,6 +343,24 @@ def _servicos_conferidos(
 async def gravar(
     lancamento_id: UUID, corpo: ManutencaoIn, session: Sessao, user: Grava
 ) -> dict[str, Any]:
+    from app.services import devolucao_pecas
+
+    mudou = corpo.model_fields_set
+    if "servicos" in mudou:
+        # Conferência no ar 14/12: a trava do PEDIDO antes da da linha, na mesma ordem do Salvar
+        # da janela, da E e do Finalizar (sem deadlock). Gravar os serviços chama o gancho do
+        # chamado (parte C), que lê e abre o chamado do pedido: duas gravações juntas em peças do
+        # mesmo pedido não abrem dois chamados nem somam a outra peça com o valor velho.
+        numero = _txt(
+            (
+                await session.execute(
+                    select(Devolution.pedido_bling).where(Devolution.id == lancamento_id)
+                )
+            ).scalar_one_or_none()
+        )
+        if numero:
+            await devolucao_pecas._lock(session, numero)
+    chamado: dict[str, Any] | None = None
     # Travada até o commit: duas abas gravando ao mesmo tempo não misturam os serviços de uma com
     # o Valor da outra (o gancho do chamado pode levar alguns segundos).
     d = await session.get(Devolution, lancamento_id, with_for_update=True)
@@ -356,7 +374,6 @@ async def gravar(
             "fora_da_manutencao",
             "Este lançamento não está mais em Manutenção: atualize a lista.",
         )
-    mudou = corpo.model_fields_set
     if mudou & {"servico", "valor"}:
         # A aba de antes da M-838 (um Serviço e o Valor digitado): nada gravado.
         raise _recusa(409, "tela_velha", TELA_VELHA)
@@ -384,14 +401,12 @@ async def gravar(
         # A lista vai para a peça (parte B): peca_servicos, custo_manutencao = a soma, servico =
         # os nomes por vírgula e o valor que o chamado cobra. NÃO cria mais linha em Reembolsos
         # (M-838 item A: ela nasce do chamado reembolsado, parte C).
-        from app.services import devolucao_pecas
-
         devolucao_pecas.gravar_servicos(d, lista)
         if d.peca_situacao_id is not None and _txt(d.pedido_bling):
             # A peça da parte B: o chamado refaz o valor (o gancho da parte C). Falhou = nada
             # gravado (o contrato da parte B).
             try:
-                await devolucao_pecas.depois_de_gravar(
+                chamado = await devolucao_pecas.depois_de_gravar(
                     session, _txt(d.pedido_bling), pecas=[d], motivo="manutencao"
                 )
             except Exception as e:  # noqa: BLE001
@@ -402,7 +417,7 @@ async def gravar(
                 raise _recusa(503, "chamado_fora", MSG_GANCHO) from e
     await session.commit()
     cadastro = await pm.servicos_do_cadastro(session)
-    return {
+    out: dict[str, Any] = {
         "id": str(d.id),
         "tecnico": _txt(d.tecnico) or None,
         "servicos": [
@@ -412,6 +427,11 @@ async def gravar(
         "servico": _txt(d.servico) or None,
         "valor": d.custo_manutencao,
     }
+    if chamado is not None:
+        # O pedaço "chamado" da parte C (contrato §5): com acao "erro", a tela mostra a frase dela
+        # (os serviços ficaram gravados; o chamado não foi aberto/refeito).
+        out["chamado"] = chamado
+    return out
 
 
 # --------------------------------------------------------------- M-695: Finalizar manutenção
