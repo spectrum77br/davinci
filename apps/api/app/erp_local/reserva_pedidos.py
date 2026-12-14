@@ -50,6 +50,17 @@ Estornar/Lançar estoque. Desenho: relatorios/mudancas_06dez/m540/desenho_m540.m
   DEPOIS do último sinal de vida do pedido (a última troca no histórico/livro e a última
   atualização do espelho, `_vida`); se é de antes (o pedido renasceu depois do 404), a resposta é
   descartada e o pedido volta para a fila de leitura do Bling (`_sem_404_velho`).
+- 14/12/2026 (Marco: "quando o pedido entra mas está em aguardando pagamento está caindo a
+  reserva já"; "Sim, segura"): o pedido da AliExpress ou da Shein que entra no sistema já em Em
+  aberto com a loja ainda esperando o pagamento NÃO reserva (o 314432 reservou 25 min assim). Quem
+  diz é a planilha do UpSeller, a única leitura dessas duas lojas (`upseller_orders`: `state` =
+  "Não Pago", `last_seen` = a última planilha que trouxe a venda), e só vale enquanto o robô a
+  repete (`NAO_PAGO_VALE`): robô parado ou venda fora da janela dele, o pedido reserva como antes.
+  O pedido fica em `reserva_pedidos_nao_pagos`, fora de todos os passos da rodada (como o
+  segurado); quando a loja recebe (ou a planilha para de dizer), o motor o refaz pelo histórico
+  inteiro. Só segura quem ainda não tem reserva viva: a viva nunca sai por isso. Shopee, Mercado
+  Livre, TikTok, Amazon e Temu ficam de fora (só entram no sistema pagos; a leitura do ERP é que
+  chega minutos depois e a regra atrasaria a reserva deles).
 
 Nada é escrito no Bling nem no DaVinci.
 """
@@ -64,6 +75,7 @@ import logging
 import re
 import sqlite3
 import time
+import unicodedata
 from collections import Counter, defaultdict, deque
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -197,6 +209,13 @@ BLING_ESPERA = 90  # segundos para a leitura no Bling (compat_shadow.host_reader
 # Sem a contraprova o Bling nem é chamado: a resposta não é guardada (não conta como pergunta).
 SEM_CONTRAPROVA = "falhou: sem contraprova"
 BRASILIA = ZoneInfo("America/Sao_Paulo")
+# 14/12/2026: o pedido que a loja ainda não recebeu (ver o cabeçalho). As lojas lidas só pela
+# planilha do UpSeller, o "Estado do Pedido" que segura (sem acento e sem maiúsculas) e por quanto
+# tempo a última planilha vale (o robô manda uma a cada 10 min).
+NAO_PAGO_CANAIS = ("aliexpress", "shein")
+NAO_PAGO = "nao pago"
+NAO_PAGO_VALE = timedelta(minutes=30)
+PASSO_PAGAMENTO = "pagamento"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS reserva_pedidos_meta (
@@ -245,6 +264,9 @@ CREATE TABLE IF NOT EXISTS reserva_pedidos_bling (
  falhou_em TEXT);
 CREATE TABLE IF NOT EXISTS reserva_pedidos_bling_fila (
  bling_id INTEGER PRIMARY KEY, numero TEXT, pedido_em TEXT NOT NULL, controle INTEGER);
+CREATE TABLE IF NOT EXISTS reserva_pedidos_nao_pagos (
+ bling_id INTEGER PRIMARY KEY, numero TEXT, numero_loja TEXT NOT NULL, canal TEXT NOT NULL,
+ desde TEXT NOT NULL);
 """
 COLUNAS_LIVRO = (
     "bling_id",
@@ -2056,6 +2078,8 @@ def sql_rodada(schema, desde=0, vivas=(), replay=()) -> str:
         "'pedidos', (SELECT coalesce(json_agg(p),'[]') FROM ("
         "SELECT o.bling_id, min(o.numero) numero, min(o.situacao) situacao,"
         " min(o.created_at) criado_em, max(o.updated_at) atualizado_em,"
+        # 14/12/2026: o número do pedido na loja, para o pedido que ela ainda não recebeu.
+        " min(o.numeroloja) numero_loja,"
         " json_agg("
         f"{ITEM_SQL}"
         " ORDER BY o.item_index) FILTER (WHERE o.item_codigo IS NOT NULL) itens,"
@@ -2499,6 +2523,36 @@ def ler_fila_no_bling(erp, bling=None, agora=None) -> dict | None:
     return _resumo_bling(ids, respostas)
 
 
+def _sem_acento(texto) -> str:
+    plano = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(c for c in plano if not unicodedata.combining(c)).strip().casefold()
+
+
+def nao_pago_na_loja(db, numero_loja, agora) -> str | None:
+    """14/12/2026: a loja (aliexpress, shein) quando a planilha do UpSeller disse, há menos de
+    `NAO_PAGO_VALE`, que esta venda está "Não Pago". None em todo o resto: paga, cancelada, venda
+    de outra loja, planilha velha (robô parado, venda fora da janela dele) ou base sem planilha
+    nenhuma. Na dúvida o pedido reserva."""
+    numero = str(numero_loja or "").strip()
+    if not numero:
+        return None
+    marcas = ",".join("?" * len(NAO_PAGO_CANAIS))
+    try:
+        row = db.execute(
+            "SELECT platform,state,last_seen FROM upseller_orders "
+            f"WHERE platform IN ({marcas}) AND number=? ORDER BY last_seen DESC LIMIT 1",
+            (*NAO_PAGO_CANAIS, numero),
+        ).fetchone()
+    except sqlite3.OperationalError:  # a tabela nasce com a 1ª planilha
+        return None
+    if not row or _sem_acento(row[1]) != NAO_PAGO:
+        return None
+    visto = _instante(row[2])
+    if visto is None or _agora(agora) - visto > NAO_PAGO_VALE:
+        return None
+    return str(row[0])
+
+
 class _Rodada:
     """Uma passada do motor: lida uma vez, cada pedido decidido numa transação própria."""
 
@@ -2523,6 +2577,68 @@ class _Rodada:
         # As linhas da sobreposição (cursor − SOBREPOSICAO) já decididas nesta gravação: puladas sem
         # tomar a trava do saldo nem abrir transação (o `_feito` dentro dela continua a garantia).
         self.ja_feitas = set()
+        # 14/12/2026: os pedidos que a loja ainda não recebeu (`pagamento`), fora dos outros passos.
+        self.nao_pagos = set()
+
+    # -- passo 1 (14/12/2026): o pedido que a loja ainda não recebeu
+    def pagamento(self, antes, pagos, vivas):
+        """`antes`: {bling_id: linha} de `reserva_pedidos_nao_pagos`; `pagos`: os de `antes` que a
+        planilha já não dá como "Não Pago" (a rodada os pediu no `replay`); `vivas`: os pedidos
+        com reserva viva (nunca seguram). Guarda quem continua e quem entra agora (os pedidos da
+        leitura sem reserva viva que a planilha dá como não pagos), põe todos entre os segurados e
+        devolve os liberados no formato dos segurados vencidos, para o `refazer`."""
+        ficam = {b: x for b, x in antes.items() if b not in pagos and b not in vivas}
+        entram = {}
+        with self.erp.connection() as db:
+            for bid, pedido in self.pedidos.items():
+                if bid in vivas or bid in antes:
+                    continue
+                canal = nao_pago_na_loja(db, pedido.get("numero_loja"), self.agora)
+                if canal:
+                    entram[bid] = (
+                        bid,
+                        str(pedido.get("numero") or bid),
+                        str(pedido.get("numero_loja")).strip(),
+                        canal,
+                        _iso(self.agora),
+                    )
+            saem = [b for b in antes if b not in ficam]
+            if entram or saem:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    db.executemany(
+                        "DELETE FROM reserva_pedidos_nao_pagos WHERE bling_id=?",
+                        [(b,) for b in saem],
+                    )
+                    db.executemany(
+                        "INSERT OR REPLACE INTO reserva_pedidos_nao_pagos VALUES (?,?,?,?,?)",
+                        list(entram.values()),
+                    )
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+        for linha in entram.values():
+            log.info("reserva: pedido %s não reserva, a loja (%s) não recebeu", linha[1], linha[3])
+        self.nao_pagos = set(ficam) | set(entram)
+        self.segurados |= self.nao_pagos
+        if self.nao_pagos:
+            numeros = [x["numero"] for x in ficam.values()] + [x[1] for x in entram.values()]
+            self.resumo["nao_pagos"] = sorted(str(n) for n in numeros)[:LISTA_MAXIMA]
+        liberados = [
+            {
+                "bling_id": bid,
+                "numero": antes[bid]["numero"],
+                "passo": PASSO_PAGAMENTO,
+                "desde_hist": None,
+                "primeira_em": antes[bid]["desde"],
+            }
+            for bid in sorted(pagos)
+            if bid in self.pedidos and bid not in vivas
+        ]
+        if liberados:
+            self.resumo["pagos"] = len(liberados)
+        return liberados
 
     # -- uma transação por pedido
     def decidir(self, bling_id, numero, passo, montar, *, desde_hist=None, linha=None):
@@ -3236,8 +3352,18 @@ def _rodada(erp, reader, agora, schema) -> dict:
                 "SELECT bling_id FROM reserva_pedidos_pendentes WHERE gravacao=?", (g,)
             )
         }
+        # 14/12/2026: os pedidos que a loja ainda não tinha recebido e os que ela já recebeu (ou
+        # que a planilha parou de dar como não pagos): estes são refeitos pelo histórico inteiro.
+        nao_pagos = {
+            r["bling_id"]: dict(r) for r in db.execute("SELECT * FROM reserva_pedidos_nao_pagos")
+        }
+        pagos = {
+            bid
+            for bid, x in nao_pagos.items()
+            if nao_pago_na_loja(db, x["numero_loja"], agora) is None
+        }
     desde = max(cursor - SOBREPOSICAO, 0)
-    replay = {p["bling_id"] for p in vencidos} | set(abertas)
+    replay = {p["bling_id"] for p in vencidos} | set(abertas) | pagos
     leitura = _leitura(reader(sql_rodada(schema or _schema(), desde, vivas, replay)))
     resumo.update(
         gravacao=g,
@@ -3268,8 +3394,10 @@ def _rodada(erp, reader, agora, schema) -> dict:
     }
     if sem_lancar(r.quadro):
         resumo["avisos"] = [QUADRO_SEM_LANCAR]
+    liberados = r.pagamento(nao_pagos, pagos, set(vivas))
+    vencidos = [p for p in vencidos if p["bling_id"] not in r.nao_pagos]
     r.segurados |= pendentes - {p["bling_id"] for p in vencidos}
-    r.refazer(vencidos)
+    r.refazer(vencidos + [p for p in liberados if p["bling_id"] not in pendentes])
     with erp.connection() as db:
         r.segurados |= {
             row[0]

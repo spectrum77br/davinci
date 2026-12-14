@@ -9,7 +9,8 @@ peça. Agora o DaVinci pergunta aqui, para os pedidos da volta (`bling_id`), o q
     `itens` como o livro guardou (código, quantidade, `saida` do Flex, `resultado`: "pecas"
     reservou, "servico" não tem peça; os outros — nao_encontrado, estrutura, conferencia, sem_codigo, quantidade — o
     motor tentou e não achou a peça, com o `motivo`), as `pecas` vivas (a chave dos livros →
-    unidades) e `pendente` (a última falha do motor com o pedido, quando ele o segura);
+    unidades) e `pendente` (a última falha do motor com o pedido, quando ele o segura; desde
+    14/12/2026 também o pedido que não reserva porque a loja ainda não recebeu o pagamento);
   * por peça reservada: o `codigo` como as telas o conhecem (dg019.sp), o `disponivel` (Físico −
     Reservado do depósito em que a reserva a segura: o Reservado já desconta o próprio pedido) e,
     quando ele é negativo, os `donos` (todo pedido vivo que segura a peça, com as unidades), para o
@@ -83,6 +84,15 @@ def conferencia(db, bling_ids) -> dict:
             }
     except sqlite3.OperationalError:  # a reserva pelos pedidos nunca rodou nesta base
         livro, pecas, pendentes = {}, [], {}
+    try:
+        # 14/12/2026: o pedido que a loja ainda não recebeu não reserva (reserva_pedidos.pagamento).
+        for bling_id, canal in db.execute(
+            f"SELECT bling_id,canal FROM reserva_pedidos_nao_pagos WHERE bling_id IN ({marcas})",  # noqa: S608, E501
+            ids,
+        ):
+            pendentes.setdefault(bling_id, f"a loja ({canal}) ainda não recebeu o pagamento")
+    except sqlite3.OperationalError:  # base de antes de 14/12/2026
+        pass
     vivas: dict[int, dict[str, str]] = {}
     for bling_id, chave, quantidade in pecas:
         vivas.setdefault(bling_id, {})[chave] = str(quantidade)

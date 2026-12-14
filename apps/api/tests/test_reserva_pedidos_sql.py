@@ -87,9 +87,10 @@ async def quadro(db: AsyncSession):
     await db.commit()
 
 
-async def _pedido(db: AsyncSession, bling_id: int, situacao: str, itens) -> None:
+async def _pedido(db: AsyncSession, bling_id: int, situacao: str, itens, loja=None) -> None:
     """Um pedido do espelho: uma linha de bling_orders por item (`itens` = [(codigo, qtd)];
-    codigo None = a linha sem item, que a leitura deixa de fora)."""
+    codigo None = a linha sem item, que a leitura deixa de fora). `loja` = o número do pedido na
+    loja (numeroloja), que a leitura traz desde 14/12/2026 para o pedido ainda não pago."""
     for i, (codigo, qtd) in enumerate(itens):
         db.add(
             BlingOrder(
@@ -97,6 +98,7 @@ async def _pedido(db: AsyncSession, bling_id: int, situacao: str, itens) -> None
                 bling_id=bling_id,
                 item_index=i,
                 numero=str(bling_id)[-6:],
+                numeroloja=loja,
                 situacao=situacao,
                 item_codigo=codigo,
                 item_quantidade=qtd,
@@ -153,7 +155,7 @@ def _do(historico, bling_id):
 
 
 async def test_sql_rodada_le_o_historico_o_quadro_e_os_pedidos_do_alvo(db, quadro):
-    await _pedido(db, A, "6", [("m540.a", 2), (None, None), ("m540.b", 1)])
+    await _pedido(db, A, "6", [("m540.a", 2), (None, None), ("m540.b", 1)], loja="8200000000000001")
     await _pedido(db, B, "21", [("m540.a", 1)])
     await _pedido(db, C, "9", [("m540.b", 3)])  # só pelos `vivas` do livro
     await _pedido(db, D, "9", [("m540.b", 1)])  # fora do alvo
@@ -215,6 +217,8 @@ async def test_sql_rodada_le_o_historico_o_quadro_e_os_pedidos_do_alvo(db, quadr
     assert pa["primeiro"] == {"id": a0["id"], "de": 6}
     assert (pa["ultimo"]["id"], pa["ultimo"]["para"]) == (a2["id"], 6)
     assert pa["criado_em"] and pa["atualizado_em"]
+    # 14/12/2026: o número do pedido na loja (um por pedido, de todas as linhas de item).
+    assert pa["numero_loja"] == "8200000000000001" and pedidos[B]["numero_loja"] is None
     assert pedidos[B]["primeiro"] is None and pedidos[B]["ultimo"] is None
     assert pedidos[C]["itens"] == [{"codigo": "m540.b", "quantidade": 3}]
     pe = pedidos[E]
