@@ -141,17 +141,17 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  // linhas vão até a borda da moldura e as larguras pedidas valem em qualquer tela.
  const tabela=d.querySelector('table.pv-grid');
  // M-696: +96px do Reembolso (a largura do Total).
- assert.equal(tabela.style.minWidth,`${34+214+88+210+84+170+196+96+150+96+104+104+96}px`);assert.equal(tabela.style.width,'100%');
+ assert.equal(tabela.style.minWidth,`${34+214+88+210+84+170+196+96+150+96+104+104+96+104}px`);assert.equal(tabela.style.width,'100%');
  // O Status (9ª desde a Plataforma da M-785) usa a sobra das outras colunas à vista (--pv-outras): o jsdom não
  // resolve var() e devolve a regra; num navegador de verdade ela dá 150 a 320px (medido no E2E da Logística no
  // Layout, 03/12/2026).
  const larguras=[...tabela.querySelectorAll('col')].map(c=>e.css(c).width);
- assert.deepEqual(larguras.filter((_,i)=>i!==8),['34px','214px','88px','210px','84px','170px','196px','96px','96px','104px','104px','96px','auto']);assert.equal(larguras[8],PV_STATUS_LARGURA);
- assert.equal(tabela.style.getPropertyValue('--pv-outras'),`${34+214+88+210+84+170+196+96+96+104+104+96}px`,'as outras colunas padrão: 1492px');
+ assert.deepEqual(larguras.filter((_,i)=>i!==8),['34px','214px','88px','210px','84px','170px','196px','96px','96px','104px','104px','96px','104px','auto']);assert.equal(larguras[8],PV_STATUS_LARGURA);
+ assert.equal(tabela.style.getPropertyValue('--pv-outras'),`${34+214+88+210+84+170+196+96+96+104+104+96+104}px`,'as outras colunas padrão: 1596px (M-836: com a Devolução)');
  assert.equal(tabela.querySelector('col:last-child').className,'pv-col-resto');
  const ultimas=[tabela.querySelector('thead tr'),...tabela.querySelectorAll('tbody tr')].map(tr=>tr.lastElementChild);
  assert.equal(ultimas.length,6);assert.ok(ultimas.every(c=>c.classList.contains('pv-resto')&&c.textContent===''&&c.getAttribute('aria-hidden')==='true'&&e.css(c).paddingLeft==='0px'));
- assert.ok([...tabela.querySelectorAll('tr')].every(tr=>tr.children.length===14),'uma célula por coluna');
+ assert.ok([...tabela.querySelectorAll('tr')].every(tr=>tr.children.length===15),'uma célula por coluna');
  // 03/12/2026 (pedido do dono): com o painel fechado a lista vai até o fim da tela (como a de Estoque), sem
  // lugar guardado para o painel. Aberto o painel, o conteúdo recua 480px e a lista encolhe; fechado, volta.
  // M-693 (10/12/2026): a dica de antes da barra saiu; no lugar dela, as subabas Manutenção | Pedidos.
@@ -167,7 +167,7 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  d.querySelector('[data-pv-painel-fechar]').click();assert.equal(recuo(),fechado,'fechado, a lista volta até o fim');
  assert.equal(e.css(d.querySelector('td.pv-pick')).position,'sticky');assert.equal(e.css(d.querySelector('td.pv-numero')).left,'34px');
  // A linha do exemplo do dono: 311299, Alex Douglas Oliveira Pinto, 3.095,00, Em aberto, [Shopee] vortan, 261130KQCTTCRB.
- assert.deepEqual([...e.row('261130KQCTTCRB').children].filter(td=>!td.classList.contains('pv-resto')).slice(1).map(td=>td.classList.contains('pv-plataforma')?td.title:(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','Shopee','vortan','Em aberto','3.095,00','Pronto p/ envio','05/12/2026','Correios','—','—']);
+ assert.deepEqual([...e.row('261130KQCTTCRB').children].filter(td=>!td.classList.contains('pv-resto')).slice(1).map(td=>td.classList.contains('pv-plataforma')?td.title:(td.querySelector('.pv-conta-nome')||td).textContent.trim()),['261130KQCTTCRB','29/11/2026','Alex Douglas Oliveira Pinto','Shopee','vortan','Em aberto','3.095,00','Pronto p/ envio','05/12/2026','Correios','—','—','—']);
  // A loja que não diz o dia (TikTok, cópias, venda ainda sem leitura) mostra "—".
  assert.equal(e.cell('2000019863142634','Prev. entrega').textContent,'03/12/2026');assert.equal(e.cell('PO-029-1','Prev. entrega').textContent,'—');assert.equal(e.cell('2611SEMNUMERO','Prev. entrega').textContent,'—');
  assert.doesNotMatch(d.querySelector('.pv-grid').textContent,/311299/,'o número do sistema não aparece na lista');
@@ -701,17 +701,17 @@ test('M-177: Layout has the 30 columns in table order (M-469; the 10 of M-177, L
   ['Descrição',false],['Código',false],['Quantidade',false],['Estoque',false],['Produtos categoria',false],['Categoria de venda',false],['Produtos condições',false],['Centro de custo',false],
   ['Status na plataforma',true],['Localização',false],['Previsão de entrega',true],['Monitorar',false],
   ['Envio',true],['Corte',false],['Imprimir etiqueta',true],['Etiqueta',false],['Tag de envio',false],['Vídeo envio',false],['Impressão',false],['Nota',false],
-  ['Reembolso',true],['Chamado',false],['Vídeo devolução',false]]);
+  ['Reembolso',true],['Chamado',false],['Vídeo devolução',false],['Devolução',true]]);
  // "Filtrar" nas novas menos CEP, na Logística (03/12/2026: o filtro dela saiu da barra) e na Plataforma (M-785); as de antes filtram pela barra.
  // M-817 (12/12/2026): a Etiqueta não tem mais "Filtrar": o filtro dela foi para a barra (Etiqueta ▾).
  assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['categoria_venda','centro_custo','chamado','logistica','plataforma','produtos','produtos_categoria','produtos_condicoes','sku','tag_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','CEP','Plataforma','Conta','Situação','Total (R$)','Descrição','Código','Qtd','Estoque','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Nota','Reembolso','Chamado','Vídeo devolução']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','CEP','Plataforma','Conta','Situação','Total (R$)','Descrição','Código','Qtd','Estoque','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Nota','Reembolso','Chamado','Vídeo devolução','Devolução']);
  // M-658 (08/12/2026): a coluna Produtos tem os 300px ou a largura do maior item da página (sem tela, 6,5px por letra + 18).
  const maiorItem=Math.max(...[...d.querySelectorAll('table.pv-grid td.desc-inteira>.pv-linha')].map(s=>s.textContent.length)),produtos=Math.max(300,Math.ceil(maiorItem*6.5)+18);
  assert.ok(produtos>300,'o maior item da página passa dos 300px');
- assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(4).map(c=>e.css(c).width),['90px','84px','170px','196px','96px',`${produtos}px`,'170px','64px','84px','130px','150px','130px','130px',PV_STATUS_LARGURA,'220px','96px','96px','104px','96px','104px','156px','130px','96px','96px','112px','96px','104px','116px','auto']);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+90+84+170+196+96+produtos+170+64+84+130+150+130+130+150+220+96+96+104+96+104+156+130+96+96+112+96+104+116}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
+ assert.deepEqual([...d.querySelectorAll('table.pv-grid col')].slice(4).map(c=>e.css(c).width),['90px','84px','170px','196px','96px',`${produtos}px`,'170px','64px','84px','130px','150px','130px','130px',PV_STATUS_LARGURA,'220px','96px','96px','104px','96px','104px','156px','130px','96px','96px','112px','96px','104px','116px','104px','auto']);
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${34+214+88+210+90+84+170+196+96+produtos+170+64+84+130+150+130+130+150+220+96+96+104+96+104+156+130+96+96+112+96+104+116+104}px`);assert.equal(d.querySelector('table.pv-grid').style.width,'100%');
  // M-786: a coluna Número (o número do sistema antigo) e a Rastreamento saíram da tela e do Layout.
  assert.equal(d.querySelector('[data-pv-column="numero"],[data-pv-column="rastreamento"],th[data-column="numero"],th[data-column="rastreamento"],[data-pv-rastreio]'),null);
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).chamado,true,'a escolha fica neste navegador');
@@ -753,10 +753,10 @@ test('M-177: Layout has the 30 columns in table order (M-469; the 10 of M-177, L
 const M469_ORDEM='erp.pedidos2.colunas_ordem',M469_COLUNAS='erp.pedidos2.colunas',M469_PRODUTOS='["cost","condicao"]';
 // M-786 (11/12/2026): a ordem de fábrica é a dos 5 grupos do Layout (Pedido, Estoque, Logística, Envio, Devolução); a
 // coluna só muda de lugar dentro do grupo dela. M-785: a Plataforma antes da Conta. M-808: a Nota depois da Impressão.
-const M786_GRUPOS={pedido:['data','cliente','cep','plataforma','conta','situacao','total'],estoque:['produtos','sku','qtd','estoque','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo'],logistica:['status','localizacao','previsao_entrega','logistica'],envio:['envio','corte','imprimir','etiqueta','tag_envio','video_envio','impressao','nota'],devolucao:['reembolso','chamado','video_devolucao']};
+const M786_GRUPOS={pedido:['data','cliente','cep','plataforma','conta','situacao','total'],estoque:['produtos','sku','qtd','estoque','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo'],logistica:['status','localizacao','previsao_entrega','logistica'],envio:['envio','corte','imprimir','etiqueta','tag_envio','video_envio','impressao','nota'],devolucao:['reembolso','chamado','video_devolucao','devolucao']};
 const m469Fabrica=Object.values(M786_GRUPOS).flat();
-const M786_VISTAS=['data','cliente','plataforma','conta','situacao','total','status','previsao_entrega','envio','imprimir','reembolso'];
-const M786_VISTAS_TITULOS=['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Reembolso'];
+const M786_VISTAS=['data','cliente','plataforma','conta','situacao','total','status','previsao_entrega','envio','imprimir','reembolso','devolucao'];
+const M786_VISTAS_TITULOS=['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Reembolso','Devolução'];
 const m469Antes=(chave,de)=>{const r=m469Fabrica.filter(k=>k!==chave);r.splice(r.indexOf(de),0,chave);return r;};
 async function m469(opts={}){
  const e=await setup({...opts,guardado:{'erp.produtos2.colunas_ordem':M469_PRODUTOS,...opts.guardado}}),{w,d}=e;
@@ -787,7 +787,7 @@ async function m469(opts={}){
 test('M-469: Conta dragged before Data — menu, titles, widths, cells and Excel follow at once; the box and Pedido marketplace stay first; no new reading; page, selection, filters and the open menu stay; the other keys are untouched',async()=>{
  const e=await m469({guardado:{[M469_COLUNAS]:'{"cliente":false,"total":false,"produtos":true}'}}),{d,w}=e;
  assert.deepEqual(e.linhas(),m469Fabrica);assert.equal(e.guardado(),null,'abrir não grava');
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Status','Prev. entrega','Envio','Imprimir','Reembolso']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Status','Prev. entrega','Envio','Imprimir','Reembolso','Devolução']);
  assert.deepEqual([...e.layout().querySelectorAll(':scope > .catalog-bar-menu-head button')].map(b=>[b.textContent,b.type]),[['Marcar todas','button'],['Limpar','button'],['Ordem original','button']]);
  assert.doesNotMatch(e.layout().outerHTML,/\s(style|on\w+)=/);
  d.querySelector('[data-pv-page="1"]').click();await settle();e.change(e.row('261130KQCTTCRB').querySelector('[data-pv-pick]'),true);
@@ -796,7 +796,7 @@ test('M-469: Conta dragged before Data — menu, titles, widths, cells and Excel
  const antes=largura(),fica=()=>[e.f.calls.length,d.querySelector('[data-pv-count]').textContent,d.querySelector('.pv-pager span').textContent,d.querySelectorAll('[data-pv-pick]:checked').length,d.querySelector('[data-pv-menu="situacao"]').textContent,w.localStorage.getItem(M469_COLUNAS),w.localStorage.getItem('erp.produtos2.colunas_ordem')],igual=fica();
  await e.leva(e.alca('conta'),'data');
  const ordem=['conta',...m469Fabrica.filter(k=>k!=='conta')];
- assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Data','Plataforma','Situação','Descrição','Status','Prev. entrega','Envio','Imprimir','Reembolso']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Data','Plataforma','Situação','Descrição','Status','Prev. entrega','Envio','Imprimir','Reembolso','Devolução']);
  assert.deepEqual(largura(),antes,'a largura vai com a coluna');assert.equal(d.querySelector('table.pv-grid col:last-child').className,'pv-col-resto');
  assert.equal(e.cell('261130KQCTTCRB','Conta').title,'Shopee · vortan');assert.equal(e.cell('261130KQCTTCRB','Data').textContent,'29/11/2026');
  assert.deepEqual([e.linhas(),JSON.parse(e.guardado())],[ordem,ordem]);
@@ -867,7 +867,7 @@ test('08/12: a column is also dragged by its own header — after 4px, with the 
  // No próprio lugar (o vão de antes ou o de depois dela) não há traço.
  pt('pointermove',bt('data'),215);assert.equal(traco().hidden,true);pt('pointermove',bt('data'),290);assert.equal(traco().hidden,true);
  pt('pointermove',bt('data'),595);await solta('data',595);
- assert.deepEqual(e.colunas(),['cliente','plataforma','conta','data','situacao','total','status','previsao_entrega','envio','imprimir','reembolso']);assert.equal(naMao(),0);
+ assert.deepEqual(e.colunas(),['cliente','plataforma','conta','data','situacao','total','status','previsao_entrega','envio','imprimir','reembolso','devolucao']);assert.equal(naMao(),0);
  assert.deepEqual(JSON.parse(e.guardado()),m469Antes('data','situacao'));
  assert.equal(e.lists().length,leituras,'nenhuma leitura');assert.equal('ordem' in e.last(),false,'o clique de soltar não ordena');
  assert.equal(th('data').getAttribute('aria-sort'),'descending');
@@ -877,7 +877,7 @@ test('08/12: a column is also dragged by its own header — after 4px, with the 
  // entra depois do Total; as desmarcadas (CEP, Localização, Monitorar…) ficam onde estavam.
  pt('pointerdown',th('cliente'),250);pt('pointermove',th('cliente'),798);assert.equal(traco().style.left,'800px');await solta('cliente',798);
  const fim=m469Antes('data','situacao').filter(k=>k!=='cliente');fim.splice(fim.indexOf('total')+1,0,'cliente');
- assert.deepEqual(JSON.parse(e.guardado()),fim);assert.deepEqual(e.colunas(),['plataforma','conta','data','situacao','total','cliente','status','previsao_entrega','envio','imprimir','reembolso']);
+ assert.deepEqual(JSON.parse(e.guardado()),fim);assert.deepEqual(e.colunas(),['plataforma','conta','data','situacao','total','cliente','status','previsao_entrega','envio','imprimir','reembolso','devolucao']);
  assert.deepEqual(fim.slice(fim.indexOf('status'),fim.indexOf('status')+4),['status','localizacao','previsao_entrega','logistica']);
  // M-786: solta no meio de outro grupo (o Cliente depois do Reembolso, no fim da tabela; o Status antes da Data), nada muda.
  pt('pointerdown',th('cliente'),750);pt('pointermove',th('cliente'),1298);assert.equal(traco().style.left,'1300px');await solta('cliente',1298);
@@ -900,13 +900,13 @@ test('08/12: a column is also dragged by its own header — after 4px, with the 
 test('M-469: reading the order (unknown and repeated out, a missing one after the one before it, broken = factory, nothing written); Marcar todas and Limpar keep it; "Ordem original" clears only its key',async()=>{
  // M-786: a ordem guardada antes dos grupos (o Chamado antes da Conta) é lida com cada coluna de volta ao grupo dela: o
  // Chamado, e o Vídeo devolução que na fábrica vem depois dele, passam à frente do Reembolso, dentro da Devolução.
- const comVideos=[...m469Fabrica.filter(k=>!M786_GRUPOS.devolucao.includes(k)),'chamado','video_devolucao','reembolso'];
+ const comVideos=[...m469Fabrica.filter(k=>!M786_GRUPOS.devolucao.includes(k)),'chamado','video_devolucao','devolucao','reembolso'];
  for(const [texto,ordem] of [['{',m469Fabrica],['{"a":1}',m469Fabrica],['["chamado","pedido_marketplace","conta","chamado"]',comVideos],[JSON.stringify(m469Antes('conta','data').filter(k=>k!=='chamado')),m469Antes('conta','data')]]){
   const e=await m469({guardado:{[M469_ORDEM]:texto}});assert.deepEqual(e.linhas(),ordem,texto);assert.equal(e.guardado(),texto,'ler não grava');
  }
  // M-786: puxado para outro grupo (até a Data), o Chamado para no alto do grupo dele: antes do Reembolso.
  const e=await m469(),{d,w}=e;await e.leva(e.alca('chamado'),'data');const ordem=e.guardado();assert.deepEqual(JSON.parse(ordem),m469Antes('chamado','reembolso'));
- for(const b of ['none','all']){e.layout().querySelector(`[data-pv-layout-${b}]`).click();assert.equal(e.guardado(),ordem);assert.equal(e.linhas().at(-3),'chamado');}
+ for(const b of ['none','all']){e.layout().querySelector(`[data-pv-layout-${b}]`).click();assert.equal(e.guardado(),ordem);assert.equal(e.linhas().at(-4),'chamado');}
  await settle();e.nome('cep').click();const colunas=w.localStorage.getItem(M469_COLUNAS),leituras=e.f.calls.length,botao=e.layout().querySelector('[data-pv-ordem-original]');
  botao.focus();botao.click();
  assert.deepEqual([e.guardado(),e.linhas(),e.colunas()],[null,m469Fabrica,m469Fabrica.filter(k=>k!=='cep')]);
@@ -1993,10 +1993,10 @@ test('03/12 (M-786): the Monitorar column (the old Logística; off by default, l
  const e=await setup(),d=e.d;
  assert.equal(e.headers().includes('Monitorar'),false,'começa desmarcada');assert.equal(e.headers().includes('Logística'),false);
  e.columns(['logistica']);await settle();
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Monitorar','Envio','Imprimir','Reembolso']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Monitorar','Envio','Imprimir','Reembolso','Devolução']);
  assert.equal(e.css(d.querySelector('table.pv-grid col.pv-col-logistica')).width,'96px');
- assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${1492+96}px`,'com a Monitorar à vista o Status conta com ela');
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${1642+96}px`);
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${1596+96}px`,'com a Monitorar à vista o Status conta com ela');
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,`${1746+96}px`);
  assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).logistica,true,'a escolha fica neste navegador');
  assert.equal(e.calls('/api/pedidos-venda/logistica/urgentes').length,1,'a mesma leitura do filtro; ligar a coluna não lê de novo');
  const cel=n=>e.cell(n,'Monitorar'),grupos=n=>cel(n).dataset.pvMonitorar.split(' '),grave=n=>cel(n).querySelector('.pv-linha').classList.contains('pv-log-grave');
@@ -2066,8 +2066,8 @@ test('01/12: Pedidos 2 draws at once and asks for its list together with the sta
  assert.equal(d.querySelector('header h1').textContent,'Pedidos');assert.ok(d.getElementById('pv-bar'));
  assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5,'a lista aparece sem esperar o estado');
  assert.deepEqual(e.headers(),M786_VISTAS_TITULOS);
- assert.equal(d.querySelector('table.pv-grid').style.minWidth,'1642px');
- assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),'1492px','as outras colunas padrão, fora o Status');
+ assert.equal(d.querySelector('table.pv-grid').style.minWidth,'1746px');
+ assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),'1596px','as outras colunas padrão, fora o Status');
  assert.equal(e.cell('261130KQCTTCRB','Situação').textContent,'Em aberto','os nomes das situações vêm com a lista');
  assert.equal(e.cell('2000016301250687','Status').textContent,'Pago | Enviado');assert.equal(e.calls('/api/pedidos-venda/logistica').length,1);
  assert.equal(e.notice(),'');
@@ -2407,7 +2407,7 @@ test('08/12: with an API that does not have the route yet (or with it down) the 
  for(const col of ['Imprimir','Impressão','Corte','Vídeo envio','Vídeo devolução']){const td=e.cell('2000019863142634',col);assert.equal(td.textContent,'—',col);assert.equal(td.title,'Não foi possível ler este dado agora.',col);}
  assert.equal(d.querySelectorAll('tr[data-pv-row]').length,5,'a lista segue inteira');
  // As seis desligadas: o Atualizar não lê mais.
- e.columns([]);for(const k of ['imprimir','etiqueta',...EXP_NOVAS])e.change(d.querySelector(`[data-pv-column="${k}"]`),false);await settle();
+ e.columns([]);for(const k of ['imprimir','etiqueta',...EXP_NOVAS,'devolucao'])e.change(d.querySelector(`[data-pv-column="${k}"]`),false);await settle();
  d.querySelector('[data-pv-refresh]').click();await settle();await settle();
  assert.equal(e.calls(EXP_ROTA).length,1);
 });
@@ -2459,7 +2459,7 @@ test('08/12: the button of Imprimir etiqueta, in the theme colour, opens the lab
  assert.deepEqual(e.f.calls.filter(c=>c.path.startsWith('/api/erp-local/store-sales/labels')),[],'nada é pedido à conta');
 });
 test('08/12: "Imprimir selecionadas" joins in one PDF the ready labels of the marked orders, in list order, by the Controle de Estoque route; warns before printing again and for shared stock; says what stayed out; "Etiquetas + relatório" asks for the report; refusals say why',async()=>{
- const e=etqJanela(await setup({expedicao:{'311214':etq(),'310854':etq({impressa_em:'2026-11-30T10:41:00+00:00',compartilhado:true})},guardado:{'erp.pedidos2.colunas':'{"imprimir":false}'}})),d=e.d,ML='2000019863142634',KIT='2000016301250687',SHOPEE='261130KQCTTCRB';
+ const e=etqJanela(await setup({expedicao:{'311214':etq(),'310854':etq({impressa_em:'2026-11-30T10:41:00+00:00',compartilhado:true})},guardado:{'erp.pedidos2.colunas':'{"imprimir":false,"devolucao":false}'}})),d=e.d,ML='2000019863142634',KIT='2000016301250687',SHOPEE='261130KQCTTCRB';
  const marcar=(...ns)=>{for(const n of ns)e.change(e.row(n).querySelector('[data-pv-pick]'),true);},botao=q=>d.querySelector(`[data-pv-etiquetas="${q}"]`);
  assert.equal(d.querySelector('[data-pv-etiquetas]'),null,'sem marcados, sem os botões');
  // Marcados fora da ordem da lista, um sem etiqueta e um sem número no sistema.
@@ -2679,10 +2679,10 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  // A barra: sem Envio e sem Excel; a contagem de sempre.
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
- assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Devolução']);
  // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
  const registro=pedidosDoServidor();
- assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,22);
+ assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,23);
  assert.deepEqual(e.n.colunas(),registro.colunas);
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),registro.colunas.map(c=>c[0]));
@@ -2748,40 +2748,41 @@ test('09/12 consulta: the columns the person\'s groups close leave the table and
  // M-469), a Data desligada, sem Cliente nem Total.
  // 10/12: com o Controle de Estoque "ver" (o pessoal do estoque), Status, Envio e Chamado são colunas dele.
  // M-786: a ordem guardada antes dos grupos vale dentro de cada grupo (no Pedido: a Conta na frente).
- assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Situação','Plataforma','Status','Prev. entrega','Envio','Imprimir']);
+ assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Situação','Plataforma','Status','Prev. entrega','Envio','Imprimir','Devolução']);
  d.querySelector('[data-pv-menu="layout"]').click();
- assert.equal(e.linhas().length,19);
+ assert.equal(e.linhas().length,20);
  for(const k of ['status','envio','chamado'])assert.ok(e.linhas().includes(k),k);
  for(const k of ['cliente','total','cep','logistica','centro_custo','produtos_condicoes'])assert.ok(!e.linhas().includes(k),k);
  d.querySelector('[data-pv-layout-all]').click();await settle();
- assert.equal(e.headers().length,21);
+ assert.equal(e.headers().length,22);
  for(const h of ['Cliente','Total (R$)','CEP','Monitorar','Número','Rastreamento'])assert.ok(!e.headers().includes(h),h);
  for(const h of ['Status','Envio','Chamado'])assert.ok(e.headers().includes(h),h);
  assert.ok(d.querySelector('th[data-column="data"]').hasAttribute('data-ordem-th'),'com Layout, o cabeçalho arrasta');
  // Sem Layout: todas as abertas, na ordem de fábrica; o que estava guardado neste navegador não muda nada.
  const s=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:true}}},{guardado});
- assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Status','Prev. entrega','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Chamado','Vídeo devolução']);
+ assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Status','Prev. entrega','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Chamado','Vídeo devolução','Devolução']);
  assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Atualizar']);
  assert.equal(s.d.querySelector('[data-pv-menu="layout"]'),null);
  assert.equal(s.d.querySelector('th[data-ordem-th]'),null);
  assert.equal(s.w.localStorage.getItem('erp.pedidos2.colunas'),guardado['erp.pedidos2.colunas'],'a escolha guardada fica como estava');
  // Uma tabela que o grupo não fechou (ou outra tabela fechada) não muda o Pedidos.
  const t=await setupConsulta({...EU_PEDIDOS,colunas:{estoque_movimentacao:{ocultas:['code'],sem_layout:true}}});
- assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir']);
+ assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Devolução']);
  assert.ok(t.d.querySelector('[data-pv-menu="layout"]'));
 });
 
 test('09/12 consulta: without Controle de Estoque "ver" there is nothing to print — no box to mark, no Imprimir column, no label read; with one team only the Equipes filter leaves; an error of the route says why and "Tentar de novo" reads again',async()=>{
  const semImprimir={...EU_PEDIDOS,permissions:{erp_pedidos:{view:true}}};
  const e=await setupConsulta(semImprimir,{prepara:f=>{f.opcoes={...CONSULTA_OPCOES,equipes:['1']};}}),d=e.d;
- assert.deepEqual(e.headers(),['Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Prev. entrega']);
+ assert.deepEqual(e.headers(),['Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Prev. entrega','Devolução']);
  assert.ok(d.querySelector('section.pv-consulta.pv-sem-pick'));
  assert.equal(d.querySelector('[data-pv-pick],[data-pv-pick-all],col.pv-col-pick,[data-pv-imprimir],[data-pv-etiquetas]'),null);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos');
- assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA],'sem coluna que peça a leitura da etiqueta (o Corte só é lido com o menu aberto)');
+ // M-836: a Devolução (ligada por padrão) lê a data da devolução salva pela mesma rota da expedição; nada da etiqueta.
+ assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,'/api/pedidos-venda/expedicao'],'sem coluna que peça a leitura da etiqueta (o Corte só é lido com o menu aberto)');
  assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
  d.querySelector('[data-pv-menu="layout"]').click();
- assert.ok(!e.linhas().includes('imprimir'));assert.equal(e.linhas().length,18);
+ assert.ok(!e.linhas().includes('imprimir'));assert.equal(e.linhas().length,19);
  // O número encosta na borda (não há a caixinha de 34px antes dele).
  assert.equal(e.css(d.querySelector('td.pv-numero')).left,'0px');
  // Erros da rota: o motivo e o "Tentar de novo".
@@ -2802,7 +2803,7 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
  // `colunas` = o que o /me manda para ele (services/acesso_colunas.da_pessoa, a trava do estoque de 10/12):
  // o Corte entra; Chamado, os vídeos, Total, CEP e Produtos categoria ficam fora; sem Layout. M-785 e M-786 (11/12): entra a
  // Plataforma e saem o Número e o Rastreamento, que a tela não tem mais.
- const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true}};
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao'],sem_layout:true}};
  const so={...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava};
  const e=await setupConsulta(so),d=e.d;
  assert.equal(e.n.nivel(),'movimentacao');
@@ -2837,12 +2838,12 @@ test('11/12 consulta: the stock staff with the Layout released (israel, marrocos
  assert.ok(!g.headers().includes('Cliente'));assert.ok(g.headers().includes('Total (R$)'));assert.ok(g.headers().includes('Impressão'));
  // Sem `padrao` (quem consulta pelos grupos), as de fábrica, como antes.
  const t=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:false}}});
- assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir']);
+ assert.deepEqual(t.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Devolução']);
 });
 
 test('11/12 consulta: the warehouse staff (the server fences the list on Em aberto, Em digitação and Em andamento and says so in the /me) open with the three at once, without the factory filter on Em aberto, and the locked tab always asks for its own situations (it never trusts the fence alone); the Situação button still narrows to one; everybody else opens on Em aberto as always',async()=>{
  // `colunas` = o que o /me manda (acesso_colunas.da_pessoa: a trava do estoque com `situacoes`).
- const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true,situacoes:[6,21,15]}};
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao'],sem_layout:true,situacoes:[6,21,15]}};
  const opcoes={...CONSULTA_OPCOES,situacoes:[{id:6,nome:'Em aberto'},{id:15,nome:'Em andamento'},{id:21,nome:'Em digitação'}]};
  const e=await setupConsulta({...EU_PEDIDOS,colunas:trava},{prepara:f=>{f.opcoes=opcoes;}}),d=e.d;
  // A primeira leitura já sai sem o filtro de fábrica (só Em aberto): as três de uma vez. A aba travada MANDA as três
@@ -2946,7 +2947,7 @@ test('11/12 consulta: who only consults has the same choice in the Data menu —
  assert.deepEqual(e.n.barrados(),[]);
  assert.ok(!fs.readFileSync(path.join(assets,'nivel.js'),'utf8').includes(ENVIADOS_ROTA),'a rota dos números não é de quem só consulta');
  // O pessoal de armazém (o Layout travado, as três situações de uma vez): a mesma escolha, junto com a Situação.
- const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio'],sem_layout:true,situacoes:[6,21,15]}};
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao'],sem_layout:true,situacoes:[6,21,15]}};
  const opcoes={...CONSULTA_OPCOES,situacoes:[{id:6,nome:'Em aberto'},{id:15,nome:'Em andamento'},{id:21,nome:'Em digitação'}]};
  const a=await setupConsulta({...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava},{prepara:f=>{f.opcoes=opcoes;}}),at=dataTela(a),av=envioTela(a);
  relogio(a,'2026-12-11T10:00:00-03:00');
@@ -3094,13 +3095,13 @@ test('M-786: the Layout shows the columns in 5 groups (Pedido, Estoque, Logísti
  // que a pessoa tinha lá dentro; as que faltavam entram depois da vizinha de fábrica; ler não grava.
  const lidas=e.linhas();assert.equal(e.guardado(),JSON.stringify(antiga));
  assert.deepEqual(lidas.slice(0,7),['conta','data','cliente','cep','plataforma','total','situacao']);
- assert.deepEqual(lidas.slice(-3),['reembolso','chamado','video_devolucao']);
+ assert.deepEqual(lidas.slice(-4),['reembolso','chamado','video_devolucao','devolucao']);
  assert.deepEqual(lidas.filter(k=>M786_GRUPOS.logistica.includes(k)),['status','localizacao','logistica','previsao_entrega']);
- assert.equal(lidas.length,30);assert.ok(!lidas.includes('numero')&&!lidas.includes('rastreamento'));
+ assert.equal(lidas.length,31);assert.ok(!lidas.includes('numero')&&!lidas.includes('rastreamento'));
  for(const [id,chaves] of Object.entries(M786_GRUPOS))assert.deepEqual([...lidas].filter(k=>chaves.includes(k)).sort(),[...chaves].sort(),id);
  // Os 5 grupos, na ordem fixa: o título com a caixinha, as colunas recuadas embaixo, o traço fino entre eles.
  const grupos=()=>[...e.layout().querySelectorAll('.pv-layout-grupo')];
- assert.deepEqual(grupos().map(g=>[g.dataset.pvLayoutGrupo,g.querySelector('.pv-layout-titulo label').textContent,g.querySelectorAll('[data-pv-layout-row]').length]),[['pedido','Pedido',7],['estoque','Estoque',8],['logistica','Logística',4],['envio','Envio',8],['devolucao','Devolução',3]]);
+ assert.deepEqual(grupos().map(g=>[g.dataset.pvLayoutGrupo,g.querySelector('.pv-layout-titulo label').textContent,g.querySelectorAll('[data-pv-layout-row]').length]),[['pedido','Pedido',7],['estoque','Estoque',8],['logistica','Logística',4],['envio','Envio',8],['devolucao','Devolução',4]]);
  assert.ok(grupos().every(g=>g.firstElementChild.matches('.p2-layout-row.pv-layout-titulo')&&!g.firstElementChild.querySelector('.ordem-alca,[data-pv-layout-filter]')));
  assert.ok([...e.layout().querySelectorAll('[data-pv-layout-row]>label')].every(l=>l.classList.contains('p2-layout-sub')),'as colunas recuadas');
  assert.match(realCss,/\.pv-layout-grupo\+\.pv-layout-grupo\{margin-top:4px;border-top:1px solid rgb\(229,231,235\);padding-top:4px\}/);
@@ -3120,7 +3121,7 @@ test('M-786: the Layout shows the columns in 5 groups (Pedido, Estoque, Logísti
  assert.deepEqual(e.linhas().slice(0,7),['situacao','conta','data','cliente','cep','plataforma','total']);assert.deepEqual(e.linhas().slice(7),lidas.slice(7),'os outros grupos como estavam');
  await e.leva(e.alca('situacao'),'qtd');
  assert.deepEqual(e.linhas().slice(0,7),['conta','data','cliente','cep','plataforma','total','situacao']);assert.deepEqual(e.linhas().slice(7),lidas.slice(7));
- const guardada=JSON.parse(e.guardado());assert.equal(guardada.length,30);assert.deepEqual(guardada,e.linhas());
+ const guardada=JSON.parse(e.guardado());assert.equal(guardada.length,31);assert.deepEqual(guardada,e.linhas());
  // "Ordem original": a de fábrica, grupo a grupo.
  e.layout().querySelector('[data-pv-ordem-original]').click();await settle();assert.equal(e.guardado(),null);assert.deepEqual(e.linhas(),m469Fabrica);
 });
