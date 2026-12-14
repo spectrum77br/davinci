@@ -758,6 +758,63 @@ async def test_peca_nova_chama_o_gancho_do_chamado_e_falha_nao_grava(
     assert nova.custo_manutencao == 30.0
 
 
+async def test_peca_ja_finalizada_nao_muda_os_servicos(
+    client, db, harry, auth_as, monkeypatch, estoque
+):
+    """Auditoria 13/12: a peça da parte B já finalizada (Resolvido) segue na lista, mas os
+    serviços dela não mudam (o valor refeito fora da Manutenção zeraria a cobrança do chamado):
+    409 ja_finalizada, nada gravado, o gancho não é chamado; a lista manda servicos_travados e o
+    Técnico segue editável. A linha antiga já finalizada (sem situação por peça) segue como antes."""
+    from datetime import UTC, datetime
+
+    from app.services import devolucao_pecas as dp
+
+    _cadastro_m838(monkeypatch, tecnicos=("Ozarias",))
+    chamadas = []
+
+    async def _gancho(session, numero, *, pecas, motivo):
+        chamadas.append(numero)
+
+    monkeypatch.setattr(dp, "depois_de_gravar", _gancho)
+    agora = datetime.now(UTC)
+    fin = _lanc(pedido_bling="314100", sku="dg060.pi", condicao_produto=None)
+    fin.peca_situacao_id = 545902
+    fin.manutencao_finalizada_em = agora
+    fin.peca_servicos = [{"nome": "Troca de película", "valor": 15.0}]
+    fin.custo_manutencao = 15.0
+    fin.servico = "Troca de película"
+    velha = _lanc(pedido_bling="314101", sku="dg061.pi")
+    velha.manutencao_finalizada_em = agora
+    no_tecnico = _lanc(pedido_bling="314102", sku="dg062.pi", condicao_produto=None)
+    no_tecnico.peca_situacao_id = 84677
+    db.add_all([fin, velha, no_tecnico])
+    await db.commit()
+    fin_id = fin.id
+    auth_as(harry)
+
+    itens = await _por_id(client)
+    assert itens[str(fin.id)]["servicos_travados"] is True
+    assert itens[str(velha.id)]["servicos_travados"] is False
+    assert itens[str(no_tecnico.id)]["servicos_travados"] is False
+
+    corpo = {"servicos": [{"nome": "Troca de película", "valor": 20}]}
+    r = await client.patch(f"{ROTA}/{fin_id}", json=corpo)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "ja_finalizada"
+    assert chamadas == []
+    fin = await db.get(Devolution, fin_id, populate_existing=True)
+    assert (fin.custo_manutencao, fin.peca_servicos) == (
+        15.0,
+        [{"nome": "Troca de película", "valor": 15.0}],
+    )
+    # O Técnico da peça finalizada segue editável (não mexe no valor).
+    r = await client.patch(f"{ROTA}/{fin_id}", json={"tecnico": "Ozarias"})
+    assert r.status_code == 200, r.text
+    # A linha antiga finalizada e a peça ainda no técnico gravam como antes.
+    assert (await client.patch(f"{ROTA}/{velha.id}", json=corpo)).status_code == 200
+    assert (await client.patch(f"{ROTA}/{no_tecnico.id}", json=corpo)).status_code == 200
+    assert chamadas == ["314102"]
+
+
 async def test_lancamento_que_mudou_de_condicao_ou_sumiu_nao_grava(client, db, harry, auth_as):
     lanc = _lanc(pedido_bling="313900", sku="dg010.pi", condicao_produto="Novo")
     db.add(lanc)

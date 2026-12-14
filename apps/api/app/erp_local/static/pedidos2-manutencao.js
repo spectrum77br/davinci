@@ -33,6 +33,7 @@ const PM_FIN_ESTOQUE_FORA='Não foi possível ler o Estoque agora: tente de novo
 // M-784 (11/12/2026): a coluna "Produto" passou a "Descrição" (a chave segue 'produto': o Layout salvo abre igual) e
 // mostra a Descrição do produto no cadastro do Estoque, que o servidor acha pelo número do código (sem cadastro, o
 // texto escrito na Devolução).
+const PM_SERV_TRAVADO='Peça já finalizada: os serviços não mudam mais.';
 const pmColunas=[['produto','Descrição'],['codigo','Código'],['custo','Custo'],['tecnico','Técnico'],['servico','Serviço'],['valor','Valor'],['finalizado','Finalizado']].map(([key,label])=>({key,label}));
 const PM_DIREITA=new Set(['custo','valor']);
 const PM_FILTRAVEIS=['produto','codigo','tecnico','servico','finalizado'];
@@ -196,6 +197,8 @@ function pmBarra(){
 function pmNomeCelula(k,i){
  const nome=k==='tecnico'?i.tecnico:i.servico,texto=`<span class="pm-nome-texto">${esc(nome||pvDash)}</span>`;
  if(!pmEdita())return `<td class="pm-nome"${pvTip(nome)}>${texto}</td>`;
+ // M-838: a peça já finalizada (servicos_travados do servidor) não muda os serviços: o chamado já cobra por eles.
+ if(k==='servico'&&i.servicos_travados===true)return `<td class="pm-nome"${pvTip(`${nome||pvDash}\n${PM_SERV_TRAVADO}`)}>${texto}</td>`;
  const qual=k==='tecnico'?'tec':'serv',aberto=pmMenu===`${qual}:${i.id}`;
  return `<td class="pm-nome"><button type="button" class="pm-celula" data-pm-abrir="${qual}" data-pm-id="${esc(i.id)}" aria-haspopup="true" aria-expanded="${aberto}" title="${k==='tecnico'?'Escolher o técnico':'Escolher os serviços e o valor de cada um'}">${texto}</button></td>`;
 }

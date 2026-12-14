@@ -275,6 +275,19 @@ test('M-838: Valor is the sum of the services and is NOT typed — no button nor
  assert.equal(e.gravacoes().length,0);
 });
 
+test('M-838 (audit 13/12): the piece already finalized (servicos_travados from DaVinci) shows the Serviço names with no button, hint "Peça já finalizada…"; clicking writes nothing; Técnico still opens',async()=>{
+ const e=await setup({prepara:f=>{Object.assign(f.manutencao[0],{servicos_travados:true,servico:'Limpeza',servicos:[{nome:'Limpeza',valor:30,maximo:40}],valor:30});}}),d=e.d;await e.entrar();
+ const id=e.linhas()[0];
+ assert.equal(e.cell(id,'Serviço').querySelector('button'),null);
+ assert.equal(e.texto(id,'Serviço'),'Limpeza');
+ assert.equal(e.cell(id,'Serviço').getAttribute('title'),'Limpeza\nPeça já finalizada: os serviços não mudam mais.');
+ e.cell(id,'Serviço').click();await settle();
+ assert.equal(d.querySelector('[data-pm-celula-menu]'),null);
+ assert.equal(e.gravacoes().length,0);
+ assert.ok(d.querySelector(`[data-pm-abrir="tec"][data-pm-id="${id}"]`),'o Técnico segue editável');
+ assert.ok(d.querySelector(`[data-pm-abrir="serv"][data-pm-id="${e.linhas()[1]}"]`),'a outra linha segue editável');
+});
+
 test('M-703: Produto shows one product per row on one line (no wrap, no "…"), as wide as the longest name; Técnico/Serviço 104/112 below (648 + longest)/0,77 and 11%/12% from there (redone when the window crosses it); when it does not fit the table scrolls sideways',async()=>{
  const e=await setup(),d=e.d;e.tela.lista=1390;await e.entrar();
  const linha=e.cell('m3','Descrição');

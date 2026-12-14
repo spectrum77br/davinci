@@ -208,6 +208,15 @@ def na_lista(d: Any) -> bool:
     )
 
 
+def servicos_travados(d: Any) -> bool:
+    """A peça da parte B que já saiu da Manutenção (finalizada por aqui: Resolvido). Os serviços
+    dela não mudam mais: com a peça fora da Manutenção o valor a cobrar refeito seria 0 e o
+    chamado (parte C) tiraria a peça da cobrança. A linha antiga (sem situação por peça) segue
+    editável como antes (M-695)."""
+    sit = getattr(d, "peca_situacao_id", None)
+    return sit is not None and sit != SITUACAO_MANUTENCAO
+
+
 def filtro_da_lista() -> Any:
     """O mesmo `na_lista`, para a consulta da lista (SQL)."""
     from sqlalchemy import and_, func, or_

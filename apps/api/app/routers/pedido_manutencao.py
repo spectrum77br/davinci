@@ -35,7 +35,9 @@ linha da `devolutions`, com a pessoa (como no PATCH da Devolução), e o evento 
 (historico/nomes.ACOES). Recusas: 404 lancamento_nao_encontrado; 409 fora_da_manutencao (mudou de
 condição na Devolução); 422 tecnico_fora_do_cadastro / servico_fora_do_cadastro / valor_invalido.
 Depois de finalizado (M-695), Técnico, Serviço e Valor continuam editáveis aqui (o Reembolso usa o
-Valor).
+Valor) na linha antiga. M-838: a peça da parte B já finalizada (Resolvido) não muda mais os serviços
+(409 ja_finalizada; a lista manda `servicos_travados`): o valor refeito fora da Manutenção zeraria a
+cobrança do chamado.
 
 M-695 (Prévia 130 Parte C): a janela "Finalizar manutenção" devolve a peça ao estoque (Novo num
 armazém ativo do mesmo número, Salvado num z sem kits) pelo caminho da Devolução e resolve o MESMO
@@ -249,6 +251,8 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                     for x in pm.servicos_lancados(d, servicos)
                 ],
                 "servico": _txt(d.servico) or None,
+                # A peça da parte B já finalizada: a célula Serviço não abre (o PATCH recusa).
+                "servicos_travados": pm.servicos_travados(d),
                 "valor": d.custo_manutencao,
                 "finalizado": _finalizado(d),
                 # M-695: a dica da coluna, o botão Finalizar e a entrada no estoque.
@@ -296,6 +300,7 @@ def _recusa(status: int, code: str, message: str) -> HTTPException:
 
 MSG_GANCHO = "O chamado do pedido não respondeu: nada foi gravado. Tente de novo em instantes."
 TELA_VELHA = "A Manutenção mudou: atualize a página (F5) e escolha os serviços de novo."
+JA_FINALIZADA = "Esta peça já foi finalizada: os serviços dela não mudam mais. Atualize a lista."
 
 
 def _servicos_conferidos(
@@ -367,6 +372,10 @@ async def gravar(
                 422, "tecnico_fora_do_cadastro", f'"{nome}" não está no cadastro de técnicos.'
             )
         d.tecnico = nome
+    if "servicos" in mudou and pm.servicos_travados(d):
+        # A peça já finalizada (Resolvido): o chamado já cobra por estes serviços; refazer o
+        # valor com a peça fora da Manutenção zeraria a cobrança. Nada gravado.
+        raise _recusa(409, "ja_finalizada", JA_FINALIZADA)
     if "servicos" in mudou:
         cadastro = await pm.servicos_do_cadastro(session)
         lista = _servicos_conferidos(
