@@ -147,6 +147,7 @@ from app.services import (
     chamados_adspower,
     chamados_atendimento,
     chamados_atualizar,
+    chamados_cobranca,
     chamados_devolucao,
     chamados_devolucao_sync,
     chamados_ia_aviso,
@@ -1455,6 +1456,9 @@ async def patch_chamado(
             ch.leitura_robo_at = None  # o robô lê a consulta nova no próximo poll
     for key, value in data.items():
         setattr(ch, key, value)
+    if data.get("valor_recuperado") is not None and data["valor_recuperado"] > 0:
+        # M-835: o chamado da devolução por peça reembolsado → as linhas em Pedidos › Reembolsos.
+        await chamados_cobranca.reembolsar(session, ch, data["valor_recuperado"], quem=_autor(user))
     if "observacao" in data and "consulta_portal" not in data:
         # 25/09 (294571): "abri na mão… id da consulta 2103…" na Observação liga a
         # consulta do Portal ao chamado — o executor de leitura passa a ler lá.
@@ -1972,6 +1976,9 @@ async def resolver(
             observacao=ch.observacao if body.resolvido else None,
         )
     )
+    if body.resolvido and body.valor_recuperado is not None and body.valor_recuperado > 0:
+        # M-835: o chamado da devolução por peça reembolsado → as linhas em Pedidos › Reembolsos.
+        await chamados_cobranca.reembolsar(session, ch, body.valor_recuperado, quem=_autor(user))
     await session.commit()
     await session.refresh(ch)
     return await _one_out(session, ch)

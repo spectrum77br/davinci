@@ -308,6 +308,12 @@ async def _encerrado_na_plataforma(
     ch.auto_ligada = False
     if valor is not None and ch.valor_sugerido is None:
         ch.valor_sugerido = valor
+    if valor is not None and valor > 0:
+        # M-835: a compensação paga pela plataforma no chamado que cobra → as linhas em
+        # Pedidos › Reembolsos (internas; sem valor lido, esperam a pessoa gravar o Valor).
+        from app.services import chamados_cobranca
+
+        await chamados_cobranca.reembolsar(session, ch, valor, quem="plataforma")
     await registrar_evento(
         session, ch, f"Plataforma encerrou o caso ({motivo}) — aguardando fechamento"
     )

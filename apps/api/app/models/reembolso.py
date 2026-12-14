@@ -72,7 +72,10 @@ class ReembolsoTipo(Base, TimestampMixin):
     nome: Mapped[str] = mapped_column(Text)
 
 
-ORIGENS = ("tela", "migrado", "manutencao", "garantia", "automatico")
+# M-835 (13/12/2026): "chamado" = a linha que o chamado da devolução reembolsado cria sozinho
+# (origem_ref "chamado:<chamado>:<peça>", migração 0636).
+ORIGENS = ("tela", "migrado", "manutencao", "garantia", "automatico", "chamado")
+ORIGEM_CHAMADO = "chamado"
 ORIGEM_MIGRADO = "migrado"
 
 
@@ -80,7 +83,7 @@ class Reembolso(Base, TimestampMixin):
     __tablename__ = "reembolsos"
     __table_args__ = (
         CheckConstraint(
-            "origem IN ('tela', 'migrado', 'manutencao', 'garantia', 'automatico')",
+            "origem IN ('tela', 'migrado', 'manutencao', 'garantia', 'automatico', 'chamado')",
             name="origem_valida",
         ),
         Index(

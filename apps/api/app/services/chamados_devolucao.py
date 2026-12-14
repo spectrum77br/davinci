@@ -82,10 +82,16 @@ from app.models import (
     UserRole,
 )
 from app.services import chamados as chamados_svc
+from app.services import (
+    chamados_cobranca,
+    logistica_meli,
+    logistica_rules,
+    logistica_shopee,
+    logistica_tiktok,
+)
 from app.services import chamados_tiktok_reembolso as tiktok_reembolso
 from app.services import devolucao_cartao_video as cartao_video
 from app.services import devolucao_conferencia as conferencia
-from app.services import logistica_meli, logistica_rules, logistica_shopee, logistica_tiktok
 from app.services.marketplaces.ml import MercadoLivreClient
 from app.services.marketplaces.shopee import ShopeeClient
 from app.services.marketplaces.tiktok import TikTokClient
@@ -2703,6 +2709,9 @@ async def _disparar(
     msg = await mensagem_abertura(session, ch)
     if msg is None or msg.status == "enviada" or msg.canal == "robo":
         return msg  # canal robo = já está com o robô do formulário
+    # M-835: o chamado da devolução por peça que COBRA (chave ligada) leva o motivo que sai da
+    # situação da peça; o da tela antiga e a chave desligada seguem com a própria linha.
+    dev = chamados_cobranca.peca_para_o_disparo(ch, dev)
     if texto_override is None:
         # 16/11/2026: o disparo AUTOMÁTICO não manda o que alguém parou — chamado
         # concluído ou Encerrado, abertura cancelada (`registrada`) ou "Abrir
@@ -2781,12 +2790,17 @@ async def _disparar(
             fotos = []
     if plat == PLAT_ML:
         reason = _reason_ml(dev, fotos)
-    msg.texto = (texto_override or "").strip() or texto_padrao(
-        dev, reason, fotos=len(fotos_reais), link_envio=link or None,
-        cartao_video=cartao is not None, linhas=linhas,
-        link_abertura=link_abertura_do_pedido(dev, linhas) or None,
-        # 17/11/2026: o disparo que fica pendente/falha deixa este texto na tela.
-        so_reembolso=_so_reembolso(plat, dev, await rastreio_do_pedido(session, dev.pedido_bling)),
+    msg.texto = (texto_override or "").strip() or chamados_cobranca.com_o_valor(
+        ch,
+        texto_padrao(
+            dev, reason, fotos=len(fotos_reais), link_envio=link or None,
+            cartao_video=cartao is not None, linhas=linhas,
+            link_abertura=link_abertura_do_pedido(dev, linhas) or None,
+            # 17/11/2026: o disparo que fica pendente/falha deixa este texto na tela.
+            so_reembolso=_so_reembolso(
+                plat, dev, await rastreio_do_pedido(session, dev.pedido_bling)
+            ),
+        ),
     )
     referencia = detalhe = None
     try:

@@ -68,7 +68,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.erp import require_erp_pedidos, require_pedidos_do_estoque
-from app.models import BlingOrder, Logistica, LogisticaStatus, NfImpressao, StoreInfo, User
+from app.models import (
+    BlingOrder,
+    Logistica,
+    LogisticaStatus,
+    NfImpressao,
+    StoreInfo,
+    User,
+    UserRole,
+)
 from app.routers import logistica as tela
 from app.schemas.logistica import LogisticaOut
 from app.services import (
@@ -88,6 +96,9 @@ QuemDoEstoque = Annotated[User, Depends(require_pedidos_do_estoque)]
 Numero = Annotated[str, Path(pattern=r"^[0-9]{1,20}$")]
 MAX_NUMEROS = 200
 _NUMERO = re.compile(r"[0-9]{1,20}")
+# M-835: o nº do pedido no marketplace (ML 2000015873341921, Shopee 2612041TSXF7J8, Amazon
+# 702-9728815-7495414).
+_MARKETPLACE = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,59}")
 _BRT = ZoneInfo("America/Sao_Paulo")
 # Campo extra do Mercado Livre que a Logística mostra com outro nome (a tela dela faz o mesmo).
 _ROTULOS = {"return_destino": "Destino da devolução"}
@@ -468,7 +479,9 @@ async def status_dos_pedidos(
 
 
 class ChamadoParIn(BaseModel):
-    numero: str = Field(..., max_length=20)  # o do sistema (bling_orders.numero)
+    # O do sistema (bling_orders.numero). M-835 (13/12/2026): pode vir vazio — o pedido só com o
+    # nº do marketplace (o chamado da devolução por peça é pelo nº do marketplace).
+    numero: str | None = Field(default=None, max_length=20)
     marketplace: str | None = Field(default=None, max_length=60)
 
 
@@ -490,25 +503,66 @@ async def chamados_dos_pedidos(
     if "chamado" in acesso_colunas.ocultas(user, "pedidos"):
         # A trava do estoque fecha o Chamado (o Eduardo: não é usado); o grupo também pode fechar.
         return {"pedidos": {}}
-    pedidos = sorted({n for p in body.pedidos if _NUMERO.fullmatch(n := p.numero.strip())})
-    dentro = await pedidos_consulta.numeros_na_cerca(session, user, pedidos)
-    if not dentro:
+    pedidos = sorted(
+        {n for p in body.pedidos if _NUMERO.fullmatch(n := (p.numero or "").strip())}
+    )
+    so_marketplace = sorted(
+        {
+            m
+            for p in body.pedidos
+            if not (p.numero or "").strip()
+            and _MARKETPLACE.fullmatch(m := (p.marketplace or "").strip())
+        }
+    )
+    dentro = await pedidos_consulta.numeros_na_cerca(session, user, pedidos) if pedidos else []
+    aceitos, do_sistema, livre = await _marketplaces_na_cerca(session, user, so_marketplace)
+    if not dentro and not aceitos:
         return {"pedidos": {}}
     lojas = await session.execute(
         select(BlingOrder.numero, BlingOrder.numeroloja).where(BlingOrder.numero.in_(dentro))
     )
-    numeros = sorted({*dentro, *((loja or "").strip() for _, loja in lojas)} - {""})
+    numeros = sorted(
+        {*dentro, *((loja or "").strip() for _, loja in lojas), *aceitos} - {""}
+    )
     saida = await chamados_por_pedidos(ChamadosPorPedidosIn(numeros=numeros), session, user)
     # O número da plataforma pode ser o de OUTRO pedido (pedido em dobro, outra loja): só fica o
     # chamado sem pedido do sistema ou de um pedido da cerca.
-    dentro_set = set(dentro)
+    dentro_set = set(dentro) | do_sistema
     saida["pedidos"] = {
         k: v
         for k, v in (saida.get("pedidos") or {}).items()
         if isinstance(v, dict)
-        and (not v.get("pedido_bling") or str(v["pedido_bling"]) in dentro_set)
+        and (livre or not v.get("pedido_bling") or str(v["pedido_bling"]) in dentro_set)
     }
     return saida
+
+
+async def _marketplaces_na_cerca(
+    session: AsyncSession, user: User, numeros: list[str]
+) -> tuple[list[str], set[str], bool]:
+    """M-835: dos pedidos só com o nº do marketplace, os que a pessoa vê. Administrador ou quem
+    não tem cerca: todos (`livre`). Com cerca: só os que o espelho do pedido (`numeroloja`) prova
+    que estão nela — o pedido sem espelho fica de fora (lado seguro). Devolve (os aceitos, os
+    números do sistema deles, livre)."""
+    if not numeros:
+        return [], set(), False
+    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca, _tags_pedidos
+
+    espelho = (
+        await session.execute(
+            select(BlingOrder.numero, BlingOrder.numeroloja).where(
+                BlingOrder.numeroloja.in_(numeros)
+            )
+        )
+    ).all()
+    tags = _tags_pedidos(user, None) if user.role != UserRole.ADMIN else None
+    lojas = await _lojas_da_equipe(session, user) if user.role != UserRole.ADMIN else None
+    if user.role == UserRole.ADMIN or (tags is None and lojas is None):
+        return numeros, {n for n, _ in espelho if n}, True
+    do_espelho = sorted({n for n, _ in espelho if n})
+    dentro = await _pedidos_na_cerca(session, do_espelho, tags, lojas=lojas)
+    aceitos = sorted({(loja or "").strip() for n, loja in espelho if n in dentro} - {""})
+    return aceitos, set(dentro), False
 
 
 @router.get("/{numero}/logistica")

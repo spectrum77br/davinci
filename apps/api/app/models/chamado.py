@@ -142,6 +142,12 @@ class Chamado(Base, TimestampMixin):
     # (chave CHAMADOS_FECHAR_ENCERRADO_ATIVO, nasce desligada).
     # Mesmo sinal: positivo = lucro, negativo = prejuízo.
     valor_sugerido: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    # M-835 (13/12/2026, migração 0636): o chamado da devolução por peça COBRA a plataforma —
+    # `valor_cobrado` é o total ("Valor cobrado"); `cobranca` guarda o de cada peça
+    # [{peca, codigo, nome, situacao_id, situacao, valor, conta}] para refazer o valor e
+    # para as linhas de Pedidos › Reembolsos (services/chamados_cobranca.py).
+    valor_cobrado: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    cobranca: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     created_by: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

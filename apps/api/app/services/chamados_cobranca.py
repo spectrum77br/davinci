@@ -1,0 +1,627 @@
+"""Devolução por peça → chamado que COBRA a plataforma pelo custo das peças (M-835, parte C).
+
+Pedido M-835 do Harry (13/12/2026, "Devolução vai para Pedidos", parte C de 8). Ao salvar a janela
+da devolução por peça (rota da parte B, M-834), o pedido ganha UM chamado na plataforma, pelo nº do
+marketplace, somando o que cada peça tem a cobrar:
+
+- chegou = Sim: Manutenção ou Perdimento com "Foi defeito de fábrica?" = Não;
+- chegou = Não: Perdimento ou Problemas.
+  De fábrica, Resolvido e Entregue nunca cobram.
+
+Quanto: Perdimento e Problemas = o Custo da peça gravado ao salvar (nunca o valor da venda);
+Manutenção = a soma dos serviços lançados. O total vai no "Valor cobrado" do chamado
+(`Chamado.valor_cobrado`) e o de cada peça em `Chamado.cobranca`, com a conta no texto:
+"Limpeza R$ 30,00 + Troca de película R$ 15,00 (dg060) + Perdimento Relógio R$ 65,00 (a004,
+custo) = R$ 110,00". Peça que muda antes da decisão refaz o valor; nada a cobrar → Encerrado,
+como hoje.
+
+CHAVE `chamados_cobranca_plataforma_ativa` (nasce DESLIGADA): desligada, o chamado e o valor
+ficam registrados no DaVinci (canal `manual`, o texto que iria no histórico) e NADA novo vai para
+ML/Shopee/TikTok. Ligada, a abertura fica `pendente` no canal `api` e o disparo de hoje
+(`chamados_devolucao._disparar`, varrido pelo cron de hora em hora) leva o motivo que sai da
+situação da peça (`MOTIVO_EQUIVALENTE`) e o valor no texto. Amazon: registrado com o aviso de
+abrir na mão (não fala com ninguém).
+
+Chamado reembolsado (`reembolsar`): quando a pessoa grava Valor > 0 (o `/resolver` ou a coluna
+Valor) ou a plataforma paga a compensação lida pela API, o SISTEMA cria em Pedidos › Reembolsos
+UMA linha POSITIVA por peça cobrada — proporcional ao cobrado quando pagou diferente do total —,
+origem `chamado`, `origem_ref` "chamado:<chamado>:<peça>" (o índice único: nunca duplica). Essas
+linhas são internas: valem com a chave desligada. Perdemos: nenhuma linha.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Any
+
+import structlog
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models import Chamado, Devolution
+from app.models.reembolso import ORIGEM_CHAMADO, Reembolso
+from app.services import chamados as chamados_svc
+
+logger = structlog.get_logger()
+
+# As situações do pedido (Cadastros › Pedidos › Situação; models/pedido_situacao.py).
+SIT_ENTREGUE = 83953
+SIT_PERDIMENTO = 83956
+SIT_PROBLEMAS = 83960
+SIT_MANUTENCAO = 84677
+SIT_RESOLVIDO = 545902
+NOME_SITUACAO: dict[int, str] = {
+    SIT_ENTREGUE: "Entregue",
+    SIT_PERDIMENTO: "Perdimento",
+    SIT_PROBLEMAS: "Problemas",
+    SIT_MANUTENCAO: "Manutenção",
+    SIT_RESOLVIDO: "Resolvido",
+}
+_SITUACAO_POR_NOME = {v.lower(): k for k, v in NOME_SITUACAO.items()}
+
+# O que se pede à plataforma (item 4 do texto), da mais forte para a mais fraca: o chamado é um
+# só por pedido, então vale a mais forte das peças cobradas.
+PEDE_OUTRO_PRODUTO = "outro_produto"  # Perdimento com "Chegou outro produto no lugar"
+PEDE_DANIFICADO = "danificado"  # Manutenção ou Perdimento que chegou: danificado ou usado
+PEDE_SEM_PACOTE = "sem_pacote"  # Perdimento sem pacote: a defesa do só reembolso
+PEDE_NAO_CHEGOU = "nao_chegou"  # Problemas: o pacote não chegou
+PRIORIDADE = (PEDE_OUTRO_PRODUTO, PEDE_DANIFICADO, PEDE_SEM_PACOTE, PEDE_NAO_CHEGOU)
+# O motivo da tela antiga que leva o disparo de hoje ao mesmo pedido na plataforma
+# (chamados_devolucao.MOTIVO_ML / MOTIVO_TIKTOK / MOTIVO_SHOPEE):
+#   danificado → SRF2 / _5 / "physical damage"; outro produto → SRF4 / _1 / "wrong return
+#   product"; não chegou → SRF7 / _4 / robô do Assistente na Shopee; sem pacote → o mesmo
+#   "não recebido" com a condição "Não devolvido": no só reembolso da Shopee/TikTok, a defesa
+#   que a IA já escreve (chamados_devolucao._so_reembolso).
+MOTIVO_EQUIVALENTE: dict[str, str] = {
+    PEDE_OUTRO_PRODUTO: "golpe",
+    PEDE_DANIFICADO: "danificado (outros)",
+    PEDE_SEM_PACOTE: "não recebido",
+    PEDE_NAO_CHEGOU: "não recebido",
+}
+CONDICAO_SEM_PACOTE = "Não devolvido"
+
+OBS_ABERTURA = "Aberto pela devolução por peça — cobra "
+EVENTO_DESLIGADA = (
+    "Não enviado à plataforma: o envio do chamado com valor está desligado "
+    "(chave CHAMADOS_COBRANCA_PLATAFORMA_ATIVA)."
+)
+REF_PREFIXO = "chamado:"
+_CENTAVO = Decimal("0.01")
+
+
+# ---------------------------------------------------------------- leitura da peça
+
+
+@dataclass(frozen=True)
+class Peca:
+    """O que a C lê de uma peça da devolução (uma linha de `devolutions`, gravada pela B)."""
+
+    id: str
+    codigo: str
+    nome: str
+    situacao_id: int | None
+    chegou: bool | None
+    fabrica: bool | None
+    servicos: tuple[tuple[str, Decimal], ...]
+    custo: Decimal | None
+    outro_produto: bool
+    pedido_marketplace: str
+    pedido_bling: str
+    conta: str
+
+
+@dataclass(frozen=True)
+class Cobrada:
+    """Uma peça com o que cobrar: o valor e as partes que aparecem na conta do texto."""
+
+    peca: Peca
+    valor: Decimal
+    partes: tuple[tuple[str, Decimal], ...]
+    pede: str
+    custo: bool = False  # o valor é o custo da peça (Perdimento/Problemas)
+
+
+@dataclass
+class Resultado:
+    chamado: Chamado | None
+    valor: Decimal = Decimal("0")
+    texto: str = ""
+    cobradas: list[Cobrada] = field(default_factory=list)
+    acao: str = "nada"  # aberto | refeito | igual | encerrado | decidido | nada
+
+    def para_a_resposta(self) -> dict[str, Any] | None:
+        """O pedaço `chamado` da resposta do Salvar (a tela mostra)."""
+        if self.chamado is None or not self.cobradas:
+            return None
+        return {
+            "chamado_id": str(self.chamado.id),
+            "texto": self.texto,
+            "valor": self.valor,
+            "acao": self.acao,
+            "enviado": ativa() and self.acao in ("aberto", "refeito"),
+        }
+
+
+def ativa() -> bool:
+    return bool(get_settings().chamados_cobranca_plataforma_ativa)
+
+
+def _txt(v: object) -> str:
+    return str(v or "").strip()
+
+
+def _dec(v: object) -> Decimal | None:
+    if v is None or v == "":
+        return None
+    try:
+        d = Decimal(str(v))
+    except (InvalidOperation, ValueError):
+        return None
+    return d.quantize(_CENTAVO, rounding=ROUND_HALF_UP)
+
+
+def _situacao_id(v: object) -> int | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, int):
+        return v
+    s = _txt(v)
+    if s.isdigit():
+        return int(s)
+    return _SITUACAO_POR_NOME.get(s.lower())
+
+
+def _servicos(v: object) -> tuple[tuple[str, Decimal], ...]:
+    out: list[tuple[str, Decimal]] = []
+    for s in v or []:
+        if not isinstance(s, dict):
+            continue
+        valor = _dec(s.get("valor"))
+        if valor is None or valor <= 0:
+            continue
+        nome = _txt(s.get("nome") or s.get("servico") or s.get("servico_nome")) or "Serviço"
+        out.append((nome, valor))
+    return tuple(out)
+
+
+def ler_peca(d: Devolution) -> Peca:
+    """A peça pelos campos da parte B (M-834; contrato_devolucao_1412.md)."""
+    return Peca(
+        id=str(d.id),
+        codigo=_txt(d.sku),
+        nome=_txt(d.produtos),
+        situacao_id=_situacao_id(getattr(d, "situacao_id", None)),
+        chegou=getattr(d, "chegou", None),
+        fabrica=getattr(d, "fabrica", None),
+        servicos=_servicos(getattr(d, "servicos", None)),
+        custo=_dec(getattr(d, "custo", None)),
+        outro_produto=bool(getattr(d, "produto_veio", None)),
+        pedido_marketplace=_txt(d.pedido_marketplace),
+        pedido_bling=_txt(d.pedido_bling),
+        conta=_txt(d.conta),
+    )
+
+
+# ---------------------------------------------------------------- o que cobrar
+
+
+def o_que_cobrar(p: Peca) -> Cobrada | None:
+    """Regra dos itens 1 e 2 do texto. Fábrica desconhecida não cobra (lado seguro)."""
+    sit = p.situacao_id
+    nome_sit = NOME_SITUACAO.get(sit or 0, "")
+    custo = p.custo if p.custo is not None and p.custo > 0 else None
+    if p.chegou is False:
+        if sit in (SIT_PERDIMENTO, SIT_PROBLEMAS) and custo is not None:
+            pede = PEDE_SEM_PACOTE if sit == SIT_PERDIMENTO else PEDE_NAO_CHEGOU
+            return Cobrada(p, custo, ((f"{nome_sit} {p.nome}".strip(), custo),), pede, custo=True)
+        return None
+    if p.chegou is not True or p.fabrica is not False:
+        return None
+    if sit == SIT_MANUTENCAO:
+        total = sum((v for _, v in p.servicos), Decimal("0"))
+        if total > 0:
+            return Cobrada(p, total, p.servicos, PEDE_DANIFICADO)
+        return None
+    if sit == SIT_PERDIMENTO and custo is not None:
+        pede = PEDE_OUTRO_PRODUTO if p.outro_produto else PEDE_DANIFICADO
+        return Cobrada(p, custo, ((f"{nome_sit} {p.nome}".strip(), custo),), pede, custo=True)
+    return None
+
+
+def reais(v: Decimal) -> str:
+    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def texto_da_conta(cobradas: list[Cobrada]) -> str:
+    """ "Limpeza R$ 30,00 + Troca de película R$ 15,00 (dg060) + Perdimento Relógio R$ 65,00
+    (a004, custo) = R$ 110,00"."""
+    pedacos = []
+    for c in cobradas:
+        partes = " + ".join(f"{nome} {reais(v)}" for nome, v in c.partes)
+        quem = c.peca.codigo or c.peca.nome or "peça"
+        pedacos.append(f"{partes} ({quem}, custo)" if c.custo else f"{partes} ({quem})")
+    total = sum((c.valor for c in cobradas), Decimal("0"))
+    return " + ".join(pedacos) + f" = {reais(total)}"
+
+
+def o_que_pedir(cobradas: list[Cobrada]) -> str | None:
+    pedidos = {c.pede for c in cobradas}
+    return next((p for p in PRIORIDADE if p in pedidos), None)
+
+
+def _registro(cobradas: list[Cobrada]) -> list[dict[str, Any]]:
+    return [
+        {
+            "peca": c.peca.id,
+            "codigo": c.peca.codigo,
+            "nome": c.peca.nome,
+            "situacao_id": c.peca.situacao_id,
+            "situacao": NOME_SITUACAO.get(c.peca.situacao_id or 0),
+            "valor": str(c.valor),
+            "pede": c.pede,
+        }
+        for c in cobradas
+    ]
+
+
+# ---------------------------------------------------------------- o chamado
+
+
+async def chamado_do_pedido(
+    session: AsyncSession, pedido_marketplace: str, pedidos_bling: set[str]
+) -> Chamado | None:
+    """O chamado de devolução do pedido que ainda não foi concluído: pelo nº do marketplace
+    (o da parte C) ou pelo do sistema (o que a tela antiga abriu pelo motivo) — UM por pedido.
+    O que já cobra vence; depois o mais recente."""
+    conds = []
+    if pedido_marketplace:
+        conds.append(Chamado.pedido_marketplace == pedido_marketplace)
+    if pedidos_bling:
+        conds.append(Chamado.pedido_bling.in_(sorted(pedidos_bling)))
+    if not conds:
+        return None
+    rows = (
+        (
+            await session.execute(
+                select(Chamado)
+                .where(Chamado.origem == "devolucao", Chamado.resolvido.is_(False), or_(*conds))
+                .order_by(Chamado.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return next((c for c in rows if c.cobranca is not None), rows[0] if rows else None)
+
+
+def _decidido(ch: Chamado) -> bool:
+    return bool(ch.resolvido) or ch.status_plataforma in chamados_svc.STATUS_FINAIS
+
+
+async def cobrar_devolucao(
+    session: AsyncSession, pecas: list[Devolution], *, autor_nome: str | None = None
+) -> Resultado:
+    """O gancho que o Salvar da parte B chama DEPOIS de gravar as peças, com TODAS as peças do
+    pedido, na mesma transação. Abre, refaz ou encerra o chamado do pedido. NÃO commita."""
+    lidas = [ler_peca(d) for d in pecas]
+    cobradas = [c for p in lidas if (c := o_que_cobrar(p)) is not None]
+    cobradas.sort(key=lambda c: (c.peca.codigo.lower(), c.peca.id))
+    mkt = next((p.pedido_marketplace for p in lidas if p.pedido_marketplace), "")
+    blings = {p.pedido_bling for p in lidas if p.pedido_bling}
+    ch = await chamado_do_pedido(session, mkt, blings)
+    quem = autor_nome or chamados_svc.AUTOR_SISTEMA
+
+    if not cobradas:
+        if ch is None or ch.cobranca is None or not ch.cobranca or _decidido(ch):
+            return Resultado(chamado=None)
+        # Nada sobrou para cobrar: Encerrado, como hoje (tira da fila o que não saiu).
+        from app.services import chamados_devolucao
+
+        antes = ch.valor_cobrado
+        ch.valor_cobrado = Decimal("0")
+        ch.cobranca = []
+        await chamados_devolucao._encerrar_chamado(
+            session,
+            ch,
+            evento=(
+                f"{chamados_svc.ENCERRADO_PREFIXO}{quem} mudou as peças na devolução e nada mais "
+                f"tem a cobrar da plataforma (antes {reais(antes or Decimal('0'))}). "
+                "Falta concluir pela aba Chamados."
+            ),
+        )
+        logger.info("chamado_cobranca_encerrado", chamado_id=str(ch.id), pedido=mkt)
+        return Resultado(chamado=ch, acao="encerrado")
+
+    total = sum((c.valor for c in cobradas), Decimal("0"))
+    texto = texto_da_conta(cobradas)
+    registro = _registro(cobradas)
+    if ch is not None and _decidido(ch):
+        # Depois da decisão o valor não muda: fica o que foi pedido.
+        if ch.cobranca != registro:
+            session.add(
+                chamados_svc.registrar_sistema(
+                    ch,
+                    f"{quem} mudou as peças da devolução depois da decisão da plataforma: o "
+                    f"valor cobrado fica {reais(ch.valor_cobrado or Decimal('0'))} "
+                    f"(agora seria {texto}).",
+                )
+            )
+        return Resultado(
+            chamado=ch,
+            valor=ch.valor_cobrado or Decimal("0"),
+            texto=texto,
+            cobradas=cobradas,
+            acao="decidido",
+        )
+
+    acao = "igual"
+    if ch is None:
+        ch = await _abrir(session, cobradas[0].peca, pecas, total)
+        session.add(
+            chamados_svc.registrar_sistema(
+                ch, f"Chamado aberto pela devolução por peça ({quem}): cobrar {texto}."
+            )
+        )
+        acao = "aberto"
+    elif ch.cobranca != registro:
+        antes = ch.valor_cobrado
+        if ch.cobranca is None:
+            evento = f"A devolução por peça ({quem}) passa a cobrar neste chamado: {texto}."
+        else:
+            evento = (
+                f"Valor cobrado refeito ({quem}): de {reais(antes or Decimal('0'))} para "
+                f"{reais(total)} — {texto}."
+            )
+        session.add(chamados_svc.registrar_sistema(ch, evento))
+        acao = "refeito"
+    ch.valor_cobrado = total
+    ch.cobranca = registro
+    if acao != "igual":
+        await _pedido_a_plataforma(session, ch, texto, o_que_pedir(cobradas))
+    logger.info(
+        "chamado_cobranca",
+        chamado_id=str(ch.id),
+        pedido=mkt,
+        acao=acao,
+        valor=str(total),
+        ligada=ativa(),
+    )
+    return Resultado(chamado=ch, valor=total, texto=texto, cobradas=cobradas, acao=acao)
+
+
+async def _abrir(
+    session: AsyncSession, peca: Peca, pecas: list[Devolution], total: Decimal
+) -> Chamado:
+    dev = next((d for d in pecas if str(d.id) == peca.id), pecas[0])
+    item = await chamados_svc.item_do_pedido(session, dev)
+    ch = Chamado(
+        data=datetime.now(chamados_svc.SAO_PAULO).date(),
+        pedido_bling=peca.pedido_bling or None,
+        pedido_marketplace=peca.pedido_marketplace or None,
+        conta=peca.conta or None,
+        produto=item[0] if item else (peca.nome or None),
+        sku=item[1] if item else (peca.codigo or None),
+        origem="devolucao",
+        origem_ref=peca.id,
+        canal="manual",
+        observacao=f"{OBS_ABERTURA}{reais(total)} da plataforma",
+    )
+    await chamados_svc.preencher_do_pedido(session, ch)
+    session.add(ch)
+    await session.flush()
+    return ch
+
+
+async def _pedido_a_plataforma(
+    session: AsyncSession, ch: Chamado, texto: str, pede: str | None
+) -> None:
+    """O que vai para a plataforma. Desligada: só registra (nada sai). Ligada: abertura
+    `pendente` no canal `api` (o cron do disparo leva); Amazon e sem API: o aviso de abrir na
+    mão. Contestação que já saiu (inclusive a da tela antiga) não sai de novo."""
+    from app.services import chamados_devolucao as cd
+
+    if not (ch.plataforma or "").strip():
+        ch.plataforma = await cd._plataforma_da_conta(session, ch.conta)
+    plat = cd.plataforma_de(ch.plataforma)
+    abertura = await cd.mensagem_abertura(session, ch)
+    pedido = f"Pedimos o ressarcimento de {texto}."
+    if abertura is not None and abertura.status in ("enviada", "enviando"):
+        session.add(
+            chamados_svc.registrar_sistema(
+                ch,
+                "A contestação deste pedido já foi aberta na plataforma: o valor novo fica "
+                f"registrado aqui e NÃO foi mandado de novo ({pedido})",
+            )
+        )
+        return
+    if plat not in cd.COM_API:
+        texto_aviso = (
+            f"{cd._nome_plataforma(ch)} não tem API para cobrar a devolução: abrir na mão "
+            f"na plataforma. {pedido}"
+        )
+        if plat == cd.PLAT_AMAZON:
+            texto_aviso = (
+                "A Amazon não tem API para cobrar a devolução: abrir a reivindicação SAFE-T no "
+                f"Seller Central ({cd.LINK_SAFET_AMAZON}) com as fotos e o vídeo. {pedido}"
+            )
+        if abertura is None:
+            msg = chamados_svc.nova_mensagem(
+                ch,
+                texto=texto_aviso,
+                tipo=cd.TIPO_ABERTURA,
+                autor_nome=chamados_svc.AUTOR_SISTEMA,
+                status="registrada",
+            )
+            msg.erro = "plataforma_sem_api"
+            session.add(msg)
+        else:
+            abertura.texto = texto_aviso
+        return
+    if not ativa():
+        session.add(chamados_svc.registrar_sistema(ch, f"{EVENTO_DESLIGADA} {pedido}"))
+        return
+    if pede is None:
+        return
+    ch.canal = "api"
+    if abertura is None:
+        abertura = chamados_svc.nova_mensagem(
+            ch,
+            texto=pedido,
+            tipo=cd.TIPO_ABERTURA,
+            autor_nome=chamados_svc.AUTOR_SISTEMA,
+            status="pendente",
+        )
+        abertura.canal = "api"
+        session.add(abertura)
+    else:
+        abertura.status = "pendente"
+        abertura.erro = None
+        abertura.canal = "api"
+        abertura.texto = pedido
+    session.add(
+        chamados_svc.registrar_sistema(
+            ch, f"Na fila para a plataforma ({cd._nome_plataforma(ch)}): {pedido}"
+        )
+    )
+
+
+# ---------------------------------------------------------------- o disparo (chave ligada)
+
+
+class _PecaParaODisparo:
+    """A peça vista pelo disparo de hoje com o motivo que sai da situação (MOTIVO_EQUIVALENTE).
+    Só leitura do motivo/condição; o resto (e o que o disparo grava) vai para a linha real."""
+
+    __slots__ = ("_dev", "_motivo", "_condicao")
+
+    def __init__(self, dev: Devolution, motivo: str, condicao: str | None) -> None:
+        object.__setattr__(self, "_dev", dev)
+        object.__setattr__(self, "_motivo", motivo)
+        object.__setattr__(self, "_condicao", condicao)
+
+    @property
+    def motivo_devolucao(self) -> str:
+        return self._motivo
+
+    @property
+    def condicao_produto(self) -> str | None:
+        return self._condicao if self._condicao is not None else self._dev.condicao_produto
+
+    def __getattr__(self, nome: str) -> Any:
+        return getattr(self._dev, nome)
+
+    def __setattr__(self, nome: str, valor: Any) -> None:
+        setattr(self._dev, nome, valor)
+
+
+def peca_para_o_disparo(ch: Chamado, dev: Devolution) -> Any:
+    """No disparo de um chamado que cobra (chave ligada): a peça com o motivo equivalente. Fora
+    disso (chamado da tela antiga, chave desligada), a própria linha."""
+    if not ch.cobranca or not ativa():
+        return dev
+    pedidos = {str(c.get("pede")) for c in ch.cobranca if isinstance(c, dict)}
+    pede = next((p for p in PRIORIDADE if p in pedidos), None)
+    if pede is None:
+        return dev
+    condicao = CONDICAO_SEM_PACOTE if pede == PEDE_SEM_PACOTE else None
+    return _PecaParaODisparo(dev, MOTIVO_EQUIVALENTE[pede], condicao)
+
+
+def com_o_valor(ch: Chamado, texto: str) -> str:
+    """O texto padrão do disparo com o valor cobrado antes do "Solicitamos a análise"."""
+    if not ch.cobranca or not ativa() or ch.valor_cobrado is None:
+        return texto
+    linha = f"Valor do prejuízo a ressarcir: {reais(ch.valor_cobrado)}."
+    fim = "Solicitamos a análise do caso."
+    if texto.endswith(fim):
+        return texto[: -len(fim)] + linha + "\n" + fim
+    return f"{texto}\n{linha}"
+
+
+# ---------------------------------------------------------------- Reembolsos
+
+
+def ref_da_linha(ch: Chamado, peca_id: str) -> str:
+    return f"{REF_PREFIXO}{ch.id}:{peca_id}"
+
+
+def dividir(pago: Decimal, valores: list[Decimal]) -> list[Decimal]:
+    """O pago dividido na proporção do cobrado; os centavos que sobram vão na última peça (a
+    soma bate exato)."""
+    total = sum(valores, Decimal("0"))
+    if total <= 0:
+        return [Decimal("0") for _ in valores]
+    partes = [(pago * v / total).quantize(_CENTAVO, rounding=ROUND_HALF_UP) for v in valores]
+    if partes:
+        partes[-1] += pago - sum(partes, Decimal("0"))
+    return partes
+
+
+async def reembolsar(
+    session: AsyncSession, ch: Chamado, pago: Decimal | None, *, quem: str | None = None
+) -> int:
+    """Chamado reembolsado → as linhas em Pedidos › Reembolsos (uma por peça cobrada). Só o
+    chamado que cobra e com valor > 0. A linha que já tem conta, lançamento ou foi excluída na tela
+    não muda. Devolve quantas linhas criou ou acertou. NÃO commita."""
+    pago = _dec(pago)
+    if pago is None or pago <= 0 or not ch.cobranca:
+        return 0
+    itens = [c for c in ch.cobranca if isinstance(c, dict) and _dec(c.get("valor"))]
+    if not itens:
+        return 0
+    valores = [_dec(c["valor"]) or Decimal("0") for c in itens]
+    partes = dividir(pago, valores)
+    refs = [ref_da_linha(ch, str(c.get("peca"))) for c in itens]
+    ja = {
+        r.origem_ref: r
+        for r in (
+            await session.execute(select(Reembolso).where(Reembolso.origem_ref.in_(refs)))
+        ).scalars()
+    }
+    from app.services import chamados_devolucao as cd
+
+    plataforma = cd._nome_plataforma(ch)
+    mudou = 0
+    for item, valor, ref in zip(itens, partes, refs, strict=True):
+        linha = ja.get(ref)
+        if linha is not None:
+            parada = (
+                linha.conta_id is not None
+                or linha.lancamento_id is not None
+                or linha.excluido_em is not None
+            )
+            if not parada and linha.valor != valor:
+                linha.valor = valor
+                mudou += 1
+            continue
+        peca = " ".join(x for x in (_txt(item.get("codigo")), _txt(item.get("nome"))) if x)
+        dados: dict[str, Any] = {
+            "pedido": _txt(ch.pedido_marketplace) or None,
+            "pedido_interno": _txt(ch.pedido_bling) or None,
+            "conta": _txt(ch.conta) or None,
+            "plataforma": _txt(ch.plataforma) or None,
+            "valor": valor,
+            "observacoes": f"Chamado reembolsado pela {plataforma} · {peca}".strip(" ·"),
+            "chamado": _txt(ch.chamado) or None,
+            "data": datetime.now(UTC),
+            "origem": ORIGEM_CHAMADO,
+            "origem_ref": ref,
+        }
+        if hasattr(Reembolso, "situacao_id"):  # parte G (M-833)
+            dados["situacao_id"] = item.get("situacao_id")
+        session.add(Reembolso(**dados))
+        mudou += 1
+    if mudou:
+        session.add(
+            chamados_svc.registrar_sistema(
+                ch,
+                f"Chamado reembolsado ({reais(pago)}"
+                f"{', ' + quem if quem else ''}): {len(itens)} linha(s) em Pedidos › Reembolsos.",
+            )
+        )
+        await session.flush()
+    logger.info("chamado_cobranca_reembolsos", chamado_id=str(ch.id), pago=str(pago), linhas=mudou)
+    return mudou

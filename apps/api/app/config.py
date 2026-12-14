@@ -122,6 +122,13 @@ class Settings(BaseSettings):
     # Ligar: CHAMADOS_ATENDIMENTO_ATIVA=true no .env.
     chamados_atendimento_ativa: bool = False
 
+    # M-835 (13/12/2026): o chamado da devolução por peça COBRA a plataforma pelo custo das
+    # peças (services/chamados_cobranca.py). Nasce DESLIGADA: desligada, o chamado e o valor
+    # ficam registrados no DaVinci e NADA novo vai para ML/Shopee/TikTok. As linhas em
+    # Pedidos › Reembolsos quando a pessoa grava o Valor são internas e não dependem dela.
+    # Ligar: CHAMADOS_COBRANCA_PLATAFORMA_ATIVA=true no .env.
+    chamados_cobranca_plataforma_ativa: bool = False
+
     # Amazon envio próprio: transportadora "MelhorEnvio" → "Correios"
     # (16/11/2026, Eduardo; services/amazon_transportadora). A integração do
     # Bling confirma o envio com "MelhorEnvio", que a Amazon não reconhece (a

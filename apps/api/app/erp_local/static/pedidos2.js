@@ -481,10 +481,11 @@ function pvChamadosEnsure({force=false}={}){
  return pvChamados.promise;
 }
 // Na consulta (10/12/2026): só os pedidos da página, pela rota da cerca (o pessoal do estoque não tem os Chamados).
+// M-835: também o pedido só com o nº do marketplace (o chamado da devolução por peça é por ele); a rota acha por ele.
 function pvChamadosConsultaEnsure(){
  if(typeof davinciPost!=='function'||!storeSales)return;
- const pares=(storeSales.items||[]).filter(s=>/^\d{1,20}$/.test(String(s.bling_number||''))).map(s=>({numero:String(s.bling_number),marketplace:s.number?String(s.number).slice(0,60):null}));
- const key=`consulta|${pares.map(p=>p.numero).sort().join(',')}`;
+ const pares=(storeSales.items||[]).map(s=>{const numero=/^\d{1,20}$/.test(String(s.bling_number||''))?String(s.bling_number):null,marketplace=s.number?String(s.number).trim().slice(0,60):null;return {numero,marketplace};}).filter(p=>p.numero||p.marketplace);
+ const key=`consulta|${pares.map(p=>p.numero||`m:${p.marketplace}`).sort().join(',')}`;
  if(key===pvChamados.from)return;
  const seq=++pvChamados.seq;pvChamados.from=key;pvChamados.state=pvChamados.state==='ok'?'ok':'loading';
  if(!pares.length){pvChamados={...pvChamados,state:'ok',pedidos:{},index:new Map()};return;}
