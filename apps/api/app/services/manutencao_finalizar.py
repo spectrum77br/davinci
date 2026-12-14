@@ -278,18 +278,21 @@ SITUACAO_DA_PECA = {
 }
 
 
+_FIM_DE_Z = re.compile(r"(\s+SUCATA)*(\s+SALVADO)?(\s+SUCATA)*\s*$", re.IGNORECASE)
+
+
 def nome_sem_salvado(nome: str | None) -> str | None:
-    """A Descrição do z: a mesma da origem, sem o " SALVADO" do fim (o z antigo tem) e sem o
-    "AVULSO" (devolucao_produto_novo.nome_do_novo)."""
+    """A Descrição do z: a mesma da origem, sem o " SALVADO" do fim (o z antigo tem), sem o
+    " SUCATA" (o z da Sucata, M-863, que foi consertado) e sem o "AVULSO"
+    (devolucao_produto_novo.nome_do_novo)."""
     limpo = devolucao_produto_novo.nome_do_novo(nome, False) or ""
-    limpo = re.sub(r"\s+SALVADO$", "", limpo, flags=re.IGNORECASE).strip()
-    return limpo or None
+    return _FIM_DE_Z.sub("", limpo, count=1).strip() or None
 
 
 def nome_de_sucata(nome: str | None) -> str | None:
-    """PURA. M-863: a Descrição do z da Sucata: a da origem sem " SALVADO", sem "AVULSO" e sem um
-    " SUCATA" que já tenha, com " SUCATA" no fim (cabe no limite do nome sem perder o fim)."""
-    limpo = nome_sem_salvado(re.sub(r"(\s+SUCATA)+\s*$", "", nome or "", flags=re.IGNORECASE))
+    """PURA. M-863: a Descrição do z da Sucata: a da origem (nome_sem_salvado) com um " SUCATA" só
+    no fim (cabe no limite do nome sem perder o fim)."""
+    limpo = nome_sem_salvado(nome)
     if not limpo or limpo.upper() == FIM_SUCATA.strip():
         return None
     return limpo[: devolucao_produto_novo.NOME_MAX - len(FIM_SUCATA)].rstrip() + FIM_SUCATA
@@ -1089,6 +1092,11 @@ class PlanoNovo:
         )
 
 
+# O que o Estoque responde na conferência da Entrada (erp_local: produto_novo e estoque_proprio).
+_SEM_ESTOQUE_PROPRIO = "não tem estoque próprio"
+_SO_PARADO = re.compile(r"está (inativo|excluído)")
+
+
 def _parado(p: pm.NoEstoque) -> str:
     return "excluído" if p.excluido else "inativo"
 
@@ -1099,7 +1107,8 @@ async def plano_do_novo(row: Devolution, ctx: Contexto, celular: bool) -> PlanoN
     (a tradução da parte B). Regras:
       * a mala e o eletro não têm armazém (o saldo é do próprio código): só o .cd, como na parte B;
       * o z também não: o armazém é a Tag de envio do cadastro dele. Com unidades, o z fica no
-        armazém em que está (mudar a tag levaria as outras junto);
+        armazém em que está (mudar a tag levaria as outras junto). O z antigo que tem armazém no
+        Estoque segue a regra dos outros produtos, abaixo;
       * o resto: os armazéns da janela em que o Estoque aceita a entrada (o que o produto ainda não
         tem abre na entrada); o armazém em que o produto está inativo não entra na lista;
       * kit, peça sem cadastro no Estoque ou produto parado em todos os armazéns: o Novo não serve,
@@ -1115,8 +1124,14 @@ async def plano_do_novo(row: Devolution, ctx: Contexto, celular: bool) -> PlanoN
     if not codigo:
         plano.erro = f"A peça está sem código: {outra}."
         return plano
+    if _txt(row.peca_entrada_sku):
+        # A parte B já deu a entrada desta peça: uma peça entra uma vez só.
+        ja = sem_tag(row.peca_entrada_sku, ctx.tags)
+        plano.erro = f"Esta peça já entrou no Estoque ({ja}): não entra de novo."
+        return plano
+    kit = f"O {codigo} é um kit e não tem estoque próprio: {outra}."
     if "+" in codigo:
-        plano.erro = f"O {codigo} é um kit e não tem estoque próprio: {outra}."
+        plano.erro = kit
         return plano
 
     janela = armazens_da_janela(ctx.tags, celular)
@@ -1145,7 +1160,23 @@ async def plano_do_novo(row: Devolution, ctx: Contexto, celular: bool) -> PlanoN
     if recusas is None:
         plano.erro, plano.estoque_fora = MSG_ESTOQUE_FORA, True
         return plano
-    if e_z(codigo):
+    if _SEM_ESTOQUE_PROPRIO in (recusas.get(codigo) or ""):
+        # O kit sem "+" no código (b040.18.20), mesmo parado: nunca volta ativo por aqui.
+        plano.erro, plano.reabilitar = kit, None
+        return plano
+
+    def entra(cod: str) -> bool:
+        """O Estoque aceita a entrada no código; o que está parado e volta ativo também serve,
+        desde que a recusa seja só essa."""
+        motivo = recusas.get(cod)
+        return motivo is None or (
+            plano.reabilitar is not None and _SO_PARADO.search(motivo) is not None
+        )
+
+    if e_z(codigo) and not no_armazem:
+        if not entra(codigo):
+            plano.erro = f"O Estoque não aceita a entrada no {codigo}: {outra}."
+            return plano
         entradas = dict.fromkeys(entradas, codigo)
         atual = tag_gravada(codigo, list(ctx.tags), ctx.gravadas)
         if atual:
@@ -1155,16 +1186,22 @@ async def plano_do_novo(row: Devolution, ctx: Contexto, celular: bool) -> PlanoN
                 return plano
             if tem > 0:
                 janela = [a for a in janela if a["armazem"] == atual]
+                if not janela and celular and atual in SEM_CELULAR:
+                    plano.erro = (
+                        f"O {codigo} está no {nome_do_armazem(atual)}, e celular não vai para lá: "
+                        f"acerte a Tag de envio dele ou {outra}."
+                    )
+                    return plano
             plano.armazem = atual
-    elif recusas.get(codigo) is None:
+    elif not e_z(codigo) and recusas.get(codigo) is None:
         cd = devolucao_pecas.ARMAZEM_MALA
         janela = [{"armazem": cd, "nome": nome_do_armazem(cd) or cd}]
         entradas = {cd: codigo}
-    elif plano.reabilitar is None:
+    else:
         janela = [
             a
             for a in janela
-            if recusas.get(entradas[a["armazem"]]) is None
+            if entra(entradas[a["armazem"]])
             and ((p := no_armazem.get(a["armazem"])) is None or p.ativo or p.excluido)
         ]
     plano.armazens = janela
@@ -1614,7 +1651,8 @@ async def finalizar(
             )
         tag = armazem_do_novo(plano, armazem, celular)
         destino = plano.codigo
-        if e_z(destino):
+        if e_z(destino) and plano.lancar[tag] == destino:
+            # O z sem armazém no Estoque: a Tag de envio é que diz onde ele conta.
             try:
                 await produto_tag_envio.gravar(session, destino, tag, ator=user.id)
             except produto_tag_envio.TagEnvioRecusadaError as e:

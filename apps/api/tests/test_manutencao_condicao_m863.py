@@ -44,6 +44,7 @@ from tests.test_manutencao_finalizar_m838 import (  # noqa: F401 — as fixtures
     _sem_bling,
     _situacao,
     _tag_id,
+    _versao,
     cena,
     erp,
 )
@@ -58,11 +59,38 @@ CELULAR = [".ci", ".pi", ".ra", ".sp"]
 async def estoque(db, cena, erp):
     """O Estoque na forma de hoje: dg010 ativo no .pi e no .sp, excluído no .ci; dg040 ativo no .pi
     e inativo no .sp; dg1022 excluído em todos; a003 (acessório) ativo no .pi; a mala b030.18
-    excluída e a b031.18 ativa; z0399 ativo, z0398 excluído."""
+    excluída e a b031.18 ativa; z0399 ativo, z0398 excluído; z0397, um z antigo com armazém no
+    Estoque, ativo no .pi e inativo no .sp; o kit de malas b040.18.20 inativo."""
     _no_erp(erp, "dg040.pi", "Uranyx Dois", "900")
     _no_erp(erp, "dg040.sp", "Uranyx Dois", "900", situacao="inactive")
     _no_erp(erp, "a003.pi", "Fone", "30")
     _no_erp(erp, "b031.18", "Mala Boa", "80")
+    _no_erp(erp, "b040.18", "Mala 18", "80")
+    _no_erp(erp, "b040.20", "Mala 20", "90")
+    erp.command(
+        "c-kit",
+        "product.create",
+        {
+            "sku": "b040.18.20",
+            "name": "Kit Malas",
+            "kind": "kit",
+            "price": "100",
+            "components": [
+                {"sku": "b040.18", "quantity": "1"},
+                {"sku": "b040.20", "quantity": "1"},
+            ],
+        },
+    )
+    erp.command(
+        "ina-kit",
+        "product.batch",
+        {
+            "items": [{"sku": "b040.18.20", "version": _versao(erp, "b040.18.20")}],
+            "status": "inactive",
+        },
+    )
+    _no_erp(erp, "z0397.pi", "Uranyx z com armazém SALVADO", "300")
+    _no_erp(erp, "z0397.sp", "Uranyx z com armazém SALVADO", "300", situacao="inactive")
     with erp.connection() as con:
         con.execute(
             "CREATE TABLE IF NOT EXISTS envio_tags (id INTEGER PRIMARY KEY CHECK(id=1),"
@@ -309,6 +337,48 @@ async def test_novo_do_z_entra_no_proprio_z(client, db, cena, estoque, auth_as):
     assert (await _regra(db, "z0399")).tag_envio_id == await _tag_id(db, ".ra")
 
 
+async def test_novo_do_z_com_armazem_no_estoque_entra_no_armazem(
+    client, db, cena, estoque, auth_as
+):
+    """O z antigo que tem armazém no Estoque (a Entrada no z sozinho é recusada: "Escolha o
+    armazém"): a peça entra no armazém escolhido, sem prender a linha no Tentar de novo."""
+    await _pedido(db)
+    row = await _lanc(db, "z0397.pi")
+    antes = _cadastros(estoque)
+    auth_as(cena.harry)
+    novo = _da_previa(await _previa(client, row), "Novo")
+    assert (novo["codigo"], novo["erro"], novo["armazem"]) == ("z0397", None, ".pi")
+    oferecidos = [a["armazem"] for a in novo["armazens"]]
+    assert ".pi" in oferecidos and ".sp" not in oferecidos, "o .sp está inativo"
+    r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
+    assert r.status_code == 200, r.text
+    assert (r.json()["tentar_de_novo"], r.json()["resumo"]) == (
+        False,
+        f"Resolvido em {HOJE} · volta ao z0397 · armazém pi",
+    )
+    assert _saldos(estoque, "z0397") == {".pi": 1}
+    assert _cadastros(estoque) == antes
+
+
+async def test_o_z_que_o_estoque_recusa_nao_prende_a_peca(
+    client, db, cena, estoque, auth_as, monkeypatch
+):
+    """O Estoque recusa a entrada no z sozinho: a janela diz antes e nada é gravado."""
+    await _pedido(db)
+    row = await _lanc(db, "z0399")
+
+    async def _recusa(codigos):
+        return dict.fromkeys(codigos, "Escolha o armazém.")
+
+    monkeypatch.setattr(mf, "_recusas_da_entrada", _recusa)
+    auth_as(cena.harry)
+    novo = _da_previa(await _previa(client, row), "Novo")
+    assert novo["erro"] == ("O Estoque não aceita a entrada no z0399: escolha Salvado ou Sucata.")
+    r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "novo_indisponivel"), r.text
+    assert (await _linha(db, row)).manutencao_finalizada_em is None
+
+
 async def test_quando_o_novo_nao_serve_a_janela_diz_por_que(client, db, cena, estoque, auth_as):
     await _pedido(db)
     auth_as(cena.harry)
@@ -318,18 +388,55 @@ async def test_quando_o_novo_nao_serve_a_janela_diz_por_que(client, db, cena, es
             ("dg999.pi", "O dg999 não tem cadastro no Estoque: cadastre o produto ou escolha"),
             ("dg1022.pi", "O dg1022 está excluído no Estoque: ative em Estoque › Produtos ou"),
             ("dg010.pi+a003.pi", "O dg010+a003 é um kit e não tem estoque próprio: escolha"),
+            ("b040.18.20", "O b040.18.20 é um kit e não tem estoque próprio: escolha"),
         )
     ):
         row = await _lanc(db, sku, pedido=f"31360{i}")
         novo = _da_previa(await _previa(client, row), "Novo")
         assert novo["erro"].startswith(motivo), novo
-        assert (novo["texto"], novo["armazens"]) == (None, [])
+        assert (novo["texto"], novo["armazens"], novo["aviso"]) == (None, [], None)
         r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
         assert (r.status_code, r.json()["detail"]["code"]) == (409, "novo_indisponivel"), r.text
         assert r.json()["detail"]["message"] == novo["erro"]
         assert (await _linha(db, row)).manutencao_finalizada_em is None
     assert _cadastros(estoque) == antes
     assert _armazens(estoque, "dg1022") == {".pi": "deleted", ".sp": "deleted"}
+    assert _situacao(estoque, "b040.18.20") == "inactive", "o kit parado não volta ativo"
+
+
+async def test_novo_nao_da_outra_entrada_a_peca_que_a_parte_b_ja_lancou(
+    client, db, cena, estoque, auth_as
+):
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi", peca_entrada_sku="dg010.sp")
+    auth_as(cena.harry)
+    p = await _previa(client, row)
+    assert _da_previa(p, "Novo")["erro"] == (
+        "Esta peça já entrou no Estoque (dg010): não entra de novo."
+    )
+    r = await _finalizar(client, row, condicao="Novo", armazem=".pi")
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "novo_indisponivel"), r.text
+    assert _saldos(estoque, "dg010") == {}
+
+
+async def test_novo_do_z_de_celular_que_esta_no_dv_diz_o_motivo(
+    client, db, cena, estoque, auth_as, monkeypatch
+):
+    await _pedido(db)
+    row = await _lanc(db, "z0399")
+    regra = await _regra(db, "z0399")
+    regra.tag_envio_id = await _tag_id(db, ".dv")
+    await db.commit()
+
+    async def _tem(_codigo):
+        return 1
+
+    monkeypatch.setattr(mf, "_unidades_no_estoque", _tem)
+    auth_as(cena.harry)
+    assert _da_previa(await _previa(client, row), "Novo")["erro"] == (
+        "O z0399 está no dv, e celular não vai para lá: acerte a Tag de envio dele ou escolha "
+        "Salvado ou Sucata."
+    )
 
 
 async def test_novo_que_falhou_tenta_de_novo_sem_dobrar(
@@ -496,6 +603,20 @@ async def test_sucata_sem_categoria_avulso_no_centro_pergunta(client, db, cena, 
     assert (r.status_code, r.json()["detail"]["code"]) == (422, "faltam_campos")
     assert '"avulso"' in r.json()["detail"]["message"]
     assert await _regra(db, "z0400") is None
+
+
+async def test_nome_do_salvado_tira_o_sucata_da_origem():
+    """O z da Sucata que depois foi consertado: o z novo não nasce com SUCATA no nome."""
+    for nome, esperado in (
+        ("Uranyx S7 SUCATA", "Uranyx S7"),
+        ("Uranyx S7 SALVADO SUCATA", "Uranyx S7"),
+        ("Uranyx S7 SUCATA AVULSO", "Uranyx S7"),
+        ("Uranyx S7 SALVADO", "Uranyx S7"),
+        ("Uranyx Sucatão", "Uranyx Sucatão"),
+        ("", None),
+        (None, None),
+    ):
+        assert mf.nome_do_z(nome, mf.SALVADO) == esperado, nome
 
 
 async def test_nome_de_sucata_puro():
