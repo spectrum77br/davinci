@@ -29,6 +29,8 @@ class ChavesZapOut(BaseModel):
     producao: bool
     # A lista de teste GLOBAL está preenchida? (quantos/quais, não)
     lista_de_teste: bool
+    # M-861: a foto do perfil na Meta (ZAP_FOTO_PERFIL_ATIVO; nasce desligada).
+    foto_perfil: bool = False
 
 
 class AppZapOut(BaseModel):
@@ -157,6 +159,15 @@ class MarcaDoNumeroOut(BaseModel):
     has_logo: bool = False
 
 
+class FotoZapOut(BaseModel):
+    """M-861: a coluna "Foto no WhatsApp" (services/atendimento/zap_foto.estado)."""
+
+    # sem_meta | desligado | enviando | sem_simbolo | erro | enviada | nao_enviada
+    estado: str
+    em: datetime | None = None
+    mensagem: str | None = None
+
+
 class LinhaZapOut(BaseModel):
     """M-855 (S): um dos telefones do Cadastros › Contas › Celular, com ou sem a Meta."""
 
@@ -175,6 +186,8 @@ class LinhaZapOut(BaseModel):
     numero_ref: UUID | None = None
     # Ainda está no Celular (o que saiu de lá continua aqui, só não é mais da lista de lá).
     no_celular: bool = True
+    # M-861: a foto do perfil do WhatsApp na Meta.
+    foto: FotoZapOut | None = None
 
 
 class NomeLinhaIn(BaseModel):

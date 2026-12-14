@@ -639,3 +639,76 @@ async def registrar_numero(
     corpo = {"messaging_product": "whatsapp", "pin": pin}
     dados = await _post(f"{phone_number_id}/register", token, corpo=corpo, cliente=cliente)
     return dados.get("success") is True
+
+
+# ── A foto do perfil (M-861) ───────────────────────────────────────────────
+
+
+async def _post_bruto(
+    caminho: str,
+    token: str,
+    *,
+    params: dict[str, Any] | None = None,
+    conteudo: bytes | None = None,
+    extra: dict[str, str] | None = None,
+    cliente: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """POST na Graph com parâmetros na query (nunca o token) e/ou o corpo em bytes (o upload).
+
+    Token no header, como os outros. Nunca loga URL, token nem os bytes. Sem retentativa.
+    """
+    proprio = cliente is None
+    http = cliente or novo_cliente()
+    try:
+        resp = await http.post(
+            _url(caminho),
+            params=params or {},
+            content=conteudo,
+            headers={**_headers(token), **(extra or {})},
+        )
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        raise ZapApiErro(f"a Meta não respondeu ({type(exc).__name__})") from None
+    finally:
+        if proprio:
+            await http.aclose()
+    if 300 <= resp.status_code < 400:
+        raise ZapApiErro(
+            f"a Meta redirecionou o pedido (HTTP {resp.status_code})",
+            http_status=resp.status_code,
+        )
+    return _json(resp, token)
+
+
+async def subir_foto_perfil(
+    app_id: str, token: str, png: bytes, *, cliente: httpx.AsyncClient | None = None
+) -> str:
+    """O upload da Meta (Resumable Upload): abre a sessão em `/{app-id}/uploads` e manda os bytes
+    em `/{upload-id}` (`file_offset: 0`). Devolve o código "h" (o `profile_picture_handle`)."""
+    sessao = await _post_bruto(
+        f"{app_id}/uploads",
+        token,
+        params={"file_name": "perfil.png", "file_length": len(png), "file_type": "image/png"},
+        cliente=cliente,
+    )
+    upload_id = str(sessao.get("id") or "")
+    if not upload_id.startswith("upload:"):
+        raise ZapApiErro("a Meta não abriu o upload da imagem")
+    feito = await _post_bruto(
+        upload_id, token, conteudo=png, extra={"file_offset": "0"}, cliente=cliente
+    )
+    h = str(feito.get("h") or "")
+    if not h:
+        raise ZapApiErro("a Meta não devolveu o código da imagem")
+    return h
+
+
+async def gravar_foto_perfil(
+    phone_number_id: str, token: str, handle: str, *, cliente: httpx.AsyncClient | None = None
+) -> bool:
+    """`POST /{pnid}/whatsapp_business_profile` SÓ com o `profile_picture_handle` (ESCRITA na Meta):
+    descrição, site e e-mail do perfil ficam como estão."""
+    corpo = {"messaging_product": "whatsapp", "profile_picture_handle": handle}
+    dados = await _post(
+        f"{phone_number_id}/whatsapp_business_profile", token, corpo=corpo, cliente=cliente
+    )
+    return dados.get("success") is True

@@ -647,6 +647,11 @@ class Settings(BaseSettings):
     # (alarmes, a cada 15 min) e `atendimento_zap_limpeza` (retenção) andam
     # com a LEITURA do Zap (`atendimento_zap_leitura_ativa`).
     atendimento_zap_cadastro_ativo: bool = False
+    # M-861 (Harry 13/12/2026): o símbolo do número do Zap (ou o logo da marca, no número de marca)
+    # vira a FOTO DO PERFIL do WhatsApp Business na Meta — ao Trocar e no "Reenviar". DESLIGADA ao
+    # subir: desligada, nada chama a Meta e a coluna "Foto no WhatsApp" mostra "Desligado". Liga
+    # depois de a equipe conferir a permissão whatsapp_business_management de cada App da Meta.
+    zap_foto_perfil_ativo: bool = False
     # Gera rascunhos com a IA. Separado do envio pelo mesmo motivo do
     # `dm_ia_ativa`: dá pra ler uma semana do que ela TERIA dito antes de
     # deixar alguém enviar.

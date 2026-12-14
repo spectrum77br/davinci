@@ -98,6 +98,8 @@ def zap_aberto(zap, monkeypatch):
 
 async def _cena(db, admin) -> dict:
     """As marcas, as caixas, o Celular, os 3 números da Meta, as contas e as 6 redes."""
+    for t in ("marcas", "marca_emails", "atendimento_zap_numeros"):
+        await db.execute(text(f"DROP TABLE IF EXISTS {t}_bkp_1412"))
     await db.execute(text("DELETE FROM redes_sociais_cadastro"))
     marcas = {
         "uranyx": Marca(

@@ -70,7 +70,15 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -136,6 +144,7 @@ from app.services.atendimento import (
     zap_contas,
     zap_entrada,
     zap_erros,
+    zap_foto,
     zap_linhas,
     zap_midia,
     zap_saude,
@@ -445,6 +454,7 @@ async def tela(session: Sessao, user: Admin) -> TelaZapOut:  # noqa: ARG001
             cadastro=zap_cadastro.cadastro_ligado(),
             producao=zap_cadastro.producao(),
             lista_de_teste=bool((s.atendimento_zap_destinos_teste or "").strip()),
+            foto_perfil=zap_foto.ligado(),
         ),
         campos_do_webhook=list(zap_cadastro.CAMPOS_DO_WEBHOOK),
         apps=[_app_out(a, falhas.get(a.id, 0), agora) for a in apps],
@@ -835,7 +845,10 @@ async def gravar_nome_da_linha(
 
 
 async def _trocar_simbolo_linha(
-    linha_id: str, file: UploadFile, session: AsyncSession
+    linha_id: str,
+    file: UploadFile,
+    session: AsyncSession,
+    background: BackgroundTasks | None = None,
 ) -> LinhaZapOut:
     try:
         linha = await zap_linhas.obter(session, linha_id, travar=True)
@@ -853,6 +866,10 @@ async def _trocar_simbolo_linha(
     linha.simbolo_mime = mime
     linha.simbolo_em = datetime.now(UTC)
     await session.commit()
+    # M-861: número ligado → a foto do perfil vai sozinha DEPOIS da resposta (chave ligada).
+    if background is not None and zap_foto.ligado():
+        if await zap_foto.numero_ligado(session, linha) is not None:
+            background.add_task(zap_foto.enviar_em_segundo_plano, linha.id)
     return await _linha_out(session, linha.id)
 
 
@@ -861,9 +878,10 @@ async def trocar_simbolo_da_linha(
     linha_id: str,
     file: Annotated[UploadFile, File(...)],
     session: Sessao,
+    background: BackgroundTasks,
     user: Admin,  # noqa: ARG001
 ) -> LinhaZapOut:
-    return await _trocar_simbolo_linha(linha_id, file, session)
+    return await _trocar_simbolo_linha(linha_id, file, session, background)
 
 
 @router_numeros.post("/numeros/{linha_id}/simbolo", response_model=LinhaZapOut)
@@ -871,9 +889,22 @@ async def trocar_simbolo_da_linha_post(
     linha_id: str,
     file: Annotated[UploadFile, File(...)],
     session: Sessao,
+    background: BackgroundTasks,
     user: Admin,  # noqa: ARG001
 ) -> LinhaZapOut:
-    return await _trocar_simbolo_linha(linha_id, file, session)
+    return await _trocar_simbolo_linha(linha_id, file, session, background)
+
+
+@router_numeros.post("/numeros/{linha_id}/foto", response_model=LinhaZapOut)
+async def reenviar_foto_da_linha(linha_id: str, session: Sessao, user: Admin) -> LinhaZapOut:  # noqa: ARG001
+    """M-861 "Reenviar": a foto do perfil na Meta deste número (chave desligada: 409, nada vai)."""
+    try:
+        await zap_foto.enviar(session, linha_id)
+    except zap_linhas.Recusa as exc:
+        await session.rollback()
+        raise _recusa_linha(exc) from None
+    linha = await zap_linhas.obter(session, linha_id)
+    return await _linha_out(session, linha.id)
 
 
 @router_numeros.delete("/numeros/{linha_id}/simbolo", response_model=LinhaZapOut)

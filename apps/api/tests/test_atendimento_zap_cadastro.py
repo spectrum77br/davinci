@@ -1247,6 +1247,7 @@ async def test_tela_lista_tudo_sem_segredo(client, cadastro, db, admin, zap):
         "cadastro": True,
         "producao": False,
         "lista_de_teste": False,
+        "foto_perfil": False,
     }
     (a,) = t["apps"]
     assert a["app_id"] == APP_ID and a["webhook_url"].endswith(f"/whatsapp/{APP_ID}")

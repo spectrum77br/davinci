@@ -209,7 +209,20 @@ def linha_out(ctx: Contexto, linha: AtendimentoZapLinha) -> dict[str, Any]:
         "tem_meta": numero is not None,
         "numero_ref": numero.id if numero else None,
         "no_celular": linha.telefone in ctx.no_celular,
+        "foto": _foto(linha, numero, ctx.marca_por_tel.get(linha.telefone)),
     }
+
+
+def _foto(linha, numero, marca) -> dict[str, Any]:
+    """M-861: o estado da coluna "Foto no WhatsApp" (a imagem: o logo da marca ou o símbolo)."""
+    from app.services.atendimento import zap_foto
+
+    tem = bool(marca.logo_mime) if marca is not None else bool(linha.simbolo_mime)
+    # O logo da marca não tem data própria: a troca no meio do envio é coberta pelo reenvio.
+    em = None if marca is not None else linha.simbolo_em
+    return zap_foto.estado(
+        linha, tem_meta=numero is not None, tem_imagem=tem, imagem_em=em
+    )
 
 
 async def obter(

@@ -14,7 +14,17 @@ from typing import Annotated
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +44,7 @@ from app.schemas.marcas import (
 from app.schemas.segments import _slugify
 from app.security.cipher import decrypt, encrypt
 from app.services import marca_listas
+from app.services.atendimento import zap_foto
 from app.services.excluir_varios import LoteIn, responder_lote
 
 logger = structlog.get_logger()
@@ -514,6 +525,7 @@ async def put_marca_logo(
     marca_id: UUID,
     file: Annotated[UploadFile, File(...)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    background: BackgroundTasks,
     _u: Annotated[User, Depends(_edit)],
 ) -> MarcaOut:
     """Sobe/troca o logo (png/jpeg/webp/gif, ≤ 1 MB). O tipo vem dos magic
@@ -533,6 +545,11 @@ async def put_marca_logo(
     await session.commit()
     await session.refresh(m)
     logger.info("marca_logo_atualizado", marca_id=str(marca_id), mime=mime, bytes=len(raw))
+    # M-861: o fone da marca é número ligado → a foto do perfil vai sozinha depois da resposta.
+    if zap_foto.ligado():
+        linha_id = await zap_foto.linha_da_marca(session, m)
+        if linha_id is not None:
+            background.add_task(zap_foto.enviar_em_segundo_plano, linha_id)
     return await _out(session, m)
 
 
