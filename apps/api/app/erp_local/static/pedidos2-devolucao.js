@@ -397,7 +397,8 @@ function pdvDadosDaPeca(c,x){
 function pdvCorpoEnvio(c){
  if(c.modo==='peca'){
   const pecas=c.pecas.map(x=>({peca:pdvPecaRef(x.info),...pdvDadosDaPeca(c,x)}));
-  return {de:Number(c.de),para:Number(c.para),observacao:c.observacao.trim()||null,...(c.uma?{peca:pdvPecaRef(c.pecas[0].info)}:{}),pecas};
+  // A Entrada que ficou em dúvida (503 com `retomar`) volta no Salvar seguinte: o Estoque não lança +1 de novo.
+  return {de:Number(c.de),para:Number(c.para),observacao:c.observacao.trim()||null,...(c.uma?{peca:pdvPecaRef(c.pecas[0].info)}:{}),pecas,...(c.retomar?{retomar:c.retomar}:{})};
  }
  const video=c.chegou===true?(pdvVideoGravado(c.previa)||(pvLinkOk(c.video.trim())?c.video.trim():null)):null;
  return {responsavel_id:c.resp,chegou:c.chegou,video,o_que_aconteceu:c.chegou===false?c.aconteceu:null,
@@ -416,7 +417,7 @@ async function pdvPost(url,body,scope){
  if(r.status===401)texto='Sua sessão terminou. Entre de novo no DaVinci.';
  else if(r.status===403)texto=d?.detail?.message||'Você não tem acesso a esta ação.';
  else texto=davinciErrorText(d,r.status,true);
- const erro=actionError(texto,texto===actionUncertain);erro.code=d?.detail?.code||'';throw erro;
+ const erro=actionError(texto,texto===actionUncertain);erro.code=d?.detail?.code||'';erro.retomar=d?.detail?.retomar||null;throw erro;
 }
 // A linha acompanha sem reler: a Situação (e o nome dela) e a data na coluna Devolução.
 function pdvNaLinha(c,r){
@@ -449,6 +450,8 @@ async function pdvSalvar(c){
   else if(typeof pvPainel!=='undefined'&&pvPainel?.tipo==='situacoes'&&pvNumeroDe(pvPainel.venda)===c.numero&&typeof pvLerSituacoes==='function')pvLerSituacoes(pvPainel);
  }catch(err){
   c.busy=false;
+  // Só a última recusa vale: sem `retomar` nela, o próximo Salvar vai com chave nova (a Entrada foi desfeita).
+  if(c.modo==='peca')c.retomar=err.retomar||null;
   if(!d.isConnected){d.dataset.busy='';message(err.message,true);return;}
   pdvErro(c,err.message);pdvDesenhar(c,'[data-pdv-salvar]');
  }

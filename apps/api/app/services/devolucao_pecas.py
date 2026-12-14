@@ -121,6 +121,7 @@ class PecaRecusada(Exception):  # noqa: N818 — nome do domínio
         self.status = status
         self.code = code
         self.duvida: str | None = None
+        self.duvida_chave: str | None = None
         self.message = message or MSG.get(code, code)
         super().__init__(code)
 
@@ -852,6 +853,7 @@ async def _entrada(sku: str, observacao: str, chave: str) -> None:
             f"{MSG['estoque_fora']} Confira em Estoque › Movimentação se entrou 1 em {sku}.",
         )
         recusa.duvida = sku  # a resposta não veio: pode ter entrado (não é desfeita às cegas)
+        recusa.duvida_chave = chave  # o reenvio da janela (`retomar`) usa a MESMA chave: sem +1
         raise recusa from e
     if r.status_code >= 500:
         raise PecaRecusada(503, "estoque_fora")
@@ -919,7 +921,27 @@ async def _desfazer(
         reabilitados=list(reabilitados),
         erro=type(erro).__name__,
     )
-    return PecaRecusada(base.status, base.code, " ".join(partes))
+    out = PecaRecusada(base.status, base.code, " ".join(partes))
+    out.duvida = getattr(erro, "duvida", None)
+    out.duvida_chave = getattr(erro, "duvida_chave", None)
+    return out
+
+
+def _chave_retomada(
+    retomar: Mapping[str, Any] | None, numero: str, chave_venda: str, sku: str | None
+) -> str | None:
+    """A chave da Entrada que ficou em dúvida (o Estoque não respondeu, `duvida_chave`), quando o
+    reenvio da janela a devolve em `retomar` e ela é desta peça e deste código: a mesma chave faz o
+    Estoque devolver o que já fez, sem +1. Qualquer outra coisa: None (chave nova, como antes)."""
+    if not retomar or not sku:
+        return None
+    k = str(retomar.get("chave") or "")
+    if str(retomar.get("sku") or "") != sku or not 0 < len(k) <= 200:
+        return None
+    resto = k.removeprefix(f"devolucao-peca:{numero}:{chave_venda}:")
+    if resto == k or not re.fullmatch(r"[0-9a-f]{12}", resto):
+        return None
+    return k
 
 
 async def _reabilitar(codigo: str) -> None:
@@ -1402,6 +1424,7 @@ async def gravar_peca(
     usuario_nome: str | None = None,
     user: User | None = None,
     confirmar: bool = False,
+    retomar: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Grava UMA peça (o POST de situação da parte E): `gravar_pecas` com uma peça. Devolve o dict
     do recalcular_pedido + "peca" + "chamado"."""
@@ -1423,6 +1446,7 @@ async def gravar_peca(
         usuario_nome=usuario_nome,
         user=user,
         confirmar=confirmar,
+        retomar=retomar,
     )
     pecas = out.pop("pecas")
     return {**out, "peca": pecas[0]}
@@ -1438,6 +1462,7 @@ async def gravar_pecas(
     usuario_nome: str | None = None,
     user: User | None = None,
     confirmar: bool = False,
+    retomar: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Grava VÁRIAS peças numa gravação só (o "Peça: todas" da parte E): tudo ou nada. Cada item:
     {"peca_id" (id ou chave), "situacao_id", "fabrica", "servicos", "armazem", "produto_veio"}.
@@ -1446,7 +1471,8 @@ async def gravar_pecas(
     pela parte F. Todas as recusas vêm ANTES de mexer no Estoque; erro depois = as Entradas desta
     gravação são desfeitas. `confirmar=True` (o que a rota usa): o commit é aqui dentro. Sem ele,
     quem chama dá o commit (e o rollback na recusa). Devolve o dict do recalcular_pedido +
-    "pecas" (formato do GET) + "chamado"."""
+    "pecas" (formato do GET) + "chamado". `retomar` ({chave, sku}, o que a recusa em dúvida
+    devolveu): a Entrada daquela peça e daquele código usa a mesma chave (sem +1 no reenvio)."""
     numero = (numero or "").strip()
     if not itens:
         raise PecaRecusada(422, "falta", "as peças.")
@@ -1549,7 +1575,10 @@ async def gravar_pecas(
                 existentes.append(pl.produto_veio_sku)
                 pl.entrada_sku = codigo_da_entrada(pl.produto_veio_sku, pl.armazem or GERAL, centro)
             if pl.entrada_sku:
-                k = f"devolucao-peca:{numero}:{chave_venda}:{lote}"
+                k = (
+                    _chave_retomada(retomar, numero, chave_venda, pl.entrada_sku)
+                    or f"devolucao-peca:{numero}:{chave_venda}:{lote}"
+                )
                 await _entrada(pl.entrada_sku, obs_mov, k)
                 feitas.append((pl.entrada_sku, k))
         rows = []

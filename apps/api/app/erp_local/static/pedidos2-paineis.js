@@ -255,6 +255,8 @@ async function pvMudarConfirmar(){
   // A lista acompanha sem ser relida: a venda aberta e a célula da Situação dela.
   const nova=pvMudarAplicar(p,r,destino);
   message(alvo.peca?`Peça ${alvo.peca.codigo} do pedido ${p.venda.number||n} mudada para ${destino.nome||destino.id}.`:`Situação do pedido ${p.venda.number||n} mudada para ${nova.nome||nova.id}.`);
+  // O chamado da parte C deu erro no sistema: a frase dela (a peça ficou gravada).
+  if(r?.chamado?.acao==='erro'&&r.chamado.texto)message(String(r.chamado.texto),true);
  }catch(e){
   m.enviando=false;m.confirmando=false;
   if(pvPainel===p){pvPainelDesenhar();pvLerSituacoes(p);}

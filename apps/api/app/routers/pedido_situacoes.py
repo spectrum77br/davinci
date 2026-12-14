@@ -45,13 +45,15 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.erp import require_erp_pedidos
-from app.models import User
+from app.models import BlingOrder, User
+from app.services import chamados as chamados_svc
+from app.services import chamados_cobranca, pedido_alteracoes, pedido_transicoes
 from app.services import devolucao_pecas as dp
-from app.services import pedido_alteracoes, pedido_transicoes
 from app.services import pedido_situacao_historico as historico
 from app.services import pedido_situacao_manual as manual
 from app.services.atendimento import troca
@@ -158,7 +160,15 @@ async def _pecas_do_painel(session: AsyncSession, numero: str, *, pode: bool) ->
     out: list[dict] = []
     if not await _tem_pecas_deste(session, numero):
         return out
-    for pc in await dp.pecas_salvas(session, numero):
+    salvas = await dp.pecas_salvas(session, numero)
+    # M-837, item 1: a peça que cobra mostra o chamado da parte C ("· chamado aberto/encerrado").
+    estado = None
+    if any((pc.get("valor_cobrar") or 0) > 0 for pc in salvas):
+        estado = await _estado_do_chamado(session, numero)
+    for pc in salvas:
+        detalhe = pc.get("detalhe") or ""
+        if estado and (pc.get("valor_cobrar") or 0) > 0:
+            detalhe = f"{detalhe} · chamado {estado}" if detalhe else f"chamado {estado}"
         sid = (pc.get("situacao") or {}).get("id")
         destinos = await _destinos_da_peca(session, sid) if pode else []
         motivo = None
@@ -172,13 +182,35 @@ async def _pecas_do_painel(session: AsyncSession, numero: str, *, pode: bool) ->
                 "codigo": pc.get("codigo"),
                 "nome": pc.get("nome"),
                 "situacao": pc.get("situacao"),
-                "detalhe": pc.get("detalhe") or "",
+                "detalhe": detalhe,
                 "chegou": pc.get("chegou"),
                 "destinos": destinos,
                 "motivo": motivo,
             }
         )
     return out
+
+
+async def _estado_do_chamado(session: AsyncSession, numero: str) -> str | None:
+    """ "aberto" ou "encerrado": o chamado da devolução deste pedido (o da parte C, pelo nº do
+    marketplace do pedido de agora ou pelo do sistema). Sem chamado: None (o Detalhe fica como
+    está)."""
+    p = await pedido_alteracoes.pedido_no_sistema(session, numero)
+    mkt = None
+    if p is not None and p.bling_id is not None:
+        mkt = (
+            await session.execute(
+                select(BlingOrder.numeroloja)
+                .where(BlingOrder.numero == numero, BlingOrder.bling_id == p.bling_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    ch = await chamados_cobranca.chamado_do_pedido(session, (mkt or "").strip(), {numero})
+    if ch is None:
+        return None
+    if ch.resolvido or ch.status_plataforma in chamados_svc.STATUS_FINAIS:
+        return "encerrado"
+    return "aberto"
 
 
 def _numero_valido(numero: str) -> str:
@@ -200,6 +232,14 @@ class PecaIn(BaseModel):
     produto_veio: dict[str, Any] | None = None
 
 
+class RetomarIn(BaseModel):
+    """A Entrada que ficou em dúvida (o Estoque não respondeu): a recusa 503 devolve e a janela
+    manda de volta no Salvar seguinte, para o Estoque não lançar +1 de novo."""
+
+    chave: str = Field(..., min_length=1, max_length=200)
+    sku: str = Field(..., min_length=1, max_length=80)
+
+
 class MudarSituacaoIn(BaseModel):
     de: int = Field(..., ge=1)
     para: int = Field(..., ge=1)
@@ -207,15 +247,35 @@ class MudarSituacaoIn(BaseModel):
     # M-837: uma peça (id ou chave; `de` é a situação dela) e/ou os dados da janela.
     peca: str | None = Field(None, max_length=200)
     pecas: list[PecaIn] | None = Field(None, max_length=100)
+    retomar: RetomarIn | None = None
 
 
 def _recusa(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status, detail={"code": code, "message": message})
 
 
+_SALVE_DE_NOVO = "Pode salvar de novo nesta janela: a entrada em dúvida não entra duas vezes."
+
+
+def _recusa_da_peca(e: dp.PecaRecusada) -> HTTPException:
+    """A recusa da B; a da Entrada em dúvida leva `retomar` (a chave e o código) para a janela
+    mandar de volta no Salvar seguinte."""
+    chave, sku = getattr(e, "duvida_chave", None), getattr(e, "duvida", None)
+    if not (chave and sku):
+        return _recusa(e.status, e.code, e.message)
+    return HTTPException(
+        e.status,
+        detail={
+            "code": e.code,
+            "message": f"{e.message.rstrip()} {_SALVE_DE_NOVO}",
+            "retomar": {"chave": chave, "sku": sku},
+        },
+    )
+
+
 async def _mudar_pecas(
     session: AsyncSession, numero: str, body: MudarSituacaoIn, user: User
-) -> None:
+) -> dict | None:
     """M-837: grava a peça escolhida (ou as peças da janela) pelo serviço da parte B.
 
     Com `confirmar=True` (contrato v5/v6): o commit fica dentro do serviço, e um erro depois de
@@ -302,8 +362,9 @@ async def _mudar_pecas(
         }
 
     quem = {"usuario_id": usuario_id, "usuario_nome": usuario_nome, "user": user}
+    retomar = body.retomar.model_dump() if body.retomar else None
     if body.peca:
-        await dp.gravar_peca(
+        out = await dp.gravar_peca(
             session,
             numero,
             alvos[0]["id"],
@@ -311,16 +372,20 @@ async def _mudar_pecas(
             observacao=obs,
             **quem,
             confirmar=True,
+            retomar=retomar,
         )
     else:
-        await dp.gravar_pecas(
+        out = await dp.gravar_pecas(
             session,
             numero,
             [{"peca_id": pc["id"], **_item(pc)} for pc in alvos],
             observacao=obs,
             **quem,
             confirmar=True,
+            retomar=retomar,
         )
+    # O que o gancho da parte C fez (a frase dela, inclusive o "erro", vai para a tela).
+    return (out or {}).get("chamado")
 
 
 @router.post("/{numero}/situacao")
@@ -338,15 +403,15 @@ async def mudar_situacao(
     # M-837: a peça (ou as peças da janela) grava pelo serviço da parte B.
     if body.peca or body.pecas:
         try:
-            await _mudar_pecas(session, numero, body, user)
+            chamado = await _mudar_pecas(session, numero, body, user)
         except dp.PecaRecusada as e:
             await session.rollback()  # nada gravado; solta a trava do pedido
-            raise _recusa(e.status, e.code, e.message) from e
+            raise _recusa_da_peca(e) from e
         except HTTPException:
             await session.rollback()
             raise
         await session.commit()
-        return await _resposta(session, numero)
+        return {**await _resposta(session, numero), "chamado": chamado}
     # M-837: o pedido com peças só muda pelas peças (o caminho de sempre compara com o Bling, onde
     # ele segue em Aguardando, e desfaria a situação das peças).
     if await _tem_pecas_deste(session, numero):

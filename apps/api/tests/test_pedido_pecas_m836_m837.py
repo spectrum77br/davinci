@@ -149,7 +149,9 @@ async def test_painel_mostra_as_pecas_com_os_destinos_de_cada_uma(cena, quadro, 
         ("a003", "Resolvido"),
         ("a004", "Perdimento"),
     ]
-    assert _peca(p, "a004")["detalhe"] == "cobrado R$ 65,00 (custo)"
+    # M-837, item 1: a peça que cobra mostra o chamado da parte C.
+    assert _peca(p, "a004")["detalhe"] == "cobrado R$ 65,00 (custo) · chamado aberto"
+    assert _peca(p, "a003")["detalhe"] == "+1 no .pi"  # não cobra: sem o chamado
     # A peça em Manutenção só sai pelo Finalizar: destinos travados, com a frase.
     dg060 = _peca(p, "dg060")
     assert dg060["motivo"] == "Finalize esta peça em Pedidos › Manutenção."
@@ -483,6 +485,102 @@ async def test_numero_repetido_de_outro_ano_nao_pega_as_pecas(
     r = await _mudar(client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": dp.PROBLEMAS})
     assert r.status_code == 200, r.text
     assert chamadas == [(dp.PERDIMENTO, dp.PROBLEMAS)]
+
+
+async def test_entrada_em_duvida_o_reenvio_com_retomar_nao_poe_mais_um(
+    cena, quadro, client, db, monkeypatch
+):
+    """Conferência no ar (14/12 01:35): o Estoque não responde nas 2 tentativas, mas a Entrada
+    entrou. A recusa 503 devolve `retomar` (a chave e o código); o Salvar seguinte com ele usa a
+    MESMA chave e o Estoque devolve o que já fez: +1 uma vez só."""
+    import httpx
+
+    from app.services import devolucao_erp
+
+    numero = await _shopee_salvo(cena, client)
+    a004 = _peca(await _painel(client, cena.harry, numero), "a004")
+    erp, sem_resposta = cena.erp, {"n": 2}
+
+    def _estoque(request):
+        resposta = erp(request)  # o Estoque faz (ou devolve o que já fez)...
+        if request.url.path.endswith("/estoque/entradas") and sem_resposta["n"] > 0:
+            sem_resposta["n"] -= 1
+            raise httpx.ReadTimeout("sem resposta", request=request)  # ...e a resposta não volta
+        return resposta
+
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", httpx.MockTransport(_estoque))
+    corpo = {
+        "de": dp.PERDIMENTO,
+        "para": dp.RESOLVIDO,
+        "peca": a004["id"],
+        "pecas": [{"peca": a004["id"], "armazem": ".pi"}],
+    }
+    antes = len(erp.entradas)
+    r = await _mudar(client, cena.harry, numero, corpo)
+    assert r.status_code == 503, r.text
+    det = r.json()["detail"]
+    assert det["retomar"]["sku"] == "a004.pi"
+    assert "Confira em Estoque › Movimentação se entrou 1 em a004.pi" in det["message"]
+    assert "Pode salvar de novo nesta janela" in det["message"]
+    assert len(erp.entradas) == antes + 1  # entrou, mas o DaVinci não gravou nada
+    assert _peca(await _painel(client, cena.harry, numero), "a004")["situacao"]["id"] == (
+        dp.PERDIMENTO
+    )
+    r = await _mudar(client, cena.harry, numero, {**corpo, "retomar": det["retomar"]})
+    assert r.status_code == 200, r.text
+    assert len(erp.entradas) == antes + 1  # o reenvio não lançou de novo
+    assert _peca(r.json(), "a004")["situacao"]["id"] == dp.RESOLVIDO
+    # O `retomar` só vale para a peça e o código dele: outro código = chave nova, como antes.
+    k = det["retomar"]["chave"]
+    assert dp._chave_retomada({"chave": k, "sku": "a004.pi"}, numero, k.split(":")[2], "a004.pi")
+    assert dp._chave_retomada({"chave": k, "sku": "a004.pi"}, numero, "outra#1", "a004.pi") is None
+    assert dp._chave_retomada({"chave": k, "sku": "a004.cd"}, numero, k.split(":")[2], "a004.cd")
+    assert (
+        dp._chave_retomada({"chave": k, "sku": "a004.pi"}, numero, k.split(":")[2], "a004.cd")
+        is None
+    )
+    assert (
+        dp._chave_retomada(
+            {"chave": k + ":desfaz", "sku": "a004.pi"}, numero, k.split(":")[2], "a004.pi"
+        )
+        is None
+    )
+
+
+async def test_a_resposta_traz_o_chamado_e_o_erro_da_parte_c(cena, quadro, client, db, monkeypatch):
+    """Costura com a C: o POST /situacao devolve o `chamado` do gancho; a C caindo não desfaz a
+    peça e a resposta leva a frase dela (acao "erro") para o painel mostrar."""
+    from app.services import chamados_cobranca as cc
+
+    numero = await _shopee_salvo(cena, client)
+    a004 = _peca(await _painel(client, cena.harry, numero), "a004")
+    r = await _mudar(
+        client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": dp.PROBLEMAS, "peca": a004["id"]}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["chamado"]["acao"] in ("igual", "refeito"), r.json()["chamado"]
+
+    async def _caiu(*_a, **_k):
+        raise RuntimeError("a C caiu")
+
+    monkeypatch.setattr(cc, "cobrar_devolucao", _caiu)
+    db.add(
+        PedidoTransicao(
+            origem_situacao_id=dp.PROBLEMAS,
+            destino_situacao_id=dp.PERDIMENTO,
+            estornar_contas=False,
+            estornar_estoque=False,
+            lancar_estoque=False,
+            ativa=True,
+        )
+    )
+    await db.commit()
+    r = await _mudar(
+        client, cena.harry, numero, {"de": dp.PROBLEMAS, "para": dp.PERDIMENTO, "peca": a004["id"]}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["chamado"]["acao"] == "erro" and r.json()["chamado"]["texto"] == cc.FALHOU
+    assert _peca(r.json(), "a004")["situacao"]["id"] == dp.PERDIMENTO  # a peça ficou gravada
 
 
 async def test_resolver_do_painel_de_devolucoes_recusa_pedido_com_pecas(
