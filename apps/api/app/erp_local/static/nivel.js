@@ -76,9 +76,10 @@ const erpRotaDeAnuncios=c=>ERP_ROTAS_ANUNCIOS.includes(c)||ERP_ROTAS_ANUNCIOS_RE
 // Tirar produto (routers/pedido_alteracoes). Nada do ERP.
 const ERP_ROTAS_PEDIDO_PRODUTOS_RE=/^\/api\/pedidos-venda\/[0-9]{1,20}\/(?:alteracoes|produtos-com-estoque|trocar-produto|incluir-produto|tirar-produto)$/;
 const erpRotaDePedidoProdutos=c=>c==='/api/pedidos-consulta/resumo'||ERP_ROTAS_PEDIDO_PRODUTOS_RE.test(c);
-// 13/12/2026 (dono: a subaba Envios Melhor Envio da tela Pedidos, pedidos2-melhor-envio.js): só para quem abre a
-// Pedidos e tem a linha "Pedidos — Envios Melhor Envio" dos grupos. LER (GET) com "ver": a lista, o formulário de um
-// pedido e o remetente padrão. GRAVAR com "editar": o formulário (PUT …/<pedido>), o remetente padrão (PUT …/remetente)
+// 13/12/2026 (dono: a etiqueta do envio próprio pelo Melhor Envio; desde 14/12/2026 no painel "Envio do pedido" da
+// Pedidos, pedidos2-melhor-envio.js, sem a subaba): só para quem abre a Pedidos e tem a linha "Pedidos — Envios Melhor
+// Envio" dos grupos. LER (GET) com "ver": a lista (a rota continua no DaVinci; a tela não a usa mais), o formulário de
+// um pedido e o remetente padrão. GRAVAR com "editar": o formulário (PUT …/<pedido>), o remetente padrão (PUT …/remetente)
 // e as etapas cotar, autorizar, carrinho, gerar, imprimir e rastreio; comprar, com a linha "comprar" (gasta o saldo);
 // cancelar, com "excluir". 14/12/2026: a etiqueta guardada no DaVinci (GET …/<pedido>/etiqueta, com a DANFE) com
 // "ver"; o aviso à Amazon de novo (POST …/<pedido>/avisar-amazon) com "editar". O DaVinci confere tudo de novo
@@ -173,8 +174,8 @@ function erpPessoaDe(me){
   // subaba não aparece; no Pedidos inteiro ela aparece sempre e, sem "editar", só lê.
   logistica:me?.role==='admin'||me?.permissions?.logistica?.view===true,
   logisticaEdita:me?.role==='admin'||me?.permissions?.logistica?.view===true&&me?.permissions?.logistica?.edit===true,
-  // 13/12/2026: a subaba Envios Melhor Envio da Pedidos (as linhas "Pedidos — Envios Melhor Envio" e "… comprar a
-  // etiqueta" do cadastro de grupos; o administrador sempre). "editar" e "excluir" valem com qualquer caixinha da
+  // 13/12/2026: a etiqueta do Melhor Envio no painel do Envio da Pedidos (as linhas "Pedidos — Envios Melhor Envio" e
+  // "… comprar a etiqueta" do cadastro de grupos; o administrador sempre). "editar" e "excluir" valem com qualquer caixinha da
   // linha marcada (como routers/melhor_envio_envios.pode); comprar precisa também da linha de cima.
   ...erpMelhorEnvioDe(me),
   // M-718 (10/12/2026): a aba Estoque › Gerente (a regra é a do gerente.js, gerentePodeDe). M-823 (Eduardo

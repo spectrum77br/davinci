@@ -63,9 +63,10 @@ const pvSemLayout=()=>pvConsulta()&&pvDoGrupo().semLayout;
 const pvImprime=()=>!pvConsulta()||erpPessoa?.imprime===true;
 // 10/12/2026 (migração do Controle de Estoque): as colunas que eram de lá (Imprimir, Status na plataforma, Envio e
 // Chamado) só para quem tem o Controle de Estoque "ver" (o pessoal do estoque; o servidor:
-// deps.erp.require_pedidos_do_estoque). Quem tem só o erp_pedidos dos grupos segue como em 09/12.
+// deps.erp.require_pedidos_do_estoque). Quem tem só o erp_pedidos dos grupos segue como em 09/12. 14/12/2026: o Envio
+// também para quem tem a linha Envios Melhor Envio dos grupos (a etiqueta se faz no painel que abre nele).
 const PV_DO_ESTOQUE=new Set(['imprimir','status','envio','chamado']);
-const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime());
+const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime()||key==='envio'&&erpPessoa?.melhorEnvio===true);
 // 02/12/2026: o Pedidos ganhou duas vistas, "Todos os pedidos" (a lista) e "Pedidos Flex" (flex-pedidos.js).
 // 03/12/2026 (pedido do dono: "tiraremos pedidos flex dali"): a aba SAIU da tela. O que importa do Flex abre
 // no painel do Envio (pedidos2-paineis.js) e no filtro Situação (pvFlexOpcoes). A vista continua no código,
@@ -90,9 +91,7 @@ function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='un
 // (pvAbrirSubaba). O sino do Gerente (gerente.js) e o ?subaba=reembolsos continuam abrindo as deles.
 // pvOnList (a lista à vista) vale só na Pedidos: o que chega da lista ou do DaVinci com outra subaba aberta não
 // redesenha a tela, e os cliques da lista não agem lá.
-// 13/12/2026 (dono: "uma sub aba de envios melhor envio"): Envios Melhor Envio (pedidos2-melhor-envio.js), na ordem
-// alfabética depois do Gerente.
-const PV_SUBABAS=[['gerente','Gerente'],['melhorenvio','Envios Melhor Envio'],['logistica','Logística'],['manutencao','Manutenção'],['pedidos','Pedidos'],['reembolsos','Reembolsos']];
+const PV_SUBABAS=[['gerente','Gerente'],['logistica','Logística'],['manutencao','Manutenção'],['pedidos','Pedidos'],['reembolsos','Reembolsos']];
 let pvSubaba=null;
 // 10/12/2026: na consulta, a Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (nivel.js erpPessoaDe).
 const pvComManutencao=()=>!pvConsulta()||erpPessoa?.manutencao===true;
@@ -104,9 +103,6 @@ const pvComReembolsos=()=>(!pvConsulta()||erpPessoa?.reembolsos===true)&&typeof 
 // M-794: a Logística (as regras de status, pedidos2-logistica.js): no Pedidos inteiro, sempre; na consulta, quem tem
 // a Logística "ver" (nivel.js erpPessoaDe: `logistica`). Sem o arquivo, nunca.
 const pvComLogistica=()=>(!pvConsulta()||erpPessoa?.logistica===true)&&typeof plPagina==='function';
-// 13/12/2026: Envios Melhor Envio: no Pedidos inteiro, sempre; na consulta, quem tem a linha "Pedidos — Envios Melhor
-// Envio" dos grupos (nivel.js erpPessoaDe: `melhorEnvio`). Sem o arquivo, nunca.
-const pvComMelhorEnvio=()=>(!pvConsulta()||erpPessoa?.melhorEnvio===true)&&typeof pmePagina==='function';
 const pvOnList=()=>pvNaTela()&&!pvNoFlex()&&pvSubaba==='pedidos';
 // M-724 (10/12/2026, Prévia 136): "Gerente", para quem vê a tela Pedidos (gerente.js: gerenteVisivel). Embaixo, só as
 // Tarefas e o Resumo da Pedidos (a página /gerente?area=pedidos do DaVinci num quadro, gerente.js): sem a barra e
@@ -117,13 +113,11 @@ const pvGerenteVisivel=()=>typeof gerenteVisivel==='function'&&gerenteVisivel('p
 // mesmo, services/gerentes.ve_os_pedidos); a Logística, pvComLogistica; a Manutenção, pvComManutencao (na consulta,
 // só quem tem erp_pedidos "ver"); a Pedidos, sempre; a Reembolsos, pvComReembolsos. Com uma aba só (o pessoal do
 // estoque: só a Pedidos), nem a fileira.
-const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),melhorenvio:()=>pvComMelhorEnvio(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>true,reembolsos:()=>pvComReembolsos()};
+const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>true,reembolsos:()=>pvComReembolsos()};
 const pvSubabasDaPessoa=()=>PV_SUBABAS.filter(([id])=>PV_SUBABA_DA_PESSOA[id]());
 const pvTemSubaba=id=>pvSubabasDaPessoa().some(([s])=>s===id);
 // M-792: a subaba de entrada: o Gerente, se a pessoa o vê; senão, a 1ª que ela vê, na ordem da fileira.
-// 13/12/2026: menos a Envios Melhor Envio (fila do envio próprio, não a tela do dia a dia): quem entrava na Logística
-// ou na Pedidos continua entrando nela.
-const pvSubabaDeEntrada=()=>pvSubabasDaPessoa().find(([id])=>id!=='melhorenvio')?.[0]||'pedidos';
+const pvSubabaDeEntrada=()=>pvSubabasDaPessoa()[0]?.[0]||'pedidos';
 function pvSubabas(){
  const abas=pvSubabasDaPessoa();
  if(abas.length<2)return '';
@@ -133,6 +127,9 @@ function pvSubabas(){
 // passo antigo) vira a de entrada. Com o nível ainda lendo (nivel.js), espera: o Gerente depende dele.
 function pvSubabaDaPessoa(){
  if(typeof erpNivel!=='undefined'&&erpNivel===null)return;
+ // 14/12/2026: a subaba Envios Melhor Envio saiu (a etiqueta se faz no painel do Envio, pedidos2-melhor-envio.js): quem
+ // ainda a tinha guardada cai na Pedidos.
+ if(pvSubaba==='melhorenvio')pvSubaba='pedidos';
  if(!pvSubaba||!pvTemSubaba(pvSubaba))pvSubaba=pvSubabaDeEntrada();
 }
 // M-724: a subaba Gerente: as subabas e, embaixo, o lugar do quadro (gerente.js); nada da barra nem da lista.
@@ -146,7 +143,6 @@ function pvIrParaSubaba(nova){
  if(nova==='manutencao'&&typeof pmEntrar==='function')pmEntrar(); // M-694: a lista é lida de novo ao entrar
  if(nova==='reembolsos'&&typeof prEntrar==='function')prEntrar(); // M-748: idem
  if(nova==='logistica'&&typeof plEntrar==='function')plEntrar(); // M-794: idem
- if(nova==='melhorenvio'&&typeof pmeEntrar==='function')pmeEntrar(); // 13/12/2026: idem
 }
 // Troca de subaba (o clique na fileira): uma que a pessoa não tem não faz nada.
 function pvTrocarSubaba(nova){
@@ -1255,9 +1251,11 @@ function pvCell(c,s,key){
   }
   case 'envio':{
    const e=pvEnvioOf(s);if(!e)return `<td>${pvDash}</td>`;
-   if(pvConsulta())return `<td class="pv-envio${e.modo==='flex'?' is-flex':''}${e.fonte==='cadastro'?' is-cadastro':''}"${pvTip(pvEnvioDica(e))}>${esc(e.nome)}</td>`;
+   // 14/12/2026: na consulta, só o envio próprio de quem tem a linha Envios Melhor Envio dos grupos abre o painel.
+   const me=typeof pmeServe==='function'&&pmeServe(s,e);
+   if(pvConsulta()&&!me)return `<td class="pv-envio${e.modo==='flex'?' is-flex':''}${e.fonte==='cadastro'?' is-cadastro':''}"${pvTip(pvEnvioDica(e))}>${esc(e.nome)}</td>`;
    // 03/12/2026: o clique abre o painel "Envio do pedido N" (pedidos2-paineis.js).
-   return `<td class="pv-envio${e.modo==='flex'?' is-flex':''}${e.fonte==='cadastro'?' is-cadastro':''}"><button type="button" class="pv-link pv-envio-botao" data-pv-envio="${esc(key)}" title="${esc(`${pvEnvioDica(e)} — clique para ver o envio, o status e o chamado`)}">${esc(e.nome)}</button></td>`;
+   return `<td class="pv-envio${e.modo==='flex'?' is-flex':''}${e.fonte==='cadastro'?' is-cadastro':''}"><button type="button" class="pv-link pv-envio-botao" data-pv-envio="${esc(key)}" title="${esc(`${pvEnvioDica(e)} — clique para ${me?'ver o envio e fazer a etiqueta':'ver o envio, o status e o chamado'}`)}">${esc(e.nome)}</button></td>`;
   }
   case 'situacao':{
    const name=s.bling_situation!==null&&s.bling_situation!==undefined&&s.bling_situation!==''?String(pvNames()[String(s.bling_situation)]||s.bling_situation):'';
@@ -1394,8 +1392,6 @@ function storeSalesPage(){
  if(pvSubaba==='reembolsos'&&!storeSaleDetail)return prPagina();
  // M-794: a subaba Logística (as regras de status da Logística › Status do DaVinci; pedidos2-logistica.js).
  if(pvSubaba==='logistica'&&!storeSaleDetail)return plPagina();
- // 13/12/2026: a subaba Envios Melhor Envio (a lista de envio próprio e o formulário; pedidos2-melhor-envio.js).
- if(pvSubaba==='melhorenvio'&&!storeSaleDetail)return pmePagina();
  if(pvConsulta()){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
   loadStoreSales();
@@ -1528,8 +1524,6 @@ function pvAfterRender(){
  if(pvSubaba==='reembolsos'){if(typeof pvPainelFechar==='function')pvPainelFechar();if(typeof prDepois==='function')prDepois();return;}
  // M-794: a Logística também (pedidos2-logistica.js).
  if(pvSubaba==='logistica'){if(typeof pvPainelFechar==='function')pvPainelFechar();if(typeof plDepois==='function')plDepois();return;}
- // 13/12/2026: a Envios Melhor Envio também (pedidos2-melhor-envio.js).
- if(pvSubaba==='melhorenvio'){if(typeof pvPainelFechar==='function')pvPainelFechar();if(typeof pmeDepois==='function')pmeDepois();return;}
  const table=document.querySelector('table.pv-grid');
  // 03/12/2026: --pv-outras = as colunas à vista fora o Status. O Status (bling-layout.css) usa só a sobra
  // delas: ligar uma coluna no Layout (a Logística, por exemplo) encolhe o Status em vez de fazer a lista rolar.
@@ -1705,6 +1699,8 @@ document.addEventListener('click',e=>{const aba=e.target.closest('[data-pv-subab
 // Gerente, ou a 1ª que a pessoa vê). Só a mensagem do próprio site, vinda da janela em volta.
 window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==window.parent||window.parent===window||e.data?.tipo!=='erp-entrou-pedidos'||!pvSubaba||pvSubaba===pvSubabaDeEntrada())return;
+ // 14/12/2026: com um envio por salvar no painel (a pessoa foi copiar algo em outra tela), a volta não tira dali.
+ if(typeof pmePendente==='function'&&pmePendente())return;
  pvSubabaDoMenu();if(pvNaTela())pvRender();
 });
 // M-751: a célula Reembolso abre a janela do pedido; depois de Incluir ou Estornar, a soma da página é lida de novo.

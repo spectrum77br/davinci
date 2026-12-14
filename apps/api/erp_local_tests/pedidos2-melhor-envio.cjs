@@ -1,8 +1,10 @@
-// 13/12/2026 (pedido do dono): a subaba Envios Melhor Envio da tela Pedidos do ERP (pedidos2-melhor-envio.js). Com as
-// telas de verdade (os arquivos na ordem do index.html) num navegador de mentira (jsdom), como o
-// pedidos2-logistica-m794.cjs. O DaVinci aqui é de mentira: as rotas /api/pedidos-venda/melhor-envio… respondem como o
+// 14/12/2026 (dono: "nao e para ter uma sub aba ... precisamos fazer tudo na aba que abre em envio proprio"): a etiqueta
+// do Melhor Envio dentro do painel "Envio do pedido" da tela Pedidos do ERP (pedidos2-melhor-envio.js e
+// pedidos2-paineis.js). Com as telas de verdade (os arquivos na ordem do index.html) num navegador de mentira (jsdom).
+// O DaVinci aqui é de mentira: as rotas /api/pedidos-venda/melhor-envio… respondem como o
 // routers/melhor_envio_envios.py (as etapas e as ações de services/melhor_envio_fluxo.acoes). O que se confere: o que a
-// tela manda, na ordem, e o que ela mostra; nenhuma compra sai sem a janela de confirmação.
+// tela manda, na ordem, e o que ela mostra; nenhuma compra sai sem a janela de confirmação; o que foi digitado não se
+// perde e a resposta de um pedido nunca aparece no painel de outro.
 const {test,afterEach}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -57,9 +59,10 @@ const CHAVE='35261212345678000199550010000123451000123456';
 const DEST={name:'Fulana de Tal',document:'12345678909',company_document:'',state_register:'',phone:'11999990000',email:'',postal_code:'01310100',address:'Avenida Paulista',number:'1000',complement:'ap 1',district:'Bela Vista',city:'São Paulo',state_abbr:'SP'};
 const REM={name:'Loja Kia',document:'',company_document:'12345678000199',state_register:'123456789',phone:'1133334444',email:'',postal_code:'09750000',address:'Rua A',number:'10',complement:'',district:'Centro',city:'São Bernardo do Campo',state_abbr:'SP'};
 const PEDIDOS=[
- {numero:'312500',pedido_marketplace:'701-0952121-6741844',data:'2026-12-12T10:00:00-03:00',cliente:'Fulana de Tal',cidade:'São Paulo',uf:'SP',conta:'kia',plataforma:'Amazon',situacao:'Em aberto',total:'199.90',itens:1,rastreio_logistica:null,envio:null},
- {numero:'312400',pedido_marketplace:'702-1752389-4434656',data:'2026-12-11T09:00:00-03:00',cliente:'Beltrano Silva',cidade:'Campinas',uf:'SP',conta:'kia',plataforma:'Amazon',situacao:'Em aberto',total:'89.90',itens:1,rastreio_logistica:null,envio:null},
+ {numero:'312500',pedido_marketplace:'701-0952121-6741844',data:'2026-12-12T10:00:00-03:00',cliente:'Fulana de Tal',conta:'kia',plataforma:'Amazon',situacao:'Em aberto',total:'199.90'},
+ {numero:'312400',pedido_marketplace:'702-1752389-4434656',data:'2026-12-11T09:00:00-03:00',cliente:'Beltrano Silva',conta:'kia',plataforma:'Amazon',situacao:'Em aberto',total:'89.90'},
 ];
+const PROPRIO={modo:'proprio',nome:'Envio próprio',detalhe:null,fonte:'cadastro'};
 
 async function setup(opts={}){
  const me=opts.me||ADMIN;
@@ -68,12 +71,12 @@ async function setup(opts={}){
  // O DaVinci de mentira: os envios por pedido, o que cada etapa responde e as falhas pedidas pelo teste.
  // 14/12/2026: o Imprimir guarda a etiqueta (guardar), traz o rastreio (rastreioNoImprimir) e avisa a Amazon (amazon:
  // 'avisada' | a frase de por que não foi); danfe = a DANFE simplificada já chegou.
- const r={envios:{},falha:{},guardar:opts.guardar!==false,danfe:opts.danfe===true,rastreioNoImprimir:opts.rastreioNoImprimir!==false,amazon:opts.amazon||'Envio de teste (sandbox): a Amazon não é avisada.',ambiente:opts.ambiente||'sandbox',token:opts.token!==false,projetado:opts.projetado===undefined?'35.00':opts.projetado,frete:opts.frete||'32.50',remetente:{dados:plain(REM),faltas:[],atualizado_por:'adm',atualizado_em:'2026-12-12T20:00:00-03:00'}};
+ const r={envios:plain(opts.gravados||{}),falha:{},guardar:opts.guardar!==false,danfe:opts.danfe===true,rastreioNoImprimir:opts.rastreioNoImprimir!==false,amazon:opts.amazon||'Envio de teste (sandbox): a Amazon não é avisada.',ambiente:opts.ambiente||'sandbox',token:opts.token!==false,projetado:opts.projetado===undefined?'35.00':opts.projetado,frete:opts.frete||'32.50',remetente:opts.semRemetente?{dados:{},faltas:['Remetente: Nome','Remetente: CEP'],atualizado_por:null,atualizado_em:null}:{dados:plain(REM),faltas:[],atualizado_por:'adm',atualizado_em:'2026-12-12T20:00:00-03:00'}};
  const cab=()=>({ambiente:r.ambiente,token:r.token,etapas:ETAPAS,pode:podeDe(me)});
  const envioOut=e=>e?{...plain(e),status_nome:NOMES[e.status],acoes:acoesDe(e),valor_a_pagar:e.me_preco||e.frete_cotado||null}:null;
  const detalhe=n=>{const p=PEDIDOS.find(x=>x.numero===n)||{numero:n,pedido_marketplace:'MK-'+n,conta:'kia',plataforma:'Amazon',situacao:'Em aberto'};
   return {...cab(),pedido:{numero:n,pedido_marketplace:p.pedido_marketplace,data:p.data,situacao:p.situacao,conta:p.conta,plataforma:p.plataforma,total:p.total,envio_modo:(opts.envioModo||['proprio'])[0],envio_nome:(opts.envioModo||['','Envio próprio'])[1],preso:r.preso||null,rastreio_logistica:opts.rastreioLogistica||null},
-   sugestao:{servico_id:2,servico_nome:'SEDEX',altura:15,largura:15,comprimento:15,peso:'0.500',valor_declarado:'1000.00',destinatario:plain(DEST),remetente:plain(REM),produtos:[{name:'Mala de bordo',quantity:1,unitary_value:'199.90'}],
+   sugestao:{servico_id:2,servico_nome:'SEDEX',altura:15,largura:15,comprimento:15,peso:'0.500',valor_declarado:'1000.00',destinatario:plain(DEST),remetente:plain(r.remetente.dados),produtos:[{name:'Mala de bordo',quantity:1,unitary_value:'199.90'}],
     nf_chave:CHAVE,nf_numero:'12345',nf_emitente:'LOJA KIA LTDA',frete_projetado:r.projetado,avisos:opts.avisos||[]},
    envio:envioOut(r.envios[n]),acoes:acoesDe(r.envios[n]).filter(a=>!r.preso||!['carrinho','comprar','imprimir'].includes(a)),
    etiqueta_davinci:{guardada:opts.etiquetaDeAntes===true||!!r.envios[n]?.etiqueta_guardada_em,danfe:r.danfe,impressa_em:null},
@@ -83,13 +86,10 @@ async function setup(opts={}){
  const rotas=({u,method,body})=>{
   const p=u.pathname;
   if(p==='/api/auth/me')return resposta(200,me);
-  if(p==='/api/pedidos-consulta/lista')return resposta(200,{items:[],total:0,offset:0,limit:50,situations:{},opcoes:{plataformas:[],contas:[],equipes:[]}});
+  if(p==='/api/pedidos-consulta/lista')return resposta(200,{items:f.vendas,total:f.vendas.length,offset:0,limit:50,situations:{},opcoes:{plataformas:[],contas:[],equipes:[]}});
   if(!p.startsWith(ROTA))return null;
-  if(p===ROTA&&method==='GET'){
-   const filtro=u.searchParams.get('filtro')||'a_fazer';
-   const lista=PEDIDOS.map(x=>({...plain(x),envio:envioOut(r.envios[x.numero])})).filter(x=>filtro==='todos'||!['impressa','postado'].includes(x.envio?.status));
-   return resposta(200,{...cab(),dias:Number(u.searchParams.get('dias')||30),filtro,total:lista.length,pedidos:lista});
-  }
+  if(p===ROTA)return resposta(500,{detail:'a tela não usa mais a lista'});
+  if(r.fora)return resposta(r.fora,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Envios Melhor Envio no DaVinci.'}});
   if(p===`${ROTA}/remetente`){
    if(method==='PUT'){r.remetente={...r.remetente,dados:plain(body?.dados||{}),atualizado_por:me.name};}
    return resposta(200,r.remetente);
@@ -105,6 +105,7 @@ async function setup(opts={}){
    const pede=x=>JSON.stringify([Number(x.servico_id),Number(x.altura),Number(x.largura),Number(x.comprimento),Number(x.peso),Number(x.valor_declarado),x.destinatario?.postal_code,x.remetente?.postal_code]);
    if(['cotado','autorizado'].includes(e.status)&&pede(e)!==pede(body))Object.assign(e,{status:'rascunho',frete_cotado:null,autorizado_em:null});
    Object.assign(e,{servico_id:body.servico_id,servico_nome:body.servico_id===1?'PAC':'SEDEX',altura:body.altura,largura:body.largura,comprimento:body.comprimento,peso:body.peso,valor_declarado:body.valor_declarado,destinatario:body.destinatario,remetente:body.remetente,produtos:body.produtos,nf_chave:body.nf_chave,erro:null});
+   if(body.remetente_padrao)r.remetente={...r.remetente,dados:plain(body.remetente),faltas:[],atualizado_por:me.name};
    e.historico.push({etapa:'formulário salvo',quando:'2026-12-13T23:10:00-03:00',quem:me.name});
    return resposta(200,detalhe(n));
   }
@@ -134,176 +135,324 @@ async function setup(opts={}){
   return resposta(200,detalhe(n));
  };
  const f=fake({rotas});
- if(opts.envios)f.envios={...f.envios,...opts.envios};
+ // As duas primeiras linhas da lista: pedidos da Amazon da Kia, de envio próprio (a 3ª, 311214, é Flex).
+ const base=f.vendas.find(v=>v.bling_number==='311299');
+ f.vendas=[...PEDIDOS.map(x=>({...plain(base),number:x.pedido_marketplace,bling_number:x.numero,channel:'amazon',plataforma:'Amazon',store:'kia',store_id:'loja-kia',buyer:x.cliente,total:x.total})),...f.vendas];
+ f.envios={...f.envios,'312500':PROPRIO,'312400':PROPRIO};
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
  const abertas=[];w.open=(url)=>{abertas.push(url);return null;};
  const st=d.createElement('style');st.textContent=realCss;d.head.append(st);
  w.fetch=(url,options)=>f.handle(url,options);
- w.eval(code+';window.__pme={temSubaba:id=>pvTemSubaba(id),barrados:()=>erpBarrados,subaba:()=>pvSubaba,pessoa:()=>erpPessoa,aberto:()=>pmeAberto};');
+ if(opts.guardado)w.localStorage.setItem(...opts.guardado);
+ if(opts.historico)w.history.replaceState(opts.historico,'');
+ w.eval(code+';window.__pme={barrados:()=>erpBarrados,subaba:()=>pvSubaba,porSubaba:v=>{pvSubaba=v;pvRender();},abrirSubaba:v=>{pvAbrirSubaba(v);},pessoa:()=>erpPessoa,painel:()=>pvPainel,envio:()=>pmeAtual(),pendente:()=>pmePendente(),mexido:()=>pmeMexido(pmeAtual()),redesenhar:()=>{pvPainelDesenhar();},abrirPainel:(t,c)=>{pvPainelAbrir(t,c);},fecharPainel:()=>{pvPainelFechar();}};');
  await settle(20);
  const e={dom,w,d,f,r,abertas};
  e.calls=(p,m)=>f.calls.filter(c=>c.path===p&&(!m||c.method===m));
  e.meCalls=()=>f.calls.filter(c=>c.path.startsWith(ROTA)).map(c=>`${c.method} ${c.path.slice(ROTA.length)||'/'}`);
  e.subabas=()=>[...d.querySelectorAll('#pv-subabas [data-pv-subaba]')].map(b=>`${b.textContent}${b.classList.contains('active')?'*':''}`);
- e.entrar=async()=>{d.querySelector('[data-pv-subaba="melhorenvio"]').click();await settle(20);};
- e.linhas=()=>[...d.querySelectorAll('tr[data-pme-linha]')].map(tr=>tr.dataset.pmeLinha);
- e.abrir=async n=>{d.querySelector(`[data-pme-abrir="${n}"]`).click();await settle(20);};
+ e.entrar=async()=>{d.querySelector('[data-pv-subaba="pedidos"]')?.click();await settle(30);};
+ e.painel=()=>d.getElementById('pv-painel');
+ e.linha=n=>[...d.querySelectorAll('tr[data-pv-row]')].find(tr=>tr.dataset.pvRow.endsWith('|'+(PEDIDOS.find(x=>x.numero===n)?.pedido_marketplace||n)));
+ e.celula=n=>e.linha(n)?.querySelector('td.pv-envio');
+ e.abrir=async n=>{const b=e.celula(n)?.querySelector('button[data-pv-envio]');assert.ok(b,'o Envio do pedido '+n+' na lista');b.click();await settle(30);};
+ e.titulo=()=>d.getElementById('pv-painel-titulo')?.textContent||'';
  e.botoes=()=>[...d.querySelectorAll('[data-pme-botoes] button')].map(b=>b.textContent.trim());
  e.botao=t=>[...d.querySelectorAll('[data-pme-botoes] button')].find(b=>b.textContent.trim().startsWith(t));
  e.clicar=async t=>{const b=e.botao(t);assert.ok(b,'botão: '+t);b.click();await settle(30);};
- e.campo=k=>d.querySelector(`[data-pme-campo="${k}"]`);
+ e.campo=k=>d.querySelector(`#pv-painel [data-pme-campo="${k}"]`);
  e.digitar=async(k,v)=>{const el=e.campo(k);el.value=v;el.dispatchEvent(new w.Event('input',{bubbles:true}));el.dispatchEvent(new w.Event('change',{bubbles:true}));await settle();};
  e.feitas=()=>[...d.querySelectorAll('.pme-etapa.is-feita')].map(li=>li.dataset.pmeEtapa);
  e.atual=()=>d.querySelector('.pme-etapa.is-atual')?.dataset.pmeEtapa||null;
+ e.cartao=k=>(d.querySelector(`#pv-painel [data-pme-cartao="${k}"]`)?.textContent||'').replace(/\u00a0/g,' ');
+ e.resumo=()=>(d.querySelector('[data-pme-lugar="resumo"]')?.textContent||'').replace(/\u00a0/g,' ');
+ e.avisos=()=>[...d.querySelectorAll('#pv-painel .pv-painel-corpo .pme-aviso')].map(p=>p.textContent);
  e.janela=()=>d.querySelector('dialog.pme-dialog');
+ e.naJanela=async sel=>{const b=e.janela().querySelector(sel);assert.ok(b,sel);b.click();await settle(30);};
  e.erro=()=>d.querySelector('[data-pme-erro]')?.textContent||'';
  e.notice=()=>d.getElementById('notice').textContent;
+ e.esc=async()=>{(d.activeElement||d.body).dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();};
  return e;
 }
 
-test('Envios Melhor Envio: for the whole Pedidos the subaba comes right after Gerente (alphabetical, never the entry one); entering reads the envio-próprio list once (90 days, every step); the list has the pattern of the other lists of Pedidos (owner, 13/12/2026: "o mesmo padrão de linhas organizacional do nosso sistema"): search, Plataforma, Contas, Etapa, Data, Layout, Excel, Remetente padrão and the blue Atualizar; the checkbox, Pedido marketplace with copy and the Layout columns; 50 per page with Anterior | Próxima; every filter works on the screen without reading again',async()=>{
- const e=await setup(),{d,w}=e;
- assert.deepEqual(e.subabas(),['Gerente*','Envios Melhor Envio','Logística','Manutenção','Pedidos','Reembolsos']);
- assert.equal(e.calls(ROTA).length,0,'nada lido antes de entrar');
- await e.entrar();
- assert.deepEqual(e.subabas(),['Gerente','Envios Melhor Envio*','Logística','Manutenção','Pedidos','Reembolsos']);
- assert.deepEqual(e.meCalls(),['GET /']);assert.equal(e.calls(ROTA)[0].search,'?dias=90&filtro=todos');
- assert.equal(d.getElementById('pv-subabas').nextElementSibling,d.getElementById('pme-bar'));
- // A barra: a mesma ordem e os mesmos botões das outras listas (o Atualizar azul).
- const barra=()=>[...d.querySelectorAll('#pme-bar .catalog-bar-search input,#pme-bar>.catalog-bar-filter>button,#pme-bar>button')].map(b=>b.matches('input')?'busca':b.textContent.trim());
- assert.deepEqual(barra(),['busca','Plataforma','Contas','Etapa (7)','Data','Layout','Excel','Remetente padrão','Atualizar']);
- assert.ok(d.querySelector('#pme-bar [data-pme-reler]').classList.contains('catalog-bar-primary'));
- assert.equal(d.querySelector('[data-pme-busca]').placeholder,'Buscar por número ou nome...');
- assert.equal(d.querySelector('.pme-ambiente').textContent,'Sandbox (teste)');
- assert.equal(d.querySelector('#pme-bar .catalog-bar-count').textContent,'2 pedidos · 0 selecionados');
- // A tabela: a caixinha, o Pedido marketplace (o número do sistema na dica, o copiar) e as colunas do Layout.
- const cabeca=()=>[...d.querySelectorAll('.pme-grid thead th')].map(th=>th.textContent);
- assert.deepEqual(cabeca(),['','Pedido marketplace','Data','Plataforma','Conta','Cliente','Cidade / UF','Situação','Etapa','Frete (R$)','Rastreio','']);
- assert.deepEqual([...d.querySelectorAll('.pme-grid col')].map(c=>c.className),['pv-col-pick','pv-col-pedido_marketplace','pv-col-data','pv-col-plataforma','pv-col-conta','pv-col-cliente','pme-col-cidade','pme-col-situacao','pme-col-etapa','pv-col-total','pme-col-rastreio','pv-col-resto']);
- assert.deepEqual(e.linhas(),['312500','312400']);
- const tr=d.querySelector('tr[data-pme-linha="312500"]');
- assert.deepEqual([...tr.children].map(td=>td.textContent.trim()).filter((_,n)=>n!==3),['','701-0952121-6741844','12/12/2026','kia','Fulana de Tal','São Paulo / SP','Em aberto','A fazer','—','—','']);
- assert.equal(tr.querySelector('.pv-plataforma').title,'Amazon');
- assert.equal(tr.querySelector('.pv-num').title,'No sistema: 312500');
- assert.equal(tr.querySelector('[data-copy]').dataset.copy,'701-0952121-6741844');
- assert.ok(tr.querySelector('input[data-pme-pick="312500"]'));
- assert.equal(d.querySelector('.pv-pager span').textContent,'1–2 de 2');
- assert.ok(d.querySelector('[data-pme-pagina="-1"]').disabled&&d.querySelector('[data-pme-pagina="1"]').disabled);
- // A busca filtra na tela (sem ler de novo), com o foco na busca.
- const buscar=async v=>{const b=d.querySelector('[data-pme-busca]');b.focus();b.value=v;b.dispatchEvent(new w.Event('input',{bubbles:true}));await settle();};
- await buscar('beltrano');
- assert.deepEqual(e.linhas(),['312400']);assert.equal(e.calls(ROTA).length,1);
- assert.equal(d.activeElement,d.querySelector('[data-pme-busca]'),'o foco fica na busca');
- await buscar('');assert.deepEqual(e.linhas(),['312500','312400']);
- const menu=async k=>{d.querySelector(`[data-pme-menu="${k}"]`).click();await settle();};
- const marcar=async(k,v,on=true)=>{const c=d.querySelector(`[data-pme-opcao="${k}"][value="${v}"]`);c.focus();c.checked=on;c.dispatchEvent(new w.Event('change',{bubbles:true}));await settle();};
- // Etapa: abre com as que ainda pedem etiqueta (7 marcadas); "A fazer" desmarcada, nenhum; Marcar todas; Limpar = todas.
- await menu('etapa');
- assert.deepEqual([...d.querySelectorAll('[data-pme-menu-box="etapa"] label')].map(l=>`${l.textContent}${l.querySelector('input').checked?'*':''}`),['A fazer*','Preenchido*','Cotado*','Autorizado*','No carrinho*','Comprado*','Etiqueta gerada*','Impressa','Rastreio','Envio cancelado','Rastreio já na Logística','Pedido cancelado']);
- await marcar('etapa','a_fazer',false);
- assert.deepEqual(e.linhas(),[]);assert.match(d.querySelector('.pme-grid .pv-vazio').textContent,/Nenhum pedido de envio próprio com estes filtros/);
- assert.equal(d.querySelector('[data-pme-menu="etapa"]').textContent.trim(),'Etapa (6)');
- assert.equal(d.activeElement?.dataset.pmeOpcao,'etapa','o foco fica na caixinha');
- d.querySelector('[data-pme-todas="etapa"]').click();await settle();
- assert.equal(d.querySelector('[data-pme-menu="etapa"]').textContent.trim(),'Etapa (12)');assert.deepEqual(e.linhas(),['312500','312400']);
- d.querySelector('[data-pme-nenhuma="etapa"]').click();await settle();
- assert.equal(d.querySelector('[data-pme-menu="etapa"]').textContent.trim(),'Etapa');assert.deepEqual(e.linhas(),['312500','312400'],'nada marcado = todas');
- // Esc fecha o menu; o clique fora também.
- d.querySelector('[data-pme-menu="etapa"]').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();
- assert.equal(d.querySelector('[data-pme-menu-box]'),null);
- // Plataforma e Contas: o nome escrito; a conta tem a busca.
- await menu('plataforma');
- assert.deepEqual([...d.querySelectorAll('[data-pme-menu-box="plataforma"] label')].map(l=>l.textContent),['Amazon']);
- await marcar('plataforma','Amazon');assert.equal(d.querySelector('[data-pme-menu="plataforma"]').textContent.trim(),'Plataforma (1)');
- d.querySelector('.pme-grid').click();await settle();assert.equal(d.querySelector('[data-pme-menu-box]'),null,'o clique fora fecha');
- await menu('conta');assert.ok(d.querySelector('[data-pme-contas-q]'));
- await marcar('conta','kia');assert.deepEqual(e.linhas(),['312500','312400']);
- // Data: o dia da venda (no horário de Brasília).
- await menu('data');
- const de=d.querySelector('[data-pme-data="de"]');de.value='2026-12-12';de.dispatchEvent(new w.Event('change',{bubbles:true}));await settle();
- assert.deepEqual(e.linhas(),['312500']);assert.ok(d.querySelector('[data-pme-menu="data"]').classList.contains('is-filtered'));
- d.querySelector('[data-pme-data-limpar]').click();await settle();assert.deepEqual(e.linhas(),['312500','312400']);
- // Layout: esconder a coluna (guardado no navegador, chave própria) e Marcar todas.
- await menu('layout');
- assert.deepEqual([...d.querySelectorAll('[data-pme-menu-box="layout"] .p2-layout-row')].map(r=>r.textContent),['Data','Plataforma','Conta','Cliente','Cidade / UF','Situação','Etapa','Frete (R$)','Rastreio']);
- assert.ok(d.querySelector('[data-pme-menu-box="layout"] .ordem-alca[data-pme-ordem="cliente"]'),'a alça de mudar a ordem');
- const col=d.querySelector('[data-pme-coluna="cliente"]');col.checked=false;col.dispatchEvent(new w.Event('change',{bubbles:true}));await settle();
- assert.ok(!cabeca().includes('Cliente'));assert.equal(JSON.parse(w.localStorage.getItem('erp.pedidos2.melhorenvio.colunas')).cliente,false);
- d.querySelector('[data-pme-layout-todas]').click();await settle();assert.ok(cabeca().includes('Cliente'));
- // A caixinha e o Excel: os marcados (ou a lista filtrada), Pedido marketplace, o número do sistema e as colunas.
- let planilha=null;w.xlsxWorkbook=(aba,cab,corpo,op)=>{planilha={aba,cab,corpo,op};return new Uint8Array(1);};w.xlsxDownload=nome=>{planilha.nome=nome;};
- const pick=d.querySelector('input[data-pme-pick="312400"]');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));await settle();
- assert.match(d.querySelector('#pme-bar .catalog-bar-count').textContent,/^2 pedidos · 1 selecionado/);
- d.querySelector('[data-pme-excel]').click();await settle();
- assert.equal(planilha.aba,'Envios Melhor Envio');assert.match(planilha.nome,/^envios-melhor-envio-\d{4}-\d{2}-\d{2}\.xlsx$/);
- assert.deepEqual(plain(planilha.cab),['Pedido marketplace','Pedido no sistema','Data','Plataforma','Conta','Cliente','Cidade / UF','Situação','Etapa','Frete (R$)','Rastreio']);
- assert.deepEqual(plain(planilha.corpo),[['702-1752389-4434656','312400','11/12/2026','Amazon','kia','Beltrano Silva','Campinas / SP','Em aberto','A fazer',null,null]]);
- assert.deepEqual(plain(planilha.op.money),[9]);
- // A caixinha e o copiar não abrem o envio; a linha abre.
- pick.click();await settle();d.querySelector('tr[data-pme-linha="312400"] [data-copy]').click();await settle();
- assert.equal(e.w.__pme.aberto(),'');
- // Atualizar lê de novo.
- d.querySelector('[data-pme-reler]').click();await settle(20);assert.equal(e.calls(ROTA).length,2);
- assert.deepEqual([...e.w.__pme.barrados()],[]);
- // Produção: o selo verde.
- const prod=await setup({ambiente:'producao'});await prod.entrar();
- assert.equal(prod.d.querySelector('.pme-ambiente').textContent,'Produção');
- // Sem o token: o aviso, em vermelho.
- const sem=await setup({token:false});await sem.entrar();
- assert.match(sem.d.querySelector('.pme-aviso.is-erro').textContent,/Falta o token do Melhor Envio/);
+test('Melhor Envio in the Envio panel (owner, 14/12/2026: "nao e para ter uma sub aba"): the subaba is gone from the tabs, also for who has the line of the groups; who had it open in the navigation, in a message or in a link falls in Pedidos, never in an empty screen',async()=>{
+ const e=await setup();
+ assert.deepEqual(e.subabas(),['Gerente*','Logística','Manutenção','Pedidos','Reembolsos']);
+ assert.ok(!html.includes('melhorenvio'));
+ // O passo da navegação (o Voltar do navegador, o F5) que ainda diz 'melhorenvio'.
+ e.w.__pme.porSubaba('melhorenvio');await settle(20);
+ assert.equal(e.w.__pme.subaba(),'pedidos');assert.deepEqual(e.subabas(),['Gerente','Logística','Manutenção','Pedidos*','Reembolsos']);
+ assert.ok(e.linha('312500'),'a lista de Pedidos aparece');
+ // O ?subaba=melhorenvio e a mensagem do DaVinci.
+ const l=await setup();l.w.__pme.abrirSubaba('melhorenvio');await settle(30);
+ assert.equal(l.w.__pme.subaba(),'pedidos');assert.ok(l.linha('312500'));
+ const c=await setup({me:ME_COMPRA});assert.deepEqual(c.subabas().map(s=>s.replace('*','')),['Manutenção','Pedidos']);
+ c.w.__pme.porSubaba('melhorenvio');await settle(20);assert.equal(c.w.__pme.subaba(),'pedidos');
+ for(const x of [e,l,c])assert.equal(x.calls(ROTA).length,0,'a lista dos envios não é mais lida');
 });
 
-test('Envios Melhor Envio: a canceled envio does not count in the list — the pedido goes back to "A fazer" (it was vanishing, with the box still to ship), without the old freight and tracking; with a canceled pedido or another tracking code it is "Envio cancelado", off by default',async()=>{
- const e=await setup(),{d}=e;
- const morto=()=>({status:'cancelado',cancelado_em:'2026-12-14T09:00:00-03:00',me_preco:'28.90',frete_cotado:'28.90',rastreio:'AA123456789BR',historico:[]});
- e.r.envios['312500']=morto();e.r.envios['312400']=morto();
- const antes=PEDIDOS[1].situacao;PEDIDOS[1].situacao='Cancelado';
- try{
-  await e.entrar();
-  assert.deepEqual(e.linhas(),['312500']);
-  const linha=n=>d.querySelector(`tr[data-pme-linha="${n}"]`);
-  assert.equal(linha('312500').querySelector('.pme-selo').textContent,'A fazer');
-  assert.doesNotMatch(linha('312500').textContent,/28,90|AA123456789BR/);
-  d.querySelector('[data-pme-menu="etapa"]').click();await settle();
-  d.querySelector('[data-pme-todas="etapa"]').click();await settle();
-  assert.deepEqual(e.linhas(),['312500','312400']);
-  assert.equal(linha('312400').querySelector('.pme-selo').textContent,'Envio cancelado');
- }finally{PEDIDOS[1].situacao=antes;}
-});
-
-test('Envios Melhor Envio: opening a pedido shows the form already filled — SEDEX, 15×15×15 cm, 0,500 kg, R$ 1.000 declared — with the recipient of the pedido, the sender, the NF key and the products; the 8 steps, none done; only Salvar and Cotar frete; the warnings of the answer',async()=>{
+test('Melhor Envio in the Envio panel: one click on "Envio próprio" in the list opens the side panel with everything, with no button in the way — Tipo de envio, Status, Envio and Situação as before and, below them, the steps, the warnings, Pacote, Frete, Destinatário, Remetente, Nota, Produtos; the form already filled (SEDEX, 15×15×15 cm, 0,500 kg, R$ 1.000); Salvar and Cotar frete in the fixed foot; Flex orders are as they were',async()=>{
  const e=await setup({avisos:['A nota foi emitida por outro CNPJ (X) que não o do remetente: confira.']}),{d}=e;
  await e.entrar();await e.abrir('312500');
- assert.deepEqual(e.meCalls(),['GET /','GET /312500']);
- assert.equal(e.w.__pme.aberto(),'312500');
- assert.match(d.querySelector('.pme-topo h2').textContent,/Envio do pedido 312500/);
- assert.match(d.querySelector('.pme-topo p').textContent,/701-0952121-6741844 · kia · Amazon · Em aberto/);
+ assert.deepEqual(e.meCalls(),['GET /312500']);
+ assert.match(e.titulo(),/701-0952121-6741844/);assert.equal(d.querySelectorAll('#pv-painel').length,1);
+ assert.equal(d.querySelector('[data-pme-painel]'),null,'sem botão para abrir');
+ // A ordem: os blocos de hoje e, depois da Situação, o Melhor Envio.
+ const blocos=[...d.querySelectorAll('#pv-painel .pv-grupo-titulo')].map(h=>h.textContent);
+ assert.equal(blocos[0],'Tipo de envio');
+ assert.deepEqual(blocos.slice(blocos.indexOf('Etiqueta do Melhor Envio')),['Etiqueta do Melhor Envio','Pacote','Frete e etiqueta','Destinatário','Remetente','Nota fiscal','Produtos']);
+ assert.ok(e.calls('/api/pedidos-venda/312500/logistica').length===1,'o Status continua sendo lido');
+ assert.equal(d.querySelector('.pme-ambiente').textContent,'Sandbox (teste)');
  assert.equal(e.campo('servico_id').value,'2');assert.equal(e.campo('servico_id').selectedOptions[0].textContent,'SEDEX (Correios)');
  assert.deepEqual(['altura','largura','comprimento','peso','valor_declarado'].map(k=>e.campo(k).value),['15','15','15','0,500','1000,00']);
  assert.equal(e.campo('destinatario.name').value,'Fulana de Tal');assert.equal(e.campo('destinatario.postal_code').value,'01310100');
  assert.equal(e.campo('destinatario.state_register'),null,'o destinatário não tem inscrição estadual');
  assert.equal(e.campo('remetente.company_document').value,'12345678000199');assert.equal(e.campo('remetente.state_register').value,'123456789');
- assert.equal(e.campo('nf_chave').value,CHAVE);assert.match(d.querySelector('[data-pme-cartao="nota"]').textContent,/NF 12345 · LOJA KIA LTDA/);
- assert.match(d.querySelector('[data-pme-cartao="produtos"]').textContent,/Mala de bordo.*1.*R\$\s?199,90/);
+ assert.equal(e.campo('nf_chave').value,CHAVE);assert.match(e.cartao('nota'),/NF 12345 · LOJA KIA LTDA/);
+ assert.match(e.cartao('produtos'),/Mala de bordo.*1.*R\$ 199,90/);
  assert.deepEqual([...d.querySelectorAll('.pme-etapa')].map(li=>li.textContent.replace(/^\d/,'')),['Preenchido','Cotado','Autorizado','No carrinho','Comprado','Etiqueta gerada','Impressa','Rastreio']);
  assert.deepEqual(e.feitas(),[]);assert.equal(e.atual(),null);
+ // Os botões no pé, fora da parte que rola.
  assert.deepEqual(e.botoes(),['Salvar','Cotar frete']);
- assert.match(d.querySelector('[data-pme-cartao="frete"]').textContent,/Frete projetado \(Tabela de Preços\)R\$\s?35,00/);
- assert.match([...d.querySelectorAll('.pme-aviso')].map(p=>p.textContent).join(' '),/outro CNPJ/);
+ const pe=d.querySelector('[data-pme-botoes]').closest('[data-pme-pe]');
+ assert.equal(pe.parentElement,e.painel());assert.equal(pe.previousElementSibling.className,'pv-painel-corpo');
+ assert.equal(e.resumo(),'Ainda não salvo');
+ assert.match(e.cartao('frete'),/Frete projetadoR\$ 35,00 \(Tabela de Preços\)/);
+ assert.match(e.avisos().join(' '),/outro CNPJ/);
  assert.equal(d.querySelector('[data-pme-padrao]'),null,'no padrão, sem o "Voltar ao padrão"');
- // ← Envios volta à lista.
- d.querySelector('[data-pme-voltar]').click();await settle(20);
- assert.deepEqual(e.linhas(),['312500','312400']);assert.equal(e.w.__pme.aberto(),'');
+ // O Flex ao lado: o painel de sempre, sem Melhor Envio nem pé.
+ await e.abrir('2000019863142634');
+ assert.equal(d.querySelector('#pv-painel [data-pme]'),null);assert.equal(d.querySelector('[data-pme-pe]'),null);
+ assert.deepEqual(e.meCalls(),['GET /312500']);
+ // Produção: o selo verde. Sem o token: o aviso em vermelho.
+ const prod=await setup({ambiente:'producao',token:false});await prod.entrar();await prod.abrir('312500');
+ assert.equal(prod.d.querySelector('.pme-ambiente').textContent,'Produção');
+ assert.match(prod.d.querySelector('.pv-painel-corpo .pme-aviso.is-erro').textContent,/Falta o token do Melhor Envio/);
 });
 
-test('Envios Melhor Envio: the whole path — Cotar saves the form and quotes; Autorizar (inside the projected freight) puts it in the cart by itself; Comprar opens the window with the value and nothing is bought before confirming; the purchase brings the label; Imprimir opens the PDF; Buscar rastreio shows the code; the steps light up one by one',async()=>{
+test('Melhor Envio in the Envio panel: an envio already saved (the 314361 of the owner, step Preenchido, saved before this screen) opens as it is — its own numbers, the step, the two warnings, Salvar, Cotar frete and Cancelar envio — and a canceled one shows who canceled',async()=>{
+ const rascunho={status:'rascunho',ambiente:'producao',servico_id:2,servico_nome:'SEDEX',altura:20,largura:16,comprimento:17,peso:'0.700',valor_declarado:'1000.00',destinatario:{...DEST,number:'45'},remetente:{},produtos:[{name:'Mala',quantity:2,unitary_value:'99.95'}],nf_chave:CHAVE,historico:[{etapa:'formulário salvo',quando:'2026-12-14T11:12:00-03:00',quem:'adm'}]};
+ const e=await setup({gravados:{'312500':rascunho},ambiente:'producao',projetado:null,semRemetente:true,avisos:['Frete projetado não encontrado na tela Vendas — informe manualmente.','Sem remetente cadastrado: preencha o remetente (fica guardado como padrão).']}),{d}=e;
+ await e.entrar();await e.abrir('312500');
+ assert.equal(e.atual(),'rascunho');assert.deepEqual(e.botoes(),['Salvar','Cotar frete','Cancelar envio']);
+ assert.deepEqual(['altura','largura','comprimento','peso','destinatario.number','remetente.name'].map(k=>e.campo(k).value),['20','16','17','0,700','45','']);
+ assert.equal(e.avisos().length,2);assert.match(e.resumo(),/^Preenchido$/);assert.match(e.cartao('frete'),/sem frete projetado na conta/);
+ assert.equal(e.w.__pme.pendente(),false,'abrir não conta como mexer');
+ // Sem nenhum remetente padrão: "Guardar como remetente padrão" já marcado (é o que o aviso diz), e só vale preenchido.
+ assert.equal(d.querySelector('[data-pme-guardar]').checked,true);
+ await e.digitar('altura','21');await e.clicar('Salvar');
+ assert.equal(e.calls(`${ROTA}/312500`,'PUT')[0].body.remetente_padrao,false,'em branco não vira o padrão');
+ for(const [k,v] of Object.entries(REM))await e.digitar(`remetente.${k}`,v);
+ await e.clicar('Salvar');
+ const corpo=e.calls(`${ROTA}/312500`,'PUT')[1].body;
+ assert.equal(corpo.remetente_padrao,true);assert.deepEqual(corpo.remetente,REM);
+ assert.equal(d.querySelector('[data-pme-guardar]').checked,false,'já há um padrão: o próximo é escolha da pessoa');
+ const x=await setup({gravados:{'312500':{...rascunho,status:'cancelado',cancelado_em:'2026-12-14T11:30:00-03:00',cancelado_por:'adm'}}});await x.entrar();await x.abrir('312500');
+ assert.match(x.avisos()[0],/Envio cancelado por adm em 14\/12\/2026,? 11:30/);
+});
+
+test('Melhor Envio in the Envio panel: the default sender (there is no list anymore) is seen and changed from the Remetente block — saving it fills the envio whose sender is blank and the link "Preencher com o remetente padrão" brings it when the sender is another; who only sees has no Gravar',async()=>{
+ const e=await setup({semRemetente:true}),{d}=e;
+ await e.entrar();await e.abrir('312500');
+ assert.equal(e.campo('remetente.name').value,'');assert.equal(d.querySelector('[data-pme-usar-padrao]'),null);
+ await e.digitar('destinatario.complement','casa 2');
+ d.querySelector('[data-pme-remetente]').click();await settle(20);
+ assert.match(e.janela().textContent,/Falta: Nome, CEP/);
+ for(const [k,v] of Object.entries(REM))e.janela().querySelector(`[data-pme-rem="${k}"]`).value=v;
+ await e.naJanela('[data-pme-ir]');
+ assert.equal(e.janela(),null);assert.deepEqual(e.calls(`${ROTA}/remetente`,'PUT')[0].body.dados,REM);
+ assert.equal(e.campo('remetente.company_document').value,REM.company_document);
+ assert.equal(e.campo('destinatario.complement').value,'casa 2','o que estava digitado fica');
+ assert.equal(d.querySelector('[data-pme-guardar]').checked,false,'o padrão acabou de ser gravado');
+ assert.match(e.notice(),/Falta salvar o envio/);assert.match(e.resumo(),/mudanças não salvas/);
+ await e.digitar('remetente.name','Outra Loja');
+ const usar=d.querySelector('[data-pme-usar-padrao]');assert.ok(usar);usar.click();await settle();
+ assert.equal(e.campo('remetente.name').value,REM.name);assert.equal(d.querySelector('[data-pme-usar-padrao]'),null);
+ const v=await setup({me:ME_VER});await v.entrar();await v.abrir('312500');
+ const b=v.d.querySelector('[data-pme-remetente]');assert.equal(b.textContent,'Ver o remetente padrão');b.click();await settle(20);
+ assert.equal(v.janela().querySelector('[data-pme-ir]'),null);assert.ok(v.janela().querySelector('[data-pme-rem="name"]').disabled);
+});
+
+test('Melhor Envio in the Envio panel: what is being typed is never lost — a redraw, the refresh of the list, the Status that arrives late and a refusal keep the text, the focus and the cursor; the note "mudanças não salvas" comes and goes; changing the box and clicking a button right after works in the first click',async()=>{
+ const e=await setup(),{d,w}=e;
+ e.f.hold('/api/pedidos-venda/312500/logistica');
+ await e.entrar();await e.abrir('312500');
+ const c=e.campo('destinatario.complement');c.focus();c.value='fundos';c.setSelectionRange(3,3);c.dispatchEvent(new w.Event('input',{bubbles:true}));await settle();
+ assert.equal(e.campo('destinatario.complement'),c,'digitar não redesenha');assert.match(e.resumo(),/mudanças não salvas/);
+ const corpo=d.querySelector('.pv-painel-corpo');corpo.scrollTop=321;
+ e.f.release('/api/pedidos-venda/312500/logistica');await settle(20);
+ const n=e.campo('destinatario.complement');assert.notEqual(n,c,'o Status chegou e o painel foi redesenhado');
+ assert.equal(n.value,'fundos');assert.equal(d.activeElement,n);assert.equal(n.selectionStart,3);assert.equal(d.querySelector('.pv-painel-corpo').scrollTop,321);
+ // O Atualizar da lista (e a leitura de tempos em tempos) não mexe no painel.
+ d.querySelector('#pv-bar [data-pv-reload],#pv-bar .catalog-bar-primary')?.click();await settle(30);
+ assert.equal(e.campo('destinatario.complement').value,'fundos');assert.equal(e.meCalls().length,1,'o formulário não é lido de novo por cima');
+ // Voltou ao que era: a nota some.
+ await e.digitar('destinatario.complement','ap 1');assert.doesNotMatch(e.resumo(),/não salvas/);assert.equal(w.__pme.pendente(),false);
+ // A recusa deixa o que foi digitado.
+ await e.digitar('peso','0,900');assert.ok(d.querySelector('[data-pme-padrao]'),'o "Voltar ao padrão" aparece sem redesenhar');
+ const cotar=e.botao('Cotar frete');e.r.falhaPut=[500,'erro','O DaVinci não respondeu.'];
+ // O campo de número avisa que mudou (change) no aperto do mouse, antes do clique: o botão tem de ser o mesmo.
+ const p=e.campo('peso');p.value='0,950';p.dispatchEvent(new w.Event('input',{bubbles:true}));p.dispatchEvent(new w.Event('change',{bubbles:true}));
+ assert.ok(cotar.isConnected,'o botão embaixo do mouse continua o mesmo');cotar.click();await settle(30);
+ assert.match(e.erro(),/não respondeu/);assert.equal(e.campo('peso').value,'0,950');assert.match(e.resumo(),/mudanças não salvas/);
+ // Enquanto o DaVinci responde, nada se digita nem se clica duas vezes.
+ e.f.hold(`${ROTA}/312500`);e.botao('Salvar').click();await settle();
+ assert.ok(e.campo('peso').disabled);assert.deepEqual(e.botoes(),['Aguarde…','Cotar frete']);assert.ok([...d.querySelectorAll('[data-pme-botoes] button')].every(b=>b.disabled));
+ e.f.release(`${ROTA}/312500`);await settle(30);
+ assert.equal(e.campo('peso').value,'0,950');assert.equal(e.notice(),'Envio salvo.');assert.doesNotMatch(e.resumo(),/não salvas/);
+});
+
+test('Melhor Envio in the Envio panel: leaving with something typed and not saved asks first — ×, Esc, another order, another subaba, another screen of the menu: Voltar stays, "Sair sem salvar" goes, "Salvar e sair" saves and goes; with nothing typed it just closes; a refusal of the save keeps the panel; with an action in progress it waits',async()=>{
+ const e=await setup(),{d,w}=e;
+ await e.entrar();await e.abrir('312500');
+ // Nada mexido: fecha direto.
+ d.querySelector('[data-pv-painel-fechar]').click();await settle();assert.equal(e.painel(),null);assert.equal(e.janela(),null);
+ await e.abrir('312500');await e.digitar('destinatario.complement','casa 9');
+ // × → Voltar: continua tudo.
+ d.querySelector('[data-pv-painel-fechar]').click();await settle();
+ assert.match(e.janela().textContent,/O que você mudou no envio do pedido 701-0952121-6741844 \(312500\) ainda não foi salvo/);
+ assert.deepEqual([...e.janela().querySelectorAll('.form-footer button')].map(b=>b.textContent),['Voltar','Sair sem salvar','Salvar e sair']);
+ await e.naJanela('.form-footer [data-pme-fechar]');
+ assert.ok(e.painel());assert.equal(e.campo('destinatario.complement').value,'casa 9');
+ // Esc.
+ e.campo('destinatario.complement').focus();await e.esc();assert.ok(e.janela());assert.ok(e.painel());await e.naJanela('.form-footer [data-pme-fechar]');
+ // Outro pedido → Salvar e sair: grava o 312500 e abre o 312400, com os dados dele.
+ e.celula('312400').querySelector('button').click();await settle();
+ assert.match(e.titulo(),/701-0952121-6741844/,'o outro não abre antes da resposta');
+ await e.naJanela('[data-pme-ir]');
+ assert.equal(e.calls(`${ROTA}/312500`,'PUT')[0].body.destinatario.complement,'casa 9');
+ assert.match(e.titulo(),/702-1752389-4434656/);assert.equal(e.campo('destinatario.complement').value,'ap 1');assert.equal(e.janela(),null);
+ // O DaVinci recusa o "Salvar e sair": a janela fica com a frase e o painel também.
+ await e.digitar('peso','0,600');d.querySelector('[data-pv-painel-fechar]').click();await settle();
+ e.r.falhaPut=[422,'caixa_invalida','Confira: peso'];await e.naJanela('[data-pme-ir]');
+ assert.match(e.janela().querySelector('.p2-dialog-error').textContent,/Confira: peso/);assert.equal(e.campo('peso').value,'0,600');
+ await e.naJanela('.form-footer [data-pme-fechar]');
+ // × → Salvar e sair: grava e o painel fecha (o × que a pessoa clicou já foi redesenhado pelo Salvar).
+ d.querySelector('[data-pv-painel-fechar]').click();await settle();await e.naJanela('[data-pme-ir]');
+ assert.equal(e.r.envios['312400'].peso,'0.600');assert.equal(e.painel(),null,'salvou e fechou');
+ await e.abrir('312400');assert.equal(e.campo('peso').value,'0,600');await e.digitar('peso','0,700');
+ // Esc → Salvar e sair também.
+ await e.esc();await e.naJanela('[data-pme-ir]');assert.equal(e.painel(),null);assert.equal(e.r.envios['312400'].peso,'0.700');
+ await e.abrir('312400');await e.digitar('peso','0,800');
+ // Outra subaba → Sair sem salvar: vai, e nada foi gravado.
+ const puts=e.calls(`${ROTA}/312400`,'PUT').length;
+ d.querySelector('[data-pv-subaba="manutencao"]').click();await settle();assert.equal(w.__pme.subaba(),'pedidos');assert.ok(e.janela());
+ await e.naJanela('[data-pme-outro]');
+ assert.equal(w.__pme.subaba(),'manutencao');assert.equal(e.painel(),null);assert.equal(e.calls(`${ROTA}/312400`,'PUT').length,puts);
+ // Descartado de propósito: ao abrir de novo, não volta.
+ await e.entrar();await e.abrir('312400');assert.equal(e.campo('peso').value,'0,700');assert.equal(d.querySelector('[data-pme-voltou]'),null);
+ // Com uma ação em curso: espera.
+ e.f.hold(`${ROTA}/312400`);e.botao('Salvar').click();await settle();
+ d.querySelector('[data-pv-painel-fechar]').click();await settle();
+ assert.ok(e.painel());assert.equal(e.janela(),null);assert.match(e.notice(),/Aguarde/);
+ e.f.release(`${ROTA}/312400`);await settle(30);
+ // F5 ou fechar a aba: o aviso do navegador, só com algo por salvar.
+ const sair=()=>{const ev=new w.Event('beforeunload',{cancelable:true});w.dispatchEvent(ev);return ev.defaultPrevented;};
+ assert.equal(sair(),false);await e.digitar('peso','0,650');assert.equal(sair(),true);
+});
+
+test('Melhor Envio in the Envio panel: when the panel closes without a click that can ask (the Back of the browser, an order opened by another screen), what was typed comes back when the same order is opened again, with a note and "Descartar"; if the envio changed meanwhile, it does not come over the new one',async()=>{
+ const e=await setup(),{d,w}=e;
+ await e.entrar();await e.abrir('312500');await e.digitar('destinatario.complement','casa 9');
+ w.__pme.fecharPainel();await settle();await e.abrir('312400');assert.equal(d.querySelector('[data-pme-voltou]'),null);assert.equal(e.campo('destinatario.complement').value,'ap 1');
+ await e.abrir('312500');
+ assert.equal(e.campo('destinatario.complement').value,'casa 9');assert.match(d.querySelector('[data-pme-voltou]').textContent,/Voltou o que você tinha digitado/);assert.match(e.resumo(),/não salvas/);
+ d.querySelector('[data-pme-descartar]').click();await settle();
+ assert.equal(e.campo('destinatario.complement').value,'ap 1');assert.equal(d.querySelector('[data-pme-voltou]'),null);assert.equal(w.__pme.pendente(),false);
+ await e.digitar('destinatario.complement','casa 10');w.__pme.fecharPainel();
+ e.r.envios['312500']={status:'rascunho',ambiente:'sandbox',servico_id:2,altura:15,largura:15,comprimento:15,peso:'0.500',valor_declarado:'1000.00',destinatario:{...DEST,complement:'gravado por outra pessoa'},remetente:REM,produtos:[],nf_chave:CHAVE,historico:[]};
+ await e.abrir('312500');assert.equal(e.campo('destinatario.complement').value,'gravado por outra pessoa');assert.equal(d.querySelector('[data-pme-voltou]'),null);
+});
+
+test('Melhor Envio in the Envio panel: a late answer of one order never shows — nor buys, opens a window, puts in the cart or prints — in the panel of another',async()=>{
+ const e=await setup({frete:'48.90'}),{d,w}=e;
+ await e.entrar();
+ // A leitura do 312500 chega depois que o 312400 abriu.
+ e.f.hold(`${ROTA}/312500`);await e.abrir('312500');assert.match(d.querySelector('[data-pme]').textContent,/Carregando o envio/);assert.equal(d.querySelector('[data-pme-pe]'),null);
+ await e.abrir('312400');await e.digitar('destinatario.name','Beltrano Silva');
+ e.f.release(`${ROTA}/312500`);await settle(30);
+ assert.equal(d.querySelector('[data-pme]').dataset.pme,'312400');assert.equal(e.campo('destinatario.name').value,'Beltrano Silva');
+ // O Autorizar do 312400 (acima do projetado) responde com o painel do 312500 aberto: nenhuma janela, nada no carrinho.
+ await e.clicar('Cotar frete');e.f.hold(`${ROTA}/312400/autorizar`);e.botao('Autorizar').click();await settle();
+ w.__pme.abrirPainel('envio','amazon|loja-kia|701-0952121-6741844');await settle(30);
+ e.f.release(`${ROTA}/312400/autorizar`);await settle(30);
+ assert.equal(d.querySelector('[data-pme]').dataset.pme,'312500');assert.equal(e.janela(),null);assert.equal(e.erro(),'');assert.deepEqual(e.botoes(),['Salvar','Cotar frete']);
+ assert.equal(e.calls(`${ROTA}/312400/carrinho`).length,0);
+ // Dentro do projetado, o mesmo: autorizado, mas o carrinho espera a pessoa voltar a ele.
+ e.r.frete='20.00';await e.clicar('Cotar frete');e.f.hold(`${ROTA}/312500/autorizar`);e.botao('Autorizar').click();await settle();
+ w.__pme.abrirPainel('envio','amazon|loja-kia|702-1752389-4434656');await settle(30);e.f.release(`${ROTA}/312500/autorizar`);await settle(30);
+ assert.equal(e.calls(`${ROTA}/312500/carrinho`).length,0);assert.equal(d.querySelector('[data-pme]').dataset.pme,'312400');
+ await e.abrir('312500');assert.equal(e.atual(),'autorizado');assert.ok(e.botao('Pôr no carrinho'));
+ // A janela do Comprar é a do pedido dela, e a resposta atrasada da compra não toca no painel do outro.
+ await e.clicar('Pôr no carrinho');await e.clicar('Comprar etiqueta');assert.match(e.janela().textContent.replace(/ /g,' '),/do pedido 701-0952121-6741844 \(312500\) por R\$ 20,00\?/);
+ e.f.hold(`${ROTA}/312500/comprar`);e.janela().querySelector('[data-pme-ir]').click();await settle();
+ w.__pme.abrirPainel('envio','amazon|loja-kia|702-1752389-4434656');await settle(30);
+ e.f.release(`${ROTA}/312500/comprar`);await settle(30);
+ assert.deepEqual(e.calls(`${ROTA}/312500/comprar`).map(c=>c.body),[{valor:'20.00'}]);assert.equal(e.calls(`${ROTA}/312400/comprar`).length,0);
+ assert.equal(d.querySelector('[data-pme]').dataset.pme,'312400');assert.equal(e.atual(),'cotado');assert.equal(e.janela(),null);
+ // O Imprimir que responde tarde não abre o PDF de um pedido com o painel de outro na tela.
+ await e.abrir('312500');e.f.hold(`${ROTA}/312500/imprimir`);e.botao('Imprimir etiqueta').click();await settle();
+ w.__pme.abrirPainel('envio','amazon|loja-kia|702-1752389-4434656');await settle(30);e.f.release(`${ROTA}/312500/imprimir`);await settle(30);
+ assert.deepEqual(e.abertas,[]);
+});
+
+test('Melhor Envio in the Envio panel: a reading that fails says so with "Tentar de novo" and the rest of the panel stays; when the DaVinci says the person has no access (403), the panel is the one of always',async()=>{
+ const e=await setup(),{d}=e;e.r.fora=503;
+ await e.entrar();await e.abrir('312500');
+ assert.ok(d.querySelector('[data-pme] .lst-erro'));assert.equal(d.querySelector('[data-pme-pe]'),null);assert.match(d.querySelector('[data-pv-envio-tipo]').textContent,/Envio próprio/);
+ e.r.fora=0;d.querySelector('[data-pme-reler]').click();await settle(30);
+ assert.deepEqual(e.botoes(),['Salvar','Cotar frete']);
+ const x=await setup();x.r.fora=403;await x.entrar();await x.abrir('312500');
+ assert.equal(x.d.querySelector('[data-pme]'),null);assert.equal(x.d.querySelector('[data-pme-pe]'),null);assert.match(x.painel().textContent,/Tipo de envio/);
+ assert.doesNotMatch(x.painel().textContent,/Melhor Envio/);
+});
+
+test('Melhor Envio in the Envio panel, in the Pedidos of consulta: the "Envios Melhor Envio" line of the groups opens the Envio column and its panel (also without the Controle de Estoque); without the line it is as before; "ver" only reads (no buttons, fields locked); "editar" quotes and authorizes but does not buy without "comprar"; Cancelar only with "excluir"; the access fence lets out each route by METHOD',async()=>{
+ const saida=(e,url,method='GET')=>e.w.fetch(url,{method,headers:{'Content-Type':'application/json'},body:method==='GET'?undefined:'{}'}).then(()=>'saiu',()=>'barrada');
+ // Sem a linha e sem o Controle de Estoque: nem a coluna. Com o Controle de Estoque: a coluna só de texto, sem painel.
+ const sem=await setup({me:SO_PEDIDOS});await sem.entrar();
+ assert.equal(sem.w.__pme.pessoa().melhorEnvio,false);assert.ok(sem.linha('312500'));assert.equal(sem.celula('312500'),null);
+ assert.equal(await saida(sem,`${ROTA}/312500`),'barrada');
+ const est=await setup({me:{...SO_PEDIDOS,id:'u-es',permissions:{erp_pedidos:{view:true},controle_estoque:{view:true}}}});await est.entrar();
+ assert.equal(est.celula('312500').textContent,'Envio próprio');assert.equal(est.celula('312500').querySelector('button'),null);
+ est.w.__pme.abrirPainel('envio','amazon|loja-kia|701-0952121-6741844');await settle();assert.equal(est.painel(),null);
+ assert.deepEqual(est.meCalls(),[]);
+ // Só "ver".
+ const v=await setup({me:ME_VER});await v.entrar();
+ assert.equal(v.celula('2000019863142634').querySelector('button'),null,'o Flex continua só texto na consulta');
+ await v.abrir('312500');
+ assert.match(v.painel().textContent,/Tipo de envio/);assert.equal(v.calls('/api/pedidos-venda/312500/logistica').length,0,'o Status é do Pedidos inteiro');
+ assert.deepEqual(v.botoes(),[]);assert.match(v.d.querySelector('[data-pme-botoes]').textContent,/Só consulta/);
+ assert.ok(v.campo('peso').disabled);assert.ok(v.campo('destinatario.name').disabled);assert.equal(v.d.querySelector('[data-pme-guardar]'),null);
+ assert.deepEqual([...v.w.__pme.barrados()],[]);
+ for(const [url,m,esperado] of [[`${ROTA}/312500`,'GET','saiu'],[`${ROTA}/remetente`,'GET','saiu'],[`${ROTA}/312500`,'PUT','barrada'],[`${ROTA}/312500/cotar`,'POST','barrada'],[`${ROTA}/312500/comprar`,'POST','barrada'],[`${ROTA}/312500/cancelar`,'POST','barrada'],[`${ROTA}/remetente`,'PUT','barrada'],[`${ROTA}/312500/apagar`,'POST','barrada'],[`${ROTA}/312500/etiqueta`,'GET','saiu'],[`${ROTA}/312500/etiqueta`,'POST','barrada'],[`${ROTA}/312500/avisar-amazon`,'POST','barrada'],[`${ROTA}/remetente/etiqueta`,'GET','barrada']])
+  assert.equal(await saida(v,url,m),esperado,`${m} ${url}`);
+ // "editar" sem "comprar": cota, autoriza, põe no carrinho; o Comprar não aparece (e a cerca barra).
+ const ed=await setup({me:ME_EDITA});await ed.entrar();await ed.abrir('312500');
+ await ed.clicar('Cotar frete');await ed.clicar('Autorizar');assert.equal(ed.atual(),'no_carrinho');
+ assert.deepEqual(ed.botoes(),[]);assert.match(ed.d.querySelector('[data-pme-botoes]').textContent,/permissão "comprar"/);
+ assert.equal(ed.botao('Cancelar envio'),undefined,'sem "excluir", sem o Cancelar');
+ assert.equal(await saida(ed,`${ROTA}/312500/comprar`,'POST'),'barrada');assert.equal(await saida(ed,`${ROTA}/312500/cancelar`,'POST'),'barrada');
+ assert.equal(await saida(ed,`${ROTA}/312500/rastreio`,'POST'),'saiu','POST rastreio');assert.equal(await saida(ed,`${ROTA}/remetente`,'PUT'),'saiu','PUT remetente');
+ assert.equal(await saida(ed,`${ROTA}/312500/avisar-amazon`,'POST'),'saiu','POST avisar-amazon');
+ assert.deepEqual([...ed.w.__pme.barrados()].filter(c=>!c.endsWith('/comprar')&&!c.endsWith('/cancelar')),[]);
+ // "editar" e "comprar": compra (com a janela).
+ const c=await setup({me:ME_COMPRA});await c.entrar();await c.abrir('312500');await c.clicar('Cotar frete');await c.clicar('Autorizar');
+ await c.clicar('Comprar etiqueta');await c.naJanela('[data-pme-ir]');
+ assert.equal(c.atual(),'etiqueta_gerada');assert.deepEqual([...c.w.__pme.barrados()],[]);
+ // "excluir": cancela.
+ const x=await setup({me:ME_EXCLUI});await x.entrar();await x.abrir('312500');await x.clicar('Cotar frete');
+ assert.ok(x.botao('Cancelar envio'));assert.equal(await saida(x,`${ROTA}/312500/cancelar`,'POST'),'saiu','POST cancelar');
+});
+
+test('Melhor Envio in the Envio panel: the whole path — Cotar saves the form and quotes; Autorizar (inside the projected freight) puts it in the cart by itself; Comprar opens the window with the value and nothing is bought before confirming; the purchase brings the label; Imprimir opens the PDF; Buscar rastreio shows the code; the steps light up one by one',async()=>{
  const e=await setup(),{d}=e;
  await e.entrar();await e.abrir('312500');
  // Mexe no peso (com vírgula) e no complemento: vão no PUT.
  await e.digitar('peso','0,800');await e.digitar('destinatario.complement','casa 2');
  assert.ok(d.querySelector('[data-pme-padrao]'),'fora do padrão: o "Voltar ao padrão" aparece');
  await e.clicar('Cotar frete');
- assert.deepEqual(e.meCalls().slice(2),['PUT /312500','POST /312500/cotar']);
+ assert.deepEqual(e.meCalls(),['GET /312500','PUT /312500','POST /312500/cotar']);
  const put=e.calls(`${ROTA}/312500`,'PUT')[0].body;
  assert.deepEqual([put.servico_id,put.altura,put.largura,put.comprimento,put.peso,put.valor_declarado,put.nf_chave,put.remetente_padrao],[2,15,15,15,'0.800','1000.00',CHAVE,false]);
  assert.equal(put.destinatario.complement,'casa 2');assert.equal(put.destinatario.name,'Fulana de Tal');assert.equal(put.remetente.state_register,'123456789');
@@ -313,10 +462,10 @@ test('Envios Melhor Envio: the whole path — Cotar saves the form and quotes; A
  assert.deepEqual(e.botoes(),['Salvar','Cotar de novo','Autorizar','Cancelar envio']);
  // Autorizar: dentro do projetado; o carrinho vem sozinho (não gasta).
  await e.clicar('Autorizar');
- assert.deepEqual(e.meCalls().slice(4),['POST /312500/autorizar','POST /312500/carrinho']);
+ assert.deepEqual(e.meCalls().slice(3),['POST /312500/autorizar','POST /312500/carrinho']);
  assert.deepEqual(e.calls(`${ROTA}/312500/autorizar`)[0].body,{forcar:false});
  assert.equal(e.atual(),'no_carrinho');assert.deepEqual(e.feitas(),['rascunho','cotado','autorizado','no_carrinho']);
- assert.match(d.querySelector('[data-pme-cartao="frete"]').textContent,/Pedido no Melhor EnvioORD-202612001/);
+ assert.match(d.querySelector('[data-pme-cartao="frete"]').textContent,/No Melhor EnvioORD-202612001/);
  assert.match(d.querySelector('[data-pme-cartao="frete"]').textContent,/O frete cabe no frete projetado/);
  assert.deepEqual(e.botoes().map(t=>t.replace(/\s/g,' ')),['Comprar etiqueta (R$ 32,50)','Cancelar envio']);
  assert.ok(e.campo('peso').disabled,'no carrinho o formulário não muda mais');
@@ -346,15 +495,9 @@ test('Envios Melhor Envio: the whole path — Cotar saves the form and quotes; A
  assert.deepEqual(e.botoes(),['Imprimir de novo','Cancelar envio'],'com o rastreio, não cancela mais nem busca de novo; sandbox: sem "Avisar a Amazon"');
  assert.match(d.querySelector('[data-pme-cartao="historico"]').textContent,/formulário salvo/);
  assert.deepEqual([...e.w.__pme.barrados()],[]);
- // A lista, de volta: a etapa e o frete do pedido.
- d.querySelector('[data-pme-voltar]').click();await settle(20);
- assert.deepEqual(e.linhas(),['312400'],'com o rastreio, sai da Etapa de sempre (o que ainda pede etiqueta)');
- d.querySelector('[data-pme-menu="etapa"]').click();await settle();d.querySelector('[data-pme-todas="etapa"]').click();await settle();
- const tds=[...d.querySelector('tr[data-pme-linha="312500"]').children].map(td=>td.textContent.trim().replace(/\s/g,' '));
- assert.deepEqual(tds.slice(8,11),['Rastreio','32,50','AA123456789BR']);
 });
 
-test('Envios Melhor Envio: above the projected freight the administrator authorizes in a window (forcar), and then it goes to the cart; someone else only sees the message; "Voltar ao padrão" restores SEDEX 15×15×15 0,500 R$ 1.000',async()=>{
+test('Melhor Envio in the Envio panel: above the projected freight the administrator authorizes in a window (forcar), and then it goes to the cart; someone else only sees the message; "Voltar ao padrão" restores SEDEX 15×15×15 0,500 R$ 1.000',async()=>{
  const e=await setup({frete:'48.90'}),{d}=e;
  await e.entrar();await e.abrir('312500');
  await e.digitar('altura','30');await e.digitar('valor_declarado','500');
@@ -381,7 +524,7 @@ test('Envios Melhor Envio: above the projected freight the administrator authori
  assert.match(s.erro(),/não tem frete projetado/);assert.ok(s.janela());
 });
 
-test('Envios Melhor Envio: a refusal of the Melhor Envio (502) shows in red and stays on the step; the cart error leaves "Pôr no carrinho" to try again; Cancelar asks the reason and sends it; the default sender window saves with PUT',async()=>{
+test('Melhor Envio in the Envio panel: a refusal of the Melhor Envio (502) shows in red and stays on the step; the cart error leaves "Pôr no carrinho" to try again; Cancelar asks the reason and sends it; the default sender window saves with PUT',async()=>{
  const e=await setup(),{d}=e;
  await e.entrar();await e.abrir('312500');
  e.r.falha.cotar=[502,'melhor_envio_erro','O Melhor Envio recusou (422): CEP de destino inválido.'];
@@ -402,8 +545,7 @@ test('Envios Melhor Envio: a refusal of the Melhor Envio (502) shows in red and 
  assert.deepEqual(e.calls(`${ROTA}/312500/cancelar`).map(c=>c.body),[{motivo:'cliente cancelou'}]);
  assert.deepEqual(e.botoes(),['Salvar','Cotar frete'],'cancelado: começa outro');
  // O remetente padrão.
- d.querySelector('[data-pme-voltar]').click();await settle(20);
- d.querySelector('[data-pme-remetente]').click();await settle(20);
+ d.querySelector('#pv-painel [data-pme-remetente]').click();await settle(20);
  const r=e.janela();assert.equal(r.querySelector('[data-pme-rem="company_document"]').value,'12345678000199');
  r.querySelector('[data-pme-rem="number"]').value='20';r.querySelector('[data-pme-ir]').click();await settle(20);
  assert.equal(e.calls(`${ROTA}/remetente`,'PUT')[0].body.dados.number,'20');assert.equal(e.notice(),'Remetente padrão gravado.');
@@ -414,7 +556,7 @@ test('Envios Melhor Envio: a refusal of the Melhor Envio (502) shows in red and 
  assert.equal(e.calls(`${ROTA}/312400`,'PUT')[0].body.remetente_padrao,true);assert.equal(e.notice(),'Envio salvo.');
 });
 
-test('Envios Melhor Envio: what the person types after Cotar is never thrown away — Autorizar (and Pôr no carrinho) saves it first; when the change asks for a new freight it stops and says so; with nothing changed, no extra save',async()=>{
+test('Melhor Envio in the Envio panel: what the person types after Cotar is never thrown away — Autorizar (and Pôr no carrinho) saves it first; when the change asks for a new freight it stops and says so; with nothing changed, no extra save',async()=>{
  const puts=e=>e.calls(`${ROTA}/312500`,'PUT');
  // Só o número da casa: grava antes e segue; o carrinho recebe o endereço certo e o campo fica como foi digitado.
  const a=await setup();await a.entrar();await a.abrir('312500');await a.clicar('Cotar frete');
@@ -440,7 +582,7 @@ test('Envios Melhor Envio: what the person types after Cotar is never thrown awa
  assert.equal(f.r.envios['312500'].destinatario.complement,'fundos');assert.equal(f.atual(),'no_carrinho');
 });
 
-test('Envios Melhor Envio: a pedido Cancelado or in Aguardando cancelamento shows no Comprar, no Imprimir and no link to the label (neither the DaVinci one nor the Melhor Envio one); Cancelar stays',async()=>{
+test('Melhor Envio in the Envio panel: a pedido Cancelado or in Aguardando cancelamento shows no Comprar, no Imprimir and no link to the label (neither the DaVinci one nor the Melhor Envio one); Cancelar stays',async()=>{
  const e=await setup();await e.entrar();await e.abrir('312500');
  await e.clicar('Cotar frete');await e.clicar('Autorizar');await e.clicar('Comprar etiqueta');e.janela().querySelector('[data-pme-ir]').click();await settle(30);
  await e.clicar('Imprimir etiqueta');assert.ok(e.d.querySelector('[data-pme-pdf]'));
@@ -452,7 +594,7 @@ test('Envios Melhor Envio: a pedido Cancelado or in Aguardando cancelamento show
  assert.match(e.d.querySelector('[data-pme-cartao="frete"]').textContent,/Etiquetanão pode ser impressa/);
 });
 
-test('Envios Melhor Envio: the Comprar window warns, in red, when the pedido already has a tracking code in the Logística or a label kept in the DaVinci (bought somewhere else); without them, no warning; the refusal of the DaVinci stays in the window',async()=>{
+test('Melhor Envio in the Envio panel: the Comprar window warns, in red, when the pedido already has a tracking code in the Logística or a label kept in the DaVinci (bought somewhere else); without them, no warning; the refusal of the DaVinci stays in the window',async()=>{
  const ateComprar=async o=>{const e=await setup(o);await e.entrar();await e.abrir('312500');await e.clicar('Cotar frete');await e.clicar('Autorizar');await e.clicar('Comprar etiqueta');return e;};
  const aviso=e=>e.janela().querySelector('[data-pme-dobro]')?.textContent||'';
  assert.equal(aviso(await ateComprar({})),'');
@@ -492,67 +634,7 @@ test('Envios Melhor Envio: the Comprar window warns, in red, when the pedido alr
  assert.equal(s.erro(),RS);assert.equal(vezes(),1);
 });
 
-test('Envios Melhor Envio in the Pedidos of consulta: only with the "Envios Melhor Envio" line of the groups; "ver" only reads (no buttons, fields locked); "editar" quotes and authorizes but does not buy without "comprar"; Cancelar only with "excluir"; the access fence lets out each route by METHOD',async()=>{
- const sem=await setup({me:SO_PEDIDOS});
- assert.deepEqual(sem.subabas().map(s=>s.replace('*','')),['Manutenção','Pedidos']);assert.equal(sem.w.__pme.pessoa().melhorEnvio,false);
- const saida=(e,url,method='GET')=>e.w.fetch(url,{method,headers:{'Content-Type':'application/json'},body:method==='GET'?undefined:'{}'}).then(()=>'saiu',()=>'barrada');
- assert.equal(await saida(sem,ROTA),'barrada');
- // Só "ver".
- const v=await setup({me:ME_VER});
- assert.deepEqual(v.subabas().map(s=>s.replace('*','')),['Envios Melhor Envio','Manutenção','Pedidos']);
- await v.entrar();assert.deepEqual(v.linhas(),['312500','312400']);
- await v.abrir('312500');
- assert.deepEqual(v.botoes(),[]);assert.match(v.d.querySelector('[data-pme-botoes]').textContent,/Só consulta/);
- assert.ok(v.campo('peso').disabled);assert.ok(v.campo('destinatario.name').disabled);assert.equal(v.d.querySelector('[data-pme-guardar]'),null);
- assert.deepEqual([...v.w.__pme.barrados()],[]);
- for(const [url,m,esperado] of [[ROTA,'GET','saiu'],[`${ROTA}/312500`,'GET','saiu'],[`${ROTA}/remetente`,'GET','saiu'],[`${ROTA}/312500`,'PUT','barrada'],[`${ROTA}/312500/cotar`,'POST','barrada'],[`${ROTA}/312500/comprar`,'POST','barrada'],[`${ROTA}/312500/cancelar`,'POST','barrada'],[`${ROTA}/remetente`,'PUT','barrada'],[`${ROTA}/312500/apagar`,'POST','barrada'],[`${ROTA}/312500/etiqueta`,'GET','saiu'],[`${ROTA}/312500/etiqueta`,'POST','barrada'],[`${ROTA}/312500/avisar-amazon`,'POST','barrada'],[`${ROTA}/remetente/etiqueta`,'GET','barrada']])
-  assert.equal(await saida(v,url,m),esperado,`${m} ${url}`);
-
- // "editar" sem "comprar": cota, autoriza, põe no carrinho; o Comprar não aparece (e a cerca barra).
- const ed=await setup({me:ME_EDITA});await ed.entrar();await ed.abrir('312500');
- await ed.clicar('Cotar frete');await ed.clicar('Autorizar');assert.equal(ed.atual(),'no_carrinho');
- assert.deepEqual(ed.botoes(),[]);assert.match(ed.d.querySelector('[data-pme-botoes]').textContent,/permissão "comprar"/);
- assert.equal(await saida(ed,`${ROTA}/312500/comprar`,'POST'),'barrada');assert.equal(await saida(ed,`${ROTA}/312500/cancelar`,'POST'),'barrada');
- assert.equal(await saida(ed,`${ROTA}/312500/rastreio`,'POST'),'saiu','POST rastreio');assert.equal(await saida(ed,`${ROTA}/remetente`,'PUT'),'saiu','PUT remetente');
- assert.equal(await saida(ed,`${ROTA}/312500/avisar-amazon`,'POST'),'saiu','POST avisar-amazon');
- assert.deepEqual([...ed.w.__pme.barrados()].filter(c=>!c.endsWith('/comprar')&&!c.endsWith('/cancelar')),[]);
- // "editar" e "comprar": compra (com a janela).
- const c=await setup({me:ME_COMPRA});await c.entrar();await c.abrir('312500');await c.clicar('Cotar frete');await c.clicar('Autorizar');
- await c.clicar('Comprar etiqueta');c.janela().querySelector('[data-pme-ir]').click();await settle(30);
- assert.equal(c.atual(),'etiqueta_gerada');assert.deepEqual([...c.w.__pme.barrados()],[]);
- // "excluir": cancela.
- const x=await setup({me:ME_EXCLUI});await x.entrar();await x.abrir('312500');await x.clicar('Cotar frete');
- assert.ok(x.botao('Cancelar envio'));assert.equal(await saida(x,`${ROTA}/312500/cancelar`,'POST'),'saiu','POST cancelar');
- assert.equal(ed.botao('Cancelar envio'),undefined,'sem "excluir", sem o Cancelar');
-});
-
-test('Envios Melhor Envio from the "Envio do pedido" panel: an envio-próprio order gets the button "Fazer a etiqueta no Melhor Envio", which opens that order\'s form in the subaba; other kinds of shipment do not; without the subaba (consulta without the line) no button',async()=>{
- const e=await setup({envios:{'311299':{modo:'proprio',nome:'Envio próprio',detalhe:null,fonte:'plataforma'}}}),{d}=e;
- d.querySelector('[data-pv-subaba="pedidos"]').click();await settle(30);
- const linha=n=>[...d.querySelectorAll('tr[data-pv-row]')].find(tr=>tr.dataset.pvRow.endsWith('|'+n));
- const envio=n=>linha(n)?.querySelector('button[data-pv-envio]');
- assert.ok(envio('261130KQCTTCRB'),'a coluna Envio do pedido de envio próprio');
- envio('2000019863142634').click();await settle(20);
- assert.equal(d.querySelector('#pv-painel [data-pme-painel]'),null,'o Flex não tem o botão');
- envio('261130KQCTTCRB').click();await settle(20);
- const b=d.querySelector('#pv-painel [data-pv-envio-tipo] [data-pme-painel]');
- assert.ok(b);assert.equal(b.textContent,'Fazer a etiqueta no Melhor Envio');assert.equal(b.dataset.pmePainel,'311299');
- assert.equal(d.querySelector('#pv-painel [data-pv-envio-tipo] strong').textContent,'Envio próprio');
- b.click();await settle(30);
- assert.equal(e.w.__pme.subaba(),'melhorenvio');assert.equal(e.w.__pme.aberto(),'311299');
- assert.equal(d.getElementById('pv-painel'),null,'o painel fecha');
- assert.deepEqual(e.meCalls(),['GET /311299']);
- assert.match(d.querySelector('.pme-topo h2').textContent,/Envio do pedido 311299/);
- assert.deepEqual(e.botoes(),['Salvar','Cotar frete']);
- // ← Envios: a lista (lida agora).
- d.querySelector('[data-pme-voltar]').click();await settle(20);
- assert.deepEqual(e.meCalls(),['GET /311299','GET /']);assert.deepEqual(e.linhas(),['312500','312400']);
- // Na consulta sem a linha dos grupos: sem o botão.
- const s=await setup({me:SO_PEDIDOS,envios:{'311299':{modo:'proprio',nome:'Envio próprio',detalhe:null,fonte:'plataforma'}}});
- assert.equal(s.w.__pme.temSubaba('melhorenvio'),false);
-});
-
-test('Envios Melhor Envio after the label (owner, 14/12/2026: "1, 3 e igual sempre, fazemos no bling 104, pegamos a danfe simplficada e anexamos junto, com a etiqueta melhor envio"): the label kept in the DaVinci opens with the DANFE simplificada; the Amazon is told by itself (Correios, SEDEX and the code) and, when it was not, the reason shows in red with "Avisar a Amazon"; without the label kept, the Melhor Envio link and a warning; without the code yet, "Buscar rastreio"',async()=>{
+test('Melhor Envio in the Envio panel after the label (owner, 14/12/2026: "1, 3 e igual sempre, fazemos no bling 104, pegamos a danfe simplficada e anexamos junto, com a etiqueta melhor envio"): the label kept in the DaVinci opens with the DANFE simplificada; the Amazon is told by itself (Correios, SEDEX and the code) and, when it was not, the reason shows in red with "Avisar a Amazon"; without the label kept, the Melhor Envio link and a warning; without the code yet, "Buscar rastreio"',async()=>{
  const ate=async e=>{await e.entrar();await e.abrir('312500');await e.clicar('Cotar frete');await e.clicar('Autorizar');await e.clicar('Comprar etiqueta');e.janela().querySelector('[data-pme-ir]').click();await settle(30);};
  // Produção, com a DANFE já no DaVinci e a Amazon avisada.
  const a=await setup({ambiente:'producao',danfe:true,amazon:'avisada'});await ate(a);

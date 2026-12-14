@@ -92,8 +92,8 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       // administrador e tem tag de estoque; a pessoa vê os pedidos das suas tags e das lojas da
       // sua equipe. Mesmo nome em apps/api/app/schemas/permissions.py.
       'erp_pedidos',
-      // Pedidos › Envios Melhor Envio (13/12/2026, Eduardo): a etiqueta do envio próprio. Mesmos nomes em
-      // apps/api/app/schemas/permissions.py; o servidor confere em routers/melhor_envio_envios.py.
+      // Melhor Envio no painel do Envio da tela Pedidos (13 e 14/12/2026, Eduardo): a etiqueta do envio próprio. Mesmos
+      // nomes em apps/api/app/schemas/permissions.py; o servidor confere em routers/melhor_envio_envios.py.
       'melhor_envio',
       'melhor_envio_comprar',
       'marketing',
@@ -235,7 +235,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
     'Pedidos (Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar e Excluir: nada a mais · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística)',
   // 13/12/2026 (Eduardo): o texto diz o que o servidor faz com cada caixinha (routers/melhor_envio_envios.py).
   melhor_envio:
-    'Pedidos — Envios Melhor Envio (Ver: a subaba e os envios · Editar: preenche, cota, autoriza dentro do frete projetado, põe no carrinho, gera, imprime e busca o rastreio · Excluir: cancela o envio · autorizar acima do projetado: só o administrador)',
+    'Pedidos — Envios Melhor Envio (Ver: a etiqueta do Melhor Envio no painel do Envio próprio, na tela Pedidos · Editar: preenche, cota, autoriza dentro do frete projetado, põe no carrinho, gera, imprime e busca o rastreio · Excluir: cancela o envio · autorizar acima do projetado: só o administrador)',
   melhor_envio_comprar:
     'Pedidos — Envios Melhor Envio: comprar a etiqueta (Editar: compra e GASTA o saldo do Melhor Envio · precisa também do Ver da linha de cima)',
   marketing: 'Marketing (Ads)',

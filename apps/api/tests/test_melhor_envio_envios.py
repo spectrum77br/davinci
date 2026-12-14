@@ -1651,7 +1651,7 @@ async def test_admin_de_fora_do_erp_nao_ve(client, pedidos, make_user, auth_as):
 async def test_o_acesso_vem_do_grupo_do_cadastro(
     client, db, pedidos, harry, make_user, auth_as, me_falso
 ):
-    """De ponta a ponta: o grupo criado no cadastro e a pessoa posta nele mandam na subaba."""
+    """De ponta a ponta: o grupo criado no cadastro e a pessoa posta nele mandam no painel."""
     u = await make_user(
         role=UserRole.USER, permissions={"controle_estoque_pedidos_todas_tags": True}
     )
@@ -1683,7 +1683,7 @@ async def test_o_acesso_vem_do_grupo_do_cadastro(
     await entrar_em({"erp_pedidos": ver, "melhor_envio": editar}, {"melhor_envio_comprar": editar})
     r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
     assert r.status_code == 200, r.text
-    # Fora dos grupos, a subaba fecha.
+    # Fora dos grupos, o Melhor Envio do painel fecha.
     await entrar_em()
     assert (await client.get(ROTA)).status_code == 403
 

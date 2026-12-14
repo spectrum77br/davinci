@@ -3,11 +3,14 @@
 Pedido do Eduardo (13/12/2026): "vai ficar essa função dentro de pedidos, uma sub aba de envios
 melhor envio, sempre em sedex correios, valor declarado de 1000, peso 0,500, 15 por 15 por 15 ...
 quando aparecer envio próprio no pedido, abre a aba para preencher as informações de envio próprio
-para pegar a etiqueta". O caminho e as etapas estão em `services/melhor_envio_fluxo.py`.
+para pegar a etiqueta". Em 14/12/2026 a subaba saiu ("precisamos fazer tudo na aba que abre em
+envio proprio"): a tela é o painel do Envio do pedido (static/pedidos2-melhor-envio.js). O caminho e
+as etapas estão em `services/melhor_envio_fluxo.py`.
 
   GET    /api/pedidos-venda/melhor-envio?dias=&filtro=a_fazer|todos
-         a lista da subaba: os pedidos de envio próprio (o mesmo "Envio próprio" da coluna Envio,
-         `pedido_logistica._envios`) dos últimos `dias`, com o envio do Melhor Envio de cada um.
+         a lista (a tela não a usa mais desde 14/12/2026): os pedidos de envio próprio (o mesmo
+         "Envio próprio" da coluna Envio, `pedido_logistica._envios`) dos últimos `dias`, com o
+         envio do Melhor Envio de cada um.
   GET    /api/pedidos-venda/melhor-envio/remetente          o remetente padrão
   PUT    /api/pedidos-venda/melhor-envio/remetente          grava o remetente padrão (Editar)
   GET    /api/pedidos-venda/melhor-envio/{numero}           o formulário (já preenchido)
@@ -18,7 +21,7 @@ para pegar a etiqueta". O caminho e as etapas estão em `services/melhor_envio_f
 
 Quem pode (cadastro de grupos, Cadastros › Usuários grupos): o administrador que abre o Pedidos
 inteiro (`erp_acesso.liberado`), sempre; quem lê os pedidos de consulta (`erp_acesso.ve_pedidos`)
-com a linha "Pedidos — Envios Melhor Envio" (`melhor_envio`): Ver = a subaba; Editar = as etapas;
+com a linha "Pedidos — Envios Melhor Envio" (`melhor_envio`): Ver = o painel; Editar = as etapas;
 Excluir = cancelar; e a linha "… comprar a etiqueta" (`melhor_envio_comprar`) Editar = comprar.
 Quem não é administrador só mexe nos pedidos da cerca dele (tags e lojas da equipe). Autorizar
 acima do frete projetado (ou sem projetado) é só do administrador.
@@ -78,7 +81,7 @@ def _inteiro(user: User) -> bool:
 
 
 def pode(user: User) -> dict[str, bool]:
-    """O que a pessoa pode na subaba (a tela usa para mostrar os botões; as rotas conferem)."""
+    """O que a pessoa pode no envio (a tela usa para mostrar os botões; as rotas conferem)."""
     if _inteiro(user):
         return {
             "ver": True,
@@ -87,12 +90,7 @@ def pode(user: User) -> dict[str, bool]:
             "comprar": True,
             "autorizar_acima": True,
         }
-    ver = erp_acesso.ve_pedidos(user) and (
-        _caixinha(user, RECURSO, "view")
-        or _caixinha(user, RECURSO, "edit")
-        or _caixinha(user, RECURSO, "delete")
-    )
-    if not ver:
+    if not erp_acesso.ve_melhor_envio(user):
         return {
             "ver": False,
             "editar": False,

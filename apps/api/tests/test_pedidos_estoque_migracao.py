@@ -23,9 +23,10 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 
 import pytest
+from sqlalchemy import update
 
 from app.erp_local import store_sales_filtros
-from app.models import BlingOrder, Chamado, NfEtiquetaArquivo, UserRole
+from app.models import BlingOrder, Chamado, Logistica, NfEtiquetaArquivo, UserRole
 from app.routers import pedido_logistica
 from app.services import acesso_colunas, erp_acesso
 from app.services import pedidos_consulta as svc
@@ -281,6 +282,76 @@ async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_
         ):
             r = await client.post(rota, json=corpo)
             assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}, rota
+
+
+async def test_quem_tem_a_linha_do_melhor_envio_recebe_so_a_coluna_envio(
+    client, db, harry, make_user, auth_as
+):
+    """14/12/2026 (dono: "precisamos fazer tudo na aba que abre em envio proprio"): sem a subaba, a
+    pessoa chega à etiqueta do Melhor Envio pela coluna Envio da lista. Quem tem a linha "Pedidos —
+    Envios Melhor Envio" dos grupos sem o Controle de Estoque passa a receber o Envio dos pedidos da
+    cerca dela, e só ele: o Status, os chamados e o painel do Status continuam fechados."""
+    db.add_all([*_pedido(21, "313701", ["dg090.pi"]), *_pedido(22, "313702", ["dg091.sp"])])
+    await db.commit()
+    for numero in ("313701", "313702"):
+        r = await client.post(
+            "/api/logistica",
+            json={
+                "data": "2026-12-09",
+                "pedido_bling": numero,
+                "pedido_marketplace": f"MK{numero}",
+                "plataforma": "Amazon",
+                "conta": "kia",
+                "status_bling": "Em aberto",
+            },
+        )
+        assert r.status_code == 201, r.text
+    await db.execute(update(Logistica).values(amazon_canal="proprio"))
+    await db.commit()
+    corpo = {"numeros": ["313701", "313702"]}
+    auth_as(harry)
+    do_admin = (await client.post("/api/pedidos-venda/logistica", json=corpo)).json()
+    assert {n: e["modo"] for n, e in do_admin["envios"].items()} == {
+        "313701": "proprio",
+        "313702": "proprio",
+    }
+
+    for caixinha in ("view", "edit", "delete"):
+        ana = await make_user(
+            role=UserRole.USER, permissions={**VER, "melhor_envio": {caixinha: True}}
+        )
+        ana.stock_tags = ["pi"]
+        await db.commit()
+        assert erp_acesso.ve_melhor_envio(ana)
+        auth_as(ana)
+        r = await client.post("/api/pedidos-venda/logistica", json=corpo)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"envios": {"313701": do_admin["envios"]["313701"]}, "pedidos": {}}
+        r = await client.post(
+            "/api/pedidos-venda/chamados", json={"pedidos": [{"numero": "313701"}]}
+        )
+        assert r.status_code == 403
+        assert (await client.get("/api/pedidos-venda/313701/logistica")).status_code == 403
+
+    # A coluna que o grupo fechou continua fechada; com o Controle de Estoque, o Status também vem.
+    ana.colunas_grupo = {"pedidos": {"ocultas": ["envio"], "sem_layout": False}}
+    await db.commit()
+    auth_as(ana)
+    r = await client.post("/api/pedidos-venda/logistica", json=corpo)
+    assert r.json() == {"envios": {}, "pedidos": {}}
+    ana.colunas_grupo = None
+    ana.permissions = {**ana.permissions, **ESTOQUE}
+    await db.commit()
+    auth_as(ana)
+    r = await client.post("/api/pedidos-venda/logistica", json=corpo)
+    assert set(r.json()["envios"]) == set(r.json()["pedidos"]) == {"313701"}
+    # Sem a tela Pedidos (nem a permissão, nem a tag), a linha sozinha não abre nada.
+    so = await make_user(role=UserRole.USER, permissions={"melhor_envio": {"view": True}})
+    so.stock_tags = ["pi"]
+    await db.commit()
+    assert not erp_acesso.ve_melhor_envio(so)
+    auth_as(so)
+    assert (await client.post("/api/pedidos-venda/logistica", json=corpo)).status_code == 403
 
 
 # ── Imprimir ─────────────────────────────────────────────────────────────────────────────────────

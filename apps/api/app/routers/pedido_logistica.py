@@ -47,6 +47,9 @@ do estoque na tela Pedidos (`deps.erp.require_pedidos_do_estoque`: Pedidos de co
 Estoque "ver"), só com os números da cerca da pessoa (services/pedidos_consulta.numeros_na_cerca);
 os outros saem da resposta como pedido sem caso. O painel e os urgentes seguem só para o Pedidos
 inteiro.
+14/12/2026: e para quem consulta os pedidos com a linha "Pedidos — Envios Melhor Envio" dos grupos
+(`deps.erp.require_pedidos_do_envio`), só com os `envios`: a etiqueta do envio próprio se faz no
+painel que abre na coluna Envio.
 Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
 chamada de fora. Atualizar status, atualizar localização, editar o caso e as ações da regra
 continuam na Logística. O número é o do pedido no sistema (`bling_orders.numero`, só dígitos).
@@ -67,7 +70,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.erp import require_erp_pedidos, require_pedidos_do_estoque
+from app.deps.erp import (
+    require_erp_pedidos,
+    require_pedidos_do_envio,
+    require_pedidos_do_estoque,
+)
 from app.models import (
     BlingOrder,
     Logistica,
@@ -82,6 +89,7 @@ from app.schemas.logistica import LogisticaOut
 from app.services import (
     acesso_colunas,
     envio_modo,
+    erp_acesso,
     flex_config,
     logistica_match,
     logistica_rules,
@@ -93,6 +101,7 @@ router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 Quem = Annotated[User, Depends(require_erp_pedidos)]
 QuemDoEstoque = Annotated[User, Depends(require_pedidos_do_estoque)]
+QuemDoEnvio = Annotated[User, Depends(require_pedidos_do_envio)]
 Numero = Annotated[str, Path(pattern=r"^[0-9]{1,20}$")]
 MAX_NUMEROS = 200
 _NUMERO = re.compile(r"[0-9]{1,20}")
@@ -454,13 +463,15 @@ async def _envios(
 
 
 @router.post("/logistica")
-async def status_dos_pedidos(
-    body: StatusIn, session: Sessao, user: QuemDoEstoque
-) -> dict[str, Any]:
+async def status_dos_pedidos(body: StatusIn, session: Sessao, user: QuemDoEnvio) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
     numeros = await pedidos_consulta.numeros_na_cerca(session, user, numeros)
     # 10/12/2026 (revisão): a coluna que a trava do estoque ou o grupo fecha não sai do servidor.
-    fechadas = acesso_colunas.ocultas(user, "pedidos")
+    fechadas = set(acesso_colunas.ocultas(user, "pedidos"))
+    ver_estoque = ((user.permissions or {}).get("controle_estoque") or {}).get("view") is True
+    if not (erp_acesso.liberado(user) or ver_estoque):
+        # 14/12/2026: quem entra pela linha do Melhor Envio, sem o Controle de Estoque, só o Envio.
+        fechadas.add("status")
     casos = await _casos(session, numeros)
     return {
         "envios": {}

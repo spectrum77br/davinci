@@ -126,6 +126,17 @@ def ve_pedidos(user: User) -> bool:
     return _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
 
 
+# 14/12/2026 (a etiqueta do Melhor Envio passou para o painel do Envio da tela Pedidos): quem só
+# consulta os pedidos e tem a linha "Pedidos — Envios Melhor Envio" dos grupos (qualquer caixinha
+# dela). A mesma régua em routers/melhor_envio_envios.pode e na coluna Envio da lista, que é por onde
+# a pessoa chega ao painel (deps.erp.require_pedidos_do_envio).
+def ve_melhor_envio(user: User) -> bool:
+    caixinhas = (user.permissions or {}).get("melhor_envio") or {}
+    return ve_pedidos(user) and any(
+        caixinhas.get(acao) is True for acao in ("view", "edit", "delete")
+    )
+
+
 # 11/12/2026 (Marco, para tirar a tela antiga Operação › Produtos: "deixa eles de venda ali, as 3
 # equipes, ver essa parte de anúncio toda pra vincular"): as abas Anúncios e Produto x Anúncio do
 # Estoque para quem não é administrador e tem a permissão `produtos` "ver" (londres, israel e

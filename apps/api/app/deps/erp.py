@@ -55,6 +55,16 @@ async def require_pedidos_do_estoque(user: Annotated[User, Depends(require_activ
     return user
 
 
+async def require_pedidos_do_envio(user: Annotated[User, Depends(require_active_user)]) -> User:
+    """14/12/2026: a coluna Envio da lista de Pedidos também para quem tem a linha "Pedidos — Envios
+    Melhor Envio" dos grupos (`erp_acesso.ve_melhor_envio`) sem o Controle de Estoque: a etiqueta do
+    envio próprio se faz no painel que abre nela. A rota só entrega a essa pessoa o Envio; o Status
+    na plataforma segue de `require_pedidos_do_estoque`."""
+    if erp_acesso.ve_melhor_envio(user):
+        return user
+    return await require_pedidos_do_estoque(user)
+
+
 async def require_pedidos_ler_dos_grupos(
     user: Annotated[User, Depends(require_active_user)],
 ) -> User:

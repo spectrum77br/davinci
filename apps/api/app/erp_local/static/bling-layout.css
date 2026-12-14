@@ -1818,69 +1818,55 @@ body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 .pl-dialog .pl-novo-caixas{display:flex;flex-wrap:wrap;gap:6px 16px}
 .pl-dialog textarea{width:100%;margin:0;padding:6px 8px;border:1px solid rgb(209,213,219);border-radius:6px;font:inherit;font-size:12px;resize:vertical}
 .pl-dialog .pl-excluir-lista{margin:6px 0 0;padding-left:18px;font-size:12px;color:rgb(55,65,81)}
-/* 13/12/2026: Pedidos › Envios Melhor Envio (pedidos2-melhor-envio.js): a lista de envio próprio e o formulário do envio
-   com as etapas. */
-.pme-bar .catalog-bar-end{display:inline-flex;align-items:center;gap:8px}
-.pme-ambiente{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:9999px;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap}
-.pme-ambiente.is-sandbox{border:1px solid rgb(252,211,77);background:rgb(255,251,235);color:rgb(146,64,14)}
-.pme-ambiente.is-producao{border:1px solid rgb(134,239,172);background:rgb(240,253,244);color:rgb(22,101,52)}
-.pme-aviso{margin:0 0 8px;padding:8px 10px;border:1px solid rgb(252,211,77);border-radius:8px;background:rgb(255,251,235);color:rgb(120,53,15);font-size:12px;line-height:16px}
+/* 14/12/2026: a etiqueta do Melhor Envio dentro do painel "Envio do pedido" (pedidos2-melhor-envio.js): nas medidas dos
+   outros grupos do painel de 480px, sem rolar para o lado; os botões da etapa ficam no pé, fora da rolagem. */
+.pv-painel-pe{flex:none;display:grid;gap:8px;padding:10px 16px 12px;border-top:.75px solid rgb(229,231,235);background:#fff}
+.pv-painel-pe .pme-aviso{max-height:96px;margin:0;overflow-y:auto}
+.pme-inicio{padding-top:16px;border-top:.75px solid rgb(229,231,235)}
+.pme-ambiente{display:inline-flex;align-items:center;height:18px;padding:0 8px;border-radius:9999px;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap}
+.pme-ambiente.is-sandbox{border:.75px solid rgb(252,211,77);background:rgb(255,251,235);color:rgb(146,64,14)}
+.pme-ambiente.is-producao{border:.75px solid rgb(134,239,172);background:rgb(240,253,244);color:rgb(22,101,52)}
+.pme-aviso{margin:8px 0 0;padding:6px 10px;border:.75px solid rgb(252,211,77);border-radius:8px;background:rgb(255,251,235);color:rgb(120,53,15);font-size:12px;line-height:16px;overflow-wrap:anywhere}
 .pme-aviso.is-erro{border-color:rgb(252,165,165);background:rgb(254,242,242);color:rgb(153,27,27)}
-.pme-nota{margin:4px 0 0;font-size:11px;line-height:16px;color:rgb(107,114,128)}
-.pme-grid>tbody>tr[data-pme-linha]{cursor:pointer}
-/* As colunas que só a Envios Melhor Envio tem (as outras são as da lista Pedidos: .pv-col-data, .pv-col-conta…). */
-.pme-col-cidade{width:180px}.pme-col-situacao{width:130px}.pme-col-etapa{width:170px}.pme-col-rastreio{width:150px}
-.pme-grid>tbody>tr[data-pme-linha]:hover>td{background:rgb(249,250,251)}
-.pme-grid td.pme-num,.pme-mini td.pme-num{text-align:right;white-space:nowrap}
-.pme-selo{display:inline-block;padding:1px 8px;border-radius:9999px;border:1px solid rgb(229,231,235);background:rgb(243,244,246);color:rgb(55,65,81);font-size:11px;line-height:16px;white-space:nowrap}
-.pme-selo.is-novo{border-color:var(--tema-200);background:var(--tema-50);color:var(--tema-texto)}
-.pme-selo.is-andando{border-color:rgb(252,211,77);background:rgb(255,251,235);color:rgb(146,64,14)}
-.pme-selo.is-pronto{border-color:rgb(134,239,172);background:rgb(240,253,244);color:rgb(22,101,52)}
-.pme-selo.is-erro,.pme-selo.is-cancelado{border-color:rgb(252,165,165);background:rgb(254,242,242);color:rgb(153,27,27)}
-.pme-topo{display:flex;align-items:center;gap:12px;margin:0 0 12px}
-.pme-topo .pme-titulos{flex:1;min-width:0}
-.pme-topo h2{margin:0;font-size:16px;line-height:24px;font-weight:600;color:rgb(15,23,41)}
-.pme-topo p{margin:0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
-.pv-melhor-envio .pv-botao{display:inline-flex;align-items:center;height:30px;min-height:30px;margin:0;padding:0 10px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;box-shadow:none}
-.pme-etapas{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 12px;padding:0;list-style:none}
-.pme-etapa{display:flex;align-items:center;gap:6px;padding:4px 10px 4px 4px;border:1px solid rgb(229,231,235);border-radius:9999px;background:#fff;color:rgb(107,114,128);font-size:12px;line-height:16px}
-.pme-etapa-bola{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:9999px;background:rgb(243,244,246);font-size:11px;font-weight:600}
+.pme-nota{margin:4px 0 0;font-size:11px;line-height:16px;color:rgb(107,114,128);overflow-wrap:anywhere}
+.pme-nota:empty{display:none}
+.pme-etapas{display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:0;list-style:none}
+.pme-etapa{display:flex;align-items:center;gap:4px;padding:2px 8px 2px 2px;border:.75px solid rgb(229,231,235);border-radius:9999px;background:#fff;color:rgb(107,114,128);font-size:11px;line-height:16px;white-space:nowrap}
+.pme-etapa-bola{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:9999px;background:rgb(243,244,246);font-size:10px;font-weight:600}
 .pme-etapa.is-feita{border-color:rgb(134,239,172);color:rgb(22,101,52)}
 .pme-etapa.is-feita .pme-etapa-bola{background:rgb(22,163,74);color:#fff}
-.pme-etapa.is-atual{font-weight:600;box-shadow:0 0 0 2px rgb(187,247,208)}
+.pme-etapa.is-atual{font-weight:600;background:rgb(240,253,244)}
 .pme-etapa.is-erro{border-color:rgb(252,165,165);color:rgb(153,27,27)}
 .pme-etapa.is-erro .pme-etapa-bola{background:rgb(254,226,226)}
 .pme-etapas.is-cancelado .pme-etapa{opacity:.5}
-.pme-botoes{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}
-.pme-botoes button{height:32px;min-height:32px;margin:0;padding:0 12px;font-size:13px}
-.pme-botoes .pme-comprar{background:rgb(22,163,74);border-color:rgb(22,163,74);color:#fff}
-/* Cancelar (na barra do envio e na janela): o vermelho de apagar, não o azul de seguir. */
-.pme-botoes button.danger,.pme-dialog button.danger{background:#fff;border:1px solid rgb(252,165,165);color:rgb(185,28,28)}
-.pme-botoes button.danger:hover,.pme-dialog button.danger:hover{background:rgb(254,242,242);filter:none}
-.pme-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
-.pme-cartao{padding:12px;border:1px solid rgb(229,231,235);border-radius:10px;background:#fff}
-.pme-cartao.is-inteiro{grid-column:1/-1}
-.pme-cartao h3{margin:0 0 8px;font-size:11px;font-weight:700;line-height:16px;text-transform:uppercase;letter-spacing:.02em;color:rgb(107,114,128)}
-.pme-campos{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
-.pme-campo{grid-column:span 3;display:grid;gap:3px;margin:0;font-size:12px;font-weight:400;color:rgb(15,23,41)}
-.pme-campo.is-larga{grid-column:span 6}
-.pme-campo.is-media{grid-column:span 3}
-.pme-campo.is-curta{grid-column:span 2}
-.pme-campo>span{font-size:11px;font-weight:600;color:rgb(55,65,81)}
-.pme-campo small{font-size:11px;color:rgb(107,114,128)}
-.pme-campo input,.pme-campo select{width:100%;height:30px;min-height:30px;margin:0;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:6px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;box-shadow:none}
-.pme-campo input:disabled,.pme-campo select:disabled{background:rgb(249,250,251);color:rgb(55,65,81)}
-.pme-marca{display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:12px;font-weight:400;color:rgb(15,23,41)}
-.pme-cartao .lst-link{margin-top:8px;font-size:12px}
-.pme-linha{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid rgb(243,244,246);font-size:12px;line-height:18px;color:rgb(55,65,81)}
-.pme-linha strong{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:rgb(15,23,41);text-align:right}
-.pme-mini{width:100%;border-collapse:collapse;font-size:12px}
-.pme-mini th,.pme-mini td{padding:4px 6px;border-bottom:1px solid rgb(243,244,246);text-align:left}
+.pme-resumo{margin:0;font-size:12px;line-height:16px;color:rgb(75,85,99);overflow-wrap:anywhere}
+.pme-resumo strong{font-weight:600;color:rgb(15,23,41)}
+.pme-nao-salvo{margin-left:4px;color:rgb(180,83,9);font-weight:600}
+.pme-botoes{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.pv-painel .pme-botoes .pv-botao{height:32px;min-height:32px}
+.pv-painel .pme-botoes .pme-comprar{background:rgb(22,163,74);border-color:rgb(22,163,74);color:#fff}
+.pv-painel .pme-botoes .pme-comprar:hover{background:rgb(21,128,61)}
+/* Cancelar (no pé do painel e na janela): o vermelho de apagar, não o azul de seguir. */
+.pv-painel .pme-botoes .pme-perigo,.pme-dialog button.danger{background:#fff;border:.75px solid rgb(252,165,165);color:rgb(185,28,28)}
+.pv-painel .pme-botoes .pme-perigo:hover,.pme-dialog button.danger:hover{background:rgb(254,242,242);filter:none}
+.pme-campos{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px 8px}
+.pme-campo{display:grid;align-content:start;gap:2px;min-width:0;margin:0;font-size:12px;font-weight:400;color:rgb(15,23,41)}
+.pme-campo>span{font-size:11px;font-weight:600;line-height:16px;color:rgb(75,85,99);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pme-campo small{font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.pv-painel .pme-campo input,.pv-painel .pme-campo select{width:100%;min-width:0;height:28px;min-height:28px;margin:0;padding:0 8px;border:.75px solid rgb(209,213,219);border-radius:4px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;line-height:16px;box-shadow:none}
+.pv-painel .pme-campo select{appearance:auto;padding:0 4px}
+.pv-painel .pme-campo input:focus,.pv-painel .pme-campo select:focus{border-color:var(--tema-300);box-shadow:0 0 0 1px var(--tema-300)}
+.pv-painel .pme-campo input:disabled,.pv-painel .pme-campo select:disabled{background:rgb(249,250,251);color:rgb(55,65,81)}
+.pme-marca{display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:12px;font-weight:400;line-height:16px;color:rgb(15,23,41)}
+.pv-painel .pme-marca input{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none;accent-color:var(--tema-caixa)}
+.pme-mini{width:100%;border-collapse:collapse;font-size:12px;line-height:16px}
+.pme-mini th,.pme-mini td{padding:4px 6px;border-bottom:.75px solid rgb(243,244,246);text-align:left;vertical-align:top}
 .pme-mini th{font-size:11px;font-weight:600;color:rgb(107,114,128)}
-/* O nome comprido quebra a linha: a tabela não passa da borda do cartão. */
+.pme-mini .pme-num{text-align:right;white-space:nowrap}
+/* O nome comprido quebra a linha: a tabela não passa da borda do painel. */
 .pme-mini td:first-child{white-space:normal;overflow-wrap:anywhere}
-.pme-historico{display:grid;gap:4px;margin:0;padding:0;list-style:none;font-size:12px;color:rgb(55,65,81)}
-.pme-historico li{display:grid;grid-template-columns:120px 160px 1fr;gap:8px}
+.pme-historico{display:grid;gap:4px;margin:0;padding:0;list-style:none;font-size:12px;line-height:16px;color:rgb(55,65,81)}
+.pme-historico li{display:grid;grid-template-columns:104px minmax(0,1.3fr) minmax(0,1fr);gap:8px;overflow-wrap:anywhere}
+.pme-historico li strong{font-weight:600}
 .pme-historico li small{grid-column:2/-1;color:rgb(107,114,128)}
 .pme-dialog .pme-rem-campos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.pv-painel .pv-envio-me{margin:8px 0 0}

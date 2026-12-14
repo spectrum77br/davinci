@@ -44,11 +44,14 @@ function pvPainelAbrir(tipo,chave,origem=null){
   pvPainelFechar({focus:origem||true});return;
  }
  if(tipo==='situacoes'&&!pvNumeroDe(venda))return;
- if(tipo==='envio'&&!pvEnvioOf(venda))return;
+ // 14/12/2026: na consulta, o painel do Envio é só o do envio próprio, para quem tem o Melhor Envio (pmeServe).
+ const envio=tipo==='envio'?pvEnvioOf(venda):null,me=!!envio&&typeof pmeServe==='function'&&pmeServe(venda,envio);
+ if(tipo==='envio'&&(!envio||pvConsulta()&&!me))return;
  pvMenuClose();
+ if(typeof pmeFechou==='function')pmeFechou(pvPainel);
  const p={tipo,chave,venda,seq:++pvPainelSeq,doCliente:!!origem?.classList?.contains('pv-cliente'),origem};
  // O envio é guardado como estava no clique: a lista pode ser relida com o painel aberto.
- if(tipo==='envio'){p.envio=pvEnvioOf(venda);p.flex=p.envio.modo==='flex';}
+ if(tipo==='envio'){p.envio=envio;p.flex=envio.modo==='flex';p.me=me?pmeNovo(pvNumeroDe(venda)):null;}
  if(tipo==='situacoes'||tipo==='status'||tipo==='envio')p.estado='carregando';
  else{p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;p.detalheEstado=pvConsulta()?'sem':'carregando';}
  pvPainel=p;pvPainelDesenhar({topo:true});pvMarcarLinha();
@@ -57,6 +60,7 @@ function pvPainelAbrir(tipo,chave,origem=null){
 }
 function pvPainelFechar({focus=false}={}){
  const p=pvPainel;if(!p)return;
+ if(typeof pmeFechou==='function')pmeFechou(p);
  pvPainel=null;
  pvFecharCaixas(p);
  document.getElementById('pv-painel')?.remove();
@@ -77,6 +81,8 @@ function pvPainelEsc(){
  if(p.editar){p.editar=null;pvPainelDesenhar();return;}
  if(p.trocar||p.incluir||p.tirar){pvFecharCaixas(p);pvPainelDesenhar();return;}
  if(p.mudar?.confirmando){p.mudar.confirmando=false;pvPainelDesenhar();return;}
+ // 14/12/2026: com algo digitado no envio e não salvo, pergunta antes (pedidos2-melhor-envio.js).
+ if(p.me){pmeSair(()=>pvPainelFechar({focus:true}));return;}
  pvPainelFechar({focus:true});
 }
 // A linha aberta (fundo azul-claro, barra azul à esquerda e Situação ou Número em negrito), sem redesenhar.
@@ -96,7 +102,7 @@ function pvPainelDesenhar({topo=false}={}){
  if(!root){root=document.createElement('aside');root.id='pv-painel';root.className='pv-painel';root.setAttribute('role','dialog');root.setAttribute('aria-modal','false');root.setAttribute('aria-labelledby','pv-painel-titulo');document.body.append(root);}
  root.dataset.tipo=p.tipo;
  document.body.dataset.painelLateral=p.tipo;
- root.innerHTML=pvPainelTopo(p)+`<div class="pv-painel-corpo">${p.tipo==='situacoes'?pvSituacoesHtml(p):p.tipo==='status'?pvStatusHtml(p):p.tipo==='envio'?pvEnvioHtml(p):pvResumoHtml(p)}</div>`;
+ root.innerHTML=pvPainelTopo(p)+`<div class="pv-painel-corpo">${p.tipo==='situacoes'?pvSituacoesHtml(p):p.tipo==='status'?pvStatusHtml(p):p.tipo==='envio'?pvEnvioHtml(p):pvResumoHtml(p)}</div>${p.me?pmePe(p.me):''}`;
  const corpo=root.querySelector('.pv-painel-corpo');if(corpo&&!topo)corpo.scrollTop=scroll;
  if(focusKey){const el=root.querySelector(`[data-pv-focus="${pvSel(focusKey)}"]`);if(el&&!el.disabled){el.focus();if(pos)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}}}
  else if(inside&&a?.id&&root.querySelector('#'+a.id))root.querySelector('#'+a.id).focus();
@@ -362,22 +368,21 @@ function pvLerEnvio(p){
   if(pvFlexNoPainel()){fpEnsure();if(typeof fpTkEnsure==='function')fpTkEnsure();}
   pvPainelDesenhar();
  });
- return pvLerStatus(p);
+ if(p.me)pmeLer(p.me);
+ // Na consulta, o que a Logística guarda do pedido (a rota de um pedido só) é do Pedidos inteiro.
+ return pvConsulta()?null:pvLerStatus(p);
 }
 function pvEnvioHtml(p){
  const e=p.envio,origem=e.fonte==='cadastro'?'Pelo cadastro da conta: a plataforma não informa o envio deste pedido.':e.detalhe?`A plataforma informa "${e.detalhe}".`:'Informado pela plataforma.';
- // 13/12/2026 (dono: "quando aparecer envio proprio no pedido, abre a aba para preencher as informações de envio
- // proprio para pegar a etiqueta"): no envio próprio, o botão abre o formulário do pedido na subaba Envios Melhor Envio
- // (pedidos2-melhor-envio.js), para quem a tem.
- const numero=pvNumeroDe(p.venda),me=e.modo==='proprio'&&/^\d{1,20}$/.test(numero)&&typeof pvTemSubaba==='function'&&pvTemSubaba('melhorenvio');
- const botao=me?`<p class="pv-envio-me"><button type="button" class="pv-botao" data-pme-painel="${esc(numero)}" title="Abre o envio deste pedido na subaba Envios Melhor Envio">Fazer a etiqueta no Melhor Envio</button></p>`:'';
- const tipo=`<section class="pv-grupo" data-pv-envio-tipo><h3 class="pv-grupo-titulo">Tipo de envio</h3>${pvCampo('Envio',`<strong>${esc(e.nome)}</strong>`)}<p class="pv-status-rodape">${esc(origem)}</p>${botao}</section>`;
+ const tipo=`<section class="pv-grupo" data-pv-envio-tipo><h3 class="pv-grupo-titulo">Tipo de envio</h3>${pvCampo('Envio',`<strong>${esc(e.nome)}</strong>`)}<p class="pv-status-rodape">${esc(origem)}</p></section>`;
  if(pvFlexNoPainel()){
   const c=pvFlexCaso(p);
   if(c)return `${tipo}<div class="fx-lado pv-raio" data-pv-raio="${esc(c.id)}">${fpRaioCorpo(c)}</div>`;
   if(!fpLido&&!fpErro)return tipo+pvNota('Carregando o Raio-X do Flex…');
  }
- return tipo+pvStatusHtml(p);
+ // 14/12/2026 (dono: "precisamos fazer tudo na aba que abre em envio proprio"): no envio próprio, embaixo da Situação,
+ // a etiqueta do Melhor Envio inteira (pedidos2-melhor-envio.js), com os botões da etapa no pé do painel.
+ return tipo+(pvConsulta()?'':pvStatusHtml(p))+(p.me?pmeSecao(p.me):'');
 }
 
 // ─── Pedido N: o resumo (M-179) ──────────────────────────────────────────────────────────────────
