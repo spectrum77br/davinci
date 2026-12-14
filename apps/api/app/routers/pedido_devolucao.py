@@ -49,13 +49,10 @@ def _http(e: dp.PecaRecusada) -> HTTPException:
         e.status,
         detail={
             "code": e.code,
-            "message": f"{e.message.rstrip()} {_SALVE_DE_NOVO}",
+            "message": e.message,
             "retomar": {"chave": chave, "sku": sku},
         },
     )
-
-
-_SALVE_DE_NOVO = "Pode salvar de novo nesta janela: a entrada em dúvida não entra duas vezes."
 
 
 @router.get("/{numero}/devolucao")

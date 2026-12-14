@@ -29,8 +29,10 @@ O contrato com as partes C, D, E e F: side-session-notes/…/contrato_devolucao_
 from __future__ import annotations
 
 import asyncio
+import functools
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -843,6 +845,9 @@ async def _movimento(rota: str, sku: str, observacao: str, chave: str) -> httpx.
 
 async def _entrada(sku: str, observacao: str, chave: str) -> None:
     """Entrada de 1 no Estoque (o ERP abre o armazém se preciso). Recusa → 409; fora → 503."""
+    enviadas = _ENVIADAS.get()
+    if enviadas is not None:
+        enviadas.append(chave)  # esta chave foi ao Estoque nesta tentativa (ver _guarda_retomar)
     try:
         r = await _movimento("/api/erp-local/estoque/entradas", sku, observacao, chave)
     except httpx.HTTPError as e:
@@ -850,7 +855,8 @@ async def _entrada(sku: str, observacao: str, chave: str) -> None:
         recusa = PecaRecusada(
             503,
             "estoque_fora",
-            f"{MSG['estoque_fora']} Confira em Estoque › Movimentação se entrou 1 em {sku}.",
+            f"O Estoque não respondeu e pode ter entrado 1 em {sku}. NÃO feche esta janela e NÃO "
+            "tire nada à mão: salve de novo aqui (o que já entrou não entra de novo).",
         )
         recusa.duvida = sku  # a resposta não veio: pode ter entrado (não é desfeita às cegas)
         recusa.duvida_chave = chave  # o reenvio da janela (`retomar`) usa a MESMA chave: sem +1
@@ -925,6 +931,63 @@ async def _desfazer(
     out.duvida = getattr(erro, "duvida", None)
     out.duvida_chave = getattr(erro, "duvida_chave", None)
     return out
+
+
+# As chaves das Entradas que foram ao Estoque nesta tentativa (salvar / gravar_pecas).
+_ENVIADAS: ContextVar[list[str] | None] = ContextVar("devolucao_pecas_enviadas", default=None)
+
+
+def _guarda_retomar(fn: Any) -> Any:
+    """O `retomar` que veio e cuja chave NÃO foi ao Estoque nesta tentativa (recusa antes das
+    Entradas: Estoque fora, outra peça recusada antes, a conferência) volta na recusa — o mesmo
+    {chave, sku} —, para a janela não perder a Entrada em dúvida da tentativa anterior. A chave que
+    foi ao Estoque e foi desfeita NÃO volta (o reenvio precisa de chave nova)."""
+
+    @functools.wraps(fn)
+    async def envolta(*a: Any, **k: Any) -> Any:
+        enviadas: list[str] = []
+        token = _ENVIADAS.set(enviadas)
+        try:
+            return await fn(*a, **k)
+        except PecaRecusada as e:
+            numero = str(a[1] if len(a) > 1 else k.get("numero") or "").strip()
+            _manter_retomar(e, k.get("retomar"), numero, enviadas)
+            raise
+        finally:
+            _ENVIADAS.reset(token)
+
+    return envolta
+
+
+def _manter_retomar(
+    e: PecaRecusada, retomar: Mapping[str, Any] | None, numero: str, enviadas: Sequence[str]
+) -> None:
+    r = retomar_valido(retomar, numero)
+    if r is None or getattr(e, "duvida_chave", None) or r["chave"] in enviadas:
+        return
+    e.duvida, e.duvida_chave = r["sku"], r["chave"]
+    e.message = f"{e.message.rstrip()} {aviso_retomar(r['sku'])}"
+
+
+def retomar_valido(retomar: Mapping[str, Any] | None, numero: str) -> dict[str, str] | None:
+    """{chave, sku} se o `retomar` tem a forma de uma chave de Entrada deste pedido (a da B, com
+    no máximo 113 caracteres); senão None."""
+    if not retomar:
+        return None
+    k, sku = str(retomar.get("chave") or ""), str(retomar.get("sku") or "")
+    if not sku or not 0 < len(k) <= 113:
+        return None
+    if not re.fullmatch(rf"devolucao-peca:{re.escape(numero)}:.+:[0-9a-f]{{12}}", k):
+        return None
+    return {"chave": k, "sku": sku}
+
+
+def aviso_retomar(sku: str) -> str:
+    """A frase da recusa que guarda a Entrada em dúvida de antes (a janela é modal)."""
+    return (
+        f"A entrada em dúvida de {sku} continua guardada: NÃO feche esta janela e NÃO tire nada "
+        "à mão; salve de novo aqui (o que já entrou não entra de novo)."
+    )
 
 
 def _chave_retomada(
@@ -1165,6 +1228,7 @@ def _video(bruto: Any) -> str | None:
     return v
 
 
+@_guarda_retomar
 async def salvar(
     session: AsyncSession,
     numero: str,
@@ -1469,6 +1533,7 @@ async def gravar_peca(
     return {**out, "peca": pecas[0]}
 
 
+@_guarda_retomar
 async def gravar_pecas(
     session: AsyncSession,
     numero: str,

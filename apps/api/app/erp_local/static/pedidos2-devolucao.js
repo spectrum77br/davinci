@@ -412,14 +412,16 @@ async function pdvPost(url,body,scope){
  const headers={'Content-Type':'application/json',Accept:'application/json','Idempotency-Key':actionKey(assinatura,scope)};
  let r;
  try{r=await fetch(url,{method:'POST',credentials:'same-origin',headers,body:JSON.stringify(body)});}
- catch(_){throw actionError(actionUncertain,true);}
+ catch(_){const e=actionError(actionUncertain,true);e.semResposta=true;throw e;}
  let d=null;try{d=await r.json();}catch(_){}
  if(r.ok){actionKeyDone(assinatura);return d||{};}
  let texto;
  if(r.status===401)texto='Sua sessão terminou. Entre de novo no DaVinci.';
  else if(r.status===403)texto=d?.detail?.message||'Você não tem acesso a esta ação.';
  else texto=davinciErrorText(d,r.status,true);
- const erro=actionError(texto,texto===actionUncertain);erro.code=d?.detail?.code||'';erro.retomar=d?.detail?.retomar||null;throw erro;
+ const erro=actionError(texto,texto===actionUncertain);erro.code=d?.detail?.code||'';erro.retomar=d?.detail?.retomar||null;
+ // 502/504 sem a resposta do servidor (o proxy): não se sabe o que houve, como a falha de rede.
+ erro.semResposta=!d?.detail?.code&&(r.status===502||r.status===504);throw erro;
 }
 // A linha acompanha sem reler: a Situação (e o nome dela) e a data na coluna Devolução.
 function pdvNaLinha(c,r){
@@ -453,7 +455,8 @@ async function pdvSalvar(c){
  }catch(err){
   c.busy=false;
   // Só a última recusa vale: sem `retomar` nela, a Entrada do próximo Salvar vai com chave nova (foi desfeita).
-  c.retomar=err.retomar||null;
+  // A resposta que não chegou (rede, proxy) não diz nada: o `retomar` fica.
+  if(!err.semResposta)c.retomar=err.retomar||null;
   if(!d.isConnected){d.dataset.busy='';message(err.message,true);return;}
   pdvErro(c,err.message);pdvDesenhar(c,'[data-pdv-salvar]');
  }

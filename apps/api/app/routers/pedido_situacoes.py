@@ -254,7 +254,15 @@ def _recusa(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status, detail={"code": code, "message": message})
 
 
-_SALVE_DE_NOVO = "Pode salvar de novo nesta janela: a entrada em dúvida não entra duas vezes."
+def _guardar_retomar(e: HTTPException, body: MudarSituacaoIn, numero: str) -> HTTPException:
+    """A recusa da própria rota (antes da parte B, nada foi ao Estoque) devolve o `retomar` que
+    veio: a Entrada em dúvida da tentativa anterior continua guardada na janela."""
+    r = dp.retomar_valido(body.retomar.model_dump() if body.retomar else None, numero)
+    det = e.detail if isinstance(e.detail, dict) else None
+    if r is None or det is None or det.get("retomar"):
+        return e
+    msg = f"{str(det.get('message') or '').rstrip()} {dp.aviso_retomar(r['sku'])}".strip()
+    return HTTPException(e.status_code, detail={**det, "message": msg, "retomar": r})
 
 
 def _recusa_da_peca(e: dp.PecaRecusada) -> HTTPException:
@@ -267,7 +275,7 @@ def _recusa_da_peca(e: dp.PecaRecusada) -> HTTPException:
         e.status,
         detail={
             "code": e.code,
-            "message": f"{e.message.rstrip()} {_SALVE_DE_NOVO}",
+            "message": e.message,
             "retomar": {"chave": chave, "sku": sku},
         },
     )
@@ -407,9 +415,9 @@ async def mudar_situacao(
         except dp.PecaRecusada as e:
             await session.rollback()  # nada gravado; solta a trava do pedido
             raise _recusa_da_peca(e) from e
-        except HTTPException:
+        except HTTPException as e:
             await session.rollback()
-            raise
+            raise _guardar_retomar(e, body, numero) from None
         await session.commit()
         return {**await _resposta(session, numero), "chamado": chamado}
     # M-837: o pedido com peças só muda pelas peças (o caminho de sempre compara com o Bling, onde

@@ -1083,7 +1083,7 @@ async def test_salvar_com_entrada_em_duvida_o_reenvio_com_retomar_nao_poe_mais_u
     assert r.status_code == 503, r.text
     det = r.json()["detail"]
     assert det["retomar"]["sku"] == "a003.pi"
-    assert "Pode salvar de novo nesta janela" in det["message"]
+    assert "NÃO feche esta janela" in det["message"] and "salve de novo aqui" in det["message"]
     assert _saldo(cena.erp, "a003.pi") == 1 and await _linhas(db, numero) == []
     # A mesma janela salva de novo (mesma Idempotency-Key) com o `retomar`: o Estoque devolve o
     # que já fez.
