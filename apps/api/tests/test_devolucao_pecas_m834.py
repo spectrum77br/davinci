@@ -1017,20 +1017,29 @@ async def test_com_o_cadastro_de_servicos_real_da_parte_a(cena, client, db, monk
         ]
     )
     await db.commit()
-    monkeypatch.setattr(pm, "servicos_do_cadastro", _SERVICOS_REAIS)
-    numero = SHOPEE[0]
-    d = (await _get(client, cena.harry, numero)).json()
-    assert d["servicos"] == [
-        {"nome": "Limpeza", "valor_maximo": 40.0},
-        {"nome": "Troca de película", "valor_maximo": 20.0},
-    ]
-    chaves = _chaves(d)
-    corpo = _corpo_shopee(chaves, cena.ana_id)
-    corpo["pecas"][0]["servicos"] = [{"nome": "limpeza", "valor": 41}]
-    r = await _salvar(client, cena.harry, numero, corpo, chave="real-1")
-    assert r.status_code == 422 and "Limpeza: máximo R$ 40,00" in r.json()["detail"]["message"]
-    r = await _salvar(
-        client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id), chave="real-2"
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["cobrar"]["total"] == 110.0
+    try:
+        monkeypatch.setattr(pm, "servicos_do_cadastro", _SERVICOS_REAIS)
+        numero = SHOPEE[0]
+        d = (await _get(client, cena.harry, numero)).json()
+        assert d["servicos"] == [
+            {"nome": "Limpeza", "valor_maximo": 40.0},
+            {"nome": "Troca de película", "valor_maximo": 20.0},
+        ]
+        chaves = _chaves(d)
+        corpo = _corpo_shopee(chaves, cena.ana_id)
+        corpo["pecas"][0]["servicos"] = [{"nome": "limpeza", "valor": 41}]
+        r = await _salvar(client, cena.harry, numero, corpo, chave="real-1")
+        assert r.status_code == 422 and "Limpeza: máximo R$ 40,00" in r.json()["detail"]["message"]
+        r = await _salvar(
+            client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id), chave="real-2"
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["cobrar"]["total"] == 110.0
+    finally:
+        # A fixture não limpa o cadastro de Serviços: sem isto, o teste seguinte vê os 2.
+        await db.rollback()
+        await db.execute(
+            text(f'DELETE FROM "{_SCHEMA}".pedido_servicos WHERE nome IN (:a, :b)'),
+            {"a": "Limpeza", "b": "Troca de película"},
+        )
+        await db.commit()
