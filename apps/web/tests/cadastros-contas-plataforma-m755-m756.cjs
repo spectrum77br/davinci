@@ -56,11 +56,12 @@ const ONZE = [['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexp
   assert.deepEqual(nav.tabRoutes(contas), nav.TABS_CADASTROS_CONTAS.map((t) => t.to))
   const cadastros = nav.TABS_CADASTROS.find((t) => t.label === 'Cadastros')
   for (const to of nav.TABS_CADASTROS_CONTAS.map((t) => t.to)) assert.ok(!nav.tabRoutes(cadastros).includes(to), `${to}: fora de Cadastros › Cadastros`)
-  assert.ok(nav.tabRoutes(cadastros).includes('/email-padroes'), 'E-mails acende Cadastros')
+  // M-857 (13/12/2026): a E-mails saiu (/email-padroes leva à Marcas x sites).
+  assert.ok(!nav.tabRoutes(cadastros).includes('/email-padroes'), 'M-857: sem a E-mails')
   // Cadastros › Cadastros sem Contas; a primeira fileira sem E-mails.
   assert.deepEqual(nav.TABS_CADASTROS_GRUPO.map((g) => g.label), ['Conciliação', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'])
   assert.ok(!nav.TABS_CADASTROS.some((t) => t.label === 'E-mails'))
-  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.at(-1).abas.map((t) => t.label), ['Contas', 'Zap', 'E-mails'])
+  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.at(-1).abas.map((t) => t.label), ['Contas', 'Zap'], 'M-857: sem E-mails')
   // Cada um vê só o que já via; o clique em Contas leva à primeira que vê.
   const P = (permissions) => ({ role: 'user', status: 'active', permissions })
   const ve = (u) => nav.allowedTabs(nav.TABS_CADASTROS_CONTAS, u).map((t) => t.label)
@@ -80,7 +81,6 @@ const ONZE = [['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexp
     assert.doesNotMatch(t, /CadastrosSubAbas/, arq)
     assert.ok(t.includes('calc(100vh-290px)'), `${arq}: duas fileiras`)
   }
-  assert.match(ler('pages/email-padroes.vue'), /<CadastrosTopo>\s*(<!--[\s\S]*?-->\s*)?<CadastrosSubAbas \/>/, 'E-mails: as fileiras do grupo Cadastros')
   assert.match(ler('components/CadastrosContasAbas.vue'), /<RouteTabs :tabs="TABS_CADASTROS_CONTAS" aria-label="Abas de Contas" data-abas-contas \/>/, 'sem `mesmo-com-uma`: com uma só, a fileira some')
   // O Histórico.
   const nomes = ler('../api/app/historico/nomes.py')

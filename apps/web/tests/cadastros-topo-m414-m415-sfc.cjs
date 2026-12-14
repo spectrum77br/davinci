@@ -61,7 +61,6 @@ const PAGINAS = {
   marcas: ['pages/marcas.vue', '/cadastros/marcas'],
   redes: ['pages/redes-sociais.vue', '/cadastros/redes-sociais'],
   contas: ['pages/store-info.vue', '/store-info'],
-  emails: ['pages/email-padroes.vue', '/email-padroes'],
   imobilizado: ['pages/imobilizado.vue', '/imobilizado'],
   legendas: ['pages/legendas.vue', '/legendas'],
 }
@@ -152,7 +151,8 @@ const PEDIDO = {
   // M-755 (11/12/2026): a aba Contas ganhou a fileira dela (Contas | Celular | E-mail | Plataforma |
   // Servidor): duas fileiras. E-mails virou Cadastros › Atendimento › E-mails: três.
   contas: [['busca', 'layout', 'atualizar', 'arquivadas', 'incluir'], 1, 'lojas_info', 2, /Cadastros completos das contas|clique em qualquer célula/],
-  emails: [['atualizar'], 0, 'email_padroes', 3, /E-mails das marcas|Os endereços do Tuta/],
+  // M-857 (13/12/2026): a tela E-mails (/email-padroes) saiu; o que ela fazia está na janela do e-mail
+  // da Marcas x sites (tests/marcas-sites-m857.cjs).
   imobilizado: [['busca', 'responsavel', 'status', 'atualizar', 'novo-item'], null, null, 1, /Bens da empresa|Meus itens|sob a sua responsabilidade/],
   // M-557: "+ Incluir ▾" (branco) no lugar do "+ Nova variação"; quem só vê o vê desligado.
   legendas: [['marca', 'atualizar', 'incluir'], 0, 'marketing_criativos', 1, /Biblioteca de legendas|variaç(ão|ões)\(/],
@@ -185,16 +185,12 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     const navs = [...topoDe(h).matchAll(/<nav\b[\s\S]*?<\/nav>/g)].map((m) => m[0])
     assert.equal(navs.length, fileiras, `${qual}: ${fileiras} fileira(s)`)
     assert.match(navs.at(-1), new RegExp(`href="${rota}" class="[^"]*aba-ativa`), `${qual}: a aba da vez`)
-    if (qual === 'emails') {
-      // M-755: o grupo Atendimento marcado (o administrador sem a chave `atendimento` vê só E-mails).
-      assert.match(navs[1], /href="\/email-padroes" class="[^"]*aba-ativa[^"]*"[^>]*>Atendimento/, `${qual}: o grupo Atendimento marcado`)
-      assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['E-mails'], `${qual}: as abas do Atendimento que a pessoa vê`)
-    } else if (qual === 'contas') {
+    if (qual === 'contas') {
       assert.deepEqual([...navs[1].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Contas', 'Celular', 'E-mail', 'Plataforma', 'Servidor'], `${qual}: a fileira de Contas (M-755/M-756)`)
     } else if (fileiras === 3) {
       // M-789: para o administrador, o grupo abre em Insumos (a primeira em A–Z) e ganha Insumos e Tipos.
       assert.match(navs[1], /href="\/cadastros\/marketing-insumos" class="[^"]*aba-ativa[^"]*"[^>]*>Marketing/, `${qual}: o grupo Marketing marcado`)
-      assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Insumos', 'Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Tipos'], `${qual}: as abas de Marketing (M-720: + Redes sociais; M-789: + Insumos e Tipos)`)
+      assert.deepEqual([...navs[2].matchAll(/>([^<>]+)<\/a>/g)].map((m) => m[1].trim()), ['Insumos', 'Marcas x redes sociais', 'Marcas x sites', 'Redes sociais', 'Tipos'], `${qual}: as abas de Marketing (M-720: + Redes sociais; M-789: + Insumos e Tipos; M-857: Marcas virou Marcas x sites)`)
     }
     assert.doesNotMatch(topoDe(h), /<i |<svg|>[^<]*\d[^<]*</, `${qual}: sem símbolo e sem contagem`)
 
@@ -232,7 +228,7 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
     assert.deepEqual([y(3), y(2), y(1)], [318.5, 268.5, 218.5])
     for (const [qual, [,,, fileiras]] of Object.entries(PEDIDO)) {
       const { template: t } = await tela(qual)
-      if (['emails', 'legendas'].includes(qual)) { // sem altura máxima: a página rola
+      if (['legendas'].includes(qual)) { // sem altura máxima: a página rola
         assert.match(t, /^\s*<div class="space-y-4">/)
         assert.doesNotMatch(t, /100vh|lg:overflow-auto/, `${qual}: sem altura máxima`)
         continue
@@ -243,9 +239,6 @@ const DICA = { marcas: 'buscar marca, domínio', redes: 'buscar marca, @conta, e
       assert.match(t, /<thead class="[^"]*\bsticky top-0\b/, `${qual}: cabeçalho parado`)
       assert.match(t, /^\s*<div class="[^"]*space-y-4 lg:-mb-\[3px\]">/, qual)
     }
-    const e = (await tela('emails')).template
-    assert.equal((e.match(/!mt-2\.5/g) || []).length, 1, 'E-mails: as notas 10px abaixo da tabela')
-    assert.match(e, /<section v-if="sigRow" class="!mt-5 /, 'E-mails: a Assinatura 20px abaixo')
   }
 
   // ─────────────── 3) Marcas: busca e Inativas como antes

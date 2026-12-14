@@ -332,7 +332,9 @@ const REAIS = Array.from({ length: 9 }, (_, i) => `Marca real ${i + 1}`)
   {
     const t = await montar()
     const cab = [...t.el.querySelectorAll('thead th')].map(texto)
-    assert.deepEqual(cab, ['', 'Marca', 'INPI', 'Classe', 'Usuário', 'Senha', 'E-mail', 'Domínio .br', 'Domínio', 'Dono', 'Validade domínio', 'Ativo'], 'sem Ações; a caixinha na frente; as outras colunas como antes')
+    // M-857 (13/12/2026): as colunas da Marcas x sites (Logo, Atendimento, Fone / WhatsApp, Login, E-mail e
+    // Domínio em lista); a caixinha continua na frente.
+    assert.deepEqual(cab, ['', 'Logo', 'Marca', 'Atendimento', 'Fone / WhatsApp', 'INPI', 'Classe', 'Usuário', 'Senha', 'Login', 'E-mail', 'Domínio', 'Dono', 'Validade domínio', 'Ativo'], 'sem Ações; a caixinha na frente; as colunas da M-857')
     assert.equal(t.$('thead th').getAttribute('aria-label'), 'Seleção')
     assert.equal(t.el.querySelectorAll('[data-icone="Pencil"]').length, 0, 'sem lápis')
     assert.equal(t.el.querySelectorAll('tbody [data-icone="Trash2"]').length, 0, 'sem a lixeira de cada marca')

@@ -162,8 +162,9 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[0].includes('*Cadastros'))
-    // M-755: sem o grupo Contas; o Atendimento aparece pela aba E-mails (permissão email_padroes).
-    assert.deepEqual(f[1], ['Conciliação', 'Estoque', 'Financeiro', 'Marketing', '*Pedidos', 'Venda', 'Atendimento'])
+    // M-755: sem o grupo Contas; o Atendimento aparecia pela aba E-mails (permissão email_padroes).
+    // M-857 (13/12/2026): a E-mails saiu; o administrador sem a chave `atendimento` não vê o Atendimento.
+    assert.deepEqual(f[1], ['Conciliação', 'Estoque', 'Financeiro', 'Marketing', '*Pedidos', 'Venda'])
     assert.deepEqual(f[2], ['Reembolso', '*Situação', 'Transições'])
     // A barra: Layout | Excel | Atualizar e, à direita, Selecionar todos | contador (sem lixeira).
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))

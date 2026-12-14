@@ -54,8 +54,9 @@ const reka = { PopoverRoot: caixa, PopoverTrigger: caixa, PopoverPortal: caixa, 
   assert.deepEqual(mkt.abas.map((t) => [t.label, t.to, t.resource, !!t.adminOnly]), [
     // M-789 (11/12/2026): Insumos e Tipos, só de administrador.
     ['Insumos', '/cadastros/marketing-insumos', undefined, true],
-    ['Marcas', '/cadastros/marcas', 'marcas', false],
     ['Marcas x redes sociais', '/cadastros/redes-sociais', 'redes_sociais', false],
+    // M-857 (13/12/2026): "Marcas" virou "Marcas x sites" (só o nome).
+    ['Marcas x sites', '/cadastros/marcas', 'marcas', false],
     ['Redes sociais', '/cadastros/redes-sociais-cadastro', 'redes_sociais', false],
     ['Tipos', '/cadastros/marketing-tipos', undefined, true],
   ], 'Marketing em A–Z, a aba nova com a permissão da Marcas x redes sociais')
@@ -63,7 +64,7 @@ const reka = { PopoverRoot: caixa, PopoverTrigger: caixa, PopoverPortal: caixa, 
   const vistas = (permissions) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { status: 'active', role: 'user', permissions })
     .flatMap((g) => nav.allowedTabs(g.abas, { status: 'active', role: 'user', permissions }).map((t) => `${g.label} › ${t.label}`))
   assert.deepEqual(vistas({ redes_sociais: { view: true } }), ['Marketing › Marcas x redes sociais', 'Marketing › Redes sociais'])
-  assert.deepEqual(vistas({ marcas: { view: true } }), ['Marketing › Marcas'], 'sem redes_sociais, sem a aba nova')
+  assert.deepEqual(vistas({ marcas: { view: true } }), ['Marketing › Marcas x sites'], 'sem redes_sociais, sem a aba nova')
   assert.deepEqual(vistas({ redes_sociais: { edit: true } }), [], 'edit sem view não abre')
   // A página: o caminho, a permissão (a da Marcas x redes sociais) e a API de prefixo próprio.
   const fonte = ler('pages/redes-sociais-cadastro.vue')

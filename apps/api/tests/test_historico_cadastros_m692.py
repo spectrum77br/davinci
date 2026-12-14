@@ -39,13 +39,14 @@ RENOMEADAS = [
         "Cadastros › Pedidos › Transições",
     ),
     ("/cadastros/categoria-venda", "Cadastros › Venda categoria", "Cadastros › Venda › Categoria"),
+    # M-857 (13/12/2026): Marcas virou Marketing › Marcas x sites.
+    ("/cadastros/marcas", "Cadastros › Marcas", "Cadastros › Marketing › Marcas x sites"),
 ]
 
 # As que não mudaram de nome (a aba se chama igual dentro do grupo). Redes sociais saiu daqui na
 # M-719 (virou "Marcas x redes sociais": tests/test_historico_redes_m719.py).
 IGUAIS = {
     "/cadastros/centro-custo": "Cadastros › Centro de custo",
-    "/cadastros/marcas": "Cadastros › Marcas",
     "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
     "/cadastros/tag-envio": "Cadastros › Tag de envio",
 }
@@ -63,7 +64,8 @@ def test_m692_pagina_grava_o_nome_do_grupo_e_da_aba():
     )
     # /cadastros puro e os endereços antigos ficam como estavam.
     assert nomes.tela_da_pagina("/cadastros") == "Cadastros › Cadastros"
-    assert nomes.tela_da_pagina("/marcas") == "Cadastros › Marcas"
+    # M-857: o endereço antigo de Marcas segue a aba (Marcas x sites).
+    assert nomes.tela_da_pagina("/marcas") == "Cadastros › Marketing › Marcas x sites"
 
 
 def test_m692_registros_antigos_aparecem_pelo_nome_novo():
@@ -92,8 +94,13 @@ def test_m692_registros_antigos_aparecem_pelo_nome_novo():
     ]
     # As de antes continuam valendo; quem nunca mudou, só ele.
     assert nomes.telas_do_filtro("Compras") == ["Compras", "Importação"]
-    assert nomes.telas_do_filtro("Cadastros › Marcas") == ["Cadastros › Marcas"]
-    assert nomes.tela_de_hoje("Cadastros › Marcas") == "Cadastros › Marcas"
+    assert nomes.telas_do_filtro("Cadastros › Origem fiscal") == ["Cadastros › Origem fiscal"]
+    assert nomes.tela_de_hoje("Cadastros › Origem fiscal") == "Cadastros › Origem fiscal"
+    # M-857: Marcas virou Marketing › Marcas x sites; o filtro acha os dois nomes.
+    assert nomes.telas_do_filtro("Cadastros › Marcas") == [
+        "Cadastros › Marketing › Marcas x sites",
+        "Cadastros › Marcas",
+    ]
 
 
 def test_m692_nenhuma_pagina_de_hoje_tem_o_nome_velho():

@@ -104,9 +104,10 @@ const GRUPOS = [
   ['Marketing', [
     // M-789 (11/12/2026): Insumos e Tipos, só de administrador (adminOnly, sem resource).
     ['Insumos', '/cadastros/marketing-insumos', undefined, 'Cadastros › Marketing › Insumos'],
-    ['Marcas', '/cadastros/marcas', 'marcas', 'Cadastros › Marcas'],
     // M-719 (10/12/2026): "Redes sociais" virou "Marcas x redes sociais" (só o nome).
     ['Marcas x redes sociais', '/cadastros/redes-sociais', 'redes_sociais', 'Cadastros › Marketing › Marcas x redes sociais'],
+    // M-857 (13/12/2026): "Marcas" virou "Marcas x sites" (só o nome; endereço e permissão ficam).
+    ['Marcas x sites', '/cadastros/marcas', 'marcas', 'Cadastros › Marketing › Marcas x sites'],
     // M-720 (10/12/2026): o cadastro das redes (as colunas da Marcas x redes sociais), mesma permissão.
     ['Redes sociais', '/cadastros/redes-sociais-cadastro', 'redes_sociais', 'Cadastros › Marketing › Redes sociais'],
     ['Tipos', '/cadastros/marketing-tipos', undefined, 'Cadastros › Marketing › Tipos'],
@@ -122,8 +123,8 @@ const GRUPOS = [
   ['Atendimento', [
     ['Contas', '/cadastros/atendimento-contas', undefined, 'Cadastros › Atendimento › Contas'],
     ['Zap', '/cadastros/atendimento-zap', undefined, 'Cadastros › Atendimento › Zap'],
-    // M-755: a tela /email-padroes (era a aba E-mails da primeira fileira), a 3ª, no mesmo endereço.
-    ['E-mails', '/email-padroes', 'email_padroes', 'Cadastros › Atendimento › E-mails'],
+    // M-755: a tela /email-padroes (era a aba E-mails da primeira fileira) foi a 3ª; M-857 (13/12/2026):
+    // saiu (o que ela fazia está na janela do e-mail da Marcas x sites; /email-padroes leva para lá).
   ]],
 ]
 // As 19 telas (as 15 de antes, Situação, M-720 Marketing › Redes sociais e as 2 do Atendimento), na ordem das
@@ -142,12 +143,11 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   assert.equal(GRUPOS.at(-1)[0], 'Atendimento', 'M-731: Atendimento no fim, depois de Venda')
   // M-755: no Atendimento, a ordem do pedido (Contas | Zap | E-mails), não a A–Z.
   for (const [g, abas] of GRUPOS) if (g !== 'Atendimento') assert.deepEqual(az(abas.map(([n]) => n)), abas.map(([n]) => n), `${g}: abas em A–Z`)
-  assert.equal(SUBABAS.length, 22, 'M-755: menos Celular, E-mail e Servidor, mais E-mails. Antes:')
-  assert.equal(SUBABAS.length + 3 - 1, 24, 'as 15 de antes, Situação, Redes sociais (M-720), Contas e Zap (M-731), Fornecedor e Cliente (M-726), Pedidos › Reembolso (M-746) e Marketing › Insumos e Tipos (M-789)')
+  assert.equal(SUBABAS.length, 21, 'M-755: menos Celular, E-mail e Servidor, mais E-mails; M-857: menos E-mails. Antes:')
+  assert.equal(SUBABAS.length + 3 - 1 + 1, 24, 'as 15 de antes, Situação, Redes sociais (M-720), Contas e Zap (M-731), Fornecedor e Cliente (M-726), Pedidos › Reembolso (M-746) e Marketing › Insumos e Tipos (M-789)')
   for (const g of nav.TABS_CADASTROS_GRUPO) {
     assert.ok(g.abas?.length && !g.resource && !g.adminOnly, `${g.label}: grupo sem permissão própria (vale a de cada aba)`)
-    // M-755: E-mails fica no endereço de sempre (/email-padroes).
-    assert.ok(g.abas.every((t) => !t.abas && (t.to.startsWith('/cadastros/') || t.to === '/email-padroes') && t.to !== '/cadastros'), `${g.label}: abas com caminho próprio`)
+    assert.ok(g.abas.every((t) => !t.abas && t.to.startsWith('/cadastros/') && t.to !== '/cadastros'), `${g.label}: abas com caminho próprio`)
   }
   // Só de administrador: Origem fiscal (M-533), Cliente e Fornecedor (M-726, 10/12/2026), Insumos e
   // Tipos (M-789, 11/12/2026) e o Zap (M-731).
@@ -178,9 +178,9 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   const ADMIN = P({ role: 'admin' })
   assert.equal(aba(ADMIN).to, '/cadastros/centro-custo', 'administrador: Centro de custo (M-654)')
   // M-731: sem a chave `atendimento`, nem o administrador vê o grupo Atendimento; com ela, as 21.
-  // M-755: E-mails segue a permissão dela (email_padroes), sem a chave: o administrador a vê sempre.
-  const doAtendimento = ([n]) => n.startsWith('Atendimento › ') && n !== 'Atendimento › E-mails'
-  assert.deepEqual(nomeCompleto(ADMIN), SUBABAS.filter((s) => !doAtendimento(s)).map(([n]) => n), 'administrador vê as 20 (M-533: com Origem fiscal; M-720: com Redes sociais; M-726: Financeiro; M-755: E-mails)')
+  // M-857: a E-mails (que seguia a permissão email_padroes, sem a chave) saiu.
+  const doAtendimento = ([n]) => n.startsWith('Atendimento › ')
+  assert.deepEqual(nomeCompleto(ADMIN), SUBABAS.filter((s) => !doAtendimento(s)).map(([n]) => n), 'administrador vê as 19 (M-533: com Origem fiscal; M-720: com Redes sociais; M-726: Financeiro; M-857: sem E-mails)')
   const ADMIN_AT = P({ role: 'admin', atendimento: true })
   assert.deepEqual(nomeCompleto(ADMIN_AT), SUBABAS.map(([n]) => n), 'administrador com o Atendimento: as 21')
   assert.equal(aba(ADMIN_AT).to, '/cadastros/centro-custo', 'a entrada não muda')
@@ -190,23 +190,23 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   const so = P({ role: 'user', atendimento: true, permissions: {} })
   assert.deepEqual(nomeCompleto(so), ['Atendimento › Contas'])
   assert.equal(aba(so).to, '/cadastros/atendimento-contas')
-  assert.deepEqual(nomeCompleto(P({ role: 'user', atendimento: true, permissions: { marcas: v } })), ['Marketing › Marcas', 'Atendimento › Contas'])
-  assert.deepEqual(nomeCompleto(P({ role: 'user', atendimento: false, permissions: { marcas: v } })), ['Marketing › Marcas'], 'atendimento: false não vê')
+  assert.deepEqual(nomeCompleto(P({ role: 'user', atendimento: true, permissions: { marcas: v } })), ['Marketing › Marcas x sites', 'Atendimento › Contas'])
+  assert.deepEqual(nomeCompleto(P({ role: 'user', atendimento: false, permissions: { marcas: v } })), ['Marketing › Marcas x sites'], 'atendimento: false não vê')
   // O clique em cada grupo: a primeira aba dele que a pessoa vê.
   assert.deepEqual(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN).map((g) => [g.label, g.to]), [
     ['Conciliação', '/cadastros/centro-custo'], ['Estoque', '/cadastros/produtos-categoria'],
     ['Financeiro', '/cadastros/financeiro-cliente'], ['Marketing', '/cadastros/marketing-insumos'], ['Pedidos', '/cadastros/pedidos-reembolso'], ['Venda', '/cadastros/categoria-venda'],
-    ['Atendimento', '/email-padroes'],
-  ])
+  ], 'M-857: sem a chave `atendimento`, o administrador não vê mais o grupo Atendimento (a E-mails saiu)')
   const casos = [
     // [permissões, abas que vê (Grupo › Aba)]
     // M-755: Celular, E-mail e Servidor subiram para a aba Contas: só com `cadastro`, nada aqui.
     [{ cadastro: v }, []],
-    [{ email_padroes: v }, ['Atendimento › E-mails']],
+    // M-857: a E-mails saiu; só `email_padroes` não abre aba (vale na janela do e-mail da Marcas x sites).
+    [{ email_padroes: v }, []],
     [{ cadastro_produtos: v }, ['Conciliação › Centro de custo', 'Estoque › Categoria', 'Estoque › Composição', 'Estoque › Condições', 'Estoque › Cor', 'Estoque › Modelo', 'Estoque › Tag de envio', 'Pedidos › Reembolso', 'Pedidos › Situação', 'Pedidos › Transições', 'Venda › Categoria']],
-    [{ marcas: v }, ['Marketing › Marcas']],
+    [{ marcas: v }, ['Marketing › Marcas x sites']],
     [{ redes_sociais: v }, ['Marketing › Marcas x redes sociais', 'Marketing › Redes sociais']],
-    [{ marcas: v, redes_sociais: v }, ['Marketing › Marcas', 'Marketing › Marcas x redes sociais', 'Marketing › Redes sociais']],
+    [{ marcas: v, redes_sociais: v }, ['Marketing › Marcas x redes sociais', 'Marketing › Marcas x sites', 'Marketing › Redes sociais']],
     // quem não via nenhuma das telas de antes não ganha sub-aba (nem com outras de Cadastros)
     [{ lojas_info: v, empresa: v, segmentos: v, integracoes: v }, []],
     // "edit" sem "view" não abre (mesma regra do useCan)
@@ -224,9 +224,11 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // M-726: o grupo Financeiro é só de administrador (nem com todas as permissões dos Cadastros).
   const todas = Object.fromEntries(['cadastro', 'cadastro_produtos', 'marcas', 'redes_sociais', 'valuation'].map((r) => [r, { view: true, edit: true, delete: true }]))
   assert.ok(!rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, P({ role: 'user', permissions: todas }))).includes('Financeiro'))
-  // M-789: Insumos e Tipos também (nem com todas); o Marketing de quem não é administrador abre em Marcas.
+  // M-789: Insumos e Tipos também (nem com todas); o Marketing de quem não é administrador abria em Marcas.
+  // M-857 (13/12/2026): com o nome "Marcas x sites", a A–Z põe a Marcas x redes sociais antes: o grupo
+  // abre nela (para quem vê as duas).
   const mktTodas = nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, P({ role: 'user', permissions: todas })).find((g) => g.label === 'Marketing')
-  assert.equal(mktTodas.to, '/cadastros/marcas')
+  assert.equal(mktTodas.to, '/cadastros/redes-sociais')
   assert.ok(!nomeCompleto(P({ role: 'user', permissions: todas })).some((n) => /Insumos|Tipos/.test(n)))
   // Grupo em que a pessoa não vê nenhuma aba some da fileira.
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, P({ role: 'user', permissions: { marcas: v, cadastro: v } }))), ['Marketing'], 'M-755: sem Contas')
@@ -287,6 +289,8 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     ['/redes-sociais', '/cadastros/redes-sociais'],
     ['/cadastro-centro-custo', '/cadastros/centro-custo'],
     ['/cadastro-produtos', '/cadastros/produtos-categoria'],
+    // M-857 (13/12/2026): a E-mails saiu; o endereço leva à Marcas x sites (a janela do e-mail).
+    ['/email-padroes', '/cadastros/marcas'],
   ]) assert.ok(cfg.includes(`    '${antigo}': { redirect: '${novo}' },`), `${antigo} → ${novo}`)
   assert.doesNotMatch(cfg, /'\/cadastros': \{ redirect/, '/cadastros depende de quem entra: é página')
 
@@ -370,9 +374,9 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     'cadastro-marketing-tipos.vue': ['/cadastros/marketing-tipos'],
   }
   // M-755: Celular, E-mail e Servidor (cadastros/lojas.vue) saíram do grupo e E-mails (/email-padroes,
-  // página sem caminho próprio) entrou: as 22, cada uma numa página.
+  // página sem caminho próprio) entrou; M-857: a E-mails saiu. As 21, cada uma numa página.
   assert.deepEqual(Object.entries(esperado).filter(([a]) => a !== 'cadastros/lojas.vue').flatMap(([, tos]) => tos).sort(),
-    SUBABAS.map(([, to]) => to).filter((to) => to !== '/email-padroes').sort(), 'as 22, cada uma numa página')
+    SUBABAS.map(([, to]) => to).sort(), 'as 21, cada uma numa página')
   for (const [arquivo, tos] of Object.entries(esperado)) {
     for (const to of tos) {
       assert.deepEqual(abre(to), [arquivo], to)
@@ -384,7 +388,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   const avisar = console.warn
   console.warn = () => {} // o vue-router avisa "No match found" — é o que se espera aqui
   try {
-    for (const nada of ['/cadastros/lojas', '/cadastros/lojas-dominio', '/cadastros/produtos', '/cadastros/x', '/marcas', '/cadastro-produtos', '/cadastro-pedidos-transicoes', '/cadastros/pedidos', '/cadastros/situacao', '/cadastro-pedidos-situacao']) {
+    for (const nada of ['/cadastros/lojas', '/cadastros/lojas-dominio', '/cadastros/produtos', '/cadastros/x', '/marcas', '/email-padroes', '/cadastro-produtos', '/cadastro-pedidos-transicoes', '/cadastros/pedidos', '/cadastros/situacao', '/cadastro-pedidos-situacao']) {
       assert.deepEqual(abre(nada), [], `${nada}: nenhuma página (os antigos vão pelo redirect)`)
     }
   } finally {
@@ -396,7 +400,8 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   for (const p of ['store-info.vue', 'cadastros/lojas.vue', 'cadastro-plataforma.vue', 'companies/index.vue', 'integrations.vue', 'envios-threema.vue', 'bancos.vue']) {
     assert.doesNotMatch(ler(`../pages/${p}`), /CadastrosSubAbas/, p)
   }
-  assert.match(ler('../pages/email-padroes.vue'), /<CadastrosTopo>\s*(<!--[\s\S]*?-->\s*)?<CadastrosSubAbas \/>/, 'email-padroes.vue: as fileiras do grupo')
+  // M-857 (13/12/2026): a página email-padroes.vue saiu (o endereço vai pelo redirect).
+  assert.ok(!fs.existsSync(path.join(__dirname, '../pages/email-padroes.vue')), 'M-857: sem a página E-mails')
 
   // A segunda fileira: o RouteTabs no desenho da primeira (sem `sub`, que é o das abas de
   // Integrações). M-692: são duas no mesmo desenho — a dos 6 grupos e, embaixo, a das abas do grupo
@@ -454,7 +459,8 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // M-755: Celular, E-mail e Servidor subiram para a aba Contas; o favorito /cadastros de quem só tem
   // `cadastro` continua abrindo Celular (a primeira da aba Contas que a pessoa vê).
   assert.equal(ir(P({ role: 'user', permissions: { cadastro: v } })).alvo.path, '/cadastros/lojas-celular', 'quem via a tela Cadastros: Celular')
-  assert.equal(ir(P({ role: 'user', permissions: { email_padroes: v } })).alvo.path, '/email-padroes', 'M-755: Atendimento › E-mails')
+  // M-857: a E-mails saiu; só com `email_padroes`, nenhuma aba de Cadastros.
+  assert.equal(ir(P({ role: 'user', permissions: { email_padroes: v } })).alvo, '/403', 'M-857: sem a E-mails')
   assert.equal(ir(P({ role: 'user', permissions: { redes_sociais: v } })).alvo.path, '/cadastros/redes-sociais')
   assert.equal(ir(P({ role: 'user', permissions: { lojas_info: v } })).alvo.path, '/store-info', 'M-755: só com Contas, a tabela Contas')
   assert.equal(ir(P({ role: 'user', permissions: { empresa: v } })).alvo, '/403', 'sem nenhuma: 403, como o middleware permission')

@@ -115,7 +115,8 @@ def test_sub_abas_de_cadastros_tem_nome():
         "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
         "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
         "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
-        "/cadastros/marcas": "Cadastros › Marcas",
+        # M-857 (13/12/2026): Marcas virou Marketing › Marcas x sites (só o nome).
+        "/cadastros/marcas": "Cadastros › Marketing › Marcas x sites",
         "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
         "/cadastros/produtos-categoria": "Cadastros › Estoque › Categoria",
         "/cadastros/produtos-composicao": "Cadastros › Estoque › Composição",
@@ -128,7 +129,7 @@ def test_sub_abas_de_cadastros_tem_nome():
     }
     assert nomes.tela_da_pagina("/cadastros") == "Cadastros › Cadastros"
     assert nomes.tela_da_pagina("/cadastro-produtos") == "Cadastros › Produtos"
-    assert nomes.tela_da_pagina("/marcas") == "Cadastros › Marcas"
+    assert nomes.tela_da_pagina("/marcas") == "Cadastros › Marketing › Marcas x sites"
 
 
 @pytest.mark.asyncio

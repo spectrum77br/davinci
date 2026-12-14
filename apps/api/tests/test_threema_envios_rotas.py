@@ -700,7 +700,11 @@ def test_nomes_do_historico():
         "Cadastros › Threema",
         "Cadastros › Envios Threema",
     ]
-    assert nomes.telas_do_filtro("Cadastros › Marcas") == ["Cadastros › Marcas"]
+    # M-857 (13/12/2026): Marcas virou Marketing › Marcas x sites; o filtro acha os dois nomes.
+    assert nomes.telas_do_filtro("Cadastros › Marcas") == [
+        "Cadastros › Marketing › Marcas x sites",
+        "Cadastros › Marcas",
+    ]
     assert all(d.chave in CATALOGO for d in ENVIOS)
 
 

@@ -36,8 +36,8 @@ def test_m719_pagina_e_api_gravam_o_nome_novo():
         "/api/redes-sociais/shopee/callback/abc",
     ):
         assert nomes.tela_da_api(caminho) == HOJE, caminho
-    # Marcas, a vizinha do grupo, não mudou
-    assert nomes.tela_da_pagina("/cadastros/marcas") == "Cadastros › Marcas"
+    # Marcas, a vizinha do grupo, não mudou aqui (M-857, 13/12/2026: virou Marcas x sites)
+    assert nomes.tela_da_pagina("/cadastros/marcas") == "Cadastros › Marketing › Marcas x sites"
 
 
 def test_m719_os_dois_nomes_de_antes_aparecem_pelo_nome_novo():

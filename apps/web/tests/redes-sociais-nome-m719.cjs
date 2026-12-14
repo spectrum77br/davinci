@@ -42,12 +42,13 @@ const NOVO = 'Marcas x redes sociais'
   assert.deepEqual(todas.filter((t) => t.to === '/cadastros/redes-sociais').map((t) => t.label), [NOVO])
   assert.ok(!todas.some((t) => t.label === 'Redes Sociais'), 'sem o "Redes Sociais" de antes')
   // A–Z: Marcas | Marcas x redes sociais (e, com a M-720, Redes sociais depois).
+  // M-857 (13/12/2026): "Marcas" virou "Marcas x sites" e vem depois desta na A–Z.
   const rotulos = mkt.abas.map((t) => t.label)
   // M-789: Insumos (antes) e Tipos (depois) são só de administrador; entre as de todos, a mesma ordem.
-  assert.deepEqual(mkt.abas.filter((t) => !t.adminOnly).map((t) => t.label).slice(0, 2), ['Marcas', NOVO])
+  assert.deepEqual(mkt.abas.filter((t) => !t.adminOnly).map((t) => t.label).slice(0, 2), [NOVO, 'Marcas x sites'])
   assert.deepEqual([...rotulos].sort((a, b) => a.localeCompare(b, 'pt-BR')), rotulos, 'Marketing em A–Z')
-  assert.ok(['Marcas', NOVO, 'Redes sociais'].sort((a, b) => a.localeCompare(b, 'pt-BR')).join('|') === `Marcas|${NOVO}|Redes sociais`,
-    'a ordem pedida (Marcas | Marcas x redes sociais | Redes sociais) é a A–Z')
+  assert.ok(['Marcas x sites', NOVO, 'Redes sociais'].sort((a, b) => a.localeCompare(b, 'pt-BR')).join('|') === `${NOVO}|Marcas x sites|Redes sociais`,
+    'a ordem pedida (Marcas x redes sociais | Marcas x sites | Redes sociais) é a A–Z')
   // A aba fica marcada na página dela (e com a query da volta da Shopee).
   assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/redes-sociais').label, 'Marketing')
   // Quem tem só `redes_sociais` vê a aba, com o nome novo.
@@ -100,12 +101,9 @@ const NOVO = 'Marcas x redes sociais'
   const CAMINHO = `Cadastros › Marketing › ${NOVO}`
   const ap = ler('../lib/apiError.ts')
   assert.ok(ap.includes(`marca_sem_redes_sociais: 'Essa marca não tem conta em ${CAMINHO}',`))
-  const ep = ler('../pages/email-padroes.vue')
-  // As duas frases com o caminho completo como link (a da célula vazia não repete o nome no link).
-  assert.ok(ep.includes(`Nenhuma marca com conta em <NuxtLink to="/cadastros/redes-sociais" class="underline">${CAMINHO}</NuxtLink>.`))
-  assert.ok(ep.includes(`Só aparecem as marcas com conta em <NuxtLink to="/cadastros/redes-sociais" class="underline">${CAMINHO}</NuxtLink>.`))
-  assert.ok(!ep.includes('Cadastrar em Marcas x redes sociais'))
-  assert.ok(ep.includes(`(tabela acima e ${CAMINHO})`))
+  // M-857 (13/12/2026): a tela E-mails (pages/email-padroes.vue), que tinha três delas, saiu; a janela do
+  // e-mail da Marcas x sites diz a regra com o mesmo caminho.
+  assert.ok(ler('../components/MarcaAssinaturaJanela.vue').includes(`só existem para marca com conta em ${CAMINHO}.`))
   assert.ok(ler('../pages/marcas.vue').includes(`editar em ${CAMINHO}</NuxtLink>`))
   const vigia = ler('../../api/app/services/vigia_leitura_atendimento.py')
   assert.ok(vigia.includes(`"Ver o token do DaVinci Publicador em ${CAMINHO} "\n    "(e o escopo de "`))

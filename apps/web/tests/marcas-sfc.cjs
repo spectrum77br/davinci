@@ -41,7 +41,9 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   const tpl = descriptor.template.content
   assert.match(tpl, /<input\s+ref="logoInputRef"\s+type="file"/, 'input file nativo escondido')
   assert.match(tpl, /:accept="LOGO_ACCEPT"/)
-  assert.match(tpl, /v-if="row\.has_logo"[\s\S]{0,80}:src="logoSrc\(row\)"/, 'miniatura só quando has_logo')
+  // M-857 (13/12/2026): a miniatura do Marca saiu; o logo é a coluna Logo, com a peça Símbolo/Logo
+  // (Trocar; Tirar só com has_logo). A tela de verdade: tests/marcas-sites-m857.cjs.
+  assert.match(tpl, /<SimboloTrocarTirar[\s\S]{0,200}:src="logoDe\(row\)"[\s\S]{0,120}:proprio="row\.has_logo"/, 'a peça na coluna Logo')
   assert.match(tpl, /salve a marca para enviar o logo/, 'nota no Nova marca')
   assert.match(tpl, /editar em Cadastros › Marketing › Marcas x redes sociais/, 'link pro dono do sac_*')
   assert.match(tpl, /to="\/cadastros\/redes-sociais"/, 'o link vai direto à sub-aba')
@@ -78,12 +80,15 @@ new Function('exports', 'require', transpile(compiled.code))({}, require)
   assert.match(tpl, /class="h-8"\s+:class="\{ 'cursor-pointer': canEdit \}"\s+:tabindex="canEdit \? 0 : undefined"\s+:data-marca="row\.nome"\s+@click="abrirLinha\(row\)"/)
   const corpo = tpl.slice(tpl.indexOf('<tbody>'), tpl.indexOf('</tbody>'))
   for (const td of corpo.match(/<td\b[^>]*>/g)) {
-    // M-556: só a Marca vai escrita à esquerda (a 1ª célula agora é a da caixinha).
-    const semMarca = td.replace("col.key === 'nome' ? 'text-left' : ''", '')
+    // M-556: só a Marca vai escrita à esquerda (a 1ª célula agora é a da caixinha). M-857: e o Logo.
+    const semMarca = td.replace("col.key === 'nome' ? 'text-left' : ''", '').replace(/^(<td v-if="col\.kind === 'logo'" class="[^"]*)text-left/, '$1')
     assert.doesNotMatch(semMarca, /border-border|hover:|font-mono|font-medium|font-normal|text-left|text-right|text-foreground/, `sem borda, hover, mono, letra nem alinhamento próprios: ${td}`)
   }
   assert.doesNotMatch(corpo, /font-mono/, 'Senha na letra do sistema')
-  assert.match(tpl, /class="h-5 max-w-\[64px\] rounded object-contain shrink-0"/, 'logo de 20px: a linha fica em 32px')
+  // M-857: o logo é a peça Símbolo/Logo (22px de altura, o padrão dela; até 64px de largura) numa
+  // célula de py-1: a linha continua em 32px.
+  assert.match(tpl, /<td v-if="col\.kind === 'logo'" class="px-2 py-1 [^"]*"[\s\S]{0,120}<SimboloTrocarTirar[\s\S]{0,600}:largura-max="64"/, 'logo de 22px, até 64px de largura: a linha fica em 32px')
+  assert.doesNotMatch(tpl.slice(tpl.indexOf('<SimboloTrocarTirar'), tpl.indexOf('/>', tpl.indexOf('<SimboloTrocarTirar'))), /:tamanho=/, 'a altura padrão da peça (22px)')
   // A janela: nenhum dos campos que saíram.
   const janela = tpl.slice(tpl.indexOf('<!-- modal Nova marca'))
   for (const campo of ['company_id', 'form.site', 'form.classe', 'form.funcao', 'form.tipo', 'form.obs', 'Empresa da assinatura', '>Site<', '>Classe<', '>Função<', '>Tipo<', 'Observação</Label>']) {
@@ -260,12 +265,14 @@ async function run() {
     assert.equal(calls[0].url, '/api/marcas?ativo=true')
     assert.equal(s.items.value.length, 3)
     // M-556: saiu a coluna Ações (a caixinha de seleção vem antes de todas, fora do COLS).
-    assert.equal(s.COLS.length, 11)
+    // M-857 (13/12/2026): + Logo, Atendimento e Fone / WhatsApp; o E-mail de antes virou Login; o E-mail
+    // novo é a lista; Domínio .br e Domínio viraram uma coluna Domínio (lista).
+    assert.equal(s.COLS.length, 14)
     assert.deepEqual(s.COLS.map((c) => c.label), [
-      'Marca', 'INPI', 'Classe', 'Usuário', 'Senha', 'E-mail',
-      'Domínio .br', 'Domínio', 'Dono', 'Validade domínio', 'Ativo',
+      'Logo', 'Marca', 'Atendimento', 'Fone / WhatsApp', 'INPI', 'Classe', 'Usuário', 'Senha', 'Login', 'E-mail',
+      'Domínio', 'Dono', 'Validade domínio', 'Ativo',
     ])
-    assert.deepEqual(s.COLS.map((c) => c.kind), ['text', 'inpi', 'classes', 'text', 'senha', 'text', 'text', 'text', 'text', 'validade', 'ativo'])
+    assert.deepEqual(s.COLS.map((c) => c.kind), ['logo', 'text', 'atendimento', 'fone', 'inpi', 'classes', 'text', 'senha', 'text', 'emails', 'dominios', 'text', 'validade', 'ativo'])
     for (const fora of ['empresa', 'site', 'funcao', 'tipo', 'obs', 'classe']) {
       assert.ok(!s.COLS.some((c) => c.key === fora), `sem a coluna ${fora}`)
     }

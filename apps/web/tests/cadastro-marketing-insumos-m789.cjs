@@ -151,21 +151,23 @@ async function montar(arq, { admin = true, servidor, estado = {}, rota }) {
   const mkt = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Marketing')
   assert.deepEqual(mkt.abas.map((t) => [t.label, t.to, t.resource ?? null, !!t.adminOnly, t.ponto ?? null]), [
     ['Insumos', '/cadastros/marketing-insumos', null, true, 'insumos'],
-    ['Marcas', '/cadastros/marcas', 'marcas', false, null],
     ['Marcas x redes sociais', '/cadastros/redes-sociais', 'redes_sociais', false, null],
+    // M-857 (13/12/2026): "Marcas" virou "Marcas x sites" (só o nome).
+    ['Marcas x sites', '/cadastros/marcas', 'marcas', false, null],
     ['Redes sociais', '/cadastros/redes-sociais-cadastro', 'redes_sociais', false, null],
     ['Tipos', '/cadastros/marketing-tipos', null, true, null],
   ], 'Marketing em A–Z, Insumos e Tipos só administrador, a bolinha em Insumos')
   assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/marketing-insumos').label, 'Marketing')
   assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/marketing-tipos').label, 'Marketing')
-  // O clique em Marketing: o administrador vai a Insumos; quem não é, continua indo a Marcas.
+  // O clique em Marketing: o administrador vai a Insumos; quem não é ia a Marcas (M-857: com o nome
+  // "Marcas x sites", vai à Marcas x redes sociais, a primeira em A–Z das que vê).
   const grupoPara = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).find((g) => g.label === 'Marketing')
   assert.equal(grupoPara(ADMIN).to, '/cadastros/marketing-insumos')
   assert.equal(nav.destinoDoGrupo(mkt.abas, ADMIN), '/cadastros/marketing-insumos')
   const tudo = { view: true, edit: true, delete: true }
   const usuario = { role: 'user', status: 'active', permissions: { marcas: tudo, redes_sociais: tudo, cadastro_produtos: tudo, cadastro: tudo } }
-  assert.equal(grupoPara(usuario).to, '/cadastros/marcas')
-  assert.deepEqual(nav.allowedTabs(mkt.abas, usuario).map((t) => t.label), ['Marcas', 'Marcas x redes sociais', 'Redes sociais'], 'quem não é administrador não vê Insumos nem Tipos')
+  assert.equal(grupoPara(usuario).to, '/cadastros/redes-sociais')
+  assert.deepEqual(nav.allowedTabs(mkt.abas, usuario).map((t) => t.label), ['Marcas x redes sociais', 'Marcas x sites', 'Redes sociais'], 'quem não é administrador não vê Insumos nem Tipos')
   // A bolinha sobe: Marketing (o grupo) e Cadastros (a primeira fileira).
   assert.deepEqual(nav.tabPontos(mkt), ['insumos'])
   assert.ok(nav.tabPontos(nav.TABS_CADASTROS.find((t) => t.label === 'Cadastros')).includes('insumos'))
@@ -266,7 +268,7 @@ async function montar(arq, { admin = true, servidor, estado = {}, rota }) {
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[1].includes('*Marketing'), f[1].join())
-    assert.deepEqual(f[2], ['Insumos', 'Marcas', 'Marcas x redes sociais', 'Redes sociais', '*Tipos'])
+    assert.deepEqual(f[2], ['Insumos', 'Marcas x redes sociais', 'Marcas x sites', 'Redes sociais', '*Tipos'])
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)),
       ['layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
@@ -383,7 +385,7 @@ async function montar(arq, { admin = true, servidor, estado = {}, rota }) {
     assert.deepEqual(t.chamadas, [['GET', '/api/marketing-insumos']])
     const f = fileiras(h)
     assert.equal(f.length, 3)
-    assert.deepEqual(f[2], ['*Insumos', 'Marcas', 'Marcas x redes sociais', 'Redes sociais', 'Tipos'])
+    assert.deepEqual(f[2], ['*Insumos', 'Marcas x redes sociais', 'Marcas x sites', 'Redes sociais', 'Tipos'])
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^layout-/.test(a)),
       ['layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'], 'Layout | Excel | Atualizar | + Incluir e, à direita, Selecionar todos | lixeira')
@@ -487,7 +489,7 @@ async function montar(arq, { admin = true, servidor, estado = {}, rota }) {
     let f = fileiras(await t.html())
     assert.ok(f[0].includes('*Cadastros•'), f[0].join())
     assert.ok(f[1].includes('*Marketing•'), f[1].join())
-    assert.deepEqual(f[2], ['Insumos•', 'Marcas', 'Marcas x redes sociais', 'Redes sociais', '*Tipos'])
+    assert.deepEqual(f[2], ['Insumos•', 'Marcas x redes sociais', 'Marcas x sites', 'Redes sociais', '*Tipos'])
     assert.equal(f[1].filter((x) => x.endsWith('•')).length, 1, 'só Marketing na fileira dos grupos')
     // E some quando ele sai.
     estado['davinci.pendentes.insumos'].value = 0

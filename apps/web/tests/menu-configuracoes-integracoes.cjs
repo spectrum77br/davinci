@@ -72,12 +72,14 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
   // M-496: a permissão `segmentos` continua, mas não abre aba nenhuma.
   // M-755: E-mails virou Cadastros › Atendimento › E-mails; Celular/E-mail/Servidor (cadastro) subiram para a aba Contas.
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Cadastros', 'Contas', 'Empresas', 'Imobilizado'])
+  // M-857 (13/12/2026): a E-mails saiu (está na janela do e-mail da Marcas x sites): só `email_padroes`
+  // não abre mais a aba Cadastros.
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Contas', 'Empresas', 'Imobilizado'])
   // M-148: a aba Cadastros leva à primeira sub-aba que a pessoa vê (admin: Centro de custo).
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 3), ['/bancos', '/cadastros/centro-custo', '/emissao-servico'])
   assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS, ADMIN), '/cadastros/centro-custo', 'admin: começa em Cadastros')
-  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[0].to, '/email-padroes', 'M-755: com `email_padroes`, Cadastros leva a Atendimento › E-mails')
-  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[1].to, '/cadastros/lojas-celular', 'M-755: só com `cadastro`, Contas leva a Celular')
+  assert.ok(!tos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)).includes('/email-padroes'), 'M-857: sem a aba E-mails')
+  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[0].to, '/cadastros/lojas-celular', 'M-755: só com `cadastro`, Contas leva a Celular')
   // As outras fileiras seguem na ordem escrita (não são deste pedido).
   assert.deepEqual(rotulos(nav.TABS_NF), ['Faturador', 'Faturamento NF'])
   assert.ok(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).includes('/envios-threema'))
