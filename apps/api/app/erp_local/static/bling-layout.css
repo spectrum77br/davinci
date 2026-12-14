@@ -1877,6 +1877,8 @@ body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 .pme-mini{width:100%;border-collapse:collapse;font-size:12px}
 .pme-mini th,.pme-mini td{padding:4px 6px;border-bottom:1px solid rgb(243,244,246);text-align:left}
 .pme-mini th{font-size:11px;font-weight:600;color:rgb(107,114,128)}
+/* O nome comprido quebra a linha: a tabela não passa da borda do cartão. */
+.pme-mini td:first-child{white-space:normal;overflow-wrap:anywhere}
 .pme-historico{display:grid;gap:4px;margin:0;padding:0;list-style:none;font-size:12px;color:rgb(55,65,81)}
 .pme-historico li{display:grid;grid-template-columns:120px 160px 1fr;gap:8px}
 .pme-historico li small{grid-column:2/-1;color:rgb(107,114,128)}
