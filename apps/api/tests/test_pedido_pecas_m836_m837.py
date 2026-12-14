@@ -21,6 +21,7 @@ from app.services import devolucao_pecas as dp
 from app.services import pedido_alteracoes
 from tests.test_devolucao_pecas_m834 import (  # noqa: F401 — as fixtures da cena da parte B
     AMAZON,
+    ML_NAO_CHEGOU,
     SHOPEE,
     _chaves,
     _corpo_shopee,
@@ -323,6 +324,61 @@ async def test_pecas_todas_pula_a_que_ja_esta_no_destino_e_recusa_manutencao(
         },
     )
     assert r.status_code == 409 and r.json()["detail"]["code"] == "situacao_mudou"
+
+
+async def test_pecas_todas_recusa_no_meio_deixa_as_anteriores_inteiras(cena, quadro, client, db):
+    """Contrato v5: cada peça grava com o commit dentro do serviço da B. Se a 2ª peça é recusada
+    (o Estoque recusa a entrada dela), a 1ª fica gravada inteira (linha + Entrada) e a frase diz
+    qual; a 2ª e a 3ª ficam como estavam, sem Entrada."""
+    numero = ML_NAO_CHEGOU[0]
+    previa = {x["codigo"]: x for x in (await _get(client, cena.harry, numero)).json()["pecas"]}
+    r = await _salvar(
+        client,
+        cena.harry,
+        numero,
+        {
+            "responsavel_id": str(cena.ana_id),
+            "chegou": False,
+            "o_que_aconteceu": dp.PROBLEMAS,
+            "pecas": [],
+        },
+    )
+    assert r.status_code == 200, r.text
+    db.add(
+        PedidoTransicao(
+            origem_situacao_id=dp.PROBLEMAS,
+            destino_situacao_id=dp.RESOLVIDO,
+            estornar_contas=False,
+            estornar_estoque=False,
+            lancar_estoque=False,
+            ativa=True,
+        )
+    )
+    await db.commit()
+    p = await _painel(client, cena.harry, numero)
+    assert [x["codigo"] for x in p["pecas"]] == ["b113.16", "b113.20", "b113.24"]
+    pecas = [
+        {"peca": x["id"], "armazem": previa[x["codigo"]]["armazens"][0]["armazem"]}
+        for x in p["pecas"]
+    ]
+    cena.erp.recusar_sku = "b113.20"
+    r = await _mudar(
+        client,
+        cena.harry,
+        numero,
+        {"de": dp.PROBLEMAS, "para": dp.RESOLVIDO, "pecas": pecas},
+    )
+    cena.erp.recusar_sku = None
+    assert r.status_code == 409, r.text
+    msg = r.json()["detail"]["message"]
+    assert msg.startswith("b113.20: ") and "Já ficou gravado: b113.16 em Resolvido." in msg, msg
+    assert [e[0] for e in cena.erp.entradas] == ["b113.16"], cena.erp.entradas
+    depois = await _painel(client, cena.harry, numero)
+    assert [(x["codigo"], x["situacao"]["id"]) for x in depois["pecas"]] == [
+        ("b113.16", dp.RESOLVIDO),
+        ("b113.20", dp.PROBLEMAS),
+        ("b113.24", dp.PROBLEMAS),
+    ]
 
 
 async def test_saida_de_aguardando_devolucao_so_pela_janela(cena, quadro, client, db):

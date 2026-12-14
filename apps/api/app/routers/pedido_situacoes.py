@@ -170,7 +170,11 @@ def _recusa(status: int, code: str, message: str) -> HTTPException:
 async def _mudar_pecas(
     session: AsyncSession, numero: str, body: MudarSituacaoIn, user: User
 ) -> None:
-    """M-837: grava a peça escolhida (ou as peças da janela) pelo serviço da parte B. Sem commit."""
+    """M-837: grava a peça escolhida (ou as peças da janela) pelo serviço da parte B.
+
+    Cada peça com `confirmar=True` (contrato v5): o commit fica dentro do serviço, e um commit que
+    falhe desfaz a Entrada no Estoque daquela peça. Com várias peças ("todas"), uma recusa no meio
+    deixa as anteriores gravadas (cada uma inteira) e a frase diz quais."""
     obs = (body.observacao or "").strip() or None
     if obs and len(obs) > manual.TAM_OBSERVACAO:
         raise _recusa(422, "observacao_longa", manual.TEXTOS["observacao_longa"])
@@ -220,22 +224,36 @@ async def _mudar_pecas(
                 409, "nada_a_mudar", "As peças escolhidas já estão nessa situação. Nada mudou."
             )
     usuario_id, usuario_nome = user.id, pedido_alteracoes.nome_de_quem(user)
+    gravadas: list[str] = []
     for pc in alvos:
         x = dados.get(pc["id"])
-        await dp.gravar_peca(
-            session,
-            numero,
-            pc["id"],
-            situacao_id=para,
-            fabrica=x.fabrica if x else None,
-            servicos=x.servicos if x else None,
-            armazem=x.armazem if x else None,
-            produto_veio=x.produto_veio if x else None,
-            observacao=obs,
-            usuario_id=usuario_id,
-            usuario_nome=usuario_nome,
-            user=user,
-        )
+        try:
+            await dp.gravar_peca(
+                session,
+                numero,
+                pc["id"],
+                situacao_id=para,
+                fabrica=x.fabrica if x else None,
+                servicos=x.servicos if x else None,
+                armazem=x.armazem if x else None,
+                produto_veio=x.produto_veio if x else None,
+                observacao=obs,
+                usuario_id=usuario_id,
+                usuario_nome=usuario_nome,
+                user=user,
+                confirmar=True,
+            )
+        except dp.PecaRecusada as e:
+            if not gravadas:
+                raise
+            nome = dp.NOMES.get(para, str(para))
+            raise dp.PecaRecusada(
+                e.status,
+                e.code,
+                f"{pc.get('codigo') or 'Peça'}: {e.message} Já ficou gravado: "
+                f"{', '.join(gravadas)} em {nome}. Abra o pedido de novo.",
+            ) from e
+        gravadas.append(str(pc.get("codigo") or pc["id"]))
 
 
 @router.post("/{numero}/situacao")
