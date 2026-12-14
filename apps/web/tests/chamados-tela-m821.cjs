@@ -495,6 +495,62 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     t3.fechar()
   }
 
+  // ---------------------------------------------------------------- (i) M-827: o visual da Pedidos
+  {
+    const t = await montar(mundo({ user: ADMIN }))
+    const cab = t.$('[data-cabecalho-chamados]')
+    // o título em cima (22px/600, sem moldura) e EMBAIXO a fileira de subabas no padrão
+    assert.ok(!/\brounded-md\b|\bborder\b|bg-card/.test(cab.className), 'sem a moldura')
+    assert.equal(cab.children[0].tagName, 'H1')
+    assert.equal(cab.children[0].className, 'text-[22px] font-semibold tracking-[-0.55px]')
+    assert.equal(texto(cab.children[0]), 'Chamados')
+    const fileira = cab.querySelector('.abas-padrao[data-abas-chamados]')
+    assert.ok(fileira && cab.children[1].contains(fileira), 'a fileira vem depois do título')
+    const abas = [...fileira.children]
+    assert.deepEqual(abas.map((b) => [b.tagName, texto(b), b.classList.contains('aba-padrao')]), [['BUTTON', 'Chamados', true], ['BUTTON', 'IA de Chamado', true]])
+    assert.deepEqual(abas.map((b) => b.classList.contains('aba-ativa')), [true, false])
+    assert.match(t.el.querySelector('.chamados-panel').className, /\bspace-y-4\b/, '16px entre título, fileira e barra')
+    assert.match(cab.className, /\bspace-y-4\b/)
+    // a fileira troca o mesmo `tab` de antes
+    await t.clicar('[data-abas-chamados] [data-aba="ia"]')
+    assert.ok(t.$('[data-aba-ia]'), 'IA de Chamado abre a tela de sempre')
+    assert.equal(t.$('[data-tabela-chamados]'), null)
+    assert.deepEqual([...t.$$('[data-abas-chamados] button')].map((b) => b.classList.contains('aba-ativa')), [false, true])
+    await t.clicar('[data-abas-chamados] [data-aba="chamados"]')
+    // a tabela no padrão: sem tamanho, cor e alinhamento próprios; Pedido marketplace à esquerda
+    const tabela = t.$('[data-tabela-chamados]')
+    assert.ok(tabela.classList.contains('tabela-padrao'))
+    assert.ok(!tabela.classList.contains('text-[11.5px]'))
+    const thead = tabela.querySelector('thead')
+    assert.ok(!/bg-muted|text-muted-foreground/.test(thead.className), 'o cabeçalho na cor do tema')
+    for (const th of tabela.querySelectorAll('thead th')) {
+      assert.ok(!th.classList.contains('font-semibold'), `${th.dataset.coluna}: sem negrito próprio`)
+      assert.equal(th.classList.contains('text-left'), th.dataset.coluna === 'pedido_marketplace', `${th.dataset.coluna}: só o Pedido marketplace à esquerda`)
+    }
+    const linha = t.linha('c1')
+    assert.ok(!/hover:bg-muted|\bborder-b\b/.test(linha.className), 'sem hover e traço próprios (vêm do padrão)')
+    assert.ok(linha.querySelector('[data-coluna="pedido_marketplace"]').classList.contains('text-left'))
+    assert.ok(!linha.querySelector('[data-coluna="cliente"]').classList.contains('text-left'))
+    // a linha da conversa aberta fica marcada (aria-selected): o mouse não apaga o destaque
+    assert.equal(linha.getAttribute('aria-selected'), null)
+    await t.clicar(t.celula('c1', 'cliente'))
+    assert.equal(t.linha('c1').getAttribute('aria-selected'), 'true')
+    assert.equal(t.linha('c2').getAttribute('aria-selected'), null)
+    t.fechar()
+    // não administrador: a mesma fileira e a mesma tabela
+    const t2 = await montar(mundo({ user: EQUIPE }))
+    assert.deepEqual([...t2.$$('[data-abas-chamados] button')].map((b) => texto(b)), ['Chamados', 'IA de Chamado'])
+    assert.ok(t2.$('[data-tabela-chamados]').classList.contains('tabela-padrao'))
+    t2.fechar()
+    // Gerente: sem título e sem fileira, com a tabela no padrão novo (espaçamento de antes)
+    const t3 = await montar(mundo({ user: ADMIN }), { origens: ['estoque'], modo: 'gerente', origensAbrir: ['estoque'] })
+    assert.equal(t3.$('[data-abas-chamados]'), null)
+    assert.equal(t3.$('h1'), null)
+    assert.ok(t3.$('[data-tabela-chamados]').classList.contains('tabela-padrao'))
+    assert.match(t3.el.querySelector('.chamados-panel').className, /\bspace-y-2\.5\b/)
+    t3.fechar()
+  }
+
   // ---------------------------------------------------------------- (h) o aviso das páginas e o "Bling"
   {
     const w = mundo({ user: ADMIN, total: 567 })
@@ -546,7 +602,7 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.equal(tela.nomeArquivoExcel('2026-12-13'), 'chamados-2026-12-13.xlsx')
   }
 
-  console.log('chamados-tela-m821: ok — 11 colunas sem cores, Status sem Concluído, sem Revisão, caixinha só admin, conversa inteira, instrução sem /revisao, Encerrar sem valor/situação, props do Gerente, aviso de páginas')
+  console.log('chamados-tela-m821: ok — 11 colunas sem cores, Status sem Concluído, sem Revisão, caixinha só admin, conversa inteira, instrução sem /revisao, Encerrar sem valor/situação, props do Gerente, aviso de páginas, visual da Pedidos (M-827)')
 })().catch((err) => {
   console.error(err)
   process.exit(1)

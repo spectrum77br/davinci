@@ -374,6 +374,12 @@ const conversaId = ref<string | null>(null)
 // Aba IA de Chamado (24/09, Vinicius): `?tab=ia` abre nela. No Gerente não há a aba.
 const rota = useRoute()
 const tab = ref<'chamados' | 'ia'>(!ehGerente.value && rota.query.tab === 'ia' ? 'ia' : 'chamados')
+// M-827 (13/12/2026): a fileira de subabas embaixo do título, num lugar só — a M-830 (Gerentes)
+// põe o "Gerente" como a primeira desta lista.
+const ABAS_CHAMADOS: ReadonlyArray<{ chave: 'chamados' | 'ia'; rotulo: string }> = [
+  { chave: 'chamados', rotulo: 'Chamados' },
+  { chave: 'ia', rotulo: 'IA de Chamado' },
+]
 
 // Chegando com ?search=... (link da coluna Chamado em Devoluções): abre já
 // filtrado pelo pedido e com os 4 Status — sem isso um chamado encerrado
@@ -2144,14 +2150,24 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
 </script>
 
 <template>
-  <div class="chamados-panel min-w-0 space-y-2.5">
-    <!-- M-821 (12/12/2026): só o título e as abas Chamados | IA de Chamado (no Gerente, nada:
-         a tela de lá tem o seu). As abas de plataforma viraram o Plataforma ▾ da barra. -->
-    <div v-if="!ehGerente" class="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5" data-cabecalho-chamados>
-      <h1 class="text-[15px] font-bold">Chamados</h1>
-      <div class="inline-flex rounded-md border p-px text-xs font-semibold">
-        <button type="button" class="rounded px-2.5 py-1" :class="tab === 'chamados' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'" @click="tab = 'chamados'">Chamados</button>
-        <button type="button" class="rounded px-2.5 py-1" :class="tab === 'ia' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'" @click="tab = 'ia'">IA de Chamado</button>
+  <div class="chamados-panel min-w-0" :class="ehGerente ? 'space-y-2.5' : 'space-y-4'">
+    <!-- M-827 (13/12/2026): o título e, EMBAIXO dele, a fileira Chamados | IA de Chamado, no molde da
+         Financeiro › Contas e do Jurídico (16px entre título, fileira e barra). No Gerente, nada: a tela
+         de lá tem o seu. As abas de plataforma viraram o Plataforma ▾ da barra (M-821). -->
+    <div v-if="!ehGerente" class="space-y-4" data-cabecalho-chamados>
+      <h1 class="text-[22px] font-semibold tracking-[-0.55px]">Chamados</h1>
+      <div class="flex max-w-full">
+        <div class="abas-padrao" data-abas-chamados>
+          <button
+            v-for="a in ABAS_CHAMADOS"
+            :key="a.chave"
+            type="button"
+            class="aba-padrao"
+            :class="tab === a.chave && 'aba-ativa'"
+            :data-aba="a.chave"
+            @click="tab = a.chave"
+          >{{ a.rotulo }}</button>
+        </div>
       </div>
     </div>
 
@@ -2573,14 +2589,17 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
         <div class="max-h-[calc(100vh-220px)] min-h-[200px] overflow-auto focus:outline-none" tabindex="0">
           <!-- M-821: 11 colunas, nesta ordem e sem cores (o Layout ▾ esconde, reordena e filtra). A
                caixinha de seleção na frente (M-564); a linha abre a conversa, a caixinha não. -->
-          <table class="w-full border-collapse text-[11.5px]" data-tabela-chamados>
-            <thead class="sticky top-0 z-10 bg-muted text-[11px] text-muted-foreground">
+          <!-- M-827: no padrão das tabelas (.tabela-padrao): cabeçalho na cor do tema, corpo 12px
+               centralizado e a linha inteira na cor do cabeçalho com o mouse. -->
+          <table class="tabela-padrao w-full border-collapse" data-tabela-chamados>
+            <thead class="sticky top-0 z-10">
               <tr>
                 <th class="w-8 border-b px-1.5 py-1.5" aria-label="Seleção" data-coluna="selecao"></th>
                 <th
                   v-for="c in colunasVisiveis"
                   :key="c.chave"
-                  class="whitespace-nowrap border-b px-2 py-1.5 text-left font-semibold"
+                  class="whitespace-nowrap border-b px-2 py-1.5"
+                  :class="c.chave === 'pedido_marketplace' && 'text-left'"
                   :data-coluna="c.chave"
                   v-bind="ordem.cabecalho(c.chave)"
                 >{{ c.rotulo }}</th>
@@ -2600,15 +2619,16 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                 v-for="row in visiveis"
                 :id="`chamado-${row.id}`"
                 :key="row.id"
-                class="h-9 cursor-pointer border-b hover:bg-muted/40"
+                class="h-9 cursor-pointer"
                 :class="row.id === conversaId ? 'bg-muted/60 shadow-[inset_3px_0_0_hsl(var(--primary))]' : ''"
+                :aria-selected="row.id === conversaId ? 'true' : undefined"
                 :data-chamado="row.id"
                 @click="abrirConversa(row)"
               >
                 <td class="px-1.5 text-center" data-coluna="selecao" @click.stop>
                   <SelecaoLoteCaixa :selecao="selecao" :item="row" />
                 </td>
-                <td v-for="c in colunasVisiveis" :key="c.chave" class="px-2 py-1" :data-coluna="c.chave">
+                <td v-for="c in colunasVisiveis" :key="c.chave" class="px-2 py-1" :class="c.chave === 'pedido_marketplace' && 'text-left'" :data-coluna="c.chave">
                   <!-- Cairo 06/11: usam esse número pra procurar — largura fixa e o copiar ao lado. -->
                   <span v-if="c.chave === 'pedido_marketplace'" class="flex w-[175px] items-center gap-1">
                     <span class="min-w-0 flex-1 cursor-text select-all truncate font-mono" :title="row.pedido_marketplace || ''" @click.stop>{{ row.pedido_marketplace || '—' }}</span>
@@ -2626,7 +2646,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                   <span v-else-if="c.chave === 'plataforma'" class="inline-flex items-center" :title="rotuloPlataforma(row.plataforma)">
                     <AtendimentoIconePlataforma :plataforma="nomePlataforma(row.plataforma)" :tamanho="16" />
                   </span>
-                  <span v-else-if="c.chave === 'conta'" class="block max-w-[200px] truncate" :title="textoDaColuna(row, 'conta', ROTULOS)">
+                  <span v-else-if="c.chave === 'conta'" class="mx-auto block max-w-[200px] truncate" :title="textoDaColuna(row, 'conta', ROTULOS)">
                     {{ textoDaColuna(row, 'conta', ROTULOS) || '—' }}<span v-if="row.conta_arquivada" class="ml-1 text-muted-foreground" data-arquivada>arquivada</span>
                   </span>
                   <button
@@ -2637,13 +2657,13 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                     data-acao="msgs"
                     @click.stop="openHistorico(row)"
                   >{{ row.mensagens_conversa ?? 0 }}</button>
-                  <span v-else-if="c.chave === 'protocolo'" class="block max-w-[160px] truncate" :title="row.chamado || ''">
+                  <span v-else-if="c.chave === 'protocolo'" class="mx-auto block max-w-[160px] truncate" :title="row.chamado || ''">
                     <a v-if="row.chamado && row.chamado_url" :href="row.chamado_url" target="_blank" rel="noopener" class="hover:underline" title="abrir na plataforma" @click.stop>{{ row.chamado }}</a>
                     <template v-else>{{ row.chamado || '—' }}</template>
                   </span>
                   <span v-else-if="c.chave === 'status'" class="whitespace-nowrap" :title="statusTitle(row)">{{ rotuloStatus(row) }}</span>
                   <span v-else-if="c.chave === 'atualizacao'" class="whitespace-nowrap text-muted-foreground" :title="ultimaTitulo(row)">{{ textoAtualizacao(row) || '—' }}</span>
-                  <span v-else class="block max-w-[220px] truncate" :class="{ 'whitespace-nowrap': c.chave === 'data' }" :title="textoDaColuna(row, c.chave, ROTULOS)">{{ textoDaColuna(row, c.chave, ROTULOS) || '—' }}</span>
+                  <span v-else class="mx-auto block max-w-[220px] truncate" :class="{ 'whitespace-nowrap': c.chave === 'data' }" :title="textoDaColuna(row, c.chave, ROTULOS)">{{ textoDaColuna(row, c.chave, ROTULOS) || '—' }}</span>
                 </td>
               </tr>
             </tbody>
