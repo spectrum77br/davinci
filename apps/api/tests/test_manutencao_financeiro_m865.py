@@ -7,6 +7,7 @@
 - é dinheiro: peça nunca em duas contas (2 vezes, 2 abas ao mesmo tempo, 2 cliques com a mesma
   chave); recusa = nada gravado; o total que a pessoa não viu não é lançado;
 - excluir a conta (uma ou várias) solta as peças e limpa a data; mudar o Valor não quebra nada;
+- a lista (M-866): o que pode, o que foi lançado, e nada disso para quem não é administrador;
 - a migration 0649 sobe igual ao modelo e desce (e para se houver peça lançada).
 
 Só dados FALSOS.
@@ -32,6 +33,7 @@ from sqlalchemy import delete, func, select, text, update
 from app.config import get_settings
 from app.models import (
     Base,
+    BlingOrder,
     CentroCusto,
     ConfiguracaoSegura,
     Devolution,
@@ -40,12 +42,13 @@ from app.models import (
 )
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.security.jwt import issue_session_token
-from app.services import financeiro_lancar, financeiro_regras
+from app.services import erp_acesso, financeiro_lancar, financeiro_regras
 from app.services import manutencao_financeiro as svc
 from app.services.pricing import linhas_do_cadastro_leitura as leitura
 
 REGRAS = "/api/financeiro/regras"
-ROTA = "/api/pedidos-venda/manutencao/financeiro"
+LISTA = "/api/pedidos-venda/manutencao"
+ROTA = f"{LISTA}/financeiro"
 CONTAS = "/api/financeiro/contas/pagar"
 BRT = financeiro_lancar.BRASILIA
 PADRAO = {"prazo_dias": 30, "no_prazo": 10, "fora_prazo": 10}
@@ -71,7 +74,7 @@ def _estoque(monkeypatch):
 async def _limpar(db):
     async def limpar():
         await db.rollback()
-        for modelo in (Devolution, FinanceiroConta, FinanceiroAgente, CentroCusto):
+        for modelo in (Devolution, BlingOrder, FinanceiroConta, FinanceiroAgente, CentroCusto):
             await db.execute(delete(modelo))
         await db.execute(
             delete(ConfiguracaoSegura).where(ConfiguracaoSegura.chave.like("financeiro_regras:%"))
@@ -87,7 +90,7 @@ async def _limpar(db):
 async def admin(make_user, auth_as):
     u = await make_user(role=UserRole.ADMIN, email="dona@davinci-test.com")
     auth_as(u)
-    return SimpleNamespace(id=u.id, nome=u.name or u.email)
+    return SimpleNamespace(id=u.id, nome=u.name or u.email, email=u.email)
 
 
 @pytest.fixture
@@ -639,6 +642,66 @@ async def test_conta_apagada_por_fora_tambem_solta(client, admin, db, fornecedor
     assert (
         await client.post(ROTA, json=_corpo([id_], fornecedor), headers=_chave())
     ).status_code == 201
+
+
+# ================================================================ a lista (M-866)
+
+
+async def test_a_lista_diz_o_que_pode_o_que_foi_lancado_e_volta_ao_excluir(
+    client, admin, db, fornecedor, monkeypatch
+):
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({admin.email}))
+    pronta, outra, aberta, com_data = await _gravar(
+        db,
+        _peca("P1", _brt(12, 12)),
+        _peca("P2", _brt(12, 12)),
+        _peca("P3", _brt(12, 12), None),
+        # A data sem a conta (a conta apagada direto no banco) não é peça lançada.
+        _peca("P4", _brt(12, 12), financeiro_lancado_em=FIM),
+    )
+
+    async def lista():
+        corpo = (await client.get(LISTA)).json()
+        assert corpo["pode_financeiro"] is True
+        return {i["id"]: (i["financeiro_lancado_em"], i["pode_financeiro"]) for i in corpo["itens"]}
+
+    livre, espera = (None, True), (None, False)
+    antes = {pronta: livre, outra: livre, aberta: espera, com_data: livre}
+    assert await lista() == antes
+    r = (await client.post(ROTA, json=_corpo([pronta], fornecedor), headers=_chave())).json()
+    depois = await lista()
+    data, pode = depois.pop(pronta)
+    assert datetime.fromisoformat(data) == datetime.fromisoformat(r["lancado_em"])
+    assert pode is False
+    assert depois == {outra: livre, aberta: espera, com_data: livre}
+    assert (await client.delete(f"{CONTAS}/{r['conta_id']}")).status_code == 204
+    assert await lista() == antes
+
+
+async def test_a_lista_de_quem_nao_e_administrador_nao_leva_nada_do_financeiro(
+    client, admin, db, make_user, auth_as, fornecedor
+):
+    """Quem só consulta o Pedidos vê a peça da tag dele, mas não que ela foi (ou pode ser) paga."""
+    lancada, pronta = await _gravar(
+        db,
+        _peca("P1", _brt(12, 12), pedido_bling="913401", sku="dg009.pi"),
+        _peca("P2", _brt(12, 12), pedido_bling="913402", sku="dg009.pi"),
+    )
+    db.add_all(
+        BlingOrder(bling_id=n, numero=str(n), item_codigo="dg009.pi", item_index=0)
+        for n in (913401, 913402)
+    )
+    await client.post(ROTA, json=_corpo([lancada], fornecedor), headers=_chave())
+    pessoa = await make_user(role=UserRole.USER, permissions={"erp_pedidos": {"view": True}})
+    pessoa.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(pessoa)
+    r = await client.get(LISTA)
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["pode_financeiro"] is False
+    assert {i["id"] for i in corpo["itens"]} == {lancada, pronta}
+    assert not [k for i in corpo["itens"] for k in i if "financeiro" in k]
 
 
 async def test_historico_da_conta_das_pecas_e_da_regra(client, db, make_user, fornecedor):

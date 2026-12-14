@@ -1221,7 +1221,10 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
    Produto ainda cabe com o maior nome, e o Produto leva o resto (nunca menos que o maior nome, mín. 130): o nome
    fica numa linha só (.pv-linha + .desc-inteira, como os Produtos da Pedidos) e a tabela rola para o lado quando
    não cabe. Técnico e Serviço: o nome inteiro em até 2 linhas. O Código não usa a .pv-col-sku. */
-.pm-grid .pm-col-entrada{width:128px}.pm-grid .pm-col-produto{width:130px}.pm-grid .pm-col-codigo{width:120px}.pm-grid .pm-col-tecnico{width:104px}.pm-grid .pm-col-servico{width:112px}.pm-grid .pm-col-finalizado{width:88px}
+.pm-grid .pm-col-entrada{width:128px}.pm-grid .pm-col-produto{width:130px}.pm-grid .pm-col-codigo{width:120px}.pm-grid .pm-col-tecnico{width:104px}.pm-grid .pm-col-servico{width:112px}.pm-grid .pm-col-finalizado{width:88px}.pm-grid .pm-col-financeiro{width:96px}
+/* M-866: a coluna Financeiro, centralizada: a caixinha da peça finalizada ou o dia em que foi lançada. */
+.pm-grid>thead>tr>th[data-column=financeiro],.pm-grid>tbody>tr>td.pm-financeiro{text-align:center}
+.pm-grid .pm-financeiro input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}
 .pm-grid>tbody>tr>td.pm-entrada{white-space:nowrap;font-variant-numeric:tabular-nums}
 .pm-grid>tbody>tr>td.pm-nome{white-space:normal;line-height:14px}
 .pm-grid .pm-nome-texto{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;overflow-wrap:anywhere}

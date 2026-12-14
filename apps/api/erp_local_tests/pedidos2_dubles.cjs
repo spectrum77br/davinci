@@ -214,6 +214,8 @@ function fake(opts={}){
  // O PATCH muda a linha do dublê (vale na próxima leitura), como o DaVinci.
  f.manutencao=plain(opts.manutencao||MANUTENCAO);f.tecnicos=plain(opts.tecnicos||[]);f.servicos=plain(opts.servicos||[]);
  f.estoqueLido=opts.estoqueLido!==false;f.podeEditar=opts.podeEditar!==false;f.manutencaoResp=null;f.gravarResp=null;
+ // M-866: só com `podeFinanceiro` (o administrador) a lista traz o pode_financeiro do alto; os itens, os do teste.
+ f.podeFinanceiro=opts.podeFinanceiro===true;
  // M-695: as prévias da janela Finalizar (`previas`, por id) e as respostas fora do comum: `previaResp` (o GET) e
  // `finalizarResp` ([status, corpo] ou uma função que devolve isso; null segue o dublê).
  f.previas=plain(opts.previas||PREVIAS);f.previaResp=null;f.finalizarResp=null;
@@ -248,7 +250,7 @@ function fake(opts={}){
   if(u.pathname==='/api/pedidos-venda/expedicao')return f.expedicaoErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.expedicao[n]).map(n=>[n,f.expedicao[n]]))});
   if(u.pathname==='/api/pedidos-venda/manutencao'&&method==='GET'){
    if(f.manutencaoResp)return reply(...f.manutencaoResp);
-   return reply(200,{itens:f.manutencao,tecnicos:f.tecnicos,servicos:f.servicos,estoque_lido:f.estoqueLido,pode_editar:f.podeEditar});
+   return reply(200,{itens:f.manutencao,tecnicos:f.tecnicos,servicos:f.servicos,estoque_lido:f.estoqueLido,pode_editar:f.podeEditar,pode_financeiro:f.podeFinanceiro});
   }
   const fin=u.pathname.match(/^\/api\/pedidos-venda\/manutencao\/([^/]+)\/finalizar$/);
   if(fin){
