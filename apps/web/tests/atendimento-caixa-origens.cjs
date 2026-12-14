@@ -227,6 +227,8 @@ async function principal() {
     assert.equal(C.alvoAceso(filtros(), null), false)
     assert.equal(C.temCaixaPorOrigem(RESUMO), true)
     assert.equal(C.temCaixaPorOrigem({ ...RESUMO, contas: undefined }), false, 'o /resumo antigo: a barra de hoje')
+    assert.equal(C.temCaixaPorOrigem({ ...RESUMO, contas: [], redes: [], sites: [], whatsapp: [] }), false, 'a leitura das origens falhou no servidor (contas vazia): a barra de hoje')
+    assert.equal(C.temCaixaPorOrigem(null), false)
   }
 
   // ------------------------------------------------ a coluna renderizada

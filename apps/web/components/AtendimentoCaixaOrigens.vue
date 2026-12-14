@@ -47,9 +47,12 @@ export type ResumoPorOrigem = Resumo & {
   sites?: SiteDoResumo[]
   whatsapp?: ZapDoResumo[]
 }
-// A Caixa por origem só com o /resumo novo (sem `contas`, a Caixa fica na barra de hoje).
+// A Caixa por origem só com o /resumo novo (sem `contas`, a Caixa fica na barra de hoje). Com
+// `contas` VAZIA também: é o que o servidor manda quando a leitura das origens falha (o Cadastros ›
+// Contas nunca está vazio) — a Caixa não muda de cara para todos por causa de um erro.
 export function temCaixaPorOrigem(r: Resumo | null | undefined): boolean {
-  return !!r && Array.isArray((r as ResumoPorOrigem).contas)
+  const contas = (r as ResumoPorOrigem | null | undefined)?.contas
+  return Array.isArray(contas) && contas.length > 0
 }
 
 // ── O LAYOUT de cada pessoa (guardado no navegador, a chave com o id dela) ──
