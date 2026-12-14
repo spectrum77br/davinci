@@ -98,6 +98,12 @@ MOTIVOS = {
 _UA = "DaVinci Envios (contato@davinci)"
 _DIGITOS = re.compile(r"\D+")
 _CHAVE_NF = re.compile(r"^\d{44}$")
+# A chave impressa na DANFE. O "(?=" deixa tentar cada começo: sem ele, um número de 4 dígitos na
+# linha de cima (o nº da nota) entraria como 1º grupo e a chave de verdade seria pulada.
+_CHAVE_IMPRESSA = re.compile(r"(?<!\d)(?=(\d{4}(?:[\s.]{0,2}\d{4}){10})(?!\d))")
+_UFS_IBGE = frozenset(
+    "11 12 13 14 15 16 17 21 22 23 24 25 26 27 28 29 31 32 33 35 41 42 43 50 51 52 53".split()
+)
 _ME_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 _RASTREIO_CORREIOS = re.compile(r"[A-Z]{2}\d{9}BR")
 UFS = frozenset(
@@ -113,6 +119,10 @@ class EtapaError(Exception):
         self.message = message
         self.status = status
         super().__init__(message)
+
+
+class SemRespostaError(me.MelhorEnvioApiError):
+    """O Melhor Envio não respondeu (demora, rede): não dá para saber se a chamada valeu."""
 
 
 def so_digitos(valor: object) -> str:
@@ -194,6 +204,21 @@ def faltas_caixa(altura: Any, largura: Any, comprimento: Any, peso: Any, valor: 
     if v is None or v < 0 or v > MAX_VALOR_DECLARADO:
         faltas.append("Valor declarado")
     return faltas
+
+
+def correios_rs(servico_id: Any, destinatario: Mapping[str, Any] | None) -> str | None:
+    """Regra do Eduardo (22/10/2026): nada pelos Correios para o Rio Grande do Sul. A frase para a
+    tela quando o destino é o RS (pela UF ou pelo CEP, 90000 a 99999); None = pode."""
+    if int(servico_id or 0) not in SERVICOS:
+        return None
+    d = dict(destinatario or {})
+    cep = so_digitos(d.get("postal_code"))
+    no_rs = str(d.get("state_abbr") or "").strip().upper() == "RS" or (
+        len(cep) == 8 and cep[0] == "9"
+    )
+    if not no_rs:
+        return None
+    return "Nada vai pelos Correios para o Rio Grande do Sul (regra da empresa): não dá para fazer."
 
 
 # ─── Corpos das chamadas ─────────────────────────────────────────────────────────────────────────
@@ -351,24 +376,76 @@ def ler_por_envio(payload: object, me_id: str) -> dict[str, Any]:
     return {}
 
 
+# ─── A consulta da etiqueta (o que o Melhor Envio sabe dela) ─────────────────────────────────────
+@dataclass(frozen=True)
+class SituacaoNoMe:
+    """None em `paga` = não deu para saber; `existe` False = o Melhor Envio não tem a etiqueta."""
+
+    paga: bool | None = None
+    gerada: bool = False
+    cancelada: bool = False
+    existe: bool | None = None
+
+
+_STATUS_PAGOS = frozenset(
+    {"released", "generated", "posted", "delivered", "undelivered", "not_delivered", "suspended"}
+)
+_JA_PAGA = re.compile(r"já\s+fo(?:i|ram)\s+pag", re.IGNORECASE)
+
+
+def ler_situacao(payload: object, me_id: str) -> SituacaoNoMe:
+    """GET /api/v2/me/orders/{id}: paga (tem `paid_at` ou um status de depois do pagamento),
+    gerada e cancelada. Outro envio ou resposta estranha → não deu para saber."""
+    if not isinstance(payload, dict) or str(payload.get("id") or "") != me_id:
+        return SituacaoNoMe()
+    status = str(payload.get("status") or "").strip().lower()
+    paga: bool | None = None
+    if payload.get("paid_at") or status in _STATUS_PAGOS:
+        paga = True
+    elif status == "pending":
+        paga = False
+    return SituacaoNoMe(
+        paga=paga,
+        gerada=bool(payload.get("generated_at")),
+        cancelada=bool(payload.get("canceled_at")) or status in ("canceled", "cancelled"),
+        existe=True,
+    )
+
+
 def mensagem_do_me(corpo: object) -> str:
     """A mensagem de erro do Melhor Envio, curta (o corpo vem em formatos diferentes)."""
     if isinstance(corpo, dict):
-        for chave in ("message", "error"):
-            v = corpo.get(chave)
-            if isinstance(v, str) and v.strip():
-                return v.strip()[:300]
+        frase = next(
+            (
+                v.strip()
+                for v in (corpo.get("message"), corpo.get("error"))
+                if isinstance(v, str) and v.strip()
+            ),
+            "",
+        )
         erros = corpo.get("errors") or corpo.get("error")
+        motivos = ""
         if isinstance(erros, dict):
             partes = []
             for k, v in erros.items():
                 txt = v[0] if isinstance(v, list) and v else v
                 partes.append(f"{k}: {txt}")
-            if partes:
-                return "; ".join(str(p) for p in partes)[:300]
+            motivos = "; ".join(partes)
+        if frase or motivos:
+            # O motivo de verdade vem em `errors` ("The given data was invalid." sozinho não diz).
+            return (f"{frase} ({motivos})" if frase and motivos else frase or motivos)[:300]
     if isinstance(corpo, str) and corpo.strip():
         return corpo.strip()[:300]
     return "sem mensagem"
+
+
+def texto_da_falha(exc: Exception) -> str:
+    """A falha da chamada na frase que a tela mostra."""
+    if isinstance(exc, SemRespostaError):
+        return "O Melhor Envio não respondeu a tempo."
+    if isinstance(exc, me.MelhorEnvioApiError):
+        return f"O Melhor Envio recusou ({exc.status}): {exc.body}"
+    return getattr(exc, "message", None) or type(exc).__name__
 
 
 # ─── Autorização ─────────────────────────────────────────────────────────────────────────────────
@@ -493,8 +570,14 @@ class MelhorEnvioEtiquetas:
             "Content-Type": "application/json",
             "User-Agent": _UA,
         }
-        async with httpx.AsyncClient(timeout=40, transport=self.transport) as cli:
-            r = await cli.request(metodo, f"{self.base_url}{caminho}", headers=headers, json=corpo)
+        try:
+            async with httpx.AsyncClient(timeout=40, transport=self.transport) as cli:
+                r = await cli.request(
+                    metodo, f"{self.base_url}{caminho}", headers=headers, json=corpo
+                )
+        except httpx.HTTPError as exc:
+            logger.warning("melhor_envio_sem_resposta", caminho=caminho, erro=type(exc).__name__)
+            raise SemRespostaError(0, type(exc).__name__) from exc
         try:
             dados: Any = r.json() if r.content else {}
         except ValueError:
@@ -515,6 +598,75 @@ class MelhorEnvioEtiquetas:
 
     async def comprar(self, me_id: str) -> Any:
         return await self._pedir("POST", "/api/v2/me/shipment/checkout", {"orders": [me_id]})
+
+    async def situacao(self, me_id: str) -> SituacaoNoMe:
+        """O que o Melhor Envio diz da etiqueta agora (só leitura). Nunca levanta."""
+        try:
+            return ler_situacao(await self._pedir("GET", f"/api/v2/me/orders/{me_id}"), me_id)
+        except me.MelhorEnvioApiError as exc:
+            return SituacaoNoMe(existe=False if exc.status == 404 else None)
+        except me.MelhorEnvioConfigError:
+            return SituacaoNoMe()
+
+    async def comprar_conferindo(self, me_id: str) -> tuple[str | None, bool]:
+        """Compra e devolve (id da compra, se foi preciso conferir). Se o Melhor Envio demora,
+        dá erro ou responde estranho, o dinheiro pode já ter saído: pergunta a ele antes de dizer
+        que falhou. Paga → vale como comprada. Sem como saber → EtapaError "compra_incerta"."""
+        try:
+            return ler_compra(await self.comprar(me_id), me_id), False
+        except (me.MelhorEnvioApiError, EtapaError) as exc:
+            visto = await self.situacao(me_id)
+            if visto.cancelada:
+                raise EtapaError(
+                    "compra_cancelada",
+                    "Esta etiqueta está cancelada no Melhor Envio: cancele este envio aqui e "
+                    "faça outro.",
+                    409,
+                ) from exc
+            if visto.paga or (
+                visto.paga is None
+                and isinstance(exc, me.MelhorEnvioApiError)
+                and _JA_PAGA.search(str(exc.body))
+            ):
+                return None, True
+            recusa_clara = isinstance(exc, me.MelhorEnvioApiError) and 400 <= exc.status < 500
+            if visto.paga is None and not recusa_clara:
+                raise EtapaError(
+                    "compra_incerta",
+                    f"{texto_da_falha(exc)} Não deu para saber se a compra entrou. Clique em "
+                    "Comprar de novo daqui a pouco: se ela já entrou, o Melhor Envio não cobra "
+                    "outra vez. Não compre esta etiqueta por outro lugar.",
+                    502,
+                ) from exc
+            raise
+
+    async def gerar_conferindo(self, me_id: str) -> None:
+        """Gera a etiqueta; se a resposta for ruim, vale o que o Melhor Envio mostra dela."""
+        try:
+            r = ler_por_envio(await self.gerar(me_id), me_id)
+            if r and r.get("status") is False:
+                raise EtapaError(
+                    "melhor_envio_erro",
+                    f"O Melhor Envio não gerou a etiqueta: {r.get('message') or 'sem mensagem'}",
+                    502,
+                )
+        except (me.MelhorEnvioApiError, EtapaError):
+            if not (await self.situacao(me_id)).gerada:
+                raise
+
+    async def cancelar_conferindo(self, me_id: str, descricao: str) -> None:
+        """Cancela a etiqueta comprada; se a resposta for ruim, vale o que o ME mostra dela."""
+        try:
+            r = ler_por_envio(await self.cancelar(me_id, descricao), me_id)
+            if r and r.get("canceled") is False:
+                raise EtapaError(
+                    "melhor_envio_erro",
+                    "O Melhor Envio não cancelou (a etiqueta pode já ter sido postada).",
+                    502,
+                )
+        except (me.MelhorEnvioApiError, EtapaError):
+            if not (await self.situacao(me_id)).cancelada:
+                raise
 
     async def gerar(self, me_id: str) -> Any:
         return await self._pedir("POST", "/api/v2/me/shipment/generate", {"orders": [me_id]})
@@ -712,8 +864,9 @@ class NotaDoPedido:
 
 async def nota_do_pedido(session: AsyncSession, pedido: Pedido) -> NotaDoPedido | None:
     """A NF do pedido nas notas espelhadas das contas de emissão (Pós Vendas): primeiro pelo nº do
-    pedido na plataforma no complemento (como o Pós Vendas casa), depois pelo CPF/CNPJ do cliente
-    emitida a partir do dia do pedido. Só nota com chave e não cancelada."""
+    pedido na plataforma no complemento (como o Pós Vendas casa), depois a DANFE guardada do próprio
+    pedido e, por último, pelo CPF/CNPJ do cliente emitida a partir do dia do pedido (pode ser de
+    outra compra dele). Só nota com chave e não cancelada."""
     from app.models import BlingNota, BlingNotaEmitida
 
     base = (
@@ -739,6 +892,10 @@ async def nota_do_pedido(session: AsyncSession, pedido: Pedido) -> NotaDoPedido 
                 base.where(BlingNotaEmitida.complemento == pedido.pedido_marketplace)
             )
         ).first()
+    if linha is None:
+        da_danfe = await nota_da_danfe(session, pedido.numero)
+        if da_danfe is not None:
+            return da_danfe
     if linha is None and pedido.documento:
         desde = (pedido.data or agora()) - timedelta(days=1)
         linha = (
@@ -753,6 +910,62 @@ async def nota_do_pedido(session: AsyncSession, pedido: Pedido) -> NotaDoPedido 
         return None
     return NotaDoPedido(
         chave=linha[0], numero=linha[1], emitente=linha[2], cnpj=so_digitos(linha[3]) or None
+    )
+
+
+def chave_valida(chave: str) -> bool:
+    """44 números de uma NF-e: estado e mês que existem, modelo 55 e o dígito verificador certo
+    (módulo 11)."""
+    if not _CHAVE_NF.match(chave) or chave[20:22] != "55":
+        return False
+    if chave[:2] not in _UFS_IBGE or not "01" <= chave[4:6] <= "12":
+        return False
+    soma = sum(int(d) * (2 + i % 8) for i, d in enumerate(reversed(chave[:43])))
+    resto = soma % 11
+    return int(chave[43]) == (0 if resto < 2 else 11 - resto)
+
+
+def chave_no_texto(texto: str) -> str | None:
+    """A chave de acesso impressa na DANFE: 44 números, inteiros ou em 11 grupos de 4
+    ("3526 1267 …"). Fica a 1ª que é chave de NF-e válida; número vizinho (nº da nota, CNPJ,
+    telefone) que se junte à chave não passa na conferência do estado, do mês e do dígito."""
+    for achado in _CHAVE_IMPRESSA.finditer(texto or ""):
+        chave = _DIGITOS.sub("", achado.group(1))
+        if chave_valida(chave):
+            return chave
+    return None
+
+
+async def nota_da_danfe(session: AsyncSession, numero: str) -> NotaDoPedido | None:
+    """14/12: a cópia das notas do Bling (Pós Vendas) parou em 18/11 e não tem a conta do 104;
+    a DANFE simplificada que a rotina sobe pro DaVinci (`nf_etiqueta_arquivo.nf_pdf`) tem a
+    chave impressa. Dela saem o nº da nota e o CNPJ do emitente (estão dentro da chave)."""
+    from app.models import NfEtiquetaArquivo
+
+    pdf = (
+        await session.execute(
+            select(NfEtiquetaArquivo.nf_pdf).where(NfEtiquetaArquivo.pedido_bling == numero)
+        )
+    ).scalar_one_or_none()
+    if not pdf:
+        return None
+    try:
+        import pymupdf
+
+        with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+            texto = "\n".join(pagina.get_text() for pagina in doc)
+    except Exception as e:  # noqa: BLE001 — PDF que não abre = sem chave, a tela pede pra colar
+        logger.warning("melhor_envio_danfe_ilegivel", pedido=numero, erro=str(e)[:120])
+        return None
+    chave = chave_no_texto(texto)
+    if chave is None:
+        return None
+    cnpj = chave[6:20]
+    return NotaDoPedido(
+        chave=chave,
+        numero=str(int(chave[25:34])),
+        emitente=f"CNPJ {cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}, lida da DANFE",
+        cnpj=cnpj,
     )
 
 

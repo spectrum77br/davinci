@@ -72,11 +72,11 @@ async function setup(opts={}){
  const cab=()=>({ambiente:r.ambiente,token:r.token,etapas:ETAPAS,pode:podeDe(me)});
  const envioOut=e=>e?{...plain(e),status_nome:NOMES[e.status],acoes:acoesDe(e),valor_a_pagar:e.me_preco||e.frete_cotado||null}:null;
  const detalhe=n=>{const p=PEDIDOS.find(x=>x.numero===n)||{numero:n,pedido_marketplace:'MK-'+n,conta:'kia',plataforma:'Amazon',situacao:'Em aberto'};
-  return {...cab(),pedido:{numero:n,pedido_marketplace:p.pedido_marketplace,data:p.data,situacao:p.situacao,conta:p.conta,plataforma:p.plataforma,total:p.total,envio_modo:'proprio',envio_nome:'Envio próprio',rastreio_logistica:null},
+  return {...cab(),pedido:{numero:n,pedido_marketplace:p.pedido_marketplace,data:p.data,situacao:p.situacao,conta:p.conta,plataforma:p.plataforma,total:p.total,envio_modo:'proprio',envio_nome:'Envio próprio',rastreio_logistica:opts.rastreioLogistica||null},
    sugestao:{servico_id:2,servico_nome:'SEDEX',altura:15,largura:15,comprimento:15,peso:'0.500',valor_declarado:'1000.00',destinatario:plain(DEST),remetente:plain(REM),produtos:[{name:'Mala de bordo',quantity:1,unitary_value:'199.90'}],
     nf_chave:CHAVE,nf_numero:'12345',nf_emitente:'LOJA KIA LTDA',frete_projetado:r.projetado,avisos:opts.avisos||[]},
    envio:envioOut(r.envios[n]),acoes:acoesDe(r.envios[n]),
-   etiqueta_davinci:{guardada:!!r.envios[n]?.etiqueta_guardada_em,danfe:r.danfe,impressa_em:null},
+   etiqueta_davinci:{guardada:opts.etiquetaDeAntes===true||!!r.envios[n]?.etiqueta_guardada_em,danfe:r.danfe,impressa_em:null},
    amazon:p.plataforma==='Amazon'?{avisado_em:r.envios[n]?.amazon_avisado_em||null,aviso:r.envios[n]?.amazon_aviso||null,pode_avisar:!!(r.envios[n]?.rastreio&&!r.envios[n].amazon_avisado_em&&r.envios[n].ambiente==='producao'&&r.envios[n].status!=='cancelado')}:null};};
  const avisarAmazon=e=>{if(r.amazon==='avisada'){e.amazon_avisado_em='2026-12-13T23:13:05-03:00';e.amazon_aviso=`Amazon avisada: Correios, SEDEX, ${e.rastreio}.`;}else e.amazon_aviso=r.amazon;};
  const recusa=(status,code,message)=>resposta(status,{detail:{code,message}});
@@ -390,6 +390,24 @@ test('Envios Melhor Envio: a refusal of the Melhor Envio (502) shows in red and 
  const marca=d.querySelector('[data-pme-guardar]');marca.checked=true;marca.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();
  await e.clicar('Salvar');
  assert.equal(e.calls(`${ROTA}/312400`,'PUT')[0].body.remetente_padrao,true);assert.equal(e.notice(),'Envio salvo.');
+});
+
+test('Envios Melhor Envio: the Comprar window warns, in red, when the pedido already has a tracking code in the Logística or a label kept in the DaVinci (bought somewhere else); without them, no warning; the refusal of the DaVinci stays in the window',async()=>{
+ const ateComprar=async o=>{const e=await setup(o);await e.entrar();await e.abrir('312500');await e.clicar('Cotar frete');await e.clicar('Autorizar');await e.clicar('Comprar etiqueta');return e;};
+ const aviso=e=>e.janela().querySelector('[data-pme-dobro]')?.textContent||'';
+ assert.equal(aviso(await ateComprar({})),'');
+ const a=await ateComprar({rastreioLogistica:'AE123456789BR'});
+ assert.match(aviso(a),/a Logística já tem o rastreio AE123456789BR.*SEGUNDA etiqueta/);
+ assert.ok(a.janela().querySelector('[data-pme-dobro]').classList.contains('is-erro'));
+ assert.equal(a.calls(`${ROTA}/312500/comprar`).length,0);
+ assert.match(aviso(await ateComprar({etiquetaDeAntes:true})),/já existe uma etiqueta guardada no DaVinci/);
+ // A compra que não deu para confirmar: a frase fica na janela, que continua aberta, e na ficha do pedido.
+ const e=await ateComprar({});
+ e.r.falha.comprar=[502,'compra_incerta','O Melhor Envio não respondeu a tempo. Não deu para saber se a compra entrou.'];
+ e.janela().querySelector('[data-pme-ir]').click();await settle(30);
+ assert.match(e.janela().querySelector('.p2-dialog-error').textContent,/Não deu para saber se a compra entrou/);
+ assert.match(e.erro(),/Não deu para saber se a compra entrou/);
+ assert.equal(e.atual(),'no_carrinho');
 });
 
 test('Envios Melhor Envio in the Pedidos of consulta: only with the "Envios Melhor Envio" line of the groups; "ver" only reads (no buttons, fields locked); "editar" quotes and authorizes but does not buy without "comprar"; Cancelar only with "excluir"; the access fence lets out each route by METHOD',async()=>{

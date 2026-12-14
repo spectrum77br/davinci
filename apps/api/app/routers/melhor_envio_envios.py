@@ -385,7 +385,8 @@ async def _sugestao(session: AsyncSession, pedido: fx.Pedido) -> dict[str, Any]:
     nota = await fx.nota_do_pedido(session, pedido)
     projetado, aviso = await fx.frete_projetado(session, pedido)
     remetente = fx.limpar_endereco(await fx.remetente_para(session, pedido.store_info_id))
-    avisos = [a for a in (aviso,) if a]
+    proibido = fx.correios_rs(fx.SERVICO_SEDEX, pedido.destinatario)
+    avisos = [a for a in (proibido, aviso) if a]
     if nota is None:
         avisos.append("Nota fiscal do pedido não encontrada: cole a chave (44 números) da NF.")
     elif (
@@ -544,6 +545,16 @@ async def _travar(session: AsyncSession, numero: str) -> MelhorEnvioEnvio | None
     ).scalar_one_or_none()
 
 
+COMPRA_INCERTA = "compra incerta"
+
+
+def _barrar_rs(envio: MelhorEnvioEnvio) -> None:
+    """Nada pelos Correios para o RS: nem cota, nem vai ao carrinho, nem compra."""
+    frase = fx.correios_rs(envio.servico_id, envio.destinatario)
+    if frase:
+        raise HTTPException(422, detail={"code": "correios_rs", "message": frase})
+
+
 def _erro_etapa(e: fx.EtapaError) -> HTTPException:
     return HTTPException(e.status, detail={"code": e.code, "message": e.message})
 
@@ -666,17 +677,22 @@ async def _chamar(session: AsyncSession, envio: MelhorEnvioEnvio, etapa: str, qu
             400, detail={"code": "melhor_envio_token_missing", "message": msg}
         ) from exc
     except me.MelhorEnvioApiError as exc:
-        msg = f"O Melhor Envio recusou ({exc.status}): {exc.body}"
+        msg = fx.texto_da_falha(exc)
+        if isinstance(exc, fx.SemRespostaError):
+            msg += " Tente de novo."
         await _guardar_falha(session, envio, etapa, msg, quem)
         raise HTTPException(502, detail={"code": "melhor_envio_erro", "message": msg}) from exc
     except fx.EtapaError as exc:
-        await _guardar_falha(session, envio, etapa, exc.message, quem)
+        # "compra incerta" fica marcada: o Cancelar não passa por cima dela.
+        onde = COMPRA_INCERTA if exc.code == "compra_incerta" else etapa
+        await _guardar_falha(session, envio, onde, exc.message, quem)
         raise _erro_etapa(exc) from exc
 
 
 @router.post("/{numero}/cotar")
 async def cotar(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
     envio = await _envio_para(session, user, numero, "cotar")
+    _barrar_rs(envio)
     quem = _nome(user)
     faltas = [f for f in fx.faltas_endereco(envio.destinatario, quem="Destinatário") if "CEP" in f]
     faltas += [f for f in fx.faltas_endereco(envio.remetente, quem="Remetente") if "CEP" in f]
@@ -742,6 +758,7 @@ async def autorizar(
 @router.post("/{numero}/carrinho")
 async def carrinho(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
     envio = await _envio_para(session, user, numero, "carrinho")
+    _barrar_rs(envio)
     quem = _nome(user)
     faltas = fx.faltas_envio(envio)
     if faltas:
@@ -785,6 +802,7 @@ class ComprarIn(BaseModel):
 @router.post("/{numero}/comprar")
 async def comprar(numero: Numero, body: ComprarIn, session: Sessao, user: Quem) -> dict[str, Any]:
     envio = await _envio_para(session, user, numero, "comprar", chave="comprar")
+    _barrar_rs(envio)
     quem = _nome(user)
     a_pagar = fx.dec(envio.me_preco if envio.me_preco is not None else envio.frete_cotado)
     if a_pagar is None or fx.reais(body.valor) != fx.reais(a_pagar):
@@ -796,21 +814,36 @@ async def comprar(numero: Numero, body: ComprarIn, session: Sessao, user: Quem) 
                 "confirme de novo com este valor.",
             },
         )
+    autorizado, projetado = fx.dec(envio.frete_cotado), fx.dec(envio.frete_projetado)
+    if (
+        autorizado is not None
+        and a_pagar > autorizado
+        and (projetado is None or a_pagar > projetado)
+        and not pode(user)["autorizar_acima"]
+    ):
+        # O carrinho saiu mais caro do que a cotação autorizada.
+        raise HTTPException(
+            409,
+            detail={
+                "code": "acima_do_autorizado",
+                "message": f"A etiqueta ficou em R$ {fx.reais(a_pagar)}, acima do frete autorizado "
+                f"(R$ {fx.reais(autorizado)}): só o administrador compra.",
+            },
+        )
     cli = await fx.cliente(session)
     if cli.ambiente != envio.ambiente:
         msg = f"O envio está no carrinho do {envio.ambiente} e o DaVinci está no {cli.ambiente}."
         raise HTTPException(409, detail={"code": "ambiente_trocou", "message": msg})
-    resposta = await _chamar(session, envio, "comprar", quem, cli.comprar(envio.me_id))
-    try:
-        compra_id = fx.ler_compra(resposta, envio.me_id)
-    except fx.EtapaError as exc:
-        await _guardar_falha(session, envio, "comprar", exc.message, quem)
-        raise _erro_etapa(exc) from exc
-    envio.me_compra_id = compra_id
-    envio.comprado_em, envio.comprado_por = fx.agora(), quem
-    envio.status = fx.COMPRADO
-    envio.erro = envio.erro_etapa = None
-    fx.registrar(envio, "comprado", quem, f"R$ {fx.reais(a_pagar)} ({cli.ambiente})")
+    compra_id, conferida = await _chamar(
+        session, envio, "comprar", quem, cli.comprar_conferindo(envio.me_id)
+    )
+    _marcar_comprado(
+        envio,
+        quem,
+        f"R$ {fx.reais(a_pagar)} ({cli.ambiente})"
+        + ("; a resposta falhou e o Melhor Envio confirmou que está paga" if conferida else ""),
+        compra_id,
+    )
     await session.commit()
     logger.info("melhor_envio_comprado", pedido=numero, me_id=envio.me_id, ambiente=cli.ambiente)
     # Logo depois da compra, gera a etiqueta (sem gastar nada a mais). Falhando, o botão Gerar fica.
@@ -823,15 +856,20 @@ async def comprar(numero: Numero, body: ComprarIn, session: Sessao, user: Quem) 
     return await _detalhe(session, user, numero)
 
 
+def _marcar_comprado(
+    envio: MelhorEnvioEnvio, quem: str, detalhe: str, compra_id: str | None = None
+) -> None:
+    envio.me_compra_id = compra_id
+    envio.comprado_em, envio.comprado_por = fx.agora(), quem
+    envio.status = fx.COMPRADO
+    envio.erro = envio.erro_etapa = None
+    fx.registrar(envio, "comprado", quem, detalhe)
+
+
 async def _gerar(
     session: AsyncSession, envio: MelhorEnvioEnvio, cli: fx.MelhorEnvioEtiquetas, quem: str
 ) -> None:
-    resposta = await _chamar(session, envio, "gerar", quem, cli.gerar(envio.me_id))
-    r = fx.ler_por_envio(resposta, envio.me_id)
-    if r and r.get("status") is False:
-        msg = f"O Melhor Envio não gerou a etiqueta: {r.get('message') or 'sem mensagem'}"
-        await _guardar_falha(session, envio, "gerar", msg, quem)
-        raise HTTPException(502, detail={"code": "melhor_envio_erro", "message": msg})
+    await _chamar(session, envio, "gerar", quem, cli.gerar_conferindo(envio.me_id))
     envio.gerado_em = fx.agora()
     envio.status = fx.ETIQUETA_GERADA
     envio.erro = envio.erro_etapa = None
@@ -1114,28 +1152,64 @@ class CancelarIn(BaseModel):
     motivo: str = Field(default="", max_length=200)
 
 
+async def _tirar_do_carrinho(
+    session: AsyncSession, envio: MelhorEnvioEnvio, cli: fx.MelhorEnvioEtiquetas, quem: str
+) -> None:
+    """Antes de tirar do carrinho, pergunta ao Melhor Envio se a etiqueta não está paga (uma
+    compra cuja resposta se perdeu): cancelar aqui uma etiqueta paga deixaria comprar outra."""
+    visto = await cli.situacao(envio.me_id)
+    if visto.paga and not visto.cancelada:
+        _marcar_comprado(envio, quem, "o Melhor Envio mostra esta etiqueta paga")
+        await session.commit()
+        raise HTTPException(
+            409,
+            detail={
+                "code": "ja_comprada",
+                "message": "Esta etiqueta já está paga no Melhor Envio: o envio passou para "
+                "“Comprado”. Para desistir, clique em Cancelar de novo (pede o estorno).",
+            },
+        )
+    if visto.paga is None and visto.existe is None and envio.erro_etapa == COMPRA_INCERTA:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "compra_incerta",
+                "message": "Ainda não deu para saber se a compra desta etiqueta entrou: tente "
+                "daqui a pouco.",
+            },
+        )
+    if visto.cancelada:
+        return
+    try:
+        await cli.tirar_do_carrinho(envio.me_id)
+    except me.MelhorEnvioApiError as exc:
+        # Alguém já tirou do carrinho no site do Melhor Envio: nada a fazer lá.
+        if visto.existe is False and exc.status in (400, 404):
+            return
+        await _chamar(session, envio, "cancelar", quem, _levantar(exc))
+
+
+async def _levantar(exc: Exception) -> None:
+    raise exc
+
+
 @router.post("/{numero}/cancelar")
 async def cancelar(numero: Numero, body: CancelarIn, session: Sessao, user: Quem) -> dict[str, Any]:
     envio = await _envio_para(session, user, numero, "cancelar", chave="excluir")
     quem = _nome(user)
     if envio.me_id and envio.status == fx.NO_CARRINHO:
         cli = await fx.cliente(session)
-        await _chamar(session, envio, "cancelar", quem, cli.tirar_do_carrinho(envio.me_id))
+        await _tirar_do_carrinho(session, envio, cli, quem)
         detalhe = "tirado do carrinho do Melhor Envio"
     elif envio.me_id and fx.ORDEM.get(envio.status, 0) >= fx.ORDEM[fx.COMPRADO]:
         cli = await fx.cliente(session)
-        resposta = await _chamar(
+        await _chamar(
             session,
             envio,
             "cancelar",
             quem,
-            cli.cancelar(envio.me_id, body.motivo or "Cancelado no DaVinci"),
+            cli.cancelar_conferindo(envio.me_id, body.motivo or "Cancelado no DaVinci"),
         )
-        r = fx.ler_por_envio(resposta, envio.me_id)
-        if r and r.get("canceled") is False:
-            msg = "O Melhor Envio não cancelou (a etiqueta pode já ter sido postada)."
-            await _guardar_falha(session, envio, "cancelar", msg, quem)
-            raise HTTPException(502, detail={"code": "melhor_envio_erro", "message": msg})
         detalhe = "cancelado no Melhor Envio (o valor volta para a carteira em até 12 h)"
     else:
         detalhe = "cancelado no DaVinci (nada no Melhor Envio)"

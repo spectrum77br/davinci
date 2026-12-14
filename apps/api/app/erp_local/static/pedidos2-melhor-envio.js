@@ -489,7 +489,10 @@ function pmeJanela(id,titulo,corpo,botao,classe,ir){
 function pmeComprarAbrir(){
  const e=pmeFicha.dados?.envio,valor=e?.valor_a_pagar;if(!e||!valor)return;
  const teste=e.ambiente==='sandbox';
- const corpo=`<p class="pr-pergunta">Comprar a etiqueta ${esc(e.servico_nome||'SEDEX')} do pedido ${esc(pmeAberto)} por <strong>${esc(pmeReais(valor))}</strong>?</p><p class="pme-nota">${teste?'Ambiente de TESTE (sandbox): o saldo é de mentira, nada é cobrado.':'Isto GASTA o saldo do Melhor Envio. Cancelar depois só devolve o dinheiro se for feito em até 12 horas e antes da postagem.'}</p><p class="pme-nota">Para: ${esc(e.destinatario?.name||'')} · ${esc([e.destinatario?.city,e.destinatario?.state_abbr].filter(Boolean).join(' / '))}</p>`;
+ // Já tem rastreio na Logística ou uma etiqueta guardada que não é deste envio: comprar seria pagar a segunda.
+ const p=pmeFicha.dados?.pedido||{},outra=p.rastreio_logistica?`a Logística já tem o rastreio ${p.rastreio_logistica}`:pmeFicha.dados?.etiqueta_davinci?.guardada&&!e.etiqueta_guardada_em?'já existe uma etiqueta guardada no DaVinci':'';
+ const dobro=outra?`<p class="pme-aviso is-erro" role="alert" data-pme-dobro>Atenção: ${esc(outra)} para este pedido. Comprar agora paga uma SEGUNDA etiqueta.</p>`:'';
+ const corpo=`<p class="pr-pergunta">Comprar a etiqueta ${esc(e.servico_nome||'SEDEX')} do pedido ${esc(pmeAberto)} por <strong>${esc(pmeReais(valor))}</strong>?</p>${dobro}<p class="pme-nota">${teste?'Ambiente de TESTE (sandbox): o saldo é de mentira, nada é cobrado.':'Isto GASTA o saldo do Melhor Envio. Cancelar depois só devolve o dinheiro se for feito em até 12 horas e antes da postagem.'}</p><p class="pme-nota">Para: ${esc(e.destinatario?.name||'')} · ${esc([e.destinatario?.city,e.destinatario?.state_abbr].filter(Boolean).join(' / '))}</p>`;
  pmeJanela('pme-comprar','Comprar etiqueta',corpo,`Comprar por ${pmeReais(valor)}`,'',async()=>{
   await pmeFazerJanela('comprar',{valor});
  });

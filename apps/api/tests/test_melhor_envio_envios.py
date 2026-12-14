@@ -105,6 +105,8 @@ class MelhorEnvioFalso:
         assert str(request.url).startswith((SANDBOX, ARQUIVO)), "só o sandbox nos testes"
         if caminho in self.respostas:
             status, dados = self.respostas[caminho]
+            if isinstance(dados, Exception):  # o Melhor Envio que não responde
+                raise dados
             if isinstance(dados, bytes):
                 return httpx.Response(status, content=dados)
             return httpx.Response(status, json=dados)
@@ -354,7 +356,8 @@ async def _salvar(client, **mudar):
 
 async def _ate(client, etapa: str):
     """Leva o envio do pedido até a etapa pedida (pelas rotas, como a tela)."""
-    assert (await _salvar(client)).status_code == 200
+    r = await _salvar(client)
+    assert r.status_code == 200, r.text
     passos = ["cotar", "autorizar", "carrinho", "comprar"]
     for passo in passos[: passos.index(etapa) + 1] if etapa in passos else []:
         corpo = {"valor": "28.90"} if passo == "comprar" else {}
@@ -431,6 +434,70 @@ async def test_nota_de_outro_cnpj_e_sem_nota_viram_aviso(client, db, pedidos):
     assert s["nf_chave"] == "" and any(
         "Nota fiscal do pedido não encontrada" in a for a in s["avisos"]
     )
+
+
+# ─── A chave da NF lida da DANFE guardada (14/12/2026) ───────────────────────────────────────────
+CHAVE_DANFE = "35261267568697000172550010000014441000014443"
+
+
+def _com_dv(chave43: str) -> str:
+    soma = sum(int(d) * (2 + i % 8) for i, d in enumerate(reversed(chave43)))
+    return chave43 + str(0 if soma % 11 < 2 else 11 - soma % 11)
+
+
+def _em_grupos(chave: str) -> str:
+    return " ".join(chave[i : i + 4] for i in range(0, 44, 4))
+
+
+def test_chave_no_texto():
+    chave = _com_dv(CHAVE_DANFE[:43])
+    grupos = _em_grupos(chave)
+    assert fx.chave_no_texto(f"CHAVE DE ACESSO\n{grupos}\nProtocolo 135260001234567") == chave
+    assert fx.chave_no_texto(f"x {chave} y") == chave
+    # O nº da nota (4 dígitos) na linha de cima, ou um grupo depois, não esconde a chave.
+    assert fx.chave_no_texto(f"NF-e\n1444\n{grupos}\n2026") == chave
+    assert fx.chave_no_texto(f"0001 1444\n{grupos}") == chave
+    # Dígito errado, outro modelo (65), mês ou estado que não existe, número maior: não é chave.
+    errada = chave[:43] + str((int(chave[43]) + 1) % 10)
+    assert fx.chave_no_texto(_em_grupos(errada)) is None
+    for trocada in (
+        chave[:20] + "65" + chave[22:43],
+        chave[:4] + "13" + chave[6:43],
+        "99" + chave[2:43],
+    ):
+        assert fx.chave_no_texto(_em_grupos(_com_dv(trocada))) is None
+    assert fx.chave_no_texto("9" + chave) is None and fx.chave_no_texto(chave + "9") is None
+    assert fx.chave_no_texto("") is None and fx.chave_no_texto("Sem chave 1234") is None
+
+
+async def test_a_nota_vem_da_danfe_guardada(client, db, pedidos):
+    """A cópia das notas do Bling não tem a nota: a chave sai da DANFE do próprio pedido, antes da
+    busca pelo CPF (que pode ser a nota de outra compra do mesmo cliente)."""
+    chave = _com_dv(CHAVE_DANFE[:43])
+    await db.execute(text("UPDATE bling_notas_emitidas SET complemento = 'outro pedido'"))
+    s = None
+    db.add(
+        NfEtiquetaArquivo(
+            pedido_bling=NUM,
+            filename=f"nf_{NUM}.pdf",
+            content_type="application/pdf",
+            size_bytes=0,
+            blob=b"",
+            nf_pdf=_pdf(f"DANFE SIMPLIFICADA\nNF-e\n1444\n{_em_grupos(chave)}", 612, 792),
+            nf_size_bytes=10,
+        )
+    )
+    await db.commit()
+    s = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]
+    assert (s["nf_chave"], s["nf_numero"]) == (chave, "1444")
+    assert s["nf_emitente"] == "CNPJ 67.568.697/0001-72, lida da DANFE"
+    assert s["avisos"] == []
+    # PDF que não abre ou sem chave: cai na busca pelo CPF, como antes.
+    for pdf in (b"nao e pdf", DANFE_PDF):
+        await db.execute(text("UPDATE nf_etiqueta_arquivo SET nf_pdf = :p"), {"p": pdf})
+        await db.commit()
+        s = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]
+        assert s["nf_chave"] == CHAVE
 
 
 # ─── O caminho inteiro (sandbox de mentira) ──────────────────────────────────────────────────────
@@ -1033,6 +1100,180 @@ async def test_compra_que_o_melhor_envio_recusa_fica_no_carrinho(client, db, ped
     assert e.comprado_em is None
 
 
+SEM_RESPOSTA = (0, httpx.ReadTimeout("demorou"))
+CHECKOUT = "/api/v2/me/shipment/checkout"
+NO_ME = f"/api/v2/me/orders/{ME_ID}"
+PAGA = {"id": ME_ID, "status": "released", "paid_at": "2026-12-14 09:00:00", "generated_at": None}
+PENDENTE = {"id": ME_ID, "status": "pending", "paid_at": None}
+
+
+async def test_compra_sem_resposta_mas_paga_vale_como_comprada(client, db, pedidos, me_falso):
+    """O Melhor Envio debitou e a resposta se perdeu: o DaVinci pergunta a ele e segue."""
+    await _ate(client, "carrinho")
+    me_falso.respostas[CHECKOUT] = SEM_RESPOSTA
+    me_falso.respostas[NO_ME] = (200, PAGA)
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 200, r.text
+    e = r.json()["envio"]
+    assert e["status"] == "etiqueta_gerada" and e["erro"] is None and e["comprado_em"]
+    comprado = next(h for h in e["historico"] if h["etapa"] == "comprado")
+    assert "confirmou que está paga" in comprado["detalhe"]
+    assert me_falso.caminhos().count(CHECKOUT) == 1
+
+
+async def test_compra_incerta_avisa_e_o_segundo_clique_reconhece(client, db, pedidos, me_falso):
+    await _ate(client, "carrinho")
+    me_falso.respostas[CHECKOUT] = SEM_RESPOSTA
+    me_falso.respostas[NO_ME] = SEM_RESPOSTA
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 502 and r.json()["detail"]["code"] == "compra_incerta"
+    assert "Não deu para saber se a compra entrou" in r.json()["detail"]["message"]
+    e = await _envio(db)
+    assert e.status == "no_carrinho" and e.comprado_em is None
+    # Enquanto não se sabe, o Cancelar não passa por cima (abriria caminho para outra etiqueta).
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "compra_incerta"
+    assert "DELETE" not in [c[0] for c in me_falso.chamadas]
+    # De novo: já estava paga; o Melhor Envio recusa cobrar outra vez e o DaVinci reconhece, mesmo
+    # sem conseguir consultar.
+    me_falso.respostas[CHECKOUT] = (
+        422,
+        {
+            "message": "The given data was invalid.",
+            "errors": {"orders": ["Existe uma ou mais orders que já foram pagas."]},
+        },
+    )
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 200, r.text
+    assert r.json()["envio"]["status"] == "etiqueta_gerada"
+
+
+async def test_compra_sem_resposta_e_nao_paga_fica_no_carrinho(client, db, pedidos, me_falso):
+    await _ate(client, "carrinho")
+    me_falso.respostas[CHECKOUT] = SEM_RESPOSTA
+    me_falso.respostas[NO_ME] = (200, PENDENTE)
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 502
+    assert "não respondeu a tempo. Tente de novo" in r.json()["detail"]["message"]
+    assert (await _envio(db)).status == "no_carrinho"
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 200 and ("DELETE", f"/api/v2/me/cart/{ME_ID}") in [
+        (c[0], c[1]) for c in me_falso.chamadas
+    ]
+
+
+async def test_cancelar_no_carrinho_nao_esconde_etiqueta_paga(client, db, pedidos, me_falso):
+    await _ate(client, "carrinho")
+    me_falso.respostas[NO_ME] = (200, PAGA)
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "ja_comprada"
+    assert "DELETE" not in [c[0] for c in me_falso.chamadas]
+    e = await _envio(db)
+    assert e.status == "comprado" and e.comprado_em is not None and e.cancelado_em is None
+    # Cancelar de novo pede o estorno, como qualquer etiqueta comprada.
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 200 and "/api/v2/me/shipment/cancel" in me_falso.caminhos()
+
+
+async def test_cancelar_o_que_ja_saiu_do_carrinho_no_site(client, db, pedidos, me_falso):
+    await _ate(client, "carrinho")
+    sumiu = (404, {"message": "No query results for model [App\\Order]."})
+    me_falso.respostas[NO_ME] = sumiu
+    me_falso.respostas[f"/api/v2/me/cart/{ME_ID}"] = (400, sumiu[1])
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 200, r.text
+    # Com o Melhor Envio fora do ar, o DELETE que falha aparece e o envio continua no carrinho.
+    await _ate(client, "carrinho")
+    me_falso.respostas[NO_ME] = SEM_RESPOSTA
+    me_falso.respostas[f"/api/v2/me/cart/{ME_ID}"] = SEM_RESPOSTA
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 502
+
+
+async def test_gerar_e_cancelar_sem_resposta_valem_o_que_o_me_mostra(client, db, pedidos, me_falso):
+    me_falso.respostas["/api/v2/me/shipment/generate"] = SEM_RESPOSTA
+    e = (await _ate(client, "comprar")).json()["envio"]
+    assert e["status"] == "comprado" and "não respondeu a tempo" in e["erro"]
+    me_falso.respostas[NO_ME] = (200, {**PAGA, "generated_at": "2026-12-14 09:01:00"})
+    e = (await client.post(f"{ROTA}/{NUM}/gerar")).json()["envio"]
+    assert e["status"] == "etiqueta_gerada" and e["erro"] is None
+    me_falso.respostas["/api/v2/me/shipment/cancel"] = SEM_RESPOSTA
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 502 and (await _envio(db)).status == "etiqueta_gerada"
+    me_falso.respostas[NO_ME] = (200, {**PAGA, "canceled_at": "2026-12-14 09:05:00"})
+    r = await client.post(f"{ROTA}/{NUM}/cancelar", json={})
+    assert r.status_code == 200, r.text
+    assert (await db.execute(select(MelhorEnvioEnvio.status))).scalar_one() == "cancelado"
+
+
+@pytest.mark.parametrize("passo", ["cotar", "carrinho", "imprimir", "rastreio"])
+async def test_sem_resposta_vira_frase_e_nao_erro_500(client, db, pedidos, me_falso, passo):
+    caminho = {
+        "cotar": "/api/v2/me/shipment/calculate",
+        "carrinho": "/api/v2/me/cart",
+        "imprimir": "/api/v2/me/shipment/print",
+        "rastreio": "/api/v2/me/shipment/tracking",
+    }[passo]
+    await _ate(client, {"cotar": "salvar", "carrinho": "autorizar"}.get(passo, "comprar"))
+    me_falso.respostas[caminho] = SEM_RESPOSTA
+    r = await client.post(f"{ROTA}/{NUM}/{passo}")
+    assert r.status_code == 502 and "não respondeu a tempo" in r.json()["detail"]["message"]
+    assert "não respondeu a tempo" in (await _envio(db)).erro
+
+
+async def test_mais_caro_que_o_autorizado_so_o_administrador_compra(
+    client, db, pedidos, pessoa, me_falso, harry, auth_as
+):
+    me_falso.respostas["/api/v2/me/cart"] = (
+        201,
+        {"id": ME_ID, "protocol": "ORD-1", "price": 41.5, "status": "pending"},
+    )
+    await _ate(client, "carrinho")
+    await pessoa(melhor_envio=("view", "edit"), melhor_envio_comprar=("edit",))
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "41.50"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "acima_do_autorizado"
+    assert CHECKOUT not in me_falso.caminhos()
+    auth_as(harry)
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "41.50"})
+    assert r.status_code == 200, r.text
+
+
+# ─── Nada pelos Correios para o RS (regra do Eduardo, 22/10/2026) ────────────────────────────────
+async def test_rs_nao_cota_nem_compra(client, db, pedidos, me_falso, harry):
+    await db.execute(text("UPDATE bling_orders SET uf_destino = 'RS', cep_destino = '95270-000'"))
+    await db.commit()
+    s = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]
+    assert any("Rio Grande do Sul" in a for a in s["avisos"])
+    assert (await _salvar(client)).status_code == 200
+    r = await client.post(f"{ROTA}/{NUM}/cotar")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "correios_rs"
+    # Um envio que já estivesse no carrinho também não é comprado (nem pelo administrador).
+    e = await _envio(db)
+    e.status, e.me_id, e.me_preco = "no_carrinho", ME_ID, Decimal("28.90")
+    await db.commit()
+    await db.refresh(harry)
+    r = await client.post(f"{ROTA}/{NUM}/comprar", json={"valor": "28.90"})
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "correios_rs"
+    assert me_falso.chamadas == []
+
+
+def test_correios_rs():
+    assert fx.correios_rs(2, {"state_abbr": "rs"}) and fx.correios_rs(1, {"state_abbr": "RS"})
+    # UF errada no pedido: o CEP do RS (90000 a 99999) também barra.
+    assert fx.correios_rs(2, {"state_abbr": "SC", "postal_code": "90010-000"})
+    assert fx.correios_rs(2, {"state_abbr": "SC", "postal_code": "88010-000"}) is None
+    assert fx.correios_rs(2, {}) is None and fx.correios_rs(2, None) is None
+
+
+def test_ler_situacao():
+    assert fx.ler_situacao(PAGA, ME_ID) == fx.SituacaoNoMe(paga=True, existe=True)
+    assert fx.ler_situacao(PENDENTE, ME_ID) == fx.SituacaoNoMe(paga=False, existe=True)
+    assert fx.ler_situacao({**PAGA, "id": "outro"}, ME_ID) == fx.SituacaoNoMe()
+    assert fx.ler_situacao({"id": ME_ID, "status": "novo"}, ME_ID).paga is None
+    assert fx.ler_situacao(["x"], ME_ID) == fx.SituacaoNoMe()
+    assert fx.ler_situacao({"id": ME_ID, "status": "canceled"}, ME_ID).cancelada is True
+
+
 async def test_geracao_que_falha_deixa_o_botao_gerar(client, db, pedidos, me_falso):
     me_falso.respostas["/api/v2/me/shipment/generate"] = (
         200,
@@ -1061,7 +1302,7 @@ async def test_carrinho_recusado_guarda_a_mensagem(client, db, pedidos, me_falso
     assert r.status_code == 502
     e = await _envio(db)
     assert e.status == "autorizado" and e.erro_etapa == "carrinho"
-    assert "The given data was invalid." in e.erro
+    assert "The given data was invalid. (to.document: CPF inválido)" in e.erro
 
 
 async def test_carrinho_sem_nota_nem_remetente_nao_chama(client, db, pedidos, me_falso, harry):
@@ -1299,6 +1540,9 @@ def test_mensagem_do_me():
     assert (
         fx.mensagem_do_me({"errors": {"to.document": ["CPF inválido"]}})
         == "to.document: CPF inválido"
+    )
+    assert (
+        fx.mensagem_do_me({"message": "Saldo insuficiente", "errors": {}}) == "Saldo insuficiente"
     )
     assert fx.mensagem_do_me("texto") == "texto"
     assert fx.mensagem_do_me(None) == "sem mensagem"
