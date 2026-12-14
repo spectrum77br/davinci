@@ -178,10 +178,11 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     // M-726 (base): o grupo Financeiro (Fornecedor e Cliente) entrou na fileira de Cadastros.
-    // M-755: sem o grupo Contas (subiu para a aba Contas); o Atendimento aparece pela aba E-mails.
-    assert.deepEqual(f[1], ['Conciliação', 'Estoque', 'Financeiro', '*Marketing', 'Pedidos', 'Venda', 'Atendimento'])
-    // M-789: o administrador vê também Insumos e Tipos.
-    assert.deepEqual(f[2], ['Insumos', 'Marcas', 'Marcas x redes sociais', '*Redes sociais', 'Tipos'], 'só a aba da vez marcada')
+    // M-755: sem o grupo Contas (subiu para a aba Contas). M-857 (13/12/2026): a aba E-mails saiu, e o
+    // Atendimento só aparece com a chave do atendimento (Contas | Zap) — aqui, sem ela, não aparece.
+    assert.deepEqual(f[1], ['Conciliação', 'Estoque', 'Financeiro', '*Marketing', 'Pedidos', 'Venda'])
+    // M-789: o administrador vê também Insumos e Tipos. M-857: "Marcas" virou "Marcas x sites" (A–Z).
+    assert.deepEqual(f[2], ['Insumos', 'Marcas x redes sociais', 'Marcas x sites', '*Redes sociais', 'Tipos'], 'só a aba da vez marcada')
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)),
       ['layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'], 'Layout | Excel | Atualizar | + Incluir e, à direita, Selecionar todos | lixeira')

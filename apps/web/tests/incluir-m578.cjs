@@ -179,7 +179,9 @@ function conferirIncluir(barra, incluir, atualizar, onde) {
 // (h): sem caixinha (na barra e na lista), sem Selecionar todos, sem lixeira na barra, sem contador.
 function semSelecao(raiz, barra, onde) {
   assert.equal(barra.querySelectorAll('input[type="checkbox"]').length, 0, `${onde}: sem caixinha na barra`)
-  assert.equal(raiz.querySelectorAll('table input[type="checkbox"], ul input[type="checkbox"]').length, 0, `${onde}: sem caixinha na lista`)
+  // M-856 (13/12/2026): a coluna Atendimento da Marcas x redes sociais é um DADO da marca (a flag da Caixa),
+  // não seleção em lote — fica fora desta conta e tem a conferência dela em redes-sociais-sfc.cjs.
+  assert.equal(raiz.querySelectorAll('table input[type="checkbox"]:not([data-acao="atendimento"]), ul input[type="checkbox"]').length, 0, `${onde}: sem caixinha na lista`)
   assert.ok(!/Selecionar todos|selecionad/i.test(texto(raiz)), `${onde}: sem Selecionar todos nem "N selecionados"`)
   assert.equal(barra.querySelectorAll('[data-icone="Trash2"], [data-icone="Trash"]').length, 0, `${onde}: sem lixeira na barra`)
   assert.equal(raiz.querySelectorAll('[data-selecao-lote], [data-coluna="selecao"]').length, 0, `${onde}: sem a peça de seleção`)
@@ -344,6 +346,7 @@ async function preencher(no, valor) {
     conferirIncluir(t.barra(), t.incluir(), t.atualizar(), onde)
     assert.equal(t.incluir().disabled, false, `${onde}: ligado com marca na grade`)
     semSelecao(t.el, t.barra(), onde)
+    assert.equal(t.el.querySelectorAll('table input[type="checkbox"][data-acao="atendimento"]').length, t.el.querySelectorAll('tbody tr [data-celula="atendimento"]').length, `${onde}: a caixinha Atendimento é uma por marca (M-856)`)
     // O "+" da célula continua lá (não muda).
     assert.ok(t.el.querySelectorAll('[data-acao="nova-conta-celula"]').length > 0, `${onde}: o "+" da célula continua`)
     // (b) Cancelar não grava.
