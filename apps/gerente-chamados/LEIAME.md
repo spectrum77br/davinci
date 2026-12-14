@@ -6,6 +6,10 @@ O cérebro do agente que vai cuidar dos chamados nas lojas dentro do OpenBot, no
 
 O levantamento que deu origem a isto (fluxo de hoje, números do banco, loops, casos ganhos) está em `chamados-levantamento-1412.md`, na pasta de notas da sessão.
 
+**Primeira leitura (14/12/2026, 15:50, uns 15 minutos de trabalho do agente):** ele leu os 42 abertos que a IA de Chamado já tinha analisado (o banco tinha 44 abertos: 1 sem análise e 1 criado às 15:36, analisado depois), rodou a ficha em todos e escreveu `o-que-eu-responderia-2026-12-14.md` na pasta dele no servidor (31 KB): 8 blocos completos (os 5 presos e 3 de maior valor) e uma tabela com o resto. Disse que faria diferente da IA de Chamado em 13. Conferido contra o banco: 18 trechos do arquivo (valores, protocolos, datas, frases da plataforma) existem nas conversas dos casos; os totais batem (423 casos com análise e 42 abertos na hora da leitura; 424 e 43 logo depois); nenhuma análise, decisão ou mensagem foi gravada pela senha dele. Não conferido: os 8 blocos inteiros e a tabela, linha a linha (li 4 blocos).
+
+**Defeito achado por ele e corrigido:** a ficha lia "não há decisão final" (309043) e "ainda não consigo abrir um recurso" (311007) como decisão final e dava PARE pelo motivo errado. Corrigido em `ficha_caso.py` (`_decisao_final`), com dois casos novos no teste (9 no total). Depois da primeira correção o 309043 passou de PARE para MUDE.
+
 ## O que tem aqui
 
 | Arquivo | Vai para onde no OpenBot |
@@ -34,7 +38,7 @@ Reaproveitado da IA de Chamado, sem copiar para cá:
 
 ## Para pôr no ar (cada passo é decisão do Marco)
 
-Feitos em 14/12/2026, com o OK do Marco: 1 (agente criado, manual e ferramentas no servidor, 16 arquivos conferidos por sha256) e 3 (linha `e0f3c298-1e90-4e27-ae35-32cfb78724c5`, `ligada = false`, `exclusivo = false`, `abre_ml = false`; a senha foi sorteada no servidor e fica no `.env` da pasta do agente, só a digital veio para o cadastro). O 4 está correndo. O 2 falta: no servidor do OpenBot não existem `davinci_chamados.py`, `adspower.py`, `tela` nem o Node com `puppeteer-core`; só fazem falta quando ele for olhar a tela das lojas (fase 1).
+Feitos em 14/12/2026, com o OK do Marco: 1 (agente criado, manual e ferramentas no servidor, 16 arquivos conferidos por sha256) e 3 (linha `e0f3c298-1e90-4e27-ae35-32cfb78724c5`, `ligada = false`, `exclusivo = false`, `abre_ml = false`; a senha foi sorteada no servidor e fica no `.env` da pasta do agente, só a digital veio para o cadastro). O 4 começou: a primeira leitura saiu em 14/12 (acima). O 2 falta: no servidor do OpenBot não existem `davinci_chamados.py`, `adspower.py`, `tela` nem o Node com `puppeteer-core`; só fazem falta quando ele for olhar a tela das lojas (fase 1).
 
 Para desfazer a leitura: `update davinci.chamados_cerebros set revoked_at = now() where id = 'e0f3c298-1e90-4e27-ae35-32cfb78724c5';`
 
@@ -58,6 +62,9 @@ Para desfazer a leitura: `update davinci.chamados_cerebros set revoked_at = now(
 - Modelo: Marco, 14/12, Fable 5.2.
 
 ## Não conferido
+
+- O arquivo da primeira leitura fica só no servidor do OpenBot (pasta do agente); não há cópia no repositório nem no DaVinci. Quem quiser ler abre o agente no OpenBot.
+- O `recentes` não traz chamado que a IA de Chamado ainda não analisou. Quando ela for desligada, o gerente precisa de outra entrada (a fila `analisar`, que só responde com a linha ligada).
 
 - `MANUAL-DO-GERENTE.md` e `MANUAL-DO-CHEFE.md` do servidor do OpenBot (o aplicativo não os mostra daqui). Os pontos que este manual pega de lá (CAPTCHA, perfis "não mexer", horário da tela) vieram das Instruções do Gerentão.
 - `entrar.py` contra um perfil de verdade (e ele depende de `adspower.py` e `tela`, que não estão no servidor do OpenBot).

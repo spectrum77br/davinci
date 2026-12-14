@@ -48,6 +48,27 @@ FINAL = re.compile(
     r"caso (foi )?(encerrado|finalizado) (e|,)? ?n[aã]o|j[aá] foi analisad[oa] (e|,) ?(a decis|n[aã]o)",
     re.I,
 )
+# "não há decisão final", "aguardando a decisão final", "até a decisão final": a
+# plataforma está dizendo que a decisão AINDA NÃO saiu. Não conta como final
+# (achado do gerente na 1ª leitura, 14/12/2026: 309043 e 311007).
+AINDA_NAO = re.compile(
+    r"(n[aã]o (h[aá]|existe|temos|tem|consta|saiu)|sem|ainda n[aã]o|aguard\w+|at[eé]|antes d[ae]|"
+    r"prazo (para|de)|enquanto n[aã]o|assim que)( [\w]+){0,3} ?$"
+    # "ainda não consigo abrir um recurso", "no momento não é possível reabrir":
+    # é um "por enquanto", não um "nunca" (311007, 10/12/2026).
+    r"|\b(ainda|no momento|por enquanto|por ora|neste momento),? ?$",
+    re.I,
+)
+
+
+def _decisao_final(texto: str) -> bool:
+    """A mensagem traz uma decisão final de verdade (e não a falta dela)?"""
+    for m in FINAL.finditer(texto or ""):
+        if not AINDA_NAO.search(texto[max(0, m.start() - 40) : m.start()]):
+            return True
+    return False
+
+
 CANAL_BLOQUEADO = re.compile(
     r"abriu v[aá]rios casos|desativamos temporariamente|j[aá] tem perguntas ativas|"
     r"lembretes (est[aã]o )?muito frequentes|muitas solicita[cç][oõ]es|aguarde o retorno do (caso|ticket) (j[aá] )?aberto",
@@ -164,7 +185,7 @@ def ficha(caso: dict, rascunho: str | None = None, agora: datetime | None = None
         elif m in foram:
             sem_novidade += 1
 
-    finais = [m for m in recebidas if FINAL.search(m["texto"])]
+    finais = [m for m in recebidas if _decisao_final(m["texto"])]
     bloqueios = [m for m in recebidas if CANAL_BLOQUEADO.search(m["texto"])]
     depois_da_final = (
         sum(1 for m in foram if m["_em"] and finais[0]["_em"] and m["_em"] > finais[0]["_em"])

@@ -25,6 +25,8 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
 
 1. **Manual da equipe**: `python3 ferramentas/davinci_chamados.py manual` (regras "QUANDO → FAÇA" e as correções ✗ mais recentes). Elas valem acima do playbook.
 2. **Trabalho**: na fase 0, `python3 ferramentas/ler_casos.py recentes --abertos --desde <última rodada>` (os casos que a IA de Chamado acabou de analisar, com a conversa inteira) e `ler_casos.py caso --pedido <nº>` para um caso só. Da fase 1 em diante, `python3 ferramentas/davinci_chamados.py pendentes` (resposta nova da plataforma, mensagem nossa travada, pedido de pessoa).
+   - O `recentes` só traz caso que a IA de Chamado **já analisou** (em 14/12/2026: 424 dos 574 chamados; dos 44 abertos, 1 ainda sem análise ficou de fora). Chamado novo aparece depois da primeira análise dela. Se alguém citar um pedido que não veio, use `caso --pedido`.
+   - Cópia de caso em `tmp/` tem conversa de comprador: **apague no fim da rodada**. No relatório fica só pedido, protocolo e o texto sem dado pessoal.
 3. **Ordem**: primeiro pedido de pessoa; depois prazo que vence hoje (prova pedida, recurso); depois maior valor em jogo; por último o resto. Shopee devolução antes de frete do ML: é onde está o dinheiro.
 4. **Para cada caso**:
    1. Salve o caso (`caso --id <id> > tmp/caso.json`) e rode `python3 ferramentas/ficha_caso.py tmp/caso.json`.

@@ -52,6 +52,17 @@ def main() -> None:
                     _m(6, "recebida", "resposta", NEGA)), agora=AGORA)
     assert final["veredito"] == "PARE" and final["decisao_final"], final
 
+    # 3b) "não há decisão final" é a decisão que ainda não saiu: não conta como final
+    pend = f(_caso(_m(9, "enviada", "abertura", PEDIDO),
+                   _m(8, "recebida", "resposta", "O recurso está em análise. No momento não há decisão final."),
+                   _m(7, "enviada", "replica", "Segue o orçamento do conserto em anexo, para a análise.")), agora=AGORA)
+    assert not pend["decisao_final"] and pend["veredito"] != "PARE", pend
+    ainda = f(_caso(_m(9, "enviada", "abertura", PEDIDO),
+                    _m(8, "recebida", "resposta", "O recurso para essa decisão ainda não está disponível. Por isso, "
+                       "ainda não consigo abrir um recurso por aqui. O próximo passo é aguardar o desfecho."),
+                    _m(7, "enviada", "replica", "Segue o vídeo da embalagem em anexo, para quando o recurso abrir.")), agora=AGORA)
+    assert not ainda["decisao_final"] and ainda["veredito"] != "PARE", ainda
+
     # 4) prazo prometido ainda correndo
     prazo = f(_caso(_m(2, "enviada", "abertura", PEDIDO),
                     _m(1, "recebida", "resposta", "Sua disputa foi aprovada. O valor será creditado em até 7 dias úteis.")), agora=AGORA)
@@ -81,7 +92,7 @@ def main() -> None:
     assert c("https://seller-br.tiktok.com/\n⚠ CAPTCHA NA TELA (desafio) — pare aqui") == "captcha"
     assert c("PERFIL EM USO: o perfil abc está aberto por outro robô") == "perfil_em_uso"
     assert c("fetch failed") == "erro"
-    print("ok: 7 casos da ficha anti-loop e 7 da entrada nas contas")
+    print("ok: 9 casos da ficha anti-loop e 7 da entrada nas contas")
 
 
 if __name__ == "__main__":
