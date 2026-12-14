@@ -4,7 +4,8 @@
 // dublê em pedidos2_dubles.cjs; a rota de verdade, o Código/Custo e a gravação: tests/test_pedido_manutencao.py).
 // Aqui: a lista e a ordem; o Código sempre sem a tag de envio (linha simples e kit, sem dica de armazém) e o Custo
 // (e sem o Estoque); o menu do Técnico com o nome fora do
-// cadastro; o Serviço vazio; o Valor aceito, recusado e o Esc; as larguras da M-703 e a rolagem para o lado (o que
+// cadastro; o Serviço de vários com o valor e o máximo de cada um e o Valor = a soma, sem digitar (M-838); as
+// larguras da M-703 e a rolagem para o lado (o que
 // dá para medir no jsdom: a lista e a medida do maior nome são de mentira); o Excel; o Layout; o modo consulta.
 const {test,afterEach}=require('node:test');
 const assert=require('node:assert/strict');
@@ -105,7 +106,7 @@ test('M-694: Manutenção lists one row per Manutenção entry from DaVinci (one
  assert.equal(pedido.querySelector('[data-copy]').dataset.copy,'2000018509205724');
  assert.equal(pedido.querySelector('[data-pv-resumo]'),null);
  assert.deepEqual(['Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado'].map(c=>e.texto('m1',c)),['Uranyx F105 12.64 - Preto','dg010','1.720,00','Ozarias','—','70,00','Finalizar']);
- // M-695: a peça ainda com o técnico mostra o botão Finalizar (pedidos2-manutencao-finalizar-m695.cjs); sem ele, "—".
+ // M-695: a peça ainda com o técnico mostra o botão Finalizar (pedidos2-manutencao-finalizar-m838.cjs); sem ele, "—".
  assert.ok(e.row('m1').querySelector('[data-pm-finalizar="m1"]'));
  assert.deepEqual(['Técnico','Valor','Finalizado'].map(c=>e.texto('m2',c)),['Bogota','—','09/12/2026']);
  assert.equal(e.css(e.row('m1')).height,'34px');
@@ -155,7 +156,7 @@ test('M-694: the Técnico menu (256px, single choice) shows the name written in 
  assert.equal(e.css(menu).width,'256px');assert.equal(e.css(menu).position,'fixed');
  const caixas=()=>[...d.querySelectorAll('[data-pm-celula-menu] [data-pm-escolha]')].map(c=>[c.value,c.checked]);
  assert.deepEqual(caixas(),[['Bogota',true]]);
- assert.equal(menu.querySelector('.pm-menu-nota').textContent,'"Bogota" está escrito no lançamento da Devolução e ainda não está no cadastro de técnicos.');
+ assert.equal(menu.querySelector('.pm-menu-nota').textContent,'"Bogota" está escrito na peça e ainda não está no cadastro de técnicos.');
  assert.equal(menu.querySelector('.pm-menu-vazio').textContent,'Nenhum técnico cadastrado ainda. A lista vem do cadastro de técnicos.');
  assert.equal(d.querySelector('[data-pm-abrir="tec"][data-pm-id="m2"]').getAttribute('aria-expanded'),'true');
  // Esc fecha e devolve o foco à célula; clicar fora e rolar também fecham.
@@ -182,57 +183,96 @@ test('M-694: the Técnico menu (256px, single choice) shows the name written in 
  assert.equal(c.notice(),'"Ozarias" não está no cadastro de técnicos.');assert.equal(c.texto('m1','Técnico'),'Ana');
 });
 
-test('M-694: Serviço shows "—" and the menu the empty-registry text; with the registry, only the services of the piece cost center (Eletro without any: "Nenhum serviço de Eletro cadastrado ainda.")',async()=>{
+test('M-838: Serviço is a multiple choice of ALL the registry services (no cost-center filter), A–Z, 320px; each checked one gets its value field and "máx." beside it; Gravar sends the whole list, the cell shows the names by comma and Valor the sum (hint with each service, value and max); above the max or invalid stays in the menu with the message (here or from DaVinci); Cancelar and Esc give up; the old name outside the registry stays marked with the note',async()=>{
  const e=await setup(),d=e.d;await e.entrar();
  assert.deepEqual(['m1','m2','m3','m4','m5'].map(id=>e.texto(id,'Serviço')),['—','—','—','—','—']);
- e.abrir('m1','serv');
- assert.deepEqual([...d.querySelectorAll('[data-pm-escolha]')].length,0);
- assert.equal(d.querySelector('.pm-menu-vazio').textContent,'Nenhum serviço cadastrado ainda. A lista vem do cadastro de serviços.');
- const c=await setup({servicos:[{nome:'Troca de tela',centro:'Celular'},{nome:'Troca de rodinha',centro:'Mala'},{nome:'Limpeza',centro:null}]});await c.entrar();
- c.abrir('m3','serv');
- assert.deepEqual([...c.d.querySelectorAll('[data-pm-escolha]')].map(x=>x.value),['Limpeza','Troca de rodinha']);
- c.d.querySelector('h1').click();c.abrir('m5','serv');
- assert.deepEqual([...c.d.querySelectorAll('[data-pm-escolha]')].map(x=>x.value),['Limpeza']);
- const s=await setup({servicos:[{nome:'Troca de tela',centro:'Celular'}]});await s.entrar();
- s.abrir('m5','serv');
- assert.equal(s.d.querySelector('.pm-menu-vazio').textContent,'Nenhum serviço de Eletro cadastrado ainda.');
- s.d.querySelector('h1').click();s.abrir('m1','serv');s.change(s.d.querySelector('[data-pm-escolha][value="Troca de tela"]'),true);await settle();
- assert.deepEqual(s.gravacoes(),[['m1',{servico:'Troca de tela'}]]);assert.equal(s.texto('m1','Serviço'),'Troca de tela');
+ let menu=e.abrir('m1','serv');
+ assert.equal(menu.getAttribute('aria-label'),'Serviços do pedido 2000018509205724');
+ assert.equal(d.querySelectorAll('[data-pm-serv-marca]').length,0);
+ assert.equal(d.querySelector('.pm-menu-vazio').textContent,'Nenhum serviço cadastrado ainda. A lista vem de Cadastros › Pedidos › Serviços.');
+ const CAD=[{nome:'Troca de tela',valor_maximo:300},{nome:'Troca de rodinha',valor_maximo:50},{nome:'Limpeza',valor_maximo:40},{nome:'Troca de película',valor_maximo:20}];
+ const c=await setup({servicos:CAD});await c.entrar();const cd=c.d;
+ // O Eletro (m5) vê TODOS: sem o filtro por centro de custo.
+ menu=c.abrir('m5','serv');
+ assert.equal(c.css(menu).width,'320px');assert.equal(c.css(menu).position,'fixed');
+ const marcas=()=>[...cd.querySelectorAll('[data-pm-serv-marca]')].map(x=>[x.dataset.pmServMarca,x.checked]);
+ assert.deepEqual(marcas(),[['Limpeza',false],['Troca de película',false],['Troca de rodinha',false],['Troca de tela',false]]);
+ assert.deepEqual([...cd.querySelectorAll('.pm-serv-max')].map(x=>x.textContent),['máx. 40,00','máx. 20,00','máx. 50,00','máx. 300,00']);
+ assert.equal(cd.querySelectorAll('[data-pm-serv-valor]').length,0,'sem campo antes de marcar');
+ cd.querySelector('h1').click();assert.equal(cd.querySelector('[data-pm-celula-menu]'),null);
+ // m1: marcar abre o campo (24px, "0,00", com o foco); dois serviços; Gravar manda a lista inteira.
+ c.abrir('m1','serv');
+ c.change(cd.querySelector('[data-pm-serv-marca="Limpeza"]'),true);await settle(2);
+ const campo=n=>cd.querySelector(`[data-pm-serv-valor="${n}"]`);
+ assert.deepEqual([campo('Limpeza').value,campo('Limpeza').placeholder,c.css(campo('Limpeza')).height],['','0,00','24px']);
+ assert.equal(cd.activeElement,campo('Limpeza'));
+ c.type(campo('Limpeza'),'30');
+ c.change(cd.querySelector('[data-pm-serv-marca="Troca de película"]'),true);await settle(2);
+ assert.equal(campo('Limpeza').value,'30','o digitado fica ao redesenhar');
+ c.type(campo('Troca de película'),'15,00');
+ cd.querySelector('[data-pm-serv-gravar]').click();await settle();
+ assert.deepEqual(c.gravacoes(),[['m1',{servicos:[{nome:'Limpeza',valor:30},{nome:'Troca de película',valor:15}]}]]);
+ assert.equal(cd.querySelector('[data-pm-celula-menu]'),null);
+ assert.ok(cd.activeElement.matches('[data-pm-abrir="serv"][data-pm-id="m1"]'),'o foco volta à célula');
+ assert.equal(c.texto('m1','Serviço'),'Limpeza, Troca de película');
+ assert.equal(c.texto('m1','Valor'),'45,00');
+ assert.equal(c.cell('m1','Valor').getAttribute('title'),'Limpeza: R$ 30,00 · máx. R$ 40,00\nTroca de película: R$ 15,00 · máx. R$ 20,00');
+ // Reabrir: os dois marcados com o valor gravado.
+ c.abrir('m1','serv');
+ assert.deepEqual(marcas().filter(([,on])=>on).map(([n])=>n),['Limpeza','Troca de película']);
+ assert.deepEqual([campo('Limpeza').value,campo('Troca de película').value],['30,00','15,00']);
+ // Acima do máximo e inválido: a frase no menu, nada vai ao DaVinci, o foco no campo.
+ c.type(campo('Limpeza'),'41');cd.querySelector('[data-pm-serv-gravar]').click();await settle();
+ assert.equal(cd.querySelector('[data-pm-serv-erro]').textContent,'Limpeza: máximo R$ 40,00');
+ assert.equal(cd.activeElement,campo('Limpeza'));assert.equal(c.gravacoes().length,1);
+ c.type(campo('Limpeza'),'abc');cd.querySelector('[data-pm-serv-gravar]').click();await settle();
+ assert.equal(cd.querySelector('[data-pm-serv-erro]').textContent,'Limpeza: Digite só o número, por exemplo 150,00.');
+ c.type(campo('Limpeza'),'0');cd.querySelector('[data-pm-serv-gravar]').click();await settle();
+ assert.equal(cd.querySelector('[data-pm-serv-erro]').textContent,'Limpeza: Digite só o número, por exemplo 150,00.');
+ assert.equal(c.gravacoes().length,1);
+ // Enter no campo grava (como o botão).
+ c.type(campo('Limpeza'),'35');c.key(campo('Limpeza'),'Enter');await settle();
+ assert.deepEqual(c.gravacoes().at(-1),['m1',{servicos:[{nome:'Limpeza',valor:35},{nome:'Troca de película',valor:15}]}]);
+ assert.equal(c.texto('m1','Valor'),'50,00');
+ // A recusa do DaVinci fica no menu, com o que foi digitado.
+ c.f.gravarResp=[422,{detail:{code:'acima_do_maximo',message:'Troca de película: máximo R$ 20,00'}}];
+ c.abrir('m1','serv');c.type(campo('Troca de película'),'18');cd.querySelector('[data-pm-serv-gravar]').click();await settle();
+ assert.ok(cd.querySelector('[data-pm-celula-menu]'),'o menu fica');
+ assert.equal(cd.querySelector('[data-pm-serv-erro]').textContent,'Troca de película: máximo R$ 20,00');
+ assert.equal(campo('Troca de película').value,'18');assert.equal(c.texto('m1','Valor'),'50,00');
+ c.f.gravarResp=null;
+ // Cancelar e Esc desistem (nada gravado); desmarcar tudo e gravar deixa "—".
+ const antes=c.gravacoes().length;
+ cd.querySelector('[data-pm-serv-cancelar]').click();await settle();
+ assert.equal(cd.querySelector('[data-pm-celula-menu]'),null);assert.equal(c.gravacoes().length,antes);
+ c.abrir('m1','serv');c.key(cd.activeElement||cd.body,'Escape');await settle();
+ assert.equal(cd.querySelector('[data-pm-celula-menu]'),null);assert.equal(c.gravacoes().length,antes);
+ c.abrir('m1','serv');
+ c.change(cd.querySelector('[data-pm-serv-marca="Limpeza"]'),false);await settle(2);
+ c.change(cd.querySelector('[data-pm-serv-marca="Troca de película"]'),false);await settle(2);
+ cd.querySelector('[data-pm-serv-gravar]').click();await settle();
+ assert.deepEqual(c.gravacoes().at(-1),['m1',{servicos:[]}]);
+ assert.deepEqual([c.texto('m1','Serviço'),c.texto('m1','Valor')],['—','—']);
+ // O nome escrito na peça que saiu do cadastro: marcado no alto, com a nota (fica com o valor dele).
+ const v=await setup({servicos:CAD,prepara:f=>{Object.assign(f.manutencao[0],{servicos:[{nome:'Troca antiga',valor:80,maximo:null}],servico:'Troca antiga',valor:80});}});await v.entrar();
+ v.abrir('m1','serv');
+ assert.deepEqual([...v.d.querySelectorAll('.pm-menu-fora [data-pm-serv-marca]')].map(x=>[x.dataset.pmServMarca,x.checked]),[['Troca antiga',true]]);
+ assert.equal(v.d.querySelector('.pm-menu-nota').textContent,'"Troca antiga" está escrito na peça e ainda não está no cadastro de serviços.');
+ assert.equal(v.d.querySelector('[data-pm-serv-valor="Troca antiga"]').value,'80,00');
+ assert.equal(v.cell('m1','Valor').getAttribute('title'),'Troca antiga: R$ 80,00');
 });
 
-test('M-694: Valor opens a 24px field ("0,00" placeholder); Enter or leaving writes (150 · 150,5 · 1.250,50 · 150.5), empty clears; "abc" and "12.34.5" are refused (Enter: stays open with the message; leaving: "Valor não gravado…" and back); Esc gives up',async()=>{
+test('M-838: Valor is the sum of the services and is NOT typed — no button nor field in the cell (the old value of an entry stays as it was); the value parser for the services keeps 150 · 150,5 · 1.250,50 · 150.5 and refuses "abc" and "12.34.5"',async()=>{
  const e=await setup(),d=e.d;await e.entrar();
  const lido=t=>plain(e.w.__pm.valorLido(t));
  assert.deepEqual(['150','150,5','1.250,50','150.5','1.234,56',' R$ 70,00 ',''].map(lido),[{valor:150},{valor:150.5},{valor:1250.5},{valor:150.5},{valor:1234.56},{valor:70},{vazio:true}]);
  assert.deepEqual(['abc','12.34.5','-5','1,2,3','150,555'].map(lido),[{erro:true},{erro:true},{erro:true},{erro:true},{erro:true}]);
- const campo=()=>d.querySelector('[data-pm-valor-campo]');
- // m2 sem valor: o campo vazio, com o "0,00" apagado, 24px, com o foco.
- d.querySelector('[data-pm-valor="m2"]').click();await settle(2);
- assert.deepEqual([campo().value,campo().placeholder,e.css(campo()).height],['','0,00','24px']);
- assert.equal(d.activeElement,campo());
- e.type(campo(),'1.250,50');e.key(campo(),'Enter');await settle();
- assert.deepEqual(e.gravacoes(),[['m2',{valor:1250.5}]]);assert.equal(campo(),null);assert.equal(e.texto('m2','Valor'),'1.250,50');
- // Recusado com Enter: fica aberto, com o aviso; nada vai ao DaVinci. Esc desiste.
- d.querySelector('[data-pm-valor="m1"]').click();await settle(2);
- assert.equal(campo().value,'70,00');
- e.type(campo(),'abc');e.key(campo(),'Enter');await settle();
- assert.ok(campo(),'fica aberto');assert.equal(campo().getAttribute('aria-invalid'),'true');assert.equal(campo().value,'abc');
- assert.equal(e.notice(),'Digite só o número, por exemplo 150,00.');
- e.key(campo(),'Escape');await settle();
- assert.equal(campo(),null);assert.equal(e.texto('m1','Valor'),'70,00');assert.equal(e.gravacoes().length,1);
- // Recusado ao sair: volta ao que era, com o aviso.
- d.querySelector('[data-pm-valor="m1"]').click();await settle(2);
- e.type(campo(),'12.34.5');campo().dispatchEvent(new e.w.FocusEvent('focusout',{bubbles:true}));await settle();
- assert.equal(campo(),null);assert.equal(e.texto('m1','Valor'),'70,00');
- assert.equal(e.notice(),'Valor não gravado: digite só o número, por exemplo 150,00.');assert.equal(e.gravacoes().length,1);
- // Sair com um valor bom grava; o mesmo valor não grava de novo; vazio apaga.
- d.querySelector('[data-pm-valor="m1"]').click();await settle(2);
- e.type(campo(),'150,5');campo().dispatchEvent(new e.w.FocusEvent('focusout',{bubbles:true}));await settle();
- assert.deepEqual(e.gravacoes().at(-1),['m1',{valor:150.5}]);assert.equal(e.texto('m1','Valor'),'150,50');
- d.querySelector('[data-pm-valor="m1"]').click();await settle(2);e.key(campo(),'Enter');await settle();
- assert.equal(e.gravacoes().length,2,'o mesmo valor não grava');
- d.querySelector('[data-pm-valor="m1"]').click();await settle(2);e.type(campo(),'');e.key(campo(),'Enter');await settle();
- assert.deepEqual(e.gravacoes().at(-1),['m1',{valor:null}]);assert.equal(e.texto('m1','Valor'),'—');
+ assert.equal(d.querySelector('[data-pm-valor],[data-pm-valor-campo]'),null);
+ assert.equal(e.cell('m1','Valor').querySelector('button,input'),null);
+ assert.deepEqual([e.texto('m1','Valor'),e.texto('m2','Valor')],['70,00','—']);
+ assert.equal(e.cell('m1','Valor').getAttribute('title'),null,'sem serviço, sem dica');
+ e.cell('m1','Valor').click();await settle();
+ assert.equal(e.gravacoes().length,0);
 });
 
 test('M-703: Produto shows one product per row on one line (no wrap, no "…"), as wide as the longest name; Técnico/Serviço 104/112 below (648 + longest)/0,77 and 11%/12% from there (redone when the window crosses it); when it does not fit the table scrolls sideways',async()=>{

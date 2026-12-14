@@ -987,3 +987,43 @@ async def test_o_script_da_migracao_conta_grava_e_desfaz(client, db, harry, base
     assert [(r.origem, float(r.valor)) for r in restam] == [("tela", -5.0)]
     # A tabela antiga não mudou.
     assert (await db.execute(select(func.count()).select_from(Refund))).scalar_one() == 3
+
+
+async def test_m838_o_lancamento_da_manutencao_nao_cria_mais_linha(client, db, harry, base):
+    """M-838 item B: o espelho dos lançamentos da Manutenção parou. Gravar o custo na Manutenção
+    não cria, não muda e não apaga linha aqui (a linha nasce do chamado reembolsado, M-835); as
+    linhas que a M-749 já criou ficam como estão."""
+    db.add(ReembolsoVirada(id=1, por="teste"))
+    velho = Devolution(
+        pedido_bling="313510",
+        conta="Shopee ATV",
+        sku="dg010.pi",
+        condicao_produto="Manutenção",
+        custo_manutencao=30.0,
+    )
+    db.add(velho)
+    await db.commit()
+    await regras.custo_gravado(db, velho)  # a linha que a M-749 criou antes da M-838
+    await db.commit()
+    db.add(
+        Devolution(
+            pedido_bling="313511",
+            conta="Shopee ATV",
+            sku="dg011.pi",
+            condicao_produto="Manutenção",
+            custo_manutencao=80.0,
+        )
+    )
+    velho.custo_manutencao = 99.0
+    await db.commit()
+    antes = sorted(
+        (i["pedido_interno"], i["valor"]) for i in (await client.get(ROTA)).json()["itens"]
+    )
+
+    await regras.em_dia(db, forcar=True)
+
+    depois = sorted(
+        (i["pedido_interno"], i["valor"]) for i in (await client.get(ROTA)).json()["itens"]
+    )
+    assert depois == antes
+    assert ("313510", -30.0) in depois and "313511" not in [p for p, _v in depois]

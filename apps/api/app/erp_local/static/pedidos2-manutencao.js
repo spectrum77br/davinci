@@ -5,8 +5,9 @@
 // técnico ou já de volta, sem o corte de 180 dias da subaba Pedidos. A lista vem inteira do DaVinci
 // (GET /api/pedidos-venda/manutencao, routers/pedido_manutencao.py: ~60 lançamentos em 09/12): aqui ficam os
 // filtros, a ordem (data da venda ↓), as páginas de 50 e o Excel (xlsx.js, montado no navegador).
-// Técnico, Serviço e Valor gravam no MESMO lançamento da Devolução (PATCH, só no Pedidos inteiro): os mesmos
-// campos da Devolução e da coluna Reembolso. No modo consulta (erp_pedidos dos grupos) a lista é só leitura:
+// Técnico e Serviço gravam na peça (PATCH, só no Pedidos inteiro). M-838 (13/12/2026): o Serviço é de VÁRIOS, de
+// todo o cadastro Serviços (Cadastros › Pedidos), cada um com o valor (até o máximo do cadastro); o Valor é a soma,
+// não é digitado; gravar serviço não cria mais linha em Reembolsos. No modo consulta (erp_pedidos dos grupos) a lista é só leitura:
 // sem caixinha, sem Excel, sem menu e sem campo. O Finalizar (o botão na coluna Finalizado e a janela) é a M-695,
 // na seção "Finalizar" no fim deste arquivo. Os cadastros de Técnico e Serviço (P-683) ainda não existem: os menus
 // mostram o nome escrito no lançamento e o aviso de cadastro vazio (o DaVinci manda as listas, hoje vazias).
@@ -15,18 +16,18 @@ const PM_ROTA='/api/pedidos-venda/manutencao';
 const PM_PAGE=50,PM_VALOR_MAX=99999999.99;
 const PM_VAZIO='Nenhum pedido em Manutenção com estes filtros.';
 const PM_VALOR_ERRO='Digite só o número, por exemplo 150,00.';
-const PM_VALOR_NAO_GRAVADO='Valor não gravado: digite só o número, por exemplo 150,00.';
 const PM_TEC_VAZIO='Nenhum técnico cadastrado ainda. A lista vem do cadastro de técnicos.';
-const PM_SERV_VAZIO='Nenhum serviço cadastrado ainda. A lista vem do cadastro de serviços.';
-const pmServCentroVazio=centro=>`Nenhum serviço de ${centro} cadastrado ainda.`;
-const pmForaDoCadastro=(nome,de)=>`"${nome}" está escrito no lançamento da Devolução e ainda não está no cadastro de ${de}.`;
-// M-695: os textos do Finalizar (a seção no fim do arquivo).
-const PM_FIN_DICA='Escolher se o produto volta ao Estoque como Novo ou Salvado';
-const PM_FIN_TITULO='Finalizar manutenção',PM_FIN_ESCOLHA='Escolha a condição',PM_FIN_ARMAZEM='Escolha o armazém';
-const PM_FIN_VALOR_VAZIO='Valor do conserto vazio: o Reembolso fica sem valor até alguém digitar.';
-const PM_FIN_MSG='Finalizado: a situação do pedido passa para Resolvido.';
-// A prévia sem a leitura do Estoque (estoque_lido=false): erro temporário; nenhuma condição grava (o DaVinci recusa
-// as duas com 503 estoque_fora), a janela oferece o Tentar de novo.
+const PM_SERV_VAZIO='Nenhum serviço cadastrado ainda. A lista vem de Cadastros › Pedidos › Serviços.';
+const pmForaDoCadastro=(nome,de)=>`"${nome}" está escrito na peça e ainda não está no cadastro de ${de}.`;
+// M-838: o teto do serviço, a mesma frase do DaVinci ("Limpeza: máximo R$ 40,00").
+const pmMaximoTexto=(nome,max)=>`${nome}: máximo R$ ${pvMoney(max)}`;
+// M-838: os textos do Finalizar (a seção no fim do arquivo).
+const PM_FIN_DICA='Criar o z novo (Salvado) e dar entrada no armazém escolhido';
+const PM_FIN_TENTAR_DICA='A criação do z ou a entrada no estoque não terminou: abra o Finalizar e use Tentar de novo';
+const PM_FIN_TITULO='Finalizar manutenção',PM_FIN_ARMAZEM='Escolha o armazém.';
+const PM_FIN_MSG='Finalizado.';
+// A prévia sem a leitura do Estoque (estoque_lido=false): erro temporário; nada grava (o DaVinci recusa com 503
+// estoque_fora), a janela oferece o Tentar de novo.
 const PM_FIN_ESTOQUE_FORA='Não foi possível ler o Estoque agora: tente de novo em instantes.';
 // As colunas do Layout (a caixinha e o Pedido marketplace ficam paradas, fora dele), na ordem da prévia.
 // M-784 (11/12/2026): a coluna "Produto" passou a "Descrição" (a chave segue 'produto': o Layout salvo abre igual) e
@@ -50,7 +51,7 @@ let pm={estado:'',itens:[],tecnicos:[],servicos:[],estoqueLido:true,podeEditar:f
 let pmMenu='',pmContaBusca='',pmOffset=0,pmFrameLeft=0;
 let pmPlat=new Set(),pmContas=new Set(),pmDataDe='',pmDataAte='',pmDataAtalho='';
 let pmOff=Object.fromEntries(PM_FILTRAVEIS.map(k=>[k,new Set()])),pmBusca={produto:'',codigo:''},pmLayoutAberto=new Set();
-let pmPicks=new Set(),pmGravando=new Set(),pmValor=null,pmExcelOcupado=false,pmRedesenhando=false,pmMenuEm=null;
+let pmPicks=new Set(),pmGravando=new Set(),pmServ=null,pmExcelOcupado=false,pmRedesenhando=false,pmMenuEm=null;
 const pmNaTela=()=>pvNaTela()&&pvSubaba==='manutencao';
 const pmMarca=()=>!pvConsulta();
 const pmEdita=()=>!pvConsulta()&&pm.podeEditar;
@@ -83,7 +84,7 @@ async function pmPedir(method,url,body){
 }
 // Ao entrar na subaba a lista é lida de novo (a Devolução pode ter mudado um lançamento); a de antes fica à vista
 // até a nova chegar.
-function pmEntrar(){pm={...pm,estado:''};pmMenu='';pmValor=null;}
+function pmEntrar(){pm={...pm,estado:''};pmMenu='';pmServ=null;}
 function pmCarregar(forcar=false){
  if(!forcar&&pm.estado)return;
  const seq=pm.seq+1;pm={...pm,estado:'lendo',erro:'',seq};
@@ -122,7 +123,7 @@ function pmOpcoesBarra(key){
 function pmOpcoesLayout(key){
  const linhas=pm.itens.filter(i=>pmPassa(i,key)),vals=new Set(linhas.map(i=>pmValorDe(i,key)));
  if(key==='tecnico')pm.tecnicos.forEach(n=>vals.add(String(n)));
- if(key==='servico')pm.servicos.forEach(s=>vals.add(String(s?.nome??'')));
+ // Serviço (M-838): os da célula como estão (vários por vírgula), não os nomes soltos do cadastro.
  // Técnico, Serviço e Finalizado: "—" sempre primeiro; Finalizado, as datas da mais nova para a mais velha.
  if(['tecnico','servico','finalizado'].includes(key))vals.add('');
  const ordem=key==='finalizado'?(a,b)=>(a?1:0)-(b?1:0)||b.localeCompare(a):(a,b)=>(a?1:0)-(b?1:0)||pvAZ(a,b);
@@ -190,25 +191,27 @@ function pmBarra(){
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
-// Técnico e Serviço: o nome inteiro em até 2 linhas na célula (M-703 item 5); clique abre o menu (pmMenuCelula).
+// Técnico e Serviço: o nome inteiro em até 2 linhas na célula (M-703 item 5; o Serviço, os nomes por vírgula, M-838);
+// clique abre o menu (pmMenuCelula).
 function pmNomeCelula(k,i){
  const nome=k==='tecnico'?i.tecnico:i.servico,texto=`<span class="pm-nome-texto">${esc(nome||pvDash)}</span>`;
  if(!pmEdita())return `<td class="pm-nome"${pvTip(nome)}>${texto}</td>`;
  const qual=k==='tecnico'?'tec':'serv',aberto=pmMenu===`${qual}:${i.id}`;
- return `<td class="pm-nome"><button type="button" class="pm-celula" data-pm-abrir="${qual}" data-pm-id="${esc(i.id)}" aria-haspopup="true" aria-expanded="${aberto}" title="${k==='tecnico'?'Escolher o técnico':'Escolher o serviço'}">${texto}</button></td>`;
+ return `<td class="pm-nome"><button type="button" class="pm-celula" data-pm-abrir="${qual}" data-pm-id="${esc(i.id)}" aria-haspopup="true" aria-expanded="${aberto}" title="${k==='tecnico'?'Escolher o técnico':'Escolher os serviços e o valor de cada um'}">${texto}</button></td>`;
 }
-// Valor: o custo_manutencao do lançamento. Clique abre o campo (24px, "0,00" apagado): Enter ou sair grava, Esc
-// desiste, vazio apaga.
-function pmValorCelula(i){
- if(pmValor&&pmValor.id===i.id&&pmEdita())return `<td class="pv-right pm-valor is-editando"><input class="pm-valor-campo" data-pm-valor-campo="${esc(i.id)}" data-pm-focus="valor" inputmode="decimal" placeholder="0,00" value="${esc(pmValor.texto)}" maxlength="20" autocomplete="off" aria-label="Valor do conserto"${pmValor.erro?` aria-invalid="true" title="${esc(PM_VALOR_ERRO)}"`:''}></td>`;
- if(!pmEdita())return `<td class="pv-right pm-valor">${pvMoney(i.valor)}</td>`;
- return `<td class="pv-right pm-valor"><button type="button" class="pm-celula" data-pm-valor="${esc(i.id)}" title="Digitar o valor do conserto">${pvMoney(i.valor)}</button></td>`;
+// Valor (M-838): a SOMA dos serviços da peça (o custo_manutencao), não é digitado; a dica mostra cada serviço com o
+// valor e o máximo do cadastro ("Limpeza: R$ 30,00 · máx. R$ 40,00").
+function pmServicosDica(i){
+ return (Array.isArray(i.servicos)?i.servicos:[]).filter(x=>x&&x.nome).map(x=>`${x.nome}: R$ ${pvMoney(x.valor)}${x.maximo===null||x.maximo===undefined?'':` · máx. R$ ${pvMoney(x.maximo)}`}`).join('\n');
 }
+function pmValorCelula(i){return `<td class="pv-right pm-valor"${pvTip(pmServicosDica(i))}>${pvMoney(i.valor)}</td>`;}
 // Finalizado (M-695): a data em que a peça voltou (dica: o resumo, "Resolvido em 09/12/2026. dg010 voltou Novo ao
 // armazém pi"); pendente, o botão "Finalizar" de 24px (só quem grava, e só com pode_finalizar do DaVinci: não com
 // a entrada em conferência); sem ele, "—". Finalizado aqui com a entrada ainda pendente (Resolvido e data só no fim):
 // "—" com a dica do DaVinci ("Finalizado em 10/12/2026. A entrada no estoque está sendo conferida.").
 function pmFinalizadoCelula(i){
+ // M-838: o z ou a entrada não terminou: o botão abre a janela com o Tentar de novo.
+ if(pmEdita()&&i.tentar_de_novo===true)return `<td class="pm-finalizado is-botao"${pvTip(i.finalizado_resumo)}><button type="button" class="pm-fin-botao" data-pm-finalizar="${esc(i.id)}" title="${esc(PM_FIN_TENTAR_DICA)}">Finalizar</button></td>`;
  if(i.finalizado)return `<td class="pm-finalizado"${pvTip(i.finalizado_resumo)}>${esc(pmDia(i.finalizado))}</td>`;
  if(pmEdita()&&i.pode_finalizar===true)return `<td class="pm-finalizado is-botao"><button type="button" class="pm-fin-botao" data-pm-finalizar="${esc(i.id)}" title="${esc(PM_FIN_DICA)}">Finalizar</button></td>`;
  return `<td class="pm-finalizado"${pvTip(i.finalizado_resumo)}>${pvDash}</td>`;
@@ -243,26 +246,49 @@ function pmPaginador(){
  const total=pmFiltrados().length,de=total?pmOffset+1:0,ate=Math.min(pmOffset+PM_PAGE,total);
  return `<div class="lst-pager pv-pager"><span>${qty(de)}–${qty(ate)} de ${qty(total)}</span><div><button type="button" class="lst-page" data-pm-pagina="-1" ${pmOffset<=0?'disabled':''}>Anterior</button><button type="button" class="lst-page" data-pm-pagina="1" ${pmOffset+PM_PAGE>=total?'disabled':''}>Próxima</button></div></div>`;
 }
-// O menu do Técnico ou do Serviço de uma linha (256px, caixinhas de escolha única). Fica fora da tabela (a célula
-// corta o que passa dela) e é posto embaixo da célula no pmDepois; fecha ao escolher, ao clicar fora, no Esc e ao
-// rolar. O nome escrito no lançamento que não está no cadastro vem marcado no alto, com a nota.
+// O menu do Técnico (caixinhas de escolha única, 256px) ou do Serviço (M-838: vários, cada um com o valor) de uma
+// linha. Fica fora da tabela (a célula corta o que passa dela) e é posto embaixo da célula no pmDepois; fecha ao
+// clicar fora, no Esc e ao rolar (o Técnico também ao escolher; o Serviço no Gravar e no Cancelar). O nome escrito
+// na peça que não está no cadastro vem marcado no alto, com a nota.
 function pmMenuCelula(){
  const m=/^(tec|serv):(.+)$/.exec(pmMenu);if(!m||!pmEdita())return '';
  const [,qual,id]=m,i=pm.itens.find(x=>x.id===id);if(!i)return '';
- const tec=qual==='tec',atual=(tec?i.tecnico:i.servico)||'';
- const nomes=tec?[...new Set(pm.tecnicos.map(String).filter(Boolean))].sort(pvAZ):pmServicosDoCentro(i.centro);
- const caixa=nome=>`<label><input type="checkbox" data-pm-escolha="${qual}" value="${esc(nome)}" ${nome===atual?'checked':''}>${esc(nome)}</label>`;
- const fora=atual&&!nomes.includes(atual)?`<div class="catalog-bar-options pm-menu-fora">${caixa(atual)}</div><p class="catalog-bar-note pm-menu-nota">${esc(pmForaDoCadastro(atual,tec?'técnicos':'serviços'))}</p>`:'';
- const vazio=tec?PM_TEC_VAZIO:pm.servicos.length&&i.centro?pmServCentroVazio(i.centro):PM_SERV_VAZIO;
- const lista=nomes.length?`<div class="catalog-bar-options">${nomes.map(caixa).join('')}</div>`:`<p class="catalog-bar-note pm-menu-vazio">${esc(vazio)}</p>`;
- const titulo=`${tec?'Técnico':'Serviço'} do pedido ${i.pedido_marketplace||i.pedido_bling||''}`.trim();
- return `<div class="catalog-bar-menu lst-menu pv-menu pm-menu-celula" data-pm-menu-box="${qual}" data-pm-celula-menu="${esc(id)}" role="group" aria-label="${esc(titulo)}">${fora}${lista}</div>`;
+ if(qual==='serv')return pmMenuServico(i);
+ const atual=i.tecnico||'';
+ const nomes=[...new Set(pm.tecnicos.map(String).filter(Boolean))].sort(pvAZ);
+ const caixa=nome=>`<label><input type="checkbox" data-pm-escolha="tec" value="${esc(nome)}" ${nome===atual?'checked':''}>${esc(nome)}</label>`;
+ const fora=atual&&!nomes.includes(atual)?`<div class="catalog-bar-options pm-menu-fora">${caixa(atual)}</div><p class="catalog-bar-note pm-menu-nota">${esc(pmForaDoCadastro(atual,'técnicos'))}</p>`:'';
+ const lista=nomes.length?`<div class="catalog-bar-options">${nomes.map(caixa).join('')}</div>`:`<p class="catalog-bar-note pm-menu-vazio">${esc(PM_TEC_VAZIO)}</p>`;
+ const titulo=`Técnico do pedido ${i.pedido_marketplace||i.pedido_bling||''}`.trim();
+ return `<div class="catalog-bar-menu lst-menu pv-menu pm-menu-celula" data-pm-menu-box="tec" data-pm-celula-menu="${esc(id)}" role="group" aria-label="${esc(titulo)}">${fora}${lista}</div>`;
 }
-// Serviço: só os do centro de custo da peça (os sem centro valem para todos); peça sem centro: todos. A–Z.
-function pmServicosDoCentro(centro){
- const alvo=pvNorm(centro||'');
- const nomes=pm.servicos.filter(s=>!alvo||!s?.centro||pvNorm(s.centro)===alvo).map(s=>String(s?.nome??'')).filter(Boolean);
- return [...new Set(nomes)].sort(pvAZ);
+// Serviço (M-838): TODOS os serviços do cadastro (sem o filtro por centro de custo), A–Z, vários. Marcado, o serviço
+// ganha o campo do valor ("0,00") e o máximo ao lado ("máx. 40,00"). Gravar manda a lista inteira (nada marcado =
+// sem serviço); o valor tem de ser maior que zero e até o máximo ("Limpeza: máximo R$ 40,00", a mesma recusa do
+// DaVinci). O que foi digitado fica em pmServ até gravar, cancelar ou fechar.
+const pmServMaximo=nome=>{const s=pm.servicos.find(x=>String(x?.nome??'')===nome),v=s?.valor_maximo;return v===null||v===undefined||!Number.isFinite(Number(v))?null:Number(v);};
+function pmServAbrir(i){
+ const marcados=new Map();
+ for(const x of (Array.isArray(i.servicos)?i.servicos:[]))if(x&&x.nome)marcados.set(String(x.nome),x.valor===null||x.valor===undefined?'':pvMoney(x.valor));
+ pmServ={id:i.id,marcados,erro:''};
+}
+function pmMenuServico(i){
+ if(!pmServ||pmServ.id!==i.id)pmServAbrir(i);
+ const s=pmServ,gravando=pmGravando.has(i.id);
+ const nomes=[...new Set(pm.servicos.map(x=>String(x?.nome??'')).filter(Boolean))].sort(pvAZ);
+ const fora=[...s.marcados.keys()].filter(n=>!nomes.includes(n));
+ const linha=nome=>{
+  const on=s.marcados.has(nome),max=pmServMaximo(nome);
+  const campo=on?`<input class="pm-serv-valor" data-pm-serv-valor="${esc(nome)}" inputmode="decimal" placeholder="0,00" value="${esc(s.marcados.get(nome)||'')}" maxlength="20" autocomplete="off" aria-label="Valor de ${esc(nome)}" ${gravando?'disabled':''}>`:'';
+  return `<div class="pm-serv-linha"><label><input type="checkbox" data-pm-serv-marca="${esc(nome)}" ${on?'checked':''} ${gravando?'disabled':''}><span class="pm-serv-nome">${esc(nome)}</span></label>${campo}${max===null?'':`<small class="pm-serv-max">máx. ${esc(pvMoney(max))}</small>`}</div>`;
+ };
+ const notaFora=fora.length?`<p class="catalog-bar-note pm-menu-nota">${esc(fora.map(n=>pmForaDoCadastro(n,'serviços')).join(' '))}</p>`:'';
+ const blocoFora=fora.length?`<div class="catalog-bar-options pm-menu-fora">${fora.map(linha).join('')}</div>${notaFora}`:'';
+ const lista=nomes.length?`<div class="catalog-bar-options pm-serv-lista">${nomes.map(linha).join('')}</div>`:`<p class="catalog-bar-note pm-menu-vazio">${esc(PM_SERV_VAZIO)}</p>`;
+ const erro=s.erro?`<p class="pm-serv-erro" role="alert" data-pm-serv-erro>${esc(s.erro)}</p>`:'';
+ const botoes=`<div class="pm-serv-botoes"><button type="button" class="secondary" data-pm-serv-cancelar ${gravando?'disabled':''}>Cancelar</button><button type="button" data-pm-serv-gravar ${gravando?'disabled':''}>${gravando?'Gravando…':'Gravar'}</button></div>`;
+ const titulo=`Serviços do pedido ${i.pedido_marketplace||i.pedido_bling||''}`.trim();
+ return `<div class="catalog-bar-menu lst-menu pv-menu pm-menu-celula pm-menu-serv" data-pm-menu-box="serv" data-pm-celula-menu="${esc(i.id)}" role="group" aria-label="${esc(titulo)}">${blocoFora}${lista}${erro}${botoes}</div>`;
 }
 function pmPagina(){
  pmCarregar();
@@ -274,7 +300,7 @@ function pmPagina(){
 
 // ─── Desenho ─────────────────────────────────────────────────────────────────────────────────────
 // Redesenha pela tela de sempre (pvRender), devolvendo o foco, o cursor, a rolagem da página e a da moldura.
-const PM_FOCO_ATTRS=['data-pm-focus','data-pm-opcao','data-pm-coluna','data-pm-layout-filtro','data-pm-todas','data-pm-nenhuma','data-pm-ltodas','data-pm-lnenhuma','data-pm-lvalor','data-pm-menu','data-pm-pagina','data-pm-pick','data-pm-pick-todos','data-pm-layout-todas','data-pm-layout-nenhuma','data-pm-ordem-original','data-pm-excel','data-pm-atualizar','data-pm-data-limpar','data-pm-data-atalho','data-pm-abrir','data-pm-valor','data-pm-finalizar'];
+const PM_FOCO_ATTRS=['data-pm-focus','data-pm-opcao','data-pm-coluna','data-pm-layout-filtro','data-pm-todas','data-pm-nenhuma','data-pm-ltodas','data-pm-lnenhuma','data-pm-lvalor','data-pm-menu','data-pm-pagina','data-pm-pick','data-pm-pick-todos','data-pm-layout-todas','data-pm-layout-nenhuma','data-pm-ordem-original','data-pm-excel','data-pm-atualizar','data-pm-data-limpar','data-pm-data-atalho','data-pm-abrir','data-pm-serv-marca','data-pm-serv-valor','data-pm-serv-gravar','data-pm-finalizar'];
 function pmFocoDe(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
  const attr=PM_FOCO_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
@@ -284,14 +310,13 @@ function pmFocoDe(el){
 function pmDesenhar(foco){
  if(!pmNaTela())return;
  const a=document.activeElement,seletor=foco||pmFocoDe(a);let pos=null;
- if(!foco&&seletor&&a.dataset?.pmFocus&&a.dataset.pmFocus!=='valor')try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
+ if(!foco&&seletor&&(a.dataset?.pmFocus||a.dataset?.pmServValor!==undefined))try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
  const y=window.scrollY,rolagens=['[data-pm-menu-box="layout"]',...[...pmLayoutAberto].map(k=>`[data-pm-layout-box="${k}"] .p2-layout-values`)].map(s=>[s,document.querySelector(s)?.scrollTop]);
  pmRedesenhando=true;try{pvRender();}finally{pmRedesenhando=false;}
  for(const [s,top] of rolagens){const el=document.querySelector(s);if(el&&top)el.scrollTop=top;}
  if(window.scrollY!==y)try{window.scrollTo(0,y);}catch(_){}
  if(!seletor)return;
  const el=document.querySelector(seletor);if(!el||el.disabled)return;
- if(seletor.includes('data-pm-focus="valor"'))return; // o campo do Valor pega o foco no pmDepois
  el.focus();if(pos&&pos[0]!==null&&pos[0]!==undefined)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}
 }
 // Depois de cada desenho (pvAfterRender chama com a subaba Manutenção aberta).
@@ -301,7 +326,6 @@ function pmDepois(){
  const box=document.querySelector('[data-pm-menu-box]:not([data-pm-celula-menu])');
  if(box){box.style.transform='';const r=box.getBoundingClientRect(),w=document.documentElement.clientWidth;if(r.width&&w){let dx=0;if(r.right>w-8)dx=w-8-r.right;if(r.left+dx<8)dx=8-r.left;if(dx)box.style.transform=`translateX(${Math.round(dx)}px)`;}}
  pmPorMenuCelula();
- if(pmValor?.focar){const campo=document.querySelector('[data-pm-valor-campo]');if(campo){pmValor.focar=false;campo.focus();try{campo.select();}catch(_){}}}
 }
 function pmPorMenuCelula(){
  const menu=document.querySelector('[data-pm-celula-menu]');if(!menu)return;
@@ -337,11 +361,11 @@ window.addEventListener('resize',()=>{if(pmNaTela())pmLarguras();});
 document.addEventListener('scroll',e=>{
  const t=e.target;if(t&&t.nodeType===1&&t.matches('[data-pm-frame]'))pmFrameLeft=t.scrollLeft;
  // Rolar a página ou a lista fecha o menu do Técnico/Serviço (rolar dentro dele, não).
- if(/^(tec|serv):/.test(pmMenu)&&pmNaTela()&&!(t&&t.nodeType===1&&t.closest('[data-pm-celula-menu]'))&&pmRolagem()!==pmMenuEm){pmMenu='';pmDesenhar();}
+ if(/^(tec|serv):/.test(pmMenu)&&pmNaTela()&&!(t&&t.nodeType===1&&t.closest('[data-pm-celula-menu]'))&&pmRolagem()!==pmMenuEm){pmMenu='';pmServ=null;pmDesenhar();}
 },true);
 
-// ─── Gravar (Técnico, Serviço e Valor) ───────────────────────────────────────────────────────────
-// "150", "150,5", "1.250,50" e "150.5" valem; "abc" e "12.34.5", não. Vazio apaga. Em centavos.
+// ─── Gravar (Técnico e Serviços) ─────────────────────────────────────────────────────────────────
+// "150", "150,5", "1.250,50" e "150.5" valem; "abc" e "12.34.5", não. Em centavos.
 function pmValorLido(texto){
  const t=String(texto??'').trim().replace(/^R\$\s*/,'');
  if(!t)return {vazio:true};
@@ -353,31 +377,41 @@ function pmValorLido(texto){
  const v=Math.round(Number(s)*100)/100;
  return Number.isFinite(v)&&v<=PM_VALOR_MAX?{valor:v}:{erro:true};
 }
+// O que o DaVinci devolve do PATCH vale na linha (o Serviço por vírgula, a lista e a soma).
+function pmGravouNaLinha(id,d){
+ const agora=pm.itens.find(x=>x.id===id);if(!agora)return;
+ if('tecnico' in d)agora.tecnico=d.tecnico;
+ if('servicos' in d)agora.servicos=Array.isArray(d.servicos)?d.servicos:[];
+ if('servico' in d)agora.servico=d.servico;
+ if('valor' in d)agora.valor=d.valor;
+}
 async function pmGravar(id,campos){
  const i=pm.itens.find(x=>x.id===id);if(!i)return;
  pmGravando.add(id);pmDesenhar();
- try{
-  const d=await pmPedir('PATCH',`${PM_ROTA}/${encodeURIComponent(id)}`,campos);
-  const agora=pm.itens.find(x=>x.id===id);
-  if(agora){if('tecnico' in d)agora.tecnico=d.tecnico;if('servico' in d)agora.servico=d.servico;if('valor' in d)agora.valor=d.valor;}
- }catch(err){message(err?.message||'Não foi possível gravar agora.',true);}
+ try{pmGravouNaLinha(id,await pmPedir('PATCH',`${PM_ROTA}/${encodeURIComponent(id)}`,campos));}
+ catch(err){message(err?.message||'Não foi possível gravar agora.',true);}
  finally{pmGravando.delete(id);pmDesenhar();}
 }
-// Fecha o campo do Valor. `como`: 'enter' (grava; inválido fica aberto com o aviso), 'sair' (grava; inválido
-// volta ao que era, com o aviso) ou 'esc' (desiste).
-function pmValorFechar(como){
- if(!pmValor)return;
- const {id,texto}=pmValor,i=pm.itens.find(x=>x.id===id);
- if(como==='esc'||!i){pmValor=null;pmDesenhar();return;}
- const lido=pmValorLido(texto);
- if(lido.erro){
-  if(como==='enter'){pmValor={...pmValor,erro:true,focar:true};message(PM_VALOR_ERRO,true);pmDesenhar();return;}
-  pmValor=null;message(PM_VALOR_NAO_GRAVADO,true);pmDesenhar();return;
+// Gravar do menu Serviço: confere cada marcado (valor > 0 e até o máximo) e manda a lista inteira; a recusa (aqui ou
+// do DaVinci) fica no menu, com o que foi digitado.
+async function pmServGravar(){
+ const s=pmServ;if(!s||pmGravando.has(s.id))return;
+ const lista=[];
+ for(const [nome,texto] of s.marcados){
+  const lido=pmValorLido(texto),max=pmServMaximo(nome),campo=`[data-pm-serv-valor="${pvSel(nome)}"]`;
+  if(lido.vazio||lido.erro||!(lido.valor>0)){s.erro=`${nome}: ${PM_VALOR_ERRO}`;pmDesenhar(campo);return;}
+  if(max!==null&&lido.valor>max){s.erro=pmMaximoTexto(nome,max);pmDesenhar(campo);return;}
+  lista.push({nome,valor:lido.valor});
  }
- pmValor=null;
- const novo=lido.vazio?null:lido.valor,velho=i.valor===null||i.valor===undefined?null:Number(i.valor);
- if(novo===velho){pmDesenhar();return;}
- pmGravar(id,{valor:novo});
+ s.erro='';pmGravando.add(s.id);pmDesenhar();
+ let volta='';
+ try{
+  pmGravouNaLinha(s.id,await pmPedir('PATCH',`${PM_ROTA}/${encodeURIComponent(s.id)}`,{servicos:lista}));
+  if(pmServ===s){pmServ=null;if(pmMenu===`serv:${s.id}`){pmMenu='';volta=`[data-pm-abrir="serv"][data-pm-id="${pvSel(s.id)}"]`;}}
+ }catch(err){
+  const texto=err?.message||'Não foi possível gravar agora.';
+  if(pmServ===s&&pmMenu===`serv:${s.id}`)s.erro=texto;else message(texto,true);
+ }finally{pmGravando.delete(s.id);pmDesenhar(volta||undefined);}
 }
 
 // ─── Excel ───────────────────────────────────────────────────────────────────────────────────────
@@ -406,13 +440,14 @@ document.addEventListener('click',e=>{
  // Clique fora fecha o menu aberto (da barra ou de uma célula): o clique segue para onde foi e, se não fizer mais
  // nada, a tela é desenhada sem o menu no fim.
  const fechou=!!pmMenu&&!t.closest('[data-pm-menu-wrap],[data-pm-celula-menu],[data-pm-abrir]');
- if(fechou)pmMenu='';
+ if(fechou){pmMenu='';pmServ=null;}
  const menu=t.closest('[data-pm-menu]');
  if(menu){const k=menu.dataset.pmMenu;if(pmMenu===k)pmMenu='';else{pmMenu=k;if(k==='layout')pmLayoutAberto=new Set();if(k==='conta')pmContaBusca='';}pmDesenhar();return;}
  const abrir=t.closest('[data-pm-abrir]');
- if(abrir&&pmEdita()){const k=`${abrir.dataset.pmAbrir}:${abrir.dataset.pmId}`;pmMenu=pmMenu===k?'':k;pmValor=null;pmDesenhar();return;}
- const valor=t.closest('[data-pm-valor]');
- if(valor&&pmEdita()){const i=pm.itens.find(x=>x.id===valor.dataset.pmValor);if(!i)return;pmMenu='';pmValor={id:i.id,texto:i.valor===null||i.valor===undefined?'':pvMoney(i.valor),erro:false,focar:true};pmDesenhar();return;}
+ if(abrir&&pmEdita()){const k=`${abrir.dataset.pmAbrir}:${abrir.dataset.pmId}`;pmMenu=pmMenu===k?'':k;pmServ=null;pmDesenhar();return;}
+ // M-838: o menu Serviço grava só no botão; Cancelar fecha sem gravar.
+ if(t.closest('[data-pm-serv-gravar]')){pmServGravar();return;}
+ if(t.closest('[data-pm-serv-cancelar]')){const id=pmServ?.id||pmMenu.split(':')[1]||'';pmMenu='';pmServ=null;pmDesenhar(id?`[data-pm-abrir="serv"][data-pm-id="${pvSel(id)}"]`:undefined);return;}
  const todas=t.closest('[data-pm-todas]'),nenhuma=t.closest('[data-pm-nenhuma]');
  if(todas||nenhuma){const k=(todas||nenhuma).dataset[todas?'pmTodas':'pmNenhuma'],alvo=k==='plataforma'?pmPlat:pmContas;alvo.clear();if(todas)pmOpcoesBarra(k).forEach(([v])=>alvo.add(v));pmMudouFiltro();return;}
  if(t.closest('[data-pm-data-limpar]')){pmDataDe='';pmDataAte='';pmDataAtalho='';pmMudouFiltro();return;}
@@ -426,7 +461,7 @@ document.addEventListener('click',e=>{
  if(pagina&&!pagina.disabled){pmOffset=Math.max(0,pmOffset+Number(pagina.dataset.pmPagina)*PM_PAGE);pmDesenhar();return;}
  if(t.closest('[data-pm-picks-limpar]')){pmPicks.clear();pmDesenhar();return;}
  if(t.closest('[data-pm-excel]')){pmExcel();return;}
- if(t.closest('[data-pm-atualizar]')){pmMenu='';pmValor=null;pmCarregar(true);pmDesenhar();return;}
+ if(t.closest('[data-pm-atualizar]')){pmMenu='';pmServ=null;pmCarregar(true);pmDesenhar();return;}
  const finalizar=t.closest('[data-pm-finalizar]');
  if(finalizar&&pmEdita()){if(fechou)pmDesenhar();pmFinAbrir(finalizar.dataset.pmFinalizar);return;}
  if(fechou)pmDesenhar();
@@ -436,9 +471,17 @@ document.addEventListener('change',e=>{
  const t=e.target;
  const escolha=t.closest?.('[data-pm-escolha]');
  if(escolha){
-  // Escolha única: marcar um grava ele; desmarcar o marcado deixa "—". Fecha ao escolher.
-  const id=pmMenu.split(':')[1],campo=escolha.dataset.pmEscolha==='tec'?'tecnico':'servico';
-  pmMenu='';if(id)pmGravar(id,{[campo]:escolha.checked?escolha.value:null});else pmDesenhar();return;
+  // Técnico, escolha única: marcar um grava ele; desmarcar o marcado deixa "—". Fecha ao escolher.
+  const id=pmMenu.split(':')[1];
+  pmMenu='';if(id)pmGravar(id,{tecnico:escolha.checked?escolha.value:null});else pmDesenhar();return;
+ }
+ // Serviço (M-838): marcar abre o campo do valor (o foco vai nele); desmarcar tira o serviço da lista.
+ const serv=t.closest?.('[data-pm-serv-marca]');
+ if(serv&&pmServ){
+  const nome=serv.dataset.pmServMarca;pmServ.erro='';
+  if(serv.checked){if(!pmServ.marcados.has(nome))pmServ.marcados.set(nome,'');pmDesenhar(`[data-pm-serv-valor="${pvSel(nome)}"]`);}
+  else{pmServ.marcados.delete(nome);pmDesenhar(`[data-pm-serv-marca="${pvSel(nome)}"]`);}
+  return;
  }
  if(t.matches?.('[data-pm-opcao]')){const alvo=t.dataset.pmOpcao==='plataforma'?pmPlat:pmContas;if(t.checked)alvo.add(t.value);else alvo.delete(t.value);pmMudouFiltro();return;}
  if(t.matches?.('[data-pm-lvalor]')){const k=t.dataset.pmLvalor;if(t.checked)pmOff[k].delete(t.value);else pmOff[k].add(t.value);pmMudouFiltro();return;}
@@ -453,93 +496,70 @@ document.addEventListener('input',e=>{
  const t=e.target;
  if(t.matches?.('[data-pm-contas-q]')){pmContaBusca=t.value;pmDesenhar();return;}
  if(t.matches?.('[data-pm-busca]')){pmBusca[t.dataset.pmBusca]=t.value;pmDesenhar();return;}
- if(t.matches?.('[data-pm-valor-campo]')&&pmValor){pmValor.texto=t.value;}
+ if(t.matches?.('[data-pm-serv-valor]')&&pmServ){pmServ.marcados.set(t.dataset.pmServValor,t.value);}
 });
 document.addEventListener('keydown',e=>{
  if(!pmNaTela())return;
- const campo=e.target.closest?.('[data-pm-valor-campo]');
- if(campo&&pmValor){
-  if(e.key==='Enter'){e.preventDefault();pmValor.texto=campo.value;pmValorFechar('enter');}
-  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();pmValorFechar('esc');}
-  return;
- }
+ // Enter no valor de um serviço grava a lista (como o botão Gravar).
+ const campo=e.target.closest?.('[data-pm-serv-valor]');
+ if(campo&&pmServ&&e.key==='Enter'){e.preventDefault();pmServ.marcados.set(campo.dataset.pmServValor,campo.value);pmServGravar();return;}
  if(e.key==='Escape'&&pmMenu){
-  const era=pmMenu;pmMenu='';
+  const era=pmMenu;pmMenu='';pmServ=null;
   const volta=/^(tec|serv):/.test(era)?`[data-pm-abrir="${era.split(':')[0]}"][data-pm-id="${pvSel(era.split(':')[1])}"]`:`[data-pm-menu="${era}"]`;
   pmDesenhar(volta);return;
  }
  if(e.key==='Enter'&&e.target.matches?.('[data-pm-menu-box] input'))e.preventDefault();
 });
-// Sair do campo do Valor grava (o redesenho que tira o campo da tela não conta: pmValor já é outro).
-document.addEventListener('focusout',e=>{
- const campo=e.target?.closest?.('[data-pm-valor-campo]');
- if(pmRedesenhando||!campo||!pmValor||pmValor.id!==campo.dataset.pmValorCampo||!campo.isConnected||!pmNaTela())return;
- pmValor.texto=campo.value;pmValorFechar('sair');
-});
 
-// ─── Finalizar (M-695, Prévia 130 Parte C, aprovada pelo dono em 09/12/2026) ─────────────────────
+// ─── Finalizar (M-695; M-838, 13/12/2026) ─────────────────────────────────────────────────────────
 // O botão da coluna Finalizado abre a janela "Finalizar manutenção" no molde das janelas do ERP (openProductDialog):
-// × no canto, "Pedido N", UMA linha (a peça do lançamento, sem dividir kit: Produto · Código sem tag · Quantidade ·
-// Condição · Volta para), as outras peças do pedido já lançadas na Devolução e o aviso do Valor vazio (não impede).
-// Condição: as caixinhas Novo | Salvado (16px, cor do tema), escolha única e obrigatória. Novo: os armazéns ativos do
-// mesmo número (um só: o texto; vários: caixinhas com o nome do armazém, "ci", a origem marcada só se ativa, nunca
-// seletor com seta; nenhuma desliga o Finalizar); desligado com o aviso do DaVinci (sem cadastro, já z, nenhum armazém
-// ativo). O código é SEMPRE o sem a tag de envio (dg010, dg023+a004), também nas outras peças e no resumo; o armazém
-// aparece à parte, só no "Volta para" (10/12/2026, a ideia nova: o produto não tem armazém no código). A janela manda
-// o armazém escolhido (a tag, ".pi"; "" = o próprio produto sem tag), nunca o código: o código em que a entrada é
-// lançada sai do DaVinci. Salvado: o texto do z (criar, voltar, reabilitar, criar_mesmo_codigo)
-// e os campos que faltam (os da Devolução, M-596). Tudo vem da prévia do DaVinci (GET …/manutencao/{id}/finalizar,
-// routers/pedido_manutencao.py); a janela não decide código, armazém nem número de z.
-// Finalizar (POST com Idempotency-Key): "Finalizando…", um envio só (o 2º clique não sai), Esc, ×, Cancelar e o fundo
-// travados enquanto envia; a recusa fica na janela (a mensagem do DaVinci) e o reenvio do MESMO envio leva a MESMA
-// chave (keepKey, como o Copiar produto: fechar a janela dá chave nova). Deu certo: fecha, o aviso final na faixa (o
-// do DaVinci, "Finalizado: a situação do pedido passa para Resolvido." ou a peça que ainda falta, + o resumo) e a
-// data na célula; o botão não volta (pmFeitos segura contra uma leitura da lista de antes do Finalizar).
-// c.armazem: null = nenhum armazém escolhido; "" = o próprio produto; ".pi" = o armazém.
+// × no canto, "Pedido N", UMA linha (a peça: Descrição · Código sem tag · Quantidade · Armazém*), o z que vai ser
+// criado e as outras peças do pedido com a situação de cada uma. M-838: sem a escolha Novo/Salvado: o Finalizar
+// SEMPRE cria um z NOVO (o próximo da sequência), Salvado, com a Descrição da peça, e dá entrada da quantidade no
+// armazém escolhido, tudo só no DaVinci. Armazém: obrigatório, caixinhas de escolha única com os armazéns ativos
+// (celular nunca cd nem dv; o DaVinci manda a lista e o sugerido). Faltou campo para o z (cor, centro, categoria…):
+// a janela pergunta, como antes. A janela não decide código, armazém nem número de z: tudo vem da prévia do DaVinci
+// (GET …/manutencao/{id}/finalizar).
+// Finalizar (POST com Idempotency-Key): "Finalizando…", um envio só, Esc, ×, Cancelar e o fundo travados enquanto
+// envia; a recusa fica na janela. Deu certo: fecha, o aviso do DaVinci na faixa ("Finalizado: z2845 criado. O pedido
+// segue em Perdimento (a004).") e a data na célula. A criação do z ou a entrada não terminou: a janela fica aberta,
+// relida, com o motivo e o botão "Tentar de novo" (o MESMO z, nada duplica); a coluna também abre a janela assim.
 let pmFin=null;
 const pmFeitos=new Map();
 // Só a linha que a lista ainda traz como de antes do Finalizar (com o técnico, com o botão) recebe o que a janela
-// gravou; o que o DaVinci já diz dela (a data, a entrada conferindo ou falhada) vale.
-function pmAplicarFeitos(){for(const i of pm.itens){const f=pmFeitos.get(i.id);if(f&&!i.finalizado&&!i.finalizado_resumo&&i.pode_finalizar===true)Object.assign(i,f);}}
-// A resposta do POST na linha: a data só com a entrada feita (sem ela, null e a dica do que falta).
+// gravou; o que o DaVinci já diz dela (a data, o Tentar de novo) vale.
+function pmAplicarFeitos(){for(const i of pm.itens){const f=pmFeitos.get(i.id);if(f&&!i.finalizado&&!i.finalizado_resumo&&i.pode_finalizar===true&&i.tentar_de_novo!==true)Object.assign(i,f);}}
+// A resposta do POST na linha: a data só com a entrada feita; sem ela, o Tentar de novo.
 function pmFinFeito(id,r){
- const f={finalizado:r.finalizado||null,finalizado_resumo:r.resumo||null,pode_finalizar:false,estoque_status:r.estoque_status??null};
+ const repetir=r.tentar_de_novo===true;
+ const f={finalizado:r.finalizado||null,finalizado_resumo:r.resumo||null,pode_finalizar:repetir,tentar_de_novo:repetir,estoque_status:r.estoque_status??null};
  pmFeitos.set(id,f);const i=pm.itens.find(x=>x.id===id);if(i)Object.assign(i,f);
 }
 const pmFinPonto=t=>{const s=String(t??'').trim();return !s||/[.!?]$/.test(s)?s:`${s}.`;};
-const pmFinArmazens=p=>(Array.isArray(p?.novo?.armazens)?p.novo.armazens:[]).filter(a=>a&&typeof a.armazem==='string');
-const pmFinVarios=p=>p?.novo?.escolha_unica===false&&pmFinArmazens(p).length>0;
-const pmFinFaltam=c=>Array.isArray(c.previa?.salvado?.faltam)?c.previa.salvado.faltam.filter(f=>f&&f.campo):[];
+const pmFinArmazens=p=>(Array.isArray(p?.armazens)?p.armazens:[]).filter(a=>a&&typeof a.armazem==='string'&&a.armazem);
+const pmFinFaltam=c=>Array.isArray(c.previa?.z?.faltam)?c.previa.z.faltam.filter(f=>f&&f.campo):[];
 const pmFinPreenchido=v=>v!==null&&v!==undefined&&String(v).trim()!=='';
 // Uma opção de campo de lista: {id, nome} (ou valor/rótulo) ou o texto.
 const pmFinOpcao=o=>o&&typeof o==='object'?{v:o.id??o.valor??o.value??o.nome??'',t:String(o.nome??o.rotulo??o.label??o.id??'')}:{v:o,t:String(o??'')};
-// O Finalizar liga com a condição; no Novo, com um dos armazéns da prévia; no Salvado, com os campos que faltam.
+// O Finalizar liga com um armazém da lista, o z da prévia e os campos que faltam preenchidos; o Tentar de novo, sempre
+// (o MESMO z e o MESMO armazém, gravados na peça).
 function pmFinPronto(c){
  const p=c.previa;if(!p||c.busy||p.finalizado||p.estoque_lido===false)return false;
- if(c.condicao==='Novo')return p.novo?.ligado===true&&c.armazem!==null&&pmFinArmazens(p).some(a=>a.armazem===c.armazem);
- if(c.condicao==='Salvado')return pmFinFaltam(c).every(f=>pmFinPreenchido(c.campos[f.campo]));
- return false;
+ if(p.tentar_de_novo===true)return true;
+ if(p.pode_finalizar!==true||!p.z?.codigo||p.z?.erro)return false;
+ if(c.armazem===null||!pmFinArmazens(p).some(a=>a.armazem===c.armazem))return false;
+ return pmFinFaltam(c).every(f=>pmFinPreenchido(c.campos[f.campo]));
 }
-// Novo: o texto do DaVinci para o armazém escolhido ("Armazém ci · Entrada de 1 unidade, no armazém de origem"; outro,
-// "…fora do armazém de origem (ci)"); nenhum escolhido entre vários, "Escolha o armazém".
-function pmFinTextoNovo(c){
+// Armazém: as caixinhas (o nome, "pi"); no Tentar de novo, o gravado, sem escolha.
+function pmFinArmazem(c){
  const p=c.previa;
- if(!pmFinVarios(p))return p.novo?.texto||'';
- const a=c.armazem===null?null:pmFinArmazens(p).find(x=>x.armazem===c.armazem);
- return a?(a.texto||''):PM_FIN_ARMAZEM;
-}
-// A caixinha de um armazém: o nome dele ("ci"); o próprio produto sem armazém, o código (sem tag).
-const pmFinArmNome=(p,a)=>String(a.nome||p.codigo||'');
-function pmFinVolta(c){
- const p=c.previa;
- if(p.finalizado)return `<span data-pm-fin-texto>${esc(p.finalizado.resumo||'')}</span>`;
- if(c.condicao==='Novo'){
-  if(!pmFinVarios(p))return `<span data-pm-fin-texto>${esc(pmFinTextoNovo(c))}</span>`;
-  const caixas=pmFinArmazens(p).map(a=>`<label class="pm-fin-caixa"><input type="checkbox" data-pm-fin-arm value="${esc(a.armazem)}" ${c.armazem===a.armazem?'checked':''} ${c.busy?'disabled':''}>${esc(pmFinArmNome(p,a))}${a.origem?' <small>origem</small>':''}</label>`).join('');
-  return `<div class="pm-fin-caixas" role="group" aria-label="Armazém">${caixas}</div><span class="pm-fin-texto" data-pm-fin-texto>${esc(pmFinTextoNovo(c))}</span>`;
- }
- if(c.condicao==='Salvado')return `<span data-pm-fin-texto>${esc(p.salvado?.texto||'')}</span>`;
- return `<span class="pm-fin-escolha" data-pm-fin-texto>${esc(PM_FIN_ESCOLHA)}</span>`;
+ if(p.finalizado)return `<span data-pm-fin-texto>${esc(p.finalizado.armazem||pvDash)}</span>`;
+ const arms=pmFinArmazens(p);
+ if(p.tentar_de_novo===true){const a=arms.find(x=>x.armazem===p.armazem);return `<span data-pm-fin-texto>${esc(a?.nome||String(p.armazem||'').replace(/^\./,'')||pvDash)}</span>`;}
+ if(!arms.length)return `<span class="pm-fin-escolha" data-pm-fin-texto>Nenhum armazém ativo.</span>`;
+ const trava=c.busy||p.pode_finalizar!==true;
+ const caixas=arms.map(a=>`<label class="pm-fin-caixa"><input type="checkbox" data-pm-fin-arm value="${esc(a.armazem)}" ${c.armazem===a.armazem?'checked':''} ${trava?'disabled':''}>${esc(a.nome||a.armazem)}</label>`).join('');
+ return `<div class="pm-fin-caixas" role="group" aria-label="Armazém">${caixas}</div>${c.armazem===null?`<span class="pm-fin-escolha" data-pm-fin-texto>${esc(PM_FIN_ARMAZEM)}</span>`:''}`;
 }
 // Um campo que falta para o z (M-596): lista = caixinhas de escolha única; o resto, um campo de texto.
 function pmFinCampo(c,f){
@@ -552,33 +572,29 @@ function pmFinCampo(c,f){
 }
 function pmFinCorpo(c){
  const p=c.previa;
- if(!p)return c.estado==='erro'?'<p class="pm-fin-nota">Não foi possível ler o lançamento. <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>':'<p class="pm-fin-nota">Carregando…</p>';
- const feito=p.finalizado||null,novoOn=p.novo?.ligado===true,trava=c.busy||!!feito,marcada=feito?feito.condicao:c.condicao;
- // Sem a leitura do Estoque não se sabe se o Novo era possível: as duas caixinhas ficam desligadas (não é "só Salvado").
- const fora=!feito&&p.estoque_lido===false;
- const caixa=(v,ligada,dica)=>`<label class="pm-fin-caixa${ligada?'':' is-off'}"${pvTip(dica)}><input type="checkbox" data-pm-fin-cond value="${v}" ${marcada===v?'checked':''} ${ligada&&!trava?'':'disabled'}>${v}</label>`;
- const cond=`<div class="pm-fin-caixas" role="group" aria-label="Condição">${fora?caixa('Novo',false,PM_FIN_ESTOQUE_FORA)+caixa('Salvado',false,PM_FIN_ESTOQUE_FORA):caixa('Novo',novoOn,novoOn?'':p.novo?.motivo)+caixa('Salvado',true,'')}</div>`;
- const linha=`<table class="pm-fin-tabela"><thead><tr><th>Produto</th><th>Código</th><th class="pv-right">Quantidade</th><th>Condição</th><th>Volta para</th></tr></thead><tbody><tr><td class="pm-fin-produto">${esc(p.produto||pvDash)}</td><td class="pv-mono">${esc(p.codigo||pvDash)}</td><td class="pv-right">${esc(qty(Number(p.quantidade)||1))}</td><td>${cond}</td><td class="pm-fin-volta" data-pm-fin-volta>${pmFinVolta(c)}</td></tr></tbody></table>`;
+ if(!p)return c.estado==='erro'?'<p class="pm-fin-nota">Não foi possível ler a peça. <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>':'<p class="pm-fin-nota">Carregando…</p>';
+ const feito=p.finalizado||null,repetir=p.tentar_de_novo===true;
+ const linha=`<table class="pm-fin-tabela"><thead><tr><th>Descrição</th><th>Código</th><th class="pv-right">Quantidade</th><th>Armazém*</th></tr></thead><tbody><tr><td class="pm-fin-produto">${esc(p.produto||pvDash)}</td><td class="pv-mono">${esc(p.codigo||pvDash)}</td><td class="pv-right">${esc(qty(Number(p.quantidade)||1))}</td><td class="pm-fin-volta" data-pm-fin-armazem>${pmFinArmazem(c)}</td></tr></tbody></table>`;
  const notas=[];
  if(feito)notas.push(`<p class="pm-fin-feito" data-pm-fin-feito>${esc(`Já finalizado em ${pmDia(feito.em)}${feito.resumo?`: ${pmFinPonto(feito.resumo)}`:'.'}`)}</p>`);
- if(fora)notas.push(`<p class="pm-fin-aviso" data-pm-fin-estoque-fora>${esc(PM_FIN_ESTOQUE_FORA)} <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>`);
- // Novo desligado: a frase do DaVinci ("Nenhum armazém ativo para este produto: finalize como Salvado.").
- else if(!feito&&!novoOn&&(p.novo?.aviso||p.novo?.motivo))notas.push(`<p class="pm-fin-nota" data-pm-fin-motivo>${esc(p.novo.aviso||`${String(p.novo.motivo).replace(/\.+$/,'')}: só pode voltar como Salvado.`)}</p>`);
- // As outras peças: o código sem a tag e a condição ("a001 Novo"); o armazém só aparece onde é a entrada.
- const outras=(Array.isArray(p.outras_pecas)?p.outras_pecas:[]).filter(o=>o&&o.codigo).map(o=>`${o.codigo} ${o.condicao||''}`.replace(/\s+/g,' ').trim());
- if(outras.length)notas.push(`<p class="pm-fin-nota" data-pm-fin-outras>${esc(`Outras peças do pedido, já lançadas na Devolução: ${outras.join(', ')}.`)}</p>`);
- if(!feito&&p.valor_vazio_aviso===true)notas.push(`<p class="pm-fin-aviso" data-pm-fin-valor>${esc(PM_FIN_VALOR_VAZIO)}</p>`);
- // O DaVinci não conseguiu montar o z agora (o ERP fora do ar): o aviso; o Finalizar confere de novo no envio.
- if(!feito&&c.condicao==='Salvado'&&p.salvado?.erro)notas.push(`<p class="pm-fin-aviso" data-pm-fin-salvado-erro>${esc(p.salvado.erro)}</p>`);
- const faltam=!feito&&c.condicao==='Salvado'?pmFinFaltam(c):[],z=p.salvado?.codigo||'código novo';
- const titulo=['voltar','reabilitar'].includes(p.salvado?.acao)?`Para o ${z}, falta preencher:`:`Para criar o ${z}, falta preencher:`;
- const campos=faltam.length?`<div class="pm-fin-faltam" data-pm-fin-faltam><p class="pm-fin-nota">${esc(titulo)}</p><div class="pm-fin-campos">${faltam.map(f=>pmFinCampo(c,f)).join('')}</div></div>`:'';
+ else if(p.estoque_lido===false)notas.push(`<p class="pm-fin-aviso" data-pm-fin-estoque-fora>${esc(PM_FIN_ESTOQUE_FORA)} <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>`);
+ // O z: "Cria o z2845 · Uranyx C68 Plus 16.128 · Salvado, Ativo, Vendas Sim, sem kits · Entrada de 1 unidade no armazém
+ // escolhido" (o texto do DaVinci); no Tentar de novo, o motivo de não ter terminado.
+ if(!feito&&p.z?.texto)notas.push(`<p class="pm-fin-nota" data-pm-fin-z>${esc(pmFinPonto(p.z.texto))}</p>`);
+ if(!feito&&repetir)notas.push(`<p class="pm-fin-aviso" data-pm-fin-repetir>${esc(`${pmFinPonto(p.erro_entrada||'A entrada no estoque não terminou.')} Use Tentar de novo: o mesmo ${p.z?.codigo||'z'}, nada é criado duas vezes.`)}</p>`);
+ if(!feito&&!repetir&&p.z?.erro)notas.push(`<p class="pm-fin-aviso" data-pm-fin-z-erro>${esc(p.z.erro)}</p>`);
+ if(!feito&&!repetir&&p.celular===true)notas.push(`<p class="pm-fin-nota" data-pm-fin-celular>Celular não vai para os armazéns cd e dv.</p>`);
+ // As outras peças do pedido com a situação de cada uma ("a003 Resolvido, a004 Perdimento").
+ const outras=(Array.isArray(p.outras_pecas)?p.outras_pecas:[]).filter(o=>o&&o.codigo).map(o=>`${o.codigo} ${o.condicao||o.situacao||''}`.replace(/\s+/g,' ').trim());
+ if(outras.length)notas.push(`<p class="pm-fin-nota" data-pm-fin-outras>${esc(`Outras peças do pedido: ${outras.join(', ')}.`)}</p>`);
+ const faltam=!feito&&!repetir?pmFinFaltam(c):[];
+ const campos=faltam.length?`<div class="pm-fin-faltam" data-pm-fin-faltam><p class="pm-fin-nota">${esc(`Para criar o ${p.z?.codigo||'z'}, falta preencher:`)}</p><div class="pm-fin-campos">${faltam.map(f=>pmFinCampo(c,f)).join('')}</div></div>`:'';
  return linha+notas.join('')+campos;
 }
 function pmFinErro(c,texto){const box=c.dialog.querySelector('.p2-dialog-error');if(!box)return;box.textContent=texto||'';box.hidden=!texto;}
 // O foco que o redesenho devolve: a caixinha ou o campo em que a pessoa estava.
 function pmFinFocoDe(el){
- for(const attr of ['data-pm-fin-cond','data-pm-fin-arm','data-pm-fin-opcao'])if(el.hasAttribute?.(attr))return `[${attr}="${pvSel(el.getAttribute(attr))}"][value="${pvSel(el.value)}"]`;
+ for(const attr of ['data-pm-fin-arm','data-pm-fin-opcao'])if(el.hasAttribute?.(attr))return `[${attr}="${pvSel(el.getAttribute(attr))}"][value="${pvSel(el.value)}"]`;
  return el.hasAttribute?.('data-pm-fin-campo')?`[data-pm-fin-campo="${pvSel(el.dataset.pmFinCampo)}"]`:'';
 }
 function pmFinDesenhar(c,foco=''){
@@ -587,19 +603,20 @@ function pmFinDesenhar(c,foco=''){
  d.dataset.busy=c.busy?'1':'';
  const numero=c.previa?.pedido_marketplace||c.previa?.pedido;if(numero)d.querySelector('.pm-fin-pedido').textContent=`Pedido ${numero}`;
  d.querySelector('[data-pm-fin-corpo]').innerHTML=pmFinCorpo(c);
- const ir=d.querySelector('[data-pm-fin-ir]');ir.textContent=c.busy?'Finalizando…':'Finalizar';ir.disabled=!pmFinPronto(c);
+ const ir=d.querySelector('[data-pm-fin-ir]'),repetir=c.previa?.tentar_de_novo===true;
+ ir.textContent=c.busy?(repetir?'Tentando…':'Finalizando…'):(repetir?'Tentar de novo':'Finalizar');ir.disabled=!pmFinPronto(c);
  d.querySelector('[data-pm-fin-cancelar]').disabled=c.busy;d.querySelector('[data-pm-fin-fechar]').disabled=c.busy;
  // Enviando, o foco fica na janela (o Esc chega nela e é travado).
  if(c.busy){d.focus();return;}
  if(sel){const el=d.querySelector(sel);if(el&&!el.disabled)el.focus();}
 }
 function pmFinAbrir(id){
- const i=pm.itens.find(x=>x.id===id);if(!i||!pmEdita()||i.finalizado||pmFin?.busy)return;
- if(pmMenu||pmValor){pmMenu='';pmValor=null;pmDesenhar();}
+ const i=pm.itens.find(x=>x.id===id);if(!i||!pmEdita()||(i.finalizado&&i.tentar_de_novo!==true)||pmFin?.busy)return;
+ if(pmMenu||pmServ){pmMenu='';pmServ=null;pmDesenhar();}
  const numero=i.pedido_marketplace||i.pedido_bling||'';
  const d=openProductDialog('pm-fin',PM_FIN_TITULO,`<button type="button" class="pm-fin-x" data-pm-fin-fechar aria-label="Fechar" title="Fechar">×</button><p class="pm-fin-pedido">Pedido ${esc(numero)}</p><div class="pm-fin-corpo" data-pm-fin-corpo></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-pm-fin-cancelar>Cancelar</button><button type="button" data-pm-fin-ir disabled>Finalizar</button></div>`);
  d.classList.add('pm-fin-dialog');d.tabIndex=-1;
- const c=pmFin={id,dialog:d,previa:null,estado:'lendo',condicao:'',armazem:null,campos:{},busy:false,seq:0};
+ const c=pmFin={id,dialog:d,previa:null,estado:'lendo',armazem:null,campos:{},busy:false,seq:0};
  // O fundo: o aperto e o clique fora da caixa da janela (o clique no recuo dela, não).
  let fora=false;
  const noFundo=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return !(r.width>0&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom);};
@@ -621,25 +638,25 @@ function pmFinAbrir(id){
  d.focus();
  pmFinLer(c);
 }
-async function pmFinLer(c){
+// `aviso`: o texto que fica na janela depois de ler (o Tentar de novo que não terminou).
+async function pmFinLer(c,aviso=''){
  const seq=++c.seq;c.previa=null;c.estado='lendo';pmFinErro(c,'');pmFinDesenhar(c);
  let p=null,erro='';
- try{p=await pmPedir('GET',`${PM_ROTA}/${encodeURIComponent(c.id)}/finalizar`);}catch(err){erro=err?.message||'Não foi possível ler o lançamento agora.';}
+ try{p=await pmPedir('GET',`${PM_ROTA}/${encodeURIComponent(c.id)}/finalizar`);}catch(err){erro=err?.message||'Não foi possível ler a peça agora.';}
  if(seq!==c.seq||!c.dialog.isConnected)return;
  if(erro){c.estado='erro';pmFinErro(c,erro);pmFinDesenhar(c);return;}
  c.previa=p;c.estado='ok';
- // Já finalizado (outra aba, outro computador): a lista é lida de novo (a data, ou a entrada que falta).
+ // O armazém sugerido pelo DaVinci (o da peça, se ativo e permitido); a pessoa troca.
+ if(c.armazem===null&&p.tentar_de_novo!==true&&pmFinArmazens(p).some(a=>a.armazem===p.armazem))c.armazem=p.armazem;
+ // Já finalizado (outra aba, outro computador): a lista é lida de novo (a data, ou o Tentar de novo).
  if(p.finalizado)pmCarregar(true);
- pmFinDesenhar(c,'[data-pm-fin-cond]:not(:disabled)');
+ if(aviso)pmFinErro(c,aviso);
+ pmFinDesenhar(c,p.tentar_de_novo===true?'[data-pm-fin-ir]':'[data-pm-fin-arm]:checked');
 }
 function pmFinMudou(c,t){
- if(c.busy||!c.previa||c.previa.finalizado)return;
- const cond=t.closest?.('[data-pm-fin-cond]'),arm=t.closest?.('[data-pm-fin-arm]'),opcao=t.closest?.('[data-pm-fin-opcao]');
- if(cond){
-  c.condicao=t.checked?cond.value:'';
-  // Novo: o armazém de origem (vários) ou o único; desmarcado de propósito, a pessoa escolhe outro.
-  if(c.condicao==='Novo'&&c.armazem===null){const arms=pmFinArmazens(c.previa);c.armazem=(arms.find(a=>a.origem)||(pmFinVarios(c.previa)?null:arms[0]))?.armazem??null;}
- }else if(arm)c.armazem=t.checked?arm.value:null;
+ if(c.busy||!c.previa||c.previa.finalizado||c.previa.tentar_de_novo===true)return;
+ const arm=t.closest?.('[data-pm-fin-arm]'),opcao=t.closest?.('[data-pm-fin-opcao]');
+ if(arm)c.armazem=t.checked?arm.value:null;
  else if(opcao){
   const campo=opcao.dataset.pmFinOpcao,f=pmFinFaltam(c).find(x=>x.campo===campo),o=(Array.isArray(f?.opcoes)?f.opcoes:[]).map(pmFinOpcao).find(x=>String(x.v)===opcao.value);
   c.campos[campo]=t.checked&&o?o.v:'';
@@ -671,21 +688,28 @@ async function pmFinPost(id,body,scope){
 }
 async function pmFinEnviar(c){
  if(c.busy||!pmFinPronto(c))return;
- const d=c.dialog;
- const body=c.condicao==='Novo'?{condicao:'Novo',armazem:c.armazem,campos:{}}:{condicao:'Salvado',armazem:null,campos:Object.fromEntries(pmFinFaltam(c).map(f=>{const v=c.campos[f.campo];return [f.campo,typeof v==='string'?v.trim():v];}))};
+ const d=c.dialog,repetir=c.previa?.tentar_de_novo===true;
+ // M-838: sem condição (a aba de antes, que manda "Novo"/"Salvado", o DaVinci recusa com "atualize a página").
+ const body=repetir?{armazem:null,campos:{}}:{armazem:c.armazem,campos:Object.fromEntries(pmFinFaltam(c).map(f=>{const v=c.campos[f.campo];return [f.campo,typeof v==='string'?v.trim():v];}))};
  c.busy=true;pmFinErro(c,'');pmFinDesenhar(c);
  try{
   const r=await pmFinPost(c.id,body,d.dataset.idemScope);
   c.busy=false;d.dataset.busy='';
   pmFinFeito(c.id,r);
+  pmDesenhar();
+  if(r.tentar_de_novo===true&&d.isConnected){
+   // O z ou a entrada não terminou: a janela fica, relida, com o motivo e o Tentar de novo.
+   actionKeysDrop(d.dataset.idemScope);
+   await pmFinLer(c,r.mensagem||'');
+   return;
+  }
   if(d.isConnected){actionKeysDrop(d.dataset.idemScope);d.remove();}
   if(pmFin===c)pmFin=null;
-  message([r.mensagem||PM_FIN_MSG,pmFinPonto(r.resumo)].filter(Boolean).join(' '),!!r.estoque_status&&!['ok','conferindo'].includes(r.estoque_status));
-  pmDesenhar();
+  message(r.mensagem||PM_FIN_MSG,r.tentar_de_novo===true);
  }catch(err){
   c.busy=false;
   // Faltou campo para o z: o que o DaVinci pediu entra na janela, com as respostas de antes.
-  if(err.code==='faltam_campos'&&Array.isArray(err.faltam)&&c.previa?.salvado){const tem=new Set(pmFinFaltam(c).map(f=>f.campo));c.previa.salvado={...c.previa.salvado,faltam:[...pmFinFaltam(c),...err.faltam.filter(f=>f&&f.campo&&!tem.has(f.campo))]};}
+  if(err.code==='faltam_campos'&&Array.isArray(err.faltam)&&c.previa?.z){const tem=new Set(pmFinFaltam(c).map(f=>f.campo));c.previa.z={...c.previa.z,faltam:[...pmFinFaltam(c),...err.faltam.filter(f=>f&&f.campo&&!tem.has(f.campo))]};}
   // Já finalizado ou fora da Manutenção (outra aba): a lista é lida de novo.
   if(['ja_finalizado','fora_da_manutencao'].includes(err.code))pmCarregar(true);
   if(!d.isConnected){d.dataset.busy='';message(err.message,true);return;}

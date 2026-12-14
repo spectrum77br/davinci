@@ -34,10 +34,9 @@ from uuid import UUID, uuid4
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.config import get_settings
-from app.historico import nomes
 from app.models import (
     Base,
     BlingOrder,
@@ -536,12 +535,34 @@ async def test_quem_so_consulta_le_so_a_cerca_e_nao_grava(client, db, make_user,
 # ================================================================ a gravação
 
 
-async def test_grava_tecnico_servico_e_valor_no_mesmo_lancamento_com_historico(
-    client, db, harry, estoque
+def _cadastro_m838(monkeypatch, tecnicos=()):
+    """O cadastro Serviços (M-832) com o Valor máximo; TODOS valem para qualquer centro (M-838)."""
+    from decimal import Decimal
+
+    async def _tecnicos(_s):
+        return list(tecnicos)
+
+    async def _servicos(_s):
+        return [
+            pm.ServicoDoCadastro("Limpeza", None, Decimal("40")),
+            pm.ServicoDoCadastro("Troca de película", None, Decimal("20")),
+            pm.ServicoDoCadastro("Troca de rodinha", None, Decimal("50")),
+        ]
+
+    monkeypatch.setattr(pm, "tecnicos_do_cadastro", _tecnicos)
+    monkeypatch.setattr(pm, "servicos_do_cadastro", _servicos)
+
+
+async def test_grava_varios_servicos_com_o_maximo_e_o_historico_sem_reembolso(
+    client, db, harry, estoque, monkeypatch
 ):
+    """M-838: vários serviços do cadastro, cada um com o valor (até o máximo); o Valor = a soma;
+    gravar NÃO cria linha em Reembolsos (ela nasce do chamado, M-835); a aba de antes (servico /
+    valor) recebe 409."""
+    _cadastro_m838(monkeypatch)
     lanc = _lanc(
         pedido_bling="313700",
-        sku="dg010.pi",
+        sku="uaf012",  # Eletro: sem o filtro por centro, vê todos
         tecnico="Bogota",  # escrito na Devolução, fora do cadastro
         custo_produto=900.0,
         estoque_status=None,
@@ -553,16 +574,50 @@ async def test_grava_tecnico_servico_e_valor_no_mesmo_lancamento_com_historico(
     await db.commit()
     _logar(client, harry)
     url = f"{ROTA}/{lanc.id}"
+    refunds_antes = await db.scalar(select(func.count()).select_from(Refund))
 
-    r = await client.patch(url, json={"valor": 1250.5})
+    r = await client.patch(
+        url,
+        json={
+            "servicos": [
+                {"nome": "Limpeza", "valor": 30},
+                {"nome": "troca de película", "valor": 15},
+                {"nome": "Troca de rodinha", "valor": 50},
+            ]
+        },
+    )
 
     assert r.status_code == 200, r.text
-    assert r.json() == {"id": str(lanc.id), "tecnico": "Bogota", "servico": None, "valor": 1250.5}
+    assert r.json() == {
+        "id": str(lanc.id),
+        "tecnico": "Bogota",
+        "servicos": [
+            {"nome": "Limpeza", "valor": 30.0, "maximo": 40.0},
+            {"nome": "Troca de película", "valor": 15.0, "maximo": 20.0},
+            {"nome": "Troca de rodinha", "valor": 50.0, "maximo": 50.0},
+        ],
+        "servico": "Limpeza, Troca de película, Troca de rodinha",
+        "valor": 95.0,
+    }
     await db.refresh(lanc)
     await db.refresh(reembolso)
-    assert (lanc.custo_manutencao, lanc.tecnico, lanc.reembolso) == (1250.5, "Bogota", False)
+    assert (lanc.custo_manutencao, lanc.tecnico, lanc.reembolso) == (95.0, "Bogota", False)
     assert reembolso.reembolso == -10.0  # nada no débito da tela Reembolso
+    assert await db.scalar(select(func.count()).select_from(Refund)) == refunds_antes
     assert (lanc.estoque_status, lanc.data_devolvido_estoque) == (None, None)  # nem no estoque
+    # A lista: os serviços com o valor e o máximo, e o cadastro inteiro com o máximo.
+    lista = (await client.get(ROTA)).json()
+    item = next(i for i in lista["itens"] if i["id"] == str(lanc.id))
+    assert (item["servico"], item["valor"]) == (
+        "Limpeza, Troca de película, Troca de rodinha",
+        95.0,
+    )
+    assert item["servicos"][0] == {"nome": "Limpeza", "valor": 30.0, "maximo": 40.0}
+    assert lista["servicos"] == [
+        {"nome": "Limpeza", "valor_maximo": 40.0},
+        {"nome": "Troca de película", "valor_maximo": 20.0},
+        {"nome": "Troca de rodinha", "valor_maximo": 50.0},
+    ]
 
     [alt] = (
         (
@@ -576,8 +631,7 @@ async def test_grava_tecnico_servico_e_valor_no_mesmo_lancamento_com_historico(
         .all()
     )
     assert (alt.operacao, alt.ator_id) == ("U", harry.id)
-    assert (alt.antes or {}).get("custo_manutencao") is None
-    assert (alt.depois or {}).get("custo_manutencao") == 1250.5
+    assert (alt.depois or {}).get("custo_manutencao") == 95.0
     [ev] = (
         (
             await db.execute(
@@ -591,63 +645,117 @@ async def test_grava_tecnico_servico_e_valor_no_mesmo_lancamento_com_historico(
     )
     rota = "/api/pedidos-venda/manutencao/{lancamento_id}"
     assert (ev.metodo, ev.rota, ev.tela) == ("PATCH", rota, "Pedidos")
-    assert ev.acao == nomes.ACOES[("PATCH", rota)]
 
+    # Acima do máximo, valor ruim, nome fora do cadastro, repetido: 422 e nada muda.
+    for corpo, code, msg in (
+        ([{"nome": "Limpeza", "valor": 40.01}], "acima_do_maximo", "Limpeza: máximo R$ 40,00"),
+        ([{"nome": "Limpeza", "valor": 0}], "valor_invalido", None),
+        ([{"nome": "Limpeza", "valor": -1}], "valor_invalido", None),
+        ([{"nome": "Limpeza", "valor": None}], "valor_invalido", None),
+        ([{"nome": "Troca de tela", "valor": 10}], "servico_fora_do_cadastro", None),
+        (
+            [{"nome": "Limpeza", "valor": 10}, {"nome": "limpeza", "valor": 5}],
+            "servico_repetido",
+            None,
+        ),
+    ):
+        r = await client.patch(url, json={"servicos": corpo})
+        assert r.status_code == 422, (corpo, r.text)
+        assert r.json()["detail"]["code"] == code
+        if msg:
+            assert r.json()["detail"]["message"] == msg
+    await db.refresh(lanc)
+    assert lanc.custo_manutencao == 95.0
+    # A aba de antes (um Serviço e o Valor digitado): 409, nada gravado.
+    for corpo in ({"valor": 10}, {"servico": "Limpeza"}):
+        r = await client.patch(url, json=corpo)
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "tela_velha", corpo
     # O nome que já está no lançamento fica; um novo, só do cadastro (hoje vazio).
     assert (await client.patch(url, json={"tecnico": " Bogota "})).status_code == 200
     r = await client.patch(url, json={"tecnico": "Fulano"})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "tecnico_fora_do_cadastro"
-    r = await client.patch(url, json={"servico": "Troca de tela"})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "servico_fora_do_cadastro"
-    # Valor: em centavos; negativo, enorme ou NaN recusado; null apaga.
-    assert (await client.patch(url, json={"valor": 150.555})).json()["valor"] == 150.56
-    for ruim in (-1, 1e9):
-        r = await client.patch(url, json={"valor": ruim})
-        assert r.status_code == 422, ruim
-        assert r.json()["detail"] == {
-            "code": "valor_invalido",
-            "message": "Digite só o número, por exemplo 150,00.",
-        }
-    assert (await client.patch(url, json={"tecnico": None, "valor": None})).json() == {
-        "id": str(lanc.id),
-        "tecnico": None,
-        "servico": None,
-        "valor": None,
-    }
+    # A lista vazia apaga.
+    r = await client.patch(url, json={"tecnico": None, "servicos": []})
+    assert r.json()["servicos"] == [] and r.json()["valor"] in (None, 0, 0.0)
     await db.refresh(lanc)
-    assert (lanc.tecnico, lanc.custo_manutencao, lanc.custo_produto) == (None, None, 900.0)
+    assert (lanc.tecnico, lanc.custo_produto) == (None, 900.0)
 
 
-async def test_com_o_cadastro_grava_o_nome_dele_e_o_servico_do_centro(
+async def test_nome_antigo_fora_do_cadastro_fica_com_o_valor_dele(
     client, db, harry, auth_as, monkeypatch, estoque
 ):
-    async def _tecnicos(_s):
-        return ["Ozarias"]
-
-    async def _servicos(_s):
-        return [
-            pm.ServicoDoCadastro("Troca de tela", "Celular"),
-            pm.ServicoDoCadastro("Troca de rodinha", "Mala"),
-        ]
-
-    monkeypatch.setattr(pm, "tecnicos_do_cadastro", _tecnicos)
-    monkeypatch.setattr(pm, "servicos_do_cadastro", _servicos)
-    lanc = _lanc(pedido_bling="313800", sku="dg010.pi")
+    _cadastro_m838(monkeypatch, tecnicos=["Ozarias"])
+    lanc = _lanc(pedido_bling="313800", sku="dg010.pi", servico="Troca de tela")
+    lanc.custo_manutencao = 150.0
     db.add(lanc)
     await db.commit()
     auth_as(harry)
     url = f"{ROTA}/{lanc.id}"
+    item = next(i for i in (await client.get(ROTA)).json()["itens"] if i["id"] == str(lanc.id))
+    assert item["servicos"] == [{"nome": "Troca de tela", "valor": 150.0, "maximo": None}]
 
-    r = await client.patch(url, json={"tecnico": "Ozarias", "servico": "Troca de tela"})
+    r = await client.patch(
+        url,
+        json={
+            "tecnico": "Ozarias",
+            "servicos": [{"nome": "Troca de tela", "valor": 150}, {"nome": "Limpeza", "valor": 20}],
+        },
+    )
 
     assert r.status_code == 200, r.text
-    assert (r.json()["tecnico"], r.json()["servico"]) == ("Ozarias", "Troca de tela")
-    r = await client.patch(url, json={"servico": "Troca de rodinha"})  # serviço de Mala
+    assert (r.json()["tecnico"], r.json()["servico"], r.json()["valor"]) == (
+        "Ozarias",
+        "Troca de tela, Limpeza",
+        170.0,
+    )
+    # O nome antigo só fica com o valor que tinha.
+    r = await client.patch(url, json={"servicos": [{"nome": "Troca de tela", "valor": 999}]})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "servico_fora_do_cadastro"
-    assert (await client.get(ROTA)).json()["servicos"] == [
-        {"nome": "Troca de tela", "centro": "Celular"},
-        {"nome": "Troca de rodinha", "centro": "Mala"},
-    ]
+
+
+async def test_peca_nova_chama_o_gancho_do_chamado_e_falha_nao_grava(
+    client, db, harry, auth_as, monkeypatch, estoque
+):
+    """A peça da parte B (situação por peça): gravar os serviços chama o gancho do chamado
+    (parte C) com motivo "manutencao"; o gancho que falha = 503 e nada gravado. A linha antiga
+    não chama."""
+    from app.services import devolucao_pecas as dp
+
+    _cadastro_m838(monkeypatch)
+    chamadas = []
+
+    async def _gancho(session, numero, *, pecas, motivo):
+        chamadas.append((numero, [p.id for p in pecas], motivo))
+
+    monkeypatch.setattr(dp, "depois_de_gravar", _gancho)
+    nova = _lanc(pedido_bling="314000", sku="dg010.pi", condicao_produto=None)
+    nova.peca_situacao_id = 84677
+    antiga = _lanc(pedido_bling="314001", sku="dg011.pi")
+    db.add_all([nova, antiga])
+    await db.commit()
+    nova_id = nova.id
+    auth_as(harry)
+
+    ids = [i["id"] for i in (await client.get(ROTA)).json()["itens"]]
+    assert str(nova.id) in ids and str(antiga.id) in ids
+    corpo = {"servicos": [{"nome": "Limpeza", "valor": 30}]}
+    assert (await client.patch(f"{ROTA}/{nova.id}", json=corpo)).status_code == 200
+    assert (await client.patch(f"{ROTA}/{antiga.id}", json=corpo)).status_code == 200
+    assert chamadas == [("314000", [nova.id], "manutencao")]
+    await db.refresh(nova)
+    assert nova.peca_servicos == [{"nome": "Limpeza", "valor": 30.0}]
+
+    async def _cai(*_a, **_k):
+        raise RuntimeError("o chamado caiu")
+
+    monkeypatch.setattr(dp, "depois_de_gravar", _cai)
+    r = await client.patch(
+        f"{ROTA}/{nova_id}", json={"servicos": [{"nome": "Limpeza", "valor": 35}]}
+    )
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "chamado_fora"
+    db.expire_all()
+    nova = await db.get(Devolution, nova_id)
+    assert nova.custo_manutencao == 30.0
 
 
 async def test_lancamento_que_mudou_de_condicao_ou_sumiu_nao_grava(client, db, harry, auth_as):
@@ -656,9 +764,9 @@ async def test_lancamento_que_mudou_de_condicao_ou_sumiu_nao_grava(client, db, h
     await db.commit()
     auth_as(harry)
 
-    r = await client.patch(f"{ROTA}/{lanc.id}", json={"valor": 10})
+    r = await client.patch(f"{ROTA}/{lanc.id}", json={"tecnico": None})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "fora_da_manutencao"
-    r = await client.patch(f"{ROTA}/{uuid4()}", json={"valor": 10})
+    r = await client.patch(f"{ROTA}/{uuid4()}", json={"tecnico": None})
     assert r.status_code == 404 and r.json()["detail"]["code"] == "lancamento_nao_encontrado"
     await db.refresh(lanc)
     assert lanc.custo_manutencao is None

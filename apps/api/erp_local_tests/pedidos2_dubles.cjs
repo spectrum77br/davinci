@@ -267,9 +267,20 @@ function fake(opts={}){
    if(f.gravarResp)return reply(...f.gravarResp);
    const item=f.manutencao.find(i=>i.id===decodeURIComponent(u.pathname.split('/').pop()));
    if(!item)return reply(404,{detail:{code:'lancamento_nao_encontrado',message:'Lançamento não encontrado: atualize a lista.'}});
-   for(const k of ['tecnico','servico'])if(k in body)item[k]=body[k];
-   if('valor' in body)item.valor=body.valor;
-   return reply(200,{id:item.id,tecnico:item.tecnico,servico:item.servico,valor:item.valor});
+   // M-838: a aba de antes (servico/valor) recebe 409; `servicos` = a lista inteira, cada valor até o máximo do
+   // cadastro (`servicos` do fake: [{nome, valor_maximo}]); o Serviço por vírgula e o Valor = a soma.
+   if('servico' in body||'valor' in body)return reply(409,{detail:{code:'tela_velha',message:'A Manutenção mudou: atualize a página (F5) e escolha os serviços de novo.'}});
+   if('tecnico' in body)item.tecnico=body.tecnico;
+   if('servicos' in body){
+    const lista=[];
+    for(const s of body.servicos||[]){
+     const max=f.servicos.find(x=>x.nome===s.nome)?.valor_maximo??null;
+     if(max!==null&&s.valor>max)return reply(422,{detail:{code:'acima_do_maximo',message:`${s.nome}: máximo R$ ${max.toFixed(2).replace('.',',')}`}});
+     lista.push({nome:s.nome,valor:s.valor,maximo:max});
+    }
+    item.servicos=lista;item.servico=lista.map(s=>s.nome).join(', ')||null;item.valor=lista.length?Math.round(lista.reduce((n,s)=>n+s.valor,0)*100)/100:null;
+   }
+   return reply(200,{id:item.id,tecnico:item.tecnico,servicos:item.servicos||[],servico:item.servico,valor:item.valor});
   }
   if(u.pathname==='/api/pedidos-venda/reembolso'){
    if(f.reembolsoErro)return reply(404,{});

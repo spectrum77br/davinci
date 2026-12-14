@@ -192,8 +192,6 @@ def e_z(numero: str | None) -> bool:
     return bool(dsr._Z_SEM_TAG.fullmatch(_txt(numero).lower()))
 
 
-
-
 # --------------------------------------------------------------- o z (os campos do Criar novo)
 
 
@@ -240,7 +238,6 @@ def _campo_da_janela(rotulo: str | None) -> str | None:
     """ "Cor" → "cor" (o `campo` da janela)."""
     resposta = next((k for k, v in devolucao_produto_novo.RESPOSTAS.items() if v == rotulo), None)
     return _CAMPO_DA_RESPOSTA.get(resposta) if resposta else None
-
 
 
 # --------------------------------------------------------------- M-838: o z novo e o armazém
@@ -340,11 +337,12 @@ async def ficha_do_salvado(
     respostas: Mapping[str, Any],
     custo: float | None,
     codigo: str | None = None,
+    descricao: str | None = None,
 ) -> tuple[devolucao_produto_novo.Ficha, dict[str, Any]]:
     """Os campos do z (só leitura, nada é reservado) e as respostas que vão para a linha
     (`estoque_novo_campos`): por baixo das da pessoa, o Custo da coluna e, sem centro no cadastro,
-    o centro pelo começo do código. Categoria de venda e Condição: Salvado. A Descrição sem o
-    " SALVADO" (M-838)."""
+    o centro pelo começo do código. Categoria de venda e Condição: Salvado. M-838: a Descrição é a
+    da origem em Estoque › Produtos (`descricao`; sem ela, a do cadastro antigo), sem " SALVADO"."""
     padrao: dict[str, Any] = {}
     if custo:
         padrao["custo"] = custo
@@ -363,6 +361,8 @@ async def ficha_do_salvado(
             )
         except devolucao_produto_novo.RespostaInvalidaError as e:
             raise RecusaError(422, e.code, e.message, campo=_campo_da_janela(e.campo)) from None
+        if descricao and not _txt((r or {}).get("nome")):
+            ficha.nome = descricao
         ficha.nome = nome_sem_salvado(ficha.nome)
         if not ficha.nome and "Nome" not in ficha.faltam:
             alvo = {*ficha.faltam, "Nome"}
@@ -515,7 +515,7 @@ async def criar_e_dar_entrada(
                     json={
                         "sku": codigo,
                         "kind": "simple",
-                        "name": _txt(ficha.nome)[:devolucao_produto_novo.NOME_MAX],
+                        "name": _txt(ficha.nome)[: devolucao_produto_novo.NOME_MAX],
                         "cost_price": str(round(float(ficha.custo or 0), 4)),
                         "category": ficha.categoria,
                     },
@@ -607,8 +607,10 @@ def dia_finalizado(d: Devolution) -> str | None:
 
 def codigo_lancado(d: Devolution) -> str | None:
     """O código em que a peça entrou (ou vai entrar): o do movimento; sem ele, o destino."""
-    if d.estoque_mov_sku and d.estoque_mov_revertido_at is None and (
-        d.estoque_mov_bling_id is not None or _txt(d.estoque_mov_action) == ACAO_Z
+    if (
+        d.estoque_mov_sku
+        and d.estoque_mov_revertido_at is None
+        and (d.estoque_mov_bling_id is not None or _txt(d.estoque_mov_action) == ACAO_Z)
     ):
         return _txt(d.estoque_mov_sku) or None
     return _txt(d.estoque_destino_sku) or _txt(d.estoque_conferir_sku) or None
@@ -809,7 +811,11 @@ async def previa(session: AsyncSession, row: Devolution) -> dict[str, Any]:
     elif pode_finalizar(row) and ctx.estoque is not None:
         z = await proximo_z(session, ctx.estoque)
         ficha, _r = await ficha_do_salvado(
-            session, row, {}, custo_da_coluna(row.sku, ctx.estoque, ctx.tags)
+            session,
+            row,
+            {},
+            custo_da_coluna(row.sku, ctx.estoque, ctx.tags),
+            descricao=pm.descricao_do_estoque(row.sku, ctx.estoque, ctx.tags),
         )
         nome_z = ficha.nome
         if ficha.erp_fora:
@@ -880,7 +886,8 @@ async def _estado(
 ) -> dict[str, Any]:
     """A resposta do POST: o que está gravado na linha."""
     tags = ctx.tags if ctx is not None else await tags_de_envio(session)
-    gravadas = ctx.gravadas if ctx is not None else await tags_gravadas(session)
+    # Lidas de novo: a Tag de envio do z (o armazém escolhido) foi gravada depois do contexto.
+    gravadas = await tags_gravadas(session)
     criado = bool(await criados_aqui(session, [row]))
     destino = _txt(row.manutencao_destino)
     codigo, armazem = lancado_e_armazem(row, tags, gravadas)
@@ -1035,7 +1042,11 @@ async def finalizar(
     tag = armazem_escolhido(armazem, ctx.tags, celular)
     respostas = respostas_da_janela(campos)
     ficha, juntas = await ficha_do_salvado(
-        session, row, respostas, custo_da_coluna(row.sku, ctx.estoque, ctx.tags)
+        session,
+        row,
+        respostas,
+        custo_da_coluna(row.sku, ctx.estoque, ctx.tags),
+        descricao=pm.descricao_do_estoque(row.sku, ctx.estoque, ctx.tags),
     )
     if ficha.erp_fora:
         raise RecusaError(

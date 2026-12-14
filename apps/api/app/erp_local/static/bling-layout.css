@@ -1237,6 +1237,21 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pm-menu-celula .catalog-bar-options label:hover{background:rgba(243,244,246,.5)}
 .pm-menu-celula .catalog-bar-note{margin:0;padding:6px 4px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
 .pm-menu-celula .pm-menu-fora{border-top:0;padding-top:0}
+/* M-838 (13/12/2026): o menu do Serviço, de vários: 320px; cada serviço marcado ganha o campo do valor (24px, à
+   direita) e o máximo do cadastro ao lado; a lista rola (até 280px) e o Cancelar/Gravar ficam embaixo. */
+.catalog-bar-menu.pm-menu-serv{width:320px}
+.pm-menu-serv .pm-serv-lista{max-height:280px;overflow:auto}
+.pm-menu-serv .pm-serv-linha{display:flex;align-items:center;gap:6px;min-height:28px}
+.pm-menu-serv .pm-serv-linha label{flex:1 1 auto;min-width:0}
+.pm-menu-serv .pm-serv-nome{overflow-wrap:anywhere}
+.pm-menu-serv .pm-serv-valor{flex:none;width:80px;height:24px;min-height:24px;margin:0;padding:0 6px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font-size:12px;line-height:16px;text-align:right;font-variant-numeric:tabular-nums;box-shadow:none}
+.pm-menu-serv .pm-serv-valor::placeholder{color:rgb(156,163,175)}
+.pm-menu-serv .pm-serv-max{flex:none;font-size:11px;line-height:14px;color:rgb(107,114,128);white-space:nowrap}
+.pm-menu-serv .pm-serv-erro{margin:6px 0 0;padding:6px 8px;border-left:3px solid rgb(220,38,38);border-radius:4px;background:rgb(254,242,242);font-size:12px;line-height:16px;color:rgb(153,27,27)}
+.pm-menu-serv .pm-serv-botoes{display:flex;justify-content:flex-end;gap:8px;margin-top:8px;padding-top:8px;border-top:.75px solid rgb(229,231,235)}
+.pm-menu-serv .pm-serv-botoes button{display:inline-flex;align-items:center;justify-content:center;height:28px;min-height:28px;padding:0 12px;border-radius:8px;font-size:12px;font-weight:500;line-height:16px;box-shadow:none}
+.pm-menu-serv .pm-serv-botoes button.secondary{border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41)}
+.pm-menu-serv .pm-serv-botoes button:not(.secondary){border:1px solid var(--tema);background:var(--tema);color:var(--tema-sobre)}
 /* M-695 (10/12/2026): o Finalizar. Na coluna Finalizado (a última), o botão "Finalizar" de 24px, branco com a borda
    cinza (como os botões da barra), até a peça voltar; depois, a data (dica: o resumo). A célula com o botão perde o
    recuo de cima e de baixo: a linha continua com 34px. A janela "Finalizar manutenção" (openProductDialog, a
