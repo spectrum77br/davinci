@@ -16,7 +16,7 @@ DOWNGRADE: recusa se houver peça lançada (peca_situacao_id); vazio, tira o ín
 ENCADEAMENTO: linear, depois da ponta do main na hora de publicar. Uma ponta só.
 
 Revision ID: 0635_devolucao_pecas
-Revises: 0634_reembolsos_situacao
+Revises: 0638_pricing_resumo_melhoria_equipe
 Create Date: 2026-12-13
 """
 
@@ -28,7 +28,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0635_devolucao_pecas"
-down_revision: str | None = "0634_reembolsos_situacao"
+down_revision: str | None = "0638_pricing_resumo_melhoria_equipe"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
