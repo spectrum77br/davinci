@@ -23,6 +23,8 @@ import type { ContagensDeConversa } from '~/components/AtendimentoLojas.vue'
 import { emailsDoSite, gruposDoSite, sitesSemANaoLida } from '~/components/AtendimentoLojas.vue'
 import type { EmailDaCaixa, EmailsDaLoja, EscolhaEmail, GrupoDaBarra, SiteDaBarra } from '~/components/AtendimentoLojas.vue'
 import { gruposCaixa, plataformasDoValor, topoDoValor } from '~/components/AtendimentoFiltroPlataforma.vue'
+import { temCaixaPorOrigem } from '~/components/AtendimentoCaixaOrigens.vue'
+import { useCaixaOrigens } from '~/composables/useCaixaOrigens'
 
 // FASE DE OBSERVAÇÃO (SO_ADMIN em apps/api/app/routers/atendimento.py): a
 // mesma trava do menu (AppSidebar) e da API. Desde 07/10/2026 ("pode liberar
@@ -341,6 +343,12 @@ const semLer = computed(() => leiturasParadas(resumo.value))
 const FILTROS_KEY = 'davinci.atendimento.filtros'
 // Abre em "Todas", como o All do Duoke (01/10/2026); "Falta responder" é a aba ao lado.
 const filtros = ref<FiltrosLista>({ plataforma: '', integration_id: '', canal: '', filtro: filtroPadraoDa(aba.value), q: '', externo_ref: '', rede_social_id: '', plataforma_topo: '' })
+// A CAIXA POR ORIGEM (M-860, 13/12/2026): com o /resumo novo (as contas do Cadastros › Contas,
+// M-855), a coluna da esquerda da Caixa vira Contas | Redes sociais | Sites | WhatsApp, com o
+// cabeçalho Plataforma | Conta | Equipe | Layout | Arquivadas e o Layout de cada pessoa (no
+// navegador, com o id dela na chave). A Caixa Humano e o celular seguem com a barra de hoje.
+const caixaPorOrigem = computed(() => aba.value === 'caixa' && temCaixaPorOrigem(resumo.value))
+const { layout: caixaLayout, ordem: caixaOrdem, blocos: caixaBlocos } = useCaixaOrigens(auth.user?.id)
 // O erro do "Zerar não lidas" é daquele clique: trocar o filtro ou a aba
 // apaga. (Aqui, depois do `filtros`: o watch lê o getter na hora.)
 watch(
@@ -1182,7 +1190,11 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
     />
     <!-- A plataforma (08/10/2026: "ver só Mercado Livre, só Shopee"): um botão que abre o menu com a logo e o número de cada uma (14/10/2026: o do Duoke, mensagens não lidas esperando resposta), acima da Caixa; escolher corta a barra de lojas (09/10/2026). Na Caixa Humano, os números dela. -->
     <div v-if="naCaixa" class="flex flex-wrap items-center gap-2">
-    <AtendimentoFiltroPlataforma v-if="naCaixa" v-model:filtros="filtros" :resumo="resumo" :numero="emHumano ? 'humano' : 'nao_lidas_duoke'" :extras="plataformasSoEmail" />
+    <!-- M-860: na Caixa por origem, Plataforma | Conta | Equipe | Layout | Arquivadas (só onde a coluna aparece); o menu PLATAFORMA fica só no celular -->
+    <div v-if="caixaPorOrigem" class="hidden lg:block">
+      <AtendimentoCaixaFiltros v-model:layout="caixaLayout" :resumo="resumo" :ordem="caixaOrdem" />
+    </div>
+    <AtendimentoFiltroPlataforma v-if="naCaixa" :class="caixaPorOrigem ? 'lg:hidden' : ''" v-model:filtros="filtros" :resumo="resumo" :numero="emHumano ? 'humano' : 'nao_lidas_duoke'" :extras="plataformasSoEmail" />
     <!-- "Zerar não lidas" (15/10/2026): o "Limpar não lidas" do Duoke, na loja/plataforma do filtro -->
     <button
       v-if="!emHumano && canEdit"
@@ -1213,8 +1225,28 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
         class="hidden min-h-0 shrink-0 flex-col border-r bg-muted/30 lg:flex"
         :class="lojasRecolhidas ? 'w-[64px]' : 'w-[196px]'"
       >
+        <!-- M-860: a Caixa por origem (as pastas marcadas do E-mail debaixo da conta, M-859) -->
+        <AtendimentoCaixaOrigens
+          v-if="caixaPorOrigem"
+          v-model:filtros="filtros"
+          v-model:recolhida="lojasRecolhidas"
+          v-model:emails-abertos="lojasEmailsAbertos"
+          v-model:grupos-abertos="gruposEmailsAbertos"
+          :resumo="resumo"
+          :layout="caixaLayout"
+          :blocos="caixaBlocos"
+          :emails="emailPorLoja"
+          :grupos-email="emailGruposNaBarra"
+          :sites-email="emailSitesNaBarra"
+          :dias-email="emailDias"
+          :tique="emailTique"
+          :email-aberto="emailsDaLoja ? { chave: emailsDaLoja.chave, grupo: emailsDaLoja.grupo } : null"
+          @abrir-emails="abrirEmailsDaLoja"
+          @abrir-email="abrirEmailDaBarra"
+        />
         <!-- os e-mails de cada loja (27/10/2026): só na Caixa -->
         <AtendimentoLojas
+          v-else
           v-model:filtros="filtros"
           v-model:recolhida="lojasRecolhidas"
           v-model:emails-abertos="lojasEmailsAbertos"

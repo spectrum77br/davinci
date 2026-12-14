@@ -28,7 +28,17 @@ export type PastaDaCaixa = {
   tipo: string
   quantidade: number
   total: number
+  // M-859 (13/12/2026): a pasta da ponte (mail_folders) e a marca "aparece debaixo da conta na
+  // Caixa". Só as pastas pessoais com a linha da ponte têm `pasta_id` (sem ele, sem caixinha).
+  pasta_id?: string | null
+  na_caixa?: boolean
 }
+// A caixinha "na Caixa" (M-859): só para quem marca (administrador) e só na pasta pessoal com a
+// linha da ponte — as do sistema (Entrada, Spam…) nunca ganham caixinha.
+export function temCaixinhaNaCaixa(p: Pick<PastaDaCaixa, 'tipo' | 'pasta_id'>, podeMarcar: boolean): boolean {
+  return podeMarcar && p.tipo === 'pessoal' && !!p.pasta_id
+}
+export const DICA_NA_CAIXA = 'Marcada = aparece debaixo da conta na Caixa'
 export type LojaDaCaixa = SeloDaCaixa & { chave: string; quantidade: number; total: number }
 
 // O ícone de cada pasta de sistema, pela chave da rota ("s" + o tipo do Tuta).
@@ -104,8 +114,12 @@ const props = withDefaults(defineProps<{
   pasta: string | null
   loja: string | null
   desligado?: boolean
-}>(), { desligado: false })
-const emit = defineEmits<{ (e: 'pasta', id: string | null): void; (e: 'loja', chave: string | null): void }>()
+  // M-859: quem marca a pasta para a Caixa (administrador), as que estão gravando e a recusa.
+  podeMarcar?: boolean
+  marcando?: readonly string[]
+  erroNaCaixa?: string | null
+}>(), { desligado: false, podeMarcar: false, marcando: () => [], erroNaCaixa: null })
+const emit = defineEmits<{ (e: 'pasta', id: string | null): void; (e: 'loja', chave: string | null): void; (e: 'naCaixa', pasta: PastaDaCaixa, valor: boolean): void }>()
 
 const ICONES: Record<string, unknown> = {
   todas: Mails, entrada: Inbox, rascunhos: Pencil, enviados: Send, lixeira: Trash2, arquivo: Archive,
@@ -151,11 +165,27 @@ function escolherLoja(chave: string | null) {
 
       <template v-if="pessoais.length">
         <p class="mt-4 px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Suas pastas</p>
+        <p v-if="podeMarcar" class="px-2 pb-1 text-[11px] text-muted-foreground" data-dica-na-caixa>{{ DICA_NA_CAIXA }}</p>
+        <p v-if="podeMarcar && erroNaCaixa" class="px-2 pb-1 text-[11px] text-destructive" role="alert" data-erro-na-caixa>{{ erroNaCaixa }}</p>
         <ul class="space-y-0.5">
-          <li v-for="p in pessoais" :key="p.id || p.nome">
+          <li v-for="p in pessoais" :key="p.id || p.nome" class="flex items-center gap-0.5">
+            <!-- M-859: a caixinha grava na hora e não abre a pasta -->
+            <input
+              v-if="temCaixinhaNaCaixa(p, podeMarcar)"
+              type="checkbox"
+              class="ml-1 size-3.5 shrink-0 cursor-pointer accent-primary"
+              :checked="!!p.na_caixa"
+              :disabled="marcando.includes(p.pasta_id || '')"
+              :title="DICA_NA_CAIXA"
+              :aria-label="`Mostrar a pasta ${p.nome} debaixo da conta na Caixa`"
+              :data-na-caixa="p.pasta_id"
+              @click.stop
+              @change="emit('naCaixa', p, ($event.target as HTMLInputElement).checked)"
+            />
+            <span v-else-if="podeMarcar" class="ml-1 size-3.5 shrink-0" aria-hidden="true" />
             <button
               type="button"
-              class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors"
+              class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors"
               :class="p.id === pasta ? 'bg-primary/10 font-medium text-primary' : 'text-foreground hover:bg-muted'"
               :aria-current="p.id === pasta ? 'true' : undefined"
               :title="p.caminho && p.caminho !== p.nome ? p.caminho : undefined"

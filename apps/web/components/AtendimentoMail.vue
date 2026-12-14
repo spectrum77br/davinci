@@ -22,7 +22,7 @@ type Summary = { id: string; subject: string; from_address: string; from_name: s
 // longer shows in the chat inbox ("Caixa"): opening it goes to that email
 // conversation inside this tab (link to an order, pick the store, reply).
 type StoreBadge = { tipo: string; rotulo: string; plataforma: string | null; loja?: string | null; chave?: string; provavel?: boolean }
-type FolderItem = { id: string | null; nome: string; caminho: string | null; tipo: string; quantidade: number; total: number }
+type FolderItem = { id: string | null; nome: string; caminho: string | null; tipo: string; quantidade: number; total: number; pasta_id?: string | null; na_caixa?: boolean }
 type StoreItem = StoreBadge & { chave: string; quantidade: number; total: number }
 type IndexItem = { id: string; recebido_em: string; direcao: string; tem_anexos: boolean; ponte: string | null; conversa_id?: string | null; de: string | null; de_nome: string | null; assunto: string | null; assunto_oculto: boolean; pasta: { id: string; nome: string; tipo: string }; selo: StoreBadge }
 type Outbox = { id: string; status: string; text: string; to: string; from_address: string; created_at: string; error_code: string | null; pode_conferir?: boolean }
@@ -169,6 +169,34 @@ const knownErrors: Record<string, string> = {
   author_access_revoked: 'Quem respondeu perdeu o acesso à caixa antes do envio: nada foi enviado.',
   email_envio_pendente: 'Há uma resposta pendente ou em conferência para este e-mail. Confira o envio antes de excluir.',
   email_nao_encontrado: 'Este e-mail não está mais disponível. Atualize a lista.',
+}
+
+// M-859 (13/12/2026): a caixinha de "Suas pastas" — marcada, a pasta aparece debaixo da conta na
+// Caixa. Grava na hora (PATCH da pasta, só administrador); recusada, a caixinha volta e aparece o aviso.
+const marcandoNaCaixa = ref<string[]>([])
+const erroNaCaixa = ref<string | null>(null)
+function trocarNaCaixa(id: string, valor: boolean) {
+  folders.value = folders.value.map((f) => (f.pasta_id === id ? { ...f, na_caixa: valor } : f))
+}
+async function marcarNaCaixa(pasta: FolderItem, valor: boolean) {
+  const id = pasta.pasta_id
+  if (!id || !props.isAdmin || marcandoNaCaixa.value.includes(id)) return
+  const antes = !!pasta.na_caixa
+  erroNaCaixa.value = null
+  trocarNaCaixa(id, valor)
+  marcandoNaCaixa.value = [...marcandoNaCaixa.value, id]
+  try {
+    const r = await api<{ na_caixa?: boolean }>(`/api/atendimento/email/pastas/${id}`, { method: 'PATCH', body: { na_caixa: valor } })
+    if (typeof r?.na_caixa === 'boolean') trocarNaCaixa(id, r.na_caixa)
+  } catch (reason: any) {
+    trocarNaCaixa(id, antes)
+    const code = reason?.data?.detail?.code
+    erroNaCaixa.value = code === 'so_admin'
+      ? 'Só administrador marca as pastas que aparecem na Caixa.'
+      : `Não consegui ${valor ? 'marcar' : 'desmarcar'} a pasta ${pasta.nome}. Tente de novo.`
+  } finally {
+    marcandoNaCaixa.value = marcandoNaCaixa.value.filter((x) => x !== id)
+  }
 }
 
 function errorText(reason: any) {
@@ -866,7 +894,11 @@ onBeforeUnmount(() => {
             :pasta="folderId"
             :loja="null"
             :desligado="sending || deleting"
+            :pode-marcar="isAdmin"
+            :marcando="marcandoNaCaixa"
+            :erro-na-caixa="erroNaCaixa"
             @pasta="(value: string | null) => chooseFilter('folder', value)"
+            @na-caixa="marcarNaCaixa"
           />
           <!-- relative: o "(loja provável)" sr-only (absolute) de cada selo fica DENTRO da rolagem; sem ele a página crescia um vão vazio embaixo (28/10/2026) -->
           <aside class="relative max-h-[760px] overflow-y-auto border-b lg:border-b-0 lg:border-r" aria-label="Mensagens">
