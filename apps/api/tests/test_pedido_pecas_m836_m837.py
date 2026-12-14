@@ -16,9 +16,10 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
-from app.models import BlingOrder, PedidoTransicao, SituacaoBling
+from app.models import BlingOrder, Devolution, PedidoTransicao, SituacaoBling
 from app.services import devolucao_pecas as dp
 from app.services import pedido_alteracoes
+from app.services import pedido_situacao_manual as manual
 from tests.test_devolucao_pecas_m834 import (  # noqa: F401 — as fixtures da cena da parte B
     AMAZON,
     ML_NAO_CHEGOU,
@@ -176,6 +177,8 @@ async def test_pedido_sem_pecas_fica_como_hoje(cena, quadro, client):
         [dp.ENTREGUE, dp.MANUTENCAO, dp.PERDIMENTO, dp.PROBLEMAS, dp.RESOLVIDO]
     )
     assert all("bloqueado" not in d for d in p["destinos"])
+    # Aguardando Devolução: a janela serve para ele (o painel abre ela).
+    assert p["pela_janela"] is True
 
 
 async def test_uma_peca_grava_pela_parte_b_e_o_pedido_vai_pela_pior(cena, quadro, client, db):
@@ -391,9 +394,98 @@ async def test_saida_de_aguardando_devolucao_so_pela_janela(cena, quadro, client
         select(BlingOrder.situacao).where(BlingOrder.numero == amazon).limit(1)
     ) == str(dp.AGUARDANDO)
     assert await _linhas(db, amazon) == []
-    # O pedido com peças também não vai a uma situação de peça direto (sem `peca`/`pecas`).
+    # O pedido com peças não muda pelo caminho de sempre (sem `peca`/`pecas`): só pelas peças.
     numero = await _shopee_salvo(cena, client)
-    r = await _mudar(client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": dp.RESOLVIDO})
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "use_a_janela"
-    r = await _mudar(client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": dp.ENTREGUE})
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "use_a_janela"
+    for para in (dp.RESOLVIDO, dp.ENTREGUE):
+        r = await _mudar(client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": para})
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "situacao_das_pecas"
+
+
+async def test_janela_que_nao_serve_deixa_o_caminho_de_sempre(
+    cena, quadro, client, db, monkeypatch
+):
+    """Pedido em Aguardando já lançado na tela Devolução antiga: a janela recusaria (termine por
+    lá); o painel não abre a janela e o POST segue o caminho de sempre (aqui, de mentira)."""
+    amazon = AMAZON[0]
+    db.add(Devolution(pedido_bling=amazon, conta="Amazon", sku="b098.16", condicao_produto="Novo"))
+    await db.commit()
+    p = await _painel(client, cena.harry, amazon)
+    assert p["pecas"] == [] and p["pela_janela"] is False
+    chamadas = []
+
+    async def _mudar_de_sempre(session, **k):
+        chamadas.append((k["de"], k["para"]))
+
+    monkeypatch.setattr(manual, "mudar", _mudar_de_sempre)
+    r = await _mudar(client, cena.harry, amazon, {"de": dp.AGUARDANDO, "para": dp.ENTREGUE})
+    assert r.status_code == 200, r.text
+    assert chamadas == [(dp.AGUARDANDO, dp.ENTREGUE)]
+
+
+async def test_pedido_com_pecas_so_muda_pelas_pecas(cena, quadro, client, db):
+    """Destino que não é de peça (aqui Perdimento → Cancelado ativo): travado no GET e recusado no
+    POST, e a situação das peças fica (o caminho de sempre voltaria o pedido para Aguardando,
+    que é o que o Bling ainda diz)."""
+    await db.merge(SituacaoBling(id=12, nome="Cancelado", ativo=True))
+    await db.commit()
+    db.add(
+        PedidoTransicao(
+            origem_situacao_id=dp.PERDIMENTO,
+            destino_situacao_id=12,
+            estornar_contas=False,
+            estornar_estoque=False,
+            lancar_estoque=False,
+            ativa=True,
+        )
+    )
+    await db.commit()
+    numero = await _shopee_salvo(cena, client)
+    p = await _painel(client, cena.harry, numero)
+    cancelado = next(d for d in p["destinos"] if d["id"] == 12)
+    assert cancelado["bloqueado"] is True
+    assert cancelado["motivo_bloqueio"].startswith("A situação deste pedido vem das peças")
+    r = await _mudar(client, cena.harry, numero, {"de": dp.PERDIMENTO, "para": 12})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "situacao_das_pecas"
+    assert await _situacao(db, numero) == str(dp.PERDIMENTO)
+
+
+async def test_todas_confere_a_transicao_de_cada_peca_e_os_motivos(
+    cena, quadro, client, db, monkeypatch
+):
+    numero = await _shopee_salvo(cena, client)
+    p = await _painel(client, cena.harry, numero)
+    a003, a004 = _peca(p, "a003"), _peca(p, "a004")
+    # Pedido em Perdimento; "todas" para Problemas com a a003 (Resolvido → Problemas desligada).
+    r = await _mudar(
+        client,
+        cena.harry,
+        numero,
+        {
+            "de": dp.PERDIMENTO,
+            "para": dp.PROBLEMAS,
+            "pecas": [{"peca": a003["id"]}, {"peca": a004["id"]}],
+        },
+    )
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "destino_invalido"
+    assert r.json()["detail"]["message"].startswith("a003: a troca Resolvido → Problemas")
+    assert _peca(await _painel(client, cena.harry, numero), "a004")["situacao"]["id"] == (
+        dp.PERDIMENTO
+    )
+    # Nota em emissão (o mesmo motivo do caminho de sempre): a peça também não muda.
+
+    async def _nota(*_a, **_k):
+        return ("nota_em_emissao", manual.TEXTOS["nota_em_emissao"])
+
+    monkeypatch.setattr(manual, "_motivo", _nota)
+    r = await _mudar(
+        client,
+        cena.harry,
+        numero,
+        {
+            "de": dp.PERDIMENTO,
+            "para": dp.PROBLEMAS,
+            "peca": a004["id"],
+            "pecas": [{"peca": a004["id"]}],
+        },
+    )
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "nota_em_emissao"

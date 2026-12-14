@@ -156,7 +156,7 @@ function pvSituacaoDeAgora(p,s){
  if(storeSales)storeSales.situations={...(storeSales.situations||{}),[String(s.id)]:s.nome||String(s.id)};
  const celula=document.querySelector(`tr[data-pv-row="${pvSel(p.chave)}"] [data-pv-situacoes]`);if(celula)celula.textContent=s.nome||String(s.id);
 }
-const pvSitDe=d=>typeof d?.pode_mudar==='boolean'?{situacao:d.situacao&&d.situacao.id!==undefined?d.situacao:null,destinos:Array.isArray(d.destinos)?d.destinos.filter(x=>x&&x.id!==undefined):[],pode_mudar:d.pode_mudar,motivo:d.motivo||null}:null;
+const pvSitDe=d=>typeof d?.pode_mudar==='boolean'?{situacao:d.situacao&&d.situacao.id!==undefined?d.situacao:null,destinos:Array.isArray(d.destinos)?d.destinos.filter(x=>x&&x.id!==undefined):[],pode_mudar:d.pode_mudar,motivo:d.motivo||null,pela_janela:d.pela_janela!==false}:null;
 // M-304 (02/12/2026): o pedido em aberto com produto sem DUIMP ou sem NCM não segue em frente. A rota marca o
 // destino preso (bloqueado: true, motivo_bloqueio = a frase, produto_bloqueio = o 1º código); a lista continua
 // inteira. Escolhido um preso: "Mudar situação" desligado e, em linha própria embaixo dele, a frase em vermelho e
@@ -220,7 +220,9 @@ function pvMudarJanela(p,destino){
  if(pc)return PV_PEDE_JANELA.has(para)?{modo:'peca',uma:true,pecas:[pvPecaRef(pc)],para,de:Number(pc.situacao?.id),outras:pecas.filter(x=>x!==pc).map(x=>Number(x.situacao?.id))}:null;
  // "Peça: todas": as peças fora de Manutenção (só saem pelo Finalizar) que ainda não estão no destino.
  if(pecas.length&&PDV_SAIDAS.has(para)){const livre=x=>![84677,para].includes(Number(x.situacao?.id)),livres=pecas.filter(livre);return {modo:'peca',pecas:livres.map(pvPecaRef),para,de:sit,outras:pecas.filter(x=>!livre(x)).map(x=>Number(x.situacao?.id))};}
- if(!pecas.length&&sit===83957&&PDV_SAIDAS.has(para))return {modo:'devolucao',preset:para};
+ // Aguardando Devolução sem peças: pela janela, quando ela serve (o servidor diz `pela_janela`;
+ // falso = pedido da tela Devolução antiga ou sem peça vendida, e fica a pergunta de sempre).
+ if(!pecas.length&&sit===83957&&PDV_SAIDAS.has(para)&&p.sit?.pela_janela!==false)return {modo:'devolucao',preset:para};
  return null;
 }
 // A resposta do POST (direto ou pela janela) no painel e na lista.

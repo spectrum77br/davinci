@@ -320,6 +320,12 @@ test('M-837: a piece to Problemas asks the usual question and posts with peca; "
  assert.ok(a.janela());assert.ok(a.q('[data-pdv-chegou][value="sim"]').checked);
  assert.deepEqual(a.qa('[data-pdv-oque]:checked').map(x=>Number(x.value)),[RESOLVIDO,RESOLVIDO,RESOLVIDO]);
  assert.equal(a.calls('/api/pedidos-venda/910001/situacao','POST').length,0,'nada grava direto');
+ // A janela não serve (pedido da tela Devolução antiga / sem peça vendida: pela_janela falso): a pergunta de sempre.
+ const t=await setup({prepara:(f,x)=>{x.situacoes['910001']={...x.situacoes['910001'],pela_janela:false};}});
+ await t.painel('2612041TSXF7J8');
+ const p3=t.d.querySelector('#pv-painel [data-pv-mudar-para]');p3.value=String(ENTREGUE);p3.dispatchEvent(new t.w.Event('change',{bubbles:true}));await settle(3);
+ t.d.querySelector('#pv-painel [data-pv-mudar-salvar]').click();await settle(5);
+ assert.equal(t.janela(),null,'sem janela');assert.ok(t.d.querySelector('#pv-painel [data-pv-mudar-pergunta]'),'a pergunta de sempre');
  // Quem não pode mudar: as peças, sem o Mudar.
  const s=await setup({prepara:(f,x)=>{x.situacoes['910005']={...x.situacoes['910005'],pode_mudar:false,motivo:'Você não pode mudar a situação deste pedido.',destinos:[],pecas:PECAS_SALVAS.map(p=>({...p,destinos:[]}))};}});
  const ps=await s.painel('2612050SALVO01');

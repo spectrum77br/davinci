@@ -68,15 +68,7 @@ async def situacoes_do_pedido(
     user: Annotated[User, Depends(require_erp_pedidos)],
 ) -> dict:
     numero = _numero_valido(numero)
-    pode = troca.pode_escrever(user)
-    return _com_pecas(
-        {
-            "numero": numero,
-            "trocas": await historico.listar_por_numero(session, numero),
-            **await manual.consultar(session, numero, pode=pode),
-        },
-        await _pecas_do_painel(session, numero, pode=pode),
-    )
+    return await _montar(session, numero, pode=troca.pode_escrever(user))
 
 
 # M-837: as situações de uma peça (Entregue é só do pedido todo, pelo Iniciar).
@@ -90,19 +82,63 @@ _USE_A_JANELA = (
 
 
 _ENTREGUE_SO_DO_PEDIDO = "Entregue é só para o pedido todo, pelo Iniciar (quando nada chegou)."
+# O pedido com peças tem a situação que vem delas (a pior); a B nunca escreve no Bling, então o
+# caminho de sempre (que compara com o Bling) voltaria o pedido para Aguardando Devolução.
+_DAS_PECAS = (
+    "A situação deste pedido vem das peças da devolução: escolha Manutenção, Perdimento, "
+    "Problemas ou Resolvido (uma peça ou todas)."
+)
 
 
 def _com_pecas(resposta: dict, pecas: list[dict]) -> dict:
-    """M-837: o pedido que tem peças não vai para Entregue pelo painel (é do pedido todo, pelo
-    Iniciar): o destino vem travado com a frase, como os presos da M-304."""
+    """M-837: o pedido que tem peças só muda pelas peças: Entregue (é do pedido todo, pelo
+    Iniciar) e os destinos que não são de peça vêm travados com a frase, como os presos da M-304.
+    Sem destino próprio mas com peça que tem destino: o Mudar situação aparece (para as peças)."""
     if pecas:
         resposta["destinos"] = [
-            {**d, "bloqueado": True, "motivo_bloqueio": _ENTREGUE_SO_DO_PEDIDO}
-            if d.get("id") == dp.ENTREGUE
-            else d
+            d
+            if d.get("id") in _DA_PECA
+            else {
+                **d,
+                "bloqueado": True,
+                "motivo_bloqueio": _ENTREGUE_SO_DO_PEDIDO
+                if d.get("id") == dp.ENTREGUE
+                else _DAS_PECAS,
+            }
             for d in resposta.get("destinos") or []
         ]
+        if (
+            resposta.get("pode_mudar") is False
+            and resposta.get("motivo") == manual.TEXTOS["sem_destino"]
+            and any(pc["destinos"] for pc in pecas)
+        ):
+            resposta = {**resposta, "pode_mudar": True, "motivo": None}
     return {**resposta, "pecas": pecas}
+
+
+async def _janela_serve(session: AsyncSession, numero: str) -> bool:
+    """A janela D tira este pedido (sem peças gravadas) de Aguardando Devolução? Não quando ele já
+    tem linha na tela Devolução antiga (termina por lá, que cuida do estoque) nem quando não tem
+    peça vendida (nada a devolver): aí fica o caminho de sempre, para o pedido não ficar preso."""
+    if await dp.linhas_do_pedido(session, numero):
+        return False
+    return bool(await dp._pecas_vendidas(session, numero))
+
+
+async def _montar(session: AsyncSession, numero: str, *, pode: bool) -> dict:
+    base = {
+        "numero": numero,
+        "trocas": await historico.listar_por_numero(session, numero),
+        **await manual.consultar(session, numero, pode=pode),
+    }
+    pecas = await _pecas_do_painel(session, numero, pode=pode)
+    sid = (base.get("situacao") or {}).get("id")
+    # M-837: o pedido em Aguardando Devolução sai pela janela D (o painel abre ela); False = a
+    # janela não serve para ele (tela antiga / sem peça vendida) e o painel usa o caminho de sempre.
+    base["pela_janela"] = bool(
+        not pecas and sid == dp.AGUARDANDO and await _janela_serve(session, numero)
+    )
+    return _com_pecas(base, pecas)
 
 
 async def _destinos_da_peca(session: AsyncSession, situacao_id: int | None) -> list[dict[str, Any]]:
@@ -181,6 +217,15 @@ async def _mudar_pecas(
     para = int(body.para)
     if para not in _DA_PECA:
         raise _recusa(409, "destino_invalido", manual.TEXTOS["destino_invalido"])
+    # A trava do pedido (a mesma da B) antes de conferir: dois cliques/duas pessoas ao mesmo tempo
+    # não passam com a situação velha.
+    await dp._lock(session, numero)
+    # Os mesmos motivos do caminho de sempre (nota em emissão, troca do atendimento em andamento).
+    motivo = await manual._motivo(
+        session, await pedido_alteracoes.pedido_no_sistema(session, numero), pode=True
+    )
+    if motivo is not None:
+        raise _recusa(409, motivo[0], motivo[1])
     salvas = await dp.pecas_salvas(session, numero)
     if not salvas:
         raise _recusa(
@@ -223,6 +268,17 @@ async def _mudar_pecas(
             raise _recusa(
                 409, "nada_a_mudar", "As peças escolhidas já estão nessa situação. Nada mudou."
             )
+        # Cada peça pela regra dela (Cadastros › Pedidos › Transições), como na peça sozinha.
+        for pc in alvos:
+            sid = (pc.get("situacao") or {}).get("id")
+            if sid is None or await pedido_transicoes.ativa_de(session, int(sid), para) is None:
+                de_nome = (pc.get("situacao") or {}).get("nome") or str(sid)
+                raise _recusa(
+                    409,
+                    "destino_invalido",
+                    f"{pc.get('codigo')}: a troca {de_nome} → {dp.NOMES.get(para, para)} não "
+                    "está ativa em Cadastros › Pedidos › Transições. Nada mudou.",
+                )
     usuario_id, usuario_nome = user.id, pedido_alteracoes.nome_de_quem(user)
     gravadas: list[str] = []
     for pc in alvos:
@@ -280,10 +336,16 @@ async def mudar_situacao(
             raise
         await session.commit()
         return await _resposta(session, numero)
-    # M-837: sair de Aguardando Devolução, ou levar o pedido que tem peças a uma situação de peça,
-    # só pela janela (estoque, chamado e vídeo). Nada é chamado fora.
-    if (int(body.de) == dp.AGUARDANDO and int(body.para) in _SAIDAS_DA_DEVOLUCAO) or (
-        int(body.para) in _SAIDAS_DA_DEVOLUCAO and await dp.tem_pecas(session, numero)
+    # M-837: o pedido com peças só muda pelas peças (o caminho de sempre compara com o Bling, onde
+    # ele segue em Aguardando, e desfaria a situação das peças).
+    if await dp.tem_pecas(session, numero):
+        raise _recusa(409, "situacao_das_pecas", f"{_DAS_PECAS} Nada mudou.")
+    # Sair de Aguardando Devolução só pela janela (estoque, chamado e vídeo), quando ela serve
+    # para o pedido. Nada é chamado fora.
+    if (
+        int(body.de) == dp.AGUARDANDO
+        and int(body.para) in _SAIDAS_DA_DEVOLUCAO
+        and await _janela_serve(session, numero)
     ):
         raise _recusa(409, "use_a_janela", _USE_A_JANELA)
     # Antes do serviço: a recusa faz rollback e expira o usuário (a mesma sessão da autenticação).
@@ -305,11 +367,4 @@ async def mudar_situacao(
 
 
 async def _resposta(session: AsyncSession, numero: str) -> dict:
-    return _com_pecas(
-        {
-            "numero": numero,
-            "trocas": await historico.listar_por_numero(session, numero),
-            **await manual.consultar(session, numero, pode=True),
-        },
-        await _pecas_do_painel(session, numero, pode=True),
-    )
+    return await _montar(session, numero, pode=True)
