@@ -49,9 +49,10 @@ LOGIN = re.compile(
     r"/authentication|/passport|/verify|/2fa|/otp|/challenge",
     re.I,
 )
-# Perfis que o Eduardo mandou não abrir (Instruções do Gerentão, 13/12/2026).
+# Perfis que o Eduardo mandou não abrir (Instruções do Gerentão, 13/12/2026: 44,
+# 124, 135 e 150). O 135 (KFA Amazon) o Marco liberou para chamados em 14/12/2026.
 # Conferir com o MANUAL-DO-GERENTE.md antes de ligar: a lista de lá é a que vale.
-NAO_MEXER = {"44", "124", "135", "150"}
+NAO_MEXER = {"44", "124", "150"}
 
 
 def _base() -> Path:

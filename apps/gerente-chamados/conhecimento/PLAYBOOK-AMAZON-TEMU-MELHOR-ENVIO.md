@@ -11,7 +11,7 @@ Escada: **SAFE-T**, depois **um** recurso, depois fim.
 - A Amazon pergunta sobre a embalagem e o estado do produto: responder **exatamente o que foi perguntado**. Foi assim que saíram as concessões parciais (305794, 304026).
 - Rastreio: clicar no número (AMZC…) abre todos os eventos. Ler antes de escrever.
 - Caso no suporte: só com pedido de pessoa. O número do caso aparece no endereço da aba do bate-papo: guardar no chamado.
-- Preso hoje: 288967 (31 análises para 7 mensagens). O perfil da KFA Amazon (135) está na lista "não mexer" dos gerentes: enquanto estiver, esse caso é `humano` uma vez e depois `esperar`.
+- Preso hoje: 288967 (31 análises para 7 mensagens). O perfil da KFA Amazon (135) estava na lista "não mexer" dos gerentes; o Marco liberou para chamados em 14/12/2026.
 
 ## Temu
 

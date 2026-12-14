@@ -39,12 +39,12 @@ Conferido em 14/12/2026 no Mac do Marco, só a busca, sem abrir perfil: Vita Sho
 
 ## Regras da tela
 
-- **Fase 0**: não abrir perfil. **Fase 1**: só olhar (`ir`, `texto`, `foto`, `estado`). **Fase 2 em diante**: `clicar`, `escrever`, `anexar`.
+- **Fase 0**: não abrir perfil (a leitura vem do DaVinci). **Fase 1**: só olhar (`ir`, `texto`, `foto`, `estado`). **Fase 2 em diante**: `clicar`, `escrever`, `anexar`.
 - Uma loja por vez. Fechar o perfil antes de abrir o próximo.
 - Não usar a tela dos 25 aos 35 minutos de cada hora (robô de anúncios).
 - Só mexer em perfil que você abriu. Perfil aberto por outro é de outro.
 - Os perfis do AdsPower são as sessões das lojas: nunca apagar perfil, cache ou cookie.
-- Perfis que não se abrem: a lista do `MANUAL-DO-GERENTE.md` (em 13/12/2026: 44, 124, 135 e 150). Ela está repetida no topo do `entrar.py`; mudou lá, mudar aqui.
+- Perfis que não se abrem: a lista do `MANUAL-DO-GERENTE.md` (em 13/12/2026: 44, 124, 135 e 150). **O 135 (KFA Amazon) o Marco liberou para chamados em 14/12/2026**; os outros três continuam fechados. A lista está repetida no topo do `entrar.py`; mudou lá, mudar aqui.
 - Login da Temu dura no máximo 24 horas: `login_caiu` nela é rotina, não defeito.
 - No TikTok, uma abertura de perfil por loja por dia.
 

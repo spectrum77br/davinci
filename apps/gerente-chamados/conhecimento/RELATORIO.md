@@ -24,7 +24,32 @@ Nunca: "aguardar" sem data; "enviado" sem ter visto; valor sem dizer onde viu (e
 
 Classe: curta e estável, `plataforma_situacao` (ex.: `shopee_2a_disputa_pedida`, `ml_revisao_perdida_fim`, `tiktok_compensacao_no_prazo`). Não pôr nome de atendente nem data na classe: a ficha conta rodadas iguais pela classe.
 
+## 1b. Na fase 0: "o que eu responderia"
+
+Um arquivo por rodada na sua pasta, `o-que-eu-responderia-AAAA-MM-DD-HHhMM.md`, com um bloco por caso lido:
+
+```
+### Pedido <nº> · <plataforma> · <conta> · R$ <valor em jogo>
+Situação: <uma linha>.
+A plataforma disse por último: "<frase>" (dd/mm).
+O que trava: <uma frase, a resposta da pergunta 2 do COMO-PENSAR>.
+O que a IA de Chamado fez: <ação e resumo dela, dd/mm>.
+Ficha: <PARE|ESPERE|MUDE|LIVRE> (<motivo principal>).
+O que eu faria: <esperar até dd/mm | responder | subir de nível | fechar como perdido | pedir pessoa>.
+Texto que eu enviaria:
+> <o texto exato, pronto para colar; ou "nenhum" e por quê>
+Prova: <quais arquivos do caso>.
+Por onde: <canal e caminho de tela>.
+Por que é diferente do que já foi: <a alavanca nova>.
+Se ela responder não: <próximo passo já decidido>.
+```
+
+No topo do arquivo, três linhas: quantos casos li, em quantos eu faria diferente da IA de Chamado, e os três que mais valem dinheiro. É esse arquivo que o Marco e a equipe comparam com o que foi feito de verdade.
+
 ## 2. Na tela Gerente do DaVinci (área Chamados, aba Resumo)
+
+O Marco avisou em 14/12/2026 que a área Chamados da tela Gerente deve ter outra disposição: não serão tarefas, e sim o gerente trabalhando nos chamados, no mesmo padrão visual. Enquanto a tela não muda, o formato é este:
+
 
 Uma linha por plataforma e conta, no mesmo formato dos gerentes de loja ("1) … 2) …"):
 

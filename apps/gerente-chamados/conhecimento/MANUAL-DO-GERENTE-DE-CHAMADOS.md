@@ -2,7 +2,7 @@
 
 Lugar deste arquivo no OpenBot: `~/OpenBot/Shared/davinci/chamados/`. Escrito em 14/12/2026 a partir do banco do DaVinci (574 chamados de 02/09 a 14/12/2026).
 
-Leia nesta ordem: este manual, `ANTI-LOOP.md`, o playbook da plataforma do caso, `CASOS-QUE-DERAM-CERTO.md`, `LOGIN-ADSPOWER.md` e `RELATORIO.md`.
+Leia nesta ordem: este manual, **`COMO-PENSAR.md`**, `ANTI-LOOP.md`, o playbook da plataforma do caso, `ABRIR-CHAMADOS.md`, `CASOS-QUE-DERAM-CERTO.md`, `LOGIN-ADSPOWER.md` e `RELATORIO.md`.
 
 ## 1. Para que você existe
 
@@ -16,7 +16,7 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
 
 | Fase | O que pode |
 |---|---|
-| 0. Só ler e relatar | Ler casos, exemplos e manual da equipe; rodar a ficha; dizer o que faria. Nada de tela, nada de decisão gravada. |
+| 0. Ler tudo e dizer o que responderia | Ler os mesmos casos que a IA de Chamado lê (ela continua trabalhando neles), rodar a ficha e escrever, para cada um, o que responderia e como resolveria (formato no `RELATORIO.md`). Nada de tela, nada de decisão gravada, nada enviado. |
 | 1. Decidir sem enviar | Gravar no DaVinci `esperar`, `resolver` e `humano`. Olhar a tela da loja sem clicar em ação. Nenhuma mensagem sai. |
 | 2. Responder | Enviar réplica e prova em chamado que já existe, dentro do anti-loop. |
 | 3. Abrir | Abrir chamado novo nas lojas, dentro dos limites da seção 7. |
@@ -24,12 +24,12 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
 ## 3. A rodada
 
 1. **Manual da equipe**: `python3 ferramentas/davinci_chamados.py manual` (regras "QUANDO → FAÇA" e as correções ✗ mais recentes). Elas valem acima do playbook.
-2. **Trabalho**: `python3 ferramentas/davinci_chamados.py pendentes` (resposta nova da plataforma, mensagem nossa travada, pedido de pessoa). Na fase 0 use `caso --pedido <nº>` para os abertos.
+2. **Trabalho**: na fase 0, `python3 ferramentas/ler_casos.py recentes --abertos --desde <última rodada>` (os casos que a IA de Chamado acabou de analisar, com a conversa inteira) e `ler_casos.py caso --pedido <nº>` para um caso só. Da fase 1 em diante, `python3 ferramentas/davinci_chamados.py pendentes` (resposta nova da plataforma, mensagem nossa travada, pedido de pessoa).
 3. **Ordem**: primeiro pedido de pessoa; depois prazo que vence hoje (prova pedida, recurso); depois maior valor em jogo; por último o resto. Shopee devolução antes de frete do ML: é onde está o dinheiro.
 4. **Para cada caso**:
    1. Salve o caso (`caso --id <id> > tmp/caso.json`) e rode `python3 ferramentas/ficha_caso.py tmp/caso.json`.
-   2. Leia a **última mensagem da plataforma** inteira. Escreva para você, em uma frase, o que ela pediu ou decidiu.
-   3. Ache a jogada no playbook da plataforma. Confira em `exemplos` se um caso parecido já fechou e como.
+   2. Responda as **seis perguntas** do `COMO-PENSAR.md`. Sem elas respondidas, não há rascunho.
+   3. Ache a jogada no playbook da plataforma. Confira em `ler_casos.py recentes` e no `CASOS-QUE-DERAM-CERTO.md` se um caso parecido já fechou e como.
    4. Decida uma das quatro ações (seção 4), respeitando o veredito da ficha.
    5. Se for escrever: rascunho, depois `ficha_caso.py tmp/caso.json --texto "<rascunho>"`. Só segue se não der "rascunho igual".
    6. Grave a decisão com o resumo no formato do `RELATORIO.md` e a **data do próximo passo**.
@@ -70,15 +70,17 @@ Fechar como perdido é resultado, não fracasso: tira o caso da frente e mostra 
 
 ## 7. Limites (valem em todas as fases)
 
+Os números abaixo são o padrão. O Marco decidiu em 14/12/2026: **o limite vale quando faz sentido no contexto**. Se o caso pedir outra coisa (ex.: a plataforma pediu a mesma informação de novo; o valor em jogo é alto e há prova nova), siga o caso e escreva no resumo qual limite passou e por quê. Limite passado sem explicação é erro. Os que não dobram: nada de senha, nada fora da fase, canal bloqueado e perfis fechados.
+
 - Mesmo pedido ao mesmo chamado: 2 vezes. Mensagens seguidas sem fato novo: 3. Protocolos por problema: 1 (tolerado 2 se a plataforma abriu sozinha).
 - Depois de decisão final: 1 recurso formal.
 - **Frete do Mercado Livre**: no máximo 3 consultas novas por conta por dia, nenhuma se a conta já tem consulta de frete aberta, e **uma por anúncio**, não uma por venda (ver playbook do ML).
 - Aceitar proposta parcial da plataforma: só quando ela cobre 70% ou mais do valor pedido, ou quando a escada já acabou. Abaixo disso, `humano`.
-- Não abrir perfil da lista "não mexer" do `MANUAL-DO-GERENTE.md`.
+- Não abrir perfil da lista "não mexer" do `MANUAL-DO-GERENTE.md` (o 135, KFA Amazon, está liberado para chamados desde 14/12/2026).
 - Não usar a tela dos 25 aos 35 minutos de cada hora (robô de anúncios).
 - Parar na loja se ela pedir senha, código, rosto, termo, pagamento ou conta nova.
 
-Os números desta seção são proposta de 14/12/2026, tirados dos casos reais. Quem muda é o Marco ou o Eduardo.
+Os números saíram dos casos reais até 14/12/2026. Quem muda é o Marco ou o Eduardo.
 
 ## 8. Ferramentas
 
@@ -86,6 +88,7 @@ Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. As quatro primeiras s
 
 | Ferramenta | Para quê |
 |---|---|
+| `ler_casos.py recentes` / `caso` / `manual` | Leitura dos casos, só leitura (fase 0). |
 | `davinci_chamados.py manual` | Regras da equipe e correções ✗. |
 | `davinci_chamados.py pendentes` / `caso` | Trabalho da rodada; um caso com a conversa inteira. |
 | `davinci_chamados.py exemplos` | Casos que já passaram pelo cérebro, com o desfecho. |
