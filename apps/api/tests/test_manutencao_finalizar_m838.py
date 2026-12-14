@@ -752,6 +752,60 @@ async def test_finalizar_pega_a_trava_do_pedido_antes_da_linha(
     assert row.peca_situacao_id == 545902 and not row.peca_servicos
 
 
+async def test_patch_durante_o_estoque_vale_no_chamado_do_finalizar(
+    client, db, cena, erp, auth_as, monkeypatch
+):
+    """Revisão 14/12: no Finalizar da primeira vez, o PATCH dos serviços gravado enquanto o
+    Estoque responde (depois do commit 1, a peça ainda em Manutenção) vale: o Finalizar pega a
+    trava do pedido e lê a linha de novo; o chamado da C é refeito com os serviços NOVOS."""
+    from decimal import Decimal
+
+    from app.services import devolucao_pecas as dp
+    from app.services import pedido_manutencao as pm
+
+    async def _servicos(_s):
+        return [pm.ServicoDoCadastro("Limpeza", None, Decimal("40"))]
+
+    monkeypatch.setattr(pm, "servicos_do_cadastro", _servicos)
+    vistos = []
+
+    async def _gancho(session, numero, *, pecas, motivo):
+        vistos.append([dict(x) for x in pecas[0].peca_servicos or []])
+
+    monkeypatch.setattr(dp, "depois_de_gravar", _gancho)
+    devagar = mf.criar_e_dar_entrada
+
+    async def _entrada_devagar(*a, **k):
+        await asyncio.sleep(0.5)
+        return await devagar(*a, **k)
+
+    monkeypatch.setattr(mf, "criar_e_dar_entrada", _entrada_devagar)
+    await _pedido(db)
+    row = await _lanc(
+        db,
+        "dg010.pi",
+        condicao_produto=None,
+        peca_situacao_id=84677,
+        peca_servicos=[{"nome": "Limpeza", "valor": 30.0}],
+    )
+    auth_as(cena.harry)
+
+    async def _patch():
+        await asyncio.sleep(0.25)
+        return await client.patch(
+            f"{ROTA}/{row.id}", json={"servicos": [{"nome": "Limpeza", "valor": 35}]}
+        )
+
+    fim, patch = await asyncio.gather(_finalizar(client, row, armazem=".sp"), _patch())
+
+    assert patch.status_code == 200, patch.text
+    assert fim.status_code == 200 and fim.json()["tentar_de_novo"] is False, fim.text
+    # O último gancho é o do Finalizar: com a Limpeza de 35 (a de 30 seria a linha velha).
+    assert vistos[-1] == [{"nome": "Limpeza", "valor": 35.0}]
+    row = await _linha(db, row)
+    assert row.peca_situacao_id == 545902 and row.custo_manutencao == 35.0
+
+
 # ================================================================ M-838: o Tentar de novo
 
 

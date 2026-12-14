@@ -307,7 +307,8 @@ test('Conferência no ar 14/12: Gravar the services with the chamado (parte C) i
  c.type(cd.querySelector('[data-pm-serv-valor="Limpeza"]'),'30');
  cd.querySelector('[data-pm-serv-gravar]').click();await settle();
  assert.equal(c.texto('m1','Valor'),'30,00');
- assert.ok(!c.notice().includes('chamado'));
+ assert.notEqual(c.notice(),'Limpeza R$ 30,00 (dg010)');
+ assert.ok(!cd.getElementById('notice').classList.contains('error'));
 });
 
 test('M-703: Produto shows one product per row on one line (no wrap, no "…"), as wide as the longest name; Técnico/Serviço 104/112 below (648 + longest)/0,77 and 11%/12% from there (redone when the window crosses it); when it does not fit the table scrolls sideways',async()=>{

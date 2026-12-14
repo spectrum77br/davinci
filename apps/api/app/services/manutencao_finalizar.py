@@ -1080,8 +1080,12 @@ async def _dar_entrada(
             autor = await session.get(Usuario, row.manutencao_finalizada_por) or user
         erro = await criar_e_dar_entrada(row, z, ficha, qtd, autor)
     # Depois do commit 1 a trava do pedido saiu: pega de novo antes de mexer na linha (no Tentar
-    # de novo ela já está nesta transação e não espera).
+    # de novo ela já está nesta transação e não espera) e lê a linha de novo, travada: um PATCH
+    # dos serviços gravado enquanto o Estoque respondia vale (senão o chamado da C seria refeito
+    # com os serviços de antes, por cima do que o PATCH acabou de gravar).
     await _trava_do_pedido(session, row.pedido_bling)
+    await session.flush()
+    await session.refresh(row, with_for_update=True)
     agora = datetime.now(UTC)
     row.estoque_tentativa_at = agora
     if erro is not None:
