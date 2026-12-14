@@ -153,6 +153,9 @@ test('M-866: a janela abre com as peças marcadas; lançar mostra a data, tira d
  assert.match(j.textContent,/Regra da Manutenção/);assert.match(j.textContent,/Da Data \(entrada\) até o Finalizado/);
  assert.deepEqual([...j.querySelectorAll('[data-fin-lancar-regra]')].map(i=>[i.dataset.finLancarRegra,i.value]),[['prazo_dias','30'],['no_prazo','10,00'],['fora_prazo','10,00']]);
  assert.deepEqual([...j.querySelectorAll('th')].map(t=>t.textContent),['Pedido','Descrição','Técnico','Data','Finalizado','Dias','Situação','Valor']);
+ // A Data leva a hora (os dias são contados de 24 em 24 horas); o Finalizado, só o dia.
+ assert.deepEqual([...j.querySelectorAll('tbody tr')].map(t=>t.cells[3].textContent),['07/12/2026 23:30','02/12/2026 14:00']);
+ assert.ok([...j.querySelectorAll('tbody tr')].every(t=>/^\d{2}\/\d{2}\/\d{4}$/.test(t.cells[4].textContent)));
  assert.equal(j.querySelector('[data-fin-lancar-centro]').textContent,'Celular');
  assert.match(j.textContent,/Ao lançar: uma conta na Financeiro › Contas › Pagar, e a coluna Financeiro das peças mostra a data\./);
  await e.lancar();

@@ -478,7 +478,7 @@ function pmFinanceiroAbrir(){
   tabela:'manutencao',corpo:{ids},rotas:{previa:`${PM_ROTA}/financeiro/previa`,lancar:`${PM_ROTA}/financeiro`},
   subtitulo:`${plural(ids.length,'peça finalizada','peças finalizadas')} · uma conta a pagar com o total`,
   regra:{titulo:'Regra da Manutenção',texto:'Da Data (entrada) até o Finalizado',campos:[{chave:'prazo_dias',rotulo:'Prazo (dias)',tipo:'inteiro'},{chave:'no_prazo',rotulo:'No prazo + R$',tipo:'dinheiro'},{chave:'fora_prazo',rotulo:'Fora do prazo − R$',tipo:'dinheiro'}]},
-  colunas:[{chave:'pedido',rotulo:'Pedido'},{chave:'descricao',rotulo:'Descrição'},{chave:'tecnico',rotulo:'Técnico'},{chave:'entrada',rotulo:'Data',tipo:'data'},{chave:'finalizado',rotulo:'Finalizado',tipo:'data'},{chave:'dias',rotulo:'Dias',tipo:'inteiro'},{chave:'situacao',rotulo:'Situação'},{chave:'valor',rotulo:'Valor',tipo:'valor'}],
+  colunas:[{chave:'pedido',rotulo:'Pedido'},{chave:'descricao',rotulo:'Descrição'},{chave:'tecnico',rotulo:'Técnico'},{chave:'entrada',rotulo:'Data',tipo:'datahora'},{chave:'finalizado',rotulo:'Finalizado',tipo:'data'},{chave:'dias',rotulo:'Dias',tipo:'inteiro'},{chave:'situacao',rotulo:'Situação'},{chave:'valor',rotulo:'Valor',tipo:'valor'}],
   mostrarCentro:true,nota:'Ao lançar: uma conta na Financeiro › Contas › Pagar, e a coluna Financeiro das peças mostra a data.',
   aoLancar:r=>{
    const feitas=new Set(ids);
