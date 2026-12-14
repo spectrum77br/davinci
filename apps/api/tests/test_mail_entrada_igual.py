@@ -44,7 +44,8 @@ INSTANTANEO = Path(__file__).parent / "fixtures" / "mail_entrada_igual.json"
 # As colunas que o "antes" não tinha: na Entrada ficam sempre vazias.
 _NOVAS = {
     "mail_message_meta": {"chamado_id"},
-    "mail_folders": {"categoria", "categoria_por", "categoria_em"},
+    # M-859 (13/12/2026): `na_caixa` — a pasta nova nasce desmarcada (False).
+    "mail_folders": {"categoria", "categoria_por", "categoria_em", "na_caixa"},
 }
 _FORA = {"created_at", "updated_at"}
 _RE_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

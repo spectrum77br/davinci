@@ -309,7 +309,9 @@ def _sem_novas(tabela: str, linhas: list) -> list:
         if tabela == "mail_folders":
             assert linha.get("categoria") in (None, "site"), linha.get("categoria")
             assert linha.get("categoria_por") is None
-            novas = ("categoria", "categoria_por", "categoria_em")
+            # M-859 (13/12/2026): a pasta nova nasce desmarcada da Caixa.
+            assert linha.get("na_caixa") is False
+            novas = ("categoria", "categoria_por", "categoria_em", "na_caixa")
         else:
             assert linha.get("chamado_id") is None
             novas = ("chamado_id",)

@@ -27,8 +27,7 @@ from sqlalchemy import select
 
 from app.models import AtendimentoConversa, UserRole
 from app.models.mail_atendimento import MailMessageMeta
-from app.services.mail_atendimento import barra_lojas
-from tests.test_atendimento_separa_email import _na_barra
+from tests.test_atendimento_separa_email import _grupos_da_barra, _na_barra
 from tests.test_mail_ponte import (
     _config as _config_ponte,  # noqa: F401 — a config autouse da ponte vale aqui
 )
@@ -191,7 +190,10 @@ async def test_w2_quem_so_le_ve_o_filtro_no_escopo(db, cena, client, make_user, 
     r = await client.get(f"{API}/conversas", params={**loja, "tipo_email": "chamado"})
     assert r.status_code == 403, "o tipo sem o grupo da barra: a aba E-mail"
     achadas = set()
-    for grupo in barra_lojas.chaves():
+    # M-859: os grupos são as pastas marcadas (a "envio" do `_na_barra` nasce marcada).
+    grupos = await _grupos_da_barra(client)
+    assert grupos == ["envio"]
+    for grupo in grupos:
         r = await client.get(f"{API}/conversas", params={**loja, "grupo_email": grupo})
         assert r.status_code == 200, r.text
         achadas |= {i["id"] for i in r.json()["itens"]}

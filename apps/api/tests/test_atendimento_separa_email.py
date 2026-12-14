@@ -44,7 +44,6 @@ from app.services.atendimento import abas as abas_svc
 from app.services.atendimento import amazon_email, etiqueta_fatos, gravar, humano, separa_email
 from app.services.atendimento import cliente as cliente_svc
 from app.services.atendimento import sync as sync_svc
-from app.services.mail_atendimento import barra_lojas
 from tests.lojas_da_pessoa import dar_todas_as_lojas
 from tests.test_mail_ponte import (
     AGORA,
@@ -175,20 +174,30 @@ async def _ids(client, **params) -> set[str]:
     return {i["id"] for i in r.json()["itens"]}
 
 
+async def _grupos_da_barra(client) -> list[str]:
+    """Os grupos que a barra mostra, como a tela os lê (M-859, 13/12/2026: as pastas MARCADAS,
+    `pastas_na_barra` de GET …/email/contagens?por_loja=true)."""
+    r = await client.get(f"{EMAIL}/contagens", params={"por_loja": "true"})
+    assert r.status_code == 200, r.text
+    return [p["chave"] for p in r.json()["pastas_na_barra"]]
+
+
 async def _ids_pela_barra(client, **params) -> set[str]:
     """A lista de UMA loja como a barra de lojas da Caixa pede — todos os grupos
-    (as pastas Problemas · Envios · Devolução) que ela mostra. Desde 27/10/2026 a
-    aba E-mail é só de admin: quem não é admin vê o e-mail SÓ por aqui (a lista
-    inteira é 403 `aba_email_so_admin`)."""
+    que ela mostra (desde a M-859 as pastas marcadas; antes Problemas · Envios ·
+    Devolução). Desde 27/10/2026 a aba E-mail é só de admin: quem não é admin vê
+    o e-mail SÓ por aqui (a lista inteira é 403 `aba_email_so_admin`)."""
     ids: set[str] = set()
-    for g in barra_lojas.chaves():
+    for g in await _grupos_da_barra(client):
         ids |= await _ids(client, caixa="email", grupo_email=g, **params)
     return ids
 
 
 async def _na_barra(db, conversa_id, pasta: str = "problemas") -> None:
     """Os e-mails da conversa numa pasta de um grupo da barra (27/10/2026: a
-    barra de lojas mostra só as pastas Problemas · Envios · Devolução · Informativo)."""
+    barra de lojas mostra só as pastas Problemas · Envios · Devolução · Informativo;
+    desde a M-859, 13/12/2026, as pastas MARCADAS — esta nasce marcada, como a carga
+    da 0641 marca as de nome problemas/envio/devoluçoes/informativo)."""
     metas = (
         (
             await db.execute(
@@ -206,7 +215,12 @@ async def _na_barra(db, conversa_id, pasta: str = "problemas") -> None:
         )
         if folder is None:
             folder = MailFolder(
-                mailbox_id=meta.mailbox_id, chave=pasta, nome=pasta, caminho=pasta, tipo_tuta="0"
+                mailbox_id=meta.mailbox_id,
+                chave=pasta,
+                nome=pasta,
+                caminho=pasta,
+                tipo_tuta="0",
+                na_caixa=True,
             )
             db.add(folder)
             await db.flush()
