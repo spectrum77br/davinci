@@ -5,7 +5,7 @@ lançamento (PATCH /api/pedidos-venda/manutencao/{id}); a migration 0601 (devolu
 O Estoque (o CSV de produtos do ERP) é de mentira: `buscar_produtos_do_erp` devolve o texto do
 teste. Só dados FALSOS.
 
-- a lista: pendentes e finalizados, sem o corte de 92 dias; outra condição fica fora; pedido,
+- a lista: pendentes e finalizados, sem o corte de 180 dias da Pedidos; outra condição fica fora; pedido,
   plataforma, conta (sem o espaço da frente) e data do pedido da devolução;
 - o Código SEMPRE sem a tag de envio (linha simples e kit, também sem a leitura do Estoque); o
   Custo do produto: o do sem tag ativo; senão, o do registro com tag ativo; nenhum ativo, o
@@ -212,7 +212,7 @@ async def test_lista_pendentes_e_finalizados_com_codigo_e_custo_pelo_estoque(
         tecnico="Bogota",
         manutencao_destino="Novo",  # finalizado (voltou do técnico)
         data_devolvido_estoque=datetime(2026, 12, 9, 15, 0, tzinfo=UTC),
-        created_at=velho,  # sem o corte de 92 dias
+        created_at=velho,  # sem o corte de 180 dias da Pedidos
     )
     c = _lanc(
         pedido_marketplace="261119P0T83BCG", conta="ML Fiore", sku="dg1017.pi", custo_produto=55.5

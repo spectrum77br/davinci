@@ -436,7 +436,7 @@ async def test_o_dia_do_envio_traz_os_pedidos_enviados_no_periodo_dentro_da_cerc
     assert para_o_erp[-1]["enviados"] == ["310854", "311299", "999999"]
     r = await client.post(ROTA, json=_envio("2026-12-11", "2026-12-20"))
     assert numeros(r) == [] and r.json()["total"] == 0 and para_o_erp[-1]["enviados"] == []
-    # Só De = sem teto; só Até = os 92 dias até ele.
+    # Só De = sem teto; só Até = os 180 dias até ele (M-831; eram 92).
     assert numeros(await client.post(ROTA, json=_envio("2026-12-10"))) == [PI]
     assert numeros(await client.post(ROTA, json=_envio(None, "2026-12-09"))) == [MALAS]
     assert numeros(await client.post(ROTA, json=_envio("", "2026-12-09"))) == [MALAS]
