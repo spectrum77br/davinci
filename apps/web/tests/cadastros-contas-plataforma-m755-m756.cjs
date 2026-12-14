@@ -87,8 +87,11 @@ const ONZE = [['ml', 'ML'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['aliexp
   for (const [to, nome] of [
     ['/cadastros/lojas-celular', 'Cadastros › Contas › Celular'], ['/cadastros/lojas-email', 'Cadastros › Contas › E-mail'],
     ['/cadastros/lojas-servidor', 'Cadastros › Contas › Servidor'], ['/cadastros/plataforma', 'Cadastros › Contas › Plataforma'],
-    ['/api/plataformas', 'Cadastros › Contas › Plataforma'], ['/email-padroes', 'Cadastros › Atendimento › E-mails'],
+    ['/api/plataformas', 'Cadastros › Contas › Plataforma'],
+    // M-857 (13/12/2026): a E-mails saiu; o endereço e o nome de antes seguem para a Marcas x sites.
+    ['/email-padroes', 'Cadastros › Marketing › Marcas x sites'],
   ]) assert.ok(nomes.includes(`    "${to}": "${nome}",`), `nomes.py: ${to}`)
+  assert.ok(nomes.includes('    "Cadastros › Atendimento › E-mails": "Cadastros › Marketing › Marcas x sites",'), 'M-857: o nome de antes da E-mails acha a Marcas x sites')
 }
 
 // ═══════════════════════════════════════════════ 2) M-756: usePlataformas e useMarketplaces
