@@ -336,6 +336,10 @@ async def chamado_do_pedido(
         .scalars()
         .all()
     )
+    # O nº do sistema se repete entre anos: o chamado achado só por ele que é de OUTRO nº do
+    # marketplace é de outro pedido (o de 2025 com o mesmo nº) e não vale para este.
+    mkt = (pedido_marketplace or "").strip()
+    rows = [c for c in rows if not (mkt and (c.pedido_marketplace or "").strip() not in ("", mkt))]
     if not rows:
         return None
     # min() fica com o 1º empatado: o mais recente.
@@ -498,16 +502,19 @@ async def depois_de_gravar(
             r = await cobrar_devolucao(session, todas, autor_nome=autor)
     except Exception:
         logger.exception("chamado_cobranca_falhou", numero=numero, motivo=motivo)
-        total = sum(
-            (c.valor for p in todas if (c := o_que_cobrar(ler_peca(p))) is not None),
-            Decimal("0"),
-        )
-        if total <= 0:
+        try:
+            total: Decimal | None = sum(
+                (c.valor for p in todas if (c := o_que_cobrar(ler_peca(p))) is not None),
+                Decimal("0"),
+            )
+        except Exception:  # o erro veio da própria regra: avisa sem o valor, sem desfazer nada
+            total = None
+        if total is not None and total <= 0:
             return None
         return {
             "chamado_id": None,
             "texto": FALHOU,
-            "valor": float(total),
+            "valor": float(total) if total is not None else 0.0,
             "acao": "erro",
             "enviado": False,
         }

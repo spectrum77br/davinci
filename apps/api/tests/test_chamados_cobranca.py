@@ -1035,3 +1035,46 @@ async def test_com_a_b_numero_repetido_de_outro_ano_nao_entra(db, make_user, cha
     r = await cc.depois_de_gravar(db, "313900", pecas=[nova], motivo="salvar")
     await db.commit()
     assert (r["valor"], r["texto"]) == (30.0, "Limpeza R$ 30,00 (dg060) = R$ 30,00")
+
+
+async def test_chamado_de_outro_pedido_com_o_mesmo_numero_nao_vale(db, make_user, chave):
+    """O nº do sistema se repete entre anos: o chamado concluído do pedido de 2025 com o mesmo
+    nº (outro nº do marketplace) não é o deste pedido; este ganha o seu."""
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    velho = Chamado(
+        origem="devolucao",
+        canal="api",
+        plataforma="shopee",
+        conta="atlas",
+        pedido_bling="313555",
+        pedido_marketplace="2501010VELHO",
+        resolvido=True,
+    )
+    db.add(velho)
+    await db.commit()
+    pecas = _kit_shopee()
+    for p in pecas:
+        p.pedido_bling = "313555"
+    r = await _salvar(db, pecas)
+    assert r.acao == "aberto" and r.chamado.id != velho.id
+    assert r.chamado.pedido_marketplace == SHOPEE
+
+
+async def test_erro_na_propria_regra_nao_desfaz_o_salvar(db, make_user, chave, monkeypatch):
+    """O erro que vem da regra (ler a peça) também não escapa do gancho: o Salvar da B segue e
+    a resposta avisa."""
+    chave(False)
+    await _loja(db, make_user, "shopee", "atlas")
+    pecas = _kit_shopee()
+    db.add_all(pecas)
+    await db.flush()
+
+    def _quebra(*a, **k):
+        raise ValueError("regra quebrada")
+
+    monkeypatch.setattr(cc, "ler_peca", _quebra)
+    r = await cc.depois_de_gravar(db, "313555", pecas=pecas, motivo="salvar")
+    assert r is not None and (r["acao"], r["texto"], r["valor"]) == ("erro", cc.FALHOU, 0.0)
+    await db.commit()
+    assert all(p.id is not None for p in pecas)
