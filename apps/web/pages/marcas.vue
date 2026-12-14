@@ -232,6 +232,12 @@ function logoDe(m: MarcaOut): string | null {
 function emailProtegido(m: MarcaOut, e: EmailDaMarca): boolean {
   return !!e.caixa || e.email === (m.sac_email || '').trim().toLowerCase()
 }
+// A recusa do servidor: a frase da M-855 (detail.mensagem, ex.: o 409 email_da_caixa) ou o código traduzido.
+function msgDoServidor(e: any): string {
+  const d = e?.data?.detail
+  if (d && typeof d === 'object' && !Array.isArray(d) && d.mensagem) return String(d.mensagem)
+  return apiErrMsg(e, MARCAS_ERROS)
+}
 const LOGO_PECA = {
   tipos: ['image/png', 'image/jpeg', 'image/gif'],
   extensoes: ['png', 'jpg', 'jpeg', 'gif'],
@@ -528,7 +534,7 @@ async function alternarAtendimento(row: MarcaOut) {
     applyRow(updated)
   } catch (e: any) {
     row.atendimento_sites = antes
-    error.value = `${row.nome}: ${apiErrMsg(e, MARCAS_ERROS)}`
+    error.value = `${row.nome}: ${msgDoServidor(e)}`
   } finally {
     atendimentoBusy.value.delete(row.id)
   }
@@ -881,7 +887,7 @@ async function saveModal() {
     }
     closeModal()
   } catch (e: any) {
-    saveErr.value = apiErrMsg(e, MARCAS_ERROS)
+    saveErr.value = msgDoServidor(e)
   } finally {
     saving.value = false
   }

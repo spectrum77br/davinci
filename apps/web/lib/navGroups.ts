@@ -194,9 +194,10 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // M-789 (11/12/2026, Prévia 145): Insumos (pages/cadastro-marketing-insumos.vue, com a bolinha de
   // vencimento) e Tipos (pages/cadastro-marketing-tipos.vue), só administrador (a aba, a página e o
   // servidor). A–Z: Insumos | Marcas | Marcas x redes sociais | Redes sociais | Tipos — o clique em
-  // Marketing leva o administrador a Insumos; quem não é administrador continua indo a Marcas.
+  // Marketing leva o administrador a Insumos; quem não é administrador ia a Marcas.
   // M-857 (Prévia 152, 13/12/2026): "Marcas" vira "Marcas x sites" (só o nome; endereço, tela e
   // permissão ficam). A–Z: Insumos | Marcas x redes sociais | Marcas x sites | Redes sociais | Tipos.
+  // Quem não é administrador vai à primeira que vê (com as duas, a Marcas x redes sociais).
   { to: '/cadastros/marcas', label: 'Marketing', abas: abasEmOrdemAZ([
     { to: '/cadastros/marketing-insumos', label: 'Insumos', adminOnly: true, ponto: 'insumos' },
     { to: '/cadastros/marcas', label: 'Marcas x sites', resource: 'marcas' },

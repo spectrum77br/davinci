@@ -9,11 +9,10 @@
 // a MESMA que a resposta do Atendimento põe no fim do e-mail; M-855 acrescenta "E-mail: X" e o WhatsApp).
 // Se faltar logotipo ou fone (`falta`), aparece "Sem assinatura: falta … no cadastro." no lugar dela.
 // Botões: Copiar assinatura | Copiar HTML | Editar.
-// Editar = o que a subaba E-mails (que saiu) fazia, para esta marca: Empresa e Site (gravação de Marcas,
-// PATCH /api/marcas/{id}, só o campo mexido, marcas:edit), as caixas SAC e Admin (PUT /api/marca-emails/
-// {marca_id}, email_padroes:edit) e "+ Incluir caixa" (outro e-mail na lista E-mail: PATCH /api/marcas/{id}
-// com a lista inteira). Salvar | Cancelar; salvou, relê a assinatura e avisa a tela (`salvou`), que relê a
-// coluna. Nada é apagado.
+// Editar = o que a subaba E-mails (que saiu) fazia, para esta marca: Empresa e Site e "+ Incluir caixa"
+// (outro e-mail na lista E-mail, a lista inteira) num PATCH /api/marcas/{id} só com o que mudou
+// (marcas:edit), e depois as caixas SAC e Admin (PUT /api/marca-emails/{marca_id}, email_padroes:edit).
+// Salvar | Cancelar; salvou, relê a assinatura e avisa a tela (`salvou`), que relê a coluna. Nada é apagado.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertCircle, ClipboardCopy, Code, Loader2, Pencil, Plus } from 'lucide-vue-next'
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
@@ -72,7 +71,8 @@ async function carregar() {
     if (n === pedido) carregando.value = false
   }
 }
-watch(() => [props.marca.id, props.email], () => { editando.value = false; void carregar() })
+// Outra marca ou outro e-mail (não a mesma marca relida depois do Salvar): relê e fecha o Editar.
+watch(() => `${props.marca.id}|${props.email}`, () => { editando.value = false; void carregar() })
 onMounted(carregar)
 
 const caixa = computed<Caixa>(() => (assinatura.value?.caixa !== undefined ? assinatura.value.caixa : (props.caixa ?? null)) ?? null)
@@ -154,7 +154,7 @@ async function abrirEditar() {
       f.value.sac = linha.emails.sac ?? ''
       f.value.admin = linha.emails.admin ?? ''
     } else {
-      semCaixas.value = 'As caixas SAC e Admin só existem para marca com conta em Marcas x redes sociais.'
+      semCaixas.value = 'As caixas SAC e Admin só existem para marca com conta em Cadastros › Marketing › Marcas x redes sociais.'
     }
   } catch (e: any) {
     semCaixas.value = `Não foi possível ler as caixas SAC e Admin: ${msgErro(e)}`
@@ -186,26 +186,23 @@ async function salvar() {
   salvando.value = true
   let mudou = false
   try {
-    // 1) As caixas SAC e Admin (a gravação da E-mails de antes): só se mudaram.
-    const linha = linhaCaixas.value
-    if (podeCaixas.value && linha && (normal(f.value.sac) !== normal(linha.emails.sac) || normal(f.value.admin) !== normal(linha.emails.admin))) {
-      await api(`/api/marca-emails/${props.marca.id}`, { method: 'PUT', body: { sac: normal(f.value.sac) || null, admin: normal(f.value.admin) || null } })
-      mudou = true
-    }
-    // 2) Empresa e Site: a gravação de Marcas, só o campo mexido.
+    // 1) Empresa, Site e "+ Incluir caixa": a gravação de Marcas, um PATCH só com o que mudou. Vai ANTES
+    //    das caixas: a lista E-mail que a janela tem é a de agora (o PUT das caixas muda a lista no servidor).
     if (podeMarca.value) {
-      const corpo: Record<string, string | null> = {}
+      const corpo: Record<string, unknown> = {}
       if ((f.value.company_id || null) !== (props.marca.company_id || null)) corpo.company_id = f.value.company_id || null
       if (site !== (props.marca.site ?? '')) corpo.site = site || null
+      if (nova && props.emails !== undefined && !props.emails.some((e) => normal(e) === nova)) corpo.emails = [...props.emails, nova]
       if (Object.keys(corpo).length) {
         await api(`/api/marcas/${props.marca.id}`, { method: 'PATCH', body: corpo })
         mudou = true
       }
-      // 3) + Incluir caixa: outro e-mail na lista E-mail (a lista inteira vai).
-      if (nova && props.emails !== undefined && !props.emails.some((e) => normal(e) === nova)) {
-        await api(`/api/marcas/${props.marca.id}`, { method: 'PATCH', body: { emails: [...props.emails, nova] } })
-        mudou = true
-      }
+    }
+    // 2) As caixas SAC e Admin (a gravação da E-mails de antes): só se mudaram.
+    const linha = linhaCaixas.value
+    if (podeCaixas.value && linha && (normal(f.value.sac) !== normal(linha.emails.sac) || normal(f.value.admin) !== normal(linha.emails.admin))) {
+      await api(`/api/marca-emails/${props.marca.id}`, { method: 'PUT', body: { sac: normal(f.value.sac) || null, admin: normal(f.value.admin) || null } })
+      mudou = true
     }
     editando.value = false
   } catch (e: any) {
