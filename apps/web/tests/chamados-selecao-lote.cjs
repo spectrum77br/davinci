@@ -76,6 +76,7 @@ const AUTO = {
   useAuthStore: () => ({ user: G.user }),
   useCan: (r, a) => Vue.computed(() => G.user?.role === 'admin' || G.user?.permissions?.[r]?.[a] === true),
   useRoute: () => ({ query: {} }),
+  useRouter: () => ({ replace: async () => {} }), // M-830: a aba do administrador vai para o endereço
 }
 function componente(rel) {
   const fonte = ler(rel)

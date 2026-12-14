@@ -62,6 +62,7 @@ const AUTO = {
   useAuthStore: () => ({ user: G.user }),
   useCan: () => Vue.computed(() => true),
   useRoute: () => ({ query: {} }),
+  useRouter: () => ({ replace: async () => {} }), // M-830: a aba do administrador vai para o endereço
 }
 const fontePainel = ler('../components/ChamadosPainel.vue')
 function componente(rel) {

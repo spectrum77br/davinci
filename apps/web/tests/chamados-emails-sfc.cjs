@@ -54,7 +54,7 @@ function requerer(nome) {
   }
   return require(nome)
 }
-const AUTO = ['ref', 'computed', 'reactive', 'watch', 'nextTick', 'onBeforeUnmount', 'onMounted', 'useApi', 'useToasts', 'useAuthStore', 'useCan', 'useRoute']
+const AUTO = ['ref', 'computed', 'reactive', 'watch', 'nextTick', 'onBeforeUnmount', 'onMounted', 'useApi', 'useToasts', 'useAuthStore', 'useCan', 'useRoute', 'useRouter']
 async function montar(g) {
   const mod = { exports: {} }
   const valores = {
@@ -65,6 +65,7 @@ async function montar(g) {
     useAuthStore: () => ({ user: g.user }),
     useCan: (r, a) => Vue.computed(() => g.user?.role === 'admin' || g.user?.permissions?.[r]?.[a] === true),
     useRoute: () => ({ query: {} }),
+  useRouter: () => ({ replace: async () => {} }), // M-830: a aba do administrador vai para o endereço
   }
   new Function('require', 'module', 'exports', ...AUTO, transpile(script.content))(
     requerer, mod, mod.exports, ...AUTO.map((n) => valores[n]),
