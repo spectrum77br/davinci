@@ -20,6 +20,8 @@ const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
 const { registrarTopo, nav, ler, transpile } = require('./topo-cadastros.cjs')
+// M-856 (Prévia 152): a peça do Símbolo de verdade.
+const { pecaSimbolo } = require('./simbolo-peca.cjs')
 
 const ROTA = '/api/redes-sociais-cadastro'
 const SEIS = [
@@ -94,7 +96,9 @@ const rede = (codigo, nome, ordem, extra = {}) => ({ id: `id-${codigo}`, codigo,
 async function paginaNova({ perms = { view: true, edit: true, delete: true }, user = { role: 'admin', status: 'active' }, recusar = null } = {}) {
   const chamadas = []
   const contas = { instagram: 3, youtube: 2, twitter: 1 }
-  const servidor = { redes: SEIS.map(([c, n], i) => rede(c, n, i + 1, { contas: contas[c] || 0 })), recusar, recusaGravar: null }
+  // M-856: Instagram e Facebook com o desenho da Caixa (carga do servidor, M-855); as outras sem.
+  const simbolos = { instagram: '/api/publico/rede/id-instagram/simbolo?v=1', facebook: '/api/publico/rede/id-facebook/simbolo?v=1' }
+  const servidor = { redes: SEIS.map(([c, n], i) => rede(c, n, i + 1, { contas: contas[c] || 0, simbolo: simbolos[c] ?? null })), recusar, recusaGravar: null, versao: 1 }
   const api = async (url, { method = 'GET', body } = {}) => {
     chamadas.push([method, url, ...(body ? [structuredClone(body)] : [])])
     if (servidor.recusar) throw servidor.recusar
@@ -103,6 +107,13 @@ async function paginaNova({ perms = { view: true, edit: true, delete: true }, us
     if (method === 'POST' && url === ROTA) {
       const r = rede(body.nome.toLowerCase(), body.nome, servidor.redes.length + 1)
       servidor.redes.push(r)
+      return structuredClone(r)
+    }
+    // M-856: o símbolo (PUT multipart troca, DELETE tira) devolve a rede com o endereço novo.
+    const sm = /^\/api\/redes-sociais-cadastro\/(id-[a-z_]+)\/simbolo$/.exec(url)
+    if (sm && (method === 'PUT' || method === 'DELETE')) {
+      const r = servidor.redes.find((x) => x.id === sm[1])
+      r.simbolo = method === 'PUT' ? `/api/publico/rede/${r.id}/simbolo?v=${++servidor.versao}` : null
       return structuredClone(r)
     }
     const m = /^\/api\/redes-sociais-cadastro\/(id-[a-z_]+)$/.exec(url)
@@ -147,6 +158,7 @@ async function paginaNova({ perms = { view: true, edit: true, delete: true }, us
     app.config.warnHandler = () => {}
     registrarTopo(app, { user, rota: '/cadastros/redes-sociais-cadastro' })
     for (const [nome, c] of Object.entries(COMPONENTES_LOTE)) app.component(nome, c)
+    app.component('SimboloTrocarTirar', pecaSimbolo({ api }))
     app.component('Button', { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('button', { 'data-acao': attrs['data-acao'], disabled: attrs.disabled }, slots.default?.()) })
     return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
   }
@@ -186,6 +198,69 @@ const contagem = (h) => texto(/data-contador>([\s\S]*?)<\/span>/.exec(h)[1]).rep
       assert.match(tr, /class="cursor-pointer"/, 'quem edita clica na linha')
     }
     assert.doesNotMatch(nova.tpl.replace(/<!--[\s\S]*?-->/g, ''), /#[0-9a-fA-F]{3,6}\b|rgb\(|text-white/, 'cores só pelo tema')
+  }
+
+  // ─────────────── M-856: o Símbolo (a peça de verdade), antes do Nome
+  {
+    const t = await paginaNova()
+    let h = await t.html()
+    const celulas = (x) => Object.fromEntries([...tabela(x).matchAll(/<tr\b[^>]*data-linha="([a-z_]+)"[^>]*>([\s\S]*?)<\/tr>/g)]
+      .map((m) => [m[1], (/data-celula="simbolo"[^>]*>([\s\S]*?)<\/td>/.exec(m[2]) || [])[1]]))
+    let c = celulas(h)
+    // (1)/(2) Instagram e Facebook com o desenho (carga do S): imagem 22×22 + Trocar + Tirar.
+    for (const r of ['instagram', 'facebook']) {
+      assert.match(c[r], new RegExp(`<img src="/api/publico/rede/id-${r}/simbolo\\?v=1"[^>]*style="width:22px;height:22px;"`), r)
+      assert.equal(texto(c[r]), 'Trocar Tirar', `${r}: Trocar e Tirar, sem ponto`)
+    }
+    // Sem símbolo: "—" + Trocar.
+    for (const r of ['twitter', 'tiktok', 'youtube', 'shopee']) assert.equal(texto(c[r]), '— Trocar', r)
+    // O cabeçalho 11px negrito vem da .tabela-padrao; Símbolo e Nome à esquerda.
+    assert.match(tabela(h), /<th class="h-\[34px\] whitespace-nowrap px-2 py-\[5px\] text-left" data-coluna="simbolo">Símbolo<\/th>/)
+    assert.match(tabela(h), /<td class="h-\[34px\] whitespace-nowrap px-2 py-0 text-left" data-celula="simbolo">/)
+    // (3) Trocar na TikTok: PUT na rota do S e relê (imagem nova na hora); Tirar volta ao "—".
+    const tk = t.p.visiveis.find((r) => r.codigo === 'tiktok')
+    const n = t.chamadas.length
+    // (o PUT em si é da peça: tests/simbolo-trocar-tirar-m856.cjs; aqui, o que a tela faz com o `trocou`)
+    t.servidor.redes.find((r) => r.id === tk.id).simbolo = '/api/publico/rede/id-tiktok/simbolo?v=9'
+    await t.p.aoMudarSimbolo()
+    assert.deepEqual(t.chamadas.slice(n), [['GET', ROTA]], 'depois do Trocar, relê a lista')
+    c = celulas(await t.html())
+    assert.match(c.tiktok, /src="\/api\/publico\/rede\/id-tiktok\/simbolo\?v=9"/)
+    assert.equal(texto(c.tiktok), 'Trocar Tirar')
+    // A recusa: aviso vermelho no alto (a imagem antiga fica).
+    t.p.aoRecusarSimbolo('A imagem passa de 200 KB. Envie uma menor.')
+    h = await t.html()
+    assert.match(h, /role="alert"[^>]*>[\s\S]*A imagem passa de 200 KB\. Envie uma menor\./)
+    // (4) O Trocar e o Tirar não abrem a janela (a peça para o clique; a célula não tem @click próprio).
+    assert.doesNotMatch(h, /data-janela="cadastro"/)
+    assert.match(nova.tpl, /<td class="h-\[34px\] whitespace-nowrap px-2 py-0 text-left" data-celula="simbolo">\s*<SimboloTrocarTirar/)
+    assert.match(nova.tpl, /:rota="rotaSimbolo\(r\)"/)
+    assert.ok(nova.codigo.includes('`${ROTA}/${r.id}/simbolo`'), 'a rota do símbolo da M-855')
+    // A rede incluída entra no lugar dela (A–Z) com "—" + Trocar.
+    t.p.abrirCadastro()
+    t.p.cadNome = 'Teste'
+    await t.p.salvarCadastro()
+    h = await t.html()
+    assert.deepEqual(nomesDe(h), ['Facebook', 'Instagram', 'Shopee Vídeo', 'Teste', 'TikTok', 'X (Twitter)', 'YouTube'], '(3) Teste entre Shopee Vídeo e TikTok')
+    assert.equal(texto(celulas(h).teste), '— Trocar')
+  }
+  {
+    // (8) Quem só vê: a imagem, sem Trocar e Tirar.
+    const t = await paginaNova({ perms: { view: true } })
+    const h = await t.html()
+    assert.doesNotMatch(tabela(h), /data-acao="trocar"|data-acao="tirar"|type="file"/)
+    assert.match(tabela(h), /<img src="\/api\/publico\/rede\/id-instagram\/simbolo\?v=1"/)
+  }
+  {
+    // Excel: só o Nome, em A–Z.
+    const t = await paginaNova()
+    let csv = null
+    const BlobReal = global.Blob
+    global.Blob = class { constructor(partes) { csv = partes.join('') } }
+    try { t.p.baixarExcel() } finally { global.Blob = BlobReal }
+    assert.equal(csv, '\uFEFF"Nome"\n"Facebook"\n"Instagram"\n"Shopee Vídeo"\n"TikTok"\n"X (Twitter)"\n"YouTube"')
+    // O GET de sempre: a tela não manda ordenar (a ordem do servidor segue a das colunas).
+    assert.deepEqual(t.chamadas, [['GET', ROTA]])
   }
 
   // ─────────────── + Incluir, renomear (clicar na linha) e a frase do servidor na recusa

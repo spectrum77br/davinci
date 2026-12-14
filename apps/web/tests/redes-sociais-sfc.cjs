@@ -557,6 +557,7 @@ const exportsForTest = `return {
   conexaoPlataformaLabel, contaExternaId,
   formDeLoja, redeDeLoja, lojasShopee, shopeeAut, partnerId, partnerKey, partnerKeyVisible, autorizando, shopeeAutErr,
   abrirShopee, fecharShopee, autorizarShopee, liberando, liberarShopee,
+  alternarAtendimento, atendimentoGravando, formAtendimento, DICA_ATENDIMENTO,
 }`
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const factory = new AsyncFunction(
@@ -626,7 +627,7 @@ const conexaoDireta = () => ({
 
 async function page({
   canEdit = true, marcas = [marcaRef()], contas = [rede()], confirmAnswer = true, postError = null,
-  conexaoResp = conexaoDireta, conectarError = null, query = {}, iniciarError = null,
+  conexaoResp = conexaoDireta, conectarError = null, query = {}, iniciarError = null, marcaPatchError = null,
 } = {}) {
   const calls = []
   const timers = []
@@ -689,6 +690,7 @@ async function page({
     }
     if (opts?.method === 'DELETE') return Promise.resolve(null)
     if (opts?.method === 'PATCH' && url.startsWith('/api/redes-sociais/marca/')) {
+      if (marcaPatchError) return Promise.reject(marcaPatchError)
       // MarcaSocialPatch → MarcaRef: fone só dígitos, senha vira has_sac_senha.
       const m = marcas.find((x) => `/api/redes-sociais/marca/${x.id}` === url)
       assert.ok(m, `marca conhecida: ${url}`)
@@ -1373,7 +1375,77 @@ async function run() {
   }
 }
 
-run().then(() => {
+// M-856 (Prévia 152): a coluna Atendimento (a flag das REDES da marca) logo depois da Marca.
+async function atendimentoM856() {
+  // O desenho: a coluna logo depois da Marca, antes do Fone / WhatsApp; a caixinha centralizada (a
+  // .tabela-padrao centraliza), na cor do tema, com a dica; a célula para o clique.
+  const thead = tpl.slice(tpl.indexOf('<thead'), tpl.indexOf('</thead>'))
+  assert.ok(thead.indexOf('>Marca<') < thead.indexOf('>Atendimento<') && thead.indexOf('>Atendimento<') < thead.indexOf('Fone / WhatsApp'))
+  assert.match(thead, /<th class="px-2 py-2 w-\[96px\] min-w-\[96px\]" :title="DICA_ATENDIMENTO" data-coluna="atendimento">Atendimento<\/th>/)
+  assert.match(tpl, /<td class="px-2 py-1\.5" data-celula="atendimento" @click\.stop>\s*<input\s+type="checkbox"\s+class="size-4 align-middle accent-primary disabled:opacity-50"/)
+  assert.match(tpl, /:disabled="!canEdit \|\| atendimentoGravando !== null"/, 'sem permissão: desligada')
+  const corpo = tpl.slice(tpl.indexOf('<tbody>'), tpl.indexOf('</tbody>'))
+  assert.ok(corpo.indexOf('data-celula="atendimento"') < corpo.indexOf("inlineClass(row.marca.id, 'sac_fone'"), 'a célula antes do Fone')
+  // Clicar grava na hora (PATCH da marca, só a flag), sem reler a tabela.
+  {
+    const { state: s, calls, marcas } = await page({ marcas: [marcaRef({ atendimento: false })] })
+    assert.equal(s.DICA_ATENDIMENTO, 'Marcada: as redes desta marca aparecem na Caixa do Atendimento.')
+    const row = s.grid.value.rows[0]
+    await s.alternarAtendimento(row, true)
+    assert.deepEqual(patches(calls).map((c) => [c.url, c.opts.body]), [['/api/redes-sociais/marca/m1', { atendimento: true }]])
+    assert.equal(row.marca.atendimento, true)
+    assert.equal(marcas[0].atendimento, true)
+    assert.equal(calls.filter((c) => c.url === '/api/redes-sociais/grid').length, 1, 'não relê a tabela')
+    await s.alternarAtendimento(row, false)
+    assert.deepEqual(patches(calls).at(-1).opts.body, { atendimento: false })
+    assert.equal(row.marca.atendimento, false)
+  }
+  // Recusa: volta ao que era e a frase em vermelho.
+  {
+    const erro = Object.assign(new Error('x'), { data: { detail: { code: 'forbidden', mensagem: 'Sem permissão para mudar o Atendimento.' } } })
+    const { state: s } = await page({ marcas: [marcaRef({ atendimento: true })], marcaPatchError: erro })
+    const row = s.grid.value.rows[0]
+    const caixa = { checked: false }
+    await s.alternarAtendimento(row, false, caixa)
+    assert.equal(row.marca.atendimento, true, 'volta ao que era')
+    assert.equal(caixa.checked, true, 'a caixinha também')
+    assert.equal(s.error.value, 'Sem permissão para mudar o Atendimento.')
+    assert.equal(s.atendimentoGravando.value, null)
+  }
+  // (8) Sem permissão: nem chama (e a caixinha volta).
+  {
+    const { state: s, calls } = await page({ canEdit: false, marcas: [marcaRef({ atendimento: false })] })
+    const caixa = { checked: true }
+    await s.alternarAtendimento(s.grid.value.rows[0], true, caixa)
+    assert.equal(patches(calls).length, 0)
+    assert.equal(caixa.checked, false)
+  }
+  // Janela da conta: o campo Atendimento mostra a flag da marca escolhida e grava junto do Salvar só se mudou.
+  {
+    const { state: s, calls } = await page({ marcas: [marcaRef({ atendimento: true }), marcaRef({ id: 'm2', nome: 'Locagil', slug: 'locagil', atendimento: false })] })
+    s.openCreate('m1')
+    await settle()
+    assert.equal(s.formAtendimento.value, true)
+    s.form.value.marca_id = 'm2'
+    await settle()
+    assert.equal(s.formAtendimento.value, false, 'troca com a marca')
+    s.form.value.conta = 'locagil_ig'
+    await s.saveRede()
+    assert.ok(!patches(calls).some((c) => c.url.startsWith('/api/redes-sociais/marca/')), 'sem mudar a flag, nada na marca')
+    s.openCreate('m2')
+    await settle()
+    s.formAtendimento.value = true
+    s.form.value.conta = 'locagil_fb'
+    await s.saveRede()
+    assert.deepEqual(patches(calls).filter((c) => c.url.startsWith('/api/redes-sociais/marca/')).map((c) => [c.url, c.opts.body]),
+      [['/api/redes-sociais/marca/m2', { atendimento: true }]])
+  }
+  assert.match(tpl, /<Label>Marca \*<\/Label>[\s\S]{0,600}data-campo="atendimento"/, 'o campo logo depois da Marca')
+  // (9) A flag da Marcas x sites (`atendimento_sites`) nunca é mandada daqui.
+  assert.doesNotMatch(script.replace(/\/\/.*$/gm, ""), /atendimento_sites/)
+}
+
+run().then(() => atendimentoM856()).then(() => {
   console.log('PASS: SFC parse + template compile; higiene de senha, do token e da partner key; helpers puros; script setup com api falso (grid, inline PATCH /marca, senha da marca, modal da conta, guia, publicação automática: conectar/escolher conta/desconectar e tetos por conta; Shopee Vídeo: loja, autorizar, volta e desconectar)')
 }).catch((e) => {
   console.error(e)
