@@ -14,7 +14,7 @@ DOWNGRADE: para e avisa se houver envio gravado (perderia a ligação com o Melh
 `SET LOCAL lock_timeout`: a chave estrangeira pega um lock curto em `users`.
 
 Revision ID: 0645_melhor_envio_envios
-Revises: 0632_pricing_tarefas_juridico
+Revises: 0636_chamados_valor_cobrado
 Create Date: 2026-12-13
 """
 # ruff: noqa: S608  (o schema é constante do módulo)
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0645_melhor_envio_envios"
-down_revision: str | None = "0632_pricing_tarefas_juridico"
+down_revision: str | None = "0636_chamados_valor_cobrado"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
