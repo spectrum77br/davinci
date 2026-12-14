@@ -48,7 +48,7 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 // some no pedido cuja etiqueta a pessoa não imprime (`restrita`: algum item de outro armazém ou equipe), como no
 // Controle de Estoque.
 const PV_CONSULTA_ROTA='/api/pedidos-consulta/lista';
-const PV_CONSULTA=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao']);
+const PV_CONSULTA=new Set(['data','cliente','total','situacao','status','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao','devolucao']);
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele). M-817 (12/12/2026): a Etiqueta
 // saiu do Layout e virou o filtro Etiqueta da barra.
 const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio']);
@@ -245,10 +245,14 @@ const pvColumns=[
  // mostra (pvReembolsoEnsure, abaixo) e não entra em conta nenhuma (Total, margem, relatórios). Não é o
  // "Reembolso cliente" nem o "Reembolso (R$)" da Prévia 123, que são outras colunas.
  ['reembolso','Reembolso',96,'','devolucao'],['chamado','Chamado',104,'','devolucao'],['video_devolucao','Vídeo devolução',116,'','devolucao'],
+ // M-836 (Devolução → Pedidos, parte D de 8, prévia aprovada pelo dono em 13/12/2026): "Devolução", depois do Vídeo
+ // devolução: o botão amarelo "Iniciar" no pedido em Aguardando Devolução (para quem pode mudar a situação), a data da
+ // devolução salva, ou "—". Ligada por padrão e só da tela (pedidos2-devolucao.js: a célula e a janela).
+ ['devolucao','Devolução',104,'','devolucao'],
 ].map(([key,label,width,head,grupo])=>({key,label,width,head:head||label,grupo}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
-const pvDefault=new Set(['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','plataforma','conta','imprimir']);
-const PV_SO_NA_TELA=new Set(['status','envio','localizacao','logistica','corte','imprimir','impressao','video_envio','video_devolucao','nota']);
+const pvDefault=new Set(['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','plataforma','conta','imprimir','devolucao']);
+const PV_SO_NA_TELA=new Set(['status','envio','localizacao','logistica','corte','imprimir','impressao','video_envio','video_devolucao','nota','devolucao']);
 // M-469 (04/12/2026): o Layout, a tabela e o Excel na ordem da pessoa (app.js, ordemLista), arrastando a linha no Layout;
 // a de fábrica é a de pvColumns. Caixinha e Pedido marketplace ficam parados. A escolha fica neste navegador.
 // M-786: a coluna só troca de lugar com outra do MESMO grupo, e a ordem dos grupos é fixa. A ordem guardada (a
@@ -552,7 +556,8 @@ const pvEnvioDica=e=>e.fonte==='cadastro'?`${e.nome}: pelo cadastro da conta (a 
 // colunas ligada. Os da leitura anterior ficam na tela até a nova chegar. Só leitura: salvar o vídeo
 // continua nas telas de origem. Sem a rota (API antiga ou fora do ar), as células ficam em "—" com o
 // motivo na dica, e a Etiqueta segue com a palavra dela.
-const PV_EXP_COLUNAS=['imprimir','etiqueta','impressao','corte','video_envio','video_devolucao'];
+// M-836: e a Devolução (a data da devolução salva e, para a resposta inteira, `pode_iniciar`: o botão Iniciar).
+const PV_EXP_COLUNAS=['imprimir','etiqueta','impressao','corte','video_envio','video_devolucao','devolucao'];
 const PV_EXP_ERRO='Não foi possível ler este dado agora.';
 let pvExp={key:'',state:'',pedidos:{},seq:0};
 function pvExpEnsure(){
@@ -568,7 +573,7 @@ function pvExpEnsure(){
  davinciPost('/api/pedidos-venda/expedicao',{numeros}).then(d=>{
   if(seq!==pvExp.seq)return;
   if(!d||typeof d.pedidos!=='object'||!d.pedidos)throw new Error('formato');
-  pvExp={...pvExp,state:'ok',pedidos:d.pedidos};
+  pvExp={...pvExp,state:'ok',pedidos:d.pedidos,podeIniciar:d.pode_iniciar===true};
  }).catch(()=>{if(seq===pvExp.seq)pvExp={...pvExp,state:'erro',pedidos:{}};})
  .finally(()=>{if(seq===pvExp.seq&&pvOnList())pvRender();});
 }
@@ -1303,6 +1308,7 @@ function pvCell(c,s,key){
    return `<td title="${esc(pvCorteDica(x,atrasado))}"${atrasado?' data-pv-corte-atrasado':''}>${atrasado?`<span class="pv-linha pv-log-grave">${texto}</span>`:texto}</td>`;
   }
   case 'video_envio':case 'video_devolucao':return pvVideoCell(s,c.key);
+  case 'devolucao':return typeof pvDevolucaoCell==='function'?pvDevolucaoCell(s):`<td>${pvDash}</td>`;
   case 'nota':return pvNfCell(s);
   case 'logistica':{
    const grupos=pvGruposDoPedido(s);

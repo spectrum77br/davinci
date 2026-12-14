@@ -1303,6 +1303,37 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pm-fin-dialog .pm-fin-campo input:not([type=checkbox]){height:28px;min-height:28px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font-size:12px;line-height:16px;box-shadow:none}
 .pm-fin-dialog .pm-fin-opcoes{max-height:120px;overflow:auto}
 .pm-fin-dialog .p2-dialog-error{margin-top:10px}
+/* M-836 (13/12/2026): a coluna Devolução da Pedidos (o botão amarelo "Iniciar") e a janela "Devolução do pedido N", no
+   molde do Finalizar manutenção (as classes pm-fin-* de cima) */
+.pv-grid .pv-col-devolucao{width:104px}
+.pv-grid>tbody>tr>td.pv-devolucao{padding-top:0;padding-bottom:0}
+.pv-grid .pv-devolucao-iniciar{display:flex;align-items:center;justify-content:center;width:100%;height:20px;min-height:20px;margin:0;padding:1px 8px;border:.75px solid rgb(234,179,8);border-radius:4px;background:rgb(254,240,138);color:rgb(113,63,18);font:inherit;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap;box-shadow:none;cursor:pointer}
+.pv-grid .pv-devolucao-iniciar:hover{background:rgb(253,224,71);filter:none}
+.product-supplier-dialog.pm-fin-dialog.pdv-dialog{width:min(1080px,calc(100vw - 48px))}
+.pdv-dialog .pdv-corpo{display:grid;gap:12px}
+.pdv-dialog .pdv-topo{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 16px;align-items:start}
+.pdv-dialog .pdv-campo>span{font-weight:500;color:rgb(55,65,81)}
+.pdv-dialog .pdv-campo select,.pdv-dialog .pdv-campo input:not([type=checkbox]){height:28px;min-height:28px;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;font-size:12px;line-height:16px;box-shadow:none}
+.pdv-dialog .pdv-video-link{align-self:start;font-size:12px}
+.pdv-dialog .pdv-tabela td{vertical-align:top}
+.pdv-dialog .pdv-detalhe{min-width:300px}
+.pdv-dialog .pdv-caixas-col{flex-direction:column;align-items:flex-start;gap:4px}
+.pdv-dialog .pdv-linha{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0 0 6px}
+.pdv-dialog .pdv-servicos{display:grid;gap:4px;margin:0 0 6px}
+.pdv-dialog .pdv-serv{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.pdv-dialog .pdv-serv-valor{display:inline-flex;align-items:center;gap:4px;color:rgb(55,65,81)}
+.pdv-dialog .pdv-serv-valor input{width:84px;height:24px;min-height:24px;padding:0 6px;border:1px solid rgb(209,213,219);border-radius:4px;font-size:12px;text-align:right;box-shadow:none}
+.pdv-dialog .pdv-falta-item{color:rgb(185,28,28);font-weight:500}
+.pdv-dialog .pdv-falta-item[hidden]{display:none}
+.pdv-dialog .pdv-efeito{margin:2px 0 0;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.pdv-dialog .pdv-produto{color:rgb(15,23,41)}
+.pdv-dialog .pdv-ao-salvar{padding:8px 12px;border:1px solid rgb(229,231,235);border-radius:6px;background:var(--tema-50)}
+.pdv-dialog .pdv-ao-salvar h3{margin:0 0 4px;font-size:12px;font-weight:600;line-height:16px;color:rgb(15,23,41)}
+.pdv-dialog .pdv-ao-salvar ul{margin:0;padding-left:16px;display:grid;gap:2px}
+.pdv-dialog .form-footer{align-items:center}
+.pdv-dialog .pdv-falta{margin-right:auto;font-size:12px;line-height:16px;color:rgb(185,28,28)}
+.pdv-produto-dialog .p2-novo-grupo[data-novo-grupo=armazem] .pm-fin-caixa{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:400}
+.pdv-produto-dialog .p2-novo-grupo[data-novo-grupo=armazem] input[type=checkbox]{width:16px;height:16px;min-height:16px;margin:0;accent-color:var(--tema-caixa)}
 .pm-fin-dialog .form-footer{gap:8px;margin-top:16px}
 .pm-fin-dialog .form-footer button{display:inline-flex;align-items:center;justify-content:center;height:28px;min-height:28px;padding:0 12px;border-radius:8px;font-size:12px;font-weight:500;line-height:16px;box-shadow:none}
 .pm-fin-dialog .form-footer button.secondary{border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41)}
