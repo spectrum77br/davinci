@@ -6,6 +6,7 @@
 - a prévia não grava; o lançar cria UMA conta a pagar e liga as peças;
 - é dinheiro: peça nunca em duas contas (2 vezes, 2 abas ao mesmo tempo, 2 cliques com a mesma
   chave); recusa = nada gravado; o total que a pessoa não viu não é lançado;
+- excluir a devolução de uma peça já paga é recusado em todas as lixeiras;
 - excluir a conta (uma ou várias) solta as peças e limpa a data; mudar o Valor não quebra nada;
 - a lista (M-866): o que pode, o que foi lançado, e nada disso para quem não é administrador;
 - a migration 0649 sobe igual ao modelo e desce (e para se houver peça lançada).
@@ -35,12 +36,14 @@ from app.models import (
     Base,
     BlingOrder,
     CentroCusto,
+    Chamado,
     ConfiguracaoSegura,
     Devolution,
     HistoricoAlteracao,
     UserRole,
 )
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.routers.devolutions import _trava_do_remover
 from app.security.jwt import issue_session_token
 from app.services import erp_acesso, financeiro_lancar, financeiro_regras
 from app.services import manutencao_financeiro as svc
@@ -74,7 +77,14 @@ def _estoque(monkeypatch):
 async def _limpar(db):
     async def limpar():
         await db.rollback()
-        for modelo in (Devolution, BlingOrder, FinanceiroConta, FinanceiroAgente, CentroCusto):
+        for modelo in (
+            Chamado,
+            Devolution,
+            BlingOrder,
+            FinanceiroConta,
+            FinanceiroAgente,
+            CentroCusto,
+        ):
             await db.execute(delete(modelo))
         await db.execute(
             delete(ConfiguracaoSegura).where(ConfiguracaoSegura.chave.like("financeiro_regras:%"))
@@ -642,6 +652,86 @@ async def test_conta_apagada_por_fora_tambem_solta(client, admin, db, fornecedor
     assert (
         await client.post(ROTA, json=_corpo([id_], fornecedor), headers=_chave())
     ).status_code == 201
+
+
+# ================================================================ excluir a devolução já paga
+
+
+FRASE_PAGA = (
+    "A peça do pedido P1 já está numa conta a pagar. O lançamento NÃO foi excluído: exclua antes a "
+    "conta em Financeiro › Contas."
+)
+
+
+async def test_lixeiras_nao_excluem_a_peca_ja_paga(client, admin, db, fornecedor):
+    """Excluída, a mesma devolução seria lançada de novo e entraria em outra conta. Vale para a
+    lixeira da Devolução, a da lista e a do chamado, antes de mexer na situação do pedido."""
+    (id_,) = await _gravar(db, _peca("P1", _brt(12, 12), pedido_bling="913401"))
+    chamado = Chamado(
+        pedido_bling="913401", conta="x", plataforma="ml", origem="devolucao", canal="manual"
+    )
+    db.add(chamado)
+    await db.commit()
+    conta = (await client.post(ROTA, json=_corpo([id_], fornecedor), headers=_chave())).json()
+    corpo = {"devolucoes": [id_], "situacao": "Resolvido"}
+    for r in (
+        await client.delete(f"/api/devolutions/{id_}"),
+        await client.post(f"/api/chamados/{chamado.id}/excluir", json=corpo),
+    ):
+        assert _recusa(r, 409, "lancada_no_financeiro") == FRASE_PAGA
+    d = await db.get(Devolution, UUID(id_), populate_existing=True)
+    assert _trava_do_remover(d) == FRASE_PAGA, "a janela da lista já diz o motivo"
+    assert await db.get(Chamado, chamado.id, populate_existing=True) is not None
+    assert d.financeiro_conta_id == UUID(conta["conta_id"])
+    # Sem a conta, a lixeira volta a excluir.
+    assert (await client.delete(f"{CONTAS}/{conta['conta_id']}")).status_code == 204
+    assert (await client.delete(f"/api/devolutions/{id_}")).status_code == 200
+    assert await _ligadas(db) == {}
+
+
+async def test_excluir_a_devolucao_e_lancar_ao_mesmo_tempo(client, admin, db, fornecedor):
+    """Ou a peça é lançada e a lixeira recusa, ou ela sai e o lançar não a acha. Nunca uma conta
+    sem a peça."""
+    for n in range(6):
+        (id_,) = await _gravar(db, _peca(f"P{n}", _brt(12, 12), pedido_bling=f"91350{n}"))
+        tarefas = [
+            client.post(ROTA, json=_corpo([id_], fornecedor), headers=_chave()),
+            client.delete(f"/api/devolutions/{id_}"),
+        ]
+        if n % 2:
+            tarefas.reverse()
+        rs = await asyncio.gather(*tarefas)
+        lancar, excluir = rs[::-1] if n % 2 else rs
+        assert (lancar.status_code, excluir.status_code) in {(201, 409), (404, 200)}, (
+            lancar.text,
+            excluir.text,
+        )
+        contas, ligadas = await _contas(db), await _ligadas(db)
+        assert {c.id for c in contas} == {c for c in ligadas.values() if c}
+        assert len(contas) == len([c for c in ligadas.values() if c])
+
+
+async def test_peca_que_voltou_para_o_tecnico_nao_entra_na_conta(client, admin, db, fornecedor):
+    """Finalizada e de volta à situação Manutenção: a data da primeira vez não vale."""
+    (id_,) = await _gravar(
+        db,
+        _peca(
+            "P1",
+            _brt(12, 12),
+            condicao_produto=None,
+            peca_situacao_id=84677,
+            estoque_conferir_action="manutencao_davinci",
+        ),
+    )
+    d = await db.get(Devolution, UUID(id_), populate_existing=True)
+    assert (svc.finalizado_em(d), svc.pode_lancar(d)) == (None, False)
+    r = await client.post(ROTA, json=_corpo([id_], fornecedor), headers=_chave())
+    _recusa(r, 409, "nao_finalizada")
+    assert await _contas(db) == []
+    d.peca_situacao_id = 545902  # Resolvido
+    await db.commit()
+    r = await client.post(ROTA, json=_corpo([id_], fornecedor), headers=_chave())
+    assert r.status_code == 201, r.text
 
 
 # ================================================================ a lista (M-866)

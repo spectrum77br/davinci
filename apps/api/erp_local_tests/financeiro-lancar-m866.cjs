@@ -155,6 +155,20 @@ test('M-866: no answer or 5xx — the phrase stays in the window and the resend 
  assert.deepEqual([e.lancou.length,e.recusou.length],[1,0]);
  e.abrir();await settle();e.escolher();e.ir().click();await settle();
  assert.equal(new Set(e.chamadas(LANCAR).map(c=>c.chave)).size,2);
+ // Fechar sem saber se gravou: quem abriu relê a lista. Fechar depois de uma recusa certa, não.
+ e.s.resp[`POST ${LANCAR}`]=['cai'];e.abrir();await settle();e.escolher();e.ir().click();await settle();
+ assert.equal(e.recusou.length,0,'com a janela aberta, ainda dá para reenviar');
+ e.q('[data-fin-lancar-cancelar]').click();assert.deepEqual([e.j(),e.recusou.length,e.lancou.length],[null,1,2]);
+ e.s.resp[`POST ${LANCAR}`]=[[422,{detail:{code:'vencimento',message:'Escolha o vencimento.'}}]];e.abrir();await settle();e.escolher();e.ir().click();await settle();
+ e.q('[data-fin-lancar-cancelar]').click();assert.equal(e.recusou.length,1);
+});
+
+test('M-866: o que a pessoa escreve na regra enquanto a janela relê não se perde: fica escrito e o Lançar espera o Salvar regra', async()=>{
+ const e=await setup();e.escolher();e.type(e.regra('prazo_dias'),'5');
+ e.f.hold(PREVIA);e.salvar().click();await settle();
+ assert.equal(e.q('[data-fin-lancar-salva]').hidden,false);e.type(e.regra('no_prazo'),'12');
+ e.f.release(PREVIA);await settle();
+ assert.deepEqual([e.regra('prazo_dias').value,e.regra('no_prazo').value,e.ir().disabled,e.falta()],['5','12',true,'Salve a regra antes de lançar.']);
 });
 
 test('M-866: the refusals — total_mudou redoes the preview and waits for a new OK; a 409/404 of the rows tells who opened the window and nothing closes; a 422 and a 403 only show', async()=>{

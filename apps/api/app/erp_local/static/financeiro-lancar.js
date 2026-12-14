@@ -9,7 +9,8 @@
 //   colunas:[{chave,rotulo,tipo:'texto'|'data'|'datahora'|'inteiro'|'valor',direita}],
 //   mostrarCentro:true,nota:'Ao lançar: …',
 //   aoLancar(resposta),                       lançou, a janela já fechou
-//   aoRecusar(erro)})                         a peça já não pode (409 menos total_mudou, ou 404): a janela fica, com a frase
+//   aoRecusar(erro)})                         a peça já não pode (409 menos total_mudou, ou 404): a janela fica, com a frase;
+//                                             e ao fechar sem saber se gravou (sem resposta): quem abriu relê a lista
 // Devolve o <dialog>. O total mostrado é sempre o da regra SALVA: com a regra mudada e não salva, o Lançar espera.
 const FIN_LANCAR_FORNECEDORES='/api/financeiro/agentes/fornecedor',FIN_LANCAR_REGRAS='/api/financeiro/regras';
 const FIN_LANCAR_FUSO='America/Sao_Paulo';
@@ -121,10 +122,12 @@ function finLancarEscreverRegra(c,regra){
 // A prévia (as linhas, o total, o centro e a regra) e, na primeira vez, os fornecedores. `aviso` = a frase que fica na
 // janela depois de reler. A regra que a pessoa está escrevendo só é trocada pela salva quando ela não mexeu.
 async function finLancarLer(c,aviso=''){
- const seq=++c.seq,manter=finLancarRegraEscrita(c).mudou;c.lendo=true;finLancarErro(c,aviso);finLancarDesenhar(c);
+ const seq=++c.seq;c.lendo=true;finLancarErro(c,aviso);finLancarDesenhar(c);
  const [previa,fornecedores]=await Promise.allSettled([finLancarPedir('POST',c.o.rotas.previa,c.o.corpo),c.fornecedores?Promise.resolve(c.fornecedores):finLancarPedir('GET',FIN_LANCAR_FORNECEDORES)]);
  if(seq!==c.seq||!c.dialog.isConnected)return;
  c.lendo=false;
+ // O que a pessoa mudou na regra, mesmo durante a leitura, fica (e o Lançar espera o Salvar regra).
+ const manter=finLancarRegraEscrita(c).mudou;
  if(!c.fornecedores&&fornecedores.status==='fulfilled'&&Array.isArray(fornecedores.value))c.fornecedores=[...fornecedores.value].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
  finLancarFornecedores(c);
  const erro=previa.status==='rejected'?previa.reason:fornecedores.status==='rejected'?fornecedores.reason:null;
@@ -160,16 +163,19 @@ async function finLancarEnviar(c){
   if(!d.isConnected){message(err.message,true);finLancarRecusa(c,err);return;}
   // O total mudou entre a prévia e o Lançar (a regra ou as linhas): a janela mostra o de agora e espera o OK de novo.
   if(err.code==='total_mudou'){await finLancarLer(c,err.message);return;}
+  if(err.uncertain)c.incerto=err;
   finLancarErro(c,err.message);finLancarDesenhar(c);d.querySelector('[data-fin-lancar-ir]').focus();
   finLancarRecusa(c,err);return;
  }
- c.busy=false;finLancarFechar(c);
+ c.busy=false;c.incerto=null;finLancarFechar(c);
  c.o.aoLancar?.(resposta||{});
 }
 function finLancarFechar(c){
  if(c.busy||c.salvando)return;
  c.seq++;const d=c.dialog;if(finLancarAberta===c)finLancarAberta=null;
  if(d.isConnected){d.dataset.busy='';actionKeysDrop(d.dataset.idemScope);d.remove();}
+ // Fechou sem saber se gravou: quem abriu relê a lista (a peça lançada já mostra a data).
+ if(c.incerto)c.o.aoRecusar?.(c.incerto);
 }
 
 // ─── Abrir ───────────────────────────────────────────────────────────────────────────────────────
@@ -195,7 +201,7 @@ function finLancarAbrir(o){
 <p class="p2-dialog-error" role="alert" hidden></p>
 <div class="form-footer"><span class="fin-lancar-falta" role="status" data-fin-lancar-falta></span><button type="button" class="secondary" data-fin-lancar-cancelar>Cancelar</button><button type="button" data-fin-lancar-ir disabled>Lançar</button></div>`);
  d.classList.add('pm-fin-dialog','fin-lancar-dialog');d.tabIndex=-1;
- const c=finLancarAberta={o,dialog:d,previa:null,fornecedores:null,regra:null,textos:{},agente:'',vencimento:finLancarHoje(),lendo:false,salvando:false,salva:false,busy:false,seq:0};
+ const c=finLancarAberta={o,dialog:d,previa:null,fornecedores:null,regra:null,textos:{},agente:'',vencimento:finLancarHoje(),lendo:false,salvando:false,salva:false,busy:false,incerto:null,seq:0};
  // O fundo: o aperto e o clique fora da caixa da janela (o clique no recuo dela, não).
  let fora=false;
  const noFundo=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return !(r.width>0&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom);};

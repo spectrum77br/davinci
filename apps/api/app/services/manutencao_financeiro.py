@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Devolution
 from app.models.centro_custo import CentroCusto
+from app.models.devolution import SITUACAO_MANUTENCAO
 from app.services import devolucao_pecas
 from app.services import manutencao_finalizar as mf
 from app.services import pedido_manutencao as pm
@@ -74,10 +75,11 @@ def entrada_em(d: Devolution) -> datetime:
 
 
 def finalizado_em(d: Devolution) -> datetime | None:
-    """O momento da data da coluna Finalizado: None quando a coluna mostra "—"."""
+    """O momento da data da coluna Finalizado: None quando a coluna mostra "—" e também na peça que
+    voltou para o técnico (a situação dela é Manutenção de novo; a data da primeira vez fica)."""
     from app.routers.devolucoes_painel import _conta_lanc, _fechado_em
 
-    if mf.dia_finalizado(d) is None:
+    if d.peca_situacao_id == SITUACAO_MANUTENCAO or mf.dia_finalizado(d) is None:
         return None
     return d.manutencao_finalizada_em or _fechado_em(d, _conta_lanc(d))
 

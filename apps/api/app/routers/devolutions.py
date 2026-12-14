@@ -72,9 +72,11 @@ from app.services.devolution_delete import (
     EstornoFalhouError,
     EstornoSemConfirmacaoError,
     FinalizadaNaManutencaoError,
+    LancadaNoFinanceiroError,
     como_finalizou,
     excluir_lancamento,
     finalizada_na_manutencao,
+    lancada_no_financeiro,
 )
 from app.services.devolution_stock_return import (
     _STOCK_TRIGGER_CONDICOES,
@@ -3919,6 +3921,10 @@ async def _remover_um_lancamento(
         raise HTTPException(
             409, detail={"code": "finalizada_na_manutencao", "message": e.message}
         ) from e
+    except LancadaNoFinanceiroError as e:
+        raise HTTPException(
+            409, detail={"code": "lancada_no_financeiro", "message": e.message}
+        ) from e
     except EstornoSemConfirmacaoError as e:
         raise HTTPException(
             409, detail={"code": "estoque_estorno_sem_confirmacao", "message": e.message}
@@ -4225,8 +4231,10 @@ async def _lancamentos_da_linha(
 
 
 def _trava_do_remover(row: Devolution) -> str | None:
-    """As travas de estoque do remover de hoje (services/devolution_delete), só
+    """As travas do remover de hoje (services/devolution_delete: a conta a pagar e o estoque), só
     lidas: a janela já mostra que a linha vai ser recusada e por quê."""
+    if paga := lancada_no_financeiro(row):
+        return paga
     z = finalizada_na_manutencao(row)
     if z:
         # M-838/M-863: a peça entrou no Estoque do DaVinci, num z ou no próprio código (a lixeira

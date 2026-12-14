@@ -42,6 +42,24 @@ class FinalizadaNaManutencaoError(EstornoSemConfirmacaoError):
     dono: a lixeira recusa (409; filha da "sem confirmação" para toda lixeira tratar igual)."""
 
 
+class LancadaNoFinanceiroError(EstornoSemConfirmacaoError):
+    """M-865: a peça já está numa conta a pagar (Pedidos › Manutenção › Financeiro). Excluir o
+    lançamento deixaria a conta sem a peça, e a mesma devolução lançada de novo entraria em outra
+    conta: a lixeira recusa (409) até a conta ser excluída em Financeiro › Contas."""
+
+
+def lancada_no_financeiro(row: Devolution) -> str | None:
+    """A frase da recusa quando a peça já está numa conta a pagar, ou None."""
+    if row.financeiro_conta_id is None:
+        return None
+    pedido = (row.pedido_marketplace or "").strip() or (row.pedido_bling or "").strip()
+    peca = f"A peça do pedido {pedido}" if pedido else "A peça"
+    return (
+        f"{peca} já está numa conta a pagar. O lançamento NÃO foi excluído: exclua antes a conta "
+        "em Financeiro › Contas."
+    )
+
+
 # As marcas que a Manutenção grava na linha (services/manutencao_finalizar: MARCA_DAVINCI e ACAO_Z;
 # repetidas aqui para não importar o serviço da Manutenção na lixeira).
 _MANUTENCAO_DAVINCI = "manutencao_davinci"
@@ -95,6 +113,9 @@ async def excluir_lancamento(
     # Estado fresco e travado: um Tentar de novo/save da mesma linha no meio
     # mudaria o que foi decidido aqui (revisão de 15/10).
     await session.refresh(row, with_for_update=True)
+    paga = lancada_no_financeiro(row)
+    if paga:
+        raise LancadaNoFinanceiroError(paga)
     z = finalizada_na_manutencao(row)
     if z:
         raise FinalizadaNaManutencaoError(

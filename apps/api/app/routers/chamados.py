@@ -161,7 +161,9 @@ from app.services.devolution_delete import (
     EstoqueConferindoError,
     EstornoFalhouError,
     EstornoSemConfirmacaoError,
+    LancadaNoFinanceiroError,
     excluir_lancamento,
+    lancada_no_financeiro,
 )
 from app.services.devolution_stock_return import (
     ESTOQUE_CONFERINDO,
@@ -2149,6 +2151,10 @@ async def _conferir_exclusao(
         for dev in escolhidas
     ):
         raise HTTPException(409, detail={"code": "estoque_estorno_sem_confirmacao"})
+    # M-865: a peça já está numa conta a pagar. Barra aqui, antes de mexer na situação do pedido.
+    for dev in escolhidas:
+        if paga := lancada_no_financeiro(dev):
+            raise HTTPException(409, detail={"code": "lancada_no_financeiro", "message": paga})
     return escolhidas
 
 
@@ -2184,6 +2190,16 @@ async def _excluir_lancamentos(
         dev_id, sku, qty = dev.id, dev.estoque_mov_sku, dev.estoque_mov_qty
         try:
             r = await excluir_lancamento(session, dev, actor_id=user.id)
+        except LancadaNoFinanceiroError as e:
+            # Lançada por outra pessoa entre a conferência e aqui.
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "lancada_no_financeiro",
+                    "message": e.message,
+                    "lancamentos_excluidos": excluidos,
+                },
+            ) from e
         except (EstoqueConferindoError, EstornoSemConfirmacaoError) as e:
             raise HTTPException(
                 409,

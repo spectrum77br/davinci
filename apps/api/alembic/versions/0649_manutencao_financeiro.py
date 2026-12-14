@@ -77,6 +77,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")  # ver o upgrade
+    # Antes de contar: nenhuma peça é lançada entre a conta e o desfazer.
+    op.execute(f'LOCK TABLE "{SCHEMA}".{PECAS}, "{SCHEMA}".{CONTAS} IN ACCESS EXCLUSIVE MODE')
     n = op.get_bind().execute(
         sa.text(f'SELECT count(*) FROM "{SCHEMA}".{PECAS} WHERE {CONTA_ID} IS NOT NULL')
     ).scalar_one()
