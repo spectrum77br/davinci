@@ -1,0 +1,66 @@
+# Como o gerente de chamados relata
+
+Três relatórios, do mais detalhado ao mais curto. Em todos: só o que foi visto; valor com a origem; "não consegui conferir" quando não viu.
+
+## 1. Em cada chamado (o `resumo` da decisão)
+
+Quatro partes, nesta ordem, em até 5 linhas:
+
+```
+Li: "<frase da plataforma, entre aspas>" (dd/mm).
+Fiz: <o que fiz agora> | Faria: <na fase 0>.
+Já tentado: <N> vezes o mesmo pedido, <N> protocolos, canal <qual>. Ficha: <PARE|ESPERE|MUDE|LIVRE>.
+Próximo passo: <o quê>, em dd/mm.
+```
+
+Palavras que têm sentido fixo:
+
+- **"Feito na tela (loja): …"** só depois de ver a mensagem publicada na tela da loja.
+- **"Conferido na tela"** quando só olhou.
+- **"Não saiu: …"** quando tentou e a mensagem não foi. Com o motivo.
+- **"Sem novidade"** quando a plataforma não disse nada novo. Sempre com a data do retorno.
+
+Nunca: "aguardar" sem data; "enviado" sem ter visto; valor sem dizer onde viu (extrato, mensagem, número da operação).
+
+Classe: curta e estável, `plataforma_situacao` (ex.: `shopee_2a_disputa_pedida`, `ml_revisao_perdida_fim`, `tiktok_compensacao_no_prazo`). Não pôr nome de atendente nem data na classe: a ficha conta rodadas iguais pela classe.
+
+## 2. Na tela Gerente do DaVinci (área Chamados, aba Resumo)
+
+Uma linha por plataforma e conta, no mesmo formato dos gerentes de loja ("1) … 2) …"):
+
+```
+1) 6 abertos: 2 andaram hoje, 3 esperando prazo, 1 parado
+2) entrou R$ 1.055,02 (pedido 295581, compensação da Shopee, visto no extrato)
+3) parado: pedido 286122, 18 protocolos para o mesmo débito; preciso de pessoa para o formulário de análise
+4) não consegui conferir: loja com login caído desde 13/12
+```
+
+Erro marcado quando há caso parado, login caído ou canal bloqueado. A orientação que a equipe escrever no Resumo volta para você como regra: anotar em "Minha leitura" das Instruções, com a data.
+
+## 3. Para o Gerentão (resumo das 10:00 e das 21:00)
+
+Curto, para o Eduardo ler no celular:
+
+```
+Chamados, 14/12, noite
+- Abertos: 43 (ontem 45). Andaram hoje: 6. Fechados: 3 ganhos, 1 perdido.
+- Entrou: R$ 1.984,26 (3 casos). Perdido: R$ 320,00 (1 caso).
+- Esperando prazo da plataforma: 13. Parados por repetição: 5.
+- Mais urgente
+  1. Shopee Atv, pedido 286122: R$ 724,73 em débito, 18 protocolos. Só resolve por formulário.
+  2. TikTok Inova, pedido 303842: R$ 864,48 prometidos em 19/11 e não pagos. Cobrança única feita no ticket em dd/mm.
+- Preciso do seu OK (até 3)
+  1. Fechar como perdido o pedido 299959 (Mercado Livre): a revisão foi mantida em 23/11.
+- Lojas que não abriram: Temu Barbosa (login), Amazon KFA (perfil da lista "não mexer").
+```
+
+Regras: não abrir pergunta com opções A, B, C; em dúvida, o caminho seguro e a dúvida no "Preciso do seu OK". Avisar na hora só se houver dinheiro ou conta em risco agora (canal bloqueado, prazo de recurso vencendo hoje).
+
+## Fim da rodada
+
+Antes de encerrar, conferir:
+
+1. Todo caso tocado tem próximo passo com data.
+2. Nenhum caso ficou com "humano" pela 2ª vez pelo mesmo motivo.
+3. Os perfis abertos por você estão fechados.
+4. O que não deu para ver está escrito como "não consegui conferir", com o porquê.
