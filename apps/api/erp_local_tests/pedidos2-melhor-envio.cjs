@@ -521,5 +521,9 @@ test('Envios Melhor Envio after the label (owner, 14/12/2026: "1, 3 e igual semp
  assert.equal(c.atual(),'postado');assert.match(c.d.querySelector('[data-pme-cartao="frete"]').textContent,/RastreioAA123456789BR/);
  assert.deepEqual(c.botoes(),['Imprimir de novo','Cancelar envio']);
  await c.clicar('Cancelar envio');assert.doesNotMatch(c.janela().textContent,/Seller Central/);
+ // Cancelada: o link do PDF que não vale mais some da ficha.
+ assert.ok(c.d.querySelector('[data-pme-pdf]'));
+ c.janela().querySelector('[data-pme-ir]').click();await settle(30);
+ assert.deepEqual(c.botoes(),['Salvar','Cotar frete']);assert.equal(c.d.querySelector('[data-pme-pdf]'),null);
  for(const e of [a,b,c])assert.deepEqual([...e.w.__pme.barrados()],[]);
 });

@@ -505,7 +505,8 @@ async function pmeFazerJanela(acao,corpo){
  pmeFicha={...pmeFicha,ocupado:acao};pmeDesenhar();
  try{
   const d=await pmePedir('POST',url,corpo);
-  if(numero===pmeAberto)pmeFicha={...pmeFicha,dados:d,form:pmeFormDe(d),erro:''};
+  // Cancelado: o link do PDF era da etiqueta que não vale mais.
+  if(numero===pmeAberto)pmeFicha={...pmeFicha,dados:d,form:pmeFormDe(d),erro:'',...(acao==='cancelar'?{pdf:''}:{})};
   pmeLista={...pmeLista,estado:''};
   return d;
  }catch(err){
