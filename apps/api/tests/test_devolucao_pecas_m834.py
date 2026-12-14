@@ -23,10 +23,17 @@ import pytest_asyncio
 from sqlalchemy import func, select, text
 
 from app.config import get_settings
-from app.models import BlingOrder, Devolution, Product, ProdutoRegra, UserRole
+from app.models import (
+    BlingOrder,
+    Devolution,
+    Product,
+    ProdutoCadastro,
+    ProdutoCadastroTipo,
+    ProdutoRegra,
+    UserRole,
+)
 from app.models.pedido_situacao import PedidoSituacaoHistorico
 from app.models.produto_cadastro import CHAVE_TAG_ENVIO
-from app.models import ProdutoCadastro, ProdutoCadastroTipo
 from app.security.jwt import issue_session_token
 from app.services import devolucao_erp, erp_acesso
 from app.services import devolucao_pecas as dp
@@ -163,9 +170,7 @@ async def cena(db, make_user, visao, monkeypatch):
                 cost_price=float(custo),
             )
         )
-    for bid, (numero, mkt, itens) in enumerate(
-        (SHOPEE, AMAZON, EXCLUIDO, ML_NAO_CHEGOU), start=1
-    ):
+    for bid, (numero, mkt, itens) in enumerate((SHOPEE, AMAZON, EXCLUIDO, ML_NAO_CHEGOU), start=1):
         for i, (sku, qtd) in enumerate(itens):
             db.add(
                 BlingOrder(
@@ -257,9 +262,7 @@ async def _salvar(client, user, numero, corpo, chave="tela-m834-0001"):
 
 
 async def _situacao(db, numero) -> str | None:
-    return await db.scalar(
-        select(BlingOrder.situacao).where(BlingOrder.numero == numero).limit(1)
-    )
+    return await db.scalar(select(BlingOrder.situacao).where(BlingOrder.numero == numero).limit(1))
 
 
 async def _historico(db, numero) -> list[PedidoSituacaoHistorico]:
@@ -410,7 +413,9 @@ async def test_shopee_kit_manutencao_resolvido_perdimento(cena, client, db):
     r2 = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id))
     assert r2.status_code == 200 and r2.json()["repetido"] is True
     assert len(cena.erp.entradas) == 1 and len(await _linhas(db, numero)) == 3
-    r3 = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id), chave="outra")
+    r3 = await _salvar(
+        client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id), chave="outra"
+    )
     assert r3.status_code == 409 and r3.json()["detail"]["code"] == "ja_salva"
     # A prévia agora mostra as peças gravadas.
     p = (await _get(client, cena.harry, numero)).json()
@@ -621,14 +626,15 @@ async def test_so_em_aguardando_e_nao_mistura_com_a_tela_antiga(cena, client, db
         text(f"UPDATE \"{_SCHEMA}\".bling_orders SET situacao='83957' WHERE numero=:n"),
         {"n": numero},
     )
-    db.add(Devolution(pedido_bling=numero, conta="Shopee Atlas", sku="dg060",
-                      condicao_produto="Novo"))
+    db.add(
+        Devolution(pedido_bling=numero, conta="Shopee Atlas", sku="dg060", condicao_produto="Novo")
+    )
     await db.commit()
     r = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id))
     assert r.status_code == 409 and r.json()["detail"]["code"] == "lancada_na_tela_antiga"
 
 
-# ================================================================ E: uma peça; F: o fim da Manutenção
+# ============================================================ E: uma peça; F: o fim da Manutenção
 
 
 async def _shopee_salvo(cena, client):
@@ -703,7 +709,7 @@ async def test_pecas_salvas_para_o_painel(cena, client, db):
     assert await dp.pecas_salvas(db, AMAZON[0]) == []
 
 
-# ================================================================ o robô antigo, o sync e a tela antiga
+# ============================================================ o robô antigo, o sync e a tela antiga
 
 
 async def test_robo_antigo_pula_o_pedido(cena, client, db):
@@ -729,8 +735,14 @@ async def test_sync_nao_troca_a_situacao_do_pedido_com_pecas(cena, client, db):
     assert await _situacao(db, numero) == str(dp.PERDIMENTO)
     assert len(await _historico(db, numero)) == antes  # sem "Fora do DaVinci"
     # Pedido sem peça: como hoje (a situação do Bling entra).
-    raw2 = {**raw, "id": 7703, "numero": EXCLUIDO[0], "numeroLoja": EXCLUIDO[1],
-            "situacao": {"id": 545902}, "itens": [{"codigo": "dg078", "quantidade": 1}]}
+    raw2 = {
+        **raw,
+        "id": 7703,
+        "numero": EXCLUIDO[0],
+        "numeroLoja": EXCLUIDO[1],
+        "situacao": {"id": 545902},
+        "itens": [{"codigo": "dg078", "quantidade": 1}],
+    }
     await bling_orders.upsert_order(db, raw2)
     await db.commit()
     assert await _situacao(db, EXCLUIDO[0]) == "545902"

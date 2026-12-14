@@ -484,8 +484,7 @@ async def _responsaveis(session: AsyncSession) -> list[dict[str, str]]:
         select(User.id, User.name, User.email).where(User.status == UserStatus.ACTIVE)
     )
     out = [
-        {"id": str(r.id), "nome": (r.name or "").strip() or (r.email or "").strip()}
-        for r in rows
+        {"id": str(r.id), "nome": (r.name or "").strip() or (r.email or "").strip()} for r in rows
     ]
     out.sort(key=lambda u: u["nome"].casefold())
     return out
@@ -605,9 +604,7 @@ async def previa(session: AsyncSession, numero: str, *, pode: bool) -> dict[str,
         "salva": bool(salvas),
         "video": video,
         "responsaveis": await _responsaveis(session),
-        "servicos": [
-            {"nome": s.nome, "valor_maximo": _maximo_float(s)} for s in servicos
-        ],
+        "servicos": [{"nome": s.nome, "valor_maximo": _maximo_float(s)} for s in servicos],
         "estoque_ok": estoque is not None,
         "pecas": pecas,
     }
@@ -685,9 +682,7 @@ async def recalcular_pedido(
     await _gravar_historico(
         session, p, de, para, usuario_id=usuario_id, usuario_nome=usuario_nome, observacao=obs
     )
-    pior = next(
-        (codigo_da_linha(r, tags) for r in linhas if r.peca_situacao_id == para), None
-    )
+    pior = next((codigo_da_linha(r, tags) for r in linhas if r.peca_situacao_id == para), None)
     logger.info("devolucao_pecas.recalculado", numero=numero, de=de, para=para)
     return {
         "de": de,
@@ -803,9 +798,7 @@ def _bool(v: Any) -> bool | None:
     return v if isinstance(v, bool) else None
 
 
-def _servicos_validos(
-    bruto: Any, cadastro: Sequence[Any], codigo: str
-) -> list[dict[str, Any]]:
+def _servicos_validos(bruto: Any, cadastro: Sequence[Any], codigo: str) -> list[dict[str, Any]]:
     if not isinstance(bruto, list) or not bruto:
         raise _falta(f"os serviços de {codigo}.")
     if not cadastro:
@@ -831,9 +824,7 @@ def _servicos_validos(
             raise _falta(f"o valor de {cad.nome} em {codigo}.")
         maximo = getattr(cad, "valor_maximo", None)
         if maximo is not None and valor > Decimal(str(maximo)):
-            raise PecaRecusada(
-                422, "falta", f"{cad.nome}: máximo R$ {brl(Decimal(str(maximo)))}"
-            )
+            raise PecaRecusada(422, "falta", f"{cad.nome}: máximo R$ {brl(Decimal(str(maximo)))}")
         out.append({"nome": cad.nome, "valor": float(valor)})
     return out
 
@@ -1106,9 +1097,7 @@ async def salvar(
     for pl in planos:
         if pl.reabilitar:
             await _vendas_sim(session, pl.codigo, usuario_id)
-    rec = await recalcular_pedido(
-        session, numero, usuario_id=usuario_id, usuario_nome=usuario_nome
-    )
+    rec = await recalcular_pedido(session, numero, usuario_id=usuario_id, usuario_nome=usuario_nome)
     chamado = await depois_de_gravar(session, numero, pecas=novas, motivo="salvar")
     await session.commit()
     logger.info(
@@ -1178,14 +1167,20 @@ async def gravar_peca(
     sit = _int(situacao_id)
     if sit not in DA_PECA or sit == ENTREGUE:
         raise PecaRecusada(
-            422, "falta", "Entregue é só para o pedido todo (pelo Iniciar)."
+            422,
+            "falta",
+            "Entregue é só para o pedido todo (pelo Iniciar)."
             if sit == ENTREGUE
-            else "a situação da peça."
+            else "a situação da peça.",
         )
     # Manutenção e Resolvido: a peça está aqui (chegou). Problemas: não chegou. Perdimento: como
     # estava (o cliente ficou com ela, ou chegou e se perdeu).
-    chegou = True if sit in (MANUTENCAO, RESOLVIDO) else False if sit == PROBLEMAS else bool(
-        row.peca_chegou
+    chegou = (
+        True
+        if sit in (MANUTENCAO, RESOLVIDO)
+        else False
+        if sit == PROBLEMAS
+        else bool(row.peca_chegou)
     )
     pl = _plano_da_peca(
         venda,
