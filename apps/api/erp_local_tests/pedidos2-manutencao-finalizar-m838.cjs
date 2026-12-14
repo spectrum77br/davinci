@@ -318,6 +318,11 @@ test('M-838: refusals show the server message in the window (tela_velha, armazem
  s.f.previas.m1.estoque_lido=true;
  s.q('[data-pm-fin-estoque-fora] [data-pm-fin-tentar]').click();await settle();
  assert.equal(s.q('[data-pm-fin-estoque-fora]'),null);assert.equal(s.ir().disabled,false);
+ // Revisão da M-838: o Tentar de novo (o MESMO z) não depende da leitura do Estoque inteiro: fica ligado e sem o aviso.
+ const t=await setup({prepara:x=>{Object.assign(x.previas.m1,{estoque_lido:false,tentar_de_novo:true,armazem:'.pi',erro_entrada:'O Estoque do DaVinci não respondeu.'});}});await t.entrar();
+ await t.abrir('m1');
+ assert.equal(t.q('[data-pm-fin-estoque-fora]'),null);
+ assert.deepEqual([t.ir().textContent,t.ir().disabled],['Tentar de novo',false]);
  // A prévia que falha: a mensagem e o Tentar de novo.
  const p=await setup();await p.entrar();
  p.f.previaResp=[503,{detail:{code:'erp_fora',message:'O Estoque do DaVinci não respondeu.'}}];

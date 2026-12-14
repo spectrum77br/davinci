@@ -747,6 +747,109 @@ async def test_situacao_que_falhou_depois_da_entrada_refaz_so_o_resto(
     assert (await _linha(db, row)).peca_situacao_id == 545902
 
 
+class _EntradaSemResposta(httpx.AsyncBaseTransport):
+    """O Estoque que GRAVA a Entrada mas a resposta não chega (o tempo estourou) enquanto
+    `cair`; o resto passa. Guarda o autor de cada Entrada."""
+
+    def __init__(self, base):
+        self.base, self.cair, self.autores = base, True, []
+
+    async def handle_async_request(self, request):
+        resposta = await self.base.handle_async_request(request)
+        if request.url.path.endswith("/estoque/entradas") and request.method == "POST":
+            self.autores.append(request.headers.get("X-ERP-Actor"))
+            if self.cair:
+                raise httpx.ReadTimeout("o tempo estourou", request=request)
+        return resposta
+
+
+async def test_tentar_de_novo_de_outra_pessoa_vai_com_o_autor_da_primeira_vez(
+    client, db, cena, erp, auth_as, make_user, monkeypatch
+):
+    """Revisão da M-838: o Estoque confere a chave junto com o autor. A Entrada que entrou mas
+    não respondeu, repetida por OUTRA pessoa, vai com o autor de quem finalizou: o Estoque
+    reconhece a mesma operação (não recusa nem lança 2 vezes) e a peça termina."""
+    bruno = await make_user(role=UserRole.ADMIN, email=f"bruno-{uuid4().hex[:6]}@davinci-test.com")
+    monkeypatch.setattr(
+        erp_acesso, "usuarios_liberados", lambda: frozenset({cena.harry.email, bruno.email})
+    )
+    cai = _EntradaSemResposta(devolucao_erp._TRANSPORTE_ERP)
+    monkeypatch.setattr(devolucao_erp, "_TRANSPORTE_ERP", cai)
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    auth_as(cena.harry)
+
+    r = await _finalizar(client, row, armazem=".sp")
+
+    assert r.status_code == 200 and r.json()["tentar_de_novo"] is True, r.text
+    assert _saldo_erp(erp, "z0400") == 1, "a Entrada entrou; só a resposta não chegou"
+    cai.cair = False
+    auth_as(bruno)
+    r = await _finalizar(client, row, chave={"Idempotency-Key": "tela-m838-0002"})
+
+    assert r.status_code == 200, r.text
+    assert (r.json()["tentar_de_novo"], r.json()["estoque_status"]) == (False, "ok"), r.text
+    assert _saldo_erp(erp, "z0400") == 1, "a mesma operação: nada lançado 2 vezes"
+    assert cai.autores == [cena.harry.email, cena.harry.email]
+    assert (await _linha(db, row)).peca_situacao_id == 545902
+
+
+async def test_lixeira_nao_exclui_a_peca_finalizada_na_manutencao(client, db, cena, erp, auth_as):
+    """Revisão da M-838: a peça finalizada virou um z com entrada no Estoque do DaVinci (sem
+    Bling, nada a estornar por lá). Excluir o lançamento deixaria o z à venda sem dono: a lixeira
+    recusa com o porquê e a linha fica."""
+    from app.services.devolution_delete import FinalizadaNaManutencaoError, excluir_lancamento
+
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    row_id = row.id
+    auth_as(cena.harry)
+    assert (await _finalizar(client, row, armazem=".sp")).status_code == 200
+
+    r = await client.delete(f"/api/devolutions/{row_id}")
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "finalizada_na_manutencao"
+    assert "z0400" in r.json()["detail"]["message"]
+    with pytest.raises(FinalizadaNaManutencaoError):
+        await excluir_lancamento(db, await _linha(db, row))
+    await db.rollback()
+    assert await db.get(Devolution, row_id) is not None
+    assert _saldo_erp(erp, "z0400") == 1
+
+
+async def test_outra_manutencao_antiga_do_pedido_continua_segurando(client, db, cena, erp, auth_as):
+    """Revisão da M-838: duas linhas antigas do mesmo pedido em Manutenção; finalizar a 1ª não
+    põe o pedido em Resolvido (a outra ainda está com o técnico, como na M-695): ela entra
+    também como peça em Manutenção."""
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    outra = await _lanc(db, "dg011.pi")
+    novo = await _lanc(db, "dg012.pi", condicao_produto="Novo")
+    auth_as(cena.harry)
+
+    r = await _finalizar(client, row, armazem=".sp")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["situacao"] == "Manutenção", r.json()["mensagem"]
+    assert (await _linha(db, row)).peca_situacao_id == 545902
+    assert (await _linha(db, outra)).peca_situacao_id == 84677
+    assert (await _linha(db, novo)).peca_situacao_id is None
+
+
+async def test_outra_aba_com_outro_armazem_avisa_o_da_primeira_vez(client, db, cena, erp, auth_as):
+    await _pedido(db)
+    row = await _lanc(db, "dg010.pi")
+    auth_as(cena.harry)
+    assert (await _finalizar(client, row, armazem=".sp")).status_code == 200
+
+    r = await _finalizar(client, row, chave={"Idempotency-Key": "tela-m838-0009"}, armazem=".pi")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["mensagem"].endswith("O armazém ficou o da primeira vez: sp."), r.json()
+    assert _saldo_erp(erp, "z0400") == 1
+
+
 async def test_dois_posts_juntos_sao_um_z_e_uma_entrada(client, db, cena, erp, auth_as):
     await _pedido(db)
     row = await _lanc(db, "dg010.pi")

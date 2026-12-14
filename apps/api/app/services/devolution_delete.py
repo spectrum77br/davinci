@@ -36,6 +36,27 @@ class EstornoSemConfirmacaoError(Exception):
         super().__init__(message)
 
 
+class FinalizadaNaManutencaoError(EstornoSemConfirmacaoError):
+    """M-838: a peça foi finalizada em Pedidos › Manutenção e virou um z novo com entrada no
+    Estoque do DaVinci (sem Bling). Excluir o lançamento deixaria o z com a unidade à venda, sem
+    dono: a lixeira recusa (409; filha da "sem confirmação" para toda lixeira tratar igual)."""
+
+
+# As marcas que a Manutenção grava na linha (services/manutencao_finalizar: MARCA_DAVINCI e ACAO_Z;
+# repetidas aqui para não importar o serviço da Manutenção na lixeira).
+_MANUTENCAO_DAVINCI = "manutencao_davinci"
+_MANUTENCAO_Z = "manutencao_z_davinci"
+
+
+def finalizada_na_manutencao(row: Devolution) -> str | None:
+    """O z da peça finalizada na Manutenção (M-838), ou None."""
+    if (row.estoque_conferir_action or "").strip() == _MANUTENCAO_DAVINCI or (
+        row.estoque_mov_action or ""
+    ).strip() == _MANUTENCAO_Z:
+        return (row.estoque_mov_sku or row.estoque_destino_sku or "").strip() or "z"
+    return None
+
+
 class EstornoFalhouError(Exception):
     """O Bling recusou a baixa do estoque devolvido: a linha NÃO foi excluída."""
 
@@ -66,6 +87,13 @@ async def excluir_lancamento(
     # Estado fresco e travado: um Tentar de novo/save da mesma linha no meio
     # mudaria o que foi decidido aqui (revisão de 15/10).
     await session.refresh(row, with_for_update=True)
+    z = finalizada_na_manutencao(row)
+    if z:
+        raise FinalizadaNaManutencaoError(
+            f"Esta peça foi finalizada na Manutenção e virou o {z}, com entrada no Estoque do "
+            f"DaVinci. O lançamento NÃO foi excluído: para desfazer, dê antes a saída do {z} no "
+            "Estoque."
+        )
     if row.estoque_status == dsr.ESTOQUE_CONFERINDO:
         raise EstoqueConferindoError
     if row.estoque_status == dsr.ESTOQUE_SEM_CONFIRMACAO and dsr.estorno_pendente(row):
@@ -81,9 +109,7 @@ async def excluir_lancamento(
             dsr.marcar_estorno_incerto(row, rev)
             row.estoque_conferir_action = dsr.ESTORNO_DA_EXCLUSAO
             await session.commit()
-            raise EstornoFalhouError(
-                f"{rev.get('message')} O lançamento NÃO foi excluído."
-            )
+            raise EstornoFalhouError(f"{rev.get('message')} O lançamento NÃO foi excluído.")
         if rev is not None and not rev.get("ok"):
             await session.rollback()
             raise EstornoFalhouError(
@@ -111,7 +137,11 @@ async def excluir_lancamento(
         try:
             async with session.begin_nested():
                 r = await devolucao_exclusao.desfazer_refund_auto(
-                    session, row, tipo, actor_id, exclusao=True,
+                    session,
+                    row,
+                    tipo,
+                    actor_id,
+                    exclusao=True,
                     # Busca secundária: só o certo; na dúvida, quieto.
                     avisar_duvida=principal,
                 )

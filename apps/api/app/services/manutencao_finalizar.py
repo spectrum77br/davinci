@@ -561,6 +561,25 @@ async def peca_resolvida(
 
     if row.peca_situacao_id is None:
         row.peca_situacao_id = dsr.SITUACAO_MANUTENCAO
+        # As outras linhas antigas do MESMO pedido ainda com o técnico (Manutenção não finalizada)
+        # seguravam o pedido em Manutenção (M-695): entram também como peça em Manutenção; senão o
+        # recálculo pela pior (que só olha as peças) poria o pedido em Resolvido com uma peça
+        # ainda no técnico. As outras condições antigas não seguravam (regra da M-695).
+        numero = _txt(row.pedido_bling)
+        if numero:
+            outras = (
+                await session.scalars(
+                    select(Devolution).where(
+                        func.btrim(Devolution.pedido_bling) == numero,
+                        Devolution.id != row.id,
+                        Devolution.peca_situacao_id.is_(None),
+                        Devolution.manutencao_finalizada_em.is_(None),
+                    )
+                )
+            ).all()
+            for outra in outras:
+                if pm.com_o_tecnico(outra) and not _txt(outra.manutencao_destino):
+                    outra.peca_situacao_id = dsr.SITUACAO_MANUTENCAO
         await session.flush()
     r = await devolucao_pecas.finalizar_manutencao_da_peca(
         session, row.id, usuario_id=user.id, usuario_nome=_txt(getattr(user, "name", None)) or None
@@ -941,7 +960,17 @@ async def _dar_entrada(
     elif not ficha.nome or not ficha.custo or ficha.custo <= 0 or not ficha.categoria:
         erro = f"Faltam dados do {z} (Descrição, Custo ou Categoria): abra o Finalizar de novo."
     else:
-        erro = await criar_e_dar_entrada(row, z, ficha, qtd, user)
+        # O Estoque confere a chave de cada passo junto com o autor: o Tentar de novo feito por
+        # outra pessoa vai com o autor da primeira vez (quem finalizou), senão o Estoque recusaria
+        # a mesma chave "com outros dados" e a peça ficaria presa.
+        autor = user
+        if row.manutencao_finalizada_por is not None and row.manutencao_finalizada_por != getattr(
+            user, "id", None
+        ):
+            from app.models import User as Usuario
+
+            autor = await session.get(Usuario, row.manutencao_finalizada_por) or user
+        erro = await criar_e_dar_entrada(row, z, ficha, qtd, autor)
     agora = datetime.now(UTC)
     row.estoque_tentativa_at = agora
     if erro is not None:
@@ -979,6 +1008,17 @@ async def _dar_entrada(
     )
 
 
+def _armazem_da_primeira_vez(estado: dict[str, Any], pedido: str | None) -> dict[str, Any]:
+    """Outra aba, aberta antes, mandou outro armazém para a peça que já foi finalizada: vale o da
+    primeira vez, e a mensagem diz (nada muda de armazém em silêncio)."""
+    escolhido = _txt(pedido).lstrip(".").casefold()
+    gravado = _txt(estado.get("armazem")).lstrip(".")
+    if escolhido and gravado and escolhido != gravado.casefold():
+        aviso = f"O armazém ficou o da primeira vez: {gravado}."
+        estado["mensagem"] = f"{_txt(estado.get('mensagem'))} {aviso}".strip()
+    return estado
+
+
 async def finalizar(
     session: AsyncSession,
     lancamento_id: UUID,
@@ -1008,11 +1048,11 @@ async def finalizar(
     ctx = await contexto(session)
     if tentar_de_novo(row):
         # O Tentar de novo da janela: o MESMO z e as mesmas chaves (nada duplica).
-        return await _dar_entrada(session, row, user, ctx)
+        return _armazem_da_primeira_vez(await _dar_entrada(session, row, user, ctx), armazem)
     if row.manutencao_finalizada_em is not None or _txt(row.manutencao_destino):
         if finalizada_aqui(row):
             # O mesmo POST de novo (2º clique, outra aba): o estado gravado, sem nada novo.
-            return await _estado(session, row, ctx)
+            return _armazem_da_primeira_vez(await _estado(session, row, ctx), armazem)
         destino = _txt(row.manutencao_destino)
         como = CONDICAO_DO_DESTINO.get(destino, destino) or "outra condição"
         onde = "aqui" if row.manutencao_finalizada_em is not None else "na Devolução"
@@ -1059,6 +1099,11 @@ async def finalizar(
             ficha.aviso().replace(" Nada foi criado.", ""),
             faltam=await perguntas(session, ficha),
         )
+
+    if not celular and _txt(ficha.centro).casefold() == CENTRO_CELULAR:
+        # O centro do z veio da resposta da janela (o cadastro da peça não tinha): o z é celular e
+        # também não vai para cd nem dv.
+        tag = armazem_escolhido(armazem, ctx.tags, True)
 
     # Commit 1: o z reservado, o cadastro dele e a linha finalizada, juntos. Daqui em diante,
     # nenhuma recusa.

@@ -338,7 +338,9 @@ def _servicos_conferidos(
 async def gravar(
     lancamento_id: UUID, corpo: ManutencaoIn, session: Sessao, user: Grava
 ) -> dict[str, Any]:
-    d = await session.get(Devolution, lancamento_id)
+    # Travada até o commit: duas abas gravando ao mesmo tempo não misturam os serviços de uma com
+    # o Valor da outra (o gancho do chamado pode levar alguns segundos).
+    d = await session.get(Devolution, lancamento_id, with_for_update=True)
     if d is None:
         raise _recusa(
             404, "lancamento_nao_encontrado", "Lançamento não encontrado: atualize a lista."

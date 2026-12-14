@@ -71,7 +71,9 @@ from app.services.devolution_delete import (
     EstoqueConferindoError,
     EstornoFalhouError,
     EstornoSemConfirmacaoError,
+    FinalizadaNaManutencaoError,
     excluir_lancamento,
+    finalizada_na_manutencao,
 )
 from app.services.devolution_stock_return import (
     _STOCK_TRIGGER_CONDICOES,
@@ -3912,6 +3914,10 @@ async def _remover_um_lancamento(
         raise HTTPException(
             409, detail={"code": "estoque_conferindo", "message": _MSG_CONFERINDO}
         ) from e
+    except FinalizadaNaManutencaoError as e:
+        raise HTTPException(
+            409, detail={"code": "finalizada_na_manutencao", "message": e.message}
+        ) from e
     except EstornoSemConfirmacaoError as e:
         raise HTTPException(
             409, detail={"code": "estoque_estorno_sem_confirmacao", "message": e.message}
@@ -4220,6 +4226,13 @@ async def _lancamentos_da_linha(
 def _trava_do_remover(row: Devolution) -> str | None:
     """As travas de estoque do remover de hoje (services/devolution_delete), só
     lidas: a janela já mostra que a linha vai ser recusada e por quê."""
+    z = finalizada_na_manutencao(row)
+    if z:
+        # M-838: a peça virou um z novo com entrada no Estoque do DaVinci (a lixeira recusa).
+        return (
+            f"Esta peça foi finalizada na Manutenção e virou o {z}, com entrada no Estoque do "
+            f"DaVinci: para desfazer, dê antes a saída do {z} no Estoque."
+        )
     if row.estoque_status == ESTOQUE_CONFERINDO:
         return _MSG_CONFERINDO
     if row.estoque_status == ESTOQUE_SEM_CONFIRMACAO and estorno_pendente(row):

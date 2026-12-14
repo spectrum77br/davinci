@@ -544,8 +544,10 @@ const pmFinOpcao=o=>o&&typeof o==='object'?{v:o.id??o.valor??o.value??o.nome??''
 // O Finalizar liga com um armazém da lista, o z da prévia e os campos que faltam preenchidos; o Tentar de novo, sempre
 // (o MESMO z e o MESMO armazém, gravados na peça).
 function pmFinPronto(c){
- const p=c.previa;if(!p||c.busy||p.finalizado||p.estoque_lido===false)return false;
+ const p=c.previa;if(!p||c.busy||p.finalizado)return false;
+ // O Tentar de novo não precisa da leitura do Estoque inteiro (o DaVinci repete o MESMO z): fica ligado mesmo sem ela.
  if(p.tentar_de_novo===true)return true;
+ if(p.estoque_lido===false)return false;
  if(p.pode_finalizar!==true||!p.z?.codigo||p.z?.erro)return false;
  if(c.armazem===null||!pmFinArmazens(p).some(a=>a.armazem===c.armazem))return false;
  return pmFinFaltam(c).every(f=>pmFinPreenchido(c.campos[f.campo]));
@@ -577,7 +579,7 @@ function pmFinCorpo(c){
  const linha=`<table class="pm-fin-tabela"><thead><tr><th>Descrição</th><th>Código</th><th class="pv-right">Quantidade</th><th>Armazém*</th></tr></thead><tbody><tr><td class="pm-fin-produto">${esc(p.produto||pvDash)}</td><td class="pv-mono">${esc(p.codigo||pvDash)}</td><td class="pv-right">${esc(qty(Number(p.quantidade)||1))}</td><td class="pm-fin-volta" data-pm-fin-armazem>${pmFinArmazem(c)}</td></tr></tbody></table>`;
  const notas=[];
  if(feito)notas.push(`<p class="pm-fin-feito" data-pm-fin-feito>${esc(`Já finalizado em ${pmDia(feito.em)}${feito.resumo?`: ${pmFinPonto(feito.resumo)}`:'.'}`)}</p>`);
- else if(p.estoque_lido===false)notas.push(`<p class="pm-fin-aviso" data-pm-fin-estoque-fora>${esc(PM_FIN_ESTOQUE_FORA)} <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>`);
+ else if(p.estoque_lido===false&&p.tentar_de_novo!==true)notas.push(`<p class="pm-fin-aviso" data-pm-fin-estoque-fora>${esc(PM_FIN_ESTOQUE_FORA)} <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>`);
  // O z: "Cria o z2845 · Uranyx C68 Plus 16.128 · Salvado, Ativo, Vendas Sim, sem kits · Entrada de 1 unidade no armazém
  // escolhido" (o texto do DaVinci); no Tentar de novo, o motivo de não ter terminado.
  if(!feito&&p.z?.texto)notas.push(`<p class="pm-fin-nota" data-pm-fin-z>${esc(pmFinPonto(p.z.texto))}</p>`);
