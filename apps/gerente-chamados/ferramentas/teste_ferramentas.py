@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import entrar  # noqa: E402
 import ficha_caso  # noqa: E402
+import tela_fase  # noqa: E402
 
 AGORA = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
 
@@ -92,7 +93,22 @@ def main() -> None:
     assert c("https://seller-br.tiktok.com/\n⚠ CAPTCHA NA TELA (desafio) — pare aqui") == "captcha"
     assert c("PERFIL EM USO: o perfil abc está aberto por outro robô") == "perfil_em_uso"
     assert c("fetch failed") == "erro"
-    print("ok: 9 casos da ficha anti-loop e 7 da entrada nas contas")
+    assert c("FORA DA FASE (ler): fase `ler`: o gerente ainda não abre loja") == "fora_da_fase"
+
+    # porteiro da tela: na fase `olhar` lê e navega, não mexe; `ler` não abre loja; `agir` tudo
+    p = tela_fase.permitido
+    assert p("olhar", "abc", "ir", ["https://seller.shopee.com.br/portal/sale/order"])[0]
+    assert p("olhar", "abc", "texto", ["3000"])[0] and p("olhar", "abc", "foto", ["tmp/p.png"])[0]
+    assert p("olhar", "abc", "clicar", ["Em andamento"])[0] and p("olhar", "abc", "clicar", ["Ver detalhes"])[0]
+    for alvo in ("Enviar", "Recorrer", "Contestar", "E-mail", "Fale conosco", "Confirmar", "Abrir disputa", "Aceitar proposta"):
+        assert not p("olhar", "abc", "clicar", [alvo])[0], alvo
+    for cmd in ("escrever", "anexar", "tecla", "ponto", "js", "ws"):
+        assert not p("olhar", "abc", cmd, ["#1", "texto"])[0], cmd
+    assert not p("olhar", "abc", "ir", ["javascript:alert(1)"])[0]
+    assert p("olhar", "-", "entrada", [])[0] and not p("olhar", "-", "mega", ["https://mega.nz/x"])[0]
+    assert not p("ler", "abc", "texto", [])[0] and not p("ler", "abc", "ir", ["https://x"])[0]
+    assert p("agir", "abc", "escrever", ["#1", "texto"])[0] and p("agir", "abc", "clicar", ["Enviar"])[0]
+    print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas e 9 do porteiro da tela")
 
 
 if __name__ == "__main__":

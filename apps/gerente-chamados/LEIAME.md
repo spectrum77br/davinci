@@ -10,6 +10,8 @@ O levantamento que deu origem a isto (fluxo de hoje, números do banco, loops, c
 
 **Defeito achado por ele e corrigido:** a ficha lia "não há decisão final" (309043) e "ainda não consigo abrir um recurso" (311007) como decisão final e dava PARE pelo motivo errado. Corrigido em `ficha_caso.py` (`_decisao_final`), com dois casos novos no teste (9 no total). Com a correção instalada no servidor (assinaturas conferidas, teste "ok: 9 casos"), o 309043 passou de PARE para MUDE e o 311007 para LIVRE (a ficha não vê o prazo "até 3 dias úteis", que está só na tela; o gerente manteve "esperar até 17/12"). Contagem final dos 42: 3 PARE (299959, 300121, 303842), 12 MUDE, 13 ESPERE, 14 LIVRE.
 
+**Ferramentas de tela refeitas para o computador do OpenBot (14/12/2026, noite):** o Marco confirmou que a IA de Chamado roda em outro computador e que a ideia é substituí-la ("o agente vai trabalhar o dia inteiro cuidando desses chamados, fazendo tudo, pensando nas decisões"). O `adspower.py` e o `tela.mjs` da IA de Chamado já aceitavam outra pasta por variável (`DAVINCI_CEREBRO_DIR`, `PUPPETEER_DIR`, `ADSPOWER_API_BASE`) e vão sem mudança. O que é novo: `ferramentas/tela` + `tela_fase.py` (porteiro: com o `FASE.txt` em `olhar` o gerente abre a loja e lê, e o porteiro recusa escrever, anexar, tecla, ponto, js e clique em botão de ação), o `FASE.txt`, o `entrar.py` achando as ferramentas na própria pasta, e o `montar_pacote.sh`, que monta o zip do servidor. O `davinci_chamados.py` e o `shopee_evidencia.mjs` (decidir, guardar print, enviar prova) ficam de fora até a troca de guarda. Teste: "ok: 9 casos da ficha anti-loop, 8 da entrada nas contas e 9 do porteiro da tela".
+
 ## O que tem aqui
 
 | Arquivo | Vai para onde no OpenBot |

@@ -4,6 +4,8 @@
 
 Cada loja tem um **perfil** no AdsPower: um navegador separado que guarda a sessão da loja. Entrar na conta é abrir o perfil certo. **Ninguém digita usuário, senha ou código**: se a loja pedir, a sessão caiu e quem refaz o login é uma pessoa.
 
+O computador do OpenBot não é o da IA de Chamado (Marco, 14/12/2026). As ferramentas de tela ficam junto das outras, em `ferramentas/` (`adspower.py`, `tela`, `tela_fase.py`, `tela.mjs`), e guardam `tmp/` e `estado/` na pasta do agente (`DAVINCI_CEREBRO_DIR`). Enquanto a IA de Chamado estiver ligada no outro computador, o mesmo perfil pode estar aberto lá: se o AdsPower recusar a abertura, é `erro` ou `perfil_em_uso`, e a regra é não insistir.
+
 O AdsPower precisa estar aberto no computador. Ele atende em `http://local.adspower.net:50325` (uma chamada por segundo).
 
 ## O comando
@@ -22,6 +24,7 @@ Sai uma linha de JSON com `situacao`:
 | `perfil_em_uso` | Outra pessoa ou outro robô está com o perfil aberto. | Não mexer. Pular e marcar retorno em 2 horas. Duas rodadas seguidas: avisar uma pessoa, uma vez. |
 | `perfil_incerto` | Mais de um perfil serve, ou nenhum. | Não adivinhar. `humano` com os candidatos. |
 | `nao_mexer` | Perfil da lista que o Eduardo mandou não abrir. | Não abrir. Os casos dessa loja ficam com pessoa. |
+| `fora_da_fase` | O `FASE.txt` está em `ler`: o gerente ainda não abre loja. | Não abrir. Trabalhar pelo DaVinci. |
 | `erro` | AdsPower fechado ou outro defeito. | Anotar e seguir com os casos que não precisam de tela. |
 
 No fim: `python3 ferramentas/entrar.py --sair <perfil>`. Ele só fecha perfil que ele mesmo abriu.

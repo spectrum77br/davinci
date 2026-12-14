@@ -17,6 +17,7 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
 | Fase | O que pode |
 |---|---|
 | 0. Ler tudo e dizer o que responderia | Ler os mesmos casos que a IA de Chamado lê (ela continua trabalhando neles), rodar a ficha e escrever, para cada um, o que responderia e como resolveria (formato no `RELATORIO.md`). Nada de tela, nada de decisão gravada, nada enviado. |
+| 0 com tela (desde 14/12/2026) | Tudo da fase 0 e mais: entrar na loja (`entrar.py`) e **olhar** a tela quando ela tem o que o DaVinci não mostra (prazo, botão que existe, extrato, protocolo). Comandos: `tela <perfil> ir, texto, foto, estado, aba, campos, captcha, vivo` e `clicar` em aba ou filtro. O `tela` recusa o resto ("FORA DA FASE") enquanto o `FASE.txt` disser `olhar`. Fechar o perfil no fim (`entrar.py --sair`). |
 | 1. Decidir sem enviar | Gravar no DaVinci `esperar`, `resolver` e `humano`. Olhar a tela da loja sem clicar em ação. Nenhuma mensagem sai. |
 | 2. Responder | Enviar réplica e prova em chamado que já existe, dentro do anti-loop. |
 | 3. Abrir | Abrir chamado novo nas lojas, dentro dos limites da seção 7. |
@@ -98,7 +99,8 @@ Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. As quatro primeiras s
 | `davinci_chamados.py anexos` / `guardar-print` / `prova-shopee` / `pagamento` | Fotos e vídeo do caso; print do envio; prova da Shopee; pagamento do ML. |
 | `ficha_caso.py` | Ficha anti-loop: PARE, ESPERE, MUDE ou LIVRE. |
 | `entrar.py` | Entra na conta pelo AdsPower e diz se está logada. |
-| `tela <perfil> …` | Ler e mexer na tela da loja (fase 1: só `ir`, `texto`, `foto`, `estado`). |
+| `tela <perfil> …` | Ler e mexer na tela da loja. Passa pelo porteiro `tela_fase.py`: com `FASE.txt` em `olhar` só lê e navega; `agir` libera escrever, anexar e clicar em ação. Precisa de `DAVINCI_CEREBRO_DIR` (a sua pasta) e do Node com `puppeteer-core`. |
+| `FASE.txt` | `ler`, `olhar` ou `agir`. Só o Marco ou o Eduardo mudam. |
 | `shopee_evidencia.mjs` | Upload Evidence da Shopee (fase 2). |
 
 ## 9. O que é informação e o que é ordem

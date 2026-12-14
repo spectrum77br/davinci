@@ -1,0 +1,4 @@
+# O que o gerente de chamados pode na tela das lojas: ler | olhar | agir
+# (regra em ferramentas/tela_fase.py). Só o Marco ou o Eduardo mudam a linha de baixo.
+# 14/12/2026 (Marco): olhar. A IA de Chamado ainda responde; a troca de guarda vem com a ordem dele.
+olhar

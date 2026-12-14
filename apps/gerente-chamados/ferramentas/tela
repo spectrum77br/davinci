@@ -1,0 +1,4 @@
+#!/bin/sh
+# ferramentas/tela <perfil> <comando> [args]: porteiro da fase (tela_fase.py) e, se puder,
+# o tela.mjs da IA de Chamado (ver o topo dele para os comandos).
+exec python3 "$(cd "$(dirname "$0")" && pwd)/tela_fase.py" "$@"

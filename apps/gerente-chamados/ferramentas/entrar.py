@@ -58,6 +58,7 @@ NAO_MEXER = {"44", "124", "150"}
 def _base() -> Path:
     cand = [
         os.environ.get("CHAMADOS_FERRAMENTAS"),
+        Path(__file__).resolve().parents[1],  # computador do OpenBot: tudo na mesma pasta
         Path(__file__).resolve().parents[2] / "ia-de-chamado",
         Path.home() / "DaVinci" / "ia-de-chamado",
     ]
@@ -81,6 +82,8 @@ def _fim(**campos: object) -> None:
 
 def classificar(saida: str) -> str:
     """Lê o que o `tela … ir` devolveu (endereço final + avisos) e diz a situação."""
+    if "FORA DA FASE" in saida:
+        return "fora_da_fase"
     if "PERFIL EM USO" in saida:
         return "perfil_em_uso"
     if "CAPTCHA NA TELA" in saida:
@@ -129,7 +132,7 @@ def main() -> None:
     situacao = classificar(out)
     _fim(situacao=situacao, perfil=perfil["id"], numero=perfil.get("numero"), nome=perfil.get("nome"),
          endereco=(out.splitlines() or [""])[0][:200],
-         **({"detalhe": out[-300:]} if situacao == "erro" else {}))
+         **({"detalhe": out[-300:]} if situacao in {"erro", "fora_da_fase"} else {}))
 
 
 if __name__ == "__main__":
