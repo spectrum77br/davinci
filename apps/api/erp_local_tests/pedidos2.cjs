@@ -1508,6 +1508,33 @@ test('11/12: the value of a sold product that leaves goes to another SOLD produc
  assert.deepEqual(e.calls('/api/pedidos-venda/310854/tirar-produto').map(c=>c.body),[{sku:'a777',sku_recebe:'b115.16.20.24'}]);
 });
 
+test('14/12 (order 261211JGHN7BQP): the item included at 0,01 is taken out and then the SOLD product is swapped to that same code — the product stays on the list (a list that already carries the changes is not changed again) and the included item that left no longer adds to the totals',async()=>{
+ const e=await setup();
+ const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const codigos=()=>[...e.panel().querySelectorAll('tr.pv-item')].map(tr=>tr.querySelector('.pv-mono').textContent);
+ const R=RESUMO['2000016301250687'],rosa=R.produtos.find(x=>x.sku==='b112.16.20.24'),preto=R.produtos.find(x=>x.sku==='b115.16.20.24');
+ const totais={produtos:'639.73',desconto:null,total:'639.73'},PRETO='b115.16.20.24';
+ const inc=(id,quando)=>({id,tipo:'produto_incluido',sku_depois:PRETO,nome_depois:'Preto',quantidade:1,valor:0.01,texto:'Produto incluído: Preto',quando,usuario_nome:'israel'});
+ const tir=(id,quando)=>({id,tipo:'produto_removido',sku_antes:PRETO,nome_antes:'Preto',quantidade:1,valor:0.01,sku_recebe:null,texto:'Produto tirado: Preto',quando,usuario_nome:'israel'});
+ const troca={id:40,tipo:'produto_trocado',sku_antes:'b112.16.20.24',sku_depois:PRETO,nome_depois:'Preto',quantidade:1,valor:2700,texto:'Produto trocado: Rosa → Preto',quando:'2026-12-12T10:24:02-03:00',usuario_nome:'israel'};
+ // Da mais nova para a mais antiga, como a rota manda: incluir, tirar, incluir, tirar e, por fim, trocar o vendido.
+ e.f.alt['310854']=[troca,tir(39,'2026-12-12T10:23:32-03:00'),inc(38,'2026-12-12T10:20:50-03:00'),tir(37,'2026-12-12T10:20:14-03:00'),inc(34,'2026-12-11T19:23:34-03:00')];
+ e.f.altExtra['310854']=PODE_TUDO;
+ // 1) O resumo já traz o pedido como ficou: só o Preto, o vendido de agora. Antes a lista ficava vazia.
+ e.f.resumoResp=[200,{...R,produtos:[{...preto,quantidade:'1'}],totais}];open('2000016301250687');await settle();
+ assert.deepEqual(codigos(),[PRETO]);
+ assert.deepEqual(['Nº de itens','Soma das quantidades','Total dos itens'].map(r=>campoDe(e,r)),['1','1','639,73']);
+ // 2) O resumo ainda com o pedido de antes da troca (a leitura atrasada): só a troca é aplicada por cima.
+ e.key(e.d.body,'Escape');e.f.resumoResp=[200,{...R,produtos:[{...rosa,quantidade:'1'}],totais}];open('2000016301250687');await settle();
+ assert.deepEqual(codigos(),[PRETO]);assert.equal(campoDe(e,'Nº de itens'),'1');
+ // 3) Parado no 2º incluir (o Rosa vendido e o Preto a 0,01): sai o incluído e o Rosa vira o Preto.
+ e.key(e.d.body,'Escape');e.f.resumoResp=[200,{...R,produtos:[{...rosa,quantidade:'1'},{...preto,quantidade:'1',valor_total:'0.01'}],totais}];open('2000016301250687');await settle();
+ assert.deepEqual(codigos(),[PRETO]);assert.equal(campoDe(e,'Total dos itens'),'639,73');
+ // 4) Só o incluir (sem tirar): o incluído soma 0,01 nos totais, como sempre.
+ e.key(e.d.body,'Escape');e.f.alt['310854']=[inc(34,'2026-12-11T19:23:34-03:00')];e.f.resumoResp=[200,{...R,produtos:[{...rosa,quantidade:'1'}],totais}];open('2000016301250687');await settle();
+ assert.deepEqual(codigos(),['b112.16.20.24',PRETO]);assert.equal(campoDe(e,'Total dos itens'),'639,74');
+});
+
 test('M-189/M-190 (revisão 30/11): the trash only with the account summary read; the box follows the PRODUCT clicked, not its position, when the summary arrives in another order; focus on Cancelar; one aria-label per product',async()=>{
  const e=await setup(),d=e.d;
  const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();

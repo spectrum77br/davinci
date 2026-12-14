@@ -435,10 +435,27 @@ function pvComponentesDoCadastro(sku,qtdItem){
 // para o produto que recebeu (`sku_recebe`).
 const pvMesmo=(a,b)=>String(a??'').toLowerCase()===String(b??'').toLowerCase();
 const pvNum=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
+// 14/12/2026 (pedido 261211JGHN7BQP): a lista que chega já pode trazer as alterações (o resumo lê o pedido como ele
+// está guardado), e reaplicar TODAS por cima apagava o produto: tirado o `x` incluído a 0,01 e depois trocado o vendido
+// para `x`, o "tirado" de antes levava a linha vendida e o pedido aparecia sem produto. Só se aplica o que a lista
+// ainda NÃO traz: das alterações (da mais antiga para a mais nova) acha-se até onde a lista já está de acordo — cada
+// código mexido presente ou ausente conforme a ÚLTIMA alteração dele até ali — e aplica-se só o resto.
+function pvJaNaLista(itens,alts){
+ const chave=s=>String(s).toLowerCase(),tem=sku=>itens.some(i=>pvMesmo(i.sku,sku)),fica=new Map();let ate=0;
+ alts.forEach((a,k)=>{
+  if(a.tipo==='produto_trocado'){if(!a.sku_depois)return;if(a.sku_antes)fica.set(chave(a.sku_antes),false);fica.set(chave(a.sku_depois),true);}
+  else if(a.tipo==='produto_incluido'){if(!a.sku_depois)return;fica.set(chave(a.sku_depois),true);}
+  else if(a.tipo==='produto_removido'){if(!a.sku_antes)return;fica.set(chave(a.sku_antes),false);}
+  else return;
+  if([...fica].every(([sku,dentro])=>tem(sku)===dentro))ate=k+1;
+ });
+ return ate;
+}
 function pvProdutos(p){
  const base=Array.isArray(p.resumo?.produtos)?p.resumo.produtos:pvItems(p.venda).map(i=>({sku:i.sku,nome:i.nome,quantidade:i.quantidade,valor_total:null,kit:!!i.kit,componentes:Array.isArray(i.componentes)?i.componentes:[]}));
  const itens=base.map(i=>({...i,componentes:Array.isArray(i.componentes)?i.componentes.filter(c=>c&&typeof c==='object'):[]}));
- for(const a of (p.alt?.alteracoes||[]).slice().reverse()){
+ const alts=(p.alt?.alteracoes||[]).slice().reverse();
+ for(const a of alts.slice(pvJaNaLista(itens,alts))){
   if(a.tipo==='produto_trocado'){
    const it=itens.find(i=>pvMesmo(i.sku,a.sku_antes));if(!it||!a.sku_depois)continue;
    it.sku=String(a.sku_depois);it.nome=a.nome_depois||pvProduto(a.sku_depois)?.name||it.sku;
@@ -457,10 +474,17 @@ function pvProdutos(p){
  return itens;
 }
 // TOTAIS: cada produto incluído soma o valor dele aos Produtos e ao Desconto; o total da venda não muda
-// (tirar só passa o valor de uma linha para outra).
+// (tirar só passa o valor de uma linha para outra). 14/12/2026: o incluído que depois saiu sem ninguém receber o
+// valor (tirado por aqui: `sku_recebe` vazio) deixa de somar; o que foi trocado segue somando com o código novo.
 function pvTotais(p){
- const t={...(p.resumo?.totais||{})};
- const extra=(p.alt?.alteracoes||[]).filter(a=>a.tipo==='produto_incluido').reduce((s,a)=>s+(pvNum(a.valor)??0),0);
+ const t={...(p.resumo?.totais||{})},chave=s=>String(s??'').toLowerCase(),de=new Map();
+ let extra=0;
+ for(const a of (p.alt?.alteracoes||[]).slice().reverse()){
+  if(a.tipo==='produto_incluido'){const v=pvNum(a.valor)??0,k=chave(a.sku_depois);extra+=v;de.set(k,(de.get(k)??0)+v);}
+  else if(a.tipo==='produto_trocado'&&a.sku_depois&&de.has(chave(a.sku_antes))){const v=de.get(chave(a.sku_antes));de.delete(chave(a.sku_antes));de.set(chave(a.sku_depois),(de.get(chave(a.sku_depois))??0)+v);}
+  else if(a.tipo==='produto_removido'&&de.has(chave(a.sku_antes))){if(!a.sku_recebe)extra-=de.get(chave(a.sku_antes));de.delete(chave(a.sku_antes));}
+ }
+ extra=Math.round(extra*100)/100;
  if(!extra)return t;
  const somar=v=>(Math.round(((pvNum(v)??0)+extra)*100)/100).toFixed(2);
  if(pvNum(t.produtos)!==null)t.produtos=somar(t.produtos);
