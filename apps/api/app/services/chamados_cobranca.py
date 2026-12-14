@@ -38,7 +38,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -496,7 +496,7 @@ async def pecas_do_pedido(
     resto = (
         await session.execute(
             select(Devolution)
-            .where(Devolution.pedido_bling == numero.strip(), coluna.is_not(None))
+            .where(func.btrim(Devolution.pedido_bling) == numero.strip(), coluna.is_not(None))
             .order_by(Devolution.created_at, Devolution.sku, Devolution.id)
         )
     ).scalars()
