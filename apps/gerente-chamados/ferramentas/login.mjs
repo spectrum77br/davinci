@@ -286,6 +286,42 @@ function atalhoDoModo(para) {
   return false;
 }
 
+// Tela "como você quer entrar" (Mercado Livre, /login/challenges, 15/12/2026: Senha, Chave de
+// acesso, Código QR, Reconhecimento facial, Google Authenticator, SMS, WhatsApp, E-mail). Recebe
+// os textos curtos da tela e devolve o índice da opção que é SÓ "Senha"; -1 se não for essa tela.
+// Só vale com UMA "Senha" e pelo menos outro método conhecido à vista: "Esqueci minha senha", o
+// rótulo da caixa de senha e qualquer método de código ficam de fora (esses são de uma pessoa).
+const OUTRO_METODO = /^(sms|whatsapp|e-?mail|c[oó]digo qr|qr code|google authenticator|chave de acesso|passkey|reconhecimento facial)$/;
+const opcaoSenha = (textos) => {
+  const t = (textos || []).map((x) => String(x || "").trim().replace(/\s+/g, " ").toLowerCase());
+  const senhas = t.map((x, i) => (/^(senha|password|contraseña)$/.test(x) ? i : -1)).filter((i) => i >= 0);
+  return senhas.length === 1 && t.some((x) => OUTRO_METODO.test(x)) ? senhas[0] : -1;
+};
+
+// Roda NA PÁGINA: os textos curtos que estão à vista e na frente (o texto PRÓPRIO de cada
+// elemento, sem o dos filhos), cada elemento marcado com data-gc-opcao="<n>".
+function textosDaTela() {
+  for (const e of document.querySelectorAll("[data-gc-opcao]")) e.removeAttribute("data-gc-opcao");
+  const lista = [];
+  for (const e of document.querySelectorAll("a, button, span, div, p, li, label, h1, h2, h3, h4, strong, b")) {
+    const s = [...e.childNodes]
+      .filter((n) => n.nodeType === 3)
+      .map((n) => n.textContent)
+      .join(" ")
+      .trim()
+      .replace(/\s+/g, " ");
+    if (!s || s.length > 40) continue;
+    const b = e.getBoundingClientRect();
+    if (b.width < 8 || b.height < 8) continue;
+    const a = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    if (!a || !(a === e || e.contains(a) || a.contains(e))) continue;
+    e.setAttribute("data-gc-opcao", String(lista.length));
+    lista.push(s);
+    if (lista.length >= 200) break;
+  }
+  return lista;
+}
+
 // Roda NA PÁGINA: marca (data-gc-login="enviar") o botão do formulário da caixa `qual`
 // ("Continuar", "Entrar", "Fazer login"), para quando o Enter não envia. O texto tem de ser
 // SÓ isso: "Entrar com o Google" ou "Fazer login com a conta do TikTok" ficam de fora.
@@ -410,6 +446,30 @@ async function clicarMarcado(page, quadro, qual) {
 }
 
 // E-mail, telefone ou nome de usuário? Só o TIPO sai daqui, nunca o valor.
+// Na tela de escolha do método, clica em "Senha" (uma vez) e espera a caixa de senha, até 10 s.
+// Devolve o estado novo, ou null se a tela não é a de escolha (nada foi clicado).
+async function escolherSenha(page) {
+  for (const q of [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame())]) {
+    const lista = await q.evaluate(textosDaTela).catch(() => null);
+    const i = lista ? opcaoSenha(lista) : -1;
+    if (i < 0) continue;
+    const h = await q.$(`[data-gc-opcao="${i}"]`).catch(() => null);
+    const b = h && (await h.boundingBox());
+    if (!b) return null;
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    let e = null;
+    for (let k = 0; k < 10; k++) {
+      await espera(1000);
+      const c = await page.evaluate(captchaNaPagina).catch(() => null);
+      e = await quadroDoLogin(page, true);
+      if (c) return { ...e, captcha: c };
+      if (e.senha) return e;
+    }
+    return e;
+  }
+  return null;
+}
+
 const tipoDoLogin = (v) => (/@/.test(v) ? "email" : /^\+?[\d\s().-]{8,}$/.test(v) ? "telefone" : "usuario");
 
 async function estado(page) {
@@ -465,6 +525,7 @@ try {
     fim({ ok: true, ...resumo(e) });
   } else {
     let digitouSenha = false;
+    let escolheuSenha = false; // clicou em "Senha" na tela de escolha do método
     const sair = async (resultado, mais = {}) => {
       if (resultado === "captcha") await page.bringToFront().catch(() => {});
       // Print para quem for olhar (pessoa ou agente). A foto não pode mostrar a senha (olho de
@@ -502,9 +563,20 @@ try {
       }
       const agora = await estado(page).catch(() => e);
       await browser.disconnect();
-      fim({ resultado, ...resumo(agora), ...(foto ? { foto } : {}), ...mais }, resultado === "entrou" ? 0 : 2);
+      fim(
+        { resultado, ...resumo(agora), ...(foto ? { foto } : {}), ...(escolheuSenha ? { escolheu_senha: true } : {}), ...mais },
+        resultado === "entrou" ? 0 : 2,
+      );
     };
 
+    // conta lembrada: a loja abre direto na escolha do método, sem caixa nenhuma
+    if (!e.captcha && hostServe(e.host, dados.hosts) && !e.senha && !e.usuario) {
+      const n = await escolherSenha(page);
+      if (n) {
+        e = { ...e, ...n };
+        escolheuSenha = true;
+      }
+    }
     if (e.captcha) await sair("captcha");
     else if (!hostServe(e.host, dados.hosts)) await sair("host_fora");
     else if (!e.senha && !e.usuario) await sair(e.codigo ? "pede_codigo" : "sem_campo");
@@ -540,6 +612,14 @@ try {
             if (await e.quadro.evaluate(botaoDeEnviar, "usuario").catch(() => false)) await clicarMarcado(page, e.quadro, "enviar");
           }
           e = await quadroDoLogin(page, true);
+        }
+      }
+      // Mercado Livre: depois do e-mail vem a escolha do método; "Senha" é uma das opções
+      if (!parou && !e.captcha && !e.senha && hostServe(hostDe(page.url()), dados.hosts)) {
+        const n = await escolherSenha(page);
+        if (n) {
+          e = n;
+          escolheuSenha = true;
         }
       }
       if (parou) {

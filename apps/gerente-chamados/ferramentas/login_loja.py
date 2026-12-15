@@ -237,7 +237,8 @@ def logar(perfil: str, numero: str, plataforma: str, visto: dict | None = None) 
         resultado = "erro"
     _davinci(cfg, "login-loja/resultado", {"uso_id": corpo.get("uso_id"), "resultado": resultado})
     saida = {"resultado": resultado, "tentativa_gasta": True, "conta": corpo.get("conta"),
-             **{k: feito[k] for k in ("host", "endereco", "captcha", "aviso", "usuario_pede", "cadastro_tem", "foto", "passo", "caixas", "detalhe") if feito.get(k)},
+             **{k: feito[k] for k in ("host", "endereco", "captcha", "aviso", "usuario_pede", "cadastro_tem", "foto", "passo", "escolheu_senha",
+                                        "caixas", "detalhe") if feito.get(k)},
              **({"falta": O_QUE_FALTA[resultado]} if resultado in O_QUE_FALTA else {})}
     return sem_segredo(saida, senha, usuario)
 
