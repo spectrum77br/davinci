@@ -1292,9 +1292,10 @@ async def test_cadastrar_listar_trocar_e_revogar(client, db, admin, limpo):
     assert r.status_code == 201, r.text
     item = r.json()
     assert digital not in r.text.lower() and "digital" not in item and "token_hash" not in item
-    assert set(item) == {
-        *("id", "nome", "areas", "api_toda", "criado_por", "created_at")
-    } | {"last_used_at", "revoked_at"}
+    assert set(item) == {*("id", "nome", "areas", "api_toda", "criado_por", "created_at")} | {
+        "last_used_at",
+        "revoked_at",
+    }
     assert (item["nome"], item["areas"], item["criado_por"]) == (
         "Gerente de Vendas",
         ["vendas", "sistema"],
@@ -1428,7 +1429,7 @@ async def test_historico_diz_quem_cadastrou_sem_guardar_a_digital(client, db, ma
     ]
 
 
-# ================================================================ a migration 0654
+# ================================================================ a migration 0657
 
 
 async def _desenho(db, schema: str) -> tuple[list[tuple], ...]:
@@ -1463,17 +1464,17 @@ async def _desenho(db, schema: str) -> tuple[list[tuple], ...]:
     return tuple([tuple(x) for x in achado.all()] for achado in (colunas, chaves, indices))
 
 
-async def test_migration_0654_igual_ao_modelo_e_desce(db):
+async def test_migration_0657_igual_ao_modelo_e_desce(db):
     spec = importlib.util.spec_from_file_location(
-        "migration_0654",
-        Path(__file__).resolve().parents[1] / "alembic/versions/0654_gerente_agentes.py",
+        "migration_0657",
+        Path(__file__).resolve().parents[1] / "alembic/versions/0657_gerente_agentes.py",
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.revision == "0654_gerente_agentes"
-    assert mod.down_revision == "0653_chamado_login_usos"
+    assert mod.revision == "0657_gerente_agentes"
+    assert mod.down_revision == "0656_conta_paga"
     modelo = Base.metadata.schema
-    r = f"{modelo}_m0654"
+    r = f"{modelo}_m0657"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{r}"'))
     await db.execute(text(f'CREATE TABLE "{r}".users (id uuid PRIMARY KEY)'))

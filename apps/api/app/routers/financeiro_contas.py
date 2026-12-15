@@ -52,6 +52,14 @@ router = APIRouter(prefix="/api/financeiro/contas", tags=["financeiro"])
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 Admin = Annotated[User, Depends(require_admin)]
 
+
+async def _ve_pix(admin: Admin) -> bool:
+    """15/12/2026: a IA do Gerentão não lê PIX nem conta de banco (igual a Fornecedor e Bancos)."""
+    return not admin.e_gerente_openbot
+
+
+VePix = Annotated[bool, Depends(_ve_pix)]
+
 MSG_NAO_ENCONTRADA = "Conta não encontrada."
 
 
@@ -59,9 +67,11 @@ def _nao_encontrada():
     return regras.recusa("conta_nao_encontrada", MSG_NAO_ENCONTRADA, 404)
 
 
-async def _saida(session: AsyncSession, contas: list[FinanceiroConta]) -> list[ContaOut]:
+async def _saida(
+    session: AsyncSession, contas: list[FinanceiroConta], ve_pix: bool
+) -> list[ContaOut]:
     centros, agentes = await regras.nomes_dos_cadastros(session, contas)
-    pagamentos = await regras.como_pagar(session, contas)
+    pagamentos = await regras.como_pagar(session, contas) if ve_pix else {}
     motivos = await regras.motivos_dos_reembolsos(session, contas)
     pagou = await regras.quem_pagou(session, contas)
     return [
@@ -115,7 +125,7 @@ async def vencendo_count(session: Sessao, _admin: Admin) -> dict[str, int]:
 
 
 @router.get("/{tipo}", response_model=list[ContaOut])
-async def listar(tipo: TipoConta, session: Sessao, _admin: Admin) -> list[ContaOut]:
+async def listar(tipo: TipoConta, session: Sessao, _admin: Admin, ve_pix: VePix) -> list[ContaOut]:
     q = (
         select(FinanceiroConta)
         .outerjoin(FinanceiroAgente, FinanceiroAgente.id == FinanceiroConta.agente_id)
@@ -127,7 +137,7 @@ async def listar(tipo: TipoConta, session: Sessao, _admin: Admin) -> list[ContaO
             FinanceiroConta.id,
         )
     )
-    return await _saida(session, list((await session.scalars(q)).all()))
+    return await _saida(session, list((await session.scalars(q)).all()), ve_pix)
 
 
 async def _conferir(session: AsyncSession, tipo: str, body: ContaIn) -> list[regras.Lancamento]:
@@ -149,7 +159,9 @@ async def previa(
 
 
 @router.post("/{tipo}", response_model=list[ContaOut], status_code=status.HTTP_201_CREATED)
-async def incluir(tipo: TipoConta, body: ContaIn, session: Sessao, admin: Admin) -> list[ContaOut]:
+async def incluir(
+    tipo: TipoConta, body: ContaIn, session: Sessao, admin: Admin, ve_pix: VePix
+) -> list[ContaOut]:
     lista = await _conferir(session, tipo, body)
     grupo = uuid4() if len(lista) > 1 else None
     contas = [
@@ -174,7 +186,7 @@ async def incluir(tipo: TipoConta, body: ContaIn, session: Sessao, admin: Admin)
     await session.flush()
     for c in contas:
         await session.refresh(c)
-    saida = await _saida(session, contas)
+    saida = await _saida(session, contas, ve_pix)
     await session.commit()
     logger.info("financeiro_contas_incluidas", tipo=tipo, n=len(contas), grupo=str(grupo))
     return saida
@@ -189,7 +201,7 @@ async def _buscar(session: AsyncSession, tipo: str, id_: UUID) -> FinanceiroCont
 
 @router.patch("/{tipo}/{id_}", response_model=ContaOut)
 async def editar(
-    tipo: TipoConta, id_: UUID, body: ContaPatch, session: Sessao, _admin: Admin
+    tipo: TipoConta, id_: UUID, body: ContaPatch, session: Sessao, _admin: Admin, ve_pix: VePix
 ) -> ContaOut:
     conta = await _buscar(session, tipo, id_)
     regras.conferir_aberta(conta)
@@ -205,13 +217,15 @@ async def editar(
             setattr(conta, campo, valor)
     await session.flush()
     await session.refresh(conta)
-    (saida,) = await _saida(session, [conta])
+    (saida,) = await _saida(session, [conta], ve_pix)
     await session.commit()
     return saida
 
 
 @router.post("/pagar/{id_}/pago", response_model=ContaOut)
-async def marcar_paga(id_: UUID, body: PagoIn, session: Sessao, admin: Admin) -> ContaOut:
+async def marcar_paga(
+    id_: UUID, body: PagoIn, session: Sessao, admin: Admin, ve_pix: VePix
+) -> ContaOut:
     """A baixa. O 2º clique (ou outra pessoa ao mesmo tempo) é recusado com o dia que já está lá, e
     a conta que mudou enquanto a janela estava aberta, com o pedido de conferir."""
     conta = await _buscar(session, "pagar", id_)
@@ -220,23 +234,25 @@ async def marcar_paga(id_: UUID, body: PagoIn, session: Sessao, admin: Admin) ->
         await regras.conferir_visto(session, conta, body.visto)
     conta.pago_em = regras.dia_do_pagamento(body.pago_em)
     conta.pago_por = admin.id
-    return await _gravar(session, conta, "financeiro_conta_paga")
+    return await _gravar(session, conta, "financeiro_conta_paga", ve_pix)
 
 
 @router.delete("/pagar/{id_}/pago", response_model=ContaOut)
-async def desfazer_paga(id_: UUID, session: Sessao, _admin: Admin) -> ContaOut:
+async def desfazer_paga(id_: UUID, session: Sessao, _admin: Admin, ve_pix: VePix) -> ContaOut:
     conta = await _buscar(session, "pagar", id_)
     if conta.pago_em is None:
         raise regras.recusa("nao_paga", "Esta conta já está em aberto: atualize a lista.", 409)
     conta.pago_em = None
     conta.pago_por = None
-    return await _gravar(session, conta, "financeiro_conta_reaberta")
+    return await _gravar(session, conta, "financeiro_conta_reaberta", ve_pix)
 
 
-async def _gravar(session: AsyncSession, conta: FinanceiroConta, evento: str) -> ContaOut:
+async def _gravar(
+    session: AsyncSession, conta: FinanceiroConta, evento: str, ve_pix: bool
+) -> ContaOut:
     await session.flush()
     await session.refresh(conta)
-    (saida,) = await _saida(session, [conta])
+    (saida,) = await _saida(session, [conta], ve_pix)
     await session.commit()
     logger.info(evento, id=str(saida.id), pago_em=str(saida.pago_em))
     return saida

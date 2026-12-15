@@ -313,6 +313,16 @@ async def test_nao_le_pix_nem_conta_de_banco(client, db, make_user, gerentao):
     assert (visto["nome"], visto["chave_pix"]) == ("Fornecedor B", None)
     assert visto["com_dados_de_pagamento"] is True
 
+    # a Contas a pagar mostra como pagar (15/12/2026): o dono vê o PIX, a IA não
+    pagar = "/api/financeiro/contas/pagar"
+    conta = {"observacao": "Peça", "vencimento": "2026-12-20", "valor": "10.00"}
+    r = await client.post(pagar, json={**conta, "agente_id": visto["id"]}, cookies=cookies)
+    assert r.status_code == 201, r.text
+    assert (await client.get(pagar, cookies=cookies)).json()[0]["pagamento"]["chave_pix"]
+    client.cookies.clear()
+    (linha,) = (await client.get(pagar, headers=_h())).json()
+    assert (linha["observacao"], linha["pagamento"]) == ("Peça", None)
+
     from app.routers.refunds import _ve_pix
     from app.services.atendimento import reembolso_conversa
 

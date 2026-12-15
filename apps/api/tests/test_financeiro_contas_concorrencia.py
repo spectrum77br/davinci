@@ -45,7 +45,11 @@ async def test_editar_excluir_e_repetir_exclusao(db, client, auth_as, make_user,
     dados = {"agente_id": str(agente.id), "vencimento": "2030-01-01", "valor": "2.09"}
     edicao = {"observacao": "Observação atualizada"}
     lote = "excluir-varios"
-    auth_as(await make_user(role=UserRole.ADMIN))
+    admin = await make_user(role=UserRole.ADMIN)
+    db.expunge(
+        admin
+    )  # o rollback daqui não pode vencer o usuário dos pedidos, que no site é de cada um
+    auth_as(admin)
     criada = await client.post(rota, json=dados)
     assert criada.status_code == 201
     uid = criada.json()[0]["id"]
