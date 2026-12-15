@@ -270,10 +270,10 @@ async function principal() {
     assert.equal(m.el.querySelector('[data-emails-venda-botao]'), null)
     m.fechar()
   }
-  // Um único ponto de consulta no chat: toolbar junto da Garantia/AdsPower.
+  // Um único ponto de consulta no chat: toolbar junto do AdsPower.
   {
     const conversa = sfc('AtendimentoConversa.vue').template.content
-    assert.match(conversa, /data-vincular-garantia-cabecalho[\s\S]*?<AtendimentoEmailVenda[\s\S]*?toolbar[\s\S]*?<AtendimentoAdsPower/)
+    assert.match(conversa, /<AtendimentoEmailVenda[\s\S]*?toolbar[\s\S]*?<AtendimentoAdsPower/)
     assert.match(conversa, /v-if="!conversa.email && conversa.plataforma !== 'site' && !canalExterno"/)
     assert.match(sfc('AtendimentoConversa.vue').scriptSetup.content, /function atualizarTudo\(\) \{\s+void emailsVendaRef.value\?\.carregar\(\)/)
     const pedido = sfc('AtendimentoPedido.vue').template.content

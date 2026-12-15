@@ -316,10 +316,8 @@ export function situacaoDoSaldo(it: Pick<ItemEstoque, 'existe' | 'saldo' | 'quan
 //   cartão da conversa, AtendimentoAvaliacao); sem ela, o resumo do
 //   `contexto.avaliacoes` (nota e estado, sem texto nem foto).
 // - Garantia Uranyx (07/10/2026), no topo da aba Pedido: as garantias do
-//   CPF/pedido da conversa, os vínculos já feitos, o alerta de CPF sem
-//   garantia e o "Vincular à garantia" (AtendimentoGarantia). Vem em
-//   `garantia` (a conversa busca); o botão segue a permissão "Registrar
-//   atendimento", não o `canEdit` da caixa (só leitura não bloqueia).
+//   CPF/pedido da conversa, os vínculos já feitos e o alerta de CPF sem
+//   garantia (AtendimentoGarantia). Vem em `garantia` (a conversa busca).
 // - Aguardando Cancelamento (item 4, fase 4a, 02/10/2026), na aba Pedido: com
 //   o pedido em 83955, o cartão do PORQUÊ (AtendimentoAgCancelamento) logo
 //   abaixo do estoque — falta de estoque, restrição, trava interna da Margem
@@ -477,9 +475,7 @@ const emit = defineEmits<{
   (e: 'abrirImagem', i: { url: string; nome: string; tipo?: 'imagem' | 'video' }): void
   // A resposta à devolução saiu (18/11/2026): a conversa relê o cartão e a nota.
   (e: 'devolucaoRespondida'): void
-  // Garantia: abrir o "Vincular à garantia" (o modal mora na conversa, que
-  // tem as mensagens) e reler o bloco.
-  (e: 'vincularGarantia'): void
+  // Garantia: reler o bloco.
   (e: 'recarregarGarantia'): void
 }>()
 const { api } = useApi()
@@ -893,14 +889,12 @@ defineExpose({ mostrarDevolucao, mostrarReembolso })
     <div ref="rolagemPainel" class="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm">
       <!-- ═══ PEDIDO ═══ -->
       <div v-if="aba === 'pedido'" class="space-y-4 px-3 py-3">
-        <!-- Garantia Uranyx: garantias do CPF/pedido, alerta e o Vincular -->
+        <!-- Garantia Uranyx: garantias do CPF/pedido e o alerta -->
         <AtendimentoGarantia
           v-if="garantiaAcesso?.ve"
           :situacao="garantia"
           :carregando="garantiaCarregando"
           :erro="garantiaErro"
-          :pode-vincular="garantiaAcesso.registra"
-          @vincular="emit('vincularGarantia')"
           @recarregar="emit('recarregarGarantia')"
         />
         <!-- nº do Bling e os botões "Abrir no Bling" / "Abrir na plataforma" -->

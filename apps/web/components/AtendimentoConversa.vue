@@ -390,7 +390,7 @@ import { memoriaDaFila, type TelaDaFila } from '~/lib/atendimentoFilaMemoria'
 import { AVISO_RESPOSTA_PUBLICA, perguntaRespostaPublica, type AvaliacoesResposta } from '~/components/AtendimentoAvaliacao.vue'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { onKeyStroke, useMediaQuery } from '@vueuse/core'
-import { errosDaApi as errosDaGarantia, rotuloDoTipo, type AtendimentoGarantia as AtendimentoDaGarantia, type SituacaoConversa } from '~/lib/garantias'
+import { errosDaApi as errosDaGarantia, type SituacaoConversa } from '~/lib/garantias'
 import {
   AVISO_MODERACAO_MAGALU,
   AVISO_SO_LEITURA,
@@ -3084,16 +3084,13 @@ function atualizarTudo() {
 // ─── Garantia Uranyx (07/10/2026) ───────────────────────────────────────────
 // GET /api/garantias/conversa/{id}: as garantias do CPF/pedido desta
 // conversa, os vínculos já feitos e o alerta de CPF sem garantia (o CPF fica
-// no servidor). Vai para o bloco do painel Pedido; o "Vincular à garantia"
-// (modal GarantiaVincular, aqui porque precisa das mensagens) abre pelo
-// bloco ou pelo botão do cabeçalho. Quem pode é a permissão da garantia
-// ("Registrar atendimento"), não o `canEdit` da caixa: quem só lê o
-// Atendimento também vincula. O Direct do Instagram (`ig:`) não vincula.
+// no servidor). Vai para o bloco do painel Pedido. Daqui não se vincula mais
+// (M-884, 14/12/2026): a garantia é aberta pelo cliente no formulário do site,
+// com as fotos, e a equipe liga o formulário à venda na aba Garantia.
 const garantiaAcesso = useGarantiaAcesso()
 const garantiaSituacao = ref<SituacaoConversa | null>(null)
 const garantiaCarregando = ref(false)
 const garantiaErro = ref<string | null>(null)
-const vincularAberto = ref(false)
 let geracaoGarantia = 0
 async function carregarGarantia(id: string) {
   if (!id || id.startsWith('ig:') || !garantiaAcesso.value.ve) {
@@ -3115,12 +3112,6 @@ async function carregarGarantia(id: string) {
   } finally {
     if (g === geracaoGarantia) garantiaCarregando.value = false
   }
-}
-const podeVincularGarantia = computed(() => garantiaAcesso.value.registra && !!conversa.value && !conversa.value.id.startsWith('ig:'))
-function aoVincularGarantia(a: AtendimentoDaGarantia) {
-  vincularAberto.value = false
-  toasts.success(`Vinculado à garantia #${a.garantia_id}`, `${rotuloDoTipo(a.tipo_problema)} · ${a.cobertura_rotulo}`)
-  void carregarGarantia(props.conversaId)
 }
 // Aguardando Cancelamento (item 4): a faixa lê o MESMO bloco do painel — o
 // porquê do 83955 e se pode falar em cancelamento. null fora de 83955.
@@ -3740,10 +3731,9 @@ watch(() => props.conversaId, (novo, velho) => {
   // guardada no AtendimentoNota (por conversa).
   painelDados.value = null
   painelErro.value = null
-  // A garantia também (e o modal de vínculo fecha).
+  // A garantia também.
   garantiaSituacao.value = null
   garantiaErro.value = null
-  vincularAberto.value = false
   // O cartão da reclamação relê sozinho (watch do conversaId dele).
   reclamacoesDados.value = null
   reclamacoesQtd.value = 0
@@ -3934,23 +3924,6 @@ watch(() => props.conversaId, (novo, velho) => {
                   <span class="ml-1">{{ conversa.situacao === 'fechada' ? 'Reabrir' : 'Fechar conversa' }}</span>
                 </Button>
               </template>
-              <!-- Garantia Uranyx: fora do canEdit — quem tem "Registrar
-                   atendimento" vincula mesmo só lendo a caixa. A bolinha é o
-                   alerta de CPF sem garantia (§5.3). -->
-              <Button
-                v-if="podeVincularGarantia"
-                size="sm"
-                variant="outline"
-                class="relative h-7 px-2 text-xs"
-                :title="garantiaSituacao?.alerta_cpf_sem_garantia ? 'o CPF deste pedido não tem garantia cadastrada — vincular à garantia' : 'vincular esta conversa a uma garantia Uranyx'"
-                aria-label="Vincular à garantia"
-                data-vincular-garantia-cabecalho
-                @click="vincularAberto = true"
-              >
-                <ShieldCheck class="size-3.5" />
-                <span class="ml-1 hidden 2xl:inline">Vincular à garantia</span>
-                <span v-if="garantiaSituacao?.alerta_cpf_sem_garantia" class="absolute -right-1 -top-1 size-2.5 rounded-full bg-amber-500 ring-2 ring-background" aria-hidden="true" />
-              </Button>
               <AtendimentoEmailVenda
                 ref="emailsVendaRef"
                 v-if="!conversa.email && conversa.plataforma !== 'site' && !canalExterno"
@@ -5154,7 +5127,6 @@ watch(() => props.conversaId, (novo, velho) => {
         :garantia-acesso="garantiaAcesso"
         :emails-sinal="emailsSinal"
         :termo-busca="termoBusca"
-        @vincular-garantia="vincularAberto = true"
         @recarregar-garantia="carregarGarantia(detalhe!.conversa.id)"
         @fechar="alternarPedido"
         @atualizado="aoAtualizarPedido"
@@ -5164,17 +5136,6 @@ watch(() => props.conversaId, (novo, velho) => {
         @recarregar-painel="(atualizar: boolean) => carregarPainel(detalhe!.conversa.id, atualizar)"
       />
     </aside>
-
-    <!-- Vincular à garantia (§5.1) -->
-    <GarantiaVincular
-      v-if="vincularAberto && detalhe && podeVincularGarantia"
-      :key="detalhe.conversa.id"
-      :conversa="detalhe.conversa"
-      :mensagens="detalhe.mensagens"
-      :situacao="garantiaSituacao"
-      @fechar="vincularAberto = false"
-      @vinculado="aoVincularGarantia"
-    />
 
     <!-- foto do cliente, grande -->
     <div
