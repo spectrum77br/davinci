@@ -5558,6 +5558,12 @@ def _andamento_pela_etiqueta(resultado: Any, conversa: AtendimentoConversa, base
     # pela etiqueta Devolução. A devolução de rotina e o D1 não seguram aqui também (o
     # chamado continua segurando: `conferir_andamento`).
     agente_fatos = resultado.fatos_agente if isinstance(resultado.fatos_agente, dict) else {}
+    if solto_nos_fatos(agente_fatos):
+        # A liberação (15/12/2026): o andamento aberto (a devolução, o chamado) não segura — o
+        # `responder` já o deu como aviso e a conversa continua na Caixa Humano. Ao vivo, 15:21
+        # (Amazon, reembolso): esta rede, sem a marca, punha "devolução ou chamado em andamento"
+        # de volta por cima do "ok" do verificador, e o rascunho ficava para pessoa.
+        return
     rotina = (
         agente_fatos.get("devolucao_de_rotina") is True
         or agente_fatos.get("responde_e_marca") is True

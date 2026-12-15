@@ -122,3 +122,90 @@ async def test_o_nao_do_verificador_continua_preso(
     registro = {"rodou": True, "ok": False, "texto_sha": verificador.assinatura_do_texto(texto)}
     _, r = await _envia(db, make_user, agente_ligado, solto=True, verificador=registro)
     assert _lig._decisao(r) == verificador.TRAVA_REPROVOU and envios == []
+
+
+# ── A rede do `_gerar` (a etiqueta Devolução, o chamado aberto) não segura a liberação ─────────
+
+
+def _resultado_do_agente(**agente):
+    import types
+
+    return types.SimpleNamespace(
+        conferida=None, fatos_agente=dict(agente), precisa_humano=False, motivo=None
+    )
+
+
+def _com_devolucao():
+    import types
+
+    conversa = types.SimpleNamespace(etiqueta=constantes.ETIQUETA_DEVOLUCAO, dados={})
+    base = types.SimpleNamespace(ctx={"devolucoes": [{"id": 1}], "chamados": [{"id": 2}]})
+    return conversa, base
+
+
+def test_o_andamento_aberto_nao_volta_por_cima_da_liberacao(solto):
+    # Ao vivo, 15/12 15:21 (Amazon, reembolso): o verificador deu o "ok" com a ressalva e a rede
+    # do `_gerar` punha "devolução ou chamado em andamento" de volta — ficava para pessoa.
+    conversa, base = _com_devolucao()
+    r = _resultado_do_agente(solto=True, checagens=[])
+    ia._andamento_pela_etiqueta(r, conversa, base)
+    assert r.precisa_humano is False and r.motivo is None
+    assert r.fatos_agente == {"solto": True, "checagens": []}
+
+
+def test_sem_a_liberacao_a_rede_do_andamento_continua():
+    from app.services.atendimento.agente import checagens
+
+    conversa, base = _com_devolucao()
+    # A chave desligada (o padrão dos testes): a marca gravada não solta.
+    r = _resultado_do_agente(solto=True, checagens=[])
+    ia._andamento_pela_etiqueta(r, conversa, base)
+    assert r.precisa_humano is True and checagens.MOTIVO_EM_ANDAMENTO in r.motivo
+    # Sem a marca, como sempre foi.
+    r = _resultado_do_agente(checagens=[])
+    ia._andamento_pela_etiqueta(r, conversa, base)
+    assert r.precisa_humano is True and checagens.EM_ANDAMENTO in r.fatos_agente["checagens"]
+
+
+async def _envia_na_devolucao(db, make_user, agente_ligado, **agente_fatos):
+    conversa, gatilho = await _lig._cenario_envio(
+        db, make_user, agente_ligado, auto_categorias=["rastreio"]
+    )
+    conversa.etiqueta = constantes.ETIQUETA_DEVOLUCAO
+    await db.commit()
+    r = await _lig._rascunho(
+        db,
+        conversa,
+        gatilho,
+        categoria="reembolso",
+        agente_fatos=agente_fatos or None,
+        devolucoes=1,
+        chamados_abertos=1,
+    )
+    await ia._talvez_enviar(db, conversa, r)
+    await db.refresh(conversa)
+    return conversa, r
+
+
+async def test_na_devolucao_aberta_a_resposta_sai_e_a_conversa_fica_com_a_equipe(
+    db: AsyncSession, make_user, agente_ligado, envios, solto
+):
+    conversa, r = await _envia_na_devolucao(
+        db,
+        make_user,
+        agente_ligado,
+        solto=True,
+        checagens=[],
+        acoes_pos_envio=[constantes.ACAO_DADO_INDISPONIVEL],
+    )
+    assert _lig._decisao(r) == "enviado", (r.fatos or {}).get(ia.FATO_AUTO_ENVIO)
+    assert len(envios) == 1
+    marca = (conversa.dados or {}).get(humano.CHAVE_POS_ENVIO) or {}
+    assert marca.get("solto") is True
+
+
+async def test_na_devolucao_aberta_sem_a_liberacao_fica_para_pessoa(
+    db: AsyncSession, make_user, agente_ligado, envios
+):
+    _, r = await _envia_na_devolucao(db, make_user, agente_ligado, solto=True, checagens=[])
+    assert _lig._decisao(r) != "enviado" and envios == []
