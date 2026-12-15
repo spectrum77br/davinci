@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, time
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.models import (
     BlingOrder,
@@ -19,7 +19,8 @@ from app.models import (
     NfEtiquetaArquivo,
     UserRole,
 )
-from app.services import erp_acesso
+from app.routers import pedido_expedicao
+from app.services import devolucao_pecas, erp_acesso
 
 ROTA = "/api/pedidos-venda/expedicao"
 MEGA = "https://mega.nz/file/oMV0HRyS#vK2VCD7kON8nv9zplMPFaPfWSzP5jxYrhprVtjQd3V8"
@@ -224,6 +225,117 @@ async def test_os_videos_do_envio_e_da_devolucao(client, db, harry):
     assert {k: v for k, v in pedidos["313303"].items() if k != "video_envio"} == {
         k: v for k, v in VAZIO.items() if k != "video_envio"
     }
+
+
+# ─── 15/12/2026 (M-910): os números de TODOS os pedidos, para o Filtrar dessas colunas ───────
+
+NUMEROS = "/api/pedidos-venda/expedicao/numeros"
+
+
+@pytest.fixture
+async def sem_videos(db):
+    """O conftest não esvazia `estoque_pedido_video`, e esta rota lê a tabela inteira."""
+    await db.execute(delete(EstoquePedidoVideo))
+    await db.commit()
+
+
+def _peca(numero, **campos):
+    """Uma peça gravada pela janela "Devolução do pedido N" (M-834): tem a situação dela."""
+    return Devolution(pedido_bling=numero, conta="Shopee Inova", peca_situacao_id=84677, **campos)
+
+
+async def test_os_numeros_da_lista_inteira_sao_os_das_celulas(client, db, harry, sem_videos):
+    assert (await client.post(NUMEROS)).json() == {
+        "video_envio": [],
+        "video_devolucao": [],
+        "devolucao": [],
+    }
+    db.add_all(
+        [
+            # O vídeo de envio pelas três fontes, fora de ordem, e um pedido com as três.
+            Devolution(pedido_bling="313503", conta="Shopee Inova", link_envio=MEGA),
+            DevolucaoRastreio(pedido_bling="313502", video_link=MEGA),
+            EstoquePedidoVideo(pedido_bling="313500", link=MEGA),
+            EstoquePedidoVideo(pedido_bling="313501", link=MEGA, salvo_por=harry.id),
+            DevolucaoRastreio(pedido_bling="313501", video_link=MEGA),
+            Devolution(
+                pedido_bling="313501",
+                conta="Shopee Inova",
+                link_envio=MEGA,
+                link_abertura=MEGA_VOLTA,
+            ),
+            # O de devolução em dois lançamentos do mesmo pedido: um número só.
+            Devolution(pedido_bling="313504", conta="Shopee Inova", link_abertura=MEGA_VOLTA),
+            Devolution(pedido_bling="313504", conta="Shopee Inova", link_abertura=MEGA_VOLTA),
+            # O que não é endereço não conta, em nenhuma das quatro colunas.
+            EstoquePedidoVideo(pedido_bling="313505", link="feito"),
+            DevolucaoRastreio(pedido_bling="313505", video_link="ok"),
+            Devolution(
+                pedido_bling="313505",
+                conta="Shopee Inova",
+                link_envio="javascript:alert(1)",
+                link_abertura="ok",
+            ),
+            # Devolução: só com peça gravada pela janela, uma vez por pedido.
+            _peca("313507", sku="a003"),
+            _peca("313507", sku="a004"),
+            _peca("313506"),
+            Devolution(pedido_bling="313508", conta="Shopee Inova", sku="a003"),
+            # Sem número do sistema não há célula: fica fora das três.
+            _peca(None, link_envio=MEGA, link_abertura=MEGA_VOLTA),
+            _peca("S/N", link_envio=MEGA, link_abertura=MEGA_VOLTA),
+        ]
+    )
+    await db.commit()
+
+    r = await client.post(NUMEROS)
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "video_envio": ["313500", "313501", "313502", "313503"],
+        "video_devolucao": ["313501", "313504"],
+        "devolucao": ["313506", "313507"],
+    }
+    # A régua inteira: os mesmos pedidos cujas células têm cada dado, na leitura da página.
+    todos = [str(n) for n in range(313500, 313510)]
+    celulas = (await client.post(ROTA, json={"numeros": todos})).json()["pedidos"]
+    for coluna, campo in (
+        ("video_envio", "video_envio"),
+        ("video_devolucao", "video_devolucao"),
+        ("devolucao", "devolucao_em"),
+    ):
+        assert r.json()[coluna] == sorted(n for n, c in celulas.items() if c[campo]), coluna
+    # A página continua lendo só os pedidos dela, e não as tabelas inteiras.
+    envio, devolucao = await pedido_expedicao._videos(db, ["313501"])
+    assert (set(envio), set(devolucao)) == ({"313501"}, {"313501"})
+    assert set(await devolucao_pecas.devolucao_em_dos_pedidos(db, ["313506"])) == {"313506"}
+    assert await devolucao_pecas.devolucao_em_dos_pedidos(db, []) == {}
+
+
+async def test_os_numeros_da_lista_inteira_nao_vao_a_quem_so_consulta_nem_com_a_coluna_fechada(
+    client, db, harry, sem_videos, make_user, auth_as, monkeypatch
+):
+    db.add_all([_peca("313601", link_envio=MEGA, link_abertura=MEGA_VOLTA)])
+    await db.commit()
+    tudo = {"video_envio": ["313601"], "video_devolucao": ["313601"], "devolucao": ["313601"]}
+    assert (await client.post(NUMEROS, json={})).json() == tudo
+
+    # Quem só consulta lê as células da página (todas as tags), mas não a lista inteira.
+    pessoa = await make_user(
+        permissions={"erp_pedidos": {"view": True}, "controle_estoque_pedidos_todas_tags": True}
+    )
+    auth_as(pessoa)
+    assert (await client.post(ROTA, json={"numeros": ["313601"]})).json()["pedidos"]
+    r = await client.post(NUMEROS)
+    assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+    # Com o Pedidos inteiro, cada coluna que o grupo fecha vem vazia, e só ela.
+    monkeypatch.setattr(erp_acesso, "liberado", lambda _user: True)
+    assert (await client.post(NUMEROS)).json() == tudo
+    for coluna in tudo:
+        pessoa.colunas_grupo = {"pedidos": {"ocultas": [coluna], "sem_layout": False}}
+        await db.commit()
+        assert (await client.post(NUMEROS)).json() == {**tudo, coluna: []}
 
 
 async def test_so_leitura_e_so_para_quem_ve_o_pedidos(client, db, harry, make_user, auth_as):

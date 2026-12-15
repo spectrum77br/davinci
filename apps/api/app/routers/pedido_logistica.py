@@ -41,6 +41,11 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
        02/12/2026: e `"flex": {"pedidos", "numeros"}`, os pedidos que saem pelo Flex (os mesmos
        da lista "Pedidos Flex": casos com `envio_flex`), para o filtro "Envio › Flex" da barra.
        Só para quem vê o Flex (`flex_config.pode_ver`).
+       15/12/2026 (M-910): com `?status=1`, também `"status": {texto: [números do sistema]}`, o
+       texto da coluna Status na plataforma de TODOS os casos, para o Filtrar dela: um texto por
+       pedido, o do caso mais novo, como a célula. Fica de fora o caso sem o número do sistema e
+       o sem status na plataforma (a célula mostra o da conta). Sem o pedido, ou para quem tem a
+       coluna fechada, a resposta é a de antes.
 
 10/12/2026: o POST /logistica (as colunas Status na plataforma e Envio) abre também para o pessoal
 do estoque na tela Pedidos (`deps.erp.require_pedidos_do_estoque`: Pedidos de consulta + Controle de
@@ -64,7 +69,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -162,6 +167,7 @@ _COLUNAS = (
     Logistica.divergencia,
     Logistica.rastreio,
     Logistica.entregue_em,
+    Logistica.created_at,
 )
 
 
@@ -310,7 +316,8 @@ def marcas(c: Any, candidatas: list[LogisticaStatus]) -> tuple[bool, bool, bool]
 
 
 async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
-    linhas = (await session.execute(select(*_COLUNAS))).all()
+    # Do mais antigo para o mais novo: o status do pedido é o do último caso dele, como `_casos`.
+    linhas = (await session.execute(select(*_COLUNAS).order_by(Logistica.created_at))).all()
     regras = list((await session.execute(select(LogisticaStatus))).scalars().all())
     # As regras por chave de status: cada caso só olha as da sua (o resultado é o mesmo de
     # passar todas a `find_matching_rules`, que descarta as de outra chave).
@@ -329,6 +336,8 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
     flex: dict[str, set[str]] = {"numeros": set(), "pedidos": set()}
     # O filtro "Envio": os números de cada modo que a plataforma disse, menos a Agência (o resto).
     por_modo: dict[str, set[str]] = {}
+    # O texto da coluna Status na plataforma de cada pedido do sistema ("" = o caso não diz).
+    status_do_pedido: dict[str, str] = {}
 
     def entra(chave: str, c: Any, numero: str) -> None:
         grupos[chave]["numeros"].add(numero)
@@ -352,6 +361,8 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
         if modo and modo != envio_modo.AGENCIA:
             por_modo.setdefault(modo, set()).add(numero)
         assinatura = logistica_rules.assinatura_para(c.plataforma, c.meli_status or {})
+        if _NUMERO.fullmatch(do_sistema := (c.pedido_bling or "").strip()):
+            status_do_pedido[do_sistema] = assinatura
         candidatas = logistica_match.find_matching_rules(
             por_chave.get(assinatura.strip().lower(), []),
             assinatura=assinatura,
@@ -384,6 +395,10 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
             and _fuso(c.localizacao_at) < limite
         ):
             entra("correios_parado", c, numero)
+    por_status: dict[str, list[str]] = {}
+    for numero in sorted(status_do_pedido):
+        if (texto := status_do_pedido[numero]).strip():
+            por_status.setdefault(texto, []).append(numero)
     return {
         "grupos": [
             {
@@ -398,16 +413,20 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
         ],
         "flex": {"pedidos": len(flex["pedidos"]), "numeros": sorted(flex["numeros"])},
         "envio_modos": {modo: sorted(numeros) for modo, numeros in por_modo.items()},
+        "status": por_status,
         "lido_em": datetime.now(UTC).replace(microsecond=0).isoformat(),
     }
 
 
-def _para(user: User, dados: dict[str, Any]) -> dict[str, Any]:
+def _para(user: User, dados: dict[str, Any], *, com_status: bool = False) -> dict[str, Any]:
     """A conta guardada serve a todos; os pedidos Flex só vão a quem vê o Flex. `envio` são as
     opções do filtro "Envio" para esta pessoa (`envio_modo.filtro_out`); `flex` fica para a tela
-    de antes, que só conhecia essa opção."""
+    de antes, que só conhecia essa opção. `status` (M-910) só vai com o pedido (a tela lê isto a
+    cada minuto e ele leva todos os casos) e nunca a quem tem a coluna fechada."""
     ver_flex = flex_config.pode_ver(user)
-    saida = {k: v for k, v in dados.items() if k not in ("flex", "envio_modos")}
+    saida = {k: v for k, v in dados.items() if k not in ("flex", "envio_modos", "status")}
+    if com_status and "status" not in acesso_colunas.ocultas(user, "pedidos"):
+        saida["status"] = dados["status"]
     saida["envio"] = envio_modo.filtro_out(dados.get("envio_modos") or {}, ver_flex=ver_flex)
     if ver_flex:
         saida["flex"] = dados["flex"]
@@ -415,13 +434,15 @@ def _para(user: User, dados: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.get("/logistica/urgentes")
-async def urgentes(session: Sessao, user: Quem) -> dict[str, Any]:
+async def urgentes(
+    session: Sessao, user: Quem, com_status: Annotated[bool, Query(alias="status")] = False
+) -> dict[str, Any]:
     if _urgentes["dados"] is not None and time.monotonic() - _urgentes["em"] < URGENTES_TTL:
-        return _para(user, _urgentes["dados"])
+        return _para(user, _urgentes["dados"], com_status=com_status)
     async with _urgentes_trava:
         if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
             _urgentes.update(dados=await _urgentes_agora(session), em=time.monotonic())
-        return _para(user, _urgentes["dados"])
+        return _para(user, _urgentes["dados"], com_status=com_status)
 
 
 async def _envios(

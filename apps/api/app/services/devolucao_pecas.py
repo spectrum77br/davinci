@@ -404,20 +404,22 @@ def _devolucao_em(salvas: Iterable[Devolution]) -> str | None:
     return min(datas).isoformat() if datas else None
 
 
-async def devolucao_em_dos_pedidos(session: AsyncSession, numeros: Iterable[str]) -> dict[str, str]:
+async def devolucao_em_dos_pedidos(
+    session: AsyncSession, numeros: Iterable[str] | None
+) -> dict[str, str]:
     """Para a coluna da Pedidos (D): {numero: quando a devolução foi salva por aqui (ISO)}.
-    Pedido sem peça gravada não aparece. Usa o índice parcial ix_devolutions_peca_pedido."""
-    alvo = sorted({(n or "").strip() for n in numeros if (n or "").strip()})
-    if not alvo:
-        return {}
-    rows = await session.execute(
-        select(func.btrim(Devolution.pedido_bling), func.min(Devolution.created_at))
-        .where(
-            func.btrim(Devolution.pedido_bling).in_(alvo), Devolution.peca_situacao_id.is_not(None)
-        )
-        .group_by(func.btrim(Devolution.pedido_bling))
+    Pedido sem peça gravada não aparece. Usa o índice parcial ix_devolutions_peca_pedido.
+    `numeros` None = todos os pedidos (o Filtrar da coluna vale na lista inteira, M-910)."""
+    consulta = select(func.btrim(Devolution.pedido_bling), func.min(Devolution.created_at)).where(
+        Devolution.peca_situacao_id.is_not(None)
     )
-    return {n: quando.isoformat() for n, quando in rows if quando is not None}
+    if numeros is not None:
+        alvo = sorted({(n or "").strip() for n in numeros if (n or "").strip()})
+        if not alvo:
+            return {}
+        consulta = consulta.where(func.btrim(Devolution.pedido_bling).in_(alvo))
+    rows = await session.execute(consulta.group_by(func.btrim(Devolution.pedido_bling)))
+    return {n: quando.isoformat() for n, quando in rows if n and quando is not None}
 
 
 async def _pecas_vendidas(session: AsyncSession, numero: str) -> list[dict[str, Any]]:
