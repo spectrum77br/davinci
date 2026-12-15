@@ -18,8 +18,9 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 
 from app.config import get_settings
-from app.models import BlingOrder, Devolution, Refund, StoreInfo, UserRole
+from app.models import BlingOrder, Company, Devolution, Refund, Store, StoreInfo, UserRole
 from app.models.centro_custo import CentroCusto
+from app.models.enums import Marketplace
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.reembolso import Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.services import erp_acesso
@@ -83,6 +84,24 @@ async def base(db):
 def _corpo(base, pedido="261024E8WWBNPK", valor="-50,00", situacao=84677, **mais):
     # M-833: o corpo leva a Situação (84677 = Manutenção; None = "—"), não o tipo.
     return {"pedido": pedido, "situacao_id": situacao, "valor": valor, **mais}
+
+
+CPF = "529.982.247-25"
+
+
+def _conta(nome="Cliente Exemplo", documento=CPF, chave="cliente@exemplo.com", **mais):
+    """15/12/2026, o formulário único: os dados da conta, digitados junto com o reembolso."""
+    pagamento = {
+        "tipo_pessoa": "PF",
+        "documento": documento,
+        "forma_pagamento": "pix",
+        "chave_pix": chave,
+    }
+    return {
+        "vencimento": regras.hoje().isoformat(),
+        "fornecedor_novo": nome,
+        "pagamento": {**pagamento, **mais},
+    }
 
 
 def _tipo(item):
@@ -452,16 +471,17 @@ async def test_a_equipe_de_venda_ve_e_inclui_so_o_que_e_das_lojas_dela(
     for de_fora in ("2000019926924118", "260808RXSGH0JK"):
         r = await client.get(ROTA + "/pedido", params={"numero": de_fora})
         assert (r.status_code, r.json()["detail"]["code"]) == (403, "pedido_de_outra_equipe")
-        r = await client.post(ROTA, json=_corpo(base, pedido=de_fora))
+        corpo = _corpo(base, pedido=de_fora, observacoes="x", conta=_conta())
+        r = await client.post(ROTA, json=corpo)
         assert (r.status_code, r.json()["detail"]["code"]) == (403, "pedido_de_outra_equipe")
-    assert (await client.post(ROTA, json=_corpo(base, pedido="nao-existe"))).status_code == 404
+    corpo = _corpo(base, pedido="nao-existe", observacoes="x", conta=_conta())
+    assert (await client.post(ROTA, json=corpo)).status_code == 404
+    assert await db.scalar(select(func.count()).select_from(FinanceiroAgente)) == 0
 
-    # Inclui no pedido da equipe (fica com o nome dela) e estorna o novo sem conta.
-    meu = await client.post(ROTA, json=_corpo(base, valor="-12,00"))
-    assert meu.status_code == 201
-    assert (await db.get(Reembolso, meu.json()["id"])).created_by == pessoa.id
-    assert len((await client.get(ROTA)).json()["itens"]) == 2
-    assert (await client.delete(f"{ROTA}/{meu.json()['id']}")).status_code == 204
+    # Estorna o novo ainda sem conta do pedido da equipe (o dela, com a conta, está no teste do
+    # formulário único).
+    assert (await client.delete(f"{ROTA}/{da_101['id']}")).status_code == 204
+    assert (await client.get(ROTA)).json()["itens"] == []
     # A linha de outra equipe é "não encontrada".
     r = await client.delete(f"{ROTA}/{da_102['id']}")
     assert (r.status_code, r.json()["detail"]["code"]) == (404, "nao_encontrado")
@@ -472,7 +492,7 @@ async def test_a_equipe_de_venda_ve_e_inclui_so_o_que_e_das_lojas_dela(
     assert (await client.post(f"{ROTA}/{da_101['id']}/conta", json=conta)).status_code == 403
     assert (await client.delete(f"{ROTA}/{da_101['id']}/conta")).status_code == 403
     assert (await client.get(ROTA + "/fornecedores")).status_code == 403
-    lote = await client.post(ROTA + "/excluir-varios", json={"ids": [da_101["id"]]})
+    lote = await client.post(ROTA + "/excluir-varios", json={"ids": [da_102["id"]]})
     assert lote.status_code == 403
     assert await db.scalar(select(func.count()).select_from(FinanceiroConta)) == 0
 
@@ -630,10 +650,13 @@ async def test_fornecedor_novo_e_conta_apagada_em_contas(client, db, harry, base
     assert r.status_code == 201, r.text
     novo = (await db.execute(select(FinanceiroAgente))).scalar_one()
     assert (novo.papel, novo.nome, novo.banco) == ("fornecedor", "Técnico Novo", "Banco X")
-    # Nome repetido não entra.
+    # O mesmo nome com outro CNPJ não entra; a mesma pessoa, com os mesmos dados, é reaproveitada.
     outro = (await client.post(ROTA, json=_corpo(base))).json()["id"]
-    r = await client.post(f"{ROTA}/{outro}/conta", json=corpo)
+    outra_pessoa = {**corpo, "pagamento": {**corpo["pagamento"], "documento": "11444777000161"}}
+    r = await client.post(f"{ROTA}/{outro}/conta", json=outra_pessoa)
     assert (r.status_code, r.json()["detail"]["code"]) == (409, "nome_repetido")
+    assert (await client.post(f"{ROTA}/{outro}/conta", json=corpo)).status_code == 201
+    assert await db.scalar(select(func.count()).select_from(FinanceiroAgente)) == 1
     # A conta excluída em Financeiro › Contas devolve o reembolso para "Gerar conta".
     await db.execute(text("DELETE FROM financeiro_contas"))
     await db.commit()
@@ -1060,3 +1083,238 @@ async def test_m838_o_lancamento_da_manutencao_nao_cria_mais_linha(client, db, h
     )
     assert depois == antes
     assert ("313510", -30.0) in depois and "313511" not in [p for p, _v in depois]
+
+
+# ─────────────────────── 15/12/2026: o formulário único (o reembolso e a conta juntos)
+
+
+async def _contagens(db) -> tuple[int, int, int]:
+    """(reembolsos, contas, fornecedores) GRAVADOS: o `db` do teste é outra sessão, só vê o que o
+    pedido confirmou (commit)."""
+    fornecedores = select(func.count()).where(FinanceiroAgente.papel == "fornecedor")
+    return (
+        await db.scalar(select(func.count()).select_from(Reembolso)),
+        await db.scalar(select(func.count()).select_from(FinanceiroConta)),
+        await db.scalar(fornecedores),
+    )
+
+
+async def _cadastro(db) -> tuple:
+    """(nome, documento, forma, chave PIX) do único fornecedor, lidos do banco."""
+    colunas = (
+        FinanceiroAgente.nome,
+        FinanceiroAgente.documento,
+        FinanceiroAgente.forma_pagamento,
+        FinanceiroAgente.chave_pix,
+    )
+    q = select(*colunas).where(FinanceiroAgente.papel == "fornecedor")
+    return tuple((await db.execute(q)).one())
+
+
+async def test_a_equipe_inclui_o_reembolso_ja_com_a_conta_a_pagar(
+    client, db, harry, base, make_user, auth_as
+):
+    """Eduardo, 15/12/2026: "coloque em uma tabela pro pessoal só, porque hoje eles não estão
+    colocando as informações necessárias para ir para os contas a pagar"."""
+    await _lojas_das_equipes(db, harry)
+    pessoa = await _equipe(db, make_user)
+    auth_as(pessoa)
+    corpo = _corpo(base, situacao=None, observacoes=" veio quebrado ", conta=_conta())
+    r = await client.post(ROTA, json=corpo)
+    assert r.status_code == 201, r.text
+    j = r.json()
+    dia = regras.hoje().strftime("%d/%m/%Y")
+    assert j["aviso"] == (
+        f"Reembolso incluído: R$ 50,00 em Contas › Pagar para Cliente Exemplo, vencimento {dia}"
+    )
+    assert (j["estado"], j["contas"], j["valor"]) == ("pagar", "A pagar", -50.0)
+    assert j["observacoes"] == "veio quebrado"
+    # O CPF e a chave PIX não voltam para a tela.
+    assert "52998224725" not in r.text and "cliente@exemplo.com" not in r.text
+    conta = (await db.execute(select(FinanceiroConta))).scalar_one()
+    assert (conta.tipo, conta.valor, conta.origem) == ("pagar", Decimal("50.00"), "reembolso")
+    assert (str(conta.reembolso_id), conta.created_by) == (j["id"], pessoa.id)
+    agente = await db.get(FinanceiroAgente, conta.agente_id)
+    assert (agente.papel, agente.nome, agente.tipo_pessoa) == (
+        "fornecedor",
+        "Cliente Exemplo",
+        "PF",
+    )
+    assert (agente.documento, agente.chave_pix) == ("52998224725", "cliente@exemplo.com")
+    # Com a conta aberta, quem corrige é o administrador.
+    assert (await client.delete(f"{ROTA}/{j['id']}")).status_code == 409
+    assert (await client.delete(f"{ROTA}/{j['id']}/conta")).status_code == 403
+
+
+async def test_a_recusa_da_conta_nao_deixa_o_reembolso_gravado(
+    client, db, harry, base, make_user, auth_as
+):
+    await _lojas_das_equipes(db, harry)
+    auth_as(await _equipe(db, make_user))
+    sem_chave = _conta(chave=" ")
+    sem_documento = _conta(documento=None)
+    for conta, codigo in (
+        (_conta(documento="529.982.247-26"), "cpf_invalido"),
+        (sem_chave, "fornecedor_sem_dados"),
+        (sem_documento, "fornecedor_sem_dados"),
+        (_conta(nome=" "), "fornecedor_obrigatorio"),
+        (_conta(forma_pagamento="transferencia", banco="X"), "fornecedor_sem_dados"),
+    ):
+        r = await client.post(ROTA, json=_corpo(base, observacoes="x", conta=conta))
+        assert (r.status_code, r.json()["detail"]["code"]) == (422, codigo)
+        assert await _contagens(db) == (0, 0, 0)
+    r = await client.post(ROTA, json=_corpo(base, observacoes="  ", conta=_conta()))
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "observacao_obrigatoria")
+    sem_vencimento = {**_conta(), "vencimento": None}
+    r = await client.post(ROTA, json=_corpo(base, observacoes="x", conta=sem_vencimento))
+    assert r.status_code == 422
+    assert await _contagens(db) == (0, 0, 0)
+
+
+async def test_quem_nao_abre_o_pedidos_inteiro_so_inclui_com_a_conta_e_digitando(
+    client, db, harry, base, make_user, auth_as
+):
+    """A aba aberta antes (sem F5) manda sem a `conta`: recusa com o F5. Quem não tem equipe de
+    vendas não tem cerca, mas segue a mesma regra. A lista do cadastro é do administrador."""
+    await _lojas_das_equipes(db, harry)
+    forn = FinanceiroAgente(
+        papel="fornecedor",
+        nome="Oficina",
+        tipo_pessoa="PJ",
+        documento="11222333000181",
+        forma_pagamento="pix",
+        chave_pix="o@exemplo.com",
+    )
+    db.add(forn)
+    await db.commit()
+    da_lista = {"vencimento": regras.hoje().isoformat(), "agente_id": str(forn.id)}
+    sem_equipe = await _equipe(db, make_user)
+    sem_equipe.sales_teams = []
+    await db.commit()
+    for pessoa in (await _equipe(db, make_user), sem_equipe):
+        auth_as(pessoa)
+        r = await client.post(ROTA, json=_corpo(base, observacoes="x"))
+        assert (r.status_code, r.json()["detail"]["code"]) == (422, "conta_obrigatoria")
+        assert "F5" in r.json()["detail"]["mensagem"]
+        r = await client.post(ROTA, json=_corpo(base, observacoes="x", conta=da_lista))
+        assert (r.status_code, r.json()["detail"]["code"]) == (403, "fornecedor_so_digitado")
+    assert await _contagens(db) == (0, 0, 1)
+    # O administrador escolhe da lista; a aba antiga dele ainda inclui sem a conta.
+    auth_as(harry)
+    r = await client.post(ROTA, json=_corpo(base, observacoes="x", conta=da_lista))
+    assert (r.status_code, r.json()["conta_de"]) == (201, "Oficina")
+    assert (await client.post(ROTA, json=_corpo(base))).json()["estado"] == "gerar"
+
+
+async def test_a_mesma_pessoa_pela_segunda_vez_reaproveita_o_cadastro(
+    client, db, harry, base, make_user, auth_as
+):
+    await _lojas_das_equipes(db, harry)
+    auth_as(await _equipe(db, make_user))
+    uma = _conta(chave="(11) 90000-0000")
+    assert (
+        await client.post(ROTA, json=_corpo(base, observacoes="1ª", conta=uma))
+    ).status_code == 201
+    # O CPF sem pontos, o telefone com +55 e o nome escrito de outro jeito: a mesma pessoa.
+    outra_vez = _conta(nome="cliente  exemplo da silva", documento="52998224725")
+    outra_vez["pagamento"]["chave_pix"] = "+55 11 900000000"
+    r = await client.post(ROTA, json=_corpo(base, observacoes="2ª", conta=outra_vez))
+    assert (r.status_code, r.json()["conta_de"]) == (201, "Cliente Exemplo")
+    assert await _contagens(db) == (2, 2, 1)
+    gravado = ("Cliente Exemplo", "52998224725", "pix", "(11) 90000-0000")
+    assert await _cadastro(db) == gravado
+
+    # Outra chave: recusa, nada muda e o que está gravado não aparece na resposta.
+    r = await client.post(
+        ROTA, json=_corpo(base, observacoes="3ª", conta=_conta(chave="outra@exemplo.com"))
+    )
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "dados_diferentes")
+    assert "90000" not in r.text and "Cliente Exemplo" not in r.text
+    # O mesmo nome com outro CPF: pede para conferir (dois clientes com o mesmo nome).
+    homonimo = _conta(nome="CLIENTE EXEMPLO", documento="111.444.777-35")
+    r = await client.post(ROTA, json=_corpo(base, observacoes="4ª", conta=homonimo))
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "nome_repetido")
+    assert await _contagens(db) == (2, 2, 1)
+    assert await _cadastro(db) == gravado
+
+
+async def test_o_cadastro_sem_dados_de_pagamento_e_completado_pelo_cpf(client, db, harry, base):
+    db.add(
+        FinanceiroAgente(
+            papel="fornecedor", nome="Já no Cadastro", tipo_pessoa="PF", documento="52998224725"
+        )
+    )
+    await db.commit()
+    r = await client.post(ROTA, json=_corpo(base, observacoes="x", conta=_conta()))
+    assert (r.status_code, r.json()["conta_de"]) == (201, "Já no Cadastro")
+    assert await _cadastro(db) == (
+        "Já no Cadastro",
+        "52998224725",
+        "pix",
+        "cliente@exemplo.com",
+    )
+
+
+async def test_o_positivo_vai_para_receber_ou_entra_sem_conta(client, db, harry, base):
+    """Entrando dinheiro, quem paga é a plataforma: só o vencimento. Sem um Cliente da plataforma
+    no cadastro, o reembolso entra sem conta e a resposta diz."""
+    so_vencimento = {"vencimento": regras.hoje().isoformat()}
+    corpo = _corpo(base, valor="1.281,35", observacoes="a plataforma devolveu", conta=so_vencimento)
+    janela = (await client.get(ROTA + "/pedido", params={"numero": "313500"})).json()
+    assert janela["pedido"]["recebe_de"] is None
+    r = await client.post(ROTA, json=corpo)
+    assert (r.status_code, r.json()["estado"]) == (201, "gerar")
+    assert r.json()["aviso"].startswith("Reembolso incluído sem conta a receber")
+    assert await _contagens(db) == (1, 0, 0)
+
+    plataforma = "Shopee"
+    empresa = Company(razao_social="EXEMPLO LTDA", apelido="Exemplo")
+    db.add(empresa)
+    await db.flush()
+    loja = Store(
+        company_id=empresa.id, marketplace=Marketplace.SHOPEE, apelido_override="Shopee Vortan"
+    )
+    db.add(loja)
+    await db.flush()
+    for linha in (
+        await db.execute(select(BlingOrder).where(BlingOrder.numero == "313500"))
+    ).scalars():
+        linha.store_id = loja.id
+    db.add(FinanceiroAgente(papel="cliente", nome=plataforma))
+    await db.commit()
+    janela = (await client.get(ROTA + "/pedido", params={"numero": "313500"})).json()
+    assert janela["pedido"]["recebe_de"] == plataforma
+    r = await client.post(ROTA, json=corpo)
+    assert (r.status_code, r.json()["estado"], r.json()["conta_de"]) == (
+        201,
+        "receber",
+        plataforma,
+    )
+    # Negativo só com o vencimento: falta quem recebe.
+    r = await client.post(ROTA, json={**corpo, "valor": "-10,00"})
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "fornecedor_obrigatorio")
+
+
+def test_o_mesmo_pagamento_escrito_de_outro_jeito():
+    def banco(nome, agencia, conta):
+        return {
+            "forma_pagamento": "transferencia",
+            "banco": nome,
+            "agencia": agencia,
+            "conta": conta,
+        }
+
+    def pix(chave):
+        return {"forma_pagamento": "pix", "chave_pix": chave}
+
+    for gravado, digitado, igual in (
+        (pix("Fulano@Exemplo.com"), pix(" fulano@exemplo.com "), True),
+        (pix("529.982.247-25"), pix("52998224725"), True),
+        (pix("+5511900000000"), pix("(11) 90000-0000"), True),
+        (pix("fulano@exemplo.com"), pix("fulana@exemplo.com"), False),
+        (pix("fulano@exemplo.com"), banco("BB", "1", "2"), False),
+        (banco("Banco do Brasil", "0001", "12345-6"), banco("BB", "0001", "123456"), True),
+        (banco("BB", "0001", "12345-6"), banco("BB", "0002", "12345-6"), False),
+    ):
+        agente = FinanceiroAgente(papel="fornecedor", nome="X", **gravado)
+        assert regras.mesmo_pagamento(agente, digitado) is igual, (gravado, digitado)
