@@ -823,6 +823,9 @@ function pvTodosEnsure(tipo,{force=false}={}){
   .finally(()=>{if(seq===t.seq)pvDepsArrived();});
  return t.promise;
 }
+// Algo foi salvo na tela (reembolso, devolução): os números lidos antes não valem mais. Com o filtro em uso, lê na hora;
+// senão, a próxima vez que a caixa abrir (ou o filtro ligar) lê de novo.
+function pvTodosVelho(tipo){pvTodos[tipo].from=null;pvTodos[tipo].promise=null;if(PV_TODOS[tipo].colunas.some(pvFiltroUsado))pvTodosEnsure(tipo,{force:true});}
 // O que falta para a lista com esses filtros ligados: null (nada), 'espera' ou {key, error} da leitura que falhou.
 function pvTodosFalta(){
  let espera=false;
@@ -1882,7 +1885,7 @@ document.addEventListener('click',e=>{
  const abrir=e.target.closest?.('[data-pv-reembolso-abrir]'),incluir=e.target.closest?.('[data-pv-reembolso-incluir]');
  if(!(abrir||incluir)||!pvOnList()||typeof prPedidoAbrir!=='function')return;
  e.preventDefault();e.stopPropagation();
- const reler=()=>{pvReemb={...pvReemb,key:''};if(pvShown('reembolso'))pvReembolsoEnsure();if(pvFiltroUsado('reembolso'))pvTodosEnsure('reembolso',{force:true});};
+ const reler=()=>{pvReemb={...pvReemb,key:''};if(pvShown('reembolso'))pvReembolsoEnsure();pvTodosVelho('reembolso');};
  if(abrir)prPedidoAbrir(abrir.dataset.pvReembolsoAbrir,reler);else prIncluirAbrir(reler);
 },true);
 // M-752: o endereço antigo /reembolso do DaVinci abre o Pedidos já na subaba Reembolsos (components/ErpTelas.vue
@@ -1966,7 +1969,7 @@ document.addEventListener('change',e=>{
  const totalOp=e.target.closest('[data-pv-total-op]');
  if(totalOp){if(totalOp.checked){clearTimeout(pvTotalDigitando);pvTotal={...pvTotal,op:totalOp.dataset.pvTotalOp};pvTotalMudou();}return;}
  const previsao=e.target.closest('[data-pv-previsao]');
- if(previsao){pvPrevisao={...pvPrevisao,[previsao.dataset.pvPrevisao]:previsao.value};pvChanged();return;}
+ if(previsao){if(previsao!==pvDataTecla)pvDataAplicar(previsao);return;}
  const sku=e.target.closest('[data-pv-skuopt]');
  if(sku){const key=sku.dataset.pvSkuopt,picked=new Set(pvSkuPick[key]);if(sku.checked)picked.add(sku.value);else picked.delete(sku.value);pvSkuPick[key]=picked;pvChanged();return;}
  // 11/12/2026: o dia que a Data filtra (compra ou envio); sem De nem Até o corpo não muda e nada é lido.
@@ -1977,11 +1980,52 @@ document.addEventListener('change',e=>{
  const atalho=e.target.closest('[data-pv-data-atalho]');
  if(atalho){const p=atalho.checked?periodoDoAtalho(atalho.dataset.pvDataAtalho):null;pvDataAtalho=p?atalho.dataset.pvDataAtalho:'';pvDataDe=p?.de||'';pvDataAte=p?.ate||'';pvChanged();return;}
  const date=e.target.closest('[data-pv-data]');
- if(date){pvDataAtalho='';if(date.dataset.pvData==='de')pvDataDe=date.value;else pvDataAte=date.value;pvChanged();return;}
+ if(date){if(date!==pvDataTecla)pvDataAplicar(date);return;}
  const pick=e.target.closest('[data-pv-pick]');
  if(pick){const key=pick.dataset.pvPick;pvPick(key,pvSaleOf(key),pick.checked);pvRender();return;}
  if(e.target.matches('[data-pv-pick-all]')){for(const s of storeSales?.items||[])pvPick(pvSaleKey(s),s,e.target.checked);pvRender();}
 });
+// Data digitada no De e Até (da Data e da Previsão de entrega): o navegador avisa a cada número, com a data pela metade
+// (o ano 2026 passa por 0002, 0020 e 0202), e desenhar a tela no meio perdia o resto do que a pessoa digitava. Pelo
+// teclado, a data vale 0,7 s depois da última tecla, no Enter ou ao sair do campo; pelo calendário, na hora.
+const PV_DATA_MS=700;
+let pvDataTecla=null,pvDataEspera=0,pvDataMudou=false; // o campo em que se digita; a espera; mudou sem a lista saber
+const pvDataCampo=t=>t?.closest?.('[data-pv-data],[data-pv-previsao]')||null;
+const pvDataGuardada=c=>c.dataset.pvPrevisao?pvPrevisao[c.dataset.pvPrevisao]:c.dataset.pvData==='de'?pvDataDe:pvDataAte;
+// Pela metade: falta o dia, o mês ou o ano (o campo diz que não lê), ou o ano ainda não tem os quatro números.
+const pvDataMetade=c=>c.value?c.value.length!==10||c.value<'2000':!!c.validity?.badInput;
+// Guarda a data inteira do campo, sem ler a lista; a pela metade não vale.
+function pvDataGuardar(c){
+ clearTimeout(pvDataEspera);if(c===pvDataTecla)pvDataTecla=null;
+ // Mexer no De ou no Até solta o atalho da Data, também quando a data fica a mesma (M-257).
+ if(pvDataMetade(c)||c.value===pvDataGuardada(c)&&!(c.dataset.pvData&&pvDataAtalho))return;
+ if(c.dataset.pvPrevisao)pvPrevisao={...pvPrevisao,[c.dataset.pvPrevisao]:c.value};
+ else{pvDataAtalho='';if(c.dataset.pvData==='de')pvDataDe=c.value;else pvDataAte=c.value;}
+ pvDataMudou=true;
+}
+function pvDataLer(){if(pvDataMudou){pvDataMudou=false;pvChanged();}}
+function pvDataAplicar(c){if(pvDataTecla&&pvDataTecla!==c)pvDataGuardar(pvDataTecla);pvDataGuardar(c);pvDataLer();}
+// Ainda pela metade quando a espera acaba: a próxima tecla, ou a saída do campo, resolve.
+const pvDataDaqui=(c,ms)=>{clearTimeout(pvDataEspera);pvDataEspera=setTimeout(()=>{if(pvDataTecla===c&&!pvDataMetade(c))pvDataAplicar(c);},ms);};
+document.addEventListener('keydown',e=>{
+ const c=pvDataCampo(e.target);if(!c||!pvOnList())return;
+ if(e.key==='Enter'){if(pvDataTecla===c&&!pvDataMetade(c))pvDataAplicar(c);return;}
+ if(!/^\d$/.test(e.key)&&!['Backspace','Delete','ArrowUp','ArrowDown'].includes(e.key))return;
+ if(pvDataTecla&&pvDataTecla!==c)pvDataGuardar(pvDataTecla); // do De para o Até sem esperar: o De fica guardado
+ pvDataTecla=c;pvDataDaqui(c,PV_DATA_MS);
+});
+// Ao sair do campo: a data pela metade volta à de antes; a inteira vale logo depois do clique que tirou a pessoa dali
+// (desenhar antes dele trocaria o botão embaixo do mouse).
+document.addEventListener('focusout',e=>{
+ const c=pvDataCampo(e.target);if(!c||pvDataTecla!==c)return;
+ if(!pvDataMetade(c)){pvDataDaqui(c,200);return;}
+ clearTimeout(pvDataEspera);pvDataTecla=null;c.value=pvDataGuardada(c);if(pvDataMudou)setTimeout(pvDataLer,200);
+});
+// Um clique em outro lugar com a data digitada à espera: guarda antes, e o clique (Limpar, uma caixinha) age sobre ela.
+document.addEventListener('click',e=>{
+ if(!pvDataTecla||pvDataCampo(e.target)===pvDataTecla)return;
+ pvDataGuardar(pvDataTecla);if(pvDataMudou)setTimeout(pvDataLer,0);
+},true);
 // Busca enquanto digita (250 ms depois da última tecla), como no Produtos 2; Enter vale na hora.
 let pvTyping=0;
 // M-912: o valor do Total vale 250 ms depois da última tecla, como a busca; o texto fica guardado na hora (um desenho no

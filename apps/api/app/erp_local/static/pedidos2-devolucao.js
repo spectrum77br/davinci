@@ -431,7 +431,7 @@ function pdvNaLinha(c,r){
   v.bling_situation=s.id;
   if(storeSales)storeSales.situations={...(storeSales.situations||{}),[String(s.id)]:s.nome||pdvNome(s.id)};
  }
- if(c.modo==='devolucao'){const em=r?.devolucao_em||new Date().toISOString();pvExp={...pvExp,pedidos:{...pvExp.pedidos,[c.numero]:{...(pvExp.pedidos[c.numero]||{}),devolucao_em:em}}};}
+ if(c.modo==='devolucao'){const em=r?.devolucao_em||new Date().toISOString();pvExp={...pvExp,pedidos:{...pvExp.pedidos,[c.numero]:{...(pvExp.pedidos[c.numero]||{}),devolucao_em:em}}};if(typeof pvTodosVelho==='function')pvTodosVelho('expedicao');} // M-913: o Filtrar também
  if(pvOnList())pvRender();
 }
 async function pdvSalvar(c){

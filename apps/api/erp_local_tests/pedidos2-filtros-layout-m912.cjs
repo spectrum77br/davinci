@@ -198,6 +198,30 @@ test('M-912: who only consults has no Filtrar in Total nor in Previsão de entre
  assert.equal('total' in e.corpo()||'previsao' in e.corpo(),false);
 });
 
+test('M-912 Previsão de entrega: De and Até typed on the keyboard — the browser tells each digit (the year goes by 0002, 0020, 0202): nothing is read and the field is not redrawn until the date is whole and the typing stops; a half date is dropped on leaving; picked in the calendar it is at once',async()=>{
+ const e=await setup(),{d,w}=e;await e.abrir('previsao_entrega');
+ const campo=k=>e.caixa('previsao_entrega').querySelector(`[data-pv-previsao="${k}"]`);
+ const tecla=(c,k,v)=>{c.dispatchEvent(new w.KeyboardEvent('keydown',{key:k,bubbles:true}));if(v!==undefined){c.value=v;c.dispatchEvent(new w.Event('change',{bubbles:true}));}};
+ const n=e.listas().length,ate=campo('ate');ate.focus();
+ for(const k of '2012')tecla(ate,k);
+ for(const [k,v] of [['2','0002-12-20'],['0','0020-12-20'],['2','0202-12-20']])tecla(ate,k,v);
+ await wait(800);assert.equal(e.listas().length,n,'ano pela metade: nada é lido, nem com a pausa');assert.equal(campo('ate'),ate,'o campo é o mesmo');
+ tecla(ate,'6','2026-12-20');await settle();assert.equal(e.listas().length,n,'espera a pausa');assert.equal(campo('ate'),ate);
+ await wait(800);await settle();assert.equal(e.listas().length,n+1);assert.deepEqual(e.corpo().previsao,{grupos:null,de:null,ate:'2026-12-20'});
+ // O Enter vale na hora.
+ let c=campo('de');c.focus();tecla(c,'6','2026-12-15');tecla(c,'Enter');await settle();assert.deepEqual(e.corpo().previsao,{grupos:null,de:'2026-12-15',ate:'2026-12-20'});
+ // Do De para o Até sem pausa: os dois valem, numa leitura.
+ const m=e.listas().length;c=campo('de');c.focus();tecla(c,'4','2026-12-14');const a2=campo('ate');a2.focus();tecla(a2,'1','2026-12-21');await wait(800);await settle();
+ assert.deepEqual(e.corpo().previsao,{grupos:null,de:'2026-12-14',ate:'2026-12-21'});assert.equal(e.listas().length,m+1);
+ // Pela metade e saiu: volta a data de antes, sem ler.
+ c=campo('de');c.focus();tecla(c,'2','0002-12-14');c.blur();await wait(300);assert.equal(campo('de').value,'2026-12-14');assert.equal(e.listas().length,m+1);
+ // Digitou e clicou em Limpar antes da espera: fica limpo.
+ c=campo('de');c.focus();tecla(c,'1','2026-12-11');await e.limpar('previsao_entrega');await wait(800);await settle();assert.equal(e.corpo().previsao,undefined);assert.equal(campo('de').value,'');
+ // Digitou e clicou numa caixinha: valem as duas coisas.
+ c=campo('de');c.focus();tecla(c,'1','2026-12-11');const cx=e.caixa('previsao_entrega').querySelector('[data-pv-lvalue][value="sem"]');cx.click();await settle();await wait(300);
+ const b=e.corpo().previsao;assert.equal(b.de,'2026-12-11');assert.equal(b.grupos.includes('sem'),false);
+});
+
 // ─── M-913 ───────────────────────────────────────────────────────────────────────────────────────
 // Um pedido com a soma 0,00 (entrou 50, saiu 50) e um só com o número do marketplace: os dois têm reembolso.
 const REEMBOLSOS={'310854':{pedido_bling:'310854',pedido_marketplace:'2000016301250687',valor:-50,n:1},'311214':{pedido_bling:'311214',pedido_marketplace:null,valor:0,n:2},'2611SEMNUMERO':{pedido_bling:null,pedido_marketplace:'2611SEMNUMERO',valor:12.5,n:1}};
@@ -323,6 +347,20 @@ test('M-913: a refund put in or taken out in the window of the order refreshes t
  e.d.querySelector('[data-pv-reembolso-abrir]').click();await settle();const n=e.todos().length;
  e.f.reembolso['311299']={pedido_bling:'311299',pedido_marketplace:null,valor:10,n:1};reler();await settle(20);
  assert.equal(e.todos().length,n+1);assert.ok(e.corpo().sim_nao.reembolso.numeros.includes('311299'));
+});
+
+test('M-913: what is saved with the box shut and the filter off also counts — the next time the box opens the numbers are read again (refund, also from the Reembolsos subtab, and the return window)',async()=>{
+ const e=await setup({reembolso:REEMBOLSOS,numerosTodos:{video_envio:[],video_devolucao:[],devolucao:[]}}),{w}=e;
+ await e.abrir('reembolso');await e.abrir('devolucao');for(const k of ['reembolso','devolucao'])e.link(k).click();await settle();
+ const r=e.todos().length,x=e.calls(NUMEROS).length;
+ let reler;w.prPedidoAbrirDeMentira=(n,f)=>{reler=f;};w.eval('prPedidoAbrir=(n,f)=>window.prPedidoAbrirDeMentira(n,f)');
+ e.d.querySelector('[data-pv-reembolso-abrir]').click();await settle();
+ e.f.reembolso['311299']={pedido_bling:'311299',pedido_marketplace:null,valor:-50,n:1};reler();await settle(20);assert.equal(e.todos().length,r,'sem o filtro em uso, não lê à toa');
+ await e.abrir('reembolso');await settle(20);assert.equal(e.todos().length,r+1);assert.ok(e.corpo().sim_nao.reembolso.numeros.includes('311299'));
+ // A janela da devolução, com a caixa aberta: lê na hora.
+ await e.abrir('devolucao');await settle();const y=e.calls(NUMEROS).length;e.f.numerosTodos.devolucao=['310854'];
+ w.eval("pdvNaLinha({modo:'devolucao',numero:'310854',venda:{}},{devolucao_em:'2026-12-15T12:00:00Z'})");await settle(20);
+ assert.equal(e.calls(NUMEROS).length,y+1);assert.deepEqual(e.corpo().sim_nao.devolucao.numeros,['310854']);assert.ok(y>=x);
 });
 
 test('M-913: who only consults has no Filtrar in the five columns, reads none of the whole-list numbers and sends nothing of them',async()=>{

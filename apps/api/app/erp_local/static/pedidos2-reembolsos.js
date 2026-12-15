@@ -516,7 +516,8 @@ function prGerarEtapa(c,i){
  return g;
 }
 // A subaba só leva até a janela do pedido, já na etapa: gerar a conta (`gerar`) ou estornar a conta (`conta`).
-const prRecarregar=()=>{prCarregar(true);prDesenhar();};
+// M-913: o Filtrar do Reembolso, no Pedidos, também lê de novo.
+const prRecarregar=()=>{prCarregar(true);prDesenhar();if(typeof pvTodosVelho==='function')pvTodosVelho('reembolso');};
 function prContaNoPedido(o){
  const i=pr.itens.find(x=>x.id===(o.gerar||o.conta));if(!i)return;
  prPedidoAbrir(i.pedido||i.pedido_interno||'',prRecarregar,{...o,item:i});
