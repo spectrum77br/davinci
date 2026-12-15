@@ -397,13 +397,22 @@ async def achar_pedido(session: AsyncSession, numero: str) -> Pedido | None:
 async def comprador(session: AsyncSession, pedido: Pedido) -> dict[str, str] | None:
     """O nome e o CPF/CNPJ do cliente do pedido, para o formulário já vir preenchido (Eduardo,
     15/12/2026: "se poder ja ir o cpf automatico eu agradeço"). Sem um documento que vale, nada: o
-    nome sozinho faria par com o CPF de outra pessoa."""
-    linhas = await session.execute(
-        select(BlingOrder.nome_destinatario, BlingOrder.documento_destinatario)
-        .where(BlingOrder.numero == pedido.numero, BlingOrder.documento_destinatario.is_not(None))
-        .order_by(BlingOrder.item_index, BlingOrder.id)
-    )
-    for nome, documento in linhas:
+    nome sozinho faria par com o CPF de outra pessoa. O número do sistema pode se repetir entre
+    anos: com mais de uma compra nele, também nada, para não vir o cliente da outra."""
+    linhas = (
+        await session.execute(
+            select(
+                BlingOrder.nome_destinatario,
+                BlingOrder.documento_destinatario,
+                BlingOrder.numeroloja,
+            )
+            .where(BlingOrder.numero == pedido.numero)
+            .order_by(BlingOrder.item_index, BlingOrder.id)
+        )
+    ).all()
+    if len({_txt(compra) for _nome, _documento, compra in linhas}) > 1:
+        return None
+    for nome, documento, _compra in linhas:
         doc = normalizar_documento(documento)
         if _txt(nome) and (cadastro.cpf_certo(doc) or cnpj_valido(doc)):
             return {"nome": _txt(nome), "documento": doc}
