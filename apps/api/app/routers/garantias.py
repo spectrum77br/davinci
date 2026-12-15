@@ -52,6 +52,7 @@ from sqlalchemy import Integer, Text, and_, any_, cast, false, func, literal, or
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.config import get_settings
 from app.db import get_session
@@ -76,9 +77,11 @@ from app.models.atendimento import (
     AtendimentoPedidoComprador,
 )
 from app.models.devolution import Devolution
+from app.models.enums import MarcaEmailTipo
 from app.models.garantia import GarantiaConversa, GarantiaPendencia, GarantiaSac
 from app.models.mail import MailAttachment
 from app.models.mail_atendimento import MailMessageMeta
+from app.models.marca import Marca, MarcaEmail
 from app.models.pricing import PricingProduct, StoreInfo
 from app.schemas.garantia import (
     AbaOut,
@@ -149,12 +152,16 @@ from app.services import (
     garantia_pedido,
     garantia_prazo,
     garantia_sac,
+    garantia_sac_pdf,
+    reembolsos,
 )
+from app.services.assinatura_email import MARCA_DA_ASSINATURA, NOME_EXIBICAO
 from app.services.atendimento import acesso, cartoes_plataforma, ficha_pedido, separa_email
 from app.services.atendimento.contexto import _chaves_do_pedido
 from app.services.atendimento.escopo import escopo_do_atendimento
 from app.services.mail_atendimento import administracao as mail_admin
 from app.services.mail_atendimento.constantes import ESTADOS_COM_TEXTO
+from app.services.mail_atendimento.pedido import MARCA_DA_LETRA
 from app.services.rate_limit import RateLimitError, sliding_window_check
 
 logger = structlog.get_logger()
@@ -2271,6 +2278,109 @@ async def ficha_do_sac(
     # Só leitura: nada a gravar.
     await session.rollback()
     return GarantiaFichaOut(**dados, garantia=garantia)
+
+
+# ── O PDF do caso (M-901, Prévia 162 F) ─────────────────────────────────────
+
+
+async def _marca_do_pdf(session: AsyncSession, protocolo: str) -> garantia_sac_pdf.MarcaDoPdf:
+    """A marca do cabeçalho, pela letra do protocolo: a que assina por ela (a Charlots é
+    `charlots-park` no protocolo, mas o nome, o logo e o e-mail estão na `poofy`). O e-mail do SAC
+    é o da resposta (`responder`): o da própria marca e, sem ele, o da que assina."""
+    slug = MARCA_DA_LETRA.get(protocolo[:1], ("",))[0]
+    assina = MARCA_DA_ASSINATURA.get(slug, slug)
+    linhas = await session.execute(
+        select(Marca, MarcaEmail.email)
+        .outerjoin(
+            MarcaEmail,
+            and_(MarcaEmail.marca_id == Marca.id, MarcaEmail.tipo == MarcaEmailTipo.SAC),
+        )
+        .options(undefer(Marca.logo))
+        .where(Marca.slug.in_({slug, assina}))
+    )
+    achadas = {m.slug: (m, email) for m, email in linhas.all()}
+    marca, email_dela = achadas.get(assina, (None, None))
+    _propria, email = achadas.get(slug, (None, None))
+    nome = NOME_EXIBICAO.get(assina) or (marca.nome if marca else "SAC")
+    return garantia_sac_pdf.MarcaDoPdf(
+        nome=nome,
+        email_sac=email or email_dela,
+        logo=marca.logo if marca is not None and marca.logo_mime else None,
+    )
+
+
+async def _produto_do_pdf(session: AsyncSession, g: Garantia) -> str | None:
+    """A descrição do Estoque (M-897), pedida sem o custo; sem ela, a da lista."""
+    estoque = await _estoque_das_vendas(session, [g], ve_custo=False)
+    if descricao := estoque[g.id]["estoque_descricao"]:
+        return descricao
+    return (await _produtos_das_vendas(session, [g]))[g.id][0]
+
+
+@router.get("/sac/{sac_id}/pdf")
+async def pdf_do_sac(
+    sac_id: int,
+    partes: garantia_sac_pdf.Partes,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> Response:
+    """M-901: o PDF do Histórico e/ou do Laudo do caso (o Imprimir da aba Garantia), com o acesso
+    dos e-mails dele (`emails_do_sac`). O laudo, só o salvo: sem ele, 409. Nada é enviado nem
+    gravado, fora o "consultou" no log da garantia."""
+    if not acesso.pode_ver(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
+        )
+    caso, g = await _caso_visivel(session, sac_id, user)
+    if not await _caso_legivel(session, caso, user):
+        raise _erro(403, "sem_acesso_emails")
+    laudo = (caso.laudo_tecnico or "").strip() if caso.laudo_status == "salvo" else ""
+    if partes != "historico" and not laudo:
+        raise _erro(409, "sem_laudo", message="Este caso ainda não tem laudo salvo.")
+    com_historico = partes != "laudo"
+    venda = None
+    if g is not None:
+        contas = await _contas_ao_vivo(session, [g])
+        venda = garantia_sac_pdf.VendaDoPdf(
+            produto=await _produto_do_pdf(session, g) if com_historico else None,
+            plataforma=reembolsos.plataforma_de(g.plataforma) or g.plataforma,
+            conta=contas.get(g.loja or "") or g.conta,
+            pedido=g.pedido_marketplace,
+            nota_fiscal=g.nf_numero,
+        )
+    protocolo = caso.protocolo
+    # O PyMuPDF não roda em duas threads: aqui mesmo, como no PDF das certificações.
+    pdf = garantia_sac_pdf.montar(
+        partes,
+        garantia_sac_pdf.CasoDoPdf(
+            protocolo=protocolo,
+            recebido_em=caso.recebido_em,
+            encerrado_em=caso.encerrado_em,
+            campos=caso.campos if isinstance(caso.campos, dict) else {},
+            venda=venda,
+        ),
+        await _marca_do_pdf(session, protocolo),
+        emails=await garantia_emails.do_cliente(session, caso, user) if com_historico else (),
+        laudo=laudo,
+        agente=garantia_laudo.linha_do_agente(caso.laudo_gerado_em),
+    )
+    if g is not None:
+        svc.registrar_log(
+            session, g.id, "consultou", user, detalhe=f"imprimiu PDF ({partes}) {protocolo}"
+        )
+        await session.commit()
+    else:
+        logger.info("garantia_sac_pdf", sac_id=sac_id, partes=partes)
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="garantia_{protocolo}_{partes}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.put("/sac/{sac_id}/custo", response_model=SacCustoOut)
