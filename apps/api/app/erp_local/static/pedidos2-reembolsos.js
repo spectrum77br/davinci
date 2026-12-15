@@ -7,6 +7,7 @@
 // routers/pedido_reembolsos.py; ~1.600 linhas): aqui ficam a busca, os filtros, o Layout, as páginas de 100 e o
 // Excel (xlsx.js, no navegador). A ordem é a do DaVinci (Data ↓). Para quem abre o Pedidos inteiro e, desde 11/12/2026,
 // para as equipes de venda no Pedidos de consulta (prPode: elas incluem e estornam o novo; a conta e a lixeira, não).
+// 15/12/2026: a subaba voltou a ser só do Pedidos inteiro (pedidos2.js: pvSubabaReembolsos); as equipes usam a janela.
 // Os atributos daqui são data-pr-*; nada do estado do Pedidos (pvMenu, pvPicks…).
 // M-833 (parte G, 13/12/2026: "Não existe mais tipo de reembolso. A situação gera um reembolso."): o "Tipo do
 // reembolso" virou "Situação" em tudo (coluna e Layout, filtro com "—", busca, Excel, + Incluir, a janela do pedido,

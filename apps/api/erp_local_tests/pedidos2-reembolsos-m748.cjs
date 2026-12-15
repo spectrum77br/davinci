@@ -19,7 +19,7 @@ const realCss=['style.css','bling-layout.css'].map(f=>fs.readFileSync(path.join(
 const doms=new Set();
 afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
 const settle=async(n=10)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
-const {fake}=require('./pedidos2_dubles.cjs');
+const {fake,VENDAS,OPCOES,NOMES}=require('./pedidos2_dubles.cjs');
 const ORIGEM='http://127.0.0.1:8765',ROTA='/api/pedidos-venda/reembolsos';
 const plain=v=>JSON.parse(JSON.stringify(v));
 const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>plain(data),blob:async()=>new Blob([])});
@@ -55,7 +55,7 @@ async function setup(opts={}){
  const rotas=({u,method,body})=>{
   const p=u.pathname;
   if(p==='/api/auth/me')return resposta(200,me);
-  if(p==='/api/pedidos-consulta/lista')return resposta(200,{itens:[],total:0});
+  if(p==='/api/pedidos-consulta/lista')return resposta(200,{items:VENDAS,total:VENDAS.length,offset:0,limit:50,situations:NOMES,opcoes:OPCOES});
   if(!p.startsWith(ROTA)||p==='/api/pedidos-venda/reembolso')return null;
   if(p===ROTA&&method==='GET')return r.listaResp?resposta(...r.listaResp):resposta(200,{itens:r.itens,situacoes:SITUACOES,pode_editar:true,...(opts.pode||{})});
   if(p===`${ROTA}/fornecedores`)return resposta(200,{fornecedores:r.fornecedores});
@@ -126,6 +126,8 @@ async function setup(opts={}){
  e.janela=id=>d.getElementById(id);
  e.campo=(j,nome)=>j.querySelector(`[data-pr-campo="${nome}"]`);
  e.erro=j=>{const b=j.querySelector('.p2-dialog-error');return b&&!b.hidden?b.textContent:'';};
+ // 15/12/2026: o caminho da equipe — a coluna Reembolso da lista de Pedidos abre a janela do pedido.
+ e.pelaLista=async n=>{const aba=d.querySelector('[data-pv-subaba="pedidos"]');if(aba&&!aba.classList.contains('active'))await e.click(aba);await e.click(e.listaRow(n).querySelector('td.pv-reembolso-celula button'));return e.janela('pr-pedido');};
  e.poe=async(j,nome,valor)=>{const el=e.campo(j,nome);assert.ok(el,'campo à vista: '+nome);if(el.tagName==='SELECT'||el.type==='date'){el.value=valor;await e.change(el);}else await e.type(el,valor);};
  e.rotulos=j=>[...j.querySelectorAll('[data-pr-bloco="incluir"] .pr-campo>span')].map(s=>s.textContent);
  e.ir=async j=>{j.querySelector('[data-pr-ir]').click();await settle();};
@@ -284,9 +286,8 @@ test('M-748 item 4 (15/12): + Incluir asks only the Pedido and opens the window 
 // aparece no contas a pagar, preciso que coloque em uma tabela pro pessoal só, porque hoje eles não estão colocando as
 // informações necessárias para ir para os contas a pagar".
 test('15/12: the single form — value, due date, reason and who receives (PIX or bank), all required at once; what is missing is said in one sentence and nothing is sent; DaVinci gets the reimbursement and the account in one call; its refusal keeps what was typed',async()=>{
- const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID}),d=e.d;await e.entrar();
- await e.click('[data-pr-pedido="2000016301250687"]');
- const j=e.janela('pr-pedido');
+ const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID}),d=e.d;
+ const j=await e.pelaLista('2000016301250687');
  assert.deepEqual(e.rotulos(j),['O dinheiro *','Valor *','Vencimento *','Centro de custo','Observações *','Nome de quem recebe *','CPF ou CNPJ *','Forma *','Chave PIX *']);
  assert.equal(e.campo(j,'agente'),null,'a equipe digita: sem a lista do cadastro');
  assert.equal(e.campo(j,'vencimento').value,e.w.__pr.hoje(),'hoje');assert.equal(e.campo(j,'sentido').value,'sai');
@@ -509,57 +510,41 @@ test('M-750 itens 4 e 5, in the window of the order: a positive value opens the 
 
 // 11/12/2026 (Marco, depois da virada: "ativa pedidos pra eles ver o reembolso", "quem usa hoje"): as equipes de
 // venda (israel, londres, marrocos) lançavam pela tela antiga; passam a ter a subaba no Pedidos de consulta.
-test('11/12: the sales teams (Pedidos de consulta + Reembolso) get the Reembolsos subtab — the list of their stores, + Incluir and the window of the order by the number; without the account (Contas is only text, no step after Incluir) and without the trash',async()=>{
+// 15/12/2026 (Eduardo: "essa página de reembolso é só para aparecer para admin, o pessoal na verdade faz pelo pedidos
+// mesmo"): a subaba é só de quem abre o Pedidos inteiro; a equipe tem a coluna Reembolso e a janela do pedido.
+test('11/12 + 15/12: the sales teams (Pedidos de consulta + Reembolso) do it all from the list of Pedidos — the Reembolso column opens the window of the order; no Reembolsos subtab, no account, no registry, no trash',async()=>{
  const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID}),d=e.d;
- // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12 a equipe de venda abria no Gerente, M-792):
- // abre na Manutenção, a 1ª subaba que ela tem.
- assert.deepEqual(e.subabas(),['Manutenção*','Pedidos','Reembolsos']);
- await e.entrar();
- assert.deepEqual(e.subabas(),['Manutenção','Pedidos','Reembolsos*']);
- assert.ok(d.querySelector('[data-pv-reembolsos]').classList.contains('pv-consulta'));assert.equal(d.querySelector('.sales-tabs'),null,'sem as abas do ERP');
- assert.equal(e.ids().length,6);
- // A barra: + Incluir sim; a lixeira, não.
- assert.ok(d.querySelector('[data-pr-incluir]'));assert.equal(d.querySelector('[data-pr-lixeira]'),null);
- // Contas: só texto, com a dica sem o "clique".
- assert.equal(e.cell('r1','Contas').querySelector('button'),null);assert.equal(e.texto('r1','Contas'),'Gerar conta');
- assert.equal(e.cell('r1','Contas').title||e.cell('r1','Contas').dataset.tip||e.cell('r1','Contas').getAttribute('data-pv-tip')||'','A conta ainda não foi gerada (quem gera é o administrador)');
- assert.equal(e.cell('r3','Contas').querySelector('button'),null);assert.equal(e.texto('r3','Contas'),'A pagar');
- // O número do pedido abre "Reembolsos do pedido": a lista, o Estornar do novo e o bloco Incluir; a coluna Contas
- // sem clique.
- await e.click(e.cell('r1','Pedido').querySelector('button[data-pr-pedido="2000016301250687"]'));
- const j=e.janela('pr-pedido');
- assert.deepEqual(e.calls(`${ROTA}/pedido`,'GET').at(-1).params,{numero:'2000016301250687'});
+ // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador: abre na Manutenção, a 1ª subaba que ela tem.
+ assert.deepEqual(e.subabas(),['Manutenção*','Pedidos'],'sem a subaba Reembolsos');
+ const j=await e.pelaLista('2000016301250687');
+ assert.deepEqual(e.calls(`${ROTA}/pedido`,'GET').at(-1).params,{numero:'2000016301250687'});assert.equal(e.calls(ROTA,'GET').length,0,'a lista da subaba nem é lida');
  assert.equal(j.querySelector('[data-pr-sub]').textContent,'1 reembolso · o novo que não foi pago pode ser estornado');
- assert.equal(j.querySelector('.pr-tabela tbody tr').children[2].querySelector('button'),null,'Contas sem clique');
+ const contas=j.querySelector('.pr-tabela tbody tr').children[2];
+ assert.equal(contas.querySelector('button'),null,'Contas sem clique');assert.equal(contas.textContent,'Gerar conta');
+ assert.match(contas.outerHTML,/A conta ainda não foi gerada \(quem gera é o administrador\)/);
  assert.ok(j.querySelector('[data-pr-estornar-um="r1"]'));assert.ok(j.querySelector('[data-pr-bloco="incluir"]'));
  assert.equal(j.querySelector('[data-pr-campo="situacao"]'),null,'14/12: sem o campo Situação');
  assert.equal(e.calls(`${ROTA}/fornecedores`).length,0,'a equipe não lê o cadastro');
- // Estornar o novo ainda sem conta: pergunta e apaga.
- e.r.itens.unshift(item(NOVO_ID(1),{centro:'Mala',pedido:'261130KQCTTCRB',valor:-5}));
  await e.click(j.querySelector('[data-pr-cancelar]'));assert.equal(e.janela('pr-pedido'),null);
- // + Incluir da subaba: o número do pedido e o formulário inteiro na janela dele.
- await e.click('[data-pr-incluir]');const i=e.janela('pr-incluir');
- await e.type(e.campo(i,'pedido'),'261130KQCTTCRB');await e.ir(i);
- const k=e.janela('pr-pedido');assert.equal(e.janela('pr-incluir'),null);assert.ok(e.campo(k,'chave_pix'));
+ // Estornar o novo ainda sem conta: pergunta e apaga.
+ e.r.itens.unshift(item(NOVO_ID(1),{centro:'Celular',pedido:'261130KQCTTCRB',valor:-5}));
+ const k=await e.pelaLista('261130KQCTTCRB');
  await e.click(k.querySelector(`[data-pr-estornar-um="${NOVO_ID(1)}"]`));await e.ir(k);
  assert.deepEqual(e.calls(`${ROTA}/${NOVO_ID(1)}`).map(c=>c.method),['DELETE']);
  await e.click(k.querySelector('[data-pr-cancelar]'));
  // O pedido de outra equipe: a frase do DaVinci na janela.
  e.r.doPedido['2000019863142634']=403;
- await e.click(e.cell('r3','Pedido').querySelector('button[data-pr-pedido]'));
- assert.match(e.janela('pr-pedido').textContent,/Este pedido é de uma loja de outra equipe\./);
+ assert.match((await e.pelaLista('2000019863142634')).textContent,/Este pedido é de uma loja de outra equipe\./);
  // O portão da tela: nada do que a equipe usa foi barrado; a conta, os fornecedores e a lixeira nem saem daqui.
  assert.deepEqual(plain(e.w.__pr.barrados()),[]);
  for(const [rota,method] of [[`${ROTA}/${NOVO_ID(1)}/conta`,'POST'],[`${ROTA}/fornecedores`,'GET'],[`${ROTA}/excluir-varios`,'POST']])await assert.rejects(e.w.fetch(rota,{method}),/Fora do acesso desta tela/);
  assert.equal(e.calls(`${ROTA}/${NOVO_ID(1)}/conta`).length+e.calls(`${ROTA}/fornecedores`).length+e.calls(`${ROTA}/excluir-varios`).length,0);
 });
 
-test('11/12: the team with Reembolso only "ver" reads the list and the window of the order and includes nothing; the whole Pedidos also opens the window of the order by the number',async()=>{
+test('11/12 + 15/12: the team with Reembolso only "ver" reads the window of the order and includes nothing; the whole Pedidos also opens it by the number of the subtab',async()=>{
  const ver={...EQUIPE,permissions:{erp_pedidos:{view:true},reembolso:{view:true}}};
- const e=await setup({me:ver,pode:{pode_editar:false,pode_conta:false}}),d=e.d;await e.entrar();
- assert.equal(d.querySelector('[data-pr-incluir]'),null);assert.equal(d.querySelector('[data-pr-lixeira]'),null);
- await e.click(e.cell('r1','Pedido').querySelector('button[data-pr-pedido]'));
- const j=e.janela('pr-pedido');
+ const e=await setup({me:ver,pode:{pode_editar:false,pode_conta:false}});
+ const j=await e.pelaLista('2000016301250687');
  assert.equal(j.querySelector('[data-pr-sub]').textContent,'1 reembolso');
  assert.equal(j.querySelector('[data-pr-bloco="incluir"]'),null);assert.equal(j.querySelector('[data-pr-estornar-um]'),null);
  assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Fechar']);
@@ -672,11 +657,10 @@ test('M-752 + M-792: the old address of DaVinci opens Pedidos already on Reembol
  // Quem só consulta a Pedidos não tem a subaba: fica na Pedidos (como até hoje, não no Gerente).
  const c=await setup({me:SO_PEDIDOS,busca:'?embed=1&subaba=reembolsos'});
  assert.equal(c.w.__pr.subaba(),'pedidos');assert.equal(c.calls(ROTA).length,0);
- // 11/12/2026: a equipe de venda (Pedidos de consulta + Reembolso) tem a subaba — pelo ?subaba= e pela mensagem.
+ // 15/12/2026: a equipe de venda não tem mais a subaba: o endereço antigo leva à lista de Pedidos, onde ela inclui.
  const q=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},busca:'?embed=1&subaba=reembolsos'});
- // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (até 12/12 a equipe de venda tinha o Gerente na frente).
- assert.deepEqual(q.subabas(),['Manutenção','Pedidos','Reembolsos*']);assert.equal(q.calls(ROTA,'GET').length,1);assert.equal(q.ids().length,6);
+ assert.deepEqual(q.subabas(),['Manutenção','Pedidos*']);assert.equal(q.calls(ROTA,'GET').length,0);assert.ok(q.listaRow('2000016301250687').querySelector('td.pv-reembolso-celula button'));
  const m=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},davinci:true});
  await m.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'});
- assert.deepEqual(m.subabas(),['Manutenção','Pedidos','Reembolsos*']);assert.equal(m.ids().length,6);
+ assert.deepEqual(m.subabas(),['Manutenção','Pedidos*']);
 });

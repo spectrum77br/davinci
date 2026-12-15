@@ -104,6 +104,10 @@ const pvComManutencao=()=>!pvConsulta()||erpPessoa?.manutencao===true;
 // (nivel.js erpPessoaDe: o Pedidos dos grupos com a permissão `reembolso`; sem a conta e sem a lixeira). O DaVinci
 // diz o mesmo (routers/pedido_reembolsos.py).
 const pvComReembolsos=()=>(!pvConsulta()||erpPessoa?.reembolsos===true)&&typeof prPagina==='function';
+// 15/12/2026 (Eduardo: "essa página de reembolso é só para aparecer para admin, o pessoal na verdade faz pelo pedidos
+// mesmo"): a SUBABA é só de quem abre o Pedidos inteiro. As equipes continuam com a coluna Reembolso e a janela
+// "Reembolsos do pedido" (pvComReembolsos), onde está o formulário inteiro.
+const pvSubabaReembolsos=()=>!pvConsulta()&&pvComReembolsos();
 // M-794: a Logística (as regras de status, pedidos2-logistica.js): no Pedidos inteiro, sempre; na consulta, quem tem
 // a Logística "ver" (nivel.js erpPessoaDe: `logistica`). Sem o arquivo, nunca.
 const pvComLogistica=()=>(!pvConsulta()||erpPessoa?.logistica===true)&&typeof plPagina==='function';
@@ -117,9 +121,9 @@ const pvGerenteVisivel=()=>typeof gerenteVisivel==='function'&&gerenteVisivel('p
 // A fileira é montada ABA POR ABA, cada uma com a sua regra (coordenadora, 10/12, com a migração do estoque para a
 // tela Pedidos): a Gerente, pvGerenteVisivel (o pessoal do estoque não vê até o Eduardo decidir; o servidor diz o
 // mesmo, services/gerentes.ve_os_pedidos); a Devolução, pvComDevolucao; a Logística, pvComLogistica; a Manutenção, pvComManutencao (na consulta,
-// só quem tem erp_pedidos "ver"); a Pedidos, sempre; a Reembolsos, pvComReembolsos. Com uma aba só (o pessoal do
+// só quem tem erp_pedidos "ver"); a Pedidos, sempre; a Reembolsos, pvSubabaReembolsos. Com uma aba só (o pessoal do
 // estoque: só a Pedidos), nem a fileira.
-const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),devolucao:()=>pvComDevolucao(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>true,reembolsos:()=>pvComReembolsos()};
+const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),devolucao:()=>pvComDevolucao(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>true,reembolsos:()=>pvSubabaReembolsos()};
 const pvSubabasDaPessoa=()=>PV_SUBABAS.filter(([id])=>PV_SUBABA_DA_PESSOA[id]());
 const pvTemSubaba=id=>pvSubabasDaPessoa().some(([s])=>s===id);
 // M-792: a subaba de entrada: o Gerente, se a pessoa o vê; senão, a 1ª que ela vê, na ordem da fileira, pulando a
@@ -1732,7 +1736,7 @@ document.addEventListener('click',e=>{
 function pvAbrirSubaba(nome){
  if(!nome)return;
  page='orders';salesView='store';storeSaleDetail=null;
- if(nome==='reembolsos'&&pvComReembolsos()){pvSubaba='reembolsos';pvMenu='';prEntrar();if(typeof pvPainelFechar==='function')pvPainelFechar();}
+ if(nome==='reembolsos'&&pvSubabaReembolsos()){pvSubaba='reembolsos';pvMenu='';prEntrar();if(typeof pvPainelFechar==='function')pvPainelFechar();}
  else pvSubabaPedidos();
  try{const q=new URLSearchParams(location.search);if(q.has('subaba')){q.delete('subaba');const qs=q.toString();history.replaceState(history.state,'',`${location.pathname}${qs?'?'+qs:''}#orders/store`);}}catch(_){}
  if(pvConsulta())pvConsultaDesenhar();else if(typeof state!=='undefined'&&state)render(); // 11/12: as equipes de venda, no de consulta
