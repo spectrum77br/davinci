@@ -21,8 +21,10 @@ formulários já perdiam a resposta do SAC.
 
 Cada item traz o texto NOVO (sem a citação), protegido como a mensagem da
 conversa na Caixa, e os anexos (M-899, 15/12/2026). O do formulário vem sem
-texto: tem o CPF e o endereço do cliente, e a tela o mostra como cartão. O
-texto inteiro, com a citação, sai de um em um (`um_do_caso`).
+texto: tem o CPF e o endereço do cliente, e a tela o mostra como cartão. O de
+outro caso do mesmo cliente, que aqui não é cartão, traz uma frase no lugar
+(`OUTRO_FORMULARIO`). O texto inteiro, com a citação, sai de um em um
+(`um_do_caso`).
 
 Quem vê: a rota já conferiu o acesso ao caso. Aqui se esconde, de todos, a
 lixeira local e a cópia do mesmo e-mail em outra caixa; e, de quem não é
@@ -48,6 +50,7 @@ from app.models.garantia import GarantiaSac
 from app.models.mail import MailAttachment, MailMailbox, MailMessage
 from app.models.mail_atendimento import MailCaixaIndice, MailMessageMeta
 from app.security.cipher import decrypt_json
+from app.services import garantia_sac
 from app.services.mail_atendimento import (
     administracao,
     barra_lojas,
@@ -75,6 +78,8 @@ SEM_CONVERSA_ANTES = timedelta(days=1)
 LOTE = 100
 ENVIADO = "sent"
 ILEGIVEL = "(não foi possível ler)"
+# No lugar do corpo do formulário de outro caso do cliente, que também tem CPF e endereço.
+OUTRO_FORMULARIO = "(formulário de outra garantia deste cliente: os dados estão no caso dela)"
 
 
 @dataclass(frozen=True)
@@ -144,12 +149,12 @@ async def do_cliente(
     também para o admin (o laudo, que a IA lê)."""
     cliente = await email_do_cliente(session, caso)
     conversas = await _conversas(session, caso, cliente)
-    formulario = await _do_formulario(session, caso)
+    formularios = await _formularios(session, caso, conversas)
     achados: list[_Achado] = []
     async for m in _mensagens(
         session, await _das_conversas(session, conversas, user, so_da_equipe)
     ):
-        achados.append(_da_conversa(m, _abrir(m), formulario))
+        achados.append(_da_conversa(m, _abrir(m), formularios))
     async for m in _mensagens(session, await _sem_conversa(session, caso, user, so_da_equipe)):
         achado = _do_caso(m, _abrir(m), caso.protocolo, cliente)
         if achado is not None:
@@ -167,6 +172,7 @@ async def um_do_caso(
     """Este e-mail inteiro, se ele é do caso e a pessoa o vê: a mesma régua de
     `do_cliente`, decifrando só ele. None = não é do caso (ou não pode ver)."""
     cliente = await email_do_cliente(session, caso)
+    conversas = await _conversas(session, caso, cliente)
     linha = (
         await session.execute(
             _ids(user)
@@ -174,7 +180,7 @@ async def um_do_caso(
             .where(
                 MailMessage.id == message_id,
                 or_(
-                    MailMessageMeta.conversa_id.in_(await _conversas(session, caso, cliente)),
+                    MailMessageMeta.conversa_id.in_(conversas),
                     _fora_de_conversa(caso),
                 ),
             )
@@ -185,15 +191,15 @@ async def um_do_caso(
         return None
     email = _abrir(message)
     if linha.conversa_id is not None:
-        achado = _da_conversa(message, email, await _do_formulario(session, caso))
+        achado = _da_conversa(message, email, await _formularios(session, caso, conversas))
     else:
         achado = _do_caso(message, email, caso.protocolo, cliente)
     if achado is None:
         return None
     item = achado.item
     protegido = None
-    # Sem o texto da lista (o do formulário e o que não deu para ler), também sai sem ele aqui.
-    if email is not None and item.texto is not None:
+    # Sem o texto da lista (os formulários e o que não deu para ler), também sai sem ele aqui.
+    if email is not None and item.texto not in (None, OUTRO_FORMULARIO):
         protegido = codigos.proteger(email.assunto, texto.legivel(email.texto))
     return EmailInteiro(
         id=item.id,
@@ -206,7 +212,7 @@ async def um_do_caso(
         cc=email.cc if email is not None else [],
         reply_to=[r for r in email.reply_to if r != email.de] if email is not None else [],
         assunto=item.assunto,
-        texto=protegido.texto if protegido is not None else None,
+        texto=protegido.texto if protegido is not None else item.texto,
         links_removidos=protegido.links_removidos if protegido is not None else 0,
         formulario=item.formulario,
         anexos=(await _anexos(session, caso, [item.id])).get(item.id, []),
@@ -298,19 +304,23 @@ async def _conversas(session: AsyncSession, caso: GarantiaSac, cliente: str) -> 
     return conversas
 
 
-async def _do_formulario(session: AsyncSession, caso: GarantiaSac) -> set[UUID]:
-    """O e-mail do formulário do caso (a mensagem dele, na conversa do caso):
-    um, ou mais se a ponte leu a cópia de outra caixa."""
-    if caso.mensagem_id is None:
-        return set()
+async def _formularios(
+    session: AsyncSession, caso: GarantiaSac, conversas: set[UUID]
+) -> dict[UUID, bool]:
+    """Os e-mails de formulário do SAC nas conversas do cliente: True no deste caso,
+    False no de outro. Um por caso, ou mais se a ponte leu a cópia de outra caixa."""
     m = MailMessageMeta
-    return set(
-        await session.scalars(
-            select(m.message_id).where(
-                m.mensagem_id == caso.mensagem_id, m.conversa_id == caso.conversa_id
-            )
+    linhas = await session.execute(
+        select(m.message_id, GarantiaSac.id)
+        .join(
+            GarantiaSac,
+            and_(
+                GarantiaSac.mensagem_id == m.mensagem_id, GarantiaSac.conversa_id == m.conversa_id
+            ),
         )
+        .where(m.conversa_id.in_(conversas))
     )
+    return {message_id: sac_id == caso.id for message_id, sac_id in linhas}
 
 
 async def _das_conversas(
@@ -425,10 +435,12 @@ def _do_caso(
     return None
 
 
-def _da_conversa(message: MailMessage, email: ponte.Email | None, formulario: set[UUID]) -> _Achado:
+def _da_conversa(
+    message: MailMessage, email: ponte.Email | None, formularios: dict[UUID, bool]
+) -> _Achado:
     """O e-mail de uma conversa do cliente: o que não abre continua na lista,
     sem nada dele (como nas Caixas da aba E-mail)."""
-    do_formulario = message.id in formulario
+    do_formulario = formularios.get(message.id)
     if email is not None:
         try:
             return _pronto(message, email, na_conversa=True, do_formulario=do_formulario)
@@ -437,26 +449,39 @@ def _da_conversa(message: MailMessage, email: ponte.Email | None, formulario: se
                 "garantia_emails_ilegivel", message_id=str(message.id), err=type(e).__name__
             )
     item = _item(message, None, None, ILEGIVEL, indice.NOME_ILEGIVEL)
-    item = replace(item, formulario=do_formulario)
+    item = replace(item, formulario=bool(do_formulario))
     return _Achado(item=item, mid=None, na_conversa=True)
 
 
 def _pronto(
-    message: MailMessage, email: ponte.Email, *, na_conversa: bool, do_formulario: bool = False
+    message: MailMessage,
+    email: ponte.Email,
+    *,
+    na_conversa: bool,
+    do_formulario: bool | None = None,
 ) -> _Achado:
+    """`do_formulario`: True no do caso, False no de outro caso, None nos outros e-mails."""
     inteiro = texto.legivel(email.texto)
     assunto, _texto, _links = barra_lojas.texto_da_caixa(email.assunto, inteiro)
     pasta = indice.nome_da_pasta(pastas.do_conteudo(email.conteudo))
     item = _item(message, email.de or None, email.de_nome or None, assunto, pasta)
-    if not do_formulario:
+    if do_formulario is False or (do_formulario is None and _e_formulario(inteiro)):
+        item = replace(item, texto=OUTRO_FORMULARIO)
+    elif not do_formulario:
         # O mesmo texto da mensagem na Caixa: sem a citação, protegido e cortado.
         novo = codigos.proteger(email.assunto, texto.sem_citacao(inteiro))
         item = replace(item, texto=ponte._texto_da_mensagem(novo, email))  # noqa: SLF001
     return _Achado(
-        item=replace(item, formulario=do_formulario),
+        item=replace(item, formulario=bool(do_formulario)),
         mid=ponte.hash_mid(email.conteudo.get("message_id")),
         na_conversa=na_conversa,
     )
+
+
+def _e_formulario(corpo: str) -> bool:
+    """O corpo abre com o cabeçalho do formulário do SAC: o que ainda não virou caso (o
+    robô não passou) e a cópia sem conversa. Só no começo: quem cita a frase segue lido."""
+    return corpo.lstrip().startswith(garantia_sac.MARCA_DO_FORMULARIO)
 
 
 def _item(

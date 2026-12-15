@@ -33,6 +33,7 @@ from app.services.atendimento import acesso, escopo
 from app.services.mail_atendimento import constantes, ponte
 from tests.conftest import _make_user
 from tests.lojas_da_pessoa import dar_lojas
+from tests.test_garantia_sac import _formulario
 from tests.test_garantia_sac_rotas import ATENDENTE, _caso, _garantia
 from tests.test_garantias_router import _loja_padrao
 
@@ -372,24 +373,61 @@ async def test_so_o_formulario_do_caso_vem_marcado_e_sem_texto(
     db.add(outra)
     await db.flush()
     await correio("Outro do fio", horas=1, mensagem_id=outra.id, **do_fio)
-    # O formulário de outro caso do mesmo cliente vem como e-mail comum: o cartão não é dele.
-    outro = await _caso(db, protocolo="US-26-0150")
-    conv = await db.get(AtendimentoConversa, outro.conversa_id)
-    conv.comprador_id = CLIENTE
-    await db.commit()
-    await correio("O de outro caso", horas=2, estado="gravado", conversa=outro.conversa_id,
-                  mensagem_id=outro.mensagem_id)  # fmt: skip
     auth_as(await make_user(role=UserRole.ADMIN))
     itens = await _emails(client, caso.id)
     assert [(i["assunto"], i["formulario"], i["texto"]) for i in itens] == [
         ("O formulário", True, None),
         ("Outro do fio", False, "Texto inventado."),
-        ("O de outro caso", False, "Texto inventado."),
     ]
     assert [a["id"] for a in itens[0]["anexos"]] == [foto]
     inteiro = await _um(client, caso.id, form)
     assert (inteiro["formulario"], inteiro["texto"], inteiro["links_removidos"]) == (True, None, 0)
     assert [a["nome"] for a in inteiro["anexos"]] == ["foto.jpg"]
+
+
+async def test_o_formulario_de_outro_caso_do_cliente_vem_sem_os_dados_dele(
+    client, db, caso, correio, make_user, auth_as
+):
+    """O cliente com dois formulários: o outro não é o cartão deste caso, e também tem CPF e
+    endereço. Vale com o caso aberto, antes de o robô abrir o caso e na cópia sem conversa."""
+    cru = _formulario(protocolo="US-26-0150")
+    assert "529.982.247-25" in cru and "Rua das Flores, 10" in cru
+    outro = await _caso(db, protocolo="US-26-0150")
+    conv = await db.get(AtendimentoConversa, outro.conversa_id)
+    conv.comprador_id = CLIENTE
+    nova = AtendimentoMensagem(
+        conversa_id=outro.conversa_id, autor="cliente", origem="cliente", texto="Oi"
+    )
+    db.add(nova)
+    await db.commit()
+    do_outro = {"estado": "gravado", "conversa": outro.conversa_id}
+    com_caso = await correio("Com caso", horas=1, mensagem_id=outro.mensagem_id, anexos=1,
+                             text=f"Novo chamado\n{cru}", **do_outro)  # fmt: skip
+    foto = await correio.arquivo(com_caso, "foto.jpg")
+    sem_caso = await correio("Sem caso ainda", horas=2, mensagem_id=nova.id,
+                             text=f"\n{cru}", **do_outro)  # fmt: skip
+    copia = await correio("A cópia", horas=3, estado="ignorado", text=cru)
+    cita = "Abri o formulário SAC de Produto no site e ninguém respondeu."
+    await correio("Quem cita", horas=4, text=cita, **do_outro)
+    auth_as(await make_user(role=UserRole.ADMIN))
+    frase = garantia_emails.OUTRO_FORMULARIO
+    itens = await _emails(client, caso.id)
+    assert [(i["assunto"], i["formulario"], i["texto"]) for i in itens] == [
+        ("Com caso", False, frase),
+        ("Sem caso ainda", False, frase),
+        ("A cópia", False, frase),
+        ("Quem cita", False, cita),
+    ]
+    assert [a["id"] for a in itens[0]["anexos"]] == [foto]
+    for id_ in (com_caso, sem_caso, copia):
+        inteiro = await _um(client, caso.id, id_)
+        assert (inteiro["formulario"], inteiro["texto"], inteiro["links_removidos"]) == (
+            False, frase, 0,
+        )  # fmt: skip
+    # No caso dele, é o cartão.
+    assert [(i["assunto"], i["formulario"], i["texto"]) for i in await _emails(client, outro.id)][
+        0
+    ] == ("Com caso", True, None)
 
 
 async def test_o_formulario_que_nao_abre_continua_marcado(
