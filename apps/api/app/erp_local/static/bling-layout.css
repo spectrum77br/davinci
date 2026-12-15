@@ -1293,6 +1293,14 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pr-dialog .pr-campo small{font-size:11px;color:rgb(107,114,128)}
 .pr-dialog .pr-campo input,.pr-dialog .pr-campo select{width:100%;height:32px;min-height:32px;margin:0;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:6px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;box-shadow:none}
 .pr-dialog .pr-campo.is-lido output{display:block;min-height:16px;color:rgb(15,23,41);overflow-wrap:anywhere}
+/* 15/12/2026: o formulário único do Incluir, em 3 colunas (uma só na tela estreita). */
+.pr-dialog .pr-grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:start}
+.pr-dialog .pr-quem{display:contents}
+.pr-dialog .pr-grade .is-2{grid-column:span 2}
+.pr-dialog .pr-grade .is-3{grid-column:1/-1}
+.pr-dialog .pr-grade-titulo{margin:4px 0 0;padding-top:10px;border-top:1px solid rgb(229,231,235);font-size:12px;line-height:16px;font-weight:600;color:rgb(15,23,41)}
+.pr-dialog .pr-grade-titulo small{margin-left:6px;font-size:11px;font-weight:400;color:rgb(107,114,128)}
+@media (max-width:640px){.pr-dialog .pr-grade{grid-template-columns:minmax(0,1fr)}.pr-dialog .pr-grade .is-2{grid-column:auto}}
 .pr-dialog .pr-bloco{display:grid;gap:10px;margin:4px 0 0;padding:10px 12px;border:1px solid rgb(229,231,235);border-radius:8px}
 .pr-dialog .pr-bloco legend{padding:0 4px;font-size:12px;font-weight:600;color:rgb(15,23,41)}
 .pr-dialog .pr-aviso{margin:0;padding:6px 8px;border:1px solid rgb(252,211,77);border-radius:6px;background:rgb(255,251,235);color:rgb(146,64,14);font-size:12px;line-height:16px}

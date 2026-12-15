@@ -811,6 +811,9 @@ SEM_CORPO = re.compile(
     r"|^/api/companies/[^/]+/proxy$"
     # Cadastros › Banco (M-439): o corpo leva a agência e a conta.
     r"|^/api/bancos(/|$)"
+    # Incluir reembolso e gerar a conta dele (15/12/2026): o corpo leva o CPF e a
+    # chave PIX ou a conta do banco do cliente que recebe.
+    r"|^/api/pedidos-venda/reembolsos(/[^/]+/conta)?$"
     # Admin › Celulares (09/12/2026): o corpo leva o segundo código, a senha da
     # tela e a chave de acesso do celular.
     r"|^/api/celulares(/|$)"

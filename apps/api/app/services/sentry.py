@@ -17,7 +17,7 @@ _initialized = False
 
 
 _CHAVES_DE_SEGREDO = ("token", "secret", "senha", "password", "signature", "sig=")
-_ROTAS_SEM_CORPO = ("/api/bancos", "/ficha/comprador")
+_ROTAS_SEM_CORPO = ("/api/bancos", "/ficha/comprador", "/api/pedidos-venda/reembolsos")
 
 
 def _sem_query_com_segredo(event, _hint=None):
@@ -31,7 +31,8 @@ def _sem_query_com_segredo(event, _hint=None):
     Cadastros › Banco (M-439): o corpo do pedido também não sai, por causa da
     agência e da conta. Na lista do scrubber, `conta` esconderia o nome da loja
     nas outras rotas. O do "Alterar cliente e endereço" da Caixa (M-883) também não:
-    tem o CPF, o endereço e o telefone do cliente.
+    tem o CPF, o endereço e o telefone do cliente. Nem o do reembolso do pedido (15/12/2026): o
+    CPF e a chave PIX de quem recebe.
     """
 
     def _limpa(d) -> None:
