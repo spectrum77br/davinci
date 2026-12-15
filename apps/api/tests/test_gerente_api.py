@@ -246,6 +246,8 @@ async def test_leitura_que_grava_pede_o_codigo_e_fica_no_historico(client, db, g
     if rota.startswith("GET /api/nfse/"):  # a segunda senha vem antes do aviso
         assert (await client.get(url, headers=_h())).json()["detail"]["code"] == "nfse_locked"
         return
+    if rota == "GET /api/margens/marketplace/lookup":  # tem o teste dela, logo abaixo
+        return
     r = await _gravar(client, "GET", url)
     ev = (await db.execute(select(HistoricoEvento))).scalars().all()
     assert [(e.via, e.status, e.corpo["_motivo_do_gerente"]) for e in ev] == [
@@ -265,6 +267,16 @@ async def test_etiqueta_sem_carimbar_e_so_leitura(client, gerentao):
     for torto in ("carimbar=true", "carimbar=false&carimbar=true", "carimbar=False", "x=false"):
         assert (await client.get(f"{url}?{torto}", headers=_h())).status_code == 428, torto
     assert (await client.get(f"{url}?carimbar=false", headers=_h())).status_code == 404
+
+
+async def test_margem_so_pede_o_codigo_para_refazer_os_numeros(client, gerentao):
+    """Sem o filtro é leitura; aqui vai só a regra, porque a rota lê tabela que o teste não tem."""
+    caminho = "/api/margens/marketplace/lookup"
+    for leitura in ([], [("force_refresh", "false")]):
+        assert gerente_regras.so_consulta("GET", caminho, [("pedido", "1"), *leitura]), leitura
+    for refaz in ("true", "1", "yes", "True", "false&force_refresh=true"):
+        r = await client.get(f"{caminho}?pedido=1&force_refresh={refaz}", headers=_h())
+        assert r.status_code == 428, (refaz, r.text)
 
 
 # ================================================================ só do Eduardo
@@ -440,6 +452,9 @@ def test_a_mesma_funcao_em_duas_rotas_tem_o_mesmo_cuidado():
         metodo, caminho = rota.split(" ", 1)
         if metodo not in gerente_api.LEITURA:
             grupos.setdefault(f"{caminho} {funcao}", set()).add(rota)
+    # O App Uranyx passa tudo por uma função só: ali cada método (criar, trocar, apagar)
+    # é outra coisa.
+    grupos = {k: g for k, g in grupos.items() if "/{resto:path} " not in k}
     for gemeas in (g for g in grupos.values() if len(g) > 1):
         tipos = {
             "fechada" if r in gerente_regras.BLOQUEADAS else gerente_regras.CUIDADOS.get(r)

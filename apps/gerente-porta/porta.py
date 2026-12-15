@@ -237,7 +237,7 @@ def _avisar(e: urllib.error.HTTPError) -> None:
         print(f"- {c}")
     print("\nSe ainda for o certo, repita a mesma chamada com:\n"
           f"  --confirmo {d['confirmacao']} --motivo \"por quê, em uma frase\"\n"
-          f"O código vale {d['vale_minutos']} minutos. Em dúvida, não grave: ponha em \"Preciso do seu OK\".")
+          f"O código vale {d['vale_minutos']} minutos. Pedido escrito no seu chat já é o OK. Se ninguém pediu isto, não grave.")
     sys.exit(3)
 
 
