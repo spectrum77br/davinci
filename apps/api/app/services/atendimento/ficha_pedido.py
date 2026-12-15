@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from contextlib import nullcontext
 from typing import Any
 from uuid import UUID
 
@@ -32,6 +33,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import db
 from app.config import get_settings
 from app.models import AtendimentoConversa, AtendimentoPedidoComprador, User, UserRole
 from app.services import erp_acesso, pedido_alteracoes, pedidos_consulta
@@ -424,6 +426,45 @@ async def _nao_pago(session: AsyncSession, conversa: AtendimentoConversa) -> dic
     return None
 
 
+# O estoque é a última coisa da ficha, e a única que espera o ERP com o resto já pronto.
+ESPERA_DO_ESTOQUE_S = 5.0
+
+
+class _SoltaACadaLeitura(AsyncSession):
+    """A sessão da leitura do estoque. A conta (`pedido_alteracoes.estoque_do_pedido`) lê o banco e
+    vai ao ERP (o saldo, depois a reserva) alternando: aqui cada consulta devolve a conexão ao
+    acabar, com as linhas já lidas, e a espera não segura nenhuma. Só para leitura."""
+
+    async def execute(self, *args: Any, **kw: Any) -> Any:
+        lidas = (await super().execute(*args, **kw)).freeze()
+        await self.commit()
+        return lidas()
+
+    async def scalar(self, *args: Any, **kw: Any) -> Any:
+        return (await self.execute(*args, **kw)).scalar()
+
+    async def scalars(self, *args: Any, **kw: Any) -> Any:
+        return (await self.execute(*args, **kw)).scalars()
+
+    def begin_nested(self) -> Any:  # nada a desfazer: sem SAVEPOINT, que seguraria a conexão
+        return nullcontext()
+
+
+async def _estoque_da_ficha(p: pedido_alteracoes.PedidoNoSistema) -> dict[str, Any]:
+    """O "estoque N" de cada produto, em até `ESPERA_DO_ESTOQUE_S`. Passou disso: os dois None (a
+    tela não mostra o estoque). Numa sessão própria: o corte no meio não atinge a de quem chama."""
+
+    async def ler() -> dict[str, Any]:
+        async with _SoltaACadaLeitura(db.engine, expire_on_commit=False) as propria:
+            return await pedido_alteracoes._estoque_para_a_tela(propria, p)
+
+    try:
+        return await asyncio.wait_for(ler(), ESPERA_DO_ESTOQUE_S)
+    except TimeoutError:
+        logger.info("ficha_pedido.estoque_demorou", numero=p.numero)
+        return {i["sku"]: {"disponivel": None, "falta": None} for i in p.itens}
+
+
 async def _montar(
     session: AsyncSession, pedido: PedidoBling, venda: dict[str, Any], user: User
 ) -> dict[str, Any]:
@@ -435,14 +476,16 @@ async def _montar(
     # A cópia (a conta que o ERP não lê): a tela Pedidos não oferece mudança nenhuma nela.
     copia = bool(linha.get("source") or linha.get("copia"))
     pode = not copia and await _pode_nos_produtos(session, user, numero)
-    alt = await pedido_alteracoes.consultar(session, numero, pode=pode, pode_incluir_tirar=pode)
+    alt = await pedido_alteracoes.consultar(
+        session, numero, pode=pode, pode_incluir_tirar=pode, ler_estoque=False
+    )
 
     itens = await produtos_com_alteracoes(session, resumo.get("produtos") or [], alt["alteracoes"])
     t = totais_com_alteracoes(resumo.get("totais") or {}, alt["alteracoes"])
     ficha_da_venda = detalhe or {}
     plataforma = _texto(resumo.get("plataforma"))
     canal = _texto(linha.get("channel"))
-    return {
+    ficha = {
         "estado": "ficha",
         "numero": numero,
         "numero_loja": _texto(linha.get("number")),
@@ -488,9 +531,16 @@ async def _montar(
         "pode_tirar": alt["pode_tirar"],
         "pode_tirar_o_unico": alt["pode_tirar_o_unico"],
         "incluidos": alt["incluidos"],
-        "estoque": alt["estoque"],
+        "estoque": None,
         "pode_alterar_cliente": inteiro and detalhe is not None,
     }
+    # Por último, depois de toda leitura do banco e com a conexão solta: o ERP pode demorar.
+    if alt["pode_alterar"]:
+        p = await pedido_alteracoes.pedido_no_sistema(session, numero)
+        await session.commit()
+        if p is not None:
+            ficha["estoque"] = await _estoque_da_ficha(p)
+    return ficha
 
 
 async def ficha_da_conversa(

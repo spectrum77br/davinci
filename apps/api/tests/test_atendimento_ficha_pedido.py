@@ -18,9 +18,11 @@ O que estes testes seguram:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import importlib.util
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -48,8 +50,9 @@ from app.models import (
     UserRole,
 )
 from app.models.pedido_situacao import PedidoAlteracao
+from app.routers import nf as nf_router
 from app.security.cipher import encrypt_json
-from app.services import erp_acesso, pedido_alteracoes, pedidos_consulta
+from app.services import erp_acesso, pedido_alteracoes, pedidos_consulta, saldo_lojas_erp
 from app.services.atendimento import ficha_pedido, gravar
 from app.services.sentry import _sem_query_com_segredo
 from tests.lojas_da_pessoa import dar_lojas
@@ -60,6 +63,7 @@ ML_ORDER, ML_PACK, N_ML = "2000016301250687", "2000007000000001", "310854"
 TEMU, N_TEMU = "PO-029-00000000000000001", "303455"
 VER = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
 CPF, RUA, TELEFONE, CEP = "12345678909", "Rua Augusta", "11999990000", "01310100"
+ESTOQUE_DE_VERDADE = pedido_alteracoes._estoque_para_a_tela  # a fixture troca por uma sem rede
 PODE = ("pode_alterar", "pode_incluir", "pode_tirar", "pode_tirar_o_unico", "pode_alterar_cliente")
 
 _spec = importlib.util.spec_from_file_location(
@@ -619,6 +623,85 @@ async def test_a_ida_ao_erp_nao_segura_a_conexao_do_banco(client, erp, caixa, li
         event.remove(motor, "checkout", pega)
         event.remove(motor, "checkin", larga)
     assert na_ida == [0] * 8  # lista, resumo e detalhe; lista, gravação e a ficha relida
+
+
+class EstoqueLento:
+    """O Estoque do ERP (o saldo e o livro da reserva) que demora `espera` segundos a responder, e
+    quantas conexões do banco estavam em uso a cada ida."""
+
+    KIT = "dg090.pi+a001.pi"
+
+    def __init__(self, monkeypatch, espera: float):
+        self.espera, self.em_uso, self.na_ida = espera, set(), []
+
+        async def _ligado() -> str:
+            return saldo_lojas_erp.LIGADO
+
+        async def _sem_contagem() -> None:
+            return None
+
+        monkeypatch.setattr(pedido_alteracoes, "_estoque_para_a_tela", ESTOQUE_DE_VERDADE)
+        monkeypatch.setattr(saldo_lojas_erp, "estado", _ligado)
+        monkeypatch.setattr(saldo_lojas_erp, "_contagem_anterior", _sem_contagem)
+        rede = httpx.MockTransport(self._responde)
+        monkeypatch.setattr(saldo_lojas_erp, "_TRANSPORTE_ERP", rede)
+        monkeypatch.setattr(nf_router, "_TRANSPORTE_ERP", rede)
+
+    async def _responde(self, pedido: httpx.Request) -> httpx.Response:
+        antes = len(self.em_uso)
+        await asyncio.sleep(self.espera)
+        self.na_ida.append((pedido.url.path.rsplit("/", 1)[-1], antes, len(self.em_uso)))
+        if pedido.url.path == saldo_lojas_erp.ROTA:
+            return httpx.Response(200, json={
+                "chave": saldo_lojas_erp.LIGADO, "efetivo": saldo_lojas_erp.LIGADO, "produtos": 1,
+                "saldos": {self.KIT: {"disponivel": 4, "venda": 4, "numero": "dg090+a001"}},
+            })
+        return httpx.Response(200, json={
+            "reserva": "ligada", "pecas": {},
+            "pedidos": {"9001": {"estado": "viva", "numero": N_SHOPEE, "pecas": {}, "itens": [
+                {"codigo": self.KIT, "quantidade": "1", "resultado": "pecas", "pecas": {}},
+            ]}},
+        })
+
+    def __enter__(self):
+        self._motor = banco.engine.sync_engine
+        self._pega = lambda con, *_: self.em_uso.add(con)
+        self._larga = lambda con, *_: self.em_uso.discard(con)
+        event.listen(self._motor, "checkout", self._pega)
+        event.listen(self._motor, "checkin", self._larga)
+        return self
+
+    def __exit__(self, *_):
+        event.remove(self._motor, "checkout", self._pega)
+        event.remove(self._motor, "checkin", self._larga)
+
+
+async def test_o_estoque_lento_nao_segura_a_conexao(client, erp, caixa, liberado, monkeypatch):
+    """A conta de verdade vai ao ERP duas vezes (o saldo e a reserva) entre as leituras do banco:
+    nas duas, nenhuma conexão presa, e o número certo na ficha."""
+    c = await da_shopee(caixa)
+    with EstoqueLento(monkeypatch, 0.05) as estoque:
+        f = await ler(client, c)
+    assert estoque.na_ida == [("saldo-lojas", 0, 0), ("conferencia", 0, 0)]
+    assert f["estoque"] == {EstoqueLento.KIT: {"disponivel": 4, "falta": False}}
+
+
+async def test_o_estoque_que_nao_responde_nao_segura_a_ficha(
+    client, erp, caixa, liberado, monkeypatch
+):
+    c = await da_shopee(caixa)
+    monkeypatch.setattr(ficha_pedido, "ESPERA_DO_ESTOQUE_S", 0.2)
+    with EstoqueLento(monkeypatch, 3) as estoque:
+        inicio = time.monotonic()
+        f = await ler(client, c)
+        assert time.monotonic() - inicio < 2.5
+        assert estoque.em_uso == set() and estoque.na_ida == []
+    assert f["estoque"] == {EstoqueLento.KIT: {"disponivel": None, "falta": None}}
+    assert f["estado"] == "ficha" and f["pode_alterar"] is True and f["produtos"]
+
+
+def test_a_espera_do_estoque_e_de_5_segundos():
+    assert ficha_pedido.ESPERA_DO_ESTOQUE_S == 5
 
 
 def test_o_nome_guardado_e_o_da_ficha_com_a_reserva():
