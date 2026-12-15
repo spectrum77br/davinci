@@ -5047,17 +5047,6 @@ _LOGIN_PLATAFORMAS = frozenset({"temu", "shopee", "tiktok", "ml"})
 _LOGIN_CEREBROS = frozenset({"gerente de chamados"})
 _LOGIN_FUSO = ZoneInfo("America/Sao_Paulo")
 # Palavra do nome da conta que é só a plataforma ("TikTok Poofy" e "poofy" são a mesma loja).
-_LOGIN_PALAVRA_PLATAFORMA = re.compile(
-    r"\b(ml|meli|mercado\s*livre|shopee|tiktok|tik\s*tok|amazon|temu|loja)\b"
-)
-
-
-def _conta_plana(nome: str | None) -> str:
-    plano = re.sub(r"\s+", " ", (nome or "").strip().lower())
-    sem = re.sub(r"\s+", " ", _LOGIN_PALAVRA_PLATAFORMA.sub(" ", plano)).strip()
-    return sem or plano
-
-
 def _login_tipo(valor: str) -> str:
     """E-mail, telefone ou nome de usuário? (a mesma conta que a ferramenta do gerente faz)."""
     if "@" in valor:
@@ -5086,9 +5075,11 @@ async def agent_login_loja(
 ) -> AgentLoginLojaOut:
     """Entrega ao Gerente de Chamados o usuário e a senha de UMA loja (os da tela Lojas), para a
     ferramenta dele refazer a sessão que caiu no perfil do AdsPower. Freios, todos aqui no
-    servidor: só o cérebro do gerente; só plataforma liberada; a loja tem de ter chamado aberto;
-    uma entrega por loja por dia; cada entrega fica em `chamado_login_usos` (sem a senha). O
-    usuário sai como e-mail (`_login_da_loja`); `tela_pede` é o que a ferramenta viu na tela."""
+    servidor: só o cérebro do gerente; só plataforma liberada; uma entrega por loja por dia; cada
+    entrega fica em `chamado_login_usos` (sem a senha). A loja não precisa mais ter chamado
+    aberto (Marco, 15/12/2026, "Sim, tira e sobe"): o gerente refaz também o login que os
+    gerentes de loja pedem, como o da Shopee Oliveira. O usuário sai como e-mail
+    (`_login_da_loja`); `tela_pede` é o que a ferramenta viu na tela."""
     dono = _so_cadastrado(cerebro)
     if (dono.nome or "").strip().lower() not in _LOGIN_CEREBROS:
         raise HTTPException(403, detail={"code": "login_so_do_gerente"})
@@ -5136,20 +5127,6 @@ async def agent_login_loja(
                 ),
             },
         )
-    contas_abertas = (
-        (
-            await session.execute(
-                select(Chamado.conta).where(
-                    Chamado.resolvido.is_(False),
-                    func.lower(func.trim(func.coalesce(Chamado.plataforma, ""))).in_(aceitas),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if _conta_plana(loja.account_name) not in {_conta_plana(c) for c in contas_abertas}:
-        raise HTTPException(403, detail={"code": "loja_sem_chamado_aberto"})
     hoje = datetime.now(_LOGIN_FUSO).replace(hour=0, minute=0, second=0, microsecond=0)
     ja = (
         await session.execute(
