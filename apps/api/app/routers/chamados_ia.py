@@ -79,17 +79,36 @@ def _plataforma(valor: str | None) -> str | None:
 
 
 async def _ia(session: AsyncSession) -> ChamadoCerebro:
+    """O cérebro que a aba mostra e liga/desliga: o que está com a guarda
+    (`exclusivo`); sem nenhum com a guarda, o mais antigo (como sempre foi).
+
+    15/12/2026 (Marco: "vai fazendo td q dar pra gente so ativar"): na troca de
+    guarda pro Gerente de Chamados a aba passa a mostrar e a ligar/desligar o
+    gerente sem ninguém mexer na tela. Enquanto a guarda é da IA de Chamado (a
+    mais antiga), nada muda."""
     ia = (
         await session.execute(
             select(ChamadoCerebro)
             .where(ChamadoCerebro.revoked_at.is_(None))
-            .order_by(ChamadoCerebro.created_at)
+            .order_by(ChamadoCerebro.exclusivo.desc(), ChamadoCerebro.created_at)
             .limit(1)
         )
     ).scalar_one_or_none()
     if ia is None:
         raise HTTPException(404, detail={"code": "ia_sem_cadastro"})
     return ia
+
+
+async def _nomes_dos_cerebros(session: AsyncSession) -> list[str]:
+    """Os nomes que assinam decisão (todo cérebro cadastrado, com ou sem a guarda):
+    depois da troca as decisões de quem saiu continuam na lista e aceitam ✓/✗."""
+    return list(
+        (
+            await session.execute(
+                select(ChamadoCerebro.nome).where(ChamadoCerebro.revoked_at.is_(None))
+            )
+        ).scalars()
+    )
 
 
 async def _nomes(session: AsyncSession, ids: set[UUID | None]) -> dict[UUID, str | None]:
@@ -113,7 +132,10 @@ async def _decisoes_out(
         select(ChamadoMensagem, Chamado, ChamadoIaAvaliacao)
         .join(Chamado, Chamado.id == ChamadoMensagem.chamado_id)
         .outerjoin(ChamadoIaAvaliacao, ChamadoIaAvaliacao.mensagem_id == ChamadoMensagem.id)
-        .where(ChamadoMensagem.tipo == "analise", ChamadoMensagem.autor_nome == ia.nome)
+        .where(
+            ChamadoMensagem.tipo == "analise",
+            ChamadoMensagem.autor_nome.in_(await _nomes_dos_cerebros(session)),
+        )
     )
     if mensagem_id is not None:
         q = q.where(ChamadoMensagem.id == mensagem_id)
@@ -481,7 +503,11 @@ async def _decisao_da_ia(
 ) -> tuple[ChamadoCerebro, ChamadoMensagem, Chamado]:
     ia = await _ia(session)
     m = await session.get(ChamadoMensagem, mensagem_id)
-    if m is None or m.tipo != "analise" or m.autor_nome != ia.nome:
+    if (
+        m is None
+        or m.tipo != "analise"
+        or m.autor_nome not in await _nomes_dos_cerebros(session)
+    ):
         raise HTTPException(404, detail={"code": "decisao_nao_encontrada"})
     ch = await session.get(Chamado, m.chamado_id)
     assert ch is not None
@@ -518,7 +544,7 @@ async def avaliar(
             svc.nova_mensagem(
                 ch,
                 texto=(
-                    f"Correção de {_nome(user) or 'uma pessoa'} sobre a decisão da {ia.nome} "
+                    f"Correção de {_nome(user) or 'uma pessoa'} sobre a decisão da {m.autor_nome} "
                     f"de {m.created_at.astimezone(svc.SAO_PAULO):%d/%m %H:%M}: {body.correcao}"
                 ),
                 tipo="instrucao",

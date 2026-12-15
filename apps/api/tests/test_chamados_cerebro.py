@@ -648,3 +648,106 @@ async def test_caso_sem_foto_ve_as_da_devolucao(client, db, cenario):
     assert [a["filename"] for a in caso["anexos"]] == [
         "chat14.png", "video-expedicao.png", "print.png"
     ]
+
+
+_GERENTE = "cerebro_gerente_teste"  # noqa: S105
+
+
+async def test_aba_segue_quem_tem_a_guarda(client, db, cenario):
+    """15/12/2026 (troca de guarda pro Gerente de Chamados): a aba — liga/desliga,
+    decisões e ✓/✗ — passa pro cérebro que ficou `exclusivo`; as decisões de quem
+    saiu continuam na lista e aceitam avaliação."""
+    from sqlalchemy import update
+
+    hermes = {"X-Agent-Token": _HERMES}
+    gerente = {"X-Agent-Token": _GERENTE}
+    decisao = {"chamado_id": cenario["cid"], "classe": "pede_medidas", "acao": "esperar"}
+    an = await client.post(
+        "/api/chamados/agent/analise",
+        headers=hermes,
+        json={**decisao, "resumo": "ML pediu medidas"},
+    )
+    assert an.status_code == 200, an.text
+    db.add(
+        ChamadoCerebro(
+            nome="Gerente de Chamados", token_hash=hashlib.sha256(_GERENTE.encode()).hexdigest()
+        )
+    )
+    await db.commit()
+    # ninguém com a guarda: a aba segue no mais antigo, como sempre
+    assert (await client.get("/api/chamados/ia")).json()["nome"] == "IA de Chamado"
+
+    # a troca: a IA de Chamado sai, o gerente entra e pega a guarda
+    await db.execute(
+        update(ChamadoCerebro).where(ChamadoCerebro.nome == "IA de Chamado").values(ligada=False)
+    )
+    await db.execute(
+        update(ChamadoCerebro)
+        .where(ChamadoCerebro.nome == "Gerente de Chamados")
+        .values(ligada=True)
+    )
+    await db.commit()
+    r = await client.post("/api/chamados/agent/cerebro", headers=gerente, json={"exclusivo": True})
+    assert r.status_code == 200 and r.json()["exclusivo"] is True, r.text
+    est = (await client.get("/api/chamados/ia")).json()
+    assert est["nome"] == "Gerente de Chamados"
+    assert est["ligada"] is True and est["exclusivo"] is True
+
+    # o liga/desliga da aba é do gerente; a IA de Chamado fica como estava
+    off = await client.patch("/api/chamados/ia", json={"ligada": False})
+    assert off.status_code == 200 and off.json()["ligada"] is False
+    assert (await client.post("/api/chamados/agent/cerebro", headers=gerente, json={})).json()[
+        "ligada"
+    ] is False
+    assert (await client.patch("/api/chamados/ia", json={"ligada": True})).json()["ligada"] is True
+    assert (await client.post("/api/chamados/agent/cerebro", headers=hermes, json={})).json()[
+        "ligada"
+    ] is False
+
+    # a decisão do gerente entra na lista, junto da que a IA de Chamado deixou
+    an = await client.post(
+        "/api/chamados/agent/analise",
+        headers=gerente,
+        json={**decisao, "resumo": "Feito na tela (forpaper): respondi as medidas"},
+    )
+    assert an.status_code == 200, an.text
+    decisoes = (await client.get("/api/chamados/ia")).json()["decisoes"]
+    assert len(decisoes) == 2
+    do_gerente = next(
+        d for d in decisoes if d["texto"].startswith("Análise da Gerente de Chamados")
+    )
+    da_ia = next(d for d in decisoes if d["texto"].startswith("Análise da IA de Chamado"))
+
+    # ✗ na do gerente: a correção cita quem decidiu e o caso volta pra ele
+    r = await client.put(
+        f"/api/chamados/ia/decisoes/{do_gerente['mensagem_id']}/avaliacao",
+        json={"certo": False, "correcao": "Faltou mandar o peso"},
+    )
+    assert r.status_code == 200, r.text
+    casos = await _analisar(client, _GERENTE)
+    assert len(casos) == 1
+    assert "decisão da Gerente de Chamados" in casos[0]["instrucao"]["texto"]
+    assert await _analisar(client, _HERMES) == []  # desligada não vê
+    # ✓ na que a IA de Chamado deixou: continua valendo
+    r = await client.put(
+        f"/api/chamados/ia/decisoes/{da_ia['mensagem_id']}/avaliacao", json={"certo": True}
+    )
+    assert r.status_code == 200 and r.json()["avaliacao"]["certo"] is True, r.text
+
+
+async def test_feito_na_tela_vale_pra_qualquer_cerebro():
+    """A coluna "Última ação" lê o começo da análise; o nome de quem assina muda."""
+    from app.services import chamados as svc
+
+    for quem in ("IA de Chamado", "Gerente de Chamados", "robô", "robô Hermes"):
+        artigo = "do" if quem.startswith("robô") else "da"
+        inicio = f"Análise {artigo} {quem}"
+        texto = f"{inicio} [prova_enviada]: Feito na tela (Atlas): anexei o vídeo → aguardar"
+        assert svc.corpo_da_analise(texto).startswith("Feito na tela (Atlas)"), quem
+        assert svc.ia_fez_algo(texto), quem
+        assert not svc.ia_fez_algo(f"{inicio} [sem_novidade]: Sem novidade na tela"), quem
+    assert svc.corpo_da_analise("Análise da IA de Chamado: Conferido às 10:05: nada") == (
+        "Conferido às 10:05: nada"
+    )
+    # texto que não é análise do cérebro fica como está
+    assert svc.corpo_da_analise("Feito na tela: abri") == "Feito na tela: abri"
