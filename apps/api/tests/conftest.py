@@ -777,7 +777,7 @@ _CLEANUP_TABLES = (
     "conferencia_shopee_saldo",
     "threema_informar_config",
     "user_settings",
-    "gerente_agentes",  # 0652: FK -> users (SET NULL, não some sozinha)
+    "gerente_agentes",  # 0654: FK -> users (SET NULL, não some sozinha)
     "users",
 )
 

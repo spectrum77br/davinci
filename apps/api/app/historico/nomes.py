@@ -968,7 +968,7 @@ TABELAS: dict[str, str] = {
     "devolucao_pedido_financeiro": "Pedido da Devolução no Financeiro",
     "integrations": "Integração",
     "claude_conectores": "Conector do Claude",
-    # Porta de leitura dos gerentes do OpenBot (14/12/2026, migration 0652).
+    # Porta de leitura dos gerentes do OpenBot (14/12/2026, migration 0654).
     "gerente_agentes": "Gerente do OpenBot",
     "nf_faturador": "Faturador de NF",
     "margem_saldo_manual": "Saldo manual (Margem)",
@@ -1273,7 +1273,7 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("devolucao_pedido_financeiro", "pecas"): "Peças",
     ("devolucao_pedido_financeiro", "finalizado_sem_conta_em"): "Finalizado sem conta em",
     ("devolucao_pedido_financeiro", "finalizado_motivo"): "Motivo do finalizado",
-    # Porta de leitura dos gerentes do OpenBot (14/12/2026, migration 0652).
+    # Porta de leitura dos gerentes do OpenBot (14/12/2026, migration 0654).
     ("gerente_agentes", "areas"): "Áreas",
     ("gerente_agentes", "token_hash"): "Digital da senha",
     ("gerente_agentes", "created_by"): "Cadastrado por",
