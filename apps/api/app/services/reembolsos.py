@@ -769,7 +769,8 @@ def mesmo_pagamento(agente: FinanceiroAgente, campos: dict[str, Any]) -> bool:
         return False
     iguais = _agencias(agente.agencia) & _agencias(campos.get("agencia"))
     gravado, digitado = _banco(agente.banco), _banco(campos.get("banco"))
-    return bool(iguais) and ("1" not in iguais or gravado in digitado or digitado in gravado)
+    mesmo_banco = gravado.startswith(digitado) or digitado.startswith(gravado)
+    return bool(iguais) and ("1" not in iguais or mesmo_banco)
 
 
 async def _quem_recebe(

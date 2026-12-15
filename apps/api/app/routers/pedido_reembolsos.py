@@ -298,8 +298,8 @@ async def incluir(
     )
     if conta is not None and agente is not None:
         aviso = f"Reembolso incluído: {_aviso_da_conta(conta, agente)}"
-    elif r.valor is not None and r.valor < 0:
-        aviso = "Este reembolso já estava incluído, e a conta dele foi estornada depois."
+    elif antes is not None:
+        aviso = "Este reembolso já estava incluído, sem conta (não foi gerada ou foi estornada)."
     else:
         aviso = (
             "Reembolso incluído sem conta a receber: a plataforma deste pedido não está em"

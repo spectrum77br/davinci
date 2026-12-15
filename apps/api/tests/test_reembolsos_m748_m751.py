@@ -1435,6 +1435,8 @@ def test_o_mesmo_pagamento_escrito_de_outro_jeito():
         (banco("Inter", "0001-9", "12345-6"), banco("Inter", "0001", "12345-6"), True),
         (banco("Nu Pagamentos S.A.", "0001", "12345-6"), banco("Nubank", "1", "123456"), True),
         (banco("PagSeguro", "0001", "12345-6"), banco("PagBank", "0001", "12345-6"), True),
+        (banco("Mercado Pago", "0001", "12345-6"), banco("PagBank", "0001", "12345-6"), False),
+        (banco("Nu Pagamentos", "0001", "12345-6"), banco("PagBank", "0001", "12345-6"), False),
         (banco("BB", "1234-5", "12345-6"), banco("Banco do Brasil", "1234", "12345-6"), True),
         (banco("BB", "1234-5", "12345-6"), banco("Banco do Brasil", "12345", "12345-6"), True),
     ):
