@@ -5826,6 +5826,7 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
             await s.execute(
                 select(FinanceiroConta.id, FinanceiroConta.vencimento).where(
                     FinanceiroConta.tipo == "pagar",
+                    FinanceiroConta.pago_em.is_(None),
                     FinanceiroConta.vencimento >= today,
                     FinanceiroConta.vencimento <= tomorrow,
                 )

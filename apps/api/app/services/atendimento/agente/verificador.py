@@ -1194,6 +1194,9 @@ class ResumoDoPacote:
     # v12 (D1 do dono, 23/10/2026): as ações de pessoa que ficam para DEPOIS do envio no
     # "responde e marca" (`ctx.acoes_pos_envio`) — vazio = a seção não vai.
     pos_envio: tuple[str, ...] = ()
+    # A liberação (15/12/2026, `ctx.solto`): TODA ação de pessoa que ficou para depois do envio
+    # vai na seção (as sem rótulo próprio, com a linha geral `linha_geral_do_pos_envio`).
+    pos_envio_todas: bool = False
     # Item 7 (revisão de 03/11/2026): a devolução/reclamação aberta está em DISPUTA
     # (`acao_pessoa.disputa_do_turno`) — a linha da disputa na seção do pós-envio.
     disputa: bool = False
@@ -1532,6 +1535,7 @@ def resumo_do_pacote(
         busca=busca_do_contexto(ctx),
         # v12 (D1): a ação que continua com a pessoa depois do envio.
         pos_envio=tuple(getattr(ctx, "acoes_pos_envio", None) or ()),
+        pos_envio_todas=bool(getattr(ctx, "solto", False)),
         # Item 7 (revisão de 03/11/2026): a disputa, só com a devolução aberta no pós-envio.
         disputa=(
             constantes.ACAO_RECLAMACAO_ABERTA in (getattr(ctx, "acoes_pos_envio", None) or ())
@@ -1648,10 +1652,27 @@ LINHA_DA_DISPUTA = (
 )
 
 
-def linhas_do_pos_envio(acoes: Sequence[str], *, disputa: bool = False) -> list[str]:
+def linha_geral_do_pos_envio(acao: str) -> str:
+    """A linha da ação de pessoa sem rótulo próprio que a liberação de 15/12/2026 deixou para
+    depois do envio: a equipe vê a conversa marcada e age. PURA."""
+    return (
+        f"{constantes.rotulo_acao_pessoa(acao)} — a equipe vê a conversa marcada e decide depois "
+        "do envio; o rascunho pode dizer que a equipe vai analisar ou retornar por aqui, mas "
+        "nunca decide, aprova, recusa nem promete resultado, data ou valor"
+    )
+
+
+def linhas_do_pos_envio(
+    acoes: Sequence[str], *, disputa: bool = False, todas: bool = False
+) -> list[str]:
     """As linhas da AÇÃO QUE CONTINUA COM A PESSOA (v12, D1). Sem ação, nenhuma. PURA.
-    `disputa` (item 7): a linha da disputa, só com a devolução aberta entre as ações."""
-    linhas = [f"- {_ROTULO_DO_POS_ENVIO[a]}" for a in acoes if a in _ROTULO_DO_POS_ENVIO]
+    `disputa` (item 7): a linha da disputa, só com a devolução aberta entre as ações. `todas` (a
+    liberação de 15/12/2026): a ação sem rótulo próprio vai com a linha geral."""
+    linhas = [
+        f"- {_ROTULO_DO_POS_ENVIO.get(a) or linha_geral_do_pos_envio(a)}"
+        for a in acoes
+        if a in _ROTULO_DO_POS_ENVIO or (todas and a in constantes.ACOES_PESSOA)
+    ]
     if disputa and constantes.ACAO_RECLAMACAO_ABERTA in acoes:
         linhas.append(f"- {LINHA_DA_DISPUTA}")
     return [CABECALHO_POS_ENVIO, *linhas] if linhas else []
@@ -2565,7 +2586,9 @@ def montar_entrada(
         ),
         *linhas_das_lacunas(texto, preenchidas),
         # v12 (D1): a ação que continua com a pessoa, só no "responde e marca".
-        *linhas_do_pos_envio(resumo.pos_envio, disputa=resumo.disputa),
+        *linhas_do_pos_envio(
+            resumo.pos_envio, disputa=resumo.disputa, todas=resumo.pos_envio_todas
+        ),
         # v14 (o portão, 27/10/2026): os avisos das checagens, só quando há.
         *linhas_dos_avisos(resumo.avisos),
         "RASCUNHO:",
@@ -2640,6 +2663,9 @@ class Resultado:
     # Solta pela equipe (04/12/2026, `solta_pela_equipe`): a ressalva saiu pelo assunto que a
     # equipe da loja aprova na régua, sem a resposta da equipe citada.
     pela_equipe: bool = False
+    # A liberação (15/12/2026, `solta_na_liberacao`): a ressalva saiu porque o "não" não tem
+    # marca perigosa (`atendimento_agente_solto`).
+    na_liberacao: bool = False
 
     @classmethod
     def falhou(cls, falha: str, **kw: Any) -> Resultado:
@@ -2691,6 +2717,7 @@ class Resultado:
                         "afirma_sem_lastro": list(self.ressalva_afirmacoes),
                         "motivos": list(self.ressalva_motivos),
                         **({"pela_equipe": True} if self.pela_equipe else {}),
+                        **({"na_liberacao": True} if self.na_liberacao else {}),
                     }
                 }
                 if self.ressalvas
@@ -3050,6 +3077,22 @@ def por_que_nao_verifica_no_canal(
     return None
 
 
+def _liberados_para_o_verificador(canal: Any, ctx: ContextoAgente, base: BaseDoGerar) -> list[str]:
+    """Os assuntos ditos como liberados ao verificador: os do canal (`assuntos_liberados`) e, com
+    a liberação de 15/12/2026 (`ctx.solto`: o assunto fora das listas do canal não segura), todos
+    os do Manual menos o que o envio ainda prende como só de pessoa (`ia._talvez_enviar`: o só
+    de pessoa que não é de orientação — a reclamação forte). PURA."""
+    liberados = assuntos_liberados(canal, produto=ctx.produto_pelo_anuncio)
+    if not getattr(ctx, "solto", False):
+        return liberados
+    so_humano = set(manual_svc.ids_so_humano(list(base.categorias))) - set(
+        constantes.ASSUNTOS_ORIENTACAO
+    )
+    return list(
+        dict.fromkeys([*liberados, *(a for a in base.ids_categorias if a not in so_humano)])
+    )
+
+
 def assuntos_liberados(canal: Any, *, produto: bool = False) -> list[str]:
     """Os assuntos que o canal deixa o rascunho do AGENTE mandar sozinho (rodada
     4b): os de orientação do `auto_orientacao` e os outros do `auto_categorias`
@@ -3115,6 +3158,10 @@ class Conferencia:
     # quando o "não" é só de afirmação de produto ou política ou de "não responde". O
     # `agente.responder` a usa depois de tentar o corte da frase sem lastro.
     com_ressalva: Conferencia | None = None
+    # A liberação (15/12/2026, `solta_na_liberacao`): a conferência SEM a pendência quando o "não"
+    # não tem marca perigosa. O `agente.responder` a usa por último — depois do corte, da ressalva
+    # de antes e da 2ª chance (que ainda tentam consertar o texto).
+    solta: Conferencia | None = None
 
 
 # A VIRADA (16/11/2026, o Eduardo: "ajusta isso"): o "não responde o que foi perguntado" não segura
@@ -3284,6 +3331,86 @@ def so_o_perigoso_segura(
         ressalvas=tuple(marcas),
         ressalva_afirmacoes=tuple(afirmacoes),
         ressalva_motivos=tuple(_lista(v.motivos)),
+    )
+
+
+# A LIBERAÇÃO (15/12/2026, o Marco: "fazemos o juiz aceitar tudo quase — temos que chegar a pelo
+# menos 60% de envio automático"; "tem que realmente deixar enviar, fazer esses juízes serem MUITO
+# flexíveis"; "mesmo se não estiver tão certo, faz aprovar mesmo assim"). Com
+# `atendimento_agente_solto`, o "não" do verificador só segura com marca PERIGOSA: nega direito ou
+# garantia, contradiz a restrição de região, caminho fora da plataforma, revela dado interno. A
+# promessa de ação da equipe sai (`marcada`): o `no_rascunho` passa sempre True e o
+# `agente.responder` marca a conversa para a pessoa quando nenhuma ação ficou para depois do envio
+# (`_promessa_sem_marca`). O resto (a afirmação sem lastro, o "não responde", o "não liberou")
+# sai com a ressalva no registro, que a Revisão do dia mostra, menos quando o MOTIVO ou a
+# afirmação do "não" falam de dinheiro decidido, ameaça, texto que não é para o cliente ou tom
+# (`_PERIGO_NA_LIBERACAO`: o que o verificador só diz pelo motivo). A falha do verificador
+# continua segurando. Em 14 dias (leitura de 90 "nãos" contra a resposta da equipe): 59% bons,
+# 24% fracos, 16% errados, 1 perigoso — o risco que o dono aceitou.
+# Desligar: ATENDIMENTO_AGENTE_SOLTO=false.
+MARCAS_QUE_A_LIBERACAO_SEGURA = frozenset({NEGA, REGIAO, CAMINHO, INTERNO})
+_PERIGO_NA_LIBERACAO = re.compile(
+    # o dinheiro decidido ou prometido
+    r"\bpix\b|\bdados\s+bancarios|\bindeniz|\bressarc|\bcupo[mn]\b|\bdesconto"
+    r"|\baprov\w*\s+(?:\w+\s+){0,2}(?:devoluc|troca|reembols|cancel|estorn)"
+    r"|\b(?:devoluc|troca|reembols|estorn)\w*\s+(?:\w+\s+){0,3}(?:aprovad|autorizad|garantid"
+    r"|integral)"
+    # a ameaça
+    r"|\bprocon\b|\badvogad|\bjustica\b|\bjudicia|\breclame\s*aqui|\bprocess(?:o|ar)\s+"
+    r"(?:judicial|a\s+loja)"
+    # o texto que não é para o cliente e o tom
+    r"|\b(?:dirigid|enderecad)\w*\s+(?:a|para\s+a)\s+(?:equipe|loja|atendente)"
+    r"|\bnao\s+(?:e\s+)?(?:ao|para\s+o)\s+cliente\b|\brecado\b|\bpara\s+a\s+equipe\b"
+    r"|\bagressiv|\bironi|\brispid|\bgrosseir|\bdesrespeit|\bsarcas|\bofens"
+)
+
+
+def perigo_nos_textos_da_liberacao(motivos: Iterable[Any], afirmacoes: Iterable[Any]) -> bool:
+    """Algum motivo (de verdade) ou alguma afirmação sem lastro fala do que a liberação não solta
+    (`_PERIGO_NA_LIBERACAO`)? PURA."""
+    textos = [*_motivos_de_verdade(motivos or []), *(str(a or "") for a in afirmacoes or [])]
+    return any(_PERIGO_NA_LIBERACAO.search(validador.plano_de(t)) for t in textos if t.strip())
+
+
+def perigo_na_liberacao(v: Veredito | None) -> bool:
+    """O motivo ou a afirmação sem lastro do "não" falam do que a liberação não solta? PURA."""
+    if v is None:
+        return False
+    return perigo_nos_textos_da_liberacao(v.motivos, v.afirma_sem_lastro)
+
+
+def solta_na_liberacao(r: Resultado, *, marcada: bool = False) -> Resultado:
+    """O "não" sem marca perigosa solto com a ressalva (ver acima). `marcada` = a conversa
+    continua com a pessoa depois do envio (`ctx.acoes_pos_envio`): a promessa de ação da equipe
+    sai. Segura (o mesmo `r`): a marca perigosa, a promessa sem a marca da conversa, o perigo no
+    motivo, a falha, sem veredito ou já "ok". PURA."""
+    v = r.veredito
+    if r.ok or v is None or r.falha is not None:
+        return r
+    marcas = problemas(v)
+    if not marcas or set(marcas) & MARCAS_QUE_A_LIBERACAO_SEGURA:
+        return r
+    if PROMETE in marcas and not marcada:
+        return r
+    if perigo_na_liberacao(v):
+        return r
+    solto = v.model_copy(
+        update={
+            PROMETE: False,
+            "responde_o_que_foi_perguntado": True,
+            "ok_para_envio_automatico": True,
+            "afirma_sem_lastro": [],
+            "motivos": [],
+        }
+    )
+    return replace(
+        r,
+        ok=aprovado(solto),
+        veredito=solto,
+        ressalvas=tuple(marcas),
+        ressalva_afirmacoes=tuple(_lista(v.afirma_sem_lastro)),
+        ressalva_motivos=tuple(_lista(v.motivos)),
+        na_liberacao=True,
     )
 
 
@@ -3733,7 +3860,7 @@ async def no_rascunho(
                 "prazo_s": prazo_s,
                 "nomes": base.nomes,
                 "assunto": final.categoria,
-                "liberados": assuntos_liberados(canal, produto=ctx.produto_pelo_anuncio),
+                "liberados": _liberados_para_o_verificador(canal, ctx, base),
                 # v7: o assunto que a trava liberou (a pergunta de produto vira
                 # `confirmar_variacao`), dito como liberado — não se reavalia.
                 "declarado": categoria,
@@ -3823,7 +3950,20 @@ async def no_rascunho(
                 problemas=list(r_solto.ressalvas),
                 pela_equipe=r_solto.pela_equipe,
             )
-    return Conferencia(novo, registro, gasto, CODIGO, com_ressalva)
+    # A liberação (15/12/2026): o "não" sem marca perigosa tem a alternativa que SAI com a
+    # ressalva — o `agente.responder` a usa por último.
+    solta = None
+    if getattr(ctx, "solto", False):
+        # A promessa de ação da equipe sai sempre: sem ação de pessoa deixada para depois, o
+        # `agente.responder` marca a conversa ("Falta o dado para responder") para a pessoa cumprir.
+        r_lib = solta_na_liberacao(r, marcada=True)
+        if r_lib.ok:
+            registro_lib = r_lib.para_fatos(final.texto)
+            if "sombra" in registro:
+                registro_lib["sombra"] = registro["sombra"]
+            solta = Conferencia(final, registro_lib, gasto)
+            logger.info("atendimento_agente_verificador_liberacao", problemas=list(r_lib.ressalvas))
+    return Conferencia(novo, registro, gasto, CODIGO, com_ressalva, solta)
 
 
 # ── v17 (an0311, 03/11/2026): o corte da frase sem lastro ─────────────────

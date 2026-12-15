@@ -383,6 +383,7 @@ async function sessao() {
   return d.ws.puppeteer;
 }
 
+let bidi = false;
 async function conectar(url) {
   const puppeteer = require("puppeteer-core");
   if (!/\/session\/?$/.test(url)) {
@@ -392,7 +393,19 @@ async function conectar(url) {
       /* não é Chrome: tenta o BiDi (FlowerBrowser) */
     }
   }
+  bidi = true;
   return puppeteer.connect({ browserWSEndpoint: url, defaultViewport: null, protocol: "webDriverBiDi" });
+}
+
+// As abas de verdade, na mesma ordem do `tela.mjs` (cópia do `abas` de lá: manter igual). No
+// FlowerBrowser (Firefox/BiDi) o puppeteer devolve como "página" também cada iframe, quase todos
+// about:blank. Shopee Oliveira, perfil 94, 15/12/2026 13:46: sem este filtro a página lida foi
+// um iframe em branco no lugar do login, e o login foi recusado por `host_fora`.
+async function abas(browser) {
+  const todas = (await browser.pages()).filter((p) => !/^(chrome|moz)-extension:/.test(p.url()));
+  if (!bidi) return todas;
+  const topo = await Promise.all(todas.map((p) => p.evaluate(() => window.top === window).catch(() => false)));
+  return todas.filter((_p, i) => topo[i]);
 }
 
 // O quadro (a página ou um iframe dela) que tem o formulário de login.
@@ -525,7 +538,7 @@ try {
       throw new Error("entrada incompleta (usuario, senha, hosts)");
   }
   browser = await conectar(await sessao());
-  const paginas = (await browser.pages()).filter((p) => !/^(chrome|moz)-extension:/.test(p.url()));
+  const paginas = await abas(browser);
   let n = fs.existsSync(ABA) ? Number(fs.readFileSync(ABA, "utf8")) : -1;
   if (!(n >= 0 && n < paginas.length)) n = paginas.length - 1;
   const page = paginas[n];

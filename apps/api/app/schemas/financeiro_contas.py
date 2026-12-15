@@ -93,6 +93,37 @@ class PreviaItem(BaseModel):
     valor: Decimal | None = None
 
 
+class PagamentoOut(BaseModel):
+    """Para quem e como pagar: os dados do cadastro do Fornecedor (M-747)."""
+
+    forma: Literal["pix", "transferencia"]
+    chave_pix: str | None = None
+    banco: str | None = None
+    agencia: str | None = None
+    conta: str | None = None
+    documento: str | None = None
+
+
+class VistoIn(BaseModel):
+    """O que a janela do Pago mostrava: o valor, o Fornecedor e os dados de pagamento."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    valor: Decimal | None
+    agente_id: UUID | None
+    pagamento: PagamentoOut | None
+
+
+class PagoIn(BaseModel):
+    """O botão Pago: o dia em que o pagamento foi feito; sem ele, hoje. Com `visto`, a baixa só
+    entra se a conta ainda é a que a pessoa viu."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pago_em: date | None = None
+    visto: VistoIn | None = None
+
+
 class ContaOut(BaseModel):
     id: UUID
     tipo: TipoConta
@@ -111,5 +142,10 @@ class ContaOut(BaseModel):
     frequencia: str | None = None
     grupo_id: UUID | None = None
     origem: str | None = None
+    # 15/12/2026, só na Pagar: como pagar, o motivo escrito no reembolso e a baixa.
+    pagamento: PagamentoOut | None = None
+    motivo: str | None = None
+    pago_em: date | None = None
+    pago_por: str | None = None
     created_at: datetime
     updated_at: datetime

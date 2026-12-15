@@ -46,6 +46,11 @@ os.environ.setdefault("NF_CEP_LOJA_ESPERA_MIN", "0")
 # mentira tem a fila contada, então ela fica desligada (o teste dela liga por monkeypatch —
 # test_atendimento_agente_segunda_chance_0412).
 os.environ.setdefault("ATENDIMENTO_AGENTE_SEGUNDA_CHANCE", "desligada")
+# A LIBERAÇÃO de 15/12/2026 (config `atendimento_agente_solto`, ligada em produção) muda o que o
+# agente manda sozinho. As suítes de antes conferem cada trava como ela era: nos testes a chave
+# fica desligada, e os testes da liberação ligam por monkeypatch
+# (test_atendimento_agente_solto_1512).
+os.environ.setdefault("ATENDIMENTO_AGENTE_SOLTO", "false")
 
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402

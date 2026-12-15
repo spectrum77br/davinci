@@ -20,6 +20,7 @@ Sai uma linha de JSON com `situacao`:
 |---|---|---|
 | `entrou` | Perfil aberto e loja logada. Vem o `perfil` para usar no `tela`. | Trabalhar: `ferramentas/tela <perfil> texto 3000`, `foto tmp/p.png`… |
 | `login_caiu` | A loja mandou para a página de login. | Plataforma liberada (Temu, Shopee, TikTok Shop e Mercado Livre): rodar de novo com `--logar`, uma vez (seção "Login que caiu"). Nas outras (Amazon e o resto): não tentar. Pular a loja, anotar "login caído" e, no resumo, pedir o login a uma pessoa **uma vez por dia**. |
+| `outra_pagina` | O navegador não chegou à loja: ficou na página inicial do AdsPower ou em outro site (a ferramenta já foi duas vezes). Nada foi digitado e a tentativa de login do dia não foi gasta. | Rodar o `entrar.py` de novo **uma vez**. Repetiu: pular a loja e avisar quem cuida da ferramenta, com o `endereco` que veio. Não ir à loja pelo `tela … ir` para contornar. |
 | `captcha` | Desafio na tela. | Regra de CAPTCHA do `MANUAL-DO-GERENTE.md` (o que o Eduardo liberou em 07/12/2026). Quebra-cabeça: parar a loja. |
 | `perfil_em_uso` | Outra pessoa ou outro robô está com o perfil aberto. | Não mexer. Pular e marcar retorno em 2 horas. Duas rodadas seguidas: avisar uma pessoa, uma vez. |
 | `perfil_incerto` | Mais de um perfil serve, ou nenhum. | Não adivinhar. `humano` com os candidatos. |
@@ -39,7 +40,7 @@ Quando a situação seria `login_caiu`, o `--logar` busca no DaVinci o usuário 
 
 - **Liberadas (Marco, 15/12/2026): Temu, Shopee, TikTok Shop e Mercado Livre** ("e as outras contas q pedir ja vai chamar esse ngc pra logar" / "e ml tambem"). Na Amazon e nas outras o DaVinci recusa (`plataforma_fechada`) e vale a regra antiga (pessoa).
 - **O login das lojas é e-mail** (Marco, 15/12/2026: "todas lá são e-mail"). A tela Lojas guarda quase sempre só a parte antes do @ ("21max"); o DaVinci completa com `@tuta.com` antes de entregar. Você não completa nada à mão. Se o cadastro tem um e-mail sem o fim do domínio ("sac@marca"), o DaVinci recusa antes de entregar a senha (`cadastro_incompleto`, tentativa NÃO gasta).
-- **Uma tentativa por loja por dia.** O DaVinci recusa a segunda (`ja_tentou_hoje`) e registra cada entrega com o seu nome. Só entrega para loja com chamado aberto.
+- **Uma tentativa por loja por dia.** O DaVinci recusa a segunda (`ja_tentou_hoje`) e registra cada entrega com o seu nome. Desde 15/12/2026 (Marco: "Sim, tira e sobe") a loja não precisa ter chamado aberto: vale também para o login que um gerente de loja pedir pelo Gerentão, com as mesmas travas (plataforma liberada, uma tentativa por loja por dia, parar em código ou quebra-cabeça).
 - A ferramenta só digita em página da própria plataforma. Se o login estiver em outro endereço, ela para (`host_fora`) sem gastar a tentativa.
 
 | `login.resultado` | O que aconteceu | O que fazer |

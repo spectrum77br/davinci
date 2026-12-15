@@ -104,6 +104,34 @@ def main() -> None:
     assert c("PERFIL EM USO: o perfil abc está aberto por outro robô") == "perfil_em_uso"
     assert c("fetch failed") == "erro"
     assert c("FORA DA FASE (ler): fase `ler`: o gerente ainda não abre loja") == "fora_da_fase"
+    # Shopee Oliveira, 15/12/2026: página inicial do AdsPower não é "entrou", com ou sem plataforma
+    assert c("https://start.adspower.net/", "shopee") == "outra_pagina"
+    assert c("https://start.adspower.net/") == "outra_pagina"
+    assert c("https://seller.shopee.com.br/portal/sale/returnrefundcancel", "shopee") == "entrou"
+    assert c("https://www.google.com/", "shopee") == "outra_pagina"
+    assert c("https://shopee.com.br.entrar.io/portal", "shopee") == "outra_pagina"
+    assert c("https://accounts.shopee.com.br/seller/login?next=x", "shopee") == "login_caiu"
+    assert c("about:blank", "shopee") == "erro"
+    # `--url` de outro site (frete, e-mail): vale o site pedido; o AdsPower continua não valendo
+    assert c("https://app.melhorenvio.com.br/envios", "ml", "https://app.melhorenvio.com.br/x") == "entrou"
+    assert c("https://start.adspower.net/", "ml", "https://start.adspower.net/") == "outra_pagina"
+    assert c("https://sellercentral.amazon.com.br/safet-claims", "amazon") == "entrou"
+    assert c("https://seller-br.tiktok.com/\n⚠ CAPTCHA NA TELA (desafio) — pare aqui", "tiktok") == "captcha"
+    # a primeira ida perdida para a página do AdsPower: vai mais uma vez, e só uma
+    respostas = ["https://start.adspower.net/", "https://seller.shopee.com.br/portal/sale/returnrefundcancel"]
+    feitas: list[str] = []
+
+    def ir_falso() -> str:
+        feitas.append(respostas[min(len(feitas), len(respostas) - 1)])
+        return feitas[-1]
+
+    assert entrar.ir_ate_a_loja(ir_falso, "shopee", "", espera=0)[0] == "entrou" and len(feitas) == 2
+    respostas[:] = ["https://start.adspower.net/"]
+    feitas.clear()
+    assert entrar.ir_ate_a_loja(ir_falso, "shopee", "", espera=0)[0] == "outra_pagina" and len(feitas) == 2
+    respostas[:] = ["https://accounts.shopee.com.br/seller/login"]
+    feitas.clear()
+    assert entrar.ir_ate_a_loja(ir_falso, "shopee", "", espera=0)[0] == "login_caiu" and len(feitas) == 1
 
     # porteiro da tela: na fase `olhar` lê e navega, não mexe; `ler` não abre loja; `agir` tudo
     p = tela_fase.permitido
@@ -153,8 +181,57 @@ def main() -> None:
     _abertura()
     _trabalho()
     _ativacao()
-    print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 24 do login, 21 da abertura, 15 da decisão e 10 da ativação")
+    _antiga()
+    print("ok: 9 casos da ficha anti-loop, 23 da entrada nas contas, 9 do porteiro da tela, "
+          "9 da proposta, 5 dos parecidos, 24 do login, 21 da abertura, 15 da decisão, 10 da ativação "
+          "e 8 do que é da IA antiga")
+
+
+def _antiga() -> None:
+    """O que é da IA antiga não é exemplo (Marco, 15/12/2026): a análise dela é registro, o ✓/✗ que
+    ela recebeu não entra no manual do gerente, e o lembrete automático não é pedido."""
+    eu = "Gerente de Chamados"
+    dela = "Análise da IA de Chamado [espera]: sem novidade → aguardar a plataforma"
+    minha = "Análise da Gerente de Chamados [prazo]: a Shopee prometeu até 29/12 → aguardar a plataforma"
+    # 1: quem assina
+    q = ler_casos.quem_assinou
+    assert (q(dela), q(minha), q("Análise do robô [x]: y")) == ("ia de chamado", "gerente de chamados", "robô")
+    assert q("Conferido na tela, pelo lembrete") == "" and q(None) == ""
+    # 2: na conversa, só a análise que não é do gerente sai marcada; o resto fica como veio
+    caso = _caso(_m(5, "enviada", "abertura", PEDIDO), _m(4, "enviada", "analise", dela),
+                 _m(2, "recebida", "resposta", NEGA), _m(1, "enviada", "analise", minha))
+    marcado = ler_casos.marcar_antigas(caso, eu)["mensagens"]
+    assert [m.get("vale_como") for m in marcado] == [None, ler_casos.ANTIGA, None, None]
+    assert all("vale_como" not in m for m in caso["mensagens"])
+    # 3: sem saber o próprio nome, nenhuma análise passa por decisão do gerente
+    assert sum("vale_como" in m for m in ler_casos.marcar_antigas(caso, "")["mensagens"]) == 2
+    # 4: o manual. As regras inteiras; do ✓/✗, só o das decisões do gerente
+    av = lambda certo, decisao, correcao=None: {"certo": certo, "decisao": decisao, "correcao": correcao}  # noqa: E731
+    cerebro = {"nome": eu, "ligada": True, "regras": [{"quando": "a", "faca": "b"}, {"quando": "c", "faca": "d"}],
+               "aprendizado": [av(False, dela, "tente pelo plugin"), av(False, minha, "o prazo era 22/12"),
+                               av(True, dela), av(True, dela), av(True, dela), av(True, minha)]}
+    m = ler_casos.manual_do_gerente(cerebro)
+    assert m["correcoes"] == [av(False, minha, "o prazo era 22/12")] and len(m["regras"]) == 2 and m["ligada"]
+    assert m["placar"] == {"acertou": 1, "errou": 1} and m["da_ia_antiga_fora"] == {"acertou": 3, "errou": 1}
+    assert "aprendizado" not in m and "correcoes_da_ia_antiga" not in m and "plugin" not in json.dumps(m)
+    # 5: --antigo mostra as correções dela como registro; o ✓ dela nunca aparece
+    antigo = ler_casos.manual_do_gerente(cerebro, com_antigo=True)["correcoes_da_ia_antiga"]
+    assert len(antigo) == 1 and antigo[0]["vale_como"] == ler_casos.ANTIGA and antigo[0]["certo"] is False
+    # 6: o caso como o gerente lê traz a marca
+    lido = trabalho._para_ler(caso, eu)
+    assert [m.get("vale_como") for m in lido["mensagens"]] == [None, ler_casos.ANTIGA, None, None]
+    # 7: lembrete automático não é pedido de pessoa nem ordem
+    pedido = {"quando": "2026-12-15T10:00", "texto": "Faz 2 dias sem novidade: confira na tela."}
+    peso = trabalho.peso_da_instrucao
+    assert peso({**pedido, "autor": "sistema"}) == trabalho.LEMBRETE and "sem abrir a tela" in trabalho.LEMBRETE
+    assert peso({**pedido, "autor": "israel"}) == trabalho.RECADO and peso({**pedido, "autor": "heisenberg"}) == "ordem"
+    assert trabalho._para_ler({**caso, "instrucao": {**pedido, "autor": "sistema"}}, eu)["instrucao"]["vale_como"] == trabalho.LEMBRETE
+    # 8: as voltas da IA antiga não contam como rodada do gerente: 16 análises dela não dão MUDE
+    girou = _caso(_m(20, "enviada", "abertura", PEDIDO), *[_m(19 - i, "enviada", "analise", dela) for i in range(16)])
+    assert ficha_caso.ficha(girou, agora=AGORA)["veredito"] == "MUDE"
+    f = ficha_caso.ficha(ler_casos.marcar_antigas(girou, eu), agora=AGORA)
+    assert (f["veredito"], f["analises"], f["analises_da_ia_antiga"]) == ("LIVRE", 0, 16), f
+    assert trabalho._para_ler(girou, eu)["ficha"]["veredito"] == "LIVRE" and "fora da conta" in ficha_caso._texto(f)
 
 
 def _trabalho() -> None:

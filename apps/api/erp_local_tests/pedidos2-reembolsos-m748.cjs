@@ -916,6 +916,21 @@ test('M-751: Estornar in the window asks first (Voltar returns to the list, Esc 
  const n=e.janela('pr-pedido');assert.equal(n.querySelector('.pr-aviso.is-erro').textContent,'Pedido não encontrado: confira o número.');assert.equal(n.querySelector('[data-pr-ir]').disabled,true);
 });
 
+test('15/12/2026 (botão Pago da Contas › Pagar): the paid reimbursement shows "Pago" with the day, with nothing to click — in the subaba and in the order window — and the bin says it stays',async()=>{
+ const pago=item('pg',{centro:'Mala',pedido:'2000016301250687',valor:-91.2,estado:'pago',contas:'Pago',contas_dica:'Cliente Exemplo · pago em 15/12/2026 (não estorna)'});
+ const e=await setup(),d=e.d;
+ e.r.itens=[pago];
+ await e.click('[data-pv-subaba="reembolsos"]');
+ const cel=d.querySelector('tr[data-pr-linha="pg"] td.pr-contas');
+ assert.equal(cel.textContent,'Pago');assert.equal(cel.querySelector('button'),null);
+ assert.match(cel.outerHTML,/Cliente Exemplo · pago em 15\/12\/2026/);
+ await e.click('[data-pv-subaba="pedidos"]');
+ await e.click(e.listaRow('2000016301250687').querySelector('td.pv-reembolso-celula button'));
+ const j=e.janela('pr-pedido');
+ assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>[tr.children[2].textContent,tr.children[4].textContent,tr.querySelectorAll('button').length]),[['Pago','',0]]);
+ assert.equal(j.querySelector('[data-pr-sub]').textContent,'1 reembolso · nada a estornar (só os novos não pagos)');
+});
+
 test('M-752 + M-792: the old address of DaVinci opens Pedidos already on Reembolsos — by the message of the frame (only from the site itself and from the frame) and by ?subaba=reembolsos on the first load, which leaves the address; any other ?subaba= (or Reembolsos for who does not have it) opens straight on Pedidos',async()=>{
  const e=await setup({davinci:true});
  await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'},{postMessage(){}});await e.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'},e.pai,'https://outro.test');

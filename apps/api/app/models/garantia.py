@@ -126,6 +126,9 @@ GARANTIA_SAC_VINCULOS = ("pedido", "nf", "cpf_produto", "cpf", "manual")
 # Quem encerrou o caso: a pessoa (botão "Encerrar atendimento") ou o robô,
 # quando o caso terminou sozinho (técnico, devolução, decisão da plataforma).
 GARANTIA_SAC_ENCERRAMENTOS = ("pessoa", "terminou")
+# O laudo técnico do caso (M-896, 15/12/2026): nasce `rascunho` (redigido pelo Agente do
+# Atendimento ou escrito pela pessoa) e vira `salvo` quando a pessoa clica Salvar. NULL = sem laudo.
+GARANTIA_SAC_LAUDO_STATUS = ("rascunho", "salvo")
 # O prazo do produto, em meses (a coluna da Tabela de Preços).
 GARANTIA_MESES_MAX = 120
 # As tabelas que só recebem linha nova (gatilho `garantia_so_insercao`).
@@ -487,6 +490,10 @@ class GarantiaSac(Base):
         ),
         Index("ix_garantia_sac_garantia_id", "garantia_id"),
         CheckConstraint("custo IS NULL OR custo >= 0", name="custo_nao_negativo"),
+        CheckConstraint(
+            f"laudo_status IS NULL OR laudo_status IN ({_lista_sql(GARANTIA_SAC_LAUDO_STATUS)})",
+            name="laudo_status_valido",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -526,6 +533,23 @@ class GarantiaSac(Base):
     # venda achada, vira o Prejuízo da linha Manutenção do Reembolso, Motivo "Garantia <protocolo>"
     # (`garantia_sac.custo_no_reembolso`). Vazio = sem custo.
     custo: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    # M-896 (migration 0654): o laudo técnico. O diagnóstico é o que a pessoa encontrou no
+    # aparelho; o texto nasce `rascunho` e vira `salvo` quando ela clica Salvar. Chama-se
+    # `laudo_tecnico` porque "Laudo" já é a caixa de avaria aérea dos sites. `laudo_fonte` (o hash
+    # do que a IA leu) é interno: não sai para a tela.
+    laudo_diagnostico: Mapped[str | None] = mapped_column(Text, nullable=True)
+    laudo_tecnico: Mapped[str | None] = mapped_column(Text, nullable=True)
+    laudo_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    laudo_gerado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    laudo_gerado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    laudo_modelo_ia: Mapped[str | None] = mapped_column(Text, nullable=True)
+    laudo_fonte: Mapped[str | None] = mapped_column(Text, nullable=True)
+    laudo_salvo_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    laudo_salvo_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

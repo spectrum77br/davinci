@@ -86,6 +86,28 @@ Medido em produção em 15/12 às 12h40 (só leitura, com as mesmas condições 
 
 Nunca provado de verdade: nenhum chamado foi criado por esta rota em produção, e o caminho de tela da contestação de avaliação ("Reportar Comentário" e o atendimento da Shopee) veio de um caso tratado por outro agente, não foi percorrido pelo gerente. Provado só nos testes da API e contra um DaVinci de mentira neste Mac.
 
+## O que é da IA antiga não é exemplo (15/12/2026)
+
+Marco: "essa parte de o que ela decidiu é pro antigo que não queremos replicar, então ele não pode considerar isso"; "as 13 regras ali tá ok de deixar"; os feedbacks "começa a partir de agora de novo quando a nova entrar".
+
+Medido em produção em 15/12 às 13h15 (só leitura):
+
+- IA de Chamado em 7 dias: 329 decisões para 56 chamados; 225 (68%) dizem "sem novidade / segue / continua"; 70 foram "pelo lembrete"; 40 pediram pessoa.
+- Chamados abertos: 42 já analisados, 681 análises somadas, média de 16 por chamado, o maior com 87; 22 têm 10 ou mais.
+- Lembrete automático do DaVinci (`lembrar_recursos`, a cada 2 dias em caso que espera; `lembrar_temu`, todo dia): 79 em 7 dias, em 39 chamados.
+- ✓/✗ da equipe: 565 ✓ e 35 ✗ ao todo; em 30 dias, 442 ✓ e 13 ✗, com 339 dos ✓ (77%) em decisão de espera.
+- As 13 regras do manual: nenhuma manda repetir; a 12 tem fim escrito (2ª disputa perdida, fechar).
+
+O motor do loop de hoje é o lembrete somado ao ✓ em "sem novidade", não as regras. O que mudou no gerente:
+
+- `ler_casos.py manual` entrega as regras inteiras e, do ✓/✗, só o ✗ dado em decisão assinada por ele (`correcoes`). O histórico da IA antiga fica de fora (`--antigo` mostra as correções dela, como registro). Lidas as 35 correções antigas: as que são fato sobre plataforma já estavam nas regras ou nos playbooks, menos duas, que entraram agora (erro `devolucao_sem_claim` no ML; resposta dos Correios ao PI no Gmail do perfil 70); as que falam da mecânica dela (comando `agendar`, a fila dela) não se aplicam; duas pedem o que ele não faz (passar de quebra-cabeça por conta própria, escrever ao comprador).
+- Em `recentes`, `caso` e `trabalho.py pendentes`, a análise que não é dele sai com `vale_como: registro da IA antiga`.
+- A instrução de autor `sistema` sai com `vale_como: lembrete automático`, e o manual manda responder com `esperar` em uma linha, sem tela, enquanto a data marcada não chega.
+
+Em aberto (decisão do Marco, mexe no servidor): o lembrete do DaVinci não sabe a data que o gerente marcou. Hoje cada `esperar` zera o relógio de 2 dias, então um caso que espera 14 dias ainda recebe uns 6 lembretes. Proposta: a decisão `esperar` leva a data (e a hora), e o lembrete só sai nela. Isso também cobre o `agendar` que a IA antiga tem e o gerente não: sem ele, a regra 7 da equipe ("agende para segunda depois das 8h e peça a 2ª disputa ao atendente") depende do lembrete de 2 dias, e três correções de 03/12 foram por caso parado assim.
+
+Não provado: nada disto rodou com o gerente ligado.
+
 ## O que falta para igualar a IA de Chamado (15/12/2026)
 
 Marco, 15/12/2026: "veja oq falta pra estar 100% igual ao robo de chamado de hj tirando q o agente claro TEM Q SER mais inteligente resolver os casos corretamente ser autonomo". Comparado comando a comando com `apps/ia-de-chamado/ferramentas/davinci_chamados.py`:
@@ -133,3 +155,12 @@ Tudo acima foi provado contra um DaVinci de mentira neste Mac. **Nenhuma decisã
 - `MANUAL-DO-GERENTE.md` e `MANUAL-DO-CHEFE.md` do servidor do OpenBot (o aplicativo não os mostra daqui). Os pontos que este manual pega de lá (CAPTCHA, perfis "não mexer", horário da tela) vieram das Instruções do Gerentão.
 - `entrar.py` contra um perfil de verdade (e ele depende de `adspower.py` e `tela`, que não estão no servidor do OpenBot).
 - Se o servidor do OpenBot e a IA de Chamado estão no mesmo computador (usuários diferentes: `ghusfring` e o da Makisa). No servidor do OpenBot o AdsPower responde (`{"code":0,"msg":"success"}`, dito pelo agente). Se forem dois computadores, o mesmo perfil do AdsPower aberto nos dois derruba o login.
+
+## Login pela ferramenta: duas falhas da Shopee Oliveira (15/12/2026, 13:45)
+
+O que aconteceu no perfil 94 (navegador tipo Firefox), contado pelo agente e conferido no código:
+
+1. `entrar.py` respondeu `entrou` com o navegador parado na página inicial do AdsPower. Ele só conferia se o endereço era de login; qualquer outro endereço valia como loja. Agora `entrou` exige o endereço final no site da plataforma (lista `SITES`) ou no site do `--url` pedido; página do AdsPower nunca vale. Se a primeira ida não chega à loja, a ferramenta espera 4 s e vai mais uma vez; se não chegou, responde `outra_pagina` (nada digitado, tentativa do dia não gasta).
+2. `login.mjs` leu um iframe em branco no lugar da página de login e recusou com `host_fora`. No Firefox (BiDi) o puppeteer devolve cada iframe como "página"; o `tela.mjs` já filtrava só as abas de verdade e o `login.mjs` não. Agora ele usa o mesmo filtro (cópia do `abas` do `tela.mjs`).
+
+Provado: 15 casos novos no `teste_ferramentas.py` (endereço da loja, `--url` de outro site, segunda ida) e a sintaxe do `login.mjs`. **Provado em 15/12/2026, 14:47:** o login inteiro no perfil 94 (tipo Firefox) entrou na primeira tentativa, sem código nem quebra-cabeça (`chamado_login_usos`: shopee, 94, oliveira, `entrou`). Para isso o Marco mandou tirar do DaVinci a trava de "loja sem chamado aberto" ("Sim, tira e sobe", commit `91625910a`, no ar às 14:44): a Oliveira não tinha chamado e o pedido vinha do Gerentão.

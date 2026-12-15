@@ -2,10 +2,10 @@
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import {
   ContactRound,
-  Package, DollarSign, Undo2,
+  Package, DollarSign,
   Settings, BarChart3,
   ClipboardList, ChevronDown, ChevronLeft, ChevronRight,
-  Ship, Landmark, Headset,
+  Ship, Landmark,
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, X, Scale, Gavel,
   GitPullRequest, ShoppingCart,
 } from 'lucide-vue-next'
@@ -245,9 +245,6 @@ const sections = computed<Section[]>(() => [
       // M-797 (11/12/2026): aponta para /pricing, que abre no Gerente (a 1ª aba); /pricing/tabela continua
       // sendo o link direto de Vendas.
       { to: '/pricing', label: 'Vendas', icon: DollarSign, resource: 'tabela_precos', match: ['/pricing', '/faturamento'] },
-      // 19/10 (Vinicius): a Margem saiu do menu — já é aba da Conciliação. Quem só tem
-      // Margem continua chegando por aqui (a página aceita conciliacao OU margem).
-      { to: '/conciliacao', label: 'Conciliação', icon: Scale, resource: 'conciliacao', tambemCom: ['margem'], soComPermissao: true },
       // 02/12/2026 (pedido do dono): o item "DaVinci ERP" saiu do menu. As telas dele que se usam
       // estão aqui dentro (Estoque e Pedidos); o endereço /erp continua abrindo para quem entra no ERP.
     ],
@@ -255,15 +252,16 @@ const sections = computed<Section[]>(() => [
   {
     label: 'Pós-venda',
     items: [
-      { to: '/devolucoes', label: 'Devoluções', icon: Undo2, resource: 'devolucoes' },
+      // 15/12/2026 (Eduardo: "remova devoluções e logística"): os itens Devoluções (/devolucoes) e Logística
+      // (/logistica) saíram do menu de todos. Só os itens: as telas continuam abrindo pelo endereço para quem
+      // tem a permissão, e os links dos avisos e dos Chamados levam a elas.
       // M-752 (11/12/2026, Prévia 142, Parte G): "Reembolso" saiu do menu. Os reembolsos são lançados em
       // Pedidos › Reembolsos (ERP); o endereço /reembolso leva para lá quem abre o Pedidos inteiro e, para os
       // outros, continua mostrando os dados antigos, só de leitura (pages/reembolso.vue).
       // 17/11/2026 (Novos procedimentos 7): Notas fiscais saiu do menu e virou a
       // aba "Notas fiscais" da Logística (/logistica?tab=notas; /notas-fiscais
       // redireciona). A Logística abre para logistica OU notas_fiscais (quem só
-      // tem Notas fiscais vê só essa aba) e fica marcada nas duas rotas.
-      { to: '/logistica', label: 'Logística', icon: Headset, resource: 'logistica', match: ['/logistica', '/notas-fiscais'] },
+      // tem Notas fiscais vê só essa aba).
       { to: '/chamados', label: 'Chamados', icon: MessagesSquare, resource: 'chamados' },
       // M-738 item 4 (11/12/2026): o PÓS-VENDA › Garantia (/garantias) saiu do
       // menu e a tela deixou de existir; os formulários do SAC ficam no
@@ -298,6 +296,10 @@ const sections = computed<Section[]>(() => [
         to: auth.isAdmin ? '/financeiro/contas/gerente' : '/financeiro/contas/consorcio',
         label: 'Contas', icon: ReceiptText, resource: 'financeiro_consorcio', soComPermissao: true, match: ['/financeiro/contas'],
       },
+      // 15/12/2026 (Eduardo): a Conciliação saiu de Operação e veio para cá; a tela e a permissão são as mesmas.
+      // 19/10 (Vinicius): a Margem saiu do menu — já é aba da Conciliação. Quem só tem
+      // Margem continua chegando por aqui (a página aceita conciliacao OU margem).
+      { to: '/conciliacao', label: 'Conciliação', icon: Scale, resource: 'conciliacao', tambemCom: ['margem'], soComPermissao: true },
     ],
   },
   {

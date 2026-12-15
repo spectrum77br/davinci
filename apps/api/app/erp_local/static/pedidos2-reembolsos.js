@@ -527,7 +527,7 @@ function prContaNoPedido(o){
 function prLixeiraAbrir(){
  const ids=pr.itens.filter(i=>prPicks.has(i.id)&&prPassa(i)).map(i=>i.id);
  if(!ids.length){message('Marque os reembolsos a excluir.',true);return;}
- const c={corpo(){return `<p class="pr-pergunta">Excluir ${plural(ids.length,'reembolso marcado','reembolsos marcados')}? Só saem os que mostram “—” ou “Gerar conta”: com conta aberta, estorne a conta antes; o Finalizado não pode ser excluído.</p>`;},
+ const c={corpo(){return `<p class="pr-pergunta">Excluir ${plural(ids.length,'reembolso marcado','reembolsos marcados')}? Só saem os que mostram “—” ou “Gerar conta”: com conta aberta, estorne a conta antes; o Pago e o Finalizado não podem ser excluídos.</p>`;},
   botoes(){return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${c.busy?'disabled':''}>${c.busy?'Excluindo…':'Excluir'}</button>`;},
   clique(t){if(t.closest('[data-pr-ir]'))prJanelaEnviar(c,async()=>{
    const d=await prPedir('POST',`${PR_ROTA}/excluir-varios`,{ids});

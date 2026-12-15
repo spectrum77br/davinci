@@ -2,7 +2,7 @@
 
 Quando a sessão da loja cai no perfil do AdsPower, o gerente pede o usuário e a senha que já
 estão na tela Lojas. Os freios ficam no servidor: só o cérebro do gerente, só plataforma liberada
-(Temu; no mesmo dia Shopee, TikTok e Mercado Livre: "e ml tambem"), só loja com chamado aberto,
+(Temu; no mesmo dia Shopee, TikTok e Mercado Livre: "e ml tambem"),
 login do cadastro que caiba na tela, uma entrega por loja por dia, e cada entrega registrada em
 `chamado_login_usos` (sem a senha)."""
 
@@ -156,7 +156,6 @@ async def test_entrega_o_login_uma_vez_por_dia_e_registra(client, db, cenario):
         ({"plataforma": "temu", "perfil": "999"}, _H, 404, "loja_nao_encontrada"),
         ({"plataforma": "temu", "perfil": "143"}, _H, 409, "loja_ambigua"),
         ({"plataforma": "temu", "perfil": "138"}, _H, 404, "loja_sem_login"),
-        ({"plataforma": "temu", "perfil": "126"}, _H, 403, "loja_sem_chamado_aberto"),
     ],
 )
 async def test_recusa_sem_entregar_senha(client, db, cenario, corpo, cabecalho, status, codigo):
@@ -165,6 +164,20 @@ async def test_recusa_sem_entregar_senha(client, db, cenario, corpo, cabecalho, 
     assert r.json()["detail"]["code"] == codigo
     assert _SENHA not in r.text
     assert (await db.execute(select(ChamadoLoginUso))).scalars().all() == []
+
+
+async def test_loja_sem_chamado_aberto_tambem_recebe(client, db, cenario):
+    """Marco, 15/12/2026 ("Sim, tira e sobe"): a Shopee Oliveira não tinha chamado aberto e o
+    gerente não pôde refazer o login que o gerente da loja pediu. A trava saiu; as outras ficam."""
+    r = await client.post(_URL, json={"plataforma": "temu", "perfil": "126"}, headers=_H)
+    assert r.status_code == 200, r.text
+    assert (r.json()["conta"], r.json()["senha"]) == ("eron", _SENHA)
+    usos = (await db.execute(select(ChamadoLoginUso))).scalars().all()
+    assert [(u.conta, u.cerebro_nome) for u in usos] == [("eron", "Gerente de Chamados")]
+    # continua valendo uma entrega por loja por dia
+    r = await client.post(_URL, json={"plataforma": "temu", "perfil": "126"}, headers=_H)
+    assert r.status_code == 429 and r.json()["detail"]["code"] == "login_ja_tentado_hoje"
+    assert _SENHA not in r.text
 
 
 async def test_perfil_tem_de_ser_numero(client, cenario):

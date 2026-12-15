@@ -100,7 +100,7 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   assert.match(lib, /\{ chave: 'observacao', rotulo: 'Observação', esquerda: true \}/)
   assert.match(lib, /\{ chave: 'valor', rotulo: 'Valor' \}/)
   assert.match(src, /v-for="coluna in colunasVisiveis"/)
-  assert.match(src, /<span v-if="coluna\.chave === 'observacao'" class="whitespace-pre-line">/)
+  assert.match(src, /<template v-if="coluna\.chave === 'observacao'">\s*<span class="whitespace-pre-line">/)
   assert.doesNotMatch(src + lib, /statusOf|chave: 'status'|rotulo: 'Status'/, 'sem a coluna Status (dias)')
 }
 

@@ -6,7 +6,8 @@
 //    Receber; os endereços antigos (/financeiro/contas-a-pagar, /financeiro/contas-a-receber e
 //    /faturas) levam à aba certa;
 //  - as colunas (caixinha, Centro de custo, Fornecedor/Cliente, Observação, Emissão, Vencimento,
-//    Valor e Parcela; sem Status), vazio = "—";
+//    Valor e Parcela; sem Status), vazio = "—"; na Pagar, também PIX / conta e Pago (15/12/2026, o
+//    teste próprio é o conta-paga-1512.cjs);
 //  - a barra: Buscar conta… | Centro de custo | Layout | Excel | Atualizar | + Incluir e, à direita,
 //    "N contas · N selecionadas";
 //  - o Filtrar da Parcela com os tipos Frequência, Parcelamento e Só conta;
@@ -39,7 +40,7 @@ const CONTAS = () => [
 
 // ─────────────── a lib: textos, Filtrar, Excel e o formulário
 {
-  assert.deepEqual(lib.colunasDa('pagar').map((c) => c.rotulo), ['Centro de custo', 'Fornecedor', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
+  assert.deepEqual(lib.colunasDa('pagar').map((c) => c.rotulo), ['Centro de custo', 'Fornecedor', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
   assert.deepEqual(lib.colunasDa('receber').map((c) => c.rotulo), ['Centro de custo', 'Cliente', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
   const [c1, c2, c3] = CONTAS()
   assert.equal(lib.celula(c1, 'parcela'), '—', 'Só conta = "—"')
@@ -71,9 +72,9 @@ const CONTAS = () => [
   assert.equal(lib.passaBuscaConta(c1, 'tatuape'), false)
   // Excel: datas como data, Valor como número, vazio = vazio.
   const ex = lib.linhasExcel([c1, c3], lib.colunasDa('pagar'))
-  assert.deepEqual(ex[0], ['Centro de custo', 'Fornecedor', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
-  assert.deepEqual(ex[1], ['Celular', 'hostinguer', 'oukitel.com.br', null, { data: '2026-12-18' }, 59.9, null])
-  assert.deepEqual(ex[2], [null, 'vurtr', null, null, { data: '2027-01-10' }, null, 'Pagamento mensal · jan.27'])
+  assert.deepEqual(ex[0], ['Centro de custo', 'Fornecedor', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
+  assert.deepEqual(ex[1], ['Celular', 'hostinguer', null, 'oukitel.com.br', null, { data: '2026-12-18' }, 59.9, null, null])
+  assert.deepEqual(ex[2], [null, 'vurtr', null, null, null, { data: '2027-01-10' }, null, 'Pagamento mensal · jan.27', null])
   assert.equal(lib.nomeArquivoExcel('receber', '2026-12-10'), 'contas-a-receber-2026-12-10.xlsx')
   assert.deepEqual(lib.totalDa(CONTAS()), { reais: 'R$ 1.212,80', semValor: 1 })
   // O formulário → o corpo.
@@ -170,7 +171,7 @@ new Function('exports', 'require', transpile(ler('composables/useSelecaoLote.ts'
 const caixa = { inheritAttrs: false, setup: (_, { slots, attrs }) => () => Vue.h('span', { class: attrs.class, disabled: attrs.disabled }, slots.default?.()) }
 const reka = { PopoverRoot: caixa, PopoverTrigger: caixa, PopoverPortal: caixa, PopoverContent: { setup: () => () => null } }
 const requererComp = (n) => ({ vue: Vue, 'lucide-vue-next': icones, '~/composables/useSelecaoLote': pecaLote, 'reka-ui': reka, '~/lib/importacaoFiltros': filtrosLib })[n] ?? require(n)
-const COMPONENTES = Object.fromEntries(['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado', 'LayoutColunasMenu', 'FinanceiroBloquear'].map((nome) => {
+const COMPONENTES = Object.fromEntries(['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado', 'LayoutColunasMenu', 'FinanceiroBloquear', 'CopiarTexto'].map((nome) => {
   const { descriptor: d } = parse(ler(`components/${nome}.vue`), { filename: `${nome}.vue` })
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', transpile(compileScript(d, { id: nome, inlineTemplate: true }).content))(requererComp, mod, mod.exports)
@@ -259,11 +260,11 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     const { html, chamadas, p, assentar, servidor } = await tabela()
     const h = await html()
     assert.deepEqual(chamadas, [['GET', '/api/financeiro/contas/pagar']])
-    assert.deepEqual(titulos(h), ['', 'Centro de custo', 'Fornecedor', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
+    assert.deepEqual(titulos(h), ['', 'Centro de custo', 'Fornecedor', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
     assert.deepEqual(linhas(h), [
-      ['Celular', 'hostinguer', 'oukitel.com.br', '—', '18/12/2026', '59,90', '—'],
-      ['—', 'company hero', 'endereço fiscal: atlas - tatuapé (SP) linha 2', '01/12/2026', '05/01/2027', '1.152,90', '1/12'],
-      ['—', 'vurtr', '—', '—', '10/01/2027', '—', 'Pagamento mensal · jan.27'],
+      ['Celular', 'hostinguer', '—', 'oukitel.com.br', '—', '18/12/2026', '59,90', '—', 'Pago'],
+      ['—', 'company hero', '—', 'endereço fiscal: atlas - tatuapé (SP) linha 2', '01/12/2026', '05/01/2027', '1.152,90', '1/12', 'Pago'],
+      ['—', 'vurtr', '—', '—', '—', '10/01/2027', '—', 'Pagamento mensal · jan.27', 'Pago'],
     ])
     assert.doesNotMatch(texto(tabelaDe(h)), /Status|dias/, 'Status (dias) saiu')
     // A barra, na ordem do pedido; à direita o contador.

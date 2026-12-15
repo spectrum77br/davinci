@@ -121,6 +121,7 @@ TEXTO_DO_ESTADO = {
     "finalizado": "Finalizado",
     "gerar": "Gerar conta",
     "pagar": "A pagar",
+    "pago": "Pago",
     "receber": "A receber",
 }
 
@@ -258,6 +259,8 @@ def estado(r: Reembolso, conta: FinanceiroConta | None = None) -> str:
     if r.origem == ORIGEM_MIGRADO:
         return "finalizado" if r.finalizado else "antigo"
     if r.conta_id is not None and conta is not None:
+        if conta.pago_em is not None:
+            return "pago"
         return "receber" if conta.tipo == "receber" else "pagar"
     return "gerar"
 
@@ -271,6 +274,9 @@ def dica_do_estado(
         return "Reembolso antigo: não gera conta"
     if est == "finalizado":
         return "já foi pago ou recebido (não estorna)"
+    if est == "pago":
+        pago = conta.pago_em.strftime("%d/%m/%Y") if conta and conta.pago_em else "—"
+        return f"{agente or '—'} · pago em {pago} (não estorna)"
     if est == "gerar":
         onde = "Pagar" if (r.valor or 0) < 0 else "Receber"
         sinal = "negativo" if (r.valor or 0) < 0 else "positivo"
@@ -730,7 +736,7 @@ async def excluir(session: AsyncSession, id_: UUID, *, so_novo: bool = False) ->
     est = estado(r, await _conta_de(session, r))
     if est in ("pagar", "receber"):
         raise recusa("tem_conta", "Tem conta aberta: estorne a conta antes.", 409)
-    if est == "finalizado":
+    if est in ("finalizado", "pago"):
         raise recusa("finalizado", "Já foi paga ou recebida: não pode ser excluída.", 409)
     if so_novo and est != "gerar":
         raise recusa("so_novo", "Só o reembolso novo ainda não pago pode ser estornado.", 409)
@@ -932,6 +938,7 @@ async def gerar_conta(
             "sem_valor": "Sem valor: não gera conta.",
             "antigo": "Reembolso antigo: não gera conta.",
             "finalizado": "Já foi pago ou recebido.",
+            "pago": "Este reembolso já foi pago.",
         }
         raise recusa("nao_gera", motivos.get(est, "Este reembolso já tem conta."), 409)
     tipo_conta = "pagar" if r.valor < 0 else "receber"
@@ -1029,11 +1036,23 @@ async def ja_incluido(
 
 
 async def estornar_conta(session: AsyncSession, id_: UUID) -> Reembolso:
-    """A conta sai de Financeiro › Contas e o reembolso volta para "Gerar conta"."""
+    """A conta sai de Financeiro › Contas e o reembolso volta para "Gerar conta". A já paga não:
+    ele poderia ser pago de novo. Trava a conta: o Pago pode estar sendo clicado agora."""
     r = await _buscar(session, id_)
-    conta = await _conta_de(session, r)
+    conta = (
+        await session.get(FinanceiroConta, r.conta_id, with_for_update=True, populate_existing=True)
+        if r.conta_id
+        else None
+    )
     if r.antigo or conta is None:
         raise recusa("sem_conta", "Este reembolso não tem conta aberta.", 409)
+    if conta.pago_em is not None:
+        raise recusa(
+            "ja_paga",
+            f"Este reembolso já foi pago em {conta.pago_em:%d/%m/%Y}. Para estornar, desfaça o Pago"
+            " em Financeiro › Contas › Pagar antes.",
+            409,
+        )
     r.conta_id = None
     await session.flush()
     await session.delete(conta)

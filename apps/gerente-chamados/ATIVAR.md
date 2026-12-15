@@ -1,6 +1,6 @@
 # Ativar o Gerente de Chamados (a troca de guarda)
 
-Marco, 15/12/2026: "vai fazendo td q dar pra gente so ativar e o agente nosso comecara a criar os chamados trabalhar nos chamados". Este é o roteiro do dia. **Nada daqui foi executado.** Cada passo da troca só acontece com a ordem do Marco ou do Eduardo, dada na hora.
+Marco, 15/12/2026: "vai fazendo td q dar pra gente so ativar e o agente nosso comecara a criar os chamados trabalhar nos chamados". Este é o roteiro do dia. **A troca foi feita em 15/12/2026, às 13:45:52, por ordem do Marco** ("faca a troca pras 14"; "Leva a minha ordem"): o agente passou o `FASE.txt` para `agir` às 13:44 e o `ativar.sql` rodou em seguida. A coluna "Depois" da tabela é o estado de agora. Voltar atrás (`voltar.sql`) só com a ordem do Marco ou do Eduardo, dada na hora.
 
 ## O que a ativação é
 
@@ -55,7 +55,8 @@ Parar só o gerente, sem religar a IA de Chamado: o botão da aba.
 
 ## O que ainda não foi provado de verdade
 
-- Nenhuma decisão do gerente foi gravada no DaVinci e nenhuma mensagem, prova ou abertura dele saiu para loja. Tudo foi provado contra um DaVinci de mentira e, no banco, num esquema de rascunho.
+- Provado nas duas primeiras rodadas (15/12, 14h e 16h), conferido no banco: 6 decisões gravadas, 1 resposta pela API (Melhor Envio), mensagens na tela do Mercado Livre e a 2ª disputa da Shopee com prova nova, nenhum envio com falha, nenhum erro 5xx nas rotas dele; login inteiro pela ferramenta na Shopee Oliveira (perfil tipo Firefox), às 14:47.
+- Ainda sem prova de verdade: abrir ou criar chamado (`abrir.py`), contestar avaliação, e um caso fechado por ele com dinheiro de volta.
 - O clique em "Senha" no login do Mercado Livre nunca rodou numa conta real.
 - O aviso de CAPTCHA pelo Threema nunca foi disparado pelo gerente.
 - MEGAcmd e avconvert no computador do OpenBot: o `pronto.py` responde.

@@ -113,7 +113,7 @@ async function principal() {
   const menu = web('components/AppSidebar.vue')
   assert.doesNotMatch(menu, /to: '\/reembolso'/, '"Reembolso" saiu do menu Pós-venda')
   assert.doesNotMatch(menu, /\bReceipt,/, 'o ícone que só ele usava')
-  for (const fica of ["to: '/devolucoes'", "to: '/logistica'", "to: '/chamados'"]) assert.ok(menu.includes(fica), fica)
+  assert.ok(menu.includes("to: '/chamados'"), 'Chamados fica (15/12/2026: Devoluções e Logística saíram)')
   // A página continua (os dados antigos ficam), com a permissão de sempre; quem tem a subaba nova (o Pedidos inteiro
   // e as equipes de venda) é levado para Pedidos › Reembolsos; os outros ficam nela.
   const meta = /definePageMeta\(\{([\s\S]*?)\n\}\)/.exec(pagina)[1]

@@ -158,7 +158,8 @@ function menu(user, host) {
   assert.deepEqual(menu(COREIA, 'gestaoestoque.com'), ['/erp-pedidos', '/erp-produtos'])
   assert.deepEqual(menu(COREIA, 'app.hadken.com'), ['/erp-pedidos', '/erp-produtos'])
   const thatcher = menu(THATCHER, 'app.hadken.com')
-  assert.ok(!thatcher.includes('/controle-estoque') && thatcher.includes('/erp-pedidos') && thatcher.includes('/devolucoes'), String(thatcher))
+  assert.ok(!thatcher.includes('/controle-estoque') && thatcher.includes('/erp-pedidos') && thatcher.includes('/chamados'), String(thatcher))
+  assert.ok(!thatcher.includes('/devolucoes'), '15/12/2026: Devoluções saiu do menu')
 
   // ── 4) o administrador fica igual a hoje
   for (const host of PORTAIS) {

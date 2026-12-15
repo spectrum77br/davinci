@@ -107,8 +107,6 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       'tabela_precos_produtos',
       'tabela_precos_concorrencia',
       'tabela_precos_todas_contas',
-      'margem',
-      'conciliacao',
       'faturamento',
       'controle_estoque',
     ],
@@ -152,11 +150,12 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
     ],
   },
   {
-    // Financeiro = só Consórcio (na tela de Permissões). Valuation é
+    // Financeiro = Consórcio, Conciliação e Margem (na tela de Permissões). Valuation é
     // admin-only — não aparece aqui. Certificações e Importação são do
     // ciclo de compra/importação e foram pra Suprimentos (menu).
+    // 15/12/2026 (Eduardo): a Conciliação veio de Operação, como no menu, com a Margem (uma aba dela).
     label: 'Financeiro',
-    resources: ['financeiro_consorcio'],
+    resources: ['financeiro_consorcio', 'conciliacao', 'margem'],
   },
   {
     // Suprimentos = ciclo de compra/importação. `financeiro_suprimentos` é a

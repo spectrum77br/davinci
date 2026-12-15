@@ -27,6 +27,9 @@ pelo `tipo`. Cada linha é UMA conta; o Parcelamento e a Frequência lançam vá
   é o mesmo da linha de lá); 'reembolso' na conta gerada por um reembolso (M-750, com o
   `reembolso_id`); 'manutencao' (M-865) e 'devolucao' (M-867) nas lançadas pelo botão Financeiro da
   Pedidos; vazio no que a tela cria.
+- `pago_em` e `pago_por` (15/12/2026, migration 0656): a BAIXA da conta a pagar (o botão Pago da
+  aba Pagar). Vazio = em aberto. A conta paga não se edita, não se exclui e não se estorna: antes
+  é preciso desfazer o Pago.
 """
 
 from datetime import date
@@ -122,6 +125,7 @@ class FinanceiroConta(Base, TimestampMixin):
             " AND parcela_numero BETWEEN 1 AND parcela_total)",
             name="parcela_coerente",
         ),
+        CheckConstraint("pago_em IS NULL OR tipo = 'pagar'", name="pago_so_a_pagar"),
         Index(
             "uq_financeiro_contas_reembolso_id",
             "reembolso_id",
@@ -157,6 +161,10 @@ class FinanceiroConta(Base, TimestampMixin):
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     origem: Mapped[str | None] = mapped_column(Text)
+    pago_em: Mapped[date | None] = mapped_column(Date)
+    pago_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
     # M-750 (Prévia 142, Parte E): a conta gerada por um reembolso (`origem` 'reembolso') guarda o
     # id dele (tabela `reembolsos`; sem FK de volta: o reembolso com conta não é excluído, e é ele
     # que aponta para a conta, com SET NULL). Um reembolso tem no máximo uma conta.

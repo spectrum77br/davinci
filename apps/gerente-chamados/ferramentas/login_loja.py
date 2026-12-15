@@ -11,7 +11,7 @@ Como funciona o `--logar` do `entrar.py` (uma vez por loja por dia, o DaVinci re
      de usuário ou de senha. Se não for, para aqui e a tentativa do dia NÃO é gasta;
   2. pede o login daquela loja ao DaVinci (`/agent/login-loja`: plataforma + número do perfil
      + o que a caixa de usuário da tela aceita). O DaVinci registra o pedido e só entrega para
-     loja com chamado aberto e com login que caiba na tela (senão `usuario_nao_cabe`, sem
+     loja com login que caiba na tela (senão `usuario_nao_cabe`, sem
      gastar a tentativa);
   3. o `login.mjs` digita usuário e senha e devolve o que a loja respondeu;
   4. o resultado volta para o registro do DaVinci.

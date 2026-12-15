@@ -3,7 +3,7 @@
 
     python3 ferramentas/ler_casos.py recentes [--desde 2026-12-14] [--plataforma shopee] [--limite 30]
     python3 ferramentas/ler_casos.py caso --pedido 303842        # ou --id <chamado_id> / --chamado <protocolo>
-    python3 ferramentas/ler_casos.py manual                       # regras da equipe e correções
+    python3 ferramentas/ler_casos.py manual                       # regras da equipe e correções ✗ das SUAS decisões
     python3 ferramentas/ler_casos.py parecidos --pedido 303842 [--termo "extravio"] [--limite 5]
     python3 ferramentas/ler_casos.py parecidos --plataforma shopee [--origem devolucao]
 
@@ -20,6 +20,12 @@ depois de cada uma, e o que uma pessoa da equipe mandou fazer (`equipe`).
 ("vazio", "extravio", "SAFE-T"). Fala cortada termina em "[…]"; `cortada: true`
 diz que a conversa tem mais falas: o caso inteiro sai com `caso --pedido`.
 
+`manual` traz as regras "QUANDO → FAÇA" da equipe inteiras e, do ✓/✗, só o que avalia decisão
+assinada pelo gerente (`correcoes` e `placar`): começa do zero na troca de guarda. O ✓/✗ que a IA
+antiga recebeu fica de fora (`da_ia_antiga_fora` diz quantos); `--antigo` mostra as correções dela,
+como registro. Em `recentes` e `caso`, a análise que não é do gerente sai com `vale_como`: é o
+registro do que foi feito e dito, não decisão para seguir (Marco, 15/12/2026).
+
 Usa só as rotas de leitura do cérebro (`exemplos`, `caso`, `parecidos`, `cerebro` sem corpo).
 Não existe aqui comando que decida, responda ou abra chamado. A senha fica em
 `.env` (DAVINCI_CEREBRO_TOKEN), na pasta de DAVINCI_CEREBRO_DIR ou ao lado da
@@ -31,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -76,6 +83,53 @@ def _post(cfg: dict[str, str], rota: str, corpo: dict) -> dict:
         sys.exit(f"não alcancei o DaVinci: {e.reason}")
 
 
+# O que é da IA antiga não é exemplo (Marco, 15/12/2026: "essa parte de o que ela decidiu é pro antigo
+# que não queremos replicar, então ele não pode considerar isso"). A análise dela continua na conversa
+# como REGISTRO do que foi feito e dito na loja; o ✓/✗ que ela recebeu não ensina o gerente.
+ANTIGA = "registro da IA antiga: fato para conferir, não decisão para seguir nem jeito de escrever"
+_ASSINA = re.compile(r"^An[aá]lise d[ao] ([^\[\]:\n]{1,60}?)\s*(?:\[[^\]]*\])?:", re.I)
+
+
+def quem_assinou(texto: object) -> str:
+    """Quem assina a análise ("Análise da IA de Chamado [classe]: …"), em minúsculas; "" se não der."""
+    m = _ASSINA.match(str(texto or "").strip())
+    return m.group(1).strip().casefold() if m else ""
+
+
+def marcar_antigas(caso: dict, eu: object) -> dict:
+    """O caso com cada análise que NÃO é do gerente marcada como registro da IA antiga."""
+    eu = str(eu or "").strip().casefold()
+    msgs = []
+    for m in caso.get("mensagens") or []:
+        if m.get("tipo") == "analise" and not (eu and quem_assinou(m.get("texto")) == eu):
+            m = {**m, "vale_como": ANTIGA}
+        msgs.append(m)
+    return {**caso, "mensagens": msgs}
+
+
+def _placar(avaliadas: list[dict]) -> dict[str, int]:
+    certas = sum(1 for x in avaliadas if x.get("certo"))
+    return {"acertou": certas, "errou": len(avaliadas) - certas}
+
+
+def manual_do_gerente(cerebro: dict, com_antigo: bool = False) -> dict:
+    """O manual como o gerente lê: as regras da equipe inteiras e, do ✓/✗, só o que avalia decisão
+    assinada por ele. O que a IA antiga recebeu fica de fora: 77% dos ✓ dela em 30 dias foram em
+    "sem novidade, aguardar", e é isso que não se quer repetir."""
+    eu = str(cerebro.get("nome") or "").strip().casefold()
+    meus: list[dict] = []
+    dela: list[dict] = []
+    for x in cerebro.get("aprendizado") or []:
+        (meus if eu and quem_assinou(x.get("decisao")) == eu else dela).append(x)
+    out = {k: v for k, v in cerebro.items() if k != "aprendizado"}
+    out["correcoes"] = [x for x in meus if not x.get("certo")]
+    out["placar"] = _placar(meus)
+    out["da_ia_antiga_fora"] = _placar(dela)
+    if com_antigo:
+        out["correcoes_da_ia_antiga"] = [{**x, "vale_como": ANTIGA} for x in dela if not x.get("certo")]
+    return out
+
+
 def corpo_parecidos(a: argparse.Namespace) -> dict:
     """O pedido de casos parecidos: o caso (pedido, id ou protocolo) ou a plataforma à mão."""
     corpo = {
@@ -107,7 +161,8 @@ def main() -> None:
     c.add_argument("--pedido")
     c.add_argument("--id")
     c.add_argument("--chamado")
-    sub.add_parser("manual")
+    m = sub.add_parser("manual")
+    m.add_argument("--antigo", action="store_true", help="mostra também as correções que a IA antiga recebeu")
     s = sub.add_parser("parecidos")
     s.add_argument("--pedido")
     s.add_argument("--id")
@@ -125,18 +180,23 @@ def main() -> None:
         casos = out.get("chamados") or []
         if a.abertos:
             casos = [x for x in casos if not x.get("resolvido")]
+        eu = _post(cfg, "cerebro", {}).get("nome")
+        casos = [marcar_antigas(x, eu) for x in casos]
         print(json.dumps({"total": out.get("total"), "chamados": casos}, ensure_ascii=False, indent=1))
     elif a.cmd == "caso":
         corpo = {"pedido_bling": a.pedido, "chamado_id": a.id, "chamado": a.chamado}
         corpo = {k: v for k, v in corpo.items() if v}
         if not corpo:
             sys.exit("diga --pedido, --id ou --chamado")
-        print(json.dumps(_post(cfg, "caso", corpo), ensure_ascii=False, indent=1))
+        out = _post(cfg, "caso", corpo)
+        eu = _post(cfg, "cerebro", {}).get("nome")
+        out["chamados"] = [marcar_antigas(x, eu) for x in out.get("chamados") or []]
+        print(json.dumps(out, ensure_ascii=False, indent=1))
     elif a.cmd == "parecidos":
         out = _post(cfg, "parecidos", corpo_parecidos(a))
         print(json.dumps(out, ensure_ascii=False, indent=1))
     else:
-        print(json.dumps(_post(cfg, "cerebro", {}), ensure_ascii=False, indent=1))
+        print(json.dumps(manual_do_gerente(_post(cfg, "cerebro", {}), a.antigo), ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":

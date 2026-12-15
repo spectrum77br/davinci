@@ -16,6 +16,10 @@
 //   "Repetição" (Frequência OU Parcelamento) e, antes de lançar, a lista das contas que serão
 //   lançadas (Parcela, Vencimento, Valor), calculada pelo servidor (POST …/previa).
 // - Clicar na linha edita aquela conta (a posição na parcela/frequência não muda).
+// - Pagar, 15/12/2026 (Eduardo: o PIX não aparecia e não havia baixa): a coluna PIX / conta, com o copiar, vem do
+//   cadastro do Fornecedor; embaixo da Observação, o motivo escrito no reembolso; e a baixa — Em aberto | Pagas |
+//   Todas na barra e a coluna Pago (o botão abre components/ContaPagoJanela.vue). A conta paga não se edita nem se
+//   exclui: o clique na linha abre a janela do Pago, com o Desfazer.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Download, Loader2, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -27,7 +31,9 @@ import {
   ABAS,
   FREQUENCIAS,
   PARCELAS_MAX,
+  SITUACOES,
   avisoLibera,
+  avisoPagas,
   celula,
   colunasDa,
   corpoDo,
@@ -41,12 +47,17 @@ import {
   opcoesDaColuna,
   passaBuscaConta,
   passaFiltro,
+  passaSituacao,
+  rotuloDoPagamento,
+  textoDoPagamento,
   totalDa,
   valorBr,
+  vistoDa,
   type ChaveColuna,
   type Conta,
   type Formulario,
   type PreviaItem,
+  type Situacao,
   type TipoConta,
 } from '~/lib/financeiroContas'
 
@@ -97,7 +108,14 @@ onMounted(() => {
 })
 const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
 
-// O Filtrar guarda as caixas DESMARCADAS de cada coluna (tudo marcado = sem filtro).
+// Em aberto | Pagas | Todas (só na Pagar; a Receber não tem baixa).
+const temPago = tipo === 'pagar'
+const situacao = ref<Situacao>(temPago ? 'abertas' : 'todas')
+const daSituacao = computed(() => contas.value.filter((c) => passaSituacao(c, situacao.value)))
+const quantas = (s: Situacao) => contas.value.filter((c) => passaSituacao(c, s)).length
+
+// O Filtrar guarda as caixas DESMARCADAS de cada coluna (tudo marcado = sem filtro). As caixas são as de todas as
+// contas, não só as da situação: o mesmo filtro vale em Em aberto, Pagas e Todas.
 const filtros = reactive<Record<string, string[]>>({})
 const opcoes = computed(() => Object.fromEntries(
   COLUNAS.map((c) => [c.chave, opcoesDaColuna(contas.value, c.chave)]),
@@ -106,10 +124,16 @@ function filtrar(coluna: string, desmarcados: string[]) {
   filtros[coluna] = desmarcados
 }
 const busca = ref('')
-const visiveis = computed(() => contas.value.filter((c) =>
+const visiveis = computed(() => daSituacao.value.filter((c) =>
   passaBuscaConta(c, busca.value) && COLUNAS.every((col) => passaFiltro(c, col.chave, filtros[col.chave]))))
 const filtroCentro = computed(() => caixasLigado(filtros.centro, opcoes.value.centro))
 const algumFiltro = computed(() => !!busca.value.trim() || COLUNAS.some((c) => caixasLigado(filtros[c.chave], opcoes.value[c.chave])))
+
+const vazio = computed(() => {
+  if (algumFiltro.value) return 'Nenhuma conta com este filtro.'
+  if (!temPago || !contas.value.length) return 'Nenhuma conta.'
+  return situacao.value === 'abertas' ? 'Nenhuma conta em aberto.' : 'Nenhuma conta paga.'
+})
 
 // O "Centro de custo ▾" da barra: as mesmas caixas do Filtrar da coluna.
 function marcarCentro(valor: string, sim: boolean) {
@@ -132,7 +156,7 @@ const selecao = useSelecaoLote<Conta>({
   singular: 'conta',
   plural: 'contas',
   genero: 'a', // "24 contas · 0 selecionadas"
-  limparAo: [() => busca.value, () => JSON.stringify(filtros)],
+  limparAo: [() => busca.value, () => JSON.stringify(filtros), () => situacao.value],
   excluir: {
     pode: isAdmin,
     dica: 'Só administrador',
@@ -144,11 +168,15 @@ const selecao = useSelecaoLote<Conta>({
   aoTerminar: () => carregar(),
 })
 const totalJanela = computed(() => totalDa(selecao.janelaItens as Conta[]))
-const liberaJanela = computed(() => avisoLibera(selecao.janelaItens as Conta[]))
+const pagasJanela = computed(() => avisoPagas(selecao.janelaItens as Conta[]))
+// O aviso manda clicar em Pago: só na Pagar, que tem o botão.
+const liberaJanela = computed(() => (temPago ? avisoLibera((selecao.janelaItens as Conta[]).filter((c) => !c.pago_em)) : ''))
 
 // O Atualizar também limpa a seleção.
 async function atualizar() {
   selecao.limpar()
+  feito.value = null
+  erroPago.value = null
   await carregar()
 }
 
@@ -166,6 +194,51 @@ function exportarExcel() {
   a.download = nomeArquivoExcel(tipo, hojeIso())
   a.click()
   URL.revokeObjectURL(url)
+}
+
+// ── A baixa: o botão Pago ─────────────────────────────────────────────────────────────────────
+const pagando = ref<Conta | null>(null)
+const gravandoPago = ref(false)
+const erroPago = ref<string | null>(null)
+// A conta some da lista Em aberto: o aviso diz o que foi feito e tem o Desfazer à mão.
+const feito = ref<{ conta: Conta; texto: string } | null>(null)
+
+function abrirPago(c: Conta) {
+  if (!isAdmin.value || gravandoPago.value) return
+  erroPago.value = null
+  pagando.value = c
+}
+async function gravarPago(c: Conta, dia: string | null) {
+  if (gravandoPago.value) return
+  gravandoPago.value = true
+  erroPago.value = null
+  feito.value = null
+  try {
+    const url = `${base}/${c.id}/pago`
+    const nova = dia
+      ? await api<Conta>(url, { method: 'POST', body: { pago_em: dia, visto: vistoDa(c) } })
+      : await api<Conta>(url, { method: 'DELETE' })
+    contas.value = contas.value.map((x) => (x.id === nova.id ? nova : x))
+    pagando.value = null
+    // Relê: uma leitura que já estava a caminho traria a conta como era antes.
+    void carregar()
+    const oque = [nova.agente || '—', valorBr(nova.valor) && `R$ ${valorBr(nova.valor)}`].filter(Boolean).join(' · ')
+    feito.value = { conta: nova, texto: nova.pago_em ? `${oque}: paga em ${dataBr(nova.pago_em)}.` : `${oque}: voltou para Em aberto.` }
+  } catch (e) {
+    // Outra pessoa já marcou (ou desfez, ou excluiu), ou a resposta se perdeu com a baixa gravada: relê, e a
+    // janela passa a mostrar a conta como está agora. Se ela saiu, o erro fica na tela.
+    const mensagem = msgErro(e)
+    await carregar()
+    erroPago.value = mensagem
+    if (pagando.value) pagando.value = contas.value.find((x) => x.id === c.id) ?? null
+  } finally {
+    gravandoPago.value = false
+  }
+}
+// O clique na linha: a paga mostra o Pago (não se edita); a aberta, o editar de sempre.
+function abrirLinha(c: Conta) {
+  if (c.pago_em) abrirPago(c)
+  else abrir(c)
 }
 
 // ── Incluir / editar ──────────────────────────────────────────────────────────────────────────
@@ -316,6 +389,18 @@ async function salvar() {
 <template>
   <div class="space-y-3">
     <div class="flex flex-wrap items-center gap-2" data-barra-contas>
+      <div v-if="temPago" class="inline-flex overflow-hidden rounded border text-sm md:h-7" role="group" aria-label="Situação" data-situacao>
+        <button
+          v-for="s in SITUACOES"
+          :key="s.valor"
+          type="button"
+          class="border-l px-2 first:border-l-0"
+          :class="situacao === s.valor ? 'bg-primary font-medium text-primary-foreground' : 'bg-background hover:bg-muted/50'"
+          :aria-pressed="situacao === s.valor"
+          :data-situacao-opcao="s.valor"
+          @click="situacao = s.valor"
+        >{{ s.rotulo }}<span v-if="s.valor !== 'todas'" class="ml-1 tabular-nums opacity-80">{{ quantas(s.valor) }}</span></button>
+      </div>
       <div class="relative flex-1 min-w-[200px] max-w-sm">
         <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
         <input
@@ -425,6 +510,11 @@ async function salvar() {
             data-aviso="dinheiro"
           >{{ AVISO_DINHEIRO }}</p>
           <p
+            v-if="pagasJanela"
+            class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            data-aviso="pagas"
+          >{{ pagasJanela }}</p>
+          <p
             v-if="liberaJanela"
             class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
             data-aviso="libera"
@@ -436,6 +526,16 @@ async function salvar() {
 
     <div v-if="erro" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2" role="alert">
       <AlertCircle class="h-4 w-4" /> {{ erro }}
+    </div>
+
+    <div v-if="feito" class="flex items-center gap-2 rounded border bg-muted/40 px-3 py-2 text-sm" role="status" data-feito>
+      <span>{{ feito.texto }}</span>
+      <button v-if="feito.conta.pago_em" type="button" class="text-primary hover:underline disabled:opacity-50" :disabled="gravandoPago" data-acao="desfazer-aviso" @click="gravarPago(feito.conta, null)">Desfazer</button>
+      <button type="button" class="ml-auto p-1 hover:bg-muted rounded" title="Fechar o aviso" @click="feito = null"><X class="h-3.5 w-3.5" /></button>
+    </div>
+    <div v-if="erroPago && !pagando" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2" role="alert" data-erro-pago>
+      <AlertCircle class="h-4 w-4 shrink-0" /> {{ erroPago }}
+      <button type="button" class="ml-auto p-1 hover:bg-muted rounded" title="Fechar o aviso" @click="erroPago = null"><X class="h-3.5 w-3.5" /></button>
     </div>
 
     <SelecaoLoteResultado :selecao="selecao" />
@@ -456,7 +556,7 @@ async function salvar() {
           </tr>
           <tr v-else-if="!visiveis.length">
             <td :colspan="colunasVisiveis.length + 1" class="px-3 py-6 text-center text-muted-foreground" data-vazio>
-              {{ algumFiltro ? 'Nenhuma conta com este filtro.' : 'Nenhuma conta.' }}
+              {{ vazio }}
             </td>
           </tr>
           <tr
@@ -464,7 +564,7 @@ async function salvar() {
             :key="c.id"
             :class="{ 'cursor-pointer': isAdmin }"
             :data-conta="c.id"
-            @click="abrir(c)"
+            @click="abrirLinha(c)"
           >
             <td class="px-2 py-1 text-center" data-coluna="selecao" @click.stop>
               <SelecaoLoteCaixa :selecao="selecao" :item="c" />
@@ -476,7 +576,21 @@ async function salvar() {
               :class="coluna.esquerda ? 'text-left' : 'whitespace-nowrap'"
               :data-coluna="coluna.chave"
             >
-              <span v-if="coluna.chave === 'observacao'" class="whitespace-pre-line">{{ celula(c, 'observacao') }}</span>
+              <template v-if="coluna.chave === 'observacao'">
+                <span class="whitespace-pre-line">{{ celula(c, 'observacao') }}</span>
+                <span v-if="c.motivo" class="block whitespace-pre-line text-xs text-muted-foreground" data-motivo>{{ c.motivo }}</span>
+              </template>
+              <span v-else-if="coluna.chave === 'pagamento' && c.pagamento" class="flex items-center gap-1">
+                <span class="min-w-0">
+                  <span class="block text-[11px] leading-tight text-muted-foreground">{{ rotuloDoPagamento(c.pagamento) }}</span>
+                  <span class="[overflow-wrap:anywhere]">{{ textoDoPagamento(c.pagamento) }}</span>
+                </span>
+                <CopiarTexto :texto="textoDoPagamento(c.pagamento)" :rotulo="c.pagamento.forma === 'pix' ? 'Copiar a chave PIX' : 'Copiar os dados da conta'" />
+              </span>
+              <template v-else-if="coluna.chave === 'pago'">
+                <span v-if="c.pago_em" :title="c.pago_por ? `Baixa de ${c.pago_por}` : undefined">{{ dataBr(c.pago_em) }}</span>
+                <button v-else type="button" class="btn btn-sm h-6 px-2 py-0 text-xs" :disabled="!isAdmin" :title="isAdmin ? 'Já paguei: dar baixa' : 'Só administrador'" data-acao="pago" @click.stop="abrirPago(c)">Pago</button>
+              </template>
               <template v-else>{{ celula(c, coluna.chave) }}</template>
             </td>
           </tr>
@@ -492,20 +606,39 @@ async function salvar() {
         class="relative border rounded-md p-3 pl-8 hover:bg-muted/20"
         :class="{ 'cursor-pointer': isAdmin }"
         :data-cartao="c.id"
-        @click="abrir(c)"
+        @click="abrirLinha(c)"
       >
         <SelecaoLoteCaixa :selecao="selecao" :item="c" canto />
         <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs" data-cartao-miolo>
           <div v-for="coluna in colunasVisiveis" :key="coluna.chave" :data-campo="coluna.chave" class="break-words" :class="{ 'col-span-2': coluna.esquerda }">
             <span class="mr-1 text-muted-foreground">{{ coluna.rotulo }}:</span>
-            <span class="whitespace-pre-line">{{ celula(c, coluna.chave) }}</span>
+            <button v-if="coluna.chave === 'pago' && !c.pago_em" type="button" class="btn btn-sm h-7 px-3 py-0" :disabled="!isAdmin" data-acao="pago" @click.stop="abrirPago(c)">Pago</button>
+            <span v-else-if="coluna.chave === 'pagamento' && c.pagamento" class="inline-flex items-center gap-1 align-middle">
+              <span class="[overflow-wrap:anywhere]">{{ rotuloDoPagamento(c.pagamento) }} {{ textoDoPagamento(c.pagamento) }}</span>
+              <CopiarTexto :texto="textoDoPagamento(c.pagamento)" :rotulo="c.pagamento.forma === 'pix' ? 'Copiar a chave PIX' : 'Copiar os dados da conta'" />
+            </span>
+            <template v-else>
+              <span class="whitespace-pre-line">{{ celula(c, coluna.chave) }}</span>
+              <span v-if="coluna.chave === 'observacao' && c.motivo" class="block whitespace-pre-line text-muted-foreground" data-motivo>{{ c.motivo }}</span>
+            </template>
           </div>
         </div>
       </div>
       <div v-if="!carregando && !visiveis.length" class="text-center text-sm text-muted-foreground py-6 border rounded-md">
-        {{ algumFiltro ? 'Nenhuma conta com este filtro.' : 'Nenhuma conta.' }}
+        {{ vazio }}
       </div>
     </div>
+
+    <ContaPagoJanela
+      v-if="pagando"
+      :conta="pagando"
+      :hoje="hojeIso()"
+      :gravando="gravandoPago"
+      :erro="erroPago"
+      @fechar="pagando = null; erroPago = null"
+      @pagar="gravarPago(pagando, $event)"
+      @desfazer="gravarPago(pagando, null)"
+    />
 
     <!-- Incluir / editar -->
     <div

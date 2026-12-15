@@ -12,6 +12,7 @@ Este arquivo é o manual da **IA de Chamado** (`apps/ia-de-chamado/CLAUDE.md`, a
    - **Temu:** a lista de devoluções nem sempre mostra "Resgates em andamento" (306833, 307603). O andamento está na página da devolução e na do pedido: confira nas duas antes de concluir que não há resgate aberto, para não abrir outro.
    - **Mercado Livre:** a consulta abre por `minhas-consultas/detalhe/<nº>`. O endereço `cases/detail/<nº>` do texto falhou (307827, 27/11).
    - **Login caído:** onde o texto manda parar no login, na Temu, Shopee, TikTok Shop e Mercado Livre vale antes uma tentativa por loja por dia com `entrar.py --logar` (`LOGIN-ADSPOWER.md`). CAPTCHA, quebra-cabeça e código continuam sendo de uma pessoa.
+   - **Lembrete de 2 dias:** onde o texto manda conferir na tela ou cobrar a cada lembrete automático (Melhor Envio e os outros), vale o seu manual: lembrete não é pedido; antes da data marcada, `esperar` em uma linha, sem tela e sem cobrança.
    - **Aberturas:** o texto diz uma por rodada. Para você vale o manual: uma por loja por rodada, dentro da sua janela de tela e dos limites da seção 7. O que não couber fica na fila.
 8. **Comandos.** Onde o texto cita um comando dela, o seu é este:
 

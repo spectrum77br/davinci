@@ -9,8 +9,9 @@ aprovadas, TODAS juntas (qualquer uma que falte → fica com a pessoa, com o
    (complemento do Eduardo: "se eu ativar outra loja ela já deve poder enviar
    a nf automaticamente também") —, nas caixas que recebem o anexo (`CAIXAS`:
    chat da Shopee e do TikTok como imagem, pós-venda do ML como PDF; Magalu fora
-   até ter envio de anexo, e a Amazon — que tem, pela pessoa — fora porque nada
-   sai sozinho nela: `PLATAFORMAS_SEM_AUTO`) e com o assunto `nota_fiscal` MARCADO
+   até ter envio de anexo, e a Amazon — que tem, pela pessoa — fora: desde 15/12/2026 o
+   texto do agente sai sozinho nela, mas o arquivo da NF continua com a pessoa, porque ela
+   não está nas `CAIXAS`) e com o assunto `nota_fiscal` MARCADO
    na loja, como todo assunto do automático (`auto_categorias` e
    `auto_agente` do canal — é o que marcar ao ligar uma loja nova).
 2. O cliente pediu a NF de forma CLARA (`pedido_claro`): verbo de pedido ou

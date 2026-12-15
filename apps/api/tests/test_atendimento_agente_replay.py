@@ -580,7 +580,8 @@ _AUTO = {
         ),
         (
             _resultado(),
-            SimpleNamespace(plataforma="amazon", canal="email", dados={}),
+            # A Amazon saiu das plataformas sem automático em 15/12/2026; a Temu (robô) continua.
+            SimpleNamespace(plataforma="temu", canal="pos_venda", dados={}),
             _AUTO,
             replay.PLATAFORMA_SEM_AUTO,
             False,

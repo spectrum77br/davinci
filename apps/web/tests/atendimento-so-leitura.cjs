@@ -239,7 +239,8 @@ const rotas = (secoes) => secoes.flatMap((s) => s.items.map((i) => i.to))
   assert.equal(item.resource, undefined, 'não depende do recurso (fora da tela de Permissões)')
   const posVenda = menuPara(COMUM).find((s) => s.items.some((i) => i.to === '/atendimento'))
   // (M-752, 11/12/2026: "Reembolso" saiu do menu; os reembolsos ficam em Pedidos › Reembolsos.)
-  assert.deepEqual(posVenda.items.map((i) => i.to), ['/devolucoes', '/logistica', '/chamados', '/atendimento'])
+  // (15/12/2026: Devoluções e Logística também saíram do menu.)
+  assert.deepEqual(posVenda.items.map((i) => i.to), ['/chamados', '/atendimento'])
 }
 
 // ------------------------------------------------ stores/auth.ts (o contrato do /me)

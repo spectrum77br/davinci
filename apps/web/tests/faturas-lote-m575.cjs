@@ -108,6 +108,8 @@ const STUBS = {
   SelecaoLoteBarra: componente('../components/SelecaoLoteBarra.vue').comp,
   SelecaoLoteCaixa: componente('../components/SelecaoLoteCaixa.vue').comp,
   SelecaoLoteResultado: componente('../components/SelecaoLoteResultado.vue').comp,
+  CopiarTexto: componente('../components/CopiarTexto.vue').comp,
+  ContaPagoJanela: componente('../components/ContaPagoJanela.vue').comp,
   NuxtLink: { props: ['to'], setup: (p, { slots }) => () => Vue.h('a', { href: p.to }, slots.default?.()) },
 }
 
@@ -275,7 +277,9 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
 
 ;(async () => {
   // ---------------------------------------------------------------- o código
-  assert.doesNotMatch(fonte, /method: 'DELETE'/, 'a tela não chama o DELETE de uma conta')
+  // 15/12/2026: o único DELETE é o que desfaz o Pago.
+  assert.equal((fonte.match(/method: 'DELETE'/g) || []).length, 1)
+  assert.match(fonte, /const url = `\$\{base\}\/\$\{c\.id\}\/pago`[\s\S]{0,220}method: 'DELETE'/, 'a tela não chama o DELETE de uma conta')
   assert.doesNotMatch(fonte, /confirm\(/, 'sem confirm()')
   assert.ok(fonte.includes('const AVISO_DINHEIRO = `Atenção: contas envolvem dinheiro. Confira ${aba.agente.toLowerCase()}, valor e vencimento antes de excluir.`'), 'o aviso da janela')
   for (const t of [AVISO, 'Remover esta conta?', 'Remover as 2 contas selecionadas?', 'Não dá para desfazer.']) assert.doesNotMatch(t, /bling/i, 'texto sem citar o Bling')
@@ -305,7 +309,7 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     const ths = t.$$('table.tabela-padrao thead th')
     assert.equal(ths[0].getAttribute('aria-label'), 'Seleção')
     assert.equal(texto(ths[0]), '', 'cabeçalho vazio')
-    assert.deepEqual(ths.slice(1).map(texto), ['Centro de custo', 'Fornecedor', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
+    assert.deepEqual(ths.slice(1).map(texto), ['Centro de custo', 'Fornecedor', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
     assert.match(ths[2].className, /\btext-left\b/, 'o Fornecedor à esquerda')
     assert.ok(t.linhas().every((tr) => tr.children[0].querySelector('input[data-selecionar]')), 'uma caixinha por linha')
     // "—" sem valor; 12 de 24 sem valor.
@@ -334,10 +338,10 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
   {
     const t = await montar(mundo({ user: ADMIN, n: 1 }))
     const ths = t.$$('table.tabela-padrao thead th')
-    assert.deepEqual(ths.map(texto), ['', 'Valor', 'Fornecedor', 'Vencimento', 'Parcela'])
-    assert.deepEqual(ths.slice(1).map((th) => th.dataset.ordemTh), ['valor', 'agente', 'vencimento', 'parcela'])
+    assert.deepEqual(ths.map(texto), ['', 'Valor', 'Fornecedor', 'PIX / conta', 'Vencimento', 'Parcela', 'Pago'])
+    assert.deepEqual(ths.slice(1).map((th) => th.dataset.ordemTh), ['valor', 'agente', 'pagamento', 'vencimento', 'parcela', 'pago'])
     assert.equal(texto(t.linhas()[0].children[1]), '10,00')
-    assert.deepEqual([...t.cartoes()[0].querySelectorAll('[data-campo]')].map((el) => el.dataset.campo), ['valor', 'agente', 'vencimento', 'parcela'])
+    assert.deepEqual([...t.cartoes()[0].querySelectorAll('[data-campo]')].map((el) => el.dataset.campo), ['valor', 'agente', 'pagamento', 'vencimento', 'parcela', 'pago'])
     t.fechar()
   }
   localStorage.clear()
@@ -474,7 +478,7 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
       await t.clicar(naJanela('[data-acao="cancelar-selecao"]'))
       return aviso && texto(aviso)
     }
-    const FIM = 'ficam livres para entrar em outra conta. Se esta já foi paga, não exclua: daria para pagar de novo.'
+    const FIM = 'ficam livres para entrar em outra conta. Se esta já foi paga, não exclua (daria para pagar de novo): feche e clique em Pago.'
     assert.equal(await comOrigem('manutencao', 'fatura'), `Ao excluir, as peças da Manutenção ${FIM}`)
     assert.equal(await comOrigem('conferencia', 'manutencao'), `Ao excluir, as peças da Manutenção e os envios da Conferência ${FIM}`)
     assert.equal(await comOrigem('devolucao'), `Ao excluir, os pedidos da Devolução ${FIM}`)

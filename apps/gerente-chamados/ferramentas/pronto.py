@@ -31,7 +31,7 @@ import urllib.request
 from pathlib import Path
 
 import tela_fase
-from ler_casos import PASTA, _cfg, _post
+from ler_casos import PASTA, _cfg, _post, manual_do_gerente
 
 BASE = Path(__file__).resolve().parents[1]
 ENTRADA = "fotos e videos subir chamado"  # o mesmo nome que o tela.mjs usa
@@ -124,7 +124,7 @@ def _davinci(cfg: dict[str, str]) -> list[dict]:
         _achados(cfg),
         item("ferramenta", "senha do DaVinci responde", True,
              f"{ia.get('nome')}: {len(ia.get('regras') or [])} regra(s) do manual, "
-             f"{len(ia.get('aprendizado') or [])} correção(ões) da equipe"),
+             f"{len(manual_do_gerente(ia)['correcoes'])} correção(ões) da equipe nas suas decisões"),
         item("chave", "gerente ligado no DaVinci", bool(ia.get("ligada")), "" if ia.get("ligada") else "desligado"),
         item("chave", "guarda dos chamados", bool(ia.get("exclusivo")),
              "" if ia.get("exclusivo") else "é de outro cérebro (a IA de Chamado)"),

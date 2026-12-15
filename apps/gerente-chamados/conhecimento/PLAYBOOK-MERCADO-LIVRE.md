@@ -24,6 +24,7 @@ Pedir "nova revisão" ou "supervisor" depois do passo 3 é o loop (299959: 4 ped
 ## Canal
 
 - Consulta nova: venda › ⋮ › "Preciso de ajuda" › "Ajuda sobre outros tópicos" › "Fale conosco" › assistente › atendimento humano › **E-mail** › formulário. Clicar em E-mail **já cria a consulta**.
+- Abertura de devolução com erro `devolucao_sem_claim` (o ML não tem reclamação aberta para a venda): nunca sai sozinha. Abrir **uma** consulta pelo Fale conosco da conta, com a venda e o rastreio da devolução (303293).
 - A consulta fica "Finalizada" uns 15 minutos depois da 1ª resposta automática, mas a conversa segue nela. **Não abrir outra para o mesmo pedido.** Antes de abrir, olhar `minhas-consultas`.
 - "E-mail não disponível… abriu vários casos… desativamos temporariamente" ou "Você já tem perguntas ativas": a regra da equipe de 09/12 manda abrir pelo **Chat com atendente**, texto uma vez, sem telefone. Vale para **um** caso que não pode esperar. Para o resto da conta, o canal está bloqueado: parar e avisar (regra 8 do anti-loop).
 

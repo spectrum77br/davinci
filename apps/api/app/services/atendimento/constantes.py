@@ -1250,12 +1250,15 @@ def reclamacao_aberta(dados: object) -> bool:
     return isinstance(dados, dict) and bool(dados.get("claim_ids"))
 
 
-# A Amazon não manda para a caixa a resposta dada no Seller Central: o
-# silêncio da caixa não prova que ninguém respondeu. O automático não
-# responde a Amazon sozinho (a sugestão continua indo para a caixa).
 # Temu e AliExpress: nada sai pelo DaVinci (a pessoa responde no Seller
 # Center) — o automático nunca vale para elas.
-PLATAFORMAS_SEM_AUTO = frozenset({"amazon", *PLATAFORMAS_ROBO})
+# A Amazon saiu daqui em 15/12/2026 (o Marco: "temos que liberar a Amazon pro agente do
+# atendimento também responder automaticamente"): com o canal em `auto` e o agente ligado, o
+# rascunho que passa nas travas sai pelo e-mail da conta, como o da pessoa. O motivo de antes (a
+# resposta dada no Seller Central não chegava à caixa: o silêncio não provava que ninguém
+# respondeu) ficou menor desde 08/10/2026 — a cópia do Seller Central entra na conversa quando só
+# uma casa; no empate ela espera a escolha da pessoa, e ali o agente pode responder de novo.
+PLATAFORMAS_SEM_AUTO = frozenset(PLATAFORMAS_ROBO)
 
 
 # ── Resposta automática da loja (Duoke) ───────────────────────────────────
