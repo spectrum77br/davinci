@@ -177,7 +177,7 @@ export function contaPassa(c: ContaDoResumo, layout: LayoutCaixa): boolean {
 export function redePassa(r: RedeDoResumo, layout: LayoutCaixa): boolean {
   return !fora(layout, 'redes', r.rede)
 }
-export function sitePassa(s: SiteDoResumo, layout: LayoutCaixa): boolean {
+export function sitePassa(s: Pick<SiteDoResumo, 'marca'>, layout: LayoutCaixa): boolean {
   return !fora(layout, 'sites', nomeComparavel(s.marca))
 }
 export function zapPassa(z: ZapDoResumo, layout: LayoutCaixa): boolean {
@@ -611,10 +611,13 @@ const blocosMontados = computed<Bloco[]>(() => {
           // O mesmo e-mail em duas marcas: cada linha com a chave dela.
           const chaveDoEmail = usadas.has(x.email) ? `site:${x.email}|${x.marca_id}` : `site:${x.email}`
           usadas.add(x.email)
+          // Cinza = o Atendimento não lê nada deste e-mail: nem o chat do site, nem uma caixa de e-mail
+          // (a sac@7buyers, com as caixas SAC/Admin lidas, não é cinza).
+          const cinza = !x.ligado && !site
           return {
             chave: chaveDoEmail, tipo: 'site_email', texto: x.email,
-            titulo: `${x.email} · ${x.marca}${x.caixa ? ` · caixa ${x.caixa === 'sac' ? 'SAC' : 'Admin'}` : ''}${x.ligado ? '' : '\nCaixa que o Atendimento não lê'}\n${Number(x.nao_lidas_duoke) || 0} mensagem(ns) não lida(s) do cliente`,
-            plataforma: 'site', imagem: null, fundo: null, numero: Number(x.nao_lidas_duoke) || 0, cinza: !x.ligado,
+            titulo: `${x.email} · ${x.marca}${x.caixa ? ` · caixa ${x.caixa === 'sac' ? 'SAC' : 'Admin'}` : ''}${cinza ? '\nCaixa que o Atendimento não lê' : ''}\n${Number(x.nao_lidas_duoke) || 0} mensagem(ns) não lida(s) do cliente`,
+            plataforma: 'site', imagem: null, fundo: null, numero: Number(x.nao_lidas_duoke) || 0, cinza,
             apagada: x.ligado && st.apagada, parcial: x.ligado && st.parcial, status: st.status,
             alvo: x.ligado && x.externo_ref ? { externo_ref: x.externo_ref, plataforma: 'site' } : null,
             emails: site ? emailsDoSite(site) : null, entradas: [], grupos: site ? gruposDoSite(site) : [], site, lojas: ls,

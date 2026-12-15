@@ -111,6 +111,16 @@ async def test_outro_campo_e_null_nao_tiram_caixa(client, db, editor):
         assert await _caixas(db, m.id) == {"sac": "sac@teste1.com.br"}
 
 
+async def test_caixa_antiga_com_sobra_em_volta_fica(client, db, editor):
+    """Uma caixa antiga gravada com tab/quebra de linha em volta: estando na lista, não sai."""
+    m = await _marca(db, "teste1", admin="\tAdmin@teste1.com.br\n")
+    lista = (await client.get(f"/api/marcas/{m.id}")).json()["emails"]
+    assert "admin@teste1.com.br" in lista
+    r = await client.patch(f"/api/marcas/{m.id}", json={"emails": [*lista, "novo@teste1.com.br"]})
+    assert r.status_code == 200, r.text
+    assert await _caixas(db, m.id) == {"admin": "\tAdmin@teste1.com.br\n"}
+
+
 async def test_so_o_sac_das_redes_esvazia_o_campo_e_a_caixa_de_envio_fica(client, db, editor):
     """O caso da charlots de hoje: o SAC das redes é um endereço, a caixa de envio é outro."""
     m = await _marca(db, "teste1", sac_email="sac@redes.com.br", sac="sac@teste1.com.br")

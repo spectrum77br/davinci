@@ -134,8 +134,8 @@ async function montar(o = {}) {
     }
     // O número = a soma dos e-mails: uranyx 1 (o chat), charlots 1 (o e-mail não lido na caixa SAC), 7buyers nada.
     assert.deepEqual([t.vermelhos('7buyers'), t.vermelhos('charlots'), t.vermelhos('uranyx')], [[], ['1'], ['1']])
-    // 7buyers: todos os e-mails cinza, o site cinza; os outros não.
-    assert.deepEqual(['7buyers', 'charlots', 'uranyx'].map((s) => t.botao(s).hasAttribute('data-cinza')), [true, false, false])
+    // Nenhum site cinza: a 7buyers tem as caixas SAC/Admin lidas na sac@7buyers (revisão da M-873).
+    assert.deepEqual(['7buyers', 'charlots', 'uranyx'].map((s) => t.botao(s).hasAttribute('data-cinza')), [false, false, false])
     // O "Todas" é o de antes (só as conversas: 1), não soma o site duas vezes.
     assert.equal(texto(t.el.querySelector('[data-lojas-todas]')), 'Todas1')
     t.app.unmount()
@@ -195,6 +195,16 @@ async function montar(o = {}) {
     assert.deepEqual(caixasDe('site:sac@7buyers.com.br'), ['SAC 5', 'Admin 3'], 'as caixas que estavam na linha "7buyers" do fim')
     assert.deepEqual(t.vermelhos('sac@charlots.com.br'), ['1'])
     assert.ok(t.botao('sac@poofy.com.br').hasAttribute('data-cinza'))
+    // 7buyers: o adm@ (nada lido) cinza; o sac@ com as caixas lidas não (nem a dica "não lê").
+    assert.deepEqual(['adm@7buyers.com.br', 'sac@7buyers.com.br'].map((x) => t.botao(x).hasAttribute('data-cinza')), [true, false])
+    assert.doesNotMatch(t.botao('sac@7buyers.com.br').getAttribute('title'), /não lê/)
+    assert.match(t.botao('adm@7buyers.com.br').getAttribute('title'), /Caixa que o Atendimento não lê/)
+    t.app.unmount()
+  }
+  {
+    // Todos os e-mails cinza (a 7buyers sem as caixas na barra): o site cinza.
+    const t = await montar({ sitesEmail: NA_BARRA.filter((s) => s.site !== '7buyers') })
+    assert.deepEqual(['7buyers', 'charlots', 'uranyx'].map((s) => t.botao(s).hasAttribute('data-cinza')), [true, false, false])
     t.app.unmount()
   }
 

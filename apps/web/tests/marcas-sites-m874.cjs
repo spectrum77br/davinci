@@ -114,7 +114,7 @@ const coluna = (t, nome, c) => [...t.celula(nome, c).querySelectorAll(c === 'ema
     assert.equal(avisos(t).length, 1)
     const [a] = avisos(t)
     assert.equal(texto(a.querySelector('p')), 'sac@uranyx.com.br é a caixa SAC (de onde saem os e-mails da marca). Ao salvar, a marca fica sem caixa SAC · desfazer')
-    assert.equal(texto(a.querySelectorAll('p')[1]), 'É também o e-mail do SAC das redes: fica vazio na Marcas x redes sociais.', 'é também o SAC das redes')
+    assert.equal(texto(a.querySelectorAll('p')[1]), 'É também o e-mail do SAC das redes: fica vazio na Marcas x redes sociais (login das redes sem e-mail próprio, resposta e assinatura dos e-mails da marca, legendas).', 'é também o SAC das redes')
     assert.match(a.className, /text-\[11px\] text-amber-600/, 'laranja, 11px')
     // desfazer: volta
     await t.clicar(a.querySelector('[data-acao="desfazer-caixa"]'))
@@ -157,7 +157,7 @@ const coluna = (t, nome, c) => [...t.celula(nome, c).querySelectorAll(c === 'ema
     await abrir(t, 'charlots')
     assert.deepEqual(lista(t).map((x) => texto(x.querySelector('.text-muted-foreground'))), ['', 'caixa SAC', 'caixa SAC'])
     await t.clicar(lixeira(t, 'sac@poofy.test'))
-    assert.equal(texto(avisos(t)[0].querySelector('p')), 'sac@poofy.test é o e-mail do SAC das redes. Ao salvar, ele fica vazio também na Marcas x redes sociais · desfazer')
+    assert.equal(texto(avisos(t)[0].querySelector('p')), 'sac@poofy.test é o e-mail do SAC das redes. Ao salvar, ele fica vazio na Marcas x redes sociais (login das redes sem e-mail próprio, resposta e assinatura dos e-mails da marca, legendas) · desfazer')
     await t.clicar(lixeira(t, 'sac@charlots.test'))
     assert.deepEqual(avisos(t).map((a) => a.dataset.email), ['sac@charlots.test', 'sac@poofy.test'], 'um aviso por caixa, A–Z')
     assert.equal(avisos(t)[0].querySelectorAll('p').length, 1, 'a caixa de envio que não é o SAC das redes: sem a 2ª linha')
@@ -188,6 +188,26 @@ const coluna = (t, nome, c) => [...t.celula(nome, c).querySelectorAll(c === 'ema
     const patch = t.srv.chamadas.filter(([m]) => m === 'PATCH').at(-1)
     assert.deepEqual(patch[2].emails, ['admin@uranyx.com.br', 'diretoria@uranyx.com.br', 'sac@uranyx.com', 'sac@uranyx.com.br'], 'o que a pessoa não viu fica')
     assert.equal(CAIXAS['m-uranyx'].admin, 'diretoria@uranyx.com.br', 'a caixa nova não saiu')
+    t.app.unmount()
+  }
+  {
+    // Um e-mail tirado SEM aviso vira caixa enquanto a janela está aberta: o Salvar para, o aviso
+    // laranja aparece, e só o 2º Salvar (já com o aviso à vista) tira a caixa.
+    const t = await comUranyx()
+    await abrir(t, 'uranyx')
+    await t.clicar(lixeira(t, 'adm@uranyx.com.br'))
+    assert.equal(avisos(t).length, 0, 'adm@ não era caixa: sem aviso')
+    CAIXAS['m-uranyx'].admin = 'adm@uranyx.com.br'
+    let n = t.srv.chamadas.length
+    await salvar(t)
+    assert.deepEqual(t.novas(n).map(([m]) => m), ['GET'], 'releu e parou: nada gravado')
+    assert.ok(t.el.textContent.includes('A marca mudou enquanto a janela estava aberta: confira o aviso e salve de novo.'))
+    assert.equal(texto(avisos(t)[0].querySelector('p')), 'adm@uranyx.com.br é a caixa Admin (de onde saem os e-mails da marca). Ao salvar, a marca fica sem caixa Admin · desfazer')
+    assert.equal(texto(lista(t).find((d) => d.dataset.email === 'admin@uranyx.com.br')), 'admin@uranyx.com.br', 'a etiqueta "caixa Admin" segue o servidor de agora')
+    n = t.srv.chamadas.length
+    await salvar(t)
+    assert.deepEqual(t.novas(n).map(([m]) => m), ['GET', 'PATCH'])
+    assert.equal(CAIXAS['m-uranyx'].admin, null, 'agora sim: a caixa saiu')
     t.app.unmount()
   }
   {

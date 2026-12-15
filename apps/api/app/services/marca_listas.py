@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Marca, MarcaEmail
@@ -94,23 +94,23 @@ async def tirar_caixas(session: AsyncSession, m: Marca, nova: list[str]) -> list
     marca_emails e esvazia o sac_email. Devolve o que saiu ("admin", "sac", "sac_email"). Não faz
     commit: vai na mesma gravação da lista, e o Histórico anota as duas."""
     tem = {_limpo(e) for e in nova}
-    sairam = (
-        (
-            await session.execute(
-                delete(MarcaEmail)
-                .where(
-                    MarcaEmail.marca_id == m.id,
-                    MarcaEmail.tipo.in_((CAIXA_SAC, CAIXA_ADMIN)),
-                    func.lower(func.trim(MarcaEmail.email)).not_in(sorted(tem)),
-                )
-                .returning(MarcaEmail.tipo)
-                .execution_options(synchronize_session=False)
+    # A comparação é a mesma do resto (_limpo: sem espaço, tab ou quebra de linha, minúsculo): uma
+    # caixa antiga gravada com sobra em volta não sai por engano.
+    linhas = (
+        await session.execute(
+            select(MarcaEmail.id, MarcaEmail.tipo, MarcaEmail.email).where(
+                MarcaEmail.marca_id == m.id, MarcaEmail.tipo.in_((CAIXA_SAC, CAIXA_ADMIN))
             )
         )
-        .scalars()
-        .all()
-    )
-    out = sorted(str(t) for t in sairam)
+    ).all()
+    sairam = [(i, t) for i, t, e in linhas if _limpo(e) not in tem]
+    if sairam:
+        await session.execute(
+            delete(MarcaEmail)
+            .where(MarcaEmail.id.in_([i for i, _ in sairam]))
+            .execution_options(synchronize_session=False)
+        )
+    out = sorted(str(t) for _, t in sairam)
     if _limpo(m.sac_email) and _limpo(m.sac_email) not in tem:
         m.sac_email = None
         out.append("sac_email")

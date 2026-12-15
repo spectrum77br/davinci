@@ -755,10 +755,14 @@ const formEmails = ref<string[]>([])
 const novoEmail = ref('')
 const novoEmailErr = ref<string | null>(null)
 const temListaEmails = computed(() => !!modalEditing.value && modalEditing.value.emails !== undefined)
+// M-874: a marca como o servidor a mandou no último Salvar (o aviso e as etiquetas "caixa" seguem ela);
+// null = a da abertura da janela.
+const marcaDoServidor = ref<MarcaOut | null>(null)
 const linhasFormEmails = computed<EmailDaMarca[]>(() => {
   const m = modalEditing.value
   if (!m) return []
-  const caixas = new Map((m.emails_caixa ?? []).map((e) => [e.email.trim().toLowerCase(), e.caixa]))
+  const base = marcaDoServidor.value ?? m
+  const caixas = new Map((base.emails_caixa ?? []).map((e) => [e.email.trim().toLowerCase(), e.caixa]))
   return emailsDe({ ...m, emails_caixa: undefined, emails: formEmails.value })
     .map((e) => ({ ...e, caixa: caixas.get(e.email) ?? null }))
 })
@@ -769,23 +773,26 @@ const NOME_CAIXA = { sac: 'caixa SAC', admin: 'caixa Admin' } as const
 const caixasTiradas = computed<CaixaTirada[]>(() => {
   const m = modalEditing.value
   if (!m || m.emails === undefined) return []
+  const base = marcaDoServidor.value ?? m
   const fica = new Set(formEmails.value.map((v) => v.trim().toLowerCase()))
+  // Só o que a PESSOA tirou (estava na lista quando a janela abriu); o que outra pessoa incluiu fica.
+  const tinha = new Set(emailsDe(m).map((e) => e.email))
   const out: CaixaTirada[] = []
-  for (const e of emailsDe(m)) {
-    if (fica.has(e.email)) continue
-    const { envio, redes } = oQueSaiJunto(m, e)
+  for (const e of emailsDe(base)) {
+    if (fica.has(e.email) || !tinha.has(e.email)) continue
+    const { envio, redes } = oQueSaiJunto(base, e)
     if (envio.length) {
       const nomes = envio.map((t) => NOME_CAIXA[t]).join(' e a ')
       const sem = envio.map((t) => NOME_CAIXA[t]).join(' e sem ')
       out.push({
         email: e.email,
         texto: `${e.email} é a ${nomes} (de onde saem os e-mails da marca). Ao salvar, a marca fica sem ${sem}`,
-        tambem: redes ? 'É também o e-mail do SAC das redes: fica vazio na Marcas x redes sociais.' : null,
+        tambem: redes ? 'É também o e-mail do SAC das redes: fica vazio na Marcas x redes sociais (login das redes sem e-mail próprio, resposta e assinatura dos e-mails da marca, legendas).' : null,
       })
     } else if (redes) {
       out.push({
         email: e.email,
-        texto: `${e.email} é o e-mail do SAC das redes. Ao salvar, ele fica vazio também na Marcas x redes sociais`,
+        texto: `${e.email} é o e-mail do SAC das redes. Ao salvar, ele fica vazio na Marcas x redes sociais (login das redes sem e-mail próprio, resposta e assinatura dos e-mails da marca, legendas)`,
         tambem: null,
       })
     }
@@ -826,6 +833,7 @@ const mesmaLista = (a: string[], b: string[]) => {
 }
 
 function openEdit(m: MarcaOut) {
+  marcaDoServidor.value = null
   formEmails.value = [...(m.emails ?? [])]
   novoEmail.value = ''
   novoEmailErr.value = null
@@ -850,6 +858,7 @@ function openEdit(m: MarcaOut) {
 function closeModal() {
   showModal.value = false
   modalEditing.value = null
+  marcaDoServidor.value = null
   // Zera a senha ao fechar — nada de plaintext sobrando no estado da tela.
   resetSenhaState()
 }
@@ -923,6 +932,14 @@ async function saveModal() {
       // M-857: a lista E-mail (inteira), só quando mudou. M-874: em cima da lista de agora do servidor.
       if (m.emails !== undefined && !mesmaLista(formEmails.value, m.emails)) {
         const agora = await api<MarcaOut>(`/api/marcas/${m.id}`)
+        // Um e-mail tirado que virou caixa (ou deixou de ser) enquanto a janela estava aberta: o aviso
+        // laranja muda e o Salvar para, para a pessoa ver antes de a caixa sair.
+        const avisoAntes = JSON.stringify(caixasTiradas.value)
+        marcaDoServidor.value = agora
+        if (JSON.stringify(caixasTiradas.value) !== avisoAntes) {
+          saveErr.value = 'A marca mudou enquanto a janela estava aberta: confira o aviso e salve de novo.'
+          return
+        }
         Object.assign(body, corpoEmails(listaComAsMudancas(agora.emails ?? m.emails, m.emails, formEmails.value)))
       }
       const updated = await api<MarcaOut>(`/api/marcas/${m.id}`, { method: 'PATCH', body })
