@@ -1,4 +1,4 @@
-// node tests/atendimento-microfone.cjs — o microfone que escreve (M-891, 14/12/2026).
+// node tests/atendimento-microfone.cjs — o microfone que escreve (M-891 e M-892, 14/12/2026).
 // O dono: "pegar o áudio e transformar ele em escrita, com um botão de microfone". Aqui roda o
 // bloco do setup de verdade (AtendimentoConversa.vue), com gravador, microfone, relógio e API de
 // mentira:
@@ -9,7 +9,10 @@
 //  - o limite de 2 minutos, com aviso;
 //  - trocar de conversa, a caixa sumir ou desmontar: solta o microfone e nada cai em outra caixa,
 //    nem a resposta que chegar depois;
-//  - os avisos de microfone bloqueado, sem microfone e recusa do servidor.
+//  - os avisos de microfone bloqueado, sem microfone e recusa do servidor;
+//  - M-892: sem a chave no servidor, o reconhecimento de voz do navegador — com o
+//    `useSpeechRecognition` de verdade (@vueuse/core) sobre um navegador de mentira, porque o
+//    `isListening` dele cai antes de a última frase chegar.
 // O servidor (a rota e a Groq) está em apps/api/tests/test_atendimento_transcrever_m891.py; o botão
 // desenhado, em atendimento-nao-precisa-rodape.cjs.
 require('./requerer-til.cjs')
@@ -18,6 +21,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 const Vue = require('vue')
+const { useSpeechRecognition } = require('@vueuse/core')
 const { parse } = require('vue/compiler-sfc')
 
 const transpile = (source) => ts.transpileModule(source, {
@@ -44,7 +48,7 @@ const bloco = transpile(setup.slice(a, b))
 
 function montar({
   flags = { transcricao_disponivel: true }, grava = true, texto = '', cursor = null, erroDoMicrofone = null,
-  tipos = ['audio/webm'], canEdit = true,
+  tipos = ['audio/webm'], canEdit = true, comVoz = false,
 } = {}) {
   const props = Vue.reactive({ conversaId: 'c1', ativa: true, canEdit, flags })
   const g = {
@@ -78,6 +82,37 @@ function montar({
       setImmediate(() => { this.ondataavailable?.({ data: new Blob(this.vazio ? [] : ['som']) }); this.onstop?.() })
     }
   }
+  // O reconhecimento do navegador: estoura se ligar ligado; parar (ou abortar) entrega o fim
+  // depois, em outra tarefa, com a última frase antes dele.
+  const vozes = []
+  class SpeechRecognition extends EventTarget {
+    constructor() { super(); this.ligada = false; this.fila = []; this.finais = []; vozes.push(this) }
+    emitir(tipo, dados = {}) {
+      const e = Object.assign(new Event(tipo), dados)
+      this[`on${tipo}`]?.(e)
+      this.dispatchEvent(e)
+    }
+    start() {
+      if (this.ligada) throw new Error('InvalidStateError')
+      this.ligada = true
+      this.finais = []
+      this.emitir('start')
+    }
+    ouvir(...frases) {
+      const resultIndex = this.finais.length
+      this.finais.push(...frases.map(([transcript, isFinal = true]) => Object.assign([{ transcript }], { isFinal })))
+      this.emitir('result', { resultIndex, results: this.finais })
+    }
+    terminar(erro) {
+      if (!this.ligada) return
+      for (const f of this.fila.splice(0)) this.ouvir(f)
+      if (erro) this.emitir('error', { error: erro })
+      this.ligada = false
+      this.emitir('end')
+    }
+    stop() { this.paradas = (this.paradas || 0) + 1; if (this.ligada && !this.muda) setImmediate(() => this.terminar()) }
+    abort() { this.abortada = true; this.fila = []; if (this.ligada && !this.muda) setImmediate(() => this.terminar('aborted')) }
+  }
   const navigator = {
     mediaDevices: {
       getUserMedia: async (pede) => {
@@ -101,13 +136,17 @@ function montar({
       info: (t, l) => avisos.push(['info', t, l]), success: (t) => avisos.push(['ok', t]),
     },
     erroDaApi: P.erroDaApi,
+    useSpeechRecognition: (o) => {
+      assert.deepEqual(o, { lang: 'pt-BR', continuous: true, interimResults: false })
+      return useSpeechRecognition({ ...o, window: comVoz ? { webkitSpeechRecognition: SpeechRecognition } : {} })
+    },
     api: (url, opcoes) => new Promise((resolve, reject) => pedidos.push({ url, ...opcoes, responder: resolve, recusar: reject })),
   }
   const escopo = Vue.effectScope()
-  const r = escopo.run(() => new Function(...Object.keys(nomes), `${bloco}\nreturn { ditado, mostraMicrofone, alternarDitado, pararDitado }`)(...Object.values(nomes)))
+  const r = escopo.run(() => new Function(...Object.keys(nomes), `${bloco}\nreturn { ditado, modoDitado, mostraMicrofone, alternarDitado, pararDitado }`)(...Object.values(nomes)))
   for (const f of aoMontar) f()
   return {
-    ...r, ...g, props, campo, avisos, pedidos, sons, gravadores, relogio, navigator,
+    ...r, ...g, props, campo, avisos, pedidos, sons, gravadores, relogio, navigator, voz: vozes[0],
     desmontar: () => { for (const f of aoDesmontar) f(); escopo.stop() },
     async gravar() { r.alternarDitado(); await tique(); await Vue.nextTick() },
     async parar() { r.alternarDitado(); await tique(); await tique() },
@@ -337,6 +376,162 @@ function montar({
     assert.equal(m.pedidos.length, 0)
     assert.equal(m.avisos[0][1], 'Não ouvi fala no áudio.')
     assert.equal(m.ditado.value, 'parado')
+  }
+
+  // ═════════════════════════ M-892: a voz do navegador, sem a chave no servidor
+  // ───────────────────────── qual dos dois
+  for (const [flags, grava, comVoz, modo] of [
+    [null, true, true, null],
+    [{ transcricao_disponivel: true }, true, true, 'servidor'],
+    [{ transcricao_disponivel: true }, true, false, 'servidor'],
+    [{ transcricao_disponivel: true }, false, true, null],
+    [{ transcricao_disponivel: false }, true, true, 'navegador'],
+    [{ transcricao_disponivel: false }, false, true, 'navegador'],
+    [{ transcricao_disponivel: false }, true, false, null],
+    [{}, true, true, 'navegador'],
+  ]) {
+    const m = montar({ flags, grava, comVoz })
+    const caso = JSON.stringify({ flags, grava, comVoz })
+    assert.equal(m.modoDitado.value, modo, caso)
+    assert.equal(m.mostraMicrofone.value, modo !== null, caso)
+  }
+  const semChave = { flags: { transcricao_disponivel: false }, comVoz: true }
+
+  // ───────────────────────── fala, Parar, e as frases entram no cursor
+  {
+    const m = montar({ ...semChave, texto: 'Olá, Ana. Obrigado!', cursor: 9 })
+    await m.gravar()
+    assert.equal(m.ditado.value, 'gravando')
+    assert.equal(m.voz.ligada, true)
+    assert.equal(m.gravadores.length, 0, 'não grava o áudio')
+    assert.deepEqual([...m.relogio.values()].map((x) => x.ms), [120000], 'o mesmo limite')
+    m.voz.ouvir(['seu pedido'])
+    m.voz.ouvir([' saiu', false])
+    assert.equal(m.texto.value, 'Olá, Ana. Obrigado!', 'nada entra enquanto fala')
+    // A última frase só chega depois do Parar.
+    m.voz.finais.pop()
+    m.voz.fila = [[' saiu hoje']]
+    m.alternarDitado()
+    await Vue.nextTick()
+    assert.equal(m.ditado.value, 'transcrevendo', 'espera a última frase')
+    assert.equal(m.texto.value, 'Olá, Ana. Obrigado!')
+    await tique(); await tique(); await Vue.nextTick()
+    assert.equal(m.texto.value, 'Olá, Ana. seu pedido saiu hoje Obrigado!')
+    assert.equal(m.ditado.value, 'parado')
+    assert.equal(m.campo.focos, 1)
+    assert.equal(m.pedidos.length, 0, 'nada vai ao servidor, nada é enviado')
+    assert.equal(m.relogio.size, 0)
+    assert.deepEqual(m.avisos, [])
+    // De novo, na mesma conversa: só o que for dito agora.
+    await m.gravar()
+    m.voz.ouvir(['até logo'])
+    await m.parar()
+    assert.equal(m.texto.value, 'Olá, Ana. seu pedido saiu hoje até logo Obrigado!')
+  }
+  // O navegador repete um trecho já entregue: entra uma vez.
+  {
+    const m = montar(semChave)
+    await m.gravar()
+    m.voz.ouvir(['bom dia'])
+    m.voz.emitir('result', { resultIndex: 0, results: m.voz.finais })
+    await m.parar()
+    assert.equal(m.texto.value, 'bom dia')
+  }
+  // Parou sozinho (pausa longa): entra o que ouviu.
+  {
+    const m = montar(semChave)
+    await m.gravar()
+    m.voz.ouvir(['um momento'])
+    m.voz.terminar()
+    assert.equal(m.texto.value, 'um momento')
+    assert.equal(m.ditado.value, 'parado')
+    assert.equal(m.relogio.size, 0)
+  }
+  // 2 minutos, e nada ouvido.
+  {
+    const m = montar(semChave)
+    await m.gravar()
+    ;[...m.relogio.values()][0].f()
+    await tique(); await tique()
+    assert.match(m.avisos[0][1], /parou nos 2 minutos/)
+    assert.equal(m.voz.ligada, false)
+    assert.equal(m.avisos[1][1], 'Não ouvi fala no áudio.')
+    assert.equal(m.ditado.value, 'parado')
+  }
+
+  // ───────────────────────── descarte
+  for (const [nome, faz, fica] of descartes) {
+    for (const parado of [false, true]) {
+      const m = montar(semChave)
+      await m.gravar()
+      m.voz.ouvir(['da conversa anterior'])
+      if (parado) {
+        m.alternarDitado()
+        assert.equal(m.ditado.value, 'transcrevendo')
+      }
+      faz(m)
+      await Vue.nextTick()
+      assert.equal(m.ditado.value, 'parado', nome)
+      assert.equal(m.voz.abortada, true, `${nome}: o navegador para de ouvir`)
+      await tique(); await tique(); await Vue.nextTick()
+      assert.equal(m.voz.ligada, false, nome)
+      assert.equal(m.texto.value, fica, `${nome}: nada entra`)
+      assert.equal(m.campo.focos, 0, nome)
+      assert.equal(m.relogio.size, 0, nome)
+      assert.deepEqual(m.avisos, [], nome)
+    }
+  }
+  // Na conversa nova, o microfone volta a funcionar (o navegador já largou a anterior).
+  {
+    const m = montar(semChave)
+    await m.gravar()
+    m.voz.ouvir(['da anterior'])
+    m.props.conversaId = 'c2'
+    await Vue.nextTick(); await tique(); await tique()
+    await m.gravar()
+    m.voz.ouvir(['da nova'])
+    await m.parar()
+    assert.equal(m.texto.value, 'da nova')
+  }
+
+  // ───────────────────────── erros do navegador
+  for (const [erro, aviso] of [
+    ['not-allowed', /microfone está bloqueado/], ['service-not-allowed', /microfone está bloqueado/],
+    ['audio-capture', /Não achei um microfone/], ['no-speech', /^Não ouvi fala no áudio\.$/],
+    ['network', /^O reconhecimento de voz deste navegador não respondeu\.$/],
+    ['language-not-supported', /^O reconhecimento de voz deste navegador não respondeu\.$/],
+  ]) {
+    const m = montar({ ...semChave, texto: 'fica' })
+    await m.gravar()
+    m.voz.terminar(erro)
+    await Vue.nextTick()
+    assert.equal(m.avisos.length, 1, erro)
+    assert.match(m.avisos[0][1], aviso)
+    assert.equal(m.ditado.value, 'parado', erro)
+    assert.equal(m.texto.value, 'fica', erro)
+    assert.equal(m.relogio.size, 0, erro)
+  }
+  // Caiu no meio: avisa, e o que já tinha ouvido entra.
+  {
+    const m = montar(semChave)
+    await m.gravar()
+    m.voz.ouvir(['metade'])
+    m.voz.terminar('network')
+    assert.match(m.avisos[0][1], /não respondeu/)
+    assert.equal(m.texto.value, 'metade')
+    assert.equal(m.ditado.value, 'parado')
+  }
+  // O navegador não respondeu ao Parar: em 10 s a tela desiste, sem ficar presa.
+  {
+    const m = montar(semChave)
+    await m.gravar()
+    m.voz.muda = true
+    await m.parar()
+    assert.equal(m.ditado.value, 'transcrevendo')
+    assert.deepEqual([...m.relogio.values()].map((x) => x.ms), [10000])
+    ;[...m.relogio.values()][0].f()
+    assert.equal(m.ditado.value, 'parado')
+    assert.match(m.avisos[0][1], /não respondeu/)
   }
 
   console.log('ok — atendimento-microfone')

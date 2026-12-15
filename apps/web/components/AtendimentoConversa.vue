@@ -379,7 +379,7 @@ import {
 import { memoriaDaFila, type TelaDaFila } from '~/lib/atendimentoFilaMemoria'
 import { AVISO_RESPOSTA_PUBLICA, perguntaRespostaPublica, type AvaliacoesResposta } from '~/components/AtendimentoAvaliacao.vue'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
-import { onKeyStroke, useMediaQuery } from '@vueuse/core'
+import { onKeyStroke, useMediaQuery, useSpeechRecognition } from '@vueuse/core'
 import { errosDaApi as errosDaGarantia, rotuloDoTipo, type AtendimentoGarantia as AtendimentoDaGarantia, type SituacaoConversa } from '~/lib/garantias'
 import {
   AVISO_MODERACAO_MAGALU,
@@ -3144,6 +3144,8 @@ watch(naoPrecisaComBalao, (v) => { if (!v) balaoNaoPrecisa.value = false })
 // (POST /api/atendimento/transcrever, que não guarda o áudio) e o texto entra
 // onde está o cursor, sem trocar nem apagar nada. Nada é enviado sozinho.
 // AQUI, depois do `modoCaixa`: os watch abaixo leem tudo isto na hora.
+// M-892: sem a chave da Groq, o mesmo botão usa o reconhecimento de voz do
+// navegador (Chrome e Edge; o Firefox não tem, e fica sem o botão).
 const LIMITE_DITADO_MS = 120_000
 const ditado = ref<'parado' | 'gravando' | 'transcrevendo'>('parado')
 // Só no navegador (e só em https): no servidor não há como saber.
@@ -3151,11 +3153,18 @@ const navegadorGrava = ref(false)
 onMounted(() => {
   navegadorGrava.value = typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
 })
+const voz = useSpeechRecognition({ lang: 'pt-BR', continuous: true, interimResults: false })
+// Só depois do /resumo dizer se o servidor transcreve (`flags`).
+const modoDitado = computed<'servidor' | 'navegador' | null>(() => {
+  if (!props.flags) return null
+  if (props.flags.transcricao_disponivel === true) return navegadorGrava.value ? 'servidor' : null
+  return voz.isSupported.value ? 'navegador' : null
+})
 // Com a aba de outra conversa na frente, a caixa (e o Parar) são dela.
 const mostraMicrofone = computed(() =>
   props.ativa !== false && props.canEdit && !observacao.value && podeDigitar.value
   && modoCaixa.value === 'responder' && !respondePorOutra.value
-  && props.flags?.transcricao_disponivel === true && navegadorGrava.value)
+  && modoDitado.value !== null)
 // Muda a cada gravação e a cada descarte: o que chegar de uma vez anterior
 // (o microfone liberado tarde, a resposta do servidor) não entra em caixa nenhuma.
 let vezDoDitado = 0
@@ -3232,6 +3241,49 @@ async function transcreverDitado(vez: number, som: Blob) {
     toasts.error(er.texto, er.motivos)
   }
 }
+// ── o reconhecimento de voz do navegador (M-892) ──
+// `vezDaVoz`: a vez que ele está ouvindo; 0 = livre. Só fica livre no evento
+// `end`, e ligar antes disso dá erro no navegador.
+let vezDaVoz = 0
+let partesDaVoz: string[] = []
+let erroDaVoz = ''
+function ouvirNoNavegador() {
+  if (vezDaVoz) return
+  vezDaVoz = ++vezDoDitado
+  partesDaVoz = []
+  erroDaVoz = ''
+  voz.start()
+  ditado.value = 'gravando'
+  contarLimiteDoDitado()
+}
+// Pela posição: o mesmo trecho entregue de novo não entra duas vezes.
+function aoOuvirVoz(e: any) {
+  for (let i = e.resultIndex; i < e.results.length; i++) {
+    if (e.results[i].isFinal) partesDaVoz[i] = e.results[i][0].transcript.trim()
+  }
+}
+// O fim é o evento `end`, e não o `voz.isListening`: o `voz.stop()` põe o
+// `isListening` em falso na hora, e a última frase ainda está para chegar. O
+// `end` vem depois dela, e também quando o navegador para sozinho ou dá erro.
+function aoPararVoz() {
+  const vez = vezDaVoz
+  vezDaVoz = 0
+  if (vez !== vezDoDitado) return
+  if (fimDoDitado) clearTimeout(fimDoDitado)
+  const fala = partesDaVoz.filter(Boolean).join(' ')
+  if (erroDaVoz === 'not-allowed' || erroDaVoz === 'service-not-allowed') avisarMicrofone('NotAllowedError')
+  else if (erroDaVoz === 'audio-capture') avisarMicrofone('NotFoundError')
+  else if (erroDaVoz && erroDaVoz !== 'no-speech') toasts.error('O reconhecimento de voz deste navegador não respondeu.')
+  else return porDitado(fala)
+  // Deu erro no meio: o que já tinha sido ouvido não se perde.
+  if (fala) porDitado(fala)
+  else ditado.value = 'parado'
+}
+onMounted(() => {
+  voz.recognition?.addEventListener('result', aoOuvirVoz)
+  voz.recognition?.addEventListener('error', (e: any) => { erroDaVoz = e.error })
+  voz.recognition?.addEventListener('end', aoPararVoz)
+})
 // O texto ditado entra no cursor. Com um trecho selecionado, entra depois dele.
 function porDitado(t: string) {
   const fala = t.trim()
@@ -3267,6 +3319,17 @@ function pararDitado(descartar = false) {
     ditadoNaEspera = null
   }
   ditado.value = descartar ? 'parado' : 'transcrevendo'
+  if (vezDaVoz) {
+    voz.stop()
+    // Descartado, o navegador para de ouvir já (ao desmontar, o `voz.stop()`
+    // sozinho não chega a ele). No Parar, espera a última frase até 10 s.
+    if (descartar) voz.recognition?.abort()
+    else fimDoDitado = setTimeout(() => {
+      voz.recognition?.abort()
+      erroDaVoz = erroDaVoz || 'aborted'
+      aoPararVoz()
+    }, 10_000)
+  }
   const g = gravador
   gravador = null
   if (!g) return
@@ -3276,7 +3339,7 @@ function pararDitado(descartar = false) {
 function alternarDitado() {
   if (ditado.value === 'gravando') return pararDitado()
   if (ditado.value !== 'parado' || pedindoMicrofone || caixaPresa.value) return
-  return gravarDitado()
+  return modoDitado.value === 'navegador' ? ouvirNoNavegador() : gravarDitado()
 }
 watch(() => props.conversaId, () => pararDitado(true))
 watch(mostraMicrofone, (v) => { if (!v) pararDitado(true) })
