@@ -8,14 +8,16 @@ A SENHA NUNCA PASSA PELO DAVINCI: ela nasce no computador do agente (`porta.py s
 apps/gerente-porta) e só a digital dela (o sha256) vem para cá. A digital também não volta: a lista
 não a mostra, e o Histórico não guarda o corpo do pedido (`historico/nomes.SEM_CORPO`).
 
-As rotas que o agente usa com a senha: routers/gerente_agente.py.
+As rotas que o agente usa com a senha: routers/gerente_agente.py. Com `api_toda` (Eduardo,
+15/12/2026: "pode liberar ela toda"), a senha entra na API inteira e o gerente ganha um usuário
+administrador com o nome dele, para o Histórico dizer que foi ele (services/gerente_api.py).
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -26,8 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session, is_unique_violation
 from app.deps.auth import require_admin
-from app.models import GerenteAgente, User
-from app.services import gerente_porta
+from app.models import GerenteAgente, User, UserStatus
+from app.services import gerente_api, gerente_porta
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/gerentes-openbot", tags=["gerentes-openbot"])
@@ -48,6 +50,8 @@ AreasEscolhidas = Annotated[list[str], AfterValidator(_areas_validas)]
 class GerenteIn(BaseModel):
     nome: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
     areas: AreasEscolhidas
+    # A API inteira, com aviso antes de cada gravação, em vez de só ler as áreas.
+    api_toda: bool = False
     # O sha256 da senha, em hexadecimal.
     digital: Annotated[
         str, StringConstraints(strip_whitespace=True, to_lower=True, pattern=r"^[0-9a-fA-F]{64}$")
@@ -69,6 +73,7 @@ class GerenteOut(BaseModel):
     id: UUID
     nome: str
     areas: list[str]
+    api_toda: bool
     criado_por: str | None
     created_at: datetime
     last_used_at: datetime | None
@@ -89,6 +94,7 @@ def _out(g: GerenteAgente, criador: User | None) -> GerenteOut:
         id=g.id,
         nome=g.nome,
         areas=list(g.areas),
+        api_toda=g.api_toda,
         criado_por=(criador.name or criador.email) if criador else None,
         created_at=g.created_at,
         last_used_at=g.last_used_at,
@@ -157,8 +163,18 @@ async def criar(body: GerenteIn, session: Sessao, admin: Admin) -> GerenteOut:
     if codigo := await _repetido(session, body.nome, body.digital):
         raise HTTPException(409, detail={"code": codigo})
     g = GerenteAgente(
-        nome=body.nome, areas=body.areas, token_hash=body.digital, created_by=admin.id
+        id=uuid4(),
+        nome=body.nome,
+        areas=body.areas,
+        token_hash=body.digital,
+        api_toda=body.api_toda,
+        created_by=admin.id,
     )
+    if body.api_toda:
+        usuario = gerente_api.usuario_do_gerente(g)
+        session.add(usuario)
+        await session.flush()
+        g.user_id = usuario.id
     session.add(g)
     try:
         await session.commit()
@@ -170,7 +186,13 @@ async def criar(body: GerenteIn, session: Sessao, admin: Admin) -> GerenteOut:
         codigo = await _repetido(session, body.nome, body.digital) or "nome_repetido"
         raise HTTPException(409, detail={"code": codigo}) from e
     await session.refresh(g)
-    logger.info("gerente_agente_criado", id=str(g.id), areas=g.areas, por=str(admin.id))
+    logger.info(
+        "gerente_agente_criado",
+        id=str(g.id),
+        areas=g.areas,
+        api_toda=g.api_toda,
+        por=str(admin.id),
+    )
     return _out(g, admin)
 
 
@@ -190,10 +212,13 @@ async def trocar_areas(
 
 @router.delete("/{gerente_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revogar(gerente_id: UUID, session: Sessao, admin: Admin) -> Response:
-    """Corta a senha na hora. A linha fica (o nome e o último uso); repetir não muda a data."""
+    """Corta a senha na hora. A linha fica (o nome e o último uso); repetir não muda a data. O
+    usuário do gerente da API toda fica suspenso, não apagado: o que ele fez continua com o nome."""
     g, _ = await _gerente(session, gerente_id)
     if g.revoked_at is None:
         g.revoked_at = datetime.now(UTC)
+        if g.user_id and (usuario := await session.get(User, g.user_id)):
+            usuario.status = UserStatus.SUSPENDED
         await session.commit()
         logger.info("gerente_agente_revogado", id=str(g.id), por=str(admin.id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,0 +1,385 @@
+"""A API toda do DaVinci para o Gerentão (Eduardo, 15/12/2026: "pode liberar ela toda").
+
+O que estas travas protegem: só o gerente cadastrado com `api_toda` entra nas rotas de pessoa;
+senha, acesso e pagamento ficam fechados; nenhuma gravação passa sem o aviso, o código daquela ação
+exata e o motivo; e o que ele faz fica no Histórico com o nome dele."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import pkgutil
+import re
+from datetime import UTC, datetime
+from urllib.parse import quote
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.models import GerenteAgente, HistoricoEvento, Segment, User, UserRole, UserStatus
+from app.security.jwt import issue_session_token
+from app.services import gerente_api, gerente_regras
+
+SENHA = "t" * 64
+MOTIVO = "O Eduardo pediu no chat de hoje"
+
+
+def _digital(senha: str) -> str:
+    return hashlib.sha256(senha.encode()).hexdigest()
+
+
+class _RedisDeMentira:
+    def __init__(self):
+        self.usados: set[str] = set()
+
+    async def set(self, chave, _valor, ex=None, nx=False):
+        assert ex and nx
+        if chave in self.usados:
+            return None
+        self.usados.add(chave)
+        return True
+
+
+@pytest.fixture
+def redis_falso(monkeypatch):
+    import app.redis_client as rc
+
+    falso = _RedisDeMentira()
+    monkeypatch.setattr(rc, "redis", falso)
+    return falso
+
+
+@pytest.fixture
+async def gerentao(db, redis_falso):
+    g = GerenteAgente(
+        id=uuid4(),
+        nome="Gerentão",
+        areas=["vendas"],
+        token_hash=_digital(SENHA),
+        api_toda=True,
+        last_used_at=datetime.now(UTC),
+    )
+    u = gerente_api.usuario_do_gerente(g)
+    db.add(u)
+    await db.flush()
+    g.user_id = u.id
+    db.add(g)
+    await db.commit()
+    return g
+
+
+def _h(**mais) -> dict[str, str]:
+    return {"X-Gerente-Token": SENHA, **mais}
+
+
+async def _gravar(client, metodo, url, motivo=MOTIVO, **kw):
+    """As duas chamadas: o aviso e a gravação confirmada."""
+    aviso = await client.request(metodo, url, headers=_h(), **kw)
+    assert aviso.status_code == 428, aviso.text
+    codigo = aviso.json()["detail"]["confirmacao"]
+    return await client.request(
+        metodo,
+        url,
+        headers=_h(**{"X-Gerente-Confirma": codigo, "X-Gerente-Motivo": quote(motivo)}),
+        **kw,
+    )
+
+
+# ================================================================ quem entra
+
+
+async def test_le_as_rotas_de_pessoa_como_administrador(client, gerentao):
+    r = await client.get("/api/users", headers=_h())
+    assert r.status_code == 200, r.text
+    assert (await client.get("/api/users")).status_code == 401  # sem senha, como sempre
+
+
+async def test_so_o_de_api_toda_entra_e_o_de_area_continua_so_lendo(client, db, gerentao):
+    db.add(GerenteAgente(nome="Pedidos", areas=["pedidos"], token_hash=_digital("p" * 64)))
+    await db.commit()
+    h = {"X-Gerente-Token": "p" * 64}
+    r = await client.get("/api/users", headers=h)
+    assert (r.status_code, r.json()["detail"]["code"]) == (403, "so_leitura_das_areas")
+    assert (await client.get("/api/gerente-agente/eu", headers=h)).json()["api_toda"] is False
+    assert (await client.get("/api/gerente-agente/eu", headers=_h())).json()["api_toda"] is True
+
+
+async def test_senha_errada_revogada_ou_usuario_cortado_nao_entra(client, db, gerentao):
+    assert (await client.get("/api/users", headers={"X-Gerente-Token": "x"})).status_code == 401
+    assert (await client.get("/api/users", headers={"X-Gerente-Token": ""})).status_code == 401
+    u = await db.get(User, gerentao.user_id)
+    u.status = UserStatus.SUSPENDED
+    await db.commit()
+    assert (await client.get("/api/users", headers=_h())).status_code == 401
+    u.status = UserStatus.ACTIVE
+    gerentao.revoked_at = datetime.now(UTC)
+    await db.commit()
+    assert (await client.get("/api/users", headers=_h())).status_code == 401
+
+
+async def test_senha_errada_nao_cai_no_cookie_de_quem_esta_logado(client, make_user, gerentao):
+    adm = await make_user(email="dono@x.com", role=UserRole.ADMIN, status=UserStatus.ACTIVE)
+    token, _exp, _jti = issue_session_token(sub=adm.open_id, role="admin")
+    cookies = {get_settings().cookie_name: token}
+    assert (await client.get("/api/users", cookies=cookies)).status_code == 200
+    r = await client.get("/api/users", cookies=cookies, headers={"X-Gerente-Token": "x"})
+    assert r.status_code == 401
+
+
+async def test_o_usuario_do_gerente_nao_entra_pela_tela(client, db, gerentao):
+    u = await db.get(User, gerentao.user_id)
+    token, _exp, _jti = issue_session_token(sub=u.open_id, role="admin")
+    client.cookies.clear()
+    r = await client.get("/api/users", cookies={get_settings().cookie_name: token})
+    assert r.status_code == 401
+
+
+# ================================================================ o aviso antes de gravar
+
+
+async def test_gravar_avisa_primeiro_e_so_grava_confirmado(client, db, gerentao):
+    corpo = {"name": "segmento da IA"}
+    r = await client.post("/api/segments", headers=_h(), json=corpo)
+    d = r.json()["detail"]
+    assert (r.status_code, d["code"], d["acao"]) == (428, "confirme_antes", "POST /api/segments")
+    assert gerente_regras.GERAIS[0] in d["cuidados"]
+    assert (await db.execute(select(Segment).where(Segment.name == corpo["name"]))).first() is None
+
+    h = _h(**{"X-Gerente-Confirma": d["confirmacao"]})
+    r = await client.post("/api/segments", headers=h, json=corpo)
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "motivo_obrigatorio")
+
+    h["X-Gerente-Motivo"] = quote(MOTIVO)
+    r = await client.post("/api/segments", headers=h, json=corpo)
+    assert r.status_code in (200, 201), r.text
+    # o mesmo código não grava de novo
+    r = await client.post("/api/segments", headers=h, json=corpo)
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "confirmacao_usada")
+
+
+async def test_o_codigo_so_vale_para_a_mesma_acao(client, gerentao, monkeypatch):
+    r = await client.post("/api/segments", headers=_h(), json={"name": "um"})
+    h = _h(
+        **{
+            "X-Gerente-Confirma": r.json()["detail"]["confirmacao"],
+            "X-Gerente-Motivo": quote(MOTIVO),
+        }
+    )
+    for url, corpo in (("/api/segments", {"name": "dois"}), ("/api/segments?x=1", {"name": "um"})):
+        r = await client.post(url, headers=h, json=corpo)
+        assert (r.status_code, r.json()["detail"]["code"]) == (428, "confirmacao_nao_vale"), url
+    agora = gerente_api.time.time
+    monkeypatch.setattr(gerente_api.time, "time", lambda: agora() + gerente_api.VALE_SEGUNDOS + 5)
+    r = await client.post("/api/segments", headers=h, json={"name": "um"})
+    assert r.json()["detail"]["code"] == "confirmacao_nao_vale"
+
+
+async def test_codigo_torto_nao_derruba(client, gerentao):
+    for codigo in ("x", ".", "1.", "9" * 400 + ".a", "²." + "a" * 32, "-1.a"):
+        h = _h(**{"X-Gerente-Confirma": codigo.encode("utf-8")})
+        r = await client.post("/api/segments", headers=h, json={"name": "um"})
+        assert r.status_code == 428, codigo[:20]
+
+
+async def test_sem_redis_nao_grava(client, gerentao, monkeypatch):
+    import app.redis_client as rc
+
+    class _Fora:
+        async def set(self, *_a, **_k):
+            raise ConnectionError
+
+    monkeypatch.setattr(rc, "redis", _Fora())
+    r = await _gravar(client, "POST", "/api/segments", json={"name": "um"})
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "sem_conferencia_agora")
+
+
+async def test_fica_no_historico_com_o_nome_e_o_motivo(client, db, gerentao):
+    r = await _gravar(client, "POST", "/api/segments", json={"name": "da IA"})
+    assert r.status_code in (200, 201), r.text
+    r = await _gravar(client, "DELETE", f"/api/segments/{uuid4()}")  # não existe: também fica
+    assert r.status_code == 404, r.text
+    eventos = (
+        (await db.execute(select(HistoricoEvento).order_by(HistoricoEvento.id))).scalars().all()
+    )
+    assert [(e.ator_nome, e.via, e.metodo) for e in eventos] == [
+        ("Gerentão", "gerente", "POST"),
+        ("Gerentão", "gerente", "DELETE"),
+    ]
+    assert all(e.corpo["_motivo_do_gerente"] == MOTIVO for e in eventos)
+
+
+# ================================================================ só do Eduardo
+
+
+async def test_campo_de_senha_ou_de_banco_e_recusado_em_qualquer_rota(client, gerentao):
+    async def _codigo(**kw):
+        r = await client.post("/api/segments", headers=_h(), **kw)
+        return r.status_code, r.json()["detail"]["code"], r.json()["detail"].get("campo")
+
+    for corpo, campo in (
+        ({"name": "x", "password": "y"}, "password"),
+        ({"name": "x", "itens": [{"a": {"senha": None}}]}, "senha"),
+        ({"pagamento": {"chave_pix": ""}}, "chave_pix"),
+        ({"pagamento": {"banco": "001", "conta": "1"}}, "conta"),
+    ):
+        assert await _codigo(json=corpo) == (403, "campo_so_do_eduardo", campo), corpo
+    assert (await _codigo(content=b'{"password": "y"}'))[2] == "password"  # sem content-type
+    assert (await _codigo(data={"pin": "123456"}))[2] == "pin"
+    assert (await _codigo(params={"access_token": "z"}, json={}))[2] == "access_token"
+    r = await client.patch(
+        f"/api/financeiro/agentes/fornecedor/{uuid4()}", headers=_h(), json={"conta": "1"}
+    )
+    assert (r.status_code, r.json()["detail"]["campo"]) == (403, "conta")
+    # fora do financeiro, "conta" sozinha é a conta da loja, não a do banco
+    assert (await _codigo(json={"name": "x", "conta": "kia"}))[1] == "confirme_antes"
+
+
+MARKETING = tuple(f"{m} /api/marketing/" for m in ("GET", "POST", "PUT", "PATCH", "DELETE"))
+
+
+@pytest.mark.parametrize("rota", sorted(gerente_regras.BLOQUEADAS))
+async def test_rota_so_do_eduardo_responde_403(client, gerentao, rota):
+    metodo, caminho = rota.split(" ", 1)
+    url = re.sub(r"\{[^}]+\}", str(uuid4()), caminho)
+    r = await client.request(metodo, url, headers=_h())
+    if rota.startswith(MARKETING):
+        # fora do ar no teste (ENABLE_MARKETING), mas a tabela já decide
+        assert gerente_regras.bloqueio(metodo, url)
+        return
+    codigo = r.json()["detail"]["code"]
+    # Empresas e Emissão de Serviço pedem a segunda senha antes do login
+    assert codigo == "so_o_eduardo" or (r.status_code, codigo[-7:]) == (401, "_locked"), r.text
+    # com a barra no fim, ou o mesmo 403, ou o desvio para o endereço sem ela
+    assert (await client.request(metodo, url + "/", headers=_h())).status_code in (307, 403, 404)
+
+
+async def test_endereco_com_quebra_de_linha_nao_passa_da_trava(client, gerentao):
+    r = await client.post(f"/api/users/{uuid4()}/password%0A", headers=_h(), json={})
+    assert r.status_code in (400, 403, 404), r.text
+
+
+# ================================================================ as tabelas e a API de verdade
+
+
+def _rotas_de_pessoa() -> dict[str, str]:
+    """{"POST /api/x/{id}": nome da função} de toda rota que passa pelo login de pessoa, com as do
+    Marketing, que o `main` só monta com ENABLE_MARKETING (ligado em produção)."""
+    from fastapi.routing import APIRoute
+
+    from app import routers
+    from app.main import app
+
+    marketing = [
+        modulo.router
+        for m in pkgutil.iter_modules(routers.__path__)
+        if m.name.startswith(("marketing", "portal"))
+        and hasattr(modulo := importlib.import_module(f"app.routers.{m.name}"), "router")
+    ]
+
+    def _todas(rotas):
+        for r in rotas:
+            if isinstance(r, APIRoute):
+                yield r
+            elif hasattr(r, "original_router"):  # o FastAPI novo guarda o roteador incluído
+                yield from _todas(r.original_router.routes)
+
+    def _usa_login(dep) -> bool:
+        return any(
+            getattr(d.call, "__name__", "") == "get_current_user" or _usa_login(d)
+            for d in dep.dependencies
+        )
+
+    return {
+        f"{m} {r.path}": r.endpoint.__name__
+        for r in _todas([*app.routes, *(r for m in marketing for r in m.routes)])
+        if _usa_login(r.dependant)
+        for m in r.methods
+    }
+
+
+def test_toda_rota_das_tabelas_existe():
+    rotas = _rotas_de_pessoa()
+    assert len(rotas) > 1000
+    escritas = {
+        *gerente_regras.BLOQUEADAS,
+        *gerente_regras.CUIDADOS,
+        *gerente_regras.LEITURAS_QUE_GRAVAM,
+        *gerente_regras.CONFERIDAS,
+    }
+    assert sorted(escritas - set(rotas)) == []
+    assert not set(gerente_regras.BLOQUEADAS) & set(gerente_regras.CUIDADOS)
+    assert not set(gerente_regras.BLOQUEADAS) & gerente_regras.CONFERIDAS
+
+
+SUSPEITA = re.compile(
+    r"senha|password|login|credencia|token|secret|segredo|api.?key|chave|unlock|certificate"
+    r"|permiss|acesso|/grupos|conector|/users|proxy|cookie|totp|pin\b|comprar|checkout|pagar"
+    r"|refund|carteira|recarga",
+    re.I,
+)
+
+
+def test_rota_nova_com_cara_de_senha_acesso_ou_pagamento_precisa_de_decisao():
+    """Falhou aqui? A rota nova é só do Eduardo (BLOQUEADAS), tem aviso próprio (CUIDADOS) ou foi
+    olhada e é comum (CONFERIDAS)."""
+    sem_decisao = [
+        f"{rota} ({funcao})"
+        for rota, funcao in sorted(_rotas_de_pessoa().items())
+        if SUSPEITA.search(f"{rota} {funcao}")
+        and rota not in gerente_regras.BLOQUEADAS
+        and rota not in gerente_regras.CUIDADOS
+        and rota not in gerente_regras.CONFERIDAS
+    ]
+    assert sem_decisao == []
+
+
+# ================================================================ o cadastro
+
+
+async def _admin(make_user):
+    adm = await make_user(email="dono@x.com", role=UserRole.ADMIN, status=UserStatus.ACTIVE)
+    token, _exp, _jti = issue_session_token(sub=adm.open_id, role="admin")
+    return {get_settings().cookie_name: token}
+
+
+async def test_cadastrar_com_api_toda_cria_o_usuario_e_revogar_suspende(
+    client, db, make_user, redis_falso
+):
+    cookies = await _admin(make_user)
+    corpo = {"nome": "Gerentão", "areas": ["vendas"], "digital": _digital(SENHA), "api_toda": True}
+    r = await client.post("/api/gerentes-openbot", json=corpo, cookies=cookies)
+    assert r.status_code == 201, r.text
+    assert r.json()["api_toda"] is True
+    client.cookies.clear()
+    assert (await client.get("/api/users", headers=_h())).status_code == 200
+    u = (await db.execute(select(User).where(User.open_id.like("gerente:%")))).scalar_one()
+    assert (u.name, u.role, u.password_hash) == ("Gerentão", UserRole.ADMIN, None)
+    assert u.email.endswith(f"@{gerente_api.DOMINIO}")
+
+    url = f"/api/gerentes-openbot/{r.json()['id']}"
+    assert (await client.delete(url, cookies=cookies)).status_code == 204
+    client.cookies.clear()
+    assert (await client.get("/api/users", headers=_h())).status_code == 401
+    await db.refresh(u)
+    assert u.status == UserStatus.SUSPENDED
+    # o nome volta a valer, com senha e usuário novos
+    r = await client.post(
+        "/api/gerentes-openbot", json={**corpo, "digital": _digital("n" * 64)}, cookies=cookies
+    )
+    assert r.status_code == 201, r.text
+
+
+async def test_sem_api_toda_nao_cria_usuario(client, db, make_user):
+    cookies = await _admin(make_user)
+    corpo = {"nome": "Pedidos", "areas": ["pedidos"], "digital": _digital("p" * 64)}
+    r = await client.post("/api/gerentes-openbot", json=corpo, cookies=cookies)
+    assert (r.status_code, r.json()["api_toda"]) == (201, False)
+    assert (await db.execute(select(User).where(User.open_id.like("gerente:%")))).first() is None
+
+
+async def test_o_gerente_le_as_regras(client, gerentao):
+    m = (await client.get("/api/gerente-agente/regras", headers=_h())).json()
+    assert m["gerais"] == list(gerente_regras.GERAIS)
+    assert len(m["so_o_eduardo"]) == len(gerente_regras.BLOQUEADAS)

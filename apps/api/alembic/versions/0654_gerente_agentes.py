@@ -4,7 +4,8 @@ Eduardo, 14/12/2026: porta de leitura dos gerentes do OpenBot. Cada gerente lê,
 o que é das áreas dele: ocorrências dos robôs, trabalhos que falharam, alertas, Tarefas e Resumo.
 
 ESTRUTURA (só uma tabela nova, vazia): `gerente_agentes`, uma linha por senha (o nome, único entre
-os gerentes ativos, as áreas que ela lê e a digital sha256 da senha, única em tudo). `created_by` =
+os gerentes ativos, as áreas que ela lê e a digital sha256 da senha, única em tudo). `api_toda` =
+a senha entra na API inteira, como o usuário `user_id` (Eduardo, 15/12/2026). `created_by` =
 o administrador que cadastrou (ON DELETE SET NULL: a pessoa apagada não derruba o gerente). Nada do
 que existe lê esta tabela e o código de antes não a usa.
 
@@ -43,6 +44,17 @@ def upgrade() -> None:
         sa.Column("nome", sa.Text(), nullable=False),
         sa.Column("areas", postgresql.ARRAY(sa.Text()), nullable=False),
         sa.Column("token_hash", sa.Text(), nullable=False),
+        sa.Column("api_toda", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+        sa.Column(
+            "user_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey(
+                f"{SCHEMA}.users.id",
+                ondelete="SET NULL",
+                name=op.f(f"fk_{TABELA}_user_id_users"),
+            ),
+            nullable=True,
+        ),
         sa.Column(
             "created_by",
             postgresql.UUID(as_uuid=True),

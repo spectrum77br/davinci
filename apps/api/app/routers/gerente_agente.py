@@ -7,32 +7,25 @@ falharam, os alertas do sino e as Tarefas e o Resumo do Gerente.
 SÓ LEITURA: aqui só entra GET, e nenhuma rota muda o banco (o único registro é o carimbo do último
 uso da senha). A senha vai no cabeçalho `X-Gerente-Token` e é de uma tabela própria
 (`gerente_agentes`): nenhuma outra senha do DaVinci entra aqui (nem a do cérebro, nem a do
-faturador), e esta não entra em nenhuma outra rota. O cadastro está em routers/gerentes_openbot.py.
+faturador). Só a do gerente com a API toda (`api_toda`, o Gerentão) entra também nas rotas de
+pessoa, com aviso antes de gravar (services/gerente_api.py). O cadastro está em
+routers/gerentes_openbot.py.
 
 De quem é cada coisa, a máscara dos textos e as consultas: services/gerente_porta.py.
 """
 
 from __future__ import annotations
 
-import hashlib
-from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-import structlog
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.models import GerenteAgente
-from app.services import gerente_porta
-from app.services.rate_limit import RateLimitError, sliding_window_check
+from app.services import gerente_api, gerente_porta, gerente_regras
 
-logger = structlog.get_logger()
 router = APIRouter(prefix="/api/gerente-agente", tags=["gerente-agente"])
-
-CARIMBO = timedelta(minutes=1)  # o último uso da senha: no máximo uma escrita por minuto
-CHAMADAS_POR_MINUTO = 120  # por gerente
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 
@@ -41,38 +34,8 @@ async def _agente(
     session: Sessao,
     x_gerente_token: Annotated[str | None, Header(alias="X-Gerente-Token")] = None,
 ) -> GerenteAgente:
-    """O gerente dono da senha: vazia, errada ou revogada = 401. Depois, o limite de chamadas (o
-    Redis fora do ar não fecha a porta: ela existe para ver o que está com problema)."""
-    token = (x_gerente_token or "").strip()
-    row = None
-    if token:
-        row = (
-            await session.execute(
-                select(GerenteAgente).where(
-                    GerenteAgente.token_hash == hashlib.sha256(token.encode()).hexdigest(),
-                    GerenteAgente.revoked_at.is_(None),
-                )
-            )
-        ).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(401, detail={"code": "gerente_agente_unauthorized"})
-    agora = datetime.now(UTC)
-    if row.last_used_at is None or row.last_used_at < agora - CARIMBO:
-        row.last_used_at = agora
-        await session.commit()
-    try:
-        await sliding_window_check(
-            key=f"gerente-agente:rl:{row.id}", limit=CHAMADAS_POR_MINUTO, window_seconds=60
-        )
-    except RateLimitError as e:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={"code": "muitas_chamadas"},
-            headers={"Retry-After": str(e.retry_after)},
-        ) from e
-    except Exception as e:  # noqa: BLE001
-        logger.warning("gerente_agente_limite_sem_redis", err=type(e).__name__)
-    return row
+    """O gerente dono da senha (401 se não vale, 429 se chama demais)."""
+    return await gerente_api.agente_da_senha(session, x_gerente_token)
 
 
 Agente = Annotated[GerenteAgente, Depends(_agente)]
@@ -101,6 +64,7 @@ async def eu(agente: Agente, session: Sessao) -> dict[str, Any]:
     robos = await gerente_porta.robos_das_areas(session, areas)
     return {
         "nome": agente.nome,
+        "api_toda": agente.api_toda,
         "areas": gerente_porta.areas_out(areas),
         "robos": [
             {"chave": r.chave, "nome": r.nome, "area": gerente_porta.area_do_robo(r.chave)}
@@ -108,6 +72,12 @@ async def eu(agente: Agente, session: Sessao) -> dict[str, Any]:
         ],
         "agora": gerente_porta.agora_iso(),
     }
+
+
+@router.get("/regras")
+async def regras(_agente: Agente) -> dict[str, Any]:
+    """As regras do Eduardo, o que é só dele e os cuidados de cada rota que grava."""
+    return gerente_regras.manual()
 
 
 @router.get("/ocorrencias")

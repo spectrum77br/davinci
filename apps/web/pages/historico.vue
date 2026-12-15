@@ -46,7 +46,7 @@ type Evento = {
   itens: string | null
   alteracoes: Alteracao[]
 }
-type Detalhe = Evento & { pagina: string | null; caminho: string; ip: string | null; corpo: unknown }
+type Detalhe = Evento & { pagina: string | null; caminho: string; ip: string | null; corpo: unknown; motivo?: string | null }
 type Pessoa = { id: string; nome: string }
 type PessoaAcesso = {
   id: string; nome: string; liberado: boolean; pode_gerenciar: boolean; situacao: string | null
@@ -389,6 +389,7 @@ async function mudarAcesso(p: PessoaAcesso, ev: Event) {
             <td class="px-3 py-2.5 whitespace-nowrap">
               {{ e.ator || '—' }}
               <span v-if="e.via === 'claude'" class="pill-muted ml-1" title="Pelo Claude conectado, em nome desta pessoa">via Claude</span>
+              <span v-else-if="e.via === 'gerente'" class="pill-muted ml-1" title="Um gerente do OpenBot, com a senha dele">IA</span>
             </td>
             <td class="px-3 py-2.5 whitespace-nowrap">{{ e.tela || '—' }}</td>
             <td class="px-3 py-2.5 text-left">
@@ -431,11 +432,12 @@ async function mudarAcesso(p: PessoaAcesso, ev: Event) {
             <div class="min-w-0">
               <h2 class="text-lg font-semibold">{{ detalhe ? oQue(detalhe) : 'Abrindo…' }}</h2>
               <p v-if="detalhe" class="text-sm text-muted-foreground">
-                {{ detalhe.ator || '—' }}<span v-if="detalhe.via === 'claude'"> (via Claude)</span>
+                {{ detalhe.ator || '—' }}<span v-if="detalhe.via === 'claude'"> (via Claude)</span><span v-else-if="detalhe.via === 'gerente'"> (IA)</span>
                 · {{ fmtCompleta(detalhe.criado_em) }} · {{ detalhe.tela || '—' }}
               </p>
+              <p v-if="detalhe?.motivo" class="mt-1 text-sm" data-motivo>Motivo: {{ detalhe.motivo }}</p>
               <p v-if="detalhe && detalhe.status >= 400" class="mt-1 text-sm text-amber-700">
-                A ação terminou com erro, mas as mudanças abaixo chegaram a ser gravadas.
+                {{ detalhe.alteracoes.length ? 'A ação terminou com erro, mas as mudanças abaixo chegaram a ser gravadas.' : 'A ação terminou com erro.' }}
               </p>
             </div>
             <button class="ml-auto rounded p-1 hover:bg-muted" title="Fechar" @click="fecharDetalhe"><X class="size-5" /></button>

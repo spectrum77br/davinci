@@ -10,12 +10,17 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 // A senha NUNCA passa por aqui: ela nasce no Mac mini, com "porta.py senha", fica no .env da pasta do gerente e só
 // a digital dela (o sha256, 64 letras e números) vem para o cadastro. A senha também tem 64 letras, então é fácil
 // colar a errada: o campo da digital se apaga sozinho quando o que entrou não é uma digital, e nada é enviado.
+//
+// 15/12/2026, Eduardo: "pode liberar ela toda". Quem é cadastrado com "API toda" (o Gerentão) lê e muda o DaVinci
+// como administrador; o servidor avisa antes de cada gravação e deixa senha, acesso e pagamento só com o Eduardo
+// (services/gerente_api.py). O acesso não muda depois: para trocar, revoga e cadastra de novo.
 
 type Area = { chave: string; rotulo: string }
 type Gerente = {
   id: string
   nome: string
   areas: string[]
+  api_toda: boolean
   criado_por: string | null
   created_at: string
   last_used_at: string | null
@@ -80,7 +85,9 @@ async function carregar() {
 }
 
 // ---------------------------------------------------------------- novo gerente
-const novo = ref<{ nome: string; areas: string[]; digital: string }>({ nome: '', areas: [], digital: '' })
+type Novo = { nome: string; areas: string[]; digital: string; apiToda: boolean }
+const emBranco = (): Novo => ({ nome: '', areas: [], digital: '', apiToda: false })
+const novo = ref<Novo>(emBranco())
 const EH_DIGITAL = /^[0-9a-f]{64}$/
 
 // Aceita a linha inteira que o porta.py mostra ("digital (sha256): …"): vale a última palavra.
@@ -100,7 +107,7 @@ function lerDigital(ev: Event) {
 
 function faltaNoNovo(): string | null {
   if (!novo.value.nome.trim()) return 'Escreva o nome do gerente.'
-  if (!novo.value.areas.length) return 'Marque ao menos uma área.'
+  if (!novo.value.apiToda && !novo.value.areas.length) return 'Marque ao menos uma área.'
   if (!EH_DIGITAL.test(novo.value.digital)) {
     return `A digital tem 64 letras e números (0 a 9 e "a" a "f")${novo.value.digital ? `; aqui há ${novo.value.digital.length}` : ''}. Ela aparece no Mac mini quando você roda o comando acima com a pasta do gerente.`
   }
@@ -111,14 +118,21 @@ async function criar() {
   if (ocupado.value) return
   erroNovo.value = faltaNoNovo()
   if (erroNovo.value) return
+  const nome = novo.value.nome.trim()
+  if (novo.value.apiToda && !confirm(`Liberar a API toda para "${nome}"? Ele vai poder ler e mudar o DaVinci como administrador. Senhas, acessos e pagamentos continuam só com você.`)) return
   ocupado.value = 'novo'
   erro.value = null
   try {
     await api('/api/gerentes-openbot', {
       method: 'POST',
-      body: { nome: novo.value.nome.trim(), areas: naOrdem(novo.value.areas), digital: novo.value.digital },
+      body: {
+        nome,
+        areas: novo.value.apiToda ? areas.value.map(a => a.chave) : naOrdem(novo.value.areas),
+        digital: novo.value.digital,
+        api_toda: novo.value.apiToda,
+      },
     })
-    novo.value = { nome: '', areas: [], digital: '' }
+    novo.value = emBranco()
     await carregar()
   } catch (e: any) {
     erroNovo.value = motivo(e, 'Não deu para cadastrar o gerente. Tente de novo.')
@@ -164,7 +178,7 @@ const salvarAreas = (g: Gerente) =>
     api(`/api/gerentes-openbot/${g.id}`, { method: 'PATCH', body: { areas: naOrdem(rascunhos.value[g.id]) } }))
 
 function revogar(g: Gerente) {
-  if (!confirm(`Revogar a senha do gerente "${g.nome}"? Ele para de ler o DaVinci na hora, e essa senha não volta a valer.`)) return
+  if (!confirm(`Revogar a senha do gerente "${g.nome}"? Ele perde o acesso ao DaVinci na hora, e essa senha não volta a valer.`)) return
   return naLinha(g, 'não deu para revogar. Tente de novo.', () => api(`/api/gerentes-openbot/${g.id}`, { method: 'DELETE' }))
 }
 
@@ -221,8 +235,8 @@ onBeforeUnmount(() => {
       </div>
       <div class="text-sm text-muted-foreground space-y-1">
         <p>
-          Cada gerente do OpenBot usa a própria senha só para <b>ler</b> o DaVinci, e só as áreas marcadas aqui. Com ela ele
-          não grava nem muda nada.
+          Cada gerente do OpenBot entra no DaVinci com a própria senha. Você escolhe se ele só <b>lê</b> as áreas marcadas
+          ou se usa a <b>API toda</b>.
         </p>
         <p>A senha nasce no Mac mini. Rode lá este comando, com a pasta do gerente no lugar de &lt;pasta do gerente&gt;:</p>
         <!-- O mesmo comando do passo 2 de apps/gerente-porta/LEIAME.md: sem a pasta, o porta.py não roda. -->
@@ -258,6 +272,25 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <fieldset>
+          <legend class="text-sm font-medium">O que ele pode fazer</legend>
+          <div class="mt-1 space-y-1.5 text-sm" data-campo="acesso">
+            <label class="flex cursor-pointer items-start gap-1.5">
+              <input v-model="novo.apiToda" type="radio" name="gerente-acesso" class="mt-0.5 size-4 accent-primary" :value="false" data-acesso="areas" />
+              <span>Só ler as áreas marcadas</span>
+            </label>
+            <label class="flex cursor-pointer items-start gap-1.5">
+              <input v-model="novo.apiToda" type="radio" name="gerente-acesso" class="mt-0.5 size-4 accent-primary" :value="true" data-acesso="toda" />
+              <span>
+                API toda: lê e muda o DaVinci como administrador
+                <span class="block text-xs text-muted-foreground">
+                  Antes de cada mudança o DaVinci avisa o gerente dos cuidados e pede o motivo, e tudo fica no Histórico com o
+                  nome dele. Senhas, acessos e pagamentos continuam só com você.
+                </span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+        <fieldset v-if="!novo.apiToda">
           <legend class="text-sm font-medium">Áreas que ele lê</legend>
           <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1.5" data-campo="areas">
             <label v-for="a in areas" :key="a.chave" class="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-sm">
@@ -280,7 +313,7 @@ onBeforeUnmount(() => {
           <thead class="bg-muted/40 text-left">
             <tr class="whitespace-nowrap">
               <th class="px-3 py-2">Gerente</th>
-              <th class="px-3 py-2">Áreas</th>
+              <th class="px-3 py-2">Acesso</th>
               <th class="px-3 py-2">Criada em/por</th>
               <th class="px-3 py-2">Último uso</th>
               <th class="px-3 py-2">Situação</th>
@@ -291,14 +324,15 @@ onBeforeUnmount(() => {
             <tr v-for="g in gerentes" :key="g.id" class="border-t align-top" :class="g.revoked_at ? 'opacity-50' : ''" :data-gerente="g.nome">
               <td class="px-3 py-2 font-medium">{{ g.nome }}</td>
               <td class="px-3 py-2 min-w-[220px]" data-coluna="areas">
-                <div v-if="editando(g)" class="flex flex-wrap gap-x-3 gap-y-1">
+                <span v-if="g.api_toda" class="font-medium" data-rotulos>API toda</span>
+                <div v-else-if="editando(g)" class="flex flex-wrap gap-x-3 gap-y-1">
                   <label v-for="a in areas" :key="a.chave" class="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs">
                     <input v-model="rascunhos[g.id]" type="checkbox" class="size-4 accent-primary" :value="a.chave" :disabled="!!ocupado" /> {{ a.rotulo }}
                   </label>
                 </div>
                 <span v-else class="mr-2" data-rotulos>{{ g.areas.map(rotuloDa).join(', ') || '—' }}</span>
                 <button
-                  v-if="!g.revoked_at"
+                  v-if="!g.revoked_at && !g.api_toda"
                   type="button"
                   class="text-xs text-muted-foreground underline hover:text-foreground"
                   :class="editando(g) ? 'mt-1 block' : ''"

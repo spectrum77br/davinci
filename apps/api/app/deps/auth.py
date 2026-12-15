@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 import jwt
-from fastapi import Cookie, Depends, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,15 +9,22 @@ from app.config import get_settings
 from app.db import get_session
 from app.historico.contexto import identificar
 from app.models import User, UserRole, UserStatus
+from app.models.user import LOGIN_DE_GERENTE
 from app.security.jwt import decode_session_token
+from app.services import gerente_api
 
 _settings = get_settings()
 
 
 async def get_current_user(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     token: Annotated[str | None, Cookie(alias=_settings.cookie_name)] = None,
 ) -> User | None:
+    # O Gerentão (OpenBot) entra com a senha dele, sem cookie: os avisos antes de gravar e o que
+    # é só do Eduardo estão em services/gerente_api (15/12/2026).
+    if (senha := request.headers.get(gerente_api.CABECALHO)) is not None:
+        return await gerente_api.entrar(request, session, senha)
     if not token:
         return None
     try:
@@ -25,7 +32,8 @@ async def get_current_user(
     except jwt.PyJWTError:
         return None
     sub = payload.get("sub")
-    if not sub:
+    # O usuário de um gerente do OpenBot só entra pela senha dele, nunca pela tela.
+    if not sub or sub.startswith(LOGIN_DE_GERENTE):
         return None
     res = await session.execute(select(User).where(User.open_id == sub))
     user = res.scalar_one_or_none()

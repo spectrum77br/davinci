@@ -105,8 +105,8 @@ function mundo({ user = ADMIN, itens } = {}) {
     chamadas: [], // [método, url, corpo]
     falhar: null, // { 'POST': erro }: a próxima chamada do método cai com ele
     itens: itens ?? [
-      { id: 'g-1', nome: 'Gerente de Vendas', areas: ['vendas', 'estoque'], criado_por: 'Eduardo', created_at: '2026-12-14T15:00:00Z', last_used_at: haMin(12), revoked_at: null },
-      { id: 'g-0', nome: 'Gerente antigo', areas: ['contas'], criado_por: null, created_at: '2026-12-13T15:00:00Z', last_used_at: null, revoked_at: '2026-12-14T16:00:00Z' },
+      { id: 'g-1', nome: 'Gerente de Vendas', areas: ['vendas', 'estoque'], api_toda: false, criado_por: 'Eduardo', created_at: '2026-12-14T15:00:00Z', last_used_at: haMin(12), revoked_at: null },
+      { id: 'g-0', nome: 'Gerente antigo', areas: ['contas'], api_toda: false, criado_por: null, created_at: '2026-12-13T15:00:00Z', last_used_at: null, revoked_at: '2026-12-14T16:00:00Z' },
     ],
   }
   w.gravacoes = () => w.chamadas.filter(([m]) => m !== 'GET')
@@ -123,7 +123,7 @@ function mundo({ user = ADMIN, itens } = {}) {
     }
     if (url === '/api/gerentes-openbot' && metodo === 'GET') return JSON.parse(JSON.stringify({ areas: AREAS, itens: w.itens }))
     if (url === '/api/gerentes-openbot' && metodo === 'POST') {
-      const item = { id: 'g-novo', nome: opts.body.nome, areas: opts.body.areas, criado_por: 'Eduardo', created_at: haMin(0), last_used_at: null, revoked_at: null }
+      const item = { id: 'g-novo', nome: opts.body.nome, areas: opts.body.areas, api_toda: opts.body.api_toda, criado_por: 'Eduardo', created_at: haMin(0), last_used_at: null, revoked_at: null }
       w.itens.unshift(item)
       return { ...item }
     }
@@ -190,13 +190,13 @@ async function montarPagina(user) {
     assert.equal(dialogo.getAttribute('aria-modal'), 'true')
     assert.equal(texto(document.getElementById(dialogo.getAttribute('aria-labelledby'))), 'Gerentes do OpenBot')
     assert.equal(document.activeElement, dialogo, 'o foco entra na janela')
-    assert.match(texto(dialogo), /só para ler o DaVinci/)
+    assert.match(texto(dialogo), /se ele só lê as áreas marcadas ou se usa a API toda/)
     // O comando da tela é o do LEIAME (passo 2), com a pasta: sem ela o porta.py não roda.
     assert.equal(texto(t.$('[data-comando]')), 'DAVINCI_GERENTE_DIR="<pasta do gerente>" python3 ~/OpenBot/Shared/davinci/porta/porta.py senha')
     assert.ok(ler('../../gerente-porta/LEIAME.md').includes(texto(t.$('[data-comando]')).replace('pasta do gerente', 'pasta do agente')), 'igual ao LEIAME')
     assert.match(texto(dialogo), /A senha nasce no Mac mini\. Rode lá este comando, com a pasta do gerente no lugar de <pasta do gerente>:/)
     assert.match(texto(dialogo), /Aqui entra só a digital: a senha nunca passa por esta tela/)
-    assert.deepEqual(t.$$('thead th').map(texto), ['Gerente', 'Áreas', 'Criada em/por', 'Último uso', 'Situação', ''])
+    assert.deepEqual(t.$$('thead th').map(texto), ['Gerente', 'Acesso', 'Criada em/por', 'Último uso', 'Situação', ''])
     assert.deepEqual(t.$$('tr[data-gerente]').map((tr) => tr.dataset.gerente), ['Gerente de Vendas', 'Gerente antigo'], 'na ordem do servidor')
     const ativa = t.linha('Gerente de Vendas')
     assert.equal(texto(ativa.querySelector('[data-rotulos]')), 'Vendas, Estoque', 'os rótulos, não as chaves')
@@ -270,15 +270,39 @@ async function montarPagina(user) {
     assert.equal(digital().value, D('ab').slice(0, 64))
     assert.equal(t.$('[data-erro-novo]'), null)
     await t.clicar('[data-acao="cadastrar"]')
-    assert.deepEqual(w.gravacoes(), [['POST', '/api/gerentes-openbot', { nome: 'Gerente de Estoque', areas: ['estoque', 'sistema'], digital: D('ab').slice(0, 64) }]])
+    assert.deepEqual(w.gravacoes(), [['POST', '/api/gerentes-openbot', { nome: 'Gerente de Estoque', areas: ['estoque', 'sistema'], digital: D('ab').slice(0, 64), api_toda: false }]])
     assert.deepEqual(w.chamadas.at(-1).slice(0, 2), ['GET', '/api/gerentes-openbot'], 'relê a lista')
     assert.equal(texto(t.linha('Gerente de Estoque').querySelector('[data-rotulos]')), 'Estoque, Sistema')
     assert.equal(t.$('[data-campo="nome"]').value, '', 'o formulário limpa')
     assert.equal(digital().value, '')
-    assert.equal(nova().querySelectorAll('input:checked').length, 0)
+    assert.deepEqual([...nova().querySelectorAll('input:checked')].map((i) => i.dataset.acesso), ['areas'], 'volta ao só ler')
     t.fim()
   }
   console.log('PASS cadastrar: digital inválida e senha colada não saem da tela; POST só com nome, áreas e digital')
+
+  // ── a API toda (o Gerentão, 15/12/2026): sem escolher área, pergunta antes, e não se edita depois
+  {
+    const w = mundo()
+    const t = await montarJanela(w)
+    await t.digitar('[data-campo="nome"]', 'Gerentão')
+    await t.digitar('[data-campo="digital"]', D('e'))
+    await t.clicar('[data-acesso="toda"]')
+    assert.equal(t.$('[data-campo="areas"]'), null, 'as áreas somem: ele vê todas')
+    assert.match(texto(t.$('[data-campo="acesso"]')), /Antes de cada mudança o DaVinci avisa o gerente.*Senhas, acessos e pagamentos continuam só com você\./)
+    responder = false
+    await t.clicar('[data-acao="cadastrar"]')
+    assert.match(perguntas.at(-1), /^Liberar a API toda para "Gerentão"\? Ele vai poder ler e mudar o DaVinci/)
+    assert.deepEqual(w.gravacoes(), [], 'o "não" não grava')
+    responder = true
+    await t.clicar('[data-acao="cadastrar"]')
+    assert.deepEqual(w.gravacoes(), [['POST', '/api/gerentes-openbot', { nome: 'Gerentão', areas: AREAS.map((a) => a.chave), digital: D('e'), api_toda: true }]])
+    const linha = t.linha('Gerentão')
+    assert.equal(texto(linha.querySelector('[data-rotulos]')), 'API toda')
+    assert.equal(linha.querySelector('[data-acao="mudar-areas"]'), null)
+    assert.ok(linha.querySelector('[data-acao="revogar"]'), 'mas dá para cortar')
+    t.fim()
+  }
+  console.log('PASS API toda: pergunta antes, manda todas as áreas e só se revoga')
 
   // ── erros da API no cadastro: em português, e o que foi escrito fica
   {
@@ -360,7 +384,7 @@ async function montarPagina(user) {
     responder = false
     await t.clicar(botao())
     assert.equal(perguntas.length, 1)
-    assert.match(perguntas[0], /^Revogar a senha do gerente "Gerente de Vendas"\? Ele para de ler o DaVinci na hora/)
+    assert.match(perguntas[0], /^Revogar a senha do gerente "Gerente de Vendas"\? Ele perde o acesso ao DaVinci na hora/)
     assert.deepEqual(w.gravacoes(), [], 'o "não" não grava')
     responder = true
     await t.clicar(botao())

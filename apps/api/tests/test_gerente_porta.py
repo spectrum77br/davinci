@@ -51,6 +51,7 @@ from app.routers import gerente_agente as rotas_do_agente
 from app.security.jwt import issue_session_token
 from app.services import (
     alertas_cerca,
+    gerente_api,
     gerente_porta,
     ouvidoria,
     precos_tarefas_disparo,
@@ -67,7 +68,9 @@ SENHA = "a" * 64
 SENHA_TUDO = "b" * 64
 BASE = "/api/gerente-agente"
 ADMIN = "/api/gerentes-openbot"
-ROTAS = ("/eu", "/ocorrencias", "/robos", "/jobs-falhos", "/alertas", "/tarefas", "/resumo")
+ROTAS = tuple(
+    f"/{r}" for r in "eu ocorrencias robos jobs-falhos alertas tarefas resumo regras".split()
+)
 
 
 def _digital(senha: str) -> str:
@@ -193,10 +196,10 @@ async def test_limite_de_chamadas_por_gerente(client, agente, agente_de_tudo, mo
         assert (limit, window_seconds) == (120, 60)
         contas[key] = contas.get(key, 0) + 1
         if contas[key] > 2:
-            raise rotas_do_agente.RateLimitError(retry_after=17)
+            raise gerente_api.RateLimitError(retry_after=17)
         return 0
 
-    monkeypatch.setattr(rotas_do_agente, "sliding_window_check", janela)
+    monkeypatch.setattr(gerente_api, "sliding_window_check", janela)
     assert [(await client.get(f"{BASE}/eu", headers=_h())).status_code for _ in range(3)] == [
         200,
         200,
@@ -286,7 +289,7 @@ async def test_nenhuma_rota_do_agente_grava(client, db, agente, monkeypatch):
 
 
 async def test_area_de_fora_e_403_e_valor_invalido_e_422(client, agente):
-    for rota in (*ROTAS[1:], "/robos/vigia_etiquetas"):
+    for rota in (*ROTAS[1:-1], "/robos/vigia_etiquetas"):  # /regras vale para todos
         for area in ("juridico", "sistema", "nao_existe", ""):
             r = await client.get(f"{BASE}{rota}", headers=_h(), params={"area": area})
             assert r.status_code == 403, (rota, area, r.text)
@@ -1290,8 +1293,8 @@ async def test_cadastrar_listar_trocar_e_revogar(client, db, admin, limpo):
     item = r.json()
     assert digital not in r.text.lower() and "digital" not in item and "token_hash" not in item
     assert set(item) == {
-        *("id", "nome", "areas", "criado_por", "created_at", "last_used_at", "revoked_at")
-    }
+        *("id", "nome", "areas", "api_toda", "criado_por", "created_at")
+    } | {"last_used_at", "revoked_at"}
     assert (item["nome"], item["areas"], item["criado_por"]) == (
         "Gerente de Vendas",
         ["vendas", "sistema"],
@@ -1490,20 +1493,20 @@ async def test_migration_0654_igual_ao_modelo_e_desce(db):
     try:
         await _rodar(mod.upgrade)
         desenho = await _desenho(db, r)
-        assert [len(x) for x in desenho] == [9, 3, 3]
+        assert [len(x) for x in desenho] == [11, 4, 3]
         assert desenho == await _desenho(db, modelo)
-        # o administrador apagado só solta o gerente
+        # o administrador (ou o usuário dele) apagado só solta o gerente
         u = "11111111-1111-1111-1111-111111111111"
         # `r` é o schema de rascunho deste teste (nome fixo): nada de fora entra no SQL.
         for sql in (
             f"INSERT INTO \"{r}\".users VALUES ('{u}')",  # noqa: S608
-            f'INSERT INTO "{r}".gerente_agentes (id, nome, areas, token_hash, created_by)'  # noqa: S608
-            f" VALUES ('{u}', 'a', '{{vendas}}', 'x', '{u}')",
+            f'INSERT INTO "{r}".gerente_agentes (id, nome, areas, token_hash, created_by, user_id)'  # noqa: S608
+            f" VALUES ('{u}', 'a', '{{vendas}}', 'x', '{u}', '{u}')",
             f'DELETE FROM "{r}".users',  # noqa: S608
         ):
             await db.execute(text(sql))
-        solto = await db.execute(text(f'SELECT created_by FROM "{r}".gerente_agentes'))  # noqa: S608
-        assert solto.scalar_one() is None
+        solto = await db.execute(text(f'SELECT created_by, user_id FROM "{r}".gerente_agentes'))  # noqa: S608
+        assert tuple(solto.one()) == (None, None)
         await db.commit()
         await _rodar(mod.downgrade)
         assert await _desenho(db, r) == ([], [], [])

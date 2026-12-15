@@ -21,7 +21,7 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 PORTA = Path(__file__).resolve().parent / "porta.py"
 SENHA = "senha-de-teste_que-nao-pode-aparecer"
@@ -35,7 +35,9 @@ class DaVinci(BaseHTTPRequestHandler):
     status, corpo, cabecalhos = 200, "{}", {}
 
     def _responder(self) -> None:
-        DaVinci.pedidos.append({"metodo": self.command, "url": self.path, "cabecalhos": dict(self.headers)})
+        recebido = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        DaVinci.pedidos.append({"metodo": self.command, "url": self.path, "cabecalhos": dict(self.headers),
+                                "corpo": recebido})
         self.send_response(self.status)
         for k, v in self.cabecalhos.items():
             self.send_header(k, v)
@@ -51,6 +53,7 @@ class DaVinci(BaseHTTPRequestHandler):
 def responder(status: int = 200, corpo: object = None, **cabecalhos: str) -> None:
     DaVinci.status, DaVinci.cabecalhos, DaVinci.pedidos = status, cabecalhos, []
     DaVinci.corpo = corpo if isinstance(corpo, str) else json.dumps({} if corpo is None else corpo)
+    DaVinci.cabecalhos = {"Content-Type": "application/json", **cabecalhos}
 
 
 def rodar(*args: str, porta: Path = PORTA, **env: str) -> subprocess.CompletedProcess:
@@ -226,13 +229,125 @@ def teste_erros_em_portugues_e_sem_a_senha(url: str) -> None:
         assert r.returncode != 0 and "porta.py senha" in r.stderr, r
 
 
+AVISO = {"detail": {"code": "confirme_antes", "acao": "POST /api/exemplo", "cuidados": ["Confira a loja."],
+                    "confirmacao": "123.abc", "vale_minutos": 10}}
+
+
+def _cab(pedido: dict) -> dict[str, str]:
+    return {k.lower(): v for k, v in pedido["cabecalhos"].items()}
+
+
+def teste_gravar_avisa_e_so_vai_confirmado(url: str) -> None:
+    with pasta(f"DAVINCI_URL={url}\nDAVINCI_GERENTE_TOKEN={SENHA}\n") as p:
+        def porta(*args: str) -> subprocess.CompletedProcess:
+            return rodar(*args, DAVINCI_GERENTE_DIR=str(p))
+
+        responder(428, AVISO)
+        chamada = ("api", "post", "/api/exemplo?a=1", "--filtro", "b=dois três", "--corpo", '{"nome": "Olá"}')
+        r = porta(*chamada)
+        assert r.returncode == 3 and "NADA FOI GRAVADO AINDA" in r.stdout and "Confira a loja." in r.stdout, r
+        assert "--confirmo 123.abc" in r.stdout and SENHA not in r.stdout + r.stderr, r
+        x = DaVinci.pedidos[0]
+        assert x["metodo"] == "POST" and parse_qs(urlsplit(x["url"]).query) == {"a": ["1"], "b": ["dois três"]}, x
+        assert json.loads(x["corpo"]) == {"nome": "Olá"} and "x-gerente-confirma" not in _cab(x), x
+
+        responder(201, {"id": 7})
+        r = porta(*chamada, "--confirmo", "123.abc", "--motivo", "O Eduardo pediu às 10h")
+        assert r.returncode == 0 and json.loads(r.stdout) == {"id": 7}, r
+        y = DaVinci.pedidos[0]
+        assert y["corpo"] == x["corpo"] and y["url"] == x["url"], "a mesma chamada, letra por letra"
+        assert _cab(y)["x-gerente-confirma"] == "123.abc", y
+        assert unquote(_cab(y)["x-gerente-motivo"]) == "O Eduardo pediu às 10h", y
+
+        # o que nem chama
+        DaVinci.pedidos = []
+        for args, frase in (
+            (("--confirmo", "123.abc"), "vão juntos"),
+            (("--motivo", "porque sim, ele pediu"), "vão juntos"),
+            (("--confirmo", "1.a", "--motivo", "curto"), "ao menos 10 letras"),
+        ):
+            r = porta(*chamada, *args)
+            assert r.returncode != 0 and frase in r.stderr, r
+        for caminho in ("exemplo", "https://outro.site/api/x", "/api/exemplo/{id}", "/outra"):
+            r = porta("api", "GET", caminho)
+            assert r.returncode != 0 and "começa com /api/" in r.stderr, r
+        r = porta("api", "POST", "/api/exemplo", "--corpo", "{torto")
+        assert r.returncode != 0 and "não é JSON válido" in r.stderr, r
+        assert DaVinci.pedidos == []
+
+        # erro depois de confirmar: manda conferir antes de repetir
+        responder(502, "<html>")
+        r = porta(*chamada, "--confirmo", "123.abc", "--motivo", "O Eduardo pediu às 10h")
+        assert r.returncode == 1 and "Confira se gravou antes de repetir" in r.stderr, r
+
+
+def teste_recusas_da_api(url: str) -> None:
+    casos = (
+        (403, {"code": "so_o_eduardo", "porque": "Essa rota gasta dinheiro."}, "Essa rota gasta dinheiro. isso é só do Eduardo"),
+        (403, {"code": "so_leitura_das_areas"}, "só lê as suas áreas"),
+        (409, {"code": "confirmacao_usada"}, "já foi usado"),
+        (404, {"code": "pedido_nao_encontrado"}, "pedido_nao_encontrado"),  # o erro da própria rota aparece
+    )
+    with pasta(f"DAVINCI_URL={url}\nDAVINCI_GERENTE_TOKEN={SENHA}\n") as p:
+        for status, detalhe, frase in casos:
+            responder(status, {"detail": detalhe})
+            r = rodar("api", "GET", "/api/exemplo", DAVINCI_GERENTE_DIR=str(p))
+            assert r.returncode == 1 and frase in r.stderr, r
+
+
+def teste_anexo_e_arquivo(url: str) -> None:
+    with pasta(f"DAVINCI_URL={url}\nDAVINCI_GERENTE_TOKEN={SENHA}\n") as p:
+        (p / "foto.png").write_bytes(b"\x89PNG\r\n\x00")
+        corpos = []
+        for _ in range(2):
+            responder(428, AVISO)
+            rodar("api", "POST", "/api/exemplo", "--corpo", '{"sku": "dg061", "n": 2}', "--anexo",
+                  f"arquivo={p / 'foto.png'}", DAVINCI_GERENTE_DIR=str(p))
+            corpos.append((DaVinci.pedidos[0]["corpo"], _cab(DaVinci.pedidos[0])["content-type"]))
+        assert corpos[0] == corpos[1], "a mesma chamada tem que dar o mesmo corpo"
+        corpo, tipo = corpos[0]
+        assert tipo.startswith("multipart/form-data; boundary=") and b"\x89PNG\r\n\x00" in corpo, tipo
+        assert b'name="sku"\r\n\r\ndg061\r\n' in corpo and b'filename="foto.png"' in corpo, corpo
+
+        responder(200, "a;b", **{"Content-Type": "application/pdf"})
+        r = rodar("api", "GET", "/api/exemplo", DAVINCI_GERENTE_DIR=str(p))
+        assert r.returncode == 0 and "repita a leitura com --salvar" in r.stdout, r
+        r = rodar("api", "GET", "/api/exemplo", "--salvar", str(p / "x.pdf"), DAVINCI_GERENTE_DIR=str(p))
+        assert r.returncode == 0 and (p / "x.pdf").read_bytes() == b"a;b", r
+
+
+def teste_rotas_e_regras(url: str) -> None:
+    indice = {
+        "paths": {
+            "/api/estoque/saldo": {"get": {"summary": "Saldo", "description": "O saldo de cada armazém."}},
+            "/api/estoque/lancar": {"post": {"summary": "Lancar", "requestBody": {"content": {"application/json": {
+                "schema": {"$ref": "#/components/schemas/Lancar"}}}}}},
+        },
+        "components": {"schemas": {"Lancar": {"title": "Lancar", "properties": {
+            "qtd": {"type": "integer"}, "pai": {"$ref": "#/components/schemas/Lancar"}}}}},
+    }
+    with pasta(f"DAVINCI_URL={url}\nDAVINCI_GERENTE_TOKEN={SENHA}\n") as p:
+        responder(200, indice)
+        r = rodar("rotas", "ARMAZEM", DAVINCI_GERENTE_DIR=str(p))
+        assert r.stdout.split() [:2] == ["GET", "/api/estoque/saldo"] and "lancar" not in r.stdout, r
+        r = rodar("rota", "post", "/api/estoque/lancar", DAVINCI_GERENTE_DIR=str(p))
+        campos = json.loads(r.stdout)["corpo"]["application/json"]["schema"]["properties"]
+        assert campos["qtd"] == {"type": "integer"} and "$ref" not in r.stdout, r
+        responder(200, {"gerais": ["Não apague."], "so_o_eduardo": [{"rota": "POST /api/x/senha", "porque": "senha"}],
+                        "cuidados": [{"rota": "POST /api/estoque/lancar", "cuidado": "Confira."}]})
+        r = rodar("regras", "estoque", DAVINCI_GERENTE_DIR=str(p))
+        assert "Não apague." in r.stdout and "/api/estoque/lancar" in r.stdout and "/api/x/senha" not in r.stdout, r
+
+
 def main() -> None:
     servidor = HTTPServer(("127.0.0.1", 0), DaVinci)
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{servidor.server_port}"
     sem_rede = (teste_senha_nova, teste_senha_nova_guarda_o_resto_do_env, teste_senha_que_existe_nao_troca,
                 teste_recusa_sem_a_pasta_do_agente)
-    com_davinci = (teste_cabecalho_e_so_get, teste_filtros_na_url, teste_erros_em_portugues_e_sem_a_senha)
+    com_davinci = (teste_cabecalho_e_so_get, teste_filtros_na_url, teste_erros_em_portugues_e_sem_a_senha,
+                   teste_gravar_avisa_e_so_vai_confirmado, teste_recusas_da_api, teste_anexo_e_arquivo,
+                   teste_rotas_e_regras)
     for t in sem_rede:
         t()
     for t in com_davinci:
