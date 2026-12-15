@@ -165,7 +165,10 @@ def ficha(caso: dict, rascunho: str | None = None, agora: datetime | None = None
     foram = [m for m in enviadas if m.get("status") != "falhou"]
     falharam = [m for m in enviadas if m.get("status") == "falhou"]
     recebidas = [m for m in msgs if m.get("direcao") == "recebida" and _limpo(m["texto"])]
-    analises = [m for m in msgs if m.get("tipo") == "analise"]
+    # Só as análises do gerente contam como rodada dele. As da IA antiga chegam marcadas com `vale_como`
+    # (`ler_casos.marcar_antigas`): as voltas dela não fazem o caso começar em MUDE na troca de guarda.
+    todas_analises = [m for m in msgs if m.get("tipo") == "analise"]
+    analises = [m for m in todas_analises if not m.get("vale_como")]
     instrucoes = [m for m in msgs if m.get("tipo") == "instrucao"]
 
     g_nossas = _grupos(foram)
@@ -285,6 +288,7 @@ def ficha(caso: dict, rascunho: str | None = None, agora: datetime | None = None
         "nossas_que_falharam": len(falharam),
         "respostas_da_plataforma": len(recebidas),
         "analises": len(analises),
+        "analises_da_ia_antiga": len(todas_analises) - len(analises),
         "instrucoes_de_pessoa": len(instrucoes),
         "mesmo_pedido_vezes": mesmo_pedido,
         "mesma_resposta_vezes": mesma_resposta,
@@ -308,7 +312,9 @@ def _texto(f: dict) -> str:
         *[f"  - {m}" for m in f["motivos"]],
         f"  aberto há {f['dias_aberto']} dias · nossas {f['nossas_mensagens']}"
         f" (+{f['nossas_que_falharam']} que não saíram) · da plataforma {f['respostas_da_plataforma']}"
-        f" · análises {f['analises']} · pedidos de pessoa {f['instrucoes_de_pessoa']}",
+        f" · análises {f['analises']}"
+        + (f" (+{f['analises_da_ia_antiga']} da IA antiga, fora da conta)" if f.get("analises_da_ia_antiga") else "")
+        + f" · pedidos de pessoa {f['instrucoes_de_pessoa']}",
         f"  mesmo pedido {f['mesmo_pedido_vezes']}× · mesma resposta {f['mesma_resposta_vezes']}×"
         f" · sem novidade há {f['sem_novidade']} mensagens nossas",
     ]

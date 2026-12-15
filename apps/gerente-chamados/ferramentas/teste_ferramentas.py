@@ -156,7 +156,7 @@ def main() -> None:
     _antiga()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
           "9 da proposta, 5 dos parecidos, 24 do login, 21 da abertura, 15 da decisão, 10 da ativação "
-          "e 7 do que é da IA antiga")
+          "e 8 do que é da IA antiga")
 
 
 def _antiga() -> None:
@@ -198,6 +198,12 @@ def _antiga() -> None:
     assert peso({**pedido, "autor": "sistema"}) == trabalho.LEMBRETE and "sem abrir a tela" in trabalho.LEMBRETE
     assert peso({**pedido, "autor": "israel"}) == trabalho.RECADO and peso({**pedido, "autor": "heisenberg"}) == "ordem"
     assert trabalho._para_ler({**caso, "instrucao": {**pedido, "autor": "sistema"}}, eu)["instrucao"]["vale_como"] == trabalho.LEMBRETE
+    # 8: as voltas da IA antiga não contam como rodada do gerente: 16 análises dela não dão MUDE
+    girou = _caso(_m(20, "enviada", "abertura", PEDIDO), *[_m(19 - i, "enviada", "analise", dela) for i in range(16)])
+    assert ficha_caso.ficha(girou, agora=AGORA)["veredito"] == "MUDE"
+    f = ficha_caso.ficha(ler_casos.marcar_antigas(girou, eu), agora=AGORA)
+    assert (f["veredito"], f["analises"], f["analises_da_ia_antiga"]) == ("LIVRE", 0, 16), f
+    assert trabalho._para_ler(girou, eu)["ficha"]["veredito"] == "LIVRE" and "fora da conta" in ficha_caso._texto(f)
 
 
 def _trabalho() -> None:

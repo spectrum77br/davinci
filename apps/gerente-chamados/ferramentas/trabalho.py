@@ -213,8 +213,9 @@ def _para_ler(caso: dict, eu: object = "") -> dict:
     """O caso como o gerente lê: textos cortados em 4000 letras, a ficha anti-loop junto e cada coisa
     com o peso que tem (ordem, recado, lembrete automático, registro da IA antiga). `eu` é o nome
     do gerente no DaVinci: análise assinada por outro nome é da IA antiga."""
-    f = ficha_caso.ficha(caso)
-    c = dict(marcar_antigas(caso, eu), ficha={"veredito": f["veredito"], "motivos": f["motivos"], "prazo_ate": f["prazo_ate"]})
+    marcado = marcar_antigas(caso, eu)
+    f = ficha_caso.ficha(marcado)  # a ficha conta só as análises do gerente
+    c = dict(marcado, ficha={"veredito": f["veredito"], "motivos": f["motivos"], "prazo_ate": f["prazo_ate"]})
     c["mensagens"] = [{**m, "texto": (m.get("texto") or "")[:TEXTO_MAX]} for m in c["mensagens"]]
     if caso.get("instrucao"):
         c["instrucao"] = dict(caso["instrucao"], vale_como=peso_da_instrucao(caso["instrucao"]))
