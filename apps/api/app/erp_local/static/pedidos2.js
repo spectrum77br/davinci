@@ -108,6 +108,9 @@ const pvComReembolsos=()=>(!pvConsulta()||erpPessoa?.reembolsos===true)&&typeof 
 // mesmo"): a SUBABA é só de quem abre o Pedidos inteiro. As equipes continuam com a coluna Reembolso e a janela
 // "Reembolsos do pedido" (pvComReembolsos), onde está o formulário inteiro.
 const pvSubabaReembolsos=()=>!pvConsulta()&&pvComReembolsos();
+// O "+ Reembolso" da barra da lista: a entrada certa das equipes. A coluna Reembolso vem desmarcada para quem também tem
+// o Controle de Estoque (as colunas de trabalho), e sem a subaba não sobraria onde incluir.
+const pvReembolsoNaBarra=()=>!pvSubabaReembolsos()&&pvComReembolsos()&&erpPessoa?.reembolsosEdita===true;
 // M-794: a Logística (as regras de status, pedidos2-logistica.js): no Pedidos inteiro, sempre; na consulta, quem tem
 // a Logística "ver" (nivel.js erpPessoaDe: `logistica`). Sem o arquivo, nunca.
 const pvComLogistica=()=>(!pvConsulta()||erpPessoa?.logistica===true)&&typeof plPagina==='function';
@@ -1169,7 +1172,7 @@ function pvBar(){
  // M-817 (12/12/2026): depois de Situação/Envio e antes de Data, os filtros rápidos Corte (pedidos2-corte.js) e Etiqueta,
  // cada um só para quem tem a coluna aberta (no lugar dos botões "Liberados"/"Em previsão" de 11/12, que saíram).
  const consulta=pvConsulta();
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${(consulta?['plataforma','conta',...pvOpcoes.equipes.length>1?['equipe']:[],'situacao']:['plataforma','conta','equipe','situacao','envio']).map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${(consulta?['plataforma','conta',...pvOpcoes.equipes.length>1?['equipe']:[],'situacao']:['plataforma','conta','equipe','situacao','envio']).map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}${pvReembolsoNaBarra()?'<button type="button" class="catalog-bar-button" data-pv-reembolso-incluir title="Incluir um reembolso pelo número do pedido">+ Reembolso</button>':''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -1442,7 +1445,7 @@ function storeSalesPage(){
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página, a da moldura e as do Layout: a do
 // menu e a de cada "Filtrar" aberto (busca nova de Produtos ou SKU volta ao alto).
-const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-grupo','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho','data-pv-data-por'];
+const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-grupo','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-reembolso-incluir','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho','data-pv-data-por'];
 const pvSel=v=>String(v).replace(/["\\]/g,'\\$&');
 function pvFocusOf(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
@@ -1723,11 +1726,13 @@ window.addEventListener('message',e=>{
  pvSubabaDoMenu();if(pvNaTela())pvRender();
 });
 // M-751: a célula Reembolso abre a janela do pedido; depois de Incluir ou Estornar, a soma da página é lida de novo.
+// O "+ Reembolso" da barra pede o número e abre a mesma janela.
 document.addEventListener('click',e=>{
- const abrir=e.target.closest?.('[data-pv-reembolso-abrir]');
- if(!abrir||!pvOnList()||typeof prPedidoAbrir!=='function')return;
+ const abrir=e.target.closest?.('[data-pv-reembolso-abrir]'),incluir=e.target.closest?.('[data-pv-reembolso-incluir]');
+ if(!(abrir||incluir)||!pvOnList()||typeof prPedidoAbrir!=='function')return;
  e.preventDefault();e.stopPropagation();
- prPedidoAbrir(abrir.dataset.pvReembolsoAbrir,()=>{pvReemb={...pvReemb,key:''};pvReembolsoEnsure();});
+ const reler=()=>{pvReemb={...pvReemb,key:''};if(pvShown('reembolso'))pvReembolsoEnsure();};
+ if(abrir)prPedidoAbrir(abrir.dataset.pvReembolsoAbrir,reler);else prIncluirAbrir(reler);
 },true);
 // M-752: o endereço antigo /reembolso do DaVinci abre o Pedidos já na subaba Reembolsos (components/ErpTelas.vue
 // manda {tipo:'erp-abrir-subaba'} para a tela carregada, ou ?subaba=reembolsos na primeira carga).

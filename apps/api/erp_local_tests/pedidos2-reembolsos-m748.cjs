@@ -379,6 +379,68 @@ test('15/12: whoever has the account also picks a supplier of the registry in th
  assert.equal(e.campo(k,'agente').options.length,3);assert.equal(e.campo(k,'valor'),valor,'o mesmo campo');assert.equal(d.activeElement,valor);
 });
 
+// ─── A revisão de 15/12/2026 ─────────────────────────────────────────────────────────────────────
+const COM_ESTOQUE={...EQUIPE,id:'u-eq2',permissions:{...EQUIPE.permissions,controle_estoque:{view:true,edit:true}},colunas:{pedidos:{ocultas:[],sem_layout:false,padrao:['pedido','data','cliente','situacao','plataforma','conta']}}};
+test('15/12 review: the door of the teams — with the Controle de Estoque the Reembolso column starts hidden, so the bar of the list has "+ Reembolso": it asks the number, opens the form and reads the sum again only with the column in sight; not for the whole Pedidos (it has the subtab) nor for who only reads',async()=>{
+ const e=await setup({me:COM_ESTOQUE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID}),d=e.d;
+ if(d.querySelector('[data-pv-subaba="pedidos"]'))await e.click('[data-pv-subaba="pedidos"]');
+ assert.ok(!e.subabas().some(s=>/Reembolsos/.test(s)));assert.equal(d.querySelector('td.pv-reembolso-celula'),null,'a coluna começa escondida');
+ const b=d.querySelector('#pv-bar [data-pv-reembolso-incluir]');assert.equal(b.textContent,'+ Reembolso');
+ await e.click(b);const i=e.janela('pr-incluir');assert.ok(i);
+ await e.type(e.campo(i,'pedido'),'2000016301250687');await e.ir(i);
+ const j=e.janela('pr-pedido');assert.ok(e.campo(j,'chave_pix'));
+ await e.poe(j,'valor','12');await e.poe(j,'observacoes','x');await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','c@exemplo.com');await e.ir(j);
+ assert.match(j.querySelector('[data-pr-feito]').textContent,/^Reembolso incluído: R\$ 12,00/);assert.equal(e.calls(ROTA,'POST').length,1);
+ assert.deepEqual(plain(e.w.__pr.barrados()),[]);assert.ok(d.getElementById('pv-bar'),'continua na lista de Pedidos');
+ const vazio=async me=>{const x=await setup(me);if(x.d.querySelector('[data-pv-subaba="pedidos"]'))await x.click('[data-pv-subaba="pedidos"]');assert.ok(x.d.getElementById('pv-bar'));return x.d.querySelector('[data-pv-reembolso-incluir]');};
+ assert.equal(await vazio({}),null,'o Pedidos inteiro inclui pela subaba');
+ assert.equal(await vazio({me:{...COM_ESTOQUE,permissions:{...COM_ESTOQUE.permissions,reembolso:{view:true}}}}),null,'só ver');
+ assert.equal(await vazio({me:SO_PEDIDOS}),null,'sem o Reembolso');
+});
+
+test('15/12 review: the answer lost on the way — the window says it may have been recorded and the same send goes with the same key (DaVinci gives back the first); answered, the key is dropped, so an equal reimbursement on purpose is another one; without an account to receive there is no key',async()=>{
+ const e=await setup();await e.entrar();await e.click('[data-pr-pedido="2000016301250687"]');
+ const j=e.janela('pr-pedido'),chaves=[],real=e.w.fetch;let cai=null;
+ e.w.fetch=async(u,o)=>{const post=String(u).endsWith(ROTA)&&o?.method==='POST';if(post)chaves.push(o.headers['Idempotency-Key']);if(post&&cai==='rede')throw new Error('rede');if(post&&cai)return {ok:false,status:cai,json:async()=>({})};return real(u,o);};
+ const preenche=async()=>{await e.poe(j,'valor','50');await e.poe(j,'observacoes','x');await e.poe(j,'agente','f-1');};
+ await preenche();
+ cai='rede';await e.ir(j);assert.equal(e.erro(j),'Pode ter sido gravado: repita o MESMO envio para conferir (nada é lançado duas vezes).');
+ cai=502;await e.ir(j);assert.match(e.erro(j),/^Pode ter sido gravado/);assert.equal(e.campo(j,'valor').value,'50');
+ cai=null;await e.ir(j);assert.equal(chaves.length,3);assert.ok(chaves[0]);assert.equal(new Set(chaves).size,1,'a mesma chave nas três');
+ await preenche();await e.ir(j);assert.equal(chaves.length,4);assert.notEqual(chaves[3],chaves[0],'de propósito, é outro');
+ // A recusa solta a chave: corrigido, é outro envio.
+ await preenche();e.r.incluir=[422,{detail:{code:'x',mensagem:'Não.'}}];await e.ir(j);assert.equal(e.erro(j),'Não.');e.r.incluir=null;await e.ir(j);assert.notEqual(chaves[5],chaves[4]);
+ await e.click(j.querySelector('[data-pr-cancelar]'));
+ e.r.doPedido.recebe_de=null;await e.click('[data-pr-pedido="261130KQCTTCRB"]');
+ const k=e.janela('pr-pedido');await e.poe(k,'sentido','entra');await e.poe(k,'valor','5');await e.poe(k,'observacoes','x');await e.ir(k);
+ assert.equal(chaves.length,7);assert.equal(chaves[6],undefined);
+});
+
+test('15/12 review: changing who receives clears the key of the other one, in the form and in the step; the Fornecedor field stays in place (typing the name in it keeps finding the right one); the registry is read again after each account; recorded and only the reading failed, the window says it was recorded',async()=>{
+ const e=await setup({itens:[item('r1',{centro:'Mala',pedido:'2000016301250687',valor:-10}),item('r9',{centro:'Mala',pedido:'2000016301250687',valor:-20})]});await e.entrar();
+ e.r.fornecedores.push({id:'f-3',nome:'Ana Frete',tipo_pessoa:'PF',documento:'11144477735',com_dados_de_pagamento:false});
+ await e.click('[data-pr-pedido="2000016301250687"]');
+ const j=e.janela('pr-pedido'),sel=e.campo(j,'agente');
+ await e.poe(j,'valor','7');await e.poe(j,'observacoes','x');await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'chave_pix','c@exemplo.com');
+ await e.poe(j,'agente','f-2');assert.equal(e.campo(j,'chave_pix').value,'');
+ await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','ze@exemplo.com');
+ await e.poe(j,'agente','f-3');assert.equal(e.campo(j,'agente'),sel,'o mesmo campo');assert.deepEqual(['valor','documento','chave_pix'].map(k=>e.campo(j,k).value),['7','11144477735','']);
+ await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Chave PIX.');
+ await e.poe(j,'agente','');assert.deepEqual(['nome','documento','chave_pix'].map(k=>e.campo(j,k).value),['','','']);
+ // A etapa "Gerar conta" de um reembolso de antes: o mesmo cuidado; a lista é lida de novo depois de cada conta.
+ const lidas=()=>e.calls(`${ROTA}/fornecedores`,'GET').length;assert.equal(lidas(),1);
+ await e.click(j.querySelector('[data-pr-gerar-um="r1"]'));
+ const s=e.campo(j,'agente');await e.poe(j,'agente','f-2');await e.poe(j,'f.chave_pix','ze@exemplo.com');
+ await e.poe(j,'agente','f-3');assert.equal(e.campo(j,'agente'),s);assert.equal(e.campo(j,'f.chave_pix').value,'');assert.equal(e.campo(j,'f.documento').value,'11144477735');
+ await e.poe(j,'f.chave_pix','ana@exemplo.com');await e.ir(j);assert.equal(lidas(),2);
+ // Gravou e a releitura caiu.
+ const real=e.w.fetch;e.w.fetch=async(u,o)=>{if(String(u).includes('/reembolsos/pedido'))throw new Error('rede');return real(u,o);};
+ await e.poe(j,'valor','7');await e.poe(j,'observacoes','x');await e.poe(j,'agente','f-1');await e.ir(j);
+ assert.match(j.querySelector('[data-pr-feito]').textContent,/^Reembolso incluído: R\$ 7,00/);
+ assert.equal(j.querySelector('[data-pr-corpo] [role="alert"]').textContent,'Não consegui reler a lista agora: feche e abra de novo.');
+ assert.equal(j.querySelector('[data-pr-ir]').disabled,true);
+});
+
 test('M-748 item 5: the trash sends the marked rows to DaVinci, takes out what it excluded and says why the others stayed',async()=>{
  const e=await setup(),d=e.d;await e.entrar();
  for(const id of ['r1','r3','r4','r6'])await e.pick(id);

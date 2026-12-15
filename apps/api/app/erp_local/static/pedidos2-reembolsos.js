@@ -70,14 +70,18 @@ const prLayoutCheio=()=>prColunas.some(c=>prEscolhida(c.key)===PR_DESLIGADAS.has
 
 // ─── Leitura ─────────────────────────────────────────────────────────────────────────────────────
 // O erro leva o `detail` do DaVinci (a janela do Incluir precisa das opções de centro de custo da recusa).
-async function prPedir(method,url,body){
+// `escopo` (a janela aberta): o envio leva a chave dele (product-stock.js, actionKey). Se a resposta se perde, repetir o
+// MESMO envio devolve o que já foi gravado, em vez de lançar a conta duas vezes.
+async function prPedir(method,url,body,escopo=''){
  let r;
- try{r=await fetch(url,{method,credentials:'same-origin',headers:{Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});}
- catch(_){throw new Error('Sem resposta do DaVinci. Tente de novo.');}
+ const assinatura=escopo?davinciSignature(url,body):'',chave=escopo?{'Idempotency-Key':actionKey(assinatura,escopo)}:{};
+ try{r=await fetch(url,{method,credentials:'same-origin',headers:{Accept:'application/json',...(body?{'Content-Type':'application/json'}:{}),...chave},...(body?{body:JSON.stringify(body)}:{})});}
+ catch(_){throw new Error(escopo?actionUncertain:'Sem resposta do DaVinci. Tente de novo.');}
  let d=null;try{d=await r.json();}catch(_){}
- if(r.ok)return d||{};
  const detalhe=d&&typeof d.detail==='object'&&d.detail?d.detail:null;
- const texto=r.status===401?'Sua sessão terminou. Entre de novo no DaVinci.':r.status===403?detalhe?.mensagem||'Você não tem acesso a esta ação.':detalhe?.mensagem||detalhe?.message||davinciErrorText(d,r.status,false);
+ if(escopo&&!actionKeyKeeps(r.status,detalhe?.code))actionKeyDone(assinatura);
+ if(r.ok)return d||{};
+ const texto=r.status===401?'Sua sessão terminou. Entre de novo no DaVinci.':r.status===403?detalhe?.mensagem||'Você não tem acesso a esta ação.':detalhe?.mensagem||detalhe?.message||davinciErrorText(d,r.status,!!escopo);
  throw Object.assign(new Error(texto),{detalhe,status:r.status});
 }
 function prEntrar(){pr={...pr,estado:''};prMenu='';}
@@ -290,7 +294,8 @@ const prSelect=(campo,opcoes,valor,vazio='')=>`<select data-pr-campo="${campo}">
 const prInput=(campo,valor,mais='')=>`<input data-pr-campo="${campo}" value="${esc(valor??'')}" autocomplete="off" ${mais}>`;
 
 // + Incluir (M-748, item 4; 15/12/2026): pede só o Pedido e abre a janela dele, onde está o formulário inteiro.
-function prIncluirAbrir(){
+// Da subaba (o Pedidos inteiro) ou do "+ Reembolso" da lista de Pedidos (as equipes): `aoMudar` relê quem abriu.
+function prIncluirAbrir(aoMudar=prRecarregar){
  const c={f:{pedido:''},
   corpo(){return prCampo('Pedido *',prInput('pedido',c.f.pedido,'maxlength="60" placeholder="Número do pedido no marketplace"'));},
   botoes(){return `<button type="button" class="secondary" data-pr-cancelar ${c.busy?'disabled':''}>Cancelar</button><button type="button" data-pr-ir ${c.busy?'disabled':''}>${c.busy?'Procurando…':'Continuar'}</button>`;},
@@ -302,7 +307,7 @@ function prIncluirAbrir(){
    prJanelaEnviar(c,async()=>{
     const d=await prLerPedido(numero);
     if(!c.dialog.isConnected)return;
-    prJanelaFechar(c);prPedidoAbrir(numero,prRecarregar,null,d);
+    prJanelaFechar(c);prPedidoAbrir(numero,aoMudar,null,d);
    });
   }};
  prJanelaAbrir('pr-incluir','Incluir reembolso',c);
@@ -351,14 +356,19 @@ function prFormHtml(c,conta){
   const de=c.d.pedido?.recebe_de;
   quem=`<p class="pr-nota" data-pr-recebe>${de?`A conta vai para Contas › Receber, de ${esc(de)}.`:'A plataforma deste pedido não está em Cadastros › Financeiro › Cliente: o reembolso entra sem conta a receber.'}</p>`;
  }else{
-  const escolhido=prEscolhidoNoForm(c),pix=f.forma_pagamento==='pix';
   const lista=conta?prCampo('Fornecedor',`<select data-pr-campo="agente" data-pr-cadastro>${prOpcoesDoForm(c)}</select>`,'','is-3'):'';
-  const dados=escolhido?.com_dados_de_pagamento?'<p class="pr-nota is-3" data-pr-do-cadastro>Os dados de pagamento são os do cadastro.</p>'
-   :`${escolhido?'':prCampo('Nome de quem recebe *',prInput('nome',f.nome,'maxlength="200"'),'','is-2')}${prCampo('CPF ou CNPJ *',prInput('documento',f.documento,'maxlength="20"'))}${prCampo('Forma *',prSelect('forma_pagamento',PR_FORMAS,f.forma_pagamento))}${pix?prCampo('Chave PIX *',prInput('chave_pix',f.chave_pix,'maxlength="140"'),'',escolhido?'':'is-2'):`${prCampo('Banco *',prInput('banco',f.banco,'maxlength="80"'))}${prCampo('Agência *',prInput('agencia',f.agencia,'maxlength="20"'))}${prCampo('Conta *',prInput('conta',f.conta,'maxlength="30"'))}`}`;
-  quem=`<p class="pr-grade-titulo">Quem recebe <small>vai para Contas › Pagar</small></p><div class="pr-grade">${lista}${dados}</div>`;
+  quem=`<p class="pr-grade-titulo">Quem recebe <small>vai para Contas › Pagar</small></p><div class="pr-grade">${lista}<div class="pr-quem" data-pr-quem>${prQuemHtml(c)}</div></div>`;
  }
  return `<fieldset class="pr-bloco" data-pr-bloco="incluir"><legend>Incluir reembolso</legend>${reembolso}${quem}</fieldset>`;
 }
+// Os campos que dependem do Fornecedor: ao trocar, só eles são redesenhados (o seletor fica no lugar, e digitar o nome
+// nele continua achando o certo).
+function prQuemHtml(c){
+ const f=c.f,escolhido=prEscolhidoNoForm(c),pix=f.forma_pagamento==='pix';
+ return escolhido?.com_dados_de_pagamento?'<p class="pr-nota is-3" data-pr-do-cadastro>Os dados de pagamento são os do cadastro.</p>'
+   :`${escolhido?'':prCampo('Nome de quem recebe *',prInput('nome',f.nome,'maxlength="200"'),'','is-2')}${prCampo('CPF ou CNPJ *',prInput('documento',f.documento,'maxlength="20"'))}${prCampo('Forma *',prSelect('forma_pagamento',PR_FORMAS,f.forma_pagamento))}${pix?prCampo('Chave PIX *',prInput('chave_pix',f.chave_pix,'maxlength="140"'),'',escolhido?'':'is-2'):`${prCampo('Banco *',prInput('banco',f.banco,'maxlength="80"'))}${prCampo('Agência *',prInput('agencia',f.agencia,'maxlength="20"'))}${prCampo('Conta *',prInput('conta',f.conta,'maxlength="30"'))}`}`;
+}
+const PR_PAGAMENTO_VAZIO={chave_pix:'',banco:'',agencia:'',conta:''};
 // O que vai ao DaVinci; faltando algo, a janela diz tudo o que falta de uma vez e nada é mandado.
 function prFormCorpo(c){
  const f=c.f,sai=f.sentido==='sai',falta=prFormFalta(c,c.d.centros||[]);
@@ -399,13 +409,13 @@ function prGerarEtapa(c,i){
    }
    if(g.lendo)return `${cab}<p class="pr-nota">Carregando os fornecedores…</p>`;
    const lista=`<select data-pr-campo="agente"><option value="">Escolha…</option><option value="novo" ${g.agente==='novo'?'selected':''}>Incluir fornecedor novo</option>${prOpcoesFornecedor(g.fornecedores,g.agente)}</select>`;
-   let bloco='';
-   if(g.completar()){
-    const f=g.escolhido(),pix=g.f.forma_pagamento==='pix';
-    const titulo=g.agente==='novo'?'Incluir fornecedor':`Dados de pagamento de ${esc(f.nome)}`;
-    bloco=`<fieldset class="pr-bloco" data-pr-bloco="pagamento"><legend>${titulo}</legend>${g.agente==='novo'?prCampo('Nome *',prInput('f.nome',g.f.nome,'maxlength="200"')):''}${prCampo('Tipo',prSelect('f.tipo_pessoa',[{id:'PJ',nome:'Pessoa jurídica'},{id:'PF',nome:'Pessoa física'}],g.f.tipo_pessoa))}${prCampo('CPF / CNPJ *',prInput('f.documento',g.f.documento,'maxlength="20"'))}${prCampo('Forma *',prSelect('f.forma_pagamento',PR_FORMAS,g.f.forma_pagamento))}${pix?prCampo('Chave PIX *',prInput('f.chave_pix',g.f.chave_pix,'maxlength="140"')):`${prCampo('Banco *',prInput('f.banco',g.f.banco,'maxlength="80"'))}${prCampo('Agência *',prInput('f.agencia',g.f.agencia,'maxlength="20"'))}${prCampo('Conta *',prInput('f.conta',g.f.conta,'maxlength="30"'))}`}</fieldset>`;
-   }
-   return `${cab}${prCampo('Fornecedor *',lista)}${venc}${lidos}<p class="pr-aviso">${esc(PR_AVISO_FORNECEDOR)}</p>${bloco}`;
+   return `${cab}${prCampo('Fornecedor *',lista)}${venc}${lidos}<p class="pr-aviso">${esc(PR_AVISO_FORNECEDOR)}</p><div class="pr-quem" data-pr-quem>${g.bloco()}</div>`;
+  },
+  bloco(){
+   if(!g.completar())return '';
+   const f=g.escolhido(),pix=g.f.forma_pagamento==='pix';
+   const titulo=g.agente==='novo'?'Incluir fornecedor':`Dados de pagamento de ${esc(f.nome)}`;
+   return `<fieldset class="pr-bloco" data-pr-bloco="pagamento"><legend>${titulo}</legend>${g.agente==='novo'?prCampo('Nome *',prInput('f.nome',g.f.nome,'maxlength="200"')):''}${prCampo('Tipo',prSelect('f.tipo_pessoa',[{id:'PJ',nome:'Pessoa jurídica'},{id:'PF',nome:'Pessoa física'}],g.f.tipo_pessoa))}${prCampo('CPF / CNPJ *',prInput('f.documento',g.f.documento,'maxlength="20"'))}${prCampo('Forma *',prSelect('f.forma_pagamento',PR_FORMAS,g.f.forma_pagamento))}${pix?prCampo('Chave PIX *',prInput('f.chave_pix',g.f.chave_pix,'maxlength="140"')):`${prCampo('Banco *',prInput('f.banco',g.f.banco,'maxlength="80"'))}${prCampo('Agência *',prInput('f.agencia',g.f.agencia,'maxlength="20"'))}${prCampo('Conta *',prInput('f.conta',g.f.conta,'maxlength="30"'))}`}</fieldset>`;
   },
   // "Voltar" leva à lista do pedido: o reembolso fica como "Gerar conta".
   botoes(){const travado=c.busy||g.lendo||(!pagar&&!i.plataforma);return `<button type="button" class="secondary" data-pr-voltar ${c.busy?'disabled':''}>Voltar</button><button type="button" data-pr-ir ${travado?'disabled':''}>${c.busy?'Gerando…':'Gerar conta'}</button>`;},
@@ -414,7 +424,7 @@ function prGerarEtapa(c,i){
   mudou(t){
    if(!g.por(t))return;
    const k=t.dataset.prCampo;
-   if(k==='agente'){const f=g.escolhido();g.f={...g.f,tipo_pessoa:f?.tipo_pessoa||'PJ',documento:f?.documento||''};prJanelaErro(c,'');prJanelaDesenhar(c,'[data-pr-campo="agente"]');}
+   if(k==='agente'){const f=g.escolhido();g.f={...g.f,...PR_PAGAMENTO_VAZIO,nome:'',tipo_pessoa:f?.tipo_pessoa||'PJ',documento:f?.documento||''};prJanelaErro(c,'');const quem=c.dialog.querySelector('[data-pr-quem]');if(quem)quem.innerHTML=g.bloco();}
    if(k==='f.forma_pagamento')prJanelaDesenhar(c,'[data-pr-campo="f.forma_pagamento"]');
   },
   // O que vai ao DaVinci; faltando algo, a janela diz e nada é mandado.
@@ -489,7 +499,9 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
    if(c.lendo)return '<p class="pr-nota">Carregando os reembolsos do pedido…</p>';
    if(c.gerar)return c.gerar.corpo();
    if(c.conta){const i=c.item(c.conta);return `<p class="pr-pergunta">A conta de ${esc(i?.conta_de||pvDash)} sai de Contas › ${i?.estado==='receber'?'Receber':'Pagar'} e o reembolso volta para Gerar conta.</p>`;}
-   if(!c.d)return `<p class="pr-aviso is-erro" role="alert">${esc(c.erro||'Não foi possível ler os reembolsos do pedido.')}</p>`;
+   const feito=c.feito?`<p class="pr-nota" data-pr-feito role="status">${esc(c.feito)}</p>`:'';
+   // Gravou e só a releitura falhou: a janela diz que gravou, para ninguém lançar de novo.
+   if(!c.d)return `${feito}<p class="pr-aviso is-erro" role="alert">${esc(c.feito?'Não consegui reler a lista agora: feche e abra de novo.':c.erro||'Não foi possível ler os reembolsos do pedido.')}</p>`;
    const itens=c.d.itens||[];
    if(c.estornar){
     const i=itens.find(x=>x.id===c.estornar),depois=itens.filter(x=>x.id!==c.estornar&&prTem(x.valor)).reduce((n,x)=>n+Number(x.valor),0),resta=itens.some(x=>x.id!==c.estornar&&prTem(x.valor));
@@ -497,7 +509,6 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
    }
    const p=c.pode(),pode=itens.some(i=>i.estado==='gerar'),comConta=itens.some(i=>i.estado==='pagar'||i.estado==='receber');
    const sub=!p.editar?(itens.length?plural(itens.length,'reembolso','reembolsos'):'Sem reembolso'):itens.length?`${plural(itens.length,'reembolso','reembolsos')} · ${pode?'o novo que não foi pago pode ser estornado':comConta?(p.conta?'para desfazer, estorne a conta antes':'para corrigir, peça a um administrador'):'nada a estornar (só os novos não pagos)'}`:'Sem reembolso: inclua abaixo';
-   const feito=c.feito?`<p class="pr-nota" data-pr-feito role="status">${esc(c.feito)}</p>`:'';
    const linhas=itens.map(i=>`<tr><td>${esc(i.situacao||pvDash)}</td><td class="pv-right">${prValorHtml(i.valor)}</td>${c.contas(i)}<td>${esc(prObs(i)||pvDash)}</td><td>${c.acao(i)}</td></tr>`).join('');
    const tabela=itens.length?`<table class="pm-fin-tabela pr-tabela"><thead><tr><th>Situação</th><th class="pv-right">Valor</th><th>Contas</th><th>Observações</th><th></th></tr></thead><tbody>${linhas}</tbody><tfoot><tr><td>Soma</td><td class="pv-right">${prValorHtml(itens.some(i=>prTem(i.valor))?c.d.soma:null)}</td><td colspan="3"></td></tr></tfoot></table>`:'';
    return `<p class="pm-fin-pedido" data-pr-sub>${esc(sub)}</p>${feito}${tabela}${p.editar?prFormHtml(c,p.conta):''}`;
@@ -514,9 +525,13 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
    if(c.gerar){c.gerar.mudou(t);return;}
    const k=t.dataset?.prCampo;if(!k)return;
    c.f[k]=t.value;
-   // O fornecedor sem dados de pagamento traz o documento do cadastro para completar; voltar a digitar começa vazio.
-   if(k==='agente')c.f.documento=prEscolhidoNoForm(c)?.documento||'';
-   if(k==='agente'||k==='sentido'||k==='forma_pagamento'){prJanelaErro(c,'');prJanelaDesenhar(c,`[data-pr-campo="${k}"]`);}
+   // O fornecedor sem dados de pagamento traz o documento do cadastro para completar. Trocar de pessoa apaga o resto: a
+   // chave digitada para uma não pode ir no cadastro da outra.
+   if(k==='agente'){
+    Object.assign(c.f,PR_PAGAMENTO_VAZIO,{nome:'',documento:prEscolhidoNoForm(c)?.documento||''});prJanelaErro(c,'');
+    const quem=c.dialog.querySelector('[data-pr-quem]');if(quem)quem.innerHTML=prQuemHtml(c);
+   }
+   if(k==='sentido'||k==='forma_pagamento'){prJanelaErro(c,'');prJanelaDesenhar(c,`[data-pr-campo="${k}"]`);}
   },
   esc(){if(!c.estornar&&!c.gerar&&!c.conta)return false;c.estornar=null;c.gerar=null;c.conta=null;prJanelaErro(c,'');prJanelaDesenhar(c);return true;},
   async ler(lido=null){
@@ -532,7 +547,7 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
   async fim(texto){
    c.estornar=null;c.gerar=null;c.conta=null;message(texto);
    if(!c.d){prJanelaFechar(c);pr={...pr,estado:''};aoMudar?.();return;}
-   c.feito=texto;await c.depois();
+   c.feito=texto;c.lendoFornecedores=null;await c.depois();
   },
   clique(t){
    const g=t.closest('[data-pr-gerar-um]'),k=t.closest('[data-pr-conta-um]'),um=t.closest('[data-pr-estornar-um]');
@@ -563,7 +578,9 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
    }
    const corpo=prFormCorpo(c);if(!corpo)return;
    prJanelaEnviar(c,async()=>{
-    const novo=await prPedir('POST',PR_ROTA,corpo);
+    // A chave do envio fica na conta: o que entra sem conta (a plataforma sem Cliente) vai sem ela.
+    const semConta=c.f.sentido==='entra'&&!c.d.pedido?.recebe_de;
+    const novo=await prPedir('POST',PR_ROTA,corpo,semConta?'':c.dialog.dataset.idemScope);
     // O reembolso e a conta entraram juntos: o formulário volta vazio e a janela diz o que foi feito.
     c.f=prFormNovo();c.feito=novo?.aviso||'Reembolso incluído.';c.lendoFornecedores=null;message(c.feito);
     await c.depois();c.dialog.scrollTop=0;
