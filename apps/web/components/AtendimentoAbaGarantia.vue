@@ -59,6 +59,15 @@ export type Formulario = {
   finalizado: boolean
   encerrado_em: string | null
   garantia_id: number | null
+  // A conversa do caso (M-898): é por ela que a resposta sai.
+  conversa_id: string
+  // O produto no Estoque (M-897); sem venda ou sem cadastro, null. O custo, só para quem o vê lá.
+  estoque_codigo: string | null
+  estoque_descricao: string | null
+  estoque_produto_modelo: string | null
+  estoque_cor: string | null
+  estoque_condicao: string | null
+  estoque_custo: number | null
 }
 export type Formularios = { itens: Formulario[]; total: number; prazo_dias: number }
 
@@ -198,36 +207,99 @@ export function linhasTexto(n: number): string {
 export function hojeSP(): string {
   return diaEmSP(new Date().toISOString()) || isoToday()
 }
+
+// ── as 3 colunas (M-903) ──
+// "Ivan S.": o 1º nome e a inicial do último. A lista e o cabeçalho do caso usam a mesma.
+export function nomeCurto(nome: string | null | undefined): string {
+  const partes = (nome || '').trim().split(/\s+/).filter(Boolean)
+  if (!partes.length) return VAZIO
+  if (partes.length === 1) return partes[0]
+  return `${partes[0]} ${[...partes[partes.length - 1]][0].toLocaleUpperCase('pt-BR')}.`
+}
+// As abas da lista = o `?situacao=` da rota (M-898). "Não reconhecida" nunca finaliza: é Aberta.
+export const ABAS = [
+  { valor: 'abertas', rotulo: 'Abertas', vazia: 'Nenhuma garantia aberta' },
+  { valor: 'fechadas', rotulo: 'Fechadas', vazia: 'Nenhuma garantia fechada' },
+  { valor: 'todas', rotulo: 'Todas', vazia: 'Nenhuma garantia' },
+] as const
+export type Situacao = (typeof ABAS)[number]['valor']
+export function daSituacao(f: Pick<Formulario, 'finalizado'>, situacao: Situacao): boolean {
+  return situacao === 'todas' || f.finalizado === (situacao === 'fechadas')
+}
+// A busca da lista: "buscar nome, protocolo, NF ou produto".
+export function camposDaBusca(f: Formulario): (string | null)[] {
+  return [f.nome, f.protocolo, f.nota_fiscal, f.nf_cliente, f.produto_descricao, f.produto_cliente]
+}
+// A altura das colunas, pela regra da Caixa (pages/atendimento.vue, `alturaCaixa`): cabe com folga
+// até o fim da janela, vai até o fim; não cabe, fica com a janela inteira abaixo da barra do topo.
+export const TOPO_FIXO = 56 + 8
+const ALTURA_CONFORTO = 600
+const ALTURA_MIN = 420
+export function alturaDasColunas(janela: number, topo: number, folga: number): string {
+  // Antes da primeira medida: a conta aproximada.
+  if (!janela || !topo) return 'calc(100dvh - 15rem)'
+  const cabe = janela - topo - folga
+  if (cabe >= ALTURA_CONFORTO) return `${Math.floor(cabe)}px`
+  return `${Math.max(Math.floor(janela - TOPO_FIXO - folga), ALTURA_MIN)}px`
+}
+// O resumo escondido na tela larga, lembrado no navegador (o da Caixa tem a chave dele).
+export const RESUMO_KEY = 'davinci.atendimento.garantia.resumoRecolhido'
 </script>
 
 <script setup lang="ts">
-import { ChevronRight, Download, Loader2, RefreshCw, Search } from 'lucide-vue-next'
-import { erroDaApi, statusDoErro } from '~/components/AtendimentoPlataforma.vue'
-import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { Download, RefreshCw, RotateCcw, Search, ShieldCheck, X } from 'lucide-vue-next'
+import { useMediaQuery, useResizeObserver, useWindowSize } from '@vueuse/core'
+import { erroDaApi, horaLista, statusDoErro, type Flags } from '~/components/AtendimentoPlataforma.vue'
+import { useGarantiaCaso } from '~/composables/useGarantiaCaso'
 import { csvDoExcel } from '~/lib/acessoGrupos'
-import { ERROS as ERROS_DA_GARANTIA } from '~/lib/garantias'
-import { chaveNome, opcoesDeNomes, passaBusca, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { passaBusca } from '~/lib/importacaoFiltros'
+
+withDefaults(defineProps<{
+  // Quem responde à conversa do caso e as flags do /resumo: vão para a caixa de resposta (M-907).
+  canResponder?: boolean
+  flags?: Flags | null
+}>(), { canResponder: false, flags: null })
 
 const { api } = useApi()
+const toasts = useToasts()
 // Mexer no caso (finalizar, custo, vincular): quem registra atendimento de garantia (a API confere).
 const podeMexer = useCan('garantias_atendimento', 'edit')
 
+// ── a lista ──────────────────────────────────────────────────────────────────
+const situacao = ref<Situacao>('abertas')
 const dados = ref<Formularios | null>(null)
+// De qual aba é a lista guardada: se a leitura da outra falha, a velha não fica no lugar dela.
+let dadosDe: Situacao | null = null
 const carregando = ref(false)
 const erro = ref<string | null>(null)
 const hoje = ref(hojeSP())
+const agora = ref(Date.now())
+// O caso aberto no meio. Guardado à parte: finalizado, ele sai da lista da aba e continua aberto.
+const escolhido = ref<Formulario | null>(null)
+// O que mudou na tela com uma leitura a caminho (ela pode ser de antes da mudança).
+const mudouNoCaminho = new Map<number, Partial<Formulario>>()
 let geracao = 0
 async function carregar() {
   const g = ++geracao
+  const qual = situacao.value
+  mudouNoCaminho.clear()
   carregando.value = true
   erro.value = null
   try {
-    const r = await api<Formularios>(ROTA)
+    const r = await api<Formularios>(`${ROTA}?situacao=${qual}`)
     if (g !== geracao) return
-    dados.value = r
+    // O caso aberto que a leitura não traz mais é solto.
+    const id = escolhido.value?.id
+    const veio = r.itens.some((f) => f.id === id && daSituacao(f, qual))
+    const itens = r.itens.map((f) => ({ ...f, ...mudouNoCaminho.get(f.id) }))
+    dados.value = { ...r, itens }
+    dadosDe = qual
+    escolhido.value = (veio && itens.find((f) => f.id === id)) || null
     hoje.value = hojeSP()
+    agora.value = Date.now()
   } catch (e: any) {
     if (g !== geracao) return
+    if (dadosDe !== qual) dados.value = null
     erro.value = statusDoErro(e) === 403
       ? 'Você não tem acesso aos formulários do SAC.'
       : erroDaApi(e, 'Não consegui carregar os formulários do SAC').texto
@@ -236,140 +308,126 @@ async function carregar() {
   }
 }
 onMounted(carregar)
+watch(situacao, () => { void carregar() })
 // O cronômetro anda sozinho: o "hoje" vira à meia-noite com a tela aberta.
 let relogio: ReturnType<typeof setInterval> | null = null
-onMounted(() => { relogio = setInterval(() => { hoje.value = hojeSP() }, 60_000) })
+onMounted(() => { relogio = setInterval(() => { hoje.value = hojeSP(); agora.value = Date.now() }, 60_000) })
 onBeforeUnmount(() => { if (relogio) clearInterval(relogio) })
-
-// ── colunas (Layout) ─────────────────────────────────────────────────────────
-const CHAVE_OCULTAS = 'atendimento.garantia.colunasOcultas'
-const colunasOcultas = ref<string[]>([])
-const ordem = useOrdemColunas(COLUNAS, { chave: 'atendimento.garantia.colunasOrdem' })
-const colunasOrdenadas = ordem.lista
-const cabecalhoDaColuna = ordem.cabecalho
-const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
-onMounted(() => {
-  try {
-    const guardadas = (localStorage.getItem(CHAVE_OCULTAS) ?? '').split(',')
-    colunasOcultas.value = guardadas.filter((chave) => COLUNAS.some((c) => c.chave === chave))
-  } catch { /* navegador sem armazenamento: tudo à vista */ }
-  watch(colunasOcultas, (v) => {
-    try { localStorage.setItem(CHAVE_OCULTAS, v.join(',')) } catch { /* só nesta visita */ }
-  })
-})
-
-// ── busca e filtros ──────────────────────────────────────────────────────────
-const busca = ref('')
-const centro = ref('')
-const finalizado = ref('')
-const todas = computed(() => dados.value?.itens || [])
-const filtros = reactive<Record<string, string[]>>({})
-const opcoes = computed(() => Object.fromEntries(
-  COLUNAS.map((c) => [c.chave, opcoesDeNomes(todas.value.map((f) => textoDaCelula(f, c.chave, hoje.value)))]),
-) as Record<string, OpcaoFiltro[]>)
-function filtrar(coluna: string, desmarcados: string[]) {
-  filtros[coluna] = desmarcados
-}
-function passaFiltros(f: Formulario): boolean {
-  return COLUNAS.every((c) => passaCaixas(chaveNome(textoDaCelula(f, c.chave, hoje.value)), filtros[c.chave], opcoes.value[c.chave] ?? []))
-}
-const naTela = computed(() => todas.value.filter((f) =>
-  (!centro.value || f.centro_custo === centro.value)
-  && (!finalizado.value || (finalizado.value === 'sim') === f.finalizado)
-  && passaBusca([descricao(f), f.produto_modelo], busca.value)
-  && passaFiltros(f)))
-
-// ── caixinhas ────────────────────────────────────────────────────────────────
-const marcados = ref<Set<number>>(new Set())
-function marcar(id: number, sim: boolean) {
-  const s = new Set(marcados.value)
-  if (sim) s.add(id)
-  else s.delete(id)
-  marcados.value = s
-}
-const todosMarcados = computed(() => naTela.value.length > 0 && naTela.value.every((f) => marcados.value.has(f.id)))
-function marcarTodos(sim: boolean) {
-  marcados.value = sim ? new Set(naTela.value.map((f) => f.id)) : new Set()
-}
-
-// ── os e-mails do cliente, embaixo da linha ──────────────────────────────────
-type EmailsDaLinha = { itens: EmailTrocado[] | null; aviso: string | null; falhou: boolean }
-const emailsAbertos = ref<Set<number>>(new Set())
-const emailsDaLinha = ref<Record<number, EmailsDaLinha>>({})
-const pedidoDosEmails = new Map<number, number>()
-function guardarEmails(id: number, e: EmailsDaLinha) {
-  emailsDaLinha.value = { ...emailsDaLinha.value, [id]: e }
-}
-async function carregarEmails(id: number) {
-  const pedido = (pedidoDosEmails.get(id) ?? 0) + 1
-  pedidoDosEmails.set(id, pedido)
-  guardarEmails(id, { itens: null, aviso: CARREGANDO_EMAILS, falhou: false })
-  let novo: EmailsDaLinha
-  try {
-    const r = await api<{ itens: EmailTrocado[] }>(rotaDosEmails(id))
-    novo = { itens: r.itens, aviso: r.itens.length ? null : SEM_EMAILS, falhou: false }
-  } catch (e: any) {
-    const semAcesso = statusDoErro(e) === 403
-    novo = { itens: null, aviso: semAcesso ? SEM_ACESSO_EMAILS : erroDosEmails(e), falhou: !semAcesso }
-  }
-  // A resposta que o Atualizar deixou para trás não entra.
-  if (pedidoDosEmails.get(id) === pedido) guardarEmails(id, novo)
-}
-function erroDosEmails(e: any): string {
-  const code = e?.data?.detail?.code
-  if (code && ERROS_DA_GARANTIA[code]) return ERROS_DA_GARANTIA[code]
-  const { texto, motivos } = erroDaApi(e, 'Não consegui carregar os e-mails')
-  return [texto, ...motivos].join(': ')
-}
-function alternarEmails(f: Formulario) {
-  const s = new Set(emailsAbertos.value)
-  if (!s.delete(f.id)) {
-    s.add(f.id)
-    // Só na 1ª vez; a que deu erro tenta de novo ao reabrir.
-    const guardado = emailsDaLinha.value[f.id]
-    if (!guardado || guardado.falhou) void carregarEmails(f.id)
-  }
-  emailsAbertos.value = s
-}
-// O Atualizar da barra: os formulários e, na hora, os e-mails das linhas abertas (que ficam abertas).
+// O Atualizar da barra: a lista e, pelo tique, as leituras do caso aberto (o meio e o resumo).
+const atualizarTique = ref(0)
 function atualizar() {
-  emailsDaLinha.value = {}
-  for (const f of todas.value) if (emailsAbertos.value.has(f.id)) void carregarEmails(f.id)
+  atualizarTique.value++
   return carregar()
 }
-const semNome = computed(() => !colunasVisiveis.value.some((c) => c.chave === 'nome'))
-function botaoDosEmails(f: Formulario) {
-  const aberta = emailsAbertos.value.has(f.id)
-  const titulo = `${aberta ? 'Esconder' : 'Mostrar'} os e-mails trocados com ${f.nome || f.protocolo}`
-  return {
-    type: 'button' as const,
-    class: 'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-    title: titulo,
-    'aria-label': titulo,
-    'aria-expanded': aberta,
-    'data-acao': 'emails',
+const leitura = useGarantiaCaso(escolhido, atualizarTique)
+
+const busca = ref('')
+const centro = ref('')
+const naTela = computed(() => (dados.value?.itens || []).filter((f) =>
+  daSituacao(f, situacao.value)
+  && (!centro.value || f.centro_custo === centro.value)
+  && passaBusca(camposDaBusca(f), busca.value)))
+const textoVazio = computed(() => {
+  const frase = ABAS.find((a) => a.valor === situacao.value)!.vazia
+  return busca.value.trim() || centro.value ? `${frase} com este filtro` : frase
+})
+
+// "vencido" e "não reconhecida" em vermelho; na linha escolhida (fundo da cor do tema), em negrito.
+function vermelho(f: Formulario): string {
+  return f.id === escolhido.value?.id ? 'font-semibold' : 'text-red-600 dark:text-red-400'
+}
+
+// ── escolher (o clique e ↑↓, como na Caixa) ──────────────────────────────────
+const listaRef = ref<HTMLElement | null>(null)
+function opcaoId(id: number) {
+  return `garantia-caso-${id}`
+}
+const ativa = computed(() => (escolhido.value && naTela.value.some((f) => f.id === escolhido.value!.id) ? opcaoId(escolhido.value.id) : undefined))
+function escolher(f: Formulario) {
+  escolhido.value = f
+}
+function mover(delta: number) {
+  if (!naTela.value.length) return
+  const i = naTela.value.findIndex((f) => f.id === escolhido.value?.id)
+  const alvo = naTela.value[i < 0 ? 0 : Math.min(naTela.value.length - 1, Math.max(0, i + delta))]
+  if (!alvo) return
+  escolher(alvo)
+  void nextTick(() => listaRef.value?.querySelector<HTMLElement>(`#${opcaoId(alvo.id)}`)?.scrollIntoView({ block: 'nearest' }))
+}
+
+// ── o resumo: coluna recolhível (lembrada) na tela larga, gaveta abaixo de 1400 px, como a Caixa ──
+const telaLarga = useMediaQuery('(min-width: 1400px)')
+const recolhido = ref(false)
+const gaveta = ref(false)
+onMounted(() => {
+  try {
+    recolhido.value = localStorage.getItem(RESUMO_KEY) === '1'
+  } catch {
+    // sem localStorage: começa aberto
+  }
+})
+function alternarResumo() {
+  if (telaLarga.value) {
+    recolhido.value = !recolhido.value
+    try {
+      localStorage.setItem(RESUMO_KEY, recolhido.value ? '1' : '0')
+    } catch {
+      // só não lembra
+    }
+  } else {
+    gaveta.value = !gaveta.value
   }
 }
-// O bloco dos e-mails fica preso à esquerda, na largura à vista da tabela: não rola com as colunas.
-const moldura = ref<HTMLElement | null>(null)
-const larguraVisivel = ref(0)
-let observador: ResizeObserver | null = null
+const resumoVisivel = computed(() => (telaLarga.value ? !recolhido.value : gaveta.value))
+
+// ── a altura das colunas (a regra da Caixa, medida neste contêiner) ──────────
+const colunasEl = ref<HTMLElement | null>(null)
+const principalEl = ref<HTMLElement | null>(null)
+const { height: alturaJanela } = useWindowSize()
+const topo = ref(0)
+// O respiro de baixo é o padding do <main> do layout.
+const folgaBaixo = ref(24)
+function medir() {
+  const el = colunasEl.value
+  if (!el) return
+  topo.value = el.getBoundingClientRect().top + window.scrollY
+  const pb = principalEl.value ? Number.parseFloat(getComputedStyle(principalEl.value).paddingBottom) : Number.NaN
+  folgaBaixo.value = Number.isFinite(pb) ? pb : 24
+}
 onMounted(() => {
-  if (!moldura.value || typeof ResizeObserver === 'undefined') return
-  observador = new ResizeObserver(() => { larguraVisivel.value = moldura.value?.clientWidth ?? 0 })
-  observador.observe(moldura.value)
+  principalEl.value = colunasEl.value?.closest('main') ?? null
+  void nextTick(medir)
 })
-onBeforeUnmount(() => observador?.disconnect())
+// O que fica acima (o título, os avisos, a barra) muda de altura: mede de novo.
+useResizeObserver(principalEl, medir)
+watch(alturaJanela, medir)
+const altura = computed(() => alturaDasColunas(alturaJanela.value, topo.value, folgaBaixo.value))
+// Abriu um caso e as colunas não estão inteiras na tela: rola a página até elas, como na Caixa.
+function mostrarInteira() {
+  const el = colunasEl.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  if (r.top >= TOPO_FIXO - 8 && r.bottom <= window.innerHeight) return
+  let suave = true
+  try {
+    suave = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  } catch {
+    // sem matchMedia: rola suave
+  }
+  window.scrollTo({ top: Math.max(0, r.top + window.scrollY - TOPO_FIXO), behavior: suave ? 'smooth' : 'auto' })
+}
+watch(() => escolhido.value?.id, (id) => {
+  gaveta.value = false
+  if (id !== undefined) void nextTick(mostrarInteira)
+})
 
 // ── Excel ────────────────────────────────────────────────────────────────────
-// O que está na tela (só as marcadas, se houver): as linhas filtradas e as colunas visíveis.
+// A lista à vista (a aba, a busca e o centro), com o Protocolo e todas as colunas.
 function baixarExcel() {
-  const colunas = colunasVisiveis.value
-  const linhasTela = marcados.value.size ? naTela.value.filter((f) => marcados.value.has(f.id)) : naTela.value
-  if (!colunas.length || !linhasTela.length) return
+  if (!naTela.value.length) return
   const linhas: string[][] = [
-    ['Protocolo', ...colunas.map((c) => c.rotulo)],
-    ...linhasTela.map((f) => [f.protocolo, ...colunas.map((c) => textoDaCelula(f, c.chave, hoje.value) || VAZIO)]),
+    ['Protocolo', ...COLUNAS.map((c) => c.rotulo)],
+    ...naTela.value.map((f) => [f.protocolo, ...COLUNAS.map((c) => textoDaCelula(f, c.chave, hoje.value) || VAZIO)]),
   ]
   const url = URL.createObjectURL(new Blob([csvDoExcel(linhas)], { type: 'text/csv;charset=utf-8' }))
   const a = document.createElement('a')
@@ -379,7 +437,7 @@ function baixarExcel() {
   URL.revokeObjectURL(url)
 }
 
-// ── mexer na linha ───────────────────────────────────────────────────────────
+// ── mexer no caso ────────────────────────────────────────────────────────────
 const salvando = ref<Set<number>>(new Set())
 const erroDaLinha = ref<Record<number, string>>({})
 function ocupado(id: number, sim: boolean) {
@@ -394,9 +452,11 @@ function avisar(id: number, texto: string | null) {
   else delete e[id]
   erroDaLinha.value = e
 }
+// Muda o caso na lista e no meio.
 function trocar(f: Formulario, parte: Partial<Formulario>) {
-  if (!dados.value) return
-  dados.value = { ...dados.value, itens: dados.value.itens.map((x) => (x.id === f.id ? { ...x, ...parte } : x)) }
+  if (carregando.value) mudouNoCaminho.set(f.id, { ...mudouNoCaminho.get(f.id), ...parte })
+  if (dados.value) dados.value = { ...dados.value, itens: dados.value.itens.map((x) => (x.id === f.id ? { ...x, ...parte } : x)) }
+  if (escolhido.value?.id === f.id) escolhido.value = { ...escolhido.value, ...parte }
 }
 
 // Finalizado: Sim = encerrar (confirma antes o caso ainda sem confirmação); Não = reabrir.
@@ -504,8 +564,8 @@ async function vincular(f: Formulario, v: Venda) {
   }
 }
 
-// Fotos e vídeo: o arquivo vem pela API (autenticada) e abre numa aba nova.
-async function abrirAnexo(a: Anexo) {
+// Fotos, vídeo e anexos: o arquivo vem pela API (autenticada) e abre numa aba nova.
+async function abrirAnexo(a: Pick<Anexo, 'url' | 'nome'>) {
   const janela = typeof window !== 'undefined' ? window.open('', '_blank') : null
   try {
     const blob = await api<Blob>(a.url, { responseType: 'blob' as any })
@@ -514,216 +574,152 @@ async function abrirAnexo(a: Anexo) {
     else window.location.href = u
   } catch (e: any) {
     janela?.close()
-    erro.value = erroDaApi(e, `Não consegui abrir ${a.nome || 'o arquivo'}`).texto
+    // Aviso solto: o botão pode estar no resumo, com a gaveta por cima do meio.
+    toasts.error(`Não consegui abrir ${a.nome || 'o arquivo'}`, erroDaApi(e, 'Tente de novo').texto)
   }
 }
-const fotosAbertas = ref<number | null>(null)
 </script>
 
 <template>
   <div class="space-y-3" data-aba-garantia>
-    <!-- A barra, no padrão da Vendas: 28px (h-7), numa linha. -->
     <div class="flex flex-wrap items-center gap-2" data-barra-garantia>
-      <div class="relative min-w-[180px] max-w-xs flex-1" data-campo-busca>
-        <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-        <input v-model="busca" type="text" autocomplete="off" placeholder="Buscar por descrição…" aria-label="Buscar por descrição" class="h-7 w-full rounded border border-input bg-background py-0 pl-7 pr-2 text-sm" />
-      </div>
       <select v-model="centro" class="h-7 rounded border border-input bg-background px-2 text-sm" aria-label="Centro de custo" data-filtro="centro">
         <option value="">Centro de custo</option>
         <option v-for="c in CENTROS" :key="c" :value="c">{{ c }}</option>
       </select>
-      <select v-model="finalizado" class="h-7 rounded border border-input bg-background px-2 text-sm" aria-label="Finalizado" data-filtro="finalizado">
-        <option value="">Finalizado</option>
-        <option value="sim">Sim</option>
-        <option value="nao">Não</option>
-      </select>
-      <LayoutColunasMenu v-model:ocultas="colunasOcultas" :colunas="colunasOrdenadas" :filtros="filtros" :opcoes="opcoes" :ordem="ordem" @filtrar="filtrar" />
-      <button type="button" class="btn btn-sm h-7 py-0" :disabled="!naTela.length || !colunasVisiveis.length" title="Baixar o que está na tela (as linhas marcadas, ou as filtradas, e as colunas visíveis)" data-acao="excel" @click="baixarExcel">
+      <button type="button" class="btn btn-sm h-7 py-0" :disabled="!naTela.length" title="Baixar a lista que está na tela, com todas as colunas" data-acao="excel" @click="baixarExcel">
         <Download class="mr-1 h-4 w-4" /> Excel
       </button>
       <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
         <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> Atualizar
       </button>
-      <span class="ml-auto text-sm text-muted-foreground tabular-nums" data-contador>{{ linhasTexto(naTela.length) }}</span>
     </div>
 
-    <div v-if="erro" class="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400" role="alert">
-      {{ erro }} <button type="button" class="ml-2 text-xs underline" @click="carregar">tentar de novo</button>
-    </div>
+    <!-- lista | caso | resumo, na casca da Caixa -->
+    <div ref="colunasEl" class="flex min-h-[420px] overflow-hidden rounded-lg border bg-card" :style="{ height: altura }" data-garantia-colunas>
+      <aside class="min-h-0 w-full flex-col border-r lg:flex lg:w-[300px] lg:shrink-0 2xl:w-[330px]" :class="escolhido ? 'hidden' : 'flex'" data-garantia-lista>
+        <div class="shrink-0 space-y-2 border-b p-2">
+          <div class="relative">
+            <Search class="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input v-model="busca" type="text" autocomplete="off" class="h-8 w-full rounded-md border bg-background pl-8 pr-7 text-sm" placeholder="buscar nome, protocolo, NF ou produto" aria-label="buscar garantias" />
+            <button v-if="busca" type="button" class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted" title="limpar busca" data-acao="limpar-busca" @click="busca = ''">
+              <X class="size-3.5" />
+            </button>
+          </div>
+          <div class="flex items-end gap-3 border-b" role="tablist" aria-label="garantias">
+            <button
+              v-for="a in ABAS"
+              :key="a.valor"
+              type="button"
+              role="tab"
+              class="-mb-px inline-flex items-center gap-1 border-b-2 px-0.5 pb-1.5 text-xs font-medium transition-colors"
+              :class="situacao === a.valor ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'"
+              :aria-selected="situacao === a.valor"
+              :data-situacao="a.valor"
+              @click="situacao = a.valor"
+            >{{ a.rotulo }}</button>
+          </div>
+        </div>
 
-    <div ref="moldura" class="overflow-x-auto rounded border-[0.75px] lg:max-h-[max(240px,calc(100vh-260px))] lg:overflow-auto" data-tabela-garantia>
-      <table class="tabela-padrao w-full border-collapse">
-        <thead class="sticky top-0 z-10">
-          <tr>
-            <th class="h-[34px] w-8 px-2 py-[5px] text-center">
-              <input type="checkbox" :checked="todosMarcados" aria-label="Marcar todos" data-marcar-todos @change="marcarTodos(($event.target as HTMLInputElement).checked)" />
-            </th>
-            <th
-              v-for="c in colunasVisiveis"
-              :key="c.chave"
-              class="h-[34px] whitespace-nowrap px-2 py-[5px]"
-              :class="['nome', 'endereco', 'defeito', 'produto_descricao', 'email'].includes(c.chave) ? 'text-left' : 'text-center'"
-              v-bind="cabecalhoDaColuna(c.chave)"
-            >{{ c.rotulo }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="!naTela.length">
-            <td :colspan="colunasVisiveis.length + 1" class="py-6 text-center text-muted-foreground">
-              <template v-if="carregando && !dados"><Loader2 class="mr-1.5 inline size-4 animate-spin" />Carregando...</template>
-              <template v-else-if="dados && !dados.itens.length">Nenhum formulário do SAC.</template>
-              <template v-else>Nenhuma linha</template>
-            </td>
-          </tr>
-          <template v-for="f in naTela" :key="f.id">
-            <tr :data-formulario="f.protocolo" :class="{ 'opacity-60': salvando.has(f.id) }">
-              <td class="h-[34px] px-2 py-0 text-center" :class="{ 'whitespace-nowrap': semNome }" data-celula-caixinha>
-                <input type="checkbox" class="align-middle" :checked="marcados.has(f.id)" :aria-label="`Marcar ${f.protocolo}`" @change="marcar(f.id, ($event.target as HTMLInputElement).checked)" />
-                <button v-if="semNome" v-bind="botaoDosEmails(f)" class="ml-1 align-middle" @click.stop="alternarEmails(f)">
-                  <ChevronRight class="size-3.5 transition-transform" :class="emailsAbertos.has(f.id) ? 'rotate-90' : ''" />
-                </button>
-              </td>
-              <td
-                v-for="c in colunasVisiveis"
-                :key="c.chave"
-                class="h-[34px] px-2 py-0"
-                :class="['nome', 'endereco', 'defeito', 'produto_descricao', 'email'].includes(c.chave) ? 'text-left' : 'text-center whitespace-nowrap'"
-                :data-celula="c.chave"
+        <div ref="listaRef" class="min-h-0 flex-1 overflow-y-auto">
+          <div v-if="erro" class="m-2 space-y-1 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400" role="alert" data-erro-lista>
+            <div>{{ erro }}</div>
+            <button type="button" class="inline-flex items-center gap-1 underline" @click="carregar"><RotateCcw class="size-3" /> tentar de novo</button>
+          </div>
+          <div v-if="carregando && !naTela.length" class="space-y-2 p-3" aria-busy="true" data-carregando>
+            <div v-for="i in 6" :key="i" class="space-y-1.5 rounded-md border p-2">
+              <div class="h-3 w-1/3 animate-pulse rounded bg-muted" />
+              <div class="h-3 w-2/3 animate-pulse rounded bg-muted" />
+              <div class="h-3 w-full animate-pulse rounded bg-muted" />
+            </div>
+          </div>
+          <div v-else-if="!naTela.length && !erro" class="px-4 py-10 text-center text-sm text-muted-foreground" data-lista-vazia>
+            <ShieldCheck class="mx-auto mb-2 size-6 opacity-60" />
+            {{ textoVazio }}
+          </div>
+          <ul
+            v-else-if="naTela.length"
+            class="space-y-0.5 px-1.5 py-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
+            tabindex="0"
+            role="listbox"
+            aria-label="garantias"
+            :aria-activedescendant="ativa"
+            :aria-busy="carregando || undefined"
+            @keydown.down.prevent="mover(1)"
+            @keydown.up.prevent="mover(-1)"
+          >
+            <li v-for="f in naTela" :key="f.id" role="presentation">
+              <button
+                :id="opcaoId(f.id)"
+                type="button"
+                role="option"
+                tabindex="-1"
+                :aria-selected="f.id === escolhido?.id"
+                :data-formulario="f.protocolo"
+                class="block w-full rounded-lg px-2 py-2 text-left transition-colors"
+                :class="[
+                  f.id === escolhido?.id ? 'bg-primary text-primary-foreground shadow-sm' : 'hover:bg-muted/70',
+                  situacao === 'todas' && f.finalizado && f.id !== escolhido?.id ? 'opacity-60' : '',
+                ]"
+                @click="escolher(f)"
               >
-                <template v-if="c.chave === 'nome'">
-                  <span class="flex items-center gap-1">
-                    <button v-bind="botaoDosEmails(f)" @click.stop="alternarEmails(f)">
-                      <ChevronRight class="size-3.5 transition-transform" :class="emailsAbertos.has(f.id) ? 'rotate-90' : ''" />
-                    </button>
-                    <span>
-                      <span class="block whitespace-nowrap">{{ f.nome || VAZIO }}</span>
-                      <span class="block text-[10px] text-muted-foreground" data-protocolo>{{ f.protocolo }}</span>
-                    </span>
-                  </span>
-                </template>
-                <template v-else-if="c.chave === 'nota_fiscal'">
-                  <span v-if="f.reconhecida" class="tabular-nums">{{ f.nota_fiscal || VAZIO }}</span>
-                  <span v-else class="flex items-center justify-center gap-1.5">
-                    <span class="text-red-600 dark:text-red-400" :title="f.nf_cliente ? `O cliente digitou: ${f.nf_cliente}` : 'O cliente não digitou a NF'" data-nao-reconhecida>{{ NAO_RECONHECIDA }}</span>
-                    <button v-if="podeMexer" type="button" class="btn btn-sm h-6 py-0 text-xs" data-acao="vincular" @click="abrirVincular(f)">Vincular venda</button>
-                  </span>
-                </template>
-                <template v-else-if="c.chave === 'produto_descricao'">
-                  <span v-if="f.reconhecida" class="block max-w-[240px] truncate" :title="f.produto_descricao || ''">{{ f.produto_descricao || VAZIO }}</span>
-                  <span v-else-if="f.produto_cliente" class="block max-w-[240px] truncate text-muted-foreground" :title="f.produto_cliente" data-cliente>{{ f.produto_cliente }} (cliente)</span>
-                  <span v-else>{{ VAZIO }}</span>
-                </template>
-                <template v-else-if="c.chave === 'endereco' || c.chave === 'defeito'">
-                  <span class="block max-w-[260px] truncate" :title="(c.chave === 'endereco' ? f.endereco : f.defeito) || ''">{{ textoDaCelula(f, c.chave, hoje) || VAZIO }}</span>
-                </template>
-                <template v-else-if="c.chave === 'fotos'">
-                  <button v-if="f.fotos.length" type="button" class="text-primary underline-offset-2 hover:underline" data-acao="fotos" @click="fotosAbertas = fotosAbertas === f.id ? null : f.id">{{ fotosTexto(f.fotos.length) }}</button>
-                  <span v-else>{{ VAZIO }}</span>
-                </template>
-                <template v-else-if="c.chave === 'video'">
-                  <button v-if="f.video" type="button" class="text-primary underline-offset-2 hover:underline" data-acao="video" @click="abrirAnexo(f.video)">abrir</button>
-                  <span v-else>{{ VAZIO }}</span>
-                </template>
-                <template v-else-if="c.chave === 'prazo'">
-                  <span :class="prazo(f, hoje).vencido ? 'font-medium text-red-600 dark:text-red-400' : (prazo(f, hoje).parado ? 'text-emerald-700 dark:text-emerald-300' : '')" data-prazo>{{ prazo(f, hoje).texto }}</span>
-                </template>
-                <template v-else-if="c.chave === 'custo'">
-                  <input
-                    type="text"
-                    inputmode="decimal"
-                    class="h-6 w-24 rounded border border-input bg-background px-1.5 text-right text-sm tabular-nums"
-                    :value="textoDoCampo(f)"
-                    :disabled="!podeMexer || salvando.has(f.id)"
-                    placeholder="R$"
-                    :aria-label="`Custo de ${f.protocolo}`"
-                    data-campo-custo
-                    @input="rascunhoCusto = { ...rascunhoCusto, [f.id]: ($event.target as HTMLInputElement).value }"
-                    @blur="salvarCusto(f)"
-                    @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
-                  />
-                </template>
-                <template v-else-if="c.chave === 'finalizado'">
-                  <select
-                    class="h-6 rounded border border-input bg-background px-1 text-sm"
-                    :value="f.finalizado ? 'sim' : 'nao'"
-                    :disabled="!podeMexer || salvando.has(f.id) || f.garantia_id === null"
-                    :title="f.garantia_id === null ? 'Vincule a venda antes de finalizar' : undefined"
-                    :aria-label="`Finalizado ${f.protocolo}`"
-                    data-campo-finalizado
-                    @change="mudarFinalizado(f, ($event.target as HTMLSelectElement).value)"
-                  >
-                    <option value="nao">Não</option>
-                    <option value="sim">Sim</option>
-                  </select>
-                </template>
-                <template v-else>{{ textoDaCelula(f, c.chave, hoje) || VAZIO }}</template>
-              </td>
-            </tr>
-            <tr v-if="emailsAbertos.has(f.id)" data-emails-abertos>
-              <td :colspan="colunasVisiveis.length + 1" class="p-0">
-                <div class="sticky left-0 pb-[10px] pl-10 pr-3 pt-[6px]" :style="{ width: larguraVisivel ? `${larguraVisivel}px` : undefined }" data-bloco-emails>
-                  <div class="overflow-x-auto rounded border-[0.75px]">
-                    <table class="tabela-padrao w-full min-w-[640px] table-fixed border-collapse" :aria-label="`E-mails trocados com ${f.nome || f.protocolo}`">
-                      <thead>
-                        <tr>
-                          <th class="h-[30px] w-[130px] px-2 py-0 text-center">{{ COLUNAS_EMAILS[0] }}</th>
-                          <th class="h-[30px] w-[84px] px-2 py-0">{{ COLUNAS_EMAILS[1] }}</th>
-                          <th class="h-[30px] w-[240px] px-2 py-0">{{ COLUNAS_EMAILS[2] }}</th>
-                          <th class="h-[30px] px-2 py-0 text-left">{{ COLUNAS_EMAILS[3] }}</th>
-                          <th class="h-[30px] w-[130px] px-2 py-0">{{ COLUNAS_EMAILS[4] }}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-if="emailsDaLinha[f.id]?.aviso">
-                          <td
-                            :colspan="COLUNAS_EMAILS.length"
-                            class="h-[30px] px-2 py-0 text-center text-xs"
-                            :class="emailsDaLinha[f.id].falhou ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'"
-                            :role="emailsDaLinha[f.id].falhou ? 'alert' : 'status'"
-                            data-aviso-emails
-                          >{{ emailsDaLinha[f.id].aviso }}</td>
-                        </tr>
-                        <tr v-for="e in emailsDaLinha[f.id]?.itens || []" :key="e.id" data-email>
-                          <td class="h-[30px] whitespace-nowrap px-2 py-0 text-center tabular-nums">{{ dataHora(e.recebido_em) }}</td>
-                          <td class="h-[30px] px-2 py-0">{{ sentido(e.direcao) }}</td>
-                          <td class="h-[30px] truncate px-2 py-0" :title="e.de || undefined">{{ e.de || VAZIO }}</td>
-                          <td class="h-[30px] truncate px-2 py-0 text-left" :title="e.assunto || undefined">{{ e.assunto || VAZIO }}</td>
-                          <td class="h-[30px] truncate px-2 py-0" :title="e.pasta || undefined">{{ e.pasta || VAZIO }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="erroDaLinha[f.id]" data-erro-linha>
-              <td :colspan="colunasVisiveis.length + 1" class="px-2 py-1 text-xs text-red-600 dark:text-red-400" role="alert">{{ f.protocolo }}: {{ erroDaLinha[f.id] }}</td>
-            </tr>
-            <tr v-if="fotosAbertas === f.id" data-fotos-abertas>
-              <td :colspan="colunasVisiveis.length + 1" class="px-2 py-1.5">
-                <span class="mr-2 text-xs text-muted-foreground">Fotos de {{ f.protocolo }}:</span>
-                <button v-for="a in f.fotos" :key="a.id" type="button" class="btn btn-sm mr-1 h-6 py-0 text-xs" @click="abrirAnexo(a)">{{ a.papel || a.nome || 'foto' }}</button>
-              </td>
-            </tr>
-            <tr v-if="vinculando === f.id" data-vincular-aberto>
-              <td :colspan="colunasVisiveis.length + 1" class="space-y-1.5 px-2 py-2">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="text-xs text-muted-foreground">Vincular {{ f.protocolo }} a uma venda:</span>
-                  <input v-model="termo" type="text" class="h-7 w-60 rounded border border-input bg-background px-2 text-sm" placeholder="Pedido, NF, CPF ou nome" aria-label="Buscar venda" @keydown.enter.prevent="buscarVenda" />
-                  <button type="button" class="btn btn-sm h-7 py-0" :disabled="buscando || !termo.trim()" data-acao="buscar-venda" @click="buscarVenda">Buscar</button>
-                  <span v-if="erroBusca" class="text-xs text-red-600 dark:text-red-400">{{ erroBusca }}</span>
-                </div>
-                <ul v-if="vendas.length" class="space-y-1">
-                  <li v-for="v in vendas" :key="v.id" class="flex items-center gap-2 text-sm">
-                    <span>Pedido {{ v.pedido_bling }} · NF {{ v.nf_numero }} · {{ v.cliente_nome }}<template v-if="v.conta"> · {{ v.conta }}</template></span>
-                    <button type="button" class="btn btn-sm h-6 py-0 text-xs" @click="vincular(f, v)">Vincular</button>
-                  </li>
-                </ul>
-              </td>
-            </tr>
-          </template>
-        </tbody>
-      </table>
+                <span class="flex items-center gap-1 text-[13px] leading-5">
+                  <span class="min-w-0 truncate font-medium" :title="f.nome || undefined" data-nome>{{ nomeCurto(f.nome) }}</span>
+                  <span class="ml-auto shrink-0 pl-1 text-[11px] tabular-nums" :class="f.id === escolhido?.id ? 'text-primary-foreground/80' : 'text-muted-foreground'" :title="`recebido em ${dataHora(f.recebido_em)}`" data-hora>{{ horaLista(f.recebido_em, agora) }}</span>
+                </span>
+                <span class="mt-0.5 block truncate text-xs" :class="f.id === escolhido?.id ? 'text-primary-foreground/85' : 'text-muted-foreground'" :title="`${f.protocolo} · ${textoDaCelula(f, 'produto_descricao', hoje) || VAZIO}`" data-produto>{{ f.protocolo }} · {{ textoDaCelula(f, 'produto_descricao', hoje) || VAZIO }}</span>
+                <span class="mt-0.5 block truncate text-xs" :class="f.id === escolhido?.id ? 'text-primary-foreground/85' : 'text-muted-foreground'" data-situacao-linha>
+                  {{ f.centro_custo || VAZIO }} · <span :class="prazo(f, hoje).vencido ? vermelho(f) : ''" data-prazo>{{ prazo(f, hoje).texto }}</span><template v-if="!f.reconhecida"> · <span :class="vermelho(f)" data-nao-reconhecida>{{ NAO_RECONHECIDA }}</span></template>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </aside>
+
+      <section class="relative min-h-0 min-w-0 flex-1 lg:flex" :class="escolhido ? 'flex' : 'hidden'">
+        <div v-if="!escolhido" class="flex flex-1 items-center justify-center p-6" data-garantia-vazia>
+          <EmptyState :icon="ShieldCheck" title="Escolha uma garantia" description="O caso abre aqui, com os e-mails trocados com o cliente e o resumo do pedido ao lado. Dica: com o foco na lista, ↑ e ↓ andam pelas garantias." />
+        </div>
+        <template v-else>
+          <div class="flex min-h-0 min-w-0 flex-1" data-garantia-meio>
+            <AtendimentoGarantiaCaso
+              :caso="escolhido"
+              :leitura="leitura"
+              :pode-mexer="podeMexer"
+              :hoje="hoje"
+              :resumo-aberto="resumoVisivel"
+              :can-responder="canResponder"
+              :flags="flags"
+              :ocupado="salvando.has(escolhido.id)"
+              :erro="erroDaLinha[escolhido.id] ?? null"
+              @voltar="escolhido = null"
+              @abrir-resumo="alternarResumo"
+              @finalizar="(sim: boolean) => mudarFinalizado(escolhido!, sim ? 'sim' : 'nao')"
+              @abrir-anexo="(url: string, nome: string | null) => abrirAnexo({ url, nome })"
+              @vinculado="carregar"
+            />
+          </div>
+          <div v-if="gaveta && !telaLarga" class="fixed inset-0 z-40 bg-black/40" data-fundo-resumo @click="gaveta = false" />
+          <!-- escondido, continua montado: o que se digita no laudo não se perde -->
+          <aside
+            v-show="resumoVisivel"
+            class="flex min-h-0 flex-col border-l bg-card"
+            :class="telaLarga ? 'w-[340px] shrink-0' : 'fixed inset-y-0 right-0 z-50 w-[min(380px,92vw)] shadow-2xl'"
+            data-garantia-resumo
+          >
+            <AtendimentoGarantiaResumo
+              :caso="escolhido"
+              :leitura="leitura"
+              :pode-mexer="podeMexer"
+              :hoje="hoje"
+              @fechar="alternarResumo"
+              @custo-salvo="(f: Formulario) => trocar(f, { custo: f.custo })"
+              @abrir-anexo="(url: string, nome: string | null) => abrirAnexo({ url, nome })"
+            />
+          </aside>
+        </template>
+      </section>
     </div>
   </div>
 </template>
