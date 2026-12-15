@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from argparse import Namespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,6 +20,7 @@ import evidencia  # noqa: E402
 import ficha_caso  # noqa: E402
 import ler_casos  # noqa: E402
 import login_loja  # noqa: E402
+import pronto  # noqa: E402
 import propor  # noqa: E402
 import tela_fase  # noqa: E402
 import trabalho  # noqa: E402
@@ -150,8 +152,9 @@ def main() -> None:
     _login()
     _abertura()
     _trabalho()
+    _ativacao()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 24 do login, 15 da abertura e 12 da decisão")
+          "9 da proposta, 5 dos parecidos, 24 do login, 15 da abertura, 12 da decisão e 10 da ativação")
 
 
 def _trabalho() -> None:
@@ -210,6 +213,51 @@ def _trabalho() -> None:
     livre = _caso(_m(3, "enviada", "abertura", PEDIDO), _m(2, "recebida", "resposta", "Recebemos, está em análise."))
     assert "barrou o texto" in t.freio_da_ficha(livre, {**novo, "texto_replica": PEDIDO}, AGORA)
     assert t.freio_da_ficha(livre, novo, AGORA) is None
+
+
+def _ativacao() -> None:
+    """O que deixa a troca de guarda em "só ativar": ensaio da decisão, o começo da rodada numa
+    linha e a conferência que separa ferramenta (tem de estar ok) de chave (ordem do Marco)."""
+    t = trabalho
+    # 1-3: o ensaio vale em qualquer fase; decidir de verdade e guardar print só em `agir`
+    for fase in ("ler", "olhar", "agir"):
+        assert t.fora_da_fase(fase, "decidir", ensaio=True) is None, fase
+        assert t.fora_da_fase(fase, "precheck") is None, fase
+    for fase in ("ler", "olhar"):
+        assert "FORA DA FASE" in t.fora_da_fase(fase, "decidir")
+        assert "FORA DA FASE" in t.fora_da_fase(fase, "guardar-print")
+    assert t.fora_da_fase("agir", "guardar-print") is None
+    # 4-6: o começo da rodada. Hoje (olhar, desligado): nada a fazer e quatro coisas faltando
+    filas = [{"fila": "ml"}, {"fila": "loja", "espera": None}, {"fila": "loja", "espera": "Shopee fora do horário"}]
+    hoje = t.retrato("olhar", {"ligada": False, "exclusivo": False, "abre_ml": False}, 0, [])
+    assert hoje["trabalho"] is False and len(hoje["falta_para_agir"]) == 4
+    ativo = t.retrato("agir", {"ligada": True, "exclusivo": True, "abre_ml": True}, 3, filas)
+    assert ativo == {"fase": "agir", "ligado": True, "guarda": True, "abre_ml": True, "casos": 3,
+                     "aberturas_ml": 1, "aberturas_loja": 1, "trabalho": True, "falta_para_agir": []}
+    meio = t.retrato("agir", {"ligada": True, "exclusivo": False, "abre_ml": True}, 0, [])
+    assert meio["falta_para_agir"] == ["a guarda dos chamados é de outro cérebro"] and not meio["trabalho"]
+    # 7-10: a conferência. Ferramenta faltando = não pronto; só chave faltando = pronto para ativar
+    f = pronto.item
+    ok = [f("ferramenta", "Node 18 ou mais novo", True, "v22.1.0"), f("ferramenta", "AdsPower responde", True)]
+    chaves = [f("chave", "FASE.txt = agir", False, "está `olhar`"), f("chave", "gerente ligado no DaVinci", False, "desligado")]
+    v = pronto.veredito(ok + chaves)
+    assert v["pronto"] and not v["ativo"] and v["falta_ferramenta"] == [] and len(v["falta_chave"]) == 2
+    assert v["frase"].startswith("Pronto para ativar")
+    v = pronto.veredito(ok + chaves + [f("ferramenta", "puppeteer-core", False, "não está aqui")])
+    assert not v["pronto"] and not v["ativo"] and v["falta_ferramenta"] == ["puppeteer-core: não está aqui"]
+    v = pronto.veredito(ok + chaves + [f("aviso", "MEGAcmd", False, "não instalado")])  # aviso não impede
+    assert v["pronto"] and v["avisos"] == ["MEGAcmd: não instalado"] and v["falta_ferramenta"] == []
+    v = pronto.veredito(ok + [f("chave", "FASE.txt = agir", True)])
+    assert v["pronto"] and v["ativo"] and v["frase"].startswith("Ativo")
+    with tempfile.TemporaryDirectory() as d:  # pasta vazia: faltam os manuais, as ferramentas e a entrada
+        faltas = {i["item"]: i for i in pronto._locais(Path(d), Path(d))}
+        assert not faltas["manuais na pasta"]["ok"] and "TELAS-DAS-LOJAS.md" in faltas["manuais na pasta"]["detalhe"]
+        assert not faltas["pasta de entrada das provas"]["ok"] and faltas["FASE.txt = agir"]["detalhe"] == "está `ler`"
+        (Path(d) / pronto.ENTRADA).mkdir()
+        (Path(d) / "FASE.txt").write_text("# só o Marco muda\nagir\n")
+        feitas = {i["item"]: i for i in pronto._locais(Path(d), Path(d))}
+        assert feitas["pasta de entrada das provas"]["ok"] and feitas["FASE.txt = agir"]["ok"]
+    assert pronto.ENTRADA == tela_fase.ENTRADA
 
 
 def _abertura() -> None:

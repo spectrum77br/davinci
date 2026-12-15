@@ -24,6 +24,7 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
 
 ## 3. A rodada
 
+0. **Começo**: `python3 ferramentas/trabalho.py precheck`. Uma linha: quantos casos e aberturas esperam e o que falta para você poder agir (fase, ligado, guarda, chave do ML). Com `falta_para_agir` vazio, a rodada é de verdade.
 1. **Manual da equipe**: `python3 ferramentas/ler_casos.py manual` (regras "QUANDO → FAÇA" e as correções ✗ mais recentes). Elas valem acima do playbook.
 2. **Trabalho**: na fase 0, `python3 ferramentas/ler_casos.py recentes --abertos --desde <última rodada>` (os casos que a IA de Chamado acabou de analisar, com a conversa inteira) e `ler_casos.py caso --pedido <nº>` para um caso só. Depois da troca de guarda (gerente ligado no DaVinci), `python3 ferramentas/trabalho.py pendentes` (resposta nova da plataforma, mensagem nossa travada, pedido de pessoa): é a mesma fila que a IA de Chamado recebe, já com a ficha de cada caso.
    - O `recentes` só traz caso que a IA de Chamado **já analisou** (em 14/12/2026: 424 dos 574 chamados; dos 44 abertos, 1 ainda sem análise ficou de fora). Chamado novo aparece depois da primeira análise dela. Se alguém citar um pedido que não veio, use `caso --pedido`.
@@ -35,8 +36,12 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
    3. Ache a jogada no playbook da plataforma. Rode `ler_casos.py parecidos --pedido <nº>` (e `--termo` com o impedimento) para ver o que já fechou com valor em caso igual, ganho e perda.
    4. Decida uma das quatro ações (seção 4), respeitando o veredito da ficha.
    5. Se for escrever: rascunho, depois `ficha_caso.py tmp/caso.json --texto "<rascunho>"`. Só segue se não der "rascunho igual".
-   6. Grave a decisão com o resumo no formato do `RELATORIO.md` e a **data do próximo passo**: `python3 ferramentas/trabalho.py decidir --json '{…}'` (fase `agir`). Antes da fase `agir`, a decisão vai como proposta (`propor.py`).
-5. **Fecho da rodada**: relatório (seção "Fim da rodada" do `RELATORIO.md`). Feche os perfis que abriu.
+   6. Grave a decisão com o resumo no formato do `RELATORIO.md` e a **data do próximo passo**: `python3 ferramentas/trabalho.py decidir --json '{…}'` (fase `agir`). Antes da fase `agir`, a decisão vai como proposta (`propor.py`) e você treina a decisão inteira com `trabalho.py decidir --json '{…}' --ensaio`: passa por todas as travas e para antes do DaVinci.
+   7. Agiu na tela: o resumo começa por "Feito na tela (loja): …" (é por esse começo que a coluna "Última ação" sabe que o caso andou), a `conversa` leva o que foi dito na tela, o `protocolo` leva o número novo, e o print da prova vai com `trabalho.py guardar-print`.
+5. **Aberturas** (fase `agir`): `python3 ferramentas/abrir.py fila` e o passo a passo do `ABRIR-CHAMADOS.md`. Uma por loja por rodada.
+6. **Fecho da rodada**: relatório (seção "Fim da rodada" do `RELATORIO.md`). Feche os perfis que abriu e apague o que baixou em `tmp/`.
+
+Por onde se faz cada coisa na tela de cada loja: `TELAS-DAS-LOJAS.md` (o que a IA de Chamado aprendeu; o cabeçalho diz o que muda para você). Fotos e vídeos: `PROVAS.md`.
 
 Uma loja por vez. Login caído na Temu, Shopee, TikTok Shop e Mercado Livre: `entrar.py --logar`, uma vez por loja por dia (`LOGIN-ADSPOWER.md`). Se a loja não abrir (login caído, perfil em uso), pule os casos dela e siga.
 
@@ -95,9 +100,13 @@ Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. O `adspower.py`, o `t
 | `ler_casos.py parecidos` | O que já fechou com valor na mesma plataforma e origem do caso: placar, ganhos e perdas com a jogada (`--termo` estreita). Só leitura; vale em todas as fases. Como usar: `COMO-PENSAR.md`, "Usar o que já deu certo". |
 | `propor.py` | Grava no DaVinci o que você responderia no caso (Pós-venda › Chamados › Gerente › Casos). Não envia nem decide; vale em todas as fases. Campos no `RELATORIO.md`, seção 1b. |
 | `ler_casos.py manual` | Regras da equipe e correções ✗. Só leitura. |
+| `trabalho.py precheck` | Uma linha para começar a rodada: casos e aberturas que esperam, e o que falta para agir. Só leitura. |
+| `pronto.py` | Conferência antes da troca de guarda: ferramenta (tem de estar ok), aviso (limita) e chave (ordem do Marco ou do Eduardo). Só leitura. |
 | `trabalho.py pendentes` / `caso` | A fila da rodada (resposta nova da plataforma, envio travado, pedido de pessoa) e um caso só, cada um já com a ficha anti-loop. Só leitura; vale em todas as fases. A fila vem vazia enquanto o gerente estiver desligado no DaVinci. |
 | `trabalho.py exemplos` / `pagamento` / `prova-shopee` | Casos que já passaram pelo cérebro, com o desfecho; fatos do pagamento no ML; o que a API da Shopee diz da prova pedida. Só leitura. |
 | `trabalho.py decidir` | Grava a decisão do caso (`esperar`, `responder`, `resolver`, `humano`). Só com `FASE.txt = agir`. Recusa `esperar` sem data, caso que mudou depois da leitura, texto igual a um que já mandamos e `responder` com a ficha em PARE sem pedido de pessoa. |
+| `trabalho.py decidir --ensaio` | A mesma decisão passando por todas as travas, sem gravar nem mandar nada. Vale em qualquer fase; fica em `estado/ensaios.jsonl`. |
+| `trabalho.py guardar-print` | Prende à sua análise o print que prova o que foi feito na tela. Só com `FASE.txt = agir`. |
 | `trabalho.py prova-shopee --enviar` | Manda a prova da disputa pela API da Shopee. Só com `FASE.txt = agir`. |
 | `abrir.py fila` / `provas` | Aberturas de chamado novo que esperam na fila do DaVinci (ML e Shopee/TikTok) e as provas delas. Só leitura; vale em todas as fases. |
 | `abrir.py pegar` / `print` / `resultado` | Reserva a abertura, guarda o print e devolve o protocolo (fase 3; o script recusa enquanto o `FASE.txt` não disser `agir`). Passo a passo: `ABRIR-CHAMADOS.md`. |

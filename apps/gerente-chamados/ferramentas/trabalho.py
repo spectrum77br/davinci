@@ -6,6 +6,9 @@ agente claro TEM Q SER mais inteligente resolver os casos corretamente ser auton
 IA de Chamado faz com o `davinci_chamados.py` dela, para o gerente, com duas travas a mais: a
 fase (`FASE.txt`) e a ficha anti-loop.
 
+    python3 ferramentas/trabalho.py precheck
+        uma linha, barata, para começar a rodada: quantos casos e aberturas esperam, e o que
+        ainda falta para o gerente poder agir (fase, ligado, guarda, chave do ML). Só lê.
     python3 ferramentas/trabalho.py pendentes [--limite 10] [--plataforma shopee]
         casos que esperam decisão (resposta nova da plataforma, envio travado, pedido de
         pessoa), cada um com a ficha anti-loop. Só lê. Vem vazia enquanto o gerente estiver
@@ -17,6 +20,13 @@ fase (`FASE.txt`) e a ficha anti-loop.
     python3 ferramentas/trabalho.py prova-shopee --id UUID  o que a API diz da prova pedida. Só lê.
     python3 ferramentas/trabalho.py prova-shopee --id UUID --enviar --texto "…"   FASE agir
     python3 ferramentas/trabalho.py decidir --json '{…}'                           FASE agir
+    python3 ferramentas/trabalho.py decidir --json '{…}' --ensaio
+        passa a decisão por TODAS as travas daqui (campos, caso lido e sem mudança, ficha) e
+        para antes do DaVinci: nada é gravado, nada sai. Vale em qualquer fase; fica em
+        `estado/ensaios.jsonl`. É o treino da rodada enquanto a fase não é `agir`.
+    python3 ferramentas/trabalho.py guardar-print --id UUID --mensagem ANALISE_ID --arquivo tmp/x.png
+        FASE agir: prende à sua análise o print que prova o que foi feito na tela (o
+        `analise_id` vem na resposta do `decidir`).
 
 `decidir` (uma linha de JSON): chamado_id, acao (esperar | responder | resolver | humano),
 classe (rótulo curto), resumo (até 600 letras) e, quando couber: texto_replica (só em responder),
@@ -46,15 +56,18 @@ from ler_casos import PASTA, _cfg, _post
 SERVIDOS = PASTA / "estado" / "servidos.json"
 DECIDIDOS = PASTA / "estado" / "decididos.json"
 DECISOES = PASTA / "estado" / "decisoes.jsonl"
+ENSAIOS = PASTA / "estado" / "ensaios.jsonl"
 SERVIDO_VALE_S = 2 * 3600
 TEXTO_MAX = 4000
 ACOES = ("esperar", "responder", "resolver", "humano")
 CAMPOS = {"chamado_id", "classe", "resumo", "acao", "texto_replica", "reanexar_abertura", "valor_recuperado",
           "observacao", "reabrir", "parado", "conversa", "protocolo"}
-MEXEM = {"decidir"}  # e `prova-shopee --enviar`
+MEXEM = {"decidir", "guardar-print"}  # e `prova-shopee --enviar`
 
 
-def fora_da_fase(fase: str, cmd: str, enviar: bool = False) -> str | None:
+def fora_da_fase(fase: str, cmd: str, enviar: bool = False, ensaio: bool = False) -> str | None:
+    if cmd == "decidir" and ensaio:
+        return None  # o ensaio para antes do DaVinci: não grava nem manda nada
     if (cmd in MEXEM or (cmd == "prova-shopee" and enviar)) and fase != "agir":
         return (f"FORA DA FASE ({fase}): `{cmd}{' --enviar' if enviar else ''}` grava decisão ou manda algo à loja. "
                 "Só na fase `agir`, com a ordem do Marco ou do Eduardo. Nada foi feito.")
@@ -129,6 +142,24 @@ def freio_da_ficha(caso: dict, d: dict, agora: datetime | None = None) -> str | 
     return None
 
 
+def retrato(fase: str, ia: dict, casos: int, filas: list[dict]) -> dict:
+    """O começo da rodada numa linha: o que espera e o que falta para o gerente poder agir."""
+    ml = sum(1 for t in filas if t.get("fila") == "ml")
+    loja = sum(1 for t in filas if t.get("fila") == "loja" and not t.get("espera"))
+    falta = []
+    if fase != "agir":
+        falta.append(f"FASE.txt diz `{fase}` (para agir: `agir`)")
+    if not ia.get("ligada"):
+        falta.append("o gerente está desligado no DaVinci (a fila de casos vem vazia)")
+    if not ia.get("exclusivo"):
+        falta.append("a guarda dos chamados é de outro cérebro")
+    if not ia.get("abre_ml"):
+        falta.append('sem a chave "abre no ML" (não pega abertura do Mercado Livre)')
+    return {"fase": fase, "ligado": bool(ia.get("ligada")), "guarda": bool(ia.get("exclusivo")),
+            "abre_ml": bool(ia.get("abre_ml")), "casos": casos, "aberturas_ml": ml, "aberturas_loja": loja,
+            "trabalho": bool(casos or ml or loja), "falta_para_agir": falta}
+
+
 def _ler(p) -> dict:
     try:
         return json.loads(p.read_text())
@@ -154,6 +185,16 @@ def _para_ler(caso: dict) -> dict:
     c = dict(caso, ficha={"veredito": f["veredito"], "motivos": f["motivos"], "prazo_ate": f["prazo_ate"]})
     c["mensagens"] = [{**m, "texto": (m.get("texto") or "")[:TEXTO_MAX]} for m in caso.get("mensagens") or []]
     return c
+
+
+def cmd_precheck(cfg: dict[str, str], _a: argparse.Namespace) -> None:
+    import abrir
+
+    ia = _post(cfg, "cerebro", {})
+    casos = _post(cfg, "analisar", {"limite": 100, "plataforma": None, "canais": ["robo", "api", "manual"]})
+    decididos = _ler(DECIDIDOS)
+    novos = [c for c in casos.get("chamados") or [] if decididos.get(c["chamado_id"]) != digital(c)]
+    print(json.dumps(retrato(tela_fase.fase(), ia, len(novos), abrir._filas(cfg)), ensure_ascii=False))
 
 
 def cmd_pendentes(cfg: dict[str, str], a: argparse.Namespace) -> None:
@@ -217,6 +258,15 @@ def cmd_decidir(cfg: dict[str, str], a: argparse.Namespace) -> None:
     erro = freio_da_ficha(casos[0], d)
     if erro:
         sys.exit(f"decisão recusada: {erro}. Nada foi gravado.")
+    if a.ensaio:
+        ENSAIOS.parent.mkdir(parents=True, exist_ok=True)
+        with ENSAIOS.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"quando": datetime.now().astimezone().isoformat(timespec="seconds"),
+                                **{k: v for k, v in d.items() if k != "conversa"}}, ensure_ascii=False, default=str) + "\n")
+        print(json.dumps({"ok": True, "ensaio": True, "aviso": "passou nas travas daqui; NADA foi gravado no "
+                          "DaVinci e nada saiu. Com a fase `agir`, o mesmo comando sem --ensaio grava."},
+                         ensure_ascii=False))
+        return
     resposta = _post(cfg, "analise", d)
     DECISOES.parent.mkdir(parents=True, exist_ok=True)
     with DECISOES.open("a", encoding="utf-8") as f:
@@ -229,9 +279,16 @@ def cmd_decidir(cfg: dict[str, str], a: argparse.Namespace) -> None:
     print(json.dumps({"ok": True, "resposta": resposta}, ensure_ascii=False, default=str))
 
 
+def cmd_guardar_print(cfg: dict[str, str], a: argparse.Namespace) -> None:
+    import abrir
+
+    abrir.cmd_print(cfg, a)  # o mesmo envio do print da abertura: chamado + mensagem + arquivo
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("precheck", help="uma linha: o que espera e o que falta para agir. Só lê")
     pe = sub.add_parser("pendentes", help="casos que esperam decisão, com a ficha. Só lê")
     pe.add_argument("--limite", type=int, default=10)
     pe.add_argument("--plataforma", help="filtra só a resposta nova (pedido de pessoa e bloqueio vêm sempre)")
@@ -252,12 +309,18 @@ def main() -> None:
     ps.add_argument("--texto")
     dc = sub.add_parser("decidir", help="FASE agir: grava a decisão do caso")
     dc.add_argument("--json", required=True, help="a decisão em JSON, numa linha")
+    dc.add_argument("--ensaio", action="store_true", help="passa pelas travas e para: nada é gravado (qualquer fase)")
+    gp = sub.add_parser("guardar-print", help="FASE agir: prende o print da tela à sua análise")
+    gp.add_argument("--id", required=True, help="chamado_id")
+    gp.add_argument("--mensagem", required=True, help="analise_id que o decidir devolveu")
+    gp.add_argument("--arquivo", required=True)
     a = p.parse_args()
-    recusa = fora_da_fase(tela_fase.fase(), a.cmd, bool(getattr(a, "enviar", False)))
+    recusa = fora_da_fase(tela_fase.fase(), a.cmd, bool(getattr(a, "enviar", False)), bool(getattr(a, "ensaio", False)))
     if recusa:
         sys.exit(recusa)
-    {"pendentes": cmd_pendentes, "caso": cmd_caso, "exemplos": cmd_exemplos, "pagamento": cmd_pagamento,
-     "prova-shopee": cmd_prova_shopee, "decidir": cmd_decidir}[a.cmd](_cfg(), a)
+    {"precheck": cmd_precheck, "pendentes": cmd_pendentes, "caso": cmd_caso, "exemplos": cmd_exemplos,
+     "pagamento": cmd_pagamento, "prova-shopee": cmd_prova_shopee, "decidir": cmd_decidir,
+     "guardar-print": cmd_guardar_print}[a.cmd](_cfg(), a)
 
 
 if __name__ == "__main__":
