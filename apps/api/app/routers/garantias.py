@@ -40,6 +40,7 @@ a garantia guarda uma CÓPIA do atendimento.
 import logging
 import re
 from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, datetime, time, timedelta
 from typing import Annotated
 from urllib.parse import quote
@@ -1947,6 +1948,105 @@ async def _produtos_das_vendas(
     return saida
 
 
+# M-897: o produto do Estoque em cada caso. Vazio: sem venda, item sem código ou Estoque com erro.
+_ESTOQUE_VAZIO: dict = dict.fromkeys(
+    (
+        "estoque_codigo",
+        "estoque_descricao",
+        "estoque_produto_modelo",
+        "estoque_cor",
+        "estoque_condicao",
+        "estoque_custo",
+    )
+)
+
+
+def _ve_custo_do_estoque(user: User) -> bool:
+    """Quem vê o Custo do produto no Estoque › Produtos: o administrador e quem tem "Ver" lá com
+    tag de estoque."""
+    from app.services import erp_acesso
+
+    return user.role == UserRole.ADMIN or erp_acesso.ve_produtos(user)
+
+
+async def _estoque_das_vendas(
+    session: AsyncSession, vendas: Iterable[Garantia], *, ve_custo: bool
+) -> dict[int, dict]:
+    """{garantia: os campos `estoque_*`} pelo cadastro do Estoque › Produtos: o do APARELHO, a 1ª
+    peça do código vendido sem a tag de envio (dg089.ci+a001.ci → dg089); se o Estoque não tem
+    essa peça, o do kit (dg089+a001). O Estoque é lido uma vez para todas. Sem Produto modelo no
+    cadastro: None, nunca o do certificado. `ve_custo`: só para quem vê o Custo no Estoque; o
+    laudo e o PDF pedem sem. Nunca levanta: o que falhar fica None (e o custo nunca vai ao log)."""
+    from app.services import (
+        custo_do_estoque,
+        estoque_movimentacao,
+        garantia_resumo,
+        produto_regras,
+    )
+
+    saida: dict[int, dict] = {}
+    skus: dict[int, str] = {}
+    for g in vendas:
+        saida[g.id] = dict(_ESTOQUE_VAZIO)
+        sku = str((garantia_resumo.item_principal(g.itens) or {}).get("sku") or "").strip()
+        if sku:
+            skus[g.id] = sku
+    if not skus:
+        return saida
+    try:
+        # Só lê, e sempre volta ao ponto em vez de confirmar: as duas leituras do Estoque guardam
+        # o erro do banco para si, e só assim a transação volta boa para o resto da lista.
+        ponto = await session.begin_nested()
+        try:
+            tags = await produto_regras.tags_de_envio(session)
+            # {garantia: (a peça, o kit)}; sem "+", os dois são o mesmo código.
+            numeros = {gid: produto_regras.sku_base(sku, tags) for gid, sku in skus.items()}
+            pares = {gid: (kit.split("+", 1)[0] or kit, kit) for gid, kit in numeros.items()}
+            nomes = await custo_do_estoque.nomes_dos_codigos(
+                session, {codigo for par in pares.values() for codigo in par}
+            )
+            achados = {
+                gid: codigo
+                for gid, par in pares.items()
+                if (codigo := next((c for c in par if c in nomes), None))
+            }
+            custos = (
+                await custo_do_estoque.custos_dos_codigos(session, set(achados.values()))
+                if ve_custo
+                else {}
+            )
+        finally:
+            await ponto.rollback()
+    except Exception as e:  # noqa: BLE001 — sem o Estoque, a lista abre do mesmo jeito
+        logger.warning("garantia.estoque_falhou", erro=type(e).__name__)
+        return saida
+    for gid, (peca, _kit) in pares.items():
+        codigo = achados.get(gid)
+        saida[gid]["estoque_codigo"] = codigo or peca
+        if codigo is None:
+            continue
+        custo = custos.get(codigo)
+        saida[gid]["estoque_descricao"] = nomes[codigo]
+        saida[gid]["estoque_custo"] = float(custo) if custo is not None else None
+    if not achados:
+        return saida
+    try:
+        async with session.begin_nested():
+            cadastros = await estoque_movimentacao.cadastros_dos_codigos(
+                session, set(achados.values())
+            )
+    except Exception as e:  # noqa: BLE001 — sem o cadastro: cor, modelo e condição vazios
+        logger.warning("garantia.estoque_cadastro_falhou", erro=type(e).__name__)
+        return saida
+    for gid, codigo in achados.items():
+        cadastro = cadastros.get(codigo)
+        if cadastro is not None:
+            saida[gid]["estoque_produto_modelo"] = cadastro.produto_modelo
+            saida[gid]["estoque_cor"] = cadastro.cor
+            saida[gid]["estoque_condicao"] = ", ".join(cadastro.condicoes) or None
+    return saida
+
+
 def _texto(campos: dict, chave: str) -> str | None:
     v = campos.get(chave)
     return v.strip() or None if isinstance(v, str) else None
@@ -1989,9 +2089,9 @@ async def formularios_do_sac(
         return g is not None and _pedido_no_escopo(scope, g.loja)
 
     casos = [k for k in casos if visivel(k)]
-    produtos = await _produtos_das_vendas(
-        session, [garantias[k.garantia_id] for k in casos if k.garantia_id is not None]
-    )
+    vendas = [garantias[k.garantia_id] for k in casos if k.garantia_id is not None]
+    produtos = await _produtos_das_vendas(session, vendas)
+    estoque = await _estoque_das_vendas(session, vendas, ve_custo=_ve_custo_do_estoque(user))
     ve = _ve_cpf(user)
     itens = []
     for k in casos:
@@ -2035,6 +2135,7 @@ async def formularios_do_sac(
                 finalizado=k.encerrado_em is not None,
                 encerrado_em=k.encerrado_em,
                 garantia_id=k.garantia_id,
+                **(estoque.get(g.id, _ESTOQUE_VAZIO) if g is not None else _ESTOQUE_VAZIO),
             )
         )
     return GarantiaFormulariosOut(itens=itens, total=len(itens), prazo_dias=garantia_sac.PRAZO_DIAS)
