@@ -13,7 +13,7 @@
 //  - o Salvar manda a lista do servidor DE AGORA com o que a pessoa mudou (o que outra pessoa pôs não sai);
 //    o "+ Incluir caixa" da janela também; a janela do e-mail tirado fecha.
 const assert = require('node:assert/strict')
-const { montar, CAIXAS, texto, TUDO, PAGINA } = require('./marcas-sites-m857.cjs')
+const { montar, CAIXAS, texto, recusa, TUDO, PAGINA } = require('./marcas-sites-m857.cjs')
 
 // A uranyx como a produção (dados de mentira no mesmo formato): 4 e-mails, a caixa SAC e a Admin.
 async function comUranyx(opcoes) {
@@ -83,6 +83,44 @@ const coluna = (t, nome, c) => [...t.celula(nome, c).querySelectorAll(c === 'ema
     // a busca acha pelo domínio da lista
     await t.digitar(t.$('input[placeholder="buscar marca, domínio"]'), 'uranyx.com.br')
     assert.deepEqual([...t.el.querySelectorAll('tr[data-marca]')].map((r) => r.dataset.marca), ['uranyx'], 'a busca acha pelo domínio')
+    t.app.unmount()
+  }
+  {
+    // A trava (M-874): o que não é domínio de marca para o Salvar com a frase, sem gravar nada e sem
+    // apagar o que a pessoa digitou; a mesma limpeza da leitura dos e-mails (https://, www., caminho).
+    const t = await comUranyx()
+    const erro = () => texto([...t.el.querySelectorAll('div')].find((d) => /^erro:/.test(texto(d)) && d.children.length === 0))
+    const casos = [
+      ['.com.br', 'Domínio inválido: .com.br'],
+      ['uranyx .com.br', 'Domínio inválido: uranyx'],
+      ['uranyx. com.br', 'Domínio inválido: uranyx.'],
+      ['uranyx.com; com.br', 'Domínio inválido: com.br'],
+      ['semponto', 'Domínio inválido: semponto'],
+      ['a..com', 'Domínio inválido: a..com'],
+      ['uranyx_loja.com.br', 'Domínio inválido: uranyx_loja.com.br'],
+    ]
+    await abrir(t, 'uranyx')
+    for (const [digitado, frase] of casos) {
+      await t.digitar(t.$('[data-campo="dominios"]'), digitado)
+      const n = t.srv.chamadas.length
+      await salvar(t)
+      assert.deepEqual(t.novas(n), [], `${digitado}: nada vai ao servidor`)
+      assert.equal(erro(), `erro: ${frase}`, digitado)
+      assert.equal(t.$('[data-campo="dominios"]').value, digitado, 'o campo fica como a pessoa digitou')
+    }
+    // limpo como a leitura dos e-mails: grava "uranyx.net"
+    await t.digitar(t.$('[data-campo="dominios"]'), 'https://www.Uranyx.net/loja; uranyx.com; uranyx.com.br')
+    let n = t.srv.chamadas.length
+    await salvar(t)
+    assert.deepEqual(t.novas(n)[0][2].dominios, ['uranyx.com', 'uranyx.com.br', 'uranyx.net'])
+    assert.equal(t.$('[data-campo="dominios"]'), null, 'gravou e fechou')
+    // a recusa do servidor (a mesma regra lá): a frase dele, sem o nome do campo
+    await abrir(t, 'uranyx')
+    t.srv.recusas['PATCH /api/marcas/m-uranyx'] = recusa(422, [{ loc: ['body', 'dominios'], msg: 'Value error, Domínio inválido: x.gov.br', type: 'value_error' }])
+    await t.digitar(t.$('[data-campo="dominios"]'), 'uranyx.com; x.gov.br')
+    await salvar(t)
+    assert.equal(erro(), 'erro: Domínio inválido: x.gov.br')
+    assert.equal(t.$('[data-campo="dominios"]').value, 'uranyx.com; x.gov.br')
     t.app.unmount()
   }
   {

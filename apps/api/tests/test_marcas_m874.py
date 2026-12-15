@@ -10,7 +10,10 @@ O que se garante (dados de mentira, uma marca de teste):
 - `dominios` no Nova marca e no Editar; as colunas antigas não mudam;
 - a leitura dos e-mails usa a lista `dominios` (vazia, as colunas antigas), sem trocar a ordem dos
   domínios de hoje;
-- o número do site na Caixa não some quando a caixa SAC sai.
+- o número do site na Caixa não some quando a caixa SAC sai;
+- a trava do Domínio: cada parte é limpa como a leitura dos e-mails a limpa (sem https://, www.,
+  caminho) e gravada já limpa; ".com.br", "com.br", sem ponto, ".." ou letra estranha = 422
+  "Domínio inválido: X" (senão a marca viraria dona de todos os .com.br).
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from sqlalchemy import select, text
 from app.config import get_settings
 from app.models import Marca, MarcaEmail, UserRole
 from app.schemas.atendimento import SiteAtendimentoOut
+from app.schemas.marcas import MarcaPatch
 from app.security.jwt import issue_session_token
 from app.services.atendimento.resumo_origens import _numero_dos_sites
 from app.services.mail_atendimento.rotear import _dominios_da_marca
@@ -199,6 +203,70 @@ async def test_dominios_no_nova_marca_e_no_editar(client, db, editor):
     assert r.json()["dominio_br"] == "teste1.com.br"
     r = await client.patch(f"/api/marcas/{m.id}", json={"dominios": ["teste1.net"]})
     assert r.json()["dominios"] == ["teste1.net"] and r.json()["dominio_br"] == "teste1.com.br"
+
+
+RECUSADOS = [
+    (".com.br", ".com.br"),
+    ("uranyx .com.br", "uranyx"),  # vira 2 partes; as duas recusadas, a frase diz a 1ª
+    ("uranyx. com.br", "uranyx."),
+    ("com.br", "com.br"),
+    ("net.br", "net.br"),
+    ("com", "com"),
+    ("semponto", "semponto"),
+    ("a..com", "a..com"),
+    ("uranyx.com.br.", "uranyx.com.br."),
+    ("uranyx_loja.com.br", "uranyx_loja.com.br"),
+    ("uranyx.com.br:8080", "uranyx.com.br:8080"),
+    ("https://", "https://"),
+    ("x" * 250 + ".com.br", "x" * 250 + ".com.br"),
+]
+
+
+@pytest.mark.parametrize(("digitado", "na_frase"), RECUSADOS)
+async def test_dominio_invalido_e_recusado(client, db, editor, digitado, na_frase):
+    m = await _marca(db, "teste1")
+    r = await client.patch(f"/api/marcas/{m.id}", json={"dominios": ["teste1.net", digitado]})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"][0]["msg"].endswith(f"Domínio inválido: {na_frase}"), r.text
+    assert (await client.get(f"/api/marcas/{m.id}")).json()["dominios"] == ["teste1.com.br"]
+    r = await client.post("/api/marcas", json={"nome": "Teste 874", "dominios": [digitado]})
+    assert r.status_code == 422, r.text
+
+
+async def test_dominio_limpo_antes_de_gravar(client, db, editor):
+    m = await _marca(db, "teste1")
+    r = await client.patch(
+        f"/api/marcas/{m.id}",
+        json={"dominios": ["https://www.Uranyx.net/loja", " HTTP://Uranyx.COM.br/ ", "uranyx.net"]},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["dominios"] == ["uranyx.com.br", "uranyx.net"]
+    # 3 domínios válidos: a lista gravada igual (A–Z)
+    tres = ["loja-teste.com.br", "teste1.com", "teste1.com.br"]
+    r = await client.patch(f"/api/marcas/{m.id}", json={"dominios": tres})
+    assert r.status_code == 200 and r.json()["dominios"] == tres
+    # várias partes numa só (ponto e vírgula, vírgula, espaço) também valem
+    r = await client.patch(f"/api/marcas/{m.id}", json={"dominios": ["teste1.com; teste1.com.br"]})
+    assert r.json()["dominios"] == ["teste1.com", "teste1.com.br"]
+
+
+# Os domínios das 9 marcas de produção (14/12/2026): todos continuam passando, iguais.
+PRODUCAO = [
+    ["12paxion.com.br"],
+    ["7buyers.com", "7buyers.com.br"],
+    ["ccdallas.com.br"],
+    ["charlots.com.br"],
+    ["charlots.com.br", "charlotspark.com.br"],
+    ["doscatos.com", "doscatos.com.br"],
+    ["locagil.com", "locagil.com.br"],
+    ["lukako.com", "lukako.com.br"],
+    ["uranyx.com", "uranyx.com.br"],
+]
+
+
+@pytest.mark.parametrize("lista", PRODUCAO)
+def test_os_dominios_de_producao_passam(lista):
+    assert MarcaPatch(dominios=lista).dominios == lista
 
 
 def _m(dominios, br=None, com=None) -> Marca:

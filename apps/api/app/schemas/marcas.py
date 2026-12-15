@@ -12,6 +12,7 @@ frames com repr(), e o repr do body pydantic carregaria a senha em claro num
 500 — o EventScrubber só mascara CHAVES de dict, não texto dentro de string.
 """
 
+import re
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -144,20 +145,49 @@ def _classes_inpi(v: Any) -> list[int] | None:
     return sorted(nums)
 
 
+# Só o sufixo público não é domínio de marca: "com.br" faria a marca dona de TODOS os .com.br na
+# leitura dos e-mails (rotear.py casa pelo fim do endereço).
+SUFIXOS_PUBLICOS = frozenset(
+    {"com", "br", "net", "org", "com.br", "net.br", "org.br", "app.br", "ind.br", "edu.br"}
+    | {"gov.br"}
+)
+_DOMINIO_LETRAS = re.compile(r"[a-z0-9.-]+")
+
+
+def limpar_dominio(parte: str) -> str:
+    """Uma parte do campo Domínio, limpa como a leitura dos e-mails a limpa (minúsculo, sem
+    https:// ou http://, sem www., sem o caminho depois da 1ª "/"). Recusa (ValueError com a frase
+    "Domínio inválido: <parte>") o que não é um domínio de marca: sem ponto, com ponto na ponta ou
+    "..", com letra fora de a–z 0–9 - ., só um sufixo público, ou mais de 253 letras."""
+    bruto = parte.strip()
+    d = bruto.lower().removeprefix("https://").removeprefix("http://").removeprefix("www.")
+    d = d.split("/")[0]
+    if (
+        "." not in d
+        or d.startswith(".")
+        or d.endswith(".")
+        or ".." in d
+        or not _DOMINIO_LETRAS.fullmatch(d)
+        or d in SUFIXOS_PUBLICOS
+        or len(d) > 253
+    ):
+        raise ValueError(f"Domínio inválido: {bruto}")
+    return d
+
+
 def _dominios(v: Any) -> list[str] | None:
-    """A lista inteira dos domínios da marca (M-855): minúsculas, A–Z, sem repetir."""
+    """A lista inteira dos domínios da marca (M-855): cada parte limpa e conferida (M-874, a trava
+    de limpar_dominio), A–Z, sem repetir. Uma entrada com várias partes (; , ou espaço) vale como
+    várias."""
     if v is None:
         return None
     if not isinstance(v, list | tuple):
         raise ValueError("dominios_invalidos")
     out = set()
     for x in v:
-        d = str(x or "").strip().lower()
-        if not d:
-            continue
-        if " " in d or len(d) > 253:
-            raise ValueError("dominio_invalido")
-        out.add(d)
+        for parte in re.split(r"[\s,;]+", str(x or "")):
+            if parte:
+                out.add(limpar_dominio(parte))
     return sorted(out)
 
 

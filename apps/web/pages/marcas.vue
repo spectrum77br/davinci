@@ -206,7 +206,21 @@ const semRepetir = (l: string[]) => {
   })
 }
 // O campo Domínio (M-874): separa por ponto e vírgula, vírgula ou espaço; minúsculo, sem repetir, A–Z.
-const partesDominio = (v: string | null | undefined) => (v || '').split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter(Boolean)
+// M-874 (trava): cada parte do campo Domínio limpa como a leitura dos e-mails a limpa (minúsculo, sem
+// https:// ou http://, sem www., sem o caminho) — a mesma regra do servidor (schemas/marcas.py,
+// limpar_dominio). O que não é domínio de marca para o Salvar com "Domínio inválido: <parte>" e o campo
+// fica como a pessoa digitou: sem ponto, ponto na ponta ou "..", letra fora de a–z 0–9 - ., ou só o
+// sufixo público (".com.br" faria a marca dona de todos os .com.br).
+const SUFIXOS_PUBLICOS = new Set(['com', 'br', 'net', 'org', 'com.br', 'net.br', 'org.br', 'app.br', 'ind.br', 'edu.br', 'gov.br'])
+function limparDominio(parte: string): string {
+  const bruto = parte.trim()
+  const d = bruto.toLowerCase().replace(/^https:\/\//, '').replace(/^http:\/\//, '').replace(/^www\./, '').split('/')[0]
+  const ruim = !d.includes('.') || d.startsWith('.') || d.endsWith('.') || d.includes('..')
+    || !/^[a-z0-9.-]+$/.test(d) || SUFIXOS_PUBLICOS.has(d) || d.length > 253
+  if (ruim) throw new Error(`Domínio inválido: ${bruto}`)
+  return d
+}
+const partesDominio = (v: string | null | undefined) => (v || '').split(/[\s,;]+/).filter(Boolean).map(limparDominio)
 const dominiosDoCampo = (v: string) => semRepetir(partesDominio(v)).sort(az)
 
 function atendimentoDe(m: MarcaOut): boolean {
@@ -247,6 +261,9 @@ function oQueSaiJunto(m: MarcaOut, e: EmailDaMarca): { envio: ('sac' | 'admin')[
 function msgDoServidor(e: any): string {
   const d = e?.data?.detail
   if (d && typeof d === 'object' && !Array.isArray(d) && d.mensagem) return String(d.mensagem)
+  // M-874: a recusa do domínio vem com a frase pronta ("Domínio inválido: X").
+  const dom = Array.isArray(d) ? d.find((x: any) => Array.isArray(x?.loc) && x.loc.includes('dominios')) : null
+  if (dom?.msg) return String(dom.msg).replace(/^Value error,\s*/i, '')
   return apiErrMsg(e, MARCAS_ERROS)
 }
 const LOGO_PECA = {
