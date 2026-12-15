@@ -14,12 +14,15 @@ o protocolo. Hoje quem pega é a IA de Chamado. Este script é a parte do gerent
     python3 ferramentas/abrir.py achados                   # o que devia ter chamado e não tem. Só lê.
     python3 ferramentas/abrir.py novo --json '{…}'         # FASE agir: CRIA o chamado no DaVinci
     python3 ferramentas/abrir.py novo --ensaio --json '{…}'  # confere o pedido de criação; não cria
+    python3 ferramentas/abrir.py visto --id <id> --nota "…"  # anota o que concluiu de um achado
 
 Procurar e criar (Marco, 15/12/2026: "procurar problemas no davinci pra abrir os chamados por ele
-mesmo… ou se pedirem direto no chat"). `achados` junta três fontes do DaVinci: linha do painel
+mesmo… ou se pedirem direto no chat"). `achados` junta quatro fontes do DaVinci: linha do painel
 Reembolso com prejuízo cujo pedido não tem chamado nenhum; abertura parada há mais de um dia sem
-protocolo; ocorrência aberta na Ouvidoria (robôs de chamados, margem e logística). São candidatos:
-quem decide se vira chamado é você, pelo playbook. `novo` cria a linha e a abertura; o DaVinci só
+protocolo; ocorrência aberta na Ouvidoria (robôs de chamados, margem e logística); avaliação de
+1 a 3 estrelas com texto, dos últimos 30 dias, de pedido sem chamado de `vendas`. São candidatos:
+quem decide se vira chamado é você, pelo playbook. O que você já concluiu (`visto`) não volta
+na lista: fica em `estado/achados-vistos.json`, só nesta pasta. `novo` cria a linha e a abertura; o DaVinci só
 aceita do cérebro que está com a guarda e ligado, de pedido que ele conhece, um por pedido e
 origem (nem aberto, nem criado nos últimos 30 dias) e no máximo 6 por hora.
   novo --json: {"pedido": "<nº Bling ou da loja>", "origem": "margem" | "logistica" | "devolucao" |
@@ -66,6 +69,8 @@ from ler_casos import PASTA, _cfg, _post
 
 PEGAS = PASTA / "estado" / "aberturas-pegas.json"
 FEITAS = PASTA / "estado" / "aberturas-feitas.jsonl"
+VISTOS = PASTA / "estado" / "achados-vistos.json"
+CHAVES_ACHADO = {"reembolso": "refund_id", "aberturas_paradas": "chamado_id", "avaliacoes": "avaliacao_id"}
 MEXEM = {"pegar", "resultado", "print", "novo"}
 ORIGENS = ("margem", "logistica", "devolucao", "vendas")
 QUEM_PEDE = ("Marco", "Eduardo")
@@ -182,7 +187,19 @@ def resumo_achados(a: dict) -> dict:
     return {"reembolso_sem_chamado": a.get("reembolso_total", 0),
             "prejuizo_sem_chamado": a.get("reembolso_prejuizo", 0),
             "aberturas_paradas": len(a.get("aberturas_paradas") or []),
-            "ouvidoria_abertas": len(a.get("ouvidoria") or [])}
+            "ouvidoria_abertas": len(a.get("ouvidoria") or []),
+            "avaliacoes_baixas": len(a.get("avaliacoes") or [])}
+
+
+def tirar_vistos(achados: dict, vistos: dict) -> tuple[dict, int]:
+    """Tira das listas o que já tem conclusão anotada (`visto`). Devolve as listas e quantos saíram:
+    o mesmo achado não é pensado de novo a cada rodada."""
+    limpo, fora = dict(achados), 0
+    for lista, chave in CHAVES_ACHADO.items():
+        ficam = [x for x in achados.get(lista) or [] if str(x.get(chave)) not in vistos]
+        fora += len(achados.get(lista) or []) - len(ficam)
+        limpo[lista] = ficam
+    return limpo, fora
 
 
 def _ler(p: Path) -> dict:
@@ -225,7 +242,23 @@ def cmd_fila(cfg: dict[str, str], _a: argparse.Namespace) -> None:
 
 def cmd_achados(cfg: dict[str, str], a: argparse.Namespace) -> None:
     achados = _post(cfg, "achados", {"dias": a.dias, "limite": a.limite})
-    print(json.dumps({"resumo": resumo_achados(achados), **achados}, ensure_ascii=False, indent=1))
+    if not a.todos:
+        achados, fora = tirar_vistos(achados, _ler(VISTOS))
+    else:
+        fora = 0
+    print(json.dumps({"resumo": {**resumo_achados(achados), "ja_concluidos_fora_da_lista": fora}, **achados},
+                     ensure_ascii=False, indent=1))
+
+
+def cmd_visto(_cfg_: dict[str, str], a: argparse.Namespace) -> None:
+    nota = a.nota.strip()
+    if len(nota) < 10:
+        sys.exit("a nota diz o que você concluiu e por quê (10 letras ou mais). Nada foi anotado.")
+    vistos = _ler(VISTOS)
+    vistos[a.id.strip()] = {"quando": datetime.now(BRASILIA).isoformat(timespec="seconds"), "nota": nota[:300]}
+    VISTOS.parent.mkdir(parents=True, exist_ok=True)
+    VISTOS.write_text(json.dumps(vistos, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps({"anotado": a.id.strip(), "nota": nota[:300]}, ensure_ascii=False))
 
 
 def cmd_novo(cfg: dict[str, str], a: argparse.Namespace) -> None:
@@ -355,6 +388,10 @@ def main() -> None:
     ac = sub.add_parser("achados", help="o que devia ter chamado e não tem, e o que travou. Só lê")
     ac.add_argument("--dias", type=int, default=45, help="até quantos dias atrás olhar o Reembolso (1 a 120)")
     ac.add_argument("--limite", type=int, default=60, help="quantos de cada fonte (1 a 200)")
+    ac.add_argument("--todos", action="store_true", help="inclui o que você já concluiu com `visto`")
+    vs = sub.add_parser("visto", help="anota o que concluiu de um achado; ele sai da lista. Só nesta pasta")
+    vs.add_argument("--id", required=True, help="refund_id, chamado_id ou avaliacao_id, como veio em `achados`")
+    vs.add_argument("--nota", required=True, help="o que concluiu e por quê")
     nv = sub.add_parser("novo", help="FASE agir: cria o chamado no DaVinci (só com a guarda e ligado)")
     nv.add_argument("--json", required=True, help="o pedido de criação em JSON, numa linha")
     nv.add_argument("--ensaio", action="store_true", help="confere e para antes do DaVinci (qualquer fase)")
@@ -363,7 +400,7 @@ def main() -> None:
     if recusa:
         sys.exit(recusa)
     {"fila": cmd_fila, "provas": cmd_provas, "pegar": cmd_pegar, "resultado": cmd_resultado,
-     "print": cmd_print, "achados": cmd_achados, "novo": cmd_novo}[a.cmd](_cfg(), a)
+     "print": cmd_print, "achados": cmd_achados, "novo": cmd_novo, "visto": cmd_visto}[a.cmd](_cfg(), a)
 
 
 if __name__ == "__main__":

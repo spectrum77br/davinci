@@ -12,15 +12,19 @@ import pytest
 from sqlalchemy import select
 
 from app.models import (
+    AtendimentoAvaliacaoLoja,
     BlingOrder,
     Chamado,
     ChamadoCerebro,
     ChamadoMensagem,
+    Integration,
     OuvidoriaOcorrencia,
     OuvidoriaRobo,
     Refund,
     StoreInfo,
 )
+from app.models.integration import IntegrationPlatform
+from app.security.cipher import encrypt_json
 
 pytestmark = pytest.mark.asyncio
 
@@ -352,3 +356,54 @@ async def test_novo_tem_teto_por_hora(client, db, cenario):
         },
     )
     assert r.status_code == 429 and r.json()["detail"]["code"] == "limite_de_criacao_hora"
+
+
+async def test_achados_traz_a_avaliacao_baixa_sem_chamado(client, db, cenario, make_user):
+    """15/12/2026 (Marco): avaliação que não é culpa da loja (falava de um perfume que ela nem
+    vende) também é chamado que o gerente abre. A busca entrega as de 1 a 3 estrelas com
+    texto, sem o nome do comprador."""
+    agora = cenario["agora"]
+    loja = Integration(
+        user_id=(await make_user()).id,
+        platform=IntegrationPlatform("shopee"),
+        name="poofy",
+        credentials=encrypt_json({"access_token": "t", "shop_id": 111}),
+    )
+    db.add(loja)
+    await db.flush()
+
+    def aval(cid: str, pedido: str, estrelas: int, texto: str | None, dias: int = 1, **kw):
+        return AtendimentoAvaliacaoLoja(
+            integration_id=loja.id,
+            plataforma="shopee",
+            comentario_id=cid,
+            pedido=pedido,
+            comprador_nome_loja="comprador_x",
+            estrelas=estrelas,
+            texto=texto,
+            criado_em=agora - timedelta(days=dias),
+            **kw,
+        )
+
+    db.add_all(
+        [
+            aval("c1", "26PERFUME1", 3, "o kit de perfume veio errado", editavel="EDITABLE"),
+            aval("c2", "26BOA", 5, "amei a mala"),  # nota boa
+            aval("c3", "26SEMTEXTO", 1, None),  # sem texto não há o que contestar
+            aval("c4", "26VELHA", 2, "demorou", dias=40),  # passou dos 30 dias
+            aval("c5", "26JATEM", 1, "veio outro produto", resposta_loja="Sentimos muito."),
+            Chamado(pedido_marketplace="26JATEM", origem="vendas", canal="robo"),
+        ]
+    )
+    await db.commit()
+
+    r = await client.post("/api/chamados/agent/achados", headers=_G, json={})
+    assert r.status_code == 200, r.text
+    achadas = r.json()["avaliacoes"]
+    assert [
+        (a["pedido_marketplace"], a["conta"], a["estrelas"], a["editavel"]) for a in achadas
+    ] == [("26PERFUME1", "poofy", 3, "EDITABLE")]
+    assert (
+        achadas[0]["texto"] == "o kit de perfume veio errado" and achadas[0]["respondida"] is False
+    )
+    assert "comprador_x" not in r.text

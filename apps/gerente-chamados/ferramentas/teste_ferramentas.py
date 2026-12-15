@@ -154,7 +154,7 @@ def main() -> None:
     _trabalho()
     _ativacao()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 24 do login, 19 da abertura, 15 da decisão e 10 da ativação")
+          "9 da proposta, 5 dos parecidos, 24 do login, 21 da abertura, 15 da decisão e 10 da ativação")
 
 
 def _trabalho() -> None:
@@ -348,9 +348,20 @@ def _abertura() -> None:
     ):
         erro = abrir.validar_novo(ruim)
         assert erro and pedaco in erro, (ruim, erro)
-    assert abrir.resumo_achados({"reembolso_total": 11, "reembolso_prejuizo": 2534.0, "reembolso": [{}],
-                                 "aberturas_paradas": [{}, {}], "ouvidoria": []}) == {
-        "reembolso_sem_chamado": 11, "prejuizo_sem_chamado": 2534.0, "aberturas_paradas": 2, "ouvidoria_abertas": 0}
+    achados = {"reembolso_total": 43, "reembolso_prejuizo": 772.32, "reembolso": [{"refund_id": "r1"}],
+               "aberturas_paradas": [{"chamado_id": "c1"}, {"chamado_id": "c2"}], "ouvidoria": [],
+               "avaliacoes": [{"avaliacao_id": "a1"}, {"avaliacao_id": "a2"}]}
+    assert abrir.resumo_achados(achados) == {
+        "reembolso_sem_chamado": 43, "prejuizo_sem_chamado": 772.32, "aberturas_paradas": 2, "ouvidoria_abertas": 0,
+        "avaliacoes_baixas": 2}
+    # 20-21: o que já tem conclusão anotada sai da lista (não se pensa o mesmo achado toda rodada);
+    # `visto` e `achados` valem em qualquer fase, porque só mexem na pasta do gerente
+    limpo, fora = abrir.tirar_vistos(achados, {"a1": {"nota": "culpa nossa, sem o que contestar"}, "c2": {}})
+    assert fora == 2 and limpo["avaliacoes"] == [{"avaliacao_id": "a2"}]
+    assert limpo["aberturas_paradas"] == [{"chamado_id": "c1"}] and limpo["reembolso"] == [{"refund_id": "r1"}]
+    assert achados["avaliacoes"] == [{"avaliacao_id": "a1"}, {"avaliacao_id": "a2"}]  # o original não muda
+    for fase in ("ler", "olhar", "agir"):
+        assert abrir.fora_da_fase(fase, "visto") is None
 
 
 def _login() -> None:

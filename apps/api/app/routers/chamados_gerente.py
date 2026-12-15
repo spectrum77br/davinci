@@ -9,10 +9,12 @@ na fila; a linha do chamado ele não criava (`/agent/registrar` é do token anti
 rotas, as duas só para cérebro cadastrado:
 
 - `POST /agent/achados` (só leitura): o que devia ter chamado e não tem, e o que travou.
-  Três fontes que o DaVinci já guarda: linha do painel Reembolso com prejuízo e sem chamado
+  Quatro fontes que o DaVinci já guarda: linha do painel Reembolso com prejuízo e sem chamado
   nenhum do pedido; abertura de chamado parada há mais de um dia sem protocolo; ocorrência
-  aberta na Ouvidoria dos robôs de chamados, margem e logística. Não julga: entrega os
-  candidatos, e quem pensa é o gerente.
+  aberta na Ouvidoria dos robôs de chamados, margem e logística; avaliação de 1 a 3 estrelas
+  com texto, dos últimos 30 dias, de pedido sem chamado de `vendas` (Marco, 15/12/2026, o
+  caso da avaliação que falava de um perfume que a loja nem vende: "outro chamado q ele pode
+  abrir"). Não julga: entrega os candidatos, e quem pensa é o gerente.
 - `POST /agent/novo`: cria a linha do chamado de um pedido que existe no DaVinci, com o
   texto da abertura. Só o cérebro que está com a guarda E ligado (antes da troca de guarda
   responde 403, então nada muda enquanto a IA de Chamado trabalha). Mercado Livre nasce
@@ -37,8 +39,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.models import (
+    AtendimentoAvaliacaoLoja,
     Chamado,
     ChamadoMensagem,
+    Integration,
     OuvidoriaOcorrencia,
     OuvidoriaRobo,
     Refund,
@@ -60,6 +64,7 @@ router = APIRouter(prefix="/api/chamados/agent", tags=["chamados"])
 _ABERTURA_PARADA = timedelta(hours=24)
 _AREAS_DA_OUVIDORIA = ("chamados", "margem", "logistica")
 _RECENTE = timedelta(days=30)
+_AVALIACAO_DIAS = 30  # depois disso o comprador já não edita e a plataforma já não revê
 _TETO_HORA = 6
 _TEXTO_MAX = 400
 
@@ -111,12 +116,29 @@ class AchadoOuvidoria(BaseModel):
     precisa_pessoa: bool
 
 
+class AchadoAvaliacao(BaseModel):
+    """Avaliação de 1 a 3 estrelas, com texto, de pedido sem chamado de `vendas`. Sem o nome
+    do comprador: o caso é o pedido."""
+
+    avaliacao_id: UUID
+    plataforma: str
+    conta: str | None
+    pedido_marketplace: str | None
+    estrelas: int
+    texto: str | None
+    avaliada_em: datetime | None
+    respondida: bool
+    # Shopee: EDITABLE (o comprador ainda pode mudar a nota) | HAVE_EDITED_ONCE | EXPIRED
+    editavel: str | None
+
+
 class AgentAchadosOut(BaseModel):
     reembolso: list[AchadoReembolso]
     reembolso_total: int
     reembolso_prejuizo: float
     aberturas_paradas: list[AchadoAbertura]
     ouvidoria: list[AchadoOuvidoria]
+    avaliacoes: list[AchadoAvaliacao] = []
 
 
 def _vazio(col):
@@ -226,7 +248,41 @@ async def agent_achados(
         )
     ).all()
 
+    avaliacoes = (
+        await session.execute(
+            select(AtendimentoAvaliacaoLoja, Integration.name)
+            .join(Integration, Integration.id == AtendimentoAvaliacaoLoja.integration_id)
+            .where(
+                AtendimentoAvaliacaoLoja.estrelas <= 3,
+                ~_vazio(AtendimentoAvaliacaoLoja.texto),
+                ~_vazio(AtendimentoAvaliacaoLoja.pedido),
+                AtendimentoAvaliacaoLoja.criado_em
+                >= agora - timedelta(days=min(body.dias, _AVALIACAO_DIAS)),
+                ~exists().where(
+                    Chamado.origem == "vendas",
+                    Chamado.pedido_marketplace == AtendimentoAvaliacaoLoja.pedido,
+                ),
+            )
+            .order_by(AtendimentoAvaliacaoLoja.criado_em.desc())
+            .limit(body.limite)
+        )
+    ).all()
+
     return AgentAchadosOut(
+        avaliacoes=[
+            AchadoAvaliacao(
+                avaliacao_id=a.id,
+                plataforma=a.plataforma,
+                conta=conta,
+                pedido_marketplace=a.pedido,
+                estrelas=a.estrelas,
+                texto=_corta(a.texto),
+                avaliada_em=a.criado_em,
+                respondida=bool((a.resposta_loja or "").strip()),
+                editavel=a.editavel,
+            )
+            for a, conta in avaliacoes
+        ],
         reembolso=[
             AchadoReembolso(
                 refund_id=r.id,
