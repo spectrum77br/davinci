@@ -7,6 +7,7 @@ import type { LaudoDaGarantia, LeituraDaGarantia } from '~/composables/useGarant
 
 export const SEM_LAUDO = 'Escreva o diagnóstico e clique em Pedir laudo ao Agente.'
 export const SALVE_PRIMEIRO = 'Salve o laudo primeiro'
+export const COLEGA_SALVOU = 'Um colega acabou de salvar o laudo deste caso. Confira o texto antes de pedir outro.'
 export const MUDOU_POR_BAIXO = 'Este laudo mudou depois que você começou a escrever.'
 
 // O que está sendo feito em cada caso. Fica fora do componente: trocar de caso, de aba ou esconder o
@@ -105,13 +106,22 @@ async function mandar(fazendo: 'gerando' | 'salvando', padrao: string, pedir: (r
 }
 function gerar() {
   if (!edita.value || ocupado.value || !diagnostico.value.trim()) return
-  const substituir = laudo.value?.laudo_status === 'salvo'
-  if (temLaudo.value) {
+  // Sem `substituir`, o servidor devolve o laudo que já existe para o mesmo diagnóstico.
+  const substituir = temLaudo.value
+  const { laudo_status: situacao, laudo_salvo_em: salvoEm } = laudo.value!
+  if (substituir) {
     const porque = salvo.value ? 'O laudo deste caso já está salvo.' : 'O texto do laudo ainda não foi salvo.'
-    if (!window.confirm(`${porque} Pedir outro ao Agente troca o texto${substituir ? ' e o laudo volta a Rascunho' : ''}. Pedir mesmo assim?`)) return
+    if (!window.confirm(`${porque} Pedir outro ao Agente troca o texto${situacao === 'salvo' ? ' e o laudo volta a Rascunho' : ''}. Pedir mesmo assim?`)) return
   }
   const body = { laudo_diagnostico: diagnostico.value.trim(), substituir }
-  void mandar('gerando', 'O Agente não conseguiu fazer o laudo', (rota) => api<LaudoDaGarantia>(`${rota}/gerar`, { method: 'POST', body }))
+  void mandar('gerando', 'O Agente não conseguiu fazer o laudo', async (rota) => {
+    // A pessoa aceitou trocar o laudo que está na tela, não o que um colega salvou depois.
+    if (substituir) {
+      const agora = await api<LaudoDaGarantia>(rota)
+      if (agora.laudo_status === 'salvo' && agora.laudo_salvo_em !== salvoEm) throw { data: { detail: { code: 'laudo_salvo', message: COLEGA_SALVOU } } }
+    }
+    return api<LaudoDaGarantia>(`${rota}/gerar`, { method: 'POST', body })
+  })
 }
 function salvar() {
   if (!edita.value || ocupado.value || !temOQueSalvar.value) return

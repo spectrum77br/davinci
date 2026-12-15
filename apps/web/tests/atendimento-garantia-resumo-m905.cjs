@@ -466,7 +466,9 @@ async function doLaudo() {
 async function pedirDeNovo() {
   const c = caso()
   const rota = `POST /api/garantias/sac/${c.id}/laudo/gerar`
-  novoMundo({ confirma: false, rotas: { [rota]: () => ({ ...RASCUNHO, laudo_tecnico: 'Laudo novo' }) } })
+  const ler = `GET /api/garantias/sac/${c.id}/laudo`
+  let noServidor = SALVO
+  novoMundo({ confirma: false, rotas: { [ler]: () => noServidor, [rota]: () => ({ ...RASCUNHO, laudo_tecnico: 'Laudo novo' }) } })
   const t = await montar({ c, aba: 'laudo', leitura: leituraDe({ ficha: FICHA, laudo: SALVO }) })
   await t.clicar(GERAR)
   assert.equal(M.perguntas.length, 1)
@@ -474,17 +476,18 @@ async function pedirDeNovo() {
   assert.deepEqual(M.chamadas, [], 'sem o sim, não pede')
   M.confirma = true
   await t.clicar(GERAR)
-  assert.deepEqual(M.chamadas, [[rota, { laudo_diagnostico: 'Placa oxidada', substituir: true }]])
+  assert.deepEqual(M.chamadas, [[ler, undefined], [rota, { laudo_diagnostico: 'Placa oxidada', substituir: true }]])
+  noServidor = { ...RASCUNHO, laudo_tecnico: 'Laudo novo' }
   assert.equal(t.um(TEXTO).value, 'Laudo novo')
   assert.equal(texto(t.um('[data-laudo-status]')), 'Rascunho')
-  // O texto ainda não salvo também pergunta; aqui nada foi salvo, então não substitui.
+  // O texto ainda não salvo também pergunta; com o sim, vem outro (sem `substituir`, o servidor devolve o mesmo).
   await t.digitar(TEXTO, 'Mexi no texto')
   M.confirma = false
   await t.clicar(GERAR)
   assert.match(M.perguntas.at(-1), /ainda não foi salvo/)
   assert.doesNotMatch(M.perguntas.at(-1), /volta a Rascunho/)
   assert.equal(t.um(TEXTO).value, 'Mexi no texto')
-  assert.equal(M.chamadas.length, 1)
+  assert.equal(M.chamadas.length, 2)
   // As recusas do servidor: a frase dele, o digitado fica e o laudo é relido.
   M.confirma = true
   for (const [status, code, frase] of [[409, 'teto_do_dia', 'O Agente chegou ao teto de hoje.'], [429, 'muitos_pedidos', 'Espere alguns minutos.'], [403, 'outro_codigo', 'Este caso é de outra loja.'], [409, 'laudo_salvo', 'Outra pessoa já salvou o laudo.']]) {
@@ -494,11 +497,28 @@ async function pedirDeNovo() {
     assert.equal(texto(t.um(GERAR)), 'Pedir laudo ao Agente', 'dá para tentar de novo')
     assert.equal(t.um(TEXTO).value, 'Mexi no texto')
   }
-  assert.equal(M.chamadas.at(-1)[1].substituir, false)
+  assert.equal(M.chamadas.at(-1)[1].substituir, true)
+  // Um colega salvou depois que esta tela leu: não troca o dele; quem viu o dele pode trocar.
+  const gerou = () => M.chamadas.filter(([r]) => r === rota).length
+  const ate = gerou()
+  noServidor = SALVO
+  await t.clicar(GERAR)
+  assert.equal(gerou(), ate, 'não pede outro por cima do laudo do colega')
+  assert.equal(texto(t.um('[data-laudo-erro]')), 'Um colega acabou de salvar o laudo deste caso. Confira o texto antes de pedir outro.')
+  assert.equal(t.leitura.relidos.at(-1), 'laudo', 'relê: o do colega aparece')
   Object.assign(t.leitura.laudo, { estado: 'ok', dados: { ...SALVO }, erro: null })
   await esperar()
   await t.clicar(GERAR)
-  assert.equal(M.chamadas.at(-1)[1].substituir, true, 'depois de saber que está salvo, substitui')
+  assert.equal(gerou(), ate + 1, 'depois de saber que está salvo, substitui')
+  // Os dois salvos, mas o do servidor é mais novo: o mesmo.
+  noServidor = { ...SALVO, laudo_salvo_em: '2026-12-15T13:30:00Z' }
+  await t.clicar(GERAR)
+  assert.equal(gerou(), ate + 1)
+  // O colega só pediu outro e não salvou: é rascunho, pode trocar.
+  noServidor = RASCUNHO
+  await t.clicar(GERAR)
+  assert.equal(gerou(), ate + 2)
+  noServidor = SALVO
   M.rotas[rota] = () => new Error('rede')
   await t.clicar(GERAR)
   assert.match(texto(t.um('[data-laudo-erro]')), /^O Agente não conseguiu fazer o laudo: sem conexão/)
