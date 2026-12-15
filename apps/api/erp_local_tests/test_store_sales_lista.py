@@ -4,6 +4,7 @@ Everything here only reads: no situation, stock or label changes, nothing goes t
 """
 
 import json
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
@@ -112,6 +113,8 @@ def sale(
     pack=None,
     fulfilled_by=None,
     version=0,
+    total="3095.00",
+    deliver_by=None,
 ):
     order = {
         "id": external,
@@ -120,7 +123,7 @@ def sale(
         "created_at": created,
         "fulfilled_by": fulfilled_by,
         "shipping_id": f"S{external}" if channel == "ml" else None,
-        "total": {"amount": "3095.00", "currency": "BRL"},
+        "total": {"amount": total, "currency": "BRL"},
         "items": [
             {
                 "line_id": str(n),
@@ -133,6 +136,8 @@ def sale(
             for n, (sku, quantity) in enumerate(items)
         ],
     }
+    if deliver_by:
+        order["deliver_by"] = deliver_by
     with erp.connection() as db:
         db.execute("PRAGMA foreign_keys=OFF")
         db.execute(
@@ -1424,3 +1429,229 @@ def test_m773_o_painel_do_pedido_mostra_o_nome_do_cadastro(base):
     # Fora do cadastro: o código, como antes.
     assert (fora["channel"], fora["plataforma"]) == ("shopee", "shopee")
 
+
+# ---------------------------------------------------------------- M-908 (Prévia 163, A de 6)
+
+
+SEM_PREVISAO = {"vencida": 0, "hoje": 0, "amanha": 0, "depois": 0, "sem": 0}
+
+
+def relogio(monkeypatch, momento):
+    """O relógio do servidor parado em `momento` (ISO com fuso)."""
+    parado = datetime.fromisoformat(momento)
+
+    class Parado(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return parado.astimezone(tz)
+
+    monkeypatch.setattr(store_sales_filtros, "datetime", Parado)
+
+
+@pytest.fixture
+def prazos(erp, monkeypatch):
+    """Seis vendas inventadas, vistas em 15/12/2026: uma para cada grupo da Previsão de entrega
+    (a HOJE vence às 23:59 de Brasília, já dia 16 no horário da loja), e mais uma Atendida."""
+    relogio(monkeypatch, "2026-12-15T10:00:00-03:00")
+    catalog(erp)
+    account(erp, "shopee", VORTAN, "vortan")
+    for i, (number, total, promised, situation) in enumerate(
+        [
+            ("ONTEM", "500.00", "2026-12-15T02:59:59+00:00", "6"),
+            ("HOJE", "1000.00", "2026-12-16T02:59:59+00:00", "6"),
+            ("AMANHA", "1000.01", "2026-12-16T18:00:00+00:00", "6"),
+            ("DEPOIS", "999.99", "2026-12-17T18:00:00+00:00", "6"),
+            ("SEM", "2500.00", None, "6"),
+            ("ATENDIDA", "80.00", "2026-12-30T18:00:00+00:00", "9"),
+        ]
+    ):
+        sale(
+            erp,
+            "shopee",
+            VORTAN,
+            number,
+            "READY_TO_SHIP",
+            [("dg090.pi", 1)],
+            created=f"2026-12-1{4 - i // 2}T1{5 - i}:00:00+00:00",
+            total=total,
+            deliver_by=promised,
+        )
+        mirror(erp, number, str(400001 + i), situation)
+    return erp
+
+
+TODAS = ["ONTEM", "HOJE", "AMANHA", "DEPOIS", "SEM", "ATENDIDA"]
+
+
+def maior(valor):
+    return {"total": {"op": "maior", "valor": valor}}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({}, TODAS),
+        ({"total": None, "previsao": None}, TODAS),
+        ({"total": {"op": "igual", "valor": "1000.00"}}, ["HOJE"]),
+        ({"total": {"op": "igual", "valor": 1000}}, ["HOJE"]),
+        (maior("1000.00"), ["AMANHA", "SEM"]),
+        ({"total": {"op": "menor", "valor": "1000.00"}}, ["ONTEM", "DEPOIS", "ATENDIDA"]),
+        (maior("0"), TODAS),
+        ({"total": {"op": "menor", "valor": "0"}}, []),
+        # Junto com os outros filtros.
+        ({**maior("90"), "situacoes": [9]}, []),
+        ({"total": {"op": "menor", "valor": "1000.00"}, "situacoes": [9]}, ["ATENDIDA"]),
+        ({"previsao": {"grupos": ["vencida"]}}, ["ONTEM"]),
+        ({"previsao": {"grupos": ["hoje"], "de": None, "ate": None}}, ["HOJE"]),
+        ({"previsao": {"grupos": ["amanha"]}}, ["AMANHA"]),
+        ({"previsao": {"grupos": ["depois"]}}, ["DEPOIS", "ATENDIDA"]),
+        ({"previsao": {"grupos": ["sem"]}}, ["SEM"]),
+        ({"previsao": {"grupos": ["hoje", "amanha"]}}, ["HOJE", "AMANHA"]),
+        ({"previsao": {"grupos": ["vencida", "hoje", "amanha", "depois", "sem"]}}, TODAS),
+        ({"previsao": {"grupos": []}}, []),
+        ({"previsao": {"grupos": None, "de": "", "ate": ""}}, TODAS),
+        ({"previsao": {}}, TODAS),
+        # De/Até: o dia em Brasília, as duas pontas dentro; sem previsão não passa.
+        ({"previsao": {"de": "2026-12-15", "ate": "2026-12-16"}}, ["HOJE", "AMANHA"]),
+        ({"previsao": {"de": "2026-12-17"}}, ["DEPOIS", "ATENDIDA"]),
+        ({"previsao": {"ate": "2026-12-14"}}, ["ONTEM"]),
+        ({"previsao": {"de": "2026-12-16", "ate": "2026-12-15"}}, []),
+        # Os grupos e as datas valem juntos.
+        ({"previsao": {"grupos": ["hoje", "depois"], "ate": "2026-12-20"}}, ["HOJE", "DEPOIS"]),
+        ({"previsao": {"grupos": ["sem"], "de": "2026-12-01"}}, []),
+        ({**maior("999.99"), "previsao": {"grupos": ["hoje", "depois"]}}, ["HOJE"]),
+    ],
+)
+def test_m908_total_e_previsao_filtram_a_lista_inteira(prazos, body, expected):
+    reply = lista(prazos, body)
+    assert numbers(reply) == expected and reply["total"] == len(expected)
+    with prazos.connection() as db:
+        assert [r["number"] for r in store_sales_filtros.filtered(db, body)] == expected
+    # O total é contado antes do corte da página.
+    assert lista(prazos, {**body, "limit": 1})["total"] == len(expected)
+
+
+@pytest.mark.parametrize(
+    ("nome", "valor"),
+    [
+        ("total", "1000"),
+        ("total", ["maior", "1000"]),
+        ("total", {}),
+        ("total", {"op": "maior"}),
+        ("total", {"valor": "1000.00"}),
+        ("total", {"op": "maior que", "valor": "1000.00"}),
+        ("total", {"op": ["maior"], "valor": "1000.00"}),
+        ("total", {"op": "maior", "valor": "1.000,00"}),
+        ("total", {"op": "maior", "valor": "1000,00"}),
+        ("total", {"op": "maior", "valor": "-1"}),
+        ("total", {"op": "maior", "valor": -1}),
+        ("total", {"op": "maior", "valor": ""}),
+        ("total", {"op": "maior", "valor": None}),
+        ("total", {"op": "maior", "valor": True}),
+        ("total", {"op": "maior", "valor": "NaN"}),
+        ("total", {"op": "maior", "valor": "Infinity"}),
+        ("previsao", "hoje"),
+        ("previsao", ["hoje"]),
+        ("previsao", {"grupos": "hoje"}),
+        ("previsao", {"grupos": ["ontem"]}),
+        ("previsao", {"grupos": [True]}),
+        ("previsao", {"grupos": ["hoje", {"a": 1}]}),
+        ("previsao", {"de": "15/12/2026"}),
+        ("previsao", {"ate": "2026-02-30"}),
+        ("previsao", {"grupos": ["hoje"], "ate": 5}),
+    ],
+)
+def test_m908_filtro_torto_e_recusado_com_o_nome_dele(prazos, nome, valor):
+    """Nunca com o nome de outro filtro ("de", "grupos"), nem ignorado em silêncio."""
+    with pytest.raises(ERPError) as refused:
+        lista(prazos, {nome: valor})
+    assert refused.value.status == 422 and refused.value.code == "filtro_invalido"
+    assert refused.value.message == f"Filtro inválido: {nome}."
+
+
+def test_m908_venda_sem_total_nao_passa_em_nenhum_dos_tres(prazos):
+    with prazos.connection() as db:
+        linhas = {r["number"]: r for r in store_sales_filtros.rows(db)["rows"]}
+    linhas["HOJE"]["total"], linhas["SEM"]["total"] = None, ""
+    for op in ("igual", "maior", "menor"):
+        achados = numbers(lista(prazos, {"total": {"op": op, "valor": "1000.00"}}))
+        assert not {"HOJE", "SEM"} & set(achados)
+    assert numbers(lista(prazos)) == TODAS
+
+
+def test_m908_as_contagens_vem_sempre_e_ignoram_a_propria_previsao(prazos):
+    tudo = {"vencida": 1, "hoje": 1, "amanha": 1, "depois": 2, "sem": 1}
+    assert lista(prazos)["contagens"] == {"previsao": tudo}
+    # O menu mostra todos os grupos, com qualquer marcação e qualquer De/Até, e não a página.
+    for previsao in (
+        {"grupos": ["hoje"]},
+        {"grupos": []},
+        {"de": "2026-12-16"},
+        {"grupos": ["sem"], "ate": "2026-12-01"},
+    ):
+        assert lista(prazos, {"previsao": previsao, "limit": 1})["contagens"]["previsao"] == tudo
+    # Os OUTROS filtros contam: a situação, o Total e a cerca da pessoa.
+    aberto = lista(prazos, {"situacoes": [6], "previsao": {"grupos": ["hoje"]}})
+    assert aberto["total"] == 1 and aberto["contagens"]["previsao"] == {**tudo, "depois": 1}
+    caro = lista(prazos, {**maior("1000.00"), "previsao": {"grupos": ["hoje"]}})
+    assert caro["total"] == 0
+    assert caro["contagens"]["previsao"] == {**SEM_PREVISAO, "amanha": 1, "sem": 1}
+    for cerca, esperado in (
+        ({"situacoes": ["9"]}, {**SEM_PREVISAO, "depois": 1}),
+        ({"tags": ["mala"]}, SEM_PREVISAO),
+    ):
+        assert lista(prazos, {"cerca": cerca})["contagens"]["previsao"] == esperado
+    # A soma dos grupos é o total da lista sem o filtro da Previsão.
+    assert sum(tudo.values()) == lista(prazos)["total"]
+
+
+def test_m908_o_achado_so_pelo_numero_nao_entra_na_contagem(prazos):
+    reply = lista(prazos, {"situacoes": [6], "q": "400006"})
+    assert numbers(reply) == ["ATENDIDA"] and reply["fora_do_filtro"] == 1
+    assert reply["contagens"]["previsao"] == SEM_PREVISAO
+    # Fora só da Previsão: aparece avisado, e o menu conta o grupo dele.
+    reply = lista(prazos, {"q": "400006", "previsao": {"grupos": ["hoje"]}})
+    assert numbers(reply) == ["ATENDIDA"] and reply["fora_do_filtro"] == 1
+    assert reply["contagens"]["previsao"] == {**SEM_PREVISAO, "depois": 1}
+
+
+def test_m908_a_contagem_muda_quando_o_dia_vira(prazos, monkeypatch):
+    with prazos.connection() as db:
+        antes = store_sales_filtros.rows(db)
+    amanha = {"previsao": {"grupos": ["amanha"]}}
+    assert numbers(lista(prazos, amanha)) == ["AMANHA"]
+    # 23:30 em Brasília já é dia 16 em UTC: aqui ainda é dia 15.
+    relogio(monkeypatch, "2026-12-16T02:30:00+00:00")
+    assert numbers(lista(prazos, amanha)) == ["AMANHA"]
+    relogio(monkeypatch, "2026-12-16T03:00:00+00:00")
+    reply = lista(prazos, amanha)
+    assert numbers(reply) == ["DEPOIS"]
+    assert reply["contagens"]["previsao"] == {
+        "vencida": 2,
+        "hoje": 1,
+        "amanha": 1,
+        "depois": 1,
+        "sem": 1,
+    }
+    with prazos.connection() as db:
+        assert store_sales_filtros.rows(db) is antes, "as linhas guardadas são as mesmas"
+
+
+def test_m908_sem_filtro_novo_a_lista_sai_igual_e_o_dia_nao_sai_na_linha(prazos):
+    for body in ({}, {"situacoes": [6], "ordem": "numero_desc"}, {"q": "400002"}, {"limit": 2}):
+        sem, nulos = lista(prazos, body), lista(prazos, {**body, "total": None, "previsao": None})
+        assert sem == nulos
+        assert set(sem) == {
+            "items",
+            "total",
+            "fora_do_filtro",
+            "offset",
+            "limit",
+            "situations",
+            "opcoes",
+            "contagens",
+            "plataformas_cadastro",
+        }
+    (item,) = lista(prazos, {"q": "400002"})["items"]
+    assert item["previsao_entrega"] == "15/12/2026"
+    assert not [k for k in item if k.startswith("_")]

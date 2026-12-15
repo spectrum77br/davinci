@@ -202,6 +202,31 @@ async def test_as_colunas_que_o_grupo_fecha_saem_da_resposta(client, erp, db, pe
     assert len(itens) == 2 and all("estoque" not in produto for produto in itens)
 
 
+async def test_m908_o_filtro_total_sai_do_corpo_de_quem_tem_o_total_fechado(
+    client, erp, db, pessoa_de, auth_as, para_o_erp
+):
+    """Por "maior que" daria para descobrir, pedido a pedido, o valor que o grupo não deixa ver."""
+    corpo = {"total": {"op": "maior", "valor": "9999.00"}, "previsao": {"grupos": ["sem"]}}
+    pessoa = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(pessoa)
+    assert numeros(await client.post(ROTA, json=corpo)) == []  # o pedido dela é de 3.095,00
+    assert para_o_erp[-1]["total"] == corpo["total"]
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["total"], "sem_layout": False}}
+    await db.commit()
+    for valor in ("9999.00", "1.00", "1.000,00"):  # nem a recusa do valor torto conta nada
+        r = await client.post(ROTA, json={**corpo, "total": {"op": "maior", "valor": valor}})
+        assert numeros(r) == [PI] and r.json()["items"][0]["total"] is None
+        assert "total" not in para_o_erp[-1]
+        assert para_o_erp[-1]["previsao"] == corpo["previsao"]
+        # As contagens são só dos pedidos da cerca dela.
+        assert r.json()["contagens"]["previsao"]["sem"] == 1
+        assert sum(r.json()["contagens"]["previsao"].values()) == 1
+    # Outra coluna fechada não tira o filtro.
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["cliente"], "sem_layout": False}}
+    await db.commit()
+    assert numeros(await client.post(ROTA, json=corpo)) == []
+
+
 async def test_filtro_invalido_e_erp_fora(client, erp, pessoa_de, auth_as, monkeypatch):
     auth_as(await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"]))
     r = await client.post(ROTA, json={"situacoes": ["aberto"]})
