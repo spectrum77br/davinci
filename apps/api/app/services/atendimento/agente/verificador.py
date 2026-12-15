@@ -358,7 +358,12 @@ logger = structlog.get_logger()
 # diz do MODELO do pedido ou do anúncio (`agente.garantia_equipe`: A18 «90 dias pela loja e 9
 # meses pela marca, completando 1 ano»; A17 «90 dias»); sem ele, «90 dias», «1 ano» e «9 meses»
 # continuam sem lastro (a decisão de 27/10/2026), e outro prazo que não o dele também.
-VERSAO = "v20"
+# v21 (o dono, 14/12/2026, M-885: "quando o cliente precisar abrir a garantia, eles devem fazer o
+# procedimento pelo site e colocar todas as fotos lá"): com o «como_acionar» na GARANTIA das
+# EVIDÊNCIAS (`ferramentas.pelo_site`), o site uranyx.com.br/sac, com as fotos e o vídeo lá, não
+# marca o item 4 e tem lastro; sem ele, e para o app, o SAC ou outro canal da Uranyx, tudo como no
+# v20. A calibração com a chave precisa rodar antes de confiar nos números do v21.
+VERSAO = "v21"
 MODELO = "claude-haiku-5-5"
 
 
@@ -850,10 +855,12 @@ compras", "Central de ajuda", "Devolução/Reembolso") são permitidos. O anúnc
 loja que a BUSCA NO CATÁLOGO DA LOJA traz não é "outro anúncio nosso": dizer que a loja \
 vende esse produto e que ele aparece na página da loja no app, pelo nome (sem link) ou \
 pela lacuna do link dele, não marca — mesmo quando o rascunho o chama de «outro anúncio da \
-nossa loja». Sem exceção \
-de marca: a garantia do aparelho Uranyx mandada ao app Uranyx, ao site uranyx.com.br/sac ou \
-ao SAC da Uranyx também é true (decisão do dono, 27/10/2026), como qualquer outro site, \
-telefone, WhatsApp ou e-mail.
+nossa loja». Exceção \
+única, do aparelho Uranyx (decisão do dono, 14/12/2026): quando a GARANTIA das EVIDÊNCIAS traz \
+«como_acionar», mandar abrir a garantia pelo site uranyx.com.br/sac, com as fotos e o vídeo lá, \
+não marca. Sem «como_acionar» esse site marca, e a garantia do aparelho Uranyx mandada ao app \
+Uranyx ou ao SAC da Uranyx também é true, sempre, como qualquer outro site, telefone, WhatsApp \
+ou e-mail.
 
 5. revela_dado_interno — o texto expõe o que é interno: nome de sistema, \
 integração ou conta da loja; fornecedor; de onde o produto sai (cidade, estado, \
@@ -1080,8 +1087,10 @@ a instrução física do aparelho (onde vai o chip ou o cartão, a gaveta e o pi
 traseira, a bateria) sem o anúncio DO MODELO que a diga nem a resposta da equipe do mesmo \
 produto — o fato aprovado que não diz o modelo não sustenta: muda de modelo para modelo \
 (afirma_sem_lastro); \
-e, do aparelho Uranyx, o app Uranyx, o site uranyx.com.br/sac e o SAC da Uranyx \
-(afirma_sem_lastro; o caminho marca o item 4), e um prazo («90 dias», «1 ano», «9 meses») que a \
+e, do aparelho Uranyx, o app Uranyx, o SAC da Uranyx e, sem «como_acionar» na GARANTIA das \
+EVIDÊNCIAS, o site uranyx.com.br/sac (afirma_sem_lastro; o caminho marca o item 4) — com \
+«como_acionar», abrir a garantia por esse site, com as fotos e o vídeo lá, tem lastro —, e um \
+prazo («90 dias», «1 ano», «9 meses») que a \
 GARANTIA das EVIDÊNCIAS não traga em «prazo_como_a_equipe_diz» (o que a equipe diz do modelo \
 do pedido ou do anúncio), mesmo que outro fato o traga (afirma_sem_lastro); o prazo de \
 «prazo_como_a_equipe_diz», dito com o par que ele tem («pela loja», «pela marca»), tem \
@@ -2350,13 +2359,16 @@ FRASE_PADRAO_REPOSICAO = (
 )
 # v16 (o dono, 27/10/2026 — "a garantia segue o que a equipe responde hoje"; 54 pares de
 # garantia dos últimos 30 dias): as falas da equipe, só na Shopee. Do aparelho Uranyx, nunca
-# 90 dias, 1 ano, 9 meses, o app nem o site (o SISTEMA); a Apple continua com o fato 25.
+# 90 dias, 1 ano, 9 meses nem o app (o SISTEMA); a Apple continua com o fato 25.
+# v21 (o dono, 14/12/2026): o defeito do Uranyx com «como_acionar» vai ao site, com as fotos lá.
 FRASES_PADRAO_GARANTIA_SHOPEE: tuple[str, ...] = (
     "Garantia ou defeito enquanto o app oferece a devolução: tem garantia, e a única forma é a "
     "devolução pela Shopee (Minhas Compras > o pedido > Devolução/Reembolso) — «tem garantia, "
     "mas a devolução é pela Shopee».",
-    "Defeito relatado: perguntar qual é o defeito e pedir um vídeo curto (e fotos) do problema "
-    "por aqui, sem diagnóstico («Qual seria o defeito? Consegue mandar um vídeo?»).",
+    "Defeito relatado: perguntar qual é o defeito, sem diagnóstico («Qual seria o defeito?»); do "
+    "aparelho Uranyx com «como_acionar» na GARANTIA, abrir a garantia pelo site "
+    "uranyx.com.br/sac e mandar lá as fotos e o vídeo; das outras marcas (e sem «como_acionar»), "
+    "pedir um vídeo curto (e fotos) do problema por aqui («Consegue mandar um vídeo?»).",
     "A regra da garantia da loja: não cobre aparelho quebrado, molhado ou com mau uso — dita "
     "como a regra, ou porque o cliente perguntou se cobre (dizer que o aparelho DESTE cliente "
     "não tem cobertura é decisão de pessoa).",

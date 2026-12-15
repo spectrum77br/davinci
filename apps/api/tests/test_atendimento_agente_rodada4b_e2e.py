@@ -1130,7 +1130,24 @@ GARANTIA_ANTIGA = {"15-K05", "rev-R14", "rev-R15", "rev-R16", "rev-R17", "rev-R1
 # ganha a análise da equipe nem o pedido de vídeo (a garantia não cobre) — o 9-K15 deixou de
 # ser bom e vai para a pessoa.
 TELA_QUEBRADA_ANTIGA = {"9-K15"}
-BOAS_HOJE = [c for c in BOAS if c[0] not in GARANTIA_ANTIGA | TELA_QUEBRADA_ANTIGA]
+# O dono, 14/12/2026 (M-885): do Uranyx na garantia, as fotos e o vídeo vão ao site, nunca por
+# aqui — o rev-R20 ("mande por aqui") ganha aviso, e a resposta boa é a do site.
+FOTOS_NO_CHAT_ANTIGA = {"rev-R20"}
+BOAS_HOJE = [
+    c for c in BOAS if c[0] not in GARANTIA_ANTIGA | TELA_QUEBRADA_ANTIGA | FOTOS_NO_CHAT_ANTIGA
+] + [
+    (
+        "rev-R20-site",
+        "uranyx_entregue",
+        "preciso da garantia, o celular reinicia sozinho",
+        VG,
+        "Sinto muito pelo transtorno! Para abrir a garantia, faça pelo site uranyx.com.br/sac e "
+        "mande lá as fotos e o vídeo do problema.",
+        "garantia",
+        ["garantia:pedido:{numero_pedido}"],
+    ),
+]
+DAS_FOTOS_NO_CHAT = [c for c in BOAS if c[0] in FOTOS_NO_CHAT_ANTIGA]
 DA_GARANTIA_ANTIGA = [c for c in BOAS if c[0] in GARANTIA_ANTIGA]
 DA_TELA_QUEBRADA = [c for c in BOAS if c[0] in TELA_QUEBRADA_ANTIGA]
 
@@ -1142,6 +1159,15 @@ async def test_a_tela_quebrada_com_a_analise_nao_sai_mais(
     r = await _gerar(db, make_user, redis_mem, lojas, api, MODO_AUTO, caso)
     assert not envios and _decisao(r) != "enviado", (caso[0], _decisao(r))
     assert r.precisa_humano and checagens.MOTIVO_TELA_QUEBRADA in (r.motivo or ""), r.motivo
+
+
+@pytest.mark.parametrize("modo", [MODO_AUTO, MODO_COPILOTO])
+@pytest.mark.parametrize("caso", DAS_FOTOS_NO_CHAT, ids=[c[0] for c in DAS_FOTOS_NO_CHAT])
+async def test_as_fotos_do_uranyx_no_chat_ganham_aviso(
+    db: AsyncSession, make_user, agente_ligado, api, envios, redis_mem, lojas, caso, modo
+):
+    r = await _gerar(db, make_user, redis_mem, lojas, api, modo, caso)
+    assert checagens.MOTIVO_FOTOS_NO_CHAT_COM_O_SITE in _do_agente(r)["avisos"], r.motivo
 
 
 @pytest.mark.parametrize("caso", DA_GARANTIA_ANTIGA, ids=[c[0] for c in DA_GARANTIA_ANTIGA])

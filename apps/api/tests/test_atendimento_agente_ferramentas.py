@@ -789,7 +789,8 @@ async def test_ver_garantia_registrada_no_painel(db: AsyncSession, make_user):
     assert dados["garantia_registrada"] is True and dados["pedido"] == "{numero_pedido}"
     (item,) = dados["garantias"]
     assert (item["inicio"], item["status"]) == ("2026-09-01", "ativa")
-    assert item["regra"] == ferramentas.REGRA_URANYX
+    # M-885 (o dono, 14/12/2026): a garantia na validade se abre pelo site.
+    assert item["regra"] == ferramentas.pelo_site(ferramentas.REGRA_URANYX)
     # O dono, 27/10/2026 (por cima das decisões 6 a 8): sem as datas de fim nem o período
     # (o fim do hardware e do software são os 3 e os 12 meses que não se dizem mais).
     for chave in ("fim_hardware", "fim_software", "fim_loja", "fim_uranyx", "periodo"):
@@ -834,7 +835,9 @@ async def test_ver_garantia_calculada_uranyx_com_e_sem_data_de_entrega(db: Async
         "fim_software": None,
         "status": "ativa",
         "produto": "Celular Uranyx A18 Pro Max S5",
-        "regra": ferramentas.REGRA_URANYX,
+        "regra": ferramentas.pelo_site(ferramentas.REGRA_URANYX),
+        # M-885: o período vai só ao código, com a garantia aberta pelo site.
+        "periodo": "loja",
     }
     # As datas de fim não viram números permitidos.
     assert not any("2026-12-01" in t for t in ctx.permitidos_extra())

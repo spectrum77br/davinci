@@ -272,6 +272,46 @@ REGRA_URANYX = {
     "como_a_equipe_responde": list(FALAS_DA_GARANTIA_DA_EQUIPE),
     "nunca": NUNCA_NA_GARANTIA_URANYX,
 }
+# Decisão do dono de 14/12/2026 (M-885, por cima da de 27/10/2026): a garantia do Uranyx se
+# abre pelo site, e as fotos e o vídeo vão lá — "quando o cliente precisar abrir a garantia, eles
+# devem fazer o procedimento pelo site e colocar todas as fotos lá". A regra de cima não muda
+# (pergunta pública, antes da compra, "expirada", "aguardando_entrega" e Amazon seguem com ela):
+# `pelo_site` a troca só onde `site_liberado` deixa, e o «como_acionar» é o lastro do site no
+# validador, na checagem do caminho e no envio (`checagens.caminho_uranyx_liberado`).
+COMO_ACIONAR_PELO_SITE = (
+    "a garantia se abre pelo site uranyx.com.br/sac (escreva assim: «pelo site "
+    "uranyx.com.br/sac»), com as fotos e o vídeo lá, nunca por aqui; enquanto o app oferece a "
+    "devolução do pedido, a devolução pelo app vem antes. Diga como abrir, sem prometer que a "
+    "garantia cobre o caso. Vale por cima da seção GARANTIA, do «Como acionar» dela, do só "
+    "caminhos do app e do que a equipe respondia (decisão do dono)"
+)
+DEFEITO_PELO_SITE = (
+    "defeito relatado: perguntar qual é o defeito, sem diagnóstico, e abrir a garantia pelo site "
+    "(«Para abrir a garantia, faça pelo site uranyx.com.br/sac e mande lá as fotos e o vídeo do "
+    "problema.»)"
+)
+# O que sai e o que entra no `nunca` da regra (o sem número e o
+# `garantia_equipe.NUNCA_COM_O_PRAZO` dizem o mesmo).
+_NUNCA_O_SITE = "o site uranyx.com.br/sac e o SAC da Uranyx"
+_NUNCA_OUTRO_CANAL = "outro site, telefone, e-mail ou WhatsApp da Uranyx"
+
+
+def pelo_site(regra: Mapping[str, Any]) -> dict:
+    """A regra Uranyx com a garantia aberta pelo site (o dono, 14/12/2026): o «como_acionar», a
+    fala do defeito sem pedir vídeo por aqui e o `nunca` sem o site. PURA: a regra de entrada
+    não muda, e o prazo que a equipe diz (`garantia_equipe`) continua nela."""
+    falas = [
+        DEFEITO_PELO_SITE if fala == FALAS_DA_GARANTIA_DA_EQUIPE[1] else fala
+        for fala in regra.get("como_a_equipe_responde") or ()
+    ]
+    return {
+        **regra,
+        "como_acionar": COMO_ACIONAR_PELO_SITE,
+        "como_a_equipe_responde": falas,
+        "nunca": str(regra.get("nunca") or "").replace(_NUNCA_O_SITE, _NUNCA_OUTRO_CANAL),
+    }
+
+
 # As datas e os períodos do Painel que não vão ao modelo na garantia Uranyx (27/10/2026).
 _DATAS_DA_URANYX = ("fim_hardware", "fim_software", "fim_loja", "fim_uranyx")
 
@@ -291,6 +331,26 @@ def sem_prazo_uranyx(g: Mapping[str, Any]) -> dict:
 # pela Uranyx", que a regra 8 do manual proíbe dizer ao cliente).
 CHAVES_GARANTIA_URANYX = ("uranyx_garantia_1_ano", "uranyx_garantia_caminho")
 PERIODO_LOJA, PERIODO_URANYX, PERIODO_EXPIRADA = "loja", "uranyx", "expirada"
+# Onde a garantia do Uranyx se abre pelo site (M-885): entregue e dentro da garantia. Fora daqui
+# ("expirada" → pessoa; "aguardando_entrega"), a regra de 27/10/2026.
+STATUS_PELO_SITE = (
+    garantia_svc.STATUS_ATIVA,
+    garantia_svc.STATUS_SOMENTE_SOFTWARE,
+    contexto_svc.STATUS_ENTREGUE_SEM_DATA,
+)
+# A Amazon proíbe link na mensagem ao comprador.
+PLATAFORMAS_SEM_O_SITE = frozenset({"amazon"})
+
+
+def site_liberado(plataforma: str | None, status: Any, periodo: Any) -> bool:
+    """A garantia do Uranyx deste pedido se abre pelo site (`pelo_site`)? PURA."""
+    return (
+        plataforma not in PLATAFORMAS_SEM_O_SITE
+        and status in STATUS_PELO_SITE
+        and periodo != PERIODO_EXPIRADA
+    )
+
+
 # A garantia LEGAL (CDC) da linha sem prazo próprio — outras marcas, e a
 # Charlots sem o fato aprovado (revisão 2 de 20/10/2026): sem número e sem
 # data, entra em `garantias_conferidas` para a fala "tem a garantia legal; para
@@ -1082,8 +1142,21 @@ def _iso(valor: date | None) -> str | None:
     return valor.isoformat() if valor is not None else None
 
 
-def _para_validador(g: Mapping[str, Any]) -> dict:
-    """O item de `garantias_conferidas` (o que `validador.conferir_garantia` lê)."""
+def _para_validador(g: Mapping[str, Any], periodo: Any = None) -> dict:
+    """O item de `garantias_conferidas` (o que `validador.conferir_garantia` lê).
+
+    M-885 (14/12/2026): com a garantia aberta pelo site, o `periodo` ("loja"/"uranyx") vai só
+    aqui, para o código — o modelo continua sem ele (`sem_prazo_uranyx`). É ele que diz à
+    `ia.conferir_saida` que o Uranyx "somente_software" ainda tem como acionar; sem ele, a
+    resposta certa ia para pessoa."""
+    regra = g.get("regra")
+    if (
+        "periodo" not in g
+        and periodo in (PERIODO_LOJA, PERIODO_URANYX)
+        and isinstance(regra, Mapping)
+        and regra.get("como_acionar")
+    ):
+        g = {**g, "periodo": periodo}
     return {
         "inicio": g.get("inicio"),
         "fim_hardware": g.get("fim_hardware"),
@@ -1208,6 +1281,9 @@ async def _calculo(s: AsyncSession, ctx: ContextoAgente, alvo: Alvo) -> Resultad
         )
         ids += dos_fatos
         periodos = periodos_uranyx(inicio, fim_sw, _hoje(ctx))
+        # 14/12/2026 (M-885): dentro da garantia, ela se abre pelo site.
+        if site_liberado(ctx.plataforma, status, periodos["periodo"]):
+            regra = pelo_site(regra)
     elif linha == LINHA_CHARLOTS:
         fato = await fatos_loja.fato_da_chave(s, CHAVE_GARANTIA_CHARLOTS, agora=ctx.agora())
         if fato is not None:
@@ -1251,7 +1327,11 @@ async def _calculo(s: AsyncSession, ctx: ContextoAgente, alvo: Alvo) -> Resultad
     }
     if linha == LINHA_URANYX:
         dados = sem_prazo_uranyx(dados)
-    return Resultado(dados=dados, ids=tuple(ids), garantias=(_para_validador(dados),))
+    return Resultado(
+        dados=dados,
+        ids=tuple(ids),
+        garantias=(_para_validador(dados, periodos.get("periodo")),),
+    )
 
 
 def fim_charlots(inicio: date | None) -> date | None:
@@ -1292,6 +1372,46 @@ def depois_da_compra(conversa: Any, base: BaseDoGerar) -> bool:
     if getattr(conversa, "canal", None) == constantes.CANAL_PERGUNTA:
         return False
     return acao_pessoa.ha_pedido(conversa, base.ctx, base.recentes)
+
+
+# M-885 (14/12/2026): para MANDAR ao site, a compra tem de estar dita. O `_FALA_DE_COMPRA_FEITA`
+# erra para o lado de "já comprou" (lá, é o lado que barra): "tenho uma dúvida, esse celular tem
+# garantia?", "meu celular quebrou, quero comprar esse", "pedi informação ontem", "se parou de
+# funcionar, como faço?" — a quem ainda não comprou, a regra de antes da compra, sem o site.
+_AINDA_VAI_COMPRAR = re.compile(
+    r"\b(?:quer\w*|gostaria|vou|vamos|pretendo|penso|pensando|posso|antes\s+de|para|pra)\s+"
+    r"(?:\w+\s+){0,2}?(?:comprar|adquirir)\b"
+    r"|\bse\s+eu\s+(?:comprar|comprasse|pedir|levar)\b|\binteress\w*\b|\bnamorando\b"
+)
+_COMPRA_DITA = re.compile(
+    r"(?<!\bnao\s)\b(?:comprei|compramos|recebi|recebemos|chegou|ganhei|ganhamos)\b"
+    r"|\b(?:meu\s+pedido|minha\s+compra)\b"
+)
+_SE_DER_DEFEITO = re.compile(
+    r"\bse\s+(?:\w+\s+){0,3}?(?:par(?:ar|ou)|quebr(?:ar|ou)|estrag(?:ar|ou)|der|deu|tiver|vier)\b"
+)
+_DEFEITO_OU_APARELHO_DELE = re.compile(
+    r"\b(?:parou|quebrou|estragou|deu\s+(?:defeito|problema))\b"
+    r"|\bveio\s+(?:\w+\s+)?com\s+defeito\b|\bnao\s+(?:liga|carrega|esta\s+(?:ligando|carregando"
+    r"|funcionando))\b|\bnao\s+funciona\b(?!\s+(?:com|no|na|em)\b)"
+    r"|\b(?:meu|tenho\s+(?:um|o|esse|este))\s+(?:\w+\s+){0,2}?(?:celular|aparelho|telefone"
+    r"|smartphone|uranyx)\b"
+)
+
+
+def ja_comprou(conversa: Any, base: BaseDoGerar) -> bool:
+    """A compra está dita (ou há pedido), sem sinal de quem ainda vai comprar? PURA. Mais
+    estreita que a `depois_da_compra`: é ela que decide o site da garantia sem o pedido achado."""
+    from app.services.atendimento.agente import acao_pessoa
+
+    if acao_pessoa.ha_pedido(conversa, base.ctx, base.recentes):
+        return True
+    texto = validador.plano_de(" ".join(t for t in base.textos_cliente if isinstance(t, str)))
+    if _AINDA_VAI_COMPRAR.search(texto):
+        return False
+    if _COMPRA_DITA.search(texto):
+        return True
+    return not _SE_DER_DEFEITO.search(texto) and bool(_DEFEITO_OU_APARELHO_DELE.search(texto))
 
 
 async def dados_ver_garantia(
@@ -1345,17 +1465,24 @@ async def dados_ver_garantia(
         ]
     # O pedido já diz de qual compra é (o "de onde" só vale na garantia
     # achada pelo que o comprador citou, sem pedido na conversa). Os períodos
-    # da Uranyx (decisões 6 a 8 do dono) pelo início do registro.
-    garantias = [
-        sem_prazo_uranyx(
-            {
-                **{k: v for k, v in g.items() if k != "de_onde" or alvo is None},
-                **periodos_uranyx(g.get("inicio"), g.get("fim_software"), _hoje(ctx)),
-                "regra": regra_do_registro,
-            }
+    # da Uranyx (decisões 6 a 8 do dono) pelo início do registro. Dentro da garantia, ela se abre
+    # pelo site (14/12/2026, M-885), a de cada registro pelo status dele.
+    garantias = []
+    para_o_codigo = []
+    for g, regra_do_registro in zip(registro, regras, strict=True):
+        periodos = periodos_uranyx(g.get("inicio"), g.get("fim_software"), _hoje(ctx))
+        if site_liberado(ctx.plataforma, g.get("status"), periodos["periodo"]):
+            regra_do_registro = pelo_site(regra_do_registro)
+        garantias.append(
+            sem_prazo_uranyx(
+                {
+                    **{k: v for k, v in g.items() if k != "de_onde" or alvo is None},
+                    **periodos,
+                    "regra": regra_do_registro,
+                }
+            )
         )
-        for g, regra_do_registro in zip(registro, regras, strict=True)
-    ]
+        para_o_codigo.append(_para_validador(garantias[-1], periodos["periodo"]))
     return Resultado(
         dados={
             "pedido": alvo.rotulo if alvo is not None else None,
@@ -1363,7 +1490,7 @@ async def dados_ver_garantia(
             "garantias": garantias,
         },
         ids=(*(contexto.id_garantia(g["id"]) for g in registro), *dos_fatos),
-        garantias=tuple(_para_validador(g) for g in garantias),
+        garantias=tuple(para_o_codigo),
     )
 
 
@@ -1405,6 +1532,10 @@ async def _regra_sem_pedido(
     linhas = {linha_do_item(sku, nome) for nome, sku in produtos}
     regra: dict | None = None
     ids: list[str] = []
+    # Só ANTES da compra o prazo da regra livra a frase de garantia (revisão
+    # "furos": "comprei esse celular aqui faz 1 ano" + "está coberto pela
+    # garantia de 3 meses" saía).
+    depois = depois_da_compra(conversa, base)
     if linhas == {LINHA_URANYX}:
         regra, ids = await _regra_uranyx(s, ctx)
         # 16/11/2026: o prazo como a equipe diz, quando os produtos do anúncio são de UM modelo
@@ -1412,6 +1543,15 @@ async def _regra_sem_pedido(
         regra = await garantia_equipe.regra_com_o_prazo(
             s, regra, [nome for nome, _sku in produtos], as_of=ctx.agora()
         )
+        # 14/12/2026 (M-885): quem já comprou abre a garantia pelo site, mesmo sem o pedido
+        # achado; a pergunta PÚBLICA do anúncio continua com a regra de 27/10/2026.
+        if (
+            depois
+            and ja_comprou(conversa, base)
+            and ctx.canal != constantes.CANAL_PERGUNTA
+            and ctx.plataforma not in PLATAFORMAS_SEM_O_SITE
+        ):
+            regra = pelo_site(regra)
     elif linhas == {LINHA_CHARLOTS}:
         fato = await fatos_loja.fato_da_chave(s, CHAVE_GARANTIA_CHARLOTS, agora=ctx.agora())
         if fato is not None:
@@ -1425,10 +1565,6 @@ async def _regra_sem_pedido(
     linha = next(iter(linhas)) if len(linhas) == 1 else LINHA_OUTRA
     regra = regra or dict(REGRA_LEGAL)
     dados.update({"linha": linha, "regra": regra})
-    # Só ANTES da compra o prazo da regra livra a frase de garantia (revisão
-    # "furos": "comprei esse celular aqui faz 1 ano" + "está coberto pela
-    # garantia de 3 meses" saía).
-    depois = depois_da_compra(conversa, base)
     return Resultado(
         dados=dados,
         ids=tuple(ids),
@@ -1487,12 +1623,15 @@ POR_CIMA_DA_REGRA: dict[str, str] = {
     ),
     "garantia": (
         "Decisão do dono: o prazo da regra e as datas que o ver_garantia devolveu podem ser "
-        "ditos, como vieram (sem número de outra fonte). Garantia vencida ou só de software: "
-        "pessoa. Nunca diga que a equipe confirma o prazo (é promessa): diga como acionar."
+        "ditos, como vieram (sem número de outra fonte). Garantia vencida: pessoa; só de "
+        "software: pessoa, salvo com «como_acionar» na regra. Nunca diga que a equipe confirma o "
+        "prazo (é promessa): diga como acionar."
     ),
     "defeito": (
-        "Decisão do dono: acolha e peça vídeo curto e fotos por aqui; a equipe analisa e "
-        "responde por aqui. Nunca diga que a equipe confirma, troca ou reenvia (é promessa)."
+        "Decisão do dono: acolha; com «como_acionar» na regra do ver_garantia, a garantia se abre "
+        "pelo site dela, com as fotos e o vídeo lá; sem ele, peça vídeo curto e fotos por aqui, e "
+        "a equipe analisa e responde por aqui. Nunca diga que a equipe confirma, troca ou reenvia "
+        "(é promessa)."
     ),
     "cobertura_regiao": (
         "Decisão do dono: cite a frase do anúncio sobre o estado e oriente conferir o prazo e o "
@@ -1566,7 +1705,8 @@ NAO_VALE_PARA_A_RECUSA_DE_TROCA = (
     "defeito, avaria ou item errado, relatado ou só perguntado ('se travar', 'e se vier com "
     "defeito', 'parou de funcionar', 'não liga'): aí esta recusa não vale e nunca se diz 'não "
     "fazemos troca' — a resposta é a orientação do defeito (vídeo curto e fotos do problema "
-    "pelo caminho de falar com a loja; a equipe analisa; a devolução pelo app também é "
+    "pelo caminho de falar com a loja ou, com «como_acionar» na regra do ver_garantia, pelo site "
+    "dela; a equipe analisa; a devolução pelo app também é "
     "possível) e, para falar da garantia, a do ver_garantia."
 )
 

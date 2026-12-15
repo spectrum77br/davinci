@@ -7280,49 +7280,147 @@ def _presencial_negado(plano: str, inicio: int, fim: int) -> bool:
     return not _RECUSA_COM_EXCECAO.search(" " + plano[comeco:final] + " ")
 
 
-# ── O caminho da Uranyx na garantia (decisão 7 do dono, 21/10/2026) ──────
+# ── O caminho da Uranyx na garantia (o dono, 21/10/2026 e 14/12/2026) ─────
 #
-# A exceção ESTREITA à regra "nunca caminho fora da plataforma": depois dos 90
-# dias da entrega (o `periodo` "uranyx" do `ver_garantia`) ou ao explicar a
-# regra antes da compra, a garantia do aparelho Uranyx é acionada direto com a
-# Uranyx, exatamente "pelo app Uranyx ou pelo site uranyx.com.br/sac". Nenhum
-# outro site, telefone, WhatsApp ou e-mail. Só o agente: a frase sai do texto
-# que o validador, a checagem do caminho e o envio (`enviar`, pela marca
-# `ISENCAO_CAMINHO_URANYX` do rascunho) conferem; o resto do texto é conferido
-# como sempre. O legado não muda.
+# A exceção ESTREITA à regra "nunca caminho fora da plataforma". Desde 14/12/2026
+# (M-885; antes, 21/10, era depois dos 90 dias, "pelo app Uranyx ou pelo site", e
+# de 27/10 a 14/12 não valia nunca): quem já comprou e está na garantia abre a
+# garantia do aparelho Uranyx pelo site uranyx.com.br/sac, com as fotos e o vídeo
+# lá — só com o «como_acionar» que o `ver_garantia` traz (`ferramentas.pelo_site`).
+# O app Uranyx e qualquer outro site, telefone, WhatsApp ou e-mail seguem barrados.
+# Só o agente: a frase sai do texto que o validador, a checagem do caminho e o
+# envio (`enviar`, pela marca `ISENCAO_CAMINHO_URANYX` do rascunho) conferem; o
+# resto do texto é conferido como sempre. O legado não muda.
 ISENCAO_CAMINHO_URANYX = "caminho_uranyx"
 # A resposta fixa do atacado no ML (o dono, 05/11/2026): `ia.atacado_do_agente` marca e o `enviar`
 # só aceita o percentual com a marca e o texto igual à frase. O verificador não a lê.
 ISENCAO_ATACADO_ML = "atacado_ml"
+# Só o endereço exato: "uranyx.com.br/suporte", "/sac/outro", "/sac.php" e "/sac?x=1" não são a
+# frase.
 _CAMINHO_URANYX = re.compile(
-    r"(?:\bdireto\s+com\s+a\s+uranyx\s*,?\s*)?\bpel[oa]\s+(?:app|aplicativo)\s+(?:da\s+)?"
-    r"uranyx\s+ou\s+pelo\s+site\s+(?:https?://)?(?:www\.)?uranyx\s*\.\s*com\s*\.\s*br\s*/\s*sac"
-    r"\b/?",
+    r"(?:\bdireto\s+com\s+a\s+uranyx\s*,?\s*)?\b(?:pelo|no|o)\s+site\s+(?:https?://)?(?:www\.)?"
+    r"uranyx\s*\.\s*com\s*\.\s*br\s*/\s*sac\b/?(?![\w/?#&=%@-]|[.:]\w)",
     re.IGNORECASE,
 )
+# Os outros canais da Uranyx continuam fora: o texto que cita um deles, junto do site ou não,
+# não ganha a isenção ("pelo app Uranyx ou pelo site uranyx.com.br/sac" — sem o site, o "pelo app
+# Uranyx ou" que sobra não barraria; "…ou ligue para o telefone da Uranyx"). "Telefone" só com o
+# verbo ou a preposição do contato: "o seu telefone da Uranyx" é o aparelho.
+_OUTRO_CANAL_DA_URANYX = re.compile(
+    r"\b(?:app|aplicativo)\s+(?:oficial\s+)?(?:d[aeo]\s+)?(?:uranyx|marca|fabricante)\b"
+    r"|\buranyx\s+(?:app|aplicativo)\b"
+    r"|\b(?:e-?mail|whats\w*|zap|sac|central|suporte|atendimento|instagram|direct|0800)\s+"
+    r"(?:oficial\s+)?(?:d[aeo]\s+)?(?:uranyx|marca|fabricante)\b"
+    r"|\b(?:pelo|por|no|ao|lig(?:ue|ar|a)\s+(?:para|pra|pro|no)(?:\s+o)?)\s+(?:telefone|e-?mail)"
+    r"\s+(?:oficial\s+)?d[aeo]\s+(?:uranyx|marca|fabricante|sac)\b",
+    re.IGNORECASE,
+)
+_SEM_O_SITE_DA_GARANTIA = frozenset({"expirada", "aguardando_entrega"})
 
 
 def caminho_uranyx_liberado(garantias: Sequence[Mapping[str, Any]] | None) -> bool:
-    """O `ver_garantia` liberou o caminho da Uranyx? PURA. Só com a regra Uranyx
-    (`caminho_depois_da_loja`) e: o período "uranyx" (passou dos 90 dias da
-    entrega), ou a regra antes da compra (sem status e sem `antes_da_compra`
-    False). Sem data de entrega depois da compra, não (decisão 7)."""
+    """O `ver_garantia` liberou o site da Uranyx? PURA. Só com o «como_acionar» na regra
+    (`ferramentas.pelo_site`, que só entra depois da compra, dentro da garantia e fora da
+    Amazon), e nunca com a garantia vencida nem o pedido a caminho."""
     for g in garantias or ():
         if not isinstance(g, Mapping):
             continue
         regra = g.get("regra")
-        if not (isinstance(regra, Mapping) and regra.get("caminho_depois_da_loja")):
+        if not (isinstance(regra, Mapping) and regra.get("como_acionar")):
             continue
-        if g.get("periodo") == "uranyx":
-            return True
-        if not g.get("status") and not g.get("periodo") and g.get("antes_da_compra", True):
-            return True
+        if g.get("status") in _SEM_O_SITE_DA_GARANTIA or g.get("periodo") == "expirada":
+            continue
+        return True
     return False
 
 
 def sem_caminho_uranyx(texto: str | None) -> str:
-    """O texto sem a frase do caminho da Uranyx (`_CAMINHO_URANYX`). PURA."""
-    return _CAMINHO_URANYX.sub(" ", texto or "")
+    """O texto sem a frase do site da Uranyx (`_CAMINHO_URANYX`); com outro canal da Uranyx no
+    texto (o app, o telefone, o e-mail…), o texto como veio (o link barra). PURA."""
+    sem = _CAMINHO_URANYX.sub(" ", texto or "")
+    return (texto or "") if _OUTRO_CANAL_DA_URANYX.search(sem) else sem
+
+
+# "… e mande lá as fotos e o vídeo do problema" (a frase do dono, M-885): a régua da entrega por
+# estado lia o "mande lá" como cobertura ("mandamos lá"), e a do defeito só conhece as fotos "por
+# aqui" — a resposta certa ganhava aviso. O "lá" DAS FOTOS vale, nessas duas, como o "por aqui" de
+# hoje; qualquer outro "lá" ("a loja manda lá", "dá para mandar lá") continua como está.
+_O_QUE_VAI_AO_SITE = r"(?:fotos?|v[íi]deos?|imagens?)"
+_LA_DAS_FOTOS = re.compile(
+    # "mande lá as fotos", "coloque lá todas as fotos", "anexe por lá esse vídeo"
+    r"(?P<antes>\b(?:mand|envi|anex|coloqu|coloc|inclu)\w*\s+)(?:por\s+)?l[áa]\s+"
+    r"(?=(?:tod[oa]s\s+)?(?:(?:os?|as?|uma?s?|uns|ess[ea]s?|est[ea]s?|seus?|suas?)\s+)?"
+    + _O_QUE_VAI_AO_SITE
+    + r"\b)"
+    # "as fotos e o vídeo lá", "as fotos do problema por lá", "as fotos vão lá"
+    r"|(?P<fotos>\b" + _O_QUE_VAI_AO_SITE + r"(?:\s+(?:e|d[oae]s?|[oa]s?|v[ãa]o|problema|defeito"
+    r"|aparelho|" + _O_QUE_VAI_AO_SITE + r")){0,6}\s+)(?:por\s+)?l[áa]\b"
+    # "a equipe analisa e responde por lá"
+    r"|(?P<equipe>\bequipe\s+(?:\w+\s+){0,3}?responde\s+)por\s+l[áa]\b",
+    re.IGNORECASE,
+)
+
+
+def com_as_fotos_do_site(texto: str | None) -> str:
+    """O texto sem a frase do site da garantia (`sem_caminho_uranyx`) e com o "lá" das fotos como
+    "por aqui"; sem a frase do site, o texto como veio. Para a `conferir_regiao` e a
+    `conferir_orientacao_do_defeito`. PURA; quem chama já conferiu `caminho_uranyx_liberado`."""
+    sem = sem_caminho_uranyx(texto)
+    if sem == (texto or ""):
+        return sem
+    return _LA_DAS_FOTOS.sub(
+        lambda m: (
+            f"{m.group('antes') or m.group('fotos') or m.group('equipe')}por aqui"
+            + (" " if m.group("antes") else "")
+        ),
+        sem,
+    )
+
+
+# O pedido de foto/vídeo no CHAT a quem tem o site (M-885: "nunca por aqui"). Só aviso: o
+# verificador (no automático) ou a pessoa (no copiloto) confere — o modelo lê a regra, mas a
+# resposta da equipe de antes, no banco, ainda diz "consegue mandar um vídeo?".
+FOTOS_NO_CHAT_COM_O_SITE = "fotos_no_chat_com_o_site"
+MOTIVO_FOTOS_NO_CHAT_COM_O_SITE = (
+    "pede as fotos ou o vídeo por aqui, e a garantia deste aparelho Uranyx se abre pelo site "
+    "(«como_acionar»), com as fotos e o vídeo lá — pessoa confere"
+)
+_ASSUNTOS_DO_SITE = frozenset({"garantia", "defeito"})
+_NAO_AQUI = re.compile(r"\b(?:nao|nunca)\s+(?:\w+\s+){0,8}?aqui\b")
+_FOTOS_AQUI = re.compile(
+    r"\b(?:envi|mand|encaminh|anex|grav|compartilh)\w*\s+(?:por\s+)?aqui\s+(?:\w+\s+){0,6}?"
+    r"(?:fotos?|videos?|imagens?|prints?)\b"
+    r"|\b(?:fotos?|videos?|imagens?|prints?)\s+"
+    r"(?:(?!equipe\b|respond|retorn|analis|la\b|site\b|garantia\b)\w+\s+){0,6}?"
+    r"(?:(?:por\s+)?aqui|pelo\s+chat|no\s+chat|nesta\s+conversa)\b"
+)
+_FOTOS_RECEBIDAS = re.compile(r"\b(?:receb\w+|chegaram|chegou)\b")
+# A devolução pelo app vem antes do site, e lá as fotos vão no próprio pedido.
+_FOTOS_NA_DEVOLUCAO = re.compile(r"\b(?:app|aplicativo|devoluc\w*|minhas\s+compras)\b")
+
+
+def conferir_fotos_no_chat(
+    texto: str, garantias: Sequence[Mapping[str, Any]] | None, *, assunto: str
+) -> list[PendenciaAgente]:
+    """A resposta de garantia/defeito pede as fotos por aqui, e TODA garantia consultada se abre
+    pelo site («como_acionar») → SUAVE. Com outra marca na conversa, nada. PURA."""
+    if assunto not in _ASSUNTOS_DO_SITE or not (texto or "").strip():
+        return []
+    regras = [g.get("regra") for g in garantias or () if isinstance(g, Mapping)]
+    if not regras or not all(isinstance(r, Mapping) and r.get("como_acionar") for r in regras):
+        return []
+    com_o_site = _CAMINHO_URANYX.search(texto) is not None
+    for sentenca, _pergunta in _sentencas(_plano(_CAMINHO_URANYX.sub(" ", texto))):
+        oracao = _NAO_AQUI.sub(" ", sentenca)
+        if _FOTOS_RECEBIDAS.search(oracao):
+            continue
+        if _FOTOS_AQUI.search(oracao) or (
+            not com_o_site
+            and acao_pessoa.pede_evidencia(oracao)
+            and not _FOTOS_NA_DEVOLUCAO.search(_plano(texto))
+        ):
+            return [_suave(FOTOS_NO_CHAT_COM_O_SITE, MOTIVO_FOTOS_NO_CHAT_COM_O_SITE)]
+    return []
 
 
 def erros_sem_o_caminho_uranyx(
@@ -9889,7 +9987,12 @@ def conferir_tela_quebrada(
         return []
     plano = " ".join(_plano(texto).split())
     plano_sem_negacao = re.sub(r"\bnao\s+(?:\w+\s+){0,2}?cobre\b", " ", plano)
-    if acao_pessoa.pede_evidencia(texto) or _OFERTA_NA_TELA.search(plano_sem_negacao):
+    # M-885 (14/12/2026): mandar abrir a garantia pelo site também é a oferta.
+    if (
+        acao_pessoa.pede_evidencia(texto)
+        or _CAMINHO_URANYX.search(texto)
+        or _OFERTA_NA_TELA.search(plano_sem_negacao)
+    ):
         return [_pessoa(TELA_QUEBRADA, MOTIVO_TELA_QUEBRADA)]
     return []
 
@@ -13287,17 +13390,21 @@ def conferir(
         # cliente) e o "ao receber" a quem reclama que não chegou e pede o dinheiro.
         pendencias += conferir_recusa_da_entrega(texto)
         pendencias += conferir_ao_receber_a_quem_reclama(texto, textos_cliente=clientes)
-        # A garantia Uranyx depois dos 90 dias (decisão 7 do dono): o caminho da
-        # Uranyx é a orientação aprovada do período — a frase sai do texto aqui e
-        # na checagem do caminho, só com o `ver_garantia` liberando.
+        # A garantia Uranyx pelo site (o dono, 14/12/2026): é a orientação aprovada —
+        # a frase sai do texto aqui e na checagem do caminho, só com o `ver_garantia`
+        # liberando («como_acionar»).
         uranyx_liberado = caminho_uranyx_liberado(ctx.garantias_conferidas)
         # Rodada 4: com o relato do defeito, só a orientação aprovada.
         pendencias += conferir_orientacao_do_defeito(
-            sem_caminho_uranyx(texto) if uranyx_liberado else texto,
+            com_as_fotos_do_site(texto) if uranyx_liberado else texto,
             acao=proposta.acao,
             assunto=conferida.categoria,
             textos_cliente=clientes,
             com_pedido=bool(pedido) or bool(fatos_da_base.get("pedido")),
+        )
+        # M-885 (14/12/2026): a garantia do Uranyx pelo site — as fotos não se pedem por aqui.
+        pendencias += conferir_fotos_no_chat(
+            texto, ctx.garantias_conferidas, assunto=conferida.categoria
         )
         # Revisão "furos": o estado do pedido, a origem do envio e o prazo sem lastro.
         pendencias += conferir_estado_do_pedido(
@@ -13349,7 +13456,12 @@ def conferir(
         # e, perguntado se é robô, diz que é o atendimento virtual da loja.
         pendencias += conferir_se_diz_humano(texto, textos_cliente=clientes)
         pendencias += conferir_nomes_internos(texto, ctx.nomes_da_loja)
-        da_regiao = conferir_regiao(texto, fichas, ctx, textos_cliente=clientes)
+        da_regiao = conferir_regiao(
+            com_as_fotos_do_site(texto) if uranyx_liberado else texto,
+            fichas,
+            ctx,
+            textos_cliente=clientes,
+        )
         pendencias += da_regiao
         if (
             ctx.modo == constantes.MODO_AUTO

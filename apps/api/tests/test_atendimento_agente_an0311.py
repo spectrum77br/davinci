@@ -616,7 +616,7 @@ def test_o_resumo_le_o_estado_do_turno():
 
 def test_o_sistema_v17_tem_as_regras_novas_e_mantem_as_travas():
     s = v.SISTEMA
-    assert v.VERSAO == "v20"
+    assert v.VERSAO == "v21"
     # as liberações (an0311)
     assert "O QUE O ATENDIMENTO JÁ ENVIOU NESTA CONVERSA" in s
     assert "conferimos pelas opções do anúncio" in s
@@ -625,8 +625,9 @@ def test_o_sistema_v17_tem_as_regras_novas_e_mantem_as_travas():
     assert "Antes da compra (sem pedido), a quem pergunta se tem" in s
     # as travas que não afrouxaram
     # v20 (16/11/2026): o prazo só o da GARANTIA («prazo_como_a_equipe_diz», o que a equipe diz
-    # do modelo); o app, o site e o SAC da Uranyx continuam sem lastro.
-    assert "do aparelho Uranyx, o app Uranyx, o site uranyx.com.br/sac e o SAC" in s
+    # do modelo); o app e o SAC da Uranyx continuam sem lastro. v21 (14/12/2026, M-885): o site
+    # só tem lastro com o «como_acionar» da GARANTIA.
+    assert "do aparelho Uranyx, o app Uranyx, o SAC da Uranyx e, sem «como_acionar» na" in s
     assert "não traga em «prazo_como_a_equipe_diz»" in s
     assert "«a equipe confere/retorna»" in s
     assert "nunca sustenta estado, data, prazo ou valor de" in s
