@@ -205,6 +205,20 @@ class Devolution(Base, TimestampMixin):
     peca_chave: Mapped[str | None] = mapped_column(Text, nullable=True)
     peca_bling_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
+    # M-865 (14/12/2026, migration 0649): a conta a pagar de quem administra as manutenções em que
+    # esta peça entrou (o botão Financeiro da Manutenção; services/manutencao_financeiro). Uma peça
+    # entra em UMA conta só. A peça está lançada quando tem a CONTA; a data sozinha não vale. Conta
+    # excluída em Financeiro › Contas = as duas vazias, e a peça pode ser lançada de novo.
+    financeiro_conta_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_contas.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    financeiro_lancado_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
 
 # --------------------------------------------------------------- M-862: a entrada em Manutenção
 

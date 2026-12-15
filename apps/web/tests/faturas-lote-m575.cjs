@@ -463,6 +463,24 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     assert.equal(testes(w).length, 2, 'Cancelar não apaga')
     assert.equal(t.contador(), '26 contas · 2 selecionadas', 'e as marcadas seguem marcadas')
 
+    // (e2) a conta que nasceu de outra tela: a janela avisa que o que entrou nela fica livre de novo.
+    assert.equal(naJanela('[data-aviso="libera"]'), null)
+    const comOrigem = async (...origens) => {
+      testes(w).forEach((c, i) => { c.origem = origens[i] ?? null })
+      await t.clicar('[data-acao="atualizar"]')
+      await marcar(t, ['TESTE conta A', 'TESTE conta B'])
+      await t.clicar(t.lixeira())
+      const aviso = naJanela('[data-aviso="libera"]')
+      await t.clicar(naJanela('[data-acao="cancelar-selecao"]'))
+      return aviso && texto(aviso)
+    }
+    const FIM = 'ficam livres para entrar em outra conta. Se esta já foi paga, não exclua: daria para pagar de novo.'
+    assert.equal(await comOrigem('manutencao', 'fatura'), `Ao excluir, as peças da Manutenção ${FIM}`)
+    assert.equal(await comOrigem('conferencia', 'manutencao'), `Ao excluir, as peças da Manutenção e os envios da Conferência ${FIM}`)
+    assert.equal(await comOrigem('devolucao'), `Ao excluir, os pedidos da Devolução ${FIM}`)
+    assert.equal(await comOrigem('fatura', 'importacao_lote:abc'), null, 'a conta comum segue sem o aviso')
+    assert.equal(await comOrigem(), null)
+
     // (f) as 2 TESTE e Excluir: "2 excluídas"; saem só elas; 24; as 24 de antes iguais.
     await t.clicar(t.lixeira())
     await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))

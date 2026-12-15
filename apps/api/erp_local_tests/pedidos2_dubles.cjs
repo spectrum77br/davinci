@@ -131,6 +131,22 @@ const MANUTENCAO=[
 // produto) e o Salvado com campos faltando; m4 sem cadastro (Novo desligado, Salvado cria o z2840 perguntando o NCM).
 // O código sempre sem a tag; o armazém à parte (`armazem` = a escolha que o POST manda, ".pi"; "" = o próprio produto;
 // `nome` = o que a tela mostra); o código com a tag em que a entrada é lançada nunca vem do DaVinci.
+// M-868 (14/12/2026): a subaba Devolução (GET /api/pedidos-venda/devolucoes, o contrato da M-867): uma linha por PEÇA,
+// o Financeiro igual em todas as peças do mesmo pedido. A chave do pedido é {numero: pedido_bling, bling_id}: o 313802
+// existe duas vezes (o número do sistema se repete entre anos), com bling_id diferentes. Tudo inventado.
+const devolvida=(id,o)=>({id,pedido_bling:null,bling_id:null,pedido_marketplace:null,plataforma:null,plataforma_codigo:null,conta:null,descricao:null,codigo:null,custo:null,custo_dica:null,
+ data_devolucao:null,dia_devolucao:o.data_devolucao?o.data_devolucao.slice(0,10):null,data_pedido:null,situacao:'Resolvido',situacao_id:545902,financeiro:'pode',financeiro_lancado_em:null,pode_financeiro:(o.financeiro||'pode')==='pode',...o});
+const P801={pedido_bling:'313801',bling_id:25000000801,pedido_marketplace:'261202TESTE801',plataforma:'Shopee',conta:'Shopee Atlas',data_pedido:'2026-12-02',data_devolucao:'2026-12-12T19:16:00-03:00',situacao:'Manutenção',situacao_id:84677,financeiro:'espera_manutencao'};
+const P803={pedido_bling:'313803',bling_id:25000000803,pedido_marketplace:'261124TESTE803',plataforma:'Shopee',conta:'Shopee Atlas',data_pedido:'2026-11-24',data_devolucao:'2026-12-13T22:30:00-03:00'};
+const DEVOLUCOES=[
+ devolvida('d802',{pedido_bling:'313802',bling_id:25000000802,pedido_marketplace:'2000010000000802',plataforma:'ML',conta:'ML Marquezini',data_pedido:'2026-12-05',data_devolucao:'2026-12-14T09:05:00-03:00',descricao:'Uranyx F105 12.64 - Preto',codigo:'dg010',custo:1720,custo_dica:'Custo do produto no Estoque'}),
+ ...['Mala Lisa M2 tamanho 20 - Preto','Mala Lisa M2 tamanho 20 - Rosa','Mala Lisa M2 tamanho 24 - Preto','Mala Lisa M2 tamanho 24 - Rosa','Mala Lisa M2 tamanho 28 - Preto','Mala Lisa M2 tamanho 28 - Rosa'].map((descricao,n)=>devolvida(`d803${n+1}`,{...P803,descricao,codigo:`b030.${18+n}`,custo:100})),
+ ...['Uranyx S7 32.256','Carregador A001','Capa S7'].map((descricao,n)=>devolvida(`d801${n+1}`,{...P801,descricao,codigo:['dg070','a001','a009'][n],custo:[860,20,5][n]})),
+ devolvida('d804',{pedido_bling:'313804',bling_id:25000000804,pedido_marketplace:'587000000000804',plataforma:'TikTok',conta:'TikTok Vortan',data_pedido:'2026-12-01',data_devolucao:'2026-12-11T10:00:00-03:00',descricao:'Uranyx Note 13',codigo:'dg107',custo:980,financeiro:'lancado',financeiro_lancado_em:'2026-12-14T23:30:00-03:00'}),
+ devolvida('d805',{pedido_bling:'313805',bling_id:25000000805,pedido_marketplace:'2000010000000805',plataforma:'ML',conta:'ML Fiore',data_pedido:'2026-12-01',data_devolucao:'2026-12-10T08:00:00-03:00',descricao:'Liquidificador Turbo 700W',codigo:'uaf012',custo:89.9,situacao:'Problemas',situacao_id:83960,financeiro:'espera_chamado'}),
+ devolvida('d902',{pedido_bling:'313802',bling_id:19000000902,pedido_marketplace:'2000010000000902',plataforma:'ML',conta:'ML Fiore',data_pedido:'2025-12-20',data_devolucao:'2026-12-02T11:00:00-03:00',descricao:'Uranyx A17',codigo:'dg023',custo:470}),
+ devolvida('d806',{pedido_bling:'290806',bling_id:24000000806,data_devolucao:'2026-11-20T15:40:00-03:00',financeiro:'finalizado'}),
+];
 const MANUTENCAO_M695=[...MANUTENCAO,
  {id:'m6',pedido_bling:'313520',pedido_marketplace:'587417757030843409',plataforma:'TikTok',conta:'TikTok Vortan',data:'2026-12-06',produto:'Uranyx Note 13 8.256 - Azul',quantidade:1,codigo:'dg107',custo:980,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Ozarias',servico:null,valor:150,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
  {id:'m7',pedido_bling:'313521',pedido_marketplace:'2000015342626300',plataforma:'ML',conta:'ML Marquezini',data:'2026-12-04',produto:'Uranyx A17 SALVADO',quantidade:1,codigo:'z0399',custo:300,custo_dica:'Custo do produto no Estoque',centro:'Celular',tecnico:'Bogota',servico:null,valor:90,finalizado:null,finalizado_resumo:null,pode_finalizar:true,estoque_status:null},
@@ -214,9 +230,16 @@ function fake(opts={}){
  // O PATCH muda a linha do dublê (vale na próxima leitura), como o DaVinci.
  f.manutencao=plain(opts.manutencao||MANUTENCAO);f.tecnicos=plain(opts.tecnicos||[]);f.servicos=plain(opts.servicos||[]);
  f.estoqueLido=opts.estoqueLido!==false;f.podeEditar=opts.podeEditar!==false;f.manutencaoResp=null;f.gravarResp=null;
+ // M-866: só com `podeFinanceiro` (o administrador) a lista traz o pode_financeiro do alto; os itens, os do teste.
+ f.podeFinanceiro=opts.podeFinanceiro===true;
  // M-695: as prévias da janela Finalizar (`previas`, por id) e as respostas fora do comum: `previaResp` (o GET) e
  // `finalizarResp` ([status, corpo] ou uma função que devolve isso; null segue o dublê).
  f.previas=plain(opts.previas||PREVIAS);f.previaResp=null;f.finalizarResp=null;
+ // M-868: a subaba Devolução: `devolucoes` (as linhas), `administrador` (false = quem não é: sem o Financeiro, como o
+ // DaVinci responde); `devolucoesResp`, `devolucaoPreviaResp` e `devolucaoLancarResp` = outra resposta ([status, corpo]);
+ // `fornecedores` e `valorPedido` = o que a janela do Financeiro lê (financeiro-lancar.js).
+ f.devolucoes=plain(opts.devolucoes||DEVOLUCOES);f.administrador=opts.administrador!==false;f.devolucoesResp=null;f.devolucaoPreviaResp=null;f.devolucaoLancarResp=null;
+ f.fornecedores=plain(opts.fornecedores||[{id:'11111111-1111-4111-8111-111111111111',nome:'Fornecedor Beta'},{id:'22222222-2222-4222-8222-222222222222',nome:'Fornecedor Alfa'}]);f.valorPedido=12;
  // A impressão em lote do Controle de Estoque (POST /api/estoque/pedidos/etiquetas): o PDF com as etiquetas
  // pedidas; `etiquetasResp` = outra resposta (404 sem etiqueta, 403 de outra equipe).
  f.etiquetasResp=null;
@@ -248,8 +271,22 @@ function fake(opts={}){
   if(u.pathname==='/api/pedidos-venda/expedicao')return f.expedicaoErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.expedicao[n]).map(n=>[n,f.expedicao[n]]))});
   if(u.pathname==='/api/pedidos-venda/manutencao'&&method==='GET'){
    if(f.manutencaoResp)return reply(...f.manutencaoResp);
-   return reply(200,{itens:f.manutencao,tecnicos:f.tecnicos,servicos:f.servicos,estoque_lido:f.estoqueLido,pode_editar:f.podeEditar});
+   return reply(200,{itens:f.manutencao,tecnicos:f.tecnicos,servicos:f.servicos,estoque_lido:f.estoqueLido,pode_editar:f.podeEditar,pode_financeiro:f.podeFinanceiro});
   }
+  if(u.pathname==='/api/pedidos-venda/devolucoes'&&method==='GET'){
+   if(f.devolucoesResp)return reply(...f.devolucoesResp);
+   return reply(200,{pode_financeiro:f.administrador,estoque_lido:f.estoqueLido,itens:f.administrador?f.devolucoes:f.devolucoes.map(i=>({...i,financeiro:null,financeiro_lancado_em:null,pode_financeiro:false}))});
+  }
+  if(u.pathname==='/api/pedidos-venda/devolucoes/financeiro/previa'||u.pathname==='/api/pedidos-venda/devolucoes/financeiro'){
+   const previa=u.pathname.endsWith('/previa'),fora=previa?f.devolucaoPreviaResp:f.devolucaoLancarResp;if(fora)return reply(...fora);
+   const pecas=p=>f.devolucoes.filter(i=>i.pedido_bling===p.numero&&i.bling_id===p.bling_id);
+   for(const p of body.pedidos)if(pecas(p)[0]?.financeiro!=='pode')return reply(409,{detail:{code:'ja_lancado',message:`Pedido já lançado no Financeiro. Pedido ${pecas(p)[0]?.pedido_marketplace||p.numero}.`,pedidos:[p]}});
+   const total=Math.round(body.pedidos.length*f.valorPedido*100)/100;
+   if(previa)return reply(200,{linhas:body.pedidos.map(p=>{const l=pecas(p);return {numero:p.numero,bling_id:p.bling_id,pedido:l[0].pedido_marketplace||p.numero,pecas:l.length,descricao:[...new Set(l.map(i=>i.descricao))].join(' · '),data:l.at(-1).data_devolucao,valor:f.valorPedido};}),total,centro_custo:null,regra:{valor_pedido:f.valorPedido}});
+   const em='2026-12-14T15:00:00-03:00';for(const p of body.pedidos)for(const i of pecas(p))Object.assign(i,{financeiro:'lancado',financeiro_lancado_em:em,pode_financeiro:false});
+   return reply(201,{conta_id:'33333333-3333-4333-8333-333333333333',lancado_em:em,total,linhas:body.pedidos.length});
+  }
+  if(u.pathname==='/api/financeiro/regras/devolucao'){if(method==='PUT')f.valorPedido=Number(body.valor_pedido??body.regra?.valor_pedido);return reply(200,{tabela:'devolucao',regra:{valor_pedido:f.valorPedido}});}
   const fin=u.pathname.match(/^\/api\/pedidos-venda\/manutencao\/([^/]+)\/finalizar$/);
   if(fin){
    const id=decodeURIComponent(fin[1]);
@@ -374,4 +411,4 @@ function fake(opts={}){
  return f;
 }
 
-module.exports={PLATAFORMAS,MANUTENCAO,MANUTENCAO_M695,PREVIAS,VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,LOGISTICA,CASOS,URGENTES,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};
+module.exports={PLATAFORMAS,MANUTENCAO,DEVOLUCOES,devolvida,MANUTENCAO_M695,PREVIAS,VORTAN,FORPAPER,MARQUEZINI,VENDAS,NOITE,COPIA_LIDA,OPCOES,NOMES,PRODUTOS,REGRAS,CHAMADOS,LOGISTICA,CASOS,URGENTES,TROCAS,RESUMO,ALTERACAO,INCLUIDO,REMOVIDO,fake,plain};

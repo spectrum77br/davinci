@@ -92,12 +92,12 @@ async function setup(opts={}){
  return e;
 }
 
-test('M-794: the row is Gerente | Logística | Manutenção | Pedidos | Reembolsos for the whole Pedidos; Logística reads the rules once (GET /api/logistica/status and /opcoes) and the order is Status plataforma A–Z, then Plataforma (the one without status last)',async()=>{
+test('M-794: the row is Gerente | Devolução | Logística | Manutenção | Pedidos | Reembolsos for the whole Pedidos; Logística reads the rules once (GET /api/logistica/status and /opcoes) and the order is Status plataforma A–Z, then Plataforma (the one without status last)',async()=>{
  const e=await setup();
- assert.deepEqual(e.subabas(),['Gerente*','Logística','Manutenção','Pedidos','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Gerente*','Devolução','Logística','Manutenção','Pedidos','Reembolsos']);
  assert.equal(e.calls(ROTA,'GET').length,0,'fora da subaba, nada lido');
  await e.entrar();
- assert.deepEqual(e.subabas(),['Gerente','Logística*','Manutenção','Pedidos','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Gerente','Devolução','Logística*','Manutenção','Pedidos','Reembolsos']);
  assert.equal(e.calls(ROTA,'GET').length,1);assert.equal(e.calls(OPCOES,'GET').length,1);
  assert.equal(e.calls(ROTA,'GET')[0].credentials,'same-origin');
  assert.deepEqual(e.ids(),[id(2),id(1),id(4),id(3),id(5)].sort((a,b)=>0)&&[id(2),id(1),id(4),id(3),id(5)]);

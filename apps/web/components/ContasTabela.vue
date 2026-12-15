@@ -27,6 +27,7 @@ import {
   ABAS,
   FREQUENCIAS,
   PARCELAS_MAX,
+  avisoLibera,
   celula,
   colunasDa,
   corpoDo,
@@ -143,6 +144,7 @@ const selecao = useSelecaoLote<Conta>({
   aoTerminar: () => carregar(),
 })
 const totalJanela = computed(() => totalDa(selecao.janelaItens as Conta[]))
+const liberaJanela = computed(() => avisoLibera(selecao.janelaItens as Conta[]))
 
 // O Atualizar também limpa a seleção.
 async function atualizar() {
@@ -422,6 +424,11 @@ async function salvar() {
             class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
             data-aviso="dinheiro"
           >{{ AVISO_DINHEIRO }}</p>
+          <p
+            v-if="liberaJanela"
+            class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+            data-aviso="libera"
+          >{{ liberaJanela }}</p>
           <p class="text-xs text-muted-foreground" data-aviso="sem-desfazer">{{ SEM_DESFAZER }}</p>
         </template>
       </SelecaoLoteBarra>

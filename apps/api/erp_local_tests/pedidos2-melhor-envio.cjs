@@ -190,11 +190,11 @@ async function setup(opts={}){
 
 test('Melhor Envio in the Envio panel (owner, 14/12/2026: "nao e para ter uma sub aba"): the subaba is gone from the tabs, also for who has the line of the groups; who had it open in the navigation, in a message or in a link falls in Pedidos, never in an empty screen',async()=>{
  const e=await setup();
- assert.deepEqual(e.subabas(),['Gerente*','Logística','Manutenção','Pedidos','Reembolsos']);
+ assert.deepEqual(e.subabas(),['Gerente*','Devolução','Logística','Manutenção','Pedidos','Reembolsos']);
  assert.ok(!html.includes('melhorenvio'));
  // O passo da navegação (o Voltar do navegador, o F5) que ainda diz 'melhorenvio'.
  e.w.__pme.porSubaba('melhorenvio');await settle(20);
- assert.equal(e.w.__pme.subaba(),'pedidos');assert.deepEqual(e.subabas(),['Gerente','Logística','Manutenção','Pedidos*','Reembolsos']);
+ assert.equal(e.w.__pme.subaba(),'pedidos');assert.deepEqual(e.subabas(),['Gerente','Devolução','Logística','Manutenção','Pedidos*','Reembolsos']);
  assert.ok(e.linha('312500'),'a lista de Pedidos aparece');
  // O ?subaba=melhorenvio e a mensagem do DaVinci.
  const l=await setup();l.w.__pme.abrirSubaba('melhorenvio');await settle(30);

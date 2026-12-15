@@ -1221,7 +1221,10 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
    Produto ainda cabe com o maior nome, e o Produto leva o resto (nunca menos que o maior nome, mín. 130): o nome
    fica numa linha só (.pv-linha + .desc-inteira, como os Produtos da Pedidos) e a tabela rola para o lado quando
    não cabe. Técnico e Serviço: o nome inteiro em até 2 linhas. O Código não usa a .pv-col-sku. */
-.pm-grid .pm-col-entrada{width:128px}.pm-grid .pm-col-produto{width:130px}.pm-grid .pm-col-codigo{width:120px}.pm-grid .pm-col-tecnico{width:104px}.pm-grid .pm-col-servico{width:112px}.pm-grid .pm-col-finalizado{width:88px}
+.pm-grid .pm-col-entrada{width:128px}.pm-grid .pm-col-produto{width:130px}.pm-grid .pm-col-codigo{width:120px}.pm-grid .pm-col-tecnico{width:104px}.pm-grid .pm-col-servico{width:112px}.pm-grid .pm-col-finalizado{width:88px}.pm-grid .pm-col-financeiro{width:96px}
+/* M-866: a coluna Financeiro, centralizada: a caixinha da peça finalizada ou o dia em que foi lançada. */
+.pm-grid>thead>tr>th[data-column=financeiro],.pm-grid>tbody>tr>td.pm-financeiro{text-align:center}
+.pm-grid .pm-financeiro input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}
 .pm-grid>tbody>tr>td.pm-entrada{white-space:nowrap;font-variant-numeric:tabular-nums}
 .pm-grid>tbody>tr>td.pm-nome{white-space:normal;line-height:14px}
 .pm-grid .pm-nome-texto{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;overflow-wrap:anywhere}
@@ -1264,6 +1267,15 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pm-grid .pm-fin-botao:hover{background:rgb(243,244,246);filter:none}
 .product-supplier-dialog.pm-fin-dialog{width:min(860px,calc(100vw - 48px));padding:20px 24px;font-family:ui-sans-serif,system-ui,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol","Noto Color Emoji";font-size:12px;line-height:16px;color:rgb(15,23,41)}
 .pm-fin-dialog:focus{outline:none}
+/* M-868 (14/12/2026): a lista da subaba Devolução (pedidos2-devolucoes.js), no desenho da Manutenção (.pv-grid: 34px por
+   linha, Custo na .pv-col-total de 96px): Código 120, Data 128 ("12/12/2026 19:16") e Financeiro 96, a última,
+   centralizada. A Descrição leva o resto (pdoLarguras), inteira numa linha só. A caixinha do Financeiro é a de 16px na
+   cor do tema; desligada (o cinza do navegador) enquanto o pedido espera a manutenção ou o chamado. */
+.pdo-grid .pdo-col-descricao{width:130px}.pdo-grid .pdo-col-codigo{width:120px}.pdo-grid .pdo-col-data{width:128px}.pdo-grid .pdo-col-financeiro{width:96px}
+.pv-grid.pdo-grid>thead>tr>.pdo-financeiro,.pv-grid.pdo-grid>tbody>tr>.pdo-financeiro{text-align:center;font-variant-numeric:tabular-nums}
+.pdo-grid .pdo-data{font-variant-numeric:tabular-nums}
+.pdo-grid .pdo-financeiro input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}
+.pdo-grid .pdo-financeiro input:disabled{cursor:not-allowed}
 /* M-748, M-750 e M-751 (11/12/2026): Pedidos › Reembolsos. O Valor com sinal (negativo vermelho, positivo verde), a
    coluna Contas como texto que age no clique e as janelas (o visual da "Finalizar manutenção"). */
 .pr-valor{font-variant-numeric:tabular-nums}
@@ -1359,6 +1371,43 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pm-fin-dialog .form-footer button.secondary{border:1px solid rgb(229,231,235);background:#fff;color:rgb(15,23,41)}
 .pm-fin-dialog .form-footer button:not(.secondary){border:1px solid var(--tema);background:var(--tema);color:var(--tema-sobre)}
 .pm-fin-dialog .form-footer button:not(.secondary):not(:disabled):hover{background:var(--tema-forte);border-color:var(--tema-forte);filter:none}
+/* M-866 (14/12/2026): a janela "Financeiro" (financeiro-lancar.js), de Pedidos › Manutenção e Devolução: as linhas marcadas
+   viram uma conta a pagar. No molde do Finalizar manutenção (pm-fin-dialog); aqui só o que é dela. */
+.product-supplier-dialog.pm-fin-dialog.fin-lancar-dialog{width:min(980px,calc(100vw - 48px))}
+.fin-lancar-dialog .fin-lancar-sub{margin:0 0 12px;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+.fin-lancar-dialog .fin-lancar-corpo{display:grid;gap:12px}
+.fin-lancar-dialog .fin-lancar-topo{display:grid;grid-template-columns:minmax(0,2fr) 160px minmax(0,1fr);gap:8px 16px;align-items:start}
+.fin-lancar-dialog .fin-lancar-campo{display:grid;gap:4px;margin:0;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,41)}
+.fin-lancar-dialog .fin-lancar-campo>span{font-size:11px;font-weight:600;line-height:16px;color:rgb(55,65,81)}
+.fin-lancar-dialog .fin-lancar-campo input,.fin-lancar-dialog .fin-lancar-campo select{width:100%;height:28px;min-height:28px;margin:0;padding:0 8px;border:1px solid rgb(209,213,219);border-radius:4px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;box-shadow:none}
+.fin-lancar-dialog .fin-lancar-campo input:disabled,.fin-lancar-dialog .fin-lancar-campo select:disabled{background:rgb(249,250,251);color:rgb(107,114,128)}
+.fin-lancar-dialog .fin-lancar-campo input.is-invalido{border-color:rgb(220,38,38)}
+.fin-lancar-dialog .fin-lancar-campo output{display:flex;align-items:center;min-height:28px;overflow-wrap:anywhere}
+.fin-lancar-dialog .fin-lancar-regra{display:grid;gap:8px;min-width:0;margin:0;padding:8px 12px 12px;border:1px solid rgb(229,231,235);border-radius:8px}
+.fin-lancar-dialog .fin-lancar-regra legend{padding:0 4px;font-size:12px;font-weight:600;line-height:16px;color:rgb(15,23,41)}
+.fin-lancar-dialog .fin-lancar-campos{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 16px}
+.fin-lancar-dialog .fin-lancar-campos .fin-lancar-campo{width:132px}
+.fin-lancar-dialog .fin-lancar-salva{align-self:center;padding-top:16px;font-size:12px;line-height:16px;color:rgb(22,163,74)}
+.fin-lancar-dialog .fin-lancar-salva[hidden],.fin-lancar-dialog .fin-lancar-botao[hidden]{display:none}
+.fin-lancar-dialog .fin-lancar-botao{display:inline-flex;align-items:center;justify-content:center;justify-self:start;height:28px;min-height:28px;margin:0;padding:0 12px;border:1px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);box-shadow:none;font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap}
+.fin-lancar-dialog .fin-lancar-botao:not(:disabled):hover{background:rgb(243,244,246);filter:none}
+.fin-lancar-dialog .fin-lancar-rolagem{max-height:min(320px,40vh);overflow:auto;border:1px solid rgb(229,231,235);border-radius:8px}
+.fin-lancar-dialog .fin-lancar-rolagem>.fin-lancar-nota,.fin-lancar-dialog .fin-lancar-rolagem>.fin-lancar-botao{margin:12px}
+.fin-lancar-dialog .fin-lancar-tabela{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;line-height:16px;white-space:normal}
+.fin-lancar-dialog .fin-lancar-tabela th{position:sticky;top:0;padding:6px 8px;border-bottom:1px solid rgb(229,231,235);background:rgb(243,244,246);color:rgb(15,23,41);font-size:11px;font-weight:600;line-height:14px;text-transform:none;letter-spacing:0;text-align:left;white-space:nowrap}
+.fin-lancar-dialog .fin-lancar-tabela td{padding:8px;border-bottom:1px solid rgb(229,231,235);color:rgb(15,23,41);vertical-align:top;overflow-wrap:anywhere}
+.fin-lancar-dialog .fin-lancar-tabela tr:last-child td{border-bottom:0}
+.fin-lancar-dialog .fin-lancar-tabela .is-pedido,.fin-lancar-dialog .fin-lancar-tabela .is-data,.fin-lancar-dialog .fin-lancar-tabela .is-direita{white-space:nowrap;font-variant-numeric:tabular-nums}
+.fin-lancar-dialog .fin-lancar-tabela .is-direita{text-align:right}
+.fin-lancar-dialog .fin-lancar-valor{font-variant-numeric:tabular-nums;white-space:nowrap}
+.fin-lancar-dialog .fin-lancar-tabela .fin-lancar-valor.is-pos,.fin-lancar-dialog .fin-lancar-valor.is-pos{color:rgb(22,163,74)}
+.fin-lancar-dialog .fin-lancar-tabela .fin-lancar-valor.is-neg,.fin-lancar-dialog .fin-lancar-valor.is-neg{color:rgb(220,38,38)}
+.fin-lancar-dialog .fin-lancar-total{display:flex;align-items:baseline;justify-content:flex-end;gap:12px;margin:0;font-size:13px;line-height:20px;font-weight:600;color:rgb(15,23,41)}
+.fin-lancar-dialog .fin-lancar-total strong{font-size:16px;font-weight:600;line-height:24px}
+.fin-lancar-dialog .fin-lancar-nota{margin:0;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+.fin-lancar-dialog .form-footer{align-items:center}
+.fin-lancar-dialog .fin-lancar-falta{margin-right:auto;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+@media(max-width:720px){.fin-lancar-dialog .fin-lancar-topo{grid-template-columns:minmax(0,1fr)}}
 /* O painel de 480px (M-178/M-179): à direita, de cima a baixo, fundo branco, borda esquerda de 0,75px;
    o corpo rola por dentro. A lista encolhe 480px (14px + 480px de recuo à direita). */
 body[data-screen=orders][data-orders-view=store][data-painel-lateral] #content{padding-right:494px}

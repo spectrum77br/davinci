@@ -36,33 +36,41 @@ const PM_FIN_ESTOQUE_FORA='Não foi possível ler o Estoque agora: tente de novo
 const PM_SERV_TRAVADO='Peça já finalizada: os serviços não mudam mais.';
 // M-862 (14/12/2026): a coluna Data, logo depois do Pedido marketplace, é quando a peça ENTROU em Manutenção (dd/mm/aaaa
 // hh:mm, horário de São Paulo); o filtro Data da barra e a ordem da lista seguem pelo dia da venda.
-const pmColunas=[['entrada','Data'],['produto','Descrição'],['codigo','Código'],['custo','Custo'],['tecnico','Técnico'],['servico','Serviço'],['valor','Valor'],['finalizado','Finalizado']].map(([key,label])=>({key,label}));
+const pmColunas=[['entrada','Data'],['produto','Descrição'],['codigo','Código'],['custo','Custo'],['tecnico','Técnico'],['servico','Serviço'],['valor','Valor'],['finalizado','Finalizado'],['financeiro','Financeiro']].map(([key,label])=>({key,label}));
+// M-866 (14/12/2026): a coluna Financeiro (a última) e o botão Financeiro são só do administrador (pode_financeiro no
+// alto da resposta); para os outros e no modo consulta, nem o Layout nem o Excel têm a coluna.
+const pmColunasAgora=()=>pmFinanceiro()?pmColunas:pmColunas.filter(c=>c.key!=='financeiro');
+const PM_FINANCEIRO_DICA='Marque as peças finalizadas na coluna Financeiro';
+const PM_FINANCEIRO_ESPERA='Só peça finalizada: o serviço ainda não foi feito';
 const PM_DIREITA=new Set(['custo','valor']);
 const PM_FILTRAVEIS=['produto','codigo','tecnico','servico','finalizado'];
 // M-703 item 3 (troca o item 9 da M-694): caixinha 34; Pedido marketplace 214; Código 120; Custo e Valor 96
-// (a .pv-col-total da Pedidos); Data 128 (M-862); Finalizado 88; Técnico 104 e Serviço 112, ou 11% e 12% da lista quando, com eles
+// (a .pv-col-total da Pedidos); Data 128 (M-862); Finalizado 88; Financeiro 96 (M-866, só administrador); Técnico 104 e Serviço 112, ou 11% e 12% da lista quando, com eles
 // assim, o Produto ainda cabe com o maior nome: lista ≥ (fixas + maior nome) / 0,77 (≈ 1.510px com a Data). O
 // Produto leva o resto, nunca menos que o maior nome (descLargura, a medida da coluna Produtos da Pedidos; mín.
 // 130). Não cabe (1366 com o menu: lista 1.034px, tabela 1.376px): a tabela rola para o lado, sem espremer nem
 // quebrar o nome. Refeitas ao mudar o tamanho da janela (pmLarguras no resize).
 const PM_PICK=34,PM_PEDIDO=214,PM_PRODUTO_MIN=130;
-const PM_FIXAS={entrada:128,codigo:120,custo:96,valor:96,finalizado:88},PM_PX={tecnico:104,servico:112},PM_PCT={tecnico:.11,servico:.12};
-const PM_COL={entrada:'pm-col-entrada',produto:'pm-col-produto',codigo:'pm-col-codigo',custo:'pv-col-total',tecnico:'pm-col-tecnico',servico:'pm-col-servico',valor:'pv-col-total',finalizado:'pm-col-finalizado'};
+const PM_FIXAS={entrada:128,codigo:120,custo:96,valor:96,finalizado:88,financeiro:96},PM_PX={tecnico:104,servico:112},PM_PCT={tecnico:.11,servico:.12};
+const PM_COL={entrada:'pm-col-entrada',produto:'pm-col-produto',codigo:'pm-col-codigo',custo:'pv-col-total',tecnico:'pm-col-tecnico',servico:'pm-col-servico',valor:'pv-col-total',finalizado:'pm-col-finalizado',financeiro:'pm-col-financeiro'};
 
 // ─── Estado ──────────────────────────────────────────────────────────────────────────────────────
-let pm={estado:'',itens:[],tecnicos:[],servicos:[],estoqueLido:true,podeEditar:false,erro:'',seq:0};
+let pm={estado:'',itens:[],tecnicos:[],servicos:[],estoqueLido:true,podeEditar:false,podeFinanceiro:false,erro:'',seq:0};
 let pmMenu='',pmContaBusca='',pmOffset=0,pmFrameLeft=0;
 let pmPlat=new Set(),pmContas=new Set(),pmDataDe='',pmDataAte='',pmDataAtalho='';
 let pmOff=Object.fromEntries(PM_FILTRAVEIS.map(k=>[k,new Set()])),pmBusca={produto:'',codigo:''},pmLayoutAberto=new Set();
+// As peças marcadas na coluna Financeiro: à parte da caixinha da esquerda (a do Excel).
+let pmFinanceiroPicks=new Set();
 let pmPicks=new Set(),pmGravando=new Set(),pmServ=null,pmExcelOcupado=false,pmRedesenhando=false,pmMenuEm=null;
 const pmNaTela=()=>pvNaTela()&&pvSubaba==='manutencao';
 const pmMarca=()=>!pvConsulta();
 const pmEdita=()=>!pvConsulta()&&pm.podeEditar;
+const pmFinanceiro=()=>!pvConsulta()&&pm.podeFinanceiro;
 const pmDia=iso=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso||''));return m?`${m[3]}/${m[2]}/${m[1]}`:'';};
 
 // ─── Layout: colunas à vista e a ordem (chave própria, não a da subaba Pedidos) ─────────────────
 const PM_COLUNAS_KEY='erp.pedidos2.manutencao.colunas';
-const PM_ORDEM={attr:'data-pm-ordem',colunas:['erp.pedidos2.manutencao.colunas_ordem',()=>pmColunas],desenhar:()=>pmDesenhar()};
+const PM_ORDEM={attr:'data-pm-ordem',colunas:['erp.pedidos2.manutencao.colunas_ordem',pmColunasAgora],desenhar:()=>pmDesenhar()};
 let pmEscolha=null;
 function pmEscolhida(key){
  if(!pmEscolha){pmEscolha={};try{const s=JSON.parse(localStorage.getItem(PM_COLUNAS_KEY)||'{}');if(s&&typeof s==='object')for(const c of pmColunas)if(typeof s[c.key]==='boolean')pmEscolha[c.key]=s[c.key];}catch(_){}}
@@ -93,9 +101,11 @@ function pmCarregar(forcar=false){
  const seq=pm.seq+1;pm={...pm,estado:'lendo',erro:'',seq};
  pmPedir('GET',PM_ROTA).then(d=>{
   if(seq!==pm.seq)return;
-  pm={...pm,estado:'ok',itens:Array.isArray(d.itens)?d.itens:[],tecnicos:Array.isArray(d.tecnicos)?d.tecnicos:[],servicos:Array.isArray(d.servicos)?d.servicos:[],estoqueLido:d.estoque_lido!==false,podeEditar:d.pode_editar===true};
+  pm={...pm,estado:'ok',itens:Array.isArray(d.itens)?d.itens:[],tecnicos:Array.isArray(d.tecnicos)?d.tecnicos:[],servicos:Array.isArray(d.servicos)?d.servicos:[],estoqueLido:d.estoque_lido!==false,podeEditar:d.pode_editar===true,podeFinanceiro:d.pode_financeiro===true};
   pmAplicarFeitos();
   const ids=new Set(pm.itens.map(i=>i.id));pmPicks=new Set([...pmPicks].filter(id=>ids.has(id)));
+  // A peça que não pode mais (lançada por outra pessoa, reaberta, apagada) sai da marca do Financeiro.
+  const podem=new Set(pmFinanceiro()?pm.itens.filter(i=>i.pode_financeiro===true).map(i=>i.id):[]);pmFinanceiroPicks=new Set([...pmFinanceiroPicks].filter(id=>podem.has(id)));
   pmDataAtalhoRefaz();
  }).catch(err=>{if(seq===pm.seq)pm={...pm,estado:'erro',erro:err?.message||'Não foi possível ler a Manutenção agora.'};})
  .finally(()=>{if(seq===pm.seq&&pmNaTela())pmDesenhar();});
@@ -134,7 +144,7 @@ function pmOpcoesLayout(key){
  return [...vals].sort(ordem).map(v=>({v,texto:v?(key==='finalizado'?pmDia(v):v):pvDash,nota:''}));
 }
 const pmFiltroLigado=key=>pmOff[key].size>0;
-const pmLayoutCheio=()=>PM_FILTRAVEIS.some(pmFiltroLigado)||pmColunas.some(c=>!pmEscolhida(c.key));
+const pmLayoutCheio=()=>PM_FILTRAVEIS.some(pmFiltroLigado)||pmColunasAgora().some(c=>!pmEscolhida(c.key));
 // Produto e Código: a busca (nome ou código sem a tag de envio) só escolhe quais caixinhas aparecem.
 function pmOpcoesVisiveis(key){
  const todas=pmOpcoesLayout(key),q=PM_FILTRAVEIS.includes(key)&&key in pmBusca?pvNorm(pmBusca[key].trim()):'';
@@ -188,9 +198,15 @@ function pmContagem(){
  const n=pmPicks.size;
  return `${total} · ${plural(n,'selecionado','selecionados')}${n?'<button type="button" data-pm-picks-limpar aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}`;
 }
+// O botão Financeiro (M-866), logo depois do Atualizar: desligado sem marca; com marcas, "Financeiro (3)" em destaque.
+function pmFinanceiroBotao(){
+ if(!pmFinanceiro())return '';
+ const n=pmFinanceiroPicks.size;
+ return `<button type="button" class="catalog-bar-button${n?' is-filtered':''}" data-pm-financeiro ${n?'':'disabled'} title="${n?'Lançar uma conta a pagar com as peças marcadas':PM_FINANCEIRO_DICA}">${n?`Financeiro (${qty(n)})`:'Financeiro'}</button>`;
+}
 function pmBarra(){
  const excel=pmMarca()?`<button type="button" class="catalog-bar-button" data-pm-excel ${pmExcelOcupado?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`:'';
- return `<div id="pm-bar" class="catalog-bar pv-bar pm-bar" role="search" data-pm-bar>${pmFiltroBarra('plataforma')}${pmFiltroBarra('conta')}${pmDataMenu()}${pmLayoutMenu()}${excel}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pm-atualizar title="Ler de novo a Manutenção">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pm-contagem>${pmContagem()}</span></div></div>`;
+ return `<div id="pm-bar" class="catalog-bar pv-bar pm-bar" role="search" data-pm-bar>${pmFiltroBarra('plataforma')}${pmFiltroBarra('conta')}${pmDataMenu()}${pmLayoutMenu()}${excel}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pm-atualizar title="Ler de novo a Manutenção">${catalogBarIcons.refresh}Atualizar</button>${pmFinanceiroBotao()}<div class="catalog-bar-end"><span class="catalog-bar-count" data-pm-contagem>${pmContagem()}</span></div></div>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -221,6 +237,13 @@ function pmFinalizadoCelula(i){
  if(pmEdita()&&i.pode_finalizar===true)return `<td class="pm-finalizado is-botao"><button type="button" class="pm-fin-botao" data-pm-finalizar="${esc(i.id)}" title="${esc(PM_FIN_DICA)}">Finalizar</button></td>`;
  return `<td class="pm-finalizado"${pvTip(i.finalizado_resumo)}>${pvDash}</td>`;
 }
+// Financeiro (M-866): finalizada, a caixinha; não finalizada, a caixinha desligada com a dica; lançada, só o dia.
+function pmFinanceiroCelula(i){
+ const q=pvQuando(i.financeiro_lancado_em);
+ if(q)return `<td class="pm-financeiro"${pvTip(`Lançada na Contas a pagar em ${q.dia}/${q.ano}`)}>${esc(q.dia)}</td>`;
+ const pode=i.pode_financeiro===true;
+ return `<td class="pm-financeiro"${pode?'':pvTip(PM_FINANCEIRO_ESPERA)}><input type="checkbox" data-pm-financeiro-pick="${esc(i.id)}" ${pode?'':'disabled'} ${pode&&pmFinanceiroPicks.has(i.id)?'checked':''} aria-label="Marcar a peça do pedido ${esc(i.pedido_marketplace||i.pedido_bling||'')} para o Financeiro"></td>`;
+}
 function pmCelula(k,i){
  if(k==='entrada')return `<td class="pm-entrada">${esc(pvDiaAnoHora(i.entrada)||pvDash)}</td>`;
  // Produto (M-703 item 1): um produto por linha, numa linha só, sem quebrar e sem "…" (como os Produtos da Pedidos).
@@ -230,6 +253,7 @@ function pmCelula(k,i){
  if(k==='custo')return `<td class="pv-right pm-custo"${pvTip(i.custo_dica)}>${pvMoney(i.custo)}</td>`;
  if(k==='tecnico'||k==='servico')return pmNomeCelula(k,i);
  if(k==='valor')return pmValorCelula(i);
+ if(k==='financeiro')return pmFinanceiroCelula(i);
  return pmFinalizadoCelula(i);
 }
 function pmLinha(i){
@@ -306,7 +330,7 @@ function pmPagina(){
 
 // ─── Desenho ─────────────────────────────────────────────────────────────────────────────────────
 // Redesenha pela tela de sempre (pvRender), devolvendo o foco, o cursor, a rolagem da página e a da moldura.
-const PM_FOCO_ATTRS=['data-pm-focus','data-pm-opcao','data-pm-coluna','data-pm-layout-filtro','data-pm-todas','data-pm-nenhuma','data-pm-ltodas','data-pm-lnenhuma','data-pm-lvalor','data-pm-menu','data-pm-pagina','data-pm-pick','data-pm-pick-todos','data-pm-layout-todas','data-pm-layout-nenhuma','data-pm-ordem-original','data-pm-excel','data-pm-atualizar','data-pm-data-limpar','data-pm-data-atalho','data-pm-abrir','data-pm-serv-marca','data-pm-serv-valor','data-pm-serv-gravar','data-pm-finalizar'];
+const PM_FOCO_ATTRS=['data-pm-focus','data-pm-opcao','data-pm-coluna','data-pm-layout-filtro','data-pm-todas','data-pm-nenhuma','data-pm-ltodas','data-pm-lnenhuma','data-pm-lvalor','data-pm-menu','data-pm-pagina','data-pm-pick','data-pm-pick-todos','data-pm-layout-todas','data-pm-layout-nenhuma','data-pm-ordem-original','data-pm-excel','data-pm-atualizar','data-pm-data-limpar','data-pm-data-atalho','data-pm-abrir','data-pm-serv-marca','data-pm-serv-valor','data-pm-serv-gravar','data-pm-finalizar','data-pm-financeiro-pick','data-pm-financeiro'];
 function pmFocoDe(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
  const attr=PM_FOCO_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
@@ -426,20 +450,45 @@ async function pmServGravar(){
 // ─── Excel ───────────────────────────────────────────────────────────────────────────────────────
 // Os marcados ou, sem marcados, a lista filtrada (todas as páginas); Pedido marketplace e as colunas do Layout, na
 // ordem da tela. Vazio é célula vazia (sem "—"); Custo e Valor são número (1.234,56 no Excel). Data com a hora, como na
-// tela (M-862); Finalizado com o ano (a planilha não tem a dica da célula).
+// tela (M-862); Finalizado e Financeiro com o ano (a planilha não tem a dica da célula).
 function pmExcel(){
  if(!pmMarca()||pmExcelOcupado)return;
  const filtrados=pmFiltrados(),linhas=pmPicks.size?filtrados.filter(i=>pmPicks.has(i.id)).concat(pm.itens.filter(i=>pmPicks.has(i.id)&&!filtrados.includes(i))):filtrados;
  if(!linhas.length){message('Nada para baixar: nenhum pedido com estes filtros.',true);return;}
  const cols=pmVisiveis(),num=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
- const valor=(k,i)=>k==='entrada'?pvDiaAnoHora(i.entrada)||null:k==='custo'?num(i.custo):k==='valor'?num(i.valor):k==='finalizado'?pmDia(i.finalizado)||null:(k==='produto'?i.produto:k==='codigo'?i.codigo:k==='tecnico'?i.tecnico:i.servico)||null;
+ const lancada=i=>{const q=pvQuando(i.financeiro_lancado_em);return q?`${q.dia}/${q.ano}`:null;};
+ const valor=(k,i)=>k==='financeiro'?lancada(i):k==='entrada'?pvDiaAnoHora(i.entrada)||null:k==='custo'?num(i.custo):k==='valor'?num(i.valor):k==='finalizado'?pmDia(i.finalizado)||null:(k==='produto'?i.produto:k==='codigo'?i.codigo:k==='tecnico'?i.tecnico:i.servico)||null;
  const cabeca=['Pedido marketplace',...cols.map(c=>c.label)];
  const corpo=linhas.map(i=>[i.pedido_marketplace||null,...cols.map(c=>valor(c.key,i))]);
- const larguras={entrada:18,produto:60,codigo:14,custo:12,tecnico:18,servico:20,valor:12,finalizado:12};
+ const larguras={entrada:18,produto:60,codigo:14,custo:12,tecnico:18,servico:20,valor:12,finalizado:12,financeiro:12};
  pmExcelOcupado=true;
  try{
   xlsxDownload(`manutencao-${localDay()}.xlsx`,xlsxWorkbook('Manutenção',cabeca,corpo,{widths:[22,...cols.map(c=>larguras[c.key])],money:cabeca.flatMap((t,n)=>n&&PM_DIREITA.has(cols[n-1].key)?[n]:[]),left:[0,...cols.flatMap((c,n)=>['produto','tecnico','servico'].includes(c.key)?[n+1]:[])]}));
  }finally{pmExcelOcupado=false;}
+}
+
+// ─── Financeiro (M-866) ──────────────────────────────────────────────────────────────────────────
+// A janela é a de financeiro-lancar.js; aqui vai o que é da Manutenção: as peças marcadas, as rotas, a regra e as
+// colunas. O cálculo (dias, prazo, valor e total) vem do DaVinci. Lançou: as peças mostram a data, saem da marca e a
+// lista é lida de novo. A peça que já não pode (409/404): a frase fica na janela e a lista é lida de novo por baixo.
+function pmFinanceiroAbrir(){
+ if(!pmFinanceiro()||!pmFinanceiroPicks.size)return;
+ const ids=[...pmFinanceiroPicks];
+ finLancarAbrir({
+  tabela:'manutencao',corpo:{ids},rotas:{previa:`${PM_ROTA}/financeiro/previa`,lancar:`${PM_ROTA}/financeiro`},
+  subtitulo:`${plural(ids.length,'peça finalizada','peças finalizadas')} · uma conta a pagar com o total`,
+  regra:{titulo:'Regra da Manutenção',texto:'Da Data (entrada) até o Finalizado',campos:[{chave:'prazo_dias',rotulo:'Prazo (dias)',tipo:'inteiro'},{chave:'no_prazo',rotulo:'No prazo + R$',tipo:'dinheiro'},{chave:'fora_prazo',rotulo:'Fora do prazo − R$',tipo:'dinheiro'}]},
+  colunas:[{chave:'pedido',rotulo:'Pedido'},{chave:'descricao',rotulo:'Descrição'},{chave:'tecnico',rotulo:'Técnico'},{chave:'entrada',rotulo:'Data',tipo:'datahora'},{chave:'finalizado',rotulo:'Finalizado',tipo:'data'},{chave:'dias',rotulo:'Dias',tipo:'inteiro'},{chave:'situacao',rotulo:'Situação'},{chave:'valor',rotulo:'Valor',tipo:'valor'}],
+  mostrarCentro:true,nota:'Ao lançar: uma conta na Financeiro › Contas › Pagar, e a coluna Financeiro das peças mostra a data.',
+  aoLancar:r=>{
+   const feitas=new Set(ids);
+   for(const i of pm.itens)if(feitas.has(i.id)&&r.lancado_em){i.financeiro_lancado_em=r.lancado_em;i.pode_financeiro=false;}
+   for(const id of ids)pmFinanceiroPicks.delete(id);
+   pmCarregar(true);pmDesenhar();
+   message(`Conta a pagar lançada: ${finLancarDinheiro(r.total).texto} (${plural(ids.length,'peça','peças')}).`);
+  },
+  aoRecusar:()=>{pmCarregar(true);pmDesenhar();},
+ });
 }
 
 // ─── Cliques, caixinhas, campos e teclado ────────────────────────────────────────────────────────
@@ -465,13 +514,15 @@ document.addEventListener('click',e=>{
  if(lfiltro){const k=lfiltro.dataset.pmLayoutFiltro;if(pmLayoutAberto.has(k))pmLayoutAberto.delete(k);else pmLayoutAberto.add(k);pmDesenhar(`[data-pm-layout-filtro="${k}"]`);return;}
  const ltodas=t.closest('[data-pm-ltodas]'),lnenhuma=t.closest('[data-pm-lnenhuma]');
  if(ltodas||lnenhuma){const k=(ltodas||lnenhuma).dataset[ltodas?'pmLtodas':'pmLnenhuma'];for(const o of pmOpcoesVisiveis(k)){if(ltodas)pmOff[k].delete(o.v);else pmOff[k].add(o.v);}pmMudouFiltro();return;}
- if(t.closest('[data-pm-layout-todas]')){pmColunaMarca(pmColunas.map(c=>c.key),true);pmDesenhar('[data-pm-layout-todas]');return;}
- if(t.closest('[data-pm-layout-nenhuma]')){pmColunaMarca(pmColunas.map(c=>c.key),false);pmDesenhar('[data-pm-layout-nenhuma]');return;}
+ if(t.closest('[data-pm-layout-todas]')){pmColunaMarca(pmColunasAgora().map(c=>c.key),true);pmDesenhar('[data-pm-layout-todas]');return;}
+ if(t.closest('[data-pm-layout-nenhuma]')){pmColunaMarca(pmColunasAgora().map(c=>c.key),false);pmDesenhar('[data-pm-layout-nenhuma]');return;}
  const pagina=t.closest('[data-pm-pagina]');
  if(pagina&&!pagina.disabled){pmOffset=Math.max(0,pmOffset+Number(pagina.dataset.pmPagina)*PM_PAGE);pmDesenhar();return;}
  if(t.closest('[data-pm-picks-limpar]')){pmPicks.clear();pmDesenhar();return;}
  if(t.closest('[data-pm-excel]')){pmExcel();return;}
  if(t.closest('[data-pm-atualizar]')){pmMenu='';pmServ=null;pmCarregar(true);pmDesenhar();return;}
+ const financeiro=t.closest('[data-pm-financeiro]');
+ if(financeiro&&!financeiro.disabled){if(fechou)pmDesenhar();pmFinanceiroAbrir();return;}
  const finalizar=t.closest('[data-pm-finalizar]');
  if(finalizar&&pmEdita()){if(fechou)pmDesenhar();pmFinAbrir(finalizar.dataset.pmFinalizar);return;}
  if(fechou)pmDesenhar();
@@ -498,6 +549,7 @@ document.addEventListener('change',e=>{
  if(t.matches?.('[data-pm-coluna]')){pmColunaMarca([t.dataset.pmColuna],t.checked);pmDesenhar();return;}
  if(t.matches?.('[data-pm-data-atalho]')){pmDataAtalho=t.checked?t.dataset.pmDataAtalho:'';if(pmDataAtalho)pmDataAtalhoRefaz();else{pmDataDe='';pmDataAte='';}pmMudouFiltro();return;}
  if(t.matches?.('[data-pm-data]')){if(t.dataset.pmData==='de')pmDataDe=t.value;else pmDataAte=t.value;pmDataAtalho='';pmMudouFiltro();return;}
+ if(t.matches?.('[data-pm-financeiro-pick]')){if(t.checked)pmFinanceiroPicks.add(t.dataset.pmFinanceiroPick);else pmFinanceiroPicks.delete(t.dataset.pmFinanceiroPick);pmDesenhar();return;}
  if(t.matches?.('[data-pm-pick]')){if(t.checked)pmPicks.add(t.dataset.pmPick);else pmPicks.delete(t.dataset.pmPick);pmDesenhar();return;}
  if(t.matches?.('[data-pm-pick-todos]')){const pagina=pmFiltrados().slice(pmOffset,pmOffset+PM_PAGE);for(const i of pagina){if(t.checked)pmPicks.add(i.id);else pmPicks.delete(i.id);}pmDesenhar();}
 });
@@ -544,6 +596,8 @@ function pmAplicarFeitos(){for(const i of pm.itens){const f=pmFeitos.get(i.id);i
 function pmFinFeito(id,r){
  const repetir=r.tentar_de_novo===true;
  const f={finalizado:r.finalizado||null,finalizado_resumo:r.resumo||null,pode_finalizar:repetir,tentar_de_novo:repetir,estoque_status:r.estoque_status??null};
+ // M-866: finalizada agora, a peça já pode entrar na conta do Financeiro (sem esperar o Atualizar).
+ if(pmFinanceiro())f.pode_financeiro=!repetir&&!!f.finalizado;
  pmFeitos.set(id,f);const i=pm.itens.find(x=>x.id===id);if(i)Object.assign(i,f);
 }
 const pmFinPonto=t=>{const s=String(t??'').trim();return !s||/[.!?]$/.test(s)?s:`${s}.`;};

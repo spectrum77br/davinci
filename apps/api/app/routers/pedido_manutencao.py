@@ -50,6 +50,10 @@ ganha `finalizado_resumo` (a dica da coluna Finalizado), `pode_finalizar` e `est
 M-862 (14/12/2026): cada item leva `entrada` (ISO com o fuso), a data e a hora em que a peça entrou
 em Manutenção (`devolutions.manutencao_entrou_em`, gravada uma vez pelo modelo): a coluna Data da
 tela. `data` continua sendo o dia da venda (o filtro Data da barra e a ordem da lista).
+
+M-866 (14/12/2026): no alto, `pode_financeiro` = é administrador (a tela desenha a coluna e o botão
+Financeiro). Só para ele, cada item leva `financeiro_lancado_em` (ISO, ou null) e `pode_financeiro`
+(finalizada e ainda sem conta). Lançar é outra rota: routers/manutencao_financeiro.py.
 """
 
 from __future__ import annotations
@@ -72,6 +76,7 @@ from app.deps.erp import require_erp_pedidos, require_pedidos_ler_dos_grupos
 from app.models import BlingOrder, Devolution, Store, User, UserRole
 from app.services import erp_acesso
 from app.services import manutencao_finalizar as mf
+from app.services import manutencao_financeiro as financeiro
 from app.services import pedido_manutencao as pm
 from app.services.plataformas import (
     codigo_da_plataforma,
@@ -199,6 +204,16 @@ def _finalizado(d: Devolution) -> str | None:
     return mf.dia_finalizado(d)
 
 
+def _do_financeiro(d: Devolution) -> dict[str, Any]:
+    """A coluna Financeiro (M-866): quando a peça entrou numa conta a pagar e, sem conta, se já pode
+    entrar (finalizada). As regras são as do lançar: services/manutencao_financeiro."""
+    lancada = financeiro.lancado_em(d)
+    return {
+        "financeiro_lancado_em": lancada.isoformat() if lancada else None,
+        "pode_financeiro": financeiro.pode_lancar(d),
+    }
+
+
 @router.get("/manutencao")
 async def lista(session: Sessao, user: Le) -> dict[str, Any]:
     from app.services.produto_tag_envio import tags_gravadas
@@ -229,6 +244,8 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
     centros = await pm.centros_das_pecas(session, (_txt(d.sku) for d in linhas))
     criados = await mf.criados_aqui(session, linhas)
     servicos = await pm.servicos_do_cadastro(session)
+    # M-866: a coluna e o botão Financeiro são só do administrador; para os outros, nada dele vai.
+    admin = user.role == UserRole.ADMIN
     itens = []
     for d in linhas:
         conta = _txt(d.conta)
@@ -280,6 +297,7 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 # Tentar de novo.
                 "tentar_de_novo": mf.tentar_de_novo(d),
                 "estoque_status": mf.dsr.status_estoque(d),
+                **(_do_financeiro(d) if admin else {}),
             }
         )
     return {
@@ -295,6 +313,7 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
         ],
         "estoque_lido": estoque is not None,
         "pode_editar": erp_acesso.liberado(user),
+        "pode_financeiro": admin,
     }
 
 

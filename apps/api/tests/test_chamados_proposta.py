@@ -136,7 +136,7 @@ async def test_lista_casos_so_do_administrador(client, make_user, auth_as, db, c
     assert len(todos["propostas"]) == 1
 
 
-# ================================================================ a migration 0649
+# ================================================================ a migration 0651
 
 
 async def _desenho(db, schema: str) -> tuple[list[tuple], list[tuple]]:
@@ -164,17 +164,17 @@ async def _desenho(db, schema: str) -> tuple[list[tuple], list[tuple]]:
     return [tuple(x) for x in colunas.all()], [tuple(x) for x in chaves.all()]
 
 
-async def test_migration_0649_igual_ao_modelo_e_desce(db):
+async def test_migration_0651_igual_ao_modelo_e_desce(db):
     spec = importlib.util.spec_from_file_location(
-        "migration_0649",
-        Path(__file__).resolve().parents[1] / "alembic/versions/0649_chamado_propostas.py",
+        "migration_0651",
+        Path(__file__).resolve().parents[1] / "alembic/versions/0651_chamado_propostas.py",
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.revision == "0649_chamado_propostas"
-    assert mod.down_revision == "0648_manutencao_entrada"
+    assert mod.revision == "0651_chamado_propostas"
+    assert mod.down_revision == "0650_devolucao_pedido_financeiro"
     modelo = Base.metadata.schema
-    r = f"{modelo}_m0649"
+    r = f"{modelo}_m0651"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{r}"'))
     await db.execute(text(f'CREATE TABLE "{r}".chamados (id uuid PRIMARY KEY)'))

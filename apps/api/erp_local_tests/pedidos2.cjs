@@ -2131,8 +2131,8 @@ test('M-176: the ERP opened alone — in modo consulta the same list (its strip 
  assert.equal(d.body.dataset.ordersView,'own');assert.deepEqual([...d.querySelectorAll('[data-sales-view]')].map(b=>b.textContent),['Pedidos próprios','Lidos das contas']);
  assert.equal(e.lists().length,0,'os Pedidos próprios não pedem a lista das contas');
  d.querySelector('[data-sales-view=store]').click();await settle();
- // M-792: a porta da tela abre na subaba de entrada: sem o Gerente (o ERP sozinho), a 1ª que a pessoa vê (M-794: a Logística).
- assert.deepEqual([...d.querySelectorAll('[data-pv-subaba]')].map(b=>`${b.textContent}${b.classList.contains('active')?'*':''}`),['Logística*','Manutenção','Pedidos','Reembolsos']);
+ // M-792: a porta da tela abre na subaba de entrada: sem o Gerente (o ERP sozinho), a 1ª que a pessoa vê, pulando a Devolução (M-794: a Logística; M-868: a entrada não muda).
+ assert.deepEqual([...d.querySelectorAll('[data-pv-subaba]')].map(b=>`${b.textContent}${b.classList.contains('active')?'*':''}`),['Devolução','Logística*','Manutenção','Pedidos','Reembolsos']);
  assert.equal(e.lists().length,0);
  d.querySelector('[data-pv-subaba=pedidos]').click();await settle();
  assert.equal(d.body.dataset.ordersView,'store');assert.ok(d.querySelector('#pv-bar'));assert.equal(e.lists().length,1);

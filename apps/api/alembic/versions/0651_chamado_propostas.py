@@ -12,8 +12,8 @@ mensagem, não é análise, não entra em contador e não reacorda caso. O códi
 
 DOWNGRADE: apaga a tabela (as propostas são rascunho do gerente; nada enviado depende delas).
 
-Revision ID: 0649_chamado_propostas
-Revises: 0648_manutencao_entrada
+Revision ID: 0651_chamado_propostas
+Revises: 0650_devolucao_pedido_financeiro
 Create Date: 2026-12-14
 """
 
@@ -24,8 +24,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0649_chamado_propostas"
-down_revision: str | None = "0648_manutencao_entrada"
+revision: str = "0651_chamado_propostas"
+down_revision: str | None = "0650_devolucao_pedido_financeiro"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

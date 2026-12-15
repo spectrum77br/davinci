@@ -25,7 +25,8 @@ pelo `tipo`. Cada linha é UMA conta; o Parcelamento e a Frequência lançam vá
 - `centro_custo_id`: Cadastros › Centro de custo; RESTRICT (o centro em uso não sai);
 - `origem`: 'fatura' ou 'conta_a_receber' nas contas copiadas das telas antigas pela carga (o `id`
   é o mesmo da linha de lá); 'reembolso' na conta gerada por um reembolso (M-750, com o
-  `reembolso_id`); vazio no que a tela cria.
+  `reembolso_id`); 'manutencao' (M-865) e 'devolucao' (M-867) nas lançadas pelo botão Financeiro da
+  Pedidos; vazio no que a tela cria.
 """
 
 from datetime import date
@@ -127,6 +128,12 @@ class FinanceiroConta(Base, TimestampMixin):
             unique=True,
             postgresql_where=text("reembolso_id IS NOT NULL"),
         ),
+        Index(
+            "uq_financeiro_contas_lancar_chave",
+            "lancar_chave",
+            unique=True,
+            postgresql_where=text("lancar_chave IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -154,3 +161,8 @@ class FinanceiroConta(Base, TimestampMixin):
     # id dele (tabela `reembolsos`; sem FK de volta: o reembolso com conta não é excluído, e é ele
     # que aponta para a conta, com SET NULL). Um reembolso tem no máximo uma conta.
     reembolso_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    # M-865 (14/12/2026, migration 0649): a conta lançada pelo botão Financeiro de outra tabela
+    # (services/financeiro_lancar) guarda a chave do envio da tela (Idempotency-Key) e a impressão
+    # do corpo: o 2º clique devolve esta conta, e a mesma chave com outro corpo é recusada.
+    lancar_chave: Mapped[str | None] = mapped_column(Text)
+    lancar_assinatura: Mapped[str | None] = mapped_column(Text)

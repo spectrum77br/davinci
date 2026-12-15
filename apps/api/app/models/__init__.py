@@ -386,6 +386,7 @@ from app.models.produto_regras import (
 )
 from app.models.produto_troca_tag import ProdutoTrocaTag, ProdutoTrocaTagItem
 from app.models.pedido_servico import PedidoServico  # M-832
+from app.models.devolucao_financeiro import DevolucaoPedidoFinanceiro  # M-867
 from app.models.reembolso import Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.models.refund import Refund
 from app.models.segment import Segment
@@ -733,6 +734,7 @@ __all__ = [
     "ChamadoRevisaoDia",
     "ChamadoPedido",
     "ChamadoProposta",
+    "DevolucaoPedidoFinanceiro",
     "PedidoServico",
     "Reembolso",
     "ReembolsoTipo",

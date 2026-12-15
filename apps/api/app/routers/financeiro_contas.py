@@ -32,6 +32,7 @@ from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.schemas.financeiro_contas import ContaIn, ContaOut, ContaPatch, PreviaItem, TipoConta
 from app.services import financeiro_contas as regras
+from app.services import manutencao_financeiro
 from app.services.excluir_varios import LoteIn, responder_lote
 
 logger = structlog.get_logger()
@@ -186,11 +187,13 @@ async def editar(
 
 
 async def _remover(session: AsyncSession, conta: FinanceiroConta) -> None:
-    """Apaga a conta de vez (não há lixeira para voltar). O Histórico registra pelo gatilho."""
+    """Apaga a conta de vez (não há lixeira para voltar). O Histórico registra pelo gatilho. M-865:
+    as peças da Manutenção que entraram nela voltam a poder ser lançadas, na mesma transação."""
     id_ = conta.id
+    soltas = await manutencao_financeiro.soltar(session, id_)
     await session.delete(conta)
     await session.commit()
-    logger.info("financeiro_conta_excluida", id=str(id_))
+    logger.info("financeiro_conta_excluida", id=str(id_), pecas_soltas=soltas)
 
 
 @router.delete("/{tipo}/{id_}", status_code=status.HTTP_204_NO_CONTENT)
