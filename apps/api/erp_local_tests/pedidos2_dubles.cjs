@@ -203,6 +203,14 @@ function finalizarDuble(f,id,body){
  return [200,{...item.fin,mensagem:FIN_MSG}];
 }
 
+// M-913: {texto do Status na plataforma: [números do sistema]}, o do exemplo aprovado em 15/12/2026 (números inventados).
+const STATUS_TODOS={'Pago | Pendente | Programado':['310854','311299'],'Pago | Pronto p/ envio | Aguardando NF':['311214']};
+function contagensDe(f,body){
+ const out={previsao:f.contagens.previsao};
+ if(body.sim_nao)out.sim_nao=Object.fromEntries(Object.entries(body.sim_nao).map(([k,v])=>[k,f.contagens.sim_nao?.[k]||{sim:v.numeros.length,nao:f.total-v.numeros.length}]));
+ if(body.status_plataforma)out.status=f.contagens.status||{'Pago | Pendente | Programado':144,'Pago | Pronto p/ envio | Aguardando NF':1,Processado:1,sem:1};
+ return out;
+}
 function fake(opts={}){
  const consulta=opts.consulta===false?{active:false,read_posts:[]}:{active:true,reason:'automático',message:'Modo consulta: o Bling manda.',
   read_posts:['/api/erp-local/store-sales/tracking','/api/erp-local/store-sales/lista','/api/erp-local/store-sales/excel',...(opts.labels===true?['/api/erp-local/store-sales/labels']:[])],writes:['/api/erp-local/store-sales/comprador']};
@@ -254,6 +262,10 @@ function fake(opts={}){
  // previsão vai em toda lista (M-908); `contagens` null = o ERP de antes. `quantos(corpo)` = o total da lista com aquele
  // corpo (sem ele, ou devolvendo undefined, o de sempre).
  f.contagens=opts.contagens===null?null:plain(opts.contagens||{previsao:{vencida:0,hoje:2,amanha:2,depois:142,sem:1}});f.quantos=opts.quantos||null;
+ // M-913: os números da lista inteira (DaVinci, M-910): `statusTodos` = {texto: [números]}, que o urgentes só manda com
+ // ?status=1 (null = a API de antes, que não o conhece); `numerosTodos` = o POST /expedicao/numeros. As contagens de
+ // `sim_nao` e `status` (M-909) só voltam para o que veio no corpo.
+ f.statusTodos=opts.statusTodos===null?null:plain(opts.statusTodos||STATUS_TODOS);f.numerosTodos=plain(opts.numerosTodos||{video_envio:[],video_devolucao:[],devolucao:[]});f.numerosErro=false;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta,plataformas_cadastro:f.plataformas};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
  f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
@@ -270,7 +282,8 @@ function fake(opts={}){
   if(/^\/api\/(produto-cadastros|produto-midias)\//.test(u.pathname))return reply(503,{});
   if(u.pathname==='/api/produto-regras/lista')return f.regrasErro?reply(503,{}):reply(200,{produtos:plain(Object.fromEntries(body.produtos.filter(p=>REGRAS[p.sku]).map(p=>[p.sku,REGRAS[p.sku]]))),ignorados:[]});
   if(u.pathname==='/api/chamados/por-pedidos')return f.chamadosErro?reply(503,{}):reply(200,{pedidos:plain(CHAMADOS)});
-  if(u.pathname==='/api/pedidos-venda/logistica/urgentes')return f.urgentesErro?reply(503,{}):f.urgentes?reply(200,f.urgentes):reply(404,{});
+  if(u.pathname==='/api/pedidos-venda/logistica/urgentes')return f.urgentesErro?reply(503,{}):f.urgentes?reply(200,{...f.urgentes,...(u.searchParams.get('status')==='1'&&f.statusTodos?{status:f.statusTodos}:{})}):reply(404,{});
+  if(u.pathname==='/api/pedidos-venda/expedicao/numeros')return f.numerosErro?reply(503,{}):reply(200,f.numerosTodos);
   if(u.pathname==='/api/pedidos-venda/logistica')return f.logisticaErro?reply(404,{}):reply(200,{...(f.envios?{envios:Object.fromEntries(body.numeros.filter(n=>f.envios[n]).map(n=>[n,f.envios[n]]))}:{}),pedidos:Object.fromEntries(body.numeros.filter(n=>f.logistica[n]).map(n=>[n,f.logistica[n]]))});
   if(u.pathname==='/api/pedidos-venda/expedicao')return f.expedicaoErro?reply(404,{}):reply(200,{pedidos:Object.fromEntries(body.numeros.filter(n=>f.expedicao[n]).map(n=>[n,f.expedicao[n]]))});
   if(u.pathname==='/api/pedidos-venda/manutencao'&&method==='GET'){
@@ -345,7 +358,7 @@ function fake(opts={}){
    // `ordem` (08/12/2026, o clique no cabeçalho): o servidor ordena; aqui, qualquer ordem que não a de fábrica vem ao contrário.
    if(body.ordem&&body.ordem!=='data_desc')items=[...items].reverse();
    const quantos=f.quantos?.(body);
-   return reply(200,{items,total:quantos!==undefined?quantos:body.q==='nada'?0:so||fora||enviados?items.length:f.total,offset:body.offset,limit:body.limit,...(f.contagens?{contagens:{previsao:f.contagens.previsao}}:{}),...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes||OPCOES,plataformas_cadastro:f.plataformas});
+   return reply(200,{items,total:quantos!==undefined?quantos:body.q==='nada'?0:so||fora||enviados?items.length:f.total,offset:body.offset,limit:body.limit,...(f.contagens?{contagens:contagensDe(f,body)}:{}),...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes||OPCOES,plataformas_cadastro:f.plataformas});
   }
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});

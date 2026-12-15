@@ -706,8 +706,9 @@ test('M-177: Layout has the 30 columns in table order (M-911: Estoque left, Reem
   ['Vídeo devolução',false],['Devolução',true],['Reembolso',true],['Chamado',false]]);
  // "Filtrar" nas novas menos CEP, na Logística (03/12/2026: o filtro dela saiu da barra) e na Plataforma (M-785); as de antes filtram pela barra.
  // M-817 (12/12/2026): a Etiqueta não tem mais "Filtrar": o filtro dela foi para a barra (Etiqueta ▾).
- // M-912 (15/12/2026): o Total e a Previsão de entrega ganharam o "Filtrar" (pedidos2-filtros-layout-m912.cjs).
- assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['categoria_venda','centro_custo','chamado','logistica','plataforma','previsao_entrega','produtos','produtos_categoria','produtos_condicoes','sku','tag_envio','total']);
+ // M-912 e M-913 (15/12/2026): o Total, a Previsão de entrega, o Status, os dois vídeos, a Devolução e o Reembolso
+ // ganharam o "Filtrar" (pedidos2-filtros-layout-m912.cjs).
+ assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter).sort(),['categoria_venda','centro_custo','chamado','devolucao','logistica','plataforma','previsao_entrega','produtos','produtos_categoria','produtos_condicoes','reembolso','sku','status','tag_envio','total','video_devolucao','video_envio']);
  d.querySelector('[data-pv-layout-all]').click();await settle();await settle();
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','CEP','Plataforma','Conta','Situação','Total (R$)','Descrição','Código','Qtd','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Nota','Vídeo devolução','Devolução','Reembolso','Chamado']);
  // M-658 (08/12/2026): a coluna Produtos tem os 300px ou a largura do maior item da página (sem tela, 6,5px por letra + 18).

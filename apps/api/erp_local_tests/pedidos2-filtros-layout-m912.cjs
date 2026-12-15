@@ -1,8 +1,9 @@
-// M-912 (15/12/2026, Prévia 163, parte E de 6, aprovada pelo dono) — Pedidos › Pedidos, menu Layout: o "Filtrar" do Total
-// (R$) e o da Previsão de entrega. Com as telas de verdade do ERP (os arquivos na ordem do index.html) num navegador de
+// M-912 e M-913 (15/12/2026, Prévia 163, partes E e F de 6, aprovadas pelo dono) — Pedidos › Pedidos, menu Layout: o
+// "Filtrar" do Total (R$) e o da Previsão de entrega (M-912); o do Status na plataforma, do Vídeo envio, do Vídeo
+// devolução, da Devolução e do Reembolso (M-913). Com as telas de verdade do ERP (os arquivos na ordem do index.html) num navegador de
 // mentira (jsdom), como o pedidos2.cjs. Nada sai daqui: o fetch dublê (pedidos2_dubles.cjs) responde a lista no formato
-// do contrato da Prévia 163. A regra de quais pedidos passam em cada filtro é do servidor (M-908:
-// test_store_sales_lista.py); aqui, o que a tela pede, o que ela mostra e quando ela lê.
+// do contrato da Prévia 163. A regra de quais pedidos passam em cada filtro é do servidor (M-908 e M-909:
+// test_store_sales_lista.py; os números, M-910: test_pedido_expedicao.py e test_pedido_logistica.py); aqui, o que a tela pede, o que ela mostra e quando ela lê.
 const {test,afterEach}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -24,7 +25,7 @@ afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
 const settle=async(n=12)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const {FORPAPER,VORTAN,fake}=require('./pedidos2_dubles.cjs');
-const LISTA='/api/erp-local/store-sales/lista',EXCEL='/api/erp-local/store-sales/excel',CONSULTA_ROTA='/api/pedidos-consulta/lista';
+const LISTA='/api/erp-local/store-sales/lista',EXCEL='/api/erp-local/store-sales/excel',URGENTES='/api/pedidos-venda/logistica/urgentes',NUMEROS='/api/pedidos-venda/expedicao/numeros',REEMBOLSO='/api/pedidos-venda/reembolso',CONSULTA_ROTA='/api/pedidos-consulta/lista';
 const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>JSON.parse(JSON.stringify(data)),blob:async()=>new Blob(['%PDF'])});
 // O Pedidos de consulta (erp_pedidos dos grupos, com o Controle de Estoque "ver" e a subaba Reembolsos).
 const EU={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true},reembolso:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
@@ -72,6 +73,14 @@ async function setup(opts={}){
  e.botao=()=>d.querySelector('[data-pv-menu="layout"]').classList.contains('is-filtered');
  e.excel=async()=>{d.querySelector('[data-pv-excel]').click();await settle(20);return e.calls(EXCEL).at(-1)?.body;};
  e.aviso=()=>d.getElementById('notice').textContent;
+ e.nomes=k=>e.opcoes(k).map(o=>o[1]);
+ e.notaDe=k=>e.caixa(k).querySelector('.p2-layout-values .catalog-bar-note')?.textContent??'';
+ // As leituras da lista inteira: o Reembolso de todos (numeros null; a da página leva os números) e o urgentes com o status.
+ e.todos=()=>e.calls(REEMBOLSO).filter(c=>c.body.numeros===null);
+ e.comStatus=()=>e.calls(URGENTES).filter(c=>c.params.status==='1');
+ e.atualizar=async()=>{d.querySelector('[data-pv-refresh]').click();await settle(20);};
+ e.erro=()=>d.querySelector('.lst-erro')?.textContent??'';
+ e.esmaecida=()=>d.querySelector('section.pv-list').classList.contains('is-loading');
  return e;
 }
 
@@ -181,4 +190,140 @@ test('M-912: who only consults has no Filtrar in Total nor in Previsão de entre
  assert.deepEqual(filtros,['plataforma','produtos_categoria','tag_envio']);
  assert.ok(e.layout().querySelector('[data-pv-layout-row="total"]')&&e.layout().querySelector('[data-pv-layout-row="previsao_entrega"]'),'as colunas continuam');
  assert.equal('total' in e.corpo()||'previsao' in e.corpo(),false);
+});
+
+// ─── M-913 ───────────────────────────────────────────────────────────────────────────────────────
+// Um pedido com a soma 0,00 (entrou 50, saiu 50) e um só com o número do marketplace: os dois têm reembolso.
+const REEMBOLSOS={'310854':{pedido_bling:'310854',pedido_marketplace:'2000016301250687',valor:-50,n:1},'311214':{pedido_bling:'311214',pedido_marketplace:null,valor:0,n:2},'2611SEMNUMERO':{pedido_bling:null,pedido_marketplace:'2611SEMNUMERO',valor:12.5,n:1}};
+const COM_REEMBOLSO=['2000016301250687','2611SEMNUMERO','310854','311214'];
+const ordenado=b=>b.sim_nao?{...b,sim_nao:Object.fromEntries(Object.entries(b.sim_nao).map(([k,v])=>[k,{...v,numeros:[...v.numeros].sort()}]))}:b;
+const CONTAGENS={previsao:{vencida:0,hoje:2,amanha:2,depois:142,sem:1},sim_nao:{reembolso:{sim:5,nao:142},video_envio:{sim:0,nao:147},video_devolucao:{sim:0,nao:147},devolucao:{sim:0,nao:147}}};
+
+test('M-913 Reembolso: opening the box reads every refund once and asks the list to count (quer null), filtering nothing; only Sim = the orders with a refund, also the one whose sum is zero and the one that only has the marketplace number; only Não, none, both and Limpar',async()=>{
+ const e=await setup({reembolso:REEMBOLSOS,contagens:CONTAGENS}),corpo=e.corpo(),antes=e.listas().length;
+ assert.equal(e.todos().length,0,'sem a caixa nem o filtro, nada é lido');assert.equal('sim_nao' in corpo,false);
+ const box=await e.abrir('reembolso');await settle();
+ assert.equal(box.getAttribute('aria-label'),'Filtrar Reembolso');assert.equal(e.todos().length,1);
+ assert.deepEqual(ordenado(e.corpo()),{...corpo,sim_nao:{reembolso:{numeros:COM_REEMBOLSO,quer:null}}});assert.equal(e.listas().length,antes+1);
+ assert.deepEqual(e.opcoes('reembolso'),[['sim','Sim (5)',true],['nao','Não (142)',true]]);assert.equal(e.notaDe('reembolso'),'');
+ assert.equal(e.botao(),false);assert.equal(e.link('reembolso').textContent,'Filtrar');
+ const quer=()=>e.corpo().sim_nao?.reembolso?.quer;
+ await e.marca('reembolso','nao',false);assert.equal(quer(),'sim');assert.deepEqual([...e.corpo().sim_nao.reembolso.numeros].sort(),COM_REEMBOLSO);
+ assert.equal(e.botao(),true);assert.equal(e.link('reembolso').textContent,'Filtro ligado');
+ await e.marca('reembolso','sim',false);assert.equal(quer(),'nenhum','nenhuma marcada: nenhum pedido, nunca a lista inteira');
+ await e.marca('reembolso','nao',true);assert.equal(quer(),'nao');
+ await e.todas('reembolso');assert.equal(quer(),null);assert.equal(e.botao(),false);
+ await e.limpar('reembolso');assert.equal(quer(),'nenhum');assert.deepEqual(e.opcoes('reembolso').map(o=>o[2]),[false,false]);
+ await e.todas('reembolso');assert.equal(e.todos().length,1,'uma leitura só por leitura do state');
+ await e.marca('reembolso','nao',false);await e.atualizar();assert.equal(e.todos().length,2,'ligado, o Atualizar lê de novo');
+ await e.abrir('reembolso');await e.todas('reembolso');await e.atualizar();assert.equal(e.todos().length,2,'desligado e com o menu fechado, não');assert.deepEqual(e.corpo(),corpo);
+ assert.equal(e.calls(NUMEROS).length,0);assert.equal(e.comStatus().length,0);
+});
+
+test('M-913 Vídeo envio, Vídeo devolução and Devolução: one reading serves the three; each filter goes with its own numbers; with the boxes shut, only what is on stays in the body',async()=>{
+ const e=await setup({numerosTodos:{video_envio:['310854','311299'],video_devolucao:['311214'],devolucao:[]}}),corpo=e.corpo();
+ for(const k of ['video_envio','video_devolucao','devolucao'])await e.abrir(k);
+ assert.equal(e.calls(NUMEROS).length,1);assert.equal(e.calls(NUMEROS)[0].method,'POST');assert.equal(e.todos().length,0);
+ assert.deepEqual(e.corpo(),{...corpo,sim_nao:{video_envio:{numeros:['310854','311299'],quer:null},video_devolucao:{numeros:['311214'],quer:null},devolucao:{numeros:[],quer:null}}});
+ assert.deepEqual([e.nomes('video_envio'),e.nomes('video_devolucao'),e.nomes('devolucao')],[['Sim (2)','Não (145)'],['Sim (1)','Não (146)'],['Sim (0)','Não (147)']]);
+ await e.marca('video_envio','nao',false);await e.marca('devolucao','sim',false);
+ assert.deepEqual(Object.entries(e.corpo().sim_nao).map(([k,v])=>[k,v.quer]),[['video_envio','sim'],['video_devolucao',null],['devolucao','nao']]);
+ // Fechar a caixa do que só contava não pede a lista de novo quando nenhuma outra conta: os pedidos são os mesmos.
+ const n=e.listas().length;e.link('video_envio').click();e.link('devolucao').click();await settle();assert.equal(e.listas().length,n,'as ligadas continuam no corpo com a caixa fechada');
+ e.link('video_devolucao').click();await settle();assert.equal(e.listas().length,n,'a lista da tela já é a deste pedido');
+ await e.atualizar();assert.deepEqual(Object.entries(e.corpo().sim_nao).map(([k,v])=>[k,v.quer]),[['video_envio','sim'],['devolucao','nao']]);
+});
+
+test('M-913 Status na plataforma: one box for each text the list counted, A–Z, "Sem status" last; it asks the Logística for the status only with the box open or the filter on; unticked texts go in `fora`; a text with no order any more stays in the menu',async()=>{
+ const e=await setup(),corpo=e.corpo();
+ assert.equal(e.calls(URGENTES).length,1);assert.equal(e.calls(URGENTES)[0].search,'','sem o filtro, a leitura de antes');
+ await e.atualizar();assert.equal(e.comStatus().length,0);
+ await e.abrir('status');
+ assert.equal(e.calls(URGENTES).length,3);assert.equal(e.comStatus().length,1,'aberto no meio do state: lido de novo, com o status');
+ assert.deepEqual(e.corpo(),{...corpo,status_plataforma:{casos:e.f.statusTodos,fora:[]}});
+ assert.deepEqual(e.opcoes('status'),[['Pago | Pendente | Programado','Pago | Pendente | Programado (144)',true],['Pago | Pronto p/ envio | Aguardando NF','Pago | Pronto p/ envio | Aguardando NF (1)',true],['Processado','Processado (1)',true],['sem','Sem status (1)',true]]);
+ assert.equal(e.botao(),false);
+ await e.marca('status','Pago | Pendente | Programado',false);
+ assert.deepEqual(e.corpo().status_plataforma.fora,['Pago | Pendente | Programado']);assert.equal(e.botao(),true);assert.equal(e.link('status').textContent,'Filtro ligado');
+ await e.marca('status','sem',false);assert.deepEqual(e.corpo().status_plataforma.fora,['Pago | Pendente | Programado','sem']);
+ assert.equal(e.comStatus().length,1,'marcar não lê de novo');
+ // A lista mudou (outra Situação) e o texto desmarcado não tem mais pedido: continua no menu, com (0), para marcar de novo.
+ e.f.contagens={...e.f.contagens,status:{Enviado:9,sem:1}};await e.atualizar();await e.abrir('status');
+ assert.equal(e.comStatus().length,2,'com o filtro ligado, o Atualizar também pede o status');
+ assert.deepEqual(e.opcoes('status').map(o=>o.slice(1)),[['Enviado (9)',true],['Pago | Pendente | Programado (0)',false],['Sem status (1)',false]]);
+ await e.limpar('status');assert.deepEqual(e.corpo().status_plataforma.fora,['Enviado','Pago | Pendente | Programado','sem']);
+ await e.todas('status');assert.deepEqual(e.corpo().status_plataforma.fora,[]);assert.equal(e.botao(),false);
+ // Fechada e desligada: a próxima leitura volta a ser a de antes.
+ e.link('status').click();await settle();await e.atualizar();assert.equal(e.calls(URGENTES).at(-1).search,'');assert.deepEqual(e.corpo(),corpo);
+});
+
+test('M-913 Status: on, it stays on without the count (the ERP of before answers no `contagens`)',async()=>{
+ const e=await setup();await e.abrir('status');await e.marca('status','Processado',false);
+ e.f.contagens=null;await e.atualizar();
+ assert.deepEqual(e.corpo().status_plataforma.fora,['Processado']);assert.equal(e.link('status').textContent,'Filtro ligado');assert.equal(e.botao(),true);
+ await e.abrir('status');assert.deepEqual(e.opcoes('status'),[['Processado','Processado',false]]);assert.equal(e.notaDe('status'),'Carregando…');
+});
+
+test('M-913: with a filter on the list waits for its reading (never asks with the old numbers), dims meanwhile and, when it fails, says which one with "Tentar de novo"; the box alone never holds the list',async()=>{
+ for(const [k,rota,opcao,erro,falha] of [['video_envio',NUMEROS,'nao','Não foi possível ler os vídeos e devoluções agora.',f=>{f.numerosErro=true;}],['reembolso',REEMBOLSO,'nao','Não foi possível ler os reembolsos agora.',f=>{f.reembolsoErro=true;}],['status',URGENTES,'Processado','Não foi possível ler o status agora.',f=>{f.urgentesErro=true;}]]){
+  const e=await setup({reembolso:REEMBOLSOS});await e.abrir(k);await e.marca(k,opcao,false);
+  const n=e.listas().length;
+  e.f.hold(rota);await e.atualizar();
+  assert.equal(e.listas().length,n,`${k}: a lista espera`);assert.equal(e.esmaecida(),true,k);
+  e.f.release(rota);await settle(20);assert.equal(e.listas().length,n+1,k);assert.equal(e.esmaecida(),false,k);assert.equal(e.erro(),'',k);
+  falha(e.f);await e.atualizar();
+  assert.equal(e.erro(),`${erro} Tentar de novo`,k);assert.equal(e.listas().length,n+1,`${k}: sem os números, a lista não é pedida`);
+  await e.abrir(k);assert.equal(e.notaDe(k),'Não foi possível ler agora.',k);
+  Object.assign(e.f,{numerosErro:false,reembolsoErro:false,urgentesErro:false});e.d.querySelector('[data-pv-retry]').click();await settle(20);
+  assert.equal(e.erro(),'',k);assert.equal(e.listas().length,n+2,k);
+  // Só a caixa aberta, nada desmarcado: a leitura que falha não segura a lista; a caixa diz que não deu.
+  await e.abrir(k);await e.todas(k);falha(e.f);await e.atualizar();
+  assert.equal(e.erro(),'',k);await e.abrir(k);assert.equal(e.notaDe(k),'Não foi possível ler agora.',k);
+  const b=e.corpo();assert.equal(b.sim_nao?.[k].quer??null,null,k);assert.equal(b.status_plataforma?.fora.length??0,0,k);
+ }
+});
+
+test('M-913 Status: a DaVinci that does not know the status yet (the API of before) says it could not be read, and the Logística filter goes on working',async()=>{
+ const e=await setup({statusTodos:null});await e.abrir('status');assert.equal(e.notaDe('status'),'Não foi possível ler agora.');assert.equal(e.erro(),'');
+ assert.equal('status_plataforma' in e.corpo(),false);
+ await e.abrir('logistica');assert.ok(e.caixa('logistica').querySelectorAll('[data-pv-lvalue]').length>1);
+});
+
+test('M-913: the Excel of the filtered list waits for the readings and takes the same body, without what only counts; a reading that fails says so and no spreadsheet comes; with marked orders it does not wait',async()=>{
+ const e=await setup({reembolso:REEMBOLSOS,numerosTodos:{video_envio:['310854'],video_devolucao:[],devolucao:[]}}),{d}=e;
+ await e.abrir('video_envio');await e.marca('video_envio','nao',false);await e.abrir('status');await e.marca('status','Processado',false);await e.abrir('reembolso');
+ const b=await e.excel();
+ assert.deepEqual(b.sim_nao,{video_envio:{numeros:['310854'],quer:'sim'}},'o Reembolso só contava: fica de fora');assert.deepEqual(b.status_plataforma,{casos:e.f.statusTodos,fora:['Processado']});
+ assert.equal(b.colunas.includes('status')||b.colunas.includes('video_envio')||b.colunas.includes('devolucao'),false,'só da tela, como antes');assert.ok(b.colunas.includes('reembolso'));
+ assert.equal(e.downloads.at(-1),'pedidos.xlsx');
+ // A leitura ainda no caminho: a planilha espera e sai com os números dela.
+ const n=e.calls(EXCEL).length;e.f.numerosTodos.video_envio=['310854','311299'];e.f.hold(NUMEROS);e.f.hold(URGENTES);await e.atualizar();
+ d.querySelector('[data-pv-excel]').click();await settle(20);assert.equal(e.calls(EXCEL).length,n,'espera');
+ e.f.release(NUMEROS);await settle(20);assert.equal(e.calls(EXCEL).length,n,'espera também o status');
+ e.f.release(URGENTES);await settle(30);assert.equal(e.calls(EXCEL).length,n+1);assert.deepEqual(e.calls(EXCEL).at(-1).body.sim_nao.video_envio.numeros,['310854','311299']);
+ // A leitura falhou: nenhuma planilha, e o motivo.
+ e.f.numerosErro=true;await e.atualizar();d.querySelector('[data-pv-excel]').click();await settle(20);
+ assert.equal(e.calls(EXCEL).length,n+1);assert.equal(e.aviso(),'Não foi possível ler os vídeos e devoluções agora.');
+ e.f.numerosErro=false;e.f.urgentesErro=true;await e.atualizar();d.querySelector('[data-pv-excel]').click();await settle(20);
+ assert.equal(e.calls(EXCEL).length,n+1);assert.equal(e.aviso(),'Não foi possível ler o status agora.');
+ // Com pedidos marcados a planilha é só deles: nada trava.
+ await e.change(d.querySelector('[data-pv-pick]'),true);d.querySelector('[data-pv-excel]').click();await settle(20);
+ assert.equal(e.calls(EXCEL).length,n+2);assert.equal(e.calls(EXCEL).at(-1).body.marcados.length,1);
+});
+
+test('M-913: a refund put in or taken out in the window of the order refreshes the numbers of the filter that is on',async()=>{
+ const e=await setup({reembolso:REEMBOLSOS});await e.abrir('reembolso');await e.marca('reembolso','nao',false);
+ let reler;e.w.prPedidoAbrirDeMentira=(n,f)=>{reler=f;};e.w.eval('prPedidoAbrir=(n,f)=>window.prPedidoAbrirDeMentira(n,f)');
+ e.d.querySelector('[data-pv-reembolso-abrir]').click();await settle();const n=e.todos().length;
+ e.f.reembolso['311299']={pedido_bling:'311299',pedido_marketplace:null,valor:10,n:1};reler();await settle(20);
+ assert.equal(e.todos().length,n+1);assert.ok(e.corpo().sim_nao.reembolso.numeros.includes('311299'));
+});
+
+test('M-913: who only consults has no Filtrar in the five columns, reads none of the whole-list numbers and sends nothing of them',async()=>{
+ const e=await setup({me:EU,reembolso:REEMBOLSOS});
+ const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);
+ assert.deepEqual(filtros,['plataforma','produtos_categoria','tag_envio']);
+ for(const k of ['video_envio','video_devolucao','devolucao','reembolso'])assert.ok(e.layout().querySelector(`[data-pv-layout-row="${k}"]`),k);
+ assert.equal(e.calls(NUMEROS).length+e.todos().length+e.calls(URGENTES).length,0);
+ const b=e.corpo();assert.equal('sim_nao' in b||'status_plataforma' in b,false);
 });

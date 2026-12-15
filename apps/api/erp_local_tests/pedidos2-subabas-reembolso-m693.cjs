@@ -204,7 +204,7 @@ test('M-696: Layout has Reembolso (M-911: the first of the Problemas group), on 
  assert.deepEqual([grupo('devolucao'),grupo('problemas')],[['video_devolucao','devolucao'],['reembolso','chamado']]);assert.deepEqual(linhas.find(([k])=>k==='reembolso'),['reembolso',true]);
  const linha=d.querySelector('[data-pv-layout-row="reembolso"]');
  assert.equal(linha.querySelector('label').textContent,'Reembolso');assert.equal(linha.querySelector('label').title,DICA);
- assert.ok(linha.querySelector('[data-pv-ordem="reembolso"]'),'arrasta como as outras');assert.equal(linha.querySelector('[data-pv-layout-filter]'),null,'sem Filtrar');
+ assert.ok(linha.querySelector('[data-pv-ordem="reembolso"]'),'arrasta como as outras');assert.equal(linha.querySelector('[data-pv-layout-filter="reembolso"]').textContent,'Filtrar','M-913: com Filtrar (pedidos2-filtros-layout-m912.cjs)');
  const caixa=linha.querySelector('[data-pv-column="reembolso"]');caixa.checked=false;caixa.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();
  assert.equal(e.headers().includes('Reembolso'),false);assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.colunas')).reembolso,false);
  assert.equal(d.querySelector('table.pv-grid').style.getPropertyValue('--pv-outras'),`${34+214+88+210+84+170+196+96+96+104+104+104}px`,'sem ela, as outras sem os 96px (M-836: +104 da Devolução)');
