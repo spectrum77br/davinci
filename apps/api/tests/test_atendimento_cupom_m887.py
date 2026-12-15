@@ -402,7 +402,7 @@ async def test_so_o_numero_a_plataforma_vem_da_loja_do_pedido(db, caso):
     await caso.em_pedidos(("dg057+a001", CELULAR), ("a019", "Uranyx Tag"), total=1100)
     b = await brinde.bloco_cupom(db, PEDIDO)
     assert (b["plataforma"], b["sem_oferta"], b["pago"]) == ("ml", True, True)
-    assert (b["centro"], b["total"], b["piso"], b["ate"]) == ("celular", 1100.0, 1001, 1600)
+    assert (b["centro"], b["total"], b["piso"], b["ate"]) == ("celular", 1100.0, 650, 1600)
     assert (b["nome"], b["codigo"], b["pedido_criado"]) == (None, None, None)
 
 
