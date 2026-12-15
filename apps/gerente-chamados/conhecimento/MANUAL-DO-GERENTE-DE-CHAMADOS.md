@@ -99,6 +99,8 @@ Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. As quatro primeiras s
 | `davinci_chamados.py exemplos` | Casos que já passaram pelo cérebro, com o desfecho. |
 | `davinci_chamados.py decidir` | Grava a decisão (fase 1 em diante). |
 | `davinci_chamados.py anexos` / `guardar-print` / `prova-shopee` / `pagamento` | Fotos e vídeo do caso; print do envio; prova da Shopee; pagamento do ML. |
+| `abrir.py fila` / `provas` | Aberturas de chamado novo que esperam na fila do DaVinci (ML e Shopee/TikTok) e as provas delas. Só leitura; vale em todas as fases. |
+| `abrir.py pegar` / `print` / `resultado` | Reserva a abertura, guarda o print e devolve o protocolo (fase 3; o script recusa enquanto o `FASE.txt` não disser `agir`). Passo a passo: `ABRIR-CHAMADOS.md`. |
 | `ficha_caso.py` | Ficha anti-loop: PARE, ESPERE, MUDE ou LIVRE. |
 | `entrar.py` | Entra na conta pelo AdsPower e diz se está logada. |
 | `tela <perfil> …` | Ler e mexer na tela da loja. Passa pelo porteiro `tela_fase.py`: com `FASE.txt` em `olhar` só lê e navega; `agir` libera escrever, anexar e clicar em ação. Precisa de `DAVINCI_CEREBRO_DIR` (a sua pasta) e do Node com `puppeteer-core`. |

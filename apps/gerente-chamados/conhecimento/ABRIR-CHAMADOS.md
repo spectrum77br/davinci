@@ -13,6 +13,26 @@ Como a IA de Chamado abre hoje, passo a passo, tirado das instruções dela (`ap
 5. **Feito é com prova na tela**: número do protocolo, "Em análise", a linha da evidência enviada. Tire o print (`foto`) e guarde. Sem número, não diga que abriu.
 6. **Fechar o perfil** no fim (`entrar.py --sair <perfil>`), menos o que ficou parado em captcha ou login esperando pessoa.
 
+## A fila de abertura (`abrir.py`)
+
+Quem cria o chamado é o DaVinci (devolução, margem, logística ou uma pessoa da equipe). A **abertura** dele fica numa fila até alguém abrir na loja e devolver o protocolo. Hoje quem pega é a IA de Chamado; na troca de guarda passa a ser você.
+
+```
+python3 ferramentas/abrir.py fila                      # o que espera abertura (ML e Shopee/TikTok). Só lê
+python3 ferramentas/abrir.py provas --id <chamado_id>  # fotos e vídeos da abertura → tmp/<pedido>/. Só lê
+python3 ferramentas/abrir.py pegar --mensagem <id>     # reserva a abertura por 30 minutos
+python3 ferramentas/abrir.py print --mensagem <id> --arquivo tmp/<pedido>/confirmacao.png
+python3 ferramentas/abrir.py resultado --json '{…}'    # abriu (protocolo) ou não abriu (erro)
+```
+
+- `fila` e `provas` valem em qualquer fase: use para dizer **como abriria** (`propor.py`). `pegar`, `print` e `resultado` só com o `FASE.txt` em `agir`; antes disso recusam com "FORA DA FASE" e nada acontece. **Pegar tira a tarefa da fila da IA de Chamado**: nunca pegue para "ver como é".
+- Cada tarefa da fila diz de onde veio: `ml` (consulta pelo Fale conosco) ou `loja` (devolução só reembolso da Shopee e do TikTok Shop). `espera` preenchido: agora não é hora (Shopee fora do horário do atendente); fica na fila.
+- Ordem: `fila` › ler o caso inteiro (`ler_casos.py caso`) e pensar › `provas` › entrar na loja e conferir a tela › **só então** `pegar` › abrir › `print` da confirmação › `resultado`. Uma abertura por vez; pegou, termina ou devolve o resultado antes de pegar outra.
+- A fila do ML só deixa pegar com a chave "abre no ML" ligada no seu cadastro (quem liga é o Marco ou o Eduardo). Sem ela o `pegar` avisa e nada acontece.
+- Não abriu: `{"mensagem_id": "…", "ok": false, "erro": "humano: <o que a tela mostrou>"}` manda para uma pessoa sem tentar de novo. Parou em quebra-cabeça ou login: `"parado": "captcha"` ou `"login"` com o `erro`.
+- Amazon, Temu e Melhor Envio **não têm fila**: a abertura chega como pedido de pessoa dentro do caso.
+- **Achou na tela um problema que o DaVinci não tem** (uma devolução nova, uma cobrança, uma disputa sem chamado): você não cria chamado no DaVinci. Relate no resumo da rodada com loja, pedido e prazo, para uma pessoa lançar.
+
 ## Comandos da tela
 
 ```
@@ -39,14 +59,14 @@ Formulário: `campos` antes de escrever, escrever por número, só seguir com `c
 
 **Caminho (Fale conosco › E-mail):**
 
-1. Fila: a abertura vem na lista "ABRIR NO ML". Pegar antes de ir à tela: `davinci_chamados.py abrir-ml pegar --mensagem <mensagem_id>` (409: alguém já pegou, pular).
+1. Fila: a abertura vem na lista "ABRIR NO ML". Pegar antes de ir à tela: `python3 ferramentas/abrir.py pegar --mensagem <mensagem_id>` (se alguém já pegou, ele avisa: pular).
 2. Página da venda: `https://vendedores.mercadolivre.com.br/vendas/<pedido_marketplace>/detalhe` › menu **⋮** do pacote › **"Preciso de ajuda"** › **"Ajuda sobre outros tópicos"** › na Central de Ajuda, **"Fale conosco"** › chat do assistente (caixa "Pergunte algo"). Se o caminho não aparecer: `https://www.mercadolivre.com.br/ajuda` › "Fale conosco".
 3. No chat, curto: o número da venda e, em uma frase, o que pedimos. **Ler o que o assistente conta** da venda. Se contradiz o nosso texto (ex.: 297130, o reembolso parcial tinha sido proposta nossa): parar, sem enviar, e devolver `ok: false` com `erro: "humano: <o que ele disse>"`.
 4. Pedir atendimento humano e confirmar. Ele manda um link › "Como você prefere conversar?" › **E-mail** › "Complete o formulário de ajuda".
 5. **Clicar em E-mail já cria a consulta**, mesmo que o chat feche sem abrir o formulário. Se fechar, **não clicar de novo**: ir a `https://www.mercadolivre.com.br/minhas-consultas`, abrir as consultas de hoje (`…/cases/detail/<nº>`) e achar a que cita a venda.
 6. Formulário: `campos`. Na descrição, o texto da abertura (só fatos). Em "número da venda (Opcional)", o `pedido_marketplace`. Fotos: só as da abertura.
 7. Print, conferir, **"Continuar"** e seguir ("Enviar"/"Confirmar") até a confirmação. O número da consulta aparece na confirmação ou em Minhas consultas (a mais nova de hoje).
-8. Registrar: `abrir-ml resultado --json '{"mensagem_id": "…", "ok": true, "consulta": "<nº>", "conversa": […]}'`. A `conversa` leva o que o assistente contou: sem ela isso se perde.
+8. Registrar: `python3 ferramentas/abrir.py resultado --json '{"mensagem_id": "…", "ok": true, "consulta": "<nº>", "conversa": […]}'`. A `conversa` leva o que o assistente contou: sem ela isso se perde.
 
 **Armadilhas:** a consulta fica "Finalizada" uns 15 minutos depois da 1ª resposta automática, mas a conversa segue nela: não abrir outra. "E-mail não disponível… abriu vários casos" ou "Você já tem perguntas ativas": canal bloqueado para a conta (playbook do ML). Frete: uma consulta por anúncio, não por venda.
 
@@ -75,7 +95,7 @@ Formulário: `campos` antes de escrever, escrever por número, só seguir com `c
 
 **Caminho C, formulário:** Portal de Atendimento › Portal de Devolução e Reembolso › **"Solicitação de Análise de Pedido(s)"**. Para "não recebi a devolução, mas consta entregue" (categoria "Não recebi o produto devolvido pelo Comprador, mas consta como entregue") e quando o Assistente trava. Conferir em "Minhas solicitações de ajuda" e anotar o protocolo. O botão "Abrir solicitação de análise" do robô leva à Central de Educação: não é o formulário.
 
-**Só reembolso (fila "ABRIR NA LOJA"):** `abrir-loja pegar --mensagem <id>`; ler o caso inteiro; conferir na tela que é "Apenas reembolso" e que o pedido consta entregue. **Parar** se a tela não mostra só reembolso, se a plataforma já decidiu a nosso favor, se já existe contestação nossa, se o comprador diz que não recebeu e o pedido não consta entregue, ou se pedido e produto não batem. Abrir pelo caminho A se houver botão; senão pelo B. Registrar com `abrir-loja resultado` (protocolo, resumo, conversa) e guardar o print.
+**Só reembolso (fila `loja` do `abrir.py`):** `abrir.py pegar --mensagem <id>`; ler o caso inteiro; conferir na tela que é "Apenas reembolso" e que o pedido consta entregue. **Parar** se a tela não mostra só reembolso, se a plataforma já decidiu a nosso favor, se já existe contestação nossa, se o comprador diz que não recebeu e o pedido não consta entregue, ou se pedido e produto não batem. Abrir pelo caminho A se houver botão; senão pelo B. Guardar o print (`abrir.py print`) e registrar com `abrir.py resultado` (protocolo, resumo, conversa; `"portal": true` se o protocolo é de "Minhas solicitações de ajuda").
 
 **Aparelho bloqueado por senha:** pedir a senha ao comprador pelo chat do pedido, com o texto aprovado (nunca senha de conta). Ver antes se o DaVinci já pediu.
 
@@ -117,4 +137,4 @@ Não se abre pela tela: o atendimento é aberto pela equipe no site e a conversa
 
 - Captcha, login, senha, código: não tentar passar à mão. Login caído em plataforma liberada (Temu, Shopee, TikTok Shop e Mercado Livre): `entrar.py --logar`, uma vez por loja por dia (`LOGIN-ADSPOWER.md`). No resto: print, deixar o perfil aberto nessa tela, registrar `parado: "captcha"` ou `"login"` e seguir para o próximo caso.
 - Página que não carrega ou chat que cai: registrar o que houve. **Se alguma mensagem já saiu, dizer isso**: na volta, conferir o que foi enviado antes de repetir qualquer coisa.
-- Perfil em uso: não pegar a tarefa; `abrir-loja pular` e tentar a próxima.
+- Perfil em uso: não pegar a tarefa; tentar a próxima da fila.

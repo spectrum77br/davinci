@@ -23,6 +23,7 @@ O levantamento que deu origem a isto (fluxo de hoje, números do banco, loops, c
 | `ferramentas/entrar.py` | idem (entrada na conta pelo AdsPower) |
 | `ferramentas/ler_casos.py` | idem (leitura dos casos no DaVinci: `recentes`, `caso`, `manual` e, desde 15/12, `parecidos`, o que já fechou com valor em caso igual; não tem comando que decida ou envie) |
 | `ferramentas/criar_senha.py` | idem (sorteia a senha no próprio servidor e mostra só a digital sha256) |
+| `ferramentas/abrir.py` | abertura de chamado novo: `fila` e `provas` leem as filas do DaVinci (ML pelo Fale conosco; Shopee/TikTok só reembolso); `pegar`, `print` e `resultado` só com `FASE.txt = agir` |
 | `ferramentas/teste_ferramentas.py` | teste sem rede: `python3 ferramentas/teste_ferramentas.py` |
 
 Reaproveitado da IA de Chamado, sem copiar para cá:
@@ -50,6 +51,19 @@ Para desfazer a leitura: `update davinci.chamados_cerebros set revoked_at = now(
 4. **Fase 0** por alguns dias: ele relata o que faria em cada caso aberto; comparar com o que a IA de Chamado fez.
 5. **Troca de guarda** (fase 1 em diante): desligar a IA de Chamado (`ligada = false` nela, parar o agendamento `com.davinci.ia-de-chamado` no Mac da Makisa) e ligar o gerente. Os dois ligados ao mesmo tempo recebem os **mesmos** casos e decidem em dobro: nunca os dois.
 6. **Cadastrar as tarefas da área Chamados** na tela Gerente › Tarefas (hoje não há nenhuma) e ensinar o `gerente_robo.py` a conferi-las (hoje ele responde "ainda não sabe conferir esta tarefa").
+
+## Abrir chamado do zero (preparado em 15/12/2026, Marco: "Prepara")
+
+O que existe: as filas de abertura do DaVinci (`/agent/abrir-ml/*` e `/agent/abrir-loja/*`), o `abrir.py` do gerente e o passo a passo de tela (`conhecimento/ABRIR-CHAMADOS.md`). Provado só contra um DaVinci de mentira neste Mac (fila, provas, pegar, print, resultado, trava de fase). **Nunca abriu um chamado de verdade.**
+
+O que falta, tudo ordem do Marco ou do Eduardo:
+
+1. `FASE.txt = agir` na pasta compartilhada (libera o `tela` e o `abrir.py`).
+2. Para a fila do ML: `abre_ml = true` na linha do gerente em `chamados_cerebros` (hoje `false`). A fila da Shopee/TikTok aceita qualquer cérebro cadastrado.
+3. A IA de Chamado fora das aberturas: `ABRIR_ML` e `ABRIR_LOJA` desligados no `.env` dela (Mac da Makisa) ou ela desligada de vez. As duas pegando ao mesmo tempo não duplicam (a tarefa pega some da fila por 30 minutos), mas disputam.
+4. Uma abertura assistida por plataforma (ML, Shopee, TikTok) com alguém olhando a tela, antes de soltar.
+
+Limites que ficam: o gerente **não cria** a linha do chamado no DaVinci (`/agent/registrar` é do token antigo); problema novo visto na tela ele relata. Amazon, Temu e Melhor Envio não têm fila: abertura por pedido de pessoa no caso. Sem `davinci_chamados.py decidir` no pacote, ele ainda não grava decisão (esperar, resolver, humano) nem responde chamado que já existe: isso é a troca de guarda inteira.
 
 ## Decisões em aberto
 

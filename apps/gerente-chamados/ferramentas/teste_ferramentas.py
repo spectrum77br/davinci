@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import abrir  # noqa: E402
 import entrar  # noqa: E402
 import ficha_caso  # noqa: E402
 import ler_casos  # noqa: E402
@@ -145,8 +146,66 @@ def main() -> None:
         except SystemExit:
             pass
     _login()
+    _abertura()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos e 22 do login")
+          "9 da proposta, 5 dos parecidos, 22 do login e 15 da abertura")
+
+
+def _abertura() -> None:
+    """abrir.py: o que mexe só na fase `agir`; o resultado é conferido antes de ir ao DaVinci."""
+    # 1-2: fila e provas valem em qualquer fase; pegar, resultado e print só em `agir`
+    for fase in ("ler", "olhar", "agir"):
+        assert abrir.fora_da_fase(fase, "fila") is None and abrir.fora_da_fase(fase, "provas") is None
+    for cmd in ("pegar", "resultado", "print"):
+        assert "FORA DA FASE" in abrir.fora_da_fase("olhar", cmd), cmd
+        assert "FORA DA FASE" in abrir.fora_da_fase("ler", cmd), cmd
+        assert abrir.fora_da_fase("agir", cmd) is None, cmd
+    # 3: as duas filas viram uma lista só, com a fila de origem e a conta de provas
+    juntas = abrir.juntar(
+        [{"mensagem_id": "m1", "chamado_id": "c1", "plataforma": "ml", "texto": "Frete.", "anexos": []}],
+        [{"mensagem_id": "m2", "chamado_id": "c2", "plataforma": "shopee", "texto": "Só reembolso.",
+          "anexos": ["a", "b"], "tipo": "abrir"}], datetime(2026, 12, 15, 13, 0, tzinfo=timezone.utc))
+    assert [(t["fila"], t["mensagem_id"], t["provas"]) for t in juntas] == [("ml", "m1", 0), ("loja", "m2", 2)]
+    assert "tipo" not in juntas[1] and juntas[0]["pedido_bling"] is None and juntas[1]["espera"] is None
+    # 4: a Shopee só de segunda a sexta, das 8h às 21h30 de Brasília (terça 10h sim; 21h30, sábado e 7h59 não)
+    sh = [{"mensagem_id": "m2", "plataforma": " Shopee "}, {"mensagem_id": "m3", "plataforma": "tiktok"}]
+    for dia, hora, minuto, atende in ((15, 13, 0, True), (16, 0, 30, False), (19, 15, 0, False), (15, 10, 59, False)):
+        quando = datetime(2026, 12, dia, hora, minuto, tzinfo=timezone.utc)
+        assert abrir.shopee_atendendo(quando) is atende, quando
+        espera = [t["espera"] for t in abrir.juntar([], sh, quando)]
+        assert espera == [None if atende else abrir.ESPERA_SHOPEE, None], (quando, espera)
+    # 5-10: resultado que o DaVinci aceitaria
+    v = abrir.validar_resultado
+    fala = {"quem": "plataforma", "texto": "Vou encaminhar.", "quando": "2026-12-15T10:05", "autor": "Ana"}
+    assert v("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489", "conversa": [fala]}) is None
+    assert v("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "202612151212203377",
+                      "resumo": "Tíquete aberto com as 2 fotos.", "portal": False}) is None
+    assert v("loja", {"mensagem_id": "m2", "ok": False, "erro": "humano: a tela pede um documento"}) is None
+    assert v("ml", {"mensagem_id": "m1", "ok": False, "erro": "quebra-cabeça", "parado": "captcha"}) is None
+    assert v("loja", {"mensagem_id": "m2", "ok": False, "erro": "sessão caiu", "parado": "login"}) is None
+    assert abrir.validar_conversa(None) is None
+    # 11-15: resultado recusado AQUI, antes de o DaVinci dar 422 com a abertura já feita na tela
+    for fila, ruim, pedaco in (
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "CAS-1"}, "nº da consulta"),
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489", "protocolo": "x"}, "não conhece"),
+        ("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "2026 1215"}, "protocolo e resumo"),
+        ("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "2026 1215", "resumo": "Aberto."}, "sem espaço"),
+        ("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "20261215", "resumo": "x" * 601}, "600"),
+        ("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "20261215", "resumo": "Ok.",
+                  "parado": "login"}, "não leva"),
+        ("loja", {"mensagem_id": "m2", "ok": False}, "precisa de erro"),
+        ("loja", {"mensagem_id": "m2", "ok": False, "erro": "x", "parado": "senha"}, "parado"),
+        ("ml", {"mensagem_id": "m1", "ok": "sim"}, "mensagem_id e de ok"),
+        ("ml", {"ok": True, "consulta": "503014489"}, "mensagem_id e de ok"),
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489",
+                "conversa": [{**fala, "quem": "ml"}]}, "quem"),
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489",
+                "conversa": [{**fala, "quando": "15/12 10:05"}]}, "quando"),
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489",
+                "conversa": [{**fala, "comprador": "x"}]}, "só quem"),
+    ):
+        erro = v(fila, ruim)
+        assert erro and pedaco in erro, (ruim, erro)
 
 
 def _login() -> None:
