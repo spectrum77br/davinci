@@ -153,15 +153,14 @@ function montarMenu(user, rota = '/') {
     const m = montarMenu(u)
     const itens = m.visibleSections.value.flatMap((s) => s.items)
     assert.ok(!itens.some((i) => i.to === '/notas-fiscais'), 'Notas fiscais não é mais item do menu')
-    const logi = itens.find((i) => i.to === '/logistica')
-    assert.ok(logi, 'a Logística continua no menu (para quem só tem Notas fiscais também)')
-    assert.deepEqual(logi.match, ['/logistica', '/notas-fiscais'])
+    // 15/12/2026 (Eduardo): a Logística e Devoluções também saíram; as telas abrem pelo endereço.
+    for (const rota of ['/logistica', '/devolucoes']) assert.ok(!itens.some((i) => i.to === rota), `${rota} fora do menu`)
   }
   const posVenda = montarMenu(SO_NOTAS).visibleSections.value.find((s) => s.label === 'Pós-venda')
-  assert.deepEqual(posVenda.items.map((i) => i.label).slice(0, 4), ['Devoluções', 'Reembolso', 'Logística', 'Chamados'])
-  for (const rota of ['/logistica', '/notas-fiscais']) {
+  assert.deepEqual(posVenda.items.map((i) => i.label), ['Chamados'])
+  for (const rota of ['/logistica', '/notas-fiscais', '/devolucoes']) {
     const m = montarMenu(SO_NOTAS, rota)
-    assert.deepEqual(m.visibleSections.value.flatMap((s) => s.items).filter((i) => m.isActive(i)).map((i) => i.label), ['Logística'], rota)
+    assert.deepEqual(m.visibleSections.value.flatMap((s) => s.items).filter((i) => m.isActive(i)), [], `${rota}: nenhum item marcado`)
   }
   assert.doesNotMatch(ler('../components/AppSidebar.vue'), /\bFileText\b/, 'o ícone de Notas fiscais saiu do menu')
 }

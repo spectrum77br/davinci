@@ -210,7 +210,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   for (const caminho of ['/financeiro/contas/gerente', '/financeiro/contas/consorcio', '/financeiro/contas/pagar', '/financeiro/contas/receber']) {
     assert.deepEqual(ativo(ADMIN, caminho), ['Contas'], caminho)
   }
-  assert.deepEqual(itens(adm, 'Financeiro'), ['Valuation', 'Contas'])
+  assert.deepEqual(itens(adm, 'Financeiro'), ['Valuation', 'Contas', 'Conciliação'])
   const contasAdm = secao(adm, 'Financeiro').items.find((i) => i.label === 'Contas')
   assert.equal(contasAdm.to, '/financeiro/contas/gerente', 'M-800: abre no Gerente')
   assert.deepEqual(contasAdm.match, ['/financeiro/contas'])
