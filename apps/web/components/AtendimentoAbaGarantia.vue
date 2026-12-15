@@ -204,9 +204,11 @@ export function hojeSP(): string {
 }
 
 // ── as 3 colunas (M-903) ──
-// "Ivan S.": o 1º nome e a inicial do último. A lista e o cabeçalho do caso usam a mesma.
+// "Ivan S.": o 1º nome e a inicial do último, sem o apelido da plataforma ("Ivan Souza (ivan_s)").
+// A lista e o cabeçalho do caso usam a mesma.
 export function nomeCurto(nome: string | null | undefined): string {
-  const partes = (nome || '').trim().split(/\s+/).filter(Boolean)
+  const semApelido = (nome || '').replace(/\([^)]*\)?/g, ' ').trim()
+  const partes = (semApelido || (nome || '')).trim().split(/\s+/).filter(Boolean)
   if (!partes.length) return VAZIO
   if (partes.length === 1) return partes[0]
   return `${partes[0]} ${[...partes[partes.length - 1]][0].toLocaleUpperCase('pt-BR')}.`

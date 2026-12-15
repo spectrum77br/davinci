@@ -1,7 +1,7 @@
 // O que o meio (M-904) e o resumo (M-905) do caso da aba Garantia usam juntos: as rotas do caso, a
 // frase do erro e o PDF numa aba nova. Nada aqui guarda estado.
 import { erroDaApi } from '~/components/AtendimentoPlataforma.vue'
-import { ERROS as ERROS_DA_GARANTIA } from '~/lib/garantias'
+import { ERROS } from '~/lib/garantias'
 
 type Api = <T>(url: string, opts?: any) => Promise<T>
 
@@ -16,16 +16,12 @@ export function nomeDoPdf(protocolo: string, partes: PartesDoPdf): string {
   return `garantia_${protocolo}_${partes}.pdf`
 }
 
-// As recusas das rotas novas do caso que ainda não têm frase em lib/garantias.
-export const ERROS_DO_CASO: Record<string, string> = {
-  sem_laudo: 'Este caso ainda não tem laudo salvo.',
-}
 // O erro da API numa frase só. O código sem frase nossa usa a do servidor; sem ela, a `padrao`
 // (nunca o código cru).
 export function fraseDoErro(e: any, padrao: string): string {
   const d = e?.data?.detail
   const code = typeof d === 'string' ? d : (typeof d?.code === 'string' ? d.code : '')
-  const nossa = ERROS_DO_CASO[code] || ERROS_DA_GARANTIA[code]
+  const nossa = ERROS[code]
   if (nossa) return nossa
   const { texto, motivos } = erroDaApi(e, padrao)
   return [code && texto === code ? padrao : texto, ...motivos].join(': ')

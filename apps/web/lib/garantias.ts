@@ -632,6 +632,8 @@ export const CAMPOS_LOG: Record<string, string> = {
   entrega_origem: 'Origem da entrega',
   // O pedido de garantia que o robô tinha achado, desfeito ao corrigir o pedido.
   pedido_de_garantia: 'Pedido de garantia',
+  // O laudo do Agente: gerado, salvo ou apagado (M-900, 15/12/2026).
+  laudo_tecnico: 'Laudo',
 }
 
 // O nome da plataforma é o do cadastro de Plataforma (M-762, 11/12/2026;
@@ -679,6 +681,8 @@ export const ERROS: Record<string, string> = {
   // Os e-mails trocados com o cliente do formulário (M-877/M-878, 14/12/2026).
   sem_acesso_emails: 'Sem acesso aos e-mails deste formulário',
   email_nao_encontrado: 'Este e-mail não está mais disponível. Atualize a lista.',
+  // O laudo do caso (M-900/M-901, 15/12/2026).
+  sem_laudo: 'Este caso ainda não tem laudo salvo.',
   muitas_consultas: 'Muitas consultas em pouco tempo — espere um minuto.',
   forbidden: 'Sem permissão para isso.',
 }

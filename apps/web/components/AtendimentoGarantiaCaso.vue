@@ -72,7 +72,8 @@ import { CARREGANDO_EMAILS, nomeCurto, prazo, rotaDosEmails, SEM_EMAILS } from '
 import { avisosDeProtecao, tamanhoLegivel } from '~/components/AtendimentoEmailCartao.vue'
 import { copiar, plataformaInfo, type Flags } from '~/components/AtendimentoPlataforma.vue'
 import type { LeituraDaGarantia } from '~/composables/useGarantiaCaso'
-import { abrirPdfDoCaso, ERROS_DO_CASO, fraseDoErro, rotaDoCaso } from '~/lib/garantiaCaso'
+import { abrirPdfDoCaso, fraseDoErro, rotaDoCaso } from '~/lib/garantiaCaso'
+import { ERROS } from '~/lib/garantias'
 
 const props = defineProps<{
   caso: Formulario
@@ -140,7 +141,7 @@ const temLaudo = computed(() => laudo.value.dados?.laudo_status === 'salvo')
 const motivoSemLaudo = computed(() => {
   if (temLaudo.value) return undefined
   if (laudo.value.estado === 'lendo' && !laudo.value.dados) return 'Conferindo o laudo…'
-  return laudo.value.erro || ERROS_DO_CASO.sem_laudo
+  return laudo.value.erro || ERROS.sem_laudo
 })
 async function imprimir(partes: PartesDoPdf) {
   menuImprimir.value = false
