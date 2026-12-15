@@ -5,8 +5,8 @@
 //  - o contrato com a API (AnunciosOut/AnuncioOut do painel ↔ os tipos da tela);
 //  - as funções puras (o estado do botão, o rótulo, a dica, o cinto do https);
 //  - o componente renderizado (Vue SSR): um anúncio = link direto com
-//    target=_blank e rel=noopener noreferrer; vários = menu; nenhum = desligado
-//    com o porquê; carregando = desligado com o spinner;
+//    target=_blank e rel=noopener noreferrer; vários = menu; nenhum ou lendo o
+//    painel = não aparece (M-894, 14/12/2026: só texto, sem ícone);
 //  - a conversa: o botão antes do AdsPower, com o `anuncios` do painel.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -116,12 +116,13 @@ async function principal() {
   assert.match(html, /target="_blank"/)
   assert.match(html, /rel="noopener noreferrer"/)
   assert.match(html, /title="ver o anúncio do pedido como o comprador vê \(aba nova\): Uranyx A17 Pro Max \(Preto\)"/)
-  assert.match(html, /<span class="ml-1">Ver anúncio<\/span>/)
+  assert.match(html, />Ver anúncio<\/a>$/, 'só o texto')
+  assert.doesNotMatch(html, /data-icone/, 'sem ícone')
   assert.doesNotMatch(html, /disabled/)
 
   // Vários: o menu, cada linha um link para a aba nova com o título.
   html = await renderizar({ anuncios: { itens: [SHOPEE, SHOPEE2], motivo: null, codigo: null } })
-  assert.match(html, /<button [^>]*title="o pedido tem 2 anúncios — escolha qual abrir"/)
+  assert.match(html, /<button [^>]*title="o pedido tem 2 anúncios — escolha qual abrir"[^>]*>Ver anúncio<\/button>/, 'o botão sem ícone nem setinha')
   const linhas = [...html.matchAll(/<a [^>]*data-ver-anuncio-item[^>]*>/g)].map((m) => m[0])
   assert.equal(linhas.length, 2)
   for (const l of linhas) {
@@ -132,16 +133,12 @@ async function principal() {
   assert.match(html, />Uranyx A17 Pro Max \(Preto\)</)
   assert.match(html, />Uranyx A17 Premium</)
 
-  // Nenhum: desligado, com o porquê na dica.
-  html = await renderizar({ anuncios: { itens: [], motivo: 'Não achei o anúncio desta conversa.', codigo: 'sem_anuncio' } })
-  assert.match(html, /^<button [^>]*disabled[^>]*title="Não achei o anúncio desta conversa\."/)
-  assert.doesNotMatch(html, /href=/)
-
-  // Carregando o painel: desligado com o spinner.
-  html = await renderizar({ anuncios: null, carregando: true })
-  assert.match(html, /disabled/)
-  assert.match(html, /title="lendo o anúncio…"/)
-  assert.match(html, /data-icone="Loader2"/)
+  // Nenhum, lendo o painel ou o painel falhou: não aparece (M-894).
+  for (const props of [
+    { anuncios: { itens: [], motivo: 'Não achei o anúncio desta conversa.', codigo: 'sem_anuncio' } },
+    { anuncios: null, carregando: true },
+    { anuncios: null, carregando: false },
+  ]) assert.equal(await renderizar(props), '', JSON.stringify(props))
 }
 
 // ------------------------------------------------ a conversa

@@ -1162,12 +1162,8 @@ async function testarBloco() {
   const conversa = sfc('../components/AtendimentoConversa.vue').descriptor
   const tela = conversa.template.content
   const setup = conversa.scriptSetup.content
-  // O botão do cabeçalho fica FORA do `canEdit` (a trava de só leitura não bloqueia).
-  const inicioCanEdit = tela.indexOf('<template v-if="!conversa.somente_leitura && canEdit">')
-  const fimCanEdit = tela.indexOf('</template>', tela.indexOf('fecharOuReabrir', inicioCanEdit))
-  const botao = tela.indexOf('data-vincular-garantia-cabecalho')
-  assert.ok(inicioCanEdit > 0 && fimCanEdit > inicioCanEdit && botao > fimCanEdit, 'o botão vem depois do bloco canEdit')
-  assert.match(tela, /<Button\s+v-if="podeVincularGarantia"/)
+  // M-894 (14/12/2026): a barra da conversa não tem mais o "Vincular à garantia".
+  assert.ok(!/data-vincular-garantia-cabecalho/.test(tela), 'sem o Vincular no cabeçalho')
   assert.match(setup, /const podeVincularGarantia = computed\(\(\) => garantiaAcesso\.value\.registra && !!conversa\.value && !conversa\.value\.id\.startsWith\('ig:'\)\)/)
   assert.ok(!/podeVincularGarantia = computed\([^\n]*canEdit/.test(setup), 'não depende do canEdit')
   assert.match(setup, /\/api\/garantias\/conversa\/\$\{encodeURIComponent\(id\)\}/)

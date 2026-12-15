@@ -280,7 +280,6 @@ export function rotuloEnviarAnexos(itens: { pdf: boolean; video?: boolean }[]): 
 //   da linha do Enviar ("Precisa de resposta" desfaz); sem Enviar (observação),
 //   o botão fica embaixo do painel "O que a IA responderia".
 import {
-  Archive,
   ArrowLeft,
   Ban,
   Bot,
@@ -299,24 +298,15 @@ import {
   Lock,
   MailX,
   MessageSquareText,
-  PanelRightClose,
-  PanelRightOpen,
-  PanelTopClose,
-  PanelTopOpen,
-  Pause,
-  Play,
   RotateCcw,
   Send,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
   StickyNote,
-  Mail,
   Trash2,
   TriangleAlert,
   Undo2,
-  UserMinus,
-  UserPlus,
   UserRound,
   X,
 } from 'lucide-vue-next'
@@ -2964,6 +2954,10 @@ const canalExterno = computed<'carrinho' | 'comentario' | null>(() => {
 // diz "Responda pelo Duoke").
 const ehZap = computed(() => conversa.value?.canal === 'zap')
 const semPainelDePedido = computed(() => !!canalExterno.value || ehZap.value)
+// O traço da barra separa o que se faz com a conversa (atribuir, pausar a IA,
+// fechar, não lida) do que é da loja. Sem um dos lados ele sobraria sozinho.
+const tracoDaBarra = computed(() =>
+  !!conversa.value && !conversa.value.somente_leitura && (props.canEdit || naoLidaVisivel.value) && !ehZap.value)
 // O ATALHO DO REEMBOLSO (Novos procedimentos 3/6, 17/11/2026): na faixa da Caixa
 // Humano, quando a triagem marcou "Aprovar fora da plataforma" (Pix, reembolso
 // parcial, "pago a diferença") ou o assunto reembolso. Abre o painel (se fechado) na
@@ -3803,8 +3797,8 @@ watch(() => props.conversaId, (novo, velho) => {
       <template v-else-if="conversa">
         <!-- cabeçalho: como o Duoke — quem mandou, a loja com o ícone da plataforma e o nº do pedido -->
         <div class="shrink-0 border-b px-3 py-2">
-          <!-- Quebra em duas linhas quando não cabe (tela estreita): os botões
-               descem, o nome do comprador nunca some. -->
+          <!-- Quem é e o que é; os botões ficam na linha de baixo (a barra), e o
+               nome do comprador nunca some. -->
           <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <button type="button" class="-ml-1 rounded p-1 hover:bg-muted lg:hidden" title="voltar para a lista" aria-label="voltar para a lista" @click="emit('voltar')">
               <ArrowLeft class="size-4" />
@@ -3873,209 +3867,150 @@ watch(() => props.conversaId, (novo, velho) => {
                 <span v-if="conversa.anuncio_titulo" class="min-w-0 max-w-full truncate" :title="conversa.anuncio_titulo">{{ canalExterno === 'comentario' ? 'Publicação' : 'Anúncio' }}: {{ conversa.anuncio_titulo }}</span>
               </div>
             </div>
-            <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-              <template v-if="!conversa.somente_leitura && canEdit">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  class="h-7 px-2 text-xs"
-                  :disabled="!!acao || !meuId"
-                  :title="atribuidaAMim ? 'soltar: a conversa volta para a fila de todos (e a IA pode voltar a responder sozinha)' : conversa.atribuido_a ? `está com ${conversa.atribuido_a_nome || 'outra pessoa'} — assumir` : 'atribuir a mim (a IA continua sugerindo, mas não responde sozinha)'"
-                  :aria-label="atribuidaAMim ? 'soltar a conversa' : 'atribuir a mim'"
-                  @click="atribuir"
-                >
-                  <Loader2 v-if="acao === 'atribuir'" class="size-3.5 animate-spin" />
-                  <UserMinus v-else-if="atribuidaAMim" class="size-3.5" />
-                  <UserPlus v-else class="size-3.5" />
-                  <span class="ml-1 hidden 2xl:inline">{{ atribuidaAMim ? 'Soltar' : 'Atribuir a mim' }}</span>
-                </Button>
-                <Button
-                  v-if="!semPainelDePedido"
-                  size="sm"
-                  variant="outline"
-                  class="h-7 px-2 text-xs"
-                  :disabled="!!acao"
-                  :title="conversa.ia_pausada ? 'a IA está pausada nesta conversa — voltar a sugerir' : 'pausar a IA nesta conversa (ela para de sugerir e de enviar aqui)'"
-                  :aria-label="conversa.ia_pausada ? 'retomar a IA nesta conversa' : 'pausar a IA nesta conversa'"
-                  @click="pausarIa"
-                >
-                  <Loader2 v-if="acao === 'ia'" class="size-3.5 animate-spin" />
-                  <Play v-else-if="conversa.ia_pausada" class="size-3.5" />
-                  <Pause v-else class="size-3.5" />
-                  <span class="ml-1 hidden 2xl:inline">{{ conversa.ia_pausada ? 'Retomar IA' : 'Pausar IA' }}</span>
-                </Button>
-                <!-- Só o do comentário/menção das redes (fora do número, sem Enviar:
-                     responde-se pelo cartão). O do chat e o da Amazon (com o balão do
-                     link) ficam do lado do Enviar desde 16/11/2026 (naoPrecisaDoRodape). -->
-                <Button
-                  v-if="canalExterno === 'comentario'"
-                  size="sm"
-                  variant="outline"
-                  class="h-7 px-2 text-xs"
-                  :disabled="!!acao"
-                  :title="conversa.sem_resposta_necessaria ? 'desfazer: volta para a fila' : 'não precisa de resposta (elogio, emoji): sai do Falta responder, continua no Mídia'"
-                  :aria-label="conversa.sem_resposta_necessaria ? 'precisa de resposta' : 'não precisa de resposta'"
-                  @click="naoPrecisa"
-                >
-                  <Loader2 v-if="acao === 'nao_precisa'" class="size-3.5 animate-spin" />
-                  <Undo2 v-else-if="conversa.sem_resposta_necessaria" class="size-3.5" />
-                  <MailX v-else class="size-3.5" />
-                  <span class="ml-1 hidden 2xl:inline">{{ conversa.sem_resposta_necessaria ? 'Precisa de resposta' : 'Não precisa de resposta' }}</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  class="h-7 px-2 text-xs"
-                  :disabled="!!acao"
-                  :title="conversa.situacao === 'fechada' ? 'reabrir a conversa' : 'fechar a conversa (sai da fila; pede confirmação)'"
-                  @click="fecharOuReabrir"
-                >
-                  <!-- Rótulo sempre à mostra: só o ícone (um X num círculo) parecia
-                       "fechar o painel" e tirava a conversa da fila. -->
-                  <Loader2 v-if="acao === 'fechar'" class="size-3.5 animate-spin" />
-                  <Undo2 v-else-if="conversa.situacao === 'fechada'" class="size-3.5" />
-                  <Archive v-else class="size-3.5" />
-                  <span class="ml-1">{{ conversa.situacao === 'fechada' ? 'Reabrir' : 'Fechar conversa' }}</span>
-                </Button>
-              </template>
-              <!-- Garantia Uranyx: fora do canEdit — quem tem "Registrar
-                   atendimento" vincula mesmo só lendo a caixa. A bolinha é o
-                   alerta de CPF sem garantia (§5.3). -->
+          </div>
+          <!-- A BARRA (14/12/2026, o Eduardo: "tire os símbolos, reduza as mensagens,
+               melhore a distribuição"): embaixo do nome, à esquerda, só com texto
+               curto — igual no celular. Primeiro o que se faz com a conversa; depois
+               do traço, o que é da loja. -->
+          <div class="mt-1.5 flex flex-wrap items-center gap-1" data-barra-conversa>
+            <template v-if="!conversa.somente_leitura && canEdit">
               <Button
-                v-if="podeVincularGarantia"
-                size="sm"
-                variant="outline"
-                class="relative h-7 px-2 text-xs"
-                :title="garantiaSituacao?.alerta_cpf_sem_garantia ? 'o CPF deste pedido não tem garantia cadastrada — vincular à garantia' : 'vincular esta conversa a uma garantia Uranyx'"
-                aria-label="Vincular à garantia"
-                data-vincular-garantia-cabecalho
-                @click="vincularAberto = true"
-              >
-                <ShieldCheck class="size-3.5" />
-                <span class="ml-1 hidden 2xl:inline">Vincular à garantia</span>
-                <span v-if="garantiaSituacao?.alerta_cpf_sem_garantia" class="absolute -right-1 -top-1 size-2.5 rounded-full bg-amber-500 ring-2 ring-background" aria-hidden="true" />
-              </Button>
-              <AtendimentoEmailVenda
-                ref="emailsVendaRef"
-                v-if="!conversa.email && conversa.plataforma !== 'site' && !canalExterno"
-                :conversa-id="conversa.id"
-                :pedido="conversa.pedido_marketplace"
-                :sinal="emailsSinal"
-                toolbar
-              />
-              <!-- Só abre o caso na Amazon (outra aba): vale até para quem só lê. -->
-              <Button
-                v-if="amazon.caso"
-                as="a"
                 size="sm"
                 variant="outline"
                 class="h-7 px-2 text-xs"
-                :href="amazon.caso"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="abrir este caso no Seller Central (outra aba)"
-                aria-label="Abrir no Seller Central"
-              >
-                <ExternalLink class="size-3.5" />
-                <span class="ml-1 2xl:hidden">Seller Central</span>
-                <span class="ml-1 hidden 2xl:inline">Abrir no Seller Central</span>
-              </Button>
-              <!-- Temu/AliExpress: a tela de chat do Seller Center (a lista de
-                   conversas — não há link por conversa), onde se responde. -->
+                :disabled="!!acao || !meuId"
+                :title="atribuidaAMim ? 'soltar: a conversa volta para a fila de todos (e a IA pode voltar a responder sozinha)' : conversa.atribuido_a ? `está com ${conversa.atribuido_a_nome || 'outra pessoa'} — assumir` : 'atribuir a mim (a IA continua sugerindo, mas não responde sozinha)'"
+                :aria-label="atribuidaAMim ? 'soltar a conversa' : 'atribuir a mim'"
+                @click="atribuir"
+              >{{ atribuidaAMim ? 'Soltar' : 'Atribuir' }}</Button>
               <Button
-                v-else-if="sellerCenter"
-                as="a"
+                v-if="!semPainelDePedido"
                 size="sm"
                 variant="outline"
                 class="h-7 px-2 text-xs"
-                :href="sellerCenter.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                :title="`responder no ${sellerCenter.nome}: abre a tela de chat de lá (outra aba; se pedir login, abra pelo perfil da conta no AdsPower)`"
-                aria-label="Abrir no Seller Center"
-              >
-                <ExternalLink class="size-3.5" />
-                <span class="ml-1 2xl:hidden">Seller Center</span>
-                <span class="ml-1 hidden 2xl:inline">Abrir no Seller Center</span>
-              </Button>
-              <!-- Magalu: a tela da caixa no Portal do Seller (a lista daquela
-                   caixa — não há link por conversa). Vale até para quem só lê. -->
+                :disabled="!!acao"
+                :title="conversa.ia_pausada ? 'a IA está pausada nesta conversa — voltar a sugerir' : 'pausar a IA nesta conversa (ela para de sugerir e de enviar aqui)'"
+                :aria-label="conversa.ia_pausada ? 'retomar a IA nesta conversa' : 'pausar a IA nesta conversa'"
+                @click="pausarIa"
+              >{{ conversa.ia_pausada ? 'Retomar IA' : 'Pausar IA' }}</Button>
+              <!-- Só o do comentário/menção das redes (fora do número, sem Enviar:
+                   responde-se pelo cartão). O do chat e o da Amazon (com o balão do
+                   link) ficam do lado do Enviar desde 16/11/2026 (naoPrecisaDoRodape). -->
               <Button
-                v-else-if="portal"
-                as="a"
+                v-if="canalExterno === 'comentario'"
                 size="sm"
                 variant="outline"
                 class="h-7 px-2 text-xs"
-                :href="portal.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                :title="`abrir a caixa ${canalLabel(conversa.canal) || ''} no ${portal.nome} (outra aba) — lá a conversa se acha pelo comprador`"
-                aria-label="Abrir no portal"
-              >
-                <ExternalLink class="size-3.5" />
-                <span class="ml-1 2xl:hidden">Portal</span>
-                <span class="ml-1 hidden 2xl:inline">Abrir no portal</span>
-              </Button>
-              <!-- Ver anúncio (03/11/2026): a página pública do anúncio, a que o
-                   comprador vê, numa aba nova deste navegador (sem AdsPower).
-                   Vale até para quem só lê. Desligado com o porquê sem anúncio. -->
-              <AtendimentoVerAnuncio
-                v-if="!conversa.somente_leitura && !semPainelDePedido"
-                :anuncios="painelDados?.anuncios ?? null"
-                :carregando="painelCarregando"
-              />
-              <!-- 🖥 AdsPower: o perfil da loja desta conversa, no computador de quem
-                   clicou (RF11). Desligado com o porquê quando não há perfil. -->
-              <AtendimentoAdsPower
-                v-if="!conversa.somente_leitura && !semPainelDePedido"
-                :conversa-id="conversa.id"
-                :perfil="painelDados?.adspower ?? null"
-                :carregando="painelCarregando"
-                :can-edit="canEdit"
-              />
-              <!-- Não lida (03/11/2026): a bolinha e o "Falta responder" voltam para todos.
-                   Some na conversa do número (16/11/2026, `naoLidaVisivel`): quem traz a
-                   bolinha de volta ali é o "Precisa de resposta" do rodapé. No e-mail, fica. -->
+                :disabled="!!acao"
+                :title="conversa.sem_resposta_necessaria ? 'desfazer: volta para a fila' : 'não precisa de resposta (elogio, emoji): sai do Falta responder, continua no Mídia'"
+                :aria-label="conversa.sem_resposta_necessaria ? 'precisa de resposta' : 'não precisa de resposta'"
+                @click="naoPrecisa"
+              >{{ conversa.sem_resposta_necessaria ? 'Precisa de resposta' : 'Não precisa' }}</Button>
               <Button
-                v-if="naoLidaVisivel"
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 class="h-7 px-2 text-xs"
-                :disabled="marcandoNaoLida"
-                title="marcar como não lida: a bolinha e o Falta responder voltam para todos"
-                aria-label="Marcar como não lida"
-                data-nao-lida
-                @click="marcarNaoLida"
-              >
-                <Mail class="size-3.5" />
-                <span class="ml-1 hidden 2xl:inline">Não lida</span>
-              </Button>
-              <Button size="sm" variant="ghost" class="h-7 px-2" :disabled="carregando" title="atualizar a conversa (e o painel do pedido)" aria-label="atualizar a conversa" @click="atualizarTudo">
-                <RotateCcw class="size-3.5" :class="{ 'animate-spin': carregando }" />
-              </Button>
-              <!-- Carrinho/comentário: não há pedido — o botão recolhe e mostra o
-                   cartão do topo. -->
-              <Button
-                v-if="canalExterno"
-                size="sm"
-                :variant="cartaoExternoAberto ? 'secondary' : 'outline'"
-                class="h-7 px-2 text-xs"
-                :title="cartaoExternoAberto ? 'recolher o cartão' : 'mostrar o cartão'"
-                :aria-expanded="cartaoExternoAberto"
-                data-alternar-cartao
-                @click="cartaoExternoAberto = !cartaoExternoAberto"
-              >
-                <PanelTopClose v-if="cartaoExternoAberto" class="size-3.5" />
-                <PanelTopOpen v-else class="size-3.5" />
-                <span class="ml-1">{{ canalExterno === 'carrinho' ? 'Carrinho' : 'Publicação' }}</span>
-              </Button>
-              <!-- O Zap (19/10/2026) não tem pedido: nem o botão, nem o painel. -->
-              <Button v-else-if="!semPainelDePedido" size="sm" :variant="pedidoVisivel ? 'secondary' : 'outline'" class="h-7 px-2 text-xs" :title="pedidoVisivel ? 'esconder o pedido' : 'mostrar o pedido'" @click="alternarPedido">
-                <PanelRightClose v-if="pedidoVisivel" class="size-3.5" />
-                <PanelRightOpen v-else class="size-3.5" />
-                <span class="ml-1">Pedido</span>
-              </Button>
-            </div>
+                :disabled="!!acao"
+                :title="conversa.situacao === 'fechada' ? 'reabrir a conversa' : 'fechar a conversa (sai da fila; pede confirmação)'"
+                @click="fecharOuReabrir"
+              >{{ conversa.situacao === 'fechada' ? 'Reabrir' : 'Fechar' }}</Button>
+            </template>
+            <!-- Não lida (03/11/2026): a bolinha e o "Falta responder" voltam para todos.
+                 Some na conversa do número (16/11/2026, `naoLidaVisivel`): quem traz a
+                 bolinha de volta ali é o "Precisa de resposta" do rodapé. No e-mail, fica. -->
+            <Button
+              v-if="naoLidaVisivel"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :disabled="marcandoNaoLida"
+              title="marcar como não lida: a bolinha e o Falta responder voltam para todos"
+              aria-label="Marcar como não lida"
+              data-nao-lida
+              @click="marcarNaoLida"
+            >Não lida</Button>
+            <span v-if="tracoDaBarra" class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-barra-traco />
+            <AtendimentoEmailVenda
+              ref="emailsVendaRef"
+              v-if="!conversa.email && conversa.plataforma !== 'site' && !canalExterno"
+              :conversa-id="conversa.id"
+              :pedido="conversa.pedido_marketplace"
+              :sinal="emailsSinal"
+              toolbar
+            />
+            <!-- Só abre o caso na Amazon (outra aba): vale até para quem só lê. -->
+            <Button
+              v-if="amazon.caso"
+              as="a"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :href="amazon.caso"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="abrir este caso no Seller Central (outra aba)"
+              aria-label="Abrir no Seller Central"
+            >Seller Central</Button>
+            <!-- Temu/AliExpress: a tela de chat do Seller Center (a lista de
+                 conversas — não há link por conversa), onde se responde. -->
+            <Button
+              v-else-if="sellerCenter"
+              as="a"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :href="sellerCenter.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="`responder no ${sellerCenter.nome}: abre a tela de chat de lá (outra aba; se pedir login, abra pelo perfil da conta no AdsPower)`"
+              aria-label="Abrir no Seller Center"
+            >Seller Center</Button>
+            <!-- Magalu: a tela da caixa no Portal do Seller (a lista daquela
+                 caixa — não há link por conversa). Vale até para quem só lê. -->
+            <Button
+              v-else-if="portal"
+              as="a"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :href="portal.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="`abrir a caixa ${canalLabel(conversa.canal) || ''} no ${portal.nome} (outra aba) — lá a conversa se acha pelo comprador`"
+              aria-label="Abrir no portal"
+            >Portal</Button>
+            <!-- Ver anúncio (03/11/2026): a página pública do anúncio, a que o
+                 comprador vê, numa aba nova deste navegador (sem AdsPower). Vale
+                 até para quem só lê. Lendo o painel ou sem anúncio, não aparece. -->
+            <AtendimentoVerAnuncio
+              v-if="!conversa.somente_leitura && !semPainelDePedido"
+              :anuncios="painelDados?.anuncios ?? null"
+              :carregando="painelCarregando"
+            />
+            <!-- 🖥 AdsPower: o perfil da loja desta conversa, no computador de quem
+                 clicou (RF11). Desligado com o porquê quando não há perfil. -->
+            <AtendimentoAdsPower
+              v-if="!conversa.somente_leitura && !semPainelDePedido"
+              :conversa-id="conversa.id"
+              :perfil="painelDados?.adspower ?? null"
+              :carregando="painelCarregando"
+              :can-edit="canEdit"
+            />
+            <!-- Carrinho/comentário: não há pedido — o botão recolhe e mostra o
+                 cartão do topo. -->
+            <Button
+              v-if="canalExterno"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :title="cartaoExternoAberto ? 'recolher o cartão' : 'mostrar o cartão'"
+              :aria-expanded="cartaoExternoAberto"
+              data-alternar-cartao
+              @click="cartaoExternoAberto = !cartaoExternoAberto"
+            >{{ canalExterno === 'carrinho' ? 'Carrinho' : 'Publicação' }}</Button>
+            <!-- Só com o painel fechado (aberto, quem fecha é o X dele). O Zap
+                 (19/10/2026) não tem pedido: nem o botão, nem o painel. -->
+            <Button v-else-if="!semPainelDePedido && !pedidoVisivel" size="sm" variant="outline" class="h-7 px-2 text-xs" title="mostrar o pedido" @click="alternarPedido">Pedido</Button>
           </div>
         </div>
 
