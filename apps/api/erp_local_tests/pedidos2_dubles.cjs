@@ -250,6 +250,10 @@ function fake(opts={}){
  // sem_corte}); sem ela, a rota não existe (404, a API de antes); `cortesResp` = outra resposta.
  f.cortes=opts.cortes?plain(opts.cortes):null;f.cortesResp=null;
  f.plataformas=plain(opts.plataformas||PLATAFORMAS);f.opcoes=null;
+ // M-912 (15/12/2026, Prévia 163): `contagens`, com quantos pedidos há em cada opção dos "Filtrar" do Layout: a da
+ // previsão vai em toda lista (M-908); `contagens` null = o ERP de antes. `quantos(corpo)` = o total da lista com aquele
+ // corpo (sem ele, ou devolvendo undefined, o de sempre).
+ f.contagens=opts.contagens===null?null:plain(opts.contagens||{previsao:{vencida:0,hoje:2,amanha:2,depois:142,sem:1}});f.quantos=opts.quantos||null;
  f.state={products:plain(PRODUTOS),deposits:[{id:'geral',name:'Geral'}],orders:[],purchases:[],movements:[],events:[],accounts:[],situations:{names:NOMES,orders:{}},consulta,plataformas_cadastro:f.plataformas};
  // Segura a resposta de um caminho até f.release(caminho) (para ver o "Carregando…").
  f.hold=p=>{let open;const gate=new Promise(r=>{open=r;});f.held[p]={gate,open};};
@@ -340,7 +344,8 @@ function fake(opts={}){
    if(enviados)items=items.filter(v=>enviados.has(String(v.bling_number)));
    // `ordem` (08/12/2026, o clique no cabeçalho): o servidor ordena; aqui, qualquer ordem que não a de fábrica vem ao contrário.
    if(body.ordem&&body.ordem!=='data_desc')items=[...items].reverse();
-   return reply(200,{items,total:body.q==='nada'?0:so||fora||enviados?items.length:f.total,offset:body.offset,limit:body.limit,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes||OPCOES,plataformas_cadastro:f.plataformas});
+   const quantos=f.quantos?.(body);
+   return reply(200,{items,total:quantos!==undefined?quantos:body.q==='nada'?0:so||fora||enviados?items.length:f.total,offset:body.offset,limit:body.limit,...(f.contagens?{contagens:{previsao:f.contagens.previsao}}:{}),...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes||OPCOES,plataformas_cadastro:f.plataformas});
   }
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});

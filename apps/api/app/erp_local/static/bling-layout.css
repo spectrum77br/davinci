@@ -1108,6 +1108,9 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .catalog-bar .pv-menu-corte .pv-corte-ate{padding:2px 4px 6px}
 .catalog-bar .pv-menu-corte .pv-log-nota{max-width:260px}
 .catalog-bar .pv-data-linha input{flex:1 1 auto;width:auto;min-width:0;height:28px;min-height:28px;margin:0;padding:0 6px;border:.75px solid rgb(229,231,235);border-radius:4px;background:#fff;color:rgb(15,23,42);font:inherit;font-size:12px;line-height:16px;box-shadow:none}
+/* M-912 (15/12/2026): o Filtrar do Total (R$): o valor embaixo das bolinhas, no jeito do De/Até da Data. */
+.catalog-bar .p2-layout-filter .pv-total-valor{border-top:1px solid rgb(229,231,235)}
+.catalog-bar .p2-layout-filter .pv-total-valor span{width:18px}
 .catalog-bar .p2-layout-menu label.pv-sku-busca{display:block;margin:0 0 6px;padding:0;cursor:default}
 .catalog-bar .p2-layout-menu label.pv-sku-busca svg{left:8px}
 .catalog-bar .p2-layout-menu .pv-sku-opcao{align-items:flex-start}

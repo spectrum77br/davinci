@@ -336,12 +336,35 @@ let pvEtiquetas=new Set();
 const pvBarNames={plataforma:'Plataforma',conta:'Contas',equipe:'Equipes',situacao:'Situação',envio:'Envio',etiqueta:'Etiqueta'};
 const PV_RULE_COLUMNS=['centro_custo','produtos_condicoes','categoria_venda'];
 // M-785: e a Plataforma (as mesmas opções do filtro Plataforma da barra; os dois valem juntos, pvPlataformasDoFiltro).
-const PV_LAYOUT_CHECKS=['plataforma','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','chamado'];
+const PV_LAYOUT_CHECKS=['plataforma','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','chamado','previsao_entrega'];
 const PV_LAYOUT_SKUS=['produtos','sku'];
 // 03/12/2026: e a Logística, que guarda o que está MARCADO (como fazia na barra: nada marcado = sem filtro).
-const PV_FILTERABLE=new Set([...PV_LAYOUT_CHECKS,...PV_LAYOUT_SKUS,'logistica']);
+// M-912: e o Total, que guarda o valor digitado (pvTotal, abaixo).
+const PV_FILTERABLE=new Set([...PV_LAYOUT_CHECKS,...PV_LAYOUT_SKUS,'logistica','total']);
 let pvOff=Object.fromEntries(PV_LAYOUT_CHECKS.map(k=>[k,new Set()]));
 let pvSkuPick={produtos:new Set(),sku:new Set()},pvSkuQuery={produtos:'',sku:''};
+// M-912 (15/12/2026, Prévia 163, parte E de 6, aprovada pelo dono): o "Filtrar" do Total (R$) e o da Previsão de entrega.
+// Total: "Igual a", "Maior que" ou "Menor que" e um valor só, com vírgula. Ligado = valor que se lê (zero ou mais); o que
+// não se lê não filtra e a caixa diz como escrever. `pvTotalPedido` = o filtro da última leitura pedida.
+const PV_TOTAL_OPS=[['igual','Igual a'],['maior','Maior que'],['menor','Menor que']];
+const PV_TOTAL_NOTA='Digite um valor como 1.000,00.';
+let pvTotal={op:'maior',texto:''},pvTotalPedido='null';
+// "1.000,00", "1000", "1.000" e "R$ 1.000,5" → "1000.00" (ponto, sem milhar: o corpo da lista); o que não se lê, null.
+function pvTotalValor(texto=pvTotal.texto){
+ const t=texto.replace(/^\s*R\$/i,'').replace(/\s/g,'').replace(/[.,]$/,'');
+ const m=/^(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?$/.exec(t)||/^(\d+)\.(\d{1,2})$/.exec(t);
+ return m?`${m[1].replace(/\./g,'').replace(/^0+(?=\d)/,'')}.${(m[2]||'').padEnd(2,'0')}`:null;
+}
+const pvTotalFiltro=()=>{const valor=pvTotalValor();return valor===null?null:{op:pvTotal.op,valor};};
+// Mudou o filtro: a lista é pedida de novo. Só o texto ou a bolinha, sem valor que se leia: só o desenho.
+function pvTotalMudou(){
+ const agora=JSON.stringify(pvTotalFiltro());
+ if(agora===pvTotalPedido){pvRender();return;}
+ pvTotalPedido=agora;pvChanged();
+}
+// Previsão de entrega: as caixinhas guardam o desmarcado (pvOff), como as outras do Layout; De e Até, aqui. Valem juntas.
+let pvPrevisao={de:'',ate:''};
+const PV_PREVISAO=[['vencida','Vencida','Antes de hoje'],['hoje','Hoje',''],['amanha','Amanhã',''],['depois','Depois de amanhã em diante',''],['sem','Sem previsão','']];
 // Os marcados da lista (caixinha): valem entre páginas e filtros; o Excel leva só eles.
 const pvPicks=new Map();
 // O número do pedido no sistema de cada marcado (a impressão das etiquetas é por ele). Fica à parte: o que
@@ -390,6 +413,8 @@ function pvOptions(key){
  if(key==='produtos_condicoes')return [...pvRuleValues('condicoes').map(v=>[v,v]),['sem','Sem condição']];
  if(key==='etiqueta')return [['aguardando','Aguardando'],['disponivel','Disponível']];
  if(key==='chamado')return [['aberto','Aberto'],['resolvido','Encerrado'],['sem','Sem chamado']];
+ // M-912: com quantos pedidos há em cada dia (`contagens`, que a lista manda sempre; antes dela, só o nome).
+ if(key==='previsao_entrega'){const n=storeSales?.contagens?.previsao;return PV_PREVISAO.map(([v,t,dica])=>[v,n?`${t} (${qty(Number(n[v])||0)})`:t,dica]);}
  // Logística: na ordem em que o DaVinci manda (o mais grave primeiro), com quantos pedidos há em cada.
  if(key==='logistica')return pvUrg.grupos.map(g=>[g.chave,`${g.nome} (${qty(g.pedidos)})`,g.dica]);
  // Envio: por enquanto só o Flex (os pedidos Flex que o DaVinci conhece, com quantos são).
@@ -426,7 +451,8 @@ function pvBarOn(key){
 const pvLayoutChecked=key=>pvOptions(key).map(([v])=>v).filter(v=>!pvOff[key].has(v));
 // Centro de custo e condições: sem a leitura do DaVinci as opções somem, mas o filtro continua ligado.
 // Logística: alguma marcada (todas marcadas ainda é filtro: os pedidos de todos os grupos, não a lista inteira).
-const pvLayoutOn=key=>key==='logistica'?pvLogistica.size>0:PV_LAYOUT_SKUS.includes(key)?pvSkuPick[key].size>0:pvOff[key].size>0&&((PV_RULE_COLUMNS.includes(key))&&pvRules.state!=='ok'||pvOptions(key).some(([v])=>pvOff[key].has(v)));
+// M-912: Total = um valor que se lê; Previsão de entrega = alguma desmarcada, De ou Até.
+const pvLayoutOn=key=>key==='logistica'?pvLogistica.size>0:key==='total'?pvTotalValor()!==null:key==='previsao_entrega'?pvOff[key].size>0||!!(pvPrevisao.de||pvPrevisao.ate):PV_LAYOUT_SKUS.includes(key)?pvSkuPick[key].size>0:pvOff[key].size>0&&((PV_RULE_COLUMNS.includes(key))&&pvRules.state!=='ok'||pvOptions(key).some(([v])=>pvOff[key].has(v)));
 const pvLayoutFiltered=()=>[...PV_FILTERABLE].some(pvLayoutOn);
 
 // ─── Centro de custo e Produtos condições (DaVinci) ──────────────────────────────────────────────
@@ -952,6 +978,9 @@ function pvBody(){
  if(pvLayoutOn('produtos_condicoes'))listas.condicoes=pvSkusByRule('condicoes',new Set(pvLayoutChecked('produtos_condicoes')));
  if(Object.keys(listas).length)b.listas_skus=listas;
  if(pvLayoutOn('chamado'))b.chamado=pvChamadoFiltro();
+ // M-912: grupos null = todas marcadas (só De e Até filtram).
+ if(pvLayoutOn('total'))b.total=pvTotalFiltro();
+ if(pvLayoutOn('previsao_entrega'))b.previsao={grupos:pvOff.previsao_entrega.size?pvLayoutChecked('previsao_entrega'):null,de:pvPrevisao.de||null,ate:pvPrevisao.ate||null};
  if(pvOrdem!==PV_ORDEM_PADRAO)b.ordem=pvOrdem;
  if(typeof pvCorteNoCorpo==='function')pvCorteNoCorpo(b); // M-817: o filtro Corte ligado (pedidos2-corte.js)
  return b;
@@ -974,7 +1003,8 @@ async function pvEnvioResolver(body,{semLer=false}={}){
  return {...resto,enviados:d.numeros.map(String)};
 }
 // loading = pedido ao ERP no caminho; waiting = esperando o DaVinci (regras ou chamados) para montar o corpo.
-let pvLoad={key:null,seq:0,loading:false,waiting:false,error:'',data:null};
+// totalDe = o filtro Total da lista que está na tela (M-912: a nota "N pedidos com Total…" é só dela).
+let pvLoad={key:null,seq:0,loading:false,waiting:false,error:'',data:null,totalDe:'null'};
 const pvKeyOf=body=>JSON.stringify(body)+'|'+(stateAt?stateAt.getTime():0);
 // A lista é lida de novo quando muda o pedido (busca, filtros, página) ou o state (o Atualizar e o de
 // cada minuto); enquanto a nova não chega, a de antes fica na tela. Chamado por app.js (refresh) e
@@ -1036,7 +1066,7 @@ async function loadStoreSales(){
  if(seq!==pvLoad.seq)return;
  pvLoad.loading=false;pvLoad.error=error;
  if(d){
-  storeSales=d;pvLoad.data=d;pvTakeOpcoes(d);
+  storeSales=d;pvLoad.data=d;pvLoad.totalDe=JSON.stringify(body.total||null);pvTakeOpcoes(d);
   // A lista encolheu e a página passou do fim: a última que existe.
   const total=Number(d.total||0);if(total>0&&storeSalesOffset>=total){storeSalesOffset=Math.floor((total-1)/PV_PAGE)*PV_PAGE;pvLoad.key=null;loadStoreSales();}
  }
@@ -1065,7 +1095,7 @@ function pvChanged({keepPage=false}={}){if(!keepPage)storeSalesOffset=0;loadStor
 
 // ─── Barra ───────────────────────────────────────────────────────────────────────────────────────
 let pvMenu='',pvContaBusca='',pvLayoutOpen=new Set(),pvExcelBusy=false;
-const pvBox=(attr,key,v,t,checked)=>`<label><input type="checkbox" ${attr}="${key}" value="${esc(v)}" ${checked?'checked':''}>${esc(t)}</label>`;
+const pvBox=(attr,key,v,t,checked,dica='')=>`<label${dica?pvTip(dica):''}><input type="checkbox" ${attr}="${key}" value="${esc(v)}" ${checked?'checked':''}>${esc(t)}</label>`;
 function pvContaOptions(){const q=pvNorm(pvContaBusca.trim()),all=pvOptions('conta');return q?all.filter(([,nome])=>pvNorm(nome).includes(q)):all;}
 function pvFilterMenu(key){
  // Envio: só para quem recebe os pedidos Flex do DaVinci.
@@ -1125,6 +1155,18 @@ function pvSkuOptions(key){
  hits.sort((a,b)=>key==='sku'?pvAZ(a.sku,b.sku):pvAZ(a.name||a.sku,b.name||b.sku));
  return {items:hits.slice(0,PV_SKU_MAX),total:hits.length};
 }
+// M-912: a nota do Filtrar do Total. N é o total da lista que está na tela; enquanto a do valor novo não chega, "Carregando…".
+function pvTotalNota(){
+ if(!pvTotal.texto.trim())return '';
+ const f=pvTotalFiltro();if(!f)return PV_TOTAL_NOTA;
+ if(pvLoad.totalDe!==JSON.stringify(f))return pvLoad.error?'':'Carregando…';
+ return `${plural(Number(storeSales?.total||0),'pedido','pedidos')} com Total ${PV_TOTAL_OPS.find(([v])=>v===f.op)[1].toLowerCase()} R$ ${pvMoney(f.valor)}.`;
+}
+// M-912: De e Até da Previsão de entrega, como os da Data da barra.
+function pvPrevisaoDatas(){
+ const linha=(k,label)=>`<label class="pv-data-linha"><span>${label}</span><input type="date" data-pv-previsao="${k}" data-pv-focus="previsao-${k}" value="${esc(pvPrevisao[k])}" aria-label="Previsão de entrega ${label==='De'?'de':'até'}"></label>`;
+ return `<div class="pv-data">${linha('de','De')}${linha('ate','Até')}</div>`;
+}
 function pvLayoutBox(key){
  const label=pvColumns.find(c=>c.key===key).label;
  let body;
@@ -1139,10 +1181,15 @@ function pvLayoutBox(key){
   const opts=pvUrg.grupos.map(g=>`<label title="${esc(g.dica)}"${g.grave&&g.pedidos?' class="pv-log-grave"':''}><input type="checkbox" data-pv-lvalue="logistica" value="${esc(g.chave)}" ${pvLogistica.has(g.chave)?'checked':''}>${esc(`${g.nome} (${qty(g.pedidos)})`)}</label>`).join('');
   const note=opts?'':pvUrg.state==='erro'?'Não foi possível ler agora.':'Carregando…';
   body=`<div class="catalog-bar-menu-head"><button type="button" data-pv-lall="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-lnone="${key}">Limpar</button></div><div class="p2-layout-values">${note?`<p class="catalog-bar-note">${note}</p>`:''}${opts}</div><p class="catalog-bar-note pv-log-nota">${PV_LOGISTICA_NOTA}</p>`;
+ }else if(key==='total'){
+  // M-912: as bolinhas, o valor e a nota: quantos pedidos a lista tem ou, se não se lê o valor, como escrever.
+  const opts=PV_TOTAL_OPS.map(([v,t])=>`<label><input type="radio" name="pv-total-op" data-pv-total-op="${v}"${pvTotal.op===v?' checked':''}>${t}</label>`).join('');
+  const nota=pvTotalNota();
+  body=`<div class="catalog-bar-menu-head"><button type="button" data-pv-lnone="total">Limpar</button></div><div class="p2-layout-values" role="radiogroup" aria-label="Comparar o Total">${opts}</div><label class="pv-data-linha pv-total-valor"><span>R$</span><input type="text" inputmode="decimal" data-pv-total-valor data-pv-focus="total-valor" value="${esc(pvTotal.texto)}" maxlength="20" placeholder="1.000,00" aria-label="Valor do Total em reais" autocomplete="off"></label>${nota?`<p class="catalog-bar-note pv-log-nota" data-pv-total-nota>${esc(nota)}</p>`:''}`;
  }else{
   const off=pvOff[key],options=pvOptions(key);
-  const waiting=PV_RULE_COLUMNS.includes(key)?pvRules.state==='loading'&&!Object.keys(pvRules.produtos).length?'Carregando…':pvRules.state==='erro'?'Não foi possível ler agora.':'':key==='chamado'?pvChamados.state==='loading'?'Carregando…':pvChamados.state==='erro'?'Não foi possível ler agora.':'':'';
-  body=`<div class="catalog-bar-menu-head"><button type="button" data-pv-lall="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-lnone="${key}">Limpar</button></div><div class="p2-layout-values">${waiting?`<p class="catalog-bar-note">${waiting}</p>`:''}${options.map(([v,t])=>pvBox('data-pv-lvalue',key,v,t,!off.has(v))).join('')}</div>`;
+  const waiting=PV_RULE_COLUMNS.includes(key)?pvRules.state==='loading'&&!Object.keys(pvRules.produtos).length?'Carregando…':pvRules.state==='erro'?'Não foi possível ler agora.':'':key==='chamado'?pvChamados.state==='loading'?'Carregando…':pvChamados.state==='erro'?'Não foi possível ler agora.':'':key==='previsao_entrega'&&!storeSales?.contagens?.previsao?pvLoad.error?'Não foi possível ler agora.':'Carregando…':'';
+  body=`<div class="catalog-bar-menu-head"><button type="button" data-pv-lall="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-lnone="${key}">Limpar</button></div><div class="p2-layout-values">${waiting?`<p class="catalog-bar-note">${waiting}</p>`:''}${options.map(([v,t,dica])=>pvBox('data-pv-lvalue',key,v,t,!off.has(v),dica)).join('')}</div>${key==='previsao_entrega'?pvPrevisaoDatas():''}`;
  }
  return `<div class="p2-layout-filter" data-pv-layout-box="${key}" role="group" aria-label="Filtrar ${esc(label)}">${body}</div>`;
 }
@@ -1448,7 +1495,7 @@ function storeSalesPage(){
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página, a da moldura e as do Layout: a do
 // menu e a de cada "Filtrar" aberto (busca nova de Produtos ou SKU volta ao alto).
-const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-grupo','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-reembolso-incluir','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho','data-pv-data-por'];
+const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-grupo','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-reembolso-incluir','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho','data-pv-data-por','data-pv-total-op'];
 const pvSel=v=>String(v).replace(/["\\]/g,'\\$&');
 function pvFocusOf(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
@@ -1784,6 +1831,9 @@ document.addEventListener('click',e=>{
   // Logística: Marcar todas SOMA os grupos lidos às marcadas (sem a leitura, não mexe: a lista segue
   // avisando); Limpar desliga sempre, mesmo com a leitura fora do ar.
   if(key==='logistica')pvLogistica=on?new Set([...pvLogistica,...pvUrg.grupos.map(g=>g.chave)]):new Set();
+  // M-912: no Total e na Previsão de entrega o Limpar desliga o filtro (o valor; as datas, com tudo marcado).
+  else if(key==='total'){clearTimeout(pvTotalDigitando);pvTotal={...pvTotal,texto:''};pvTotalMudou();return;}
+  else if(key==='previsao_entrega'){pvOff[key]=new Set();if(!on)pvPrevisao={de:'',ate:''};}
   else if(PV_LAYOUT_SKUS.includes(key)){const picked=new Set(pvSkuPick[key]);if(on)for(const i of pvSkuOptions(key).items)picked.add(i.sku);else picked.clear();pvSkuPick[key]=picked;}
   else pvOff[key]=on?new Set():new Set(pvOptions(key).map(([v])=>v));
   pvChanged();return;
@@ -1811,6 +1861,11 @@ document.addEventListener('change',e=>{
  const value=e.target.closest('[data-pv-lvalue]');
  if(value&&value.dataset.pvLvalue==='logistica'){const checked=new Set(pvLogistica);if(value.checked)checked.add(value.value);else checked.delete(value.value);pvLogistica=checked;pvChanged();return;}
  if(value){const key=value.dataset.pvLvalue,off=new Set(pvOff[key]);if(value.checked)off.delete(value.value);else off.add(value.value);pvOff[key]=off;pvChanged();return;}
+ // M-912: a bolinha do Total e o De/Até da Previsão de entrega.
+ const totalOp=e.target.closest('[data-pv-total-op]');
+ if(totalOp){if(totalOp.checked){clearTimeout(pvTotalDigitando);pvTotal={...pvTotal,op:totalOp.dataset.pvTotalOp};pvTotalMudou();}return;}
+ const previsao=e.target.closest('[data-pv-previsao]');
+ if(previsao){pvPrevisao={...pvPrevisao,[previsao.dataset.pvPrevisao]:previsao.value};pvChanged();return;}
  const sku=e.target.closest('[data-pv-skuopt]');
  if(sku){const key=sku.dataset.pvSkuopt,picked=new Set(pvSkuPick[key]);if(sku.checked)picked.add(sku.value);else picked.delete(sku.value);pvSkuPick[key]=picked;pvChanged();return;}
  // 11/12/2026: o dia que a Data filtra (compra ou envio); sem De nem Até o corpo não muda e nada é lido.
@@ -1828,9 +1883,13 @@ document.addEventListener('change',e=>{
 });
 // Busca enquanto digita (250 ms depois da última tecla), como no Produtos 2; Enter vale na hora.
 let pvTyping=0;
+// M-912: o valor do Total vale 250 ms depois da última tecla, como a busca; o texto fica guardado na hora (um desenho no
+// meio da digitação não o apaga).
+let pvTotalDigitando=0;
 document.addEventListener('input',e=>{
  const t=e.target;if(!t?.matches||!pvOnList())return;
  if(t.matches(PV_QUERY_BOX)){clearTimeout(pvTyping);const value=t.value;pvTyping=setTimeout(()=>{if(storeSalesQuery!==value){storeSalesQuery=value;pvChanged();}},250);return;}
+ if(t.matches('[data-pv-total-valor]')){pvTotal={...pvTotal,texto:t.value};clearTimeout(pvTotalDigitando);pvTotalDigitando=setTimeout(pvTotalMudou,250);return;}
  if(t.matches('[data-pv-contas-q]')){pvContaBusca=t.value;pvRender();return;}
  if(t.matches('[data-pv-skuq]')){pvSkuQuery[t.dataset.pvSkuq]=t.value;pvRender();}
 });
