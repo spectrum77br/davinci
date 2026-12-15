@@ -1252,12 +1252,13 @@ function pvSkuOptions(key){
  hits.sort((a,b)=>key==='sku'?pvAZ(a.sku,b.sku):pvAZ(a.name||a.sku,b.name||b.sku));
  return {items:hits.slice(0,PV_SKU_MAX),total:hits.length};
 }
-// M-912: a nota do Filtrar do Total. N é o total da lista que está na tela; enquanto a do valor novo não chega, "Carregando…".
+// M-912: a nota do Filtrar do Total. N é o total da lista que está na tela, sem o pedido achado só pelo número (fora dos
+// filtros); enquanto a do valor novo não chega, "Carregando…".
 function pvTotalNota(){
  if(!pvTotal.texto.trim())return '';
  const f=pvTotalFiltro();if(!f)return PV_TOTAL_NOTA;
  if(pvLoad.totalDe!==JSON.stringify(f))return pvLoad.error?'':'Carregando…';
- return `${plural(Number(storeSales?.total||0),'pedido','pedidos')} com Total ${PV_TOTAL_OPS.find(([v])=>v===f.op)[1].toLowerCase()} R$ ${pvMoney(f.valor)}.`;
+ return `${plural(Math.max(0,Number(storeSales?.total||0)-Number(storeSales?.fora_do_filtro||0)),'pedido','pedidos')} com Total ${PV_TOTAL_OPS.find(([v])=>v===f.op)[1].toLowerCase()} R$ ${pvMoney(f.valor)}.`;
 }
 // M-912: De e Até da Previsão de entrega, como os da Data da barra.
 function pvPrevisaoDatas(){

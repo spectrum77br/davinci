@@ -108,6 +108,12 @@ test('M-912 Total: "Igual a", "Maior que" (the start) and "Menor que", and one v
  assert.equal(e.caixa('total').querySelector('[data-pv-total-op]:checked').dataset.pvTotalOp,'menor','a comparação fica');
 });
 
+test('M-912 Total: the note leaves out the order found only by its number — that one is outside the filters',async()=>{
+ const e=await setup({prepara:f=>{f.fora=1;},quantos:b=>b.total?1:undefined});await e.abrir('total');await e.digita('5.000,00');
+ assert.equal(e.nota(),'0 pedidos com Total maior que R$ 5.000,00.');
+ assert.match(e.d.body.textContent,/1 pedido achado pelo número, fora dos filtros marcados/);
+});
+
 test('M-912 Total: how the value is read — thousands with or without the dot, one or two cents, "R$" in front; what is not a value (or a negative one) filters nothing and the box says how to write it',async()=>{
  const e=await setup(),corpo=e.corpo();await e.abrir('total');
  for(const [texto,valor] of [['1000','1000.00'],['1.000','1000.00'],['1.234.567,8','1234567.80'],['R$ 12,50','12.50'],['1000.50','1000.50'],['0','0.00'],['007,1','7.10'],['1.000,','1000.00']]){
