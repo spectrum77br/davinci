@@ -50,6 +50,8 @@ export const MARCAS_ERROS: Record<string, string> = {
   template_required: 'Assunto e corpo são obrigatórios',
   template_too_long: 'Template muito longo',
   email_invalido: 'E-mail inválido',
+  // M-874: o campo Domínio do Editar marca (cada domínio sem espaço, até 253 letras).
+  dominio_invalido: 'Domínio inválido (até 253 letras, sem espaço).',
   marca_sem_redes_sociais: 'Essa marca não tem conta em Cadastros › Marketing › Marcas x redes sociais',
   // M-152: as classes do INPI (o servidor confere 1 a 45, sem repetir, até 6).
   classes_inpi_fora: 'As classes do INPI vão de 1 a 45.',

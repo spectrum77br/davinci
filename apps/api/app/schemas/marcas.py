@@ -144,6 +144,23 @@ def _classes_inpi(v: Any) -> list[int] | None:
     return sorted(nums)
 
 
+def _dominios(v: Any) -> list[str] | None:
+    """A lista inteira dos domínios da marca (M-855): minúsculas, A–Z, sem repetir."""
+    if v is None:
+        return None
+    if not isinstance(v, list | tuple):
+        raise ValueError("dominios_invalidos")
+    out = set()
+    for x in v:
+        d = str(x or "").strip().lower()
+        if not d:
+            continue
+        if " " in d or len(d) > 253:
+            raise ValueError("dominio_invalido")
+        out.add(d)
+    return sorted(out)
+
+
 def _data(v: Any) -> Any:
     """<Input type=date> manda "" quando limpo — vira None (o pydantic faz o
     resto: "2034-07-04" → date)."""
@@ -197,6 +214,8 @@ class MarcaCreate(BaseModel):
     # Zap são da aba Redes Sociais — MarcaSocialPatch, gate redes_sociais:edit)
     company_id: UUID | None = None
     site: str | None = None
+    # M-874: o campo "Domínio" do Nova marca (a lista inteira; null = sem domínio).
+    dominios: list[str] = []
 
     _v_nome = field_validator("nome", mode="before")(_nome)
     _v_slug = field_validator("slug", mode="before")(_slug)
@@ -205,6 +224,11 @@ class MarcaCreate(BaseModel):
     _v_senha = field_validator("senha", mode="before")(_senha)
     _v_data = field_validator("dominio_validade", mode="before")(_data)
     _v_site = field_validator("site", mode="before")(_site)
+
+    @field_validator("dominios", mode="before")
+    @classmethod
+    def _v_dominios(cls, v: Any) -> list[str]:
+        return _dominios(v) or []
 
 
 class MarcaPatch(BaseModel):
@@ -245,23 +269,6 @@ class MarcaPatch(BaseModel):
         out = [_email(x) for x in v]
         return sorted({e for e in out if e})
 
-    @field_validator("dominios", mode="before")
-    @classmethod
-    def _v_dominios(cls, v: Any) -> list[str] | None:
-        if v is None:
-            return None
-        if not isinstance(v, list | tuple):
-            raise ValueError("dominios_invalidos")
-        out = set()
-        for x in v:
-            d = str(x or "").strip().lower()
-            if not d:
-                continue
-            if " " in d or len(d) > 253:
-                raise ValueError("dominio_invalido")
-            out.add(d)
-        return sorted(out)
-
     @field_validator("nome", mode="before")
     @classmethod
     def _v_nome(cls, v: Any) -> str | None:
@@ -274,6 +281,7 @@ class MarcaPatch(BaseModel):
     _v_data = field_validator("dominio_validade", mode="before")(_data)
     _v_site = field_validator("site", mode="before")(_site)
     _v_classes = field_validator("classes_inpi", mode="before")(_classes_inpi)
+    _v_dominios = field_validator("dominios", mode="before")(_dominios)
 
 
 class MarcaSocialPatch(BaseModel):
@@ -304,6 +312,11 @@ class MarcaSocialPatch(BaseModel):
 class EmailCaixaOut(BaseModel):
     email: str
     caixa: str | None = None
+    # M-874: o que sai junto quando a pessoa tira este e-mail. `envio` = as caixas de envio neste
+    # endereço ("sac" e/ou "admin", as linhas de /api/marca-emails); `redes` = é o e-mail do SAC da
+    # Marcas x redes sociais (sac_email).
+    envio: list[str] = []
+    redes: bool = False
 
 
 class MarcaOut(BaseModel):

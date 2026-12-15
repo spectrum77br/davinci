@@ -12,7 +12,7 @@ O que se garante (os CONFERIR do texto, com dados de mentira no formato da produ
   "já usado no final 3440", upload no 0710 (número de marca) recusado, o nome vai para o
   `nome_na_barra` e o `verified_name` não muda; só administrador (404 para os outros);
 - o endereço público serve SÓ a imagem (sem login), e o mesmo 404 para "não existe" e "sem imagem";
-- marcas: emails/dominios/atendimento_sites, a caixa não sai da lista (409), o logo próprio vira o
+- marcas: emails/dominios/atendimento_sites (tirar a caixa da lista: test_marcas_m874), o logo próprio vira o
   endereço público; a assinatura só muda quando a marca tem logo próprio;
 - o /resumo só ACRESCENTA: contas (ativas e arquivadas), nao_lidas_arquivadas, redes, sites (sem o
   login), whatsapp (todos os telefones); a falha do pedaço novo não derruba o resumo.
@@ -492,7 +492,7 @@ async def test_simbolo_da_rede_troca_e_tira(client, db, admin, make_user, auth_a
 # ============================================================ marcas
 
 
-async def test_marcas_listas_e_a_caixa_nao_sai(client, db, admin):
+async def test_marcas_listas(client, db, admin):
     cena = await _cena(db, admin)
     await _carga(db)
     uranyx = cena["marcas"]["uranyx"]
@@ -509,9 +509,6 @@ async def test_marcas_listas_e_a_caixa_nao_sai(client, db, admin):
     park = next(m for m in itens if m["nome"] == "charlots park")
     assert len(park["dominios"]) == 3
 
-    # tirar a caixa da lista: recusado
-    r = await client.patch(f"/api/marcas/{uranyx.id}", json={"emails": ["sac@uranyx.com.br"]})
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "email_da_caixa"
     # incluir um e-mail novo e um domínio
     r = await client.patch(
         f"/api/marcas/{uranyx.id}",
