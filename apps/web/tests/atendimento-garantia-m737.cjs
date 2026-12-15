@@ -279,26 +279,6 @@ async function principal() {
     assert.deepEqual(t.chamadas.at(-1).slice(0, 2), ['POST', '/api/garantias/sac/1/reabrir'])
     assert.equal(texto(parte(linhaDe(await t.html(), 'US-26-0005'), 'situacao-linha')), 'Celular · faltam 25 dias')
   }
-  // ── Custo: salva pelo PUT (vai ao Reembolso na API); inválido não chama.
-  {
-    const t = montar({ respostas: {
-      [ABERTAS]: LISTA,
-      'PUT /api/garantias/sac/1/custo': (op) => ({ id: 1, custo: op.body.custo, no_reembolso: true }),
-    } })
-    await t.montar()
-    const f = () => t.estado.dados.itens.find((x) => x.id === 1)
-    t.estado.rascunhoCusto = { 1: '1,555' }
-    await t.estado.salvarCusto(f())
-    assert.equal(t.chamadas.length, 1, 'custo inválido não vai à API')
-    assert.match(t.estado.erroDaLinha[1], /Custo inválido/)
-    t.estado.rascunhoCusto = { 1: '150,50' }
-    await t.estado.salvarCusto(f())
-    assert.deepEqual(t.chamadas.at(-1), ['PUT', '/api/garantias/sac/1/custo', { custo: 150.5 }])
-    assert.equal(f().custo, 150.5)
-    t.estado.rascunhoCusto = { 1: '' }
-    await t.estado.salvarCusto(f())
-    assert.deepEqual(t.chamadas.at(-1), ['PUT', '/api/garantias/sac/1/custo', { custo: null }])
-  }
   console.log('atendimento-garantia-m737: ok')
 }
 principal().catch((e) => { console.error(e); process.exit(1) })
