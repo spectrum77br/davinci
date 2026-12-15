@@ -69,6 +69,7 @@ MOTIVO_SEM_FORNECEDOR = "conta sem Fornecedor"
 MOTIVO_PARCELA = "parcelada ou de frequência (o insumo não tem a Parcela)"
 MOTIVO_REEMBOLSO_APONTA = "um reembolso aponta para esta conta"
 MOTIVO_OBS_LONGA = f"Observação com mais de {OBS_MAX:,} caracteres".replace(",", ".")
+MOTIVO_PAGA = "a conta já foi paga"
 MOTIVO_JA_E_INSUMO = "o id desta conta já é de um insumo"
 
 
@@ -199,7 +200,10 @@ async def planejar(session: AsyncSession) -> Plano:
             origem=c.origem,
             parcela_tipo=c.parcela_tipo,
         )
-        x.motivo = motivo_de_ficar(fornecedor, c.origem, c.parcela_tipo)
+        # 15/12/2026: a conta paga é histórico do que saiu; não vira insumo a vencer.
+        x.motivo = (
+            MOTIVO_PAGA if c.pago_em else motivo_de_ficar(fornecedor, c.origem, c.parcela_tipo)
+        )
         if x.passa:
             nome_tipo = TIPO_DO_FORNECEDOR[(fornecedor or "").strip().lower()]
             achado = tipos.get(nome_tipo.lower())
@@ -241,6 +245,8 @@ async def gravar(session: AsyncSession, plano: Plano) -> int:
         )
         if conta is None:
             raise ContaMudouError(f"a conta {x.conta_id} sumiu da Pagar depois da simulação")
+        if conta.pago_em is not None:
+            raise ContaMudouError(f"a conta {x.conta_id} foi paga depois da simulação")
         fornecedor = (
             await session.scalar(
                 select(FinanceiroAgente.nome).where(FinanceiroAgente.id == conta.agente_id)

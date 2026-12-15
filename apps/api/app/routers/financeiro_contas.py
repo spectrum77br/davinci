@@ -10,7 +10,12 @@ linhas de lá são copiadas pelo roteiro scripts/financeiro_carga.py, com o OK d
 - POST   /api/financeiro/contas/{tipo}           → lança (uma ou várias, numa transação só);
 - PATCH  /api/financeiro/contas/{tipo}/{id}      → edita UMA conta;
 - DELETE /api/financeiro/contas/{tipo}/{id}      → exclui uma;
-- POST   /api/financeiro/contas/{tipo}/excluir-varios → a lixeira (a peça da M-550).
+- POST   /api/financeiro/contas/{tipo}/excluir-varios → a lixeira (a peça da M-550);
+- POST   /api/financeiro/contas/pagar/{id}/pago  → a baixa (o botão Pago, 15/12/2026);
+- DELETE /api/financeiro/contas/pagar/{id}/pago  → desfaz a baixa.
+
+A conta paga continua na lista (a tela separa Em aberto e Pagas), sai da bolinha e dos avisos e não
+se edita nem se exclui: antes é preciso desfazer o Pago.
 
 Quem vê e mexe: só administrador, como as duas telas de hoje (o menu é só de administrador).
 Sem a senha extra das telas de antes (valuation_locked): decisão do Eduardo, 10/12/2026 — o
@@ -30,7 +35,14 @@ from app.db import get_session
 from app.deps.auth import require_admin
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
-from app.schemas.financeiro_contas import ContaIn, ContaOut, ContaPatch, PreviaItem, TipoConta
+from app.schemas.financeiro_contas import (
+    ContaIn,
+    ContaOut,
+    ContaPatch,
+    PagoIn,
+    PreviaItem,
+    TipoConta,
+)
 from app.services import financeiro_contas as regras
 from app.services import manutencao_financeiro
 from app.services.excluir_varios import LoteIn, responder_lote
@@ -49,6 +61,9 @@ def _nao_encontrada():
 
 async def _saida(session: AsyncSession, contas: list[FinanceiroConta]) -> list[ContaOut]:
     centros, agentes = await regras.nomes_dos_cadastros(session, contas)
+    pagamentos = await regras.como_pagar(session, contas)
+    motivos = await regras.motivos_dos_reembolsos(session, contas)
+    pagou = await regras.quem_pagou(session, contas)
     return [
         ContaOut(
             id=c.id,
@@ -68,6 +83,10 @@ async def _saida(session: AsyncSession, contas: list[FinanceiroConta]) -> list[C
             frequencia=c.frequencia,
             grupo_id=c.grupo_id,
             origem=c.origem,
+            pagamento=pagamentos.get(c.agente_id) if c.tipo == "pagar" and c.agente_id else None,
+            motivo=motivos.get(c.id),
+            pago_em=c.pago_em,
+            pago_por=pagou.get(c.pago_por) if c.pago_por else None,
             created_at=c.created_at,
             updated_at=c.updated_at,
         )
@@ -78,14 +97,18 @@ async def _saida(session: AsyncSession, contas: list[FinanceiroConta]) -> list[C
 @router.get("/vencendo-count")
 async def vencendo_count(session: Sessao, _admin: Admin) -> dict[str, int]:
     """Contas a PAGAR vencidas ou vencendo (vencimento até amanhã): a bolinha do item Contas do
-    menu (antes, do item Contas a pagar). Continua contando a vencida até ela sair ou mudar de
-    data, como antes."""
+    menu (antes, do item Contas a pagar). Continua contando a vencida até ela ser paga, sair ou
+    mudar de data."""
     limite = date.today() + timedelta(days=1)
     n = (
         await session.execute(
             select(func.count())
             .select_from(FinanceiroConta)
-            .where(FinanceiroConta.tipo == "pagar", FinanceiroConta.vencimento <= limite)
+            .where(
+                FinanceiroConta.tipo == "pagar",
+                FinanceiroConta.pago_em.is_(None),
+                FinanceiroConta.vencimento <= limite,
+            )
         )
     ).scalar_one()
     return {"count": int(n or 0)}
@@ -169,6 +192,7 @@ async def editar(
     tipo: TipoConta, id_: UUID, body: ContaPatch, session: Sessao, _admin: Admin
 ) -> ContaOut:
     conta = await _buscar(session, tipo, id_)
+    regras.conferir_aberta(conta)
     mudou = body.model_dump(exclude_unset=True)
     if "agente_id" in mudou:
         await regras.conferir_agente(session, tipo, mudou["agente_id"])
@@ -186,9 +210,40 @@ async def editar(
     return saida
 
 
+@router.post("/pagar/{id_}/pago", response_model=ContaOut)
+async def marcar_paga(id_: UUID, body: PagoIn, session: Sessao, admin: Admin) -> ContaOut:
+    """A baixa. O 2º clique (ou outra pessoa ao mesmo tempo) é recusado com o dia que já está lá."""
+    conta = await _buscar(session, "pagar", id_)
+    regras.conferir_aberta(conta)
+    conta.pago_em = regras.dia_do_pagamento(body.pago_em)
+    conta.pago_por = admin.id
+    return await _gravar(session, conta, "financeiro_conta_paga")
+
+
+@router.delete("/pagar/{id_}/pago", response_model=ContaOut)
+async def desfazer_paga(id_: UUID, session: Sessao, _admin: Admin) -> ContaOut:
+    conta = await _buscar(session, "pagar", id_)
+    if conta.pago_em is None:
+        raise regras.recusa("nao_paga", "Esta conta já está em aberto: atualize a lista.", 409)
+    conta.pago_em = None
+    conta.pago_por = None
+    return await _gravar(session, conta, "financeiro_conta_reaberta")
+
+
+async def _gravar(session: AsyncSession, conta: FinanceiroConta, evento: str) -> ContaOut:
+    await session.flush()
+    await session.refresh(conta)
+    (saida,) = await _saida(session, [conta])
+    await session.commit()
+    logger.info(evento, id=str(saida.id), pago_em=str(saida.pago_em))
+    return saida
+
+
 async def _remover(session: AsyncSession, conta: FinanceiroConta) -> None:
     """Apaga a conta de vez (não há lixeira para voltar). O Histórico registra pelo gatilho. M-865:
-    as peças da Manutenção que entraram nela voltam a poder ser lançadas, na mesma transação."""
+    as peças da Manutenção que entraram nela voltam a poder ser lançadas, na mesma transação. A já
+    paga não sai: o que entrou nela ficaria livre para ser pago de novo."""
+    regras.conferir_aberta(conta)
     id_ = conta.id
     soltas = await manutencao_financeiro.soltar(session, id_)
     await session.delete(conta)

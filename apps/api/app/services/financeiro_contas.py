@@ -26,9 +26,10 @@ from __future__ import annotations
 
 import calendar
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -36,13 +37,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import PAPEL_DO_TIPO, FinanceiroAgente, FinanceiroConta
-from app.schemas.financeiro_contas import Repeticao
+from app.models.reembolso import Reembolso
+from app.models.user import User
+from app.schemas.financeiro_contas import PagamentoOut, Repeticao
 
 MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
 # Quantas contas cada frequência lança (sempre 1 ano).
 QUANTAS = {"semanal": 52, "quinzenal": 24, "mensal": 12, "semestral": 2, "anual": 1}
 SEM_PARCELA = "—"
 CENTAVO = Decimal("0.01")
+BRT = ZoneInfo("America/Sao_Paulo")
 
 
 def recusa(codigo: str, mensagem: str, status: int = 422) -> HTTPException:
@@ -239,6 +243,77 @@ async def nomes_dos_cadastros(
         else {}
     )
     return centros, agentes
+
+
+# ------------------------------------------------------------- pagar: como, por quê e a baixa
+# 15/12/2026 (Eduardo): "não está aparecendo o pix … depois que for feito o pix como damos baixa?"
+
+
+async def como_pagar(
+    session: AsyncSession, contas: list[FinanceiroConta]
+) -> dict[UUID, PagamentoOut]:
+    """agente → os dados de pagamento do cadastro (PIX ou transferência). Só os completos na forma
+    escolhida: meia conta bancária não paga ninguém."""
+    ids = {c.agente_id for c in contas if c.agente_id and c.tipo == "pagar"}
+    if not ids:
+        return {}
+    agentes = await session.scalars(select(FinanceiroAgente).where(FinanceiroAgente.id.in_(ids)))
+    saida: dict[UUID, PagamentoOut] = {}
+    for a in agentes:
+        if a.forma_pagamento == "pix" and a.chave_pix:
+            saida[a.id] = PagamentoOut(forma="pix", chave_pix=a.chave_pix, documento=a.documento)
+        elif a.forma_pagamento == "transferencia" and a.banco and a.agencia and a.conta:
+            saida[a.id] = PagamentoOut(
+                forma="transferencia",
+                banco=a.banco,
+                agencia=a.agencia,
+                conta=a.conta,
+                documento=a.documento,
+            )
+    return saida
+
+
+async def motivos_dos_reembolsos(
+    session: AsyncSession, contas: list[FinanceiroConta]
+) -> dict[UUID, str]:
+    """conta → o que a equipe escreveu nas Observações do reembolso que a gerou."""
+    ids = {c.reembolso_id for c in contas if c.reembolso_id}
+    if not ids:
+        return {}
+    linhas = await session.execute(
+        select(Reembolso.conta_id, Reembolso.observacoes).where(
+            Reembolso.id.in_(ids), Reembolso.conta_id.is_not(None)
+        )
+    )
+    return {conta: obs.strip() for conta, obs in linhas if obs and obs.strip()}
+
+
+async def quem_pagou(session: AsyncSession, contas: list[FinanceiroConta]) -> dict[UUID, str]:
+    ids = {c.pago_por for c in contas if c.pago_por}
+    if not ids:
+        return {}
+    return dict((await session.execute(select(User.id, User.name).where(User.id.in_(ids)))).all())
+
+
+def conferir_aberta(conta: FinanceiroConta) -> None:
+    """A conta paga não se mexe: editar mudaria o que foi pago, e excluir devolveria o reembolso (ou
+    as peças, os pedidos) para entrar em outra conta."""
+    if conta.pago_em is not None:
+        raise recusa(
+            "ja_paga",
+            f"Esta conta já foi paga em {conta.pago_em:%d/%m/%Y}: desfaça o Pago antes.",
+            409,
+        )
+
+
+def dia_do_pagamento(dia: date | None) -> date:
+    """O dia da baixa: hoje quando não veio; nunca no futuro."""
+    hoje = datetime.now(BRT).date()
+    if dia is None:
+        return hoje
+    if not 2000 <= dia.year <= hoje.year or dia > hoje:
+        raise recusa("pago_em_invalido", "O dia do pagamento não pode ser depois de hoje.")
+    return dia
 
 
 def nome_da_conta(agente: str | None, parcela: str, vencimento: date) -> str:

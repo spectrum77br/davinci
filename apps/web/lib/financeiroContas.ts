@@ -10,6 +10,16 @@ export type TipoConta = 'pagar' | 'receber'
 export type ParcelaTipo = 'so_conta' | 'parcelamento' | 'frequencia'
 export type Frequencia = 'semanal' | 'quinzenal' | 'mensal' | 'semestral' | 'anual'
 
+// Como pagar (do cadastro do Fornecedor): PIX ou transferência.
+export type Pagamento = {
+  forma: 'pix' | 'transferencia'
+  chave_pix: string | null
+  banco: string | null
+  agencia: string | null
+  conta: string | null
+  documento: string | null
+}
+
 export type Conta = {
   id: string
   tipo: TipoConta
@@ -28,15 +38,21 @@ export type Conta = {
   frequencia: Frequencia | null
   grupo_id: string | null
   origem: string | null
+  // 15/12/2026, só na Pagar: como pagar, o motivo escrito no reembolso e a baixa (o botão Pago).
+  pagamento?: Pagamento | null
+  motivo?: string | null
+  pago_em?: string | null
+  pago_por?: string | null
   created_at: string
   updated_at: string
 }
 
 export type PreviaItem = { parcela: string; vencimento: string; valor: string | number | null }
 
-// A conta que nasceu de outra tela (M-865, M-867 e M-870): excluída, o que entrou nela fica livre para
-// uma conta nova. A Contas não tem a marca de "paga": a janela de excluir avisa, para não pagar duas vezes.
+// A conta que nasceu de outra tela (M-865, M-867, M-870 e o reembolso): excluída, o que entrou nela fica
+// livre para uma conta nova. A janela de excluir avisa, para não pagar duas vezes: a paga leva o Pago.
 const LIBERADOS: Record<string, string> = {
+  reembolso: 'os reembolsos',
   manutencao: 'as peças da Manutenção',
   devolucao: 'os pedidos da Devolução',
   conferencia: 'os envios da Conferência',
@@ -45,7 +61,41 @@ export function avisoLibera(contas: Pick<Conta, 'origem'>[]): string {
   const partes = Object.keys(LIBERADOS).filter((o) => contas.some((c) => c.origem === o)).map((o) => LIBERADOS[o])
   if (!partes.length) return ''
   const lista = partes.length === 1 ? partes[0] : `${partes.slice(0, -1).join(', ')} e ${partes.at(-1)}`
-  return `Ao excluir, ${lista} ficam livres para entrar em outra conta. Se esta já foi paga, não exclua: daria para pagar de novo.`
+  return `Ao excluir, ${lista} ficam livres para entrar em outra conta. Se esta já foi paga, não exclua (daria para pagar de novo): feche e clique em Pago.`
+}
+
+// A conta paga não sai (o servidor recusa): a janela de excluir diz antes.
+export function avisoPagas(contas: Pick<Conta, 'pago_em'>[]): string {
+  const n = contas.filter((c) => c.pago_em).length
+  if (!n) return ''
+  return n === 1 ? '1 conta já foi paga e não será excluída: desfaça o Pago antes.' : `${n} contas já foram pagas e não serão excluídas: desfaça o Pago antes.`
+}
+
+// Em aberto | Pagas | Todas (só na Pagar).
+export type Situacao = 'abertas' | 'pagas' | 'todas'
+export const SITUACOES: ReadonlyArray<{ valor: Situacao; rotulo: string }> = [
+  { valor: 'abertas', rotulo: 'Em aberto' },
+  { valor: 'pagas', rotulo: 'Pagas' },
+  { valor: 'todas', rotulo: 'Todas' },
+]
+export function passaSituacao(c: Pick<Conta, 'pago_em'>, s: Situacao): boolean {
+  return s === 'todas' || (s === 'pagas') === !!c.pago_em
+}
+
+// "PIX · CPF 12345678909" só diz o tipo quando a chave É o documento do cadastro: 11 números também
+// podem ser um celular, e aí a tela não adivinha.
+const soDigitos = (v: string | null | undefined) => String(v ?? '').replace(/\D/g, '')
+export function rotuloDoPagamento(p: Pagamento): string {
+  if (p.forma === 'transferencia') return 'Transferência'
+  const doc = soDigitos(p.documento)
+  if (doc && !String(p.chave_pix ?? '').includes('@') && soDigitos(p.chave_pix) === doc) return doc.length === 11 ? 'PIX (CPF)' : 'PIX (CNPJ)'
+  return 'PIX'
+}
+// O que se copia: a chave, ou banco, agência e conta.
+export function textoDoPagamento(p: Pagamento | null | undefined): string {
+  if (!p) return ''
+  if (p.forma === 'pix') return String(p.chave_pix ?? '').trim()
+  return [p.banco, p.agencia && `Ag. ${p.agencia}`, p.conta && `Conta ${p.conta}`].filter(Boolean).join(' · ')
 }
 
 export const VAZIO = '—'
@@ -77,19 +127,22 @@ export const ABAS: Record<TipoConta, {
   },
 }
 
-export type ChaveColuna = 'centro' | 'agente' | 'observacao' | 'emissao' | 'vencimento' | 'valor' | 'parcela'
+export type ChaveColuna = 'centro' | 'agente' | 'pagamento' | 'observacao' | 'emissao' | 'vencimento' | 'valor' | 'parcela' | 'pago'
 export type Coluna = { chave: ChaveColuna; rotulo: string; esquerda?: boolean }
 
 // As colunas, na ordem do pedido (a caixinha vem antes, fora do Layout). Status (dias) saiu de vez.
 export function colunasDa(tipo: TipoConta): Coluna[] {
+  const pagar = tipo === 'pagar'
   return [
     { chave: 'centro', rotulo: 'Centro de custo' },
     { chave: 'agente', rotulo: ABAS[tipo].agente, esquerda: true },
+    ...(pagar ? [{ chave: 'pagamento', rotulo: 'PIX / conta', esquerda: true } as Coluna] : []),
     { chave: 'observacao', rotulo: 'Observação', esquerda: true },
     { chave: 'emissao', rotulo: 'Emissão' },
     { chave: 'vencimento', rotulo: 'Vencimento' },
     { chave: 'valor', rotulo: 'Valor' },
     { chave: 'parcela', rotulo: 'Parcela' },
+    ...(pagar ? [{ chave: 'pago', rotulo: 'Pago' } as Coluna] : []),
   ]
 }
 
@@ -112,11 +165,13 @@ export function textoDaColuna(c: Conta, chave: ChaveColuna): string {
   switch (chave) {
     case 'centro': return chaveNome(c.centro_custo)
     case 'agente': return chaveNome(c.agente)
+    case 'pagamento': return textoDoPagamento(c.pagamento)
     case 'observacao': return chaveNome(c.observacao)
     case 'emissao': return dataBr(c.emissao)
     case 'vencimento': return dataBr(c.vencimento)
     case 'valor': return valorBr(c.valor)
     case 'parcela': return c.parcela_tipo === 'so_conta' ? '' : chaveNome(c.parcela)
+    case 'pago': return dataBr(c.pago_em)
   }
 }
 
@@ -153,13 +208,13 @@ export function opcoesDaColuna(contas: ReadonlyArray<Conta>, chave: ChaveColuna)
       .map(([t]) => ({ valor: t, rotulo: t }))
     return [...tipos, ...textos]
   }
-  if (chave === 'emissao' || chave === 'vencimento' || chave === 'valor') {
+  if (chave === 'emissao' || chave === 'vencimento' || chave === 'valor' || chave === 'pago') {
     const porChave = new Map<string, number>()
     let branco = false
     for (const c of contas) {
       const texto = textoDaColuna(c, chave)
       if (!texto) { branco = true; continue }
-      const ordem = chave === 'valor' ? Number(c.valor) : Date.parse(String(chave === 'emissao' ? c.emissao : c.vencimento))
+      const ordem = chave === 'valor' ? Number(c.valor) : Date.parse(String(chave === 'emissao' ? c.emissao : chave === 'pago' ? c.pago_em : c.vencimento))
       porChave.set(texto, ordem)
     }
     const lista = [...porChave].sort((a, b) => a[1] - b[1]).map(([t]) => ({ valor: t, rotulo: t }))
@@ -181,7 +236,8 @@ export function passaFiltro(c: Conta, chave: ChaveColuna, desmarcados: ReadonlyA
 // "Buscar conta…": o texto em qualquer coluna (sem acento, sem caixa).
 export function passaBuscaConta(c: Conta, busca: string): boolean {
   return passaBusca(
-    [c.centro_custo, c.agente, c.observacao, dataBr(c.emissao), dataBr(c.vencimento), valorBr(c.valor), c.parcela],
+    [c.centro_custo, c.agente, c.observacao, dataBr(c.emissao), dataBr(c.vencimento), valorBr(c.valor), c.parcela,
+      c.motivo ?? null, textoDoPagamento(c.pagamento), dataBr(c.pago_em)],
     busca,
   )
 }
@@ -196,6 +252,8 @@ export function linhasExcel(contas: ReadonlyArray<Conta>, colunas: ReadonlyArray
     out.push(colunas.map((col): CelulaPlanilha => {
       if (col.chave === 'emissao') return c.emissao ? { data: c.emissao } : null
       if (col.chave === 'vencimento') return { data: c.vencimento }
+      if (col.chave === 'pago') return c.pago_em ? { data: c.pago_em } : null
+      if (col.chave === 'observacao') return [chaveNome(c.observacao), c.motivo?.trim()].filter(Boolean).join('\n') || null
       if (col.chave === 'valor') return c.valor == null || c.valor === '' ? null : Number(c.valor)
       return textoDaColuna(c, col.chave) || null
     }))

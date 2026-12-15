@@ -666,6 +666,15 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/pedidos-venda/manutencao/financeiro",
     ): "lançou uma conta a pagar das manutenções (Pedidos › Manutenção)",
+    # 15/12/2026: a baixa da conta a pagar (o botão Pago). O antes e o depois vêm do gatilho.
+    (
+        "POST",
+        "/api/financeiro/contas/pagar/{id_}/pago",
+    ): "marcou uma conta a pagar como paga (Financeiro › Contas)",
+    (
+        "DELETE",
+        "/api/financeiro/contas/pagar/{id_}/pago",
+    ): "desfez o Pago de uma conta a pagar (Financeiro › Contas)",
     ("PUT", "/api/financeiro/regras/{tabela}"): "mudou a regra do Financeiro de uma tabela",
     # M-867 (14/12/2026): o botão Financeiro da subaba Devolução. A conta e os pedidos dela vêm do
     # gatilho, nas linhas de `financeiro_contas` e de `devolucao_pedido_financeiro`.
