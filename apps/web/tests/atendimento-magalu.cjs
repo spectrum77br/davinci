@@ -166,7 +166,6 @@ const pedido = fs.readFileSync(path.resolve(__dirname, '../components/Atendiment
 assert.match(pedido, /const temRetratoNaApi = computed\(\(\) => \['shopee', 'ml'\]\.includes/)
 assert.match(pedido, /plataforma === 'magalu' && !numeroMarketplace\.value/)
 assert.match(pedido, /Pergunta de pré-venda \(no anúncio\): ainda não há pedido\./)
-assert.match(pedido, /v-if="temAbaLogistica"/)
 
 // Ícone próprio (não cai na bolinha cinza) e sem arquivo de logo — a única
 // imagem é o logo do Mercado Livre (07/10/2026, pedido do Eduardo).

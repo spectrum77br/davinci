@@ -483,9 +483,10 @@ async function testarCartao() {
   assert.doesNotMatch(faixa, /reabrir/)
   // A caixa de baixo, na conversa da avaliação, avisa que é pública.
   assert.match(tpl, /v-if="conversa\.canal === 'avaliacao' && podeDigitar"[\s\S]{0,200}data-aviso-publica/)
-  // O selo do cabeçalho leva as estrelas; o painel recebe as avaliações.
+  // O selo do cabeçalho leva as estrelas.
   assert.match((tpl.match(/<AtendimentoEtiqueta[\s\S]*?\/>/) || [])[0], /:estrelas="conversa\.avaliacao_estrelas"/)
-  assert.match(tpl, /<AtendimentoPedido[\s\S]*?:avaliacoes="avaliacoesDados"[\s\S]*?@abrir-imagem=/)
+  // M-886 (14/12/2026): o painel virou a ficha do pedido, sem a avaliação; ela fica no cartão do topo.
+  assert.doesNotMatch((tpl.match(/<AtendimentoPedido\n[\s\S]*?\/>/) || [])[0], /avaliacoes/)
   // Relida no "atualizar", junto com o painel e zerada na troca de conversa.
   assert.match(trecho(setup, 'function atualizarTudo', '}'), /avaliacaoRef\.value\?\.carregar\(\)/)
   assert.match(setup, /reclamacoesQtd\.value = 0\n[\s\S]{0,120}avaliacoesDados\.value = null/)
@@ -519,26 +520,6 @@ async function testarCartao() {
   assert.ok(!P.CANAIS_ATENDIMENTO.some((c) => c.value === 'avaliacao'), 'não é caixa configurável por loja')
   assert.match(P.ERROS.ja_respondida, /já foi respondida/)
   assert.match(P.ERROS.avaliacao_nao_encontrada, /não encontrada/)
-}
-
-// ------------------------------------------------ o painel do pedido
-{
-  const tpl = pedido.descriptor.template.content
-  const setup = pedido.descriptor.scriptSetup.content
-  const secao = (tpl.match(/<section v-if="avaliacoesPainel\.length"[\s\S]*?\n {8}<\/section>/) || [])[0]
-  assert.ok(secao, 'a seção Avaliação no painel')
-  for (const parte of ['estrelasDe(a.estrelas)', 'situacaoAvaliacao(a)', 'midiaSegura(a.midia)', 'respondida em', 'prazo interno', 'Anteriores deste cliente', 'referrerpolicy="no-referrer"']) {
-    assert.ok(secao.includes(parte), `painel: ${parte}`)
-  }
-  // Antes do "No DaVinci", na aba Pedido.
-  assert.ok(tpl.indexOf('data-painel-avaliacao') < tpl.indexOf('<!-- No DaVinci -->'))
-  const js = trecho(setup, 'const avaliacoesPainel', 'const avaliacoesPendentes') + '\nreturn { avaliacoesPainel, avaliacoesDoPedido, avaliacoesAnteriores }'
-  const props = Vue.reactive({ avaliacoes: null, contexto: { avaliacoes: [{ id: 'k', plataforma: 'Shopee', estrelas: 1, pedido: 'P', do_pedido: true, criado_em: null, respondida: false, pendente: true, tratada: false, pode_responder: true }] } })
-  const x = new Function('computed', 'props', 'doContexto', js)(Vue.computed, props, A.doContexto)
-  assert.deepEqual(x.avaliacoesPainel.value.map((a) => [a.id, a.plataforma, a.pendente]), [['k', 'shopee', true]], 'sem o cartão: o contexto')
-  props.avaliacoes = { itens: [av({ id: 'r1' }), av({ id: 'r2', do_pedido: false })] }
-  assert.deepEqual(x.avaliacoesDoPedido.value.map((a) => a.id), ['r1'], 'com o cartão: a mesma resposta')
-  assert.deepEqual(x.avaliacoesAnteriores.value.map((a) => a.id), ['r2'])
 }
 
 // ------------------------------------------------ a caixa de baixo da conversa `avaliacao`

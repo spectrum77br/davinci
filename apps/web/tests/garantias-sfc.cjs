@@ -1125,14 +1125,15 @@ async function testarVincular() {
 async function testarBloco() {
   const SIT = { conversa_id: 'c1', pedido_encontrado: true, pedido_bling: '55001', pedido_marketplace: '251001ABC', produto_uranyx: true, cpf_conhecido: true, alerta_cpf_sem_garantia: true, garantias: [], busca_sugerida: '55001', vinculos: [] }
   const extras = { GarantiaStatus: '../components/GarantiaStatus.vue', GarantiaCobertura: '../components/GarantiaCobertura.vue' }
-  const com = await renderizar('../components/AtendimentoGarantia.vue', { situacao: SIT, podeVincular: true }, {}, extras)
+  const com = await renderizar('../components/AtendimentoGarantia.vue', { situacao: SIT }, {}, extras)
   assert.match(com, /data-alerta-cpf-sem-garantia/)
   assert.match(com, /CPF sem garantia cadastrada/)
-  assert.match(com, /data-vincular-garantia-botao/)
+  // M-884 (14/12/2026): o alerta continua; o "Vincular à garantia" saiu.
+  assert.ok(!/data-vincular-garantia-botao|Vincular à garantia/.test(com), 'sem o botão, mesmo com o alerta')
   // M-738 item 4 (11/12/2026): sem o "Cadastrar" e o "abrir" (a tela /garantias saiu).
   assert.ok(!/\/garantias\?/.test(com), 'sem link para a tela /garantias')
-  const sem = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, garantias: [LINHA], vinculos: [{ atendimento_id: 1, garantia_id: 7, data_atendimento: '2026-12-01T13:00:00Z', tipo_problema: 'hardware', cobertura: 'coberto', cobertura_rotulo: 'Coberto' }] }, podeVincular: false }, {}, extras)
-  assert.ok(!/data-vincular-garantia-botao/.test(sem), 'sem Registrar atendimento, sem o botão')
+  const sem = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, garantias: [LINHA], vinculos: [{ atendimento_id: 1, garantia_id: 7, data_atendimento: '2026-12-01T13:00:00Z', tipo_problema: 'hardware', cobertura: 'coberto', cobertura_rotulo: 'Coberto' }] } }, {}, extras)
+  assert.ok(!/data-vincular-garantia-botao|Vincular à garantia/.test(sem), 'nunca tem o botão')
   assert.ok(!/\/garantias\?/.test(sem), 'sem o "abrir" da garantia')
   assert.match(texto(sem), /Esta conversa já foi vinculada/)
   assert.match(texto(sem), /Ativa/)
@@ -1142,60 +1143,36 @@ async function testarBloco() {
   assert.match(texto(sem), /garantia até 07\/10\/27 · 2 atend\./)
   assert.match(texto(sem), /· Defeito no aparelho · Coberto/)
   assert.ok(!/HW até|SW até|hardware|software/i.test(texto(sem)), 'sem hardware/software no bloco')
-  const semPrazo = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, garantias: [{ ...LINHA, status: 'sem_prazo', status_rotulo: 'Prazo não cadastrado', garantia_meses: null, fim_garantia: null }] }, podeVincular: false }, {}, extras)
+  const semPrazo = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, garantias: [{ ...LINHA, status: 'sem_prazo', status_rotulo: 'Prazo não cadastrado', garantia_meses: null, fim_garantia: null }] } }, {}, extras)
   assert.match(texto(semPrazo), /Prazo não cadastrado #7 · NF 10234 · série 1/, 'o status novo do painel no selo')
   assert.match(texto(semPrazo), /prazo não cadastrado · 2 atend\./)
-  const semGarantia = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, garantias: [{ ...LINHA, status: 'sem_garantia', status_rotulo: 'Sem garantia', garantia_meses: 0, fim_garantia: null }] }, podeVincular: false }, {}, extras)
+  const semGarantia = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, garantias: [{ ...LINHA, status: 'sem_garantia', status_rotulo: 'Sem garantia', garantia_meses: 0, fim_garantia: null }] } }, {}, extras)
   assert.match(texto(semGarantia), /Sem garantia #7 · NF 10234 · série 1/)
   assert.match(texto(semGarantia), /sem garantia · 2 atend\./)
   assert.ok(!/prazo não cadastrado/.test(texto(semGarantia)))
-  const semEntrega = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, garantias: [{ ...LINHA, status: 'aguardando_entrega', status_rotulo: 'Aguardando entrega', data_inicio: null, fim_garantia: null }] }, podeVincular: false }, {}, extras)
+  const semEntrega = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, garantias: [{ ...LINHA, status: 'aguardando_entrega', status_rotulo: 'Aguardando entrega', data_inicio: null, fim_garantia: null }] } }, {}, extras)
   assert.match(texto(semEntrega), /Aguardando entrega[\s\S]*garantia até — · 2 atend\./)
   const outro = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, garantias: [{ ...LINHA, pedido_bling: '99999', status: 'aguardando_entrega', entregue_sem_data: true }] }, podeVincular: true }, {}, extras)
   assert.match(outro, /data-outro-pedido/, 'garantia do mesmo CPF em outro pedido: marcada')
   assert.match(texto(outro), /Entregue — sem data no DaVinci/)
-  // Nada para mostrar e sem poder vincular: o bloco some.
-  const nada = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, produto_uranyx: false }, podeVincular: false }, {}, extras)
+  // Nada para mostrar: o bloco some.
+  const nada = await renderizar('../components/AtendimentoGarantia.vue', { situacao: { ...SIT, alerta_cpf_sem_garantia: false, produto_uranyx: false } }, {}, extras)
   assert.ok(!/data-bloco-garantia/.test(nada))
 
   // Ligações na conversa e no painel do pedido.
   const conversa = sfc('../components/AtendimentoConversa.vue').descriptor
   const tela = conversa.template.content
   const setup = conversa.scriptSetup.content
-  // M-894 (14/12/2026): a barra da conversa não tem mais o "Vincular à garantia".
-  assert.ok(!/data-vincular-garantia-cabecalho/.test(tela), 'sem o Vincular no cabeçalho')
-  assert.match(setup, /const podeVincularGarantia = computed\(\(\) => garantiaAcesso\.value\.registra && !!conversa\.value && !conversa\.value\.id\.startsWith\('ig:'\)\)/)
-  assert.ok(!/podeVincularGarantia = computed\([^\n]*canEdit/.test(setup), 'não depende do canEdit')
-  assert.match(setup, /\/api\/garantias\/conversa\/\$\{encodeURIComponent\(id\)\}/)
-  assert.match(tela, /<GarantiaVincular\s+v-if="vincularAberto && detalhe && podeVincularGarantia"/)
-  // O aviso depois de vincular diz o tipo com o rótulo do modal (06/11/2026).
-  {
-    const aviso = setup.slice(setup.indexOf('function aoVincularGarantia'), setup.indexOf('void carregarGarantia(props.conversaId)', setup.indexOf('function aoVincularGarantia')))
-    assert.match(aviso, /rotuloDoTipo\(a\.tipo_problema\)/)
-    assert.ok(!/'Hardware'|'Software'/.test(aviso), 'o aviso sem Hardware/Software')
-  }
-  assert.match(tela, /<AtendimentoPedido[\s\S]*?:garantia="garantiaSituacao"[\s\S]*?:garantia-acesso="garantiaAcesso"[\s\S]*?@vincular-garantia="vincularAberto = true"/)
-  // A função carregarGarantia: só para quem vê a garantia, nunca no Direct.
-  {
-    const ini = setup.indexOf('let geracaoGarantia = 0')
-    const fim = setup.indexOf('const podeVincularGarantia')
-    const js = transpile(setup.slice(ini, fim)) + '\nreturn carregarGarantia'
-    const rodar = async (acesso, id, resposta) => {
-      const chamadas = []
-      const situ = Vue.ref('x')
-      const fn = new Function('garantiaAcesso', 'garantiaSituacao', 'garantiaCarregando', 'garantiaErro', 'api', 'props', 'statusDoErro', 'errosDaGarantia', js)(
-        Vue.ref(acesso), situ, Vue.ref(false), Vue.ref(null), async (url) => { chamadas.push(url); return resposta }, { conversaId: id }, () => 0, L.errosDaApi,
-      )
-      await fn(id)
-      return { chamadas, situ: situ.value }
-    }
-    assert.deepEqual(await rodar(L.acessoGarantia(COMUM), 'c1', {}), { chamadas: [], situ: null }, 'sem permissão não busca')
-    assert.deepEqual(await rodar(L.acessoGarantia(REGISTRA), 'ig:123', {}), { chamadas: [], situ: null }, 'Direct do Instagram não')
-    assert.deepEqual(await rodar(L.acessoGarantia(REGISTRA), 'c1', { ok: 1 }), { chamadas: ['/api/garantias/conversa/c1'], situ: { ok: 1 } })
-  }
-  const pedido = sfc('../components/AtendimentoPedido.vue').descriptor.template.content
-  assert.match(pedido, /<AtendimentoGarantia\s+v-if="garantiaAcesso\?\.ve"[\s\S]*?:pode-vincular="garantiaAcesso\.registra"/)
-  assert.ok(!/<AtendimentoGarantia[^>]*canEdit/.test(pedido), 'o bloco não usa o canEdit')
+  // M-884 (14/12/2026): da Caixa não se vincula mais à garantia — nem botão no cabeçalho, nem modal.
+  // A garantia entra pelo formulário do site; GarantiaVincular.vue fica no código, sem uso.
+  assert.ok(!/data-vincular-garantia-cabecalho|<GarantiaVincular|vincular-garantia|podeVincularGarantia|Vincular à garantia/.test(tela), 'o cabeçalho sem o Vincular à garantia')
+  assert.ok(!/podeVincularGarantia|vincularAberto|aoVincularGarantia/.test(setup), 'nem a lógica dele')
+  // M-886 (14/12/2026): o painel da direita virou a ficha do pedido, sem o quadro da garantia; a
+  // conversa não busca mais a garantia. AtendimentoGarantia.vue fica no código, sem uso.
+  assert.ok(!/api\/garantias|carregarGarantia|garantiaAcesso/.test(setup), 'a conversa não lê a garantia')
+  const pedido = sfc('../components/AtendimentoPedido.vue')
+  assert.ok(!/<AtendimentoGarantia|garantiaAcesso/.test(pedido.descriptor.template.content + pedido.descriptor.scriptSetup.content))
+  assert.ok(!/pode-vincular|vincularGarantia|Vincular à garantia/.test(pedido.descriptor.template.content))
 }
 
 // ═══════════════════════════════════════════════════════════════ garantia por produto (aba Resumo)

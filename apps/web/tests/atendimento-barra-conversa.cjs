@@ -113,7 +113,7 @@ const barra = pedacoDaBarra()
 {
   const ini = C.setup.indexOf('const tracoDaBarra = computed')
   assert.ok(ini > C.setup.indexOf('const semPainelDePedido = computed'))
-  const js = transpile(C.setup.slice(ini, C.setup.indexOf('\n// O ATALHO DO REEMBOLSO', ini))) + '\nreturn tracoDaBarra'
+  const js = transpile(C.setup.slice(ini, C.setup.indexOf('\n// O cartão do topo, aberto', ini))) + '\nreturn tracoDaBarra'
   const traco = ({ conversa, canEdit = true, naoLida = false, zap = false }) => new Function('computed', 'conversa', 'props', 'naoLidaVisivel', 'ehZap', js)(
     Vue.computed, Vue.ref(conversa), { canEdit }, Vue.ref(naoLida), Vue.ref(zap),
   ).value

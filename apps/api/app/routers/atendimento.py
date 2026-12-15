@@ -469,6 +469,9 @@ ROTAS_DE_QUEM_RESPONDE = frozenset(
         # admin: quem paga pode não estar na lista de quem mexe na caixa).
         ("POST", "/api/atendimento/conversas/{conversa_id}/reembolsos"),
         ("POST", "/api/atendimento/reembolsos/{refund_id}/aprovar"),
+        # O "Alterar cliente e endereço" da ficha (M-883, 14/12/2026): a trava deixa passar e a
+        # rota decide (`erp_acesso.liberado`): quem tem Pedidos pode não mexer na caixa.
+        ("POST", "/api/atendimento/conversas/{conversa_id}/ficha/comprador"),
         # O microfone da conversa (M-891, 14/12/2026): só transcreve o que a pessoa
         # falou para a caixa de resposta dela — não lê nem grava conversa nenhuma.
         ("POST", "/api/atendimento/transcrever"),

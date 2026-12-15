@@ -514,7 +514,7 @@ async def test_so_a_oferta_que_saiu_de_verdade(db, make_user, estado_oferta, ent
         ("incerto", brinde.TEXTOS["incerto"], True),
         ("incerto", brinde.TEXTOS["espelho_atrasado"], True),
         # O aviso de valores é da pessoa: repetir o clique aceitaria a diferença.
-        ("incerto", "Atenção: o total no Bling mudou de 899.00 para 899.01.", False),
+        ("incerto", "Atenção: o total em Pedidos mudou de 899.00 para 899.01.", False),
     ],
 )
 async def test_quem_ja_tem_linha(db, make_user, estado, erro, entra):
@@ -780,9 +780,9 @@ async def test_valores_que_mudam_ficam_para_a_pessoa(db, make_user, monkeypatch,
     resumo = await brinde_auto.rodada()
     assert resumo["deixados"] == 1 and resumo["codigos"] == {"valores_divergem": 1}
     linha = await _linha_de(db, integ_id)
-    assert linha.estado == "incerto" and linha.erro.startswith("Atenção: o total no Bling mudou")
+    assert linha.estado == "incerto" and linha.erro.startswith("Atenção: o total em Pedidos mudou")
     notas = await _notas(db, c_id)
-    assert len(notas) == 1 and "Atenção: o total no Bling mudou" in notas[0]
+    assert len(notas) == 1 and "Atenção: o total em Pedidos mudou" in notas[0]
     # Não é o robô que aceita a diferença: o pedido sai da escolha e a NF segue segura.
     redis_falso.dados.clear()
     bling.chamadas.clear()
@@ -930,7 +930,7 @@ async def test_put_sem_resposta_que_mudou_o_total_e_da_pessoa(
     assert r2["codigos"] == {"valores_divergem": 1}
     linha = await _linha_de(db, integ_id)
     assert linha.estado == "incerto"
-    assert linha.erro.startswith("Atenção: o total no Bling mudou de 899.00 para 899.01")
+    assert linha.erro.startswith("Atenção: o total em Pedidos mudou de 899.00 para 899.01")
     # A NF não sai, o PUT não se repete e a pessoa é avisada uma vez.
     assert await brinde.segurados_pela_oferta(db, [NUMERO]) == {NUMERO}
     assert bling.chamadas.count("put") == 1
@@ -973,7 +973,7 @@ async def test_espelho_que_falha_nao_esconde_o_aviso_dos_valores(
     resumo = await brinde_auto.rodada()
     assert (resumo["deixados"], resumo["codigos"]) == (1, {"valores_divergem": 1})
     linha = await _linha_de(db, integ_id)
-    assert linha.estado == "incerto" and linha.erro.startswith("Atenção: o total no Bling mudou")
+    assert linha.estado == "incerto" and linha.erro.startswith("Atenção: o total em Pedidos mudou")
     assert await brinde.segurados_pela_oferta(db, [NUMERO]) == {NUMERO}
     assert (await brinde_auto.rodada())["candidatos"] == 0
 

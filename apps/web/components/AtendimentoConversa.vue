@@ -290,7 +290,6 @@ import {
   Copy,
   ExternalLink,
   Globe,
-  HandCoins,
   Hash,
   FileText,
   ImagePlus,
@@ -327,7 +326,6 @@ import { conversasComEmail, ehCartaoDeEmail, urlDosCartoes, type CartaoEmail, ty
 import { sinalDeEmails } from '~/components/AtendimentoEmailVenda.vue'
 import type { Painel } from '~/components/AtendimentoPedido.vue'
 import { CLS_AG_CANCELAMENTO, leituraAgCancelamento } from '~/components/AtendimentoAgCancelamento.vue'
-import { pedeReembolso } from '~/components/AtendimentoReembolsoCliente.vue'
 import { CHAVE_ANEXAR_NA_CAIXA } from '~/components/AtendimentoTrocaSugestoes.vue'
 import { abrirEm, type ReclamacoesResposta } from '~/components/AtendimentoReclamacao.vue'
 import {
@@ -380,7 +378,6 @@ import { memoriaDaFila, type TelaDaFila } from '~/lib/atendimentoFilaMemoria'
 import { AVISO_RESPOSTA_PUBLICA, perguntaRespostaPublica, type AvaliacoesResposta } from '~/components/AtendimentoAvaliacao.vue'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { onKeyStroke, useMediaQuery, useSpeechRecognition } from '@vueuse/core'
-import { errosDaApi as errosDaGarantia, rotuloDoTipo, type AtendimentoGarantia as AtendimentoDaGarantia, type SituacaoConversa } from '~/lib/garantias'
 import {
   AVISO_MODERACAO_MAGALU,
   AVISO_SO_LEITURA,
@@ -452,7 +449,6 @@ import {
   type CartaoPedido,
   type CartaoProduto,
   type ConversaDetalhe,
-  type EventoCliente,
   type ConversaResumo,
   type CorrecaoEmCurso,
   type DestinoReclamacao,
@@ -484,8 +480,7 @@ const props = defineProps<{
   // A Caixa fica montada (v-show) enquanto a pessoa está em outra aba da
   // página — aí a conversa não precisa ficar se relendo.
   ativa?: boolean
-  // O termo da busca da lista (06/11/2026): só passa para o painel do pedido, onde o
-  // pedido pesquisado aparece com destaque.
+  // O termo da busca da lista (06/11/2026). Era do painel do pedido; sem leitor aqui desde a M-886.
   termoBusca?: string | null
   // O Atualizar da barra da Caixa (M-893): sobe a cada clique e a conversa se relê com o painel.
   atualizarTique?: number
@@ -1352,13 +1347,8 @@ function aoResponderDevolucao() {
   if (detalhe.value) void carregar(detalhe.value.conversa.id, true)
 }
 
-// ─── retrato do pedido, produtos e sugestões (spec Duoke 2.4) ───────────────
+// ─── retrato do pedido (spec Duoke 2.4) ─────────────────────────────────────
 const pedidoMkt = computed(() => pedidoMktDe(detalhe.value))
-const produtoAnuncio = computed(() => cartaoProdutoDe((detalhe.value?.produto ?? null) as Anexo | null))
-// Os produtos que apareceram na conversa, para a aba Produto do painel.
-const produtosConversa = computed<CartaoProduto[]>(() =>
-  (detalhe.value?.mensagens || []).flatMap((m) => pecasDaMsg(m)).flatMap((p) => (p.tipo === 'produto' ? [p.cartao] : [])),
-)
 // O "atualizar" do painel devolve o retrato (e o cartão do anúncio) de agora.
 function aoAtualizarPedido(r: { pedido_mkt: PedidoMkt | null; produto: CartaoProduto | null }) {
   const d = detalhe.value
@@ -1368,7 +1358,7 @@ function aoAtualizarPedido(r: { pedido_mkt: PedidoMkt | null; produto: CartaoPro
 
 // ─── cliente (parte 2, P5) ──────────────────────────────────────────────────
 const cliente = computed(() => clienteDe(detalhe.value))
-// A mensagem que a linha do tempo mandou mostrar pisca por um instante — no
+// A mensagem que o clique na citada mandou mostrar pisca por um instante — no
 // meio de uma conversa longa, só rolar não diz qual era.
 const destacadaId = ref<string | null>(null)
 let tiraDestaque: ReturnType<typeof setTimeout> | null = null
@@ -1387,43 +1377,6 @@ function mostrarMensagem(id: string) {
   if (tiraDestaque) clearTimeout(tiraDestaque)
   tiraDestaque = setTimeout(() => { destacadaId.value = null }, 2500)
   return true
-}
-// Clique num item da linha do tempo que não é o pedido desta conversa (esse
-// o painel resolve sozinho). O `ref` é o id da mensagem (desta conversa), o
-// id de outra conversa (a pergunta de pré-venda) ou o nº de outro pedido.
-function irPara(ev: EventoCliente) {
-  const ref = (ev.ref || '').trim()
-  const d = detalhe.value
-  if (!ref || !d) return
-  // Em tela menor o painel é gaveta por cima da conversa: sai da frente.
-  if (!telaLarga.value) gaveta.value = false
-  if (d.mensagens.some((m) => m.id === ref)) {
-    // A mensagem pode morar em outra aba (o pré-venda do chat, o mediador):
-    // a aba dela vem antes de rolar até ela.
-    const aba = abasDados.value?.fora_da_aba?.[ref] || abaDaConversa.value
-    if (aba && aba !== abaAtiva.value) abaAtiva.value = aba
-    void nextTick(() => mostrarMensagem(ref))
-    return
-  }
-  if (ref === d.conversa.id) {
-    if (abaDaConversa.value) abaAtiva.value = abaDaConversa.value
-    rolarProFim()
-    return
-  }
-  if (RE_UUID.test(ref) || ref.startsWith('ig:')) {
-    emit('abrirConversa', ref)
-    return
-  }
-  if (ev.tipo === 'pergunta' || ev.tipo === 'mensagem') {
-    toasts.info('Essa conversa ainda não está no DaVinci', 'Ela aparece aqui quando a leitura da conta trouxer.')
-    return
-  }
-  // Outro pedido do mesmo comprador: abre na Logística (outra aba), que
-  // busca pelo nº da plataforma — é o mesmo link do painel "No DaVinci".
-  const p = new URLSearchParams()
-  if (['ml', 'shopee', 'amazon', 'tiktok'].includes(d.conversa.plataforma)) p.set('tab', d.conversa.plataforma)
-  p.set('q', ref)
-  window.open(`/logistica?${p.toString()}`, '_blank', 'noopener')
 }
 // A mensagem CITADA (17/11/2026, o dono: "no Duoke isso aparecia e dava para ver
 // qual mala o cliente escolheu"): o clique no bloco em cima do balão rola até ela
@@ -2914,7 +2867,6 @@ watch(
     void reclamacaoRef.value?.carregar()
     painelDados.value = null
     void carregarPainel(id)
-    void carregarGarantia(id)
   },
 )
 // A faixa da devolução do TikTok: o texto mora no topo (`FAIXA_DEVOLUCAO_TIKTOK`).
@@ -2925,8 +2877,7 @@ function verBlocoDaDevolucao() {
   else if (!pedidoVisivel.value) alternarPedido()
 }
 // "ver no pedido" do cartão: abre o painel (se fechado) e rola até o bloco.
-// 17/11/2026: o painel também rola até o "Reembolso ao cliente" (o atalho da faixa).
-const painelPedidoRef = ref<{ mostrarDevolucao: (id: string) => Promise<void>; mostrarReembolso: () => Promise<void> } | null>(null)
+const painelPedidoRef = ref<{ mostrarDevolucao: (id: string) => Promise<void> } | null>(null)
 async function verDevolucaoNoPedido(id: string) {
   if (!pedidoVisivel.value) alternarPedido()
   await nextTick()
@@ -2958,19 +2909,6 @@ const semPainelDePedido = computed(() => !!canalExterno.value || ehZap.value)
 // fechar, não lida) do que é da loja. Sem um dos lados ele sobraria sozinho.
 const tracoDaBarra = computed(() =>
   !!conversa.value && !conversa.value.somente_leitura && (props.canEdit || naoLidaVisivel.value) && !ehZap.value)
-// O ATALHO DO REEMBOLSO (Novos procedimentos 3/6, 17/11/2026): na faixa da Caixa
-// Humano, quando a triagem marcou "Aprovar fora da plataforma" (Pix, reembolso
-// parcial, "pago a diferença") ou o assunto reembolso. Abre o painel (se fechado) na
-// aba Pedido e rola até o "Reembolso ao cliente": o mesmo caminho do "ver no pedido".
-const atalhoReembolso = computed(() => {
-  const c = conversa.value
-  return !!c && !c.id.startsWith('ig:') && !semPainelDePedido.value && pedeReembolso(c.humano)
-})
-async function verReembolsoNoPedido() {
-  if (!pedidoVisivel.value) alternarPedido()
-  await nextTick()
-  await painelPedidoRef.value?.mostrarReembolso()
-}
 // O cartão do topo, aberto (padrão) ou recolhido. Recolher só esconde
 // (v-show): o texto que estava sendo escrito na resposta não se perde.
 const cartaoExternoAberto = ref(true)
@@ -3074,52 +3012,10 @@ function atualizarTudo() {
   void reclamacaoRef.value?.carregar()
   void avaliacaoRef.value?.carregar()
   void carregarAbas(props.conversaId)
-  void carregarGarantia(props.conversaId)
 }
 // M-893: como o polling, a conversa escondida ou no meio de um envio não se relê.
 watch(() => props.atualizarTique, () => { if (props.conversaId && props.ativa !== false && !enviando.value) atualizarTudo() })
 
-// ─── Garantia Uranyx (07/10/2026) ───────────────────────────────────────────
-// GET /api/garantias/conversa/{id}: as garantias do CPF/pedido desta
-// conversa, os vínculos já feitos e o alerta de CPF sem garantia (o CPF fica
-// no servidor). Vai para o bloco do painel Pedido; o "Vincular à garantia"
-// (modal GarantiaVincular, aqui porque precisa das mensagens) abre pelo
-// bloco ou pelo botão do cabeçalho. Quem pode é a permissão da garantia
-// ("Registrar atendimento"), não o `canEdit` da caixa: quem só lê o
-// Atendimento também vincula. O Direct do Instagram (`ig:`) não vincula.
-const garantiaAcesso = useGarantiaAcesso()
-const garantiaSituacao = ref<SituacaoConversa | null>(null)
-const garantiaCarregando = ref(false)
-const garantiaErro = ref<string | null>(null)
-const vincularAberto = ref(false)
-let geracaoGarantia = 0
-async function carregarGarantia(id: string) {
-  if (!id || id.startsWith('ig:') || !garantiaAcesso.value.ve) {
-    garantiaSituacao.value = null
-    return
-  }
-  const g = ++geracaoGarantia
-  garantiaCarregando.value = true
-  try {
-    const r = await api<SituacaoConversa>(`/api/garantias/conversa/${encodeURIComponent(id)}`)
-    if (g !== geracaoGarantia || id !== props.conversaId) return
-    garantiaSituacao.value = r
-    garantiaErro.value = null
-  } catch (e: any) {
-    if (g !== geracaoGarantia || id !== props.conversaId) return
-    // 404 sem código = a rota ainda não está no servidor: o bloco some quieto.
-    const semRota = statusDoErro(e) === 404 && !e?.data?.detail?.code
-    garantiaErro.value = semRota ? null : errosDaGarantia(e).geral || 'Não consegui ler a garantia agora.'
-  } finally {
-    if (g === geracaoGarantia) garantiaCarregando.value = false
-  }
-}
-const podeVincularGarantia = computed(() => garantiaAcesso.value.registra && !!conversa.value && !conversa.value.id.startsWith('ig:'))
-function aoVincularGarantia(a: AtendimentoDaGarantia) {
-  vincularAberto.value = false
-  toasts.success(`Vinculado à garantia #${a.garantia_id}`, `${rotuloDoTipo(a.tipo_problema)} · ${a.cobertura_rotulo}`)
-  void carregarGarantia(props.conversaId)
-}
 // Aguardando Cancelamento (item 4): a faixa lê o MESMO bloco do painel — o
 // porquê do 83955 e se pode falar em cancelamento. null fora de 83955.
 const agCancelamento = computed(() => {
@@ -3956,10 +3852,6 @@ watch(() => props.conversaId, (novo, velho) => {
   // guardada no AtendimentoNota (por conversa).
   painelDados.value = null
   painelErro.value = null
-  // A garantia também (e o modal de vínculo fecha).
-  garantiaSituacao.value = null
-  garantiaErro.value = null
-  vincularAberto.value = false
   // O cartão da reclamação relê sozinho (watch do conversaId dele).
   reclamacoesDados.value = null
   reclamacoesQtd.value = 0
@@ -3991,7 +3883,6 @@ watch(() => props.conversaId, (novo, velho) => {
     void carregarPainel(novo)
     esperarAbas(novo)
     void carregarAbas(novo)
-    void carregarGarantia(novo)
   }
 }, { immediate: true })
 </script>
@@ -4269,17 +4160,6 @@ watch(() => props.conversaId, (novo, velho) => {
             data-faixa-humano-resumo
             @click="alternarCaixaHumano"
           >{{ resumoHumano(conversa.humano) }}</span>
-          <!-- Reembolso fora da plataforma (3/6, 17/11/2026): abre a aba Pedido no bloco. -->
-          <button
-            v-if="atalhoReembolso"
-            type="button"
-            class="ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1 underline hover:bg-amber-500/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-            title="abre a aba Pedido no bloco Reembolso ao cliente (lançar o reembolso pelo pedido)"
-            data-atalho-reembolso
-            @click="verReembolsoNoPedido"
-          >
-            <HandCoins class="size-3.5" aria-hidden="true" /> lançar reembolso
-          </button>
         </div>
         <!-- faixas: bloqueio, janela, fechada, não precisa, Ag. cancelamento -->
         <!-- Conversa da reclamação/mediação (canal 'reclamacao'). Desde 28/10/2026
@@ -5314,44 +5194,21 @@ watch(() => props.conversaId, (novo, velho) => {
         :conversa="detalhe.conversa"
         :contexto="detalhe.contexto"
         :pedido-mkt="pedidoMkt"
-        :produto="produtoAnuncio"
-        :produtos-conversa="produtosConversa"
         :can-edit="canEdit"
-        :cliente="cliente"
         :leitura-ativa="flags?.leitura_ativa !== false"
         :atualizavel="detalhe.pedido_atualizavel ?? null"
         :painel="painelDados"
         :painel-carregando="painelCarregando"
         :painel-erro="painelErro"
-        :avaliacoes="avaliacoesDados"
         :reclamacoes="reclamacoesDados"
-        :garantia="garantiaSituacao"
-        :garantia-carregando="garantiaCarregando"
-        :garantia-erro="garantiaErro"
-        :garantia-acesso="garantiaAcesso"
         :emails-sinal="emailsSinal"
-        :termo-busca="termoBusca"
-        @vincular-garantia="vincularAberto = true"
-        @recarregar-garantia="carregarGarantia(detalhe!.conversa.id)"
         @fechar="alternarPedido"
         @atualizado="aoAtualizarPedido"
-        @ir-para="irPara"
         @abrir-imagem="abrirImagem"
         @devolucao-respondida="aoResponderDevolucao"
         @recarregar-painel="(atualizar: boolean) => carregarPainel(detalhe!.conversa.id, atualizar)"
       />
     </aside>
-
-    <!-- Vincular à garantia (§5.1) -->
-    <GarantiaVincular
-      v-if="vincularAberto && detalhe && podeVincularGarantia"
-      :key="detalhe.conversa.id"
-      :conversa="detalhe.conversa"
-      :mensagens="detalhe.mensagens"
-      :situacao="garantiaSituacao"
-      @fechar="vincularAberto = false"
-      @vinculado="aoVincularGarantia"
-    />
 
     <!-- foto do cliente, grande -->
     <div

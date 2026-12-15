@@ -2,9 +2,9 @@
 // Bloco "Garantia Uranyx" do painel Pedido da conversa (07/10/2026).
 // GET /api/garantias/conversa/{id} (quem busca é a conversa): as garantias do
 // CPF/pedido da conversa, os atendimentos desta conversa já vinculados e o
-// alerta de CPF sem garantia (§5.3) — o CPF nunca vem para a tela. O botão
-// "Vincular à garantia" só aparece para quem tem "Registrar atendimento" e
-// NÃO depende da trava de só leitura do Atendimento.
+// alerta de CPF sem garantia (§5.3) — o CPF nunca vem para a tela. Só leitura:
+// o "Vincular à garantia" saiu (M-884, 14/12/2026), a garantia é aberta pelo
+// cliente no formulário do site.
 // Garantia × SAC (revisão 06/11/2026): a linha das garantias usa o status e o
 // fim ÚNICO do painel (o prazo do produto na Tabela de Preços › Produtos) —
 // "garantia até …" ou "prazo não cadastrado", sem os dois prazos antigos, que
@@ -17,17 +17,14 @@ const props = defineProps<{
   situacao: SituacaoConversa | null
   carregando?: boolean
   erro?: string | null
-  // garantias_atendimento.edit
-  podeVincular: boolean
 }>()
 const emit = defineEmits<{
-  (e: 'vincular'): void
   (e: 'recarregar'): void
 }>()
 
 const s = computed(() => props.situacao)
-// Sem nada a mostrar e sem poder vincular: o bloco nem aparece.
-const visivel = computed(() => props.podeVincular || !!props.erro || !!(s.value && (s.value.garantias.length || s.value.alerta_cpf_sem_garantia || s.value.vinculos.length)))
+// Sem nada a mostrar, o bloco nem aparece.
+const visivel = computed(() => !!props.erro || !!(s.value && (s.value.garantias.length || s.value.alerta_cpf_sem_garantia || s.value.vinculos.length)))
 const semGarantia = computed(() => {
   const x = s.value
   if (!x) return ''
@@ -50,7 +47,6 @@ const semGarantia = computed(() => {
     </div>
 
     <p v-if="erro" class="text-xs text-red-600 dark:text-red-400">{{ erro }}</p>
-    <p v-else-if="carregando && !s" class="text-xs text-muted-foreground">procurando a garantia…</p>
 
     <template v-if="s">
       <!-- §5.3: atendimento sobre CPF sem garantia → alerta para o atendente -->
@@ -95,9 +91,5 @@ const semGarantia = computed(() => {
         </div>
       </div>
     </template>
-
-    <Button v-if="podeVincular" type="button" size="sm" variant="outline" class="h-8 w-full text-xs" data-vincular-garantia-botao @click="emit('vincular')">
-      <ShieldCheck class="mr-1 size-3.5" /> Vincular à garantia
-    </Button>
   </section>
 </template>
