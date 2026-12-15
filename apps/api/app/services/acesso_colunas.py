@@ -140,9 +140,10 @@ _PEDIDOS = Tabela(
     chave="pedidos",
     tela="erp_pedidos",
     nome="Pedidos",
-    # M-785 e M-786 (11/12/2026): na ordem dos 5 grupos do Layout da tela (Pedido, Estoque,
-    # Logística, Envio, Devolução). Entrou a Plataforma (só o símbolo, antes da Conta); saíram o
-    # Número (o número do sistema antigo) e o Rastreamento, que a tela não tem mais.
+    # M-785 e M-786 (11/12/2026): na ordem dos grupos do Layout da tela (são 6 desde a M-911, de
+    # 15/12/2026: Pedido, Estoque, Logística, Envio, Devolução, Problemas). Entrou a Plataforma (só
+    # o símbolo, antes da Conta); saíram o Número (o número do sistema antigo) e o Rastreamento,
+    # que a tela não tem mais.
     colunas=(
         Coluna("data", "Data"),
         Coluna("cliente", "Cliente", campos=("buyer",)),
@@ -167,17 +168,17 @@ _PEDIDOS = Tabela(
         Coluna("tag_envio", "Tag de envio"),
         Coluna("video_envio", "Vídeo envio"),
         Coluna("impressao", "Impressão"),
+        Coluna("video_devolucao", "Vídeo devolução"),
+        # M-836 (13/12/2026, Devolução → Pedidos, parte D): o botão Iniciar da devolução no pedido
+        # em Aguardando Devolução (só para quem pode mudar a situação) ou a data da devolução
+        # salva. Fica fora das colunas de trabalho do estoque (COLUNAS_DO_ESTOQUE não muda).
+        Coluna("devolucao", "Devolução"),
         # 14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também"): a soma
         # dos reembolsos do pedido, que abre a janela "Reembolsos do pedido". A tela só a mostra a
         # quem tem a subaba Reembolsos (o Reembolso "ver" dos grupos); a soma vem de rota própria
         # (routers/pedido_reembolso.py), na cerca da equipe.
         Coluna("reembolso", "Reembolso"),
         Coluna("chamado", "Chamado"),
-        Coluna("video_devolucao", "Vídeo devolução"),
-        # M-836 (13/12/2026, Devolução → Pedidos, parte D): o botão Iniciar da devolução no pedido
-        # em Aguardando Devolução (só para quem pode mudar a situação) ou a data da devolução
-        # salva. Fica fora das colunas de trabalho do estoque (COLUNAS_DO_ESTOQUE não muda).
-        Coluna("devolucao", "Devolução"),
     ),
 )
 

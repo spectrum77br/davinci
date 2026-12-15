@@ -194,12 +194,14 @@ function pvReplyText(d,fallback){
 // Caixinha e Pedido marketplace sempre (fixos ao rolar para o lado; 30/11/2026: o pedido é o da conta, é
 // ele que abre o painel). As outras com a largura do pedido (a mesma do .pv-col-<chave> do bling-layout.css).
 // As chaves são as do Excel (contrato §7.2).
-// M-786 (11/12/2026, prévia aprovada pelo dono com fotos): as colunas em 5 GRUPOS, na ordem do menu Layout e da
-// tabela (o grupo é o 5º campo de cada coluna). A ordem dos grupos é fixa; dentro do grupo a pessoa arruma
-// (PV_ORDEM, abaixo). Saíram a coluna Número (o número do sistema antigo, que não é mais usado: o dado segue no
-// pedido e a busca por ele não muda) e a Rastreamento (com o selo "Ler na conta" e o filtro "Com código / Sem
+// M-786 (11/12/2026, prévia aprovada pelo dono com fotos): as colunas em GRUPOS, na ordem do menu Layout e da
+// tabela (o grupo é o 5º campo de cada coluna). M-911 (15/12/2026, Prévia 163, parte D de 6, aprovada pelo dono): são
+// 6; o último é Problemas, com Reembolso e Chamado, e a coluna Estoque saiu da tela (Quantidade continua). O
+// "estoque" salvo no Layout de alguém é ignorado, como qualquer chave que não existe mais.
+// A ordem dos grupos é fixa; dentro do grupo a pessoa arruma (PV_ORDEM, abaixo). Na M-786 saíram a coluna Número
+// (o número do sistema antigo, que não é mais usado: o dado segue no pedido e a busca por ele não muda) e a Rastreamento (com o selo "Ler na conta" e o filtro "Com código / Sem
 // código"; o código de rastreio continua guardado). A coluna Logística passou a se chamar Monitorar.
-const PV_GRUPOS=[['pedido','Pedido'],['estoque','Estoque'],['logistica','Logística'],['envio','Envio'],['devolucao','Devolução']].map(([id,nome])=>({id,nome}));
+const PV_GRUPOS=[['pedido','Pedido'],['estoque','Estoque'],['logistica','Logística'],['envio','Envio'],['devolucao','Devolução'],['problemas','Problemas']].map(([id,nome])=>({id,nome}));
 const pvColumns=[
  // ── Pedido
  ['data','Data',88,'','pedido'],['cliente','Cliente',210,'','pedido'],['cep','CEP',90,'','pedido'],
@@ -211,7 +213,7 @@ const pvColumns=[
  // Qtd (08/12/2026, Marco, ao lado do QTD do Controle de Estoque: "a qtd também poderia ser um desses"): a
  // quantidade de cada item, linha a linha com Descrição e Código; o cabeçalho ordena pela soma da venda.
  // "Quantidade" por extenso no Layout e no Excel; "Qtd" só no cabeçalho da lista (Marco, 08/12/2026).
- ['produtos','Descrição',300,'','estoque'],['sku','Código',170,'','estoque'],['qtd','Quantidade',64,'Qtd','estoque'],['estoque','Estoque',84,'','estoque'],
+ ['produtos','Descrição',300,'','estoque'],['sku','Código',170,'','estoque'],['qtd','Quantidade',64,'Qtd','estoque'],
  ['produtos_categoria','Produtos categoria',130,'','estoque'],['categoria_venda','Categoria de venda',150,'','estoque'],
  ['produtos_condicoes','Produtos condições',130,'','estoque'],['centro_custo','Centro de custo',130,'','estoque'],
  // ── Logística
@@ -259,15 +261,17 @@ const pvColumns=[
  // (fora de PV_CONSULTA): a leitura pede a permissão Notas fiscais "ver" no DaVinci.
  ['nota','Nota',112,'','envio'],
  // ── Devolução
- // M-696 (Prévia 130, Parte D, aprovada pelo dono em 09/12/2026: "Crie uma coluna reembolso em pedidos e vamos
- // colocar esse custo em reembolso"): "Reembolso" é a palavra do dono. Já ligada; vai ao Excel como número. Só
- // mostra (pvReembolsoEnsure, abaixo) e não entra em conta nenhuma (Total, margem, relatórios). Não é o
- // "Reembolso cliente" nem o "Reembolso (R$)" da Prévia 123, que são outras colunas.
- ['reembolso','Reembolso',96,'','devolucao'],['chamado','Chamado',104,'','devolucao'],['video_devolucao','Vídeo devolução',116,'','devolucao'],
+ ['video_devolucao','Vídeo devolução',116,'','devolucao'],
  // M-836 (Devolução → Pedidos, parte D de 8, prévia aprovada pelo dono em 13/12/2026): "Devolução", depois do Vídeo
  // devolução: o botão amarelo "Iniciar" no pedido em Aguardando Devolução (para quem pode mudar a situação), a data da
  // devolução salva, ou "—". Ligada por padrão e só da tela (pedidos2-devolucao.js: a célula e a janela).
  ['devolucao','Devolução',104,'','devolucao'],
+ // ── Problemas (M-911)
+ // M-696 (Prévia 130, Parte D, aprovada pelo dono em 09/12/2026: "Crie uma coluna reembolso em pedidos e vamos
+ // colocar esse custo em reembolso"): "Reembolso" é a palavra do dono. Já ligada; vai ao Excel como número. Só
+ // mostra (pvReembolsoEnsure, abaixo) e não entra em conta nenhuma (Total, margem, relatórios). Não é o
+ // "Reembolso cliente" nem o "Reembolso (R$)" da Prévia 123, que são outras colunas.
+ ['reembolso','Reembolso',96,'','problemas'],['chamado','Chamado',104,'','problemas'],
 ].map(([key,label,width,head,grupo])=>({key,label,width,head:head||label,grupo}));
 const PV_PICK_COL=34,PV_NUMBER_COL=214;
 const pvDefault=new Set(['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','plataforma','conta','imprimir','devolucao']);
@@ -1287,7 +1291,6 @@ function pvCell(c,s,key){
   case 'produtos':return pvLines(s,pvProdutoText,{kitTip:'anuncio',cls:'desc-inteira'});
   case 'sku':return pvLines(s,i=>i.sku||pvDash,{cls:'pv-mono',kitTip:true});
   case 'qtd':return pvLines(s,i=>i.quantidade||pvDash,{kitTip:true});
-  case 'estoque':return pvLines(s,i=>qty(i.estoque),{kitTip:true});
   case 'categoria_venda':return pvLines(s,i=>pvCategoriaVenda(i.sku)||pvDash);
   case 'produtos_categoria':return pvLines(s,i=>i.categoria||pvDash);
   case 'produtos_condicoes':return pvLines(s,i=>pvCondicoes(i.sku).join(', ')||pvDash);

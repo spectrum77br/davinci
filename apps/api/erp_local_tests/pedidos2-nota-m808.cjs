@@ -76,7 +76,7 @@ test('M-808: Layout › Envio has "Nota" right after Impressão, off at first (n
  const grupo=[...e.layout().querySelectorAll('[data-pv-layout-row]')].map(r=>[r.dataset.pvLayoutRow,r.querySelector('input').checked]);
  const envio=grupo.map(([k])=>k);
  assert.equal(envio.indexOf('nota'),envio.indexOf('impressao')+1,'logo depois de Impressão');
- assert.equal(envio.indexOf('nota')+1,envio.indexOf('reembolso'),'a última do grupo Envio (o Reembolso abre o Devolução)');
+ assert.equal(envio.indexOf('nota')+1,envio.indexOf('video_devolucao'),'a última do grupo Envio (o Vídeo devolução abre o Devolução: M-911)');
  assert.deepEqual(grupo.find(([k])=>k==='nota'),['nota',false],'começa desmarcada');
  assert.equal(e.layout().querySelector('[data-pv-layout-row="nota"]').textContent.includes('Nota'),true);
  assert.ok(!e.headers().includes('Nota'));assert.equal(e.leituras().length,0,'desligada, nada é lido');

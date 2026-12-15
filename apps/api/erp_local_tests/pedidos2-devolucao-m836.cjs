@@ -116,8 +116,9 @@ async function setup(opts={}){
 // ─── D: a coluna ─────────────────────────────────────────────────────────────────────────────────
 test('M-836: the Devolução column comes after Vídeo devolução — "Iniciar" (yellow) only in Aguardando Devolução for who can change the situation, the date of the saved devolução, "—" elsewhere; without the right, "—" with the hint',async()=>{
  const e=await setup();
- // Ligada por padrão, a última (o Vídeo devolução, antes dela no grupo Devolução do Layout, nasce desligado).
- assert.equal(e.headers().at(-1),'Devolução');
+ // Ligada por padrão, a última do grupo Devolução (o Vídeo devolução, antes dela, nasce desligado); depois dela só o
+ // Reembolso, do grupo Problemas (M-911).
+ assert.deepEqual(e.headers().slice(-2),['Devolução','Reembolso']);
  e.d.querySelector('[data-pv-menu="layout"]').click();await settle(3);
  const linhas=[...e.d.querySelectorAll('[data-pv-layout-row]')].map(r=>r.dataset.pvLayoutRow);
  assert.equal(linhas[linhas.indexOf('video_devolucao')+1],'devolucao');
