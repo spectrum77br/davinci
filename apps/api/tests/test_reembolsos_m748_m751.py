@@ -1262,7 +1262,8 @@ async def test_digitar_o_cnpj_nao_grava_a_chave_no_fornecedor_que_ja_existe(
     antes = await _cadastro(db)
     r = await client.post(ROTA, json=_corpo(base, observacoes="x", conta=_conta("Maria")))
     assert (r.status_code, r.json()["detail"]["code"]) == (409, "dados_diferentes")
-    assert "Fábrica Exemplo" not in r.text, "não diz de quem é o CPF / CNPJ"
+    # Quem tem a lista de fornecedores fica sabendo qual escolher; a equipe, não (o teste de cima).
+    assert "Fábrica Exemplo" in r.json()["detail"]["mensagem"]
     assert (await _cadastro(db), await _contagens(db)) == (antes, (0, 0, 1))
 
     # Pela lista, o administrador completa; a 2ª janela, aberta antes, não troca a chave por cima.
@@ -1275,6 +1276,12 @@ async def test_digitar_o_cnpj_nao_grava_a_chave_no_fornecedor_que_ja_existe(
     r = await client.post(ROTA, json=pela_lista("outra@exemplo.com"))
     assert (r.status_code, r.json()["detail"]["code"]) == (409, "dados_diferentes")
     assert (await _cadastro(db))[2:] == ("pix", "certa@exemplo.com")
+    # Nem o CPF / CNPJ: a mesma chave com outro documento também é recusada.
+    outro_doc = pela_lista("certa@exemplo.com")
+    outro_doc["conta"]["pagamento"]["documento"] = "111.444.777-35"
+    r = await client.post(ROTA, json=outro_doc)
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "dados_diferentes")
+    assert (await _cadastro(db))[1] == "52998224725"
 
 
 async def test_o_mesmo_envio_repetido_nao_lanca_a_conta_duas_vezes(client, db, harry, base):
@@ -1298,6 +1305,39 @@ async def test_o_mesmo_envio_repetido_nao_lanca_a_conta_duas_vezes(client, db, h
     # A recusa não gasta a chave: corrigido o que faltava, o envio entra.
     assert (await envia("envio-0003", observacoes=" ")).status_code == 422
     assert (await envia("envio-0003")).status_code == 201
+    assert await _contagens(db) == (3, 3, 1)
+    # A conta estornada entre os dois envios: o reembolso continua lá e não entra outro.
+    um = (await envia("envio-0003")).json()
+    assert (await client.delete(f"{ROTA}/{um['id']}/conta")).status_code == 200
+    r = await envia("envio-0003")
+    assert (r.status_code, r.json()["id"], r.json()["estado"]) == (201, um["id"], "gerar")
+    assert "estornada" in r.json()["aviso"]
+    assert await _contagens(db) == (3, 2, 1)
+    # O que entra sem conta a receber também não se repete.
+    entra = {"valor": "25,00", "conta": {"vencimento": regras.hoje().isoformat()}}
+    pares = [(await envia("envio-0004", **entra)).json()["id"] for _ in range(2)]
+    assert pares[0] == pares[1]
+    assert await _contagens(db) == (4, 2, 1)
+
+
+async def test_o_envio_repetido_nao_vira_outro_evento_no_historico(
+    client, db, make_user, base, monkeypatch
+):
+    from tests.test_historico import _eventos, _logar
+
+    # Com o login de verdade: é ele que diz ao Histórico quem é a pessoa.
+    eu = await make_user(role=UserRole.ADMIN)
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({eu.email}))
+    _logar(client, eu)
+    corpo = _corpo(base, observacoes="x", conta=_conta())
+    for _ in range(2):
+        r = await client.post(ROTA, json=corpo, headers={"Idempotency-Key": "envio-0001"})
+        assert r.status_code == 201, r.text
+    [evento] = await _eventos(db)
+    assert (evento.acao, evento.corpo) == (
+        "incluiu um reembolso (Pedidos › Reembolsos)",
+        None,
+    )
 
 
 @pytest.mark.parametrize("dia", ["0026-12-15", "2206-12-15"])
@@ -1312,8 +1352,13 @@ async def test_o_vencimento_com_o_ano_errado_e_recusado(client, db, harry, base,
     assert await _contagens(db) == (0, 0, 0)
 
 
-def test_o_cpf_e_a_chave_do_cliente_nao_ficam_no_corpo_do_historico():
+def test_o_cpf_e_a_chave_do_cliente_nao_ficam_no_historico_nem_no_sentry():
     from app.historico.nomes import SEM_CORPO
+    from app.services.sentry import _sem_query_com_segredo
+
+    for url in (ROTA, f"{ROTA}/123/conta"):
+        evento = {"request": {"url": f"http://x{url}", "data": {"conta": {"pagamento": "1"}}}}
+        assert "data" not in _sem_query_com_segredo(evento)["request"], url
 
     assert SEM_CORPO.search(ROTA)
     assert SEM_CORPO.search(f"{ROTA}/6d4422ee-0005-457f-beed-3e07b3c2a102/conta")
@@ -1386,6 +1431,12 @@ def test_o_mesmo_pagamento_escrito_de_outro_jeito():
         # A agência 0001 é a de todos os bancos digitais: o nome do banco também conta.
         (banco("Inter", "0001", "12345-6"), banco("Banco ÍNTER", "1", "12345-6"), True),
         (banco("Inter", "0001", "12345-6"), banco("Nubank", "0001", "12345-6"), False),
+        (banco("Inter", "0001-9", "12345-6"), banco("C6 Bank", "0001-9", "12345-6"), False),
+        (banco("Inter", "0001-9", "12345-6"), banco("Inter", "0001", "12345-6"), True),
+        (banco("Nu Pagamentos S.A.", "0001", "12345-6"), banco("Nubank", "1", "123456"), True),
+        (banco("PagSeguro", "0001", "12345-6"), banco("PagBank", "0001", "12345-6"), True),
+        (banco("BB", "1234-5", "12345-6"), banco("Banco do Brasil", "1234", "12345-6"), True),
+        (banco("BB", "1234-5", "12345-6"), banco("Banco do Brasil", "12345", "12345-6"), True),
     ):
         agente = FinanceiroAgente(papel="fornecedor", nome="X", **gravado)
         assert regras.mesmo_pagamento(agente, digitado) is igual, (gravado, digitado)

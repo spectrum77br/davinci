@@ -1047,8 +1047,8 @@ function pvConsultaErro(r,d){
  return det&&typeof det==='object'&&typeof det.message==='string'&&det.message||'Não foi possível ler os pedidos agora.';
 }
 // Lê de novo a lista e o que o DaVinci guarda dos pedidos da página (o Atualizar e a releitura de cada minuto).
-// 10/12/2026 (revisão): o Atualizar também lê de novo o Status/Envio e o Chamado da página.
-function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvChamados={...pvChamados,from:''};if(typeof pvCorteReler==='function')pvCorteReler();loadStoreSales();if(desenhar)pvRender();}
+// 10/12/2026 (revisão): o Atualizar também lê de novo o Status/Envio e o Chamado da página; 15/12/2026, o Reembolso.
+function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvReemb={...pvReemb,key:''};pvChamados={...pvChamados,from:''};if(typeof pvCorteReler==='function')pvCorteReler();loadStoreSales();if(desenhar)pvRender();}
 function pvRetry(){
  if(pvLoad.key==='regras')pvRulesEnsure({force:true});
  if(pvLoad.key==='chamados')pvChamadosEnsure({force:true});

@@ -398,7 +398,7 @@ test('15/12 review: the door of the teams — with the Controle de Estoque the R
  assert.equal(await vazio({me:SO_PEDIDOS}),null,'sem o Reembolso');
 });
 
-test('15/12 review: the answer lost on the way — the window says it may have been recorded and the same send goes with the same key (DaVinci gives back the first); answered, the key is dropped, so an equal reimbursement on purpose is another one; without an account to receive there is no key',async()=>{
+test('15/12 review: the answer lost on the way — the window says it may have been recorded and the same send goes with the same key (DaVinci gives back the first); answered, the key is dropped, so an equal reimbursement on purpose is another one; the one without an account to receive has a key too',async()=>{
  const e=await setup();await e.entrar();await e.click('[data-pr-pedido="2000016301250687"]');
  const j=e.janela('pr-pedido'),chaves=[],real=e.w.fetch;let cai=null;
  e.w.fetch=async(u,o)=>{const post=String(u).endsWith(ROTA)&&o?.method==='POST';if(post)chaves.push(o.headers['Idempotency-Key']);if(post&&cai==='rede')throw new Error('rede');if(post&&cai)return {ok:false,status:cai,json:async()=>({})};return real(u,o);};
@@ -413,7 +413,56 @@ test('15/12 review: the answer lost on the way — the window says it may have b
  await e.click(j.querySelector('[data-pr-cancelar]'));
  e.r.doPedido.recebe_de=null;await e.click('[data-pr-pedido="261130KQCTTCRB"]');
  const k=e.janela('pr-pedido');await e.poe(k,'sentido','entra');await e.poe(k,'valor','5');await e.poe(k,'observacoes','x');await e.ir(k);
- assert.equal(chaves.length,7);assert.equal(chaves[6],undefined);
+ assert.equal(chaves.length,7);assert.ok(chaves[6]);
+});
+
+test('15/12 second review: without an answer, the window and the list behind read again and show what was recorded; the fields are locked while it sends; the notice stays when a field changes; another body first shows the list of now and only goes on the second click; the Estoque screen clearing the session storage does not change the key',async()=>{
+ const e=await setup();await e.entrar();await e.click('[data-pr-pedido="2000016301250687"]');
+ const j=e.janela('pr-pedido'),chaves=[],real=e.w.fetch;let cai=false,travado=null;
+ const linhas=()=>j.querySelectorAll('.pr-tabela tbody tr').length,lista=()=>e.calls(ROTA,'GET').length;
+ e.w.fetch=async(u,o)=>{
+  if(!(String(u).endsWith(ROTA)&&o?.method==='POST'))return real(u,o);
+  chaves.push(o.headers['Idempotency-Key']);travado=j.querySelector('[data-pr-bloco="incluir"]').disabled;
+  if(!cai)return real(u,o);
+  await real(u,o);throw new Error('rede');
+ };
+ const antes=linhas(),lidas=lista();
+ await e.poe(j,'agente','f-1');await e.poe(j,'valor','50');await e.poe(j,'observacoes','x');
+ cai=true;await e.ir(j);
+ assert.equal(travado,true,'enviando, os campos ficam travados');assert.equal(j.querySelector('[data-pr-bloco="incluir"]').disabled,false);
+ assert.match(e.erro(j),/^Pode ter sido gravado/);assert.equal(linhas(),antes+1,'a linha gravada aparece na janela');assert.equal(lista(),lidas+1,'e a lista de trás é relida');
+ assert.equal(e.campo(j,'valor').value,'50','o que foi digitado fica');
+ // O quadro do Estoque limpa o sessionStorage: o mesmo envio continua com a mesma chave.
+ e.w.sessionStorage.clear();await e.ir(j);assert.equal(chaves.length,2);assert.equal(chaves[1],chaves[0]);
+ // Mudou algo: o aviso fica, e o 1º clique só mostra a lista de agora.
+ await e.poe(j,'agente','');assert.match(e.erro(j),/^Pode ter sido gravado/);
+ await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','c@exemplo.com');
+ cai=false;await e.ir(j);assert.equal(chaves.length,2,'nada foi mandado');
+ assert.equal(e.erro(j),'O envio anterior pode ter sido gravado: confira a lista acima. Se ele não está lá, clique em Incluir de novo.');
+ await e.ir(j);assert.equal(chaves.length,3);assert.notEqual(chaves[2],chaves[0]);assert.equal(e.erro(j),'');
+});
+
+test('15/12 second review: the supplier completed in the step "Gerar conta" is no longer asked for the payment data in the form; the registry that fails to read again keeps the list of before; Estornar with the reading failing says it was done',async()=>{
+ const e=await setup({itens:[item('r1',{centro:'Mala',pedido:'2000016301250687',valor:-10}),item('r9',{centro:'Mala',pedido:'2000016301250687',valor:-20})]});await e.entrar();
+ await e.click('[data-pr-pedido="2000016301250687"]');const j=e.janela('pr-pedido');
+ await e.poe(j,'agente','f-2');assert.ok(e.campo(j,'chave_pix'));
+ await e.click(j.querySelector('[data-pr-gerar-um="r1"]'));await e.poe(j,'agente','f-2');await e.poe(j,'f.documento','529.982.247-25');await e.poe(j,'f.chave_pix','ze@exemplo.com');
+ e.r.fornecedores.find(f=>f.id==='f-2').com_dados_de_pagamento=true;await e.ir(j);
+ assert.equal(e.campo(j,'agente').value,'f-2');assert.ok(j.querySelector('[data-pr-do-cadastro]'));assert.equal(e.campo(j,'chave_pix'),null);
+ const real=e.w.fetch;let cai='/fornecedores';e.w.fetch=async(u,o)=>{if(cai&&String(u).includes(cai))throw new Error('rede');return real(u,o);};
+ await e.poe(j,'valor','7');await e.poe(j,'observacoes','x');await e.ir(j);
+ await e.poe(j,'agente','f-1');assert.ok(j.querySelector('[data-pr-do-cadastro]'),'a lista de antes continua valendo');
+ cai='/reembolsos/pedido';await e.click(j.querySelector('[data-pr-estornar-um="r9"]'));await e.ir(j);
+ assert.equal(j.querySelector('[data-pr-feito]').textContent,'Reembolso estornado.');
+ assert.equal(j.querySelector('[data-pr-corpo] [role="alert"]').textContent,'Não consegui reler a lista agora: feche e abra de novo.');
+});
+
+test('15/12 second review: the Atualizar of the teams reads the Reembolso column again',async()=>{
+ const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID});
+ const aba=e.d.querySelector('[data-pv-subaba="pedidos"]');if(aba&&!aba.classList.contains('active'))await e.click(aba);
+ const n=()=>e.calls('/api/pedidos-venda/reembolso').length,antes=n();assert.ok(antes>0);
+ await e.click([...e.d.querySelectorAll('#pv-bar button')].find(b=>/Atualizar/.test(b.textContent)));
+ assert.equal(n(),antes+1);
 });
 
 test('15/12 review: changing who receives clears the key of the other one, in the form and in the step; the Fornecedor field stays in place (typing the name in it keeps finding the right one); the registry is read again after each account; recorded and only the reading failed, the window says it was recorded',async()=>{

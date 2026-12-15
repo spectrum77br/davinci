@@ -72,17 +72,22 @@ const prLayoutCheio=()=>prColunas.some(c=>prEscolhida(c.key)===PR_DESLIGADAS.has
 // O erro leva o `detail` do DaVinci (a janela do Incluir precisa das opções de centro de custo da recusa).
 // `escopo` (a janela aberta): o envio leva a chave dele (product-stock.js, actionKey). Se a resposta se perde, repetir o
 // MESMO envio devolve o que já foi gravado, em vez de lançar a conta duas vezes.
+// A chave do envio também fica na memória deste quadro: o quadro do Estoque, na mesma aba, limpa do sessionStorage as
+// chaves das janelas que não são dele. `incerto`: o erro em que pode ter sido gravado (sem resposta ou 5xx).
+const prChaves=new Map();
 async function prPedir(method,url,body,escopo=''){
  let r;
- const assinatura=escopo?davinciSignature(url,body):'',chave=escopo?{'Idempotency-Key':actionKey(assinatura,escopo)}:{};
+ const assinatura=escopo?davinciSignature(url,body):'',guarda=`${escopo}|${assinatura}`;
+ if(escopo&&!prChaves.has(guarda))prChaves.set(guarda,actionKey(assinatura,escopo));
+ const chave=escopo?{'Idempotency-Key':prChaves.get(guarda)}:{};
  try{r=await fetch(url,{method,credentials:'same-origin',headers:{Accept:'application/json',...(body?{'Content-Type':'application/json'}:{}),...chave},...(body?{body:JSON.stringify(body)}:{})});}
- catch(_){throw new Error(escopo?actionUncertain:'Sem resposta do DaVinci. Tente de novo.');}
+ catch(_){throw Object.assign(new Error(escopo?actionUncertain:'Sem resposta do DaVinci. Tente de novo.'),{incerto:true});}
  let d=null;try{d=await r.json();}catch(_){}
  const detalhe=d&&typeof d.detail==='object'&&d.detail?d.detail:null;
- if(escopo&&!actionKeyKeeps(r.status,detalhe?.code))actionKeyDone(assinatura);
+ if(escopo&&!actionKeyKeeps(r.status,detalhe?.code)){prChaves.delete(guarda);actionKeyDone(assinatura);}
  if(r.ok)return d||{};
  const texto=r.status===401?'Sua sessão terminou. Entre de novo no DaVinci.':r.status===403?detalhe?.mensagem||'Você não tem acesso a esta ação.':detalhe?.mensagem||detalhe?.message||davinciErrorText(d,r.status,!!escopo);
- throw Object.assign(new Error(texto),{detalhe,status:r.status});
+ throw Object.assign(new Error(texto),{detalhe,status:r.status,incerto:r.status>=500});
 }
 function prEntrar(){pr={...pr,estado:''};prMenu='';}
 function prCarregar(forcar=false){
@@ -266,7 +271,7 @@ function prJanelaAbrir(id,titulo,c,classe=''){
 // Fecha como as outras janelas do ERP (a "Finalizar manutenção"): solta as chaves do envio e tira a janela.
 function prJanelaFechar(c){
  const d=c.dialog;if(prJanela===c)prJanela=null;
- if(d?.isConnected){actionKeysDrop(d.dataset.idemScope);d.remove();}
+ if(d?.isConnected){const escopo=d.dataset.idemScope;actionKeysDrop(escopo);for(const k of [...prChaves.keys()])if(k.startsWith(`${escopo}|`))prChaves.delete(k);d.remove();}
 }
 function prJanelaErro(c,texto){const p=c.dialog.querySelector('.p2-dialog-error');if(!p)return;p.textContent=texto||'';p.hidden=!texto;}
 function prJanelaDesenhar(c,foco=''){
@@ -359,7 +364,7 @@ function prFormHtml(c,conta){
   const lista=conta?prCampo('Fornecedor',`<select data-pr-campo="agente" data-pr-cadastro>${prOpcoesDoForm(c)}</select>`,'','is-3'):'';
   quem=`<p class="pr-grade-titulo">Quem recebe <small>vai para Contas › Pagar</small></p><div class="pr-grade">${lista}<div class="pr-quem" data-pr-quem>${prQuemHtml(c)}</div></div>`;
  }
- return `<fieldset class="pr-bloco" data-pr-bloco="incluir"><legend>Incluir reembolso</legend>${reembolso}${quem}</fieldset>`;
+ return `<fieldset class="pr-bloco" data-pr-bloco="incluir" ${c.busy?'disabled':''}><legend>Incluir reembolso</legend>${reembolso}${quem}</fieldset>`;
 }
 // Os campos que dependem do Fornecedor: ao trocar, só eles são redesenhados (o seletor fica no lugar, e digitar o nome
 // nele continua achando o certo).
@@ -385,7 +390,7 @@ function prFormCorpo(c){
 }
 // A lista do cadastro (só de quem tem a conta), lida uma vez por janela: serve ao formulário e à etapa "Gerar conta".
 function prLerFornecedores(c){
- c.lendoFornecedores??=prPedir('GET',`${PR_ROTA}/fornecedores`).then(d=>{c.fornecedores=Array.isArray(d.fornecedores)?d.fornecedores:[];}).catch(err=>{c.lendoFornecedores=null;c.fornecedores=[];throw err;});
+ c.lendoFornecedores??=prPedir('GET',`${PR_ROTA}/fornecedores`).then(d=>{c.fornecedores=Array.isArray(d.fornecedores)?d.fornecedores:[];}).catch(err=>{c.lendoFornecedores=null;c.fornecedores??=[];throw err;});
  return c.lendoFornecedores;
 }
 
@@ -478,7 +483,7 @@ function prLixeiraAbrir(){
 // (`abrir`), e o + Incluir, com o pedido que ela acabou de ler (`dados`). O Estornar da última coluna APAGA o reembolso novo
 // ainda sem conta. Esc numa etapa volta para a lista.
 function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
- const c={numero,d:null,lendo:true,erro:'',estornar:null,gerar:null,conta:null,feito:'',fornecedores:null,f:prFormNovo(),
+ const c={numero,d:null,lendo:true,erro:'',estornar:null,gerar:null,conta:null,feito:'',incerto:'',fornecedores:null,f:prFormNovo(),
   // O que a pessoa pode neste pedido: o DaVinci diz na resposta (as equipes de venda não têm a conta).
   pode(){return prPodeDe(c.d)||prPode();},
   item(id){return (c.d?.itens||[]).find(x=>x.id===id)||pr.itens.find(x=>x.id===id)||null;},
@@ -528,10 +533,10 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
    // O fornecedor sem dados de pagamento traz o documento do cadastro para completar. Trocar de pessoa apaga o resto: a
    // chave digitada para uma não pode ir no cadastro da outra.
    if(k==='agente'){
-    Object.assign(c.f,PR_PAGAMENTO_VAZIO,{nome:'',documento:prEscolhidoNoForm(c)?.documento||''});prJanelaErro(c,'');
+    Object.assign(c.f,PR_PAGAMENTO_VAZIO,{nome:'',documento:prEscolhidoNoForm(c)?.documento||''});if(!c.incerto)prJanelaErro(c,'');
     const quem=c.dialog.querySelector('[data-pr-quem]');if(quem)quem.innerHTML=prQuemHtml(c);
    }
-   if(k==='sentido'||k==='forma_pagamento'){prJanelaErro(c,'');prJanelaDesenhar(c,`[data-pr-campo="${k}"]`);}
+   if(k==='sentido'||k==='forma_pagamento'){if(!c.incerto)prJanelaErro(c,'');prJanelaDesenhar(c,`[data-pr-campo="${k}"]`);}
   },
   esc(){if(!c.estornar&&!c.gerar&&!c.conta)return false;c.estornar=null;c.gerar=null;c.conta=null;prJanelaErro(c,'');prJanelaDesenhar(c);return true;},
   async ler(lido=null){
@@ -539,8 +544,17 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
    catch(err){c.d=null;c.erro=err?.message||'';}
    c.lendo=false;
    const titulo=c.dialog.querySelector('h2');if(titulo&&c.d)titulo.textContent=`Reembolsos do pedido ${c.d.pedido?.pedido||c.d.pedido?.numero||c.numero}`;
-   if(c.d&&c.pode().conta&&c.pode().editar)prLerFornecedores(c).then(()=>{const s=c.dialog.querySelector('[data-pr-cadastro]');if(s)s.innerHTML=prOpcoesDoForm(c);}).catch(()=>{}); // só a lista: quem já está digitando não perde o lugar
+   if(c.d&&c.pode().conta&&c.pode().editar)prLerFornecedores(c).then(()=>{
+    // Só a lista: quem já está digitando não perde o lugar. Os campos de baixo mudam só se o escolhido mudou (ganhou os
+    // dados de pagamento na etapa "Gerar conta", ou saiu do cadastro).
+    const s=c.dialog.querySelector('[data-pr-cadastro]'),quem=c.dialog.querySelector('[data-pr-quem]');if(!s)return;
+    const sumiu=!!c.f.agente&&!prEscolhidoNoForm(c);if(sumiu)c.f.agente='';
+    s.innerHTML=prOpcoesDoForm(c);
+    if(quem&&(sumiu||!!quem.querySelector('[data-pr-do-cadastro]')!==!!prEscolhidoNoForm(c)?.com_dados_de_pagamento))quem.innerHTML=prQuemHtml(c);
+   }).catch(()=>{});
   },
+  // Sem saber se gravou: a lista do pedido e a tela de trás mostram o que está no DaVinci (se a leitura falhar, fica a de antes).
+  async reler(){const d=await prLerPedido(c.numero).catch(()=>null);if(d)c.d=d;pr={...pr,estado:''};aoMudar?.();},
   async depois(){await c.ler();prJanelaDesenhar(c);pr={...pr,estado:''};aoMudar?.();},
   // A conta gerada ou estornada: a janela volta para a lista do pedido com o que foi feito escrito nela. Sem a
   // lista (o pedido que o DaVinci não achou, aberto pela subaba), fecha e o aviso fica na tela.
@@ -573,14 +587,18 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
    if(!c.d||!c.pode().editar)return;
    if(c.estornar){
     const id=c.estornar;
-    prJanelaEnviar(c,async()=>{await prPedir('DELETE',`${PR_ROTA}/${encodeURIComponent(id)}`);c.estornar=null;c.feito='';await c.depois();});
+    prJanelaEnviar(c,async()=>{await prPedir('DELETE',`${PR_ROTA}/${encodeURIComponent(id)}`);c.estornar=null;c.feito='Reembolso estornado.';await c.depois();});
     return;
    }
    const corpo=prFormCorpo(c);if(!corpo)return;
+   const envio=JSON.stringify(corpo);
    prJanelaEnviar(c,async()=>{
-    // A chave do envio fica na conta: o que entra sem conta (a plataforma sem Cliente) vai sem ela.
-    const semConta=c.f.sentido==='entra'&&!c.d.pedido?.recebe_de;
-    const novo=await prPedir('POST',PR_ROTA,corpo,semConta?'':c.dialog.dataset.idemScope);
+    // O envio de antes ficou sem resposta e este já é outro: primeiro a lista de agora, para ninguém lançar dois.
+    if(c.incerto&&c.incerto!==envio){c.incerto='';await c.reler();throw new Error('O envio anterior pode ter sido gravado: confira a lista acima. Se ele não está lá, clique em Incluir de novo.');}
+    c.incerto='';
+    let novo;
+    try{novo=await prPedir('POST',PR_ROTA,corpo,c.dialog.dataset.idemScope);}
+    catch(err){if(err.incerto){c.incerto=envio;await c.reler();}throw err;}
     // O reembolso e a conta entraram juntos: o formulário volta vazio e a janela diz o que foi feito.
     c.f=prFormNovo();c.feito=novo?.aviso||'Reembolso incluído.';c.lendoFornecedores=null;message(c.feito);
     await c.depois();c.dialog.scrollTop=0;

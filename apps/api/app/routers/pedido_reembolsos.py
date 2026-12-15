@@ -43,6 +43,7 @@ from app.db import get_session
 from app.deps.auth import require_active_user
 from app.deps.erp import require_erp_pedidos
 from app.deps.team_scope import TeamScope, resolve_team_scope
+from app.historico.contexto import anotar_itens
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.reembolso import Reembolso
@@ -293,14 +294,19 @@ async def incluir(
         )
     antes = await regras.ja_incluido(session, envio) if envio else None
     r, conta, agente = antes or await regras.incluir_com_conta(
-        session, **dados, **body.conta.para_gerar(), envio=envio
+        session, **dados, **body.conta.para_gerar(), envio=envio, inteiro=inteiro
     )
-    aviso = (
-        f"Reembolso incluído: {_aviso_da_conta(conta, agente)}"
-        if conta is not None and agente is not None
-        else "Reembolso incluído sem conta a receber: a plataforma deste pedido não está em"
-        " Cadastros › Financeiro › Cliente."
-    )
+    if conta is not None and agente is not None:
+        aviso = f"Reembolso incluído: {_aviso_da_conta(conta, agente)}"
+    elif r.valor is not None and r.valor < 0:
+        aviso = "Este reembolso já estava incluído, e a conta dele foi estornada depois."
+    else:
+        aviso = (
+            "Reembolso incluído sem conta a receber: a plataforma deste pedido não está em"
+            " Cadastros › Financeiro › Cliente."
+        )
+    if antes is not None:
+        anotar_itens([])  # o envio repetido não mudou nada: sem um 2º evento no Histórico
     item = await _um(session, r)
     await session.commit()
     logger.info(
