@@ -495,8 +495,8 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
     const i=itens.find(x=>x.id===c.estornar),depois=itens.filter(x=>x.id!==c.estornar&&prTem(x.valor)).reduce((n,x)=>n+Number(x.valor),0),resta=itens.some(x=>x.id!==c.estornar&&prTem(x.valor));
     return `<p class="pr-pergunta">O reembolso ainda não foi pago: ele sai do pedido e da subaba Reembolsos. A soma da coluna Reembolso passa a ${resta?esc(prNum(depois)):pvDash}.</p><p class="pr-nota">${esc(i?.situacao||pvDash)} · ${i&&prTem(i.valor)?esc(prNum(i.valor)):pvDash}</p>`;
    }
-   const p=c.pode(),pode=itens.some(i=>i.estado==='gerar');
-   const sub=!p.editar?(itens.length?plural(itens.length,'reembolso','reembolsos'):'Sem reembolso'):itens.length?`${plural(itens.length,'reembolso','reembolsos')} · ${pode?'o novo que não foi pago pode ser estornado':'nada a estornar (só os novos não pagos)'}`:'Sem reembolso: inclua abaixo';
+   const p=c.pode(),pode=itens.some(i=>i.estado==='gerar'),comConta=itens.some(i=>i.estado==='pagar'||i.estado==='receber');
+   const sub=!p.editar?(itens.length?plural(itens.length,'reembolso','reembolsos'):'Sem reembolso'):itens.length?`${plural(itens.length,'reembolso','reembolsos')} · ${pode?'o novo que não foi pago pode ser estornado':comConta?(p.conta?'para desfazer, estorne a conta antes':'para corrigir, peça a um administrador'):'nada a estornar (só os novos não pagos)'}`:'Sem reembolso: inclua abaixo';
    const feito=c.feito?`<p class="pr-nota" data-pr-feito role="status">${esc(c.feito)}</p>`:'';
    const linhas=itens.map(i=>`<tr><td>${esc(i.situacao||pvDash)}</td><td class="pv-right">${prValorHtml(i.valor)}</td>${c.contas(i)}<td>${esc(prObs(i)||pvDash)}</td><td>${c.acao(i)}</td></tr>`).join('');
    const tabela=itens.length?`<table class="pm-fin-tabela pr-tabela"><thead><tr><th>Situação</th><th class="pv-right">Valor</th><th>Contas</th><th>Observações</th><th></th></tr></thead><tbody>${linhas}</tbody><tfoot><tr><td>Soma</td><td class="pv-right">${prValorHtml(itens.some(i=>prTem(i.valor))?c.d.soma:null)}</td><td colspan="3"></td></tr></tfoot></table>`:'';

@@ -318,6 +318,11 @@ test('15/12: the single form — value, due date, reason and who receives (PIX o
  const nova=j.querySelector('.pr-tabela tbody tr');assert.equal(nova.children[2].textContent,'A pagar');assert.equal(nova.children[2].querySelector('button'),null);assert.equal(nova.children[4].textContent,'');
  assert.match(nova.children[2].title||nova.children[2].getAttribute('data-pv-tip')||nova.children[2].outerHTML,/Cliente Exemplo · vencimento 2026-12-20 · para corrigir, peça a um administrador/);
  assert.deepEqual(plain(e.w.__pr.barrados()),[]);
+ // Só com conta aberta: a frase de cima diz o que fazer para corrigir (a equipe pede; quem tem a conta estorna).
+ const so=[item(NOVO_ID(2),{centro:'Celular',pedido:'261130KQCTTCRB',valor:-5,estado:'pagar',contas:'A pagar'})];
+ await e.click(j.querySelector('[data-pr-cancelar]'));e.r.itens=plain(so);
+ assert.equal((await e.pelaLista('261130KQCTTCRB')).querySelector('[data-pr-sub]').textContent,'1 reembolso · para corrigir, peça a um administrador');
+ const a=await setup({itens:so});assert.equal((await a.pelaLista('261130KQCTTCRB')).querySelector('[data-pr-sub]').textContent,'1 reembolso · para desfazer, estorne a conta antes');
 });
 
 test('15/12: the sign — the person says if the money goes out or comes in; a typed minus is accepted going out and questioned coming in; coming in there is no one to pay (the platform pays, or it goes in without an account); a CNPJ goes as company',async()=>{
