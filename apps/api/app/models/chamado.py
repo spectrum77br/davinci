@@ -445,6 +445,41 @@ class ChamadoLeitor(Base, TimestampMixin):
     )
 
 
+class ChamadoProposta(Base, TimestampMixin):
+    """O que o Gerente de Chamados responderia num chamado, sem enviar nem decidir.
+
+    Marco, 14/12/2026: enquanto a IA de Chamado continua respondendo, o gerente novo (OpenBot) lê
+    os mesmos casos e "já marca ali o que responderia e bota no DaVinci". Uma linha por chamado
+    (a proposta nova troca a anterior). Tabela própria de propósito: não é mensagem do chamado,
+    não é análise, não entra em contador, não reacorda o caso e a IA de Chamado não a lê.
+    `ficha` = o veredito da ficha anti-loop do gerente (PARE, ESPERE, MUDE, LIVRE)."""
+
+    __tablename__ = "chamado_propostas"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    chamado_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("chamados.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    cerebro_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("chamados_cerebros.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    cerebro_nome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ficha: Mapped[str | None] = mapped_column(Text, nullable=True)
+    trava: Mapped[str | None] = mapped_column(Text, nullable=True)
+    faria: Mapped[str] = mapped_column(Text, nullable=False)
+    texto: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prova: Mapped[str | None] = mapped_column(Text, nullable=True)
+    por_onde: Mapped[str | None] = mapped_column(Text, nullable=True)
+    diferente: Mapped[str | None] = mapped_column(Text, nullable=True)
+    se_nao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    proxima_olhada: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
 class ChamadoIaRegra(Base, TimestampMixin):
     """Uma regra do manual da IA de Chamado — "quando acontecer isso, faça isso".
 

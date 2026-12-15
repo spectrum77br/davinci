@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import entrar  # noqa: E402
 import ficha_caso  # noqa: E402
+import propor  # noqa: E402
 import tela_fase  # noqa: E402
 
 AGORA = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
@@ -108,7 +109,16 @@ def main() -> None:
     assert p("olhar", "-", "entrada", [])[0] and not p("olhar", "-", "mega", ["https://mega.nz/x"])[0]
     assert not p("ler", "abc", "texto", [])[0] and not p("ler", "abc", "ir", ["https://x"])[0]
     assert p("agir", "abc", "escrever", ["#1", "texto"])[0] and p("agir", "abc", "clicar", ["Enviar"])[0]
-    print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas e 9 do porteiro da tela")
+    # proposta: só os campos da rota, sem vazios; sem `faria` ou com campo estranho não grava
+    limpa = propor.limpar({"pedido_bling": 303842, "ficha": "PARE", "faria": " Esperar até 22/12. ", "texto": ""})
+    assert limpa == {"pedido_bling": "303842", "ficha": "PARE", "faria": "Esperar até 22/12."}, limpa
+    for ruim in ({"pedido_bling": "1"}, {"faria": "Esperar."}, {"pedido_bling": "1", "faria": "Esperar.", "enviar": True}):
+        try:
+            propor.limpar(ruim)
+        except ValueError:
+            continue
+        raise AssertionError(ruim)
+    print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela e 4 da proposta")
 
 
 if __name__ == "__main__":

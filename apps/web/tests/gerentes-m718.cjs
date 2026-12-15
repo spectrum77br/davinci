@@ -231,7 +231,9 @@ async function principal() {
     // M-823: a sub-aba Chamados em cada área — só nas do mapa (a Compras e a Valuation não têm).
     for (const area of Object.keys(G.REGRAS_GERENTE)) {
       const sub = (await montar(admin, { area })).sub.map(([n]) => n)
-      assert.deepEqual(sub, G.temChamados(area) ? ['Tarefas', 'Resumo', 'Chamados'] : ['Tarefas', 'Resumo'], `sub-abas ${area}`)
+      // Marco 14/12/2026: só o Gerente da Chamados tem a sub-aba "Casos", na frente.
+      const esperado = G.temChamados(area) ? ['Tarefas', 'Resumo', 'Chamados'] : ['Tarefas', 'Resumo']
+      assert.deepEqual(sub, area === 'chamados' ? ['Casos', ...esperado] : esperado, `sub-abas ${area}`)
     }
 
     // As sub-abas mudam só a tela (sem rota) e usam os mesmos botões da Vendas.

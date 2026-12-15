@@ -92,6 +92,7 @@ Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. As quatro primeiras s
 | Ferramenta | Para quê |
 |---|---|
 | `ler_casos.py recentes` / `caso` / `manual` | Leitura dos casos, só leitura (fase 0). |
+| `propor.py` | Grava no DaVinci o que você responderia no caso (Pós-venda › Chamados › Gerente › Casos). Não envia nem decide; vale em todas as fases. Campos no `RELATORIO.md`, seção 1b. |
 | `davinci_chamados.py manual` | Regras da equipe e correções ✗. |
 | `davinci_chamados.py pendentes` / `caso` | Trabalho da rodada; um caso com a conversa inteira. |
 | `davinci_chamados.py exemplos` | Casos que já passaram pelo cérebro, com o desfecho. |

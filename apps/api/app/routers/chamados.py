@@ -59,6 +59,7 @@ from app.models import (
     ChamadoLeitor,
     ChamadoMensagem,
     ChamadoPedido,
+    ChamadoProposta,
     ChamadoRevisaoDia,
     DevolucaoAnexo,
     DevolucaoRastreio,
@@ -86,6 +87,7 @@ from app.schemas.chamados import (
     AgentCerebroOut,
     AgentChamadoAnaliseOut,
     AgentExemplosIn,
+    AgentPropostaIn,
     AgentExemplosOut,
     AgentHistoricoIn,
     AgentHistoricoOut,
@@ -4810,6 +4812,44 @@ async def agent_caso(
         )
     ).scalars().all()
     return AgentAnalisarOut(chamados=[await _item_do_cerebro(session, ch) for ch in rows])
+
+
+@agent_router.post("/proposta")
+async def agent_proposta(
+    body: AgentPropostaIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    cerebro: Annotated[_Cerebro, Depends(_cerebro)],
+) -> dict:
+    """14/12/2026 (Marco): o Gerente de Chamados "já marca ali o que responderia e bota no
+    DaVinci". Guarda a proposta do chamado (uma por chamado: a nova troca a anterior) e mais
+    nada: não é mensagem nem análise, não muda o chamado, não reacorda, não avisa ninguém. Por
+    isso vale também para o cérebro desligado (`ligada = false`), que lê e não decide."""
+    dono = _so_cadastrado(cerebro)
+    q = select(Chamado)
+    if body.chamado_id:
+        q = q.where(Chamado.id == body.chamado_id)
+    if body.pedido_bling:
+        q = q.where(Chamado.pedido_bling == body.pedido_bling)
+    if body.chamado:
+        q = q.where(Chamado.chamado == body.chamado)
+    ch = (
+        await session.execute(q.order_by(Chamado.resolvido, Chamado.created_at.desc()).limit(1))
+    ).scalar_one_or_none()
+    if ch is None:
+        raise HTTPException(404, detail={"code": "chamado_nao_encontrado"})
+    campos = body.model_dump(exclude={"pedido_bling", "chamado", "chamado_id"})
+    linha = (
+        await session.execute(select(ChamadoProposta).where(ChamadoProposta.chamado_id == ch.id))
+    ).scalar_one_or_none()
+    if linha is None:
+        linha = ChamadoProposta(chamado_id=ch.id)
+        session.add(linha)
+    for campo, valor in campos.items():
+        setattr(linha, campo, valor)
+    linha.cerebro_id, linha.cerebro_nome = dono.id, dono.nome
+    linha.updated_at = datetime.now(UTC)  # a mesma proposta de novo também conta como "vista agora"
+    await session.commit()
+    return {"ok": True, "chamado_id": str(ch.id), "pedido_bling": ch.pedido_bling}
 
 
 # Quanto do aprendizado vai pra IA em cada passada (as mais novas).

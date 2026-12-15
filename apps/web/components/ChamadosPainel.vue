@@ -387,7 +387,8 @@ function tabDaRota(): AbaChamados {
   return 'chamados'
 }
 const tab = ref<AbaChamados>(tabDaRota())
-const gerenteAba = ref(typeof rota.query.gerente === 'string' ? rota.query.gerente : 'tarefas')
+// Marco 14/12/2026: o Gerente da Chamados abre em "Casos" (o que o Gerente de Chamados responderia).
+const gerenteAba = ref(typeof rota.query.gerente === 'string' ? rota.query.gerente : 'casos')
 // M-830: para quem vê o Gerente (o administrador), a aba vai para o endereço (?tab=, e o ?gerente= com o Gerente
 // aberto), para o F5 e o link do sino voltarem ao lugar, como no Jurídico; para os demais, o endereço fica como chegou.
 const roteador = useRouter()
@@ -425,6 +426,14 @@ if (typeof _searchQuery === 'string' && _searchQuery.trim()) {
   search.value = _searchQuery.trim()
   statusMarcados.value = [...STATUS_TODOS]
 }
+// Marco 14/12/2026: o link do pedido na "Casos" do Gerente aponta para esta mesma página (?search=), que não
+// monta de novo: o endereço mudando com a tela aberta filtra igual a quem chega de fora e vai para a aba Chamados.
+watch(() => rota.query.search, (s) => {
+  if (ehGerente.value || typeof s !== 'string' || !s.trim()) return
+  search.value = s.trim()
+  statusMarcados.value = [...STATUS_TODOS]
+  tab.value = 'chamados'
+})
 
 const addOpen = ref(false)
 const lookupPedido = ref('')

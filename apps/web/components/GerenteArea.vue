@@ -6,7 +6,10 @@
 // M-823 (Eduardo 12/12/2026): + a sub-aba "Chamados" depois de Tarefas | Resumo, nas áreas do mapa
 // (lib/gerentes.ts, ORIGENS_DO_GERENTE): a tabela da tela Chamados (ChamadosPainel, modo 'gerente')
 // só com as origens da área, e o "+ Abrir chamado" com a origem da área já marcada.
-import { computed, ref, watch } from 'vue'
+// Marco 14/12/2026: na área 'chamados' (Pós-venda › Chamados › Gerente) a PRIMEIRA sub-aba é "Casos"
+// (GerenteChamadosCasos): ali não são tarefas, é o Gerente de Chamados trabalhando nos chamados, com o
+// que ele responderia em cada um. Tarefas e Resumo seguem depois, como nas outras áreas.
+import { computed, ref, resolveComponent, watch } from 'vue'
 import {
   fraseResumoVazio,
   fraseTarefasVazia,
@@ -18,11 +21,11 @@ import {
   type AreaGerente,
 } from '~/lib/gerentes'
 
-type SubAba = 'tarefas' | 'resumo' | 'chamados'
+type SubAba = 'tarefas' | 'resumo' | 'chamados' | 'casos'
 
 const props = defineProps<{
   area: AreaGerente
-  // A sub-aba pedida ('tarefas', 'resumo' ou 'chamados'; o link do sino abre o Resumo).
+  // A sub-aba pedida ('tarefas', 'resumo', 'chamados' ou, na área 'chamados', 'casos'; o link do sino abre o Resumo).
   aba?: string
 }>()
 
@@ -31,6 +34,11 @@ const verTarefas = computed(() => podeVerTarefas(auth.user, props.area))
 const verResumo = computed(() => podeVerResumo(auth.user, props.area))
 // A sub-aba Chamados: quem vê o Gerente (o administrador) e só nas áreas do mapa.
 const verChamados = computed(() => (verTarefas.value || verResumo.value) && temChamados(props.area))
+// A sub-aba Casos: só no Gerente da Chamados, para quem vê o Gerente (o administrador).
+const verCasos = computed(() => props.area === 'chamados' && (verTarefas.value || verResumo.value))
+// O componente da Casos só é procurado quando a sub-aba abre (o Nuxt troca a chamada pelo import; os testes
+// das outras áreas, que montam esta tela com dublês, nunca chegam aqui).
+const casosComp = computed(() => resolveComponent('GerenteChamadosCasos'))
 const origens = computed(() => origensDoGerente(props.area))
 const origensAbrir = computed(() => origensParaAbrir(props.area))
 
@@ -38,7 +46,7 @@ const origensAbrir = computed(() => origensParaAbrir(props.area))
 // da Conciliação volta ao Resumo do Gerente). Quem não liga o v-model não muda nada.
 const emit = defineEmits<{ (e: 'update:aba', v: SubAba): void }>()
 
-const ehSubAba = (v: unknown): v is SubAba => v === 'tarefas' || v === 'resumo' || v === 'chamados'
+const ehSubAba = (v: unknown): v is SubAba => v === 'tarefas' || v === 'resumo' || v === 'chamados' || v === 'casos'
 const escolhida = ref<SubAba>(ehSubAba(props.aba) ? props.aba : 'tarefas')
 watch(() => props.aba, (v) => {
   if (ehSubAba(v)) escolhida.value = v
@@ -48,6 +56,7 @@ watch(escolhida, (v) => {
 })
 // A sub-aba da tela: a escolhida, se a pessoa a vê; senão, a primeira que ela vê.
 const aba = computed<SubAba | ''>(() => {
+  if (escolhida.value === 'casos' && verCasos.value) return 'casos'
   if (escolhida.value === 'resumo' && verResumo.value) return 'resumo'
   if (escolhida.value === 'chamados' && verChamados.value) return 'chamados'
   if (verTarefas.value) return 'tarefas'
@@ -68,6 +77,16 @@ const centros = useCentrosDasTarefas(
 <template>
   <div class="space-y-3" data-gerente :data-area="area">
     <div v-if="aba" class="abas-padrao" data-subabas-gerente>
+      <button
+        v-if="verCasos"
+        type="button"
+        class="aba-padrao"
+        :class="aba === 'casos' ? 'aba-ativa' : ''"
+        data-subaba-casos
+        @click="escolhida = 'casos'"
+      >
+        Casos
+      </button>
       <button
         v-if="verTarefas"
         type="button"
@@ -101,8 +120,9 @@ const centros = useCentrosDasTarefas(
     </div>
     <p v-else class="text-sm text-muted-foreground" data-gerente-sem-acesso>Sem acesso ao Gerente.</p>
 
+    <component :is="casosComp" v-if="aba === 'casos'" data-gerente-casos-area />
     <PrecosTarefas
-      v-if="aba === 'tarefas'"
+      v-else-if="aba === 'tarefas'"
       :key="`tarefas-${area}`"
       :area="area"
       :departamentos="centros"

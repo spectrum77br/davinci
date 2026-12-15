@@ -56,6 +56,7 @@ from app.models.chamado import (
     ChamadoLeitor,
     ChamadoMensagem,
     ChamadoPedido,
+    ChamadoProposta,
     ChamadoRevisao,
     ChamadoRevisaoDia,
 )
@@ -731,6 +732,7 @@ __all__ = [
     "ChamadoRevisao",
     "ChamadoRevisaoDia",
     "ChamadoPedido",
+    "ChamadoProposta",
     "PedidoServico",
     "Reembolso",
     "ReembolsoTipo",

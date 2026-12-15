@@ -583,7 +583,8 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     const g = t.$('[data-gerente-dubla]')
     assert.ok(g, 'o Gerente aparece')
     assert.equal(g.dataset.area, 'chamados', 'a lista PRÓPRIA da Chamados')
-    assert.equal(g.dataset.subAba, 'tarefas', 'abre em Tarefas')
+    // Marco 14/12/2026: o Gerente da Chamados abre em "Casos" (o que o Gerente de Chamados responderia).
+    assert.equal(g.dataset.subAba, 'casos', 'abre em Casos')
     assert.ok(g.hasAttribute('data-gerente-da-chamados'))
     assert.equal(t.$('[data-tabela-chamados]'), null, 'sem a lista de chamados embaixo')
     assert.equal(t.$('[data-aba-ia]'), null)
@@ -594,7 +595,7 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.equal(t.$('[data-gerente-dubla]'), null)
     assert.equal(leituras(), antes + 1, 'voltar relê a lista (como ao voltar da IA)')
     // a aba vai para o endereço (F5 e link): ?tab=gerente&gerente=tarefas; de volta à lista, sem tab
-    assert.deepEqual(w.trocas, [{ query: { tab: 'gerente', gerente: 'tarefas' } }, { query: {} }])
+    assert.deepEqual(w.trocas, [{ query: { tab: 'gerente', gerente: 'casos' } }, { query: {} }])
     t.fechar()
     // ?tab=gerente abre no Gerente; &gerente=resumo, no Resumo (o link do sino)
     const t2 = await montar(mundo({ user: ADMIN, query: { tab: 'gerente', gerente: 'resumo' } }))

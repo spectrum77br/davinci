@@ -46,6 +46,23 @@ Se ela responder não: <próximo passo já decidido>.
 
 No topo do arquivo, três linhas: quantos casos li, em quantos eu faria diferente da IA de Chamado, e os três que mais valem dinheiro. É esse arquivo que o Marco e a equipe comparam com o que foi feito de verdade.
 
+**E no DaVinci (desde 14/12/2026).** Cada bloco acima vai também para a tela Pós-venda › Chamados › Gerente › Casos, com `ferramentas/propor.py`. Monte `tmp/propostas.json` (uma lista) e rode `python3 ferramentas/propor.py --arquivo tmp/propostas.json`; apague o arquivo no fim da rodada.
+
+| Campo | O que vai |
+|---|---|
+| `pedido_bling` | o pedido do caso (ou `chamado_id`) |
+| `ficha` | PARE, ESPERE, MUDE ou LIVRE |
+| `trava` | "O que trava", uma frase |
+| `faria` | "O que eu faria", com a data quando for esperar (obrigatório) |
+| `texto` | o texto exato que enviaria; sem texto, deixe fora |
+| `prova` | a prova que anexaria |
+| `por_onde` | o caminho na plataforma (menu › botão) |
+| `diferente` | por que é diferente do que já foi dito no caso |
+| `se_nao` | o que faz se a plataforma responder não |
+| `proxima_olhada` | AAAA-MM-DD, o dia em que volta ao caso |
+
+Regras: uma proposta por chamado (a nova troca a anterior); grave de novo quando o caso mudar ou quando a sua jogada mudar; nunca nome, CPF, endereço ou telefone de comprador; não escreva "enviei" nem "respondi" na proposta, porque nesta fase nada sai. A pessoa lê a lista na ordem Pare, Mude, Espere, Livre: o `faria` tem de se entender sozinho, sem o arquivo da rodada.
+
 ## 2. Na tela Gerente do DaVinci (área Chamados, aba Resumo)
 
 O Marco avisou em 14/12/2026 que a área Chamados da tela Gerente deve ter outra disposição: não serão tarefas, e sim o gerente trabalhando nos chamados, no mesmo padrão visual. Enquanto a tela não muda, o formato é este:

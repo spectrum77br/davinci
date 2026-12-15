@@ -1059,6 +1059,76 @@ class AgentExemplosIn(BaseModel):
     _clean = field_validator("plataforma", mode="before")(_clean_optional_text)
 
 
+FICHAS_DA_PROPOSTA = ("PARE", "ESPERE", "MUDE", "LIVRE")
+
+
+class AgentPropostaIn(BaseModel):
+    """14/12/2026 (Marco): o que o Gerente de Chamados responderia num chamado, sem enviar nem
+    decidir. Acha o chamado como o `AgentCasoIn` (id, pedido do Bling ou protocolo; o aberto mais
+    novo). `faria` é o único campo obrigatório; `texto` é a mensagem exata que ele enviaria."""
+
+    pedido_bling: str | None = None
+    chamado: str | None = None
+    chamado_id: UUID | None = None
+    ficha: str | None = None
+    trava: str | None = Field(default=None, max_length=2000)
+    faria: str = Field(min_length=3, max_length=3000)
+    texto: str | None = Field(default=None, max_length=6000)
+    prova: str | None = Field(default=None, max_length=2000)
+    por_onde: str | None = Field(default=None, max_length=2000)
+    diferente: str | None = Field(default=None, max_length=2000)
+    se_nao: str | None = Field(default=None, max_length=2000)
+    proxima_olhada: date | None = None
+
+    _clean = field_validator(
+        "pedido_bling", "chamado", "ficha", "trava", "texto", "prova", "por_onde", "diferente",
+        "se_nao", mode="before",
+    )(_clean_optional_text)
+
+    @model_validator(mode="after")
+    def _confere(self) -> "AgentPropostaIn":
+        if not (self.pedido_bling or self.chamado or self.chamado_id):
+            raise ValueError("informe pedido_bling, chamado ou chamado_id")
+        if self.ficha is not None:
+            self.ficha = self.ficha.upper()
+            if self.ficha not in FICHAS_DA_PROPOSTA:
+                raise ValueError("ficha: PARE, ESPERE, MUDE ou LIVRE")
+        return self
+
+
+class PropostaOut(BaseModel):
+    """Uma linha da lista Casos do Gerente da Chamados: o chamado e o que o gerente responderia."""
+
+    chamado_id: UUID
+    pedido_bling: str | None
+    plataforma: str | None
+    conta: str | None
+    origem: str
+    resolvido: bool
+    aberto_em: datetime
+    valor_sugerido: Decimal | None
+    valor_recuperado: Decimal | None
+    gerente: str | None
+    ficha: str | None
+    trava: str | None
+    faria: str
+    texto: str | None
+    prova: str | None
+    por_onde: str | None
+    diferente: str | None
+    se_nao: str | None
+    proxima_olhada: date | None
+    atualizada_em: datetime
+
+
+class PropostasOut(BaseModel):
+    """`abertos` = chamados abertos agora; `sem_proposta` = quantos o gerente ainda não leu."""
+
+    propostas: list[PropostaOut]
+    abertos: int
+    sem_proposta: int
+
+
 class AgentExemplosOut(BaseModel):
     total: int
     chamados: list[AgentChamadoAnaliseOut]

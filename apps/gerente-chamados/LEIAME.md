@@ -60,7 +60,7 @@ Para desfazer a leitura: `update davinci.chamados_cerebros set revoked_at = now(
 - Perfil 135 (KFA Amazon): Marco, 14/12, "pode mexer também" (saiu da lista do `entrar.py`).
 - Os 5 casos abertos em PARE (299959, 300121, 303842, 309043, 311007): Marco, 14/12, ficam com a IA de Chamado; o gerente só mostra o que falaria e como resolveria.
 - Desligar a IA de Chamado e permitir envio às lojas: Marco, 14/12, "vem pra depois".
-- Área Chamados da tela Gerente: Marco, 14/12, a disposição deve ser outra (não são tarefas; é o gerente trabalhando nos chamados), no mesmo padrão visual. Não feito.
+- Área Chamados da tela Gerente: Marco, 14/12, a disposição deve ser outra (não são tarefas; é o gerente trabalhando nos chamados), no mesmo padrão visual. Feito em 14/12 à noite: sub-aba **Casos** em Pós-venda › Chamados › Gerente (`apps/web/components/GerenteChamadosCasos.vue`), na frente de Tarefas e Resumo, com o que o gerente responderia em cada chamado. O gerente grava com `ferramentas/propor.py` (rota `POST /api/chamados/agent/proposta`, tabela `chamado_propostas`, migration `0649_chamado_propostas`); a tela lê `GET /api/chamados/ia/propostas`, só do administrador. A proposta não é mensagem nem decisão. **Só vale em produção depois do deploy e do `alembic upgrade head`** (e do `app.historico.instalar`, por ser tabela nova), que esperam o OK do Marco.
 - Modelo: Marco, 14/12, Fable 5.2.
 
 ## Não conferido

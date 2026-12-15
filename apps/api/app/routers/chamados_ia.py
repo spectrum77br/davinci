@@ -24,13 +24,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.auth import require_permission
+from app.deps.auth import require_admin, require_permission
 from app.models import (
     Chamado,
     ChamadoCerebro,
     ChamadoIaAvaliacao,
     ChamadoIaRegra,
     ChamadoMensagem,
+    ChamadoProposta,
     User,
 )
 from app.models.chamado import CANAIS
@@ -48,6 +49,8 @@ from app.schemas.chamados import (
     IaRegraIn,
     IaRegraOut,
     IaRegraPatch,
+    PropostaOut,
+    PropostasOut,
 )
 from app.services import chamados as svc
 from app.services.excluir_varios import (
@@ -193,6 +196,63 @@ async def estado(
         esperando=esperando,
         regras=await _regras_out(session),
         decisoes=await _decisoes_out(session, ia, equipe=equipe),
+    )
+
+
+@router.get("/propostas", response_model=PropostasOut)
+async def propostas(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+    abertos: bool = True,
+) -> PropostasOut:
+    """14/12/2026 (Marco): a lista Casos do Gerente da Chamados: cada chamado com o que o Gerente
+    de Chamados responderia (`chamado_propostas`), do mais recente para o mais antigo. Só do
+    administrador, como o Gerente inteiro (M-823). `abertos=false` traz também os já encerrados."""
+    q = select(ChamadoProposta, Chamado).join(Chamado, Chamado.id == ChamadoProposta.chamado_id)
+    if abertos:
+        q = q.where(Chamado.resolvido.is_(False))
+    linhas = (await session.execute(q.order_by(ChamadoProposta.updated_at.desc()).limit(500))).all()
+    n_abertos = (
+        await session.execute(
+            select(func.count()).select_from(Chamado).where(Chamado.resolvido.is_(False))
+        )
+    ).scalar_one()
+    com = (
+        await session.execute(
+            select(func.count())
+            .select_from(ChamadoProposta)
+            .join(Chamado, Chamado.id == ChamadoProposta.chamado_id)
+            .where(Chamado.resolvido.is_(False))
+        )
+    ).scalar_one()
+    return PropostasOut(
+        propostas=[
+            PropostaOut(
+                chamado_id=ch.id,
+                pedido_bling=ch.pedido_bling,
+                plataforma=ch.plataforma,
+                conta=ch.conta,
+                origem=ch.origem,
+                resolvido=ch.resolvido,
+                aberto_em=ch.created_at,
+                valor_sugerido=ch.valor_sugerido,
+                valor_recuperado=ch.valor_recuperado,
+                gerente=p.cerebro_nome,
+                ficha=p.ficha,
+                trava=p.trava,
+                faria=p.faria,
+                texto=p.texto,
+                prova=p.prova,
+                por_onde=p.por_onde,
+                diferente=p.diferente,
+                se_nao=p.se_nao,
+                proxima_olhada=p.proxima_olhada,
+                atualizada_em=p.updated_at,
+            )
+            for p, ch in linhas
+        ],
+        abertos=n_abertos,
+        sem_proposta=max(0, n_abertos - com),
     )
 
 

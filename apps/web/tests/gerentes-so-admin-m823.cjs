@@ -254,7 +254,8 @@ async function montar(pessoa, props) {
       assert.deepEqual(t.subabas(), ['Tarefas', 'Resumo', 'Chamados*'], area)
       assert.deepEqual(t.props(), { origens: G.origensDoGerente(area), modo: 'gerente', origensAbrir: G.origensParaAbrir(area) }, area)
     } else {
-      assert.deepEqual(t.subabas(), ['Tarefas*', 'Resumo'], `${area}: sem Chamados`)
+      // Marco 14/12/2026: só o Gerente da Chamados tem a sub-aba "Casos", na frente (pedida 'chamados', cai nas Tarefas).
+      assert.deepEqual(t.subabas(), area === 'chamados' ? ['Casos', 'Tarefas*', 'Resumo'] : ['Tarefas*', 'Resumo'], `${area}: sem Chamados`)
       assert.equal(t.$('[data-subaba-chamados]'), null)
       assert.equal(t.stub(), 'tarefas')
       assert.ok(!montados.includes('chamados'), `${area}: o ChamadosPainel não monta`)
