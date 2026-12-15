@@ -146,7 +146,7 @@ def main() -> None:
             pass
     _login()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos e 14 do login")
+          "9 da proposta, 5 dos parecidos e 19 do login")
 
 
 def _login() -> None:
@@ -210,6 +210,32 @@ def _login() -> None:
         resposta_login[0] = (429, {"detail": {"code": "login_ja_tentado_hoje"}})
         r = ll.logar("perfil-x", "115", "temu")
         assert r["resultado"] == "ja_tentou_hoje" and ("node", "preencher") not in chamadas, (r, chamadas)
+    finally:
+        ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = guardado
+    # 15: o que o DaVinci ainda não conhece vai como `sem_campo`; todo resultado tem o que falta
+    assert ll.para_o_davinci("usuario_nao_cabe") == "sem_campo" and ll.para_o_davinci("entrou") == "entrou"
+    assert "usuario_nao_cabe" in ll.RESULTADOS and "usuario_nao_cabe" in ll.O_QUE_FALTA
+    # 16-17: a tela de login de QUALQUER plataforma fica guardada, sem nada além do que a página mostra
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        visto = {"ok": True, "host": "seller-br.tiktok.com", "tem_senha": True, "tem_usuario": True,
+                 "usuario_pede": "telefone", "caixas": ["tel: mobile", "password: password (escolhida)"], "lixo": "x"}
+        linha = ll.registrar_tela(Path(d) / "estado", "tiktok", "137", visto, "2026-12-15T10:00:00-03:00")
+        assert linha["plataforma"] == "tiktok" and linha["perfil"] == "137" and "lixo" not in linha, linha
+        ll.registrar_tela(Path(d) / "estado", "shopee", "70", {"ok": False, "detalhe": "PERFIL EM USO"}, "2026-12-15T10:01:00-03:00")
+        gravado = (Path(d) / "estado" / "telas-de-login.jsonl").read_text(encoding="utf-8").splitlines()
+        assert len(gravado) == 2 and json.loads(gravado[0])["usuario_pede"] == "telefone", gravado
+    # 18-19: o `visto` que o entrar.py já tem não faz olhar a página de novo; e o aviso sai na recusa
+    ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = falso_node, falso_davinci, lambda: {}, lambda: "olhar"
+    try:
+        chamadas.clear()
+        coberta = {"ok": True, "host": "br.seller.temu.com", "aviso": "a caixa de senha está coberta por outra coisa"}
+        r = ll.logar("perfil-x", "115", "temu", coberta)
+        assert r["resultado"] == "sem_campo" and r["tentativa_gasta"] is False and r["aviso"] and not chamadas, (r, chamadas)
+        resposta_login[0] = (200, {"uso_id": "u-2", "usuario": usuario, "senha": senha, "conta": "barbosa"})
+        r = ll.logar("perfil-x", "115", "temu", dict(form))
+        assert ("node", "olhar") not in chamadas and r["tentativa_gasta"] is True, (r, chamadas)
     finally:
         ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = guardado
     # 13-14: depois do login, só volta à página de chamados se a loja deixou entrar

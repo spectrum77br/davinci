@@ -115,13 +115,84 @@ function caixasDeLogin(marcar) {
     /one-time|otp|verif|c[oó]digo|\bcode\b|captcha|token/.test(pista(e)) || (e.maxLength > 0 && e.maxLength <= 8);
   const eBusca = (e) => /search|busca|pesquis|procur/.test(pista(e)) || tipo(e) === "search";
   const codigos = textos.filter(eCodigo);
-  const candidatos = textos.filter((e) => !eCodigo(e) && !eBusca(e));
-  const senha = senhas[0] || null;
+  // A caixa está NA FRENTE (dá para clicar nela) ou tem outra coisa por cima? A Temu mostra o
+  // login numa janela por cima de outro formulário igual: a caixa de trás é "visível" mas quem
+  // recebe o clique é a janela (15/12/2026: a senha foi parar no formulário de trás).
+  // true = na frente; false = coberta; null = fora da janela, não deu para testar.
+  const visto = new Map();
+  const frente = (e) => {
+    if (visto.has(e)) return visto.get(e);
+    const meio = () => {
+      const q = e.getBoundingClientRect();
+      return [q, q.left + q.width / 2, q.top + q.height / 2];
+    };
+    let [b, x, y] = meio();
+    if (!(x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)) {
+      e.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      [b, x, y] = meio();
+    }
+    let r = null;
+    if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) {
+      let alvo = document.elementFromPoint(x, y);
+      while (alvo?.shadowRoot) {
+        const dentro = alvo.shadowRoot.elementFromPoint(x, y);
+        if (!dentro || dentro === alvo) break;
+        alvo = dentro;
+      }
+      if (alvo === e) r = true;
+      else if (alvo) {
+        // enfeite do próprio campo por cima da caixa (rótulo flutuante, ícone): pequeno, sem
+        // controle dentro e vizinho da caixa. Qualquer outra coisa por cima = coberta.
+        const a = alvo.getBoundingClientRect();
+        const controle = "input,button,select,textarea,a,[role=button]";
+        const enfeite =
+          alvo.closest("label")?.control === e ||
+          (a.width <= b.width * 1.2 + 40 &&
+            a.height <= b.height * 1.5 + 20 &&
+            !alvo.matches(controle) &&
+            !alvo.querySelector(controle) &&
+            Boolean((e.parentElement?.parentElement || e.parentElement)?.contains(alvo)));
+        r = Boolean(enfeite);
+      }
+    }
+    visto.set(e, r);
+    return r;
+  };
+  const candidatos = textos.filter((e) => !eCodigo(e) && !eBusca(e) && frente(e) !== false);
+  let senha = null;
+  let aviso = null;
+  // autocomplete="new-password" = cadastro ou troca de senha (a Temu abre assim para quem ela
+  // não reconhece, com o login atrás de "Faça login"): ali não se digita a senha da loja.
+  const nova = (e) => (e.getAttribute("autocomplete") || "").toLowerCase() === "new-password";
+  const deLogin = senhas.filter((e) => !nova(e));
+  const naFrente = deLogin.filter((e) => frente(e) === true);
+  if (naFrente.length === 1) senha = naFrente[0];
+  else if (naFrente.length > 1) {
+    // duas à vista: só serve se uma (e só uma) estiver numa janela de diálogo; senha + confirmar
+    // senha no mesmo formulário é troca de senha ou cadastro, e ali não se digita nada
+    const emJanela = naFrente.filter((e) => e.closest('[role="dialog"],[aria-modal="true"],dialog'));
+    if (emJanela.length === 1) senha = emJanela[0];
+    else aviso = "mais de uma caixa de senha à vista (troca de senha ou cadastro?)";
+  } else if (deLogin.length === 1 && frente(deLogin[0]) === null) senha = deLogin[0];
+  else if (deLogin.length) aviso = "a caixa de senha está coberta por outra coisa (janela de idioma, de cookies ou aviso?)";
+  else if (senhas.some((e) => frente(e) !== false)) aviso = "a tela na frente é de cadastro ou de troca de senha, não de login";
+  else if (senhas.length) aviso = "a caixa de senha está coberta por outra coisa (janela de idioma, de cookies ou aviso?)";
+  // O que a caixa do usuário aceita. Só restringe quando a página é clara (type=tel/email ou
+  // texto de ajuda que fala de uma coisa só); "autocomplete=username" não quer dizer nada.
+  const quer = (e) => {
+    const dica = [e.placeholder, e.getAttribute("aria-label")].filter(Boolean).join(" ").toLowerCase();
+    const fone = /phone|telefone|celular|mobile/.test(dica);
+    const mail = /e-?mail/.test(dica);
+    const nome = /user|usu[aá]rio|conta|account|login/.test(dica);
+    if (tipo(e) === "tel" || (fone && !mail && !nome)) return "telefone";
+    if (tipo(e) === "email" || (mail && !fone && !nome)) return "email";
+    return "qualquer";
+  };
   let usuario = null;
   if (senha) {
     // a última caixa de texto que vem ANTES da senha na página
     usuario = candidatos.filter((e) => senha.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_PRECEDING).pop() || null;
-  } else {
+  } else if (!senhas.length) {
     usuario =
       candidatos.find((e) => /user|login|e-?mail|phone|telefone|celular|conta|account|mobile/.test(pista(e))) ||
       (candidatos.length === 1 ? candidatos[0] : null);
@@ -135,11 +206,15 @@ function caixasDeLogin(marcar) {
   return {
     senha: Boolean(senha),
     usuario: Boolean(usuario),
+    pede: usuario ? quer(usuario) : null,
     codigo:
       codigos.length > 0 ||
       /c[oó]digo de verifica|verification code|enviamos um c[oó]digo|c[oó]digo enviado|digite o c[oó]digo|insira o c[oó]digo|enter the code|verifica[cç][aã]o em duas|two-step|2-step|autentica[cç][aã]o de dois/i.test(texto),
     recusa: /senha (incorreta|inv[aá]lida|errada)|incorrect password|wrong password|usu[aá]rio ou senha|conta ou senha|login ou senha|dados incorretos|credenciais inv[aá]lidas|password is incorrect|n[aã]o confere/i.test(texto),
-    caixas: visiveis.slice(0, 12).map((e) => `${tipo(e)}: ${pista(e).slice(0, 60)}`),
+    aviso,
+    caixas: visiveis
+      .slice(0, 12)
+      .map((e) => `${tipo(e)}: ${pista(e).slice(0, 60)}${visto.get(e) === false ? " (coberta)" : e === senha ? " (escolhida)" : ""}`),
   };
 }
 
@@ -154,6 +229,71 @@ function caixaMarcada(qual) {
     return null;
   };
   return anda(document);
+}
+
+// Roda NA PÁGINA: marca (data-gc-login="modo") o atalho que troca o login para e-mail ou para
+// telefone ("Iniciar sessão com o e-mail", no TikTok Shop). Devolve se achou.
+function atalhoDoModo(para) {
+  const alvo = para === "email" ? /e-?mail/i : /telefone|celular|phone/i;
+  const verbo = /iniciar sess|entrar|login|log in|sign in|usar|use /i;
+  const fora = /sms|c[oó]digo|code|esquec|forgot|cadastr|registr|sign up/i;
+  for (const e of document.querySelectorAll('[data-gc-login="modo"]')) e.removeAttribute("data-gc-login");
+  for (const e of document.querySelectorAll("a, button, span, div, p")) {
+    if (e.children.length) continue;
+    const s = (e.innerText || "").trim().replace(/\s+/g, " ");
+    if (!s || s.length > 60 || !alvo.test(s) || !verbo.test(s) || fora.test(s)) continue;
+    const b = e.getBoundingClientRect();
+    if (b.width < 8 || b.height < 8) continue;
+    const a = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    if (!a || !(a === e || e.contains(a) || a.contains(e))) continue;
+    e.setAttribute("data-gc-login", "modo");
+    return true;
+  }
+  return false;
+}
+
+// Roda NA PÁGINA: marca (data-gc-login="enviar") o botão do formulário da caixa `qual`
+// ("Continuar", "Entrar", "Fazer login"), para quando o Enter não envia. O texto tem de ser
+// SÓ isso: "Entrar com o Google" ou "Fazer login com a conta do TikTok" ficam de fora.
+function botaoDeEnviar(qual) {
+  const acha = (raiz) => {
+    for (const e of raiz.querySelectorAll("*")) {
+      if (e.getAttribute("data-gc-login") === qual) return e;
+      const r = e.shadowRoot && acha(e.shadowRoot);
+      if (r) return r;
+    }
+    return null;
+  };
+  const caixa = acha(document);
+  if (!caixa) return false;
+  // tira a marca de uma chamada anterior (login em dois passos marca dois botões diferentes)
+  const desmarca = (raiz) => {
+    for (const e of raiz.querySelectorAll("*")) {
+      if (e.getAttribute("data-gc-login") === "enviar") e.removeAttribute("data-gc-login");
+      if (e.shadowRoot) desmarca(e.shadowRoot);
+    }
+  };
+  desmarca(document);
+  const bom = /^(continuar|entrar|fazer login|login|log in|sign in|iniciar sess[aã]o|acessar|avan[cç]ar|pr[oó]ximo|seguinte|next|continue)$/i;
+  const texto = (e) => (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+  const naFrente = (e) => {
+    const b = e.getBoundingClientRect();
+    if (b.width < 8 || b.height < 8) return false;
+    const a = e.getRootNode().elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return Boolean(a && (a === e || e.contains(a)));
+  };
+  let no = caixa.parentElement ?? caixa.getRootNode().host;
+  for (let i = 0; i < 8 && no; i++) {
+    const botao = [...no.querySelectorAll('button, [role="button"], input[type="submit"]')].find(
+      (b) => !b.disabled && bom.test(texto(b)) && caixa.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING && naFrente(b),
+    );
+    if (botao) {
+      botao.setAttribute("data-gc-login", "enviar");
+      return true;
+    }
+    no = no.parentElement ?? no.getRootNode().host;
+  }
+  return false;
 }
 
 async function sessao() {
@@ -195,7 +335,7 @@ async function quadroDoLogin(page, marcar) {
     if (c.senha) return r;
     if (!melhor || (c.usuario && !melhor.usuario)) melhor = r;
   }
-  return melhor || { quadro: page.mainFrame(), host: hostDe(page.url()), senha: false, usuario: false, codigo: false, recusa: false, caixas: [] };
+  return melhor || { quadro: page.mainFrame(), host: hostDe(page.url()), senha: false, usuario: false, pede: null, codigo: false, recusa: false, aviso: null, caixas: [] };
 }
 
 async function digitar(page, quadro, qual, texto) {
@@ -205,18 +345,38 @@ async function digitar(page, quadro, qual, texto) {
   const b = await h.boundingBox();
   if (!b) throw new Error(`a caixa de ${qual} não tem posição na tela`);
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
-  await h.evaluate((e) => {
-    if (e.getRootNode().activeElement !== e) e.focus();
-    e.select?.();
+  // O clique tem de ter caído na caixa. Se o foco foi para OUTRO campo, tem coisa por cima dela:
+  // para aqui, antes de digitar (forçar o foco é como a senha foi parar no formulário de trás).
+  const foco = await h.evaluate((e) => {
+    const raiz = e.getRootNode();
+    const ativo = raiz.activeElement;
+    if (ativo === e) return "ok";
+    if (ativo && ativo !== document.body && ativo.matches?.("input,textarea,select,[contenteditable]")) return "outro";
+    e.focus(); // o clique caiu num enfeite do campo (rótulo, ícone) que não passa o foco
+    return raiz.activeElement === e ? "ok" : "sem";
   });
+  if (foco !== "ok") throw new Error(`o clique na caixa de ${qual} não caiu nela (tem outra coisa por cima)`);
+  await h.evaluate((e) => e.select?.());
   await page.keyboard.press("Backspace");
   await page.keyboard.type(texto, { delay: 35 });
   // confere pelo TAMANHO (o valor não sai da página). A caixa do usuário pode pôr máscara
   // (telefone com espaço ou traço): ali basta não ter ficado vazia.
+  // O erro não diz quantos caracteres: o tamanho da senha também não é para aparecer.
   const n = await h.evaluate((e) => (e.value || "").length);
-  if (qual === "senha" ? n !== texto.length : n === 0)
-    throw new Error(`a caixa de ${qual} ficou com ${n} caracteres depois de digitar ${texto.length}`);
+  if (qual === "senha" ? n !== texto.length : n === 0) throw new Error(`a caixa de ${qual} não ficou com o texto inteiro`);
 }
+
+// Clica (com o mouse, como uma pessoa) no que a função de página marcou.
+async function clicarMarcado(page, quadro, qual) {
+  const h = (await quadro.evaluateHandle(caixaMarcada, qual)).asElement();
+  const b = h && (await h.boundingBox());
+  if (!b) return false;
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  return true;
+}
+
+// E-mail, telefone ou nome de usuário? Só o TIPO sai daqui, nunca o valor.
+const tipoDoLogin = (v) => (/@/.test(v) ? "email" : /^\+?[\d\s().-]{8,}$/.test(v) ? "telefone" : "usuario");
 
 async function estado(page) {
   const captcha = await page.evaluate(captchaNaPagina).catch(() => null);
@@ -230,7 +390,9 @@ const resumo = (e) => ({
   captcha: e.captcha,
   tem_senha: e.senha,
   tem_usuario: e.usuario,
+  ...(e.pede ? { usuario_pede: e.pede } : {}),
   pede_codigo: e.codigo,
+  ...(e.aviso ? { aviso: e.aviso } : {}),
   caixas: e.caixas,
 });
 
@@ -259,16 +421,32 @@ try {
     let digitouSenha = false;
     const sair = async (resultado, mais = {}) => {
       if (resultado === "captcha") await page.bringToFront().catch(() => {});
-      // Print para quem for olhar (pessoa ou agente). Depois de digitar a senha, não sai print
-      // se alguma caixa que não é de senha tiver um valor do tamanho dela (olho de "mostrar
-      // senha" ligado). Só o TAMANHO vai para a página, nunca a senha.
+      // Print para quem for olhar (pessoa ou agente). A foto não pode mostrar a senha (olho de
+      // "mostrar senha" ligado) nem contar quantos caracteres ela tem (as bolinhas contam): se
+      // a senha ficou na caixa e a loja não entrou, ela é apagada antes; e não sai foto enquanto
+      // alguma caixa tiver texto desse tamanho. Só o TAMANHO vai para a página, nunca a senha.
       let foto = null;
+      if (digitouSenha && ["nao_sei", "recusou", "sem_campo", "host_fora"].includes(resultado)) {
+        const h = (await e.quadro.evaluateHandle(caixaMarcada, "senha").catch(() => null))?.asElement();
+        if (h) {
+          await h.evaluate((c) => {
+            c.focus();
+            c.select?.();
+          }).catch(() => {});
+          await page.keyboard.press("Backspace").catch(() => {});
+        }
+      }
       const aVista = digitouSenha
-        ? await page
-            .evaluate(
-              (n) => [...document.querySelectorAll("input")].some((i) => i.type !== "password" && (i.value || "").length === n),
-              dados.senha.length,
-            )
+        ? await e.quadro
+            .evaluate((n) => {
+              const todas = [];
+              const anda = (raiz) => {
+                for (const i of raiz.querySelectorAll("input")) todas.push(i);
+                for (const x of raiz.querySelectorAll("*")) if (x.shadowRoot) anda(x.shadowRoot);
+              };
+              anda(document);
+              return todas.some((i) => (i.value || "").length === n || (i.type === "password" && (i.value || "").length > 0));
+            }, dados.senha.length)
             .catch(() => true)
         : false;
       if (!aVista) {
@@ -286,10 +464,22 @@ try {
     else if (!e.senha && !e.usuario) await sair(e.codigo ? "pede_codigo" : "sem_campo");
     else {
       e = await quadroDoLogin(page, true); // marca as caixas
-      if (e.usuario) await digitar(page, e.quadro, "usuario", dados.usuario);
-      if (!e.senha) {
+      // O login do cadastro cabe na caixa? (TikTok Shop abre pedindo telefone; e-mail fica atrás
+      // de "Iniciar sessão com o e-mail".) Se não couber nem trocando o modo, para SEM digitar.
+      const tenho = tipoDoLogin(dados.usuario);
+      const cabe = () => !e.usuario || e.pede === "qualquer" || e.pede === tenho;
+      if (!cabe() && tenho !== "usuario" && (await e.quadro.evaluate(atalhoDoModo, tenho).catch(() => false))) {
+        await clicarMarcado(page, e.quadro, "modo");
+        await espera(1500);
+        e = await quadroDoLogin(page, true);
+      }
+      const parou = !cabe();
+      if (parou) await sair("usuario_nao_cabe", { cadastro_tem: tenho });
+      else if (e.usuario) await digitar(page, e.quadro, "usuario", dados.usuario);
+      if (!parou && !e.senha) {
         // login em dois passos: usuário, Enter, e a senha aparece na tela seguinte
         await page.keyboard.press("Enter");
+        let clicou = false;
         for (let i = 0; i < 12 && !e.senha; i++) {
           await espera(1000);
           const c = await page.evaluate(captchaNaPagina).catch(() => null);
@@ -297,10 +487,17 @@ try {
             e = { ...e, captcha: c };
             break;
           }
+          // o Enter não levou a lugar nenhum em 4 s: clica no botão do formulário, uma vez
+          if (i >= 4 && !clicou) {
+            clicou = true;
+            if (await e.quadro.evaluate(botaoDeEnviar, "usuario").catch(() => false)) await clicarMarcado(page, e.quadro, "enviar");
+          }
           e = await quadroDoLogin(page, true);
         }
       }
-      if (e.captcha) await sair("captcha");
+      if (parou) {
+        /* já saiu: o login do cadastro não cabe na caixa */
+      } else if (e.captcha) await sair("captcha");
       else if (!e.senha) await sair(e.codigo ? "pede_codigo" : "sem_campo", { passo: "depois do usuário" });
       else if (!hostServe(e.host, dados.hosts)) await sair("host_fora", { passo: "antes da senha" });
       else {
@@ -311,6 +508,7 @@ try {
         // depois de 3 olhadas seguidas fora do login (a página troca mais de uma vez).
         let resultado = "nao_sei";
         let fora = 0;
+        let clicou = false;
         for (let i = 0; i < 25; i++) {
           await espera(1000);
           const s = await estado(page).catch(() => null);
@@ -319,6 +517,13 @@ try {
           else if (s.codigo && !s.senha) resultado = "pede_codigo";
           else if (s.senha && s.recusa) resultado = "recusou";
           if (resultado !== "nao_sei") break;
+          // 5 s e a mesma tela de senha, sem recusa: o Enter não enviou (Temu, 15/12/2026).
+          // Clica no botão do formulário ("Continuar"), uma vez só.
+          if (i >= 4 && !clicou && s.senha) {
+            clicou = true;
+            if (await e.quadro.evaluate(botaoDeEnviar, "senha").catch(() => false)) await clicarMarcado(page, e.quadro, "enviar");
+            continue;
+          }
           fora = !s.senha && !s.usuario && !s.naLogin ? fora + 1 : 0;
           if (fora >= 3) {
             resultado = "entrou";

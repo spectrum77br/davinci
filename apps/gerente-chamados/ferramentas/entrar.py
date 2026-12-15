@@ -155,13 +155,20 @@ def main() -> None:
         _fim(situacao="erro", perfil=perfil["id"], detalhe="a página não respondeu em 150 s")
     situacao = classificar(out)
     login = None
-    if a.logar and situacao == "login_caiu":
-        import login_loja  # só aqui: sem `--logar` este script não toca em senha
+    tela = None
+    if situacao == "login_caiu":
+        import login_loja  # olhar a página de login não digita nada e não pede senha
 
-        login = login_loja.logar(perfil["id"], str(perfil.get("numero") or ""), achado.get("plataforma") or "")
-        situacao, out = depois_do_login(login, lambda: _roda(base, "sh", "ferramentas/tela", perfil["id"], "ir", url, limite=150)[1], out)
+        plataforma, numero = achado.get("plataforma") or "", str(perfil.get("numero") or "")
+        # Toda sessão caída, de qualquer plataforma: guarda como a página de login está
+        # (Marco, 15/12/2026: "tem q checar shopee tiktok ML pra ver o login em cada lugar").
+        tela = login_loja.tela_de_login(perfil["id"], plataforma, numero)
+        if a.logar:  # só com `--logar` este script chega perto de senha
+            login = login_loja.logar(perfil["id"], numero, plataforma, tela)
+            situacao, out = depois_do_login(login, lambda: _roda(base, "sh", "ferramentas/tela", perfil["id"], "ir", url, limite=150)[1], out)
     _fim(situacao=situacao, perfil=perfil["id"], numero=perfil.get("numero"), nome=perfil.get("nome"),
          endereco=(out.splitlines() or [""])[0][:200],
+         **({"tela_de_login": tela} if tela else {}),
          **({"login": login} if login else {}),
          **({"detalhe": out[-300:]} if situacao in {"erro", "fora_da_fase"} else {}))
 
