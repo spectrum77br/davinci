@@ -73,6 +73,8 @@ from app.routers import historico as historico_router
 from app.routers import financeiro as financeiro_router
 from app.routers import flex as flex_router
 from app.routers import flex_conferencia as flex_conferencia_router
+from app.routers import gerente_agente as gerente_agente_router
+from app.routers import gerentes_openbot as gerentes_openbot_router
 from app.routers import imagens as imagens_router
 from app.routers import importacao as importacao_router
 from app.routers import informar as informar_router
@@ -371,6 +373,10 @@ app.include_router(claude_conector_router.router)
 app.include_router(sistema_mudancas_router.router)
 app.include_router(sistema_mudancas_router.robo_router)
 claude_conector_router.mascarar_token_no_access_log()  # token do conector fora do access log
+# Porta de leitura dos gerentes do OpenBot (Eduardo, 14/12/2026): o agente só faz GET, com a senha
+# própria (X-Gerente-Token); o cadastro das senhas é do administrador.
+app.include_router(gerente_agente_router.router)
+app.include_router(gerentes_openbot_router.router)
 app.include_router(listings_router.router)
 app.include_router(pricing_router.router)
 app.include_router(pricing_conferencia_router.router)  # Conferência de preços (só admin)

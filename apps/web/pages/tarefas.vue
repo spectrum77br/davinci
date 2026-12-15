@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { TABS_USUARIOS } from '~/lib/navGroups'
 import { computed, ref } from 'vue'
-import { Plus, RefreshCw, X, Bot, Copy, Check, Loader2 } from 'lucide-vue-next'
+import { Plus, RefreshCw, X, Bot, Copy, Check, KeyRound, Loader2 } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 
@@ -223,6 +223,10 @@ function fmtDataHora(iso: string | null): string {
   return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
+// ---- Gerentes do OpenBot (admin; Eduardo, 14/12/2026: porta de leitura dos gerentes do OpenBot): a
+// janela é toda do components/GerentesPortaSenhas.vue (a senha não passa por aqui, só a digital dela).
+const showGerentes = ref(false)
+
 await refresh()
 if (isAdmin.value) await loadUsers()
 
@@ -347,7 +351,8 @@ function userLabel(u: UserOption) {
     <CadastrosTopo v-if="isAdmin"><RouteTabs :tabs="TABS_USUARIOS" sub /></CadastrosTopo>
     <!-- M-559: à esquerda, recarregar | + Incluir | Todos responsáveis | Conector do Claude (o
          "+ Incluir" branco, no tamanho da barra do molde, abre a janela do "Nova tarefa" de hoje,
-         que saiu da direita); à direita, a peça da M-550: Selecionar todos | lixeira | contador. -->
+         que saiu da direita); à direita, a peça da M-550: Selecionar todos | lixeira | contador.
+         14/12/2026: + Gerentes do OpenBot, depois do Conector. -->
     <div class="flex flex-wrap items-center gap-3">
       <h1 v-if="!isAdmin" class="text-[22px] font-semibold tracking-[-0.55px]">Tarefas</h1>
       <Button size="sm" variant="ghost" :disabled="loading" data-acao="recarregar" @click="recarregar">
@@ -367,6 +372,9 @@ function userLabel(u: UserOption) {
       </select>
       <Button v-if="isAdmin" size="sm" variant="outline" @click="openConector">
         <Bot class="size-4 mr-1" /> Conector do Claude
+      </Button>
+      <Button v-if="isAdmin" size="sm" variant="outline" data-acao="gerentes-openbot" @click="showGerentes = true">
+        <KeyRound class="size-4 mr-1" /> Gerentes do OpenBot
       </Button>
       <SelecaoLoteBarra :selecao="selecao" />
     </div>
@@ -594,6 +602,9 @@ function userLabel(u: UserOption) {
         </div>
       </div>
     </div>
+
+    <!-- Gerentes do OpenBot (admin) -->
+    <GerentesPortaSenhas v-if="isAdmin && showGerentes" @fechar="showGerentes = false" />
 
     <!-- Create modal (admin) -->
     <div v-if="showNew" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" @click.self="showNew = false">

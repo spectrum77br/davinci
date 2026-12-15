@@ -111,6 +111,10 @@ def init_sentry(*, component: str) -> bool:
             # 17/11/2026: o Pix do reembolso ao cliente (chave, banco e nome)
             # entra pelo body do POST /atendimento/conversas/{id}/reembolsos.
             "dados_pagamento",
+            # 14/12/2026 (porta de leitura dos gerentes do OpenBot): a senha vai no cabeçalho, e o
+            # SDK só esconde sozinho Authorization, Cookie e X-Api-Key. A dos robôs, o mesmo.
+            "x-gerente-token",
+            "x-agent-token",
         ],
         recursive=True,
     )

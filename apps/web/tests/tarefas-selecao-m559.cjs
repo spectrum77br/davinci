@@ -247,8 +247,8 @@ const ANA = { id: 'p-ana', role: 'user', email: 'ana@teste', permissions: {} }
   assert.doesNotMatch(fonte.replace(/<!--[\s\S]*?-->/g, '').replace(/^\s*\/\/.*$/gm, ''), /bling/i, 'nenhum texto cita o Bling')
   assert.match(fonte, /<SelecaoLoteCaixa :selecao="selecao" :item="t" \/>/)
 
-  // (a) a barra: recarregar | + Incluir | Todos responsáveis | Conector do Claude; à direita
-  //     Selecionar todos | lixeira | "61 tarefas · 0 selecionadas"; sem "Nova tarefa".
+  // (a) a barra: recarregar | + Incluir | Todos responsáveis | Conector do Claude | Gerentes do
+  //     OpenBot (14/12/2026); à direita Selecionar todos | lixeira | "61 tarefas · 0 selecionadas"; sem "Nova tarefa".
   {
     const w = mundo({ user: ADMIN })
     const t = await montar(w)
@@ -258,7 +258,7 @@ const ANA = { id: 'p-ana', role: 'user', email: 'ana@teste', permissions: {} }
     assert.equal(t.$('h1'), null, 'sem o título próprio: é a aba Tarefas de Cadastros › Usuários')
     const barra = t.$('[data-acao="recarregar"]').parentElement
     const filhos = [...barra.children].map((c) => c.matches('[data-selecao]') ? 'peça' : c.tagName === 'SELECT' ? 'select' : texto(c))
-    assert.deepEqual(filhos, ['recarregar', 'Incluir', 'select', 'Conector do Claude', 'peça'])
+    assert.deepEqual(filhos, ['recarregar', 'Incluir', 'select', 'Conector do Claude', 'Gerentes do OpenBot', 'peça'])
     const incluir = t.$('[data-acao="incluir"]')
     assert.equal(incluir.className, 'btn btn-sm h-7 py-0', 'branco, no tamanho da barra do molde')
     assert.ok(incluir.querySelector('[data-icone="Plus"]'), '"+ Incluir"')
