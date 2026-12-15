@@ -2,7 +2,7 @@
 
 ## Como o login funciona
 
-Cada loja tem um **perfil** no AdsPower: um navegador separado que guarda a sessão da loja. Entrar na conta é abrir o perfil certo. **Ninguém digita usuário, senha ou código**: se a loja pedir, a sessão caiu e quem refaz o login é uma pessoa.
+Cada loja tem um **perfil** no AdsPower: um navegador separado que guarda a sessão da loja. Entrar na conta é abrir o perfil certo. **Você nunca digita usuário, senha ou código à mão** (nem com `tela … escrever`). Se a loja pedir login, a sessão caiu: nas plataformas liberadas quem refaz é a ferramenta (`entrar.py --logar`, seção "Login que caiu"); nas outras, e sempre que aparecer código ou CAPTCHA, é uma pessoa.
 
 O computador do OpenBot não é o da IA de Chamado (Marco, 14/12/2026). As ferramentas de tela ficam junto das outras, em `ferramentas/` (`adspower.py`, `tela`, `tela_fase.py`, `tela.mjs`), e guardam `tmp/` e `estado/` na pasta do agente (`DAVINCI_CEREBRO_DIR`). Enquanto a IA de Chamado estiver ligada no outro computador, o mesmo perfil pode estar aberto lá: se o AdsPower recusar a abertura, é `erro` ou `perfil_em_uso`, e a regra é não insistir.
 
@@ -19,7 +19,7 @@ Sai uma linha de JSON com `situacao`:
 | Situação | O que significa | O que fazer |
 |---|---|---|
 | `entrou` | Perfil aberto e loja logada. Vem o `perfil` para usar no `tela`. | Trabalhar: `ferramentas/tela <perfil> texto 3000`, `foto tmp/p.png`… |
-| `login_caiu` | A loja mandou para a página de login. | Não tentar. Pular a loja, anotar "login caído" e tentar na próxima rodada. No resumo, pedir o login a uma pessoa **uma vez por dia**. |
+| `login_caiu` | A loja mandou para a página de login. | Plataforma liberada (hoje: Temu): rodar de novo com `--logar`, uma vez (seção "Login que caiu"). Nas outras: não tentar. Pular a loja, anotar "login caído" e, no resumo, pedir o login a uma pessoa **uma vez por dia**. |
 | `captcha` | Desafio na tela. | Regra de CAPTCHA do `MANUAL-DO-GERENTE.md` (o que o Eduardo liberou em 07/12/2026). Quebra-cabeça: parar a loja. |
 | `perfil_em_uso` | Outra pessoa ou outro robô está com o perfil aberto. | Não mexer. Pular e marcar retorno em 2 horas. Duas rodadas seguidas: avisar uma pessoa, uma vez. |
 | `perfil_incerto` | Mais de um perfil serve, ou nenhum. | Não adivinhar. `humano` com os candidatos. |
@@ -28,6 +28,29 @@ Sai uma linha de JSON com `situacao`:
 | `erro` | AdsPower fechado ou outro defeito. | Anotar e seguir com os casos que não precisam de tela. |
 
 No fim: `python3 ferramentas/entrar.py --sair <perfil>`. Ele só fecha perfil que ele mesmo abriu.
+
+## Login que caiu: refazer com os dados da loja (Marco, 15/12/2026)
+
+```
+python3 ferramentas/entrar.py --conta "Temu Barbosa" --plataforma temu --logar
+```
+
+Quando a situação seria `login_caiu`, o `--logar` busca no DaVinci o usuário e a senha daquela loja (os da tela Lojas), preenche a página de login e conta o que a loja respondeu em `login.resultado`. **A senha nunca aparece para você**: não está na saída, em arquivo nem em print. Não a procure, não a peça e não chame a rota por fora da ferramenta.
+
+- **Liberado hoje: só Temu.** Nas outras plataformas o DaVinci recusa (`plataforma_fechada`) e vale a regra antiga (pessoa).
+- **Uma tentativa por loja por dia.** O DaVinci recusa a segunda (`ja_tentou_hoje`) e registra cada entrega com o seu nome. Só entrega para loja com chamado aberto.
+- A ferramenta só digita em página da própria plataforma. Se o login estiver em outro endereço, ela para (`host_fora`) sem gastar a tentativa.
+
+| `login.resultado` | O que aconteceu | O que fazer |
+|---|---|---|
+| `entrou` | A loja aceitou; a `situacao` já vem `entrou`. | Trabalhar normalmente. |
+| `pede_codigo` | A loja pediu código (SMS, e-mail, aplicativo). | Parar. Deixar o perfil aberto nessa tela. Pedir a uma pessoa, uma vez: "código de verificação no perfil nº N". Não clicar em reenviar. |
+| `captcha` | CAPTCHA ou quebra-cabeça no login. | Parar. Deixar o perfil aberto. Pessoa resolve. Não tentar passar. |
+| `recusou` | A loja disse que a senha ou o usuário não confere. | Não repetir. Pedir a uma pessoa para conferir a senha na tela Lojas do DaVinci. |
+| `sem_campo`, `host_fora`, `nao_sei`, `erro` | A ferramenta não reconheceu a página ou a loja não respondeu. | Não insistir. Copiar a saída inteira no resumo (ela não tem senha) para quem cuida da ferramenta. Em `nao_sei`, olhar a `foto`. |
+| `ja_tentou_hoje`, `recusado_pelo_davinci`, `plataforma_fechada`, `fora_da_fase` | O DaVinci ou a fase não deixou. | Seguir a regra antiga: pular a loja e pedir o login a uma pessoa, uma vez por dia. |
+
+O campo `login.falta` já traz, em uma linha, o que a pessoa precisa fazer. Para só ver o que a página de login mostra, sem digitar e sem gastar a tentativa: `python3 ferramentas/login_loja.py --olhar <perfil>`.
 
 ## Como o perfil é achado
 

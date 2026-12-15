@@ -5,11 +5,13 @@ O lote tem o Fornecedor (Cadastros › Financeiro › Fornecedor, M-726; a Trans
 e continua texto livre). Ao fechar, o pagamento vai para:
 
 - a Planilha de frete ('frete'): só no lote com Frete % (> 0); nada mais muda, o frete segue no
-  Saldo a pagar da aba Frete;
+  Saldo a pagar da aba Frete. O Fornecedor é opcional (M-875, pedido do dono em 14/12/2026): sem
+  um, o lote fecha e o Fornecedor que ele já tinha (do painel) fica como está;
 - a Contas › Pagar ('contas'): obrigatório no lote sem Frete % (o fornecedor recebe ao finalizar a
-  entrega). Pede o Valor realizado > 0 e lança, NA MESMA gravação do fechamento, a conta do
-  Valor realizado: Fornecedor, centro de custo com o nome do departamento (Celular, Eletro, Mala),
-  observação "Lote AG299", emissão = a data do fechamento e origem 'importacao_lote:<id do lote>'.
+  entrega). Pede o Fornecedor e o Valor realizado > 0 e lança, NA MESMA gravação do fechamento, a
+  conta do Valor realizado: Fornecedor, centro de custo com o nome do departamento (Celular,
+  Eletro, Mala), observação "Lote AG299", emissão = a data do fechamento e origem
+  'importacao_lote:<id do lote>'.
   À vista: uma conta (Parcela "—"); parcelado: a regra da Contas (services/financeiro_contas
   .lancamentos, mensal, o Total dividido, os centavos na última). O lote sai da aba Frete
   (`pagamento_destino` = 'contas': não é cobrado duas vezes).
@@ -72,7 +74,9 @@ class Prazo:
 
 @dataclass(frozen=True)
 class Pagamento:
-    fornecedor_id: UUID
+    """O Fornecedor é None só na Planilha de frete fechada sem um (M-875); na Contas, sempre vem."""
+
+    fornecedor_id: UUID | None
     destino: str
     prazo: Prazo | None = None
 
@@ -111,6 +115,16 @@ def _uuid(valor: Any) -> UUID | None:
         return None
 
 
+def ler_fornecedor(valor: Any, *, obrigatorio: bool) -> UUID | None:
+    """O fornecedor_id do pedido. Vazio ou ausente: None, se não for obrigatório. Preenchido e que
+    não é um id: a recusa, nos dois casos."""
+    vazio = valor is None or str(valor).strip() == ""
+    fornecedor = _uuid(valor)
+    if fornecedor is None and (obrigatorio or not vazio):
+        raise RecusaError("fornecedor", MSG_FORNECEDOR)
+    return fornecedor
+
+
 def ler_prazo(bruto: Any) -> Prazo:
     if not isinstance(bruto, dict):
         raise RecusaError("prazo", "Escolha o prazo de pagamento.")
@@ -129,11 +143,9 @@ def ler_prazo(bruto: Any) -> Prazo:
 def conferir(bruto: Any, frete_pct: Any, realizado: Decimal) -> Pagamento:
     """O "pagamento" do POST /fechar, conferido: {fornecedor_id, destino, prazo: {parcelas,
     vencimento}}. Com Frete %, o destino é 'frete' ou 'contas'; sem, só 'contas' (vazio = 'contas').
-    Em 'contas', o Valor realizado > 0 e o prazo (1 a 120 parcelas, o vencimento)."""
+    Em 'frete', o Fornecedor é opcional (M-875). Em 'contas', o Fornecedor, o Valor realizado > 0 e
+    o prazo (1 a 120 parcelas, o vencimento)."""
     if not isinstance(bruto, dict):
-        raise RecusaError("fornecedor", MSG_FORNECEDOR)
-    fornecedor = _uuid(bruto.get("fornecedor_id"))
-    if fornecedor is None:
         raise RecusaError("fornecedor", MSG_FORNECEDOR)
     destino = str(bruto.get("destino") or "").strip().lower()
     if tem_frete(frete_pct):
@@ -143,6 +155,7 @@ def conferir(bruto: Any, frete_pct: Any, realizado: Decimal) -> Pagamento:
         destino = CONTAS
     else:
         raise RecusaError("destino", MSG_SO_CONTAS)
+    fornecedor = ler_fornecedor(bruto.get("fornecedor_id"), obrigatorio=destino == CONTAS)
     if destino == FRETE:
         return Pagamento(fornecedor, FRETE)
     if Decimal(realizado or 0) <= 0:
@@ -305,13 +318,14 @@ class Plano:
 async def preparar(
     session: AsyncSession, lote: ImportLote, pagamento: Pagamento, realizado: Decimal
 ) -> Plano:
-    """Confere no banco, ANTES de gravar qualquer coisa: o Fornecedor (do cadastro Financeiro,
-    travado até gravar), o centro de custo do departamento e as contas do prazo. Um problema =
-    RecusaError (nada gravado)."""
-    await conferir_fornecedor(session, pagamento.fornecedor_id)
+    """Confere no banco, ANTES de gravar qualquer coisa: o Fornecedor, quando veio um (do cadastro
+    Financeiro, travado até gravar), o centro de custo do departamento e as contas do prazo. Um
+    problema = RecusaError (nada gravado)."""
+    if pagamento.fornecedor_id is not None:
+        await conferir_fornecedor(session, pagamento.fornecedor_id)
     if pagamento.destino != CONTAS:
         return Plano(pagamento)
-    assert pagamento.prazo is not None
+    assert pagamento.fornecedor_id is not None and pagamento.prazo is not None
     lista = lancamentos(realizado, pagamento.prazo)
     centro = await centro_do_lote(session, lote.categoria)
     if centro is None:
@@ -334,8 +348,9 @@ async def preparar(
 def gravar(
     session: AsyncSession, lote: ImportLote, plano: Plano, fechamento: date, user_id: UUID | None
 ) -> list[FinanceiroConta]:
-    """O Fornecedor e o destino no lote e, em 'contas', as contas a pagar (sem commit: a rota grava
-    junto com o fechamento, numa transação só)."""
+    """O destino e, quando veio um, o Fornecedor no lote (M-875: sem um, o do lote fica como está)
+    e, em 'contas', as contas a pagar (sem commit: a rota grava junto com o fechamento, numa
+    transação só)."""
     grupo = uuid4() if len(plano.lista) > 1 else None
     novas = [
         FinanceiroConta(
@@ -357,6 +372,7 @@ def gravar(
         for x in plano.lista
     ]
     session.add_all(novas)
-    lote.fornecedor_id = plano.pagamento.fornecedor_id
+    if plano.pagamento.fornecedor_id is not None:
+        lote.fornecedor_id = plano.pagamento.fornecedor_id
     lote.pagamento_destino = plano.pagamento.destino
     return novas

@@ -261,19 +261,22 @@ async function principal() {
         caso({ id: 'atrasada', pedido_marketplace: 'OUTRO' }), // `do_pedido` velho: o chat já foi para outro pedido
       ],
     }
-    const base = { contexto: null, produto: null, produtosConversa: [], canEdit: true, painel: null }
-    const painel = (props) => montar(REL_PEDIDO, { ...base, ...props }, { filhos })
+    const base = { contexto: null, canEdit: true, painel: null }
+    // M-886 (14/12/2026): o painel é a ficha do pedido; aqui ela ainda não existe (o retrato entra no lugar).
+    const FICHA = '/api/atendimento/conversas/c1/ficha'
+    const semFicha = { estado: 'sem_ficha', motivo: 'fora_do_sistema', texto: 'Pedido ainda não chegou ao sistema.', produtos: [], alteracoes: [] }
+    const painel = (props) => montar(REL_PEDIDO, { ...base, ...props }, { filhos, respostas: { [FICHA]: semFicha } })
 
-    // Com retrato: entre os itens e os valores.
+    // Com retrato: no alto da aba, antes dos itens.
     let m = painel({ conversa: conversa('251020AAA'), pedidoMkt: retrato('251020AAA'), reclamacoes })
     await m.montar()
     let h = await m.html()
     assert.deepEqual([...h.matchAll(/data-bloco="([^"]+)"/g)].map((x) => x[1]), ['do-pedido'], 'só a aberta e `do_pedido`, deste pedido')
     assert.match(h, /data-conversa="c1"/)
     const iBloco = h.indexOf('data-bloco=')
-    assert.ok(h.indexOf('Produto do 251020AAA') < iBloco, 'depois dos itens')
-    assert.ok(iBloco < h.indexOf('Valor pago pelo comprador'), 'antes dos valores')
-    assert.deepEqual(m.chamadas, [], 'o painel não busca nada para o bloco')
+    assert.ok(iBloco >= 0 && iBloco < h.indexOf('Produto do 251020AAA'), 'antes dos itens')
+    assert.ok(h.indexOf('Produto do 251020AAA') < h.indexOf('Valor pago pelo comprador'), 'e os valores depois deles')
+    assert.deepEqual(m.chamadas, [{ url: FICHA, metodo: 'GET' }], 'só a ficha: o painel não busca nada para o bloco')
 
     // Sem retrato: antes do "sem retrato", sem sumir.
     m = painel({ conversa: conversa('251020AAA'), pedidoMkt: null, reclamacoes })
@@ -290,7 +293,6 @@ async function principal() {
     assert.ok(!h.includes('251019BBB'), 'nem o nº')
     assert.match(h, /ainda não foi buscado/)
     assert.match(h, /251020AAA/, 'o nº é o do pedido da conversa')
-    assert.equal(m.estado.davinciAberto, true, 'sem retrato, o No DaVinci começa aberto')
 
     // No ML o retrato do pack continua valendo, e nenhum bloco nasce sem `do_pedido`.
     const ml = caso({ id: 'ml-1', plataforma: 'ml', plataforma_nome: 'Mercado Livre', do_pedido: false, pedido_marketplace: 'pack-1' })
@@ -429,10 +431,8 @@ async function principal() {
     const alternarPedido = () => { passos.push('abrir'); pedidoVisivel.value = true }
     const painelDados = Vue.ref({ numero: 'do pedido anterior' })
     const painelRelido = []
-    const garantiaRelida = []
     const carregarPainel = (id) => { painelRelido.push(id) }
-    const carregarGarantia = (id) => { garantiaRelida.push(id) }
-    const x = new Function('ref', 'watch', 'nextTick', 'detalhe', 'pedidoVisivel', 'alternarPedido', 'painelDados', 'carregarPainel', 'carregarGarantia', js)(Vue.ref, Vue.watch, Vue.nextTick, detalhe, pedidoVisivel, alternarPedido, painelDados, carregarPainel, carregarGarantia)
+    const x = new Function('ref', 'watch', 'nextTick', 'detalhe', 'pedidoVisivel', 'alternarPedido', 'painelDados', 'carregarPainel', js)(Vue.ref, Vue.watch, Vue.nextTick, detalhe, pedidoVisivel, alternarPedido, painelDados, carregarPainel)
     const resposta = { itens: [caso()], abertas: 1, prazo_mais_curto: null }
     x.aoCarregarReclamacoes(resposta)
     assert.equal(Vue.toRaw(x.reclamacoesDados.value), resposta, "a resposta inteira")
@@ -447,7 +447,6 @@ async function principal() {
     // O estoque e o nº do Bling eram do pedido anterior: somem e são relidos na hora.
     assert.equal(painelDados.value, null, 'o painel não fica com os dados do outro pedido')
     assert.deepEqual(painelRelido, ['c1'])
-    assert.deepEqual(garantiaRelida, ['c1'])
     detalhe.value = { conversa: { id: 'c1', pedido_marketplace: 'A' } }
     await Vue.nextTick()
     assert.equal(releu, 1, 'a releitura de 15 s com o mesmo pedido não busca nada')
@@ -474,11 +473,11 @@ async function principal() {
     const reclamacao = sfc(REL_CARTAO).fonte
     assert.doesNotMatch(reclamacao, /method:\s*'(POST|PUT|PATCH|DELETE)'/i, 'o cartão segue só leitura')
     const painel = sfc(REL_PEDIDO).descriptor.template.content
+    // M-886 (14/12/2026): um encaixe só, no alto da aba Pedido, com ficha ou sem.
     const a = painel.indexOf('<AtendimentoDevolucaoPedido')
-    const b = painel.indexOf('<AtendimentoDevolucaoPedido', a + 1)
-    assert.ok(a > painel.indexOf('<!-- itens -->') && a < painel.indexOf('<!-- valores e pagamento -->'), 'entre os itens e os valores')
-    assert.ok(b > painel.indexOf('<!-- sem retrato') && b < painel.indexOf('{{ semRetrato }}'), 'antes do "sem retrato"')
-    assert.equal(painel.indexOf('<AtendimentoDevolucaoPedido', b + 1), -1, 'só os dois encaixes')
+    assert.ok(a > painel.indexOf('<!-- ═══ PEDIDO ═══ -->') && a < painel.indexOf('data-ficha-pedido'), 'antes da ficha')
+    assert.ok(a < painel.indexOf('<!-- sem ficha'), 'e do retrato')
+    assert.equal(painel.indexOf('<AtendimentoDevolucaoPedido', a + 1), -1, 'um encaixe só')
   }
 }
 

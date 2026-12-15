@@ -11,11 +11,14 @@
 //
 // M-754 (Prévia 143, 11/12/2026): depois de "A entrada vai só para o Estoque do DaVinci.", separada
 // por uma linha, a seção Pagamento (regras em lib/importacaoPagamento.ts; servidor da M-753):
-// "Fornecedor *" (a lista do painel, já com o Fornecedor do lote); com Frete %, "Planilha de frete"
-// OU "Contas › Pagar"; sem, "Vai para Contas › Pagar". Na Contas, o prazo (À vista / Parcelado) e
-// "Contas que serão lançadas" (prévia do servidor). Sem Valor realizado, o aviso vermelho no lugar do
-// prazo. Falta o Fornecedor ou o destino: o botão fica desligado com a frase do que falta. O lote que
-// já lançou as contas (reaberto) só mostra que já foram lançadas e não manda o pagamento.
+// com Frete %, "Planilha de frete" OU "Contas › Pagar"; sem, "Vai para Contas › Pagar". Na Contas, uma
+// caixa cinza com "Fornecedor *" (a lista do painel, já com o Fornecedor do lote), o prazo (À vista /
+// Parcelado) e "Contas que serão lançadas" (prévia do servidor). Sem Valor realizado, o aviso vermelho
+// no lugar do prazo. Falta o destino ou, na Contas, o Fornecedor: o botão fica desligado com a frase do
+// que falta. O lote que já lançou as contas (reaberto) só mostra que já foram lançadas e não manda o
+// pagamento.
+// M-876 (14/12/2026, pedido do dono): o Fornecedor saiu do topo da seção para dentro da caixa da
+// Contas; com "Planilha de frete" ele não aparece e o lote fecha sem ele.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import type { LoteImportacao } from '~/lib/importacaoLote'
@@ -312,21 +315,7 @@ onBeforeUnmount(() => {
           <div v-if="!carregando && !falhou && pagamento" class="fechar-pagamento" data-pagamento>
             <div v-if="pagamento.conta_lancada" class="text-xs" data-ja-lancadas>{{ TEXTO_JA_LANCADAS }}</div>
             <template v-else>
-              <div class="text-[10px] text-muted-foreground" data-rotulo-fornecedor>
-                {{ ROTULO_FORNECEDOR }} <span data-dica-fornecedor>{{ DICA_FORNECEDOR }}</span>
-              </div>
-              <div class="fechar-fornecedor mt-1">
-                <ImportacaoFornecedor
-                  :valor="estado.fornecedor?.id ?? null"
-                  :nome="estado.fornecedor?.nome ?? null"
-                  :api="api"
-                  :desligado="enviando"
-                  rotulo="Fornecedor"
-                  @escolher="escolherFornecedor"
-                />
-              </div>
-
-              <div class="mt-3 text-[10px] text-muted-foreground" data-rotulo-pagamento>{{ rotuloPagamento(pagamento) }}</div>
+              <div class="text-[10px] text-muted-foreground" data-rotulo-pagamento>{{ rotuloPagamento(pagamento) }}</div>
               <div class="mt-1 space-y-2" :role="pagamento.tem_frete ? 'radiogroup' : undefined" data-opcoes-pagamento>
                 <div
                   v-if="pagamento.tem_frete"
@@ -368,11 +357,26 @@ onBeforeUnmount(() => {
                     </span>
                   </label>
 
-                  <!-- Na Contas: o prazo, numa caixa cinza (sem Valor realizado, o aviso no lugar). -->
+                  <!-- Na Contas, numa caixa cinza: o Fornecedor (M-876) e o prazo (sem Valor
+                       realizado, o aviso no lugar do prazo). -->
                   <div v-if="destino === 'contas'" class="fechar-prazo" data-prazo>
-                    <div v-if="semRealizado(pagamento)" class="fechar-erro" role="alert" data-sem-realizado>{{ avisoSemRealizado(pagamento) }}</div>
+                    <div class="text-[10px] text-muted-foreground" data-rotulo-fornecedor>
+                      {{ ROTULO_FORNECEDOR }} <span data-dica-fornecedor>{{ DICA_FORNECEDOR }}</span>
+                    </div>
+                    <div class="fechar-largura mt-1" data-campo-fornecedor>
+                      <ImportacaoFornecedor
+                        :valor="estado.fornecedor?.id ?? null"
+                        :nome="estado.fornecedor?.nome ?? null"
+                        :api="api"
+                        :desligado="enviando"
+                        rotulo="Fornecedor"
+                        pela-esquerda
+                        @escolher="escolherFornecedor"
+                      />
+                    </div>
+                    <div v-if="semRealizado(pagamento)" class="fechar-erro mt-2" role="alert" data-sem-realizado>{{ avisoSemRealizado(pagamento) }}</div>
                     <template v-else>
-                      <div class="text-[10px] text-muted-foreground">{{ ROTULO_PRAZO }}</div>
+                      <div class="mt-2 text-[10px] text-muted-foreground" data-rotulo-prazo>{{ ROTULO_PRAZO }}</div>
                       <div class="mt-1 flex flex-wrap gap-2">
                         <button
                           type="button"
@@ -396,7 +400,7 @@ onBeforeUnmount(() => {
                       <div class="mt-2 flex flex-wrap items-end gap-3">
                         <label v-if="estado.modo === 'avista'" class="block">
                           <span class="block text-[10px] text-muted-foreground">{{ ROTULO_VENCIMENTO }}</span>
-                          <input v-model="estado.vencimento" type="date" class="h-8 rounded border bg-background px-2 text-xs" :disabled="enviando" data-campo="vencimento" />
+                          <input v-model="estado.vencimento" type="date" class="fechar-largura h-8 rounded border bg-background px-2 text-xs" :disabled="enviando" data-campo="vencimento" />
                         </label>
                         <template v-else>
                           <label class="block">
@@ -405,7 +409,7 @@ onBeforeUnmount(() => {
                           </label>
                           <label class="block">
                             <span class="block text-[10px] text-muted-foreground">{{ ROTULO_PRIMEIRO }}</span>
-                            <input v-model="estado.vencimento" type="date" class="h-8 rounded border bg-background px-2 text-xs" :disabled="enviando" data-campo="vencimento" />
+                            <input v-model="estado.vencimento" type="date" class="fechar-largura h-8 rounded border bg-background px-2 text-xs" :disabled="enviando" data-campo="vencimento" />
                           </label>
                         </template>
                       </div>
@@ -537,8 +541,9 @@ onBeforeUnmount(() => {
   padding-top: 12px;
   border-top: 1px solid hsl(var(--border));
 }
-.fechar-fornecedor {
-  max-width: 320px;
+/* M-876: o Fornecedor e o Vencimento com a mesma largura (cabe "Escolher fornecedor" inteiro). */
+.fechar-largura {
+  width: 160px;
 }
 .fechar-opcao {
   padding: 8px 10px;

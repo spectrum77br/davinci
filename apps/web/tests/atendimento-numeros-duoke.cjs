@@ -377,7 +377,8 @@ async function renderizados() {
   assert.equal(L.bolinhaDaLinha(avaliacao, true), 1)
   // A soma das bolinhas das linhas de uma loja é o número dela (o servidor manda a mesma régua).
   assert.equal([kia, aberta, linha({ falta_responder: true, numero_duoke: 2 })].reduce((n, c) => n + L.bolinhaDaLinha(c), 0), 11)
-  assert.match(web('components/AtendimentoLista.vue'), /:nao-lidas="bolinhaDaLinha\(c, emHumano\)"/)
+  // M-880: ao lado da hora.
+  assert.match(web('components/AtendimentoLista.vue'), /<span\s+v-if="bolinhaDaLinha\(c, emHumano\)"[^>]*>[^<]*<\/span>\s*<span[^>]*data-hora/)
 }
 
 // O CHAT DE AFILIADO da Shopee (15/10/2026): entra na Caixa e no número (a

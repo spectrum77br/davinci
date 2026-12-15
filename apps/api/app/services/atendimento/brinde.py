@@ -1,7 +1,7 @@
 """O BRINDE do pedido não pago: a inclusão no pedido e a trava da NF (o dono, 05/11/2026).
 
-3 h depois de um pedido criado e não finalizado, o motor manda a oferta (celular
-ganha AirTag, mala ganha chaveiro). Se a pessoa comprar, o brinde entra NO MESMO
+3 h depois de um pedido criado e não finalizado, o motor manda a oferta (o brinde pela
+faixa do valor, desde a M-881). Se a pessoa comprar, o brinde prometido entra NO MESMO
 PEDIDO DO BLING. Desde 07/12/2026 (o dono: "se a compra foi feita daí já altera no
 pedidos aqui do DaVinci e Bling … alteração agora é automática pelo sistema") quem põe
 é o SISTEMA, assim que o pedido chega pago ao espelho (`brinde_auto.py`, que chama o
@@ -54,8 +54,10 @@ o pedido iria para 83955. Por isso o pino `Aprovado` no nome de quem clicou, com
 trilha, SÓ NA LINHA DO BRINDE: o WHERE do robô filtra por linha antes do BOOL_OR, a
 linha de -99,9% sai da conta e o celular continua sendo julgado. O pino no pedido
 inteiro faria quem atende aprovar uma Margem que o robô nem julgou (a troca é outro
-caso: lá a decisão do dono é aprovar). Com uma linha decidida, o refresh direcionado
-pula o pedido; os números do celular chegam pelo `rebuild_all`, que é por linha.
+caso: lá a decisão do dono é aprovar). Depois do brinde, o retrato é refeito por inteiro
+na hora (`forcar`, M-889), com o pino de cada linha; dali em diante, com uma linha decidida,
+o refresh direcionado pula o pedido e os números do celular chegam pelo `rebuild_all`, que é
+por linha.
 Pedido já `Pendente`/`Reprovado` é recusado: quem decide é a Margem. A prioridade de
 estoque segue valendo: o lote de venda do brinde anda junto com o celular
 (`_plano_estoque_unico`); `.cd` e sem lote ficam de fora dessa conta.
@@ -86,7 +88,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -102,8 +104,10 @@ from app.config import get_settings
 from app.models import (
     AtendimentoAutomacaoRegistro,
     AtendimentoConversa,
+    AtendimentoMensagem,
     AtendimentoPedidoComprador,
     BlingOrder,
+    Integration,
     NfFaturamento,
     Product,
     StoreInfo,
@@ -114,15 +118,23 @@ from app.models.pedido_situacao import TIPO_PRODUTO_INCLUIDO, PedidoAlteracao
 from app.services import bling_orders as bling_orders_svc
 from app.services import pedido_itens_locais, saldo_lojas_erp, verificar_margem
 from app.services.advisory_lock import SYNC_NAMESPACE
+from app.services.atendimento import brinde_centro, etiqueta_fatos
 from app.services.atendimento import troca as _troca
-from app.services.atendimento.automacoes_catalogo import ESTADOS_OFERTA_BRINDE, brinde_do_resumo
+from app.services.atendimento.automacoes_catalogo import (
+    ESTADOS_OFERTA_BRINDE,
+    brinde_do_resumo,
+    conta_do_brinde,
+)
+from app.services.atendimento.cliente import CANCELADOS, SEM_PAGAMENTO
 from app.services.atendimento.constantes import (
     AUTOMACOES_BRINDE,
     AUTOMACOES_NAO_PAGO_AVISO,
+    BRINDE_ROTULOS,
     BRINDE_SEGURA_NF_H,
     BRINDE_SKU,
     BRINDE_VALOR_NF,
 )
+from app.services.bling_situacoes import SITUACAO_AGUARDANDO_CANCELAMENTO_STR
 from app.services.logistica_bling import build_observacoes_put_body, compose_observacoes
 from app.services.margem_audit import record_margem_audit
 from app.services.prioridade_estoque import (
@@ -151,7 +163,7 @@ ORIGEM_MARGEM = "atendimento_brinde"
 PINO_APROVADO = "Aprovado"
 PINOS_EM_ANALISE = frozenset({"Pendente", "Reprovado"})
 
-ROTULOS = {"airtag": "AirTag", "chaveiro": "chaveiro"}
+ROTULOS = BRINDE_ROTULOS
 # Sem pessoa (`user=None`, o brinde automático): o nome nas notas, em Pedidos e no log.
 NOME_ROBO = "Sistema"
 # A origem gravada em `pedido_alteracoes.dados` da linha do brinde em Pedidos.
@@ -177,13 +189,13 @@ MAX_EXPIRADOS_POR_PASSADA = 200
 
 NOTA_EXPIROU = "Brinde não adicionado em 12 h: a NF seguiu sem ele."
 NOTA_EXPIROU_INCERTO = (
-    "Brinde: o Bling não confirmou a inclusão em 12 h e a NF seguiu. Confira o pedido no Bling."
+    "Brinde: Pedidos não confirmou a inclusão em 12 h e a NF seguiu. Confira o pedido em Pedidos."
 )
 
 TEXTOS = {
     "sem_oferta": "Este pedido não tem oferta de brinde enviada.",
-    "ainda_nao_pago": "O pedido ainda não chegou ao Bling (o Bling só recebe pedido pago).",
-    "pedido_em_dobro": "Há outro pedido vivo no Bling com o mesmo número da loja.",
+    "ainda_nao_pago": "O pedido ainda não chegou a Pedidos (Pedidos só recebe pedido pago).",
+    "pedido_em_dobro": "Há outro pedido vivo em Pedidos com o mesmo número da loja.",
     "dispensado": "Alguém já escolheu não adicionar este brinde.",
     "ja_adicionado": "O brinde já está no pedido.",
     "sem_tipo": "Não sei qual brinde este pedido ganha: confira os itens do pedido.",
@@ -191,10 +203,10 @@ TEXTOS = {
     "nf_emitida": "O pedido já tem NF (emitida ou em emissão): o brinde ficaria fora dela.",
     "em_fila_nf": "O pedido está na fila da NF: o brinde ficaria fora dela.",
     "rastreio": "O pedido já tem rastreio.",
-    "situacao_mudou": "O pedido não está Em aberto no Bling.",
+    "situacao_mudou": "O pedido não está Em aberto em Pedidos.",
     "margem_em_analise": "O pedido está em análise na Margem: decida lá primeiro.",
     "bling_indisponivel": (
-        "O Bling não respondeu agora: tente de novo em instantes. Nada foi escrito."
+        "Pedidos não respondeu agora: tente de novo em instantes. Nada foi escrito."
     ),
     "sem_saldo": "Sem saldo do brinde no Estoque, em nenhum armazém.",
     "estoque_indisponivel": (
@@ -204,15 +216,15 @@ TEXTOS = {
         "O pedido tem desconto em percentual: não dá para manter o total igual. Adicione à mão."
     ),
     "espere_incerto": (
-        "O Bling não respondeu à última tentativa e ainda não mostra o brinde: "
+        "Pedidos não respondeu à última tentativa e ainda não mostra o brinde: "
         "espere 2 minutos e clique de novo."
     ),
     "incerto": (
-        "O Bling não respondeu e não sei se o brinde entrou: clique de novo em instantes "
+        "Pedidos não respondeu e não sei se o brinde entrou: clique de novo em instantes "
         "(ele confere antes de qualquer coisa)."
     ),
     "espelho_atrasado": (
-        "O Bling já tem o brinde, mas o DaVinci não atualizou o pedido: clique de novo."
+        "Pedidos já tem o brinde, mas o DaVinci não atualizou o pedido: clique de novo."
     ),
     "incerto_nao_dispensa": (
         "O brinde pode já estar no pedido: clique em adicionar para conferir."
@@ -226,7 +238,15 @@ TEXTOS = {
 # O `incerto` que passa sozinho (o Bling não respondeu, o espelho atrasou): o automático
 # volta a ele. O outro `incerto` leva o aviso de valores (`divergencia_de_valores`: o total
 # ou as parcelas mudaram) e é da pessoa: repetir o clique aceita a diferença.
-ERROS_QUE_PASSAM = (TEXTOS["incerto"], TEXTOS["espelho_atrasado"])
+# As duas últimas são as frases de antes da M-887 (15/12/2026), como ficaram em
+# `atendimento_brindes.erro`: o brinde parado com elas segue voltando sozinho.
+ERROS_QUE_PASSAM = (
+    TEXTOS["incerto"],
+    TEXTOS["espelho_atrasado"],
+    "O Bling não respondeu e não sei se o brinde entrou: clique de novo em instantes "
+    "(ele confere antes de qualquer coisa).",
+    "O Bling já tem o brinde, mas o DaVinci não atualizou o pedido: clique de novo.",
+)
 
 
 class BrindeRecusado(Exception):  # noqa: N818 — nome do domínio, como TrocaRecusada
@@ -265,7 +285,7 @@ def _prazo() -> timedelta:
 
 
 def familia_do_sku(sku: str | None) -> str | None:
-    """ "airtag", "chaveiro" ou None: o SKU é do brinde? `.us` nunca é. PURA."""
+    """A chave em `BRINDE_SKU` ("airtag", "fone"…) ou None: é um brinde? `.us` nunca é. PURA."""
     limpo = (sku or "").strip().lower()
     for tipo, base in BRINDE_SKU.items():
         if limpo == base:
@@ -298,7 +318,7 @@ def lote_do_vendido(skus: Iterable[str | None]) -> str | None:
 def skus_candidatos(tipo: str, lote: str | None) -> list[str]:
     """Na ordem: o lote do item vendido, depois o CD. O chaveiro não tem lote. PURA."""
     base = BRINDE_SKU[tipo]
-    if tipo != "airtag":
+    if tipo == "chaveiro":
         return [base]
     nomes = [f"{base}.{lote}"] if lote and lote != LOTE_PROIBIDO else []
     reserva = f"{base}.{LOTE_RESERVA}"
@@ -403,16 +423,16 @@ def divergencia_de_valores(
     """
     total = _troca._dec(depois.get("total"))
     parcelas = _valores_das_parcelas(depois)
-    fim = "A NF segue segura: corrija no Bling e clique de novo."
+    fim = "A NF segue segura: corrija em Pedidos e clique de novo."
     if antes is not None:
         total_antes = _troca._dec(antes.get("total"))
         if total_antes is not None and total is not None and total_antes != total:
-            return f"Atenção: o total no Bling mudou de {total_antes} para {total}. {fim}"
+            return f"Atenção: o total em Pedidos mudou de {total_antes} para {total}. {fim}"
         if _valores_das_parcelas(antes) != parcelas:
-            return f"Atenção: as parcelas no Bling mudaram. {fim}"
+            return f"Atenção: as parcelas em Pedidos mudaram. {fim}"
         return None
     if total is not None and parcelas and sum(parcelas, Decimal(0)) != total:
-        return f"Atenção: as parcelas não somam o total ({total}) no Bling. {fim}"
+        return f"Atenção: as parcelas não somam o total ({total}) em Pedidos. {fim}"
     return None
 
 
@@ -497,6 +517,223 @@ def aguardando_pagamento_sql(agora: datetime, c: Any = AtendimentoConversa) -> A
     )
 
 
+# ── A aba Cupom da ficha (M-887, 15/12/2026): na Caixa e na tela Pedidos ───
+
+# Quem avisa o pedido que espera o pagamento: só nessas a oferta existe (`AUTOMACOES_BRINDE`).
+PLATAFORMAS_COM_OFERTA = frozenset({"shopee", "tiktok"})
+# As que põem o pedido em Em aberto antes de a loja receber (`erp_local/reserva_pedidos.py`,
+# 14/12/2026): nelas, estar em Pedidos não prova o pagamento; só a situação que anda.
+_ENTRAM_SEM_PAGAR = frozenset({"aliexpress", "shein"})
+_SITUACOES_SEM_PROVA = frozenset(
+    {"", SITUACAO_EM_ABERTO, SITUACAO_AGUARDANDO_CANCELAMENTO_STR, *_SITUACOES_MORTAS}
+)
+
+
+async def bloco_cupom(
+    session: AsyncSession,
+    pedido: str | None,
+    integration_id: UUID | None = None,
+    conversa_id: UUID | None = None,
+) -> dict[str, Any] | None:
+    """O brinde da oferta de um pedido, para a aba Cupom. SÓ BANCO, e nada do comprador.
+
+    `pedido` = o nº na plataforma; sem ele, o da oferta enviada na conversa. A loja: a dada;
+    senão a da oferta; senão a do índice; senão só a plataforma, pela loja de `bling_orders`.
+    O centro, a faixa e o brinde são os PROMETIDOS na oferta (M-881); sem promessa, a mesma
+    conta, agora. Fora da Shopee e do TikTok, `sem_oferta`: eles só informam, sem brinde.
+    O nome e o código só do brinde que pode entrar: o da oferta enviada, o da linha de
+    `atendimento_brindes` ou o de quem ainda espera o pagamento. Quem pagou sem receber a
+    oferta não ganha nada, e a aba diz "Sem brinde".
+    None = o DaVinci não conhece o pedido.
+    """
+    pedido = (pedido or "").strip()
+    oferta = await _oferta_do_cupom(session, pedido, integration_id, conversa_id)
+    if not pedido:
+        pedido = (oferta.pedido if oferta is not None else None) or ""
+    if not pedido:
+        return None
+    integration_id = integration_id or (oferta.integration_id if oferta is not None else None)
+    p = AtendimentoPedidoComprador
+    busca = select(p).where(p.pedido == pedido).order_by(p.atualizado_em.desc()).limit(1)
+    if integration_id is not None:
+        busca = busca.where(p.integration_id == integration_id)
+    indice = (await session.execute(busca)).scalar_one_or_none()
+    if indice is not None:
+        integration_id = indice.integration_id
+    linhas = await _linhas_do_cupom(session, pedido)
+    if oferta is None and indice is None and not linhas:
+        return None
+    plataforma = await _plataforma_do_cupom(session, integration_id, linhas)
+    com_oferta = plataforma in PLATAFORMAS_COM_OFERTA
+    linha = await _linha(session, integration_id, pedido) if integration_id is not None else None
+    itens = [
+        {"sku": x.item_codigo, "descricao": x.item_descricao, "quantidade": x.item_quantidade}
+        for x in linhas
+        if x.item_codigo
+    ]
+    # O total é o de agora (o comprador pode ter pago outro valor); a faixa, a prometida.
+    total = indice.total if indice is not None else None
+    if total is None:
+        total = next((float(x.total) for x in linhas if x.total is not None), None)
+    promessa = oferta.brinde if oferta is not None else None
+    if isinstance(promessa, Mapping):
+        conta = dict(promessa)
+        total = conta.get("total") if total is None else total
+    else:
+        resumo = (indice.itens_resumo or "").strip() if indice is not None else ""
+        conta = await _conta_do_cupom(session, integration_id, resumo, itens, total)
+        if oferta is not None:
+            # A oferta de antes da M-881, sem a promessa: o brinde da mensagem que o cliente
+            # leu, o mesmo que entra quando ele paga (`_tipo_do_pedido`), não o da faixa.
+            tipo = await _tipo_do_pedido(session, oferta.integration_id, pedido, itens)
+            conta.update(codigo=BRINDE_SKU.get(tipo or ""), nome=ROTULOS.get(tipo or ""))
+    if linha is not None and linha.tipo in BRINDE_SKU:
+        conta.update(codigo=BRINDE_SKU[linha.tipo], nome=ROTULOS[linha.tipo])
+    # O critério de `aguardando_pagamento_sql`, deste pedido, com ou sem mensagem.
+    aguardando = (
+        indice is not None
+        and indice.status == "UNPAID"
+        and indice.criado_em is not None
+        and indice.criado_em >= _agora() - JANELA_AGUARDANDO_PAGAMENTO
+        and not linhas
+    )
+    com_brinde = com_oferta and (oferta is not None or linha is not None or aguardando)
+    return {
+        "plataforma": plataforma,
+        "pago": _pago(plataforma, indice.status if indice is not None else None, linhas),
+        "centro": conta.get("centro"),
+        "total": total,
+        "piso": conta.get("piso"),
+        "ate": conta.get("ate"),
+        "nome": conta.get("nome") if com_brinde else None,
+        "codigo": conta.get("codigo") if com_brinde else None,
+        "pedido_criado": _iso(indice.criado_em) if indice is not None else None,
+        "mensagem": await _mensagem_da_oferta(session, oferta) if oferta is not None else None,
+        "aguardando_pagamento": aguardando,
+        "situacao": linha.estado if linha is not None else None,
+        "sem_oferta": not com_oferta,
+    }
+
+
+async def _oferta_do_cupom(
+    session: AsyncSession, pedido: str, integration_id: UUID | None, conversa_id: UUID | None
+) -> AtendimentoAutomacaoRegistro | None:
+    """A oferta enviada deste pedido; sem o nº, a última enviada na conversa."""
+    r = AtendimentoAutomacaoRegistro
+    busca = select(r).where(r.automacao.in_(AUTOMACOES_BRINDE), r.estado.in_(ESTADOS_OFERTA_BRINDE))
+    if pedido:
+        busca = busca.where(r.pedido == pedido)
+    elif conversa_id is not None:
+        busca = busca.where(r.conversa_id == conversa_id, r.pedido.is_not(None))
+    else:
+        return None
+    if integration_id is not None:
+        busca = busca.where(r.integration_id == integration_id)
+    return (await session.execute(busca.order_by(r.devido_em.desc()).limit(1))).scalar_one_or_none()
+
+
+async def _linhas_do_cupom(session: AsyncSession, pedido: str) -> list[Any]:
+    """As linhas do pedido em `bling_orders` pelo nº da plataforma: as de um pedido só, o vivo
+    mais recente (`_espelho` recusa o pedido em dobro; aqui é só leitura)."""
+    b = BlingOrder
+    linhas = (
+        await session.execute(
+            select(
+                b.numero,
+                b.loja,
+                b.situacao,
+                b.total,
+                b.item_codigo,
+                b.item_descricao,
+                b.item_quantidade,
+            )
+            .where(b.numeroloja == pedido)
+            .order_by(b.data.desc().nullslast(), b.numero.desc(), b.item_index)
+        )
+    ).all()
+    usadas = [x for x in linhas if x.situacao not in _SITUACOES_MORTAS] or linhas
+    return [x for x in usadas if x.numero == usadas[0].numero]
+
+
+async def _plataforma_do_cupom(
+    session: AsyncSession, integration_id: UUID | None, linhas: Sequence[Any]
+) -> str | None:
+    """A chave do Atendimento ("ml", "shopee"…): a da conta; sem conta, a da loja do pedido."""
+    nome: Any = None
+    if integration_id is not None:
+        nome = await session.scalar(
+            select(Integration.platform).where(Integration.id == integration_id)
+        )
+    if nome is None and linhas and linhas[0].loja:
+        nome = await session.scalar(
+            select(StoreInfo.platform)
+            .where(StoreInfo.bling_store_id == linhas[0].loja)
+            .order_by(StoreInfo.archived_at.desc().nulls_first())
+            .limit(1)
+        )
+    return etiqueta_fatos.normalizar_plataforma(getattr(nome, "value", nome))
+
+
+async def _conta_do_cupom(
+    session: AsyncSession,
+    integration_id: UUID | None,
+    resumo: str,
+    itens: Sequence[Mapping[str, Any]],
+    total: float | None,
+) -> dict[str, Any]:
+    """A conta da oferta (`conta_do_brinde`) pelos itens do índice (`resumo`); sem eles, pelos
+    do pedido em `bling_orders`, sem o próprio brinde. Sem conta ligada, só o item decide."""
+    resumo = resumo or "; ".join(
+        f"{i.get('quantidade') or 1}x {i.get('descricao') or ''}"
+        for i in itens
+        if not familia_do_sku(i.get("sku"))
+    )
+    centros: frozenset[str] = frozenset()
+    if integration_id is not None:
+        das_contas = await brinde_centro.centros_das_contas(session, {integration_id})
+        centros = das_contas.get(integration_id, centros)
+    _, conta = conta_do_brinde(centros, resumo, total)
+    return conta or {}
+
+
+async def _mensagem_da_oferta(
+    session: AsyncSession, oferta: AtendimentoAutomacaoRegistro
+) -> dict[str, Any] | None:
+    """A parte de TEXTO da oferta (na Shopee a 1ª é o cartão do pedido). A que falhou não saiu."""
+    ids = [str(i) for i in (oferta.mensagem_ids or [])]
+    if not ids:
+        return None
+    m = AtendimentoMensagem
+    linhas = (
+        await session.execute(
+            select(m.id, m.enviada_em, m.texto).where(
+                m.id.in_([UUID(i) for i in ids]), m.tipo == "texto", m.status != "falhou"
+            )
+        )
+    ).all()
+    if not linhas:
+        return None
+    primeira = min(linhas, key=lambda x: ids.index(str(x.id)))
+    return {"enviada_em": _iso(primeira.enviada_em), "texto": primeira.texto}
+
+
+def _pago(plataforma: str | None, status: str | None, linhas: Sequence[Any]) -> bool:
+    """O pedido foi pago? Em Pedidos só entra pedido pago, menos os da AliExpress e da Shein
+    (`_ENTRAM_SEM_PAGAR`); fora dele, quem diz é o status do índice. PURA."""
+    if linhas:
+        if plataforma not in _ENTRAM_SEM_PAGAR:
+            return True
+        return any((x.situacao or "").strip() not in _SITUACOES_SEM_PROVA for x in linhas)
+    lido = (status or "").strip().lower()
+    return bool(lido) and lido not in CANCELADOS and lido not in SEM_PAGAMENTO
+
+
+def _iso(quando: datetime | None) -> str | None:
+    if quando is None:
+        return None
+    return (quando if quando.tzinfo else quando.replace(tzinfo=UTC)).isoformat()
+
+
 # ── As leituras ───────────────────────────────────────────────────────────
 
 
@@ -577,10 +814,17 @@ async def _espelho(session: AsyncSession, pedido: str) -> _Espelho | None:
 async def _tipo_do_pedido(
     session: AsyncSession, integration_id: UUID, pedido: str, itens: list[dict[str, Any]]
 ) -> str | None:
-    """Pelo `itens_resumo` do índice (o que a oferta leu). O índice não tem TikTok:
+    """O que foi PROMETIDO na oferta (`registros.brinde`, M-881), sem recalcular: o valor e os
+    centros da conta podem ter mudado entre a mensagem e o pagamento.
 
-    sem a linha lá, pelos nomes dos itens no espelho, sem o próprio brinde.
+    A oferta de antes da M-881 não tem a promessa: pelo `itens_resumo` do índice (o que ela
+    leu). O índice não tem TikTok: sem a linha lá, pelos nomes dos itens no espelho, sem o
+    próprio brinde.
     """
+    oferta = await _oferta(session, integration_id, pedido)
+    promessa = oferta.brinde if oferta is not None else None
+    if isinstance(promessa, Mapping) and (prometido := familia_do_sku(promessa.get("codigo"))):
+        return prometido
     resumo = await session.scalar(
         select(AtendimentoPedidoComprador.itens_resumo).where(
             AtendimentoPedidoComprador.integration_id == integration_id,
@@ -989,12 +1233,12 @@ async def _confirmar(
             automatico=user is None,
         )
     # Depois do commit (falha aqui não desfaz nada): as Observações do painel e o
-    # retrato da Margem, com a linha nova e o pino. O pino no retrato só na linha do
-    # brinde: o refresh pula o pedido que já tem linha decidida.
+    # retrato da Margem, com a linha nova e o pino. `forcar` (M-889): relê também o pedido
+    # que já tem linha decidida. O pino no retrato só na linha do brinde.
     from app.services.atendimento import painel
 
     await painel.invalidar_observacoes(e.bling_id)
-    await verificar_margem.refresh_silent(session, pedido_bling=e.numero)
+    await verificar_margem.refresh_silent(session, pedido_bling=e.numero, forcar=True)
     try:
         await session.execute(
             text(
@@ -1209,7 +1453,7 @@ async def adicionar(
         raise BrindeRecusado("margem_em_analise")
     cliente = await _troca._cliente_bling(session)
     if cliente is None:
-        raise BrindeRecusado("bling_indisponivel", "Sem integração do Bling ativa.")
+        raise BrindeRecusado("bling_indisponivel", "Sem integração de Pedidos ativa.")
 
     contexto = {
         "integration_id": integration_id,
@@ -1259,7 +1503,10 @@ async def adicionar(
         st = exc.response.status_code
         if 400 <= st < 500 and st != 429:
             raise BrindeRecusado(
-                "bling_recusou", _troca._erro_do_bling(exc).replace("a troca", "o brinde")
+                "bling_recusou",
+                _troca._erro_do_bling(exc)
+                .replace("O Bling recusou", "Pedidos recusou")
+                .replace("a troca", "o brinde"),
             ) from exc
         return await _put_incerto(session, cliente, linha, sku_final, antes=order, **contexto)
     except Exception:  # noqa: BLE001 — 429/503 (BlingCloudflareError), timeout, rede
@@ -1429,19 +1676,13 @@ async def expirar_vencidos(session: AsyncSession) -> int:
                 if linha is not None and linha.estado != INCERTO:
                     continue
                 era_incerto = linha is not None
-                resumo = await session.scalar(
-                    select(AtendimentoPedidoComprador.itens_resumo).where(
-                        AtendimentoPedidoComprador.integration_id == x.integration_id,
-                        AtendimentoPedidoComprador.pedido == x.pedido,
-                    )
-                )
                 await _gravar(
                     session,
                     linha,
                     integration_id=x.integration_id,
                     pedido=x.pedido,
                     estado=EXPIRADO,
-                    tipo=brinde_do_resumo(resumo),
+                    tipo=await _tipo_do_pedido(session, x.integration_id, x.pedido, []),
                     bling_id=int(x.bling_id) if x.bling_id else None,
                     erro=linha.erro if linha is not None else None,
                 )

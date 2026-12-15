@@ -274,7 +274,7 @@ async function renderResposta(m) {
   new Function('exports', 'require', transpile(tpl.code))(mod, require)
   const app = Vue.createSSRApp({ setup: () => ({ ...m.reativo, ...m.estado }), render: mod.render })
   app.component('Button', { props: ['disabled'], setup: (p, { slots }) => () => Vue.h('button', { disabled: p.disabled }, slots.default?.()) })
-  for (const n of ['ExternalLink', 'Globe', 'Loader2', 'Lock', 'Send', 'X']) app.component(n, { render: () => Vue.h('i') })
+  for (const n of ['ExternalLink', 'Globe', 'Loader2', 'Lock', 'X']) app.component(n, { render: () => Vue.h('i') })
   // Sem os comentários de fragmento do SSR (<!--[-->).
   return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
 }
@@ -331,6 +331,7 @@ async function principal() {
     const html = await renderResposta(m)
     assert.match(html, /data-destino-aba[^>]*>para o Mercado Livre \(mediador\)</)
     assert.match(html, /<textarea/)
+    assert.match(html, /<button[^>]*>\s*Enviar\s*<\/button>/, 'Enviar sem a seta')
     m.estado.texto = 'Pode solicitar as fotos.'
     await m.estado.enviar()
     assert.deepEqual(m.chamadas[0].opts, { method: 'POST', body: { texto: 'Pode solicitar as fotos.', ultima_vista_id: 'm-r9', para: 'mediador' } })

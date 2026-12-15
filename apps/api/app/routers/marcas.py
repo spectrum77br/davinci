@@ -273,18 +273,9 @@ async def patch_marca(
     for k in ("atendimento_sites", "emails", "dominios"):
         if k in data and data[k] is None:
             data.pop(k)
-    if "emails" in data:
-        caixas = (await marca_listas.caixas_por_marca(session, [m.id])).get(m.id, {})
-        faltam = marca_listas.faltando_na_lista(m, caixas, data["emails"])
-        if faltam:
-            raise HTTPException(
-                409,
-                detail={
-                    "code": "email_da_caixa",
-                    "mensagem": f"{faltam[0]} não sai da lista: é a caixa SAC/Admin da marca "
-                    "(troque-a no Editar da caixa).",
-                },
-            )
+    # M-874: o e-mail que saiu da lista e era a caixa SAC/Admin leva a caixa junto (a linha de
+    # /api/marca-emails e o sac_email), nesta mesma gravação.
+    sairam = await marca_listas.tirar_caixas(session, m, data["emails"]) if "emails" in data else []
     for k, v in data.items():
         setattr(m, k, v)
     try:
@@ -294,6 +285,8 @@ async def patch_marca(
         if not is_unique_violation(e):
             raise
         raise HTTPException(409, detail={"code": "marca_slug_conflict"}) from e
+    if sairam:
+        logger.info("marca_caixas_tiradas", marca_id=str(m.id), caixas=sairam)
     await session.refresh(m)
     return await _out(session, m)
 

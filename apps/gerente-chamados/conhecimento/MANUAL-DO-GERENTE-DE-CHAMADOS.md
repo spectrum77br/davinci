@@ -32,13 +32,13 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
 4. **Para cada caso**:
    1. Salve o caso (`caso --id <id> > tmp/caso.json`) e rode `python3 ferramentas/ficha_caso.py tmp/caso.json`.
    2. Responda as **seis perguntas** do `COMO-PENSAR.md`. Sem elas respondidas, não há rascunho.
-   3. Ache a jogada no playbook da plataforma. Confira em `ler_casos.py recentes` e no `CASOS-QUE-DERAM-CERTO.md` se um caso parecido já fechou e como.
+   3. Ache a jogada no playbook da plataforma. Rode `ler_casos.py parecidos --pedido <nº>` (e `--termo` com o impedimento) para ver o que já fechou com valor em caso igual, ganho e perda.
    4. Decida uma das quatro ações (seção 4), respeitando o veredito da ficha.
    5. Se for escrever: rascunho, depois `ficha_caso.py tmp/caso.json --texto "<rascunho>"`. Só segue se não der "rascunho igual".
    6. Grave a decisão com o resumo no formato do `RELATORIO.md` e a **data do próximo passo**.
 5. **Fecho da rodada**: relatório (seção "Fim da rodada" do `RELATORIO.md`). Feche os perfis que abriu.
 
-Uma loja por vez. Se a loja não abrir (login caído, perfil em uso), pule os casos dela e siga.
+Uma loja por vez. Login caído na Temu: `entrar.py --logar`, uma vez por dia (`LOGIN-ADSPOWER.md`). Se a loja não abrir (login caído, perfil em uso), pule os casos dela e siga.
 
 ## 4. As quatro ações
 
@@ -92,6 +92,7 @@ Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. As quatro primeiras s
 | Ferramenta | Para quê |
 |---|---|
 | `ler_casos.py recentes` / `caso` / `manual` | Leitura dos casos, só leitura (fase 0). |
+| `ler_casos.py parecidos` | O que já fechou com valor na mesma plataforma e origem do caso: placar, ganhos e perdas com a jogada (`--termo` estreita). Só leitura; vale em todas as fases. Como usar: `COMO-PENSAR.md`, "Usar o que já deu certo". |
 | `propor.py` | Grava no DaVinci o que você responderia no caso (Pós-venda › Chamados › Gerente › Casos). Não envia nem decide; vale em todas as fases. Campos no `RELATORIO.md`, seção 1b. |
 | `davinci_chamados.py manual` | Regras da equipe e correções ✗. |
 | `davinci_chamados.py pendentes` / `caso` | Trabalho da rodada; um caso com a conversa inteira. |

@@ -13,6 +13,9 @@
 // (outro e-mail na lista E-mail, a lista inteira) num PATCH /api/marcas/{id} só com o que mudou
 // (marcas:edit), e depois as caixas SAC e Admin (PUT /api/marca-emails/{marca_id}, email_padroes:edit).
 // Salvar | Cancelar; salvou, relê a assinatura e avisa a tela (`salvou`), que relê a coluna. Nada é apagado.
+// M-874: a lista E-mail agora apaga caixa (o e-mail que sai leva a caixa SAC/Admin junto). Por isso o
+// "+ Incluir caixa" relê a marca no servidor e põe o novo na lista DE AGORA: um e-mail ou uma caixa que
+// outra pessoa pôs enquanto a janela estava aberta não sai sem ninguém ter visto.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertCircle, ClipboardCopy, Code, Loader2, Pencil, Plus } from 'lucide-vue-next'
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
@@ -212,7 +215,11 @@ async function salvar() {
       const corpo: Record<string, unknown> = {}
       if ((f.value.company_id || null) !== (props.marca.company_id || null)) corpo.company_id = f.value.company_id || null
       if (site !== (props.marca.site ?? '')) corpo.site = site || null
-      if (nova && emailsAgora !== undefined && !emailsAgora.some((e) => normal(e) === nova)) corpo.emails = [...emailsAgora, nova]
+      if (nova && emailsAgora !== undefined && !emailsAgora.some((e) => normal(e) === nova)) {
+        const agora = await api<{ emails?: string[] }>(`/api/marcas/${marcaId}`)
+        const lista = agora.emails ?? emailsAgora
+        if (!lista.some((e) => normal(e) === nova)) corpo.emails = [...lista, nova]
+      }
       if (Object.keys(corpo).length) {
         await api(`/api/marcas/${marcaId}`, { method: 'PATCH', body: corpo })
         mudou = true

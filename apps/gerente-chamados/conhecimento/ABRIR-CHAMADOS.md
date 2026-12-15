@@ -115,6 +115,6 @@ Não se abre pela tela: o atendimento é aberto pela equipe no site e a conversa
 
 ## Quando parar no meio
 
-- Captcha, login, senha, código: não tentar passar. Print, deixar o perfil aberto nessa tela, registrar `parado: "captcha"` ou `"login"` e seguir para o próximo caso.
+- Captcha, login, senha, código: não tentar passar à mão. Login caído em plataforma liberada (hoje: Temu): `entrar.py --logar`, uma vez por dia (`LOGIN-ADSPOWER.md`). No resto: print, deixar o perfil aberto nessa tela, registrar `parado: "captcha"` ou `"login"` e seguir para o próximo caso.
 - Página que não carrega ou chat que cai: registrar o que houve. **Se alguma mensagem já saiu, dizer isso**: na volta, conferir o que foi enviado antes de repetir qualquer coisa.
 - Perfil em uso: não pegar a tarefa; `abrir-loja pular` e tentar a próxima.

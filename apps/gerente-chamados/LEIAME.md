@@ -21,7 +21,7 @@ O levantamento que deu origem a isto (fluxo de hoje, números do banco, loops, c
 | `conhecimento/*.md` | `~/OpenBot/Shared/davinci/chamados/` |
 | `ferramentas/ficha_caso.py` | `~/OpenBot/Shared/davinci/chamados/ferramentas/` (ficha anti-loop, só leitura) |
 | `ferramentas/entrar.py` | idem (entrada na conta pelo AdsPower) |
-| `ferramentas/ler_casos.py` | idem (leitura dos casos no DaVinci: `recentes`, `caso`, `manual`; não tem comando que decida ou envie) |
+| `ferramentas/ler_casos.py` | idem (leitura dos casos no DaVinci: `recentes`, `caso`, `manual` e, desde 15/12, `parecidos`, o que já fechou com valor em caso igual; não tem comando que decida ou envie) |
 | `ferramentas/criar_senha.py` | idem (sorteia a senha no próprio servidor e mostra só a digital sha256) |
 | `ferramentas/teste_ferramentas.py` | teste sem rede: `python3 ferramentas/teste_ferramentas.py` |
 

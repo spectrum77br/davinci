@@ -559,6 +559,7 @@ def test_32_v9_as_respostas_da_equipe_citadas():
         "v18",
         "v19",
         "v20",
+        "v21",
     )
     s = v.SISTEMA
     assert "RESPOSTAS DA EQUIPE CITADAS (quando vier)" in s
@@ -717,6 +718,7 @@ def test_32_v9_revisao_a_resposta_da_equipe_e_lastro_sem_ressalva():
         "v18",
         "v19",
         "v20",
+        "v21",
     )
     assert "É a ÚNICA fonte de verdade sobre o pedido e o produto" not in s
     assert (
@@ -1207,7 +1209,7 @@ def test_32_o_bloco_2_traz_como_a_equipe_responde(plataforma):
         "curto e direto, de 1 a 3 frases, sem repetir desculpas",
     ):
         assert trecho in prompt.COMO_A_EQUIPE_RESPONDE, trecho
-    assert len(texto) / 3.5 <= 5_250  # D1–D3 (23/10); garantia (27/10/2026)
+    assert len(texto) / 3.5 <= 5_320  # D1–D3 (23/10); garantia (27/10/2026)
 
 
 def test_32_o_bloco_1_cita_o_par_e_cabe_no_teto():

@@ -6,13 +6,17 @@
 
 from __future__ import annotations
 
+import json
 import sys
+from argparse import Namespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import entrar  # noqa: E402
 import ficha_caso  # noqa: E402
+import ler_casos  # noqa: E402
+import login_loja  # noqa: E402
 import propor  # noqa: E402
 import tela_fase  # noqa: E402
 
@@ -109,16 +113,116 @@ def main() -> None:
     assert p("olhar", "-", "entrada", [])[0] and not p("olhar", "-", "mega", ["https://mega.nz/x"])[0]
     assert not p("ler", "abc", "texto", [])[0] and not p("ler", "abc", "ir", ["https://x"])[0]
     assert p("agir", "abc", "escrever", ["#1", "texto"])[0] and p("agir", "abc", "clicar", ["Enviar"])[0]
-    # proposta: só os campos da rota, sem vazios; sem `faria` ou com campo estranho não grava
-    limpa = propor.limpar({"pedido_bling": 303842, "ficha": "PARE", "faria": " Esperar até 22/12. ", "texto": ""})
-    assert limpa == {"pedido_bling": "303842", "ficha": "PARE", "faria": "Esperar até 22/12."}, limpa
-    for ruim in ({"pedido_bling": "1"}, {"faria": "Esperar."}, {"pedido_bling": "1", "faria": "Esperar.", "enviar": True}):
+    # proposta: só os campos da rota, sem vazios; sem `faria` ou com campo estranho não grava;
+    # ficha MUDE ou PARE tem de dizer o que muda ("nada a mudar" só cabe em ESPERE e LIVRE)
+    base = {"pedido_bling": 303842, "faria": " Esperar até 22/12. ", "texto": ""}
+    limpa = propor.limpar({**base, "ficha": "PARE", "diferente": "Pede um dado, não um prazo."})
+    assert limpa == {"pedido_bling": "303842", "ficha": "PARE", "faria": "Esperar até 22/12.",
+                     "diferente": "Pede um dado, não um prazo."}, limpa
+    assert propor.limpar({**base, "ficha": "espere", "diferente": "Nada a mudar."})["ficha"] == "espere"
+    assert "diferente" not in propor.limpar({**base, "ficha": "LIVRE"})
+    for ruim in ({"pedido_bling": "1"}, {"faria": "Esperar."},
+                 {"pedido_bling": "1", "faria": "Esperar.", "enviar": True},
+                 {**base, "ficha": "MUDE"}, {**base, "ficha": "mude", "diferente": "Nada a mudar."},
+                 {**base, "ficha": "PARE", "diferente": "Sem mudança agora."}):
         try:
             propor.limpar(ruim)
         except ValueError:
             continue
         raise AssertionError(ruim)
-    print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela e 4 da proposta")
+    # parecidos: o caso ou a plataforma; sem os dois, ou com limite fora de 1 a 12, não pede
+    vazio = {"pedido": None, "id": None, "chamado": None, "plataforma": None, "origem": None,
+             "termo": None, "limite": 5}
+    pp = ler_casos.corpo_parecidos
+    assert pp(Namespace(**{**vazio, "pedido": "303842", "termo": "extravio"})) == {
+        "pedido_bling": "303842", "termo": "extravio", "limite": 5}
+    assert pp(Namespace(**{**vazio, "plataforma": "shopee", "origem": "devolucao", "limite": 3})) == {
+        "plataforma": "shopee", "origem": "devolucao", "limite": 3}
+    for ruim in (vazio, {**vazio, "origem": "devolucao"}, {**vazio, "pedido": "1", "limite": 50}):
+        try:
+            pp(Namespace(**ruim))
+            raise AssertionError(f"devia recusar: {ruim}")
+        except SystemExit:
+            pass
+    _login()
+    print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
+          "9 da proposta, 5 dos parecidos e 14 do login")
+
+
+def _login() -> None:
+    """Login com os dados da loja: onde pode digitar, quando para antes de pedir a senha, e a
+    senha que não sai. Sem rede, sem navegador: o `login.mjs` e o DaVinci são trocados."""
+    ll = login_loja
+    senha, usuario = "S3nh@-de-teste", "5511900000000"
+    form = {"ok": True, "host": "br.seller.temu.com", "tem_senha": True, "tem_usuario": True}
+    # 1-2: só host da plataforma (nome parecido não serve) e só plataforma liberada
+    assert all(ll.host_permitido("temu", h) for h in ("br.seller.temu.com", "seller.temu.com", "temu.com"))
+    assert not any(ll.host_permitido(pl, h) for pl, h in (
+        ("temu", "temu.com.entrar.io"), ("temu", "naotemu.com"), ("temu", ""),
+        ("shopee", "seller.shopee.com.br")))
+    # 3-8: o que para ANTES de pedir a senha (nada disso gasta a tentativa do dia)
+    pp = ll.pode_pedir_senha
+    assert pp("olhar", "temu", form) == (True, "") and pp("agir", "temu", form) == (True, "")
+    assert pp("ler", "temu", form) == (False, "fora_da_fase")
+    assert pp("olhar", "shopee", form) == (False, "plataforma_fechada")
+    assert pp("olhar", "temu", {**form, "captcha": "desafio"}) == (False, "captcha")
+    assert pp("olhar", "temu", {**form, "host": "accounts.outro.com"}) == (False, "host_fora")
+    semcx = {"ok": True, "host": "br.seller.temu.com"}
+    assert pp("olhar", "temu", semcx) == (False, "sem_campo")
+    assert pp("olhar", "temu", {**semcx, "pede_codigo": True}) == (False, "pede_codigo")
+    assert pp("olhar", "temu", {"ok": False, "detalhe": "PERFIL EM USO"}) == (False, "erro")
+    # 9: a última barreira troca usuário e senha em qualquer texto que fosse sair
+    sujo = ll.sem_segredo({"detalhe": f"falhou com {senha} de {usuario}", "n": 1}, senha, usuario)
+    assert senha not in json.dumps(sujo) and usuario not in json.dumps(sujo) and sujo["n"] == 1
+
+    chamadas: list[tuple] = []
+    resposta_login = [(200, {"uso_id": "u-1", "usuario": usuario, "senha": senha, "conta": "barbosa"})]
+
+    def falso_node(perfil: str, modo: str, entrada: str | None = None) -> dict:
+        chamadas.append(("node", modo))
+        if modo == "olhar":
+            return dict(form)
+        dados = json.loads(entrada or "{}")
+        assert dados == {"usuario": usuario, "senha": senha, "hosts": ["temu.com"]}, "entrada do login.mjs"
+        return {"resultado": "pede_codigo", "host": "br.seller.temu.com", "detalhe": f"eco {senha}"}
+
+    def falso_davinci(cfg: dict, rota: str, corpo: dict) -> tuple[int, dict]:
+        chamadas.append(("davinci", rota, dict(corpo)))
+        if rota == "login-loja":
+            return resposta_login[0][0], dict(resposta_login[0][1])
+        return 200, {"ok": True}
+
+    guardado = (ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase)
+    ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = falso_node, falso_davinci, lambda: {}, lambda: "olhar"
+    try:
+        # 10: plataforma fechada não olha a tela nem fala com o DaVinci
+        r = ll.logar("perfil-x", "70", "shopee")
+        assert r["resultado"] == "plataforma_fechada" and r["tentativa_gasta"] is False and not chamadas, r
+        # 11: caminho inteiro. A senha vai só para o login.mjs; o resultado volta ao DaVinci
+        r = ll.logar("perfil-x", "115", "Temu")
+        assert r["resultado"] == "pede_codigo" and r["tentativa_gasta"] is True and r["conta"] == "barbosa", r
+        assert "falta" in r and senha not in json.dumps(r) and usuario not in json.dumps(r), r
+        assert chamadas == [("node", "olhar"), ("davinci", "login-loja", {"plataforma": "temu", "perfil": "115"}),
+                            ("node", "preencher"),
+                            ("davinci", "login-loja/resultado", {"uso_id": "u-1", "resultado": "pede_codigo"})], chamadas
+        # 12: o DaVinci recusou a 2ª do dia: não preenche nada
+        chamadas.clear()
+        resposta_login[0] = (429, {"detail": {"code": "login_ja_tentado_hoje"}})
+        r = ll.logar("perfil-x", "115", "temu")
+        assert r["resultado"] == "ja_tentou_hoje" and ("node", "preencher") not in chamadas, (r, chamadas)
+    finally:
+        ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = guardado
+    # 13-14: depois do login, só volta à página de chamados se a loja deixou entrar
+    idas: list[int] = []
+
+    def ir() -> str:
+        idas.append(1)
+        return "https://br.seller.temu.com/return-refund-list.html"
+
+    assert entrar.depois_do_login({"resultado": "entrou"}, ir, "antes")[0] == "entrou" and idas == [1]
+    assert entrar.depois_do_login({"resultado": "captcha"}, ir, "antes") == ("captcha", "antes")
+    assert entrar.depois_do_login({"resultado": "pede_codigo"}, ir, "antes") == ("login_caiu", "antes")
+    assert idas == [1]
 
 
 if __name__ == "__main__":

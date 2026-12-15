@@ -57,7 +57,7 @@ No topo do arquivo, três linhas: quantos casos li, em quantos eu faria diferent
 | `texto` | o texto exato que enviaria; sem texto, deixe fora |
 | `prova` | a prova que anexaria |
 | `por_onde` | o caminho na plataforma (menu › botão) |
-| `diferente` | por que é diferente do que já foi dito no caso |
+| `diferente` | por que é diferente do que já foi dito no caso. Na ficha MUDE ou PARE é obrigatório e diz o que muda em relação ao que vinha sendo feito (parar de escrever, fechar ou trocar de canal também é mudança); "nada a mudar" o `propor.py` recusa |
 | `se_nao` | o que faz se a plataforma responder não |
 | `proxima_olhada` | AAAA-MM-DD, o dia em que volta ao caso |
 

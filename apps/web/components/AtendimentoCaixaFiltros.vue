@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// O cabeçalho da Caixa por origem (M-860): Plataforma | Conta | Equipe | Layout | Arquivadas (o
-// "Zerar não lidas" vem logo depois, na página). Sai o menu "PLATAFORMA [Todas]" (no celular, sem
-// a coluna das origens, ele continua). Plataforma, Conta (nome repetido = uma opção) e Equipe
-// (Equipe 1, 2, 3 e "—"): caixinhas A–Z que valem só para o bloco Contas; o Plataforma é o MESMO
-// filtro do "Filtrar" do bloco Contas no Layout. Layout = a peça das tabelas novas (a da Vendas):
+// O cabeçalho da Caixa por origem (M-860): Plataforma | Conta | Equipe | Layout | Arquivadas. Sai o
+// menu "PLATAFORMA [Todas]" (no celular, sem a coluna das origens, ele continua). Plataforma, Conta
+// (nome repetido = uma opção) e Equipe (Equipe 1, 2, 3 e "—"): caixinhas A–Z. Conta e Equipe valem só
+// para o bloco Contas; o Plataforma é o MESMO filtro do "Filtrar" do bloco Contas no Layout e, desde a
+// M-879 (14/12/2026), filtra também as conversas (`filtroDasConversas`). Layout = a peça das tabelas novas (a da Vendas):
 // "Marcar todas · Limpar · Ordem original", e por bloco a alça, a caixinha e o "Filtrar". Arquivadas
 // desligado: só as contas ativas; ligado (cor do tema): SÓ as arquivadas; o número vermelho é a soma
 // do vermelho da Caixa delas (nunca as não lidas da plataforma) e some no zero.
@@ -92,7 +92,7 @@ function alternarArquivadas() {
 
 <template>
   <div class="flex flex-wrap items-center gap-2" data-caixa-filtros>
-    <AtendimentoCaixaFiltroBotao rotulo="Plataforma" acao="caixa-plataforma" :opcoes="opPlataforma" :desmarcados="desmarcados(FILTRO_PLATAFORMA)" @update:desmarcados="(v: string[]) => filtrar(FILTRO_PLATAFORMA, v)" />
+    <AtendimentoCaixaFiltroBotao rotulo="Plataforma" acao="caixa-plataforma" :opcoes="opPlataforma" dica="Filtra o bloco Contas e as conversas" :desmarcados="desmarcados(FILTRO_PLATAFORMA)" @update:desmarcados="(v: string[]) => filtrar(FILTRO_PLATAFORMA, v)" />
     <AtendimentoCaixaFiltroBotao rotulo="Conta" acao="caixa-conta" :opcoes="opConta" :desmarcados="desmarcados(FILTRO_CONTA)" @update:desmarcados="(v: string[]) => filtrar(FILTRO_CONTA, v)" />
     <AtendimentoCaixaFiltroBotao rotulo="Equipe" acao="caixa-equipe" :opcoes="opEquipe" :desmarcados="desmarcados(FILTRO_EQUIPE)" @update:desmarcados="(v: string[]) => filtrar(FILTRO_EQUIPE, v)" />
     <LayoutColunasMenu

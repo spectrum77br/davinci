@@ -299,7 +299,8 @@ const zapConversa = { id: 'cv1', plataforma: 'whatsapp', canal: 'zap', conta: '(
   // o "Pausar IA" e o AdsPower.
   assert.match(tela, /<aside\s+v-if="detalhe && pedidoVisivel && !semPainelDePedido"/)
   assert.match(tela, /<div v-if="gaveta && !telaLarga && !semPainelDePedido" class="fixed inset-0/)
-  assert.match(tela, /<Button v-else-if="!semPainelDePedido" size="sm"[^>]*@click="alternarPedido">/)
+  // M-894 (14/12/2026): o Pedido só aparece com o painel fechado.
+  assert.match(tela, /<Button v-else-if="!semPainelDePedido && !pedidoVisivel" size="sm"[^>]*@click="alternarPedido">/)
   assert.match(tela, /<button v-if="!pedidoVisivel && !semPainelDePedido"[^>]*>ver no pedido<\/button>/)
   assert.match(tela, /v-if="!semPainelDePedido"\s+size="sm"[\s\S]{0,300}pausar a IA/)
   assert.match(tela, /<AtendimentoAdsPower\s+v-if="!conversa\.somente_leitura && !semPainelDePedido"/)

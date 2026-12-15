@@ -88,6 +88,13 @@ as três horas que moravam em `dados` ou não existiam — `processado_ate`,
 downgrade devolve as chaves e volta o catálogo ao de antes dela. Os dados que
 ela move têm o teste dela (`test_migration_0487_...`, abaixo), sozinha sobre
 uma cópia da conversa.
+
+A 0652 (15/12/2026, M-881, o brinde do não pago por faixa) põe no registro das
+automações a promessa da oferta: `brinde`, JSONB anulável, sem default e sem
+índice. Roda em cima de todas e o downgrade dela volta o catálogo ao de antes.
+Entraram junto duas que faltavam aqui e deixavam este teste quebrado desde que
+nasceram: a 0443 (a equipe da resposta pronta) e a 0631 (quando a reclamação
+virou chamado).
 """
 
 # ruff: noqa: S608
@@ -106,6 +113,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Base
 from app.models import atendimento_zap as zap_model
 from app.services.atendimento import automacoes_catalogo as cat
+from app.services.atendimento.constantes import AUTOMACOES_NAO_PAGO_AVISO
 
 _VERSOES = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 _MIGRATION = _VERSOES / "0346_atendimento.py"
@@ -123,7 +131,10 @@ _MIGRATION_AGENTE = _VERSOES / "0420_atendimento_agente.py"
 _MIGRATION_ZAP = _VERSOES / "0432_atendimento_zap.py"
 _MIGRATION_ZAP_SAUDE = _VERSOES / "0433_atendimento_zap_saude.py"
 _MIGRATION_CONTINUACAO = _VERSOES / "0436_atendimento_canal_auto_continuacao.py"
+_MIGRATION_MODELO_EQUIPE = _VERSOES / "0443_atendimento_modelo_equipe.py"
 _MIGRATION_NAO_PRECISA = _VERSOES / "0489_atendimento_nao_precisa_colunas.py"
+_MIGRATION_CHAMADO = _VERSOES / "0631_atendimento_reclamacoes_chamado.py"
+_MIGRATION_PROMESSA = _VERSOES / "0652_automacao_registro_brinde.py"
 # A regra de palavras das pastas de e-mail (0387, a camada do atendimento sobre
 # a Central de e-mail) é conferida em `test_mail_atendimento_migration.py`,
 # junto das tabelas `mail_*` da mesma migration. As tabelas novas da 0420 (o
@@ -295,6 +306,14 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     nao_precisa = _carregar_migration(_MIGRATION_NAO_PRECISA)
     assert nao_precisa.revision == "0489_atendimento_nao_precisa_colunas"
     assert nao_precisa.down_revision == "0488_segments_duimp_padrao"
+    modelo_equipe = _carregar_migration(_MIGRATION_MODELO_EQUIPE)
+    assert modelo_equipe.revision == "0443_atendimento_modelo_equipe"
+    chamado = _carregar_migration(_MIGRATION_CHAMADO)
+    assert chamado.revision == "0631_atendimento_reclamacoes_chamado"
+    # 15/12/2026 (M-881): a promessa do brinde na linha da oferta.
+    promessa = _carregar_migration(_MIGRATION_PROMESSA)
+    assert promessa.revision == "0652_automacao_registro_brinde"
+    assert promessa.down_revision == "0651_chamado_propostas"
     # Os valores dos CHECKs da migration são cópia dos do model.
     for na_migration, no_model in (
         (zap.CONTA_STATUS, zap_model.ZAP_CONTA_STATUS),
@@ -380,6 +399,9 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     zap_saude.SCHEMA = rascunho
     continuacao.SCHEMA = rascunho
     nao_precisa.SCHEMA = rascunho
+    modelo_equipe.SCHEMA = rascunho
+    chamado.SCHEMA = rascunho
+    promessa.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(_rodar, "upgrade", (mod, robo))
@@ -525,9 +547,10 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         # semente congelada: nada das automações que vieram depois).
         assert sum(1 for nome, _ in semente if nome == "mini") == 4
         assert not any(c in simulacao.CODIGOS for _, c in semente)
-        # As do brinde (05/11/2026) não têm semente: a regra nasce no botão "simular nas lojas".
+        # As do brinde (05/11/2026) e do lembrete (09/11/2026) não têm semente: a regra nasce
+        # no botão "simular nas lojas".
         semeadas = set(automacoes.CODIGOS) | set(simulacao.CODIGOS)
-        assert semeadas | {"shopee_nao_pago_brinde", "tiktok_nao_pago_brinde"} == set(cat.CATALOGO)
+        assert semeadas | AUTOMACOES_NAO_PAGO_AVISO == set(cat.CATALOGO)
 
         # A 0371 semeia as que faltavam (só simulação), sem tocar no que existe.
         await db.execute(
@@ -639,10 +662,28 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         await conn.run_sync(_rodar, "upgrade", (continuacao,))
         await db.commit()
 
+        # 0443: a equipe dona da resposta pronta.
+        antes_da_0443 = await _catalogo(db, rascunho, rascunho)
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "upgrade", (modelo_equipe,))
+        await db.commit()
+
         # 0487: as três horas do "Não precisa de resposta" na conversa.
         antes_da_0487 = await _catalogo(db, rascunho, rascunho)
         conn = await db.connection()
         await conn.run_sync(_rodar, "upgrade", (nao_precisa,))
+        await db.commit()
+
+        # 0631: quando a reclamação virou chamado.
+        antes_da_0631 = await _catalogo(db, rascunho, rascunho)
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "upgrade", (chamado,))
+        await db.commit()
+
+        # 0652: a promessa do brinde no registro da oferta.
+        antes_da_0652 = await _catalogo(db, rascunho, rascunho)
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "upgrade", (promessa,))
         await db.commit()
 
         da_migration = await _catalogo(db, rascunho, rascunho)
@@ -968,12 +1009,33 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         for coluna in ("processado_ate", "sem_resposta_em", "precisa_resposta_em"):
             assert cols[("atendimento_conversas", coluna)][2] == "timestamptz"
             assert cols[("atendimento_conversas", coluna)][4:] == ("YES", None)
+        # 0652: anulável e sem default.
+        assert cols[("atendimento_automacao_registros", "brinde")][2] == "jsonb"
+        assert cols[("atendimento_automacao_registros", "brinde")][4:] == ("YES", None)
+
+        # O downgrade da 0652 volta EXATAMENTE ao catálogo de antes dela.
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "downgrade", (promessa,))
+        await db.commit()
+        assert await _catalogo(db, rascunho, rascunho) == antes_da_0652
+
+        # O downgrade da 0631 volta EXATAMENTE ao catálogo de antes dela.
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "downgrade", (chamado,))
+        await db.commit()
+        assert await _catalogo(db, rascunho, rascunho) == antes_da_0631
 
         # O downgrade da 0487 volta EXATAMENTE ao catálogo de antes dela.
         conn = await db.connection()
         await conn.run_sync(_rodar, "downgrade", (nao_precisa,))
         await db.commit()
         assert await _catalogo(db, rascunho, rascunho) == antes_da_0487
+
+        # O downgrade da 0443 volta EXATAMENTE ao catálogo de antes dela.
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "downgrade", (modelo_equipe,))
+        await db.commit()
+        assert await _catalogo(db, rascunho, rascunho) == antes_da_0443
 
         # O downgrade da 0436 volta EXATAMENTE ao catálogo de antes dela.
         conn = await db.connection()

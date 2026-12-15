@@ -1096,6 +1096,111 @@ class AgentPropostaIn(BaseModel):
         return self
 
 
+class AgentParecidosIn(BaseModel):
+    """15/12/2026 (Marco: "pegar o que já foi resolvido no nosso banco e deu certo como
+    contexto"): chamados FECHADOS COM VALOR da mesma plataforma e da mesma origem do caso
+    informado (ou das informadas à mão). `termo` estreita por palavra na conversa, na
+    observação, no produto ou no SKU. Só leitura."""
+
+    pedido_bling: str | None = None
+    chamado: str | None = None
+    chamado_id: UUID | None = None
+    plataforma: str | None = None
+    origem: str | None = None
+    termo: str | None = Field(default=None, max_length=80)
+    limite: int = Field(default=5, ge=1, le=12)
+
+    _clean = field_validator(
+        "pedido_bling", "chamado", "plataforma", "origem", "termo", mode="before"
+    )(_clean_optional_text)
+
+    @model_validator(mode="after")
+    def _confere(self) -> "AgentParecidosIn":
+        if not (self.pedido_bling or self.chamado or self.chamado_id or self.plataforma):
+            raise ValueError("informe o caso (pedido_bling, chamado ou chamado_id) ou a plataforma")
+        return self
+
+
+class AgentParecidoMsgOut(BaseModel):
+    """Uma fala do caso parecido. `de`: nos | plataforma | equipe (instrução de uma pessoa)."""
+
+    quando: datetime
+    de: str
+    tipo: str
+    texto: str
+
+
+class AgentParecidoOut(BaseModel):
+    """Um caso fechado com valor, resumido: a jogada (o que mandamos, o que a plataforma
+    respondeu, o que a equipe mandou fazer) e quanto voltou. `valor` positivo = ganho,
+    negativo = perda. `cortada` = a conversa tem mais falas do que as que vieram aqui."""
+
+    chamado_id: UUID
+    pedido_bling: str | None
+    plataforma: str | None
+    conta: str | None
+    origem: str
+    produto: str | None
+    status_plataforma: str | None
+    valor: Decimal
+    aberto_em: datetime
+    resolvido_em: datetime | None
+    nossas: int
+    recebidas: int
+    observacao: str | None
+    conversa: list[AgentParecidoMsgOut]
+    cortada: bool = False
+
+
+class AgentParecidosPlacarOut(BaseModel):
+    ganhos: int
+    valor_ganho: Decimal
+    perdas: int
+    valor_perdido: Decimal
+
+
+class AgentParecidosOut(BaseModel):
+    plataforma: str
+    origem: str | None
+    termo: str | None
+    placar: AgentParecidosPlacarOut
+    ganhos: list[AgentParecidoOut]
+    perdas: list[AgentParecidoOut]
+
+
+# O que a ferramenta do gerente conta depois de preencher o login da loja.
+LOGIN_RESULTADOS = (
+    "entrou", "pede_codigo", "captcha", "recusou", "sem_campo", "host_fora", "erro", "nao_sei",
+)
+
+
+class AgentLoginLojaIn(BaseModel):
+    """Pedido do login de UMA loja: a plataforma e o número do perfil do AdsPower."""
+
+    plataforma: str = Field(min_length=2, max_length=40)
+    perfil: str = Field(min_length=1, max_length=20, pattern=r"^[0-9]+$")
+
+
+class AgentLoginLojaOut(BaseModel):
+    uso_id: UUID
+    plataforma: str
+    perfil: str
+    conta: str | None = None
+    usuario: str
+    senha: str
+
+
+class AgentLoginResultadoIn(BaseModel):
+    uso_id: UUID
+    resultado: Literal[
+        "entrou", "pede_codigo", "captcha", "recusou", "sem_campo", "host_fora", "erro", "nao_sei"
+    ]
+
+
+class AgentLoginResultadoOut(BaseModel):
+    ok: bool = True
+
+
 class PropostaOut(BaseModel):
     """Uma linha da lista Casos do Gerente da Chamados: o chamado e o que o gerente responderia."""
 

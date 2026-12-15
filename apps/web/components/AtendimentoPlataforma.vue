@@ -32,6 +32,10 @@ export type Flags = {
   // Há chave Claude no servidor (20/10/2026): o botão "Agente (Claude)" dos
   // canais aparece. Só o sim/não — a chave nunca vem para a tela.
   agente_disponivel?: boolean
+  // O servidor transcreve o áudio do microfone (M-891, 14/12/2026). Falso ou
+  // ausente (API antiga): o microfone usa o reconhecimento de voz do navegador,
+  // onde houver.
+  transcricao_disponivel?: boolean
   // Zap (WhatsApp Cloud API, RF10 — docs/zap/desenho.md §6.1): as chaves
   // PRÓPRIAS do Zap, que nascem desligadas. `zap_leitura_ativa` = o worker
   // processa o que o webhook guardou; `zap_envio_ativo` = a resposta pelo Zap

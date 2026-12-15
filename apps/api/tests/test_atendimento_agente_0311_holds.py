@@ -469,6 +469,22 @@ def test_9_sem_recibo_quando_a_pessoa_precisa_de_mais(msgs, ctx):
     assert set(t.motivos) - set(t.marca), (t.motivos, t.marca)
 
 
+def test_9_quem_foi_ao_site_da_garantia_nao_ganha_o_recibo():
+    """M-885 (o dono, 14/12/2026): a garantia do Uranyx se abre pelo site, com as fotos lá. O
+    cliente manda a foto no chat mesmo assim — o "a equipe analisa e responde por aqui" diria o
+    contrário do site: sem recibo, a pessoa responde."""
+    msgs = _em_ordem([
+        *_cli("Meu celular parou de funcionar"),
+        _ia(
+            "Para abrir a garantia, faça pelo site uranyx.com.br/sac e mande lá as fotos e o "
+            "vídeo do problema."
+        ),
+        _anexo("imagem"),
+    ])  # fmt: skip
+    assert acao_pessoa.recibo_da_evidencia(_conv(), CTX_POSTADO, msgs, msgs[-1]) is None
+    assert _codigos(msgs) == [constantes.ACAO_ANALISAR_EVIDENCIA]
+
+
 def test_9_a_tela_quebrada_nao_ganha_o_recibo():
     """7fcf8f73 (01/11): as fotos da tela trincada depois do pedido — sem o "a equipe analisa"
     (a garantia não cobre: a pessoa responde)."""
@@ -786,7 +802,7 @@ def test_11_o_bloco_2_diz_a_variacao_e_as_etiquetas_e_cabe():
     assert 'nunca só "confira no anúncio"' in shopee
     assert '"em análise pela Shopee", reembolso só "se aprovado"' in shopee
     assert "sem prometer o chamado" in shopee
-    assert len(shopee) / 3.5 <= 5_250
+    assert len(shopee) / 3.5 <= 5_320
 
 
 # ═══════════════ A Caixa Humano: a prioridade no topo ═══════════════

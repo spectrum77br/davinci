@@ -17,6 +17,7 @@ _initialized = False
 
 
 _CHAVES_DE_SEGREDO = ("token", "secret", "senha", "password", "signature", "sig=")
+_ROTAS_SEM_CORPO = ("/api/bancos", "/ficha/comprador")
 
 
 def _sem_query_com_segredo(event, _hint=None):
@@ -29,7 +30,8 @@ def _sem_query_com_segredo(event, _hint=None):
 
     Cadastros › Banco (M-439): o corpo do pedido também não sai, por causa da
     agência e da conta. Na lista do scrubber, `conta` esconderia o nome da loja
-    nas outras rotas.
+    nas outras rotas. O do "Alterar cliente e endereço" da Caixa (M-883) também não:
+    tem o CPF, o endereço e o telefone do cliente.
     """
 
     def _limpa(d) -> None:
@@ -56,7 +58,7 @@ def _sem_query_com_segredo(event, _hint=None):
         _limpa(migalha.get("data") if isinstance(migalha, dict) else None)
     _limpa((event.get("contexts") or {}).get("trace", {}).get("data"))
     pedido = event.get("request") or {}
-    if "/api/bancos" in (pedido.get("url") or ""):
+    if any(rota in (pedido.get("url") or "") for rota in _ROTAS_SEM_CORPO):
         pedido.pop("data", None)
     return event
 

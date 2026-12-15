@@ -9,6 +9,9 @@
 // 220px: na janela Fechar lote ela não é cortada pela parte que rola e no painel do lote não passa
 // da borda direita. Sem espaço embaixo, abre para cima. Rolar a página fecha a caixa (ela não
 // acompanharia o campo); mudar o tamanho da janela só a reposiciona.
+// M-876 (14/12/2026): na janela Fechar lote o campo é estreito (a largura do Vencimento) e fica à
+// esquerda; ali a caixa abre alinhada pela ESQUERDA do campo (`pela-esquerda`), para não passar da
+// borda da janela. Sem espaço à direita, ela volta para dentro da tela. O painel do lote não muda.
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 import {
@@ -26,6 +29,8 @@ const props = defineProps<{
   rotulo?: string
   /** No painel do lote: da altura dos outros campos (24px); na janela, h-8. */
   compacto?: boolean
+  /** M-876: a caixa alinhada pela esquerda do campo (na janela Fechar lote). */
+  pelaEsquerda?: boolean
 }>()
 const emit = defineEmits<{ escolher: [fornecedor: Fornecedor] }>()
 
@@ -69,7 +74,8 @@ function posicionar() {
   const r = botao.value?.getBoundingClientRect()
   if (!r) return
   const largura = Math.max(r.width, LARGURA)
-  const esquerda = Math.max(FOLGA, Math.min(r.right - largura, window.innerWidth - largura - FOLGA))
+  const alvo = props.pelaEsquerda ? r.left : r.right - largura
+  const esquerda = Math.max(FOLGA, Math.min(alvo, window.innerWidth - largura - FOLGA))
   const embaixo = window.innerHeight - r.bottom
   const base = { left: `${Math.round(esquerda)}px`, width: `${Math.round(largura)}px` }
   posicao.value = embaixo < ALTURA && r.top > embaixo

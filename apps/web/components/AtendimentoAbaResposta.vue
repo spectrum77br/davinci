@@ -51,7 +51,7 @@ export function bloqueioDaAba(aba: Pick<Aba, 'responde' | 'chave'> | null | unde
 </script>
 
 <script setup lang="ts">
-import { ExternalLink, Globe, Loader2, Lock, Send, X } from 'lucide-vue-next'
+import { ExternalLink, Globe, Loader2, Lock, X } from 'lucide-vue-next'
 import { AVISO_RESPOSTA_PUBLICA, perguntaRespostaPublica } from '~/components/AtendimentoAvaliacao.vue'
 import { AVISO_EMAIL_NA_FILA, CODIGOS_CONFIRMAVEIS, LIMITE_RESPOSTA_EMAIL, TRAVAS_GERAIS_DO_EMAIL, corpoDoEmail } from '~/components/AtendimentoEmailResposta.vue'
 import { erroDaApi, statusDoErro, tamanhoDoEnvio, type Mensagem } from '~/components/AtendimentoPlataforma.vue'
@@ -234,7 +234,6 @@ function aoTeclar(e: KeyboardEvent) {
         >{{ tamanho }}/{{ limite }}</span>
         <Button size="sm" class="ml-auto h-8" :disabled="!podeEnviar" :title="bloqueio || `enviar por esta conversa (${ehEmail ? 'Ctrl+Enter' : 'Enter'})`" @click="enviar()">
           <Loader2 v-if="enviando" class="mr-1.5 size-4 animate-spin" />
-          <Send v-else class="mr-1.5 size-4" />
           Enviar
         </Button>
       </div>

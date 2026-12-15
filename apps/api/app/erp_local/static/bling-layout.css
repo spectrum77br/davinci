@@ -1418,6 +1418,14 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel h2{margin:0;font-size:16px;font-weight:600;line-height:24px;color:rgb(15,23,41);overflow-wrap:anywhere}
 .pv-painel .pv-painel-sub{margin:2px 0 0;font-size:12px;line-height:16px;color:rgb(107,114,128);overflow-wrap:anywhere}
 .pv-painel-corpo{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 16px 16px}
+/* M-888: as abas da ficha (Pedido | Produto | Cupom), no desenho das .fx-subtabs, sem a linha cinza. */
+.pv-abas{display:flex;flex:none;gap:24px;margin:0;padding:0 16px 12px}
+.pv-abas button{display:inline-flex;align-items:center;height:auto;min-height:0;margin:0;padding:5px 1px 6px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:rgb(107,114,128);font:inherit;font-size:13px;font-weight:500;line-height:20px;box-shadow:none}
+.pv-abas button:hover{background:none;color:rgb(15,23,41);filter:none}
+.pv-abas button[aria-selected=true]{background:none;color:rgb(15,23,41);font-weight:600;border-bottom-color:var(--tema)}
+.pv-aba-painel[hidden]{display:none}
+#pv-aba-painel-cupom .pv-rotulo{white-space:nowrap}
+.pv-painel .pv-cupom-texto{margin:6px 0 0;padding:8px 10px;border-radius:4px;background:rgb(243,244,246);font-size:12px;line-height:16px;color:rgb(15,23,41);white-space:pre-wrap;overflow-wrap:anywhere}
 .pv-painel .pv-botao{display:inline-flex;align-items:center;justify-content:center;flex:none;height:28px;min-height:28px;margin:0;padding:0 10px;border:.75px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;box-shadow:none}
 .pv-painel .pv-botao:hover{background:rgb(243,244,246);filter:none}
 .pv-painel .pv-botao.is-primario{background:var(--tema);border-color:var(--tema);color:var(--tema-sobre)}

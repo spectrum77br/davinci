@@ -24,7 +24,7 @@ const { registrarTopo, nav, ler, transpile, pecaDaOrdem } = require('./topo-cada
 // ═══════════════════════════════════════════════ dados falsos
 const marca = (i, extra = {}) => ({
   id: `m${i}`, nome: `Marca ${i}`, slug: `marca${i}`, inpi_status: 'aguardando', usuario: `user${i}`, has_senha: false, email: null,
-  dominio_br: `marca${i}.test`, dominio: null, dono_dominio: null, dominio_validade: null, classe: null, classes_inpi: [], funcao: null, tipo: null, obs: null,
+  dominio_br: `marca${i}.test`, dominio: null, dominios: [`marca${i}.test`], dono_dominio: null, dominio_validade: null, classe: null, classes_inpi: [], funcao: null, tipo: null, obs: null,
   ativo: true, sac_fone: null, sac_email: `sac${i}@marca.test`, has_sac_senha: false, whatsapp_verificacao_status: 'nao_solicitado', whatsapp_verificacao_obs: null,
   company_id: null, empresa_razao_social: null, site: null, has_logo: false, created_at: '2026-12-01', updated_at: '2026-12-01', ...extra,
 })

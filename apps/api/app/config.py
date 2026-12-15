@@ -547,6 +547,10 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "openai/gpt-oss-120b"
     llm_api_key: str = ""
+    # O microfone da conversa do Atendimento (M-891, 14/12/2026): o modelo que
+    # transcreve o áudio, na mesma conta e endereço acima. Vazio desliga — e sem
+    # a chave também (a tela usa então o reconhecimento de voz do navegador).
+    atendimento_transcricao_modelo: str = "whisper-large-v3"
     # Liga o cérebro. Separado do `dm_resposta_commit`: dá pra GERAR resposta
     # sem ENVIAR (é o modo seco), que é como se lê uma semana do que ele teria
     # dito antes de soltar.

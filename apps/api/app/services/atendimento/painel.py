@@ -1768,10 +1768,10 @@ async def painel_da_conversa(
 
     # O brinde do pedido não pago (05/11/2026): num SAVEPOINT, a tabela pode ainda
     # não existir (o deploy do código antes do alembic). Só o banco; o clique confere.
+    from app.services.atendimento import brinde as _brinde
+
     brinde_bloco = None
     if pedido is not None:
-        from app.services.atendimento import brinde as _brinde
-
         brinde_bloco, _ = await _seguro(
             session,
             "brinde",
@@ -1784,6 +1784,19 @@ async def painel_da_conversa(
             None,
             cid,
         )
+    # A aba Cupom (M-887): a oferta e o brinde dela, também do pedido que ainda não foi pago.
+    cupom, _ = await _seguro(
+        session,
+        "cupom",
+        lambda: _brinde.bloco_cupom(
+            session,
+            (pedido.numeroloja if pedido is not None else None) or conversa.pedido_marketplace,
+            conversa.integration_id,
+            cid,
+        ),
+        None,
+        cid,
+    )
 
     observacoes_tela = observacoes if ve_margem(user) else observacoes_sem_margem(observacoes)
     return {
@@ -1821,5 +1834,6 @@ async def painel_da_conversa(
         "sugestoes_troca": sugestoes_troca,
         "troca_aberta": aberta,
         "brinde": brinde_bloco,
+        "cupom": cupom,
         "gerado_em": datetime.now(UTC).isoformat(),
     }

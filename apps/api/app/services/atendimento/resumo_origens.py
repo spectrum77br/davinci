@@ -13,7 +13,7 @@ Nada do resumo de antes muda: só campos novos (a C = M-860 desenha a Caixa com 
   Marcas x redes sociais; `ligado` = alguma delas está na barra (o Atendimento lê).
 - `sites`: um por e-mail da lista das marcas com `atendimento_sites`; `ligado` = o domínio é de um
   site que o Atendimento lê (charlots.com.br, uranyx.com.br); o número do site vai na caixa
-  sac@<domínio>.
+  sac@<domínio> (sem ela na lista, no primeiro e-mail do site: a M-874 deixa tirar a caixa).
 - `whatsapp`: os telefones do Zap (as linhas; telefone do Celular ainda sem linha entra sem id);
   `ligado` = número da Meta com canal; o número vem da loja daquele canal.
 Só lê (nunca grava: o /resumo roda a cada 30 s em cada aba).
@@ -80,6 +80,20 @@ def ligar_lojas(lojas: list[LojaResumoOut], contas: list[Any]) -> None:
             if c is None and _norm(nome):
                 c = por_nome.get((plat, _norm(nome)))
         lj.store_info_id = c.id if c is not None else None
+
+
+def _numero_dos_sites(sites: list[SiteAtendimentoOut], duoke_do_site: dict[str, int]) -> None:
+    """O número do site vai numa linha só: a caixa SAC dele (sac@<domínio>). Sem ela na lista (a
+    M-874 deixa tirar a caixa), no primeiro e-mail do site: conversa não lida nunca some da Caixa,
+    e o número nunca conta duas vezes (o mesmo site em duas marcas)."""
+    por_site: dict[str, list[SiteAtendimentoOut]] = {}
+    for s in sites:
+        if s.externo_ref:
+            por_site.setdefault(s.externo_ref, []).append(s)
+    for ref, linhas in por_site.items():
+        da_caixa = [s for s in linhas if s.email.partition("@")[0] == "sac"]
+        primeira = min(da_caixa or linhas, key=lambda s: (s.email, s.marca))
+        primeira.nao_lidas_duoke = duoke_do_site.get(ref, 0)
 
 
 async def acrescentar(session: AsyncSession, out: Any, scope: Any) -> None:
@@ -177,12 +191,10 @@ async def acrescentar(session: AsyncSession, out: Any, scope: Any) -> None:
                     caixa=marca_listas.caixa_do_email(m, cx, email),
                     ligado=site is not None,
                     externo_ref=ref,
-                    # O número do site vai na caixa SAC dele (sac@<domínio>); os outros e-mails, 0.
-                    nao_lidas_duoke=duoke_do_site.get(ref, 0)
-                    if ref and email == f"sac@{dominio}"
-                    else 0,
+                    nao_lidas_duoke=0,
                 )
             )
+    _numero_dos_sites(sites_out, duoke_do_site)
     out.sites = sorted(sites_out, key=lambda s: s.email)
 
     # WHATSAPP

@@ -145,11 +145,14 @@ export function tituloDoPrazo(c: LinhaMarcavel, titulo: string, pelaFila = false
 
 <script setup lang="ts">
 // Coluna da lista na Caixa (Atendimento, 25/09/2026; cara do Duoke em
-// 28/09/2026): a fila de conversas de todas as lojas. Cada linha como no
-// Duoke — avatar redondo (foto ou iniciais) com o mini-ícone da plataforma e a
-// bolinha vermelha de não lidas; "comprador | loja" e a hora (HH:MM hoje,
-// DD/MM antes); a prévia numa linha ("[Pedido]", "[Imagem]" quando não é
-// texto); a conversa aberta em azul. O que é nosso e o Duoke não tem fica
+// 28/09/2026): a fila de conversas de todas as lojas. Cada linha:
+// "comprador | canal" (o canal só onde a conta tem mais de uma caixa: Pergunta,
+// Pós-venda, Comentário…), a bolinha vermelha de não lidas colada na hora (HH:MM
+// hoje, DD/MM antes); a prévia numa linha ("[Pedido]", "[Imagem]" quando não é
+// texto); a conversa aberta na cor do tema. Sem o círculo da pessoa, o símbolo da
+// plataforma e o nome da conta desde a M-880 (14/12/2026, o dono: "tire o símbolo da
+// plataforma e o símbolo do nome da pessoa E o nome da conta que fica na frente da
+// pessoa"; o canal fica). O que é nosso e o Duoke não tem fica
 // discreto: selo de prazo, "IA sugeriu", "a conferir", atribuída.
 // Os contadores dos filtros rápidos vêm do /resumo (a lista é paginada,
 // contar os itens carregados mentiria). Setas ↑/↓ andam pela lista sem mouse.
@@ -462,13 +465,13 @@ const canais = computed(() =>
 function titulo(c: ConversaResumo) {
   return c.comprador_nome || (c.pedido_marketplace ? `Pedido ${c.pedido_marketplace}` : 'Comprador')
 }
-function loja(c: ConversaResumo) {
-  const nome = c.conta || plataformaInfo(c.plataforma).nome
-  // Conta do Instagram com Direct e comentários: "@charlots_br · Direct".
-  if (c.plataforma === 'instagram' && instagramComComentarios.value) return `${nome} · ${canalLabel(c.canal)}`
+// Ao lado do nome, só o CANAL (M-880): '' = sem nada (nem a barra).
+function loja(c: ConversaResumo): string {
+  // Conta do Instagram com Direct e comentários.
+  if (c.plataforma === 'instagram' && instagramComComentarios.value) return canalLabel(c.canal)
   // Só onde a loja tem mais de uma caixa o canal ajuda (ML: Pergunta ×
   // Pós-venda; Magalu: Pergunta × Chat × SAC); nos outros é sempre o mesmo.
-  return variasCaixas(c.plataforma) ? `${nome} · ${canalLabel(c.canal)}` : nome
+  return variasCaixas(c.plataforma) ? canalLabel(c.canal) : ''
 }
 // Prévia como no Duoke: o que não é texto vira "[Pedido]", "[Produto]",
 // "[Imagem]" — o cartão do pedido não tem texto, e a linha ficava vazia.
@@ -819,24 +822,29 @@ function mover(delta: number) {
               aria-hidden="true"
               data-faixa
             />
-            <AtendimentoAvatar
-              class="mt-0.5"
-              :nome="c.comprador_nome || c.pedido_marketplace"
-              :foto="c.comprador_avatar"
-              :plataforma="c.plataforma"
-              :nao-lidas="bolinhaDaLinha(c, emHumano)"
-              :tamanho="40"
-            />
             <span class="min-w-0 flex-1">
               <span class="flex items-center gap-1 text-[13px] leading-5">
                 <span class="min-w-0 truncate" :class="linhaMarcada(c, emHumano) ? 'font-semibold' : 'font-medium'" :title="titulo(c)">{{ titulo(c) }}</span>
-                <span class="shrink-0 opacity-40" aria-hidden="true">|</span>
-                <span class="min-w-0 max-w-[48%] shrink-[2] truncate" :class="c.id === selecionada ? '' : 'text-foreground/80'" :title="loja(c)">{{ loja(c) }}</span>
-                <span
-                  class="ml-auto shrink-0 pl-1 text-[11px] tabular-nums"
-                  :class="c.id === selecionada ? 'text-primary-foreground/80' : 'text-muted-foreground'"
-                  :title="horaDaLinha(c).titulo"
-                >{{ horaLista(horaDaLinha(c).em, agora) }}</span>
+                <!-- o canal inteiro: quem corta com "…" é o nome -->
+                <template v-if="loja(c)">
+                  <span class="shrink-0 opacity-40" aria-hidden="true">|</span>
+                  <span class="shrink-0" :class="c.id === selecionada ? '' : 'text-foreground/80'" :title="loja(c)" data-canal>{{ loja(c) }}</span>
+                </template>
+                <!-- a bolinha de não lidas colada na hora (M-880; antes, no círculo da pessoa) -->
+                <span class="ml-auto flex shrink-0 items-center gap-1 pl-1">
+                  <span
+                    v-if="bolinhaDaLinha(c, emHumano)"
+                    class="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
+                    :title="`${bolinhaDaLinha(c, emHumano)} mensagem(ns) do comprador sem resposta`"
+                    data-bolinha
+                  >{{ bolinhaDaLinha(c, emHumano) > 99 ? '99+' : bolinhaDaLinha(c, emHumano) }}</span>
+                  <span
+                    class="shrink-0 text-[11px] tabular-nums"
+                    :class="c.id === selecionada ? 'text-primary-foreground/80' : 'text-muted-foreground'"
+                    :title="horaDaLinha(c).titulo"
+                    data-hora
+                  >{{ horaLista(horaDaLinha(c).em, agora) }}</span>
+                </span>
               </span>
               <span class="mt-0.5 flex items-center gap-1.5">
                 <span

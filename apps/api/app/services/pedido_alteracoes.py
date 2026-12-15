@@ -1397,6 +1397,8 @@ async def trocar_produto(
         alteracao=int(alteracao.id),
     )
     await _esquecer_observacoes(int(p.bling_id))
+    # O retrato da Margem com o custo do produto novo, como no Alterar pelo DaVinci (M-889).
+    await _depois_da_retirada(session, numero)
     return alteracao, True
 
 
@@ -2654,10 +2656,10 @@ async def _gravar_alteracao(
 
 async def _depois_da_inclusao(session: AsyncSession, numero: str, sku: str, usuario_id) -> None:
     """Depois do commit (falha aqui não desfaz nada), como o Brinde: o retrato da Margem com a
-    linha nova e o pino só nela."""
+    linha nova e o pino só nela. `forcar` (M-889): relê também o pedido com linha decidida."""
     from app.services import verificar_margem
 
-    await verificar_margem.refresh_silent(session, pedido_bling=numero)
+    await verificar_margem.refresh_silent(session, pedido_bling=numero, forcar=True)
     try:
         await session.execute(
             text(
@@ -3264,11 +3266,11 @@ async def incluir_produto(
 async def _depois_da_retirada(session: AsyncSession, numero: str) -> None:
     """Depois do commit (falha aqui não desfaz nada), como o Incluir: o retrato da Margem com as
     linhas de agora (sem a do produto tirado; o valor novo no que ficou; cada linha com a sua
-    decisão)."""
+    decisão). Vale também para o Alterar. `forcar` (M-889): relê também a linha decidida."""
     from app.services import verificar_margem
 
     try:
-        await verificar_margem.refresh_silent(session, pedido_bling=numero)
+        await verificar_margem.refresh_silent(session, pedido_bling=numero, forcar=True)
         await session.commit()
     except Exception as e:  # noqa: BLE001
         await session.rollback()

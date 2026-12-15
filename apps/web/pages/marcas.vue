@@ -72,12 +72,18 @@
 //    coluna E-mail, na assinatura nem na Caixa.
 //  - E-mail: a lista `emails` do servidor (sac_email + caixas SAC e Admin + incluídas), um por linha, A–Z.
 //    O clique abre a janela lateral com a assinatura (components/MarcaAssinaturaJanela.vue).
-//  - Domínio: a lista `dominios` ("Domínio .br" + "Domínio"), um por linha, A–Z. Saiu a coluna
-//    "Domínio .br"; os dois campos continuam no banco e no Editar marca.
+//  - Domínio: a lista `dominios`, um por linha, A–Z. Saiu a coluna "Domínio .br".
 // A caixinha Atendimento, o Trocar/Tirar e o e-mail não abrem o Editar marca e são só de quem edita marca
 // (marcas:edit); quem só vê enxerga o logo, a caixinha desligada e os e-mails em texto. A subaba E-mails do
 // Cadastros › Atendimento saiu: /email-padroes leva para cá (nuxt.config.ts), e o que ela fazia (SAC, Admin,
 // Empresa, Site e a assinatura) está na janela do e-mail.
+// M-874 (Harry 14/12/2026): no Editar marca, um campo "Domínio" só (sai o segundo): a lista `dominios`
+// inteira, A–Z, separada por "; " ("uranyx.com; uranyx.com.br"); o Salvar grava a lista do campo (separa
+// por ; , ou espaço, minúsculo, sem repetir). As colunas antigas dominio_br/dominio ficam no banco, sem
+// tela. E a lixeira em TODOS os e-mails, também na caixa SAC, na caixa Admin e no e-mail do SAC das
+// redes: tirar a caixa e salvar apaga a caixa da marca (a linha de /api/marca-emails; a assinatura e o
+// envio por ela param até alguém incluir outra) e, se for o e-mail do SAC das redes, esvazia o campo na
+// Marcas x redes sociais. Antes do Salvar, só o aviso laranja com "desfazer"; nada grava.
 import { apiErrMsg, MARCAS_ERROS } from '~/lib/apiError'
 import { isoToday } from '~/lib/date'
 import { fmtFone, type InpiStatus } from '~/lib/redesSociais'
@@ -139,7 +145,7 @@ type MarcaOut = {
 
 // Colunas de texto (M-556: editadas na janela, aberta pelo clique na linha). INPI e Classe abrem
 // os menus de caixinhas na célula (M-151 / M-152).
-type TextField = 'nome' | 'usuario' | 'email' | 'dominio_br' | 'dominio' | 'dono_dominio'
+type TextField = 'nome' | 'usuario' | 'email' | 'dono_dominio'
 type EditField = 'inpi_status' | 'classes_inpi'
 
 // Colunas na ordem da tela — thead, tbody e colspan saem daqui, então não
@@ -174,15 +180,16 @@ const COLS: Col[] = [
 
 // =========================================================== M-857: o que vem do servidor
 // Os nomes da M-855 (contrato_atendimento_1412.md, seção 2), num lugar só:
-//  - MarcaOut: `atendimento_sites`, `emails`, `emails_caixa` [{email, caixa: 'sac'|'admin'|null}],
+//  - MarcaOut: `atendimento_sites`, `emails`, `emails_caixa` [{email, caixa: 'sac'|'admin'|null, envio:
+//    ['sac'|'admin'] (as caixas de envio neste endereço), redes (é o e-mail do SAC das redes)}],
 //    `dominios`, `logo_url` (o logo da assinatura: o próprio, com ?v=, ou o fixo de hoje), `logo_fundo`.
-//  - PATCH /api/marcas/{id}: { atendimento_sites } · { emails } (a lista INTEIRA; sem uma caixa SAC/Admin
-//    → 409 email_da_caixa) · { dominios } (a lista inteira).
+//  - PATCH /api/marcas/{id}: { atendimento_sites } · { emails } (a lista INTEIRA; M-874: sem a caixa
+//    SAC/Admin, a caixa sai da marca junto) · { dominios } (a lista inteira). POST: { dominios } também.
 //  - Logo: PUT/DELETE /api/marcas/{id}/logo (PNG, JPG ou GIF até 1 MB), o mesmo do "Escolher logo".
 //  - Assinatura: GET /api/marca-emails/{marca_id}/assinatura?email=X (MarcaAssinaturaJanela.vue).
-// Com o servidor de antes (sem esses campos), a tela cai no que já existe: e-mails = o sac_email; domínios
-// = "Domínio .br" + "Domínio"; logo = o próprio, se houver.
-type EmailDaMarca = { email: string; caixa: 'sac' | 'admin' | null }
+// Com o servidor de antes (sem esses campos), a tela cai no que já existe: e-mails = o sac_email; logo = o
+// próprio, se houver. Domínio: só a lista (M-874).
+type EmailDaMarca = { email: string; caixa: 'sac' | 'admin' | null; envio?: ('sac' | 'admin')[]; redes?: boolean }
 const corpoAtendimento = (v: boolean) => ({ atendimento_sites: v })
 const corpoEmails = (lista: string[]) => ({ emails: lista })
 const corpoDominios = (lista: string[]) => ({ dominios: lista })
@@ -198,8 +205,23 @@ const semRepetir = (l: string[]) => {
     return true
   })
 }
-// "Domínio .br" pode ter vários ("marca.com.br, marca.net.br"): separa por vírgula, ponto e vírgula ou espaço.
-const partesDominio = (v: string | null | undefined) => (v || '').split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter(Boolean)
+// O campo Domínio (M-874): separa por ponto e vírgula, vírgula ou espaço; minúsculo, sem repetir, A–Z.
+// M-874 (trava): cada parte do campo Domínio limpa como a leitura dos e-mails a limpa (minúsculo, sem
+// https:// ou http://, sem www., sem o caminho) — a mesma regra do servidor (schemas/marcas.py,
+// limpar_dominio). O que não é domínio de marca para o Salvar com "Domínio inválido: <parte>" e o campo
+// fica como a pessoa digitou: sem ponto, ponto na ponta ou "..", letra fora de a–z 0–9 - ., ou só o
+// sufixo público (".com.br" faria a marca dona de todos os .com.br).
+const SUFIXOS_PUBLICOS = new Set(['com', 'br', 'net', 'org', 'com.br', 'net.br', 'org.br', 'app.br', 'ind.br', 'edu.br', 'gov.br'])
+function limparDominio(parte: string): string {
+  const bruto = parte.trim()
+  const d = bruto.toLowerCase().replace(/^https:\/\//, '').replace(/^http:\/\//, '').replace(/^www\./, '').split('/')[0]
+  const ruim = !d.includes('.') || d.startsWith('.') || d.endsWith('.') || d.includes('..')
+    || !/^[a-z0-9.-]+$/.test(d) || SUFIXOS_PUBLICOS.has(d) || d.length > 253
+  if (ruim) throw new Error(`Domínio inválido: ${bruto}`)
+  return d
+}
+const partesDominio = (v: string | null | undefined) => (v || '').split(/[\s,;]+/).filter(Boolean).map(limparDominio)
+const dominiosDoCampo = (v: string) => semRepetir(partesDominio(v)).sort(az)
 
 function atendimentoDe(m: MarcaOut): boolean {
   return !!m.atendimento_sites
@@ -220,22 +242,28 @@ function emailsDe(m: MarcaOut): EmailDaMarca[] {
     .sort((a, b) => az(a.email, b.email))
 }
 function dominiosDe(m: MarcaOut): string[] {
-  const l = m.dominios ?? [...partesDominio(m.dominio_br), ...partesDominio(m.dominio)]
+  const l = m.dominios ?? []
   return semRepetir(l.map((d) => d.trim().toLowerCase())).sort(az)
 }
 function logoDe(m: MarcaOut): string | null {
   if (m.logo_url !== undefined) return m.logo_url
   return m.has_logo ? logoSrc(m) : null
 }
-// O e-mail que só a M-855 pode tirar da lista: a caixa SAC e a Admin (mudam no Editar da janela) e o
-// e-mail do SAC das redes (dono: Marcas x redes sociais).
-function emailProtegido(m: MarcaOut, e: EmailDaMarca): boolean {
-  return !!e.caixa || e.email === (m.sac_email || '').trim().toLowerCase()
+// M-874: o que sai junto quando o e-mail sai da lista. `envio` = as caixas de envio (SAC/Admin) naquele
+// endereço; `redes` = é o e-mail do SAC das redes (Marcas x redes sociais). Sem os campos (servidor de
+// antes), pela `caixa` e pelo sac_email.
+function oQueSaiJunto(m: MarcaOut, e: EmailDaMarca): { envio: ('sac' | 'admin')[]; redes: boolean } {
+  const redes = e.redes ?? e.email === (m.sac_email || '').trim().toLowerCase()
+  const envio = e.envio ?? (e.caixa ? [e.caixa] : [])
+  return { envio: [...envio].sort(), redes }
 }
-// A recusa do servidor: a frase da M-855 (detail.mensagem, ex.: o 409 email_da_caixa) ou o código traduzido.
+// A recusa do servidor: a frase da M-855 (detail.mensagem) ou o código traduzido.
 function msgDoServidor(e: any): string {
   const d = e?.data?.detail
   if (d && typeof d === 'object' && !Array.isArray(d) && d.mensagem) return String(d.mensagem)
+  // M-874: a recusa do domínio vem com a frase pronta ("Domínio inválido: X").
+  const dom = Array.isArray(d) ? d.find((x: any) => Array.isArray(x?.loc) && x.loc.includes('dominios')) : null
+  if (dom?.msg) return String(dom.msg).replace(/^Value error,\s*/i, '')
   return apiErrMsg(e, MARCAS_ERROS)
 }
 const LOGO_PECA = {
@@ -314,7 +342,7 @@ const filtered = computed(() => {
   if (!q) return items.value
   const n = /^\d{1,3}$/.test(q) ? Number(q) : null
   return items.value.filter((m) =>
-    [m.nome, m.slug, m.dominio_br, m.dominio, m.classe, m.empresa_razao_social, m.site]
+    [m.nome, m.slug, dominiosDe(m).join(' '), m.classe, m.empresa_razao_social, m.site]
       .some((v) => (v || '').toLowerCase().includes(q))
     || (n !== null && (m.classes_inpi ?? []).includes(n)),
   )
@@ -686,8 +714,8 @@ type MarcaForm = {
   usuario: string
   senha: string
   email: string
-  dominio_br: string
-  dominio: string
+  // M-874: o campo "Domínio" (a lista `dominios` em texto, separada por "; ").
+  dominios: string
   dono_dominio: string
   dominio_validade: string
   ativo: boolean
@@ -698,7 +726,7 @@ function emptyForm(): MarcaForm {
   return {
     nome: '', inpi_status: INPI_NENHUM,
     usuario: '', senha: '', email: '',
-    dominio_br: '', dominio: '', dono_dominio: '', dominio_validade: '',
+    dominios: '', dono_dominio: '', dominio_validade: '',
     ativo: true,
   }
 }
@@ -744,13 +772,64 @@ const formEmails = ref<string[]>([])
 const novoEmail = ref('')
 const novoEmailErr = ref<string | null>(null)
 const temListaEmails = computed(() => !!modalEditing.value && modalEditing.value.emails !== undefined)
+// M-874: a marca como o servidor a mandou no último Salvar (o aviso e as etiquetas "caixa" seguem ela);
+// null = a da abertura da janela.
+const marcaDoServidor = ref<MarcaOut | null>(null)
 const linhasFormEmails = computed<EmailDaMarca[]>(() => {
   const m = modalEditing.value
   if (!m) return []
-  const caixas = new Map((m.emails_caixa ?? []).map((e) => [e.email.trim().toLowerCase(), e.caixa]))
+  const base = marcaDoServidor.value ?? m
+  const caixas = new Map((base.emails_caixa ?? []).map((e) => [e.email.trim().toLowerCase(), e.caixa]))
   return emailsDe({ ...m, emails_caixa: undefined, emails: formEmails.value })
     .map((e) => ({ ...e, caixa: caixas.get(e.email) ?? null }))
 })
+// M-874: as caixas que a lixeira tirou da lista (o aviso laranja, com "desfazer"). Nada grava antes do
+// Salvar; cancelar não muda nada.
+type CaixaTirada = { email: string; texto: string; tambem: string | null }
+const NOME_CAIXA = { sac: 'caixa SAC', admin: 'caixa Admin' } as const
+const caixasTiradas = computed<CaixaTirada[]>(() => {
+  const m = modalEditing.value
+  if (!m || m.emails === undefined) return []
+  const base = marcaDoServidor.value ?? m
+  const fica = new Set(formEmails.value.map((v) => v.trim().toLowerCase()))
+  // Só o que a PESSOA tirou (estava na lista quando a janela abriu); o que outra pessoa incluiu fica.
+  const tinha = new Set(emailsDe(m).map((e) => e.email))
+  const out: CaixaTirada[] = []
+  for (const e of emailsDe(base)) {
+    if (fica.has(e.email) || !tinha.has(e.email)) continue
+    const { envio, redes } = oQueSaiJunto(base, e)
+    if (envio.length) {
+      const nomes = envio.map((t) => NOME_CAIXA[t]).join(' e a ')
+      const sem = envio.map((t) => NOME_CAIXA[t]).join(' e sem ')
+      out.push({
+        email: e.email,
+        texto: `${e.email} é a ${nomes} (de onde saem os e-mails da marca). Ao salvar, a marca fica sem ${sem}`,
+        tambem: redes ? 'É também o e-mail do SAC das redes: fica vazio na Marcas x redes sociais (login das redes sem e-mail próprio, resposta e assinatura dos e-mails da marca, legendas).' : null,
+      })
+    } else if (redes) {
+      out.push({
+        email: e.email,
+        texto: `${e.email} é o e-mail do SAC das redes. Ao salvar, ele fica vazio na Marcas x redes sociais (login das redes sem e-mail próprio, resposta e assinatura dos e-mails da marca, legendas)`,
+        tambem: null,
+      })
+    }
+  }
+  return out
+})
+function desfazerTirada(email: string) {
+  if (!formEmails.value.some((e) => e.trim().toLowerCase() === email)) formEmails.value = [...formEmails.value, email]
+}
+// M-874: a lista que o Salvar manda é a do servidor DE AGORA com o que a pessoa tirou e incluiu nesta
+// janela: a lista agora apaga caixa, e um e-mail (ou caixa) que outra pessoa pôs enquanto a janela estava
+// aberta não pode sair sem ninguém ter visto.
+function listaComAsMudancas(agora: string[], antes: string[], depois: string[]): string[] {
+  const n = (v: string) => v.trim().toLowerCase()
+  const a = new Set(antes.map(n))
+  const d = new Set(depois.map(n))
+  const tirados = new Set([...a].filter((v) => !d.has(v)))
+  const incluidos = [...d].filter((v) => !a.has(v))
+  return semRepetir([...agora.map(n).filter((v) => v && !tirados.has(v)), ...incluidos]).sort(az)
+}
 function incluirEmailNoForm() {
   const v = novoEmail.value.trim().toLowerCase()
   novoEmailErr.value = null
@@ -769,18 +848,9 @@ const mesmaLista = (a: string[], b: string[]) => {
   const y = semRepetir(b.map((v) => v.trim().toLowerCase())).sort()
   return x.length === y.length && x.every((v, i) => v === y[i])
 }
-// Domínio .br e Domínio mudaram no Editar: a lista `dominios` troca os de antes pelos novos (os outros
-// da lista ficam). Sem a lista (servidor de antes) ou sem mudança: nada vai.
-function dominiosDepois(m: MarcaOut, f: MarcaForm): string[] | null {
-  if (m.dominios === undefined) return null
-  const antes = [...partesDominio(m.dominio_br), ...partesDominio(m.dominio)]
-  const depois = [...partesDominio(f.dominio_br), ...partesDominio(f.dominio)]
-  if (mesmaLista(antes, depois)) return null
-  const fora = new Set(antes)
-  return semRepetir([...m.dominios.map((d) => d.trim().toLowerCase()).filter((d) => !fora.has(d)), ...depois]).sort(az)
-}
 
 function openEdit(m: MarcaOut) {
+  marcaDoServidor.value = null
   formEmails.value = [...(m.emails ?? [])]
   novoEmail.value = ''
   novoEmailErr.value = null
@@ -790,8 +860,7 @@ function openEdit(m: MarcaOut) {
     usuario: m.usuario || '',
     senha: '',
     email: m.email || '',
-    dominio_br: m.dominio_br || '',
-    dominio: m.dominio || '',
+    dominios: dominiosDe(m).join('; '),
     dono_dominio: m.dono_dominio || '',
     dominio_validade: m.dominio_validade || '',
     ativo: m.ativo,
@@ -806,6 +875,7 @@ function openEdit(m: MarcaOut) {
 function closeModal() {
   showModal.value = false
   modalEditing.value = null
+  marcaDoServidor.value = null
   // Zera a senha ao fechar — nada de plaintext sobrando no estado da tela.
   resetSenhaState()
 }
@@ -839,20 +909,22 @@ function marcarLimparSenha() {
 // vazios): continuam guardados como estão. M-151: no editar, o INPI só vai
 // se a pessoa mexeu nas caixinhas (indeferido/expirado não viram
 // nao_registrado sozinhos); no criar, vai sempre (nenhuma = nao_registrado).
+// M-874: dominio_br e dominio nunca vão (ficam no banco como estão); `dominios` (a lista do campo
+// Domínio) vai no criar e, no editar, só se mudou.
 function buildBody(
   f: MarcaForm,
-  opts: { editing: boolean; limpar: boolean; senhaSalva: string | null; inpiAntes?: string | null },
+  opts: { editing: boolean; limpar: boolean; senhaSalva: string | null; inpiAntes?: string | null; dominiosAntes?: string[] },
 ): Record<string, unknown> {
   const t = (s: string) => s.trim() || null
   const body: Record<string, unknown> = {
     nome: f.nome.trim(),
     usuario: t(f.usuario),
     email: t(f.email),
-    dominio_br: t(f.dominio_br),
-    dominio: t(f.dominio),
     dono_dominio: t(f.dono_dominio),
     dominio_validade: f.dominio_validade || null,
   }
+  const doms = dominiosDoCampo(f.dominios)
+  if (!opts.editing || !mesmaLista(doms, opts.dominiosAntes ?? [])) Object.assign(body, corpoDominios(doms))
   if (!opts.editing || f.inpi_status !== opts.inpiAntes) body.inpi_status = f.inpi_status
   if (opts.editing) body.ativo = f.ativo
   if (f.senha) {
@@ -871,16 +943,32 @@ async function saveModal() {
   try {
     const body = buildBody(form.value, {
       editing: !!m, limpar: limparSenha.value, senhaSalva: senhaRevelada.value, inpiAntes: m?.inpi_status ?? null,
+      dominiosAntes: m ? dominiosDe(m) : [],
     })
     if (m) {
-      // M-857: a lista E-mail (inteira) e a de domínios, só quando mudaram.
-      if (m.emails !== undefined && !mesmaLista(formEmails.value, m.emails)) Object.assign(body, corpoEmails(formEmails.value))
-      const doms = dominiosDepois(m, form.value)
-      if (doms) Object.assign(body, corpoDominios(doms))
+      // M-857: a lista E-mail (inteira), só quando mudou. M-874: em cima da lista de agora do servidor.
+      if (m.emails !== undefined && !mesmaLista(formEmails.value, m.emails)) {
+        const agora = await api<MarcaOut>(`/api/marcas/${m.id}`)
+        // Um e-mail tirado que virou caixa (ou deixou de ser) enquanto a janela estava aberta: o aviso
+        // laranja muda e o Salvar para, para a pessoa ver antes de a caixa sair.
+        const avisoAntes = JSON.stringify(caixasTiradas.value)
+        marcaDoServidor.value = agora
+        if (JSON.stringify(caixasTiradas.value) !== avisoAntes) {
+          saveErr.value = 'A marca mudou enquanto a janela estava aberta: confira o aviso e salve de novo.'
+          return
+        }
+        Object.assign(body, corpoEmails(listaComAsMudancas(agora.emails ?? m.emails, m.emails, formEmails.value)))
+      }
       const updated = await api<MarcaOut>(`/api/marcas/${m.id}`, { method: 'PATCH', body })
       if (updated.ativo === !showInativas.value) applyRow(updated)
       else items.value = items.value.filter((x) => x.id !== m.id) // trocou de aba
       hideSenha(m.id)
+      // A janela da assinatura aberta nesta marca: segue com a marca nova; o e-mail dela saiu, fecha.
+      const aberta = janelaEmail.value
+      if (aberta && aberta.marca.id === m.id) {
+        const ficou = emailsDe(updated).find((e) => e.email === aberta.email)
+        janelaEmail.value = ficou ? { marca: updated, email: ficou.email, caixa: ficou.caixa } : null
+      }
     } else {
       const created = await api<MarcaOut>('/api/marcas', { method: 'POST', body })
       if (!showInativas.value) {
@@ -1144,7 +1232,7 @@ async function removeLogo() {
                 <span v-else class="text-muted-foreground">—</span>
               </td>
 
-              <!-- M-857 Domínio: "Domínio .br" + "Domínio", um por linha, A–Z. -->
+              <!-- M-857 Domínio: a lista `dominios`, um por linha, A–Z. -->
               <td v-else-if="col.kind === 'dominios'" class="px-2 py-1" data-coluna="dominios">
                 <template v-if="dominiosDe(row).length">
                   <div v-for="d in dominiosDe(row)" :key="d" class="leading-5 break-all">{{ d }}</div>
@@ -1476,13 +1564,10 @@ async function removeLogo() {
             <Label>Dono do domínio</Label>
             <Input v-model="form.dono_dominio" placeholder="omar, jessica…" />
           </div>
-          <div>
-            <Label>Domínio .br</Label>
-            <Input v-model="form.dominio_br" placeholder="marca.com.br, marca.net.br" />
-          </div>
+          <!-- M-874: um campo Domínio só (a lista inteira, A–Z, separada por "; "); saiu o "Domínio .br". -->
           <div>
             <Label>Domínio</Label>
-            <Input v-model="form.dominio" placeholder="marca.com" />
+            <Input v-model="form.dominios" placeholder="marca.com.br; marca.com" autocomplete="off" data-campo="dominios" />
           </div>
           <div>
             <Label>Validade do domínio</Label>
@@ -1492,9 +1577,9 @@ async function removeLogo() {
         <!-- M-150 / M-152: saíram Empresa e Site (editados em Cadastros › E-mails), Classe (marcada
              na tabela), Função, Tipo e Observação (ficam guardados). -->
 
-        <!-- M-857: a lista E-mail (a da coluna). SAC, Admin e o e-mail do SAC das redes sem lixeira (a caixa
-             muda no Editar da janela do e-mail; o do SAC, na Marcas x redes sociais). + Incluir põe outro.
-             Vai no Salvar, inteira, só se mudou. -->
+        <!-- M-857: a lista E-mail (a da coluna). + Incluir põe outro. Vai no Salvar, inteira, só se mudou.
+             M-874: lixeira em todos, também na caixa SAC, na Admin e no e-mail do SAC das redes; tirar a
+             caixa mostra o aviso laranja (11px) com "desfazer" e, no Salvar, a caixa sai da marca. -->
         <div v-if="temListaEmails" class="rounded-md border px-3 py-2 space-y-1" data-campo="emails">
           <Label>E-mail</Label>
           <p v-if="!linhasFormEmails.length" class="text-xs text-muted-foreground">nenhum e-mail</p>
@@ -1502,7 +1587,7 @@ async function removeLogo() {
             <span class="break-all">{{ e.email }}</span>
             <span v-if="e.caixa" class="text-[11px] text-muted-foreground">caixa {{ e.caixa === 'sac' ? 'SAC' : 'Admin' }}</span>
             <button
-              v-if="canEdit && !emailProtegido(modalEditing!, e)"
+              v-if="canEdit"
               type="button"
               class="ml-auto p-1 rounded text-muted-foreground hover:text-destructive hover:bg-muted"
               :title="`Tirar ${e.email} da lista`"
@@ -1512,6 +1597,13 @@ async function removeLogo() {
             >
               <Trash2 class="size-3.5" />
             </button>
+          </div>
+          <div v-for="c in caixasTiradas" :key="c.email" class="text-[11px] text-amber-600 dark:text-amber-400" data-aviso="caixa-tirada" :data-email="c.email">
+            <p>
+              {{ c.texto }} ·
+              <button type="button" class="underline underline-offset-2" data-acao="desfazer-caixa" @click="desfazerTirada(c.email)">desfazer</button>
+            </p>
+            <p v-if="c.tambem">{{ c.tambem }}</p>
           </div>
           <div v-if="canEdit" class="flex items-center gap-2 pt-1">
             <Input v-model="novoEmail" type="email" autocomplete="off" placeholder="outro@marca.com.br" class="h-8" data-campo="novo-email" @keydown.enter.prevent="incluirEmailNoForm" />

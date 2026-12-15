@@ -139,7 +139,8 @@ async def test_alterar_grava_so_no_davinci_com_o_numero_do_produto(
     (linha,) = await _linhas(db)
     assert (linha.sku_antes, linha.sku_depois) == (ROSA, KIT)
     assert linha.dados["pelo_davinci"] is True
-    assert _ambiente == [{"pedido_bling": NUMERO}]  # o retrato da Margem foi refeito
+    # O retrato da Margem foi refeito, por inteiro (M-889).
+    assert _ambiente == [{"pedido_bling": NUMERO, "forcar": True}]
     # O aviso do pedido traz o pedido como a conta o tem (com a Rosa): a troca continua.
     await _aviso_do_pedido(conta.order)
     assert await _espelho(db) == TROCADO

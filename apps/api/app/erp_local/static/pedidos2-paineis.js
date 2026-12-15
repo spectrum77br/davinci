@@ -53,7 +53,7 @@ function pvPainelAbrir(tipo,chave,origem=null){
  // O envio é guardado como estava no clique: a lista pode ser relida com o painel aberto.
  if(tipo==='envio'){p.envio=envio;p.flex=envio.modo==='flex';p.me=me?pmeNovo(pvNumeroDe(venda)):null;}
  if(tipo==='situacoes'||tipo==='status'||tipo==='envio')p.estado='carregando';
- else{p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;p.detalheEstado=pvConsulta()?'sem':'carregando';}
+ else{p.aba='pedido';p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;p.detalheEstado=pvConsulta()?'sem':'carregando';}
  pvPainel=p;pvPainelDesenhar({topo:true});pvMarcarLinha();
  document.getElementById('pv-painel-fechar')?.focus();
  if(tipo==='situacoes')pvLerSituacoes(p);else if(tipo==='status')pvLerStatus(p);else if(tipo==='envio')pvLerEnvio(p);else pvLerResumo(p);
@@ -102,7 +102,7 @@ function pvPainelDesenhar({topo=false}={}){
  if(!root){root=document.createElement('aside');root.id='pv-painel';root.className='pv-painel';root.setAttribute('role','dialog');root.setAttribute('aria-modal','false');root.setAttribute('aria-labelledby','pv-painel-titulo');document.body.append(root);}
  root.dataset.tipo=p.tipo;
  document.body.dataset.painelLateral=p.tipo;
- root.innerHTML=pvPainelTopo(p)+`<div class="pv-painel-corpo">${p.tipo==='situacoes'?pvSituacoesHtml(p):p.tipo==='status'?pvStatusHtml(p):p.tipo==='envio'?pvEnvioHtml(p):pvResumoHtml(p)}</div>${p.me?pmePe(p.me):''}`;
+ root.innerHTML=pvPainelTopo(p)+(p.tipo==='resumo'?pvAbasHtml(p):'')+`<div class="pv-painel-corpo">${p.tipo==='situacoes'?pvSituacoesHtml(p):p.tipo==='status'?pvStatusHtml(p):p.tipo==='envio'?pvEnvioHtml(p):pvResumoHtml(p)}</div>${p.me?pmePe(p.me):''}`;
  const corpo=root.querySelector('.pv-painel-corpo');if(corpo&&!topo)corpo.scrollTop=scroll;
  if(focusKey){const el=root.querySelector(`[data-pv-focus="${pvSel(focusKey)}"]`);if(el&&!el.disabled){el.focus();if(pos)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}}}
  else if(inside&&a?.id&&root.querySelector('#'+a.id))root.querySelector('#'+a.id).focus();
@@ -542,13 +542,15 @@ function pvProdutosHtml(p){
 }
 // M-787 (11/12/2026, prévia aprovada pelo dono com fotos): o clique no número do pedido abre aqui a ficha inteira da
 // venda — o que antes se dividia entre este painel (Cliente, Venda, Produtos, Totais, Alterações) e a janela "Pedido
-// de venda" de página inteira (store-sales.js, que continua no clique do Cliente). A ordem: o botão "Alterar cliente e
-// endereço", Dados do cliente, Itens do pedido de venda (Alterar, Incluir e a lixeira de sempre), Totais, Alterações,
-// Detalhes da venda, Transportador, Endereço de entrega e Dados adicionais. Sem os botões "Rastreio" e "Imprimir
-// etiqueta" (a etiqueta segue nas colunas da lista) e sem o número do sistema antigo. As partes da ficha vêm da
+// de venda" de página inteira (store-sales.js, que continua no clique do Cliente). Desde a M-888, em
+// abas (logo abaixo). Pedido: o botão "Alterar cliente e endereço", Dados do cliente, Endereço de entrega, Transportador,
+// Detalhes da venda e Dados adicionais. Produto: Itens do pedido de venda (Alterar, Incluir e a lixeira de sempre),
+// Totais e Alterações. Cupom: o brinde da oferta. Sem os botões "Rastreio" e "Imprimir etiqueta" (a etiqueta segue nas
+// colunas da lista) e sem o número do sistema antigo. As partes da ficha vêm da
 // leitura dela (p.detalhe): a caminho, "Carregando…"; se ela não achou a venda, "—", e o resto do painel fica normal.
 function pvResumoHtml(p){
  const v=p.venda,n=pvNumeroDe(v);
+ const aba=(id,html)=>`<div role="tabpanel" class="pv-aba-painel" id="pv-aba-painel-${id}" aria-labelledby="pv-aba-${id}" ${p.aba===id?'':'hidden'}>${html}</div>`;
  const situacao=v.bling_situation!==null&&v.bling_situation!==undefined&&v.bling_situation!==''?String(pvNames()[String(v.bling_situation)]||v.bling_situation):'';
  const grupo=(titulo,campos)=>`<section class="pv-grupo"><h3 class="pv-grupo-titulo">${esc(titulo)}</h3>${campos.join('')}</section>`;
  const itensTitulo=pvConsulta()?'Produtos':'Itens do pedido de venda';
@@ -556,7 +558,7 @@ function pvResumoHtml(p){
  const produtos=`<section class="pv-grupo" data-pv-itens>${titulo}${pvProdutosHtml(p)}</section>`;
  // 11/12/2026: o painel das equipes de venda (quem só consulta): a venda, os produtos e as alterações.
  // M-787: sem a linha do número do sistema (a coluna Número saiu, M-786).
- if(pvConsulta())return grupo('Venda',[pvCampo('Data',esc(pvDay(v))),pvCampo('Situação',pvTexto(situacao)),pvCampo('Conta',`<span class="pv-conta">${storeMark(v.channel)}<span class="pv-conta-nome">${pvTexto(v.store)}</span></span>`),pvCampo('Marketplace',pvTexto(pvMarketplace(v))),pvCampo('Pedido marketplace',`<span class="pv-mono">${pvTexto(v.number)}</span>`)])+produtos+(n?pvAlteracoesHtml(p):'');
+ if(pvConsulta())return aba('pedido',grupo('Venda',[pvCampo('Data',esc(pvDay(v))),pvCampo('Situação',pvTexto(situacao)),pvCampo('Conta',`<span class="pv-conta">${storeMark(v.channel)}<span class="pv-conta-nome">${pvTexto(v.store)}</span></span>`),pvCampo('Marketplace',pvTexto(pvMarketplace(v))),pvCampo('Pedido marketplace',`<span class="pv-mono">${pvTexto(v.number)}</span>`)]))+aba('produto',produtos+(n?pvAlteracoesHtml(p):''));
  const f=p.detalheEstado==='ok'&&p.detalhe?p.detalhe:null,b=f?.buyer||{},e=f?.recipient||{};
  const daFicha=valor=>p.detalheEstado==='carregando'?'Carregando…':pvTexto(valor);
  const dinheiro=valor=>valor===null||valor===undefined||valor===''?pvDash:pvMoney(valor);
@@ -572,8 +574,62 @@ function pvResumoHtml(p){
  const endereco=grupo('Endereço de entrega',[['Nome',e.name],['CEP',e.postal_code],['UF',e.state],['Cidade',e.city],['Bairro',e.district],['Endereço',e.street],['Número',e.number],['Complemento',e.complement],['Telefone',e.phone]].map(([rotulo,valor])=>pvCampo(rotulo,daFicha(valor))));
  const corrigido=(f?.edits||[]).map(x=>`${x.actor}, ${when(x.at)}: ${(x.fields||[]).join(', ')}`).join(' · ');
  const adicionais=grupo('Dados adicionais',[pvCampo('Comprador guardado em',daFicha(f?.captured_at?when(f.captured_at):'')),pvCampo('O que falta na leitura',daFicha(f?(f.missing||[]).join(', ')||'Nada':'')),...(corrigido?[pvCampo('Corrigido à mão',esc(corrigido))]:[])]);
- return pvCompradorHtml(p)+cliente+produtos+totais+(n?pvAlteracoesHtml(p):'')+detalhes+transporte+endereco+adicionais;
+ return aba('pedido',pvCompradorHtml(p)+cliente+endereco+transporte+detalhes+adicionais)+aba('produto',produtos+totais+(n?pvAlteracoesHtml(p):''))+aba('cupom',pvCupomHtml(p));
 }
+
+// ─── As abas da ficha (M-888, 15/12/2026, prévia aprovada pelo dono) ─────────────────────────────
+// "Pedido N" em três partes, entre o título e o corpo: Pedido (o cliente, a entrega e a venda), Produto (os itens, os
+// totais e as alterações) e Cupom (o brinde da oferta). Abre sempre na Pedido; outro pedido volta para ela, e uma
+// leitura que chega não muda a aba. Trocar de aba fecha a caixa aberta (como o Esc); enviando, não troca. Quem só
+// consulta não tem a Cupom (a consulta não vê o total da venda).
+const PV_ABAS=[['pedido','Pedido'],['produto','Produto'],['cupom','Cupom']];
+const pvAbas=()=>PV_ABAS.filter(([id])=>id!=='cupom'||!pvConsulta());
+function pvAbasHtml(p){
+ return `<div class="pv-abas" role="tablist" aria-label="Partes do pedido">${pvAbas().map(([id,nome])=>`<button type="button" role="tab" id="pv-aba-${id}" aria-selected="${p.aba===id}" aria-controls="pv-aba-painel-${id}" data-pv-aba="${id}" data-pv-focus="aba-${id}">${nome}</button>`).join('')}</div>`;
+}
+function pvAbaTrocar(id){
+ const p=pvPainel;if(!p||p.tipo!=='resumo'||p.aba===id||!pvAbas().some(a=>a[0]===id)||pvEnviando(p)||p.editar?.enviando)return;
+ pvFecharCaixas(p);p.editar=null;p.aba=id;
+ // O Cupom é lido na primeira vez que a aba abre; se a leitura falhou, ao abrir de novo.
+ if(id==='cupom'&&(!p.cupom||p.cupom.estado==='erro'))pvLerCupom(p);
+ pvPainelDesenhar({topo:true});
+}
+// A aba Cupom: o brinde da oferta do pedido não pago (Shopee e TikTok), só leitura: o mesmo bloco da aba Cupom do
+// Atendimento, onde ficam o Adicionar e o Dispensar. Sem o número do sistema, "—", sem chamar a rota.
+async function pvLerCupom(p){
+ const n=pvNumeroDe(p.venda);if(!n){p.cupom={estado:'ok',dados:null};return;}
+ p.cupom={estado:'carregando'};
+ try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/cupom?loja=${encodeURIComponent(p.venda.store_id??'')}`);p.cupom={estado:'ok',dados:d.cupom&&typeof d.cupom==='object'?d.cupom:null};}
+ catch(_){p.cupom={estado:'erro'};}
+ if(pvPainel===p)pvPainelDesenhar();
+}
+const PV_CUPOM_CENTROS={celular:'Celular',eletro:'Eletro',mala:'Mala'};
+const PV_CUPOM_SITUACOES={adicionado:'Adicionado',dispensado:'Dispensado',expirado:'Expirado',incerto:'Incerto'};
+// O nome com o artigo, para a frase de quem não avisa o pedido aguardando pagamento.
+const PV_CUPOM_QUEM={amazon:'A Amazon',ml:'O Mercado Livre',magalu:'O Magalu',carrefour:'O Carrefour',temu:'A Temu',aliexpress:'O AliExpress',shein:'A Shein',netshoes:'A Netshoes',site:'O site'};
+const pvCupomReais=v=>Number(v).toLocaleString('pt-BR',{maximumFractionDigits:0});
+// Abaixo da 1ª faixa vem só o `ate` (299 = "abaixo de R$ 300"); na última, só o `piso`.
+function pvCupomFaixa(d){
+ const piso=pvNum(d.piso),ate=pvNum(d.ate);
+ if(piso===null)return ate===null?pvDash:`abaixo de R$ ${pvCupomReais(ate+1)}`;
+ return `R$ ${pvCupomReais(piso)} ${ate===null?'em diante':`a ${pvCupomReais(ate)}`}`;
+}
+const pvCupomQuando=iso=>{const q=pvQuando(iso);return q?`${q.dia}/${q.ano}, ${q.hora}`:pvDash;};
+function pvCupomHtml(p){
+ const c=p.cupom;if(!c)return '';
+ if(c.estado==='carregando')return pvNota('Carregando…');
+ if(c.estado==='erro')return pvNota('Não foi possível ler agora.');
+ const d=c.dados;if(!d)return pvNota(pvDash);
+ const grupo=(titulo,corpo)=>`<section class="pv-grupo"><h3 class="pv-grupo-titulo">${esc(titulo)}</h3>${corpo}</section>`;
+ const texto=typeof d.mensagem?.texto==='string'?d.mensagem.texto.trim():'';
+ const brinde=grupo('Brinde do cupom',pvCampo('Centro de custo',pvTexto(PV_CUPOM_CENTROS[d.centro]||d.centro))+pvCampo('Total da venda',`<strong>${pvMoney(d.total)}</strong>`)+pvCampo('Faixa',esc(pvCupomFaixa(d)))+pvCampo('Brinde',esc(d.nome||'Sem brinde'))+(d.nome?pvCampo('Código',`<span class="pv-mono">${pvTexto(d.codigo)}</span>`):''));
+ // Fora da Shopee e do TikTok a plataforma não avisa o pedido não pago: não há oferta nem brinde a acompanhar. AliExpress
+ // e Shein entram no sistema antes de a loja receber (14/12): sem pagamento, a frase não diz que chegou pago.
+ if(d.sem_oferta)return brinde+grupo('Oferta',pvCampo('Mensagem',pvDash)+pvNota(`${PV_CUPOM_QUEM[p.venda.channel]||'A plataforma'} não avisa pedido aguardando pagamento${d.pago?': este pedido já chegou pago':''}.`));
+ const oferta=grupo('Oferta',pvCampo('Pedido criado',esc(pvCupomQuando(d.pedido_criado)))+pvCampo('Mensagem enviada',esc(pvCupomQuando(d.mensagem?.enviada_em)))+pvCampo('Aguardando pagamento',d.aguardando_pagamento?'Sim':'Não')+(texto?`<p class="pv-cupom-texto">${esc(texto)}</p>`:''));
+ return brinde+oferta+grupo('Brinde no pedido',pvCampo('Situação',pvTexto(PV_CUPOM_SITUACOES[d.situacao]||d.situacao))+(d.mensagem&&d.nome?pvNota(`Se o cliente pagar depois da mensagem, o ${d.nome} entra sozinho no pedido (R$ 0,01) e aparece também em Produto e em Alterações.`):''));
+}
+
 // "Alterar cliente e endereço" (M-787: o mesmo da janela da venda, de 08/12/2026): o botão no alto do painel para quem
 // pode corrigir (saleEditAllowed) e com a ficha lida; aberto, os campos do cliente e do endereço de entrega com o que a
 // ficha tem. Salvar grava só na leitura do comprador que o ERP guarda (POST /api/erp-local/store-sales/comprador), a
@@ -775,6 +831,7 @@ document.addEventListener('click',e=>{
  if(envio&&pvOnList()){pvPainelAbrir('envio',envio.dataset.pvEnvio);return;}
  if(!pvPainel||!e.target.closest('#pv-painel'))return;
  if(e.target.closest('[data-pv-painel-fechar]')){pvPainelFechar({focus:true});return;}
+ const aba=e.target.closest('[data-pv-aba]');if(aba){pvAbaTrocar(aba.dataset.pvAba);return;}
  if(e.target.closest('[data-pv-comprador]')){pvCompradorAbrir();return;}
  if(e.target.closest('[data-pv-comprador-cancelar]')){if(pvPainel.editar&&!pvPainel.editar.enviando){pvPainel.editar=null;pvPainelDesenhar();}return;}
  if(e.target.closest('[data-pv-comprador-salvar]')){pvCompradorSalvar();return;}

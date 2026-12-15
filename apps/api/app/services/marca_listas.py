@@ -2,8 +2,12 @@
 
 - `emails` da marca = a lista gravada + o `sac_email` + as caixas SAC e Admin (marca_emails), em
   minúsculas, A–Z, sem repetir. O `email` da marca (o login do INPI) NÃO entra (a não ser que alguém
-  o inclua de propósito na lista). As caixas e o sac_email nunca saem: a lista sem eles é recusada.
-- `dominios` = a lista gravada (a carga juntou "Domínio .br" e "Domínio", que ficam como estão).
+  o inclua de propósito na lista).
+- M-874: tirar da lista o e-mail que é a caixa SAC/Admin TIRA a caixa da marca (`tirar_caixas`: a
+  linha de marca_emails sai e o `sac_email` fica vazio, na mesma gravação da lista). Antes o PATCH
+  recusava (409 email_da_caixa).
+- `dominios` = a lista gravada: o campo "Domínio" do Editar marca (M-874). As colunas antigas
+  ("Domínio .br" e "Domínio") ficam no banco como estão, sem tela.
 - `logo_url` = o logo que a assinatura usa: o próprio (endereço público) ou o fixo de hoje
   (services/assinatura_email.VISUAL); `logo_fundo` = a faixa colorida do fixo (7buyers).
 """
@@ -13,10 +17,10 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import MarcaEmail
+from app.models import Marca, MarcaEmail
 from app.models.enums import MarcaEmailTipo
 from app.services import assinatura_email, imagens_publicas
 
@@ -45,7 +49,7 @@ async def caixas_por_marca(
 
 
 def protegidos(m: Any, caixas: dict[str, str]) -> dict[str, str]:
-    """Os e-mails que não saem da lista e a caixa de cada um (sac_email conta como SAC)."""
+    """Os e-mails que são caixa da marca, e qual (o sac_email conta como SAC)."""
     out: dict[str, str] = {}
     if _limpo(getattr(m, "sac_email", None)):
         out[_limpo(m.sac_email)] = CAIXA_SAC
@@ -62,9 +66,22 @@ def emails_da_marca(m: Any, caixas: dict[str, str]) -> list[str]:
     return sorted(todos)
 
 
-def emails_caixa(m: Any, caixas: dict[str, str]) -> list[dict[str, str | None]]:
+def emails_caixa(m: Any, caixas: dict[str, str]) -> list[dict[str, Any]]:
+    """A lista dizendo o que cada e-mail é: `caixa` ("sac" | "admin" | None, o sac_email conta como
+    SAC); `envio` = as caixas de envio de verdade (as linhas de marca_emails) naquele endereço;
+    `redes` = é o e-mail do SAC da Marcas x redes sociais. Os dois últimos são da M-874: a tela
+    avisa o que sai junto quando a pessoa tira o e-mail."""
     prot = protegidos(m, caixas)
-    return [{"email": e, "caixa": prot.get(e)} for e in emails_da_marca(m, caixas)]
+    das_redes = _limpo(getattr(m, "sac_email", None))
+    return [
+        {
+            "email": e,
+            "caixa": prot.get(e),
+            "envio": [t for t in (CAIXA_SAC, CAIXA_ADMIN) if caixas.get(t) == e],
+            "redes": e == das_redes,
+        }
+        for e in emails_da_marca(m, caixas)
+    ]
 
 
 def caixa_do_email(m: Any, caixas: dict[str, str], email: str) -> str | None:
@@ -72,10 +89,32 @@ def caixa_do_email(m: Any, caixas: dict[str, str], email: str) -> str | None:
     return protegidos(m, caixas).get(_limpo(email))
 
 
-def faltando_na_lista(m: Any, caixas: dict[str, str], nova: list[str]) -> list[str]:
-    """Os protegidos que a lista nova deixou de fora (a recusa do PATCH)."""
+async def tirar_caixas(session: AsyncSession, m: Marca, nova: list[str]) -> list[str]:
+    """A caixa que a lista nova não tem mais sai da marca (M-874): apaga a linha SAC/Admin de
+    marca_emails e esvazia o sac_email. Devolve o que saiu ("admin", "sac", "sac_email"). Não faz
+    commit: vai na mesma gravação da lista, e o Histórico anota as duas."""
     tem = {_limpo(e) for e in nova}
-    return sorted(e for e in protegidos(m, caixas) if e not in tem)
+    # A comparação é a mesma do resto (_limpo: sem espaço, tab ou quebra de linha, minúsculo): uma
+    # caixa antiga gravada com sobra em volta não sai por engano.
+    linhas = (
+        await session.execute(
+            select(MarcaEmail.id, MarcaEmail.tipo, MarcaEmail.email).where(
+                MarcaEmail.marca_id == m.id, MarcaEmail.tipo.in_((CAIXA_SAC, CAIXA_ADMIN))
+            )
+        )
+    ).all()
+    sairam = [(i, t) for i, t, e in linhas if _limpo(e) not in tem]
+    if sairam:
+        await session.execute(
+            delete(MarcaEmail)
+            .where(MarcaEmail.id.in_([i for i, _ in sairam]))
+            .execution_options(synchronize_session=False)
+        )
+    out = sorted(str(t) for _, t in sairam)
+    if _limpo(m.sac_email) and _limpo(m.sac_email) not in tem:
+        m.sac_email = None
+        out.append("sac_email")
+    return out
 
 
 def normalizar_lista(valores: list[str]) -> list[str]:
