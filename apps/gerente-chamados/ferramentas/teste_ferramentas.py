@@ -111,10 +111,18 @@ def main() -> None:
     assert p("olhar", "-", "entrada", [])[0] and not p("olhar", "-", "mega", ["https://mega.nz/x"])[0]
     assert not p("ler", "abc", "texto", [])[0] and not p("ler", "abc", "ir", ["https://x"])[0]
     assert p("agir", "abc", "escrever", ["#1", "texto"])[0] and p("agir", "abc", "clicar", ["Enviar"])[0]
-    # proposta: só os campos da rota, sem vazios; sem `faria` ou com campo estranho não grava
-    limpa = propor.limpar({"pedido_bling": 303842, "ficha": "PARE", "faria": " Esperar até 22/12. ", "texto": ""})
-    assert limpa == {"pedido_bling": "303842", "ficha": "PARE", "faria": "Esperar até 22/12."}, limpa
-    for ruim in ({"pedido_bling": "1"}, {"faria": "Esperar."}, {"pedido_bling": "1", "faria": "Esperar.", "enviar": True}):
+    # proposta: só os campos da rota, sem vazios; sem `faria` ou com campo estranho não grava;
+    # ficha MUDE ou PARE tem de dizer o que muda ("nada a mudar" só cabe em ESPERE e LIVRE)
+    base = {"pedido_bling": 303842, "faria": " Esperar até 22/12. ", "texto": ""}
+    limpa = propor.limpar({**base, "ficha": "PARE", "diferente": "Pede um dado, não um prazo."})
+    assert limpa == {"pedido_bling": "303842", "ficha": "PARE", "faria": "Esperar até 22/12.",
+                     "diferente": "Pede um dado, não um prazo."}, limpa
+    assert propor.limpar({**base, "ficha": "espere", "diferente": "Nada a mudar."})["ficha"] == "espere"
+    assert "diferente" not in propor.limpar({**base, "ficha": "LIVRE"})
+    for ruim in ({"pedido_bling": "1"}, {"faria": "Esperar."},
+                 {"pedido_bling": "1", "faria": "Esperar.", "enviar": True},
+                 {**base, "ficha": "MUDE"}, {**base, "ficha": "mude", "diferente": "Nada a mudar."},
+                 {**base, "ficha": "PARE", "diferente": "Sem mudança agora."}):
         try:
             propor.limpar(ruim)
         except ValueError:
@@ -135,7 +143,7 @@ def main() -> None:
         except SystemExit:
             pass
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "4 da proposta e 5 dos parecidos")
+          "9 da proposta e 5 dos parecidos")
 
 
 if __name__ == "__main__":

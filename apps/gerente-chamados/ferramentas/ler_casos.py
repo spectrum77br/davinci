@@ -133,7 +133,8 @@ def main() -> None:
             sys.exit("diga --pedido, --id ou --chamado")
         print(json.dumps(_post(cfg, "caso", corpo), ensure_ascii=False, indent=1))
     elif a.cmd == "parecidos":
-        print(json.dumps(_post(cfg, "parecidos", corpo_parecidos(a)), ensure_ascii=False, indent=1))
+        out = _post(cfg, "parecidos", corpo_parecidos(a))
+        print(json.dumps(out, ensure_ascii=False, indent=1))
     else:
         print(json.dumps(_post(cfg, "cerebro", {}), ensure_ascii=False, indent=1))
 

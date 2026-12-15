@@ -15,6 +15,10 @@ LIVRE), `trava`, `faria` (obrigatório), `texto`, `prova`, `por_onde`, `diferent
 A proposta aparece em Pós-venda › Chamados › Gerente › Casos. Uma por chamado: a nova troca a
 anterior. Não é mensagem nem decisão: o chamado não muda e a loja não recebe nada. Sem nome,
 CPF, endereço ou telefone de comprador no texto (o `texto` é o que iria para a plataforma).
+
+Ficha MUDE ou PARE: o campo `diferente` é obrigatório e diz O QUE MUDA em relação ao que vinha
+sendo feito no caso (parar de escrever, fechar ou trocar de canal também é mudança). "Nada a
+mudar" nessas fichas é recusado: a ficha diz que o caminho antigo não serve mais.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import unicodedata
 from pathlib import Path
 
 from ler_casos import _cfg, _post
@@ -30,8 +35,18 @@ CAMPOS = ("pedido_bling", "chamado_id", "chamado", "ficha", "trava", "faria", "t
           "por_onde", "diferente", "se_nao", "proxima_olhada")
 
 
+SEM_MUDANCA = ("nada a mudar", "nada para mudar", "nada pra mudar", "nada muda", "nada mudou",
+               "sem mudanca", "nenhuma mudanca", "nao muda", "igual ao que")
+
+
+def _chao(t: str) -> str:
+    t = unicodedata.normalize("NFKD", t or "")
+    return "".join(c for c in t if not unicodedata.combining(c)).lower().strip()
+
+
 def limpar(p: dict) -> dict:
-    """Só os campos da rota, sem vazios. Recusa campo desconhecido e proposta sem `faria`."""
+    """Só os campos da rota, sem vazios. Recusa campo desconhecido, proposta sem `faria` e
+    ficha MUDE ou PARE que não diz o que muda."""
     fora = sorted(set(p) - set(CAMPOS))
     if fora:
         raise ValueError(f"campo desconhecido: {', '.join(fora)}")
@@ -40,6 +55,15 @@ def limpar(p: dict) -> dict:
         raise ValueError("diga o pedido, o id ou o protocolo do chamado")
     if len(limpo.get("faria", "")) < 3:
         raise ValueError("falta `faria` (o que você faria neste caso)")
+    ficha = limpo.get("ficha", "").upper()
+    if ficha in ("MUDE", "PARE"):
+        dif = _chao(limpo.get("diferente", ""))
+        if len(dif) < 8 or dif.startswith(SEM_MUDANCA):
+            caso = limpo.get("pedido_bling") or limpo.get("chamado_id") or limpo.get("chamado")
+            raise ValueError(
+                f"caso {caso}: ficha {ficha} pede em `diferente` o que muda em relação ao que "
+                "vinha sendo feito (parar de escrever, fechar ou trocar de canal também é mudança)"
+            )
     return limpo
 
 
