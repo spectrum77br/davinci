@@ -88,6 +88,11 @@ from app.schemas.chamados import (
     AgentChamadoAnaliseOut,
     AgentExemplosIn,
     AgentPropostaIn,
+    AgentParecidoMsgOut,
+    AgentParecidoOut,
+    AgentParecidosIn,
+    AgentParecidosOut,
+    AgentParecidosPlacarOut,
     AgentExemplosOut,
     AgentHistoricoIn,
     AgentHistoricoOut,
@@ -4866,6 +4871,164 @@ async def agent_proposta(
     linha.updated_at = datetime.now(UTC)  # a mesma proposta de novo também conta como "vista agora"
     await session.commit()
     return {"ok": True, "chamado_id": str(ch.id), "pedido_bling": ch.pedido_bling}
+
+
+# 15/12/2026 — casos parecidos: quanto de cada conversa vai no resumo. Caso fechado tem
+# dezenas de falas (306057: 17 nossas, 24 da plataforma, 14 instruções); o que ensina é a
+# JOGADA: o que mandamos, o que a plataforma respondeu logo depois, e o que a equipe mandou.
+_PARECIDO_NOSSAS_INICIO = 2
+_PARECIDO_NOSSAS_FIM = 4
+_PARECIDO_EQUIPE = 3
+_PARECIDO_RESPOSTAS_FIM = 2
+_PARECIDO_CORTE = 450
+
+
+async def _parecido_out(session: AsyncSession, ch: Chamado) -> AgentParecidoOut:
+    """O caso fechado como JOGADA: só o que foi dito de verdade (o que enviamos e saiu, o que
+    a plataforma respondeu, a instrução de uma PESSOA). Análise, evento de sistema e lembrete
+    automático ficam de fora: quem quiser o caso inteiro pede `/agent/caso`."""
+    msgs = await _mensagens_do_caso(session, ch, sem_excluidas=True)
+    falas: list[tuple[str, ChamadoMensagem]] = []
+    for m in msgs:
+        if m.direcao == "enviada" and m.status in ("enviada", "registrada"):
+            falas.append(("nos", m))
+        elif m.direcao == "recebida":
+            falas.append(("plataforma", m))
+        elif m.tipo == "instrucao" and (m.autor_nome or "sistema").strip().lower() != "sistema":
+            falas.append(("equipe", m))
+    falas = [(de, m) for de, m in falas if limpar_html(m.texto).strip()]
+    de_quem = [de for de, _m in falas]
+    i_nos = [i for i, de in enumerate(de_quem) if de == "nos"]
+    i_plat = [i for i, de in enumerate(de_quem) if de == "plataforma"]
+    i_equipe = [i for i, de in enumerate(de_quem) if de == "equipe"]
+    if len(i_nos) > _PARECIDO_NOSSAS_INICIO + _PARECIDO_NOSSAS_FIM:
+        fica_nos = i_nos[:_PARECIDO_NOSSAS_INICIO] + i_nos[-_PARECIDO_NOSSAS_FIM:]
+    else:
+        fica_nos = i_nos
+    fica = set(fica_nos) | set(i_equipe[-_PARECIDO_EQUIPE:])
+    fica |= set(i_plat[-_PARECIDO_RESPOSTAS_FIM:])
+    for i in fica_nos:  # a primeira resposta da plataforma depois de cada fala nossa
+        depois = next((k for k in i_plat if k > i), None)
+        if depois is not None:
+            fica.add(depois)
+    conversa = []
+    for i in sorted(fica):
+        de, m = falas[i]
+        texto = limpar_html(m.texto).strip()
+        if len(texto) > _PARECIDO_CORTE:
+            texto = texto[:_PARECIDO_CORTE].rstrip() + " […]"
+        quando = m.enviada_at or m.created_at
+        conversa.append(AgentParecidoMsgOut(quando=quando, de=de, tipo=m.tipo, texto=texto))
+    return AgentParecidoOut(
+        chamado_id=ch.id,
+        pedido_bling=ch.pedido_bling,
+        plataforma=ch.plataforma,
+        conta=ch.conta,
+        origem=ch.origem,
+        produto=ch.produto,
+        status_plataforma=ch.status_plataforma,
+        valor=ch.valor_recuperado,
+        aberto_em=ch.created_at,
+        resolvido_em=ch.resolvido_at,
+        nossas=len(i_nos),
+        recebidas=len(i_plat),
+        observacao=ch.observacao,
+        conversa=conversa,
+        cortada=len(conversa) < len(falas),
+    )
+
+
+@agent_router.post("/parecidos", response_model=AgentParecidosOut)
+async def agent_parecidos(
+    body: AgentParecidosIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    cerebro: Annotated[_Cerebro, Depends(_cerebro)],
+) -> AgentParecidosOut:
+    """15/12/2026 (Marco: "pegar o que já foi resolvido no nosso banco e deu certo como
+    contexto"): os chamados FECHADOS COM VALOR da mesma plataforma e origem do caso, os ganhos
+    e as perdas separados, do fechamento mais novo para o mais velho, e o placar do grupo
+    inteiro. Só leitura; vale para o cérebro desligado, como o `/agent/caso`."""
+    _so_cadastrado(cerebro)
+    ref: Chamado | None = None
+    if body.chamado_id or body.pedido_bling or body.chamado:
+        q = select(Chamado)
+        if body.chamado_id:
+            q = q.where(Chamado.id == body.chamado_id)
+        if body.pedido_bling:
+            q = q.where(Chamado.pedido_bling == body.pedido_bling)
+        if body.chamado:
+            q = q.where(Chamado.chamado == body.chamado)
+        ref = (
+            await session.execute(
+                q.order_by(Chamado.resolvido, Chamado.created_at.desc()).limit(1)
+            )
+        ).scalar_one_or_none()
+        if ref is None:
+            raise HTTPException(404, detail={"code": "chamado_nao_encontrado"})
+    plataforma = (body.plataforma or (ref.plataforma if ref else None) or "").strip().lower()
+    origem = body.origem or (ref.origem if ref else None)
+    if not plataforma:
+        raise HTTPException(422, detail={"code": "sem_plataforma"})
+    aceitas = _PLATAFORMA_ML if plataforma in _PLATAFORMA_ML else (plataforma,)
+    filtros = [
+        Chamado.resolvido.is_(True),
+        Chamado.valor_recuperado.is_not(None),
+        Chamado.valor_recuperado != 0,
+        func.lower(func.coalesce(Chamado.plataforma, "")).in_(aceitas),
+    ]
+    if origem:
+        filtros.append(Chamado.origem == origem)
+    if ref is not None:
+        filtros.append(Chamado.id != ref.id)
+    if body.termo:
+        cru = body.termo.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{cru}%"
+        filtros.append(
+            or_(
+                Chamado.observacao.ilike(like, escape="\\"),
+                Chamado.produto.ilike(like, escape="\\"),
+                Chamado.sku.ilike(like, escape="\\"),
+                exists().where(
+                    ChamadoMensagem.chamado_id == Chamado.id,
+                    ChamadoMensagem.excluida_at.is_(None),
+                    ChamadoMensagem.tipo != "analise",
+                    ChamadoMensagem.texto.ilike(like, escape="\\"),
+                ),
+            )
+        )
+    ganho = Chamado.valor_recuperado > 0
+    n_g, v_g, n_p, v_p = (
+        await session.execute(
+            select(
+                func.count().filter(ganho),
+                func.coalesce(func.sum(Chamado.valor_recuperado).filter(ganho), 0),
+                func.count().filter(~ganho),
+                func.coalesce(func.sum(Chamado.valor_recuperado).filter(~ganho), 0),
+            ).where(*filtros)
+        )
+    ).one()
+
+    async def _lado(cond) -> list[AgentParecidoOut]:
+        rows = (
+            await session.execute(
+                select(Chamado)
+                .where(*filtros, cond)
+                .order_by(Chamado.resolvido_at.desc().nulls_last(), Chamado.created_at.desc())
+                .limit(body.limite)
+            )
+        ).scalars().all()
+        return [await _parecido_out(session, ch) for ch in rows]
+
+    return AgentParecidosOut(
+        plataforma=plataforma,
+        origem=origem,
+        termo=body.termo,
+        placar=AgentParecidosPlacarOut(
+            ganhos=n_g, valor_ganho=v_g, perdas=n_p, valor_perdido=-v_p
+        ),
+        ganhos=await _lado(ganho),
+        perdas=await _lado(~ganho),
+    )
 
 
 # Quanto do aprendizado vai pra IA em cada passada (as mais novas).

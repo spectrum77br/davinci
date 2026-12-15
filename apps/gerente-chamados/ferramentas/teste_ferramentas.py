@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import sys
+from argparse import Namespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import entrar  # noqa: E402
 import ficha_caso  # noqa: E402
+import ler_casos  # noqa: E402
 import propor  # noqa: E402
 import tela_fase  # noqa: E402
 
@@ -118,7 +120,22 @@ def main() -> None:
         except ValueError:
             continue
         raise AssertionError(ruim)
-    print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela e 4 da proposta")
+    # parecidos: o caso ou a plataforma; sem os dois, ou com limite fora de 1 a 12, não pede
+    vazio = {"pedido": None, "id": None, "chamado": None, "plataforma": None, "origem": None,
+             "termo": None, "limite": 5}
+    pp = ler_casos.corpo_parecidos
+    assert pp(Namespace(**{**vazio, "pedido": "303842", "termo": "extravio"})) == {
+        "pedido_bling": "303842", "termo": "extravio", "limite": 5}
+    assert pp(Namespace(**{**vazio, "plataforma": "shopee", "origem": "devolucao", "limite": 3})) == {
+        "plataforma": "shopee", "origem": "devolucao", "limite": 3}
+    for ruim in (vazio, {**vazio, "origem": "devolucao"}, {**vazio, "pedido": "1", "limite": 50}):
+        try:
+            pp(Namespace(**ruim))
+            raise AssertionError(f"devia recusar: {ruim}")
+        except SystemExit:
+            pass
+    print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
+          "4 da proposta e 5 dos parecidos")
 
 
 if __name__ == "__main__":

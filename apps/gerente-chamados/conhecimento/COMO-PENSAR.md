@@ -47,12 +47,16 @@ Cada frase padrão quer dizer uma coisa. Responder à frase, e não ao que você
 
 ## Usar o que já deu certo
 
-Antes de decidir um caso difícil:
+Em **todo** caso que não seja ESPERE, antes de escrever:
 
-1. `python3 ferramentas/ler_casos.py recentes --plataforma <p>` e `CASOS-QUE-DERAM-CERTO.md`: há um caso da mesma plataforma, com o mesmo impedimento, que fechou com dinheiro?
-2. Abra esse caso (`ler_casos.py caso --pedido <nº>`) e ache a **mensagem depois da qual a plataforma mudou de posição**. É ela que ensina.
-3. Copie a jogada (que alavanca, que prova, por qual canal), **nunca o texto**. O caso de hoje tem outros fatos.
-4. Não há caso parecido ganho, mas há perdido: leia por que perdeu. É o que não fazer.
+1. `python3 ferramentas/ler_casos.py parecidos --pedido <nº>`: o que já fechou **com valor** na mesma plataforma e origem. Leia o `placar` primeiro: ele diz se esse tipo de caso costuma ganhar ou perder aqui. Depois os `ganhos` e as `perdas`, com a jogada de cada um.
+2. Estreite pelo impedimento (pergunta 2) com `--termo`: "vazio", "extravio", "prazo", "SAFE-T", "medida", o nome do motivo. Sem resultado com o termo, tire o termo; sem resultado na origem, `--plataforma <p>` sozinha.
+3. Nos ganhos, ache a **fala depois da qual a plataforma mudou de posição**. É ela que ensina: que alavanca, que prova, por qual canal. A fala `equipe` é o que uma pessoa mandou fazer no caso: vale mais que a regra geral.
+4. Nas perdas, ache **por que perdeu**. É o que não fazer no caso de hoje.
+5. Copie a jogada, **nunca o texto**. O caso de hoje tem outros fatos. Conversa `cortada`: `ler_casos.py caso --pedido <nº>` traz o caso inteiro.
+6. Diga na proposta de onde veio a jogada: "como no 306780" no campo `diferente` ou `faria`. Quem ler confere.
+
+Nenhum parecido com valor: diga isso na proposta ("sem caso fechado igual") e decida pelo playbook. `CASOS-QUE-DERAM-CERTO.md` é o retrato de 14/12; o `parecidos` é o banco de hoje e vale mais.
 
 ## Conferir antes de enviar
 
