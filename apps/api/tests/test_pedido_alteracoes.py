@@ -42,7 +42,13 @@ from app.models import (
     UserRole,
 )
 from app.models.pedido_situacao import PedidoAlteracao
-from app.services import erp_acesso, nf_auto_enfileirar, nf_emissao_gerar, prioridade_estoque
+from app.services import (
+    erp_acesso,
+    nf_auto_enfileirar,
+    nf_emissao_gerar,
+    prioridade_estoque,
+    verificar_margem,
+)
 from app.services import pedido_alteracoes as svc
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.atendimento import painel, troca
@@ -215,6 +221,18 @@ def _ambiente(monkeypatch):
 
     monkeypatch.setattr(painel, "invalidar_observacoes", _esquecer)
     return esquecidas
+
+
+@pytest.fixture(autouse=True)
+def _retratos(monkeypatch):
+    """O retrato da Margem lê a função pesada do banco: aqui só o pedido dele, gravado."""
+    retratos: list = []
+
+    async def _retrato(session, **kw):
+        retratos.append(kw)
+
+    monkeypatch.setattr(verificar_margem, "refresh_silent", _retrato)
+    return retratos
 
 
 def _ligar(monkeypatch, bling: BlingFalso | None) -> BlingFalso | None:
@@ -440,6 +458,19 @@ async def test_troca_ok_grava_uma_linha_e_nao_muda_situacao_quantidade_valor(
     }
     # O GET só lê o saldo (nada de pedido, produto ou PUT).
     assert {c[0] for c in bling.chamadas[chamadas:]} == {"SALDOS"}
+
+
+async def test_o_alterar_refaz_o_retrato_da_margem_por_inteiro(
+    client, db, harry, monkeypatch, _retratos
+):
+    """M-889: o caminho de reserva (o PUT) também refaz o retrato, e relê a linha decidida; a
+    recusa não refaz nada."""
+    await _cenario(db, monkeypatch, harry)
+    r = await _trocar(client, depois=ROSA)
+    assert r.status_code == 409 and _retratos == []
+    r = await _trocar(client)
+    assert r.status_code == 201, r.text
+    assert _retratos == [{"pedido_bling": NUMERO, "forcar": True}]
 
 
 async def test_segunda_troca_vem_no_alto_e_usa_o_item_do_espelho(client, db, harry, monkeypatch):

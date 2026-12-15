@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import BlingOrder, SituacaoBling
 from app.services import verificar_margem as vm
+from tests.test_margem_relida_na_hora_m889 import funcao_da_margem
 
 
 async def _seed(
@@ -106,6 +107,39 @@ async def test_pedido_decidido_nao_e_relido_e_so_espelha_o_bling(db, make_user):
     linha = await _linha(db, "400001")
     assert linha["situacao"] == "12" and linha["situacao_nome"] == "Cancelado"
     assert linha["bling_status_margem"] == "Aprovado" and float(linha["marketplace_margem"]) == 0.5
+
+
+async def test_forcar_rele_o_decidido_e_o_pino_fica(db, make_user):
+    """M-889: com `forcar`, o `refresh_silent` relê também o decidido; a decisão vem do pedido."""
+    pessoa = await make_user()
+    await _seed(db, pedido="400021", bling_id=121, status="Aprovado", aprovado_por=pessoa.id)
+    await _seed(db, pedido="400022", bling_id=122, status="Reprovado", aprovado_por=pessoa.id)
+    await db.execute(text("UPDATE bling_orders SET item_codigo = 'novo-' || numero"))
+    await db.commit()
+
+    async def _skus() -> dict:
+        r = await db.execute(
+            text(
+                "SELECT pedido_bling, sku, bling_status_margem, aprovado_por FROM verificar_margem"
+            )
+        )
+        return {p: (sku, status, por) for p, sku, status, por in r}
+
+    async with funcao_da_margem(db):
+        # Como o robô e os avisos chamam: o decidido fica como estava.
+        await vm.refresh_silent(db, pedido_bling="400021")
+        await vm.refresh_silent(db, bling_id=122)
+        assert await _skus() == {
+            "400021": ("sku-400021", "Aprovado", pessoa.id),
+            "400022": ("sku-400022", "Reprovado", pessoa.id),
+        }
+        # Como o Incluir, o Alterar, o Tirar e o brinde chamam: relido, com o mesmo pino.
+        await vm.refresh_silent(db, pedido_bling="400021", forcar=True)
+        await vm.refresh_silent(db, bling_id=122, forcar=True)
+        assert await _skus() == {
+            "400021": ("novo-400021", "Aprovado", pessoa.id),
+            "400022": ("novo-400022", "Reprovado", pessoa.id),
+        }
 
 
 async def test_rebuild_preserva_decididas_e_refaz_as_vivas(db, make_user):

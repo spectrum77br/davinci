@@ -7091,9 +7091,11 @@ JANELA_OFERTA_DE_BRINDE = timedelta(days=7)
 # A VIRADA (13/11/2026, o Eduardo: "sinto que está mandando coisa pro humano que ele pode fazer"):
 # o agente vê a oferta na conversa (a automática entra no pacote); a resposta dele que NÃO fala do
 # brinde não fica presa pelos 7 dias — a que fala (brinde, presente, AirTag, chaveiro) continua
-# com a pessoa, para nunca negar o brinde.
+# com a pessoa, para nunca negar o brinde. M-881: o brinde também é case, fone ou relógio
+# ("o fone não acompanha o aparelho" negaria o que a oferta prometeu).
 _FALA_DO_BRINDE = re.compile(
-    r"\b(?:brinde\w*|presente\w*|air\s*tag\w*|chaveiro\w*|mimo\w*|gift\w*|cortesia)\b"
+    r"\b(?:brinde\w*|presente\w*|air\s*tag\w*|chaveiro\w*|mimo\w*|gift\w*|cortesia"
+    r"|uranyx\s+tags?|cases?|capas?|capinhas?|fones?|relogios?|smart\s*watch\w*)\b"
 )
 
 

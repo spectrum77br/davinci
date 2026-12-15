@@ -1497,6 +1497,11 @@ class AtendimentoAutomacaoRegistro(Base, TimestampMixin):
     mensagem_ids: Mapped[list] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
+    # M-881 (migration 0652): o brinde PROMETIDO na oferta do pedido não pago, gravado logo antes
+    # do envio (centro, total, piso, ate, codigo, nome e fim da frase: `cat.conta_do_brinde`). É
+    # ele que entra quando o pedido é pago. NULL nas outras automações e nas ofertas de antes.
+    # Nada do comprador. `none_as_null`: sem promessa é NULL de verdade, nunca o `null` do JSON.
+    brinde: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     tentativas: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, default=0, server_default=text("0")
     )

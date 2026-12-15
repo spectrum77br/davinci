@@ -45,6 +45,8 @@ from zoneinfo import ZoneInfo
 from app.services.atendimento.constantes import (
     AUTOR_CLIENTE,
     AUTOR_LOJA,
+    BRINDE_ROTULOS,
+    BRINDE_SKU,
     CANAL_CHAT,
     CANAL_POS_VENDA,
     ETIQUETA_AG_CANCELAMENTO,
@@ -230,8 +232,8 @@ MOTIVOS: dict[str, str] = {
     "pedido_pago": "O pedido já foi pago",
     "abaixo_do_minimo": "Pedido abaixo do valor que ganha cupom (celular R$ 1.000; mala R$ 150)",
     "sem_valor": "Sem o valor do pedido (o índice ainda não o trouxe)",
-    # Pedido não pago com brinde (05/11/2026).
-    "sem_brinde": "O item do pedido não ganha brinde (nem celular nem mala)",
+    # Pedido não pago com brinde (05/11/2026; por faixa de valor desde a M-881).
+    "sem_brinde": "Abaixo da 1ª faixa, sem valor ou sem centro",
     # Resposta da avaliação.
     "estrelas_mudaram": "O comprador mudou a nota da avaliação",
     # 29/10/2026: a 4–5★ com queixa escrita fica para pessoa; a conversa do
@@ -318,17 +320,26 @@ PLACEHOLDERS_EXTRA: dict[str, str] = {
         "25 (de R$ 1.500) e 30 (de R$ 2.000); mala R$ 5 (de R$ 150) e 10 (de R$ 500)"
     ),
     "brinde_oferta": (
-        "o brinde pelo item do pedido: 1 AirTag para celular, 1 chaveiro exclusivo para mala "
-        "(o pedido que não é nenhum dos dois não recebe a mensagem)"
+        "o brinde pela faixa do total e pelo centro de custo da conta: mala, 1 chaveiro (de "
+        "R$ 300) e 1 AirTag (de R$ 501); celular e eletro, 1 Case (de R$ 650), 1 AirTag (de "
+        "R$ 1.001), 1 Fone (de R$ 1.601) e 1 Relógio (de R$ 2.201). Abaixo da 1ª faixa, o "
+        "pedido não recebe a mensagem"
     ),
 }
 # O valor de exemplo de cada lacuna extra (a prévia da regra e o teste do texto).
-# A oferta do brinde pelo que `brinde_do_resumo` devolve (o dono, 05/11/2026).
+# O COMEÇO da oferta de cada brinde (as chaves de `BRINDE_SKU`). O resto da frase é de
+# `texto_da_oferta`: " de presente, enviado junto com " e o item do pedido (M-881).
 BRINDE_OFERTA: dict[str, str] = {
-    "airtag": "1 AirTag Uranyx de presente, enviado junto com o seu celular.",
-    "chaveiro": "1 chaveiro exclusivo de presente, enviado junto com a sua mala.",
+    "airtag": "1 AirTag Uranyx",
+    "chaveiro": "1 chaveiro exclusivo",
+    "case": "1 Uranyx Case",
+    "fone": "1 Fone bluetooth Uranyx",
+    "relogio": "1 Relógio Uranyx",
 }
-EXEMPLOS_EXTRA: dict[str, str] = {"valor_cupom": "20", "brinde_oferta": BRINDE_OFERTA["airtag"]}
+EXEMPLOS_EXTRA: dict[str, str] = {
+    "valor_cupom": "20",
+    "brinde_oferta": "1 AirTag Uranyx de presente, enviado junto com o seu celular.",
+}
 
 # ── Textos padrão (os do Duoke, em pt-BR, com o nome dentro) ──────────────
 
@@ -430,7 +441,7 @@ TEXTO_NAO_PAGO_LEMBRETE = (
     "ficou alguma dúvida? Se quiser, a gente te ajuda a finalizar 😊"
 )
 # O brinde do pedido não pago (o dono, 05/11/2026): 3 h depois da criação, sem
-# cupom. A lacuna é o que muda entre celular e mala (`BRINDE_OFERTA`).
+# cupom. A lacuna é o que muda de um pedido para o outro (`texto_da_oferta`).
 TEXTO_NAO_PAGO_BRINDE = (
     "Oi! Vimos que seu pedido ainda está aguardando pagamento. Finalizando o pagamento, "
     "você ganha {brinde_oferta} 🎁"
@@ -619,9 +630,26 @@ def valor_cupom(nome_loja: str | None, total: float | None) -> int | None:
     return valor
 
 
-# O brinde do pedido não pago (o dono, 05/11/2026): celular ganha AirTag, mala
-# ganha chaveiro. Pelo texto dos itens no índice (`itens_resumo`), que é o que o
-# DaVinci tem antes do pagamento (o SKU só existe depois, no Bling).
+# O brinde do pedido não pago por FAIXA de valor e centro de custo (o dono, 14/12/2026,
+# M-881): "um brinde pelo valor do pedido e pelo centro de custo". (piso do total, brinde),
+# em ordem, como o cupom: vale o maior piso ≤ total. Abaixo do primeiro, sem brinde
+# (R$ 300 na mala, R$ 650 no celular e no eletro). A faixa vai até o piso seguinte − 1.
+_BRINDE_FAIXAS_CELULAR: tuple[tuple[int, str], ...] = (
+    (650, "case"),
+    (1001, "airtag"),
+    (1601, "fone"),
+    (2201, "relogio"),
+)
+BRINDE_FAIXAS: dict[str, tuple[tuple[int, str], ...]] = {
+    "mala": ((300, "chaveiro"), (501, "airtag")),
+    "celular": _BRINDE_FAIXAS_CELULAR,
+    "eletro": _BRINDE_FAIXAS_CELULAR,
+}
+
+# O TIPO do item do pedido (o dono, 05/11/2026): "airtag" = celular, "chaveiro" = mala (as
+# chaves são do brinde de antes das faixas). Pelo texto dos itens no índice
+# (`itens_resumo`), que é o que o DaVinci tem antes do pagamento (o SKU só existe depois, no
+# Bling). Escolhe o centro da conta com mais de um e o fim da frase da oferta.
 # Lido em produção (SELECT, 05/11/2026, 30 dias, Shopee, UNPAID e CANCELLED: 295
 # textos, 4.606 pedidos): "2× Uranyx" (o × do índice, 47 pedidos) caía em nenhum; a
 # roda de reposição "para Mala" (1) e a frasqueira/necessaire vendida SOZINHA (17:
@@ -672,6 +700,68 @@ def brinde_do_resumo(itens_resumo: str | None) -> str | None:
     if "chaveiro" in brindes:
         return "chaveiro"
     return "airtag" if "airtag" in brindes else None
+
+
+def centro_do_brinde(centros: Iterable[str], resumo: str | None) -> str | None:
+    """ "mala", "celular", "eletro" ou None (sem brinde), para UM pedido. PURA.
+
+    `centros` = os centros de custo da conta (`brinde_centro.centros_das_contas`); `resumo` =
+    o `brinde_do_resumo` do pedido. A conta só de mala é mala, seja qual for o item; a de
+    mala com outro centro, quando o item é mala. Nas outras, celular se o item é celular (ou
+    se a conta não tem eletro), senão eletro. Sem conta ligada, só o item decide.
+    """
+    da_conta = frozenset(centros)
+    if not da_conta:
+        return {"chaveiro": "mala", "airtag": "celular"}.get(resumo or "")
+    if da_conta == {"mala"} or ("mala" in da_conta and resumo == "chaveiro"):
+        return "mala"
+    return "celular" if resumo == "airtag" or "eletro" not in da_conta else "eletro"
+
+
+def fim_da_oferta(resumo: str | None) -> str:
+    """O fim da frase da oferta, pelo item do pedido (`brinde_do_resumo`). PURA."""
+    return {"airtag": "o seu celular.", "chaveiro": "a sua mala."}.get(
+        resumo or "", "o seu pedido."
+    )
+
+
+def conta_do_brinde(
+    centros: Iterable[str], itens_resumo: str | None, total: float | None
+) -> tuple[str | None, dict[str, Any] | None]:
+    """(o brinde da faixa ou None, a conta inteira) de um pedido não pago (M-881). PURA.
+
+    A conta é a PROMESSA que fica guardada na oferta enviada (`registros.brinde`): centro,
+    total, piso e ate da faixa (em reais inteiros; ate None = "em diante"), codigo e nome do
+    brinde e o fim da frase. Nada do comprador. Sem centro, None. Abaixo da 1ª faixa: piso,
+    codigo e nome None, e ate = o 1º piso − 1; sem o total, piso e ate None.
+    """
+    resumo = brinde_do_resumo(itens_resumo)
+    centro = centro_do_brinde(centros, resumo)
+    if centro is None:
+        return None, None
+    tipo: str | None = None
+    piso: int | None = None
+    ate: int | None = None
+    if total is not None:
+        for inicio, brinde in BRINDE_FAIXAS[centro]:
+            if float(total) < inicio:
+                ate = inicio - 1
+                break
+            piso, tipo = inicio, brinde
+    return tipo, {
+        "centro": centro,
+        "total": None if total is None else float(total),
+        "piso": piso,
+        "ate": ate,
+        "codigo": BRINDE_SKU[tipo] if tipo else None,
+        "nome": BRINDE_ROTULOS[tipo] if tipo else None,
+        "fim": fim_da_oferta(resumo),
+    }
+
+
+def texto_da_oferta(tipo: str, fim: str) -> str:
+    """A lacuna `{brinde_oferta}`: "1 AirTag Uranyx de presente, enviado junto com …". PURA."""
+    return f"{BRINDE_OFERTA[tipo]} de presente, enviado junto com {fim}"
 
 
 # ── O catálogo ────────────────────────────────────────────────────────────
@@ -1055,7 +1145,7 @@ def _montar() -> dict[str, Automacao]:
             codigo="shopee_nao_pago_brinde",
             plataforma="shopee",
             canal=CANAL_CHAT,
-            nome="Pedido não pago, com brinde (AirTag ou chaveiro)",
+            nome="Pedido não pago, com brinde por faixa",
             tipo=TIPO_NAO_PAGO_BRINDE,
             gatilho=GATILHO_NAO_PAGO,
             alvo=ALVO_PEDIDO,
@@ -1063,12 +1153,13 @@ def _montar() -> dict[str, Automacao]:
             descricao=(
                 "Pedido criado e ainda não pago → 3 h depois da criação, das 9h às 21h (o que "
                 "passaria das 21h sai às 20h45, se o pedido tiver 1 h; senão, às 9h), uma vez "
-                "por pedido e uma por comprador em 7 dias: 1 AirTag para celular, 1 chaveiro para "
-                "mala. É a única mensagem do não pago (o lembrete acabou em 07/12/2026). Em "
-                "Enviar, confere na Shopee, na hora, que o pedido segue não pago. Se o comprador "
-                "pagar esse pedido, o sistema põe o brinde nele sozinho (Bling e Pedidos). O Duoke "
-                "não manda esta mensagem. Depois dela, a resposta da IA que fala do brinde fica "
-                "para pessoa por 7 dias."
+                "por pedido e uma por comprador em 7 dias, com um brinde pelo valor do pedido e "
+                "pelo centro de custo da conta: mala a partir de R$ 300, celular e eletro a partir "
+                "de R$ 650 (abaixo disso, não vai). É a única mensagem do não pago (o lembrete "
+                "acabou em 07/12/2026). Em Enviar, confere na Shopee, na hora, que o pedido segue "
+                "não pago. Se o comprador pagar esse pedido, o sistema põe nele, sozinho, o brinde "
+                "prometido. O Duoke não manda esta mensagem. Depois dela, a resposta da IA que "
+                "fala do brinde fica para pessoa por 7 dias."
             ),
             partes=(dict(PARTE_CARTAO), _texto(TEXTO_NAO_PAGO_BRINDE)),
             # 07/12/2026, o dono: "voltamos só com 1 depois de 3 h do carrinho parado" — o
@@ -1302,7 +1393,7 @@ def _montar() -> dict[str, Automacao]:
             codigo="tiktok_nao_pago_brinde",
             plataforma="tiktok",
             canal=CANAL_CHAT,
-            nome="Pedido não pago, com brinde (AirTag ou chaveiro)",
+            nome="Pedido não pago, com brinde por faixa",
             tipo=TIPO_NAO_PAGO_BRINDE,
             gatilho=GATILHO_NAO_PAGO,
             alvo=ALVO_PEDIDO,
@@ -1310,12 +1401,14 @@ def _montar() -> dict[str, Automacao]:
             descricao=(
                 "Pedido criado e ainda não pago → 3 h depois da criação, das 9h às 21h (o que "
                 "passaria das 21h sai às 20h45, se o pedido tiver 1 h; senão, às 9h), uma vez "
-                "por pedido e uma por comprador em 7 dias: 1 AirTag para celular, 1 chaveiro para "
-                "mala. É a única mensagem do não pago (o lembrete acabou em 07/12/2026). Só para "
-                "quem já tem conversa com a loja. Em Enviar, confere no TikTok, na hora, que o "
-                "pedido segue não pago. Se o comprador pagar esse pedido, o sistema põe o brinde "
-                "nele sozinho (Bling e Pedidos). O Duoke não manda esta mensagem. Depois dela, a "
-                "resposta da IA que fala do brinde fica para pessoa por 7 dias."
+                "por pedido e uma por comprador em 7 dias, com um brinde pelo valor do pedido e "
+                "pelo centro de custo da conta: mala a partir de R$ 300, celular e eletro a partir "
+                "de R$ 650 (abaixo disso, não vai). É a única mensagem do não pago (o lembrete "
+                "acabou em 07/12/2026). Só para quem já tem conversa com a loja. Em Enviar, "
+                "confere no TikTok, na hora, que o pedido segue não pago. Se o comprador pagar "
+                "esse pedido, o sistema põe nele, sozinho, o brinde prometido. O Duoke não manda "
+                "esta mensagem. Depois dela, a resposta da IA que fala do brinde fica para pessoa "
+                "por 7 dias."
             ),
             partes=(_texto(TEXTO_NAO_PAGO_BRINDE),),
             # 07/12/2026, o dono: a oferta voltou para as 3 h e é a única mensagem (como na
@@ -2766,7 +2859,7 @@ def decidir(aut: Automacao, f: dict, regra: Any = None) -> str | None:
             return "pedido_pago"
         if f.get("status_pedido") != "UNPAID":
             return "status_mudou"
-        if aut.tipo == TIPO_NAO_PAGO_BRINDE and f.get("brinde") not in BRINDE_OFERTA:
+        if aut.tipo == TIPO_NAO_PAGO_BRINDE and f.get("brinde") not in BRINDE_SKU:
             return "sem_brinde"
         if f.get("ja_recebeu"):
             return "ja_recebeu"

@@ -1,7 +1,7 @@
 """O BRINDE do pedido não pago: a inclusão no pedido e a trava da NF (o dono, 05/11/2026).
 
-3 h depois de um pedido criado e não finalizado, o motor manda a oferta (celular
-ganha AirTag, mala ganha chaveiro). Se a pessoa comprar, o brinde entra NO MESMO
+3 h depois de um pedido criado e não finalizado, o motor manda a oferta (o brinde pela
+faixa do valor, desde a M-881). Se a pessoa comprar, o brinde prometido entra NO MESMO
 PEDIDO DO BLING. Desde 07/12/2026 (o dono: "se a compra foi feita daí já altera no
 pedidos aqui do DaVinci e Bling … alteração agora é automática pelo sistema") quem põe
 é o SISTEMA, assim que o pedido chega pago ao espelho (`brinde_auto.py`, que chama o
@@ -54,8 +54,10 @@ o pedido iria para 83955. Por isso o pino `Aprovado` no nome de quem clicou, com
 trilha, SÓ NA LINHA DO BRINDE: o WHERE do robô filtra por linha antes do BOOL_OR, a
 linha de -99,9% sai da conta e o celular continua sendo julgado. O pino no pedido
 inteiro faria quem atende aprovar uma Margem que o robô nem julgou (a troca é outro
-caso: lá a decisão do dono é aprovar). Com uma linha decidida, o refresh direcionado
-pula o pedido; os números do celular chegam pelo `rebuild_all`, que é por linha.
+caso: lá a decisão do dono é aprovar). Depois do brinde, o retrato é refeito por inteiro
+na hora (`forcar`, M-889), com o pino de cada linha; dali em diante, com uma linha decidida,
+o refresh direcionado pula o pedido e os números do celular chegam pelo `rebuild_all`, que é
+por linha.
 Pedido já `Pendente`/`Reprovado` é recusado: quem decide é a Margem. A prioridade de
 estoque segue valendo: o lote de venda do brinde anda junto com o celular
 (`_plano_estoque_unico`); `.cd` e sem lote ficam de fora dessa conta.
@@ -119,6 +121,7 @@ from app.services.atendimento.automacoes_catalogo import ESTADOS_OFERTA_BRINDE, 
 from app.services.atendimento.constantes import (
     AUTOMACOES_BRINDE,
     AUTOMACOES_NAO_PAGO_AVISO,
+    BRINDE_ROTULOS,
     BRINDE_SEGURA_NF_H,
     BRINDE_SKU,
     BRINDE_VALOR_NF,
@@ -151,7 +154,7 @@ ORIGEM_MARGEM = "atendimento_brinde"
 PINO_APROVADO = "Aprovado"
 PINOS_EM_ANALISE = frozenset({"Pendente", "Reprovado"})
 
-ROTULOS = {"airtag": "AirTag", "chaveiro": "chaveiro"}
+ROTULOS = BRINDE_ROTULOS
 # Sem pessoa (`user=None`, o brinde automático): o nome nas notas, em Pedidos e no log.
 NOME_ROBO = "Sistema"
 # A origem gravada em `pedido_alteracoes.dados` da linha do brinde em Pedidos.
@@ -265,7 +268,7 @@ def _prazo() -> timedelta:
 
 
 def familia_do_sku(sku: str | None) -> str | None:
-    """ "airtag", "chaveiro" ou None: o SKU é do brinde? `.us` nunca é. PURA."""
+    """A chave em `BRINDE_SKU` ("airtag", "fone"…) ou None: é um brinde? `.us` nunca é. PURA."""
     limpo = (sku or "").strip().lower()
     for tipo, base in BRINDE_SKU.items():
         if limpo == base:
@@ -298,7 +301,7 @@ def lote_do_vendido(skus: Iterable[str | None]) -> str | None:
 def skus_candidatos(tipo: str, lote: str | None) -> list[str]:
     """Na ordem: o lote do item vendido, depois o CD. O chaveiro não tem lote. PURA."""
     base = BRINDE_SKU[tipo]
-    if tipo != "airtag":
+    if tipo == "chaveiro":
         return [base]
     nomes = [f"{base}.{lote}"] if lote and lote != LOTE_PROIBIDO else []
     reserva = f"{base}.{LOTE_RESERVA}"
@@ -577,10 +580,17 @@ async def _espelho(session: AsyncSession, pedido: str) -> _Espelho | None:
 async def _tipo_do_pedido(
     session: AsyncSession, integration_id: UUID, pedido: str, itens: list[dict[str, Any]]
 ) -> str | None:
-    """Pelo `itens_resumo` do índice (o que a oferta leu). O índice não tem TikTok:
+    """O que foi PROMETIDO na oferta (`registros.brinde`, M-881), sem recalcular: o valor e os
+    centros da conta podem ter mudado entre a mensagem e o pagamento.
 
-    sem a linha lá, pelos nomes dos itens no espelho, sem o próprio brinde.
+    A oferta de antes da M-881 não tem a promessa: pelo `itens_resumo` do índice (o que ela
+    leu). O índice não tem TikTok: sem a linha lá, pelos nomes dos itens no espelho, sem o
+    próprio brinde.
     """
+    oferta = await _oferta(session, integration_id, pedido)
+    promessa = oferta.brinde if oferta is not None else None
+    if isinstance(promessa, Mapping) and (prometido := familia_do_sku(promessa.get("codigo"))):
+        return prometido
     resumo = await session.scalar(
         select(AtendimentoPedidoComprador.itens_resumo).where(
             AtendimentoPedidoComprador.integration_id == integration_id,
@@ -989,12 +999,12 @@ async def _confirmar(
             automatico=user is None,
         )
     # Depois do commit (falha aqui não desfaz nada): as Observações do painel e o
-    # retrato da Margem, com a linha nova e o pino. O pino no retrato só na linha do
-    # brinde: o refresh pula o pedido que já tem linha decidida.
+    # retrato da Margem, com a linha nova e o pino. `forcar` (M-889): relê também o pedido
+    # que já tem linha decidida. O pino no retrato só na linha do brinde.
     from app.services.atendimento import painel
 
     await painel.invalidar_observacoes(e.bling_id)
-    await verificar_margem.refresh_silent(session, pedido_bling=e.numero)
+    await verificar_margem.refresh_silent(session, pedido_bling=e.numero, forcar=True)
     try:
         await session.execute(
             text(
@@ -1429,19 +1439,13 @@ async def expirar_vencidos(session: AsyncSession) -> int:
                 if linha is not None and linha.estado != INCERTO:
                     continue
                 era_incerto = linha is not None
-                resumo = await session.scalar(
-                    select(AtendimentoPedidoComprador.itens_resumo).where(
-                        AtendimentoPedidoComprador.integration_id == x.integration_id,
-                        AtendimentoPedidoComprador.pedido == x.pedido,
-                    )
-                )
                 await _gravar(
                     session,
                     linha,
                     integration_id=x.integration_id,
                     pedido=x.pedido,
                     estado=EXPIRADO,
-                    tipo=brinde_do_resumo(resumo),
+                    tipo=await _tipo_do_pedido(session, x.integration_id, x.pedido, []),
                     bling_id=int(x.bling_id) if x.bling_id else None,
                     erro=linha.erro if linha is not None else None,
                 )
