@@ -80,7 +80,7 @@ def registrar_tela(pasta: Path, plataforma: str, numero: str, visto: dict, agora
     ANTES de ela ser liberada para digitar. Nada daqui é segredo: não há usuário nem senha."""
     linha = {"quando": agora, "plataforma": plataforma, "perfil": numero,
              **{k: visto[k] for k in ("host", "endereco", "captcha", "tem_senha", "tem_usuario", "usuario_pede",
-                                      "pede_codigo", "aviso", "caixas", "detalhe") if k in visto}}
+                                      "pede_codigo", "escolhe_senha", "aviso", "caixas", "detalhe") if k in visto}}
     try:
         pasta.mkdir(parents=True, exist_ok=True)
         with (pasta / "telas-de-login.jsonl").open("a", encoding="utf-8") as f:
@@ -108,7 +108,9 @@ def pode_pedir_senha(fase: str, plataforma: str, olhar: dict) -> tuple[bool, str
         return False, "captcha"
     if not host_permitido(plataforma, olhar.get("host", "")):
         return False, "host_fora"
-    if not (olhar.get("tem_senha") or olhar.get("tem_usuario")):
+    # `escolhe_senha`: a página abriu na escolha do método e tem a opção "Senha" (Mercado Livre
+    # com a conta lembrada): o `login.mjs` clica só nela e a caixa de senha aparece.
+    if not (olhar.get("tem_senha") or olhar.get("tem_usuario") or olhar.get("escolhe_senha")):
         return False, "pede_codigo" if olhar.get("pede_codigo") else "sem_campo"
     return True, ""
 

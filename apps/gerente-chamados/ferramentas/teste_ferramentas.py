@@ -151,7 +151,7 @@ def main() -> None:
     _abertura()
     _trabalho()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 23 do login, 15 da abertura e 12 da decisão")
+          "9 da proposta, 5 dos parecidos, 24 do login, 15 da abertura e 12 da decisão")
 
 
 def _trabalho() -> None:
@@ -297,6 +297,11 @@ def _login() -> None:
     semcx = {"ok": True, "host": "br.seller.temu.com"}
     assert pp("olhar", "temu", semcx) == (False, "sem_campo")
     assert pp("olhar", "temu", {**semcx, "pede_codigo": True}) == (False, "pede_codigo")
+    # Mercado Livre com a conta lembrada: abre na escolha do método, que tem a opção "Senha"
+    metodo = {"ok": True, "host": "www.mercadolivre.com.br", "tem_senha": False, "tem_usuario": False, "pede_codigo": True}
+    assert pp("olhar", "ml", metodo) == (False, "pede_codigo")
+    assert pp("olhar", "ml", {**metodo, "escolhe_senha": True}) == (True, "")
+    assert pp("olhar", "ml", {**metodo, "escolhe_senha": True, "captcha": "desafio"}) == (False, "captcha")
     assert pp("olhar", "temu", {"ok": False, "detalhe": "PERFIL EM USO"}) == (False, "erro")
     # 9: a última barreira troca usuário e senha em qualquer texto que fosse sair
     sujo = ll.sem_segredo({"detalhe": f"falhou com {senha} de {usuario}", "n": 1}, senha, usuario)

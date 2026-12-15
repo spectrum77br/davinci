@@ -446,6 +446,15 @@ async function clicarMarcado(page, quadro, qual) {
 }
 
 // E-mail, telefone ou nome de usuário? Só o TIPO sai daqui, nunca o valor.
+// A tela é a de escolha do método e tem a opção "Senha"? Só olha, não clica.
+async function temEscolhaDeSenha(page) {
+  for (const q of [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame())]) {
+    const lista = await q.evaluate(textosDaTela).catch(() => null);
+    if (lista && opcaoSenha(lista) >= 0) return true;
+  }
+  return false;
+}
+
 // Na tela de escolha do método, clica em "Senha" (uma vez) e espera a caixa de senha, até 10 s.
 // Devolve o estado novo, ou null se a tela não é a de escolha (nada foi clicado).
 async function escolherSenha(page) {
@@ -487,6 +496,8 @@ async function estadoPronto(page) {
     await espera(1000);
     e = await estado(page).catch(() => e);
   }
+  // Conta lembrada (Mercado Livre): a página abre direto na escolha do método, sem caixa. Só olha.
+  if (e.naLogin && !e.senha && !e.usuario && !e.captcha) e.escolhe_senha = await temEscolhaDeSenha(page);
   return e;
 }
 
@@ -498,6 +509,7 @@ const resumo = (e) => ({
   tem_usuario: e.usuario,
   ...(e.pede ? { usuario_pede: e.pede } : {}),
   pede_codigo: e.codigo,
+  ...(e.escolhe_senha ? { escolhe_senha: true } : {}),
   ...(e.aviso ? { aviso: e.aviso } : {}),
   caixas: e.caixas,
 });
