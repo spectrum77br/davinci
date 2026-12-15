@@ -11,6 +11,9 @@ mesmo escopo por equipe (`_conversa_ou_404`):
        ao vivo, 5 min de memória; `?atualizar=1` relê), links "Abrir no Bling"
        / "Abrir na plataforma", perfil do AdsPower e se a foto pode sair agora;
        e, com o pedido em 83955, o porquê (`ag_cancelamento`, item 4).
+  GET  /api/atendimento/conversas/{id}/ficha    a ficha do pedido, a da tela Pedidos (M-882,
+       14/12/2026, `ficha_pedido.py`): o ERP, o frete e as alterações; CPF, endereço e telefone
+       mascarados no servidor para quem não tem Pedidos. Sem ficha, 200 com o motivo.
   POST /api/atendimento/conversas/{id}/notas    nota interna (só a equipe vê).
   GET  /api/atendimento/conversas/{id}/nf       a DANFE (PDF) da nota cheia do
        pedido (28/10/2026, `danfe.py`) — a tela anexa e manda pelo /foto.
@@ -67,11 +70,21 @@ from app.schemas.atendimento import ResponderOut
 from app.schemas.atendimento_painel import (
     AdsPowerAbertoIn,
     AdsPowerAbertoOut,
+    FichaOut,
     NotaIn,
     NotaOut,
     PainelOut,
 )
-from app.services.atendimento import danfe, enviar, foto, instagram, painel, sites_pessoa, video
+from app.services.atendimento import (
+    danfe,
+    enviar,
+    ficha_pedido,
+    foto,
+    instagram,
+    painel,
+    sites_pessoa,
+    video,
+)
 from app.services.atendimento.constantes import (
     PLATAFORMA_SITE,
     PLATAFORMA_WHATSAPP,
@@ -179,6 +192,27 @@ async def painel_do_pedido(
     # Só leitura: nada a gravar (os blocos rodaram em SAVEPOINTs).
     await session.rollback()
     return PainelOut(**dados)
+
+
+@router.get("/conversas/{conversa_id}/ficha", response_model=FichaOut)
+async def ficha_do_pedido(
+    conversa_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_view)],
+    atualizar: Annotated[bool, Query()] = False,
+) -> FichaOut:
+    """A ficha do pedido da conversa, a mesma da tela Pedidos (M-882). Sem ficha, 200 com o motivo.
+
+    `atualizar=1` relê o ERP na hora (pula a memória de 60 s).
+    """
+    if instagram.e_instagram(conversa_id):
+        return FichaOut(**ficha_pedido.sem_ficha(ficha_pedido.SEM_PEDIDO))
+    scope = await escopo_do_atendimento(session, user)
+    c = await _conversa_ou_404(session, conversa_id, scope)
+    dados = await ficha_pedido.ficha_da_conversa(session, c, user=user, atualizar=atualizar)
+    # Só leitura: nada a gravar.
+    await session.rollback()
+    return FichaOut(**dados)
 
 
 @router.post(

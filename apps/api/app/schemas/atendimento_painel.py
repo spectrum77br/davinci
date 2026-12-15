@@ -427,6 +427,127 @@ class PainelOut(BaseModel):
     gerado_em: datetime | None = None
 
 
+# ── A ficha do pedido (M-882, 14/12/2026): a da tela Pedidos, no painel da direita da Caixa ──
+
+
+class FichaClienteOut(BaseModel):
+    nome: str | None = None
+    # Inteiro só para quem tem Pedidos; os outros recebem "•••.•••.•••-••".
+    documento: str | None = None
+    conta: str | None = None
+    situacao_na_conta: str | None = None
+
+
+class FichaPecaOut(BaseModel):
+    sku: str | None = None
+    nome: str | None = None
+    quantidade: float | None = None
+
+
+class FichaProdutoOut(BaseModel):
+    sku: str | None = None
+    nome: str | None = None
+    quantidade: float | None = None
+    valor_total: float | None = None
+    componentes: list[FichaPecaOut] = Field(default_factory=list)
+
+
+class FichaTotaisOut(BaseModel):
+    itens: int = 0
+    quantidades: float = 0
+    produtos: float | None = None
+    frete: float | None = None
+    # O Frete da plataforma é só de quem tem Pedidos: com False a tela nem mostra a linha.
+    ve_frete_plataforma: bool = False
+    frete_plataforma: float | None = None
+    desconto: float | None = None
+    total: float | None = None
+
+
+class FichaAlteracaoOut(BaseModel):
+    id: int
+    data: str | None = None
+    hora: str | None = None
+    usuario: str | None = None
+    texto: str | None = None
+
+
+class FichaDetalhesOut(BaseModel):
+    numero_pedido: str | None = None
+    data_venda: str | None = None
+    numero_loja_virtual: str | None = None
+    origem: str | None = None
+    situacao: str | None = None
+
+
+class FichaTransportadorOut(BaseModel):
+    logistica: str | None = None
+    servico: str | None = None
+
+
+class FichaEnderecoOut(BaseModel):
+    nome: str | None = None
+    cep: str | None = None
+    uf: str | None = None
+    cidade: str | None = None
+    bairro: str | None = None
+    endereco: str | None = None
+    numero: str | None = None
+    complemento: str | None = None
+    telefone: str | None = None
+
+
+class FichaCorrecaoOut(BaseModel):
+    quem: str | None = None
+    quando: datetime | None = None
+    campos: list[str] = Field(default_factory=list)
+
+
+class FichaAdicionaisOut(BaseModel):
+    guardado_em: datetime | None = None
+    falta: str | None = None
+    corrigido: list[FichaCorrecaoOut] = Field(default_factory=list)
+
+
+class FichaEstoqueOut(BaseModel):
+    disponivel: int | None = None
+    falta: bool | None = None
+
+
+class FichaOut(BaseModel):
+    """`estado` "ficha": a ficha do pedido (vazio = null; a tela mostra "—"). "sem_ficha": só
+    `motivo` e `texto` e, no pedido não pago, o que o índice da Caixa guarda dele."""
+
+    estado: Literal["ficha", "sem_ficha"]
+    # Sem ficha: o código do porquê. Com ficha: a frase de por que não dá para alterar os produtos.
+    motivo: str | None = None
+    texto: str | None = None
+    # Só em "aguardando_pagamento".
+    status: str | None = None
+    total: float | None = None
+    criado_em: datetime | None = None
+    itens_resumo: str | None = None
+    # O número do pedido no sistema (o das rotas /api/pedidos-venda/{numero}/…) e o da loja.
+    numero: str | None = None
+    numero_loja: str | None = None
+    cliente: FichaClienteOut | None = None
+    produtos: list[FichaProdutoOut] = Field(default_factory=list)
+    totais: FichaTotaisOut | None = None
+    alteracoes: list[FichaAlteracaoOut] = Field(default_factory=list)
+    detalhes: FichaDetalhesOut | None = None
+    transportador: FichaTransportadorOut | None = None
+    endereco: FichaEnderecoOut | None = None
+    adicionais: FichaAdicionaisOut | None = None
+    pode_alterar: bool = False
+    aviso_nota: str | None = None
+    pode_incluir: bool = False
+    pode_tirar: bool = False
+    pode_tirar_o_unico: bool = False
+    incluidos: list[str] = Field(default_factory=list)
+    estoque: dict[str, FichaEstoqueOut] | None = None
+    pode_alterar_cliente: bool = False
+
+
 class NotaIn(BaseModel):
     # O teto de verdade (e o "vazia") é do serviço, com o código em português.
     texto: str = Field(max_length=10_000)

@@ -62,6 +62,9 @@ logger = structlog.get_logger(__name__)
 TABELA = "pedidos"
 ROTA_LISTA = "/api/erp-local/store-sales/lista"
 ROTA_RESUMO = "/api/erp-local/store-sales/resumo"
+# A ficha da venda (o comprador, o endereço, o frete e o transporte): só a ficha da Caixa do
+# Atendimento a lê por aqui (services/atendimento/ficha_pedido.py, M-882), que mascara o que sai.
+ROTA_DETALHE = "/api/erp-local/store-sales/detail"
 # O que o painel de quem altera recebe do resumo do ERP (nunca `cliente` nem `totais`).
 CAMPOS_DO_RESUMO = (
     "number",
