@@ -1,7 +1,7 @@
 """As migrations 0380 (Painel de Garantia Uranyx), 0434 (garantia automática),
 0439 (pedido de garantia), 0459 (prazo por produto e o caso do SAC), 0460
-(prazo 0 = sem garantia) e 0462 (o contato do comprador) criam EXATAMENTE o
-que o model declara.
+(prazo 0 = sem garantia), 0462 (o contato do comprador), 0611 (o Custo do SAC)
+e 0654 (o laudo técnico do SAC) criam EXATAMENTE o que o model declara.
 
 O conftest monta o schema de teste pelo `create_all` do model, nunca pela
 migration. Aqui a 0380 roda de verdade num schema descartável e o catálogo do
@@ -168,6 +168,14 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     assert mod_custo.revision == "0611_garantia_sac_custo"
     for passo in (mod_custo.upgrade, mod_custo.downgrade):
         assert "SET LOCAL lock_timeout" in inspect.getsource(passo)
+    # O laudo técnico no caso do SAC (M-896, 15/12/2026).
+    mod_laudo = _carregar("0654_garantia_sac_laudo")
+    assert (mod_laudo.revision, mod_laudo.down_revision) == (
+        "0654_garantia_sac_laudo",
+        "0653_chamado_login_usos",
+    )
+    for passo in (mod_laudo.upgrade, mod_laudo.downgrade):
+        assert "SET LOCAL lock_timeout" in inspect.getsource(passo)
 
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
@@ -194,6 +202,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     mod_zero.SCHEMA = rascunho
     mod_contato.SCHEMA = rascunho
     mod_custo.SCHEMA = rascunho
+    mod_laudo.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(_rodar, "upgrade")
@@ -203,6 +212,10 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         await conn.run_sync(_rodar, "upgrade", mod_zero)
         await conn.run_sync(_rodar, "upgrade", mod_contato)
         await conn.run_sync(_rodar, "upgrade", mod_custo)
+        await db.commit()
+        antes_do_laudo = await _catalogo(db, rascunho)
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "upgrade", mod_laudo)
         await db.commit()
 
         da_migration = await _catalogo(db, rascunho)
@@ -261,6 +274,9 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
             "ck_garantia_sac_encerrado_confirmado",
             "ck_garantia_sac_encerrado_com_motivo",
             "fk_garantia_sac_garantia_id_garantias",
+            "ck_garantia_sac_laudo_status_valido",
+            "fk_garantia_sac_laudo_gerado_por_users",
+            "fk_garantia_sac_laudo_salvo_por_users",
         } <= nomes
         # O nome da FK do anexo passa de 63 caracteres (o SQLAlchemy encurta):
         # confere pelo que ela faz.
@@ -377,6 +393,69 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         await db.rollback()
         await db.execute(text(f'DELETE FROM "{rascunho}".garantias'))
         await db.commit()
+
+        # O laudo (0654): as 9 colunas, todas vazias; só 'rascunho' e 'salvo' entram; quem gerou
+        # ou salvou pode ser apagado sem levar o laudo.
+        do_laudo = [c for c in da_migration["colunas"] if c[1].startswith("laudo")]
+        assert {c[0] for c in do_laudo} == {"garantia_sac"}
+        assert {(c[1], c[2]) for c in do_laudo} == {
+            ("laudo_diagnostico", "text"),
+            ("laudo_tecnico", "text"),
+            ("laudo_status", "text"),
+            ("laudo_gerado_em", "timestamptz"),
+            ("laudo_gerado_por", "uuid"),
+            ("laudo_modelo_ia", "text"),
+            ("laudo_fonte", "text"),
+            ("laudo_salvo_em", "timestamptz"),
+            ("laudo_salvo_por", "uuid"),
+        }
+        assert {(c[3], c[4]) for c in do_laudo} == {("YES", None)}, "anuláveis e sem default"
+        pessoa = uuid.uuid4()
+        await db.execute(text(f"INSERT INTO \"{rascunho}\".users (id) VALUES ('{pessoa}')"))
+        await db.execute(
+            text(
+                f'INSERT INTO "{rascunho}".garantia_sac (conversa_id, protocolo, recebido_em)'
+                f" VALUES ('{conversa}', 'US-26-0001', now())"
+            )
+        )
+        await db.commit()
+        assert (
+            await db.execute(text(f'SELECT laudo_status FROM "{rascunho}".garantia_sac'))
+        ).scalar_one() is None
+        with pytest.raises(Exception, match="ck_garantia_sac_laudo_status_valido"):
+            await db.execute(
+                text(f"UPDATE \"{rascunho}\".garantia_sac SET laudo_status = 'pronto'")
+            )
+        await db.rollback()
+        for status in ("rascunho", "salvo"):
+            await db.execute(
+                text(
+                    f"UPDATE \"{rascunho}\".garantia_sac SET laudo_status = '{status}',"
+                    f" laudo_tecnico = 'texto', laudo_gerado_por = '{pessoa}',"
+                    f" laudo_salvo_por = '{pessoa}'"
+                )
+            )
+        await db.commit()
+        await db.execute(text(f"DELETE FROM \"{rascunho}\".users WHERE id = '{pessoa}'"))
+        await db.commit()
+        assert (
+            await db.execute(
+                text(
+                    "SELECT laudo_status, laudo_tecnico, laudo_gerado_por, laudo_salvo_por"
+                    f' FROM "{rascunho}".garantia_sac'
+                )
+            )
+        ).all() == [("salvo", "texto", None, None)]
+        await db.execute(text(f'DELETE FROM "{rascunho}".garantia_sac'))
+        await db.commit()
+
+        # A volta da 0654 tira as 9 colunas, as 2 chaves e o CHECK: o catálogo de antes dela.
+        conn = await db.connection()
+        await conn.run_sync(_rodar, "downgrade", mod_laudo)
+        await db.commit()
+        depois_do_laudo = await _catalogo(db, rascunho)
+        assert not any(c[1].startswith("laudo") for c in depois_do_laudo["colunas"])
+        assert depois_do_laudo == antes_do_laudo
 
         # A volta da 0462 tira só as 3 colunas do contato.
         conn = await db.connection()
