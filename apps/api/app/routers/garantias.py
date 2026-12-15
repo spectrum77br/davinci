@@ -129,6 +129,9 @@ from app.schemas.garantia import (
     SacCustoOut,
     SacDaLinhaOut,
     SacDetalheOut,
+    SacLaudoGerarIn,
+    SacLaudoIn,
+    SacLaudoOut,
     SacOut,
     SacSecaoOut,
     SacSemPedidoListaOut,
@@ -142,6 +145,7 @@ from app.services import garantia as svc
 from app.services import (
     garantia_contato,
     garantia_emails,
+    garantia_laudo,
     garantia_pedido,
     garantia_prazo,
     garantia_sac,
@@ -2304,6 +2308,241 @@ async def custo_do_sac(
         custo=float(caso.custo) if caso.custo is not None else None,
         no_reembolso=linha is not None,
     )
+
+
+# ── O laudo do caso (M-900, Prévia 162, 15/12/2026) ─────────────────────────
+# A pessoa escreve o diagnóstico, o Agente do Atendimento redige o laudo como
+# rascunho (`garantia_laudo`) e a pessoa confere, muda e salva. Ler: quem lê os
+# e-mails do caso. Gerar, mudar e salvar: quem registra atendimento, com as
+# mesmas travas. Nada aqui envia e-mail, e texto nenhum vai para o log.
+
+
+async def _caso_do_laudo(
+    session: AsyncSession, sac_id: int, user: User, *, travar: bool = False
+) -> tuple[GarantiaSac, Garantia | None]:
+    """As travas de GET /sac/{id}/emails: lê o Atendimento (403), enxerga o caso (404) e lê a
+    conversa dele (403)."""
+    if not acesso.pode_ver(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
+        )
+    caso, g = await _caso_visivel(session, sac_id, user, travar=travar)
+    if not await _caso_legivel(session, caso, user):
+        raise _erro(403, "sem_acesso_emails")
+    return caso, g
+
+
+async def _laudo_out(
+    session: AsyncSession, response: Response, caso: GarantiaSac, user: User
+) -> SacLaudoOut:
+    response.headers["Cache-Control"] = "private, no-store"
+    pessoas = await _pessoas(session, {caso.laudo_gerado_por, caso.laudo_salvo_por})
+
+    def nome(uid: UUID | None) -> str | None:
+        return svc.nome_pessoa(pessoas.get(uid)) if uid else None
+
+    return SacLaudoOut(
+        laudo_diagnostico=caso.laudo_diagnostico,
+        laudo_tecnico=caso.laudo_tecnico,
+        laudo_status=caso.laudo_status,
+        laudo_gerado_em=caso.laudo_gerado_em,
+        laudo_gerado_por=nome(caso.laudo_gerado_por),
+        laudo_salvo_em=caso.laudo_salvo_em,
+        laudo_salvo_por=nome(caso.laudo_salvo_por),
+        linha_do_agente=garantia_laudo.linha_do_agente(caso.laudo_gerado_em),
+        pode_editar=_pode(user, "garantias_atendimento", "edit"),
+    )
+
+
+def _registrar_laudo(
+    session: AsyncSession, caso: GarantiaSac, user: User, anterior: str | None
+) -> None:
+    """Quem mexeu no laudo e em que ele ficou (rascunho ou salvo), nunca o texto. O caso sem venda
+    não tem histórico de garantia: fica só no log do sistema."""
+    if caso.garantia_id is None:
+        logger.info("garantia_laudo", sac_id=caso.id, antes=anterior, agora=caso.laudo_status)
+        return
+    svc.registrar_log(
+        session,
+        caso.garantia_id,
+        "alterou",
+        user,
+        campo="laudo_tecnico",
+        anterior=anterior,
+        novo=caso.laudo_status,
+        detalhe=caso.protocolo,
+    )
+
+
+async def _fatos_do_laudo(
+    session: AsyncSession, caso: GarantiaSac, g: Garantia | None, user: User
+) -> garantia_laudo.Fatos:
+    """O que o laudo usa do caso. O produto é o do Estoque, sem o custo; sem cadastro lá, o da tela
+    Vendas. Dos e-mails, só os que a equipe vê, mesmo para o administrador."""
+    produto: dict[str, str | None] = {}
+    conta = None
+    if g is not None:
+        do_estoque = (await _estoque_das_vendas(session, [g], ve_custo=False)).get(g.id) or {}
+        produto = {k: do_estoque.get(f"estoque_{k}") for k in ("codigo", "descricao", "cor")}
+        if not produto["descricao"]:
+            da_venda = (await _produtos_das_vendas(session, [g])).get(g.id)
+            produto["descricao"] = da_venda[0] if da_venda else None
+        conta = (await _contas_ao_vivo(session, [g])).get(g.loja or "")
+    emails = await garantia_emails.do_cliente(session, caso, user, so_da_equipe=True)
+    return garantia_laudo.fatos_do_caso(
+        caso,
+        g,
+        caso.laudo_diagnostico or "",
+        produto=produto,
+        conta=conta,
+        emails=emails,
+    )
+
+
+async def _teto_de_laudos(user: User) -> None:
+    """10 pedidos de laudo por pessoa em 10 minutos (cada um custa IA)."""
+    try:
+        await sliding_window_check(
+            key=f"garantias:laudo:{user.id}",
+            limit=garantia_laudo.PEDIDOS_POR_PESSOA,
+            window_seconds=garantia_laudo.PEDIDOS_JANELA_S,
+        )
+    except RateLimitError as e:
+        erro = _erro(
+            429,
+            "muitos_pedidos",
+            message="Muitos pedidos de laudo seguidos. Espere alguns minutos e peça de novo.",
+            retry_after=e.retry_after,
+        )
+        erro.headers = {"Retry-After": str(e.retry_after)}
+        raise erro from None
+    except Exception as e:  # noqa: BLE001 — sem o Redis, o teto do dia em dólar continua
+        logger.warning("garantias_laudo_sem_teto", err=type(e).__name__)
+
+
+def _laudo_ja_salvo() -> HTTPException:
+    return _erro(
+        409, "laudo_salvo", message="Este caso já tem laudo salvo. Confirme para substituir."
+    )
+
+
+@router.get("/sac/{sac_id}/laudo", response_model=SacLaudoOut)
+async def laudo_do_sac(
+    sac_id: int,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> SacLaudoOut:
+    """M-900: o laudo do caso, com o acesso de GET /sac/{id}/emails."""
+    caso, _g = await _caso_do_laudo(session, sac_id, user)
+    return await _laudo_out(session, response, caso, user)
+
+
+@router.put("/sac/{sac_id}/laudo", response_model=SacLaudoOut)
+async def mudar_laudo_do_sac(
+    sac_id: int,
+    body: SacLaudoIn,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_registrar)],
+) -> SacLaudoOut:
+    """M-900: o diagnóstico e o texto que a pessoa escreveu. `salvar` deixa o laudo Salvo; mudar o
+    texto sem salvar volta a Rascunho. Salvar de novo o mesmo texto não muda nada."""
+    caso, _g = await _caso_do_laudo(session, sac_id, user, travar=True)
+    anterior = caso.laudo_status
+    if body.laudo_diagnostico is not None:
+        caso.laudo_diagnostico = garantia_laudo.limpo(body.laudo_diagnostico)
+    mudou = body.laudo_tecnico is not None and garantia_laudo.mudar_texto(
+        caso, garantia_laudo.limpo(body.laudo_tecnico)
+    )
+    if body.salvar:
+        if not caso.laudo_tecnico:
+            raise _erro(
+                422, "laudo_vazio", "laudo_tecnico", message="Escreva o laudo antes de salvar."
+            )
+        mudou = garantia_laudo.salvar(caso, user_id=user.id) or mudou
+    if mudou:
+        _registrar_laudo(session, caso, user, anterior)
+    await session.commit()
+    return await _laudo_out(session, response, caso, user)
+
+
+@router.post("/sac/{sac_id}/laudo/gerar", response_model=SacLaudoOut)
+async def gerar_laudo_do_sac(
+    sac_id: int,
+    body: SacLaudoGerarIn,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_registrar)],
+) -> SacLaudoOut:
+    """M-900: "Pedir laudo ao Agente". O diagnóstico é gravado antes; o laudo nasce rascunho. O
+    laudo salvo só é trocado com `substituir`. Pedir de novo sem nada ter mudado devolve o laudo
+    que existe, sem chamar a IA."""
+    caso, g = await _caso_do_laudo(session, sac_id, user, travar=True)
+    if caso.laudo_status == garantia_laudo.SALVO and not body.substituir:
+        raise _laudo_ja_salvo()
+    if body.laudo_diagnostico is not None:
+        caso.laudo_diagnostico = garantia_laudo.limpo(body.laudo_diagnostico)
+    if not caso.laudo_diagnostico:
+        raise _erro(
+            422,
+            "sem_diagnostico",
+            "laudo_diagnostico",
+            message="Escreva o diagnóstico: o que foi encontrado no aparelho.",
+        )
+    await _teto_de_laudos(user)
+    salvo_em = caso.laudo_salvo_em
+    await session.commit()
+
+    entrada = garantia_laudo.entrada(fatos := await _fatos_do_laudo(session, caso, g, user))
+    fonte = garantia_laudo.fonte(entrada)
+
+    def ja_feito() -> bool:
+        return not body.substituir and bool(caso.laudo_tecnico) and caso.laudo_fonte == fonte
+
+    if ja_feito():
+        return await _laudo_out(session, response, caso, user)
+    # A IA leva até 90 s: nem trava nem transação aberta enquanto isso.
+    await session.commit()
+    try:
+        partes, modelo = await garantia_laudo.perguntar(entrada)
+    except garantia_laudo.TetoDoDia as e:
+        raise _erro(
+            409,
+            "teto_do_dia",
+            message="O Agente chegou ao teto de gasto de hoje. Peça o laudo amanhã ou escreva-o.",
+        ) from e
+    except garantia_laudo.SemChave as e:
+        raise _erro(
+            503, "sem_chave", message="O Agente está sem a chave da IA. Avise o administrador."
+        ) from e
+    except garantia_laudo.Falhou as e:
+        raise _erro(
+            502, "ia_falhou", message="O Agente não conseguiu escrever o laudo. Tente de novo."
+        ) from e
+
+    # O caso de agora: alguém pode ter salvado o laudo enquanto a IA escrevia.
+    session.expire(caso)
+    if g is not None:
+        session.expire(g)
+    caso, _g = await _caso_do_laudo(session, sac_id, user, travar=True)
+    if caso.laudo_status == garantia_laudo.SALVO and (
+        not body.substituir or caso.laudo_salvo_em != salvo_em
+    ):
+        raise _laudo_ja_salvo()
+    if not ja_feito():  # o duplo clique: os dois pedidos respondem o mesmo laudo
+        anterior = caso.laudo_status
+        garantia_laudo.gravar_gerado(
+            caso,
+            garantia_laudo.texto_do_laudo(fatos, partes),
+            user_id=user.id,
+            modelo=modelo,
+            hash_=fonte,
+        )
+        _registrar_laudo(session, caso, user, anterior)
+    await session.commit()
+    return await _laudo_out(session, response, caso, user)
 
 
 # A rota do site (M-738): o formulário do SAC confere a NF antes de enviar. Sem

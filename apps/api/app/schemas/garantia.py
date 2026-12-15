@@ -921,3 +921,43 @@ class GarantiaFichaOut(FichaOut):
     vem, porque é do banco."""
 
     garantia: GarantiaDaFichaOut | None = None
+
+
+# ── O laudo do caso do SAC (M-900, Prévia 162, 15/12/2026) ───────────────────
+
+
+class SacLaudoOut(BaseModel):
+    """O laudo técnico do caso: `laudo_status` é "rascunho", "salvo" ou null (sem laudo);
+    `linha_do_agente`, a frase de baixo quando o Agente redigiu. `pode_editar`: quem registra
+    atendimento."""
+
+    laudo_diagnostico: str | None = None
+    laudo_tecnico: str | None = None
+    laudo_status: str | None = None
+    laudo_gerado_em: datetime | None = None
+    laudo_gerado_por: str | None = None
+    laudo_salvo_em: datetime | None = None
+    laudo_salvo_por: str | None = None
+    linha_do_agente: str | None = None
+    pode_editar: bool = False
+
+
+class SacLaudoIn(BaseModel):
+    """PUT /api/garantias/sac/{id}/laudo. O campo que não vem (ou vem null) fica como está; ""
+    apaga."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    laudo_diagnostico: str | None = Field(default=None, max_length=4_000)
+    laudo_tecnico: str | None = Field(default=None, max_length=20_000)
+    salvar: bool = False
+
+
+class SacLaudoGerarIn(BaseModel):
+    """POST /api/garantias/sac/{id}/laudo/gerar. Sem `laudo_diagnostico`, vale o gravado.
+    `substituir`: a pessoa confirmou que o laudo que existe pode ser trocado."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    laudo_diagnostico: str | None = Field(default=None, max_length=4_000)
+    substituir: bool = False
