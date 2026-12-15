@@ -34,7 +34,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,7 +46,7 @@ from app.deps.team_scope import TeamScope, resolve_team_scope
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.reembolso import Reembolso
-from app.services import erp_acesso
+from app.services import erp_acesso, financeiro_lancar
 from app.services import reembolsos as regras
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
@@ -246,7 +246,14 @@ async def fornecedores(session: Sessao, _user: Quem) -> dict[str, Any]:
 
 
 @router.post("/reembolsos", status_code=status.HTTP_201_CREATED)
-async def incluir(body: IncluirIn, session: Sessao, user: QuemInclui) -> dict[str, Any]:
+async def incluir(
+    body: IncluirIn,
+    session: Sessao,
+    user: QuemInclui,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> dict[str, Any]:
+    """15/12/2026: com a `conta`, a tela manda a chave do envio; o MESMO envio repetido (a resposta
+    se perdeu no caminho) devolve o que já foi gravado e não lança a conta duas vezes."""
     escopo = await _escopo(session, user)
     if not escopo.unrestricted:
         pedido = await regras.achar_pedido(session, body.pedido)
@@ -277,7 +284,17 @@ async def incluir(body: IncluirIn, session: Sessao, user: QuemInclui) -> dict[st
     if body.conta.agente_id is not None and not inteiro:
         # A lista de fornecedores é de quem abre o Pedidos inteiro: a equipe digita quem recebe.
         raise regras.recusa("fornecedor_so_digitado", "Digite os dados de quem recebe.", 403)
-    r, conta, agente = await regras.incluir_com_conta(session, **dados, **body.conta.para_gerar())
+    envio: tuple[str, str] | None = None
+    if idempotency_key is not None:
+        corpo = [str(user.id), body.model_dump(mode="json")]
+        envio = (
+            financeiro_lancar.chave_da_tela(idempotency_key),
+            financeiro_lancar.assinatura("reembolsos", corpo),
+        )
+    antes = await regras.ja_incluido(session, envio) if envio else None
+    r, conta, agente = antes or await regras.incluir_com_conta(
+        session, **dados, **body.conta.para_gerar(), envio=envio
+    )
     aviso = (
         f"Reembolso incluído: {_aviso_da_conta(conta, agente)}"
         if conta is not None and agente is not None
@@ -286,7 +303,12 @@ async def incluir(body: IncluirIn, session: Sessao, user: QuemInclui) -> dict[st
     )
     item = await _um(session, r)
     await session.commit()
-    logger.info("reembolso_incluido", id=item["id"], conta=conta.tipo if conta else None)
+    logger.info(
+        "reembolso_incluido",
+        id=item["id"],
+        conta=conta.tipo if conta else None,
+        repetido=antes is not None,
+    )
     return {**item, "aviso": aviso}
 
 

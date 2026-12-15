@@ -4,6 +4,7 @@ conta, Estornar) e a soma da coluna Reembolso. A migration 0615 roda de verdade 
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -1238,21 +1239,85 @@ async def test_a_mesma_pessoa_pela_segunda_vez_reaproveita_o_cadastro(
     assert await _cadastro(db) == gravado
 
 
-async def test_o_cadastro_sem_dados_de_pagamento_e_completado_pelo_cpf(client, db, harry, base):
-    db.add(
-        FinanceiroAgente(
-            papel="fornecedor", nome="Já no Cadastro", tipo_pessoa="PF", documento="52998224725"
-        )
+@pytest.mark.parametrize(
+    "gravado",
+    [{}, {"forma_pagamento": "transferencia", "banco": "Banco X", "agencia": "1234"}],
+    ids=["sem_nada", "pela_metade"],
+)
+async def test_digitar_o_cnpj_nao_grava_a_chave_no_fornecedor_que_ja_existe(
+    client, db, harry, base, gravado
+):
+    """O CNPJ de um fornecedor é público: digitar o dele com outra chave PIX não pode virar o
+    cadastro (as contas abertas dele passariam a apontar para essa chave). Quem completa é o
+    administrador, escolhendo o fornecedor na lista."""
+    quem = FinanceiroAgente(
+        papel="fornecedor",
+        nome="Fábrica Exemplo",
+        tipo_pessoa="PF",
+        documento="52998224725",
+        **gravado,
     )
+    db.add(quem)
     await db.commit()
-    r = await client.post(ROTA, json=_corpo(base, observacoes="x", conta=_conta()))
-    assert (r.status_code, r.json()["conta_de"]) == (201, "Já no Cadastro")
-    assert await _cadastro(db) == (
-        "Já no Cadastro",
-        "52998224725",
-        "pix",
-        "cliente@exemplo.com",
+    antes = await _cadastro(db)
+    r = await client.post(ROTA, json=_corpo(base, observacoes="x", conta=_conta("Maria")))
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "dados_diferentes")
+    assert "Fábrica Exemplo" not in r.text, "não diz de quem é o CPF / CNPJ"
+    assert (await _cadastro(db), await _contagens(db)) == (antes, (0, 0, 1))
+
+    # Pela lista, o administrador completa; a 2ª janela, aberta antes, não troca a chave por cima.
+    def pela_lista(chave):
+        conta = _conta(chave=chave)
+        del conta["fornecedor_novo"]
+        return _corpo(base, observacoes="x", conta={**conta, "agente_id": str(quem.id)})
+
+    assert (await client.post(ROTA, json=pela_lista("certa@exemplo.com"))).status_code == 201
+    r = await client.post(ROTA, json=pela_lista("outra@exemplo.com"))
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "dados_diferentes")
+    assert (await _cadastro(db))[2:] == ("pix", "certa@exemplo.com")
+
+
+async def test_o_mesmo_envio_repetido_nao_lanca_a_conta_duas_vezes(client, db, harry, base):
+    """A resposta se perdeu no caminho e a pessoa clicou de novo: a mesma chave devolve o que já
+    foi gravado. A mesma chave com outros dados é recusada; outra chave é outro reembolso."""
+    corpo = _corpo(base, observacoes="x", conta=_conta())
+
+    def envia(chave, **muda):
+        return client.post(ROTA, json={**corpo, **muda}, headers={"Idempotency-Key": chave})
+
+    um, dois = await envia("envio-0001"), await envia("envio-0001")
+    assert (um.status_code, dois.status_code) == (201, 201)
+    assert (um.json()["id"], um.json()["aviso"]) == (dois.json()["id"], dois.json()["aviso"])
+    assert await _contagens(db) == (1, 1, 1)
+    r = await envia("envio-0001", valor="-51,00")
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "idempotency_conflito")
+    juntos = await asyncio.gather(*(envia("envio-0002") for _ in range(4)))
+    assert {r.status_code for r in juntos} == {201}
+    assert len({r.json()["id"] for r in juntos}) == 1
+    assert await _contagens(db) == (2, 2, 1)
+    # A recusa não gasta a chave: corrigido o que faltava, o envio entra.
+    assert (await envia("envio-0003", observacoes=" ")).status_code == 422
+    assert (await envia("envio-0003")).status_code == 201
+
+
+@pytest.mark.parametrize("dia", ["0026-12-15", "2206-12-15"])
+async def test_o_vencimento_com_o_ano_errado_e_recusado(client, db, harry, base, dia):
+    """Digitar 15/12/26 no campo de data vira o ano 26."""
+    conta = {**_conta(), "vencimento": dia}
+    r = await client.post(ROTA, json=_corpo(base, observacoes="x", conta=conta))
+    assert (r.status_code, r.json()["detail"]["mensagem"]) == (
+        422,
+        "Confira o vencimento: o ano não parece certo.",
     )
+    assert await _contagens(db) == (0, 0, 0)
+
+
+def test_o_cpf_e_a_chave_do_cliente_nao_ficam_no_corpo_do_historico():
+    from app.historico.nomes import SEM_CORPO
+
+    assert SEM_CORPO.search(ROTA)
+    assert SEM_CORPO.search(f"{ROTA}/6d4422ee-0005-457f-beed-3e07b3c2a102/conta")
+    assert not SEM_CORPO.search(f"{ROTA}/excluir-varios")
 
 
 async def test_o_positivo_vai_para_receber_ou_entra_sem_conta(client, db, harry, base):
@@ -1313,8 +1378,14 @@ def test_o_mesmo_pagamento_escrito_de_outro_jeito():
         (pix("+5511900000000"), pix("(11) 90000-0000"), True),
         (pix("fulano@exemplo.com"), pix("fulana@exemplo.com"), False),
         (pix("fulano@exemplo.com"), banco("BB", "1", "2"), False),
-        (banco("Banco do Brasil", "0001", "12345-6"), banco("BB", "0001", "123456"), True),
-        (banco("BB", "0001", "12345-6"), banco("BB", "0002", "12345-6"), False),
+        (pix("+5511900000000"), pix("55 11 90000-0000"), True),
+        (pix("55299822472"), pix("299822472"), False),
+        (pix("ana.lima@exemplo.com"), pix("analima@exemplo.com"), False),
+        (banco("Banco do Brasil", "1234", "012345-6"), banco("BB", "1234", "123456"), True),
+        (banco("BB", "1234", "12345-6"), banco("BB", "1235", "12345-6"), False),
+        # A agência 0001 é a de todos os bancos digitais: o nome do banco também conta.
+        (banco("Inter", "0001", "12345-6"), banco("Banco ÍNTER", "1", "12345-6"), True),
+        (banco("Inter", "0001", "12345-6"), banco("Nubank", "0001", "12345-6"), False),
     ):
         agente = FinanceiroAgente(papel="fornecedor", nome="X", **gravado)
         assert regras.mesmo_pagamento(agente, digitado) is igual, (gravado, digitado)

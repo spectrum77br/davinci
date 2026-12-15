@@ -59,6 +59,7 @@ from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.pedido_situacao import SITUACOES_DA_CARGA
 from app.models.reembolso import ORIGEM_MIGRADO, Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.services import financeiro_agentes as cadastro
+from app.services import financeiro_lancar
 from app.services import pedido_manutencao as pm
 
 logger = structlog.get_logger()
@@ -723,25 +724,40 @@ SEM_DADOS = (
     " de pagamento."
 )
 DADOS_DIFERENTES = (
-    "Este CPF / CNPJ já está cadastrado com outros dados de pagamento. Confira o que você digitou;"
-    " se mudaram mesmo, um administrador atualiza em Cadastros › Financeiro › Fornecedor."
+    "Este CPF / CNPJ já está cadastrado com outros dados de pagamento (ou sem eles). Confira o que"
+    " você digitou; se está certo, um administrador atualiza em Cadastros › Financeiro ›"
+    " Fornecedor."
+)
+PREENCHIDO_AGORA = (
+    "Os dados de pagamento deste fornecedor foram preenchidos enquanto a janela estava aberta, e"
+    " são outros. Feche a janela e abra de novo para conferir."
 )
 
 
 def _solto(v: Any) -> str:
     """Um dado de pagamento só para COMPARAR: sem espaço, ponto, traço, barra e parênteses, sem
-    maiúscula e sem o +55 do telefone ("(11) 90000-0000" = "+55 11 900000000")."""
-    s = re.sub(r"[\s.\-/()]", "", _txt(v)).casefold()
-    return s[3:] if s.startswith("+55") else s
+    maiúscula e sem o 55 do telefone ("(11) 90000-0000" = "+55 11 900000000"). No e-mail o ponto e
+    o traço valem: "ana.lima@" e "analima@" podem ser duas pessoas."""
+    s = re.sub(r"\s", "", _txt(v)).casefold()
+    if "@" in s:
+        return s
+    return re.sub(r"^\+?55(?=\d{10,11}$)", "", re.sub(r"[.\-/()]", "", s))
 
 
 def mesmo_pagamento(agente: FinanceiroAgente, campos: dict[str, Any]) -> bool:
-    """O que a pessoa digitou é o que está no cadastro? O nome do banco não conta ("BB" = "Banco
-    do Brasil"): com a mesma agência e a mesma conta, é a mesma."""
+    """O que a pessoa digitou é o que está no cadastro? Na transferência, com a mesma agência e a
+    mesma conta (sem os zeros da frente) é a mesma, e o nome do banco não conta ("BB" = "Banco do
+    Brasil"). Menos na agência 0001, que é a de todos os bancos digitais: aí o nome do banco também
+    tem de bater ("Inter" = "Banco Inter")."""
     if agente.forma_pagamento != campos.get("forma_pagamento"):
         return False
-    valem = ("chave_pix",) if agente.forma_pagamento == "pix" else ("agencia", "conta")
-    return all(_solto(getattr(agente, k)) == _solto(campos.get(k)) for k in valem)
+    if agente.forma_pagamento == "pix":
+        return _solto(agente.chave_pix) == _solto(campos.get("chave_pix"))
+    agencia, conta = (_solto(getattr(agente, k)).lstrip("0") for k in ("agencia", "conta"))
+    if (agencia, conta) != tuple(_solto(campos.get(k)).lstrip("0") for k in ("agencia", "conta")):
+        return False
+    gravado, digitado = _solto(chave(agente.banco)), _solto(chave(campos.get("banco")))
+    return agencia != "1" or gravado in digitado or digitado in gravado
 
 
 async def _quem_recebe(
@@ -749,9 +765,11 @@ async def _quem_recebe(
 ) -> FinanceiroAgente:
     """Quem recebe, DIGITADO (15/12/2026, o formulário único): com o CPF/CNPJ já no cadastro é a
     mesma pessoa e o cadastro é reaproveitado (o cliente que recebe pela 2ª vez), só com os MESMOS
-    dados de pagamento. Os diferentes são recusados, sem dizer quais são os gravados: trocar a
-    chave aqui mudaria o pagamento das outras contas abertas dele. Sem o CPF/CNPJ lá, entra um
-    fornecedor novo."""
+    dados de pagamento. Os diferentes são recusados, sem dizer quais são os gravados: gravar a
+    chave aqui mudaria o pagamento das outras contas abertas dele. O cadastro que está sem os dados
+    também não é completado por aqui (o CNPJ de um fornecedor é público): quem completa é o
+    administrador, escolhendo o fornecedor na lista. Sem o CPF/CNPJ lá, entra um fornecedor
+    novo."""
     if not FinanceiroAgente(
         papel="fornecedor", **{k: campos.get(k) for k in CAMPOS_DO_FORNECEDOR}
     ).com_dados_de_pagamento:
@@ -768,11 +786,7 @@ async def _quem_recebe(
         )
     ).scalar_one_or_none()
     if agente is not None:
-        if not agente.com_dados_de_pagamento:
-            for k in cadastro.CAMPOS_PAGAMENTO:
-                setattr(agente, k, campos.get(k))
-            await session.flush()
-        elif not mesmo_pagamento(agente, campos):
+        if not (agente.com_dados_de_pagamento and mesmo_pagamento(agente, campos)):
             raise recusa("dados_diferentes", DADOS_DIFERENTES, 409)
         return agente
     repetido = recusa(
@@ -822,6 +836,9 @@ async def _fornecedor(
     if mandou:
         juntos = {k: getattr(agente, k) for k in ("nome", *CAMPOS_DO_FORNECEDOR)} | mandou
         campos = cadastro.conferir(juntos, set(mandou))
+        if agente.com_dados_de_pagamento and not mesmo_pagamento(agente, campos):
+            # A tela só manda os dados de quem está sem eles: outra pessoa acabou de completar.
+            raise recusa("dados_diferentes", PREENCHIDO_AGORA, 409)
         await cadastro.conferir_repetidos(
             session, "fornecedor", agente.nome, campos.get("documento"), agente.id
         )
@@ -861,7 +878,11 @@ async def gerar_conta(
     fornecedor_novo: str | None = None,
     dados_pagamento: dict[str, Any] | None = None,
     user_id: UUID | None = None,
+    envio: tuple[str, str] | None = None,
 ) -> tuple[Reembolso, FinanceiroConta, FinanceiroAgente]:
+    """`envio`: (chave, impressão) do envio da tela, guardadas na conta (financeiro_lancar)."""
+    if not 2000 <= vencimento.year <= 2100:
+        raise recusa("vencimento_invalido", financeiro_lancar.MSG_VENCIMENTO)
     r = await _buscar(session, id_)
     est = estado(r, await _conta_de(session, r))
     if est != "gerar":
@@ -895,6 +916,8 @@ async def gerar_conta(
         origem="reembolso",
         reembolso_id=r.id,
         created_by=user_id,
+        lancar_chave=envio[0] if envio else None,
+        lancar_assinatura=envio[1] if envio else None,
     )
     session.add(conta)
     await session.flush()
@@ -912,6 +935,7 @@ async def incluir_com_conta(
     dados_pagamento: dict[str, Any] | None = None,
     user_id: UUID | None = None,
     observacoes: str | None = None,
+    envio: tuple[str, str] | None = None,
     **do_reembolso: Any,
 ) -> tuple[Reembolso, FinanceiroConta | None, FinanceiroAgente | None]:
     """O formulário único (15/12/2026): o reembolso e a conta dele JUNTOS, na transação de quem
@@ -930,7 +954,22 @@ async def incluir_com_conta(
         fornecedor_novo=fornecedor_novo,
         dados_pagamento=dados_pagamento,
         user_id=user_id,
+        envio=envio,
     )
+
+
+async def ja_incluido(
+    session: AsyncSession, envio: tuple[str, str]
+) -> tuple[Reembolso, FinanceiroConta, FinanceiroAgente] | None:
+    """O que este MESMO envio da tela já gravou (a resposta se perdeu e a pessoa clicou de novo):
+    devolve o de antes em vez de lançar a conta duas vezes. Trava a chave até o fim da transação
+    (financeiro_lancar.conta_da_chave)."""
+    conta = await financeiro_lancar.conta_da_chave(session, *envio)
+    if conta is None or conta.reembolso_id is None:
+        return None
+    r = await session.get(Reembolso, conta.reembolso_id)
+    agente = await session.get(FinanceiroAgente, conta.agente_id)
+    return (r, conta, agente) if r is not None and agente is not None else None
 
 
 async def estornar_conta(session: AsyncSession, id_: UUID) -> Reembolso:
