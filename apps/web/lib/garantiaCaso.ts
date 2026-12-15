@@ -16,10 +16,9 @@ export function nomeDoPdf(protocolo: string, partes: PartesDoPdf): string {
   return `garantia_${protocolo}_${partes}.pdf`
 }
 
-// As recusas das rotas novas do caso que ainda não tinham frase na tela.
+// As recusas das rotas novas do caso que ainda não têm frase em lib/garantias.
 export const ERROS_DO_CASO: Record<string, string> = {
   sem_laudo: 'Este caso ainda não tem laudo salvo.',
-  email_nao_encontrado: 'E-mail não encontrado neste caso.',
 }
 // O erro da API numa frase só. O código sem frase nossa usa a do servidor; sem ela, a `padrao`
 // (nunca o código cru).
