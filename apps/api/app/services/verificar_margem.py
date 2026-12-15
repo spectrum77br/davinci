@@ -59,6 +59,8 @@ _ACQUIRE_REFRESH_LOCK = "SELECT pg_advisory_xact_lock(:k)"
 # refreshes do robô não a tocam; só situação e pino acompanham o Bling
 # (_espelhar_decididas). Reprovado pelo robô (hold) segue vivo até alguém decidir ou o
 # robô liberar (reavaliar_reprovados). Pessoa que pede "atualizar este pedido" força.
+# 14/12 (M-889): o pedido que teve produto mexido (Incluir, Alterar, Tirar e o brinde)
+# também força: os números são os dos produtos de agora; o pino de cada linha fica.
 # COALESCE (19/10): pedido que ninguém decidiu tem bling_status_margem NULL, e
 # NULL = 'Aprovado' dá NULL, não falso — o `NOT _decidida` do rebuild virava NULL e a
 # linha nunca era apagada nem reinserida. De 16/10 ~17h a 19/10, 434 pedidos de
@@ -185,7 +187,8 @@ async def refresh_for_pedido(
     session: AsyncSession, pedido_bling: str, *, forcar: bool = False
 ) -> int:
     """Targeted refresh of one order by its Bling `numero`. Pedido decidido não é
-    relido (16/10) — só com `forcar` (pessoa pediu "atualizar este pedido").
+    relido (16/10) — só com `forcar` (pessoa pediu "atualizar este pedido" ou, M-889, o
+    pedido teve produto incluído, alterado, tirado ou o brinde).
 
     Caminho rápido: em vez de varrer a view `_all` (que recalcula a
     `pricing_match` de todo o histórico — ~3 min, ver migration 0148), resolve
@@ -250,18 +253,21 @@ async def refresh_silent(
     *,
     pedido_bling: str | None = None,
     bling_id: int | None = None,
+    forcar: bool = False,
 ) -> None:
     """Best-effort wrapper for use in non-router code paths.
 
     Picks the most specific filter available (pedido_bling > bling_id >
     full rebuild). Swallows exceptions — a refresh failure must never
     break the upstream service that triggered it.
+
+    `forcar` (M-889): relê também o pedido com linha decidida; não vale no full rebuild.
     """
     try:
         if pedido_bling is not None:
-            await refresh_for_pedido(session, pedido_bling)
+            await refresh_for_pedido(session, pedido_bling, forcar=forcar)
         elif bling_id is not None:
-            await refresh_for_bling_id(session, bling_id)
+            await refresh_for_bling_id(session, bling_id, forcar=forcar)
         else:
             await rebuild_all(session)
     except Exception as e:  # noqa: BLE001

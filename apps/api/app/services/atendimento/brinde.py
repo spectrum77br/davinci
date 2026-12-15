@@ -54,8 +54,10 @@ o pedido iria para 83955. Por isso o pino `Aprovado` no nome de quem clicou, com
 trilha, SÓ NA LINHA DO BRINDE: o WHERE do robô filtra por linha antes do BOOL_OR, a
 linha de -99,9% sai da conta e o celular continua sendo julgado. O pino no pedido
 inteiro faria quem atende aprovar uma Margem que o robô nem julgou (a troca é outro
-caso: lá a decisão do dono é aprovar). Com uma linha decidida, o refresh direcionado
-pula o pedido; os números do celular chegam pelo `rebuild_all`, que é por linha.
+caso: lá a decisão do dono é aprovar). Depois do brinde, o retrato é refeito por inteiro
+na hora (`forcar`, M-889), com o pino de cada linha; dali em diante, com uma linha decidida,
+o refresh direcionado pula o pedido e os números do celular chegam pelo `rebuild_all`, que é
+por linha.
 Pedido já `Pendente`/`Reprovado` é recusado: quem decide é a Margem. A prioridade de
 estoque segue valendo: o lote de venda do brinde anda junto com o celular
 (`_plano_estoque_unico`); `.cd` e sem lote ficam de fora dessa conta.
@@ -997,12 +999,12 @@ async def _confirmar(
             automatico=user is None,
         )
     # Depois do commit (falha aqui não desfaz nada): as Observações do painel e o
-    # retrato da Margem, com a linha nova e o pino. O pino no retrato só na linha do
-    # brinde: o refresh pula o pedido que já tem linha decidida.
+    # retrato da Margem, com a linha nova e o pino. `forcar` (M-889): relê também o pedido
+    # que já tem linha decidida. O pino no retrato só na linha do brinde.
     from app.services.atendimento import painel
 
     await painel.invalidar_observacoes(e.bling_id)
-    await verificar_margem.refresh_silent(session, pedido_bling=e.numero)
+    await verificar_margem.refresh_silent(session, pedido_bling=e.numero, forcar=True)
     try:
         await session.execute(
             text(
