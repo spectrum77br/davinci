@@ -131,7 +131,7 @@ def validar(d: object) -> str | None:
 # Quem dá ordem ao gerente (Marco, 15/12/2026: "Só Marco e Eduardo"). O nome é o do usuário no
 # DaVinci, como vem no `autor` da instrução. O que qualquer outra pessoa escrever em "Instrução
 # pro robô" é recado: informação e pedido para pesar, nunca ordem.
-QUEM_MANDA = ("thorfinn",)  # Marco. O usuário do Eduardo entra aqui quando o Marco confirmar o nome.
+QUEM_MANDA = ("thorfinn", "heisenberg")  # os dois usuários confirmados pelo Marco em 15/12/2026
 
 
 def _nome(autor: object) -> str:

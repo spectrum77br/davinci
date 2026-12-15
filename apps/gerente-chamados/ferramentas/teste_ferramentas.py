@@ -209,9 +209,10 @@ def _trabalho() -> None:
     novo = {**ok, "acao": "responder", "texto_replica": "Encaminho o laudo técnico emitido ontem pela assistência."}
     assert "PARE" in t.freio_da_ficha(final, novo, AGORA)
     pedido = {"quando": "2026-12-15T10:00", "texto": "manda o laudo"}
-    assert t.freio_da_ficha({**final, "instrucao": {**pedido, "autor": " Thorfinn "}}, novo, AGORA) is None
+    for autor in (" Thorfinn ", "heisenberg"):
+        assert t.freio_da_ficha({**final, "instrucao": {**pedido, "autor": autor}}, novo, AGORA) is None
     # 13-15: "Só Marco e Eduardo" (Marco, 15/12/2026): recado da equipe não abre o PARE nem vira ordem
-    for autor in ("cairo sa", "israel", "Devoluções (thatcher)", "sistema", "", None):
+    for autor in ("cairo sa", "israel", "Devoluções (thatcher)", "harry potter", "sistema", "", None):
         erro = t.freio_da_ficha({**final, "instrucao": {**pedido, "autor": autor}}, novo, AGORA)
         assert erro and "PARE" in erro and "não é ordem" in erro, (autor, erro)
     assert t.e_ordem({**pedido, "autor": "thorfinn"}) and not t.e_ordem({**pedido, "autor": "thorfinn 2"})
