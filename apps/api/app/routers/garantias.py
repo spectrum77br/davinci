@@ -90,10 +90,13 @@ from app.schemas.garantia import (
     ContatoOut,
     EmAtendimentoOut,
     EntregaOut,
+    GarantiaConsertoOut,
     GarantiaCreate,
+    GarantiaDaFichaOut,
     GarantiaEmailInteiroOut,
     GarantiaEmailOut,
     GarantiaEmailsOut,
+    GarantiaFichaOut,
     GarantiaFormularioOut,
     GarantiaFormulariosOut,
     GarantiaLinhaOut,
@@ -143,7 +146,7 @@ from app.services import (
     garantia_prazo,
     garantia_sac,
 )
-from app.services.atendimento import acesso, cartoes_plataforma, separa_email
+from app.services.atendimento import acesso, cartoes_plataforma, ficha_pedido, separa_email
 from app.services.atendimento.contexto import _chaves_do_pedido
 from app.services.atendimento.escopo import escopo_do_atendimento
 from app.services.mail_atendimento import administracao as mail_admin
@@ -2203,6 +2206,67 @@ async def _caso_dos_emails(session: AsyncSession, sac_id: int, user: User) -> Ga
     if not await _caso_legivel(session, caso, user):
         raise _erro(403, "sem_acesso_emails")
     return caso
+
+
+async def _garantia_da_ficha(session: AsyncSession, g: Garantia, user: User) -> GarantiaDaFichaOut:
+    """O bloco "garantia" da ficha (M-902): a entrega, os prazos e o andamento do conserto, com as
+    contas da lista e do detalhe."""
+    from app.services import garantia_resumo
+
+    dia = svc.hoje()
+    contas = await _contas_ao_vivo(session, [g])
+    f = (await garantia_resumo.desfechos(session, [g], dia)).get(g.id)
+    conserto = None
+    if f is not None and (f.situacao or f.gasto):
+        rotulo = garantia_resumo.rotulo_do_desfecho(f, dia, user.role == UserRole.ADMIN)
+        # Só o gasto, para quem não vê os reais: não há o que dizer.
+        if rotulo:
+            conserto = GarantiaConsertoOut(situacao=f.situacao, rotulo=rotulo, vencido=f.vencido)
+    return GarantiaDaFichaOut(
+        garantia_id=g.id,
+        pedido=g.pedido_bling,
+        pedido_loja=g.pedido_marketplace,
+        plataforma=g.plataforma,
+        conta=contas.get(g.loja or "") or g.conta,
+        nf_numero=g.nf_numero,
+        nf_serie=g.nf_serie,
+        entrega=_entrega(g),
+        prazo_meses=g.prazo_meses,
+        fim_garantia=g.fim_garantia,
+        hardware=_prazo(g.data_inicio, g.fim_hardware, dia),
+        software=_prazo(g.data_inicio, g.fim_software, dia),
+        conserto=conserto,
+    )
+
+
+@router.get("/sac/{sac_id}/ficha", response_model=GarantiaFichaOut)
+async def ficha_do_sac(
+    sac_id: int,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+    atualizar: Annotated[bool, Query()] = False,
+) -> GarantiaFichaOut:
+    """M-902: a ficha do pedido da venda ligada ao caso, a mesma da Caixa e só para ler, com o
+    bloco "garantia". O acesso é o da lista: 403 para quem não lê o Atendimento, 404 fora do
+    escopo, e só depois disso o ERP é lido. Sem ficha, 200 com o motivo. `atualizar=1` relê o ERP
+    na hora (pula a memória de 60 s). Nada é gravado, nem no log da garantia."""
+    if not acesso.pode_ver(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
+        )
+    caso, g = await _caso_visivel(session, sac_id, user)
+    response.headers["Cache-Control"] = "private, no-store"
+    if g is None:
+        return GarantiaFichaOut(**ficha_pedido.sem_ficha(ficha_pedido.SEM_VENDA))
+    garantia = await _garantia_da_ficha(session, g, user)
+    dados = await ficha_pedido.ficha_da_garantia(
+        session, caso.conversa_id, g.pedido_bling, user=user, atualizar=atualizar
+    )
+    # Só leitura: nada a gravar.
+    await session.rollback()
+    return GarantiaFichaOut(**dados, garantia=garantia)
 
 
 @router.put("/sac/{sac_id}/custo", response_model=SacCustoOut)

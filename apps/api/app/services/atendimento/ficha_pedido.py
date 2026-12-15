@@ -43,6 +43,7 @@ from app.services.atendimento.constantes import PLATAFORMAS_EXTERNAS
 from app.services.atendimento.etiqueta_fatos import (
     PedidoBling,
     chaves_do_pedido,
+    pedido_bling,
     pedido_bling_da_conversa,
 )
 from app.services.atendimento.pedidos_comprador import status_texto
@@ -54,12 +55,14 @@ AGUARDANDO_PAGAMENTO = "aguardando_pagamento"
 FORA_DO_SISTEMA = "fora_do_sistema"
 NAO_ENCONTRADO = "nao_encontrado"
 ERP_FORA = "erp_fora"
+SEM_VENDA = "sem_venda"  # só da Garantia (M-902): o caso do SAC ainda sem a venda
 TEXTOS = {
     SEM_PEDIDO: "Conversa sem pedido.",
     AGUARDANDO_PAGAMENTO: "Pedido aguardando pagamento.",
     FORA_DO_SISTEMA: "Pedido ainda não chegou ao sistema.",
     NAO_ENCONTRADO: "Pedido não encontrado.",
     ERP_FORA: "Não foi possível ler agora.",
+    SEM_VENDA: "Venda não reconhecida.",
 }
 
 OCULTO = "•••"
@@ -476,8 +479,15 @@ async def _estoque_da_ficha(p: pedido_alteracoes.PedidoNoSistema) -> dict[str, A
 
 
 async def _montar(
-    session: AsyncSession, pedido: PedidoBling, venda: dict[str, Any], user: User
+    session: AsyncSession,
+    pedido: PedidoBling,
+    venda: dict[str, Any],
+    user: User,
+    *,
+    so_leitura: bool = False,
 ) -> dict[str, Any]:
+    """`so_leitura` (a Garantia, M-902): nenhum botão, nem para o administrador, e por isso nem o
+    porquê de não alterar nem o estoque. A máscara e o frete da plataforma são os de sempre."""
     from app.routers.pedido_frete import frete_da_conciliacao
 
     numero = pedido.numero
@@ -485,7 +495,7 @@ async def _montar(
     inteiro = erp_acesso.liberado(user)
     # A cópia (a conta que o ERP não lê): a tela Pedidos não oferece mudança nenhuma nela.
     copia = bool(linha.get("source") or linha.get("copia"))
-    pode = not copia and await _pode_nos_produtos(session, user, numero)
+    pode = not so_leitura and not copia and await _pode_nos_produtos(session, user, numero)
     alt = await pedido_alteracoes.consultar(
         session, numero, pode=pode, pode_incluir_tirar=pode, ler_estoque=False
     )
@@ -542,7 +552,7 @@ async def _montar(
         "pode_tirar_o_unico": alt["pode_tirar_o_unico"],
         "incluidos": alt["incluidos"],
         "estoque": None,
-        "pode_alterar_cliente": inteiro and detalhe is not None,
+        "pode_alterar_cliente": not so_leitura and inteiro and detalhe is not None,
     }
     # Por último, depois de toda leitura do banco e com a conexão solta: o ERP pode demorar.
     if alt["pode_alterar"]:
@@ -551,6 +561,47 @@ async def _montar(
         if p is not None:
             ficha["estoque"] = await _estoque_da_ficha(p)
     return ficha
+
+
+async def _ler_e_montar(
+    session: AsyncSession,
+    conversa_id: UUID,
+    pedido: PedidoBling,
+    *,
+    user: User,
+    atualizar: bool,
+    so_leitura: bool = False,
+) -> dict[str, Any]:
+    """A venda do pedido no ERP e a ficha dela: o trecho comum da Caixa e da Garantia."""
+    # Nada foi escrito: solta a conexão do banco antes da ida ao ERP
+    # (`expire_on_commit=False` — a conversa, o pedido e a pessoa continuam lidos).
+    await session.commit()
+    try:
+        venda = await ler_venda(conversa_id, pedido.numero, atualizar=atualizar)
+    except pedidos_consulta.ErpForaError:
+        return sem_ficha(ERP_FORA)
+    if venda is None:
+        return sem_ficha(NAO_ENCONTRADO)
+    return await _montar(session, pedido, venda, user, so_leitura=so_leitura)
+
+
+async def ficha_da_garantia(
+    session: AsyncSession,
+    conversa_id: UUID,
+    numero: str,
+    *,
+    user: User,
+    atualizar: bool = False,
+) -> dict[str, Any]:
+    """A ficha da Caixa, só para ler, do pedido `numero` (`Garantia.pedido_bling`) da venda ligada
+    ao caso do SAC (M-902). Quem chama já conferiu que a pessoa vê o caso: o ERP não tem cerca."""
+    pedido = await pedido_bling(session, numero)
+    # A busca também acha pelo nº na loja: o pedido de outra venda não serve.
+    if pedido is None or pedido.numero != numero:
+        return sem_ficha(FORA_DO_SISTEMA)
+    return await _ler_e_montar(
+        session, conversa_id, pedido, user=user, atualizar=atualizar, so_leitura=True
+    )
 
 
 async def ficha_da_conversa(
@@ -566,16 +617,7 @@ async def ficha_da_conversa(
         if nao_pago is not None:
             return sem_ficha(AGUARDANDO_PAGAMENTO, **nao_pago)
         return sem_ficha(FORA_DO_SISTEMA)
-    # Nada foi escrito: solta a conexão do banco antes da ida ao ERP
-    # (`expire_on_commit=False` — a conversa, o pedido e a pessoa continuam lidos).
-    await session.commit()
-    try:
-        venda = await ler_venda(conversa.id, pedido.numero, atualizar=atualizar)
-    except pedidos_consulta.ErpForaError:
-        return sem_ficha(ERP_FORA)
-    if venda is None:
-        return sem_ficha(NAO_ENCONTRADO)
-    return await _montar(session, pedido, venda, user)
+    return await _ler_e_montar(session, conversa.id, pedido, user=user, atualizar=atualizar)
 
 
 # ── "Alterar cliente e endereço" (M-883) ──────────────────────────────────

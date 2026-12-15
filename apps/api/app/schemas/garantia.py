@@ -12,6 +12,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.atendimento_painel import FichaOut
+
 
 def _texto(v):
     return v.strip() if isinstance(v, str) else v
@@ -882,3 +884,40 @@ class GarantiaEmailInteiroOut(BaseModel):
     links_removidos: int = 0
     formulario: bool = False
     anexos: list[SacAnexoOut] = Field(default_factory=list)
+
+
+class GarantiaConsertoOut(BaseModel):
+    """O aparelho da venda (`garantia_resumo.desfechos`), com o rótulo da lista: "No técnico ·
+    faltam 5 dias". Os reais do rótulo são só do administrador."""
+
+    situacao: str | None = None
+    rotulo: str | None = None
+    vencido: bool = False
+
+
+class GarantiaDaFichaOut(BaseModel):
+    """A garantia da venda ligada ao caso do SAC (M-902). `plataforma` é o código cru; `conta`, o
+    nome da loja hoje. `hardware` e `software` são os prazos do certificado; `prazo_meses` e
+    `fim_garantia`, o prazo da venda."""
+
+    garantia_id: int
+    pedido: str
+    pedido_loja: str | None = None
+    plataforma: str | None = None
+    conta: str | None = None
+    nf_numero: str
+    nf_serie: str
+    entrega: EntregaOut
+    prazo_meses: int | None = None
+    fim_garantia: date | None = None
+    hardware: PrazoOut | None = None
+    software: PrazoOut | None = None
+    conserto: GarantiaConsertoOut | None = None
+
+
+class GarantiaFichaOut(FichaOut):
+    """GET /api/garantias/sac/{id}/ficha (M-902): a ficha do pedido, só para ler, e a garantia.
+    `motivo` "sem_venda" = o caso sem a venda (`garantia` null); nos outros `sem_ficha` a garantia
+    vem, porque é do banco."""
+
+    garantia: GarantiaDaFichaOut | None = None
