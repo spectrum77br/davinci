@@ -33,5 +33,6 @@ Escada: **SAFE-T**, depois **um** recurso, depois fim.
 - Novidade sem prazo: agradecer e pedir a previsão, **uma vez**.
 - Lembrete de 2 dias sem resposta: a regra da equipe hoje é cobrar curto a cada lembrete. Proposta deste manual: nunca com o mesmo texto e, depois da 2ª cobrança sem novidade, uma por semana. Em 298756 o mesmo pedido de atualização já foi 3 vezes: a próxima jogada é pedir o número do processo na transportadora e o prazo oficial, não "alguma atualização?".
 - Lembrete em atendimento antigo já encerrado: não responder.
+- Resposta dos Correios a um PI chega por e-mail, no Gmail de acompanhamento de frete que fica logado no mesmo perfil do Melhor Envio (perfil 70). Ler essa resposta é tarefa sua, não de pessoa: só leitura, sem clicar em link do e-mail (306097).
 - Proposta de indenização, pedido de dados bancários ou caso dado como resolvido sem o pacote entregue: `humano` (decisão de dinheiro).
 - Nunca encerrar o atendimento nem pedir para encerrar.

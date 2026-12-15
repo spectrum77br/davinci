@@ -153,8 +153,51 @@ def main() -> None:
     _abertura()
     _trabalho()
     _ativacao()
+    _antiga()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 24 do login, 21 da abertura, 15 da decisão e 10 da ativação")
+          "9 da proposta, 5 dos parecidos, 24 do login, 21 da abertura, 15 da decisão, 10 da ativação "
+          "e 7 do que é da IA antiga")
+
+
+def _antiga() -> None:
+    """O que é da IA antiga não é exemplo (Marco, 15/12/2026): a análise dela é registro, o ✓/✗ que
+    ela recebeu não entra no manual do gerente, e o lembrete automático não é pedido."""
+    eu = "Gerente de Chamados"
+    dela = "Análise da IA de Chamado [espera]: sem novidade → aguardar a plataforma"
+    minha = "Análise da Gerente de Chamados [prazo]: a Shopee prometeu até 29/12 → aguardar a plataforma"
+    # 1: quem assina
+    q = ler_casos.quem_assinou
+    assert (q(dela), q(minha), q("Análise do robô [x]: y")) == ("ia de chamado", "gerente de chamados", "robô")
+    assert q("Conferido na tela, pelo lembrete") == "" and q(None) == ""
+    # 2: na conversa, só a análise que não é do gerente sai marcada; o resto fica como veio
+    caso = _caso(_m(5, "enviada", "abertura", PEDIDO), _m(4, "enviada", "analise", dela),
+                 _m(2, "recebida", "resposta", NEGA), _m(1, "enviada", "analise", minha))
+    marcado = ler_casos.marcar_antigas(caso, eu)["mensagens"]
+    assert [m.get("vale_como") for m in marcado] == [None, ler_casos.ANTIGA, None, None]
+    assert all("vale_como" not in m for m in caso["mensagens"])
+    # 3: sem saber o próprio nome, nenhuma análise passa por decisão do gerente
+    assert sum("vale_como" in m for m in ler_casos.marcar_antigas(caso, "")["mensagens"]) == 2
+    # 4: o manual. As regras inteiras; do ✓/✗, só o das decisões do gerente
+    av = lambda certo, decisao, correcao=None: {"certo": certo, "decisao": decisao, "correcao": correcao}  # noqa: E731
+    cerebro = {"nome": eu, "ligada": True, "regras": [{"quando": "a", "faca": "b"}, {"quando": "c", "faca": "d"}],
+               "aprendizado": [av(False, dela, "tente pelo plugin"), av(False, minha, "o prazo era 22/12"),
+                               av(True, dela), av(True, dela), av(True, dela), av(True, minha)]}
+    m = ler_casos.manual_do_gerente(cerebro)
+    assert m["correcoes"] == [av(False, minha, "o prazo era 22/12")] and len(m["regras"]) == 2 and m["ligada"]
+    assert m["placar"] == {"acertou": 1, "errou": 1} and m["da_ia_antiga_fora"] == {"acertou": 3, "errou": 1}
+    assert "aprendizado" not in m and "correcoes_da_ia_antiga" not in m and "plugin" not in json.dumps(m)
+    # 5: --antigo mostra as correções dela como registro; o ✓ dela nunca aparece
+    antigo = ler_casos.manual_do_gerente(cerebro, com_antigo=True)["correcoes_da_ia_antiga"]
+    assert len(antigo) == 1 and antigo[0]["vale_como"] == ler_casos.ANTIGA and antigo[0]["certo"] is False
+    # 6: o caso como o gerente lê traz a marca
+    lido = trabalho._para_ler(caso, eu)
+    assert [m.get("vale_como") for m in lido["mensagens"]] == [None, ler_casos.ANTIGA, None, None]
+    # 7: lembrete automático não é pedido de pessoa nem ordem
+    pedido = {"quando": "2026-12-15T10:00", "texto": "Faz 2 dias sem novidade: confira na tela."}
+    peso = trabalho.peso_da_instrucao
+    assert peso({**pedido, "autor": "sistema"}) == trabalho.LEMBRETE and "sem abrir a tela" in trabalho.LEMBRETE
+    assert peso({**pedido, "autor": "israel"}) == trabalho.RECADO and peso({**pedido, "autor": "heisenberg"}) == "ordem"
+    assert trabalho._para_ler({**caso, "instrucao": {**pedido, "autor": "sistema"}}, eu)["instrucao"]["vale_como"] == trabalho.LEMBRETE
 
 
 def _trabalho() -> None:

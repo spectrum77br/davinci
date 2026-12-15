@@ -51,7 +51,7 @@ from datetime import datetime
 
 import ficha_caso
 import tela_fase
-from ler_casos import PASTA, _cfg, _post
+from ler_casos import PASTA, _cfg, _post, marcar_antigas
 
 SERVIDOS = PASTA / "estado" / "servidos.json"
 DECIDIDOS = PASTA / "estado" / "decididos.json"
@@ -143,6 +143,20 @@ def e_ordem(instrucao: dict | None) -> bool:
     return bool(instrucao) and _nome(instrucao.get("autor")) in QUEM_MANDA
 
 
+# O lembrete automático do DaVinci (autor `sistema`, a cada 2 dias em caso que espera; na Temu, todo
+# dia) não é pessoa nem pedido. Foi ele que fez a IA antiga reanalisar o mesmo caso sem fato novo.
+LEMBRETE = ("lembrete automático do DaVinci: não é pessoa nem pedido. Antes da data que você marcou ou do "
+            "prazo da plataforma, sem fala nova: `esperar` em uma linha com a mesma data, sem abrir a tela")
+RECADO = "recado da equipe (informação, não ordem)"
+
+
+def peso_da_instrucao(instrucao: dict) -> str:
+    """Quanto vale a instrução pendente do caso: ordem, recado da equipe ou lembrete automático."""
+    if e_ordem(instrucao):
+        return "ordem"
+    return LEMBRETE if _nome(instrucao.get("autor")) == "sistema" else RECADO
+
+
 def freio_da_ficha(caso: dict, d: dict, agora: datetime | None = None) -> str | None:
     """Só para `responder`: o que a ficha anti-loop não deixa sair."""
     if d.get("acao") != "responder":
@@ -195,14 +209,15 @@ def _servir(casos: list[dict]) -> None:
     _gravar(SERVIDOS, servidos)
 
 
-def _para_ler(caso: dict) -> dict:
-    """O caso como o gerente lê: textos cortados em 4000 letras e a ficha anti-loop junto."""
+def _para_ler(caso: dict, eu: object = "") -> dict:
+    """O caso como o gerente lê: textos cortados em 4000 letras, a ficha anti-loop junto e cada coisa
+    com o peso que tem (ordem, recado, lembrete automático, registro da IA antiga). `eu` é o nome
+    do gerente no DaVinci: análise assinada por outro nome é da IA antiga."""
     f = ficha_caso.ficha(caso)
-    c = dict(caso, ficha={"veredito": f["veredito"], "motivos": f["motivos"], "prazo_ate": f["prazo_ate"]})
-    c["mensagens"] = [{**m, "texto": (m.get("texto") or "")[:TEXTO_MAX]} for m in caso.get("mensagens") or []]
+    c = dict(marcar_antigas(caso, eu), ficha={"veredito": f["veredito"], "motivos": f["motivos"], "prazo_ate": f["prazo_ate"]})
+    c["mensagens"] = [{**m, "texto": (m.get("texto") or "")[:TEXTO_MAX]} for m in c["mensagens"]]
     if caso.get("instrucao"):
-        ordem = e_ordem(caso["instrucao"])
-        c["instrucao"] = dict(caso["instrucao"], vale_como="ordem" if ordem else "recado da equipe (informação, não ordem)")
+        c["instrucao"] = dict(caso["instrucao"], vale_como=peso_da_instrucao(caso["instrucao"]))
     return c
 
 
@@ -222,7 +237,8 @@ def cmd_pendentes(cfg: dict[str, str], a: argparse.Namespace) -> None:
     decididos = _ler(DECIDIDOS)
     novos = [c for c in casos if decididos.get(c["chamado_id"]) != digital(c)]
     _servir(novos)
-    print(json.dumps([_para_ler(c) for c in novos], ensure_ascii=False, indent=1, default=str))
+    eu = _post(cfg, "cerebro", {}).get("nome") if novos else ""
+    print(json.dumps([_para_ler(c, eu) for c in novos], ensure_ascii=False, indent=1, default=str))
 
 
 def cmd_caso(cfg: dict[str, str], a: argparse.Namespace) -> None:
@@ -231,7 +247,8 @@ def cmd_caso(cfg: dict[str, str], a: argparse.Namespace) -> None:
         sys.exit("diga o caso: --pedido, --chamado ou --id")
     casos = _post(cfg, "caso", corpo).get("chamados") or []
     _servir(casos)
-    print(json.dumps([_para_ler(c) for c in casos], ensure_ascii=False, indent=1, default=str))
+    eu = _post(cfg, "cerebro", {}).get("nome") if casos else ""
+    print(json.dumps([_para_ler(c, eu) for c in casos], ensure_ascii=False, indent=1, default=str))
 
 
 def cmd_exemplos(cfg: dict[str, str], a: argparse.Namespace) -> None:
