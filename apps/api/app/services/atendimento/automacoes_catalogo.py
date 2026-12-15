@@ -321,9 +321,9 @@ PLACEHOLDERS_EXTRA: dict[str, str] = {
     ),
     "brinde_oferta": (
         "o brinde pela faixa do total e pelo centro de custo da conta: mala, 1 chaveiro (de "
-        "R$ 300) e 1 AirTag (de R$ 501); celular e eletro, 1 Case (de R$ 650), 1 AirTag (de "
-        "R$ 1.001), 1 Fone (de R$ 1.601) e 1 Relógio (de R$ 2.201). Abaixo da 1ª faixa, o "
-        "pedido não recebe a mensagem"
+        "R$ 300) e 1 AirTag (de R$ 501); celular e eletro, 1 AirTag (de R$ 650), 1 Fone (de "
+        "R$ 1.601) e 1 Relógio (de R$ 2.201). Abaixo da 1ª faixa, o pedido não recebe a "
+        "mensagem"
     ),
 }
 # O valor de exemplo de cada lacuna extra (a prévia da regra e o teste do texto).
@@ -634,9 +634,11 @@ def valor_cupom(nome_loja: str | None, total: float | None) -> int | None:
 # M-881): "um brinde pelo valor do pedido e pelo centro de custo". (piso do total, brinde),
 # em ordem, como o cupom: vale o maior piso ≤ total. Abaixo do primeiro, sem brinde
 # (R$ 300 na mala, R$ 650 no celular e no eletro). A faixa vai até o piso seguinte − 1.
+# De R$ 650 a R$ 1.000 era o Case ("trocar pelo Tag", o dono, 15/12/2026): o Case só existe no
+# .cd, e os celulares saem do .pi, .ci, .sp e .ra, onde há Tag. O "case" segue em `BRINDE_SKU`:
+# uma oferta que já o prometeu vale.
 _BRINDE_FAIXAS_CELULAR: tuple[tuple[int, str], ...] = (
-    (650, "case"),
-    (1001, "airtag"),
+    (650, "airtag"),
     (1601, "fone"),
     (2201, "relogio"),
 )

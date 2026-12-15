@@ -132,10 +132,10 @@ async def _contas(db, integ, *contas: tuple[str, ...]) -> None:
             for total, brinde_, piso, ate in (
                 (300, None, None, 649),
                 (649.99, None, None, 649),
-                (650, "case", 650, 1000),
-                (1000.99, "case", 650, 1000),
-                (1001, "airtag", 1001, 1600),
-                (1600.99, "airtag", 1001, 1600),
+                (650, "airtag", 650, 1600),
+                (1000.99, "airtag", 650, 1600),
+                (1001, "airtag", 650, 1600),
+                (1600.99, "airtag", 650, 1600),
                 (1601, "fone", 1601, 2200),
                 (2182.95, "fone", 1601, 2200),
                 (2200.99, "fone", 1601, 2200),
@@ -167,6 +167,17 @@ def test_os_codigos_e_os_nomes():
     for tipo, sku in BRINDE_SKU.items():
         assert brinde.familia_do_sku(sku) == brinde.familia_do_sku(f"{sku}.sp") == tipo
         assert brinde.familia_do_sku(f"{sku}.us") is None
+
+
+def test_nenhuma_faixa_promete_o_case():
+    """ "Trocar pelo Tag" (o dono, 15/12/2026): o Case só existe no .cd e o celular não sai de lá.
+
+    O código dele continua: uma oferta que já prometeu o Case segue valendo.
+    """
+    dados = {brinde_ for faixas in cat.BRINDE_FAIXAS.values() for _, brinde_ in faixas}
+    assert dados == {"chaveiro", "airtag", "fone", "relogio"}
+    assert "Case" not in cat.PLACEHOLDERS_EXTRA["brinde_oferta"]
+    assert BRINDE_SKU["case"] == "a018"
 
 
 def test_sem_o_total_nao_ha_brinde():
@@ -246,8 +257,8 @@ async def test_os_centros_vem_da_raiz_pela_categoria_e_pelas_posicoes(db):
             {"celular", "eletro"},
             AIR_FRYER,
             650,
-            "1 Uranyx Case de presente, enviado junto com o seu pedido.",
-            "a018",
+            "1 AirTag Uranyx de presente, enviado junto com o seu pedido.",
+            "a019",
         ),
         # Os dois de antes, iguais.
         (
@@ -290,8 +301,8 @@ async def test_os_centros_vem_da_raiz_pela_categoria_e_pelas_posicoes(db):
             {"celular"},
             CELULAR,
             650,
-            "1 Uranyx Case de presente, enviado junto com o seu celular.",
-            "a018",
+            "1 AirTag Uranyx de presente, enviado junto com o seu celular.",
+            "a019",
         ),
     ],
 )
@@ -349,14 +360,14 @@ async def test_simula_pela_faixa_e_pelo_centro_de_cada_loja(
     await _regra(db, barbosa, BRINDE)
     await _regra(db, inova, BRINDE)
     await _nao_pago(db, barbosa, "AFONE", comprador="901", total=2182.95)
-    await _nao_pago(db, barbosa, "BCASE", comprador="902", itens=AIR_FRYER, total=650)
+    await _nao_pago(db, barbosa, "BTAG", comprador="902", itens=AIR_FRYER, total=650)
     await _nao_pago(db, barbosa, "CBAIXO", comprador="903", total=649.99)
     await _nao_pago(db, barbosa, "DSEMTOTAL", comprador="904", total=None)
     await _nao_pago(db, inova, "EMALA", comprador="905", itens=MALA, total=292)
     await _nao_pago(db, inova, "FTAG", comprador="906", itens=MALA, total=501)
     await _rodada()
     por = {x.pedido: x for x in await _linhas(db, automacao=BRINDE)}
-    for pedido in ("AFONE", "BCASE", "FTAG"):
+    for pedido in ("AFONE", "BTAG", "FTAG"):
         assert (por[pedido].estado, por[pedido].motivo) == ("simulado", None), pedido
     for pedido in ("CBAIXO", "DSEMTOTAL", "EMALA"):
         assert (por[pedido].estado, por[pedido].motivo) == ("pulado", "sem_brinde"), pedido
@@ -366,7 +377,7 @@ async def test_simula_pela_faixa_e_pelo_centro_de_cada_loja(
     # A prévia faz a mesma conta.
     for pedido, oferta in (
         ("AFONE", "1 Fone bluetooth Uranyx de presente, enviado junto com o seu celular."),
-        ("BCASE", "1 Uranyx Case de presente, enviado junto com o seu pedido."),
+        ("BTAG", "1 AirTag Uranyx de presente, enviado junto com o seu pedido."),
         ("FTAG", "1 AirTag Uranyx de presente, enviado junto com a sua mala."),
     ):
         r = await client.get(f"/api/atendimento/automacoes/registro/{por[pedido].id}/previa")
