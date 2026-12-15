@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -169,15 +170,26 @@ class Cadastro:
         return [lj for lj in self.lojas if lj.integration_id is None]
 
 
-def _dominios_da_marca(m: Marca) -> tuple[str, ...]:
+def _partes_de_dominio(brutos: Iterable[str | None]) -> list[str]:
     saida: list[str] = []
-    for bruto in (m.dominio_br, m.dominio):
+    for bruto in brutos:
         for parte in (bruto or "").replace(";", ",").split(","):
             d = parte.strip().lower().removeprefix("https://").removeprefix("http://")
             d = d.removeprefix("www.").split("/")[0].strip(".")
             if d and "." in d and d not in saida:
                 saida.append(d)
-    return tuple(saida)
+    return saida
+
+
+def _dominios_da_marca(m: Marca) -> tuple[str, ...]:
+    """Os domínios da marca: a lista `dominios` (M-874, o campo "Domínio" do Editar marca); vazia,
+    as duas colunas antigas. Os que já estavam nas antigas vêm primeiro, na ordem delas: a ordem
+    entra no hash do índice (indice.py), e trocá-la à toa refaria a leitura de todos os e-mails."""
+    antigos = _partes_de_dominio((m.dominio_br, m.dominio))
+    lista = _partes_de_dominio(m.dominios or ())
+    if not lista:
+        return tuple(antigos)
+    return tuple([d for d in antigos if d in lista] + [d for d in lista if d not in antigos])
 
 
 def integracao_pelo_par(

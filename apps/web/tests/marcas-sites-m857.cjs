@@ -15,8 +15,8 @@
 //  - Fone / WhatsApp formatado; Login = o `email` de antes; E-mail = a lista, A–Z, sem o Login, cor de link;
 //    Domínio = a lista, A–Z;
 //  - a caixinha, o Trocar/Tirar e o e-mail não abrem o Editar marca e são só de quem edita marca;
-//  - Editar marca: "Login"; a lista E-mail com + Incluir e lixeira (SAC e Admin sem lixeira); o 409
-//    email_da_caixa com a frase do servidor; os domínios acompanham Domínio .br e Domínio;
+//  - Editar marca: "Login"; a lista E-mail com + Incluir e lixeira (M-874: também na SAC e na Admin, o resto
+//    em tests/marcas-sites-m874.cjs); a recusa com a frase do servidor; o campo Domínio (M-874: um só);
 //  - a janela do e-mail: título, subtítulo, "De:", a assinatura do servidor, "Sem assinatura: falta …",
 //    Copiar assinatura | Copiar HTML | Editar (Empresa, Site, SAC, Admin e + Incluir caixa), Salvar relê a
 //    janela e a coluna; Fechar e Esc fecham.
@@ -105,9 +105,17 @@ const marca = (id, nome, extra = {}) => ({
 })
 // As caixas SAC e Admin de cada marca (a grade de /api/marca-emails).
 const CAIXAS = { 'm-uranyx': { sac: 'sac@uranyx.com.br', admin: 'admin@uranyx.com.br' }, 'm-charlots': { sac: null, admin: null } }
+// Como o servidor: `caixa` (o sac_email conta como SAC), `envio` (as caixas de envio naquele endereço) e
+// `redes` (é o sac_email) — M-874.
 function emailsCaixa(m) {
   const c = CAIXAS[m.id] || {}
-  return m.emails.map((email) => ({ email, caixa: email === c.sac ? 'sac' : email === c.admin ? 'admin' : null }))
+  const redes = (m.sac_email || '').toLowerCase()
+  return m.emails.map((email) => ({
+    email,
+    caixa: email === c.sac ? 'sac' : email === c.admin ? 'admin' : email === redes ? 'sac' : null,
+    envio: ['admin', 'sac'].filter((t) => c[t] === email),
+    redes: email === redes,
+  }))
 }
 function marcasDeHoje() {
   const l = [
@@ -146,17 +154,26 @@ function servidor() {
     if (atraso) { delete s.atrasos[`${method} ${caminho}`]; await atraso }
     if (method === 'GET' && caminho === '/api/marcas') {
       const ativo = q.get('ativo') !== 'false'
+      // A lista com a caixa de cada e-mail sai do que está gravado agora (como o servidor).
+      for (const x of s.marcas) x.emails_caixa = emailsCaixa(x)
       return s.marcas.filter((m) => m.ativo === ativo).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((m) => structuredClone(m))
     }
     if (method === 'GET' && caminho === '/api/marcas/empresas') return structuredClone(EMPRESAS)
+    if (method === 'POST' && caminho === '/api/marcas') {
+      const x = marca(`m-nova-${s.chamadas.length}`, body.nome, { ...body, emails: [], dominios: body.dominios ?? [] })
+      x.emails_caixa = emailsCaixa(x)
+      s.marcas.push(x)
+      return structuredClone(x)
+    }
     let m = /^\/api\/marcas\/([^/]+)$/.exec(caminho)
+    if (m && method === 'GET') { const x = achar(m[1]); x.emails_caixa = emailsCaixa(x); return structuredClone(x) }
     if (m && method === 'PATCH') {
       const x = achar(m[1])
       if (body.emails) {
-        const c = CAIXAS[x.id] || {}
-        for (const cx of [c.sac, c.admin]) {
-          if (cx && !body.emails.includes(cx)) throw recusa(409, { code: 'email_da_caixa', mensagem: `${cx} é a caixa SAC ou Admin: mude no Editar da janela do e-mail.` })
-        }
+        // M-874: a caixa que saiu da lista sai da marca (a linha de /api/marca-emails e o sac_email).
+        const c = CAIXAS[x.id]
+        for (const t of ['sac', 'admin']) if (c && c[t] && !body.emails.includes(c[t])) c[t] = null
+        if (x.sac_email && !body.emails.includes(x.sac_email)) x.sac_email = null
       }
       Object.assign(x, body)
       if (body.company_id !== undefined) x.empresa_razao_social = EMPRESAS.find((e) => e.id === body.company_id)?.razao_social ?? null
@@ -253,7 +270,9 @@ async function montar({ perms = { marcas: TUDO, email_padroes: TUDO } } = {}) {
   return { el, srv, $, clicar, digitar, linha, celula, jan, modalAberto, alerta, novas, copiado, app }
 }
 
-;(async () => {
+// A montagem serve também ao teste da M-874 (tests/marcas-sites-m874.cjs).
+module.exports = { montar, CAIXAS, texto, recusa, esperar, TUDO, PAGINA, JANELA }
+if (require.main === module) (async () => {
   // ═══════════════════════════════════════════ 1) a fileira, o endereço, o Histórico
   {
     const mkt = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Marketing')
@@ -445,13 +464,14 @@ async function montar({ perms = { marcas: TUDO, email_padroes: TUDO } } = {}) {
     n = t.srv.chamadas.length
     await t.clicar(ed().querySelector('[data-acao="salvar"]'))
     const feitas = t.novas(n)
-    // A lista E-mail vai ANTES da troca da caixa (a lista que a janela tem é a de agora).
-    assert.deepEqual(feitas.slice(0, 2), [
+    // A lista E-mail vai ANTES da troca da caixa; M-874: a lista é a do servidor DE AGORA (relida) + a nova.
+    assert.deepEqual(feitas.slice(0, 3), [
+      ['GET', '/api/marcas/m-uranyx'],
       ['PATCH', '/api/marcas/m-uranyx', { company_id: 'c2', site: 'https://www.uranyx.com.br', emails: ['sac@uranyx.com.br', 'admin@uranyx.com.br', 'vendas@uranyx.com.br'] }],
       ['PUT', '/api/marca-emails/m-uranyx', { sac: 'atendimento@uranyx.com.br', admin: 'admin@uranyx.com.br' }],
     ])
     // Salvou: relê a janela (a assinatura) e a coluna (a lista), uma vez cada.
-    assert.deepEqual(feitas.slice(2).map(([m, u]) => `${m} ${u}`).sort(), ['GET /api/marca-emails/m-uranyx/assinatura?email=sac%40uranyx.com.br', 'GET /api/marcas?ativo=true'].sort())
+    assert.deepEqual(feitas.slice(3).map(([m, u]) => `${m} ${u}`).sort(), ['GET /api/marca-emails/m-uranyx/assinatura?email=sac%40uranyx.com.br', 'GET /api/marcas?ativo=true'].sort())
     assert.equal(ed(), null, 'o Editar fecha')
     assert.deepEqual([...t.celula('uranyx', 'emails').querySelectorAll('[data-email]')].map(texto), ['admin@uranyx.com.br', 'atendimento@uranyx.com.br', 'sac@uranyx.com.br', 'vendas@uranyx.com.br'], 'a coluna com a caixa nova (a antiga fica, contrato)')
     // Recusa do servidor: a frase dele, o Editar fica aberto.
@@ -521,7 +541,7 @@ async function montar({ perms = { marcas: TUDO, email_padroes: TUDO } } = {}) {
     t.srv.recusas['PUT /api/marca-emails/m-uranyx'] = recusa(422, { code: 'email_invalido', mensagem: 'E-mail inválido.' })
     n = t.srv.chamadas.length
     await t.clicar(ed().querySelector('[data-acao="salvar"]'))
-    assert.deepEqual(t.novas(n).slice(0, 2).map(([m, u]) => `${m} ${u}`), ['PATCH /api/marcas/m-uranyx', 'PUT /api/marca-emails/m-uranyx'])
+    assert.deepEqual(t.novas(n).slice(0, 3).map(([m, u]) => `${m} ${u}`), ['GET /api/marcas/m-uranyx', 'PATCH /api/marcas/m-uranyx', 'PUT /api/marca-emails/m-uranyx'])
     assert.equal(texto(ed().querySelector('[data-aviso="erro-editar"]')), 'A marca foi salva, mas as caixas SAC e Admin não: E-mail inválido.')
     // (a) o PATCH demora; no meio, a pessoa clica num e-mail da charlots: o PUT continua sendo da uranyx.
     let soltar
@@ -548,7 +568,7 @@ async function montar({ perms = { marcas: TUDO, email_padroes: TUDO } } = {}) {
     assert.equal(texto(login.parentElement.querySelector('label')), 'Login', '"E-mail" virou "Login"')
     const lista = () => [...t.$('[data-campo="emails"]').querySelectorAll('[data-email]')]
     assert.deepEqual(lista().map((x) => x.dataset.email), ['admin@uranyx.com.br', 'sac@uranyx.com.br'], 'A–Z, sem o Login')
-    assert.deepEqual(lista().map((x) => !!x.querySelector('[data-acao="tirar-email"]')), [false, false], 'SAC e Admin sem lixeira')
+    assert.deepEqual(lista().map((x) => !!x.querySelector('[data-acao="tirar-email"]')), [true, true], 'M-874: SAC e Admin com lixeira')
     // + Incluir: valida, não aceita o Login nem repetido.
     const novo = () => t.$('[data-campo="novo-email"]')
     const incluir = async (v) => { await t.digitar(novo(), v); await t.clicar('[data-acao="incluir-email"]') }
@@ -562,16 +582,18 @@ async function montar({ perms = { marcas: TUDO, email_padroes: TUDO } } = {}) {
     await incluir('Compras@Uranyx.com.br')
     assert.deepEqual(lista().map((x) => x.dataset.email), ['admin@uranyx.com.br', 'compras@uranyx.com.br', 'sac@uranyx.com.br'])
     assert.ok(lista()[1].querySelector('[data-acao="tirar-email"]'), 'o incluído tem lixeira')
-    // Domínio .br e Domínio continuam no Editar; mudar um troca a lista de domínios.
-    const dom = [...t.el.querySelectorAll('label')].find((l) => texto(l) === 'Domínio').parentElement.querySelector('input')
-    await t.digitar(dom, 'uranyx.net')
+    // M-874: um campo Domínio só, com a lista inteira (A–Z, "; "); o Salvar grava a lista do campo.
+    const rotulos = [...t.$('[data-campo="dominios"]').closest('.grid').querySelectorAll('label')].map(texto)
+    assert.deepEqual(rotulos.filter((r) => r.startsWith('Domínio')), ['Domínio'], 'sem o "Domínio .br"')
+    const dom = t.$('[data-campo="dominios"]')
+    assert.equal(dom.value, 'uranyx.com; uranyx.com.br')
+    await t.digitar(dom, 'uranyx.com.br; Uranyx.net')
     let n = t.srv.chamadas.length
     await t.clicar([...t.el.querySelectorAll('button')].find((b) => texto(b) === 'Salvar'))
-    const [patch] = t.novas(n)
-    assert.equal(patch[0], 'PATCH')
-    assert.deepEqual(patch[2].emails, ['sac@uranyx.com.br', 'admin@uranyx.com.br', 'compras@uranyx.com.br'], 'a lista inteira')
-    assert.deepEqual(patch[2].dominios, ['uranyx.com.br', 'uranyx.net'], 'os domínios acompanham')
-    assert.equal(patch[2].dominio, 'uranyx.net')
+    const patch = t.novas(n).find(([m]) => m === 'PATCH')
+    assert.deepEqual(patch[2].emails, ['admin@uranyx.com.br', 'compras@uranyx.com.br', 'sac@uranyx.com.br'], 'a lista inteira')
+    assert.deepEqual(patch[2].dominios, ['uranyx.com.br', 'uranyx.net'], 'a lista do campo')
+    assert.ok(!('dominio' in patch[2]) && !('dominio_br' in patch[2]), 'as colunas antigas não vão')
     assert.equal(t.modalAberto(), false)
     assert.deepEqual([...t.celula('uranyx', 'dominios').querySelectorAll('div')].map(texto), ['uranyx.com.br', 'uranyx.net'])
     assert.deepEqual([...t.celula('uranyx', 'emails').querySelectorAll('[data-email]')].map(texto), ['admin@uranyx.com.br', 'compras@uranyx.com.br', 'sac@uranyx.com.br'])
@@ -580,6 +602,7 @@ async function montar({ perms = { marcas: TUDO, email_padroes: TUDO } } = {}) {
     n = t.srv.chamadas.length
     await t.clicar([...t.el.querySelectorAll('button')].find((b) => texto(b) === 'Salvar'))
     const [p2] = t.novas(n)
+    assert.equal(p2[0], 'PATCH', 'sem mudança na lista, nem relê')
     assert.ok(!('emails' in p2[2]) && !('dominios' in p2[2]), 'sem mudança, a lista não vai')
     // Tirar o e-mail que não é caixa: vai a lista sem ele.
     await t.clicar(t.linha('charlots').querySelector('td[data-coluna="nome"]'))
@@ -588,13 +611,13 @@ async function montar({ perms = { marcas: TUDO, email_padroes: TUDO } } = {}) {
     assert.equal(texto(t.$('[data-campo="emails"] p')), 'nenhum e-mail')
     n = t.srv.chamadas.length
     await t.clicar([...t.el.querySelectorAll('button')].find((b) => texto(b) === 'Salvar'))
-    assert.deepEqual(t.novas(n)[0][2].emails, [])
-    // O 409 email_da_caixa: a frase do servidor no Editar marca.
+    assert.deepEqual(t.novas(n).find(([m]) => m === 'PATCH')[2].emails, [])
+    // A recusa do servidor: a frase dele no Editar marca.
     await t.clicar(t.linha('uranyx').querySelector('td[data-coluna="nome"]'))
-    t.srv.recusas['PATCH /api/marcas/m-uranyx'] = recusa(409, { code: 'email_da_caixa', mensagem: 'sac@uranyx.com.br é a caixa SAC: mude no Editar da janela do e-mail.' })
+    t.srv.recusas['PATCH /api/marcas/m-uranyx'] = recusa(409, { code: 'marca_slug_conflict', mensagem: 'Já existe uma marca com esse nome.' })
     await incluir('outro@uranyx.com.br')
     await t.clicar([...t.el.querySelectorAll('button')].find((b) => texto(b) === 'Salvar'))
-    assert.match(t.el.textContent, /erro: sac@uranyx\.com\.br é a caixa SAC: mude no Editar da janela do e-mail\./)
+    assert.match(t.el.textContent, /erro: Já existe uma marca com esse nome\./)
     assert.equal(t.modalAberto(), true, 'o Editar fica aberto')
     t.app.unmount()
   }

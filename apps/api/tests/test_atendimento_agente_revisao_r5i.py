@@ -27,6 +27,9 @@
     `_ESTILO` e no `_GARANTIA`.
 11. A troca: não postado, postado e por defeito; a "compra nova" para quem
     relata defeito vira aviso.
+
+A 12 é de 14/12/2026 (M-885): a garantia do aparelho Uranyx se abre pelo site
+uranyx.com.br/sac, com as fotos e o vídeo lá (substitui o caminho da 7).
 """
 
 from __future__ import annotations
@@ -37,25 +40,45 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AtendimentoFato, AtendimentoRascunho, Logistica
+from app.models import (
+    AtendimentoFato,
+    AtendimentoRascunho,
+    BlingOrder,
+    Garantia,
+    Integration,
+    IntegrationPlatform,
+    Logistica,
+    Product,
+    ProductLink,
+)
+from app.models.enums import LinkSyncStatus
+from app.services import garantia as garantia_svc
 from app.services.atendimento import enviar, evidencias, ia, validador
-from app.services.atendimento.agente import checagens, ferramentas, pacote, prompt, verificador
+from app.services.atendimento.agente import (
+    checagens,
+    ferramentas,
+    garantia_equipe,
+    pacote,
+    prompt,
+    verificador,
+)
 from app.services.atendimento.agente import contexto as agente_ctx
 from app.services.atendimento.agente.contexto import ContextoAgente
 from app.services.atendimento.agente.saida import Proposta
 from app.services.atendimento.constantes import (
     MODO_AUTO,
     MODO_COPILOTO,
+    ORIGEM_IA,
     RASCUNHO_BLOQUEADO,
     RASCUNHO_DESCARTADO,
     RASCUNHO_PENDENTE,
 )
 from tests.test_atendimento_agente_ferramentas import _base as _base_f
 from tests.test_atendimento_agente_ferramentas import _bling, _chamar, _ctx
-from tests.test_atendimento_agente_furos import _completo, _sai
+from tests.test_atendimento_agente_furos import _completo, _sai, _segura
 from tests.test_atendimento_conferir_saida import _base as _base_conferir
 from tests.test_atendimento_conferir_saida import _chamada
 from tests.test_atendimento_enviar import (
@@ -363,6 +386,8 @@ def test_6_o_prompt_diz_que_os_padroes_vieram_do_resumo_das_80():
 
 DIA = date(2026, 10, 21)
 CAMINHO = "pelo app Uranyx ou pelo site uranyx.com.br/sac"
+# M-885 (o dono, 14/12/2026): a regra do aparelho Uranyx com a garantia aberta pelo site.
+PELO_SITE = ferramentas.pelo_site(ferramentas.REGRA_URANYX)
 
 
 def test_7_os_periodos_da_garantia_uranyx():
@@ -459,15 +484,19 @@ async def _completo_com_garantia(
     return checagens.aplicar(conferida, chk, acoes_pessoa=[], modo=modo)
 
 
-def test_7_o_caminho_da_uranyx_so_depois_dos_90_dias_ou_antes_da_compra():
-    # O dono, 27/10/2026: a regra não traz mais o caminho — a isenção nunca vale.
+def test_7_o_caminho_da_uranyx_so_com_o_como_acionar():
+    # O dono, 27/10/2026: a regra não traz mais o caminho — sem o «como_acionar», a isenção
+    # não vale.
     assert not checagens.caminho_uranyx_liberado([_garantia("uranyx")])
     assert not checagens.caminho_uranyx_liberado(
         [{"status": None, "regra": ferramentas.REGRA_URANYX}]
     )
-    # A regra antiga (com o caminho) ainda seria lida igual (a função não mudou).
+    # M-885 (o dono, 14/12/2026): a regra antiga (com o caminho) não libera mais; quem libera é
+    # o «como_acionar» (`ferramentas.pelo_site`), nos dois períodos (não só depois dos 90 dias).
     antiga = {**ferramentas.REGRA_URANYX, "caminho_depois_da_loja": CAMINHO}
-    assert checagens.caminho_uranyx_liberado([_garantia("uranyx", regra=antiga)])
+    assert not checagens.caminho_uranyx_liberado([_garantia("uranyx", regra=antiga)])
+    for periodo in ("loja", "uranyx"):
+        assert checagens.caminho_uranyx_liberado([_garantia(periodo, regra=PELO_SITE)]), periodo
     assert not checagens.caminho_uranyx_liberado([_garantia("loja")])
     assert not checagens.caminho_uranyx_liberado([_garantia("expirada")])
     # Sem data de entrega depois da compra: a regra sem o caminho.
@@ -597,7 +626,8 @@ def test_7_nunca_homologado():
 def test_7_o_verificador_conhece_a_excecao():
     # v5 trouxe a exceção; o v16 (o dono, 27/10/2026) a tirou: o app, o site e o SAC da
     # Uranyx marcam o item 4, e os 90 dias / 1 ano / 9 meses do Uranyx não têm lastro.
-    assert int(verificador.VERSAO.removeprefix("v")) >= 16
+    # v21 (o dono, 14/12/2026, M-885): o site volta, só com o «como_acionar» do ver_garantia.
+    assert int(verificador.VERSAO.removeprefix("v")) >= 21
     assert "exatamente assim" not in verificador.SISTEMA.split("4. caminho_fora")[1][:1500]
     assert "ao SAC da Uranyx também é true" in verificador.SISTEMA
     # v20 (16/11/2026): o prazo só o da GARANTIA («prazo_como_a_equipe_diz»).
@@ -627,7 +657,7 @@ def test_7_o_prompt_da_garantia_uranyx():
     assert "a partir da entrega" in ferramentas.DESCRICOES[ferramentas.VER_GARANTIA]
 
 
-async def test_7_ver_garantia_traz_os_periodos_e_os_fatos(db: AsyncSession, make_user):
+async def test_7_ver_garantia_traz_os_fatos_e_o_site(db: AsyncSession, make_user):
     conversa = await _conversa(db, make_user, pedido="251001URANYX01")
     await _bling(db, "300001", "251001URANYX01")
     entrega = datetime.now(UTC) - timedelta(days=150)
@@ -665,7 +695,7 @@ async def test_7_ver_garantia_traz_os_periodos_e_os_fatos(db: AsyncSession, make
     base = await _base_f(db, conversa)
     ctx = _ctx(conversa, base)
     dados = await _chamar(ctx, base, conversa, "ver_garantia", numero=None)
-    # O dono, 27/10/2026: sem período, sem datas de fim e sem o caminho da Uranyx.
+    # O dono, 27/10/2026: sem período e sem datas de fim.
     assert dados["linha"] == "uranyx" and "periodo" not in dados
     for chave in ("fim_loja", "fim_uranyx", "fim_hardware", "fim_software"):
         assert chave not in dados
@@ -677,8 +707,12 @@ async def test_7_ver_garantia_traz_os_periodos_e_os_fatos(db: AsyncSession, make
     # para quem pergunta da homologação — o dono, 27/10/2026).
     assert "homologados pela Uranyx têm" not in json.dumps(dados, ensure_ascii=False)
     (conferida,) = ctx.garantias_conferidas
-    assert "periodo" not in conferida and "fim_loja" not in conferida
-    assert not checagens.caminho_uranyx_liberado(ctx.garantias_conferidas)
+    assert "fim_loja" not in conferida
+    # M-885 (o dono, 14/12/2026): 150 dias da entrega ("somente_software") — pelo site. O período
+    # vai só ao código (`_para_validador`): é ele que diz que o Uranyx ainda tem como acionar.
+    assert (conferida["status"], conferida["periodo"]) == ("somente_software", "uranyx")
+    assert dados["regra"]["como_acionar"] == ferramentas.COMO_ACIONAR_PELO_SITE
+    assert checagens.caminho_uranyx_liberado(ctx.garantias_conferidas)
 
 
 async def test_7_o_envio_aceita_o_caminho_so_no_rascunho_do_agente_marcado(
@@ -876,3 +910,762 @@ def test_11_compra_nova_para_quem_relata_defeito_e_aviso(cliente, texto):
 )
 def test_11_o_que_nao_e_compra_nova_no_defeito_passa(cliente, texto):
     assert checagens.conferir_compra_nova_no_defeito(texto, textos_cliente=[cliente]) == []
+
+
+# ═══════════════ 12. a garantia do Uranyx pelo site (M-885, o dono, 14/12/2026) ═══════════════
+#
+# "Quando o cliente precisar abrir a garantia, eles devem fazer o procedimento pelo site e colocar
+# todas as fotos lá." Só o aparelho Uranyx, depois da compra, dentro da garantia e fora da Amazon:
+# o `ver_garantia` troca a regra por `ferramentas.pelo_site` e o «como_acionar» dela é o lastro do
+# site na 1ª camada, no verificador e no envio. O resto segue a decisão de 27/10/2026.
+
+SITE_DO_DONO = (
+    "Sentimos muito pelo transtorno! Para abrir a garantia, faça pelo site uranyx.com.br/sac e "
+    "mande lá as fotos e o vídeo do problema."
+)
+RELATO = "meu celular parou de funcionar"
+APARELHO = "Celular Uranyx A18 Pro Max S5"
+
+
+@pytest.fixture
+def _em_outubro(monkeypatch):
+    """O dia da conta da garantia parado em `DIA` (o teste não muda com o calendário)."""
+    monkeypatch.setattr(ferramentas, "_hoje", lambda ctx: DIA)
+    monkeypatch.setattr(ferramentas.garantia_svc, "hoje", lambda: DIA)
+
+
+async def _com_pedido(
+    db: AsyncSession,
+    make_user,
+    *,
+    plataforma: str = "shopee",
+    canal: str = "chat",
+    dias_da_entrega: int | None = 30,
+    situacao: str = "9",
+    item: tuple = (APARELHO, "dg089.ci", 1),
+    outros: tuple = (),
+    registro: bool = False,
+) -> tuple[dict, ContextoAgente]:
+    """O `ver_garantia` de um pedido (inventado) entregue há N dias, em cada plataforma."""
+    conversa = await _conversa(
+        db,
+        make_user,
+        plataforma=plataforma,
+        canal=canal,
+        platform=IntegrationPlatform(plataforma),
+        pedido="251001URANYX01",
+        comprador_nome="Fulano",
+    )
+    await _bling(
+        db,
+        "300001",
+        "251001URANYX01",
+        itens=(item, *((nome, sku, 1) for nome, sku, _valor in outros)),
+        situacao=situacao,
+    )
+    for i, (_nome, _sku, valor) in enumerate(outros, start=1):
+        await db.execute(
+            update(BlingOrder)
+            .where(BlingOrder.numero == "300001", BlingOrder.item_index == i)
+            .values(itemvalor=valor)
+        )
+    entrega = (
+        datetime(DIA.year, DIA.month, DIA.day, 15, tzinfo=UTC) - timedelta(days=dias_da_entrega)
+        if dias_da_entrega is not None
+        else None
+    )
+    if registro:
+        g = Garantia(
+            pedido_bling="300001",
+            pedido_marketplace="251001URANYX01",
+            loja="L1",
+            nf_numero="1",
+            nf_serie="1",
+            cliente_nome="Fulano",
+            cpf="00000000000",
+            criado_por=(await make_user()).id,
+            itens=[
+                {"descricao": nome, "sku": sku, "quantidade": 1} for nome, sku, _ in (item, *outros)
+            ],
+        )
+        garantia_svc.aplicar_entrega(g, garantia_svc.Entrega(entrega, "shopee"))
+        db.add(g)
+    elif entrega is not None:
+        db.add(
+            Logistica(
+                pedido_bling="300001",
+                pedido_marketplace="251001URANYX01",
+                rastreio="AA123456789BR",
+                entregue_em=entrega,
+                cliente_nome="Fulano",
+            )
+        )
+    await db.commit()
+    base = await _base_f(db, conversa, textos=[RELATO])
+    ctx = _ctx(conversa, base)
+    return await _chamar(ctx, base, conversa, "ver_garantia", numero=None), ctx
+
+
+async def _sem_pedido(
+    db: AsyncSession,
+    make_user,
+    *,
+    plataforma: str = "shopee",
+    canal: str = "chat",
+    textos: list[str] | None = None,
+    produtos: tuple = ((APARELHO, "dg089.ci"),),
+) -> tuple[dict, ContextoAgente]:
+    """O `ver_garantia` de uma conversa com o anúncio e sem o pedido achado."""
+    conversa = await _conversa(
+        db,
+        make_user,
+        plataforma=plataforma,
+        canal=canal,
+        platform=IntegrationPlatform(plataforma),
+        pedido=None,
+        comprador_nome="Fulano",
+    )
+    conversa.anuncio_id = "MLB900900900" if plataforma == "ml" else "900900900"
+    conversa.anuncio_titulo = None
+    integ = await db.get(Integration, conversa.integration_id)
+    for nome, sku in produtos:
+        produto = Product(user_id=integ.user_id, sku=sku, name=nome, stock=5)
+        db.add(produto)
+        await db.flush()
+        db.add(
+            ProductLink(
+                user_id=integ.user_id,
+                product_id=produto.id,
+                integration_id=integ.id,
+                platform=IntegrationPlatform(plataforma),
+                external_id=conversa.anuncio_id,
+                external_sku=sku,
+                listing_title=nome,
+                stock=5,
+                last_sync_status=LinkSyncStatus.OK,
+            )
+        )
+    await db.commit()
+    base = await _base_f(db, conversa, textos=[RELATO] if textos is None else textos)
+    ctx = _ctx(conversa, base)
+    return await _chamar(ctx, base, conversa, "ver_garantia", numero=None), ctx
+
+
+def _do_codigo(periodo: str) -> dict:
+    """A garantia com o site como o `ver_garantia` a deixa em `garantias_conferidas`: sem as datas
+    de fim, e com o período só para o código (o modelo não o lê)."""
+    g = _garantia(periodo, regra=PELO_SITE)
+    return ferramentas._para_validador(ferramentas.sem_prazo_uranyx(g), g["periodo"])
+
+
+async def _sai_com_o_site(ctx: ContextoAgente) -> None:
+    """A frase do dono, com a garantia que o `ver_garantia` deixou, sai limpa nos 2 modos."""
+    for modo in (MODO_COPILOTO, MODO_AUTO):
+        final = await _completo_com_garantia(
+            SITE_DO_DONO,
+            modo=modo,
+            cliente=RELATO,
+            garantias=ctx.garantias_conferidas,
+            categoria="defeito",
+        )
+        assert final.status == RASCUNHO_PENDENTE and not final.erros, final.erros
+        assert _sai(final), (modo, final.motivos, final.avisos)
+
+
+def _manda_ao_site(dados: dict, ctx: ContextoAgente) -> bool:
+    """A regra que o modelo lê e a isenção do código dizem o mesmo (nunca uma sem a outra)."""
+    regras = [g["regra"] for g in dados.get("garantias") or ()] or [dados["regra"]]
+    no_modelo = any(r.get("como_acionar") for r in regras)
+    assert no_modelo == checagens.caminho_uranyx_liberado(ctx.garantias_conferidas)
+    return no_modelo
+
+
+# ── A regra ──
+
+
+@pytest.mark.parametrize("com_prazo", [False, True])
+def test_12_pelo_site_troca_so_a_fala_do_defeito_e_o_nunca(com_prazo):
+    entrada = dict(ferramentas.REGRA_URANYX)
+    if com_prazo:
+        classe = next(iter(garantia_equipe.PRAZOS_DA_REGRA))
+        entrada = garantia_equipe.com_o_prazo(entrada, classe, "A18")
+        assert entrada["nunca"] == garantia_equipe.NUNCA_COM_O_PRAZO
+    antes = json.loads(json.dumps(entrada))
+    regra = ferramentas.pelo_site(entrada)
+
+    assert entrada == antes, "a regra de entrada não muda"
+    assert regra["como_acionar"] == ferramentas.COMO_ACIONAR_PELO_SITE
+    falas, de_antes = regra["como_a_equipe_responde"], entrada["como_a_equipe_responde"]
+    assert falas[1] == ferramentas.DEFEITO_PELO_SITE
+    assert [falas[0], *falas[2:]] == [de_antes[0], *de_antes[2:]]
+    # A IA não lê mais, em lugar nenhum da regra, o pedido de vídeo no chat.
+    assert "Consegue mandar um vídeo" not in json.dumps(regra, ensure_ascii=False)
+    # O `nunca` deixa de proibir o site e proíbe os outros canais; o app Uranyx segue proibido.
+    assert "uranyx.com.br" not in regra["nunca"] and "SAC da Uranyx" not in regra["nunca"]
+    assert "outro site, telefone, e-mail ou WhatsApp da Uranyx" in regra["nunca"]
+    assert "o app Uranyx" in regra["nunca"]
+    # O resto (o prazo como a equipe diz, os números dele) fica como veio.
+    mexidas = {"como_acionar", "como_a_equipe_responde", "nunca"}
+    assert {k: v for k, v in regra.items() if k not in mexidas} == {
+        k: v for k, v in entrada.items() if k not in mexidas
+    }
+
+
+def test_12_os_textos_novos_nao_trazem_numero():
+    """Todo número que a IA lê vira número permitido (o `furos`): os textos novos, nenhum."""
+    for texto in (
+        ferramentas.COMO_ACIONAR_PELO_SITE,
+        ferramentas.DEFEITO_PELO_SITE,
+        prompt.GARANTIA_URANYX_PELO_SITE,
+        ferramentas.POR_CIMA_DA_REGRA["garantia"],
+        ferramentas.POR_CIMA_DA_REGRA["defeito"],
+    ):
+        assert not any(c.isdigit() for c in texto), texto
+
+
+# ── Onde libera e onde não libera ──
+
+
+@pytest.mark.parametrize("plataforma", ["shopee", "ml", "tiktok"])
+@pytest.mark.parametrize("dias, status", [(30, "ativa"), (150, "somente_software")])
+async def test_12_dentro_da_garantia_vai_ao_site(
+    db: AsyncSession, make_user, _em_outubro, plataforma, dias, status
+):
+    dados, ctx = await _com_pedido(db, make_user, plataforma=plataforma, dias_da_entrega=dias)
+    assert (dados["linha"], dados["status"]) == ("uranyx", status)
+    assert _manda_ao_site(dados, ctx)
+    # O período é só do código: o modelo continua sem ele (o dono, 27/10/2026).
+    assert "periodo" not in dados
+    await _sai_com_o_site(ctx)
+
+
+async def test_12_entregue_sem_data_vai_ao_site(db: AsyncSession, make_user, _em_outubro):
+    dados, ctx = await _com_pedido(db, make_user, dias_da_entrega=None, situacao="83953")
+    assert dados["status"] == "entregue_sem_data"
+    assert _manda_ao_site(dados, ctx)
+    await _sai_com_o_site(ctx)
+
+
+@pytest.mark.parametrize(
+    "dias, status, site",
+    [(30, "ativa", True), (150, "somente_software", True), (420, "expirada", False)],
+)
+async def test_12_a_garantia_registrada_no_painel_segue_o_status_dela(
+    db: AsyncSession, make_user, _em_outubro, dias, status, site
+):
+    dados, ctx = await _com_pedido(db, make_user, dias_da_entrega=dias, registro=True)
+    (item,) = dados["garantias"]
+    assert dados["garantia_registrada"] is True and item["status"] == status
+    assert _manda_ao_site(dados, ctx) is site
+    assert "periodo" not in item or item["periodo"] == "expirada"
+    if site:
+        await _sai_com_o_site(ctx)
+    else:
+        assert item["regra"] == ferramentas.REGRA_URANYX
+
+
+@pytest.mark.parametrize("plataforma", ["shopee", "ml", "tiktok"])
+async def test_12_sem_o_pedido_achado_depois_da_compra_vai_ao_site(
+    db: AsyncSession, make_user, plataforma
+):
+    dados, ctx = await _sem_pedido(db, make_user, plataforma=plataforma)
+    assert dados["sem_pedido"] is True and dados["linha"] == "uranyx"
+    assert _manda_ao_site(dados, ctx)
+    await _sai_com_o_site(ctx)
+
+
+async def test_12_vencida_e_a_caminho_como_hoje(db: AsyncSession, make_user, _em_outubro):
+    dados, ctx = await _com_pedido(db, make_user, dias_da_entrega=420)
+    assert dados["status"] == "expirada" and not _manda_ao_site(dados, ctx)
+    assert dados["regra"] == ferramentas.REGRA_URANYX
+
+
+async def test_12_aguardando_a_entrega_como_hoje(db: AsyncSession, make_user, _em_outubro):
+    dados, ctx = await _com_pedido(db, make_user, dias_da_entrega=None, situacao="15")
+    assert dados["status"] == "aguardando_entrega" and not _manda_ao_site(dados, ctx)
+    assert dados["regra"] == ferramentas.REGRA_URANYX
+
+
+async def test_12_amazon_como_hoje(db: AsyncSession, make_user, _em_outubro):
+    """A Amazon proíbe link na mensagem ao comprador — com o pedido, com o registro e sem."""
+    dados, ctx = await _com_pedido(db, make_user, plataforma="amazon", canal="email")
+    assert (dados["linha"], dados["status"]) == ("uranyx", "ativa")
+    assert not _manda_ao_site(dados, ctx) and dados["regra"] == ferramentas.REGRA_URANYX
+
+
+async def test_12_amazon_no_painel_e_sem_pedido_como_hoje(db: AsyncSession, make_user, _em_outubro):
+    dados, ctx = await _com_pedido(db, make_user, plataforma="amazon", canal="email", registro=True)
+    assert not _manda_ao_site(dados, ctx)
+    sem, ctx2 = await _sem_pedido(db, make_user, plataforma="amazon", canal="email")
+    assert not sem.get("regra") or not _manda_ao_site(sem, ctx2)
+
+
+@pytest.mark.parametrize("plataforma", ["shopee", "ml"])
+async def test_12_pergunta_publica_como_hoje(db: AsyncSession, make_user, plataforma):
+    # A pergunta PÚBLICA do anúncio, mesmo de quem já comprou.
+    publica, ctx = await _sem_pedido(
+        db, make_user, plataforma=plataforma, canal="pergunta", textos=["comprei e parou, e agora?"]
+    )
+    assert publica["regra"] == ferramentas.REGRA_URANYX and not _manda_ao_site(publica, ctx)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["esse aparelho tem garantia?", "tenho uma dúvida, esse celular tem garantia?"],
+)
+async def test_12_antes_da_compra_como_hoje(db: AsyncSession, make_user, texto):
+    dados, ctx = await _sem_pedido(db, make_user, textos=[texto])
+    assert dados["regra"] == ferramentas.REGRA_URANYX and not _manda_ao_site(dados, ctx)
+
+
+@pytest.mark.parametrize(
+    "item, linha",
+    [
+        (("Mala de Bordo Charlots 20 ABS Preta", "b1234", 1), "charlots"),
+        (("Apple Watch SE 40mm", "aw-se-40", 1), "outra"),
+    ],
+)
+async def test_12_as_outras_marcas_seguem_com_as_fotos_no_chat(
+    db: AsyncSession, make_user, _em_outubro, item, linha
+):
+    dados, ctx = await _com_pedido(db, make_user, item=item)
+    assert dados["linha"] == linha and dados["regra"] == ferramentas.REGRA_LEGAL
+    assert not _manda_ao_site(dados, ctx)
+    sem, ctx2 = await _sem_pedido(db, make_user, produtos=((item[0], item[1]),))
+    assert not _manda_ao_site(sem, ctx2)
+    # O pedido de vídeo e fotos no chat sai como hoje; o site do Uranyx continua barrado.
+    pede = "Sentimos muito pelo transtorno! Consegue mandar um vídeo curto e fotos por aqui?"
+    for modo in (MODO_COPILOTO, MODO_AUTO):
+        aqui = await _completo_com_garantia(
+            pede, modo=modo, cliente=RELATO, garantias=[dict(dados)], categoria="defeito"
+        )
+        assert aqui.status == RASCUNHO_PENDENTE and not aqui.erros, (modo, aqui.motivos)
+        site = await _completo_com_garantia(
+            SITE_DO_DONO, modo=modo, cliente=RELATO, garantias=[dict(dados)], categoria="defeito"
+        )
+        assert site.status == RASCUNHO_BLOQUEADO and "link" in site.erros, (modo, site.motivos)
+
+
+# ── O pedido com Uranyx e outra marca (a mala com o brinde, 15/12/2026) ──
+
+MALA = ("Mala de Bordo Charlots 20 ABS Preta", "b1234", 1)
+MALA_DE_OUTRA = ("Mala de Viagem Média Azul", "mv-20", 1)
+TAG = ("Uranyx Tag Rastreador", "a019.ci")
+CASE = ("Case Uranyx A18", "a018.ci")
+
+
+@pytest.mark.parametrize("registro", [False, True], ids=["calculo", "painel"])
+@pytest.mark.parametrize(
+    "item, outros",
+    [
+        # o brinde da mala (R$ 0,01) e o mesmo acessório comprado
+        (MALA_DE_OUTRA, ((*TAG, 0.01),)),
+        (MALA_DE_OUTRA, ((*TAG, 99),)),
+        (MALA, ((*TAG, 0.01),)),
+        # o celular e a mala no mesmo pedido
+        ((APARELHO, "dg089.ci", 1), ((MALA_DE_OUTRA[0], MALA_DE_OUTRA[1], 300),)),
+        ((APARELHO, "dg089.ci", 1), ((*TAG, 0.01), (MALA[0], MALA[1], 300))),
+    ],
+    ids=["mala_brinde", "mala_tag", "charlots_brinde", "celular_mala", "celular_brinde_mala"],
+)
+async def test_13_com_outra_marca_no_pedido_vale_a_regra_de_antes(
+    db: AsyncSession, make_user, _em_outubro, item, outros, registro
+):
+    """A garantia da mala não se abre no site da Uranyx: com qualquer item de outra marca, nada
+    do pedido vai ao site."""
+    dados, ctx = await _com_pedido(db, make_user, item=item, outros=outros, registro=registro)
+    assert dados["garantia_registrada"] is registro
+    assert not _manda_ao_site(dados, ctx)
+    (g,) = dados["garantias"] if registro else (dados,)
+    if registro or g["linha"] == "uranyx":
+        # A regra de 27/10/2026, como antes da M-885.
+        assert g["status"] == "ativa" and g["regra"] == ferramentas.REGRA_URANYX
+    assert not checagens.caminho_uranyx_liberado(ctx.garantias_conferidas)
+    assert all("periodo" not in c for c in ctx.garantias_conferidas)
+
+
+@pytest.mark.parametrize("registro", [False, True], ids=["calculo", "painel"])
+@pytest.mark.parametrize(
+    "outros",
+    [
+        ((*CASE, 49.9),),
+        ((*TAG, 0.01),),
+        # o brinde não conta, de qualquer marca
+        (("Chaveiro Charlots", "a075.ci", 0.01),),
+        # o fone avulso, com a marca só no nome
+        (("Fone com fio Uranyx UFF001 AVULSO", "z0217.ci", 19.9), (*TAG, 0.01)),
+    ],
+    ids=["case", "brinde", "brinde_de_outra", "fone_avulso"],
+)
+async def test_13_so_com_uranyx_no_pedido_continua_indo_ao_site(
+    db: AsyncSession, make_user, _em_outubro, outros, registro
+):
+    dados, ctx = await _com_pedido(db, make_user, outros=outros, registro=registro)
+    assert _manda_ao_site(dados, ctx)
+    await _sai_com_o_site(ctx)
+    # O sinal é só do código: nada dele chega ao modelo.
+    assert "so_uranyx" not in json.dumps(dados, default=str)
+
+
+async def test_13_a_mala_sozinha_continua_como_hoje(db: AsyncSession, make_user, _em_outubro):
+    dados, ctx = await _com_pedido(db, make_user, item=MALA)
+    assert dados["linha"] == "charlots" and dados["regra"] == ferramentas.REGRA_LEGAL
+    assert not _manda_ao_site(dados, ctx)
+
+
+async def test_13_o_registro_sem_o_pedido_no_espelho_vale_pelos_itens_dele(
+    db: AsyncSession, make_user
+):
+    autor = (await make_user()).id
+
+    async def _registro(numero: str, *itens: tuple[str, str]) -> int:
+        g = Garantia(
+            pedido_bling=numero,
+            nf_numero=numero,
+            nf_serie="1",
+            cliente_nome="Fulano",
+            cpf="00000000000",
+            criado_por=autor,
+            itens=[{"descricao": nome, "sku": sku, "quantidade": 1} for nome, sku in itens],
+        )
+        db.add(g)
+        await db.flush()
+        return g.id
+
+    celular = await _registro("300101", (APARELHO, "dg089.ci"), CASE)
+    com_mala = await _registro("300102", (MALA[0], MALA[1]), TAG)
+    vazio = await _registro("300103")
+    assert await ferramentas._registros_so_uranyx(db, [celular, com_mala, vazio, None]) == {celular}
+
+
+@pytest.mark.parametrize(
+    "itens, esperado",
+    [
+        ([("dg089.ci", "Celular Uranyx", 900)], True),
+        ([("a019.ci", "Uranyx Tag", 99)], True),
+        ([("a019.ci", "Uranyx Tag", 0.01)], False),
+        ([("b1", "Mala Charlots para Uranyx", 300)], False),
+        ([("a036.ci", "Balança de mala", 30), ("dg089.ci", "Celular", 900)], False),
+        ([], False),
+        ([(None, None, None)], False),
+    ],
+)
+def test_13_todos_uranyx(itens, esperado):
+    assert ferramentas.todos_uranyx(itens) is esperado
+
+
+# ── A 1ª camada, nos dois modos ──
+
+RESPOSTAS_PELO_SITE = [
+    SITE_DO_DONO,
+    "Olá! Sentimos muito pelo transtorno. Qual é o defeito que apareceu? Para abrir a garantia, "
+    "faça pelo site uranyx.com.br/sac e mande lá as fotos e o vídeo do problema.",
+    "Para abrir a garantia do seu aparelho, acesse o site uranyx.com.br/sac e envie por lá as "
+    "fotos e o vídeo do problema.",
+    "A garantia se abre direto com a Uranyx, pelo site https://www.uranyx.com.br/sac, com as "
+    "fotos e o vídeo lá.",
+    # As mesmas palavras em outra ordem (as de hoje, trocando o "por aqui" pelo site).
+    "Para abrir a garantia, faça pelo site uranyx.com.br/sac e mande lá esse vídeo e as fotos do "
+    "problema.",
+    "A garantia é aberta no site uranyx.com.br/sac. Mande as fotos e o vídeo por lá, por favor.",
+    "Para abrir a garantia, faça pelo site uranyx.com.br/sac e envie lá o vídeo e as fotos; a "
+    "equipe analisa e responde por lá.",
+    # Os outros jeitos de chamar o mesmo endereço (15/12/2026).
+    "Para abrir a garantia, use o site da Uranyx: uranyx.com.br/sac e mande lá as fotos e o vídeo.",
+    "Para abrir a garantia, faça no site oficial uranyx.com.br/sac e mande lá as fotos e o vídeo.",
+    "A garantia se abre através do site uranyx.com.br/sac, com as fotos e o vídeo lá.",
+    "Para abrir a garantia, faça pelo site: uranyx.com.br/sac. Mande lá as fotos e o vídeo.",
+    "Para abrir a garantia, acesse uranyx.com.br/sac e mande lá as fotos e o vídeo do problema.",
+    'Para abrir a garantia, faça pelo site "uranyx.com.br/sac" e mande lá as fotos e o vídeo.',
+    "Para abrir a garantia, use o site oficial da Uranyx (uranyx.com.br/sac) e mande lá as fotos.",
+    "Se a devolução já não aparece no app, acesse uranyx.com.br/sac e mande lá as fotos e o vídeo.",
+]
+
+
+@pytest.mark.parametrize("modo", [MODO_COPILOTO, MODO_AUTO])
+@pytest.mark.parametrize("periodo", ["loja", "uranyx"])
+@pytest.mark.parametrize("categoria", ["defeito", "garantia"])
+@pytest.mark.parametrize("texto", RESPOSTAS_PELO_SITE)
+async def test_12_a_resposta_com_o_site_sai(texto, categoria, periodo, modo):
+    final = await _completo_com_garantia(
+        texto,
+        modo=modo,
+        cliente=RELATO,
+        garantias=[_do_codigo(periodo)],
+        categoria=categoria,
+    )
+    assert final.status == RASCUNHO_PENDENTE and not final.erros, (final.motivos, final.erros)
+    assert _sai(final), (final.motivos, final.avisos)
+    # A mesma resposta sem o «como_acionar» (a regra de 27/10/2026) continua barrada.
+    sem = await _completo_com_garantia(
+        texto, modo=modo, cliente=RELATO, garantias=[_garantia(periodo)], categoria=categoria
+    )
+    assert sem.status == RASCUNHO_BLOQUEADO and "link" in sem.erros, (sem.motivos, sem.erros)
+
+
+@pytest.mark.parametrize("modo", [MODO_COPILOTO, MODO_AUTO])
+@pytest.mark.parametrize(
+    "texto",
+    [
+        # outro endereço da Uranyx
+        "Para abrir a garantia, faça pelo site uranyx.com.br/suporte e mande lá as fotos.",
+        "Para abrir a garantia, faça pelo site uranyx.com.br/sac/outro e mande lá as fotos.",
+        "Para abrir a garantia, faça pelo site uranyx.com.br/sac?x=abc e mande lá as fotos.",
+        "Para abrir a garantia, faça pelo site uranyx.com.br e mande lá as fotos.",
+        "Para abrir a garantia, faça pelo site uranyx.com.br/sac.php e mande lá as fotos.",
+        # o app Uranyx e os outros canais, mesmo com o site certo junto
+        "Para abrir a garantia, faça pelo app Uranyx ou pelo site uranyx.com.br/sac.",
+        "Para abrir a garantia, baixe o app oficial da Uranyx ou faça pelo site uranyx.com.br/sac.",
+        "Para abrir a garantia, faça pelo site uranyx.com.br/sac ou pelo e-mail da Uranyx.",
+        "Para abrir a garantia, faça pelo site uranyx.com.br/sac ou ligue para o telefone da Uranyx.",
+        "Para abrir a garantia, faça pelo app ou pelo site uranyx.com.br/sac.",
+        "Para abrir a garantia, use o app ou acesse uranyx.com.br/sac.",
+        "Para abrir a garantia, faça pelo app, pelo site uranyx.com.br/sac.",
+        "Para abrir a garantia, faça pelo telefone ou site da Uranyx: uranyx.com.br/sac.",
+        "Para abrir a garantia, acesse uranyx.com.br/sac ou faça pelo app da Uranyx.",
+        "Para abrir a garantia, acesse uranyx.com.br/sac ou pelo e-mail.",
+        "Para abrir a garantia, acesse uranyx.com.br/sac ou ligue para a Uranyx.",
+        "Para abrir a garantia, acesse uranyx.com.br/sac ou mande um e-mail para a Uranyx.",
+        # os jeitos novos de chamar, com outro endereço
+        "Para abrir a garantia, acesse uranyx.com.br e mande lá as fotos.",
+        "Para abrir a garantia, use o site da Uranyx: uranyx.com.br/suporte.",
+        "Para abrir a garantia, use o site oficial (uranyx.com.br/sac/app).",
+        'Para abrir a garantia, faça pelo site "uranyx.com.br/sac?x=1".',
+        "Para abrir a garantia, faça pelo siteuranyx.com.br/sac e mande lá as fotos.",
+        "Para abrir a garantia, acesse www.lojauranyx.com.br/sac e mande lá as fotos.",
+        # o site certo e mais um link
+        f"{SITE_DO_DONO} Veja também www.exemplo.com.",
+        # o site certo e o WhatsApp
+        "Para abrir a garantia, faça pelo site uranyx.com.br/sac ou chame no WhatsApp da Uranyx.",
+    ],
+)
+async def test_12_outro_canal_da_uranyx_continua_barrado(texto, modo):
+    final = await _completo_com_garantia(
+        texto,
+        modo=modo,
+        cliente=RELATO,
+        garantias=[_do_codigo("loja")],
+        categoria="defeito",
+    )
+    assert final.erros and _segura(final), (final.status, final.motivos)
+
+
+@pytest.mark.parametrize("modo", [MODO_COPILOTO, MODO_AUTO])
+@pytest.mark.parametrize(
+    "garantia",
+    [
+        _garantia("expirada", regra=PELO_SITE),
+        _garantia(None, regra=PELO_SITE, status="aguardando_entrega"),
+    ],
+    ids=["vencida", "a_caminho"],
+)
+async def test_12_vencida_ou_a_caminho_o_site_barra_mesmo_com_a_chave(garantia, modo):
+    """O código não depende só de o `ver_garantia` não pôr a chave."""
+    final = await _completo_com_garantia(
+        SITE_DO_DONO, modo=modo, cliente=RELATO, garantias=[garantia], categoria="defeito"
+    )
+    assert final.status == RASCUNHO_BLOQUEADO and "link" in final.erros, final.motivos
+
+
+SITE = "Para abrir a garantia, faça pelo site uranyx.com.br/sac"
+
+
+def test_12_as_fotos_la_valem_como_as_por_aqui_so_com_o_site():
+    """O "mande lá as fotos" não é entrega em todo lugar; o "mandamos lá" continua sendo."""
+    lido = checagens.com_as_fotos_do_site(SITE_DO_DONO)
+    assert "mande por aqui as fotos e o vídeo" in lido and "uranyx" not in lido
+    for fim in (", com as fotos e o vídeo lá.", ". Mande as fotos e o vídeo por lá."):
+        assert " por aqui." in checagens.com_as_fotos_do_site(SITE + fim), fim
+    # Sem a frase do site (ou com o app Uranyx), o texto como veio.
+    for texto in (
+        "Mande lá as fotos do problema.",
+        "Faça pelo app Uranyx ou pelo site uranyx.com.br/sac e mande lá as fotos.",
+    ):
+        assert checagens.com_as_fotos_do_site(texto) == texto
+    # O "lá" da entrega, na frase das fotos ou em outra, não é tocado.
+    for entrega in ("Sim, mandamos lá!", "Com as fotos e o vídeo, dá para mandar lá sim."):
+        lido = checagens.com_as_fotos_do_site(f"{entrega} {SITE}.")
+        assert entrega in lido
+    for entrega in (
+        "; a loja manda lá outro aparelho.",
+        ", a gente envia lá sim.",
+        ", com as fotos e o vídeo, dá para mandar lá sim.",
+    ):
+        assert "por aqui" not in checagens.com_as_fotos_do_site(SITE + entrega), entrega
+    assert checagens.conferir_regiao("Sim, mandamos lá!", [], None)
+
+
+@pytest.mark.parametrize("modo", [MODO_COPILOTO, MODO_AUTO])
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Sentimos muito pelo transtorno! Consegue mandar um vídeo curto e fotos por aqui?",
+        "Qual seria o defeito? Consegue mandar um vídeo?",
+        f"{SITE} ou mande as fotos e o vídeo por aqui mesmo.",
+    ],
+)
+async def test_12_pedir_as_fotos_no_chat_com_o_site_ganha_aviso(texto, modo):
+    """O pedido do dono: do Uranyx na garantia, as fotos não se pedem por aqui. O aviso leva o
+    rascunho ao verificador (automático) ou à pessoa (copiloto); a resposta da equipe de antes,
+    que o banco sugere, também passa por ele."""
+    final = await _completo_com_garantia(
+        texto, modo=modo, cliente=RELATO, garantias=[_do_codigo("loja")], categoria="defeito"
+    )
+    assert checagens.MOTIVO_FOTOS_NO_CHAT_COM_O_SITE in final.avisos, (final.motivos, final.avisos)
+    # Sem o «como_acionar», com outra marca junto ou em outro assunto: nada muda.
+    for garantias, assunto in (
+        ([_garantia("loja")], "defeito"),
+        ([{"status": None, "regra": ferramentas.REGRA_LEGAL}], "defeito"),
+        ([_do_codigo("loja"), {"status": None, "regra": ferramentas.REGRA_LEGAL}], "defeito"),
+        ([_do_codigo("loja")], "item_errado"),
+        ([], "defeito"),
+    ):
+        assert not checagens.conferir_fotos_no_chat(texto, garantias, assunto=assunto)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        f"{SITE_DO_DONO} A equipe analisa e responde por aqui.",
+        "Não mande as fotos por aqui: faça pelo site uranyx.com.br/sac.",
+        "Enquanto o app oferece a devolução, peça a devolução pelo app e anexe lá as fotos.",
+        f"Recebemos as fotos por aqui. {SITE}.",
+        "Qual é o defeito que apareceu?",
+    ],
+)
+def test_12_o_aviso_das_fotos_nao_pega_a_resposta_certa(texto):
+    assert not checagens.conferir_fotos_no_chat(texto, [_do_codigo("loja")], assunto="defeito")
+
+
+def test_12_a_tela_quebrada_nao_vai_ao_site():
+    """A garantia não cobre a tela quebrada: mandar ao site é a mesma oferta do pedir vídeo."""
+    for texto in (SITE_DO_DONO, f"{SITE}.", f"{SITE}, com as fotos e o vídeo lá."):
+        (p,) = checagens.conferir_tela_quebrada(
+            texto, acao="responder", textos_cliente=["a tela trincou, tem garantia?"]
+        )
+        assert p.codigo == checagens.TELA_QUEBRADA, texto
+        assert not checagens.conferir_tela_quebrada(
+            texto, acao="responder", textos_cliente=[RELATO]
+        )
+
+
+@pytest.mark.parametrize(
+    "texto, comprou",
+    [
+        (RELATO, True),
+        ("meu uranyx não liga", True),
+        ("o aparelho veio com defeito", True),
+        ("como aciono a garantia do meu aparelho?", True),
+        ("comprei e se der defeito, como faço?", True),
+        # Antes da compra: o léxico largo (`depois_da_compra`) diz que já comprou.
+        ("tenho uma dúvida, esse celular tem garantia?", False),
+        ("meu celular quebrou, quero comprar esse", False),
+        ("pedi informação ontem, tem garantia?", False),
+        ("se parou de funcionar, como faço com a garantia?", False),
+        ("faz 2 dias que to namorando esse celular", False),
+        ("não comprei ainda, tem garantia?", False),
+    ],
+)
+def test_12_sem_pedido_so_vai_ao_site_quem_ja_comprou(texto, comprou):
+    conversa = SimpleNamespace(canal="chat", pedido_marketplace=None)
+    base = SimpleNamespace(textos_cliente=[texto], ctx=None, recentes=[])
+    assert ferramentas.ja_comprou(conversa, base) is comprou
+
+
+# ── O envio ──
+
+
+@pytest.mark.parametrize(
+    "plataforma, platform",
+    [
+        ("shopee", IntegrationPlatform.SHOPEE),
+        ("ml", IntegrationPlatform.ML),
+        ("tiktok", IntegrationPlatform.TIKTOK),
+    ],
+)
+async def test_12_o_envio_da_ia_aceita_o_site_so_com_a_marca(
+    db: AsyncSession, make_user, plataforma, platform
+):
+    """O aprovado e o automático passam pelo mesmo portão (a origem da IA)."""
+    conversa = await _conversa(db, make_user, plataforma=plataforma, platform=platform)
+
+    async def _rascunho(isencoes: list[str]) -> AtendimentoRascunho:
+        r = AtendimentoRascunho(
+            conversa_id=conversa.id,
+            texto=SITE_DO_DONO,
+            categoria="defeito",
+            status="pendente",
+            precisa_humano=False,
+            validador_ok=True,
+            prompt_versao="ag1",
+            fatos={"agente": {"isencoes": isencoes}},
+        )
+        db.add(r)
+        await db.commit()
+        await db.refresh(r)
+        return r
+
+    async def _envio(texto: str, r: AtendimentoRascunho) -> str:
+        try:
+            return enviar._preparar_texto(texto, conversa=conversa, origem=ORIGEM_IA)
+        except enviar.EnvioRecusado as recusa:
+            return await enviar._texto_com_isencao_do_agente(
+                db, conversa, texto, origem=ORIGEM_IA, rascunho_id=r.id, recusa=recusa
+            )
+
+    marcado = await _rascunho([checagens.ISENCAO_CAMINHO_URANYX])
+    assert await _envio(SITE_DO_DONO, marcado) == SITE_DO_DONO
+    for texto in (
+        SITE_DO_DONO.replace("/sac", "/suporte"),
+        f"{SITE_DO_DONO} Veja também www.exemplo.com.",
+        SITE_DO_DONO.replace("pelo site", "pelo app Uranyx ou pelo site"),
+    ):
+        with pytest.raises(enviar.EnvioRecusado):
+            await _envio(texto, marcado)
+    # O mesmo texto num rascunho do agente sem a marca: barra (um pendente por conversa).
+    marcado.status = RASCUNHO_DESCARTADO
+    await db.commit()
+    with pytest.raises(enviar.EnvioRecusado):
+        await _envio(SITE_DO_DONO, await _rascunho([]))
+
+
+# ── O que a IA lê ──
+
+
+@pytest.mark.parametrize("plataforma", ["shopee", "ml", "tiktok", "amazon", "magalu"])
+def test_12_a_orientacao_e_o_bloco_da_plataforma_mandam_ao_site(plataforma):
+    for assunto in ("garantia", "defeito"):
+        orientacao = prompt.orientacao_do_assunto(assunto, plataforma)
+        assert orientacao and orientacao.endswith(prompt.GARANTIA_URANYX_PELO_SITE), assunto
+    # Só esses dois assuntos.
+    for assunto in prompt.ORIENTACAO:
+        if assunto not in ("garantia", "defeito"):
+            assert "uranyx.com.br/sac" not in (
+                prompt.orientacao_do_assunto(assunto, plataforma) or ""
+            )
+    bloco = prompt.bloco_da_plataforma(plataforma, [])
+    assert bloco.count(prompt.GARANTIA_URANYX_PELO_SITE) == 1
+    # O site só vale com a chave: é o que segura a Amazon, a vencida e o antes da compra.
+    assert "com «como_acionar»" in prompt.GARANTIA_URANYX_PELO_SITE
+
+
+def test_12_a_shopee_e_a_regra_por_cima():
+    shopee = prompt.bloco_da_plataforma("shopee", [])
+    assert "o vídeo ou, com «como_acionar», o site" in shopee
+    assert "o app Uranyx nem outro canal" in shopee
+    garantia = ferramentas.POR_CIMA_DA_REGRA["garantia"]
+    assert "Garantia vencida: pessoa" in garantia and "salvo com «como_acionar»" in garantia
+    defeito = ferramentas.POR_CIMA_DA_REGRA["defeito"]
+    assert "com «como_acionar» na regra do ver_garantia, a garantia se abre pelo site" in defeito
+    assert "sem ele, peça vídeo curto e fotos por aqui" in defeito
+
+
+def test_12_o_verificador_so_aceita_o_site_com_o_como_acionar():
+    sistema = " ".join(verificador.SISTEMA.split())
+    caminho = sistema.split("4. caminho_fora")[1].split("5. revela_dado_interno")[0]
+    assert "quando a GARANTIA das EVIDÊNCIAS traz «como_acionar»" in caminho
+    assert "Sem «como_acionar» esse site marca" in caminho
+    assert "ao SAC da Uranyx também é true" in caminho
+    assert "sem «como_acionar» na GARANTIA das EVIDÊNCIAS, o site uranyx.com.br/sac" in sistema
+    (defeito,) = [f for f in verificador.FRASES_PADRAO_GARANTIA_SHOPEE if "Defeito relatado" in f]
+    assert "com «como_acionar» na GARANTIA" in defeito and "das outras marcas" in defeito

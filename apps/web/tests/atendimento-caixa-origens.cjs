@@ -6,7 +6,7 @@
 //    arquivadas), para onde vai cada loja (conta, rede, site, Zap ou "Sem conta" — nenhuma some), os
 //    e-mails da conta, as caixas do site, o clique e a linha acesa;
 //  - a coluna renderizada (Vue SSR, setup de verdade): os blocos na ordem do Layout, as contas
-//    A–Z por plataforma (A–Z pelo nome, título sem número), as pastas marcadas debaixo da conta com
+//    A–Z por plataforma (A–Z pelo nome, sem título — M-879), as pastas marcadas debaixo da conta com
 //    o nome exato (o asterisco) e 0 quando não tem, sem seta sem e-mail, Redes/Sites/WhatsApp com os
 //    cinzas e o "—" no fim, e o "Sem conta";
 //  - o cabeçalho (Plataforma | Conta | Equipe | Layout | Arquivadas) e o número das arquivadas;
@@ -191,7 +191,7 @@ async function principal() {
     // Para onde vai cada loja: nenhuma some (a do Instagram sem a flag e a da Shopee sem conta vão para "Sem conta").
     const lojas = C.lojasDoResumo(RESUMO)
     assert.equal(lojas.length, RESUMO.lojas.length)
-    const sep = C.separarLojas(lojas, RESUMO, SITES_EMAIL)
+    const sep = C.separarLojas(lojas, RESUMO)
     assert.deepEqual([...sep.porConta.keys()].sort(), ['c-er', 'c-mq'])
     assert.deepEqual([...sep.porRede.keys()], ['r-ig-ch'])
     assert.deepEqual([...sep.porExterno.keys()].sort(), ['site:charlots', 'zap:pn3440'])
@@ -200,9 +200,9 @@ async function principal() {
     assert.equal(total, lojas.length, 'cada loja vai para um lugar só')
 
     // Achados da revisão (13/12): a Amazon só de e-mail ("amazon:vr": o servidor não liga a loja externa) vai para a
-    // conta VR pelo nome; o site sem caixa não engole a loja; a conta com 2 lojas clica na de mais não lidas; o Direct lido acende.
+    // conta VR pelo nome; o site sem linha não engole a loja; a conta com 2 lojas clica na de mais não lidas; o Direct lido acende.
     const amz = { chave: 'ext:amazon:vr', integration_id: '', externo_ref: 'amazon:vr', rede_social_id: '', store_info_id: '', plataforma: 'amazon', conta: 'VR', nao_lidas: 2, aguardando: 0, status: 'ok', motivo: null, apagada: false, parcial: false, direct: 0 }
-    const sepAmz = C.separarLojas([amz], RESUMO, SITES_EMAIL)
+    const sepAmz = C.separarLojas([amz], RESUMO)
     assert.deepEqual([...sepAmz.porConta.keys()], ['c-vr'], 'a Amazon só de e-mail fica debaixo da conta VR')
     assert.equal(sepAmz.semConta.length, 0)
     const porNome = C.contasPeloNome([{ id: 'a', account_name: 'X Y', plataforma: 'ml', arquivada: true }, { id: 'b', account_name: 'xy', plataforma: 'ml', arquivada: false }])
@@ -210,8 +210,8 @@ async function principal() {
     assert.equal(porNome('shopee', 'xy'), null)
     assert.equal(porNome('ml', ''), null)
     const lojaSite = { ...amz, chave: 'ext:site:x', externo_ref: 'site:x', plataforma: 'site', conta: 'x' }
-    const sepSite = C.separarLojas([lojaSite], { ...RESUMO, sites: [] }, [{ site: 'x', externo_ref: 'site:x', nome: 'x', pastas: [], status: 'liga', caixas: [], grupos: {} }])
-    assert.equal(sepSite.semConta.length, 1, 'o site sem caixa e sem linha: a loja vai para Sem conta (não some)')
+    const sepSite = C.separarLojas([lojaSite], { ...RESUMO, sites: [] })
+    assert.equal(sepSite.semConta.length, 1, 'o site sem linha (marca desmarcada): a conversa vai para Sem conta (não some)')
     const soEmail = C.integracoesSoDeEmail([{ integration_id: 'i-ns', store_info_id: null, plataforma: 'shopee', loja: 'JLAS', grupos: { envio: conta(3) } }, POR_LOJA[0]], CONTAS, new Set(['i-mq']))
     assert.deepEqual([...soEmail.entries()].map(([k, v]) => [k, [...v]]), [['c-sh', ['i-ns']]], 'a integração sem chat com e-mail: a conta pelo nome')
     const velha = { ...amz, chave: 'i-old', integration_id: 'i-old', externo_ref: '', plataforma: 'ml', nao_lidas: 1 }
@@ -234,10 +234,10 @@ async function principal() {
     assert.equal(C.temEmailNasPastas(POR_LOJA[2], PASTAS), false, 'sem e-mail nas pastas marcadas: sem seta')
     assert.equal(C.temEmailNasPastas(soma, []), false, 'nenhuma pasta marcada: nenhuma seta')
 
-    // As caixas do site vão na linha sac@ dele; o site só de e-mail sem linha vira linha no fim.
+    // As caixas do site vão na linha sac@ dele; o site sem marca marcada (aqui, a 7buyers) fica de fora
+    // (M-873; os casos dela com a marca marcada estão em atendimento-caixa-sites-m873.cjs).
     const cx = C.caixasDosSites(RESUMO.sites, SITES_EMAIL)
-    assert.equal(RESUMO.sites[[...cx.naLinha.keys()][0]].email, 'sac@charlots.com.br')
-    assert.deepEqual(cx.semLinha.map((s) => s.site), ['7buyers'])
+    assert.deepEqual([...cx].map(([i, s]) => [RESUMO.sites[i].email, s.site]), [['sac@charlots.com.br', 'charlots']])
 
     // O clique filtra como hoje (e nunca corta a coluna); a linha acesa.
     const f = C.filtrosDoAlvo(filtros({ plataforma_topo: 'ml' }), { integration_id: 'i-mq', plataforma: 'ml' })
@@ -260,11 +260,9 @@ async function principal() {
     let html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base())
     // Os blocos na ordem do Layout, com os títulos.
     assert.ok(crescente(ordemDe(html, ['data-bloco="contas"', 'data-bloco="redes"', 'data-bloco="sites"', 'data-bloco="whatsapp"'])))
-    // Plataformas A–Z pelo nome (Amazon, Mercado Livre, Shopee), contas A–Z, título sem número.
-    assert.ok(crescente(ordemDe(html, ['data-grupo="amazon"', 'data-grupo="ml"', 'data-grupo="shopee"', 'data-grupo="sem_conta"'])))
-    const ml = html.slice(html.indexOf('data-grupo="ml"'), html.indexOf('data-grupo="shopee"'))
-    assert.ok(crescente(ordemDe(ml, ['>atlas<', '>marquezini<'])))
-    assert.doesNotMatch(ml.slice(0, ml.indexOf('</button>')), /tabular-nums/, 'o título do grupo não tem número')
+    // Plataformas A–Z pelo nome (Amazon, Mercado Livre, Shopee), contas A–Z, sem o título da plataforma (M-879).
+    assert.ok(crescente(ordemDe(html, ['conta:c-am-at', 'conta:c-vr', 'conta:c-at', 'conta:c-mq', 'conta:c-sh'].map((c) => `data-linha="${c}"`).concat('data-grupo="sem_conta"'))))
+    assert.deepEqual([...html.matchAll(/data-grupo="([^"]*)"/g)].map((m) => m[1]), ['sem_conta'], 'título só o do "Sem conta"')
     // Arquivadas desligado: jlas2 e eron (arquivadas) não aparecem; nada de ML Eroon fora da conta.
     assert.doesNotMatch(html, />jlas2</)
     assert.doesNotMatch(html, />eron</)
@@ -284,8 +282,9 @@ async function principal() {
     assert.match(sem, /Órfã/)
     // A integração sem chat com e-mail vai para a conta dela (pelo nome), não para "Sem conta".
     html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: ['conta:c-sh'], emails: [...POR_LOJA, { integration_id: 'i-ns', store_info_id: null, plataforma: 'shopee', loja: 'JLAS', alias: 'na_ponte', emails_30d: 3, grupos: { envio: conta(3) } }] }))
-    const linhaSh = html.slice(html.indexOf('data-linha="conta:c-sh"'), html.indexOf('data-linha="conta:c-sh"') + 1500)
-    assert.match(linhaSh, /data-icone="ChevronRight"/, 'a conta jlas da Shopee (sem chat) abre os e-mails da integração dela')
+    // A setinha DENTRO do botão da linha (antes do 1º </button>), no lugar da seta das outras (M-895).
+    const linhaSh = html.slice(html.indexOf('data-linha="conta:c-sh"'))
+    assert.match(linhaSh.slice(0, linhaSh.indexOf('</button>')), /<span class="absolute right-0\.5 [^"]*" aria-hidden="true"><i data-icone="ChevronRight"/, 'a conta jlas da Shopee (sem chat) abre os e-mails da integração dela')
     const pastasSh = html.slice(html.indexOf('data-emails-loja="conta:c-sh"'))
     assert.ok(html.includes('data-emails-loja="conta:c-sh"'))
     assert.deepEqual([...pastasSh.matchAll(/data-email-numero[^>]*>([^<]*)</g)].map((m) => m[1]).slice(0, 4), ['0', '0', '3', '0'])
@@ -310,9 +309,12 @@ async function principal() {
     assert.match(redes.slice(redes.indexOf('rede:m-ch:youtube')), /^[^]*?data-cinza/)
     assert.doesNotMatch(redes, /locagil/)
     assert.match(redes, /src="\/api\/publico\/rede\/ig\/simbolo\?v=1"/, 'o símbolo do cadastro de redes')
-    // SITES: um e-mail por linha A–Z; a sac@ da charlots com a seta das caixas do site; o 7buyers só de e-mail no fim.
+    // SITES (M-873): uma linha por marca marcada, A–Z; abertas, os e-mails dela embaixo. A 7buyers, sem a
+    // marca marcada, não aparece. A sac@ da charlots com a seta das caixas do site.
+    html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: ['site-marca:m-ch', 'site-marca:m-ur'] }))
     const sites = html.slice(html.indexOf('data-bloco="sites"'), html.indexOf('data-bloco="whatsapp"'))
-    assert.ok(crescente(ordemDe(sites, ['admin@uranyx.com.br', 'sac@charlots.com.br', 'sac@poofy.com.br', 'sac@uranyx.com.br', '>7buyers<'])))
+    assert.ok(crescente(ordemDe(sites, ['>charlots<', '>sac@charlots.com.br<', '>sac@poofy.com.br<', '>uranyx<', '>admin@uranyx.com.br<', '>sac@uranyx.com.br<'])))
+    assert.doesNotMatch(sites, /7buyers/)
     assert.match(sites, /data-ampliar-emails="site:sac@charlots.com.br"/)
     assert.match(sites, /data-linha="site:sac@poofy.com.br"[^>]*>[^]*?data-cinza/)
     assert.doesNotMatch(sites, /assessoriaempresa/)
@@ -343,6 +345,59 @@ async function principal() {
     assert.match(html, />marquezini</)
     assert.doesNotMatch(html, /data-linha="conta:c-at"/)
     assert.match(html, /data-bloco="whatsapp"/)
+
+    // OS VERMELHOS NUMA COLUNA SÓ (M-895): toda linha guarda o lugar da setinha e o vermelho fica numa vaga fixa.
+    const abertos = ['site-marca:m-ch', 'site-marca:m-ur']
+    html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: abertos }))
+    // A classe do botão da linha (e do "Todas").
+    const classes = (h, marca) => {
+      const ini = marca === 'todas' ? h.lastIndexOf('<button', h.indexOf('data-lojas-todas')) : h.indexOf('<button', h.indexOf(`data-linha="${marca}"`))
+      return h.slice(ini, h.indexOf('>', ini)).match(/class="([^"]*)"/)[1].split(' ')
+    }
+    const UMA_DE_CADA = ['todas', 'conta:c-vr', 'conta:c-mq', 'rede:m-7b:instagram', 'site-marca:m-ch', 'site:sac@poofy.com.br', 'zap:19988840005', 'sem:i-sem']
+    for (const m of UMA_DE_CADA) assert.ok(classes(html, m).includes('pr-7'), `${m}: o lugar da setinha`)
+    // O vermelho (a pílula de hoje) dentro da vaga: a tag de antes dela é a vaga.
+    const vagaDe = (h, linha, attr) => {
+      const l = h.slice(h.indexOf(`data-linha="${linha}"`))
+      const ate = l.slice(0, l.indexOf(attr))
+      return [...ate.matchAll(/<span class="([^"]*)"/g)].at(-2)[1].split(' ')
+    }
+    for (const [linha, attr] of [['conta:c-mq', 'data-numero'], ['site:sac@charlots.com.br', 'data-numero'], ['site:sac@charlots.com.br', 'data-site-nao-lidas']]) {
+      const vaga = vagaDe(html, linha, attr)
+      for (const c of ['w-7', 'justify-center', 'shrink-0']) assert.ok(vaga.includes(c), `${linha} ${attr}: vaga com ${c}`)
+    }
+    const todas = html.slice(html.indexOf('data-lojas-todas'), html.indexOf('</button>', html.indexOf('data-lojas-todas')))
+    assert.match(todas, /<span class="[^"]*\bjustify-center\b[^"]*\bw-7\b[^"]*"><span class="[^"]*bg-red-500/)
+    // Com os dois (sac@charlots: 1 e-mail + 2 do chat), a bolinha do site vem antes do número.
+    const sacCh = html.slice(html.indexOf('data-linha="site:sac@charlots.com.br"'))
+    assert.ok(sacCh.indexOf('data-site-nao-lidas') < sacCh.indexOf('data-numero'))
+    assert.match(sacCh, /^[^]*?data-site-nao-lidas[^>]*>1<[^]*?data-numero[^>]*>2</)
+    // O aviso vem antes da bolinha e do número; sem vermelho, ele fica na vaga do número.
+    const comAviso = (status) => renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: abertos, resumo: { ...RESUMO, lojas: RESUMO.lojas.map((l) => (['i-mq', 'i-sem'].includes(l.integration_id) || l.externo_ref === 'site:charlots' ? { ...l, status_canal: status, nao_lidas_duoke: l.integration_id === 'i-sem' ? 0 : l.nao_lidas_duoke } : l)) } }))
+    const ate = (h, linha) => { const l = h.slice(h.indexOf(`data-linha="${linha}"`)); return l.slice(0, l.indexOf('</button>')) }
+    const aviso = (trecho) => /<span class="([^"]*)"><i [^>]*data-icone="(?:Lock|Unplug|TriangleAlert)"/.exec(trecho)
+    const parada = await comAviso('parado')
+    for (const [linha, naVaga] of [['conta:c-mq', true], ['sem:i-sem', true], ['site:sac@charlots.com.br', false]]) {
+      const trecho = ate(parada, linha)
+      const a = aviso(trecho)
+      assert.ok(a, `${linha}: leitura parada, com o ícone`)
+      assert.equal(a[1].split(' ').includes('w-7'), naVaga, `${linha}: o aviso ${naVaga ? 'na vaga do número' : 'ao lado da bolinha do site'}`)
+      assert.doesNotMatch(trecho, /data-numero/, 'parada: sem número, como antes')
+      if (!naVaga) assert.ok(a.index < trecho.indexOf('data-site-nao-lidas'), 'o aviso antes da bolinha do site')
+    }
+    // Um canal da conta sem ler (o triângulo): com número, ao lado dele; sem número, na vaga dele.
+    for (const n of [3, 0]) {
+      const h = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ resumo: { ...RESUMO, canais: ['ok', 'erro'].map((status) => ({ integration_id: 'i-mq', plataforma: 'ml', conta: 'Marquezini', status })), lojas: RESUMO.lojas.map((l) => (l.integration_id === 'i-mq' ? { ...l, nao_lidas_duoke: n } : l)) } }))
+      const trecho = ate(h, 'conta:c-mq')
+      const a = aviso(trecho)
+      assert.ok(a, 'o triângulo')
+      assert.equal(a[1].split(' ').includes('w-7'), n === 0)
+      if (n) assert.ok(a.index < trecho.indexOf('data-numero'))
+    }
+    // Recolhida: nada de lugar guardado nem de vaga, como antes.
+    const recolhida = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ recolhida: true }))
+    assert.doesNotMatch(recolhida, /\bpr-7\b|\bw-7\b/)
+    assert.match(recolhida, /data-numero[^>]*>3</)
   }
 
   // ------------------------------------------------ o cabeçalho
@@ -412,6 +467,12 @@ async function principal() {
     assert.match(pagina, /<AtendimentoCaixaOrigens\s+v-if="caixaPorOrigem"/)
     assert.match(pagina, /<\/?AtendimentoCaixaOrigens[\s\S]*?@abrir-email="abrirEmailDaBarra"\s+\/>\s+<!-- os e-mails de cada loja \(27\/10\/2026\): só na Caixa -->\s+<AtendimentoLojas\s[^>]*?@abrir-email="abrirEmailDaBarra"\s+v-else\s*\/>/, 'a barra de hoje só sem o /resumo novo')
     assert.match(pagina, /<AtendimentoFiltroPlataforma v-if="naCaixa" [^>]*:class="caixaPorOrigem \? 'lg:hidden' : ''" \/>/, 'sai o PLATAFORMA [Todas] onde a coluna aparece')
+    // M-893: o Atualizar logo depois do Arquivadas (e do menu PLATAFORMA do celular), fora do que só aparece no computador.
+    const tpl = parse(pagina, { filename: 'atendimento.vue' }).descriptor.template.content
+    const soNoComputador = tpl.slice(tpl.indexOf('<div v-if="caixaPorOrigem" class="hidden lg:block">'))
+    assert.ok(crescente(ordemDe(tpl, ['<AtendimentoCaixaFiltros', '<AtendimentoFiltroPlataforma', 'data-acao="caixa-atualizar"'])))
+    assert.doesNotMatch(soNoComputador.slice(0, soNoComputador.indexOf('</div>')), /caixa-atualizar/)
+    assert.match(tpl, /'lg:hidden' : ''" \/>\s*<!--[^>]*-->\s*<button type="button" class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="caixa-atualizar"/, 'nada entre os dois')
     const filtrosFonte = fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoCaixaFiltros.vue'), 'utf8')
     assert.match(filtrosFonte, /api<unknown>\('\/api\/redes-sociais-cadastro'\)/, 'o Filtrar das Redes lê o cadastro de redes')
     assert.match(filtrosFonte, /if \(pediuCadastro \|\| !\(r\.value\?\.redes \|\| \[\]\)\.length\) return/, 'só quem tem o bloco (administrador) pergunta, uma vez')

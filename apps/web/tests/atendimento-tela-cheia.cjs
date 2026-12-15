@@ -3,8 +3,8 @@
 // tela cheia (03/11/2026) tirava o menu lateral, a barra do topo e o título, e as abas viravam uma
 // barra de ícones com os contadores; entrava pelo botão "Tela cheia" ou por Ctrl+Shift+F e o
 // navegador lembrava. Agora:
-//  - o cabeçalho tem só o título "Atendimento" e o atualizar (sem "Tela cheia" e sem o botão da
-//    tela inteira do navegador);
+//  - o cabeçalho tem só o título "Atendimento" (sem "Tela cheia" e sem o botão da tela inteira do
+//    navegador; o atualizar foi para a barra da Caixa na M-893);
 //  - nada da página liga o `useTelaCheia` (o layout segue lendo, sempre desligado) nem lê a escolha
 //    guardada (`davinci.atendimento.telaCheia`); sem o atalho e sem a barra de ícones;
 //  - a Caixa continua indo até o fim da janela (a altura medida abaixo do topo).
@@ -24,16 +24,14 @@ assert.deepEqual(compileTemplate({ source: tpl, filename: 'atendimento.vue', id:
 const setup = semComentarios(descriptor.scriptSetup.content)
 const template = semComentarios(tpl)
 
-// ------------------------------------------------ o cabeçalho: só o título e o atualizar
+// ------------------------------------------------ o cabeçalho: só o título (o atualizar saiu na M-893)
 {
-  const cabecalho = (/<PageHeader[\s\S]*?<\/PageHeader>/.exec(template) || [''])[0]
-  assert.ok(cabecalho, 'o cabeçalho está na página')
-  assert.match(cabecalho, /<PageHeader title="Atendimento">/, 'só o título, sem o subtítulo')
-  assert.doesNotMatch(cabecalho, /description=|subtitle=/)
-  const botoes = [...cabecalho.matchAll(/<Button\b/g)]
-  assert.equal(botoes.length, 1, 'um botão só: o atualizar')
-  assert.match(cabecalho, /<RotateCcw\b/)
-  assert.doesNotMatch(cabecalho, /Tela cheia|Maximize|Minimize|Expand|Shrink/)
+  assert.match(template, /<PageHeader title="Atendimento" \/>/, 'só o título, sem o subtítulo nem botão')
+  assert.equal((template.match(/<PageHeader\b/g) || []).length, 1)
+  assert.doesNotMatch(template, /<\/PageHeader>|<RotateCcw\b/)
+  // Entre o título e as abas (o topo de todas as abas), nenhum botão de atualizar.
+  const topo = template.slice(template.indexOf('<PageHeader'), template.indexOf('v-if="naCaixa"'))
+  assert.doesNotMatch(topo, /<Button\b|RefreshCw|[Aa]tualizar/)
 }
 
 // ------------------------------------------------ nada da tela cheia na página

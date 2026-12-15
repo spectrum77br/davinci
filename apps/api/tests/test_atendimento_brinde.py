@@ -320,6 +320,10 @@ def test_us_nunca_e_o_brinde():
     assert brinde.skus_candidatos("airtag", "sp") == ["a019.sp", "a019.cd"]
     assert brinde.skus_candidatos("airtag", "cd") == ["a019.cd"]
     assert brinde.skus_candidatos("chaveiro", "sp") == ["a075"]
+    # M-881: case, fone e relógio têm lotes como o AirTag (só o caminho de reserva usa).
+    assert brinde.skus_candidatos("fone", "sp") == ["a003.sp", "a003.cd"]
+    assert brinde.skus_candidatos("case", None) == ["a018.cd"]
+    assert brinde.skus_candidatos("relogio", "us") == ["a004.cd"]
 
 
 def test_compensa_o_desconto_e_recusa_percentual():
@@ -994,7 +998,7 @@ async def test_rota_escopo_e_lista(db, client, make_user, auth_as, monkeypatch):
     r = await client.get(f"{URL}/pendentes")
     item = r.json()["pendentes"][0]
     assert r.json()["total"] == 1
-    assert item["pedido"] == PEDIDO and item["tipo"] == "airtag" and item["rotulo"] == "AirTag"
+    assert item["pedido"] == PEDIDO and item["tipo"] == "airtag" and item["rotulo"] == "Uranyx Tag"
     assert item["sku_sugerido"] == "a019.sp" and item["pode_adicionar"] is True
     assert item["conversa_id"] == str(c.id) and item["numero_bling"] == NUMERO
     assert item["loja"] == "kfa" and item["horas_restantes"] <= 11.1

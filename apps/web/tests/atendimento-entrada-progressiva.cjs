@@ -42,6 +42,7 @@ function mount({ tab, conversation, saved, intercept } = {}) {
     podeCosturar: () => true, registrarCategorias: () => {}, tituloLeituraParada: () => '',
     useRelogio: () => Vue.ref(0), usePollingVisivel: () => ({ marcar: () => {} }),
     vemDepoisNaLista: () => true,
+    plataformasDoCadastro: () => [{ codigo: 'ml' }, { codigo: 'shopee' }],
   }
   const filter = { GRUPOS_CAIXA: [], plataformasDoValor: (v) => v ? v.split(',') : [], topoDoValor: (v) => v }
   const requiring = (name) => {
@@ -52,7 +53,8 @@ function mount({ tab, conversation, saved, intercept } = {}) {
     // As caixas dos sites (27/10/2026): só as funções que a página usa.
     if (name.includes('AtendimentoLojas.vue')) return { emailsDoSite: (s) => ({ ...s }), gruposDoSite: () => [], sitesSemANaoLida: (s) => s }
     // A Caixa por origem (M-860, 13/12/2026): o /resumo daqui não traz `contas` (a barra de hoje).
-    if (name.includes('AtendimentoCaixaOrigens.vue')) return { temCaixaPorOrigem: (r) => Array.isArray(r?.contas) }
+    // M-879: sem conta no /resumo não há opção no botão Plataforma, e o filtro dele é vazio ("Todas" = sem filtro).
+    if (name.includes('AtendimentoCaixaOrigens.vue')) return { temCaixaPorOrigem: (r) => Array.isArray(r?.contas), filtroDasConversas: () => '', ehTodas: () => false, filtrosDeTodas: (f) => f }
     if (name.includes('useCaixaOrigens')) return { useCaixaOrigens: () => ({ layout: Vue.ref({ ocultos: [], filtros: {}, arquivadas: false }), ordem: { lista: Vue.ref([]) }, blocos: Vue.computed(() => []) }) }
     return require(name)
   }

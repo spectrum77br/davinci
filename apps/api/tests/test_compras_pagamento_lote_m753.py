@@ -6,6 +6,9 @@ Adicional 12: realizado R$ 59.359,92, US$ 8.865,00, frete US$ 1.595,70) e o EL06
 %, realizado 0,00, 2 produtos, 2.045 peças). O Estoque (a Entrada das peças) é o da M-739 e tem os
 testes dele (test_compras_fechar_lote_m739): aqui ele responde "entra" sem rede e as Entradas não
 são lançadas.
+
+M-875 (14/12/2026, pedido do dono): com Planilha de frete o Fornecedor não é obrigatório; na
+Contas › Pagar (e no lote sem Frete %, que vai sempre para ela) continua.
 """
 
 # ruff: noqa: S608
@@ -395,6 +398,85 @@ async def test_ag299_planilha_de_frete_nada_mais_muda(client, auth_as, cena, db)
     assert len(await _contas(db)) == 1
 
 
+async def test_planilha_de_frete_fecha_sem_fornecedor(client, auth_as, cena, db):
+    """M-875: 'frete' sem Fornecedor (ausente, null ou vazio) fecha; nada vai para a Contas e o
+    frete segue no Saldo a pagar da aba Frete, como com Fornecedor."""
+    auth_as(cena.compras)
+    casos = ({"destino": "frete"}, {"fornecedor_id": None, "destino": "frete"},
+             {"fornecedor_id": "", "destino": "frete"}, {"fornecedor_id": " ", "destino": "frete"})
+    for n, pagamento in enumerate(casos):
+        lote = await cena.lote(
+            f"AG300-{n}", "celular", ((f"dg30{n}.ci", 156, "10.00"),), transportadora="king",
+            frete_pct=Decimal("0.14"),
+        )
+        r = await _fechar(client, lote, pagamento)
+        assert r.status_code == 200, (pagamento, r.text)
+        corpo = r.json()
+        assert (corpo["fechamento"], corpo["pagamento_destino"]) == (HOJE, "frete")
+        assert (corpo["fornecedor_id"], corpo["fornecedor"]) == (None, None)
+        row = await _lote(db, lote)
+        assert (row.fornecedor_id, row.pagamento_destino) == (None, "frete")
+    assert await _contas(db) == []
+    frete = (await client.get(f"{API}/frete", params={"categoria": "celular"})).json()
+    assert {x["lote_nome"] for x in frete["rows"]} == {f"AG300-{n}" for n in range(len(casos))}
+    assert Decimal(frete["saldo_a_pagar"]) == Decimal("218.40") * len(casos)  # 14% de US$ 1.560,00
+    # O Fornecedor continua podendo ser posto depois, no painel.
+    r = await client.patch(f"{API}/lotes/{lote.id}", json={"fornecedor_id": str(cena.zeta.id)})
+    assert (r.status_code, r.json()["fornecedor"]) == (200, "zeta importados")
+
+
+async def test_planilha_sem_fornecedor_nao_apaga_o_do_lote(client, auth_as, cena, db):
+    """M-875: o Fornecedor que o lote já tinha (do painel) fica como está quando a Planilha de frete
+    fecha sem um; vindo um válido, ele é gravado."""
+    lote = await cena.ag299()
+    auth_as(cena.compras)
+    url = f"{API}/lotes/{lote.id}"
+    assert (
+        await client.patch(url, json={"fornecedor_id": str(cena.king.id)})
+    ).status_code == 200
+    r = await _fechar(client, lote, {"fornecedor_id": None, "destino": "frete"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["pagamento_destino"], r.json()["fornecedor"]) == ("frete", "King Trading")
+    assert (await _lote(db, lote)).fornecedor_id == cena.king.id
+    # Reaberto e fechado com outro: grava o outro.
+    assert (await client.patch(url, json={"fechamento": None})).status_code == 200
+    r = await _fechar(client, lote, {"fornecedor_id": str(cena.zeta.id), "destino": "frete"})
+    assert (r.status_code, r.json()["fornecedor"]) == (200, "zeta importados")
+    assert (await _lote(db, lote)).fornecedor_id == cena.zeta.id
+    assert await _contas(db) == []
+
+
+async def test_contas_pagar_continua_pedindo_o_fornecedor(client, auth_as, cena, db):
+    """M-875: na Contas (escolhida, ou o lote sem Frete %) o Fornecedor é obrigatório, mesmo que o
+    lote já tenha um no painel: é ele quem recebe, e vem no pedido. Nada é gravado."""
+    ag299 = await cena.ag299()
+    sem_frete = await cena.lote(
+        "ML30", "mala", (("b057.24", 5, None),), realizado=Decimal("500"), frete_pct=Decimal("0")
+    )
+    auth_as(cena.compras)
+    for lote in (ag299, sem_frete):
+        r = await client.patch(
+            f"{API}/lotes/{lote.id}", json={"fornecedor_id": str(cena.king.id)}
+        )
+        assert r.status_code == 200, r.text
+    prazo = {"parcelas": 1, "vencimento": HOJE}
+    casos = (
+        (ag299, {"destino": "contas", "prazo": prazo}),
+        (ag299, {"fornecedor_id": None, "destino": "contas", "prazo": prazo}),
+        (ag299, {"fornecedor_id": "x", "destino": "contas", "prazo": prazo}),
+        (sem_frete, {"destino": "contas", "prazo": prazo}),
+        (sem_frete, {"fornecedor_id": "", "prazo": prazo}),  # sem destino: vai para a Contas
+    )
+    for lote, pagamento in casos:
+        r = await _fechar(client, lote, pagamento)
+        assert (r.status_code, r.json()["detail"]) == (
+            400,
+            {"code": "fornecedor", "message": "Escolha o fornecedor do lote."},
+        ), pagamento
+    await _nada_gravado(db, ag299)
+    await _nada_gravado(db, sem_frete)
+
+
 async def test_el06_sem_realizado_e_recusado_e_nada_e_gravado(client, auth_as, cena, db):
     lote = await cena.el06()
     auth_as(cena.compras)
@@ -446,7 +528,12 @@ async def test_recusas_do_pagamento_nada_gravado(client, auth_as, cena, db):
     casos = (
         (lote, ..., "fornecedor", "Escolha o fornecedor do lote."),
         (lote, None, "fornecedor", "Escolha o fornecedor do lote."),
-        (lote, {"destino": "frete"}, "fornecedor", "Escolha o fornecedor do lote."),
+        # M-875: em 'frete' o Fornecedor é opcional; preenchido errado continua recusado. Sem
+        # Fornecedor e sem destino, a 1ª pergunta é o destino.
+        (lote, {}, "destino",
+         "O lote tem Frete %: escolha Planilha de frete ou Contas › Pagar."),
+        (sem_frete, {"destino": "frete"}, "destino",
+         "O lote não tem Frete %: o pagamento vai para Contas › Pagar."),
         (lote, {"fornecedor_id": "x", "destino": "frete"}, "fornecedor",
          "Escolha o fornecedor do lote."),
         (lote, {"fornecedor_id": str(cena.cliente.id), "destino": "frete"}, "fornecedor",
@@ -695,6 +782,10 @@ async def test_regras_puras():
     assert not svc.tem_frete(None)
     assert svc.departamento("celular") == "Celular"
     assert svc.origem_do_lote("abc") == "importacao_lote:abc"
+    # M-875: 'frete' não pede o Fornecedor nem o Valor realizado.
+    assert svc.conferir({"destino": "frete"}, Decimal("0.14"), Decimal("0")) == svc.Pagamento(
+        None, "frete"
+    )
     p = svc.conferir(
         {"fornecedor_id": "00000000-0000-0000-0000-000000000001", "destino": "CONTAS ",
          "prazo": {"parcelas": 2, "vencimento": "2027-01-31"}},

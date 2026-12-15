@@ -2505,11 +2505,11 @@ async function principal() {
     const falha = montar('../components/AtendimentoEmailVenda.vue', { conversaId: 'p3', sinal: 1 }, { respostas: { '/api/atendimento/email/conversas/p3/emails-da-venda': new Error('500') } })
     await falha.montar()
     assert.match(await falha.html(), /Não consegui ler os e-mails da venda agora\./)
-    // O painel: o bloco só com e-mail, antes das Observações do Bling; a conversa passa o sinal.
+    // O painel: o bloco só com e-mail, no fim da aba Pedido (M-886); a conversa passa o sinal.
     const pedidoTpl = sfc('../components/AtendimentoPedido.vue').descriptor.template.content
     assert.match(pedidoTpl, /<AtendimentoEmailVenda v-if="conversa.email && emailsSinal" :conversa-id="conversa\.id" :sinal="emailsSinal" \/>/)
-    assert.ok(pedidoTpl.indexOf('<AtendimentoEmailVenda') < pedidoTpl.indexOf('OBSERVAÇÕES DO BLING'))
-    assert.match(sfc('../components/AtendimentoPedido.vue').descriptor.scriptSetup.content, /emailsSinal\?: number[\s\S]*?garantiaAcesso: null, emailsSinal: 0,/)
+    assert.ok(pedidoTpl.indexOf('<AtendimentoEmailVenda') > pedidoTpl.indexOf('data-ficha-pedido') && pedidoTpl.indexOf('<AtendimentoEmailVenda') < pedidoTpl.indexOf('<!-- ═══ PRODUTO ═══ -->'))
+    assert.match(sfc('../components/AtendimentoPedido.vue').descriptor.scriptSetup.content, /emailsSinal\?: number[\s\S]*?emailsSinal: 0,/)
     const conversaSfc = sfc('../components/AtendimentoConversa.vue').descriptor
     assert.match(conversaSfc.scriptSetup.content, /const emailsSinal = computed\(\(\) => sinalDeEmails\(abasDados\.value, detalhe\.value\?\.mensagens\)\)/)
     assert.match(conversaSfc.template.content, /<AtendimentoPedido[\s\S]*?:emails-sinal="emailsSinal"/)

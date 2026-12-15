@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 from app.config import get_settings
 from app.models import (
@@ -53,6 +53,7 @@ from tests.test_atendimento_brinde import (  # noqa: F401 — a fixture _chave_d
     _notas,
 )
 from tests.test_atendimento_brinde_auto import RedisFalso
+from tests.test_margem_relida_na_hora_m889 import REFRESH_DE_VERDADE, funcao_da_margem, retrato
 
 MIGRATION = Path(__file__).resolve().parents[1] / "alembic/versions/0613_pedido_item_local.py"
 TAGS = [".cd", ".ci", ".dv", ".pi", ".ra", ".sp"]
@@ -116,9 +117,15 @@ def _leitura(saldos: dict[str, int] | None = None, *, completa=True, ligada=True
 @pytest.fixture(autouse=True)
 def _ambiente(monkeypatch):
     monkeypatch.setattr(painel, "invalidar_observacoes", _nop)
-    monkeypatch.setattr(brinde.verificar_margem, "refresh_silent", _nop)
+    retratos: list = []
+
+    async def _retrato(session, **kw):
+        retratos.append(kw)
+
+    monkeypatch.setattr(brinde.verificar_margem, "refresh_silent", _retrato)
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", "")
     assert brinde._pelo_bling() is False  # o de fábrica
+    return retratos
 
 
 def _estoque(monkeypatch, leitura):
@@ -232,6 +239,40 @@ async def test_brinde_entra_so_com_o_numero_sem_put(db, make_user, monkeypatch):
     assert any("a019 (automático" in n for n in notas) and not any("a019." in n for n in notas)
     linha = await _estado(db, integ_id)
     assert linha.estado == "adicionado" and linha.sku == "a019" and linha.erro is None
+
+
+@pytest.mark.parametrize("por_clique", [False, True])
+async def test_o_brinde_refaz_o_retrato_da_margem_por_inteiro(
+    db, make_user, monkeypatch, _ambiente, por_clique
+):
+    """M-889: o automático e o do clique relêem também o pedido que já tem linha decidida."""
+    dono, integ, _ = await _cenario(db, make_user, itens=(("dg057+a001", 1),))
+    _ligar(monkeypatch, BlingSoLeitura(_sem_armazem()))
+    _estoque(monkeypatch, _leitura())
+    r = await brinde.adicionar(db, integ.id, PEDIDO, dono if por_clique else None)
+    assert r["ok"] is True
+    assert _ambiente == [{"pedido_bling": NUMERO, "forcar": True}]
+
+
+async def test_o_brinde_aparece_na_margem_na_hora(db, make_user, monkeypatch):
+    """M-889, com a releitura de verdade: no pedido já Aprovado por pessoa, a linha do brinde está
+    na Margem assim que ele entra, Aprovada; a outra guarda a decisão dela."""
+    dono, integ, _ = await _cenario(db, make_user, itens=(("dg057+a001", 1),))
+    integ_id, dono_id = integ.id, dono.id
+    await db.execute(update(BlingOrder).values(status="Aprovado", aprovado_por=dono_id))
+    await db.commit()
+    _ligar(monkeypatch, BlingSoLeitura(_sem_armazem()))
+    _estoque(monkeypatch, _leitura())
+    monkeypatch.setattr(brinde.verificar_margem, "refresh_silent", REFRESH_DE_VERDADE)
+    async with funcao_da_margem(db):
+        await brinde.verificar_margem.refresh_for_pedido(db, NUMERO, forcar=True)
+        assert set(await retrato(db, NUMERO)) == {"dg057+a001"}
+        assert (await brinde.adicionar(db, integ_id, PEDIDO, None))["ok"] is True
+        agora = await retrato(db, NUMERO)
+    assert {sku: x[1:] for sku, x in agora.items()} == {
+        "dg057+a001": ("Aprovado", dono_id),
+        "a019": ("Aprovado", dono_id),
+    }
 
 
 async def test_espelho_mantem_o_brinde_nas_leituras_seguintes(db, make_user, monkeypatch):

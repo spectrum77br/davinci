@@ -35,16 +35,11 @@ def numero_valido(numero: str) -> str:
     return numero
 
 
-@router.get("/{numero}/frete")
-async def frete_da_plataforma(
-    numero: str,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_erp_pedidos)],
-) -> dict:
-    """`{"numero": "310854", "frete_plataforma": 135.75}`; sem linha na Conciliação ou sem cálculo,
-    `null` (a tela mostra "—"). Um pedido em duas contas (não acontece hoje: 0 em 29/11/2026)
-    usa a linha com frete calculado, a mais recente."""
-    numero = numero_valido(numero)
+async def frete_da_conciliacao(session: AsyncSession, numero: str) -> float | None:
+    """O Frete da plataforma do pedido (o `venda_frete` da Conciliação), em reais; None sem linha ou
+    sem cálculo. Um pedido em duas contas (não acontece hoje: 0 em 29/11/2026) usa a linha com
+    frete calculado, a mais recente. Quem lê: a rota daqui e a ficha da Caixa do Atendimento
+    (services/atendimento/ficha_pedido.py, M-882)."""
     frete = (
         await session.execute(
             select(ConciliacaoPedido.venda_frete)
@@ -56,4 +51,16 @@ async def frete_da_plataforma(
             .limit(1)
         )
     ).scalar_one_or_none()
-    return {"numero": numero, "frete_plataforma": None if frete is None else float(frete)}
+    return None if frete is None else float(frete)
+
+
+@router.get("/{numero}/frete")
+async def frete_da_plataforma(
+    numero: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(require_erp_pedidos)],
+) -> dict:
+    """`{"numero": "310854", "frete_plataforma": 135.75}`; sem linha na Conciliação ou sem cálculo,
+    `null` (a tela mostra "—")."""
+    numero = numero_valido(numero)
+    return {"numero": numero, "frete_plataforma": await frete_da_conciliacao(session, numero)}

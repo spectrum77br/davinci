@@ -1231,7 +1231,7 @@ function pvCell(c,s,key){
    // trocava a tela pela ficha "Pedido de venda" de tela cheia (store-sales.js), que deixou de abrir por aqui.
    const buyer=s.buyer?esc(s.buyer):pvDash;
    if(pvConsulta()&&!pvConsultaAltera(s))return `<td${pvTip(s.buyer)}>${buyer}</td>`;
-   return `<td><button type="button" class="pv-link pv-cliente" data-pv-resumo="${esc(key)}" title="${esc(`${s.buyer?`${s.buyer} — clique`:'Clique'} para ver ${pvConsulta()?'os produtos':'o resumo'} do pedido`)}">${buyer}</button></td>`;
+   return `<td><button type="button" class="pv-link pv-cliente" data-pv-resumo="${esc(key)}" title="${esc(`${s.buyer?`${s.buyer} — clique`:'Clique'} para ver o resumo do pedido`)}">${buyer}</button></td>`;
   }
   case 'total':return `<td class="pv-right">${pvMoney(s.total)}</td>`;
   // M-696: o Valor do conserto (1.234,56), com a classe e o alinhamento do Total; sem valor, "—".
@@ -1349,7 +1349,7 @@ function pvRow(s){
  const pick=pvImprime()?`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(pvNumeroDaVenda(s))}"></td>`:'';
  // A dica: o número e a situação NA CONTA (status_nome). Nas cópias ela vem vazia de propósito (o status
  // é "Cópia do Bling"/"Cópia do UpSeller"): só o número.
- const tip=`${pvNumeroDaVenda(s)}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver ${consulta?'os produtos':'o resumo'} do pedido`;
+ const tip=`${pvNumeroDaVenda(s)}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
  // Ao lado, o botão que copia o número (30/11/2026: o clique no número abre o resumo); a cópia é a do
  // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
  const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';

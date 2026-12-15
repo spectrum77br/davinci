@@ -280,7 +280,6 @@ export function rotuloEnviarAnexos(itens: { pdf: boolean; video?: boolean }[]): 
 //   da linha do Enviar ("Precisa de resposta" desfaz); sem Enviar (observação),
 //   o botão fica embaixo do painel "O que a IA responderia".
 import {
-  Archive,
   ArrowLeft,
   Ban,
   Bot,
@@ -291,7 +290,6 @@ import {
   Copy,
   ExternalLink,
   Globe,
-  HandCoins,
   Hash,
   FileText,
   ImagePlus,
@@ -299,24 +297,15 @@ import {
   Lock,
   MailX,
   MessageSquareText,
-  PanelRightClose,
-  PanelRightOpen,
-  PanelTopClose,
-  PanelTopOpen,
-  Pause,
-  Play,
+  Mic,
   RotateCcw,
-  Send,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
   StickyNote,
-  Mail,
   Trash2,
   TriangleAlert,
   Undo2,
-  UserMinus,
-  UserPlus,
   UserRound,
   X,
 } from 'lucide-vue-next'
@@ -337,7 +326,6 @@ import { conversasComEmail, ehCartaoDeEmail, urlDosCartoes, type CartaoEmail, ty
 import { sinalDeEmails } from '~/components/AtendimentoEmailVenda.vue'
 import type { Painel } from '~/components/AtendimentoPedido.vue'
 import { CLS_AG_CANCELAMENTO, leituraAgCancelamento } from '~/components/AtendimentoAgCancelamento.vue'
-import { pedeReembolso } from '~/components/AtendimentoReembolsoCliente.vue'
 import { CHAVE_ANEXAR_NA_CAIXA } from '~/components/AtendimentoTrocaSugestoes.vue'
 import { abrirEm, type ReclamacoesResposta } from '~/components/AtendimentoReclamacao.vue'
 import {
@@ -389,8 +377,7 @@ import {
 import { memoriaDaFila, type TelaDaFila } from '~/lib/atendimentoFilaMemoria'
 import { AVISO_RESPOSTA_PUBLICA, perguntaRespostaPublica, type AvaliacoesResposta } from '~/components/AtendimentoAvaliacao.vue'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
-import { onKeyStroke, useMediaQuery } from '@vueuse/core'
-import { errosDaApi as errosDaGarantia, rotuloDoTipo, type AtendimentoGarantia as AtendimentoDaGarantia, type SituacaoConversa } from '~/lib/garantias'
+import { onKeyStroke, useMediaQuery, useSpeechRecognition } from '@vueuse/core'
 import {
   AVISO_MODERACAO_MAGALU,
   AVISO_SO_LEITURA,
@@ -462,7 +449,6 @@ import {
   type CartaoPedido,
   type CartaoProduto,
   type ConversaDetalhe,
-  type EventoCliente,
   type ConversaResumo,
   type CorrecaoEmCurso,
   type DestinoReclamacao,
@@ -494,9 +480,10 @@ const props = defineProps<{
   // A Caixa fica montada (v-show) enquanto a pessoa está em outra aba da
   // página — aí a conversa não precisa ficar se relendo.
   ativa?: boolean
-  // O termo da busca da lista (06/11/2026): só passa para o painel do pedido, onde o
-  // pedido pesquisado aparece com destaque.
+  // O termo da busca da lista (06/11/2026). Era do painel do pedido; sem leitor aqui desde a M-886.
   termoBusca?: string | null
+  // O Atualizar da barra da Caixa (M-893): sobe a cada clique e a conversa se relê com o painel.
+  atualizarTique?: number
 }>()
 const emit = defineEmits<{
   (e: 'mudou', c: ConversaResumo): void
@@ -1360,13 +1347,8 @@ function aoResponderDevolucao() {
   if (detalhe.value) void carregar(detalhe.value.conversa.id, true)
 }
 
-// ─── retrato do pedido, produtos e sugestões (spec Duoke 2.4) ───────────────
+// ─── retrato do pedido (spec Duoke 2.4) ─────────────────────────────────────
 const pedidoMkt = computed(() => pedidoMktDe(detalhe.value))
-const produtoAnuncio = computed(() => cartaoProdutoDe((detalhe.value?.produto ?? null) as Anexo | null))
-// Os produtos que apareceram na conversa, para a aba Produto do painel.
-const produtosConversa = computed<CartaoProduto[]>(() =>
-  (detalhe.value?.mensagens || []).flatMap((m) => pecasDaMsg(m)).flatMap((p) => (p.tipo === 'produto' ? [p.cartao] : [])),
-)
 // O "atualizar" do painel devolve o retrato (e o cartão do anúncio) de agora.
 function aoAtualizarPedido(r: { pedido_mkt: PedidoMkt | null; produto: CartaoProduto | null }) {
   const d = detalhe.value
@@ -1376,7 +1358,7 @@ function aoAtualizarPedido(r: { pedido_mkt: PedidoMkt | null; produto: CartaoPro
 
 // ─── cliente (parte 2, P5) ──────────────────────────────────────────────────
 const cliente = computed(() => clienteDe(detalhe.value))
-// A mensagem que a linha do tempo mandou mostrar pisca por um instante — no
+// A mensagem que o clique na citada mandou mostrar pisca por um instante — no
 // meio de uma conversa longa, só rolar não diz qual era.
 const destacadaId = ref<string | null>(null)
 let tiraDestaque: ReturnType<typeof setTimeout> | null = null
@@ -1395,43 +1377,6 @@ function mostrarMensagem(id: string) {
   if (tiraDestaque) clearTimeout(tiraDestaque)
   tiraDestaque = setTimeout(() => { destacadaId.value = null }, 2500)
   return true
-}
-// Clique num item da linha do tempo que não é o pedido desta conversa (esse
-// o painel resolve sozinho). O `ref` é o id da mensagem (desta conversa), o
-// id de outra conversa (a pergunta de pré-venda) ou o nº de outro pedido.
-function irPara(ev: EventoCliente) {
-  const ref = (ev.ref || '').trim()
-  const d = detalhe.value
-  if (!ref || !d) return
-  // Em tela menor o painel é gaveta por cima da conversa: sai da frente.
-  if (!telaLarga.value) gaveta.value = false
-  if (d.mensagens.some((m) => m.id === ref)) {
-    // A mensagem pode morar em outra aba (o pré-venda do chat, o mediador):
-    // a aba dela vem antes de rolar até ela.
-    const aba = abasDados.value?.fora_da_aba?.[ref] || abaDaConversa.value
-    if (aba && aba !== abaAtiva.value) abaAtiva.value = aba
-    void nextTick(() => mostrarMensagem(ref))
-    return
-  }
-  if (ref === d.conversa.id) {
-    if (abaDaConversa.value) abaAtiva.value = abaDaConversa.value
-    rolarProFim()
-    return
-  }
-  if (RE_UUID.test(ref) || ref.startsWith('ig:')) {
-    emit('abrirConversa', ref)
-    return
-  }
-  if (ev.tipo === 'pergunta' || ev.tipo === 'mensagem') {
-    toasts.info('Essa conversa ainda não está no DaVinci', 'Ela aparece aqui quando a leitura da conta trouxer.')
-    return
-  }
-  // Outro pedido do mesmo comprador: abre na Logística (outra aba), que
-  // busca pelo nº da plataforma — é o mesmo link do painel "No DaVinci".
-  const p = new URLSearchParams()
-  if (['ml', 'shopee', 'amazon', 'tiktok'].includes(d.conversa.plataforma)) p.set('tab', d.conversa.plataforma)
-  p.set('q', ref)
-  window.open(`/logistica?${p.toString()}`, '_blank', 'noopener')
 }
 // A mensagem CITADA (17/11/2026, o dono: "no Duoke isso aparecia e dava para ver
 // qual mala o cliente escolheu"): o clique no bloco em cima do balão rola até ela
@@ -2922,7 +2867,6 @@ watch(
     void reclamacaoRef.value?.carregar()
     painelDados.value = null
     void carregarPainel(id)
-    void carregarGarantia(id)
   },
 )
 // A faixa da devolução do TikTok: o texto mora no topo (`FAIXA_DEVOLUCAO_TIKTOK`).
@@ -2933,8 +2877,7 @@ function verBlocoDaDevolucao() {
   else if (!pedidoVisivel.value) alternarPedido()
 }
 // "ver no pedido" do cartão: abre o painel (se fechado) e rola até o bloco.
-// 17/11/2026: o painel também rola até o "Reembolso ao cliente" (o atalho da faixa).
-const painelPedidoRef = ref<{ mostrarDevolucao: (id: string) => Promise<void>; mostrarReembolso: () => Promise<void> } | null>(null)
+const painelPedidoRef = ref<{ mostrarDevolucao: (id: string) => Promise<void> } | null>(null)
 async function verDevolucaoNoPedido(id: string) {
   if (!pedidoVisivel.value) alternarPedido()
   await nextTick()
@@ -2962,19 +2905,10 @@ const canalExterno = computed<'carrinho' | 'comentario' | null>(() => {
 // diz "Responda pelo Duoke").
 const ehZap = computed(() => conversa.value?.canal === 'zap')
 const semPainelDePedido = computed(() => !!canalExterno.value || ehZap.value)
-// O ATALHO DO REEMBOLSO (Novos procedimentos 3/6, 17/11/2026): na faixa da Caixa
-// Humano, quando a triagem marcou "Aprovar fora da plataforma" (Pix, reembolso
-// parcial, "pago a diferença") ou o assunto reembolso. Abre o painel (se fechado) na
-// aba Pedido e rola até o "Reembolso ao cliente": o mesmo caminho do "ver no pedido".
-const atalhoReembolso = computed(() => {
-  const c = conversa.value
-  return !!c && !c.id.startsWith('ig:') && !semPainelDePedido.value && pedeReembolso(c.humano)
-})
-async function verReembolsoNoPedido() {
-  if (!pedidoVisivel.value) alternarPedido()
-  await nextTick()
-  await painelPedidoRef.value?.mostrarReembolso()
-}
+// O traço da barra separa o que se faz com a conversa (atribuir, pausar a IA,
+// fechar, não lida) do que é da loja. Sem um dos lados ele sobraria sozinho.
+const tracoDaBarra = computed(() =>
+  !!conversa.value && !conversa.value.somente_leitura && (props.canEdit || naoLidaVisivel.value) && !ehZap.value)
 // O cartão do topo, aberto (padrão) ou recolhido. Recolher só esconde
 // (v-show): o texto que estava sendo escrito na resposta não se perde.
 const cartaoExternoAberto = ref(true)
@@ -3078,50 +3012,10 @@ function atualizarTudo() {
   void reclamacaoRef.value?.carregar()
   void avaliacaoRef.value?.carregar()
   void carregarAbas(props.conversaId)
-  void carregarGarantia(props.conversaId)
 }
+// M-893: como o polling, a conversa escondida ou no meio de um envio não se relê.
+watch(() => props.atualizarTique, () => { if (props.conversaId && props.ativa !== false && !enviando.value) atualizarTudo() })
 
-// ─── Garantia Uranyx (07/10/2026) ───────────────────────────────────────────
-// GET /api/garantias/conversa/{id}: as garantias do CPF/pedido desta
-// conversa, os vínculos já feitos e o alerta de CPF sem garantia (o CPF fica
-// no servidor). Vai para o bloco do painel Pedido; o "Vincular à garantia"
-// (modal GarantiaVincular, aqui porque precisa das mensagens) abre pelo
-// bloco ou pelo botão do cabeçalho. Quem pode é a permissão da garantia
-// ("Registrar atendimento"), não o `canEdit` da caixa: quem só lê o
-// Atendimento também vincula. O Direct do Instagram (`ig:`) não vincula.
-const garantiaAcesso = useGarantiaAcesso()
-const garantiaSituacao = ref<SituacaoConversa | null>(null)
-const garantiaCarregando = ref(false)
-const garantiaErro = ref<string | null>(null)
-const vincularAberto = ref(false)
-let geracaoGarantia = 0
-async function carregarGarantia(id: string) {
-  if (!id || id.startsWith('ig:') || !garantiaAcesso.value.ve) {
-    garantiaSituacao.value = null
-    return
-  }
-  const g = ++geracaoGarantia
-  garantiaCarregando.value = true
-  try {
-    const r = await api<SituacaoConversa>(`/api/garantias/conversa/${encodeURIComponent(id)}`)
-    if (g !== geracaoGarantia || id !== props.conversaId) return
-    garantiaSituacao.value = r
-    garantiaErro.value = null
-  } catch (e: any) {
-    if (g !== geracaoGarantia || id !== props.conversaId) return
-    // 404 sem código = a rota ainda não está no servidor: o bloco some quieto.
-    const semRota = statusDoErro(e) === 404 && !e?.data?.detail?.code
-    garantiaErro.value = semRota ? null : errosDaGarantia(e).geral || 'Não consegui ler a garantia agora.'
-  } finally {
-    if (g === geracaoGarantia) garantiaCarregando.value = false
-  }
-}
-const podeVincularGarantia = computed(() => garantiaAcesso.value.registra && !!conversa.value && !conversa.value.id.startsWith('ig:'))
-function aoVincularGarantia(a: AtendimentoDaGarantia) {
-  vincularAberto.value = false
-  toasts.success(`Vinculado à garantia #${a.garantia_id}`, `${rotuloDoTipo(a.tipo_problema)} · ${a.cobertura_rotulo}`)
-  void carregarGarantia(props.conversaId)
-}
 // Aguardando Cancelamento (item 4): a faixa lê o MESMO bloco do painel — o
 // porquê do 83955 e se pode falar em cancelamento. null fora de 83955.
 const agCancelamento = computed(() => {
@@ -3139,6 +3033,224 @@ const modoCaixa = ref<'responder' | 'nota'>('responder')
 // hora (16/11/2026 — antes dele, o setup quebrava com "Cannot access
 // 'modoCaixa' before initialization" e a conversa não abria).
 watch(naoPrecisaComBalao, (v) => { if (!v) balaoNaoPrecisa.value = false })
+
+// ─── microfone (M-891, 14/12/2026) ──────────────────────────────────────────
+// O dono: "pegar o áudio e transformar ele em escrita, com um botão de
+// microfone". Grava no navegador; ao Parar, o servidor transcreve
+// (POST /api/atendimento/transcrever, que não guarda o áudio) e o texto entra
+// onde está o cursor, sem trocar nem apagar nada. Nada é enviado sozinho.
+// AQUI, depois do `modoCaixa`: os watch abaixo leem tudo isto na hora.
+// M-892: sem a chave da Groq, o mesmo botão usa o reconhecimento de voz do
+// navegador (Chrome e Edge; o Firefox não tem, e fica sem o botão).
+const LIMITE_DITADO_MS = 120_000
+const ditado = ref<'parado' | 'gravando' | 'transcrevendo'>('parado')
+// Só no navegador (e só em https): no servidor não há como saber.
+const navegadorGrava = ref(false)
+onMounted(() => {
+  navegadorGrava.value = typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+})
+const voz = useSpeechRecognition({ lang: 'pt-BR', continuous: true, interimResults: false })
+// Só depois do /resumo dizer se o servidor transcreve (`flags`).
+const modoDitado = computed<'servidor' | 'navegador' | null>(() => {
+  if (!props.flags) return null
+  if (props.flags.transcricao_disponivel === true) return navegadorGrava.value ? 'servidor' : null
+  return voz.isSupported.value ? 'navegador' : null
+})
+// Com a aba de outra conversa na frente, a caixa (e o Parar) são dela.
+const mostraMicrofone = computed(() =>
+  props.ativa !== false && props.canEdit && !observacao.value && podeDigitar.value
+  && modoCaixa.value === 'responder' && !respondePorOutra.value
+  && modoDitado.value !== null)
+// Muda a cada gravação e a cada descarte: o que chegar de uma vez anterior
+// (o microfone liberado tarde, a resposta do servidor) não entra em caixa nenhuma.
+let vezDoDitado = 0
+let pedindoMicrofone = false
+let gravador: MediaRecorder | null = null
+let fimDoDitado: ReturnType<typeof setTimeout> | null = null
+// O texto que chegou com a caixa presa num envio: entra quando ela soltar.
+let ditadoNaEspera: string | null = null
+
+function avisarMicrofone(erro: string) {
+  if (erro === 'NotAllowedError' || erro === 'SecurityError') toasts.error('O microfone está bloqueado', 'Libere o microfone no cadeado, ao lado do endereço do site, e clique de novo.')
+  else if (erro === 'NotFoundError' || erro === 'OverconstrainedError') toasts.error('Não achei um microfone', 'Ligue um microfone neste aparelho e clique de novo.')
+  else toasts.error('Não consegui usar o microfone', 'Veja se outro programa está usando o microfone e clique de novo.')
+}
+function soltarMicrofone(som: MediaStream) {
+  for (const faixa of som.getTracks()) faixa.stop()
+}
+function contarLimiteDoDitado() {
+  fimDoDitado = setTimeout(() => {
+    toasts.info('O microfone parou nos 2 minutos', 'O que você falou entra na caixa. Para continuar, clique no microfone de novo.')
+    pararDitado()
+  }, LIMITE_DITADO_MS)
+}
+async function gravarDitado() {
+  const vez = ++vezDoDitado
+  pedindoMicrofone = true
+  let som: MediaStream
+  try {
+    som = await navigator.mediaDevices.getUserMedia({ audio: true })
+  } catch (e: any) {
+    if (vez !== vezDoDitado) return
+    pedindoMicrofone = false
+    avisarMicrofone(e?.name || '')
+    return
+  }
+  if (vez !== vezDoDitado) return soltarMicrofone(som)
+  pedindoMicrofone = false
+  try {
+    // Chrome/Edge/Firefox gravam webm; o Safari, mp4.
+    const tipo = ['audio/webm', 'audio/mp4', 'audio/ogg'].find((x) => MediaRecorder.isTypeSupported(x))
+    const g = new MediaRecorder(som, { ...(tipo ? { mimeType: tipo } : {}), audioBitsPerSecond: 32_000 })
+    const pedacos: Blob[] = []
+    g.ondataavailable = (e) => { if (e.data?.size) pedacos.push(e.data) }
+    // Também quando o microfone cai sozinho: vale o que foi gravado.
+    g.onstop = () => {
+      soltarMicrofone(som)
+      if (vez !== vezDoDitado) return
+      gravador = null
+      void transcreverDitado(vez, new Blob(pedacos, { type: g.mimeType || tipo || 'audio/webm' }))
+    }
+    g.start()
+    gravador = g
+  } catch {
+    soltarMicrofone(som)
+    avisarMicrofone('')
+    return
+  }
+  ditado.value = 'gravando'
+  contarLimiteDoDitado()
+}
+async function transcreverDitado(vez: number, som: Blob) {
+  if (fimDoDitado) clearTimeout(fimDoDitado)
+  ditado.value = 'transcrevendo'
+  if (!som.size) return porDitado('')
+  const fd = new FormData()
+  fd.append('audio', som, `ditado.${/mp4/.test(som.type) ? 'mp4' : /ogg/.test(som.type) ? 'ogg' : 'webm'}`)
+  try {
+    const r = await api<{ texto: string }>('/api/atendimento/transcrever', { method: 'POST', body: fd })
+    if (vez === vezDoDitado) porDitado(r?.texto || '')
+  } catch (e: any) {
+    if (vez !== vezDoDitado) return
+    ditado.value = 'parado'
+    const er = erroDaApi(e, 'Não consegui transcrever o áudio')
+    toasts.error(er.texto, er.motivos)
+  }
+}
+// ── o reconhecimento de voz do navegador (M-892) ──
+// `vezDaVoz`: a vez que ele está ouvindo; 0 = livre. Só fica livre no evento
+// `end`, e ligar antes disso dá erro no navegador.
+let vezDaVoz = 0
+// O navegador que não avisa que parou (sem o `end`) é largado em 10 s.
+let esperaDaVoz: ReturnType<typeof setTimeout> | null = null
+let partesDaVoz: string[] = []
+let erroDaVoz = ''
+function ouvirNoNavegador() {
+  if (vezDaVoz) return
+  vezDaVoz = ++vezDoDitado
+  partesDaVoz = []
+  erroDaVoz = ''
+  voz.start()
+  ditado.value = 'gravando'
+  contarLimiteDoDitado()
+}
+// Pela posição: o mesmo trecho entregue de novo não entra duas vezes.
+function aoOuvirVoz(e: any) {
+  for (let i = e.resultIndex; i < e.results.length; i++) {
+    if (e.results[i].isFinal) partesDaVoz[i] = e.results[i][0].transcript.trim()
+  }
+}
+// O fim é o evento `end`, e não o `voz.isListening`: o `voz.stop()` põe o
+// `isListening` em falso na hora, e a última frase ainda está para chegar. O
+// `end` vem depois dela, e também quando o navegador para sozinho ou dá erro.
+function aoPararVoz() {
+  const vez = vezDaVoz
+  vezDaVoz = 0
+  if (esperaDaVoz) clearTimeout(esperaDaVoz)
+  esperaDaVoz = null
+  if (vez !== vezDoDitado) return
+  if (fimDoDitado) clearTimeout(fimDoDitado)
+  const fala = partesDaVoz.filter(Boolean).join(' ')
+  if (erroDaVoz === 'not-allowed' || erroDaVoz === 'service-not-allowed') avisarMicrofone('NotAllowedError')
+  else if (erroDaVoz === 'audio-capture') avisarMicrofone('NotFoundError')
+  else if (erroDaVoz && erroDaVoz !== 'no-speech') toasts.error('O reconhecimento de voz deste navegador não respondeu.')
+  else return porDitado(fala)
+  // Deu erro no meio: o que já tinha sido ouvido não se perde.
+  if (fala) porDitado(fala)
+  else ditado.value = 'parado'
+}
+onMounted(() => {
+  voz.recognition?.addEventListener('result', aoOuvirVoz)
+  voz.recognition?.addEventListener('error', (e: any) => { erroDaVoz = e.error })
+  voz.recognition?.addEventListener('end', aoPararVoz)
+})
+// O texto ditado entra no cursor. Com um trecho selecionado, entra depois dele.
+function porDitado(t: string) {
+  const fala = t.trim()
+  if (fala && caixaPresa.value) {
+    ditadoNaEspera = fala
+    return
+  }
+  ditadoNaEspera = null
+  ditado.value = 'parado'
+  if (!fala) {
+    toasts.warning('Não ouvi fala no áudio.')
+    return
+  }
+  const onde = caixa.value?.selectionEnd ?? texto.value.length
+  const antes = texto.value.slice(0, onde)
+  const depois = texto.value.slice(onde)
+  // Só o espaço que falta para não colar na palavra vizinha.
+  const parte = `${/\S$/.test(antes) ? ' ' : ''}${fala}${/^[^\s.,;:!?)]/.test(depois) ? ' ' : ''}`
+  texto.value = antes + parte + depois
+  nextTick(() => {
+    // O texto chega depois do Parar: se a pessoa já escreve em outro campo (a busca),
+    // o cursor fica lá — senão o resto iria para a resposta, e o Enter a enviaria.
+    const foco = caixa.value?.ownerDocument?.activeElement
+    if (foco && foco !== caixa.value && foco.matches('input, textarea, select, [contenteditable]')) return
+    caixa.value?.focus()
+    caixa.value?.setSelectionRange(onde + parte.length, onde + parte.length)
+  })
+}
+// `descartar`: o que foi falado vai fora (trocou de conversa, a caixa sumiu).
+function pararDitado(descartar = false) {
+  if (!descartar && ditado.value !== 'gravando') return
+  if (fimDoDitado) clearTimeout(fimDoDitado)
+  fimDoDitado = null
+  if (descartar) {
+    vezDoDitado++
+    pedindoMicrofone = false
+    ditadoNaEspera = null
+  }
+  ditado.value = descartar ? 'parado' : 'transcrevendo'
+  if (vezDaVoz) {
+    voz.stop()
+    // Descartado, o navegador para de ouvir já (ao desmontar, o `voz.stop()`
+    // sozinho não chega a ele). No Parar, espera a última frase até 10 s. Nos
+    // dois, sem o `end` nesses 10 s, o microfone fica livre de novo.
+    if (descartar) voz.recognition?.abort()
+    esperaDaVoz ??= setTimeout(() => {
+      voz.recognition?.abort()
+      erroDaVoz = erroDaVoz || 'aborted'
+      aoPararVoz()
+    }, 10_000)
+  }
+  const g = gravador
+  gravador = null
+  if (!g) return
+  if (g.state !== 'inactive') g.stop()
+  soltarMicrofone(g.stream)
+}
+function alternarDitado() {
+  if (ditado.value === 'gravando') return pararDitado()
+  if (ditado.value !== 'parado' || pedindoMicrofone || caixaPresa.value) return
+  return modoDitado.value === 'navegador' ? ouvirNoNavegador() : gravarDitado()
+}
+watch(() => props.conversaId, () => pararDitado(true))
+watch(mostraMicrofone, (v) => { if (!v) pararDitado(true) })
+watch(caixaPresa, (v) => { if (!v && ditadoNaEspera) porDitado(ditadoNaEspera) })
+onBeforeUnmount(() => pararDitado(true))
+
 // Reclamação do ML (28/10/2026): para quem a caixa escreve. Só os destinos que
 // o ML libera agora; segue a aba de mensagens quando a pessoa troca de aba
 // (Mediador → mediador, Reclamação → comprador) e fica no que ela escolheu
@@ -3740,10 +3852,6 @@ watch(() => props.conversaId, (novo, velho) => {
   // guardada no AtendimentoNota (por conversa).
   painelDados.value = null
   painelErro.value = null
-  // A garantia também (e o modal de vínculo fecha).
-  garantiaSituacao.value = null
-  garantiaErro.value = null
-  vincularAberto.value = false
   // O cartão da reclamação relê sozinho (watch do conversaId dele).
   reclamacoesDados.value = null
   reclamacoesQtd.value = 0
@@ -3775,7 +3883,6 @@ watch(() => props.conversaId, (novo, velho) => {
     void carregarPainel(novo)
     esperarAbas(novo)
     void carregarAbas(novo)
-    void carregarGarantia(novo)
   }
 }, { immediate: true })
 </script>
@@ -3799,8 +3906,8 @@ watch(() => props.conversaId, (novo, velho) => {
       <template v-else-if="conversa">
         <!-- cabeçalho: como o Duoke — quem mandou, a loja com o ícone da plataforma e o nº do pedido -->
         <div class="shrink-0 border-b px-3 py-2">
-          <!-- Quebra em duas linhas quando não cabe (tela estreita): os botões
-               descem, o nome do comprador nunca some. -->
+          <!-- Quem é e o que é; os botões ficam na linha de baixo (a barra), e o
+               nome do comprador nunca some. -->
           <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <button type="button" class="-ml-1 rounded p-1 hover:bg-muted lg:hidden" title="voltar para a lista" aria-label="voltar para a lista" @click="emit('voltar')">
               <ArrowLeft class="size-4" />
@@ -3869,209 +3976,150 @@ watch(() => props.conversaId, (novo, velho) => {
                 <span v-if="conversa.anuncio_titulo" class="min-w-0 max-w-full truncate" :title="conversa.anuncio_titulo">{{ canalExterno === 'comentario' ? 'Publicação' : 'Anúncio' }}: {{ conversa.anuncio_titulo }}</span>
               </div>
             </div>
-            <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-              <template v-if="!conversa.somente_leitura && canEdit">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  class="h-7 px-2 text-xs"
-                  :disabled="!!acao || !meuId"
-                  :title="atribuidaAMim ? 'soltar: a conversa volta para a fila de todos (e a IA pode voltar a responder sozinha)' : conversa.atribuido_a ? `está com ${conversa.atribuido_a_nome || 'outra pessoa'} — assumir` : 'atribuir a mim (a IA continua sugerindo, mas não responde sozinha)'"
-                  :aria-label="atribuidaAMim ? 'soltar a conversa' : 'atribuir a mim'"
-                  @click="atribuir"
-                >
-                  <Loader2 v-if="acao === 'atribuir'" class="size-3.5 animate-spin" />
-                  <UserMinus v-else-if="atribuidaAMim" class="size-3.5" />
-                  <UserPlus v-else class="size-3.5" />
-                  <span class="ml-1 hidden 2xl:inline">{{ atribuidaAMim ? 'Soltar' : 'Atribuir a mim' }}</span>
-                </Button>
-                <Button
-                  v-if="!semPainelDePedido"
-                  size="sm"
-                  variant="outline"
-                  class="h-7 px-2 text-xs"
-                  :disabled="!!acao"
-                  :title="conversa.ia_pausada ? 'a IA está pausada nesta conversa — voltar a sugerir' : 'pausar a IA nesta conversa (ela para de sugerir e de enviar aqui)'"
-                  :aria-label="conversa.ia_pausada ? 'retomar a IA nesta conversa' : 'pausar a IA nesta conversa'"
-                  @click="pausarIa"
-                >
-                  <Loader2 v-if="acao === 'ia'" class="size-3.5 animate-spin" />
-                  <Play v-else-if="conversa.ia_pausada" class="size-3.5" />
-                  <Pause v-else class="size-3.5" />
-                  <span class="ml-1 hidden 2xl:inline">{{ conversa.ia_pausada ? 'Retomar IA' : 'Pausar IA' }}</span>
-                </Button>
-                <!-- Só o do comentário/menção das redes (fora do número, sem Enviar:
-                     responde-se pelo cartão). O do chat e o da Amazon (com o balão do
-                     link) ficam do lado do Enviar desde 16/11/2026 (naoPrecisaDoRodape). -->
-                <Button
-                  v-if="canalExterno === 'comentario'"
-                  size="sm"
-                  variant="outline"
-                  class="h-7 px-2 text-xs"
-                  :disabled="!!acao"
-                  :title="conversa.sem_resposta_necessaria ? 'desfazer: volta para a fila' : 'não precisa de resposta (elogio, emoji): sai do Falta responder, continua no Mídia'"
-                  :aria-label="conversa.sem_resposta_necessaria ? 'precisa de resposta' : 'não precisa de resposta'"
-                  @click="naoPrecisa"
-                >
-                  <Loader2 v-if="acao === 'nao_precisa'" class="size-3.5 animate-spin" />
-                  <Undo2 v-else-if="conversa.sem_resposta_necessaria" class="size-3.5" />
-                  <MailX v-else class="size-3.5" />
-                  <span class="ml-1 hidden 2xl:inline">{{ conversa.sem_resposta_necessaria ? 'Precisa de resposta' : 'Não precisa de resposta' }}</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  class="h-7 px-2 text-xs"
-                  :disabled="!!acao"
-                  :title="conversa.situacao === 'fechada' ? 'reabrir a conversa' : 'fechar a conversa (sai da fila; pede confirmação)'"
-                  @click="fecharOuReabrir"
-                >
-                  <!-- Rótulo sempre à mostra: só o ícone (um X num círculo) parecia
-                       "fechar o painel" e tirava a conversa da fila. -->
-                  <Loader2 v-if="acao === 'fechar'" class="size-3.5 animate-spin" />
-                  <Undo2 v-else-if="conversa.situacao === 'fechada'" class="size-3.5" />
-                  <Archive v-else class="size-3.5" />
-                  <span class="ml-1">{{ conversa.situacao === 'fechada' ? 'Reabrir' : 'Fechar conversa' }}</span>
-                </Button>
-              </template>
-              <!-- Garantia Uranyx: fora do canEdit — quem tem "Registrar
-                   atendimento" vincula mesmo só lendo a caixa. A bolinha é o
-                   alerta de CPF sem garantia (§5.3). -->
+          </div>
+          <!-- A BARRA (14/12/2026, o Eduardo: "tire os símbolos, reduza as mensagens,
+               melhore a distribuição"): embaixo do nome, à esquerda, só com texto
+               curto — igual no celular. Primeiro o que se faz com a conversa; depois
+               do traço, o que é da loja. -->
+          <div class="mt-1.5 flex flex-wrap items-center gap-1" data-barra-conversa>
+            <template v-if="!conversa.somente_leitura && canEdit">
               <Button
-                v-if="podeVincularGarantia"
-                size="sm"
-                variant="outline"
-                class="relative h-7 px-2 text-xs"
-                :title="garantiaSituacao?.alerta_cpf_sem_garantia ? 'o CPF deste pedido não tem garantia cadastrada — vincular à garantia' : 'vincular esta conversa a uma garantia Uranyx'"
-                aria-label="Vincular à garantia"
-                data-vincular-garantia-cabecalho
-                @click="vincularAberto = true"
-              >
-                <ShieldCheck class="size-3.5" />
-                <span class="ml-1 hidden 2xl:inline">Vincular à garantia</span>
-                <span v-if="garantiaSituacao?.alerta_cpf_sem_garantia" class="absolute -right-1 -top-1 size-2.5 rounded-full bg-amber-500 ring-2 ring-background" aria-hidden="true" />
-              </Button>
-              <AtendimentoEmailVenda
-                ref="emailsVendaRef"
-                v-if="!conversa.email && conversa.plataforma !== 'site' && !canalExterno"
-                :conversa-id="conversa.id"
-                :pedido="conversa.pedido_marketplace"
-                :sinal="emailsSinal"
-                toolbar
-              />
-              <!-- Só abre o caso na Amazon (outra aba): vale até para quem só lê. -->
-              <Button
-                v-if="amazon.caso"
-                as="a"
                 size="sm"
                 variant="outline"
                 class="h-7 px-2 text-xs"
-                :href="amazon.caso"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="abrir este caso no Seller Central (outra aba)"
-                aria-label="Abrir no Seller Central"
-              >
-                <ExternalLink class="size-3.5" />
-                <span class="ml-1 2xl:hidden">Seller Central</span>
-                <span class="ml-1 hidden 2xl:inline">Abrir no Seller Central</span>
-              </Button>
-              <!-- Temu/AliExpress: a tela de chat do Seller Center (a lista de
-                   conversas — não há link por conversa), onde se responde. -->
+                :disabled="!!acao || !meuId"
+                :title="atribuidaAMim ? 'soltar: a conversa volta para a fila de todos (e a IA pode voltar a responder sozinha)' : conversa.atribuido_a ? `está com ${conversa.atribuido_a_nome || 'outra pessoa'} — assumir` : 'atribuir a mim (a IA continua sugerindo, mas não responde sozinha)'"
+                :aria-label="atribuidaAMim ? 'soltar a conversa' : 'atribuir a mim'"
+                @click="atribuir"
+              >{{ atribuidaAMim ? 'Soltar' : 'Atribuir' }}</Button>
               <Button
-                v-else-if="sellerCenter"
-                as="a"
+                v-if="!semPainelDePedido"
                 size="sm"
                 variant="outline"
                 class="h-7 px-2 text-xs"
-                :href="sellerCenter.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                :title="`responder no ${sellerCenter.nome}: abre a tela de chat de lá (outra aba; se pedir login, abra pelo perfil da conta no AdsPower)`"
-                aria-label="Abrir no Seller Center"
-              >
-                <ExternalLink class="size-3.5" />
-                <span class="ml-1 2xl:hidden">Seller Center</span>
-                <span class="ml-1 hidden 2xl:inline">Abrir no Seller Center</span>
-              </Button>
-              <!-- Magalu: a tela da caixa no Portal do Seller (a lista daquela
-                   caixa — não há link por conversa). Vale até para quem só lê. -->
+                :disabled="!!acao"
+                :title="conversa.ia_pausada ? 'a IA está pausada nesta conversa — voltar a sugerir' : 'pausar a IA nesta conversa (ela para de sugerir e de enviar aqui)'"
+                :aria-label="conversa.ia_pausada ? 'retomar a IA nesta conversa' : 'pausar a IA nesta conversa'"
+                @click="pausarIa"
+              >{{ conversa.ia_pausada ? 'Retomar IA' : 'Pausar IA' }}</Button>
+              <!-- Só o do comentário/menção das redes (fora do número, sem Enviar:
+                   responde-se pelo cartão). O do chat e o da Amazon (com o balão do
+                   link) ficam do lado do Enviar desde 16/11/2026 (naoPrecisaDoRodape). -->
               <Button
-                v-else-if="portal"
-                as="a"
+                v-if="canalExterno === 'comentario'"
                 size="sm"
                 variant="outline"
                 class="h-7 px-2 text-xs"
-                :href="portal.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                :title="`abrir a caixa ${canalLabel(conversa.canal) || ''} no ${portal.nome} (outra aba) — lá a conversa se acha pelo comprador`"
-                aria-label="Abrir no portal"
-              >
-                <ExternalLink class="size-3.5" />
-                <span class="ml-1 2xl:hidden">Portal</span>
-                <span class="ml-1 hidden 2xl:inline">Abrir no portal</span>
-              </Button>
-              <!-- Ver anúncio (03/11/2026): a página pública do anúncio, a que o
-                   comprador vê, numa aba nova deste navegador (sem AdsPower).
-                   Vale até para quem só lê. Desligado com o porquê sem anúncio. -->
-              <AtendimentoVerAnuncio
-                v-if="!conversa.somente_leitura && !semPainelDePedido"
-                :anuncios="painelDados?.anuncios ?? null"
-                :carregando="painelCarregando"
-              />
-              <!-- 🖥 AdsPower: o perfil da loja desta conversa, no computador de quem
-                   clicou (RF11). Desligado com o porquê quando não há perfil. -->
-              <AtendimentoAdsPower
-                v-if="!conversa.somente_leitura && !semPainelDePedido"
-                :conversa-id="conversa.id"
-                :perfil="painelDados?.adspower ?? null"
-                :carregando="painelCarregando"
-                :can-edit="canEdit"
-              />
-              <!-- Não lida (03/11/2026): a bolinha e o "Falta responder" voltam para todos.
-                   Some na conversa do número (16/11/2026, `naoLidaVisivel`): quem traz a
-                   bolinha de volta ali é o "Precisa de resposta" do rodapé. No e-mail, fica. -->
+                :disabled="!!acao"
+                :title="conversa.sem_resposta_necessaria ? 'desfazer: volta para a fila' : 'não precisa de resposta (elogio, emoji): sai do Falta responder, continua no Mídia'"
+                :aria-label="conversa.sem_resposta_necessaria ? 'precisa de resposta' : 'não precisa de resposta'"
+                @click="naoPrecisa"
+              >{{ conversa.sem_resposta_necessaria ? 'Precisa de resposta' : 'Não precisa' }}</Button>
               <Button
-                v-if="naoLidaVisivel"
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 class="h-7 px-2 text-xs"
-                :disabled="marcandoNaoLida"
-                title="marcar como não lida: a bolinha e o Falta responder voltam para todos"
-                aria-label="Marcar como não lida"
-                data-nao-lida
-                @click="marcarNaoLida"
-              >
-                <Mail class="size-3.5" />
-                <span class="ml-1 hidden 2xl:inline">Não lida</span>
-              </Button>
-              <Button size="sm" variant="ghost" class="h-7 px-2" :disabled="carregando" title="atualizar a conversa (e o painel do pedido)" aria-label="atualizar a conversa" @click="atualizarTudo">
-                <RotateCcw class="size-3.5" :class="{ 'animate-spin': carregando }" />
-              </Button>
-              <!-- Carrinho/comentário: não há pedido — o botão recolhe e mostra o
-                   cartão do topo. -->
-              <Button
-                v-if="canalExterno"
-                size="sm"
-                :variant="cartaoExternoAberto ? 'secondary' : 'outline'"
-                class="h-7 px-2 text-xs"
-                :title="cartaoExternoAberto ? 'recolher o cartão' : 'mostrar o cartão'"
-                :aria-expanded="cartaoExternoAberto"
-                data-alternar-cartao
-                @click="cartaoExternoAberto = !cartaoExternoAberto"
-              >
-                <PanelTopClose v-if="cartaoExternoAberto" class="size-3.5" />
-                <PanelTopOpen v-else class="size-3.5" />
-                <span class="ml-1">{{ canalExterno === 'carrinho' ? 'Carrinho' : 'Publicação' }}</span>
-              </Button>
-              <!-- O Zap (19/10/2026) não tem pedido: nem o botão, nem o painel. -->
-              <Button v-else-if="!semPainelDePedido" size="sm" :variant="pedidoVisivel ? 'secondary' : 'outline'" class="h-7 px-2 text-xs" :title="pedidoVisivel ? 'esconder o pedido' : 'mostrar o pedido'" @click="alternarPedido">
-                <PanelRightClose v-if="pedidoVisivel" class="size-3.5" />
-                <PanelRightOpen v-else class="size-3.5" />
-                <span class="ml-1">Pedido</span>
-              </Button>
-            </div>
+                :disabled="!!acao"
+                :title="conversa.situacao === 'fechada' ? 'reabrir a conversa' : 'fechar a conversa (sai da fila; pede confirmação)'"
+                @click="fecharOuReabrir"
+              >{{ conversa.situacao === 'fechada' ? 'Reabrir' : 'Fechar' }}</Button>
+            </template>
+            <!-- Não lida (03/11/2026): a bolinha e o "Falta responder" voltam para todos.
+                 Some na conversa do número (16/11/2026, `naoLidaVisivel`): quem traz a
+                 bolinha de volta ali é o "Precisa de resposta" do rodapé. No e-mail, fica. -->
+            <Button
+              v-if="naoLidaVisivel"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :disabled="marcandoNaoLida"
+              title="marcar como não lida: a bolinha e o Falta responder voltam para todos"
+              aria-label="Marcar como não lida"
+              data-nao-lida
+              @click="marcarNaoLida"
+            >Não lida</Button>
+            <span v-if="tracoDaBarra" class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-barra-traco />
+            <AtendimentoEmailVenda
+              ref="emailsVendaRef"
+              v-if="!conversa.email && conversa.plataforma !== 'site' && !canalExterno"
+              :conversa-id="conversa.id"
+              :pedido="conversa.pedido_marketplace"
+              :sinal="emailsSinal"
+              toolbar
+            />
+            <!-- Só abre o caso na Amazon (outra aba): vale até para quem só lê. -->
+            <Button
+              v-if="amazon.caso"
+              as="a"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :href="amazon.caso"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="abrir este caso no Seller Central (outra aba)"
+              aria-label="Abrir no Seller Central"
+            >Seller Central</Button>
+            <!-- Temu/AliExpress: a tela de chat do Seller Center (a lista de
+                 conversas — não há link por conversa), onde se responde. -->
+            <Button
+              v-else-if="sellerCenter"
+              as="a"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :href="sellerCenter.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="`responder no ${sellerCenter.nome}: abre a tela de chat de lá (outra aba; se pedir login, abra pelo perfil da conta no AdsPower)`"
+              aria-label="Abrir no Seller Center"
+            >Seller Center</Button>
+            <!-- Magalu: a tela da caixa no Portal do Seller (a lista daquela
+                 caixa — não há link por conversa). Vale até para quem só lê. -->
+            <Button
+              v-else-if="portal"
+              as="a"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :href="portal.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              :title="`abrir a caixa ${canalLabel(conversa.canal) || ''} no ${portal.nome} (outra aba) — lá a conversa se acha pelo comprador`"
+              aria-label="Abrir no portal"
+            >Portal</Button>
+            <!-- Ver anúncio (03/11/2026): a página pública do anúncio, a que o
+                 comprador vê, numa aba nova deste navegador (sem AdsPower). Vale
+                 até para quem só lê. Lendo o painel ou sem anúncio, não aparece. -->
+            <AtendimentoVerAnuncio
+              v-if="!conversa.somente_leitura && !semPainelDePedido"
+              :anuncios="painelDados?.anuncios ?? null"
+              :carregando="painelCarregando"
+            />
+            <!-- 🖥 AdsPower: o perfil da loja desta conversa, no computador de quem
+                 clicou (RF11). Desligado com o porquê quando não há perfil. -->
+            <AtendimentoAdsPower
+              v-if="!conversa.somente_leitura && !semPainelDePedido"
+              :conversa-id="conversa.id"
+              :perfil="painelDados?.adspower ?? null"
+              :carregando="painelCarregando"
+              :can-edit="canEdit"
+            />
+            <!-- Carrinho/comentário: não há pedido — o botão recolhe e mostra o
+                 cartão do topo. -->
+            <Button
+              v-if="canalExterno"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2 text-xs"
+              :title="cartaoExternoAberto ? 'recolher o cartão' : 'mostrar o cartão'"
+              :aria-expanded="cartaoExternoAberto"
+              data-alternar-cartao
+              @click="cartaoExternoAberto = !cartaoExternoAberto"
+            >{{ canalExterno === 'carrinho' ? 'Carrinho' : 'Publicação' }}</Button>
+            <!-- Só com o painel fechado (aberto, quem fecha é o X dele). O Zap
+                 (19/10/2026) não tem pedido: nem o botão, nem o painel. -->
+            <Button v-else-if="!semPainelDePedido && !pedidoVisivel" size="sm" variant="outline" class="h-7 px-2 text-xs" title="mostrar o pedido" @click="alternarPedido">Pedido</Button>
           </div>
         </div>
 
@@ -4112,17 +4160,6 @@ watch(() => props.conversaId, (novo, velho) => {
             data-faixa-humano-resumo
             @click="alternarCaixaHumano"
           >{{ resumoHumano(conversa.humano) }}</span>
-          <!-- Reembolso fora da plataforma (3/6, 17/11/2026): abre a aba Pedido no bloco. -->
-          <button
-            v-if="atalhoReembolso"
-            type="button"
-            class="ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1 underline hover:bg-amber-500/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-            title="abre a aba Pedido no bloco Reembolso ao cliente (lançar o reembolso pelo pedido)"
-            data-atalho-reembolso
-            @click="verReembolsoNoPedido"
-          >
-            <HandCoins class="size-3.5" aria-hidden="true" /> lançar reembolso
-          </button>
         </div>
         <!-- faixas: bloqueio, janela, fechada, não precisa, Ag. cancelamento -->
         <!-- Conversa da reclamação/mediação (canal 'reclamacao'). Desde 28/10/2026
@@ -4709,7 +4746,7 @@ watch(() => props.conversaId, (novo, velho) => {
                 data-enviar-anexos
                 @click="enviarFoto()"
               >
-                <Loader2 v-if="enviandoFoto" class="mr-1 size-3.5 animate-spin" /><Send v-else class="mr-1 size-3.5" /> {{ aEnviar.some((a) => a.estado === 'falhou') && aEnviar.every((a) => a.estado === 'falhou') ? (aEnviar.length > 1 ? 'Reenviar os que falharam' : 'Reenviar') : rotuloEnviarAnexos(aEnviar) }}
+                <Loader2 v-if="enviandoFoto" class="mr-1 size-3.5 animate-spin" /> {{ aEnviar.some((a) => a.estado === 'falhou') && aEnviar.every((a) => a.estado === 'falhou') ? (aEnviar.length > 1 ? 'Reenviar os que falharam' : 'Reenviar') : rotuloEnviarAnexos(aEnviar) }}
               </Button>
             </div>
           </div>
@@ -5030,8 +5067,9 @@ watch(() => props.conversaId, (novo, velho) => {
             </Button>
             </template>
             <!-- À direita, juntos (o ml-auto é do grupo; sem caber, descem juntos para a
-                 linha de baixo): o contador, o "Não precisa de resposta" e o Enviar. -->
-            <div class="ml-auto flex items-center gap-1.5" data-acoes-do-envio>
+                 linha de baixo): o contador, o "Não precisa de resposta", o microfone e o
+                 Enviar. Se nem assim couber (celular estreito), o grupo quebra a linha. -->
+            <div class="ml-auto flex flex-wrap items-center justify-end gap-1.5" data-acoes-do-envio>
               <span
                 v-if="!observacao && limite && podeDigitar"
                 class="text-[11px] tabular-nums"
@@ -5103,16 +5141,35 @@ watch(() => props.conversaId, (novo, velho) => {
                   <span class="ml-1 hidden sm:inline">Não precisa de resposta</span>
                 </template>
               </Button>
+              <!-- M-891: o microfone que escreve. O texto entra no cursor ao Parar; nada é enviado. -->
+              <Button
+                v-if="mostraMicrofone"
+                size="sm"
+                variant="outline"
+                :class="ditado === 'parado' ? 'h-8 w-8 p-0' : ditado === 'gravando' ? 'h-8 border-red-500/40 bg-red-500/10 px-2 text-xs text-red-700 hover:bg-red-500/20 hover:text-red-700 dark:text-red-300 dark:hover:text-red-300' : 'h-8 px-2 text-xs'"
+                :disabled="(ditado === 'parado' && caixaPresa) || ditado === 'transcrevendo'"
+                :title="ditado === 'parado' ? 'Microfone' : ditado === 'gravando' ? 'Parar' : 'Transcrevendo…'"
+                :aria-label="ditado === 'parado' ? 'Microfone' : ditado === 'gravando' ? 'Parar' : 'Transcrevendo…'"
+                data-microfone
+                @click="alternarDitado()"
+              >
+                <Mic v-if="ditado === 'parado'" class="size-4" aria-hidden="true" />
+                <template v-else-if="ditado === 'gravando'">
+                  <span class="mr-1 size-2 animate-pulse rounded-full bg-red-600" aria-hidden="true" /><Mic class="mr-1 size-3.5" aria-hidden="true" />Parar
+                </template>
+                <!-- No celular, só o giro: com o texto, o Enviar saía da tela. -->
+                <template v-else><Loader2 class="size-3.5 animate-spin sm:mr-1" aria-hidden="true" /><span class="hidden sm:inline">Transcrevendo…</span></template>
+              </Button>
               <Button
                 v-if="!observacao"
                 size="sm"
                 class="h-8"
                 :disabled="!podeEnviar"
                 :title="incertos.has(conversaId) ? 'travado até a conversa mostrar se o último envio saiu' : `enviar (${ehEmail ? 'Ctrl+Enter' : 'Enter'})`"
+                data-enviar-resposta
                 @click="enviar()"
               >
                 <Loader2 v-if="caixaPresa" class="mr-1.5 size-4 animate-spin" />
-                <Send v-else class="mr-1.5 size-4" />
                 Enviar
               </Button>
             </div>
@@ -5137,44 +5194,21 @@ watch(() => props.conversaId, (novo, velho) => {
         :conversa="detalhe.conversa"
         :contexto="detalhe.contexto"
         :pedido-mkt="pedidoMkt"
-        :produto="produtoAnuncio"
-        :produtos-conversa="produtosConversa"
         :can-edit="canEdit"
-        :cliente="cliente"
         :leitura-ativa="flags?.leitura_ativa !== false"
         :atualizavel="detalhe.pedido_atualizavel ?? null"
         :painel="painelDados"
         :painel-carregando="painelCarregando"
         :painel-erro="painelErro"
-        :avaliacoes="avaliacoesDados"
         :reclamacoes="reclamacoesDados"
-        :garantia="garantiaSituacao"
-        :garantia-carregando="garantiaCarregando"
-        :garantia-erro="garantiaErro"
-        :garantia-acesso="garantiaAcesso"
         :emails-sinal="emailsSinal"
-        :termo-busca="termoBusca"
-        @vincular-garantia="vincularAberto = true"
-        @recarregar-garantia="carregarGarantia(detalhe!.conversa.id)"
         @fechar="alternarPedido"
         @atualizado="aoAtualizarPedido"
-        @ir-para="irPara"
         @abrir-imagem="abrirImagem"
         @devolucao-respondida="aoResponderDevolucao"
         @recarregar-painel="(atualizar: boolean) => carregarPainel(detalhe!.conversa.id, atualizar)"
       />
     </aside>
-
-    <!-- Vincular à garantia (§5.1) -->
-    <GarantiaVincular
-      v-if="vincularAberto && detalhe && podeVincularGarantia"
-      :key="detalhe.conversa.id"
-      :conversa="detalhe.conversa"
-      :mensagens="detalhe.mensagens"
-      :situacao="garantiaSituacao"
-      @fechar="vincularAberto = false"
-      @vinculado="aoVincularGarantia"
-    />
 
     <!-- foto do cliente, grande -->
     <div

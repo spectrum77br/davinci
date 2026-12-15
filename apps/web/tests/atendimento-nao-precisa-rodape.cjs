@@ -137,10 +137,10 @@ const QUEM_RESPONDE = { podeMexer: true, respondePorOutra: false, ehEmail: false
   const fimLinha = tpl.indexOf('</template>\n        </div>', iLinha)
   assert.ok(fimLinha > iLinha)
   const linha = tpl.slice(tpl.lastIndexOf('<div', iLinha), fimLinha)
-  const iGrupo = linha.indexOf('<div class="ml-auto flex items-center gap-1.5" data-acoes-do-envio>')
+  const iGrupo = linha.indexOf('<div class="ml-auto flex flex-wrap items-center justify-end gap-1.5" data-acoes-do-envio>') // sem caber, quebra: o Enviar não sai da tela
   const iContador = linha.indexOf('{{ tamanho }}/{{ limite }}')
   const iBotao = linha.indexOf('data-nao-precisa')
-  const iEnviar = linha.indexOf('<Send v-else class="mr-1.5 size-4" />')
+  const iEnviar = linha.indexOf('data-enviar-resposta')
   assert.ok(iGrupo > 0 && iGrupo < iContador && iContador < iBotao && iBotao < iEnviar, 'contador < "Não precisa" < Enviar, no grupo da direita')
   assert.ok(linha.indexOf('Sugerir resposta') < iGrupo, 'o "Sugerir resposta" fica à esquerda')
   assert.equal((semComentarios(linha).match(/ml-auto/g) || []).length, 1, 'um ml-auto só: o do grupo da direita')
@@ -229,6 +229,7 @@ function ctxDaLinha(extra = {}) {
     balaoNaoPrecisa: false, acao: null, tituloNaoPrecisa: L.TITULO_NAO_PRECISA, naoPrecisaSoAqui: () => {},
     amazon: { semResposta: null, caso: null }, naoPrecisaComLink: () => {}, naoPrecisaDoRodape: () => {},
     podeEnviar: true, incertos: new Map(), conversaId: 'c1', enviar: () => {}, caixaPresa: false,
+    mostraMicrofone: false, ditado: 'parado', alternarDitado: () => {},
     conversa: { id: 'c1', plataforma: 'shopee', canal: 'chat', sem_resposta_necessaria: false },
     ...extra,
   }
@@ -238,11 +239,48 @@ function ctxDaLinha(extra = {}) {
     const h = await renderizarLinha(ctxDaLinha())
     const iC = h.indexOf('12/1000')
     const iB = h.indexOf('data-nao-precisa')
-    const iE = h.indexOf('data-icone="Send"')
+    const iE = h.indexOf('data-enviar-resposta')
     assert.ok(iC > 0 && iC < iB && iB < iE, 'na tela: contador, "Não precisa", Enviar')
     assert.match(h, /<button[^>]*title="Tira a notificação sem responder; volta sozinha se o cliente escrever de novo"[^>]*aria-label="Não precisa de resposta"[^>]*data-nao-precisa[^>]*>/)
     assert.match(h, /data-icone="MailX"[\s\S]*?Não precisa de resposta/)
     assert.match(h, /Sugerir resposta/)
+    // M-890 (14/12/2026): o Enviar só com o texto, sem a seta.
+    assert.match(h, /<button[^>]*data-enviar-resposta[^>]*>\s*Enviar\s*<\/button>/)
+    assert.doesNotMatch(h, /data-icone="Send"/)
+  }
+  // Enviando (onde a fila não vale): o giro, e só então a palavra.
+  {
+    const h = await renderizarLinha(ctxDaLinha({ caixaPresa: true }))
+    assert.match(h, /<button[^>]*data-enviar-resposta[^>]*>\s*<i data-icone="Loader2"[^>]*><\/i>\s*Enviar\s*<\/button>/)
+  }
+  // M-891 (14/12/2026): o microfone, entre o "Não precisa" e o Enviar.
+  {
+    const semMic = await renderizarLinha(ctxDaLinha())
+    assert.doesNotMatch(semMic, /data-microfone/, 'sem o servidor que transcreve (ou sem como gravar), sem o botão')
+    const h = await renderizarLinha(ctxDaLinha({ mostraMicrofone: true }))
+    const iB = h.indexOf('data-nao-precisa')
+    const iM = h.indexOf('data-microfone')
+    const iE = h.indexOf('data-enviar-resposta')
+    assert.ok(iB > 0 && iB < iM && iM < iE, 'na tela: "Não precisa", microfone, Enviar')
+    assert.equal((h.match(/ml-auto/g) || []).length, 1, 'o ml-auto é só do grupo')
+    assert.doesNotMatch(h, /data-icone="Send"/)
+    const botaoDoMic = (html) => html.match(/<button[^>]*data-microfone[^>]*>([\s\S]*?)<\/button>/)
+    const [parado, dentro] = botaoDoMic(h)
+    assert.match(parado, /class="h-8 w-8 p-0"/)
+    assert.match(parado, /title="Microfone"/)
+    assert.match(parado, /aria-label="Microfone"/)
+    assert.doesNotMatch(parado, /\sdisabled/)
+    assert.match(dentro, /^\s*<i data-icone="Mic"[^>]*><\/i>\s*$/, 'parado: só o ícone')
+    // A caixa presa num envio: apagado. Gravando, o Parar continua valendo.
+    assert.match(botaoDoMic(await renderizarLinha(ctxDaLinha({ mostraMicrofone: true, caixaPresa: true })))[0], /\sdisabled/)
+    const [gravando, naGravacao] = botaoDoMic(await renderizarLinha(ctxDaLinha({ mostraMicrofone: true, ditado: 'gravando', caixaPresa: true })))
+    assert.doesNotMatch(gravando, /\sdisabled/)
+    assert.match(gravando, /title="Parar"/)
+    for (const c of ['h-8', 'px-2', 'text-xs', 'border-red-500/40', 'bg-red-500/10', 'text-red-700', 'dark:text-red-300']) assert.ok(gravando.includes(c), c)
+    assert.match(naGravacao, /rounded-full bg-red-600[^>]*><\/span>\s*<i data-icone="Mic"[^>]*><\/i>\s*Parar/)
+    const [indo, naEspera] = botaoDoMic(await renderizarLinha(ctxDaLinha({ mostraMicrofone: true, ditado: 'transcrevendo' })))
+    assert.match(indo, /\sdisabled/)
+    assert.match(naEspera, /<i data-icone="Loader2"[^>]*><\/i><span class="hidden sm:inline">Transcrevendo…<\/span>/, 'no celular, só o giro')
   }
   // Marcada: vira o desfazer.
   {
@@ -261,21 +299,21 @@ function ctxDaLinha(extra = {}) {
   {
     const h = await renderizarLinha(ctxDaLinha({ naoPrecisaNoRodape: false }))
     assert.doesNotMatch(h, /data-nao-precisa/)
-    assert.match(h, /data-icone="Send"/)
+    assert.match(h, /data-enviar-resposta/)
     assert.match(h, /data-acoes-do-envio/)
   }
   // A caixa travada (o Enviar desligado): o botão continua clicável.
   {
     const h = await renderizarLinha(ctxDaLinha({ podeDigitar: false, podeEnviar: false }))
     assert.match(h, /<button(?![^>]*disabled)[^>]*data-nao-precisa/)
-    assert.match(h, /<button(?=[^>]*\bdisabled\b)[^>]*>\s*<i data-icone="Send"/)
+    assert.match(h, /<button(?=[^>]*\bdisabled\b)[^>]*data-enviar-resposta/)
   }
   // A observação: só o botão, embaixo do painel (sem Enviar, sem contador, sem sugerir).
   {
     const h = await renderizarLinha(ctxDaLinha({ observacao: true }))
     assert.match(h, /data-linha-de-acao/)
     assert.match(h, /data-nao-precisa/)
-    assert.doesNotMatch(h, /data-icone="Send"|12\/1000|Sugerir resposta/)
+    assert.doesNotMatch(h, /data-enviar-resposta|12\/1000|Sugerir resposta/)
     const sem = await renderizarLinha(ctxDaLinha({ observacao: true, naoPrecisaNoRodape: false }))
     assert.doesNotMatch(sem, /data-linha-de-acao/, 'na observação sem o botão, a linha some')
   }
@@ -289,7 +327,7 @@ function ctxDaLinha(extra = {}) {
     const hrefHtml = link.replace(/&/g, '&amp;').replace(/[.?]/g, (c) => `\\${c}`)
     assert.match(h, new RegExp(`<a[^>]*target="_blank"[^>]*rel="noopener noreferrer"[^>]*href="${hrefHtml}"[^>]*>[\\s\\S]*?Marcar e abrir na Amazon`))
     const i = h.indexOf('data-balao-nao-precisa')
-    assert.ok(h.indexOf('12/1000') < i && i < h.indexOf('data-icone="Send"'))
+    assert.ok(h.indexOf('12/1000') < i && i < h.indexOf('data-enviar-resposta'))
   }
 
   // ───────────────────────── o setup de verdade: o trecho do PATCH e do "Não precisa"

@@ -7,29 +7,41 @@
 // Quatro BLOCOS, na ordem do Layout de cada pessoa (Ordem original: Contas, Redes sociais, Sites,
 // WhatsApp), cada um podendo ser escondido no Layout:
 //   - CONTAS = Cadastros › Contas (`resumo.contas`, M-855): o nome da conta (account_name) e o símbolo
-//     da plataforma do cadastro, em grupos por plataforma (A–Z pelo Nome do cadastro, sem a ordem de
-//     antes; o título do grupo sem número) e as contas A–Z. A conversa chega à conta pela loja
+//     da plataforma do cadastro, na ordem das plataformas (A–Z pelo Nome do cadastro, sem a ordem de
+//     antes) e as contas A–Z. Sem o título da plataforma (M-879, 14/12/2026: "Preciso que tire nas contas
+//     o nome da plataforma, pois ela já é exibida na frente da conta por um símbolo"). A conversa chega à conta pela loja
 //     (`lojas[].store_info_id`, a ligação que a S faz: a integração ou plataforma + nome); a conta sem
 //     conversa fica sem número. Os filtros Plataforma, Conta e Equipe e o botão Arquivadas (desligado:
 //     só ativas; ligado: SÓ arquivadas) valem só aqui. No fim do bloco, "Sem conta": toda loja que
 //     não chegou a uma conta nem às listas abaixo — nenhuma conversa some.
 //   - REDES SOCIAIS (`resumo.redes`): uma linha por rede de cada marca com a flag Atendimento da
 //     Marcas x redes sociais — o símbolo da rede e a marca; sem canal ligado, cinza.
-//   - SITES (`resumo.sites`): um e-mail por linha (a coluna E-mail das marcas com a flag da Marcas x
-//     sites; o Login nunca entra); caixa que o Atendimento não lê, cinza. As caixas de e-mail do site
-//     de hoje (SAC · Admin · Laudo) ficam na seta da linha sac@ dele; o site só de e-mail sem linha
-//     (7buyers e makisa, sem a flag) continua numa linha própria no fim — nada some.
+//   - SITES (`resumo.sites`; M-873, 14/12/2026): uma linha por SITE (a marca com a flag Atendimento da
+//     Marcas x sites), A–Z, com a setinha: "Coloque o site e os e-mails todos embaixo dele, com uma
+//     setinha para expandir e recolher." Fechada no começo; aberta, os e-mails da coluna E-mail da marca
+//     (o Login nunca entra), A–Z, cada um com o clique e o cinza (caixa que o Atendimento não lê) de
+//     antes. O número do site = a soma dos números dos e-mails dele; todos cinza, o site cinza. As caixas
+//     de e-mail do site (SAC · Admin · Laudo) ficam na seta do e-mail da caixa SAC dele. "deve aparecer
+//     somente os que estão com flag atendimento ticado": o site só de e-mail sem marca marcada (Makisa)
+//     não tem linha.
 //   - WHATSAPP (`resumo.whatsapp`): os 36 do Zap, A–Z pelo nome (sem nome: "—" no fim, dica com o
 //     final), o símbolo do Zap (o logo da marca no número de marca); sem Meta, cinza.
 // Redes, Sites, WhatsApp e "Sem conta" não somem por Arquivadas, Plataforma, Conta ou Equipe — só
-// pelo Layout. O número vermelho é o de hoje (o do Duoke); o clique filtra a lista como hoje.
+// pelo Layout. O número vermelho é o de hoje (o do Duoke); o clique filtra a lista como hoje. O botão
+// Plataforma filtra também as CONVERSAS (M-879, `filtroDasConversas`): é o que o "Todas" mostra.
 // Debaixo da conta (M-859, a seta): uma linha por pasta MARCADA no E-mail, com o nome exato (com o
 // asterisco), na ordem da API (A–Z do Tuta), o número cinza dos e-mails da pasta na conta e 0 quando
 // não tem; a conta sem e-mail em nenhuma pasta marcada fica sem seta. O clique abre os e-mails como
 // hoje (AtendimentoLojaGrupoEmails e a lista da conta na Caixa).
+// OS VERMELHOS NUMA COLUNA SÓ (M-895, 14/12/2026, Prévia 161: "Alinhe o sinal vermelho das conversas
+// para que fique com a mesma simetria na tabela"): com a coluna aberta, toda linha (e o "Todas")
+// guarda o lugar da setinha (`pr-7`, a setinha de 6 a 26 px da borda direita) e cada vermelho vai
+// centrado numa vaga de largura fixa (`w-7`, o número de 32 a 60 px). Ordem: nome, aviso, bolinha do
+// site, número; sem número, a bolinha do site fica na vaga dele; sem vermelho, o aviso.
 // A Caixa Humano e o celular seguem na AtendimentoLojas de hoje. Funções puras aqui em cima
 // (tests/atendimento-caixa-origens.cjs).
 import type { FiltrosLista } from '~/components/AtendimentoLista.vue'
+import { PLATAFORMAS_SO_EMAIL } from '~/components/AtendimentoFiltroPlataforma.vue'
 import { emailsDoSite, gruposDoSite, numeroDaLoja, numeroDoGrupo, type EmailsDaLoja, type GrupoDaBarra, type SiteDaBarra } from '~/components/AtendimentoLojas.vue'
 import { leituraParada, semLeitura, statusCanalCodigo, viaRobo, type Resumo, type ResumoLoja } from '~/components/AtendimentoPlataforma.vue'
 import { EM_BRANCO, type OpcaoFiltro } from '~/lib/importacaoFiltros'
@@ -173,7 +185,7 @@ export function contaPassa(c: ContaDoResumo, layout: LayoutCaixa): boolean {
 export function redePassa(r: RedeDoResumo, layout: LayoutCaixa): boolean {
   return !fora(layout, 'redes', r.rede)
 }
-export function sitePassa(s: SiteDoResumo, layout: LayoutCaixa): boolean {
+export function sitePassa(s: Pick<SiteDoResumo, 'marca'>, layout: LayoutCaixa): boolean {
   return !fora(layout, 'sites', nomeComparavel(s.marca))
 }
 export function zapPassa(z: ZapDoResumo, layout: LayoutCaixa): boolean {
@@ -183,6 +195,32 @@ export function zapPassa(z: ZapDoResumo, layout: LayoutCaixa): boolean {
 export function filtroLigado(layout: LayoutCaixa, filtro: string, opcoes: readonly OpcaoFiltro[]): boolean {
   const off = new Set(layout.filtros[filtro] || [])
   return opcoes.some((o) => off.has(o.valor))
+}
+
+// ── O Plataforma filtra também as CONVERSAS (M-879, 14/12/2026) ──
+// "você consegue continuar filtrando a plataforma, pois o símbolo indica qual plataforma está usando".
+// As que a coluna mostra FORA do bloco Contas (Redes, Sites e WhatsApp) continuam sempre na lista
+// (decisão do dono); a que também é opção do botão segue a caixinha dela.
+export const PLATAFORMAS_FORA_DAS_CONTAS: readonly string[] = ['instagram', 'facebook', 'site', 'whatsapp']
+// O `filtros.plataforma` de "Todas" ('' = sem filtro), pelas caixinhas do Plataforma (o botão e o
+// Filtrar do bloco Contas são o mesmo). Só os códigos que a lista aceita: os do cadastro de
+// Plataforma (`doCadastro`) e a Netshoes — "presencial" daria 422. Nada marcado: só as de fora
+// (nunca '', que seria todas).
+export function filtroDasConversas(contas: readonly Pick<ContaDoResumo, 'plataforma'>[], layout: Pick<LayoutCaixa, 'filtros'>, doCadastro: readonly string[]): string {
+  const aceitas = new Set([...doCadastro, ...PLATAFORMAS_SO_EMAIL])
+  const opcoes = opcoesDePlataforma(contas, (c) => c).map((o) => o.valor)
+  const desmarcadas = new Set(layout.filtros[FILTRO_PLATAFORMA] || [])
+  if (!opcoes.some((c) => aceitas.has(c) && desmarcadas.has(c))) return ''
+  const v = [...opcoes.filter((c) => aceitas.has(c) && !desmarcadas.has(c)), ...PLATAFORMAS_FORA_DAS_CONTAS.filter((c) => !opcoes.includes(c))]
+  // Só se as quatro de fora virarem opção e forem todas desmarcadas: a Netshoes (lista vazia), não ''.
+  return v.join(',') || PLATAFORMAS_SO_EMAIL[0]
+}
+// "Todas": a plataforma do botão, sem conta, rede, site nem WhatsApp.
+export function ehTodas(f: FiltrosLista, todas: string): boolean {
+  return f.plataforma === todas && !f.integration_id && !f.externo_ref && !f.rede_social_id
+}
+export function filtrosDeTodas(f: FiltrosLista, todas: string): FiltrosLista {
+  return { ...f, plataforma: todas, integration_id: '', externo_ref: '', rede_social_id: '', canal: '', plataforma_topo: '' }
 }
 
 // ── As lojas do /resumo (a mesma régua da AtendimentoLojas: quem vira linha, o status) ──
@@ -259,7 +297,8 @@ export function lojasDoResumo(r: ResumoPorOrigem | null | undefined): LojaDaCaix
 }
 
 // Para onde vai cada loja: a conta (store_info_id), uma rede, um site ou um número do Zap; o resto é
-// "Sem conta". Nenhuma loja se perde (cada uma vai para um lugar só).
+// "Sem conta". Nenhuma loja se perde (cada uma vai para um lugar só): a conversa do site de marca
+// desmarcada (M-873: o site não tem linha) fica em "Sem conta", como a da rede desmarcada.
 export type LojasSeparadas = { porConta: Map<string, LojaDaCaixa[]>; porRede: Map<string, LojaDaCaixa[]>; porExterno: Map<string, LojaDaCaixa[]>; semConta: LojaDaCaixa[] }
 
 // A conta pelo nome (a régua do servidor, `resumo_origens.ligar_lojas`): plataforma + nome sem espaços
@@ -275,15 +314,13 @@ export function contasPeloNome(contas: readonly ContaDoResumo[] | null | undefin
   return (plataforma, nome) => (nomeDaConta(nome) ? m.get(`${(plataforma || '').trim().toLowerCase()}|${nomeDaConta(nome)}`) || null : null)
 }
 
-export function separarLojas(lojas: readonly LojaDaCaixa[], r: ResumoPorOrigem | null | undefined, sitesEmail: readonly SiteDaBarra[] = []): LojasSeparadas {
+export function separarLojas(lojas: readonly LojaDaCaixa[], r: ResumoPorOrigem | null | undefined): LojasSeparadas {
   const contas = new Set((r?.contas || []).map((c) => c.id))
   const contaPeloNome = contasPeloNome(r?.contas)
   const redes = new Set((r?.redes || []).flatMap((x) => [x.rede_social_id, ...(x.rede_social_ids || [])]).filter((x): x is string => !!x))
-  // Só o site que vira linha (o de `sites_na_barra` sem caixa não vira linha: a loja dele vai para "Sem conta").
   const externos = new Set([
     ...(r?.sites || []).map((s) => s.externo_ref),
     ...(r?.whatsapp || []).map((z) => z.externo_ref),
-    ...sitesEmail.filter((s) => Array.isArray(s?.caixas) && s.caixas.length > 0).map((s) => s.externo_ref),
   ].filter((x): x is string => !!x))
   const saida: LojasSeparadas = { porConta: new Map(), porRede: new Map(), porExterno: new Map(), semConta: [] }
   const por = (m: Map<string, LojaDaCaixa[]>, k: string, l: LojaDaCaixa) => m.set(k, [...(m.get(k) || []), l])
@@ -346,20 +383,38 @@ export function temEmailNasPastas(e: EmailsDaLoja | null | undefined, grupos: re
   return !!e && grupos.some((g) => numeroDoGrupo(e, g.chave) > 0)
 }
 
-// ── As caixas de e-mail dos SITES nas linhas de Sites ──
-// A linha sac@ de cada site (a do número do site) leva as caixas dele; sem ela, a primeira linha
-// daquele site. O site de `sites_na_barra` sem linha nenhuma vira linha só de e-mail no fim.
-export function caixasDosSites(sites: readonly SiteDoResumo[], sitesEmail: readonly SiteDaBarra[]): { naLinha: Map<number, SiteDaBarra>; semLinha: SiteDaBarra[] } {
+// ── Os SITES (M-873): uma linha por marca, com os e-mails dela embaixo ──
+// `i` = a posição do e-mail em `resumo.sites` (a chave das caixas, em `caixasDosSites`).
+export type SiteDaCaixa = { marca_id: string; marca: string; emails: { i: number; site: SiteDoResumo }[] }
+export function sitesPorMarca(sites: readonly SiteDoResumo[]): SiteDaCaixa[] {
+  const m = new Map<string, SiteDaCaixa>()
+  sites.forEach((site, i) => {
+    const grupo = m.get(site.marca_id) || { marca_id: site.marca_id, marca: site.marca, emails: [] }
+    grupo.emails.push({ i, site })
+    m.set(site.marca_id, grupo)
+  })
+  for (const g of m.values()) g.emails.sort((a, b) => aZ(a.site.email, b.site.email))
+  return [...m.values()].sort((a, b) => aZ(a.marca, b.marca))
+}
+// As caixas de e-mail de cada site (SAC · Admin · Laudo, `sites_na_barra`) vão na linha do e-mail da
+// caixa SAC dele; sem ela, na do primeiro e-mail. O site cujo domínio o Atendimento não lê (7buyers)
+// não tem origem no /resumo: liga pelo nome da marca (só letras e números). Sem marca marcada, o site
+// não tem linha (M-873).
+const soLetras = (v: string | null | undefined) => nomeComparavel(v).replace(/[^a-z0-9]/g, '')
+export function caixasDosSites(sites: readonly SiteDoResumo[], sitesEmail: readonly SiteDaBarra[]): Map<number, SiteDaBarra> {
   const naLinha = new Map<number, SiteDaBarra>()
-  const semLinha: SiteDaBarra[] = []
   for (const s of sitesEmail) {
     if (!s || !s.externo_ref || !Array.isArray(s.caixas) || !s.caixas.length) continue
-    let i = sites.findIndex((x) => x.externo_ref === s.externo_ref && x.caixa === 'sac')
-    if (i < 0) i = sites.findIndex((x) => x.externo_ref === s.externo_ref)
-    if (i >= 0 && !naLinha.has(i)) naLinha.set(i, s)
-    else if (i < 0) semLinha.push(s)
+    const nomes = new Set([s.nome, s.site].map(soLetras).filter(Boolean))
+    const i = [
+      sites.findIndex((x) => x.externo_ref === s.externo_ref && x.caixa === 'sac'),
+      sites.findIndex((x) => x.externo_ref === s.externo_ref),
+      sites.findIndex((x) => nomes.has(soLetras(x.marca)) && x.caixa === 'sac'),
+      sites.findIndex((x) => nomes.has(soLetras(x.marca))),
+    ].find((x) => x >= 0)
+    if (i !== undefined && !naLinha.has(i)) naLinha.set(i, s)
   }
-  return { naLinha, semLinha }
+  return naLinha
 }
 
 // ── O que o clique filtra e quando a linha está acesa ──
@@ -406,6 +461,7 @@ export function contadorDoTipo(n: number): string {
 </script>
 
 <script setup lang="ts">
+import { onMounted, watch } from 'vue'
 import { ChevronRight, ChevronsLeft, ChevronsRight, Inbox, Lock, TriangleAlert, Unplug } from 'lucide-vue-next'
 import { alternarAberta, chaveDoGrupoAberto, escolhaDoEmail, esperandoDoGrupo, gruposDaBarra, motivosDaCaixaVazia, naoLidasDoSite, tituloDoAmpliavel, tituloDoGrupo, type EmailDaCaixa, type EscolhaEmail } from '~/components/AtendimentoLojas.vue'
 import { nomeDoGrupo, plataformaInfo, statusCanalInfo } from '~/components/AtendimentoPlataforma.vue'
@@ -421,6 +477,9 @@ const props = defineProps<{
   diasEmail?: number
   emailAberto?: { chave: string; grupo: string } | null
   tique?: number
+  // M-879: a plataforma do "Todas" (`filtroDasConversas`) e se a coluna está à mostra (no celular, não).
+  todas?: string
+  naTela?: boolean
 }>()
 const filtros = defineModel<FiltrosLista>('filtros', { required: true })
 const recolhida = defineModel<boolean>('recolhida', { default: false })
@@ -435,13 +494,14 @@ const r = computed(() => props.resumo as ResumoPorOrigem | null)
 const pastas = computed(() => gruposDaBarra(props.gruposEmail))
 const dias = computed(() => Number(props.diasEmail) || 30)
 const lojas = computed(() => lojasDoResumo(r.value))
-const separadas = computed(() => separarLojas(lojas.value, r.value, props.sitesEmail || []))
+const separadas = computed(() => separarLojas(lojas.value, r.value))
 // As integrações sem chat no DaVinci que têm e-mail, ligadas à conta pelo nome (conta id → integrações).
 const soEmail = computed(() => integracoesSoDeEmail(props.emails, r.value?.contas, new Set(lojas.value.map((l) => l.integration_id).filter(Boolean))))
 
 // Uma LINHA da coluna (conta, rede, site, número do Zap ou loja sem conta): um desenho só.
 type Linha = {
   chave: string
+  // 'site' = a marca (a linha que abre e fecha); 'site_email' = cada e-mail dela, recuado.
   tipo: 'conta' | 'sem_conta' | 'rede' | 'site' | 'zap' | 'site_email'
   texto: string
   titulo: string
@@ -462,9 +522,10 @@ type Linha = {
   site: SiteDaBarra | null
   // Quantas lojas a conta junta (title).
   lojas: LojaDaCaixa[]
+  // Só na linha do SITE (M-873): os e-mails dele, que a setinha abre.
+  filhos?: Linha[]
 }
-type GrupoDaColuna = { plataforma: string; nome: string; linhas: Linha[] }
-type Bloco = { chave: BlocoCaixa; titulo: string; grupos: GrupoDaColuna[]; linhas: Linha[]; semConta: Linha[] }
+type Bloco = { chave: BlocoCaixa; titulo: string; linhas: Linha[]; semConta: Linha[] }
 
 function statusDe(ls: readonly LojaDaCaixa[]) {
   const vivas = ls.filter((l) => !l.apagada)
@@ -500,16 +561,15 @@ const blocosMontados = computed<Bloco[]>(() => {
   const saida: Bloco[] = []
   for (const chave of props.blocos) {
     if (chave === 'contas') {
-      const porPlat = new Map<string, Linha[]>()
       const contas = (res.contas || []).filter((c) => contaPassa(c, props.layout))
-      for (const c of contas) {
+      const linhas = contas.map((c): Linha => {
         const ls = sep.porConta.get(c.id) || []
         const st = statusDe(ls)
         const integracoes = new Set([...ls.map((l) => l.integration_id).filter(Boolean), ...(soEmail.value.get(c.id) || [])])
         const entradas = entradasDeEmail(props.emails, c.id, integracoes)
         const plataforma = (c.plataforma || '').trim().toLowerCase()
         const nome = (c.account_name || '').trim() || 'conta sem nome'
-        const linha: Linha = {
+        return {
           chave: `conta:${c.id}`,
           tipo: 'conta',
           texto: nome,
@@ -529,11 +589,9 @@ const blocosMontados = computed<Bloco[]>(() => {
           site: null,
           lojas: ls,
         }
-        porPlat.set(plataforma, [...(porPlat.get(plataforma) || []), linha])
-      }
-      const grupos = [...porPlat.entries()]
-        .map(([plataforma, linhas]) => ({ plataforma, nome: nomeDoGrupo(plataforma), linhas: linhas.sort((a, b) => aZ(a.texto, b.texto)) }))
-        .sort((a, b) => aZ(a.nome, b.nome))
+      })
+      // A mesma ordem de antes, sem o título da plataforma (M-879): plataforma A–Z, conta A–Z.
+      linhas.sort((a, b) => aZ(nomeDoGrupo(a.plataforma), nomeDoGrupo(b.plataforma)) || aZ(a.plataforma, b.plataforma) || aZ(a.texto, b.texto))
       // "Sem conta": as lojas sem conta (nenhuma conversa some) e o e-mail de loja sem conta.
       const semConta: Linha[] = sep.semConta.map((l) => {
         const st = statusDe([l])
@@ -559,7 +617,7 @@ const blocosMontados = computed<Bloco[]>(() => {
         })
       }
       semConta.sort((a, b) => aZ(a.texto, b.texto) || aZ(a.plataforma, b.plataforma))
-      saida.push({ chave, titulo: 'Contas', grupos, linhas: [], semConta })
+      saida.push({ chave, titulo: 'Contas', linhas, semConta })
     } else if (chave === 'redes') {
       const linhas: Linha[] = (res.redes || []).filter((x) => redePassa(x, props.layout)).map((x): Linha => {
         const ids = [x.rede_social_id, ...(x.rede_social_ids || [])].filter((i): i is string => !!i)
@@ -574,37 +632,45 @@ const blocosMontados = computed<Bloco[]>(() => {
           emails: null, entradas: [], grupos: [], site: null, lojas: ls,
         }
       }).sort((a, b) => aZ(a.texto, b.texto) || aZ(a.titulo, b.titulo))
-      saida.push({ chave, titulo: 'Redes sociais', grupos: [], linhas, semConta: [] })
+      saida.push({ chave, titulo: 'Redes sociais', linhas, semConta: [] })
     } else if (chave === 'sites') {
       const todos = res.sites || []
       const caixas = caixasDosSites(todos, props.sitesEmail || [])
-      const linhas: Linha[] = []
-      todos.forEach((x, i) => {
-        if (!sitePassa(x, props.layout)) return
-        const ls = x.externo_ref ? sep.porExterno.get(x.externo_ref) || [] : []
-        const st = statusDe(ls)
-        const site = caixas.naLinha.get(i) || null
-        linhas.push({
-          chave: `site:${x.email}`, tipo: 'site', texto: x.email,
-          titulo: `${x.email} · ${x.marca}${x.caixa ? ` · caixa ${x.caixa === 'sac' ? 'SAC' : 'Admin'}` : ''}${x.ligado ? '' : '\nCaixa que o Atendimento não lê'}\n${Number(x.nao_lidas_duoke) || 0} mensagem(ns) não lida(s) do cliente`,
-          plataforma: 'site', imagem: null, fundo: null, numero: Number(x.nao_lidas_duoke) || 0, cinza: !x.ligado,
-          apagada: x.ligado && st.apagada, parcial: x.ligado && st.parcial, status: st.status,
-          alvo: x.ligado && x.externo_ref ? { externo_ref: x.externo_ref, plataforma: 'site' } : null,
-          emails: site ? emailsDoSite(site) : null, entradas: [], grupos: site ? gruposDoSite(site) : [], site, lojas: ls,
+      const usadas = new Set<string>()
+      const linhas: Linha[] = sitesPorMarca(todos).filter((m) => sitePassa(m, props.layout)).map((m) => {
+        const filhos = m.emails.map(({ i, site: x }): Linha => {
+          const ls = x.externo_ref ? sep.porExterno.get(x.externo_ref) || [] : []
+          const st = statusDe(ls)
+          const site = caixas.get(i) || null
+          // O mesmo e-mail em duas marcas: cada linha com a chave dela.
+          const chaveDoEmail = usadas.has(x.email) ? `site:${x.email}|${x.marca_id}` : `site:${x.email}`
+          usadas.add(x.email)
+          // Cinza = o Atendimento não lê nada deste e-mail: nem o chat do site, nem uma caixa de e-mail
+          // (a sac@7buyers, com as caixas SAC/Admin lidas, não é cinza).
+          const cinza = !x.ligado && !site
+          return {
+            chave: chaveDoEmail, tipo: 'site_email', texto: x.email,
+            titulo: `${x.email} · ${x.marca}${x.caixa ? ` · caixa ${x.caixa === 'sac' ? 'SAC' : 'Admin'}` : ''}${cinza ? '\nCaixa que o Atendimento não lê' : ''}\n${Number(x.nao_lidas_duoke) || 0} mensagem(ns) não lida(s) do cliente`,
+            plataforma: 'site', imagem: null, fundo: null, numero: Number(x.nao_lidas_duoke) || 0, cinza,
+            apagada: x.ligado && st.apagada, parcial: x.ligado && st.parcial, status: st.status,
+            alvo: x.ligado && x.externo_ref ? { externo_ref: x.externo_ref, plataforma: 'site' } : null,
+            emails: site ? emailsDoSite(site) : null, entradas: [], grupos: site ? gruposDoSite(site) : [], site, lojas: ls,
+          }
         })
+        // A soma dos números vermelhos dos e-mails: o do chat e o das caixas de e-mail do site.
+        const numero = filhos.reduce((n, f) => n + (f.apagada ? 0 : f.numero) + naoLidasDoSite(f.site), 0)
+        const parado = filhos.some((f) => f.apagada || f.parcial)
+        return {
+          chave: `site-marca:${m.marca_id}`, tipo: 'site', texto: m.marca,
+          titulo: `${m.marca} · ${filhos.length} e-mail(s)\n${numero} não lida(s) nos e-mails do site${parado ? '\nAtenção: um dos e-mails deste site não está sendo lido' : ''}`,
+          plataforma: 'site', imagem: null, fundo: null, numero, cinza: filhos.every((f) => f.cinza),
+          apagada: false, parcial: parado, status: 'ok',
+          // O clique abre e fecha; só na coluna recolhida (sem lugar para os e-mails) ele filtra o site.
+          alvo: recolhida.value ? filhos.find((f) => f.alvo)?.alvo || null : null,
+          emails: null, entradas: [], grupos: [], site: null, lojas: [], filhos,
+        }
       })
-      linhas.sort((a, b) => aZ(a.texto, b.texto))
-      // O site só de e-mail sem linha (7buyers, makisa): como hoje, no fim.
-      for (const s of caixas.semLinha) {
-        const ls = sep.porExterno.get(s.externo_ref) || []
-        linhas.push({
-          chave: `ext:${s.externo_ref}`, tipo: 'site_email', texto: s.nome || s.site,
-          titulo: `Site ${s.nome || s.site}: só os e-mails (sem a flag Atendimento na Marcas x sites)`,
-          plataforma: 'site', imagem: null, fundo: null, numero: statusDe(ls).numero, cinza: false, apagada: false, parcial: false, status: 'ok',
-          alvo: ls.length ? alvoDasLojas(ls) : null, emails: emailsDoSite(s), entradas: [], grupos: gruposDoSite(s), site: s, lojas: ls,
-        })
-      }
-      saida.push({ chave, titulo: 'Sites', grupos: [], linhas, semConta: [] })
+      saida.push({ chave, titulo: 'Sites', linhas, semConta: [] })
     } else if (chave === 'whatsapp') {
       const linhas: Linha[] = (res.whatsapp || []).filter((z) => zapPassa(z, props.layout)).map((z): Linha => {
         const ls = z.externo_ref ? sep.porExterno.get(z.externo_ref) || [] : []
@@ -619,40 +685,58 @@ const blocosMontados = computed<Bloco[]>(() => {
           emails: null, entradas: [], grupos: [], site: null, lojas: ls,
         }
       }).sort((a, b) => (a.texto === SEM_NOME ? 1 : 0) - (b.texto === SEM_NOME ? 1 : 0) || (a.texto === SEM_NOME ? aZ(a.titulo, b.titulo) : aZ(a.texto, b.texto)))
-      saida.push({ chave, titulo: 'WhatsApp', grupos: [], linhas, semConta: [] })
+      saida.push({ chave, titulo: 'WhatsApp', linhas, semConta: [] })
     }
   }
   return saida
 })
-// As partes de um bloco: os grupos por plataforma (Contas), as linhas (os outros) e o "Sem conta".
-type Parte = { chave: string; g: GrupoDaColuna | null; sem: boolean; linhas: Linha[] }
+// As partes de um bloco: as linhas dele e, nas Contas, o "Sem conta" (com o título).
+// O site aberto (M-873) traz os e-mails dele logo abaixo.
+type Parte = { chave: string; sem: boolean; linhas: Linha[] }
+const comOsFilhos = (linhas: Linha[]) => linhas.flatMap((l) => (l.filhos && temSeta(l) && emailsAbertosDe(l) ? [l, ...l.filhos] : [l]))
 function partesDe(b: Bloco): Parte[] {
   return [
-    ...b.grupos.map((g) => ({ chave: `${b.chave}:${g.plataforma}`, g, sem: false, linhas: g.linhas })),
-    ...(b.linhas.length ? [{ chave: `${b.chave}:linhas`, g: null, sem: false, linhas: b.linhas }] : []),
-    ...(b.semConta.length ? [{ chave: `${b.chave}:sem_conta`, g: { plataforma: '', nome: 'Sem conta', linhas: b.semConta }, sem: true, linhas: b.semConta }] : []),
+    ...(b.linhas.length ? [{ chave: `${b.chave}:linhas`, sem: false, linhas: comOsFilhos(b.linhas) }] : []),
+    ...(b.semConta.length ? [{ chave: `${b.chave}:sem_conta`, sem: true, linhas: b.semConta }] : []),
   ]
 }
-const todasAsLinhas = computed(() => blocosMontados.value.flatMap((b) => [...b.grupos.flatMap((g) => g.linhas), ...b.linhas, ...b.semConta]))
+// As linhas que contam no "Todas": do site, os e-mails dele (a linha do site é só a soma).
+const todasAsLinhas = computed(() => blocosMontados.value.flatMap((b) => [...b.linhas.flatMap((l) => l.filhos || [l]), ...b.semConta]))
 // "Todas": a soma do que está à mostra.
 const total = computed(() => todasAsLinhas.value.reduce((s, l) => s + (l.apagada ? 0 : l.numero), 0))
-const ativaTodas = computed(() => !props.emailAberto && !filtros.value.plataforma && !filtros.value.integration_id && !filtros.value.externo_ref && !filtros.value.rede_social_id)
+// M-879: "Todas" = as plataformas do botão Plataforma (`todas`; '' = todas, como era).
+const doBotao = computed(() => props.todas || '')
+const ativaTodas = computed(() => !props.emailAberto && ehTodas(filtros.value, doBotao.value))
 
 function escolherTodas() {
-  filtros.value = { ...filtros.value, plataforma: '', integration_id: '', canal: '', externo_ref: '', rede_social_id: '', plataforma_topo: '' }
+  filtros.value = filtrosDeTodas(filtros.value, doBotao.value)
 }
-function escolherPlataforma(p: string) {
-  filtros.value = { ...filtros.value, plataforma: p, integration_id: '', externo_ref: '', rede_social_id: '', canal: filtros.value.plataforma === p ? filtros.value.canal : '', plataforma_topo: '' }
-}
-function ativaPlataforma(p: string): boolean {
-  return !props.emailAberto && alvoAceso(filtros.value, { plataforma: p })
-}
+// Com "Todas" aceso, a linha só de plataforma (a loja sem integração) não acende junto.
 function ativaLinha(l: Linha): boolean {
-  return !props.emailAberto && alvoAceso(filtros.value, l.alvo)
+  const soPlataforma = !!l.alvo && !l.alvo.integration_id && !l.alvo.externo_ref && !l.alvo.rede_social_id
+  return !props.emailAberto && !(ativaTodas.value && soPlataforma) && alvoAceso(filtros.value, l.alvo)
 }
+
+// M-879: quando o filtro do botão vale para as conversas. Nunca a cada releitura de 30 s:
+//  - a coluna apareceu (o /resumo chegou, a tela cresceu ou voltou da Caixa Humano): só se o filtro
+//    de agora não acende nenhuma linha (o do clique num título antigo, a conta que o filtro esconde)
+//    e não é o do menu PLATAFORMA do celular;
+//  - as caixinhas mudaram e o texto mudou: vale na hora, no lugar da conta escolhida;
+//  - só os dados mudaram (a plataforma nova de uma conta): quem está em "Todas" acompanha; a conta
+//    escolhida fica.
+function conferirFiltro() {
+  if (!props.naTela || ehTodas(filtros.value, doBotao.value) || filtros.value.plataforma_topo) return
+  if (!todasAsLinhas.value.some((l) => alvoAceso(filtros.value, l.alvo))) escolherTodas()
+}
+onMounted(conferirFiltro)
+watch(() => props.naTela, (v) => { if (v) conferirFiltro() })
+watch([doBotao, () => JSON.stringify(props.layout.filtros[FILTRO_PLATAFORMA] || [])], ([v, caixinhas], [antes, caixinhasAntes]) => {
+  if (!props.naTela || v === antes) return
+  if (caixinhas !== caixinhasAntes || ehTodas(filtros.value, antes)) escolherTodas()
+})
 function temSeta(l: Linha): boolean {
   if (recolhida.value) return false
-  if (l.site) return true
+  if (l.site || l.filhos) return true
   return temEmailNasPastas(l.emails, l.grupos)
 }
 function clicar(l: Linha) {
@@ -702,7 +786,7 @@ function abrirEmail(l: Linha, g: string, email: EmailDaCaixa) {
   if (escolha) emit('abrirEmail', escolha, email)
 }
 function emailAbertoNaLinha(l: Linha): boolean {
-  return !!props.emailAberto && props.emailAberto.chave === l.chave
+  return !!props.emailAberto && [l, ...(l.filhos || [])].some((x) => x.chave === props.emailAberto!.chave)
 }
 function bolinhaDoSite(l: Linha): number {
   return l.site ? naoLidasDoSite(l.site) : 0
@@ -738,7 +822,7 @@ function tituloDaSeta(l: Linha): string {
       <button
         type="button"
         class="relative mx-1 flex w-[calc(100%-0.5rem)] items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]"
-        :class="[ativaTodas ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted', recolhida ? 'justify-center gap-1 px-1' : '']"
+        :class="[ativaTodas ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted', recolhida ? 'justify-center gap-1 px-1' : 'pr-7']"
         :aria-pressed="ativaTodas"
         :title="`Todas as origens — ${total} mensagem(ns) não lida(s)`"
         data-lojas-todas
@@ -746,11 +830,12 @@ function tituloDaSeta(l: Linha): string {
       >
         <Inbox class="size-4 shrink-0" />
         <span v-if="!recolhida" class="min-w-0 flex-1 truncate">Todas</span>
-        <span
-          v-if="total"
-          class="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
-          :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
-        >{{ contador(total) }}</span>
+        <span v-if="total" class="flex shrink-0 items-center justify-center" :class="recolhida ? '' : 'w-7'">
+          <span
+            class="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
+            :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
+          >{{ contador(total) }}</span>
+        </span>
       </button>
 
       <div v-if="!resumo" class="space-y-1.5 px-2 py-2" aria-busy="true">
@@ -761,33 +846,18 @@ function tituloDaSeta(l: Linha): string {
         <div v-if="recolhida" class="mx-2 mt-1.5 border-t pt-1" />
         <p v-else class="mx-1 mt-2 border-t px-2 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground" :data-titulo-bloco="b.chave">{{ b.titulo }}</p>
         <p v-if="!recolhida && b.chave !== 'contas' && !b.linhas.length" class="mx-1 px-2 py-1 text-[11px] text-muted-foreground" :data-bloco-vazio="b.chave">Nada para mostrar</p>
-        <p v-if="!recolhida && b.chave === 'contas' && !b.grupos.length && !b.semConta.length" class="mx-1 px-2 py-1 text-[11px] text-muted-foreground" data-bloco-vazio="contas">{{ layout.arquivadas ? 'Nenhuma conta arquivada com estes filtros' : 'Nenhuma conta com estes filtros' }}</p>
+        <p v-if="!recolhida && b.chave === 'contas' && !b.linhas.length && !b.semConta.length" class="mx-1 px-2 py-1 text-[11px] text-muted-foreground" data-bloco-vazio="contas">{{ layout.arquivadas ? 'Nenhuma conta arquivada com estes filtros' : 'Nenhuma conta com estes filtros' }}</p>
 
         <template v-for="parte in partesDe(b)" :key="parte.chave">
-          <!-- o grupo da plataforma (Contas): filtra a plataforma inteira; sem número no título -->
-          <template v-if="parte.g && !recolhida">
-            <p
-              v-if="parte.sem"
-              class="mx-1 mt-1.5 px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-              data-grupo="sem_conta"
-              title="As conversas que não chegaram a nenhuma conta de Cadastros › Contas (nenhuma some)"
-            >Sem conta</p>
-            <button
-              v-else
-              type="button"
-              class="mx-1 mt-1.5 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] font-semibold uppercase tracking-wider"
-              :class="ativaPlataforma(parte.g.plataforma) ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
-              :aria-pressed="ativaPlataforma(parte.g.plataforma)"
-              :title="`Só ${parte.g.nome}: todas as contas ${parte.g.nome}`"
-              :data-grupo="parte.g.plataforma"
-              @click="escolherPlataforma(parte.g.plataforma)"
-            >
-              <PlataformaSimbolo :plataforma="parte.g.plataforma" :tamanho="14" decorativo />
-              <span class="min-w-0 flex-1 truncate underline-offset-2 hover:underline">{{ parte.g.nome }}</span>
-            </button>
-          </template>
+          <p
+            v-if="parte.sem && !recolhida"
+            class="mx-1 mt-1.5 px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+            data-grupo="sem_conta"
+            title="As conversas que não chegaram a nenhuma conta de Cadastros › Contas (nenhuma some)"
+          >Sem conta</p>
 
-          <template v-for="l in parte.linhas" :key="l.chave">
+          <!-- o e-mail do site (M-873) fica recuado, como as pastas debaixo da conta -->
+          <div v-for="l in parte.linhas" :key="l.chave" :class="l.tipo === 'site_email' ? 'ml-5 border-l border-border/70' : ''">
             <div class="relative" :data-linha="l.chave" :data-tipo="l.tipo">
               <button
                 type="button"
@@ -798,7 +868,7 @@ function tituloDaSeta(l: Linha): string {
                   l.apagada || l.cinza ? 'opacity-50' : '',
                   l.cinza ? 'text-muted-foreground' : '',
                   recolhida ? 'justify-center gap-1 px-1' : '',
-                  temSeta(l) && l.alvo ? 'pr-7' : '',
+                  recolhida ? '' : 'pr-7',
                 ]"
                 :aria-pressed="l.alvo ? ativaLinha(l) : undefined"
                 :aria-expanded="!l.alvo && temSeta(l) ? emailsAbertosDe(l) : undefined"
@@ -816,26 +886,33 @@ function tituloDaSeta(l: Linha): string {
                 <AtendimentoIconePlataforma v-else-if="l.tipo === 'rede' || l.tipo === 'zap' || l.tipo === 'site' || l.tipo === 'site_email'" :plataforma="l.plataforma" :tamanho="recolhida ? 18 : 15" decorativo />
                 <PlataformaSimbolo v-else :plataforma="l.plataforma" :tamanho="recolhida ? 18 : 15" decorativo />
                 <span v-if="!recolhida" class="min-w-0 flex-1 truncate">{{ l.texto }}</span>
-                <span
-                  v-if="bolinhaDoSite(l)"
-                  class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
-                  :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
-                  :title="`${bolinhaDoSite(l)} e-mail(s) não lido(s) nas caixas do site`"
-                  data-site-nao-lidas
-                >{{ contador(bolinhaDoSite(l)) }}</span>
-                <template v-if="l.apagada">
+                <!-- M-895: o aviso, a bolinha do site e o número, cada um na vaga dele -->
+                <span v-if="l.apagada" class="flex shrink-0 items-center justify-center" :class="recolhida || bolinhaDoSite(l) ? '' : 'w-7'">
                   <Lock v-if="l.status === 'sem_escopo' || l.status === 'desligado'" class="size-3.5 shrink-0 text-muted-foreground" />
                   <Unplug v-else-if="leituraParada(l.status)" class="size-3.5 shrink-0 text-red-600 dark:text-red-400" aria-label="leitura parada" />
                   <TriangleAlert v-else class="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                </template>
-                <TriangleAlert v-if="l.parcial && !recolhida" class="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span
-                  v-if="!l.apagada && l.numero"
-                  class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
-                  :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
-                  data-numero
-                >{{ contador(l.numero) }}</span>
-                <ChevronRight v-if="!l.alvo && temSeta(l)" class="size-3.5 shrink-0 transition-transform" :class="emailsAbertosDe(l) ? 'rotate-90' : ''" aria-hidden="true" />
+                </span>
+                <span v-if="l.parcial && !recolhida" class="flex shrink-0 items-center justify-center" :class="l.numero || bolinhaDoSite(l) ? '' : 'w-7'">
+                  <TriangleAlert class="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                </span>
+                <!-- com o número do lado, a bolinha do site encosta na vaga dele (sem o vão da linha) -->
+                <span v-if="bolinhaDoSite(l)" class="flex shrink-0 items-center justify-center" :class="recolhida ? '' : !l.apagada && l.numero ? 'w-7 -mr-2' : 'w-7'">
+                  <span
+                    class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
+                    :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
+                    :title="`${bolinhaDoSite(l)} e-mail(s) não lido(s) nas caixas do site`"
+                    data-site-nao-lidas
+                  >{{ contador(bolinhaDoSite(l)) }}</span>
+                </span>
+                <span v-if="!l.apagada && l.numero" class="flex shrink-0 items-center justify-center" :class="recolhida ? '' : 'w-7'">
+                  <span
+                    class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
+                    :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
+                    data-numero
+                  >{{ contador(l.numero) }}</span>
+                </span>
+                <!-- a setinha da linha que só abre (sem clique próprio): no lugar da seta da conta -->
+                <span v-if="!l.alvo && temSeta(l)" class="absolute right-0.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center" aria-hidden="true"><ChevronRight class="size-3.5 transition-transform" :class="emailsAbertosDe(l) ? 'rotate-90' : ''" /></span>
               </button>
               <!-- a SETA da conta (M-859): as pastas marcadas no E-mail -->
               <button
@@ -853,7 +930,7 @@ function tituloDaSeta(l: Linha): string {
               </button>
             </div>
             <div
-              v-if="temSeta(l) && emailsAbertosDe(l)"
+              v-if="!l.filhos && temSeta(l) && emailsAbertosDe(l)"
               :id="idDosEmails(l)"
               role="group"
               :aria-label="`E-mails ${l.site ? 'do site' : 'da conta'} ${l.texto}`"
@@ -892,7 +969,7 @@ function tituloDaSeta(l: Linha): string {
                 />
               </template>
             </div>
-          </template>
+          </div>
         </template>
       </section>
     </div>

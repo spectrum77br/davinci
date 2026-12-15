@@ -188,12 +188,12 @@ defineExpose({ carregar })
     <DialogTrigger v-if="temEmails" as-child>
       <button
       type="button"
-      class="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium hover:bg-accent"
+      class="inline-flex h-7 items-center gap-1 rounded-md border border-input bg-background px-2 text-xs font-medium hover:bg-accent"
       :title="`ver os ${venda!.total} e-mails do pedido ${venda!.pedido}`"
       aria-label="E-mails desta venda"
       :aria-expanded="aberto"
       data-emails-venda-botao
-      ><Mail class="size-3.5" />E-mails <span class="tabular-nums">{{ venda!.total }}</span></button>
+      >E-mails <span class="tabular-nums">{{ venda!.total }}</span></button>
     </DialogTrigger>
     <DialogPortal v-if="temEmails">
       <DialogOverlay class="fixed inset-0 z-[75] bg-black/60" data-emails-venda-fundo />

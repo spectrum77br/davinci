@@ -1411,6 +1411,10 @@ class FlagsOut(BaseModel):
     # o botão "Agente (Claude)" dos canais aparece. Só o sim/não — a chave
     # nunca sai do servidor.
     agente_disponivel: bool = False
+    # O servidor transcreve o áudio do microfone da conversa (M-891, 14/12/2026):
+    # há modelo e chave (`transcricao.disponivel`). Só o sim/não; falso, a tela
+    # usa o reconhecimento de voz do navegador, onde houver.
+    transcricao_disponivel: bool = False
     # Zap (WhatsApp Cloud API, 19/10/2026 — docs/zap/desenho.md §8.1): as
     # chaves EFETIVAS. `zap_leitura_ativa` = `atendimento_leitura_ativa` E
     # `atendimento_zap_leitura_ativa` (o worker processa o que o webhook

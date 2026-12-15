@@ -450,13 +450,13 @@ async function testarCartao() {
   for (const a of ['v-if="agCancelamento"', ':ag="agCancelamento"', ':sugestoes="sugestoesTroca"', ':numero="numeroBling"', ':conversa-id="conversa.id"', '@trocar="abrirTroca"', '@retomar="abrirTroca(null)"', '@mudou="emit(\'recarregarPainel\', false)"']) {
     assert.ok(encaixe.includes(a), `o cartão recebe ${a}`)
   }
-  // No lugar reservado: logo abaixo do Estoque, antes da Margem (aba Pedido).
+  // No alto da aba Pedido, antes da ficha do pedido (M-886, 14/12/2026: o estoque e a margem saíram).
   const pos = tpl.indexOf('<AtendimentoAgCancelamento')
-  assert.ok(pos > tpl.indexOf('<!-- ESTOQUE'), 'depois do estoque')
-  assert.ok(pos < tpl.indexOf('<!-- MARGEM'), 'antes da margem')
+  assert.ok(pos > tpl.indexOf('<!-- ═══ PEDIDO ═══ -->') && pos < tpl.indexOf('<!-- ═══ PRODUTO ═══ -->'), 'na aba Pedido')
+  assert.ok(pos < tpl.indexOf('data-ficha-pedido'), 'antes da ficha')
   assert.ok(pos > tpl.indexOf('ENCAIXE (item 4'), 'no encaixe do item 4')
   // Lê o bloco do painel; sem ele (API antiga, fora de 83955), nada.
-  const js = trecho(setup, 'const agCancelamento', 'const NIVEL_SALDO_CLS') + '\nreturn { agCancelamento, numeroBling, trocaDialogo, trocaNumero, trocaEscolha, trocaAbertaDoDialogo, trocaForaDe83955, abrirTroca }'
+  const js = trecho(setup, 'const agCancelamento', '// Quem retoma a troca parada') + '\nreturn { agCancelamento, numeroBling, trocaDialogo, trocaNumero, trocaEscolha, trocaAbertaDoDialogo, trocaForaDe83955, abrirTroca }'
   const pnl = Vue.ref(null)
   const y = new Function('computed', 'ref', 'pnl', js)(Vue.computed, Vue.ref, pnl)
   const x = y.agCancelamento

@@ -109,7 +109,9 @@ from app.models import (
 )
 from app.redis_client import redis
 from app.services.atendimento import automacoes_catalogo as cat
+from app.services.atendimento import brinde_centro
 from app.services.atendimento.constantes import (
+    AUTOMACOES_BRINDE,
     AUTOR_CLIENTE,
     AUTOR_SISTEMA,
     CONVERSA_BLOQUEADA,
@@ -1534,6 +1536,9 @@ async def _fatos_de_pedido(
             )
         ).all()
     }
+    # O brinde do não pago (M-881): os centros de custo das contas, só das linhas dele.
+    do_brinde = [x for x in com_pedido if x.automacao in AUTOMACOES_BRINDE]
+    centros = await brinde_centro.centros_das_contas(session, {x.integration_id for x in do_brinde})
     saida: dict[UUID, dict] = {}
     for x in com_pedido:
         status_logi, retorno, data_logi = logistica.get(x.pedido, (None, None, None))
@@ -1557,8 +1562,15 @@ async def _fatos_de_pedido(
             "pedido_pago": x.pedido in pago_em,
             "pago_em": pago_em.get(x.pedido),
             "total_pedido": idx[3] if idx else None,
-            "brinde": cat.brinde_do_resumo(idx[4]) if idx else None,
         }
+        if x.automacao in AUTOMACOES_BRINDE:
+            # O brinde da faixa e a conta inteira, que vira a promessa no envio.
+            tipo, conta = (
+                cat.conta_do_brinde(centros.get(x.integration_id, ()), idx[4], idx[3])
+                if idx
+                else (None, None)
+            )
+            saida[x.id].update(brinde=tipo, brinde_promessa=conta)
     return saida
 
 
@@ -2353,7 +2365,9 @@ def _avaliar(
         if valor is not None:
             valores = {"valor_cupom": str(valor)}
     if aut.tipo == cat.TIPO_NAO_PAGO_BRINDE and fatos.get("brinde") in cat.BRINDE_OFERTA:
-        valores = {"brinde_oferta": cat.BRINDE_OFERTA[fatos["brinde"]]}
+        valores = {
+            "brinde_oferta": cat.texto_da_oferta(fatos["brinde"], fatos["brinde_promessa"]["fim"])
+        }
     if aut.tipo in (cat.TIPO_NAO_PAGO, *cat.TIPOS_NAO_PAGO_AO_VIVO):
         if linha.comprador_id and not fatos.get("ja_recebeu"):
             # Um por comprador no intervalo da regra, também no mesmo lote.
@@ -2749,6 +2763,10 @@ async def _enviar(
     linha.tentativas = (linha.tentativas or 0) + 1
     linha.regra_versao = regra.versao
     linha.updated_at = novo.agora
+    if aut.tipo == cat.TIPO_NAO_PAGO_BRINDE:
+        # A PROMESSA (M-881), antes de qualquer parte sair: a mesma conta do texto que vai. É
+        # ela que o pagamento lê (`brinde._tipo_do_pedido`), sem recalcular.
+        linha.brinde = novo.extras.get(linha.id, {}).get("brinde_promessa")
     await session.commit()
     ids: list[str] = list(linha.mensagem_ids or [])
     saidas = 0  # partes que a plataforma ACEITOU
@@ -2784,6 +2802,7 @@ async def _enviar(
                 await session.refresh(linha)
                 if not saidas and recusa.code in envio.RECUSAS_TEMPORARIAS:
                     linha.estado = cat.ESTADO_AGENDADO  # nada saiu: a próxima rodada
+                    linha.brinde = None  # nem a promessa: a próxima refaz a conta
                     linha.updated_at = _agora()
                     await session.commit()
                     return
@@ -2815,6 +2834,7 @@ async def _enviar(
                 await session.refresh(linha)
                 if not saidas and recusa.code in envio.RECUSAS_TEMPORARIAS:
                     linha.estado = cat.ESTADO_AGENDADO  # nada saiu: a próxima rodada
+                    linha.brinde = None  # nem a promessa: a próxima refaz a conta
                     linha.updated_at = _agora()
                     await session.commit()
                     return
@@ -2856,6 +2876,7 @@ async def _enviar(
                 temporaria = recusa.code in envio.RECUSAS_TEMPORARIAS
                 if not saidas and temporaria:
                     linha.estado = cat.ESTADO_AGENDADO  # nada saiu: a próxima rodada
+                    linha.brinde = None  # nem a promessa: a próxima refaz a conta
                     linha.updated_at = _agora()
                     await session.commit()
                     return

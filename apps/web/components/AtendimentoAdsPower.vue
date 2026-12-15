@@ -277,8 +277,8 @@ export async function abrirPaginaNoPerfil(
 </script>
 
 <script setup lang="ts">
-import { ChevronDown, ExternalLink, Loader2, Monitor, TriangleAlert, X } from 'lucide-vue-next'
-import { PopoverAnchor, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { ExternalLink, Monitor, TriangleAlert, X } from 'lucide-vue-next'
+import { PopoverAnchor, PopoverContent, PopoverPortal, PopoverRoot } from 'reka-ui'
 
 const props = withDefaults(defineProps<{
   conversaId: string
@@ -348,9 +348,10 @@ async function abrir() {
       balao.value = false
     } else if (r.status === 'enviado') {
       // O caso de todo dia em produção (o AdsPower não deixa ler a resposta):
-      // o perfil abre por cima da tela; o balão não precisa aparecer. As
-      // opções ("abrir numa aba") ficam na setinha ao lado do botão.
-      toasts.info(r.titulo, 'Se o perfil não abrir em alguns segundos, use a setinha ao lado do botão AdsPower › "abrir numa aba".')
+      // o perfil abre por cima da tela; o balão não precisa aparecer. Se não
+      // abriu, clicar de novo tenta outra vez (a setinha das opções saiu em
+      // 14/12/2026; o "abrir numa aba" fica no balão do erro).
+      toasts.info(r.titulo, 'Se o perfil não abrir em alguns segundos, clique de novo em AdsPower.')
       balao.value = false
     } else {
       // Erro: o balão abre sozinho com o porquê e o "abrir numa aba".
@@ -365,28 +366,19 @@ async function abrir() {
 
 <template>
   <PopoverRoot v-model:open="balao">
-    <!-- [AdsPower] abre o PERFIL; a setinha ao lado abre o balão (o último
-         resultado, o "abrir numa aba" e a ajuda). Erro abre o balão sozinho. -->
+    <!-- [AdsPower] abre o PERFIL. O balão (o último resultado, o "abrir numa
+         aba" e a ajuda) abre sozinho quando dá erro. -->
     <PopoverAnchor as-child>
       <div class="inline-flex items-center">
         <Button
           size="sm"
           variant="outline"
-          class="h-7 rounded-r-none px-2 text-xs"
+          class="h-7 px-2 text-xs"
           :disabled="!!motivoDesligado || abrindo || travado"
           :title="titulo"
           :aria-label="titulo"
           @click="abrir"
-        >
-          <Loader2 v-if="abrindo || (carregando && !perfil)" class="size-3.5 animate-spin" />
-          <Monitor v-else class="size-3.5" />
-          <span class="ml-1">AdsPower</span>
-        </Button>
-        <PopoverTrigger as-child>
-          <Button size="sm" variant="outline" class="h-7 rounded-l-none border-l-0 px-1" title="opções do AdsPower" aria-label="opções do AdsPower">
-            <ChevronDown class="size-3.5" />
-          </Button>
-        </PopoverTrigger>
+        >AdsPower</Button>
       </div>
     </PopoverAnchor>
     <PopoverPortal>

@@ -7,7 +7,10 @@
 //  - POST /api/importacao/lotes/{id}/fechar/contas-previa {parcelas, vencimento} → as contas;
 //  - POST /api/importacao/lotes/{id}/fechar com `pagamento` {fornecedor_id, destino, prazo}.
 // Com Frete %: Planilha de frete OU Contas › Pagar (uma de cada vez). Sem: Contas › Pagar sempre.
-// Na Contas: o prazo (À vista, uma conta; Parcelado, mensal) e "Contas que serão lançadas".
+// Na Contas: o Fornecedor (é ele quem recebe), o prazo (À vista, uma conta; Parcelado, mensal) e
+// "Contas que serão lançadas".
+// M-876 (14/12/2026, pedido do dono): o Fornecedor só é pedido na Contas. Na Planilha de frete o
+// campo não aparece e o lote fecha sem ele (servidor da M-875; o que o lote já tem vai junto).
 import { textoFretePct } from '~/lib/importacaoLote'
 
 export type Fornecedor = { id: string; nome: string }
@@ -167,19 +170,21 @@ export function prazoDe(e: Pick<EstadoPagamento, 'modo' | 'vencimento' | 'parcel
   return { parcelas: n, vencimento: e.vencimento }
 }
 
-/** O que falta para fechar ('' = nada). O lote que já lançou as contas não pede nada. */
+/** O que falta para fechar ('' = nada): o destino; na Planilha de frete, mais nada; na Contas, o
+ * Fornecedor, o Valor realizado e o prazo (M-876). O lote que já lançou as contas não pede nada. */
 export function faltaPagamento(p: PagamentoDaPrevia | null | undefined, e: EstadoPagamento): string {
   if (!p || p.conta_lancada) return ''
-  if (!e.fornecedor?.id) return FALTA_FORNECEDOR
   const destino = destinoDe(p, e)
   if (!destino) return FALTA_DESTINO
   if (destino === 'frete') return ''
+  if (!e.fornecedor?.id) return FALTA_FORNECEDOR
   if (semRealizado(p)) return FALTA_REALIZADO
   const prazo = prazoDe(e)
   return 'falta' in prazo ? prazo.falta : ''
 }
 
-/** O `pagamento` do POST …/fechar (undefined = não manda: já lançado). */
+/** O `pagamento` do POST …/fechar (undefined = não manda: já lançado). Na Planilha de frete, sem um
+ * Fornecedor escolhido, vai `fornecedor_id: null` (M-876): o servidor fecha e não mexe no do lote. */
 export function corpoPagamento(p: PagamentoDaPrevia | null | undefined, e: EstadoPagamento): Record<string, unknown> | undefined {
   if (!p || p.conta_lancada) return undefined
   const destino = destinoDe(p, e)

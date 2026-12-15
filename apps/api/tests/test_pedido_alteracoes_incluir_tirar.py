@@ -323,7 +323,9 @@ async def _tirar(client, sku=ROSA, recebe=AZUL, *, chave=None):
 
 
 async def _linhas(db) -> list[PedidoAlteracao]:
-    return list((await db.execute(select(PedidoAlteracao))).scalars().all())
+    # Em ordem: sem ela, o banco às vezes devolve a linha mais nova primeiro.
+    linhas = await db.execute(select(PedidoAlteracao).order_by(PedidoAlteracao.id))
+    return list(linhas.scalars().all())
 
 
 async def _espelho(db) -> list[tuple]:
@@ -469,7 +471,7 @@ async def test_incluir_o_exemplo_311290_corpo_exato_total_igual(
         3.01,
     )
     # O retrato da Margem é refeito depois do commit (como o Brinde).
-    assert _ambiente == [{"pedido_bling": NUMERO}]
+    assert _ambiente == [{"pedido_bling": NUMERO, "forcar": True}]
 
     # Reabrir: a alteração e o estoque dos 3.
     g = (await client.get(f"{URL}/alteracoes")).json()
@@ -1574,7 +1576,7 @@ async def test_tirar_refaz_o_retrato_da_margem(client, db, harry, monkeypatch, _
     await _cenario(db, monkeypatch, harry)
     r = await _tirar(client)
     assert r.status_code == 201, r.text
-    assert _ambiente == [{"pedido_bling": NUMERO}]
+    assert _ambiente == [{"pedido_bling": NUMERO, "forcar": True}]
 
 
 # ─────────────── revisão 2 (30/11): o Tirar `incerto` com o aviso antes do clique seguinte ──────

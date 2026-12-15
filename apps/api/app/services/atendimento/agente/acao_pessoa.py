@@ -1891,6 +1891,11 @@ _E_RECIBO = re.compile(
 )
 
 
+def manda_ao_site_da_garantia(texto: str | None) -> bool:
+    """O texto (da loja) manda abrir a garantia do Uranyx pelo site? PURA."""
+    return "uranyx.com.br/sac" in (texto or "").lower()
+
+
 def e_recibo_da_evidencia(texto: str | None) -> bool:
     """O texto é o recibo fixo da evidência (ver acima)? PURA."""
     return bool(_E_RECIBO.match(" ".join(_plano_de(texto).split())))
@@ -1964,6 +1969,10 @@ def recibo_da_evidencia(
     if ultima is None or e_recibo_da_evidencia(getattr(ultima, "texto", None)):
         return None
     if not pede_evidencia(getattr(ultima, "texto", None)):
+        return None
+    if manda_ao_site_da_garantia(getattr(ultima, "texto", None)):
+        # M-885 (14/12/2026): a loja pediu as fotos no SITE da garantia do Uranyx — o "recebemos,
+        # a equipe analisa e responde por aqui" diria o contrário.
         return None
     if any(_do_cliente(m) and fala_de_tela_quebrada(getattr(m, "texto", None)) for m in recentes):
         # Item 2: a tela quebrada não ganha o "a equipe analisa" — a pessoa responde.

@@ -7,7 +7,8 @@
 //     acento, escolher, Esc, erro, lista vazia;
 //  3. a janela DE VERDADE (components/ImportacaoFecharLote.vue) com uma API falsa: AG299 (Planilha de
 //     frete; Contas à vista e em 3x), sem fornecedor, EL06 sem Valor realizado, a recusa do servidor,
-//     o lote que já lançou as contas;
+//     o lote que já lançou as contas; M-876 (14/12/2026): o Fornecedor só dentro da caixa da Contas
+//     (o primeiro dela), e a Planilha de frete fecha sem ele;
 //  4. o painel DE VERDADE: a linha Fornecedor acima da DUIMP, escolher grava pelo PATCH, a recusa,
 //     quem só vê;
 //  e as fontes: sem "Bling" em texto de tela.
@@ -83,6 +84,10 @@ const PAG_EL06 = {
 }
 const TEXTO_PLANILHA = 'O frete do lote, US$ 1.595,70 (18% de US$ 8.865,00), entra no Saldo a pagar da aba Frete, na transportadora king.'
 const TEXTO_CONTAS = 'R$ 59.359,92 (Valor realizado) para o fornecedor, centro de custo Celular, observação "Lote AG299". O lote sai da aba Frete.'
+// M-876: o AG300-2 do pedido (Celular, Frete 14%, 156 peças, sem Fornecedor no lote).
+const PAG_AG300 = {
+  ...PAG_AG299, fornecedor_id: null, fornecedor: null, frete_pct: '0.1400', observacao: 'Lote AG300-2',
+}
 const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencimento: '2026-12-11', parcelas: '2', ...o })
 
 ;(async () => {
@@ -118,9 +123,18 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     assert.equal(P.estadoInicial({ ...PAG_AG299, pagamento_destino: 'frete' }, '2026-12-11').destino, 'frete', 'reaberto: o de antes')
 
     // O que falta.
-    assert.equal(P.faltaPagamento(PAG_AG299, ESTADO({ fornecedor: null })), 'Escolha o fornecedor do lote.')
+    // M-876: primeiro o destino; na Planilha de frete o Fornecedor não é pedido; na Contas, sim (antes
+    // do Valor realizado e do prazo), e no lote sem Frete % (vai sempre para a Contas) também.
+    assert.equal(P.faltaPagamento(PAG_AG299, ESTADO({ fornecedor: null })), 'Escolha o pagamento: Planilha de frete ou Contas › Pagar.')
     assert.equal(P.faltaPagamento(PAG_AG299, ESTADO()), 'Escolha o pagamento: Planilha de frete ou Contas › Pagar.')
     assert.equal(P.faltaPagamento(PAG_AG299, ESTADO({ destino: 'frete' })), '')
+    assert.equal(P.faltaPagamento(PAG_AG299, ESTADO({ destino: 'frete', fornecedor: null })), '', 'frete sem fornecedor: nada falta')
+    assert.equal(P.faltaPagamento({ ...PAG_AG299, realizado: '0.00' }, ESTADO({ destino: 'frete', fornecedor: null })), '')
+    assert.equal(P.faltaPagamento(PAG_AG299, ESTADO({ destino: 'contas', fornecedor: null })), P.FALTA_FORNECEDOR)
+    assert.equal(P.faltaPagamento(PAG_AG299, ESTADO({ destino: 'contas', fornecedor: null, vencimento: '' })), P.FALTA_FORNECEDOR)
+    assert.equal(P.faltaPagamento({ ...PAG_EL06, realizado: '500.00' }, ESTADO({ destino: null, fornecedor: null })), P.FALTA_FORNECEDOR, 'sem Frete %')
+    assert.equal(P.faltaPagamento(PAG_EL06, ESTADO({ destino: 'contas', fornecedor: null })), P.FALTA_FORNECEDOR, 'antes do Valor realizado')
+    assert.equal(P.FALTA_FORNECEDOR, 'Escolha o fornecedor do lote.')
     assert.equal(P.faltaPagamento(PAG_AG299, ESTADO({ destino: 'contas' })), '')
     assert.equal(P.faltaPagamento(PAG_AG299, ESTADO({ destino: 'contas', vencimento: '' })), 'Informe o vencimento.')
     for (const n of ['1', '121', '', 'x', '2,5']) {
@@ -133,6 +147,8 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
 
     // O corpo do envio.
     assert.deepEqual(P.corpoPagamento(PAG_AG299, ESTADO({ destino: 'frete' })), { fornecedor_id: 'f-king', destino: 'frete' })
+    assert.deepEqual(P.corpoPagamento(PAG_AG299, ESTADO({ destino: 'frete', fornecedor: null })), { fornecedor_id: null, destino: 'frete' },
+      'M-876: frete sem fornecedor manda null')
     assert.deepEqual(P.corpoPagamento(PAG_AG299, ESTADO({ destino: 'contas' })),
       { fornecedor_id: 'f-king', destino: 'contas', prazo: { parcelas: 1, vencimento: '2026-12-11' } })
     assert.deepEqual(P.corpoPagamento(PAG_AG299, ESTADO({ destino: 'contas', modo: 'parcelado', parcelas: ' 3 ', vencimento: '2027-01-10' })),
@@ -298,7 +314,7 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     lugar({ left: 500, right: 600, top: 100, bottom: 124 })
     clicar(botao())
     await tick()
-    assert.equal(caixa().style.left, '380px', 'presa pela direita: 600 − 220')
+    assert.equal(caixa().style.left, '380px', 'presa pela direita: 600 − 220 (o painel, sem pela-esquerda)')
     assert.equal(caixa().style.width, '220px')
     assert.equal(caixa().style.top, '128px')
     assert.equal(caixa().style.bottom, '')
@@ -378,6 +394,11 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     bling_stock_errors: 0, di_numero: null, tem_simulacao_pdf: false, tem_di_pdf: false, di_pagamento: null, fornecedor_id: null,
     fornecedor: null, pagamento_destino: null, ...o,
   })
+  // M-876: nada do Fornecedor na janela (nem rótulo, nem lista).
+  const semFornecedor = (quando) => {
+    assert.equal(janela().querySelector('[data-rotulo-fornecedor], [data-fornecedor-lista], [data-campo-fornecedor]'), null, `Fornecedor não aparece: ${quando}`)
+    assert.ok(!texto(janela()).includes('Fornecedor *'), quando)
+  }
   let montada = null
   async function abrirJanela({ lote, pagamento, itens = ITENS, iso = '2026-12-11' }) {
     if (montada) montada.desmontar()
@@ -401,17 +422,18 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
   }
   const AG299 = loteDe({ id: 'ag299', categoria: 'celular', nome: 'AG299', transportadora: 'king', frete_pct: '0.18', realizado: '59359.92', fornecedor_id: 'f-king', fornecedor: 'King Trading' })
 
-  // ── AG299: a seção depois do "A entrada vai só…", Fornecedor do lote, as duas opções, nenhuma escolhida ──
+  // ── AG299: a seção depois do "A entrada vai só…", começando pelo Pagamento, as duas opções, nenhuma escolhida ──
   {
     const { registro, avisos } = await abrirJanela({ lote: AG299, pagamento: PAG_AG299 })
     const corpoTexto = texto(janela().querySelector('.janela-corpo'))
-    assert.ok(corpoTexto.indexOf('A entrada vai só para o Estoque do DaVinci.') < corpoTexto.indexOf('Fornecedor *'), 'a seção vem depois do texto')
+    assert.ok(corpoTexto.indexOf('A entrada vai só para o Estoque do DaVinci.') < corpoTexto.indexOf('Pagamento *'), 'a seção vem depois do texto')
     assert.ok(secao().classList.contains('fechar-pagamento'), 'separada por uma linha')
-    assert.equal(texto(secao().querySelector('[data-rotulo-fornecedor]')), 'Fornecedor * (vem do campo Fornecedor do lote)')
-    assert.ok(secao().querySelector('[data-rotulo-fornecedor]').classList.contains('text-[10px]'))
-    assert.equal(texto(secao().querySelector('[data-fornecedor-nome]')), 'King Trading', 'já preenchido com o do lote')
-    assert.ok(acao('abrir-fornecedores', secao()).classList.contains('h-8'))
     assert.equal(texto(secao().querySelector('[data-rotulo-pagamento]')), 'Pagamento * — o lote tem Frete % (18%)')
+    // M-876: a seção começa direto no Pagamento; o Fornecedor só aparece na Contas.
+    assert.match(texto(secao()), /^Pagamento \* — o lote tem Frete % \(18%\)/)
+    assert.equal(secao().firstElementChild, secao().querySelector('[data-rotulo-pagamento]'))
+    assert.ok(!secao().querySelector('[data-rotulo-pagamento]').classList.contains('mt-3'), 'sem a folga de quem vinha embaixo do Fornecedor')
+    semFornecedor('nenhuma opção escolhida')
     assert.equal(texto(secao().querySelector('[data-texto-planilha]')), TEXTO_PLANILHA)
     assert.equal(texto(secao().querySelector('[data-opcao="frete"] .font-semibold')), 'Planilha de frete')
     assert.equal(texto(secao().querySelector('[data-titulo-contas]')), 'Contas › Pagar')
@@ -426,6 +448,7 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     await radio('frete')
     assert.ok(secao().querySelector('[data-opcao="frete"]').classList.contains('fechar-opcao-marcada'))
     assert.equal(secao().querySelector('[data-prazo]'), null)
+    semFornecedor('Planilha de frete')
     assert.equal(janela().querySelector('[data-falta-pagamento]'), null)
     assert.equal(confirmar().disabled, false)
     assert.equal(texto(confirmar()), 'Fechar lote e lançar 65 peças')
@@ -453,7 +476,26 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     const prazo = () => secao().querySelector('[data-prazo]')
     assert.ok(prazo(), 'a caixa cinza do prazo, dentro da opção')
     assert.ok(secao().querySelector('[data-opcao="contas"]').contains(prazo()))
-    assert.match(texto(prazo()), /^Prazo de pagamento \*/)
+    // M-876: o Fornecedor é o primeiro da caixa, acima do prazo, já com o do lote.
+    assert.match(texto(prazo()), /^Fornecedor \* \(vem do campo Fornecedor do lote\)King TradingPrazo de pagamento \*/)
+    const rotuloForn = prazo().querySelector('[data-rotulo-fornecedor]')
+    assert.equal(prazo().firstElementChild, rotuloForn)
+    assert.equal(texto(rotuloForn), 'Fornecedor * (vem do campo Fornecedor do lote)')
+    assert.ok(rotuloForn.classList.contains('text-[10px]'))
+    assert.equal(texto(prazo().querySelector('[data-fornecedor-nome]')), 'King Trading', 'já preenchido com o do lote')
+    assert.ok(acao('abrir-fornecedores', prazo()).classList.contains('h-8'))
+    assert.equal(janela().querySelectorAll('[data-fornecedor-lista]').length, 1, 'uma vez só, dentro da caixa')
+    // M-876: o campo é estreito e fica à esquerda: a lista abre pela esquerda dele (não passa da janela).
+    const bForn = acao('abrir-fornecedores', prazo())
+    bForn.getBoundingClientRect = () => ({ left: 300, right: 460, top: 100, bottom: 132, width: 160, height: 32, x: 300, y: 100 })
+    clicar(bForn)
+    await tick()
+    const caixaForn = document.querySelector('[data-fornecedor-caixa]')
+    assert.deepEqual([caixaForn.style.left, caixaForn.style.width, caixaForn.style.top], ['300px', '220px', '136px'])
+    caixaForn.querySelector('[data-campo="busca-fornecedor"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await tick()
+    assert.equal(document.querySelector('[data-fornecedor-caixa]'), null)
+    assert.ok(janela(), 'o Esc da lista não fecha a janela')
     const avista = () => prazo().querySelector('[data-prazo-modo="avista"]')
     const parcelado = () => prazo().querySelector('[data-prazo-modo="parcelado"]')
     assert.deepEqual([texto(avista()), texto(parcelado())], ['À vista (uma conta)', 'Parcelado (mensal)'])
@@ -463,6 +505,10 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     assert.equal(venc().value, '2026-12-11', 'o vencimento começa na data do fechamento')
     assert.equal(texto(venc().previousElementSibling), 'Vencimento *')
     assert.ok(venc().classList.contains('h-8') && venc().classList.contains('rounded') && venc().classList.contains('border'))
+    // M-876: a largura do Fornecedor é a do Vencimento (a mesma classe), não a da caixa toda.
+    assert.ok(venc().classList.contains('fechar-largura'))
+    assert.ok(prazo().querySelector('[data-campo-fornecedor]').classList.contains('fechar-largura'))
+    assert.match(JANELA.descriptor.styles.map((s) => s.content).join('\n'), /\.fechar-largura \{\s*width: 160px;\s*\}/)
     await depoisDaPrevia()
     assert.deepEqual(chamadas.filter((c) => c.url.endsWith('contas-previa')).map((c) => c.corpo), [{ parcelas: 1, vencimento: '2026-12-11' }])
     assert.match(texto(prazo()), /Contas que serão lançadas:/)
@@ -476,6 +522,7 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     const campoParcelas = prazo().querySelector('[data-campo="parcelas"]')
     assert.equal(texto(campoParcelas.previousElementSibling), 'Parcelas *')
     assert.equal(texto(venc().previousElementSibling), '1º vencimento *')
+    assert.ok(venc().classList.contains('fechar-largura'), 'o 1º vencimento não muda de largura')
     await digitar(campoParcelas, '1')
     assert.equal(texto(prazo().querySelector('[data-falta-prazo]')), 'Parcelas: de 2 a 120.')
     assert.equal(confirmar().disabled, true)
@@ -510,12 +557,80 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     assert.equal(confirmar().disabled, false, 'prévia certa: liga')
   }
 
+  // ── M-876: o AG300-2 (Frete 14%, sem Fornecedor) com Planilha de frete: sem o campo e o botão ligado ──
+  {
+    const ag300 = loteDe({ id: 'ag300', categoria: 'celular', nome: 'AG300-2', transportadora: 'king', frete_pct: '0.14', realizado: '59359.92' })
+    const itens = [
+      { item_id: 'i1', descricao: 'Celular A', cor: 'Preto', codigo: 'dg901', quantidade: 100 },
+      { item_id: 'i2', descricao: 'Celular B', cor: 'Azul', codigo: 'dg902', quantidade: 56 },
+    ]
+    const { registro, avisos } = await abrirJanela({ lote: ag300, pagamento: PAG_AG300, itens, iso: '2026-12-14' })
+    assert.equal(texto(secao().querySelector('[data-rotulo-pagamento]')), 'Pagamento * — o lote tem Frete % (14%)')
+    semFornecedor('ao abrir')
+    await marcarCaixa('.sp')
+    assert.equal(falta(), 'Escolha o pagamento: Planilha de frete ou Contas › Pagar.', 'o destino antes do Fornecedor')
+    await radio('frete')
+    semFornecedor('Planilha de frete')
+    assert.equal(janela().querySelector('[data-falta-pagamento]'), null)
+    assert.equal(texto(confirmar()), 'Fechar lote e lançar 156 peças')
+    assert.equal(confirmar().disabled, false, 'sem Fornecedor: ligado')
+
+    // Contas › Pagar: aí o campo aparece vazio e o botão desliga; de volta à Planilha, some e liga.
+    await radio('contas')
+    assert.equal(texto(secao().querySelector('[data-prazo] [data-fornecedor-nome]')), 'Escolher fornecedor')
+    assert.equal(falta(), 'Escolha o fornecedor do lote.')
+    assert.equal(confirmar().disabled, true)
+    await radio('frete')
+    semFornecedor('de volta à Planilha de frete')
+    assert.equal(confirmar().disabled, false)
+    clicar(confirmar())
+    await tick()
+    assert.deepEqual(chamadas.at(-1), {
+      url: '/api/importacao/lotes/ag300/fechar',
+      metodo: 'POST',
+      corpo: {
+        fechamento: '2026-12-14',
+        divisao: [{ item_id: 'i1', armazem: '.sp', quantidade: 100 }, { item_id: 'i2', armazem: '.sp', quantidade: 56 }],
+        pagamento: { fornecedor_id: null, destino: 'frete' },
+      },
+    })
+    assert.equal(registro.fechados.length, 1)
+    assert.equal(chamadas.filter((c) => c.url === '/api/importacao/fornecedores').length, 0, 'nem lê a lista')
+    assert.deepEqual(avisos, [])
+  }
+
+  // ── M-876: o AG299 sem Fornecedor na Contas: o campo primeiro na caixa, o botão desligado até escolher ──
+  {
+    const { avisos } = await abrirJanela({ lote: { ...AG299, fornecedor_id: null, fornecedor: null }, pagamento: { ...PAG_AG299, fornecedor_id: null, fornecedor: null } })
+    await marcarCaixa('.sp')
+    await radio('contas')
+    await depoisDaPrevia()
+    const prazo = secao().querySelector('[data-prazo]')
+    assert.match(texto(prazo), /^Fornecedor \* \(vem do campo Fornecedor do lote\)Escolher fornecedorPrazo de pagamento \*À vista \(uma conta\)Parcelado \(mensal\)Vencimento \*/)
+    assert.equal(confirmar().disabled, true)
+    assert.equal(falta(), 'Escolha o fornecedor do lote.')
+    assert.deepEqual(linhasContas(), ['Só conta · 11/12/2026 · R$ 59.359,92'], 'a prévia das contas continua igual')
+    clicar(acao('abrir-fornecedores', prazo))
+    await tick()
+    clicar(prazo.querySelector('[data-fornecedor="f-king"]'))
+    await tick()
+    assert.equal(texto(prazo.querySelector('[data-fornecedor-nome]')), 'King Trading')
+    assert.equal(janela().querySelector('[data-falta-pagamento]'), null)
+    assert.equal(confirmar().disabled, false)
+    clicar(confirmar())
+    await tick()
+    assert.deepEqual(chamadas.at(-1).corpo.pagamento, { fornecedor_id: 'f-king', destino: 'contas', prazo: { parcelas: 1, vencimento: '2026-12-11' } })
+    assert.deepEqual(avisos, [])
+  }
+
   // ── sem fornecedor: botão desligado com a frase; escolhido na lista, liga e vai no envio ──
   {
     const sem = loteDe({ id: 'ml30', categoria: 'mala', nome: 'ML30', realizado: '500' })
     const pag = { ...PAG_EL06, realizado: '500.00', centro_custo: 'Mala', observacao: 'Lote ML30' }
     await abrirJanela({ lote: sem, pagamento: pag })
     await marcarCaixa('.cd')
+    // Sem Frete % já abre na Contas: o Fornecedor aparece, o primeiro da caixa (M-876).
+    assert.match(texto(secao().querySelector('[data-prazo]')), /^Fornecedor \* \(vem do campo Fornecedor do lote\)Escolher fornecedorPrazo de pagamento \*/)
     assert.equal(texto(secao().querySelector('[data-fornecedor-nome]')), 'Escolher fornecedor')
     assert.equal(confirmar().disabled, true)
     assert.equal(falta(), 'Escolha o fornecedor do lote.')
@@ -548,6 +663,10 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     await marcarCaixa('.cd')
     assert.equal(texto(secao().querySelector('[data-sem-realizado]')), 'Preencha o Valor realizado do lote antes de fechar. Hoje está vazio (R$ 0,00).')
     assert.equal(secao().querySelector('[data-prazo-modo]'), null, 'o aviso no lugar do prazo')
+    // M-876: o Fornecedor continua, com o aviso vermelho logo abaixo dele.
+    assert.equal(texto(secao().querySelector('[data-prazo]')),
+      'Fornecedor * (vem do campo Fornecedor do lote)Alfa MalasPreencha o Valor realizado do lote antes de fechar. Hoje está vazio (R$ 0,00).')
+    assert.equal(secao().querySelector('[data-sem-realizado]').previousElementSibling, secao().querySelector('[data-campo-fornecedor]'))
     assert.equal(texto(confirmar()), 'Fechar lote e lançar 2.045 peças')
     assert.equal(confirmar().disabled, true)
     assert.equal(janela().querySelector('[data-falta-pagamento]'), null, 'o aviso vermelho já diz o que falta')

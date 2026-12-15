@@ -12,9 +12,8 @@
 //    17/11/2026 (a revisão): relê o GET ao abrir, manda o nº do Bling que mostrou
 //    (409 pedido_mudou), trava o "Lançar" até fechar quando a resposta não chegou,
 //    o fundo escuro só fecha com o clique inteiro (e pergunta) e o Esc vale sempre;
-//  - o painel (AtendimentoPedido): os dois encaixes, o diálogo fora dos ramos, o
-//    atalho que rola até o bloco e o pedido que muda com o diálogo aberto;
-//  - a conversa (AtendimentoConversa): o atalho na faixa da Caixa Humano.
+//  - o painel e a conversa: desde a M-886 (14/12/2026) sem o bloco, o diálogo e o atalho
+//    da faixa — o reembolso se lança em Pedidos › Reembolsos.
 // Aqui: Vue SSR com a API falsa (o molde de atendimento-troca e atendimento-devolucao-pedido).
 require('./requerer-til.cjs') // M-761: os `~/…` que o teste não dá (usePlataformas, a reserva)
 const assert = require('node:assert/strict')
@@ -1119,244 +1118,26 @@ async function testarDialogo() {
   }
 }
 
-// ================================================ o painel do pedido
-const REL_PEDIDO = '../components/AtendimentoPedido.vue'
-function montarPainel(props, { filhos = {}, timers } = {}) {
-  const { descriptor, filename } = sfc(REL_PEDIDO)
-  const script = compileScript(descriptor, { id: 'AtendimentoPedido.vue', inlineTemplate: false })
-  const tpl = compileTemplate({ source: descriptor.template.content, filename, id: 'AtendimentoPedido.vue', compilerOptions: { isTS: true, bindingMetadata: script.bindings } })
-  const avisos = []
-  const emitidos = []
-  const g = {
-    ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, nextTick: Vue.nextTick,
-    onMounted: () => {}, onBeforeUnmount: () => {},
-    useApi: () => ({ url: (v) => v, api: async (url) => { throw new Error(`rota inesperada: ${url}`) } }),
-    useToasts: () => ({ success: () => {}, error: () => {}, info: (t, l) => avisos.push([t, l]), warning: () => {} }),
-    localStorage: { getItem: () => null, setItem: () => {} },
-    window: { prompt: () => {}, addEventListener: () => {}, removeEventListener: () => {} },
-    setTimeout: timers ? timers.setTimeout : setTimeout,
-    clearTimeout: timers ? timers.clearTimeout : clearTimeout,
-  }
-  const nomes = Object.keys(g)
-  const mod = { exports: {} }
-  new Function('require', 'module', 'exports', ...nomes, transpile(script.content))(requerer, mod, mod.exports, ...nomes.map((n) => g[n]))
-  const tmod = { exports: {} }
-  new Function('require', 'module', 'exports', transpile(tpl.code))(requerer, tmod, tmod.exports)
-  const comp = mod.exports.default
-  const reativo = Vue.reactive({ ...props })
-  const exposto = {}
-  const aviso = console.warn
-  console.warn = () => {}
-  let bruto
-  try {
-    bruto = comp.setup(reativo, { emit: (...a) => emitidos.push(a), expose: (x) => Object.assign(exposto, x), attrs: {}, slots: {} })
-  } finally {
-    console.warn = aviso
-  }
-  const estado = Vue.proxyRefs(bruto)
-  const filho = { ...comp, render: tmod.exports.render, setup: () => bruto }
-  async function html() {
-    const a = Vue.createSSRApp({ render: () => Vue.h(filho, reativo) })
-    a.config.warnHandler = () => {}
-    for (const [n, c] of Object.entries(filhos)) a.component(n, c)
-    return semComentarios(await renderToString(a))
-  }
-  return { html, estado, exposto, avisos, emitidos, props: reativo }
-}
-
+// ================================================ o painel e a conversa (M-886, 14/12/2026)
+// O painel da direita virou a ficha do pedido: o reembolso ao cliente se lança em Pedidos ›
+// Reembolsos. O bloco e o diálogo ficam no código, sem uso na Caixa, e o atalho da faixa da Caixa
+// Humano saiu junto (ele rolava até o bloco).
 async function testarPainel() {
-  const filhos = {
-    AtendimentoReembolsoCliente: {
-      props: ['conversaId', 'sinal', 'destaque'],
-      setup: (p) => () => Vue.h('section', { 'data-bloco-reembolso': p.conversaId, 'data-sinal': String(p.sinal), 'data-destaque': String(p.destaque) }, 'bloco do reembolso'),
-    },
-    AtendimentoReembolsoLancar: {
-      props: ['conversaId', 'dados', 'aberto'],
-      setup: (p) => () => Vue.h('div', { 'data-dialogo-falso': p.conversaId, 'data-aberto': String(p.aberto) }),
-    },
-  }
-  const conversa = (extra = {}) => ({ id: 'c1', plataforma: 'shopee', canal: 'chat', pedido_marketplace: '251117ABC', somente_leitura: false, email: null, ...extra })
-  const retrato = (pedido) => ({
-    pedido, moeda: 'BRL', status: 'COMPLETED', status_texto: 'Concluído', itens: [{ titulo: `Produto do ${pedido}`, preco: 189.9, quantidade: 1 }],
-    valor_pago: 189.9, total: 189.9, frete: 0, pagamento_metodo: 'Pix', pago_em: null, criado_em: null, enviado_em: null, concluido_em: null,
-    nf: { numero: '123', status: null }, logistica: null, atualizado_em: null,
-  })
-  const base = { contexto: null, produto: null, produtosConversa: [], canEdit: true, painel: null }
-
-  // Com retrato: logo abaixo de "Valor pago pelo comprador" (depois dos valores, antes da NF).
-  let m = montarPainel({ ...base, conversa: conversa(), pedidoMkt: retrato('251117ABC') }, { filhos })
-  let h = await m.html()
-  assert.equal((h.match(/data-bloco-reembolso=/g) || []).length, 1, 'um bloco só')
-  assert.match(h, /data-bloco-reembolso="c1"/)
-  const iBloco = h.indexOf('data-bloco-reembolso')
-  assert.ok(h.indexOf('Valor pago pelo comprador') < iBloco, 'abaixo do valor pago')
-  assert.ok(h.indexOf('Tempo de pagamento') < iBloco, 'depois dos valores (o quadro não se parte)')
-  assert.ok(iBloco < h.indexOf('Nota fiscal'), 'antes da NF')
-  assert.ok(iBloco < h.indexOf('Informações logísticas'))
-  assert.doesNotMatch(h, /data-dialogo-falso/, 'o diálogo só com o clique')
-
-  // Sem retrato (TikTok): depois do quadro do pedido, sem sumir.
-  m = montarPainel({ ...base, conversa: conversa({ plataforma: 'tiktok', pedido_marketplace: '5770001' }), pedidoMkt: null }, { filhos })
-  h = await m.html()
-  assert.equal((h.match(/data-bloco-reembolso=/g) || []).length, 1, 'o bloco existe sem retrato')
-  assert.ok(h.indexOf('ainda não vem pela API') < h.indexOf('data-bloco-reembolso'), 'depois do quadro do pedido')
-  assert.ok(h.indexOf('5770001') < h.indexOf('data-bloco-reembolso'))
-
-  // Sem pedido (pré-venda) e no Direct do Instagram: nada de bloco.
-  m = montarPainel({ ...base, conversa: conversa({ plataforma: 'ml', canal: 'pergunta', pedido_marketplace: null }), pedidoMkt: null }, { filhos })
-  m.estado.aba = 'pedido'
-  assert.doesNotMatch(await m.html(), /data-bloco-reembolso/)
-  m = montarPainel({ ...base, conversa: conversa({ id: 'ig:1', plataforma: 'instagram', pedido_marketplace: null }), pedidoMkt: null }, { filhos })
-  assert.doesNotMatch(await m.html(), /data-bloco-reembolso/)
-  // O pedido só no painel (o nº do Bling): o bloco aparece.
-  m = montarPainel({ ...base, conversa: conversa({ plataforma: 'amazon', pedido_marketplace: null }), pedidoMkt: null, painel: { pedido: { numero_bling: '300101' }, estoque: { itens: [] }, links: {} } }, { filhos })
-  m.estado.aba = 'pedido'
-  assert.match(await m.html(), /data-bloco-reembolso/)
-
-  // O "Lançar" do bloco abre o diálogo, montado fora dos ramos; lançou → o bloco relê.
-  m = montarPainel({ ...base, conversa: conversa(), pedidoMkt: retrato('251117ABC') }, { filhos })
-  m.estado.abrirReembolso(resposta())
-  assert.equal(m.estado.reembolsoDialogo, true)
-  h = await m.html()
-  assert.match(h, /data-dialogo-falso="c1" data-aberto="true"/)
-  assert.match(h, /data-bloco-reembolso="c1" data-sinal="0"/)
-  m.estado.reembolsoSinal += 1
-  assert.match(await m.html(), /data-sinal="1"/)
-
-  // O pedido da conversa mudou com o diálogo aberto: fecha (o lançamento cairia no outro).
-  m.props.conversa = conversa({ pedido_marketplace: '251117XYZ' })
-  await esperar()
-  assert.equal(m.estado.reembolsoDialogo, false)
-  assert.deepEqual(m.avisos, [['O pedido da conversa mudou', 'Abra o lançamento do reembolso de novo, já no pedido certo.']])
-  // Fechado, a mudança de pedido não avisa nada.
-  m.props.conversa = conversa({ pedido_marketplace: '251117ABC' })
-  await esperar()
-  assert.equal(m.avisos.length, 1)
-
-  // O painel relido (a cada 2 min, o "atualizar"): o bloco relê junto; a 1ª leitura não.
-  m = montarPainel({ ...base, conversa: conversa(), pedidoMkt: retrato('251117ABC') }, { filhos })
-  m.props.painel = { pedido: null, estoque: { itens: [] }, links: {} }
-  await esperar()
-  assert.equal(m.estado.reembolsoSinal, 0, 'a primeira leitura do painel não dobra o GET')
-  m.props.painel = { pedido: null, estoque: { itens: [] }, links: {} }
-  await esperar()
-  assert.equal(m.estado.reembolsoSinal, 1)
-
-  // O atalho: volta para a aba Pedido, rola até o bloco e marca por uns segundos.
-  const timers = { fila: [], setTimeout(fn, ms) { this.fila.push([fn, ms]); return this.fila.length }, clearTimeout() {} }
-  timers.setTimeout = timers.setTimeout.bind(timers)
-  m = montarPainel({ ...base, conversa: conversa(), pedidoMkt: retrato('251117ABC') }, { filhos, timers })
-  assert.equal(typeof m.exposto.mostrarReembolso, 'function', 'exposto para a conversa')
-  assert.equal(typeof m.exposto.mostrarDevolucao, 'function', 'o da devolução continua')
-  m.estado.aba = 'produto'
-  const rolados = []
-  m.estado.rolagemPainel = {
-    querySelector: (sel) => {
-      assert.equal(sel, '[data-reembolso-cliente]')
-      return { scrollIntoView: (o) => rolados.push(o.block) }
-    },
-  }
-  await m.estado.mostrarReembolso()
-  assert.equal(m.estado.aba, 'pedido')
-  assert.deepEqual(rolados, ['center'])
-  assert.equal(m.estado.reembolsoDestacado, true)
-  assert.match(await m.html(), /data-destaque="true"/)
-  assert.equal(timers.fila[0][1], 2500)
-  timers.fila[0][0]()
-  assert.equal(m.estado.reembolsoDestacado, false, 'o destaque sai sozinho')
-  // Sem o bloco (a conversa não tem pedido): avisa em vez de rolar para o nada.
-  m.estado.rolagemPainel = { querySelector: () => null }
-  await m.estado.mostrarReembolso()
-  assert.deepEqual(m.avisos.at(-1), ['Esta conversa não tem pedido ligado', 'O reembolso ao cliente é lançado pelo pedido da conversa.'])
-  m.estado.rolagemPainel = null
-  await m.estado.mostrarReembolso()
-
-  // No fonte: os dois encaixes e o diálogo fora dos ramos, como o da troca.
-  const painel = sfc(REL_PEDIDO).descriptor.template.content
-  const a = painel.indexOf('<AtendimentoReembolsoCliente')
-  const b = painel.indexOf('<AtendimentoReembolsoCliente', a + 1)
-  assert.ok(a > painel.indexOf('Valor pago pelo comprador') && a > painel.indexOf('Tempo de pagamento') && a < painel.indexOf('<!-- nota fiscal -->'), 'o 1º logo abaixo dos valores')
-  assert.ok(b > painel.indexOf('{{ semRetrato }}') && b < painel.indexOf('<!-- painel do pedido: carregando / falhou -->'), 'o 2º no ramo sem retrato')
-  assert.equal(painel.indexOf('<AtendimentoReembolsoCliente', b + 1), -1, 'só os dois encaixes')
-  const d = painel.indexOf('<AtendimentoReembolsoLancar')
-  assert.ok(d > painel.indexOf('<AtendimentoTroca'), 'o diálogo mora junto do da troca, fora dos ramos')
-  assert.match(painel, /<AtendimentoReembolsoCliente\s+v-if="temReembolso"\s+:key="chaveReembolso"\s+:conversa-id="conversa\.id"\s+:sinal="reembolsoSinal"\s+:destaque="reembolsoDestacado"\s+@lancar="abrirReembolso"/)
-  assert.match(painel, /@lancado="reembolsoSinal \+= 1"/)
-  assert.match(sfc(REL_PEDIDO).descriptor.scriptSetup.content, /defineExpose\(\{ mostrarDevolucao, mostrarReembolso \}\)/)
+  const { fonte } = sfc('../components/AtendimentoPedido.vue')
+  assert.doesNotMatch(fonte, /<AtendimentoReembolso(Cliente|Lancar)|reembolsoSinal|reembolsoDialogo|mostrarReembolso/)
+  assert.match(fonte, /defineExpose\(\{ mostrarDevolucao \}\)/, 'o "ver no pedido" da devolução continua')
 }
 
-// ================================================ a conversa: o atalho na faixa
 async function testarConversa() {
-  const conv = sfc('../components/AtendimentoConversa.vue').descriptor
-  const setup = conv.scriptSetup.content
-  const tpl = conv.template.content
-  assert.match(setup, /^import \{ pedeReembolso \} from '~\/components\/AtendimentoReembolsoCliente\.vue'$/m)
-  // Na faixa da Caixa Humano, depois dos motivos (aberta ou recolhida).
-  const faixa = (tpl.match(/<div\n {10}v-if="conversa\.humano"[\s\S]*?\n {8}<\/div>/) || [])[0]
+  const { fonte, descriptor } = sfc('../components/AtendimentoConversa.vue')
+  assert.doesNotMatch(fonte, /atalho-?reembolso|verReembolsoNoPedido|pedeReembolso|lançar reembolso|HandCoins/i)
+  // A faixa da Caixa Humano continua, com os motivos.
+  const faixa = (descriptor.template.content.match(/<div\n {10}v-if="conversa\.humano"[\s\S]*?\n {8}<\/div>/) || [])[0]
   assert.ok(faixa, 'a faixa da Caixa Humano')
-  assert.match(faixa, /<button\s+v-if="atalhoReembolso"[\s\S]*?data-atalho-reembolso\s+@click="verReembolsoNoPedido"\s*>\s*<HandCoins[^>]*\/> lançar reembolso\s*<\/button>/)
-  assert.ok(faixa.indexOf('data-faixa-humano-resumo') < faixa.indexOf('data-atalho-reembolso'), 'depois dos motivos')
-
-  // A faixa renderizada: com o atalho, o botão; sem, nada.
-  const renderFaixa = async (ctx) => {
-    const { code, errors } = compileTemplate({ source: `<div>${faixa}</div>`, filename: 'faixa.vue', id: 'faixa', compilerOptions: { isTS: true } })
-    assert.deepEqual(errors, [])
-    const tmod = { exports: {} }
-    new Function('require', 'module', 'exports', transpile(code))(requerer, tmod, tmod.exports)
-    const app = Vue.createSSRApp({ setup: () => ctx, render: tmod.exports.render })
-    app.config.warnHandler = () => {}
-    for (const n of ['ChevronDown', 'ChevronRight', 'UserRound', 'HandCoins']) app.component(n, icone(n))
-    return semComentarios(await renderToString(app))
-  }
-  const humano = { motivos: ['acao_pessoa'], rotulos: ['Ação de pessoa'], assuntos: ['aprovar_fora_da_plataforma'], assuntos_rotulos: ['Aprovar fora da plataforma'], na_caixa: true }
-  const cliques = []
-  const ctx = (atalho) => ({
-    conversa: { humano }, corHumano: P.corHumano, faixaHumano: P.faixaHumano, rotulosHumano: P.rotulosHumano, resumoHumano: P.resumoHumano,
-    tituloForaDaCaixaHumano: 'fora', caixaHumanoAberta: true, alternarCaixaHumano: () => {}, atalhoReembolso: atalho, verReembolsoNoPedido: () => cliques.push(1),
-  })
-  let h = await renderFaixa(ctx(true))
-  assert.match(h, /data-atalho-reembolso[^>]*>[\s\S]*?data-icone="HandCoins"[\s\S]*?lançar reembolso\s*<\/button>/)
-  assert.match(h, /title="abre a aba Pedido no bloco Reembolso ao cliente/)
-  h = await renderFaixa(ctx(false))
-  assert.doesNotMatch(h, /data-atalho-reembolso/)
-
-  // O setup de verdade do atalho (o trecho), com o painel falso.
-  const js = trecho(setup, '// O ATALHO DO REEMBOLSO', '// O cartão do topo, aberto (padrão) ou recolhido.')
-    + '\nreturn { atalhoReembolso, verReembolsoNoPedido }'
-  const conversa = Vue.ref(null)
-  const semPainelDePedido = Vue.ref(false)
-  const pedidoVisivel = Vue.ref(false)
-  const passos = []
-  const alternarPedido = () => { passos.push('abrir'); pedidoVisivel.value = true }
-  const painelPedidoRef = Vue.ref({ mostrarReembolso: async () => { passos.push('rolar') } })
-  const x = new Function('computed', 'conversa', 'semPainelDePedido', 'pedeReembolso', 'pedidoVisivel', 'alternarPedido', 'nextTick', 'painelPedidoRef', js)(
-    Vue.computed, conversa, semPainelDePedido, RC.pedeReembolso, pedidoVisivel, alternarPedido, Vue.nextTick, painelPedidoRef,
-  )
-  assert.equal(x.atalhoReembolso.value, false, 'sem conversa aberta')
-  conversa.value = { id: 'c1', humano }
-  assert.equal(x.atalhoReembolso.value, true, 'Aprovar fora da plataforma')
-  conversa.value = { id: 'c1', humano: { ...humano, motivos: ['assunto'], assuntos: ['reembolso'] } }
-  assert.equal(x.atalhoReembolso.value, true, 'o assunto reembolso')
-  conversa.value = { id: 'c1', humano: { ...humano, assuntos: ['analisar_evidencia'] } }
-  assert.equal(x.atalhoReembolso.value, false, 'outra ação de pessoa')
-  conversa.value = { id: 'c1', humano: null }
-  assert.equal(x.atalhoReembolso.value, false, 'fora da Caixa Humano')
-  conversa.value = { id: 'ig:9', humano }
-  assert.equal(x.atalhoReembolso.value, false, 'o Direct não tem pedido')
-  conversa.value = { id: 'c1', humano }
-  semPainelDePedido.value = true
-  assert.equal(x.atalhoReembolso.value, false, 'carrinho, comentário e Zap não têm o painel')
-  semPainelDePedido.value = false
-  // O clique: abre o painel (se fechado) e rola; aberto, só rola.
-  await x.verReembolsoNoPedido()
-  assert.deepEqual(passos, ['abrir', 'rolar'])
-  await x.verReembolsoNoPedido()
-  assert.deepEqual(passos, ['abrir', 'rolar', 'rolar'])
-  // O ref do painel declara os dois caminhos.
-  assert.match(setup, /const painelPedidoRef = ref<\{ mostrarDevolucao: \(id: string\) => Promise<void>; mostrarReembolso: \(\) => Promise<void> \} \| null>\(null\)/)
+  assert.match(faixa, /data-faixa-humano-resumo/)
 }
 
 principal().then(
-  () => console.log('ok: atendimento-reembolso-cliente (ajudantes, bloco, diálogo, painel e o atalho da faixa)'),
+  () => console.log('ok: atendimento-reembolso-cliente (ajudantes, bloco, diálogo e a Caixa sem eles)'),
   (e) => { console.error(e); process.exit(1) },
 )

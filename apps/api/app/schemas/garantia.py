@@ -804,6 +804,28 @@ class GarantiaFormulariosOut(BaseModel):
     prazo_dias: int
 
 
+class GarantiaEmailOut(BaseModel):
+    """Um e-mail trocado com o cliente do formulário (M-877): `direcao` é
+    "inbound" (recebido) ou "sent" (enviado); `pasta`, o nome que a aba E-mail
+    mostra (Entrada, Enviados, *uranyx)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    recebido_em: datetime
+    direcao: str
+    de: str | None = None
+    de_nome: str | None = None
+    assunto: str
+    pasta: str
+    tem_anexos: bool
+
+
+class GarantiaEmailsOut(BaseModel):
+    itens: list[GarantiaEmailOut]
+    total: int
+
+
 class SacCustoIn(BaseModel):
     """PUT /api/garantias/sac/{id}/custo: o Custo (R$) digitado na linha; null apaga."""
 

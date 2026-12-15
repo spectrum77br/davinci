@@ -335,10 +335,14 @@ def test_rotas_novas_tem_a_trava_da_caixa():
     ]
     assert {r.path for r in rotas} == {
         f"{URL}/conversas/{{conversa_id}}/painel",
+        f"{URL}/conversas/{{conversa_id}}/ficha",
+        f"{URL}/conversas/{{conversa_id}}/ficha/comprador",
         f"{URL}/conversas/{{conversa_id}}/notas",
         f"{URL}/conversas/{{conversa_id}}/foto",
         f"{URL}/conversas/{{conversa_id}}/nf",
         f"{URL}/adspower/aberto",
+        # O microfone da conversa (M-891, 14/12/2026).
+        f"{URL}/transcrever",
     }
     for r in rotas:
         assert rota._so_admin in [d.call for d in r.dependant.dependencies], r.path

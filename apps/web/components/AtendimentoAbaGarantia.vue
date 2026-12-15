@@ -16,7 +16,12 @@
 //   confirmado antes, como o botão Confirmar da tela de Garantia, com o mesmo aviso de garantia
 //   vencida); Não = o reabrir. Sem venda achada não finaliza (o encerrar pede a venda).
 // - Custo (R$) digitado na linha: ao salvar vai para o Reembolso (linha Manutenção do pedido).
+// - M-878 (14/12/2026), pedido do dono: "todos os e-mails trocados com ele… independente da pasta…
+//   uma seta para expandir e encolher": a setinha à esquerda do nome (com o Nome oculto no Layout,
+//   ao lado da caixinha) abre embaixo da linha os e-mails do cliente (GET /sac/{id}/emails, M-877).
+//   Busca na 1ª abertura e guarda; o Atualizar joga fora o guardado e busca de novo as abertas.
 import { isoToday } from '~/lib/date'
+import { dataHoraBR } from '~/lib/garantias'
 
 export const PRAZO_DIAS = 30
 export const ROTA = '/api/garantias/sac/formularios'
@@ -56,6 +61,32 @@ export type Formulario = {
   garantia_id: number | null
 }
 export type Formularios = { itens: Formulario[]; total: number; prazo_dias: number }
+
+// Os e-mails trocados com o cliente (M-877): `direcao` "inbound" (recebido) ou "sent" (enviado).
+export type EmailTrocado = {
+  id: string
+  recebido_em: string
+  direcao: string
+  de: string | null
+  de_nome: string | null
+  assunto: string
+  pasta: string
+  tem_anexos: boolean
+}
+export const COLUNAS_EMAILS = ['Data', 'Sentido', 'De', 'Assunto', 'Pasta'] as const
+export const SEM_EMAILS = 'Nenhum e-mail com este cliente'
+export const CARREGANDO_EMAILS = 'Carregando…'
+export const SEM_ACESSO_EMAILS = 'Sem acesso aos e-mails deste formulário'
+export function rotaDosEmails(id: number): string {
+  return `/api/garantias/sac/${id}/emails`
+}
+export function sentido(direcao: string): string {
+  return direcao === 'sent' ? 'Enviado' : 'Recebido'
+}
+// "14/12/2026 14:16", no horário de Brasília.
+export function dataHora(instante: string | null | undefined): string {
+  return dataHoraBR(instante).replace(',', '')
+}
 
 // As colunas, na ordem do pedido (a do "Ordem original" do Layout).
 export const COLUNAS = [
@@ -165,10 +196,11 @@ export function hojeSP(): string {
 </script>
 
 <script setup lang="ts">
-import { Download, Loader2, RefreshCw, Search } from 'lucide-vue-next'
+import { ChevronRight, Download, Loader2, RefreshCw, Search } from 'lucide-vue-next'
 import { erroDaApi, statusDoErro } from '~/components/AtendimentoPlataforma.vue'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { csvDoExcel } from '~/lib/acessoGrupos'
+import { ERROS as ERROS_DA_GARANTIA } from '~/lib/garantias'
 import { chaveNome, opcoesDeNomes, passaBusca, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
 const { api } = useApi()
@@ -254,6 +286,75 @@ const todosMarcados = computed(() => naTela.value.length > 0 && naTela.value.eve
 function marcarTodos(sim: boolean) {
   marcados.value = sim ? new Set(naTela.value.map((f) => f.id)) : new Set()
 }
+
+// ── os e-mails do cliente, embaixo da linha ──────────────────────────────────
+type EmailsDaLinha = { itens: EmailTrocado[] | null; aviso: string | null; falhou: boolean }
+const emailsAbertos = ref<Set<number>>(new Set())
+const emailsDaLinha = ref<Record<number, EmailsDaLinha>>({})
+const pedidoDosEmails = new Map<number, number>()
+function guardarEmails(id: number, e: EmailsDaLinha) {
+  emailsDaLinha.value = { ...emailsDaLinha.value, [id]: e }
+}
+async function carregarEmails(id: number) {
+  const pedido = (pedidoDosEmails.get(id) ?? 0) + 1
+  pedidoDosEmails.set(id, pedido)
+  guardarEmails(id, { itens: null, aviso: CARREGANDO_EMAILS, falhou: false })
+  let novo: EmailsDaLinha
+  try {
+    const r = await api<{ itens: EmailTrocado[] }>(rotaDosEmails(id))
+    novo = { itens: r.itens, aviso: r.itens.length ? null : SEM_EMAILS, falhou: false }
+  } catch (e: any) {
+    const semAcesso = statusDoErro(e) === 403
+    novo = { itens: null, aviso: semAcesso ? SEM_ACESSO_EMAILS : erroDosEmails(e), falhou: !semAcesso }
+  }
+  // A resposta que o Atualizar deixou para trás não entra.
+  if (pedidoDosEmails.get(id) === pedido) guardarEmails(id, novo)
+}
+function erroDosEmails(e: any): string {
+  const code = e?.data?.detail?.code
+  if (code && ERROS_DA_GARANTIA[code]) return ERROS_DA_GARANTIA[code]
+  const { texto, motivos } = erroDaApi(e, 'Não consegui carregar os e-mails')
+  return [texto, ...motivos].join(': ')
+}
+function alternarEmails(f: Formulario) {
+  const s = new Set(emailsAbertos.value)
+  if (!s.delete(f.id)) {
+    s.add(f.id)
+    // Só na 1ª vez; a que deu erro tenta de novo ao reabrir.
+    const guardado = emailsDaLinha.value[f.id]
+    if (!guardado || guardado.falhou) void carregarEmails(f.id)
+  }
+  emailsAbertos.value = s
+}
+// O Atualizar da barra: os formulários e, na hora, os e-mails das linhas abertas (que ficam abertas).
+function atualizar() {
+  emailsDaLinha.value = {}
+  for (const f of todas.value) if (emailsAbertos.value.has(f.id)) void carregarEmails(f.id)
+  return carregar()
+}
+const semNome = computed(() => !colunasVisiveis.value.some((c) => c.chave === 'nome'))
+function botaoDosEmails(f: Formulario) {
+  const aberta = emailsAbertos.value.has(f.id)
+  const titulo = `${aberta ? 'Esconder' : 'Mostrar'} os e-mails trocados com ${f.nome || f.protocolo}`
+  return {
+    type: 'button' as const,
+    class: 'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    title: titulo,
+    'aria-label': titulo,
+    'aria-expanded': aberta,
+    'data-acao': 'emails',
+  }
+}
+// O bloco dos e-mails fica preso à esquerda, na largura à vista da tabela: não rola com as colunas.
+const moldura = ref<HTMLElement | null>(null)
+const larguraVisivel = ref(0)
+let observador: ResizeObserver | null = null
+onMounted(() => {
+  if (!moldura.value || typeof ResizeObserver === 'undefined') return
+  observador = new ResizeObserver(() => { larguraVisivel.value = moldura.value?.clientWidth ?? 0 })
+  observador.observe(moldura.value)
+})
+onBeforeUnmount(() => observador?.disconnect())
 
 // ── Excel ────────────────────────────────────────────────────────────────────
 // O que está na tela (só as marcadas, se houver): as linhas filtradas e as colunas visíveis.
@@ -435,7 +536,7 @@ const fotosAbertas = ref<number | null>(null)
       <button type="button" class="btn btn-sm h-7 py-0" :disabled="!naTela.length || !colunasVisiveis.length" title="Baixar o que está na tela (as linhas marcadas, ou as filtradas, e as colunas visíveis)" data-acao="excel" @click="baixarExcel">
         <Download class="mr-1 h-4 w-4" /> Excel
       </button>
-      <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="carregar">
+      <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
         <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> Atualizar
       </button>
       <span class="ml-auto text-sm text-muted-foreground tabular-nums" data-contador>{{ linhasTexto(naTela.length) }}</span>
@@ -445,7 +546,7 @@ const fotosAbertas = ref<number | null>(null)
       {{ erro }} <button type="button" class="ml-2 text-xs underline" @click="carregar">tentar de novo</button>
     </div>
 
-    <div class="overflow-x-auto rounded border-[0.75px] lg:max-h-[max(240px,calc(100vh-260px))] lg:overflow-auto" data-tabela-garantia>
+    <div ref="moldura" class="overflow-x-auto rounded border-[0.75px] lg:max-h-[max(240px,calc(100vh-260px))] lg:overflow-auto" data-tabela-garantia>
       <table class="tabela-padrao w-full border-collapse">
         <thead class="sticky top-0 z-10">
           <tr>
@@ -471,8 +572,11 @@ const fotosAbertas = ref<number | null>(null)
           </tr>
           <template v-for="f in naTela" :key="f.id">
             <tr :data-formulario="f.protocolo" :class="{ 'opacity-60': salvando.has(f.id) }">
-              <td class="h-[34px] px-2 py-0 text-center">
-                <input type="checkbox" :checked="marcados.has(f.id)" :aria-label="`Marcar ${f.protocolo}`" @change="marcar(f.id, ($event.target as HTMLInputElement).checked)" />
+              <td class="h-[34px] px-2 py-0 text-center" :class="{ 'whitespace-nowrap': semNome }" data-celula-caixinha>
+                <input type="checkbox" class="align-middle" :checked="marcados.has(f.id)" :aria-label="`Marcar ${f.protocolo}`" @change="marcar(f.id, ($event.target as HTMLInputElement).checked)" />
+                <button v-if="semNome" v-bind="botaoDosEmails(f)" class="ml-1 align-middle" @click.stop="alternarEmails(f)">
+                  <ChevronRight class="size-3.5 transition-transform" :class="emailsAbertos.has(f.id) ? 'rotate-90' : ''" />
+                </button>
               </td>
               <td
                 v-for="c in colunasVisiveis"
@@ -482,8 +586,15 @@ const fotosAbertas = ref<number | null>(null)
                 :data-celula="c.chave"
               >
                 <template v-if="c.chave === 'nome'">
-                  <span class="block whitespace-nowrap">{{ f.nome || VAZIO }}</span>
-                  <span class="block text-[10px] text-muted-foreground" data-protocolo>{{ f.protocolo }}</span>
+                  <span class="flex items-center gap-1">
+                    <button v-bind="botaoDosEmails(f)" @click.stop="alternarEmails(f)">
+                      <ChevronRight class="size-3.5 transition-transform" :class="emailsAbertos.has(f.id) ? 'rotate-90' : ''" />
+                    </button>
+                    <span>
+                      <span class="block whitespace-nowrap">{{ f.nome || VAZIO }}</span>
+                      <span class="block text-[10px] text-muted-foreground" data-protocolo>{{ f.protocolo }}</span>
+                    </span>
+                  </span>
                 </template>
                 <template v-else-if="c.chave === 'nota_fiscal'">
                   <span v-if="f.reconhecida" class="tabular-nums">{{ f.nota_fiscal || VAZIO }}</span>
@@ -541,6 +652,43 @@ const fotosAbertas = ref<number | null>(null)
                   </select>
                 </template>
                 <template v-else>{{ textoDaCelula(f, c.chave, hoje) || VAZIO }}</template>
+              </td>
+            </tr>
+            <tr v-if="emailsAbertos.has(f.id)" data-emails-abertos>
+              <td :colspan="colunasVisiveis.length + 1" class="p-0">
+                <div class="sticky left-0 pb-[10px] pl-10 pr-3 pt-[6px]" :style="{ width: larguraVisivel ? `${larguraVisivel}px` : undefined }" data-bloco-emails>
+                  <div class="overflow-x-auto rounded border-[0.75px]">
+                    <table class="tabela-padrao w-full min-w-[640px] table-fixed border-collapse" :aria-label="`E-mails trocados com ${f.nome || f.protocolo}`">
+                      <thead>
+                        <tr>
+                          <th class="h-[30px] w-[130px] px-2 py-0 text-center">{{ COLUNAS_EMAILS[0] }}</th>
+                          <th class="h-[30px] w-[84px] px-2 py-0">{{ COLUNAS_EMAILS[1] }}</th>
+                          <th class="h-[30px] w-[240px] px-2 py-0">{{ COLUNAS_EMAILS[2] }}</th>
+                          <th class="h-[30px] px-2 py-0 text-left">{{ COLUNAS_EMAILS[3] }}</th>
+                          <th class="h-[30px] w-[130px] px-2 py-0">{{ COLUNAS_EMAILS[4] }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-if="emailsDaLinha[f.id]?.aviso">
+                          <td
+                            :colspan="COLUNAS_EMAILS.length"
+                            class="h-[30px] px-2 py-0 text-center text-xs"
+                            :class="emailsDaLinha[f.id].falhou ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'"
+                            :role="emailsDaLinha[f.id].falhou ? 'alert' : 'status'"
+                            data-aviso-emails
+                          >{{ emailsDaLinha[f.id].aviso }}</td>
+                        </tr>
+                        <tr v-for="e in emailsDaLinha[f.id]?.itens || []" :key="e.id" data-email>
+                          <td class="h-[30px] whitespace-nowrap px-2 py-0 text-center tabular-nums">{{ dataHora(e.recebido_em) }}</td>
+                          <td class="h-[30px] px-2 py-0">{{ sentido(e.direcao) }}</td>
+                          <td class="h-[30px] truncate px-2 py-0" :title="e.de || undefined">{{ e.de || VAZIO }}</td>
+                          <td class="h-[30px] truncate px-2 py-0 text-left" :title="e.assunto || undefined">{{ e.assunto || VAZIO }}</td>
+                          <td class="h-[30px] truncate px-2 py-0" :title="e.pasta || undefined">{{ e.pasta || VAZIO }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </td>
             </tr>
             <tr v-if="erroDaLinha[f.id]" data-erro-linha>

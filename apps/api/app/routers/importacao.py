@@ -1951,7 +1951,8 @@ async def fechar_lote(
     body: Annotated[dict, Body()],
 ) -> ImportLoteFechadoOut:
     """{fechamento: "2026-12-10", divisao: [{item_id, armazem: ".sp", quantidade: 60}],
-    pagamento: {fornecedor_id, destino: "frete" | "contas", prazo: {parcelas, vencimento}}}.
+    pagamento: {fornecedor_id, destino: "frete" | "contas", prazo: {parcelas, vencimento}}}
+    (M-875: em "frete" o fornecedor_id é opcional; sem ele, o do lote fica como está).
     Confere tudo antes (um problema = 400 {code, message}, nada gravado); passou, grava a divisão,
     o fechamento (com a linha do Resumo, como sempre) e o pagamento (M-753: o Fornecedor e o
     destino no lote e, em "contas", as contas a pagar, na mesma gravação) e lança cada parte > 0

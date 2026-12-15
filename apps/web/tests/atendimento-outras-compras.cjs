@@ -172,6 +172,16 @@ function comRolagem(m, chave = 'raiz') {
 }
 
 async function principal() {
+  // ------------------------------------------------ o painel (M-886, 14/12/2026): a lista saiu
+  // O painel da direita virou a ficha do pedido em 3 abas. O componente fica no código, sem uso, e a
+  // página segue passando o termo da busca à conversa (a Caixa lista conta com ele no lugar).
+  {
+    const painel = sfc(REL_PEDIDO).fonte
+    assert.ok(!/<AtendimentoOutrasCompras|termoBusca|comprasNaLista|data-pedido-pesquisado/.test(painel), 'o painel sem as outras compras')
+    assert.match(fs.readFileSync(path.resolve(__dirname, '../pages/atendimento.vue'), 'utf8'), /:ativa="naCaixa && !emailNaTela"\s+:termo-busca="filtros\.q"/, 'a conversa da Caixa')
+    assert.doesNotMatch(fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoConversa.vue'), 'utf8'), /:termo-busca="termoBusca"/)
+  }
+
   // ------------------------------------------------ o cartão completo, na ordem
   {
     const m = montar(REL, props, { respostas: resposta([indice({ bling: em83955, link_plataforma: shopee })], { '2610301X726956': retrato() }), filhos })
@@ -787,124 +797,6 @@ async function principal() {
     assert.equal(emAgCancelamento(null), false)
     assert.equal(emAgCancelamento({ situacao_id: '83955' }), true)
     assert.equal(emAgCancelamento({ situacao_id: '12' }), false)
-  }
-
-  // ------------------------------------------------ no painel: no fim da aba Pedido, só no chat do comprador
-  {
-    const { descriptor } = sfc(REL_PEDIDO)
-    const tpl = descriptor.template.content
-    const encaixe = tpl.indexOf('<AtendimentoOutrasCompras')
-    assert.ok(encaixe > tpl.indexOf('<!-- No DaVinci -->'), 'depois de tudo do pedido da conversa')
-    assert.ok(encaixe < tpl.indexOf('<!-- ═══ PRODUTO ═══ -->'), 'dentro da aba Pedido')
-    assert.ok(encaixe > tpl.indexOf('<!-- ═══ PEDIDO ═══ -->'))
-    assert.equal(tpl.indexOf('<AtendimentoOutrasCompras', encaixe + 1), -1, 'um encaixe só')
-    const conversa = (extra = {}) => ({ id: 'c1', plataforma: 'shopee', canal: 'chat', comprador_id: '778899', afiliado: false, pedido_marketplace: 'P1', somente_leitura: false, ...extra })
-    const baseProps = { contexto: null, pedidoMkt: null, produto: null, produtosConversa: [], canEdit: true, leituraAtiva: true, atualizavel: true }
-    const filho = { props: ['conversaId', 'plataforma', 'pedidoDaConversa', 'podeAtualizar', 'perfil', 'termoBusca'], emits: ['compras'], setup: (p) => () => Vue.h('div', { 'data-filho': p.conversaId, 'data-plataforma': p.plataforma, 'data-pode': String(p.podeAtualizar), 'data-pedido': p.pedidoDaConversa, 'data-termo': p.termoBusca }) }
-    const painel = (c, extra = {}) => montar(REL_PEDIDO, { ...baseProps, conversa: conversa(c), ...extra }, { filhos: { AtendimentoOutrasCompras: filho } })
-    const aparece = async (c, extra) => (await painel(c, extra).html()).includes('data-filho="c1"')
-    assert.equal(await aparece({}), true, 'Shopee, chat, com comprador')
-    assert.equal(await aparece({ plataforma: 'tiktok' }), true, 'TikTok também')
-    for (const p of ['ml', 'amazon', 'magalu', 'instagram']) assert.equal(await aparece({ plataforma: p }), false, p)
-    assert.equal(await aparece({ canal: 'email' }), false, 'e-mail')
-    assert.equal(await aparece({ canal: 'reclamacao' }), false, 'reclamação')
-    assert.equal(await aparece({ afiliado: true }), false, 'chat de afiliado')
-    assert.equal(await aparece({ comprador_id: null }), false, 'sem comprador')
-
-    let h = await painel({}).html()
-    assert.match(h, /data-pode="true"/)
-    assert.match(h, /data-pedido="P1"/)
-    assert.match(await painel({ plataforma: 'tiktok' }).html(), /data-pode="false"/, 'TikTok não tem retrato: sem o botão')
-    assert.match(await painel({}, { leituraAtiva: false }).html(), /data-pode="false"/, 'leitura desligada')
-    assert.match(await painel({}, { canEdit: false }).html(), /data-pode="false"/, 'sem permissão')
-    assert.match(await painel({ somente_leitura: true }).html(), /data-pode="false"/, 'conversa só leitura')
-    assert.match(await painel({}, { atualizavel: false }).html(), /data-pode="false"/, 'loja não atualizável')
-    assert.match(await painel({ pedido_marketplace: null }).html(), /data-pode="true"/, 'o botão do cartão não depende do pedido da conversa')
-    // O bloco de cima não muda e não depende da lista.
-    assert.ok(h.indexOf('data-filho') > h.indexOf('No DaVinci'), 'por último na tela')
-
-    // O termo vem da busca da lista (`filtros.q`), por prop, até a lista.
-    assert.match(await painel({}, { termoBusca: 'P9' }).html(), /data-termo="P9"/)
-    assert.match(fs.readFileSync(path.resolve(__dirname, '../pages/atendimento.vue'), 'utf8'), /:ativa="naCaixa && !emailNaTela"\s+:termo-busca="filtros\.q"/, 'a conversa da Caixa')
-    assert.match(fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoConversa.vue'), 'utf8'), /<AtendimentoPedido[\s\S]*?:termo-busca="termoBusca"[\s\S]*?\/>/)
-    assert.match(tpl, /<AtendimentoOutrasCompras[\s\S]*?:termo-busca="termoBusca"[\s\S]*?\/>/)
-
-    // O termo é o pedido da conversa: o destaque fica no bloco de cima.
-    const comRetrato = { pedidoMkt: retrato({ pedido: 'P1' }) }
-    const destacado = async (c, extra) => (await painel(c, extra).html()).includes('data-pedido-pesquisado')
-    assert.equal(await destacado({}, { ...comRetrato, termoBusca: 'P1' }), true, 'com retrato')
-    assert.equal(await destacado({}, { ...comRetrato, termoBusca: ' p1 ' }), true, 'em minúscula')
-    assert.equal(await destacado({}, { termoBusca: 'P1' }), true, 'sem retrato, no bloco tracejado')
-    assert.equal(await destacado({}, { ...comRetrato, contexto: { pedido: { numero: '306797' } }, termoBusca: '306797' }), true, 'o nº do Bling')
-    assert.equal(await destacado({}, { ...comRetrato, termoBusca: 'P' }), false, 'pedaço não')
-    assert.equal(await destacado({}, { ...comRetrato, termoBusca: 'P9' }), false, 'outra compra: o destaque é na lista')
-    assert.equal(await destacado({}, comRetrato), false, 'sem busca')
-    assert.equal(await destacado({ plataforma: 'ml' }, { ...comRetrato, termoBusca: 'P1' }), false, 'fora do chat do comprador, nada muda')
-    {
-      const bloco = painel({}, { ...comRetrato, termoBusca: 'P1' })
-      const h1 = await bloco.html()
-      assert.match(h1.slice(h1.lastIndexOf('<section', h1.indexOf('data-pedido-pesquisado')), h1.indexOf('data-pedido-pesquisado')), /ring-2/, 'visível')
-      assert.equal(h1.indexOf('data-pedido-pesquisado') < h1.indexOf('data-filho'), true, 'acima da lista')
-      // Limpou: volta ao normal.
-      bloco.props.termoBusca = ''
-      assert.ok(!(await bloco.html()).includes('data-pedido-pesquisado'))
-      // A busca muda com a tela lá embaixo: ela volta até o bloco; ao limpar, não mexe.
-      const rolagens = comRolagem(bloco, 'rolagemPainel')
-      bloco.props.termoBusca = 'P1'
-      await esperar()
-      await esperar()
-      assert.deepEqual(rolagens, [{ sel: '[data-pedido-pesquisado]', block: 'nearest', behavior: 'smooth' }])
-      bloco.props.termoBusca = ''
-      await esperar()
-      await esperar()
-      assert.equal(rolagens.length, 1)
-    }
-
-    // Chat sem pedido ligado e com anúncio abre no Produto, com busca ou sem. O código de
-    // uma compra digitado com o chat aberto em outra aba leva ao Pedido; o nome, não.
-    const semPedidoComAnuncio = { pedido_marketplace: null, anuncio_titulo: 'Mala de Bordo' }
-    assert.equal(await aparece(semPedidoComAnuncio), false, 'sem busca, a aba Produto, como sempre')
-    assert.equal(await aparece(semPedidoComAnuncio, { termoBusca: 'rosa' }), false, 'a busca pelo nome não muda a aba')
-    for (const [termo, aba] of [['rosa', 'produto'], ['12', 'produto'], ['maria 306788', 'produto'], ['2610301X726956', 'pedido'], ['306788', 'pedido'], ['A019.US', 'pedido']]) {
-      const m = painel(semPedidoComAnuncio, { termoBusca: '' })
-      assert.equal(m.estado.aba, 'produto')
-      m.props.termoBusca = termo
-      await esperar()
-      assert.equal(m.estado.aba, aba, termo)
-    }
-    {
-      const m = painel({ ...semPedidoComAnuncio, plataforma: 'ml' }, { termoBusca: '' })
-      m.props.termoBusca = '2610301X726956'
-      await esperar()
-      assert.equal(m.estado.aba, 'produto', 'fora do chat do comprador, nada muda')
-    }
-
-    // "Conversa sem pedido ligado" acima da lista parecia contradizê-la: só sem compras.
-    const FRASE = 'Conversa sem pedido ligado'
-    const avisa = { props: filho.props, emits: filho.emits, setup: (p, { emit }) => { emit('compras', Number(p.termoBusca)); return () => Vue.h('div', { 'data-filho': p.conversaId }) } }
-    const semPedido = (termo) => montar(REL_PEDIDO, { ...baseProps, conversa: conversa({ pedido_marketplace: null }), termoBusca: termo }, { filhos: { AtendimentoOutrasCompras: avisa } })
-    {
-      const m = semPedido('0')
-      assert.ok(texto(await m.html()).includes(FRASE), 'antes de a lista dizer')
-      assert.ok(texto(await m.html()).includes(FRASE), 'sem compras, a frase fica')
-      const com = semPedido('2')
-      assert.ok(texto(await com.html()).includes(FRASE), 'a primeira renderização é antes do evento')
-      const hCom = await com.html()
-      assert.ok(!texto(hCom).includes(FRASE), 'com compras, sem a frase')
-      assert.ok(!hCom.includes('border-dashed px-3 py-4'), 'nem o bloco, que só teria o ícone')
-      assert.ok(hCom.includes('data-filho'), 'a lista fica')
-      com.estado.comprasNaLista = 0
-      assert.ok(texto(await com.html()).includes(FRASE), 'a lista esvaziou: a frase volta')
-      // Com pedido ligado o bloco sem retrato segue, com ou sem compras na lista.
-      const ligado = painel({})
-      ligado.estado.comprasNaLista = 2
-      assert.match(texto(await ligado.html()), /P1/)
-      assert.match(await ligado.html(), /border-dashed px-3 py-4/)
-      // No TikTok a frase é outra e fica.
-      const tiktok = montar(REL_PEDIDO, { ...baseProps, conversa: conversa({ plataforma: 'tiktok', pedido_marketplace: null }) }, { filhos: { AtendimentoOutrasCompras: filho } })
-      tiktok.estado.comprasNaLista = 2
-      assert.match(texto(await tiktok.html()), /ainda não vem pela API/)
-    }
   }
 }
 

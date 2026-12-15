@@ -8,7 +8,8 @@
 // Qual anúncio e o link vêm prontos do GET /conversas/{id}/painel
 // (`anuncios`, services/atendimento/anuncio_publico.py): o do pedido (vários
 // itens = menu), senão o último cartão de produto do comprador, senão o da
-// pergunta do ML. Sem anúncio, o botão fica desligado com o porquê.
+// pergunta do ML. Lendo o painel ou sem anúncio, o botão não aparece (14/12/2026,
+// o Eduardo: a barra da conversa só com texto curto e o que dá para usar).
 export type AnuncioPublico = {
   item_id: string
   titulo: string | null
@@ -70,7 +71,7 @@ export function estadoVerAnuncio(bloco: AnunciosPainel | null | undefined, carre
 </script>
 
 <script setup lang="ts">
-import { ChevronDown, ExternalLink, Loader2 } from 'lucide-vue-next'
+import { ExternalLink } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 
 const props = withDefaults(defineProps<{
@@ -96,10 +97,7 @@ const menu = ref(false)
     :title="dicaAnuncio(estado.anuncio)"
     aria-label="Ver anúncio"
     data-ver-anuncio
-  >
-    <ExternalLink class="size-3.5" />
-    <span class="ml-1">Ver anúncio</span>
-  </Button>
+  >Ver anúncio</Button>
   <PopoverRoot v-else-if="estado.modo === 'menu'" v-model:open="menu">
     <PopoverTrigger as-child>
       <Button
@@ -109,11 +107,7 @@ const menu = ref(false)
         :title="`o pedido tem ${estado.anuncios.length} anúncios — escolha qual abrir`"
         aria-label="Ver anúncio"
         data-ver-anuncio
-      >
-        <ExternalLink class="size-3.5" />
-        <span class="ml-1">Ver anúncio</span>
-        <ChevronDown class="ml-0.5 size-3.5" />
-      </Button>
+      >Ver anúncio</Button>
     </PopoverTrigger>
     <PopoverPortal>
       <PopoverContent
@@ -141,18 +135,4 @@ const menu = ref(false)
       </PopoverContent>
     </PopoverPortal>
   </PopoverRoot>
-  <Button
-    v-else
-    size="sm"
-    variant="outline"
-    class="h-7 px-2 text-xs"
-    disabled
-    :title="estado.modo === 'desligado' ? estado.motivo : 'lendo o anúncio…'"
-    aria-label="Ver anúncio"
-    data-ver-anuncio
-  >
-    <Loader2 v-if="estado.modo === 'carregando'" class="size-3.5 animate-spin" />
-    <ExternalLink v-else class="size-3.5" />
-    <span class="ml-1">Ver anúncio</span>
-  </Button>
 </template>

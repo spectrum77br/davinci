@@ -296,10 +296,25 @@ ORIENTACAO_DA_PLATAFORMA: dict[str, dict[str, str]] = {
 }
 
 
+# O dono, 14/12/2026 (M-885, por cima da decisão de 27/10/2026): a garantia do Uranyx se abre
+# pelo site, e as fotos e o vídeo vão lá — só onde o `ver_garantia` traz o «como_acionar»
+# (`ferramentas.pelo_site`). Vai no bloco 2 (`PRODUTO_CONDICAO_REGIAO`) e no fim da orientação da
+# garantia e do defeito (o `consultar_manual` e o verificador): o bloco 1 tem o hash fixo.
+GARANTIA_URANYX_PELO_SITE = (
+    "Garantia e defeito do Uranyx (decisão do dono): consulte o ver_garantia; com "
+    "«como_acionar», a garantia se abre pelo site uranyx.com.br/sac, com as fotos e o vídeo "
+    "lá; nunca por aqui."
+)
+_ASSUNTOS_DO_SITE = ("garantia", "defeito")
+
+
 def orientacao_do_assunto(assunto: str, plataforma: str | None) -> str | None:
     """A orientação aprovada do assunto nesta plataforma. PURA."""
     da_plataforma = ORIENTACAO_DA_PLATAFORMA.get(plataforma or "", {})
-    return da_plataforma.get(assunto) or ORIENTACAO.get(assunto)
+    orientacao = da_plataforma.get(assunto) or ORIENTACAO.get(assunto)
+    if orientacao and assunto in _ASSUNTOS_DO_SITE:
+        return f"{orientacao} {GARANTIA_URANYX_PELO_SITE}"
+    return orientacao
 
 
 # Um exemplo por ação da régua (spec 6.3), na ordem de `constantes.ACOES_PESSOA`.
@@ -472,11 +487,12 @@ NOTAS_DA_PLATAFORMA: dict[str, tuple[str, ...]] = {
         # GARANTIA do bloco 1, que não muda — o hash dele é fixo).
         "Garantia/defeito (decisão do dono; vale por cima da seção GARANTIA): como a "
         "equipe — enquanto o app oferece a devolução, «tem garantia, mas a única forma é a "
-        "devolução pela Shopee»; defeito: em etapas (o aparelho, o passo simples, o vídeo), sem "
-        "causa; a regra «a nossa garantia não cobre aparelho quebrado, molhado ou com mau "
-        "uso» (o caso do cliente, pessoa); garantia estendida: direto com a plataforma; "
+        "devolução pela Shopee»; defeito: em etapas (o aparelho, o passo simples, o vídeo ou, "
+        "com «como_acionar», o site), sem causa; a regra «a nossa garantia não cobre aparelho "
+        "quebrado, molhado ou com mau uso» (o caso do cliente, pessoa); garantia estendida: "
+        "direto com a plataforma; "
         "homologação/Anatel de um Uranyx: «homologado pela Uranyx». Do Uranyx, nunca prazo em "
-        "dias, meses ou anos, datas, o app Uranyx, o site nem o SAC; a Apple, o fato da garantia "
+        "dias, meses ou anos, datas, o app Uranyx nem outro canal; a Apple, o fato da garantia "
         "Apple.",
     ),
     "ml": (
@@ -1076,7 +1092,9 @@ PRODUTO_CONDICAO_REGIAO = (
     "- Garantia Apple antes da compra: só o fato aprovado ou a resposta da equipe desta loja "
     '("garantia Apple de 1 ano a partir da ativação"), citando fato:<id> ou par:<id>; nada de '
     "garantia da loja, legal, cobertura ou outro prazo. Com variação aberta/ativada no "
-    "anúncio, a condição é a de cada variação (ou pergunte qual)."
+    "anúncio, a condição é a de cada variação (ou pergunte qual).\n"
+    # 14/12/2026 (M-885): só com o «como_acionar» do ver_garantia.
+    f"- {GARANTIA_URANYX_PELO_SITE}"
 )
 
 
