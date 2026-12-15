@@ -7296,10 +7296,17 @@ ISENCAO_CAMINHO_URANYX = "caminho_uranyx"
 # só aceita o percentual com a marca e o texto igual à frase. O verificador não a lê.
 ISENCAO_ATACADO_ML = "atacado_ml"
 # Só o endereço exato: "uranyx.com.br/suporte", "/sac/outro", "/sac.php" e "/sac?x=1" não são a
-# frase.
+# frase, nem "siteuranyx.com.br/sac" (outro domínio). O jeito de chamar varia: "pelo site", "no
+# site oficial", "através do site da Uranyx:", "acesse", e o endereço entre aspas ou parênteses.
 _CAMINHO_URANYX = re.compile(
-    r"(?:\bdireto\s+com\s+a\s+uranyx\s*,?\s*)?\b(?:pelo|no|o)\s+site\s+(?:https?://)?(?:www\.)?"
-    r"uranyx\s*\.\s*com\s*\.\s*br\s*/\s*sac\b/?(?![\w/?#&=%@-]|[.:]\w)",
+    r"(?:\bdireto\s+com\s+a\s+uranyx\s*,?\s*)?"
+    r"(?:(?:\b(?:pelo|no|o|ao|atrav[ée]s\s+do|por\s+meio\s+do)\s+)?\bsite(?:\s+oficial)?"
+    r"(?:\s+da\s+(?:uranyx|marca))?|\bacess(?:e|a|ar|ando))"
+    r"(?:\s*[:,]\s*|\s+[-–—]\s+|\s+|(?=[\"'“”‘’«(]))"
+    r"(?P<abre>[\"'“”‘’«(]\s*)?"
+    r"(?:https?://)?(?:www\.)?"
+    r"uranyx\s*\.\s*com\s*\.\s*br\s*/\s*sac\b/?(?![\w/?#&=%@-]|[.:]\w)"
+    r"(?(abre)(?:\s*[\"'“”‘’»)])?)",
     re.IGNORECASE,
 )
 # Os outros canais da Uranyx continuam fora: o texto que cita um deles, junto do site ou não,
@@ -7312,7 +7319,26 @@ _OUTRO_CANAL_DA_URANYX = re.compile(
     r"|\b(?:e-?mail|whats\w*|zap|sac|central|suporte|atendimento|instagram|direct|0800)\s+"
     r"(?:oficial\s+)?(?:d[aeo]\s+)?(?:uranyx|marca|fabricante)\b"
     r"|\b(?:pelo|por|no|ao|lig(?:ue|ar|a)\s+(?:para|pra|pro|no)(?:\s+o)?)\s+(?:telefone|e-?mail)"
-    r"\s+(?:oficial\s+)?d[aeo]\s+(?:uranyx|marca|fabricante|sac)\b",
+    r"\s+(?:oficial\s+)?d[aeo]\s+(?:uranyx|marca|fabricante|sac)\b"
+    # "ligue para a Uranyx", "mande um e-mail para o SAC"
+    r"|\b(?:lig(?:ue|ar|a|ando)|telefon(?:e|ar)|e-?mail|mensagem|escrev(?:a|er)|whats\w*|zap)\s+"
+    r"(?:para|pra|pro|ao?|à|com)\s+(?:[ao]\s+)?(?:uranyx|marca|fabricante|sac)\b",
+    re.IGNORECASE,
+)
+# Um canal sem dizer de quem, colado na frase do site ("pelo app ou pelo site …", "pelo site … ou
+# por telefone"), é o da Uranyx; o app da plataforma ("pelo app da Shopee") não é. A vírgula antes
+# do "acesse" abre outra oração ("a opção já não aparece no app, acesse …"): não junta os dois.
+_SITE = "\x00"
+_ACESSE = "\x01"
+_CANAL = (
+    r"(?:app|aplicativo|telefone|e-?mail|whats\w*|zap|sac|central|suporte|instagram|direct|0800)\b"
+    r"(?!\s+(?:d[aeo]\s+)?(?:shopee|mercado|ml\b|tiktok|magalu|plataforma))"
+)
+_CANAL_COLADO_NO_SITE = re.compile(
+    rf"\b{_CANAL}(?:\s+oficial)?\s*(?:,\s*|(?:/|\bou\b|\be\b)\s*(?:(?:tamb[ée]m|pel[oa]|n[oa]|[oa]|por)"
+    rf"\s+)*{_ACESSE}?){_SITE}"
+    rf"|{_SITE}\s*,?\s*(?:/|\bou\b)\s*(?:(?:tamb[ée]m|pel[oa]|n[oa]|[oa]|por)\s+)*{_CANAL}"
+    rf"|{_SITE}\s*(?:,|\be\b)\s*(?:tamb[ée]m\s+)?(?:pel[oa]|n[oa]|por)\s+{_CANAL}",
     re.IGNORECASE,
 )
 _SEM_O_SITE_DA_GARANTIA = frozenset({"expirada", "aguardando_entrega"})
@@ -7337,8 +7363,12 @@ def caminho_uranyx_liberado(garantias: Sequence[Mapping[str, Any]] | None) -> bo
 def sem_caminho_uranyx(texto: str | None) -> str:
     """O texto sem a frase do site da Uranyx (`_CAMINHO_URANYX`); com outro canal da Uranyx no
     texto (o app, o telefone, o e-mail…), o texto como veio (o link barra). PURA."""
-    sem = _CAMINHO_URANYX.sub(" ", texto or "")
-    return (texto or "") if _OUTRO_CANAL_DA_URANYX.search(sem) else sem
+    sem = _CAMINHO_URANYX.sub(
+        lambda m: (_ACESSE if m.group().lower().startswith("acess") else "") + _SITE, texto or ""
+    )
+    if _OUTRO_CANAL_DA_URANYX.search(sem) or _CANAL_COLADO_NO_SITE.search(sem):
+        return texto or ""
+    return sem.replace(_ACESSE, "").replace(_SITE, " ")
 
 
 # "… e mande lá as fotos e o vídeo do problema" (a frase do dono, M-885): a régua da entrega por

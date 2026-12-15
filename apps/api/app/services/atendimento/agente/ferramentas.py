@@ -67,7 +67,14 @@ from anthropic.lib.tools import ToolError, beta_async_tool
 from sqlalchemy import or_, select
 
 from app.config import get_settings
-from app.models import AtendimentoConversa, AtendimentoModelo, BlingOrder, Product, ProductLink
+from app.models import (
+    AtendimentoConversa,
+    AtendimentoModelo,
+    BlingOrder,
+    Garantia,
+    Product,
+    ProductLink,
+)
 from app.models.atendimento import AtendimentoPedidoComprador
 from app.services import garantia as garantia_svc
 from app.services.atendimento import (
@@ -1246,6 +1253,68 @@ def _linha_do_pedido(info: garantia_svc.PedidoInfo) -> tuple[str, dict | None]:
     return LINHA_OUTRA, itens[0] if itens else None
 
 
+def _e_o_brinde(valor: Any) -> bool:
+    """A linha de R$ 0,01 do pedido (o brinde, `atendimento.brinde`)? PURA."""
+    try:
+        return abs(float(valor) - constantes.BRINDE_VALOR_NF) < 0.005
+    except (TypeError, ValueError):
+        return False
+
+
+def todos_uranyx(itens: Iterable[tuple[str | None, str | None, Any]]) -> bool:
+    """Todo item comprado, (sku, nome, valor), é Uranyx? PURA. Só aí a garantia do pedido se abre
+    pelo site (M-885): com a mala junto, a garantia de tudo iria à Uranyx (o brinde da mala é um
+    acessório dela). O brinde não conta, e o acessório avulso com "uranyx" no nome é Uranyx."""
+    linhas = [
+        (linha_do_item(sku, nome), "uranyx" in validador.plano_de(nome or ""))
+        for sku, nome, valor in itens
+        if ((sku or "").strip() or (nome or "").strip()) and not _e_o_brinde(valor)
+    ]
+    return bool(linhas) and all(
+        linha == LINHA_URANYX or (linha == LINHA_OUTRA and no_nome) for linha, no_nome in linhas
+    )
+
+
+async def _pedidos_so_uranyx(s: AsyncSession, numeros: Iterable[str | None]) -> dict[str, bool]:
+    """{nº do Bling: todo item comprado é Uranyx?} dos pedidos que estão no espelho."""
+    quais = {n for n in numeros if n}
+    if not quais:
+        return {}
+    itens: dict[str, list] = {}
+    for numero, *item in await s.execute(
+        select(
+            BlingOrder.numero,
+            BlingOrder.item_codigo,
+            BlingOrder.item_descricao,
+            BlingOrder.itemvalor,
+        ).where(BlingOrder.numero.in_(quais))
+    ):
+        itens.setdefault(numero, []).append(tuple(item))
+    return {numero: todos_uranyx(do_pedido) for numero, do_pedido in itens.items()}
+
+
+async def _registros_so_uranyx(s: AsyncSession, ids: Iterable[Any]) -> set[Any]:
+    """As garantias do Painel em que todo item do pedido é Uranyx: pelos itens do pedido no
+    espelho (que têm o valor do brinde); sem ele, pelos itens gravados no registro."""
+    registros = (
+        await s.execute(
+            select(Garantia.id, Garantia.pedido_bling, Garantia.itens).where(
+                Garantia.id.in_([i for i in ids if i is not None])
+            )
+        )
+    ).all()
+    dos_pedidos = await _pedidos_so_uranyx(s, [r.pedido_bling for r in registros])
+    so_uranyx = set()
+    for r in registros:
+        gravados = [i for i in r.itens or () if isinstance(i, Mapping)]
+        if dos_pedidos.get(
+            r.pedido_bling,
+            todos_uranyx((i.get("sku"), i.get("descricao"), None) for i in gravados),
+        ):
+            so_uranyx.add(r.id)
+    return so_uranyx
+
+
 async def _calculo(s: AsyncSession, ctx: ContextoAgente, alvo: Alvo) -> Resultado:
     """O cálculo do Painel (a prévia de `routers/garantias.py`), sem gravar nada."""
     base_dados: dict[str, Any] = {"pedido": alvo.rotulo, "garantia_registrada": False}
@@ -1281,8 +1350,11 @@ async def _calculo(s: AsyncSession, ctx: ContextoAgente, alvo: Alvo) -> Resultad
         )
         ids += dos_fatos
         periodos = periodos_uranyx(inicio, fim_sw, _hoje(ctx))
-        # 14/12/2026 (M-885): dentro da garantia, ela se abre pelo site.
-        if site_liberado(ctx.plataforma, status, periodos["periodo"]):
+        # 14/12/2026 (M-885): dentro da garantia, ela se abre pelo site — com outra marca no
+        # pedido, a regra de antes (`todos_uranyx`).
+        if site_liberado(ctx.plataforma, status, periodos["periodo"]) and (
+            await _pedidos_so_uranyx(s, [info.numero])
+        ).get(info.numero):
             regra = pelo_site(regra)
     elif linha == LINHA_CHARLOTS:
         fato = await fatos_loja.fato_da_chave(s, CHAVE_GARANTIA_CHARLOTS, agora=ctx.agora())
@@ -1463,15 +1535,19 @@ async def dados_ver_garantia(
             await garantia_equipe.regra_com_o_prazo(s, regra, [g.get("produto")], as_of=ctx.agora())
             for g in registro
         ]
+        so_uranyx = await _registros_so_uranyx(s, [g.get("id") for g in registro])
     # O pedido já diz de qual compra é (o "de onde" só vale na garantia
     # achada pelo que o comprador citou, sem pedido na conversa). Os períodos
     # da Uranyx (decisões 6 a 8 do dono) pelo início do registro. Dentro da garantia, ela se abre
-    # pelo site (14/12/2026, M-885), a de cada registro pelo status dele.
+    # pelo site (14/12/2026, M-885), a de cada registro pelo status dele e só com o pedido todo
+    # Uranyx (o robô registra a garantia do pedido em que QUALQUER item é).
     garantias = []
     para_o_codigo = []
     for g, regra_do_registro in zip(registro, regras, strict=True):
         periodos = periodos_uranyx(g.get("inicio"), g.get("fim_software"), _hoje(ctx))
-        if site_liberado(ctx.plataforma, g.get("status"), periodos["periodo"]):
+        if g.get("id") in so_uranyx and site_liberado(
+            ctx.plataforma, g.get("status"), periodos["periodo"]
+        ):
             regra_do_registro = pelo_site(regra_do_registro)
         garantias.append(
             sem_prazo_uranyx(

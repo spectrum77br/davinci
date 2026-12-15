@@ -40,12 +40,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     AtendimentoFato,
     AtendimentoRascunho,
+    BlingOrder,
     Garantia,
     Integration,
     IntegrationPlatform,
@@ -942,6 +943,7 @@ async def _com_pedido(
     dias_da_entrega: int | None = 30,
     situacao: str = "9",
     item: tuple = (APARELHO, "dg089.ci", 1),
+    outros: tuple = (),
     registro: bool = False,
 ) -> tuple[dict, ContextoAgente]:
     """O `ver_garantia` de um pedido (inventado) entregue há N dias, em cada plataforma."""
@@ -954,7 +956,19 @@ async def _com_pedido(
         pedido="251001URANYX01",
         comprador_nome="Fulano",
     )
-    await _bling(db, "300001", "251001URANYX01", itens=(item,), situacao=situacao)
+    await _bling(
+        db,
+        "300001",
+        "251001URANYX01",
+        itens=(item, *((nome, sku, 1) for nome, sku, _valor in outros)),
+        situacao=situacao,
+    )
+    for i, (_nome, _sku, valor) in enumerate(outros, start=1):
+        await db.execute(
+            update(BlingOrder)
+            .where(BlingOrder.numero == "300001", BlingOrder.item_index == i)
+            .values(itemvalor=valor)
+        )
     entrega = (
         datetime(DIA.year, DIA.month, DIA.day, 15, tzinfo=UTC) - timedelta(days=dias_da_entrega)
         if dias_da_entrega is not None
@@ -970,7 +984,9 @@ async def _com_pedido(
             cliente_nome="Fulano",
             cpf="00000000000",
             criado_por=(await make_user()).id,
-            itens=[{"descricao": item[0], "sku": "dg089", "quantidade": 1}],
+            itens=[
+                {"descricao": nome, "sku": sku, "quantidade": 1} for nome, sku, _ in (item, *outros)
+            ],
         )
         garantia_svc.aplicar_entrega(g, garantia_svc.Entrega(entrega, "shopee"))
         db.add(g)
@@ -1230,6 +1246,114 @@ async def test_12_as_outras_marcas_seguem_com_as_fotos_no_chat(
         assert site.status == RASCUNHO_BLOQUEADO and "link" in site.erros, (modo, site.motivos)
 
 
+# ── O pedido com Uranyx e outra marca (a mala com o brinde, 15/12/2026) ──
+
+MALA = ("Mala de Bordo Charlots 20 ABS Preta", "b1234", 1)
+MALA_DE_OUTRA = ("Mala de Viagem Média Azul", "mv-20", 1)
+TAG = ("Uranyx Tag Rastreador", "a019.ci")
+CASE = ("Case Uranyx A18", "a018.ci")
+
+
+@pytest.mark.parametrize("registro", [False, True], ids=["calculo", "painel"])
+@pytest.mark.parametrize(
+    "item, outros",
+    [
+        # o brinde da mala (R$ 0,01) e o mesmo acessório comprado
+        (MALA_DE_OUTRA, ((*TAG, 0.01),)),
+        (MALA_DE_OUTRA, ((*TAG, 99),)),
+        (MALA, ((*TAG, 0.01),)),
+        # o celular e a mala no mesmo pedido
+        ((APARELHO, "dg089.ci", 1), ((MALA_DE_OUTRA[0], MALA_DE_OUTRA[1], 300),)),
+        ((APARELHO, "dg089.ci", 1), ((*TAG, 0.01), (MALA[0], MALA[1], 300))),
+    ],
+    ids=["mala_brinde", "mala_tag", "charlots_brinde", "celular_mala", "celular_brinde_mala"],
+)
+async def test_13_com_outra_marca_no_pedido_vale_a_regra_de_antes(
+    db: AsyncSession, make_user, _em_outubro, item, outros, registro
+):
+    """A garantia da mala não se abre no site da Uranyx: com qualquer item de outra marca, nada
+    do pedido vai ao site."""
+    dados, ctx = await _com_pedido(db, make_user, item=item, outros=outros, registro=registro)
+    assert dados["garantia_registrada"] is registro
+    assert not _manda_ao_site(dados, ctx)
+    (g,) = dados["garantias"] if registro else (dados,)
+    if registro or g["linha"] == "uranyx":
+        # A regra de 27/10/2026, como antes da M-885.
+        assert g["status"] == "ativa" and g["regra"] == ferramentas.REGRA_URANYX
+    assert not checagens.caminho_uranyx_liberado(ctx.garantias_conferidas)
+    assert all("periodo" not in c for c in ctx.garantias_conferidas)
+
+
+@pytest.mark.parametrize("registro", [False, True], ids=["calculo", "painel"])
+@pytest.mark.parametrize(
+    "outros",
+    [
+        ((*CASE, 49.9),),
+        ((*TAG, 0.01),),
+        # o brinde não conta, de qualquer marca
+        (("Chaveiro Charlots", "a075.ci", 0.01),),
+        # o fone avulso, com a marca só no nome
+        (("Fone com fio Uranyx UFF001 AVULSO", "z0217.ci", 19.9), (*TAG, 0.01)),
+    ],
+    ids=["case", "brinde", "brinde_de_outra", "fone_avulso"],
+)
+async def test_13_so_com_uranyx_no_pedido_continua_indo_ao_site(
+    db: AsyncSession, make_user, _em_outubro, outros, registro
+):
+    dados, ctx = await _com_pedido(db, make_user, outros=outros, registro=registro)
+    assert _manda_ao_site(dados, ctx)
+    await _sai_com_o_site(ctx)
+    # O sinal é só do código: nada dele chega ao modelo.
+    assert "so_uranyx" not in json.dumps(dados, default=str)
+
+
+async def test_13_a_mala_sozinha_continua_como_hoje(db: AsyncSession, make_user, _em_outubro):
+    dados, ctx = await _com_pedido(db, make_user, item=MALA)
+    assert dados["linha"] == "charlots" and dados["regra"] == ferramentas.REGRA_LEGAL
+    assert not _manda_ao_site(dados, ctx)
+
+
+async def test_13_o_registro_sem_o_pedido_no_espelho_vale_pelos_itens_dele(
+    db: AsyncSession, make_user
+):
+    autor = (await make_user()).id
+
+    async def _registro(numero: str, *itens: tuple[str, str]) -> int:
+        g = Garantia(
+            pedido_bling=numero,
+            nf_numero=numero,
+            nf_serie="1",
+            cliente_nome="Fulano",
+            cpf="00000000000",
+            criado_por=autor,
+            itens=[{"descricao": nome, "sku": sku, "quantidade": 1} for nome, sku in itens],
+        )
+        db.add(g)
+        await db.flush()
+        return g.id
+
+    celular = await _registro("300101", (APARELHO, "dg089.ci"), CASE)
+    com_mala = await _registro("300102", (MALA[0], MALA[1]), TAG)
+    vazio = await _registro("300103")
+    assert await ferramentas._registros_so_uranyx(db, [celular, com_mala, vazio, None]) == {celular}
+
+
+@pytest.mark.parametrize(
+    "itens, esperado",
+    [
+        ([("dg089.ci", "Celular Uranyx", 900)], True),
+        ([("a019.ci", "Uranyx Tag", 99)], True),
+        ([("a019.ci", "Uranyx Tag", 0.01)], False),
+        ([("b1", "Mala Charlots para Uranyx", 300)], False),
+        ([("a036.ci", "Balança de mala", 30), ("dg089.ci", "Celular", 900)], False),
+        ([], False),
+        ([(None, None, None)], False),
+    ],
+)
+def test_13_todos_uranyx(itens, esperado):
+    assert ferramentas.todos_uranyx(itens) is esperado
+
+
 # ── A 1ª camada, nos dois modos ──
 
 RESPOSTAS_PELO_SITE = [
@@ -1246,6 +1370,15 @@ RESPOSTAS_PELO_SITE = [
     "A garantia é aberta no site uranyx.com.br/sac. Mande as fotos e o vídeo por lá, por favor.",
     "Para abrir a garantia, faça pelo site uranyx.com.br/sac e envie lá o vídeo e as fotos; a "
     "equipe analisa e responde por lá.",
+    # Os outros jeitos de chamar o mesmo endereço (15/12/2026).
+    "Para abrir a garantia, use o site da Uranyx: uranyx.com.br/sac e mande lá as fotos e o vídeo.",
+    "Para abrir a garantia, faça no site oficial uranyx.com.br/sac e mande lá as fotos e o vídeo.",
+    "A garantia se abre através do site uranyx.com.br/sac, com as fotos e o vídeo lá.",
+    "Para abrir a garantia, faça pelo site: uranyx.com.br/sac. Mande lá as fotos e o vídeo.",
+    "Para abrir a garantia, acesse uranyx.com.br/sac e mande lá as fotos e o vídeo do problema.",
+    'Para abrir a garantia, faça pelo site "uranyx.com.br/sac" e mande lá as fotos e o vídeo.',
+    "Para abrir a garantia, use o site oficial da Uranyx (uranyx.com.br/sac) e mande lá as fotos.",
+    "Se a devolução já não aparece no app, acesse uranyx.com.br/sac e mande lá as fotos e o vídeo.",
 ]
 
 
@@ -1285,6 +1418,21 @@ async def test_12_a_resposta_com_o_site_sai(texto, categoria, periodo, modo):
         "Para abrir a garantia, baixe o app oficial da Uranyx ou faça pelo site uranyx.com.br/sac.",
         "Para abrir a garantia, faça pelo site uranyx.com.br/sac ou pelo e-mail da Uranyx.",
         "Para abrir a garantia, faça pelo site uranyx.com.br/sac ou ligue para o telefone da Uranyx.",
+        "Para abrir a garantia, faça pelo app ou pelo site uranyx.com.br/sac.",
+        "Para abrir a garantia, use o app ou acesse uranyx.com.br/sac.",
+        "Para abrir a garantia, faça pelo app, pelo site uranyx.com.br/sac.",
+        "Para abrir a garantia, faça pelo telefone ou site da Uranyx: uranyx.com.br/sac.",
+        "Para abrir a garantia, acesse uranyx.com.br/sac ou faça pelo app da Uranyx.",
+        "Para abrir a garantia, acesse uranyx.com.br/sac ou pelo e-mail.",
+        "Para abrir a garantia, acesse uranyx.com.br/sac ou ligue para a Uranyx.",
+        "Para abrir a garantia, acesse uranyx.com.br/sac ou mande um e-mail para a Uranyx.",
+        # os jeitos novos de chamar, com outro endereço
+        "Para abrir a garantia, acesse uranyx.com.br e mande lá as fotos.",
+        "Para abrir a garantia, use o site da Uranyx: uranyx.com.br/suporte.",
+        "Para abrir a garantia, use o site oficial (uranyx.com.br/sac/app).",
+        'Para abrir a garantia, faça pelo site "uranyx.com.br/sac?x=1".',
+        "Para abrir a garantia, faça pelo siteuranyx.com.br/sac e mande lá as fotos.",
+        "Para abrir a garantia, acesse www.lojauranyx.com.br/sac e mande lá as fotos.",
         # o site certo e mais um link
         f"{SITE_DO_DONO} Veja também www.exemplo.com.",
         # o site certo e o WhatsApp
