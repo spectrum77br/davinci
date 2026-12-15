@@ -123,6 +123,62 @@ export function textoDeTirar(f: FichaPedido, p: FichaProduto): string {
   return `${qual} sai do pedido. O valor dele (${valorDaFicha(p.valor_total)}) passa para ${fica.nome || fica.sku}: o total da venda e a nota continuam ${total}.`
 }
 
+// ─── a aba Cupom (M-887) ────────────────────────────────────────────────────
+// `CupomOut` (schemas/atendimento_painel.py): o brinde da oferta do pedido não pago. O mesmo bloco
+// da aba Cupom da tela Pedidos (erp_local/static/pedidos2-paineis.js, pvCupomHtml).
+export type CupomDoPedido = {
+  plataforma: string | null
+  pago: boolean
+  centro: string | null
+  total: number | null
+  piso: number | null
+  ate: number | null
+  nome: string | null
+  codigo: string | null
+  pedido_criado: string | null
+  mensagem: { enviada_em: string | null; texto: string | null } | null
+  aguardando_pagamento: boolean
+  situacao: string | null
+  sem_oferta: boolean
+}
+const CENTROS: Record<string, string> = { celular: 'Celular', eletro: 'Eletro', mala: 'Mala' }
+const SITUACOES_DO_BRINDE: Record<string, string> = { adicionado: 'Adicionado', dispensado: 'Dispensado', expirado: 'Expirado', incerto: 'Incerto' }
+// O nome com o artigo, para a frase de quem não avisa o pedido que espera o pagamento.
+const QUEM_NAO_AVISA: Record<string, string> = {
+  amazon: 'A Amazon', ml: 'O Mercado Livre', magalu: 'O Magalu', carrefour: 'O Carrefour', temu: 'A Temu',
+  aliexpress: 'O AliExpress', shein: 'A Shein', netshoes: 'A Netshoes', site: 'O site',
+}
+const reais = (v: number) => `R$ ${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`
+// Abaixo da 1ª faixa vem só o `ate` (299 = "abaixo de R$ 300"); na última, só o `piso`.
+export function faixaDoCupom(c: Pick<CupomDoPedido, 'piso' | 'ate'>): string {
+  if (c.piso === null) return c.ate === null ? VAZIO : `abaixo de ${reais(c.ate + 1)}`
+  return c.ate === null ? `${reais(c.piso)} em diante` : `${reais(c.piso)} a ${reais(c.ate).replace('R$ ', '')}`
+}
+export const situacaoDoBrinde = (v: string | null | undefined) => (v ? SITUACOES_DO_BRINDE[v] ?? v : VAZIO)
+export function brindeDoCupom(c: CupomDoPedido): CampoDaFicha[] {
+  return [
+    { rotulo: 'Centro de custo', valor: c.centro && (CENTROS[c.centro] ?? c.centro) },
+    { rotulo: c.pago ? 'Total da venda' : 'Total do pedido', valor: valorDaFicha(c.total), forte: true },
+    { rotulo: 'Faixa', valor: faixaDoCupom(c) },
+    { rotulo: 'Brinde', valor: c.nome || 'Sem brinde' },
+    ...(c.nome ? [{ rotulo: 'Código', valor: c.codigo, mono: true }] : []),
+  ]
+}
+export function ofertaDoCupom(c: CupomDoPedido): CampoDaFicha[] {
+  if (c.sem_oferta) return [{ rotulo: 'Mensagem', valor: null }]
+  return [
+    { rotulo: 'Pedido criado', valor: dataHoraDaFicha(c.pedido_criado) },
+    { rotulo: 'Mensagem enviada', valor: dataHoraDaFicha(c.mensagem?.enviada_em) },
+    { rotulo: 'Aguardando pagamento', valor: c.aguardando_pagamento ? 'Sim' : 'Não' },
+  ]
+}
+// Fora da Shopee e do TikTok. O "já chegou pago" só com o pagamento provado: a AliExpress e a Shein
+// põem o pedido no sistema antes de receber.
+export function semAvisoDePagamento(c: CupomDoPedido): string {
+  const quem = QUEM_NAO_AVISA[c.plataforma ?? ''] ?? 'A plataforma'
+  return `${quem} não avisa pedido aguardando pagamento${c.pago ? ': este pedido já chegou pago' : ''}.`
+}
+
 // ─── "Alterar cliente e endereço" ───────────────────────────────────────────
 // Os campos e os rótulos da tela Pedidos (store-sales.js, SALE_EDIT_FIELDS), com a chave da ficha.
 export const CAMPOS_DO_COMPRADOR = {

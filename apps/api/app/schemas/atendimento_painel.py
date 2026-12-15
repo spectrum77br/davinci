@@ -402,6 +402,38 @@ class BrindePainelOut(BaseModel):
     erro: str | None = None
 
 
+class CupomMensagemOut(BaseModel):
+    """O texto da oferta do brinde que o comprador recebeu."""
+
+    enviada_em: datetime | None = None
+    texto: str | None = None
+
+
+class CupomOut(BaseModel):
+    """A aba Cupom (M-887): `brinde.bloco_cupom`, o mesmo bloco da tela Pedidos."""
+
+    # A chave do Atendimento ("shopee", "ml"…).
+    plataforma: str | None = None
+    pago: bool = False
+    # "celular" | "eletro" | "mala".
+    centro: str | None = None
+    total: float | None = None
+    # A faixa, em reais inteiros. Abaixo da 1ª: só `ate` (299 = "abaixo de R$ 300"). Na última,
+    # só `piso` ("em diante").
+    piso: int | None = None
+    ate: int | None = None
+    # O brinde; None = sem brinde.
+    nome: str | None = None
+    codigo: str | None = None
+    pedido_criado: datetime | None = None
+    mensagem: CupomMensagemOut | None = None
+    aguardando_pagamento: bool = False
+    # "adicionado" | "dispensado" | "expirado" | "incerto" (`atendimento_brindes.estado`).
+    situacao: str | None = None
+    # Fora da Shopee e do TikTok: a plataforma não avisa o pedido que espera o pagamento.
+    sem_oferta: bool = False
+
+
 class PainelOut(BaseModel):
     pedido: PedidoPainelOut | None = None
     estoque: EstoqueOut = Field(default_factory=EstoqueOut)
@@ -424,6 +456,8 @@ class PainelOut(BaseModel):
     troca_aberta: TrocaAbertaOut | None = None
     # O brinde do pedido não pago (05/11/2026): só com a oferta enviada e o pedido pago.
     brinde: BrindePainelOut | None = None
+    # A aba Cupom (M-887), também sem pedido pago. None = nada a mostrar.
+    cupom: CupomOut | None = None
     gerado_em: datetime | None = None
 
 

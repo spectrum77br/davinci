@@ -275,15 +275,89 @@ async function doPainel() {
   h = await m.html()
   const ordem = ['data-devolucao', 'data-ag', 'Dados do cliente', 'Dados adicionais', 'data-emails'].map((x) => h.indexOf(x))
   assert.ok(ordem.every((v, i) => v >= 0 && (!i || v > ordem[i - 1])), `a ordem da aba Pedido: ${ordem}`)
+}
 
-  // ─── a aba Cupom ───
-  m = painel({}, async () => ficha())
+// A aba Cupom (M-887): `painel.cupom` e, com o pedido da oferta pago, os botões do `painel.brinde`.
+const cupom = (o = {}) => ({
+  plataforma: 'shopee', pago: false, centro: 'celular', total: 2182.95, piso: 1601, ate: 2200, nome: 'Uranyx Fone bluetooth', codigo: 'a003',
+  pedido_criado: '2026-12-14T20:32:00+00:00', mensagem: { enviada_em: '2026-12-14T23:50:00+00:00', texto: 'Oi! Você ganha 1 Fone\nde presente.' },
+  aguardando_pagamento: true, situacao: null, sem_oferta: false, ...o,
+})
+const FRASE = 'Se o cliente pagar depois da mensagem, o brinde entra sozinho no pedido (R$ 0,01) e aparece também em Produto e em Alterações.'
+async function doCupom() {
+  const m = painel({}, async () => ficha())
   await m.montar()
   m.s.aba = 'cupom'
-  assert.match(await m.html(), /data-ficha-cupom[^>]*><p[^>]*>—<\/p>/, 'sem brinde, "—"')
-  m.props.painel = pnl({ brinde: { integration_id: 'i1', pedido: 'P1', rotulo: 'Fone inventado', sku_sugerido: 'FONE-3', estado: null, pode_adicionar: true } })
-  h = await m.html()
-  assert.match(h, /data-brinde-pedido[\s\S]*Brinde da oferta: Fone inventado[\s\S]*data-brinde-acoes/)
+  const aba = async (dados) => { m.props.painel = dados === null ? null : pnl(dados); return m.html() }
+  const linhas = (h) => [...h.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>([^<]*)<\/dd>/g)].map((x) => [x[1], x[2]])
+  const titulos = (h) => [...h.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map((x) => x[1])
+
+  // Com oferta, não pago (a foto 3).
+  let h = await aba({ cupom: cupom() })
+  assert.deepEqual(titulos(h), ['Brinde do cupom', 'Oferta', 'Brinde no pedido'], 'sem contagem nem símbolo')
+  assert.deepEqual(linhas(h), [
+    ['Centro de custo', 'Celular'], ['Total do pedido', '2.182,95'], ['Faixa', 'R$ 1.601 a 2.200'], ['Brinde', 'Uranyx Fone bluetooth'], ['Código', 'a003'],
+    ['Pedido criado', '14/12/2026, 17:32'], ['Mensagem enviada', '14/12/2026, 20:50'], ['Aguardando pagamento', 'Sim'],
+    ['Situação', '—'],
+  ])
+  assert.match(h, /<p[^>]*whitespace-pre-line[^>]*bg-muted[^>]*data-cupom-mensagem[^>]*>Oi! Você ganha 1 Fone\nde presente\.<\/p>/, 'o texto num quadro cinza')
+  assert.match(h, /<section[^>]*data-brinde-pedido/)
+  assert.ok(texto(h).includes(FRASE))
+  assert.ok(!h.includes('data-brinde-acoes'), 'ainda não pago: sem os botões')
+  assert.ok(!/amber|Brinde da oferta/.test(h), 'a caixa âmbar saiu')
+
+  // Pago com brinde: os avisos e os botões de antes, a situação em texto simples.
+  const brinde = (o = {}) => ({ integration_id: 'i1', pedido: 'P1', rotulo: 'Uranyx Fone bluetooth', sku_sugerido: 'a003', estado: null, pode_adicionar: true, motivo: null, erro: null, ...o })
+  const pago = (o = {}) => cupom({ pago: true, aguardando_pagamento: false, ...o })
+  h = await aba({ cupom: pago(), brinde: brinde() })
+  assert.ok(linhas(h).some(([r, v]) => r === 'Total da venda' && v === '2.182,95') && !texto(h).includes('Total do pedido'))
+  assert.ok(linhas(h).some(([r, v]) => r === 'Aguardando pagamento' && v === 'Não'))
+  assert.match(h, /data-brinde-pedido[\s\S]*data-brinde-acoes/)
+  for (const [estado, nome] of [['adicionado', 'Adicionado'], ['dispensado', 'Dispensado'], ['expirado', 'Expirado'], ['incerto', 'Incerto']]) {
+    h = await aba({ cupom: pago({ situacao: estado }), brinde: brinde({ estado, pode_adicionar: false, erro: 'Atenção: o total em Pedidos mudou.' }) })
+    assert.deepEqual(linhas(h).at(-1), ['Situação', nome])
+    assert.equal(h.includes('Brinde não adicionado em 12 h: a NF seguiu sem ele.'), estado === 'expirado')
+    assert.equal(h.includes('Atenção: o total em Pedidos mudou.'), estado === 'incerto')
+  }
+
+  // Sem brinde: abaixo da 1ª faixa; nada de código nem da frase.
+  h = await aba({ cupom: cupom({ centro: 'mala', total: 292, piso: null, ate: 299, nome: null, codigo: null, mensagem: null }) })
+  assert.deepEqual(linhas(h).slice(0, 4), [['Centro de custo', 'Mala'], ['Total do pedido', '292,00'], ['Faixa', 'abaixo de R$ 300'], ['Brinde', 'Sem brinde']])
+  assert.ok(!texto(h).includes('Código') && !texto(h).includes(FRASE) && !h.includes('data-cupom-mensagem'))
+  assert.ok(linhas(h).some(([r, v]) => r === 'Mensagem enviada' && v === '—'))
+  // A última faixa, e o pedido de que pouco se sabe.
+  h = await aba({ cupom: cupom({ centro: 'eletro', piso: 2201, ate: null }) })
+  assert.ok(texto(h).includes('Centro de custo Eletro') && texto(h).includes('Faixa R$ 2.201 em diante'))
+  h = await aba({ cupom: cupom({ centro: null, total: null, piso: null, ate: null, nome: null, codigo: null, pedido_criado: null, mensagem: null, aguardando_pagamento: false }) })
+  assert.deepEqual(linhas(h).map((x) => x[1]), ['—', '—', '—', 'Sem brinde', '—', '—', 'Não', '—'])
+
+  // Fora da Shopee e do TikTok: a frase com o nome da plataforma, sem "Brinde no pedido".
+  const sem = (o = {}) => cupom({ plataforma: 'amazon', pago: true, centro: 'mala', total: 292, piso: null, ate: 299, nome: null, codigo: null, pedido_criado: null, mensagem: null, aguardando_pagamento: false, sem_oferta: true, ...o })
+  h = await aba({ cupom: sem() })
+  assert.deepEqual(titulos(h), ['Brinde do cupom', 'Oferta'])
+  assert.deepEqual(linhas(h), [['Centro de custo', 'Mala'], ['Total da venda', '292,00'], ['Faixa', 'abaixo de R$ 300'], ['Brinde', 'Sem brinde'], ['Mensagem', '—']])
+  assert.ok(texto(h).endsWith('A Amazon não avisa pedido aguardando pagamento: este pedido já chegou pago.'))
+  assert.match(await aba({ cupom: sem({ plataforma: 'ml' }) }), /O Mercado Livre não avisa pedido aguardando pagamento: este pedido já chegou pago\./)
+  // A AliExpress põe o pedido no sistema antes de receber: sem a prova, a frase não diz que pagou.
+  assert.match(await aba({ cupom: sem({ plataforma: 'aliexpress', pago: false }) }), /O AliExpress não avisa pedido aguardando pagamento\.</)
+
+  // Sem cupom: "—"; lendo e sem resposta, cada um com a sua palavra.
+  assert.match(await aba({ cupom: null }), /data-ficha-cupom[^>]*><p[^>]*>—<\/p>/)
+  assert.match(await aba({}), /data-ficha-cupom[^>]*><p[^>]*>—<\/p>/, 'API antiga')
+  m.props.painelCarregando = true
+  assert.match(await aba(null), /data-ficha-cupom[^>]*><p[^>]*>Carregando…<\/p>/)
+  Object.assign(m.props, { painelCarregando: false, painelErro: 'falhou' })
+  assert.match(await aba(null), /data-ficha-cupom[^>]*><p[^>]*>Não foi possível ler agora\.<\/p>/)
+  // Só o bloco do cupom falhou: quem tem brinde a pôr continua com os botões.
+  h = await aba({ cupom: null, brinde: brinde() })
+  assert.deepEqual(titulos(h), ['Brinde no pedido'])
+  assert.match(h, /data-brinde-acoes/)
+
+  // Nenhum "Bling" na aba, nem na confirmação do brinde.
+  for (const nome of ['AtendimentoFichaGrupo.vue', 'AtendimentoBrindeAcoes.vue']) assert.ok(!/bling/i.test(texto(sfc(nome).template.content)), nome)
+  const tpl = sfc('AtendimentoPedido.vue').template.content
+  const daAba = tpl.slice(tpl.indexOf('<!-- ═══ CUPOM'), tpl.indexOf('<AtendimentoTroca\n'))
+  assert.ok(daAba.includes('data-ficha-cupom') && !/bling/i.test(daAba))
 }
 
 async function doComprador() {
@@ -513,6 +587,7 @@ function daConversa() {
 ;(async () => {
   await daLib()
   await doPainel()
+  await doCupom()
   await doComprador()
   await doNomeEscondido()
   await dosProdutos()

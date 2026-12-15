@@ -3,6 +3,7 @@ import type { PerfilAdsPower } from '~/components/AtendimentoAdsPower.vue'
 import type { AnunciosPainel } from '~/components/AtendimentoVerAnuncio.vue'
 import type { TrocaAberta } from '~/components/AtendimentoTroca.vue'
 import type { OfertaEnvio, TrocaEnvio } from '~/components/AtendimentoTrocaSugestoes.vue'
+import type { CupomDoPedido } from '~/lib/fichaPedido'
 
 // Hora do último "atualizar" por conversa, fora do componente: o painel é
 // remontado a cada troca de conversa, e a trava de 60 s (a mesma do backend)
@@ -254,6 +255,8 @@ export type Painel = {
   // O brinde do pedido não pago (05/11/2026): só com a oferta enviada e o pedido
   // pago. Os botões moram em AtendimentoBrindeAcoes.
   brinde?: BrindePainel | null
+  // A aba Cupom (M-887), também sem pedido pago; ausente na API antiga.
+  cupom?: CupomDoPedido | null
   gerado_em: string | null
 }
 // `BrindePainelOut` (schemas/atendimento_painel.py).
@@ -300,7 +303,9 @@ export function situacaoDoSaldo(it: Pick<ItemEstoque, 'existe' | 'saldo' | 'quan
 //   da venda. Sem ficha (pergunta, pedido não pago, conta que o sistema não lê): o retrato do pedido
 //   na plataforma (`pedido_mkt`, só leitura) ou o que o índice da Caixa guarda dele ou o porquê.
 // - Produto: AtendimentoFichaProdutos (itens, Incluir, Alterar, lixeira, Totais e Alterações).
-// - Cupom: o brinde da oferta do pedido não pago (AtendimentoBrindeAcoes).
+// - Cupom: o brinde da oferta do pedido não pago (`painel.cupom`, M-887): o centro, a faixa e o
+//   brinde, a oferta com o texto que o cliente leu, e o brinde no pedido (AtendimentoBrindeAcoes).
+//   Fora da Shopee e do TikTok, só o centro, o total e a faixa.
 // Saíram daqui na M-886: margem, estoque por lote, garantia, avaliação, observações do Bling,
 // reembolso (é em Pedidos › Reembolsos), outras compras, "No DaVinci" e o cartão do cliente.
 // - Aguardando Cancelamento (item 4, fase 4a, 02/10/2026): com o pedido em 83955, o cartão do PORQUÊ
@@ -337,6 +342,7 @@ import {
 import { ordenarReclamacoes, type ReclamacoesResposta } from '~/components/AtendimentoReclamacao.vue'
 import { quemTroca, rotuloEstado, useAcessoDaTroca, type EscolhaTroca } from '~/components/AtendimentoTroca.vue'
 import {
+  brindeDoCupom,
   CAMPOS_DO_COMPRADOR,
   CARREGANDO,
   compradorDaFicha,
@@ -344,6 +350,9 @@ import {
   fraseDoErro,
   mudancasDoComprador,
   NAO_LEU,
+  ofertaDoCupom,
+  semAvisoDePagamento,
+  situacaoDoBrinde,
   VAZIO,
   type CampoDaFicha,
   type Comprador,
@@ -630,8 +639,14 @@ watch(() => props.conversa.pedido_marketplace, () => fotosFalhas.clear())
 const pnl = computed(() => props.painel)
 // O porquê do "Aguardando Cancelamento" (item 4); null fora de 83955.
 const agCancelamento = computed(() => pnl.value?.ag_cancelamento ?? null)
-// O brinde do pedido não pago (05/11/2026).
-const brindePedido = computed(() => pnl.value?.brinde ?? null)
+// O brinde do pedido não pago (05/11/2026): os botões, quando o pedido da oferta chegou pago.
+const brindePedido = computed(() => {
+  const b = pnl.value?.brinde
+  return b?.integration_id && b.pedido ? { ...b, integration_id: b.integration_id, pedido: b.pedido } : null
+})
+const cupom = computed(() => pnl.value?.cupom ?? null)
+// "Brinde no pedido": onde existe a oferta. Se só o bloco do cupom falhou, os botões seguem na tela.
+const mostraBrindeNoPedido = computed(() => (cupom.value ? !cupom.value.sem_oferta : !!brindePedido.value))
 // As sugestões de troca (fase 4b): vão dentro do cartão do porquê.
 const sugestoesTroca = computed(() => pnl.value?.sugestoes_troca ?? null)
 const numeroBling = computed(() => pnl.value?.pedido?.numero_bling ?? null)
@@ -906,28 +921,37 @@ defineExpose({ mostrarDevolucao })
 
       <!-- ═══ CUPOM ═══ -->
       <div v-if="aba === 'cupom'" class="px-3 py-3" data-ficha-cupom>
-        <section
-          v-if="brindePedido && brindePedido.integration_id && brindePedido.pedido"
-          class="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2"
-          data-brinde-pedido
-        >
-          <p class="text-xs font-medium">
-            Brinde da oferta: {{ brindePedido.rotulo || 'a conferir' }}<template v-if="brindePedido.sku_sugerido"> ({{ brindePedido.sku_sugerido }})</template>
-            <span v-if="brindePedido.estado" class="font-normal text-muted-foreground"> · {{ brindePedido.estado }}</span>
-          </p>
-          <p v-if="brindePedido.estado === 'expirado'" class="text-xs text-destructive">Brinde não adicionado em 12 h: a NF seguiu sem ele.</p>
-          <p v-if="brindePedido.estado === 'incerto' && brindePedido.erro" class="text-xs text-amber-700 dark:text-amber-400">{{ brindePedido.erro }}</p>
-          <AtendimentoBrindeAcoes
-            :key="`${brindePedido.integration_id}-${brindePedido.pedido}`"
-            :integration-id="brindePedido.integration_id"
-            :pedido="brindePedido.pedido"
-            :rotulo="brindePedido.rotulo"
-            :sku="brindePedido.sku_sugerido"
-            :pode-adicionar="brindePedido.pode_adicionar"
-            :motivo="brindePedido.motivo"
-            @mudou="emit('recarregarPainel', false)"
-          />
-        </section>
+        <div v-if="cupom || mostraBrindeNoPedido" class="divide-y">
+          <template v-if="cupom">
+            <AtendimentoFichaGrupo titulo="Brinde do cupom" :campos="brindeDoCupom(cupom)" />
+            <AtendimentoFichaGrupo titulo="Oferta" :campos="ofertaDoCupom(cupom)">
+              <p v-if="cupom.sem_oferta" class="text-[11px] leading-4 text-muted-foreground" data-cupom-sem-oferta>{{ semAvisoDePagamento(cupom) }}</p>
+              <p v-else-if="cupom.mensagem?.texto" class="whitespace-pre-line break-words rounded-md bg-muted p-2 text-xs" data-cupom-mensagem>{{ cupom.mensagem.texto }}</p>
+            </AtendimentoFichaGrupo>
+          </template>
+          <AtendimentoFichaGrupo
+            v-if="mostraBrindeNoPedido"
+            titulo="Brinde no pedido"
+            :campos="[{ rotulo: 'Situação', valor: situacaoDoBrinde(brindePedido?.estado ?? cupom?.situacao) }]"
+            data-brinde-pedido
+          >
+            <template v-if="brindePedido">
+              <p v-if="brindePedido.estado === 'expirado'" class="text-xs text-destructive">Brinde não adicionado em 12 h: a NF seguiu sem ele.</p>
+              <p v-if="brindePedido.estado === 'incerto' && brindePedido.erro" class="text-xs text-amber-700 dark:text-amber-400">{{ brindePedido.erro }}</p>
+              <AtendimentoBrindeAcoes
+                :key="`${brindePedido.integration_id}-${brindePedido.pedido}`"
+                :integration-id="brindePedido.integration_id"
+                :pedido="brindePedido.pedido"
+                :rotulo="brindePedido.rotulo"
+                :sku="brindePedido.sku_sugerido"
+                :pode-adicionar="brindePedido.pode_adicionar"
+                :motivo="brindePedido.motivo"
+                @mudou="emit('recarregarPainel', false)"
+              />
+            </template>
+            <p v-if="cupom?.nome && cupom.mensagem" class="text-[11px] leading-4 text-muted-foreground" data-cupom-frase>Se o cliente pagar depois da mensagem, o brinde entra sozinho no pedido (R$ 0,01) e aparece também em Produto e em Alterações.</p>
+          </AtendimentoFichaGrupo>
+        </div>
         <p v-else class="text-xs text-muted-foreground">{{ pnl ? VAZIO : painelCarregando ? CARREGANDO : painelErro ? NAO_LEU : VAZIO }}</p>
       </div>
     </div>
