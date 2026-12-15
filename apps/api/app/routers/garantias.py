@@ -90,6 +90,8 @@ from app.schemas.garantia import (
     EmAtendimentoOut,
     EntregaOut,
     GarantiaCreate,
+    GarantiaEmailOut,
+    GarantiaEmailsOut,
     GarantiaFormularioOut,
     GarantiaFormulariosOut,
     GarantiaLinhaOut,
@@ -132,7 +134,13 @@ from app.schemas.garantia import (
 )
 from app.security.cipher import decrypt_bytes, decrypt_json
 from app.services import garantia as svc
-from app.services import garantia_contato, garantia_pedido, garantia_prazo, garantia_sac
+from app.services import (
+    garantia_contato,
+    garantia_emails,
+    garantia_pedido,
+    garantia_prazo,
+    garantia_sac,
+)
 from app.services.atendimento import acesso, cartoes_plataforma, separa_email
 from app.services.atendimento.contexto import _chaves_do_pedido
 from app.services.atendimento.escopo import escopo_do_atendimento
@@ -2030,6 +2038,33 @@ async def formularios_do_sac(
             )
         )
     return GarantiaFormulariosOut(itens=itens, total=len(itens), prazo_dias=garantia_sac.PRAZO_DIAS)
+
+
+@router.get("/sac/{sac_id}/emails", response_model=GarantiaEmailsOut)
+async def emails_do_sac(
+    sac_id: int,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> GarantiaEmailsOut:
+    """M-877: os e-mails trocados com o cliente do formulário, de qualquer
+    caixa e pasta gravada (`garantia_emails`), do mais novo para o mais antigo.
+    O acesso é o da lista (quem lê o Atendimento, com o escopo aplicado ao CASO
+    — sem o recorte por conversa: quem vê a linha vê os e-mails dela); fora do
+    escopo, 404; quem não lê a conversa do caso, 403. Só leitura."""
+    if not acesso.pode_ver(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
+        )
+    caso, _g = await _caso_visivel(session, sac_id, user)
+    if not await _caso_legivel(session, caso, user):
+        raise _erro(403, "sem_acesso_emails")
+    response.headers["Cache-Control"] = "private, no-store"
+    itens = await garantia_emails.do_cliente(session, caso, user)
+    return GarantiaEmailsOut(
+        itens=[GarantiaEmailOut.model_validate(i) for i in itens], total=len(itens)
+    )
 
 
 @router.put("/sac/{sac_id}/custo", response_model=SacCustoOut)
