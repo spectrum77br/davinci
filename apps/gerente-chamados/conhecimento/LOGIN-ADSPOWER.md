@@ -38,7 +38,7 @@ python3 ferramentas/entrar.py --conta "Temu Barbosa" --plataforma temu --logar
 Quando a situação seria `login_caiu`, o `--logar` busca no DaVinci o usuário e a senha daquela loja (os da tela Lojas), preenche a página de login e conta o que a loja respondeu em `login.resultado`. **A senha nunca aparece para você**: não está na saída, em arquivo nem em print. Não a procure, não a peça e não chame a rota por fora da ferramenta.
 
 - **Liberadas (Marco, 15/12/2026): Temu, Shopee, TikTok Shop e Mercado Livre** ("e as outras contas q pedir ja vai chamar esse ngc pra logar" / "e ml tambem"). Na Amazon e nas outras o DaVinci recusa (`plataforma_fechada`) e vale a regra antiga (pessoa).
-- O login do cadastro tem de caber na tela: se a caixa de usuário só aceita e-mail ou telefone e o cadastro tem um nome de usuário, o DaVinci recusa antes de entregar a senha (`usuario_nao_cabe`, tentativa NÃO gasta).
+- **O login das lojas é e-mail** (Marco, 15/12/2026: "todas lá são e-mail"). A tela Lojas guarda quase sempre só a parte antes do @ ("21max"); o DaVinci completa com `@tuta.com` antes de entregar. Você não completa nada à mão. Se o cadastro tem um e-mail sem o fim do domínio ("sac@marca"), o DaVinci recusa antes de entregar a senha (`cadastro_incompleto`, tentativa NÃO gasta).
 - **Uma tentativa por loja por dia.** O DaVinci recusa a segunda (`ja_tentou_hoje`) e registra cada entrega com o seu nome. Só entrega para loja com chamado aberto.
 - A ferramenta só digita em página da própria plataforma. Se o login estiver em outro endereço, ela para (`host_fora`) sem gastar a tentativa.
 

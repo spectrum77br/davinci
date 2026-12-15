@@ -25,7 +25,7 @@ _H = {"X-Agent-Token": _GERENTE}
 _URL = "/api/chamados/agent/login-loja"
 _SENHA = "segredo-de-teste"  # noqa: S105
 _BARBOSA = {"plataforma": "temu", "perfil": "115"}
-_POOFY = {"plataforma": "tiktok", "perfil": "81"}  # cadastro com nome de usuário
+_POOFY = {"plataforma": "tiktok", "perfil": "81"}  # cadastro só com a parte antes do @
 _VITA = {"plataforma": "shopee", "perfil": "70"}  # idem
 
 
@@ -79,7 +79,8 @@ async def cenario(db, make_user, monkeypatch):
     loja("temu", "jlas", "143")
     loja("Temu", "jlas b", "143")  # mesmo perfil em duas lojas: ambígua
     loja("shopee", "vita", "70", usuario="vitaloja")
-    loja("tiktok", "poofy", "81", usuario="poofyloja")  # nome de usuário: não cabe no TikTok
+    loja("tiktok", "poofy", "81", usuario="poofyloja")  # a parte antes do @: poofyloja@tuta.com
+    loja("shopee", "sac", "71", usuario="sac@marca")  # e-mail sem o fim do domínio
     loja("tiktok", "inova", "82", usuario="loja@exemplo.com")
     loja("mercadolivre", "marquezini", "90", usuario="MARQUEZINI01")
     loja("amazon", "kia", "95")  # plataforma ainda fechada
@@ -92,6 +93,7 @@ async def cenario(db, make_user, monkeypatch):
     chamado("910007", "TikTok", "inova")
     chamado("910008", "Mercado Livre", "ML Marquezini")
     chamado("910009", "amazon", "kia")
+    chamado("910010", "shopee", "Shopee Sac")
     await db.commit()
     return {"barbosa": barbosa}
 
@@ -149,10 +151,8 @@ async def test_entrega_o_login_uma_vez_por_dia_e_registra(client, db, cenario):
         (_BARBOSA, {"X-Agent-Token": _LEGADO}, 403, "cerebro_sem_cadastro"),
         (_BARBOSA, {"X-Agent-Token": _IA}, 403, "login_so_do_gerente"),
         ({"plataforma": "amazon", "perfil": "95"}, _H, 403, "login_plataforma_fechada"),
-        # tela de telefone ou de e-mail e o cadastro tem um nome de usuário: nem entrega nem gasta
-        ({**_POOFY, "tela_pede": "telefone"}, _H, 409, "login_nao_cabe"),
-        ({**_POOFY, "tela_pede": "email"}, _H, 409, "login_nao_cabe"),
-        ({**_VITA, "tela_pede": "email_ou_telefone"}, _H, 409, "login_nao_cabe"),
+        # "sac@marca": não dá para saber o e-mail inteiro; nem entrega nem gasta a tentativa
+        ({"plataforma": "shopee", "perfil": "71"}, _H, 409, "loja_login_incompleto"),
         ({"plataforma": "temu", "perfil": "999"}, _H, 404, "loja_nao_encontrada"),
         ({"plataforma": "temu", "perfil": "143"}, _H, 409, "loja_ambigua"),
         ({"plataforma": "temu", "perfil": "138"}, _H, 404, "loja_sem_login"),
@@ -175,17 +175,29 @@ async def test_perfil_tem_de_ser_numero(client, cenario):
 @pytest.mark.parametrize(
     ("corpo", "plataforma", "usuario"),
     [
-        ({"plataforma": "Shopee", "perfil": "70", "tela_pede": "qualquer"}, "shopee", "vitaloja"),
+        # Marco, 15/12: o cadastro guarda a parte antes do @; o login é o e-mail do Tuta
+        (
+            {"plataforma": "Shopee", "perfil": "70", "tela_pede": "qualquer"},
+            "shopee",
+            "vitaloja@tuta.com",
+        ),
+        ({**_VITA, "tela_pede": "email_ou_telefone"}, "shopee", "vitaloja@tuta.com"),
+        ({**_POOFY, "tela_pede": "telefone"}, "tiktok", "poofyloja@tuta.com"),
+        ({**_POOFY, "tela_pede": "email"}, "tiktok", "poofyloja@tuta.com"),
         # e-mail numa tela que abriu em telefone: a ferramenta troca o modo, então entrega
         (
             {"plataforma": "tiktok", "perfil": "82", "tela_pede": "telefone"},
             "tiktok",
             "loja@exemplo.com",
         ),
-        # a loja lembrou a conta e só pede a senha (sem caixa de usuário): o nome não atrapalha
-        ({"plataforma": "tiktok", "perfil": "81"}, "tiktok", "poofyloja"),
-        ({"plataforma": "Mercado Livre", "perfil": "90"}, "ml", "MARQUEZINI01"),
-        ({"plataforma": "ml", "perfil": "90", "tela_pede": "qualquer"}, "ml", "MARQUEZINI01"),
+        # a loja lembrou a conta e só pede a senha (sem caixa de usuário)
+        ({"plataforma": "tiktok", "perfil": "81"}, "tiktok", "poofyloja@tuta.com"),
+        ({"plataforma": "Mercado Livre", "perfil": "90"}, "ml", "marquezini01@tuta.com"),
+        (
+            {"plataforma": "ml", "perfil": "90", "tela_pede": "email_ou_telefone"},
+            "ml",
+            "marquezini01@tuta.com",
+        ),
     ],
 )
 async def test_plataformas_liberadas_em_15_12(client, db, cenario, corpo, plataforma, usuario):

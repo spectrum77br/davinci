@@ -148,7 +148,7 @@ def main() -> None:
     _login()
     _abertura()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 22 do login e 15 da abertura")
+          "9 da proposta, 5 dos parecidos, 23 do login e 15 da abertura")
 
 
 def _abertura() -> None:
@@ -325,6 +325,12 @@ def _login() -> None:
         r = ll.logar("perfil-x", "81", "tiktok", {**form, "host": "seller-br.tiktok.com", "usuario_pede": "telefone"})
         assert r["resultado"] == "usuario_nao_cabe" and r["tentativa_gasta"] is False and r["usuario_pede"] == "telefone", r
         assert "falta" in r and ("node", "preencher") not in chamadas, (r, chamadas)
+        # 23: o cadastro tem "sac@marca" (e-mail sem o fim): o DaVinci não entrega, nada é gasto
+        chamadas.clear()
+        resposta_login[0] = (409, {"detail": {"code": "loja_login_incompleto"}})
+        r = ll.logar("perfil-x", "70", "shopee", {**form, "host": "accounts.shopee.com.br", "usuario_pede": "qualquer"})
+        assert r["resultado"] == "cadastro_incompleto" and r["tentativa_gasta"] is False and "falta" in r, r
+        assert ("node", "preencher") not in chamadas, chamadas
     finally:
         ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = guardado
     # 13-14: depois do login, só volta à página de chamados se a loja deixou entrar

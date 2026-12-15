@@ -22,7 +22,9 @@ de comando. Não chame a rota `login-loja` por fora desta ferramenta: cada chama
 tentativa do dia e fica registrada com o seu nome.
 
 `resultado`: entrou | pede_codigo | captcha | recusou | sem_campo | usuario_nao_cabe | host_fora |
-nao_sei | erro | plataforma_fechada | fora_da_fase | ja_tentou_hoje | recusado_pelo_davinci.
+nao_sei | erro | plataforma_fechada | fora_da_fase | ja_tentou_hoje | cadastro_incompleto |
+recusado_pelo_davinci. O usuário chega do DaVinci já como e-mail (a tela Lojas guarda a parte
+antes do @ e o DaVinci soma `@tuta.com`); telefone fica como está.
 CAPTCHA, quebra-cabeça e código de verificação continuam sendo de uma pessoa: parar e avisar.
 """
 
@@ -64,6 +66,7 @@ O_QUE_FALTA = {
     "host_fora": "a página de login está em um endereço fora da lista: mostrar o `host` a quem cuida da ferramenta",
     "nao_sei": "preenchi e não deu para ler se a loja entrou: olhar a foto e o endereço (fora do login = entrou)",
     "ja_tentou_hoje": "já houve uma tentativa hoje nesta loja: só amanhã, ou uma pessoa faz o login",
+    "cadastro_incompleto": "o login da loja no cadastro é um e-mail sem o fim do domínio (sac@marca): completar o e-mail na tela Lojas do DaVinci; uma pessoa faz o login",
 }
 
 
@@ -219,7 +222,9 @@ def logar(perfil: str, numero: str, plataforma: str, visto: dict | None = None) 
         codigo = (corpo.get("detail") or {}).get("code") if isinstance(corpo.get("detail"), dict) else None
         if status == 429:
             return {"resultado": "ja_tentou_hoje", "tentativa_gasta": False, "falta": O_QUE_FALTA["ja_tentou_hoje"]}
-        if codigo == "login_nao_cabe":  # a tela pede e-mail ou telefone e o cadastro tem um nome
+        if codigo == "loja_login_incompleto":  # "sac@marca": o DaVinci não sabe o e-mail inteiro
+            return {"resultado": "cadastro_incompleto", "tentativa_gasta": False, "falta": O_QUE_FALTA["cadastro_incompleto"]}
+        if codigo == "login_nao_cabe":  # DaVinci de antes de 15/12 11h (hoje ele completa o e-mail)
             return {"resultado": "usuario_nao_cabe", "tentativa_gasta": False, "usuario_pede": pedido.get("tela_pede"),
                     "cadastro_tem": "usuario", "falta": O_QUE_FALTA["usuario_nao_cabe"]}
         return {"resultado": "recusado_pelo_davinci", "tentativa_gasta": False, "status": status, "motivo": codigo}
