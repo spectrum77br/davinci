@@ -21,7 +21,7 @@
 //   ao lado da caixinha) abre embaixo da linha os e-mails do cliente (GET /sac/{id}/emails, M-877).
 //   Busca na 1ª abertura e guarda; o Atualizar joga fora o guardado e busca de novo as abertas.
 import { isoToday } from '~/lib/date'
-import { dataHoraBR } from '~/lib/garantias'
+import { dataHoraBR, type SacAnexo } from '~/lib/garantias'
 
 export const PRAZO_DIAS = 30
 export const ROTA = '/api/garantias/sac/formularios'
@@ -62,7 +62,9 @@ export type Formulario = {
 }
 export type Formularios = { itens: Formulario[]; total: number; prazo_dias: number }
 
-// Os e-mails trocados com o cliente (M-877): `direcao` "inbound" (recebido) ou "sent" (enviado).
+// Os e-mails trocados com o cliente (M-877), do mais antigo para o mais novo: `direcao` "inbound"
+// (recebido) ou "sent" (enviado); `texto` (M-899) sem a citação, null no que não abre e no do
+// `formulario`, que a tela mostra como cartão.
 export type EmailTrocado = {
   id: string
   recebido_em: string
@@ -72,6 +74,9 @@ export type EmailTrocado = {
   assunto: string
   pasta: string
   tem_anexos: boolean
+  texto: string | null
+  anexos: SacAnexo[]
+  formulario: boolean
 }
 export const COLUNAS_EMAILS = ['Data', 'Sentido', 'De', 'Assunto', 'Pasta'] as const
 export const SEM_EMAILS = 'Nenhum e-mail com este cliente'

@@ -678,6 +678,7 @@ export const ERROS: Record<string, string> = {
   custo_invalido: 'Custo inválido: use só números, com até 2 casas (ex.: 150,50).',
   // Os e-mails trocados com o cliente do formulário (M-877/M-878, 14/12/2026).
   sem_acesso_emails: 'Sem acesso aos e-mails deste formulário',
+  email_nao_encontrado: 'Este e-mail não está mais disponível. Atualize a lista.',
   muitas_consultas: 'Muitas consultas em pouco tempo — espere um minuto.',
   forbidden: 'Sem permissão para isso.',
 }

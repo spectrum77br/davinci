@@ -19,6 +19,11 @@ são ~6 dias de e-mails sem conversa, quase todos recebidos: os ENVIADOS são
 lidos primeiro (43 desde 05/11). Só do mais novo para o mais antigo, 3 dos 6
 formulários já perdiam a resposta do SAC.
 
+Cada item traz o texto NOVO (sem a citação), protegido como a mensagem da
+conversa na Caixa, e os anexos (M-899, 15/12/2026). O do formulário vem sem
+texto: tem o CPF e o endereço do cliente, e a tela o mostra como cartão. O
+texto inteiro, com a citação, sai de um em um (`um_do_caso`).
+
 Quem vê: a rota já conferiu o acesso ao caso. Aqui se esconde, de todos, a
 lixeira local e a cópia do mesmo e-mail em outra caixa; e, de quem não é
 admin, o e-mail privado do dono da caixa e o de segurança (`_so_da_equipe`).
@@ -29,8 +34,8 @@ Só leitura: nada é marcado, movido nem gravado, e nada do e-mail vai para o lo
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Iterable
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -40,11 +45,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AtendimentoConversa, User, UserRole
 from app.models.garantia import GarantiaSac
-from app.models.mail import MailMailbox, MailMessage
+from app.models.mail import MailAttachment, MailMailbox, MailMessage
 from app.models.mail_atendimento import MailCaixaIndice, MailMessageMeta
+from app.security.cipher import decrypt_json
 from app.services.mail_atendimento import (
     administracao,
     barra_lojas,
+    codigos,
     enderecos,
     indice,
     pastas,
@@ -71,6 +78,17 @@ ILEGIVEL = "(não foi possível ler)"
 
 
 @dataclass(frozen=True)
+class AnexoDoEmail:
+    """Um arquivo do e-mail, sem o conteúdo: ele sai pela `url` (GET autenticado)."""
+
+    id: str
+    nome: str | None
+    tipo: str | None
+    tamanho: int
+    url: str
+
+
+@dataclass(frozen=True)
 class EmailDoCliente:
     id: UUID
     recebido_em: datetime
@@ -80,6 +98,32 @@ class EmailDoCliente:
     assunto: str
     pasta: str
     tem_anexos: bool
+    # O que foi escrito neste e-mail (sem a citação); None no que não abre e no do formulário.
+    texto: str | None = None
+    anexos: list[AnexoDoEmail] = field(default_factory=list)
+    # O e-mail do formulário deste caso.
+    formulario: bool = False
+
+
+@dataclass(frozen=True)
+class EmailInteiro:
+    """Um e-mail do caso aberto inteiro (com a citação). Só texto, nunca HTML."""
+
+    id: UUID
+    recebido_em: datetime
+    direcao: str
+    pasta: str
+    de: str | None
+    de_nome: str | None
+    para: list[str]
+    cc: list[str]
+    # Só quando é outro endereço que não o do De.
+    reply_to: list[str]
+    assunto: str
+    texto: str | None
+    links_removidos: int
+    formulario: bool
+    anexos: list[AnexoDoEmail]
 
 
 @dataclass(frozen=True)
@@ -92,19 +136,81 @@ class _Achado:
     na_conversa: bool
 
 
-async def do_cliente(session: AsyncSession, caso: GarantiaSac, user: User) -> list[EmailDoCliente]:
-    """Os e-mails do cliente do caso, do mais novo para o mais antigo (até `ITENS_MAX`)."""
+async def do_cliente(
+    session: AsyncSession, caso: GarantiaSac, user: User, *, so_da_equipe: bool = False
+) -> list[EmailDoCliente]:
+    """Os e-mails do cliente do caso, do mais antigo para o mais novo (os
+    `ITENS_MAX` mais novos). `so_da_equipe` tira o privado e o de segurança
+    também para o admin (o laudo, que a IA lê)."""
     cliente = await email_do_cliente(session, caso)
+    conversas = await _conversas(session, caso, cliente)
+    formulario = await _do_formulario(session, caso)
     achados: list[_Achado] = []
-    async for m in _mensagens(session, await _das_conversas(session, caso, cliente, user)):
-        achados.append(_da_conversa(m))
-    async for m in _mensagens(session, await _sem_conversa(session, caso, user)):
-        achado = _do_caso(m, caso.protocolo, cliente)
+    async for m in _mensagens(
+        session, await _das_conversas(session, conversas, user, so_da_equipe)
+    ):
+        achados.append(_da_conversa(m, _abrir(m), formulario))
+    async for m in _mensagens(session, await _sem_conversa(session, caso, user, so_da_equipe)):
+        achado = _do_caso(m, _abrir(m), caso.protocolo, cliente)
         if achado is not None:
             achados.append(achado)
-    itens = _sem_repetir(achados)
-    itens.sort(key=lambda i: (i.recebido_em, str(i.id)), reverse=True)
-    return itens[:ITENS_MAX]
+    itens = [a.item for a in _sem_repetir(achados)]
+    itens.sort(key=lambda i: (i.recebido_em, str(i.id)))
+    itens = itens[-ITENS_MAX:]
+    anexos = await _anexos(session, caso, [i.id for i in itens if i.tem_anexos])
+    return [replace(i, anexos=anexos.get(i.id, [])) for i in itens]
+
+
+async def um_do_caso(
+    session: AsyncSession, user: User, caso: GarantiaSac, message_id: UUID
+) -> EmailInteiro | None:
+    """Este e-mail inteiro, se ele é do caso e a pessoa o vê: a mesma régua de
+    `do_cliente`, decifrando só ele. None = não é do caso (ou não pode ver)."""
+    cliente = await email_do_cliente(session, caso)
+    linha = (
+        await session.execute(
+            _ids(user)
+            .add_columns(MailMessageMeta.conversa_id)
+            .where(
+                MailMessage.id == message_id,
+                or_(
+                    MailMessageMeta.conversa_id.in_(await _conversas(session, caso, cliente)),
+                    _fora_de_conversa(caso),
+                ),
+            )
+        )
+    ).one_or_none()
+    message = await session.get(MailMessage, message_id) if linha is not None else None
+    if message is None:
+        return None
+    email = _abrir(message)
+    if linha.conversa_id is not None:
+        achado = _da_conversa(message, email, await _do_formulario(session, caso))
+    else:
+        achado = _do_caso(message, email, caso.protocolo, cliente)
+    if achado is None:
+        return None
+    item = achado.item
+    protegido = None
+    # Sem o texto da lista (o do formulário e o que não deu para ler), também sai sem ele aqui.
+    if email is not None and item.texto is not None:
+        protegido = codigos.proteger(email.assunto, texto.legivel(email.texto))
+    return EmailInteiro(
+        id=item.id,
+        recebido_em=item.recebido_em,
+        direcao=item.direcao,
+        pasta=item.pasta,
+        de=item.de,
+        de_nome=item.de_nome,
+        para=email.para if email is not None else [],
+        cc=email.cc if email is not None else [],
+        reply_to=[r for r in email.reply_to if r != email.de] if email is not None else [],
+        assunto=item.assunto,
+        texto=protegido.texto if protegido is not None else None,
+        links_removidos=protegido.links_removidos if protegido is not None else 0,
+        formulario=item.formulario,
+        anexos=(await _anexos(session, caso, [item.id])).get(item.id, []),
+    )
 
 
 async def email_do_cliente(session: AsyncSession, caso: GarantiaSac) -> str:
@@ -132,7 +238,7 @@ async def _enderecos_nossos(session: AsyncSession) -> set[str]:
 # ── O que a pessoa pode ver ────────────────────────────────────────────────
 
 
-def _visivel(user: User):
+def _visivel(user: User, so_da_equipe: bool = False):
     """A trava de cada e-mail, em SQL (antes de decifrar). Pede o LEFT JOIN da
     meta e do índice."""
     m = MailMessageMeta
@@ -140,7 +246,7 @@ def _visivel(user: User):
         administracao.filtro_mensagem(user, MailMessage.id),
         func.coalesce(m.estado, "") != ESTADO_DUPLICADO,
     ]
-    if user.role != UserRole.ADMIN:
+    if so_da_equipe or user.role != UserRole.ADMIN:
         conds.append(_so_da_equipe())
     return and_(*conds)
 
@@ -161,23 +267,21 @@ def _so_da_equipe():
     )
 
 
-def _ids(user: User):
+def _ids(user: User, so_da_equipe: bool = False):
     """SELECT dos ids visíveis, com a meta e o índice à mão para filtrar."""
     return (
         select(MailMessage.id)
         .outerjoin(MailMessageMeta, MailMessageMeta.message_id == MailMessage.id)
         .outerjoin(MailCaixaIndice, MailCaixaIndice.message_id == MailMessage.id)
-        .where(_visivel(user))
+        .where(_visivel(user, so_da_equipe))
     )
 
 
 # ── Onde procurar ──────────────────────────────────────────────────────────
 
 
-async def _das_conversas(
-    session: AsyncSession, caso: GarantiaSac, cliente: str, user: User
-) -> list[UUID]:
-    """(a) e (b): os e-mails da conversa do formulário e das outras do cliente."""
+async def _conversas(session: AsyncSession, caso: GarantiaSac, cliente: str) -> set[UUID]:
+    """(a) e (b): a conversa do formulário e as outras do cliente."""
     conversas = {caso.conversa_id}
     if cliente:
         c = AtendimentoConversa
@@ -191,8 +295,30 @@ async def _das_conversas(
                 )
             )
         )
+    return conversas
+
+
+async def _do_formulario(session: AsyncSession, caso: GarantiaSac) -> set[UUID]:
+    """O e-mail do formulário do caso (a mensagem dele, na conversa do caso):
+    um, ou mais se a ponte leu a cópia de outra caixa."""
+    if caso.mensagem_id is None:
+        return set()
+    m = MailMessageMeta
+    return set(
+        await session.scalars(
+            select(m.message_id).where(
+                m.mensagem_id == caso.mensagem_id, m.conversa_id == caso.conversa_id
+            )
+        )
+    )
+
+
+async def _das_conversas(
+    session: AsyncSession, conversas: set[UUID], user: User, so_da_equipe: bool
+) -> list[UUID]:
+    """Os e-mails dessas conversas, os mais novos primeiro."""
     q = (
-        _ids(user)
+        _ids(user, so_da_equipe)
         .where(MailMessageMeta.conversa_id.in_(conversas))
         .order_by(MailMessage.received_at.desc(), MailMessage.id.desc())
         .limit(ITENS_MAX)
@@ -200,15 +326,22 @@ async def _das_conversas(
     return list(await session.scalars(q))
 
 
-async def _sem_conversa(session: AsyncSession, caso: GarantiaSac, user: User) -> list[UUID]:
+def _fora_de_conversa(caso: GarantiaSac):
+    """(c): o e-mail sem conversa, de um dia antes do formulário para cá."""
+    return and_(
+        MailMessageMeta.conversa_id.is_(None),
+        MailMessage.received_at >= caso.recebido_em - SEM_CONVERSA_ANTES,
+    )
+
+
+async def _sem_conversa(
+    session: AsyncSession, caso: GarantiaSac, user: User, so_da_equipe: bool
+) -> list[UUID]:
     """(c): os candidatos sem conversa, na ordem de leitura — os enviados
     primeiro e, em cada grupo, do mais novo para o mais antigo."""
     q = (
-        _ids(user)
-        .where(
-            MailMessageMeta.conversa_id.is_(None),
-            MailMessage.received_at >= caso.recebido_em - SEM_CONVERSA_ANTES,
-        )
+        _ids(user, so_da_equipe)
+        .where(_fora_de_conversa(caso))
         .order_by(
             case((MailMessage.direction == ENVIADO, 0), else_=1),
             MailMessage.received_at.desc(),
@@ -233,16 +366,56 @@ async def _mensagens(session: AsyncSession, ids: list[UUID]) -> AsyncIterator[Ma
             await asyncio.sleep(0)
 
 
+async def _anexos(
+    session: AsyncSession, caso: GarantiaSac, ids: Iterable[UUID]
+) -> dict[UUID, list[AnexoDoEmail]]:
+    """Os arquivos desses e-mails, sem o conteúdo, numa consulta só."""
+    a = MailAttachment
+    ids = list(ids)
+    if not ids:
+        return {}
+    saida: dict[UUID, list[AnexoDoEmail]] = {}
+    linhas = await session.execute(
+        select(a.id, a.message_id, a.size, a.metadata_enc)
+        .where(a.message_id.in_(ids))
+        .order_by(a.id)
+    )
+    for x in linhas:
+        try:
+            info = decrypt_json(x.metadata_enc)
+        except Exception as e:  # noqa: BLE001 — um anexo estragado não para a lista
+            logger.warning("garantia_emails_anexo_ilegivel", id=str(x.id), err=type(e).__name__)
+            info = {}
+        saida.setdefault(x.message_id, []).append(
+            AnexoDoEmail(
+                id=str(x.id),
+                nome=info.get("filename"),
+                tipo=info.get("content_type"),
+                tamanho=x.size,
+                url=f"/api/garantias/sac/{caso.id}/anexos/{x.id}",
+            )
+        )
+    return saida
+
+
 # ── Um e-mail ──────────────────────────────────────────────────────────────
 
 
-def _do_caso(message: MailMessage, protocolo: str, cliente: str) -> _Achado | None:
+def _abrir(message: MailMessage) -> ponte.Email | None:
+    """O e-mail decifrado; None no que não abre (um estragado não para a lista)."""
+    try:
+        return ponte.decifrar(message)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("garantia_emails_ilegivel", message_id=str(message.id), err=type(e).__name__)
+        return None
+
+
+def _do_caso(
+    message: MailMessage, email: ponte.Email | None, protocolo: str, cliente: str
+) -> _Achado | None:
     """O e-mail sem conversa é deste cliente? O protocolo no assunto ou o
     endereço dele em De, Para, Cc ou Reply-To."""
-    try:
-        email = ponte.decifrar(message)
-    except Exception as e:  # noqa: BLE001 — um e-mail estragado não para a lista
-        logger.warning("garantia_emails_ilegivel", message_id=str(message.id), err=type(e).__name__)
+    if email is None:
         return None
     no_assunto = pedido.protocolo(email.assunto)
     if no_assunto is not None and no_assunto.numero == protocolo:
@@ -252,22 +425,35 @@ def _do_caso(message: MailMessage, protocolo: str, cliente: str) -> _Achado | No
     return None
 
 
-def _da_conversa(message: MailMessage) -> _Achado:
+def _da_conversa(message: MailMessage, email: ponte.Email | None, formulario: set[UUID]) -> _Achado:
     """O e-mail de uma conversa do cliente: o que não abre continua na lista,
     sem nada dele (como nas Caixas da aba E-mail)."""
-    try:
-        return _pronto(message, ponte.decifrar(message), na_conversa=True)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("garantia_emails_ilegivel", message_id=str(message.id), err=type(e).__name__)
-        item = _item(message, None, None, ILEGIVEL, indice.NOME_ILEGIVEL)
-        return _Achado(item=item, mid=None, na_conversa=True)
+    do_formulario = message.id in formulario
+    if email is not None:
+        try:
+            return _pronto(message, email, na_conversa=True, do_formulario=do_formulario)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                "garantia_emails_ilegivel", message_id=str(message.id), err=type(e).__name__
+            )
+    item = _item(message, None, None, ILEGIVEL, indice.NOME_ILEGIVEL)
+    item = replace(item, formulario=do_formulario)
+    return _Achado(item=item, mid=None, na_conversa=True)
 
 
-def _pronto(message: MailMessage, email: ponte.Email, *, na_conversa: bool) -> _Achado:
-    assunto, _texto, _links = barra_lojas.texto_da_caixa(email.assunto, texto.legivel(email.texto))
+def _pronto(
+    message: MailMessage, email: ponte.Email, *, na_conversa: bool, do_formulario: bool = False
+) -> _Achado:
+    inteiro = texto.legivel(email.texto)
+    assunto, _texto, _links = barra_lojas.texto_da_caixa(email.assunto, inteiro)
     pasta = indice.nome_da_pasta(pastas.do_conteudo(email.conteudo))
+    item = _item(message, email.de or None, email.de_nome or None, assunto, pasta)
+    if not do_formulario:
+        # O mesmo texto da mensagem na Caixa: sem a citação, protegido e cortado.
+        novo = codigos.proteger(email.assunto, texto.sem_citacao(inteiro))
+        item = replace(item, texto=ponte._texto_da_mensagem(novo, email))  # noqa: SLF001
     return _Achado(
-        item=_item(message, email.de or None, email.de_nome or None, assunto, pasta),
+        item=replace(item, formulario=do_formulario),
         mid=ponte.hash_mid(email.conteudo.get("message_id")),
         na_conversa=na_conversa,
     )
@@ -288,21 +474,22 @@ def _item(
     )
 
 
-def _sem_repetir(achados: list[_Achado]) -> list[EmailDoCliente]:
+def _sem_repetir(achados: list[_Achado]) -> list[_Achado]:
     """O mesmo e-mail (o mesmo Message-ID) entra uma vez. A ponte só marca como
     duplicado o que leva à equipe: a cópia de um e-mail sem conversa, em outra
-    caixa ou pasta, chega até aqui. Fica a da conversa; senão, a enviada."""
+    caixa ou pasta, chega até aqui. Fica o do formulário; senão, a da conversa;
+    senão, a enviada."""
     unicos: dict[str, _Achado] = {}
-    soltos: list[EmailDoCliente] = []
+    soltos: list[_Achado] = []
     for a in achados:
         if a.mid is None:
-            soltos.append(a.item)
+            soltos.append(a)
             continue
         outro = unicos.get(a.mid)
         if outro is None or _preferencia(a) > _preferencia(outro):
             unicos[a.mid] = a
-    return [*soltos, *(a.item for a in unicos.values())]
+    return [*soltos, *unicos.values()]
 
 
-def _preferencia(a: _Achado) -> tuple[bool, bool]:
-    return a.na_conversa, a.item.direcao == ENVIADO
+def _preferencia(a: _Achado) -> tuple[bool, bool, bool]:
+    return a.item.formulario, a.na_conversa, a.item.direcao == ENVIADO

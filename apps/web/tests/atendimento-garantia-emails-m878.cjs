@@ -68,6 +68,8 @@ const G = requerer('~/components/AtendimentoAbaGarantia.vue')
   const py = api('routers/garantias.py')
   assert.match(py, /@router\.get\("\/sac\/\{sac_id\}\/emails", response_model=GarantiaEmailsOut\)/)
   assert.match(py, /_erro\(403, "sem_acesso_emails"\)/)
+  assert.match(py, /_erro\(404, "email_nao_encontrado"\)/)
+  assert.ok(requerer('~/lib/garantias').ERROS.email_nao_encontrado, 'o e-mail que não abre tem frase (M-899)')
   assert.equal(G.rotaDosEmails(10), '/api/garantias/sac/10/emails')
   const bloco = trecho(api('schemas/garantia.py'), /class GarantiaEmailOut\(BaseModel\):[\s\S]*?\n\n\nclass GarantiaEmailsOut\(BaseModel\):\n    itens: list\[GarantiaEmailOut\]/)
   const doServidor = [...bloco.split('class GarantiaEmailsOut')[0].matchAll(/\n    ([a-z_]+): /g)].map((m) => m[1]).filter((c) => c !== 'model_config')
@@ -166,9 +168,9 @@ const UM = { ...BASE, id: 10, protocolo: 'US-26-0901', nome: 'Cliente Inventado 
 const DOIS = { ...BASE, id: 11, protocolo: 'US-26-0902', nome: 'Cliente Inventado Dois' }
 const LISTA = { itens: [UM, DOIS], total: 2, prazo_dias: 30 }
 const EMAILS = { total: 3, itens: [
-  { id: 'e3', recebido_em: '2026-12-14T17:16:00Z', direcao: 'inbound', de: 'cliente@example.com', de_nome: 'Cliente', assunto: 'Re: [US-26-0901] Meu aparelho', pasta: '*uranyx', tem_anexos: false },
-  { id: 'e2', recebido_em: '2026-12-12T13:00:00Z', direcao: 'sent', de: 'sac@exemplo.com.br', de_nome: null, assunto: '', pasta: 'Enviados', tem_anexos: false },
-  { id: 'e1', recebido_em: '2026-12-10T09:07:00Z', direcao: 'inbound', de: 'nao-responda@envio.exemplo.com.br', de_nome: 'Site', assunto: '[US-26-0901] SAC — Produto Inventado', pasta: '*uranyx', tem_anexos: true },
+  { id: 'e1', recebido_em: '2026-12-10T09:07:00Z', direcao: 'inbound', de: 'nao-responda@envio.exemplo.com.br', de_nome: 'Site', assunto: '[US-26-0901] SAC — Produto Inventado', pasta: '*uranyx', tem_anexos: true, texto: null, anexos: [], formulario: true },
+  { id: 'e2', recebido_em: '2026-12-12T13:00:00Z', direcao: 'sent', de: 'sac@exemplo.com.br', de_nome: null, assunto: '', pasta: 'Enviados', tem_anexos: false, texto: 'Texto inventado.', anexos: [], formulario: false },
+  { id: 'e3', recebido_em: '2026-12-14T17:16:00Z', direcao: 'inbound', de: 'cliente@example.com', de_nome: 'Cliente', assunto: 'Re: [US-26-0901] Meu aparelho', pasta: '*uranyx', tem_anexos: false, texto: 'Texto inventado.', anexos: [], formulario: false },
 ] }
 const ROTA_LISTA = 'GET /api/garantias/sac/formularios'
 const linhaDe = (html, protocolo) => trecho(html, new RegExp(`<tr[^>]*data-formulario="${protocolo}"[\\s\\S]*?</tr>`))
@@ -218,10 +220,10 @@ async function principal() {
     assert.deepEqual([...trecho(aberta, /<thead[\s\S]*?<\/thead>/).matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]), ['Data', 'Sentido', 'De', 'Assunto', 'Pasta'])
     const linhas = [...aberta.matchAll(/<tr data-email>([\s\S]*?)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map((c) => c[1]))
     assert.deepEqual(linhas, [
-      ['14/12/2026 14:16', 'Recebido', 'cliente@example.com', 'Re: [US-26-0901] Meu aparelho', '*uranyx'],
-      ['12/12/2026 10:00', 'Enviado', 'sac@exemplo.com.br', '—', 'Enviados'],
       ['10/12/2026 06:07', 'Recebido', 'nao-responda@envio.exemplo.com.br', '[US-26-0901] SAC — Produto Inventado', '*uranyx'],
-    ], 'mais novo primeiro, como a rota manda')
+      ['12/12/2026 10:00', 'Enviado', 'sac@exemplo.com.br', '—', 'Enviados'],
+      ['14/12/2026 14:16', 'Recebido', 'cliente@example.com', 'Re: [US-26-0901] Meu aparelho', '*uranyx'],
+    ], 'mais antigo primeiro, como a rota manda (M-899)')
     assert.doesNotMatch(aberta, /data-aviso-emails/)
     // Células 12px (a tabela-padrao), 30px, centralizadas; o assunto à esquerda com reticências.
     const tds = [...trecho(aberta, /<tr data-email>[\s\S]*?<\/tr>/).matchAll(/<td class="([^"]*)"/g)].map((m) => m[1])

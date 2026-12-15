@@ -91,6 +91,7 @@ from app.schemas.garantia import (
     EmAtendimentoOut,
     EntregaOut,
     GarantiaCreate,
+    GarantiaEmailInteiroOut,
     GarantiaEmailOut,
     GarantiaEmailsOut,
     GarantiaFormularioOut,
@@ -2158,10 +2159,41 @@ async def emails_do_sac(
     user: Annotated[User, Depends(require_active_user)],
 ) -> GarantiaEmailsOut:
     """M-877: os e-mails trocados com o cliente do formulário, de qualquer
-    caixa e pasta gravada (`garantia_emails`), do mais novo para o mais antigo.
-    O acesso é o da lista (quem lê o Atendimento, com o escopo aplicado ao CASO
-    — sem o recorte por conversa: quem vê a linha vê os e-mails dela); fora do
-    escopo, 404; quem não lê a conversa do caso, 403. Só leitura."""
+    caixa e pasta gravada (`garantia_emails`), do mais antigo para o mais novo,
+    com o texto de cada um e os anexos (M-899). O acesso é o da lista (quem lê
+    o Atendimento, com o escopo aplicado ao CASO — sem o recorte por conversa:
+    quem vê a linha vê os e-mails dela); fora do escopo, 404; quem não lê a
+    conversa do caso, 403. Só leitura."""
+    caso = await _caso_dos_emails(session, sac_id, user)
+    response.headers["Cache-Control"] = "private, no-store"
+    itens = await garantia_emails.do_cliente(session, caso, user)
+    return GarantiaEmailsOut(
+        itens=[GarantiaEmailOut.model_validate(i, from_attributes=True) for i in itens],
+        total=len(itens),
+    )
+
+
+@router.get("/sac/{sac_id}/emails/{message_id}", response_model=GarantiaEmailInteiroOut)
+async def email_do_sac(
+    sac_id: int,
+    message_id: UUID,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> GarantiaEmailInteiroOut:
+    """M-899: um e-mail do caso inteiro (com a citação), só texto. O acesso é o
+    de `/emails`; o que não é do caso, ou a pessoa não vê, é 404. Só leitura."""
+    caso = await _caso_dos_emails(session, sac_id, user)
+    email = await garantia_emails.um_do_caso(session, user, caso, message_id)
+    if email is None:
+        raise _erro(404, "email_nao_encontrado")
+    response.headers["Cache-Control"] = "private, no-store"
+    return GarantiaEmailInteiroOut.model_validate(email, from_attributes=True)
+
+
+async def _caso_dos_emails(session: AsyncSession, sac_id: int, user: User) -> GarantiaSac:
+    """O caso, para quem pode ler os e-mails dele: lê o Atendimento, tem o caso
+    no escopo e lê a conversa dele."""
     if not acesso.pode_ver(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -2170,11 +2202,7 @@ async def emails_do_sac(
     caso, _g = await _caso_visivel(session, sac_id, user)
     if not await _caso_legivel(session, caso, user):
         raise _erro(403, "sem_acesso_emails")
-    response.headers["Cache-Control"] = "private, no-store"
-    itens = await garantia_emails.do_cliente(session, caso, user)
-    return GarantiaEmailsOut(
-        itens=[GarantiaEmailOut.model_validate(i) for i in itens], total=len(itens)
-    )
+    return caso
 
 
 @router.put("/sac/{sac_id}/custo", response_model=SacCustoOut)
@@ -2251,20 +2279,17 @@ async def anexo_do_sac(
     user: Annotated[User, Depends(_consultar_ou_registrar)],
 ) -> Response:
     """Um arquivo do e-mail do caso (as fotos, o vídeo e o comprovante do
-    formulário), aberto no próprio painel. Só os anexos das mensagens da
-    conversa do caso, com a trava de quem lê o e-mail. Foto, vídeo e PDF abrem
+    formulário, e os de qualquer e-mail trocado com o cliente: M-899), aberto no
+    próprio painel, com a trava de quem lê o e-mail. Foto, vídeo e PDF abrem
     (inline); o resto baixa. CSP sandbox sempre: o arquivo veio do cliente."""
     caso, _g = await _caso_visivel(session, sac_id, user)
     a = await session.get(MailAttachment, attachment_id)
-    meta = await session.get(MailMessageMeta, a.message_id) if a is not None else None
     if (
         # Quem não lê a conversa do caso (a trava do Resumo do SAC e do
         # /historico) não baixa os arquivos dela.
         not await _caso_legivel(session, caso, user)
         or a is None
-        or meta is None
-        or meta.conversa_id != caso.conversa_id
-        or meta.estado not in ESTADOS_COM_TEXTO
+        or await garantia_emails.um_do_caso(session, user, caso, a.message_id) is None
     ):
         raise _erro(404, "anexo_nao_encontrado")
     try:

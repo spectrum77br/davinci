@@ -817,7 +817,9 @@ class GarantiaFormulariosOut(BaseModel):
 class GarantiaEmailOut(BaseModel):
     """Um e-mail trocado com o cliente do formulário (M-877): `direcao` é
     "inbound" (recebido) ou "sent" (enviado); `pasta`, o nome que a aba E-mail
-    mostra (Entrada, Enviados, *uranyx)."""
+    mostra (Entrada, Enviados, *uranyx). `texto` (M-899): o que foi escrito
+    nele, sem a citação; null no que não abre e no do formulário
+    (`formulario`), que tem CPF e endereço."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -829,6 +831,9 @@ class GarantiaEmailOut(BaseModel):
     assunto: str
     pasta: str
     tem_anexos: bool
+    texto: str | None = None
+    anexos: list[SacAnexoOut] = Field(default_factory=list)
+    formulario: bool = False
 
 
 class GarantiaEmailsOut(BaseModel):
@@ -855,3 +860,25 @@ class NfDoSiteOut(BaseModel):
     """A rota do site: só se a NF é reconhecida (a do produto de uma venda). Nenhum dado pessoal."""
 
     reconhecida: bool
+
+
+class GarantiaEmailInteiroOut(BaseModel):
+    """GET /api/garantias/sac/{id}/emails/{message_id} (M-899): o e-mail
+    inteiro, com a citação, como no cartão da Caixa. Só texto, nunca HTML; null
+    no que não abre e no do formulário."""
+
+    id: UUID
+    recebido_em: datetime
+    direcao: str
+    pasta: str
+    de: str | None = None
+    de_nome: str | None = None
+    para: list[str] = Field(default_factory=list)
+    cc: list[str] = Field(default_factory=list)
+    # Só quando é outro endereço que não o do De (o sinal de golpe).
+    reply_to: list[str] = Field(default_factory=list)
+    assunto: str
+    texto: str | None = None
+    links_removidos: int = 0
+    formulario: bool = False
+    anexos: list[SacAnexoOut] = Field(default_factory=list)
