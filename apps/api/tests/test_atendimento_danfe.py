@@ -252,6 +252,7 @@ async def _nota(
     quando=AGORA,
     tp_nf: str = "1",
     nome: str | None = None,
+    destinatario_doc: str | None = None,
 ):
     db.add(
         NfNota(
@@ -262,6 +263,7 @@ async def _nota(
             valor=Decimal(valor),
             data_emissao=quando,
             situacao="100",
+            destinatario_doc=destinatario_doc,
             xml=_xml(chave=chave, numero=numero, v_nf=valor, tp_nf=tp_nf, nome=nome),
         )
     )
