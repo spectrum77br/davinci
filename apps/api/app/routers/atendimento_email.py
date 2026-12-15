@@ -2946,6 +2946,8 @@ async def listar_pastas(
     _le_filas(user)
     _aba_inteira(user)
     scope = await _escopo_da_aba(session, user)
+    # A IA do Gerentão não vê o e-mail particular do dono, nem o nome das pastas dele.
+    ve_tudo = scope.unrestricted and not user.e_gerente_openbot
     r = await regras.carregar(session)
     visiveis = await _caixas_das_pastas(session, user)
     q = (
@@ -2995,7 +2997,7 @@ async def listar_pastas(
                         *_recorte_email(scope, MailMessageMeta.message_id),
                         *(
                             ()
-                            if scope.unrestricted
+                            if ve_tudo
                             else (administracao.filtro_mensagem(user, MailMessageMeta.message_id),)
                         ),
                     )
@@ -3013,7 +3015,7 @@ async def listar_pastas(
     for p in linhas:
         # Quem só vê: a pasta sem nenhum e-mail dele não aparece, nem o nome (a de outra loja,
         # a da caixa privada). Sem isso, a tela mostrava pasta que não é dele com zero.
-        if not scope.unrestricted and p.id not in contas:
+        if not ve_tudo and p.id not in contas:
             continue
         classe = regras.efetiva(p, r)
         travada = not regras.e_criada(p.tipo_tuta)

@@ -39,6 +39,7 @@ Senha, acesso de pessoa e pagamento são só do Eduardo: o DaVinci recusa, e nã
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import http.client
 import json
@@ -46,6 +47,7 @@ import mimetypes
 import os
 import re
 import secrets
+import socket
 import stat
 import sys
 import unicodedata
@@ -60,20 +62,23 @@ ONDE_CADASTRA = "Cadastros › Usuários › Tarefas › Gerentes do OpenBot"
 
 # O que a API explica por código (o resto sai com o corpo da resposta).
 ERROS_POR_CODIGO = {
+    "gerente_agente_unauthorized": (f"a senha não vale (errada ou revogada). Confira se a digital de `porta.py senha` "
+                                    f"está em {ONDE_CADASTRA}"),
+    "muitas_chamadas": "muitas chamadas, espere um minuto",
     "area_nao_permitida": "essa área não é sua. As suas estão em `porta.py eu`",
     "so_leitura_das_areas": "a sua senha só lê as suas áreas; a API toda é só do Gerentão",
     "so_o_eduardo": "Isso é só do Eduardo. Não procure outro caminho: ponha em \"Preciso do seu OK\"",
     "campo_so_do_eduardo": "Tire esse campo e mande o resto, ou ponha em \"Preciso do seu OK\"",
     "motivo_obrigatorio": "diga o motivo em uma frase: --motivo \"...\" (ao menos 10 letras). Nada foi gravado",
-    "confirmacao_usada": "esse código já foi usado. Confira se a primeira chamada gravou antes de repetir",
+    "confirmacao_usada": "esse código já foi usado: a primeira chamada chegou ao DaVinci",
     "sem_conferencia_agora": "o DaVinci não consegue conferir o código agora, e nada foi gravado. Tente em alguns minutos",
     "erp_sem_acesso": "essa parte é só de quem está na lista do ERP",
     "erp_so_pessoa": "o ERP em si é só para pessoas. Use as rotas de Pedidos e Estoque do DaVinci (`porta.py rotas`)",
     "robo_nao_encontrado": "esse robô não existe ou não é das suas áreas. A lista está em `porta.py robos`",
 }
 ERROS_POR_STATUS = {
-    401: (f"a senha não vale (errada ou revogada). Confira se a digital de `porta.py senha` está em "
-          f"{ONDE_CADASTRA}"),
+    401: ("essa rota não aceita a sua senha (é de robô ou de outro sistema), mas a senha continua valendo: "
+          "procure outra em `porta.py rotas`"),
     403: "o DaVinci não deixou (sem permissão)",
     404: "o DaVinci não conhece esse endereço (a porta ainda não foi publicada, ou DAVINCI_URL está errada)",
     429: "muitas chamadas, espere um minuto",
@@ -177,15 +182,15 @@ def _explicar(e: urllib.error.HTTPError, caminho: str) -> str:
     if codigo in ("so_o_eduardo", "campo_so_do_eduardo") and detalhe.get("porque"):
         campo = f"campo {detalhe['campo']}: " if detalhe.get("campo") else ""
         frase = f"{campo}{detalhe['porque']} {frase}"
-    elif codigo and codigo not in ERROS_POR_CODIGO and e.code in (403, 404):
+    elif codigo and codigo not in ERROS_POR_CODIGO and e.code in (403, 404, 429):
         frase = None  # erro da própria rota: o que ela disse ajuda mais
     return f"{frase} ({e.code})" if frase else f"o DaVinci respondeu {e.code}: {corpo[:1500]}"
 
 
 def _pedir(env: Path, metodo: str, caminho: str, filtros: list[tuple[str, object]] = [],  # noqa: B006
            corpo: bytes | None = None, cabecalhos: dict[str, str] | None = None,
-           prazo: int = 60) -> tuple[bytes, str]:
-    """Uma chamada ao DaVinci: (conteúdo, tipo). Qualquer erro sai em português, sem a senha."""
+           prazo: int = 60) -> tuple[bytes, str, list[str]]:
+    """Uma chamada ao DaVinci: (conteúdo, tipo, recados). Qualquer erro sai em português, sem a senha."""
     cfg = _cfg(env)
     senha = cfg.get(CHAVE, "")
     if not senha:
@@ -216,15 +221,32 @@ def _pedir(env: Path, metodo: str, caminho: str, filtros: list[tuple[str, object
                   f"--chave {cabecalhos['Idempotency-Key']}")
     try:
         with urllib.request.build_opener(_SemRedirecionar).open(req, timeout=prazo) as r:
-            return r.read(), r.headers.get_content_type()
+            return r.read(), r.headers.get_content_type(), _recados(r.headers)
     except urllib.error.HTTPError as e:
         if e.code == 428:
             _avisar(e)
         frase = _explicar(e, caminho).replace(senha, "***")
-        sys.exit(frase + (f".{gravou}" if gravou and e.code >= 500 else ""))
+        usado = frase.startswith(ERROS_POR_CODIGO["confirmacao_usada"])
+        sys.exit(frase + (f".{gravou}" if gravou and (e.code >= 500 or usado) else ""))
     except (OSError, http.client.HTTPException) as e:  # sem rede, demorou demais, caiu no meio
         motivo = getattr(e, "reason", None) or e
+        if isinstance(motivo, (TimeoutError, socket.timeout)):
+            motivo = "ele demorou demais para responder e pode ainda estar fazendo. Espere um pouco"
         sys.exit(f"não alcancei o DaVinci: {motivo}.{gravou}".replace(senha, "***"))
+
+
+def _recados(cabecalhos: http.client.HTTPMessage) -> list[str]:
+    """O que a rota só diz no cabeçalho: quantos pedidos entraram no arquivo e quais ficaram de fora."""
+    saida = []
+    for nome, valor in cabecalhos.items():
+        if re.match(r"x-(pedidos|etiquetas|nfse|respostas|nf)\b", nome.lower()):
+            if nome.lower().endswith("-detalhe"):
+                try:
+                    valor = json.dumps(json.loads(base64.b64decode(valor)), ensure_ascii=False)
+                except ValueError:
+                    pass
+            saida.append(f"{nome[2:]}: {valor}")
+    return saida
 
 
 def _avisar(e: urllib.error.HTTPError) -> None:
@@ -278,7 +300,7 @@ def _arquivo_que_vai(texto: str, opcao: str) -> Path:
 def _formulario(campos: object, anexos: list[tuple[str, str]]) -> tuple[bytes, str]:
     """O corpo com arquivo (multipart): os campos do --corpo e os arquivos do --anexo."""
     if campos is not None and not isinstance(campos, dict):
-        sys.exit("com --anexo, o --corpo tem que ser um objeto: {\"campo\": \"valor\"}")
+        sys.exit("com --anexo ou --formulario, o --corpo tem que ser um objeto: {\"campo\": \"valor\"}")
     # A divisa sai do conteúdo: a mesma chamada dá o mesmo corpo na hora de confirmar.
     partes: list[tuple[str, bytes]] = []
     for nome, valor in (campos or {}).items():
@@ -331,8 +353,8 @@ def chamar(env: Path, a: argparse.Namespace) -> None:
             sys.exit(f"o --corpo não é JSON válido: {e}")
     cabecalhos: dict[str, str] = {}
     corpo = None
-    if a.anexo:
-        corpo, cabecalhos["Content-Type"] = _formulario(dado, a.anexo)
+    if a.anexo or a.formulario:
+        corpo, cabecalhos["Content-Type"] = _formulario(dado, a.anexo or [])
     elif a.corpo is not None:
         corpo = json.dumps(dado, ensure_ascii=False).encode()
         cabecalhos["Content-Type"] = "application/json"
@@ -342,12 +364,15 @@ def chamar(env: Path, a: argparse.Namespace) -> None:
         # Muitas rotas só gravam com uma chave por ação, que a tela manda sozinha.
         cabecalhos["Idempotency-Key"] = a.chave or f"porta-{hashlib.sha256(a.confirmo.encode()).hexdigest()[:32]}"
     filtros = [*urllib.parse.parse_qsl(consulta, keep_blank_values=True), *(a.filtro or [])]
-    conteudo, tipo = _pedir(env, a.metodo, urllib.parse.quote(caminho, safe="/%:@,"), filtros, corpo, cabecalhos, 300)
+    conteudo, tipo, recados = _pedir(env, a.metodo, urllib.parse.quote(caminho, safe="/%:@,"), filtros, corpo, cabecalhos, 300)
     feito = bool(a.confirmo)
+    if recados:
+        print("Confira o que entrou e o que ficou de fora: " + "; ".join(recados))
     if not conteudo:
         return print("feito (o DaVinci não mandou nada para mostrar)" if feito else "(o DaVinci respondeu vazio)")
     de_texto = tipo == "application/json" or tipo.startswith("text/")
-    if feito and destino is None and not de_texto:
+    grande = len(conteudo) > MAXIMO_NA_TELA
+    if feito and destino is None and (tipo != "application/json" or grande):
         # A ação já foi feita, e pedir de novo a faria outra vez: o arquivo fica na pasta do agente.
         nome = hashlib.sha256(conteudo).hexdigest()[:16] + (mimetypes.guess_extension(tipo) or ".bin")
         destino = env.parent / "davinci-baixados" / nome
@@ -493,6 +518,8 @@ def _comandos() -> argparse.ArgumentParser:
     x.add_argument("--filtro", type=_par, action="append", metavar="NOME=VALOR")
     x.add_argument("--corpo", help="JSON, ou @arquivo.json")
     x.add_argument("--anexo", type=_par, action="append", metavar="CAMPO=ARQUIVO")
+    x.add_argument("--formulario", action="store_true",
+                   help="manda o --corpo como formulário (quando `rota` mostra multipart/form-data)")
     x.add_argument("--salvar", metavar="ARQUIVO", help="guarda a resposta num arquivo")
     x.add_argument("--confirmo", metavar="CODIGO", help="o código da primeira chamada")
     x.add_argument("--motivo", help="por que está gravando, em uma frase")

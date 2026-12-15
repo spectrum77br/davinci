@@ -463,6 +463,18 @@ def test_a_mesma_funcao_em_duas_rotas_tem_o_mesmo_cuidado():
         assert len(tipos) == 1, sorted(gemeas)
 
 
+def test_nenhum_aviso_manda_pedir_o_ok_do_dono():
+    """Pedido escrito no chat já é o OK (Eduardo, 15/12/2026): o aviso é para o agente conferir. Um
+    "mostre ao dono" no meio dele faria o agente parar e perguntar."""
+    pede = re.compile(
+        r"ao dono|com o dono|pe[çc]a o sim|sim do (dono|eduardo)|aprovado pel|ok d(o|ele)\b", re.I
+    )
+    textos = [aviso for _tipo, aviso in gerente_regras.CUIDADOS.values()]
+    textos += [*gerente_regras.CUIDADO_DO_TIPO.values(), *gerente_regras.GERAIS]
+    assert [t for t in textos if pede.search(t)] == []
+    assert any("já é o OK" in t for t in gerente_regras.GERAIS)
+
+
 SUSPEITA = re.compile(
     r"senha|password|login|credencia|token|secret|segredo|api.?key|chave|unlock|certificate"
     r"|permiss|acesso|/grupos|conector|/users|proxy|cookie|totp|pin\b|comprar|checkout|pagar"

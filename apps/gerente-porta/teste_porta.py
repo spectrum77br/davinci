@@ -8,6 +8,7 @@ Roda o `porta.py` como o agente roda (outro processo), para conferir o que sai n
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -313,6 +314,21 @@ def teste_o_que_ja_foi_feito_nao_parece_erro(url: str) -> None:
         guardado = next((p / "davinci-baixados").iterdir())
         assert r.returncode == 0 and guardado.read_text() == "etiqueta" and str(guardado.resolve()) in r.stdout, r
         assert guardado.suffix == ".pdf"
+        # a planilha e a resposta enorme também ficam guardadas, e o que ficou de fora aparece
+        fora = base64.b64encode(json.dumps([{"numero": "321", "motivo": "sem NCM"}]).encode()).decode()
+        responder(200, "numero;nome\n1;Maria", **{"Content-Type": "text/csv", "X-Pedidos-Ok": "1",
+                                                  "X-Pedidos-Pulados": "1", "X-Pedidos-Pulados-Detalhe": fora})
+        r = porta("POST", "/api/exemplo", *sim)
+        assert r.returncode == 0 and "Pedidos-Pulados: 1" in r.stdout and "sem NCM" in r.stdout, r
+        assert "Maria" not in r.stdout and len(list((p / "davinci-baixados").glob("*.csv"))) == 1, r
+        responder(200, {"itens": ["x" * 70_000]})
+        r = porta("POST", "/api/exemplo", *sim)
+        assert r.returncode == 0 and "salvo em" in r.stdout and len(r.stdout) < 1000, r
+        # código já usado: a chave da primeira chamada aparece, para a repetição não gravar em dobro
+        responder(409, {"detail": {"code": "confirmacao_usada"}})
+        r = porta("POST", "/api/exemplo", *sim)
+        chave = _cab(DaVinci.pedidos[0])["idempotency-key"]
+        assert r.returncode == 1 and "já foi usado" in r.stderr and f"--chave {chave}" in r.stderr, r
         # o destino que não serve se descobre antes de gravar
         DaVinci.pedidos = []
         for destino, frase in ((p / "nao-existe" / "x.json", "a pasta não existe"), (p / ".env", "já existe")):
@@ -353,6 +369,10 @@ def teste_recusas_da_api(url: str) -> None:
         (404, "Not Found", "esse endereço não existe no DaVinci"),
         (401, {"code": "nfse_locked"}, "segunda senha"),
         (401, {"code": "gerente_agente_unauthorized"}, "a senha não vale"),
+        # rota de robô: a senha continua boa, e o agente não pode largar o trabalho por isso
+        (401, {"code": "chamados_agent_unauthorized"}, "a senha continua valendo"),
+        (429, {"code": "muitas_chamadas"}, "espere um minuto"),
+        (429, {"code": "teto_agente"}, "teto_agente"),
         (503, {"code": "sem_conferencia_agora"}, "nada foi gravado"),
         (502, {"code": "bling_erro", "erro": "transição não permitida"}, "transição não permitida"),
         (502, "Bling fora do ar", "o DaVinci respondeu: Bling fora do ar (502)"),
@@ -395,6 +415,12 @@ def teste_anexo_e_arquivo(url: str) -> None:
               f"arquivo={p / 'foto.png'}", DAVINCI_GERENTE_DIR=str(p))
         corpo = DaVinci.pedidos[0]["corpo"]
         assert corpo.count(b'name="lojas"') == 2 and b"\r\n\r\nB\r\n" in corpo and b"obs" not in corpo, corpo
+
+        # formulário sem arquivo: a resposta de um chamado só com texto
+        responder(428, AVISO)
+        rodar("api", "POST", "/api/exemplo", "--formulario", "--corpo", '{"texto": "Olá"}', DAVINCI_GERENTE_DIR=str(p))
+        assert _cab(DaVinci.pedidos[0])["content-type"].startswith("multipart/form-data"), DaVinci.pedidos
+        assert 'name="texto"\r\n\r\nOlá\r\n'.encode() in DaVinci.pedidos[0]["corpo"], DaVinci.pedidos
 
         # texto comprido diz que foi cortado
         responder(200, "sku;saldo\n" * 9000, **{"Content-Type": "text/csv"})

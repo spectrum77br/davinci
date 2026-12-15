@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/erp-gate", tags=["erp"])
 async def pessoa(user: Annotated[User, Depends(require_active_user)]) -> User:
     """15/12/2026: a IA do Gerentão não passa daqui. Este portão só vê um GET, e uma gravação no ERP
     sairia sem o aviso e sem o Histórico (services/gerente_api.py). Ela usa a API do DaVinci."""
-    if user.e_gerente_openbot:
+    if getattr(user, "e_gerente_openbot", False):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_so_pessoa"})
     return user
 

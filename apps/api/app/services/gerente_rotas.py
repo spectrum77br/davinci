@@ -166,7 +166,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "DELETE /api/devolutions/{devolution_id}": (
         "loja",
-        "Apaga a devolução para sempre e desfaz estoque e situação no Bling; confirme com o dono.",
+        "Apaga a devolução para sempre e desfaz estoque e situação no Bling; confira antes se é mesmo a do pedido.",
     ),
     "DELETE /api/email-padroes/{padrao_id}": (
         "apaga",
@@ -412,7 +412,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "DELETE /api/products/{product_id}": (
         "apaga",
-        "Apaga o produto e os vínculos com os anúncios sem lixeira; só com o sim do dono.",
+        "Apaga o produto e os vínculos com os anúncios sem lixeira; só se o pedido disser isso com clareza.",
     ),
     "DELETE /api/produto-cadastros/categorias-venda/{venda_id}": (
         "apaga",
@@ -504,7 +504,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "PATCH /api/atendimento/canais/{canal_id}": (
         "fora",
-        "Ligar o automático faz a IA responder clientes sozinha naquela loja; só com o sim do dono, e desligue se algo sair errado.",
+        "Ligar o automático faz a IA responder clientes sozinha naquela loja; só se o pedido disser isso, e desligue se algo sair errado.",
     ),
     "PATCH /api/atendimento/conversas/{conversa_id}": (
         "fora",
@@ -808,7 +808,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/atendimento/banco/revisao/{rascunho_id}": (
         "fora",
-        "A correção entra no banco de respostas e a IA passa a usá-la com outros clientes; só texto verdadeiro e aprovado pelo Eduardo.",
+        "A correção entra no banco de respostas e a IA passa a usá-la com outros clientes; só texto verdadeiro, conferido na ficha do produto.",
     ),
     "POST /api/atendimento/brindes/{integration_id}/{pedido}/adicionar": (
         "fiscal",
@@ -824,7 +824,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/atendimento/comentarios/{comentario_id}/responder": (
         "fora",
-        "A resposta fica pública na rede social da empresa; mostre o texto ao dono antes de enviar.",
+        "A resposta fica pública na rede social da empresa; releia o texto e confira a conta antes de enviar.",
     ),
     "POST /api/atendimento/comentarios/{comentario_id}/responder-direct": (
         "fora",
@@ -856,7 +856,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/atendimento/conversas/{conversa_id}/responder": (
         "fora",
-        "Manda a mensagem de verdade ao cliente, e em avaliação ela fica pública; mostre o texto e peça o sim antes.",
+        "Manda a mensagem de verdade ao cliente, e em avaliação ela fica pública; releia o texto e confira o cliente e o pedido antes.",
     ),
     "POST /api/atendimento/email/conversas/{conversa_id}/agrupar": (
         "massa",
@@ -944,7 +944,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/atendimento/regras": (
         "fora",
-        "A regra passa a valer para o que a IA responde sozinha aos clientes; crie desligada e mostre o texto ao dono.",
+        "A regra passa a valer para o que a IA responde sozinha aos clientes; crie desligada, releia o texto e só ligue se o pedido mandar.",
     ),
     "POST /api/atendimento/sincronizar": (
         "massa",
@@ -1040,7 +1040,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/chamados/ia/regras": (
         "fora",
-        "A regra já nasce ligada e a IA passa a segui-la nos chamados de verdade; mostre o texto ao dono antes.",
+        "A regra já nasce ligada e a IA passa a segui-la nos chamados de verdade; releia o texto antes e avise no fim o que ela passou a fazer.",
     ),
     "POST /api/chamados/ia/regras/ativar-varios": (
         "massa",
@@ -1096,7 +1096,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/companies/excluir-varios": (
         "apaga",
-        "Apaga várias empresas de vez, sem volta: rode antes com so_conferir e mostre a lista ao dono.",
+        "Apaga várias empresas de vez, sem volta: rode antes com so_conferir e confira a lista, nome por nome, com o pedido.",
     ),
     "POST /api/conciliacao/amazon/upload": (
         "massa",
@@ -1588,7 +1588,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/mail/messages/{message_id}/reply": (
         "fora",
-        "O e-mail sai de verdade e não volta; mostre o texto e o destinatário ao dono antes.",
+        "O e-mail sai de verdade e não volta; releia o texto e confira o destinatário antes.",
     ),
     "POST /api/mail/outbox/{job_id}/resolve": (
         "massa",
@@ -1870,7 +1870,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/nfse/emissoes/{emissao_id}/cancelar": (
         "fiscal",
-        "Cancela a nota fiscal de verdade e não dá para desfazer; só com o sim do dono.",
+        "Cancela a nota fiscal de verdade e não dá para desfazer; só se o pedido disser isso com clareza.",
     ),
     "POST /api/nfse/emissoes/{emissao_id}/enviar-email": (
         "fora",
@@ -1882,7 +1882,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/nfse/emitir": (
         "fiscal",
-        "Emite nota fiscal de serviço de verdade e gera imposto; use a prévia antes e só emita com o sim do dono.",
+        "Emite nota fiscal de serviço de verdade e gera imposto; use a prévia antes e só emita se o pedido mandar.",
     ),
     "POST /api/nfse/modelos": (
         "fiscal",
@@ -1914,7 +1914,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/origens-fiscais/excluir-varios": (
         "apaga",
-        "Apaga várias origens fiscais oficiais de uma vez: rode antes com so_conferir e confirme com o dono.",
+        "Apaga várias origens fiscais oficiais de uma vez: rode antes com so_conferir e confira a lista com o pedido.",
     ),
     "POST /api/ouvidoria/ocorrencias/{ocorrencia_id}/ignorar": (
         "massa",
@@ -1934,7 +1934,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/pedido-transicoes": (
         "estoque",
-        "Muda a regra que reserva estoque para todos os pedidos em cerca de um minuto; só com o sim do dono.",
+        "Muda a regra que reserva estoque para todos os pedidos em cerca de um minuto; só se o pedido disser isso com clareza.",
     ),
     "POST /api/pedidos-venda/devolucoes/financeiro": (
         "massa",
@@ -2022,7 +2022,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/pricing/accounts/excluir-varios": (
         "apaga",
-        "Apaga várias contas de preço sem volta e não tem modo de só conferir; mostre a lista ao dono antes.",
+        "Apaga várias contas de preço sem volta e não tem modo de só conferir; confira a lista com o pedido antes.",
     ),
     "POST /api/pricing/accounts/{account_id}/catalogo": (
         "apaga",
@@ -2114,7 +2114,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/product-links/bulk-delete": (
         "apaga",
-        "Desliga até 2.000 anúncios do estoque de uma vez, sem volta; só com o sim do dono.",
+        "Desliga até 2.000 anúncios do estoque de uma vez, sem volta; só se o pedido disser isso com clareza.",
     ),
     "POST /api/product-links/remover-mortos": (
         "apaga",
@@ -2130,7 +2130,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/products/bulk-delete": (
         "apaga",
-        "Apaga até 1.000 produtos de uma vez sem volta; rode antes com so_conferir e mostre a lista ao dono.",
+        "Apaga até 1.000 produtos de uma vez sem volta; rode antes com so_conferir e confira a lista, nome por nome, com o pedido.",
     ),
     "POST /api/products/bulk-segment": (
         "massa",
@@ -2138,7 +2138,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/products/import/bling": (
         "estoque",
-        "Sobrescreve estoque, nome e custo de muitos produtos com o que está no Bling; veja a prévia e confirme com o dono.",
+        "Sobrescreve estoque, nome e custo de muitos produtos com o que está no Bling; veja a prévia e confira com o pedido.",
     ),
     "POST /api/products/import/csv": (
         "estoque",
@@ -2246,7 +2246,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/tarefas/excluir-varios": (
         "apaga",
-        "Apaga várias tarefas sem volta e sem prévia; mostre a lista ao dono antes.",
+        "Apaga várias tarefas sem volta e sem prévia; confira a lista com o pedido antes.",
     ),
     "POST /api/threema/contatos": (
         "fora",
@@ -2274,7 +2274,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/vinculos/desfazer-por-produtos": (
         "loja",
-        "Zera e desliga os anúncios desses produtos em todas as lojas; rode primeiro com simular e mostre a lista ao dono.",
+        "Zera e desliga os anúncios desses produtos em todas as lojas; rode primeiro com simular e confira a lista com o pedido.",
     ),
     "POST /api/vinculos/manual": (
         "loja",

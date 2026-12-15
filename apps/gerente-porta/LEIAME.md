@@ -19,7 +19,7 @@ A parte do DaVinci fica em `/api/gerente-agente` (leitura, com a senha do gerent
 
 ## Passo a passo
 
-**Antes:** a porta precisa estar publicada no DaVinci. Sem isso, o `porta.py eu` responde "o DaVinci não conhece esse endereço".
+**Antes:** a porta precisa estar publicada no DaVinci. Sem isso, o `porta.py eu` responde "o DaVinci não conhece esse endereço". O Caddy também precisa estar com o Caddyfile novo **antes da primeira senha**, senão ela aparece no log dele: publicar só `api web worker` não troca o arquivo que ele usa, e `caddy reload` sem dizer o arquivo lê o antigo. Confira que o md5 de `/etc/caddy/Caddyfile` dentro do contêiner é igual ao do repositório, e que uma chamada com senha inventada não deixa `X-Gerente-Token` no log.
 
 1. **Instalar a cópia única** no Mac mini, em `~/OpenBot/Shared/davinci/porta/` (`porta.py`, `teste_porta.py`, `MANUAL-DO-GERENTAO.md` e este LEIAME). É a mesma para todos os gerentes. Conferir:
 

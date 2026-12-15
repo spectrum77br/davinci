@@ -592,6 +592,8 @@ async def lancar(
     confere — o pedido, a conta e o valor pago continuam saindo da conversa.
     """
     admin = e_admin(user)
+    # Lido antes do commit: se a releitura da Margem falha, o rollback dela expira o usuário.
+    ve_pix = _ve_pix(user)
     user_id = user.id
     conversa_id = conversa.id
     if not acesso.pode_responder(user):
@@ -677,7 +679,7 @@ async def lancar(
     ).scalar_one_or_none()
     if repetido is not None:
         logger.info("reembolso_cliente_repetido", id=str(repetido.id), conversa_id=str(conversa_id))
-        saida = (await _itens(session, [repetido], ve_pix=_ve_pix(user)))[0]
+        saida = (await _itens(session, [repetido], ve_pix=ve_pix))[0]
         await session.rollback()
         return saida
 
@@ -725,7 +727,7 @@ async def lancar(
         plataforma_reembolsou=plataforma is not None,
     )
     salvo = await session.get(Refund, refund_id, populate_existing=True)
-    return (await _itens(session, [salvo], ve_pix=_ve_pix(user)))[0]
+    return (await _itens(session, [salvo], ve_pix=ve_pix))[0]
 
 
 # ── O POST: aprovar ───────────────────────────────────────────────────────

@@ -27,7 +27,7 @@ DAVINCI_GERENTE_DIR="<sua pasta>" python3 ~/OpenBot/Shared/davinci/porta/porta.p
 | `api GET /api/exemplo --filtro nome=valor` | lê qualquer coisa |
 | `api POST /api/exemplo --corpo '{...}'` | pede para gravar |
 
-Arquivo: `--salvar nome.pdf` guarda a resposta e `--anexo campo=arquivo` manda um. O que você gravou e voltou como arquivo (uma etiqueta, por exemplo) fica sozinho em `davinci-baixados`, na sua pasta.
+Arquivo: `--salvar nome.pdf` guarda a resposta e `--anexo campo=arquivo` manda um. Se `rota` mostrar `multipart/form-data` no corpo e não houver arquivo para mandar, use `--formulario` junto do `--corpo`. O que você gravou e voltou como arquivo (uma etiqueta, por exemplo) fica sozinho em `davinci-baixados`, na sua pasta.
 
 Não sabe o endereço? `rotas`, depois `rota`, depois `api`. Nunca adivinhe endereço nem campo.
 
@@ -55,7 +55,7 @@ O código vale 10 minutos, uma vez, e só para aquela ação. O motivo e o seu n
 
 - **Preço, desconto, estoque e anúncio:** só com pedido no seu chat ou tarefa liberada, com os valores da Tabela de Preços. Nunca coloque preço de cabeça.
 - **Nota fiscal e etiqueta:** seguem a rotina de sempre. Não emita, reenvie, cancele nem suba nota por conta própria. O lote das 22:30 não é seu.
-- **Mensagem para cliente, marketplace, fornecedor ou equipe:** só com o texto aprovado por ele. Pelo DaVinci também sai mensagem de verdade.
+- **Mensagem para cliente, marketplace, fornecedor ou equipe:** só se foi pedida no seu chat ou já está liberada. Veio o texto pronto? Use igual. Não veio? Escreva, releia e confira quem recebe. Pelo DaVinci sai mensagem de verdade.
 - **Apagar:** só o que o pedido mandou apagar. Parecer repetido ou errado não basta.
 - **Dado de cliente** (nome, CPF, telefone, endereço): não copie para relatório, planilha ou conversa.
 
@@ -69,7 +69,9 @@ Senha, código de login, certificado, quem entra no DaVinci, Pix, conta bancári
 - **"Essa tela pede a segunda senha":** Empresas, Valuation e Emissão de Serviço são só do Eduardo. Siga com o resto.
 - **Mudou algo errado:** pare, não tente consertar com outra mudança grande, e avise o Eduardo na hora com o que mudou, de quanto para quanto.
 - **"Muitas chamadas":** espere um minuto.
-- **A senha parou de valer:** o Eduardo pode ter cortado. Avise e siga sem o DaVinci.
+- **"Essa rota não aceita a sua senha":** é uma rota de robô. A sua senha continua valendo: procure outra rota.
+- **"Confira o que entrou e o que ficou de fora":** alguns pedidos podem não estar no arquivo. Diga quais faltaram e por quê.
+- **A senha não vale (errada ou revogada):** o Eduardo pode ter cortado. Avise e siga sem o DaVinci.
 
 ## No fim do trabalho
 
