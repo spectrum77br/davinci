@@ -9,6 +9,7 @@
 //  - o limite de 2 minutos, com aviso;
 //  - trocar de conversa, a caixa sumir ou desmontar: solta o microfone e nada cai em outra caixa,
 //    nem a resposta que chegar depois;
+//  - o cursor não sai de outro campo em que a pessoa já escreve (a busca) quando o texto chega;
 //  - os avisos de microfone bloqueado, sem microfone e recusa do servidor;
 //  - M-892: sem a chave no servidor, o reconhecimento de voz do navegador — com o
 //    `useSpeechRecognition` de verdade (@vueuse/core) sobre um navegador de mentira, porque o
@@ -228,6 +229,27 @@ function montar({
     const v = montar()
     await v.gravar(); await v.parar(); await v.responder('Bom dia!')
     assert.equal(v.texto.value, 'Bom dia!')
+  }
+  // O texto chega depois do Parar. Se a pessoa já escreve em outro campo, o texto entra na resposta
+  // e o cursor fica onde está (senão o resto iria para a resposta, e o Enter a enviaria ao cliente).
+  for (const [onde, seletor, pula] of [
+    ['na busca', 'input', false], ['noutra caixa de texto', 'textarea', false], ['numa lista', 'select', false],
+    ['num editor', '[contenteditable]', false], ['no botão Parar', 'button', true], ['em lugar nenhum', 'body', true],
+    ['na própria resposta', null, true],
+  ]) {
+    for (const comVoz of [false, true]) {
+      const m = montar({ flags: { transcricao_disponivel: !comVoz }, comVoz, texto: 'Olá.' })
+      m.campo.matches = () => true
+      m.campo.ownerDocument = { activeElement: seletor ? { matches: (s) => s.split(',').some((x) => x.trim() === seletor) } : m.campo }
+      await m.gravar()
+      if (comVoz) m.voz.ouvir(['Saiu hoje.'])
+      await m.parar()
+      if (!comVoz) await m.responder('Saiu hoje.')
+      await Vue.nextTick()
+      assert.equal(m.texto.value, 'Olá. Saiu hoje.', `o texto entra com o cursor ${onde}`)
+      assert.equal(m.campo.focos, pula ? 1 : 0, `o cursor ${onde}`)
+      assert.equal(m.ditado.value, 'parado')
+    }
   }
   // O Safari grava mp4: o nome do arquivo acompanha.
   {
@@ -492,6 +514,34 @@ function montar({
     m.voz.ouvir(['da nova'])
     await m.parar()
     assert.equal(m.texto.value, 'da nova')
+  }
+
+  // O navegador não avisa que parou (sem o `end`): em 10 s a tela o larga, calada, e o microfone
+  // volta a ligar sem o F5. Trocar de novo de conversa não adia nem repete a espera.
+  for (const parado of [false, true]) {
+    const m = montar(semChave)
+    await m.gravar()
+    m.voz.ouvir(['da anterior'])
+    m.voz.muda = true
+    if (parado) await m.parar()
+    m.props.conversaId = 'c2'
+    await Vue.nextTick(); await tique()
+    m.props.conversaId = 'c3'
+    await Vue.nextTick(); await tique()
+    assert.equal(m.ditado.value, 'parado')
+    assert.deepEqual([...m.relogio.values()].map((x) => x.ms), [10000], 'uma espera só')
+    const [[id, espera]] = [...m.relogio]
+    m.relogio.delete(id)
+    espera.f()
+    assert.deepEqual(m.avisos, [], 'descartado: nenhum aviso')
+    assert.equal(m.texto.value, '', 'e nada entra')
+    Object.assign(m.voz, { muda: false, ligada: false })
+    await m.gravar()
+    assert.equal(m.ditado.value, 'gravando', 'o microfone liga de novo')
+    m.voz.ouvir(['da nova'])
+    await m.parar()
+    assert.equal(m.texto.value, 'da nova')
+    assert.equal(m.relogio.size, 0)
   }
 
   // ───────────────────────── erros do navegador

@@ -3245,6 +3245,8 @@ async function transcreverDitado(vez: number, som: Blob) {
 // `vezDaVoz`: a vez que ele está ouvindo; 0 = livre. Só fica livre no evento
 // `end`, e ligar antes disso dá erro no navegador.
 let vezDaVoz = 0
+// O navegador que não avisa que parou (sem o `end`) é largado em 10 s.
+let esperaDaVoz: ReturnType<typeof setTimeout> | null = null
 let partesDaVoz: string[] = []
 let erroDaVoz = ''
 function ouvirNoNavegador() {
@@ -3268,6 +3270,8 @@ function aoOuvirVoz(e: any) {
 function aoPararVoz() {
   const vez = vezDaVoz
   vezDaVoz = 0
+  if (esperaDaVoz) clearTimeout(esperaDaVoz)
+  esperaDaVoz = null
   if (vez !== vezDoDitado) return
   if (fimDoDitado) clearTimeout(fimDoDitado)
   const fala = partesDaVoz.filter(Boolean).join(' ')
@@ -3304,6 +3308,10 @@ function porDitado(t: string) {
   const parte = `${/\S$/.test(antes) ? ' ' : ''}${fala}${/^[^\s.,;:!?)]/.test(depois) ? ' ' : ''}`
   texto.value = antes + parte + depois
   nextTick(() => {
+    // O texto chega depois do Parar: se a pessoa já escreve em outro campo (a busca),
+    // o cursor fica lá — senão o resto iria para a resposta, e o Enter a enviaria.
+    const foco = caixa.value?.ownerDocument?.activeElement
+    if (foco && foco !== caixa.value && foco.matches('input, textarea, select, [contenteditable]')) return
     caixa.value?.focus()
     caixa.value?.setSelectionRange(onde + parte.length, onde + parte.length)
   })
@@ -3322,9 +3330,10 @@ function pararDitado(descartar = false) {
   if (vezDaVoz) {
     voz.stop()
     // Descartado, o navegador para de ouvir já (ao desmontar, o `voz.stop()`
-    // sozinho não chega a ele). No Parar, espera a última frase até 10 s.
+    // sozinho não chega a ele). No Parar, espera a última frase até 10 s. Nos
+    // dois, sem o `end` nesses 10 s, o microfone fica livre de novo.
     if (descartar) voz.recognition?.abort()
-    else fimDoDitado = setTimeout(() => {
+    esperaDaVoz ??= setTimeout(() => {
       voz.recognition?.abort()
       erroDaVoz = erroDaVoz || 'aborted'
       aoPararVoz()
@@ -5178,8 +5187,9 @@ watch(() => props.conversaId, (novo, velho) => {
             </Button>
             </template>
             <!-- À direita, juntos (o ml-auto é do grupo; sem caber, descem juntos para a
-                 linha de baixo): o contador, o "Não precisa de resposta" e o Enviar. -->
-            <div class="ml-auto flex items-center gap-1.5" data-acoes-do-envio>
+                 linha de baixo): o contador, o "Não precisa de resposta", o microfone e o
+                 Enviar. Se nem assim couber (celular estreito), o grupo quebra a linha. -->
+            <div class="ml-auto flex flex-wrap items-center justify-end gap-1.5" data-acoes-do-envio>
               <span
                 v-if="!observacao && limite && podeDigitar"
                 class="text-[11px] tabular-nums"
@@ -5267,7 +5277,8 @@ watch(() => props.conversaId, (novo, velho) => {
                 <template v-else-if="ditado === 'gravando'">
                   <span class="mr-1 size-2 animate-pulse rounded-full bg-red-600" aria-hidden="true" /><Mic class="mr-1 size-3.5" aria-hidden="true" />Parar
                 </template>
-                <template v-else><Loader2 class="mr-1 size-3.5 animate-spin" aria-hidden="true" />Transcrevendo…</template>
+                <!-- No celular, só o giro: com o texto, o Enviar saía da tela. -->
+                <template v-else><Loader2 class="size-3.5 animate-spin sm:mr-1" aria-hidden="true" /><span class="hidden sm:inline">Transcrevendo…</span></template>
               </Button>
               <Button
                 v-if="!observacao"

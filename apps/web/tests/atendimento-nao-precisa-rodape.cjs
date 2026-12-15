@@ -137,7 +137,7 @@ const QUEM_RESPONDE = { podeMexer: true, respondePorOutra: false, ehEmail: false
   const fimLinha = tpl.indexOf('</template>\n        </div>', iLinha)
   assert.ok(fimLinha > iLinha)
   const linha = tpl.slice(tpl.lastIndexOf('<div', iLinha), fimLinha)
-  const iGrupo = linha.indexOf('<div class="ml-auto flex items-center gap-1.5" data-acoes-do-envio>')
+  const iGrupo = linha.indexOf('<div class="ml-auto flex flex-wrap items-center justify-end gap-1.5" data-acoes-do-envio>') // sem caber, quebra: o Enviar não sai da tela
   const iContador = linha.indexOf('{{ tamanho }}/{{ limite }}')
   const iBotao = linha.indexOf('data-nao-precisa')
   const iEnviar = linha.indexOf('data-enviar-resposta')
@@ -280,7 +280,7 @@ function ctxDaLinha(extra = {}) {
     assert.match(naGravacao, /rounded-full bg-red-600[^>]*><\/span>\s*<i data-icone="Mic"[^>]*><\/i>\s*Parar/)
     const [indo, naEspera] = botaoDoMic(await renderizarLinha(ctxDaLinha({ mostraMicrofone: true, ditado: 'transcrevendo' })))
     assert.match(indo, /\sdisabled/)
-    assert.match(naEspera, /<i data-icone="Loader2"[^>]*><\/i>\s*Transcrevendo…/)
+    assert.match(naEspera, /<i data-icone="Loader2"[^>]*><\/i><span class="hidden sm:inline">Transcrevendo…<\/span>/, 'no celular, só o giro')
   }
   // Marcada: vira o desfazer.
   {
