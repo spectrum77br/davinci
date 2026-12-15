@@ -1179,6 +1179,9 @@ class AgentLoginLojaIn(BaseModel):
 
     plataforma: str = Field(min_length=2, max_length=40)
     perfil: str = Field(min_length=1, max_length=20, pattern=r"^[0-9]+$")
+    # O que a caixa de usuário da tela aceita, quando a ferramenta viu uma (sem caixa de usuário,
+    # a loja lembrou a conta e só pede a senha: não manda nada).
+    tela_pede: Literal["email", "telefone", "email_ou_telefone", "qualquer"] | None = None
 
 
 class AgentLoginLojaOut(BaseModel):
@@ -1193,7 +1196,15 @@ class AgentLoginLojaOut(BaseModel):
 class AgentLoginResultadoIn(BaseModel):
     uso_id: UUID
     resultado: Literal[
-        "entrou", "pede_codigo", "captcha", "recusou", "sem_campo", "host_fora", "erro", "nao_sei"
+        "entrou",
+        "pede_codigo",
+        "captcha",
+        "recusou",
+        "sem_campo",
+        "usuario_nao_cabe",
+        "host_fora",
+        "erro",
+        "nao_sei",
     ]
 
 

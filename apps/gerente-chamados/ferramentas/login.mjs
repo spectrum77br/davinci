@@ -16,7 +16,7 @@
 //     `tela.mjs`); uma tentativa só, sem repetir a senha se a loja recusar.
 //
 // Saída: UMA linha de JSON. `resultado` do `preencher`: entrou | pede_codigo | captcha |
-// recusou | sem_campo | host_fora | nao_sei | erro.
+// recusou | sem_campo | usuario_nao_cabe | host_fora | nao_sei | erro.
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
@@ -51,6 +51,18 @@ const hostDe = (u) => {
     return "";
   }
 };
+// Saiu do login? Sem caixa de senha e fora de endereço de login. Se sobrou UMA caixa de texto,
+// só vale quando a página é outra: a lista de devoluções da Temu tem uma caixa de busca, que a
+// leitura toma por "usuário" (15/12/2026, 10:40: a Barbosa entrou e a resposta foi "nao_sei").
+const caminho = (u) => {
+  try {
+    const x = new URL(u);
+    return x.host + x.pathname;
+  } catch {
+    return String(u);
+  }
+};
+const saiuDoLogin = (s, deOnde) => !s.senha && !s.naLogin && (!s.usuario || caminho(s.endereco) !== deOnde);
 const hostServe = (host, lista) => (lista || []).some((s) => host === s || host.endsWith(`.${s}`));
 
 // Roda NA PÁGINA. Cópia do `captchaNaPagina` do tela.mjs da IA de Chamado (manter igual).
@@ -177,15 +189,36 @@ function caixasDeLogin(marcar) {
   else if (deLogin.length) aviso = "a caixa de senha está coberta por outra coisa (janela de idioma, de cookies ou aviso?)";
   else if (senhas.some((e) => frente(e) !== false)) aviso = "a tela na frente é de cadastro ou de troca de senha, não de login";
   else if (senhas.length) aviso = "a caixa de senha está coberta por outra coisa (janela de idioma, de cookies ou aviso?)";
-  // O que a caixa do usuário aceita. Só restringe quando a página é clara (type=tel/email ou
-  // texto de ajuda que fala de uma coisa só); "autocomplete=username" não quer dizer nada.
+  // O que a caixa do usuário aceita: "telefone", "email", "email_ou_telefone" ou "qualquer"
+  // (também nome de usuário). Vale o texto que a pessoa lê (texto de ajuda e rótulo da caixa):
+  // "telefone / nome do usuário / e-mail" (Shopee) aceita tudo mesmo numa caixa type=email;
+  // "e-mail ou número de telefone" (Temu) não aceita nome de usuário. Sem texto nenhum, vale o
+  // type (tel/email). "autocomplete=username" não quer dizer nada.
   const quer = (e) => {
-    const dica = [e.placeholder, e.getAttribute("aria-label")].filter(Boolean).join(" ").toLowerCase();
-    const fone = /phone|telefone|celular|mobile/.test(dica);
-    const mail = /e-?mail/.test(dica);
-    const nome = /user|usu[aá]rio|conta|account|login/.test(dica);
-    if (tipo(e) === "tel" || (fone && !mail && !nome)) return "telefone";
-    if (tipo(e) === "email" || (mail && !fone && !nome)) return "email";
+    const raiz = e.getRootNode();
+    const rotulos = [...(e.labels || [])].map((l) => l.innerText || "");
+    const apontados = (e.getAttribute("aria-labelledby") || "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => raiz.getElementById?.(id)?.innerText || "");
+    const sobre = (s) => {
+      s = s.toLowerCase();
+      return {
+        fone: /phone|telefone|celular|mobile/.test(s),
+        mail: /e-?mail/.test(s),
+        nome: /usu[aá]rio|username|user ?name|user ?id|apelido|nickname/.test(s),
+      };
+    };
+    let d = sobre([e.placeholder, e.getAttribute("aria-label"), ...rotulos, ...apontados].filter(Boolean).join(" ").slice(0, 400));
+    if (!d.fone && !d.mail && !d.nome) {
+      // caixa sem texto próprio: o que o formulário diz logo em volta dela (título, rótulo solto)
+      const perto = e.closest("form") || e.parentElement?.parentElement?.parentElement;
+      d = sobre((perto?.innerText || "").slice(0, 400));
+    }
+    if (d.nome) return "qualquer";
+    if (d.fone && d.mail) return "email_ou_telefone";
+    if (d.fone || (!d.mail && tipo(e) === "tel")) return "telefone";
+    if (d.mail || tipo(e) === "email") return "email";
     return "qualquer";
   };
   let usuario = null;
@@ -209,7 +242,8 @@ function caixasDeLogin(marcar) {
     pede: usuario ? quer(usuario) : null,
     codigo:
       codigos.length > 0 ||
-      /c[oó]digo de verifica|verification code|enviamos um c[oó]digo|c[oó]digo enviado|digite o c[oó]digo|insira o c[oó]digo|enter the code|verifica[cç][aã]o em duas|two-step|2-step|autentica[cç][aã]o de dois/i.test(texto),
+      // código OU outra verificação que só a pessoa faz (link, SMS, aplicativo, QR, rosto)
+      /c[oó]digo de verifica|verification code|enviamos um c[oó]digo|c[oó]digo enviado|digite o c[oó]digo|insira o c[oó]digo|enter the code|verifica[cç][aã]o em duas|two-step|2-step|autentica[cç][aã]o de dois|verifica[cç][aã]o de seguran[cç]a|m[eé]todo de verifica|verifique sua identidade|verificar (por|com|via) (link|e-?mail|sms|whatsapp)|confirme que [eé] voc[eê]|escaneie o c[oó]digo qr/i.test(texto),
     recusa: /senha (incorreta|inv[aá]lida|errada)|incorrect password|wrong password|usu[aá]rio ou senha|conta ou senha|login ou senha|dados incorretos|credenciais inv[aá]lidas|password is incorrect|n[aã]o confere/i.test(texto),
     aviso,
     caixas: visiveis
@@ -250,6 +284,42 @@ function atalhoDoModo(para) {
     return true;
   }
   return false;
+}
+
+// Tela "como você quer entrar" (Mercado Livre, /login/challenges, 15/12/2026: Senha, Chave de
+// acesso, Código QR, Reconhecimento facial, Google Authenticator, SMS, WhatsApp, E-mail). Recebe
+// os textos curtos da tela e devolve o índice da opção que é SÓ "Senha"; -1 se não for essa tela.
+// Só vale com UMA "Senha" e pelo menos outro método conhecido à vista: "Esqueci minha senha", o
+// rótulo da caixa de senha e qualquer método de código ficam de fora (esses são de uma pessoa).
+const OUTRO_METODO = /^(sms|whatsapp|e-?mail|c[oó]digo qr|qr code|google authenticator|chave de acesso|passkey|reconhecimento facial)$/;
+const opcaoSenha = (textos) => {
+  const t = (textos || []).map((x) => String(x || "").trim().replace(/\s+/g, " ").toLowerCase());
+  const senhas = t.map((x, i) => (/^(senha|password|contraseña)$/.test(x) ? i : -1)).filter((i) => i >= 0);
+  return senhas.length === 1 && t.some((x) => OUTRO_METODO.test(x)) ? senhas[0] : -1;
+};
+
+// Roda NA PÁGINA: os textos curtos que estão à vista e na frente (o texto PRÓPRIO de cada
+// elemento, sem o dos filhos), cada elemento marcado com data-gc-opcao="<n>".
+function textosDaTela() {
+  for (const e of document.querySelectorAll("[data-gc-opcao]")) e.removeAttribute("data-gc-opcao");
+  const lista = [];
+  for (const e of document.querySelectorAll("a, button, span, div, p, li, label, h1, h2, h3, h4, strong, b")) {
+    const s = [...e.childNodes]
+      .filter((n) => n.nodeType === 3)
+      .map((n) => n.textContent)
+      .join(" ")
+      .trim()
+      .replace(/\s+/g, " ");
+    if (!s || s.length > 40) continue;
+    const b = e.getBoundingClientRect();
+    if (b.width < 8 || b.height < 8) continue;
+    const a = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    if (!a || !(a === e || e.contains(a) || a.contains(e))) continue;
+    e.setAttribute("data-gc-opcao", String(lista.length));
+    lista.push(s);
+    if (lista.length >= 200) break;
+  }
+  return lista;
 }
 
 // Roda NA PÁGINA: marca (data-gc-login="enviar") o botão do formulário da caixa `qual`
@@ -376,12 +446,59 @@ async function clicarMarcado(page, quadro, qual) {
 }
 
 // E-mail, telefone ou nome de usuário? Só o TIPO sai daqui, nunca o valor.
+// A tela é a de escolha do método e tem a opção "Senha"? Só olha, não clica.
+async function temEscolhaDeSenha(page) {
+  for (const q of [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame())]) {
+    const lista = await q.evaluate(textosDaTela).catch(() => null);
+    if (lista && opcaoSenha(lista) >= 0) return true;
+  }
+  return false;
+}
+
+// Na tela de escolha do método, clica em "Senha" (uma vez) e espera a caixa de senha, até 10 s.
+// Devolve o estado novo, ou null se a tela não é a de escolha (nada foi clicado).
+async function escolherSenha(page) {
+  for (const q of [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame())]) {
+    const lista = await q.evaluate(textosDaTela).catch(() => null);
+    const i = lista ? opcaoSenha(lista) : -1;
+    if (i < 0) continue;
+    const h = await q.$(`[data-gc-opcao="${i}"]`).catch(() => null);
+    const b = h && (await h.boundingBox());
+    if (!b) return null;
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    let e = null;
+    for (let k = 0; k < 10; k++) {
+      await espera(1000);
+      const c = await page.evaluate(captchaNaPagina).catch(() => null);
+      e = await quadroDoLogin(page, true);
+      if (c) return { ...e, captcha: c };
+      if (e.senha) return e;
+    }
+    return e;
+  }
+  return null;
+}
+
 const tipoDoLogin = (v) => (/@/.test(v) ? "email" : /^\+?[\d\s().-]{8,}$/.test(v) ? "telefone" : "usuario");
 
 async function estado(page) {
   const captcha = await page.evaluate(captchaNaPagina).catch(() => null);
   const f = await quadroDoLogin(page, false);
   return { captcha, ...f, endereco: page.url(), naLogin: LOGIN.test(page.url()) };
+}
+
+// A página de login ainda está montando (Mercado Livre, 15/12/2026: a 1ª leitura veio com
+// `caixas: []`): em endereço de login, sem caixa, sem código e sem quebra-cabeça, olha de novo
+// de segundo em segundo, até 10 s. Fora do login não espera (a loja está logada).
+async function estadoPronto(page) {
+  let e = await estado(page);
+  for (let i = 0; i < 10 && e.naLogin && !e.senha && !e.usuario && !e.codigo && !e.captcha && !e.aviso; i++) {
+    await espera(1000);
+    e = await estado(page).catch(() => e);
+  }
+  // Conta lembrada (Mercado Livre): a página abre direto na escolha do método, sem caixa. Só olha.
+  if (e.naLogin && !e.senha && !e.usuario && !e.captcha) e.escolhe_senha = await temEscolhaDeSenha(page);
+  return e;
 }
 
 const resumo = (e) => ({
@@ -392,6 +509,7 @@ const resumo = (e) => ({
   tem_usuario: e.usuario,
   ...(e.pede ? { usuario_pede: e.pede } : {}),
   pede_codigo: e.codigo,
+  ...(e.escolhe_senha ? { escolhe_senha: true } : {}),
   ...(e.aviso ? { aviso: e.aviso } : {}),
   caixas: e.caixas,
 });
@@ -413,12 +531,13 @@ try {
   const page = paginas[n];
   if (!page) throw new Error("o perfil não tem aba aberta");
 
-  let e = await estado(page);
+  let e = await estadoPronto(page);
   if (modo === "olhar") {
     await browser.disconnect();
     fim({ ok: true, ...resumo(e) });
   } else {
     let digitouSenha = false;
+    let escolheuSenha = false; // clicou em "Senha" na tela de escolha do método
     const sair = async (resultado, mais = {}) => {
       if (resultado === "captcha") await page.bringToFront().catch(() => {});
       // Print para quem for olhar (pessoa ou agente). A foto não pode mostrar a senha (olho de
@@ -456,9 +575,20 @@ try {
       }
       const agora = await estado(page).catch(() => e);
       await browser.disconnect();
-      fim({ resultado, ...resumo(agora), ...(foto ? { foto } : {}), ...mais }, resultado === "entrou" ? 0 : 2);
+      fim(
+        { resultado, ...resumo(agora), ...(foto ? { foto } : {}), ...(escolheuSenha ? { escolheu_senha: true } : {}), ...mais },
+        resultado === "entrou" ? 0 : 2,
+      );
     };
 
+    // conta lembrada: a loja abre direto na escolha do método, sem caixa nenhuma
+    if (!e.captcha && hostServe(e.host, dados.hosts) && !e.senha && !e.usuario) {
+      const n = await escolherSenha(page);
+      if (n) {
+        e = { ...e, ...n };
+        escolheuSenha = true;
+      }
+    }
     if (e.captcha) await sair("captcha");
     else if (!hostServe(e.host, dados.hosts)) await sair("host_fora");
     else if (!e.senha && !e.usuario) await sair(e.codigo ? "pede_codigo" : "sem_campo");
@@ -467,7 +597,8 @@ try {
       // O login do cadastro cabe na caixa? (TikTok Shop abre pedindo telefone; e-mail fica atrás
       // de "Iniciar sessão com o e-mail".) Se não couber nem trocando o modo, para SEM digitar.
       const tenho = tipoDoLogin(dados.usuario);
-      const cabe = () => !e.usuario || e.pede === "qualquer" || e.pede === tenho;
+      const aceita = { email: ["email"], telefone: ["telefone"], email_ou_telefone: ["email", "telefone"] };
+      const cabe = () => !e.usuario || !aceita[e.pede] || aceita[e.pede].includes(tenho);
       if (!cabe() && tenho !== "usuario" && (await e.quadro.evaluate(atalhoDoModo, tenho).catch(() => false))) {
         await clicarMarcado(page, e.quadro, "modo");
         await espera(1500);
@@ -495,6 +626,14 @@ try {
           e = await quadroDoLogin(page, true);
         }
       }
+      // Mercado Livre: depois do e-mail vem a escolha do método; "Senha" é uma das opções
+      if (!parou && !e.captcha && !e.senha && hostServe(hostDe(page.url()), dados.hosts)) {
+        const n = await escolherSenha(page);
+        if (n) {
+          e = n;
+          escolheuSenha = true;
+        }
+      }
       if (parou) {
         /* já saiu: o login do cadastro não cabe na caixa */
       } else if (e.captcha) await sair("captcha");
@@ -502,6 +641,7 @@ try {
       else if (!hostServe(e.host, dados.hosts)) await sair("host_fora", { passo: "antes da senha" });
       else {
         digitouSenha = true;
+        const deOnde = caminho(page.url());
         await digitar(page, e.quadro, "senha", dados.senha);
         await page.keyboard.press("Enter");
         // Espera a loja responder: até 25 s, olhando de segundo em segundo. "Entrou" só vale
@@ -524,7 +664,7 @@ try {
             if (await e.quadro.evaluate(botaoDeEnviar, "senha").catch(() => false)) await clicarMarcado(page, e.quadro, "enviar");
             continue;
           }
-          fora = !s.senha && !s.usuario && !s.naLogin ? fora + 1 : 0;
+          fora = saiuDoLogin(s, deOnde) ? fora + 1 : 0;
           if (fora >= 3) {
             resultado = "entrou";
             break;

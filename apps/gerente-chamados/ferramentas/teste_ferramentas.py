@@ -13,12 +13,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import abrir  # noqa: E402
 import entrar  # noqa: E402
+import evidencia  # noqa: E402
 import ficha_caso  # noqa: E402
 import ler_casos  # noqa: E402
 import login_loja  # noqa: E402
 import propor  # noqa: E402
 import tela_fase  # noqa: E402
+import trabalho  # noqa: E402
 
 AGORA = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
 
@@ -145,8 +148,125 @@ def main() -> None:
         except SystemExit:
             pass
     _login()
+    _abertura()
+    _trabalho()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos e 19 do login")
+          "9 da proposta, 5 dos parecidos, 24 do login, 15 da abertura e 12 da decisão")
+
+
+def _trabalho() -> None:
+    """trabalho.py: ler vale sempre; decidir e mandar prova só em `agir`; a ficha segura o loop."""
+    t = trabalho
+    # 1-2: a fase
+    for fase in ("ler", "olhar", "agir"):
+        for cmd in ("pendentes", "caso", "exemplos", "pagamento", "prova-shopee"):
+            assert t.fora_da_fase(fase, cmd) is None, (fase, cmd)
+    for fase in ("ler", "olhar"):
+        assert "FORA DA FASE" in t.fora_da_fase(fase, "decidir")
+        assert "FORA DA FASE" in t.fora_da_fase(fase, "prova-shopee", True)
+    assert t.fora_da_fase("agir", "decidir") is None and t.fora_da_fase("agir", "prova-shopee", True) is None
+    assert evidencia.permitido("olhar", "conferir")[0] and evidencia.permitido("agir", "fotos")[0]
+    assert not evidencia.permitido("ler", "conferir")[0] and not evidencia.permitido("olhar", "enviar")[0]
+    assert evidencia.permitido("agir", "enviar")[0] and not evidencia.permitido("agir", "apagar")[0]
+    # 3: a digital do caso muda com fala nova, pedido de pessoa ou bloqueio
+    base = {"chamado_id": "c1", "mensagens": [{"id": "m1"}]}
+    d0 = t.digital(base)
+    assert d0 == t.digital(dict(base)) and len(d0) == 16
+    assert len({d0, t.digital({**base, "mensagens": [{"id": "m1"}, {"id": "m2"}]}),
+                t.digital({**base, "instrucao": {"quando": "2026-12-15T10:00"}}),
+                t.digital({**base, "bloqueio": {"desde": "2026-12-15T09:00"}}), t.digital({"chamado_id": "c1"})}) == 5
+    # 4-5: decisões que o DaVinci aceita
+    ok = {"chamado_id": "c1", "classe": "shopee_pede_prova", "resumo": "Esperar até 18/12: a Shopee analisa a prova."}
+    fala = {"quem": "plataforma", "texto": "Em análise.", "quando": "2026-12-15T10:05"}
+    for d in ({**ok, "acao": "esperar"},
+              {**ok, "acao": "responder", "texto_replica": "Segue o comprovante pedido.", "reanexar_abertura": True},
+              {**ok, "acao": "resolver", "valor_recuperado": 197.0, "protocolo": "PO-211-D01", "conversa": [fala]},
+              {**ok, "acao": "humano", "parado": "captcha"}):
+        assert t.validar(d) is None, (d, t.validar(d))
+    # 6-9: decisões recusadas antes de sair
+    for ruim, pedaco in (
+        ({**ok, "acao": "aguardar"}, "acao tem de ser"),
+        ({**ok, "acao": "responder"}, "exige texto_replica"),
+        ({**ok, "acao": "esperar", "texto_replica": "x"}, "só com acao=responder"),
+        ({**ok, "acao": "esperar", "resumo": "Aguardar a plataforma."}, "esperar sem data"),
+        ({**ok, "acao": "resolver", "parado": "login"}, "só com acao=humano"),
+        ({**ok, "acao": "humano", "enviar": True}, "campos desconhecidos"),
+        ({**ok, "acao": "humano", "resumo": "x" * 601}, "resumo"),
+        ({**ok, "acao": "humano", "classe": ""}, "classe"),
+        ({**ok, "acao": "humano", "protocolo": "com espaço"}, "protocolo"),
+        ({**ok, "acao": "humano", "conversa": [{**fala, "quem": "loja"}]}, "quem"),
+        ({"acao": "humano", "classe": "x", "resumo": "y"}, "falta chamado_id"),
+    ):
+        erro = t.validar(ruim)
+        assert erro and pedaco in erro, (ruim, erro)
+    # 10-12: a ficha. PARE sem pedido de pessoa não escreve; com pedido, escreve; texto repetido não sai
+    final = _caso(_m(9, "enviada", "abertura", PEDIDO), _m(8, "recebida", "resposta", NEGA),
+                  _m(7, "enviada", "replica", "Peço que um supervisor reavalie com o orçamento em anexo."),
+                  _m(6, "recebida", "resposta", NEGA))
+    novo = {**ok, "acao": "responder", "texto_replica": "Encaminho o laudo técnico emitido ontem pela assistência."}
+    assert "PARE" in t.freio_da_ficha(final, novo, AGORA)
+    assert t.freio_da_ficha({**final, "instrucao": {"quando": "2026-12-15T10:00", "texto": "manda o laudo"}}, novo, AGORA) is None
+    assert t.freio_da_ficha(final, {**ok, "acao": "esperar"}, AGORA) is None
+    livre = _caso(_m(3, "enviada", "abertura", PEDIDO), _m(2, "recebida", "resposta", "Recebemos, está em análise."))
+    assert "barrou o texto" in t.freio_da_ficha(livre, {**novo, "texto_replica": PEDIDO}, AGORA)
+    assert t.freio_da_ficha(livre, novo, AGORA) is None
+
+
+def _abertura() -> None:
+    """abrir.py: o que mexe só na fase `agir`; o resultado é conferido antes de ir ao DaVinci."""
+    # 1-2: fila e provas valem em qualquer fase; pegar, resultado e print só em `agir`
+    for fase in ("ler", "olhar", "agir"):
+        assert abrir.fora_da_fase(fase, "fila") is None and abrir.fora_da_fase(fase, "provas") is None
+    for cmd in ("pegar", "resultado", "print"):
+        assert "FORA DA FASE" in abrir.fora_da_fase("olhar", cmd), cmd
+        assert "FORA DA FASE" in abrir.fora_da_fase("ler", cmd), cmd
+        assert abrir.fora_da_fase("agir", cmd) is None, cmd
+    # 3: as duas filas viram uma lista só, com a fila de origem e a conta de provas
+    juntas = abrir.juntar(
+        [{"mensagem_id": "m1", "chamado_id": "c1", "plataforma": "ml", "texto": "Frete.", "anexos": []}],
+        [{"mensagem_id": "m2", "chamado_id": "c2", "plataforma": "shopee", "texto": "Só reembolso.",
+          "anexos": ["a", "b"], "tipo": "abrir"}], datetime(2026, 12, 15, 13, 0, tzinfo=timezone.utc))
+    assert [(t["fila"], t["mensagem_id"], t["provas"]) for t in juntas] == [("ml", "m1", 0), ("loja", "m2", 2)]
+    assert "tipo" not in juntas[1] and juntas[0]["pedido_bling"] is None and juntas[1]["espera"] is None
+    # 4: a Shopee só de segunda a sexta, das 8h às 21h30 de Brasília (terça 10h sim; 21h30, sábado e 7h59 não)
+    sh = [{"mensagem_id": "m2", "plataforma": " Shopee "}, {"mensagem_id": "m3", "plataforma": "tiktok"}]
+    for dia, hora, minuto, atende in ((15, 13, 0, True), (16, 0, 30, False), (19, 15, 0, False), (15, 10, 59, False)):
+        quando = datetime(2026, 12, dia, hora, minuto, tzinfo=timezone.utc)
+        assert abrir.shopee_atendendo(quando) is atende, quando
+        espera = [t["espera"] for t in abrir.juntar([], sh, quando)]
+        assert espera == [None if atende else abrir.ESPERA_SHOPEE, None], (quando, espera)
+    # 5-10: resultado que o DaVinci aceitaria
+    v = abrir.validar_resultado
+    fala = {"quem": "plataforma", "texto": "Vou encaminhar.", "quando": "2026-12-15T10:05", "autor": "Ana"}
+    assert v("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489", "conversa": [fala]}) is None
+    assert v("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "202612151212203377",
+                      "resumo": "Tíquete aberto com as 2 fotos.", "portal": False}) is None
+    assert v("loja", {"mensagem_id": "m2", "ok": False, "erro": "humano: a tela pede um documento"}) is None
+    assert v("ml", {"mensagem_id": "m1", "ok": False, "erro": "quebra-cabeça", "parado": "captcha"}) is None
+    assert v("loja", {"mensagem_id": "m2", "ok": False, "erro": "sessão caiu", "parado": "login"}) is None
+    assert abrir.validar_conversa(None) is None
+    # 11-15: resultado recusado AQUI, antes de o DaVinci dar 422 com a abertura já feita na tela
+    for fila, ruim, pedaco in (
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "CAS-1"}, "nº da consulta"),
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489", "protocolo": "x"}, "não conhece"),
+        ("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "2026 1215"}, "protocolo e resumo"),
+        ("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "2026 1215", "resumo": "Aberto."}, "sem espaço"),
+        ("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "20261215", "resumo": "x" * 601}, "600"),
+        ("loja", {"mensagem_id": "m2", "ok": True, "protocolo": "20261215", "resumo": "Ok.",
+                  "parado": "login"}, "não leva"),
+        ("loja", {"mensagem_id": "m2", "ok": False}, "precisa de erro"),
+        ("loja", {"mensagem_id": "m2", "ok": False, "erro": "x", "parado": "senha"}, "parado"),
+        ("ml", {"mensagem_id": "m1", "ok": "sim"}, "mensagem_id e de ok"),
+        ("ml", {"ok": True, "consulta": "503014489"}, "mensagem_id e de ok"),
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489",
+                "conversa": [{**fala, "quem": "ml"}]}, "quem"),
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489",
+                "conversa": [{**fala, "quando": "15/12 10:05"}]}, "quando"),
+        ("ml", {"mensagem_id": "m1", "ok": True, "consulta": "503014489",
+                "conversa": [{**fala, "comprador": "x"}]}, "só quem"),
+    ):
+        erro = v(fila, ruim)
+        assert erro and pedaco in erro, (ruim, erro)
 
 
 def _login() -> None:
@@ -157,25 +277,38 @@ def _login() -> None:
     form = {"ok": True, "host": "br.seller.temu.com", "tem_senha": True, "tem_usuario": True}
     # 1-2: só host da plataforma (nome parecido não serve) e só plataforma liberada
     assert all(ll.host_permitido("temu", h) for h in ("br.seller.temu.com", "seller.temu.com", "temu.com"))
+    assert all(ll.host_permitido(pl, h) for pl, h in (
+        ("shopee", "accounts.shopee.com.br"), ("shopee", "seller.shopee.com.br"), ("tiktok", "seller-br.tiktok.com"),
+        ("ml", "www.mercadolivre.com.br"), ("ml", "www.mercadolibre.com"), ("ml", "www.mercadolivre.com")))
     assert not any(ll.host_permitido(pl, h) for pl, h in (
         ("temu", "temu.com.entrar.io"), ("temu", "naotemu.com"), ("temu", ""),
-        ("shopee", "seller.shopee.com.br")))
+        ("shopee", "shopee.com.br.entrar.io"), ("shopee", "shopee.com"), ("tiktok", "tiktok.com.entrar.io"),
+        ("ml", "mercadolivre.com.br.entrar.io"), ("ml", "mercadopago.com.br"), ("shopee", "www.mercadolivre.com.br"),
+        ("amazon", "sellercentral.amazon.com.br")))
     # 3-8: o que para ANTES de pedir a senha (nada disso gasta a tentativa do dia)
     pp = ll.pode_pedir_senha
     assert pp("olhar", "temu", form) == (True, "") and pp("agir", "temu", form) == (True, "")
     assert pp("ler", "temu", form) == (False, "fora_da_fase")
-    assert pp("olhar", "shopee", form) == (False, "plataforma_fechada")
+    assert pp("olhar", "amazon", form) == (False, "plataforma_fechada")
+    assert pp("olhar", "shopee", {**form, "host": "accounts.shopee.com.br"}) == (True, "")
+    assert pp("olhar", "shopee", form) == (False, "host_fora")  # página da Temu num perfil da Shopee
     assert pp("olhar", "temu", {**form, "captcha": "desafio"}) == (False, "captcha")
     assert pp("olhar", "temu", {**form, "host": "accounts.outro.com"}) == (False, "host_fora")
     semcx = {"ok": True, "host": "br.seller.temu.com"}
     assert pp("olhar", "temu", semcx) == (False, "sem_campo")
     assert pp("olhar", "temu", {**semcx, "pede_codigo": True}) == (False, "pede_codigo")
+    # Mercado Livre com a conta lembrada: abre na escolha do método, que tem a opção "Senha"
+    metodo = {"ok": True, "host": "www.mercadolivre.com.br", "tem_senha": False, "tem_usuario": False, "pede_codigo": True}
+    assert pp("olhar", "ml", metodo) == (False, "pede_codigo")
+    assert pp("olhar", "ml", {**metodo, "escolhe_senha": True}) == (True, "")
+    assert pp("olhar", "ml", {**metodo, "escolhe_senha": True, "captcha": "desafio"}) == (False, "captcha")
     assert pp("olhar", "temu", {"ok": False, "detalhe": "PERFIL EM USO"}) == (False, "erro")
     # 9: a última barreira troca usuário e senha em qualquer texto que fosse sair
     sujo = ll.sem_segredo({"detalhe": f"falhou com {senha} de {usuario}", "n": 1}, senha, usuario)
     assert senha not in json.dumps(sujo) and usuario not in json.dumps(sujo) and sujo["n"] == 1
 
     chamadas: list[tuple] = []
+    hosts = [["temu.com"]]
     resposta_login = [(200, {"uso_id": "u-1", "usuario": usuario, "senha": senha, "conta": "barbosa"})]
 
     def falso_node(perfil: str, modo: str, entrada: str | None = None) -> dict:
@@ -183,7 +316,7 @@ def _login() -> None:
         if modo == "olhar":
             return dict(form)
         dados = json.loads(entrada or "{}")
-        assert dados == {"usuario": usuario, "senha": senha, "hosts": ["temu.com"]}, "entrada do login.mjs"
+        assert dados == {"usuario": usuario, "senha": senha, "hosts": hosts[0]}, "entrada do login.mjs"
         return {"resultado": "pede_codigo", "host": "br.seller.temu.com", "detalhe": f"eco {senha}"}
 
     def falso_davinci(cfg: dict, rota: str, corpo: dict) -> tuple[int, dict]:
@@ -196,7 +329,7 @@ def _login() -> None:
     ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = falso_node, falso_davinci, lambda: {}, lambda: "olhar"
     try:
         # 10: plataforma fechada não olha a tela nem fala com o DaVinci
-        r = ll.logar("perfil-x", "70", "shopee")
+        r = ll.logar("perfil-x", "95", "amazon")
         assert r["resultado"] == "plataforma_fechada" and r["tentativa_gasta"] is False and not chamadas, r
         # 11: caminho inteiro. A senha vai só para o login.mjs; o resultado volta ao DaVinci
         r = ll.logar("perfil-x", "115", "Temu")
@@ -212,8 +345,7 @@ def _login() -> None:
         assert r["resultado"] == "ja_tentou_hoje" and ("node", "preencher") not in chamadas, (r, chamadas)
     finally:
         ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = guardado
-    # 15: o que o DaVinci ainda não conhece vai como `sem_campo`; todo resultado tem o que falta
-    assert ll.para_o_davinci("usuario_nao_cabe") == "sem_campo" and ll.para_o_davinci("entrou") == "entrou"
+    # 15: todo resultado em que a pessoa tem o que fazer diz o que falta
     assert "usuario_nao_cabe" in ll.RESULTADOS and "usuario_nao_cabe" in ll.O_QUE_FALTA
     # 16-17: a tela de login de QUALQUER plataforma fica guardada, sem nada além do que a página mostra
     import tempfile
@@ -236,6 +368,35 @@ def _login() -> None:
         resposta_login[0] = (200, {"uso_id": "u-2", "usuario": usuario, "senha": senha, "conta": "barbosa"})
         r = ll.logar("perfil-x", "115", "temu", dict(form))
         assert ("node", "olhar") not in chamadas and r["tentativa_gasta"] is True, (r, chamadas)
+        # 20: Shopee, TikTok e ML digitam (Marco, 15/12: "e ml tambem"), cada uma só no host dela,
+        # e o DaVinci fica sabendo o que a caixa de usuário da tela aceita
+        for pl, numero, host, lista, pede in (
+            ("shopee", "70", "accounts.shopee.com.br", ["shopee.com.br"], "qualquer"),
+            ("tiktok", "81", "seller-br.tiktok.com", ["tiktok.com"], "email"),
+            ("ml", "90", "www.mercadolivre.com.br", ["mercadolivre.com.br", "mercadolibre.com", "mercadolivre.com"], "qualquer"),
+        ):
+            chamadas.clear()
+            hosts[0] = lista
+            r = ll.logar("perfil-x", numero, pl, {**form, "host": host, "usuario_pede": pede})
+            assert r["tentativa_gasta"] is True and senha not in json.dumps(r), r
+            assert chamadas[0] == ("davinci", "login-loja", {"plataforma": pl, "perfil": numero, "tela_pede": pede}), chamadas
+        # 21: a loja lembrou a conta (só a caixa de senha): não diz nada sobre a caixa de usuário
+        chamadas.clear()
+        hosts[0] = ["tiktok.com"]
+        ll.logar("perfil-x", "81", "tiktok", {"ok": True, "host": "seller-br.tiktok.com", "tem_senha": True, "usuario_pede": "telefone"})
+        assert chamadas[0] == ("davinci", "login-loja", {"plataforma": "tiktok", "perfil": "81"}), chamadas
+        # 22: o DaVinci viu que o login do cadastro não cabe na tela: nada é digitado nem gasto
+        chamadas.clear()
+        resposta_login[0] = (409, {"detail": {"code": "login_nao_cabe", "cadastro_tem": "usuario"}})
+        r = ll.logar("perfil-x", "81", "tiktok", {**form, "host": "seller-br.tiktok.com", "usuario_pede": "telefone"})
+        assert r["resultado"] == "usuario_nao_cabe" and r["tentativa_gasta"] is False and r["usuario_pede"] == "telefone", r
+        assert "falta" in r and ("node", "preencher") not in chamadas, (r, chamadas)
+        # 23: o cadastro tem "sac@marca" (e-mail sem o fim): o DaVinci não entrega, nada é gasto
+        chamadas.clear()
+        resposta_login[0] = (409, {"detail": {"code": "loja_login_incompleto"}})
+        r = ll.logar("perfil-x", "70", "shopee", {**form, "host": "accounts.shopee.com.br", "usuario_pede": "qualquer"})
+        assert r["resultado"] == "cadastro_incompleto" and r["tentativa_gasta"] is False and "falta" in r, r
+        assert ("node", "preencher") not in chamadas, chamadas
     finally:
         ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = guardado
     # 13-14: depois do login, só volta à página de chamados se a loja deixou entrar

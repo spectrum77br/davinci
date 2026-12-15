@@ -320,14 +320,25 @@ function prIncluirAbrir(aoMudar=prRecarregar){
 const prLerPedido=numero=>prPedir('GET',`${PR_ROTA}/pedido?numero=${encodeURIComponent(numero)}`);
 
 // ─── O formulário único (15/12/2026) ─────────────────────────────────────────────────────────────
-// O Valor é digitado SEM sinal: quem diz se o dinheiro sai ou entra é o campo do lado (o sinal esquecido virava conta
-// a receber). Saindo, quem recebe e como pagar são obrigatórios; entrando, é a plataforma do pedido que paga. Quem tem
-// a conta (o Pedidos inteiro) pode escolher um fornecedor do cadastro; a equipe digita, e o DaVinci reaproveita o
-// CPF/CNPJ que já conhece. O Tipo (pessoa física ou jurídica) sai do tamanho do documento.
-const prFormNovo=()=>({sentido:'sai',valor:'',vencimento:prHoje(),observacoes:'',centro_custo_id:'',agente:'',nome:'',documento:'',forma_pagamento:'pix',chave_pix:'',banco:'',agencia:'',conta:''});
+// O SINAL do Valor diz o lado (Eduardo, 15/12/2026, sobre o campo "O dinheiro": "esse aqui sai porque e so colocar - 50
+// para pagar, e 50 quando e receber"). Com o menos, quem recebe e como pagar são obrigatórios; sem ele, é a plataforma
+// do pedido que paga. O menos esquecido viraria conta a receber: embaixo do Valor a tela diz na hora o que vai acontecer
+// e, com quem recebe preenchido, o valor sem o menos não é mandado. Quem tem a conta (o Pedidos inteiro) pode escolher
+// um fornecedor do cadastro; a equipe digita, e o DaVinci reaproveita o CPF/CNPJ que já conhece. O Tipo (pessoa física
+// ou jurídica) sai do tamanho do documento.
+const prFormNovo=()=>({valor:'',vencimento:prHoje(),observacoes:'',centro_custo_id:'',agente:'',nome:'',documento:'',forma_pagamento:'pix',chave_pix:'',banco:'',agencia:'',conta:''});
 const prTipoDoc=doc=>/^\d{0,11}$/.test(String(doc).replace(/[^0-9a-z]/gi,''))?'PF':'PJ';
 const PR_FORMAS=[{id:'pix',nome:'PIX'},{id:'transferencia',nome:'Transferência'}];
-const PR_SENTIDOS=[{id:'sai',nome:'Sai: pagar a alguém'},{id:'entra',nome:'Entra: a plataforma paga'}];
+// '' = ainda sem número; '-' = pagar; '+' = receber. Aceita "R$ -50", "- 50" e os traços que o celular troca pelo menos.
+const PR_MENOS='[-−–—‐‑]';
+const prValorLimpo=v=>String(v??'').replace(/r?\s*\$|\s/gi,'');
+const prSinal=v=>{const s=prValorLimpo(v);return !/\d/.test(s)?'':new RegExp(`^${PR_MENOS}`).test(s)?'-':'+';};
+// As palavras da coluna Contas ("Vai receber", em cima de "Quem recebe", parecia falar do cliente).
+const PR_SINAL_DICA={'':'-50 para pagar · 50 para receber','-':'A pagar','+':'A receber'},PR_SINAL_CLASSE={'':'','-':'is-paga','+':'is-recebe'};
+// Só o que está à vista na Forma de agora: o banco digitado antes de trocar para PIX não prende quem quer receber.
+const prTemQuem=f=>['agente','nome','documento',...(f.forma_pagamento==='pix'?['chave_pix']:['banco','agencia','conta'])].some(k=>String(f[k]??'').trim());
+// O lado à vista: "quem recebe" fica enquanto não há valor e também quando já foi preenchido (nada some digitado).
+const prLado=f=>prSinal(f.valor)==='+'&&!prTemQuem(f)?'receber':'pagar';
 const prPagamentoDe=f=>({tipo_pessoa:prTipoDoc(f.documento),documento:f.documento.trim(),forma_pagamento:f.forma_pagamento,...(f.forma_pagamento==='pix'?{chave_pix:f.chave_pix.trim()}:{banco:f.banco.trim(),agencia:f.agencia.trim(),conta:f.conta.trim()})});
 // O fornecedor do cadastro: com dados de pagamento, nada a digitar; sem eles, completa aqui.
 const prEscolhidoNoForm=c=>c.f.agente?(c.fornecedores||[]).find(x=>x.id===c.f.agente)||null:null;
@@ -341,10 +352,11 @@ const prOpcoesDoForm=c=>`<option value="">Digitar os dados de quem recebe</optio
 function prFormFalta(c,centros){
  const f=c.f,vazio=k=>!String(f[k]??'').trim(),falta=[];
  const pede=(k,nome)=>{if(vazio(k))falta.push([k,nome]);};
- pede('valor','Valor');pede('vencimento','Vencimento');
+ if(!prSinal(f.valor))falta.push(['valor','Valor']);
+ pede('vencimento','Vencimento');
  if(centros.length>1)pede('centro_custo_id','Centro de custo');
  pede('observacoes','Observações');
- if(f.sentido!=='sai')return falta;
+ if(prSinal(f.valor)==='+')return falta;
  const escolhido=prEscolhidoNoForm(c);
  if(escolhido?.com_dados_de_pagamento)return falta;
  if(!escolhido)pede('nome','Nome de quem recebe');
@@ -353,18 +365,37 @@ function prFormFalta(c,centros){
  return falta;
 }
 function prFormHtml(c,conta){
- const f=c.f,sai=f.sentido==='sai',centros=c.d.centros||[];
+ const f=c.f,centros=c.d.centros||[];
  const centro=centros.length>1?prCampo('Centro de custo *',prSelect('centro_custo_id',centros,f.centro_custo_id,'Escolha…')):prLido('Centro de custo',esc(centros[0]?.nome||pvDash));
- const reembolso=`<div class="pr-grade">${prCampo('O dinheiro *',prSelect('sentido',PR_SENTIDOS,f.sentido))}${prCampo('Valor *',prInput('valor',f.valor,'maxlength="30" inputmode="decimal" placeholder="50,00"'))}${prCampo('Vencimento *',`<input type="date" data-pr-campo="vencimento" value="${esc(f.vencimento)}">`)}${centro}${prCampo('Observações *',prInput('observacoes',f.observacoes,'maxlength="1000" placeholder="O motivo do reembolso"'),'','is-2')}</div>`;
- let quem='';
- if(!sai){
+ const reembolso=`<div class="pr-grade">${prCampo('Valor *',prInput('valor',f.valor,'maxlength="30" placeholder="-50,00"'),PR_SINAL_DICA[prSinal(f.valor)],PR_SINAL_CLASSE[prSinal(f.valor)])}${prCampo('Vencimento *',`<input type="date" data-pr-campo="vencimento" value="${esc(f.vencimento)}">`)}${centro}${prCampo('Observações *',prInput('observacoes',f.observacoes,'maxlength="1000" placeholder="O motivo do reembolso"'),'','is-3')}</div>`;
+ return `<fieldset class="pr-bloco" data-pr-bloco="incluir" ${c.busy?'disabled':''}><legend>Incluir reembolso</legend>${reembolso}<div class="pr-lado" data-pr-lado="${prLado(f)}">${prLadoHtml(c,conta)}</div></fieldset>`;
+}
+// Embaixo do reembolso: quem recebe (pagar) ou de quem é a conta a receber.
+function prLadoHtml(c,conta){
+ if(prLado(c.f)==='receber'){
   const de=c.d.pedido?.recebe_de;
-  quem=`<p class="pr-nota" data-pr-recebe>${de?`A conta vai para Contas › Receber, de ${esc(de)}.`:'A plataforma deste pedido não está em Cadastros › Financeiro › Cliente: o reembolso entra sem conta a receber.'}</p>`;
- }else{
-  const lista=conta?prCampo('Fornecedor',`<select data-pr-campo="agente" data-pr-cadastro>${prOpcoesDoForm(c)}</select>`,'','is-3'):'';
-  quem=`<p class="pr-grade-titulo">Quem recebe <small>vai para Contas › Pagar</small></p><div class="pr-grade">${lista}<div class="pr-quem" data-pr-quem>${prQuemHtml(c)}</div></div>`;
+  return `<p class="pr-nota" data-pr-recebe>${de?`A conta vai para Contas › Receber, de ${esc(de)}.`:'A plataforma deste pedido não está em Cadastros › Financeiro › Cliente: o reembolso entra sem conta a receber.'} Para pagar a alguém, ponha o menos no valor.</p>`;
  }
- return `<fieldset class="pr-bloco" data-pr-bloco="incluir" ${c.busy?'disabled':''}><legend>Incluir reembolso</legend>${reembolso}${quem}</fieldset>`;
+ const lista=conta?prCampo('Fornecedor',`<select data-pr-campo="agente" data-pr-cadastro>${prOpcoesDoForm(c)}</select>`,'','is-3'):'';
+ return `<p class="pr-grade-titulo">Quem recebe <small>vai para Contas › Pagar</small></p><div class="pr-grade">${lista}<div class="pr-quem" data-pr-quem>${prQuemHtml(c)}</div></div>`;
+}
+// Ao digitar o Valor: muda só a frase embaixo dele e, se o lado mudou, a parte de baixo. O campo em que a pessoa está
+// digitando é sempre o mesmo. O aviso vermelho de antes sai quando o sinal muda (menos o do envio sem resposta).
+function prValorMudou(c){
+ const campo=c.dialog.querySelector('[data-pr-campo="valor"]')?.parentElement,s=prSinal(c.f.valor);
+ if(campo&&campo.querySelector('small').textContent!==PR_SINAL_DICA[s]){
+  campo.querySelector('small').textContent=PR_SINAL_DICA[s];campo.classList.toggle('is-paga',s==='-');campo.classList.toggle('is-recebe',s==='+');
+  if(!c.incerto)prJanelaErro(c,'');
+ }
+ prLadoMudou(c);
+}
+// A parte de baixo no lado de agora; diz se trocou. Se o campo em uso sumiu com ela, o foco vai para o Valor.
+function prLadoMudou(c){
+ const el=c.dialog.querySelector('[data-pr-lado]'),lado=prLado(c.f);if(!el||el.dataset.prLado===lado)return false;
+ const usava=el.contains(document.activeElement);
+ el.dataset.prLado=lado;el.innerHTML=prLadoHtml(c,c.pode().conta);if(!c.incerto)prJanelaErro(c,'');
+ if(usava)c.dialog.querySelector('[data-pr-campo="valor"]')?.focus();
+ return true;
 }
 // Os campos que dependem do Fornecedor: ao trocar, só eles são redesenhados (o seletor fica no lugar, e digitar o nome
 // nele continua achando o certo).
@@ -376,17 +407,19 @@ function prQuemHtml(c){
 const PR_PAGAMENTO_VAZIO={chave_pix:'',banco:'',agencia:'',conta:''};
 // O que vai ao DaVinci; faltando algo, a janela diz tudo o que falta de uma vez e nada é mandado.
 function prFormCorpo(c){
- const f=c.f,sai=f.sentido==='sai',falta=prFormFalta(c,c.d.centros||[]);
+ const f=c.f,sinal=prSinal(f.valor),falta=prFormFalta(c,c.d.centros||[]);
  if(falta.length){prJanelaErro(c,`Falta preencher: ${falta.map(([,nome])=>nome).join(', ')}.`);c.dialog.querySelector(`[data-pr-campo="${falta[0][0]}"]`)?.focus();return null;}
- const digitado=f.valor.replace(/R\$|\s/g,''),menos=/^[-−–]/.test(digitado),valor=digitado.replace(/^[-−–+]/,'');
- if(!sai&&menos){prJanelaErro(c,'O valor está com menos, mas você escolheu que o dinheiro entra. Confira qual dos dois vale.');c.dialog.querySelector('[data-pr-campo="valor"]')?.focus();return null;}
+ const valor=prValorLimpo(f.valor).replace(new RegExp(`^(${PR_MENOS}|\\+)`),'');
+ if(sinal==='+'&&prTemQuem(f)){prJanelaErro(c,`O valor está sem o menos, mas quem recebe está preenchido. Para pagar, digite -${valor}. Para receber, apague os dados de quem recebe.`);c.dialog.querySelector('[data-pr-campo="valor"]')?.focus();return null;}
+ // A tela ainda mostrava quem recebe (apagado agora): mostra primeiro para onde vai, e só manda no outro clique.
+ if(prLadoMudou(c)){prJanelaErro(c,'Sem o menos, o valor é a receber. Se é isso mesmo, clique em Incluir de novo.');return null;}
  const conta={vencimento:f.vencimento};
- if(sai){
+ if(sinal==='-'){
   const escolhido=prEscolhidoNoForm(c);
   if(escolhido)conta.agente_id=escolhido.id;else conta.fornecedor_novo=f.nome.trim();
   if(!escolhido?.com_dados_de_pagamento)conta.pagamento=prPagamentoDe(f);
  }
- return {pedido:c.numero,situacao_id:null,valor:sai?`-${valor}`:valor,observacoes:f.observacoes.trim(),centro_custo_id:f.centro_custo_id||null,conta};
+ return {pedido:c.numero,situacao_id:null,valor:sinal==='-'?`-${valor}`:valor,observacoes:f.observacoes.trim(),centro_custo_id:f.centro_custo_id||null,conta};
 }
 // A lista do cadastro (só de quem tem a conta), lida uma vez por janela: serve ao formulário e à etapa "Gerar conta".
 function prLerFornecedores(c){
@@ -525,18 +558,23 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
    if(c.d&&!c.pode().editar)return `<button type="button" class="secondary" data-pr-cancelar ${off}>Fechar</button>`;
    return `<button type="button" class="secondary" data-pr-cancelar ${off}>Cancelar</button><button type="button" data-pr-ir ${c.busy||!c.d?'disabled':''}>${c.busy?'Incluindo…':'Incluir'}</button>`;
   },
-  digitou(t){if(c.gerar){c.gerar.digitou(t);return;}if(t.dataset?.prCampo)c.f[t.dataset.prCampo]=t.value;},
+  digitou(t){if(c.gerar){c.gerar.digitou(t);return;}const k=t.dataset?.prCampo;if(!k)return;c.f[k]=t.value;if(k==='valor')prValorMudou(c);},
   mudou(t){
    if(c.gerar){c.gerar.mudou(t);return;}
    const k=t.dataset?.prCampo;if(!k)return;
    c.f[k]=t.value;
+   if(k==='valor')prValorMudou(c);
    // O fornecedor sem dados de pagamento traz o documento do cadastro para completar. Trocar de pessoa apaga o resto: a
    // chave digitada para uma não pode ir no cadastro da outra.
    if(k==='agente'){
     Object.assign(c.f,PR_PAGAMENTO_VAZIO,{nome:'',documento:prEscolhidoNoForm(c)?.documento||''});if(!c.incerto)prJanelaErro(c,'');
     const quem=c.dialog.querySelector('[data-pr-quem]');if(quem)quem.innerHTML=prQuemHtml(c);
    }
-   if(k==='sentido'||k==='forma_pagamento'){if(!c.incerto)prJanelaErro(c,'');prJanelaDesenhar(c,`[data-pr-campo="${k}"]`);}
+   // Só os campos de quem recebe: a chave dá lugar ao banco (e volta), e o resto da janela não se mexe.
+   if(k==='forma_pagamento'){
+    if(!c.incerto)prJanelaErro(c,'');
+    const quem=c.dialog.querySelector('[data-pr-quem]');if(quem){quem.innerHTML=prQuemHtml(c);quem.querySelector('[data-pr-campo="forma_pagamento"]')?.focus();}
+   }else if(k!=='valor')prLadoMudou(c); // apagou quem recebe, com o valor sem o menos: é a receber
   },
   esc(){if(!c.estornar&&!c.gerar&&!c.conta)return false;c.estornar=null;c.gerar=null;c.conta=null;prJanelaErro(c,'');prJanelaDesenhar(c);return true;},
   async ler(lido=null){

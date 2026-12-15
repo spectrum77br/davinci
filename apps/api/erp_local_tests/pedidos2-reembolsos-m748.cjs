@@ -288,28 +288,29 @@ test('M-748 item 4 (15/12): + Incluir asks only the Pedido and opens the window 
 test('15/12: the single form — value, due date, reason and who receives (PIX or bank), all required at once; what is missing is said in one sentence and nothing is sent; DaVinci gets the reimbursement and the account in one call; its refusal keeps what was typed',async()=>{
  const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID}),d=e.d;
  const j=await e.pelaLista('2000016301250687');
- assert.deepEqual(e.rotulos(j),['O dinheiro *','Valor *','Vencimento *','Centro de custo','Observações *','Nome de quem recebe *','CPF ou CNPJ *','Forma *','Chave PIX *']);
+ assert.deepEqual(e.rotulos(j),['Valor *','Vencimento *','Centro de custo','Observações *','Nome de quem recebe *','CPF ou CNPJ *','Forma *','Chave PIX *']);
  assert.equal(e.campo(j,'agente'),null,'a equipe digita: sem a lista do cadastro');
- assert.equal(e.campo(j,'vencimento').value,e.w.__pr.hoje(),'hoje');assert.equal(e.campo(j,'sentido').value,'sai');
+ assert.equal(e.campo(j,'vencimento').value,e.w.__pr.hoje(),'hoje');assert.equal(e.campo(j,'sentido'),null,'o sinal do Valor decide');assert.doesNotMatch(j.textContent,/O dinheiro/);
+ assert.equal(e.campo(j,'valor').getAttribute('inputmode'),null,'o teclado de número do iPhone não tem o menos');
  assert.doesNotMatch(j.textContent,/Agora não|a janela pede a conta/);
  await e.ir(j);
  assert.equal(e.erro(j),'Falta preencher: Valor, Observações, Nome de quem recebe, CPF ou CNPJ, Chave PIX.');
  assert.equal(d.activeElement,e.campo(j,'valor'),'o foco no primeiro que falta');
- await e.poe(j,'valor','50,00');await e.poe(j,'observacoes',' veio quebrado ');await e.poe(j,'nome',' Cliente Exemplo ');await e.poe(j,'documento','529.982.247-25');
+ await e.poe(j,'valor','-50,00');await e.poe(j,'observacoes',' veio quebrado ');await e.poe(j,'nome',' Cliente Exemplo ');await e.poe(j,'documento','529.982.247-25');
  await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Chave PIX.');assert.equal(e.calls(ROTA,'POST').length,0);
  // Transferência: banco, agência e conta no lugar da chave; o resto digitado continua.
  await e.poe(j,'forma_pagamento','transferencia');
  assert.equal(e.erro(j),'');assert.deepEqual(e.rotulos(j).slice(-5),['CPF ou CNPJ *','Forma *','Banco *','Agência *','Conta *']);
- assert.deepEqual(['valor','observacoes','nome','documento'].map(k=>e.campo(j,k).value),['50,00',' veio quebrado ',' Cliente Exemplo ','529.982.247-25']);
+ assert.deepEqual(['valor','observacoes','nome','documento'].map(k=>e.campo(j,k).value),['-50,00',' veio quebrado ',' Cliente Exemplo ','529.982.247-25']);
  await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Banco, Agência, Conta.');
  await e.poe(j,'banco','Banco X');await e.poe(j,'agencia','0001');await e.poe(j,'conta','12345-6');await e.poe(j,'vencimento','2026-12-20');
  // A recusa do DaVinci fica na janela, com tudo o que foi digitado.
  e.r.incluir=[422,{detail:{code:'cpf_invalido',mensagem:'CPF inválido.'}}];await e.ir(j);
- assert.equal(e.erro(j),'CPF inválido.');assert.deepEqual(['valor','banco','conta','vencimento'].map(k=>e.campo(j,k).value),['50,00','Banco X','12345-6','2026-12-20']);
+ assert.equal(e.erro(j),'CPF inválido.');assert.deepEqual(['valor','banco','conta','vencimento'].map(k=>e.campo(j,k).value),['-50,00','Banco X','12345-6','2026-12-20']);
  e.r.incluir=null;const somas=e.calls(ROTA,'POST').length;await e.ir(j);
  assert.equal(e.calls(ROTA,'POST').length,somas+1);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',situacao_id:null,valor:'-50,00',observacoes:'veio quebrado',centro_custo_id:null,
-  conta:{vencimento:'2026-12-20',fornecedor_novo:'Cliente Exemplo',pagamento:{tipo_pessoa:'PF',documento:'529.982.247-25',forma_pagamento:'transferencia',banco:'Banco X',agencia:'0001',conta:'12345-6'}}},'uma chamada só, com o menos posto pela tela e o Tipo pelo tamanho do documento');
+  conta:{vencimento:'2026-12-20',fornecedor_novo:'Cliente Exemplo',pagamento:{tipo_pessoa:'PF',documento:'529.982.247-25',forma_pagamento:'transferencia',banco:'Banco X',agencia:'0001',conta:'12345-6'}}},'uma chamada só, com o Tipo pelo tamanho do documento');
  assert.equal(e.calls(`${ROTA}/${NOVO_ID(1)}/conta`).length,0);
  assert.equal(j.querySelector('[data-pr-feito]').textContent,'Reembolso incluído: R$ 50,00 em Contas › Pagar para Cliente Exemplo, vencimento 20/12/2026');
  assert.equal(j.querySelector('[data-pr-sub]').textContent,'2 reembolsos · o novo que não foi pago pode ser estornado');
@@ -325,31 +326,96 @@ test('15/12: the single form — value, due date, reason and who receives (PIX o
  const a=await setup({itens:so});assert.equal((await a.pelaLista('261130KQCTTCRB')).querySelector('[data-pr-sub]').textContent,'1 reembolso · para desfazer, estorne a conta antes');
 });
 
-test('15/12: the sign — the person says if the money goes out or comes in; a typed minus is accepted going out and questioned coming in; coming in there is no one to pay (the platform pays, or it goes in without an account); a CNPJ goes as company',async()=>{
+// 15/12/2026 (Eduardo, sobre o campo "O dinheiro"): "esse aqui sai porque e so colocar - 50 para pagar, e 50 quando e receber".
+test('15/12: the sign of the Valor decides — with the minus someone is paid (a CNPJ goes as company), without it the platform pays and there is no one to fill in; the window says which while typing, in the same field; a platform without a Cliente goes in without an account',async()=>{
  const e=await setup(),d=e.d;await e.entrar();
  await e.click('[data-pr-pedido="2000016301250687"]');
- const j=e.janela('pr-pedido');
- const pessoa=async doc=>{await e.poe(j,'observacoes','x');await e.poe(j,'nome','Oficina Nova');await e.poe(j,'documento',doc);await e.poe(j,'chave_pix','o@exemplo.com');};
- await e.poe(j,'valor','R$ -1.500,00');await pessoa('11.222.333/0001-81');await e.ir(j);
- let corpo=e.calls(ROTA,'POST').at(-1).body;assert.equal(corpo.valor,'-1.500,00');assert.equal(corpo.conta.pagamento.tipo_pessoa,'PJ');assert.equal(corpo.conta.pagamento.chave_pix,'o@exemplo.com');
- // Entra: some quem recebe; diz de quem é a conta a receber.
- await e.poe(j,'sentido','entra');
- assert.deepEqual(e.rotulos(j),['O dinheiro *','Valor *','Vencimento *','Centro de custo','Observações *']);
- assert.equal(j.querySelector('[data-pr-recebe]').textContent,'A conta vai para Contas › Receber, de Mercado Livre.');
- await e.poe(j,'valor','-30,00');await e.poe(j,'observacoes','a plataforma devolveu');await e.ir(j);
- assert.equal(e.erro(j),'O valor está com menos, mas você escolheu que o dinheiro entra. Confira qual dos dois vale.');
- const antes=e.calls(ROTA,'POST').length;await e.poe(j,'valor','30,00');await e.ir(j);
+ const j=e.janela('pr-pedido'),dica=()=>e.campo(j,'valor').closest('.pr-campo').querySelector('small').textContent,valor=e.campo(j,'valor');
+ assert.equal(dica(),'-50 para pagar · 50 para receber');assert.equal(valor.placeholder,'-50,00');assert.ok(e.campo(j,'nome'),'sem valor, quem recebe à vista');
+ // Só o menos ainda não é um valor; com o número, o lado aparece e o campo é o mesmo.
+ await e.poe(j,'valor','-');assert.equal(dica(),'-50 para pagar · 50 para receber');assert.ok(e.campo(j,'nome'));
+ await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Valor, Observações, Nome de quem recebe, CPF ou CNPJ, Chave PIX.');
+ const v=e.campo(j,'valor');
+ await e.poe(j,'valor','R$ -1.500,00');assert.equal(dica(),'A pagar');assert.ok(e.campo(j,'valor').closest('.pr-campo.is-paga'));
+ await e.poe(j,'observacoes','x');await e.poe(j,'nome','Oficina Nova');await e.poe(j,'documento','11.222.333/0001-81');await e.poe(j,'chave_pix','o@exemplo.com');await e.ir(j);
+ const corpo=e.calls(ROTA,'POST').at(-1).body;assert.equal(corpo.valor,'-1.500,00');assert.equal(corpo.conta.pagamento.tipo_pessoa,'PJ');assert.equal(corpo.conta.pagamento.chave_pix,'o@exemplo.com');
+ assert.equal(dica(),'-50 para pagar · 50 para receber','o formulário volta ao começo');assert.ok(e.campo(j,'nome'));
+ // Sem o menos: some quem recebe; diz de quem é a conta a receber e como pagar.
+ const w=e.campo(j,'valor');w.focus();await e.poe(j,'valor','30,00');
+ assert.equal(dica(),'A receber');assert.ok(w.closest('.pr-campo.is-recebe:not(.is-paga)'));assert.equal(e.campo(j,'valor'),w,'o mesmo campo');assert.equal(d.activeElement,w);
+ assert.deepEqual(e.rotulos(j),['Valor *','Vencimento *','Centro de custo','Observações *']);
+ assert.equal(j.querySelector('[data-pr-recebe]').textContent,'A conta vai para Contas › Receber, de Mercado Livre. Para pagar a alguém, ponha o menos no valor.');
+ // Pôr e tirar o menos troca o lado sem perder o resto; a lista do cadastro volta com as opções.
+ await e.poe(j,'observacoes','a plataforma devolveu');
+ await e.poe(j,'valor','-30,00');assert.equal(j.querySelector('[data-pr-recebe]'),null);assert.equal(e.campo(j,'agente').options.length,3);
+ await e.poe(j,'valor','30,00');assert.equal(e.campo(j,'observacoes').value,'a plataforma devolveu');
+ const antes=e.calls(ROTA,'POST').length;await e.ir(j);
  assert.equal(e.calls(ROTA,'POST').length,antes+1);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',situacao_id:null,valor:'30,00',observacoes:'a plataforma devolveu',centro_custo_id:null,conta:{vencimento:e.w.__pr.hoje()}});
  assert.match(j.querySelector('[data-pr-feito]').textContent,/^Reembolso incluído: R\$ 30,00 em Contas › Receber para Mercado Livre/);
- assert.equal(e.campo(j,'sentido').value,'sai','o formulário volta ao começo');
  await e.click(j.querySelector('[data-pr-cancelar]'));
  // A plataforma sem Cliente no cadastro: a tela avisa antes e a resposta diz depois.
  e.r.doPedido.recebe_de=null;await e.click('[data-pr-pedido="261130KQCTTCRB"]');
- const s=e.janela('pr-pedido');await e.poe(s,'sentido','entra');
- assert.match(s.querySelector('[data-pr-recebe]').textContent,/o reembolso entra sem conta a receber\.$/);
- await e.poe(s,'valor','5');await e.poe(s,'observacoes','x');await e.ir(s);
+ const s=e.janela('pr-pedido');await e.poe(s,'valor','5');
+ assert.match(s.querySelector('[data-pr-recebe]').textContent,/o reembolso entra sem conta a receber\. Para pagar a alguém, ponha o menos no valor\.$/);
+ await e.poe(s,'observacoes','x');await e.ir(s);
  assert.match(s.querySelector('[data-pr-feito]').textContent,/^Reembolso incluído sem conta a receber/);
+});
+
+test('15/12: the forgotten minus — with who receives filled in, a value without it is not sent and nothing typed disappears; the dash a phone types in place of the minus is the minus; cleared, it goes in as money to receive',async()=>{
+ const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID});
+ const j=await e.pelaLista('2000016301250687'),n=()=>e.calls(ROTA,'POST').length;
+ const quem=async()=>{await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','c@exemplo.com');};
+ await quem();await e.poe(j,'observacoes','x');await e.poe(j,'valor','50,00');
+ assert.equal(e.campo(j,'chave_pix').value,'c@exemplo.com','quem recebe continua à vista');
+ await e.ir(j);
+ assert.equal(n(),0);assert.equal(e.erro(j),'O valor está sem o menos, mas quem recebe está preenchido. Para pagar, digite -50,00. Para receber, apague os dados de quem recebe.');
+ assert.equal(e.d.activeElement,e.campo(j,'valor'));
+ // Posto o menos, o aviso sai na hora.
+ await e.poe(j,'valor','-50,00');assert.equal(e.erro(j),'');assert.equal(n(),0);
+ for(const [k,digitado] of ['–50,00','- 50,00','−50,00','r $ ‑ 50,00'].entries()){
+  if(k){await quem();await e.poe(j,'observacoes','x');}
+  await e.poe(j,'valor',digitado);await e.ir(j);
+  assert.equal(n(),k+1,digitado);assert.equal(e.calls(ROTA,'POST').at(-1).body.valor,'-50,00',digitado);assert.equal(e.calls(ROTA,'POST').at(-1).body.conta.fornecedor_novo,'Cliente Exemplo');
+ }
+ // Era mesmo para receber: ao sair do campo apagado, a tela já diz para onde vai, e aí envia sem quem recebe.
+ const apaga=async k=>{await e.poe(j,k,'');const el=e.campo(j,k);if(el)await e.change(el);};
+ await quem();await e.poe(j,'observacoes','x');await e.poe(j,'valor','+50');await e.ir(j);assert.equal(n(),4);assert.match(e.erro(j),/sem o menos/);
+ for(const k of ['nome','documento'])await apaga(k);
+ assert.ok(e.campo(j,'chave_pix'),'ainda falta apagar a chave');e.campo(j,'chave_pix').focus();await apaga('chave_pix');
+ assert.match(j.querySelector('[data-pr-recebe]').textContent,/^A conta vai para Contas › Receber/);assert.doesNotMatch(j.querySelector('[data-pr-bloco]').textContent,/Contas › Pagar/);
+ assert.equal(e.erro(j),'');assert.equal(e.d.activeElement,e.campo(j,'valor'),'o campo em uso sumiu: o foco vai para o Valor');
+ await e.ir(j);assert.equal(n(),5);const b=e.calls(ROTA,'POST').at(-1).body;assert.equal(b.valor,'50');assert.deepEqual(Object.keys(b.conta),['vencimento']);
+ // Apagado e Enter sem sair do campo: a tela ainda mostrava quem recebe; primeiro diz, e só o outro clique manda.
+ await e.poe(j,'nome','Maria');await e.poe(j,'observacoes','x');await e.poe(j,'valor','50');await e.poe(j,'nome','');assert.ok(e.campo(j,'nome'));
+ await e.ir(j);assert.equal(n(),5);assert.equal(e.erro(j),'Sem o menos, o valor é a receber. Se é isso mesmo, clique em Incluir de novo.');assert.ok(j.querySelector('[data-pr-recebe]'));
+ await e.ir(j);assert.equal(n(),6);assert.equal(e.calls(ROTA,'POST').at(-1).body.valor,'50');
+});
+
+test('15/12: the forgotten minus, field by field — any one of who receives holds the send, in PIX and in bank, and so does a supplier of the registry; changing the Forma keeps the block and the focus, and the bank typed before going back to PIX does not hold',async()=>{
+ const um=async(me,campos,forma)=>{
+  const e=await setup(me);let j;
+  if(me.me)j=await e.pelaLista('2000016301250687');else{await e.entrar();await e.click('[data-pr-pedido="2000016301250687"]');j=e.janela('pr-pedido');}
+  if(forma){await e.poe(j,'forma_pagamento',forma);assert.equal(e.d.activeElement,e.campo(j,'forma_pagamento'));}
+  for(const [k,v] of campos)await e.poe(j,k,v);
+  await e.poe(j,'observacoes','x');await e.poe(j,'valor','50');await e.ir(j);
+  assert.equal(e.calls(ROTA,'POST').length,0,campos.join());assert.match(e.erro(j),/^O valor está sem o menos, mas quem recebe está preenchido\. Para pagar, digite -50\./,campos.join());
+  return [e,j];
+ };
+ const equipe={me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID};
+ for(const c of [['nome','Maria'],['documento','529.982.247-25'],['chave_pix','c@exemplo.com']])await um(equipe,[c]);
+ for(const c of [['banco','Banco X'],['agencia','0001'],['conta','12345-6']])await um(equipe,[c],'transferencia');
+ // O fornecedor do cadastro: com os dados prontos e sem eles.
+ for(const f of ['f-1','f-2']){
+  const [e,j]=await um({},[['agente',f]]);
+  // De volta a "Digitar os dados de quem recebe": nada mais a pagar, e a tela diz que é a receber antes de enviar.
+  await e.poe(j,'agente','');assert.ok(j.querySelector('[data-pr-recebe]'));assert.equal(e.campo(j,'agente'),null);assert.equal(e.erro(j),'');
+ }
+ const [e,j]=await um(equipe,[['banco','Banco X']],'transferencia');
+ await e.poe(j,'forma_pagamento','pix');assert.ok(e.campo(j,'chave_pix'),'o bloco fica');assert.equal(e.d.activeElement,e.campo(j,'forma_pagamento'));
+ await e.ir(j);assert.equal(e.calls(ROTA,'POST').length,0);assert.ok(j.querySelector('[data-pr-recebe]'));
+ await e.ir(j);assert.equal(e.calls(ROTA,'POST').length,1);assert.equal(e.calls(ROTA,'POST')[0].body.valor,'50');
+ assert.match(realCss,/\.pr-campo\.is-paga small\{font-weight:600;color:rgb\(220,38,38\)\}/);assert.match(realCss,/\.pr-campo\.is-recebe small\{font-weight:600;color:rgb\(22,163,74\)\}/);
 });
 
 test('15/12: whoever has the account also picks a supplier of the registry in the same form — with payment data there is nothing else to type, without them it completes; the list arriving late does not take the place of who is typing',async()=>{
@@ -359,7 +425,7 @@ test('15/12: whoever has the account also picks a supplier of the registry in th
  assert.equal(e.calls(`${ROTA}/fornecedores`,'GET').length,1);
  assert.deepEqual([...e.campo(j,'agente').children].map(o=>o.tagName==='OPTGROUP'?[o.label,[...o.children].map(x=>x.textContent)]:o.textContent),
   ['Digitar os dados de quem recebe',['Com dados de pagamento',['Oficina Silva']],['Sem dados de pagamento: completar',['Zé do Frete']]]);
- await e.poe(j,'valor','80');await e.poe(j,'observacoes','conserto');
+ await e.poe(j,'valor','-80');await e.poe(j,'observacoes','conserto');
  await e.poe(j,'agente','f-1');
  assert.deepEqual(e.rotulos(j).slice(-1),['Fornecedor']);assert.equal(j.querySelector('[data-pr-do-cadastro]').textContent,'Os dados de pagamento são os do cadastro.');
  await e.poe(j,'agente','f-2');
@@ -368,14 +434,14 @@ test('15/12: whoever has the account also picks a supplier of the registry in th
  await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','ze@exemplo.com');await e.ir(j);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body.conta,{vencimento:e.w.__pr.hoje(),agente_id:'f-2',pagamento:{tipo_pessoa:'PF',documento:'529.982.247-25',forma_pagamento:'pix',chave_pix:'ze@exemplo.com'}});
  assert.equal(e.calls(`${ROTA}/fornecedores`,'GET').length,2,'o cadastro lido de novo');assert.equal(e.campo(j,'agente').value,'');
- await e.poe(j,'valor','10');await e.poe(j,'observacoes','x');await e.poe(j,'agente','f-1');await e.ir(j);
+ await e.poe(j,'valor','-10');await e.poe(j,'observacoes','x');await e.poe(j,'agente','f-1');await e.ir(j);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body.conta,{vencimento:e.w.__pr.hoje(),agente_id:'f-1'});
  await e.click(j.querySelector('[data-pr-cancelar]'));
  // A lista que chega depois só troca as opções: o campo em que a pessoa está digitando é o mesmo.
  let soltar;const real=e.w.fetch;e.w.fetch=(u,o)=>String(u).endsWith('/fornecedores')?new Promise(r=>{soltar=()=>r(real(u,o));}):real(u,o);
  await e.click('[data-pr-pedido="2000016301250687"]');
  const k=e.janela('pr-pedido'),valor=e.campo(k,'valor');assert.equal(e.campo(k,'agente').options.length,1);
- await e.type(valor,'12');soltar();await settle();
+ await e.type(valor,'-12');soltar();await settle();
  assert.equal(e.campo(k,'agente').options.length,3);assert.equal(e.campo(k,'valor'),valor,'o mesmo campo');assert.equal(d.activeElement,valor);
 });
 
@@ -389,7 +455,7 @@ test('15/12 review: the door of the teams — with the Controle de Estoque the R
  await e.click(b);const i=e.janela('pr-incluir');assert.ok(i);
  await e.type(e.campo(i,'pedido'),'2000016301250687');await e.ir(i);
  const j=e.janela('pr-pedido');assert.ok(e.campo(j,'chave_pix'));
- await e.poe(j,'valor','12');await e.poe(j,'observacoes','x');await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','c@exemplo.com');await e.ir(j);
+ await e.poe(j,'valor','-12');await e.poe(j,'observacoes','x');await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','c@exemplo.com');await e.ir(j);
  assert.match(j.querySelector('[data-pr-feito]').textContent,/^Reembolso incluído: R\$ 12,00/);assert.equal(e.calls(ROTA,'POST').length,1);
  assert.deepEqual(plain(e.w.__pr.barrados()),[]);assert.ok(d.getElementById('pv-bar'),'continua na lista de Pedidos');
  const vazio=async me=>{const x=await setup(me);if(x.d.querySelector('[data-pv-subaba="pedidos"]'))await x.click('[data-pv-subaba="pedidos"]');assert.ok(x.d.getElementById('pv-bar'));return x.d.querySelector('[data-pv-reembolso-incluir]');};
@@ -402,17 +468,17 @@ test('15/12 review: the answer lost on the way — the window says it may have b
  const e=await setup();await e.entrar();await e.click('[data-pr-pedido="2000016301250687"]');
  const j=e.janela('pr-pedido'),chaves=[],real=e.w.fetch;let cai=null;
  e.w.fetch=async(u,o)=>{const post=String(u).endsWith(ROTA)&&o?.method==='POST';if(post)chaves.push(o.headers['Idempotency-Key']);if(post&&cai==='rede')throw new Error('rede');if(post&&cai)return {ok:false,status:cai,json:async()=>({})};return real(u,o);};
- const preenche=async()=>{await e.poe(j,'valor','50');await e.poe(j,'observacoes','x');await e.poe(j,'agente','f-1');};
+ const preenche=async()=>{await e.poe(j,'valor','-50');await e.poe(j,'observacoes','x');await e.poe(j,'agente','f-1');};
  await preenche();
  cai='rede';await e.ir(j);assert.equal(e.erro(j),'Pode ter sido gravado: repita o MESMO envio para conferir (nada é lançado duas vezes).');
- cai=502;await e.ir(j);assert.match(e.erro(j),/^Pode ter sido gravado/);assert.equal(e.campo(j,'valor').value,'50');
+ cai=502;await e.ir(j);assert.match(e.erro(j),/^Pode ter sido gravado/);assert.equal(e.campo(j,'valor').value,'-50');
  cai=null;await e.ir(j);assert.equal(chaves.length,3);assert.ok(chaves[0]);assert.equal(new Set(chaves).size,1,'a mesma chave nas três');
  await preenche();await e.ir(j);assert.equal(chaves.length,4);assert.notEqual(chaves[3],chaves[0],'de propósito, é outro');
  // A recusa solta a chave: corrigido, é outro envio.
  await preenche();e.r.incluir=[422,{detail:{code:'x',mensagem:'Não.'}}];await e.ir(j);assert.equal(e.erro(j),'Não.');e.r.incluir=null;await e.ir(j);assert.notEqual(chaves[5],chaves[4]);
  await e.click(j.querySelector('[data-pr-cancelar]'));
  e.r.doPedido.recebe_de=null;await e.click('[data-pr-pedido="261130KQCTTCRB"]');
- const k=e.janela('pr-pedido');await e.poe(k,'sentido','entra');await e.poe(k,'valor','5');await e.poe(k,'observacoes','x');await e.ir(k);
+ const k=e.janela('pr-pedido');await e.poe(k,'valor','5');await e.poe(k,'observacoes','x');await e.ir(k);
  assert.equal(chaves.length,7);assert.ok(chaves[6]);
 });
 
@@ -427,11 +493,11 @@ test('15/12 second review: without an answer, the window and the list behind rea
   await real(u,o);throw new Error('rede');
  };
  const antes=linhas(),lidas=lista();
- await e.poe(j,'agente','f-1');await e.poe(j,'valor','50');await e.poe(j,'observacoes','x');
+ await e.poe(j,'agente','f-1');await e.poe(j,'valor','-50');await e.poe(j,'observacoes','x');
  cai=true;await e.ir(j);
  assert.equal(travado,true,'enviando, os campos ficam travados');assert.equal(j.querySelector('[data-pr-bloco="incluir"]').disabled,false);
  assert.match(e.erro(j),/^Pode ter sido gravado/);assert.equal(linhas(),antes+1,'a linha gravada aparece na janela');assert.equal(lista(),lidas+1,'e a lista de trás é relida');
- assert.equal(e.campo(j,'valor').value,'50','o que foi digitado fica');
+ assert.equal(e.campo(j,'valor').value,'-50','o que foi digitado fica');
  // O quadro do Estoque limpa o sessionStorage: o mesmo envio continua com a mesma chave.
  e.w.sessionStorage.clear();await e.ir(j);assert.equal(chaves.length,2);assert.equal(chaves[1],chaves[0]);
  // Mudou algo: o aviso fica, e o 1º clique só mostra a lista de agora.
@@ -450,7 +516,7 @@ test('15/12 second review: the supplier completed in the step "Gerar conta" is n
  e.r.fornecedores.find(f=>f.id==='f-2').com_dados_de_pagamento=true;await e.ir(j);
  assert.equal(e.campo(j,'agente').value,'f-2');assert.ok(j.querySelector('[data-pr-do-cadastro]'));assert.equal(e.campo(j,'chave_pix'),null);
  const real=e.w.fetch;let cai='/fornecedores';e.w.fetch=async(u,o)=>{if(cai&&String(u).includes(cai))throw new Error('rede');return real(u,o);};
- await e.poe(j,'valor','7');await e.poe(j,'observacoes','x');await e.ir(j);
+ await e.poe(j,'valor','-7');await e.poe(j,'observacoes','x');await e.ir(j);
  await e.poe(j,'agente','f-1');assert.ok(j.querySelector('[data-pr-do-cadastro]'),'a lista de antes continua valendo');
  cai='/reembolsos/pedido';await e.click(j.querySelector('[data-pr-estornar-um="r9"]'));await e.ir(j);
  assert.equal(j.querySelector('[data-pr-feito]').textContent,'Reembolso estornado.');
@@ -470,10 +536,10 @@ test('15/12 review: changing who receives clears the key of the other one, in th
  e.r.fornecedores.push({id:'f-3',nome:'Ana Frete',tipo_pessoa:'PF',documento:'11144477735',com_dados_de_pagamento:false});
  await e.click('[data-pr-pedido="2000016301250687"]');
  const j=e.janela('pr-pedido'),sel=e.campo(j,'agente');
- await e.poe(j,'valor','7');await e.poe(j,'observacoes','x');await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'chave_pix','c@exemplo.com');
+ await e.poe(j,'valor','-7');await e.poe(j,'observacoes','x');await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'chave_pix','c@exemplo.com');
  await e.poe(j,'agente','f-2');assert.equal(e.campo(j,'chave_pix').value,'');
  await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','ze@exemplo.com');
- await e.poe(j,'agente','f-3');assert.equal(e.campo(j,'agente'),sel,'o mesmo campo');assert.deepEqual(['valor','documento','chave_pix'].map(k=>e.campo(j,k).value),['7','11144477735','']);
+ await e.poe(j,'agente','f-3');assert.equal(e.campo(j,'agente'),sel,'o mesmo campo');assert.deepEqual(['valor','documento','chave_pix'].map(k=>e.campo(j,k).value),['-7','11144477735','']);
  await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Chave PIX.');
  await e.poe(j,'agente','');assert.deepEqual(['nome','documento','chave_pix'].map(k=>e.campo(j,k).value),['','','']);
  // A etapa "Gerar conta" de um reembolso de antes: o mesmo cuidado; a lista é lida de novo depois de cada conta.
@@ -484,7 +550,7 @@ test('15/12 review: changing who receives clears the key of the other one, in th
  await e.poe(j,'f.chave_pix','ana@exemplo.com');await e.ir(j);assert.equal(lidas(),2);
  // Gravou e a releitura caiu.
  const real=e.w.fetch;e.w.fetch=async(u,o)=>{if(String(u).includes('/reembolsos/pedido'))throw new Error('rede');return real(u,o);};
- await e.poe(j,'valor','7');await e.poe(j,'observacoes','x');await e.poe(j,'agente','f-1');await e.ir(j);
+ await e.poe(j,'valor','-7');await e.poe(j,'observacoes','x');await e.poe(j,'agente','f-1');await e.ir(j);
  assert.match(j.querySelector('[data-pr-feito]').textContent,/^Reembolso incluído: R\$ 7,00/);
  assert.equal(j.querySelector('[data-pr-corpo] [role="alert"]').textContent,'Não consegui reler a lista agora: feche e abra de novo.');
  assert.equal(j.querySelector('[data-pr-ir]').disabled,true);
@@ -700,13 +766,13 @@ test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "�
  assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>{const b=tr.children[2].querySelector('button.pv-link');return b?Object.keys(b.dataset)[0]:'';}),['prGerarUm','prContaUm','','']);
  const bloco=j.querySelector('[data-pr-bloco="incluir"]');
  assert.equal(bloco.querySelector('legend').textContent,'Incluir reembolso');
- assert.deepEqual([...bloco.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['O dinheiro *','Valor *','Vencimento *','Centro de custo','Observações *','Fornecedor','Nome de quem recebe *','CPF ou CNPJ *','Forma *','Chave PIX *'],'14/12: sem o campo Situação; 15/12: com a conta');
+ assert.deepEqual([...bloco.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Valor *','Vencimento *','Centro de custo','Observações *','Fornecedor','Nome de quem recebe *','CPF ou CNPJ *','Forma *','Chave PIX *'],'14/12: sem o campo Situação; 15/12: com a conta');
  assert.equal(bloco.querySelector('[data-pr-campo="situacao"]'),null);
  assert.equal(bloco.querySelector('.is-lido output').textContent,'Mala','um centro só: só mostra');
  assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Incluir']);
  // Incluir pela janela: grava no pedido clicado, a janela lê de novo e a soma da página também.
  const somas=e.calls('/api/pedidos-venda/reembolso').length;
- await e.poe(j,'sentido','entra');await e.poe(j,'valor','10,00');await e.poe(j,'observacoes','x');await e.ir(j);
+ await e.poe(j,'valor','10,00');await e.poe(j,'observacoes','x');await e.ir(j);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',situacao_id:null,valor:'10,00',observacoes:'x',centro_custo_id:null,conta:{vencimento:e.w.__pr.hoje()}});
  // Incluído (15/12/2026): o reembolso já entra com a conta; a janela fica na lista do pedido, sem outra etapa.
  assert.equal(e.janela('pr-pedido'),j,'a janela fica');assert.equal(e.calls(`${ROTA}/n1/conta`).length,0);

@@ -190,6 +190,7 @@ from app.services.excluir_varios import MOTIVO_FALHA as MOTIVO_FALHA_LOTE
 from app.services.excluir_varios import MOTIVO_LIMITE as MOTIVO_LIMITE_LOTE
 from app.services.excluir_varios import conferir_varios, id_uuid
 from app.services.excluir_varios import motivo_de as motivo_do_lote
+from app.services.mail_atendimento.enderecos import endereco_do_cadastro
 from app.services.plataformas import plataformas_do_cadastro
 from app.services.texto_html import limpar_html
 from app.worker_pool import get_arq_ui_pool
@@ -5041,7 +5042,8 @@ async def agent_parecidos(
 # Login de loja para o Gerente de Chamados (Marco, 15/12/2026: "daria pra ele logar nas contas
 # pegando os dados da loja no davinci" / "Sim, faz"). Começa pela Temu, que derruba a sessão todo
 # dia; outra plataforma entra aqui depois de provada. Só o cérebro com este nome recebe senha.
-_LOGIN_PLATAFORMAS = frozenset({"temu"})
+# Marco, 15/12/2026: "e as outras contas q pedir ja vai chamar esse ngc pra logar" / "e ml tambem".
+_LOGIN_PLATAFORMAS = frozenset({"temu", "shopee", "tiktok", "ml"})
 _LOGIN_CEREBROS = frozenset({"gerente de chamados"})
 _LOGIN_FUSO = ZoneInfo("America/Sao_Paulo")
 # Palavra do nome da conta que é só a plataforma ("TikTok Poofy" e "poofy" são a mesma loja).
@@ -5056,6 +5058,25 @@ def _conta_plana(nome: str | None) -> str:
     return sem or plano
 
 
+def _login_tipo(valor: str) -> str:
+    """E-mail, telefone ou nome de usuário? (a mesma conta que a ferramenta do gerente faz)."""
+    if "@" in valor:
+        return "email"
+    return "telefone" if re.fullmatch(r"\+?[\d\s().-]{8,}", valor) else "usuario"
+
+
+def _login_da_loja(valor: str | None) -> str:
+    """O login do cadastro como a loja espera. Marco, 15/12/2026: "vc ta botando o @tuta.com no
+    final das contas de lojas pq falo q era so 1 login mas tdas la sao email". A tela Lojas guarda
+    quase sempre só a parte antes do @ ("21max"): vira "21max@tuta.com", a mesma decisão do
+    atendimento por e-mail (08/10/2026). Telefone fica como está. "sac@marca", sem o fim do
+    domínio, não dá para completar: devolve ""."""
+    valor = (valor or "").strip()
+    if not valor or _login_tipo(valor) == "telefone":
+        return valor
+    return endereco_do_cadastro(valor)
+
+
 @agent_router.post("/login-loja", response_model=AgentLoginLojaOut)
 async def agent_login_loja(
     body: AgentLoginLojaIn,
@@ -5066,7 +5087,8 @@ async def agent_login_loja(
     """Entrega ao Gerente de Chamados o usuário e a senha de UMA loja (os da tela Lojas), para a
     ferramenta dele refazer a sessão que caiu no perfil do AdsPower. Freios, todos aqui no
     servidor: só o cérebro do gerente; só plataforma liberada; a loja tem de ter chamado aberto;
-    uma entrega por loja por dia; cada entrega fica em `chamado_login_usos` (sem a senha)."""
+    uma entrega por loja por dia; cada entrega fica em `chamado_login_usos` (sem a senha). O
+    usuário sai como e-mail (`_login_da_loja`); `tela_pede` é o que a ferramenta viu na tela."""
     dono = _so_cadastrado(cerebro)
     if (dono.nome or "").strip().lower() not in _LOGIN_CEREBROS:
         raise HTTPException(403, detail={"code": "login_so_do_gerente"})
@@ -5100,9 +5122,20 @@ async def agent_login_loja(
     if len(lojas) > 1:
         raise HTTPException(409, detail={"code": "loja_ambigua", "lojas": len(lojas)})
     loja = lojas[0]
-    usuario = (loja.email or "").strip()
-    if not usuario or not loja.password_enc:
+    if not (loja.email or "").strip() or not loja.password_enc:
         raise HTTPException(404, detail={"code": "loja_sem_login"})
+    usuario = _login_da_loja(loja.email)
+    if not usuario:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "loja_login_incompleto",
+                "message": (
+                    "O login do cadastro da loja é um e-mail sem o fim do domínio (sac@marca): "
+                    "completar na tela Lojas."
+                ),
+            },
+        )
     contas_abertas = (
         (
             await session.execute(
