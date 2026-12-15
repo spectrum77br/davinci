@@ -23,6 +23,9 @@ mesmo escopo por equipe (`_conversa_ou_404`):
   POST /api/atendimento/adspower/aberto         registra quem abriu qual perfil
        do AdsPower e quando (o DaVinci não fala com o AdsPower: quem abre é o
        navegador de quem clicou, na API local do computador dele).
+  POST /api/atendimento/transcrever             o microfone da conversa (M-891,
+       14/12/2026): o áudio (multipart `audio`, até 1 MB) vira texto pelo Whisper da
+       Groq (`transcricao.py`). Não lê nem grava conversa; o áudio não é guardado.
 
 Registro no `main.py`: `app.include_router(atendimento_painel_router.router)`
 (o integrador encaixa; ver as pendências da frente C).
@@ -52,6 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.models import User
 from app.routers.atendimento import (
+    _contar_na_janela,
     _conversa_ou_404,
     _exigir_quem_responde_o_site,
     _mensagem_out,
@@ -70,8 +74,18 @@ from app.schemas.atendimento_painel import (
     NotaIn,
     NotaOut,
     PainelOut,
+    TranscricaoOut,
 )
-from app.services.atendimento import danfe, enviar, foto, instagram, painel, sites_pessoa, video
+from app.services.atendimento import (
+    danfe,
+    enviar,
+    foto,
+    instagram,
+    painel,
+    sites_pessoa,
+    transcricao,
+    video,
+)
 from app.services.atendimento.constantes import (
     PLATAFORMA_SITE,
     PLATAFORMA_WHATSAPP,
@@ -448,3 +462,36 @@ async def adspower_aberto(
         codigo=body.codigo,
     )
     return AdsPowerAbertoOut(registrado=True, perfil=perfil)
+
+
+@router.post("/transcrever", response_model=TranscricaoOut)
+async def transcrever_audio(
+    user: Annotated[User, Depends(_responde)],
+    audio: Annotated[UploadFile, File()],
+) -> TranscricaoOut:
+    """O áudio do microfone da conversa vira texto (M-891, 14/12/2026).
+
+    Para quem responde; a tela põe o texto na caixa de resposta, onde está o
+    cursor — nada sai daqui para o comprador. Recusas `{code, detail}`: 409
+    `transcricao_desligada`, 422 `audio_grande`/`audio_invalido`/`audio_sem_fala`,
+    429 `transcricao_limite` e 502 `transcricao_falhou`. O áudio e o texto não vão
+    para o log.
+    """
+    try:
+        if not transcricao.disponivel():
+            raise transcricao.TranscricaoRecusada(transcricao.TRANSCRICAO_DESLIGADA)
+        # Um byte a mais que o teto basta para recusar o grande sem ler o resto.
+        dados = await audio.read(transcricao.MAX_BYTES_AUDIO + 1)
+        transcricao.conferir(dados)
+        # Só o que vai mesmo à Groq conta no teto da pessoa.
+        try:
+            quantas = await _contar_na_janela(f"atd:transcrever:pessoa:{user.id}")
+        except Exception as e:  # noqa: BLE001
+            # Sem o contador não há como segurar a rajada (cada áudio é pago): melhor não ir.
+            logger.warning("atendimento_transcricao_contador_falhou", err=type(e).__name__)
+            raise transcricao.TranscricaoRecusada(transcricao.TRANSCRICAO_FALHOU) from e
+        if quantas > transcricao.LIMITE_POR_MINUTO:
+            raise transcricao.TranscricaoRecusada(transcricao.TRANSCRICAO_LIMITE)
+        return TranscricaoOut(texto=await transcricao.transcrever(dados))
+    except transcricao.TranscricaoRecusada as e:
+        raise HTTPException(e.status, detail={"code": e.code, "detail": e.detail}) from e

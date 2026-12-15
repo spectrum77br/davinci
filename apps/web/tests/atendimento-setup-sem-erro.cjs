@@ -160,7 +160,7 @@ const tela = (rel) => fs.readFileSync(path.resolve(__dirname, '../components', r
   assert.equal(r.ok, true, `o setup do AtendimentoConversa quebrou: ${r.erro?.stack || r.erro}`)
   // Chegou ao fim: o que o template usa, inclusive o que vem depois do modoCaixa.
   // 17/11/2026: o `irParaCitada` (o clique no bloco da mensagem citada) também.
-  for (const n of ['modoCaixa', 'naoPrecisaNoRodape', 'naoPrecisaComBalao', 'balaoNaoPrecisa', 'detalhe', 'irParaCitada']) {
+  for (const n of ['modoCaixa', 'naoPrecisaNoRodape', 'naoPrecisaComBalao', 'balaoNaoPrecisa', 'detalhe', 'irParaCitada', 'mostraMicrofone', 'ditado', 'alternarDitado']) {
     assert.ok(n in r.ligacoes, `AtendimentoConversa: ${n} não chegou ao template`)
   }
 }

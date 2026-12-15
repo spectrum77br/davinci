@@ -248,6 +248,7 @@ from app.services.atendimento import (
     robo,
     separa_email,
     sites_pessoa,
+    transcricao,
     zap_entrada,
 )
 from app.services.atendimento import brinde as brinde_svc
@@ -468,6 +469,9 @@ ROTAS_DE_QUEM_RESPONDE = frozenset(
         # admin: quem paga pode não estar na lista de quem mexe na caixa).
         ("POST", "/api/atendimento/conversas/{conversa_id}/reembolsos"),
         ("POST", "/api/atendimento/reembolsos/{refund_id}/aprovar"),
+        # O microfone da conversa (M-891, 14/12/2026): só transcreve o que a pessoa
+        # falou para a caixa de resposta dela — não lê nem grava conversa nenhuma.
+        ("POST", "/api/atendimento/transcrever"),
     }
 )
 
@@ -2640,6 +2644,7 @@ async def resumo(
             humano_ativa=s.atendimento_leitura_ativa and s.atendimento_humano_ativa,
             humano_modos=list(modos_humano) if modos_humano is not None else None,
             agente_disponivel=agente_config.chave_do_agente(s) is not None,
+            transcricao_disponivel=transcricao.disponivel(s),
             # Zap (19/10/2026): o EFETIVO — com a chave geral junto (a leitura
             # precisa de `atendimento_leitura_ativa`; o envio, do freio único).
             zap_leitura_ativa=s.atendimento_leitura_ativa and s.atendimento_zap_leitura_ativa,

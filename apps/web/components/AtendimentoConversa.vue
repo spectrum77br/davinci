@@ -298,6 +298,7 @@ import {
   Lock,
   MailX,
   MessageSquareText,
+  Mic,
   RotateCcw,
   ShieldCheck,
   ShoppingCart,
@@ -3136,6 +3137,152 @@ const modoCaixa = ref<'responder' | 'nota'>('responder')
 // hora (16/11/2026 — antes dele, o setup quebrava com "Cannot access
 // 'modoCaixa' before initialization" e a conversa não abria).
 watch(naoPrecisaComBalao, (v) => { if (!v) balaoNaoPrecisa.value = false })
+
+// ─── microfone (M-891, 14/12/2026) ──────────────────────────────────────────
+// O dono: "pegar o áudio e transformar ele em escrita, com um botão de
+// microfone". Grava no navegador; ao Parar, o servidor transcreve
+// (POST /api/atendimento/transcrever, que não guarda o áudio) e o texto entra
+// onde está o cursor, sem trocar nem apagar nada. Nada é enviado sozinho.
+// AQUI, depois do `modoCaixa`: os watch abaixo leem tudo isto na hora.
+const LIMITE_DITADO_MS = 120_000
+const ditado = ref<'parado' | 'gravando' | 'transcrevendo'>('parado')
+// Só no navegador (e só em https): no servidor não há como saber.
+const navegadorGrava = ref(false)
+onMounted(() => {
+  navegadorGrava.value = typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+})
+// Com a aba de outra conversa na frente, a caixa (e o Parar) são dela.
+const mostraMicrofone = computed(() =>
+  props.ativa !== false && props.canEdit && !observacao.value && podeDigitar.value
+  && modoCaixa.value === 'responder' && !respondePorOutra.value
+  && props.flags?.transcricao_disponivel === true && navegadorGrava.value)
+// Muda a cada gravação e a cada descarte: o que chegar de uma vez anterior
+// (o microfone liberado tarde, a resposta do servidor) não entra em caixa nenhuma.
+let vezDoDitado = 0
+let pedindoMicrofone = false
+let gravador: MediaRecorder | null = null
+let fimDoDitado: ReturnType<typeof setTimeout> | null = null
+// O texto que chegou com a caixa presa num envio: entra quando ela soltar.
+let ditadoNaEspera: string | null = null
+
+function avisarMicrofone(erro: string) {
+  if (erro === 'NotAllowedError' || erro === 'SecurityError') toasts.error('O microfone está bloqueado', 'Libere o microfone no cadeado, ao lado do endereço do site, e clique de novo.')
+  else if (erro === 'NotFoundError' || erro === 'OverconstrainedError') toasts.error('Não achei um microfone', 'Ligue um microfone neste aparelho e clique de novo.')
+  else toasts.error('Não consegui usar o microfone', 'Veja se outro programa está usando o microfone e clique de novo.')
+}
+function soltarMicrofone(som: MediaStream) {
+  for (const faixa of som.getTracks()) faixa.stop()
+}
+function contarLimiteDoDitado() {
+  fimDoDitado = setTimeout(() => {
+    toasts.info('O microfone parou nos 2 minutos', 'O que você falou entra na caixa. Para continuar, clique no microfone de novo.')
+    pararDitado()
+  }, LIMITE_DITADO_MS)
+}
+async function gravarDitado() {
+  const vez = ++vezDoDitado
+  pedindoMicrofone = true
+  let som: MediaStream
+  try {
+    som = await navigator.mediaDevices.getUserMedia({ audio: true })
+  } catch (e: any) {
+    if (vez !== vezDoDitado) return
+    pedindoMicrofone = false
+    avisarMicrofone(e?.name || '')
+    return
+  }
+  if (vez !== vezDoDitado) return soltarMicrofone(som)
+  pedindoMicrofone = false
+  try {
+    // Chrome/Edge/Firefox gravam webm; o Safari, mp4.
+    const tipo = ['audio/webm', 'audio/mp4', 'audio/ogg'].find((x) => MediaRecorder.isTypeSupported(x))
+    const g = new MediaRecorder(som, { ...(tipo ? { mimeType: tipo } : {}), audioBitsPerSecond: 32_000 })
+    const pedacos: Blob[] = []
+    g.ondataavailable = (e) => { if (e.data?.size) pedacos.push(e.data) }
+    // Também quando o microfone cai sozinho: vale o que foi gravado.
+    g.onstop = () => {
+      soltarMicrofone(som)
+      if (vez !== vezDoDitado) return
+      gravador = null
+      void transcreverDitado(vez, new Blob(pedacos, { type: g.mimeType || tipo || 'audio/webm' }))
+    }
+    g.start()
+    gravador = g
+  } catch {
+    soltarMicrofone(som)
+    avisarMicrofone('')
+    return
+  }
+  ditado.value = 'gravando'
+  contarLimiteDoDitado()
+}
+async function transcreverDitado(vez: number, som: Blob) {
+  if (fimDoDitado) clearTimeout(fimDoDitado)
+  ditado.value = 'transcrevendo'
+  if (!som.size) return porDitado('')
+  const fd = new FormData()
+  fd.append('audio', som, `ditado.${/mp4/.test(som.type) ? 'mp4' : /ogg/.test(som.type) ? 'ogg' : 'webm'}`)
+  try {
+    const r = await api<{ texto: string }>('/api/atendimento/transcrever', { method: 'POST', body: fd })
+    if (vez === vezDoDitado) porDitado(r?.texto || '')
+  } catch (e: any) {
+    if (vez !== vezDoDitado) return
+    ditado.value = 'parado'
+    const er = erroDaApi(e, 'Não consegui transcrever o áudio')
+    toasts.error(er.texto, er.motivos)
+  }
+}
+// O texto ditado entra no cursor. Com um trecho selecionado, entra depois dele.
+function porDitado(t: string) {
+  const fala = t.trim()
+  if (fala && caixaPresa.value) {
+    ditadoNaEspera = fala
+    return
+  }
+  ditadoNaEspera = null
+  ditado.value = 'parado'
+  if (!fala) {
+    toasts.warning('Não ouvi fala no áudio.')
+    return
+  }
+  const onde = caixa.value?.selectionEnd ?? texto.value.length
+  const antes = texto.value.slice(0, onde)
+  const depois = texto.value.slice(onde)
+  // Só o espaço que falta para não colar na palavra vizinha.
+  const parte = `${/\S$/.test(antes) ? ' ' : ''}${fala}${/^[^\s.,;:!?)]/.test(depois) ? ' ' : ''}`
+  texto.value = antes + parte + depois
+  nextTick(() => {
+    caixa.value?.focus()
+    caixa.value?.setSelectionRange(onde + parte.length, onde + parte.length)
+  })
+}
+// `descartar`: o que foi falado vai fora (trocou de conversa, a caixa sumiu).
+function pararDitado(descartar = false) {
+  if (!descartar && ditado.value !== 'gravando') return
+  if (fimDoDitado) clearTimeout(fimDoDitado)
+  fimDoDitado = null
+  if (descartar) {
+    vezDoDitado++
+    pedindoMicrofone = false
+    ditadoNaEspera = null
+  }
+  ditado.value = descartar ? 'parado' : 'transcrevendo'
+  const g = gravador
+  gravador = null
+  if (!g) return
+  if (g.state !== 'inactive') g.stop()
+  soltarMicrofone(g.stream)
+}
+function alternarDitado() {
+  if (ditado.value === 'gravando') return pararDitado()
+  if (ditado.value !== 'parado' || pedindoMicrofone || caixaPresa.value) return
+  return gravarDitado()
+}
+watch(() => props.conversaId, () => pararDitado(true))
+watch(mostraMicrofone, (v) => { if (!v) pararDitado(true) })
+watch(caixaPresa, (v) => { if (!v && ditadoNaEspera) porDitado(ditadoNaEspera) })
+onBeforeUnmount(() => pararDitado(true))
+
 // Reclamação do ML (28/10/2026): para quem a caixa escreve. Só os destinos que
 // o ML libera agora; segue a aba de mensagens quando a pessoa troca de aba
 // (Mediador → mediador, Reclamação → comprador) e fica no que ela escolheu
@@ -5040,6 +5187,24 @@ watch(() => props.conversaId, (novo, velho) => {
                   <span class="ml-1 sm:hidden">Não precisa</span>
                   <span class="ml-1 hidden sm:inline">Não precisa de resposta</span>
                 </template>
+              </Button>
+              <!-- M-891: o microfone que escreve. O texto entra no cursor ao Parar; nada é enviado. -->
+              <Button
+                v-if="mostraMicrofone"
+                size="sm"
+                variant="outline"
+                :class="ditado === 'parado' ? 'h-8 w-8 p-0' : ditado === 'gravando' ? 'h-8 border-red-500/40 bg-red-500/10 px-2 text-xs text-red-700 hover:bg-red-500/20 hover:text-red-700 dark:text-red-300 dark:hover:text-red-300' : 'h-8 px-2 text-xs'"
+                :disabled="(ditado === 'parado' && caixaPresa) || ditado === 'transcrevendo'"
+                :title="ditado === 'parado' ? 'Microfone' : ditado === 'gravando' ? 'Parar' : 'Transcrevendo…'"
+                :aria-label="ditado === 'parado' ? 'Microfone' : ditado === 'gravando' ? 'Parar' : 'Transcrevendo…'"
+                data-microfone
+                @click="alternarDitado()"
+              >
+                <Mic v-if="ditado === 'parado'" class="size-4" aria-hidden="true" />
+                <template v-else-if="ditado === 'gravando'">
+                  <span class="mr-1 size-2 animate-pulse rounded-full bg-red-600" aria-hidden="true" /><Mic class="mr-1 size-3.5" aria-hidden="true" />Parar
+                </template>
+                <template v-else><Loader2 class="mr-1 size-3.5 animate-spin" aria-hidden="true" />Transcrevendo…</template>
               </Button>
               <Button
                 v-if="!observacao"

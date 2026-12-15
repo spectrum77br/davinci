@@ -229,6 +229,7 @@ function ctxDaLinha(extra = {}) {
     balaoNaoPrecisa: false, acao: null, tituloNaoPrecisa: L.TITULO_NAO_PRECISA, naoPrecisaSoAqui: () => {},
     amazon: { semResposta: null, caso: null }, naoPrecisaComLink: () => {}, naoPrecisaDoRodape: () => {},
     podeEnviar: true, incertos: new Map(), conversaId: 'c1', enviar: () => {}, caixaPresa: false,
+    mostraMicrofone: false, ditado: 'parado', alternarDitado: () => {},
     conversa: { id: 'c1', plataforma: 'shopee', canal: 'chat', sem_resposta_necessaria: false },
     ...extra,
   }
@@ -251,6 +252,35 @@ function ctxDaLinha(extra = {}) {
   {
     const h = await renderizarLinha(ctxDaLinha({ caixaPresa: true }))
     assert.match(h, /<button[^>]*data-enviar-resposta[^>]*>\s*<i data-icone="Loader2"[^>]*><\/i>\s*Enviar\s*<\/button>/)
+  }
+  // M-891 (14/12/2026): o microfone, entre o "Não precisa" e o Enviar.
+  {
+    const semMic = await renderizarLinha(ctxDaLinha())
+    assert.doesNotMatch(semMic, /data-microfone/, 'sem o servidor que transcreve (ou sem como gravar), sem o botão')
+    const h = await renderizarLinha(ctxDaLinha({ mostraMicrofone: true }))
+    const iB = h.indexOf('data-nao-precisa')
+    const iM = h.indexOf('data-microfone')
+    const iE = h.indexOf('data-enviar-resposta')
+    assert.ok(iB > 0 && iB < iM && iM < iE, 'na tela: "Não precisa", microfone, Enviar')
+    assert.equal((h.match(/ml-auto/g) || []).length, 1, 'o ml-auto é só do grupo')
+    assert.doesNotMatch(h, /data-icone="Send"/)
+    const botaoDoMic = (html) => html.match(/<button[^>]*data-microfone[^>]*>([\s\S]*?)<\/button>/)
+    const [parado, dentro] = botaoDoMic(h)
+    assert.match(parado, /class="h-8 w-8 p-0"/)
+    assert.match(parado, /title="Microfone"/)
+    assert.match(parado, /aria-label="Microfone"/)
+    assert.doesNotMatch(parado, /\sdisabled/)
+    assert.match(dentro, /^\s*<i data-icone="Mic"[^>]*><\/i>\s*$/, 'parado: só o ícone')
+    // A caixa presa num envio: apagado. Gravando, o Parar continua valendo.
+    assert.match(botaoDoMic(await renderizarLinha(ctxDaLinha({ mostraMicrofone: true, caixaPresa: true })))[0], /\sdisabled/)
+    const [gravando, naGravacao] = botaoDoMic(await renderizarLinha(ctxDaLinha({ mostraMicrofone: true, ditado: 'gravando', caixaPresa: true })))
+    assert.doesNotMatch(gravando, /\sdisabled/)
+    assert.match(gravando, /title="Parar"/)
+    for (const c of ['h-8', 'px-2', 'text-xs', 'border-red-500/40', 'bg-red-500/10', 'text-red-700', 'dark:text-red-300']) assert.ok(gravando.includes(c), c)
+    assert.match(naGravacao, /rounded-full bg-red-600[^>]*><\/span>\s*<i data-icone="Mic"[^>]*><\/i>\s*Parar/)
+    const [indo, naEspera] = botaoDoMic(await renderizarLinha(ctxDaLinha({ mostraMicrofone: true, ditado: 'transcrevendo' })))
+    assert.match(indo, /\sdisabled/)
+    assert.match(naEspera, /<i data-icone="Loader2"[^>]*><\/i>\s*Transcrevendo…/)
   }
   // Marcada: vira o desfazer.
   {

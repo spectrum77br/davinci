@@ -436,6 +436,12 @@ class NotaOut(BaseModel):
     mensagem: MensagemOut
 
 
+class TranscricaoOut(BaseModel):
+    """O que se ouviu no áudio do microfone (M-891). Só o texto: nada fica guardado."""
+
+    texto: str
+
+
 class AdsPowerAbertoIn(BaseModel):
     """O que a tela conta depois de chamar a API local do AdsPower."""
 
