@@ -1675,9 +1675,10 @@ def e_pergunta(texto: str | None) -> bool:
 
 
 # ── O brinde do pedido não pago (o dono, 05/11/2026) ───────────────────────
-# 3 h depois de um pedido criado e não pago, a oferta: AirTag para celular,
-# chaveiro exclusivo para mala. Quem finaliza ganha o item no MESMO pedido do
-# Bling: desde 07/12/2026 o sistema põe sozinho (`services/atendimento/brinde_auto.py`);
+# 3 h depois de um pedido criado e não pago, a oferta: um brinde pelo valor do pedido e
+# pelo centro de custo da conta (M-881, 14/12/2026: `automacoes_catalogo.BRINDE_FAIXAS`;
+# antes, AirTag para celular e chaveiro para mala). Quem finaliza ganha o item no MESMO
+# pedido do Bling: desde 07/12/2026 o sistema põe sozinho (`services/atendimento/brinde_auto.py`);
 # o botão do Comunicador (`services/atendimento/brinde.py`) fica de reserva.
 AUTOMACOES_BRINDE = frozenset({"shopee_nao_pago_brinde", "tiktok_nao_pago_brinde"})
 # De 09/11 a 07/12/2026 ia um lembrete (sem brinde) às 3 h e o brinde às 20 h; em 07/12 o
@@ -1687,10 +1688,25 @@ AUTOMACOES_NAO_PAGO_AVISO = AUTOMACOES_BRINDE | {
     "shopee_nao_pago_lembrete",
     "tiktok_nao_pago_lembrete",
 }
-# O SKU base de cada brinde. O AirTag tem lotes (a019.cd/.ci/.pi/.ra/.sa/.sp) e
-# sai do lote do item vendido; `a019.us` e `a075.us` são capas de iPhone, outro
-# produto: `.us` nunca é lote de brinde.
-BRINDE_SKU = {"airtag": "a019", "chaveiro": "a075"}
+# O SKU base de cada brinde. Fora o chaveiro, todos têm lotes (a019.cd/.ci/.pi/.ra/.sa/.sp)
+# e saem do lote do item vendido; `a019.us` e `a075.us` são capas de iPhone, outro
+# produto: `.us` nunca é lote de brinde. "airtag" e "chaveiro" são as chaves de antes da
+# M-881: a oferta antiga e `atendimento_brindes.tipo` seguem valendo.
+BRINDE_SKU = {
+    "airtag": "a019",
+    "chaveiro": "a075",
+    "case": "a018",
+    "fone": "a003",
+    "relogio": "a004",
+}
+# O nome de cada brinde na tela, em Pedidos e na promessa guardada (M-881).
+BRINDE_ROTULOS = {
+    "airtag": "Uranyx Tag",
+    "chaveiro": "Chaveiro charlots",
+    "case": "Uranyx Case",
+    "fone": "Uranyx Fone bluetooth",
+    "relogio": "Uranyx Relógio",
+}
 # O valor da linha do brinde no pedido do Bling (R$): falta o contador confirmar.
 BRINDE_VALOR_NF = 0.01
 # Quantas horas o pedido pago com brinde prometido fica fora da fila da NF,

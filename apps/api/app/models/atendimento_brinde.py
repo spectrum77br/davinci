@@ -1,7 +1,7 @@
 """O brinde do pedido não pago: o que aconteceu com ele (migration 0455, 05/11/2026).
 
 O dono, 05/11/2026: 3 h depois de um pedido criado e não finalizado, a oferta
-(celular ganha AirTag, mala ganha chaveiro); se a pessoa comprar, um botão no
+(o brinde pela faixa do valor, desde a M-881); se a pessoa comprar, um botão no
 Comunicador põe o brinde no pedido. Quem tem o brinde prometido é a linha
 `enviado` do motor em `atendimento_automacao_registros` (`AUTOMACOES_BRINDE`):
 esta tabela SÓ NASCE quando alguém age ou quando o prazo vence, uma linha por
@@ -59,7 +59,7 @@ class AtendimentoBrinde(Base, TimestampMixin):
     )
     # O nº na plataforma (o `numeroloja` do Bling), não o nº do Bling.
     pedido: Mapped[str] = mapped_column(String(64), nullable=False)
-    # "airtag" | "chaveiro" (`constantes.BRINDE_SKU`).
+    # A chave em `constantes.BRINDE_SKU`: "airtag", "chaveiro", "case", "fone" ou "relogio".
     tipo: Mapped[str | None] = mapped_column(String(16), nullable=True)
     sku: Mapped[str | None] = mapped_column(String(64), nullable=True)
     estado: Mapped[str] = mapped_column(String(16), nullable=False)

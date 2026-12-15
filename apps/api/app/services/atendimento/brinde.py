@@ -119,6 +119,7 @@ from app.services.atendimento.automacoes_catalogo import ESTADOS_OFERTA_BRINDE, 
 from app.services.atendimento.constantes import (
     AUTOMACOES_BRINDE,
     AUTOMACOES_NAO_PAGO_AVISO,
+    BRINDE_ROTULOS,
     BRINDE_SEGURA_NF_H,
     BRINDE_SKU,
     BRINDE_VALOR_NF,
@@ -151,7 +152,7 @@ ORIGEM_MARGEM = "atendimento_brinde"
 PINO_APROVADO = "Aprovado"
 PINOS_EM_ANALISE = frozenset({"Pendente", "Reprovado"})
 
-ROTULOS = {"airtag": "AirTag", "chaveiro": "chaveiro"}
+ROTULOS = BRINDE_ROTULOS
 # Sem pessoa (`user=None`, o brinde automático): o nome nas notas, em Pedidos e no log.
 NOME_ROBO = "Sistema"
 # A origem gravada em `pedido_alteracoes.dados` da linha do brinde em Pedidos.
@@ -265,7 +266,7 @@ def _prazo() -> timedelta:
 
 
 def familia_do_sku(sku: str | None) -> str | None:
-    """ "airtag", "chaveiro" ou None: o SKU é do brinde? `.us` nunca é. PURA."""
+    """A chave em `BRINDE_SKU` ("airtag", "fone"…) ou None: é um brinde? `.us` nunca é. PURA."""
     limpo = (sku or "").strip().lower()
     for tipo, base in BRINDE_SKU.items():
         if limpo == base:
@@ -298,7 +299,7 @@ def lote_do_vendido(skus: Iterable[str | None]) -> str | None:
 def skus_candidatos(tipo: str, lote: str | None) -> list[str]:
     """Na ordem: o lote do item vendido, depois o CD. O chaveiro não tem lote. PURA."""
     base = BRINDE_SKU[tipo]
-    if tipo != "airtag":
+    if tipo == "chaveiro":
         return [base]
     nomes = [f"{base}.{lote}"] if lote and lote != LOTE_PROIBIDO else []
     reserva = f"{base}.{LOTE_RESERVA}"
@@ -577,10 +578,17 @@ async def _espelho(session: AsyncSession, pedido: str) -> _Espelho | None:
 async def _tipo_do_pedido(
     session: AsyncSession, integration_id: UUID, pedido: str, itens: list[dict[str, Any]]
 ) -> str | None:
-    """Pelo `itens_resumo` do índice (o que a oferta leu). O índice não tem TikTok:
+    """O que foi PROMETIDO na oferta (`registros.brinde`, M-881), sem recalcular: o valor e os
+    centros da conta podem ter mudado entre a mensagem e o pagamento.
 
-    sem a linha lá, pelos nomes dos itens no espelho, sem o próprio brinde.
+    A oferta de antes da M-881 não tem a promessa: pelo `itens_resumo` do índice (o que ela
+    leu). O índice não tem TikTok: sem a linha lá, pelos nomes dos itens no espelho, sem o
+    próprio brinde.
     """
+    oferta = await _oferta(session, integration_id, pedido)
+    promessa = oferta.brinde if oferta is not None else None
+    if isinstance(promessa, Mapping) and (prometido := familia_do_sku(promessa.get("codigo"))):
+        return prometido
     resumo = await session.scalar(
         select(AtendimentoPedidoComprador.itens_resumo).where(
             AtendimentoPedidoComprador.integration_id == integration_id,
@@ -1429,19 +1437,13 @@ async def expirar_vencidos(session: AsyncSession) -> int:
                 if linha is not None and linha.estado != INCERTO:
                     continue
                 era_incerto = linha is not None
-                resumo = await session.scalar(
-                    select(AtendimentoPedidoComprador.itens_resumo).where(
-                        AtendimentoPedidoComprador.integration_id == x.integration_id,
-                        AtendimentoPedidoComprador.pedido == x.pedido,
-                    )
-                )
                 await _gravar(
                     session,
                     linha,
                     integration_id=x.integration_id,
                     pedido=x.pedido,
                     estado=EXPIRADO,
-                    tipo=brinde_do_resumo(resumo),
+                    tipo=await _tipo_do_pedido(session, x.integration_id, x.pedido, []),
                     bling_id=int(x.bling_id) if x.bling_id else None,
                     erro=linha.erro if linha is not None else None,
                 )

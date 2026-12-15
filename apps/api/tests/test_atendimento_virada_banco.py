@@ -536,6 +536,11 @@ def test_a_oferta_do_brinde_so_trava_a_resposta_que_fala_do_brinde():
     assert ia.brinde_nao_trava(r("Você pode cancelar pelo próprio pedido, em Minhas Compras."))
     assert not ia.brinde_nao_trava(r("O brinde vai junto com o seu celular."))
     assert not ia.brinde_nao_trava(r("A AirTag de presente segue no pedido."))
+    # M-881: o brinde também é case, fone ou relógio.
+    assert not ia.brinde_nao_trava(r("O fone não acompanha o aparelho."))
+    assert not ia.brinde_nao_trava(r("O relógio é vendido separadamente."))
+    assert not ia.brinde_nao_trava(r("A case não vem na caixa."))
+    assert not ia.brinde_nao_trava(r("A Uranyx Tag vai junto."))
     # Fora da virada (sem a régua), como antes: trava.
     assert not ia.brinde_nao_trava(r("Pode cancelar pelo app.", {"modo": "auto"}))
     assert not ia.brinde_nao_trava(None)

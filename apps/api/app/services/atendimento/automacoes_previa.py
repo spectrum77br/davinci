@@ -40,7 +40,7 @@ from app.models import (
     AtendimentoConversa,
     AtendimentoMensagem,
 )
-from app.services.atendimento import automacoes, automacoes_comparar
+from app.services.atendimento import automacoes, automacoes_comparar, brinde_centro
 from app.services.atendimento import automacoes_catalogo as cat
 from app.services.atendimento.constantes import AUTOR_CLIENTE, ORIGEM_EXTERNO, ORIGEM_SISTEMA
 
@@ -227,14 +227,14 @@ async def _valores(
     aut: cat.Automacao,
     nome_loja: str | None,
 ) -> dict[str, str]:
-    """As lacunas próprias: o cupom do "carrinho" (a faixa do valor) e o brinde (o item)."""
+    """As lacunas próprias: o cupom do "carrinho" e o brinde (a faixa do valor dos dois)."""
     if not (set(aut.lacunas) & {"valor_cupom", "brinde_oferta"}) or not x.pedido:
         return {}
+    if "brinde_oferta" in aut.lacunas:
+        tipo, promessa = await brinde_centro.promessa_ou_conta(session, x)
+        return {"brinde_oferta": cat.texto_da_oferta(tipo, promessa["fim"])} if tipo else {}
     indice = await automacoes._compradores_do_pedido(session, [(x.integration_id, x.pedido)])
     idx = indice.get((x.integration_id, x.pedido))
-    if "brinde_oferta" in aut.lacunas:
-        oferta = cat.BRINDE_OFERTA.get(cat.brinde_do_resumo(idx[4]) if idx else None)
-        return {"brinde_oferta": oferta} if oferta else {}
     valor = cat.valor_cupom(nome_loja, idx[3] if idx else None)
     return {"valor_cupom": str(valor)} if valor is not None else {}
 
