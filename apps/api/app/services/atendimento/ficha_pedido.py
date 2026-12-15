@@ -428,6 +428,8 @@ async def _nao_pago(session: AsyncSession, conversa: AtendimentoConversa) -> dic
 
 # O estoque é a última coisa da ficha, e a única que espera o ERP com o resto já pronto.
 ESPERA_DO_ESTOQUE_S = 5.0
+# As leituras que passaram do tempo e seguem até o fim (a tarefa sem referência seria recolhida).
+_ESTOQUE_EM_SEGUNDO_PLANO: set[asyncio.Task] = set()
 
 
 class _SoltaACadaLeitura(AsyncSession):
@@ -446,20 +448,28 @@ class _SoltaACadaLeitura(AsyncSession):
     async def scalars(self, *args: Any, **kw: Any) -> Any:
         return (await self.execute(*args, **kw)).scalars()
 
+    async def flush(self, *args: Any, **kw: Any) -> None:  # o token que a conta do Bling renovou
+        await self.commit()
+
     def begin_nested(self) -> Any:  # nada a desfazer: sem SAVEPOINT, que seguraria a conexão
         return nullcontext()
 
 
 async def _estoque_da_ficha(p: pedido_alteracoes.PedidoNoSistema) -> dict[str, Any]:
     """O "estoque N" de cada produto, em até `ESPERA_DO_ESTOQUE_S`. Passou disso: os dois None (a
-    tela não mostra o estoque). Numa sessão própria: o corte no meio não atinge a de quem chama."""
+    tela não mostra o estoque) e a leitura termina sozinha, numa sessão própria. Nunca é cortada:
+    fora do Ligado, a conta fala com o Bling, e cortar a renovação do token no meio perderia o
+    token novo (o velho já não vale) e trancaria a conta."""
 
     async def ler() -> dict[str, Any]:
         async with _SoltaACadaLeitura(db.engine, expire_on_commit=False) as propria:
             return await pedido_alteracoes._estoque_para_a_tela(propria, p)
 
+    tarefa = asyncio.create_task(ler())
+    _ESTOQUE_EM_SEGUNDO_PLANO.add(tarefa)
+    tarefa.add_done_callback(_ESTOQUE_EM_SEGUNDO_PLANO.discard)
     try:
-        return await asyncio.wait_for(ler(), ESPERA_DO_ESTOQUE_S)
+        return await asyncio.wait_for(asyncio.shield(tarefa), ESPERA_DO_ESTOQUE_S)
     except TimeoutError:
         logger.info("ficha_pedido.estoque_demorou", numero=p.numero)
         return {i["sku"]: {"disponivel": None, "falta": None} for i in p.itens}

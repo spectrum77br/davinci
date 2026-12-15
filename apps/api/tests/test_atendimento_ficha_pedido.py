@@ -22,7 +22,6 @@ import asyncio
 import base64
 import importlib.util
 import json
-import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -689,13 +688,16 @@ async def test_o_estoque_lento_nao_segura_a_conexao(client, erp, caixa, liberado
 async def test_o_estoque_que_nao_responde_nao_segura_a_ficha(
     client, erp, caixa, liberado, monkeypatch
 ):
+    """A ficha sai sem o estoque, e a leitura segue até o fim (cortada no meio da renovação do
+    token do Bling, a conta ficaria trancada)."""
     c = await da_shopee(caixa)
     monkeypatch.setattr(ficha_pedido, "ESPERA_DO_ESTOQUE_S", 0.2)
-    with EstoqueLento(monkeypatch, 3) as estoque:
-        inicio = time.monotonic()
+    with EstoqueLento(monkeypatch, 2) as estoque:
         f = await ler(client, c)
-        assert time.monotonic() - inicio < 2.5
-        assert estoque.em_uso == set() and estoque.na_ida == []
+        assert estoque.em_uso == set() and estoque.na_ida == []  # o ERP nem respondeu ainda
+        await asyncio.gather(*ficha_pedido._ESTOQUE_EM_SEGUNDO_PLANO)
+        assert estoque.na_ida == [("saldo-lojas", 0, 0), ("conferencia", 0, 0)]
+        assert estoque.em_uso == set() and not ficha_pedido._ESTOQUE_EM_SEGUNDO_PLANO
     assert f["estoque"] == {EstoqueLento.KIT: {"disponivel": None, "falta": None}}
     assert f["estado"] == "ficha" and f["pode_alterar"] is True and f["produtos"]
 
