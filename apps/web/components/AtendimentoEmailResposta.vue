@@ -169,6 +169,8 @@ const props = defineProps<{
 const confirmouNaoResponde = defineModel<boolean>('confirmouNaoResponde', { default: false })
 // A frase que desliga a caixa de baixo ('' = pode; null = sem prévia: vale o `envio` da conversa).
 const trava = defineModel<string | null>('trava', { default: null })
+// De onde a resposta sai, para quem monta a caixa dizer (M-907); null = sem prévia.
+const de = defineModel<string | null>('de', { default: null })
 const emit = defineEmits<{ (e: 'responderMaisNovo'): void }>()
 
 const { api } = useApi()
@@ -208,6 +210,7 @@ watch(() => [props.conversaId, props.mailMessageId], () => {
 })
 watch(() => [props.conversaId, props.mailMessageId, props.versao], () => { void carregar() }, { immediate: true })
 watch(() => travaDaPrevia(previa.value, confirmouNaoResponde.value), (t) => { trava.value = t }, { immediate: true })
+watch(() => previa.value?.de ?? null, (v) => { de.value = v }, { immediate: true })
 
 const travas = computed(() => travasQueImpedem(previa.value, confirmouNaoResponde.value))
 const confirmavel = computed(() => confirmavelDa(previa.value))
