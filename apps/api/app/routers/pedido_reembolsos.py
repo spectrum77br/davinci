@@ -200,6 +200,7 @@ async def do_pedido(
     centros = await regras.centros_do_pedido(session, pedido)
     plataforma = regras.plataforma_de(pedido.marketplace, None, pedido.apelido)
     cliente = await regras.cliente_da_plataforma(session, plataforma)
+    pode = _pode(user)
     return {
         "pedido": {
             "numero": pedido.numero,
@@ -209,13 +210,15 @@ async def do_pedido(
             # De quem é a conta a RECEBER deste pedido; null = a plataforma não tem um Cliente no
             # cadastro e o reembolso positivo entra sem conta.
             "recebe_de": cliente.nome if cliente is not None else None,
+            # Quem recebe, já preenchido: o CPF só vai para quem pode incluir.
+            "comprador": await regras.comprador(session, pedido) if pode["pode_editar"] else None,
             "data": regras._dia(pedido.data),
         },
         "centros": [{"id": str(c.id), "nome": c.nome} for c in centros],
         "situacoes": _situacoes(),
         "itens": itens,
         "soma": round(sum(i["valor"] or 0 for i in itens), 2),
-        **_pode(user),
+        **pode,
     }
 
 

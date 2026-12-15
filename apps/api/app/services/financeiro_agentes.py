@@ -34,6 +34,8 @@ NOME_DO_PAPEL = {"fornecedor": "fornecedor", "cliente": "cliente"}
 ISENTO = "isento"
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _IE = re.compile(r"^\d{2,14}$")
+# DDD + 9 + 8 números, com ou sem o 55: tem 11 números como o CPF, e é o engano mais comum.
+_CELULAR = re.compile(r"(55)?[1-9][1-9]9\d{8}")
 
 
 def recusa(codigo: str, mensagem: str, status: int = 422) -> HTTPException:
@@ -50,27 +52,48 @@ def inscricao_limpa(valor: str) -> str:
     return numeros
 
 
+def cpf_certo(doc: str) -> bool:
+    """CPF com os 11 dígitos iguais (111.111.111-11) passa na conta dos dígitos, mas não existe."""
+    return len(doc) == 11 and doc.isdigit() and len(set(doc)) > 1 and documento_valido(doc)
+
+
+def documento_errado(digitado: str, nome: str) -> str:
+    """Por que o CPF ou o CNPJ não vale (15/12/2026: o celular do cliente no campo do CPF dava só
+    "CPF inválido.", e quem digitou tentou com e sem traço)."""
+    doc = re.sub(r"[^0-9A-Za-z]", "", digitado)
+    # O documento está certo e o Tipo é que não: antes do celular, porque 1 em cada 12 CPFs tem
+    # cara de celular.
+    if nome == "CPF" and cnpj_valido(doc):
+        return "CPF inválido: este número é um CNPJ. Confira o Tipo."
+    if nome == "CNPJ" and cpf_certo(doc):
+        return "CNPJ inválido: este número é um CPF. Confira o Tipo."
+    if _CELULAR.fullmatch(doc):
+        return f"{nome} inválido: este número parece um celular. Confira e digite o CPF ou o CNPJ."
+    if not doc.isdigit():
+        return f"{nome} inválido: confira e digite só o CPF ou o CNPJ."
+    if len(doc) != (11 if nome == "CPF" else 14):
+        return f"{nome} inválido: aqui há {len(doc)} números. O CPF tem 11 e o CNPJ tem 14."
+    return f"{nome} inválido: algum número está errado. Confira e digite de novo."
+
+
 def conferir(dados: dict[str, Any], mudou: set[str]) -> dict[str, Any]:
     """Confere e limpa os campos JÁ JUNTADOS (o gravado + o que mudou). Devolve os campos a gravar.
     `mudou` = os campos que vieram neste pedido (para saber se a Inscrição foi mandada agora)."""
     out = dict(dados)
     tipo = out.get("tipo_pessoa")
 
-    doc = out.get("documento")
-    if doc:
-        doc = normalizar_documento(doc)
+    digitado = out.get("documento")
+    if digitado:
+        doc = normalizar_documento(digitado)
         if not tipo:
             raise recusa(
                 "tipo_obrigatorio",
                 "Escolha o Tipo (Pessoa jurídica ou Pessoa física) antes do CPF / CNPJ.",
             )
         if tipo == "PJ" and not (len(doc) == 14 and cnpj_valido(doc)):
-            raise recusa("cnpj_invalido", "CNPJ inválido.")
-        # CPF com os 11 dígitos iguais (111.111.111-11) passa na conta dos dígitos, mas não existe.
-        if tipo == "PF" and not (
-            len(doc) == 11 and doc.isdigit() and len(set(doc)) > 1 and documento_valido(doc)
-        ):
-            raise recusa("cpf_invalido", "CPF inválido.")
+            raise recusa("cnpj_invalido", documento_errado(digitado, "CNPJ"))
+        if tipo == "PF" and not cpf_certo(doc):
+            raise recusa("cpf_invalido", documento_errado(digitado, "CPF"))
         out["documento"] = doc
     else:
         out["documento"] = None

@@ -61,6 +61,7 @@ from app.models.reembolso import ORIGEM_MIGRADO, Reembolso, ReembolsoTipo, Reemb
 from app.services import financeiro_agentes as cadastro
 from app.services import financeiro_lancar
 from app.services import pedido_manutencao as pm
+from app.services.nfse.texto import cnpj_valido, normalizar_documento
 
 logger = structlog.get_logger()
 
@@ -391,6 +392,22 @@ async def achar_pedido(session: AsyncSession, numero: str) -> Pedido | None:
     if do_sistema is None:
         return None
     return (await pedidos_por_numero(session, [do_sistema])).get(do_sistema)
+
+
+async def comprador(session: AsyncSession, pedido: Pedido) -> dict[str, str] | None:
+    """O nome e o CPF/CNPJ do cliente do pedido, para o formulário já vir preenchido (Eduardo,
+    15/12/2026: "se poder ja ir o cpf automatico eu agradeço"). Sem um documento que vale, nada: o
+    nome sozinho faria par com o CPF de outra pessoa."""
+    linhas = await session.execute(
+        select(BlingOrder.nome_destinatario, BlingOrder.documento_destinatario)
+        .where(BlingOrder.numero == pedido.numero, BlingOrder.documento_destinatario.is_not(None))
+        .order_by(BlingOrder.item_index, BlingOrder.id)
+    )
+    for nome, documento in linhas:
+        doc = normalizar_documento(documento)
+        if _txt(nome) and (cadastro.cpf_certo(doc) or cnpj_valido(doc)):
+            return {"nome": _txt(nome), "documento": doc}
+    return None
 
 
 async def centros_por_sku(session: AsyncSession, skus: Iterable[str]) -> dict[str, CentroCusto]:

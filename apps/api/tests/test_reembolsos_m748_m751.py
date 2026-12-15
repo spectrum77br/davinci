@@ -1172,6 +1172,53 @@ async def test_a_recusa_da_conta_nao_deixa_o_reembolso_gravado(
     assert await _contagens(db) == (0, 0, 0)
 
 
+async def test_o_cliente_do_pedido_ja_vem_para_quem_inclui(
+    client, db, harry, base, make_user, auth_as
+):
+    """Eduardo, 15/12/2026: "se poder ja ir o cpf automatico eu agradeço". Só para quem pode
+    incluir, e só com um CPF/CNPJ que vale (o nome sozinho faria par com o CPF de outro)."""
+    await _lojas_das_equipes(db, harry)
+
+    async def por(numero, *pares):
+        linhas = await db.execute(
+            select(BlingOrder).where(BlingOrder.numero == numero).order_by(BlingOrder.item_index)
+        )
+        for linha, (nome, documento) in zip(linhas.scalars(), pares, strict=True):
+            linha.nome_destinatario, linha.documento_destinatario = nome, documento
+        await db.commit()
+
+    async def comprador(numero):
+        r = await client.get(f"{ROTA}/pedido", params={"numero": numero})
+        assert r.status_code == 200, r.text
+        return r.json()["pedido"]["comprador"]
+
+    assert await comprador("313500") is None
+    await por("313500", (" Cliente Exemplo ", CPF))
+    certo = {"nome": "Cliente Exemplo", "documento": "52998224725"}
+    assert await comprador("313500") == certo
+    for nome, documento in (
+        ("Cliente Exemplo", "529.982.247-26"),
+        ("Cliente Exemplo", "***.982.247-**"),
+        ("Cliente Exemplo", "111.111.111-11"),
+        ("Cliente Exemplo", ""),
+        (" ", CPF),
+        (None, CPF),
+    ):
+        await por("313500", (nome, documento))
+        assert await comprador("313500") is None, (nome, documento)
+    # A linha do 2º item completa a do 1º; o CNPJ também vale.
+    await por("313501", ("Loja Exemplo", None), ("Loja Exemplo", "11.222.333/0001-81"))
+    assert await comprador("313501") == {"nome": "Loja Exemplo", "documento": "11222333000181"}
+
+    await por("313500", ("Cliente Exemplo", CPF))
+    auth_as(await _equipe(db, make_user))
+    assert await comprador("313500") == certo
+    r = await client.get(f"{ROTA}/pedido", params={"numero": "313501"})
+    assert r.status_code == 403 and "11222333000181" not in r.text
+    auth_as(await _equipe(db, make_user, editar=False))
+    assert await comprador("313500") is None, "quem só vê não recebe o CPF"
+
+
 async def test_quem_nao_abre_o_pedidos_inteiro_so_inclui_com_a_conta_e_digitando(
     client, db, harry, base, make_user, auth_as
 ):
