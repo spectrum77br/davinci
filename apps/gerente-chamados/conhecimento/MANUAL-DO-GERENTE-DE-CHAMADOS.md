@@ -38,7 +38,7 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
    5. Se for escrever: rascunho, depois `ficha_caso.py tmp/caso.json --texto "<rascunho>"`. Só segue se não der "rascunho igual".
    6. Grave a decisão com o resumo no formato do `RELATORIO.md` e a **data do próximo passo**: `python3 ferramentas/trabalho.py decidir --json '{…}'` (fase `agir`). Antes da fase `agir`, a decisão vai como proposta (`propor.py`) e você treina a decisão inteira com `trabalho.py decidir --json '{…}' --ensaio`: passa por todas as travas e para antes do DaVinci.
    7. Agiu na tela: o resumo começa por "Feito na tela (loja): …" (é por esse começo que a coluna "Última ação" sabe que o caso andou), a `conversa` leva o que foi dito na tela, o `protocolo` leva o número novo, e o print da prova vai com `trabalho.py guardar-print`.
-5. **Aberturas** (fase `agir`): `python3 ferramentas/abrir.py fila` e o passo a passo do `ABRIR-CHAMADOS.md`. Uma por loja por rodada.
+5. **Aberturas** (fase `agir`): `python3 ferramentas/abrir.py fila` e o passo a passo do `ABRIR-CHAMADOS.md`. Uma por loja por rodada, dentro da sua janela de tela; o que não couber fica na fila para a próxima.
 6. **Fecho da rodada**: relatório (seção "Fim da rodada" do `RELATORIO.md`). Feche os perfis que abriu e apague o que baixou em `tmp/`.
 
 Por onde se faz cada coisa na tela de cada loja: `TELAS-DAS-LOJAS.md` (o que a IA de Chamado aprendeu; o cabeçalho diz o que muda para você). Fotos e vídeos: `PROVAS.md`.

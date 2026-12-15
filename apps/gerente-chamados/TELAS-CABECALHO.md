@@ -8,7 +8,12 @@ Este arquivo é o manual da **IA de Chamado** (`apps/ia-de-chamado/CLAUDE.md`, a
 4. **Pastas.** `tmp/` e `fotos e videos subir chamado/` ficam na SUA pasta (a do `.env`), não na compartilhada. Aqui ninguém apaga o `tmp/` por você: apague no fim da rodada. Ver `PROVAS.md`.
 5. **Pessoas.** Vinicius e Cairo são da operação da IA de Chamado. As suas ordens vêm do Marco e do Eduardo; regra e correção da equipe chegam pelo `ler_casos.py manual`.
 6. **Lição nova de tela** (um caminho que mudou, um botão novo): anote em "Minha leitura" das suas Instruções, com a data, e diga no relatório. Este arquivo é trocado a cada pacote.
-7. **Comandos.** Onde o texto cita um comando dela, o seu é este:
+7. **Onde este texto já está diferente da tela** (visto pelo gerente, 15/12/2026; vale o que está aqui):
+   - **Temu:** a lista de devoluções nem sempre mostra "Resgates em andamento" (306833, 307603). O andamento está na página da devolução e na do pedido: confira nas duas antes de concluir que não há resgate aberto, para não abrir outro.
+   - **Mercado Livre:** a consulta abre por `minhas-consultas/detalhe/<nº>`. O endereço `cases/detail/<nº>` do texto falhou (307827, 27/11).
+   - **Login caído:** onde o texto manda parar no login, na Temu, Shopee, TikTok Shop e Mercado Livre vale antes uma tentativa por loja por dia com `entrar.py --logar` (`LOGIN-ADSPOWER.md`). CAPTCHA, quebra-cabeça e código continuam sendo de uma pessoa.
+   - **Aberturas:** o texto diz uma por rodada. Para você vale o manual: uma por loja por rodada, dentro da sua janela de tela e dos limites da seção 7. O que não couber fica na fila.
+8. **Comandos.** Onde o texto cita um comando dela, o seu é este:
 
 | No texto | O seu comando |
 |---|---|
