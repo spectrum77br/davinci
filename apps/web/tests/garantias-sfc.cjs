@@ -1167,30 +1167,12 @@ async function testarBloco() {
   // A garantia entra pelo formulário do site; GarantiaVincular.vue fica no código, sem uso.
   assert.ok(!/data-vincular-garantia-cabecalho|<GarantiaVincular|vincular-garantia|podeVincularGarantia|Vincular à garantia/.test(tela), 'o cabeçalho sem o Vincular à garantia')
   assert.ok(!/podeVincularGarantia|vincularAberto|aoVincularGarantia/.test(setup), 'nem a lógica dele')
-  assert.match(setup, /\/api\/garantias\/conversa\/\$\{encodeURIComponent\(id\)\}/)
-  assert.match(tela, /<AtendimentoPedido[\s\S]*?:garantia="garantiaSituacao"[\s\S]*?:garantia-acesso="garantiaAcesso"/)
-  // A função carregarGarantia: só para quem vê a garantia, nunca no Direct.
-  {
-    const ini = setup.indexOf('let geracaoGarantia = 0')
-    const fim = setup.indexOf('// Aguardando Cancelamento (item 4)')
-    const js = transpile(setup.slice(ini, fim)) + '\nreturn carregarGarantia'
-    const rodar = async (acesso, id, resposta) => {
-      const chamadas = []
-      const situ = Vue.ref('x')
-      const fn = new Function('garantiaAcesso', 'garantiaSituacao', 'garantiaCarregando', 'garantiaErro', 'api', 'props', 'statusDoErro', 'errosDaGarantia', js)(
-        Vue.ref(acesso), situ, Vue.ref(false), Vue.ref(null), async (url) => { chamadas.push(url); return resposta }, { conversaId: id }, () => 0, L.errosDaApi,
-      )
-      await fn(id)
-      return { chamadas, situ: situ.value }
-    }
-    assert.deepEqual(await rodar(L.acessoGarantia(COMUM), 'c1', {}), { chamadas: [], situ: null }, 'sem permissão não busca')
-    assert.deepEqual(await rodar(L.acessoGarantia(REGISTRA), 'ig:123', {}), { chamadas: [], situ: null }, 'Direct do Instagram não')
-    assert.deepEqual(await rodar(L.acessoGarantia(REGISTRA), 'c1', { ok: 1 }), { chamadas: ['/api/garantias/conversa/c1'], situ: { ok: 1 } })
-  }
-  const pedido = sfc('../components/AtendimentoPedido.vue').descriptor.template.content
-  assert.match(pedido, /<AtendimentoGarantia\s+v-if="garantiaAcesso\?\.ve"/)
-  assert.ok(!/pode-vincular|vincularGarantia|Vincular à garantia/.test(pedido), 'o bloco só mostra')
-  assert.ok(!/<AtendimentoGarantia[^>]*canEdit/.test(pedido), 'o bloco não usa o canEdit')
+  // M-886 (14/12/2026): o painel da direita virou a ficha do pedido, sem o quadro da garantia; a
+  // conversa não busca mais a garantia. AtendimentoGarantia.vue fica no código, sem uso.
+  assert.ok(!/api\/garantias|carregarGarantia|garantiaAcesso/.test(setup), 'a conversa não lê a garantia')
+  const pedido = sfc('../components/AtendimentoPedido.vue')
+  assert.ok(!/<AtendimentoGarantia|garantiaAcesso/.test(pedido.descriptor.template.content + pedido.descriptor.scriptSetup.content))
+  assert.ok(!/pode-vincular|vincularGarantia|Vincular à garantia/.test(pedido.descriptor.template.content))
 }
 
 // ═══════════════════════════════════════════════════════════════ garantia por produto (aba Resumo)

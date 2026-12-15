@@ -289,144 +289,72 @@ export function situacaoDoSaldo(it: Pick<ItemEstoque, 'existe' | 'saldo' | 'quan
 </script>
 
 <script setup lang="ts">
-// Painel da direita da Caixa (Atendimento, 25/09/2026; cara do Duoke em
-// 28/09/2026), com as abas do Duoke: **Pedido | Produto | Cupom**.
-// - Pedido: o retrato do pedido NA PLATAFORMA (`pedido_mkt`, lido pela API da
-//   loja, só leitura): status, nº com copiar, data "(UTC-03:00)", itens com
-//   foto, variação, SKU e preço, valor pago, pagamento e "Informações
-//   logísticas" — tudo que o print do Duoke mostra, MENOS endereço (dado
-//   pessoal não entra). Embaixo, recolhível, "No DaVinci": o pedido do Bling,
-//   NF, entrega da Logística, chamados e devoluções (o contexto que a IA usa).
-//   TikTok, Amazon e Magalu ainda não têm retrato: aí o "No DaVinci" já vem
-//   aberto. (Magalu, 30/09/2026: o DaVinci ainda não lê pedido pela API dela —
-//   o `enriquecer.py` só conhece Shopee e ML —, então o painel é o do Bling.)
-// - Produto: o anúncio da pergunta do ML, os produtos que o comprador mandou
-//   no chat e os do pedido, com foto e preço; e as outras perguntas do mesmo
-//   comprador no mesmo anúncio (ML).
-// - Cupom: desenhada, "em breve" (ainda não liga com a plataforma).
-// - Em cima das abas (parte 2, P5), o cartão "Cliente" (AtendimentoCliente):
-//   quem é este comprador para a loja, em duas linhas, e a linha do tempo.
-// - Painel do pedido (01/10/2026, item 3): na aba Pedido, "Abrir no Bling" /
-//   "Abrir na plataforma" no topo e, depois do retrato, Estoque (lote
-//   comprado, lotes irmãos, kit), Margem (a da aba Margem) e Observações do
-//   Bling (só leitura). Vem em `painel` (a conversa busca).
-// - Avaliação (RF8, 02/10/2026), na aba Pedido: a nota, a data, as fotos, se
-//   foi respondida (ou o prazo interno, se está pendente) e as avaliações
-//   anteriores do mesmo cliente. Vem em `avaliacoes` (a mesma resposta do
-//   cartão da conversa, AtendimentoAvaliacao); sem ela, o resumo do
-//   `contexto.avaliacoes` (nota e estado, sem texto nem foto).
-// - Garantia Uranyx (07/10/2026), no topo da aba Pedido: as garantias do
-//   CPF/pedido da conversa, os vínculos já feitos e o alerta de CPF sem
-//   garantia (AtendimentoGarantia). Vem em `garantia` (a conversa busca).
-// - Aguardando Cancelamento (item 4, fase 4a, 02/10/2026), na aba Pedido: com
-//   o pedido em 83955, o cartão do PORQUÊ (AtendimentoAgCancelamento) logo
-//   abaixo do estoque — falta de estoque, restrição, trava interna da Margem
-//   (não é cancelamento), pedido do comprador, movido à mão. Vem em
-//   `painel.ag_cancelamento`, o mesmo bloco que a faixa da conversa lê. Na
-//   falta de estoque (fase 4b, 05/10/2026), dentro do cartão, até 3 produtos
-//   parecidos e o texto da oferta para copiar (`painel.sugestoes_troca`); com
-//   o "Trocar" e o "enviar oferta" (fases 4c e 4d, 08/10/2026) para quem
-//   mexe. O diálogo da troca (AtendimentoTroca) mora AQUI, fora do cartão.
-//   A troca parada no meio com o pedido FORA de 83955 (o PATCH 6 que falhou
-//   deixa o pedido em Atendido) não tem cartão do porquê: vem no
-//   `painel.troca_aberta`, numa faixa própria com o Retomar.
-// - Devolução da Shopee dentro do pedido (04/11/2026; o dono: "o negócio é pra
-//   aquele pedido"): o bloco AtendimentoDevolucaoPedido entre os itens e os
-//   valores, como no Duoke, ou antes do "sem retrato" quando ainda não há
-//   retrato (o bloco não pode sumir junto). Só leitura. Os dados vêm da mesma
-//   resposta do cartão do topo, que encolhe para a linha do título.
-// - Outras compras (06/11/2026; o dono, com o Duoke ao lado: "aparece o código só do
-//   último e não o histórico inteiro"): no fim da aba Pedido, as outras compras de
-//   quem está neste chat (AtendimentoOutrasCompras). Só no chat de um comprador por
-//   loja (Shopee e TikTok), só ver. Tudo o que está acima segue igual e é do pedido da
-//   conversa; a lista busca sozinha e, se falhar, some sem mexer no resto. O termo da
-//   busca da lista vem até aqui: o pedido pesquisado aparece lá, com destaque, ou no
-//   bloco de cima, se for o da conversa. Com compras na lista, o "Conversa sem pedido
-//   ligado" sai: acima dela, parecia contradizê-la.
-// - Devolução do TikTok INTEIRA (18/11/2026; o dono, com o Duoke ao lado: "tão
-//   completo quanto o Duoke"): no lugar do bloco da Shopee, o
-//   AtendimentoDevolucaoTiktok — o produto em devolução, o montante, a volta, o
-//   motivo, o histórico do reembolso com o texto, as fotos e o vídeo do comprador
-//   (lidos na hora) e as respostas da loja (aprovar/recusar, confirmar/recusar o
-//   pacote). Vale também para o caso ENCERRADO do pedido: o histórico é o que o
-//   comprador pergunta depois. A foto e o vídeo abrem no visor da conversa.
-// - Reembolso ao cliente (Novos procedimentos 3/6, 17/11/2026; o dono decidiu o
-//   lugar): o bloco AtendimentoReembolsoCliente logo abaixo de "Valor pago pelo
-//   comprador" e, sem retrato (TikTok, Amazon, Magalu), depois do quadro do pedido.
-//   Lista os reembolsos que o pedido já tem e lança o do tipo Cliente; o diálogo
-//   (AtendimentoReembolsoLancar) mora AQUI, fora dos dois ramos, como o da troca.
-//   O atalho da faixa da conversa chega por `mostrarReembolso`.
+// Painel da direita da Caixa (Atendimento, 25/09/2026). Desde a M-886 (14/12/2026, o dono: "só com a
+// ficha da tela Pedidos") é a ficha do pedido da conversa em 3 abas: **Pedido | Produto | Cupom**.
+// A ficha vem do GET /conversas/{id}/ficha (M-882), com a máscara do cliente pronta do servidor, e é
+// relida a cada painel novo (a conversa relê o painel a cada 2 min e no "atualizar").
+// - Pedido: em cima, só quando aparecem, a devolução do pedido (Shopee e TikTok), o Ag. cancelamento
+//   e a troca parada no meio; depois "Alterar cliente e endereço" (só quem tem Pedidos, M-883), Dados
+//   do cliente, Endereço de entrega, Transportador, Detalhes da venda e Dados adicionais, com os
+//   rótulos da tela Pedidos (erp_local/static/pedidos2-paineis.js, pvResumoHtml); no fim, os e-mails
+//   da venda. Sem ficha (pergunta, pedido não pago, conta que o sistema não lê): o retrato do pedido
+//   na plataforma (`pedido_mkt`, só leitura) ou o que o índice da Caixa guarda dele ou o porquê.
+// - Produto: AtendimentoFichaProdutos (itens, Incluir, Alterar, lixeira, Totais e Alterações).
+// - Cupom: o brinde da oferta do pedido não pago (AtendimentoBrindeAcoes).
+// Saíram daqui na M-886: margem, estoque por lote, garantia, avaliação, observações do Bling,
+// reembolso (é em Pedidos › Reembolsos), outras compras, "No DaVinci" e o cartão do cliente.
+// - Aguardando Cancelamento (item 4, fase 4a, 02/10/2026): com o pedido em 83955, o cartão do PORQUÊ
+//   (AtendimentoAgCancelamento), em `painel.ag_cancelamento`, com as sugestões de troca
+//   (`painel.sugestoes_troca`), o "Trocar" e o "enviar oferta" (fases 4b a 4d). O diálogo da troca
+//   (AtendimentoTroca) mora AQUI, fora do cartão. A troca parada no meio com o pedido FORA de 83955
+//   (o PATCH 6 que falhou deixa o pedido em Atendido) vem em `painel.troca_aberta`, numa faixa
+//   própria com o Retomar.
+// - Devolução (04/11/2026; o dono: "o negócio é pra aquele pedido"): AtendimentoDevolucaoPedido, ou
+//   AtendimentoDevolucaoTiktok no TikTok (18/11/2026), com as respostas da loja. Os dados vêm da
+//   mesma resposta do cartão do topo, que manda para cá ("ver no pedido").
 import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Copy,
-  ExternalLink,
-  Layers,
-  Loader2,
-  MessageCircleQuestion,
-  MessagesSquare,
-  NotebookPen,
   Package,
-  Percent,
-  Play,
   RotateCcw,
-  Star,
-  Store,
-  Ticket,
-  TriangleAlert,
-  Truck,
-  Undo2,
   X,
 } from 'lucide-vue-next'
-import {
-  corDaNota,
-  doContexto,
-  estrelasDe,
-  midiaSegura,
-  prazoAvaliacao,
-  situacaoAvaliacao,
-  type AvaliacaoLoja,
-  type AvaliacoesResposta,
-} from '~/components/AtendimentoAvaliacao.vue'
 import {
   cartaoProdutoDe,
   copiar,
   erroDaApi,
-  fmtData,
   fmtDataHora,
   fmtDataPlataforma,
   fmtDinheiro,
-  nivelLogistica,
   plataformaInfo,
   retratoDe,
   statusPedidoCls,
-  useRelogio,
   type Anexo,
   type CartaoProduto,
-  type Cliente,
   type ConversaDetalhe,
   type Contexto,
-  type EventoCliente,
   type PedidoMkt,
 } from '~/components/AtendimentoPlataforma.vue'
 import { ordenarReclamacoes, type ReclamacoesResposta } from '~/components/AtendimentoReclamacao.vue'
-import type { AcessoGarantia, SituacaoConversa } from '~/lib/garantias'
-import { pareceCodigoDeCompra, termoEhDoPedido } from '~/components/AtendimentoOutrasCompras.vue'
 import { quemTroca, rotuloEstado, useAcessoDaTroca, type EscolhaTroca } from '~/components/AtendimentoTroca.vue'
-import type { ReembolsosResposta } from '~/components/AtendimentoReembolsoCliente.vue'
+import {
+  CAMPOS_DO_COMPRADOR,
+  CARREGANDO,
+  compradorDaFicha,
+  dataHoraDaFicha,
+  fraseDoErro,
+  mudancasDoComprador,
+  NAO_LEU,
+  VAZIO,
+  type CampoDaFicha,
+  type Comprador,
+  type FichaPedido,
+} from '~/lib/fichaPedido'
 
 const props = withDefaults(defineProps<{
   conversa: ConversaDetalhe
   contexto: Contexto | null
   pedidoMkt: PedidoMkt | null
-  // Cartão do anúncio da pergunta do ML (ou null).
-  produto: CartaoProduto | null
-  // Produtos que apareceram na conversa (cartões nas mensagens).
-  produtosConversa: CartaoProduto[]
   canEdit: boolean
-  // Cartão "Cliente" (null = sem dado: o cartão não aparece).
-  cliente?: Cliente | null
   // `flags.leitura_ativa` do /resumo. Desligada, o "atualizar" nem aparece:
   // o backend recusaria (409 leitura_desligada) sem ir à loja. Sem a prop,
   // ligada (prop booleana ausente viraria `false` no Vue).
@@ -435,48 +363,29 @@ const props = withDefaults(defineProps<{
   // conectada, canal não desligado, leitura ligada). `false` esconde o
   // "atualizar"; ausente (API antiga), vale o resto das condições.
   atualizavel?: boolean | null
-  // Painel do pedido (GET /conversas/{id}/painel): estoque, margem,
-  // Observações do Bling, links. null enquanto carrega (ou se falhou).
+  // Painel do pedido (GET /conversas/{id}/painel): daqui, o Ag. cancelamento, a troca e o brinde.
+  // null enquanto carrega (ou se falhou).
   painel?: Painel | null
   painelCarregando?: boolean
   painelErro?: string | null
-  // As avaliações de venda (GET /conversas/{id}/avaliacoes, que o cartão da
-  // conversa busca). null = ainda não veio (ou falhou): vale o contexto.
-  avaliacoes?: AvaliacoesResposta | null
-  // Garantia Uranyx (GET /api/garantias/conversa/{id}, que a conversa busca)
-  // e o que esta pessoa pode fazer com ela. Sem acesso, o bloco não aparece.
-  garantia?: SituacaoConversa | null
-  garantiaCarregando?: boolean
-  garantiaErro?: string | null
-  garantiaAcesso?: AcessoGarantia | null
   // "E-mails da venda" (RF1/RF5, 09/10/2026): o `sinalDeEmails` da conversa
   // (AtendimentoEmailVenda). 0 = a conversa não tem e-mail: o bloco não aparece.
   emailsSinal?: number
   // As reclamações e devoluções (GET /conversas/{id}/reclamacoes, que o cartão
   // do topo busca). null = ainda não veio (ou falhou): o bloco não aparece.
   reclamacoes?: ReclamacoesResposta | null
-  // O termo da busca da lista de conversas (`filtros.q` da página).
-  termoBusca?: string | null
 }>(), {
-  cliente: null, leituraAtiva: true, atualizavel: null, painel: null, painelCarregando: false, painelErro: null, avaliacoes: null,
-  garantia: null, garantiaCarregando: false, garantiaErro: null, garantiaAcesso: null, emailsSinal: 0,
-  reclamacoes: null, termoBusca: null,
+  leituraAtiva: true, atualizavel: null, painel: null, painelCarregando: false, painelErro: null, emailsSinal: 0, reclamacoes: null,
 })
 const emit = defineEmits<{
   (e: 'fechar'): void
   (e: 'atualizado', r: { pedido_mkt: PedidoMkt | null; produto: CartaoProduto | null }): void
-  // Clique num item da linha do tempo que não é o pedido desta conversa: a
-  // conversa decide (rolar até a mensagem, abrir outra conversa).
-  (e: 'irPara', ev: EventoCliente): void
-  // Reler o painel; `true` = reler as Observações no Bling na hora.
+  // Reler o painel; `true` = reler também o que o painel guarda por minutos.
   (e: 'recarregarPainel', atualizar: boolean): void
-  // Foto da avaliação: a conversa abre grande (o mesmo visor das fotos do chat).
-  // O vídeo do comprador na devolução do TikTok (18/11/2026) também (`tipo`).
+  // A foto e o vídeo do comprador na devolução do TikTok: a conversa abre grande.
   (e: 'abrirImagem', i: { url: string; nome: string; tipo?: 'imagem' | 'video' }): void
   // A resposta à devolução saiu (18/11/2026): a conversa relê o cartão e a nota.
   (e: 'devolucaoRespondida'): void
-  // Garantia: reler o bloco.
-  (e: 'recarregarGarantia'): void
 }>()
 const { api } = useApi()
 const toasts = useToasts()
@@ -487,26 +396,135 @@ const ABAS: { v: Aba; l: string }[] = [
   { v: 'produto', l: 'Produto' },
   { v: 'cupom', l: 'Cupom' },
 ]
-// ─── outras compras do comprador (06/11/2026) ───────────────────────────────
-// O chat de UM comprador por loja: `PLATAFORMAS_CHAT_DO_COMPRADOR` e a régua de
-// `pedidos_comprador.aplica` no backend, que confere de novo (aqui é só não pedir à toa).
-const temOutrasCompras = computed(() => ['shopee', 'tiktok'].includes(props.conversa.plataforma)
-  && props.conversa.canal === 'chat'
-  && !props.conversa.afiliado
-  && !!props.conversa.comprador_id)
-// Pergunta do ML (pré-venda) não tem pedido: abre no Produto.
-const aba = ref<Aba>(
-  props.conversa.canal === 'pergunta' || (!props.pedidoMkt && !props.conversa.pedido_marketplace && !props.contexto?.pedido && (props.produto || props.conversa.anuncio_titulo))
-    ? 'produto'
-    : 'pedido',
-)
+const aba = ref<Aba>('pedido')
 
+// ─── a ficha do pedido (M-882) ──────────────────────────────────────────────
+// Relida a cada painel novo. Se a releitura falha, fica a que já estava na tela.
+const urlFicha = computed(() => `/api/atendimento/conversas/${encodeURIComponent(props.conversa.id)}/ficha`)
+const lida = ref<FichaPedido | null>(null)
+const fichaErro = ref(false)
+let geracaoFicha = 0
+async function carregarFicha(atualizar = false) {
+  const g = ++geracaoFicha
+  let nova: FichaPedido | null = null
+  try {
+    nova = await api<FichaPedido>(`${urlFicha.value}${atualizar ? '?atualizar=1' : ''}`)
+  } catch {
+    // A rota não respondeu: o mesmo que o sistema de pedidos fora do ar.
+  }
+  if (g !== geracaoFicha) return
+  const falhou = !nova || nova.motivo === 'erp_fora'
+  if (falhou && lida.value && !fichaErro.value) return
+  fichaErro.value = falhou
+  lida.value = nova
+}
+const ficha = computed(() => (lida.value?.estado === 'ficha' ? lida.value : null))
+const lendoFicha = computed(() => !lida.value && !fichaErro.value)
+onMounted(() => { void carregarFicha() })
+watch(() => props.painel, (novo, antes) => {
+  if (novo && antes && novo !== antes) void carregarFicha(true)
+})
+// O pedido da conversa mudou (a devolução prendeu ou soltou o foco): a ficha do
+// outro pedido sai da tela já, e o que estava sendo digitado nela também.
+watch(() => props.conversa.pedido_marketplace, (novo, antes) => {
+  if (novo === antes) return
+  lida.value = null
+  fichaErro.value = false
+  if (editar.value) {
+    editar.value = null
+    toasts.info('O pedido da conversa mudou', 'Abra o "Alterar cliente e endereço" de novo, já no pedido certo.')
+  }
+  void carregarFicha()
+})
+// Um produto mudou (aba Produto): a ficha já, e o painel (Ag. cancelamento, brinde).
+function aoMudarProduto() {
+  void carregarFicha(true)
+  emit('recarregarPainel', false)
+}
+
+const grupos = computed<{ titulo: string; campos: CampoDaFicha[] }[]>(() => {
+  const f = ficha.value
+  if (!f) return []
+  const { cliente: c, endereco: e, transportador: t, detalhes: d, adicionais: a } = f
+  const corrigido = (a?.corrigido || []).map((x) => `${x.quem || VAZIO}, ${dataHoraDaFicha(x.quando)}: ${x.campos.join(', ')}`).join('\n')
+  return [
+    { titulo: 'Dados do cliente', campos: [
+      { rotulo: 'Cliente', valor: c?.nome }, { rotulo: 'CPF/CNPJ', valor: c?.documento },
+      { rotulo: 'Conta', valor: c?.conta }, { rotulo: 'Situação na conta', valor: c?.situacao_na_conta },
+    ] },
+    { titulo: 'Endereço de entrega', campos: [
+      { rotulo: 'Nome', valor: e?.nome }, { rotulo: 'CEP', valor: e?.cep }, { rotulo: 'UF', valor: e?.uf },
+      { rotulo: 'Cidade', valor: e?.cidade }, { rotulo: 'Bairro', valor: e?.bairro }, { rotulo: 'Endereço', valor: e?.endereco },
+      { rotulo: 'Número', valor: e?.numero }, { rotulo: 'Complemento', valor: e?.complemento }, { rotulo: 'Telefone', valor: e?.telefone },
+    ] },
+    { titulo: 'Transportador', campos: [{ rotulo: 'Logística', valor: t?.logistica }, { rotulo: 'Serviço', valor: t?.servico }] },
+    { titulo: 'Detalhes da venda', campos: [
+      { rotulo: 'Número do pedido', valor: d?.numero_pedido, mono: true }, { rotulo: 'Data da venda', valor: d?.data_venda },
+      { rotulo: 'Número loja virtual', valor: d?.numero_loja_virtual, mono: true }, { rotulo: 'Origem canal venda', valor: d?.origem },
+      { rotulo: 'Situação', valor: d?.situacao },
+    ] },
+    { titulo: 'Dados adicionais', campos: [
+      { rotulo: 'Comprador guardado em', valor: dataHoraDaFicha(a?.guardado_em) }, { rotulo: 'O que falta na leitura', valor: a?.falta },
+      ...(corrigido ? [{ rotulo: 'Corrigido à mão', valor: corrigido }] : []),
+    ] },
+  ]
+})
+
+// ─── "Alterar cliente e endereço" (M-883) ───────────────────────────────────
+// Como na tela Pedidos: fica guardado só no DaVinci, nada vai à conta. O que a
+// pessoa digita mora aqui: trocar de aba ou reler a ficha não apaga.
+const editar = ref<{ antes: Comprador; agora: Comprador; numero: string | null; enviando: boolean } | null>(null)
+function abrirComprador() {
+  const f = ficha.value
+  if (!f?.pode_alterar_cliente) return
+  editar.value = { antes: compradorDaFicha(f), agora: compradorDaFicha(f), numero: f.numero, enviando: false }
+  void nextTick(() => rolagemPainel.value?.querySelector<HTMLElement>('[data-ficha-campo]')?.focus())
+}
+async function salvarComprador() {
+  const ed = editar.value
+  if (!ed || ed.enviando) return
+  ed.enviando = true
+  try {
+    const r = await api<FichaPedido & { changed?: string[] }>(`${urlFicha.value}/comprador`, {
+      method: 'POST',
+      // O `numero` só confere: se o pedido da conversa mudou no meio, o servidor recusa.
+      body: { ...mudancasDoComprador(ed.antes, ed.agora), numero: ed.numero },
+    })
+    const mudou = r.changed || []
+    const falta = r.adicionais?.falta
+    if (mudou.length) toasts.success(`Guardado: ${mudou.join(', ')}.`, falta && falta !== 'Nada' ? `Ainda falta: ${falta}.` : undefined)
+    else toasts.info('Nada mudou.')
+    if (editar.value !== ed) return // o pedido da conversa mudou: a ficha dele já está a caminho
+    editar.value = null
+    // A resposta já é a ficha relida; a leitura que estava a caminho é de antes dela.
+    // Guardou e o sistema de pedidos caiu antes da releitura: fica a ficha que já estava.
+    if (r.estado === 'ficha') {
+      geracaoFicha += 1
+      lida.value = r
+    } else void carregarFicha(true)
+  } catch (e: any) {
+    ed.enviando = false
+    // Sem a resposta do servidor não dá para saber se guardou: a ficha relida mostra.
+    if (!e?.data?.detail) void carregarFicha(true)
+    toasts.error(fraseDoErro(e, 'Não foi possível guardar agora. Nada mudou.'))
+  }
+}
+
+// ─── sem ficha: o retrato do pedido na plataforma ───────────────────────────
 const pm = computed(() => retratoDoPedido(props.pedidoMkt, props.conversa))
 const itensPm = computed(() => pm.value?.itens || [])
 // Os pedidos do ML por trás do número: com mais de um, cada produto mostra o dele.
 const variosPedidos = computed(() => pm.value?.pedidos?.length || 0)
-const log = computed(() => pm.value?.logistica || null)
 const moeda = computed(() => pm.value?.moeda || 'BRL')
+// O pedido que espera o pagamento, sem retrato (TikTok): o que o índice da Caixa guarda.
+const naoPago = computed<CampoDaFicha[] | null>(() => {
+  const f = lida.value
+  if (f?.motivo !== 'aguardando_pagamento') return null
+  return [
+    { rotulo: 'Status', valor: f.status }, { rotulo: 'Total', valor: fmtDinheiro(f.total, 'BRL') },
+    { rotulo: 'Data', valor: dataHoraDaFicha(f.criado_em) }, { rotulo: 'Itens', valor: f.itens_resumo },
+  ]
+})
 
 // ─── atualizar o retrato (POST, trava de 60 s) ──────────────────────────────
 // Só Shopee e ML têm retrato pela API por enquanto.
@@ -577,53 +595,7 @@ async function copiarTexto(t: string | number | null | undefined, rotulo: string
   else window.prompt(rotulo, s)
 }
 
-// ─── No DaVinci (contexto: Bling, Logística, Chamados, Devoluções) ──────────
-const pedido = computed(() => props.contexto?.pedido ?? null)
-const logistica = computed(() => props.contexto?.logistica ?? null)
-const chamados = computed(() => props.contexto?.chamados ?? [])
-const devolucoes = computed(() => props.contexto?.devolucoes ?? [])
-const notaFiscal = computed(() => props.contexto?.nota_fiscal ?? null)
-const outrasPerguntas = computed(() => props.contexto?.outras_perguntas ?? [])
-// Postagem da logística; sem ela, o "Em andamento" do Bling (despacho).
-const enviadoEm = computed(() => logistica.value?.data_envio || pedido.value?.enviado_em || null)
-const numeroMarketplace = computed(() => props.conversa.pedido_marketplace || pm.value?.pedido || pedido.value?.numeroloja || null)
-const temDavinci = computed(() => !!(pedido.value || logistica.value || notaFiscal.value || chamados.value.length || devolucoes.value.length))
-// Sem retrato (TikTok, Amazon, pedido ainda não buscado) o "No DaVinci" é o
-// que há: começa aberto. Chamado aberto também abre — é aviso importante.
-const davinciAberto = ref(!pm.value || chamados.value.length > 0)
-
-// Links para as telas que já existem: Chamados aceita ?search=, Logística
-// aceita ?tab=<plataforma>&q=<busca> (é o que a Ouvidoria já usa).
-// No ML, Logística e Chamados guardam o nº do Bling na plataforma (o pack), e a reclamação guarda a
-// order: pela order os links abriam vazios (06/11/2026, 88 reclamações com os dois diferentes).
-const buscaPedido = computed(() => (props.conversa.plataforma === 'ml' && pedido.value?.numeroloja) || numeroMarketplace.value || (pedido.value?.numero ? String(pedido.value.numero) : ''))
-const linkChamados = computed(() => (buscaPedido.value ? `/chamados?search=${encodeURIComponent(buscaPedido.value)}` : '/chamados'))
-// Só as plataformas que têm aba na Logística: nas outras (Magalu, as lojas
-// do robô) o link abria a busca na aba do ML, que não acha nada — some.
-const ABAS_LOGISTICA = ['ml', 'shopee', 'amazon', 'tiktok']
-const temAbaLogistica = computed(() => ABAS_LOGISTICA.includes(props.conversa.plataforma))
-const linkLogistica = computed(() => {
-  const p = new URLSearchParams()
-  if (ABAS_LOGISTICA.includes(props.conversa.plataforma)) p.set('tab', props.conversa.plataforma)
-  if (buscaPedido.value) p.set('q', buscaPedido.value)
-  const q = p.toString()
-  return q ? `/logistica?${q}` : '/logistica'
-})
-
-// Status do ML (UNANSWERED/ANSWERED/CLOSED_UNANSWERED/UNDER_REVIEW…) em
-// português; `respondida` manda quando o status é desconhecido.
-const STATUS_PERGUNTA: Record<string, string> = {
-  UNANSWERED: 'sem resposta',
-  ANSWERED: 'respondida',
-  CLOSED_UNANSWERED: 'fechada sem resposta',
-  UNDER_REVIEW: 'em análise no ML',
-  BANNED: 'removida pelo ML',
-  DELETED: 'apagada',
-  DISABLED: 'desativada',
-}
-function statusPergunta(p: { status: string | null; respondida: boolean }) {
-  return STATUS_PERGUNTA[(p.status || '').toUpperCase()] || (p.respondida ? 'respondida' : 'sem resposta')
-}
+const numeroMarketplace = computed(() => props.conversa.pedido_marketplace || pm.value?.pedido || props.contexto?.pedido?.numeroloja || null)
 
 // Por que não há retrato — em linguagem de gente.
 const semRetrato = computed(() => {
@@ -637,7 +609,7 @@ const semRetrato = computed(() => {
       ? 'Pergunta de pré-venda (no anúncio): ainda não há pedido.'
       : 'Conversa sem pedido ligado — o comprador pode ter escrito pelo anúncio, antes de comprar.'
   }
-  if (!temRetratoNaApi.value) return `O pedido ${de} ainda não vem pela API — abaixo, o que o DaVinci já sabe (Bling e Logística).`
+  if (!temRetratoNaApi.value) return `O pedido ${de} ainda não vem pela API.`
   if (!numeroMarketplace.value) return 'Conversa sem pedido ligado (pergunta de pré-venda ou mensagem solta).'
   const nao = 'O pedido ainda não foi buscado na plataforma'
   if (props.leituraAtiva === false || recusa.value === 'leitura_desligada') return `${nao} — a leitura das contas está desligada no servidor.`
@@ -650,65 +622,12 @@ const semRetrato = computed(() => {
   return podeAtualizar.value ? `${nao} — clique em buscar.` : `${nao} — ele chega na próxima leitura da conta.`
 })
 
-// ─── Produto ────────────────────────────────────────────────────────────────
-// Os produtos que o comprador mandou no chat, sem repetir o anúncio da
-// pergunta nem o mesmo item duas vezes.
-const produtosChat = computed(() => {
-  const vistos = new Set<string>()
-  if (props.produto?.item_id) vistos.add(props.produto.item_id)
-  return props.produtosConversa.filter((p) => {
-    const k = p.item_id || p.titulo || ''
-    if (!k || vistos.has(k)) return false
-    vistos.add(k)
-    return true
-  })
-})
-
-// Ícone e cor do estado da logística (como o Duoke: ✓ verde entregue,
-// caminhão azul a caminho).
-const nivelLog = computed(() => nivelLogistica(log.value?.status, log.value?.status_texto))
-const LOG_ICONE = { entregue: CheckCircle2, caminho: Truck, problema: TriangleAlert, preparando: Package } as const
-const LOG_COR = {
-  entregue: 'text-emerald-600 dark:text-emerald-400',
-  caminho: 'text-sky-600 dark:text-sky-400',
-  problema: 'text-red-600 dark:text-red-400',
-  preparando: 'text-orange-500 dark:text-orange-400',
-} as const
-
 const fotosFalhas = reactive(new Set<number>())
-// As fotos falhas são por posição: o item 2 de um pedido não vale para o do outro
-// (o painel não remonta quando o pedido do chat muda: a aba e o diálogo ficam).
+// As fotos falhas são por posição: o item 2 de um pedido não vale para o do outro.
 watch(() => props.conversa.pedido_marketplace, () => fotosFalhas.clear())
 
-// ─── linha do tempo do cartão "Cliente" ─────────────────────────────────────
-// Evento do pedido DESTA conversa (compra, envio, entrega, avaliação dele):
-// abre a aba Pedido aqui mesmo. O resto (mensagem, pergunta, outro pedido)
-// sobe para a conversa, que sabe rolar até a mensagem ou abrir a outra.
-function irPara(ev: EventoCliente) {
-  const ref = (ev.ref || '').trim()
-  const deste = !!ref && [props.conversa.pedido_marketplace, pm.value?.pedido, pedido.value?.numeroloja].some((n) => !!n && String(n) === ref)
-  if (deste) {
-    aba.value = 'pedido'
-    return
-  }
-  emit('irPara', ev)
-}
-// Situação da NF como a Shopee manda (`invoice_data.status`): o código cru
-// ("pending") não diz nada a quem atende. Código desconhecido aparece como veio.
-const NF_STATUS: Record<string, string> = {
-  pending: 'Aguardando emissão',
-}
-function nfStatus(s: string | null | undefined): string {
-  const cod = (s || '').trim()
-  return NF_STATUS[cod.toLowerCase()] || cod
-}
-
-// ─── painel do pedido: estoque, margem, observações, links ──────────────────
+// ─── Ag. cancelamento, troca e brinde (o painel) ────────────────────────────
 const pnl = computed(() => props.painel)
-const linksPedido = computed(() => pnl.value?.links ?? { bling: null, plataforma: null })
-const itensEstoque = computed(() => pnl.value?.estoque?.itens ?? [])
-const margemPedido = computed(() => pnl.value?.margem ?? null)
-const obsBling = computed(() => pnl.value?.observacoes_bling ?? null)
 // O porquê do "Aguardando Cancelamento" (item 4); null fora de 83955.
 const agCancelamento = computed(() => pnl.value?.ag_cancelamento ?? null)
 // O brinde do pedido não pago (05/11/2026).
@@ -737,50 +656,8 @@ function abrirTroca(escolha: EscolhaTroca | null) {
   trocaAbertaDoDialogo.value = aberta
   trocaDialogo.value = true
 }
-const NIVEL_SALDO_CLS = {
-  cobre: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
-  falta: 'bg-red-500/15 text-red-700 dark:text-red-300',
-  sem_dado: 'bg-muted text-muted-foreground',
-} as const
 // Quem retoma a troca parada fora de 83955 (o mesmo critério do cartão).
 const acessoTroca = useAcessoDaTroca()
-function lotesIrmaos(it: ItemEstoque) {
-  return (it.lotes || []).filter((l) => !l.proprio)
-}
-const STATUS_MARGEM_CLS: Record<string, string> = {
-  Aprovado: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
-  Pendente: 'bg-amber-500/20 text-amber-800 dark:text-amber-300',
-  Reprovado: 'bg-red-500/15 text-red-700 dark:text-red-300',
-}
-// M-506 (05/12/2026): `abaixo` vem da API — o item sem mínima em margem baixa acusa com qualquer
-// margem (a mínima dele vem vazia).
-function margemCls(m: number | null | undefined, minima: number | null | undefined, abaixo?: boolean | null) {
-  if (abaixo === true && (m === null || m === undefined || minima === null || minima === undefined)) return 'text-red-600 dark:text-red-400'
-  if (m === null || m === undefined) return 'text-muted-foreground'
-  return m >= (minima ?? 0) ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
-}
-// As frases do item sem mínima (M-506), no lugar do número da mínima.
-const frasesSemMinima = computed(() => margemPedido.value?.motivos_sem_minima ?? [])
-// A Margem só mostra o lucro a admin; aqui vem só quando a API manda.
-const temLucro = computed(() => margemPedido.value?.lucro !== undefined && margemPedido.value?.lucro !== null)
-const linkMargem = computed(() => {
-  const n = pnl.value?.pedido?.numero_bling
-  return n ? `/conciliacao?visao=margem&pedido=${encodeURIComponent(n)}` : '/conciliacao?visao=margem'
-})
-
-// ─── outras compras do comprador (06/11/2026) ───────────────────────────────
-// Quantas a lista trouxe (o evento dela). Com alguma e sem pedido ligado, a frase do
-// "sem retrato" (o bloco tracejado inteiro, que só teria o ícone) sai.
-const comprasNaLista = ref(0)
-const semPedidoComCompras = computed(() => comprasNaLista.value > 0 && temRetratoNaApi.value && !numeroMarketplace.value)
-
-// ─── avaliação de venda (RF8) ───────────────────────────────────────────────
-const agora = useRelogio()
-const avaliacoesPainel = computed<AvaliacaoLoja[]>(() =>
-  props.avaliacoes ? props.avaliacoes.itens : (props.contexto?.avaliacoes ?? []).map(doContexto))
-const avaliacoesDoPedido = computed(() => avaliacoesPainel.value.filter((a) => a.do_pedido))
-const avaliacoesAnteriores = computed(() => avaliacoesPainel.value.filter((a) => !a.do_pedido))
-const avaliacoesPendentes = computed(() => avaliacoesDoPedido.value.filter((a) => a.pendente).length)
 
 // ─── devolução dentro do pedido (04/11/2026) ────────────────────────────────
 // Quem decide é o `do_pedido` do backend (a tela não compara nº para decidir).
@@ -791,20 +668,6 @@ const avaliacoesPendentes = computed(() => avaliacoesDoPedido.value.filter((a) =
 const devolucoesDoPedido = computed(() => ordenarReclamacoes(props.reclamacoes?.itens || [])
   .filter((r) => r.do_pedido && (r.aberta || r.detalhe_plataforma) && r.pedido_marketplace === props.conversa.pedido_marketplace))
 const rolagemPainel = ref<HTMLElement | null>(null)
-const DESTAQUE_PESQUISADO = 'scroll-mt-2 rounded-md ring-2 ring-primary/70 ring-offset-2 ring-offset-card'
-// O código de uma compra digitado com o chat aberto em outra aba: é no Pedido que ela
-// aparece, e a lista só monta nessa aba. O nome do comprador não muda de aba.
-watch(() => props.termoBusca, (termo) => {
-  if (temOutrasCompras.value && pareceCodigoDeCompra(termo)) aba.value = 'pedido'
-})
-// A busca da lista é o pedido da conversa (o nº na plataforma ou o do Bling): o destaque
-// fica no bloco de cima, e a tela volta até ele se estava mais abaixo (06/11/2026).
-const pedidoPesquisado = computed(() => temOutrasCompras.value && termoEhDoPedido(props.termoBusca, [numeroMarketplace.value, pedido.value?.numero, pnl.value?.pedido?.numero_bling]))
-watch(pedidoPesquisado, async (sim) => {
-  if (!sim) return
-  await nextTick()
-  rolagemPainel.value?.querySelector('[data-pedido-pesquisado]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-})
 // O "ver no pedido" do cartão do topo: volta para a aba Pedido e rola até o bloco.
 async function mostrarDevolucao(id: string) {
   aba.value = 'pedido'
@@ -813,59 +676,11 @@ async function mostrarDevolucao(id: string) {
   const bloco = blocos.find((b) => b.dataset.devolucaoPedido === id) ?? blocos[0]
   bloco?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
-
-// ─── reembolso ao cliente (Novos procedimentos 3/6, 17/11/2026) ─────────────
-// Só com pedido na conversa: pergunta de pré-venda e Direct não têm o que reembolsar.
-const temReembolso = computed(() => !props.conversa.id.startsWith('ig:')
-  && props.conversa.plataforma !== 'instagram'
-  && !!(numeroMarketplace.value || pnl.value?.pedido?.numero_bling || pedido.value?.numero))
-// O pedido da conversa mudou (a devolução prendeu o foco em outro): bloco novo.
-const chaveReembolso = computed(() => `${props.conversa.id}:${props.conversa.pedido_marketplace ?? ''}`)
-// Relê o bloco: depois de lançar e junto com o painel (a cada 2 min e no "atualizar").
-const reembolsoSinal = ref(0)
-watch(() => props.painel, (novo, antes) => {
-  if (novo && antes && novo !== antes) reembolsoSinal.value += 1
-})
-const reembolsoDialogo = ref(false)
-const reembolsoDados = ref<ReembolsosResposta | null>(null)
-function abrirReembolso(d: ReembolsosResposta) {
-  reembolsoDados.value = d
-  reembolsoDialogo.value = true
-}
-// O pedido mudou com o diálogo aberto: fecha logo. Desde 17/11/2026 o servidor também
-// recusa o lançamento (409 pedido_mudou) em vez de gravar no pedido novo.
-watch(() => props.conversa.pedido_marketplace, (novo, antes) => {
-  if (novo === antes || !reembolsoDialogo.value) return
-  reembolsoDialogo.value = false
-  toasts.info('O pedido da conversa mudou', 'Abra o lançamento do reembolso de novo, já no pedido certo.')
-})
-// O atalho da faixa da conversa (item 9 do dono): volta para a aba Pedido e rola até
-// o bloco, que fica marcado por uns segundos (o mesmo caminho do "ver no pedido").
-const reembolsoDestacado = ref(false)
-let destaqueReembolso: ReturnType<typeof setTimeout> | null = null
-async function mostrarReembolso() {
-  aba.value = 'pedido'
-  await nextTick()
-  const bloco = rolagemPainel.value?.querySelector<HTMLElement>('[data-reembolso-cliente]')
-  if (!bloco) {
-    toasts.info('Esta conversa não tem pedido ligado', 'O reembolso ao cliente é lançado pelo pedido da conversa.')
-    return
-  }
-  bloco.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  reembolsoDestacado.value = true
-  if (destaqueReembolso) clearTimeout(destaqueReembolso)
-  destaqueReembolso = setTimeout(() => {
-    reembolsoDestacado.value = false
-  }, 2500)
-}
-defineExpose({ mostrarDevolucao, mostrarReembolso })
+defineExpose({ mostrarDevolucao })
 </script>
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <!-- quem é o comprador para a loja (some quando não há dado) -->
-    <AtendimentoCliente v-if="cliente" :cliente="cliente" :conversa-id="conversa.id" class="shrink-0 border-b" @ir-para="irPara" />
-
     <!-- abas -->
     <div class="flex shrink-0 items-stretch border-b px-1" role="tablist" aria-label="painel da conversa">
       <button
@@ -879,7 +694,6 @@ defineExpose({ mostrarDevolucao, mostrarReembolso })
         @click="aba = a.v"
       >
         {{ a.l }}
-        <span v-if="a.v === 'cupom'" class="rounded bg-muted px-1 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">em breve</span>
       </button>
       <button type="button" class="my-auto ml-auto rounded p-1 hover:bg-muted" title="esconder o painel" aria-label="esconder o painel" @click="emit('fechar')">
         <X class="size-4" />
@@ -889,350 +703,27 @@ defineExpose({ mostrarDevolucao, mostrarReembolso })
     <div ref="rolagemPainel" class="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm">
       <!-- ═══ PEDIDO ═══ -->
       <div v-if="aba === 'pedido'" class="space-y-4 px-3 py-3">
-        <!-- Garantia Uranyx: garantias do CPF/pedido e o alerta -->
-        <AtendimentoGarantia
-          v-if="garantiaAcesso?.ve"
-          :situacao="garantia"
-          :carregando="garantiaCarregando"
-          :erro="garantiaErro"
-          @recarregar="emit('recarregarGarantia')"
-        />
-        <!-- nº do Bling e os botões "Abrir no Bling" / "Abrir na plataforma" -->
-        <div v-if="pnl?.pedido || linksPedido.bling || linksPedido.plataforma" class="flex flex-wrap items-center gap-1.5 text-xs">
-          <span v-if="pnl?.pedido" class="inline-flex min-w-0 items-center gap-1" :title="pnl.pedido.situacao ? `situação no Bling: ${pnl.pedido.situacao}` : ''">
-            <span class="text-muted-foreground">Bling</span>
-            <span class="font-mono">{{ pnl.pedido.numero_bling }}</span>
-            <button type="button" class="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" title="copiar nº do Bling" aria-label="copiar nº do Bling" @click="copiarTexto(pnl.pedido.numero_bling, 'Nº do Bling')"><Copy class="size-3" /></button>
-            <span v-if="pnl.pedido.situacao" class="truncate rounded bg-muted px-1.5 py-px text-[11px]">{{ pnl.pedido.situacao }}</span>
-          </span>
-          <span class="ml-auto flex flex-wrap items-center gap-1">
-            <a
-              v-if="linksPedido.bling"
-              :href="linksPedido.bling"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 hover:bg-muted"
-              title="abrir o pedido no Bling (outra aba) — aqui é só leitura"
-            >Abrir no Bling<ExternalLink class="size-3" /></a>
-            <AtendimentoAbrirPlataforma
-              v-if="linksPedido.plataforma"
-              :href="linksPedido.plataforma.url"
-              :perfil="pnl?.adspower ?? null"
-              :conversa-id="conversa?.id ?? null"
-              titulo="abrir o pedido no painel do vendedor (outra aba)"
-              class="inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 hover:bg-muted"
-            >{{ linksPedido.plataforma.rotulo }}<ExternalLink class="size-3" /></AtendimentoAbrirPlataforma>
-          </span>
-        </div>
-
-        <template v-if="pm">
-          <section class="space-y-1" :class="pedidoPesquisado ? DESTAQUE_PESQUISADO : ''" :data-pedido-pesquisado="pedidoPesquisado ? '' : undefined">
-            <div class="flex items-center gap-2">
-              <span v-if="pm.status_texto || pm.status" class="rounded border px-1.5 py-px text-xs" :class="statusPedidoCls(pm.status, pm.status_texto)">{{ pm.status_texto || pm.status }}</span>
-              <button
-                v-if="podeAtualizar"
-                type="button"
-                class="ml-auto rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                :disabled="atualizando"
-                :title="`atualizar da plataforma${pm.atualizado_em ? ` (retrato de ${fmtDataHora(pm.atualizado_em)})` : ''}`"
-                aria-label="atualizar o pedido da plataforma"
-                @click="atualizar"
-              >
-                <RotateCcw class="size-4" :class="{ 'animate-spin': atualizando }" />
-              </button>
-            </div>
-            <!-- Com mais de um pedido (06/11/2026), o nº de cada um vai no produto dele. -->
-            <div v-if="pm.pedido && variosPedidos <= 1" class="flex items-center gap-1 font-medium">
-              <span class="min-w-0 truncate font-mono text-[13px]" :title="pm.pedido">{{ pm.pedido }}</span>
-              <button type="button" class="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" title="copiar nº do pedido" aria-label="copiar nº do pedido" @click="copiarTexto(pm.pedido, 'Nº do pedido')"><Copy class="size-3.5" /></button>
-            </div>
-            <div v-if="pm.criado_em" class="text-xs text-muted-foreground">{{ fmtDataPlataforma(pm.criado_em) }} (UTC-03:00)</div>
-          </section>
-
-          <!-- itens -->
-          <ul v-if="itensPm.length" class="space-y-3">
-            <li v-for="(it, i) in itensPm" :key="i" class="flex gap-2.5">
-              <img
-                v-if="it.imagem && !fotosFalhas.has(i)"
-                :src="it.imagem"
-                alt=""
-                loading="lazy"
-                referrerpolicy="no-referrer"
-                class="size-14 shrink-0 rounded border object-cover"
-                @error="fotosFalhas.add(i)"
-              />
-              <span v-else class="flex size-14 shrink-0 items-center justify-center rounded border bg-muted text-muted-foreground"><Package class="size-5" /></span>
-              <div class="min-w-0 flex-1 text-xs">
-                <div class="flex items-start gap-2">
-                  <div class="line-clamp-2 min-w-0 flex-1 text-[13px] font-medium leading-5" :title="it.titulo || ''">
-                    <AtendimentoIconePlataforma :plataforma="conversa.plataforma" :tamanho="13" decorativo class="-mt-0.5 mr-0.5" />{{ it.titulo || 'Produto' }}
-                  </div>
-                  <div v-if="it.preco !== null && it.preco !== undefined" class="shrink-0 text-right tabular-nums">
-                    <div class="text-[13px]">{{ fmtDinheiro(it.preco, moeda) }}</div>
-                    <s v-if="it.preco_original && it.preco_original > it.preco" class="text-[11px] text-muted-foreground">{{ fmtDinheiro(it.preco_original, moeda) }}</s>
-                  </div>
-                </div>
-                <div v-if="it.variacao" class="mt-0.5 truncate text-muted-foreground" :title="it.variacao">Variação: {{ it.variacao }}</div>
-                <div v-if="it.pedido && variosPedidos > 1" class="mt-0.5 flex items-center gap-1 text-muted-foreground" data-pedido-do-item>
-                  <span class="shrink-0">Pedido:</span>
-                  <span class="min-w-0 truncate font-mono" :title="it.pedido">{{ it.pedido }}</span>
-                  <button type="button" class="shrink-0 rounded p-0.5 hover:bg-muted hover:text-foreground" title="copiar nº do pedido deste produto" aria-label="copiar nº do pedido deste produto" @click="copiarTexto(it.pedido, 'Nº do pedido')"><Copy class="size-3" /></button>
-                </div>
-                <div class="mt-0.5 flex items-center gap-2 text-muted-foreground">
-                  <span v-if="it.sku" class="min-w-0 truncate">SKU: <span class="font-mono">{{ it.sku }}</span></span>
-                  <span v-if="it.quantidade !== null && it.quantidade !== undefined" class="ml-auto shrink-0 tabular-nums">× {{ it.quantidade }}</span>
-                </div>
-              </div>
-            </li>
-          </ul>
-
-          <!-- devolução deste pedido: depois dos itens, antes dos valores (a ordem do Duoke) -->
-          <template v-for="r in devolucoesDoPedido" :key="r.id">
-            <AtendimentoDevolucaoTiktok
-              v-if="r.detalhe_plataforma"
-              :r="r"
-              :perfil="pnl?.adspower ?? null"
-              :conversa-id="conversa.id"
-              :pode-responder="canEdit"
-              @abrir-midia="(m) => emit('abrirImagem', m)"
-              @respondido="emit('devolucaoRespondida')"
-            />
-            <AtendimentoDevolucaoPedido
-              v-else
-              :r="r"
-              :perfil="pnl?.adspower ?? null"
-              :conversa-id="conversa.id"
-            />
-          </template>
-
-          <!-- valores e pagamento -->
-          <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 text-xs">
-            <template v-if="pm.valor_pago !== null && pm.valor_pago !== undefined">
-              <dt class="text-muted-foreground">Valor pago pelo comprador</dt>
-              <dd class="text-right font-semibold tabular-nums">{{ fmtDinheiro(pm.valor_pago, moeda) }}</dd>
-            </template>
-            <template v-if="pm.total !== null && pm.total !== undefined && pm.total !== pm.valor_pago">
-              <dt class="text-muted-foreground">Total do pedido</dt>
-              <dd class="text-right tabular-nums">{{ fmtDinheiro(pm.total, moeda) }}</dd>
-            </template>
-            <template v-if="pm.frete !== null && pm.frete !== undefined">
-              <dt class="text-muted-foreground">Frete</dt>
-              <dd class="text-right tabular-nums">{{ fmtDinheiro(pm.frete, moeda) }}</dd>
-            </template>
-            <dt class="text-muted-foreground">Método de pagamento</dt>
-            <dd class="text-right">{{ pm.pagamento_metodo || '—' }}</dd>
-            <dt class="text-muted-foreground">Tempo de pagamento</dt>
-            <dd class="text-right tabular-nums">{{ pm.pago_em ? fmtDataPlataforma(pm.pago_em) : '—' }}</dd>
-          </dl>
-
-          <!-- REEMBOLSO AO CLIENTE (Novos procedimentos 3/6, 17/11/2026): logo abaixo do valor pago -->
-          <AtendimentoReembolsoCliente
-            v-if="temReembolso"
-            :key="chaveReembolso"
+        <!-- devolução deste pedido (o "ver no pedido" do cartão do topo rola até aqui) -->
+        <template v-for="r in devolucoesDoPedido" :key="r.id">
+          <AtendimentoDevolucaoTiktok
+            v-if="r.detalhe_plataforma"
+            :r="r"
+            :perfil="pnl?.adspower ?? null"
             :conversa-id="conversa.id"
-            :sinal="reembolsoSinal"
-            :destaque="reembolsoDestacado"
-            @lancar="abrirReembolso"
+            :pode-responder="canEdit"
+            @abrir-midia="(m) => emit('abrirImagem', m)"
+            @respondido="emit('devolucaoRespondida')"
           />
-
-          <!-- nota fiscal -->
-          <section v-if="pm.nf && (pm.nf.numero || pm.nf.status)" class="space-y-1">
-            <h4 class="text-[13px] font-semibold">Nota fiscal</h4>
-            <div class="flex items-center gap-2 rounded-md bg-muted/50 px-2.5 py-1.5 text-xs">
-              <span class="text-muted-foreground">{{ pm.nf.numero ? 'Número' : 'Situação' }}</span>
-              <span v-if="pm.nf.numero" class="ml-auto flex items-center gap-1 font-mono">
-                {{ pm.nf.numero }}
-                <button type="button" class="rounded p-0.5 opacity-60 hover:bg-muted hover:opacity-100" title="copiar nº da NF" @click="copiarTexto(pm.nf.numero, 'Nº da NF')"><Copy class="size-3" /></button>
-              </span>
-              <span v-if="pm.nf.status" :class="pm.nf.numero ? '' : 'ml-auto'">{{ nfStatus(pm.nf.status) }}</span>
-            </div>
-          </section>
-
-          <!-- logística -->
-          <section class="space-y-1.5">
-            <h4 class="text-[13px] font-semibold">Informações logísticas</h4>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
-              <dt class="text-muted-foreground">Provedor de transporte</dt>
-              <dd class="truncate text-right" :title="log?.transportadora || ''">{{ log?.transportadora || '—' }}</dd>
-              <!-- as duas do Duoke: quando saiu (coleta/postagem) e quando a plataforma deu o pedido por concluído -->
-              <dt class="text-muted-foreground">Hora de envio</dt>
-              <dd class="text-right tabular-nums">{{ pm.enviado_em ? fmtDataPlataforma(pm.enviado_em) : '—' }}</dd>
-              <dt class="text-muted-foreground">Tempo concluído</dt>
-              <dd class="text-right tabular-nums" :class="pm.concluido_em ? 'text-emerald-700 dark:text-emerald-300' : ''">{{ pm.concluido_em ? fmtDataPlataforma(pm.concluido_em) : '—' }}</dd>
-            </dl>
-            <dl v-if="log && (log.rastreio || log.status_texto || log.status || log.descricao || log.atualizado_em)" class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 rounded-md bg-muted/50 px-2.5 py-2 text-xs">
-              <template v-if="log.rastreio">
-                <dt class="text-muted-foreground">Número de rastreio</dt>
-                <dd class="flex min-w-0 items-center justify-end gap-1">
-                  <span class="truncate font-mono text-primary" :title="log.rastreio">{{ log.rastreio }}</span>
-                  <button type="button" class="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" title="copiar rastreio" aria-label="copiar rastreio" @click="copiarTexto(log.rastreio, 'Rastreio')"><Copy class="size-3" /></button>
-                </dd>
-              </template>
-              <template v-if="log.status_texto || log.status">
-                <dt class="text-muted-foreground">Estado da logística</dt>
-                <dd class="flex items-center justify-end gap-1 text-right">
-                  <component :is="LOG_ICONE[nivelLog]" class="size-4 shrink-0" :class="LOG_COR[nivelLog]" />
-                  <span>{{ log.status_texto || log.status }}</span>
-                </dd>
-              </template>
-              <template v-if="log.descricao">
-                <dt class="text-muted-foreground">Descrição mais recente</dt>
-                <dd class="text-right" :title="log.descricao"><span class="line-clamp-3">{{ log.descricao }}</span></dd>
-              </template>
-              <template v-if="log.atualizado_em">
-                <dt class="text-muted-foreground">Hora de atualização</dt>
-                <dd class="text-right tabular-nums">{{ fmtDataPlataforma(log.atualizado_em) }}</dd>
-              </template>
-            </dl>
-            <div v-else class="text-[11px] text-muted-foreground">Sem rastreio na plataforma ainda.</div>
-          </section>
-
-          <div class="flex items-center gap-2 text-[11px] text-muted-foreground">
-            <span v-if="pm.atualizado_em">Lido {{ plataformaInfo(conversa.plataforma).de }} em {{ fmtDataHora(pm.atualizado_em) }}</span>
-            <button v-if="podeAtualizar" type="button" class="ml-auto inline-flex items-center gap-1 rounded border px-1.5 py-0.5 hover:bg-muted disabled:opacity-50" :disabled="atualizando" @click="atualizar">
-              <RotateCcw class="size-3" :class="{ 'animate-spin': atualizando }" /> atualizar
-            </button>
-          </div>
-        </template>
-
-        <!-- sem retrato (o bloco da devolução não some junto) -->
-        <template v-else>
-          <template v-for="r in devolucoesDoPedido" :key="r.id">
-            <AtendimentoDevolucaoTiktok
-              v-if="r.detalhe_plataforma"
-              :r="r"
-              :perfil="pnl?.adspower ?? null"
-              :conversa-id="conversa.id"
-              :pode-responder="canEdit"
-              @abrir-midia="(m) => emit('abrirImagem', m)"
-              @respondido="emit('devolucaoRespondida')"
-            />
-            <AtendimentoDevolucaoPedido
-              v-else
-              :r="r"
-              :perfil="pnl?.adspower ?? null"
-              :conversa-id="conversa.id"
-            />
-          </template>
-          <div
-            v-if="!semPedidoComCompras"
-            class="space-y-2 rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground"
-            :class="pedidoPesquisado ? DESTAQUE_PESQUISADO : ''"
-            :data-pedido-pesquisado="pedidoPesquisado ? '' : undefined"
-          >
-            <Package class="mx-auto size-6 opacity-60" />
-            <div>{{ semRetrato }}</div>
-            <div v-if="numeroMarketplace" class="flex items-center justify-center gap-1 font-mono text-foreground">
-              {{ numeroMarketplace }}
-              <button type="button" class="rounded p-0.5 opacity-60 hover:bg-muted hover:opacity-100" title="copiar nº do pedido" @click="copiarTexto(numeroMarketplace, 'Nº do pedido')"><Copy class="size-3" /></button>
-            </div>
-            <button v-if="podeAtualizar" type="button" class="inline-flex items-center gap-1 rounded border bg-background px-2 py-1 text-foreground hover:bg-muted disabled:opacity-50" :disabled="atualizando" @click="atualizar">
-              <RotateCcw class="size-3.5" :class="{ 'animate-spin': atualizando }" /> buscar na plataforma
-            </button>
-          </div>
-          <!-- REEMBOLSO AO CLIENTE (3/6): sem retrato (TikTok, Amazon, Magalu), depois do quadro do pedido -->
-          <AtendimentoReembolsoCliente
-            v-if="temReembolso"
-            :key="chaveReembolso"
+          <AtendimentoDevolucaoPedido
+            v-else
+            :r="r"
+            :perfil="pnl?.adspower ?? null"
             :conversa-id="conversa.id"
-            :sinal="reembolsoSinal"
-            :destaque="reembolsoDestacado"
-            @lancar="abrirReembolso"
           />
         </template>
-
-        <!-- painel do pedido: carregando / falhou -->
-        <div v-if="painelCarregando && !pnl" class="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <Loader2 class="size-3.5 animate-spin" /> lendo estoque, margem e observações…
-        </div>
-        <div v-else-if="painelErro && !pnl" class="flex items-center gap-1.5 rounded-md border border-dashed px-2.5 py-1.5 text-[11px] text-muted-foreground">
-          <TriangleAlert class="size-3.5 shrink-0" />
-          <span class="flex-1">{{ painelErro }}</span>
-          <button type="button" class="underline hover:text-foreground" @click="emit('recarregarPainel', false)">tentar de novo</button>
-        </div>
-
-        <!-- ESTOQUE do que o comprador comprou (products.stock: o disponível no Bling) -->
-        <section v-if="itensEstoque.length" class="space-y-1.5">
-          <div class="flex items-center gap-1.5 text-[13px] font-semibold">
-            <Layers class="size-4 text-muted-foreground" /> Estoque
-            <span class="text-[11px] font-normal text-muted-foreground" title="saldo disponível no Bling (já sem o que está reservado para pedidos em aberto). Para confirmar uma troca, vale o saldo ao vivo do Bling.">· disponível no Bling</span>
-            <button v-if="pnl" type="button" class="ml-auto rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50" :disabled="painelCarregando" title="ler o estoque de novo" aria-label="ler o estoque de novo" @click="emit('recarregarPainel', false)">
-              <RotateCcw class="size-3.5" :class="{ 'animate-spin': painelCarregando }" />
-            </button>
-          </div>
-          <ul class="space-y-2">
-            <li v-for="(it, i) in itensEstoque" :key="`${it.sku}-${i}`" class="rounded-md border px-2.5 py-2 text-xs">
-              <div class="flex items-start gap-2">
-                <div class="min-w-0 flex-1">
-                  <div class="line-clamp-2 text-[12px]" :title="it.descricao || it.nome || ''">{{ it.descricao || it.nome || 'Produto' }}</div>
-                  <div class="mt-0.5 flex items-center gap-1.5 text-muted-foreground">
-                    <span class="font-mono">{{ it.sku }}</span>
-                    <span v-if="it.kit" class="rounded bg-muted px-1 text-[10px]">kit</span>
-                    <span v-if="it.quantidade" class="tabular-nums">× {{ it.quantidade }}</span>
-                  </div>
-                </div>
-                <div class="shrink-0 text-right">
-                  <div class="rounded px-1.5 py-0.5 font-semibold tabular-nums" :class="NIVEL_SALDO_CLS[situacaoDoSaldo(it).nivel]" :title="situacaoDoSaldo(it).texto">
-                    {{ it.saldo ?? '—' }}<span class="ml-1 font-normal">em estoque</span>
-                  </div>
-                  <div v-if="situacaoDoSaldo(it).texto" class="mt-0.5 text-[10px]" :class="situacaoDoSaldo(it).nivel === 'falta' ? 'text-red-700 dark:text-red-300' : 'text-muted-foreground'">{{ situacaoDoSaldo(it).texto }}</div>
-                </div>
-              </div>
-              <div v-if="it.atualizado_em" class="mt-1 text-[10px] text-muted-foreground">atualizado em {{ fmtDataHora(it.atualizado_em) }}</div>
-              <div v-if="it.falhou" class="mt-1 text-[10px] text-amber-800 dark:text-amber-300">Não consegui ler o saldo deste item agora.</div>
-              <!-- lotes irmãos: o mesmo produto em outro estoque -->
-              <div v-if="lotesIrmaos(it).length" class="mt-1.5 flex flex-wrap items-center gap-1 text-[11px]">
-                <span class="text-muted-foreground">Outros lotes:</span>
-                <span
-                  v-for="l in lotesIrmaos(it)"
-                  :key="l.sku"
-                  class="rounded border px-1 py-px tabular-nums"
-                  :class="[!l.de_venda ? 'border-dashed text-muted-foreground' : '', (l.saldo ?? 0) > 0 && l.de_venda ? 'border-emerald-500/40' : '']"
-                  :title="`${l.sku}${l.rotulo ? ` — ${l.rotulo}` : ''}${l.ativo ? '' : ' (inativo no Bling)'}${l.atualizado_em ? ` · atualizado em ${fmtDataHora(l.atualizado_em)}` : ''}`"
-                >.{{ l.lote }} {{ l.saldo ?? '—' }}</span>
-              </div>
-              <div v-if="it.cobre === false && it.saldo_outros_lotes > 0" class="mt-1 text-[11px] text-emerald-800 dark:text-emerald-300">
-                Há {{ it.saldo_outros_lotes }} em outros lotes de venda.
-              </div>
-              <!-- kit: cada componente com o que o pedido precisa -->
-              <ul v-if="it.componentes?.length" class="mt-1.5 space-y-0.5 border-t pt-1.5 text-[11px]">
-                <li v-for="(c, j) in it.componentes" :key="`${c.sku}-${j}`" class="flex items-center gap-1.5">
-                  <span class="min-w-0 truncate font-mono" :title="c.nome || ''">{{ c.sku || 'componente fora do catálogo' }}</span>
-                  <span v-if="c.necessario" class="text-muted-foreground">precisa {{ c.necessario }}</span>
-                  <span class="ml-auto rounded px-1 tabular-nums" :class="c.cobre === true ? NIVEL_SALDO_CLS.cobre : c.cobre === false ? NIVEL_SALDO_CLS.falta : NIVEL_SALDO_CLS.sem_dado">{{ c.saldo ?? '—' }}</span>
-                </li>
-              </ul>
-            </li>
-          </ul>
-        </section>
-
-        <!-- O brinde do pedido não pago (05/11/2026): logo abaixo do estoque, com os
-             botões; o estado depois de decidido fica à vista. -->
-        <section
-          v-if="brindePedido && brindePedido.integration_id && brindePedido.pedido"
-          class="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2"
-          data-brinde-pedido
-        >
-          <p class="text-xs font-medium">
-            Brinde da oferta: {{ brindePedido.rotulo || 'a conferir' }}<template v-if="brindePedido.sku_sugerido"> ({{ brindePedido.sku_sugerido }})</template>
-            <span v-if="brindePedido.estado" class="font-normal text-muted-foreground"> · {{ brindePedido.estado }}</span>
-          </p>
-          <p v-if="brindePedido.estado === 'expirado'" class="text-xs text-destructive">Brinde não adicionado em 12 h: a NF seguiu sem ele.</p>
-          <p v-if="brindePedido.estado === 'incerto' && brindePedido.erro" class="text-xs text-amber-700 dark:text-amber-400">{{ brindePedido.erro }}</p>
-          <AtendimentoBrindeAcoes
-            :key="`${brindePedido.integration_id}-${brindePedido.pedido}`"
-            :integration-id="brindePedido.integration_id"
-            :pedido="brindePedido.pedido"
-            :rotulo="brindePedido.rotulo"
-            :sku="brindePedido.sku_sugerido"
-            :pode-adicionar="brindePedido.pode_adicionar"
-            :motivo="brindePedido.motivo"
-            @mudou="emit('recarregarPainel', false)"
-          />
-        </section>
         <!-- ENCAIXE (item 4): o cartão de Ag. cancelamento (fase 4a), com as
              sugestões de troca dentro (fase 4b), o "Trocar" (4c) e o
-             "enviar oferta" (4d) — AQUI, logo abaixo do estoque. -->
+             "enviar oferta" (4d) — AQUI, no alto da aba. -->
         <AtendimentoAgCancelamento
           v-if="agCancelamento"
           :ag="agCancelamento"
@@ -1272,335 +763,172 @@ defineExpose({ mostrarDevolucao, mostrarReembolso })
           <span v-else-if="!trocaForaDe83955.pode_retomar" class="shrink-0 text-[10px] text-muted-foreground">alguém está conduzindo agora</span>
         </section>
 
-        <!-- MARGEM (a mesma da aba Margem): só admin (29/10/2026) — para os outros, nada. -->
-        <section v-if="pnl?.ve_margem && margemPedido" class="space-y-1.5">
-          <div class="flex items-center gap-1.5 text-[13px] font-semibold">
-            <Percent class="size-4 text-muted-foreground" /> Margem
-            <span v-if="margemPedido.status" class="rounded px-1.5 py-px text-[10px] font-medium" :class="STATUS_MARGEM_CLS[margemPedido.status] || 'bg-muted'">{{ margemPedido.status }}</span>
-            <NuxtLink :to="linkMargem" target="_blank" class="ml-auto inline-flex items-center gap-0.5 text-[11px] font-normal text-muted-foreground hover:text-foreground hover:underline" title="abrir na aba Margem (outra aba)">abrir <ExternalLink class="size-3" /></NuxtLink>
+        <p v-if="lendoFicha" class="text-xs text-muted-foreground" data-ficha-estado>{{ CARREGANDO }}</p>
+        <p v-else-if="fichaErro" class="text-xs text-muted-foreground" data-ficha-estado>{{ NAO_LEU }}</p>
+
+        <template v-if="ficha">
+          <form v-if="editar" class="space-y-1.5 rounded-md border bg-muted/40 p-2.5 text-xs" data-ficha-comprador @submit.prevent="salvarComprador">
+            <h3 class="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Alterar cliente e endereço</h3>
+            <template v-for="(campos, lado) in CAMPOS_DO_COMPRADOR" :key="lado">
+              <h4 v-if="lado === 'recipient'" class="pt-1 text-[11px] font-semibold text-muted-foreground">Endereço de entrega</h4>
+              <label v-for="c in campos" :key="c.chave" class="flex items-center gap-2">
+                <span class="w-24 shrink-0 text-muted-foreground">{{ c.rotulo }}</span>
+                <input v-model="editar.agora[lado][c.chave]" type="text" maxlength="120" autocomplete="off" class="h-7 min-w-0 flex-1 rounded border bg-background px-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary" :disabled="editar.enviando" :data-ficha-campo="`${lado}.${c.chave}`" />
+              </label>
+            </template>
+            <p class="text-[11px] text-muted-foreground">A correção fica guardada só no DaVinci: a etiqueta e a nota que a conta emite seguem com o dado da conta.</p>
+            <div class="flex justify-end gap-2">
+              <button type="button" class="rounded-md border bg-background px-2 py-1 font-medium hover:bg-muted disabled:opacity-50" :disabled="editar.enviando" data-ficha-comprador-cancelar @click="editar = null">Cancelar</button>
+              <button type="submit" class="rounded-md bg-primary px-2 py-1 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50" :disabled="editar.enviando" data-ficha-comprador-salvar>{{ editar.enviando ? 'Salvando…' : 'Salvar' }}</button>
+            </div>
+          </form>
+          <button v-else-if="ficha.pode_alterar_cliente" type="button" class="rounded-md border px-2 py-1 text-xs font-medium hover:bg-muted" title="Corrigir o cliente e o endereço de entrega desta venda. Fica guardado só aqui." data-ficha-alterar-cliente @click="abrirComprador">Alterar cliente e endereço</button>
+
+          <div class="divide-y" data-ficha-pedido>
+            <AtendimentoFichaGrupo v-for="g in grupos" :key="g.titulo" :titulo="g.titulo" :campos="g.campos" />
           </div>
-          <div v-if="margemPedido.falhou" class="text-[11px] text-amber-800 dark:text-amber-300">Não consegui ler a margem agora.</div>
-          <template v-else-if="margemPedido.na_margem">
-            <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-xs">
-              <dt class="text-muted-foreground">Margem do pedido</dt>
-              <dd class="text-right font-semibold tabular-nums" :class="margemCls(margemPedido.margem, margemPedido.margem_minima, margemPedido.abaixo_da_minima)">{{ pct(margemPedido.margem) }}</dd>
-              <template v-if="margemPedido.margem_minima !== null">
-                <dt class="text-muted-foreground">Mínima</dt>
-                <dd class="text-right tabular-nums text-muted-foreground">{{ pct(margemPedido.margem_minima) }}</dd>
-              </template>
-              <!-- M-506: item sem mínima — a frase no lugar do número. -->
-              <template v-else-if="frasesSemMinima.length">
-                <dt class="text-muted-foreground">Mínima</dt>
-                <dd class="text-right text-muted-foreground">—</dd>
-              </template>
-              <dd v-for="(f, k) in frasesSemMinima" :key="`sem-minima-${k}`" class="col-span-2 text-[11px] text-red-600 dark:text-red-400">{{ f }}</dd>
-              <template v-if="temLucro">
-                <dt class="text-muted-foreground">Lucro</dt>
-                <dd class="text-right tabular-nums" :class="margemCls(margemPedido.margem, margemPedido.margem_minima, margemPedido.abaixo_da_minima)">{{ fmtDinheiro(margemPedido.lucro ?? null, 'BRL') }}</dd>
-              </template>
-            </dl>
-            <ul v-if="margemPedido.itens.length > 1" class="space-y-0.5 text-[11px]">
-              <li v-for="(mi, k) in margemPedido.itens" :key="`${mi.sku}-${k}`" class="flex items-center gap-1.5" :title="mi.motivo_sem_minima?.frase || undefined">
-                <span class="min-w-0 truncate font-mono text-muted-foreground">{{ mi.sku }}</span>
-                <span class="ml-auto tabular-nums" :class="margemCls(mi.margem, mi.margem_minima, mi.abaixo_da_minima)">{{ pct(mi.margem) }}</span>
+        </template>
+
+        <!-- sem ficha: o retrato do pedido na plataforma; sem ele, o não pago do índice ou o porquê -->
+        <template v-else-if="!lendoFicha">
+          <template v-if="pm">
+            <section class="space-y-1">
+              <div class="flex items-center gap-2">
+                <span v-if="pm.status_texto || pm.status" class="rounded border px-1.5 py-px text-xs" :class="statusPedidoCls(pm.status, pm.status_texto)">{{ pm.status_texto || pm.status }}</span>
+                <button
+                  v-if="podeAtualizar"
+                  type="button"
+                  class="ml-auto rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                  :disabled="atualizando"
+                  :title="`atualizar da plataforma${pm.atualizado_em ? ` (retrato de ${fmtDataHora(pm.atualizado_em)})` : ''}`"
+                  aria-label="atualizar o pedido da plataforma"
+                  @click="atualizar"
+                >
+                  <RotateCcw class="size-4" :class="{ 'animate-spin': atualizando }" />
+                </button>
+              </div>
+              <!-- Com mais de um pedido (06/11/2026), o nº de cada um vai no produto dele. -->
+              <div v-if="pm.pedido && variosPedidos <= 1" class="flex items-center gap-1 font-medium">
+                <span class="min-w-0 truncate font-mono text-[13px]" :title="pm.pedido">{{ pm.pedido }}</span>
+                <button type="button" class="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" title="copiar nº do pedido" aria-label="copiar nº do pedido" @click="copiarTexto(pm.pedido, 'Nº do pedido')"><Copy class="size-3.5" /></button>
+              </div>
+              <div v-if="pm.criado_em" class="text-xs text-muted-foreground">{{ fmtDataPlataforma(pm.criado_em) }} (UTC-03:00)</div>
+            </section>
+
+            <!-- itens -->
+            <ul v-if="itensPm.length" class="space-y-3">
+              <li v-for="(it, i) in itensPm" :key="i" class="flex gap-2.5">
+                <img
+                  v-if="it.imagem && !fotosFalhas.has(i)"
+                  :src="it.imagem"
+                  alt=""
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                  class="size-14 shrink-0 rounded border object-cover"
+                  @error="fotosFalhas.add(i)"
+                />
+                <span v-else class="flex size-14 shrink-0 items-center justify-center rounded border bg-muted text-muted-foreground"><Package class="size-5" /></span>
+                <div class="min-w-0 flex-1 text-xs">
+                  <div class="flex items-start gap-2">
+                    <div class="line-clamp-2 min-w-0 flex-1 text-[13px] font-medium leading-5" :title="it.titulo || ''">
+                      <AtendimentoIconePlataforma :plataforma="conversa.plataforma" :tamanho="13" decorativo class="-mt-0.5 mr-0.5" />{{ it.titulo || 'Produto' }}
+                    </div>
+                    <div v-if="it.preco !== null && it.preco !== undefined" class="shrink-0 text-right tabular-nums">
+                      <div class="text-[13px]">{{ fmtDinheiro(it.preco, moeda) }}</div>
+                      <s v-if="it.preco_original && it.preco_original > it.preco" class="text-[11px] text-muted-foreground">{{ fmtDinheiro(it.preco_original, moeda) }}</s>
+                    </div>
+                  </div>
+                  <div v-if="it.variacao" class="mt-0.5 truncate text-muted-foreground" :title="it.variacao">Variação: {{ it.variacao }}</div>
+                  <div v-if="it.pedido && variosPedidos > 1" class="mt-0.5 flex items-center gap-1 text-muted-foreground" data-pedido-do-item>
+                    <span class="shrink-0">Pedido:</span>
+                    <span class="min-w-0 truncate font-mono" :title="it.pedido">{{ it.pedido }}</span>
+                    <button type="button" class="shrink-0 rounded p-0.5 hover:bg-muted hover:text-foreground" title="copiar nº do pedido deste produto" aria-label="copiar nº do pedido deste produto" @click="copiarTexto(it.pedido, 'Nº do pedido')"><Copy class="size-3" /></button>
+                  </div>
+                  <div class="mt-0.5 flex items-center gap-2 text-muted-foreground">
+                    <span v-if="it.sku" class="min-w-0 truncate">SKU: <span class="font-mono">{{ it.sku }}</span></span>
+                    <span v-if="it.quantidade !== null && it.quantidade !== undefined" class="ml-auto shrink-0 tabular-nums">× {{ it.quantidade }}</span>
+                  </div>
+                </div>
               </li>
             </ul>
-            <p v-if="margemPedido.aviso" class="text-[11px] text-muted-foreground">{{ margemPedido.aviso }}</p>
+
+            <!-- valores e pagamento -->
+            <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 text-xs">
+              <template v-if="pm.valor_pago !== null && pm.valor_pago !== undefined">
+                <dt class="text-muted-foreground">Valor pago pelo comprador</dt>
+                <dd class="text-right font-semibold tabular-nums">{{ fmtDinheiro(pm.valor_pago, moeda) }}</dd>
+              </template>
+              <template v-if="pm.total !== null && pm.total !== undefined && pm.total !== pm.valor_pago">
+                <dt class="text-muted-foreground">Total do pedido</dt>
+                <dd class="text-right tabular-nums">{{ fmtDinheiro(pm.total, moeda) }}</dd>
+              </template>
+              <template v-if="pm.frete !== null && pm.frete !== undefined">
+                <dt class="text-muted-foreground">Frete</dt>
+                <dd class="text-right tabular-nums">{{ fmtDinheiro(pm.frete, moeda) }}</dd>
+              </template>
+              <dt class="text-muted-foreground">Método de pagamento</dt>
+              <dd class="text-right">{{ pm.pagamento_metodo || '—' }}</dd>
+              <dt class="text-muted-foreground">Tempo de pagamento</dt>
+              <dd class="text-right tabular-nums">{{ pm.pago_em ? fmtDataPlataforma(pm.pago_em) : '—' }}</dd>
+            </dl>
+
+            <div class="flex items-center gap-2 text-[11px] text-muted-foreground">
+              <span v-if="pm.atualizado_em">Lido {{ plataformaInfo(conversa.plataforma).de }} em {{ fmtDataHora(pm.atualizado_em) }}</span>
+              <button v-if="podeAtualizar" type="button" class="ml-auto inline-flex items-center gap-1 rounded border px-1.5 py-0.5 hover:bg-muted disabled:opacity-50" :disabled="atualizando" @click="atualizar">
+                <RotateCcw class="size-3" :class="{ 'animate-spin': atualizando }" /> atualizar
+              </button>
+            </div>
           </template>
-          <p v-else class="text-[11px] text-muted-foreground">{{ margemPedido.aviso }}</p>
-        </section>
+          <AtendimentoFichaGrupo v-else-if="naoPago" titulo="Pedido" :campos="naoPago" data-ficha-nao-pago />
+          <div v-else-if="!fichaErro" class="space-y-2 rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground" data-sem-ficha>
+            <Package class="mx-auto size-6 opacity-60" />
+            <div>{{ semRetrato }}</div>
+            <div v-if="numeroMarketplace" class="flex items-center justify-center gap-1 font-mono text-foreground">
+              {{ numeroMarketplace }}
+              <button type="button" class="rounded p-0.5 opacity-60 hover:bg-muted hover:opacity-100" title="copiar nº do pedido" @click="copiarTexto(numeroMarketplace, 'Nº do pedido')"><Copy class="size-3" /></button>
+            </div>
+            <button v-if="podeAtualizar" type="button" class="inline-flex items-center gap-1 rounded border bg-background px-2 py-1 text-foreground hover:bg-muted disabled:opacity-50" :disabled="atualizando" @click="atualizar">
+              <RotateCcw class="size-3.5" :class="{ 'animate-spin': atualizando }" /> buscar na plataforma
+            </button>
+          </div>
+        </template>
 
         <!-- E-MAILS DA VENDA (RF5): caixa → loja, pastas e quantos — só quando há e-mail -->
         <AtendimentoEmailVenda v-if="conversa.email && emailsSinal" :conversa-id="conversa.id" :sinal="emailsSinal" />
-
-        <!-- OBSERVAÇÕES DO BLING (GET ao vivo do pedido, só leitura) -->
-        <section v-if="obsBling" class="space-y-1.5">
-          <div class="flex items-center gap-1.5 text-[13px] font-semibold">
-            <NotebookPen class="size-4 text-muted-foreground" /> Observações do Bling
-            <span class="text-[11px] font-normal text-muted-foreground">· só leitura</span>
-            <button type="button" class="ml-auto rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50" :disabled="painelCarregando" title="ler de novo no Bling agora" aria-label="ler as observações de novo no Bling" @click="emit('recarregarPainel', true)">
-              <RotateCcw class="size-3.5" :class="{ 'animate-spin': painelCarregando }" />
-            </button>
-          </div>
-          <div v-if="obsBling.erro" class="rounded-md border border-dashed px-2.5 py-1.5 text-[11px] text-muted-foreground">{{ obsBling.erro }}</div>
-          <template v-else>
-            <div v-if="obsBling.observacoes" class="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 px-2.5 py-1.5 text-xs">{{ obsBling.observacoes }}</div>
-            <div v-else class="text-[11px] text-muted-foreground">Sem observações no pedido.</div>
-            <div v-if="obsBling.observacoes_internas" class="space-y-0.5">
-              <div class="text-[11px] text-muted-foreground">Observações internas</div>
-              <div class="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 px-2.5 py-1.5 text-xs">{{ obsBling.observacoes_internas }}</div>
-            </div>
-          </template>
-          <div v-if="obsBling.lido_em" class="text-[10px] text-muted-foreground">lido no Bling em {{ fmtDataHora(obsBling.lido_em) }}<template v-if="obsBling.do_cache"> (guardado por até 5 min)</template></div>
-        </section>
-
-        <!-- AVALIAÇÃO de venda (RF8): nota, data, fotos, respondida ou não, e as
-             anteriores do mesmo cliente. Responder fica no cartão da conversa. -->
-        <section v-if="avaliacoesPainel.length" class="space-y-1.5" data-painel-avaliacao>
-          <div class="flex items-center gap-1.5 text-[13px] font-semibold">
-            <Star class="size-4 text-yellow-500" /> Avaliação
-            <span
-              v-if="avaliacoesPendentes"
-              class="ml-auto rounded-full bg-yellow-400/30 px-1.5 text-[10px] font-semibold text-yellow-900 dark:text-yellow-200"
-              title="avaliação sem resposta da loja — fica com a etiqueta Avaliação até ser respondida ou tratada"
-            >{{ avaliacoesPendentes }} sem resposta</span>
-          </div>
-          <ul v-if="avaliacoesDoPedido.length" class="space-y-1.5">
-            <li
-              v-for="a in avaliacoesDoPedido"
-              :key="a.id"
-              class="rounded-md border px-2.5 py-2 text-xs"
-              :class="a.pendente && a.nota_baixa ? 'border-red-500/40' : ''"
-            >
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="text-sm leading-4 tracking-tight" :class="corDaNota(a.estrelas)" :aria-label="`nota ${a.estrelas} de 5`">{{ estrelasDe(a.estrelas) }}</span>
-                <span class="font-medium tabular-nums">{{ a.estrelas }}/5</span>
-                <span class="rounded px-1.5 py-px text-[10px]" :class="situacaoAvaliacao(a).cls" :title="situacaoAvaliacao(a).dica">{{ situacaoAvaliacao(a).rotulo }}</span>
-                <span v-if="a.criado_em" class="ml-auto tabular-nums text-muted-foreground" :title="fmtDataHora(a.criado_em)">{{ fmtData(a.criado_em) }}</span>
-              </div>
-              <div v-if="a.anuncio_titulo" class="mt-0.5 truncate text-muted-foreground" :title="a.anuncio_titulo">{{ a.anuncio_titulo }}</div>
-              <div v-if="midiaSegura(a.midia).length" class="mt-1 flex flex-wrap gap-1">
-                <template v-for="(m, i) in midiaSegura(a.midia)" :key="m.url">
-                  <button
-                    v-if="m.tipo === 'imagem'"
-                    type="button"
-                    class="overflow-hidden rounded border bg-background"
-                    :title="`abrir a foto ${i + 1} da avaliação`"
-                    @click="emit('abrirImagem', { url: m.url, nome: `foto ${i + 1} da avaliação ${a.estrelas}★` })"
-                  >
-                    <img :src="m.url" alt="" loading="lazy" referrerpolicy="no-referrer" class="size-10 object-cover" />
-                  </button>
-                  <a v-else :href="m.url" target="_blank" rel="noopener noreferrer" class="flex size-10 items-center justify-center rounded border bg-muted text-muted-foreground hover:text-foreground" title="abrir o vídeo do comprador (outra aba)">
-                    <Play class="size-4" /><span class="sr-only">vídeo</span>
-                  </a>
-                </template>
-              </div>
-              <div v-if="a.respondida && a.resposta_em" class="mt-1 text-emerald-700 dark:text-emerald-300">respondida em {{ fmtDataHora(a.resposta_em) }}</div>
-              <div
-                v-else-if="prazoAvaliacao(a, agora)"
-                class="mt-1 inline-block rounded px-1.5 py-px tabular-nums"
-                :class="prazoAvaliacao(a, agora)!.cls"
-                :title="prazoAvaliacao(a, agora)!.titulo"
-              >prazo interno: {{ prazoAvaliacao(a, agora)!.texto }}</div>
-            </li>
-          </ul>
-          <div v-else class="text-[11px] text-muted-foreground">Este pedido ainda não tem avaliação.</div>
-          <div v-if="avaliacoesAnteriores.length" class="space-y-0.5">
-            <div class="text-[11px] text-muted-foreground">Anteriores deste cliente</div>
-            <ul class="space-y-0.5 text-[11px]">
-              <li v-for="a in avaliacoesAnteriores" :key="a.id" class="flex items-center gap-1.5">
-                <span class="tracking-tight" :class="corDaNota(a.estrelas)" :aria-label="`nota ${a.estrelas} de 5`">{{ estrelasDe(a.estrelas) }}</span>
-                <span class="rounded px-1 py-px text-[10px]" :class="situacaoAvaliacao(a).cls">{{ situacaoAvaliacao(a).rotulo }}</span>
-                <span v-if="a.pedido" class="min-w-0 truncate font-mono text-muted-foreground" :title="`pedido ${a.pedido}`">{{ a.pedido }}</span>
-                <span v-if="a.criado_em" class="ml-auto shrink-0 tabular-nums text-muted-foreground">{{ fmtData(a.criado_em) }}</span>
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        <!-- No DaVinci -->
-        <section class="rounded-md border">
-          <button type="button" class="flex w-full items-center gap-1.5 px-2.5 py-2 text-left text-[13px] font-semibold" :aria-expanded="davinciAberto" @click="davinciAberto = !davinciAberto">
-            <ChevronDown v-if="davinciAberto" class="size-4 text-muted-foreground" />
-            <ChevronRight v-else class="size-4 text-muted-foreground" />
-            <Store class="size-4 text-muted-foreground" /> No DaVinci
-            <span v-if="chamados.length" class="ml-auto rounded-full bg-amber-500/20 px-1.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300" :title="`${chamados.length} chamado(s) aberto(s)`">{{ chamados.length }} chamado{{ chamados.length > 1 ? 's' : '' }}</span>
-            <span v-else-if="!temDavinci" class="ml-auto text-[11px] font-normal text-muted-foreground">nada ligado</span>
-          </button>
-          <div v-if="davinciAberto" class="space-y-4 border-t px-2.5 py-2.5">
-            <div v-if="!temDavinci" class="text-xs text-muted-foreground">
-              {{ numeroMarketplace ? 'Pedido ainda não encontrado no DaVinci (Bling/Logística).' : 'Nada do DaVinci ligado a esta conversa.' }}
-            </div>
-
-            <!-- pedido Bling -->
-            <section v-if="pedido" class="space-y-1.5">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Package class="size-3.5" /> Pedido no Bling
-              </div>
-              <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-                <template v-if="pedido.numero">
-                  <dt class="text-muted-foreground">Bling</dt>
-                  <dd class="flex items-center gap-1 font-mono">
-                    {{ pedido.numero }}
-                    <button type="button" class="rounded p-0.5 opacity-60 hover:bg-muted hover:opacity-100" title="copiar nº do Bling" @click="copiarTexto(pedido.numero, 'Nº do Bling')"><Copy class="size-3" /></button>
-                  </dd>
-                </template>
-                <template v-if="pedido.data">
-                  <dt class="text-muted-foreground">Data</dt>
-                  <dd>{{ fmtData(pedido.data) }}</dd>
-                </template>
-                <template v-if="pedido.situacao">
-                  <dt class="text-muted-foreground">Situação</dt>
-                  <dd>{{ pedido.situacao }}</dd>
-                </template>
-                <template v-if="enviadoEm">
-                  <dt class="text-muted-foreground">Enviado</dt>
-                  <dd>{{ fmtData(enviadoEm) }}</dd>
-                </template>
-                <template v-if="notaFiscal?.numero">
-                  <dt class="text-muted-foreground">NF</dt>
-                  <dd class="flex items-center gap-1 font-mono">
-                    {{ notaFiscal.numero }}
-                    <button type="button" class="rounded p-0.5 opacity-60 hover:bg-muted hover:opacity-100" title="copiar nº da NF" @click="copiarTexto(notaFiscal.numero, 'Nº da NF')"><Copy class="size-3" /></button>
-                  </dd>
-                </template>
-              </dl>
-              <ul v-if="pedido.itens?.length" class="divide-y rounded-md border text-xs">
-                <li v-for="(it, i) in pedido.itens" :key="i" class="px-2 py-1.5">
-                  <div class="line-clamp-2" :title="it.descricao || ''">{{ it.descricao || '—' }}</div>
-                  <div class="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-                    <span v-if="it.sku" class="font-mono">{{ it.sku }}</span>
-                    <span v-if="it.quantidade !== null && it.quantidade !== undefined" class="ml-auto tabular-nums">× {{ it.quantidade }}</span>
-                  </div>
-                </li>
-              </ul>
-            </section>
-            <section v-else-if="notaFiscal?.numero" class="text-xs">
-              <span class="text-muted-foreground">NF</span> <span class="font-mono">{{ notaFiscal.numero }}</span>
-            </section>
-
-            <!-- entrega na Logística -->
-            <section v-if="logistica || numeroMarketplace" class="space-y-1.5">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Truck class="size-3.5" /> Entrega (Logística)
-                <NuxtLink v-if="temAbaLogistica" :to="linkLogistica" target="_blank" class="ml-auto inline-flex items-center gap-0.5 font-normal normal-case tracking-normal hover:text-foreground hover:underline" title="abrir em Logística (outra aba)">
-                  abrir <ExternalLink class="size-3" />
-                </NuxtLink>
-              </div>
-              <dl v-if="logistica" class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-                <template v-if="logistica.status">
-                  <dt class="text-muted-foreground">Status</dt>
-                  <dd>{{ logistica.status }}</dd>
-                </template>
-                <template v-if="logistica.rastreio">
-                  <dt class="text-muted-foreground">Rastreio</dt>
-                  <dd class="flex min-w-0 items-center gap-1 font-mono">
-                    <span class="truncate" :title="logistica.rastreio">{{ logistica.rastreio }}</span>
-                    <button type="button" class="shrink-0 rounded p-0.5 opacity-60 hover:bg-muted hover:opacity-100" title="copiar rastreio" @click="copiarTexto(logistica.rastreio, 'Rastreio')"><Copy class="size-3" /></button>
-                  </dd>
-                </template>
-                <template v-if="logistica.transportadora">
-                  <dt class="text-muted-foreground">Transportadora</dt>
-                  <dd>{{ logistica.transportadora }}</dd>
-                </template>
-                <template v-if="logistica.previsao">
-                  <dt class="text-muted-foreground">Previsão</dt>
-                  <dd>{{ fmtData(logistica.previsao) }}</dd>
-                </template>
-                <template v-if="logistica.entregue_em">
-                  <dt class="text-muted-foreground">Entregue</dt>
-                  <dd class="text-emerald-700 dark:text-emerald-300">{{ fmtDataHora(logistica.entregue_em) }}</dd>
-                </template>
-              </dl>
-              <div v-else class="text-[11px] text-muted-foreground">Sem rastreio no DaVinci ainda.</div>
-            </section>
-
-            <!-- chamados -->
-            <section v-if="chamados.length" class="space-y-1.5">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <MessagesSquare class="size-3.5" /> Chamados abertos
-              </div>
-              <ul class="space-y-1 text-xs">
-                <li v-for="ch in chamados" :key="ch.id" class="rounded-md border px-2 py-1.5">
-                  <div class="line-clamp-2">{{ ch.titulo || 'Chamado' }}</div>
-                  <div class="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-                    <span>{{ ch.status || '—' }}</span>
-                    <NuxtLink :to="linkChamados" target="_blank" class="ml-auto inline-flex items-center gap-0.5 hover:text-foreground hover:underline">abrir <ExternalLink class="size-3" /></NuxtLink>
-                  </div>
-                </li>
-              </ul>
-              <p class="text-[11px] text-amber-800 dark:text-amber-300">Com chamado aberto, a IA não responde sozinha — combine a resposta com quem cuida do chamado.</p>
-            </section>
-
-            <!-- devoluções -->
-            <section v-if="devolucoes.length" class="space-y-1.5">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Undo2 class="size-3.5" /> Devoluções
-                <NuxtLink to="/devolucoes" target="_blank" class="ml-auto inline-flex items-center gap-0.5 font-normal normal-case tracking-normal hover:text-foreground hover:underline">abrir <ExternalLink class="size-3" /></NuxtLink>
-              </div>
-              <ul class="space-y-1 text-xs">
-                <li v-for="dv in devolucoes" :key="dv.id" class="flex items-center gap-2 rounded-md border px-2 py-1.5">
-                  <span class="font-mono text-[11px] text-muted-foreground">{{ String(dv.id).slice(0, 8) }}</span>
-                  <span class="ml-auto">{{ dv.status || '—' }}</span>
-                </li>
-              </ul>
-            </section>
-          </div>
-        </section>
-
-        <!-- OUTRAS COMPRAS deste comprador nesta loja: só ver, depois de tudo do pedido da conversa -->
-        <AtendimentoOutrasCompras
-          v-if="temOutrasCompras"
-          :conversa-id="conversa.id"
-          :plataforma="conversa.plataforma"
-          :pedido-da-conversa="conversa.pedido_marketplace"
-          :pode-atualizar="lePedidoDaLoja"
-          :perfil="pnl?.adspower ?? null"
-          :termo-busca="termoBusca"
-          @compras="comprasNaLista = $event"
-        />
       </div>
 
       <!-- ═══ PRODUTO ═══ -->
-      <div v-else-if="aba === 'produto'" class="space-y-4 px-3 py-3">
-        <section v-if="produto || conversa.anuncio_titulo" class="space-y-1.5">
-          <h4 class="text-[13px] font-semibold">{{ conversa.canal === 'pergunta' ? 'Anúncio da pergunta' : 'Anúncio' }}</h4>
-          <AtendimentoCartaoProduto v-if="produto" :cartao="produto" grande />
-          <div v-else class="rounded-md border px-2.5 py-2 text-xs">
-            {{ conversa.anuncio_titulo }}
-            <span v-if="conversa.anuncio_id" class="font-mono text-muted-foreground">({{ conversa.anuncio_id }})</span>
-          </div>
-        </section>
-
-        <!-- outras perguntas do mesmo comprador neste anúncio (ML) -->
-        <section v-if="outrasPerguntas.length" class="space-y-1.5">
-          <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <MessageCircleQuestion class="size-3.5" /> Outras perguntas dele neste anúncio
-          </div>
-          <ul class="space-y-1 text-xs">
-            <li v-for="(p, i) in outrasPerguntas" :key="i" class="rounded-md border px-2 py-1.5">
-              <div class="line-clamp-3 whitespace-pre-wrap break-words" :title="p.texto || ''">{{ p.texto || '—' }}</div>
-              <div class="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-                <span
-                  class="rounded px-1 py-px"
-                  :class="p.respondida ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/20 text-amber-800 dark:text-amber-300'"
-                >{{ statusPergunta(p) }}</span>
-                <span v-if="p.data" class="ml-auto tabular-nums">{{ fmtDataHora(p.data) }}</span>
-              </div>
-            </li>
-          </ul>
-          <p class="text-[11px] text-muted-foreground">Cada pergunta é respondida na conversa dela, na fila.</p>
-        </section>
-
-        <section v-if="produtosChat.length" class="space-y-1.5">
-          <h4 class="text-[13px] font-semibold">Mandados na conversa</h4>
-          <AtendimentoCartaoProduto v-for="(p, i) in produtosChat" :key="p.item_id || i" :cartao="p" grande />
-        </section>
-
-        <section v-if="itensPm.length" class="space-y-1.5">
-          <h4 class="text-[13px] font-semibold">Do pedido<span v-if="pm?.pedido" class="font-mono font-normal text-muted-foreground"> #{{ pm.pedido }}</span></h4>
-          <AtendimentoCartaoProduto
-            v-for="(it, i) in itensPm"
-            :key="i"
-            :cartao="{ item_id: it.sku || null, titulo: [it.titulo, it.variacao].filter(Boolean).join(' — ') || null, imagem: it.imagem, preco: it.preco ?? null, preco_original: it.preco_original ?? null, moeda: moeda, link: null }"
-            grande
-          />
-        </section>
-
-        <div v-if="!produto && !conversa.anuncio_titulo && !outrasPerguntas.length && !produtosChat.length && !itensPm.length" class="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
-          <Package class="mx-auto mb-1.5 size-6 opacity-60" />
-          Nenhum produto nesta conversa ainda.
-        </div>
+      <!-- v-show: trocar de aba não fecha a caixa aberta nem perde a gravação a caminho -->
+      <div v-show="aba === 'produto'">
+        <AtendimentoFichaProdutos v-if="ficha" :key="ficha.numero || ''" :ficha="ficha" @mudou="aoMudarProduto" />
+        <p v-else class="px-3 py-3 text-xs text-muted-foreground" data-ficha-produtos-vazio>{{ lendoFicha ? CARREGANDO : fichaErro ? NAO_LEU : VAZIO }}</p>
       </div>
 
-      <!-- ═══ CUPOM (em breve) ═══ -->
-      <div v-else class="px-3 py-3">
-        <div class="space-y-2 rounded-md border border-dashed px-3 py-8 text-center text-xs text-muted-foreground">
-          <Ticket class="mx-auto size-7 opacity-60" />
-          <div class="text-sm font-medium text-foreground">Cupons — em breve</div>
-          <p>Aqui vão aparecer os cupons ativos da conta (valor, código, consumo mínimo e validade) para mandar ao comprador, como no Duoke.</p>
-          <p>Ainda não liga com a plataforma.</p>
-        </div>
+      <!-- ═══ CUPOM ═══ -->
+      <div v-if="aba === 'cupom'" class="px-3 py-3" data-ficha-cupom>
+        <section
+          v-if="brindePedido && brindePedido.integration_id && brindePedido.pedido"
+          class="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2"
+          data-brinde-pedido
+        >
+          <p class="text-xs font-medium">
+            Brinde da oferta: {{ brindePedido.rotulo || 'a conferir' }}<template v-if="brindePedido.sku_sugerido"> ({{ brindePedido.sku_sugerido }})</template>
+            <span v-if="brindePedido.estado" class="font-normal text-muted-foreground"> · {{ brindePedido.estado }}</span>
+          </p>
+          <p v-if="brindePedido.estado === 'expirado'" class="text-xs text-destructive">Brinde não adicionado em 12 h: a NF seguiu sem ele.</p>
+          <p v-if="brindePedido.estado === 'incerto' && brindePedido.erro" class="text-xs text-amber-700 dark:text-amber-400">{{ brindePedido.erro }}</p>
+          <AtendimentoBrindeAcoes
+            :key="`${brindePedido.integration_id}-${brindePedido.pedido}`"
+            :integration-id="brindePedido.integration_id"
+            :pedido="brindePedido.pedido"
+            :rotulo="brindePedido.rotulo"
+            :sku="brindePedido.sku_sugerido"
+            :pode-adicionar="brindePedido.pode_adicionar"
+            :motivo="brindePedido.motivo"
+            @mudou="emit('recarregarPainel', false)"
+          />
+        </section>
+        <p v-else class="text-xs text-muted-foreground">{{ pnl ? VAZIO : painelCarregando ? CARREGANDO : painelErro ? NAO_LEU : VAZIO }}</p>
       </div>
     </div>
 
@@ -1613,15 +941,6 @@ defineExpose({ mostrarDevolucao, mostrarReembolso })
       :conversa-id="conversa.id"
       :troca-aberta="trocaAbertaDoDialogo"
       @mudou="emit('recarregarPainel', false)"
-    />
-    <!-- O lançamento do reembolso ao cliente (3/6): fora dos ramos com e sem retrato. -->
-    <AtendimentoReembolsoLancar
-      v-if="reembolsoDialogo && reembolsoDados"
-      v-model:aberto="reembolsoDialogo"
-      :conversa-id="conversa.id"
-      :dados="reembolsoDados"
-      @lancado="reembolsoSinal += 1"
-      @recarregar="reembolsoSinal += 1"
     />
   </div>
 </template>

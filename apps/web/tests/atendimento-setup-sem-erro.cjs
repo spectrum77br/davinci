@@ -187,13 +187,13 @@ const tela = (rel) => fs.readFileSync(path.resolve(__dirname, '../components', r
 
 // ------------------------------------------------ o reembolso ao cliente (Novos procedimentos 3/6, 17/11/2026)
 {
-  // O painel do pedido (agora com o bloco e o diálogo do reembolso), com as props da conversa.
+  // O painel da direita: a ficha do pedido em 3 abas (M-886, 14/12/2026), com as props da conversa.
   const conversa = { id: 'c1', plataforma: 'shopee', canal: 'chat', pedido_marketplace: '251117ABC', somente_leitura: false, email: null, comprador_id: 'b1', afiliado: false }
   const r = rodarSetup(tela('AtendimentoPedido.vue'), 'AtendimentoPedido.vue', {
-    conversa, contexto: null, pedidoMkt: null, produto: null, produtosConversa: [], canEdit: true,
+    conversa, contexto: null, pedidoMkt: null, canEdit: true,
   })
   assert.equal(r.ok, true, `o setup do AtendimentoPedido quebrou: ${r.erro?.stack || r.erro}`)
-  for (const n of ['aba', 'mostrarDevolucao', 'temReembolso', 'chaveReembolso', 'reembolsoSinal', 'reembolsoDialogo', 'reembolsoDados', 'abrirReembolso', 'reembolsoDestacado', 'mostrarReembolso']) {
+  for (const n of ['aba', 'ABAS', 'ficha', 'lendoFicha', 'fichaErro', 'grupos', 'editar', 'abrirComprador', 'salvarComprador', 'aoMudarProduto', 'naoPago', 'semRetrato', 'mostrarDevolucao']) {
     assert.ok(n in r.ligacoes, `AtendimentoPedido: ${n} não chegou ao template`)
   }
 }
