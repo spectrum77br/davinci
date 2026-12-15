@@ -6,7 +6,7 @@
 //    arquivadas), para onde vai cada loja (conta, rede, site, Zap ou "Sem conta" — nenhuma some), os
 //    e-mails da conta, as caixas do site, o clique e a linha acesa;
 //  - a coluna renderizada (Vue SSR, setup de verdade): os blocos na ordem do Layout, as contas
-//    A–Z por plataforma (A–Z pelo nome, título sem número), as pastas marcadas debaixo da conta com
+//    A–Z por plataforma (A–Z pelo nome, sem título — M-879), as pastas marcadas debaixo da conta com
 //    o nome exato (o asterisco) e 0 quando não tem, sem seta sem e-mail, Redes/Sites/WhatsApp com os
 //    cinzas e o "—" no fim, e o "Sem conta";
 //  - o cabeçalho (Plataforma | Conta | Equipe | Layout | Arquivadas) e o número das arquivadas;
@@ -260,11 +260,9 @@ async function principal() {
     let html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base())
     // Os blocos na ordem do Layout, com os títulos.
     assert.ok(crescente(ordemDe(html, ['data-bloco="contas"', 'data-bloco="redes"', 'data-bloco="sites"', 'data-bloco="whatsapp"'])))
-    // Plataformas A–Z pelo nome (Amazon, Mercado Livre, Shopee), contas A–Z, título sem número.
-    assert.ok(crescente(ordemDe(html, ['data-grupo="amazon"', 'data-grupo="ml"', 'data-grupo="shopee"', 'data-grupo="sem_conta"'])))
-    const ml = html.slice(html.indexOf('data-grupo="ml"'), html.indexOf('data-grupo="shopee"'))
-    assert.ok(crescente(ordemDe(ml, ['>atlas<', '>marquezini<'])))
-    assert.doesNotMatch(ml.slice(0, ml.indexOf('</button>')), /tabular-nums/, 'o título do grupo não tem número')
+    // Plataformas A–Z pelo nome (Amazon, Mercado Livre, Shopee), contas A–Z, sem o título da plataforma (M-879).
+    assert.ok(crescente(ordemDe(html, ['conta:c-am-at', 'conta:c-vr', 'conta:c-at', 'conta:c-mq', 'conta:c-sh'].map((c) => `data-linha="${c}"`).concat('data-grupo="sem_conta"'))))
+    assert.deepEqual([...html.matchAll(/data-grupo="([^"]*)"/g)].map((m) => m[1]), ['sem_conta'], 'título só o do "Sem conta"')
     // Arquivadas desligado: jlas2 e eron (arquivadas) não aparecem; nada de ML Eroon fora da conta.
     assert.doesNotMatch(html, />jlas2</)
     assert.doesNotMatch(html, />eron</)

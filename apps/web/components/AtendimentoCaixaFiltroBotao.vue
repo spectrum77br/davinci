@@ -2,13 +2,14 @@
 // Um botão de caixinhas do cabeçalho da Caixa por origem (M-860): Plataforma, Conta ou Equipe.
 // Abre a lista em A–Z com "Marcar todas · Limpar" e (mais de 12 opções) o "Buscar...". Guarda o que
 // está DESMARCADO (tudo marcado = sem filtro; valor novo entra marcado). Com filtro ligado, o botão
-// fica cheio na cor do tema (como o Layout). Vale só para o bloco Contas.
+// fica cheio na cor do tema (como o Layout). Vale só para o bloco Contas; o Plataforma (M-879) vale
+// também para as conversas — a `dica` dele diz.
 import { computed, ref } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { caixasLigado, nomeEscondido, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
-const props = defineProps<{ rotulo: string; opcoes: readonly OpcaoFiltro[]; desmarcados: readonly string[]; acao: string }>()
+const props = defineProps<{ rotulo: string; opcoes: readonly OpcaoFiltro[]; desmarcados: readonly string[]; acao: string; dica?: string }>()
 const emit = defineEmits<{ (e: 'update:desmarcados', v: string[]): void }>()
 
 const ligado = computed(() => caixasLigado(props.desmarcados as string[], props.opcoes))
@@ -31,7 +32,7 @@ function marcarTodas(sim: boolean) {
         class="inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs"
         :class="ligado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary' : 'text-muted-foreground hover:bg-muted'"
         :data-acao="acao"
-        :title="ligado ? `${rotulo}: há filtro ligado (vale só para o bloco Contas)` : `${rotulo}: marcar quais aparecem no bloco Contas`"
+        :title="dica || (ligado ? `${rotulo}: há filtro ligado (vale só para o bloco Contas)` : `${rotulo}: marcar quais aparecem no bloco Contas`)"
       >
         {{ rotulo }}
         <ChevronDown class="h-3 w-3" />

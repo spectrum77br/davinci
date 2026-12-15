@@ -9,6 +9,7 @@ import {
   comoLista,
   erroDaApi,
   leiturasParadas,
+  plataformasDoCadastro,
   podeCosturar,
   registrarCategorias,
   useRelogio,
@@ -22,8 +23,8 @@ import type { FiltrosLista } from '~/components/AtendimentoLista.vue'
 import type { ContagensDeConversa } from '~/components/AtendimentoLojas.vue'
 import { emailsDoSite, gruposDoSite, sitesSemANaoLida } from '~/components/AtendimentoLojas.vue'
 import type { EmailDaCaixa, EmailsDaLoja, EscolhaEmail, GrupoDaBarra, SiteDaBarra } from '~/components/AtendimentoLojas.vue'
-import { gruposCaixa, plataformasDoValor, topoDoValor } from '~/components/AtendimentoFiltroPlataforma.vue'
-import { temCaixaPorOrigem } from '~/components/AtendimentoCaixaOrigens.vue'
+import { topoDoValor } from '~/components/AtendimentoFiltroPlataforma.vue'
+import { ehTodas, filtroDasConversas, filtrosDeTodas, temCaixaPorOrigem, type ResumoPorOrigem } from '~/components/AtendimentoCaixaOrigens.vue'
 import { useCaixaOrigens } from '~/composables/useCaixaOrigens'
 
 // FASE DE OBSERVAÇÃO (SO_ADMIN em apps/api/app/routers/atendimento.py): a
@@ -136,7 +137,7 @@ const canEdit = computed(() => mexe.value && podeEditar.value)
 // Responder e cuidar da CONVERSA (28/10/2026, o Eduardo: "ative resposta pra
 // todos — a IA só sugere por enquanto"): toda a equipe que vê a caixa. As
 // abas de configuração (Lojas e modo, Manual, Respostas prontas, Automáticas)
-// e o "Zerar não lidas" continuam no `canEdit` (quem mexe).
+// continuam no `canEdit` (quem mexe).
 const canResponder = computed(() => canEdit.value || auth.user?.atendimento_responde === true)
 const isAdmin = computed(() => mexe.value && ehAdmin.value)
 // "Sugerir agora" e 👍/👎: todo mundo que vê a caixa (é o feedback que o dono quer).
@@ -244,33 +245,6 @@ async function carregarResumo() {
 // O número da aba Caixa (o do Duoke, 14/10/2026) saiu da aba na M-729 (10/12/2026, o dono:
 // "excluir as informações dos 4 quadros em vermelho"): ele continua no menu Plataforma da Caixa.
 
-// "Zerar não lidas" (15/10/2026) — o "Limpar não lidas" do Duoke: as conversas
-// de chat da loja escolhida, da plataforma do filtro ou de todas ficam como
-// vistas no DaVinci (POST /zerar-nao-lidas) e os números voltam a contar só o
-// que chegar depois. Nada vai à plataforma. Só quem mexe na caixa.
-const zerando = ref(false)
-const zerarErro = ref<string | null>(null)
-async function zerarNaoLidas() {
-  if (zerando.value) return
-  const loja = filtros.value.integration_id || ''
-  const plataformas = loja ? [] : plataformasDoValor(filtros.value.plataforma || filtros.value.plataforma_topo)
-  const achada = loja ? (resumo.value?.lojas || []).find((l) => l.integration_id === loja) : null
-  const nome = achada?.conta || achada?.integracao || 'escolhida'
-  const grupo = gruposCaixa().find((g) => plataformas.length && plataformas.every((p) => g.plataformas.includes(p)))
-  const alvo = loja ? `da conta ${nome}` : plataformas.length ? `de ${grupo?.nome || plataformas.join(', ')}` : 'de todas as contas'
-  if (!confirm(`Zerar as não lidas ${alvo}?\n\nComo o "Limpar não lidas" do Duoke: as conversas ficam como vistas no DaVinci e os números contam só o que chegar depois. Nada muda na Shopee, no Mercado Livre nem no TikTok.`)) return
-  zerando.value = true
-  zerarErro.value = null
-  try {
-    await api('/api/atendimento/zerar-nao-lidas', { method: 'POST', body: { plataformas, integration_id: loja || null } })
-    await Promise.all([carregarResumo(), carregarLista()])
-  } catch (e: any) {
-    zerarErro.value = erroDaApi(e, 'Não consegui zerar as não lidas').texto
-  } finally {
-    zerando.value = false
-  }
-}
-
 // GET /api/atendimento/email/contagens?por_loja=true (27/10/2026): o ampliável de e-mails da barra
 // de lojas da Caixa. Relido junto com o /resumo (o polling de 30 s, o "atualizar") e quando a
 // conversa de e-mail muda.
@@ -349,12 +323,6 @@ const filtros = ref<FiltrosLista>({ plataforma: '', integration_id: '', canal: '
 // navegador, com o id dela na chave). A Caixa Humano e o celular seguem com a barra de hoje.
 const caixaPorOrigem = computed(() => aba.value === 'caixa' && temCaixaPorOrigem(resumo.value))
 const { layout: caixaLayout, ordem: caixaOrdem, blocos: caixaBlocos } = useCaixaOrigens(auth.user?.id)
-// O erro do "Zerar não lidas" é daquele clique: trocar o filtro ou a aba
-// apaga. (Aqui, depois do `filtros`: o watch lê o getter na hora.)
-watch(
-  () => [filtros.value.integration_id, filtros.value.plataforma, filtros.value.plataforma_topo, aba.value],
-  () => (zerarErro.value = null),
-)
 const itens = ref<ConversaResumo[]>([])
 const proximo = ref<string | null>(null)
 // A página aparece antes da rede: a primeira lista já começa com o estado
@@ -1096,6 +1064,22 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
 // O dono: "excluir … opção tela cheia". Saíram o botão, o atalho Ctrl+Shift+F e a barra de
 // ícones da esquerda (que repetia os contadores das abas). A escolha que ficou guardada no
 // navegador (`davinci.atendimento.telaCheia`) não é mais lida; o layout fica sempre o de sempre.
+
+// ─── o botão Plataforma filtra as conversas (M-879, 14/12/2026) ─────────────
+// O botão (e o Filtrar do bloco Contas, o mesmo) filtra também as CONVERSAS: `plataformaDeTodas` é o
+// que o "Todas" da coluna mostra ('' = sem filtro). Quem aplica é a coluna (AtendimentoCaixaOrigens);
+// aqui, o que ela não vê, porque não está na tela:
+//  - no celular (o menu PLATAFORMA) e na Caixa Humano ele não vale: "Todas" volta a ser todas;
+//  - voltou a aparecer sem nada escolhido (voltou da Caixa Humano): vale, antes da primeira lista.
+const plataformaDeTodas = computed(() => filtroDasConversas((resumo.value as ResumoPorOrigem | null)?.contas || [], caixaLayout.value, plataformasDoCadastro().map((p) => p.codigo)))
+const foraDaColuna = computed(() => emHumano.value || (aba.value === 'caixa' && !barraDeLojasNaTela.value))
+const colunaNaTela = computed(() => caixaPorOrigem.value && barraDeLojasNaTela.value)
+watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [, colunaAntes]) => {
+  const f = filtros.value
+  if (!todas) return
+  if (fora && ehTodas(f, todas)) filtros.value = filtrosDeTodas(f, '')
+  else if (coluna && !colunaAntes && ehTodas(f, '') && !f.plataforma_topo) filtros.value = filtrosDeTodas(f, todas)
+})
 </script>
 
 <template>
@@ -1195,19 +1179,6 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
       <AtendimentoCaixaFiltros v-model:layout="caixaLayout" :resumo="resumo" :ordem="caixaOrdem" />
     </div>
     <AtendimentoFiltroPlataforma v-if="naCaixa" v-model:filtros="filtros" :resumo="resumo" :numero="emHumano ? 'humano' : 'nao_lidas_duoke'" :extras="plataformasSoEmail" :class="caixaPorOrigem ? 'lg:hidden' : ''" />
-    <!-- "Zerar não lidas" (15/10/2026): o "Limpar não lidas" do Duoke, na loja/plataforma do filtro -->
-    <button
-      v-if="!emHumano && canEdit"
-      type="button"
-      class="inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"
-      :disabled="zerando"
-      title="Como o &quot;Limpar não lidas&quot; do Duoke: marca como vistas as conversas da conta ou plataforma escolhida (ou de todas) e zera os números. Nada muda na plataforma."
-      data-zerar-nao-lidas
-      @click="zerarNaoLidas"
-    >
-      <Eye class="h-3.5 w-3.5" />{{ zerando ? 'Zerando…' : 'Zerar não lidas' }}
-    </button>
-    <span v-if="zerarErro && !emHumano" class="text-xs text-destructive">{{ zerarErro }}</span>
     <!-- "Brindes a adicionar (N)" (05/11/2026): quem paga depois da oferta não escreve no chat. Sem pendente, nada aparece. -->
     <AtendimentoBrindesLista @abrir-conversa="abrirConversaNaCaixa" />
     </div>
@@ -1241,6 +1212,8 @@ watch(gruposEmailsAbertos, (v) => gravarAbertos(chaveDosGruposAbertos(), v))
           :dias-email="emailDias"
           :tique="emailTique"
           :email-aberto="emailsDaLoja ? { chave: emailsDaLoja.chave, grupo: emailsDaLoja.grupo } : null"
+          :todas="plataformaDeTodas"
+          :na-tela="barraDeLojasNaTela"
           @abrir-emails="abrirEmailsDaLoja"
           @abrir-email="abrirEmailDaBarra"
         />
