@@ -1,25 +1,20 @@
 <script lang="ts">
 // Aba "Garantia" do Atendimento. M-737 (Prévia 140, 10/12/2026), pedido do dono: "incluir a aba
-// garantia abaixo de atendimento"; "Coloque todos esses itens do item 2 em colunas e colunas custo,
-// finalizado (sim ou não). Fazer filtros Pesquisa por descrição, centro de custo, finalizado, layout
-// com abas faltantes na opção de visualizar e filtrar. Excel, atualizar"; "acrescente nome";
-// "incluir coluna defeito"; "prazo… 30 dias… após a data do defeito… como se fosse um cronômetro".
-// Uma linha por formulário do SAC do site (GET /api/garantias/sac/formularios), com caixinha:
-//   Nome | CPF | E-mail | Telefone | CEP | Endereço | Nota fiscal | Produto descrição | Produto modelo
-//   | Centro de custo | Data do defeito | Defeito | Queda | Conexão | Fotos | Vídeo | Prazo | Custo |
-//   Finalizado.
-// - A venda achada (pela NF do produto ou pelo CPF, M-738) dá a NF, a descrição, o modelo e o centro
-//   de custo do Estoque; sem venda, "não reconhecida" (vermelho), o que o cliente digitou em cinza com
-//   "(cliente)" e o botão "Vincular venda" (o mesmo vincular de hoje).
+// garantia abaixo de atendimento". Um caso por formulário do SAC do site (GET
+// /api/garantias/sac/formularios). M-903 (Prévia 162, 15/12/2026): a tabela larga virou 3 COLUNAS,
+// na casca da Caixa:
+//   lista (busca, Abertas | Fechadas | Todas) | o caso (AtendimentoGarantiaCaso) | o resumo
+//   (AtendimentoGarantiaResumo).
+// - Este componente é o pai: lê a lista, guarda o caso aberto, finaliza e reabre, abre os anexos e
+//   chama a leitura por caso (useGarantiaCaso), que o meio e o resumo usam juntos.
+// - A venda achada (pela NF do produto ou pelo CPF, M-738) dá a NF, a descrição e o centro de custo;
+//   sem venda, "não reconhecida" (vermelho) e o que o cliente digitou, com "(cliente)". Sem venda
+//   não finaliza (o encerrar pede a venda): é sempre Aberta.
 // - Prazo = data do defeito + 30 dias, contando sozinho; finalizado, "resolvido em N dias".
-// - Finalizado (Sim/Não) na linha: Sim = o encerrar de hoje (o caso ainda sem confirmação é
-//   confirmado antes, como o botão Confirmar da tela de Garantia, com o mesmo aviso de garantia
-//   vencida); Não = o reabrir. Sem venda achada não finaliza (o encerrar pede a venda).
-// - Custo (R$) digitado na linha: ao salvar vai para o Reembolso (linha Manutenção do pedido).
-// - M-878 (14/12/2026), pedido do dono: "todos os e-mails trocados com ele… independente da pasta…
-//   uma seta para expandir e encolher": a setinha à esquerda do nome (com o Nome oculto no Layout,
-//   ao lado da caixinha) abre embaixo da linha os e-mails do cliente (GET /sac/{id}/emails, M-877).
-//   Busca na 1ª abertura e guarda; o Atualizar joga fora o guardado e busca de novo as abertas.
+// - Finalizar = o encerrar (o caso ainda sem confirmação é confirmado antes, com o mesmo aviso de
+//   garantia vencida); Reabrir = o reabrir. O caso sai da lista da aba e continua aberto no meio.
+// - A barra: Centro de custo, Excel (a lista à vista, com todas as COLUNAS) e Atualizar (a lista e o
+//   caso aberto). Saíram o Layout, as caixinhas, o contador e a setinha dos e-mails da M-878.
 import { isoToday } from '~/lib/date'
 import { dataHoraBR, type SacAnexo } from '~/lib/garantias'
 
@@ -102,7 +97,7 @@ export function dataHora(instante: string | null | undefined): string {
   return dataHoraBR(instante).replace(',', '')
 }
 
-// As colunas, na ordem do pedido (a do "Ordem original" do Layout).
+// As colunas do Excel, na ordem do pedido.
 export const COLUNAS = [
   { chave: 'nome', rotulo: 'Nome' },
   { chave: 'cpf', rotulo: 'CPF' },
@@ -173,11 +168,11 @@ export function lerCusto(texto: string | null | undefined): number | null | unde
 export function fotosTexto(n: number): string {
   return n ? `${n} foto${n === 1 ? '' : 's'}` : ''
 }
-// A descrição que a tela mostra e a busca procura: a do Estoque ou, sem venda, a do cliente.
+// A descrição do produto: a do Estoque ou, sem venda, a do cliente.
 export function descricao(f: Formulario): string {
   return f.reconhecida ? (f.produto_descricao || '') : (f.produto_cliente || '')
 }
-// O texto de cada célula: a tela, a busca, o "Filtrar" e o Excel ('' = "—").
+// O texto de cada célula: a lista e o Excel ('' = "—").
 export function textoDaCelula(f: Formulario, c: ChaveColuna, hoje: string): string {
   switch (c) {
     case 'nome': return f.nome || ''
@@ -267,6 +262,7 @@ const podeMexer = useCan('garantias_atendimento', 'edit')
 
 // ── a lista ──────────────────────────────────────────────────────────────────
 const situacao = ref<Situacao>('abertas')
+const listaRef = ref<HTMLElement | null>(null)
 const dados = ref<Formularios | null>(null)
 // De qual aba é a lista guardada: se a leitura da outra falha, a velha não fica no lugar dela.
 let dadosDe: Situacao | null = null
@@ -308,7 +304,10 @@ async function carregar() {
   }
 }
 onMounted(carregar)
-watch(situacao, () => { void carregar() })
+watch(situacao, () => {
+  if (listaRef.value) listaRef.value.scrollTop = 0
+  void carregar()
+})
 // O cronômetro anda sozinho: o "hoje" vira à meia-noite com a tela aberta.
 let relogio: ReturnType<typeof setInterval> | null = null
 onMounted(() => { relogio = setInterval(() => { hoje.value = hojeSP(); agora.value = Date.now() }, 60_000) })
@@ -338,7 +337,6 @@ function vermelho(f: Formulario): string {
 }
 
 // ── escolher (o clique e ↑↓, como na Caixa) ──────────────────────────────────
-const listaRef = ref<HTMLElement | null>(null)
 function opcaoId(id: number) {
   return `garantia-caso-${id}`
 }
@@ -601,7 +599,7 @@ async function abrirAnexo(a: Pick<Anexo, 'url' | 'nome'>) {
         <div class="shrink-0 space-y-2 border-b p-2">
           <div class="relative">
             <Search class="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input v-model="busca" type="text" autocomplete="off" class="h-8 w-full rounded-md border bg-background pl-8 pr-7 text-sm" placeholder="buscar nome, protocolo, NF ou produto" aria-label="buscar garantias" />
+            <input v-model="busca" type="text" autocomplete="off" class="h-8 w-full rounded-md border bg-background pl-8 text-sm placeholder:text-xs" :class="busca ? 'pr-7' : 'pr-2'" placeholder="buscar nome, protocolo, NF ou produto" aria-label="buscar garantias" />
             <button v-if="busca" type="button" class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted" title="limpar busca" data-acao="limpar-busca" @click="busca = ''">
               <X class="size-3.5" />
             </button>
@@ -677,7 +675,7 @@ async function abrirAnexo(a: Pick<Anexo, 'url' | 'nome'>) {
         </div>
       </aside>
 
-      <section class="relative min-h-0 min-w-0 flex-1 lg:flex" :class="escolhido ? 'flex' : 'hidden'">
+      <section class="min-h-0 min-w-0 flex-1 lg:flex" :class="escolhido ? 'flex' : 'hidden'">
         <div v-if="!escolhido" class="flex flex-1 items-center justify-center p-6" data-garantia-vazia>
           <EmptyState :icon="ShieldCheck" title="Escolha uma garantia" description="O caso abre aqui, com os e-mails trocados com o cliente e o resumo do pedido ao lado. Dica: com o foco na lista, ↑ e ↓ andam pelas garantias." />
         </div>
