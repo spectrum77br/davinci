@@ -11,6 +11,7 @@
 //  - no pé, a caixa de resposta (M-907).
 // Quem finaliza e abre o anexo é o pai (AtendimentoAbaGarantia). O que se lê do caso vem pronto em
 // `leitura` (useGarantiaCaso), a mesma do resumo.
+import { useResizeObserver } from '@vueuse/core'
 import { custoTexto, dataHora, diaEmSP, VAZIO, type EmailTrocado, type Formulario } from '~/components/AtendimentoAbaGarantia.vue'
 import { rotuloDia } from '~/components/AtendimentoPlataforma.vue'
 import type { PartesDoPdf } from '~/lib/garantiaCaso'
@@ -281,10 +282,18 @@ watch(emails, (agora) => {
   })
 }, { immediate: true })
 
+// A caixa de resposta cresce (a prévia do e-mail chega, o texto aumenta): quem estava no fim continua.
+let noFim = true
+useResizeObserver(rolagem, () => {
+  const el = rolagem.value
+  if (el && noFim) el.scrollTop = el.scrollHeight
+})
+
 // Outro caso: nada do de antes fica na tela.
 watch(() => props.caso.id, () => {
   visita++
   irProFim = true
+  noFim = true
   menuImprimir.value = false
   imprimindo.value = false
   erroPdf.value = null
@@ -391,7 +400,7 @@ watch(() => props.caso.id, () => {
     </div>
 
     <!-- os e-mails, um embaixo do outro -->
-    <div ref="rolagem" class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-muted/40 px-3 py-3 dark:bg-muted/20" data-garantia-emails>
+    <div ref="rolagem" @scroll.passive="noFim = pertoDoFim()" class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-muted/40 px-3 py-3 dark:bg-muted/20" data-garantia-emails>
       <div v-if="!emails && leitura.emails.estado === 'lendo'" class="flex items-center justify-center gap-1.5 py-10 text-sm text-muted-foreground" role="status" data-aviso-emails>
         <Loader2 class="size-4 animate-spin" />{{ CARREGANDO_EMAILS }}
       </div>
