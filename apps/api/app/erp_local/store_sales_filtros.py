@@ -97,6 +97,11 @@ NONE_KEY = "sem"
 # today, tomorrow, from the day after tomorrow on, and none.
 TOTAL_OPS = ("igual", "maior", "menor")
 PREVISAO_GRUPOS = ("vencida", "hoje", "amanha", "depois", NONE_KEY)
+# M-909 (the Filtrar of Reembolso, Vídeo envio, Vídeo devolução and Devolução): which orders have
+# one lives in DaVinci, so the screen sends their numbers, and what it wants: the ones that have
+# it, the ones that do not, none at all (both unticked) or only the count (null).
+SIM_NAO = ("reembolso", "video_envio", "video_devolucao", "devolucao")
+QUER = ("sim", "nao", "nenhum", None)
 # The account's status in Portuguese (the hint of "Pedido marketplace"), per marketplace.
 STATUS_PT = {
     "shopee": {
@@ -1334,6 +1339,48 @@ def _previsao(body):
     }
 
 
+def _sim_nao(body):
+    """M-909: {SIM_NAO: {"numeros": [the system's or the marketplace's], "quer": QUER}} →
+    {name: (numbers, quer)}. A list that did not come is refused: read as empty, every order would
+    be a "não"."""
+    value = body.get("sim_nao")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not set(value) <= set(SIM_NAO):
+        raise _fail("sim_nao")
+    out = {}
+    for name, ask in value.items():
+        if ask is None:
+            continue
+        if not isinstance(ask, dict) or ask.get("quer") not in QUER:
+            raise _fail("sim_nao")
+        numbers = _list(ask, "numeros", items=MAX_ENVIADOS, dentro_de="sim_nao")
+        if numbers is None:
+            raise _fail("sim_nao")
+        out[name] = (set(numbers) - {""}, ask.get("quer"))
+    return out
+
+
+def _status_plataforma(body):
+    """M-909: {"casos": {text: [the system's numbers]}, "fora": [texts]} → ({number: text}, texts).
+    The cases are DaVinci's (Logística); `fora` are the texts the person unticked: one nobody
+    knew yet goes on showing. No `fora` = only the count."""
+    value = body.get("status_plataforma")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("casos"), dict):
+        raise _fail("status_plataforma")
+    cases, total = {}, 0
+    for text in value["casos"]:
+        numbers = _list(value["casos"], text, items=MAX_ENVIADOS, dentro_de="status_plataforma")
+        total += len(numbers or ())
+        if numbers is None or len(text) > 200 or total > MAX_ENVIADOS:
+            raise _fail("status_plataforma")
+        cases.update(dict.fromkeys(numbers, text.strip()))
+    cases.pop("", None)
+    return cases, set(_list(value, "fora", dentro_de="status_plataforma") or ())
+
+
 # 08/12/2026 (Marco, beside the Controle de Estoque list, which starts at the oldest order: "qual a
 # ordem utilizada, como podemos chegar num comum"): the order the screen asks for by clicking the
 # header of Data (the purchase) or of Número (the system's number). Absent = newest purchase first,
@@ -1470,6 +1517,8 @@ def filters(body):
         raise _fail("data_por")
     f["total"] = _total(body)
     f["previsao"] = _previsao(body)
+    f["sim_nao"] = _sim_nao(body)
+    f["status_plataforma"] = _status_plataforma(body)
     # Worked out on every request, also without the filter: the count of each group goes always.
     today = _today()
     f["hoje"], f["amanha"] = today.isoformat(), (today + timedelta(days=1)).isoformat()
@@ -1602,13 +1651,34 @@ def _previsao_passes(row, f):
     return bool(day) and (wanted["de"] or day) <= day <= (wanted["ate"] or day)
 
 
+def _status_texto(row, cases):
+    """What the Status na plataforma cell shows (pedidos2.js, pvStatusTexto): the order's case in
+    Logística; without one, the status the ERP read from the account; NONE_KEY when empty."""
+    return cases.get(row["bling_number"]) or (row.get("status_nome") or "").strip() or NONE_KEY
+
+
+def _menus(row, f):
+    """The filters whose menu shows how many orders each option has: (its name, the option this
+    sale is in, whether the sale passes it)."""
+    out = [("previsao", _previsao_grupo(row, f), _previsao_passes(row, f))]
+    if f["sim_nao"]:
+        numbers = {row["number"], row["bling_number"]} - {""}
+        for name, (having, wanted) in f["sim_nao"].items():
+            option = "sim" if numbers & having else "nao"
+            out.append((name, option, wanted is None or wanted == option))
+    if f["status_plataforma"] is not None:
+        cases, without = f["status_plataforma"]
+        text = _status_texto(row, cases)
+        out.append(("status", text, text not in without))
+    return out
+
+
 def passes(row, f):
-    return _others_pass(row, f) and _previsao_passes(row, f)
+    return _others_pass(row, f) and all(ok for _, _, ok in _menus(row, f))
 
 
 def _others_pass(row, f):
-    """Every filter but the ones whose menu shows how many orders each option has: `lista` counts
-    them over this."""
+    """Every filter but the ones of `_menus`."""
     if f["plataformas"] is not None and row["channel"] not in f["plataformas"]:
         return False
     if f["contas"] is not None and (row["channel"], row["store_id"]) not in f["contas"]:
@@ -1659,10 +1729,27 @@ def _is_number(row, q):
 
 
 def _counts(f):
-    """M-908: how many orders each option of the menus has, {"previsao": {grupo: n}}: filled while
-    the list is chosen (`_chosen`), over what passes every OTHER filter (the menu shows its own
-    options whatever is ticked in it) and without the sales found only by their number."""
-    return {"previsao": dict.fromkeys(PREVISAO_GRUPOS, 0)}
+    """M-908 and M-909: how many orders each option of the menus has, {"previsao": {grupo: n}} and,
+    only for what came in the body, "sim_nao": {name: {"sim": n, "nao": n}} and "status": {text: n}.
+    Filled while the list is chosen (`_chosen`), over what passes every OTHER filter (the menu shows
+    its own options whatever is ticked in it) and without the sales found only by their number."""
+    counts = {"previsao": dict.fromkeys(PREVISAO_GRUPOS, 0)}
+    if f["sim_nao"] is not None:
+        counts["sim_nao"] = {name: {"sim": 0, "nao": 0} for name in f["sim_nao"]}
+    if f["status_plataforma"] is not None:
+        counts["status"] = {}
+    return counts
+
+
+def _count(counts, menus, against):
+    """One more sale in the menus it counts for: all of them when it passes; only its own when that
+    is the one filter it does not pass (`against`); none when there are two or more."""
+    if len(against) > 1:
+        return
+    for name, option, _ in menus:
+        if not against or name in against:
+            menu = counts["sim_nao"][name] if name in SIM_NAO else counts[name]
+            menu[option] = menu.get(option, 0) + 1
 
 
 def _chosen(rows, f, counts=None):
@@ -1678,9 +1765,11 @@ def _chosen(rows, f, counts=None):
     for r in rows:
         if not _others_pass(r, f):
             continue
+        menus = _menus(r, f)
+        against = [name for name, _, ok in menus if not ok]
         if counts is not None:
-            counts["previsao"][_previsao_grupo(r, f)] += 1
-        if _previsao_passes(r, f):
+            _count(counts, menus, against)
+        if not against:
             chosen.append(r)
     if not f["q"]:
         return ordered(chosen, f["ordem"]), frozenset()

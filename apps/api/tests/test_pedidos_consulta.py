@@ -227,6 +227,25 @@ async def test_m908_o_filtro_total_sai_do_corpo_de_quem_tem_o_total_fechado(
     assert numeros(await client.post(ROTA, json=corpo)) == []
 
 
+async def test_m909_o_sim_nao_e_o_status_seguem_para_o_erp_e_so_contam_na_cerca(
+    client, erp, pessoa_de, auth_as, para_o_erp
+):
+    """As chaves seguem como a tela mandou; os números de fora da cerca não trazem nem contam nada."""
+    corpo = {
+        "sim_nao": {"reembolso": {"numeros": ["311299", "310854", V2], "quer": "sim"}},
+        "status_plataforma": {"casos": {"Pago": ["311299"], "Enviado": ["310854"]}, "fora": []},
+    }
+    auth_as(await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"]))
+    r = await client.post(ROTA, json=corpo)
+    assert numeros(r) == [PI]
+    assert {k: para_o_erp[-1][k] for k in corpo} == corpo
+    assert r.json()["contagens"]["sim_nao"] == {"reembolso": {"sim": 1, "nao": 0}}
+    assert r.json()["contagens"]["status"] == {"Pago": 1}
+    r = await client.post(ROTA, json={"sim_nao": {"outra": {"numeros": [], "quer": "sim"}}})
+    assert r.status_code == 422
+    assert r.json()["detail"]["message"] == "Filtro inválido: sim_nao."
+
+
 async def test_filtro_invalido_e_erp_fora(client, erp, pessoa_de, auth_as, monkeypatch):
     auth_as(await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"]))
     r = await client.post(ROTA, json={"situacoes": ["aberto"]})

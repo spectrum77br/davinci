@@ -255,6 +255,35 @@ def test_m908_o_excel_da_lista_filtrada_segue_o_total_e_a_previsao(prazos, body,
     assert [r[0] for r in sheet_of(marcados)[1:]] == ["ONTEM"]
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            {"sim_nao": {"reembolso": {"numeros": ["311299", "V2"], "quer": "sim"}}},
+            ["V2", "261130KQCTTCRB"],
+        ),
+        (
+            {"sim_nao": {"video_envio": {"numeros": ["311299", "V2"], "quer": "nao"}}},
+            ["2000016301250687", "V3"],
+        ),
+        ({"sim_nao": {"devolucao": {"numeros": ["311299"], "quer": "nenhum"}}}, []),
+        (
+            {"status_plataforma": {"casos": {"Caso": ["311299"]}, "fora": ["Caso", "Cancelado"]}},
+            ["V2", "2000016301250687"],
+        ),
+    ],
+)
+def test_m909_o_excel_da_lista_filtrada_segue_o_sim_nao_e_o_status(base, body, expected):
+    """M-909: os mesmos pedidos da lista; com marcados, só eles (os filtros não contam)."""
+    with base.connection() as db:
+        content, count = store_sales_excel.workbook(db, {**body, "colunas": []})
+        na_lista = [r["number"] for r in store_sales_filtros.lista(db, body)["items"]]
+        marcado = [{"channel": "shopee", "store_id": SEM_EQUIPE, "number": "V3"}]
+        marcados, _ = store_sales_excel.workbook(db, {**body, "colunas": [], "marcados": marcado})
+    assert [r[0] for r in sheet_of(content)[1:]] == expected == na_lista and count == len(expected)
+    assert [r[0] for r in sheet_of(marcados)[1:]] == ["V3"]
+
+
 def test_excel_qtd_is_a_number_for_one_item_and_a_line_per_item_for_several(base):
     """08/12/2026 (Marco, beside the QTD of Controle de Estoque): the Qtd column of the Layout, and
     the rows in its order (the sale with more units first)."""
