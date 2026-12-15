@@ -1168,6 +1168,39 @@ class AgentParecidosOut(BaseModel):
     perdas: list[AgentParecidoOut]
 
 
+# O que a ferramenta do gerente conta depois de preencher o login da loja.
+LOGIN_RESULTADOS = (
+    "entrou", "pede_codigo", "captcha", "recusou", "sem_campo", "host_fora", "erro", "nao_sei",
+)
+
+
+class AgentLoginLojaIn(BaseModel):
+    """Pedido do login de UMA loja: a plataforma e o número do perfil do AdsPower."""
+
+    plataforma: str = Field(min_length=2, max_length=40)
+    perfil: str = Field(min_length=1, max_length=20, pattern=r"^[0-9]+$")
+
+
+class AgentLoginLojaOut(BaseModel):
+    uso_id: UUID
+    plataforma: str
+    perfil: str
+    conta: str | None = None
+    usuario: str
+    senha: str
+
+
+class AgentLoginResultadoIn(BaseModel):
+    uso_id: UUID
+    resultado: Literal[
+        "entrou", "pede_codigo", "captcha", "recusou", "sem_campo", "host_fora", "erro", "nao_sei"
+    ]
+
+
+class AgentLoginResultadoOut(BaseModel):
+    ok: bool = True
+
+
 class PropostaOut(BaseModel):
     """Uma linha da lista Casos do Gerente da Chamados: o chamado e o que o gerente responderia."""
 

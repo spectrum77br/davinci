@@ -38,7 +38,7 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
    6. Grave a decisão com o resumo no formato do `RELATORIO.md` e a **data do próximo passo**.
 5. **Fecho da rodada**: relatório (seção "Fim da rodada" do `RELATORIO.md`). Feche os perfis que abriu.
 
-Uma loja por vez. Se a loja não abrir (login caído, perfil em uso), pule os casos dela e siga.
+Uma loja por vez. Login caído na Temu: `entrar.py --logar`, uma vez por dia (`LOGIN-ADSPOWER.md`). Se a loja não abrir (login caído, perfil em uso), pule os casos dela e siga.
 
 ## 4. As quatro ações
 

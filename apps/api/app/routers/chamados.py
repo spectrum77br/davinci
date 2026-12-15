@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import structlog
 from arq.jobs import Job, JobStatus
@@ -59,6 +60,7 @@ from app.models import (
     ChamadoLeitor,
     ChamadoMensagem,
     ChamadoPedido,
+    ChamadoLoginUso,
     ChamadoProposta,
     ChamadoRevisaoDia,
     DevolucaoAnexo,
@@ -90,6 +92,10 @@ from app.schemas.chamados import (
     AgentPropostaIn,
     AgentParecidoMsgOut,
     AgentParecidoOut,
+    AgentLoginLojaIn,
+    AgentLoginLojaOut,
+    AgentLoginResultadoIn,
+    AgentLoginResultadoOut,
     AgentParecidosIn,
     AgentParecidosOut,
     AgentParecidosPlacarOut,
@@ -148,6 +154,7 @@ from app.schemas.chamados import (
     RevisaoOut,
     SituacoesOut,
 )
+from app.security.cipher import decrypt
 from app.services import chamados as svc
 from app.services import (
     chamado_frete_ml,
@@ -5029,6 +5036,151 @@ async def agent_parecidos(
         ganhos=await _lado(ganho),
         perdas=await _lado(~ganho),
     )
+
+
+# Login de loja para o Gerente de Chamados (Marco, 15/12/2026: "daria pra ele logar nas contas
+# pegando os dados da loja no davinci" / "Sim, faz"). Começa pela Temu, que derruba a sessão todo
+# dia; outra plataforma entra aqui depois de provada. Só o cérebro com este nome recebe senha.
+_LOGIN_PLATAFORMAS = frozenset({"temu"})
+_LOGIN_CEREBROS = frozenset({"gerente de chamados"})
+_LOGIN_FUSO = ZoneInfo("America/Sao_Paulo")
+# Palavra do nome da conta que é só a plataforma ("TikTok Poofy" e "poofy" são a mesma loja).
+_LOGIN_PALAVRA_PLATAFORMA = re.compile(
+    r"\b(ml|meli|mercado\s*livre|shopee|tiktok|tik\s*tok|amazon|temu|loja)\b"
+)
+
+
+def _conta_plana(nome: str | None) -> str:
+    plano = re.sub(r"\s+", " ", (nome or "").strip().lower())
+    sem = re.sub(r"\s+", " ", _LOGIN_PALAVRA_PLATAFORMA.sub(" ", plano)).strip()
+    return sem or plano
+
+
+@agent_router.post("/login-loja", response_model=AgentLoginLojaOut)
+async def agent_login_loja(
+    body: AgentLoginLojaIn,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    cerebro: Annotated[_Cerebro, Depends(_cerebro)],
+) -> AgentLoginLojaOut:
+    """Entrega ao Gerente de Chamados o usuário e a senha de UMA loja (os da tela Lojas), para a
+    ferramenta dele refazer a sessão que caiu no perfil do AdsPower. Freios, todos aqui no
+    servidor: só o cérebro do gerente; só plataforma liberada; a loja tem de ter chamado aberto;
+    uma entrega por loja por dia; cada entrega fica em `chamado_login_usos` (sem a senha)."""
+    dono = _so_cadastrado(cerebro)
+    if (dono.nome or "").strip().lower() not in _LOGIN_CEREBROS:
+        raise HTTPException(403, detail={"code": "login_so_do_gerente"})
+    plataforma = body.plataforma.strip().lower()
+    if plataforma in _PLATAFORMA_ML:
+        plataforma = "ml"
+    if plataforma not in _LOGIN_PLATAFORMAS:
+        raise HTTPException(
+            403,
+            detail={
+                "code": "login_plataforma_fechada",
+                "message": "O login automático ainda não está liberado para esta plataforma.",
+                "liberadas": sorted(_LOGIN_PLATAFORMAS),
+            },
+        )
+    aceitas = _PLATAFORMA_ML if plataforma == "ml" else (plataforma,)
+    lojas = (
+        (
+            await session.execute(
+                select(StoreInfo).where(
+                    func.lower(func.trim(StoreInfo.platform)).in_(aceitas),
+                    func.trim(func.coalesce(StoreInfo.server, "")) == body.perfil,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not lojas:
+        raise HTTPException(404, detail={"code": "loja_nao_encontrada"})
+    if len(lojas) > 1:
+        raise HTTPException(409, detail={"code": "loja_ambigua", "lojas": len(lojas)})
+    loja = lojas[0]
+    usuario = (loja.email or "").strip()
+    if not usuario or not loja.password_enc:
+        raise HTTPException(404, detail={"code": "loja_sem_login"})
+    contas_abertas = (
+        (
+            await session.execute(
+                select(Chamado.conta).where(
+                    Chamado.resolvido.is_(False),
+                    func.lower(func.trim(func.coalesce(Chamado.plataforma, ""))).in_(aceitas),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if _conta_plana(loja.account_name) not in {_conta_plana(c) for c in contas_abertas}:
+        raise HTTPException(403, detail={"code": "loja_sem_chamado_aberto"})
+    hoje = datetime.now(_LOGIN_FUSO).replace(hour=0, minute=0, second=0, microsecond=0)
+    ja = (
+        await session.execute(
+            select(func.max(ChamadoLoginUso.created_at)).where(
+                ChamadoLoginUso.store_info_id == loja.id, ChamadoLoginUso.created_at >= hoje
+            )
+        )
+    ).scalar_one_or_none()
+    if ja is not None:
+        raise HTTPException(
+            429,
+            detail={
+                "code": "login_ja_tentado_hoje",
+                "message": "Esta loja já teve uma tentativa de login hoje; a próxima é amanhã.",
+                "quando": ja.isoformat(),
+            },
+        )
+    try:
+        senha = decrypt(loja.password_enc)
+    except Exception as exc:  # noqa: BLE001 — chave trocada ou valor antigo: sem senha, sem tentativa
+        raise HTTPException(404, detail={"code": "loja_sem_login"}) from exc
+    uso = ChamadoLoginUso(
+        cerebro_id=dono.id,
+        cerebro_nome=dono.nome,
+        store_info_id=loja.id,
+        plataforma=plataforma,
+        perfil=body.perfil,
+        conta=loja.account_name,
+    )
+    session.add(uso)
+    await session.commit()
+    logger.info(
+        "chamados.login_loja_entregue",
+        cerebro=dono.nome,
+        store_info_id=str(loja.id),
+        plataforma=plataforma,
+        perfil=body.perfil,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return AgentLoginLojaOut(
+        uso_id=uso.id,
+        plataforma=plataforma,
+        perfil=body.perfil,
+        conta=loja.account_name,
+        usuario=usuario,
+        senha=senha,
+    )
+
+
+@agent_router.post("/login-loja/resultado", response_model=AgentLoginResultadoOut)
+async def agent_login_loja_resultado(
+    body: AgentLoginResultadoIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    cerebro: Annotated[_Cerebro, Depends(_cerebro)],
+) -> AgentLoginResultadoOut:
+    """O que aconteceu depois de preencher o login (entrou, pede_codigo, captcha, recusou…):
+    fica no mesmo registro da entrega. Só quem pediu grava."""
+    dono = _so_cadastrado(cerebro)
+    uso = await session.get(ChamadoLoginUso, body.uso_id)
+    if uso is None or uso.cerebro_id != dono.id:
+        raise HTTPException(404, detail={"code": "uso_nao_encontrado"})
+    uso.resultado = body.resultado
+    await session.commit()
+    return AgentLoginResultadoOut()
 
 
 # Quanto do aprendizado vai pra IA em cada passada (as mais novas).

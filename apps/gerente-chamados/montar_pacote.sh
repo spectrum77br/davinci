@@ -11,7 +11,7 @@ P="$SAIDA/chamados"
 rm -rf "$P" "$SAIDA/chamados-pacote.zip"
 mkdir -p "$P/ferramentas"
 cp "$AQUI"/conhecimento/*.md "$AQUI/FASE.txt" "$P/"
-cp "$AQUI"/ferramentas/*.py "$AQUI/ferramentas/tela" "$P/ferramentas/"
+cp "$AQUI"/ferramentas/*.py "$AQUI/ferramentas/tela" "$AQUI/ferramentas/login.mjs" "$P/ferramentas/"
 cp "$AQUI/../ia-de-chamado/ferramentas/adspower.py" "$AQUI/../ia-de-chamado/ferramentas/tela.mjs" "$P/ferramentas/"
 (cd "$P" && find . -type f ! -name SHA256.txt | sort | xargs shasum -a 256 > SHA256.txt)
 (cd "$P" && zip -qr ../chamados-pacote.zip .)

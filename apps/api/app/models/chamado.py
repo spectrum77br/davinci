@@ -8,6 +8,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     Numeric,
@@ -478,6 +479,39 @@ class ChamadoProposta(Base, TimestampMixin):
     diferente: Mapped[str | None] = mapped_column(Text, nullable=True)
     se_nao: Mapped[str | None] = mapped_column(Text, nullable=True)
     proxima_olhada: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class ChamadoLoginUso(Base, TimestampMixin):
+    """Cada vez que o Gerente de Chamados pegou o login de uma loja para refazer a sessão.
+
+    Marco, 15/12/2026 ("daria pra ele logar nas contas pegando os dados da loja no davinci" /
+    "Sim, faz"): quando a sessão da loja cai no perfil do AdsPower, o gerente pede o usuário e a
+    senha que já estão na tela Lojas (`store_info`) e preenche a página de login. Esta tabela é o
+    registro: uma linha por entrega (nunca a senha), com o que a ferramenta contou depois em
+    `resultado` (entrou, pede_codigo, captcha, recusou…). Também é o freio: uma entrega por loja
+    por dia. A loja apagada não leva o registro embora (ON DELETE SET NULL)."""
+
+    __tablename__ = "chamado_login_usos"
+    __table_args__ = (
+        Index("ix_chamado_login_usos_store_info_id_created_at", "store_info_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    cerebro_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("chamados_cerebros.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    cerebro_nome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    store_info_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("store_info.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    plataforma: Mapped[str] = mapped_column(Text, nullable=False)
+    perfil: Mapped[str] = mapped_column(Text, nullable=False)
+    conta: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resultado: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ChamadoIaRegra(Base, TimestampMixin):

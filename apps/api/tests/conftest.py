@@ -441,6 +441,9 @@ async def db() -> AsyncIterator[AsyncSession]:
 
 
 _CLEANUP_TABLES = (
+    # 0653 (15/12/2026): registro dos logins de loja entregues ao Gerente de Chamados (FK SET
+    # NULL → chamados_cerebros e store_info: a linha não some sozinha com a loja).
+    "chamado_login_usos",
     # 0650 (M-867): o Financeiro por pedido da Devolução (FK → financeiro_contas, users).
     "devolucao_pedido_financeiro",
     # 0645 (13/12/2026): Pedidos › Envios Melhor Envio (FK SET NULL → users) e os remetentes.

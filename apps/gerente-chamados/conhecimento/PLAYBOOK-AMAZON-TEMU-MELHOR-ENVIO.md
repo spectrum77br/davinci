@@ -16,7 +16,7 @@ Escada: **SAFE-T**, depois **um** recurso, depois fim.
 ## Temu
 
 - Não tem API: o caso só existe na tela (`br.seller.temu.com`) e a Temu não avisa quando decide. Quem acorda o caso é o lembrete diário do DaVinci.
-- Login dura no máximo 24 horas. Caiu na página de login: parar, `humano` "login da Temu", uma vez por dia no máximo.
+- Login dura no máximo 24 horas. Caiu na página de login: `entrar.py … --logar`, uma vez (desde 15/12/2026; `LOGIN-ADSPOWER.md`, seção "Login que caiu"). Se não entrar (código, quebra-cabeça, senha recusada): parar, `humano` com o que `login.falta` diz, uma vez por dia no máximo.
 - Ler na tela: tipo e status do pós-venda, "Dedução de receita" (o que a loja perdeu) e o selo do resgate. **"Resgates em andamento"**: `esperar`, com retorno em 3 dias, não todo dia. **"Reivindicável em AAAA-MM-DD"**: dá para abrir o resgate até essa data.
 - Resgate aprovado ou valor devolvido: `resolver` com o valor e o print.
 - Negado ou pedindo prova: `humano` com o que a tela diz.
