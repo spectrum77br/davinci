@@ -31,6 +31,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parents[1]
 LER = {"estado", "aba", "ir", "texto", "foto", "campos", "captcha", "vivo"}
 ARQUIVOS = {"entrada", "encolher"}  # perfil "-": lista e faz cópia menor em tmp/
+ENTRADA = "fotos e videos subir chamado"  # o mesmo nome que o tela.mjs usa
 # Texto de botão que é ação (envia, abre, aceita, paga…). Sem acento, minúsculo.
 ACAO = re.compile(
     r"envi|send|submit|confirm|aceit|accept|recus|reject|rejeit|recorr|apel|appeal|contest|"
@@ -98,6 +99,7 @@ def main() -> None:
     if not node:
         sys.exit("ERRO: não achei o `node` neste computador (o `tela` precisa do Node 18 ou mais novo).")
     os.makedirs(os.path.join(pasta, "tmp"), exist_ok=True)
+    os.makedirs(os.path.join(pasta, ENTRADA), exist_ok=True)  # onde a pessoa deixa foto e vídeo (PROVAS.md)
     os.chdir(pasta)
     os.execve(node, [node, str(BASE / "ferramentas" / "tela.mjs"), *sys.argv[1:]], env)
 

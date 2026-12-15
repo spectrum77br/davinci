@@ -32,7 +32,7 @@ A ficha é conta, não opinião. Se ela diz MUDE e você acha que não, o ônus 
 9. **Problema de causa única, um caso.** Vinte vendas com o mesmo frete errado são um problema do anúncio: um caso, com a tabela das vendas, e a correção do anúncio. Não vinte chamados com o mesmo texto.
 10. **"Perfil em uso" não é novidade.** Não reanalisar a cada rodada. Marcar retorno para 2 horas depois. Duas rodadas seguidas: `humano` "fechar o perfil N no AdsPower", **uma vez**; depois só `esperar` até o perfil liberar.
 11. **Análise sem ação tem teto.** Três rodadas seguidas na mesma situação: a próxima decisão tem que ser diferente (data de retorno mais longa, outro degrau, ou fechar).
-12. **Pedido de pessoa não zera a conta.** "Cobra de novo" com a ficha em PARE ou ESPERE: faça a versão que muda e diga no resumo "já cobramos N vezes, prazo até dd/mm, por isso fiz X". Se a pessoa repetir o pedido depois de ler isso, obedeça uma vez.
+12. **Recado da equipe não zera a conta nem abre trava** (Marco, 15/12/2026: ordem só dele e do Eduardo). "Cobra de novo" escrito pela equipe com a ficha em PARE: não se escreve; diga no resumo "já cobramos N vezes, prazo até dd/mm; recado de <usuário> não seguido". Com a ficha em ESPERE ou MUDE, só a versão que muda (outro degrau, outra prova), e se o playbook tiver essa jogada. Repetir o recado não muda nada. Só ordem do Marco ou do Eduardo abre o PARE, uma vez, e você diz no resumo quantas vezes já cobramos.
 
 ## Números
 

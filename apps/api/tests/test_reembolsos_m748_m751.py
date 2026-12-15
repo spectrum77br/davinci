@@ -1172,6 +1172,69 @@ async def test_a_recusa_da_conta_nao_deixa_o_reembolso_gravado(
     assert await _contagens(db) == (0, 0, 0)
 
 
+async def test_o_cpf_do_cliente_do_pedido_ja_vem_para_quem_inclui(
+    client, db, harry, base, make_user, auth_as
+):
+    """Eduardo, 15/12/2026: "deixa para colocar o nome, e o cpf já vem automático". Só para quem
+    pode incluir, e só um CPF/CNPJ que vale; o nome não vai (é o de quem recebe a entrega)."""
+    await _lojas_das_equipes(db, harry)
+
+    async def por(numero, *documentos):
+        linhas = await db.execute(
+            select(BlingOrder).where(BlingOrder.numero == numero).order_by(BlingOrder.item_index)
+        )
+        for linha, documento in zip(linhas.scalars(), documentos, strict=True):
+            linha.nome_destinatario = "Nome Da Entrega"
+            linha.documento_destinatario = documento
+        await db.commit()
+
+    async def documento(numero):
+        r = await client.get(f"{ROTA}/pedido", params={"numero": numero})
+        assert r.status_code == 200, r.text
+        assert r.headers["cache-control"] == "private, no-store", "o CPF não fica no navegador"
+        assert "Nome Da Entrega" not in r.text, "o nome é de quem recebe a entrega: não vai"
+        return r.json()["pedido"]["documento_do_cliente"]
+
+    assert await documento("313500") is None
+    await por("313500", CPF)
+    certo = "52998224725"
+    assert await documento("313500") == certo
+    for ruim in ("529.982.247-26", "***.982.247-**", "111.111.111-11", "", None):
+        await por("313500", ruim)
+        assert await documento("313500") is None, ruim
+    # A linha do 2º item completa a do 1º; o CNPJ também vale.
+    await por("313501", None, "11.222.333/0001-81")
+    assert await documento("313501") == "11222333000181"
+
+    await por("313500", CPF)
+    pessoa = await _equipe(db, make_user)
+    auth_as(pessoa)
+    assert await documento("313500") == certo
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["cliente"], "sem_layout": False}}
+    await db.commit()
+    assert await documento("313500") is None, "o grupo desligou a coluna Cliente de Pedidos"
+    r = await client.get(f"{ROTA}/pedido", params={"numero": "313501"})
+    assert r.status_code == 403 and "11222333000181" not in r.text
+    auth_as(await _equipe(db, make_user, editar=False))
+    assert await documento("313500") is None, "quem só vê não recebe o CPF"
+
+    # O número do sistema repetido em outra compra (a de antes nem tinha o documento): nada, em vez
+    # do CPF do cliente da outra.
+    auth_as(harry)
+    assert await documento("313500") == certo
+    primeira = await db.scalar(select(BlingOrder).where(BlingOrder.numero == "313500"))
+    copia = {
+        c.name: getattr(primeira, c.key)
+        for c in BlingOrder.__table__.columns
+        if c.name not in ("id", "bling_id", "numeroloja", "documento_destinatario")
+        and c.computed is None
+    }
+    db.add(BlingOrder(**copia, bling_id=primeira.bling_id + 900000, numeroloja="COMPRA-ANTIGA"))
+    await db.commit()
+    assert await documento("313500") is None
+    assert await documento("COMPRA-ANTIGA") is None
+
+
 async def test_quem_nao_abre_o_pedidos_inteiro_so_inclui_com_a_conta_e_digitando(
     client, db, harry, base, make_user, auth_as
 ):

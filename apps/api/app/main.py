@@ -43,6 +43,7 @@ from app.routers import celulares as celulares_router
 from app.routers import celulares_sp as celulares_sp_router
 from app.routers import chamados as chamados_router
 from app.routers import chamados_emails as chamados_emails_router
+from app.routers import chamados_gerente as chamados_gerente_router
 from app.routers import chamados_ia as chamados_ia_router
 from app.routers import claude_conector as claude_conector_router
 from app.routers import companies as companies_router
@@ -474,6 +475,8 @@ app.include_router(threema_envios_router.router)
 app.include_router(refunds_router.router)
 # Rotas do robô (/api/chamados/agent/*) ANTES das rotas /{chamado_id} da aba.
 app.include_router(chamados_router.agent_router)
+# 15/12/2026: o gerente de chamados procura problema e cria o chamado (/agent/achados, /agent/novo)
+app.include_router(chamados_gerente_router.router)
 # 24/09: aba IA de Chamado (/api/chamados/ia) — também antes de /{chamado_id}
 app.include_router(chamados_ia_router.router)
 # 21/10/2026: os e-mails ligados ao chamado (/api/chamados/emails/*, /{id}/emails)

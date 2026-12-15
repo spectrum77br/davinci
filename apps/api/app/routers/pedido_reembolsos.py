@@ -34,7 +34,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,7 +47,7 @@ from app.historico.contexto import anotar_itens
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.reembolso import Reembolso
-from app.services import erp_acesso, financeiro_lancar
+from app.services import acesso_colunas, erp_acesso, financeiro_lancar
 from app.services import reembolsos as regras
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
@@ -184,8 +184,12 @@ async def listar(session: Sessao, user: QuemLe) -> dict[str, Any]:
 
 @router.get("/reembolsos/pedido")
 async def do_pedido(
-    session: Sessao, user: QuemLe, numero: Annotated[str, Query(max_length=60)]
+    response: Response,
+    session: Sessao,
+    user: QuemLe,
+    numero: Annotated[str, Query(max_length=60)],
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "private, no-store"  # vai o CPF do cliente
     pedido = await regras.achar_pedido(session, numero)
     if pedido is None:
         raise regras.recusa(
@@ -200,6 +204,9 @@ async def do_pedido(
     centros = await regras.centros_do_pedido(session, pedido)
     plataforma = regras.plataforma_de(pedido.marketplace, None, pedido.apelido)
     cliente = await regras.cliente_da_plataforma(session, plataforma)
+    pode = _pode(user)
+    # O CPF já preenchido: só vai para quem pode incluir e vê o Cliente em Pedidos.
+    ve_o_cliente = pode["pode_editar"] and "cliente" not in acesso_colunas.ocultas(user, "pedidos")
     return {
         "pedido": {
             "numero": pedido.numero,
@@ -209,13 +216,16 @@ async def do_pedido(
             # De quem é a conta a RECEBER deste pedido; null = a plataforma não tem um Cliente no
             # cadastro e o reembolso positivo entra sem conta.
             "recebe_de": cliente.nome if cliente is not None else None,
+            "documento_do_cliente": (
+                await regras.documento_do_cliente(session, pedido) if ve_o_cliente else None
+            ),
             "data": regras._dia(pedido.data),
         },
         "centros": [{"id": str(c.id), "nome": c.nome} for c in centros],
         "situacoes": _situacoes(),
         "itens": itens,
         "soma": round(sum(i["valor"] or 0 for i in itens), 2),
-        **_pode(user),
+        **pode,
     }
 
 

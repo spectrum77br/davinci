@@ -23,15 +23,18 @@ O levantamento que deu origem a isto (fluxo de hoje, números do banco, loops, c
 | `ferramentas/entrar.py` | idem (entrada na conta pelo AdsPower) |
 | `ferramentas/ler_casos.py` | idem (leitura dos casos no DaVinci: `recentes`, `caso`, `manual` e, desde 15/12, `parecidos`, o que já fechou com valor em caso igual; não tem comando que decida ou envie) |
 | `ferramentas/criar_senha.py` | idem (sorteia a senha no próprio servidor e mostra só a digital sha256) |
-| `ferramentas/abrir.py` | abertura de chamado novo: `fila` e `provas` leem as filas do DaVinci (ML pelo Fale conosco; Shopee/TikTok só reembolso); `pegar`, `print` e `resultado` só com `FASE.txt = agir` |
+| `ferramentas/abrir.py` | abertura de chamado novo: `fila` e `provas` leem as filas do DaVinci (ML pelo Fale conosco; Shopee/TikTok só reembolso); `pegar`, `print` e `resultado` só com `FASE.txt = agir`. Desde 15/12: `achados` (só lê: prejuízo do Reembolso sem chamado, abertura parada, ocorrência dos robôs vigias) e `novo` (cria o chamado; só em `agir` e só com a guarda; `--ensaio` em qualquer fase) |
 | `ferramentas/trabalho.py` | o trabalho da rodada no DaVinci, igual ao `davinci_chamados.py` da IA de Chamado: `pendentes`, `caso`, `exemplos`, `pagamento` e `prova-shopee` leem; `decidir` e `prova-shopee --enviar` só com `FASE.txt = agir` |
+| `ferramentas/pronto.py` | conferência que só lê: separa ferramenta (tem de estar ok) de chave (ordem do Marco). "Pronto para ativar" = só faltam as chaves |
+| `ativar.sql`, `voltar.sql`, `conferir.sql`, `ATIVAR.md` | a troca de guarda no banco, a volta atrás, a conferência e o roteiro do dia. Não vão no pacote do agente |
+| `TELAS-CABECALHO.md` | cabeçalho do `TELAS-DAS-LOJAS.md` que o `montar_pacote.sh` monta com o manual da IA de Chamado |
 | `ferramentas/evidencia.py` | porteiro do `shopee_evidencia.mjs` (Upload Evidence da Shopee): `conferir` e `fotos` olham; `enviar` só com `FASE.txt = agir` |
 | `ferramentas/teste_ferramentas.py` | teste sem rede: `python3 ferramentas/teste_ferramentas.py` |
 
 Reaproveitado da IA de Chamado, sem copiar para cá:
 
 - `apps/ia-de-chamado/ferramentas/` (`adspower.py`, `tela.mjs`, `shopee_evidencia.mjs`): vão para a mesma pasta `ferramentas/` do OpenBot. O `davinci_chamados.py` não vai: o gerente tem o `trabalho.py` e o `abrir.py`.
-- `apps/ia-de-chamado/CLAUDE.md`: os caminhos de tela de cada loja. Copiar como `~/OpenBot/Shared/davinci/chamados/TELAS-DAS-LOJAS.md` (os playbooks apontam para ele). Usar a cópia que roda no Mac da Makisa: ela está na frente do repositório (tem o comando `agendar`, que aqui não existe).
+- `apps/ia-de-chamado/CLAUDE.md`: os caminhos de tela de cada loja. O `montar_pacote.sh` monta o `TELAS-DAS-LOJAS.md` com ele (da seção "As quatro ações" em diante) e o `TELAS-CABECALHO.md`. A cópia que roda no Mac da Makisa está na frente do repositório (tem o comando `agendar`, que aqui não existe).
 
 ## O que muda em relação à IA de Chamado
 
@@ -65,7 +68,23 @@ O que falta, tudo ordem do Marco ou do Eduardo:
 3. A IA de Chamado fora das aberturas: `ABRIR_ML` e `ABRIR_LOJA` desligados no `.env` dela (Mac da Makisa) ou ela desligada de vez. As duas pegando ao mesmo tempo não duplicam (a tarefa pega some da fila por 30 minutos), mas disputam.
 4. Uma abertura assistida por plataforma (ML, Shopee, TikTok) com alguém olhando a tela, antes de soltar.
 
-Limites que ficam: o gerente **não cria** a linha do chamado no DaVinci (`/agent/registrar` é do token antigo); problema novo visto na tela ele relata. Amazon, Temu e Melhor Envio não têm fila: abertura por pedido de pessoa no caso. Decidir e responder chamado que já existe: seção abaixo.
+Desde a noite de 15/12 o gerente **cria** a linha do chamado (seção seguinte); até ali, problema novo visto na tela ele só relatava. Amazon, Temu e Melhor Envio não têm fila: a abertura chega como recado da equipe no caso (informação; ordem só do Marco e do Eduardo, 15/12/2026). Decidir e responder chamado que já existe: seção abaixo.
+
+## Procurar problema e criar o chamado (15/12/2026)
+
+Marco: "tem q ver a qstao dele procurar problemas no davinci pra abrir os chamados por ele mesmo se estiver algo deslocado se os robos n estiverem fazendo certo ou se pedirem direto no chat tambem a tendencia e q esses robos ali saiam do davinci e as coisas sejam realmente controladas pelo openbot".
+
+O que existe (`apps/api/app/routers/chamados_gerente.py`, testes em `apps/api/tests/test_chamados_gerente_achados.py`):
+
+- `POST /api/chamados/agent/achados`, só leitura, qualquer cérebro cadastrado: linha do painel Reembolso com prejuízo, não conferida, de pedido sem chamado nenhum; abertura de chamado parada há mais de 24 h sem protocolo; ocorrência aberta da Ouvidoria nos robôs de chamados, margem e logística; avaliação de 1 a 3 estrelas com texto, dos últimos 30 dias, de pedido sem chamado de `vendas` (Marco, 15/12, 13h: "outro chamado q ele pode abrir e esse exemplo de avaliacao q n foi culpa nossa e sim de 1 perfume q nem vendemos"; em produção: 59 da Shopee e 6 do ML em 30 dias, 36 com texto). Não traz o nome do comprador nem dados de pagamento.
+- `POST /api/chamados/agent/novo`: cria a linha e a abertura. Só o cérebro com a guarda (`exclusivo`) **e** ligado; hoje responde 403 ao gerente, então nada muda antes da troca. Mercado Livre nasce `pendente` (cai na fila `abrir-ml`, a mesma do robô do frete); as outras plataformas nascem `registrada`, fora de qualquer fila, e o gerente abre na tela e devolve o protocolo pela decisão. Freios: pedido que o DaVinci não conhece (404), chamado do mesmo pedido e origem aberto ou criado nos últimos 30 dias (409), 6 por hora (429).
+- No gerente: `abrir.py achados` (qualquer fase), `abrir.py visto` (anota a conclusão de um achado, só na pasta dele), `abrir.py novo` (só `agir`; `--ensaio` em qualquer fase), `pronto.py` avisa se o DaVinci ainda não publicou a busca. Regras de quando criar: `conhecimento/ABRIR-CHAMADOS.md`.
+
+O que isso **não** faz: não desliga nenhum robô do DaVinci. O robô do frete do ML, o de logística e a tela de Devolução continuam criando os chamados deles; o gerente pega o que eles deixam para trás. Tirar um robô do DaVinci é outra decisão, um por vez, depois de o gerente provar que cobre o que ele cobria.
+
+Medido em produção em 15/12 às 12h40 (só leitura, com as mesmas condições da rota, 45 dias): 43 linhas de frete do ML sem chamado nenhum (R$ 772,32), das quais 39 têm mais de 30 dias (são de antes de o robô do frete existir, 17/11) e 3 têm entre 2 e 30 dias; 5 chamados com a abertura parada e sem protocolo (devolução Amazon 2, devolução ML 2, logística TikTok 1); 3 ocorrências abertas dos robôs vigias. As 9 linhas de Extraviado dos últimos 60 dias (R$ 2.392,50) **têm** chamado, todos já fechados (3 ganhos, 3 perdidos, 3 encerrados); o número do chamado só não foi escrito na linha do Reembolso. Ou seja: hoje os robôs deixam pouco para trás, e a busca é a rede de segurança para quando um deles parar.
+
+Nunca provado de verdade: nenhum chamado foi criado por esta rota em produção, e o caminho de tela da contestação de avaliação ("Reportar Comentário" e o atendimento da Shopee) veio de um caso tratado por outro agente, não foi percorrido pelo gerente. Provado só nos testes da API e contra um DaVinci de mentira neste Mac.
 
 ## O que falta para igualar a IA de Chamado (15/12/2026)
 
@@ -73,15 +92,17 @@ Marco, 15/12/2026: "veja oq falta pra estar 100% igual ao robo de chamado de hj 
 
 | O que a IA de Chamado faz | No gerente |
 |---|---|
-| `precheck` e `pendentes` (fila da rodada) | `trabalho.py pendentes`, com a ficha anti-loop em cada caso. Vem vazia enquanto `ligada = false`. |
-| `decidir` (esperar, responder, resolver, humano) | `trabalho.py decidir`, travado até `FASE.txt = agir`; e o DaVinci recusa (`ia_desligada`) enquanto `ligada = false`. |
+| `precheck` e `pendentes` (fila da rodada) | `trabalho.py precheck` (uma linha: o que espera e o que falta para agir) e `trabalho.py pendentes`, com a ficha anti-loop em cada caso. A fila vem vazia enquanto `ligada = false`. |
+| `decidir` (esperar, responder, resolver, humano) | `trabalho.py decidir`, travado até `FASE.txt = agir`; e o DaVinci recusa (`ia_desligada`) enquanto `ligada = false`. Com `--ensaio` passa por todas as travas e para antes do DaVinci (treino, qualquer fase). |
 | `caso`, `manual`, `exemplos`, `pagamento`, `prova-shopee` | `trabalho.py` e `ler_casos.py`, leitura liberada; `prova-shopee --enviar` só em `agir`. |
-| `anexos`, `guardar-print` | `abrir.py provas` e `abrir.py print`. |
+| `anexos`, `guardar-print` | `abrir.py provas` e `trabalho.py guardar-print` (print da abertura: `abrir.py print`). |
 | `abrir-ml`, `abrir-loja` | `abrir.py` (`pegar`, `print`, `resultado` só em `agir`; ML precisa de `abre_ml = true`). |
 | `shopee_evidencia.mjs` (Upload Evidence) | `evidencia.py` (`enviar` só em `agir`). |
 | Tela das lojas (`tela`, `adspower.py`) | igual, atrás do `tela_fase.py`; e o gerente tem o login pelo DaVinci (`entrar.py --logar`), que ela não tem. |
 | Roda a cada 10 minutos, acordando o modelo só quando há trabalho | rodada a cada 2 horas, das 8h às 22h. **Falta**: resposta de atendente online na Shopee pede menos de 1 minuto; prova da Shopee tem prazo de cerca de 1 dia. |
-| Pasta "fotos e videos subir chamado" (prova que uma pessoa deixa no Mac da Makisa) | **Falta**: a pasta fica em outro computador. Prova nova entra pelo anexo do chamado no DaVinci. |
+| Pasta "fotos e videos subir chamado" (prova que uma pessoa deixa no Mac da Makisa) | A mesma pasta, dentro da pasta do agente no OpenBot (o `tela` cria). A pessoa entrega o arquivo pelo chat do agente. Vídeo do link do MEGA depende do MEGAcmd naquele computador (`pronto.py` avisa). Regras: `conhecimento/PROVAS.md`. |
+| Manual das telas de cada loja (o `CLAUDE.md` dela) | Vai no pacote como `TELAS-DAS-LOJAS.md`, com um cabeçalho que troca os comandos dela pelos do gerente. |
+| Aba Chamados › IA de Chamado (liga/desliga, decisões, ✓/✗) e coluna "Última ação" | Seguem quem tem a guarda desde 15/12/2026 (`291e30041`): na troca passam para o gerente sem mexer na tela. |
 | Aviso no Threema quando para em captcha ou login | **Falta** conferir: o aviso sai do DaVinci pelo campo `parado` da decisão, que o `trabalho.py decidir` manda igual; nunca foi disparado pelo gerente. |
 | `agendar` (existe só na cópia do Mac da Makisa, na frente do repositório) | **Falta**: não está no repositório, não foi portado. |
 | `registrar` (cria a linha do chamado) | **Fica de fora**: a rota só aceita o token antigo. |
@@ -90,14 +111,7 @@ O que o gerente tem a mais: a ficha anti-loop dentro da decisão (não repete te
 
 Tudo acima foi provado contra um DaVinci de mentira neste Mac. **Nenhuma decisão foi gravada e nenhuma mensagem saiu de verdade.**
 
-A troca de guarda, na ordem, tudo ordem do Marco ou do Eduardo:
-
-1. `FASE.txt = agir` na pasta compartilhada.
-2. Linha do gerente em `chamados_cerebros`: `ligada = true` (fila e decisão) e `abre_ml = true` (abertura no ML).
-3. IA de Chamado desligada na aba dela (`ligada = false`) e o agendamento `com.davinci.ia-de-chamado` no Mac da Makisa parado. As duas ligadas ao mesmo tempo disputam os mesmos casos (quem analisa primeiro tira o caso da fila da outra).
-4. A guarda passa da IA de Chamado para o gerente (`exclusivo`: ela solta, ele assume). Sem nenhum cérebro com `exclusivo = true`, o cérebro antigo (o do token antigo) volta a ver e a decidir. O `trabalho.py` não tem comando para isso de propósito.
-5. Rodada do gerente mais curta que 2 horas (decidir o intervalo).
-6. Primeira rodada assistida: uma decisão de cada tipo e uma abertura por plataforma, com alguém olhando.
+**A troca de guarda está em `ATIVAR.md`**: cinco chaves (quatro no cadastro dos cérebros, pelo `ativar.sql`, e o `FASE.txt`), a conferência antes (`ferramentas/pronto.py`, `conferir.sql`), a volta atrás (`voltar.sql`) e o que ainda não foi provado de verdade. Tudo ordem do Marco ou do Eduardo; nada foi executado.
 
 ## Decisões em aberto
 

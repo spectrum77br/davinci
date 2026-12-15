@@ -1543,7 +1543,10 @@ def _quando(m: ChamadoMensagem | None) -> datetime | None:
 # medida nas 441 análises dos 67 abertos em 09/11 (0 falso positivo no começo
 # "Feito…"; 2 duvidosos na frase que começa com o verbo). Desde 09/11 o
 # CLAUDE.md da IA manda começar por "Feito na tela" quando ela agiu.
-_CORPO_ANALISE = re.compile(r"^An[aá]lise d[ao] (?:IA de Chamado|robô)\s*(?:\[[^\]]*\])?:\s*", re.I)
+# 15/12/2026: o nome de quem assina é o do cadastro do cérebro ("IA de Chamado",
+# "Gerente de Chamados", "robô Hermes"…) — com o nome fixo, o "Feito na tela" de
+# outro cérebro não contava como ação.
+_CORPO_ANALISE = re.compile(r"^An[aá]lise d[ao] [^\[\]:\n]{1,60}?\s*(?:\[[^\]]*\])?:\s*", re.I)
 _IA_NAO_FEZ = re.compile(r"^(?:n[ãa]o\b|nada\b|sem novidade|tentei|fui |parei|perfil em uso)", re.I)
 _IA_FEZ_INICIO = re.compile(
     r"^(?:feit[oa]\b|respondid[oa]\b|abert[oa] (?:na tela|pela)\b|2ª disputa pedida"

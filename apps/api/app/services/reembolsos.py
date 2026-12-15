@@ -61,6 +61,7 @@ from app.models.reembolso import ORIGEM_MIGRADO, Reembolso, ReembolsoTipo, Reemb
 from app.services import financeiro_agentes as cadastro
 from app.services import financeiro_lancar
 from app.services import pedido_manutencao as pm
+from app.services.nfse.texto import cnpj_valido, normalizar_documento
 
 logger = structlog.get_logger()
 
@@ -391,6 +392,24 @@ async def achar_pedido(session: AsyncSession, numero: str) -> Pedido | None:
     if do_sistema is None:
         return None
     return (await pedidos_por_numero(session, [do_sistema])).get(do_sistema)
+
+
+async def documento_do_cliente(session: AsyncSession, pedido: Pedido) -> str | None:
+    """O CPF/CNPJ do cliente do pedido (só dígitos, e só o que vale), para o formulário já vir com ele
+    (Eduardo, 15/12/2026: "deixa para colocar o nome, e o cpf já vem automático"). O nome a pessoa
+    digita: o do pedido é o de quem recebe a entrega, e nem sempre é o do dono do CPF. O número do
+    sistema pode se repetir entre anos: com mais de uma compra nele, nada (podia ser o da outra)."""
+    linhas = (
+        await session.execute(
+            select(BlingOrder.documento_destinatario, BlingOrder.numeroloja)
+            .where(BlingOrder.numero == pedido.numero)
+            .order_by(BlingOrder.item_index, BlingOrder.id)
+        )
+    ).all()
+    if len({_txt(compra) for _documento, compra in linhas}) > 1:
+        return None
+    documentos = (normalizar_documento(documento) for documento, _compra in linhas)
+    return next((d for d in documentos if cadastro.cpf_certo(d) or cnpj_valido(d)), None)
 
 
 async def centros_por_sku(session: AsyncSession, skus: Iterable[str]) -> dict[str, CentroCusto]:

@@ -63,7 +63,7 @@ async function setup(opts={}){
    const numero=u.searchParams.get('numero'),itens=r.itens.filter(i=>i.pedido===numero);
    if(r.doPedido[numero]===403)return resposta(403,{detail:{code:'pedido_de_outra_equipe',mensagem:'Este pedido é de uma loja de outra equipe.'}});
    if(r.doPedido[numero]===404)return resposta(404,{detail:{code:'pedido_nao_encontrado',mensagem:'Pedido não encontrado: confira o número.'}});
-   return resposta(200,{pedido:{numero:'310854',pedido:numero,conta:'marquezini',plataforma:'Mercado Livre',recebe_de:r.doPedido.recebe_de===undefined?'Mercado Livre':r.doPedido.recebe_de,data:'2026-11-27'},centros:r.doPedido.centros||[{id:'c-mala',nome:'Mala'}],situacoes:SITUACOES,itens,soma:Math.round(itens.reduce((n,i)=>n+(i.valor||0),0)*100)/100,...(opts.pode||{})});
+   return resposta(200,{pedido:{numero:'310854',pedido:numero,conta:'marquezini',plataforma:'Mercado Livre',recebe_de:r.doPedido.recebe_de===undefined?'Mercado Livre':r.doPedido.recebe_de,documento_do_cliente:r.doPedido.documento_do_cliente??null,data:'2026-11-27'},centros:r.doPedido.centros||[{id:'c-mala',nome:'Mala'}],situacoes:SITUACOES,itens,soma:Math.round(itens.reduce((n,i)=>n+(i.valor||0),0)*100)/100,...(opts.pode||{})});
   }
   if(p===ROTA&&method==='POST'){
    if(r.incluir)return resposta(...r.incluir);
@@ -105,7 +105,7 @@ async function setup(opts={}){
  let pai=null;
  if(opts.davinci){pai=new JSDOM('<!doctype html><html><body></body></html>',{url:`${ORIGEM}/erp-pedidos`});doms.add(pai);Object.defineProperty(w,'parent',{value:pai.window,configurable:true});}
  // O Excel: guarda o que a tela manda para o xlsxWorkbook (a planilha em si é do xlsx.js).
- w.eval(code+';window.__pr={barrados:()=>erpBarrados,subaba:()=>pvSubaba,hoje:()=>localDay(),trocar:n=>pvTrocarSubaba(n),planilhas:[]};{const feito=xlsxWorkbook;xlsxWorkbook=function(folha,cabeca,corpo,o){window.__pr.planilhas.push({folha,cabeca,corpo,o});return feito(folha,cabeca,corpo,o);};}');
+ w.eval(code+';window.__pr={janela:()=>prJanela,barrados:()=>erpBarrados,subaba:()=>pvSubaba,hoje:()=>localDay(),trocar:n=>pvTrocarSubaba(n),planilhas:[]};{const feito=xlsxWorkbook;xlsxWorkbook=function(folha,cabeca,corpo,o){window.__pr.planilhas.push({folha,cabeca,corpo,o});return feito(folha,cabeca,corpo,o);};}');
  await settle();
  const e={dom,w,d,f,r,downloads,pai:pai?.window||null};
  e.calls=(p,m)=>f.calls.filter(c=>c.path===p&&(!m||c.method===m));
@@ -130,7 +130,11 @@ async function setup(opts={}){
  e.pelaLista=async n=>{const aba=d.querySelector('[data-pv-subaba="pedidos"]');if(aba&&!aba.classList.contains('active'))await e.click(aba);await e.click(e.listaRow(n).querySelector('td.pv-reembolso-celula button'));return e.janela('pr-pedido');};
  e.poe=async(j,nome,valor)=>{const el=e.campo(j,nome);assert.ok(el,'campo à vista: '+nome);if(el.tagName==='SELECT'||el.type==='date'){el.value=valor;await e.change(el);}else await e.type(el,valor);};
  e.rotulos=j=>[...j.querySelectorAll('[data-pr-bloco="incluir"] .pr-campo>span')].map(s=>s.textContent);
- e.ir=async j=>{j.querySelector('[data-pr-ir]').click();await settle();};
+ // Cada Incluir vem depois de a pessoa ler o aviso; `dupla` são dois cliques sem dar tempo.
+ let passou=0;const agora=w.Date.now.bind(w.Date);w.Date.now=()=>agora()+passou;
+ e.passa=async ms=>{passou+=ms;};
+ e.ir=async j=>{passou+=1000;j.querySelector('[data-pr-ir]').click();await settle();};
+ e.dupla=async j=>{await e.ir(j);j.querySelector('[data-pr-ir]').click();await settle();};
  e.mensagem=async(data,source=e.pai,origin=ORIGEM)=>{const ev=new w.Event('message');Object.defineProperties(ev,{data:{value:data},source:{value:source},origin:{value:origin}});w.dispatchEvent(ev);await settle();};
  e.listaRow=n=>[...d.querySelectorAll('tr[data-pv-row]')].find(tr=>tr.dataset.pvRow.endsWith('|'+n));
  return e;
@@ -305,8 +309,10 @@ test('15/12: the single form — value, due date, reason and who receives (PIX o
  await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Banco, Agência, Conta.');
  await e.poe(j,'banco','Banco X');await e.poe(j,'agencia','0001');await e.poe(j,'conta','12345-6');await e.poe(j,'vencimento','2026-12-20');
  // A recusa do DaVinci fica na janela, com tudo o que foi digitado.
- e.r.incluir=[422,{detail:{code:'cpf_invalido',mensagem:'CPF inválido.'}}];await e.ir(j);
- assert.equal(e.erro(j),'CPF inválido.');assert.deepEqual(['valor','banco','conta','vencimento'].map(k=>e.campo(j,k).value),['-50,00','Banco X','12345-6','2026-12-20']);
+ const celular='CPF inválido: este número parece um celular. Confira e digite o CPF ou o CNPJ.';
+ e.r.incluir=[422,{detail:{code:'cpf_invalido',mensagem:celular}}];e.campo(j,'valor').focus();await e.ir(j);
+ assert.equal(e.erro(j),celular);assert.equal(d.activeElement,e.campo(j,'documento'),'o cursor vai para o CPF');
+ assert.deepEqual([e.campo(j,'documento').selectionStart,e.campo(j,'documento').selectionEnd],[0,14],'todo marcado: digitar troca o número inteiro');assert.deepEqual(['valor','banco','conta','vencimento'].map(k=>e.campo(j,k).value),['-50,00','Banco X','12345-6','2026-12-20']);
  e.r.incluir=null;const somas=e.calls(ROTA,'POST').length;await e.ir(j);
  assert.equal(e.calls(ROTA,'POST').length,somas+1);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body,{pedido:'2000016301250687',situacao_id:null,valor:'-50,00',observacoes:'veio quebrado',centro_custo_id:null,
@@ -445,6 +451,97 @@ test('15/12: whoever has the account also picks a supplier of the registry in th
  assert.equal(e.campo(k,'agente').options.length,3);assert.equal(e.campo(k,'valor'),valor,'o mesmo campo');assert.equal(d.activeElement,valor);
 });
 
+test('15/12: the CPF of the client of the order already comes and the name is typed (Eduardo: "deixa para colocar o nome, e o cpf já vem automático") — it does not hold a value to receive, comes back after each one, another person takes its place, and a key that is the CPF of someone else is warned once',async()=>{
+ const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID}),d=e.d;
+ e.r.doPedido.documento_do_cliente='52998224725';
+ const j=await e.pelaLista('2000016301250687'),n=()=>e.calls(ROTA,'POST').length;
+ const quem=()=>['nome','documento','chave_pix'].map(k=>e.campo(j,k)?.value);
+ assert.deepEqual(quem(),['','529.982.247-25','']);
+ assert.equal(e.campo(j,'nome').parentElement.querySelector('small').textContent,'O CPF é o do cliente do pedido. Se quem recebe é outra pessoa, troque.');
+ await e.poe(j,'valor','-38,44');await e.poe(j,'observacoes','faltou um item');await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Nome de quem recebe, Chave PIX.');
+ await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'chave_pix','11900000000');await e.ir(j);assert.equal(n(),1);
+ const b=e.calls(ROTA,'POST')[0].body;assert.equal(b.valor,'-38,44');
+ assert.deepEqual(b.conta,{vencimento:e.w.__pr.hoje(),fornecedor_novo:'Cliente Exemplo',pagamento:{tipo_pessoa:'PF',documento:'529.982.247-25',forma_pagamento:'pix',chave_pix:'11900000000'}});
+ assert.deepEqual(quem(),['','529.982.247-25',''],'o próximo também já vem com o CPF');
+ // A receber: o CPF que o DaVinci pôs não prende; o que a pessoa digitou, sim (o nome, a chave ou outro CPF).
+ await e.poe(j,'valor','50');assert.ok(j.querySelector('[data-pr-recebe]'));assert.equal(e.campo(j,'nome'),null);
+ await e.poe(j,'observacoes','x');await e.ir(j);assert.equal(n(),2);assert.deepEqual(Object.keys(e.calls(ROTA,'POST')[1].body.conta),['vencimento']);
+ for(const [k,v] of [['nome','Maria'],['chave_pix','a@exemplo.com'],['documento','111.444.777-35']]){
+  const antes=e.campo(j,k).value;await e.poe(j,k,v);await e.poe(j,'observacoes','x');await e.poe(j,'valor','50');await e.ir(j);assert.equal(n(),2,k);assert.match(e.erro(j),/^O valor está sem o menos/);
+  await e.poe(j,'valor','');await e.poe(j,k,antes);
+ }
+ // Outra pessoa: troca o CPF e vai; e vai como pessoa jurídica com um CNPJ.
+ const manda=async o=>{for(const [k,v] of Object.entries({valor:'-50',observacoes:'x',nome:'Cliente Exemplo',chave_pix:'k',...o}))await e.poe(j,k,v);await e.ir(j);};
+ await manda({nome:'Maria Exemplo',documento:'111.444.777-35'});assert.equal(n(),3);assert.deepEqual([e.calls(ROTA,'POST')[2].body.conta.fornecedor_novo,e.calls(ROTA,'POST')[2].body.conta.pagamento.documento],['Maria Exemplo','111.444.777-35']);
+ // A chave PIX que é o CPF ou o CNPJ de outra pessoa: avisa uma vez, com a chave toda marcada (digitar troca, não cola).
+ let foram=3;
+ for(const chave of ['111.444.777-35','11.222.333/0001-81']){
+  await manda({chave_pix:chave});assert.equal(n(),foram,chave);assert.equal(e.erro(j),'A chave PIX parece o CPF ou CNPJ de outra pessoa. Se é isso mesmo, clique em Incluir de novo.');
+  const el=e.campo(j,'chave_pix');assert.equal(d.activeElement,el);assert.deepEqual([el.selectionStart,el.selectionEnd],[0,el.value.length]);
+  await e.ir(j);assert.equal(n(),++foram);
+ }
+ // O CPF do próprio cliente, o celular, o resto, outro CPF digitado em quem recebe, e o banco: nada a avisar.
+ for(const chave of ['529.982.247-25','52998224725','11900000000','22222222222','c@exemplo.com']){await manda({chave_pix:chave});assert.equal(n(),++foram,chave);}
+ await manda({documento:'123.456.789-09',chave_pix:'935.411.347-80'});assert.equal(n(),++foram,'a pessoa já trocou o CPF');
+ // O duplo clique e o Enter segurado não confirmam o aviso sem dar tempo de ler; confirmada uma chave, outra avisa de novo.
+ for(const [k,v] of [['valor','-50'],['observacoes','x'],['nome','Cliente Exemplo'],['chave_pix','935.411.347-80']])await e.poe(j,k,v);
+ await e.dupla(j);assert.equal(n(),foram,'duplo clique');assert.match(e.erro(j),/^A chave PIX parece/);
+ const enter=async(repeat,ms)=>{await e.passa(ms);e.campo(j,'chave_pix').dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Enter',repeat,bubbles:true,cancelable:true}));await settle();};
+ await enter(true,5000);assert.equal(n(),foram,'Enter segurado, por mais tempo que fique');
+ await enter(false,1000);assert.equal(n(),++foram);
+ // Um CNPJ vem com a pontuação dele, e vai como pessoa jurídica.
+ await e.click(j.querySelector('[data-pr-cancelar]'));e.r.doPedido.documento_do_cliente='11222333000181';
+ const k=await e.pelaLista('2000016301250687');assert.equal(e.campo(k,'documento').value,'11.222.333/0001-81');
+ for(const [c,v] of [['valor','-50'],['observacoes','x'],['nome','Loja Exemplo'],['chave_pix','k']])await e.poe(k,c,v);
+ await e.ir(k);assert.equal(e.calls(ROTA,'POST').at(-1).body.conta.pagamento.tipo_pessoa,'PJ');
+});
+
+test('15/12: with the registry, a supplier takes the place of the CPF of the client, and going back to typing brings it again',async()=>{
+ const e=await setup();e.r.doPedido.documento_do_cliente='52998224725';
+ await e.entrar();await e.click('[data-pr-pedido="2000016301250687"]');const j=e.janela('pr-pedido');
+ const quem=()=>['nome','documento','chave_pix'].map(k=>e.campo(j,k)?.value);
+ assert.deepEqual(quem(),['','529.982.247-25','']);
+ await e.poe(j,'agente','f-2');assert.equal(e.campo(j,'nome'),null);assert.equal(e.campo(j,'documento').value,'','o CPF do cliente não vai no cadastro de outro');
+ await e.poe(j,'agente','');assert.deepEqual(quem(),['','529.982.247-25','']);
+ // O que a pessoa digitou volta; a chave, não (podia ser do outro).
+ await e.poe(j,'nome','Joana Outra');await e.poe(j,'documento','111.444.777-35');await e.poe(j,'chave_pix','k');
+ await e.poe(j,'agente','f-1');await e.poe(j,'agente','f-2');await e.poe(j,'agente','');assert.deepEqual(quem(),['Joana Outra','111.444.777-35','']);
+ // O fornecedor sem dados, completado com o CPF do próprio cliente e a chave de outro CPF: nada a avisar.
+ await e.poe(j,'agente','f-2');for(const [k,v] of [['valor','-80'],['observacoes','x'],['documento','529.982.247-25'],['chave_pix','111.444.777-35']])await e.poe(j,k,v);
+ await e.ir(j);assert.equal(e.calls(ROTA,'POST').at(-1).body.conta.agente_id,'f-2');
+ assert.deepEqual(quem(),['','529.982.247-25',''],'depois de incluir, o CPF do cliente');
+ await e.poe(j,'agente','f-1');await e.poe(j,'valor','-80');await e.poe(j,'observacoes','x');await e.ir(j);
+ assert.deepEqual(e.calls(ROTA,'POST').at(-1).body.conta,{vencimento:e.w.__pr.hoje(),agente_id:'f-1'});
+ // O CPF que já é de outro fornecedor também leva o cursor ao campo.
+ await e.poe(j,'agente','f-2');await e.poe(j,'valor','-80');await e.poe(j,'observacoes','x');await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','k');
+ e.r.incluir=[409,{detail:{code:'documento_repetido',mensagem:'Este CPF / CNPJ já está no fornecedor “X”.'}}];await e.ir(j);
+ assert.equal(e.d.activeElement,e.campo(j,'documento'));
+});
+
+test('15/12: what the person typed is never replaced by the CPF of the client — the window read again, the step and back, another line reversed, a send without an answer; a name or a key alone does not bring the CPF next to it; an order without it stays blank and says nothing',async()=>{
+ const e=await setup({itens:[item('r1',{centro:'Mala',pedido:'2000016301250687',valor:-10}),item('r9',{centro:'Mala',pedido:'2000016301250687',valor:-20})]});e.r.doPedido.documento_do_cliente='52998224725';
+ await e.entrar();await e.click('[data-pr-pedido="2000016301250687"]');const j=e.janela('pr-pedido');
+ const quem=()=>['nome','documento','chave_pix'].map(k=>e.campo(j,k)?.value),joana=['Joana Outra','111.444.777-35','j@exemplo.com'];
+ const rele=async()=>{await e.w.__pr.janela().depois();await settle();};
+ const poe=async v=>{for(const [i,k] of ['nome','documento','chave_pix'].entries())await e.poe(j,k,v[i]);};
+ await poe(joana);await rele();assert.deepEqual(quem(),joana,'a janela lida de novo');
+ await e.click(j.querySelector('[data-pr-gerar-um="r1"]'));await e.click(j.querySelector('[data-pr-voltar]'));assert.deepEqual(quem(),joana,'a etapa e a volta');
+ await e.click(j.querySelector('[data-pr-estornar-um="r9"]'));await e.ir(j);assert.match(j.querySelector('[data-pr-feito]').textContent,/estornado/);assert.deepEqual(quem(),joana,'outra linha estornada');
+ // O envio sem resposta: a lista é relida e o digitado fica.
+ await e.poe(j,'valor','-5');await e.poe(j,'observacoes','x');const real=e.w.fetch;e.w.fetch=async(u,o)=>{if(o?.method==='POST')throw new Error('rede');return real(u,o);};
+ await e.ir(j);e.w.fetch=real;assert.match(e.erro(j),/^Pode ter sido gravado/);assert.deepEqual(quem(),joana,'sem resposta');
+ for(const so of [['','','j@exemplo.com'],['Joana Outra','',''],['','111.444.777-35','']]){await poe(so);await rele();assert.deepEqual(quem(),so,'o CPF do cliente não entra ao lado do digitado');}
+ // O fornecedor escolhido saiu do cadastro: volta o CPF do cliente; com a chave já digitada, não.
+ for(const [chave,documento] of [['','529.982.247-25'],['k','']]){
+  await e.poe(j,'agente','');await poe(['','','']);await e.poe(j,'agente','f-2');if(chave)await e.poe(j,'chave_pix',chave);
+  const todos=e.r.fornecedores;e.r.fornecedores=todos.filter(f=>f.id!=='f-2');e.w.__pr.janela().lendoFornecedores=null;await rele();
+  assert.equal(e.campo(j,'agente').value,'');assert.equal(e.campo(j,'documento').value,documento,`chave "${chave}"`);
+  e.r.fornecedores=todos;e.w.__pr.janela().lendoFornecedores=null;await rele();
+ }
+ await e.click(j.querySelector('[data-pr-cancelar]'));e.r.doPedido.documento_do_cliente=null;await e.click('[data-pr-pedido="2000016301250687"]');
+ const k=e.janela('pr-pedido');assert.equal(e.campo(k,'documento').value,'');assert.equal(e.campo(k,'nome').parentElement.querySelector('small'),null);
+});
+
 // ─── A revisão de 15/12/2026 ─────────────────────────────────────────────────────────────────────
 const COM_ESTOQUE={...EQUIPE,id:'u-eq2',permissions:{...EQUIPE.permissions,controle_estoque:{view:true,edit:true}},colunas:{pedidos:{ocultas:[],sem_layout:false,padrao:['pedido','data','cliente','situacao','plataforma','conta']}}};
 test('15/12 review: the door of the teams — with the Controle de Estoque the Reembolso column starts hidden, so the bar of the list has "+ Reembolso": it asks the number, opens the form and reads the sum again only with the column in sight; not for the whole Pedidos (it has the subtab) nor for who only reads',async()=>{
@@ -541,7 +638,7 @@ test('15/12 review: changing who receives clears the key of the other one, in th
  await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','ze@exemplo.com');
  await e.poe(j,'agente','f-3');assert.equal(e.campo(j,'agente'),sel,'o mesmo campo');assert.deepEqual(['valor','documento','chave_pix'].map(k=>e.campo(j,k).value),['-7','11144477735','']);
  await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Chave PIX.');
- await e.poe(j,'agente','');assert.deepEqual(['nome','documento','chave_pix'].map(k=>e.campo(j,k).value),['','','']);
+ await e.poe(j,'agente','');assert.deepEqual(['nome','documento','chave_pix'].map(k=>e.campo(j,k).value),['Cliente Exemplo','',''],'o nome digitado antes volta; o CPF e a chave dos outros, não');
  // A etapa "Gerar conta" de um reembolso de antes: o mesmo cuidado; a lista é lida de novo depois de cada conta.
  const lidas=()=>e.calls(`${ROTA}/fornecedores`,'GET').length;assert.equal(lidas(),1);
  await e.click(j.querySelector('[data-pr-gerar-um="r1"]'));
@@ -629,8 +726,8 @@ test('M-750 item 3, in the window of the order: "Incluir fornecedor novo" asks t
  await e.ir(j);assert.equal(e.erro(j),'Digite o Nome do fornecedor.');
  await e.type(e.campo(j,'f.nome'),' Maria Costura ');await e.type(e.campo(j,'f.documento'),'11.222.333/0001-81');await e.type(e.campo(j,'f.chave_pix'),'chave-de-teste');
  e.campo(j,'vencimento').value='2026-12-20';await e.change(e.campo(j,'vencimento'));
- e.r.conta=[422,{detail:{code:'documento_invalido',mensagem:'CNPJ inválido.'}}];await e.ir(j);
- assert.equal(e.erro(j),'CNPJ inválido.');assert.equal(e.campo(j,'f.nome').value,' Maria Costura ','o digitado fica');assert.equal(j.querySelector('[data-pr-sub]').textContent,'Gerar conta a pagar','segue na etapa');
+ e.r.conta=[422,{detail:{code:'cnpj_invalido',mensagem:'CNPJ inválido.'}}];await e.ir(j);
+ assert.equal(e.erro(j),'CNPJ inválido.');assert.equal(d.activeElement,e.campo(j,'f.documento'),'o cursor vai para o CNPJ');assert.equal(e.campo(j,'f.nome').value,' Maria Costura ','o digitado fica');assert.equal(j.querySelector('[data-pr-sub]').textContent,'Gerar conta a pagar','segue na etapa');
  // Voltar e o Esc: a lista do pedido, sem gerar; a linha segue "Gerar conta" e abre a etapa de novo (em branco).
  await e.click(j.querySelector('[data-pr-voltar]'));
  assert.ok(j.querySelector('.pr-tabela'));assert.equal(e.erro(j),'');assert.equal(j.querySelector('[data-pr-gerar-um="r1"]').textContent,'Gerar conta');

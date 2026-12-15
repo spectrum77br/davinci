@@ -58,6 +58,31 @@ async def test_incluir_editar_e_regras(client, make_user, auth_as):
         r = await client.post(FORN, json=corpo)
         assert r.status_code == 422 and r.json()["detail"]["code"] == codigo, (corpo, r.text)
     assert (await client.post(FORN, json={"nome": "   "})).status_code == 422
+    # A recusa diz por quê (15/12/2026: o celular no campo do CPF, com e sem traço).
+    celular = "este número parece um celular. Confira e digite o CPF ou o CNPJ."
+    errado = "algum número está errado. Confira e digite de novo."
+    for tipo, documento, mensagem in (
+        ("PF", "(11) 90000-0000", f"CPF inválido: {celular}"),
+        ("PF", "119.000.000-00", f"CPF inválido: {celular}"),
+        ("PJ", "+55 11 90000-0000", f"CNPJ inválido: {celular}"),
+        ("PF", "111.444.777-36", f"CPF inválido: {errado}"),
+        ("PJ", "11.222.333/0001-82", f"CNPJ inválido: {errado}"),
+        ("PF", "111.444.777-3", "CPF inválido: aqui há 10 números. O CPF tem 11 e o CNPJ tem 14."),
+        ("PF", CNPJ, "CPF inválido: este número é um CNPJ. Confira o Tipo."),
+        ("PJ", CPF, "CNPJ inválido: este número é um CPF. Confira o Tipo."),
+        # Um CPF certo com cara de celular (DDD + 9): o errado é o Tipo.
+        ("PJ", "119.000.000-83", "CNPJ inválido: este número é um CPF. Confira o Tipo."),
+        ("PJ", f"CPF: {CPF}", "CNPJ inválido: confira e digite só o CPF ou o CNPJ."),
+        ("PF", "---", "CPF inválido: confira e digite só o CPF ou o CNPJ."),
+        (
+            "PJ",
+            "111.444.777-355",
+            "CNPJ inválido: aqui há 12 números. O CPF tem 11 e o CNPJ tem 14.",
+        ),
+    ):
+        corpo = {"nome": "X9", "tipo_pessoa": tipo, "documento": documento}
+        r = await client.post(FORN, json=corpo)
+        assert r.status_code == 422 and r.json()["detail"]["mensagem"] == mensagem, documento
 
     # PJ → PF: a Inscrição gravada sai junto; o CPF tem de vir.
     destino = f"{FORN}/{f['id']}"

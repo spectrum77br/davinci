@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from argparse import Namespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,6 +20,7 @@ import evidencia  # noqa: E402
 import ficha_caso  # noqa: E402
 import ler_casos  # noqa: E402
 import login_loja  # noqa: E402
+import pronto  # noqa: E402
 import propor  # noqa: E402
 import tela_fase  # noqa: E402
 import trabalho  # noqa: E402
@@ -150,8 +152,9 @@ def main() -> None:
     _login()
     _abertura()
     _trabalho()
+    _ativacao()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 24 do login, 15 da abertura e 12 da decisão")
+          "9 da proposta, 5 dos parecidos, 24 do login, 21 da abertura, 15 da decisão e 10 da ativação")
 
 
 def _trabalho() -> None:
@@ -199,17 +202,74 @@ def _trabalho() -> None:
     ):
         erro = t.validar(ruim)
         assert erro and pedaco in erro, (ruim, erro)
-    # 10-12: a ficha. PARE sem pedido de pessoa não escreve; com pedido, escreve; texto repetido não sai
+    # 10-12: a ficha. PARE só abre com ORDEM (Marco ou Eduardo); texto repetido não sai
     final = _caso(_m(9, "enviada", "abertura", PEDIDO), _m(8, "recebida", "resposta", NEGA),
                   _m(7, "enviada", "replica", "Peço que um supervisor reavalie com o orçamento em anexo."),
                   _m(6, "recebida", "resposta", NEGA))
     novo = {**ok, "acao": "responder", "texto_replica": "Encaminho o laudo técnico emitido ontem pela assistência."}
     assert "PARE" in t.freio_da_ficha(final, novo, AGORA)
-    assert t.freio_da_ficha({**final, "instrucao": {"quando": "2026-12-15T10:00", "texto": "manda o laudo"}}, novo, AGORA) is None
+    pedido = {"quando": "2026-12-15T10:00", "texto": "manda o laudo"}
+    for autor in (" Thorfinn ", "heisenberg"):
+        assert t.freio_da_ficha({**final, "instrucao": {**pedido, "autor": autor}}, novo, AGORA) is None
+    # 13-15: "Só Marco e Eduardo" (Marco, 15/12/2026): recado da equipe não abre o PARE nem vira ordem
+    for autor in ("cairo sa", "israel", "Devoluções (thatcher)", "harry potter", "sistema", "", None):
+        erro = t.freio_da_ficha({**final, "instrucao": {**pedido, "autor": autor}}, novo, AGORA)
+        assert erro and "PARE" in erro and "não é ordem" in erro, (autor, erro)
+    assert t.e_ordem({**pedido, "autor": "thorfinn"}) and not t.e_ordem({**pedido, "autor": "thorfinn 2"})
+    assert not t.e_ordem(None) and not t.e_ordem({}) and not t.e_ordem(pedido)
+    lido = t._para_ler({**final, "instrucao": {**pedido, "autor": "cairo sa"}})["instrucao"]
+    assert lido["vale_como"].startswith("recado da equipe") and lido["texto"] == "manda o laudo"
+    assert t._para_ler({**final, "instrucao": {**pedido, "autor": "thorfinn"}})["instrucao"]["vale_como"] == "ordem"
+    assert "instrucao" not in t._para_ler(final) or t._para_ler(final)["instrucao"] is None
     assert t.freio_da_ficha(final, {**ok, "acao": "esperar"}, AGORA) is None
     livre = _caso(_m(3, "enviada", "abertura", PEDIDO), _m(2, "recebida", "resposta", "Recebemos, está em análise."))
     assert "barrou o texto" in t.freio_da_ficha(livre, {**novo, "texto_replica": PEDIDO}, AGORA)
     assert t.freio_da_ficha(livre, novo, AGORA) is None
+
+
+def _ativacao() -> None:
+    """O que deixa a troca de guarda em "só ativar": ensaio da decisão, o começo da rodada numa
+    linha e a conferência que separa ferramenta (tem de estar ok) de chave (ordem do Marco)."""
+    t = trabalho
+    # 1-3: o ensaio vale em qualquer fase; decidir de verdade e guardar print só em `agir`
+    for fase in ("ler", "olhar", "agir"):
+        assert t.fora_da_fase(fase, "decidir", ensaio=True) is None, fase
+        assert t.fora_da_fase(fase, "precheck") is None, fase
+    for fase in ("ler", "olhar"):
+        assert "FORA DA FASE" in t.fora_da_fase(fase, "decidir")
+        assert "FORA DA FASE" in t.fora_da_fase(fase, "guardar-print")
+    assert t.fora_da_fase("agir", "guardar-print") is None
+    # 4-6: o começo da rodada. Hoje (olhar, desligado): nada a fazer e quatro coisas faltando
+    filas = [{"fila": "ml"}, {"fila": "loja", "espera": None}, {"fila": "loja", "espera": "Shopee fora do horário"}]
+    hoje = t.retrato("olhar", {"ligada": False, "exclusivo": False, "abre_ml": False}, 0, [])
+    assert hoje["trabalho"] is False and len(hoje["falta_para_agir"]) == 4
+    ativo = t.retrato("agir", {"ligada": True, "exclusivo": True, "abre_ml": True}, 3, filas)
+    assert ativo == {"fase": "agir", "ligado": True, "guarda": True, "abre_ml": True, "casos": 3,
+                     "aberturas_ml": 1, "aberturas_loja": 1, "trabalho": True, "falta_para_agir": []}
+    meio = t.retrato("agir", {"ligada": True, "exclusivo": False, "abre_ml": True}, 0, [])
+    assert meio["falta_para_agir"] == ["a guarda dos chamados é de outro cérebro"] and not meio["trabalho"]
+    # 7-10: a conferência. Ferramenta faltando = não pronto; só chave faltando = pronto para ativar
+    f = pronto.item
+    ok = [f("ferramenta", "Node 18 ou mais novo", True, "v22.1.0"), f("ferramenta", "AdsPower responde", True)]
+    chaves = [f("chave", "FASE.txt = agir", False, "está `olhar`"), f("chave", "gerente ligado no DaVinci", False, "desligado")]
+    v = pronto.veredito(ok + chaves)
+    assert v["pronto"] and not v["ativo"] and v["falta_ferramenta"] == [] and len(v["falta_chave"]) == 2
+    assert v["frase"].startswith("Pronto para ativar")
+    v = pronto.veredito(ok + chaves + [f("ferramenta", "puppeteer-core", False, "não está aqui")])
+    assert not v["pronto"] and not v["ativo"] and v["falta_ferramenta"] == ["puppeteer-core: não está aqui"]
+    v = pronto.veredito(ok + chaves + [f("aviso", "MEGAcmd", False, "não instalado")])  # aviso não impede
+    assert v["pronto"] and v["avisos"] == ["MEGAcmd: não instalado"] and v["falta_ferramenta"] == []
+    v = pronto.veredito(ok + [f("chave", "FASE.txt = agir", True)])
+    assert v["pronto"] and v["ativo"] and v["frase"].startswith("Ativo")
+    with tempfile.TemporaryDirectory() as d:  # pasta vazia: faltam os manuais, as ferramentas e a entrada
+        faltas = {i["item"]: i for i in pronto._locais(Path(d), Path(d))}
+        assert not faltas["manuais na pasta"]["ok"] and "TELAS-DAS-LOJAS.md" in faltas["manuais na pasta"]["detalhe"]
+        assert not faltas["pasta de entrada das provas"]["ok"] and faltas["FASE.txt = agir"]["detalhe"] == "está `ler`"
+        (Path(d) / pronto.ENTRADA).mkdir()
+        (Path(d) / "FASE.txt").write_text("# só o Marco muda\nagir\n")
+        feitas = {i["item"]: i for i in pronto._locais(Path(d), Path(d))}
+        assert feitas["pasta de entrada das provas"]["ok"] and feitas["FASE.txt = agir"]["ok"]
+    assert pronto.ENTRADA == tela_fase.ENTRADA
 
 
 def _abertura() -> None:
@@ -217,7 +277,7 @@ def _abertura() -> None:
     # 1-2: fila e provas valem em qualquer fase; pegar, resultado e print só em `agir`
     for fase in ("ler", "olhar", "agir"):
         assert abrir.fora_da_fase(fase, "fila") is None and abrir.fora_da_fase(fase, "provas") is None
-    for cmd in ("pegar", "resultado", "print"):
+    for cmd in ("pegar", "resultado", "print", "novo"):
         assert "FORA DA FASE" in abrir.fora_da_fase("olhar", cmd), cmd
         assert "FORA DA FASE" in abrir.fora_da_fase("ler", cmd), cmd
         assert abrir.fora_da_fase("agir", cmd) is None, cmd
@@ -267,6 +327,41 @@ def _abertura() -> None:
     ):
         erro = v(fila, ruim)
         assert erro and pedaco in erro, (ruim, erro)
+    # 16-19: procurar e criar (Marco, 15/12/2026). `achados` lê em qualquer fase; `novo` cria só em
+    # `agir`, o ensaio para antes do DaVinci, e o pedido de criação é conferido antes de sair
+    for fase in ("ler", "olhar", "agir"):
+        assert abrir.fora_da_fase(fase, "achados") is None
+        assert abrir.fora_da_fase(fase, "novo", ensaio=True) is None
+    bom = {"pedido": "500200", "origem": "logistica", "motivo": "extravio sem chamado no Reembolso",
+           "texto": "Solicito o reembolso do produto extraviado, entregue à transportadora em 02/12."}
+    assert abrir.validar_novo(bom) is None
+    assert abrir.validar_novo({**bom, "a_pedido_de": "Eduardo", "refund_id": "0" * 8 + "-0000-0000-0000-" + "0" * 12}) is None
+    for ruim, pedaco in (
+        ({**bom, "pedido": " "}, "falta o pedido"),
+        ({**bom, "origem": "melhor_envio"}, "origem"),
+        ({**bom, "motivo": "abre"}, "motivo"),
+        ({**bom, "texto": "abre chamado"}, "texto"),
+        ({**bom, "a_pedido_de": "Cairo"}, "recado, não ordem"),
+        ({**bom, "refund_id": "123"}, "refund_id"),
+        ({**bom, "enviar": True}, "campos desconhecidos"),
+        ("500200", "objeto JSON"),
+    ):
+        erro = abrir.validar_novo(ruim)
+        assert erro and pedaco in erro, (ruim, erro)
+    achados = {"reembolso_total": 43, "reembolso_prejuizo": 772.32, "reembolso": [{"refund_id": "r1"}],
+               "aberturas_paradas": [{"chamado_id": "c1"}, {"chamado_id": "c2"}], "ouvidoria": [],
+               "avaliacoes": [{"avaliacao_id": "a1"}, {"avaliacao_id": "a2"}]}
+    assert abrir.resumo_achados(achados) == {
+        "reembolso_sem_chamado": 43, "prejuizo_sem_chamado": 772.32, "aberturas_paradas": 2, "ouvidoria_abertas": 0,
+        "avaliacoes_baixas": 2}
+    # 20-21: o que já tem conclusão anotada sai da lista (não se pensa o mesmo achado toda rodada);
+    # `visto` e `achados` valem em qualquer fase, porque só mexem na pasta do gerente
+    limpo, fora = abrir.tirar_vistos(achados, {"a1": {"nota": "culpa nossa, sem o que contestar"}, "c2": {}})
+    assert fora == 2 and limpo["avaliacoes"] == [{"avaliacao_id": "a2"}]
+    assert limpo["aberturas_paradas"] == [{"chamado_id": "c1"}] and limpo["reembolso"] == [{"refund_id": "r1"}]
+    assert achados["avaliacoes"] == [{"avaliacao_id": "a1"}, {"avaliacao_id": "a2"}]  # o original não muda
+    for fase in ("ler", "olhar", "agir"):
+        assert abrir.fora_da_fase(fase, "visto") is None
 
 
 def _login() -> None:
