@@ -78,7 +78,8 @@ assert.equal(L.bolinhaDaLinha(linha({ falta_responder: false, nao_lidas: 5 })), 
 assert.equal(L.linhaMarcada(linha({ aguardando_resposta: true, pendentes: 1 })), true)
 assert.equal(L.bolinhaDaLinha({ aguardando_resposta: true, nao_lidas: 2 }), 2)
 const lista = ler('../components/AtendimentoLista.vue')
-assert.match(lista, /:nao-lidas="bolinhaDaLinha\(c, emHumano\)"/, 'a bolinha da linha')
+// M-880: a bolinha fica colada à esquerda da hora (o círculo da pessoa saiu da lista).
+assert.match(lista, /<span\s+v-if="bolinhaDaLinha\(c, emHumano\)"[^>]*>\{\{ bolinhaDaLinha\(c, emHumano\) > 99 \? '99\+' : bolinhaDaLinha\(c, emHumano\) \}\}<\/span>\s*<span[^>]*data-hora/, 'a bolinha da linha')
 assert.match(lista, /:class="linhaMarcada\(c, emHumano\) \? 'font-semibold' : 'font-medium'"/, 'o negrito da linha')
 assert.equal((lista.match(/:title="tituloDoPrazo\(c, prazoDe\(c, agora\)!\.titulo, emHumano\)"/g) || []).length, 2, 'os dois selos de prazo')
 assert.doesNotMatch(lista, /c\.pendentes \?\? c\.nao_lidas"/, 'a bolinha antiga saiu do template')

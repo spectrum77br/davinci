@@ -201,16 +201,16 @@ function lista(r, filtrosIniciais = {}) {
   l.escolherLoja('i:i1')
   assert.deepEqual([l.filtros.value.integration_id, l.filtros.value.externo_ref, l.filtros.value.rede_social_id], ['i1', '', ''])
   assert.equal(l.lojaEscolhida.value, 'i:i1')
-  // A linha diz de qual caixa é a conversa da conta.
-  assert.equal(l.loja({ plataforma: 'instagram', canal: 'dm', conta: '@charlots_br' }), '@charlots_br · Direct')
-  assert.equal(l.loja({ plataforma: 'instagram', canal: 'comentario', conta: '@charlots_br' }), '@charlots_br · Comentário')
-  assert.equal(l.loja({ plataforma: 'shopee', canal: 'chat', conta: 'ATV' }), 'ATV')
+  // A linha diz de qual caixa é a conversa — só o canal, sem o nome da conta (M-880).
+  assert.equal(l.loja({ plataforma: 'instagram', canal: 'dm', conta: '@charlots_br' }), 'Direct')
+  assert.equal(l.loja({ plataforma: 'instagram', canal: 'comentario', conta: '@charlots_br' }), 'Comentário')
+  assert.equal(l.loja({ plataforma: 'shopee', canal: 'chat', conta: 'ATV' }), '')
 }
 {
   // Sem caixa de comentários (só o Direct): sem seletor de caixa nem sufixo.
   const l = lista({ ...resumo, canais: [resumo.canais[0]] }, { plataforma: 'instagram' })
   assert.deepEqual(l.canais.value, [])
-  assert.equal(l.loja({ plataforma: 'instagram', canal: 'dm', conta: '@7buyers_br' }), '@7buyers_br')
+  assert.equal(l.loja({ plataforma: 'instagram', canal: 'dm', conta: '@7buyers_br' }), '')
 }
 // O seletor de loja usa a chave (não o integration_id) e não fica travado no Instagram.
 const tpl = listaSfc.template.content
