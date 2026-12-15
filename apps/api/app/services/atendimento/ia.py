@@ -7095,7 +7095,7 @@ JANELA_OFERTA_DE_BRINDE = timedelta(days=7)
 # ("o fone não acompanha o aparelho" negaria o que a oferta prometeu).
 _FALA_DO_BRINDE = re.compile(
     r"\b(?:brinde\w*|presente\w*|air\s*tag\w*|chaveiro\w*|mimo\w*|gift\w*|cortesia"
-    r"|uranyx\s+tags?|cases?|fones?|relogios?)\b"
+    r"|uranyx\s+tags?|cases?|capas?|capinhas?|fones?|relogios?|smart\s*watch\w*)\b"
 )
 
 

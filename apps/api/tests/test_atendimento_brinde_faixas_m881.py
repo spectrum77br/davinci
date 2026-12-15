@@ -432,6 +432,37 @@ async def test_shopee_guarda_a_promessa_antes_de_mandar(db, tudo_ligado, monkeyp
     assert "901" not in json.dumps(x.brinde) and "AFONE" not in json.dumps(x.brinde)
 
 
+async def test_recusa_temporaria_nao_deixa_promessa(db, tudo_ligado, monkeypatch):  # noqa: F811
+    """Nada saiu e a linha volta para a fila: ela fica sem promessa, e a rodada seguinte refaz a
+    conta com o valor de agora — o texto e a promessa são sempre a mesma conta."""
+    integ, canal = await _em_enviar(db)
+    await _contas(db, integ, ("celular",), ("eletro",))
+    await _conversa(db, integ, canal, comprador="901", pedido="AFONE")
+    await _nao_pago(db, integ, "AFONE", total=2182.95)
+    _cliente_ao_vivo(monkeypatch)
+    de_verdade = enviar.enviar_automatica
+    codigo = sorted(enviar.RECUSAS_TEMPORARIAS)[0]
+
+    async def _recusa(session, conversa, **kw):
+        raise enviar.EnvioRecusado(codigo, "agora não")
+
+    monkeypatch.setattr(enviar, "enviar_automatica", _recusa)
+    await _rodada()
+    [x] = await _linhas(db, automacao=BRINDE)
+    assert (x.estado, x.brinde, tudo_ligado.auto_replies) == ("agendado", None, [])
+
+    monkeypatch.setattr(enviar, "enviar_automatica", de_verdade)
+    await db.execute(update(AtendimentoPedidoComprador).values(total=1200))
+    await db.commit()
+    await _rodada()
+    db.expire_all()
+    [x] = await _linhas(db, automacao=BRINDE)
+    assert x.estado == "enviado" and x.brinde["codigo"] == "a019"
+    assert tudo_ligado.auto_replies == [
+        _mensagem("1 AirTag Uranyx de presente, enviado junto com o seu celular.")
+    ]
+
+
 async def test_a_promessa_e_so_do_brinde(db, tudo_ligado, monkeypatch):  # noqa: F811
     """O lembrete (sem brinde) passa pelo mesmo envio e fica com a coluna NULL de verdade."""
     from datetime import timedelta

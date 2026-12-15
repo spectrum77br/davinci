@@ -540,6 +540,8 @@ def test_a_oferta_do_brinde_so_trava_a_resposta_que_fala_do_brinde():
     assert not ia.brinde_nao_trava(r("O fone não acompanha o aparelho."))
     assert not ia.brinde_nao_trava(r("O relógio é vendido separadamente."))
     assert not ia.brinde_nao_trava(r("A case não vem na caixa."))
+    assert not ia.brinde_nao_trava(r("A capinha não vem na caixa."))
+    assert not ia.brinde_nao_trava(r("O smartwatch não acompanha o aparelho."))
     assert not ia.brinde_nao_trava(r("A Uranyx Tag vai junto."))
     # Fora da virada (sem a régua), como antes: trava.
     assert not ia.brinde_nao_trava(r("Pode cancelar pelo app.", {"modo": "auto"}))

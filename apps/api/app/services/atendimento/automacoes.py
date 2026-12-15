@@ -2802,6 +2802,7 @@ async def _enviar(
                 await session.refresh(linha)
                 if not saidas and recusa.code in envio.RECUSAS_TEMPORARIAS:
                     linha.estado = cat.ESTADO_AGENDADO  # nada saiu: a próxima rodada
+                    linha.brinde = None  # nem a promessa: a próxima refaz a conta
                     linha.updated_at = _agora()
                     await session.commit()
                     return
@@ -2833,6 +2834,7 @@ async def _enviar(
                 await session.refresh(linha)
                 if not saidas and recusa.code in envio.RECUSAS_TEMPORARIAS:
                     linha.estado = cat.ESTADO_AGENDADO  # nada saiu: a próxima rodada
+                    linha.brinde = None  # nem a promessa: a próxima refaz a conta
                     linha.updated_at = _agora()
                     await session.commit()
                     return
@@ -2874,6 +2876,7 @@ async def _enviar(
                 temporaria = recusa.code in envio.RECUSAS_TEMPORARIAS
                 if not saidas and temporaria:
                     linha.estado = cat.ESTADO_AGENDADO  # nada saiu: a próxima rodada
+                    linha.brinde = None  # nem a promessa: a próxima refaz a conta
                     linha.updated_at = _agora()
                     await session.commit()
                     return

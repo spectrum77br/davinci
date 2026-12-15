@@ -1,7 +1,7 @@
 """O BRINDE do pedido não pago: a inclusão no pedido e a trava da NF (o dono, 05/11/2026).
 
-3 h depois de um pedido criado e não finalizado, o motor manda a oferta (celular
-ganha AirTag, mala ganha chaveiro). Se a pessoa comprar, o brinde entra NO MESMO
+3 h depois de um pedido criado e não finalizado, o motor manda a oferta (o brinde pela
+faixa do valor, desde a M-881). Se a pessoa comprar, o brinde prometido entra NO MESMO
 PEDIDO DO BLING. Desde 07/12/2026 (o dono: "se a compra foi feita daí já altera no
 pedidos aqui do DaVinci e Bling … alteração agora é automática pelo sistema") quem põe
 é o SISTEMA, assim que o pedido chega pago ao espelho (`brinde_auto.py`, que chama o

@@ -1688,10 +1688,11 @@ AUTOMACOES_NAO_PAGO_AVISO = AUTOMACOES_BRINDE | {
     "shopee_nao_pago_lembrete",
     "tiktok_nao_pago_lembrete",
 }
-# O SKU base de cada brinde. Fora o chaveiro, todos têm lotes (a019.cd/.ci/.pi/.ra/.sa/.sp)
-# e saem do lote do item vendido; `a019.us` e `a075.us` são capas de iPhone, outro
-# produto: `.us` nunca é lote de brinde. "airtag" e "chaveiro" são as chaves de antes da
-# M-881: a oferta antiga e `atendimento_brindes.tipo` seguem valendo.
+# O SKU base de cada brinde. Fora o chaveiro, todos têm o armazém no código do cadastro
+# (a019.cd/.ci/.pi/.ra/.sa/.sp; o a018 só .cd) e saem do lote do item vendido. `a019.us` e
+# `a075.us` são capas de iPhone, outro produto: `.us` nunca é lote de brinde. "airtag" e
+# "chaveiro" são as chaves de antes da M-881: a oferta antiga e `atendimento_brindes.tipo`
+# seguem valendo.
 BRINDE_SKU = {
     "airtag": "a019",
     "chaveiro": "a075",
