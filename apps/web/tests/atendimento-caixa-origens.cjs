@@ -413,6 +413,12 @@ async function principal() {
     assert.match(pagina, /<AtendimentoCaixaOrigens\s+v-if="caixaPorOrigem"/)
     assert.match(pagina, /<\/?AtendimentoCaixaOrigens[\s\S]*?@abrir-email="abrirEmailDaBarra"\s+\/>\s+<!-- os e-mails de cada loja \(27\/10\/2026\): só na Caixa -->\s+<AtendimentoLojas\s[^>]*?@abrir-email="abrirEmailDaBarra"\s+v-else\s*\/>/, 'a barra de hoje só sem o /resumo novo')
     assert.match(pagina, /<AtendimentoFiltroPlataforma v-if="naCaixa" [^>]*:class="caixaPorOrigem \? 'lg:hidden' : ''" \/>/, 'sai o PLATAFORMA [Todas] onde a coluna aparece')
+    // M-893: o Atualizar logo depois do Arquivadas (e do menu PLATAFORMA do celular), fora do que só aparece no computador.
+    const tpl = parse(pagina, { filename: 'atendimento.vue' }).descriptor.template.content
+    const soNoComputador = tpl.slice(tpl.indexOf('<div v-if="caixaPorOrigem" class="hidden lg:block">'))
+    assert.ok(crescente(ordemDe(tpl, ['<AtendimentoCaixaFiltros', '<AtendimentoFiltroPlataforma', 'data-acao="caixa-atualizar"'])))
+    assert.doesNotMatch(soNoComputador.slice(0, soNoComputador.indexOf('</div>')), /caixa-atualizar/)
+    assert.match(tpl, /'lg:hidden' : ''" \/>\s*<!--[^>]*-->\s*<button type="button" class="btn btn-sm btn-primary h-7 py-0"[^>]*data-acao="caixa-atualizar"/, 'nada entre os dois')
     const filtrosFonte = fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoCaixaFiltros.vue'), 'utf8')
     assert.match(filtrosFonte, /api<unknown>\('\/api\/redes-sociais-cadastro'\)/, 'o Filtrar das Redes lê o cadastro de redes')
     assert.match(filtrosFonte, /if \(pediuCadastro \|\| !\(r\.value\?\.redes \|\| \[\]\)\.length\) return/, 'só quem tem o bloco (administrador) pergunta, uma vez')

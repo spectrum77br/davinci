@@ -497,6 +497,8 @@ const props = defineProps<{
   // O termo da busca da lista (06/11/2026): só passa para o painel do pedido, onde o
   // pedido pesquisado aparece com destaque.
   termoBusca?: string | null
+  // O Atualizar da barra da Caixa (M-893): sobe a cada clique e a conversa se relê com o painel.
+  atualizarTique?: number
 }>()
 const emit = defineEmits<{
   (e: 'mudou', c: ConversaResumo): void
@@ -3080,6 +3082,8 @@ function atualizarTudo() {
   void carregarAbas(props.conversaId)
   void carregarGarantia(props.conversaId)
 }
+// M-893: como o polling, a conversa escondida ou no meio de um envio não se relê.
+watch(() => props.atualizarTique, () => { if (props.conversaId && props.ativa !== false && !enviando.value) atualizarTudo() })
 
 // ─── Garantia Uranyx (07/10/2026) ───────────────────────────────────────────
 // GET /api/garantias/conversa/{id}: as garantias do CPF/pedido desta

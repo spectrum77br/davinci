@@ -190,7 +190,11 @@ async function principal() {
     assert.match(rotas, /_MAX_LOJAS = 300/)
     const pagina = fs.readFileSync(path.resolve(__dirname, '../pages/atendimento.vue'), 'utf8')
     assert.match(pagina, /const veAbaEmail = computed\(\(\) => ehAdmin\.value\)\n/, 'a aba E-mail só para administrador')
-    assert.match(pagina, /<Button v-if="aba !== 'mail'" size="sm" variant="outline" :disabled="carregando" @click="atualizarTudo">/, 'o atualizar do título some na aba E-mail')
+    // M-893: o atualizar do título saiu; o da Caixa fica na barra dela (dentro do v-if="naCaixa"), fora da aba E-mail.
+    const barra = pagina.slice(pagina.indexOf('<div v-if="naCaixa" class="flex flex-wrap items-center gap-2">'))
+    const daCaixa = barra.slice(0, barra.indexOf('<!-- Caixa: lojas | fila | conversa + pedido -->'))
+    assert.match(daCaixa, /data-acao="caixa-atualizar"/, 'o Atualizar só na Caixa')
+    assert.equal((pagina.match(/data-acao="caixa-atualizar"/g) || []).length, 1)
     const composer = fs.readFileSync(path.resolve(__dirname, '../components/AtendimentoMailComposer.vue'), 'utf8')
     assert.ok(!composer.includes('data-mail-composer-toolbar'), 'a linha Nova mensagem | Rascunhos | Meus envios sai da aba (apagada de vez na M-733)')
     assert.match(composer, /defineExpose\(\{ open, composeAllowed \}\)/)

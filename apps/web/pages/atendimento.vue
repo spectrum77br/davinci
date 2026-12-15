@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Eye, Inbox, Mail, MessageSquareText, RotateCcw, TriangleAlert } from 'lucide-vue-next'
+import { Eye, Inbox, Mail, MessageSquareText, RefreshCw, TriangleAlert } from 'lucide-vue-next'
 import { useResizeObserver, useWindowSize } from '@vueuse/core'
 import {
   AVISO_SO_LEITURA,
@@ -263,6 +263,9 @@ const emailDias = ref(30)
 // caixas da barra de lojas da Caixa (`?por_loja=true`).
 // Sobe a cada tique do polling: os e-mails da loja e do site na Caixa se releem junto com o número.
 const emailTique = ref(0)
+// M-893 (14/12/2026): sobe a cada Atualizar da barra da Caixa — a conversa aberta e o painel dela se
+// releem junto (AtendimentoConversa, `atualizarTique`).
+const conversaTique = ref(0)
 let geracaoContagensEmail = 0
 async function carregarContagensEmail() {
   // Sem o /atendimento, sem as conversas de e-mail (a rota recusaria): não pergunta.
@@ -677,6 +680,12 @@ async function atualizarTudo() {
   if (selecionada.value || emailConversa.value || aba.value === 'modelos') pedidos.push(carregarModelos(true))
   await Promise.all(pedidos)
 }
+// O Atualizar da barra da Caixa (M-893): a lista, os números e a conversa aberta. Separado do
+// `atualizarTudo`, que a abertura da página chama — senão a conversa era lida duas vezes.
+function atualizarDaBarra() {
+  conversaTique.value++
+  return atualizarTudo()
+}
 
 function selecionar(id: string) {
   // Um chat escolhido na lista fecha a conversa de e-mail aberta por cima dela.
@@ -1087,16 +1096,8 @@ watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [
     <div class="space-y-3">
     <!-- tudo acima da Caixa: medido para a Caixa ir até o fim da janela -->
     <div ref="topoEl" class="space-y-3">
-    <!-- M-729 (10/12/2026): só o título e o atualizar — saíram o subtítulo e a Tela cheia -->
-    <PageHeader title="Atendimento">
-      <template #actions>
-        <!-- M-732: na aba E-mail sai o atualizar do título (a aba tem o Atualizar na linha do filtro) -->
-        <Button v-if="aba !== 'mail'" size="sm" variant="outline" :disabled="carregando" @click="atualizarTudo">
-          <RotateCcw class="mr-1.5 size-4" :class="{ 'animate-spin': carregando }" />
-          atualizar
-        </Button>
-      </template>
-    </PageHeader>
+    <!-- M-729 (10/12/2026): só o título, sem o subtítulo e a Tela cheia; o atualizar foi para a barra da Caixa (M-893) -->
+    <PageHeader title="Atendimento" />
 
     <!-- quem só lê (fase de observação): um aviso discreto, uma linha -->
     <div
@@ -1179,6 +1180,8 @@ watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [
       <AtendimentoCaixaFiltros v-model:layout="caixaLayout" :resumo="resumo" :ordem="caixaOrdem" />
     </div>
     <AtendimentoFiltroPlataforma v-if="naCaixa" v-model:filtros="filtros" :resumo="resumo" :numero="emHumano ? 'humano' : 'nao_lidas_duoke'" :extras="plataformasSoEmail" :class="caixaPorOrigem ? 'lg:hidden' : ''" />
+    <!-- M-893 (14/12/2026): "Coloque o botão atualizar do lado do botão arquivadas" — a lista, os números e a conversa aberta -->
+    <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" title="Atualizar a lista e a conversa aberta" data-acao="caixa-atualizar" @click="atualizarDaBarra"><RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> Atualizar</button>
     <!-- "Brindes a adicionar (N)" (05/11/2026): quem paga depois da oferta não escreve no chat. Sem pendente, nada aparece. -->
     <AtendimentoBrindesLista @abrir-conversa="abrirConversaNaCaixa" />
     </div>
@@ -1318,6 +1321,7 @@ watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [
           :lojas="resumo?.lojas || []"
           :ativa="naCaixa && !emailNaTela"
           :termo-busca="filtros.q"
+          :atualizar-tique="conversaTique"
           @mudou="aoMudarConversa"
           @voltar="selecionada = null"
           @abrir-aba="abrirAba"
@@ -1351,6 +1355,7 @@ watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [
               :meu-id="auth.user?.id || null"
               :lojas="resumo?.lojas || []"
               :ativa="naCaixa"
+              :atualizar-tique="conversaTique"
               @mudou="aoMudarEmailNaCaixa"
               @voltar="fecharEmailNaCaixa"
               @abrir-aba="abrirAba"
