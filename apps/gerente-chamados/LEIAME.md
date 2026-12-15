@@ -155,3 +155,12 @@ Tudo acima foi provado contra um DaVinci de mentira neste Mac. **Nenhuma decisã
 - `MANUAL-DO-GERENTE.md` e `MANUAL-DO-CHEFE.md` do servidor do OpenBot (o aplicativo não os mostra daqui). Os pontos que este manual pega de lá (CAPTCHA, perfis "não mexer", horário da tela) vieram das Instruções do Gerentão.
 - `entrar.py` contra um perfil de verdade (e ele depende de `adspower.py` e `tela`, que não estão no servidor do OpenBot).
 - Se o servidor do OpenBot e a IA de Chamado estão no mesmo computador (usuários diferentes: `ghusfring` e o da Makisa). No servidor do OpenBot o AdsPower responde (`{"code":0,"msg":"success"}`, dito pelo agente). Se forem dois computadores, o mesmo perfil do AdsPower aberto nos dois derruba o login.
+
+## Login pela ferramenta: duas falhas da Shopee Oliveira (15/12/2026, 13:45)
+
+O que aconteceu no perfil 94 (navegador tipo Firefox), contado pelo agente e conferido no código:
+
+1. `entrar.py` respondeu `entrou` com o navegador parado na página inicial do AdsPower. Ele só conferia se o endereço era de login; qualquer outro endereço valia como loja. Agora `entrou` exige o endereço final no site da plataforma (lista `SITES`) ou no site do `--url` pedido; página do AdsPower nunca vale. Se a primeira ida não chega à loja, a ferramenta espera 4 s e vai mais uma vez; se não chegou, responde `outra_pagina` (nada digitado, tentativa do dia não gasta).
+2. `login.mjs` leu um iframe em branco no lugar da página de login e recusou com `host_fora`. No Firefox (BiDi) o puppeteer devolve cada iframe como "página"; o `tela.mjs` já filtrava só as abas de verdade e o `login.mjs` não. Agora ele usa o mesmo filtro (cópia do `abas` do `tela.mjs`).
+
+Provado: 15 casos novos no `teste_ferramentas.py` (endereço da loja, `--url` de outro site, segunda ida) e a sintaxe do `login.mjs`. **Não provado:** o login inteiro em um perfil tipo Firefox (digitar, clicar e ler a resposta pelo BiDi); a primeira vez de verdade é a próxima tentativa na Shopee Oliveira.

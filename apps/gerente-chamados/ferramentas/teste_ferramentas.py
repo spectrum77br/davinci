@@ -104,6 +104,34 @@ def main() -> None:
     assert c("PERFIL EM USO: o perfil abc está aberto por outro robô") == "perfil_em_uso"
     assert c("fetch failed") == "erro"
     assert c("FORA DA FASE (ler): fase `ler`: o gerente ainda não abre loja") == "fora_da_fase"
+    # Shopee Oliveira, 15/12/2026: página inicial do AdsPower não é "entrou", com ou sem plataforma
+    assert c("https://start.adspower.net/", "shopee") == "outra_pagina"
+    assert c("https://start.adspower.net/") == "outra_pagina"
+    assert c("https://seller.shopee.com.br/portal/sale/returnrefundcancel", "shopee") == "entrou"
+    assert c("https://www.google.com/", "shopee") == "outra_pagina"
+    assert c("https://shopee.com.br.entrar.io/portal", "shopee") == "outra_pagina"
+    assert c("https://accounts.shopee.com.br/seller/login?next=x", "shopee") == "login_caiu"
+    assert c("about:blank", "shopee") == "erro"
+    # `--url` de outro site (frete, e-mail): vale o site pedido; o AdsPower continua não valendo
+    assert c("https://app.melhorenvio.com.br/envios", "ml", "https://app.melhorenvio.com.br/x") == "entrou"
+    assert c("https://start.adspower.net/", "ml", "https://start.adspower.net/") == "outra_pagina"
+    assert c("https://sellercentral.amazon.com.br/safet-claims", "amazon") == "entrou"
+    assert c("https://seller-br.tiktok.com/\n⚠ CAPTCHA NA TELA (desafio) — pare aqui", "tiktok") == "captcha"
+    # a primeira ida perdida para a página do AdsPower: vai mais uma vez, e só uma
+    respostas = ["https://start.adspower.net/", "https://seller.shopee.com.br/portal/sale/returnrefundcancel"]
+    feitas: list[str] = []
+
+    def ir_falso() -> str:
+        feitas.append(respostas[min(len(feitas), len(respostas) - 1)])
+        return feitas[-1]
+
+    assert entrar.ir_ate_a_loja(ir_falso, "shopee", "", espera=0)[0] == "entrou" and len(feitas) == 2
+    respostas[:] = ["https://start.adspower.net/"]
+    feitas.clear()
+    assert entrar.ir_ate_a_loja(ir_falso, "shopee", "", espera=0)[0] == "outra_pagina" and len(feitas) == 2
+    respostas[:] = ["https://accounts.shopee.com.br/seller/login"]
+    feitas.clear()
+    assert entrar.ir_ate_a_loja(ir_falso, "shopee", "", espera=0)[0] == "login_caiu" and len(feitas) == 1
 
     # porteiro da tela: na fase `olhar` lê e navega, não mexe; `ler` não abre loja; `agir` tudo
     p = tela_fase.permitido
@@ -154,7 +182,7 @@ def main() -> None:
     _trabalho()
     _ativacao()
     _antiga()
-    print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
+    print("ok: 9 casos da ficha anti-loop, 23 da entrada nas contas, 9 do porteiro da tela, "
           "9 da proposta, 5 dos parecidos, 24 do login, 21 da abertura, 15 da decisão, 10 da ativação "
           "e 8 do que é da IA antiga")
 

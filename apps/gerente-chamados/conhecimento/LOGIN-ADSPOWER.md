@@ -20,6 +20,7 @@ Sai uma linha de JSON com `situacao`:
 |---|---|---|
 | `entrou` | Perfil aberto e loja logada. Vem o `perfil` para usar no `tela`. | Trabalhar: `ferramentas/tela <perfil> texto 3000`, `foto tmp/p.png`… |
 | `login_caiu` | A loja mandou para a página de login. | Plataforma liberada (Temu, Shopee, TikTok Shop e Mercado Livre): rodar de novo com `--logar`, uma vez (seção "Login que caiu"). Nas outras (Amazon e o resto): não tentar. Pular a loja, anotar "login caído" e, no resumo, pedir o login a uma pessoa **uma vez por dia**. |
+| `outra_pagina` | O navegador não chegou à loja: ficou na página inicial do AdsPower ou em outro site (a ferramenta já foi duas vezes). Nada foi digitado e a tentativa de login do dia não foi gasta. | Rodar o `entrar.py` de novo **uma vez**. Repetiu: pular a loja e avisar quem cuida da ferramenta, com o `endereco` que veio. Não ir à loja pelo `tela … ir` para contornar. |
 | `captcha` | Desafio na tela. | Regra de CAPTCHA do `MANUAL-DO-GERENTE.md` (o que o Eduardo liberou em 07/12/2026). Quebra-cabeça: parar a loja. |
 | `perfil_em_uso` | Outra pessoa ou outro robô está com o perfil aberto. | Não mexer. Pular e marcar retorno em 2 horas. Duas rodadas seguidas: avisar uma pessoa, uma vez. |
 | `perfil_incerto` | Mais de um perfil serve, ou nenhum. | Não adivinhar. `humano` com os candidatos. |
