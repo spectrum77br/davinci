@@ -42,7 +42,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID
 
@@ -2056,23 +2056,31 @@ def _texto(campos: dict, chave: str) -> str | None:
 async def formularios_do_sac(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_active_user)],
+    situacao: Literal["abertas", "fechadas", "todas"] = "todas",
 ) -> GarantiaFormulariosOut:
     """M-737: a aba Garantia do Atendimento — uma linha por formulário do SAC
     do site, com a venda achada (NF, produto do Estoque, centro de custo), o
     Prazo (a data do defeito + 30 dias, a tela conta), o Custo e o Finalizado
-    (encerrado). Só para quem lê o Atendimento."""
+    (encerrado). Só para quem lê o Atendimento. `situacao` (M-898): as fechadas
+    (encerradas), as abertas (o resto, com as sem venda) ou todas; o limite
+    conta depois dela, então as fechadas antigas não somem atrás das novas."""
     if not acesso.pode_ver(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
         )
     scope = await escopo_do_atendimento(session, user)
+    consulta = select(GarantiaSac)
+    if situacao == "abertas":
+        consulta = consulta.where(GarantiaSac.encerrado_em.is_(None))
+    elif situacao == "fechadas":
+        consulta = consulta.where(GarantiaSac.encerrado_em.is_not(None))
     casos = list(
         (
             await session.execute(
-                select(GarantiaSac)
-                .order_by(GarantiaSac.recebido_em.desc(), GarantiaSac.id.desc())
-                .limit(FORMULARIOS_MAX)
+                consulta.order_by(GarantiaSac.recebido_em.desc(), GarantiaSac.id.desc()).limit(
+                    FORMULARIOS_MAX
+                )
             )
         ).scalars()
     )
@@ -2135,6 +2143,7 @@ async def formularios_do_sac(
                 finalizado=k.encerrado_em is not None,
                 encerrado_em=k.encerrado_em,
                 garantia_id=k.garantia_id,
+                conversa_id=k.conversa_id,
                 **(estoque.get(g.id, _ESTOQUE_VAZIO) if g is not None else _ESTOQUE_VAZIO),
             )
         )

@@ -2,19 +2,20 @@
 
 - GET /api/garantias/sac/formularios: uma linha por formulário do SAC, com a venda achada (NF,
   produto, centro de custo) ou "não reconhecida"; só para quem lê o Atendimento; CPF mascarado
-  sem `garantias_cpf`;
+  sem `garantias_cpf`; abertas, fechadas ou todas (`situacao`) e a conversa de cada caso (M-898);
 - PUT /api/garantias/sac/{id}/custo: o Custo vira o Prejuízo da linha Manutenção do Reembolso
   (Motivo "Garantia <protocolo>"), só a própria linha; apagar zera sem apagar; sem venda não cria,
   cria ao vincular;
 - GET /api/garantias/site/nf/{numero}: só reconhecida / não reconhecida (a NF do produto).
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
 
+from app.deps.team_scope import TeamScope
 from app.models import Refund, UserRole
 from app.models.garantia import GarantiaSac
 from app.services import garantia as svc
@@ -119,6 +120,119 @@ async def test_lista_cpf_mascarado_e_escopo(client, db, make_user, auth_as):
     assert r.status_code == 200, r.text
     for i in r.json()["itens"]:
         assert i["cpf"] is None or "*" in i["cpf"]
+
+
+# ── Abertas e fechadas, e a conversa do caso (M-898) ─────────────────────────
+
+ROTA = "/api/garantias/sac/formularios"
+
+
+async def _tres_casos(db):
+    """US-26-0012 sem venda, US-26-0010 com a venda e encerrado, US-26-0009 com a venda e aberto
+    — nesta ordem, do mais novo ao mais antigo."""
+    ligado, solto = await _dois_casos(db)
+    encerrado = await _mais_um(db, ligado, "US-26-0010", encerrado=True)
+    ligado.recebido_em = datetime(2026, 10, 10, 9, tzinfo=UTC)
+    encerrado.recebido_em = datetime(2026, 10, 11, 9, tzinfo=UTC)
+    solto.recebido_em = datetime(2026, 10, 12, 9, tzinfo=UTC)
+    await db.commit()
+    return ligado, encerrado, solto
+
+
+async def _mais_um(db, ligado, protocolo, *, encerrado=False, recebido_em=None):
+    """Outro caso da mesma venda, com a conversa dele."""
+    caso = GarantiaSac(
+        conversa_id=await _protocolo(db, _formulario(protocolo=protocolo), numero=protocolo),
+        protocolo=protocolo,
+        recebido_em=recebido_em or ligado.recebido_em,
+        campos={"nome": "Cliente Inventado"},
+        garantia_id=ligado.garantia_id,
+        vinculo="pedido",
+    )
+    if encerrado:
+        caso.confirmado_em = caso.encerrado_em = datetime(2026, 10, 15, tzinfo=UTC)
+        caso.encerrado_motivo = "pessoa"
+    db.add(caso)
+    await db.commit()
+    return caso
+
+
+async def _protocolos(client, situacao=None) -> list[str]:
+    r = await client.get(ROTA, params={"situacao": situacao} if situacao else None)
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["total"] == len(corpo["itens"]) and corpo["prazo_dias"] == 30
+    return [i["protocolo"] for i in corpo["itens"]]
+
+
+async def test_lista_por_situacao(client, db, make_user, auth_as):
+    await _tres_casos(db)
+    auth_as(await make_user(role=UserRole.ADMIN))
+    # Sem o parâmetro, a lista de antes: todos, do mais novo ao mais antigo.
+    todos = ["US-26-0012", "US-26-0010", "US-26-0009"]
+    assert await _protocolos(client) == todos
+    assert await _protocolos(client, "todas") == todos
+    # A sem venda nunca fecha: está nas abertas.
+    assert await _protocolos(client, "abertas") == ["US-26-0012", "US-26-0009"]
+    assert await _protocolos(client, "fechadas") == ["US-26-0010"]
+
+
+async def test_confirmada_e_nao_encerrada_e_aberta(client, db, make_user, auth_as):
+    """Encerrar põe nas fechadas; reabrir devolve às abertas (a confirmação não conta)."""
+    ligado, _solto = await _dois_casos(db)
+    auth_as(await make_user(role=UserRole.ADMIN))
+    for acao, aba in (("confirmar", "abertas"), ("encerrar", "fechadas"), ("reabrir", "abertas")):
+        r = await client.post(f"/api/garantias/sac/{ligado.id}/{acao}", json={})
+        assert r.status_code == 200, (acao, r.text)
+        onde = {s for s in ("abertas", "fechadas") if "US-26-0009" in await _protocolos(client, s)}
+        assert onde == {aba}, acao
+
+
+async def test_o_limite_conta_depois_da_situacao(client, db, make_user, auth_as, monkeypatch):
+    """2 encerrados antigos e 3 abertos novos com o limite em 2: as fechadas trazem os dois
+    encerrados; sem o parâmetro, nenhum deles."""
+    ligado, encerrado, _solto = await _tres_casos(db)
+    antigo = datetime(2026, 9, 1, tzinfo=UTC)
+    encerrado.recebido_em = antigo
+    await db.commit()
+    await _mais_um(db, ligado, "US-26-0008", encerrado=True, recebido_em=antigo)
+    await _mais_um(db, ligado, "US-26-0013", recebido_em=datetime(2026, 10, 13, tzinfo=UTC))
+    monkeypatch.setattr("app.routers.garantias.FORMULARIOS_MAX", 2)
+    auth_as(await make_user(role=UserRole.ADMIN))
+    # Recebidos no mesmo instante: o gravado por último primeiro (id), como antes.
+    assert await _protocolos(client, "fechadas") == ["US-26-0008", "US-26-0010"]
+    assert await _protocolos(client) == ["US-26-0013", "US-26-0012"]
+    assert await _protocolos(client, "abertas") == ["US-26-0013", "US-26-0012"]
+
+
+async def test_situacao_desconhecida_422(client, db, make_user, auth_as):
+    auth_as(await make_user(role=UserRole.ADMIN))
+    for valor in ("xyz", "", "Abertas"):
+        assert (await client.get(ROTA, params={"situacao": valor})).status_code == 422, valor
+
+
+async def test_sem_escopo_irrestrito_nao_ve_a_sem_venda(
+    client, db, make_user, auth_as, monkeypatch
+):
+    """Quem só tem a loja da venda vê a aberta e a encerrada dela; a sem venda, em nenhuma."""
+
+    async def _so_a_loja(_s, _u):
+        return TeamScope(unrestricted=False, bling_store_ids={"L1"})
+
+    monkeypatch.setattr("app.routers.garantias.escopo_do_atendimento", _so_a_loja)
+    await _tres_casos(db)
+    auth_as(await make_user(role=UserRole.USER, permissions={"atendimento": {"view": True}}))
+    assert await _protocolos(client, "abertas") == ["US-26-0009"]
+    assert await _protocolos(client, "todas") == ["US-26-0010", "US-26-0009"]
+    assert await _protocolos(client, "fechadas") == ["US-26-0010"]
+
+
+async def test_cada_item_traz_a_conversa_do_caso(client, db, make_user, auth_as):
+    casos = {c.protocolo: str(c.conversa_id) for c in await _tres_casos(db)}
+    auth_as(await make_user(role=UserRole.ADMIN))
+    r = await client.get(ROTA)
+    assert {i["protocolo"]: i["conversa_id"] for i in r.json()["itens"]} == casos
+    assert len(set(casos.values())) == 3
 
 
 async def test_lista_so_para_quem_le_o_atendimento(client, db, make_user, auth_as):

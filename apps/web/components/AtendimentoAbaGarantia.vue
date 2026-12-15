@@ -59,6 +59,7 @@ export type Formulario = {
   finalizado: boolean
   encerrado_em: string | null
   garantia_id: number | null
+  conversa_id: string
 }
 export type Formularios = { itens: Formulario[]; total: number; prazo_dias: number }
 

@@ -766,7 +766,8 @@ class GarantiaFormularioOut(BaseModel):
     defeito, a queda, a conexão, as fotos e o vídeo vêm do formulário; a NF,
     a Produto descrição, o modelo e o Centro de custo, da venda achada (o
     produto do Estoque). Sem venda: `reconhecida` falso e o que o cliente
-    digitou (`nf_cliente`, `produto_cliente`). `estoque_*` (M-897): o cadastro
+    digitou (`nf_cliente`, `produto_cliente`). `conversa_id` (M-898): a conversa
+    do formulário no Atendimento. `estoque_*` (M-897): o cadastro
     do aparelho vendido no Estoque › Produtos; o `estoque_custo` (o Custo do
     produto, não o do conserto) só para quem o vê lá."""
 
@@ -798,6 +799,7 @@ class GarantiaFormularioOut(BaseModel):
     finalizado: bool = False
     encerrado_em: datetime | None = None
     garantia_id: int | None = None
+    conversa_id: UUID
     estoque_codigo: str | None = None
     estoque_descricao: str | None = None
     estoque_produto_modelo: str | None = None
