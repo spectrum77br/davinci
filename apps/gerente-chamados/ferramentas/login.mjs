@@ -16,7 +16,7 @@
 //     `tela.mjs`); uma tentativa só, sem repetir a senha se a loja recusar.
 //
 // Saída: UMA linha de JSON. `resultado` do `preencher`: entrou | pede_codigo | captcha |
-// recusou | sem_campo | host_fora | nao_sei | erro.
+// recusou | sem_campo | usuario_nao_cabe | host_fora | nao_sei | erro.
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
@@ -177,15 +177,36 @@ function caixasDeLogin(marcar) {
   else if (deLogin.length) aviso = "a caixa de senha está coberta por outra coisa (janela de idioma, de cookies ou aviso?)";
   else if (senhas.some((e) => frente(e) !== false)) aviso = "a tela na frente é de cadastro ou de troca de senha, não de login";
   else if (senhas.length) aviso = "a caixa de senha está coberta por outra coisa (janela de idioma, de cookies ou aviso?)";
-  // O que a caixa do usuário aceita. Só restringe quando a página é clara (type=tel/email ou
-  // texto de ajuda que fala de uma coisa só); "autocomplete=username" não quer dizer nada.
+  // O que a caixa do usuário aceita: "telefone", "email", "email_ou_telefone" ou "qualquer"
+  // (também nome de usuário). Vale o texto que a pessoa lê (texto de ajuda e rótulo da caixa):
+  // "telefone / nome do usuário / e-mail" (Shopee) aceita tudo mesmo numa caixa type=email;
+  // "e-mail ou número de telefone" (Temu) não aceita nome de usuário. Sem texto nenhum, vale o
+  // type (tel/email). "autocomplete=username" não quer dizer nada.
   const quer = (e) => {
-    const dica = [e.placeholder, e.getAttribute("aria-label")].filter(Boolean).join(" ").toLowerCase();
-    const fone = /phone|telefone|celular|mobile/.test(dica);
-    const mail = /e-?mail/.test(dica);
-    const nome = /user|usu[aá]rio|conta|account|login/.test(dica);
-    if (tipo(e) === "tel" || (fone && !mail && !nome)) return "telefone";
-    if (tipo(e) === "email" || (mail && !fone && !nome)) return "email";
+    const raiz = e.getRootNode();
+    const rotulos = [...(e.labels || [])].map((l) => l.innerText || "");
+    const apontados = (e.getAttribute("aria-labelledby") || "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => raiz.getElementById?.(id)?.innerText || "");
+    const sobre = (s) => {
+      s = s.toLowerCase();
+      return {
+        fone: /phone|telefone|celular|mobile/.test(s),
+        mail: /e-?mail/.test(s),
+        nome: /usu[aá]rio|username|user ?name|user ?id|apelido|nickname/.test(s),
+      };
+    };
+    let d = sobre([e.placeholder, e.getAttribute("aria-label"), ...rotulos, ...apontados].filter(Boolean).join(" ").slice(0, 400));
+    if (!d.fone && !d.mail && !d.nome) {
+      // caixa sem texto próprio: o que o formulário diz logo em volta dela (título, rótulo solto)
+      const perto = e.closest("form") || e.parentElement?.parentElement?.parentElement;
+      d = sobre((perto?.innerText || "").slice(0, 400));
+    }
+    if (d.nome) return "qualquer";
+    if (d.fone && d.mail) return "email_ou_telefone";
+    if (d.fone || (!d.mail && tipo(e) === "tel")) return "telefone";
+    if (d.mail || tipo(e) === "email") return "email";
     return "qualquer";
   };
   let usuario = null;
@@ -209,7 +230,8 @@ function caixasDeLogin(marcar) {
     pede: usuario ? quer(usuario) : null,
     codigo:
       codigos.length > 0 ||
-      /c[oó]digo de verifica|verification code|enviamos um c[oó]digo|c[oó]digo enviado|digite o c[oó]digo|insira o c[oó]digo|enter the code|verifica[cç][aã]o em duas|two-step|2-step|autentica[cç][aã]o de dois/i.test(texto),
+      // código OU outra verificação que só a pessoa faz (link, SMS, aplicativo, QR, rosto)
+      /c[oó]digo de verifica|verification code|enviamos um c[oó]digo|c[oó]digo enviado|digite o c[oó]digo|insira o c[oó]digo|enter the code|verifica[cç][aã]o em duas|two-step|2-step|autentica[cç][aã]o de dois|verifica[cç][aã]o de seguran[cç]a|m[eé]todo de verifica|verifique sua identidade|verificar (por|com|via) (link|e-?mail|sms|whatsapp)|confirme que [eé] voc[eê]|escaneie o c[oó]digo qr/i.test(texto),
     recusa: /senha (incorreta|inv[aá]lida|errada)|incorrect password|wrong password|usu[aá]rio ou senha|conta ou senha|login ou senha|dados incorretos|credenciais inv[aá]lidas|password is incorrect|n[aã]o confere/i.test(texto),
     aviso,
     caixas: visiveis
@@ -467,7 +489,8 @@ try {
       // O login do cadastro cabe na caixa? (TikTok Shop abre pedindo telefone; e-mail fica atrás
       // de "Iniciar sessão com o e-mail".) Se não couber nem trocando o modo, para SEM digitar.
       const tenho = tipoDoLogin(dados.usuario);
-      const cabe = () => !e.usuario || e.pede === "qualquer" || e.pede === tenho;
+      const aceita = { email: ["email"], telefone: ["telefone"], email_ou_telefone: ["email", "telefone"] };
+      const cabe = () => !e.usuario || !aceita[e.pede] || aceita[e.pede].includes(tenho);
       if (!cabe() && tenho !== "usuario" && (await e.quadro.evaluate(atalhoDoModo, tenho).catch(() => false))) {
         await clicarMarcado(page, e.quadro, "modo");
         await espera(1500);

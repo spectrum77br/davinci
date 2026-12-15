@@ -146,7 +146,7 @@ def main() -> None:
             pass
     _login()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos e 19 do login")
+          "9 da proposta, 5 dos parecidos e 22 do login")
 
 
 def _login() -> None:
@@ -157,14 +157,21 @@ def _login() -> None:
     form = {"ok": True, "host": "br.seller.temu.com", "tem_senha": True, "tem_usuario": True}
     # 1-2: só host da plataforma (nome parecido não serve) e só plataforma liberada
     assert all(ll.host_permitido("temu", h) for h in ("br.seller.temu.com", "seller.temu.com", "temu.com"))
+    assert all(ll.host_permitido(pl, h) for pl, h in (
+        ("shopee", "accounts.shopee.com.br"), ("shopee", "seller.shopee.com.br"), ("tiktok", "seller-br.tiktok.com"),
+        ("ml", "www.mercadolivre.com.br"), ("ml", "www.mercadolibre.com"), ("ml", "www.mercadolivre.com")))
     assert not any(ll.host_permitido(pl, h) for pl, h in (
         ("temu", "temu.com.entrar.io"), ("temu", "naotemu.com"), ("temu", ""),
-        ("shopee", "seller.shopee.com.br")))
+        ("shopee", "shopee.com.br.entrar.io"), ("shopee", "shopee.com"), ("tiktok", "tiktok.com.entrar.io"),
+        ("ml", "mercadolivre.com.br.entrar.io"), ("ml", "mercadopago.com.br"), ("shopee", "www.mercadolivre.com.br"),
+        ("amazon", "sellercentral.amazon.com.br")))
     # 3-8: o que para ANTES de pedir a senha (nada disso gasta a tentativa do dia)
     pp = ll.pode_pedir_senha
     assert pp("olhar", "temu", form) == (True, "") and pp("agir", "temu", form) == (True, "")
     assert pp("ler", "temu", form) == (False, "fora_da_fase")
-    assert pp("olhar", "shopee", form) == (False, "plataforma_fechada")
+    assert pp("olhar", "amazon", form) == (False, "plataforma_fechada")
+    assert pp("olhar", "shopee", {**form, "host": "accounts.shopee.com.br"}) == (True, "")
+    assert pp("olhar", "shopee", form) == (False, "host_fora")  # página da Temu num perfil da Shopee
     assert pp("olhar", "temu", {**form, "captcha": "desafio"}) == (False, "captcha")
     assert pp("olhar", "temu", {**form, "host": "accounts.outro.com"}) == (False, "host_fora")
     semcx = {"ok": True, "host": "br.seller.temu.com"}
@@ -176,6 +183,7 @@ def _login() -> None:
     assert senha not in json.dumps(sujo) and usuario not in json.dumps(sujo) and sujo["n"] == 1
 
     chamadas: list[tuple] = []
+    hosts = [["temu.com"]]
     resposta_login = [(200, {"uso_id": "u-1", "usuario": usuario, "senha": senha, "conta": "barbosa"})]
 
     def falso_node(perfil: str, modo: str, entrada: str | None = None) -> dict:
@@ -183,7 +191,7 @@ def _login() -> None:
         if modo == "olhar":
             return dict(form)
         dados = json.loads(entrada or "{}")
-        assert dados == {"usuario": usuario, "senha": senha, "hosts": ["temu.com"]}, "entrada do login.mjs"
+        assert dados == {"usuario": usuario, "senha": senha, "hosts": hosts[0]}, "entrada do login.mjs"
         return {"resultado": "pede_codigo", "host": "br.seller.temu.com", "detalhe": f"eco {senha}"}
 
     def falso_davinci(cfg: dict, rota: str, corpo: dict) -> tuple[int, dict]:
@@ -196,7 +204,7 @@ def _login() -> None:
     ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = falso_node, falso_davinci, lambda: {}, lambda: "olhar"
     try:
         # 10: plataforma fechada não olha a tela nem fala com o DaVinci
-        r = ll.logar("perfil-x", "70", "shopee")
+        r = ll.logar("perfil-x", "95", "amazon")
         assert r["resultado"] == "plataforma_fechada" and r["tentativa_gasta"] is False and not chamadas, r
         # 11: caminho inteiro. A senha vai só para o login.mjs; o resultado volta ao DaVinci
         r = ll.logar("perfil-x", "115", "Temu")
@@ -212,8 +220,7 @@ def _login() -> None:
         assert r["resultado"] == "ja_tentou_hoje" and ("node", "preencher") not in chamadas, (r, chamadas)
     finally:
         ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = guardado
-    # 15: o que o DaVinci ainda não conhece vai como `sem_campo`; todo resultado tem o que falta
-    assert ll.para_o_davinci("usuario_nao_cabe") == "sem_campo" and ll.para_o_davinci("entrou") == "entrou"
+    # 15: todo resultado em que a pessoa tem o que fazer diz o que falta
     assert "usuario_nao_cabe" in ll.RESULTADOS and "usuario_nao_cabe" in ll.O_QUE_FALTA
     # 16-17: a tela de login de QUALQUER plataforma fica guardada, sem nada além do que a página mostra
     import tempfile
@@ -236,6 +243,29 @@ def _login() -> None:
         resposta_login[0] = (200, {"uso_id": "u-2", "usuario": usuario, "senha": senha, "conta": "barbosa"})
         r = ll.logar("perfil-x", "115", "temu", dict(form))
         assert ("node", "olhar") not in chamadas and r["tentativa_gasta"] is True, (r, chamadas)
+        # 20: Shopee, TikTok e ML digitam (Marco, 15/12: "e ml tambem"), cada uma só no host dela,
+        # e o DaVinci fica sabendo o que a caixa de usuário da tela aceita
+        for pl, numero, host, lista, pede in (
+            ("shopee", "70", "accounts.shopee.com.br", ["shopee.com.br"], "qualquer"),
+            ("tiktok", "81", "seller-br.tiktok.com", ["tiktok.com"], "email"),
+            ("ml", "90", "www.mercadolivre.com.br", ["mercadolivre.com.br", "mercadolibre.com", "mercadolivre.com"], "qualquer"),
+        ):
+            chamadas.clear()
+            hosts[0] = lista
+            r = ll.logar("perfil-x", numero, pl, {**form, "host": host, "usuario_pede": pede})
+            assert r["tentativa_gasta"] is True and senha not in json.dumps(r), r
+            assert chamadas[0] == ("davinci", "login-loja", {"plataforma": pl, "perfil": numero, "tela_pede": pede}), chamadas
+        # 21: a loja lembrou a conta (só a caixa de senha): não diz nada sobre a caixa de usuário
+        chamadas.clear()
+        hosts[0] = ["tiktok.com"]
+        ll.logar("perfil-x", "81", "tiktok", {"ok": True, "host": "seller-br.tiktok.com", "tem_senha": True, "usuario_pede": "telefone"})
+        assert chamadas[0] == ("davinci", "login-loja", {"plataforma": "tiktok", "perfil": "81"}), chamadas
+        # 22: o DaVinci viu que o login do cadastro não cabe na tela: nada é digitado nem gasto
+        chamadas.clear()
+        resposta_login[0] = (409, {"detail": {"code": "login_nao_cabe", "cadastro_tem": "usuario"}})
+        r = ll.logar("perfil-x", "81", "tiktok", {**form, "host": "seller-br.tiktok.com", "usuario_pede": "telefone"})
+        assert r["resultado"] == "usuario_nao_cabe" and r["tentativa_gasta"] is False and r["usuario_pede"] == "telefone", r
+        assert "falta" in r and ("node", "preencher") not in chamadas, (r, chamadas)
     finally:
         ll._node, ll._davinci, ll._cfg, ll.tela_fase.fase = guardado
     # 13-14: depois do login, só volta à página de chamados se a loja deixou entrar

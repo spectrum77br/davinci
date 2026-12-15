@@ -9,8 +9,10 @@ faz"). Quem usa é o `entrar.py --logar`; sozinho, este script só OLHA a págin
 Como funciona o `--logar` do `entrar.py` (uma vez por loja por dia, o DaVinci recusa a 2ª):
   1. olha a página do perfil: tem de ser da plataforma (lista HOSTS), sem CAPTCHA, com caixa
      de usuário ou de senha. Se não for, para aqui e a tentativa do dia NÃO é gasta;
-  2. pede o login daquela loja ao DaVinci (`/agent/login-loja`: plataforma + número do perfil).
-     O DaVinci registra o pedido e só entrega para loja com chamado aberto;
+  2. pede o login daquela loja ao DaVinci (`/agent/login-loja`: plataforma + número do perfil
+     + o que a caixa de usuário da tela aceita). O DaVinci registra o pedido e só entrega para
+     loja com chamado aberto e com login que caiba na tela (senão `usuario_nao_cabe`, sem
+     gastar a tentativa);
   3. o `login.mjs` digita usuário e senha e devolve o que a loja respondeu;
   4. o resultado volta para o registro do DaVinci.
 
@@ -19,8 +21,8 @@ entrada padrão e é digitada na página. Não é impressa, não vai para arquiv
 de comando. Não chame a rota `login-loja` por fora desta ferramenta: cada chamada gasta a
 tentativa do dia e fica registrada com o seu nome.
 
-`resultado`: entrou | pede_codigo | captcha | recusou | sem_campo | host_fora | nao_sei | erro |
-plataforma_fechada | fora_da_fase | ja_tentou_hoje | recusado_pelo_davinci.
+`resultado`: entrou | pede_codigo | captcha | recusou | sem_campo | usuario_nao_cabe | host_fora |
+nao_sei | erro | plataforma_fechada | fora_da_fase | ja_tentou_hoje | recusado_pelo_davinci.
 CAPTCHA, quebra-cabeça e código de verificação continuam sendo de uma pessoa: parar e avisar.
 """
 
@@ -42,12 +44,19 @@ from ler_casos import _cfg
 BASE = Path(__file__).resolve().parents[1]
 # Onde a senha pode ser digitada: o host da página tem de ser um destes ou terminar em
 # ".<um destes>". Plataforma fora daqui não tem login automático (o DaVinci também recusa).
+# Marco, 15/12/2026: Temu ("Sim, faz"); no mesmo dia Shopee, TikTok Shop e Mercado Livre ("e as
+# outras contas q pedir ja vai chamar esse ngc pra logar" / "e ml tambem").
 HOSTS: dict[str, tuple[str, ...]] = {
     "temu": ("temu.com",),
+    "shopee": ("shopee.com.br",),
+    "tiktok": ("tiktok.com",),
+    "ml": ("mercadolivre.com.br", "mercadolibre.com", "mercadolivre.com"),
 }
+# O que a caixa de usuário da tela pode aceitar (`usuario_pede` do `login.mjs`); vai para o DaVinci.
+TELA_PEDE = {"email", "telefone", "email_ou_telefone", "qualquer"}
 # O que a pessoa precisa fazer em cada parada (vai no resumo da rodada, uma linha).
 O_QUE_FALTA = {
-    "pede_codigo": "a loja pediu código de verificação: uma pessoa digita o código no perfil",
+    "pede_codigo": "a loja pediu código ou outra verificação (link, SMS, aplicativo): uma pessoa faz no perfil",
     "captcha": "apareceu CAPTCHA ou quebra-cabeça no login: uma pessoa resolve no perfil",
     "recusou": "a loja recusou a senha: conferir a senha na tela Lojas do DaVinci",
     "sem_campo": "não achei uma caixa de login em que eu possa digitar (ver `aviso`): uma pessoa faz o login; mostrar esta saída a quem cuida da ferramenta",
@@ -58,13 +67,8 @@ O_QUE_FALTA = {
 }
 
 
-# O que o `login.mjs preencher` pode devolver. O DaVinci (15/12/2026) ainda não conhece o
-# `usuario_nao_cabe`: vai para lá como `sem_campo` (nada foi digitado nos dois casos).
+# O que o `login.mjs preencher` pode devolver (o DaVinci conhece os mesmos nomes).
 RESULTADOS = {"entrou", "pede_codigo", "captcha", "recusou", "sem_campo", "host_fora", "erro", "nao_sei", "usuario_nao_cabe"}
-
-
-def para_o_davinci(resultado: str) -> str:
-    return "sem_campo" if resultado == "usuario_nao_cabe" else resultado
 
 
 def registrar_tela(pasta: Path, plataforma: str, numero: str, visto: dict, agora: str) -> dict:
@@ -207,11 +211,17 @@ def logar(perfil: str, numero: str, plataforma: str, visto: dict | None = None) 
                 **{k: visto[k] for k in ("host", "endereco", "captcha", "aviso", "usuario_pede", "caixas", "detalhe") if visto.get(k)},
                 **({"falta": O_QUE_FALTA[motivo]} if motivo in O_QUE_FALTA else {})}
     cfg = _cfg()
-    status, corpo = _davinci(cfg, "login-loja", {"plataforma": plataforma, "perfil": str(numero)})
+    pedido = {"plataforma": plataforma, "perfil": str(numero)}
+    if visto.get("tem_usuario") and visto.get("usuario_pede") in TELA_PEDE:
+        pedido["tela_pede"] = visto["usuario_pede"]  # sem caixa de usuário a loja só pede a senha
+    status, corpo = _davinci(cfg, "login-loja", pedido)
     if status != 200:
         codigo = (corpo.get("detail") or {}).get("code") if isinstance(corpo.get("detail"), dict) else None
         if status == 429:
             return {"resultado": "ja_tentou_hoje", "tentativa_gasta": False, "falta": O_QUE_FALTA["ja_tentou_hoje"]}
+        if codigo == "login_nao_cabe":  # a tela pede e-mail ou telefone e o cadastro tem um nome
+            return {"resultado": "usuario_nao_cabe", "tentativa_gasta": False, "usuario_pede": pedido.get("tela_pede"),
+                    "cadastro_tem": "usuario", "falta": O_QUE_FALTA["usuario_nao_cabe"]}
         return {"resultado": "recusado_pelo_davinci", "tentativa_gasta": False, "status": status, "motivo": codigo}
     usuario, senha = corpo.get("usuario", ""), corpo.get("senha", "")
     entrada = json.dumps({"usuario": usuario, "senha": senha, "hosts": list(HOSTS[plataforma])})
@@ -220,7 +230,7 @@ def logar(perfil: str, numero: str, plataforma: str, visto: dict | None = None) 
     resultado = feito.get("resultado") or "erro"
     if resultado not in RESULTADOS:
         resultado = "erro"
-    _davinci(cfg, "login-loja/resultado", {"uso_id": corpo.get("uso_id"), "resultado": para_o_davinci(resultado)})
+    _davinci(cfg, "login-loja/resultado", {"uso_id": corpo.get("uso_id"), "resultado": resultado})
     saida = {"resultado": resultado, "tentativa_gasta": True, "conta": corpo.get("conta"),
              **{k: feito[k] for k in ("host", "endereco", "captcha", "aviso", "usuario_pede", "cadastro_tem", "foto", "passo", "caixas", "detalhe") if feito.get(k)},
              **({"falta": O_QUE_FALTA[resultado]} if resultado in O_QUE_FALTA else {})}

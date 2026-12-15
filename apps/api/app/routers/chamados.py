@@ -5041,7 +5041,8 @@ async def agent_parecidos(
 # Login de loja para o Gerente de Chamados (Marco, 15/12/2026: "daria pra ele logar nas contas
 # pegando os dados da loja no davinci" / "Sim, faz"). Começa pela Temu, que derruba a sessão todo
 # dia; outra plataforma entra aqui depois de provada. Só o cérebro com este nome recebe senha.
-_LOGIN_PLATAFORMAS = frozenset({"temu"})
+# Marco, 15/12/2026: "e as outras contas q pedir ja vai chamar esse ngc pra logar" / "e ml tambem".
+_LOGIN_PLATAFORMAS = frozenset({"temu", "shopee", "tiktok", "ml"})
 _LOGIN_CEREBROS = frozenset({"gerente de chamados"})
 _LOGIN_FUSO = ZoneInfo("America/Sao_Paulo")
 # Palavra do nome da conta que é só a plataforma ("TikTok Poofy" e "poofy" são a mesma loja).
@@ -5056,6 +5057,13 @@ def _conta_plana(nome: str | None) -> str:
     return sem or plano
 
 
+def _login_tipo(valor: str) -> str:
+    """E-mail, telefone ou nome de usuário? (a mesma conta que a ferramenta do gerente faz)."""
+    if "@" in valor:
+        return "email"
+    return "telefone" if re.fullmatch(r"\+?[\d\s().-]{8,}", valor) else "usuario"
+
+
 @agent_router.post("/login-loja", response_model=AgentLoginLojaOut)
 async def agent_login_loja(
     body: AgentLoginLojaIn,
@@ -5066,7 +5074,8 @@ async def agent_login_loja(
     """Entrega ao Gerente de Chamados o usuário e a senha de UMA loja (os da tela Lojas), para a
     ferramenta dele refazer a sessão que caiu no perfil do AdsPower. Freios, todos aqui no
     servidor: só o cérebro do gerente; só plataforma liberada; a loja tem de ter chamado aberto;
-    uma entrega por loja por dia; cada entrega fica em `chamado_login_usos` (sem a senha)."""
+    o login do cadastro tem de caber na tela; uma entrega por loja por dia; cada entrega fica
+    em `chamado_login_usos` (sem a senha)."""
     dono = _so_cadastrado(cerebro)
     if (dono.nome or "").strip().lower() not in _LOGIN_CEREBROS:
         raise HTTPException(403, detail={"code": "login_so_do_gerente"})
@@ -5117,6 +5126,21 @@ async def agent_login_loja(
     )
     if _conta_plana(loja.account_name) not in {_conta_plana(c) for c in contas_abertas}:
         raise HTTPException(403, detail={"code": "loja_sem_chamado_aberto"})
+    # A tela da loja só aceita telefone ou e-mail (TikTok Shop) e o cadastro tem um nome de
+    # usuário: não há o que digitar. Recusa ANTES de entregar a senha e sem gastar a tentativa
+    # do dia. E-mail numa tela de telefone (ou o contrário) passa: a ferramenta troca o modo.
+    if body.tela_pede not in (None, "qualquer") and _login_tipo(usuario) == "usuario":
+        raise HTTPException(
+            409,
+            detail={
+                "code": "login_nao_cabe",
+                "message": (
+                    "A tela da loja pede e-mail ou telefone e o cadastro tem um nome de usuário."
+                ),
+                "tela_pede": body.tela_pede,
+                "cadastro_tem": "usuario",
+            },
+        )
     hoje = datetime.now(_LOGIN_FUSO).replace(hour=0, minute=0, second=0, microsecond=0)
     ja = (
         await session.execute(
