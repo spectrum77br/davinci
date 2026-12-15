@@ -25,21 +25,35 @@ colocando as informações necessárias para ir para os contas a pagar"): o Incl
 `conta` (vencimento e quem recebe) e grava o reembolso e a conta JUNTOS, numa transação só. Para a
 equipe a `conta` é obrigatória; quem recebe é DIGITADO (a equipe não escolhe da lista nem vê os
 dados gravados) e o CPF/CNPJ já cadastrado é reaproveitado. As regras: services/reembolsos.py.
+
+O reembolso daqui desconta da Conciliação e da Margem do pedido (services/reembolso_sync): quem
+inclui ou exclui relê a tela Margem do pedido depois da resposta (`_reler_a_margem`); a Conciliação
+lê na rodada dela.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 from typing import Annotated, Any
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    status,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db import get_session
+from app.db import get_session, session_scope
 from app.deps.auth import require_active_user
 from app.deps.erp import require_erp_pedidos
 from app.deps.team_scope import TeamScope, resolve_team_scope
@@ -47,9 +61,10 @@ from app.historico.contexto import anotar_itens
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.reembolso import Reembolso
-from app.services import acesso_colunas, erp_acesso, financeiro_lancar
+from app.services import acesso_colunas, erp_acesso, financeiro_lancar, verificar_margem
 from app.services import reembolsos as regras
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.reembolso_sync import muda_a_conta
 
 logger = structlog.get_logger()
 
@@ -166,6 +181,15 @@ def _situacoes() -> list[dict[str, Any]]:
     return [{"id": i, "nome": n} for i, n in regras.SITUACOES_DO_REEMBOLSO.items()]
 
 
+async def _reler_a_margem(numeros: Iterable[str]) -> None:
+    """A tela Margem guarda uma cópia do pedido, relida sozinha só nos últimos 20 dias: o reembolso
+    de um pedido mais velho nunca chegaria lá. Roda depois da resposta (cada pedido leva uns 2 s e
+    espera a vez atrás da releitura geral) e nunca derruba nada: o reembolso já está gravado."""
+    for numero in sorted(set(numeros)):
+        async with session_scope() as session:
+            await verificar_margem.refresh_silent(session, pedido_bling=numero)
+
+
 async def _um(session: AsyncSession, r: Reembolso) -> dict[str, Any]:
     await session.refresh(r)
     return regras.saida(r, await regras._mapas(session, [r]))
@@ -261,6 +285,7 @@ async def incluir(
     body: IncluirIn,
     session: Sessao,
     user: QuemInclui,
+    depois: BackgroundTasks,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     """15/12/2026: com a `conta`, a tela manda a chave do envio; o MESMO envio repetido (a resposta
@@ -288,7 +313,10 @@ async def incluir(
     if body.conta is None:
         if not inteiro:
             raise regras.recusa("conta_obrigatoria", CONTA_OBRIGATORIA)
-        item = await _um(session, await regras.incluir(session, **dados))
+        r = await regras.incluir(session, **dados)
+        item = await _um(session, r)
+        if muda_a_conta(r):
+            depois.add_task(_reler_a_margem, [r.pedido_interno])
         await session.commit()
         logger.info("reembolso_incluido", id=item["id"])
         return item
@@ -318,6 +346,8 @@ async def incluir(
     if antes is not None:
         anotar_itens([])  # o envio repetido não mudou nada: sem um 2º evento no Histórico
     item = await _um(session, r)
+    if antes is None and muda_a_conta(r):
+        depois.add_task(_reler_a_margem, [r.pedido_interno])
     await session.commit()
     logger.info(
         "reembolso_incluido",
@@ -329,13 +359,18 @@ async def incluir(
 
 
 @router.post("/reembolsos/excluir-varios")
-async def excluir_varios(body: LoteIn, session: Sessao, _user: Quem) -> dict[str, Any]:
+async def excluir_varios(
+    body: LoteIn, session: Sessao, _user: Quem, depois: BackgroundTasks
+) -> dict[str, Any]:
+    mudados: set[str] = set()  # os pedidos que deixaram de ter o desconto
+
     async def conferir_um(id_: str) -> str:
         r = await regras._buscar(session, id_uuid(id_))
         return regras.TEXTO_DO_ESTADO[regras.estado(r, await regras._conta_de(session, r))]
 
     async def fazer_um(id_: str) -> None:
-        await regras.excluir(session, id_uuid(id_))
+        if pedido := await regras.excluir(session, id_uuid(id_)):
+            mudados.add(pedido)
 
     async def nomes(ids: list[str]) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -348,18 +383,22 @@ async def excluir_varios(body: LoteIn, session: Sessao, _user: Quem) -> dict[str
                 out[i] = f"{r.pedido or 'pedido interno'} · {regras.brl(r.valor)}"
         return out
 
-    return await responder_lote(
+    resposta = await responder_lote(
         body, fazer_um=fazer_um, conferir_um=conferir_um, nomes=nomes, sessao=session
     )
+    if mudados:
+        depois.add_task(_reler_a_margem, mudados)
+    return resposta
 
 
 @router.delete("/reembolsos/{id_}", status_code=status.HTTP_204_NO_CONTENT)
-async def estornar(id_: UUID, session: Sessao, user: QuemInclui) -> None:
+async def estornar(id_: UUID, session: Sessao, user: QuemInclui, depois: BackgroundTasks) -> None:
     """O Estornar da janela "Reembolsos do pedido": apaga o reembolso NOVO ainda sem conta."""
     cerca = regras.clausula_da_equipe(await _escopo(session, user), user.id)
     if not await regras.na_cerca(session, id_, cerca):
         raise regras.recusa("nao_encontrado", "Reembolso não encontrado: atualize a lista.", 404)
-    await regras.excluir(session, id_, so_novo=True)
+    if pedido := await regras.excluir(session, id_, so_novo=True):
+        depois.add_task(_reler_a_margem, [pedido])
     await session.commit()
     logger.info("reembolso_estornado", id=str(id_))
 

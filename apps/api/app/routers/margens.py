@@ -203,8 +203,9 @@ _SALDO_BLING_SQL = (
 # refunds é referência visual (base pra abrir o chamado de reembolso) e NUNCA
 # desconta do saldo/margem — inclusive porque o frete que o prejuizo de Logística
 # representa já está embutido no líquido do Bling (valor_base − frete − taxa), e
-# descontá-lo de novo contaria duas vezes. `v.ajustes` já é
-# SUM(refunds.reembolso) * item_proportion (migration 0079) e pode ser + ou −.
+# descontá-lo de novo contaria duas vezes. `v.ajustes` já é a soma dos reembolsos que
+# contam (os da tabela antiga e os lançados por Pedidos › Reembolsos, sem repetir: a view
+# vw_reembolsos_que_contam, migration 0654) * item_proportion, e pode ser + ou −.
 # (NÃO usar v.saldo_final − saldo_plataforma: esse delta embute −prejuizo.)
 _REEMBOLSO_DELTA_SQL = "v.ajustes"
 
