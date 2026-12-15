@@ -675,7 +675,8 @@ _CONVERSA = types.SimpleNamespace(plataforma="shopee", canal="chat", dados={}, e
         # O portão (27/10/2026): só abaixo do piso de 0,50.
         ({"proposta": {"confianca": 0.49}}, verificador.NAO_RODA_CONFIANCA),
         ({"final": {"texto": "  "}}, verificador.NAO_RODA_SEM_TEXTO),
-        ({"conversa": {"plataforma": "amazon"}}, verificador.NAO_RODA_PLATAFORMA),
+        # 15/12/2026: a Amazon saiu das plataformas sem automático; as do robô continuam.
+        ({"conversa": {"plataforma": "temu"}}, verificador.NAO_RODA_PLATAFORMA),
     ],
 )
 def test_por_que_nao_verifica(mudanca, motivo):

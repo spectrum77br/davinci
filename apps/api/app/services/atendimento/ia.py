@@ -298,6 +298,7 @@ from app.services.atendimento.constantes import (
     FONTE_TUTA,
     FRASE_ATACADO_ML,
     HUMANO_ACAO_PESSOA,
+    HUMANO_AG_CANCELAMENTO,
     HUMANO_ALERTA,
     HUMANO_ATENDENTE,
     HUMANO_BLOQUEADA,
@@ -307,6 +308,7 @@ from app.services.atendimento.constantes import (
     HUMANO_IA_PAUSADA,
     HUMANO_INSTRUCAO,
     HUMANO_OFERTA_BRINDE,
+    HUMANO_SEM_DADO,
     HUMANO_XINGAMENTO,
     LACUNAS,
     MODO_AUTO,
@@ -3351,6 +3353,14 @@ async def _motivos_humano_para_auto(
         # A virada (13/11/2026): o rascunho que diz o mesmo que a resposta da equipe no banco
         # responde "como qualquer outra conversa" — só o que nunca sai sozinho segura.
         return motivos_que_o_banco_deixa(triagem.motivos, triagem.assuntos)
+    if solto_no_rascunho(rascunho):
+        # A liberação (15/12/2026): só o que nunca sai sozinho segura; o resto (a devolução, o
+        # chamado, a reclamação, a avaliação, a ação de pessoa que ficou para depois) continua na
+        # Caixa Humano DEPOIS do envio (`humano.marcar_pos_envio`).
+        motivos = triagem.motivos
+        if responde_e_marca_no_rascunho(rascunho) and triagem.marca:
+            motivos = tuple(m for m in motivos if m not in triagem.marca)
+        return motivos_que_a_liberacao_deixa(motivos, triagem.assuntos)
     if responde_e_marca_no_rascunho(rascunho) and triagem.marca:
         return tuple(m for m in triagem.motivos if m not in triagem.marca)
     if nf_automatica and set(triagem.assuntos) <= {ACAO_ENVIAR_ARQUIVO_NF}:
@@ -3392,6 +3402,31 @@ def motivos_que_o_banco_deixa(
 
     duros = set(MOTIVOS_QUE_O_BANCO_NAO_SOLTA)
     if set(assuntos) & agente_ctx.ACOES_QUE_O_BANCO_NAO_SOLTA:
+        duros.add(HUMANO_ACAO_PESSOA)
+    return tuple(m for m in motivos if m in duros)
+
+
+# A LIBERAÇÃO (15/12/2026): os motivos da triagem que seguram mesmo o rascunho da liberação — os
+# que o banco não solta, o pedido em Ag. cancelamento (a resposta ali é de pessoa: 2 de 6 lidos
+# confirmavam o envio de pedido que ia ser cancelado), a palavra de alerta (Procon, advogado,
+# processo), o xingamento, o turno que não coube no contexto, e a ação de pessoa do turno quando
+# é das que a liberação não solta (`agente.contexto.ACOES_QUE_O_SOLTO_NAO_SOLTA`).
+MOTIVOS_QUE_A_LIBERACAO_NAO_SOLTA = MOTIVOS_QUE_O_BANCO_NAO_SOLTA | {
+    HUMANO_AG_CANCELAMENTO,
+    HUMANO_ALERTA,
+    HUMANO_XINGAMENTO,
+    HUMANO_SEM_DADO,
+}
+
+
+def motivos_que_a_liberacao_deixa(
+    motivos: Collection[str], assuntos: Collection[str] = ()
+) -> tuple[str, ...]:
+    """Os motivos da triagem que ainda seguram o rascunho da liberação de 15/12/2026. PURA."""
+    from app.services.atendimento.agente import contexto as agente_ctx
+
+    duros = set(MOTIVOS_QUE_A_LIBERACAO_NAO_SOLTA)
+    if set(assuntos) & agente_ctx.ACOES_QUE_O_SOLTO_NAO_SOLTA:
         duros.add(HUMANO_ACAO_PESSOA)
     return tuple(m for m in motivos if m in duros)
 
@@ -6588,6 +6623,50 @@ TRAVAS_QUE_O_BANCO_SOLTA = frozenset(
 )
 
 
+# A LIBERAÇÃO (15/12/2026, o Marco: "tiremos a grande maioria das travas, quase todas"; a meta é
+# 60% de envio sozinho — em 14 dias o assunto fora das listas do canal segurava 8,4% dos turnos, e
+# em 60 lidos contra a resposta da equipe 67% estavam bons e nenhum perigoso). Com a marca do
+# rascunho (`fatos.agente.solto`, de quando ele nasceu) e a chave AINDA ligada
+# (`atendimento_agente_solto`), o assunto fora das listas do canal e a devolução ou o chamado em
+# andamento não param o envio. Continuam: o assunto só de pessoa (`assunto_so_humano`, o do
+# Manual também), a ação de pessoa que a liberação não solta, o `sem_auto` da 1ª camada, o
+# verificador, o agente desligado no canal e o rascunho do copiloto.
+TRAVAS_QUE_A_LIBERACAO_SOLTA = frozenset(
+    {
+        "assunto_nao_liberado",
+        "assunto_nao_liberado_agente",
+        "orientacao_nao_liberada",
+        "assunto_de_produto",
+        "em_andamento",
+    }
+)
+
+
+def solto_nos_fatos(agente: Mapping[str, Any]) -> bool:
+    """Os `fatos.agente` trazem a marca da liberação de 15/12/2026 (`solto`) e a chave continua
+    ligada? PURA (lê a configuração). Desligar a chave segura também o rascunho já gravado."""
+    if agente.get("solto") is not True:
+        return False
+    return bool(getattr(get_settings(), "atendimento_agente_solto", False))
+
+
+def solto_no_rascunho(rascunho: Any | None) -> bool:
+    """O rascunho do AGENTE nasceu com a liberação de 15/12/2026 e a chave continua ligada?
+    PURA (lê a configuração)."""
+    if rascunho is None or not rascunho_do_agente(rascunho):
+        return False
+    return solto_nos_fatos(_fatos_do_agente(rascunho))
+
+
+def marca_da_liberacao_no_rascunho(rascunho: Any | None) -> bool:
+    """O rascunho da liberação deixou ação de pessoa para DEPOIS do envio
+    (`fatos.agente.acoes_pos_envio`)? PURA. A conversa continua marcada na Caixa Humano."""
+    if not solto_no_rascunho(rascunho):
+        return False
+    acoes = _fatos_do_agente(rascunho).get("acoes_pos_envio")
+    return isinstance(acoes, list) and bool(acoes)
+
+
 def _miolo_sem_numeros(texto: str | None) -> str:
     from app.services.atendimento import juiz_edicao
 
@@ -6672,6 +6751,12 @@ def trava_do_agente(
         if bateu_com_o_banco(agente, categoria, getattr(rascunho, "texto", None))
         else frozenset()
     )
+    if solto_nos_fatos(agente):
+        # A liberação (15/12/2026): o assunto fora das listas do canal e a devolução ou o
+        # chamado em andamento não param; o "só de pessoa" e as travas de conteúdo, sim. Pelos
+        # fatos (e não pelo `prompt_versao`): o verificador e o replay conferem esta trava com o
+        # rascunho ainda por gravar (`verificador.por_que_nao_verifica_no_canal`).
+        soltas = soltas | TRAVAS_QUE_A_LIBERACAO_SOLTA
     motivo = _trava_do_assunto(rascunho, canal, etiquetas=etiquetas, ligado=ligado, soltas=soltas)
     if motivo is None and sem_banco_do_tipo(agente, categoria):
         return MOTIVO_SEM_BANCO
@@ -7010,7 +7095,23 @@ def _sql_assunto_liberado(r: Any, k: Any, agora: datetime | None = None):
         r.fatos["agente"]["pistas_alem_produto"], cast(literal("[]"), JSONB)
     )
     validade = () if agora is None else (r.created_at >= agora - verificador.VALIDADE_OK,)
+    # A liberação (15/12/2026): o rascunho que nasceu com ela (`fatos.agente.solto`) não depende
+    # das listas do canal — com o "ok" do verificador na validade ele volta ao `_talvez_enviar`,
+    # que relê tudo (`trava_do_agente`). Só com a chave ainda ligada.
+    da_liberacao = (
+        (
+            and_(
+                do_agente,
+                r.fatos.contains({"agente": {"solto": True}}),
+                r.fatos.contains({"agente": {"verificador": {"ok": True}}}),
+                *validade,
+            ),
+        )
+        if getattr(get_settings(), "atendimento_agente_solto", False)
+        else ()
+    )
     return or_(
+        *da_liberacao,
         and_(~do_agente, legado),
         # Item 9 (revisão de 03/11/2026): o recibo fixo da evidência não passa pelo
         # verificador nem tem assunto a liberar (o `_talvez_enviar`: `recibo_no_rascunho`) — o
@@ -7327,14 +7428,20 @@ async def _talvez_enviar(
             )
             return True
         resultado = mensagem.status
-        if resultado == "enviada" and responde_e_marca_no_rascunho(rascunho):
+        da_liberacao = marca_da_liberacao_no_rascunho(rascunho)
+        if resultado == "enviada" and (responde_e_marca_no_rascunho(rascunho) or da_liberacao):
             # D1 (23/10/2026): a resposta saiu e a ação continua com a pessoa — a conversa
-            # fica na Caixa Humano (`humano.CHAVE_POS_ENVIO`).
+            # fica na Caixa Humano (`humano.CHAVE_POS_ENVIO`). A liberação (15/12/2026): toda
+            # ação que ficou para depois do envio marca a conversa, não só as etiquetas.
             from app.services.atendimento import humano
 
             agente_fatos = (rascunho.fatos or {}).get("agente") or {}
             await humano.marcar_pos_envio(
-                session, conversa, rascunho, list(agente_fatos.get("acoes_pos_envio") or [])
+                session,
+                conversa,
+                rascunho,
+                list(agente_fatos.get("acoes_pos_envio") or []),
+                solto=da_liberacao,
             )
             await session.commit()
         await _registrar_auto_envio(

@@ -66,7 +66,11 @@ async def por_equipe(
     da IA; "sem equipe"; as lojas (16/11/2026: a conta de turnos do GET /metricas, do admin).
 
     M-729 (10/12/2026): com `de` e `ate` (AAAA-MM-DD, os dois juntos), o período é o das datas
-    (`periodo_das_datas`) no lugar dos `dias` — a tabela por conta da aba Métricas."""
+    (`periodo_das_datas`) no lugar dos `dias` — a tabela por conta da aba Métricas.
+
+    15/12/2026 (o Marco: "não contar Carrefour e o que não responde automático pelo agente"):
+    só as contas em que o agente responde sozinho (um canal em `auto` com o agente ligado), nas
+    linhas e nas somas; `contas_fora` = quantas contas com números no período ficaram de fora."""
     agora = datetime.now(UTC)
     if (de is None) != (ate is None):
         raise HTTPException(
@@ -81,7 +85,13 @@ async def por_equipe(
     turnos = await _turnos_das_lojas(session, scope, desde, agora, ate=fim if fim < agora else None)
     nomes = await _nomes_das_lojas(session, {integ for integ, _, _ in turnos})
     saida = await metricas_equipe.resumo(
-        session, dias=dias, agora=fim, desde=desde, turnos=turnos, nomes_das_lojas=nomes
+        session,
+        dias=dias,
+        agora=fim,
+        desde=desde,
+        turnos=turnos,
+        nomes_das_lojas=nomes,
+        so_agente_auto=True,
     )
     if de is not None and ate is not None:
         saida["de"], saida["ate"] = de.isoformat(), ate.isoformat()

@@ -275,7 +275,11 @@ def test_email_informativo_sem_comprador_nao_recebe_anexo():
     assert foto.como_vai_o_pdf(conversa) is None
 
 
-def test_nada_sai_sozinho_na_amazon():
-    """O agente oferece a NF no cartão da sugestão; quem manda é a pessoa."""
-    assert "amazon" in PLATAFORMAS_SEM_AUTO
+def test_a_nf_nao_sai_sozinha_na_amazon():
+    """O agente oferece a NF no cartão da sugestão; quem manda o arquivo é a pessoa. Desde
+    15/12/2026 (o Marco: "liberar a Amazon pro agente responder automaticamente") o TEXTO do
+    agente sai sozinho na Amazon — a plataforma saiu das `PLATAFORMAS_SEM_AUTO` —, mas a NF
+    automática continua só nas caixas que recebem o anexo sozinho."""
+    assert "amazon" not in PLATAFORMAS_SEM_AUTO
+    assert {"temu", "aliexpress"} <= PLATAFORMAS_SEM_AUTO
     assert not any(plataforma == "amazon" for plataforma, _ in nf_automatica.CAIXAS)

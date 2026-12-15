@@ -7,6 +7,9 @@
 //  - as ROTAS existem no backend: GET /metricas/equipes com `dias` OU `de`+`ate` (o intervalo de
 //    datas entrou junto), o GET /metricas de sempre (quem não é admin); as contas por trás de cada %
 //    (`tempo_soma_min`, `no_prazo`, `vencidas`) vêm em cada conta;
+//  - 15/12/2026, o Marco: "não contar Carrefour e o que não responde automático pelo agente" — a
+//    rota liga o `so_agente_auto` (só as contas em que o agente responde sozinho) e manda
+//    `contas_fora`; a barra diz isso ao lado do "N contas", com o número só quando há conta fora;
 //  - as funções puras: o % para baixo, a cor da IA resposta (verde a partir de 60%, vermelho
 //    abaixo), o tempo "3 h 57 min", a ordem (Plataforma e depois Conta), a linha "Todas as contas
 //    (N)" somando as contagens (nunca a média das %), as datas De/Até;
@@ -93,6 +96,11 @@ const M = requerer('~/components/AtendimentoMetricas.vue')
   for (const chave of ['tempo_soma_min', 'no_prazo', 'vencidas', 'pct_sozinho', 'tempo_medio_min', 'pct_no_prazo', 'decisoes', 'acertos', 'respostas', 'respondidas', 'ia_enviou']) {
     assert.match(numeros, new RegExp(`"${chave}": `), chave)
   }
+  // 15/12/2026: a rota da tela liga o filtro das contas do agente no automático, e o serviço
+  // devolve quantas ficaram de fora (só com o filtro).
+  assert.match(equipesPy, /metricas_equipe\.resumo\([^)]*\bso_agente_auto=True,?\s*\)/, 'a rota liga o filtro')
+  assert.match(numeros, /so_agente_auto: bool = False,/, 'sem pedir, o resumo é o de sempre')
+  assert.match(numeros, /if so_agente_auto:\n\s+saida\["contas_fora"\] = contas_fora/)
   assert.equal(M.ROTAS.lojas(15), '/api/atendimento/metricas?dias=15')
   assert.equal(M.ROTAS.contas({ dias: 7 }), '/api/atendimento/metricas/equipes?dias=7')
   assert.equal(M.ROTAS.contas({ dias: 30, de: '2026-12-01', ate: '2026-12-09' }), '/api/atendimento/metricas/equipes?de=2026-12-01&ate=2026-12-09')
@@ -136,6 +144,10 @@ const M = requerer('~/components/AtendimentoMetricas.vue')
   assert.equal(M.rotuloTotal(37), 'Todas as contas (37)')
   assert.equal(M.contasTexto(1), '1 conta')
   assert.equal(M.contasTexto(37), '37 contas')
+  // O aviso do que a tela conta: o número só quando há conta de fora.
+  assert.equal(M.soAgenteTexto(9), 'Só as contas em que o agente responde sozinho · 9 fora')
+  assert.equal(M.soAgenteTexto(1), 'Só as contas em que o agente responde sozinho · 1 fora')
+  for (const semNumero of [0, null, undefined]) assert.equal(M.soAgenteTexto(semNumero), 'Só as contas em que o agente responde sozinho')
   const linha = { integration_id: 'i', loja: 'Kia', plataforma: 'shopee', equipe: null, decisoes: 0, acertos: 0, ia_enviou: 1, equipe_enviou: 0, respostas: 4, pct_sozinho: 0.25, tempo_medio_min: 237, pct_no_prazo: 92.4 }
   assert.deepEqual(M.COLUNAS.map((c) => M.textoDaCelula(linha, c.chave)), ['Shopee', 'Kia', '', '25%', '3 h 57 min', '92%', ''])
   // A ordem: Plataforma (pelo nome que aparece) e depois Conta.
@@ -231,6 +243,8 @@ const CONTAS = {
     { integration_id: 'i-amz', loja: 'Atlas', plataforma: 'amazon', equipe: null, ...N({ respostas: 0 }) },
   ],
   total: N({}),
+  // 15/12/2026: as contas com movimento em que o agente não responde sozinho (a API tirou).
+  contas_fora: 9,
 }
 const linhasDe = (html) => [...html.matchAll(/<tr[^>]*data-conta="([^"]+)"[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => [m[1], [...m[2].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1].trim())])
 const totalDe = (html) => [...trecho(html, /<tr[^>]*data-total[^>]*>[\s\S]*?<\/tr>/).matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1].trim())
@@ -266,6 +280,8 @@ async function principal() {
     assert.deepEqual([...trecho(barra, /data-filtro="data"[\s\S]*?<\/select>/).matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((m) => m[1]), ['7 dias', '15 dias', '30 dias', 'Datas específicas'])
     assert.equal(t.estado.escolhaData, '30', 'o padrão é 30 dias')
     assert.match(barra, /data-contador>3 contas</)
+    // 15/12/2026: ao lado do "N contas", discreto, o que a tela conta e quantas ficaram de fora.
+    assert.match(barra, /<span class="text-xs" title="[^"]+" data-so-agente>Só as contas em que o agente responde sozinho · 9 fora<\/span>\s*<span[^>]*data-contador/)
     assert.deepEqual([...trecho(barra, /data-filtro="plataforma"[\s\S]*?<\/select>/).matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map((m) => m[1]), ['Plataforma', 'Amazon', 'ML', 'Shopee'])
     assert.doesNotMatch(barra, /data-campo="de"|Aplicar/, 'De/Até só com "Datas específicas"')
 
@@ -362,12 +378,14 @@ async function principal() {
 
   // ── sem conta com movimento
   {
-    const t = montar({ admin: true, respostas: { '/api/atendimento/metricas/equipes': { ...CONTAS, lojas: [] } } })
+    const t = montar({ admin: true, respostas: { '/api/atendimento/metricas/equipes': { ...CONTAS, lojas: [], contas_fora: 0 } } })
     await t.montar()
     const html = await t.html()
     assert.match(html, /Nenhuma conta com movimento no período\./)
     assert.doesNotMatch(html, /data-total/)
     assert.match(html, /data-contador>0 contas</)
+    // Nenhuma conta de fora: o aviso sem o número.
+    assert.match(html, /data-so-agente>Só as contas em que o agente responde sozinho</)
   }
 
   // ── quem não é admin: só a tabela das contas de sempre, sem chamar a rota de admin
@@ -383,7 +401,7 @@ async function principal() {
     await t.montar()
     assert.deepEqual(t.chamadas, [M.ROTAS.lojas(30)])
     const html = await t.html()
-    assert.doesNotMatch(html, /data-tabela-contas|data-acao="excel"|data-layout|Datas específicas|data-contador/)
+    assert.doesNotMatch(html, /data-tabela-contas|data-acao="excel"|data-layout|Datas específicas|data-contador|data-so-agente/)
     const tabela = trecho(html, /<section[^>]*data-lojas-tempo[\s\S]*?<\/section>/)
     assert.match(tabela, /Esperas[\s\S]*Respondidas[\s\S]*Tempo típico[\s\S]*9 em 10 até[\s\S]*No prazo/)
     assert.ok(tabela.indexOf('Marquezini') < tabela.indexOf('Kia'), 'a pior no prazo primeiro')

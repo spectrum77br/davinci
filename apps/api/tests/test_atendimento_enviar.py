@@ -1075,19 +1075,16 @@ async def test_ia_nao_envia_conversa_atribuida_a_uma_pessoa(
     assert m.status == "enviada"
 
 
-@pytest.mark.parametrize("mudanca", ["reclamacao", "amazon"])
-async def test_ia_nao_envia_com_reclamacao_aberta_nem_na_amazon(
+@pytest.mark.parametrize("mudanca", ["reclamacao"])
+async def test_ia_nao_envia_com_reclamacao_aberta(
     db, make_user, ligado, plataforma, monkeypatch, mudanca
 ):
-    """Cinto do envio (origem IA): reclamação/mediação aberta no ML e a Amazon
-    (resposta do Seller Central invisível) nunca recebem resposta automática.
-    A pessoa continua podendo responder."""
+    """Cinto do envio (origem IA): reclamação/mediação aberta no ML nunca recebe resposta
+    automática. A pessoa continua podendo responder. (A Amazon saiu daqui em 15/12/2026: o
+    agente responde sozinho nela — `constantes.PLATAFORMAS_SEM_AUTO`.)"""
     monkeypatch.setattr(get_settings(), "atendimento_auto_ativo", True)
     conversa, user = await _cenario(db, make_user, modo="auto")
-    if mudanca == "reclamacao":
-        conversa.dados = {"claim_ids": ["5123456789"]}
-    else:
-        conversa.plataforma = "amazon"
+    conversa.dados = {"claim_ids": ["5123456789"]}
     await db.commit()
 
     e = await _recusa(

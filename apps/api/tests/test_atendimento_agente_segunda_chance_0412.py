@@ -178,14 +178,15 @@ async def test_na_sombra_grava_o_que_sairia_e_o_rascunho_de_antes_fica(
     assert len(api.pedidos_agente) == 2 and len(api.pedidos) == 2
 
 
-def test_em_producao_entra_na_sombra_e_nos_testes_fica_desligada():
-    """O padrão do código é a sombra (mede sem mandar nada diferente); o conftest fixa
-    "desligada" para a API de mentira dos outros testes não receber a rodada a mais."""
+def test_em_producao_esta_ligada_e_nos_testes_fica_desligada():
+    """O padrão do código é "ligada" desde 15/12/2026 (entrou na sombra em 04/12: 54 das 182
+    tentativas passariam); o conftest fixa "desligada" para a API de mentira dos outros testes
+    não receber a rodada a mais."""
     import os
 
     from app.config import Settings
 
-    assert Settings.model_fields["atendimento_agente_segunda_chance"].default == "sombra"
+    assert Settings.model_fields["atendimento_agente_segunda_chance"].default == "ligada"
     assert os.environ.get("ATENDIMENTO_AGENTE_SEGUNDA_CHANCE") == "desligada"
 
 

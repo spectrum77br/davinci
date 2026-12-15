@@ -956,7 +956,40 @@ class Settings(BaseSettings):
     # só grava o que sairia em `fatos.agente.segunda_chance`; nada sai diferente) | "ligada".
     # Entra na SOMBRA: mede em produção o que a 2ª chance mandaria, contra o que a equipe mandou,
     # antes de mandar de verdade (os testes fixam "desligada" no conftest).
-    atendimento_agente_segunda_chance: str = "sombra"
+    # 15/12/2026 (o Marco: "meta de 60%"): LIGADA. Em 14 dias de sombra, 51 das 171 tentativas
+    # sairiam (30%), e das lidas contra a resposta da equipe 7 em 8 estavam boas. Voltar à sombra:
+    # ATENDIMENTO_AGENTE_SEGUNDA_CHANCE=sombra.
+    atendimento_agente_segunda_chance: str = "ligada"
+    # A LIBERAÇÃO de 15/12/2026 (o Marco: "tiremos a grande maioria das travas, quase todas, e
+    # fazemos o juiz aceitar tudo quase — temos que chegar a pelo menos 60% de envio automático";
+    # "mesmo se não estiver tão certo, faz aprovar mesmo assim, bem mais flexível"). Medido em 14
+    # dias (2.693 turnos): 41,8% saíam sozinhos; o juiz segurava 15,8%, a ação de pessoa 16,5%, o
+    # assunto fora das listas do canal 8,4%, a devolução ou o chamado aberto 2,5% e outras regras
+    # 4,5%. Com a chave ligada, no automático do agente:
+    #  - a ação de pessoa não segura mais a resposta: ela SAI e a conversa continua marcada para a
+    #    equipe na Caixa Humano com a ação (`contexto.ACOES_QUE_O_SOLTO_SOLTA`) — menos o texto com
+    #    cara de instrução, Procon/Justiça/golpe/ofensa, o arquivo da NF (que tem o caminho dele)
+    #    e o pedido em Ag. cancelamento;
+    #  - das regras da 1ª camada só segura o perigoso (`checagens.DURAS_NO_SOLTO`: Pix e dados
+    #    bancários, resultado prometido, caminho fora da plataforma, dado interno, região
+    #    contrariada, o destino do pedido em Ag. cancelamento, contradizer a equipe, recusa de
+    #    direito, confiança abaixo de 0,50) e o bloqueio do validador; o resto avisa (também o
+    #    que vem na caixa sem o dado, a tela quebrada e a compra nova no defeito — o Marco, na
+    #    mesma tarde: "tire tudo quase, deixe ele passar tudo quase");
+    #  - o "não" do juiz só segura com marca perigosa (nega direito ou garantia, região, fora da
+    #    plataforma, dado interno) ou com dinheiro, ameaça ou tom no motivo — a afirmação sem
+    #    lastro, o "não responde" e o "não liberou" saem com a ressalva (a Revisão do dia mostra
+    #    todas); a promessa de ação da equipe ("vamos verificar e retornamos") também sai, e a
+    #    conversa fica marcada para a pessoa cumprir ("Falta o dado para responder");
+    #  - o assunto fora das listas do canal não segura (a reclamação forte continua de pessoa);
+    #  - a devolução, o chamado e a reclamação abertos não seguram: a resposta sai e a conversa
+    #    continua na Caixa Humano.
+    # As guardas do turno (o cliente escreveu de novo, a pessoa respondeu, a pausa humana, o
+    # gatilho antigo, a conversa fechada, a mediação aberta no ML) não mudam.
+    # O risco aceito (430 rascunhos presos lidos contra a resposta da equipe): do que passa a
+    # sair, perto de metade está bom, um terço é fraco (não resolve) e 1 em 6 está errado.
+    # Voltar ao de antes, sem deploy de código: ATENDIMENTO_AGENTE_SOLTO=false.
+    atendimento_agente_solto: bool = True
     # Conferência do motivo da devolução antes de a disputa sair (16/11/2026, o dono:
     # "será que o painel consegue analisar o real motivo antes de abrir chamado?" e
     # "se não bate, segurar e perguntar"). Usa a chave do agente do atendimento; sem a

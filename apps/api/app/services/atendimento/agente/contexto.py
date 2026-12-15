@@ -241,6 +241,30 @@ ACOES_ETIQUETA = frozenset(
 ACOES_QUE_O_PEDIDO_DO_DADO_SOLTA = frozenset(
     {constantes.ACAO_DADO_INDISPONIVEL, constantes.ACAO_ABRIR_CHAMADO}
 )
+# A LIBERAÇÃO (15/12/2026, o Marco: "tiremos a grande maioria das travas, quase todas"; "mesmo se
+# não estiver tão certo, faz aprovar mesmo assim"). Com `atendimento_agente_solto`, a ação de
+# pessoa não segura a resposta no automático: ela sai e a conversa CONTINUA marcada para a equipe
+# com a ação (o "responde e marca" para todas). Menos estas três: o texto com cara de instrução
+# (golpe), a ameaça jurídica / golpe / ofensa (a resposta ali é de pessoa), o arquivo da NF (o
+# sistema anexa pelo caminho dele, `nf_automatica`) e o pedido em Ag. cancelamento (em 14 dias,
+# de 9 lidos contra a resposta da equipe 3 respondiam como se o pedido fosse seguir; a etiqueta
+# do turno, `ACOES_ETIQUETA`, continua soltando a fala que não toca o destino do pedido).
+ACOES_QUE_O_SOLTO_NAO_SOLTA = frozenset(
+    {
+        constantes.ACAO_INSTRUCAO,
+        constantes.ACAO_JURIDICO_FRAUDE_OFENSA,
+        constantes.ACAO_ENVIAR_ARQUIVO_NF,
+        constantes.ACAO_AG_CANCELAMENTO,
+    }
+)
+ACOES_QUE_O_SOLTO_SOLTA = frozenset(constantes.ACOES_PESSOA) - ACOES_QUE_O_SOLTO_NAO_SOLTA
+
+
+def solto_ativo() -> bool:
+    """A liberação de 15/12/2026 está ligada? (`atendimento_agente_solto`)"""
+    from app.config import get_settings
+
+    return bool(getattr(get_settings(), "atendimento_agente_solto", False))
 
 
 def ordenar_acoes(*listas: Iterable[str | None]) -> list[str]:
@@ -657,6 +681,11 @@ class ContextoAgente:
     # pedido e um vídeo") — o "Falta o dado" fica para DEPOIS do envio: a resposta sai (pelo
     # verificador, como as outras) e a conversa continua marcada para a equipe.
     pede_o_dado: bool = False
+    # A LIBERAÇÃO (15/12/2026, `atendimento_agente_solto`), ligada quando o rascunho nasceu no
+    # automático: as ações de `ACOES_QUE_O_SOLTO_SOLTA` ficam para DEPOIS do envio, só o perigoso
+    # da 1ª camada e do verificador segura, e o assunto fora das listas do canal não prende. O
+    # `para_fatos` grava a marca (`fatos.agente.solto`) e o envio a lê (`ia.solto_no_rascunho`).
+    solto: bool = False
     # Itens 9 e 10 (03/11/2026): as ações de `ACOES_ETIQUETA` que a régua do turno liberou
     # como etiqueta (`acao_pessoa.etiquetas_do_turno`): não travam o envio (`acoes_pessoa`)
     # e ficam para DEPOIS dele (`acoes_pos_envio`). Vazio = como antes.
@@ -771,6 +800,8 @@ class ContextoAgente:
         ctx.aceitar_anuncio(getattr(conversa, "anuncio_id", None))
         ctx.banco_exigido = banco_exigido_para(conversa.plataforma, conversa.canal)
         ctx.regua = regua_vale_para(conversa.plataforma, conversa.canal)
+        # Só no automático: no copiloto e no "Sugerir" nada sai sozinho e a pessoa vê tudo.
+        ctx.solto = modo == constantes.MODO_AUTO and solto_ativo()
         return ctx
 
     # ── tempo ──
@@ -1126,6 +1157,9 @@ class ContextoAgente:
             return True
         if self.pede_o_dado and acao in ACOES_QUE_O_PEDIDO_DO_DADO_SOLTA:
             return True
+        if self.solto and acao in ACOES_QUE_O_SOLTO_SOLTA:
+            # A liberação (15/12/2026): a resposta sai e a conversa continua marcada com a ação.
+            return True
         return (self.responde_e_marca and acao in ACOES_POS_ENVIO) or (
             acao in ACOES_ETIQUETA and acao in self.etiquetas_pos_envio
         )
@@ -1180,6 +1214,12 @@ class ContextoAgente:
             # envio (o registro de antes não muda; a do D1 não liga as isenções da devolução).
             extra["etiquetas_pos_envio"] = etiquetas
             extra["acoes_pos_envio"] = self.acoes_pos_envio
+        if self.solto:
+            # A liberação (15/12/2026): a marca de quando o rascunho nasceu e as ações que ficaram
+            # para depois do envio (a conversa continua marcada com elas). Só quando ligada.
+            extra["solto"] = True
+            if self.acoes_pos_envio:
+                extra["acoes_pos_envio"] = self.acoes_pos_envio
         if self.etiquetas_pos_envio:
             # Revisão de paridade do an0311 (03/11/2026): as etiquetas que a régua do turno
             # LIBEROU (`acao_pessoa.etiquetas_do_turno`, já sem as de depois do modelo) — o

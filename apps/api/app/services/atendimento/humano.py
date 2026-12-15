@@ -850,11 +850,17 @@ def _triar_do_agente(
     # escolheu, por exemplo) continua na Caixa Humano enquanto a marca vale.
     if pos_envio:
         dados = conversa.dados if isinstance(getattr(conversa, "dados", None), dict) else {}
-        da_marca = (dados.get(CHAVE_POS_ENVIO) or {}).get("acoes") or []
+        marca_gravada = dados.get(CHAVE_POS_ENVIO) or {}
+        da_marca = marca_gravada.get("acoes") or []
+        # A liberação (15/12/2026): a resposta saiu com a ação de pessoa para depois — TODA ação
+        # da marca continua aqui (antes, só as etiquetas).
+        da_liberacao = marca_gravada.get("solto") is True
         deixadas = [
             a
             for a in da_marca
-            if isinstance(a, str) and a in acao_pessoa.ACOES_ETIQUETA and a not in acoes
+            if isinstance(a, str)
+            and (a in acao_pessoa.ACOES_ETIQUETA or (da_liberacao and a in ACOES_PESSOA))
+            and a not in acoes
         ]
         if deixadas:
             acoes = [a for a in ACOES_PESSOA if a in {*acoes, *deixadas}]
@@ -1347,7 +1353,12 @@ async def gravar_triagem(
 
 
 async def marcar_pos_envio(
-    session: AsyncSession, conversa: AtendimentoConversa, rascunho: Any, acoes: Sequence[str]
+    session: AsyncSession,
+    conversa: AtendimentoConversa,
+    rascunho: Any,
+    acoes: Sequence[str],
+    *,
+    solto: bool = False,
 ) -> None:
     """D1 (23/10/2026): grava a marca do "responde e marca" depois do envio sozinho (ver
     `CHAVE_POS_ENVIO`). Um UPDATE (jsonb_set: as outras chaves de `dados` ficam), com o
@@ -1355,7 +1366,14 @@ async def marcar_pos_envio(
     Não commita (quem chama, sim). O cálculo da triagem refaz sozinho: o rascunho mexido
     depois dele (`desatualizada_sql`)."""
     c = AtendimentoConversa
-    base = {"acoes": [a for a in acoes if isinstance(a, str)], "rascunho": str(rascunho.id)}
+    base: dict[str, Any] = {
+        "acoes": [a for a in acoes if isinstance(a, str)],
+        "rascunho": str(rascunho.id),
+    }
+    if solto:
+        # A liberação (15/12/2026): toda ação da marca continua na Caixa Humano, não só as
+        # etiquetas (`_triar_do_agente`).
+        base["solto"] = True
     valor = cast(literal(json.dumps(base), Text), JSONB).op("||", return_type=JSONB)(
         func.jsonb_build_object(
             literal_column("'turno'"),

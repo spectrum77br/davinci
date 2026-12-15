@@ -1006,10 +1006,8 @@ def _motivo_ia_sem_vez(conversa: AtendimentoConversa) -> str | None:
     if conversa.plataforma in PLATAFORMAS_ROBO:
         return motivo_seller_center(conversa.plataforma)
     if conversa.plataforma in PLATAFORMAS_SEM_AUTO:
-        return (
-            "Na Amazon a IA não responde sozinha: a resposta dada no Seller Central"
-            " não chega ao DaVinci."
-        )
+        # Hoje só as do robô (o `if` de cima); a Amazon saiu da lista em 15/12/2026.
+        return "Nesta plataforma a IA não responde sozinha."
     return None
 
 

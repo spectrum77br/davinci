@@ -1295,6 +1295,9 @@ async def _conferir_a_proposta(
         pessoa_do_modelo=bool(entrada["precisa_humano"]),
         banco_bateu=bool(ctx.banco_bateu),
         regua=bool(ctx.regua),
+        # A liberação (15/12/2026): só o perigoso da 1ª camada antiga continua duro. O argumento
+        # só vai com ela ligada: desligada, a chamada é a de antes.
+        **({"solto": True} if ctx.solto else {}),
     )
     from app.services.atendimento.agente import confere_banco
 
@@ -1307,6 +1310,8 @@ async def _conferir_a_proposta(
         # 03/12/2026: o fecho de cortesia que segue a resposta da equipe no banco não fica preso
         # pelo chamado aberto (`checagens.DURAS_QUE_O_BANCO_SOLTA`).
         banco=confere_banco.seguiu_a_equipe(ctx),
+        # A liberação (15/12/2026): das pendências só segura a de `checagens.DURAS_NO_SOLTO`.
+        **({"solto": True} if ctx.solto else {}),
     )
     # D3 do dono: a URL entra só aqui, depois de toda a 1ª camada (o verificador vê a lacuna).
     final = checagens.com_os_links_do_anuncio(
@@ -1437,6 +1442,33 @@ def _perigo_no_resto_do_corte(com_ressalva: Any, corte: Corte | None) -> bool:
     if any(verificador.afirmacao_do_pedido(a) for a in afirmacoes):
         return True
     return verificador.perigo_nos_textos(segundo.get("motivos") or [], afirmacoes)
+
+
+def _promessa_sem_marca(conf: Any, ctx: ContextoAgente) -> bool:
+    """A liberação soltou a promessa de ação da equipe (`verificador.PROMETE` na ressalva) e
+    nenhuma ação de pessoa ficou para depois do envio? Então a conversa precisa da marca. PURA."""
+    registro = getattr(conf, "registro", None) or {}
+    ressalvas = registro.get("ressalvas") if isinstance(registro, dict) else None
+    if not isinstance(ressalvas, dict) or not ressalvas.get("na_liberacao"):
+        return False
+    return verificador.PROMETE in (ressalvas.get("problemas") or []) and not ctx.acoes_pos_envio
+
+
+def _perigo_no_corte_para_a_liberacao(corte: Corte | None) -> bool:
+    """A liberação (15/12/2026, `verificador.solta_na_liberacao`) não passa por cima do 2º
+    veredito do corte tentado que não saiu: o do resto do texto, quando achou a marca perigosa
+    (`verificador.MARCAS_QUE_A_LIBERACAO_SEGURA`) ou o perigo no motivo — o texto inteiro tem o
+    mesmo trecho. Sem corte, com o corte que saiu ou com o 2º "não" sem perigo, nada muda. PURA."""
+    if corte is None or corte.saiu:
+        return False
+    segundo = corte.registro.get("verificador") if isinstance(corte.registro, dict) else None
+    if not isinstance(segundo, dict) or segundo.get("ok") is True:
+        return False
+    if set(segundo.get("problemas") or []) & verificador.MARCAS_QUE_A_LIBERACAO_SEGURA:
+        return True
+    return verificador.perigo_nos_textos_da_liberacao(
+        segundo.get("motivos") or [], segundo.get("afirma_sem_lastro") or []
+    )
 
 
 async def _sem_a_frase_sem_lastro(
@@ -2271,6 +2303,21 @@ async def _responder(
         if chance.saiu:
             p, codigos, conf = chance.proposta, chance.codigos, chance.conferencia
             ultima = chance.ultima if chance.ultima is not None else ultima
+    if (
+        conf.codigo
+        and getattr(conf, "solta", None) is not None
+        and not _perigo_no_corte_para_a_liberacao(corte)
+    ):
+        # A liberação (15/12/2026, o Marco: "fazer esses juízes serem MUITO flexíveis"; "mesmo se
+        # não estiver tão certo, faz aprovar mesmo assim"): o "não" do verificador sem marca
+        # perigosa que nada acima soltou nem consertou sai com a ressalva no registro (a Revisão
+        # do dia mostra todas). `ATENDIMENTO_AGENTE_SOLTO=false` volta ao de antes.
+        conf = conf.solta
+        if _promessa_sem_marca(conf, ctx):
+            # "Vamos verificar e retornamos" sai, e a conversa continua com a pessoa (a Caixa
+            # Humano, "Falta o dado para responder"): quem prometeu foi o agente, quem cumpre é
+            # a equipe.
+            ctx.acoes_codigo = [*ctx.acoes_codigo, constantes.ACAO_DADO_INDISPONIVEL]
     final = conf.final
     _guardar_avisos(ctx, final)
     if conf.codigo:

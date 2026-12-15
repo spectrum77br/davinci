@@ -18,7 +18,7 @@ from app.models import UserRole
 from app.routers.atendimento_metricas_equipe import MAX_DIAS, periodo_das_datas
 from app.services.atendimento import constantes, gravar, metricas_equipe
 from tests.test_atendimento_ia import _conversa
-from tests.test_atendimento_metricas_equipe import AGORA, _cenario, _cliente
+from tests.test_atendimento_metricas_equipe import AGORA, _agente_no_auto, _cenario, _cliente
 
 SP = ZoneInfo("America/Sao_Paulo")
 
@@ -60,7 +60,9 @@ def test_cada_conta_leva_as_contas_por_tras_do_tempo_e_do_no_prazo():
 
 
 async def test_a_rota_com_de_e_ate_conta_so_o_periodo(db: AsyncSession, make_user, client, auth_as):
-    await _cenario(db, make_user)
+    _londres, loja_a, loja_b = await _cenario(db, make_user)
+    # 15/12/2026: a rota conta só as contas em que o agente responde sozinho — as duas aqui.
+    await _agente_no_auto(db, loja_a, loja_b)
     admin = await make_user(role=UserRole.ADMIN)
     auth_as(admin)
     hoje = AGORA.astimezone(SP).date()

@@ -18,6 +18,10 @@
 // (a caixinha de cada coluna e o "Filtrar" em TODAS, o padrão da M-721) | Excel (o que está na
 // tela: as linhas filtradas e as colunas visíveis, com a linha do total) | Atualizar e, à direita,
 // "N contas".
+// 15/12/2026, o Marco: "não contar Carrefour e o que não responde automático pelo agente". A API
+// manda só as contas em que o agente responde sozinho (um canal em `auto` com o agente ligado) e
+// `contas_fora`, quantas contas com movimento no período ficaram de fora; a barra diz isso ao lado
+// do "N contas": "Só as contas em que o agente responde sozinho · 9 fora" (sem o número se for 0).
 // QUEM NÃO É ADMIN (as rotas das equipes são só de admin: 403 `admin_only`, a mesma permissão de
 // hoje) continua vendo a tabela das contas do GET /metricas — o tempo de resposta, no escopo dele —
 // com a Data de 7, 15 ou 30 dias. O admin que levar 403 ali (o papel mudou) cai na mesma tabela.
@@ -54,7 +58,9 @@ export type Numeros = {
   vencidas?: number
 }
 export type LinhaConta = Numeros & { integration_id: string; loja: string; plataforma: string | null; equipe: string | null }
-export type MetricasContas = { dias: number; lojas: LinhaConta[]; total: Numeros; de?: string; ate?: string }
+// `contas_fora` (15/12/2026): as contas com movimento no período que a API tirou — nelas o agente
+// não responde sozinho.
+export type MetricasContas = { dias: number; lojas: LinhaConta[]; total: Numeros; de?: string; ate?: string; contas_fora?: number | null }
 export type LojaMetrica = {
   integration_id?: string | null
   conta: string | null
@@ -168,6 +174,15 @@ export function rotuloTotal(n: number): string {
 }
 export function contasTexto(n: number): string {
   return `${n} conta${n === 1 ? '' : 's'}`
+}
+// O aviso ao lado do "N contas" (15/12/2026, o Marco: "não contar Carrefour e o que não responde
+// automático pelo agente"): o que a tela conta e quantas contas ficaram de fora (sem o número
+// quando é 0 ou a API não mandou).
+export const SO_AGENTE = 'Só as contas em que o agente responde sozinho'
+export const SO_AGENTE_DICA = 'A conta com movimento no período em que o agente não responde sozinho fica fora das linhas e do total.'
+export function soAgenteTexto(fora: number | null | undefined): string {
+  const n = Math.floor(Number(fora))
+  return n > 0 ? `${SO_AGENTE} · ${n} fora` : SO_AGENTE
 }
 
 // "AAAA-MM-DD" de verdade (o input date manda assim).
@@ -400,7 +415,11 @@ const lojasTempo = computed(() =>
       <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
         <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> Atualizar
       </button>
-      <span v-if="visaoAdmin" class="ml-auto text-sm text-muted-foreground tabular-nums" data-contador>{{ contasTexto(naTela.length) }}</span>
+      <!-- À direita: o que a tela conta (só as contas do agente no automático) e o "N contas". -->
+      <span v-if="visaoAdmin" class="ml-auto flex flex-wrap items-center justify-end gap-x-3 text-muted-foreground">
+        <span class="text-xs" :title="SO_AGENTE_DICA" data-so-agente>{{ soAgenteTexto(contas?.contas_fora) }}</span>
+        <span class="text-sm tabular-nums" data-contador>{{ contasTexto(naTela.length) }}</span>
+      </span>
     </div>
     <p v-if="problemaData" class="text-xs text-red-600 dark:text-red-400" role="alert" data-erro-datas>{{ problemaData }}</p>
 

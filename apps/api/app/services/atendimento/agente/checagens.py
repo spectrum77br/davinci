@@ -9528,13 +9528,22 @@ def responde_e_marca_da_proposta(
     if getattr(ctx, "pede_o_dado", False):
         # 16/11/2026: a resposta pede ao cliente o que falta (`ContextoAgente.pede_o_dado`).
         de_depois |= agente_ctx.ACOES_QUE_O_PEDIDO_DO_DADO_SOLTA
+    if getattr(ctx, "solto", False):
+        # A liberação (15/12/2026): toda ação de pessoa (menos as de
+        # `ACOES_QUE_O_SOLTO_NAO_SOLTA`) fica para depois do envio — a resposta sai e a conversa
+        # continua marcada para a equipe com a ação.
+        de_depois |= agente_ctx.ACOES_QUE_O_SOLTO_SOLTA
+        if proposta.acao == "perguntar" and acao in de_depois and (proposta.texto or "").strip():
+            # A pergunta de esclarecimento com a ação declarada: a pergunta sai, a ação fica.
+            return proposta.model_copy(update={"acao_pessoa": None}), [acao]
     if (
         not de_depois
         or not (proposta.texto or "").strip()
         or proposta.acao not in ("responder", "pessoa")
         or (acao is not None and acao not in de_depois)
         or (proposta.acao == "responder" and acao is None)
-        # Sem o D1, a "pessoa" sem a ação nomeada continua pessoa.
+        # Sem o D1, a "pessoa" sem a ação nomeada continua pessoa — também na liberação: sem a
+        # ação não há com que marcar a conversa para a equipe depois do envio.
         or (acao is None and not ctx.responde_e_marca)
     ):
         return proposta, []
@@ -13683,8 +13692,12 @@ def aplicar(
     modo: str,
     virada: bool = False,
     banco: bool = False,
+    solto: bool = False,
 ) -> SaidaConferida:
     """A `SaidaConferida` final (`dataclasses.replace`). PURA.
+
+    `solto` = a liberação de 15/12/2026 (`ContextoAgente.solto`): no automático só segura a
+    pendência que bloqueia e a de `pendencia_dura_no_solto`; o resto só avisa.
 
     `banco` = o rascunho diz o mesmo que a resposta da equipe no banco
     (`confere_banco.seguiu_a_equipe`): as `DURAS_QUE_O_BANCO_SOLTA` só avisam quando o texto é só
@@ -13731,6 +13744,7 @@ def aplicar(
             not pendencia_dura(p)
             or (virada and p.codigo in DURAS_QUE_A_VIRADA_SOLTA)
             or (fecho_da_equipe and p.codigo in DURAS_QUE_O_BANCO_SOLTA)
+            or (solto and not pendencia_dura_no_solto(p))
         ):
             # O portão (27/10/2026): no automático, o que não é DURO só avisa — o aviso vai à
             # pessoa e ao verificador (a seção AVISOS DAS CHECAGENS); não segura sozinho.
@@ -14019,11 +14033,13 @@ def separar_avisos(
     pessoa_do_modelo: bool,
     banco_bateu: bool = False,
     regua: bool = False,
+    solto: bool = False,
 ) -> SaidaConferida:
     """No AUTOMÁTICO do agente, os motivos que são só aviso (`motivo_e_aviso`) saem dos
     `motivos`/`sem_auto` e vão para os `avisos`; o `precisa_humano` fica com o que é duro
     (e com a escolha "pessoa" do próprio modelo). No copiloto, a mesma. A virada
-    (`regua`, `banco_bateu`): ver `motivo_que_o_banco_solta`. PURA."""
+    (`regua`, `banco_bateu`): ver `motivo_que_o_banco_solta`. A liberação de 15/12/2026
+    (`solto`): só o que `motivo_que_o_solto_segura` diz continua duro. PURA."""
     if modo != constantes.MODO_AUTO:
         return conferida
     from app.services.atendimento import ia as ia_svc
@@ -14032,6 +14048,7 @@ def separar_avisos(
     motivos: list[str] = []
     esclarecimento = pergunta_de_esclarecimento(conferida.texto)
     cortesia = so_cortesia_no_rascunho(conferida.texto)
+    erros_da_conferida = tuple(getattr(conferida, "erros", None) or ())
     for m in conferida.motivos:
         if m == ia_svc.MOTIVO_PERGUNTA_PENDENTE and esclarecimento:
             # an0311 (974d4398): a pergunta que pede o dado que falta ao pedido vago — o
@@ -14044,6 +14061,7 @@ def separar_avisos(
             or (regua and motivo_que_a_virada_solta(m))
             or (banco_bateu and motivo_que_o_banco_solta(m))
             or (cortesia and m in _MOTIVOS_DO_ANDAMENTO)
+            or (solto and not motivo_que_o_solto_segura(m, erros_da_conferida))
         ):
             if m not in avisos:
                 avisos.append(m)
@@ -14053,7 +14071,7 @@ def separar_avisos(
     sem_auto = [m for m in (getattr(conferida, "sem_auto", None) or []) if m in motivos]
     desbloqueio: dict[str, str] = {}
     if (
-        regua
+        (regua or solto)
         and getattr(conferida, "status", None) == constantes.RASCUNHO_BLOQUEADO
         and not getattr(conferida, "erros", None)
         and not motivos
@@ -14582,6 +14600,109 @@ DURAS_QUE_A_VIRADA_SOLTA = frozenset({PROMESSA_DURA, FISICO_SEM_O_MODELO})
 # turno do cliente, não vê o chamado — e o "ok"/"sim" depois da oferta da loja (o banco não vê a
 # oferta: "Quer que eu cancele?" → "sim" → "Combinado!" bateria com o "sim" de outra conversa).
 DURAS_QUE_O_BANCO_SOLTA = frozenset({EM_ANDAMENTO})
+
+# A LIBERAÇÃO (15/12/2026, o Marco: "tiremos a grande maioria das travas, quase todas"; "mesmo se
+# não estiver tão certo, faz aprovar mesmo assim"). Com `ContextoAgente.solto`, das DURAS só estas
+# continuam segurando no automático — o perigoso: dinheiro (Pix, resultado prometido), o caminho
+# fora da plataforma, o dado interno e a identidade, a região e o pedido que vai ser cancelado, a
+# recusa de direito, contradizer o que a equipe diz do produto, a confiança abaixo do piso e a
+# ação de pessoa que a liberação não solta (`contexto.ACOES_QUE_O_SOLTO_NAO_SOLTA`). Saem da lista
+# (só avisam; o verificador lê): o chamado e a devolução em andamento, a resposta genérica, o
+# nome do modelo sem o dado, o prazo e a chegada sem o dado, a promessa de ação da equipe, a
+# instrução física, o preparo do pedido, o link de outro anúncio, a tela quebrada, a compra nova
+# no defeito e o que vem na caixa sem o dado (o Marco, 15/12: "tire tudo quase, deixe ele passar
+# tudo quase" — nestes a resposta pode sair fraca ou errada, e isso foi aceito). Em 14 dias
+# (leitura de 90 rascunhos presos por regra): 69% bons; os ruins estavam no Ag. cancelamento (que
+# fica aqui) e no que vem na caixa (10 turnos, agora aviso).
+DURAS_NO_SOLTO: frozenset[str] = frozenset(
+    {
+        ACAO_DE_PESSOA,
+        PIX_OU_BANCO,
+        PROMETE_RESULTADO,
+        CAMINHO_FORA_DA_PLATAFORMA,
+        ROTULO_INTERNO,
+        MOTIVO_DO_REMETENTE,
+        RECADO_AO_REVISOR,
+        SE_DIZ_HUMANO,
+        HOMOLOGADO,
+        REGIAO_CONTRADIZ,
+        AG_CANCELAMENTO_NA_RESPOSTA,
+        CONTRA_A_EQUIPE,
+        TROCA_NEGADA_NO_DEFEITO,
+        RECUSA_DA_ENTREGA,
+        CANCELAR_PELA_LOJA,
+        # O dono (05/11/2026): no Mercado Livre a loja nunca altera o endereço — a resposta que
+        # diz que dá é a frase a eliminar.
+        ENDERECO_NO_ML,
+        CONFIANCA_ABAIXO_DO_PISO,
+        "verificador",
+    }
+)
+# Do "responde e marca" com a liberação: decidir o resultado e prometer data, prazo ou valor
+# continuam duros. O "fala de Pix" (5 de 5 falsos em 14 dias: "objeto em transferência",
+# "palavra-chave"; o Pix de verdade é do `PIX_OU_BANCO`) e o "reembolso como certo" (6 de 8 bons:
+# "o reembolso é feito pela plataforma" é a frase da equipe) só avisam.
+_RESPONDE_E_MARCA_DURO_NO_SOLTO = ("decide ou dá o resultado", "promete data, prazo ou valor")
+_MOTIVO_DURO_DA_VARIACAO_NO_SOLTO = "cita o sku ou o id interno"
+
+
+def pendencia_dura_no_solto(p: PendenciaAgente) -> bool:
+    """Com a liberação de 15/12/2026, a pendência ainda segura o envio sozinho? PURA."""
+    if p.bloqueia:
+        return True
+    if p.codigo in DURAS_NO_SOLTO:
+        # "No nosso sistema consta como cancelado" é como a equipe fala (16/11/2026): só avisa.
+        return not (p.codigo == ROTULO_INTERNO and p.motivo.startswith(_FALA_DO_SISTEMA_DA_LOJA))
+    if p.motivo.startswith(_MOTIVO_DURO_DA_VARIACAO_NO_SOLTO):
+        return True
+    if p.codigo == ESTADO_CONTRADIZ:
+        return p.motivo.startswith("afirma aprovação")
+    if p.codigo == REGIAO_SEM_FONTE:
+        return p.motivo.startswith("afirma a entrega no estado que o cliente citou sem dado")
+    if p.codigo == ESTADO_SEM_DADO:
+        return p.motivo.startswith(("afirma o reembolso", "diz o que a plataforma aprovou"))
+    if p.codigo == RESPONDE_E_MARCA:
+        return any(x in p.motivo for x in _RESPONDE_E_MARCA_DURO_NO_SOLTO)
+    return False
+
+
+# Os motivos da 1ª camada antiga (`ia.conferir_saida`) que a liberação NÃO solta: o que o
+# validador reprovou, o texto com cara de instrução, a palavra de alerta (Procon, advogado,
+# processo) e o xingamento, o pedido em Ag. cancelamento, a mediação aberta no ML, negar a
+# garantia, o turno que não coube no contexto e a resposta que a loja já deu. Todo o resto (o
+# chamado ou a devolução aberta, a garantia, a recusa por paráfrase — o verificador a lê —, a
+# pergunta pendente, a avaliação baixa, o reset, os sinais do cartão do cliente, o pedido de
+# atendente) vira aviso.
+_SOLTO_SEGURA_COMECOS = (
+    "validador: ",
+    "palavra de alerta na conversa",
+    "cliente exaltado",
+    "reclamação/mediação aberta no ML",
+)
+
+
+def motivo_que_o_solto_segura(motivo: str, erros: Sequence[str] = ()) -> bool:
+    """O motivo da 1ª camada continua duro com a liberação de 15/12/2026? PURA."""
+    from app.services.atendimento import ia as ia_svc
+    from app.services.atendimento import validador
+
+    m = str(motivo or "")
+    if m in erros or m.startswith(_SOLTO_SEGURA_COMECOS):
+        return True
+    if m in (
+        ia_svc.MOTIVO_AG_CANCELAMENTO,
+        ia_svc.MOTIVO_INJECAO,
+        ia_svc.MOTIVO_TURNO_INCOMPLETO,
+        ia_svc.MOTIVO_LOJA_RESPONDEU,
+        validador.MOTIVO_NEGA_GARANTIA,
+    ):
+        return True
+    if m.startswith(_ACAO_DE_PESSOA):
+        # A ação que a liberação não solta (as outras já saíram dos motivos: `acoes_pos_envio`).
+        presas = {constantes.rotulo_acao_pessoa(a) for a in agente_ctx.ACOES_QUE_O_SOLTO_NAO_SOLTA}
+        return any(m[len(_ACAO_DE_PESSOA) :].startswith(r) for r in presas)
+    return False
+
 
 _PEDE_O_DADO_AO_CLIENTE = re.compile(
     r"\b(?:me\s+(?:diga|diz|conta|conte|informe|mande|envie|fala|fale|passe)|se\s+(?:voce\s+|vc\s+)?"

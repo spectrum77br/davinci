@@ -27,6 +27,10 @@ empresa com as lojas todas, 16/11/2026) não é equipe. Por loja e por equipe, n
   o clique "Não precisa de resposta" — o cartão e a cortesia não abrem, o recibo não fecha, a
   conversa fechada ou bloqueada não fica vencida, e só o chat entra (ver "A espera do
   comprador").
+- 15/12/2026 (o Marco: "não contar Carrefour e o que não responde automático pelo agente"): a
+  aba Métricas conta só as contas em que o agente responde sozinho — um canal em `auto` com o
+  agente ligado (`contas_do_agente_no_auto`, o `so_agente_auto` do `resumo`). A análise do
+  dia segue com as lojas todas.
 
 A ANÁLISE DO DIA: uma vez por dia o modelo do agente lê esses números (ontem e 7 dias), os
 assuntos que mais erram e os motivos curtos do juiz (já sem dado pessoal) e escreve um
@@ -417,6 +421,28 @@ async def numeros_por_loja(
     return dict(saida)
 
 
+async def contas_do_agente_no_auto(session: AsyncSession) -> set[UUID]:
+    """As contas (integrações) em que o agente responde SOZINHO: pelo menos UM canal em modo
+    `auto` com o "Agente (Claude)" ligado (`atendimento_canais.modo` e `.agente`).
+
+    15/12/2026, o Marco: "não contar Carrefour e o que não responde automático pelo agente" na
+    aba Métricas. É o cadastro de AGORA, não o de cada dia do período: o canal que saiu do
+    automático hoje some da conta inteira, e o que entrou hoje vem com os números de antes.
+    """
+    from app.models import AtendimentoCanal
+
+    ids = await session.scalars(
+        select(AtendimentoCanal.integration_id)
+        .where(
+            AtendimentoCanal.integration_id.is_not(None),
+            AtendimentoCanal.modo == constantes.MODO_AUTO,
+            AtendimentoCanal.agente.is_(True),
+        )
+        .distinct()
+    )
+    return set(ids.all())
+
+
 async def resumo(
     session: AsyncSession,
     *,
@@ -425,6 +451,7 @@ async def resumo(
     turnos: Mapping[tuple[UUID | None, str, UUID | None], Mapping[str, Any]] | None = None,
     nomes_das_lojas: Mapping[UUID, str] | None = None,
     desde: datetime | None = None,
+    so_agente_auto: bool = False,
 ) -> dict:
     """As equipes (com as % somadas das lojas delas), "sem equipe" e as lojas todas, no período.
 
@@ -433,6 +460,11 @@ async def resumo(
     Caixa), no lugar do nome da integração. O período vai de `desde` (sem ele, `dias` antes de
     `agora`) até `agora` — nas "Datas específicas" da Métricas (M-729), `agora` é o fim do dia
     escolhido.
+
+    `so_agente_auto` (15/12/2026, o Marco: "não contar Carrefour e o que não responde automático
+    pelo agente"): só as contas de `contas_do_agente_no_auto`, nas linhas E nas somas; e vem a
+    chave `contas_fora` = quantas contas com números no período ficaram de fora. Só a aba
+    Métricas liga; a análise do dia segue com as lojas todas (sem ele, o retorno de sempre).
     """
     from app.models import Integration
 
@@ -446,6 +478,18 @@ async def resumo(
         n.tempos.extend(float(x) for x in t.get("tempos") or [])
         n.no_prazo += int(t.get("no_prazo") or 0)
         n.vencidas += int(t.get("vencidas") or 0)
+    # 15/12/2026 (o Marco, acima): a conta sem canal em auto + agente sai AQUI, com os números
+    # já juntos e antes de qualquer soma — as linhas, as equipes, o "sem equipe" e o total
+    # contam as mesmas contas (o total é a soma das linhas). O que não tem integração (a loja
+    # do robô, o site) sai junto, sem entrar no `contas_fora`: nunca foi linha da tela.
+    no_auto: set[UUID] | None = None
+    contas_fora = 0
+    if so_agente_auto:
+        no_auto = await contas_do_agente_no_auto(session)
+        for i in [i for i in por_loja if i not in no_auto]:
+            del por_loja[i]
+            if i is not None:
+                contas_fora += 1
     times = await equipes(session)
     dono: dict[UUID, str] = {}
     for t in times:
@@ -484,7 +528,9 @@ async def resumo(
         for i in t.integration_ids:
             if i in por_loja:
                 soma.somar(por_loja[i])
-        saida_times.append({"equipe": t.nome, "lojas": len(t.integration_ids), **soma.para_json()})
+        # Com o filtro, as lojas da equipe são só as que a tela conta.
+        dela = t.integration_ids if no_auto is None else t.integration_ids & no_auto
+        saida_times.append({"equipe": t.nome, "lojas": len(dela), **soma.para_json()})
     sem = Numeros()
     sem_lojas = 0
     for i, n in por_loja.items():
@@ -492,13 +538,16 @@ async def resumo(
         if i is not None and i not in dono:
             sem.somar(n)
             sem_lojas += 1
-    return {
+    saida = {
         "dias": dias,
         "equipes": saida_times,
         "sem_equipe": {"lojas": sem_lojas, **sem.para_json()},
         "lojas": lojas,
         "total": total.para_json(),
     }
+    if so_agente_auto:
+        saida["contas_fora"] = contas_fora
+    return saida
 
 
 # ── A análise do dia ────────────────────────────────────────────────────────────

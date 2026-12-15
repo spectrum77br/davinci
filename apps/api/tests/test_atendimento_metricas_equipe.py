@@ -13,9 +13,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AtendimentoAvaliacao, AtendimentoRascunho, UserRole
+from app.models import AtendimentoAvaliacao, AtendimentoCanal, AtendimentoRascunho, UserRole
 from app.models.atendimento import AtendimentoJulgamento
 from app.models.atendimento_lojas_pessoa import AtendimentoLojaPessoa
 from app.services.atendimento import constantes, escopo, gravar, metricas_equipe
@@ -143,7 +144,8 @@ async def test_o_tempo_medio_e_o_no_prazo_vem_dos_turnos(db: AsyncSession, make_
 
 
 async def test_a_rota_das_equipes_traz_o_tempo(db: AsyncSession, make_user, client, auth_as):
-    await _cenario(db, make_user)
+    _londres, loja_a, loja_b = await _cenario(db, make_user)
+    await _agente_no_auto(db, loja_a)
     admin = await make_user(role=UserRole.ADMIN)
     auth_as(admin)
     resp = await client.get("/api/atendimento/metricas/equipes?dias=7")
@@ -152,6 +154,138 @@ async def test_a_rota_das_equipes_traz_o_tempo(db: AsyncSession, make_user, clie
     assert [e["equipe"] for e in corpo["equipes"]] == ["Londres"]
     assert {"sem_equipe", "lojas", "total"} <= set(corpo)
     assert {"pct_sozinho", "tempo_medio_min", "pct_no_prazo", "respostas"} <= set(corpo["total"])
+    # 15/12/2026: a rota liga o filtro — só a conta do agente no automático (a loja A); a
+    # loja B (copiloto) fica de fora das linhas e do total, e vem contada no `contas_fora`.
+    assert [x["integration_id"] for x in corpo["lojas"]] == [str(loja_a.integration_id)]
+    assert str(loja_b.integration_id) not in {x["integration_id"] for x in corpo["lojas"]}
+    assert corpo["contas_fora"] == 1
+    assert (corpo["total"]["respostas"], corpo["total"]["decisoes"]) == (3, 4)
+
+
+# ── Só as contas em que o agente responde sozinho (15/12/2026) ────────────────────
+#
+# O Marco: "não contar Carrefour e o que não responde automático pelo agente". A aba Métricas
+# conta só a conta com pelo menos um canal em `auto` com o agente ligado; a análise do dia
+# (o `resumo` sem o `so_agente_auto`) segue com as lojas todas.
+
+_CONTAGENS = (
+    "decisoes",
+    "acertos",
+    "ia_enviou",
+    "equipe_enviou",
+    "respostas",
+    "fora",
+    "respondidas",
+    "tempo_soma_min",
+    "no_prazo",
+    "vencidas",
+)
+
+
+async def _agente_no_auto(db: AsyncSession, *conversas, modo: str = constantes.MODO_AUTO):
+    """O canal de cada conversa em `modo` com o "Agente (Claude)" ligado."""
+    for conversa in conversas:
+        canal = await db.get(AtendimentoCanal, conversa.canal_id)
+        canal.modo, canal.agente = modo, True
+    await db.commit()
+
+
+async def test_so_as_contas_em_que_o_agente_responde_sozinho(db: AsyncSession, make_user):
+    _londres, loja_a, loja_b = await _cenario(db, make_user)
+    # A loja A (Londres): o chat em auto com o agente — entra. A loja B fica em copiloto.
+    await _agente_no_auto(db, loja_a)
+    # Auto SEM o agente (o legado manda sozinho): não é o agente respondendo — sai.
+    so_auto = await _conversa(db, make_user, externo_id="c1", modo=constantes.MODO_AUTO)
+    await _envio(db, so_auto, constantes.ORIGEM_IA, "ia1")
+    # O agente ligado, mas o canal só observando (o Carrefour de hoje) — sai.
+    observa = await _conversa(db, make_user, externo_id="d1", modo=constantes.MODO_OBSERVAR)
+    await _agente_no_auto(db, observa, modo=constantes.MODO_OBSERVAR)
+    await _envio(db, observa, constantes.ORIGEM_HUMANO, "eq1")
+    # Basta UM canal: o chat observando e outro canal da mesma conta em auto com o agente.
+    dois = await _conversa(db, make_user, externo_id="e1", modo=constantes.MODO_OBSERVAR)
+    db.add(
+        AtendimentoCanal(
+            integration_id=dois.integration_id,
+            plataforma="shopee",
+            canal="pergunta",
+            modo=constantes.MODO_AUTO,
+            agente=True,
+        )
+    )
+    await db.commit()
+    await _envio(db, dois, constantes.ORIGEM_IA, "ia1")
+    await _envio(db, dois, constantes.ORIGEM_HUMANO, "eq1")
+    # A decisão sem integração (a loja do robô, o site): hoje soma no total; com o filtro, sai.
+    await _julgamento(db, loja_a, "igual")
+    solta = (
+        await db.scalars(
+            select(AtendimentoJulgamento).order_by(AtendimentoJulgamento.id.desc()).limit(1)
+        )
+    ).one()
+    solta.integration_id = None
+    await db.commit()
+    turnos = {
+        (loja_a.integration_id, "shopee", None): {
+            "tempos": [10.0, 50.0],
+            "no_prazo": 1,
+            "vencidas": 1,
+        },
+        (loja_b.integration_id, "shopee", None): {"tempos": [6.0], "no_prazo": 1, "vencidas": 0},
+        (dois.integration_id, "shopee", None): {"tempos": [4.0], "no_prazo": 1, "vencidas": 0},
+        (None, "temu", uuid4()): {"tempos": [999.0], "no_prazo": 0, "vencidas": 0},
+    }
+
+    r = await metricas_equipe.resumo(db, dias=7, agora=AGORA, turnos=turnos, so_agente_auto=True)
+
+    lojas = {x["integration_id"]: x for x in r["lojas"]}
+    assert set(lojas) == {str(loja_a.integration_id), str(dois.integration_id)}
+    # As três que tinham números e saíram: a copiloto, a auto sem agente e a que só observa.
+    assert r["contas_fora"] == 3
+    # O total é a soma das linhas que sobraram (a decisão sem integração não entra).
+    for chave in _CONTAGENS:
+        assert r["total"][chave] == sum(x[chave] for x in r["lojas"]), chave
+    assert (r["total"]["decisoes"], r["total"]["acertos"]) == (4, 3)
+    # A: 3 respostas (1 da IA); a de dois canais: 2 (1 da IA).
+    assert (r["total"]["respostas"], r["total"]["ia_enviou"]) == (5, 2)
+    assert r["total"]["pct_sozinho"] == 0.4
+    assert (r["total"]["respondidas"], r["total"]["tempo_soma_min"]) == (3, 64.0)
+    # As equipes e o "sem equipe" contam as mesmas contas.
+    (equipe,) = r["equipes"]
+    assert (equipe["equipe"], equipe["lojas"], equipe["respostas"]) == ("Londres", 1, 3)
+    assert (r["sem_equipe"]["lojas"], r["sem_equipe"]["respostas"]) == (1, 2)
+    for chave in _CONTAGENS:
+        assert r["total"][chave] == equipe[chave] + r["sem_equipe"][chave], chave
+
+
+async def test_sem_o_filtro_o_resumo_e_o_de_sempre(db: AsyncSession, make_user):
+    _londres, loja_a, loja_b = await _cenario(db, make_user)
+    await _agente_no_auto(db, loja_a)
+    r = await metricas_equipe.resumo(db, dias=7, agora=AGORA)
+    # As mesmas chaves, na mesma ordem, e nada do `contas_fora`.
+    assert list(r) == ["dias", "equipes", "sem_equipe", "lojas", "total"]
+    assert r == await metricas_equipe.resumo(db, dias=7, agora=AGORA, so_agente_auto=False)
+    # As lojas todas, com ou sem o agente no automático (os números do primeiro teste).
+    assert {x["integration_id"] for x in r["lojas"]} == {
+        str(loja_a.integration_id),
+        str(loja_b.integration_id),
+    }
+    assert (r["equipes"][0]["lojas"], r["sem_equipe"]["lojas"]) == (1, 1)
+    assert (r["total"]["decisoes"], r["total"]["acertos"], r["total"]["respostas"]) == (5, 3, 4)
+    # A análise do dia não liga o filtro: a loja B (copiloto) continua na conta.
+    dados = await metricas_equipe.dados_da_analise(db, agora=AGORA)
+    assert dados["semana"]["total"] == r["total"]
+    assert dados["semana"]["equipes"] == r["equipes"]
+
+
+async def test_sem_conta_do_agente_no_automatico_a_tela_fica_vazia(db: AsyncSession, make_user):
+    await _cenario(db, make_user)
+    r = await metricas_equipe.resumo(db, dias=7, agora=AGORA, so_agente_auto=True)
+    assert r["lojas"] == [] and r["contas_fora"] == 2
+    assert (r["total"]["respostas"], r["total"]["decisoes"]) == (0, 0)
+    assert r["total"]["pct_sozinho"] is None
+    # A equipe continua na lista, sem loja que a tela conte.
+    assert [(e["equipe"], e["lojas"], e["respostas"]) for e in r["equipes"]] == [("Londres", 0, 0)]
+    assert r["sem_equipe"]["lojas"] == 0
 
 
 class _ClienteFalso:
