@@ -62,7 +62,7 @@ O_QUE_FALTA = {
     "sem_campo": "não achei uma caixa de login em que eu possa digitar (ver `aviso`): uma pessoa faz o login; mostrar esta saída a quem cuida da ferramenta",
     "usuario_nao_cabe": "o login do cadastro da loja não é do tipo que a página pede (ver `usuario_pede` e `cadastro_tem`): conferir o campo de login na tela Lojas do DaVinci; uma pessoa faz o login",
     "host_fora": "a página de login está em um endereço fora da lista: mostrar o `host` a quem cuida da ferramenta",
-    "nao_sei": "preenchi e a loja não saiu do login nem disse por quê: olhar a foto",
+    "nao_sei": "preenchi e não deu para ler se a loja entrou: olhar a foto e o endereço (fora do login = entrou)",
     "ja_tentou_hoje": "já houve uma tentativa hoje nesta loja: só amanhã, ou uma pessoa faz o login",
 }
 

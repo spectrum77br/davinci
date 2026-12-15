@@ -51,6 +51,18 @@ const hostDe = (u) => {
     return "";
   }
 };
+// Saiu do login? Sem caixa de senha e fora de endereço de login. Se sobrou UMA caixa de texto,
+// só vale quando a página é outra: a lista de devoluções da Temu tem uma caixa de busca, que a
+// leitura toma por "usuário" (15/12/2026, 10:40: a Barbosa entrou e a resposta foi "nao_sei").
+const caminho = (u) => {
+  try {
+    const x = new URL(u);
+    return x.host + x.pathname;
+  } catch {
+    return String(u);
+  }
+};
+const saiuDoLogin = (s, deOnde) => !s.senha && !s.naLogin && (!s.usuario || caminho(s.endereco) !== deOnde);
 const hostServe = (host, lista) => (lista || []).some((s) => host === s || host.endsWith(`.${s}`));
 
 // Roda NA PÁGINA. Cópia do `captchaNaPagina` do tela.mjs da IA de Chamado (manter igual).
@@ -525,6 +537,7 @@ try {
       else if (!hostServe(e.host, dados.hosts)) await sair("host_fora", { passo: "antes da senha" });
       else {
         digitouSenha = true;
+        const deOnde = caminho(page.url());
         await digitar(page, e.quadro, "senha", dados.senha);
         await page.keyboard.press("Enter");
         // Espera a loja responder: até 25 s, olhando de segundo em segundo. "Entrou" só vale
@@ -547,7 +560,7 @@ try {
             if (await e.quadro.evaluate(botaoDeEnviar, "senha").catch(() => false)) await clicarMarcado(page, e.quadro, "enviar");
             continue;
           }
-          fora = !s.senha && !s.usuario && !s.naLogin ? fora + 1 : 0;
+          fora = saiuDoLogin(s, deOnde) ? fora + 1 : 0;
           if (fora >= 3) {
             resultado = "entrou";
             break;
