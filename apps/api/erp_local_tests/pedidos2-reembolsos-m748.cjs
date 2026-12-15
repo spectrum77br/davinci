@@ -63,7 +63,7 @@ async function setup(opts={}){
    const numero=u.searchParams.get('numero'),itens=r.itens.filter(i=>i.pedido===numero);
    if(r.doPedido[numero]===403)return resposta(403,{detail:{code:'pedido_de_outra_equipe',mensagem:'Este pedido é de uma loja de outra equipe.'}});
    if(r.doPedido[numero]===404)return resposta(404,{detail:{code:'pedido_nao_encontrado',mensagem:'Pedido não encontrado: confira o número.'}});
-   return resposta(200,{pedido:{numero:'310854',pedido:numero,conta:'marquezini',plataforma:'Mercado Livre',recebe_de:r.doPedido.recebe_de===undefined?'Mercado Livre':r.doPedido.recebe_de,comprador:r.doPedido.comprador??null,data:'2026-11-27'},centros:r.doPedido.centros||[{id:'c-mala',nome:'Mala'}],situacoes:SITUACOES,itens,soma:Math.round(itens.reduce((n,i)=>n+(i.valor||0),0)*100)/100,...(opts.pode||{})});
+   return resposta(200,{pedido:{numero:'310854',pedido:numero,conta:'marquezini',plataforma:'Mercado Livre',recebe_de:r.doPedido.recebe_de===undefined?'Mercado Livre':r.doPedido.recebe_de,documento_do_cliente:r.doPedido.documento_do_cliente??null,data:'2026-11-27'},centros:r.doPedido.centros||[{id:'c-mala',nome:'Mala'}],situacoes:SITUACOES,itens,soma:Math.round(itens.reduce((n,i)=>n+(i.valor||0),0)*100)/100,...(opts.pode||{})});
   }
   if(p===ROTA&&method==='POST'){
    if(r.incluir)return resposta(...r.incluir);
@@ -451,70 +451,65 @@ test('15/12: whoever has the account also picks a supplier of the registry in th
  assert.equal(e.campo(k,'agente').options.length,3);assert.equal(e.campo(k,'valor'),valor,'o mesmo campo');assert.equal(d.activeElement,valor);
 });
 
-test('15/12: the client of the order already comes as who receives, name and CPF (Eduardo: "se poder ja ir o cpf automatico eu agradeço") — it goes with only the key typed, does not hold a value to receive, comes back after each one, and another person has to change both',async()=>{
+test('15/12: the CPF of the client of the order already comes and the name is typed (Eduardo: "deixa para colocar o nome, e o cpf já vem automático") — it does not hold a value to receive, comes back after each one, another person takes its place, and a key that is the CPF of someone else is warned once',async()=>{
  const e=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},novoId:NOVO_ID}),d=e.d;
- e.r.doPedido.comprador={nome:'Cliente Exemplo da Silva',documento:'52998224725'};
+ e.r.doPedido.documento_do_cliente='52998224725';
  const j=await e.pelaLista('2000016301250687'),n=()=>e.calls(ROTA,'POST').length;
  const quem=()=>['nome','documento','chave_pix'].map(k=>e.campo(j,k)?.value);
- // O cursor no campo com tudo marcado: digitar troca, não cola no que já estava.
- const marcado=k=>{const el=e.campo(j,k);assert.equal(d.activeElement,el);assert.deepEqual([el.selectionStart,el.selectionEnd],[0,el.value.length]);};
- assert.deepEqual(quem(),['Cliente Exemplo da Silva','529.982.247-25','']);
- assert.equal(e.campo(j,'nome').parentElement.querySelector('small').textContent,'Vêm do pedido: confira se são da mesma pessoa. Se for outra, troque os dois.');
- await e.poe(j,'valor','-38,44');await e.poe(j,'observacoes','faltou um item');await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Chave PIX.');
- await e.poe(j,'chave_pix','11900000000');await e.ir(j);assert.equal(n(),1);
+ assert.deepEqual(quem(),['','529.982.247-25','']);
+ assert.equal(e.campo(j,'nome').parentElement.querySelector('small').textContent,'O CPF é o do cliente do pedido. Se quem recebe é outra pessoa, troque.');
+ await e.poe(j,'valor','-38,44');await e.poe(j,'observacoes','faltou um item');await e.ir(j);assert.equal(e.erro(j),'Falta preencher: Nome de quem recebe, Chave PIX.');
+ await e.poe(j,'nome','Cliente Exemplo');await e.poe(j,'chave_pix','11900000000');await e.ir(j);assert.equal(n(),1);
  const b=e.calls(ROTA,'POST')[0].body;assert.equal(b.valor,'-38,44');
- assert.deepEqual(b.conta,{vencimento:e.w.__pr.hoje(),fornecedor_novo:'Cliente Exemplo da Silva',pagamento:{tipo_pessoa:'PF',documento:'529.982.247-25',forma_pagamento:'pix',chave_pix:'11900000000'}});
- assert.deepEqual(quem(),['Cliente Exemplo da Silva','529.982.247-25',''],'o próximo também já vem');
- // A receber: o que o DaVinci preencheu não prende; a chave digitada, sim.
+ assert.deepEqual(b.conta,{vencimento:e.w.__pr.hoje(),fornecedor_novo:'Cliente Exemplo',pagamento:{tipo_pessoa:'PF',documento:'529.982.247-25',forma_pagamento:'pix',chave_pix:'11900000000'}});
+ assert.deepEqual(quem(),['','529.982.247-25',''],'o próximo também já vem com o CPF');
+ // A receber: o CPF que o DaVinci pôs não prende; o que a pessoa digitou, sim (o nome, a chave ou outro CPF).
  await e.poe(j,'valor','50');assert.ok(j.querySelector('[data-pr-recebe]'));assert.equal(e.campo(j,'nome'),null);
  await e.poe(j,'observacoes','x');await e.ir(j);assert.equal(n(),2);assert.deepEqual(Object.keys(e.calls(ROTA,'POST')[1].body.conta),['vencimento']);
- await e.poe(j,'chave_pix','a@exemplo.com');await e.poe(j,'observacoes','x');await e.poe(j,'valor','50');await e.ir(j);assert.equal(n(),2);assert.match(e.erro(j),/^O valor está sem o menos/);
- // Outra pessoa: trocar só um dos dois é avisado uma vez; trocados os dois, vai direto.
- await e.poe(j,'valor','-50');await e.poe(j,'nome','Maria Exemplo');await e.ir(j);assert.equal(n(),2);
- assert.equal(e.erro(j),'Você trocou o nome, mas o CPF ou CNPJ ainda é o do pedido. Se é isso mesmo, clique em Incluir de novo.');marcado('documento');
- await e.poe(j,'documento','111.444.777-35');await e.ir(j);assert.equal(n(),3);
- assert.deepEqual([e.calls(ROTA,'POST')[2].body.conta.fornecedor_novo,e.calls(ROTA,'POST')[2].body.conta.pagamento.documento],['Maria Exemplo','111.444.777-35']);
- const resto=async o=>{await e.poe(j,'valor','-50');await e.poe(j,'observacoes','x');await e.poe(j,'chave_pix','k');for(const [k,v] of Object.entries(o))await e.poe(j,k,v);await e.ir(j);};
- await resto({documento:'11144477735'});assert.equal(n(),3);assert.match(e.erro(j),/^Você trocou o CPF ou CNPJ, mas o nome ainda é o do pedido\./);marcado('nome');
- await e.ir(j);assert.equal(n(),4,'de novo: vai');
- // O nome encurtado, sem acento ou completado, e o CPF sem pontos, são a mesma pessoa.
- let foram=4;
- for(const nome of ['CLIENTE Exemplo','Cliente Silva','cliente  exémplo da silva','Cliente Exemplo da Silva Souza']){await resto({nome,documento:'52998224725'});assert.equal(n(),++foram,nome);}
- // Só o primeiro nome igual é outra pessoa: com o CPF do pedido, avisa; com o CPF dela, vai direto.
- await resto({nome:'Cliente Souza Lima'});assert.equal(n(),foram);assert.match(e.erro(j),/^Você trocou o nome, mas/);
- await e.poe(j,'documento','111.444.777-35');await e.ir(j);assert.equal(n(),++foram);
- // A chave PIX que é o CPF ou o CNPJ de outra pessoa: avisa uma vez. O CPF do próprio cliente, o celular e o resto, não.
- for(const chave of ['111.444.777-35','11144477735','11.222.333/0001-81']){
-  await resto({chave_pix:chave});assert.equal(n(),foram,chave);assert.equal(e.erro(j),'A chave PIX parece o CPF ou CNPJ de outra pessoa. Se é isso mesmo, clique em Incluir de novo.');marcado('chave_pix');
+ for(const [k,v] of [['nome','Maria'],['chave_pix','a@exemplo.com'],['documento','111.444.777-35']]){
+  const antes=e.campo(j,k).value;await e.poe(j,k,v);await e.poe(j,'observacoes','x');await e.poe(j,'valor','50');await e.ir(j);assert.equal(n(),2,k);assert.match(e.erro(j),/^O valor está sem o menos/);
+  await e.poe(j,'valor','');await e.poe(j,k,antes);
+ }
+ // Outra pessoa: troca o CPF e vai; e vai como pessoa jurídica com um CNPJ.
+ const manda=async o=>{for(const [k,v] of Object.entries({valor:'-50',observacoes:'x',nome:'Cliente Exemplo',chave_pix:'k',...o}))await e.poe(j,k,v);await e.ir(j);};
+ await manda({nome:'Maria Exemplo',documento:'111.444.777-35'});assert.equal(n(),3);assert.deepEqual([e.calls(ROTA,'POST')[2].body.conta.fornecedor_novo,e.calls(ROTA,'POST')[2].body.conta.pagamento.documento],['Maria Exemplo','111.444.777-35']);
+ // A chave PIX que é o CPF ou o CNPJ de outra pessoa: avisa uma vez, com a chave toda marcada (digitar troca, não cola).
+ let foram=3;
+ for(const chave of ['111.444.777-35','11.222.333/0001-81']){
+  await manda({chave_pix:chave});assert.equal(n(),foram,chave);assert.equal(e.erro(j),'A chave PIX parece o CPF ou CNPJ de outra pessoa. Se é isso mesmo, clique em Incluir de novo.');
+  const el=e.campo(j,'chave_pix');assert.equal(d.activeElement,el);assert.deepEqual([el.selectionStart,el.selectionEnd],[0,el.value.length]);
   await e.ir(j);assert.equal(n(),++foram);
  }
- for(const chave of ['529.982.247-25','11900000000','11111111111','c@exemplo.com']){await resto({chave_pix:chave});assert.equal(n(),++foram,chave);}
- // O duplo clique e o Enter segurado não confirmam o aviso sem dar tempo de ler; confirmado um par, outro avisa de novo.
- await resto({nome:'Maria Exemplo'});foram=n();
- await e.poe(j,'nome','Joana Exemplo');await e.dupla(j);assert.equal(n(),foram,'duplo clique');assert.match(e.erro(j),/^Você trocou o nome, mas/);
+ // O CPF do próprio cliente, o celular, o resto, outro CPF digitado em quem recebe, e o banco: nada a avisar.
+ for(const chave of ['529.982.247-25','52998224725','11900000000','22222222222','c@exemplo.com']){await manda({chave_pix:chave});assert.equal(n(),++foram,chave);}
+ await manda({documento:'123.456.789-09',chave_pix:'935.411.347-80'});assert.equal(n(),++foram,'a pessoa já trocou o CPF');
+ // O duplo clique e o Enter segurado não confirmam o aviso sem dar tempo de ler; confirmada uma chave, outra avisa de novo.
+ for(const [k,v] of [['valor','-50'],['observacoes','x'],['nome','Cliente Exemplo'],['chave_pix','935.411.347-80']])await e.poe(j,k,v);
+ await e.dupla(j);assert.equal(n(),foram,'duplo clique');assert.match(e.erro(j),/^A chave PIX parece/);
  const enter=async(repeat,ms)=>{await e.passa(ms);e.campo(j,'chave_pix').dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Enter',repeat,bubbles:true,cancelable:true}));await settle();};
  await enter(true,5000);assert.equal(n(),foram,'Enter segurado, por mais tempo que fique');
- await e.ir(j);assert.equal(n(),++foram);
+ await enter(false,1000);assert.equal(n(),++foram);
  // Um CNPJ vem com a pontuação dele, e vai como pessoa jurídica.
- await e.click(j.querySelector('[data-pr-cancelar]'));e.r.doPedido.comprador={nome:'Loja Exemplo',documento:'11222333000181'};
+ await e.click(j.querySelector('[data-pr-cancelar]'));e.r.doPedido.documento_do_cliente='11222333000181';
  const k=await e.pelaLista('2000016301250687');assert.equal(e.campo(k,'documento').value,'11.222.333/0001-81');
- for(const [c,v] of [['valor','-50'],['observacoes','x'],['chave_pix','k']])await e.poe(k,c,v);
+ for(const [c,v] of [['valor','-50'],['observacoes','x'],['nome','Loja Exemplo'],['chave_pix','k']])await e.poe(k,c,v);
  await e.ir(k);assert.equal(e.calls(ROTA,'POST').at(-1).body.conta.pagamento.tipo_pessoa,'PJ');
 });
 
-test('15/12: with the registry, a supplier takes the place of the client of the order, and going back to typing brings the client again',async()=>{
- const e=await setup();e.r.doPedido.comprador={nome:'Cliente Exemplo',documento:'52998224725'};
+test('15/12: with the registry, a supplier takes the place of the CPF of the client, and going back to typing brings it again',async()=>{
+ const e=await setup();e.r.doPedido.documento_do_cliente='52998224725';
  await e.entrar();await e.click('[data-pr-pedido="2000016301250687"]');const j=e.janela('pr-pedido');
- assert.equal(e.campo(j,'nome').value,'Cliente Exemplo');
+ const quem=()=>['nome','documento','chave_pix'].map(k=>e.campo(j,k)?.value);
+ assert.deepEqual(quem(),['','529.982.247-25','']);
  await e.poe(j,'agente','f-2');assert.equal(e.campo(j,'nome'),null);assert.equal(e.campo(j,'documento').value,'','o CPF do cliente não vai no cadastro de outro');
- await e.poe(j,'agente','');assert.deepEqual(['nome','documento'].map(k=>e.campo(j,k).value),['Cliente Exemplo','529.982.247-25']);
- // O que a pessoa digitou volta no lugar do cliente; a chave, não (podia ser do outro).
+ await e.poe(j,'agente','');assert.deepEqual(quem(),['','529.982.247-25','']);
+ // O que a pessoa digitou volta; a chave, não (podia ser do outro).
  await e.poe(j,'nome','Joana Outra');await e.poe(j,'documento','111.444.777-35');await e.poe(j,'chave_pix','k');
- await e.poe(j,'agente','f-1');await e.poe(j,'agente','f-2');await e.poe(j,'agente','');assert.deepEqual(['nome','documento','chave_pix'].map(k=>e.campo(j,k).value),['Joana Outra','111.444.777-35','']);
- // O fornecedor sem dados, completado com o CPF do próprio cliente: nada a avisar.
+ await e.poe(j,'agente','f-1');await e.poe(j,'agente','f-2');await e.poe(j,'agente','');assert.deepEqual(quem(),['Joana Outra','111.444.777-35','']);
+ // O fornecedor sem dados, completado com o CPF do próprio cliente e a chave de outro CPF: nada a avisar.
  await e.poe(j,'agente','f-2');for(const [k,v] of [['valor','-80'],['observacoes','x'],['documento','529.982.247-25'],['chave_pix','111.444.777-35']])await e.poe(j,k,v);
  await e.ir(j);assert.equal(e.calls(ROTA,'POST').at(-1).body.conta.agente_id,'f-2');
- assert.equal(e.campo(j,'nome').value,'Cliente Exemplo','depois de incluir, o cliente do pedido');
+ assert.deepEqual(quem(),['','529.982.247-25',''],'depois de incluir, o CPF do cliente');
  await e.poe(j,'agente','f-1');await e.poe(j,'valor','-80');await e.poe(j,'observacoes','x');await e.ir(j);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body.conta,{vencimento:e.w.__pr.hoje(),agente_id:'f-1'});
  // O CPF que já é de outro fornecedor também leva o cursor ao campo.
@@ -523,8 +518,8 @@ test('15/12: with the registry, a supplier takes the place of the client of the 
  assert.equal(e.d.activeElement,e.campo(j,'documento'));
 });
 
-test('15/12: what the person typed is never replaced by the client of the order — another line reversed, the step and back, a send without an answer; a key alone does not bring the client next to it; an order without the client stays blank and says nothing',async()=>{
- const e=await setup({itens:[item('r1',{centro:'Mala',pedido:'2000016301250687',valor:-10}),item('r9',{centro:'Mala',pedido:'2000016301250687',valor:-20})]});e.r.doPedido.comprador={nome:'Cliente Exemplo',documento:'52998224725'};
+test('15/12: what the person typed is never replaced by the CPF of the client — the window read again, the step and back, another line reversed, a send without an answer; a name or a key alone does not bring the CPF next to it; an order without it stays blank and says nothing',async()=>{
+ const e=await setup({itens:[item('r1',{centro:'Mala',pedido:'2000016301250687',valor:-10}),item('r9',{centro:'Mala',pedido:'2000016301250687',valor:-20})]});e.r.doPedido.documento_do_cliente='52998224725';
  await e.entrar();await e.click('[data-pr-pedido="2000016301250687"]');const j=e.janela('pr-pedido');
  const quem=()=>['nome','documento','chave_pix'].map(k=>e.campo(j,k)?.value),joana=['Joana Outra','111.444.777-35','j@exemplo.com'];
  const rele=async()=>{await e.w.__pr.janela().depois();await settle();};
@@ -535,18 +530,16 @@ test('15/12: what the person typed is never replaced by the client of the order 
  // O envio sem resposta: a lista é relida e o digitado fica.
  await e.poe(j,'valor','-5');await e.poe(j,'observacoes','x');const real=e.w.fetch;e.w.fetch=async(u,o)=>{if(o?.method==='POST')throw new Error('rede');return real(u,o);};
  await e.ir(j);e.w.fetch=real;assert.match(e.erro(j),/^Pode ter sido gravado/);assert.deepEqual(quem(),joana,'sem resposta');
- await poe(['','','j@exemplo.com']);await rele();assert.deepEqual(quem(),['','','j@exemplo.com'],'a chave de outra pessoa não ganha o nome do cliente');
- await poe(['Joana Outra','','']);await rele();assert.deepEqual(quem(),['Joana Outra','','']);
- await poe(['','111.444.777-35','']);await rele();assert.deepEqual(quem(),['','111.444.777-35','']);
- // O fornecedor escolhido saiu do cadastro: volta o cliente do pedido; com a chave já digitada, não.
- for(const [chave,nome] of [['','Cliente Exemplo'],['k','']]){
+ for(const so of [['','','j@exemplo.com'],['Joana Outra','',''],['','111.444.777-35','']]){await poe(so);await rele();assert.deepEqual(quem(),so,'o CPF do cliente não entra ao lado do digitado');}
+ // O fornecedor escolhido saiu do cadastro: volta o CPF do cliente; com a chave já digitada, não.
+ for(const [chave,documento] of [['','529.982.247-25'],['k','']]){
   await e.poe(j,'agente','');await poe(['','','']);await e.poe(j,'agente','f-2');if(chave)await e.poe(j,'chave_pix',chave);
   const todos=e.r.fornecedores;e.r.fornecedores=todos.filter(f=>f.id!=='f-2');e.w.__pr.janela().lendoFornecedores=null;await rele();
-  assert.equal(e.campo(j,'agente').value,'');assert.equal(e.campo(j,'nome').value,nome,`chave "${chave}"`);
+  assert.equal(e.campo(j,'agente').value,'');assert.equal(e.campo(j,'documento').value,documento,`chave "${chave}"`);
   e.r.fornecedores=todos;e.w.__pr.janela().lendoFornecedores=null;await rele();
  }
- await e.click(j.querySelector('[data-pr-cancelar]'));e.r.doPedido.comprador=null;await e.click('[data-pr-pedido="2000016301250687"]');
- const k=e.janela('pr-pedido');assert.equal(e.campo(k,'nome').value,'');assert.equal(e.campo(k,'nome').parentElement.querySelector('small'),null);
+ await e.click(j.querySelector('[data-pr-cancelar]'));e.r.doPedido.documento_do_cliente=null;await e.click('[data-pr-pedido="2000016301250687"]');
+ const k=e.janela('pr-pedido');assert.equal(e.campo(k,'documento').value,'');assert.equal(e.campo(k,'nome').parentElement.querySelector('small'),null);
 });
 
 // ─── A revisão de 15/12/2026 ─────────────────────────────────────────────────────────────────────

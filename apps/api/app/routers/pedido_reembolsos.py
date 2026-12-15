@@ -205,7 +205,7 @@ async def do_pedido(
     plataforma = regras.plataforma_de(pedido.marketplace, None, pedido.apelido)
     cliente = await regras.cliente_da_plataforma(session, plataforma)
     pode = _pode(user)
-    # Quem recebe, já preenchido: o CPF só vai para quem pode incluir e vê o Cliente em Pedidos.
+    # O CPF já preenchido: só vai para quem pode incluir e vê o Cliente em Pedidos.
     ve_o_cliente = pode["pode_editar"] and "cliente" not in acesso_colunas.ocultas(user, "pedidos")
     return {
         "pedido": {
@@ -216,7 +216,9 @@ async def do_pedido(
             # De quem é a conta a RECEBER deste pedido; null = a plataforma não tem um Cliente no
             # cadastro e o reembolso positivo entra sem conta.
             "recebe_de": cliente.nome if cliente is not None else None,
-            "comprador": await regras.comprador(session, pedido) if ve_o_cliente else None,
+            "documento_do_cliente": (
+                await regras.documento_do_cliente(session, pedido) if ve_o_cliente else None
+            ),
             "data": regras._dia(pedido.data),
         },
         "centros": [{"id": str(c.id), "nome": c.nome} for c in centros],

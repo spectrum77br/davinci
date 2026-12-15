@@ -394,29 +394,22 @@ async def achar_pedido(session: AsyncSession, numero: str) -> Pedido | None:
     return (await pedidos_por_numero(session, [do_sistema])).get(do_sistema)
 
 
-async def comprador(session: AsyncSession, pedido: Pedido) -> dict[str, str] | None:
-    """O nome e o CPF/CNPJ do cliente do pedido, para o formulário já vir preenchido (Eduardo,
-    15/12/2026: "se poder ja ir o cpf automatico eu agradeço"). Sem um documento que vale, nada: o
-    nome sozinho faria par com o CPF de outra pessoa. O número do sistema pode se repetir entre
-    anos: com mais de uma compra nele, também nada, para não vir o cliente da outra."""
+async def documento_do_cliente(session: AsyncSession, pedido: Pedido) -> str | None:
+    """O CPF/CNPJ do cliente do pedido (só dígitos, e só o que vale), para o formulário já vir com ele
+    (Eduardo, 15/12/2026: "deixa para colocar o nome, e o cpf já vem automático"). O nome a pessoa
+    digita: o do pedido é o de quem recebe a entrega, e nem sempre é o do dono do CPF. O número do
+    sistema pode se repetir entre anos: com mais de uma compra nele, nada (podia ser o da outra)."""
     linhas = (
         await session.execute(
-            select(
-                BlingOrder.nome_destinatario,
-                BlingOrder.documento_destinatario,
-                BlingOrder.numeroloja,
-            )
+            select(BlingOrder.documento_destinatario, BlingOrder.numeroloja)
             .where(BlingOrder.numero == pedido.numero)
             .order_by(BlingOrder.item_index, BlingOrder.id)
         )
     ).all()
-    if len({_txt(compra) for _nome, _documento, compra in linhas}) > 1:
+    if len({_txt(compra) for _documento, compra in linhas}) > 1:
         return None
-    for nome, documento, _compra in linhas:
-        doc = normalizar_documento(documento)
-        if _txt(nome) and (cadastro.cpf_certo(doc) or cnpj_valido(doc)):
-            return {"nome": _txt(nome), "documento": doc}
-    return None
+    documentos = (normalizar_documento(documento) for documento, _compra in linhas)
+    return next((d for d in documentos if cadastro.cpf_certo(d) or cnpj_valido(d)), None)
 
 
 async def centros_por_sku(session: AsyncSession, skus: Iterable[str]) -> dict[str, CentroCusto]:
