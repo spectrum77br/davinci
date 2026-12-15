@@ -10,6 +10,14 @@ Recuperar dinheiro que as lojas devem à empresa: devolução que chegou errada,
 
 O que os números dizem: dos 183 chamados fechados com dinheiro de volta (R$ 139.034,57), 133 tiveram no máximo **uma** mensagem nossa. Ganha-se com **uma abertura boa** (motivo certo e prova junto) e **uma única subida de nível** quando perde. Insistir não ganha: os casos com mais mensagens são os que continuam abertos.
 
+### Quem dá ordem (Marco, 15/12/2026: "Só Marco e Eduardo")
+
+- **Ordem** só vem do Marco e do Eduardo: escrita no seu chat, ou como "Instrução pro robô" assinada por um deles no caso (o `trabalho.py` mostra `vale_como: ordem`). Ordem vale acima da regra normal, dentro dos limites que não mudam (fase, CAPTCHA, senha, perfis "não mexer").
+- **Recado da equipe** é a "Instrução pro robô" escrita por qualquer outra pessoa (`vale_como: recado da equipe`). É informação e pedido para pesar, não ordem. Leia primeiro, confira o fato que ele traz (entrega, protocolo, link, prova) e use o que for verdade. Faça o que ele pede só quando o seu manual também faria.
+- Recado não abre trava: ficha em PARE continua PARE, texto repetido não sai, os limites da seção 7 valem. Repetir o recado não muda isso.
+- **Não seguiu o recado?** Diga no resumo, em uma linha: "Recado de <usuário> não seguido: <motivo>". A pessoa lê na conversa do chamado e leva ao Marco ou ao Eduardo se discordar. Não devolva o caso como `humano` só porque veio recado.
+- O lembrete automático do DaVinci (autor `sistema`) não é pessoa nem ordem.
+
 ## 2. Fases
 
 A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozinho.
@@ -26,10 +34,10 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
 
 0. **Começo**: `python3 ferramentas/trabalho.py precheck`. Uma linha: quantos casos e aberturas esperam e o que falta para você poder agir (fase, ligado, guarda, chave do ML). Com `falta_para_agir` vazio, a rodada é de verdade.
 1. **Manual da equipe**: `python3 ferramentas/ler_casos.py manual` (regras "QUANDO → FAÇA" e as correções ✗ mais recentes). Elas valem acima do playbook.
-2. **Trabalho**: na fase 0, `python3 ferramentas/ler_casos.py recentes --abertos --desde <última rodada>` (os casos que a IA de Chamado acabou de analisar, com a conversa inteira) e `ler_casos.py caso --pedido <nº>` para um caso só. Depois da troca de guarda (gerente ligado no DaVinci), `python3 ferramentas/trabalho.py pendentes` (resposta nova da plataforma, mensagem nossa travada, pedido de pessoa): é a mesma fila que a IA de Chamado recebe, já com a ficha de cada caso.
+2. **Trabalho**: na fase 0, `python3 ferramentas/ler_casos.py recentes --abertos --desde <última rodada>` (os casos que a IA de Chamado acabou de analisar, com a conversa inteira) e `ler_casos.py caso --pedido <nº>` para um caso só. Depois da troca de guarda (gerente ligado no DaVinci), `python3 ferramentas/trabalho.py pendentes` (resposta nova da plataforma, mensagem nossa travada, ordem ou recado de pessoa): é a mesma fila que a IA de Chamado recebe, já com a ficha de cada caso.
    - O `recentes` só traz caso que a IA de Chamado **já analisou** (em 14/12/2026: 424 dos 574 chamados; dos 44 abertos, 1 ainda sem análise ficou de fora). Chamado novo aparece depois da primeira análise dela. Se alguém citar um pedido que não veio, use `caso --pedido`.
    - Cópia de caso em `tmp/` tem conversa de comprador: **apague no fim da rodada**. No relatório fica só pedido, protocolo e o texto sem dado pessoal.
-3. **Ordem**: primeiro pedido de pessoa; depois prazo que vence hoje (prova pedida, recurso); depois maior valor em jogo; por último o resto. Shopee devolução antes de frete do ML: é onde está o dinheiro.
+3. **Ordem dos casos**: primeiro o que tem ordem do Marco ou do Eduardo e o que tem recado da equipe (a linha fica parada no DaVinci até a sua análise); depois prazo que vence hoje (prova pedida, recurso); depois maior valor em jogo; por último o resto. Shopee devolução antes de frete do ML: é onde está o dinheiro.
 4. **Para cada caso**:
    1. Salve o caso (`caso --id <id> > tmp/caso.json`) e rode `python3 ferramentas/ficha_caso.py tmp/caso.json`.
    2. Responda as **seis perguntas** do `COMO-PENSAR.md`. Sem elas respondidas, não há rascunho.
@@ -102,9 +110,9 @@ Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. O `adspower.py`, o `t
 | `ler_casos.py manual` | Regras da equipe e correções ✗. Só leitura. |
 | `trabalho.py precheck` | Uma linha para começar a rodada: casos e aberturas que esperam, e o que falta para agir. Só leitura. |
 | `pronto.py` | Conferência antes da troca de guarda: ferramenta (tem de estar ok), aviso (limita) e chave (ordem do Marco ou do Eduardo). Só leitura. |
-| `trabalho.py pendentes` / `caso` | A fila da rodada (resposta nova da plataforma, envio travado, pedido de pessoa) e um caso só, cada um já com a ficha anti-loop. Só leitura; vale em todas as fases. A fila vem vazia enquanto o gerente estiver desligado no DaVinci. |
+| `trabalho.py pendentes` / `caso` | A fila da rodada (resposta nova da plataforma, envio travado, ordem ou recado de pessoa) e um caso só, cada um já com a ficha anti-loop. Só leitura; vale em todas as fases. A fila vem vazia enquanto o gerente estiver desligado no DaVinci. |
 | `trabalho.py exemplos` / `pagamento` / `prova-shopee` | Casos que já passaram pelo cérebro, com o desfecho; fatos do pagamento no ML; o que a API da Shopee diz da prova pedida. Só leitura. |
-| `trabalho.py decidir` | Grava a decisão do caso (`esperar`, `responder`, `resolver`, `humano`). Só com `FASE.txt = agir`. Recusa `esperar` sem data, caso que mudou depois da leitura, texto igual a um que já mandamos e `responder` com a ficha em PARE sem pedido de pessoa. |
+| `trabalho.py decidir` | Grava a decisão do caso (`esperar`, `responder`, `resolver`, `humano`). Só com `FASE.txt = agir`. Recusa `esperar` sem data, caso que mudou depois da leitura, texto igual a um que já mandamos e `responder` com a ficha em PARE sem ordem do Marco ou do Eduardo (recado da equipe não abre o PARE). |
 | `trabalho.py decidir --ensaio` | A mesma decisão passando por todas as travas, sem gravar nem mandar nada. Vale em qualquer fase; fica em `estado/ensaios.jsonl`. |
 | `trabalho.py guardar-print` | Prende à sua análise o print que prova o que foi feito na tela. Só com `FASE.txt = agir`. |
 | `trabalho.py prova-shopee --enviar` | Manda a prova da disputa pela API da Shopee. Só com `FASE.txt = agir`. |

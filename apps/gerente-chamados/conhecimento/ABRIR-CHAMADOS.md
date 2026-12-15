@@ -30,7 +30,7 @@ python3 ferramentas/abrir.py resultado --json '{…}'    # abriu (protocolo) ou 
 - Ordem: `fila` › ler o caso inteiro (`ler_casos.py caso`) e pensar › `provas` › entrar na loja e conferir a tela › **só então** `pegar` › abrir › `print` da confirmação › `resultado`. Uma abertura por vez; pegou, termina ou devolve o resultado antes de pegar outra.
 - A fila do ML só deixa pegar com a chave "abre no ML" ligada no seu cadastro (quem liga é o Marco ou o Eduardo). Sem ela o `pegar` avisa e nada acontece.
 - Não abriu: `{"mensagem_id": "…", "ok": false, "erro": "humano: <o que a tela mostrou>"}` manda para uma pessoa sem tentar de novo. Parou em quebra-cabeça ou login: `"parado": "captcha"` ou `"login"` com o `erro`.
-- Amazon, Temu e Melhor Envio **não têm fila**: a abertura chega como pedido de pessoa dentro do caso.
+- Amazon, Temu e Melhor Envio **não têm fila**: a abertura chega como recado da equipe dentro do caso. Recado não é ordem: abra quando o playbook cobrir o caso; se não cobrir, diga no resumo por que não abriu.
 - **Achou na tela um problema que o DaVinci não tem** (uma devolução nova, uma cobrança, uma disputa sem chamado): você não cria chamado no DaVinci. Relate no resumo da rodada com loja, pedido e prazo, para uma pessoa lançar.
 
 ## Comandos da tela
@@ -117,7 +117,7 @@ Formulário: `campos` antes de escrever, escrever por número, só seguir com `c
 
 - Ler primeiro: na página do pedido, o número de rastreio (AMZC…) abre todos os eventos; em Transações, ver se houve débito.
 - **SAFE-T** (`https://sellercentral.amazon.com.br/safet-claims`): só depois que a conta foi cobrada por um reembolso, até 45 dias depois dele. Antes disso a recusa é normal.
-- **Caso no suporte** (hoje só com pedido de pessoa): Obter ajuda › "Meu problema não está listado" › preencher as 3 caixas › Continuar › informar o pedido › escolher a opção mais próxima › "Entre em contato com um associado" › "Relacionado à conta" › trocar o Assunto › Bate-papo. O número do caso aparece no endereço da aba do bate-papo.
+- **Caso no suporte** (só com ordem do Marco ou do Eduardo, ou com recado da equipe que o playbook sustente): Obter ajuda › "Meu problema não está listado" › preencher as 3 caixas › Continuar › informar o pedido › escolher a opção mais próxima › "Entre em contato com um associado" › "Relacionado à conta" › trocar o Assunto › Bate-papo. O número do caso aparece no endereço da aba do bate-papo.
 
 ## Temu
 

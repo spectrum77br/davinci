@@ -154,7 +154,7 @@ def main() -> None:
     _trabalho()
     _ativacao()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 24 do login, 15 da abertura, 12 da decisão e 10 da ativação")
+          "9 da proposta, 5 dos parecidos, 24 do login, 15 da abertura, 15 da decisão e 10 da ativação")
 
 
 def _trabalho() -> None:
@@ -202,13 +202,24 @@ def _trabalho() -> None:
     ):
         erro = t.validar(ruim)
         assert erro and pedaco in erro, (ruim, erro)
-    # 10-12: a ficha. PARE sem pedido de pessoa não escreve; com pedido, escreve; texto repetido não sai
+    # 10-12: a ficha. PARE só abre com ORDEM (Marco ou Eduardo); texto repetido não sai
     final = _caso(_m(9, "enviada", "abertura", PEDIDO), _m(8, "recebida", "resposta", NEGA),
                   _m(7, "enviada", "replica", "Peço que um supervisor reavalie com o orçamento em anexo."),
                   _m(6, "recebida", "resposta", NEGA))
     novo = {**ok, "acao": "responder", "texto_replica": "Encaminho o laudo técnico emitido ontem pela assistência."}
     assert "PARE" in t.freio_da_ficha(final, novo, AGORA)
-    assert t.freio_da_ficha({**final, "instrucao": {"quando": "2026-12-15T10:00", "texto": "manda o laudo"}}, novo, AGORA) is None
+    pedido = {"quando": "2026-12-15T10:00", "texto": "manda o laudo"}
+    assert t.freio_da_ficha({**final, "instrucao": {**pedido, "autor": " Thorfinn "}}, novo, AGORA) is None
+    # 13-15: "Só Marco e Eduardo" (Marco, 15/12/2026): recado da equipe não abre o PARE nem vira ordem
+    for autor in ("cairo sa", "israel", "Devoluções (thatcher)", "sistema", "", None):
+        erro = t.freio_da_ficha({**final, "instrucao": {**pedido, "autor": autor}}, novo, AGORA)
+        assert erro and "PARE" in erro and "não é ordem" in erro, (autor, erro)
+    assert t.e_ordem({**pedido, "autor": "thorfinn"}) and not t.e_ordem({**pedido, "autor": "thorfinn 2"})
+    assert not t.e_ordem(None) and not t.e_ordem({}) and not t.e_ordem(pedido)
+    lido = t._para_ler({**final, "instrucao": {**pedido, "autor": "cairo sa"}})["instrucao"]
+    assert lido["vale_como"].startswith("recado da equipe") and lido["texto"] == "manda o laudo"
+    assert t._para_ler({**final, "instrucao": {**pedido, "autor": "thorfinn"}})["instrucao"]["vale_como"] == "ordem"
+    assert "instrucao" not in t._para_ler(final) or t._para_ler(final)["instrucao"] is None
     assert t.freio_da_ficha(final, {**ok, "acao": "esperar"}, AGORA) is None
     livre = _caso(_m(3, "enviada", "abertura", PEDIDO), _m(2, "recebida", "resposta", "Recebemos, está em análise."))
     assert "barrou o texto" in t.freio_da_ficha(livre, {**novo, "texto_replica": PEDIDO}, AGORA)

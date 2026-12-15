@@ -68,7 +68,7 @@ O que falta, tudo ordem do Marco ou do Eduardo:
 3. A IA de Chamado fora das aberturas: `ABRIR_ML` e `ABRIR_LOJA` desligados no `.env` dela (Mac da Makisa) ou ela desligada de vez. As duas pegando ao mesmo tempo não duplicam (a tarefa pega some da fila por 30 minutos), mas disputam.
 4. Uma abertura assistida por plataforma (ML, Shopee, TikTok) com alguém olhando a tela, antes de soltar.
 
-Limites que ficam: o gerente **não cria** a linha do chamado no DaVinci (`/agent/registrar` é do token antigo); problema novo visto na tela ele relata. Amazon, Temu e Melhor Envio não têm fila: abertura por pedido de pessoa no caso. Decidir e responder chamado que já existe: seção abaixo.
+Limites que ficam: o gerente **não cria** a linha do chamado no DaVinci (`/agent/registrar` é do token antigo); problema novo visto na tela ele relata. Amazon, Temu e Melhor Envio não têm fila: a abertura chega como recado da equipe no caso (informação; ordem só do Marco e do Eduardo, 15/12/2026). Decidir e responder chamado que já existe: seção abaixo.
 
 ## O que falta para igualar a IA de Chamado (15/12/2026)
 

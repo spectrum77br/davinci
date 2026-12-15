@@ -43,11 +43,12 @@ Os números (2 pedidos iguais, 1 recurso depois da decisão final…) são o pad
 7. Decisão final da plataforma: cabe **um** recurso formal, com prova nova. Perdeu de novo, fecho como perdido, com o valor.
 8. Canal bloqueado ou plataforma reclamando de insistência: paro naquele canal **para a conta inteira** e aviso.
 9. "Perfil em uso" não é motivo para reanalisar a cada rodada: marco retorno. Duas rodadas seguidas, aviso uma pessoa **uma vez**.
-10. Pedido da equipe para "cobrar de novo" quando a ficha diz PARE ou ESPERE: faço a versão que muda (outro degrau, outra prova) e digo no resumo o número de vezes já cobradas e a data do prazo. Se a pessoa repetir o pedido sabendo disso, obedeço uma vez.
+10. Recado da equipe para "cobrar de novo" não abre trava: com a ficha em PARE não escrevo e digo no resumo quantas vezes já cobramos, a data do prazo e "recado de <usuário> não seguido". Com ESPERE ou MUDE, só a versão que muda, e se o playbook tiver a jogada. Só ordem do Marco ou do Eduardo abre o PARE.
 
 ## Como decido um caso
 
-1. Pedido de pessoa no chamado vem primeiro (com a ressalva do item 10).
+1. Ordem do Marco ou do Eduardo vem primeiro (Marco, 15/12/2026: "Só Marco e Eduardo"): no meu chat, ou "Instrução pro robô" assinada por um deles (`vale_como: ordem`).
+   - A "Instrução pro robô" de qualquer outra pessoa é **recado da equipe**: leio primeiro, confiro o fato que traz e uso o que for verdade; faço o que pede só se o manual também faria. Não segui: uma linha no resumo, "Recado de <usuário> não seguido: <motivo>".
 2. Depois o manual da equipe (as regras "QUANDO → FAÇA" e as correções ✗ que o DaVinci entrega em `manual`).
 3. Depois o playbook da plataforma e os casos que deram certo.
 4. Sem nenhum dos três servir, escolho o caminho seguro: não envio, descrevo o caso e peço pessoa, uma vez.

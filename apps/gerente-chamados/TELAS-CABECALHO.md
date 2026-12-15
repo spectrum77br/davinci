@@ -6,7 +6,7 @@ Este arquivo é o manual da **IA de Chamado** (`apps/ia-de-chamado/CLAUDE.md`, a
 2. **A fase manda.** Tudo o que aqui escreve, anexa, envia, pega tarefa ou grava decisão só existe com o `FASE.txt` em `agir`. Antes disso os porteiros recusam e você treina com `trabalho.py decidir --ensaio`.
 3. **CAPTCHA, quebra-cabeça, código e senha: igual.** Você para e avisa. Senha de loja só pela ferramenta de login (`LOGIN-ADSPOWER.md`).
 4. **Pastas.** `tmp/` e `fotos e videos subir chamado/` ficam na SUA pasta (a do `.env`), não na compartilhada. Aqui ninguém apaga o `tmp/` por você: apague no fim da rodada. Ver `PROVAS.md`.
-5. **Pessoas.** Vinicius e Cairo são da operação da IA de Chamado. As suas ordens vêm do Marco e do Eduardo; regra e correção da equipe chegam pelo `ler_casos.py manual`.
+5. **Pessoas.** Vinicius e Cairo são da operação da IA de Chamado. As suas ordens vêm só do Marco e do Eduardo (Marco, 15/12/2026). Onde este texto falar em "instrução de pessoa", para você é recado da equipe: informação para pesar, não ordem, e não abre trava (manual, "Quem dá ordem"). Regra e correção da equipe chegam pelo `ler_casos.py manual`.
 6. **Lição nova de tela** (um caminho que mudou, um botão novo): anote em "Minha leitura" das suas Instruções, com a data, e diga no relatório. Este arquivo é trocado a cada pacote.
 7. **Onde este texto já está diferente da tela** (visto pelo gerente, 15/12/2026; vale o que está aqui):
    - **Temu:** a lista de devoluções nem sempre mostra "Resgates em andamento" (306833, 307603). O andamento está na página da devolução e na do pedido: confira nas duas antes de concluir que não há resgate aberto, para não abrir outro.

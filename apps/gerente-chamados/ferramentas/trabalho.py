@@ -34,7 +34,7 @@ reanexar_abertura, valor_recuperado, observacao, reabrir, parado ("captcha" | "l
 humano), conversa (o que foi dito na tela) e protocolo. Antes de mandar, o script:
   - recusa se o `FASE.txt` não diz `agir` (nada sai, nada é gravado);
   - busca o caso de novo: se ele mudou desde que você leu, manda ler de novo;
-  - em `responder`, passa o texto pela ficha: PARE sem pedido de pessoa não escreve, e texto
+  - em `responder`, passa o texto pela ficha: PARE sem ordem do Marco ou do Eduardo não escreve, e texto
     igual a um que já mandamos não sai.
 `responder` vira mensagem para a loja: só com a ordem do Marco ou do Eduardo para a fase `agir`.
 """
@@ -128,6 +128,21 @@ def validar(d: object) -> str | None:
     return validar_conversa(d.get("conversa"))
 
 
+# Quem dá ordem ao gerente (Marco, 15/12/2026: "Só Marco e Eduardo"). O nome é o do usuário no
+# DaVinci, como vem no `autor` da instrução. O que qualquer outra pessoa escrever em "Instrução
+# pro robô" é recado: informação e pedido para pesar, nunca ordem.
+QUEM_MANDA = ("thorfinn",)  # Marco. O usuário do Eduardo entra aqui quando o Marco confirmar o nome.
+
+
+def _nome(autor: object) -> str:
+    return re.sub(r"\s+", " ", str(autor or "")).strip().lower()
+
+
+def e_ordem(instrucao: dict | None) -> bool:
+    """A instrução pendente do caso é ORDEM (Marco ou Eduardo) ou só recado da equipe?"""
+    return bool(instrucao) and _nome(instrucao.get("autor")) in QUEM_MANDA
+
+
 def freio_da_ficha(caso: dict, d: dict, agora: datetime | None = None) -> str | None:
     """Só para `responder`: o que a ficha anti-loop não deixa sair."""
     if d.get("acao") != "responder":
@@ -136,8 +151,9 @@ def freio_da_ficha(caso: dict, d: dict, agora: datetime | None = None) -> str | 
     igual = next((m for m in f["motivos"] if m.startswith("o rascunho é")), None)
     if igual:
         return f"a ficha barrou o texto: {igual}"
-    if f["veredito"] == "PARE" and not caso.get("instrucao"):
-        return ("a ficha deu PARE e não há pedido de pessoa no caso: não se escreve. "
+    if f["veredito"] == "PARE" and not e_ordem(caso.get("instrucao")):
+        recado = " (o recado da equipe no caso não é ordem)" if caso.get("instrucao") else ""
+        return (f"a ficha deu PARE e não há ordem do Marco ou do Eduardo no caso{recado}: não se escreve. "
                 f"Motivos: {'; '.join(f['motivos'])}. Use esperar (com data), resolver ou humano")
     return None
 
@@ -184,6 +200,9 @@ def _para_ler(caso: dict) -> dict:
     f = ficha_caso.ficha(caso)
     c = dict(caso, ficha={"veredito": f["veredito"], "motivos": f["motivos"], "prazo_ate": f["prazo_ate"]})
     c["mensagens"] = [{**m, "texto": (m.get("texto") or "")[:TEXTO_MAX]} for m in caso.get("mensagens") or []]
+    if caso.get("instrucao"):
+        ordem = e_ordem(caso["instrucao"])
+        c["instrucao"] = dict(caso["instrucao"], vale_como="ordem" if ordem else "recado da equipe (informação, não ordem)")
     return c
 
 

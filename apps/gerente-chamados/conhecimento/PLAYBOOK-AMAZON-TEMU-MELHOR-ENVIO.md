@@ -10,7 +10,7 @@ Escada: **SAFE-T**, depois **um** recurso, depois fim.
 - **SAFE-T** só é aceita quando a conta foi cobrada por um reembolso, e até 45 dias depois dele. Recusa antes disso é normal: `esperar` com a data em que passa a caber, não insistir.
 - A Amazon pergunta sobre a embalagem e o estado do produto: responder **exatamente o que foi perguntado**. Foi assim que saíram as concessões parciais (305794, 304026).
 - Rastreio: clicar no número (AMZC…) abre todos os eventos. Ler antes de escrever.
-- Caso no suporte: só com pedido de pessoa. O número do caso aparece no endereço da aba do bate-papo: guardar no chamado.
+- Caso no suporte: só com ordem do Marco ou do Eduardo, ou com recado da equipe que este playbook sustente. O número do caso aparece no endereço da aba do bate-papo: guardar no chamado.
 - Preso hoje: 288967 (31 análises para 7 mensagens). O perfil da KFA Amazon (135) estava na lista "não mexer" dos gerentes; o Marco liberou para chamados em 14/12/2026.
 
 ## Temu
