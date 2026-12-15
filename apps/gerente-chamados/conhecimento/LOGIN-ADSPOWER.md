@@ -47,10 +47,32 @@ Quando a situação seria `login_caiu`, o `--logar` busca no DaVinci o usuário 
 | `pede_codigo` | A loja pediu código (SMS, e-mail, aplicativo). | Parar. Deixar o perfil aberto nessa tela. Pedir a uma pessoa, uma vez: "código de verificação no perfil nº N". Não clicar em reenviar. |
 | `captcha` | CAPTCHA ou quebra-cabeça no login. | Parar. Deixar o perfil aberto. Pessoa resolve. Não tentar passar. |
 | `recusou` | A loja disse que a senha ou o usuário não confere. | Não repetir. Pedir a uma pessoa para conferir a senha na tela Lojas do DaVinci. |
-| `sem_campo`, `host_fora`, `nao_sei`, `erro` | A ferramenta não reconheceu a página ou a loja não respondeu. | Não insistir. Copiar a saída inteira no resumo (ela não tem senha) para quem cuida da ferramenta. Em `nao_sei`, olhar a `foto`. |
+| `sem_campo` | Não há caixa de login em que a ferramenta possa digitar. O `aviso` diz por quê: caixa coberta por outra janela (idioma, cookies, aviso), tela de cadastro ou de troca de senha, mais de uma caixa de senha à vista. | Não tentar à mão. Copiar a saída no resumo; uma pessoa faz o login. A tentativa do dia NÃO foi gasta. |
+| `usuario_nao_cabe` | O login do cadastro da loja não é do tipo que a página pede (`usuario_pede`: telefone ou email; `cadastro_tem`: email, telefone ou usuario). Nada foi digitado. | Pedir a uma pessoa para conferir o campo de login na tela Lojas do DaVinci e fazer o login. |
+| `host_fora`, `nao_sei`, `erro` | A página de login está em outro endereço, ou a loja não respondeu. | Não insistir. Copiar a saída inteira no resumo (ela não tem senha) para quem cuida da ferramenta. Em `nao_sei`, olhar a `foto` (se houver). |
 | `ja_tentou_hoje`, `recusado_pelo_davinci`, `plataforma_fechada`, `fora_da_fase` | O DaVinci ou a fase não deixou. | Seguir a regra antiga: pular a loja e pedir o login a uma pessoa, uma vez por dia. |
 
 O campo `login.falta` já traz, em uma linha, o que a pessoa precisa fazer. Para só ver o que a página de login mostra, sem digitar e sem gastar a tentativa: `python3 ferramentas/login_loja.py --olhar <perfil>`.
+
+Como a ferramenta digita (desde a correção de 15/12/2026, depois do primeiro teste na Temu Barbosa):
+
+- Só na caixa que está **na frente** (a que recebe o clique). Caixa coberta por outra janela não serve: a Temu tem dois formulários, um por cima do outro, e a senha tinha ido para o de trás.
+- **Nunca** em tela de cadastro ou de troca de senha (caixa de "senha nova", ou senha + confirmar senha).
+- Se o Enter não enviar em 5 s, clica uma vez no botão do próprio formulário ("Continuar", "Entrar", "Fazer login"). Nunca em "Entrar com o Google" e parecidos.
+- Se a loja não entrou, apaga a senha da caixa antes de sair. Não tira foto enquanto houver senha digitada na tela (as bolinhas contam o tamanho).
+
+### A tela de login de TODA plataforma fica guardada (Marco, 15/12/2026)
+
+Em qualquer loja com `login_caiu`, de qualquer plataforma e mesmo sem `--logar`, o `entrar.py` olha a página de login (não digita, não pede senha), devolve em `tela_de_login` e guarda uma linha em `estado/telas-de-login.jsonl`. É assim que se confere se a ferramenta "se acha" em cada plataforma **antes** de ela ser liberada para digitar. No resumo da rodada, diga quais lojas caíram no login e copie a `tela_de_login` de cada uma (não tem usuário nem senha).
+
+O que as páginas mostravam em 15/12/2026 (olhadas de fora, sem conta; dentro do perfil pode vir diferente, e é isso que o arquivo vai dizer):
+
+| Plataforma | Endereço do login | Como é | Ferramenta |
+|---|---|---|---|
+| Temu | `br.seller.temu.com/login.html` | Dois formulários iguais, um numa janela por cima do outro. Para quem a Temu não reconhece, abre em **cadastro** (login atrás de "Faça login"). No perfil Barbosa veio só a caixa de senha (conta lembrada). Botão "Continuar". | Liberada. Um passo, caixa da frente. |
+| Shopee | `accounts.shopee.com.br/seller/login` | Uma caixa "telefone / nome do usuário / e-mail" + senha, botão "ENTRAR". Pode abrir com janela de idioma por cima (a ferramenta para: `sem_campo`). | Reconhece. **Fechada** até o Marco mandar. |
+| TikTok Shop | `seller-br.tiktok.com/account/login` | Abre pedindo **telefone** + senha; e-mail fica atrás de "Iniciar sessão com o e-mail". Não aceita nome de usuário (isso é "Fazer login com a conta do TikTok", outro caminho). Costuma pedir quebra-cabeça depois. | Reconhece e troca telefone ↔ e-mail. **Fechada** até o Marco mandar. |
+| Mercado Livre | não deu para olhar de fora (o site recusou) | — | **Fechada**. Só depois de uma `tela_de_login` de perfil. |
 
 ## Como o perfil é achado
 

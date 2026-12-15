@@ -48,6 +48,7 @@ from zoneinfo import ZoneInfo
 import structlog
 from fastapi import HTTPException
 from sqlalchemy import Text, cast, delete, exists, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -58,6 +59,7 @@ from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.pedido_situacao import SITUACOES_DA_CARGA
 from app.models.reembolso import ORIGEM_MIGRADO, Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.services import financeiro_agentes as cadastro
+from app.services import financeiro_lancar
 from app.services import pedido_manutencao as pm
 
 logger = structlog.get_logger()
@@ -717,6 +719,116 @@ async def excluir(session: AsyncSession, id_: UUID, *, so_novo: bool = False) ->
 
 
 CAMPOS_DO_FORNECEDOR = ("tipo_pessoa", "documento", *cadastro.CAMPOS_PAGAMENTO)
+SEM_DADOS = (
+    "Só chega em Contas › Pagar fornecedor com dados de pagamento: complete o CPF/CNPJ e a forma"
+    " de pagamento."
+)
+DADOS_DIFERENTES = (
+    "Este CPF / CNPJ já está cadastrado com outros dados de pagamento (ou sem eles). Confira o que"
+    " você digitou; se está certo, um administrador atualiza em Cadastros › Financeiro ›"
+    " Fornecedor."
+)
+PREENCHIDO_AGORA = (
+    "Os dados de pagamento deste fornecedor foram preenchidos enquanto a janela estava aberta, e"
+    " são outros. Feche a janela e abra de novo para conferir."
+)
+
+
+def _solto(v: Any) -> str:
+    """Um dado de pagamento só para COMPARAR: sem espaço, ponto, traço, barra e parênteses, sem
+    maiúscula e sem o 55 do telefone ("(11) 90000-0000" = "+55 11 900000000"). No e-mail o ponto e
+    o traço valem: "ana.lima@" e "analima@" podem ser duas pessoas."""
+    s = re.sub(r"\s", "", _txt(v)).casefold()
+    if "@" in s:
+        return s
+    return re.sub(r"^\+?55(?=\d{10,11}$)", "", re.sub(r"[.\-/()]", "", s))
+
+
+def _agencias(v: Any) -> set[str]:
+    """A agência "1234-5" vale como 1234-5 e como 1234: o dígito nem sempre é escrito."""
+    s = _txt(v)
+    return {_solto(x).lstrip("0") for x in (s, s.split("-")[0])}
+
+
+def _banco(v: Any) -> str:
+    """O nome do banco sem a palavra banco ("Banco Inter" = "Inter", "C6 Bank" = "Banco C6")."""
+    s = _solto(chave(v))
+    return re.sub("banco|bank", "", s) or s
+
+
+def mesmo_pagamento(agente: FinanceiroAgente, campos: dict[str, Any]) -> bool:
+    """O que a pessoa digitou é o que está no cadastro? Na transferência, com a mesma agência (com
+    ou sem o dígito) e a mesma conta (sem os zeros da frente) é a mesma, e o nome do banco não conta
+    ("BB" = "Banco do Brasil"). Menos na agência 0001, que é a de todos os bancos digitais: aí o
+    nome do banco também tem de bater ("Inter" = "Banco Inter", "Nubank" = "Nu Pagamentos")."""
+    if agente.forma_pagamento != campos.get("forma_pagamento"):
+        return False
+    if agente.forma_pagamento == "pix":
+        return _solto(agente.chave_pix) == _solto(campos.get("chave_pix"))
+    if _solto(agente.conta).lstrip("0") != _solto(campos.get("conta")).lstrip("0"):
+        return False
+    iguais = _agencias(agente.agencia) & _agencias(campos.get("agencia"))
+    gravado, digitado = _banco(agente.banco), _banco(campos.get("banco"))
+    mesmo_banco = gravado.startswith(digitado) or digitado.startswith(gravado)
+    return bool(iguais) and ("1" not in iguais or mesmo_banco)
+
+
+async def _quem_recebe(
+    session: AsyncSession, nome: str, campos: dict[str, Any], *, inteiro: bool
+) -> FinanceiroAgente:
+    """Quem recebe, DIGITADO (15/12/2026, o formulário único): com o CPF/CNPJ já no cadastro é a
+    mesma pessoa e o cadastro é reaproveitado (o cliente que recebe pela 2ª vez), só com os MESMOS
+    dados de pagamento. Os diferentes são recusados, sem dizer quais são os gravados: gravar a
+    chave aqui mudaria o pagamento das outras contas abertas dele. O cadastro que está sem os dados
+    também não é completado por aqui (o CNPJ de um fornecedor é público): quem completa é o
+    administrador, escolhendo o fornecedor na lista. Sem o CPF/CNPJ lá, entra um fornecedor
+    novo. `inteiro`: quem abre o Pedidos inteiro (tem a lista) fica sabendo de quem é o CPF/CNPJ."""
+    if not FinanceiroAgente(
+        papel="fornecedor", **{k: campos.get(k) for k in CAMPOS_DO_FORNECEDOR}
+    ).com_dados_de_pagamento:
+        raise recusa("fornecedor_sem_dados", SEM_DADOS)
+    agente = (
+        await session.execute(
+            select(FinanceiroAgente)
+            .where(
+                FinanceiroAgente.papel == "fornecedor",
+                FinanceiroAgente.documento == campos["documento"],
+            )
+            .limit(1)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if agente is not None:
+        if not (agente.com_dados_de_pagamento and mesmo_pagamento(agente, campos)):
+            de_quem = (
+                f"Este CPF / CNPJ já está no fornecedor “{agente.nome}”, com outros dados de"
+                " pagamento (ou sem eles): escolha esse fornecedor na lista."
+            )
+            raise recusa("dados_diferentes", de_quem if inteiro else DADOS_DIFERENTES, 409)
+        return agente
+    repetido = recusa(
+        "nome_repetido",
+        f"Já existe um fornecedor com o nome “{nome}” e outro CPF / CNPJ (ou sem nenhum). Confira"
+        " o CPF / CNPJ ou escreva o nome completo.",
+        409,
+    )
+    mesmo_nome = select(FinanceiroAgente.id).where(
+        FinanceiroAgente.papel == "fornecedor", func.lower(FinanceiroAgente.nome) == nome.lower()
+    )
+    if (await session.execute(mesmo_nome.limit(1))).scalar_one_or_none() is not None:
+        raise repetido
+    agente = FinanceiroAgente(
+        papel="fornecedor", nome=nome, **{k: campos.get(k) for k in CAMPOS_DO_FORNECEDOR}
+    )
+    try:
+        # Duas pessoas incluindo a mesma ao mesmo tempo: o índice único do banco recusa a 2ª.
+        async with session.begin_nested():
+            session.add(agente)
+    except IntegrityError as e:
+        raise recusa(
+            "nome_repetido", "Este cadastro acabou de entrar por outra pessoa: tente de novo.", 409
+        ) from e
+    return agente
 
 
 async def _fornecedor(
@@ -724,30 +836,30 @@ async def _fornecedor(
     agente_id: UUID | None,
     novo_nome: str | None,
     dados: dict[str, Any] | None,
+    *,
+    inteiro: bool,
 ) -> FinanceiroAgente:
     """O Fornecedor da conta a pagar: o do cadastro (completando os dados de pagamento na hora) ou
-    um novo. Grava em Cadastros › Financeiro › Fornecedor com as regras de lá."""
+    o digitado (`_quem_recebe`). Grava em Cadastros › Financeiro › Fornecedor com as regras de
+    lá."""
     mandou = {k: (_txt(v) or None) for k, v in (dados or {}).items() if k in CAMPOS_DO_FORNECEDOR}
     if agente_id is None:
-        nome = _txt(novo_nome)
+        nome = " ".join(_txt(novo_nome).split())
         if not nome:
             raise recusa("fornecedor_obrigatorio", "Escolha o Fornecedor.")
         campos = cadastro.conferir({**mandou, "nome": nome}, set(mandou))
-        await cadastro.conferir_repetidos(
-            session, "fornecedor", nome, campos.get("documento"), None
-        )
-        agente = FinanceiroAgente(
-            papel="fornecedor", **{k: campos.get(k) for k in ("nome", *CAMPOS_DO_FORNECEDOR)}
-        )
-        session.add(agente)
-        await session.flush()
-        return agente
+        return await _quem_recebe(session, nome, campos, inteiro=inteiro)
     agente = await session.get(FinanceiroAgente, agente_id, with_for_update=True)
     if agente is None or agente.papel != "fornecedor":
         raise recusa("agente_invalido", "Fornecedor não encontrado: atualize e escolha de novo.")
     if mandou:
         juntos = {k: getattr(agente, k) for k in ("nome", *CAMPOS_DO_FORNECEDOR)} | mandou
         campos = cadastro.conferir(juntos, set(mandou))
+        if agente.com_dados_de_pagamento and not (
+            agente.documento == campos.get("documento") and mesmo_pagamento(agente, campos)
+        ):
+            # A tela só manda os dados de quem está sem eles: outra pessoa acabou de completar.
+            raise recusa("dados_diferentes", PREENCHIDO_AGORA, 409)
         await cadastro.conferir_repetidos(
             session, "fornecedor", agente.nome, campos.get("documento"), agente.id
         )
@@ -756,6 +868,26 @@ async def _fornecedor(
                 setattr(agente, k, campos.get(k))
         await session.flush()
     return agente
+
+
+async def cliente_da_plataforma(
+    session: AsyncSession, plataforma: str | None
+) -> FinanceiroAgente | None:
+    """De quem é a conta a RECEBER: o Cliente da plataforma do pedido (Cadastros › Financeiro ›
+    Cliente). None: a plataforma não tem um (Temu, Magalu…) e a conta não é gerada."""
+    nome = CLIENTE_DA_PLATAFORMA.get(chave(plataforma))
+    if not nome:
+        return None
+    return (
+        await session.execute(
+            select(FinanceiroAgente)
+            .where(
+                FinanceiroAgente.papel == "cliente",
+                func.lower(FinanceiroAgente.nome) == nome.lower(),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 async def gerar_conta(
@@ -767,7 +899,13 @@ async def gerar_conta(
     fornecedor_novo: str | None = None,
     dados_pagamento: dict[str, Any] | None = None,
     user_id: UUID | None = None,
+    envio: tuple[str, str] | None = None,
+    inteiro: bool = True,
 ) -> tuple[Reembolso, FinanceiroConta, FinanceiroAgente]:
+    """`envio`: (chave, impressão) do envio da tela, guardadas na conta (financeiro_lancar).
+    `inteiro`: quem pede abre o Pedidos inteiro (`_quem_recebe`)."""
+    if not 2000 <= vencimento.year <= 2100:
+        raise recusa("vencimento_invalido", financeiro_lancar.MSG_VENCIMENTO)
     r = await _buscar(session, id_)
     est = estado(r, await _conta_de(session, r))
     if est != "gerar":
@@ -779,29 +917,13 @@ async def gerar_conta(
         raise recusa("nao_gera", motivos.get(est, "Este reembolso já tem conta."), 409)
     tipo_conta = "pagar" if r.valor < 0 else "receber"
     if tipo_conta == "pagar":
-        agente = await _fornecedor(session, agente_id, fornecedor_novo, dados_pagamento)
-        if not agente.com_dados_de_pagamento:
-            raise recusa(
-                "fornecedor_sem_dados",
-                "Só chega em Contas › Pagar fornecedor com dados de pagamento: complete o"
-                " CPF/CNPJ e a forma de pagamento.",
-            )
-    else:
-        nome = CLIENTE_DA_PLATAFORMA.get(chave(r.plataforma))
-        agente = (
-            (
-                await session.execute(
-                    select(FinanceiroAgente)
-                    .where(
-                        FinanceiroAgente.papel == "cliente",
-                        func.lower(FinanceiroAgente.nome) == nome.lower(),
-                    )
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if nome
-            else None
+        agente = await _fornecedor(
+            session, agente_id, fornecedor_novo, dados_pagamento, inteiro=inteiro
         )
+        if not agente.com_dados_de_pagamento:
+            raise recusa("fornecedor_sem_dados", SEM_DADOS)
+    else:
+        agente = await cliente_da_plataforma(session, r.plataforma)
         if agente is None:
             raise recusa(
                 "sem_plataforma",
@@ -819,12 +941,72 @@ async def gerar_conta(
         origem="reembolso",
         reembolso_id=r.id,
         created_by=user_id,
+        lancar_chave=envio[0] if envio else None,
+        lancar_assinatura=envio[1] if envio else None,
     )
     session.add(conta)
     await session.flush()
     r.conta_id = conta.id
     await session.flush()
     return r, conta, agente
+
+
+async def incluir_com_conta(
+    session: AsyncSession,
+    *,
+    vencimento: date,
+    agente_id: UUID | None = None,
+    fornecedor_novo: str | None = None,
+    dados_pagamento: dict[str, Any] | None = None,
+    user_id: UUID | None = None,
+    observacoes: str | None = None,
+    envio: tuple[str, str] | None = None,
+    inteiro: bool = True,
+    **do_reembolso: Any,
+) -> tuple[Reembolso, FinanceiroConta | None, FinanceiroAgente | None]:
+    """O formulário único (15/12/2026): o reembolso e a conta dele JUNTOS, na transação de quem
+    chama (a recusa de qualquer parte não deixa nada gravado). O positivo de plataforma sem Cliente
+    no cadastro entra sem conta (None, None): não há de quem receber."""
+    if not _txt(observacoes):
+        raise recusa("observacao_obrigatoria", "Escreva em Observações o motivo do reembolso.")
+    r = await incluir(session, observacoes=observacoes, user_id=user_id, **do_reembolso)
+    if envio:
+        r.origem_ref = _ref_do_envio(envio)
+        await session.flush()
+    if r.valor > 0 and await cliente_da_plataforma(session, r.plataforma) is None:
+        return r, None, None
+    return await gerar_conta(
+        session,
+        r.id,
+        vencimento=vencimento,
+        agente_id=agente_id,
+        fornecedor_novo=fornecedor_novo,
+        dados_pagamento=dados_pagamento,
+        user_id=user_id,
+        envio=envio,
+        inteiro=inteiro,
+    )
+
+
+def _ref_do_envio(envio: tuple[str, str]) -> str:
+    """O envio da tela, guardado no reembolso (origem_ref, única): vale também para o que entra sem
+    conta e para o que teve a conta estornada depois."""
+    return f"envio:{envio[0]}:{envio[1]}"
+
+
+async def ja_incluido(
+    session: AsyncSession, envio: tuple[str, str]
+) -> tuple[Reembolso, FinanceiroConta | None, FinanceiroAgente | None] | None:
+    """O que este MESMO envio da tela já gravou (a resposta se perdeu e a pessoa clicou de novo):
+    devolve o de antes em vez de lançar duas vezes. Trava a chave até o fim da transação
+    (financeiro_lancar.conta_da_chave)."""
+    await financeiro_lancar.conta_da_chave(session, *envio)
+    mesmo = select(Reembolso).where(Reembolso.origem_ref == _ref_do_envio(envio))
+    r = (await session.execute(mesmo)).scalar_one_or_none()
+    if r is None:
+        return None
+    conta = await _conta_de(session, r)
+    return r, conta, await session.get(FinanceiroAgente, conta.agente_id) if conta else None
 
 
 async def estornar_conta(session: AsyncSession, id_: UUID) -> Reembolso:

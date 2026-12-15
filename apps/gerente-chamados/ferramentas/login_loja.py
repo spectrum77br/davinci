@@ -50,11 +50,37 @@ O_QUE_FALTA = {
     "pede_codigo": "a loja pediu código de verificação: uma pessoa digita o código no perfil",
     "captcha": "apareceu CAPTCHA ou quebra-cabeça no login: uma pessoa resolve no perfil",
     "recusou": "a loja recusou a senha: conferir a senha na tela Lojas do DaVinci",
-    "sem_campo": "não achei a caixa de usuário nem a de senha: mostrar esta saída a quem cuida da ferramenta",
+    "sem_campo": "não achei uma caixa de login em que eu possa digitar (ver `aviso`): uma pessoa faz o login; mostrar esta saída a quem cuida da ferramenta",
+    "usuario_nao_cabe": "o login do cadastro da loja não é do tipo que a página pede (ver `usuario_pede` e `cadastro_tem`): conferir o campo de login na tela Lojas do DaVinci; uma pessoa faz o login",
     "host_fora": "a página de login está em um endereço fora da lista: mostrar o `host` a quem cuida da ferramenta",
     "nao_sei": "preenchi e a loja não saiu do login nem disse por quê: olhar a foto",
     "ja_tentou_hoje": "já houve uma tentativa hoje nesta loja: só amanhã, ou uma pessoa faz o login",
 }
+
+
+# O que o `login.mjs preencher` pode devolver. O DaVinci (15/12/2026) ainda não conhece o
+# `usuario_nao_cabe`: vai para lá como `sem_campo` (nada foi digitado nos dois casos).
+RESULTADOS = {"entrou", "pede_codigo", "captcha", "recusou", "sem_campo", "host_fora", "erro", "nao_sei", "usuario_nao_cabe"}
+
+
+def para_o_davinci(resultado: str) -> str:
+    return "sem_campo" if resultado == "usuario_nao_cabe" else resultado
+
+
+def registrar_tela(pasta: Path, plataforma: str, numero: str, visto: dict, agora: str) -> dict:
+    """Guarda como a página de login de uma loja estava (uma linha por vez em
+    `estado/telas-de-login.jsonl`). É o que diz se a ferramenta se acha em cada plataforma
+    ANTES de ela ser liberada para digitar. Nada daqui é segredo: não há usuário nem senha."""
+    linha = {"quando": agora, "plataforma": plataforma, "perfil": numero,
+             **{k: visto[k] for k in ("host", "endereco", "captcha", "tem_senha", "tem_usuario", "usuario_pede",
+                                      "pede_codigo", "aviso", "caixas", "detalhe") if k in visto}}
+    try:
+        pasta.mkdir(parents=True, exist_ok=True)
+        with (pasta / "telas-de-login.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(linha, ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # sem lugar para gravar: a tela ainda sai na resposta do `entrar.py`
+    return linha
 
 
 def host_permitido(plataforma: str, host: str) -> bool:
@@ -155,14 +181,30 @@ def olhar(perfil: str) -> dict:
     return _node(perfil, "olhar")
 
 
-def logar(perfil: str, numero: str, plataforma: str) -> dict:
-    """Uma tentativa de login no perfil aberto. Devolve um dicionário SEM usuário e SEM senha."""
+def tela_de_login(perfil: str, plataforma: str, numero: str) -> dict:
+    """Olha a página de login do perfil (não digita, não pede senha), guarda em
+    `estado/telas-de-login.jsonl` e devolve o que viu. Vale para QUALQUER plataforma."""
+    from datetime import datetime
+
+    visto = olhar(perfil)
+    pasta = Path(os.environ.get("DAVINCI_CEREBRO_DIR") or BASE).expanduser() / "estado"
+    registrar_tela(pasta, (plataforma or "").strip().lower(), str(numero), visto,
+                   datetime.now().astimezone().isoformat(timespec="seconds"))
+    return visto
+
+
+def logar(perfil: str, numero: str, plataforma: str, visto: dict | None = None) -> dict:
+    """Uma tentativa de login no perfil aberto. Devolve um dicionário SEM usuário e SEM senha.
+    `visto` = o que o `tela_de_login` acabou de ver (para não olhar a página duas vezes)."""
     plataforma = (plataforma or "").strip().lower()
-    visto = olhar(perfil) if plataforma in HOSTS else {}
+    if plataforma not in HOSTS:
+        visto = {}
+    elif visto is None:
+        visto = olhar(perfil)
     pode, motivo = pode_pedir_senha(tela_fase.fase(), plataforma, visto)
     if not pode:
         return {"resultado": motivo, "tentativa_gasta": False,
-                **{k: visto[k] for k in ("host", "endereco", "captcha", "caixas", "detalhe") if visto.get(k)},
+                **{k: visto[k] for k in ("host", "endereco", "captcha", "aviso", "usuario_pede", "caixas", "detalhe") if visto.get(k)},
                 **({"falta": O_QUE_FALTA[motivo]} if motivo in O_QUE_FALTA else {})}
     cfg = _cfg()
     status, corpo = _davinci(cfg, "login-loja", {"plataforma": plataforma, "perfil": str(numero)})
@@ -176,11 +218,11 @@ def logar(perfil: str, numero: str, plataforma: str) -> dict:
     feito = _node(perfil, "preencher", entrada)
     del entrada, corpo["senha"]
     resultado = feito.get("resultado") or "erro"
-    if resultado not in {"entrou", "pede_codigo", "captcha", "recusou", "sem_campo", "host_fora", "erro", "nao_sei"}:
+    if resultado not in RESULTADOS:
         resultado = "erro"
-    _davinci(cfg, "login-loja/resultado", {"uso_id": corpo.get("uso_id"), "resultado": resultado})
+    _davinci(cfg, "login-loja/resultado", {"uso_id": corpo.get("uso_id"), "resultado": para_o_davinci(resultado)})
     saida = {"resultado": resultado, "tentativa_gasta": True, "conta": corpo.get("conta"),
-             **{k: feito[k] for k in ("host", "endereco", "captcha", "foto", "passo", "caixas", "detalhe") if feito.get(k)},
+             **{k: feito[k] for k in ("host", "endereco", "captcha", "aviso", "usuario_pede", "cadastro_tem", "foto", "passo", "caixas", "detalhe") if feito.get(k)},
              **({"falta": O_QUE_FALTA[resultado]} if resultado in O_QUE_FALTA else {})}
     return sem_segredo(saida, senha, usuario)
 

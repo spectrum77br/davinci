@@ -23,7 +23,8 @@ COM SINAL (negativo = sai dinheiro: gera conta a pagar; positivo = entra: conta 
   'manutencao' (o custo_manutencao da Devolução, M-696), 'garantia' (o Custo da Garantia, M-738) e
   'automatico' (os lançamentos que nascem sozinhos na tabela antiga depois da virada: frete,
   extravio, sucata). `origem_ref`: de onde veio (o id da linha antiga, com ":prejuizo" ou
-  ":reembolso" nas divididas; o id do lançamento da Devolução), único na tabela.
+  ":reembolso" nas divididas; o id do lançamento da Devolução;
+  "envio:…", o envio da tela, para o mesmo clique repetido não entrar duas vezes), único na tabela.
 - `finalizado`: a linha antiga que estava finalizada ("Finalizado" na coluna Contas).
 - `lancamento_id`: o lançamento da Devolução (condição Manutenção) dono da linha: um por
   lançamento; mudar o custo lá muda o Valor desta linha (M-749, item 3).

@@ -104,6 +104,13 @@ const pvComManutencao=()=>!pvConsulta()||erpPessoa?.manutencao===true;
 // (nivel.js erpPessoaDe: o Pedidos dos grupos com a permissão `reembolso`; sem a conta e sem a lixeira). O DaVinci
 // diz o mesmo (routers/pedido_reembolsos.py).
 const pvComReembolsos=()=>(!pvConsulta()||erpPessoa?.reembolsos===true)&&typeof prPagina==='function';
+// 15/12/2026 (Eduardo: "essa página de reembolso é só para aparecer para admin, o pessoal na verdade faz pelo pedidos
+// mesmo"): a SUBABA é só de quem abre o Pedidos inteiro. As equipes continuam com a coluna Reembolso e a janela
+// "Reembolsos do pedido" (pvComReembolsos), onde está o formulário inteiro.
+const pvSubabaReembolsos=()=>!pvConsulta()&&pvComReembolsos();
+// O "+ Reembolso" da barra da lista: a entrada certa das equipes. A coluna Reembolso vem desmarcada para quem também tem
+// o Controle de Estoque (as colunas de trabalho), e sem a subaba não sobraria onde incluir.
+const pvReembolsoNaBarra=()=>!pvSubabaReembolsos()&&pvComReembolsos()&&erpPessoa?.reembolsosEdita===true;
 // M-794: a Logística (as regras de status, pedidos2-logistica.js): no Pedidos inteiro, sempre; na consulta, quem tem
 // a Logística "ver" (nivel.js erpPessoaDe: `logistica`). Sem o arquivo, nunca.
 const pvComLogistica=()=>(!pvConsulta()||erpPessoa?.logistica===true)&&typeof plPagina==='function';
@@ -117,9 +124,9 @@ const pvGerenteVisivel=()=>typeof gerenteVisivel==='function'&&gerenteVisivel('p
 // A fileira é montada ABA POR ABA, cada uma com a sua regra (coordenadora, 10/12, com a migração do estoque para a
 // tela Pedidos): a Gerente, pvGerenteVisivel (o pessoal do estoque não vê até o Eduardo decidir; o servidor diz o
 // mesmo, services/gerentes.ve_os_pedidos); a Devolução, pvComDevolucao; a Logística, pvComLogistica; a Manutenção, pvComManutencao (na consulta,
-// só quem tem erp_pedidos "ver"); a Pedidos, sempre; a Reembolsos, pvComReembolsos. Com uma aba só (o pessoal do
+// só quem tem erp_pedidos "ver"); a Pedidos, sempre; a Reembolsos, pvSubabaReembolsos. Com uma aba só (o pessoal do
 // estoque: só a Pedidos), nem a fileira.
-const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),devolucao:()=>pvComDevolucao(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>true,reembolsos:()=>pvComReembolsos()};
+const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),devolucao:()=>pvComDevolucao(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>true,reembolsos:()=>pvSubabaReembolsos()};
 const pvSubabasDaPessoa=()=>PV_SUBABAS.filter(([id])=>PV_SUBABA_DA_PESSOA[id]());
 const pvTemSubaba=id=>pvSubabasDaPessoa().some(([s])=>s===id);
 // M-792: a subaba de entrada: o Gerente, se a pessoa o vê; senão, a 1ª que ela vê, na ordem da fileira, pulando a
@@ -1040,8 +1047,8 @@ function pvConsultaErro(r,d){
  return det&&typeof det==='object'&&typeof det.message==='string'&&det.message||'Não foi possível ler os pedidos agora.';
 }
 // Lê de novo a lista e o que o DaVinci guarda dos pedidos da página (o Atualizar e a releitura de cada minuto).
-// 10/12/2026 (revisão): o Atualizar também lê de novo o Status/Envio e o Chamado da página.
-function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvChamados={...pvChamados,from:''};if(typeof pvCorteReler==='function')pvCorteReler();loadStoreSales();if(desenhar)pvRender();}
+// 10/12/2026 (revisão): o Atualizar também lê de novo o Status/Envio e o Chamado da página; 15/12/2026, o Reembolso.
+function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvReemb={...pvReemb,key:''};pvChamados={...pvChamados,from:''};if(typeof pvCorteReler==='function')pvCorteReler();loadStoreSales();if(desenhar)pvRender();}
 function pvRetry(){
  if(pvLoad.key==='regras')pvRulesEnsure({force:true});
  if(pvLoad.key==='chamados')pvChamadosEnsure({force:true});
@@ -1165,7 +1172,7 @@ function pvBar(){
  // M-817 (12/12/2026): depois de Situação/Envio e antes de Data, os filtros rápidos Corte (pedidos2-corte.js) e Etiqueta,
  // cada um só para quem tem a coluna aberta (no lugar dos botões "Liberados"/"Em previsão" de 11/12, que saíram).
  const consulta=pvConsulta();
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${(consulta?['plataforma','conta',...pvOpcoes.equipes.length>1?['equipe']:[],'situacao']:['plataforma','conta','equipe','situacao','envio']).map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${(consulta?['plataforma','conta',...pvOpcoes.equipes.length>1?['equipe']:[],'situacao']:['plataforma','conta','equipe','situacao','envio']).map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}${pvReembolsoNaBarra()?'<button type="button" class="catalog-bar-button" data-pv-reembolso-incluir title="Incluir um reembolso pelo número do pedido">+ Reembolso</button>':''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -1438,7 +1445,7 @@ function storeSalesPage(){
 // ─── Desenho, foco e rolagem ─────────────────────────────────────────────────────────────────────
 // Redesenha mantendo o foco (e o cursor) onde a pessoa estava, a rolagem da página, a da moldura e as do Layout: a do
 // menu e a de cada "Filtrar" aberto (busca nova de Produtos ou SKU volta ao alto).
-const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-grupo','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho','data-pv-data-por'];
+const PV_FOCUS_ATTRS=['data-pv-focus','data-pv-option','data-pv-column','data-pv-grupo','data-pv-layout-filter','data-pv-all','data-pv-none','data-pv-lall','data-pv-lnone','data-pv-lvalue','data-pv-skuopt','data-pv-menu','data-pv-page','data-pv-pick','data-pv-pick-all','data-pv-layout-all','data-pv-layout-none','data-pv-ordem-original','data-pv-excel','data-pv-reembolso-incluir','data-pv-refresh','data-pv-data-clear','data-pv-data-atalho','data-pv-data-por'];
 const pvSel=v=>String(v).replace(/["\\]/g,'\\$&');
 function pvFocusOf(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
@@ -1719,11 +1726,13 @@ window.addEventListener('message',e=>{
  pvSubabaDoMenu();if(pvNaTela())pvRender();
 });
 // M-751: a célula Reembolso abre a janela do pedido; depois de Incluir ou Estornar, a soma da página é lida de novo.
+// O "+ Reembolso" da barra pede o número e abre a mesma janela.
 document.addEventListener('click',e=>{
- const abrir=e.target.closest?.('[data-pv-reembolso-abrir]');
- if(!abrir||!pvOnList()||typeof prPedidoAbrir!=='function')return;
+ const abrir=e.target.closest?.('[data-pv-reembolso-abrir]'),incluir=e.target.closest?.('[data-pv-reembolso-incluir]');
+ if(!(abrir||incluir)||!pvOnList()||typeof prPedidoAbrir!=='function')return;
  e.preventDefault();e.stopPropagation();
- prPedidoAbrir(abrir.dataset.pvReembolsoAbrir,()=>{pvReemb={...pvReemb,key:''};pvReembolsoEnsure();});
+ const reler=()=>{pvReemb={...pvReemb,key:''};if(pvShown('reembolso'))pvReembolsoEnsure();};
+ if(abrir)prPedidoAbrir(abrir.dataset.pvReembolsoAbrir,reler);else prIncluirAbrir(reler);
 },true);
 // M-752: o endereço antigo /reembolso do DaVinci abre o Pedidos já na subaba Reembolsos (components/ErpTelas.vue
 // manda {tipo:'erp-abrir-subaba'} para a tela carregada, ou ?subaba=reembolsos na primeira carga).
@@ -1732,7 +1741,7 @@ document.addEventListener('click',e=>{
 function pvAbrirSubaba(nome){
  if(!nome)return;
  page='orders';salesView='store';storeSaleDetail=null;
- if(nome==='reembolsos'&&pvComReembolsos()){pvSubaba='reembolsos';pvMenu='';prEntrar();if(typeof pvPainelFechar==='function')pvPainelFechar();}
+ if(nome==='reembolsos'&&pvSubabaReembolsos()){pvSubaba='reembolsos';pvMenu='';prEntrar();if(typeof pvPainelFechar==='function')pvPainelFechar();}
  else pvSubabaPedidos();
  try{const q=new URLSearchParams(location.search);if(q.has('subaba')){q.delete('subaba');const qs=q.toString();history.replaceState(history.state,'',`${location.pathname}${qs?'?'+qs:''}#orders/store`);}}catch(_){}
  if(pvConsulta())pvConsultaDesenhar();else if(typeof state!=='undefined'&&state)render(); // 11/12: as equipes de venda, no de consulta
