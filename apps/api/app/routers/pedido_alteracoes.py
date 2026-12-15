@@ -40,22 +40,32 @@ Arquivo da frente ALT (o esqueleto e o registro em app/main.py vieram da BASE). 
   `pedidos_consulta.numeros_na_cerca`); fora dela, 404 `pedido_nao_encontrado`, como um número que
   não existe.
 
+  15/12/2026 (M-888): a aba Cupom da ficha do pedido.
+  GET  /api/pedidos-venda/{numero}/cupom?loja=<id da conta>
+       só o Pedidos inteiro (`deps.erp.require_erp_pedidos`, como o frete: as equipes não veem o
+       total da venda; 403 `erp_sem_acesso`) → 200 {"numero", "cupom"}: o bloco do brinde da
+       oferta, o mesmo da aba Cupom do Atendimento (`atendimento/brinde.bloco_cupom`, M-887), ou
+       null (a tela mostra "—"). SÓ BANCO, só leitura. Número que não existe: 404.
+
 O número é o do pedido no sistema (`bling_orders.numero`, só dígitos; fora disso, 422).
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.erp import require_pedido_produtos
-from app.models import User, UserRole
+from app.deps.erp import require_erp_pedidos, require_pedido_produtos
+from app.models import BlingOrder, Integration, User, UserRole
 from app.services import pedido_alteracoes as svc
 from app.services import pedidos_consulta
+from app.services.atendimento import brinde
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -134,6 +144,51 @@ async def alteracoes_do_pedido(
     user: Annotated[User, Depends(_quem_altera)],
 ) -> dict[str, Any]:
     return await svc.consultar(session, numero, pode=True, pode_incluir_tirar=True)
+
+
+async def _conta(session: AsyncSession, loja: str) -> UUID | None:
+    """A conta da venda na lista (`store_id`), quando é uma conta ligada ao DaVinci; senão None
+    (o bloco acha a loja pelo pedido)."""
+    try:
+        conta = UUID(loja)
+    except ValueError:
+        return None
+    return await session.scalar(select(Integration.id).where(Integration.id == conta))
+
+
+@router.get("/{numero}/cupom")
+async def cupom_do_pedido(
+    numero: Numero,
+    session: Sessao,
+    _user: Annotated[User, Depends(require_erp_pedidos)],
+    loja: Annotated[str, Query(max_length=64)] = "",
+) -> dict[str, Any]:
+    # O número se repete entre anos: vale o pedido mais recente, pela data dele (como em
+    # `pedido_situacao_historico.bling_id_do_numero`); o excluído, só se não houver outro.
+    linha = (
+        await session.execute(
+            select(BlingOrder.numeroloja)
+            .where(BlingOrder.numero == numero, BlingOrder.item_index == 0)
+            .order_by(
+                func.lower(func.coalesce(BlingOrder.situacao, "")) == "excluido",
+                BlingOrder.data.desc().nullslast(),
+            )
+            .limit(1)
+        )
+    ).one_or_none()
+    if linha is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "pedido_nao_encontrado",
+                "message": svc.TEXTOS["pedido_nao_encontrado"],
+            },
+        )
+    pedido = (linha.numeroloja or "").strip()
+    cupom = (
+        await brinde.bloco_cupom(session, pedido, await _conta(session, loja)) if pedido else None
+    )
+    return {"numero": numero, "cupom": cupom}
 
 
 @router.get("/{numero}/produtos-com-estoque")

@@ -28,20 +28,27 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 
 import app.db as _db
 from app.config import get_settings
 from app.models import (
+    AtendimentoAutomacaoRegistro,
+    AtendimentoBrinde,
+    AtendimentoPedidoComprador,
     AtendimentoTroca,
     BlingOrder,
+    Integration,
+    IntegrationPlatform,
     NfCommand,
     NfFaturamento,
     NfNota,
     Product,
+    StoreInfo,
     UserRole,
 )
 from app.models.pedido_situacao import PedidoAlteracao
+from app.schemas.atendimento_painel import CupomOut
 from app.services import (
     erp_acesso,
     nf_auto_enfileirar,
@@ -51,7 +58,11 @@ from app.services import (
 )
 from app.services import pedido_alteracoes as svc
 from app.services.advisory_lock import SYNC_NAMESPACE
-from app.services.atendimento import painel, troca
+from app.services.atendimento import brinde, painel, troca
+from tests.test_atendimento_cupom_m887 import CHAVES as CHAVES_DO_CUPOM
+from tests.test_atendimento_cupom_m887 import OFERTA as TEXTO_DA_OFERTA
+from tests.test_atendimento_cupom_m887 import PEDIDO as PEDIDO_DO_CUPOM
+from tests.test_atendimento_cupom_m887 import Caso as CasoDoCupom
 
 NUMERO = "310854"
 BLING_ID = 27535295795
@@ -1116,3 +1127,196 @@ async def test_m190_sem_poder_alterar_o_get_nao_le_saldo(client, db, harry, monk
         None,
     )
     assert bling.chamadas == []
+
+
+# ─────────────── a aba Cupom da ficha (M-888, 15/12/2026) ───────────────
+
+CUPOM = {"plataforma": "shopee", "centro": "celular", "total": 2182.95, "sem_oferta": False}
+
+
+@pytest.fixture
+def bloco(monkeypatch):
+    """O `bloco_cupom` do Atendimento (M-887): aqui só o que a rota pede e devolve."""
+    pedidos: list[tuple] = []
+    resposta: dict = {"cupom": CUPOM}
+
+    async def _bloco(session, pedido, integration_id=None, conversa_id=None):
+        pedidos.append((pedido, integration_id, conversa_id))
+        return resposta["cupom"]
+
+    monkeypatch.setattr(brinde, "bloco_cupom", _bloco)
+    resposta["pedidos"] = pedidos
+    return resposta
+
+
+async def test_cupom_le_o_bloco_pelo_numero_da_plataforma(client, db, harry, bloco, monkeypatch):
+    bling = _ligar(monkeypatch, BlingFalso())
+    await _pedido(db)
+    conta = Integration(
+        user_id=harry.id,
+        platform=IntegrationPlatform.SHOPEE,
+        name="conta inventada",
+        credentials=b"x",
+    )
+    db.add(conta)
+    await db.commit()
+    r = await client.get(f"{URL}/cupom", params={"loja": str(conta.id)})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"numero": NUMERO, "cupom": CUPOM}
+    # Sem a conta, com uma conta que não é do DaVinci ou com outra coisa no lugar: o bloco acha a
+    # loja pelo pedido.
+    for loja in (None, str(uuid.uuid4()), "pdv:1"):
+        r = await client.get(f"{URL}/cupom", params={"loja": loja} if loja else None)
+        assert r.status_code == 200, r.text
+    assert bloco["pedidos"] == [(NUMEROLOJA, conta.id, None)] + [(NUMEROLOJA, None, None)] * 3
+    # Nada para mostrar: null (a tela mostra "—").
+    bloco["cupom"] = None
+    assert (await client.get(f"{URL}/cupom")).json() == {"numero": NUMERO, "cupom": None}
+    assert bling.chamadas == [], "só banco"
+
+
+async def test_cupom_sem_o_pedido_404_e_sem_o_numero_da_plataforma_vazio(client, db, harry, bloco):
+    r = await client.get(f"{URL}/cupom")
+    assert r.status_code == 404
+    assert r.json()["detail"] == {
+        "code": "pedido_nao_encontrado",
+        "message": "Pedido não encontrado.",
+    }
+    assert (await client.get("/api/pedidos-venda/31x/cupom")).status_code == 422
+    db.add(BlingOrder(bling_id=BLING_ID, item_index=0, numero=NUMERO, numeroloja=None))
+    await db.commit()
+    r = await client.get(f"{URL}/cupom")
+    assert (r.status_code, r.json()) == (200, {"numero": NUMERO, "cupom": None})
+    assert bloco["pedidos"] == []
+
+
+async def test_cupom_com_o_bloco_de_verdade(client, db, harry):
+    """A mesma função da Caixa (M-887), sem dublê: a Shopee paga depois da oferta e a Amazon."""
+    caso = CasoDoCupom(db, harry)
+    shopee = await caso.loja("shopee", ("celular",))
+    await caso.indice(shopee, "shopee", status="READY_TO_SHIP")
+    await caso.oferta(shopee, await caso.conversa(shopee, "shopee"), "shopee")
+    await caso.em_pedidos(("dg057+a001", "Celular inventado"), ("a003", "Fone inventado"))
+    db.add(
+        AtendimentoBrinde(
+            integration_id=shopee.id, pedido=PEDIDO_DO_CUPOM, estado="adicionado", tipo="fone"
+        )
+    )
+    await db.commit()
+    rota = "/api/pedidos-venda/390101/cupom"
+    r = await client.get(rota, params={"loja": str(shopee.id)})
+    assert r.status_code == 200, r.text
+    cupom = r.json()["cupom"]
+    assert set(cupom) == CHAVES_DO_CUPOM, "as chaves que a tela lê (pvCupomHtml)"
+    assert cupom["mensagem"]["texto"] == TEXTO_DA_OFERTA
+    assert [cupom[k] for k in ("centro", "total", "piso", "ate", "nome", "codigo", "situacao")] == [
+        "celular",
+        2182.95,
+        1601,
+        2200,
+        "Uranyx Fone bluetooth",
+        "a003",
+        "adicionado",
+    ]
+    assert (cupom["pago"], cupom["aguardando_pagamento"]) == (True, False)
+    # Sem a conta na pergunta, o mesmo bloco: a loja é a da oferta.
+    assert (await client.get(rota)).json()["cupom"] == cupom
+    # A Amazon não avisa o pedido que espera o pagamento: só informa.
+    await db.execute(delete(AtendimentoBrinde))
+    await db.execute(delete(AtendimentoAutomacaoRegistro))
+    await db.execute(delete(AtendimentoPedidoComprador))
+    await db.execute(delete(BlingOrder))
+    await db.commit()
+    amazon = await caso.loja("amazon", ("mala",))
+    await caso.em_pedidos(("mala-p", "Mala de bordo inventada"), total=292)
+    cupom = (await client.get(rota, params={"loja": str(amazon.id)})).json()["cupom"]
+    assert (cupom["sem_oferta"], cupom["pago"], cupom["centro"]) == (True, True, "mala")
+    assert (cupom["total"], cupom["piso"], cupom["ate"], cupom["nome"]) == (292.0, None, 299, None)
+
+
+@pytest.mark.parametrize("ja_entrou", [False, True])
+async def test_cupom_da_oferta_antiga_e_o_brinde_que_o_pagamento_poe(client, db, harry, ja_entrou):
+    """A oferta de antes da M-881 não guardou a promessa: a aba mostra o Uranyx Tag que a mensagem
+    prometeu e que entra no pagamento, não o da faixa; o mesmo bloco da aba Cupom da Caixa."""
+    caso = CasoDoCupom(db, harry)
+    loja = await caso.loja("shopee", ("celular",))
+    conversa = await caso.conversa(loja, "shopee")
+    await caso.indice(loja, "shopee", status="READY_TO_SHIP")
+    await caso.oferta(loja, conversa, "shopee", promessa=None)
+    itens = [("dg057+a001", "Celular inventado")]
+    if ja_entrou:
+        itens.append(("a019", "Uranyx Tag"))
+        db.add(
+            AtendimentoBrinde(
+                integration_id=loja.id, pedido=PEDIDO_DO_CUPOM, estado="adicionado", tipo="airtag"
+            )
+        )
+    await caso.em_pedidos(*itens)
+    r = await client.get("/api/pedidos-venda/390101/cupom", params={"loja": str(loja.id)})
+    assert r.status_code == 200, r.text
+    cupom = r.json()["cupom"]
+    assert (cupom["nome"], cupom["codigo"]) == ("Uranyx Tag", "a019")
+    assert (cupom["centro"], cupom["piso"], cupom["ate"]) == ("celular", 1601, 2200)
+    assert cupom["situacao"] == ("adicionado" if ja_entrou else None)
+    caixa = await client.get(f"/api/atendimento/conversas/{conversa.id}/painel")
+    assert caixa.status_code == 200, caixa.text
+    # Pelo formato da Caixa: ela escreve a mesma hora com "Z", e a rota, com "+00:00".
+    assert CupomOut(**caixa.json()["cupom"]) == CupomOut(**cupom)
+
+
+async def test_cupom_com_o_numero_repetido_vale_o_pedido_mais_recente(client, db, harry, bloco):
+    """O número se repete entre anos: vale a data do pedido, não a hora em que a linha entrou."""
+    agora = datetime(2026, 12, 14, 12, tzinfo=UTC)
+    db.add_all(
+        [
+            BlingOrder(
+                bling_id=BLING_ID + n,
+                item_index=0,
+                numero=NUMERO,
+                numeroloja=loja,
+                situacao=situacao,
+                data=data,
+                created_at=agora + timedelta(hours=n),
+            )
+            for n, (loja, situacao, data) in enumerate(
+                [
+                    ("2612VALE", "6", agora),
+                    ("2412ANTIGO", "9", agora - timedelta(days=730)),
+                    ("SEMDATA", "6", None),
+                    ("EXCLUIDO", "excluido", agora + timedelta(hours=1)),
+                ]
+            )
+        ]
+    )
+    await db.commit()
+    assert (await client.get(f"{URL}/cupom")).status_code == 200
+    assert [p[0] for p in bloco["pedidos"]] == ["2612VALE"]
+
+
+async def test_cupom_so_para_o_pedidos_inteiro(client, db, make_user, auth_as, bloco, monkeypatch):
+    """A equipe de venda abre a ficha e altera os produtos, mas não vê o total: sem o Cupom."""
+    _ligar(monkeypatch, BlingFalso())
+    await _pedido(db)
+    israel = await make_user(permissions={"erp_pedidos": {"view": True}})
+    israel.sales_teams, israel.stock_tags = [102], ["mala"]
+    db.add(
+        StoreInfo(
+            user_id=israel.id,
+            platform="ml",
+            account_name="loja-b",
+            bling_store_id="203",
+            sales_team=102,
+        )
+    )
+    await db.commit()
+    auth_as(israel)
+    assert (await client.get(f"{URL}/alteracoes")).status_code == 200
+    r = await client.get(f"{URL}/cupom")
+    assert r.status_code == 403
+    assert r.json()["detail"] == {"code": "erp_sem_acesso"}
+    # Um administrador sem a liberação do ERP também não.
+    fora = await make_user(role=UserRole.ADMIN, email="fora@davinci-test.com")
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({"outra@x.com"}))
+    auth_as(fora)
+    assert (await client.get(f"{URL}/cupom")).status_code == 403
+    assert bloco["pedidos"] == []

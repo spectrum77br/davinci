@@ -210,7 +210,7 @@ function fake(opts={}){
   // M-188/M-189/M-190: o que a rota das ALTERAÇÕES traz a mais por pedido (pode_incluir, pode_tirar,
   // estoque) e o que as rotas que gravam devolvem depois (`depois`, que passa a valer no GET também).
   // `aviso`: o 201 do Incluir/Tirar com o pedido mudado, mas o total ou as parcelas não (a nota segura).
-  altExtra:{},depois:{},incluirResp:null,tirarResp:null,buscaResp:null,aviso:null,
+  altExtra:{},cupom:{},cupomResp:null,depois:{},incluirResp:null,tirarResp:null,buscaResp:null,aviso:null,
   // 30/11/2026: o Mudar situação (`sit`, `feitas`, `mudarResp`) e as Ocorrências do pedido.
   mudarResp:null,sit:{},feitas:{},ocorrencias:{}};
  // 01/12/2026: a coluna Status (`logistica`; `logisticaErro` = a rota não existe, a API antiga) e o
@@ -359,7 +359,7 @@ function fake(opts={}){
   }
   if(u.pathname==='/api/erp-local/store-sales/ocorrencias'){const n=u.searchParams.get('numero');return reply(200,{numero:n,lido_em:f.ocorrencias[n]?'2026-11-30T13:00:00+00:00':null,ocorrencias:f.ocorrencias[n]||[]});}
   if(u.pathname==='/api/erp-local/store-sales/resumo')return f.resumoResp?reply(...f.resumoResp):RESUMO[u.searchParams.get('number')]?reply(200,RESUMO[u.searchParams.get('number')]):reply(200,{number:u.searchParams.get('number'),cliente:{nome:'',endereco:'',cep:'',cidade:''},produtos:null,totais:{produtos:null,desconto:null,total:null}});
-  const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|alteracoes|trocar-produto|incluir-produto|tirar-produto|produtos-com-estoque|situacao|logistica)$/);
+  const m=u.pathname.match(/^\/api\/pedidos-venda\/(\d+)\/(situacoes|frete|cupom|alteracoes|trocar-produto|incluir-produto|tirar-produto|produtos-com-estoque|situacao|logistica)$/);
   if(m){
    const [,n,what]=m;
    // 30/11/2026: `f.sit[n]` = as chaves novas da rota (situacao, destinos, pode_mudar, motivo); sem elas, a rota de antes.
@@ -373,6 +373,8 @@ function fake(opts={}){
     return reply(200,{numero:n,trocas:trocas(),...f.sit[n]});
    }
    if(what==='frete')return reply(200,{numero:n,frete_plataforma:n==='310854'?135.75:null});
+   // M-888: a aba Cupom da ficha (`f.cupom[n]` = o bloco; `f.cupomResp` = a resposta inteira, para o erro).
+   if(what==='cupom')return f.cupomResp?reply(...f.cupomResp):reply(200,{numero:n,cupom:f.cupom[n]||null});
    if(what==='alteracoes')return f.altResp?reply(...f.altResp):reply(200,{numero:n,pode_alterar:true,motivo:null,...(f.altExtra[n]||{}),alteracoes:f.alt[n]||[]});
    // A busca com saldo do DaVinci, sobre o cadastro dos dublês (o Disponível do depósito).
    if(what==='produtos-com-estoque'){

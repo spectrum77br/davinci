@@ -65,6 +65,8 @@ async function setup(opts={}){
  e.notice=()=>d.getElementById('notice').textContent;
  e.css=el=>w.getComputedStyle(el);
  e.panel=()=>d.getElementById('pv-painel');
+ // M-888: as abas da ficha do pedido (Pedido | Produto | Cupom).
+ e.aba=id=>d.querySelector(`#pv-painel [data-pv-aba="${id}"]`);e.abaPainel=id=>d.getElementById(`pv-aba-painel-${id}`);
  // M-818 (12/12/2026): o nome do cliente abre o resumo (o mesmo painel do número); a ficha "Pedido de venda" de tela cheia
  // (store-sales.js) deixou de abrir pela Pedidos, mas continua no código: os testes dela a abrem como o store-sales.js
  // espera, por um [data-store-sale] clicado (a venda da linha `n`; sem ela, a da 1ª linha).
@@ -1202,8 +1204,9 @@ test('30/11: Situações do pedido joins the occurrences the reader brought with
 // M-787 (11/12/2026): o painel mostra a ficha inteira da venda (a leitura da janela "Pedido de venda"), na ordem
 // aprovada; saíram as seções "Cliente" e "Venda" e a linha do número do sistema.
 const M787_FICHA={buyer:{name:'Cliente Marquezini',document:'52998224725'},recipient:{name:'Maria Recebe',postal_code:'01310-100',state:'SP',city:'São Paulo',district:'Centro',street:'Rua X',number:'123',complement:'apto 4',phone:'11 4000-0000'},freight:'12.00',captured_at:'2026-11-27T15:00:00+00:00',missing:[]};
-const M787_TITULOS=['Dados do cliente','Itens do pedido de venda','Totais','Alterações','Detalhes da venda','Transportador','Endereço de entrega','Dados adicionais'];
-test('M-179 (M-787): the Pedido marketplace opens "Pedido N" (N = the order at the account) with the whole sale window in the approved order — DADOS DO CLIENTE, ITENS DO PEDIDO DE VENDA (each kit with its compositions under it), TOTAIS, ALTERAÇÕES, DETALHES DA VENDA, TRANSPORTADOR, ENDEREÇO DE ENTREGA and DADOS ADICIONAIS; no Rastreio or Imprimir etiqueta button, no system number; one panel at a time',async()=>{
+// M-888 (15/12/2026): em abas — na Pedido, até Dados adicionais; na Produto, os três últimos.
+const M787_TITULOS=['Dados do cliente','Endereço de entrega','Transportador','Detalhes da venda','Dados adicionais','Itens do pedido de venda','Totais','Alterações'];
+test('M-179 (M-787): the Pedido marketplace opens "Pedido N" (N = the order at the account) with the whole sale window in the order of the tabs (M-888) — Pedido: DADOS DO CLIENTE, ENDEREÇO DE ENTREGA, TRANSPORTADOR, DETALHES DA VENDA and DADOS ADICIONAIS; Produto: ITENS DO PEDIDO DE VENDA (each kit with its compositions under it), TOTAIS and ALTERAÇÕES; no Rastreio or Imprimir etiqueta button, no system number; one panel at a time',async()=>{
  const e=await setup(),d=e.d;e.f.comprador=M787_FICHA;
  e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle();
  e.f.hold('/api/erp-local/store-sales/resumo');e.f.hold('/api/erp-local/store-sales/detail');
@@ -1226,16 +1229,16 @@ test('M-179 (M-787): the Pedido marketplace opens "Pedido N" (N = the order at t
  const pares=()=>[...e.panel().querySelectorAll('.pv-campo')].map(c=>[c.querySelector('.pv-rotulo').textContent,c.querySelector('.pv-valor').textContent]);
  assert.deepEqual(pares().filter(c=>c[0]!=='Comprador guardado em'),[
   ['Cliente','Cliente Marquezini'],['CPF/CNPJ','52998224725'],['Conta','marquezini'],['Situação na conta','paid'],
-  ['Nº de itens','2'],['Soma das quantidades','2'],['Total dos itens','1.318,61'],['Frete','12,00'],['Frete da plataforma','135,75'],['Desconto','3,00'],['Total da venda','1.315,61'],
-  ['Número do pedido','2000016301250687'],['Data da venda','27/11/2026'],['Número loja virtual','2000016301250687'],['Origem canal venda','ML'],['Situação','Em aberto'],
-  ['Logística','Envio pelo vendedor'],['Serviço','Logística ML'],
   ['Nome','Maria Recebe'],['CEP','01310-100'],['UF','SP'],['Cidade','São Paulo'],['Bairro','Centro'],['Endereço','Rua X'],['Número','123'],['Complemento','apto 4'],['Telefone','11 4000-0000'],
-  ['O que falta na leitura','Nada']]);
+  ['Logística','Envio pelo vendedor'],['Serviço','Logística ML'],
+  ['Número do pedido','2000016301250687'],['Data da venda','27/11/2026'],['Número loja virtual','2000016301250687'],['Origem canal venda','ML'],['Situação','Em aberto'],
+  ['O que falta na leitura','Nada'],
+  ['Nº de itens','2'],['Soma das quantidades','2'],['Total dos itens','1.318,61'],['Frete','12,00'],['Frete da plataforma','135,75'],['Desconto','3,00'],['Total da venda','1.315,61']]);
  assert.match(campo('Comprador guardado em'),/^27\/11\/2026,? 12:00$/);
  assert.ok([...e.panel().querySelectorAll('.pv-campo')].find(c=>c.textContent.startsWith('Total da venda')).querySelector('strong'));
  // M-785: a Conta só com o nome. M-787: o botão do alto; sem "Rastreio", sem "Imprimir etiqueta" e sem o número do sistema.
  assert.equal([...e.panel().querySelectorAll('.pv-campo')].find(c=>c.textContent.startsWith('Conta')).querySelector('.store-mark'),null);
- const alto=e.panel().querySelector('.pv-painel-corpo').firstElementChild;assert.ok(alto.matches('.pv-painel-acoes'));assert.equal(alto.querySelector('[data-pv-comprador]').textContent,'Alterar cliente e endereço');
+ const alto=e.abaPainel('pedido').firstElementChild;assert.ok(alto.matches('.pv-painel-acoes'));assert.equal(alto.querySelector('[data-pv-comprador]').textContent,'Alterar cliente e endereço');
  assert.equal(e.panel().querySelector('[data-tracking],[data-detail-label],[data-pv-rastreio],[data-pv-imprimir]'),null);assert.doesNotMatch(e.panel().textContent,/Rastreio|Imprimir etiqueta|310854/);
  // PRODUTOS: kit, as composições logo abaixo (recuadas, valor "—"), o outro kit embaixo.
  const prods=[...e.panel().querySelectorAll('.pv-tabela-produtos tbody tr')].map(tr=>[tr.className,...[...tr.children].map(td=>td.textContent.trim())]);
@@ -1285,7 +1288,7 @@ test('M-180/M-190: after each sold product\'s code, "estoque N" or "sem estoque"
  const e=await setup(),d=e.d;semEspera(e);
  e.f.altExtra['310854']={estoque:ESTOQUE_310854};
  const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
- open('2000016301250687');await settle();
+ open('2000016301250687');await settle();e.aba('produto').click();
  const skus=()=>[...e.panel().querySelectorAll('tr.pv-item .pv-item-sku')].map(x=>x.textContent);
  assert.deepEqual(skus(),['b112.16.20.24 · sem estoque · Alterar','b115.16.20.24 · estoque 7 · Alterar']);
  let links=[...e.panel().querySelectorAll('[data-pv-alterar]')];
@@ -1376,11 +1379,11 @@ test('M-180/M-190: after each sold product\'s code, "estoque N" or "sem estoque"
 
 test('M-188: "Incluir" at the right of PRODUTOS (only with pode_incluir); the box at the end lists products with stock (1, without the order\'s); the new line with Qtd 1 and 0,01, Produtos and Desconto +0,01, the same total; ALTERAÇÕES; reopening keeps it',async()=>{
  const e=await setup(),d=e.d;semEspera(e);
- const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const open=n=>{e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();e.aba('produto')?.click();};
  // Sem pode_incluir (hoje: quem não é administrador), nada de "Incluir".
  e.f.altExtra['310854']={estoque:ESTOQUE_310854,pode_incluir:false,pode_tirar:false};
  open('2000016301250687');await settle();assert.equal(e.panel().querySelector('[data-pv-incluir]'),null);
- e.key(d.body,'Escape');e.f.altExtra['310854']=PODE_TUDO;open('2000016301250687');await settle();
+ e.key(d.body,'Escape');e.f.altExtra['310854']=PODE_TUDO;open('2000016301250687');await settle();e.aba('produto').click();
  const incluir=()=>e.panel().querySelector('[data-pv-incluir]');
  assert.equal(incluir().textContent,'Incluir');assert.ok(incluir().classList.contains('pv-botao'));
  const cabeca=incluir().closest('.pv-grupo-cabeca');assert.equal(cabeca.querySelector('.pv-grupo-titulo').textContent,'Itens do pedido de venda');
@@ -1438,7 +1441,7 @@ test('M-188: "Incluir" at the right of PRODUTOS (only with pode_incluir); the bo
 
 test('M-189: a gray trash button (24px, 14px icon) in a 28px column on each sold product with 2 or more; the question under the product; Tirar sends sku and sku_recebe; the line leaves, the value goes to the one that stays, totals equal; one product left, no trash',async()=>{
  const e=await setup(),d=e.d;
- const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const open=n=>{e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();e.aba('produto')?.click();};
  e.f.altExtra['310854']=PODE_TUDO;open('2000016301250687');await settle();
  const lixeiras=()=>[...e.panel().querySelectorAll('[data-pv-tirar]')];
  assert.equal(lixeiras().length,2,'uma por produto vendido');assert.ok(lixeiras().every(x=>x.closest('tr').classList.contains('pv-item')));
@@ -1485,7 +1488,7 @@ test('M-189: a gray trash button (24px, 14px icon) in a 28px column on each sold
 
 test('11/12: the trash of a product that Incluir put through DaVinci says no value moves and the total stays',async()=>{
  const e=await setup();
- const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const open=n=>{e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();e.aba('produto')?.click();};
  e.f.altExtra['310854']={...PODE_TUDO,incluidos:['B115.16.20.24']};open('2000016301250687');await settle();
  const lixeiras=()=>[...e.panel().querySelectorAll('[data-pv-tirar]')];
  lixeiras()[1].click();
@@ -1497,7 +1500,7 @@ test('11/12: the trash of a product that Incluir put through DaVinci says no val
 
 test('11/12: the value of a sold product that leaves goes to another SOLD product, not to the one Incluir put at 0,01',async()=>{
  const e=await setup();
- const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const open=n=>{e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();e.aba('produto')?.click();};
  // O Rosa (o 1º da lista) é o incluído por aqui; o Fone entrou depois e é tratado como vendido: a lixeira dele manda o valor para o Preto.
  e.f.alt['310854']=[{id:9,tipo:'produto_incluido',sku_depois:'a777',nome_depois:'Fone',quantidade:1,valor:0.01,texto:'Produto incluído: Fone (a777)',quando:'2026-12-11T19:00:00-03:00',usuario_nome:'thorfinn'}];
  e.f.altExtra['310854']={...PODE_TUDO,incluidos:['B112.16.20.24']};open('2000016301250687');await settle();
@@ -1510,7 +1513,7 @@ test('11/12: the value of a sold product that leaves goes to another SOLD produc
 
 test('14/12 (order 261211JGHN7BQP): the item included at 0,01 is taken out and then the SOLD product is swapped to that same code — the product stays on the list (a list that already carries the changes is not changed again) and the included item that left no longer adds to the totals',async()=>{
  const e=await setup();
- const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const open=n=>{e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();e.aba('produto')?.click();};
  const codigos=()=>[...e.panel().querySelectorAll('tr.pv-item')].map(tr=>tr.querySelector('.pv-mono').textContent);
  const R=RESUMO['2000016301250687'],rosa=R.produtos.find(x=>x.sku==='b112.16.20.24'),preto=R.produtos.find(x=>x.sku==='b115.16.20.24');
  const totais={produtos:'639.73',desconto:null,total:'639.73'},PRETO='b115.16.20.24';
@@ -1537,12 +1540,12 @@ test('14/12 (order 261211JGHN7BQP): the item included at 0,01 is taken out and t
 
 test('M-189/M-190 (revisão 30/11): the trash only with the account summary read; the box follows the PRODUCT clicked, not its position, when the summary arrives in another order; focus on Cancelar; one aria-label per product',async()=>{
  const e=await setup(),d=e.d;
- const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const open=n=>{e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();e.aba('produto')?.click();};
  const lixeiras=()=>[...e.panel().querySelectorAll('[data-pv-tirar]')];
  const codigos=()=>[...e.panel().querySelectorAll('tr.pv-item,tr.pv-trocar')].map(tr=>tr.classList.contains('pv-trocar')?'[caixa]':tr.querySelector('.pv-mono').textContent);
  // Antes do resumo: a lista da tela (Preto, Rosa); sem lixeira (a pergunta não teria o valor).
  e.f.altExtra['310854']=PODE_TUDO;e.f.hold('/api/erp-local/store-sales/resumo');
- open('2000016301250687');await settle();
+ open('2000016301250687');await settle();e.aba('produto').click();
  assert.deepEqual(codigos(),['b115.16.20.24','b112.16.20.24']);assert.equal(lixeiras().length,0);
  // O "Alterar" do Rosa aberto antes do resumo: o resumo chega com o Rosa em 1º e a caixa fica sob o Rosa.
  e.panel().querySelectorAll('[data-pv-alterar]')[1].click();
@@ -1566,7 +1569,7 @@ test('M-189/M-190 (revisão 30/11): the trash only with the account summary read
 
 test('Pedido fake (07/12): with the orders in the own ERP (pode_tirar_o_unico) the trash also shows on the ONLY product; the question says the order is left without product and the request goes without a receiver; without the flag, no trash on one product',async()=>{
  const e=await setup();
- const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const open=n=>{e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();e.aba('produto')?.click();};
  const lixeiras=()=>[...e.panel().querySelectorAll('[data-pv-tirar]')];
  const preto=RESUMO['2000016301250687'].produtos.find(x=>x.sku==='b115.16.20.24');
  e.f.resumoResp=[200,{...RESUMO['2000016301250687'],produtos:[preto]}];
@@ -1589,7 +1592,7 @@ test('Pedido fake (07/12): with the orders in the own ERP (pode_tirar_o_unico) t
 
 test('M-188/M-189: when the order changed but the total or the installments did not stay as paid, the route\'s aviso shows (as an error) instead of "done"; the line still changes',async()=>{
  const e=await setup(),d=e.d;semEspera(e);
- const open=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();
+ const open=n=>{e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();e.aba('produto')?.click();};
  e.f.altExtra['310854']=PODE_TUDO;open('2000016301250687');await settle();
  e.f.aviso='Produto incluído, mas o total da venda mudou de 1.315,61 para 1.315,62. A nota não sai sozinha: confira o pedido antes de emitir a nota.';
  e.panel().querySelector('[data-pv-incluir]').click();
@@ -3005,7 +3008,7 @@ test('11/12 consulta: the three sales teams open the order panel from the number
  // O número do pedido que já está no sistema vira o botão do painel (M-818: o cliente segue o número, o teste dele
  // fica no fim do arquivo). 14/12/2026: a Situação também abre o painel dela (o teste logo abaixo).
  const numero=e.row(KIT).querySelector('.pv-numero [data-pv-resumo]');
- assert.equal(numero.tagName,'BUTTON');assert.equal(numero.textContent,KIT);assert.match(numero.title,/ — clique para ver os produtos do pedido$/);
+ assert.equal(numero.tagName,'BUTTON');assert.equal(numero.textContent,KIT);assert.match(numero.title,/ — clique para ver o resumo do pedido$/);
  assert.equal(e.row(KIT).querySelector('[data-copy]').dataset.copy,KIT);
  assert.equal(d.querySelector('[data-store-sale],[data-pv-status],[data-pv-envio],[data-pv-excel]'),null);
  // A cópia (sem pedido para alterar) continua só texto.
@@ -3015,12 +3018,17 @@ test('11/12 consulta: the three sales teams open the order panel from the number
  // O painel: a venda, os produtos e as alterações. Nada do cliente, dos totais, do frete ou da situação lida à parte.
  assert.equal(e.panel().querySelector('h2').textContent.trim(),`Pedido ${KIT}`);
  assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),['Venda','Produtos','Alterações']);
+ // M-888: em duas abas (a Venda na Pedido; os produtos e as alterações na Produto); sem a Cupom (a consulta não vê o total).
+ assert.deepEqual([...e.panel().querySelectorAll('[role=tab]')].map(b=>b.textContent),['Pedido','Produto']);assert.equal(e.abaPainel('cupom'),null);
+ assert.deepEqual(['pedido','produto'].map(id=>[...e.abaPainel(id).querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent)),[['Venda'],['Produtos','Alterações']]);
+ assert.deepEqual(['pedido','produto'].map(id=>e.abaPainel(id).hidden),[false,true]);e.aba('produto').click();assert.deepEqual(['pedido','produto'].map(id=>e.abaPainel(id).hidden),[true,false]);
+ e.w.eval("pvAbaTrocar('cupom')");assert.equal(e.aba('produto').getAttribute('aria-selected'),'true','nem por outro caminho');
  assert.equal(campoDe(e,'Número'),undefined,'M-787: sem o número do sistema');assert.doesNotMatch(e.panel().textContent,/310854/);assert.equal(campoDe(e,'Pedido marketplace'),KIT);
  assert.equal(campoDe(e,'Nome'),undefined);assert.equal(campoDe(e,'Endereço'),undefined);assert.equal(campoDe(e,'Total da venda'),undefined);assert.equal(campoDe(e,'Frete da plataforma'),undefined);
  assert.doesNotMatch(e.panel().textContent,/Cliente Marquezini|Rua X|01310/);
  assert.deepEqual(e.calls(RESUMO_ROTA).map(c=>[c.method,c.params,c.credentials]),[['GET',{channel:'ml',store:MARQUEZINI,number:KIT},'same-origin']]);
  assert.equal(e.calls('/api/pedidos-venda/310854/alteracoes').length,1);
- assert.deepEqual(e.caminhos().filter(c=>c.startsWith('/api/erp-local/')||/\/(frete|situacoes)$/.test(c)),[]);
+ assert.deepEqual(e.caminhos().filter(c=>c.startsWith('/api/erp-local/')||/\/(frete|situacoes|cupom)$/.test(c)),[]);
  assert.deepEqual(e.n.barrados(),[]);
  // Os produtos com o valor de cada linha, o estoque, o "Alterar" em todos, o "Incluir" e a lixeira.
  assert.deepEqual(linhasDosProdutos(e).filter(r=>r[0]==='pv-item'),[
@@ -3219,7 +3227,7 @@ test('M-787: "Alterar cliente e endereço" at the top of the panel opens the ele
  abrir();await settle();
  assert.equal(botao().title,'Corrigir o cliente e o endereço de entrega desta venda. Fica guardado só aqui.');assert.equal(caixa(),null);
  botao().click();await settle();
- assert.equal(botao(),null);assert.equal(e.panel().querySelector('.pv-painel-corpo').firstElementChild,caixa(),'no alto do painel');
+ assert.equal(botao(),null);assert.equal(e.abaPainel('pedido').firstElementChild,caixa(),'no alto da aba Pedido');
  assert.deepEqual([...caixa().querySelectorAll('[data-pv-comprador-campo]')].map(i=>[i.closest('label').querySelector('.pv-rotulo').textContent,i.dataset.pvCompradorCampo,i.value]),[
   ['Cliente','buyer.name','Cliente Marquezini'],['CPF/CNPJ','buyer.document','52998224725'],['Nome','recipient.name','Maria Recebe'],['CEP','recipient.postal_code','01310-100'],['UF','recipient.state','SP'],['Cidade','recipient.city','São Paulo'],
   ['Bairro','recipient.district','Centro'],['Endereço','recipient.street','Rua X'],['Número','recipient.number','123'],['Complemento','recipient.complement','apto 4'],['Telefone','recipient.phone','11 4000-0000']]);
@@ -3360,10 +3368,119 @@ test('M-818 consulta: the client name follows the number — text for who only r
  const i=v.headers().indexOf('Cliente');
  if(i>=0){
   const nome=v.row(KIT).children[i].querySelector('button.pv-cliente[data-pv-resumo]');
-  assert.ok(nome,'a equipe de venda abre pelo nome também');assert.match(nome.title,/ — clique para ver os produtos do pedido$/);
+  assert.ok(nome,'a equipe de venda abre pelo nome também');assert.match(nome.title,/ — clique para ver o resumo do pedido$/);
   nome.click();await settle();assert.equal(v.panel().querySelector('h2').textContent.trim(),`Pedido ${KIT}`);
   nome.click();await settle();assert.equal(v.panel(),null);assert.equal(v.d.activeElement,nome);
   // A cópia (sem pedido para alterar): número e nome só texto.
   for(const tr of v.d.querySelectorAll('tr[data-pv-row]'))if(!tr.querySelector('.pv-numero [data-pv-resumo]'))assert.equal(tr.children[i].querySelector('button'),null);
  }else assert.fail('a coluna Cliente devia estar à vista para a equipe de venda');
+});
+
+// ─── M-888 (15/12/2026): a ficha do pedido em três abas (Pedido | Produto | Cupom) ──────────────────
+const M888_KIT='2000016301250687',M888_SHOPEE='261130KQCTTCRB';
+const M888_OFERTA={plataforma:'shopee',pago:false,centro:'celular',total:2182.95,piso:1601,ate:2200,nome:'Uranyx Fone bluetooth',codigo:'a003',pedido_criado:'2026-12-14T17:32:00-03:00',mensagem:{enviada_em:'2026-12-14T23:50:00+00:00',texto:'Olá!\nSeu pedido ganha <b>1 Fone</b> de presente.'},aguardando_pagamento:true,situacao:null,sem_oferta:false};
+const m888Abrir=async(e,n)=>{e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();};
+const m888Selecionada=e=>[...e.panel().querySelectorAll('[role=tab]')].filter(b=>b.getAttribute('aria-selected')==='true').map(b=>b.dataset.pvAba);
+const m888Aberta=e=>['pedido','produto','cupom'].filter(id=>!e.abaPainel(id).hidden);
+const m888Titulos=(e,id)=>[...e.abaPainel(id).querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent);
+const m888Campos=e=>[...e.abaPainel('cupom').querySelectorAll('.pv-campo')].map(c=>[c.querySelector('.pv-rotulo').textContent,c.querySelector('.pv-valor').textContent]);
+
+test('M-888: the order panel in three tabs between the title and the body (Pedido, Produto, Cupom); opens on Pedido; only the chosen one is shown; the groups of each one; the title and the × Fechar as before; a reading that arrives keeps the tab; another order goes back to Pedido; the other panels have no tabs',async()=>{
+ const e=await setup();e.f.comprador=M787_FICHA;await m888Abrir(e,M888_KIT);
+ const topo=e.panel().querySelector('.pv-painel-topo'),abas=e.panel().querySelector('.pv-abas'),corpo=e.panel().querySelector('.pv-painel-corpo');
+ assert.equal(topo.nextElementSibling,abas);assert.equal(abas.nextElementSibling,corpo);assert.equal(abas.getAttribute('role'),'tablist');
+ assert.deepEqual([...abas.children].map(b=>[b.tagName,b.type,b.getAttribute('role'),b.textContent,b.dataset.pvAba]),[['BUTTON','button','tab','Pedido','pedido'],['BUTTON','button','tab','Produto','produto'],['BUTTON','button','tab','Cupom','cupom']]);
+ assert.equal(topo.querySelector('h2').textContent,`Pedido ${M888_KIT}`);assert.equal(topo.querySelector('#pv-painel-fechar').textContent.trim(),'× Fechar');
+ assert.deepEqual([...corpo.children].map(x=>[x.getAttribute('role'),x.className]),Array(3).fill(['tabpanel','pv-aba-painel']));
+ assert.deepEqual(m888Selecionada(e),['pedido']);assert.deepEqual(m888Aberta(e),['pedido']);
+ assert.equal(e.css(e.abaPainel('produto')).display,'none');assert.notEqual(e.css(e.abaPainel('pedido')).display,'none');
+ assert.deepEqual(m888Titulos(e,'pedido'),['Dados do cliente','Endereço de entrega','Transportador','Detalhes da venda','Dados adicionais']);
+ assert.deepEqual(m888Titulos(e,'produto'),['Itens do pedido de venda','Totais','Alterações']);
+ assert.doesNotMatch(e.panel().textContent,/margem/i,'sem a margem');assert.equal(e.abaPainel('cupom').textContent,'','vazia até ser aberta');
+ // O desenho: sem a linha cinza, a escolhida na cor do tema.
+ const cor=b=>{const c=e.css(b);return [c.fontSize,c.lineHeight,c.borderBottomColor];};
+ assert.equal(e.css(abas).gap,'24px');assert.equal(e.css(abas).padding,'0px 16px 12px');assert.equal(e.css(abas).borderBottomWidth||'0px','0px');
+ assert.deepEqual(cor(e.aba('pedido')),['13px','20px','var(--tema)']);assert.deepEqual(cor(e.aba('produto')).slice(0,2),['13px','20px']);assert.notEqual(e.css(e.aba('produto')).borderBottomColor,'var(--tema)');
+ // O clique troca, o foco fica na aba e o corpo volta ao alto.
+ corpo.scrollTop=300;e.aba('produto').focus();e.aba('produto').click();
+ assert.deepEqual(m888Selecionada(e),['produto']);assert.deepEqual(m888Aberta(e),['produto']);assert.equal(e.d.activeElement,e.aba('produto'));assert.equal(e.panel().querySelector('.pv-painel-corpo').scrollTop,0);
+ const outra='/api/erp-local/store-sales/resumo';
+ // Outro pedido: Pedido de novo, e a leitura dele que chega com a Produto aberta não muda a aba; o mesmo, fechado e aberto, também volta.
+ e.f.hold(outra);await m888Abrir(e,M888_SHOPEE);assert.deepEqual(m888Aberta(e),['pedido']);
+ e.aba('produto').click();assert.match(e.abaPainel('produto').textContent,/Carregando…/);e.f.release(outra);await settle();assert.deepEqual(m888Aberta(e),['produto']);assert.doesNotMatch(e.abaPainel('produto').textContent,/Carregando…/);e.aba('pedido').click();
+ e.aba('produto').click();e.key(e.d.body,'Escape');assert.equal(e.panel(),null,'sem caixa aberta o Esc fecha o painel');await m888Abrir(e,M888_SHOPEE);assert.deepEqual(m888Aberta(e),['pedido']);
+ // Os outros painéis não têm abas.
+ e.cell(M888_KIT,'Situação').querySelector('[data-pv-situacoes]').click();await settle();assert.equal(e.panel().querySelector('[role=tab],.pv-aba-painel'),null);
+});
+
+test('M-888: changing the tab closes the open box (Trocar por, Incluir, the trash, Alterar cliente); clicking the open tab touches nothing; while sending, the tab does not change',async()=>{
+ const e=await setup();semEspera(e);e.f.comprador=JSON.parse(JSON.stringify(M787_FICHA));e.f.altExtra['310854']=PODE_TUDO;await m888Abrir(e,M888_KIT);
+ const caixas=()=>e.panel().querySelectorAll('.pv-trocar-caixa,[data-pv-comprador-caixa]').length;
+ // Alterar cliente e endereço.
+ e.panel().querySelector('[data-pv-comprador]').click();assert.equal(caixas(),1);
+ const cidade=()=>e.panel().querySelector('[data-pv-comprador-campo="recipient.city"]');e.type(cidade(),'Outra');
+ e.aba('pedido').click();assert.equal(cidade().value,'Outra','a aba já aberta não mexe na caixa');
+ e.aba('produto').click();assert.equal(caixas(),0);e.aba('pedido').click();assert.equal(caixas(),0);assert.ok(e.panel().querySelector('[data-pv-comprador]'));
+ e.panel().querySelector('[data-pv-comprador]').click();assert.equal(cidade().value,'São Paulo','o que não foi salvo não volta');e.aba('produto').click();
+ // As três caixas do produto.
+ for(const abrir of ['[data-pv-alterar]','[data-pv-incluir]','[data-pv-tirar]']){
+  e.panel().querySelector(abrir).click();assert.equal(caixas(),1,abrir);e.aba('cupom').click();assert.equal(caixas(),0,abrir);e.aba('produto').click();assert.equal(caixas(),0,abrir);
+ }
+ assert.equal(e.f.calls.filter(c=>c.method==='POST'&&/\/api\/pedidos-venda\/310854\//.test(c.path)).length,0,'nada foi gravado');
+ // Tirando: a aba espera a resposta.
+ e.f.hold('/api/pedidos-venda/310854/tirar-produto');e.panel().querySelector('[data-pv-tirar]').click();e.panel().querySelector('[data-pv-tirar-confirmar]').click();await settle();
+ e.aba('pedido').click();assert.deepEqual(m888Aberta(e),['produto']);assert.equal(caixas(),1);
+ e.f.release('/api/pedidos-venda/310854/tirar-produto');await settle();e.aba('pedido').click();assert.deepEqual(m888Aberta(e),['pedido']);
+ // Salvando o cliente: também.
+ e.f.hold('/api/erp-local/store-sales/comprador');e.panel().querySelector('[data-pv-comprador]').click();e.type(cidade(),'Santos');e.panel().querySelector('[data-pv-comprador-salvar]').click();await settle();
+ e.aba('produto').click();assert.deepEqual(m888Aberta(e),['pedido']);assert.equal(caixas(),1);
+ e.f.release('/api/erp-local/store-sales/comprador');await settle();assert.equal(caixas(),0);e.aba('produto').click();assert.deepEqual(m888Aberta(e),['produto']);
+});
+
+test('M-888 › Cupom: read only when the tab opens, once, with the account of the sale; Shopee with the offer: the gift, the offer with the message as plain text and the gift in the order',async()=>{
+ const e=await setup(),rota='/api/pedidos-venda/311299/cupom';e.f.cupom['311299']=M888_OFERTA;
+ await m888Abrir(e,M888_SHOPEE);e.aba('produto').click();await settle();assert.equal(e.calls(rota).length,0,'só ao abrir a aba');
+ e.f.hold(rota);e.aba('cupom').click();assert.equal(e.abaPainel('cupom').textContent,'Carregando…');
+ e.f.release(rota);await settle();
+ assert.deepEqual(e.calls(rota).map(c=>[c.method,c.params,c.credentials]),[['GET',{loja:VORTAN},'same-origin']]);
+ assert.deepEqual(m888Titulos(e,'cupom'),['Brinde do cupom','Oferta','Brinde no pedido']);
+ assert.deepEqual(m888Campos(e),[['Centro de custo','Celular'],['Total da venda','2.182,95'],['Faixa','R$ 1.601 a 2.200'],['Brinde','Uranyx Fone bluetooth'],['Código','a003'],
+  ['Pedido criado','14/12/2026, 17:32'],['Mensagem enviada','14/12/2026, 20:50'],['Aguardando pagamento','Sim'],['Situação','—']]);
+ const quadro=e.abaPainel('cupom').querySelector('.pv-cupom-texto');assert.equal(quadro.textContent,M888_OFERTA.mensagem.texto);assert.equal(quadro.querySelector('b'),null,'o texto entra como texto');
+ assert.equal(e.css(quadro).backgroundColor,'rgb(243, 244, 246)');assert.equal(e.css(quadro).whiteSpace,'pre-wrap');
+ assert.equal(e.abaPainel('cupom').querySelector('.pv-painel-nota').textContent,'Se o cliente pagar depois da mensagem, o Uranyx Fone bluetooth entra sozinho no pedido (R$ 0,01) e aparece também em Produto e em Alterações.');
+ assert.equal(e.abaPainel('cupom').querySelector('button'),null,'Adicionar e Dispensar só na Caixa');assert.doesNotMatch(e.abaPainel('cupom').textContent,/Bling/i);
+ // Ir e voltar não lê de novo; outro pedido, sim.
+ e.aba('pedido').click();e.aba('cupom').click();await settle();assert.equal(e.calls(rota).length,1);assert.equal(m888Campos(e).length,9);
+});
+
+test('M-888 › Cupom: the ranges, no gift, the situations and the empty ones; a platform that does not tell the unpaid order; error (and reading again); nothing to show; a sale with no system number is not read; an answer of another order is dropped',async()=>{
+ const e=await setup(),campo=r=>m888Campos(e).find(x=>x[0]===r)?.[1];
+ const com=async(dados,n=M888_SHOPEE,id='311299')=>{e.key(e.d.body,'Escape');e.f.cupom[id]=dados;await m888Abrir(e,n);e.aba('cupom').click();await settle();};
+ const vazio={plataforma:'shopee',pago:true,centro:null,total:null,piso:null,ate:null,nome:null,codigo:null,pedido_criado:null,mensagem:null,aguardando_pagamento:false,situacao:null,sem_oferta:false};
+ for(const [piso,ate,texto] of [[1601,2200,'R$ 1.601 a 2.200'],[2201,null,'R$ 2.201 em diante'],[null,299,'abaixo de R$ 300'],[null,649,'abaixo de R$ 650'],[null,null,'—']]){await com({...vazio,piso,ate});assert.equal(campo('Faixa'),texto);}
+ assert.deepEqual(m888Campos(e),[['Centro de custo','—'],['Total da venda','—'],['Faixa','—'],['Brinde','Sem brinde'],['Pedido criado','—'],['Mensagem enviada','—'],['Aguardando pagamento','Não'],['Situação','—']]);
+ assert.equal(e.abaPainel('cupom').querySelector('.pv-cupom-texto,.pv-painel-nota'),null,'sem mensagem, sem quadro e sem a frase');
+ for(const [situacao,texto] of [['adicionado','Adicionado'],['dispensado','Dispensado'],['expirado','Expirado'],['incerto','Incerto']]){await com({...M888_OFERTA,situacao});assert.equal(campo('Situação'),texto);}
+ await com({...M888_OFERTA,nome:null,codigo:null});assert.equal(campo('Brinde'),'Sem brinde');assert.ok(e.abaPainel('cupom').querySelector('.pv-cupom-texto'));assert.equal(e.abaPainel('cupom').querySelector('.pv-painel-nota'),null,'sem brinde, a frase não promete nenhum');
+ for(const [centro,texto] of [['mala','Mala'],['eletro','Eletro']]){await com({...M888_OFERTA,centro});assert.equal(campo('Centro de custo'),texto);}
+ // Quem não avisa o pedido não pago: a frase com o nome da plataforma, sem o "Brinde no pedido".
+ await com({...vazio,plataforma:'ml',centro:'mala',total:292,ate:299,sem_oferta:true},M888_KIT,'310854');
+ assert.deepEqual(m888Titulos(e,'cupom'),['Brinde do cupom','Oferta']);
+ assert.deepEqual(m888Campos(e),[['Centro de custo','Mala'],['Total da venda','292,00'],['Faixa','abaixo de R$ 300'],['Brinde','Sem brinde'],['Mensagem','—']]);
+ assert.equal(e.abaPainel('cupom').querySelector('.pv-painel-nota').textContent,'O Mercado Livre não avisa pedido aguardando pagamento: este pedido já chegou pago.');
+ // A venda que entra no sistema antes de a loja receber (AliExpress, Shein): não diz que chegou paga.
+ await com({...vazio,plataforma:'ml',pago:false,sem_oferta:true},M888_KIT,'310854');assert.equal(e.abaPainel('cupom').querySelector('.pv-painel-nota').textContent,'O Mercado Livre não avisa pedido aguardando pagamento.');
+ const a=await setup({prepara:f=>{f.vendas=f.vendas.map(v=>v.number===M888_SHOPEE?{...v,channel:'amazon',plataforma:'Amazon'}:v);f.cupom['311299']={...vazio,plataforma:'amazon',sem_oferta:true};}});
+ await m888Abrir(a,M888_SHOPEE);a.aba('cupom').click();await settle();assert.equal(a.abaPainel('cupom').querySelector('.pv-painel-nota').textContent,'A Amazon não avisa pedido aguardando pagamento: este pedido já chegou pago.');
+ // Sem nada para mostrar: "—".
+ await com(null);assert.equal(e.abaPainel('cupom').textContent,'—');
+ // Erro: a frase; ao abrir a aba de novo, lê outra vez.
+ const rota='/api/pedidos-venda/311299/cupom';e.f.cupomResp=[503,{}];await com(M888_OFERTA);assert.equal(e.abaPainel('cupom').textContent,'Não foi possível ler agora.');
+ const antes=e.calls(rota).length;e.f.cupomResp=null;e.aba('pedido').click();e.aba('cupom').click();await settle();assert.equal(e.calls(rota).length,antes+1);assert.equal(campo('Código'),'a003');
+ // Sem o número do sistema: "—", sem chamar.
+ const lidas=()=>e.f.calls.filter(c=>c.path.endsWith('/cupom')).length,ate=lidas();await m888Abrir(e,'2611SEMNUMERO');e.aba('cupom').click();await settle();
+ assert.equal(e.abaPainel('cupom').textContent,'—');assert.equal(lidas(),ate);
+ // A resposta que chega depois de outro pedido aberto não muda a tela dele.
+ e.f.hold(rota);await m888Abrir(e,M888_SHOPEE);e.aba('cupom').click();await m888Abrir(e,M888_KIT);const html=e.panel().innerHTML,corpo=e.panel().querySelector('.pv-painel-corpo');e.f.release(rota);await settle();assert.equal(e.panel().innerHTML,html);assert.equal(e.panel().querySelector('.pv-painel-corpo'),corpo,'nem redesenha');
 });
