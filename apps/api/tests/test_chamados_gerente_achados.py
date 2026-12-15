@@ -1,0 +1,354 @@
+"""O gerente de chamados procura problema no DaVinci e cria o chamado (15/12/2026).
+
+Marco: "tem q ver a qstao dele procurar problemas no davinci pra abrir os chamados por ele
+mesmo". `achados` só lê; `novo` só o cérebro com a guarda e ligado, com os freios."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import select
+
+from app.models import (
+    BlingOrder,
+    Chamado,
+    ChamadoCerebro,
+    ChamadoMensagem,
+    OuvidoriaOcorrencia,
+    OuvidoriaRobo,
+    Refund,
+    StoreInfo,
+)
+
+pytestmark = pytest.mark.asyncio
+
+_GERENTE = "cerebro_gerente_teste"  # noqa: S105
+_IA = "cerebro_ia_teste"  # noqa: S105
+_G = {"X-Agent-Token": _GERENTE}
+TEXTO = "Solicito o reembolso do produto extraviado, entregue à transportadora em 02/12/2026."
+
+
+def _hash(t: str) -> str:
+    return hashlib.sha256(t.encode()).hexdigest()
+
+
+@pytest.fixture
+async def cenario(client, db, make_user):
+    dono = await make_user()
+    ia = ChamadoCerebro(nome="IA de Chamado", token_hash=_hash(_IA), ligada=True, exclusivo=True)
+    gerente = ChamadoCerebro(nome="Gerente de Chamados", token_hash=_hash(_GERENTE))
+    db.add_all([ia, gerente])
+    db.add_all(
+        [
+            StoreInfo(
+                user_id=dono.id,
+                bling_store_id="901",
+                platform="Mercado Livre",
+                account_name="forpaper",
+            ),
+            StoreInfo(
+                user_id=dono.id, bling_store_id="902", platform="Shopee", account_name="minas"
+            ),
+        ]
+    )
+    agora = datetime.now(UTC)
+    for numero, loja, numeroloja in (("500100", "901", "2000001"), ("500200", "902", "26SHOPEE1")):
+        db.add(
+            BlingOrder(
+                bling_id=int(numero),
+                numero=numero,
+                numeroloja=numeroloja,
+                loja=loja,
+                data=agora - timedelta(days=5),
+                item_index=0,
+                item_descricao="Mala ABS 24",
+                item_codigo="b019.24",
+            )
+        )
+    await db.commit()
+    return {"ia": ia, "gerente": gerente, "agora": agora}
+
+
+async def _passa_a_guarda(db, c) -> None:
+    c["ia"].exclusivo = False
+    c["ia"].ligada = False
+    c["gerente"].exclusivo = True
+    c["gerente"].ligada = True
+    await db.commit()
+
+
+async def test_achados_so_le_e_junta_as_tres_fontes(client, db, cenario):
+    agora = cenario["agora"]
+    db.add_all(
+        [
+            # entra: prejuízo, ninguém conferiu, pedido sem chamado
+            Refund(
+                pedido_bling="500200",
+                plataforma="Shopee",
+                conta="minas",
+                tipo="Extraviado",
+                prejuizo=310.5,
+                data=agora - timedelta(days=3),
+                observacao="  não chegou  ",
+            ),
+            # fora: conferido / sem prejuízo / velho demais / pedido já tem chamado
+            Refund(
+                pedido_bling="500201",
+                conta="minas",
+                tipo="Extraviado",
+                prejuizo=90,
+                conferido=True,
+                data=agora - timedelta(days=3),
+            ),
+            Refund(
+                pedido_bling="500202",
+                conta="minas",
+                tipo="Cliente",
+                prejuizo=0,
+                data=agora - timedelta(days=3),
+            ),
+            Refund(
+                pedido_bling="500203",
+                conta="minas",
+                tipo="Extraviado",
+                prejuizo=70,
+                data=agora - timedelta(days=200),
+            ),
+            Refund(
+                pedido_bling="500100",
+                conta="forpaper",
+                tipo="Logistica",
+                prejuizo=21.6,
+                data=agora - timedelta(days=3),
+            ),
+        ]
+    )
+    com = Chamado(pedido_bling="500100", origem="margem", canal="robo", plataforma="Mercado Livre")
+    parado = Chamado(
+        pedido_bling="500300", origem="devolucao", canal="robo", plataforma="Amazon", conta="vortan"
+    )
+    db.add_all([com, parado])
+    await db.flush()
+    velha = ChamadoMensagem(
+        chamado_id=parado.id,
+        direcao="enviada",
+        tipo="abertura",
+        texto="abrir",
+        canal="robo",
+        status="falhou",
+        erro="formulário não abriu",
+    )
+    db.add(velha)
+    db.add(
+        OuvidoriaRobo(chave="vigia_teste", nome="Vigia de teste", area="chamados", modo="ligado")
+    )
+    db.add(
+        OuvidoriaRobo(chave="vigia_fora", nome="Vigia de pedidos", area="pedidos", modo="ligado")
+    )
+    await db.flush()
+    velha.created_at = agora - timedelta(hours=50)
+    db.add_all(
+        [
+            OuvidoriaOcorrencia(
+                robo_chave="vigia_teste",
+                chave="c1",
+                titulo="Leitura parada",
+                pedido="500100",
+                aberta_em=agora,
+                ultima_vista_em=agora,
+                precisa_pessoa=True,
+            ),
+            OuvidoriaOcorrencia(
+                robo_chave="vigia_teste",
+                chave="c2",
+                titulo="Já fechada",
+                aberta_em=agora,
+                ultima_vista_em=agora,
+                fechada_em=agora,
+            ),
+            OuvidoriaOcorrencia(
+                robo_chave="vigia_fora",
+                chave="c3",
+                titulo="Nota cheia",
+                aberta_em=agora,
+                ultima_vista_em=agora,
+            ),
+        ]
+    )
+    await db.commit()
+    antes = (await db.execute(select(Chamado.id))).scalars().all()
+
+    # o gerente desligado e sem a guarda já pode procurar
+    r = await client.post("/api/chamados/agent/achados", headers=_G, json={})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert [
+        (x["pedido_bling"], x["tipo"], x["prejuizo"], x["observacao"]) for x in out["reembolso"]
+    ] == [("500200", "Extraviado", 310.5, "não chegou")]
+    assert out["reembolso_total"] == 1 and out["reembolso_prejuizo"] == 310.5
+    assert [(x["pedido_bling"], x["status"], x["erro"]) for x in out["aberturas_paradas"]] == [
+        ("500300", "falhou", "formulário não abriu")
+    ]
+    assert out["aberturas_paradas"][0]["parada_ha_horas"] >= 49
+    assert [(x["robo"], x["titulo"], x["pedido"]) for x in out["ouvidoria"]] == [
+        ("Vigia de teste", "Leitura parada", "500100")
+    ]
+    # só leu: nenhum chamado novo
+    assert (await db.execute(select(Chamado.id))).scalars().all() == antes
+    # sem senha de cérebro, nada
+    r = await client.post("/api/chamados/agent/achados", headers={"X-Agent-Token": "x"}, json={})
+    assert r.status_code == 401
+
+
+async def test_novo_so_com_a_guarda_e_com_os_freios(client, db, cenario):
+    corpo = {
+        "pedido": "500200",
+        "origem": "logistica",
+        "motivo": "extravio sem chamado no Reembolso",
+        "texto": TEXTO,
+    }
+
+    # antes da troca de guarda o gerente não cria nada
+    r = await client.post("/api/chamados/agent/novo", headers=_G, json=corpo)
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "cerebro_sem_guarda"
+    assert (await db.execute(select(Chamado.id))).scalars().all() == []
+
+    await _passa_a_guarda(db, cenario)
+    # a IA de Chamado, sem a guarda, também não
+    r = await client.post("/api/chamados/agent/novo", headers={"X-Agent-Token": _IA}, json=corpo)
+    assert r.status_code == 403
+
+    # pedido que o DaVinci não conhece não vira chamado
+    r = await client.post(
+        "/api/chamados/agent/novo", headers=_G, json={**corpo, "pedido": "999999"}
+    )
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "chamado_pedido_nao_encontrado"
+
+    # Shopee: nasce fora de fila, o gerente abre na tela
+    r = await client.post(
+        "/api/chamados/agent/novo", headers=_G, json={**corpo, "a_pedido_de": "Marco"}
+    )
+    assert r.status_code == 200, r.text
+    novo = r.json()
+    assert novo["fila"] == "tela" and novo["conta"] == "minas" and novo["pedido_bling"] == "500200"
+    ch = (await db.execute(select(Chamado).where(Chamado.pedido_bling == "500200"))).scalar_one()
+    assert ch.canal == "robo" and ch.origem == "logistica" and ch.pedido_marketplace == "26SHOPEE1"
+    assert (
+        ch.observacao
+        == "Aberto pelo Gerente de Chamados (a pedido de Marco): extravio sem chamado no Reembolso"
+    )
+    msgs = (
+        (await db.execute(select(ChamadoMensagem).where(ChamadoMensagem.chamado_id == ch.id)))
+        .scalars()
+        .all()
+    )
+    abertura = next(m for m in msgs if m.tipo == "abertura")
+    assert (abertura.status, abertura.canal, abertura.autor_nome, abertura.texto) == (
+        "registrada",
+        "robo",
+        "Gerente de Chamados",
+        TEXTO,
+    )
+    assert any(
+        m.tipo == "sistema" and "registrado pelo Gerente de Chamados" in m.texto for m in msgs
+    )
+
+    # o mesmo pedido e origem não ganha outro
+    r = await client.post("/api/chamados/agent/novo", headers=_G, json=corpo)
+    assert r.status_code == 409 and r.json()["detail"] == {
+        "code": "chamado_ja_existe",
+        "chamado_id": str(ch.id),
+        "protocolo": None,
+    }
+    # nem logo depois de fechado
+    ch.resolvido = True
+    await db.commit()
+    r = await client.post("/api/chamados/agent/novo", headers=_G, json=corpo)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "chamado_recente"
+
+    # texto curto demais ou origem que não existe: recusado na entrada
+    r = await client.post(
+        "/api/chamados/agent/novo", headers=_G, json={**corpo, "pedido": "500100", "texto": "abre"}
+    )
+    assert r.status_code == 422
+    r = await client.post(
+        "/api/chamados/agent/novo", headers=_G, json={**corpo, "pedido": "500100", "origem": "x"}
+    )
+    assert r.status_code == 422
+
+
+async def test_novo_do_mercado_livre_cai_na_fila_de_abertura(client, db, cenario):
+    await _passa_a_guarda(db, cenario)
+    cenario["gerente"].abre_ml = True
+    linha = Refund(
+        pedido_bling="500100",
+        plataforma="Mercado Livre",
+        conta="forpaper",
+        tipo="Logistica",
+        prejuizo=21.6,
+        data=cenario["agora"] - timedelta(days=2),
+    )
+    outra = Refund(pedido_bling="500200", conta="minas", tipo="Extraviado", prejuizo=80)
+    db.add_all([linha, outra])
+    await db.commit()
+    corpo = {
+        "pedido": "2000001",
+        "origem": "margem",
+        "motivo": "frete cobrado a mais sem chamado",
+        "texto": TEXTO,
+    }
+
+    # a linha do Reembolso tem de ser do mesmo pedido
+    r = await client.post(
+        "/api/chamados/agent/novo", headers=_G, json={**corpo, "refund_id": str(outra.id)}
+    )
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "reembolso_de_outro_pedido"
+
+    r = await client.post(
+        "/api/chamados/agent/novo", headers=_G, json={**corpo, "refund_id": str(linha.id)}
+    )
+    assert r.status_code == 200, r.text
+    novo = r.json()
+    assert novo["fila"] == "ml" and novo["pedido_bling"] == "500100"
+    ch = await db.get(Chamado, novo["chamado_id"])
+    assert ch.origem_ref == str(linha.id)
+
+    # está na fila que o cérebro do ML já lê
+    fila = await client.post("/api/chamados/agent/abrir-ml/fila", headers=_G, json={})
+    assert fila.status_code == 200, fila.text
+    assert [t["mensagem_id"] for t in fila.json()["tarefas"]] == [novo["mensagem_id"]]
+
+    # e a linha do Reembolso sai dos achados (o pedido agora tem chamado)
+    achados = (await client.post("/api/chamados/agent/achados", headers=_G, json={})).json()
+    assert [x["pedido_bling"] for x in achados["reembolso"]] == ["500200"]
+
+
+async def test_novo_tem_teto_por_hora(client, db, cenario):
+    from app.routers import chamados_gerente
+
+    await _passa_a_guarda(db, cenario)
+    for i in range(chamados_gerente._TETO_HORA):
+        db.add(
+            Chamado(
+                pedido_bling=f"6000{i}",
+                origem="logistica",
+                canal="robo",
+                observacao=f"Aberto pelo Gerente de Chamados: teste {i}",
+            )
+        )
+    # o que outro robô criou não entra na conta do gerente
+    db.add(Chamado(pedido_bling="60009", origem="margem", canal="robo", observacao="frete a mais"))
+    await db.commit()
+    r = await client.post(
+        "/api/chamados/agent/novo",
+        headers=_G,
+        json={
+            "pedido": "500200",
+            "origem": "logistica",
+            "motivo": "extravio sem chamado",
+            "texto": TEXTO,
+        },
+    )
+    assert r.status_code == 429 and r.json()["detail"]["code"] == "limite_de_criacao_hora"

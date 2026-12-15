@@ -12,6 +12,8 @@ Ferramenta: a senha do DaVinci responde, o AdsPower responde, o Node e o puppete
 aqui, os manuais e as ferramentas do pacote estão na pasta, a pasta de entrada das provas existe.
 Aviso (não impede ativar, mas limita): os dois programas do vídeo, MEGAcmd para baixar o link do
 chamado e avconvert para encolher. Sem eles, vídeo só o que a pessoa deixar na pasta de entrada.
+Também é aviso a busca de problemas (`abrir.py achados`): se o DaVinci ainda não a publicou, o
+gerente trabalha os chamados que já existem, mas não acha nem cria os que faltam.
 Chave: `FASE.txt = agir`, gerente ligado no DaVinci, a guarda dos chamados e a chave "abre no ML".
 
 Não muda nada: não cria pasta, não liga chave, não abre perfil.
@@ -103,12 +105,23 @@ def _adspower() -> dict:
         return item("ferramenta", "AdsPower responde", False, f"não respondeu ({e})"[:160])
 
 
+def _achados(cfg: dict[str, str]) -> dict:
+    nome = "busca de problemas no DaVinci (abrir.py achados)"
+    try:
+        _post(cfg, "achados", {"dias": 1, "limite": 1})
+    except SystemExit as e:
+        falta = "o DaVinci ainda não publicou a busca" if " 404 " in f" {e} " else str(e)
+        return item("aviso", nome, False, falta[:200])
+    return item("aviso", nome, True)
+
+
 def _davinci(cfg: dict[str, str]) -> list[dict]:
     try:
         ia = _post(cfg, "cerebro", {})
     except SystemExit as e:  # o _post sai com a mensagem do erro
         return [item("ferramenta", "senha do DaVinci responde", False, str(e)[:200])]
     return [
+        _achados(cfg),
         item("ferramenta", "senha do DaVinci responde", True,
              f"{ia.get('nome')}: {len(ia.get('regras') or [])} regra(s) do manual, "
              f"{len(ia.get('aprendizado') or [])} correção(ões) da equipe"),

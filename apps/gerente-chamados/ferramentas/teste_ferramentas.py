@@ -154,7 +154,7 @@ def main() -> None:
     _trabalho()
     _ativacao()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 24 do login, 15 da abertura, 15 da decisão e 10 da ativação")
+          "9 da proposta, 5 dos parecidos, 24 do login, 19 da abertura, 15 da decisão e 10 da ativação")
 
 
 def _trabalho() -> None:
@@ -277,7 +277,7 @@ def _abertura() -> None:
     # 1-2: fila e provas valem em qualquer fase; pegar, resultado e print só em `agir`
     for fase in ("ler", "olhar", "agir"):
         assert abrir.fora_da_fase(fase, "fila") is None and abrir.fora_da_fase(fase, "provas") is None
-    for cmd in ("pegar", "resultado", "print"):
+    for cmd in ("pegar", "resultado", "print", "novo"):
         assert "FORA DA FASE" in abrir.fora_da_fase("olhar", cmd), cmd
         assert "FORA DA FASE" in abrir.fora_da_fase("ler", cmd), cmd
         assert abrir.fora_da_fase("agir", cmd) is None, cmd
@@ -327,6 +327,30 @@ def _abertura() -> None:
     ):
         erro = v(fila, ruim)
         assert erro and pedaco in erro, (ruim, erro)
+    # 16-19: procurar e criar (Marco, 15/12/2026). `achados` lê em qualquer fase; `novo` cria só em
+    # `agir`, o ensaio para antes do DaVinci, e o pedido de criação é conferido antes de sair
+    for fase in ("ler", "olhar", "agir"):
+        assert abrir.fora_da_fase(fase, "achados") is None
+        assert abrir.fora_da_fase(fase, "novo", ensaio=True) is None
+    bom = {"pedido": "500200", "origem": "logistica", "motivo": "extravio sem chamado no Reembolso",
+           "texto": "Solicito o reembolso do produto extraviado, entregue à transportadora em 02/12."}
+    assert abrir.validar_novo(bom) is None
+    assert abrir.validar_novo({**bom, "a_pedido_de": "Eduardo", "refund_id": "0" * 8 + "-0000-0000-0000-" + "0" * 12}) is None
+    for ruim, pedaco in (
+        ({**bom, "pedido": " "}, "falta o pedido"),
+        ({**bom, "origem": "melhor_envio"}, "origem"),
+        ({**bom, "motivo": "abre"}, "motivo"),
+        ({**bom, "texto": "abre chamado"}, "texto"),
+        ({**bom, "a_pedido_de": "Cairo"}, "recado, não ordem"),
+        ({**bom, "refund_id": "123"}, "refund_id"),
+        ({**bom, "enviar": True}, "campos desconhecidos"),
+        ("500200", "objeto JSON"),
+    ):
+        erro = abrir.validar_novo(ruim)
+        assert erro and pedaco in erro, (ruim, erro)
+    assert abrir.resumo_achados({"reembolso_total": 11, "reembolso_prejuizo": 2534.0, "reembolso": [{}],
+                                 "aberturas_paradas": [{}, {}], "ouvidoria": []}) == {
+        "reembolso_sem_chamado": 11, "prejuizo_sem_chamado": 2534.0, "aberturas_paradas": 2, "ouvidoria_abertas": 0}
 
 
 def _login() -> None:

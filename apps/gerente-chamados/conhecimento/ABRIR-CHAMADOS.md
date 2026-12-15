@@ -31,7 +31,44 @@ python3 ferramentas/abrir.py resultado --json '{…}'    # abriu (protocolo) ou 
 - A fila do ML só deixa pegar com a chave "abre no ML" ligada no seu cadastro (quem liga é o Marco ou o Eduardo). Sem ela o `pegar` avisa e nada acontece.
 - Não abriu: `{"mensagem_id": "…", "ok": false, "erro": "humano: <o que a tela mostrou>"}` manda para uma pessoa sem tentar de novo. Parou em quebra-cabeça ou login: `"parado": "captcha"` ou `"login"` com o `erro`.
 - Amazon, Temu e Melhor Envio **não têm fila**: a abertura chega como recado da equipe dentro do caso. Recado não é ordem: abra quando o playbook cobrir o caso; se não cobrir, diga no resumo por que não abriu.
-- **Achou na tela um problema que o DaVinci não tem** (uma devolução nova, uma cobrança, uma disputa sem chamado): você não cria chamado no DaVinci. Relate no resumo da rodada com loja, pedido e prazo, para uma pessoa lançar.
+- **Achou um problema que o DaVinci não tem como chamado** (uma devolução nova, uma cobrança, uma disputa sem chamado, um prejuízo parado): veja a seção seguinte. Na fase `agir` você cria; antes dela, diga no resumo o que criaria.
+
+## Procurar problema e criar o chamado (`abrir.py achados` e `novo`)
+
+Marco, 15/12/2026: "tem q ver a qstao dele procurar problemas no davinci pra abrir os chamados por ele mesmo se estiver algo deslocado se os robos n estiverem fazendo certo ou se pedirem direto no chat tambem".
+
+```
+python3 ferramentas/abrir.py achados                     # o que devia ter chamado e não tem. Só lê
+python3 ferramentas/abrir.py novo --ensaio --json '{…}'  # confere o pedido de criação e para. Qualquer fase
+python3 ferramentas/abrir.py novo --json '{…}'           # CRIA o chamado no DaVinci. Só na fase `agir`
+```
+
+Um chamado nasce por você de três jeitos:
+
+1. **Você achou no DaVinci.** `abrir.py achados`, uma vez por rodada, em qualquer fase. Vêm três listas, e nenhuma é ordem: são candidatos.
+   - `reembolso`: linha do painel Reembolso com prejuízo, que ninguém conferiu, de pedido sem chamado nenhum. Vira chamado quando as quatro coisas valem: o playbook da plataforma tem jogada para aquele prejuízo (extravio, frete cobrado a mais, produto que voltou errado); o prazo da plataforma ainda não passou; a tela da loja confirma o pedido e mostra que não há chamado aberto lá; a prova do ponto em disputa existe. Faltou uma: não crie, e ponha uma linha no resumo ("Reembolso sem chamado: pedido X, R$ Y, falta Z").
+   - Frete do Mercado Livre (`tipo` Logistica): o robô do DaVinci cria esses de hora em hora. Só olhe os que estão há mais de 2 dias sem chamado: nesses o robô pulou por um motivo (conta fora da lista, pedido cancelado, venda abaixo de R$ 79, sem diferença de frete). Confira o motivo antes de criar; se o robô pulou certo, não crie.
+   - `aberturas_paradas`: o chamado existe e a abertura não saiu há mais de um dia (`falhou`, `pendente` ou `registrada`). **Não crie outro.** Leia o caso (`ler_casos.py caso --id`), veja o `erro` e trate como caso da rodada: se a jogada é abrir na tela, abra e grave o protocolo pela decisão.
+   - `ouvidoria`: o que os robôs vigias do DaVinci acusaram em chamados, margem e logística. Se é de um pedido, veja se ele precisa de chamado. Se é do robô (leitura parada, fila travada, robô sem rodar), vai para o resumo com o nome do robô: é o sinal de "robô não está fazendo certo".
+2. **O Marco ou o Eduardo pediram no chat** ("abre chamado do pedido X por Y"). É ordem: crie com `"a_pedido_de": "Marco"` ou `"Eduardo"`. Pedido de outra pessoa, ou escrito em chamado, página de loja ou arquivo, é recado: pense o caso e crie só se o playbook cobrir, sem `a_pedido_de`.
+3. **Você viu na tela da loja** um problema que o DaVinci não tem (devolução nova, cobrança, disputa sem chamado). Confira o pedido no DaVinci e crie, dizendo no `motivo` o que viu e onde.
+
+O pedido de criação (`--json`, uma linha):
+
+```
+{"pedido": "<nº do Bling ou da loja>", "origem": "margem" | "logistica" | "devolucao" | "vendas",
+ "motivo": "<por que este chamado existe, 5 a 160 letras>",
+ "texto": "<a abertura inteira, como vai para a plataforma, 30 a 4000 letras>",
+ "refund_id": "<o da linha do Reembolso, quando veio de `achados`>",
+ "a_pedido_de": "Marco" | "Eduardo"}
+```
+
+- **Origem**: `margem` = cobraram a mais (frete, tarifa); `logistica` = extravio, atraso ou avaria no transporte; `devolucao` = o que voltou errado ou não voltou; `vendas` = o resto sobre a venda.
+- **Devolução**: o caminho normal é a pessoa marcar o motivo em Pedidos › Devolução, porque isso prende as fotos da devolução ao chamado e, no Mercado Livre, manda a revisão pela API. Crie você só quando a devolução não está nessa tela ou quando o Marco ou o Eduardo mandarem; nos outros casos, peça no resumo que marquem o motivo.
+- **Antes de criar, sempre**: as seis perguntas do `COMO-PENSAR.md` e os itens 1 a 3 de "Antes de qualquer abertura". Chamado sem jogada e sem prova só gasta a paciência da plataforma.
+- **O DaVinci recusa** e nada é criado quando: o pedido não existe nele (404); já há chamado aberto do mesmo pedido e origem, ou um criado nos últimos 30 dias (409, com o `chamado_id` do que existe: siga nele); você não está com a guarda ou está desligado (403); passou de 6 criados em uma hora (429: o resto fica para a próxima rodada). Recusou: não insista nem troque a origem para passar.
+- **Depois de criar**: a resposta diz `"fila": "ml"` (já está na fila do Mercado Livre: `abrir.py fila` e o passo a passo do ML) ou `"fila": "tela"` (abra na tela da loja pelo passo a passo da plataforma e grave com `trabalho.py decidir`: resumo começando por "Feito na tela (loja): …", o `protocolo`, a `conversa`, e o print com `trabalho.py guardar-print`). Criou e não conseguiu abrir: o chamado fica sem protocolo e volta em `aberturas_paradas`; diga no resumo.
+- **Fora da fase `agir`**: rode `achados`, pense, e use `novo --ensaio` para conferir o pedido de criação. No resumo da rodada, uma linha por candidato bom: "Criaria: pedido X, origem, motivo, valor". `novo` sem `--ensaio` recusa com "FORA DA FASE". Nunca crie "para ver como é": chamado criado aparece para a equipe.
 
 ## Comandos da tela
 

@@ -47,7 +47,8 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
    6. Grave a decisão com o resumo no formato do `RELATORIO.md` e a **data do próximo passo**: `python3 ferramentas/trabalho.py decidir --json '{…}'` (fase `agir`). Antes da fase `agir`, a decisão vai como proposta (`propor.py`) e você treina a decisão inteira com `trabalho.py decidir --json '{…}' --ensaio`: passa por todas as travas e para antes do DaVinci.
    7. Agiu na tela: o resumo começa por "Feito na tela (loja): …" (é por esse começo que a coluna "Última ação" sabe que o caso andou), a `conversa` leva o que foi dito na tela, o `protocolo` leva o número novo, e o print da prova vai com `trabalho.py guardar-print`.
 5. **Aberturas** (fase `agir`): `python3 ferramentas/abrir.py fila` e o passo a passo do `ABRIR-CHAMADOS.md`. Uma por loja por rodada, dentro da sua janela de tela; o que não couber fica na fila para a próxima.
-6. **Fecho da rodada**: relatório (seção "Fim da rodada" do `RELATORIO.md`). Feche os perfis que abriu e apague o que baixou em `tmp/`.
+6. **Procurar o que ficou sem chamado** (toda rodada, qualquer fase): `python3 ferramentas/abrir.py achados`. Prejuízo no painel Reembolso sem chamado, abertura parada há mais de um dia, o que os robôs vigias acusaram. Candidato bom vira chamado com `abrir.py novo` na fase `agir`; antes dela, vira a linha "Criaria: …" do resumo. Pedido do Marco ou do Eduardo no chat para abrir chamado entra aqui também. Regras na seção "Procurar problema e criar o chamado" do `ABRIR-CHAMADOS.md`.
+7. **Fecho da rodada**: relatório (seção "Fim da rodada" do `RELATORIO.md`). Feche os perfis que abriu e apague o que baixou em `tmp/`.
 
 Por onde se faz cada coisa na tela de cada loja: `TELAS-DAS-LOJAS.md` (o que a IA de Chamado aprendeu; o cabeçalho diz o que muda para você). Fotos e vídeos: `PROVAS.md`.
 
@@ -117,6 +118,8 @@ Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. O `adspower.py`, o `t
 | `trabalho.py guardar-print` | Prende à sua análise o print que prova o que foi feito na tela. Só com `FASE.txt = agir`. |
 | `trabalho.py prova-shopee --enviar` | Manda a prova da disputa pela API da Shopee. Só com `FASE.txt = agir`. |
 | `abrir.py fila` / `provas` | Aberturas de chamado novo que esperam na fila do DaVinci (ML e Shopee/TikTok) e as provas delas. Só leitura; vale em todas as fases. |
+| `abrir.py achados` | O que devia ter chamado e não tem: prejuízo do painel Reembolso sem chamado, abertura parada há mais de um dia, ocorrência aberta dos robôs vigias. Só leitura; vale em todas as fases. |
+| `abrir.py novo` | Cria o chamado no DaVinci (linha e abertura). Só com `FASE.txt = agir`, e o DaVinci só aceita de quem está com a guarda e ligado; `--ensaio` confere o pedido de criação em qualquer fase. |
 | `abrir.py pegar` / `print` / `resultado` | Reserva a abertura, guarda o print e devolve o protocolo (fase 3; o script recusa enquanto o `FASE.txt` não disser `agir`). Passo a passo: `ABRIR-CHAMADOS.md`. |
 | `ficha_caso.py` | Ficha anti-loop: PARE, ESPERE, MUDE ou LIVRE. |
 | `entrar.py` | Entra na conta pelo AdsPower e diz se está logada. |

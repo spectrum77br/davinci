@@ -11,6 +11,23 @@ o protocolo. Hoje quem pega é a IA de Chamado. Este script é a parte do gerent
     python3 ferramentas/abrir.py pegar --mensagem <id>     # FASE agir: reserva a abertura (30 min)
     python3 ferramentas/abrir.py resultado --json '{…}'    # FASE agir: abriu (protocolo) ou não (erro)
     python3 ferramentas/abrir.py print --mensagem <id> --arquivo tmp/x.png   # FASE agir: guarda o print
+    python3 ferramentas/abrir.py achados                   # o que devia ter chamado e não tem. Só lê.
+    python3 ferramentas/abrir.py novo --json '{…}'         # FASE agir: CRIA o chamado no DaVinci
+    python3 ferramentas/abrir.py novo --ensaio --json '{…}'  # confere o pedido de criação; não cria
+
+Procurar e criar (Marco, 15/12/2026: "procurar problemas no davinci pra abrir os chamados por ele
+mesmo… ou se pedirem direto no chat"). `achados` junta três fontes do DaVinci: linha do painel
+Reembolso com prejuízo cujo pedido não tem chamado nenhum; abertura parada há mais de um dia sem
+protocolo; ocorrência aberta na Ouvidoria (robôs de chamados, margem e logística). São candidatos:
+quem decide se vira chamado é você, pelo playbook. `novo` cria a linha e a abertura; o DaVinci só
+aceita do cérebro que está com a guarda e ligado, de pedido que ele conhece, um por pedido e
+origem (nem aberto, nem criado nos últimos 30 dias) e no máximo 6 por hora.
+  novo --json: {"pedido": "<nº Bling ou da loja>", "origem": "margem" | "logistica" | "devolucao" |
+        "vendas", "motivo": "<5 a 160 letras: por que este chamado existe>", "texto": "<a abertura,
+        30 a 4000 letras>", "refund_id": "<da linha do Reembolso, se veio de lá>",
+        "a_pedido_de": "Marco" | "Eduardo" (só quando um deles pediu no chat)}
+  resposta: "fila": "ml" → já está na fila, siga com `pegar`; "fila": "tela" → abra na tela da loja
+        e grave o protocolo com `trabalho.py decidir` (campos `protocolo` e `conversa`).
 
 Duas filas no DaVinci; `fila` junta as duas e diz de qual cada tarefa veio:
   ml    consulta pelo Fale conosco do Mercado Livre (não há reclamação pela API, ou ela falhou).
@@ -49,7 +66,10 @@ from ler_casos import PASTA, _cfg, _post
 
 PEGAS = PASTA / "estado" / "aberturas-pegas.json"
 FEITAS = PASTA / "estado" / "aberturas-feitas.jsonl"
-MEXEM = {"pegar", "resultado", "print"}
+MEXEM = {"pegar", "resultado", "print", "novo"}
+ORIGENS = ("margem", "logistica", "devolucao", "vendas")
+QUEM_PEDE = ("Marco", "Eduardo")
+CAMPOS_NOVO = {"pedido", "origem", "motivo", "texto", "refund_id", "a_pedido_de"}
 CAMPOS = ("mensagem_id", "chamado_id", "pedido_bling", "pedido_marketplace", "plataforma", "conta",
           "chamado", "texto", "criada_em")
 PERMITIDOS = {
@@ -65,8 +85,10 @@ _EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image
         "video/mp4": ".mp4", "video/quicktime": ".mov"}
 
 
-def fora_da_fase(fase: str, cmd: str) -> str | None:
+def fora_da_fase(fase: str, cmd: str, ensaio: bool = False) -> str | None:
     """O que mexe (no DaVinci e, logo depois, na loja) só na fase `agir`."""
+    if cmd == "novo" and ensaio:
+        return None  # o ensaio confere o pedido e para antes do DaVinci
     if cmd in MEXEM and fase != "agir":
         return (f"FORA DA FASE ({fase}): `{cmd}` é de quem vai abrir o chamado na loja, e pegar tira a "
                 "tarefa da fila da IA de Chamado. Só na fase `agir`, com a ordem do Marco ou do Eduardo. "
@@ -133,6 +155,36 @@ def validar_resultado(fila: str, d: object) -> str | None:
     return validar_conversa(d.get("conversa"))
 
 
+def validar_novo(d: object) -> str | None:
+    """As mesmas regras do DaVinci para criar um chamado, conferidas antes de sair daqui."""
+    if not isinstance(d, dict):
+        return "o pedido de criação é um objeto JSON"
+    extras = set(d) - CAMPOS_NOVO
+    if extras:
+        return f"campos desconhecidos: {sorted(extras)}"
+    if not str(d.get("pedido") or "").strip():
+        return "falta o pedido (nº do Bling ou da loja)"
+    if d.get("origem") not in ORIGENS:
+        return f"origem tem de ser uma de {ORIGENS}"
+    if not 5 <= len(str(d.get("motivo") or "").strip()) <= 160:
+        return "motivo: 5 a 160 letras, dizendo por que este chamado existe"
+    if not 30 <= len(str(d.get("texto") or "").strip()) <= 4000:
+        return "texto: a abertura inteira, de 30 a 4000 letras"
+    if d.get("a_pedido_de") is not None and d["a_pedido_de"] not in QUEM_PEDE:
+        return f"a_pedido_de: só {QUEM_PEDE} (pedido de outra pessoa é recado, não ordem: deixe sem)"
+    if d.get("refund_id") is not None and not re.match(r"^[0-9a-fA-F-]{36}$", str(d["refund_id"])):
+        return "refund_id: o id da linha do Reembolso, como veio em `achados`"
+    return None
+
+
+def resumo_achados(a: dict) -> dict:
+    """O começo do `achados`: quanto há em cada fonte, para caber numa linha do relatório."""
+    return {"reembolso_sem_chamado": a.get("reembolso_total", 0),
+            "prejuizo_sem_chamado": a.get("reembolso_prejuizo", 0),
+            "aberturas_paradas": len(a.get("aberturas_paradas") or []),
+            "ouvidoria_abertas": len(a.get("ouvidoria") or [])}
+
+
 def _ler(p: Path) -> dict:
     try:
         return json.loads(p.read_text())
@@ -169,6 +221,34 @@ def _filas(cfg: dict[str, str]) -> list[dict]:
 
 def cmd_fila(cfg: dict[str, str], _a: argparse.Namespace) -> None:
     print(json.dumps(_filas(cfg), ensure_ascii=False, indent=1))
+
+
+def cmd_achados(cfg: dict[str, str], a: argparse.Namespace) -> None:
+    achados = _post(cfg, "achados", {"dias": a.dias, "limite": a.limite})
+    print(json.dumps({"resumo": resumo_achados(achados), **achados}, ensure_ascii=False, indent=1))
+
+
+def cmd_novo(cfg: dict[str, str], a: argparse.Namespace) -> None:
+    try:
+        d = json.loads(a.json)
+    except ValueError as e:
+        sys.exit(f"JSON inválido: {e}")
+    erro = validar_novo(d)
+    if erro:
+        sys.exit(f"recusado: {erro}. Nada foi criado.")
+    if a.ensaio:
+        print(json.dumps({"ensaio": True, "passaria_aqui": True, "criaria": d,
+                          "falta": "o DaVinci ainda confere o pedido, a guarda, o chamado repetido e o teto"},
+                         ensure_ascii=False))
+        return
+    novo = _post(cfg, "novo", {k: v for k, v in d.items() if v is not None})
+    FEITAS.parent.mkdir(parents=True, exist_ok=True)
+    with FEITAS.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"quando": datetime.now(BRASILIA).isoformat(timespec="seconds"), "criado": novo,
+                            "motivo": d["motivo"]}, ensure_ascii=False) + "\n")
+    passo = ("já está na fila do ML: `abrir.py fila` e `pegar --mensagem`" if novo.get("fila") == "ml"
+             else "abra na tela da loja e grave o protocolo com `trabalho.py decidir` (protocolo e conversa)")
+    print(json.dumps({**novo, "proximo_passo": passo}, ensure_ascii=False))
 
 
 def cmd_provas(cfg: dict[str, str], a: argparse.Namespace) -> None:
@@ -272,12 +352,18 @@ def main() -> None:
     pr.add_argument("--mensagem", required=True)
     pr.add_argument("--arquivo", required=True)
     pr.add_argument("--id", help="chamado_id, se a abertura não foi pega por este script")
+    ac = sub.add_parser("achados", help="o que devia ter chamado e não tem, e o que travou. Só lê")
+    ac.add_argument("--dias", type=int, default=45, help="até quantos dias atrás olhar o Reembolso (1 a 120)")
+    ac.add_argument("--limite", type=int, default=60, help="quantos de cada fonte (1 a 200)")
+    nv = sub.add_parser("novo", help="FASE agir: cria o chamado no DaVinci (só com a guarda e ligado)")
+    nv.add_argument("--json", required=True, help="o pedido de criação em JSON, numa linha")
+    nv.add_argument("--ensaio", action="store_true", help="confere e para antes do DaVinci (qualquer fase)")
     a = p.parse_args()
-    recusa = fora_da_fase(tela_fase.fase(), a.cmd)
+    recusa = fora_da_fase(tela_fase.fase(), a.cmd, getattr(a, "ensaio", False))
     if recusa:
         sys.exit(recusa)
     {"fila": cmd_fila, "provas": cmd_provas, "pegar": cmd_pegar, "resultado": cmd_resultado,
-     "print": cmd_print}[a.cmd](_cfg(), a)
+     "print": cmd_print, "achados": cmd_achados, "novo": cmd_novo}[a.cmd](_cfg(), a)
 
 
 if __name__ == "__main__":
