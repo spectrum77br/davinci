@@ -15,11 +15,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import abrir  # noqa: E402
 import entrar  # noqa: E402
+import evidencia  # noqa: E402
 import ficha_caso  # noqa: E402
 import ler_casos  # noqa: E402
 import login_loja  # noqa: E402
 import propor  # noqa: E402
 import tela_fase  # noqa: E402
+import trabalho  # noqa: E402
 
 AGORA = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
 
@@ -147,8 +149,67 @@ def main() -> None:
             pass
     _login()
     _abertura()
+    _trabalho()
     print("ok: 9 casos da ficha anti-loop, 8 da entrada nas contas, 9 do porteiro da tela, "
-          "9 da proposta, 5 dos parecidos, 23 do login e 15 da abertura")
+          "9 da proposta, 5 dos parecidos, 23 do login, 15 da abertura e 12 da decisão")
+
+
+def _trabalho() -> None:
+    """trabalho.py: ler vale sempre; decidir e mandar prova só em `agir`; a ficha segura o loop."""
+    t = trabalho
+    # 1-2: a fase
+    for fase in ("ler", "olhar", "agir"):
+        for cmd in ("pendentes", "caso", "exemplos", "pagamento", "prova-shopee"):
+            assert t.fora_da_fase(fase, cmd) is None, (fase, cmd)
+    for fase in ("ler", "olhar"):
+        assert "FORA DA FASE" in t.fora_da_fase(fase, "decidir")
+        assert "FORA DA FASE" in t.fora_da_fase(fase, "prova-shopee", True)
+    assert t.fora_da_fase("agir", "decidir") is None and t.fora_da_fase("agir", "prova-shopee", True) is None
+    assert evidencia.permitido("olhar", "conferir")[0] and evidencia.permitido("agir", "fotos")[0]
+    assert not evidencia.permitido("ler", "conferir")[0] and not evidencia.permitido("olhar", "enviar")[0]
+    assert evidencia.permitido("agir", "enviar")[0] and not evidencia.permitido("agir", "apagar")[0]
+    # 3: a digital do caso muda com fala nova, pedido de pessoa ou bloqueio
+    base = {"chamado_id": "c1", "mensagens": [{"id": "m1"}]}
+    d0 = t.digital(base)
+    assert d0 == t.digital(dict(base)) and len(d0) == 16
+    assert len({d0, t.digital({**base, "mensagens": [{"id": "m1"}, {"id": "m2"}]}),
+                t.digital({**base, "instrucao": {"quando": "2026-12-15T10:00"}}),
+                t.digital({**base, "bloqueio": {"desde": "2026-12-15T09:00"}}), t.digital({"chamado_id": "c1"})}) == 5
+    # 4-5: decisões que o DaVinci aceita
+    ok = {"chamado_id": "c1", "classe": "shopee_pede_prova", "resumo": "Esperar até 18/12: a Shopee analisa a prova."}
+    fala = {"quem": "plataforma", "texto": "Em análise.", "quando": "2026-12-15T10:05"}
+    for d in ({**ok, "acao": "esperar"},
+              {**ok, "acao": "responder", "texto_replica": "Segue o comprovante pedido.", "reanexar_abertura": True},
+              {**ok, "acao": "resolver", "valor_recuperado": 197.0, "protocolo": "PO-211-D01", "conversa": [fala]},
+              {**ok, "acao": "humano", "parado": "captcha"}):
+        assert t.validar(d) is None, (d, t.validar(d))
+    # 6-9: decisões recusadas antes de sair
+    for ruim, pedaco in (
+        ({**ok, "acao": "aguardar"}, "acao tem de ser"),
+        ({**ok, "acao": "responder"}, "exige texto_replica"),
+        ({**ok, "acao": "esperar", "texto_replica": "x"}, "só com acao=responder"),
+        ({**ok, "acao": "esperar", "resumo": "Aguardar a plataforma."}, "esperar sem data"),
+        ({**ok, "acao": "resolver", "parado": "login"}, "só com acao=humano"),
+        ({**ok, "acao": "humano", "enviar": True}, "campos desconhecidos"),
+        ({**ok, "acao": "humano", "resumo": "x" * 601}, "resumo"),
+        ({**ok, "acao": "humano", "classe": ""}, "classe"),
+        ({**ok, "acao": "humano", "protocolo": "com espaço"}, "protocolo"),
+        ({**ok, "acao": "humano", "conversa": [{**fala, "quem": "loja"}]}, "quem"),
+        ({"acao": "humano", "classe": "x", "resumo": "y"}, "falta chamado_id"),
+    ):
+        erro = t.validar(ruim)
+        assert erro and pedaco in erro, (ruim, erro)
+    # 10-12: a ficha. PARE sem pedido de pessoa não escreve; com pedido, escreve; texto repetido não sai
+    final = _caso(_m(9, "enviada", "abertura", PEDIDO), _m(8, "recebida", "resposta", NEGA),
+                  _m(7, "enviada", "replica", "Peço que um supervisor reavalie com o orçamento em anexo."),
+                  _m(6, "recebida", "resposta", NEGA))
+    novo = {**ok, "acao": "responder", "texto_replica": "Encaminho o laudo técnico emitido ontem pela assistência."}
+    assert "PARE" in t.freio_da_ficha(final, novo, AGORA)
+    assert t.freio_da_ficha({**final, "instrucao": {"quando": "2026-12-15T10:00", "texto": "manda o laudo"}}, novo, AGORA) is None
+    assert t.freio_da_ficha(final, {**ok, "acao": "esperar"}, AGORA) is None
+    livre = _caso(_m(3, "enviada", "abertura", PEDIDO), _m(2, "recebida", "resposta", "Recebemos, está em análise."))
+    assert "barrou o texto" in t.freio_da_ficha(livre, {**novo, "texto_replica": PEDIDO}, AGORA)
+    assert t.freio_da_ficha(livre, novo, AGORA) is None
 
 
 def _abertura() -> None:

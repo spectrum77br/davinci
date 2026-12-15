@@ -5,7 +5,7 @@ O defeito que esta regra existe para acabar: mandar a mesma mensagem, receber a 
 ## Antes de escrever: a ficha
 
 ```
-python3 ferramentas/davinci_chamados.py caso --id <chamado_id> > tmp/caso.json
+python3 ferramentas/trabalho.py caso --id <chamado_id> > tmp/caso.json
 python3 ferramentas/ficha_caso.py tmp/caso.json
 python3 ferramentas/ficha_caso.py tmp/caso.json --texto "<rascunho>"
 ```

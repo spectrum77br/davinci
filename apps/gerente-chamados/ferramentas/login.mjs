@@ -418,6 +418,18 @@ async function estado(page) {
   return { captcha, ...f, endereco: page.url(), naLogin: LOGIN.test(page.url()) };
 }
 
+// A página de login ainda está montando (Mercado Livre, 15/12/2026: a 1ª leitura veio com
+// `caixas: []`): em endereço de login, sem caixa, sem código e sem quebra-cabeça, olha de novo
+// de segundo em segundo, até 10 s. Fora do login não espera (a loja está logada).
+async function estadoPronto(page) {
+  let e = await estado(page);
+  for (let i = 0; i < 10 && e.naLogin && !e.senha && !e.usuario && !e.codigo && !e.captcha && !e.aviso; i++) {
+    await espera(1000);
+    e = await estado(page).catch(() => e);
+  }
+  return e;
+}
+
 const resumo = (e) => ({
   host: e.host,
   endereco: e.endereco.split("?")[0].slice(0, 160),
@@ -447,7 +459,7 @@ try {
   const page = paginas[n];
   if (!page) throw new Error("o perfil não tem aba aberta");
 
-  let e = await estado(page);
+  let e = await estadoPronto(page);
   if (modo === "olhar") {
     await browser.disconnect();
     fim({ ok: true, ...resumo(e) });

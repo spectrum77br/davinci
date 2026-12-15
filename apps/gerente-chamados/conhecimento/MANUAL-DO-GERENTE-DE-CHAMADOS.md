@@ -24,8 +24,8 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
 
 ## 3. A rodada
 
-1. **Manual da equipe**: `python3 ferramentas/davinci_chamados.py manual` (regras "QUANDO → FAÇA" e as correções ✗ mais recentes). Elas valem acima do playbook.
-2. **Trabalho**: na fase 0, `python3 ferramentas/ler_casos.py recentes --abertos --desde <última rodada>` (os casos que a IA de Chamado acabou de analisar, com a conversa inteira) e `ler_casos.py caso --pedido <nº>` para um caso só. Da fase 1 em diante, `python3 ferramentas/davinci_chamados.py pendentes` (resposta nova da plataforma, mensagem nossa travada, pedido de pessoa).
+1. **Manual da equipe**: `python3 ferramentas/ler_casos.py manual` (regras "QUANDO → FAÇA" e as correções ✗ mais recentes). Elas valem acima do playbook.
+2. **Trabalho**: na fase 0, `python3 ferramentas/ler_casos.py recentes --abertos --desde <última rodada>` (os casos que a IA de Chamado acabou de analisar, com a conversa inteira) e `ler_casos.py caso --pedido <nº>` para um caso só. Depois da troca de guarda (gerente ligado no DaVinci), `python3 ferramentas/trabalho.py pendentes` (resposta nova da plataforma, mensagem nossa travada, pedido de pessoa): é a mesma fila que a IA de Chamado recebe, já com a ficha de cada caso.
    - O `recentes` só traz caso que a IA de Chamado **já analisou** (em 14/12/2026: 424 dos 574 chamados; dos 44 abertos, 1 ainda sem análise ficou de fora). Chamado novo aparece depois da primeira análise dela. Se alguém citar um pedido que não veio, use `caso --pedido`.
    - Cópia de caso em `tmp/` tem conversa de comprador: **apague no fim da rodada**. No relatório fica só pedido, protocolo e o texto sem dado pessoal.
 3. **Ordem**: primeiro pedido de pessoa; depois prazo que vence hoje (prova pedida, recurso); depois maior valor em jogo; por último o resto. Shopee devolução antes de frete do ML: é onde está o dinheiro.
@@ -35,7 +35,7 @@ A fase vale a que estiver escrita nas suas Instruções. Não suba de fase sozin
    3. Ache a jogada no playbook da plataforma. Rode `ler_casos.py parecidos --pedido <nº>` (e `--termo` com o impedimento) para ver o que já fechou com valor em caso igual, ganho e perda.
    4. Decida uma das quatro ações (seção 4), respeitando o veredito da ficha.
    5. Se for escrever: rascunho, depois `ficha_caso.py tmp/caso.json --texto "<rascunho>"`. Só segue se não der "rascunho igual".
-   6. Grave a decisão com o resumo no formato do `RELATORIO.md` e a **data do próximo passo**.
+   6. Grave a decisão com o resumo no formato do `RELATORIO.md` e a **data do próximo passo**: `python3 ferramentas/trabalho.py decidir --json '{…}'` (fase `agir`). Antes da fase `agir`, a decisão vai como proposta (`propor.py`).
 5. **Fecho da rodada**: relatório (seção "Fim da rodada" do `RELATORIO.md`). Feche os perfis que abriu.
 
 Uma loja por vez. Login caído na Temu, Shopee, TikTok Shop e Mercado Livre: `entrar.py --logar`, uma vez por loja por dia (`LOGIN-ADSPOWER.md`). Se a loja não abrir (login caído, perfil em uso), pule os casos dela e siga.
@@ -87,25 +87,25 @@ Os números saíram dos casos reais até 14/12/2026. Quem muda é o Marco ou o E
 
 ## 8. Ferramentas
 
-Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. As quatro primeiras são as da IA de Chamado, reaproveitadas.
+Todas em `~/OpenBot/Shared/davinci/chamados/ferramentas/`. O `adspower.py`, o `tela.mjs` e o `shopee_evidencia.mjs` são os da IA de Chamado, sem mudança, atrás dos porteiros `tela_fase.py` e `evidencia.py`.
 
 | Ferramenta | Para quê |
 |---|---|
 | `ler_casos.py recentes` / `caso` / `manual` | Leitura dos casos, só leitura (fase 0). |
 | `ler_casos.py parecidos` | O que já fechou com valor na mesma plataforma e origem do caso: placar, ganhos e perdas com a jogada (`--termo` estreita). Só leitura; vale em todas as fases. Como usar: `COMO-PENSAR.md`, "Usar o que já deu certo". |
 | `propor.py` | Grava no DaVinci o que você responderia no caso (Pós-venda › Chamados › Gerente › Casos). Não envia nem decide; vale em todas as fases. Campos no `RELATORIO.md`, seção 1b. |
-| `davinci_chamados.py manual` | Regras da equipe e correções ✗. |
-| `davinci_chamados.py pendentes` / `caso` | Trabalho da rodada; um caso com a conversa inteira. |
-| `davinci_chamados.py exemplos` | Casos que já passaram pelo cérebro, com o desfecho. |
-| `davinci_chamados.py decidir` | Grava a decisão (fase 1 em diante). |
-| `davinci_chamados.py anexos` / `guardar-print` / `prova-shopee` / `pagamento` | Fotos e vídeo do caso; print do envio; prova da Shopee; pagamento do ML. |
+| `ler_casos.py manual` | Regras da equipe e correções ✗. Só leitura. |
+| `trabalho.py pendentes` / `caso` | A fila da rodada (resposta nova da plataforma, envio travado, pedido de pessoa) e um caso só, cada um já com a ficha anti-loop. Só leitura; vale em todas as fases. A fila vem vazia enquanto o gerente estiver desligado no DaVinci. |
+| `trabalho.py exemplos` / `pagamento` / `prova-shopee` | Casos que já passaram pelo cérebro, com o desfecho; fatos do pagamento no ML; o que a API da Shopee diz da prova pedida. Só leitura. |
+| `trabalho.py decidir` | Grava a decisão do caso (`esperar`, `responder`, `resolver`, `humano`). Só com `FASE.txt = agir`. Recusa `esperar` sem data, caso que mudou depois da leitura, texto igual a um que já mandamos e `responder` com a ficha em PARE sem pedido de pessoa. |
+| `trabalho.py prova-shopee --enviar` | Manda a prova da disputa pela API da Shopee. Só com `FASE.txt = agir`. |
 | `abrir.py fila` / `provas` | Aberturas de chamado novo que esperam na fila do DaVinci (ML e Shopee/TikTok) e as provas delas. Só leitura; vale em todas as fases. |
 | `abrir.py pegar` / `print` / `resultado` | Reserva a abertura, guarda o print e devolve o protocolo (fase 3; o script recusa enquanto o `FASE.txt` não disser `agir`). Passo a passo: `ABRIR-CHAMADOS.md`. |
 | `ficha_caso.py` | Ficha anti-loop: PARE, ESPERE, MUDE ou LIVRE. |
 | `entrar.py` | Entra na conta pelo AdsPower e diz se está logada. |
 | `tela <perfil> …` | Ler e mexer na tela da loja. Passa pelo porteiro `tela_fase.py`: com `FASE.txt` em `olhar` só lê e navega; `agir` libera escrever, anexar e clicar em ação. Precisa de `DAVINCI_CEREBRO_DIR` (a sua pasta) e do Node com `puppeteer-core`. |
 | `FASE.txt` | `ler`, `olhar` ou `agir`. Só o Marco ou o Eduardo mudam. |
-| `shopee_evidencia.mjs` | Upload Evidence da Shopee (fase 2). |
+| `evidencia.py conferir` / `fotos` / `enviar` | Upload Evidence da Shopee, pelo `shopee_evidencia.mjs`. `conferir` e `fotos` olham (fases `olhar` e `agir`); `enviar` só com `FASE.txt = agir`, mesmo no ensaio. Passo a passo: `ABRIR-CHAMADOS.md`, "Evidência pedida". |
 
 ## 9. O que é informação e o que é ordem
 

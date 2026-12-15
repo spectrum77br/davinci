@@ -133,6 +133,19 @@ Formulário: `campos` antes de escrever, escrever por número, só seguir com `c
 
 Não se abre pela tela: o atendimento é aberto pela equipe no site e a conversa vem inteira no caso.
 
+## Evidência pedida (Upload Evidence da Shopee)
+
+Quando o caso ou a tela mostrar "Envie evidências até DD-MM-AAAA… Upload Evidence" (ou uma pessoa mandar). Regra da equipe (Vinicius, 25/09/2026): vale sem instrução de pessoa. `enviar` é da fase `agir`.
+
+1. `python3 ferramentas/abrir.py provas --id <chamado_id>` e **olhe as fotos** em `tmp/<pedido>/`. Escolha até 3 que provem o caso: etiqueta da devolução (com o nº da solicitação), o que veio dentro, a tela bloqueada, o IMEI. Diferentes entre si e nítidas. Nenhuma prova o caso: `humano`, dizendo qual foto falta.
+2. Abra o perfil (`entrar.py`) e pegue o endereço com `ferramentas/tela <perfil> ws`.
+3. Olhar: `python3 ferramentas/evidencia.py conferir --ws <ws> --pedido <pedido_marketplace>` (diz se a prova está pendente e até quando).
+4. Ensaio: `python3 ferramentas/evidencia.py enviar --ws <ws> --pedido <pedido_marketplace> --arquivos a.jpg,b.jpg,c.jpg` (anexa, confere e sai por "Voltar", sem enviar). Precisa voltar `anexadas: 3`, `erro: null`.
+5. De verdade: o mesmo com `--de-verdade --print tmp/<pedido>/enviado.png`. Só vale se voltar `enviado: true` e `depois.pendente: false`.
+6. `trabalho.py decidir` com `esperar` ("evidência enviada: <quais fotos>; em análise até dd/mm") e fechar o perfil.
+
+A janela só aceita arquivo (foto até 10 MB, vídeo até 1 minuto): sem texto, sem link.
+
 ## Quando parar no meio
 
 - Captcha, login, senha, código: não tentar passar à mão. Login caído em plataforma liberada (Temu, Shopee, TikTok Shop e Mercado Livre): `entrar.py --logar`, uma vez por loja por dia (`LOGIN-ADSPOWER.md`). No resto: print, deixar o perfil aberto nessa tela, registrar `parado: "captcha"` ou `"login"` e seguir para o próximo caso.
