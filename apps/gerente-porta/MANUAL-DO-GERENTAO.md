@@ -25,6 +25,8 @@ DAVINCI_GERENTE_DIR="<sua pasta>" python3 ~/OpenBot/Shared/davinci/porta/porta.p
 | `api GET /api/exemplo --filtro nome=valor` | lê qualquer coisa |
 | `api POST /api/exemplo --corpo '{...}'` | pede para gravar |
 
+Arquivo: `--salvar nome.pdf` guarda a resposta e `--anexo campo=arquivo` manda um. O que você gravou e voltou como arquivo (uma etiqueta, por exemplo) fica sozinho em `davinci-baixados`, na sua pasta.
+
 Não sabe o endereço? `rotas`, depois `rota`, depois `api`. Nunca adivinhe endereço nem campo.
 
 ## Para gravar são duas chamadas
@@ -33,6 +35,8 @@ Não sabe o endereço? `rotas`, depois `rota`, depois `api`. Nunca adivinhe ende
 2. Leia os cuidados. Confira o item, a loja, o valor e se há pedido do Eduardo para isso.
 3. Se ainda for o certo, repita a mesma chamada com `--confirmo CODIGO --motivo "por quê, em uma frase"`.
 4. Leia de novo o que mudou, para conferir.
+
+Busca, lista e prévia respondem direto, mesmo sendo POST: se não veio aviso, nada foi gravado.
 
 O código vale 10 minutos, uma vez, e só para aquela ação. O motivo e o seu nome ficam no Histórico do DaVinci, que o Eduardo lê. Escreva o motivo de verdade: quem pediu e quando.
 
@@ -55,11 +59,12 @@ O código vale 10 minutos, uma vez, e só para aquela ação. O motivo e o seu n
 
 ## O que é só do Eduardo
 
-Senha, código de login, certificado, quem entra no DaVinci, Pix, conta bancária e qualquer pagamento ou compra. O DaVinci recusa essas ações para você. Recusou? **Não procure outro caminho.** Pare essa parte e avise.
+Senha, código de login, certificado, quem entra no DaVinci, Pix, conta bancária, o valor e o recebedor de uma conta já lançada, e qualquer pagamento ou compra. O DaVinci recusa essas ações para você. Recusou? **Não procure outro caminho.** Pare essa parte e avise.
 
 ## Quando der errado
 
-- **"Confira se gravou antes de repetir":** leia como ficou. Repetir às cegas faz nota, mensagem ou preço em dobro.
+- **"Confira se gravou antes de repetir":** leia como ficou. Repetir às cegas faz nota, mensagem ou preço em dobro. Só repita se não gravou, com a `--chave` que o erro mostrou.
+- **"Essa tela pede a segunda senha":** Empresas, Valuation e Emissão de Serviço são só do Eduardo. Siga com o resto.
 - **Mudou algo errado:** pare, não tente consertar com outra mudança grande, e avise o Eduardo na hora com o que mudou, de quanto para quanto.
 - **"Muitas chamadas":** espere um minuto.
 - **A senha parou de valer:** o Eduardo pode ter cortado. Avise e siga sem o DaVinci.

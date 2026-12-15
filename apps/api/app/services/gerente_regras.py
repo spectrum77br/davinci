@@ -13,9 +13,15 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from app.services.gerente_rotas import BLOQUEADAS, CONFERIDAS, CUIDADOS, LEITURAS_QUE_GRAVAM
+from app.services.gerente_rotas import (
+    BLOQUEADAS,
+    CONFERIDAS,
+    CUIDADOS,
+    LEITURAS_QUE_GRAVAM,
+    SO_CONSULTA,
+)
 
-__all__ = ["BLOQUEADAS", "CONFERIDAS", "CUIDADOS", "LEITURAS_QUE_GRAVAM"]
+__all__ = ["BLOQUEADAS", "CONFERIDAS", "CUIDADOS", "LEITURAS_QUE_GRAVAM", "SO_CONSULTA"]
 
 GERAIS: tuple[str, ...] = (
     "Ter acesso não é ter ordem. Grave só o que o Eduardo pediu ou o que ele já liberou nas suas "
@@ -53,11 +59,17 @@ CAMPOS_DE_SENHA = frozenset(
     " api_key access_token refresh_token verify_token pin credentials".split()
 )
 CAMPOS_DE_PAGAMENTO = frozenset("chave_pix agencia dados_pagamento".split())
-# Nomes comuns demais para fechar em toda rota: só valem no começo de endereço escrito aqui.
+# Nomes comuns demais para fechar em toda rota: só valem no começo de endereço escrito aqui (com o
+# método na frente, só nele).
 _BANCO = "Pix e conta bancária dizem para onde o dinheiro vai: só o Eduardo."
 CAMPOS_DA_ROTA: dict[str, tuple[frozenset[str], str]] = {
     "/api/financeiro/agentes/": (frozenset({"banco", "conta", "forma_pagamento"}), _BANCO),
     "/api/pedidos-venda/reembolsos/": (frozenset({"banco", "conta", "forma_pagamento"}), _BANCO),
+    "/api/pedidos-venda/reembolsos": (frozenset({"pagamento"}), _BANCO),
+    "PATCH /api/financeiro/contas/": (
+        frozenset({"agente_id", "valor"}),
+        "O valor e quem recebe de uma conta já lançada: só o Eduardo troca.",
+    ),
     "/api/pricing/store-info": (
         frozenset({"commercial_team", "sales_team"}),
         "A equipe da loja diz quem enxerga a loja: só o Eduardo.",
@@ -78,7 +90,7 @@ CUIDADO_DO_TIPO: dict[str, str] = {
     "apaga": "Isto apaga de vez. Só com o OK do Eduardo, e depois de guardar uma cópia do que sai.",
     "financeiro": "Isto lança ou muda valor no financeiro. Não paga nada, mas alguém paga por ele. "
     "Confira valor, vencimento e quem recebe.",
-    "massa": "Isto muda muitos registros de uma vez. Confira a seleção e quantos itens entram.",
+    "massa": "O efeito disto é maior do que parece. Confira a seleção e quantos itens entram.",
 }
 
 def _modelo(rota: str) -> re.Pattern[str]:
@@ -103,6 +115,8 @@ def _por_metodo(rotas) -> dict[str, list[tuple[str, re.Pattern[str]]]]:
 _BLOQUEADAS = _por_metodo(BLOQUEADAS)
 _CUIDADOS = _por_metodo(CUIDADOS)
 _LEITURAS_QUE_GRAVAM = _por_metodo(LEITURAS_QUE_GRAVAM)
+_SO_CONSULTA = _por_metodo(SO_CONSULTA)
+_ETIQUETA = "GET /api/estoque/pedidos/{pedido_bling}/etiqueta"
 
 
 def _achar(tabela, metodo: str, caminho: str) -> str | None:
@@ -120,11 +134,15 @@ def bloqueio(metodo: str, caminho: str) -> str | None:
 
 
 def campo_so_dele(
-    caminho: str, dado: Any, nomes: Iterable[str] = ()
+    metodo: str, caminho: str, dado: Any, nomes: Iterable[str] = ()
 ) -> tuple[str, str] | None:
     """(campo, porquê) do primeiro campo que é só do Eduardo, em qualquer nível do corpo; `nomes` =
     os campos do endereço ou do formulário."""
-    da_rota = [v for comeco, v in CAMPOS_DA_ROTA.items() if caminho.startswith(comeco)]
+    da_rota = [
+        v
+        for comeco, v in CAMPOS_DA_ROTA.items()
+        if (caminho if comeco.startswith("/") else f"{metodo} {caminho}").startswith(comeco)
+    ]
 
     def olhar(chaves: set[str]) -> tuple[str, str] | None:
         if achado := sorted(chaves & CAMPOS_DE_SENHA):
@@ -155,6 +173,14 @@ def campo_so_dele(
 
 def leitura_que_grava(metodo: str, caminho: str) -> bool:
     return _achar(_LEITURAS_QUE_GRAVAM, metodo, caminho) is not None
+
+
+def so_consulta(metodo: str, caminho: str, filtros: Iterable[tuple[str, str]]) -> bool:
+    """Parece gravação e só consulta: o POST que leva os filtros no corpo, as prévias, e a etiqueta
+    com `carimbar=false`, que não fica marcada como impressa."""
+    if _achar(_LEITURAS_QUE_GRAVAM, metodo, caminho) == _ETIQUETA:
+        return [valor for nome, valor in filtros if nome == "carimbar"] == ["false"]
+    return _achar(_SO_CONSULTA, metodo, caminho) is not None
 
 
 def cuidados(metodo: str, caminho: str) -> list[str]:

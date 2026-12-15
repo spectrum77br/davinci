@@ -24,7 +24,7 @@ A parte do DaVinci fica em `/api/gerente-agente` (leitura, com a senha do gerent
 1. **Instalar a cópia única** no Mac mini, em `~/OpenBot/Shared/davinci/porta/` (`porta.py`, `teste_porta.py`, `MANUAL-DO-GERENTAO.md` e este LEIAME). É a mesma para todos os gerentes. Conferir:
 
    ```sh
-   python3 ~/OpenBot/Shared/davinci/porta/teste_porta.py     # ok: 11 testes da porta dos gerentes
+   python3 ~/OpenBot/Shared/davinci/porta/teste_porta.py     # ok: 13 testes da porta dos gerentes
    ```
 
 2. **Criar a senha do gerente**, dizendo qual é a pasta dele (a do `AGENTS.md`):
@@ -71,8 +71,10 @@ Repetir do 2 ao 4 para cada gerente. Nas instruções do agente, deixar o comand
 
 `regras`, `rotas`, `rota` e `api` só servem a quem foi cadastrado com a API toda; a leitura também vale para todas as áreas.
 
-- **Gravar são duas chamadas.** A primeira volta com os cuidados e um código (o programa sai com 3) e não muda nada. A segunda é igual, com `--confirmo` e `--motivo`. O código vale 10 minutos, uma vez, e só para a mesma ação.
-- **Continuam só com o Eduardo:** senhas, códigos de login, certificados, quem entra no DaVinci, Pix, conta bancária, pagamentos e compras. As telas com a segunda senha (Empresas, Valuation e Emissão de Serviço) seguem fechadas, e o e-mail de segurança não aparece.
+- **Gravar são duas chamadas.** A primeira volta com os cuidados e um código (o programa sai com 3) e não muda nada. A segunda é igual, com `--confirmo` e `--motivo`. O código vale 10 minutos, uma vez, e só para a mesma ação. Prévia, busca e lista que usam POST só para levar os filtros respondem direto, sem código.
+- **Repetir sem dobrar:** em toda gravação vai uma chave (`Idempotency-Key`). Se der erro no meio, a mensagem traz a `--chave` para repetir; a rota que reconhece repetição devolve o que já gravou.
+- **Continuam só com o Eduardo:** senhas, códigos de login, certificados, quem entra no DaVinci, Pix, conta bancária (nem para ler), valor e recebedor de uma conta já lançada, pagamentos e compras. As telas com a segunda senha (Empresas, Valuation e Emissão de Serviço) seguem fechadas, e o e-mail de segurança não aparece.
+- **Seguem fechadas por terem lista de pessoas própria:** App Uranyx, Fila de Mudanças, Histórico e o ERP em si (`/api/erp-local`). Pedidos e Estoque ele usa pelas rotas do DaVinci.
 - **Fica no Histórico** com o nome do gerente, a marca "IA" e o motivo.
 - **Cortar:** Revogar, na janela dos gerentes, ou suspender o usuário dele em Cadastros › Usuários. Vale na hora.
 

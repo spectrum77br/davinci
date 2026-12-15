@@ -198,7 +198,7 @@ def teste_erros_em_portugues_e_sem_a_senha(url: str) -> None:
         (404, {"detail": "Not Found"}, "a porta ainda não foi publicada"),
         (429, codigo("muitas_chamadas"), "muitas chamadas, espere um minuto"),
         (502, "<html>Bad Gateway</html>", "fora do ar ou em publicação"),
-        (422, {"detail": f"veio {SENHA}"}, "o DaVinci respondeu 422"),  # nem se a resposta repetir a senha
+        (422, {"detail": f"veio {SENHA}"}, "o DaVinci respondeu: veio ***"),  # nem se a resposta repetir a senha
         (200, "<html>tela</html>", "não veio em JSON"),
     )
     with pasta(f"DAVINCI_URL={url}\nDAVINCI_GERENTE_TOKEN={SENHA}\n") as p:
@@ -229,8 +229,9 @@ def teste_erros_em_portugues_e_sem_a_senha(url: str) -> None:
         assert r.returncode != 0 and "porta.py senha" in r.stderr, r
 
 
+CODIGO = "1797339280." + "ab" * 16
 AVISO = {"detail": {"code": "confirme_antes", "acao": "POST /api/exemplo", "cuidados": ["Confira a loja."],
-                    "confirmacao": "123.abc", "vale_minutos": 10}}
+                    "confirmacao": CODIGO, "vale_minutos": 10}}
 
 
 def _cab(pedido: dict) -> dict[str, str]:
@@ -246,25 +247,25 @@ def teste_gravar_avisa_e_so_vai_confirmado(url: str) -> None:
         chamada = ("api", "post", "/api/exemplo?a=1", "--filtro", "b=dois três", "--corpo", '{"nome": "Olá"}')
         r = porta(*chamada)
         assert r.returncode == 3 and "NADA FOI GRAVADO AINDA" in r.stdout and "Confira a loja." in r.stdout, r
-        assert "--confirmo 123.abc" in r.stdout and SENHA not in r.stdout + r.stderr, r
+        assert f"--confirmo {CODIGO}" in r.stdout and SENHA not in r.stdout + r.stderr, r
         x = DaVinci.pedidos[0]
         assert x["metodo"] == "POST" and parse_qs(urlsplit(x["url"]).query) == {"a": ["1"], "b": ["dois três"]}, x
         assert json.loads(x["corpo"]) == {"nome": "Olá"} and "x-gerente-confirma" not in _cab(x), x
 
         responder(201, {"id": 7})
-        r = porta(*chamada, "--confirmo", "123.abc", "--motivo", "O Eduardo pediu às 10h")
+        r = porta(*chamada, "--confirmo", CODIGO, "--motivo", "O Eduardo pediu às 10h")
         assert r.returncode == 0 and json.loads(r.stdout) == {"id": 7}, r
         y = DaVinci.pedidos[0]
         assert y["corpo"] == x["corpo"] and y["url"] == x["url"], "a mesma chamada, letra por letra"
-        assert _cab(y)["x-gerente-confirma"] == "123.abc", y
+        assert _cab(y)["x-gerente-confirma"] == CODIGO, y
         assert unquote(_cab(y)["x-gerente-motivo"]) == "O Eduardo pediu às 10h", y
 
         # o que nem chama
         DaVinci.pedidos = []
         for args, frase in (
-            (("--confirmo", "123.abc"), "vão juntos"),
+            (("--confirmo", CODIGO), "vão juntos"),
             (("--motivo", "porque sim, ele pediu"), "vão juntos"),
-            (("--confirmo", "1.a", "--motivo", "curto"), "ao menos 10 letras"),
+            (("--confirmo", CODIGO, "--motivo", "curto"), "ao menos 10 letras"),
         ):
             r = porta(*chamada, *args)
             assert r.returncode != 0 and frase in r.stderr, r
@@ -277,22 +278,101 @@ def teste_gravar_avisa_e_so_vai_confirmado(url: str) -> None:
 
         # erro depois de confirmar: manda conferir antes de repetir
         responder(502, "<html>")
-        r = porta(*chamada, "--confirmo", "123.abc", "--motivo", "O Eduardo pediu às 10h")
+        r = porta(*chamada, "--confirmo", CODIGO, "--motivo", "O Eduardo pediu às 10h")
         assert r.returncode == 1 and "Confira se gravou antes de repetir" in r.stderr, r
+        # a mesma chave serve para repetir: a rota que reconhece repetição não grava em dobro
+        chave = _cab(DaVinci.pedidos[0])["idempotency-key"]
+        assert f"--chave {chave}" in r.stderr, r
+        responder(201, {"id": 7})
+        porta(*chamada, "--confirmo", CODIGO[:-1] + "c", "--motivo", "O Eduardo pediu às 10h", "--chave", chave)
+        assert _cab(DaVinci.pedidos[0])["idempotency-key"] == chave
+
+        # código copiado pela metade ou com reticências
+        DaVinci.pedidos = []
+        for torto in ("1797339280.ab…", "1797339280.abab", "01" + CODIGO):
+            r = porta(*chamada, "--confirmo", torto, "--motivo", "O Eduardo pediu às 10h")
+            assert r.returncode == 1 and "copie inteiro" in r.stderr and "Traceback" not in r.stderr, r
+        assert DaVinci.pedidos == []
+
+
+def teste_o_que_ja_foi_feito_nao_parece_erro(url: str) -> None:
+    sim = ("--confirmo", CODIGO, "--motivo", "O Eduardo pediu às 10h")
+    with pasta(f"DAVINCI_URL={url}\nDAVINCI_GERENTE_TOKEN={SENHA}\n") as p:
+        def porta(*args: str) -> subprocess.CompletedProcess:
+            return rodar("api", *args, DAVINCI_GERENTE_DIR=str(p))
+
+        responder(204, "")  # o DaVinci responde vazio ao apagar
+        r = porta("DELETE", "/api/exemplo/7", *sim)
+        assert r.returncode == 0 and "feito" in r.stdout, r
+        responder(200, "<html>")
+        r = porta("POST", "/api/exemplo", *sim)
+        assert r.returncode == 1 and "pode ter sido feita" in r.stderr, r
+        # gravou e devolveu arquivo: ele fica guardado, porque pedir de novo gravaria outra vez
+        responder(200, "etiqueta", **{"Content-Type": "application/pdf"})
+        r = porta("GET", "/api/exemplo", *sim)
+        guardado = next((p / "davinci-baixados").iterdir())
+        assert r.returncode == 0 and guardado.read_text() == "etiqueta" and str(guardado.resolve()) in r.stdout, r
+        assert guardado.suffix == ".pdf"
+        # o destino que não serve se descobre antes de gravar
+        DaVinci.pedidos = []
+        for destino, frase in ((p / "nao-existe" / "x.json", "a pasta não existe"), (p / ".env", "já existe")):
+            r = porta("POST", "/api/exemplo", "--salvar", str(destino), *sim)
+            assert r.returncode == 1 and frase in r.stderr, r
+        assert DaVinci.pedidos == [] and SENHA in (p / ".env").read_text()
+
+
+def teste_a_senha_nao_vai_no_pedido(url: str) -> None:
+    with pasta(f"DAVINCI_URL={url}\nDAVINCI_GERENTE_TOKEN={SENHA}\n") as p:
+        (p / "copia.txt").write_text(f"x {SENHA} y")
+        (p / "atalho.txt").symlink_to(p / ".env")
+        (p / "latim.json").write_bytes('{"nome": "Olá"}'.encode("latin-1"))
+        responder(200, {})
+        for args, frase in (
+            (("--anexo", f"file={p / '.env'}"), "guarda senhas"),
+            (("--anexo", f"file={p / 'atalho.txt'}"), "guarda senhas"),
+            (("--anexo", f"file={p / 'copia.txt'}"), "a sua senha está"),
+            (("--corpo", f"@{p / '.env'}"), "guarda senhas"),
+            (("--corpo", json.dumps({"nota": SENHA})), "a sua senha está"),
+            (("--filtro", f"q={SENHA}"), "a sua senha está"),
+            (("--corpo", f"@{p / 'latim.json'}"), "UTF-8"),
+            (("--corpo", f"@{p / 'nao-existe.json'}"), "não existe"),
+        ):
+            r = rodar("api", "POST", "/api/exemplo", *args, DAVINCI_GERENTE_DIR=str(p))
+            assert r.returncode == 1 and frase in r.stderr and SENHA not in r.stderr, r
+            assert "Traceback" not in r.stderr, r
+        assert DaVinci.pedidos == []
 
 
 def teste_recusas_da_api(url: str) -> None:
     casos = (
-        (403, {"code": "so_o_eduardo", "porque": "Essa rota gasta dinheiro."}, "Essa rota gasta dinheiro. isso é só do Eduardo"),
+        (403, {"code": "so_o_eduardo", "porque": "Essa rota gasta dinheiro."}, "Essa rota gasta dinheiro. Isso é só do Eduardo"),
         (403, {"code": "so_leitura_das_areas"}, "só lê as suas áreas"),
         (409, {"code": "confirmacao_usada"}, "já foi usado"),
         (404, {"code": "pedido_nao_encontrado"}, "pedido_nao_encontrado"),  # o erro da própria rota aparece
+        (404, "Conta não encontrada", "o DaVinci respondeu: Conta não encontrada (404)"),
+        (404, "Not Found", "esse endereço não existe no DaVinci"),
+        (401, {"code": "nfse_locked"}, "segunda senha"),
+        (401, {"code": "gerente_agente_unauthorized"}, "a senha não vale"),
+        (503, {"code": "sem_conferencia_agora"}, "nada foi gravado"),
+        (502, {"code": "bling_erro", "erro": "transição não permitida"}, "transição não permitida"),
+        (502, "Bling fora do ar", "o DaVinci respondeu: Bling fora do ar (502)"),
     )
     with pasta(f"DAVINCI_URL={url}\nDAVINCI_GERENTE_TOKEN={SENHA}\n") as p:
         for status, detalhe, frase in casos:
             responder(status, {"detail": detalhe})
             r = rodar("api", "GET", "/api/exemplo", DAVINCI_GERENTE_DIR=str(p))
             assert r.returncode == 1 and frase in r.stderr, r
+        # o motivo fora do `detail`, o erro do próprio DaVinci e a barra do fim
+        for status, corpo, frase in (
+            (502, '{"code": "x", "erro": "Bling: de 24 para 15"}', "de 24 para 15"),
+            (500, "Internal Server Error", "repetir igual não resolve"),
+        ):
+            responder(status, corpo)
+            r = rodar("api", "GET", "/api/exemplo", DAVINCI_GERENTE_DIR=str(p))
+            assert r.returncode == 1 and frase in r.stderr, r
+        responder(307, "", Location=f"{url}/api/exemplo")
+        r = rodar("api", "GET", "/api/exemplo/", DAVINCI_GERENTE_DIR=str(p))
+        assert r.returncode == 1 and "o endereço certo é /api/exemplo" in r.stderr, r
 
 
 def teste_anexo_e_arquivo(url: str) -> None:
@@ -309,9 +389,21 @@ def teste_anexo_e_arquivo(url: str) -> None:
         assert tipo.startswith("multipart/form-data; boundary=") and b"\x89PNG\r\n\x00" in corpo, tipo
         assert b'name="sku"\r\n\r\ndg061\r\n' in corpo and b'filename="foto.png"' in corpo, corpo
 
+        # lista é o campo repetido, e o nulo não vai
+        responder(428, AVISO)
+        rodar("api", "POST", "/api/exemplo", "--corpo", '{"lojas": ["A", "B"], "obs": null}', "--anexo",
+              f"arquivo={p / 'foto.png'}", DAVINCI_GERENTE_DIR=str(p))
+        corpo = DaVinci.pedidos[0]["corpo"]
+        assert corpo.count(b'name="lojas"') == 2 and b"\r\n\r\nB\r\n" in corpo and b"obs" not in corpo, corpo
+
+        # texto comprido diz que foi cortado
+        responder(200, "sku;saldo\n" * 9000, **{"Content-Type": "text/csv"})
+        r = rodar("api", "GET", "/api/exemplo", DAVINCI_GERENTE_DIR=str(p))
+        assert r.returncode == 0 and "(cortado: são 90000 letras" in r.stdout, r.stdout[-200:]
+
         responder(200, "a;b", **{"Content-Type": "application/pdf"})
         r = rodar("api", "GET", "/api/exemplo", DAVINCI_GERENTE_DIR=str(p))
-        assert r.returncode == 0 and "repita a leitura com --salvar" in r.stdout, r
+        assert r.returncode == 1 and "repita a leitura com --salvar" in r.stderr, r
         r = rodar("api", "GET", "/api/exemplo", "--salvar", str(p / "x.pdf"), DAVINCI_GERENTE_DIR=str(p))
         assert r.returncode == 0 and (p / "x.pdf").read_bytes() == b"a;b", r
 
@@ -346,7 +438,8 @@ def main() -> None:
     sem_rede = (teste_senha_nova, teste_senha_nova_guarda_o_resto_do_env, teste_senha_que_existe_nao_troca,
                 teste_recusa_sem_a_pasta_do_agente)
     com_davinci = (teste_cabecalho_e_so_get, teste_filtros_na_url, teste_erros_em_portugues_e_sem_a_senha,
-                   teste_gravar_avisa_e_so_vai_confirmado, teste_recusas_da_api, teste_anexo_e_arquivo,
+                   teste_gravar_avisa_e_so_vai_confirmado, teste_o_que_ja_foi_feito_nao_parece_erro,
+                   teste_a_senha_nao_vai_no_pedido, teste_recusas_da_api, teste_anexo_e_arquivo,
                    teste_rotas_e_regras)
     for t in sem_rede:
         t()

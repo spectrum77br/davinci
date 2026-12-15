@@ -60,7 +60,15 @@ def _nao_encontrado(papel: str) -> HTTPException:
     return regras.recusa("nao_encontrado", f"{quem} não encontrado.", 404)
 
 
-async def _salvar(session: AsyncSession, agente: FinanceiroAgente) -> AgenteOut:
+def _out(agente: FinanceiroAgente, quem: User) -> AgenteOut:
+    """15/12/2026: a IA do Gerentão vê o cadastro e se ele tem os dados de pagamento, não quais."""
+    saida = AgenteOut.model_validate(agente)
+    if quem.e_gerente_openbot:
+        saida = saida.model_copy(update=dict.fromkeys(("chave_pix", "banco", "agencia", "conta")))
+    return saida
+
+
+async def _salvar(session: AsyncSession, agente: FinanceiroAgente, quem: User) -> AgenteOut:
     try:
         await session.flush()
     except IntegrityError as e:
@@ -75,21 +83,21 @@ async def _salvar(session: AsyncSession, agente: FinanceiroAgente) -> AgenteOut:
             409,
         ) from e
     await session.refresh(agente)
-    resposta = AgenteOut.model_validate(agente)
+    resposta = _out(agente, quem)
     await session.commit()
     return resposta
 
 
 @router.get("/{papel}", response_model=list[AgenteOut])
 async def listar(
-    papel: Papel, session: Sessao, _admin: Annotated[User, Depends(require_admin)]
-) -> list[FinanceiroAgente]:
+    papel: Papel, session: Sessao, admin: Annotated[User, Depends(require_admin)]
+) -> list[AgenteOut]:
     q = (
         select(FinanceiroAgente)
         .where(FinanceiroAgente.papel == papel)
         .order_by(func.lower(FinanceiroAgente.nome), FinanceiroAgente.id)
     )
-    return list((await session.scalars(q)).all())
+    return [_out(a, admin) for a in (await session.scalars(q)).all()]
 
 
 @router.post("/{papel}", response_model=AgenteOut, status_code=status.HTTP_201_CREATED)
@@ -97,14 +105,14 @@ async def incluir(
     papel: Papel,
     body: AgenteCreate,
     session: Sessao,
-    _admin: Annotated[User, Depends(require_admin)],
+    admin: Annotated[User, Depends(require_admin)],
 ) -> AgenteOut:
     _pagamento_so_do_fornecedor(papel, body.model_dump())
     dados = regras.conferir(body.model_dump(), set(body.model_fields_set))
     await regras.conferir_repetidos(session, papel, dados["nome"], dados["documento"], None)
     agente = FinanceiroAgente(papel=papel, **{c: dados.get(c) for c in CAMPOS})
     session.add(agente)
-    return await _salvar(session, agente)
+    return await _salvar(session, agente, admin)
 
 
 async def _buscar(session: AsyncSession, papel: str, id_: UUID) -> FinanceiroAgente:
@@ -120,7 +128,7 @@ async def editar(
     id_: UUID,
     body: AgentePatch,
     session: Sessao,
-    _admin: Annotated[User, Depends(require_admin)],
+    admin: Annotated[User, Depends(require_admin)],
 ) -> AgenteOut:
     agente = await _buscar(session, papel, id_)
     mudou = body.model_dump(exclude_unset=True)
@@ -131,7 +139,7 @@ async def editar(
     for campo in CAMPOS:
         if getattr(agente, campo) != dados.get(campo):
             setattr(agente, campo, dados.get(campo))
-    return await _salvar(session, agente)
+    return await _salvar(session, agente, admin)
 
 
 async def _remover(session: AsyncSession, papel: str, id_: UUID) -> None:

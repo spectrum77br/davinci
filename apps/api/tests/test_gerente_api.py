@@ -113,6 +113,8 @@ async def test_senha_errada_revogada_ou_usuario_cortado_nao_entra(client, db, ge
     u.status = UserStatus.SUSPENDED
     await db.commit()
     assert (await client.get("/api/users", headers=_h())).status_code == 401
+    # suspender o usuário dele corta tudo, também a porta de leitura
+    assert (await client.get("/api/gerente-agente/eu", headers=_h())).status_code == 401
     u.status = UserStatus.ACTIVE
     gerentao.revoked_at = datetime.now(UTC)
     await db.commit()
@@ -176,6 +178,33 @@ async def test_o_codigo_so_vale_para_a_mesma_acao(client, gerentao, monkeypatch)
     assert r.json()["detail"]["code"] == "confirmacao_nao_vale"
 
 
+async def test_zero_na_frente_do_codigo_nao_grava_de_novo(client, db, gerentao):
+    corpo = {"name": "uma vez só"}
+    r = await client.post("/api/segments", headers=_h(), json=corpo)
+    codigo = r.json()["detail"]["confirmacao"]
+    respostas = []
+    for escrito in (codigo, "0" + codigo, "00" + codigo, codigo.upper(), codigo):
+        h = _h(**{"X-Gerente-Confirma": escrito, "X-Gerente-Motivo": quote(MOTIVO)})
+        respostas.append((await client.post("/api/segments", headers=h, json=corpo)).status_code)
+    assert respostas == [201, 428, 428, 428 if codigo != codigo.upper() else 409, 409]
+
+
+async def test_formularios_diferentes_nao_dividem_o_codigo(client, gerentao):
+    r = await client.post(
+        "/api/segments", headers=_h(), files=[("obs", (None, "oi\0\0valor\00010"))]
+    )
+    h = _h(
+        **{
+            "X-Gerente-Confirma": r.json()["detail"]["confirmacao"],
+            "X-Gerente-Motivo": quote(MOTIVO),
+        }
+    )
+    r = await client.post(
+        "/api/segments", headers=h, files=[("obs", (None, "oi")), ("valor", (None, "10"))]
+    )
+    assert (r.status_code, r.json()["detail"]["code"]) == (428, "confirmacao_nao_vale")
+
+
 async def test_codigo_torto_nao_derruba(client, gerentao):
     for codigo in ("x", ".", "1.", "9" * 400 + ".a", "²." + "a" * 32, "-1.a"):
         h = _h(**{"X-Gerente-Confirma": codigo.encode("utf-8")})
@@ -210,7 +239,93 @@ async def test_fica_no_historico_com_o_nome_e_o_motivo(client, db, gerentao):
     assert all(e.corpo["_motivo_do_gerente"] == MOTIVO for e in eventos)
 
 
+@pytest.mark.parametrize("rota", sorted(gerente_regras.LEITURAS_QUE_GRAVAM))
+async def test_leitura_que_grava_pede_o_codigo_e_fica_no_historico(client, db, gerentao, rota):
+    url = re.sub(r"\{dia\}", "2026-12-10", rota.split(" ", 1)[1])
+    url = re.sub(r"\{[^}]+\}", "999999", url)
+    if rota.startswith("GET /api/nfse/"):  # a segunda senha vem antes do aviso
+        assert (await client.get(url, headers=_h())).json()["detail"]["code"] == "nfse_locked"
+        return
+    r = await _gravar(client, "GET", url)
+    ev = (await db.execute(select(HistoricoEvento))).scalars().all()
+    assert [(e.via, e.status, e.corpo["_motivo_do_gerente"]) for e in ev] == [
+        ("gerente", r.status_code, MOTIVO)
+    ]
+
+
+async def test_o_que_a_tela_dispara_sozinha_tambem_fica_quando_e_o_gerente(client, db, gerentao):
+    await _gravar(client, "POST", "/api/anuncios/vincular-ao-abrir", json={})
+    ev = (await db.execute(select(HistoricoEvento))).scalars().all()
+    assert [(e.via, e.corpo["_motivo_do_gerente"]) for e in ev] == [("gerente", MOTIVO)]
+
+
+async def test_etiqueta_sem_carimbar_e_so_leitura(client, gerentao):
+    url = "/api/estoque/pedidos/999999/etiqueta"
+    assert (await client.get(url, headers=_h())).status_code == 428
+    for torto in ("carimbar=true", "carimbar=false&carimbar=true", "carimbar=False", "x=false"):
+        assert (await client.get(f"{url}?{torto}", headers=_h())).status_code == 428, torto
+    assert (await client.get(f"{url}?carimbar=false", headers=_h())).status_code == 404
+
+
 # ================================================================ só do Eduardo
+
+
+async def test_conta_lancada_nao_troca_de_valor_nem_de_quem_recebe(client, gerentao):
+    url = f"/api/financeiro/contas/pagar/{uuid4()}"
+    for campo, valor in (("valor", "9999.00"), ("agente_id", str(uuid4()))):
+        r = await client.patch(url, headers=_h(), json={campo: valor})
+        assert (r.status_code, r.json()["detail"]["campo"]) == (403, campo), r.text
+    r = await client.patch(url, headers=_h(), json={"vencimento": "2026-12-20"})
+    assert r.status_code == 428, r.text
+    # para lançar uma conta nova os dois são do corpo dela
+    r = await client.post("/api/financeiro/contas/pagar", headers=_h(), json={"valor": "10.00"})
+    assert r.status_code == 428, r.text
+
+
+async def test_nao_le_pix_nem_conta_de_banco(client, db, make_user, gerentao):
+    cadastro = {
+        "nome": "Fornecedor B",
+        "tipo_pessoa": "PJ",
+        "documento": "11222333000181",
+        "forma_pagamento": "pix",
+        "chave_pix": "pix@fornecedor.com",
+    }
+    adm = await make_user(email="dono@x.com", role=UserRole.ADMIN, status=UserStatus.ACTIVE)
+    token, _exp, _jti = issue_session_token(sub=adm.open_id, role="admin")
+    cookies = {get_settings().cookie_name: token}
+    url = "/api/financeiro/agentes/fornecedor"
+    assert (await client.post(url, json=cadastro, cookies=cookies)).status_code == 201
+    assert (await client.get(url, cookies=cookies)).json()[0]["chave_pix"] == "pix@fornecedor.com"
+    client.cookies.clear()
+    (visto,) = (await client.get(url, headers=_h())).json()
+    assert (visto["nome"], visto["chave_pix"]) == ("Fornecedor B", None)
+    assert visto["com_dados_de_pagamento"] is True
+
+    from app.routers.refunds import _ve_pix
+    from app.services.atendimento import reembolso_conversa
+
+    ia = await db.get(User, gerentao.user_id)
+    assert (_ve_pix(adm), _ve_pix(ia)) == (True, False)
+    assert (reembolso_conversa._ve_pix(adm), reembolso_conversa._ve_pix(ia)) == (True, False)
+
+
+async def test_entra_nas_rotas_de_pedidos_e_nao_no_erp_em_si(client, gerentao):
+    for url in ("/api/pedidos-venda/reembolsos", "/api/pedidos-venda/melhor-envio"):
+        assert (await client.get(url, headers=_h())).status_code == 200, url
+    for portao in ("authorize", "authorize-tela"):
+        r = await client.get(f"/api/erp-gate/{portao}", headers=_h())
+        assert (r.status_code, r.json()["detail"]["code"]) == (403, "erp_so_pessoa")
+
+
+async def test_a_ia_nao_conta_como_administrador_que_sobra(client, make_user, gerentao):
+    adm = await make_user(email="dono@x.com", role=UserRole.ADMIN, status=UserStatus.ACTIVE)
+    token, _exp, _jti = issue_session_token(sub=adm.open_id, role="admin")
+    r = await client.patch(
+        f"/api/users/{adm.id}",
+        json={"status": "suspended"},
+        cookies={get_settings().cookie_name: token},
+    )
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "last_admin"), r.text
 
 
 async def test_campo_de_senha_ou_de_banco_e_recusado_em_qualquer_rota(client, gerentao):
@@ -311,6 +426,26 @@ def test_toda_rota_das_tabelas_existe():
     assert sorted(escritas - set(rotas)) == []
     assert not set(gerente_regras.BLOQUEADAS) & set(gerente_regras.CUIDADOS)
     assert not set(gerente_regras.BLOQUEADAS) & gerente_regras.CONFERIDAS
+    # o que "só consulta" não pode ter sido dado como perigoso em outra tabela
+    for tabela in (gerente_regras.BLOQUEADAS, gerente_regras.CUIDADOS):
+        assert not set(tabela) & gerente_regras.SO_CONSULTA
+    assert not gerente_regras.LEITURAS_QUE_GRAVAM & gerente_regras.SO_CONSULTA
+
+
+def test_a_mesma_funcao_em_duas_rotas_tem_o_mesmo_cuidado():
+    """O POST e o PATCH do estoque virtual são a mesma função: um com aviso e o outro sem, e o
+    agente aprende o caminho sem aviso."""
+    grupos: dict[str, set[str]] = {}
+    for rota, funcao in _rotas_de_pessoa().items():
+        metodo, caminho = rota.split(" ", 1)
+        if metodo not in gerente_api.LEITURA:
+            grupos.setdefault(f"{caminho} {funcao}", set()).add(rota)
+    for gemeas in (g for g in grupos.values() if len(g) > 1):
+        tipos = {
+            "fechada" if r in gerente_regras.BLOQUEADAS else gerente_regras.CUIDADOS.get(r)
+            for r in gemeas
+        }
+        assert len(tipos) == 1, sorted(gemeas)
 
 
 SUSPEITA = re.compile(
@@ -363,7 +498,7 @@ async def test_cadastrar_com_api_toda_cria_o_usuario_e_revogar_suspende(
     client.cookies.clear()
     assert (await client.get("/api/users", headers=_h())).status_code == 401
     await db.refresh(u)
-    assert u.status == UserStatus.SUSPENDED
+    assert u.status == UserStatus.SUSPENDED and u.disabled_at is not None
     # o nome volta a valer, com senha e usuário novos
     r = await client.post(
         "/api/gerentes-openbot", json={**corpo, "digital": _digital("n" * 64)}, cookies=cookies

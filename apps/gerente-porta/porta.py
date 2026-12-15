@@ -22,7 +22,8 @@ Só para quem tem a API toda (o Gerentão):
 PARA GRAVAR SÃO DUAS CHAMADAS. A primeira não muda nada: mostra os cuidados e um código. Leia. Se
 ainda for o certo, repita a MESMA chamada com `--confirmo CODIGO --motivo "por quê, em uma frase"`.
 O código vale 10 minutos, uma vez, e só para aquela ação. Deu erro depois de confirmar? Confira se
-gravou antes de tentar de novo.
+gravou antes de tentar de novo. Se for repetir, use a `--chave` que o erro mostrar: com ela, a rota
+que sabe reconhecer repetição não grava em dobro.
 
 As listas aceitam `--area` (uma das suas) e, menos `robos` e `tarefas`, `--limite`. A saída é o
 JSON do DaVinci; `cortado: true` quer dizer que há mais do que veio.
@@ -61,11 +62,13 @@ ONDE_CADASTRA = "Cadastros › Usuários › Tarefas › Gerentes do OpenBot"
 ERROS_POR_CODIGO = {
     "area_nao_permitida": "essa área não é sua. As suas estão em `porta.py eu`",
     "so_leitura_das_areas": "a sua senha só lê as suas áreas; a API toda é só do Gerentão",
-    "so_o_eduardo": "isso é só do Eduardo. Não procure outro caminho: ponha em \"Preciso do seu OK\"",
-    "campo_so_do_eduardo": "tire esse campo e mande o resto, ou ponha em \"Preciso do seu OK\"",
+    "so_o_eduardo": "Isso é só do Eduardo. Não procure outro caminho: ponha em \"Preciso do seu OK\"",
+    "campo_so_do_eduardo": "Tire esse campo e mande o resto, ou ponha em \"Preciso do seu OK\"",
     "motivo_obrigatorio": "diga o motivo em uma frase: --motivo \"...\" (ao menos 10 letras). Nada foi gravado",
     "confirmacao_usada": "esse código já foi usado. Confira se a primeira chamada gravou antes de repetir",
     "sem_conferencia_agora": "o DaVinci não consegue conferir o código agora, e nada foi gravado. Tente em alguns minutos",
+    "erp_sem_acesso": "essa parte é só de quem está na lista do ERP",
+    "erp_so_pessoa": "o ERP em si é só para pessoas. Use as rotas de Pedidos e Estoque do DaVinci (`porta.py rotas`)",
     "robo_nao_encontrado": "esse robô não existe ou não é das suas áreas. A lista está em `porta.py robos`",
 }
 ERROS_POR_STATUS = {
@@ -75,6 +78,8 @@ ERROS_POR_STATUS = {
     404: "o DaVinci não conhece esse endereço (a porta ainda não foi publicada, ou DAVINCI_URL está errada)",
     429: "muitas chamadas, espere um minuto",
 }
+TRANCADA = "essa tela pede a segunda senha, que é só do Eduardo. O resto do DaVinci segue funcionando"
+SEM_MOTIVO = ("", "Not Found", "Unauthorized", "Forbidden", "Method Not Allowed", "Internal Server Error")
 
 
 class _SemRedirecionar(urllib.request.HTTPRedirectHandler):
@@ -139,18 +144,35 @@ def criar_senha(env: Path) -> None:
           "Ela não permite descobrir a senha; a senha não se copia nem se manda a ninguém.")
 
 
-def _explicar(e: urllib.error.HTTPError) -> str:
-    """A resposta de erro do DaVinci numa frase."""
+def _explicar(e: urllib.error.HTTPError, caminho: str) -> str:
+    """A resposta de erro do DaVinci numa frase. O que a rota disse vale mais que a frase geral."""
     if 300 <= e.code < 400:
+        novo = urllib.parse.urlsplit(e.headers.get("Location") or "")
+        if novo.netloc in ("", urllib.parse.urlsplit(e.url).netloc) and novo.path.rstrip("/") == caminho.rstrip("/"):
+            return f"o endereço certo é {novo.path} (repare na barra do fim): repita com ele"
         return f"o DaVinci mandou para outro endereço ({e.code}) e a senha não vai junto: confira DAVINCI_URL"
-    if e.code >= 500:
-        return f"o DaVinci está fora do ar ou em publicação ({e.code}): tente de novo em alguns minutos"
     corpo = e.read().decode(errors="replace")
     try:
-        detalhe = json.loads(corpo).get("detail")
-    except (ValueError, AttributeError):
-        detalhe = None
+        resposta = json.loads(corpo)
+        corpo = json.dumps(resposta, ensure_ascii=False)
+    except ValueError:
+        resposta = None
+    detalhe = resposta.get("detail") if isinstance(resposta, dict) else None
     codigo = detalhe.get("code") if isinstance(detalhe, dict) else None
+    if isinstance(detalhe, str) and detalhe not in SEM_MOTIVO:
+        return f"o DaVinci respondeu: {detalhe} ({e.code})"
+    if e.code >= 500 and codigo not in ERROS_POR_CODIGO:
+        if isinstance(resposta, dict) and detalhe not in SEM_MOTIVO:
+            return f"o DaVinci respondeu {e.code}: {corpo[:1500]}"
+        if e.code == 500:
+            return "o DaVinci teve um erro nessa ação (500): repetir igual não resolve. Avise no fim do trabalho"
+        return f"o DaVinci está fora do ar ou em publicação ({e.code}): tente de novo em alguns minutos"
+    if e.code == 401 and str(codigo or "").endswith("_locked"):
+        return f"{TRANCADA} (401)"
+    if isinstance(resposta, dict) and codigo is None and detalhe not in SEM_MOTIVO:
+        return f"o DaVinci respondeu {e.code}: {corpo[:1500]}"
+    if e.code == 404 and codigo is None and not caminho.startswith(("/api/gerente-agente/", "/api/openapi")):
+        return "esse endereço não existe no DaVinci: procure o certo com `porta.py rotas PALAVRA` (404)"
     frase = ERROS_POR_CODIGO.get(codigo or "") or ERROS_POR_STATUS.get(e.code)
     if codigo in ("so_o_eduardo", "campo_so_do_eduardo") and detalhe.get("porque"):
         campo = f"campo {detalhe['campo']}: " if detalhe.get("campo") else ""
@@ -171,6 +193,10 @@ def _pedir(env: Path, metodo: str, caminho: str, filtros: list[tuple[str, object
     if not re.fullmatch(r"[\x21-\x7e]+", senha):  # não cabe no cabeçalho, e o erro do Python a mostraria
         sys.exit(f"{CHAVE} tem espaço ou letra que não pode: apague a linha do .env e rode `porta.py senha`")
     base = (cfg.get("DAVINCI_URL") or URL_PADRAO).rstrip("/")
+    cabecalhos = cabecalhos or {}
+    ditos = [caminho, *cabecalhos.values(), *(str(v) for _, v in filtros)]
+    if any(senha in d for d in ditos) or senha.encode() in (corpo or b""):
+        sys.exit("a sua senha está no que você ia mandar: ela não se manda a ninguém, nem ao DaVinci. Nada foi enviado")
     partes = urllib.parse.urlsplit(base)
     if partes.scheme != "https" and not (partes.scheme == "http" and partes.hostname in ("127.0.0.1", "localhost")):
         sys.exit("DAVINCI_URL tem que começar com https:// (sem isso a senha iria aberta pela rede)")
@@ -181,17 +207,21 @@ def _pedir(env: Path, metodo: str, caminho: str, filtros: list[tuple[str, object
         base + caminho + (f"?{consulta}" if consulta else ""),
         data=corpo,
         headers={"Accept": "application/json", "X-Gerente-Token": senha, "User-Agent": "davinci-gerente-porta/1",
-                 **(cabecalhos or {})},
+                 **cabecalhos},
         method=metodo,
     )
-    gravou = " Confira se gravou antes de repetir." if (cabecalhos or {}).get("X-Gerente-Confirma") else ""
+    gravou = ""
+    if cabecalhos.get("X-Gerente-Confirma"):
+        gravou = (" Confira se gravou antes de repetir. Se não gravou e for repetir, acrescente "
+                  f"--chave {cabecalhos['Idempotency-Key']}")
     try:
         with urllib.request.build_opener(_SemRedirecionar).open(req, timeout=prazo) as r:
             return r.read(), r.headers.get_content_type()
     except urllib.error.HTTPError as e:
         if e.code == 428:
             _avisar(e)
-        sys.exit(_explicar(e).replace(senha, "***") + (gravou if e.code >= 500 else ""))
+        frase = _explicar(e, caminho).replace(senha, "***")
+        sys.exit(frase + (f".{gravou}" if gravou and e.code >= 500 else ""))
     except (OSError, http.client.HTTPException) as e:  # sem rede, demorou demais, caiu no meio
         motivo = getattr(e, "reason", None) or e
         sys.exit(f"não alcancei o DaVinci: {motivo}.{gravou}".replace(senha, "***"))
@@ -216,11 +246,12 @@ def ler(env: Path, rota: str, filtros: dict[str, object]) -> object:
     return _json(_pedir(env, "GET", f"/api/gerente-agente/{rota}", list(filtros.items()))[0])
 
 
-def _json(conteudo: bytes) -> object:
+def _json(conteudo: bytes, feito: bool = False) -> object:
     try:
         return json.loads(conteudo)
     except ValueError:
-        sys.exit("a resposta não veio em JSON: confira DAVINCI_URL")
+        sys.exit("a ação pode ter sido feita, mas a resposta não veio em JSON: confira antes de repetir" if feito
+                 else "a resposta não veio em JSON: confira DAVINCI_URL")
 
 
 # ---------------------------------------------------------------- a API toda
@@ -234,6 +265,16 @@ def _par(texto: str) -> tuple[str, str]:
     return nome.strip(), valor
 
 
+def _arquivo_que_vai(texto: str, opcao: str) -> Path:
+    """Um arquivo que sai desta máquina: tem que existir e não pode ser o das senhas."""
+    caminho = Path(texto).expanduser().resolve()
+    if caminho.name.startswith(".env"):
+        sys.exit(f"{opcao}: o arquivo .env guarda senhas e não se manda a ninguém")
+    if not caminho.is_file():
+        sys.exit(f"{opcao}: o arquivo não existe: {caminho}")
+    return caminho
+
+
 def _formulario(campos: object, anexos: list[tuple[str, str]]) -> tuple[bytes, str]:
     """O corpo com arquivo (multipart): os campos do --corpo e os arquivos do --anexo."""
     if campos is not None and not isinstance(campos, dict):
@@ -241,12 +282,13 @@ def _formulario(campos: object, anexos: list[tuple[str, str]]) -> tuple[bytes, s
     # A divisa sai do conteúdo: a mesma chamada dá o mesmo corpo na hora de confirmar.
     partes: list[tuple[str, bytes]] = []
     for nome, valor in (campos or {}).items():
-        texto = valor if isinstance(valor, str) else json.dumps(valor, ensure_ascii=False)
-        partes.append((f'name="{nome}"\r\n', texto.encode()))
+        # Num formulário, a lista é o campo repetido, e o que é nulo não vai.
+        for um in valor if isinstance(valor, list) else [valor]:
+            if um is not None:
+                texto = um if isinstance(um, str) else json.dumps(um, ensure_ascii=False)
+                partes.append((f'name="{nome}"\r\n', texto.encode()))
     for nome, arquivo in anexos:
-        caminho = Path(arquivo).expanduser()
-        if not caminho.is_file():
-            sys.exit(f"o anexo não existe: {caminho}")
+        caminho = _arquivo_que_vai(arquivo, "--anexo")
         tipo = mimetypes.guess_type(caminho.name)[0] or "application/octet-stream"
         limpo = caminho.name.replace('"', "")
         partes.append((f'name="{nome}"; filename="{limpo}"\r\nContent-Type: {tipo}\r\n', caminho.read_bytes()))
@@ -265,14 +307,24 @@ def chamar(env: Path, a: argparse.Namespace) -> None:
         sys.exit("--confirmo e --motivo vão juntos: o código vem da primeira chamada, sem os dois")
     if a.motivo and len(a.motivo.strip()) < 10:
         sys.exit(ERROS_POR_CODIGO["motivo_obrigatorio"])
+    if a.confirmo and not re.fullmatch(r"\d{10}\.[0-9a-f]{32}", a.confirmo):
+        sys.exit("o código do --confirmo está incompleto: copie inteiro, como saiu na primeira chamada")
+    if a.chave and not re.fullmatch(r"[A-Za-z0-9._-]{8,100}", a.chave):
+        sys.exit("a --chave tem de 8 a 100 letras e números, sem espaço nem acento")
+    # O destino se confere antes: depois de gravar seria tarde para descobrir que ele não serve.
+    destino = Path(a.salvar).expanduser().resolve() if a.salvar else None
+    if destino is not None and destino.exists():
+        sys.exit(f"--salvar: já existe {destino}. Use outro nome: este programa não troca arquivo")
+    if destino is not None and not destino.parent.is_dir():
+        sys.exit(f"--salvar: a pasta não existe: {destino.parent}")
     dado = None
     if a.corpo is not None:
         texto = a.corpo
         if texto.startswith("@"):
-            arquivo = Path(texto[1:]).expanduser()
-            if not arquivo.is_file():
-                sys.exit(f"o arquivo do --corpo não existe: {arquivo}")
-            texto = arquivo.read_text(encoding="utf-8")
+            try:
+                texto = _arquivo_que_vai(texto[1:], "--corpo").read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                sys.exit("o arquivo do --corpo tem que estar em UTF-8")
         try:
             dado = json.loads(texto)
         except ValueError as e:
@@ -287,20 +339,36 @@ def chamar(env: Path, a: argparse.Namespace) -> None:
     if a.confirmo:
         cabecalhos["X-Gerente-Confirma"] = a.confirmo
         cabecalhos["X-Gerente-Motivo"] = urllib.parse.quote(a.motivo.strip())
+        # Muitas rotas só gravam com uma chave por ação, que a tela manda sozinha.
+        cabecalhos["Idempotency-Key"] = a.chave or f"porta-{hashlib.sha256(a.confirmo.encode()).hexdigest()[:32]}"
     filtros = [*urllib.parse.parse_qsl(consulta, keep_blank_values=True), *(a.filtro or [])]
     conteudo, tipo = _pedir(env, a.metodo, urllib.parse.quote(caminho, safe="/%:@,"), filtros, corpo, cabecalhos, 300)
-    if a.salvar:
-        destino = Path(a.salvar).expanduser()
-        destino.write_bytes(conteudo)
-        print(f"salvo em {destino} ({len(conteudo)} bytes, {tipo})")
-    elif tipo != "application/json":
-        print(conteudo.decode(errors="replace")[:MAXIMO_NA_TELA] if tipo.startswith("text/")
-              else f"veio um arquivo ({tipo}, {len(conteudo)} bytes): repita a leitura com --salvar ARQUIVO")
-    else:
-        texto = json.dumps(_json(conteudo), ensure_ascii=False, indent=1)
-        print(texto[:MAXIMO_NA_TELA])
-        if len(texto) > MAXIMO_NA_TELA:
-            print(f"\n(cortado: são {len(texto)} letras. Use os filtros da rota ou --salvar ARQUIVO)")
+    feito = bool(a.confirmo)
+    if not conteudo:
+        return print("feito (o DaVinci não mandou nada para mostrar)" if feito else "(o DaVinci respondeu vazio)")
+    de_texto = tipo == "application/json" or tipo.startswith("text/")
+    if feito and destino is None and not de_texto:
+        # A ação já foi feita, e pedir de novo a faria outra vez: o arquivo fica na pasta do agente.
+        nome = hashlib.sha256(conteudo).hexdigest()[:16] + (mimetypes.guess_extension(tipo) or ".bin")
+        destino = env.parent / "davinci-baixados" / nome
+    if destino is not None:
+        try:
+            destino.parent.mkdir(exist_ok=True)
+            destino.write_bytes(conteudo)
+            return print(f"salvo em {destino} ({len(conteudo)} bytes, {tipo})")
+        except OSError as e:
+            print(f"{'A ação FOI feita, mas não' if feito else 'Não'} consegui salvar em {destino}: {e.strerror}")
+            if not de_texto:
+                sys.exit(1)
+    elif not de_texto:
+        sys.exit(f"veio um arquivo ({tipo}, {len(conteudo)} bytes): repita a leitura com --salvar ARQUIVO")
+    texto = (json.dumps(_json(conteudo, feito), ensure_ascii=False, indent=1) if tipo == "application/json"
+             else conteudo.decode(errors="replace"))
+    print(texto[:MAXIMO_NA_TELA])
+    if len(texto) > MAXIMO_NA_TELA:
+        print(f"\n(cortado: são {len(texto)} letras. "
+              + ("A ação foi feita; não repita para ver o resto)" if feito
+                 else "Use os filtros da rota ou --salvar ARQUIVO)"))
 
 
 def _indice(env: Path) -> dict:
@@ -345,7 +413,7 @@ def mostrar_rota(env: Path, metodo: str, caminho: str) -> None:
         return {k: abrir(v, dentro) for k, v in no.items() if k != "title"}
 
     print(json.dumps({"para que serve": r.get("description") or r.get("summary"),
-                      "filtros": abrir(r.get("parameters", [])),
+                      "filtros": abrir([p for p in r.get("parameters", []) if p.get("in") in ("query", "path")]),
                       "corpo": abrir(r.get("requestBody", {}).get("content", {}))}, ensure_ascii=False, indent=1))
 
 
@@ -428,6 +496,7 @@ def _comandos() -> argparse.ArgumentParser:
     x.add_argument("--salvar", metavar="ARQUIVO", help="guarda a resposta num arquivo")
     x.add_argument("--confirmo", metavar="CODIGO", help="o código da primeira chamada")
     x.add_argument("--motivo", help="por que está gravando, em uma frase")
+    x.add_argument("--chave", help="só para repetir uma gravação que deu erro: a chave que o erro mostrou")
     return p
 
 

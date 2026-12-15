@@ -15,8 +15,16 @@ from app.services import erp_acesso
 router = APIRouter(prefix="/api/erp-gate", tags=["erp"])
 
 
+async def pessoa(user: Annotated[User, Depends(require_active_user)]) -> User:
+    """15/12/2026: a IA do Gerentão não passa daqui. Este portão só vê um GET, e uma gravação no ERP
+    sairia sem o aviso e sem o Histórico (services/gerente_api.py). Ela usa a API do DaVinci."""
+    if user.e_gerente_openbot:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_so_pessoa"})
+    return user
+
+
 @router.get("/authorize", status_code=204)
-async def authorize(user: Annotated[User, Depends(require_active_user)]) -> Response:
+async def authorize(user: Annotated[User, Depends(pessoa)]) -> Response:
     if not erp_acesso.liberado(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return Response(
@@ -29,7 +37,7 @@ async def authorize(user: Annotated[User, Depends(require_active_user)]) -> Resp
 # arquivos); os dados do ERP (/api/erp-local/*) e o resto de /erp continuam no /authorize, só o
 # completo. Com a chave da Movimentação desligada, é igual ao /authorize.
 @router.get("/authorize-tela", status_code=204)
-async def authorize_tela(user: Annotated[User, Depends(require_active_user)]) -> Response:
+async def authorize_tela(user: Annotated[User, Depends(pessoa)]) -> Response:
     nivel = erp_acesso.nivel(user)
     if nivel is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})

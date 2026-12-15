@@ -219,6 +219,7 @@ async def revogar(gerente_id: UUID, session: Sessao, admin: Admin) -> Response:
         g.revoked_at = datetime.now(UTC)
         if g.user_id and (usuario := await session.get(User, g.user_id)):
             usuario.status = UserStatus.SUSPENDED
+            usuario.disabled_at = g.revoked_at  # sai da lista de Usuários
         await session.commit()
         logger.info("gerente_agente_revogado", id=str(g.id), por=str(admin.id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

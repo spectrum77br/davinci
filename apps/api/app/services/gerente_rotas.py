@@ -184,7 +184,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "DELETE /api/threema/grupos/{grupo_id}": ("apaga", "Apaga o grupo sem volta; anote os membros antes."),
     "GET /api/denuncia/relatorios/{dia}": ("massa", "Ler o relatório de um dia passado fecha esse relatório para sempre."),
     "GET /api/denuncia/relatorios/{dia}/excel": ("massa", "Baixar o relatório de um dia passado fecha esse relatório para sempre."),
-    "GET /api/estoque/pedidos/{pedido_bling}/etiqueta": ("massa", "Marca a etiqueta como impressa; para só olhar, use o filtro carimbar=false."),
+    "GET /api/estoque/pedidos/{pedido_bling}/etiqueta": ("loja", "Marca a etiqueta como impressa; para só olhar, use o filtro carimbar=false, que não pede confirmação."),
     "GET /api/logistica/tracken/alvos": ("massa", "Com o filtro leitura, toma a vez do robô de rastreio; use sem esse filtro."),
     "GET /api/midias-dimensoes": ("fora", "Cria link público no MEGA para cada arquivo que ainda não tem."),
     "GET /api/nfse/compras/{pedido_id}/planilha": ("fiscal", "Marca a planilha da compra como baixada."),
@@ -199,7 +199,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "PATCH /api/companies/{company_id}": ("fiscal", "CNPJ, razão social ou IE errados saem na nota fiscal, e trocar o IP mexe no navegador logado da conta: confira dado por dado antes."),
     "PATCH /api/devolutions/{devolution_id}": ("fora", "Mudar um campo pode estornar estoque, encerrar chamado ou mandar mensagem; mude só o campo pedido."),
     "PATCH /api/financeiro/agentes/{papel}/{id_}": ("financeiro", "Muda o cadastro de quem recebe ou paga; confira se é a pessoa certa."),
-    "PATCH /api/financeiro/contas/{tipo}/{id_}": ("financeiro", "Muda uma conta já lançada; anote valor e vencimento antigos."),
+    "PATCH /api/financeiro/contas/{tipo}/{id_}": ("financeiro", "Muda uma conta já lançada; anote como estava. O valor e quem recebe só o Eduardo troca."),
     "PATCH /api/financeiro/suprimentos/{row_id}": ("massa", "Mudar garantia ou SKUs do certificado muda a garantia de todos os produtos ligados a ele."),
     "PATCH /api/integrations/{integration_id}": ("loja", "Modo férias e envio de estoque e preço da loja mudam na hora; mande só o campo que quer mudar."),
     "PATCH /api/listings/{listing_id}": ("loja", "Ligar o anúncio ao produto errado faz o sistema mandar o estoque errado para a loja: confira o SKU antes."),
@@ -572,5 +572,12 @@ CONFERIDAS: frozenset[str] = frozenset(
         "GET /api/users/{user_id}/lojas-atendimento",
         "POST /api/conciliacao/melhor-envio/token/testar",
         "POST /api/threema/grupos",
+    }
+)
+
+# Usam POST só para levar os filtros no corpo ou calcular uma prévia: não gravam, então não pedem
+# a confirmação (lidas e relidas em 15/12/2026).
+SO_CONSULTA: frozenset[str] = frozenset(
+    {
     }
 )

@@ -19,13 +19,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote
 
 import structlog
 from fastapi import HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
@@ -59,9 +60,13 @@ async def agente_da_senha(session: AsyncSession, senha: str | None) -> GerenteAg
     if senha:
         row = (
             await session.execute(
-                select(GerenteAgente).where(
+                select(GerenteAgente)
+                .outerjoin(User, User.id == GerenteAgente.user_id)
+                .where(
                     GerenteAgente.token_hash == hashlib.sha256(senha.encode()).hexdigest(),
                     GerenteAgente.revoked_at.is_(None),
+                    # suspenso em Cadastros › Usuários: não entra em nada, nem na porta de leitura
+                    or_(GerenteAgente.user_id.is_(None), User.status == UserStatus.ACTIVE),
                 )
             )
         ).scalar_one_or_none()
@@ -117,10 +122,15 @@ async def entrar(request: Request, session: AsyncSession, senha: str) -> User:
 
     grava = metodo not in LEITURA or bool(nomes.GET_QUE_GRAVA.search(caminho))
     grava = grava or gerente_regras.leitura_que_grava(metodo, caminho)
+    if grava and gerente_regras.so_consulta(metodo, caminho, request.query_params.multi_items()):
+        grava = False
     motivo = await _confirmar(request, agente, metodo, caminho) if grava else None
-    await identificar(session, user, via=VIA)
-    if (ator := ator_atual()) is not None:
+    if grava and (ator := ator_atual()) is not None:
+        # O Histórico decide pelo endereço se é ação de pessoa, e deixa de fora a leitura que grava
+        # e o que a tela dispara sozinha. O que o gerente confirmou é ação dele, sempre.
         ator.motivo = motivo
+        ator.escrita = ator.grava = True
+    await identificar(session, user, via=VIA)
     if grava:
         logger.info("gerente_api_gravacao", id=str(agente.id), metodo=metodo, caminho=caminho)
     return user
@@ -128,7 +138,7 @@ async def entrar(request: Request, session: AsyncSession, senha: str) -> User:
 
 async def _confirmar(request: Request, agente: GerenteAgente, metodo: str, caminho: str) -> str:
     """O aviso antes de gravar. Devolve o motivo, ou levanta 428 com os cuidados e o código novo."""
-    if achado := gerente_regras.campo_so_dele(caminho, *await _campos(request)):
+    if achado := gerente_regras.campo_so_dele(metodo, caminho, *await _campos(request)):
         raise HTTPException(
             403, detail={"code": "campo_so_do_eduardo", "campo": achado[0], "porque": achado[1]}
         )
@@ -174,15 +184,20 @@ async def _impressao(request: Request, agente: GerenteAgente) -> str:
     """A ação exata: quem, método, endereço, filtros e corpo. Mudou algo, o código não vale."""
     corpo = hashlib.sha256()
     if _e_formulario(request):
-        # O FastAPI já abriu o formulário (o corpo cru não dá para ler de novo): vale cada campo.
+        # O FastAPI já abriu o formulário (o corpo cru não dá para ler de novo): vale cada campo,
+        # numa lista em JSON, para o fim de um não se confundir com o começo do outro.
+        campos: list[list[str | None]] = []
         for nome, valor in (await request.form()).multi_items():
             if isinstance(valor, UploadFile):
+                arquivo = hashlib.sha256()
                 await valor.seek(0)
                 while pedaco := await valor.read(1024 * 1024):
-                    corpo.update(pedaco)
+                    arquivo.update(pedaco)
                 await valor.seek(0)
-                valor = f"arquivo:{valor.filename}"
-            corpo.update(f"\0{nome}\0{valor}\0".encode())
+                campos.append([nome, arquivo.hexdigest(), valor.filename, valor.content_type])
+            else:
+                campos.append([nome, valor])
+        corpo.update(json.dumps(campos).encode())
     else:
         corpo.update(await request.body())
     partes = (
@@ -207,7 +222,8 @@ def _novo_codigo(acao: str) -> str:
 
 def _codigo_vale(codigo: str, acao: str) -> bool:
     ts_txt, sep, assinatura = codigo.partition(".")
-    if not sep or not ts_txt.isascii() or not ts_txt.isdigit() or len(ts_txt) > 12:
+    # só o número como ele foi escrito: com um zero na frente, o mesmo código passaria por outro
+    if not sep or not re.fullmatch(r"[1-9][0-9]{0,11}", ts_txt):
         return False
     idade = time.time() - int(ts_txt)
     if not -5 <= idade <= VALE_SEGUNDOS:

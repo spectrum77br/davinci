@@ -396,7 +396,7 @@ async function mudarAcesso(p: PessoaAcesso, ev: Event) {
               <span :class="corVerbo(e.alteracoes[0]?.operacao)">{{ oQue(e) }}</span>
               <span v-if="item(e)" class="ml-1.5">{{ item(e) }}</span>
               <span v-if="mais(e) > 0" class="ml-1.5 text-xs text-muted-foreground">+{{ mais(e) }} {{ mais(e) === 1 ? 'alteração' : 'alterações' }}</span>
-              <span v-if="e.status >= 400" class="pill-warning ml-1.5" title="A ação terminou com erro depois de já ter mudado algo — confira o detalhe">terminou com erro</span>
+              <span v-if="e.status >= 400" class="pill-warning ml-1.5" :title="e.alteracoes.length ? 'A ação terminou com erro depois de já ter mudado algo — confira o detalhe' : 'A ação terminou com erro'">terminou com erro</span>
             </td>
             <td class="px-3 py-2.5 text-left">
               <div v-for="c in resumoCampos(e)" :key="c.campo" class="flex flex-wrap items-center gap-1">
