@@ -539,6 +539,9 @@ async def bloco_cupom(
     senão a da oferta; senão a do índice; senão só a plataforma, pela loja de `bling_orders`.
     O centro, a faixa e o brinde são os PROMETIDOS na oferta (M-881); sem promessa, a mesma
     conta, agora. Fora da Shopee e do TikTok, `sem_oferta`: eles só informam, sem brinde.
+    O nome e o código só do brinde que pode entrar: o da oferta enviada, o da linha de
+    `atendimento_brindes` ou o de quem ainda espera o pagamento. Quem pagou sem receber a
+    oferta não ganha nada, e a aba diz "Sem brinde".
     None = o DaVinci não conhece o pedido.
     """
     pedido = (pedido or "").strip()
@@ -584,6 +587,15 @@ async def bloco_cupom(
             conta.update(codigo=BRINDE_SKU.get(tipo or ""), nome=ROTULOS.get(tipo or ""))
     if linha is not None and linha.tipo in BRINDE_SKU:
         conta.update(codigo=BRINDE_SKU[linha.tipo], nome=ROTULOS[linha.tipo])
+    # O critério de `aguardando_pagamento_sql`, deste pedido, com ou sem mensagem.
+    aguardando = (
+        indice is not None
+        and indice.status == "UNPAID"
+        and indice.criado_em is not None
+        and indice.criado_em >= _agora() - JANELA_AGUARDANDO_PAGAMENTO
+        and not linhas
+    )
+    com_brinde = com_oferta and (oferta is not None or linha is not None or aguardando)
     return {
         "plataforma": plataforma,
         "pago": _pago(plataforma, indice.status if indice is not None else None, linhas),
@@ -591,18 +603,11 @@ async def bloco_cupom(
         "total": total,
         "piso": conta.get("piso"),
         "ate": conta.get("ate"),
-        "nome": conta.get("nome") if com_oferta else None,
-        "codigo": conta.get("codigo") if com_oferta else None,
+        "nome": conta.get("nome") if com_brinde else None,
+        "codigo": conta.get("codigo") if com_brinde else None,
         "pedido_criado": _iso(indice.criado_em) if indice is not None else None,
         "mensagem": await _mensagem_da_oferta(session, oferta) if oferta is not None else None,
-        # O critério de `aguardando_pagamento_sql`, deste pedido, com ou sem mensagem.
-        "aguardando_pagamento": (
-            indice is not None
-            and indice.status == "UNPAID"
-            and indice.criado_em is not None
-            and indice.criado_em >= _agora() - JANELA_AGUARDANDO_PAGAMENTO
-            and not linhas
-        ),
+        "aguardando_pagamento": aguardando,
         "situacao": linha.estado if linha is not None else None,
         "sem_oferta": not com_oferta,
     }

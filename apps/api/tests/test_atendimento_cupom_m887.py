@@ -283,6 +283,51 @@ async def test_sem_oferta_enviada_faz_a_mesma_conta(db, caso):
     assert (b["nome"], b["codigo"], b["ate"]) == ("Uranyx Tag", "a019", None)
 
 
+@pytest.mark.parametrize("plataforma", ["shopee", "tiktok"])
+async def test_pagou_sem_receber_a_oferta_nao_tem_brinde(db, caso, plataforma):
+    """Nada entra no pedido de quem pagou na hora: a aba não promete. O resto só informa."""
+    integ = await caso.loja(plataforma, ("celular",))
+    await caso.indice(integ, plataforma, status="READY_TO_SHIP")
+    await caso.em_pedidos(("dg057+a001", CELULAR))
+    b = await brinde.bloco_cupom(db, PEDIDO, integ.id)
+    assert (b["nome"], b["codigo"], b["mensagem"], b["pago"]) == (None, None, None, True)
+    assert (b["centro"], b["total"], b["piso"], b["ate"]) == ("celular", 2182.95, 1601, 2200)
+    assert b["sem_oferta"] is False
+    # Alguém pôs o brinde à mão: a linha dele basta.
+    db.add(AtendimentoBrinde(integration_id=integ.id, pedido=PEDIDO, estado="adicionado"))
+    await db.commit()
+    b = await brinde.bloco_cupom(db, PEDIDO, integ.id)
+    assert (b["nome"], b["codigo"], b["situacao"]) == (
+        "Uranyx Fone bluetooth",
+        "a003",
+        "adicionado",
+    )
+
+
+async def test_aguardando_o_pagamento_tem_o_brinde_da_faixa(db, caso):
+    integ = await caso.loja("shopee", ("celular",))
+    await caso.indice(integ, "shopee")
+    b = await brinde.bloco_cupom(db, PEDIDO, integ.id)
+    assert (b["nome"], b["codigo"]) == ("Uranyx Fone bluetooth", "a003")
+    assert (b["aguardando_pagamento"], b["mensagem"]) == (True, None)
+    # Passou do prazo de pagar, ou cancelou: já não vai entrar.
+    for campos in ({"status": "CANCELLED"}, {"status": "UNPAID", "criado_em": _ha(days=9)}):
+        await db.execute(update(AtendimentoPedidoComprador).values(**campos))
+        await db.commit()
+        b = await brinde.bloco_cupom(db, PEDIDO, integ.id)
+        assert (b["nome"], b["codigo"], b["centro"]) == (None, None, "celular"), campos
+
+
+async def test_pago_depois_da_oferta_mantem_o_brinde(db, caso):
+    integ = await caso.loja("shopee", ("celular",))
+    conversa = await caso.conversa(integ, "shopee")
+    await caso.indice(integ, "shopee", status="READY_TO_SHIP")
+    await caso.oferta(integ, conversa, "shopee")
+    await caso.em_pedidos(("dg057+a001", CELULAR))
+    b = await brinde.bloco_cupom(db, PEDIDO, integ.id)
+    assert (b["nome"], b["codigo"], b["pago"]) == ("Uranyx Fone bluetooth", "a003", True)
+
+
 async def test_a_parte_que_falhou_nao_e_mensagem(db, caso):
     integ = await caso.loja("shopee", ("celular",))
     conversa = await caso.conversa(integ, "shopee")
