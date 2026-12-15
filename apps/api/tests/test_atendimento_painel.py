@@ -336,6 +336,7 @@ def test_rotas_novas_tem_a_trava_da_caixa():
     assert {r.path for r in rotas} == {
         f"{URL}/conversas/{{conversa_id}}/painel",
         f"{URL}/conversas/{{conversa_id}}/ficha",
+        f"{URL}/conversas/{{conversa_id}}/ficha/comprador",
         f"{URL}/conversas/{{conversa_id}}/notas",
         f"{URL}/conversas/{{conversa_id}}/foto",
         f"{URL}/conversas/{{conversa_id}}/nf",

@@ -14,6 +14,8 @@ mesmo escopo por equipe (`_conversa_ou_404`):
   GET  /api/atendimento/conversas/{id}/ficha    a ficha do pedido, a da tela Pedidos (M-882,
        14/12/2026, `ficha_pedido.py`): o ERP, o frete e as alterações; CPF, endereço e telefone
        mascarados no servidor para quem não tem Pedidos. Sem ficha, 200 com o motivo.
+  POST /api/atendimento/conversas/{id}/ficha/comprador    "Alterar cliente e endereço" (M-883):
+       só quem tem Pedidos; grava na leitura do comprador do ERP, nada vai à conta.
   POST /api/atendimento/conversas/{id}/notas    nota interna (só a equipe vê).
   GET  /api/atendimento/conversas/{id}/nf       a DANFE (PDF) da nota cheia do
        pedido (28/10/2026, `danfe.py`) — a tela anexa e manda pelo /foto.
@@ -70,11 +72,14 @@ from app.schemas.atendimento import ResponderOut
 from app.schemas.atendimento_painel import (
     AdsPowerAbertoIn,
     AdsPowerAbertoOut,
+    FichaCompradorIn,
+    FichaCompradorOut,
     FichaOut,
     NotaIn,
     NotaOut,
     PainelOut,
 )
+from app.services import erp_acesso
 from app.services.atendimento import (
     danfe,
     enviar,
@@ -213,6 +218,39 @@ async def ficha_do_pedido(
     # Só leitura: nada a gravar.
     await session.rollback()
     return FichaOut(**dados)
+
+
+@router.post("/conversas/{conversa_id}/ficha/comprador", response_model=FichaCompradorOut)
+async def alterar_cliente_e_endereco(
+    conversa_id: str,
+    body: FichaCompradorIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_view)],
+) -> FichaCompradorOut:
+    """O "Alterar cliente e endereço" da ficha (M-883), como o da tela Pedidos, com o e-mail de quem
+    salvou. Responde a ficha relida e os campos que mudaram.
+
+    Está em `ROTAS_DE_QUEM_RESPONDE` só para a trava da caixa deixar passar quem tem Pedidos e não
+    mexe na caixa: quem decide é o `erp_acesso.liberado` daqui, a mesma régua do portão do ERP.
+    """
+    scope = await escopo_do_atendimento(session, user)
+    c = await _conversa_ou_404(session, conversa_id, scope)
+    if not erp_acesso.liberado(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    try:
+        dados = await ficha_pedido.alterar_comprador(
+            session,
+            c,
+            user=user,
+            buyer=body.buyer,
+            recipient=body.recipient,
+            numero=body.numero,
+        )
+    except ficha_pedido.CompradorRecusadoError as e:
+        raise HTTPException(e.status, detail={"code": e.code, "message": e.message}) from e
+    # No banco do DaVinci nada muda: quem guardou foi o ERP.
+    await session.rollback()
+    return FichaCompradorOut(**dados)
 
 
 @router.post(

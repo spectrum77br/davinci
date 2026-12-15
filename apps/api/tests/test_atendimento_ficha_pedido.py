@@ -11,7 +11,9 @@ O que estes testes seguram:
   - o vazio continua vazio (null), sem máscara que finja um dado;
   - os botões: a equipe de venda só dentro da cerca; a cópia e quem só lê, nenhum;
   - o ML de carrinho acha a venda pelo pack; o não pago diz que espera pagamento; o ERP fora, 200;
-  - o pedido 261211JGHN7BQP: as alterações que o ERP já traz não são aplicadas de novo.
+  - o pedido 261211JGHN7BQP: as alterações que o ERP já traz não são aplicadas de novo;
+  - o "Alterar cliente e endereço" (M-883): só quem tem Pedidos, na venda da conversa, com o e-mail
+    de quem salvou.
 """
 
 from __future__ import annotations
@@ -27,10 +29,11 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
+import app.db as banco
 from app.config import get_settings
-from app.erp_local import pii, store_sales_filtros
+from app.erp_local import pii, recipient_capture, store_sales_filtros
 from app.erp_local.api import create_app
 from app.models import (
     AtendimentoCanal,
@@ -48,6 +51,7 @@ from app.models.pedido_situacao import PedidoAlteracao
 from app.security.cipher import encrypt_json
 from app.services import erp_acesso, pedido_alteracoes, pedidos_consulta
 from app.services.atendimento import ficha_pedido, gravar
+from app.services.sentry import _sem_query_com_segredo
 from tests.lojas_da_pessoa import dar_lojas
 
 AGORA = datetime.now(UTC)
@@ -74,11 +78,14 @@ class Rede(httpx.AsyncBaseTransport):
         self.pedidos: list[tuple[str, str]] = []
         self.cabecalhos: list[dict[str, str]] = []
         self.fora = False
+        self.cai_em: str | None = None
+        self.ao_chegar = lambda: None
 
     async def handle_async_request(self, request):
         self.pedidos.append((request.method, request.url.path))
         self.cabecalhos.append(dict(request.headers))
-        if self.fora:
+        self.ao_chegar()
+        if self.fora or request.url.path == self.cai_em:
             raise httpx.ConnectError("ERP fora")
         return await self._dentro.handle_async_request(request)
 
@@ -239,8 +246,8 @@ async def test_quem_tem_pedidos_recebe_a_ficha_da_tela_pedidos(db, client, erp, 
     f = await ler(client, c)
     assert f["estado"] == "ficha" and f["numero"] == N_SHOPEE and f["numero_loja"] == SHOPEE
     assert f["cliente"] == {
-        "nome": "Comprador Inventado", "documento": CPF, "conta": "vortan",
-        "situacao_na_conta": "READY_TO_SHIP",
+        "nome": "Comprador Inventado", "nome_guardado": "Comprador Inventado", "documento": CPF,
+        "conta": "vortan", "situacao_na_conta": "READY_TO_SHIP",
     }
     assert f["endereco"] == {
         "nome": "Comprador Inventado", "cep": CEP, "uf": "SP", "cidade": "São Paulo",
@@ -560,3 +567,204 @@ async def test_conversa_de_outra_loja_e_404(client, erp, caixa, make_user, auth_
     r = await client.get(f"/api/atendimento/conversas/{c.id}/ficha")
     assert r.status_code == 404
     assert erp.rede.pedidos == []
+
+
+# ── "Alterar cliente e endereço" (M-883) ──────────────────────────────────
+
+NOVO = {
+    "buyer": {"name": "Outra Pessoa Inventada", "document": "52998224725"},
+    "recipient": {
+        "name": "Outra Pessoa Inventada", "postal_code": "20040002", "state": "RJ",
+        "city": "Rio de Janeiro", "district": "Centro", "street": "Rua Inventada",
+        "number": "200", "complement": "sala 1", "phone": "21988887777",
+    },
+}
+
+
+async def salvar(client, conversa, corpo=None):
+    return await client.post(
+        f"/api/atendimento/conversas/{conversa.id}/ficha/comprador", json=corpo or NOVO
+    )
+
+
+async def da_shopee(caixa):
+    c = await caixa.conversa(IntegrationPlatform.SHOPEE, SHOPEE)
+    await caixa.espelho(N_SHOPEE, SHOPEE, [("dg090.pi+a001.pi", 1)])
+    return c
+
+
+def gravacoes(erp) -> list:
+    return [p for p in erp.rede.pedidos if p[1] == ficha_pedido.ROTA_COMPRADOR]
+
+
+def guardado(erp) -> dict:
+    with erp.connection() as db:
+        return recipient_capture.for_order(db, "shopee", e.VORTAN, SHOPEE)
+
+
+async def test_a_ida_ao_erp_nao_segura_a_conexao_do_banco(client, erp, caixa, liberado):
+    """O ERP pendurado leva 25 s: com a conexão solta, as outras telas seguem com banco."""
+    c = await da_shopee(caixa)
+    em_uso, na_ida = set(), []
+    pega = lambda con, *_: em_uso.add(con)  # noqa: E731
+    larga = lambda con, *_: em_uso.discard(con)  # noqa: E731
+    erp.rede.ao_chegar = lambda: na_ida.append(len(em_uso))
+    motor = banco.engine.sync_engine
+    event.listen(motor, "checkout", pega)
+    event.listen(motor, "checkin", larga)
+    try:
+        await ler(client, c)
+        assert (await salvar(client, c)).status_code == 200
+    finally:
+        event.remove(motor, "checkout", pega)
+        event.remove(motor, "checkin", larga)
+    assert na_ida == [0] * 8  # lista, resumo e detalhe; lista, gravação e a ficha relida
+
+
+def test_o_nome_guardado_e_o_da_ficha_com_a_reserva():
+    """A loja esconde o nome do comprador: a ficha mostra o do destinatário, e o "Alterar cliente"
+    parte do guardado (vazio), senão o nome que falta nunca seria gravado."""
+    detalhe = {"buyer": {"document": CPF}, "recipient": {"name": "Maria Inventada"}}
+    resumo = {"cliente": {"nome": "Maria Inventada"}}
+    cliente = ficha_pedido._partes_do_comprador({}, resumo, detalhe, True)["cliente"]
+    assert (cliente["nome"], cliente["nome_guardado"]) == ("Maria Inventada", None)
+
+
+def test_o_erro_no_alterar_cliente_nao_leva_o_corpo():
+    """O 500 que vai ao Sentry: sem o CPF, o endereço e o telefone digitados."""
+    for url, fica in (
+        ("http://x/api/atendimento/conversas/123/ficha/comprador", False),
+        ("http://x/api/atendimento/conversas/123/notas", True),
+    ):
+        evento = {"request": {"url": url, "data": dict(NOVO)}}
+        assert ("data" in _sem_query_com_segredo(evento)["request"]) == fica, url
+
+
+async def test_quem_tem_pedidos_corrige_e_a_ficha_volta_corrigida(client, erp, caixa, liberado):
+    c = await da_shopee(caixa)
+    assert (await ler(client, c))["cliente"]["documento"] == CPF  # fica na memória de 60 s
+    r = await salvar(client, c)
+    assert r.status_code == 200, r.text
+    f = r.json()
+    assert f["cliente"]["nome"] == "Outra Pessoa Inventada"
+    assert f["cliente"]["documento"] == "52998224725"
+    assert f["endereco"]["endereco"] == "Rua Inventada" and f["endereco"]["uf"] == "RJ"
+    assert {"Cliente", "CPF/CNPJ", "CEP", "Endereço", "Telefone"} <= set(f["changed"])
+    # "Corrigido à mão": o e-mail de quem salvou e os campos, nunca os valores.
+    (x,) = f["adicionais"]["corrigido"]
+    assert x["quem"] == liberado.email and x["quando"] and "CEP" in x["campos"]
+    assert "20040002" not in json.dumps(x)
+    ultimo = next(
+        h for h, p in zip(erp.rede.cabecalhos, erp.rede.pedidos, strict=True)
+        if p[1] == ficha_pedido.ROTA_COMPRADOR
+    )
+    assert (ultimo["x-erp-local"], ultimo["x-erp-role"]) == ("1", "admin")
+    # A leitura seguinte já é a nova (a memória foi apagada) e salvar o mesmo não muda nada.
+    assert (await ler(client, c))["cliente"]["documento"] == "52998224725"
+    r = await salvar(client, c)
+    assert r.status_code == 200 and r.json()["changed"] == []
+
+
+async def test_a_outra_conversa_do_mesmo_pedido_tambem_rele(client, erp, caixa, liberado):
+    """O chat e o e-mail da mesma venda: corrigir numa não deixa a outra com o dado velho."""
+    c = await da_shopee(caixa)
+    outra = await caixa.conversa(IntegrationPlatform.SHOPEE, SHOPEE)
+    assert (await ler(client, outra))["cliente"]["documento"] == CPF
+    assert (await salvar(client, c)).status_code == 200
+    assert (await ler(client, outra))["cliente"]["documento"] == "52998224725"
+
+
+async def test_quem_nao_tem_pedidos_nao_corrige(db, client, erp, caixa, dono, make_user, auth_as):
+    """A equipe de venda (que altera os produtos), quem só lê e o administrador fora da lista."""
+    c = await da_shopee(caixa)
+    integ, _ = await caixa.loja(IntegrationPlatform.SHOPEE)
+    venda = await make_user(
+        role=UserRole.USER, permissions=VER, email=f"v-{uuid4().hex[:6]}@davinci-test.com"
+    )
+    venda.stock_tags, venda.sales_teams = ["pi"], [102]
+    leitora = await make_user(role=UserRole.USER, email=f"u-{uuid4().hex[:6]}@davinci-test.com")
+    await db.commit()
+    for u in (venda, leitora):
+        await dar_lojas(db, u, integ)
+    antes = guardado(erp)
+    for u in (venda, leitora, dono):
+        auth_as(u)
+        r = await salvar(client, c)
+        assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}, r.text
+    assert erp.rede.pedidos == [] and guardado(erp) == antes
+
+
+async def test_a_mascara_a_chave_a_mais_e_o_asterisco_sao_recusados(client, erp, caixa, liberado):
+    c = await da_shopee(caixa)
+    antes = guardado(erp)
+    for corpo in (
+        {"buyer": {"document": "•••.•••.•••-••"}, "recipient": {}},
+        {"buyer": {}, "recipient": {"postal_code": "01310-•••"}},
+    ):
+        r = await salvar(client, c, corpo)
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["message"] == "Tire a máscara: digite o dado inteiro."
+    assert erp.rede.pedidos == []  # nem chega ao ERP
+    # O resto quem confere é o ERP: a frase e o código dele passam.
+    r = await salvar(client, c, {"buyer": {"apelido": "x"}, "recipient": {}})
+    assert r.status_code == 422
+    assert r.json()["detail"]["message"] == "Dados do comprador não reconhecidos."
+    r = await salvar(client, c, {"buyer": {"name": "Jo** Si***"}, "recipient": {}})
+    assert r.status_code == 422 and "asteriscos" in r.json()["detail"]["message"]
+    assert guardado(erp) == antes
+
+
+async def test_a_venda_e_a_da_conversa_nunca_a_do_corpo(client, erp, caixa, liberado):
+    c = await da_shopee(caixa)
+    r = await salvar(client, c, {
+        **NOVO, "channel": "ml", "store": e.MARQUEZINI, "number": ML_PACK,
+    })
+    assert r.status_code == 200, r.text
+    assert guardado(erp)["buyer"]["document"] == "52998224725"
+    with erp.connection() as db:
+        assert recipient_capture.for_order(db, "ml", e.MARQUEZINI, ML_ORDER) is None
+
+
+async def test_sem_venda_e_404(client, erp, caixa, liberado):
+    sem = await caixa.conversa(IntegrationPlatform.ML, None)
+    fora = await caixa.conversa(IntegrationPlatform.SHOPEE, "SN-FORA")
+    await caixa.espelho("399999", "SN-FORA", [("x", 1)])
+    for c in (sem, fora):
+        r = await salvar(client, c)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["message"] == "Pedido não encontrado."
+    # A venda da cópia está na lista, mas não tem ficha: a recusa é a do ERP.
+    copia = await caixa.conversa(IntegrationPlatform.TEMU, TEMU)
+    await caixa.espelho(N_TEMU, TEMU, [("a001.pi", 2)], situacao="15")
+    r = await salvar(client, copia)
+    assert r.status_code == 404
+    assert r.json()["detail"]["message"] == "Venda da conta não encontrada."
+
+
+async def test_erp_fora_e_503_e_nada_muda(client, erp, caixa, liberado):
+    c = await da_shopee(caixa)
+    antes = guardado(erp)
+    erp.rede.fora = True
+    r = await salvar(client, c)
+    assert r.status_code == 503
+    assert r.json()["detail"]["message"] == "Não foi possível guardar agora. Nada mudou."
+    # Só a gravação cai (a lista respondeu): a mesma frase.
+    erp.rede.fora = False
+    erp.rede.cai_em = ficha_pedido.ROTA_COMPRADOR
+    r = await salvar(client, c)
+    assert r.status_code == 503 and len(gravacoes(erp)) == 1
+    assert guardado(erp) == antes
+
+
+async def test_o_pedido_da_conversa_mudou_no_meio_e_nada_e_guardado(client, erp, caixa, liberado):
+    """O endereço digitado na ficha de uma compra não vai para a outra."""
+    c = await da_shopee(caixa)
+    antes = guardado(erp)
+    r = await salvar(client, c, {**NOVO, "numero": "399998"})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == {
+        "code": "pedido_mudou",
+        "message": "O pedido da conversa mudou. Nada foi guardado.",
+    }
+    assert erp.rede.pedidos == [] and guardado(erp) == antes
+    assert (await salvar(client, c, {**NOVO, "numero": N_SHOPEE})).status_code == 200

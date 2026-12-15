@@ -8,7 +8,7 @@ opcional por bloco: cada bloco do painel falha sozinho e volta vazio, com
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -432,6 +432,8 @@ class PainelOut(BaseModel):
 
 class FichaClienteOut(BaseModel):
     nome: str | None = None
+    # O `nome` sem a reserva (o do destinatário): o ponto de partida do "Alterar cliente".
+    nome_guardado: str | None = None
     # Inteiro só para quem tem Pedidos; os outros recebem "•••.•••.•••-••".
     documento: str | None = None
     conta: str | None = None
@@ -546,6 +548,22 @@ class FichaOut(BaseModel):
     incluidos: list[str] = Field(default_factory=list)
     estoque: dict[str, FichaEstoqueOut] | None = None
     pode_alterar_cliente: bool = False
+
+
+class FichaCompradorIn(BaseModel):
+    """O "Alterar cliente e endereço" (M-883): as chaves da tela Pedidos (store-sales.js,
+    SALE_EDIT_FIELDS), conferidas pelo ERP. O resto do corpo é ignorado: a venda é a da conversa."""
+
+    buyer: dict[str, Any] = Field(default_factory=dict)
+    recipient: dict[str, Any] = Field(default_factory=dict)
+    # O `numero` da ficha em que a pessoa digitou: só confere, nunca escolhe a venda. Se o pedido da
+    # conversa mudou no meio (a devolução que prende o foco em outra compra), 409.
+    numero: str | None = Field(None, max_length=40)
+
+
+class FichaCompradorOut(FichaOut):
+    # Os nomes dos campos que mudaram ("Cliente", "CEP"); vazio = "Nada mudou.".
+    changed: list[str] = Field(default_factory=list)
 
 
 class NotaIn(BaseModel):

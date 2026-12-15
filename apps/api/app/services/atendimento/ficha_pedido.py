@@ -10,7 +10,9 @@ não tem Pedidos (`erp_acesso.liberado`). O dado inteiro nunca chega ao navegado
   - a venda: o pedido da conversa (`pedido_bling_da_conversa`) → a linha dele na lista do ERP →
     o canal, a conta e o número, a chave com que a tela Pedidos abre a ficha;
   - sem margem e sem brinde: a margem saiu da exibição e o brinde é da aba Cupom;
-  - só leitura. Nada aqui chama loja nem o sistema de pedidos.
+  - nada aqui chama loja nem o sistema de pedidos. A única gravação é a do "Alterar cliente e
+    endereço" (M-883, `alterar_comprador`), na leitura do comprador que o ERP guarda: a conta, a
+    etiqueta e a nota seguem com o dado da conta.
 
 As leituras do ERP ficam 60 s na memória DESTE processo (nunca no Redis: têm CPF, endereço e
 telefone de cliente). A máscara, os botões e as alterações são calculados a cada pedido.
@@ -24,11 +26,13 @@ import time
 from typing import Any
 from uuid import UUID
 
+import httpx
 import structlog
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import AtendimentoConversa, AtendimentoPedidoComprador, User, UserRole
 from app.services import erp_acesso, pedido_alteracoes, pedidos_consulta
 from app.services.atendimento import painel
@@ -84,9 +88,10 @@ _MEMORIA_MAX = 500
 _MEMORIA: dict[tuple[UUID, str], tuple[float, dict[str, Any]]] = {}
 
 
-def esquecer(conversa_id: UUID) -> None:
-    """A próxima leitura desta conversa vai ao ERP (quem corrige o cliente chama)."""
-    for chave in [k for k in _MEMORIA if k[0] == conversa_id]:
+def esquecer(conversa_id: UUID, numero: str) -> None:
+    """A próxima leitura desta conversa, e das outras do mesmo pedido (o chat e o e-mail), vai ao
+    ERP: quem corrige o cliente chama."""
+    for chave in [k for k in _MEMORIA if k[0] == conversa_id or k[1] == numero]:
         _MEMORIA.pop(chave, None)
 
 
@@ -357,6 +362,8 @@ def _partes_do_comprador(linha: dict, resumo: dict, detalhe: dict, inteiro: bool
     return {
         "cliente": {
             "nome": _texto(nome),
+            # Sem a reserva de cima: o "Alterar cliente" parte do que está guardado mesmo.
+            "nome_guardado": _texto(b.get("name")),
             "documento": documento,
             "conta": _texto(linha.get("store")),
             "situacao_na_conta": _texto(detalhe.get("status")),
@@ -499,6 +506,9 @@ async def ficha_da_conversa(
         if nao_pago is not None:
             return sem_ficha(AGUARDANDO_PAGAMENTO, **nao_pago)
         return sem_ficha(FORA_DO_SISTEMA)
+    # Nada foi escrito: solta a conexão do banco antes da ida ao ERP
+    # (`expire_on_commit=False` — a conversa, o pedido e a pessoa continuam lidos).
+    await session.commit()
     try:
         venda = await ler_venda(conversa.id, pedido.numero, atualizar=atualizar)
     except pedidos_consulta.ErpForaError:
@@ -506,3 +516,101 @@ async def ficha_da_conversa(
     if venda is None:
         return sem_ficha(NAO_ENCONTRADO)
     return await _montar(session, pedido, venda, user)
+
+
+# ── "Alterar cliente e endereço" (M-883) ──────────────────────────────────
+
+ROTA_COMPRADOR = "/api/erp-local/store-sales/comprador"
+NAO_GUARDOU = "Não foi possível guardar agora. Nada mudou."
+TIRE_A_MASCARA = "Tire a máscara: digite o dado inteiro."
+PEDIDO_MUDOU = "O pedido da conversa mudou. Nada foi guardado."
+
+
+class CompradorRecusadoError(Exception):
+    """A correção não foi guardada: o código HTTP, o código da recusa e a frase da tela."""
+
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(code)
+        self.status, self.code, self.message = status, code, message
+
+
+def _ator(user: User) -> str:
+    """Quem salvou, como o portão do ERP o apresenta (routers/erp_gate.py): é o nome que fica no
+    "Corrigido à mão". Cabeçalho HTTP é só ASCII: o e-mail fora disso vai pelo id."""
+    email = (user.email or "").strip()
+    return email if email and email.isascii() else str(user.id)
+
+
+async def _gravar_no_erp(corpo: dict[str, Any], ator: str) -> dict[str, Any]:
+    """O POST do comprador no ERP, pela rede interna e com o papel de administrador: no "user" das
+    leituras o ERP só deixa ler. Quem chega aqui já passou por `erp_acesso.liberado`, a régua do
+    portão da tela Pedidos."""
+    try:
+        async with httpx.AsyncClient(
+            base_url=get_settings().erp_interno_url,
+            timeout=pedidos_consulta.TIMEOUT_ERP,
+            transport=pedidos_consulta._TRANSPORTE_ERP,
+            headers={"X-ERP-Local": "1", "X-ERP-Role": "admin", "X-ERP-Actor": ator},
+        ) as erp:
+            r = await erp.post(ROTA_COMPRADOR, json=corpo)
+        dados = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning("ficha_comprador.erp_fora", erro=type(e).__name__)
+        raise CompradorRecusadoError(503, "erp_fora", NAO_GUARDOU) from None
+    if r.status_code in (404, 422) and isinstance(dados, dict) and dados.get("message"):
+        raise CompradorRecusadoError(
+            r.status_code, str(dados.get("code") or "recusado"), str(dados["message"])
+        )
+    if r.status_code != 200 or not isinstance(dados, dict):
+        logger.warning("ficha_comprador.erp_resposta", status=r.status_code)
+        raise CompradorRecusadoError(503, "erp_fora", NAO_GUARDOU)
+    return dados
+
+
+async def alterar_comprador(
+    session: AsyncSession,
+    conversa: AtendimentoConversa,
+    *,
+    user: User,
+    buyer: dict[str, Any],
+    recipient: dict[str, Any],
+    numero: str | None = None,
+) -> dict[str, Any]:
+    """Guarda no ERP o cliente e o endereço de entrega corrigidos à mão e devolve a ficha relida,
+    com `changed` (os nomes dos campos que mudaram; vazio = nada mudou).
+
+    A venda é a da conversa, achada aqui: nada do canal, da conta ou do número vem do navegador. As
+    chaves, o tamanho e o asterisco quem confere é o ERP; o "•" é a máscara DAQUI, recusada antes
+    de sair. `numero` é o pedido da ficha em que a pessoa digitou: outro = 409, sem gravar o
+    endereço de uma compra na outra. Recusa: `CompradorRecusadoError`. Quem chama confere
+    `erp_acesso.liberado`."""
+    if any(OCULTO[0] in str(v) for lado in (buyer, recipient) for v in lado.values()):
+        raise CompradorRecusadoError(422, "mascara", TIRE_A_MASCARA)
+    pedido = None
+    if conversa.plataforma not in PLATAFORMAS_EXTERNAS:
+        pedido = await pedido_bling_da_conversa(session, conversa)
+    if numero and pedido is not None and pedido.numero != numero:
+        raise CompradorRecusadoError(409, "pedido_mudou", PEDIDO_MUDOU)
+    await session.commit()  # nada foi escrito: solta a conexão antes da ida ao ERP
+    try:
+        linha = await linha_da_venda(pedido.numero) if pedido is not None else None
+    except pedidos_consulta.ErpForaError:
+        raise CompradorRecusadoError(503, "erp_fora", NAO_GUARDOU) from None
+    if pedido is None or linha is None:
+        raise CompradorRecusadoError(404, NAO_ENCONTRADO, TEXTOS[NAO_ENCONTRADO])
+    try:
+        feito = await _gravar_no_erp(
+            {
+                "channel": linha.get("channel"),
+                "store": linha.get("store_id"),
+                "number": linha.get("number"),
+                "buyer": buyer,
+                "recipient": recipient,
+            },
+            _ator(user),
+        )
+    finally:
+        # Também na falha: se o ERP guardou e a resposta se perdeu, a próxima leitura mostra.
+        esquecer(conversa.id, pedido.numero)
+    ficha = await ficha_da_conversa(session, conversa, user=user, atualizar=True)
+    return {**ficha, "changed": [str(c) for c in feito.get("changed") or []]}
