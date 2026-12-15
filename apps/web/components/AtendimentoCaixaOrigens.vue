@@ -33,6 +33,11 @@
 // asterisco), na ordem da API (A–Z do Tuta), o número cinza dos e-mails da pasta na conta e 0 quando
 // não tem; a conta sem e-mail em nenhuma pasta marcada fica sem seta. O clique abre os e-mails como
 // hoje (AtendimentoLojaGrupoEmails e a lista da conta na Caixa).
+// OS VERMELHOS NUMA COLUNA SÓ (M-895, 14/12/2026, Prévia 161: "Alinhe o sinal vermelho das conversas
+// para que fique com a mesma simetria na tabela"): com a coluna aberta, toda linha (e o "Todas")
+// guarda o lugar da setinha (`pr-7`, a setinha de 6 a 26 px da borda direita) e cada vermelho vai
+// centrado numa vaga de largura fixa (`w-7`, o número de 32 a 60 px). Ordem: nome, aviso, bolinha do
+// site, número; sem número, a bolinha do site fica na vaga dele; sem vermelho, o aviso.
 // A Caixa Humano e o celular seguem na AtendimentoLojas de hoje. Funções puras aqui em cima
 // (tests/atendimento-caixa-origens.cjs).
 import type { FiltrosLista } from '~/components/AtendimentoLista.vue'
@@ -817,7 +822,7 @@ function tituloDaSeta(l: Linha): string {
       <button
         type="button"
         class="relative mx-1 flex w-[calc(100%-0.5rem)] items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]"
-        :class="[ativaTodas ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted', recolhida ? 'justify-center gap-1 px-1' : '']"
+        :class="[ativaTodas ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted', recolhida ? 'justify-center gap-1 px-1' : 'pr-7']"
         :aria-pressed="ativaTodas"
         :title="`Todas as origens — ${total} mensagem(ns) não lida(s)`"
         data-lojas-todas
@@ -825,11 +830,12 @@ function tituloDaSeta(l: Linha): string {
       >
         <Inbox class="size-4 shrink-0" />
         <span v-if="!recolhida" class="min-w-0 flex-1 truncate">Todas</span>
-        <span
-          v-if="total"
-          class="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
-          :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
-        >{{ contador(total) }}</span>
+        <span v-if="total" class="flex shrink-0 items-center justify-center" :class="recolhida ? '' : 'w-7'">
+          <span
+            class="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
+            :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
+          >{{ contador(total) }}</span>
+        </span>
       </button>
 
       <div v-if="!resumo" class="space-y-1.5 px-2 py-2" aria-busy="true">
@@ -862,7 +868,7 @@ function tituloDaSeta(l: Linha): string {
                   l.apagada || l.cinza ? 'opacity-50' : '',
                   l.cinza ? 'text-muted-foreground' : '',
                   recolhida ? 'justify-center gap-1 px-1' : '',
-                  temSeta(l) && l.alvo ? 'pr-7' : '',
+                  recolhida ? '' : 'pr-7',
                 ]"
                 :aria-pressed="l.alvo ? ativaLinha(l) : undefined"
                 :aria-expanded="!l.alvo && temSeta(l) ? emailsAbertosDe(l) : undefined"
@@ -880,26 +886,33 @@ function tituloDaSeta(l: Linha): string {
                 <AtendimentoIconePlataforma v-else-if="l.tipo === 'rede' || l.tipo === 'zap' || l.tipo === 'site' || l.tipo === 'site_email'" :plataforma="l.plataforma" :tamanho="recolhida ? 18 : 15" decorativo />
                 <PlataformaSimbolo v-else :plataforma="l.plataforma" :tamanho="recolhida ? 18 : 15" decorativo />
                 <span v-if="!recolhida" class="min-w-0 flex-1 truncate">{{ l.texto }}</span>
-                <span
-                  v-if="bolinhaDoSite(l)"
-                  class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
-                  :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
-                  :title="`${bolinhaDoSite(l)} e-mail(s) não lido(s) nas caixas do site`"
-                  data-site-nao-lidas
-                >{{ contador(bolinhaDoSite(l)) }}</span>
-                <template v-if="l.apagada">
+                <!-- M-895: o aviso, a bolinha do site e o número, cada um na vaga dele -->
+                <span v-if="l.apagada" class="flex shrink-0 items-center justify-center" :class="recolhida || bolinhaDoSite(l) ? '' : 'w-7'">
                   <Lock v-if="l.status === 'sem_escopo' || l.status === 'desligado'" class="size-3.5 shrink-0 text-muted-foreground" />
                   <Unplug v-else-if="leituraParada(l.status)" class="size-3.5 shrink-0 text-red-600 dark:text-red-400" aria-label="leitura parada" />
                   <TriangleAlert v-else class="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                </template>
-                <TriangleAlert v-if="l.parcial && !recolhida" class="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span
-                  v-if="!l.apagada && l.numero"
-                  class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
-                  :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
-                  data-numero
-                >{{ contador(l.numero) }}</span>
-                <ChevronRight v-if="!l.alvo && temSeta(l)" class="size-3.5 shrink-0 transition-transform" :class="emailsAbertosDe(l) ? 'rotate-90' : ''" aria-hidden="true" />
+                </span>
+                <span v-if="l.parcial && !recolhida" class="flex shrink-0 items-center justify-center" :class="l.numero || bolinhaDoSite(l) ? '' : 'w-7'">
+                  <TriangleAlert class="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                </span>
+                <!-- com o número do lado, a bolinha do site encosta na vaga dele (sem o vão da linha) -->
+                <span v-if="bolinhaDoSite(l)" class="flex shrink-0 items-center justify-center" :class="recolhida ? '' : !l.apagada && l.numero ? 'w-7 -mr-2' : 'w-7'">
+                  <span
+                    class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
+                    :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
+                    :title="`${bolinhaDoSite(l)} e-mail(s) não lido(s) nas caixas do site`"
+                    data-site-nao-lidas
+                  >{{ contador(bolinhaDoSite(l)) }}</span>
+                </span>
+                <span v-if="!l.apagada && l.numero" class="flex shrink-0 items-center justify-center" :class="recolhida ? '' : 'w-7'">
+                  <span
+                    class="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
+                    :class="recolhida ? 'h-4 min-w-4 px-0.5 text-[9px]' : ''"
+                    data-numero
+                  >{{ contador(l.numero) }}</span>
+                </span>
+                <!-- a setinha da linha que só abre (sem clique próprio): no lugar da seta da conta -->
+                <span v-if="!l.alvo && temSeta(l)" class="absolute right-0.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center" aria-hidden="true"><ChevronRight class="size-3.5 transition-transform" :class="emailsAbertosDe(l) ? 'rotate-90' : ''" /></span>
               </button>
               <!-- a SETA da conta (M-859): as pastas marcadas no E-mail -->
               <button

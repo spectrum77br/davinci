@@ -130,7 +130,8 @@ async function montar(o = {}) {
       assert.equal(t.botao(s).getAttribute('aria-expanded'), 'false', `${s}: começa fechado`)
       const seta = t.botao(s).querySelector('[data-icone="ChevronRight"]')
       assert.ok(seta && !seta.classList.contains('rotate-90'), `${s}: a setinha > das contas`)
-      assert.equal(t.botao(s).lastElementChild, seta, `${s}: à direita`)
+      assert.equal(t.botao(s).lastElementChild, seta.parentElement, `${s}: à direita`)
+      assert.match(seta.parentElement.className, /absolute right-0\.5/, `${s}: no lugar da seta da conta (M-895)`)
     }
     // O número = a soma dos e-mails: uranyx 1 (o chat), charlots 1 (o e-mail não lido na caixa SAC), 7buyers nada.
     assert.deepEqual([t.vermelhos('7buyers'), t.vermelhos('charlots'), t.vermelhos('uranyx')], [[], ['1'], ['1']])

@@ -282,8 +282,9 @@ async function principal() {
     assert.match(sem, /Órfã/)
     // A integração sem chat com e-mail vai para a conta dela (pelo nome), não para "Sem conta".
     html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: ['conta:c-sh'], emails: [...POR_LOJA, { integration_id: 'i-ns', store_info_id: null, plataforma: 'shopee', loja: 'JLAS', alias: 'na_ponte', emails_30d: 3, grupos: { envio: conta(3) } }] }))
-    const linhaSh = html.slice(html.indexOf('data-linha="conta:c-sh"'), html.indexOf('data-linha="conta:c-sh"') + 1500)
-    assert.match(linhaSh, /data-icone="ChevronRight"/, 'a conta jlas da Shopee (sem chat) abre os e-mails da integração dela')
+    // A setinha DENTRO do botão da linha (antes do 1º </button>), no lugar da seta das outras (M-895).
+    const linhaSh = html.slice(html.indexOf('data-linha="conta:c-sh"'))
+    assert.match(linhaSh.slice(0, linhaSh.indexOf('</button>')), /<span class="absolute right-0\.5 [^"]*" aria-hidden="true"><i data-icone="ChevronRight"/, 'a conta jlas da Shopee (sem chat) abre os e-mails da integração dela')
     const pastasSh = html.slice(html.indexOf('data-emails-loja="conta:c-sh"'))
     assert.ok(html.includes('data-emails-loja="conta:c-sh"'))
     assert.deepEqual([...pastasSh.matchAll(/data-email-numero[^>]*>([^<]*)</g)].map((m) => m[1]).slice(0, 4), ['0', '0', '3', '0'])
@@ -344,6 +345,59 @@ async function principal() {
     assert.match(html, />marquezini</)
     assert.doesNotMatch(html, /data-linha="conta:c-at"/)
     assert.match(html, /data-bloco="whatsapp"/)
+
+    // OS VERMELHOS NUMA COLUNA SÓ (M-895): toda linha guarda o lugar da setinha e o vermelho fica numa vaga fixa.
+    const abertos = ['site-marca:m-ch', 'site-marca:m-ur']
+    html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: abertos }))
+    // A classe do botão da linha (e do "Todas").
+    const classes = (h, marca) => {
+      const ini = marca === 'todas' ? h.lastIndexOf('<button', h.indexOf('data-lojas-todas')) : h.indexOf('<button', h.indexOf(`data-linha="${marca}"`))
+      return h.slice(ini, h.indexOf('>', ini)).match(/class="([^"]*)"/)[1].split(' ')
+    }
+    const UMA_DE_CADA = ['todas', 'conta:c-vr', 'conta:c-mq', 'rede:m-7b:instagram', 'site-marca:m-ch', 'site:sac@poofy.com.br', 'zap:19988840005', 'sem:i-sem']
+    for (const m of UMA_DE_CADA) assert.ok(classes(html, m).includes('pr-7'), `${m}: o lugar da setinha`)
+    // O vermelho (a pílula de hoje) dentro da vaga: a tag de antes dela é a vaga.
+    const vagaDe = (h, linha, attr) => {
+      const l = h.slice(h.indexOf(`data-linha="${linha}"`))
+      const ate = l.slice(0, l.indexOf(attr))
+      return [...ate.matchAll(/<span class="([^"]*)"/g)].at(-2)[1].split(' ')
+    }
+    for (const [linha, attr] of [['conta:c-mq', 'data-numero'], ['site:sac@charlots.com.br', 'data-numero'], ['site:sac@charlots.com.br', 'data-site-nao-lidas']]) {
+      const vaga = vagaDe(html, linha, attr)
+      for (const c of ['w-7', 'justify-center', 'shrink-0']) assert.ok(vaga.includes(c), `${linha} ${attr}: vaga com ${c}`)
+    }
+    const todas = html.slice(html.indexOf('data-lojas-todas'), html.indexOf('</button>', html.indexOf('data-lojas-todas')))
+    assert.match(todas, /<span class="[^"]*\bjustify-center\b[^"]*\bw-7\b[^"]*"><span class="[^"]*bg-red-500/)
+    // Com os dois (sac@charlots: 1 e-mail + 2 do chat), a bolinha do site vem antes do número.
+    const sacCh = html.slice(html.indexOf('data-linha="site:sac@charlots.com.br"'))
+    assert.ok(sacCh.indexOf('data-site-nao-lidas') < sacCh.indexOf('data-numero'))
+    assert.match(sacCh, /^[^]*?data-site-nao-lidas[^>]*>1<[^]*?data-numero[^>]*>2</)
+    // O aviso vem antes da bolinha e do número; sem vermelho, ele fica na vaga do número.
+    const comAviso = (status) => renderizar('../components/AtendimentoCaixaOrigens.vue', base({ emailsAbertos: abertos, resumo: { ...RESUMO, lojas: RESUMO.lojas.map((l) => (['i-mq', 'i-sem'].includes(l.integration_id) || l.externo_ref === 'site:charlots' ? { ...l, status_canal: status, nao_lidas_duoke: l.integration_id === 'i-sem' ? 0 : l.nao_lidas_duoke } : l)) } }))
+    const ate = (h, linha) => { const l = h.slice(h.indexOf(`data-linha="${linha}"`)); return l.slice(0, l.indexOf('</button>')) }
+    const aviso = (trecho) => /<span class="([^"]*)"><i [^>]*data-icone="(?:Lock|Unplug|TriangleAlert)"/.exec(trecho)
+    const parada = await comAviso('parado')
+    for (const [linha, naVaga] of [['conta:c-mq', true], ['sem:i-sem', true], ['site:sac@charlots.com.br', false]]) {
+      const trecho = ate(parada, linha)
+      const a = aviso(trecho)
+      assert.ok(a, `${linha}: leitura parada, com o ícone`)
+      assert.equal(a[1].split(' ').includes('w-7'), naVaga, `${linha}: o aviso ${naVaga ? 'na vaga do número' : 'ao lado da bolinha do site'}`)
+      assert.doesNotMatch(trecho, /data-numero/, 'parada: sem número, como antes')
+      if (!naVaga) assert.ok(a.index < trecho.indexOf('data-site-nao-lidas'), 'o aviso antes da bolinha do site')
+    }
+    // Um canal da conta sem ler (o triângulo): com número, ao lado dele; sem número, na vaga dele.
+    for (const n of [3, 0]) {
+      const h = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ resumo: { ...RESUMO, canais: ['ok', 'erro'].map((status) => ({ integration_id: 'i-mq', plataforma: 'ml', conta: 'Marquezini', status })), lojas: RESUMO.lojas.map((l) => (l.integration_id === 'i-mq' ? { ...l, nao_lidas_duoke: n } : l)) } }))
+      const trecho = ate(h, 'conta:c-mq')
+      const a = aviso(trecho)
+      assert.ok(a, 'o triângulo')
+      assert.equal(a[1].split(' ').includes('w-7'), n === 0)
+      if (n) assert.ok(a.index < trecho.indexOf('data-numero'))
+    }
+    // Recolhida: nada de lugar guardado nem de vaga, como antes.
+    const recolhida = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ recolhida: true }))
+    assert.doesNotMatch(recolhida, /\bpr-7\b|\bw-7\b/)
+    assert.match(recolhida, /data-numero[^>]*>3</)
   }
 
   // ------------------------------------------------ o cabeçalho
