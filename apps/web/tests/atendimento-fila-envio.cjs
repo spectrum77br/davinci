@@ -1535,7 +1535,10 @@ async function principal() {
   // ─── o que está no template e no setup ──────────────────────────────────
   // A caixa e o botão: onde a fila vale, não travam nem giram.
   assert.match(tela, /:disabled="!podeDigitar \|\| caixaPresa"/)
-  assert.match(tela, /<Loader2 v-if="caixaPresa" class="mr-1\.5 size-4 animate-spin" \/>\s*<Send v-else class="mr-1\.5 size-4" \/>\s*Enviar/)
+  // M-890 (14/12/2026): o giro no envio e o texto, sem a seta (nos três Enviar).
+  assert.match(tela, /<Loader2 v-if="caixaPresa" class="mr-1\.5 size-4 animate-spin" \/>\s*Enviar\s*<\/Button>/)
+  assert.doesNotMatch(tela, /<Send\b/)
+  assert.doesNotMatch(setup, /\bSend\b/)
   assert.doesNotMatch(tela, /:disabled="!podeDigitar \|\| enviando"/)
   assert.match(setup, /const caixaPresa = computed\(\(\) => enviando\.value && !filaVale\.value\)/)
   assert.match(setup, /const filaVale = computed\(\(\) => filaValeNoCanal\(conversa\.value\?\.canal, ehEmail\.value\)\)/)

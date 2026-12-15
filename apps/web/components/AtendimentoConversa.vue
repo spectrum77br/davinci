@@ -299,7 +299,6 @@ import {
   MailX,
   MessageSquareText,
   RotateCcw,
-  Send,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
@@ -4648,7 +4647,7 @@ watch(() => props.conversaId, (novo, velho) => {
                 data-enviar-anexos
                 @click="enviarFoto()"
               >
-                <Loader2 v-if="enviandoFoto" class="mr-1 size-3.5 animate-spin" /><Send v-else class="mr-1 size-3.5" /> {{ aEnviar.some((a) => a.estado === 'falhou') && aEnviar.every((a) => a.estado === 'falhou') ? (aEnviar.length > 1 ? 'Reenviar os que falharam' : 'Reenviar') : rotuloEnviarAnexos(aEnviar) }}
+                <Loader2 v-if="enviandoFoto" class="mr-1 size-3.5 animate-spin" /> {{ aEnviar.some((a) => a.estado === 'falhou') && aEnviar.every((a) => a.estado === 'falhou') ? (aEnviar.length > 1 ? 'Reenviar os que falharam' : 'Reenviar') : rotuloEnviarAnexos(aEnviar) }}
               </Button>
             </div>
           </div>
@@ -5048,10 +5047,10 @@ watch(() => props.conversaId, (novo, velho) => {
                 class="h-8"
                 :disabled="!podeEnviar"
                 :title="incertos.has(conversaId) ? 'travado até a conversa mostrar se o último envio saiu' : `enviar (${ehEmail ? 'Ctrl+Enter' : 'Enter'})`"
+                data-enviar-resposta
                 @click="enviar()"
               >
                 <Loader2 v-if="caixaPresa" class="mr-1.5 size-4 animate-spin" />
-                <Send v-else class="mr-1.5 size-4" />
                 Enviar
               </Button>
             </div>
