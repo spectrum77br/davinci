@@ -93,14 +93,6 @@ class PreviaItem(BaseModel):
     valor: Decimal | None = None
 
 
-class PagoIn(BaseModel):
-    """O botão Pago: o dia em que o pagamento foi feito; sem ele, hoje."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    pago_em: date | None = None
-
-
 class PagamentoOut(BaseModel):
     """Para quem e como pagar: os dados do cadastro do Fornecedor (M-747)."""
 
@@ -110,6 +102,26 @@ class PagamentoOut(BaseModel):
     agencia: str | None = None
     conta: str | None = None
     documento: str | None = None
+
+
+class VistoIn(BaseModel):
+    """O que a janela do Pago mostrava: o valor, o Fornecedor e os dados de pagamento."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    valor: Decimal | None
+    agente_id: UUID | None
+    pagamento: PagamentoOut | None
+
+
+class PagoIn(BaseModel):
+    """O botão Pago: o dia em que o pagamento foi feito; sem ele, hoje. Com `visto`, a baixa só
+    entra se a conta ainda é a que a pessoa viu."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pago_em: date | None = None
+    visto: VistoIn | None = None
 
 
 class ContaOut(BaseModel):

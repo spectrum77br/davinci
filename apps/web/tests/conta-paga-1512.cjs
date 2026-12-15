@@ -107,9 +107,13 @@ async function tela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) {
       const c = banco.contas.find((x) => x.id === m[1])
       if (!c) throw erroHttp(404, 'Conta não encontrada.')
       if (method === 'POST') {
-        if (c.pago_em) throw erroHttp(409, `Esta conta já foi paga em ${lib.dataBr(c.pago_em)}: desfaça o Pago antes.`)
+        if (c.pago_em) throw erroHttp(409, `Esta conta já foi paga em ${lib.dataBr(c.pago_em)} por ${c.pago_por}. Não pague de novo.`)
+        if (JSON.stringify(body.visto) !== JSON.stringify(lib.vistoDa(c))) throw erroHttp(409, 'Esta conta mudou enquanto a janela estava aberta: confira o valor e o PIX.')
         Object.assign(c, { pago_em: body.pago_em, pago_por: 'Eu Teste' })
-      } else Object.assign(c, { pago_em: null, pago_por: null })
+      } else {
+        if (!c.pago_em) throw erroHttp(409, 'Esta conta já está em aberto: atualize a lista.')
+        Object.assign(c, { pago_em: null, pago_por: null })
+      }
       if (banco.gravaEFalha) { banco.gravaEFalha = false; throw new Error('fetch failed') }
       return structuredClone(c)
     }
@@ -200,7 +204,7 @@ async function tela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) {
     assert.ok($('[data-janela="pago"]'), 'gravando, a janela não fecha')
     soltar(); banco.segurar = null
     await assentar()
-    assert.deepEqual(pagos(), [['POST', '/api/financeiro/contas/pagar/r1/pago', { pago_em: '2026-12-10' }]])
+    assert.deepEqual(pagos(), [['POST', '/api/financeiro/contas/pagar/r1/pago', { pago_em: '2026-12-10', visto: { valor: '91.20', agente_id: 'r1', pagamento: PIX } }]], 'vai o dia e o que a janela mostrava')
     assert.equal($('[data-janela="pago"]'), null)
     assert.deepEqual(ids(), ['b1', 's1'], 'sai de Em aberto')
     assert.match(txt($('[data-feito]')), /^Cliente Exemplo · R\$ 91,20: paga em 10\/12\/2026\./)
@@ -231,14 +235,94 @@ async function tela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) {
     t.fim()
   }
   {
-    // Outra pessoa pagou antes: o aviso, e a janela mostra a baixa que está lá.
+    // Outra pessoa pagou antes: o aviso, e a janela mostra a baixa que está lá, sem o Desfazer (o mesmo clique no
+    // mesmo lugar apagaria a baixa certa).
     const t = await tela()
-    const { banco, $, cel, txt, clicar, enviar } = t
+    const { banco, $, cel, txt, clicar, enviar, pagos } = t
     await clicar(cel('b1', 'pago').querySelector('[data-acao="pago"]'))
     Object.assign(banco.contas.find((c) => c.id === 'b1'), { pago_em: '2026-12-14', pago_por: 'Harry Teste' })
     await enviar()
-    assert.match(txt($('[data-janela="pago"] [data-erro-pago]')), /já foi paga em 14\/12\/2026/)
+    assert.match(txt($('[data-janela="pago"] [data-erro-pago]')), /já foi paga em 14\/12\/2026 por Harry Teste\. Não pague de novo/)
     assert.match(txt($('[data-janela="pago"]')), /Conta paga.*14\/12\/2026 · Harry Teste/)
+    const so = () => [...$('[data-janela="pago"]').querySelectorAll('button:not([data-copiar])')].map((b) => txt(b) || b.title)
+    assert.deepEqual(so(), ['Fechar', 'Fechar'], 'só o X e o Fechar')
+    await enviar()
+    assert.deepEqual(pagos().map((c) => c[0]), ['POST'], 'mandar de novo não desfaz')
+    assert.equal(banco.contas.find((c) => c.id === 'b1').pago_em, '2026-12-14')
+    // Aberta de propósito depois, aí sim tem o Desfazer.
+    await clicar([...$('[data-janela="pago"]').querySelectorAll('button')].find((b) => txt(b) === 'Fechar'))
+    await clicar($('[data-situacao-opcao="pagas"]'))
+    await clicar($('tr[data-conta="b1"]'))
+    assert.ok($('[data-acao="desfazer-pago"]'))
+    // E o contrário: outra pessoa já desfez; o botão não vira "Marcar como paga".
+    Object.assign(banco.contas.find((c) => c.id === 'b1'), { pago_em: null, pago_por: null })
+    await enviar()
+    assert.match(txt($('[data-janela="pago"] [data-erro-pago]')), /já está em aberto/)
+    assert.deepEqual(so(), ['Fechar', 'Fechar'])
+    await enviar()
+    assert.deepEqual(pagos().map((c) => c[0]), ['POST', 'DELETE'])
+    t.fim()
+  }
+  {
+    // O valor ou o PIX mudou com a tela aberta: não dá baixa; a janela passa a mostrar o de agora.
+    const t = await tela()
+    const { banco, $, cel, txt, clicar, enviar } = t
+    await clicar(cel('r1', 'pago').querySelector('[data-acao="pago"]'))
+    Object.assign(banco.contas.find((c) => c.id === 'r1'), { valor: '191.20', pagamento: { ...PIX, chave_pix: 'nova@exemplo.com' } })
+    await enviar()
+    const j = $('[data-janela="pago"]')
+    assert.match(txt(j.querySelector('[data-erro-pago]')), /mudou enquanto a janela estava aberta/)
+    assert.equal(txt(j.querySelector('[data-dado="valor"]')), 'R$ 191,20')
+    assert.equal(txt(j.querySelector('[data-dado="pagamento"]')), 'nova@exemplo.com')
+    assert.equal(banco.contas.find((c) => c.id === 'r1').pago_em, null)
+    // Conferido, entra.
+    await enviar()
+    assert.equal($('[data-janela="pago"]'), null)
+    assert.ok(banco.contas.find((c) => c.id === 'r1').pago_em)
+    t.fim()
+  }
+  {
+    // O teclado: o foco vai para a janela, o Tab gira nela, o Esc fecha e o foco volta ao botão.
+    const t = await tela()
+    const { $, cel, clicar } = t
+    const botao = cel('r1', 'pago').querySelector('[data-acao="pago"]')
+    botao.focus()
+    await clicar(botao)
+    const caixa = $('[data-janela="pago"] form')
+    assert.equal(document.activeElement, caixa)
+    const tecla = (el, key, mais = {}) => { const e = new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mais }); el.dispatchEvent(e); return e }
+    tecla(caixa, 'Tab', { shiftKey: true })
+    assert.equal(document.activeElement.dataset.acao, 'confirmar-pago', 'para trás: o último')
+    tecla(document.activeElement, 'Tab')
+    assert.equal(document.activeElement.title, 'Fechar', 'para a frente: volta ao primeiro')
+    assert.equal(tecla(document.activeElement, 'Tab').defaultPrevented, false, 'no meio, o Tab de sempre')
+    tecla(caixa, 'Escape')
+    await assentar()
+    assert.equal($('[data-janela="pago"]'), null)
+    assert.equal(document.activeElement, botao)
+    t.fim()
+  }
+  {
+    // O aviso de erro sai pelo X e pelo Atualizar.
+    const t = await tela()
+    const { banco, $, cel, clicar, enviar } = t
+    for (const tirar of ['[data-erro-pago] button', '[data-acao="atualizar"]']) {
+      await clicar(cel('b1', 'pago').querySelector('[data-acao="pago"]'))
+      await enviar()
+      Object.assign(banco.contas.find((c) => c.id === 'b1'), { pago_em: null, pago_por: null })
+      await clicar($('[data-acao="desfazer-aviso"]'))
+      assert.ok($('[data-erro-pago]'), 'já estava em aberto')
+      await clicar($(tirar))
+      assert.equal($('[data-erro-pago]'), null, tirar)
+    }
+    t.fim()
+  }
+  {
+    // O filtro feito em Em aberto vale em Pagas: um Fornecedor só com conta paga também tem a caixa dele.
+    const t = await tela()
+    const nomes = lib.opcoesDaColuna(CONTAS(), 'agente').map((o) => o.valor)
+    assert.equal(nomes.length, 4, 'as caixas de todas as contas')
+    assert.match(ler('components/ContasTabela.vue'), /opcoesDaColuna\(contas\.value, c\.chave\)/)
     t.fim()
   }
   {
@@ -310,6 +394,13 @@ async function tela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) {
     assert.equal(t.$('td[data-coluna="pagamento"]'), null)
     assert.deepEqual(t.ids(), ['c1'])
     t.fim()
+    // A conta a receber que veio de reembolso: excluir não manda clicar num Pago que não existe ali.
+    const r = await tela({ tipo: 'receber', contas: [conta('c2', { tipo: 'receber', agente: 'Loja', origem: 'reembolso' })] })
+    await r.clicar(r.$('tr[data-conta="c2"] input'))
+    await r.clicar(r.$('[data-acao="excluir-selecionados"]'))
+    assert.ok(document.querySelector('[data-contas-janela]'), 'a janela abriu')
+    assert.equal(document.querySelector('[data-aviso="libera"]'), null)
+    r.fim()
   }
   console.log('conta-paga-1512: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

@@ -52,6 +52,7 @@ import {
   textoDoPagamento,
   totalDa,
   valorBr,
+  vistoDa,
   type ChaveColuna,
   type Conta,
   type Formulario,
@@ -113,10 +114,11 @@ const situacao = ref<Situacao>(temPago ? 'abertas' : 'todas')
 const daSituacao = computed(() => contas.value.filter((c) => passaSituacao(c, situacao.value)))
 const quantas = (s: Situacao) => contas.value.filter((c) => passaSituacao(c, s)).length
 
-// O Filtrar guarda as caixas DESMARCADAS de cada coluna (tudo marcado = sem filtro).
+// O Filtrar guarda as caixas DESMARCADAS de cada coluna (tudo marcado = sem filtro). As caixas são as de todas as
+// contas, não só as da situação: o mesmo filtro vale em Em aberto, Pagas e Todas.
 const filtros = reactive<Record<string, string[]>>({})
 const opcoes = computed(() => Object.fromEntries(
-  COLUNAS.map((c) => [c.chave, opcoesDaColuna(daSituacao.value, c.chave)]),
+  COLUNAS.map((c) => [c.chave, opcoesDaColuna(contas.value, c.chave)]),
 ) as Record<ChaveColuna, OpcaoFiltro[]>)
 function filtrar(coluna: string, desmarcados: string[]) {
   filtros[coluna] = desmarcados
@@ -167,12 +169,14 @@ const selecao = useSelecaoLote<Conta>({
 })
 const totalJanela = computed(() => totalDa(selecao.janelaItens as Conta[]))
 const pagasJanela = computed(() => avisoPagas(selecao.janelaItens as Conta[]))
-const liberaJanela = computed(() => avisoLibera((selecao.janelaItens as Conta[]).filter((c) => !c.pago_em)))
+// O aviso manda clicar em Pago: só na Pagar, que tem o botão.
+const liberaJanela = computed(() => (temPago ? avisoLibera((selecao.janelaItens as Conta[]).filter((c) => !c.pago_em)) : ''))
 
 // O Atualizar também limpa a seleção.
 async function atualizar() {
   selecao.limpar()
   feito.value = null
+  erroPago.value = null
   await carregar()
 }
 
@@ -212,7 +216,7 @@ async function gravarPago(c: Conta, dia: string | null) {
   try {
     const url = `${base}/${c.id}/pago`
     const nova = dia
-      ? await api<Conta>(url, { method: 'POST', body: { pago_em: dia } })
+      ? await api<Conta>(url, { method: 'POST', body: { pago_em: dia, visto: vistoDa(c) } })
       : await api<Conta>(url, { method: 'DELETE' })
     contas.value = contas.value.map((x) => (x.id === nova.id ? nova : x))
     pagando.value = null
@@ -530,7 +534,8 @@ async function salvar() {
       <button type="button" class="ml-auto p-1 hover:bg-muted rounded" title="Fechar o aviso" @click="feito = null"><X class="h-3.5 w-3.5" /></button>
     </div>
     <div v-if="erroPago && !pagando" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-center gap-2" role="alert" data-erro-pago>
-      <AlertCircle class="h-4 w-4" /> {{ erroPago }}
+      <AlertCircle class="h-4 w-4 shrink-0" /> {{ erroPago }}
+      <button type="button" class="ml-auto p-1 hover:bg-muted rounded" title="Fechar o aviso" @click="erroPago = null"><X class="h-3.5 w-3.5" /></button>
     </div>
 
     <SelecaoLoteResultado :selecao="selecao" />

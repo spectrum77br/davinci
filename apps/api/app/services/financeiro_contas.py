@@ -39,7 +39,7 @@ from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import PAPEL_DO_TIPO, FinanceiroAgente, FinanceiroConta
 from app.models.reembolso import Reembolso
 from app.models.user import User
-from app.schemas.financeiro_contas import PagamentoOut, Repeticao
+from app.schemas.financeiro_contas import PagamentoOut, Repeticao, VistoIn
 
 MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
 # Quantas contas cada frequência lança (sempre 1 ano).
@@ -302,6 +302,32 @@ def conferir_aberta(conta: FinanceiroConta) -> None:
         raise recusa(
             "ja_paga",
             f"Esta conta já foi paga em {conta.pago_em:%d/%m/%Y}: desfaça o Pago antes.",
+            409,
+        )
+
+
+async def conferir_por_pagar(session: AsyncSession, conta: FinanceiroConta) -> None:
+    """O Pago de novo na mesma conta. Aqui a frase não manda desfazer: quem obedecesse apagaria a
+    baixa certa de outra pessoa."""
+    if conta.pago_em is None:
+        return
+    nome = (await quem_pagou(session, [conta])).get(conta.pago_por) if conta.pago_por else None
+    por = f" por {nome}" if nome else ""
+    raise recusa(
+        "ja_paga",
+        f"Esta conta já foi paga em {conta.pago_em:%d/%m/%Y}{por}. Não pague de novo.",
+        409,
+    )
+
+
+async def conferir_visto(session: AsyncSession, conta: FinanceiroConta, visto: VistoIn) -> None:
+    """O PIX é feito com o que a janela mostrava: se o valor, o Fornecedor ou o PIX mudou depois, a
+    baixa gravaria outra coisa."""
+    agora = (await como_pagar(session, [conta])).get(conta.agente_id) if conta.agente_id else None
+    if (visto.valor, visto.agente_id, visto.pagamento) != (conta.valor, conta.agente_id, agora):
+        raise recusa(
+            "conta_mudou",
+            "Esta conta mudou enquanto a janela estava aberta: confira o valor e o PIX.",
             409,
         )
 

@@ -44,6 +44,8 @@ async def eu(db, make_user, auth_as, monkeypatch):
         await db.execute(delete(modelo))
     await db.commit()
     u = await make_user(role=UserRole.ADMIN, email="pago@davinci-test.com")
+    u.name = "Eu Teste"
+    await db.commit()
     monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({u.email}))
     auth_as(u)
     return u
@@ -204,7 +206,10 @@ async def test_pago_sai_da_bolinha_e_trava_a_conta(client, db, eu):
     dia = ontem.strftime("%d/%m/%Y")
     r = await client.post(f"{PAGAR}/{id_}/pago", json={})
     assert (r.status_code, r.json()["detail"]["code"]) == (409, "ja_paga")
-    assert dia in r.json()["detail"]["mensagem"]
+    # A frase do Pago repetido não manda desfazer (apagaria a baixa certa).
+    assert r.json()["detail"]["mensagem"] == (
+        f"Esta conta já foi paga em {dia} por {eu.name}. Não pague de novo."
+    )
     # Paga não se edita nem sai, nem pela lixeira de várias.
     r = await client.patch(f"{PAGAR}/{id_}", json={"valor": "1.00"})
     assert (r.status_code, r.json()["detail"]["code"]) == (409, "ja_paga")
@@ -224,6 +229,56 @@ async def test_pago_sai_da_bolinha_e_trava_a_conta(client, db, eu):
     assert (await client.get("/api/financeiro/contas/vencendo-count")).json() == {"count": 1}
     assert (await client.patch(f"{PAGAR}/{id_}", json={"valor": "1.00"})).status_code == 200
     assert (await client.delete(f"{PAGAR}/{id_}")).status_code == 204
+
+
+async def test_a_conta_que_mudou_com_a_janela_aberta_nao_da_baixa(client, db, eu):
+    agente = _pix()
+    outro = _pix(nome="Outro", chave="outro@exemplo.com")
+    db.add_all([agente, outro])
+    await db.commit()
+    id_ = await _conta(db, agente)
+
+    async def visto():
+        c = (await _lista(client))[id_]
+        return {k: c[k] for k in ("valor", "agente_id", "pagamento")}
+
+    async def paga(v):
+        return await client.post(f"{PAGAR}/{id_}/pago", json={"visto": v})
+
+    antes = await visto()
+    # O valor, o Fornecedor e o PIX do cadastro: qualquer um que mude, recusa e não grava.
+    for muda in (
+        lambda: client.patch(f"{PAGAR}/{id_}", json={"valor": "191.20"}),
+        lambda: client.patch(f"{PAGAR}/{id_}", json={"agente_id": str(outro.id)}),
+    ):
+        assert (await muda()).status_code == 200
+        r = await paga(antes)
+        assert (r.status_code, r.json()["detail"]["code"]) == (409, "conta_mudou")
+        antes = await visto()
+    outro.chave_pix = "corrigido@exemplo.com"
+    await db.commit()
+    r = await paga(antes)
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "conta_mudou")
+    assert (await db.get(FinanceiroConta, id_, populate_existing=True)).pago_em is None
+
+    # Só a Observação mudou: paga-se a mesma coisa.
+    antes = await visto()
+    assert antes["pagamento"]["chave_pix"] == "corrigido@exemplo.com"
+    r = await client.patch(f"{PAGAR}/{id_}", json={"observacao": "outra"})
+    assert r.status_code == 200
+    assert (await paga(antes)).status_code == 200
+    # Sem Fornecedor e sem valor também é um visto.
+    id_ = await _conta(db, None, valor=None)
+    assert (await paga({"valor": None, "agente_id": None, "pagamento": None})).status_code == 200
+
+
+async def test_motivo_do_reembolso_so_na_pagar(client, db, eu):
+    _, conta = await _reembolso_com_conta(client, db)
+    assert (await _lista(client))[conta]["motivo"] == "cliente devolveu o frete"
+    c = await db.get(FinanceiroConta, conta, populate_existing=True)
+    c.tipo = "receber"
+    await db.commit()
+    assert (await _lista(client, RECEBER))[conta]["motivo"] is None
 
 
 async def test_dia_do_pagamento(client, db, eu):

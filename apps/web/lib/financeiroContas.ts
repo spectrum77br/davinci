@@ -71,6 +71,11 @@ export function avisoPagas(contas: Pick<Conta, 'pago_em'>[]): string {
   return n === 1 ? '1 conta já foi paga e não será excluída: desfaça o Pago antes.' : `${n} contas já foram pagas e não serão excluídas: desfaça o Pago antes.`
 }
 
+// O que a janela do Pago mostrava: a baixa só entra se a conta ainda é essa (o servidor confere).
+export function vistoDa(c: Conta) {
+  return { valor: c.valor, agente_id: c.agente_id, pagamento: c.pagamento ?? null }
+}
+
 // Em aberto | Pagas | Todas (só na Pagar).
 export type Situacao = 'abertas' | 'pagas' | 'todas'
 export const SITUACOES: ReadonlyArray<{ valor: Situacao; rotulo: string }> = [

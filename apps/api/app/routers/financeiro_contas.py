@@ -84,7 +84,7 @@ async def _saida(session: AsyncSession, contas: list[FinanceiroConta]) -> list[C
             grupo_id=c.grupo_id,
             origem=c.origem,
             pagamento=pagamentos.get(c.agente_id) if c.tipo == "pagar" and c.agente_id else None,
-            motivo=motivos.get(c.id),
+            motivo=motivos.get(c.id) if c.tipo == "pagar" else None,
             pago_em=c.pago_em,
             pago_por=pagou.get(c.pago_por) if c.pago_por else None,
             created_at=c.created_at,
@@ -212,9 +212,12 @@ async def editar(
 
 @router.post("/pagar/{id_}/pago", response_model=ContaOut)
 async def marcar_paga(id_: UUID, body: PagoIn, session: Sessao, admin: Admin) -> ContaOut:
-    """A baixa. O 2º clique (ou outra pessoa ao mesmo tempo) é recusado com o dia que já está lá."""
+    """A baixa. O 2º clique (ou outra pessoa ao mesmo tempo) é recusado com o dia que já está lá, e
+    a conta que mudou enquanto a janela estava aberta, com o pedido de conferir."""
     conta = await _buscar(session, "pagar", id_)
-    regras.conferir_aberta(conta)
+    await regras.conferir_por_pagar(session, conta)
+    if body.visto is not None:
+        await regras.conferir_visto(session, conta, body.visto)
     conta.pago_em = regras.dia_do_pagamento(body.pago_em)
     conta.pago_por = admin.id
     return await _gravar(session, conta, "financeiro_conta_paga")
