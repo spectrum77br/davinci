@@ -9,7 +9,7 @@ De onde vem cada coisa:
   * Cor, Produto modelo, Condição, número e tag de envio: as regras da Movimentação
     (services/estoque_movimentacao.py), com o kit sempre fora da linha do produto simples.
   * Fotos: as contagens da linha da Tabela de Preços do código (a regra do ERP, linha_do_codigo).
-  * Quem vê o quê: a tag do código (sku_tags.classify_sku_tag, a mesma dos pedidos, que já cobre os
+  * Quem vê o quê: a tag do código (sku_tags.na_cerca, a mesma dos pedidos, que já cobre os
     kits) precisa estar nas stock_tags da pessoa.
 """
 
@@ -26,7 +26,7 @@ from app.models import PricingProduct, User
 from app.services import estoque_movimentacao as mov
 from app.services.importacao_estoque import ler_indice_de_linhas, linha_do_codigo
 from app.services.produto_tag_envio import tags_gravadas
-from app.services.sku_tags import classify_sku_tag, z_do_centro
+from app.services.sku_tags import na_cerca, z_do_centro
 
 ROTA = "/api/erp-local/estoque-consulta"
 
@@ -58,7 +58,7 @@ async def lista(session: AsyncSession, user: User) -> tuple[list[dict[str, Any]]
     produtos = _produtos_do_erp(await mov.ler_erp(ROTA, {}))
     if tags is not None:
         centros = await z_do_centro(session)
-        produtos = [p for p in produtos if classify_sku_tag(p["sku"], centros) in tags]
+        produtos = [p for p in produtos if na_cerca(p["sku"], tags, centros)]
     cadastros, tags_envio = await mov._cadastros(session, [p["sku"] for p in produtos])
     gravadas = await tags_gravadas(session)
     indice = await ler_indice_de_linhas(session)

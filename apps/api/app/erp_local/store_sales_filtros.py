@@ -1585,12 +1585,12 @@ def within(row, cerca):
 
 
 def _sku_within(sku, cerca):
-    from app.services.sku_tags import classify_sku_tag
+    from app.services.sku_tags import na_cerca
 
     memo = cerca["memo"]
     if sku not in memo:
-        memo[sku] = classify_sku_tag(sku, cerca["centros"])
-    return memo[sku] in cerca["tags"]
+        memo[sku] = na_cerca(sku, cerca["tags"], cerca["centros"])
+    return memo[sku]
 
 
 def _display_within(items, cerca):

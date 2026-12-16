@@ -9,8 +9,8 @@ export type AuthUser = {
   role: 'admin' | 'user'
   status: 'pending' | 'active' | 'suspended'
   permissions: Record<string, { view?: boolean; edit?: boolean; delete?: boolean }>
-  // Tags que delimitam os produtos e as operações de estoque do usuário.
-  // Slugs: ci|pi|ra|sa|sp|us|cd|fake|mala|eletro|insumos.
+  // As tags de envio que delimitam os produtos e as operações de estoque do
+  // usuário (M-949), sem o ponto: cd|ci|dv|pi|ra|sp (lib/tagsDeEnvio.ts).
   stock_tags?: string[] | null
   sales_teams?: number[] | null
   video_trava_tags?: string[] | null

@@ -95,10 +95,9 @@ from app.services.nf_etiqueta_picking import (
 )
 from app.services.nf_etiqueta_temu import PedidoTemu, acrescentar_declaracao, pedidos_temu
 from app.services.quem_fez import nome_do_usuario, nome_ou_traco
-from app.services.sku_tags import VALID_TAGS as _VALID_TAGS
+from app.services.sku_tags import TAGS_DO_FILTRO, na_cerca, tags_da_pessoa, z_do_centro
 from app.services.sku_tags import classify_sku_tag as _classify_sku_tag
 from app.services.sku_tags import sql_clause_for_tag as _sql_clause_for_tag
-from app.services.sku_tags import z_do_centro
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/estoque", tags=["estoque"])
@@ -113,7 +112,7 @@ _BRT = ZoneInfo("America/Sao_Paulo")
 
 # Classificação SKU → tag (constantes + clause SQL) vive em
 # app.services.sku_tags, fonte única compartilhada com Devoluções —
-# importada acima como _VALID_TAGS / _sql_clause_for_tag.
+# importada acima (`?tag=`: TAGS_DO_FILTRO; a cerca: tags_da_pessoa / na_cerca).
 
 # Universal junk-SKU exclusions — applied to every produtos/sync-stocks
 # view regardless of tag. These SKUs (numeric labels 1-30, `n9`
@@ -245,7 +244,7 @@ def _parse_tag_override(override: str | None) -> list[str]:
         t = parte.strip().lower()
         if not t:
             continue
-        if t not in _VALID_TAGS:
+        if t not in TAGS_DO_FILTRO:
             raise HTTPException(400, detail={"code": "invalid_tag"})
         if t not in tags:
             tags.append(t)
@@ -258,19 +257,16 @@ def _resolve_tags(user: User, override: str | None) -> list[str] | None:
     None — UI sends "" for "todas" no dropdown.
 
     Admin: honra `override` se vier; senão None (vê tudo).
-    Non-admin: se vier `override` E todas as tags dele estiverem entre as
-    stock_tags do user, restringe ao override (sub-seleção — ex. churchill
-    tem todas as 9 tags e marca uma ou mais na UI). Senão, devolve todas as
-    stock_tags. Segurança preservada: usuário não consegue ver tag fora do
-    seu set."""
+    Non-admin: as tags de código que as tags de envio dele abrem (M-949:
+    cd → cd + mala + eletro; dv → dv + us). Se vier `override` E todas as
+    tags dele estiverem entre essas, restringe ao override (sub-seleção — ex.
+    churchill tem todas e marca uma ou mais na UI). Segurança preservada:
+    usuário não consegue ver tag fora do seu set."""
     pedidas = _parse_tag_override(override)
     if user.role == UserRole.ADMIN:
         return pedidas or None
 
-    allowed = [
-        t.lower() for t in (user.stock_tags or [])
-        if isinstance(t, str) and t.lower() in _VALID_TAGS
-    ]
+    allowed = tags_da_pessoa(user.stock_tags)
     if not allowed:
         raise HTTPException(403, detail={"code": "no_stock_tag"})
 
@@ -379,9 +375,14 @@ async def _filtro_itens_de_pedido(session: AsyncSession, coluna, tags, condicoes
         select(coluna).where(*condicoes, coluna.contains("+")).distinct()
     )).all()
     centros = await z_do_centro(session) if codigos else {}
-    kits = [sku for sku in codigos if _classify_sku_tag(sku, centros) in tags]
+    kits = [sku for sku in codigos if na_cerca(sku, tags, centros)]
     simples = and_(~coluna.contains("+"), or_(*[_sql_clause_for_tag(coluna, t) for t in tags]))
     return or_(simples, coluna.in_(kits)) if kits else simples
+
+
+def _foto_na_cerca(foto: dict, tags: list[str] | None, centros: dict[str, str]) -> bool:
+    """A fotografia do dia entra pela tag gravada nela ou pelo código (a mala `.dv` é das duas)."""
+    return tags is None or foto["tag"] in tags or na_cerca(foto["sku"], tags, centros)
 
 
 def _item_na_operacao(
@@ -389,7 +390,7 @@ def _item_na_operacao(
     lojas: set[str] | None, centros: dict[str, str],
 ) -> bool:
     return (lojas is None or loja in lojas) and (
-        tags is None or _classify_sku_tag(sku, centros) in tags
+        tags is None or na_cerca(sku, tags, centros)
     )
 
 
@@ -412,7 +413,7 @@ async def pacotes_fora_da_cerca(
     # O auditor fiscal sem atribuição de galpão já consulta a etiqueta via Notas Fiscais.
     # É um direito independente, apenas de leitura. Um operador mantém a própria cerca.
     fiscal = ((user.permissions or {}).get("notas_fiscais") or {}).get("view") is True
-    if consulta_fiscal and fiscal and not user.stock_tags:
+    if consulta_fiscal and fiscal and not tags_da_pessoa(user.stock_tags):
         tags = None
     else:
         tags = _tags_pedidos(user, None)
@@ -624,8 +625,9 @@ async def list_estoque_produtos(
         ).order_by(StockCheck.updated_at)
         if not _user_sees_all_checks(user):
             stmt = stmt.where(StockCheck.user_id == user.id)
+        centros = await z_do_centro(session) if tags is not None else {}
         for foto in await session.scalars(stmt):
-            if tags is None or foto["tag"] in tags:
+            if _foto_na_cerca(foto, tags, centros):
                 fotografias[foto["sku"]] = foto
         if fotografias:
             products = sorted(
@@ -1913,9 +1915,9 @@ async def abrir_chamado_pedido(
     do_centro = await z_do_centro(session)
     escolhas = await pedido_armazem.mapa(session, {i.bling_id for i in itens})
     if tags is not None and not any(
-        _classify_sku_tag(
-            pedido_armazem.codigo_de_saida(escolhas, i.bling_id, i.item_codigo), do_centro
-        ) in tags
+        na_cerca(
+            pedido_armazem.codigo_de_saida(escolhas, i.bling_id, i.item_codigo), tags, do_centro
+        )
         for i in itens
     ):
         raise HTTPException(403, detail={"code": "pedido_fora_da_sua_tag"})
@@ -2591,7 +2593,9 @@ async def toggle_estoque_check(
                 StockCheck.reference_id == reference_id,
             )
             foto_anterior = await session.scalar(stmt)
-            if foto_anterior is not None and (tags is None or foto_anterior["tag"] in tags):
+            if foto_anterior is not None and _foto_na_cerca(
+                foto_anterior, tags, await z_do_centro(session)
+            ):
                 fotografia = foto_anterior
         if fotografia is None and tags is not None:
             dentro = await session.scalar(
@@ -2618,7 +2622,8 @@ async def toggle_estoque_check(
         item = (await session.execute(stmt)).first()
         tags = _tags_pedidos(user, None)
         if item is None or (
-            tags is not None and _classify_sku_tag(item.item_codigo, await z_do_centro(session)) not in tags
+            tags is not None
+            and not na_cerca(item.item_codigo, tags, await z_do_centro(session))
         ):
             raise HTTPException(403, detail={"code": "pedido_fora_da_sua_tag"})
 
@@ -2826,7 +2831,7 @@ async def sync_stocks(
 
 async def _exigir_tag_da_observacao(session: AsyncSession, user: User, sku: str | None) -> None:
     tags = _resolve_tags(user, None)
-    if tags is not None and _classify_sku_tag(sku, await z_do_centro(session)) not in tags:
+    if tags is not None and not na_cerca(sku, tags, await z_do_centro(session)):
         raise HTTPException(403, detail={"code": "tag_not_allowed"})
 
 
@@ -3243,7 +3248,7 @@ async def _pedidos_na_cerca(
             .distinct()
         )).all()
         centros = await z_do_centro(session)
-        return {n for n, sku in itens if n and _classify_sku_tag(sku, centros) in tags}
+        return {n for n, sku in itens if n and na_cerca(sku, tags, centros)}
     rows = (
         await session.execute(select(BlingOrder.numero).where(and_(*where)).distinct())
     ).scalars().all()
@@ -3265,11 +3270,8 @@ async def list_videos_pendentes(
     de vendas só vê (e só tranca por) pedido das lojas dela."""
     tags = _tags_pedidos(user, tag)
     lojas = await _lojas_da_equipe(session, user)
-    trava_tags: set[str] = set()
-    if user.role != UserRole.ADMIN:
-        trava_tags = {
-            t.lower() for t in (user.video_trava_tags or []) if isinstance(t, str)
-        }
+    # As tags de envio marcadas na trava valem como as da cerca (M-949).
+    trava_tags = [] if user.role == UserRole.ADMIN else tags_da_pessoa(user.video_trava_tags)
     pendentes = (
         await session.execute(
             select(DevolucaoRastreio)
@@ -3369,7 +3371,6 @@ async def list_videos_pendentes(
     for r in pendentes:
         cab = cabecalho.get(r.pedido_bling, {})
         itens = itens_por_pedido.get(r.pedido_bling, [])
-        tags_pedido = {_classify_sku_tag(i["sku_saida"], centros) for i in itens} - {None}
         data.append({
             "pedido_bling": r.pedido_bling,
             "pedido_marketplace": cab.get("pedido_marketplace", ""),
@@ -3385,7 +3386,7 @@ async def list_videos_pendentes(
             "etiqueta_restrita": r.pedido_bling in etiquetas_restritas,
             # Tranca a aba deste usuário? Só se algum item cai numa tag marcada
             # em "Trava de vídeo" no cadastro dele.
-            "trava": bool(tags_pedido & trava_tags),
+            "trava": any(na_cerca(i["sku_saida"], trava_tags, centros) for i in itens),
         })
     # Os que trancam primeiro (é o que a pessoa precisa responder pra liberar).
     data.sort(key=lambda d: (not d["trava"], d["solicitado_em"] or ""))

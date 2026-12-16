@@ -1348,9 +1348,21 @@ test('M-258 item 5: endereço de outra tela (F5 em #orders/store/…) abre a Mov
  assert.equal(d.querySelector('[data-mov-tag-fixa]'),null);
  assert.equal(d.querySelector('[data-mov-menu=tag]').textContent.trim(),'Tags');
  assert.match(d.defaultView.location.hash,/^#products$/);
- // "mala" sozinha: pelo nome.
- const m=await setupPortao({...EU,stock_tags:['mala']});
- assert.equal(m.d.querySelector('[data-mov-tag-fixa]').textContent,'Tags: mala');
+});
+
+// M-949: o /me manda a tag de ENVIO da pessoa; a tela usa as tags do código que ela abre (o espelho de
+// app/services/sku_tags.py, conferido em tests/test_tags_de_envio_m949.py).
+test('M-949: .cd abre cd, mala e eletro; .dv abre dv e us; as outras, só elas (rótulo travado, com ponto)',async()=>{
+ const {w}=await setupPortao(EU),tags=stock_tags=>JSON.stringify(w.eval(`erpPessoaDe(${JSON.stringify({stock_tags})}).tags`));
+ assert.equal(tags(['cd']),'["cd","mala","eletro"]');assert.equal(tags(['dv']),'["dv","us"]');
+ assert.equal(tags(['pi',' RA ','pi',null]),'["pi","ra"]');assert.equal(tags(['xx']),'["xx"]','a tag nova do cadastro vale');
+ assert.equal(tags(null),'[]');
+ for(const t of ['cd','dv']){
+  const e=await setupPortao({...EU,stock_tags:[t]});
+  assert.equal(e.d.querySelector('[data-mov-tag-fixa]'),null,t);assert.equal(e.d.querySelector('[data-mov-menu=tag]').textContent.trim(),'Tags');
+ }
+ const e=await setupPortao({...EU,stock_tags:['sp']});
+ assert.equal(e.d.querySelector('[data-mov-tag-fixa]').textContent,'Tags: .sp');
 });
 
 test('M-258 item 8: sem "editar", o Conferido mostra a marca e fica travado (nada é gravado)',async()=>{

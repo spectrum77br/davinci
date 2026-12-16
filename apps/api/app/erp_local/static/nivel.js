@@ -148,18 +148,18 @@ const erpBarrados=[];
   if(e.target?.matches?.('#quick-search')){e.preventDefault();e.stopImmediatePropagation();}
  },true);
 })();
-// As tags de estoque como o DaVinci as mostra: sufixo com ponto (".pi"), prefixo com ponto depois
-// ("fake."), as outras pelo nome ("mala").
-const ERP_TAGS_SUFIXO=['ci','pi','ra','sa','sp','us','cd'],ERP_TAGS_PREFIXO=['fake'],ERP_TAGS_NOME=['mala','eletro','insumos'];
-const erpTagTexto=t=>ERP_TAGS_SUFIXO.includes(t)?`.${t}`:ERP_TAGS_PREFIXO.includes(t)?`${t}.`:t;
+// M-949 (15/12/2026): o /me manda as tags de ENVIO da pessoa, sem o ponto (cd, ci, dv, pi, ra, sp); a tela trabalha com
+// as tags do código que elas abrem: o espelho de TAGS_DO_CODIGO (app/services/sku_tags.py). Quem cerca é o servidor.
+const ERP_TAGS_DA_PESSOA={cd:['cd','mala','eletro'],dv:['dv','us']};
+// A tag como a tela a mostra, com o ponto: ".pi".
+const erpTagTexto=t=>`.${t}`;
 function erpMelhorEnvioDe(me){
  const adm=me?.role==='admin',c=me?.permissions?.melhor_envio||{},k=me?.permissions?.melhor_envio_comprar||{};
  const ver=adm||c.view===true||c.edit===true||c.delete===true,exclui=adm||c.delete===true,edita=exclui||c.edit===true;
  return {melhorEnvio:ver,melhorEnvioEdita:ver&&edita,melhorEnvioExclui:ver&&exclui,melhorEnvioCompra:ver&&(adm||k.edit===true||k.delete===true)};
 }
 function erpPessoaDe(me){
- const validas=[...ERP_TAGS_SUFIXO,...ERP_TAGS_PREFIXO,...ERP_TAGS_NOME];
- const tags=[...new Set((Array.isArray(me?.stock_tags)?me.stock_tags:[]).filter(t=>typeof t==='string').map(t=>t.trim().toLowerCase()).filter(t=>validas.includes(t)))];
+ const tags=[...new Set((Array.isArray(me?.stock_tags)?me.stock_tags:[]).filter(t=>typeof t==='string').map(t=>t.trim().toLowerCase()).filter(Boolean).flatMap(t=>ERP_TAGS_DA_PESSOA[t]??[t]))];
  return {editar:me?.permissions?.controle_estoque?.edit===true,tags,produtos:me?.erp_produtos===true,movimentacao:me?.erp_movimentacao===true,
   // 11/12/2026: o Editar da tela "Estoque — aba Produtos" (a página do produto ganha o Salvar; o servidor diz, em cada
   // produto, quais campos a pessoa altera). Sem a aba Produtos não vale.

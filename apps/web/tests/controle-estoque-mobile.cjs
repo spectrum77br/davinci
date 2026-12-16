@@ -220,6 +220,19 @@ async function testeTravaVideos(contexto) {
   assert.equal(dados.canAccessPedidos,true)
   assert.match(await equipe.html(), /aria-label="Tabela de pedidos"/)
 }
+// M-949: o filtro de tag só oferece o que o servidor aceita da pessoa: as tags do código que as tags de envio abrem.
+async function testeFiltroDeTag() {
+  const slugs = p => p.state.tagOptions.map(o => o.slug)
+  const admin = await page('admin')
+  assert.ok(['dv', 'sa', 'fake', 'mala'].every(t => slugs(admin).includes(t)))
+  assert.equal(admin.state.tagOptions.find(o => o.slug === 'dv').label, 'DV')
+  const todas = await page('user', {}, undefined, { name: 'churchill', stock_tags: ['cd', 'ci', 'dv', 'pi', 'ra', 'sp'] })
+  assert.deepEqual(slugs(todas).sort(), ['cd', 'ci', 'dv', 'eletro', 'mala', 'pi', 'ra', 'sp', 'us'])
+  const cd = await page('user', {}, undefined, { name: 'churchill', stock_tags: ['cd'] })
+  assert.deepEqual(slugs(cd).sort(), ['cd', 'eletro', 'mala'])
+  const gerente = await page('user', {}, undefined, { stock_tags: ['sp'], permissions: { controle_estoque: { view: true }, controle_estoque_pedidos_todas_tags: true } })
+  assert.equal(slugs(gerente).length, slugs(admin).length)
+}
 async function testeObservacaoPedido() {
   const query = { aba: 'operacao', subaba: 'pedidos' }
   const perfil = edit => ({ erp_pedidos_estoque: true, stock_tags: ['sp'], permissions: { controle_estoque: { view: true, edit } } })
@@ -275,6 +288,7 @@ async function run() {
   for (const contexto of [{ aba: 'pedidos' }, { aba: 'operacao', subaba: 'pedidos' }]) {
     await testeTravaVideos(contexto)
   }
+  await testeFiltroDeTag()
   await testeObservacaoPedido()
   const admin = await page()
   assert.equal(admin.state.tab, 'estoque')

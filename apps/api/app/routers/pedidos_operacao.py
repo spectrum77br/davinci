@@ -13,7 +13,7 @@ from app.models import User, UserRole
 from app.routers import estoque
 from app.services import acesso_colunas, erp_acesso, pedidos_estoque_catalogo
 from app.services.estoque_movimentacao import ErpForaError
-from app.services.sku_tags import VALID_TAGS, classify_sku_tag, z_do_centro
+from app.services.sku_tags import na_cerca, tag_para_mostrar, tags_da_pessoa, z_do_centro
 
 router = APIRouter(prefix="/api/estoque/pedidos", tags=["estoque"])
 # O servidor autoriza o conjunto completo antes de Layout, busca ou Excel receberem linhas.
@@ -80,7 +80,7 @@ async def pedidos_operacao(
     pedidos = await estoque.itens_do_estoque(
         session, user, data_inicio=inicio, data_fim=fim, status_filter=None, tag=None
     )
-    tags_saldo = {t.lower() for t in user.stock_tags or [] if isinstance(t, str)} & VALID_TAGS
+    tags_saldo = tags_da_pessoa(user.stock_tags)
     todas_tags_pedidos = (user.permissions or {}).get("controle_estoque_pedidos_todas_tags") is True
     centros = await z_do_centro(session) if pedidos["data"] else {}
     itens = []
@@ -90,17 +90,17 @@ async def pedidos_operacao(
         # O item que chegou sem o armazém no código vale pelo armazém que a reserva escolheu
         # (`sku_saida`); o código mostrado continua o do item.
         sku = linha.get("sku_saida") or linha["sku"]
-        tag = classify_sku_tag(sku, centros)
-        if tag not in tags_saldo and not todas_tags_pedidos:
+        no_saldo = na_cerca(sku, tags_saldo, centros)
+        if not no_saldo and not todas_tags_pedidos:
             continue
         item = {campo: linha.get(campo) for campo in (*COLUNAS, *METADADOS)}
         for campo, chaves in SUBCAMPOS.items():
             fonte = linha.get(campo)
             item[campo] = {k: fonte.get(k) for k in chaves} if isinstance(fonte, dict) else None
-        item.update(tag=tag, disponivel=None)
+        item.update(tag=tag_para_mostrar(sku, centros), disponivel=None)
         itens.append(item)
         saidas.append(sku)
-        if tag in tags_saldo and sku:
+        if no_saldo and sku:
             skus_estoque.add(sku)
 
     # A exceção do gerente de etiquetas vale para pedidos. O saldo é só das tags do estoque dele.
