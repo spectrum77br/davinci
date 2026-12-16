@@ -20,7 +20,7 @@ DOWNGRADE: com comissão lançada, recusa e nada muda (perderia o que já foi pa
 meses seguintes); senão apaga as três.
 
 Revision ID: 0664_comissao_pagamentos
-Revises: 0662_equipes_comissao
+Revises: 0663_tags_de_envio
 Create Date: 2026-12-15
 """
 # ruff: noqa: S608  (o schema é constante do módulo)
@@ -33,8 +33,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0664_comissao_pagamentos"
-# na junção: 0663_tags_de_envio (M-949); neste ramo, a última que existe.
-down_revision: str | None = "0662_equipes_comissao"
+down_revision: str | None = "0663_tags_de_envio"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -24,7 +24,7 @@ DOWNGRADE: devolve o valor de antes onde o de depois ainda está lá (o que algu
 e apaga a cópia.
 
 Revision ID: 0665_quem_fez_com_nome
-Revises: 0657_reembolso_novo_na_margem
+Revises: 0664_comissao_pagamentos
 Create Date: 2026-12-15
 """
 
@@ -40,7 +40,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from alembic import op
 
 revision: str = "0665_quem_fez_com_nome"
-down_revision: str | None = "0657_reembolso_novo_na_margem"  # na junção: 0664_comissao_pagamentos
+down_revision: str | None = "0664_comissao_pagamentos"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

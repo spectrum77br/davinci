@@ -17,7 +17,7 @@ DOWNGRADE: quem não mudou desde a conversão volta igual; quem mudou (ou entrou
 tradução (cd → cd, mala e eletro; dv → us). A tabela guardada some.
 
 Revision ID: 0663_tags_de_envio
-Revises: 0657_reembolso_novo_na_margem
+Revises: 0662_equipes_comissao
 Create Date: 2026-12-15
 """
 
@@ -30,8 +30,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from alembic import op
 
 revision: str = "0663_tags_de_envio"
-# na junção: 0662_equipes_comissao
-down_revision: str | None = "0657_reembolso_novo_na_margem"
+down_revision: str | None = "0662_equipes_comissao"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
