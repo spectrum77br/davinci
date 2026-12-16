@@ -1949,3 +1949,75 @@ def test_m909_sem_filtro_novo_a_lista_sai_igual(base):
         assert {k: v for k, v in contar.items() if k != "contagens"} == {
             k: v for k, v in lista(base, body).items() if k != "contagens"
         }
+
+
+def test_regras_do_cadastro_so_com_a_marca_e_so_para_o_produto_do_cadastro(base, monkeypatch):
+    """16/12/2026: o par linha/categoria que a tela inteira manda ao DaVinci (product-list.js
+    p2RulesItems) para o produto de cada item, com o código do cadastro, só com
+    `regras_do_cadastro` (o DaVinci, para quem só consulta). A `regras` do navegador não vale."""
+    linha = "0b3f2c1e-0000-4000-8000-000000000112"
+    reference(base, "pricing", [{"id": linha, "sku": "b112", "is_active": True}])
+    store_sales_filtros.forget()
+
+    def itens(body=None):
+        return {i["sku"]: i for s in lista(base, body)["items"] for i in s["itens"]}
+
+    assert all("regra" not in i for i in itens().values())
+    assert all("regra" not in i for i in itens({"regras": True}).values())
+    por_sku = {k: i["regra"] for k, i in itens({"regras_do_cadastro": True}).items()}
+    assert por_sku == {
+        "dg090.pi+a001.pi": {
+            "codigo": "dg090.pi+a001.pi",
+            "linha": None,
+            "categoria": "Celular Kit",
+        },
+        "b115.16.20.24": None,  # fora do cadastro: "—" na tela inteira
+        "b112.16.20.24": {"codigo": "b112.16.20.24", "linha": linha, "categoria": "Mala Kit"},
+        "b007.20": {"codigo": "b007.20", "linha": None, "categoria": None},
+        "café-especial": None,
+    }
+    # Só as linhas: o mesmo pricing_id do índice inteiro (o que o state usa), para todo o catálogo.
+    from app.erp_local import price_table
+
+    with base.connection() as db:
+        inteiro, leve = price_table.index(db), price_table.index(db, so_linhas=True)
+        for sku in [*CATALOG, "b112.16", "b112", "café-especial"]:
+            a, b = price_table.for_sku(inteiro, sku), price_table.for_sku(leve, sku)
+            assert ((a or {}).get("pricing_id") or "") == ((b or {}).get("pricing_id") or ""), sku
+    # Excluído no ERP: a tela inteira não o manda (productStatusOf), aqui também não.
+    monkeypatch.setattr(
+        store_sales_filtros.stock_consult.product_details,
+        "details",
+        lambda db, sku: {"status": "deleted" if sku == "b007.20" else "active"},
+    )
+    assert itens({"regras_do_cadastro": True})["b007.20"]["regra"] is None
+    # Uma falha na conta não derruba a lista: sai sem `regra` (as células "—").
+    def quebra(db, pedidos):
+        raise RuntimeError("quebrou")
+
+    monkeypatch.setattr(store_sales_filtros.stock_consult, "regras_dos_pedidos", quebra)
+    sem = itens({"regras_do_cadastro": True})
+    assert sem and all("regra" not in i for i in sem.values())
+
+
+def test_regras_entre_grafias_antigas_vence_a_da_tela_inteira(base):
+    """Duas grafias de antes da M-130 ("DG115.CI" e "dg115.ci") com categorias diferentes: o item
+    "Dg115.ci" leva a mesma da tela inteira (o Map de pvRuleOf na ordem do state: a última vence);
+    o código exato continua com a sua."""
+    with base.connection() as db:
+        db.execute("PRAGMA foreign_keys=OFF")
+        for sku, cat in (("DG115.CI", "c0"), ("dg115.ci", "c1")):
+            db.execute(
+                "INSERT OR REPLACE INTO products VALUES (?,?,?,?)", (sku, sku, "simple", "[]")
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO own_product_categories VALUES (?,?,?,?)",
+                (sku, cat, 1, "2026-12-16"),
+            )
+        nomes = dict(db.execute("SELECT id, name FROM own_categories WHERE id IN ('c0','c1')"))
+        pedidos = [{"itens": [{"sku": "Dg115.ci"}, {"sku": "DG115.CI"}, {"sku": "dg115.ci"}]}]
+        store_sales_filtros.stock_consult.regras_dos_pedidos(db, pedidos)
+    regras = [i["regra"] for i in pedidos[0]["itens"]]
+    assert [r["codigo"] for r in regras] == ["dg115.ci", "DG115.CI", "dg115.ci"]
+    assert [r["categoria"] for r in regras] == [nomes["c1"], nomes["c0"], nomes["c1"]]
+

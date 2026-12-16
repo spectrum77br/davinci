@@ -371,3 +371,27 @@ test('M-913: who only consults has no Filtrar in the five columns, reads none of
  assert.equal(e.calls(NUMEROS).length+e.todos().length+e.calls(URGENTES).length,0);
  const b=e.corpo();assert.equal('sim_nao' in b||'status_plataforma' in b,false);
 });
+
+// 16/12/2026 (Eduardo, na tela do Churchill: "fica nessa", o Filtrar do Monitorar parado em "Carregando…"): o ramo da
+// consulta não lia o Monitorar (nem a Localização e a Nota que ela ganhou de manhã). Quem só consulta com o Layout
+// liberado começa nas colunas de trabalho (`padrao`, sem o Monitorar).
+const COLUNAS_DE_TRABALHO=['data','cliente','plataforma','conta','situacao','produtos','sku','qtd','status','previsao_entrega','envio','corte','imprimir','etiqueta','tag_envio','impressao'];
+const DA_LOGISTICA={...EU,name:'logistica',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true},logistica:{view:true}},stock_tags:['cd','pi'],colunas:{pedidos:{ocultas:[],sem_layout:false,padrao:COLUNAS_DE_TRABALHO}}};
+test('16/12 consulta: the Monitorar Filtrar reads the groups even with the column hidden; a marked group filters the list; the column and Localização read too',async()=>{
+ const e=await setup({me:DA_LOGISTICA}),{d}=e,coluna=k=>e.layout().querySelector(`[data-pv-column="${k}"]`);
+ assert.equal(coluna('logistica').checked,false,'o Monitorar começa fora (colunas de trabalho)');
+ assert.equal(e.calls(URGENTES).length,0,'sem a coluna e sem o Filtrar aberto, não lê');
+ await e.abrir('logistica');await settle(20);
+ assert.deepEqual(e.nomes('logistica'),['Problemas sem chamado (1)','Problemas (2)','Sem regra (0)','Divergência (1)','Correios parados (1)','Monitorar (1)']);
+ assert.equal(e.notaDe('logistica'),'','sem "Carregando…"');
+ assert.equal(e.calls(URGENTES).length,1);
+ const antes=e.listas().length;
+ await e.marca('logistica','problemas_sem_chamado',true);await settle(20);
+ assert.equal(e.listas().length,antes+1,'a lista é lida de novo');
+ assert.deepEqual(e.corpo().numeros,['310854'],'com os pedidos do grupo marcado');
+ await e.limpar('logistica');await settle(20);
+ await e.change(coluna('logistica'),true);await settle(20);
+ assert.ok([...d.querySelectorAll('th')].some(th=>th.textContent.trim()==='Monitorar'),'a coluna aparece');assert.equal(e.calls(URGENTES).length,1,'a coluna usa a mesma leitura');
+ await e.change(coluna('localizacao'),true);await settle(20);
+ assert.ok(e.calls('/api/pedidos-venda/logistica').length>=1,'a Localização lê o DaVinci');
+});

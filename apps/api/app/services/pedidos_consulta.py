@@ -56,6 +56,7 @@ from app.config import get_settings
 from app.deps.team_scope import numero_da_equipe
 from app.models import BlingOrder, User, UserRole
 from app.services import acesso_colunas, erp_acesso
+from app.services import produto_regras as pregras
 from app.services.equipes import equipes_do_cadastro
 from app.services.sku_tags import z_do_centro
 
@@ -183,7 +184,13 @@ async def filtros_da_tela(session: AsyncSession, corpo: dict[str, Any] | None) -
     """O corpo que a tela mandou, pronto para o ERP (ainda sem a cerca): sem o que só o servidor
     põe (`cerca`, `enviados`) e com o período do dia do envio trocado pelos pedidos enviados."""
     corpo = corpo or {}
-    pedido = {k: v for k, v in corpo.items() if k not in ("cerca", "data_por", "enviados")}
+    # 16/12/2026: `regras` (a tela pede as três colunas do produto) e `regras_do_cadastro` (a marca
+    # que só o servidor manda ao ERP: `lista`) não seguem como vieram.
+    pedido = {
+        k: v
+        for k, v in corpo.items()
+        if k not in ("cerca", "data_por", "enviados", "regras", "regras_do_cadastro")
+    }
     por = corpo.get("data_por")
     if por is not None and (not isinstance(por, str) or por not in DATAS_POR):
         raise FiltroInvalidoError("Filtro inválido: data_por.")
@@ -276,6 +283,81 @@ def _opcoes_da_equipe(opcoes: Any, equipes: list[str] | None) -> Any:
     }
 
 
+# 16/12/2026 (Eduardo: "precisa ter todos corretamente"): a Categoria de venda, as Produtos
+# condições e o Centro de custo de quem só consulta, com os MESMOS valores da tela inteira. A tela
+# inteira lê POST /api/produto-regras/lista com o cadastro inteiro do ERP (fora da cerca de quem
+# consulta); aqui o ERP manda, só para os itens da página — já cercada —, o mesmo par
+# linha/categoria (`regra`, erp_local/stock_consult.regras_dos_pedidos), e a conta é a mesma função
+# (produto_regras.lista; sem escopo = user_scope de PricingProduct, true() para todos). Vão à tela
+# só os três valores, por código do item, e só das colunas que os grupos da pessoa abrem; a linha da
+# Tabela de Preços nunca sai daqui.
+COLUNAS_DAS_REGRAS = ("categoria_venda", "produtos_condicoes", "centro_custo")
+
+
+def colunas_das_regras(user: User) -> frozenset[str]:
+    """As três que a pessoa vê (sem as que os grupos dela ou a trava do estoque fecham)."""
+    return frozenset(COLUNAS_DAS_REGRAS) - acesso_colunas.ocultas(user, TABELA)
+
+
+def _texto(valor: Any) -> str | None:
+    return valor if isinstance(valor, str) and valor else None
+
+
+async def regras_da_pagina(
+    session: AsyncSession, pedidos: list[Any], abertas: frozenset[str]
+) -> dict[str, dict[str, Any]] | None:
+    """{código do item: os valores das colunas abertas}. Tira `regra` de todo item (também sem
+    `abertas`). None = a conta falhou (a tela mostra "—", como a tela inteira sem a leitura)."""
+    por_codigo: dict[str, str] = {}
+    entradas: dict[str, pregras.ItemLista] = {}
+    for pedido in pedidos:
+        if not isinstance(pedido, dict):
+            continue
+        for produto in pedido.get("itens") or ():
+            if not isinstance(produto, dict):
+                continue
+            regra, sku = produto.pop("regra", None), produto.get("sku")
+            codigo = regra.get("codigo") if isinstance(regra, dict) else None
+            if not abertas or not (isinstance(sku, str) and sku):
+                continue
+            if not (isinstance(codigo, str) and codigo):
+                continue
+            por_codigo[sku] = codigo
+            # A tela inteira manda o código do CADASTRO, com a linha e a categoria dele
+            # (p2RulesItems).
+            entradas.setdefault(
+                codigo,
+                pregras.ItemLista(
+                    codigo, _texto(regra.get("linha")), _texto(regra.get("categoria"))
+                ),
+            )
+    if not entradas:
+        return {}
+    try:
+        async with session.begin_nested():
+            dados, _ignorados = await pregras.lista(session, list(entradas.values()), _hoje())
+    except Exception as e:  # noqa: BLE001 — a lista sai assim mesmo, como a tela inteira sem as regras
+        logger.warning("pedidos_consulta.regras_falhou", erro=type(e).__name__)
+        return None
+    saida: dict[str, dict[str, Any]] = {}
+    for sku, codigo in por_codigo.items():
+        d = dados.get(codigo)
+        if not isinstance(d, dict):
+            continue
+        uma: dict[str, Any] = {}
+        if "categoria_venda" in abertas:
+            uma["categoria_venda"] = d.get("categoria_venda")
+        if "produtos_condicoes" in abertas:
+            uma["condicao_nomes"] = list(d.get("condicao_nomes") or [])
+        if "centro_custo" in abertas:
+            # pvCentro da tela inteira: o escolhido ?? o herdado (o mesmo texto, sem cinza).
+            escolhido = d.get("centro_custo")
+            herdado = d.get("centro_custo_herdado")
+            uma["centro_custo"] = escolhido if escolhido is not None else herdado
+        saida[sku] = uma
+    return saida
+
+
 async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None) -> dict[str, Any]:
     """A página da lista de pedidos da pessoa: os filtros e a ordem que a tela pediu, dentro da
     cerca dela, sem os campos das colunas que os grupos dela fecham."""
@@ -287,6 +369,12 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
         pedido.pop("total", None)
     if da_pessoa is not None:
         pedido["cerca"] = da_pessoa
+    # 16/12/2026: as regras do produto só quando a tela pede e só das colunas que os grupos da
+    # pessoa abrem.
+    pede = isinstance(corpo, dict) and corpo.get("regras") is True
+    abertas = colunas_das_regras(user) if pede else frozenset()
+    if abertas:
+        pedido["regras_do_cadastro"] = True
     dados = await _postar(ROTA_LISTA, pedido)
     itens = dados.get("items")
     if not isinstance(itens, list):
@@ -302,6 +390,10 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
             for campo in cortados:
                 if campo in item:
                     item[campo] = None
+    # Sempre: tira o `regra` de todo item (a linha da Tabela de Preços não vai ao navegador).
+    regras = await regras_da_pagina(session, itens, abertas)
+    if abertas:
+        dados["regras"] = regras
     if da_pessoa is not None:
         dados["opcoes"] = _opcoes_da_equipe(dados.get("opcoes"), da_pessoa["equipes"])
     return dados

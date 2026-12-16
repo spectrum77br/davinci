@@ -1019,7 +1019,7 @@ def test_as_opcoes_do_monitorar_sao_os_grupos_da_logistica_e_valem_como_colunas(
     # Na ordem da tabela: as opções logo depois do Monitorar.
     i = t.todas.index("logistica")
     assert t.todas[i + 1 : i + 7] == monitorar.chaves_das_opcoes
-    assert len(t.chaves) == 27 and len(t.todas) == 33
+    assert len(t.chaves) == 30 and len(t.todas) == 36
     na_tela = {
         c["chave"]: c
         for c in {x["chave"]: x for x in acesso_colunas.para_a_tela()}["pedidos"]["colunas"]

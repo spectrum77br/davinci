@@ -101,16 +101,22 @@ def is_active(line):
     return line.get("is_active") is not False
 
 
-def index(db):
+def index(db, so_linhas=False):
     """code → line. M-526 (06/12/2026): the ACTIVE line that lists a code wins; an inactive line
     (it lost all its products and keeps its old codes) is used only for a code no active line lists
     — the product that left the sale keeps the EAN, warranty, photos and department of its last
     line (DaVinci's nf_emissao_gerar does the same: active before inactive). Among lines of the same
     kind, the last one in the copy (by id) wins, as before. DaVinci's server finds the same line
-    (services/importacao_estoque.indice_de_linhas)."""
+    (services/importacao_estoque.indice_de_linhas).
+
+    16/12/2026: `so_linhas` = only the lines (the same code → line, the same winner), without the
+    certificates, priorities and Produto modelo — enough for `pricing_id` (for_sku), ~0.1 s less
+    on the production copy (stock_consult.regras_dos_pedidos)."""
     try:
         rows = db.execute(
-            "SELECT kind,data FROM reference_rows "
+            "SELECT kind,data FROM reference_rows WHERE kind='pricing'"
+            if so_linhas
+            else "SELECT kind,data FROM reference_rows "
             "WHERE kind IN ('pricing','certificate_skus','priorities','product_models')"
         ).fetchall()
     except sqlite3.OperationalError:

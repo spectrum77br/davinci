@@ -23,7 +23,19 @@ import pytest
 from app.config import get_settings
 from app.erp_local import bling_old_orders, store_sales_filtros
 from app.erp_local.api import create_app
-from app.models import BlingOrder, NfEtiquetaArquivo, StoreInfo, UserRole
+from app.models import (
+    BlingOrder,
+    CentroCusto,
+    NfEtiquetaArquivo,
+    PricingProduct,
+    ProdutoCadastro,
+    ProdutoCadastroTipo,
+    ProdutoRegraCondicao,
+    Segment,
+    StoreInfo,
+    UserRole,
+)
+from app.models.produto_cadastro import CHAVE_CONDICAO
 from app.services import erp_acesso
 from app.services import pedidos_consulta as svc
 
@@ -770,3 +782,130 @@ async def test_o_dia_do_envio_e_o_mesmo_dia_da_tela_antiga(
     assert antiga == {"313601", "313602", "313611", "313612"}
     assert nova == {"313601", "313602", "313611", "313612", "313613", "313614"}
     assert not {"313615", "313616"} & (antiga | nova)
+
+
+# 16/12/2026 (Eduardo: "precisa ter todos corretamente"): a Categoria de venda, as Produtos
+# condições e o Centro de custo de quem só consulta, com os mesmos valores da tela inteira
+# (POST /api/produto-regras/lista com o que p2RulesItems manda).
+async def _cadastro_davinci(db, make_user):
+    """A linha b112 (Mala › Viagem), o centro Mala na raiz e as condições Novo e Avulso."""
+    from sqlalchemy import text
+
+    from tests.conftest import TEST_SCHEMA
+
+    dono = await make_user(role=UserRole.ADMIN)
+    mala = Segment(name="Mala", slug="mala", sort_order=0)
+    tipo = ProdutoCadastroTipo(nome="Condição", chave=CHAVE_CONDICAO)
+    db.add_all([mala, tipo])
+    await db.flush()
+    viagem = Segment(name="Viagem", slug="mala-viagem", sort_order=0, parent_id=mala.id)
+    db.add_all([viagem, CentroCusto(nome="Mala", segment_id=mala.id, fixo=True)])
+    await db.flush()
+    linha = PricingProduct(user_id=dono.id, sku="b112", name="Mala Onda", segment_id=viagem.id)
+    novo = ProdutoCadastro(tipo_id=tipo.id, nome="Novo")
+    avulso = ProdutoCadastro(tipo_id=tipo.id, nome="Avulso")
+    db.add_all([linha, novo, avulso])
+    await db.flush()
+    db.add_all(
+        ProdutoRegraCondicao(sku_base="b112.16.20.24", condicao_id=c.id) for c in (novo, avulso)
+    )
+    await db.commit()
+    await db.execute(
+        text(
+            f'CREATE TABLE IF NOT EXISTS "{TEST_SCHEMA}".pricing_product_variant ('
+            " pricing_product_id uuid NOT NULL, segment_id uuid, variant_norm text NOT NULL,"
+            " vlen int NOT NULL)"
+        )
+    )
+    await db.commit()
+    return dono, linha
+
+
+async def test_regras_sao_as_da_tela_inteira_e_so_das_colunas_abertas(
+    client, erp, pessoa_de, auth_as, db, make_user, monkeypatch
+):
+    dono, linha = await _cadastro_davinci(db, make_user)
+    exemplo.reference(erp, "pricing", [{"id": str(linha.id), "sku": "b112", "is_active": True}])
+    store_sales_filtros.forget()
+    mala = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["mala", "eletro"])
+    auth_as(mala)
+    r = await client.post(ROTA, json={})
+    assert numeros(r) == [V2, MALAS] and "regras" not in r.json()  # sem o pedido da tela
+    # A marca interna mandada pelo navegador não chega ao ERP.
+    r = await client.post(ROTA, json={"regras_do_cadastro": True})
+    assert "regras" not in r.json()
+    assert all("regra" not in i for s in r.json()["items"] for i in s["itens"])
+    r = await client.post(ROTA, json={"regras": True})
+    regras = r.json()["regras"]
+    assert set(regras) == {"b112.16.20.24", "b007.20"}  # b115.16.20.24 fora do cadastro: "—"
+    assert regras["b112.16.20.24"] == {
+        "categoria_venda": "Viagem",
+        "condicao_nomes": ["Avulso", "Novo"],
+        "centro_custo": "Mala",
+    }
+    assert all("regra" not in i for s in r.json()["items"] for i in s["itens"])
+    # O mesmo que a tela inteira recebe (o que p2RulesItems manda para esses produtos).
+    auth_as(dono)
+    inteira = (
+        await client.post(
+            "/api/produto-regras/lista",
+            json={
+                "produtos": [
+                    {"sku": "b112.16.20.24", "linha": str(linha.id), "categoria": "Mala Kit"},
+                    {"sku": "b007.20"},
+                ]
+            },
+        )
+    ).json()["produtos"]
+    for sku, d in inteira.items():
+        centro = d["centro_custo"] if d["centro_custo"] is not None else d["centro_custo_herdado"]
+        esperado = {
+            "categoria_venda": d["categoria_venda"],
+            "condicao_nomes": d["condicao_nomes"],
+            "centro_custo": centro,
+        }
+        assert regras[sku] == esperado, sku
+    # Coluna fechada pelo grupo: a chave não vem.
+    auth_as(mala)
+    mala.colunas_grupo = {"pedidos": {"ocultas": ["centro_custo"], "sem_layout": False}}
+    await db.commit()
+    r = await client.post(ROTA, json={"regras": True})
+    sem_centro = r.json()["regras"].values()
+    assert all(set(v) == {"categoria_venda", "condicao_nomes"} for v in sem_centro)
+    # As três fechadas: nem o ERP é perguntado.
+    corpos, real = [], svc._postar
+
+    async def espia(rota, corpo):
+        corpos.append(dict(corpo))
+        return await real(rota, corpo)
+
+    monkeypatch.setattr(svc, "_postar", espia)
+    mala.colunas_grupo = {
+        "pedidos": {"ocultas": list(svc.COLUNAS_DAS_REGRAS), "sem_layout": False}
+    }
+    await db.commit()
+    r = await client.post(ROTA, json={"regras": True})
+    assert "regras" not in r.json() and "regras_do_cadastro" not in corpos[-1]
+    assert "regras" not in corpos[-1]
+
+
+async def test_regras_nem_para_o_operador_travado_e_falha_vira_traco(
+    client, erp, pessoa_de, auth_as, monkeypatch
+):
+    travado = await pessoa_de(
+        role=UserRole.USER,
+        permissions={"controle_estoque": {"view": True, "edit": True, "delete": True}},
+        stock_tags=["mala"],
+    )
+    auth_as(travado)
+    assert "regras" not in (await client.post(ROTA, json={"regras": True})).json()
+    mala = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["mala"])
+    auth_as(mala)
+
+    async def quebra(*a, **k):
+        raise RuntimeError
+
+    monkeypatch.setattr(svc.pregras, "lista", quebra)
+    r = await client.post(ROTA, json={"regras": True})
+    assert r.status_code == 200 and r.json()["regras"] is None and numeros(r)
+    assert all("regra" not in i for s in r.json()["items"] for i in s["itens"])

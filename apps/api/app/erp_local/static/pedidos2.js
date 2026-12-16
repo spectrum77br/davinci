@@ -34,8 +34,9 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 //     dentro da cerca da pessoa (as tags de estoque e as lojas da equipe dela), nunca de /api/erp-local;
 //   - as colunas são as de PV_CONSULTA (as do registro apps/api/app/services/acesso_colunas.py, tabela "pedidos")
 //     menos as que os grupos dela fecham (erpColunasDoGrupo); o grupo pode tirar o Layout (valem as abertas, na
-//     ordem de fábrica). Ficam de fora o Centro de custo, as Condições e a Categoria de venda (16/12/2026: entraram a
-//     Localização, o Monitorar e a Nota);
+//     ordem de fábrica). 16/12/2026: entraram a Localização, o Monitorar e a Nota e, depois, a Categoria de venda, as
+//     Produtos condições e o Centro de custo (os valores vêm prontos com a lista, `regras`: pvRuleOf), sem o Filtrar
+//     delas (ele precisa do cadastro inteiro do ERP);
 //   - nada de painel do pedido, ficha da venda, Excel, etiqueta lida na conta nem "Ler na conta": número, cliente
 //     e situação são só texto. A etiqueta guardada no sistema imprime como no Controle de Estoque (o botão e as
 //     marcadas), para quem tem o Controle de Estoque "ver" (as rotas são as de lá);
@@ -49,7 +50,7 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 // some no pedido cuja etiqueta a pessoa não imprime (`restrita`: algum item de outro armazém ou equipe), como no
 // Controle de Estoque.
 const PV_CONSULTA_ROTA='/api/pedidos-consulta/lista';
-const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','status','localizacao','logistica','nota','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao','devolucao']);
+const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','status','localizacao','logistica','nota','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao','devolucao']);
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele). M-817 (12/12/2026): a Etiqueta
 // saiu do Layout e virou o filtro Etiqueta da barra.
 // 16/12/2026 (Eduardo: o Filtrar do Monitorar também para quem só consulta): os grupos vêm do DaVinci já na cerca da
@@ -495,6 +496,7 @@ const pvLayoutFiltered=()=>[...PV_FILTERABLE].some(pvLayoutOn);
 // P2_RULES_MAX), com todos os produtos do cadastro: as células e os filtros saem daqui. Lido só quando
 // a tela precisa (coluna à vista, filtro aberto ou ligado, Excel com a coluna) e de novo quando o state
 // muda e a lista de produtos mudou. Sem resposta: células "—" e o filtro avisa.
+// Quem só consulta não lê esta rota (nem tem o state): pvBody pede `regras` com a lista e pvRuleOf lê de lá.
 let pvRules={from:null,key:null,state:'',produtos:{},lower:null,seq:0,promise:null};
 function pvRulesEnsure({force=false}={}){
  if(!state||typeof p2RulesItems!=='function')return Promise.resolve(false);
@@ -514,6 +516,9 @@ function pvRulesEnsure({force=false}={}){
  return pvRules.promise;
 }
 function pvRuleOf(sku){
+ // 16/12/2026: quem só consulta recebe as regras prontas com a lista (POST /api/pedidos-consulta/lista com `regras`),
+ // por código do item, só das colunas que o grupo dela abre (services/pedidos_consulta.regras_da_pagina).
+ if(pvConsulta()){const r=storeSales?.regras;return r&&typeof r==='object'&&Object.prototype.hasOwnProperty.call(r,sku)?r[sku]:null;}
  const p=pvRules.produtos||{};if(p[sku])return p[sku];
  if(!pvRules.lower)pvRules.lower=new Map(Object.entries(p).map(([k,v])=>[String(k).toLowerCase(),v]));
  return pvRules.lower.get(String(sku).toLowerCase())||null;
@@ -1102,6 +1107,8 @@ function pvBody({contar=true}={}){
  pvTodosNoCorpo(b,contar); // M-913
  if(pvOrdem!==PV_ORDEM_PADRAO)b.ordem=pvOrdem;
  if(typeof pvCorteNoCorpo==='function')pvCorteNoCorpo(b); // M-817: o filtro Corte ligado (pedidos2-corte.js)
+ // 16/12/2026: quem só consulta pede as regras do produto junto com a lista, só com alguma das três à vista.
+ if(pvConsulta()&&PV_RULE_COLUMNS.some(pvShown))b.regras=true;
  return b;
 }
 // 11/12/2026, Data > "Dia do envio": o dia do envio mora no DaVinci, não no ERP. Quem só consulta manda `data_por` e
@@ -1591,7 +1598,12 @@ function storeSalesPage(){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
   loadStoreSales();
   if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
-  if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
+  // 16/12/2026 (Eduardo, na tela do Churchill: o Filtrar do Monitorar ficava em "Carregando…"): este ramo não lia o
+  // Monitorar, a Localização nem a Nota que a consulta ganhou de manhã. O Monitorar é lido com a coluna à vista, com
+  // o Filtrar dele aberto no Layout ou com um grupo marcado (a lista espera por ele: loadStoreSales).
+  if(pvShown('status')||pvShown('envio')||pvShown('localizacao'))pvStatusEnsure();
+  if(pvShown('logistica')||pvMenu==='layout'&&pvLayoutOpen.has('logistica')||pvLogistica.size)pvUrgEnsure();
+  if(pvShown('nota'))pvNfEnsure(); // M-808: só abre com a caixinha Notas fiscais (pvColunaAberta)
   if(pvShown('chamado'))pvChamadosConsultaEnsure();
   if(pvShown('reembolso'))pvReembolsoEnsure();
   const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';

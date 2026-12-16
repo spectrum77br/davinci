@@ -153,9 +153,10 @@ _ESTOQUE_PRODUTOS = Tabela(
 
 # Operação › Pedidos para quem não é administrador (erp_local/static/pedidos2.js: pvColumns, as de
 # PV_CONSULTA; routers/pedidos_consulta.py). Cliente, CEP e Total o servidor também deixa de
-# mandar (services/pedidos_consulta.lista).
-# 16/12/2026: os grupos do Monitorar (routers/pedido_logistica.GRUPOS, na mesma ordem e com o
-# mesmo nome; lá não se importa daqui por causa do ciclo de imports).
+# mandar (services/pedidos_consulta.lista); a Categoria de venda, as Produtos condições e o Centro
+# de custo fechados ele nem calcula. 16/12/2026: os grupos do Monitorar
+# (routers/pedido_logistica.GRUPOS, na mesma ordem e com o mesmo nome; lá não se importa daqui por
+# causa do ciclo de imports).
 MONITORAR_OPCOES: tuple[tuple[str, str], ...] = (
     ("problemas_sem_chamado", "Problemas sem chamado"),
     ("problemas", "Problemas"),
@@ -185,6 +186,13 @@ _PEDIDOS = Tabela(
         Coluna("sku", "Código"),
         Coluna("qtd", "Quantidade"),
         Coluna("produtos_categoria", "Produtos categoria"),
+        # 16/12/2026 (Eduardo: "precisa ter todos corretamente"): as três do cadastro do DaVinci, na
+        # ordem do Layout da tela. O dado vem com a lista
+        # (services/pedidos_consulta.regras_da_pagina), que não calcula a coluna fechada (por isso
+        # sem `campos`). Fora das colunas de trabalho do estoque (COLUNAS_DO_ESTOQUE não muda).
+        Coluna("categoria_venda", "Categoria de venda"),
+        Coluna("produtos_condicoes", "Produtos condições"),
+        Coluna("centro_custo", "Centro de custo"),
         # 10/12/2026: Status na plataforma e Envio (a leitura da Logística) e Chamado entram na
         # consulta para o pessoal do estoque (as colunas de trabalho deles, abaixo).
         Coluna("status", "Status na plataforma"),
