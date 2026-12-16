@@ -157,7 +157,7 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
   return plain({rows:todas?rows:rows.slice(offset,offset+limit),total:rows.length,fora_da_lista:fora,fora_por_situacao:foraPor,offset:todas?0:offset,limit,
    plataformas:PLATS.map(([id,nome])=>({id,nome,contas:CONTAS.filter(c=>c.plataforma===id).length})),
    contas:nomes.map(nome=>({nome,integration_ids:CONTAS.filter(c=>low(c.conta)===low(nome)).map(c=>c.integration_id),plataformas:CONTAS.filter(c=>low(c.conta)===low(nome)).map(c=>c.plataforma)})),
-   equipes:['1','2','3'],contas_visiveis:vis,copia:{captured_at:f.captured,links_total:7,links_copiados:7,variacoes_total:0,variacoes_copiadas:0,aviso:f.aviso}});
+   equipes:f.equipes?f.equipes.map(x=>x.id):['1','2','3'],equipes_cadastro:f.equipes,contas_visiveis:vis,copia:{captured_at:f.captured,links_total:7,links_copiados:7,variacoes_total:0,variacoes_copiadas:0,aviso:f.aviso}});
  };
  f.produtos=p=>{
   const row=f.rows.find(r=>r.chave_id===p.get('chave_id'));
@@ -352,9 +352,9 @@ test('M-162: Plataforma (only with an account), Contas (one name, with search) a
  assert.equal(d.querySelector('[data-lst-menu-box]'),null);assert.equal(d.activeElement,d.querySelector('[data-lst-menu=conta]'));
  d.querySelector('[data-lst-menu=conta]').click();d.querySelector('[data-lst-all=conta]').click();await settle();
  assert.equal(e.last().conta,undefined);
- // Equipes "1", "2", "3".
+ // Equipes pelo Nome (M-941; a resposta sem o cadastro: a reserva). O valor continua o número.
  d.querySelector('[data-lst-menu=equipe]').click();
- assert.deepEqual(e.menuLabels(),['1','2','3']);
+ assert.deepEqual(e.menuLabels(),['Equipe 1','Equipe 2','Equipe 3']);
  e.change(e.option('equipe','1'),false);await settle();
  assert.equal(e.last().equipe,'2,3');
  assert.equal(d.querySelector('[data-lst-menu=equipe]').textContent,'Equipes (2)');
@@ -501,8 +501,44 @@ test('M-162: Excel downloads the whole filtered list (todas=1) in the Layout col
  const rows=[...data.matchAll(/<row r="\d+">(.*?)<\/row>/g)].map(m=>[...m[1].matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/g)].map(x=>x[1]??Number(x[2])));
  assert.deepEqual(rows[0],['Conta','Equipe','Anúncio','Anúncio variação','Código do anúncio','Código do produto','Estoque anúncio','Estoque produto','Situação']);
  assert.equal(rows.length,1+156,'a lista inteira, não só a página');
- assert.deepEqual(rows.find(r=>r.includes('MLB5556040565')),['atlas','1','MLB5556040565','dg088.ci+a001.ci','dg088.ci+a001.ci',1216,472,'Vinculado']);
+ assert.deepEqual(rows.find(r=>r.includes('MLB5556040565')),['atlas','Equipe 1','MLB5556040565','dg088.ci+a001.ci','dg088.ci+a001.ci',1216,472,'Vinculado']);
  assert.match(e.notice(),/Planilha com 156 anúncios baixada/);
+});
+
+// Prévia 165 (M-941, 15/12/2026): o cadastro Equipe (Cadastros › Venda › Equipe) vem com a lista (equipes_cadastro).
+const M941=[{id:'1',nome:'Londres'},{id:'2',nome:'Equipe 2'},{id:'3',nome:'Equipe 10'},{id:'4',nome:'África & Cia'}];
+test('M-941: the Equipes filter, the Equipe column and its Excel show the name of the cadastro in A–Z (Equipe 2 before Equipe 10); the address keeps the number; an account with no team is "—", empty in the Excel',async()=>{
+ const f=fake();f.equipes=M941;
+ const e=await setupCom(f),d=e.d,w=e.w;await e.listings();
+ w.eval('xlsxDownload=(name,bytes)=>{window.__planilha={name,bytes};}');
+ d.querySelector('[data-lst-menu=equipe]').click();
+ assert.deepEqual(e.menuLabels(),['África & Cia','Equipe 2','Equipe 10','Londres']);
+ assert.deepEqual([...d.querySelectorAll('[data-lst-menu-box] [data-lst-option]')].map(x=>x.value),['4','2','3','1'],'o valor é o número');
+ e.change(e.option('equipe','1'),false);await settle();
+ assert.equal(e.last().equipe.split(',').sort().join(),'2,3,4','vai o número');
+ assert.equal(d.querySelector('[data-lst-menu=equipe]').textContent,'Equipes (3)');
+ d.querySelector('[data-lst-all=equipe]').click();await settle();assert.equal(e.last().equipe,undefined);
+ d.querySelector('[data-lst-menu=layout]').click();
+ e.change(d.querySelector('[data-lst-column=equipe]'),true);await settle();
+ const col=nome=>[...d.querySelectorAll('table.lst-grid thead th')].findIndex(th=>th.textContent.trim()===nome);
+ const porConta=()=>Object.fromEntries([...d.querySelectorAll('table.lst-grid tbody tr')].map(tr=>[tr.children[col('Conta')].textContent,tr.children[col('Equipe')].textContent]));
+ assert.deepEqual(porConta(),{kfa:'—',VR:'Equipe 10',atlas:'Londres',Atlas:'Londres',barbosa:'Equipe 2'});
+ d.querySelector('[data-lst-excel]').click();await settle(10);
+ const xml=Buffer.from(w.__planilha.bytes).toString('utf8'),data=xml.slice(xml.lastIndexOf('<sheetData>'),xml.lastIndexOf('</sheetData>'));
+ assert.match(data,/>Londres</);assert.match(data,/>Equipe 10</);assert.doesNotMatch(data,/<t xml:space="preserve">[123]<\/t>/);
+ // Renomeada no cadastro, sem código novo: a próxima leitura da lista já mostra o nome novo.
+ e.f.equipes=M941.map(x=>x.id==='1'?{...x,nome:'Norte'}:x);
+ await w.__anuTeste.reler();await settle(10);
+ assert.equal(porConta().atlas,'Norte');
+});
+test('M-941: a number that is not in the cadastro shows "—" in the column and in the filter, never the number; a team name is text, not HTML',async()=>{
+ const f=fake();f.equipes=[{id:'1',nome:'<b>Um</b>'},{id:'2',nome:'Equipe 2'}];
+ const e=await setupCom(f),d=e.d;await e.listings();
+ d.querySelector('[data-lst-menu=layout]').click();e.change(d.querySelector('[data-lst-column=equipe]'),true);await settle();
+ const i=[...d.querySelectorAll('table.lst-grid thead th')].findIndex(th=>th.textContent.trim()==='Equipe'),nomes=[...d.querySelectorAll('table.lst-grid tbody tr')].map(tr=>tr.children[i].textContent);
+ assert.ok(nomes.includes('<b>Um</b>')&&nomes.includes('—')&&!nomes.includes('3'));
+ assert.equal(d.querySelector('table.lst-grid tbody b'),null);
+ d.querySelector('[data-lst-menu=equipe]').click();assert.deepEqual(e.menuLabels(),['<b>Um</b>','Equipe 2']);
 });
 
 test('M-162: Atualizar geral — the visible accounts the person can mark, follows the job, waits for the copy and rereads the list',async()=>{
