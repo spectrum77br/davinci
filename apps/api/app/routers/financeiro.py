@@ -91,6 +91,7 @@ from app.services.certificacao_produto import (
     skus_por_certificado,
     skus_sem_produto,
 )
+from app.services.equipes import equipes_do_cadastro
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.plataformas import ordem_da_plataforma, plataformas_do_cadastro
 
@@ -1909,8 +1910,9 @@ async def valuation_report(
     # 3b. Bloco "Comercial — 3 meses", quebrado por EQUIPE de vendas. Mesma
     #     janela/helpers (_mes/_janela). Equipe da loja = store_info.commercial_team
     #     (mapeada por bling_store_id = bling_orders.loja). Métricas por
-    #     (mês × equipe); os quadros (Total / Equipe N / Sem equipe) são
-    #     montados somando os baldes de equipe em Python.
+    #     (mês × equipe); os quadros (Total / uma por equipe do cadastro, com
+    #     o Nome dela / Sem equipe) são montados somando os baldes de equipe
+    #     em Python (M-937, 15/12/2026).
     #       • Aguardando Devolução/Cancelamento = SUM(valor base) por situação,
     #         pela data do pedido (1 valor por pedido, MAX);
     #       • Taxa de Devolução = pedidos distintos devolvidos (condição
@@ -1922,6 +1924,7 @@ async def valuation_report(
     #     fora — mesmas que a rentabilidade do Valuation já ignora. Pedidos/
     #     devoluções sem loja (loja NULL / pedido não casado) CONTINUAM entrando
     #     no "Sem equipe" (COALESCE('') não bate com a lista de ignoradas).
+    equipes_cad = await equipes_do_cadastro(session)
     com_bo_sql = text(f"""
         WITH por_pedido AS (
             SELECT bo.numero,
@@ -2001,19 +2004,26 @@ async def valuation_report(
         return any(mes in months and pred(team) and c
                    for (mes, team), c in dev_idx.items())
 
-    # As três equipes (03/11/2026: a mesma equipe de vendas da loja, 1/2/3)
-    # aparecem sempre, mesmo vazias. Só o número, sem o nome (pedido do dono).
+    # Uma linha por equipe de Cadastros › Venda › Equipe, com o Nome e na ordem
+    # dele (A–Z, "Equipe 2" antes de "Equipe 10"): aparecem todas, mesmo vazias
+    # (M-937). `commercial_team` é o número da equipe (1, 2, 3…).
     total_aguard, total_taxa = _com_series(lambda t: True)
     empresas: list[ComercialEmpresaOut] = []
-    for team in (1, 2, 3):
-        a, t = _com_series(lambda x, team=team: x == team)
+    for equipe in equipes_cad:
+        a, t = _com_series(lambda x, team=equipe["numero"]: x == team)
         empresas.append(ComercialEmpresaOut(
-            empresa=team, label=f"Equipe {team}",
+            empresa=equipe["numero"], label=equipe["nome"],
             aguardando_devolucao=a, taxa_devolucao=t, membros=[],
         ))
-    # "Sem equipe" só aparece quando houver dados não atribuídos a equipe.
-    if _tem_dados(lambda t: t is None):
-        a, t = _com_series(lambda x: x is None)
+    # "Sem equipe", no fim e só com dados: a loja sem equipe e a de um número
+    # que não está no cadastro (nada some da quebra: o Total conta tudo).
+    do_cadastro = {equipe["numero"] for equipe in equipes_cad}
+
+    def _sem_equipe(team: int | None) -> bool:
+        return team is None or team not in do_cadastro
+
+    if _tem_dados(_sem_equipe):
+        a, t = _com_series(_sem_equipe)
         empresas.append(ComercialEmpresaOut(
             empresa=None, label="Sem equipe",
             aguardando_devolucao=a, taxa_devolucao=t, membros=[],
