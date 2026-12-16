@@ -184,7 +184,10 @@ def _situacoes() -> list[dict[str, Any]]:
 async def _reler_a_margem(numeros: Iterable[str]) -> None:
     """A tela Margem guarda uma cópia do pedido, relida sozinha só nos últimos 20 dias: o reembolso
     de um pedido mais velho nunca chegaria lá. Roda depois da resposta (cada pedido leva uns 2 s e
-    espera a vez atrás da releitura geral) e nunca derruba nada: o reembolso já está gravado."""
+    espera a vez atrás da releitura geral) e nunca derruba nada: o reembolso já está gravado.
+    O pedido com a margem já decidida fica com os números da decisão (regra de 16/10,
+    verificar_margem): nele o desconto aparece na Conciliação, e na Margem quando a pessoa pede
+    para atualizar o pedido."""
     for numero in sorted(set(numeros)):
         async with session_scope() as session:
             await verificar_margem.refresh_silent(session, pedido_bling=numero)

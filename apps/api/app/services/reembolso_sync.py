@@ -7,7 +7,7 @@ lançado pela tela nova não descontava de nada. `reembolsos_que_contam` junta a
 duas vezes. Por origem, na tabela nova:
 
 - `tela` (o + Reembolso): CONTA, só o negativo (o que saiu para o cliente), a partir do lançamento.
-  Não espera um "conferido": a tela nova não tem esse passo, e Contas a pagar ainda não tem baixa.
+  Não espera um "conferido" (a tela nova não tem esse passo) nem o Pago de Contas a Pagar.
   O positivo é a receber da PLATAFORMA: quando ela paga, o crédito chega no extrato e já entra no
   recebido do pedido; somar aqui contaria o mesmo dinheiro duas vezes.
 - `migrado`, `automatico` e `garantia`: cópias da tabela antiga. Não contam aqui: contam por ela.
@@ -19,7 +19,7 @@ A linha antiga cuja cópia a pessoa EXCLUIU na tela nova deixa de contar (a anti
 leitura, ninguém mais a apaga por lá): é o que permite excluir a antiga e lançar de novo pela tela
 nova sem descontar em dobro. A linha nova excluída é apagada e some sozinha.
 
-A tela Margem lê a mesma regra no banco (`vw_reembolsos_que_contam`, migration 0654): mudou aqui,
+A tela Margem lê a mesma regra no banco (`vw_reembolsos_que_contam`, migration 0657): mudou aqui,
 muda lá (test_reembolso_novo_desconta confere que as duas dão o mesmo).
 """
 
@@ -93,6 +93,13 @@ async def sync_reembolso_for_pedido(session: AsyncSession, pedido_bling: str | N
     pedido = (pedido_bling or "").strip()
     if not pedido:
         return
+    # Trava o pedido antes de somar: dois reembolsos gravados juntos, o segundo soma com o primeiro.
+    await session.execute(
+        select(BlingOrder.id)
+        .where(BlingOrder.numero == pedido)
+        .order_by(BlingOrder.id)
+        .with_for_update()
+    )
     contam = reembolsos_que_contam([pedido]).subquery()
     total = (
         await session.execute(

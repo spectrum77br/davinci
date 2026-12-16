@@ -205,7 +205,7 @@ _SALDO_BLING_SQL = (
 # representa já está embutido no líquido do Bling (valor_base − frete − taxa), e
 # descontá-lo de novo contaria duas vezes. `v.ajustes` já é a soma dos reembolsos que
 # contam (os da tabela antiga e os lançados por Pedidos › Reembolsos, sem repetir: a view
-# vw_reembolsos_que_contam, migration 0654) * item_proportion, e pode ser + ou −.
+# vw_reembolsos_que_contam, migration 0657) * item_proportion, e pode ser + ou −.
 # (NÃO usar v.saldo_final − saldo_plataforma: esse delta embute −prejuizo.)
 _REEMBOLSO_DELTA_SQL = "v.ajustes"
 

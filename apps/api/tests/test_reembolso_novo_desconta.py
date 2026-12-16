@@ -8,6 +8,7 @@ que foi excluída e lançada de novo (o caso real do pedido 309978)."""
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import uuid
 from datetime import UTC, date, datetime
@@ -19,6 +20,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import func, select, text
 
+from app import db as app_db
 from app.config import get_settings
 from app.models import (
     BlingOrder,
@@ -46,7 +48,7 @@ ROTA = "/api/pedidos-venda/reembolsos"
 AGORA = datetime(2026, 12, 15, 12, tzinfo=UTC)
 LOJA_BLING = "204000077"
 _MIGRATION = (
-    Path(__file__).resolve().parent.parent / "alembic/versions/0654_reembolso_novo_na_margem.py"
+    Path(__file__).resolve().parent.parent / "alembic/versions/0657_reembolso_novo_na_margem.py"
 )
 
 # pedido → o que SAI dele (o "reembolso" da Conciliação: positivo = saiu), pelas linhas de `casos`.
@@ -229,6 +231,12 @@ async def relidos(monkeypatch, make_user, auth_as):
         numeros.append(pedido_bling)
 
     monkeypatch.setattr(verificar_margem, "refresh_silent", _reler)
+
+    async def _reler_um(_session, pedido_bling):
+        numeros.append(pedido_bling)
+        return 1
+
+    monkeypatch.setattr(verificar_margem, "refresh_for_pedido", _reler_um)
     return numeros
 
 
@@ -252,6 +260,23 @@ async def test_incluir_e_estornar_mudam_o_pedido_na_hora(client, db, casos, reli
     # O Estornar da janela devolve o pedido ao que era.
     assert (await client.delete(f"{ROTA}/{r.json()['id']}")).status_code == 204
     assert (await _no_pedido(db, "400004"), relidos) == (0.0, ["400004", "400004"])
+
+
+async def test_dois_ao_mesmo_tempo_somam_os_dois(db, casos):
+    """O segundo espera o primeiro gravar e soma com ele (antes ficava só o último)."""
+    async with app_db.SessionLocal() as a, app_db.SessionLocal() as b:
+        _nova(a, "400004", "-50.00")
+        await a.flush()
+        await sync_reembolso_for_pedido(a, "400004")
+        _nova(b, "400004", "-30.00")
+        await b.flush()
+        segundo = asyncio.create_task(sync_reembolso_for_pedido(b, "400004"))
+        await asyncio.sleep(0.3)
+        assert not segundo.done(), "espera o primeiro"
+        await a.commit()
+        await segundo
+        await b.commit()
+    assert await _no_pedido(db, "400004") == -80.0
 
 
 async def test_com_a_conta_desconta_e_o_envio_repetido_nao_rele(client, db, casos, relidos):
@@ -317,11 +342,11 @@ async def test_a_lixeira_tira_o_desconto_da_linha_antiga(client, db, casos, reli
     assert await db.scalar(reembolso) == Decimal("20.00")
 
 
-# ------------------------------------------------------------------ a tela Margem (migration 0654)
+# ------------------------------------------------------------------ a tela Margem (migration 0657)
 
 
 def _migration():
-    spec = importlib.util.spec_from_file_location("migration_0654", _MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0657", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.SCHEMA = get_settings().database_schema
@@ -329,7 +354,7 @@ def _migration():
 
 
 async def test_a_margem_soma_os_mesmos_reembolsos(db, casos):
-    """O trecho da soma igual ao das views de produção, num esqueleto delas: depois da 0654,
+    """O trecho da soma igual ao das views de produção, num esqueleto delas: depois da 0657,
     `ajustes` é a regra do Python, pedido a pedido; o prejuízo não muda; desfazer volta o texto."""
     mod = _migration()
     esquema = f'"{mod.SCHEMA}"'
@@ -399,7 +424,7 @@ async def test_a_margem_soma_os_mesmos_reembolsos(db, casos):
     await db.rollback()
 
 
-def test_a_0654_para_se_o_texto_mudou():
+def test_a_0657_para_se_o_texto_mudou():
     mod = _migration()
     with pytest.raises(RuntimeError, match="0 de 1"):
         mod._trocar("x", "SELECT 1", True)

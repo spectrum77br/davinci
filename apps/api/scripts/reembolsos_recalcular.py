@@ -3,10 +3,11 @@ SÓ SIMULA por padrão.
 
 Os pedidos são os que têm reembolso lançado em Pedidos › Reembolsos e os que tiveram a linha antiga
 excluída por lá. Para cada um: refaz `bling_orders.reembolso` e relê a cópia da tela Margem. A
-Conciliação não precisa: lê os reembolsos na rodada dela. Rodar de novo não muda nada. Nenhum dado
+Conciliação não precisa: lê os reembolsos na rodada dela. O pedido com a margem já decidida fica com
+os números da decisão (regra de 16/10). Rodar de novo não muda nada. Nenhum dado
 de comprador é mostrado: só o número do pedido e o valor.
 
-Uso (no servidor, depois do deploy, da migration 0654 e do OK do Eduardo):
+Uso (no servidor, depois do deploy, da migration 0657 e do OK do Eduardo):
   docker exec davinci-api-1 python -m scripts.reembolsos_recalcular            # simula
   docker exec davinci-api-1 python -m scripts.reembolsos_recalcular --gravar   # grava
 """
@@ -54,7 +55,13 @@ async def main(gravar: bool) -> None:
             if gravar:
                 await sync_reembolso_for_pedido(s, numero)
                 await s.commit()
-                await verificar_margem.refresh_silent(s, pedido_bling=numero)
+                try:
+                    n = await verificar_margem.refresh_for_pedido(s, numero)
+                    feito = f"{n} linha(s) relida(s)" if n else "já decidida ou fora da tela"
+                    print(f"  Margem: {feito}")
+                except Exception as e:  # noqa: BLE001 — um pedido não impede os outros
+                    await s.rollback()
+                    print(f"  Margem: FALHOU ({type(e).__name__})")
     print(f"{len(pedidos)} pedido(s) {'acertado(s)' if gravar else 'a acertar (simulação)'}")
 
 

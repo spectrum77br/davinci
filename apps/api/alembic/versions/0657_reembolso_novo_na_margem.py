@@ -25,8 +25,8 @@ junto, a migration desiste sem mudar nada e é só rodar de novo.
 
 DOWNGRADE: volta a soma de antes nas quatro e apaga a view.
 
-Revision ID: 0654_reembolso_novo_na_margem
-Revises: 0653_chamado_login_usos
+Revision ID: 0657_reembolso_novo_na_margem
+Revises: 0656_conta_paga
 Create Date: 2026-12-15
 """
 
@@ -38,8 +38,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0654_reembolso_novo_na_margem"
-down_revision: str | None = "0653_chamado_login_usos"
+revision: str = "0657_reembolso_novo_na_margem"
+down_revision: str | None = "0656_conta_paga"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -80,7 +80,7 @@ def _trocar(nome: str, texto: str, subir: bool) -> str:
     novo, n = de.subn(lambda _m: para, texto)
     if n != 1:
         raise RuntimeError(
-            f"0654: {nome} não tem o trecho esperado da soma dos reembolsos ({n} de 1). Nada foi "
+            f"0657: {nome} não tem o trecho esperado da soma dos reembolsos ({n} de 1). Nada foi "
             "mudado; confira a definição."
         )
     return novo
@@ -96,7 +96,7 @@ def _trocar_todas(subir: bool) -> None:
             sa.text("SELECT pg_get_viewdef(to_regclass(:q), true)"), {"q": qual}
         ).scalar()
         if texto is None:
-            print(f"0654: view {qual} não existe; pulada.")
+            print(f"0657: view {qual} não existe; pulada.")
             continue
         corpo = _trocar(view, texto, subir).rstrip().rstrip(";")
         bind.exec_driver_sql(f"CREATE OR REPLACE VIEW {qual} AS {corpo}")
@@ -111,7 +111,7 @@ def _trocar_todas(subir: bool) -> None:
             {"s": SCHEMA, "f": funcao},
         ).scalar_one_or_none()
         if texto is None:
-            print(f"0654: função {SCHEMA}.{funcao} não existe; pulada.")
+            print(f"0657: função {SCHEMA}.{funcao} não existe; pulada.")
             continue
         bind.exec_driver_sql(_trocar(funcao, texto, subir))
 
