@@ -481,9 +481,14 @@ def usuarios_por_equipe(usuarios: Sequence[User]) -> dict[int, list[User]]:
 
 
 def equipes_da_cobranca(usuarios: Sequence[User]) -> list[EquipeDaCobranca]:
-    """O rodapé do menu Cobrança: os nomes de `usuarios_por_equipe`."""
+    """O rodapé do menu Cobrança: os nomes de `usuarios_por_equipe` e o Nome de cada equipe no
+    cadastro (M-932; a última leitura: `opcoes` lê antes)."""
     return [
-        EquipeDaCobranca(equipe=n, nomes=[nome_do_usuario(u) or "" for u in lista])
+        EquipeDaCobranca(
+            equipe=n,
+            nome=nome_da_equipe_do_numero(n),
+            nomes=[nome_do_usuario(u) or "" for u in lista],
+        )
         for n, lista in usuarios_por_equipe(usuarios).items()
     ]
 
@@ -1239,6 +1244,7 @@ async def opcoes(
     centro, a união das contas deles (`contas_dos_centros`), cada uma com o seu centro."""
     lista = [centros] if isinstance(centros, UUID) else list(centros)
     await ler_plataformas_da_vendas(session)  # M-769: os nomes do cadastro, lidos uma vez
+    await equipes_do_cadastro(session)  # M-932: e os das equipes (o rodapé da Cobrança)
     contas = await contas_dos_centros(session, lista)
     plataformas = sorted({c.plataforma for c in contas}, key=lambda v: rotulo_plataforma(v).lower())
     usuarios = await usuarios_com_threema(session) if com_usuarios else []

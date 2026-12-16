@@ -192,6 +192,8 @@ class EquipeDaCobranca(BaseModel):
     """O rodapé do menu Cobrança: quem recebe a parte de cada equipe pelo Threema."""
 
     equipe: int
+    # M-932: o Nome do cadastro; None = o número não está no cadastro.
+    nome: str | None = None
     nomes: list[str]
 
 

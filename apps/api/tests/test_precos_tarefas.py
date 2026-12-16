@@ -541,10 +541,38 @@ async def test_opcoes_dos_menus(client: AsyncClient, auth_as, cenario):
     assert corpo["contas"][5]["id"] == str(c["contas"]["forpaper"].id)
     assert [u["nome"] for u in corpo["usuarios"]] == ["heisenberg", "israel", "londres", "marrocos"]
     assert corpo["equipes"] == [
-        {"equipe": 1, "nomes": ["heisenberg", "londres"]},
-        {"equipe": 2, "nomes": ["israel"]},
-        {"equipe": 3, "nomes": ["marrocos"]},
+        {"equipe": 1, "nome": "Equipe 1", "nomes": ["heisenberg", "londres"]},
+        {"equipe": 2, "nome": "Equipe 2", "nomes": ["israel"]},
+        {"equipe": 3, "nome": "Equipe 3", "nomes": ["marrocos"]},
     ]
+
+
+@pytest.mark.asyncio
+async def test_rodape_da_cobranca_com_o_nome_do_cadastro(
+    client: AsyncClient, auth_as, cenario, db: AsyncSession
+):
+    """M-932: o Nome é o do cadastro, lido na hora; quem recebe, a ordem e o número não mudam."""
+    c = cenario
+    await db.execute(text("UPDATE equipes SET nome = 'Israel' WHERE id = 102"))
+    await db.commit()
+    auth_as(c["admin"])
+    r = await client.get("/api/pricing/tarefas/opcoes", params={"segment_id": str(c["celular"].id)})
+    assert r.status_code == 200, r.text
+    assert r.json()["equipes"] == [
+        {"equipe": 1, "nome": "Equipe 1", "nomes": ["heisenberg", "londres"]},
+        {"equipe": 2, "nome": "Israel", "nomes": ["israel"]},
+        {"equipe": 3, "nome": "Equipe 3", "nomes": ["marrocos"]},
+    ]
+    # Número que não está no cadastro: sem nome (a tela escreve "—"), nunca "Equipe 9".
+    fora = User(
+        open_id="email:nove@davinci-test.com",
+        email="nove@davinci-test.com",
+        name="nove",
+        commercial_team=9,
+        threema="ABCD1234",
+    )
+    (item,) = svc.equipes_da_cobranca([fora])
+    assert item.model_dump() == {"equipe": 9, "nome": None, "nomes": ["nove"]}
 
 
 @pytest.mark.asyncio
