@@ -5,6 +5,10 @@
 // de pagamento" da janela. Opcionais no cadastro; "com dados de pagamento" (quem pode receber conta
 // a pagar de reembolso, M-750) = CPF/CNPJ e Forma e, além deles, a Chave PIX (PIX) ou Banco, Agência
 // e Conta (Transferência). O Cliente não tem estes campos.
+// M-972 (Prévia 171, 16/12/2026): cada um tem o seu modelo (Cadastros › Financeiro › Cliente modelo /
+// Fornecedor modelo): a coluna "Cliente modelo" / "Fornecedor modelo" logo depois do Nome e o campo
+// (lista) abaixo do Nome na janela; "—" = sem modelo (null). A subaba dos modelos é a página
+// cadastro-financeiro-modelo.vue (o Excel e a lixeira estão no fim deste arquivo).
 
 export type Papel = 'fornecedor' | 'cliente'
 export type TipoPessoa = 'PJ' | 'PF'
@@ -28,6 +32,17 @@ export type Agente = {
   agencia?: string | null
   conta?: string | null
   com_dados_de_pagamento?: boolean
+  // M-972: o modelo (o servidor manda o nome junto; null = sem modelo, "—").
+  modelo_id?: string | null
+  modelo_nome?: string | null
+}
+
+// M-972: Cliente modelo / Fornecedor modelo (GET /api/financeiro/agente-modelos/{papel}).
+export type Modelo = {
+  id: string
+  papel?: Papel
+  nome: string
+  usos?: number
 }
 
 export const VAZIO = '—'
@@ -98,6 +113,8 @@ export function documentoNaTabela(a: Pick<Agente, 'documento' | 'tipo_pessoa'>):
 // O texto de cada coluna (vazio = '' — a tela mostra "—" e o Filtrar chama de "(em branco)").
 export const COLUNAS = [
   { chave: 'nome', rotulo: 'Nome' },
+  // M-972: o rótulo é o do cadastro ("Cliente modelo" / "Fornecedor modelo", colunasDo).
+  { chave: 'modelo', rotulo: 'Modelo' },
   { chave: 'tipo', rotulo: 'Tipo' },
   { chave: 'documento', rotulo: 'CPF / CNPJ' },
   { chave: 'inscricao_estadual', rotulo: 'Inscrição estadual' },
@@ -117,11 +134,18 @@ export const COLUNAS_PAGAMENTO = [
 export type ChaveColuna = (typeof COLUNAS)[number]['chave'] | (typeof COLUNAS_PAGAMENTO)[number]['chave']
 export type Coluna = { chave: ChaveColuna, rotulo: string }
 
+// "Cliente modelo" / "Fornecedor modelo": a coluna, o campo da janela e o nome da subaba.
+export function rotuloModelo(papel: Papel): string {
+  return `${PALAVRAS[papel].titulo} modelo`
+}
+
 export function colunasDo(papel: Papel): Coluna[] {
-  return papel === 'fornecedor' ? [...COLUNAS, ...COLUNAS_PAGAMENTO] : [...COLUNAS]
+  const base: Coluna[] = COLUNAS.map((c) => (c.chave === 'modelo' ? { ...c, rotulo: rotuloModelo(papel) } : { ...c }))
+  return papel === 'fornecedor' ? [...base, ...COLUNAS_PAGAMENTO] : base
 }
 
 export function textoDaColuna(a: Agente, chave: ChaveColuna): string {
+  if (chave === 'modelo') return String(a.modelo_nome ?? '').trim()
   if (chave === 'tipo') return rotuloTipo(a.tipo_pessoa)
   if (chave === 'documento') return documentoNaTabela(a)
   if (chave === 'forma_pagamento') return rotuloForma(a.forma_pagamento)
@@ -132,6 +156,8 @@ export function textoDaColuna(a: Agente, chave: ChaveColuna): string {
 // sem Tipo, nem CPF/CNPJ nem Inscrição.
 export type Formulario = {
   nome: string
+  // M-972: o id do modelo ('' = "—", sem modelo).
+  modelo_id: string
   tipo_pessoa: TipoPessoa | null
   documento: string
   inscricao_estadual: string
@@ -148,7 +174,7 @@ export type Formulario = {
 
 export function formularioVazio(): Formulario {
   return {
-    nome: '', tipo_pessoa: null, documento: '', inscricao_estadual: '', endereco: '', email: '', telefone: '', contato: '',
+    nome: '', modelo_id: '', tipo_pessoa: null, documento: '', inscricao_estadual: '', endereco: '', email: '', telefone: '', contato: '',
     forma_pagamento: null, chave_pix: '', banco: '', agencia: '', conta: '',
   }
 }
@@ -156,6 +182,7 @@ export function formularioVazio(): Formulario {
 export function formularioDe(a: Agente): Formulario {
   return {
     nome: a.nome,
+    modelo_id: a.modelo_id ?? '',
     tipo_pessoa: a.tipo_pessoa,
     documento: mascaraDocumento(a.documento, a.tipo_pessoa),
     inscricao_estadual: a.inscricao_estadual ?? '',
@@ -173,6 +200,7 @@ export function formularioDe(a: Agente): Formulario {
 
 export type Campos = {
   nome: string
+  modelo_id: string | null
   tipo_pessoa: TipoPessoa | null
   documento: string | null
   inscricao_estadual: string | null
@@ -215,6 +243,7 @@ export function camposDo(f: Formulario, papel?: Papel): Campos {
   const t = (v: string) => v.trim() || null
   return {
     nome: f.nome.trim(),
+    modelo_id: f.modelo_id || null,
     tipo_pessoa: f.tipo_pessoa,
     documento: f.tipo_pessoa ? (limparDocumento(f.documento) || null) : null,
     inscricao_estadual: f.tipo_pessoa === 'PJ' ? t(f.inscricao_estadual) : null,
@@ -233,4 +262,61 @@ export function mudancas(antes: Campos, depois: Campos): Partial<Campos> {
     if ((antes[k] ?? null) !== (depois[k] ?? null)) (out as any)[k] = depois[k]
   }
   return out
+}
+
+// ── M-972: a subaba Cliente modelo / Fornecedor modelo (pages/cadastro-financeiro-modelo.vue) ──────
+export const NOME_MODELO_MAX = 60
+
+// A sub-aba (o fim do caminho) dos modelos de cada cadastro.
+export const SUBABA_MODELO: Record<Papel, string> = {
+  fornecedor: 'financeiro-fornecedor-modelo',
+  cliente: 'financeiro-cliente-modelo',
+}
+
+// "clientes modelo" / "fornecedores modelo" (a barra da lixeira) e "Nenhum cliente modelo.".
+export function palavrasModelo(papel: Papel): { singular: string, plural: string, titulo: string } {
+  const p = PALAVRAS[papel]
+  return { singular: `${p.singular} modelo`, plural: `${p.plural} modelo`, titulo: rotuloModelo(papel) }
+}
+
+// "1 cliente" / "3 fornecedores" (o Em uso do Excel e o aviso da janela).
+export function textoUsos(papel: Papel, n: number | null | undefined): string {
+  const q = Number(n ?? 0)
+  return `${q} ${q === 1 ? PALAVRAS[papel].singular : PALAVRAS[papel].plural}`
+}
+
+// O aviso da lixeira: o modelo em uso não sai (o servidor recusa com "Em uso em 3 clientes.").
+export function avisoLixeiraModelo(papel: Papel): string {
+  return `Modelo usado por algum ${PALAVRAS[papel].singular} não sai: troque o modelo deles antes.`
+}
+
+// A–Z pelo nome, sem diferenciar maiúscula nem acento (como o servidor manda).
+const AZ = new Intl.Collator('pt-BR', { sensitivity: 'base' })
+export function ordenarModelos<T extends { nome: string }>(lista: ReadonlyArray<T>): T[] {
+  return [...lista].sort((a, b) => AZ.compare(a.nome, b.nome))
+}
+
+// O Excel (o .csv dos Cadastros: vírgula, tudo entre aspas, BOM na página): Nome e Em uso (quantos
+// usam), todas as linhas, na ordem da tela.
+export function csvModelos(lista: ReadonlyArray<Modelo>): string {
+  return [['Nome', 'Em uso'], ...lista.map((m) => [m.nome, String(m.usos ?? 0)])]
+    .map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+    .join('\n')
+}
+
+// "cliente-modelo-2026-12-16.csv" / "fornecedor-modelo-…".
+export function arquivoExcelModelo(papel: Papel, hoje: string): string {
+  return `${papel}-modelo-${hoje}.csv`
+}
+
+// A recusa do servidor ("Já existe um modelo com este nome.", "Em uso em 3 clientes.") ou a frase
+// do erro.
+export function msgErroModelo(e: any): string {
+  const d = e?.data?.detail
+  if (d && typeof d === 'object' && !Array.isArray(d) && d.mensagem) return String(d.mensagem)
+  if (Array.isArray(d) && d[0]?.msg) return String(d[0].msg).replace(/^Value error, /, '')
+  if (typeof d === 'string') return d
+  if (d?.code === 'admin_only' || d?.code === 'forbidden') return 'Só administrador.'
+  if (d?.code) return String(d.code)
+  return e?.message || 'Erro'
 }

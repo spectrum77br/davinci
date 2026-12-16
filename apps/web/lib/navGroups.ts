@@ -185,9 +185,14 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // Financeiro (M-726, Prévia 137, 10/12/2026): Fornecedor e Cliente (pages/cadastro-financeiro.vue),
   // os "agentes" da Contas. Só administrador (decisão do Eduardo, 10/12/2026), como a Contas: a aba,
   // a página (middleware `admin`) e o servidor. Quem não é administrador não vê o grupo.
+  // M-972 (Prévia 171, 16/12/2026): Cliente modelo e Fornecedor modelo (pages/cadastro-financeiro-modelo.vue),
+  // também só administrador. A–Z: Cliente | Cliente modelo | Fornecedor | Fornecedor modelo; o grupo
+  // segue abrindo em Cliente.
   { to: '/cadastros/financeiro-cliente', label: 'Financeiro', abas: abasEmOrdemAZ([
     { to: '/cadastros/financeiro-cliente', label: 'Cliente', adminOnly: true },
+    { to: '/cadastros/financeiro-cliente-modelo', label: 'Cliente modelo', adminOnly: true },
     { to: '/cadastros/financeiro-fornecedor', label: 'Fornecedor', adminOnly: true },
+    { to: '/cadastros/financeiro-fornecedor-modelo', label: 'Fornecedor modelo', adminOnly: true },
   ]) },
   // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da operação (INPI, domínio) e
   // das contas por plataforma — que depois recebem o envio automático de vídeos.

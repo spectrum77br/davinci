@@ -20,6 +20,11 @@
 // - Permissão: só administrador (decisão do Eduardo, 10/12/2026), como a Contas — a aba, a página
 //   (middleware `admin`) e o servidor. Os botões ainda conferem o isAdmin (desligados com a dica)
 //   para quem deixa de ser administrador com a tela aberta.
+// - M-972 (Prévia 171, 16/12/2026): a coluna "Cliente modelo" / "Fornecedor modelo" logo depois do
+//   Nome (o nome do modelo; vazio "—"; entra no Layout: quem já guardou ordem ou ocultas a vê à vista,
+//   depois do Nome) e, na janela, o campo do modelo abaixo do Nome: a lista com "—" (sem modelo, grava
+//   null) e os modelos do cadastro em A–Z, lidos ao abrir a página (e no Atualizar). Vai no POST e,
+//   no PATCH, só se mudou. Os modelos se cadastram na subaba ao lado (cadastro-financeiro-modelo.vue).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { caixasLigado, chaveNome, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
@@ -27,8 +32,8 @@ import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import {
   FORMAS, NOTA_PAGAMENTO, PALAVRAS, TIPOS, VAZIO, camposDo, colunasDo, formularioDe, formularioVazio, mascaraDocumento,
-  mudancas, textoDaColuna,
-  type Agente, type ChaveColuna, type Formulario, type Papel,
+  mudancas, ordenarModelos, rotuloModelo, textoDaColuna,
+  type Agente, type ChaveColuna, type Formulario, type Modelo, type Papel,
 } from '~/lib/financeiroAgentes'
 
 definePageMeta({
@@ -48,6 +53,9 @@ const rota = `/api/financeiro/agentes/${papel}`
 // As colunas deste cadastro (M-747: o Fornecedor tem as 5 do pagamento depois das de sempre).
 const COLUNAS = colunasDo(papel)
 const ehFornecedor = papel === 'fornecedor'
+// M-972: "Cliente modelo" / "Fornecedor modelo" (o campo da janela).
+const rotuloDoModelo = rotuloModelo(papel)
+const rotaModelos = `/api/financeiro/agente-modelos/${papel}`
 
 const agentes = ref<Agente[]>([])
 const carregando = ref(false)
@@ -62,6 +70,16 @@ function msgErro(e: any): string {
 }
 
 let leitura = 0
+// M-972: os modelos do cadastro (a lista do campo da janela). Se a leitura falhar, a lista fica só
+// com "—" e o modelo que o cadastro aberto já tem (opcoesModelo): a tabela continua.
+const modelos = ref<Modelo[]>([])
+async function carregarModelos() {
+  try {
+    const r = await api<Modelo[]>(rotaModelos)
+    modelos.value = ordenarModelos(Array.isArray(r) ? r : [])
+  } catch { /* a lista fica como estava */ }
+}
+
 async function carregar() {
   const atual = ++leitura
   carregando.value = true
@@ -129,6 +147,7 @@ const selecao = useSelecaoLote<Agente>({
 
 function atualizar() {
   selecao.limpar()
+  carregarModelos()
   return carregar()
 }
 
@@ -138,6 +157,15 @@ const editando = ref<Agente | null>(null)
 const form = ref<Formulario>(formularioVazio())
 const salvando = ref(false)
 const erroJanela = ref<string | null>(null)
+// A lista do campo do modelo: os do cadastro em A–Z e, se o cadastro aberto tem um que não veio na
+// lista (a leitura falhou ou ele saiu agora), esse também, para não sumir do campo.
+const opcoesModelo = computed<Modelo[]>(() => {
+  const a = editando.value
+  if (a?.modelo_id && !modelos.value.some((m) => m.id === a.modelo_id)) {
+    return ordenarModelos([...modelos.value, { id: a.modelo_id, nome: a.modelo_nome || a.modelo_id }])
+  }
+  return modelos.value
+})
 
 function abrir(a: Agente | null) {
   if (!isAdmin.value) return
@@ -191,7 +219,7 @@ async function salvar() {
   }
 }
 
-await carregar()
+await Promise.all([carregar(), carregarModelos()])
 </script>
 
 <template>
@@ -232,7 +260,7 @@ await carregar()
 
     <!-- Moldura de três fileiras (CadastrosTopo): rola por dentro a partir de 1024px. -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
-      <table class="tabela-padrao w-full text-sm border-collapse" :class="ehFornecedor ? 'min-w-[1300px]' : 'min-w-[900px]'" :data-tabela-financeiro="papel">
+      <table class="tabela-padrao w-full text-sm border-collapse" :class="ehFornecedor ? 'min-w-[1420px]' : 'min-w-[1020px]'" :data-tabela-financeiro="papel">
         <thead class="sticky top-0 z-10">
           <tr>
             <th class="w-8 px-2 py-2" aria-label="Seleção" data-coluna="selecao"></th>
@@ -299,6 +327,14 @@ await carregar()
         <label class="block text-xs text-muted-foreground">
           Nome *
           <input v-model="form.nome" type="text" maxlength="120" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="nome" />
+        </label>
+        <!-- M-972: o modelo, logo abaixo do Nome. "—" = sem modelo. -->
+        <label class="block text-xs text-muted-foreground">
+          {{ rotuloDoModelo }}
+          <select v-model="form.modelo_id" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="modelo_id">
+            <option value="">{{ VAZIO }}</option>
+            <option v-for="m in opcoesModelo" :key="m.id" :value="m.id">{{ m.nome }}</option>
+          </select>
         </label>
         <fieldset class="text-xs text-muted-foreground">
           <legend>Tipo</legend>
