@@ -548,6 +548,8 @@ def test_filtro_tag_de_envio_lista_todas_as_tags_do_cadastro():
         "plataforma": "Mercado Livre",
         "store_id": "1",
         "store": "Loja",
+        "conta": "Loja",
+        "_conta": ("loja", "1"),
         "equipe": "",
         "bling_situation": None,
         "_cats": set(),

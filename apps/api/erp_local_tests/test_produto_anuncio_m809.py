@@ -111,6 +111,7 @@ def test_m809_the_copy_brings_every_account_of_the_register_with_its_integration
         "platform",
         "name",
         "integration_id",
+        "bling_store_id",  # M-970
         "archived",
     }
     assert "contas_cadastro" in listings.KINDS

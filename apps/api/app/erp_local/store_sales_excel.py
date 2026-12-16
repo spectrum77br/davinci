@@ -19,6 +19,7 @@ M-785 (11/12/2026): "Plataforma" is a column of its own, with the platform's nam
 Mercado Livre…), and "Conta" carries only the account's name, as on screen (before: "Shopee · conta"
 in one cell). M-786 took "Número" and "Rastreamento" off the screen, so it no longer asks for them;
 the keys stay here for a tab opened before the change.
+M-970 (16/12/2026): "Conta" is the name of Cadastros › Contas (the sale's `conta`), as on screen.
 """
 
 import io
@@ -205,7 +206,7 @@ def _cells(row, keys, situations, por_sku, chamados, catalogo, reembolsos):
         ),
         "previsao_entrega": lambda: row.get("previsao_entrega") or EMPTY,
         "plataforma": lambda: row["plataforma"] or EMPTY,
-        "conta": lambda: row["store"] or EMPTY,
+        "conta": lambda: row["conta"] or EMPTY,
         "pedido_marketplace": lambda: row["number"] or EMPTY,
         "produtos": lambda: per_item(lambda i: _times(i["quantidade"]) + descricao(i)),
         "sku": lambda: per_item(lambda i: _times(i["quantidade"]) + i["sku"] if i["sku"] else ""),
@@ -259,6 +260,7 @@ def workbook(db, body):
     reembolsos = _values(body.get("reembolsos"), "reembolso", MAX_MARKED * 2)
     wanted = store_sales_filtros.filters(body)
     built = store_sales_filtros.rows(db)
+    wanted = store_sales_filtros.contas_inteiras(wanted, built)
     visible = store_sales_filtros.scoped_rows(built["rows"], wanted["cerca"])
     if picked is None:
         chosen = [r for r in visible if store_sales_filtros.passes(r, wanted)]

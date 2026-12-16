@@ -394,6 +394,17 @@ function pvTakeOpcoes(d){
  const list=(v,old)=>Array.isArray(v)?v:old;
  pvOpcoes={plataformas:list(o.plataformas,pvOpcoes.plataformas),contas:list(o.contas,pvOpcoes.contas),equipes:list(o.equipes,pvOpcoes.equipes).map(String),
   situacoes:list(o.situacoes,pvOpcoes.situacoes),categorias:list(o.categorias,pvOpcoes.categorias).map(String),tags:list(o.tags,pvOpcoes.tags).map(String)};
+ pvContasJuntas();
+}
+// M-970 (16/12/2026, aprovada pelo dono): a coluna Conta, a dica, o filtro Contas e o Excel mostram o nome da conta no
+// Cadastros › Contas (`conta`, que o servidor acha); sem conta que case, e na lista de um servidor de antes, o `store`.
+const pvContaNome=s=>String(s.conta||s.store||'');
+// Duas lojas que dão a mesma conta são UMA opção do filtro (`lojas`), com o valor da primeira. Uma caixinha marcada pela
+// outra loja passa a ser a da opção: continua marcada no menu, filtrando (o ERP traz a conta inteira), e o Limpar a tira.
+function pvContasJuntas(){
+ const opcao=new Map();
+ for(const c of pvOpcoes.contas)for(const loja of Array.isArray(c.lojas)?c.lojas:[])opcao.set(`${c.channel}|${loja}`,`${c.channel}|${c.store_id}`);
+ if([...pvContas].some(v=>opcao.has(v)&&opcao.get(v)!==v))pvContas=new Set([...pvContas].map(v=>opcao.get(v)??v));
 }
 // Os nomes das situações: os da resposta (situations) por cima dos do state.
 const pvNames=()=>({...((state?.situations||{}).names||{}),...(storeSales?.situations||{})});
@@ -1442,7 +1453,7 @@ function pvCell(c,s,key){
   // M-785: só o símbolo, centralizado, com o nome da plataforma na dica; sem plataforma, "—".
   case 'plataforma':{const nome=pvPlataformaNome(s);return nome?`<td class="pv-plataforma" title="${esc(nome)}" data-pv-plataforma="${esc(s.channel||'')}">${pvPlataformaMarca(s)}</td>`:`<td class="pv-plataforma">${pvDash}</td>`;}
   // M-785: só o nome da conta (o símbolo foi para a coluna Plataforma); a dica segue "Plataforma · Conta".
-  case 'conta':return `<td title="${esc(`${pvPlataformaNome(s)} · ${s.store||''}`)}"><span class="pv-conta"><span class="pv-conta-nome">${esc(s.store||pvDash)}</span></span></td>`;
+  case 'conta':return `<td title="${esc(`${pvPlataformaNome(s)} · ${pvContaNome(s)}`)}"><span class="pv-conta"><span class="pv-conta-nome">${esc(pvContaNome(s)||pvDash)}</span></span></td>`; // M-970
   case 'produtos':return pvLines(s,pvProdutoText,{kitTip:'anuncio',cls:'desc-inteira'});
   case 'sku':return pvLines(s,i=>i.sku||pvDash,{cls:'pv-mono',kitTip:true});
   case 'qtd':return pvLines(s,i=>i.quantidade||pvDash,{kitTip:true});

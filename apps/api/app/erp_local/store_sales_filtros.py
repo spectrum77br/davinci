@@ -586,27 +586,53 @@ def _conta_names(platform, name):
     return keys
 
 
-def _contas_equipe(contas):
-    """The team by store code and by (platform, name). An active Conta comes before an archived
-    one; two Contas of the same kind with the same key and different teams give no team (None:
-    it is not guessed)."""
-    by_code, by_name = {}, {}
+def _contas_por(contas, campo):
+    """What the Contas say of `campo` ("team", "name"), by store code, by integration and by
+    (platform, name). An active Conta comes before an archived one; two Contas of the same kind
+    with the same key and different values give none (None: it is not guessed)."""
+    by_code, by_integration, by_name = {}, {}, {}
     for archived in (False, True):
-        codes, names = {}, {}
+        codes, integrations, names = {}, {}, {}
         for conta in contas:
-            team = str(conta.get("team") or "").strip()
-            if not team or bool(conta.get("archived")) != archived:
+            value = str(conta.get(campo) or "").strip()
+            if not value or bool(conta.get("archived")) != archived:
                 continue
             code = str(conta.get("bling_store_id") or "").strip()
             if code:
-                codes.setdefault(code, set()).add(team)
+                codes.setdefault(code, set()).add(value)
+            integration = str(conta.get("integration_id") or "").strip()
+            if integration:
+                integrations.setdefault(integration, set()).add(value)
             platform = _conta_platform(conta.get("platform"))
             for key in _conta_names(platform, conta.get("name")):
-                names.setdefault((platform, key), set()).add(team)
-        for found, seen in ((by_code, codes), (by_name, names)):
-            for key, teams in seen.items():
-                found.setdefault(key, next(iter(teams)) if len(teams) == 1 else None)
-    return {"codigo": by_code, "nome": by_name}
+                names.setdefault((platform, key), set()).add(value)
+        for found, seen in (
+            (by_code, codes),
+            (by_integration, integrations),
+            (by_name, names),
+        ):
+            for key, values in seen.items():
+                found.setdefault(key, next(iter(values)) if len(values) == 1 else None)
+    return {"codigo": by_code, "integracao": by_integration, "nome": by_name}
+
+
+def _contas_equipe(contas):
+    """The team of each Conta (M-759)."""
+    return _contas_por(contas, "team")
+
+
+def _na_conta(contas, channel, name, *, code="", integration=""):
+    """What the Conta of an account says (`contas` = _contas_por), or None: the Conta with this
+    store code; else the one linked to this integration; else platform + account name."""
+    found = contas["codigo"].get(code) or contas["integracao"].get(integration)
+    if found:
+        return found
+    platform = _conta_platform(channel)
+    for key in _conta_names(platform, name):
+        found = contas["nome"].get((platform, key))
+        if found:
+            return found
+    return None
 
 
 def _equipe(src, channel, store, name):
@@ -615,16 +641,33 @@ def _equipe(src, channel, store, name):
     team = src["teams"].get(store) or src["teams"].get(src["by_code"].get(store, ""))
     if team:
         return team
-    contas = src.get("contas") or {"codigo": {}, "nome": {}}
-    team = contas["codigo"].get(str(store or ""))
-    if team:
-        return team
-    platform = _conta_platform(channel)
-    for key in _conta_names(platform, name):
-        team = contas["nome"].get((platform, key))
-        if team:
-            return team
-    return None
+    return _na_conta(
+        src.get("contas") or _contas_por((), "team"), channel, name, code=str(store or "")
+    )
+
+
+# M-970 (16/12/2026): the name of the account is the one of Cadastros › Contas (account_name), no
+# longer the integration's or the store's ("Temu Eron" = the Conta "eron"). Found as the team is
+# (M-759), active and archived Contas, with one step more: the Integração column of the Conta. An
+# account the ERP reads is known by its integration, so its store code comes from DaVinci's stores
+# (`code_of`): it is how the Shopee "Atlas" (code 205468332) is the Conta "jlas". Only shown: the
+# `store` of the sale stays what it was.
+def _conta(src, channel, store, name):
+    """(the name shown, the key of the Conta). Without a Conta the name stays the one of before
+    and the key is the store's own: it never joins another store in the Contas menu."""
+    memo = src.setdefault("conta_memo", {})
+    key = (channel, store, name)
+    if key not in memo:
+        store = str(store or "")
+        found = _na_conta(
+            src.get("contas_nome") or _contas_por((), "name"),
+            channel,
+            name,
+            code=(src.get("code_of") or {}).get(store, store),
+            integration=src["by_code"].get(store, store),
+        )
+        memo[key] = (found, ("conta", found)) if found else (name, ("loja", store))
+    return memo[key]
 
 
 def _parsed(raw, before_raw, before):
@@ -676,7 +719,10 @@ def _sources(db, before=None):
         "display": _parsed(display_raw, before.get("display_raw", {}), before.get("display", {})),
         "teams": teams,
         "by_code": by_code,
+        "code_of": {integration: code for code, integration in by_code.items()},
         "contas": _contas_equipe(_reference(db, "contas_equipe")),
+        # M-970: the name of every Conta, also of the ones without a team.
+        "contas_nome": _contas_por(_reference(db, "contas_cadastro"), "name"),
         "plataformas": plataformas,
         # M-939: Cadastros › Venda › Equipe (the names; every order keeps the team's number).
         "equipes_cadastro": equipes_do_cadastro(db),
@@ -839,6 +885,9 @@ def _finish(row, src, lines, sale=None):
             sorted({_status_name(channel, s) for s in sale["raw_statuses"]} - {""})
         )
     row["equipe"] = _equipe(src, channel, store, row.get("store"))
+    # M-970: the name of Cadastros › Contas, for the column, the menu and the Excel. `store` (the
+    # name of before) stays for who already reads it.
+    row["conta"], row["_conta"] = _conta(src, channel, store, row.get("store"))
     # A copy: Bling's hourly copy (`source`) or a sale the ERP keeps as read from a copy (Bling's
     # or UpSeller's export, without `source` as always). The ERP does not read that account: the
     # screen offers no label, no tracking read and no change on it.
@@ -951,6 +1000,7 @@ def _direct_row(src, recipients, channel, store, sale, before):
         (channel, store, key) in src["labels"],
         tuple(src["objects"].get(key, ())),
         _equipe(src, channel, store, src["names"].get((channel, store), store)),
+        _conta(src, channel, store, src["names"].get((channel, store), store)),
         src["names"].get((channel, store), store),
         nome_da_plataforma(channel, src["plataformas"]),
         src["catalog"],
@@ -1120,6 +1170,7 @@ def _old_rows(db, src, have, before):
             (channel, store, number) in src["labels"],
             tuple(src["objects"].get(number, ())),
             _equipe(src, channel, store, name),
+            _conta(src, channel, store, name),
             nome_da_plataforma(channel, src["plataformas"]),
             src["catalog"],
             src["saidas"].get(str(live.get("number") or order[0])),
@@ -1171,20 +1222,23 @@ def _options(rows, situations, tags_envio=(), plataformas=()):
     M-758 (11/12/2026): as da Plataforma são as do cadastro Plataforma (`plataformas`, M-756), com o
     Nome do cadastro, também a que nenhum pedido tem; e a que aparece nos pedidos sem estar no
     cadastro (a Presencial, um canal novo), com o nome de hoje — nada some. A–Z; o valor é o
-    código."""
+    código.
+    M-970 (16/12/2026): as Contas têm o nome do Cadastros › Contas, e as lojas que dão a mesma conta
+    (a "fiore" e a "ML Fioree") são UMA opção, que filtra todas: `lojas` diz quais e `store_id` é a
+    primeira delas, sempre a mesma enquanto as lojas forem as mesmas (`contas_inteiras`)."""
     accounts, platforms, teams, found, cats, tags = {}, {}, set(), set(), set(), set()
     for row in rows:
         platforms[row["channel"]] = row["plataforma"]
         accounts.setdefault(
-            (row["channel"], row["store_id"]),
+            (row["channel"], row["_conta"]),
             {
                 "channel": row["channel"],
-                "store_id": row["store_id"],
-                "nome": row["store"],
+                "lojas": set(),
+                "nome": row["conta"],
                 "plataforma": row["plataforma"],
                 "equipe": row["equipe"],
             },
-        )
+        )["lojas"].add(row["store_id"])
         if row["equipe"]:
             teams.add(row["equipe"])
         if row["bling_situation"] is not None:
@@ -1193,6 +1247,9 @@ def _options(rows, situations, tags_envio=(), plataformas=()):
         tags.update(row["_tags"])
     for p in plataformas:
         platforms[p["codigo"]] = p["nome"]
+    for account in accounts.values():
+        account["lojas"] = sorted(account["lojas"])
+        account["store_id"] = account["lojas"][0]
     return {
         "plataformas": sorted(
             ({"id": k, "nome": v} for k, v in platforms.items()),
@@ -1531,6 +1588,20 @@ def filters(body):
     return f
 
 
+def contas_inteiras(f, built):
+    """M-970: in the Contas filter, one store of a Conta stands for all of them. The menu sends one
+    (`store_id`), and a tab opened before the change, or a filter already ticked, sends the one it
+    had: each brings the whole Conta, as the menu shows it."""
+    if not f["contas"]:
+        return f
+    whole = set(f["contas"])
+    for conta in built["options"]["contas"]:
+        stores = {(conta["channel"], store) for store in conta["lojas"]}
+        if stores & f["contas"]:
+            whole |= stores
+    return {**f, "contas": whole}
+
+
 def _fence(cerca):
     """09/12/2026 (Marco: Pedidos for the groups, Cadastros › Usuários grupos): the fence DaVinci
     puts around the list for someone who is not an administrator (services/pedidos_consulta): the
@@ -1836,6 +1907,7 @@ def lista(db, body=None):
     if offset < 0 or not 1 <= limit <= LIMIT_MAX:
         raise _fail("página")
     built = rows(db)
+    f = contas_inteiras(f, built)
     visible = scoped_rows(built["rows"], f["cerca"])
     counts = _counts(f)
     chosen, outside = _chosen(visible, f, counts)
@@ -1875,7 +1947,9 @@ def lista(db, body=None):
 def filtered(db, body=None):
     """Every row that passes the filters, in the order asked, without the page cut."""
     f = filters(body)
-    return _chosen(scoped_rows(rows(db)["rows"], f["cerca"]), f)[0]
+    built = rows(db)
+    f = contas_inteiras(f, built)
+    return _chosen(scoped_rows(built["rows"], f["cerca"]), f)[0]
 
 
 def old_listing(db, query="", offset=0, limit=50, situation=None):
