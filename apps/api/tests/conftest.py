@@ -838,6 +838,19 @@ async def _make_user(
     return u
 
 
+@pytest_asyncio.fixture
+async def equipe_4(db: AsyncSession) -> int:
+    """Uma equipe NOVA no cadastro, a 104/4 "Equipe 4" (as três de hoje já vêm do `_wipe`), sem
+    nenhuma leitura guardada: só quem lê o cadastro a conhece."""
+    from app.services import equipes as _equipes
+
+    await db.execute(text("INSERT INTO equipes (id, numero, nome) VALUES (104, 4, 'Equipe 4')"))
+    await db.execute(text("SELECT setval('equipes_numero_seq', 4)"))
+    await db.commit()
+    _equipes._ultima = None
+    return 104
+
+
 @pytest.fixture
 def make_user(db: AsyncSession):
     async def _f(**kwargs) -> User:

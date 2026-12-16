@@ -38,6 +38,7 @@ from app.models import (
 from app.models.pricing import StoreInfo
 from app.routers import atendimento as rota
 from app.security.cipher import encrypt_json
+from app.services import equipes as equipes_svc
 from app.services.atendimento import manual, respostas_prontas
 
 URL = "/api/atendimento"
@@ -211,6 +212,88 @@ async def test_as_equipes_do_formulario(client, auth_as, gente):
         assert (e["todas"], e["minhas"]) == (False, []), quem
 
 
+# ── A equipe é a do cadastro (M-925, 15/12/2026) ─────────────────────────────
+
+
+def _esquece():
+    """Ninguém leu o cadastro ainda neste processo: cada porta tem de ler sozinha."""
+    equipes_svc._ultima = None
+
+
+async def test_a_equipe_nova_do_cadastro_cria_edita_desativa_e_apaga(
+    client, auth_as, db, make_user, gente, antiga, equipe_4
+):
+    quarta = await _pessoa(db, make_user, [equipe_4])
+    auth_as(quarta)
+    _esquece()  # a trava da caixa (`_so_admin`) roda antes da rota
+    r = await client.post(f"{URL}/modelos", json={"titulo": "Q", "texto": "q"})
+    assert r.status_code == 201, r.text
+    dela = r.json()
+    assert (dela["equipe"], dela["equipe_nome"], dela["pode_editar"]) == (104, "Equipe 4", True)
+    _esquece()
+    r = await client.patch(f"{URL}/modelos/{dela['id']}", json={"texto": "q2"})
+    assert (r.status_code, r.json()["texto"]) == (200, "q2")
+    _esquece()
+    r = await _na_equipe(client, auth_as, quarta, antiga.id, ativo=False)
+    assert (r.status_code, r.json()["desativada_equipes"]) == (200, ["Equipe 4"])
+    _esquece()
+    vistas = await _lista(client, auth_as, quarta)
+    assert set(vistas) == {"Obrigado", "Q"} and vistas["Q"]["pode_editar"] is True
+    # As outras equipes e quem tem só código solto não veem a dela; o admin vê.
+    for quem in ("londres", "sem_equipe", "cairo"):
+        assert set(await _lista(client, auth_as, gente[quem])) == {"Obrigado"}, quem
+    assert (await _lista(client, auth_as, gente["dono"]))["Q"]["equipe_nome"] == "Equipe 4"
+    # O admin escolhe a equipe nova; a que não está no cadastro continua recusada.
+    auth_as(gente["dono"])
+    _esquece()
+    r = await client.post(f"{URL}/modelos", json={"titulo": "Q2", "texto": "q", "equipe": 104})
+    assert (r.status_code, r.json()["equipe_nome"]) == (201, "Equipe 4")
+    for fora in (7, 201, 105):
+        r = await client.post(f"{URL}/modelos", json={"titulo": "X", "texto": "x", "equipe": fora})
+        assert (r.status_code, r.json()["detail"]["code"]) == (422, "equipe_invalida"), fora
+    # Quem só tem código solto continua só lendo.
+    auth_as(gente["cairo"])
+    r = await client.post(f"{URL}/modelos", json={"titulo": "X", "texto": "x"})
+    assert r.status_code == 403, r.text
+    auth_as(quarta)
+    _esquece()
+    assert (await client.delete(f"{URL}/modelos/{dela['id']}")).status_code == 204
+
+
+async def test_as_equipes_vem_em_ordem_do_nome_com_o_numero_pelo_valor(
+    client, auth_as, db, make_user, gente, antiga, equipe_4
+):
+    for codigo, nome in ((101, "Equipe 10"), (102, "equipe 2"), (103, "África")):
+        await db.execute(
+            text("UPDATE equipes SET nome = :nome WHERE id = :id"), {"id": codigo, "nome": nome}
+        )
+    await db.commit()
+    _esquece()
+    auth_as(gente["dono"])
+    r = await client.get(f"{URL}/modelos/equipes")
+    assert r.status_code == 200, r.text
+    assert r.json()["equipes"] == [
+        {"numero": 103, "nome": "África"},
+        {"numero": 102, "nome": "equipe 2"},
+        {"numero": 104, "nome": "Equipe 4"},
+        {"numero": 101, "nome": "Equipe 10"},
+    ]
+    quarta = await _pessoa(db, make_user, [equipe_4, 201])
+    auth_as(quarta)
+    _esquece()
+    assert (await client.get(f"{URL}/modelos/equipes")).json()["minhas"] == [104]
+    marrocos = await _pessoa(db, make_user, [103])
+    for quem in (gente["londres"], gente["israel"], quarta, marrocos):
+        r = await _na_equipe(client, auth_as, quem, antiga.id, ativo=False)
+        assert r.status_code == 200, r.text
+    assert (await _lista(client, auth_as, gente["dono"]))["Obrigado"]["desativada_equipes"] == [
+        "África",
+        "equipe 2",
+        "Equipe 4",
+        "Equipe 10",
+    ]
+
+
 # ── Cada equipe desativa as padrão só para ela (05/11/2026) ──────────────────
 
 
@@ -370,6 +453,35 @@ async def test_equipes_da_loja_pela_ficha(db, make_user):
     await db.commit()
     assert await respostas_prontas.equipes_da_loja(db, kia.id) == {102}
     assert await respostas_prontas.equipes_da_loja(db, vortan.id) == {103}
+
+
+async def test_a_loja_da_equipe_nova_usa_as_respostas_dela(db, make_user, equipe_4):
+    """M-925: o agente (`equipes_da_loja`) lê o cadastro; o código que não é de equipe, não."""
+    dono = await make_user()
+    ids = []
+    for nome, codigo in (("kia", equipe_4), ("vortan", 201)):
+        i = Integration(
+            user_id=dono.id,
+            platform=IntegrationPlatform.SHOPEE,
+            name=nome,
+            credentials=encrypt_json({"access_token": "t"}),
+        )
+        db.add(i)
+        await db.flush()
+        db.add(
+            StoreInfo(
+                user_id=dono.id,
+                platform="shopee",
+                account_name=nome,
+                integration_id=i.id,
+                sales_team=codigo,
+            )
+        )
+        ids.append(i.id)
+    await db.commit()
+    _esquece()
+    assert await respostas_prontas.equipes_da_loja(db, ids[0]) == {104}
+    assert await respostas_prontas.equipes_da_loja(db, ids[1]) == set()
 
 
 # ── A migration 0443: as que já existem ficam para todos ─────────────────────

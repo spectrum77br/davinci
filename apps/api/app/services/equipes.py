@@ -126,3 +126,21 @@ def numero_da_equipe(sales_team: int | None) -> int | None:
     """O código (101, 102, 103…) → o número da equipe; código que não é de equipe (201, 10001) ou
     None → None."""
     return NUMERO_DA_EQUIPE_DE_VENDAS.get(sales_team) if sales_team is not None else None
+
+
+# ------------------------------------------------------------------ quem lê o cadastro (Prévia 165)
+
+
+def codigos_das_equipes(equipes=None) -> list[int]:
+    """Os códigos (101, 102…) das equipes do cadastro, na ordem dele. Sem `equipes`, a última
+    leitura deste processo (ou a reserva): quem decide por aqui chama `equipes_do_cadastro` antes."""
+    lista = equipes if equipes is not None else (_ultima or RESERVA_EQUIPES)
+    return [e["id"] for e in lista]
+
+
+def e_codigo_de_equipe(codigo: object) -> bool:
+    """O código é de uma equipe do cadastro? 201 e 10001 (`users.sales_teams`) são códigos soltos
+    de acesso, não equipe (M-925)."""
+    return (
+        isinstance(codigo, int) and not isinstance(codigo, bool) and codigo in codigos_das_equipes()
+    )

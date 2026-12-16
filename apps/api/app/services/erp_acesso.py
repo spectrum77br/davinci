@@ -153,17 +153,16 @@ def ve_anuncios(user: User) -> bool:
 # 11/12/2026 (Marco, sobre o Alterar, o Incluir e o Tirar produto do painel do pedido: "só admin e
 # as equipes podem alterar, fazer essas coisas que botamos tudo em Produtos ... as 3 de vendas"):
 # mexe nos produtos do pedido o administrador que abre o Pedidos inteiro (`liberado`) e quem é de
-# uma das três equipes de venda (`users.sales_teams` com 101 Londres, 102 Israel ou 103 Marrocos,
-# `deps/team_scope.NOMES_EQUIPES`) e lê os pedidos (`ve_pedidos`). Ninguém mais: o pessoal do
+# uma equipe de venda (`users.sales_teams` com o código de uma equipe de Cadastros › Venda ›
+# Equipe) e lê os pedidos (`ve_pedidos`). Ninguém mais: o pessoal do
 # estoque e dos armazéns continua só consultando. Para a equipe o painel abre só com a venda, os
 # produtos e as alterações (routers/pedidos_consulta, GET /resumo), dentro da cerca dela.
 def das_equipes_de_venda(user: User) -> bool:
-    from app.deps.team_scope import NOMES_EQUIPES
+    """M-925 (15/12/2026): pela última leitura do cadastro das equipes (a equipe nova vale como as
+    de antes). Quem confere um acesso chama `equipes_do_cadastro` antes."""
+    from app.services.equipes import e_codigo_de_equipe
 
-    return any(
-        isinstance(n, int) and not isinstance(n, bool) and n in NOMES_EQUIPES
-        for n in (getattr(user, "sales_teams", None) or [])
-    )
+    return any(e_codigo_de_equipe(n) for n in (getattr(user, "sales_teams", None) or []))
 
 
 def altera_produtos_do_pedido(user: User | None) -> bool:

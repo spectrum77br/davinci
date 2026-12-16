@@ -4,11 +4,11 @@ O Eduardo: "em métricas ... por equipe e não mais por loja; traz as %; faz o a
 por dia trazer uma análise geral; deixa a tela mais simples; abrindo o select, as lojas
 todas e as %".
 
-EQUIPE = a divisão da planilha "Separação de contas" (Vendedor 1 = Londres, 2 = Israel,
-3 = Marrocos): a pessoa de cada equipe de vendas (`users.sales_teams` 101/102/103,
-`team_scope.NOMES_EQUIPES`) e as lojas dela em `atendimento_lojas_pessoa`, montadas pelo mesmo
-escopo das telas (`escopo.escopo_do_atendimento`). Quem não é de uma das três (o login da
-empresa com as lojas todas, 16/11/2026) não é equipe. Por loja e por equipe, no período:
+EQUIPE = a da CONTA (M-925, 15/12/2026): a Equipe dela em Cadastros › Contas
+(`store_info.sales_team`), pela régua da cerca (`alertas_cerca.equipes_das_integracoes`), com o
+Nome de Cadastros › Venda › Equipe. Conta sem equipe fica em "sem equipe". Antes valia a pessoa
+de cada equipe e as lojas dela (`atendimento_lojas_pessoa`): essa divisão (`equipes`) segue só
+na régua do envio sozinho (`regua.lojas_da_equipe`). Por loja e por equipe, no período:
 
 - APROVAÇÃO DA IA: das decisões da equipe sobre o rascunho (o juiz, `juiz_edicao`: igual ou
   só forma = acerto; conteúdo ou outra ação = erro; só saudação fica fora), quantas foram
@@ -332,34 +332,49 @@ class Equipe:
 
 
 async def equipes(session: AsyncSession) -> list[Equipe]:
-    """As equipes do atendimento — Londres, Israel e Marrocos (`users.sales_teams`) — e as
-    integrações das lojas das pessoas delas (`atendimento_lojas_pessoa`), na ordem do número.
+    """As equipes do atendimento PELA PESSOA (`users.sales_teams`) e as integrações das lojas das
+    pessoas delas (`atendimento_lojas_pessoa`), na ordem do número. Só para a régua do envio
+    sozinho (`regua.lojas_da_equipe`): a tela das Métricas conta pela conta (M-925, `resumo`).
 
     16/11/2026: a tela mostrava o login "cairo sa" (as 165 lojas, sem equipe de vendas) como
-    equipe. Só é equipe quem é de uma das três; duas pessoas da mesma equipe somam as lojas.
+    equipe. Só é equipe quem é de uma do cadastro (lido aqui: roda no robô); duas pessoas da
+    mesma equipe somam as lojas.
     """
-    from app.deps.team_scope import NOMES_EQUIPES
     from app.models import User
     from app.models.atendimento_lojas_pessoa import AtendimentoLojaPessoa
     from app.services.atendimento import escopo
     from app.services.equipes import equipes_do_cadastro
 
-    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
+    nomes = {e["id"]: e["nome"] for e in await equipes_do_cadastro(session)}
     ids = (await session.scalars(select(AtendimentoLojaPessoa.user_id).distinct())).all()
     por_numero: dict[int, Equipe] = {}
     for user in (await session.scalars(select(User).where(User.id.in_(ids)))).all():
-        numeros = [n for n in (getattr(user, "sales_teams", None) or []) if n in NOMES_EQUIPES]
+        numeros = [n for n in (getattr(user, "sales_teams", None) or []) if n in nomes]
         if not numeros:
             continue  # sem equipe de vendas (o login da empresa) não é equipe
         scope = await escopo.escopo_do_atendimento(session, user)
         if scope.unrestricted:
             continue  # admin com lojas marcadas não é equipe
         numero = min(numeros)
-        equipe = por_numero.setdefault(
-            numero, Equipe(user.id, NOMES_EQUIPES[numero], numero=numero)
-        )
+        equipe = por_numero.setdefault(numero, Equipe(user.id, nomes[numero], numero=numero))
         equipe.integration_ids |= set(scope.integration_ids)
     return [por_numero[n] for n in sorted(por_numero)]
+
+
+async def equipes_das_contas(session: AsyncSession) -> list[tuple[str, set[UUID]]]:
+    """(Nome, integrações) de cada equipe do cadastro que tem conta, A–Z pelo Nome (M-925): a
+    Equipe da conta em Cadastros › Contas, pela régua da cerca. Cada conta é de uma só."""
+    from app.services.alertas_cerca import equipes_das_integracoes
+    from app.services.equipes import equipes_do_cadastro
+
+    das_contas: dict[int, set[UUID]] = defaultdict(set)
+    for integ, codigo in (await equipes_das_integracoes(session)).items():
+        das_contas[codigo].add(integ)
+    return [
+        (e["nome"], das_contas[e["id"]])
+        for e in await equipes_do_cadastro(session)
+        if e["id"] in das_contas
+    ]
 
 
 async def numeros_por_loja(
@@ -456,6 +471,7 @@ async def resumo(
     so_agente_auto: bool = False,
 ) -> dict:
     """As equipes (com as % somadas das lojas delas), "sem equipe" e as lojas todas, no período.
+    A equipe é a da conta (`equipes_das_contas`, M-925), A–Z pelo Nome.
 
     `turnos` = os de `routers.atendimento._turnos_das_lojas` no mesmo período (o tempo de
     resposta; sem eles, nada de tempo); `nomes_das_lojas` = o nome de hoje de cada loja (o da
@@ -469,6 +485,7 @@ async def resumo(
     Métricas liga; a análise do dia segue com as lojas todas (sem ele, o retorno de sempre).
     """
     from app.models import Integration
+    from app.services.equipes import chave_da_equipe
 
     agora = agora or datetime.now(UTC)
     desde = desde or agora - timedelta(days=dias)
@@ -492,11 +509,8 @@ async def resumo(
             del por_loja[i]
             if i is not None:
                 contas_fora += 1
-    times = await equipes(session)
-    dono: dict[UUID, str] = {}
-    for t in times:
-        for i in t.integration_ids:
-            dono.setdefault(i, t.nome)
+    times = await equipes_das_contas(session)
+    dono: dict[UUID, str] = {i: nome for nome, dela in times for i in dela}
     ids = [i for i in por_loja if i is not None]
     nomes = {
         i: (n, p)
@@ -522,17 +536,25 @@ async def resumo(
                 **n.para_json(),
             }
         )
-    lojas.sort(key=lambda x: (x["equipe"] or "~", -(x["respostas"] or 0), -(x["decisoes"] or 0)))
+    # Pelo Nome da equipe (Equipe 2 antes da Equipe 10), sem equipe no fim.
+    lojas.sort(
+        key=lambda x: (
+            x["equipe"] is None,
+            chave_da_equipe(x["equipe"] or ""),
+            -(x["respostas"] or 0),
+            -(x["decisoes"] or 0),
+        )
+    )
     total = Numeros()
     saida_times = []
-    for t in times:
+    for nome_dela, contas in times:
         soma = Numeros()
-        for i in t.integration_ids:
+        for i in contas:
             if i in por_loja:
                 soma.somar(por_loja[i])
         # Com o filtro, as lojas da equipe são só as que a tela conta.
-        dela = t.integration_ids if no_auto is None else t.integration_ids & no_auto
-        saida_times.append({"equipe": t.nome, "lojas": len(dela), **soma.para_json()})
+        dela = contas if no_auto is None else contas & no_auto
+        saida_times.append({"equipe": nome_dela, "lojas": len(dela), **soma.para_json()})
     sem = Numeros()
     sem_lojas = 0
     for i, n in por_loja.items():

@@ -143,7 +143,7 @@ from app import worker_pool
 from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import require_active_user, require_permission
-from app.deps.team_scope import NOMES_EQUIPES, TeamScope, nome_da_equipe
+from app.deps.team_scope import TeamScope, nome_da_equipe
 from app.models import (
     AtendimentoAvaliacao,
     AtendimentoCanal,
@@ -333,7 +333,7 @@ from app.services.atendimento.constantes import (
 )
 from app.services.atendimento.enviar import EnvioRecusado
 from app.services.atendimento.escopo import escopo_do_atendimento
-from app.services.equipes import equipes_do_cadastro
+from app.services.equipes import chave_da_equipe, equipes_do_cadastro
 from app.services.mail_atendimento import administracao as mail_admin
 from app.services.mail_atendimento import barra_lojas as mail_barra
 from app.services.mail_atendimento import rotear as mail_rotear
@@ -519,8 +519,11 @@ async def _so_admin(
         return user
     if _quem_responde_passa(request) and acesso.pode_responder(user):
         return user
-    if _da_equipe_passa(request) and _de_equipe(user):
-        return user
+    if _da_equipe_passa(request):
+        # A trava roda antes da rota: lê o cadastro das equipes numa sessão própria (M-925).
+        await equipes_do_cadastro()
+        if _de_equipe(user):
+            return user
     raise HTTPException(status.HTTP_403_FORBIDDEN, detail=SO_LEITURA)
 
 
@@ -6081,7 +6084,7 @@ def _modelo_out(m: AtendimentoModelo, user: User, desativadas: Collection[int] =
         equipe_nome=nome_da_equipe(m.equipe) if m.equipe is not None else None,
         pode_editar=_pode_editar_pronta(user, m),
         desativada_na_equipe=bool(minhas) and minhas <= equipes_off,
-        desativada_equipes=[nome_da_equipe(n) for n in sorted(visiveis)],
+        desativada_equipes=sorted((nome_da_equipe(n) for n in visiveis), key=chave_da_equipe),
         pode_desativar=m.equipe is None and m.ativo and _de_equipe(user),
     )
 
@@ -6131,13 +6134,16 @@ async def listar_modelos(
 
 @router.get("/modelos/equipes", response_model=ModelosEquipesOut)
 async def equipes_dos_modelos(
+    session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(_view)],
 ) -> ModelosEquipesOut:
-    """As equipes do formulário e do filtro da aba (e o que a pessoa pode criar)."""
+    """As equipes do formulário e do filtro da aba (e o que a pessoa pode criar): as do
+    cadastro, A–Z pelo Nome (M-925)."""
+    cadastro = await equipes_do_cadastro(session)
     todas = _mexe_em_todas(user)
     minhas = [] if todas else sorted(respostas_prontas.equipes_do_usuario(user))
     return ModelosEquipesOut(
-        equipes=[EquipeModelo(numero=n, nome=nome) for n, nome in sorted(NOMES_EQUIPES.items())],
+        equipes=[EquipeModelo(numero=e["id"], nome=e["nome"]) for e in cadastro],
         minhas=minhas,
         todas=todas,
     )
@@ -6226,6 +6232,7 @@ async def ativar_modelo_na_equipe(
     m = await session.get(AtendimentoModelo, modelo_id)
     if m is None:
         raise HTTPException(404, detail={"code": "modelo_nao_encontrado"})
+    await equipes_do_cadastro(session)
     minhas = respostas_prontas.equipes_do_usuario(user)
     if m.equipe is not None:
         if not respostas_prontas.ve_todas(user) and m.equipe not in minhas:
@@ -6250,6 +6257,7 @@ async def apagar_modelo(
     m = await session.get(AtendimentoModelo, modelo_id)
     if m is None:
         raise HTTPException(404, detail={"code": "modelo_nao_encontrado"})
+    await equipes_do_cadastro(session)
     _conferir_equipe_da_pronta(user, m)
     await session.delete(m)
     await session.commit()
