@@ -4,7 +4,8 @@ import { limparSessaoValuation } from '~/composables/useAcessoValuation'
 export type AuthUser = {
   id: string
   open_id: string
-  email: string
+  // null: a pessoa incluída só com o nome (M-950).
+  email: string | null
   name: string | null
   role: 'admin' | 'user'
   status: 'pending' | 'active' | 'suspended'
@@ -91,14 +92,14 @@ export const useAuthStore = defineStore('auth', {
       this.fetched = true
     },
 
-    async login(email: string, password: string) {
+    async login(nome: string, senha: string) {
       const r = await $fetch<{
         user: AuthUser
         requires_approval: boolean
       }>(`/api/auth/login`, {
         method: 'POST',
         credentials: 'include',
-        body: { email, password },
+        body: { nome, senha },
       })
       this.user = r.user
       await this.recarregarDepoisDoLogin()

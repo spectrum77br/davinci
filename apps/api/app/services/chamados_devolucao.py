@@ -566,7 +566,8 @@ async def _email_operador(session: AsyncSession) -> str:
     if env:
         return env
     for cond in (User.role == UserRole.ADMIN, None):
-        q = select(User.email).order_by(User.created_at).limit(1)
+        # Quem entra só pelo nome não tem e-mail (M-950): procura o próximo.
+        q = select(User.email).where(User.email.is_not(None)).order_by(User.created_at).limit(1)
         if cond is not None:
             q = q.where(cond)
         email = (await session.execute(q)).scalar_one_or_none()

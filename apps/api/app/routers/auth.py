@@ -6,14 +6,14 @@ import structlog
 from arq.connections import ArqRedis
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import AliasChoices, BaseModel, EmailStr, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.celulares import acesso as celulares_acesso
 from app.config import get_settings
 from app.db import get_session
-from app.deps.auth import get_current_user
+from app.deps.auth import get_current_user, require_active_user
 from app.models import AuthCode, HistoricoAcesso, User, UserRole, UserStatus
 from app.security.jwt import issue_session_token
 from app.security.otp import (
@@ -24,7 +24,13 @@ from app.security.otp import (
     verify_code,
 )
 from app.security.password import dummy_verify, verify_password
-from app.services import acesso_colunas, erp_acesso, sistema_mudancas
+from app.services import (
+    acesso_colunas,
+    erp_acesso,
+    nome_usuario,
+    senha_trava,
+    sistema_mudancas,
+)
 from app.services.app_uranyx import acesso as app_uranyx_acesso
 from app.services.atendimento import acesso as atendimento_acesso
 from app.services.equipes import equipes_do_cadastro
@@ -56,14 +62,24 @@ class VerifyOtpBody(BaseModel):
 
 
 class LoginBody(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=1, max_length=128)
+    """{nome, senha}. O corpo de antes ({email, password}) continua aceito na transição: uma aba
+    aberta antes da publicação ainda o manda (M-950)."""
+
+    nome: str = Field(max_length=255, validation_alias=AliasChoices("nome", "email"))
+    senha: str = Field(
+        min_length=1, max_length=128, validation_alias=AliasChoices("senha", "password")
+    )
+
+
+class TrocarSenhaBody(BaseModel):
+    senha_atual: str = Field(min_length=1, max_length=128)
+    senha_nova: str = Field(max_length=128)
 
 
 class UserOut(BaseModel):
     id: str
     open_id: str
-    email: str
+    email: str | None
     name: str | None
     role: str
     status: str
@@ -278,6 +294,17 @@ async def verify_otp(
     )
 
 
+async def _limite_por_hora(chave: str, limite: int) -> None:
+    try:
+        await sliding_window_check(key=chave, limit=limite, window_seconds=3600)
+    except RateLimitError as e:
+        raise senha_trava.muitas_tentativas(e.retry_after) from None
+
+
+def _senha_errada() -> HTTPException:
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail={"code": "invalid_credentials"})
+
+
 @router.post("/login", response_model=VerifyOtpResp)
 async def login_password(
     body: LoginBody,
@@ -285,46 +312,48 @@ async def login_password(
     resp: Response,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> VerifyOtpResp:
-    """Login por e-mail + senha (definida pelo admin). Erros são genéricos
+    """Login por nome + senha (definida pelo admin). Erros são genéricos
     (`invalid_credentials`) e o caminho de usuário inexistente roda um
-    bcrypt decoy — nada vaza quais e-mails existem. O OTP (POST /request +
-    /verify) continua disponível como recuperação."""
-    email = body.email.lower().strip()
+    bcrypt decoy — nada vaza quais nomes existem. O OTP (POST /request +
+    /verify) continua disponível como recuperação.
+
+    M-950: na transição o mesmo campo aceita o e-mail (services/nome_usuario).
+
+    M-948: a trava das tentativas é por pessoa e fica no banco
+    (services/senha_trava); quem não existe passa pela mesma contagem, no Redis."""
     ip = _client_ip(req)
 
-    try:
-        if ip:
-            await sliding_window_check(
-                key=f"login:rl:ip:{ip}",
-                limit=_settings.login_rate_per_ip,
-                window_seconds=3600,
-            )
-        await sliding_window_check(
-            key=f"login:rl:email:{email}",
-            limit=_settings.login_rate_per_email,
-            window_seconds=3600,
+    if ip:
+        await _limite_por_hora(f"login:rl:ip:{ip}", _settings.login_rate_per_ip)
+
+    user = await nome_usuario.achar(session, body.nome, aceita_email=_settings.login_aceita_email)
+
+    if user is None:
+        digitado = nome_usuario.arrumar(body.nome).lower()
+        await senha_trava.barrar_nome_desconhecido(digitado)
+        await _limite_por_hora(
+            f"login:rl:{senha_trava.chave_do_nome(digitado)}", _settings.login_rate_per_pessoa
         )
-    except RateLimitError as e:
-        resp.headers["Retry-After"] = str(e.retry_after)
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={"code": "rate_limited", "retry_after": e.retry_after},
-        ) from None
-
-    user_res = await session.execute(select(User).where(User.email == email))
-    user = user_res.scalar_one_or_none()
-
-    if user is None or user.password_hash is None:
         # Spend the same bcrypt cost as a real verify (anti-enumeration).
         dummy_verify()
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, detail={"code": "invalid_credentials"}
-        )
+        await senha_trava.nome_desconhecido(digitado)
+        raise _senha_errada()
 
-    if not verify_password(body.password, user.password_hash):
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, detail={"code": "invalid_credentials"}
-        )
+    trava = await senha_trava.segurar(session, user)
+    senha_trava.barrar(trava)
+    await _limite_por_hora(f"login:rl:pessoa:{user.id}", _settings.login_rate_per_pessoa)
+
+    if user.password_hash is None:
+        dummy_verify()
+        certa = False
+    else:
+        certa = verify_password(body.senha, user.password_hash)
+    if not certa:
+        await senha_trava.errou(session, trava, user)
+        # O 5º erro já responde com os 15 minutos, e o 10º com o acesso travado.
+        senha_trava.barrar(trava)
+        raise _senha_errada()
+    senha_trava.acertou(trava)
 
     if user.status == UserStatus.SUSPENDED:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "suspended"})
@@ -336,7 +365,12 @@ async def login_password(
     token, exp, _jti = issue_session_token(sub=user.open_id, role=user.role.value)
     _set_session_cookie(resp, token, exp)
 
-    logger.info("password_login", email=email, role=user.role.value, status=user.status.value)
+    logger.info(
+        "password_login",
+        user_id=str(user.id),
+        role=user.role.value,
+        status=user.status.value,
+    )
 
     return VerifyOtpResp(
         user=UserOut(
@@ -351,6 +385,34 @@ async def login_password(
         ),
         requires_approval=user.status == UserStatus.PENDING,
     )
+
+
+@router.post("/senha", status_code=status.HTTP_204_NO_CONTENT)
+async def trocar_senha(
+    body: TrocarSenhaBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> None:
+    """A pessoa troca a própria senha (M-951). A regra da nova e a contagem dos erros da atual são
+    as de services/senha_trava. Quem foi travado e tem a sessão aberta se destrava por aqui; os 15
+    minutos valem. Nenhuma sessão cai."""
+    senha_trava.conferir_senha_nova(body.senha_nova)
+    if body.senha_nova == body.senha_atual:
+        raise HTTPException(
+            422, detail={"code": "senha_igual", "mensagem": "A nova senha é igual à atual."}
+        )
+
+    trava = await senha_trava.segurar(session, user)
+    senha_trava.barrar(trava, olhar_travado=False)
+    if user.password_hash is None or not verify_password(body.senha_atual, user.password_hash):
+        await senha_trava.errou(session, trava, user)
+        senha_trava.barrar(trava, olhar_travado=False)
+        raise HTTPException(
+            422, detail={"code": "senha_atual_errada", "mensagem": "Senha atual errada."}
+        )
+    await senha_trava.por_senha(session, user, body.senha_nova)
+    await session.commit()
+    logger.info("senha_trocada", user_id=str(user.id))
 
 
 @router.post("/resend")

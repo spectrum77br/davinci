@@ -67,12 +67,15 @@ class Settings(BaseSettings):
     otp_prefix_len: int = 4
     otp_code_len: int = 8
 
-    # Login por senha. min_length é o piso aceito ao DEFINIR uma senha
-    # (admin). Os rate limits do login (por hora) protegem contra
-    # brute-force — mais folgados que o OTP porque não disparam e-mail.
-    password_min_length: int = 8
+    # Login por senha. Os rate limits do login (por hora) protegem contra
+    # brute-force — mais folgados que o OTP porque não disparam e-mail. A regra
+    # da senha nova (4 números) e a trava por pessoa ficam em
+    # services/senha_trava.py (M-948).
     login_rate_per_ip: int = 20
-    login_rate_per_email: int = 8
+    login_rate_per_pessoa: int = 8
+    # A pessoa entra pelo nome (M-950). Na transição o mesmo campo aceita o e-mail, e o corpo de
+    # antes ({email, password}) também. Desligar só com o ok do dono.
+    login_aceita_email: bool = True
 
     log_level: str = "info"
     sentry_dsn: str = ""

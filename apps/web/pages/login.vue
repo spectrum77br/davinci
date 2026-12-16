@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ShieldCheck, Loader2, Lock } from 'lucide-vue-next'
+import { fraseMuitasTentativas } from '~/lib/senha'
 
 definePageMeta({ layout: false })
 
@@ -9,9 +10,11 @@ const config = useRuntimeConfig()
 const siteKey = (config.public as any)?.turnstile?.siteKey as string | undefined
 const turnstileEnabled = computed(() => Boolean(siteKey))
 
-// 'password' = login padrão (e-mail + senha).
-// 'otp-email' / 'otp-code' = recuperação por código no e-mail ("Esqueci minha senha").
+// 'password' = login padrão: o nome da pessoa e a senha (M-950). O `nome` ainda aceita o e-mail
+// enquanto o servidor deixar (LOGIN_ACEITA_EMAIL).
+// 'otp-email' / 'otp-code' = o código no e-mail, a saída do administrador que perdeu a senha.
 const step = ref<'password' | 'otp-email' | 'otp-code'>('password')
+const nome = ref('')
 const email = ref('')
 const password = ref('')
 const code = ref('')
@@ -19,6 +22,8 @@ const turnstileToken = ref('')
 const prefix = ref('')
 const expiresAt = ref<Date | null>(null)
 const error = ref<string | null>(null)
+// Quanto falta (em segundos) quando o servidor responde "muitas tentativas".
+const espera = ref<number | null>(null)
 const loading = ref(false)
 const resendCooldown = ref(0)
 
@@ -36,6 +41,11 @@ function startCooldown(s = 30) {
   }, 1000)
 }
 
+function mostrarErro(e: any) {
+  espera.value = e?.data?.detail?.retry_after ?? null
+  error.value = e?.data?.detail?.code || e?.message || 'erro'
+}
+
 function goToNext(requiresApproval: boolean) {
   const next = (route.query.next as string) || (requiresApproval ? '/pending-approval' : '/')
   return navigateTo(next)
@@ -45,10 +55,10 @@ async function submitPassword() {
   error.value = null
   loading.value = true
   try {
-    const r = await auth.login(email.value.trim().toLowerCase(), password.value)
+    const r = await auth.login(nome.value.trim(), password.value)
     await goToNext(r.requires_approval)
   } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+    mostrarErro(e)
   } finally {
     loading.value = false
   }
@@ -68,7 +78,7 @@ async function submitEmail() {
     step.value = 'otp-code'
     startCooldown(30)
   } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+    mostrarErro(e)
   } finally {
     loading.value = false
   }
@@ -81,7 +91,7 @@ async function submitCode() {
     const r = await auth.verifyOtp(email.value.trim().toLowerCase(), code.value.trim().toUpperCase())
     await goToNext(r.requires_approval)
   } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+    mostrarErro(e)
   } finally {
     loading.value = false
   }
@@ -96,7 +106,7 @@ async function resend() {
     expiresAt.value = new Date(r.expires_at)
     startCooldown(30)
   } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+    mostrarErro(e)
   }
 }
 
@@ -123,11 +133,12 @@ const remaining = computed(() => {
 
 const errorLabel = computed(() => {
   const map: Record<string, string> = {
-    invalid_credentials: 'E-mail ou senha incorretos.',
+    invalid_credentials: 'Nome ou senha incorretos.',
     turnstile_required: 'Confirme que você não é um robô.',
     turnstile_failed: 'Verificação anti-bot falhou. Recarregue.',
     invalid_email: 'E-mail inválido.',
-    rate_limited: 'Muitas tentativas. Aguarde antes de tentar novamente.',
+    rate_limited: fraseMuitasTentativas(espera.value),
+    acesso_travado: 'Acesso travado. Procure um administrador.',
     code_invalid: 'Código incorreto.',
     code_not_found: 'Código não encontrado ou expirado. Peça um novo.',
     nonce_mismatch: 'Sessão divergente. Reabra o login no mesmo navegador.',
@@ -150,7 +161,7 @@ const errorLabel = computed(() => {
         <CardTitle v-else-if="step === 'otp-email'" class="text-xl">Entrar por código</CardTitle>
         <CardTitle v-else class="text-xl">Confirme o código</CardTitle>
         <CardDescription>
-          <template v-if="step === 'password'">Acesse com seu e-mail e senha.</template>
+          <template v-if="step === 'password'">Acesse com seu nome e senha.</template>
           <template v-else-if="step === 'otp-email'">Enviamos um código de acesso ao seu e-mail.</template>
           <template v-else>Olhe sua caixa de entrada.</template>
         </CardDescription>
@@ -160,15 +171,18 @@ const errorLabel = computed(() => {
         <!-- Login por senha (padrão) -->
         <form v-if="step === 'password'" class="space-y-4" @submit.prevent="submitPassword">
           <div class="space-y-2">
-            <Label for="email">E-mail</Label>
+            <Label for="nome">Nome</Label>
             <Input
-              id="email"
-              v-model="email"
-              type="email"
+              id="nome"
+              v-model="nome"
+              type="text"
               required
               autofocus
               autocomplete="username"
-              placeholder="voce@empresa.com"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder="seu nome no DaVinci"
             />
           </div>
           <div class="space-y-2">

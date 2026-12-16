@@ -411,6 +411,7 @@ from app.models.threema_envio import (
     ThreemaGrupo,
     ThreemaGrupoMembro,
 )
+from app.models.senha_trava import SenhaTrava
 from app.models.user import User
 from app.models.user_settings import UserSettings
 
@@ -753,6 +754,7 @@ __all__ = [
     "ReembolsoVirada",
     "Refund",
     "Segment",
+    "SenhaTrava",
     "STATUS_EM_VOO",
     "SituacaoBling",
     "StockCheck",

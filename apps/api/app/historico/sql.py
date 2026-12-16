@@ -197,7 +197,10 @@ EXCLUIDAS = re.compile(
     # Os pedidos que formaram a comissão de um mês (0664, M-955): mais de mil linhas por equipe a
     # cada lançamento; a foto (`comissao_pagamentos`) e a conta a pagar continuam COM o gatilho. E a
     # contagem diária das Pendências, escrita pelo robô.
-    r"|comissao_(pagamento_pedidos|pendencias)$)"
+    r"|comissao_(pagamento_pedidos|pendencias)$"
+    # A trava das tentativas de senha (0666, M-948): escrita pela máquina a cada tentativa. A senha
+    # nova posta pelo administrador já aparece pela própria pessoa (`users`).
+    r"|senha_travas$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )

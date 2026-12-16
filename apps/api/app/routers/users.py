@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -27,7 +27,7 @@ from app.schemas.users import (
     _normalize_sales_teams,
 )
 from app.security.password import hash_password
-from app.services import acesso_grupos, threema
+from app.services import acesso_grupos, nome_usuario, senha_trava, threema
 from app.services import imobilizado as imobilizado_svc
 from app.services.equipes import conferir_equipes
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
@@ -249,30 +249,31 @@ async def create_user(
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
 ) -> UserOut:
-    email = body.email.lower().strip()
-    open_id = f"email:{email}"
-
-    exists = await session.execute(select(User).where(User.email == email))
-    if exists.scalar_one_or_none():
-        raise HTTPException(409, detail={"code": "email_exists"})
+    nome = await nome_usuario.conferir(session, body.name)
+    novo_id = uuid4()
+    # Sem e-mail (M-950): a identidade é interna, nunca um e-mail inventado.
+    email, open_id = None, f"usuario:{novo_id}"
+    if body.email:
+        email = body.email.lower().strip()
+        open_id = f"email:{email}"
+        exists = await session.execute(select(User).where(User.email == email))
+        if exists.scalar_one_or_none():
+            raise HTTPException(409, detail={"code": "email_exists"})
 
     perms = (body.permissions or Permissions.from_jsonb({})).to_jsonb()
 
     password_hash = None
     if body.password is not None:
-        if len(body.password) < _settings.password_min_length:
-            raise HTTPException(
-                400,
-                detail={"code": "password_too_short", "min": _settings.password_min_length},
-            )
+        senha_trava.conferir_senha_nova(body.password)
         password_hash = hash_password(body.password)
 
     sales_teams = _normalize_sales_teams(body.sales_teams)
     await conferir_equipes(session, numero=body.commercial_team, codigos=sales_teams)
     u = User(
+        id=novo_id,
         open_id=open_id,
         email=email,
-        name=body.name,
+        name=nome,
         password_hash=password_hash,
         tuta=body.tuta,
         upseller=body.upseller,
@@ -290,7 +291,7 @@ async def create_user(
         permissions=perms,
     )
     session.add(u)
-    await session.commit()
+    await nome_usuario.gravar(session)
     await session.refresh(u)
     logger.info("user_created", id=str(u.id), email=u.email)
     return _to_out(u)
@@ -328,6 +329,8 @@ async def patch_user(
         data["video_trava_tags"] = await _tags_de_envio(
             session, data["video_trava_tags"], u.video_trava_tags
         )
+    if "name" in data:
+        data["name"] = await nome_usuario.conferir(session, data["name"], menos=u.id)
 
     if "email" in data and data["email"]:
         new_email = data["email"].lower().strip()
@@ -393,7 +396,7 @@ async def patch_user(
     if "video_trava_tags" in data:
         u.video_trava_tags = data["video_trava_tags"]
 
-    await session.commit()
+    await nome_usuario.gravar(session)
     await session.refresh(u)
     return await _saida(session, u)
 
@@ -503,12 +506,10 @@ async def set_user_password(
 ) -> None:
     """Admin define ou reseta a senha de um usuário. Senha em claro nunca
     é logada/retornada. Um admin não pode mexer na senha de OUTRO admin
-    (só na própria) — mesma regra de patch_permissions."""
-    if len(body.password) < _settings.password_min_length:
-        raise HTTPException(
-            400,
-            detail={"code": "password_too_short", "min": _settings.password_min_length},
-        )
+    (só na própria) — mesma regra de patch_permissions.
+
+    M-948: a senha nova tem 4 números (services/senha_trava) e destrava a pessoa."""
+    senha_trava.conferir_senha_nova(body.password)
 
     res = await session.execute(select(User).where(User.id == user_id))
     u = res.scalar_one_or_none()
@@ -518,7 +519,7 @@ async def set_user_password(
     if u.role == UserRole.ADMIN and u.id != admin.id:
         raise HTTPException(403, detail={"code": "cannot_set_admin_password"})
 
-    u.password_hash = hash_password(body.password)
+    await senha_trava.por_senha(session, u, body.password)
     await session.commit()
     logger.info("user_password_set", id=str(u.id), by=str(admin.id))
     return None

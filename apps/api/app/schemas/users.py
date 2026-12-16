@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.schemas.permissions import Permissions
 
@@ -64,7 +64,7 @@ class GrupoDoUsuario(BaseModel):
 class UserOut(BaseModel):
     id: str
     open_id: str
-    email: EmailStr
+    email: EmailStr | None
     name: str | None = None
     role: str
     status: str
@@ -102,10 +102,13 @@ class UserListOut(BaseModel):
 
 
 class UserCreate(BaseModel):
-    email: EmailStr
+    # Opcional desde a M-950: a pessoa entra pelo nome, que é obrigatório e não repete
+    # (services/nome_usuario, conferido no router).
+    email: EmailStr | None = None
     name: str | None = None
     # Senha inicial opcional. Se omitida, o usuário entra por OTP até um
-    # admin definir uma senha. Validada contra password_min_length no router.
+    # admin definir uma senha. A regra dos 4 números (services/senha_trava) é
+    # conferida no router.
     password: str | None = Field(default=None, max_length=128)
     tuta: str | None = None
     upseller: str | None = None
@@ -119,6 +122,11 @@ class UserCreate(BaseModel):
     marketing_teams: list[str] | None = None
     video_trava_tags: list[str] | None = None
     permissions: Permissions | None = None
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email_vazio(cls, v: object) -> object:
+        return None if isinstance(v, str) and not v.strip() else v
 
 
 class PasswordSet(BaseModel):

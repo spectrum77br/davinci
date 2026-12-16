@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, HelpCircle, LogOut, Menu } from 'lucide-vue-next'
+import { Bell, HelpCircle, Menu } from 'lucide-vue-next'
 
 defineProps<{ mobileMenuOpen?: boolean }>()
 const emit = defineEmits<{ (e: 'toggle-menu'): void }>()
@@ -24,11 +24,6 @@ if (import.meta.client && auth.user) {
 // M-235/M-236 (02/12/2026): saiu a lua/sol, que punha `dark` no <html> e guardava `theme` só
 // no navegador. O tema agora é da conta (useTema): a engrenagem ao lado do sino escolhe a cor
 // e o "Tema do menu"; no Noite o layout põe `dark` só nesta barra e no menu lateral.
-
-async function logout() {
-  await auth.logout()
-  await navigateTo('/login')
-}
 </script>
 
 <template>
@@ -81,21 +76,8 @@ async function logout() {
 
       <div class="hidden lg:block mx-2 h-6 w-px bg-border" />
 
-      <div v-if="auth.user" class="hidden sm:flex items-center gap-2 pr-1">
-        <!-- Inicial na cor do tema (M-236): fundo --primary, letra --tema-texto (clara no Noite). O
-             fundo fica nos 10% de antes, não nos 12% do pedido: em Azul e Dia nada muda (M-235). -->
-        <div class="size-8 rounded-full bg-primary/10 text-primary grid place-items-center text-[12px] font-semibold">
-          {{ (auth.user.name || auth.user.email)[0]?.toUpperCase() }}
-        </div>
-        <div class="hidden lg:block leading-tight">
-          <div class="text-[13px] font-medium">{{ auth.user.name || auth.user.email.split('@')[0] }}</div>
-          <div class="text-[11px] text-muted-foreground">{{ auth.user.role }}</div>
-        </div>
-      </div>
-
-      <Button v-if="auth.user" size="sm" variant="ghost" class="h-11 w-11 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Sair da conta" @click="logout">
-        <LogOut class="size-4" />
-      </Button>
+      <!-- A inicial, o nome e o papel: abre Sair | Trocar senha (M-951). -->
+      <AppConta />
     </div>
   </header>
 </template>
