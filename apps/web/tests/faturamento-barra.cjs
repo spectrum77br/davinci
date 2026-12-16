@@ -313,8 +313,8 @@ async function principal() {
   assert.match(contas, /placeholder="Buscar conta…"/)
   assert.deepEqual(caixas(contas, 'conta').map(([v]) => v), ['forpaper', 'mega', 'sem cadastro (999)', 'vita'])
   const equipes = menu(html, 'equipes')
-  assert.deepEqual(caixas(equipes, 'equipe'), [['101', true], ['102', true], ['103', true]])
-  assert.match(texto(equipes), /^Marcar todas\s*·\s*Limpar 1 2 3$/, 'só o número da equipe')
+  assert.deepEqual(caixas(equipes, 'equipe'), [['102', true], ['101', true], ['103', true]])
+  assert.match(texto(equipes), /^Marcar todas\s*·\s*Limpar Israel Londres Marrocos$/, 'o nome que o servidor manda, em A–Z (M-934)')
   const periodo = menu(html, 'periodo')
   assert.deepEqual([...periodo.matchAll(/data-campo="(periodo-[a-z]+)"/g)].map((m) => m[1]),
     ['periodo-mes', 'periodo-personalizado', 'periodo-de', 'periodo-ate'])
@@ -336,11 +336,11 @@ async function principal() {
   assert.match(html, /<td class="px-2 py-1 text-xs text-center tabular-nums">R\$/, 'R$ no centro')
   assert.doesNotMatch(html, /class="border border-border px-|text-right|hover:bg-accent/, 'sem linha vertical, sem à direita, sem o hover próprio')
   const [mega, forpaper, vita, orfa] = linhas(html)
-  assert.deepEqual(mega, ['mega', 'Shopee', '2', 'Celular Eletro', '316', brl(340373.63), brl(1077.13), '5', brl(8430.57), '2,48%', '25,2%'],
+  assert.deepEqual(mega, ['mega', 'Shopee', 'Israel', 'Celular Eletro', '316', brl(340373.63), brl(1077.13), '5', brl(8430.57), '2,48%', '25,2%'],
     'o exemplo do pedido (Tipo em Celular, Eletro, Mala); % Investimento = investimento ÷ faturamento, 2 casas')
   // M-756: a coluna Plataforma com o nome do cadastro (ml = "ML").
-  assert.deepEqual(forpaper, ['forpaper', 'ML', '3', 'Mala', '10', brl(1000), brl(100), '2', `${brl(150)}*`, '15,00%', '-5,0%'])
-  assert.deepEqual(vita, ['vita', 'ML', '1', '—', '0', brl(0), brl(0), '—', brl(0), '—', '—'],
+  assert.deepEqual(forpaper, ['forpaper', 'ML', 'Marrocos', 'Mala', '10', brl(1000), brl(100), '2', `${brl(150)}*`, '15,00%', '-5,0%'])
+  assert.deepEqual(vita, ['vita', 'ML', 'Londres', '—', '0', brl(0), brl(0), '—', brl(0), '—', '—'],
     'conta fora da grade: "—"; investimento zero é dado (R$ 0,00), mas % sem faturamento é "—"')
   assert.deepEqual(orfa, ['Sem cadastro (999)', '—', '—', '—', '1', brl(20), brl(20), '—', '—', '—', '50,0%'])
   // M-36: o balão de cada conta — "Afiliados R$ X + Ads R$ Y" e, embaixo,
@@ -572,7 +572,7 @@ async function principal() {
   html = await adm.html()
   assert.match(html, /team_not_allowed/)
   assert.doesNotMatch(html, /<tfoot|data-linha-faturamento/, 'o erro limpa a tabela')
-  assert.deepEqual(caixas(menu(html, 'equipes'), 'equipe').map(([v]) => v), ['101', '102', '103'], 'os filtros ficam com as opções')
+  assert.deepEqual(caixas(menu(html, 'equipes'), 'equipe').map(([v]) => v), ['102', '101', '103'], 'os filtros ficam com as opções')
   adm.falha.faturamento = null
   await adm.state.load()
   assert.doesNotMatch(await adm.html(), /team_not_allowed/)
@@ -592,6 +592,20 @@ async function principal() {
   assert.equal(linhas(html)[0][7], '5')
   assert.deepEqual(caixas(menu(html, 'equipes'), 'equipe'), [['102', true]], 'só as equipes que o servidor manda')
   assert.equal(rodape(html).length, 8, "o Total sem a célula da Margem")
+  // M-934: os nomes com o número pelo valor (Equipe 2 antes de Equipe 10); código que não veio na lista
+  // é "—", nunca o código cru. O nome não quebra em duas linhas.
+  {
+    const p = await pagina({ role: 'admin', permissoes: {}, resposta: { ...RESPOSTA, teams: [110, 102],
+      equipes: [{ numero: 110, nome: 'Equipe 10' }, { numero: 102, nome: 'Equipe 2' }],
+      itens: RESPOSTA.itens.map((it) => ({ ...it, equipe: it.loja === 'vita' ? 110 : it.equipe })) } })
+    const h = await p.html()
+    assert.deepEqual(caixas(menu(h, 'equipes'), 'equipe'), [['102', true], ['110', true]])
+    assert.match(texto(menu(h, 'equipes')), /Limpar Equipe 2 Equipe 10$/)
+    assert.deepEqual(linhas(h).map((l) => [l[0], l[2]]),
+      [['mega', 'Equipe 2'], ['forpaper', '—'], ['vita', 'Equipe 10'], ['Sem cadastro (999)', '—']])
+    assert.match(h, /<td class="px-2 py-1 text-xs text-center whitespace-nowrap">Equipe 2<\/td>/)
+    assert.match(h, /leading-\[14px\]" title="A equipe de vendas da conta, como na aba Contas\.">Equipe<\/th>/)
+  }
   // Só Faturamento (sem a Tabela de Preços): não lê a grade; Pendências "—".
   const soFat = await pagina({ role: 'user', permissoes: { faturamento: { view: true } }, resposta: semMargem(RESPOSTA) })
   await soFat.state.carregarPendencias()
