@@ -72,7 +72,8 @@ class LoginBody(BaseModel):
 
 
 class TrocarSenhaBody(BaseModel):
-    senha_atual: str = Field(min_length=1, max_length=128)
+    # Sem ela só na telinha da senha nova (16/12/2026), para quem ainda tem a de antes.
+    senha_atual: str | None = Field(default=None, min_length=1, max_length=128)
     senha_nova: str = Field(max_length=128)
 
 
@@ -398,7 +399,10 @@ async def trocar_senha(
 ) -> None:
     """A pessoa troca a própria senha (M-951). A regra da nova e a contagem dos erros da atual são
     as de services/senha_trava. Quem foi travado e tem a sessão aberta se destrava por aqui; os 15
-    minutos valem, e são 20 tentativas por dia. Nenhuma sessão cai."""
+    minutos valem, e são 20 tentativas por dia. Nenhuma sessão cai.
+
+    Quem é chamado pela telinha (`pedir_senha_nova`) põe só a nova, uma vez (Eduardo, 16/12/2026:
+    "tire o negocio de colocar a senha antiga"): ele acabou de entrar. Depois, volta a atual."""
     if user.password_hash is None:
         # Entrou pelo código do e-mail e nunca teve senha: não é erro de senha, não conta.
         raise HTTPException(
@@ -415,11 +419,20 @@ async def trocar_senha(
         )
 
     trava = await senha_trava.segurar(session, user)
-    senha_trava.barrar(trava, olhar_travado=False)
+    # Lido depois da espera: duas abas ao mesmo tempo não trocam duas vezes sem a atual.
+    so_a_nova = body.senha_atual is None and senha_trava.pedir_senha_nova(user)
+    if not so_a_nova:
+        if body.senha_atual is None:
+            raise HTTPException(
+                422, detail={"code": "falta_senha_atual", "mensagem": "Digite a senha atual."}
+            )
+        senha_trava.barrar(trava, olhar_travado=False)
     await _limite_por_hora(
         senha_trava.chave_das_trocas(user.id), senha_trava.TROCAS_NO_DIA, horas=24
     )
-    if user.password_hash is None or not verify_password(body.senha_atual, user.password_hash):
+    if not so_a_nova and (
+        user.password_hash is None or not verify_password(body.senha_atual, user.password_hash)
+    ):
         await senha_trava.errou(session, trava, user)
         senha_trava.barrar(trava, olhar_travado=False)
         raise HTTPException(

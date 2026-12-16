@@ -184,10 +184,11 @@ async function principal() {
     return { tela, auth, pedidos, avisos, idas, fechou: () => fechou }
   }
   {
-    let errada = true
-    const t = await telinha({ ...harry, pedir_senha_nova: true }, {
-      responder: () => { if (errada) throw recusa({ code: 'senha_atual_errada', mensagem: 'Senha atual errada.' }); return null },
-    })
+    let erro = { code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' }
+    const t = await telinha({ ...harry, pedir_senha_nova: true }, { responder: () => { if (erro) throw recusa(erro); return null } })
+    // Só a senha nova, uma vez, com os números à vista (Eduardo, 16/12).
+    assert.deepEqual([...window.document.querySelectorAll('[data-trocar-senha] [data-campo]')].map((c) => [c.dataset.campo, c.type]), [['nova', 'text']])
+    assert.equal(window.document.activeElement, t.tela.um('[data-campo=nova]'))
     assert.equal(t.tela.um('h2').textContent, 'Escolha sua senha nova')
     assert.equal(t.tela.um('[data-aviso]').textContent.trim(), 'Agora a senha do DaVinci tem 4 números. Seu usuário continua o mesmo: harry potter.')
     assert.doesNotMatch(window.document.body.innerHTML, /segredo/, 'nunca o e-mail')
@@ -196,13 +197,25 @@ async function principal() {
     await t.tela.tecla(t.tela.um('[data-campo=nova]'), 'Escape')
     await t.tela.clicar('[data-trocar-senha]')
     assert.equal(t.fechou(), 0)
-    await preencher(t.tela, 'outra', '4827', '4827')
+    await t.tela.digitar('[data-campo=nova]', '48')
     await t.tela.enviar()
-    assert.deepEqual([erros(), t.fechou(), t.auth.user.pedir_senha_nova], [{ atual: 'Senha atual errada.' }, 0, true])
-    errada = false
-    await t.tela.digitar('[data-campo=atual]', 'senha-de-hoje')
+    assert.equal(t.pedidos.length, 0, 'faltam números: nem pede')
+    assert.deepEqual(Object.keys(erros()), ['nova'])
+    for (const [e, campo, frase] of [
+      [erro, 'nova', /Senha fácil demais/],
+      [{ code: 'rate_limited', retry_after: 600 }, 'nova', /10 min/],
+      [{ code: 'falta_senha_atual', mensagem: 'x' }, 'geral', /Sua senha já foi trocada\. Atualize a página\./],
+    ]) {
+      erro = e
+      await t.tela.digitar('[data-campo=nova]', '4827')
+      await t.tela.enviar()
+      assert.deepEqual(Object.keys(erros()), [campo])
+      assert.match(erros()[campo], frase)
+      assert.deepEqual([t.fechou(), t.auth.user.pedir_senha_nova], [0, true])
+    }
+    erro = null
     await t.tela.enviar()
-    assert.deepEqual(t.pedidos.at(-1), { url: '/api/auth/senha', metodo: 'POST', body: { senha_atual: 'senha-de-hoje', senha_nova: '4827' } })
+    assert.deepEqual(t.pedidos.at(-1), { url: '/api/auth/senha', metodo: 'POST', body: { senha_nova: '4827' } })
     assert.deepEqual([t.fechou(), t.auth.user.pedir_senha_nova, t.avisos], [1, false, ['Senha trocada.']])
     t.tela.desmontar()
   }
