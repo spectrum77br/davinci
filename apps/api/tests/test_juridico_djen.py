@@ -108,7 +108,7 @@ async def test_buscar_no_diario_pelo_navegador_lanca_uma_vez(client, editor):
     r = await client.post("/api/juridico/leituras", json={"processos": 1, "publicacoes": 4, "novas": 3})
     assert r.status_code == 200
     diario = (await client.get("/api/juridico/processos")).json()["diario"]
-    assert diario["navegador"]["novas"] == 3 and diario["navegador"]["por"] == (editor.name or editor.email)
+    assert diario["navegador"]["novas"] == 3 and diario["navegador"]["por"] == "—"
 
 
 @pytest.mark.asyncio

@@ -2043,7 +2043,7 @@ function imprimirRelatorio() {
 // sempre todos os pedaços têm a mesma tag. NÃO replica a lógica
 // completa do backend (que considera SKUs sem dot etc); é uma
 // aproximação suficiente pro contador visual.
-const _TAG_SUFFIXES = new Set(['ci', 'pi', 'ra', 'sa', 'sp', 'us', 'cd'])
+const _TAG_SUFFIXES = new Set(['ci', 'dv', 'pi', 'ra', 'sa', 'sp', 'us', 'cd'])
 function extractPedidoTag(sku: string | null): string {
   if (!sku) return 'outros'
   const firstPiece = sku.split('+')[0].toLowerCase().trim()
@@ -2059,7 +2059,7 @@ function extractPedidoTag(sku: string | null): string {
 
 // Breakdown por tag (com base em pedidosFiltered, então respeita
 // busca + filtros). Ordem fixa pra o display ficar estável.
-const _TAG_DISPLAY_ORDER = ['sa', 'ci', 'pi', 'ra', 'sp', 'us', 'cd', 'fake', 'mala', 'outros']
+const _TAG_DISPLAY_ORDER = ['sa', 'ci', 'dv', 'pi', 'ra', 'sp', 'us', 'cd', 'fake', 'mala', 'outros']
 const pedidosCountByTag = computed(() => {
   const counts: Record<string, number> = {}
   for (const p of pedidosFiltered.value) {

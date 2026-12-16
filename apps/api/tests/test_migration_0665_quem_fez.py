@@ -71,6 +71,7 @@ def test_a_lista_bate_com_o_model_e_nenhuma_coluna_de_quem_fez_ficou_de_fora():
         ("historico_evento", "ator_nome"),  # o Histórico lê o nome pelo id (M-953)
         ("chamado_propostas", "por_onde"),  # o caminho da proposta
         ("nf_faturador", "usuario"),  # o login da ferramenta
+        ("garantia_log", "user_nome"),  # só aceita linha nova: o gatilho recusa o UPDATE
     }
     nome_de_quem_fez = re.compile(
         r"(_por|^por|_por_nome|_por_anterior|^ator_nome|^autor_nome|^user_nome|^usuario_nome)$"

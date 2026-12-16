@@ -56,6 +56,7 @@ const LIBERADOS: Record<string, string> = {
   manutencao: 'as peças da Manutenção',
   devolucao: 'os pedidos da Devolução',
   conferencia: 'os envios da Conferência',
+  comissao: 'os meses da Comissão',
 }
 export function avisoLibera(contas: Pick<Conta, 'origem'>[]): string {
   const partes = Object.keys(LIBERADOS).filter((o) => contas.some((c) => c.origem === o)).map((o) => LIBERADOS[o])

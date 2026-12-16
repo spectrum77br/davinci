@@ -507,7 +507,8 @@ def a_cobrir(nomes: list[str]) -> list[str]:
 # como estão: tirar delas muda o Histórico de outra tela e precisa do OK do dono, item a item.
 _TIRAR_GATILHO = re.compile(
     r"^(conciliacao_rateio(s|_origens|_partes)|prioridade_regras_registro|conferencia_dia"
-    r"|bancos)$"
+    # M-955: um worker de antes, subindo com a 0664 já no banco, poria o gatilho nas duas.
+    r"|comissao_pagamento_pedidos|comissao_pendencias|bancos)$"
 )
 
 

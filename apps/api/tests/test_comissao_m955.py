@@ -395,6 +395,29 @@ async def test_mes_lancado_nao_lanca_de_novo(client, db, cena):
     assert await _contas(db) == 1
 
 
+async def test_a_loja_que_trocou_de_equipe_nao_e_paga_as_duas(client, db, cena):
+    """A Equipe 1 lançou dezembro com a loja alfa; a alfa passa para a Equipe 2: as mesmas vendas
+    não entram na comissão dela."""
+    conta = (await _paga(client, 101))[0]["conta_id"]
+    await db.execute(
+        update(StoreInfo).where(StoreInfo.id == cena.lojas["alfa"]).values(sales_team=102)
+    )
+    await db.commit()
+    visto = (await _mes(client))[102]["a_pagar"]
+    assert visto == 8.14  # 800,00 + 1.234,56 da alfa
+    r = await _lancar(client, {102: visto})
+    detalhe = r.json()["detail"]
+    assert (r.status_code, detalhe["code"]) == (409, "loja_de_outra_equipe")
+    assert detalhe["message"] == (
+        "As vendas de dez/26 da conta alfa já entraram na comissão da Equipe 1. Para lançar com a"
+        " Equipe 2, exclua primeiro a conta da Equipe 1 em Financeiro › Contas."
+    )
+    assert await _contas(db) == 1
+    # Sem a conta da Equipe 1, a Equipe 2 lança.
+    assert (await client.delete(f"/api/financeiro/contas/pagar/{conta}")).status_code in (200, 204)
+    await _paga(client, 102)
+
+
 async def test_dois_lancamentos_ao_mesmo_tempo_dao_uma_conta_so(client, db, cena):
     """Dois administradores (chaves diferentes) e o clique duplo (a mesma chave), de verdade em
     paralelo."""
