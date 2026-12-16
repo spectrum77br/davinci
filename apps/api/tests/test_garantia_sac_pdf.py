@@ -48,13 +48,14 @@ def _caso(**trocas):
     return pdf.CasoDoPdf(**{**padrao, **trocas})
 
 
-def _email(texto, *, dia=10, enviado=False, anexos=(), formulario=False):
+def _email(texto, *, dia=10, enviado=False, anexos=(), formulario=False, terceiro=None):
     return SimpleNamespace(
         recebido_em=datetime(2026, 12, dia, 12, 30, tzinfo=UTC),
         direcao="sent" if enviado else "inbound",
         texto=texto,
         anexos=[SimpleNamespace(nome=n) for n in anexos],
         formulario=formulario,
+        terceiro=terceiro,
     )
 
 
@@ -117,10 +118,25 @@ def test_quadro_vazio_e_fechado():
 
 @pytest.mark.parametrize(
     "nome,curto",
-    [("Ivan de Souza", "Ivan S."), ("  Ivan ", "Ivan"), ("", "—"), (None, "—"), ("a b", "a B.")],
+    [
+        ("Ivan de Souza", "Ivan S."),
+        ("  Ivan ", "Ivan"),
+        ("", "—"),
+        (None, "—"),
+        ("a b", "a B."),
+        # O apelido da loja não é sobrenome, nem cortado sem o ")".
+        ("Maria da Nota (maria_n)", "Maria N."),
+        ("Maria da Nota (maria", "Maria N."),
+        ("Maria (maria n)", "Maria"),
+    ],
 )
 def test_nome_curto(nome, curto):
     assert pdf.nome_curto(nome) == curto
+
+
+def test_o_apelido_da_loja_nao_sai_no_quadro():
+    campos = {**CAMPOS, "nome": "Maria da Nota (maria_n)"}
+    assert "Cliente Maria N. Produto" in _corrido(_gerar(caso=_caso(campos=campos)))
 
 
 @pytest.mark.parametrize(
@@ -179,6 +195,24 @@ def test_emails_na_ordem_com_sentido_e_anexos():
     assert -1 not in lugares, em_ordem[lugares.index(-1)]
     assert lugares == sorted(lugares)
     assert pdf.SEM_EMAILS not in texto
+
+
+def test_email_de_terceiro_leva_o_endereco_no_lugar_de_cliente():
+    """O recado ao técnico e a resposta dele não são conversa com o cliente."""
+    tecnico = {"terceiro": "tecnico@example.com"}
+    texto = _corrido(
+        _gerar(
+            emails=[
+                _email("Faça o orçamento.", dia=10, enviado=True, **tecnico),
+                _email("A placa está oxidada.", dia=11, **tecnico),
+                _email("E o meu aparelho?", dia=12),
+            ]
+        )
+    )
+    assert "· SAC → tecnico@example.com Faça o orçamento." in texto
+    assert "· tecnico@example.com → SAC A placa está oxidada." in texto
+    assert "· Cliente → SAC E o meu aparelho?" in texto
+    assert texto.count("Cliente →") == 1 and "→ Cliente" not in texto
 
 
 def test_texto_comprido_sai_inteiro_com_cabecalho_em_todas_as_paginas():
@@ -348,6 +382,41 @@ def test_formulario_de_outro_caso_no_texto_sai_sem_o_comprador():
         assert fica in texto, fica
     for fora in ("529", "Maria", "maria", "98888", "13400", "Flores", "Centro", "Piracicaba"):
         assert fora not in texto, fora
+
+
+def test_sem_comprador_tira_so_o_bloco_do_formulario_citado():
+    """Na tela, para quem não vê o CPF: o formulário inteiro, citado com ">" e cortado."""
+    cru = _formulario()
+    citado = "\n".join(f"> {linha}" for linha in cru.splitlines())
+    cortado = "\n".join(citado.splitlines()[:11]) + "\n> […]"
+    sem_comeco = (
+        "> Telefone/WhatsApp(19) 98888-7777\n> CEP13400-000\n> Endereço completoRua das Flores"
+    )
+    for texto in (cru, citado, cortado, sem_comeco):
+        saida = pdf.sem_comprador(texto)
+        assert pdf.SEM_COMPRADOR in saida
+        for fora in ("529", "Maria", "maria@", "98888", "13400", "Flores", "Piracicaba"):
+            assert fora not in saida, (fora, saida)
+    assert pdf.sem_comprador(citado).splitlines()[4:6] == [
+        "> [dados do comprador] ",
+        "> 2. Dados da compra",
+    ]
+    assert "Número do pedido261001ABCD1234" in pdf.sem_comprador(cru)
+    # Quem escreve os próprios dados, sem o formulário, é lido inteiro.
+    solto = "Nome completo: Ivan. CPF 1. Moro na Rua das Flores, 10, telefone (19) 98888-7777."
+    assert pdf.sem_comprador(solto) == solto
+
+
+def test_o_que_o_cliente_escreve_no_meio_dos_dados_fica():
+    """O SAC pede os dados e ele responde em lista, com o defeito no meio: não é o formulário."""
+    lista = (
+        "Nome completo: Maria da Nota\nCPF: 529.982.247-25\nDefeito: parou de ligar no carro\n"
+        "Local da compra: Shopee"
+    )
+    assert pdf.sem_comprador(lista) == lista
+    assert "Defeito: parou de ligar no carro" in pdf.limpador({})(lista)
+    colado = "CPF529.982.247-25 e o aparelho não liga desde ontem"
+    assert pdf.sem_comprador(colado) == "[dados do comprador] e o aparelho não liga desde ontem"
 
 
 def test_rotulo_colado_no_dado_nao_escapa():

@@ -1894,7 +1894,7 @@ async def vincular_sac(
     # é só do cliente do formulário — não vai para o histórico de uma garantia
     # (revisão de 06/11/2026; a tela mostra a frase).
     conv = await session.get(AtendimentoConversa, caso.conversa_id)
-    if conv is not None and _com_outra_pessoa_no_sac(conv):
+    if conv is not None and garantia_emails.com_outra_pessoa_no_sac(conv):
         raise _erro(409, "sac_outra_pessoa")
     if caso.garantia_id is not None:
         # M-738: o Custo sai da linha do Reembolso da venda de antes (o Prejuízo vai a zero).
@@ -2180,7 +2180,7 @@ async def emails_do_sac(
     conversa do caso, 403. Só leitura."""
     caso = await _caso_dos_emails(session, sac_id, user)
     response.headers["Cache-Control"] = "private, no-store"
-    itens = await garantia_emails.do_cliente(session, caso, user)
+    itens = await garantia_emails.do_cliente(session, caso, user, ve_cpf=_ve_cpf(user))
     return GarantiaEmailsOut(
         itens=[GarantiaEmailOut.model_validate(i, from_attributes=True) for i in itens],
         total=len(itens),
@@ -2198,7 +2198,7 @@ async def email_do_sac(
     """M-899: um e-mail do caso inteiro (com a citação), só texto. O acesso é o
     de `/emails`; o que não é do caso, ou a pessoa não vê, é 404. Só leitura."""
     caso = await _caso_dos_emails(session, sac_id, user)
-    email = await garantia_emails.um_do_caso(session, user, caso, message_id)
+    email = await garantia_emails.um_do_caso(session, user, caso, message_id, ve_cpf=_ve_cpf(user))
     if email is None:
         raise _erro(404, "email_nao_encontrado")
     response.headers["Cache-Control"] = "private, no-store"
@@ -2350,6 +2350,10 @@ async def pdf_do_sac(
             nota_fiscal=g.nf_numero,
         )
     protocolo = caso.protocolo
+    # Os e-mails como vieram: quem tira o dado pessoal é o `limpador` do PDF.
+    emails = (
+        await garantia_emails.do_cliente(session, caso, user, ve_cpf=True) if com_historico else ()
+    )
     # O PyMuPDF não roda em duas threads: aqui mesmo, como no PDF das certificações.
     pdf = garantia_sac_pdf.montar(
         partes,
@@ -2361,7 +2365,7 @@ async def pdf_do_sac(
             venda=venda,
         ),
         await _marca_do_pdf(session, protocolo),
-        emails=await garantia_emails.do_cliente(session, caso, user) if com_historico else (),
+        emails=emails,
         laudo=laudo,
         agente=garantia_laudo.linha_do_agente(caso.laudo_gerado_em),
     )
@@ -2499,7 +2503,8 @@ async def _fatos_do_laudo(
             da_venda = (await _produtos_das_vendas(session, [g])).get(g.id)
             produto["descricao"] = da_venda[0] if da_venda else None
         conta = (await _contas_ao_vivo(session, [g])).get(g.loja or "")
-    emails = await garantia_emails.do_cliente(session, caso, user, so_da_equipe=True)
+    # Como vieram: quem tira o dado pessoal é a `Mascara`, igual para qualquer pessoa que peça.
+    emails = await garantia_emails.do_cliente(session, caso, user, ve_cpf=True, so_da_equipe=True)
     return garantia_laudo.fatos_do_caso(
         caso,
         g,
@@ -2558,8 +2563,13 @@ async def mudar_laudo_do_sac(
     user: Annotated[User, Depends(_registrar)],
 ) -> SacLaudoOut:
     """M-900: o diagnóstico e o texto que a pessoa escreveu. `salvar` deixa o laudo Salvo; mudar o
-    texto sem salvar volta a Rascunho. Salvar de novo o mesmo texto não muda nada."""
+    texto sem salvar volta a Rascunho. Salvar de novo o mesmo texto não muda nada. Com `visto` (o
+    que a tela leu), o laudo que um colega mudou nesse meio tempo não é trocado: 409."""
     caso, _g = await _caso_do_laudo(session, sac_id, user, travar=True)
+    if body.visto is not None and garantia_laudo.mudou_desde(
+        caso, body.visto.model_dump(exclude_unset=True), body.model_dump(exclude={"visto"})
+    ):
+        raise _erro(409, "laudo_mudou", message="Este laudo mudou enquanto você escrevia.")
     anterior = caso.laudo_status
     if body.laudo_diagnostico is not None:
         caso.laudo_diagnostico = garantia_laudo.limpo(body.laudo_diagnostico)
@@ -2851,7 +2861,7 @@ async def historico(
         )
     ).all()
     do_caso = {cid for cid, _conf, _vinc in casos_daqui}
-    decididos = {cid for cid, conf, vinc in casos_daqui if _sac_decidido(conf, vinc)}
+    decididos = {cid for cid, conf, vinc in casos_daqui if garantia_emails.sac_decidido(conf, vinc)}
     ligadas = [
         (conv, como)
         for conv, como in (
@@ -2866,7 +2876,7 @@ async def historico(
         # O SAC em que outra pessoa escreveu sai já (o robô desliga na volta)
         # — menos o caso que a pessoa já decidiu (confirmou ou vinculou à mão):
         # o robô não desfaz e a conversa continua na linha do tempo.
-        and (conv.id in decididos or not _com_outra_pessoa_no_sac(conv))
+        and (conv.id in decididos or not garantia_emails.com_outra_pessoa_no_sac(conv))
     ]
     if not ligadas:
         out.restrito = bool(
@@ -3043,19 +3053,7 @@ async def _caso_legivel(session: AsyncSession, caso: GarantiaSac, user: User) ->
             select(c).where(c.id == caso.conversa_id, mail_admin.filtro_conversa(user, c))
         )
     ).scalar_one_or_none()
-    if conv is None:
-        return False
-    return _sac_decidido(caso.confirmado_em, caso.vinculo) or not _com_outra_pessoa_no_sac(conv)
-
-
-def _sac_decidido(confirmado_em, vinculo: str | None) -> bool:
-    """A pessoa já decidiu que o caso é desta garantia (confirmou ou vinculou à
-    mão): o alerta de outra pessoa no protocolo não tira mais a conversa."""
-    return confirmado_em is not None or vinculo == "manual"
-
-
-def _com_outra_pessoa_no_sac(conv: AtendimentoConversa) -> bool:
-    return bool(garantia_sac.protocolo_da_conversa(conv)) and garantia_sac.com_outra_pessoa(conv)
+    return conv is not None and garantia_emails.liberado(caso, conv)
 
 
 def _cpf_do_sac(cpf: str | None, ve: bool) -> str | None:
@@ -3077,8 +3075,8 @@ async def _anexos_do_sac(session: AsyncSession, caso: GarantiaSac, user: User) -
             select(a)
             .join(m, m.message_id == a.message_id)
             .where(
+                # Só pela mensagem: o Agrupar leva o e-mail para outra conversa e a do caso fica.
                 m.mensagem_id == caso.mensagem_id,
-                m.conversa_id == caso.conversa_id,
                 m.estado.in_(ESTADOS_COM_TEXTO),
                 mail_admin.filtro_mensagem(user, m.message_id),
             )

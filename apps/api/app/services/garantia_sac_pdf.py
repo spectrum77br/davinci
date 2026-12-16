@@ -24,7 +24,7 @@ import pymupdf
 
 from app.services import garantia_sac
 from app.services.atendimento import ia
-from app.services.garantia import SAO_PAULO, cpf_valido
+from app.services.garantia import SAO_PAULO, cpf_valido, nome_sem_apelido, so_digitos
 
 Partes = Literal["historico", "laudo", "tudo"]
 
@@ -81,7 +81,8 @@ def montar(
     """`emails`: os itens de `garantia_emails.do_cliente`, do mais antigo ao mais novo. `agente`: a
     linha "Feito pelo Agente…" (`garantia_laudo.linha_do_agente`)."""
     agora = gerado_em or datetime.now(SAO_PAULO)
-    limpar = limpador(caso.campos, _numeros(caso))
+    da_venda = (caso.venda.pedido, caso.venda.nota_fiscal) if caso.venda else ()
+    limpar = limpador(caso.campos, numeros_do_caso(caso.campos, *da_venda))
     corpos = []
     if partes in ("historico", "tudo"):
         corpos.append(_historico(caso, emails, limpar, agora))
@@ -101,8 +102,9 @@ def data_hora(quando: datetime) -> str:
 
 
 def nome_curto(nome: str | None) -> str:
-    """O primeiro nome e a inicial do último ("Ivan S."), como na tela."""
-    partes = (nome or "").split()
+    """O primeiro nome e a inicial do último ("Ivan S."), como na tela: sem o apelido da loja
+    entre parênteses ("Maria da Nota (maria_n)" → "Maria N.")."""
+    partes = nome_sem_apelido(nome).split()
     if not partes:
         return SEM_VALOR
     return partes[0] if len(partes) == 1 else f"{partes[0]} {partes[-1][0].upper()}."
@@ -149,15 +151,45 @@ _INVISIVEL = re.compile(
 _TRACO = re.compile(r"(?<=\d)[\u2010-\u2015\u2212](?=\d)")  # "98765–4321"
 _ESPACOS, _LINHAS = re.compile(r"[^\S\n]+"), re.compile(r"\n(?: ?\n)+")
 # O bloco do comprador no formulário do SAC. O do caso vira cartão; o de OUTRO caso do mesmo
-# cliente, ou o citado numa resposta, vem cru no texto do e-mail.
+# cliente, ou o citado numa resposta (com o ">" em cada linha), vem cru no texto do e-mail. O "[…]"
+# é o fim da citação que `responder.citacao` cortou.
 _COMPRADOR = re.compile(
-    r"Nome completo(?=.{0,400}?CPF).{0,1500}?(?=2\. ?Dados da compra|Local da compra)", re.S
+    r"Nome completo(?=.{0,400}?CPF).{0,1500}?"
+    r"(?=[>\s]{0,20}(?:2\. ?Dados da compra|Local da compra|\[…\]))",
+    re.S,
 )
+SEM_COMPRADOR = "[dados do comprador]"
 # Esse formulário cola o rótulo no valor: sem o espaço, nenhuma regra reconhece o dado.
 _ROTULO_COLADO = re.compile(
     r"(?<![A-Za-zÀ-ÿ])((?:CPF|CEP|Telefone|(?:Telefone/)?WhatsApp)(?=\(?\d)"
     r"|Endere[çc]o completo(?=[A-ZÀ-Ý\d]))"
 )
+# O formulário, e não o cliente que respondeu em lista ("Nome completo: … / Defeito: …"): tem o
+# título do bloco logo antes, ou algum rótulo colado.
+_TITULO_DO_COMPRADOR = re.compile(r"Dados do comprador[>\s]{0,20}\Z")
+# O dado do formulário fora do bloco: a citação que não traz o começo ou o fim dele. O que vem
+# depois do número, na mesma linha, fica; o endereço vai até o fim dela.
+_LINHA_DO_COMPRADOR = re.compile(
+    r"(?<![A-Za-zÀ-ÿ])(?:(?:CPF|CEP|Telefone|(?:Telefone/)?WhatsApp)(?=\(?\d)"
+    r"[\d().+/-]+(?:[ \xa0][\d().+/-]+)*"
+    r"|Endere[çc]o completo(?=[A-ZÀ-Ý\d])[^\n]*)"
+)
+
+
+def sem_comprador(texto: str) -> str:
+    """O texto do e-mail sem os dados do comprador do formulário do SAC citado nele (o nome, o CPF,
+    o e-mail, o telefone, o CEP e o endereço). O resto fica como está. PURA."""
+    return _LINHA_DO_COMPRADOR.sub(SEM_COMPRADOR, _sem_o_bloco(texto))
+
+
+def _sem_o_bloco(texto: str) -> str:
+    def trocar(m: re.Match[str]) -> str:
+        antes = texto[max(0, m.start() - 60) : m.start()]
+        do_site = _ROTULO_COLADO.search(m.group(0)) or _TITULO_DO_COMPRADOR.search(antes)
+        return f"{SEM_COMPRADOR} " if do_site else m.group(0)
+
+    return _COMPRADOR.sub(trocar, texto)
+
 
 # O que parece dado pessoal e não é, e as regras trocariam: o arquivo do WhatsApp, a data com ponto
 # ou traço seguida da hora e o código de postagem dos Correios.
@@ -178,15 +210,19 @@ _CORTE = "\ue100"
 _SEM_ESPACO = re.compile(r"[\w.+-]{200}")
 
 
+# Os 11 números com qualquer pontuação ("529.982.247 - 25"): quem usa confere se é um CPF.
+CPF_SOLTO = re.compile(r"(?<!\d)\d(?:[ \xa0./()\u2010-\u2015\u2212-]{0,3}\d){10}(?!\d)")
+
+
 def _se_for_cpf(m: re.Match[str]) -> str:
-    return "[CPF]" if cpf_valido(re.sub(r"\D", "", m.group(0))) else m.group(0)
+    return "[CPF]" if cpf_valido(so_digitos(m.group(0))) else m.group(0)
 
 
 _VIA = r"(?:Rua|R\.|Avenida|Av\.?|Travessa|Alameda|Viela|Estrada|Rodovia|Pra[çc]a)"
 # O que `ia.mascarar` deixa passar.
 _A_MAIS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
-    # O CPF com outra pontuação ("529.982.247 - 25"): só o que é CPF de verdade.
-    (re.compile(r"(?<!\d)\d(?:[ ./()–-]{0,3}\d){10}(?!\d)"), _se_for_cpf),
+    # O CPF com outra pontuação: só o que é CPF de verdade.
+    (CPF_SOLTO, _se_for_cpf),
     (re.compile(r"(?<![\w/])\(?\d{2}\)? ?9? ?\d{4} ?[–-] ?\d{4}(?![\w/])"), "[TELEFONE]"),
     # O celular sem DDD e o número depois de "fone", "whats"…
     (re.compile(r"(?<![\w/.-])9[ .]?\d{4}[ .-]\d{4}(?![\w/-])"), "[TELEFONE]"),
@@ -231,14 +267,17 @@ _A_MAIS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...
 )
 
 
-def limpador(campos: dict, numeros: Iterable[str | None] = ()) -> Callable[[str | None], str]:
-    """A função que tira o dado pessoal de um texto livre: `ia.mascarar` sem nomes ("Olá, Ivan"
-    fica) e, em volta dela, o que o próprio cliente pôs no formulário — escrito de outro jeito no
-    e-mail (sem DDD, sem número) — e o que ela não reconhece.
+def limpador(
+    campos: dict, numeros: Iterable[str | None] = (), nomes: tuple[str, ...] = ()
+) -> Callable[[str | None], str]:
+    """A função que tira o dado pessoal de um texto livre: `ia.mascarar` e, em volta dela, o que o
+    próprio cliente pôs no formulário — escrito de outro jeito no e-mail (sem DDD, sem número) — e
+    o que ela não reconhece. É a limpeza do PDF e a da entrada da IA do laudo (`garantia_laudo`).
 
-    `numeros`: o que não é dado pessoal e fica como está (o pedido, a NF, o nº de série). Sem isto
-    o pedido do Mercado Livre, de 16 dígitos, viraria "[CARTAO]"."""
-    trocas = _dados_do_formulario(campos)
+    `numeros`: o que não é dado pessoal e fica como está (`numeros_do_caso`). Sem isto o pedido do
+    Mercado Livre, de 16 dígitos, viraria "[CARTAO]". `nomes`: os que também saem; no PDF, nenhum
+    ("Olá, Ivan" fica)."""
+    trocas = dados_do_formulario(campos)
     ficam = [
         *(re.compile(rf"(?<![\w-]){re.escape(n)}(?![\w-])") for n in numeros if n and len(n) > 3),
         *_NAO_E_DADO,
@@ -250,12 +289,12 @@ def limpador(campos: dict, numeros: Iterable[str | None] = ()) -> Callable[[str 
         # Um espaço só e uma linha em branco só (o PDF já os junta): com milhares deles seguidos,
         # as regras de endereço levariam minutos.
         t = _LINHAS.sub("\n\n", _ESPACOS.sub(" ", t))
-        t = _ROTULO_COLADO.sub(r"\1 ", _COMPRADOR.sub("[dados do comprador]\n", t))
+        t = _ROTULO_COLADO.sub(r"\1 ", _sem_o_bloco(t))
         for padrao, marca in trocas:
             t = padrao.sub(marca, t)
         for padrao in ficam:
             t = padrao.sub(lambda m: _CORTE.join(m.group(0)), t)
-        t = ia.mascarar(_SEM_ESPACO.sub(rf"\g<0>{_CORTE}", t))
+        t = ia.mascarar(_SEM_ESPACO.sub(rf"\g<0>{_CORTE}", t), nomes)
         for padrao, marca in _A_MAIS:
             t = padrao.sub(marca, t)
         return t.replace(_CORTE, "")
@@ -263,7 +302,7 @@ def limpador(campos: dict, numeros: Iterable[str | None] = ()) -> Callable[[str 
     return limpar
 
 
-def _dados_do_formulario(campos: dict) -> list[tuple[re.Pattern[str], str]]:
+def dados_do_formulario(campos: dict) -> list[tuple[re.Pattern[str], str]]:
     """O CPF, o telefone, o CEP, o e-mail e o endereço do formulário, em qualquer pontuação."""
 
     def digitos(chave: str) -> str:
@@ -311,10 +350,10 @@ def _codigo(campos: dict, chave: str) -> str | None:
     return None if pessoal else codigo
 
 
-def _numeros(caso: CasoDoPdf) -> list[str | None]:
-    """Os da venda e os que o cliente digitou (o laudo traz o nº de série)."""
-    digitados = [_codigo(caso.campos, c) for c in ("serie", "pedido", "nota_fiscal")]
-    return [*digitados, *((caso.venda.pedido, caso.venda.nota_fiscal) if caso.venda else ())]
+def numeros_do_caso(campos: dict, *da_venda: str | None) -> list[str | None]:
+    """Os da venda (o pedido, a NF) e os que o cliente digitou (o laudo traz o nº de série): o que
+    o `limpador` não tira."""
+    return [*(_codigo(campos, c) for c in ("serie", "pedido", "nota_fiscal")), *da_venda]
 
 
 # ── O conteúdo (HTML) ───────────────────────────────────────────────────────
@@ -405,7 +444,9 @@ def _historico(
 
 def _email(e: Any, campos: dict, data_defeito: str, limpar: Callable[[str | None], str]) -> str:
     rotulo = "Anexos"
-    sentido = "SAC → Cliente" if e.direcao == ENVIADO else "Cliente → SAC"
+    # O técnico ou um recado interno: o endereço no lugar de "Cliente".
+    quem = e.terceiro or "Cliente"
+    sentido = f"SAC → {quem}" if e.direcao == ENVIADO else f"{quem} → SAC"
     if e.formulario:
         # Nunca o corpo cru: é ele que tem o CPF e o endereço.
         sentido, rotulo = FORMULARIO, "Arquivos"
@@ -416,7 +457,7 @@ def _email(e: Any, campos: dict, data_defeito: str, limpar: Callable[[str | None
         corpo = _paragrafos(limpar(e.texto))
     nomes = [limpar(a.nome) or "anexo" for a in e.anexos]
     anexos = f'<p class="nota">{rotulo}: {_em_linha(", ".join(nomes))}</p>' if nomes else ""
-    return f"<h4>{data_hora(e.recebido_em)} · {sentido}</h4>{corpo}{anexos}"
+    return f"<h4>{data_hora(e.recebido_em)} · {_em_linha(sentido)}</h4>{corpo}{anexos}"
 
 
 def _formulario(campos: dict, data_defeito: str, limpar: Callable[[str | None], str]) -> str:

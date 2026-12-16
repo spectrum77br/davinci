@@ -821,7 +821,8 @@ class GarantiaEmailOut(BaseModel):
     "inbound" (recebido) ou "sent" (enviado); `pasta`, o nome que a aba E-mail
     mostra (Entrada, Enviados, *uranyx). `texto` (M-899): o que foi escrito
     nele, sem a citação; null no que não abre e no do formulário
-    (`formulario`), que tem CPF e endereço."""
+    (`formulario`), que tem CPF e endereço. `de_terceiro`: não é do cliente nem
+    foi para ele (o técnico, um recado interno)."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -836,6 +837,7 @@ class GarantiaEmailOut(BaseModel):
     texto: str | None = None
     anexos: list[SacAnexoOut] = Field(default_factory=list)
     formulario: bool = False
+    de_terceiro: bool = False
 
 
 class GarantiaEmailsOut(BaseModel):
@@ -883,6 +885,7 @@ class GarantiaEmailInteiroOut(BaseModel):
     texto: str | None = None
     links_removidos: int = 0
     formulario: bool = False
+    de_terceiro: bool = False
     anexos: list[SacAnexoOut] = Field(default_factory=list)
 
 
@@ -942,15 +945,25 @@ class SacLaudoOut(BaseModel):
     pode_editar: bool = False
 
 
+class SacLaudoVisto(BaseModel):
+    """Os textos que a tela tinha lido do servidor quando a pessoa escreveu (null = vazio)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    laudo_diagnostico: str | None = None
+    laudo_tecnico: str | None = None
+
+
 class SacLaudoIn(BaseModel):
     """PUT /api/garantias/sac/{id}/laudo. O campo que não vem (ou vem null) fica como está; ""
-    apaga."""
+    apaga. Com `visto`, se o banco já tem outro texto, 409 `laudo_mudou` e nada é gravado."""
 
     model_config = ConfigDict(extra="forbid")
 
     laudo_diagnostico: str | None = Field(default=None, max_length=4_000)
     laudo_tecnico: str | None = Field(default=None, max_length=20_000)
     salvar: bool = False
+    visto: SacLaudoVisto | None = None
 
 
 class SacLaudoGerarIn(BaseModel):

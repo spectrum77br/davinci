@@ -279,6 +279,79 @@ def test_mascara_tira_o_que_o_cliente_pos_no_formulario():
     assert "529" not in m.do_formulario("529.982.247-25")
 
 
+@pytest.mark.parametrize(
+    ("texto", "pessoal"),
+    [
+        ("Meu zap é 98888-7777, pode chamar", "98888"),
+        ("Liga no 9 8888 7777", "8888"),
+        ("Liga no 19 98888.7777", "8888"),
+        ("O cep 13.400-000 está certo", "13.400"),
+        ("O cep 13400 000 está certo", "13400"),
+        ("Moro na rua das flores, perto da praça", "flores"),
+        ("Fica na R. das Flores, 10", "Flores"),
+        # O que não é do formulário, mas a limpeza do PDF reconhece.
+        ("O do meu filho é 97777-1234", "97777"),
+        ("O cpf dela é 111 444 777 - 35", "444"),
+        ("Endereço: Viela Sem Número, fundos", "Viela"),
+    ],
+)
+def test_o_dado_escrito_de_outro_jeito_tambem_nao_vai_para_a_ia(texto, pessoal):
+    campos = {
+        "email": "maria@example.com", "telefone": "(19) 98888-7777", "cep": "13400-000",
+        "endereco": "Rua das Flores, 10\nCentro, Piracicaba/SP",
+    }  # fmt: skip
+    f = _fatos([_email(1, texto)], campos={**campos, "descricao": texto}, diagnostico=texto)
+    entrada = laudo.entrada(f)
+    assert pessoal.lower() not in entrada.lower(), entrada
+    # Nem no número de série, que não passa pelo resto da limpeza.
+    if "98888" in texto or "8888" in texto:
+        serie = _fatos(campos={**campos, "serie": texto}).formulario["serie"]
+        assert pessoal not in serie
+
+
+def test_o_formulario_citado_nao_vai_para_a_ia():
+    citado = "\n".join(f"> {linha}" for linha in _formulario().splitlines())
+    [e] = _fatos([_email(1, f"Segue:\n{citado}")]).emails
+    for proibido in PROIBIDOS:
+        assert proibido.lower() not in e.texto.lower(), proibido
+    assert "[DADO PESSOAL]" in e.texto and "O celular não liga" in e.texto
+
+
+def test_a_limpeza_nao_apaga_o_que_o_laudo_usa():
+    """Protocolo, NF, pedido, SKU, modelo e data ficam como estão."""
+    g = Garantia(
+        nf_numero="00012345", pedido_bling="60000123", pedido_marketplace="2000012345678901",
+        cliente_nome="Maria Souza",
+    )  # fmt: skip
+    campos = {
+        "nome": "Maria Souza", "email": "maria@example.com", "telefone": "(19) 98888-7777",
+        "cep": "13400-000", "endereco": "Rua das Flores, 10", "serie": "35693803564",
+    }  # fmt: skip
+    texto = (
+        "Protocolo US-26-0101, NF 00012345, pedido 2000012345678901 (Bling 60000123), SKU"
+        " 12345678, série 35693803564, A17 Pro Max 12.128, T8 128GB, 110/220 V, 5.000 mAh."
+        " Defeito em 18/10/2026 às 10:30, visto em 18.10.2026 10:30 e 2026-10-18."
+    )
+    f = _fatos(
+        [_email(1, texto)], g=g, campos=campos, diagnostico=texto, produto={"codigo": "12345678"}
+    )
+    assert f.diagnostico == texto and f.emails[0].texto == texto
+
+
+def test_o_email_de_terceiro_nao_e_fala_do_cliente():
+    f = _fatos(
+        [
+            _email(1, "Não liga"),
+            _email(2, "A placa está oxidada", de="tecnico@example.com", de_terceiro=True),
+            _email(3, "Orçamento, por favor", de=SAC, direcao="sent", de_terceiro=True),
+        ]
+    )
+    assert [e["de"] for e in json.loads(laudo.entrada(f))["emails"]] == [
+        "cliente", "outro", "equipe",
+    ]  # fmt: skip
+    assert '"outro"' in laudo.SISTEMA
+
+
 def test_os_prazos_sao_do_codigo():
     g = Garantia(
         data_inicio=date(2026, 10, 5),
@@ -317,6 +390,7 @@ def _email(n: int, texto: str | None, **kw) -> SimpleNamespace:
             "de_nome": None,
             "texto": texto,
             "formulario": False,
+            "de_terceiro": False,
             **kw,
         }
     )
@@ -337,10 +411,10 @@ def test_emails_do_mais_antigo_ao_mais_novo_cortados_e_ate_20_mil_letras():
             _email(5, "a" * 1_501),
         ]
     )
-    assert [(e.quando, e.da_equipe, e.texto) for e in f.emails] == [
-        ("01/12/2026 10:00", False, "Primeiro"),
-        ("01/12/2026 12:00", True, "Resposta da equipe"),
-        ("01/12/2026 14:00", False, "a" * 1_499 + "…"),
+    assert [(e.quando, e.de, e.texto) for e in f.emails] == [
+        ("01/12/2026 10:00", "cliente", "Primeiro"),
+        ("01/12/2026 12:00", "equipe", "Resposta da equipe"),
+        ("01/12/2026 14:00", "cliente", "a" * 1_499 + "…"),
     ]
     assert f.emails_de_fora == 0
     # 20.000 letras ao todo: ficam os mais novos, e a entrada diz quantos não couberam.
@@ -800,6 +874,61 @@ async def test_salvar_e_voltar_a_rascunho(client, db, caso, pessoa, ia):
     ]  # fmt: skip
     textos = [x.valor_novo for x in (await db.execute(select(GarantiaLog))).scalars()]
     assert not any("Mudei" in (t or "") or "conferido" in (t or "") for t in textos)
+
+
+async def _colega_salva(caso_id, **campos):
+    async with _db.SessionLocal() as s:
+        await s.execute(
+            GarantiaSac.__table__.update().where(GarantiaSac.id == caso_id).values(**campos)
+        )
+        await s.commit()
+
+
+async def test_visto_diferente_do_banco_nao_grava_nada(client, db, caso, pessoa):
+    """O colega salvou depois que esta tela leu: 409, e o dele fica."""
+    visto = {"laudo_tecnico": "O de antes.", "laudo_diagnostico": "Diag de antes."}
+    await _colega_salva(caso.id, laudo_status="rascunho", **visto)
+    meu = {"laudo_tecnico": "O meu.", "laudo_diagnostico": "Meu diag.", "salvar": True}
+    for do_colega in (
+        {"laudo_tecnico": "O do colega."},
+        # Só o diagnóstico mudou: o texto igual ao visto não libera.
+        {"laudo_tecnico": "O de antes.", "laudo_diagnostico": "Diag do colega."},
+        {"laudo_tecnico": None, "laudo_diagnostico": "Diag de antes."},
+    ):
+        await _colega_salva(caso.id, **do_colega)
+        antes = await _no_banco(caso.id)
+        for corpo in (meu, {"laudo_tecnico": "O meu."}, {"salvar": True}):
+            r = await client.put(_url(caso.id), json={**corpo, "visto": visto})
+            assert r.status_code == 409, (do_colega, corpo)
+            assert r.json()["detail"] == {
+                "code": "laudo_mudou", "message": "Este laudo mudou enquanto você escrevia.",
+            }  # fmt: skip
+        k = await _no_banco(caso.id)
+        assert (k.laudo_tecnico, k.laudo_diagnostico, k.laudo_status, k.laudo_salvo_em) == (
+            antes.laudo_tecnico, antes.laudo_diagnostico, "rascunho", None,
+        )  # fmt: skip
+    assert await _logs(db, caso.id) == []
+
+
+async def test_visto_igual_grava_e_o_mesmo_texto_nao_e_conflito(client, caso, pessoa):
+    nada = {"laudo_tecnico": None, "laudo_diagnostico": None}
+    corpo = {"laudo_tecnico": "Um.\r\nFim. ", "laudo_diagnostico": "Diag.", "salvar": True}
+    d = await client.put(_url(caso.id), json={**corpo, "visto": nada})
+    assert (d.status_code, d.json()["laudo_tecnico"]) == (200, "Um.\nFim.")
+    # O clique repetido, ainda com o visto de antes: o banco já tem este mesmo texto.
+    de_novo = await client.put(_url(caso.id), json={**corpo, "visto": nada})
+    assert (de_novo.status_code, de_novo.json()) == (200, d.json())
+    # Com o que o servidor devolveu (espaço no fim e quebra de linha não contam).
+    visto = {"laudo_tecnico": "Um.\r\nFim.\n", "laudo_diagnostico": "Diag."}
+    r = await client.put(_url(caso.id), json={"laudo_tecnico": "Dois.", "visto": visto})
+    assert (r.status_code, r.json()["laudo_status"]) == (200, "rascunho")
+    # Sem visto, como antes: vale o que a pessoa mandou.
+    assert (await client.put(_url(caso.id), json={"laudo_tecnico": "Três."})).status_code == 200
+    # O visto só confere: sozinho não grava; e campo de fora não entra.
+    r = await client.put(_url(caso.id), json={"visto": {"laudo_tecnico": "Três."}})
+    assert (r.status_code, r.json()["laudo_tecnico"]) == (200, "Três.")
+    r = await client.put(_url(caso.id), json={"visto": {"laudo_status": "salvo"}})
+    assert r.status_code == 422
 
 
 async def test_laudo_escrito_pela_pessoa_nao_tem_a_linha_do_agente(client, caso, pessoa):
