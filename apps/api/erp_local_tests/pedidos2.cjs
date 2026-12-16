@@ -2673,7 +2673,8 @@ async function setupConsulta(me=EU_PEDIDOS,opts={}){
   if(u.pathname!==CONSULTA_ROTA)return null;
   if(f.consultaResp)return resposta(...f.consultaResp);
   const vazia=body.q==='nada';
-  return resposta(200,{items:vazia?[]:f.vendas,total:vazia?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes,plataformas_cadastro:f.plataformas,equipes_cadastro:f.equipes});
+  // 16/12/2026: as regras do produto só com `regras` no corpo (services/pedidos_consulta.regras_da_pagina).
+  return resposta(200,{items:vazia?[]:f.vendas,total:vazia?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes,plataformas_cadastro:f.plataformas,equipes_cadastro:f.equipes,...(body.regras===true&&f.regras!==undefined?{regras:f.regras}:{})});
  };
  const e=await setup({portao:true,rotas,address:'http://127.0.0.1:8765/erp?embed=1#orders/store',...opts,
   prepara:f=>{f.me=me;f.opcoes=CONSULTA_OPCOES;opts.prepara?.(f);},
@@ -2718,12 +2719,12 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Devolução']);
  // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
  const registro=pedidosDoServidor();
- // 16/12/2026: + Localização, Monitorar e Nota (27).
- assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,27);
+ // 16/12/2026: + Localização, Monitorar e Nota (27) e, depois, Categoria de venda, Produtos condições e Centro de custo (30).
+ assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,30);
  assert.deepEqual(e.n.colunas(),registro.colunas);
  // 14/12/2026: a Reembolso é do registro, mas a tela só a mostra a quem tem a subaba Reembolsos (aqui, não).
  // 16/12/2026: a Nota idem, só a quem tem Notas fiscais "ver" (aqui, não).
- const semReembolso=registro.colunas.filter(c=>c[0]!=='reembolso'&&c[0]!=='nota');assert.equal(semReembolso.length,25);
+ const semReembolso=registro.colunas.filter(c=>c[0]!=='reembolso'&&c[0]!=='nota');assert.equal(semReembolso.length,28);
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),semReembolso.map(c=>c[0]));
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),semReembolso.map(c=>c[1]));
@@ -2791,19 +2792,20 @@ test('09/12 consulta: the columns the person\'s groups close leave the table and
  // M-786: a ordem guardada antes dos grupos vale dentro de cada grupo (no Pedido: a Conta na frente).
  assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Situação','Plataforma','Status','Prev. entrega','Envio','Imprimir','Devolução']);
  d.querySelector('[data-pv-menu="layout"]').click();
- // 16/12/2026: + Localização e Monitorar (a Nota só com Notas fiscais "ver").
- assert.equal(e.linhas().length,22);
- for(const k of ['status','envio','chamado','localizacao','logistica'])assert.ok(e.linhas().includes(k),k);
- for(const k of ['cliente','total','cep','nota','centro_custo','produtos_condicoes'])assert.ok(!e.linhas().includes(k),k);
+ // 16/12/2026: + Localização e Monitorar (a Nota só com Notas fiscais "ver") e as três do cadastro do DaVinci.
+ assert.equal(e.linhas().length,25);
+ for(const k of ['status','envio','chamado','localizacao','logistica','categoria_venda','produtos_condicoes','centro_custo'])assert.ok(e.linhas().includes(k),k);
+ for(const k of ['cliente','total','cep','nota'])assert.ok(!e.linhas().includes(k),k);
  d.querySelector('[data-pv-layout-all]').click();await settle();
- assert.equal(e.headers().length,24);
+ assert.equal(e.headers().length,27);
  for(const h of ['Cliente','Total (R$)','CEP','Nota','Número','Rastreamento'])assert.ok(!e.headers().includes(h),h);
  for(const h of ['Status','Envio','Chamado','Localização'])assert.ok(e.headers().includes(h),h);
  assert.ok(d.querySelector('th[data-column="logistica"]'),'16/12/2026: o Monitorar');
  assert.ok(d.querySelector('th[data-column="data"]').hasAttribute('data-ordem-th'),'com Layout, o cabeçalho arrasta');
  // Sem Layout: todas as abertas, na ordem de fábrica; o que estava guardado neste navegador não muda nada.
  const s=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:true}}},{guardado});
- assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Vídeo devolução','Devolução','Chamado']);
+ assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Vídeo devolução','Devolução','Chamado']);
+ assert.equal(s.ultima().regras,true,'16/12/2026: as três do cadastro à vista, a lista vem com as regras');
  assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Atualizar']);
  assert.equal(s.d.querySelector('[data-pv-menu="layout"]'),null);
  assert.equal(s.d.querySelector('th[data-ordem-th]'),null);
@@ -2826,7 +2828,7 @@ test('09/12 consulta: without Controle de Estoque "ver" there is nothing to prin
  assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
  d.querySelector('[data-pv-menu="layout"]').click();
  // 16/12/2026: + Monitorar (a Localização é do Controle de Estoque "ver", como o Status).
- assert.ok(!e.linhas().includes('imprimir'));assert.ok(!e.linhas().includes('localizacao'));assert.equal(e.linhas().length,20);
+ assert.ok(!e.linhas().includes('imprimir'));assert.ok(!e.linhas().includes('localizacao'));assert.equal(e.linhas().length,23);
  // O número encosta na borda (não há a caixinha de 34px antes dele).
  assert.equal(e.css(d.querySelector('td.pv-numero')).left,'0px');
  // Erros da rota: o motivo e o "Tentar de novo".
@@ -2847,8 +2849,9 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
  // `colunas` = o que o /me manda para ele (services/acesso_colunas.da_pessoa, a trava do estoque de 10/12):
  // o Corte entra; Chamado, os vídeos, Total, CEP e Produtos categoria ficam fora; sem Layout. M-785 e M-786 (11/12): entra a
  // Plataforma e saem o Número e o Rastreamento, que a tela não tem mais.
- // 16/12/2026: a trava também fecha Localização, Monitorar e Nota (não são colunas de trabalho do estoque).
- const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao','localizacao','logistica','nota'],sem_layout:true}};
+ // 16/12/2026: a trava também fecha Localização, Monitorar e Nota e as três do cadastro do DaVinci (não são colunas de
+ // trabalho do estoque).
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao','localizacao','logistica','nota','categoria_venda','produtos_condicoes','centro_custo'],sem_layout:true}};
  const so={...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava};
  const e=await setupConsulta(so),d=e.d;
  assert.equal(e.n.nivel(),'movimentacao');
@@ -2888,7 +2891,7 @@ test('11/12 consulta: the stock staff with the Layout released (israel, marrocos
 
 test('11/12 consulta: the warehouse staff (the server fences the list on Em aberto, Em digitação and Em andamento and says so in the /me) open with the three at once, without the factory filter on Em aberto, and the locked tab always asks for its own situations (it never trusts the fence alone); the Situação button still narrows to one; everybody else opens on Em aberto as always',async()=>{
  // `colunas` = o que o /me manda (acesso_colunas.da_pessoa: a trava do estoque com `situacoes`).
- const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao'],sem_layout:true,situacoes:[6,21,15]}};
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao','categoria_venda','produtos_condicoes','centro_custo'],sem_layout:true,situacoes:[6,21,15]}};
  const opcoes={...CONSULTA_OPCOES,situacoes:[{id:6,nome:'Em aberto'},{id:15,nome:'Em andamento'},{id:21,nome:'Em digitação'}]};
  const e=await setupConsulta({...EU_PEDIDOS,colunas:trava},{prepara:f=>{f.opcoes=opcoes;}}),d=e.d;
  // A primeira leitura já sai sem o filtro de fábrica (só Em aberto): as três de uma vez. A aba travada MANDA as três
@@ -2944,7 +2947,8 @@ test('11/12 consulta: the warehouse staff (the server fences the list on Em aber
  assert.deepEqual(caixas(livre.d).map(c=>c[0]),['6','21','sem']);
  // Uma lista vazia de situações não é trava (nada a abrir de uma vez): Em aberto, como sempre.
  const vazia=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:[],sem_layout:true,situacoes:[]}}});
- assert.deepEqual(vazia.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50}]);
+ // 16/12/2026: sem Layout, todas as abertas à vista — também as três do cadastro do DaVinci (`regras`).
+ assert.deepEqual(vazia.consultas().map(c=>c.body),[{situacoes:[6],offset:0,limit:50,regras:true}]);
 });
 
 test('11/12 consulta: who only consults has the same choice in the Data menu — the screen sends `data_por: "envio"` with De and Até to DaVinci\'s own route (the server swaps the period for the shipped orders, inside the person\'s fence) and never asks for the numbers; the Atualizar, the reading of every minute and the page keep it; the refusal of the period shows the server\'s sentence; the warehouse staff with the Layout locked have it too',async()=>{
@@ -2992,7 +2996,7 @@ test('11/12 consulta: who only consults has the same choice in the Data menu —
  assert.deepEqual(e.n.barrados(),[]);
  assert.ok(!fs.readFileSync(path.join(assets,'nivel.js'),'utf8').includes(ENVIADOS_ROTA),'a rota dos números não é de quem só consulta');
  // O pessoal de armazém (o Layout travado, as três situações de uma vez): a mesma escolha, junto com a Situação.
- const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao'],sem_layout:true,situacoes:[6,21,15]}};
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao','categoria_venda','produtos_condicoes','centro_custo'],sem_layout:true,situacoes:[6,21,15]}};
  const opcoes={...CONSULTA_OPCOES,situacoes:[{id:6,nome:'Em aberto'},{id:15,nome:'Em andamento'},{id:21,nome:'Em digitação'}]};
  const a=await setupConsulta({...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava},{prepara:f=>{f.opcoes=opcoes;}}),at=dataTela(a),av=envioTela(a);
  relogio(a,'2026-12-11T10:00:00-03:00');
@@ -3546,4 +3550,35 @@ test('M-888 › Cupom: the ranges, no gift, the situations and the empty ones; a
  assert.equal(e.abaPainel('cupom').textContent,'—');assert.equal(lidas(),ate);
  // A resposta que chega depois de outro pedido aberto não muda a tela dele.
  e.f.hold(rota);await m888Abrir(e,M888_SHOPEE);e.aba('cupom').click();await m888Abrir(e,M888_KIT);const html=e.panel().innerHTML,corpo=e.panel().querySelector('.pv-painel-corpo');e.f.release(rota);await settle();assert.equal(e.panel().innerHTML,html);assert.equal(e.panel().querySelector('.pv-painel-corpo'),corpo,'nem redesenha');
+});
+
+test('16/12 consulta (Eduardo: "precisa ter todos corretamente"): Categoria de venda, Produtos condições e Centro de custo — the values come with the list (`regras`, asked only with one of the three on screen), the same text as the whole screen, never the ERP rules route; no Filtrar for them; a column the group closes leaves; an answer without them shows "—"',async()=>{
+ const KIT='2000016301250687';
+ const regras={'b112.16.20.24':{categoria_venda:'Viagem',condicao_nomes:['Avulso','Novo'],centro_custo:'Mala'}};
+ const e=await setupConsulta(EU_PEDIDOS,{prepara:f=>{f.regras=regras;}}),d=e.d;
+ assert.ok(e.consultas().every(c=>!('regras' in c.body)),'sem as colunas à vista, nada de pedir as regras');
+ d.querySelector('[data-pv-menu="layout"]').click();
+ for(const k of ['categoria_venda','produtos_condicoes','centro_custo'])assert.ok(e.linhas().includes(k),k);
+ assert.equal(d.querySelector('[data-pv-layout-filter="categoria_venda"],[data-pv-layout-filter="produtos_condicoes"],[data-pv-layout-filter="centro_custo"]'),null,'sem o Filtrar delas (ele precisa do cadastro inteiro)');
+ const antes=e.consultas().length;
+ e.columns(['categoria_venda','produtos_condicoes','centro_custo']);await settle();
+ assert.equal(e.consultas().length,antes+1,'ligar a coluna lê a lista de novo, uma vez, com as regras');
+ assert.equal(e.ultima().regras,true);
+ const linhas=label=>[...e.cell(KIT,label).querySelectorAll('.pv-linha')].map(l=>l.textContent);
+ // b115.16.20.24 fora do cadastro do DaVinci: "—", como na tela inteira.
+ assert.deepEqual(linhas('Categoria de venda'),['—','Viagem']);
+ assert.deepEqual(linhas('Produtos condições'),['—','Avulso, Novo']);
+ assert.deepEqual(linhas('Centro de custo'),['—','Mala']);
+ assert.ok(!e.caminhos().includes('/api/produto-regras/lista'),'nunca a rota do cadastro inteiro do ERP');
+ // O Atualizar pede de novo com as regras; a conta que falhou no servidor (`regras: null`) deixa "—".
+ e.f.regras=null;d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.equal(e.ultima().regras,true);
+ assert.deepEqual(linhas('Centro de custo'),['—','—']);assert.deepEqual(linhas('Produtos condições'),['—','—']);
+ // Desligar as três volta ao corpo sem elas.
+ e.columns([]);for(const k of ['categoria_venda','produtos_condicoes','centro_custo'])e.change(d.querySelector(`[data-pv-column="${k}"]`),false);await settle();
+ assert.ok(!('regras' in e.ultima()));
+ // O grupo que fecha o Centro de custo: a coluna sai do Layout; as outras duas ficam.
+ const g=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['centro_custo'],sem_layout:false}}});
+ g.d.querySelector('[data-pv-menu="layout"]').click();
+ assert.ok(!g.linhas().includes('centro_custo'));assert.ok(g.linhas().includes('categoria_venda')&&g.linhas().includes('produtos_condicoes'));
 });

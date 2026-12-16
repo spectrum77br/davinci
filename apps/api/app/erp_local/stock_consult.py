@@ -100,6 +100,75 @@ def dos_pedidos(db, pedidos):
     return por_codigo(catalogo["produtos"], skus)
 
 
+# 16/12/2026 (Eduardo: "precisa ter todos corretamente"): a Categoria de venda, as Produtos
+# condições e o Centro de custo também para quem só consulta o Pedidos. A tela inteira manda ao
+# DaVinci (POST /api/produto-regras/lista), para cada produto do cadastro que não está excluído e
+# tem código de até 120, o código, a `linha` (price_table.pricing_id, até 64) e o nome da categoria
+# do ERP (até 120) — static/ product-list.js p2RulesItems — e acha cada item pelo código dele
+# (static/pedidos2.js pvRuleOf(i.sku): o exato ou, sem ele, o mesmo em minúsculas). Com
+# `regras_do_cadastro` no corpo da lista (só o DaVinci manda: services/pedidos_consulta), o ERP põe
+# em cada item da página o MESMO par para o produto daquele código, com o código do cadastro; sem
+# produto, None (a célula "—", como na tela inteira). Só lê.
+REGRA_SKU_MAX, REGRA_LINHA_MAX, REGRA_CATEGORIA_MAX = 120, 64, 120
+
+
+def regras_dos_pedidos(db, pedidos):
+    from app.erp_local import price_table
+
+    codigos = {
+        i["sku"] for p in pedidos for i in p["itens"] if isinstance(i.get("sku"), str) and i["sku"]
+    }
+    if not codigos:
+        return
+    procurados = {c.lower() for c in codigos}
+    # O cadastro como o state o lê (as faces por armazém e o produto sem armazém; também o serviço),
+    # sem o excluído (productStatusOf) e sem o código longo.
+    vivos = [
+        sku
+        for (sku,) in db.execute("SELECT sku FROM r_products")
+        if sku
+        and str(sku).lower() in procurados
+        and len(sku) <= REGRA_SKU_MAX
+        and product_details.details(db, sku)["status"] != "deleted"
+    ]
+    exatos = set(vivos)
+    por_minuscula = {}
+    # O Map da tela inteira (pvRuleOf): os produtos na ordem do state (por código, ORDER BY
+    # sku) e, entre grafias antigas que só mudam em maiúsculas (antes da M-130), a ÚLTIMA vence.
+    for sku in sorted(vivos):
+        por_minuscula[sku.lower()] = sku
+    regras = {}
+    if vivos:
+        categorias = {
+            r[0]: r[1]
+            for r in db.execute(
+                "SELECT pc.sku, c.name FROM r_own_product_categories pc "
+                "JOIN own_categories c ON c.id=pc.category_id "
+                "WHERE pc.sku IN (SELECT value FROM json_each(?))",
+                (json.dumps(vivos),),
+            )
+        }
+        # A mesma cópia que o state usa (core.py), só as linhas: o pricing_id não depende do resto.
+        lines = price_table.index(db, so_linhas=True)
+        for sku in vivos:
+            linha = str((price_table.for_sku(lines, sku) or {}).get("pricing_id") or "")
+            categoria = str(categorias.get(sku) or "")
+            regras[sku] = {
+                "codigo": sku,
+                "linha": linha if 0 < len(linha) <= REGRA_LINHA_MAX else None,
+                "categoria": categoria if 0 < len(categoria) <= REGRA_CATEGORIA_MAX else None,
+            }
+    for p in pedidos:
+        for i in p["itens"]:
+            sku = i.get("sku")
+            codigo = (
+                (sku if sku in exatos else por_minuscula.get(sku.lower()))
+                if isinstance(sku, str) and sku
+                else None
+            )
+            i["regra"] = regras.get(codigo) if codigo else None
+
+
 # 11/12/2026 (dono, para o pessoal de vendas: "abrir o painel ... para poder mudar a cor, o código
 # do produto etc"; "pode liberar o custo também"): a página de UM produto da aba Produtos de
 # consulta. Só o que essa página mostra, por lista fechada: o código, o nome, kit, categoria, o

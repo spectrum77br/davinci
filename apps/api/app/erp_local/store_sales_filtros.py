@@ -16,6 +16,7 @@ rebuilds only that one. What stops each sale (`blocked`) is worked out only for 
 
 import itertools
 import json
+import logging
 import re
 import sqlite3
 import threading
@@ -1889,8 +1890,8 @@ def com_estoque(item, catalogo):
         **item,
         "nome": item["nome"] or (p["nome"] if p else ""),
         "estoque": p["disponivel"] if p else None,
-        # M-743: a Descrição do cadastro (do registro do item) para a coluna Descrição, também de quem
-        # só consulta (a tela dele não lê o cadastro do ERP); sem cadastro, "".
+        # M-743: a Descrição do cadastro (do registro do item) para a coluna Descrição, também de
+        # quem só consulta (a tela dele não lê o cadastro do ERP); sem cadastro, "".
         "descricao": item.get("descricao") or (p["nome"] if p else ""),
     }
 
@@ -1922,6 +1923,18 @@ def lista(db, body=None):
     catalogo = stock_consult.dos_pedidos(db, items)
     for row in items:
         row["itens"] = [com_estoque(i, catalogo) for i in row["itens"]]
+    # 16/12/2026: com `regras_do_cadastro` (só o DaVinci manda, para quem só consulta: services/
+    # pedidos_consulta), o par linha/categoria que a tela inteira manda ao DaVinci para o produto de
+    # cada item. Uma falha aqui não derruba a lista: as células ficam "—", como na tela inteira sem
+    # as regras.
+    if page.get("regras_do_cadastro") is True:
+        try:
+            stock_consult.regras_dos_pedidos(db, items)
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("store_sales_lista.regras_falhou")
+            for row in items:
+                for i in row["itens"]:
+                    i.pop("regra", None)
     return {
         "items": items,
         "total": len(chosen),

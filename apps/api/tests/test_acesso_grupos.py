@@ -747,8 +747,12 @@ def test_colunas_do_pedidos_de_consulta():
     # 14/12/2026 (Marco): + Reembolso (a soma e a janela do pedido, de quem tem a subaba
     # Reembolsos), antes do Chamado, como no Layout da tela. M-911 (15/12/2026): os dois por
     # último, no grupo Problemas do Layout, depois da Devolução.
-    # 16/12/2026 (Eduardo): + Localização e Monitorar (Logística) e Nota (Envio).
-    assert t.tela in RESOURCES and len(t.chaves) == 27 == len(set(t.chaves))
+    # 16/12/2026 (Eduardo): + Localização e Monitorar (Logística) e Nota (Envio); depois, +
+    # Categoria de venda, Produtos condições e Centro de custo (Estoque), logo depois da Produtos
+    # categoria.
+    assert t.tela in RESOURCES and len(t.chaves) == 30 == len(set(t.chaves))
+    i = t.chaves.index("produtos_categoria")
+    assert t.chaves[i + 1 : i + 4] == ("categoria_venda", "produtos_condicoes", "centro_custo")
     assert t.chaves[-4:] == ("video_devolucao", "devolucao", "reembolso", "chamado")
     assert {"status", "envio", "chamado", "plataforma"} <= set(t.chaves)
     assert not {"numero", "rastreamento"} & set(t.chaves)
