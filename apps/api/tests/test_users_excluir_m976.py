@@ -280,3 +280,21 @@ async def test_reativar_o_inativo_pelo_status_tira_o_disabled_at(db, client, mak
     r = await client.patch(f"/api/users/{g.id}", json={"status": "active"})
     await db.refresh(g)
     assert g.disabled_at is not None, "o gerente tem a reativação dele"
+
+
+@pytest.mark.asyncio
+async def test_o_gerente_revogado_nao_volta_como_inativo(db, client, make_user, auth_as):
+    """Revisão da junção: com os desabilitados (a lista da tela), o gerente do OpenBot revogado fica
+    de fora (a lixeira não o tira); o ativo continua; a pessoa desabilitada aparece."""
+    await _admin(db, make_user, auth_as)
+    ativo = await _pessoa(db, make_user, "gerente-ativo")
+    revogado = await _pessoa(db, make_user, "gerente-revogado")
+    pessoa = await _pessoa(db, make_user, "pessoa-inativa")
+    for g in (ativo, revogado):
+        g.open_id = f"{LOGIN_DE_GERENTE}{uuid.uuid4().hex[:6]}"
+    revogado.disabled_at = pessoa.disabled_at = datetime.now(UTC)
+    await db.commit()
+    r = await client.get("/api/users", params={"per_page": 200, "include_disabled": "true"})
+    nomes = {u["name"] for u in r.json()["items"]}
+    assert {"gerente-ativo", "pessoa-inativa"} <= nomes
+    assert "gerente-revogado" not in nomes

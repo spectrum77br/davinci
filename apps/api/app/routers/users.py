@@ -199,6 +199,12 @@ async def list_users(
     filters = [User.open_id.notlike("system:%")]
     if not include_disabled:
         filters.append(User.disabled_at.is_(None))
+    else:
+        # O gerente do OpenBot revogado (gerentes_openbot grava disabled_at para ele SAIR da lista)
+        # não volta como "Inativo": a lixeira não o tira (M-976; revisão da junção).
+        filters.append(
+            or_(User.disabled_at.is_(None), User.open_id.notlike(f"{LOGIN_DE_GERENTE}%"))
+        )
     if q:
         like = f"%{q.lower()}%"
         filters.append(
