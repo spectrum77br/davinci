@@ -126,3 +126,33 @@ def numero_da_equipe(sales_team: int | None) -> int | None:
     """O código (101, 102, 103…) → o número da equipe; código que não é de equipe (201, 10001) ou
     None → None."""
     return NUMERO_DA_EQUIPE_DE_VENDAS.get(sales_team) if sales_team is not None else None
+
+
+async def conferir_equipes(
+    session,
+    *,
+    numero: int | None = None,
+    codigo: int | None = None,
+    codigos: Iterable[int] | None = (),
+    ja_tinha: Iterable[int] | None = (),
+) -> None:
+    """M-920: 422 `equipe_inexistente` se a Equipe escolhida não é do cadastro: `numero` (o
+    commercial_team), `codigo` (o sales_team da conta) ou algum dos `codigos` (os sales_teams da
+    pessoa) que ela ainda não tinha. Quem já tem um código solto (201, 10001) continua salvando;
+    ninguém ganha um novo. None e lista vazia passam (Sem equipe)."""
+    if numero is None and codigo is None and not codigos:
+        return
+    equipes = await equipes_do_cadastro(session)
+    ids = {e["id"] for e in equipes}
+    if (
+        (numero is None or numero in {e["numero"] for e in equipes})
+        and (codigo is None or codigo in ids)
+        and set(codigos or ()) <= ids | set(ja_tinha or ())
+    ):
+        return
+    from fastapi import HTTPException  # tardio: o ERP importa este módulo
+
+    raise HTTPException(
+        422,
+        detail={"code": "equipe_inexistente", "message": "Equipe não existe no cadastro."},
+    )

@@ -52,7 +52,7 @@ async def _seed(db, make_user, operation):
     info = StoreInfo(
         user_id=owner.id, platform="shopee", account_name="existente",
         email="original", password_enc=encrypt("original-password"),
-        integration_id=integration.id, sales_team=1,
+        integration_id=integration.id, sales_team=101,
     )
     if operation == "unarchive":
         info.archived_at = integration.archived_at = datetime.now(UTC)
@@ -66,7 +66,7 @@ async def _seed(db, make_user, operation):
     base = f"/api/pricing/store-info/{info.id}"
     requests = {
         "create": ("POST", "/api/pricing/store-info", {"platform": "site"}, 201),
-        "patch": ("PATCH", base, {"account_name": "changed", "sales_team": 2}, 200),
+        "patch": ("PATCH", base, {"account_name": "changed", "sales_team": 102}, 200),
         "password": ("PATCH", base, {"password": "changed-password"}, 200),
         "archive": ("POST", f"{base}/archive", None, 200),
         "unarchive": ("POST", f"{base}/unarchive", None, 200),
@@ -134,13 +134,13 @@ async def test_view_only_user_can_read_and_copy_password_only_within_team_scope(
     db, client, make_user, auth_as,
 ):
     user = await make_user(permissions={"lojas_info": {"view": True}})
-    user.sales_teams = [1]
+    user.sales_teams = [101]
     visible = StoreInfo(
-        user_id=user.id, platform="site", account_name="Visible", sales_team=1,
+        user_id=user.id, platform="site", account_name="Visible", sales_team=101,
         password_enc=encrypt("visible-password"),
     )
     hidden = StoreInfo(
-        user_id=user.id, platform="site", account_name="Other team", sales_team=2,
+        user_id=user.id, platform="site", account_name="Other team", sales_team=102,
         password_enc=encrypt("hidden-password"),
     )
     db.add_all([visible, hidden])

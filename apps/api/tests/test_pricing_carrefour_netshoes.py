@@ -123,12 +123,12 @@ async def test_archiving_store_hides_its_pricing_accounts_without_losing_them(
 async def test_new_platform_type_edits_and_accounts_respect_team_scope(
     client, db, editor, platform, make_user, auth_as,
 ):
-    store_id = await _store(client, platform, sales_team=1)
+    store_id = await _store(client, platform, sales_team=101)
     account = await _select(client, store_id, "mala")
     for permissions, teams in (
-        ({"lojas_info": {"view": True}}, [1]),
-        (PERMISSIONS, [2]),
-        (PERMISSIONS, [1]),
+        ({"lojas_info": {"view": True}}, [101]),
+        (PERMISSIONS, [102]),
+        (PERMISSIONS, [101]),
     ):
         user = await make_user(permissions=permissions)
         user.sales_teams = teams
@@ -141,7 +141,7 @@ async def test_new_platform_type_edits_and_accounts_respect_team_scope(
         assert response.json()["detail"]["code"] == "admin_only"
         if permissions is PERMISSIONS:
             visible = await _accounts(client, platform)
-            assert bool(visible) == (teams == [1])
+            assert bool(visible) == (teams == [101])
     auth_as(editor)
     assert (await _select(client, store_id, "mala"))["id"] == account["id"]
     stored = await db.get(PricingAccount, UUID(account["id"]), populate_existing=True)

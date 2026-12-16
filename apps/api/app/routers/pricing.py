@@ -110,7 +110,7 @@ from app.services.certificacao_produto import (
     nome_da_certificacao,
     passar_garantia_aos_produtos,
 )
-from app.services.equipes import equipes_do_cadastro
+from app.services.equipes import conferir_equipes, equipes_do_cadastro
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.mega_fotos import MegaError, sidecar_request
 from app.services.mega_midias import RAIZ_POR_DEPARTAMENTO
@@ -3787,6 +3787,15 @@ async def list_store_info(
     return out_list
 
 
+async def _conferir_equipe_da_conta(session: AsyncSession, data: dict) -> None:
+    """M-920: 422 se a equipe pedida não é do cadastro. Confere a que vale, na mesma ordem do
+    `alinhar_equipes_da_loja`: o número, se veio; senão o código."""
+    if "commercial_team" in data:
+        await conferir_equipes(session, numero=data["commercial_team"])
+    else:
+        await conferir_equipes(session, codigo=data.get("sales_team"))
+
+
 @router.post(
     "/store-info",
     response_model=StoreInfoOut,
@@ -3803,6 +3812,7 @@ async def create_store_info(
     recebido = {
         k: data[k] for k in ("commercial_team", "sales_team") if k in body.model_fields_set
     }
+    await _conferir_equipe_da_conta(session, recebido)
     data.update(alinhar_equipes_da_loja(recebido))
     row = StoreInfo(user_id=user.id, **data)
     if body.password:
@@ -3835,6 +3845,7 @@ async def patch_store_info(
     if row is None:
         raise HTTPException(404, detail={"code": "store_info_not_found"})
     data = body.model_dump(exclude_unset=True)
+    await _conferir_equipe_da_conta(session, data)
     # Tipos de Impressão adicionais (migration 0544): ficam em tabela à parte, fora do setattr.
     mexe_extras = "nf_impressao_extra_ids" in data
     extras_pedidos: list[UUID] = data.pop("nf_impressao_extra_ids", None) or []

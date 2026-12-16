@@ -1,7 +1,8 @@
-"""Equipe 1/2/3 (Londres/Israel/Marrocos, 03/11/2026).
+"""A Equipe da conta e do usuário (1, 2, 3…; 03/11/2026).
 
 No USUÁRIO é só organização: não altera o acesso individual. Na LOJA anda
-junto com a equipe de vendas (101/102/103), que decide quem vê a loja.
+junto com a equipe de vendas (101/102/103…), que decide quem vê a loja.
+M-920 (15/12/2026): vale qualquer equipe de Cadastros › Venda › Equipe, e só elas.
 """
 # ruff: noqa: S608
 # SQL usa apenas nomes locais constantes e um schema temporário gerado por UUID.
@@ -16,13 +17,21 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from pydantic import ValidationError
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.deps.team_scope import resolve_team_scope
 from app.models import StoreInfo, User, UserRole
 from app.schemas.pricing import StoreInfoCreate, StoreInfoPatch
 from app.schemas.users import UserCreate, UserPatch
+
+
+def _equipe_recusada(resposta) -> None:
+    assert resposta.status_code == 422, resposta.text
+    assert resposta.json()["detail"] == {
+        "code": "equipe_inexistente",
+        "message": "Equipe não existe no cadastro.",
+    }
 
 
 @pytest.mark.parametrize(
@@ -34,10 +43,11 @@ from app.schemas.users import UserCreate, UserPatch
         (StoreInfoPatch, {}),
     ],
 )
-def test_commercial_team_accepts_only_integer_one_two_three_or_null(schema, required):
-    for value in (1, 2, 3, None):
+def test_commercial_team_accepts_only_positive_integer_or_null(schema, required):
+    # M-920: se a equipe existe quem confere é a rota (o 4 e o 101 passam aqui).
+    for value in (1, 2, 3, 4, 101, None):
         assert schema(**required, commercial_team=value).commercial_team == value
-    for value in (-1, 0, 4, 101, True, False, 1.0, "1", "1.1"):
+    for value in (-1, 0, True, False, 1.0, "1", "1.1"):
         with pytest.raises(ValidationError):
             schema(**required, commercial_team=value)
 
@@ -120,16 +130,23 @@ async def test_patch_store_equipe_troca_quem_ve_a_loja(client, make_user, auth_a
     )
     assert response.status_code == 200, response.text
     assert (response.json()["commercial_team"], response.json()["sales_team"]) == (2, 102)
-    # Código de acesso fora das três equipes: fica, sem número.
-    response = await client.patch(
-        f"/api/pricing/store-info/{store.id}", json={"sales_team": 201}
-    )
-    assert (response.json()["commercial_team"], response.json()["sales_team"]) == (None, 201)
+    # M-920: equipe que não está no cadastro é recusada inteira (o outro campo também não grava).
+    for corpo in ({"sales_team": 201}, {"commercial_team": 4}, {"commercial_team": 4, "cnpj": "9"}):
+        response = await client.patch(f"/api/pricing/store-info/{store.id}", json=corpo)
+        _equipe_recusada(response)
+        await db.refresh(store)
+        assert (store.commercial_team, store.sales_team, store.cnpj) == (2, 102, None)
     # Mexer em outro campo não mexe na equipe.
     response = await client.patch(
         f"/api/pricing/store-info/{store.id}", json={"cnpj": "1"}
     )
-    assert (response.json()["commercial_team"], response.json()["sales_team"]) == (None, 201)
+    assert (response.json()["commercial_team"], response.json()["sales_team"]) == (2, 102)
+    # Com as duas, vale o número (o código do corpo é trocado pelo dele).
+    response = await client.patch(
+        f"/api/pricing/store-info/{store.id}", json={"commercial_team": 3, "sales_team": 201}
+    )
+    assert response.status_code == 200, response.text
+    assert (response.json()["commercial_team"], response.json()["sales_team"]) == (3, 103)
 
 
 @pytest.mark.asyncio
@@ -161,6 +178,61 @@ async def test_create_commercial_team_does_not_invent_access_codes(client, make_
     assert (response.json()["commercial_team"], response.json()["sales_team"]) == (3, 103)
     response = await client.post("/api/pricing/store-info", json={"platform": "shopee"})
     assert (response.json()["commercial_team"], response.json()["sales_team"]) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_equipe_que_nao_existe_nao_entra_na_pessoa(client, make_user, auth_as, db):
+    """M-920. Quem já tem um código solto (201, 10001) continua salvando; código novo que não é
+    equipe ninguém ganha."""
+    auth_as(await make_user(role=UserRole.ADMIN))
+    alvo = await make_user()
+    alvo.sales_teams, alvo.commercial_team, alvo.name = [101, 201], 1, "Antes"
+    await db.commit()
+    rota = f"/api/users/{alvo.id}"
+    for corpo in (
+        {"commercial_team": 4},
+        {"commercial_team": 101},
+        {"sales_teams": [101, 104]},
+        {"sales_teams": [102, 202]},
+        {"commercial_team": 2, "sales_teams": [1]},
+        {"commercial_team": 4, "sales_teams": [101], "name": "Depois", "status": "suspended"},
+    ):
+        _equipe_recusada(await client.patch(rota, json=corpo))
+        await db.refresh(alvo)
+        assert (alvo.sales_teams, alvo.commercial_team) == ([101, 201], 1)
+        assert (alvo.name, alvo.status.value) == ("Antes", "active")
+
+    for corpo, codigos, numero in (
+        ({"sales_teams": [201, 102, 102]}, [102, 201], 1),
+        ({"name": "Depois"}, [102, 201], 1),
+        ({"commercial_team": 3}, [102, 201], 3),
+        ({"sales_teams": [103], "commercial_team": None}, [103], None),
+        ({"sales_teams": []}, None, None),
+    ):
+        r = await client.patch(rota, json=corpo)
+        assert r.status_code == 200, r.text
+        assert (r.json()["sales_teams"], r.json()["commercial_team"]) == (codigos, numero)
+    # O 201 saiu: agora é código novo, e não volta.
+    _equipe_recusada(await client.patch(rota, json={"sales_teams": [201]}))
+
+
+@pytest.mark.asyncio
+async def test_criar_com_equipe_que_nao_existe_nao_grava_nada(client, make_user, auth_as, db):
+    auth_as(await make_user(role=UserRole.ADMIN))
+    email = f"equipe-{uuid4().hex[:8]}@davinci-test.com"
+    for corpo in ({"commercial_team": 4}, {"sales_teams": [101, 201]}, {"sales_teams": [4]}):
+        _equipe_recusada(await client.post("/api/users", json={"email": email, **corpo}))
+    assert await db.scalar(select(User.id).where(User.email == email)) is None
+    for corpo in ({"commercial_team": 4}, {"sales_team": 201}, {"sales_team": 1}):
+        r = await client.post("/api/pricing/store-info", json={"platform": "shopee", **corpo})
+        _equipe_recusada(r)
+    assert (await db.scalars(select(StoreInfo.id))).all() == []
+
+    r = await client.post(
+        "/api/users", json={"email": email, "commercial_team": 3, "sales_teams": [103, 101]}
+    )
+    assert r.status_code == 201, r.text
+    assert (r.json()["commercial_team"], r.json()["sales_teams"]) == (3, [101, 103])
 
 
 @pytest.mark.asyncio

@@ -5,10 +5,12 @@ from pydantic import BaseModel, EmailStr, Field
 
 from app.schemas.permissions import Permissions
 
-# Equipe 1 Londres, 2 Israel, 3 Marrocos (03/11/2026). No usuário é só
-# organização (não mexe no acesso); na LOJA anda junto com a equipe de vendas
-# (`store_info.sales_team` 101/102/103) — ver `team_scope.equipe_de_vendas`.
-CommercialTeam = Annotated[int, Field(strict=True, ge=1, le=3)]
+# O número da equipe de Cadastros › Venda › Equipe (M-920: quem confere se ela existe é a rota,
+# `services/equipes.conferir_equipes`). No usuário é só organização (não mexe no acesso); na LOJA
+# anda junto com a equipe de vendas (`store_info.sales_team` = número + 100), ver
+# `team_scope.equipe_de_vendas`. Sem teto também na resposta: número gravado que a API não aceita
+# devolver é erro 500 em Usuários e Contas.
+CommercialTeam = Annotated[int, Field(strict=True, ge=1)]
 
 
 # Single source of truth for the valid operator-of-stock tags. The UI
