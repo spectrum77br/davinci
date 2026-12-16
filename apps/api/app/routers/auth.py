@@ -496,6 +496,9 @@ async def me(
     # Admin › Celulares (09/12/2026): o dono e os admins de CELULARES_USUARIOS
     # (a mesma regra das rotas /api/celulares). Vem SEMPRE, true ou false.
     extra["celulares"] = celulares_acesso.liberado(user)
+    # M-975 (16/12/2026): vê a lista (quem abre ou a caixinha `celulares` Ver do grupo): o menu e
+    # a página leem esta; os botões Abrir, Cadastrar e Editar, a `celulares`. Vem SEMPRE.
+    extra["celulares_ver"] = celulares_acesso.ve_a_lista(user)
     # M-258: o segundo nível, só a aba Movimentação do Estoque (nunca junto com `erp`). Vem SEMPRE.
     extra["erp_movimentacao"] = erp_acesso.so_movimentacao(user)
     # 05/12/2026: a aba Produtos do Estoque só para consultar (estoque_produtos). Vem SEMPRE.

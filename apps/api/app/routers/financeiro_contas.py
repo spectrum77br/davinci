@@ -17,7 +17,11 @@ linhas de lá são copiadas pelo roteiro scripts/financeiro_carga.py, com o OK d
 A conta paga continua na lista (a tela separa Em aberto e Pagas), sai da bolinha e dos avisos e não
 se edita nem se exclui: antes é preciso desfazer o Pago.
 
-Quem vê e mexe: só administrador, como as duas telas de hoje (o menu é só de administrador).
+Quem vê e mexe (M-973, Prévia 172, dono 16/12/2026: "Tudo liberado"): o administrador e quem tem a
+caixinha da aba no grupo (`financeiro_pagar` na Pagar, `financeiro_receber` na Receber;
+services/contas_acesso.py). Ver = a lista e a prévia; Editar = incluir, editar, Pago e desfazer o
+Pago; Excluir = excluir uma ou várias. A bolinha conta para quem vê a Pagar. A IA do Gerentão segue
+sem PIX e com o Pago e o desfazer bloqueados (services/gerente_rotas).
 Sem a senha extra das telas de antes (valuation_locked): decisão do Eduardo, 10/12/2026 — o
 Valuation e as Empresas continuam com a delas.
 """
@@ -32,7 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.auth import require_admin
+from app.deps.auth import require_active_user
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.schemas.financeiro_contas import (
@@ -43,6 +47,7 @@ from app.schemas.financeiro_contas import (
     PreviaItem,
     TipoConta,
 )
+from app.services import contas_acesso as acesso
 from app.services import financeiro_contas as regras
 from app.services import manutencao_financeiro
 from app.services.excluir_varios import LoteIn, responder_lote
@@ -50,12 +55,42 @@ from app.services.excluir_varios import LoteIn, responder_lote
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/financeiro/contas", tags=["financeiro"])
 Sessao = Annotated[AsyncSession, Depends(get_session)]
-Admin = Annotated[User, Depends(require_admin)]
+Pessoa = Annotated[User, Depends(require_active_user)]
 
 
-async def _ve_pix(admin: Admin) -> bool:
-    """15/12/2026: a IA do Gerentão não lê PIX nem conta de banco (igual a Fornecedor e Bancos)."""
-    return not admin.e_gerente_openbot
+# M-973: a guarda de cada rota, pela caixinha da aba do endereço ({tipo}). O administrador passa.
+async def _pode_ver(tipo: TipoConta, user: Pessoa) -> User:
+    return acesso.exigir(user, acesso.CHAVE_DO_TIPO[tipo], "view")
+
+
+async def _pode_editar(tipo: TipoConta, user: Pessoa) -> User:
+    return acesso.exigir(user, acesso.CHAVE_DO_TIPO[tipo], "edit")
+
+
+async def _pode_excluir(tipo: TipoConta, user: Pessoa) -> User:
+    return acesso.exigir(user, acesso.CHAVE_DO_TIPO[tipo], "delete")
+
+
+async def _ve_a_pagar(user: Pessoa) -> User:
+    return acesso.exigir(user, acesso.PAGAR, "view")
+
+
+async def _pago_na_pagar(user: Pessoa) -> User:
+    """O Pago e o desfazer só existem na Pagar: pedem o Editar dela."""
+    return acesso.exigir(user, acesso.PAGAR, "edit")
+
+
+Ve = Annotated[User, Depends(_pode_ver)]
+Edita = Annotated[User, Depends(_pode_editar)]
+Exclui = Annotated[User, Depends(_pode_excluir)]
+DaBaixa = Annotated[User, Depends(_pago_na_pagar)]
+
+
+async def _ve_pix(user: Pessoa) -> bool:
+    """15/12/2026: a IA do Gerentão não lê PIX nem conta de banco (igual a Fornecedor e Bancos).
+    M-973: as rotas que mandam o PIX já passaram pela guarda da aba; a pessoa que tem a caixinha vê
+    o PIX como o administrador ("Tudo liberado")."""
+    return not user.e_gerente_openbot
 
 
 VePix = Annotated[bool, Depends(_ve_pix)]
@@ -105,10 +140,12 @@ async def _saida(
 
 
 @router.get("/vencendo-count")
-async def vencendo_count(session: Sessao, _admin: Admin) -> dict[str, int]:
+async def vencendo_count(
+    session: Sessao, _user: Annotated[User, Depends(_ve_a_pagar)]
+) -> dict[str, int]:
     """Contas a PAGAR vencidas ou vencendo (vencimento até amanhã): a bolinha do item Contas do
     menu (antes, do item Contas a pagar). Continua contando a vencida até ela ser paga, sair ou
-    mudar de data."""
+    mudar de data. M-973: o administrador e quem vê a Pagar."""
     limite = date.today() + timedelta(days=1)
     n = (
         await session.execute(
@@ -125,7 +162,7 @@ async def vencendo_count(session: Sessao, _admin: Admin) -> dict[str, int]:
 
 
 @router.get("/{tipo}", response_model=list[ContaOut])
-async def listar(tipo: TipoConta, session: Sessao, _admin: Admin, ve_pix: VePix) -> list[ContaOut]:
+async def listar(tipo: TipoConta, session: Sessao, _user: Ve, ve_pix: VePix) -> list[ContaOut]:
     q = (
         select(FinanceiroConta)
         .outerjoin(FinanceiroAgente, FinanceiroAgente.id == FinanceiroConta.agente_id)
@@ -148,9 +185,7 @@ async def _conferir(session: AsyncSession, tipo: str, body: ContaIn) -> list[reg
 
 
 @router.post("/{tipo}/previa", response_model=list[PreviaItem])
-async def previa(
-    tipo: TipoConta, body: ContaIn, session: Sessao, _admin: Admin
-) -> list[PreviaItem]:
+async def previa(tipo: TipoConta, body: ContaIn, session: Sessao, _user: Ve) -> list[PreviaItem]:
     """A lista que a janela mostra antes de lançar (Parcela, Vencimento, Valor). Não grava."""
     return [
         PreviaItem(parcela=x.rotulo(tipo), vencimento=x.vencimento, valor=x.valor)
@@ -160,7 +195,7 @@ async def previa(
 
 @router.post("/{tipo}", response_model=list[ContaOut], status_code=status.HTTP_201_CREATED)
 async def incluir(
-    tipo: TipoConta, body: ContaIn, session: Sessao, admin: Admin, ve_pix: VePix
+    tipo: TipoConta, body: ContaIn, session: Sessao, user: Edita, ve_pix: VePix
 ) -> list[ContaOut]:
     lista = await _conferir(session, tipo, body)
     grupo = uuid4() if len(lista) > 1 else None
@@ -178,7 +213,7 @@ async def incluir(
             parcela_total=x.total,
             frequencia=x.frequencia,
             grupo_id=grupo,
-            created_by=admin.id,
+            created_by=user.id,
         )
         for x in lista
     ]
@@ -201,7 +236,7 @@ async def _buscar(session: AsyncSession, tipo: str, id_: UUID) -> FinanceiroCont
 
 @router.patch("/{tipo}/{id_}", response_model=ContaOut)
 async def editar(
-    tipo: TipoConta, id_: UUID, body: ContaPatch, session: Sessao, _admin: Admin, ve_pix: VePix
+    tipo: TipoConta, id_: UUID, body: ContaPatch, session: Sessao, _user: Edita, ve_pix: VePix
 ) -> ContaOut:
     conta = await _buscar(session, tipo, id_)
     regras.conferir_aberta(conta)
@@ -224,7 +259,7 @@ async def editar(
 
 @router.post("/pagar/{id_}/pago", response_model=ContaOut)
 async def marcar_paga(
-    id_: UUID, body: PagoIn, session: Sessao, admin: Admin, ve_pix: VePix
+    id_: UUID, body: PagoIn, session: Sessao, user: DaBaixa, ve_pix: VePix
 ) -> ContaOut:
     """A baixa. O 2º clique (ou outra pessoa ao mesmo tempo) é recusado com o dia que já está lá, e
     a conta que mudou enquanto a janela estava aberta, com o pedido de conferir."""
@@ -233,12 +268,12 @@ async def marcar_paga(
     if body.visto is not None:
         await regras.conferir_visto(session, conta, body.visto)
     conta.pago_em = regras.dia_do_pagamento(body.pago_em)
-    conta.pago_por = admin.id
+    conta.pago_por = user.id
     return await _gravar(session, conta, "financeiro_conta_paga", ve_pix)
 
 
 @router.delete("/pagar/{id_}/pago", response_model=ContaOut)
-async def desfazer_paga(id_: UUID, session: Sessao, _admin: Admin, ve_pix: VePix) -> ContaOut:
+async def desfazer_paga(id_: UUID, session: Sessao, _user: DaBaixa, ve_pix: VePix) -> ContaOut:
     conta = await _buscar(session, "pagar", id_)
     if conta.pago_em is None:
         raise regras.recusa("nao_paga", "Esta conta já está em aberto: atualize a lista.", 409)
@@ -271,7 +306,7 @@ async def _remover(session: AsyncSession, conta: FinanceiroConta) -> None:
 
 
 @router.delete("/{tipo}/{id_}", status_code=status.HTTP_204_NO_CONTENT)
-async def excluir(tipo: TipoConta, id_: UUID, session: Sessao, _admin: Admin) -> None:
+async def excluir(tipo: TipoConta, id_: UUID, session: Sessao, _user: Exclui) -> None:
     await _remover(session, await _buscar(session, tipo, id_))
 
 
@@ -305,7 +340,7 @@ async def _nomes(session: AsyncSession, tipo: str, ids: list[str]) -> dict[str, 
 
 
 @router.post("/{tipo}/excluir-varios")
-async def excluir_varios(tipo: TipoConta, body: LoteIn, session: Sessao, _admin: Admin) -> dict:
+async def excluir_varios(tipo: TipoConta, body: LoteIn, session: Sessao, _user: Exclui) -> dict:
     """Excluir as contas marcadas (até 1.000), cada uma pela exclusão de uma só. A janela mostra
     o que já está na tela (sem detalhe por conta): o "só conferir" não apaga nada."""
 

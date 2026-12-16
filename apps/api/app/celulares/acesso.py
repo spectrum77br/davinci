@@ -13,8 +13,18 @@ e-mail de outro administrador.
 
 A trava das rotas e a chave `celulares` do `/api/auth/me` (que o menu e a tela
 leem) usam esta mesma função, então nunca discordam.
+
+M-975 (Prévia 172, decisão do dono em 16/12/2026): o GRUPO pode ver a lista
+(a caixinha `celulares` Ver, em Cadastros › Usuários › Grupos); abrir e
+configurar continuam só do dono e do admin de confiança (`liberado`). Quem só
+vê (`ve_a_lista` sem `liberado`) lê a lista e a ficha de um celular SEM a
+configuração (chave, portas, senha da tela, avisos do túnel:
+routers/celulares._saida) e não passa no cadastrar, editar, servidor, abrir,
+encerrar nem na tela (WebSocket). A chave `celulares_ver` do `/me` é esta
+função.
 """
 
+from collections.abc import Mapping
 from uuid import UUID
 
 import structlog
@@ -22,6 +32,7 @@ import structlog
 from app.config import get_settings
 from app.models import User, UserRole
 from app.models.enums import UserStatus
+from app.models.user import LOGIN_DE_GERENTE
 
 logger = structlog.get_logger()
 
@@ -56,3 +67,18 @@ def liberado(user: User | None) -> bool:
     if getattr(user, "open_id", None) == get_settings().owner_open_id:
         return True
     return str(getattr(user, "id", "")).lower() in usuarios_liberados()
+
+
+def ve_a_lista(user: User | None) -> bool:
+    """Vê a lista (M-975): quem abre (`liberado`) ou a pessoa ativa com a caixinha `celulares` Ver
+    do grupo. Vale a caixinha mesmo: o administrador fora da lista do dono também só vê com ela
+    (hoje ele nem vê a tela). A IA do Gerentão nunca (não é pessoa e não abre os celulares)."""
+    if liberado(user):
+        return True
+    if user is None or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    if (getattr(user, "open_id", None) or "").startswith(LOGIN_DE_GERENTE):
+        return False
+    permissoes = getattr(user, "permissions", None)
+    p = permissoes.get("celulares") if isinstance(permissoes, Mapping) else None
+    return isinstance(p, Mapping) and p.get("view") is True

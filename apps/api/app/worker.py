@@ -34,7 +34,7 @@ from app.models import (
     UserRole,
     UserSettings,
 )
-from app.models.alert import ESCOPO_ADM
+from app.models.alert import ESCOPO_ADM, ESCOPO_PESSOAL
 from app.redis_client import redis
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services import (
@@ -42,6 +42,7 @@ from app.services import (
     chamados_devolucao,
     chamados_devolucao_sync,
     chamados_pendencias,
+    contas_acesso,
     devolucao_mensagem_comprador,
     estoque_familia,
     flex_config,
@@ -5827,11 +5828,22 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
     continuam sendo avisados (e vice-versa). Os insumos vão numa transação própria, depois das
     contas: se a parte deles falhar, os avisos da Pagar já ficaram gravados. A conta que virou
     insumo (M-790, o mesmo id) e já foi avisada como conta para o mesmo vencimento não é avisada de
-    novo como insumo."""
+    novo como insumo.
+
+    M-973 (Prévia 172, 16/12/2026): a Pagar foi liberada para os grupos; quem não é administrador e
+    tem a caixinha Pagar `view` recebe também o aviso de cada conta, como alerta PESSOAL (o sino de
+    quem não é administrador nunca mostra os ADM). Mesma chave do ADM, uma por pessoa (o índice
+    único do pessoal é por pessoa e chave): a lista troca o texto pelo da Pagar do mesmo jeito, e
+    cada um marca o seu lido. Quem ganha a caixinha depois recebe os avisos da próxima volta."""
     today = datetime.now(UTC).date()
     tomorrow = today + timedelta(days=1)
     emitted = 0
     async with session_scope() as s:
+        quem_ve = list(
+            (await s.execute(select(User.id).where(contas_acesso.pessoas_com_a_pagar())))
+            .scalars()
+            .all()
+        )
         contas = (
             await s.execute(
                 select(FinanceiroConta.id, FinanceiroConta.vencimento).where(
@@ -5855,6 +5867,20 @@ async def faturas_vencimento_scan(ctx: dict) -> None:
             )
             if a is not None:
                 emitted += 1
+            for pessoa in quem_ve:
+                a = await emit_alert(
+                    s,
+                    type=AlertType.GENERIC,
+                    severity=AlertSeverity.WARNING,
+                    title=TITULO_VENCIMENTO,
+                    message=MENSAGEM_VENCIMENTO,
+                    payload={},
+                    dedupe_key=f"{PREFIXO_VENCIMENTO}{conta_id}:{venc.isoformat()}",
+                    escopo=ESCOPO_PESSOAL,
+                    user_id=pessoa,
+                )
+                if a is not None:
+                    emitted += 1
     insumos: list = []
     emitidos_insumos = 0
     try:

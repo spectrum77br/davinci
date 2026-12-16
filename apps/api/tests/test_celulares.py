@@ -3,6 +3,8 @@
 O que estes testes seguram (plano do dono em relatorios/celulares_prontidao/plano.md):
 - só o dono e os admins de CELULARES_USUARIOS (pelo id) entram (todo admin
   NÃO); trocar e-mail não dá a ninguém o lugar do dono nem o do admin da lista;
+- M-975 (16/12/2026): a caixinha `celulares` Ver do grupo dá só a LISTA e a
+  ficha, sem a configuração (campo por campo); o resto continua recusado;
 - "Abrir" pede o segundo código (a senha extra), conta os erros e freia; gravar
   chave/senha da tela, reativar e liberar o aviso também pedem;
 - o ticket é de uso único, vence em 60 s e só vale para a pessoa e o celular;
@@ -431,24 +433,163 @@ def test_regra_de_acesso(monkeypatch):
     assert not acesso.liberado(None)
 
 
-async def test_rotas_so_para_o_dono_e_a_lista(amb, gente):
+async def test_rotas_so_para_o_dono_e_a_lista(amb, gente, make_user):
     assert _tc().get("/api/celulares").status_code == 401
     r = _tc(gente.admin).get("/api/celulares")
     assert r.status_code == 403 and r.json()["detail"]["code"] == "celulares_restrito"
-    r = _tc(gente.comum).get("/api/celulares")
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "admin_only"
+    # M-975: sem a caixinha Ver do grupo, nada (como antes). `gente.comum` tem a caixinha: só VÊ
+    # (test_grupo_so_ve_a_lista_sem_a_configuracao).
+    sem = await make_user(role=UserRole.USER, permissions={"celulares": {"view": False}})
+    r = _tc(sem).get("/api/celulares")
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "celulares_restrito"
     for p in (gente.dono, gente.confianca):
         r = _tc(p).get("/api/celulares")
         assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
-    # O menu lê a mesma regra no /me (vem sempre, true ou false).
-    assert _tc(gente.dono).get("/api/auth/me").json()["celulares"] is True
-    assert _tc(gente.admin).get("/api/auth/me").json()["celulares"] is False
-    assert _tc(gente.comum).get("/api/auth/me").json()["celulares"] is False
+    # O menu lê a mesma regra no /me (vem sempre, true ou false): `celulares` = abre;
+    # `celulares_ver` = vê a lista (M-975).
+    me = {
+        nome: _tc(p).get("/api/auth/me").json()
+        for nome, p in (("dono", gente.dono), ("admin", gente.admin), ("comum", gente.comum))
+    }
+    me["sem"] = _tc(sem).get("/api/auth/me").json()
+    assert {n: (m["celulares"], m["celulares_ver"]) for n, m in me.items()} == {
+        "dono": (True, True),
+        "admin": (False, False),
+        "comum": (False, True),
+        "sem": (False, False),
+    }
     # Nem o Abrir nem a tela passam para quem não está na lista.
     c = _cadastrar(_tc(gente.dono))
     r = _abrir(_tc(gente.admin), c["id"])
     assert r.status_code == 403 and r.json()["detail"]["code"] == "celulares_restrito"
     assert amb.ctl.comandos == []
+
+
+def test_quem_ve_a_lista(monkeypatch):
+    """M-975: `ve_a_lista` = quem abre OU a pessoa ativa com a caixinha `celulares` Ver. A IA do
+    Gerentão (administradora, com a caixinha que fosse) nunca."""
+    s = get_settings()
+    monkeypatch.setattr(s, "celulares_usuarios", "")
+    ver = {"celulares": {"view": True, "edit": False, "delete": False}}
+
+    def gente_(**kw):
+        base = {
+            "id": "9",
+            "open_id": "email:p@y",
+            "role": UserRole.USER,
+            "status": UserStatus.ACTIVE,
+            "permissions": {},
+        }
+        return SimpleNamespace(**{**base, **kw})
+
+    dono = gente_(open_id=s.owner_open_id, role=UserRole.ADMIN)
+    assert acesso.ve_a_lista(dono) and acesso.liberado(dono)
+    comum = gente_(permissions=ver)
+    assert acesso.ve_a_lista(comum) and not acesso.liberado(comum)
+    assert acesso.ve_a_lista(gente_(role=UserRole.ADMIN, permissions=ver))
+    # Sem a caixinha, nem o administrador fora da lista do dono (como hoje).
+    assert not acesso.ve_a_lista(gente_(role=UserRole.ADMIN))
+    assert not acesso.ve_a_lista(gente_())
+    assert not acesso.ve_a_lista(gente_(permissions={"celulares": {"edit": True}}))
+    assert not acesso.ve_a_lista(gente_(permissions={"celulares": True}))
+    assert not acesso.ve_a_lista(gente_(permissions=None))
+    assert not acesso.ve_a_lista(gente_(permissions=ver, status=UserStatus.SUSPENDED))
+    ia = gente_(open_id="gerente:7", role=UserRole.ADMIN, permissions=ver)
+    assert not acesso.ve_a_lista(ia) and not acesso.liberado(ia)
+    assert not acesso.ve_a_lista(None)
+
+
+# O que quem só vê recebe de cada celular (fora `CONFIGURACAO`, que vem vazia).
+LIVRES = {
+    "id",
+    "nome",
+    "titular",
+    "lojas",
+    "observacao",
+    "ativo",
+    "estado",
+    "online",
+    "tela_ligada",
+    "ultimo_sinal_em",
+    "sessao",
+    "criado_em",
+    "atualizado_em",
+}
+
+
+async def test_grupo_so_ve_a_lista_sem_a_configuracao(amb, gente, make_user, monkeypatch):
+    """M-975 (dono, 16/12/2026): a caixinha `celulares` Ver dá a lista e a ficha SEM a
+    configuração. Conferido campo por campo, com o aviso da chave em dois lugares e o da VPN
+    ligados (os dois somem para quem só vê). Abrir, cadastrar, editar, /servidor, encerrar e a tela
+    continuam recusados; o dono segue vendo tudo."""
+    dono = _tc(gente.dono)
+    c = _cadastrar(dono, lojas="Loja A", observacao="na casa da Maria")
+    agora = datetime.now(UTC)
+    monkeypatch.setattr(
+        rota,
+        "_alerta",
+        lambda cel, avisos: rota.AlertaOut(quando=agora, motivo="dois_lugares", texto="x"),
+    )
+
+    async def suspeitas(cels, **kw):
+        return {x.id: vpn.Suspeita(quando=agora, loja="Loja VPN") for x in cels}
+
+    monkeypatch.setattr(rota.vpn, "suspeitas", suspeitas)
+    monkeypatch.setattr(rota.vpn, "candidato", lambda cel, **kw: True)
+
+    completo = dono.get("/api/celulares").json()[0]
+    # O dono vê a configuração (o teste só vale se ela existe).
+    assert completo["tem_chave"] is True and completo["tem_senha_vnc"] is True
+    assert completo["impressao_chave"] and completo["porta_vnc"] and completo["porta_ctl"]
+    assert completo["alerta"] and completo["vpn_suspeita"]
+    assert set(completo) == LIVRES | rota.CONFIGURACAO
+
+    for p in (
+        gente.comum,
+        await make_user(role=UserRole.ADMIN, permissions={"celulares": {"view": True}}),
+    ):
+        ve = _tc(p)
+        for url in ("/api/celulares", f"/api/celulares/{c['id']}"):
+            r = ve.get(url)
+            assert r.status_code == 200, (url, r.text)
+            assert r.headers["cache-control"] == "no-store"
+            item = r.json()[0] if url == "/api/celulares" else r.json()
+            assert set(item) == LIVRES | rota.CONFIGURACAO, url
+            for campo in rota.CONFIGURACAO:
+                assert item[campo] is None, (url, campo)
+            for campo in ("id", "nome", "titular", "lojas", "observacao", "ativo", "estado"):
+                assert item[campo] == completo[campo], (url, campo)
+            # Nada da chave, da impressão, da senha da tela nem do segundo código no texto.
+            for segredo in (
+                "Ab3dE5gH",
+                SENHA,
+                completo["impressao_chave"],
+                _chave_pub(7).split(" ")[1],
+                "Loja VPN",
+                "dois_lugares",
+            ):
+                assert segredo not in r.text, (url, segredo)
+
+        # O resto continua só de quem abre.
+        for metodo, url, corpo in (
+            ("GET", "/api/celulares/servidor", None),
+            ("POST", "/api/celulares", {"nome": "Novo", "titular": "Ana"}),
+            ("PATCH", f"/api/celulares/{c['id']}", {"nome": "Trocado"}),
+            ("POST", f"/api/celulares/{c['id']}/abrir", {"password": SENHA}),
+            ("POST", f"/api/celulares/{c['id']}/encerrar", None),
+        ):
+            r = ve.request(metodo, url, json=corpo)
+            assert r.status_code == 403, (metodo, url, r.status_code)
+            assert r.json()["detail"]["code"] in ("admin_only", "celulares_restrito")
+        # A tela (WebSocket) também: nem com um ticket do dono.
+        d = _abrir(dono, c["id"]).json()
+        with pytest.raises(WebSocketDisconnect) as e:
+            with _ws(ve, c["id"], d["ticket"]):
+                pass
+        assert e.value.code == 1008
+        dono.post(f"/api/celulares/{c['id']}/encerrar")
+    assert dono.get(f"/api/celulares/{c['id']}").json()["nome"] == "Atlas 1"
+    assert amb.ctl.comandos.count("start") == 2  # só os dois Abrir do dono
 
 
 # --------------------------------------------------------------- chaves
