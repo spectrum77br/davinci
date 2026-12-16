@@ -63,6 +63,9 @@ from tests.lojas_da_pessoa import chave, dar_lojas
 # M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
 CAIXA = {"atendimento_caixa": {"view": True}}
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 T0 = datetime(2026, 10, 30, 12, 0, tzinfo=UTC)
 CREDS = {"api_key": "chave-falsa-0001", "shop_id": "2001"}
 HOST = "marketplace.carrefour.com.br"
