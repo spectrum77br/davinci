@@ -1372,6 +1372,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "massa",
         "Aciona a garantia e não há como desconfirmar nem mudar o caso de garantia depois; confira o pedido e o prazo antes.",
     ),
+    "POST /api/garantias/sac/{sac_id}/laudo/gerar": (
+        "massa",
+        "Escreve um rascunho novo por cima do laudo do caso; leia o que já está lá antes e não refaça o que a equipe salvou.",
+    ),
     "POST /api/garantias/sac/{sac_id}/vincular": (
         "financeiro",
         "Leva o custo do caso para o reembolso do pedido dessa garantia e junta a conversa a ela; confira se é a compra certa.",
@@ -2354,6 +2358,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "financeiro",
         "O valor vira prejuízo nos reembolsos do pedido e muda o lucro dele; confira o valor e o protocolo.",
     ),
+    "PUT /api/garantias/sac/{sac_id}/laudo": (
+        "massa",
+        "Troca o laudo técnico do caso, que vai no PDF e responde ao cliente; leia o que está salvo antes e mande `visto`.",
+    ),
     "PUT /api/garantias/{garantia_id}": (
         "massa",
         "Trocar o pedido refaz entrega e prazo e solta as conversas e os casos ligados a ela; mande só o campo errado.",
@@ -2552,6 +2560,7 @@ SO_CONSULTA: frozenset[str] = frozenset(
         "POST /api/pedidos-venda/devolucoes/financeiro/previa",
         "POST /api/pedidos-venda/enviados",
         "POST /api/pedidos-venda/expedicao",
+        "POST /api/pedidos-venda/expedicao/numeros",
         "POST /api/pedidos-venda/logistica",
         "POST /api/pedidos-venda/manutencao/financeiro/previa",
         "POST /api/pricing/previa-exclusao",

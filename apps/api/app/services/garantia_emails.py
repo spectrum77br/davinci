@@ -330,7 +330,8 @@ def _visivel(user: User, so_da_equipe: bool = False):
         administracao.filtro_mensagem(user, MailMessage.id),
         func.coalesce(m.estado, "") != ESTADO_DUPLICADO,
     ]
-    if so_da_equipe or user.role != UserRole.ADMIN:
+    # A IA do Gerentão é administrador, mas lê o e-mail pela régua da equipe.
+    if so_da_equipe or user.role != UserRole.ADMIN or user.e_gerente_openbot:
         conds.append(_so_da_equipe())
     return and_(*conds)
 
