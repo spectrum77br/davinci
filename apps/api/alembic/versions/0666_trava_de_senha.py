@@ -19,7 +19,7 @@ A API nova lê a tabela a cada login: a migration sobe ANTES dela. O código de 
 DOWNGRADE: apaga a tabela (quem estava travado volta a poder tentar).
 
 Revision ID: 0666_trava_de_senha
-Revises: 0657_reembolso_novo_na_margem
+Revises: 0665_quem_fez_com_nome
 Create Date: 2026-12-15
 """
 
@@ -32,7 +32,7 @@ from alembic import op
 
 revision: str = "0666_trava_de_senha"
 # na junção: 0665_quem_fez_com_nome
-down_revision: str | None = "0657_reembolso_novo_na_margem"
+down_revision: str | None = "0665_quem_fez_com_nome"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
