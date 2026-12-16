@@ -14,6 +14,8 @@
 - M-728 (10/12/2026): o uso conta também as tarefas da Contas › Gerente que marcam o agente
   (`pricing_tarefas.agente_ids`, sem FK): excluir o único agente marcado numa tarefa nunca pode
   virar "Todos", então o marcado não sai (409 "em uso").
+- M-971 (Prévia 171, 16/12/2026): o cliente/fornecedor tem um modelo (Cliente modelo / Fornecedor
+  modelo, opcional) do MESMO papel. O modelo usado por alguém não sai ("em uso em 3 clientes").
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.equipe import Equipe
-from app.models.financeiro_contas import FinanceiroAgente
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroAgenteModelo
 from app.models.pricing_tarefa import AREA_CONTAS, PricingTarefa
 from app.services.nfse.texto import cnpj_valido, documento_valido, normalizar_documento
 
@@ -221,4 +223,67 @@ def texto_dos_usos(n: int, tarefas: int = 0, equipes: int = 0) -> str:
 def frase_dos_usos(contas: int, tarefas: int = 0, equipes: int = 0) -> str:
     """O motivo do 409 "em uso" (a 1ª letra maiúscula, o resto como está: "Contas › Gerente")."""
     texto = texto_dos_usos(contas, tarefas, equipes)
+    return texto[:1].upper() + texto[1:] + "."
+
+
+# ───────────── M-971 (Prévia 171, 16/12/2026): Cliente modelo e Fornecedor modelo ─────────────
+NOME_DO_PAPEL_PLURAL = {"fornecedor": "fornecedores", "cliente": "clientes"}
+MSG_MODELO_NAO_ENCONTRADO = "Modelo não encontrado."
+MSG_MODELO_REPETIDO = "Já existe um modelo com este nome."
+
+
+async def conferir_modelo(session: AsyncSession, papel: str, modelo_id: UUID | None) -> None:
+    """O modelo escolhido no cliente/fornecedor existe e é do MESMO papel (senão 422 "Modelo não
+    encontrado."). Trava a linha do modelo para leitura até o fim da transação: a lixeira do modelo
+    (que trava para escrever) espera, e não apaga entre a conferência e o gravar."""
+    if modelo_id is None:
+        return
+    q = (
+        select(FinanceiroAgenteModelo.id)
+        .where(FinanceiroAgenteModelo.id == modelo_id, FinanceiroAgenteModelo.papel == papel)
+        .with_for_update(read=True)
+    )
+    if (await session.execute(q)).scalar_one_or_none() is None:
+        raise recusa("modelo_nao_encontrado", MSG_MODELO_NAO_ENCONTRADO)
+
+
+async def nome_do_modelo(session: AsyncSession, modelo_id: UUID | None) -> str | None:
+    if modelo_id is None:
+        return None
+    return await session.scalar(
+        select(FinanceiroAgenteModelo.nome).where(FinanceiroAgenteModelo.id == modelo_id)
+    )
+
+
+async def usos_do_modelo(session: AsyncSession, modelo_id: UUID) -> int:
+    """Quantos clientes/fornecedores usam o modelo."""
+    q = (
+        select(func.count())
+        .select_from(FinanceiroAgente)
+        .where(FinanceiroAgente.modelo_id == modelo_id)
+    )
+    return int((await session.execute(q)).scalar_one() or 0)
+
+
+async def usos_por_modelo(session: AsyncSession, papel: str) -> dict[UUID, int]:
+    """{modelo_id: quantos usam} dos clientes/fornecedores do papel (uma consulta só)."""
+    q = (
+        select(FinanceiroAgente.modelo_id, func.count())
+        .where(FinanceiroAgente.papel == papel, FinanceiroAgente.modelo_id.is_not(None))
+        .group_by(FinanceiroAgente.modelo_id)
+    )
+    return {modelo_id: int(n) for modelo_id, n in (await session.execute(q)).all()}
+
+
+def texto_uso_do_modelo(papel: str, n: int) -> str:
+    """'sem uso' / 'em uso em 1 cliente' / 'em uso em 3 fornecedores'."""
+    if not n:
+        return "sem uso"
+    quem = NOME_DO_PAPEL[papel] if n == 1 else NOME_DO_PAPEL_PLURAL[papel]
+    return f"em uso em {n} {quem}"
+
+
+def frase_uso_do_modelo(papel: str, n: int) -> str:
+    """O motivo do 409 (a 1ª letra maiúscula, como o "Em uso em 3 contas." do cadastro)."""
+    texto = texto_uso_do_modelo(papel, n)
     return texto[:1].upper() + texto[1:] + "."

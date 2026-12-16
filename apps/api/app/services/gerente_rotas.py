@@ -179,6 +179,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "apaga",
         "Apaga o link do vídeo que serve de prova em disputa: guarde o link antes.",
     ),
+    "DELETE /api/financeiro/agente-modelos/{papel}/{modelo_id}": (
+        "apaga",
+        "Apaga o modelo sem volta (só sai se nenhum cliente ou fornecedor usar).",
+    ),
     "DELETE /api/financeiro/agentes/{papel}/{id_}": (
         "apaga",
         "Apaga o cadastro com a chave PIX e a conta dele, sem lixeira; confirme o nome antes.",
@@ -1312,6 +1316,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "POST /api/financeiro/agentes/{papel}": (
         "financeiro",
         "Cria fornecedor ou cliente do financeiro; confira se ele já não existe com outro nome.",
+    ),
+    "POST /api/financeiro/agente-modelos/{papel}/excluir-varios": (
+        "apaga",
+        "Apaga vários modelos sem volta; rode antes com so_conferir.",
     ),
     "POST /api/financeiro/agentes/{papel}/excluir-varios": (
         "apaga",

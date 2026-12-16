@@ -11,6 +11,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
+from app.models.financeiro_contas import MODELO_NOME_MAX
+
 Papel = Literal["fornecedor", "cliente"]
 TipoPessoa = Literal["PJ", "PF"]
 FormaPagamento = Literal["pix", "transferencia"]
@@ -41,6 +43,9 @@ class _Campos(BaseModel):
     banco: Annotated[str, StringConstraints(max_length=80)] | None = None
     agencia: Annotated[str, StringConstraints(max_length=20)] | None = None
     conta: Annotated[str, StringConstraints(max_length=30)] | None = None
+    # M-971: o Cliente modelo / Fornecedor modelo (do mesmo papel; a rota confere). null = sem
+    # modelo.
+    modelo_id: UUID | None = None
 
     @field_validator(
         "tipo_pessoa",
@@ -55,6 +60,7 @@ class _Campos(BaseModel):
         "banco",
         "agencia",
         "conta",
+        "modelo_id",
         mode="before",
     )
     @classmethod
@@ -96,5 +102,32 @@ class AgenteOut(BaseModel):
     agencia: str | None = None
     conta: str | None = None
     com_dados_de_pagamento: bool = False
+    # M-971: o modelo do cadastro e o nome dele (a lista traz junto; null = sem modelo, "—").
+    modelo_id: UUID | None = None
+    modelo_nome: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+# M-971 (Prévia 171, 16/12/2026): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo.
+NomeModelo = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MODELO_NOME_MAX)
+]
+
+
+class ModeloIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    nome: NomeModelo
+
+
+class ModeloOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    papel: Papel
+    nome: str
+    # Quantos clientes/fornecedores daquele papel usam o modelo (o Excel e a lixeira).
+    usos: int = 0
     created_at: datetime
     updated_at: datetime
