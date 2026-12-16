@@ -226,7 +226,7 @@ async def test_criar_com_equipe_que_nao_existe_nao_grava_nada(client, make_user,
     auth_as(await make_user(role=UserRole.ADMIN))
     email = f"equipe-{uuid4().hex[:8]}@davinci-test.com"
     for corpo in ({"commercial_team": 4}, {"sales_teams": [101, 201]}, {"sales_teams": [4]}):
-        _equipe_recusada(await client.post("/api/users", json={"email": email, **corpo}))
+        _equipe_recusada(await client.post("/api/users", json={"email": email, "name": email[:13], **corpo}))
     assert await db.scalar(select(User.id).where(User.email == email)) is None
     for corpo in ({"commercial_team": 4}, {"sales_team": 201}, {"sales_team": 1}):
         r = await client.post("/api/pricing/store-info", json={"platform": "shopee", **corpo})
@@ -234,7 +234,8 @@ async def test_criar_com_equipe_que_nao_existe_nao_grava_nada(client, make_user,
     assert (await db.scalars(select(StoreInfo.id))).all() == []
 
     r = await client.post(
-        "/api/users", json={"email": email, "commercial_team": 3, "sales_teams": [103, 101]}
+        "/api/users",
+        json={"email": email, "name": email[:13], "commercial_team": 3, "sales_teams": [103, 101]},
     )
     assert r.status_code == 201, r.text
     assert (r.json()["commercial_team"], r.json()["sales_teams"]) == (3, [101, 103])
