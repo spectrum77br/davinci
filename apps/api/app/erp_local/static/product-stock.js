@@ -81,7 +81,7 @@ function sideStockMostra(){
 }
 // M-300: só o quadro da direita é refeito (a rota leve, a confirmação do lançamento). A lista não é
 // redesenhada; o botão do quadro que tinha o foco o recebe de volta, e a rolagem do quadro fica.
-const SIDE_FOCUS=['data-stock-include','data-stock-saida','data-stock-transfer','data-stock-side','data-open-order'];
+const SIDE_FOCUS=['data-stock-include','data-stock-saida','data-stock-transfer','data-stock-manutencao','data-stock-side','data-open-order'];
 function sideStockPaint(){
  if(page!=='products'||editingProduct||productsView!=='products')return;
  const aside=document.querySelector('.product-list .p2-split > .p2-side');if(!aside)return;
@@ -250,7 +250,7 @@ function sideStockButtons(product){
  const transfer=kit?'Kit não tem estoque próprio: transfira as peças':targets.length||transferTagOptions(product).some(o=>o.abre)?'':'Não há outro lote deste produto';
  // A dica fica também no invólucro: botão desligado não mostra o balão em todo navegador.
  const button=(cls,attr,label,tip)=>`<span class="p2-side-tip"${tip?` title="${esc(tip)}"`:''}><button type="button" class="p2-side-button${cls}" ${attr} ${tip?`disabled title="${esc(tip)}"`:''}>${label}</button></span>`;
- return `<span class="p2-side-actions">${button(' is-primary','data-stock-include','Entrada',include)}${button(' is-primary','data-stock-saida','Saída',exit)}${button('','data-stock-transfer','Transferir',transfer)}</span>`;
+ return `<span class="p2-side-actions">${button(' is-primary','data-stock-include','Entrada',include)}${button(' is-primary','data-stock-saida','Saída',exit)}${button('','data-stock-transfer','Transferir',transfer)}${estoqueProprio()?button('','data-stock-manutencao','Manutenção',kit?'Kit não tem estoque próprio: mande as peças':''):''}</span>`;
 }
 // `shown`: os códigos das linhas que a lista mostra agora (a página, depois da busca e dos filtros).
 // Sem a lista (ou fora dela) não há linha azul-clara para dizer qual é o produto: o código aparece.
@@ -421,6 +421,25 @@ function openExitDialog(product){
  const form=document.getElementById('p2-saida-form');form?.querySelector('[name=quantidade]')?.focus();
  provQuemPedir();if(form)dialogLive(form,'saida');
 }
+// 16/12/2026 (Eduardo): a peça do estoque que vai para o conserto. Sai do Estoque e entra em Pedidos › Manutenção sem
+// pedido, num envio só (POST /api/pedidos-venda/manutencao/do-estoque). O disponível ao vivo é o da Saída.
+function openManutencaoDialog(product){
+ openProductDialog('p2-manutencao-dialog','Mandar para a manutenção',`<form id="p2-manutencao-form" class="p2-dialog-form" data-sku="${esc(product.sku)}"><p class="p2-dialog-info">${esc(product.sku)} · disponível …</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100" step="1" inputmode="numeric" value="1" required></label><label>Defeito<input name="observacao" maxlength="300" placeholder="ex.: rodinha quebrada"></label><p>A peça sai do estoque e aparece em Pedidos › Manutenção. Quando voltar do conserto, finalize por lá.</p><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button>Mandar</button></div></form>`);
+ const form=document.getElementById('p2-manutencao-form');form?.querySelector('[name=observacao]')?.focus();
+ if(form)dialogLive(form,'saida');
+}
+async function submitManutencao(form){
+ if(sideStockBusy){sideStockWait(form);return;}
+ const [quantidade,problem]=sideQuantity(form,null);if(problem){sideDialogError(form,problem);return;}
+ const observacao=String(new FormData(form).get('observacao')||'').trim()||null,dialog=form.closest('dialog');
+ sideStockBusy=true;sideDialogBusy(form,true,'Mandando…');
+ try{
+  const r=await davinciPost('/api/pedidos-venda/manutencao/do-estoque',{sku:form.dataset.sku,quantidade,observacao},{idempotent:true,scope:dialog?.dataset.idemScope});
+  dialog?.remove();
+  await afterStockWrite(r.texto||'A peça está em Pedidos › Manutenção.');
+ }catch(error){sideStockFailed(form,error.uncertain?actionError(exitUncertain,true):error);if(!error.uncertain&&form.isConnected)dialogLive(form,'saida');}
+ finally{sideStockBusy=false;}
+}
 // M-300 item 6: ao abrir (e depois de uma recusa), GET /api/estoque/disponivel?sku= — "disponível N" na
 // Saída, "saldo atual N" (o fisico) na Entrada. Lendo: "…". Sem a rota, com erro ou passados 6 s: o número
 // do painel. A resposta atrasada (ou de outra janela) não vale. Não toca no que foi digitado nem barra o envio.
@@ -583,11 +602,12 @@ document.addEventListener('click',e=>{
  // M-742: o 0 do armazém não aberto (lista e aba Envio do cadastro) abre a Entrada nele.
  const abrir=e.target.closest('[data-stock-abrir]');
  if(abrir){openIncludeDialog({sku:abrir.dataset.stockAbrir,kind:'simple',balances:[],abre:true});return;}
- const button=e.target.closest('[data-stock-include],[data-stock-saida],[data-stock-transfer]');
+ const button=e.target.closest('[data-stock-include],[data-stock-saida],[data-stock-transfer],[data-stock-manutencao]');
  if(!button||button.disabled)return;
  const sku=button.closest('#p2-resumo')?resumo.sku:sideStockSku,product=sku&&state?.products?.find(p=>p.sku===sku);if(!product)return;
  if(button.matches('[data-stock-include]'))openIncludeDialog(product);
  else if(button.matches('[data-stock-saida]'))openExitDialog(product);
+ else if(button.matches('[data-stock-manutencao]'))openManutencaoDialog(product);
  else openTransferDialog(product);
 });
 // M-233: a tag, a quantidade e a observação redesenham o quadro (nada é enviado).
@@ -601,6 +621,7 @@ document.addEventListener('submit',e=>{
  const id=e.target.getAttribute('id');
  if(id==='p2-include-form'){e.preventDefault();submitInclude(e.target);}
  if(id==='p2-saida-form'){e.preventDefault();submitExit(e.target);}
+ if(id==='p2-manutencao-form'){e.preventDefault();submitManutencao(e.target);}
  if(id==='p2-transfer-form'){e.preventDefault();submitTransfer(e.target);}
 });
 

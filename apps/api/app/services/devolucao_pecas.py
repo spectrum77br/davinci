@@ -1797,9 +1797,16 @@ async def finalizar_manutencao_da_peca(
     if row is None or row.peca_situacao_id is None:
         raise PecaRecusada(404, "peca_nao_encontrada")
     numero = (row.pedido_bling or "").strip()
-    await _lock(session, numero)
+    await _lock(session, numero or f"peca:{row.id}")
     if row.peca_situacao_id != MANUTENCAO:
         raise PecaRecusada(409, "fora_da_manutencao", "Esta peça não está mais em Manutenção.")
+    if not numero:
+        # 16/12/2026: a peça que saiu do Estoque para a Manutenção (services/manutencao_do_estoque):
+        # não há pedido para recalcular nem chamado para abrir.
+        row.peca_situacao_id = RESOLVIDO
+        row.peca_salva_em = datetime.now(UTC)
+        row.peca_salva_por = usuario_id
+        return {}
     if row.peca_bling_id is None:
         # A linha antiga adotada pela F: fica com o pedido de agora (o número se repete).
         pedido = await _pedido(session, numero)

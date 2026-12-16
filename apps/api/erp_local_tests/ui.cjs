@@ -8898,6 +8898,42 @@ test('M-254: the code shows when the open row went to another page, and leaves w
  assert.equal(code(),null);assert.deepEqual(m254OpenRows(d),[first]);
 });
 
+test('16/12/2026: Manutenção no quadro do Estoque — um envio só, sem pedido; recusa na janela; a mesma chave depois de resposta perdida; sem a ponte cortada não há botão',async()=>{
+ const replies=[],URL_M='/api/pedidos-venda/manutencao/do-estoque';
+ const ctx=await p2Page({consulta:{stock_bridge:false},routes:{
+  '/api/erp-local/stock-movements':{body:p2Moves},
+  [URL_M]:body=>replies.shift()||{body:{id:'m1',sku:body.sku,quantidade:body.quantidade,estado:'ok',texto:`${body.sku} saiu do estoque e está em Pedidos › Manutenção.`}},
+ }});
+ const {document:d,calls,submit}=ctx,posts=()=>calls.filter(c=>c.path===URL_M);
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ assert.deepEqual([...d.querySelectorAll('.p2-side .p2-side-actions button')].map(b=>b.textContent),['Entrada','Saída','Transferir','Manutenção']);
+ d.querySelector('.p2-side [data-stock-manutencao]').click();
+ const dialog=d.getElementById('p2-manutencao-dialog'),form=dialog.querySelector('form');
+ assert.equal(dialog.querySelector('h2').textContent,'Mandar para a manutenção');
+ assert.deepEqual([...dialog.querySelectorAll('label')].map(l=>l.firstChild.textContent),['Quantidade','Defeito']);
+ assert.equal(field(form,'quantidade').value,'1','uma peça, sem digitar');
+ assert.equal(posts().length,0,'abrir não grava');
+ field(form,'quantidade').value='0';submit(form);await tick();assert.equal(posts().length,0);
+ // O Estoque recusa: a frase na janela.
+ replies.push({status:422,body:{detail:{code:'estoque_recusou',message:'Só há 0 disponíveis.'}}});
+ field(form,'quantidade').value='1';field(form,'observacao').value='rodinha quebrada';submit(form);await tick(8);
+ assert.equal(form.querySelector('.p2-dialog-error').textContent,'Só há 0 disponíveis.');
+ // Resposta perdida: repetir o mesmo envio leva a mesma chave.
+ replies.push({status:503,body:{detail:{code:'estoque_fora',message:'Sem resposta do Estoque. Tente de novo sem mudar nada: a peça não sai duas vezes.'}}});
+ submit(form);await tick(8);
+ assert.match(form.querySelector('.p2-dialog-error').textContent,/não sai duas vezes/);
+ submit(form);await tick(8);
+ assert.equal(posts().length,3);
+ assert.deepEqual(posts()[2].body,{sku:'dg019.ra',quantidade:1,observacao:'rodinha quebrada'});
+ assert.equal(posts()[2].headers['Idempotency-Key'],posts()[1].headers['Idempotency-Key']);
+ assert.notEqual(posts()[1].headers['Idempotency-Key'],posts()[0].headers['Idempotency-Key']);
+ assert.equal(d.getElementById('p2-manutencao-dialog'),null,'deu certo: a janela fecha');
+ assert.match(d.getElementById('notice').textContent,/dg019\.ra saiu do estoque e está em Pedidos › Manutenção\./);
+ const com=await p2Page({routes:{'/api/erp-local/stock-movements':{body:p2Moves}}});
+ com.document.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ assert.equal(com.document.querySelector('[data-stock-manutencao]'),null);
+});
+
 test('M-254: the Saída window — Saída de estoque, code · disponível, the example, Lançar saída; opening sends nothing; the screen never blocks by the available and shows the server refusal',async()=>{
  const replies=[];
  const ctx=await p2Page({routes:{

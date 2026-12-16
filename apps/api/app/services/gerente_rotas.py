@@ -1959,6 +1959,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "massa",
         "Cria uma conta a pagar e marca todos os pedidos da lista; confira total, vencimento e quem recebe e use sempre a mesma chave se precisar repetir.",
     ),
+    "POST /api/pedidos-venda/manutencao/do-estoque": (
+        "estoque",
+        "Tira a peça do estoque de venda na hora e a põe na Manutenção; confirme código e quantidade.",
+    ),
     "POST /api/pedidos-venda/manutencao/financeiro": (
         "financeiro",
         "Cria uma conta a pagar com o total das peças, e cada peça só entra uma vez; rode a prévia e confira fornecedor, data e total.",

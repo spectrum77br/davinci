@@ -18,6 +18,11 @@
         o ARMAZÉM (a tag de envio, ".pi"), nunca o código: o código em que a entrada é lançada sai
         do número + armazém no servidor. A tela só vê o código sem a tag.
 
+  POST  /api/pedidos-venda/manutencao/do-estoque   (16/12/2026), com `Idempotency-Key`
+        {"sku", "quantidade", "observacao"?} → 200 {"id", "sku", "quantidade", "estado", "texto"}
+        O botão "Manutenção" do quadro do Estoque: tira a peça do Estoque e a põe na lista, sem
+        pedido (services/manutencao_do_estoque).
+
 As regras da lista (o Código sempre sem a tag de envio, o Custo do produto pelo Estoque, os
 cadastros de Técnico e Serviço, o centro da peça) estão em services/pedido_manutencao.py. São ~60
 lançamentos (09/12/2026): a lista vem inteira e a tela faz os filtros, a ordem (data ↓), as páginas
@@ -75,6 +80,7 @@ from app.db import get_session
 from app.deps.erp import require_erp_pedidos, require_pedidos_ler_dos_grupos
 from app.models import BlingOrder, Devolution, Store, User, UserRole
 from app.services import erp_acesso
+from app.services import manutencao_do_estoque as mde
 from app.services import manutencao_finalizar as mf
 from app.services import manutencao_financeiro as financeiro
 from app.services import pedido_manutencao as pm
@@ -83,6 +89,7 @@ from app.services.plataformas import (
     nome_da_plataforma,
     plataformas_do_cadastro,
 )
+from app.services.sku_tags import tags_da_pessoa
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -192,7 +199,12 @@ async def _na_cerca(
 
     numeros = sorted({_txt(d.pedido_bling) for d in linhas if _txt(d.pedido_bling)})
     dentro = set(await numeros_na_cerca(session, user, numeros))
-    return [d for d in linhas if _txt(d.pedido_bling) in dentro]
+    # 16/12/2026: a peça que saiu do Estoque não tem pedido nem conta; quem é do estoque (tem tag de
+    # envio) a vê, as equipes de venda não.
+    do_estoque = bool(tags_da_pessoa(user.stock_tags))
+    return [
+        d for d in linhas if _txt(d.pedido_bling) in dentro or (do_estoque and mde.do_estoque(d))
+    ]
 
 
 def _finalizado(d: Devolution) -> str | None:
@@ -264,7 +276,12 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 "plataforma_codigo": plataforma,
                 "conta": conta or _txt(p.get("apelido")) or None,
                 # O dia da VENDA (o filtro Data da barra e a ordem da lista).
-                "data": _dia(p.get("data")),
+                # A peça que saiu do Estoque não tem venda: o dia em que saiu.
+                "data": _dia(p.get("data") or (d.data if mde.do_estoque(d) else None)),
+                # 16/12/2026: a peça veio do Estoque, sem pedido (a tela escreve "Estoque" no lugar
+                # do número) e o defeito escrito na janela.
+                "do_estoque": mde.do_estoque(d),
+                "defeito": (_txt(d.observacao) or None) if mde.do_estoque(d) else None,
                 # M-862: quando a peça entrou em Manutenção (a coluna Data), com o fuso.
                 "entrada": _entrada(d),
                 # M-784: a Descrição do cadastro do Estoque (pelo número do código); sem cadastro,
@@ -469,6 +486,39 @@ async def gravar(
         # (os serviços ficaram gravados; o chamado não foi aberto/refeito).
         out["chamado"] = chamado
     return out
+
+
+# --------------------------------------------------------------- 16/12/2026: a peça do Estoque
+
+
+class DoEstoqueIn(BaseModel):
+    sku: Any = None
+    quantidade: Any = None
+    observacao: Any = None
+
+
+@router.post("/manutencao/do-estoque")
+async def mandar_do_estoque(
+    corpo: DoEstoqueIn,
+    session: Sessao,
+    user: Grava,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> dict[str, Any]:
+    """O botão "Manutenção" do quadro do Estoque: a peça sai do Estoque e entra na lista, sem
+    pedido (services/manutencao_do_estoque)."""
+    chave = _chave_da_tela(idempotency_key)
+    try:
+        return await mde.mandar(
+            session,
+            user,
+            chave=chave,
+            sku=corpo.sku,
+            quantidade=corpo.quantidade,
+            observacao=corpo.observacao,
+        )
+    except mf.RecusaError as e:
+        await session.rollback()
+        raise HTTPException(e.status, detail=e.detail()) from None
 
 
 # --------------------------------------------------------------- M-695: Finalizar manutenção

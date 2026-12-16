@@ -728,6 +728,11 @@ ACOES: dict[tuple[str, str], str] = {
         "PATCH",
         "/api/pedidos-venda/manutencao/{lancamento_id}",
     ): "mudou o técnico, o serviço ou o valor da manutenção (Pedidos)",
+    # 16/12/2026: o botão "Manutenção" do quadro do Estoque (a peça sai do Estoque, sem pedido).
+    (
+        "POST",
+        "/api/pedidos-venda/manutencao/do-estoque",
+    ): "mandou uma peça do estoque para a manutenção (Estoque)",
     # M-695 (10/12/2026): a janela "Finalizar manutenção" (Novo ou Salvado). O antes e o depois
     # vêm do gatilho, na linha da `devolutions`; a entrada no estoque é a da Devolução.
     (

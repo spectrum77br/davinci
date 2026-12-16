@@ -458,3 +458,17 @@ test('M-694 consulta: with erp_pedidos the Manutenção list is read-only — no
  await assert.rejects(e.w.fetch(`${ROTA}/m1`,{method:'PATCH',body:'{}'}),/Fora do acesso desta tela/);
  assert.equal(e.calls(`${ROTA}/`).length,0);
 });
+
+test('16/12/2026: a peça que saiu do Estoque entra sem pedido — "Estoque" no lugar do número, com o defeito na dica e na janela Finalizar',async()=>{
+ const molde=MANUTENCAO[0];
+ const e=await setup({manutencao:[...MANUTENCAO,{...molde,id:'do-estoque',pedido_bling:null,pedido_marketplace:null,plataforma:null,conta:'Estoque',data:'2026-12-16T12:10:00-03:00',descricao:'Mala Media M1 18',produto:'Mala Media M1 18',codigo:'b007.18',finalizado:null,tentar_de_novo:false,pode_finalizar:true,do_estoque:true,defeito:'rodinha quebrada'}]});
+ await e.entrar();
+ assert.ok(e.linhas().includes('do-estoque'));
+ const numero=e.row('do-estoque').querySelector('td.pv-numero');
+ assert.equal(numero.textContent.trim(),'Estoque');
+ assert.match(numero.innerHTML,/Saiu do estoque, sem pedido · rodinha quebrada/);
+ assert.equal(numero.querySelector('button'),null,'sem número, sem copiar');
+ const b=e.row('do-estoque').querySelector('[data-pm-finalizar]');assert.ok(b);
+ b.click();await settle();
+ assert.equal(e.d.querySelector('.pm-fin-pedido').textContent,'Do estoque · rodinha quebrada');
+});

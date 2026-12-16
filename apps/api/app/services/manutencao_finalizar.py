@@ -1406,7 +1406,7 @@ async def _estado(
         mensagem = f"{pmfim(erro)} Use Tentar de novo no Finalizar."
     else:
         mensagem = _feito(row, codigo, armazem)
-        if terminou:
+        if terminou and _txt(row.pedido_bling):  # a peça do Estoque não tem pedido
             mensagem = _mensagem(situacao, segura, mensagem)
     return {
         "id": str(row.id),

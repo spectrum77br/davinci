@@ -260,7 +260,7 @@ function pmLinha(i){
  const numero=i.pedido_marketplace||'';
  const pick=pmMarca()?`<td class="pv-pick"><input type="checkbox" data-pm-pick="${esc(i.id)}" ${pmPicks.has(i.id)?'checked':''} aria-label="Marcar o pedido ${esc(numero||i.pedido_bling||'')}"></td>`:'';
  const copia=numero?`<button type="button" class="pv-copiar" data-copy="${esc(numero)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(numero)}">${icon('copy')}</button>`:'';
- const pedido=`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(i.pedido_bling?`No sistema: ${i.pedido_bling}`:'')}>${esc(numero||pvDash)}</span>${copia}</span></td>`;
+ const pedido=`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(i.do_estoque?`Saiu do estoque, sem pedido${i.defeito?` · ${i.defeito}`:''}`:i.pedido_bling?`No sistema: ${i.pedido_bling}`:'')}>${esc(i.do_estoque?'Estoque':numero||pvDash)}</span>${copia}</span></td>`;
  return `<tr data-pm-linha="${esc(i.id)}"${pmGravando.has(i.id)?' class="is-gravando"':''}>${pick}${pedido}${pmVisiveis().map(c=>pmCelula(c.key,i)).join('')}<td class="pv-resto" aria-hidden="true"></td></tr>`;
 }
 function pmTabela(){
@@ -459,7 +459,7 @@ function pmExcel(){
  const lancada=i=>{const q=pvQuando(i.financeiro_lancado_em);return q?`${q.dia}/${q.ano}`:null;};
  const valor=(k,i)=>k==='financeiro'?lancada(i):k==='entrada'?pvDiaAnoHora(i.entrada)||null:k==='custo'?num(i.custo):k==='valor'?num(i.valor):k==='finalizado'?pmDia(i.finalizado)||null:(k==='produto'?i.produto:k==='codigo'?i.codigo:k==='tecnico'?i.tecnico:i.servico)||null;
  const cabeca=['Pedido marketplace',...cols.map(c=>c.label)];
- const corpo=linhas.map(i=>[i.pedido_marketplace||null,...cols.map(c=>valor(c.key,i))]);
+ const corpo=linhas.map(i=>[i.pedido_marketplace||(i.do_estoque?'Estoque':null),...cols.map(c=>valor(c.key,i))]);
  const larguras={entrada:18,produto:60,codigo:14,custo:12,tecnico:18,servico:20,valor:12,finalizado:12,financeiro:12};
  pmExcelOcupado=true;
  try{
@@ -716,7 +716,7 @@ function pmFinAbrir(id){
  const i=pm.itens.find(x=>x.id===id);if(!i||!pmEdita()||(i.finalizado&&i.tentar_de_novo!==true)||pmFin?.busy)return;
  if(pmMenu||pmServ){pmMenu='';pmServ=null;pmDesenhar();}
  const numero=i.pedido_marketplace||i.pedido_bling||'';
- const d=openProductDialog('pm-fin',PM_FIN_TITULO,`<button type="button" class="pm-fin-x" data-pm-fin-fechar aria-label="Fechar" title="Fechar">×</button><p class="pm-fin-pedido">Pedido ${esc(numero)}</p><div class="pm-fin-corpo" data-pm-fin-corpo></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-pm-fin-cancelar>Cancelar</button><button type="button" data-pm-fin-ir disabled>Finalizar</button></div>`);
+ const d=openProductDialog('pm-fin',PM_FIN_TITULO,`<button type="button" class="pm-fin-x" data-pm-fin-fechar aria-label="Fechar" title="Fechar">×</button><p class="pm-fin-pedido">${esc(i.do_estoque?`Do estoque${i.defeito?` · ${i.defeito}`:''}`:`Pedido ${numero}`)}</p><div class="pm-fin-corpo" data-pm-fin-corpo></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-pm-fin-cancelar>Cancelar</button><button type="button" data-pm-fin-ir disabled>Finalizar</button></div>`);
  d.classList.add('pm-fin-dialog');d.tabIndex=-1;
  const c=pmFin={id,dialog:d,previa:null,estado:'lendo',condicao:null,armazem:null,armTocado:false,campos:{},busy:false,seq:0};
  // O fundo: o aperto e o clique fora da caixa da janela (o clique no recuo dela, não).
