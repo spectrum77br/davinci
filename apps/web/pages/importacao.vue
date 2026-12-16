@@ -174,14 +174,21 @@ const SUBTABS_BY_CATEGORIA: Record<Categoria, readonly Tab[]> = {
   eletro: ['mala', 'resumo', 'cotacao', 'certificacoes'],
   celular: ['mala', 'resumo', 'cotacao', 'certificacoes', 'frete'],
 }
+// M-984 (Prévia 173, 16/12/2026): só as abas dos centros de custo da pessoa (o /me manda os
+// departamentos; null = todas: administrador e quem tem todos os centros). O servidor recusa as outras
+// (M-982). ?cat= de fora abre a 1ª permitida (o Celular, se ela o tem).
+const CATEGORIAS_DA_PESSOA = computed(() => {
+  const meus = auth.user?.centros_departamentos
+  return meus == null ? CATEGORIAS : CATEGORIAS.filter((c) => meus.includes(c.key))
+})
+function categoriaDeEntrada(pedida: unknown): Categoria {
+  const minhas = CATEGORIAS_DA_PESSOA.value.map((c) => c.key)
+  if (typeof pedida === 'string' && minhas.includes(pedida as Categoria)) return pedida as Categoria
+  return minhas.includes('celular') ? 'celular' : (minhas[0] ?? 'celular')
+}
 const route = useRoute()
 const router = useRouter()
-const categoria = ref<Categoria>(
-  (typeof route.query.cat === 'string'
-    && (['celular', 'eletro', 'mala'] as const).includes(route.query.cat as Categoria))
-    ? (route.query.cat as Categoria)
-    : 'celular',
-)
+const categoria = ref<Categoria>(categoriaDeEntrada(route.query.cat))
 // M-280 (02/12/2026): a aba "Lote" (?cat=lote) não é departamento: `categoria`
 // fica no último departamento aberto (Celular ao entrar direto pela aba Lote) e
 // nada é lido dele enquanto ela está aberta. totalLotes = quantos lotes há (null
@@ -1500,7 +1507,7 @@ const ABAS_DE_CIMA = computed<AbaDeCima[]>(() => [
     ? [{ key: 'gerente', label: 'Gerente', abrir: abrirAbaGerente, ativa: () => abaGerente.value }]
     : []),
   ...[
-    ...CATEGORIAS.map((cat) => ({
+    ...CATEGORIAS_DA_PESSOA.value.map((cat) => ({
       key: cat.key as string,
       label: cat.label,
       abrir: () => setCategoria(cat.key),

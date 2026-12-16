@@ -48,6 +48,13 @@ const { api } = useApi()
 const isAdmin = useIsAdmin()
 // Pendências vêm da grade da Tabela de Preços: quem não a vê fica com "—".
 const podeVerPrecos = useCan('tabela_precos', 'view')
+// M-984 (16/12/2026): as Pendências só dos departamentos dos centros de custo da pessoa (o /me; null =
+// todos); a grade dos outros o servidor recusa (M-982).
+const auth = useAuthStore()
+const categoriasDaPessoa = computed(() => {
+  const meus = auth.user?.centros_departamentos
+  return meus == null ? [...ORDEM_CATEGORIAS] : ORDEM_CATEGORIAS.filter((c) => meus.includes(c))
+})
 
 // M-37: a margem real da Conciliação (regras no servidor, services/
 // faturamento_margem.py). `valor` em fração; null = "—" (sem custo para
@@ -268,7 +275,7 @@ async function carregarPendencias() {
   }
   pendenciasEstado.value = 'carregando'
   try {
-    const porCategoria = await Promise.all(ORDEM_CATEGORIAS.map(async (dep) => {
+    const porCategoria = await Promise.all(categoriasDaPessoa.value.map(async (dep) => {
       const q = encodeURIComponent(dep)
       const [grade, conferencia] = await Promise.all([
         api<GradeCartao>(`/api/pricing/grid?department=${q}`),

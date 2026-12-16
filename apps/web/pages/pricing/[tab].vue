@@ -333,7 +333,14 @@ const DEPARTMENTS_FALLBACK = [
 // M-153: `semLinhas` = o botão de um centro de custo novo (marcado em Cadastros › Centro de custo):
 // etapa 1, a tabela dele abre sem linhas (o servidor recusa a linha; o "Adicionar Produto" saiu com
 // a sub-aba Produtos na M-529).
-const DEPARTMENTS = ref<{ value: string; label: string; semLinhas?: boolean }[]>([...DEPARTMENTS_FALLBACK])
+const DEPARTMENTS_TODOS = ref<{ value: string; label: string; semLinhas?: boolean }[]>([...DEPARTMENTS_FALLBACK])
+// M-984 (Prévia 173, 16/12/2026): os botões só dos departamentos que os centros de custo da pessoa
+// abrem (o /me, `centros_departamentos`; null = todos: administrador e quem tem todos os centros). O
+// servidor recusa os outros (M-982).
+const DEPARTMENTS = computed(() => {
+  const meus = auth.user?.centros_departamentos
+  return meus == null ? DEPARTMENTS_TODOS.value : DEPARTMENTS_TODOS.value.filter((d) => meus.includes(d.value))
+})
 
 // M-797 (11/12/2026, regra do dono: "o Gerente é a 1ª aba e é ela que abre ao entrar; as demais em
 // ordem alfabética"): depois do Gerente, os departamentos (cada um com a sua permissão) e o
@@ -397,7 +404,7 @@ async function loadSegments() {
       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
     if (roots.length === 0) return
 
-    DEPARTMENTS.value = roots.map((r) => ({
+    DEPARTMENTS_TODOS.value = roots.map((r) => ({
       value: r.slug,
       label: r.name,
       semLinhas: !!r.fora_do_produto,
@@ -549,11 +556,13 @@ function comparePlatformLabels(a: string, b: string) {
 // is 'celular' when the query is absent.
 // ?dept= que não está na barra (link antigo ?dept=catalogo, slug digitado
 // errado) também abre o Celular, em vez de uma tela vazia sem botão marcado.
+// M-984: quem não tem o Celular entre os centros abre o 1º departamento dela (a marrocos, a Mala).
 const department = computed<DeptKey>({
   get() {
     const q = route.query.dept
-    const v = typeof q === 'string' && q ? q : 'celular'
-    return DEPARTMENTS.value.some((d) => d.value === v) ? v : 'celular'
+    const padrao = DEPARTMENTS.value.some((d) => d.value === 'celular') ? 'celular' : (DEPARTMENTS.value[0]?.value ?? 'celular')
+    const v = typeof q === 'string' && q ? q : padrao
+    return DEPARTMENTS.value.some((d) => d.value === v) ? v : padrao
   },
   set(v) {
     // Com o Faturamento, as Tarefas ou o Resumo abertos, escolher um

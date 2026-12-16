@@ -14,6 +14,11 @@ export type AuthUser = {
   // usuário (M-949), sem o ponto: cd|ci|dv|pi|ra|sp (lib/tagsDeEnvio.ts).
   stock_tags?: string[] | null
   sales_teams?: number[] | null
+  // M-982/M-984 (16/12/2026): os centros de custo que a pessoa enxerga (os id de Cadastros › Centro de
+  // custo) e os departamentos que eles abrem (os slugs das raízes: as abas da Vendas e da Compras).
+  // null = todos (administrador e quem tem todos os centros). Quem cerca os produtos é o servidor.
+  centros_custo?: string[] | null
+  centros_departamentos?: string[] | null
   // Cadastros › Usuários › Histórico (25/09/2026; M-966, 16/12/2026): só vem (true) para quem está na
   // lista "Quem pode ver" ou tem o Histórico no grupo (usuarios_historico). Para os outros, inclusive
   // admin, a chave nem existe.
