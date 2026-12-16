@@ -171,9 +171,8 @@ const SEM = { ...ANA, id: 'p-sem', name: null, email: 'sem.nome@teste.invalid' }
     for (const d of ['components', 'pages', 'composables', 'layouts', 'lib', 'stores']) if (fs.existsSync(web(d))) varrer(d)
     assert.deepEqual(achados, [])
   }
-  // As regras de acesso pelo e-mail seguem.
+  // A regra de acesso pelo e-mail segue (M-960: o menu não olha mais o e-mail, só a página).
   assert.match(ler('middleware/owner.ts'), /u\.email !== OWNER_EMAIL/)
-  assert.match(ler('components/AppSidebar.vue'), /const isOwner = computed\(\(\) => auth\.user\?\.email ===/)
   console.log('quem-fez-nome-m954: ok')
   process.exit(0)
 })().catch((e) => { console.error(e); process.exit(1) })

@@ -165,19 +165,19 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/historico', '/users', '/faturas', '/permissoes', '/usuarios', '/usuarios-grupos', '/cadastros/usuarios', '/cadastros/usuarios-grupos']) {
       assert.ok(!rotas(m).includes(r), `${r} não é mais item do menu`)
     }
-    assert.equal(secao(m, 'Sistema'), undefined, 'Sistema some (só a Auditoria do dono ficou)')
+    for (const s of ['Sistema', 'Admin', 'Pós-venda']) assert.equal(secao(m, s), undefined, `M-960: ${s} saiu`)
   }
   // Cadastros agrupa Integrações e Usuários, incluindo Tarefas.
   const adm = montarMenu(ADMIN)
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, OPERADOR)), ['Faturador'])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, COMUM)), [])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, P({ role: 'user', permissions: { nf_faturamento: v } }))), ['Faturamento NF'])
-  assert.equal(secao(adm, 'Cadastros').items.find((i) => i.to === '/nf-cadastros')?.label, 'Faturador')
-  assert.deepEqual(itens(adm, 'Admin'), ['Configurações'])
-  const cfgItem = secao(adm, 'Admin').items[0]
+  assert.equal(secao(adm, 'Cadastro').items.find((i) => i.to === '/nf-cadastros')?.label, 'Faturador')
+  // M-960 (16/12/2026): Configurações foi de Admin para Retirar, só do administrador.
+  const cfgItem = secao(adm, 'Retirar').items.find((i) => i.label === 'Configurações')
   assert.equal(cfgItem.to, '/configuracoes')
   assert.deepEqual(cfgItem.match, ['/configuracoes'])
-  const cad = secao(adm, 'Cadastros').items.find((i) => i.label === 'Cadastros')
+  const cad = secao(adm, 'Cadastro').items.find((i) => i.label === 'Cadastros')
   // M-147: o item abre a primeira aba em A–Z que a pessoa vê (era Empresas; agora Cadastros).
   // M-148: a aba Cadastros é grupo — o item abre a primeira sub-aba dela (admin: Centro de custo).
   assert.equal(cad.to, '/cadastros/centro-custo')
@@ -185,7 +185,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   // Centro de custo; quem não a vê segue na primeira aba que vê.
   const abasCadastros = nav.abasEmOrdemAZ([...nav.TABS_CADASTROS, { to: '/aba-de-mentira', label: 'Aba de mentira', adminOnly: true }])
   assert.equal(abasCadastros[0].to, '/aba-de-mentira')
-  const itemCadastros = (u) => secao(montarMenu(u, { abasCadastros }), 'Cadastros').items[0]
+  const itemCadastros = (u) => secao(montarMenu(u, { abasCadastros }), 'Cadastro').items[0]
   assert.equal(itemCadastros(ADMIN).to, '/cadastros/centro-custo')
   assert.ok(itemCadastros(ADMIN).match.includes('/aba-de-mentira'), 'a aba nova acende o item')
   assert.equal(itemCadastros(P({ role: 'user', permissions: { cadastro_produtos: v, lojas_info: v } })).to, '/cadastros/centro-custo')
@@ -235,43 +235,39 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(ativo(GESTOR, '/tarefas'), ['Tarefas'], 'quem não é admin: só o item Tarefas, nem Configurações nem Cadastros')
   assert.deepEqual(ativo(GESTOR, '/alertas'), ['Cadastros'])
 
-  // Quem não é admin: igual a antes (Configurações + Tarefas), e Integrações em Cadastros.
-  const ges = montarMenu(GESTOR)
-  assert.deepEqual(itens(ges, 'Admin'), ['Configurações', 'Tarefas'])
-  assert.deepEqual(secao(ges, 'Admin').items[0].match, ['/configuracoes'])
-  // Sem a permissão de Configurações o item continua no menu e leva ao 403, como antes.
+  // Quem não é admin: Tarefas no fim, sem título (M-960: Configurações é só do administrador).
   const com = montarMenu(COMUM)
-  assert.deepEqual(itens(com, 'Admin'), ['Configurações', 'Tarefas'])
-  assert.equal(secao(com, 'Admin').items[0].to, '/configuracoes')
-  assert.deepEqual(itens(com, 'Cadastros'), ['Imobilizado'], 'sem Integrações, o Cadastros dele não muda')
+  for (const m of [montarMenu(GESTOR), com]) {
+    assert.deepEqual(m.visibleSections.value.at(-1).items.map((i) => i.label), ['Tarefas'])
+    assert.ok(!rotas(m).includes('/configuracoes'))
+  }
+  assert.deepEqual(itens(com, 'Cadastro'), ['Imobilizado'], 'sem Integrações, o Cadastros dele não muda')
   // 11/12/2026: o item Controle de Estoque saiu do menu de todos e o Faturador (Upload NF) saiu do menu do operador de
   // estoque (tests/pagina-inicial-tarefas.cjs): sobra o Pedidos.
   assert.deepEqual(montarMenu(OPERADOR).visibleSections.value.flatMap((s) => s.items.map((i) => i.to)), ['/erp-pedidos'])
 
-  // M-117: "Dashboard" e "Primeiros passos" saíram do menu; ele começa em Operação › Produtos,
-  // sem bloco sem título no alto.
+  // M-117: "Dashboard" e "Primeiros passos" saíram do menu; ele começa em Operação, sem bloco sem título
+  // no alto (M-960: só o das Tarefas, no fim, não tem título).
   for (const u of [ADMIN, GESTOR, COMUM]) {
     const m = montarMenu(u)
     for (const r of ['/', '/onboarding']) assert.ok(!rotas(m).includes(r), `${r} não é mais item do menu`)
     const labels = m.visibleSections.value.flatMap((s) => s.items.map((i) => i.label))
     assert.ok(!labels.includes('Dashboard') && !labels.includes('Primeiros passos'))
-    assert.ok(m.visibleSections.value.every((s) => s.label), 'nenhum bloco sem título')
+    assert.ok(m.visibleSections.value.every((s) => s.label || s.items[0].to === '/tarefas'), 'nenhum outro bloco sem título')
     assert.equal(m.visibleSections.value[0].label, 'Operação')
-    assert.equal(m.visibleSections.value[0].items[0].to, '/produtos')
   }
   assert.doesNotMatch(ler('../components/AppSidebar.vue'), /\b(LayoutDashboard|Rocket)\b/, 'os ícones sem uso saíram do import')
 
   // Cada aviso acompanha o item correspondente.
   const comPend = montarMenu(ADMIN, { tarefas: 2, contas: 1 })
-  assert.equal(comPend.pontoDe(secao(comPend, 'Admin').items[0]), null)
-  assert.equal(comPend.pontoDe(secao(comPend, 'Cadastros').items[0]), '2 tarefas pendentes')
+  for (const i of secao(comPend, 'Retirar').items) assert.equal(comPend.pontoDe(i), null, i.label)
+  assert.equal(comPend.pontoDe(secao(comPend, 'Cadastro').items[0]), '2 tarefas pendentes')
   const so1 = montarMenu(ADMIN, { contas: 1 })
   assert.equal(so1.pontoDe(secao(so1, 'Financeiro').items.find(i => i.label === 'Contas')), '1 conta vencendo', 'M-727: a bolinha passa para o Contas')
   const so3 = montarMenu(ADMIN, { contas: 3 })
   assert.equal(so3.pontoDe(secao(so3, 'Financeiro').items.find(i => i.label === 'Contas')), '3 contas vencendo')
   const gesPend = montarMenu(GESTOR, { tarefas: 1, contas: 3 })
-  assert.equal(gesPend.pontoDe(secao(gesPend, 'Admin').items[0]), null, 'Configurações dele não tem Tarefas nem Faturas')
-  assert.equal(gesPend.pontoDe(secao(gesPend, 'Admin').items[1]), '1 tarefa pendente')
+  assert.equal(gesPend.pontoDe(gesPend.visibleSections.value.at(-1).items[0]), '1 tarefa pendente')
 }
 
 // ═══════════════════════════════════════════════ RouteTabs (abas de dentro, marcação e bolinha)

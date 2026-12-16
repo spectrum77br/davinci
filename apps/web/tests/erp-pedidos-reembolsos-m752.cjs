@@ -111,8 +111,9 @@ async function principal() {
 
   // ------------------------------------------------ M-752: fora do menu; o endereço antigo leva à subaba
   const menu = web('components/AppSidebar.vue')
-  assert.doesNotMatch(menu, /to: '\/reembolso'/, '"Reembolso" saiu do menu Pós-venda')
-  assert.doesNotMatch(menu, /\bReceipt,/, 'o ícone que só ele usava')
+  // M-960 (16/12/2026): "Reembolso" só existe em Retirar, que é só do administrador (tests/menu-ordem-m960.cjs).
+  assert.equal(menu.split("to: '/reembolso'").length, 2)
+  assert.ok(menu.indexOf("to: '/reembolso'") > menu.indexOf("label: 'Retirar'"))
   assert.ok(menu.includes("to: '/chamados'"), 'Chamados fica (15/12/2026: Devoluções e Logística saíram)')
   // A página continua (os dados antigos ficam), com a permissão de sempre; quem tem a subaba nova (o Pedidos inteiro
   // e as equipes de venda) é levado para Pedidos › Reembolsos; os outros ficam nela.

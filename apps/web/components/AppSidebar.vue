@@ -2,10 +2,10 @@
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import {
   ContactRound,
-  Package, DollarSign,
+  Package, DollarSign, Undo2, Warehouse, Receipt,
   Settings, BarChart3,
   ClipboardList, ChevronDown, ChevronLeft, ChevronRight,
-  Ship, Landmark,
+  Ship, Landmark, Headset,
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, X, Scale, Gavel,
   GitPullRequest, ShoppingCart,
 } from 'lucide-vue-next'
@@ -146,14 +146,9 @@ type Item = {
   external?: boolean
   resource?: string
   adminOnly?: boolean
-  ownerOnly?: boolean
-  // Sistema › Mudanças (17/11/2026): só os aprovadores (`mudancas: true` no /me).
-  mudancasOnly?: boolean
   // /atendimento: só quem vem com `atendimento: true` no /me (fase de
   // observação: toda pessoa ativa, menos o operador de estoque).
   atendimentoOnly?: boolean
-  // /app-uranyx: só quem vem com `app_uranyx: true` no /me (nem todo admin).
-  appUranyxOnly?: boolean
   // /celulares (09/12/2026): só quem vem com `celulares: true` no /me (o dono e
   // CELULARES_USUARIOS; nem todo admin).
   celularesOnly?: boolean
@@ -169,19 +164,16 @@ type Item = {
   soComPermissao?: boolean
   // Com soComPermissao: também aparece pra quem tem `view` num destes recursos.
   tambemCom?: string[]
-  // 11/12/2026 (Eduardo: "porque em estoque já temos o que ela faz"): some do menu para quem tem o ERP
-  // completo (`erp: true` no /me), que usa o Estoque (/erp-produtos). Só o item: a página continua.
-  foraDoErpCompleto?: boolean
   featureFlag?: 'marketing'
   // Grupo unificado (lib/navGroups): o item destaca quando QUALQUER rota
   // do grupo está ativa, e some quando o usuário não pode ver nenhuma aba.
   match?: string[]
-  // Item que só aparece pra NÃO-admin (ex.: Tarefas — admin acessa via
-  // aba de Configurações).
+  // Item que só aparece pra NÃO-admin (Tarefas: o admin chega pela aba de Cadastros › Usuários).
   hideForAdmin?: boolean
 }
 
-type Section = { label?: string; items: Item[] }
+// adminOnly (M-960): a seção inteira é só do administrador e diz isso embaixo do título.
+type Section = { label?: string; adminOnly?: boolean; items: Item[] }
 
 // Itens de grupo unificado: Cadastros abre a aba de entrada (Categoria de
 // venda, M-442) para quem a vê; os outros grupos, e quem não a vê, seguem com a
@@ -206,79 +198,34 @@ function groupItem(
   }
 }
 
-// 11/12/2026 (Eduardo: remova "Controle de Estoque", "porque em estoque já temos o que ela faz"): o item
-// Controle de Estoque saiu do menu de todos, administrador também (o operador de estoque já não o via desde
-// 10/12). A página continua: o administrador a abre pelo endereço /controle-estoque, e os desvios dos
-// middlewares (auth.global, erp, operator-domain.global) ficam como estavam.
 const itemPedidos: Item = { to: '/erp-pedidos', label: 'Pedidos', icon: ShoppingCart, pedidos: true }
 const itemFaturadorUpload: Item = { to: '/nf-cadastros', label: 'Faturador', icon: ReceiptText }
 
+// M-960 (16/12/2026, Prévia 167): as seções e a ordem dos itens são as do dono, não A–Z. O que sobrou fica em
+// Retirar, por último e só para o administrador. Quem perdeu o item não perdeu nada além dele: as páginas e as
+// permissões continuam as mesmas, pelo endereço e pelos links de sempre.
 const sections = computed<Section[]>(() => [
-  // 27/11/2026 (M-117): o bloco sem título com "Dashboard" (/) e "Primeiros
-  // passos" (/onboarding) saiu do menu — o menu começa em Operação. Desde a
-  // M-118, / e /onboarding só redirecionam para /tarefas.
   {
     label: 'Operação',
     items: [
-      // 13/11/2026: Anúncios saiu do menu e virou a aba "Anúncios" de Produtos,
-      // que se divide em Celular · Mala · Eletro como a Tabela de Preços
-      // (/anuncios redireciona para /produtos?aba=anuncios).
-      // 11/12/2026 (Eduardo: "porque em estoque já temos o que ela faz"): o item some para quem tem o ERP completo,
-      // que usa o Estoque logo abaixo (Produtos, Anúncios, Produto x Anúncio). Só o item: a página continua
-      // abrindo pelo endereço /produtos (e /anuncios) para quem tem a permissão, sem desvio, como o Controle de
-      // Estoque para o administrador; os botões que só existem lá (Importar do Bling, Importar CSV, Atualizar,
-      // Vincular, Sincronizar, Sincronizar este SKU, Organizar) continuam alcançáveis. Quem não tem o ERP
-      // completo fica como antes, com o item.
-      { to: '/produtos', label: 'Produtos', icon: Package, resource: 'produtos', match: ['/produtos', '/anuncios'], foraDoErpCompleto: true },
-      // 23/11/2026 (Marco): as tabelas de produtos e pedidos do DaVinci ERP aqui dentro, só para
-      // quem entra no ERP. O ERP continua com as telas dele por enquanto.
-      // 02/12/2026 (pedido do dono): "Produtos 2" passou a se chamar "Estoque" (só o nome; a tela é a mesma).
-      // M-258: também para quem tem só a aba Movimentação (erp_movimentacao); `erp` já é só de administrador.
+      // 23/11/2026 (Marco): as tabelas de produtos e pedidos do DaVinci ERP aqui dentro, só para quem entra no
+      // ERP. M-258: também para quem tem só a aba Movimentação (erp_movimentacao); `erp` já é só de administrador.
       { to: '/erp-produtos', label: 'Estoque', icon: Package, erpOnly: true, erpMovimentacao: true },
-      // 02/12/2026 (pedido do dono): "Pedidos 2" passou a se chamar "Pedidos" (só o nome; a tela é a mesma).
-      itemPedidos,
       { to: '/marketing', label: 'Marketing', icon: BarChart3, featureFlag: 'marketing' },
-      // 13/11/2026: o Faturamento saiu do menu e virou o botão "Faturamento" da
-      // Tabela de Preços (/pricing/faturamento; /faturamento redireciona). O
-      // item fica marcado em qualquer aba da Tabela, inclusive no Faturamento.
+      // 13/11/2026: o Faturamento é um botão da Tabela de Preços (/pricing/faturamento; /faturamento
+      // redireciona); o item fica marcado em qualquer aba dela.
       // M-527 (06/12/2026): o nome virou "Vendas" (só o nome; rota /pricing e permissão tabela_precos ficam).
       // M-797 (11/12/2026): aponta para /pricing, que abre no Gerente (a 1ª aba); /pricing/tabela continua
       // sendo o link direto de Vendas.
       { to: '/pricing', label: 'Vendas', icon: DollarSign, resource: 'tabela_precos', match: ['/pricing', '/faturamento'] },
-      // 02/12/2026 (pedido do dono): o item "DaVinci ERP" saiu do menu. As telas dele que se usam
-      // estão aqui dentro (Estoque e Pedidos); o endereço /erp continua abrindo para quem entra no ERP.
-    ],
-  },
-  {
-    label: 'Pós-venda',
-    items: [
-      // 15/12/2026 (Eduardo: "remova devoluções e logística"): os itens Devoluções (/devolucoes) e Logística
-      // (/logistica) saíram do menu de todos. Só os itens: as telas continuam abrindo pelo endereço para quem
-      // tem a permissão, e os links dos avisos e dos Chamados levam a elas.
-      // M-752 (11/12/2026, Prévia 142, Parte G): "Reembolso" saiu do menu. Os reembolsos são lançados em
-      // Pedidos › Reembolsos (ERP); o endereço /reembolso leva para lá quem abre o Pedidos inteiro e, para os
-      // outros, continua mostrando os dados antigos, só de leitura (pages/reembolso.vue).
-      // 17/11/2026 (Novos procedimentos 7): Notas fiscais saiu do menu e virou a
-      // aba "Notas fiscais" da Logística (/logistica?tab=notas; /notas-fiscais
-      // redireciona). A Logística abre para logistica OU notas_fiscais (quem só
-      // tem Notas fiscais vê só essa aba).
-      { to: '/chamados', label: 'Chamados', icon: MessagesSquare, resource: 'chamados' },
-      // M-738 item 4 (11/12/2026): o PÓS-VENDA › Garantia (/garantias) saiu do
-      // menu e a tela deixou de existir; os formulários do SAC ficam no
-      // Atendimento › Garantia (M-737). As rotas /api/garantias continuam.
+      itemPedidos,
       // Atendimento (25/09/2026): conversas de Shopee, ML, TikTok e Amazon numa
       // caixa só, com a resposta sugerida pela IA. Fase de observação
       // (07/10/2026): toda pessoa ativa vê (só leitura, com "Sugerir" e 👍/👎);
       // só ATENDIMENTO_USUARIOS mexe — a mesma regra da página e da API, pelo
       // /me. Quando a fase acabar, volta para `resource: 'atendimento'` (ver useCan.ts).
       { to: '/atendimento', label: 'Atendimento', icon: Inbox, atendimentoOnly: true },
-      // App Uranyx (06/10/2026): o app dos clientes (catálogo, manuais,
-      // receitas, contas, fila do SAC). Só quem está em APP_URANYX_USUARIOS
-      // (Eduardo: thorfinn e heisenberg), a mesma regra da página e da API.
-      {
-        to: '/app-uranyx/catalogo', label: 'App Uranyx', icon: Smartphone,
-        adminOnly: true, appUranyxOnly: true, match: ['/app-uranyx'],
-      },
+      { to: '/chamados', label: 'Chamados', icon: MessagesSquare, resource: 'chamados' },
     ],
   },
   {
@@ -300,6 +247,9 @@ const sections = computed<Section[]>(() => [
       // 19/10 (Vinicius): a Margem saiu do menu — já é aba da Conciliação. Quem só tem
       // Margem continua chegando por aqui (a página aceita conciliacao OU margem).
       { to: '/conciliacao', label: 'Conciliação', icon: Scale, resource: 'conciliacao', tambemCom: ['margem'], soComPermissao: true },
+      // Celulares de prontidão (09/12/2026): a tela do celular da facial, na casa do
+      // titular. Só o dono e quem ele pôs em CELULARES_USUARIOS (a mesma regra da página e da API).
+      { to: '/celulares', label: 'Celulares', icon: Smartphone, adminOnly: true, celularesOnly: true },
     ],
   },
   {
@@ -315,20 +265,7 @@ const sections = computed<Section[]>(() => [
     ],
   },
   {
-    label: 'Sistema',
-    items: [
-      // 17/11/2026 (Novos procedimentos 9): Integrações (Sincronizações ·
-      // Integrações · Alertas) e o Histórico saíram daqui e viraram a aba
-      // Integrações de Cadastros (lib/navGroups, TABS_INTEGRACOES).
-      // Mudanças (17/11/2026): pedidos de mudança no sistema feitos pelo
-      // Claude; o robô prepara e só vai para o ar com aprovação. Invisível
-      // para quem não é aprovador.
-      { to: '/mudancas', label: 'Mudanças', icon: GitPullRequest, mudancasOnly: true },
-      { to: '/margem-audit', label: 'Auditoria de pedidos', icon: ClipboardList, ownerOnly: true },
-    ],
-  },
-  {
-    label: 'Cadastros',
+    label: 'Cadastro',
     items: [
       // Empresas + Cadastros + Lojas + Segmentos viraram abas de um item só;
       // Integrações (com Sincronizações, Alertas e Histórico) também.
@@ -342,38 +279,44 @@ const sections = computed<Section[]>(() => [
     ].filter((x): x is Item => x !== null),
   },
   {
-    // Ouvidoria (21/09/2026): os robôs que vigiam a operação (Vigia de
-    // importação…) e as ocorrências que eles abrem. Vinicius: por último,
-    // logo acima de Admin. Mesma ordem em composables/useCan.ts.
     label: 'Ouvidoria',
     items: [
-      { to: '/ouvidoria/robos', label: 'Robôs', icon: Radar, resource: 'ouvidoria' },
+      // Jurídico (11/11/2026): os processos judiciais num lugar só — os casos da Denúncia que
+      // foram ao advogado, os chamados encaminhados ao jurídico e os incluídos à mão.
+      { to: '/ouvidoria/juridico', label: 'Jurídico', icon: Gavel, resource: 'denuncia' },
       // Denúncia (30/09/2026): fiscalização da marca (cópia que o Mac mini da
       // Makisa manda) + o Jurídico que saiu de Chamados. Vinicius: um item só,
       // com abas (Anúncios · Denúncias · Casos · Jurídico), dentro da Ouvidoria.
       { to: '/denuncia', label: 'Denúncia', icon: Flag, resource: 'denuncia' },
-      // Jurídico (11/11/2026): os processos judiciais num lugar só — os casos da Denúncia que
-      // foram ao advogado, os chamados encaminhados ao jurídico e os incluídos à mão.
-      { to: '/ouvidoria/juridico', label: 'Jurídico', icon: Gavel, resource: 'denuncia' },
     ],
   },
   {
-    label: 'Admin',
+    // Os 10 itens, em A–Z, aparecem para todo administrador, e cada página continua com a regra dela: App Uranyx
+    // (APP_URANYX_USUARIOS), Mudanças (os aprovadores) e Auditoria de pedidos (o dono) não abrem para os outros.
+    label: 'Retirar',
+    adminOnly: true,
     items: [
-      // 17/11/2026 (Novos procedimentos 10): Usuários (com Permissões e
-      // Tarefas dentro) e Faturas saíram do menu e viraram abas de
-      // Configurações — as duas só para admin, como antes. Quem não vê
-      // nenhuma aba continua vendo o item, que leva ao 403 como antes.
-      // 08/12/2026: Usuários e Permissões foram para Cadastros (Usuários e
-      // Usuários grupos). 09/12/2026: Tarefas também (3ª aba de Cadastros ›
-      // Usuários); em Configurações ficou Faturas.
-      groupItem(TABS_CONFIGURACOES, { label: 'Configurações', icon: Settings })
-        ?? { to: '/configuracoes', label: 'Configurações', icon: Settings, resource: 'configuracoes' },
-      // Celulares de prontidão (09/12/2026): a tela do celular da facial, na casa do
-      // titular. Só o dono e quem ele pôs em CELULARES_USUARIOS (a mesma regra da página e da API).
-      { to: '/celulares', label: 'Celulares', icon: Smartphone, adminOnly: true, celularesOnly: true },
-      // Não-admin segue com o item próprio de Tarefas (vê só as dele).
-      // Admin acessa pela aba Tarefas de Cadastros › Usuários.
+      { to: '/app-uranyx/catalogo', label: 'App Uranyx', icon: Smartphone, match: ['/app-uranyx'] },
+      { to: '/margem-audit', label: 'Auditoria de pedidos', icon: ClipboardList },
+      // Configurações só tem Faturas: Usuários, Permissões e Tarefas foram para Cadastros › Usuários.
+      groupItem(TABS_CONFIGURACOES, { label: 'Configurações', icon: Settings }),
+      { to: '/controle-estoque', label: 'Controle de Estoque', icon: Warehouse },
+      { to: '/devolucoes', label: 'Devoluções', icon: Undo2 },
+      // Notas fiscais é uma aba da Logística (/logistica?tab=notas; /notas-fiscais redireciona).
+      { to: '/logistica', label: 'Logística', icon: Headset, match: ['/logistica', '/notas-fiscais'] },
+      { to: '/mudancas', label: 'Mudanças', icon: GitPullRequest },
+      // Anúncios é uma aba de Produtos (/anuncios redireciona para /produtos?aba=anuncios).
+      { to: '/produtos', label: 'Produtos', icon: Package, match: ['/produtos', '/anuncios'] },
+      // M-752: para quem abre o Pedidos inteiro, /reembolso leva a Pedidos › Reembolsos.
+      { to: '/reembolso', label: 'Reembolso', icon: Receipt },
+      // Os robôs que vigiam a operação (Vigia de importação…) e as ocorrências que eles abrem.
+      { to: '/ouvidoria/robos', label: 'Robôs', icon: Radar },
+    ].filter((x): x is Item => x !== null),
+  },
+  {
+    // Sem título, no fim: o item próprio de quem não é administrador (só as tarefas dele).
+    // O administrador chega pela aba Tarefas de Cadastros › Usuários.
+    items: [
       { to: '/tarefas', label: 'Tarefas', icon: ClipboardList, hideForAdmin: true },
     ],
   },
@@ -395,8 +338,6 @@ const isOperator = computed(() => {
   )
   return !hasOtherAccess
 })
-
-const isOwner = computed(() => auth.user?.email === 'spectrum77@tuta.com')
 
 // M-258: o item "Estoque" para quem tem só a aba Movimentação.
 // 11/12/2026 (Eduardo: "não aparece a conferência de estoque para eles"): também no gestaoestoque.com, para quem
@@ -439,21 +380,15 @@ const visibleSections = computed(() => {
     ]
   }
   return sections.value
+    .filter((s) => !s.adminOnly || auth.isAdmin)
     .map((s) => ({
       ...s,
       items: s.items.filter((it) => {
         if (it.adminOnly && !auth.isAdmin) return false
         if (it.hideForAdmin && auth.isAdmin) return false
-        if (it.ownerOnly && !isOwner.value) return false
-        if (it.mudancasOnly && auth.user?.mudancas !== true) return false
         if (it.atendimentoOnly && auth.user?.atendimento !== true) return false
-        if (it.appUranyxOnly && auth.user?.app_uranyx !== true) return false
         if (it.celularesOnly && auth.user?.celulares !== true) return false
         if (it.pedidos && !temPedidos.value) return false
-        // 11/12/2026 (Eduardo: "o marrocos ainda aparece produtos"): o Produtos antigo sai também do menu de quem tem
-        // o Estoque novo (a Movimentação e/ou a aba Produtos de consulta, item Estoque). Fica só para quem não tem
-        // nenhuma tela de produtos no Estoque (ex.: jinshi). A página continua abrindo pelo endereço.
-        if (it.foraDoErpCompleto && (auth.user?.erp === true || soMovimentacao.value)) return false
         if (it.erpOnly && !(it.erpMovimentacao && soMovimentacao.value) && (naGestaoEstoque || auth.user?.erp !== true)) return false
         if (
           it.soComPermissao && it.resource && !auth.isAdmin
@@ -486,7 +421,7 @@ function isActive(it: Item) {
 }
 
 // ── Grupos recolhíveis ─────────────────────────────────────────────────
-// Clicar no título da seção (Operação, Pós-venda…) abre/fecha o grupo.
+// Clicar no título da seção (Operação, Financeiro…) abre/fecha o grupo.
 // O que ficou fechado é lembrado no navegador (localStorage) e o grupo
 // da página atual reabre sozinho ao navegar pra ela.
 const CLOSED_KEY = 'davinci.sidebar.closed'
@@ -585,7 +520,10 @@ watch(() => route.path, (p) => openSectionOf(p))
           :aria-expanded="isGroupOpen(section)"
           @click="toggleGroup(section.label)"
         >
-          <span>{{ section.label }}</span>
+          <span class="text-left">
+            <span class="block">{{ section.label }}</span>
+            <span v-if="section.adminOnly" class="block normal-case tracking-normal font-normal">Só administrador vê</span>
+          </span>
           <ChevronDown v-if="isGroupOpen(section)" class="size-3 ml-auto" />
           <ChevronRight v-else class="size-3 ml-auto" />
         </button>
@@ -613,8 +551,7 @@ watch(() => route.path, (p) => openSectionOf(p))
                    visually noisy. Expanded layout: right-aligned next
                    to the label. Collapsed: top-right of the icon. -->
               <!-- Pro admin o item Tarefas não existe — a bolinha aparece no
-                   item Configurações (que contém Usuários › Tarefas e Faturas
-                   via `match`). Uma bolinha só, com as duas contagens. -->
+                   item Cadastros (que contém Usuários › Tarefas via `match`). -->
               <span
                 v-if="pontoDe(it)"
                 :class="compact

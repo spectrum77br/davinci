@@ -244,9 +244,9 @@ new Function('exports', 'require', transpile(ler('../lib/celulares.ts')))(lib, r
     const m = montarMenu(u)
     assert.equal(rotas(m).includes('/celulares'), ve, JSON.stringify(u))
     if (ve) {
-      const admin = m.visibleSections.value.find((s) => s.label === 'Admin')
-      const item = admin.items.find((i) => i.to === '/celulares')
-      assert.equal(item.label, 'Celulares', 'em Admin › Celulares (o nome do Histórico)')
+      const financeiro = m.visibleSections.value.find((s) => s.label === 'Financeiro') // M-960: era Admin
+      const item = financeiro.items.find((i) => i.to === '/celulares')
+      assert.equal(item.label, 'Celulares')
       assert.equal(m.isActive(item), true)
     }
   }

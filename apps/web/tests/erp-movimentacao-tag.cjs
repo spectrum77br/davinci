@@ -181,8 +181,8 @@ function menu() {
   assert.ok(!rotas(ADMIN_LIBERADO, {servidor:'gestaoestoque.com'}).includes('/erp-produtos'))
   for (const usuario of [ADMIN_LIBERADO, ADMIN_FORA, SUPERVISOR, OPERADOR_PI]) {
     assert.equal(rotas(usuario).filter(p => p === '/erp-pedidos').length,1)
-    // 11/12/2026: o Controle de Estoque saiu do menu de todos (administrador também).
-    assert.equal(rotas(usuario).filter(p => p === '/controle-estoque').length,0)
+    // 11/12/2026: o Controle de Estoque saiu do menu; M-960 (16/12/2026): voltou só para o administrador, em Retirar.
+    assert.equal(rotas(usuario).filter(p => p === '/controle-estoque').length, usuario.role === 'admin' ? 1 : 0)
   }
   for (const usuario of [SO_PEDIDOS, SO_ESTOQUE, P({permissions:{devolucoes:v}})]) {
     assert.ok(!rotas(usuario).includes('/controle-estoque'), 'somente o perfil autorizado vê o Controle')
