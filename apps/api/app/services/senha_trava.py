@@ -62,6 +62,11 @@ SENHAS_OBVIAS = frozenset(
 # ---------------------------------------------------------------- a senha nova
 
 
+def pedir_senha_nova(user: User) -> bool:
+    """O site abre a telinha da senha nova? Quem continua com a longa não muda de senha."""
+    return user.pedir_senha_nova and user.password_hash is not None and not senha_longa(user)
+
+
 def senha_longa(user: User) -> bool:
     """A senha nova desta pessoa é a longa (só administrador, e só com a chave ligada)?"""
     return get_settings().senha_longa_do_administrador and user.role == UserRole.ADMIN
@@ -94,6 +99,7 @@ async def por_senha(session: AsyncSession, user: User, senha: str) -> None:
     conferir_senha_nova(senha, longa=senha_longa(user))
     trava = await segurar(session, user)
     user.password_hash = hash_password(senha)
+    user.pedir_senha_nova = False
     destravar(trava)
 
 

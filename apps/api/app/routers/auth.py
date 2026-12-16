@@ -484,6 +484,8 @@ async def me(
     extra["colunas"] = acesso_colunas.da_pessoa(user)
     # A senha nova desta pessoa é a longa, e não a de 4 números (M-948)? Vem SEMPRE.
     extra["senha_longa"] = senha_trava.senha_longa(user)
+    # A senha ainda é a de antes dos 4 números: o site abre a telinha da senha nova. Vem SEMPRE.
+    extra["pedir_senha_nova"] = senha_trava.pedir_senha_nova(user)
     # /atendimento: a mesma regra da trava da API (menu e página leem isto).
     # Fase de observação (07/10/2026): `atendimento` = vê a caixa (toda pessoa
     # ativa, menos o operador de estoque); `atendimento_mexe` = responde e muda

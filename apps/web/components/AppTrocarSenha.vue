@@ -4,10 +4,16 @@
 //
 // A senha ATUAL aceita qualquer letra: a de antes tem 8 ou mais e continua valendo até a pessoa
 // trocar. Só as duas novas são presas em 4 números (menos a do administrador, se for a longa).
+//
+// `obrigatoria` (16/12/2026; Eduardo: "vai aparecer uma telinha para todos os nossos usuarios para
+// trocar a senha quando atualizarmos"): a mesma janela, aberta pelo layout para quem ainda tem a
+// senha de antes. Não fecha no X, no Esc nem clicando fora: troca ou sai. Só o administrador tem
+// "Agora não": se ele esquecer a senha, não há outro que ponha uma nova nele.
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Loader2, Save, X } from 'lucide-vue-next'
 import { campoDaSenha, campoDeSenhaNova, faltaNaSenha, fraseMuitasTentativas } from '~/lib/senha'
 
+const props = defineProps<{ obrigatoria?: boolean }>()
 const emit = defineEmits<{ (e: 'fechar'): void }>()
 
 const { api } = useApi()
@@ -48,6 +54,7 @@ async function salvar() {
   salvando.value = true
   try {
     await api('/api/auth/senha', { method: 'POST', body: { senha_atual: form.atual, senha_nova: form.nova } })
+    if (auth.user) auth.user.pedir_senha_nova = false
     toast.success('Senha trocada.')
     emit('fechar')
   } catch (e: any) {
@@ -63,8 +70,21 @@ async function salvar() {
 function fechar() {
   if (!salvando.value) emit('fechar')
 }
+function fecharSemTrocar() {
+  if (!props.obrigatoria) fechar()
+}
+async function sair() {
+  erros.geral = ''
+  try {
+    await auth.logout()
+  } catch {
+    erros.geral = 'Não consegui sair. Tente de novo.'
+    return
+  }
+  await navigateTo('/login')
+}
 function aoTeclar(evento: KeyboardEvent) {
-  if (evento.key === 'Escape') fechar()
+  if (evento.key === 'Escape') fecharSemTrocar()
 }
 onMounted(() => {
   document.addEventListener('keydown', aoTeclar)
@@ -76,18 +96,23 @@ const CAMPO = 'mt-1 h-10 w-full rounded border border-input bg-background px-2 t
 </script>
 
 <template>
-  <div class="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="trocar-senha-titulo" data-trocar-senha @click.self="fechar">
+  <div class="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="trocar-senha-titulo" data-trocar-senha :data-obrigatoria="obrigatoria || undefined" @click.self="fecharSemTrocar">
     <form class="flex max-h-[92vh] w-full max-w-sm flex-col rounded-lg border bg-background text-foreground shadow-lg" novalidate @submit.prevent="salvar">
       <div class="flex items-center justify-between gap-3 border-b px-5 py-4">
-        <h2 id="trocar-senha-titulo" class="font-semibold">Trocar senha</h2>
-        <button type="button" class="rounded p-1 hover:bg-muted" aria-label="Fechar" @click="fechar"><X class="size-4" /></button>
+        <h2 id="trocar-senha-titulo" class="font-semibold">{{ obrigatoria ? 'Escolha sua senha nova' : 'Trocar senha' }}</h2>
+        <button v-if="!obrigatoria" type="button" class="rounded p-1 hover:bg-muted" aria-label="Fechar" @click="fechar"><X class="size-4" /></button>
       </div>
       <div class="space-y-3 overflow-y-auto px-5 py-4">
-        <label class="block text-xs">Senha atual *
+        <p v-if="obrigatoria" class="text-sm" data-aviso>
+          Agora a senha do DaVinci tem 4 números. Seu usuário continua o mesmo: <strong class="break-words">{{ auth.user?.name }}</strong>.
+        </p>
+        <!-- O navegador usa o nome para achar a senha guardada. -->
+        <input v-if="obrigatoria" type="text" name="username" autocomplete="username" class="sr-only" tabindex="-1" aria-hidden="true" readonly :value="auth.user?.name ?? ''">
+        <label class="block text-xs">{{ obrigatoria ? 'Senha de hoje *' : 'Senha atual *' }}
           <input ref="primeiro" :value="form.atual" type="password" maxlength="128" autocomplete="current-password" :class="CAMPO" :aria-invalid="!!erros.atual" data-campo="atual" @input="digitou('atual', $event)">
           <span v-if="erros.atual" role="alert" class="mt-1 block text-destructive" data-erro="atual">{{ erros.atual }}</span>
         </label>
-        <label class="block text-xs">Nova senha *
+        <label class="block text-xs">{{ obrigatoria && !longa ? 'Nova senha (4 números) *' : 'Nova senha *' }}
           <input v-bind="campoDeSenhaNova(longa)" :value="form.nova" type="password" autocomplete="new-password" :class="CAMPO" :aria-invalid="!!erros.nova" data-campo="nova" @input="digitou('nova', $event)">
           <span v-if="erros.nova" role="alert" class="mt-1 block text-destructive" data-erro="nova">{{ erros.nova }}</span>
         </label>
@@ -95,10 +120,15 @@ const CAMPO = 'mt-1 h-10 w-full rounded border border-input bg-background px-2 t
           <input v-bind="campoDeSenhaNova(longa)" :value="form.repetir" type="password" autocomplete="new-password" :class="CAMPO" :aria-invalid="!!erros.repetir" data-campo="repetir" @input="digitou('repetir', $event)">
           <span v-if="erros.repetir" role="alert" class="mt-1 block text-destructive" data-erro="repetir">{{ erros.repetir }}</span>
         </label>
+        <p v-if="obrigatoria" class="text-xs text-muted-foreground">Esqueceu a senha de hoje? Peça uma nova a um administrador.</p>
       </div>
       <div class="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
         <p v-if="erros.geral" role="alert" class="min-w-full text-xs text-destructive" data-erro="geral">{{ erros.geral }}</p>
-        <button type="button" class="btn btn-sm h-9 py-0 sm:h-8" :disabled="salvando" data-acao="cancelar" @click="fechar">Cancelar</button>
+        <template v-if="obrigatoria">
+          <button type="button" class="btn btn-sm mr-auto h-9 py-0 sm:h-8" :disabled="salvando" data-acao="sair" @click="sair">Sair</button>
+          <button v-if="auth.isAdmin" type="button" class="btn btn-sm h-9 py-0 sm:h-8" :disabled="salvando" data-acao="agora-nao" @click="fechar">Agora não</button>
+        </template>
+        <button v-else type="button" class="btn btn-sm h-9 py-0 sm:h-8" :disabled="salvando" data-acao="cancelar" @click="fechar">Cancelar</button>
         <button type="submit" class="btn btn-sm btn-primary h-9 py-0 sm:h-8" :disabled="salvando || !cheios" data-acao="salvar">
           <Loader2 v-if="salvando" class="mr-1 size-3.5 animate-spin" /><Save v-else class="mr-1 size-3.5" /> Salvar
         </button>

@@ -20,6 +20,9 @@ export type AuthUser = {
   // M-948: a senha nova desta pessoa é a longa (8 letras ou mais), e não a de 4 números. Quem decide
   // é o servidor (SENHA_LONGA_DO_ADMINISTRADOR).
   senha_longa?: boolean
+  // 16/12/2026: a senha ainda é a de antes dos 4 números; o site abre a telinha da senha nova
+  // (layouts/default.vue). Vem sempre, true ou false.
+  pedir_senha_nova?: boolean
   // Sistema › Mudanças (17/11/2026): só vem (true) para os aprovadores das
   // mudanças pedidas pelo Claude (heisenberg e thorfinn). Para os outros a
   // chave nem existe.

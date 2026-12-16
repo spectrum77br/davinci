@@ -167,6 +167,64 @@ async function principal() {
     tela.desmontar()
   }
 
+  // ------------------------------------------------ a telinha da senha nova (16/12/2026)
+  const telinha = async (user, { responder = () => null } = {}) => {
+    const pedidos = [], avisos = [], idas = []
+    let fechou = 0
+    const auth = Vue.reactive({ user, get isAdmin() { return this.user?.role === 'admin' }, async logout() { pedidos.push({ url: 'logout' }); auth.user = null } })
+    const tela = await montar('components/AppTrocarSenha.vue', {
+      props: { obrigatoria: true, onFechar: () => { fechou++ } },
+      globais: {
+        useAuthStore: () => auth,
+        useApi: () => ({ api: async (url, o = {}) => { pedidos.push({ url, metodo: o.method, body: o.body }); return responder(o.body) } }),
+        useToasts: () => ({ success: (t) => avisos.push(t), error: (t) => avisos.push(t) }),
+        navigateTo: (x) => idas.push(x),
+      },
+    })
+    return { tela, auth, pedidos, avisos, idas, fechou: () => fechou }
+  }
+  {
+    let errada = true
+    const t = await telinha({ ...harry, pedir_senha_nova: true }, {
+      responder: () => { if (errada) throw recusa({ code: 'senha_atual_errada', mensagem: 'Senha atual errada.' }); return null },
+    })
+    assert.equal(t.tela.um('h2').textContent, 'Escolha sua senha nova')
+    assert.equal(t.tela.um('[data-aviso]').textContent.trim(), 'Agora a senha do DaVinci tem 4 números. Seu usuário continua o mesmo: harry potter.')
+    assert.doesNotMatch(window.document.body.innerHTML, /segredo/, 'nunca o e-mail')
+    assert.deepEqual([...window.document.querySelectorAll('button')].map((b) => b.textContent.trim()), ['Sair', 'Salvar'], 'sem X, sem Cancelar e sem Agora não')
+    // Não some sem trocar: nem Esc, nem clicar fora.
+    await t.tela.tecla(t.tela.um('[data-campo=nova]'), 'Escape')
+    await t.tela.clicar('[data-trocar-senha]')
+    assert.equal(t.fechou(), 0)
+    await preencher(t.tela, 'outra', '4827', '4827')
+    await t.tela.enviar()
+    assert.deepEqual([erros(), t.fechou(), t.auth.user.pedir_senha_nova], [{ atual: 'Senha atual errada.' }, 0, true])
+    errada = false
+    await t.tela.digitar('[data-campo=atual]', 'senha-de-hoje')
+    await t.tela.enviar()
+    assert.deepEqual(t.pedidos.at(-1), { url: '/api/auth/senha', metodo: 'POST', body: { senha_atual: 'senha-de-hoje', senha_nova: '4827' } })
+    assert.deepEqual([t.fechou(), t.auth.user.pedir_senha_nova, t.avisos], [1, false, ['Senha trocada.']])
+    t.tela.desmontar()
+  }
+  {
+    const t = await telinha({ ...harry, pedir_senha_nova: true })
+    await t.tela.clicar('[data-acao=sair]')
+    assert.deepEqual([t.pedidos, t.idas, t.fechou()], [[{ url: 'logout' }], ['/login'], 0])
+    t.tela.desmontar()
+  }
+  // O administrador pode deixar para depois: ninguém põe senha nele se ele esquecer a de hoje.
+  {
+    const t = await telinha({ ...harry, role: 'admin', pedir_senha_nova: true })
+    await t.tela.clicar('[data-acao=agora-nao]')
+    assert.deepEqual([t.fechou(), t.auth.user.pedir_senha_nova, t.pedidos], [1, true, []])
+    t.tela.desmontar()
+  }
+  // Quem a abre é o layout, e o resto da página fica parado atrás dela.
+  const casca = ler('layouts/default.vue')
+  assert.match(casca, /pedirSenha = computed\(\(\) => auth\.user\?\.status === 'active' && auth\.user\.pedir_senha_nova === true && !senhaAdiada\.value\)/)
+  assert.match(casca, /<AppTrocarSenha v-if="pedirSenha" obrigatoria @fechar="senhaAdiada = true" \/>/)
+  assert.equal(casca.match(/:inert="[^"]*pedirSenha \|\| undefined"/g).length, 2)
+
   // ------------------------------------------------ a barra de cima
   const barra = ler('components/AppTopbar.vue')
   assert.match(barra, /<AppConta \/>/)

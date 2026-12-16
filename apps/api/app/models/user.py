@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, String, text
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -67,6 +67,12 @@ class User(Base, TimestampMixin):
     # o usuário entra pelo OTP até um admin definir uma senha. Nunca
     # guarda a senha em claro. Ver app/security/password.py.
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # 16/12/2026 (Eduardo: "vai aparecer uma telinha para todos os nossos usuarios para trocar a
+    # senha"): a senha é a de antes da regra dos 4 números, e o site pede a nova ao abrir. A 0673
+    # marcou quem já tinha senha; a senha nova, da pessoa ou do administrador, desmarca.
+    pedir_senha_nova: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
     tuta: Mapped[str | None] = mapped_column(String(255), nullable=True)
     upseller: Mapped[str | None] = mapped_column(String(255), nullable=True)

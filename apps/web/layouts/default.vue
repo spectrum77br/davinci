@@ -15,6 +15,10 @@ const telaCheia = useTelaCheia()
 // cima, já no HTML do servidor (cookie do tema, sem piscar). O <html>, o conteúdo, o fundo em
 // volta e as janelas continuam claros.
 const { noite } = useTema()
+// 16/12/2026: quem ainda tem a senha de antes dos 4 números escolhe a nova ao abrir o site. O
+// "Agora não" (só do administrador) vale até ele abrir de novo.
+const senhaAdiada = ref(false)
+const pedirSenha = computed(() => auth.user?.status === 'active' && auth.user.pedir_senha_nova === true && !senhaAdiada.value)
 const collapsed = ref(false)
 const mobileMenuOpen = ref(false)
 const isMobile = ref(false)
@@ -94,13 +98,14 @@ onBeforeUnmount(() => {
     <AppSidebar
       v-show="!telaCheia"
       :class="{ dark: noite }"
+      :inert="pedirSenha || undefined"
       :collapsed="collapsed"
       :mobile="isMobile"
       :mobile-open="mobileMenuOpen"
       @toggle="toggle"
       @close="closeMobileMenu"
     />
-    <div :inert="mobileMenuOpen || undefined" class="flex-1 min-w-0 flex flex-col">
+    <div :inert="mobileMenuOpen || pedirSenha || undefined" class="flex-1 min-w-0 flex flex-col">
       <AppTopbar v-show="!telaCheia" :class="{ dark: noite }" :mobile-menu-open="mobileMenuOpen" @toggle-menu="mobileMenuOpen = !mobileMenuOpen" />
       <!-- Ajuda da tela (M-18): o painel que o "?" da barra do topo abre. -->
       <AppAjudaPainel v-if="!telaCheia" />
@@ -109,6 +114,7 @@ onBeforeUnmount(() => {
         <ClientOnly><ErpTelas :key="erpSessionKey" /></ClientOnly>
       </main>
     </div>
+    <ClientOnly><AppTrocarSenha v-if="pedirSenha" obrigatoria @fechar="senhaAdiada = true" /></ClientOnly>
   </div>
 </template>
 
