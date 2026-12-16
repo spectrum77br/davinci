@@ -60,6 +60,9 @@ from app.services.marketplaces.base import SyncStatus
 from app.services.marketplaces.carrefour import CarrefourClient
 from tests.lojas_da_pessoa import chave, dar_lojas
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 T0 = datetime(2026, 10, 30, 12, 0, tzinfo=UTC)
 CREDS = {"api_key": "chave-falsa-0001", "shop_id": "2001"}
 HOST = "marketplace.carrefour.com.br"
@@ -803,8 +806,8 @@ async def test_cada_vendedor_ve_e_responde_so_o_carrefour_dele(
     await _rodar(db, canal_poofy, poofy)
     c_vr, c_poofy = await _conversa_db(db, "t-vr"), await _conversa_db(db, "t-poofy")
 
-    israel = await make_user(role=UserRole.USER)
-    marrocos = await make_user(role=UserRole.USER)
+    israel = await make_user(role=UserRole.USER, permissions=CAIXA)
+    marrocos = await make_user(role=UserRole.USER, permissions=CAIXA)
     await dar_lojas(db, israel, chave("i", vr.id))
     await dar_lojas(db, marrocos, chave("i", poofy.id))
 
@@ -852,7 +855,7 @@ async def test_loja_em_observar_nao_envia(
     mirakl.threads = [_thread("t-1", [_msg("m1", "Oi", T0)])]
     await _rodar(db, canal, integ)
     c = await _conversa_db(db, "t-1")
-    marrocos = await make_user(role=UserRole.USER)
+    marrocos = await make_user(role=UserRole.USER, permissions=CAIXA)
     await dar_lojas(db, marrocos, integ)
     auth_as(marrocos)
     r = await client.post(f"{URL}/conversas/{c.id}/responder", json={"texto": "Olá, tudo bem?"})

@@ -354,7 +354,7 @@ async def test_rotas_novas_na_fase_de_observacao(db, client, make_user, auth_as,
     quem responde (toda a equipe): passam da trava e caem no 404 da conversa."""
     monkeypatch.setattr(rota, "SO_ADMIN", True)
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", "dono@davinci-test.com")
-    u = await make_user(permissions={"atendimento": {"view": True, "edit": True}})
+    u = await make_user(permissions={"atendimento_caixa": {"view": True}})
     auth_as(u)
     r = await client.get(f"{URL}/conversas/{uuid4()}/painel")
     assert r.status_code == 404, r.text

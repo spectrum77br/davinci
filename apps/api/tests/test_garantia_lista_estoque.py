@@ -34,6 +34,9 @@ from app.services.pricing import linhas_do_cadastro_leitura as leitura
 from tests.test_garantia_auto import COMPRA, CPF, HOJE
 from tests.test_garantia_sac import _formulario, _protocolo
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 ROTA = "/api/garantias/sac/formularios"
 CAMPOS = (
     "estoque_codigo",
@@ -307,7 +310,9 @@ async def test_custo_so_para_quem_ve_no_estoque(
     client, db, make_user, auth_as, erp, cadastros, monkeypatch, papel, permissoes, tags, custo
 ):
     _escopo(monkeypatch, unrestricted=True)
-    pessoa = await make_user(role=papel, permissions={"atendimento": {"view": True}, **permissoes})
+    pessoa = await make_user(
+        role=papel, permissions={"atendimento": {"view": True}, **CAIXA, **permissoes}
+    )
     pessoa.stock_tags = tags
     await db.commit()
     auth_as(pessoa)
@@ -360,7 +365,7 @@ async def test_sem_caso_visivel_com_venda_nao_le_o_estoque(
     _escopo(monkeypatch, unrestricted=False, bling_store_ids={"L2"})
     await _caso(db, 1, [_item("dg089.ci")], loja="L1")
     await _caso(db, 3, None)
-    auth_as(await make_user(role=UserRole.USER, permissions={"atendimento": {"view": True}}))
+    auth_as(await make_user(permissions={"atendimento": {"view": True}, **CAIXA}))
     assert await _lista(client) == {}
     assert (erp.nomes, erp.custos, erp.cadastros) == ([], [], [])
     await _caso(db, 2, [_item("a009.kit10.cd")], loja="L2")

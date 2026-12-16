@@ -35,6 +35,9 @@ from tests.test_atendimento_separa_email import (
 from tests.test_mail_ponte import _config, cena, entrar, meta_de, pedido_existe, rodar
 from tests.test_mail_venda_rotas import X, Y, _caso, _chat
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 ATENDIMENTO = "/api/atendimento"
 EMAIL = f"{ATENDIMENTO}/email"
 
@@ -81,7 +84,7 @@ async def test_sem_politica_mantem_leitura_do_atendimento_sem_liberar_caixa(
     db, cena, client, make_user, auth_as
 ):
     meta = await _caso(db, cena)
-    leitor = await make_user(role=UserRole.USER)
+    leitor = await make_user(role=UserRole.USER, permissions=CAIXA)
     auth_as(leitor)
 
     cards = await client.get(f"{EMAIL}/conversas/{meta.conversa_id}/emails")
@@ -110,7 +113,7 @@ async def test_lixeira_local_tira_copias_anexos_e_contagens_e_restaura_sem_apaga
     assert excluded.status_code == 200, excluded.text
 
     # Admin também não vê o conteúdo apagado pelas rotas normais.
-    for user in (cena.dono, await make_user(role=UserRole.USER)):
+    for user in (cena.dono, await make_user(role=UserRole.USER, permissions=CAIXA)):
         auth_as(user)
         await _negado_na_conversa(client, meta.conversa_id)
         assert (await client.get(f"{EMAIL}/anexos/{aid}")).status_code == 404

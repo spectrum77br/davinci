@@ -43,6 +43,9 @@ from app.services import mail_v2
 from app.services.atendimento import acesso
 from app.services.mail_atendimento import codigos, pastas, ponte, regras
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 ROOT = "/api/mail"
 ALIASES = ["21max@tuta.com", "16tr@tuta.com", "adm@poofy.com.br", "sac@uranyx.com.br"]
 
@@ -749,7 +752,7 @@ async def test_pastas_da_caixa_privada_so_para_quem_abre_a_caixa(
     # Alguém que MEXE mas não é dono nem admin (hoje mexe = admin; a trava
     # vale para quando um dia não for).
     monkeypatch.setattr(acesso, "pode_mexer", lambda user: True)
-    pessoa = await make_user(role=UserRole.USER)
+    pessoa = await make_user(role=UserRole.USER, permissions=CAIXA)
     auth_as(pessoa)
     r = await client.get("/api/atendimento/email/pastas")
     # 27/10/2026: a aba E-mail (as Pastas também) é só de admin, mesmo para quem mexe.

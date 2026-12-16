@@ -59,13 +59,16 @@ from app.services.atendimento import gravar
 from app.services.atendimento import reembolso_conversa as conversa_svc
 from tests.lojas_da_pessoa import dar_lojas
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 URL = "/api/atendimento"
 DONO = "dono-da-caixa@davinci-test.com"
 PEDIDO_MKT = "251101REEMB01"
 PEDIDO_BLING = "300001"
 LOJA_BLING = "204455"
 PIX = "Chave 11999990000 - Banco Teste - Maria Compradora"
-REEMBOLSO_EDIT = {"reembolso": {"view": True, "edit": True}}
+REEMBOLSO_EDIT = {"reembolso": {"view": True, "edit": True}, **CAIXA}
 
 
 @pytest.fixture(autouse=True)
@@ -366,7 +369,9 @@ def test_rotas_novas_na_trava_e_na_lista_de_quem_responde():
 
 @pytest.mark.parametrize("quem", ["comum_sem_permissao", "admin_fora_da_lista"])
 async def test_quem_so_le_passa_da_trava_e_cai_na_rota(client, make_user, auth_as, quem):
-    u = await make_user(role=UserRole.ADMIN if quem == "admin_fora_da_lista" else UserRole.USER)
+    u = await make_user(
+        role=UserRole.ADMIN if quem == "admin_fora_da_lista" else UserRole.USER, permissions=CAIXA
+    )
     auth_as(u)
     falsa = uuid4()
     for metodo, caminho in (
@@ -419,7 +424,7 @@ async def test_conversa_de_outra_loja_e_404(client, db, make_user, auth_as, cena
 
 
 async def test_sem_reembolso_edit_nao_lanca(client, db, make_user, auth_as, cenario):
-    so_ve = await make_user(permissions={"reembolso": {"view": True}})
+    so_ve = await make_user(permissions={"reembolso": {"view": True}, **CAIXA})
     await dar_lojas(db, so_ve, cenario["integ"])
     auth_as(so_ve)
     bloco = (await client.get(_url(cenario["conversa"]))).json()

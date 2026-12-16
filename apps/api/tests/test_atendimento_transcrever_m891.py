@@ -248,12 +248,14 @@ async def test_quem_responde_passa_e_quem_nao_ve_a_caixa_nao(
     monkeypatch.setattr(rota, "SO_ADMIN", True)
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", "dono@davinci-test.com")
     # A pessoa comum que vê a caixa (a fase de observação) responde — e dita.
-    auth_as(await make_user())
+    auth_as(await make_user(permissions={"atendimento_caixa": {"view": True}}))
     assert (await _mandar(client, WEBM)).status_code == 200
     r = await client.post(URL)
     assert r.status_code == 422, "sem o áudio: 422, nunca 403"
     # O operador de estoque não vê a caixa.
-    operador = await make_user(permissions={"controle_estoque": {"view": True, "edit": True}})
+    operador = await make_user(
+        permissions={"controle_estoque": {"view": True}, "atendimento_caixa": {"view": True}}
+    )
     operador.stock_tags = ["ci"]
     await db.commit()
     auth_as(operador)

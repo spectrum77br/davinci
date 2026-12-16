@@ -74,7 +74,7 @@ URL = "/api/atendimento"
 # O teto de verdade (o `_teto_livre` troca; o teste do teto põe de volta).
 _CONFERIR_TETO = custo_agente.conferir_teto
 AGORA = datetime.now(UTC)
-PODE_TUDO = {"atendimento": {"view": True, "edit": True}}
+PODE_TUDO = {"atendimento": {"view": True, "edit": True}, "atendimento_caixa": {"view": True}}
 CHAVE = "sk-ant-teste-que-nunca-sai-do-servidor"
 CLIENTE = "Oi, a capa preta do modelo A18 serve no S5? Comprei os dois aqui."
 CORRECAO = (
@@ -474,7 +474,7 @@ def ia_ligada(_chaves, monkeypatch):
 
 
 async def _canal_com_agente(db, make_user, *, agente: bool = True):
-    dono = await make_user()
+    dono = await make_user(permissions=PODE_TUDO)
     integ, canal = await _loja(db, dono, agente=agente)
     conversa, gatilho = await _conversa(db, integ, canal)
     return conversa, gatilho
@@ -654,7 +654,7 @@ async def test_rascunho_do_agente_traz_o_rastro_enxuto(
 async def test_correcao_vira_fato_candidato_mascarado_e_par(
     client, db, make_user, pessoa, com_chave
 ):
-    dono = await make_user()
+    dono = await make_user(permissions=PODE_TUDO)
     integ, canal = await _loja(db, dono)
     conversa, gatilho = await _conversa(db, integ, canal)
     r = await _rascunho(db, conversa, gatilho)
@@ -734,7 +734,7 @@ async def test_correcao_de_admin_vale_na_plataforma_e_decisao_fica(
 async def test_correcao_sem_chave_vira_so_candidato_e_falha_nao_derruba_a_nota(
     client, db, make_user, pessoa, _chaves, monkeypatch
 ):
-    dono = await make_user()
+    dono = await make_user(permissions=PODE_TUDO)
     integ, canal = await _loja(db, dono)
     conversa, gatilho = await _conversa(db, integ, canal)
     r = await _rascunho(db, conversa, gatilho)
@@ -800,7 +800,7 @@ def plataforma(monkeypatch, _chaves):
 async def test_sugestao_enviada_igual_ou_editada_vira_par_na_hora(
     db, make_user, com_chave, plataforma
 ):
-    user = await make_user()
+    user = await make_user(permissions=PODE_TUDO)
     # Ajuste r3: só no canal COM o agente (o cron cobre os outros).
     integ, canal = await _loja(db, user, modo="humano", agente=True)
     texto = "Serve sim, a capa do A18 cabe no S5 sem problema nenhum."
@@ -834,7 +834,7 @@ async def test_sugestao_enviada_igual_ou_editada_vira_par_na_hora(
 async def test_sem_chave_o_envio_nao_mexe_nos_pares_e_a_falha_nao_derruba(
     db, make_user, _chaves, plataforma, monkeypatch
 ):
-    user = await make_user()
+    user = await make_user(permissions=PODE_TUDO)
     integ, canal = await _loja(db, user, modo="humano")
     texto = "Serve sim, a capa do A18 cabe no S5 sem problema nenhum."
     conversa, gatilho = await _conversa(db, integ, canal, "sem-chave")
@@ -862,7 +862,7 @@ async def test_sem_chave_o_envio_nao_mexe_nos_pares_e_a_falha_nao_derruba(
 
 
 async def test_resposta_enviada_sozinha_nunca_vira_par(db, make_user, com_chave):
-    user = await make_user()
+    user = await make_user(permissions=PODE_TUDO)
     integ, canal = await _loja(db, user, modo="auto", agente=True)
     conversa, gatilho = await _conversa(db, integ, canal, "auto")
     r = await _rascunho(db, conversa, gatilho)
@@ -903,7 +903,7 @@ async def test_resposta_enviada_sozinha_nunca_vira_par(db, make_user, com_chave)
 
 
 async def _fatos_variados(db, make_user):
-    dono = await make_user()
+    dono = await make_user(permissions=PODE_TUDO)
     integ_a, canal_a = await _loja(db, dono, nome="kia")
     integ_b, _canal_b = await _loja(db, dono, nome="mega")
     conversa, _g = await _conversa(db, integ_a, canal_a)

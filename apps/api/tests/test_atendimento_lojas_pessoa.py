@@ -45,6 +45,9 @@ from tests.test_atendimento_email_lojas import _ficha_sem_integracao, _na_pasta,
 from tests.test_atendimento_separa_email import OUTRO, URL, _chat, _ids, _ids_pela_barra
 from tests.test_mail_ponte import AGORA, cena, conversa, entrar, meta_de, rodar
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 pytestmark = pytest.mark.lojas_por_pessoa  # a regra de verdade, sem o legado do conftest
 
 EMAIL = f"{URL}/email"
@@ -54,7 +57,7 @@ EMAIL = f"{URL}/email"
 async def vendedor(make_user, monkeypatch):
     """Pessoa ativa, não admin, que responde (como o londres, o israel, o marrocos)."""
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", OUTRO)
-    return await make_user(role=UserRole.USER)
+    return await make_user(role=UserRole.USER, permissions=CAIXA)
 
 
 _dar = dar_lojas
@@ -219,7 +222,7 @@ async def test_emails_das_lojas_so_da_pessoa(db, cena, client, auth_as, vendedor
 
 
 async def test_a_aba_email_e_so_de_admin(db, cena, client, auth_as, vendedor):
-    vendedor.permissions = {"atendimento_email": {"view": True, "edit": True}}
+    vendedor.permissions = {"atendimento_email": {"view": True, "edit": True}, **CAIXA}
     await db.commit()
     assert not acesso.ve_aba_email(vendedor)
     assert not acesso.responde_email(vendedor)
@@ -248,7 +251,7 @@ async def test_garantia_so_das_lojas_da_pessoa(db, client, make_user, auth_as):
     g1 = await _cadastrar(client)
     g2 = await _cadastrar(client, pedido="300002", cpf=CPF_2, nome="Maria Souza")
 
-    pessoa = await make_user(permissions={**CADASTRA, **REGISTRA})
+    pessoa = await make_user(permissions={**CADASTRA, **REGISTRA, **CAIXA})
     auth_as(pessoa)
     assert (await client.post("/api/garantias/lista", json={})).json()["itens"] == []
     await _dar(db, pessoa, chave("f", l2.id))

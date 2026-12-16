@@ -38,10 +38,13 @@ from tests.test_garantia_sac import _formulario
 from tests.test_garantia_sac_rotas import _caso, _garantia
 from tests.test_garantias_router import _loja_padrao
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 PROTOCOLO = "US-26-0101"
 DIAGNOSTICO = "A placa está oxidada por contato com líquido. Trocar a placa."
-EDITA = {"atendimento": {"view": True}, "garantias_atendimento": {"view": True, "edit": True}}
-LE = {"atendimento": {"view": True}}
+LE = {"atendimento": {"view": True}, **CAIXA}
+EDITA = {**LE, "garantias_atendimento": {"view": True, "edit": True}}
 PARTES = {
     "defeito_relatado": "O cliente relata que o aparelho não liga.",
     "analise_tecnica": "Foi constatada oxidação na placa.",
@@ -997,7 +1000,7 @@ async def test_as_travas_dos_emails_valem_para_o_laudo(
     auth_as(await make_user(role=UserRole.USER, permissions=EDITA))
     # Não lê o Atendimento, mesmo registrando atendimento de garantia.
     with monkeypatch.context() as m:
-        m.setattr(acesso, "pode_ver", lambda _u: False)
+        m.setattr(acesso, "ve_garantia", lambda _u: False)
         assert await _tudo(client, caso.id) == [(403, "forbidden")] * 3
     # Fora do escopo: a garantia de outra loja, o caso sem venda e o que não existe.
     outra = await _caso(db, await _garantia(db, numero="600002", loja="L2"), protocolo="US-26-0102")

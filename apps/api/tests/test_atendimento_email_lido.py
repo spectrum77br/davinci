@@ -92,7 +92,7 @@ async def test_marcar_lido_nao_libera_chamado_fora_do_escopo(
     meta = await meta_de(db, UUID(ids["sac"]))
     cid = meta.conversa_id
     linha = await _linha(client, str(cid))
-    auth_as(await make_user(role=UserRole.USER))
+    auth_as(await make_user(permissions={"atendimento_caixa": {"view": True}}))  # M-959
     r = await client.post(
         f"{URL}/conversas/{cid}/visto", json={"ate": linha["email_visto_ate"]}
     )

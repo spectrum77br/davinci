@@ -181,7 +181,7 @@ async def test_escopo_da_equipe_e_quem_so_le(db, cena, client, make_user, auth_a
     # 30/10/2026: o chamado do site não é loja de ninguém — só o admin vê.
     assert (contagens["aguardando"], contagens["chamados"]) == (1, 0), "a Oliveira"
     # Quem tem só a Barbosa do ML (as lojas por pessoa): só a conversa de e-mail dela.
-    membro = await make_user()
+    membro = await make_user(permissions={"atendimento_caixa": {"view": True}})
     await dar_lojas(db, membro, cena.ml, chave("f", cena.loja_ml.id))
     auth_as(membro)
     assert await _ids_pela_barra(client, integration_id=str(cena.ml.id), filtro="todas") == {

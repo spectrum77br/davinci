@@ -634,9 +634,12 @@ async def test_rota_da_foto_so_nas_lojas_da_equipe(
     """A equipe da loja do pedido recebe a foto; a de outra loja, 404 — pelo pedido e
     pela conversa — e nada é baixado."""
     c = await _com_fotos(db, make_user, monkeypatch)
-    londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
+    caixa = {"atendimento_caixa": {"view": True}}  # M-959: pelo grupo
+    londres = await make_user(
+        permissions=caixa, email=f"londres-{uuid4().hex[:6]}@davinci-test.com"
+    )
     await dar_lojas(db, londres, c.integ)
-    israel = await make_user(email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
+    israel = await make_user(permissions=caixa, email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
     await dar_lojas(db, israel, c.integ_outra)
 
     auth_as(israel)

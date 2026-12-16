@@ -608,7 +608,8 @@ async def test_a_conversa_do_sac_aparece_para_a_equipe(client, db, make_user, au
     await db.flush()
     db.add(GarantiaConversa(garantia_id=g.id, conversa_id=solta.id, como="pedido"))
     await db.commit()
-    auth_as(await make_user(permissions=CONSULTA))
+    # M-959: a conversa é da Caixa do Atendimento.
+    auth_as(await make_user(permissions=CONSULTA | {"atendimento_caixa": {"view": True}}))
     h = (await client.get(f"/api/garantias/{g.id}/historico")).json()
     assert [c["id"] for c in h["conversas"]] == [str(caso.conversa_id)]
     assert h["conversas"][0]["protocolo"] == "US-26-0101"

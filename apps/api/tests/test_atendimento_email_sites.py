@@ -648,7 +648,8 @@ async def test_quem_ve_so_a_equipe_nao_tem_as_caixas_dos_sites(
     db, cena, client, make_user, auth_as
 ):
     await _cena_da_barra(db, cena)
-    membro = await make_user()  # só a Barbosa do ML (30/10/2026, as lojas por pessoa)
+    # só a Barbosa do ML (30/10/2026, as lojas por pessoa); a Caixa, pelo grupo (M-959)
+    membro = await make_user(permissions={"atendimento_caixa": {"view": True}})
     await dar_lojas(db, membro, cena.ml)
     auth_as(membro)
     assert await _sites(client) == {}

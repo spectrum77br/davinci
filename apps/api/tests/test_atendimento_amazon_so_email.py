@@ -43,6 +43,9 @@ from tests.test_atendimento_amazon_email import (
 from tests.test_atendimento_enviar import amazon, ligado
 from tests.test_mail_ponte import cena
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 pytestmark = pytest.mark.lojas_por_pessoa
 
 
@@ -217,7 +220,7 @@ async def test_so_quem_tem_o_canal_ve_a_conversa(db, make_user, client, auth_as)
         enviada_em=datetime.now(UTC) - timedelta(minutes=30),
     )
     await db.commit()
-    israel, londres = await make_user(), await make_user()
+    israel, londres = await make_user(permissions=CAIXA), await make_user(permissions=CAIXA)
     await dar_lojas(db, israel, chave("c", vr.id))
     londres.sales_teams = [103]  # a equipe de outra conta
     await db.commit()
@@ -394,7 +397,7 @@ async def test_marcar_como_nao_lida_volta_a_bolinha_para_todos(
     )
     assert falta is True
     # Quem não tem a conversa: 404, nada muda.
-    sem_loja = await make_user()
+    sem_loja = await make_user(permissions=CAIXA)
     auth_as(sem_loja)
     assert (await client.post(f"{url}/nao-lida")).status_code == 404
     # O Direct do Instagram não é conversa da Caixa.

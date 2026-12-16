@@ -48,6 +48,9 @@ from app.services.atendimento import abas, enviar
 from app.services.atendimento.constantes import CANAL_ZAP, FONTE_TUTA
 from tests.lojas_da_pessoa import dar_lojas
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 T0 = datetime(2026, 10, 2, 12, 0, tzinfo=UTC)
 URL = "/api/atendimento/conversas/{}/abas"
 COMPRA_ML = T0 - timedelta(days=5)
@@ -978,7 +981,7 @@ async def test_mesma_trava_do_atendimento(db, client, make_user, auth_as, monkey
     n = await _cenario_ml(db, await make_user(role=UserRole.ADMIN))
     monkeypatch.setattr(rota_atendimento, "SO_ADMIN", True)
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", "alguem@davinci-test.com")
-    leitor = await make_user(role=UserRole.USER)
+    leitor = await make_user(role=UserRole.USER, permissions=CAIXA)
     # 30/10/2026: quem não é admin lê só as lojas dele (`atendimento_lojas_pessoa`).
     await dar_lojas(db, leitor, n.loja)
     for u in (leitor, await make_user(role=UserRole.ADMIN)):
@@ -998,7 +1001,7 @@ async def test_equipe_so_ve_as_abas_das_proprias_lojas(db, client, make_user, au
     não é da pessoa é 404; a da loja dela tem as abas (a família é toda da mesma loja)."""
     dono = await make_user(role=UserRole.ADMIN)
     n = await _cenario_ml(db, dono)
-    membro = await make_user(permissions={"atendimento": {"view": True}})
+    membro = await make_user(permissions={"atendimento": {"view": True}, **CAIXA})
     await dar_lojas(db, membro, n.loja)
     auth_as(membro)
     r = await client.get(URL.format(n.x_loja.id))

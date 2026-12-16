@@ -107,7 +107,9 @@ async def test_individual_lote_e_importacao_nova_atualizam_so_notificacoes(
 async def test_notificacoes_respeitam_lojas_acl_e_lixeira(
     db, cena, client, make_user, auth_as
 ):
-    user = await make_user(permissions={"atendimento_email_aba": {"view": True}})
+    user = await make_user(
+        permissions={"atendimento_caixa": {"view": True}, "atendimento_email_aba": {"view": True}}
+    )
     await dar_lojas(db, user, cena.ml)
     minha = await _conversa(db, plataforma="ml", integration_id=cena.ml.id)
     apagada = await _conversa(db, plataforma="ml", integration_id=cena.ml.id)

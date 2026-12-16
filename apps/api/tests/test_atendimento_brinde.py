@@ -974,7 +974,8 @@ async def test_rota_escopo_e_lista(db, client, make_user, auth_as, monkeypatch):
     url = f"{URL}/{integ.id}/{PEDIDO}"
 
     # A equipe de outra loja: a lista vazia e 404 nas escritas, sem falar com o Bling.
-    fora = await make_user(email=f"fora-{uuid4().hex[:6]}@davinci-test.com")
+    caixa = {"atendimento_caixa": {"view": True}}  # M-959: pelo grupo
+    fora = await make_user(permissions=caixa, email=f"fora-{uuid4().hex[:6]}@davinci-test.com")
     outra = Integration(
         user_id=dono.id,
         platform=IntegrationPlatform.SHOPEE,
@@ -992,7 +993,7 @@ async def test_rota_escopo_e_lista(db, client, make_user, auth_as, monkeypatch):
     assert (await client.post(f"{url}/dispensar")).status_code == 404
 
     # A equipe da loja: vê, adiciona.
-    dentro = await make_user(email=f"dentro-{uuid4().hex[:6]}@davinci-test.com")
+    dentro = await make_user(permissions=caixa, email=f"dentro-{uuid4().hex[:6]}@davinci-test.com")
     await dar_lojas(db, dentro, integ)
     auth_as(dentro)
     r = await client.get(f"{URL}/pendentes")

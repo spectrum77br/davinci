@@ -52,7 +52,8 @@ def _fase_de_observacao(monkeypatch):
 
 
 async def _pessoa(db, make_user, equipes: list[int] | None, **kw) -> User:
-    u = await make_user(**kw)
+    # M-959: a Caixa do Atendimento pelo grupo.
+    u = await make_user(**{"permissions": {"atendimento_caixa": {"view": True}}, **kw})
     u.sales_teams = equipes
     await db.commit()
     return u

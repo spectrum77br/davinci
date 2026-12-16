@@ -27,6 +27,9 @@ from app.models import UserRole, UserStatus
 from app.services.atendimento import acesso
 from tests.test_atendimento_separa_email import URL
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 EMAIL = f"{URL}/email"
 TUDO = {"view": True, "edit": True, "delete": True}
 CONCESSOES = {
@@ -90,7 +93,7 @@ ROTAS_DA_ABA = [
 
 @pytest.mark.parametrize("nome", list(CONCESSOES))
 async def test_rotas_da_aba_recusam_quem_nao_e_admin(client, make_user, auth_as, nome):
-    pessoa = await make_user(permissions=CONCESSOES[nome])
+    pessoa = await make_user(permissions={**CAIXA, **CONCESSOES[nome]})
     auth_as(pessoa)
     for metodo, rota, corpo in ROTAS_DA_ABA:
         opcoes = {"json": corpo} if corpo is not None else {}

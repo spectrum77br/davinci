@@ -73,6 +73,9 @@ from app.services.atendimento.constantes import ResultadoEnvio
 from tests.lojas_da_pessoa import dar_lojas
 from tests.test_atendimento_troca import BlingFalso, ShopeeFalsa, _ligar
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 NUMERO = "300101"
 BLING_ID = 77001
 NUMEROLOJA = "SHPTROCA1"
@@ -461,11 +464,13 @@ async def test_equipe_envia_a_oferta_so_nas_lojas_dela(
     sai pela conversa da loja dela, com a nota no nome dela; outra equipe, 404 — o
     pedido e a conversa pelo id — e nada sai."""
     c = await _cenario(db, make_user, monkeypatch)
-    londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
+    londres = await make_user(
+        permissions=CAIXA, email=f"londres-{uuid4().hex[:6]}@davinci-test.com"
+    )
     londres.name = "Londres Atendimento"
     await db.commit()
     await dar_lojas(db, londres, c.integ)
-    israel = await make_user(email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
+    israel = await make_user(permissions=CAIXA, email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
     integ_outra, canal_outra, conversa_outra = await _de_outra_equipe(db, c.dono, "SHPOUTRA")
     await dar_lojas(db, israel, integ_outra)
 

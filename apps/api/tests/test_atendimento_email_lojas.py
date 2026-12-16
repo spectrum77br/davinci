@@ -61,6 +61,9 @@ from tests.test_atendimento_separa_email import quem_le as quem_le
 from tests.test_atendimento_separa_email_ui import _historico
 from tests.test_mail_ponte import AGORA, _config, _integ, cena, conversa, entrar, meta_de, rodar
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 EMAIL = f"{URL}/email"
 SO_ADMIN = "aba_email_so_admin"
 GRUPOS = ["problemas", "envios", "devolucao", "informativo"]
@@ -465,7 +468,7 @@ async def test_a_caixa_mostra_todo_email_da_pasta_uma_vez_so(
     assert d.status_code == 200 and "482913" in d.json()["texto"]
 
     # Quem tem OUTRA loja: nem o número nem o e-mail.
-    membro = await make_user()
+    membro = await make_user(permissions=CAIXA)
     await dar_lojas(db, membro, cena.oliveira_ml, chave("f", cena.loja_oliveira_ml.id))
     auth_as(membro)
     assert str(cena.ml.id) not in await _por_loja(client)
@@ -572,7 +575,7 @@ async def test_a_permissao_da_aba_nao_abre_mais_a_aba(db, cena, client, quem_le,
         {"atendimento_email_leitura": {"view": True}},
         {"atendimento_email_operacao": {"view": True, "edit": True, "delete": True}},
     ):
-        quem_le.permissions = perms or {}
+        quem_le.permissions = {**CAIXA, **(perms or {})}
         await db.commit()
         auth_as(quem_le)
         r = await client.get(f"{EMAIL}/saude")
@@ -589,7 +592,7 @@ async def test_escopo_corta_os_numeros(db, cena, client, make_user, auth_as, adm
     await _na_pasta(db, cena, h["oliveira"], "problemas")
     # (12/11/2026: a regra "loja bloqueada" por pessoa saiu com a administração antiga.)
     # Quem tem só a Barbosa do ML (30/10/2026, as lojas por pessoa): só a linha dela.
-    membro = await make_user()
+    membro = await make_user(permissions=CAIXA)
     await dar_lojas(db, membro, cena.ml, chave("f", cena.loja_ml.id))
     auth_as(membro)
     assert set(await _por_loja(client)) == {str(cena.ml.id)}

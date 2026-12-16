@@ -71,7 +71,7 @@ ABA = {"atendimento_email_aba": {"view": True}}
 
 async def _pessoa(db, make_user, cena, permissoes: dict | None) -> User:
     """Um vendedor (não admin) com uma loja do cenário — e a permissão dos sites, se vier."""
-    u = await make_user(role=UserRole.USER, permissions=permissoes or {})
+    u = await make_user(role=UserRole.USER, permissions=permissoes or CAIXA)
     await dar_lojas(db, u, cena.ml)
     return u
 

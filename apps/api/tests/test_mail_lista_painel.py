@@ -41,6 +41,9 @@ from tests.test_mail_ponte import (
 )
 from tests.test_mail_ponte import cena as cena  # noqa: F401 — o mundo da ponte
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 API = "/api/atendimento"
 EMAIL = f"{API}/email"
 
@@ -181,7 +184,7 @@ async def test_w2_quem_so_le_ve_o_filtro_no_escopo(db, cena, client, make_user, 
     # lista — desde 27/10/2026 na lista da LOJA (a barra de lojas da Caixa: a
     # aba E-mail inteira é só de admin), num grupo (pasta) da barra.
     await _na_barra(db, (await meta_de(db, mid)).conversa_id, "envio")
-    auth_as(await make_user(role=UserRole.USER))
+    auth_as(await make_user(role=UserRole.USER, permissions=CAIXA))
     r = await client.get(
         f"{API}/conversas", params={"caixa": "email", "filtro": "email_sem_vinculo"}
     )

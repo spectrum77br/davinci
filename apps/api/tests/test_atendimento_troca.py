@@ -71,6 +71,9 @@ from app.services.marketplaces.bling import BlingCloudflareError
 from tests.lojas_da_pessoa import chave as chave_da_loja
 from tests.lojas_da_pessoa import dar_lojas
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 NUMERO = "300101"
 BLING_ID = 77001
 NUMEROLOJA = "SHPTROCA1"
@@ -192,11 +195,7 @@ class BlingFalso:
             await self.ao_patch(situacao_id)
         if situacao_id in self.falha_patch:
             raise RuntimeError("bling fora do ar")
-        if (
-            self.recusa_direta
-            and situacao_id == 6
-            and int(self.order["situacao"]["id"]) == 83955
-        ):
+        if self.recusa_direta and situacao_id == 6 and int(self.order["situacao"]["id"]) == 83955:
             raise _http(400, '{"error":{"description":"Não há transições definidas"}}')
         if situacao_id in self.ja_estava or int(self.order["situacao"]["id"]) == situacao_id:
             self.order["situacao"]["id"] = situacao_id
@@ -1807,9 +1806,18 @@ def test_aviso_nf_temu_segue_a_chave(monkeypatch):
     monkeypatch.setattr(s, "nf_auto_ml", False, raising=False)
     monkeypatch.setattr(s, "nf_auto_temu", True, raising=False)
     p = troca._Pedido(
-        numero=NUMERO, bling_id=BLING_ID, numeroloja="PO-029-1", loja=LOJA,
-        data=datetime.now(UTC), prazo=None, pino=None, itens=[], pedido=None,
-        motivo=None, conversa=None, plataforma="temu",
+        numero=NUMERO,
+        bling_id=BLING_ID,
+        numeroloja="PO-029-1",
+        loja=LOJA,
+        data=datetime.now(UTC),
+        prazo=None,
+        pino=None,
+        itens=[],
+        pedido=None,
+        motivo=None,
+        conversa=None,
+        plataforma="temu",
         loja_info=SimpleNamespace(archived_at=None, nf_faturador_id=uuid4()),
     )
     assert troca._aviso_nf(p) is None
@@ -2102,7 +2110,7 @@ async def test_observacoes_sem_o_recado_da_margem_para_quem_nao_ve(db, make_user
         return dict(obs)
 
     monkeypatch.setattr(painel, "observacoes_bling", _obs)
-    leitor = await make_user(permissions={"atendimento": {"view": True}})
+    leitor = await make_user(permissions=CAIXA)
     out = await painel.painel_da_conversa(db, c.conversa, user=leitor)
     assert out["ag_cancelamento"]["codigo"] == "em_analise"
     vistas = out["observacoes_bling"]
@@ -2143,7 +2151,7 @@ async def test_o_trocar_diz_se_pode(db, client, auth_as, make_user, monkeypatch,
     # Quem responde, sem permissão nenhuma (03/11/2026, as 3 equipes): passa da
     # trava de quem pode e para na do pedido, como o admin.
     monkeypatch.setattr(_chaves, "atendimento_troca_ativa", True)
-    equipe = await make_user()
+    equipe = await make_user(permissions=CAIXA)
     assert (await _envio(equipe))["motivo"] == "plataforma_sem_conferencia"
     # Quem não responde (o operador de estoque): cinza (o botão nem aparece na tela).
     operador = await make_user(permissions={"controle_estoque": {"view": True}})
@@ -2212,11 +2220,13 @@ async def test_equipe_troca_e_aprova_a_margem_no_nome_dela(
     %, e a aba Margem continua fechada. Outra equipe: 404 no pedido e na troca."""
     c = await _cenario(db, make_user, monkeypatch)
     await _snapshot(db)
-    londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
+    londres = await make_user(
+        permissions=CAIXA, email=f"londres-{uuid4().hex[:6]}@davinci-test.com"
+    )
     londres.name = "Londres Atendimento"
     await db.commit()
     await dar_lojas(db, londres, c.integ)
-    israel = await make_user(email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
+    israel = await make_user(permissions=CAIXA, email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
     outra = Integration(
         user_id=c.dono.id,
         platform=IntegrationPlatform.SHOPEE,
@@ -2343,7 +2353,9 @@ async def test_equipe_sem_margem_nao_recupera_o_custo_pelo_previa_hash(
         update(Product).where(Product.sku == c.novo).values(bling_cost_price=Decimal("499"))
     )
     await db.commit()
-    londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
+    londres = await make_user(
+        permissions=CAIXA, email=f"londres-{uuid4().hex[:6]}@davinci-test.com"
+    )
     await dar_lojas(db, londres, c.integ)
     auth_as(londres)
     assert painel.ve_margem(londres) is False
@@ -2401,7 +2413,9 @@ async def test_equipe_sem_conversa_id_nao_usa_a_conversa_de_outra_loja(
     a prévia e o "Trocar" usam a conversa DA EQUIPE — nem os aceites nem a nota de
     fechamento vão à de fora. O admin segue sem filtro."""
     c = await _cenario(db, make_user, monkeypatch)
-    londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
+    londres = await make_user(
+        permissions=CAIXA, email=f"londres-{uuid4().hex[:6]}@davinci-test.com"
+    )
     await dar_lojas(db, londres, c.integ)
     outra = Integration(
         user_id=c.dono.id,
@@ -2485,8 +2499,10 @@ async def test_equipe_com_a_ficha_sem_o_chat_troca_sem_conversa(
     ficha.integration_id = None
     ficha.account_name = "KFA Comercio"
     await db.commit()
-    londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
-    israel = await make_user(email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
+    londres = await make_user(
+        permissions=CAIXA, email=f"londres-{uuid4().hex[:6]}@davinci-test.com"
+    )
+    israel = await make_user(permissions=CAIXA, email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
     await dar_lojas(db, londres, chave_da_loja("f", ficha.id))
     await dar_lojas(db, israel, c.integ)
     await _mensagem(db, c.conversa, "cliente", "Mensagem que só israel deveria ver", 5)
@@ -2539,7 +2555,9 @@ async def test_equipe_sem_ver_o_chat_a_recusa_do_comprador_continua(
     dados.setdefault("pedido_mkt", {})["status"] = "IN_CANCEL"
     c.conversa.dados = dados
     await db.commit()
-    londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
+    londres = await make_user(
+        permissions=CAIXA, email=f"londres-{uuid4().hex[:6]}@davinci-test.com"
+    )
     await dar_lojas(db, londres, chave_da_loja("f", ficha.id))
     corpo = {"sku_antigo": c.antigo, "sku_novo": c.novo}
     for quem in (c.adm, londres):
@@ -2598,7 +2616,7 @@ async def test_lista_de_trocas_sem_custo_para_quem_nao_ve_a_margem(
 ):
     c = await _cenario(db, make_user, monkeypatch)
     await _trocar(db, c)
-    leitor = await make_user(permissions={"atendimento": {"view": True}})
+    leitor = await make_user(permissions=CAIXA)
     auth_as(leitor)
     r = await client.get(f"{URL}/trocas", params={"abertas": "false"})
     assert r.status_code == 200
@@ -2635,7 +2653,7 @@ async def test_painel_mascara_o_motivo_da_margem(db, make_user, monkeypatch):
     await _trava_margem(db, c)
     out = await painel.painel_da_conversa(db, c.conversa, user=c.adm)
     assert out["ag_cancelamento"]["codigo"] == "margem_trava"
-    leitor = await make_user(permissions={"atendimento": {"view": True}})
+    leitor = await make_user(permissions=CAIXA)
     out = await painel.painel_da_conversa(db, c.conversa, user=leitor)
     ag = out["ag_cancelamento"]
     assert (ag["codigo"], ag["titulo"], ag["texto"]) == (

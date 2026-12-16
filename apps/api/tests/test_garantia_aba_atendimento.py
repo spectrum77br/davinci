@@ -23,6 +23,9 @@ from app.services import garantia_sac as sac
 from tests.test_garantia_auto import HOJE, _garantias, _nf, _pedido, _rodar
 from tests.test_garantia_sac import _formulario, _protocolo
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 
 @pytest.fixture(autouse=True)
 def _hoje(monkeypatch):
@@ -115,7 +118,7 @@ async def test_lista_cpf_mascarado_e_escopo(client, db, make_user, auth_as):
     """Quem lê o Atendimento sem escopo irrestrito e sem a loja da venda: nenhuma linha (o caso
     sem venda é só do escopo irrestrito); o CPF nunca sai inteiro sem `garantias_cpf`."""
     await _dois_casos(db)
-    auth_as(await make_user(role=UserRole.USER, permissions={"atendimento": {"view": True}}))
+    auth_as(await make_user(permissions={"atendimento": {"view": True}, **CAIXA}))
     r = await client.get("/api/garantias/sac/formularios")
     assert r.status_code == 200, r.text
     for i in r.json()["itens"]:
@@ -221,7 +224,7 @@ async def test_sem_escopo_irrestrito_nao_ve_a_sem_venda(
 
     monkeypatch.setattr("app.routers.garantias.escopo_do_atendimento", _so_a_loja)
     await _tres_casos(db)
-    auth_as(await make_user(role=UserRole.USER, permissions={"atendimento": {"view": True}}))
+    auth_as(await make_user(permissions={"atendimento": {"view": True}, **CAIXA}))
     assert await _protocolos(client, "abertas") == ["US-26-0009"]
     assert await _protocolos(client, "todas") == ["US-26-0010", "US-26-0009"]
     assert await _protocolos(client, "fechadas") == ["US-26-0010"]
@@ -235,21 +238,18 @@ async def test_cada_item_traz_a_conversa_do_caso(client, db, make_user, auth_as)
     assert len(set(casos.values())) == 3
 
 
-async def test_lista_so_para_quem_le_o_atendimento(client, db, make_user, auth_as):
-    from app.services.atendimento import acesso
-
+async def test_lista_so_para_quem_ve_a_garantia(client, db, make_user, auth_as):
+    """M-959 (16/12/2026): a subaba Garantia pelo grupo (Garantia ou Caixa); sem nenhuma, 403."""
     await _dois_casos(db)
-    u = await make_user(role=UserRole.USER)
-    auth_as(u)
-    import app.routers.garantias as rotas
-
-    original = acesso.pode_ver
-    try:
-        rotas.acesso.pode_ver = lambda _u: False
+    for permissoes, status in (
+        ({}, 403),
+        ({"atendimento_metricas": {"view": True}}, 403),
+        ({"garantias": {"view": True}}, 200),
+        (CAIXA, 200),
+    ):
+        auth_as(await make_user(role=UserRole.USER, permissions=permissoes))
         r = await client.get("/api/garantias/sac/formularios")
-    finally:
-        rotas.acesso.pode_ver = original
-    assert r.status_code == 403
+        assert r.status_code == status, permissoes
 
 
 # ── O Custo → Reembolso ──────────────────────────────────────────────────────
