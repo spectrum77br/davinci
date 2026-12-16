@@ -118,12 +118,18 @@ const CONTAS = () => [
   assert.deepEqual(nav.TABS_CONTAS.map((t) => [t.label, t.to, !!t.adminOnly, t.ponto ?? null, t.resource ?? null]), [
     ['Gerente', '/financeiro/contas/gerente', true, null, null],
     ['Consórcio', '/financeiro/contas/consorcio', false, null, 'financeiro_consorcio'],
-    ['Pagar', '/financeiro/contas/pagar', true, 'contas', null],
-    ['Receber', '/financeiro/contas/receber', true, null, null],
+    // M-974 (Prévia 172, 16/12/2026): Pagar e Receber pela caixinha do grupo; o Gerente segue do administrador.
+    ['Pagar', '/financeiro/contas/pagar', false, 'contas', 'financeiro_pagar'],
+    ['Receber', '/financeiro/contas/receber', false, null, 'financeiro_receber'],
   ])
-  assert.equal(nav.allowedTabs(nav.TABS_CONTAS, { role: 'user', permissions: { faturas: { view: true } } }).length, 0, 'Pagar, Receber e Gerente: só administrador')
+  assert.equal(nav.allowedTabs(nav.TABS_CONTAS, { role: 'user', permissions: { faturas: { view: true } } }).length, 0, 'sem a caixinha, nada')
+  const abas = (permissions) => nav.allowedTabs(nav.TABS_CONTAS, { role: 'user', permissions }).map((t) => t.label)
+  assert.deepEqual(abas({ financeiro_pagar: { view: true } }), ['Pagar'])
+  assert.deepEqual(abas({ financeiro_receber: { view: true }, financeiro_consorcio: { view: true } }), ['Consórcio', 'Receber'])
+  assert.deepEqual(nav.allowedTabs(nav.TABS_CONTAS, { role: 'admin', permissions: {} }).map((t) => t.label), ['Gerente', 'Consórcio', 'Pagar', 'Receber'])
   const menu = ler('components/AppSidebar.vue')
-  assert.match(menu, /to: auth\.isAdmin \? '\/financeiro\/contas\/gerente' : '\/financeiro\/contas\/consorcio',\s*label: 'Contas', icon: ReceiptText, resource: 'financeiro_consorcio', soComPermissao: true, match: \['\/financeiro\/contas'\],/)
+  // O item Contas leva à 1ª aba da fileira que a pessoa vê (o administrador ao Gerente).
+  assert.match(menu, /to: allowedTabs\(TABS_CONTAS, auth\.user\)\[0\]\?\.to \?\? '\/financeiro\/contas\/consorcio',\s*label: 'Contas', icon: ReceiptText, resource: 'financeiro_consorcio', tambemCom: \['financeiro_pagar', 'financeiro_receber'\],\s*soComPermissao: true, match: \['\/financeiro\/contas'\],/)
   assert.doesNotMatch(menu, /label: 'Contas a (pagar|receber)'/)
   assert.match(menu, /'\/api\/financeiro\/contas\/vencendo-count'/)
   assert.match(menu, /useState<number>\('davinci\.pendentes\.contas'/)
@@ -199,7 +205,7 @@ const RELOGIO = {
 }
 const dispararPrevia = () => { const fs = [...relogios.values()]; relogios.clear(); fs.forEach((f) => f()) }
 
-async function tabela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) {
+async function tabela({ tipo = 'pagar', admin = true, contas = CONTAS(), permissoes = {} } = {}) {
   const chamadas = []
   const servidor = { previaFalha: null } // um erro para o próximo /previa (rede, 502…)
   const api = async (url, { method = 'GET', body } = {}) => {
@@ -220,6 +226,8 @@ async function tabela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) 
     clearTimeout: RELOGIO.clearTimeout,
     useApi: () => ({ api }),
     useIsAdmin: () => Vue.ref(admin),
+    // M-974: a regra do useCan (o administrador pode tudo; os outros, a caixinha).
+    useCan: (r, a) => Vue.computed(() => admin || permissoes[r]?.[a] === true),
   }
   const requerer = (n) => {
     if (n === 'vue') return { ...Vue, onMounted: (f) => f() }
@@ -379,12 +387,38 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     assert.deepEqual(chamadas.find((c) => c[0] === 'PATCH'), ['PATCH', '/api/financeiro/contas/pagar/c2', { observacao: 'outra' }])
   }
   {
-    // Quem não é administrador: + Incluir desligado e a linha não abre.
-    const { html, p } = await tabela({ admin: false })
+    // Quem não é administrador e não tem a caixinha da aba: + Incluir desligado ("Sem permissão") e a linha não abre.
+    const { html, p } = await tabela({ admin: false, permissoes: { financeiro_receber: { view: true, edit: true, delete: true } } })
     const h = await html()
-    assert.match(h, /<button[^>]*disabled[^>]*title="Só administrador"[^>]*data-acao="incluir"/)
+    assert.match(h, /<button[^>]*disabled[^>]*title="Sem permissão"[^>]*data-acao="incluir"/)
+    assert.doesNotMatch(h, /Só administrador/)
     p.abrir(CONTAS()[0])
     assert.equal(p.janela, false)
+    p.abrirPago(CONTAS()[0])
+    assert.equal(p.pagando, null)
+  }
+  {
+    // M-974: com a caixinha Pagar Editar (sem Excluir): Incluir e a linha abrem, o Pago liga; a lixeira não.
+    const { html, p, assentar, chamadas } = await tabela({ admin: false, permissoes: { financeiro_pagar: { view: true, edit: true } } })
+    const h = await html()
+    assert.doesNotMatch(h, /<button[^>]*disabled[^>]*data-acao="incluir"/)
+    assert.doesNotMatch(h, /Só administrador/)
+    assert.doesNotMatch(h, /<button[^>]*disabled[^>]*data-acao="pago"/)
+    p.abrir(CONTAS()[0])
+    assert.equal(p.janela, true)
+    await assentar()
+    assert.ok(chamadas.some((c) => c[1] === '/api/financeiro/agentes/fornecedor'))
+    assert.ok(chamadas.some((c) => c[1] === '/api/centros-custo'))
+    p.fechar()
+    p.abrirPago(CONTAS()[0])
+    assert.equal(p.pagando?.id, CONTAS()[0].id)
+    assert.match(await html(), /<button[^>]*disabled[^>]*title="Sem permissão"[^>]*data-acao="excluir-selecionados"|<button[^>]*data-acao="excluir-selecionados"[^>]*disabled[^>]*title="Sem permissão"/)
+  }
+  {
+    // Com o Excluir também: a lixeira liga.
+    const { html } = await tabela({ admin: false, permissoes: { financeiro_pagar: { view: true, edit: true, delete: true } } })
+    const h = await html()
+    assert.doesNotMatch(h, /Sem permissão/)
   }
   {
     // Receber: a mesma tela, Cliente e a rota dele.

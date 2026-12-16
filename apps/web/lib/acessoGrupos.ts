@@ -129,9 +129,13 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
   ]],
   ['Financeiro', [
     adm('Valuation'),
-    { nome: 'Contas', dentro: [adm(GERENTE), adm('Pagar'), adm('Receber'), ...com('financeiro_consorcio', 'Consórcio')] },
+    // M-974 (Prévia 172, 16/12/2026, "Tudo liberado"): Pagar e Receber com as três caixinhas; o Gerente segue do
+    // administrador.
+    { nome: 'Contas', dentro: [adm(GERENTE), ...com('financeiro_pagar', 'Pagar'), ...com('financeiro_receber', 'Receber'), ...com('financeiro_consorcio', 'Consórcio')] },
     { nome: 'Conciliação', dentro: [adm(GERENTE), ...com('conciliacao', 'Extrato do dia', 'Pedidos', 'Resumo'), { nome: 'Margem', chave: 'margem', inclui: 'Pendentes (30d), Buscar pedido' }] },
-    adm('Celulares'), // a regra é própria, do dono (celulares/acesso.py): nenhum grupo a abre
+    // M-975 (16/12/2026): o grupo só VÊ a lista (Editar e Excluir com "—"); abrir e configurar continuam do dono e do
+    // admin de confiança (apps/api/app/celulares/acesso.py).
+    { nome: 'Celulares', chave: 'celulares', soVer: true },
   ]],
   ['Suprimentos', [
     { nome: 'Compras', dentro: [

@@ -22,8 +22,11 @@
 //    /financeiro/consorcio de antes): só a aba Consórcio; /financeiro/contas, /gerente, /pagar e
 //    /receber levam a ela (nada do Gerente, da Pagar ou da Receber é chamado);
 //  - os outros: 403, como antes.
+// M-974 (Prévia 172, 16/12/2026): Pagar e Receber também pelos grupos (financeiro_pagar e financeiro_receber, "Tudo
+// liberado"). Quem não é administrador entra nas abas da fileira que vê (a regra da fileira: allowedTabs); sem a aba
+// pedida (ou sem aba, ou no Gerente) vai para a primeira que vê, na ordem Consórcio, Pagar, Receber; sem nenhuma, 403.
 import { computed, onMounted, watch } from 'vue'
-import { TABS_CONTAS } from '~/lib/navGroups'
+import { allowedTabs, TABS_CONTAS } from '~/lib/navGroups'
 import type { TipoConta } from '~/lib/financeiroContas'
 
 definePageMeta({
@@ -33,8 +36,9 @@ definePageMeta({
       const u = useAuthStore().user
       const leva = (path: string) => navigateTo({ path, query: to.query, hash: to.hash }, { replace: true })
       if (u?.role === 'admin') return to.params.aba ? undefined : leva('/financeiro/contas/gerente')
-      if ((u?.permissions as any)?.financeiro_consorcio?.view !== true) return navigateTo('/403')
-      if (to.params.aba !== 'consorcio') return leva('/financeiro/contas/consorcio')
+      const abas = allowedTabs(TABS_CONTAS, u as any).map((t) => t.to)
+      if (!abas.length) return navigateTo('/403')
+      if (!abas.includes(`/financeiro/contas/${to.params.aba}`)) return leva(abas[0])
     },
   ],
 })

@@ -22,6 +22,9 @@ export type Resource =
   | 'faturamento'
   | 'controle_estoque'
   | 'financeiro_consorcio'
+  | 'financeiro_pagar'
+  | 'financeiro_receber'
+  | 'celulares'
   | 'financeiro_suprimentos'
   | 'imobilizado'
   | 'importacao'
@@ -160,8 +163,10 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
     // admin-only — não aparece aqui. Certificações e Importação são do
     // ciclo de compra/importação e foram pra Suprimentos (menu).
     // 15/12/2026 (Eduardo): a Conciliação veio de Operação, como no menu, com a Margem (uma aba dela).
+    // M-973/M-975 (Prévia 172, 16/12/2026): Contas › Pagar e Receber (o que o administrador faz na aba: "Tudo
+    // liberado") e Celulares só para ver a lista. Mesmos nomes em apps/api/app/schemas/permissions.py.
     label: 'Financeiro',
-    resources: ['financeiro_consorcio', 'conciliacao', 'margem'],
+    resources: ['financeiro_consorcio', 'financeiro_pagar', 'financeiro_receber', 'conciliacao', 'margem', 'celulares'],
   },
   {
     // Suprimentos = ciclo de compra/importação. `financeiro_suprimentos` é a
@@ -261,6 +266,13 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   faturamento: 'Faturamento (desde 13/11/2026 é o botão Faturamento da tela Vendas)',
   controle_estoque: 'Controle de Estoque',
   financeiro_consorcio: 'Consórcio',
+  // M-973 (16/12/2026, "Tudo liberado"): Ver = a lista (com o PIX na Pagar); Editar = incluir, editar e o Pago;
+  // Excluir = excluir (apps/api/app/services/contas_acesso.py).
+  financeiro_pagar: 'Contas › Pagar',
+  financeiro_receber: 'Contas › Receber',
+  // M-975: só o Ver vale (a lista, sem a configuração); abrir e configurar continuam só do dono e do admin de
+  // confiança (apps/api/app/celulares/acesso.py).
+  celulares: 'Celulares',
   financeiro_suprimentos: 'Certificações',
   imobilizado: 'Imobilizado (patrimônio)',
   // M-517 (05/12/2026): a tela virou "Compras"; a chave `importacao` fica (quem tinha, segue tendo).

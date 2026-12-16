@@ -89,6 +89,8 @@ const AUTO = {
   useApi: () => ({ api: (...a) => G.api(...a) }),
   // Como o composables/useIsAdmin.ts.
   useIsAdmin: () => Vue.computed(() => G.user.role === 'admin'),
+  // Como o composables/useCan.ts (a ContasTabela lê as caixinhas da Pagar/Receber, M-974).
+  useCan: (r, a) => Vue.computed(() => G.user.role === 'admin' || G.user.permissions?.[r]?.[a] === true),
 }
 function componente(rel) {
   const fonte = ler(rel)
@@ -569,8 +571,9 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     t.fechar()
   }
 
-  // (i) sem ser administrador (se chegasse à tela): + Incluir, lixeira, Selecionar todos e
-  //     caixinhas desligados, com "Só administrador"; a linha não abre; nada vai ao servidor.
+  // (i) sem as caixinhas da Pagar (M-974: Editar e Excluir pelo grupo; se chegasse à tela só com o Ver):
+  //     + Incluir, lixeira, Selecionar todos e caixinhas desligados, com "Sem permissão"; a linha não
+  //     abre; nada vai ao servidor.
   {
     const w = mundo({ user: PESSOA })
     const api = w.api
@@ -578,14 +581,14 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     const t = await montar(w)
     const incluir = t.$('[data-acao="incluir"]')
     assert.equal(incluir.disabled, true, '+ Incluir desligado')
-    assert.equal(incluir.title, 'Só administrador')
+    assert.equal(incluir.title, 'Sem permissão')
     assert.equal(t.contador(), '24 contas · 0 selecionadas')
     assert.equal(t.lixeira().disabled, true)
-    assert.equal(t.lixeira().title, 'Só administrador')
+    assert.equal(t.lixeira().title, 'Sem permissão')
     assert.equal(t.$('[data-acao="selecionar-todos"]').disabled, true)
     const c = t.linhas()[0].querySelector('input[data-selecionar]')
     assert.equal(c.disabled, true, 'caixinha desligada')
-    assert.equal(c.parentElement.title, 'Só administrador', 'com a dica')
+    assert.equal(c.parentElement.title, 'Sem permissão', 'com a dica')
     c.click()
     await t.clicar('[data-acao="selecionar-todos"]')
     assert.equal(t.contador(), '24 contas · 0 selecionadas', 'nada marca')

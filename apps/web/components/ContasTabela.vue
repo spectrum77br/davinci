@@ -20,6 +20,9 @@
 //   cadastro do Fornecedor; embaixo da Observação, o motivo escrito no reembolso; e a baixa — Em aberto | Pagas |
 //   Todas na barra e a coluna Pago (o botão abre components/ContaPagoJanela.vue). A conta paga não se edita nem se
 //   exclui: o clique na linha abre a janela do Pago, com o Desfazer.
+// - M-974 (Prévia 172, 16/12/2026, "Tudo liberado"): quem não é administrador e tem a caixinha da aba no grupo
+//   (financeiro_pagar / financeiro_receber) usa a tabela inteira: Editar = Incluir, editar e o Pago (com o
+//   Desfazer); Excluir = a lixeira. Sem a caixinha, os botões ficam apagados com a dica "Sem permissão".
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Download, Loader2, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -69,6 +72,10 @@ const base = `/api/financeiro/contas/${tipo}`
 
 const { api } = useApi()
 const isAdmin = useIsAdmin()
+// M-974: o que a caixinha da aba deixa (o administrador pode tudo). O servidor confere de novo.
+const podeEditar = useCan(aba.chave, 'edit')
+const podeExcluir = useCan(aba.chave, 'delete')
+const SEM_PERMISSAO = 'Sem permissão'
 
 // ── As contas ─────────────────────────────────────────────────────────────────────────────────
 const contas = ref<Conta[]>([])
@@ -158,8 +165,8 @@ const selecao = useSelecaoLote<Conta>({
   genero: 'a', // "24 contas · 0 selecionadas"
   limparAo: [() => busca.value, () => JSON.stringify(filtros), () => situacao.value],
   excluir: {
-    pode: isAdmin,
-    dica: 'Só administrador',
+    pode: podeExcluir,
+    dica: SEM_PERMISSAO,
     lote: rotaLote.lote,
     // A pergunta do "remover" de antes (M-575), com "conta" no lugar de "fatura".
     frase: (l) => (l.length === 1 ? 'Remover esta conta?' : `Remover as ${numeroLote(l.length)} contas selecionadas?`),
@@ -204,7 +211,7 @@ const erroPago = ref<string | null>(null)
 const feito = ref<{ conta: Conta; texto: string } | null>(null)
 
 function abrirPago(c: Conta) {
-  if (!isAdmin.value || gravandoPago.value) return
+  if (!podeEditar.value || gravandoPago.value) return
   erroPago.value = null
   pagando.value = c
 }
@@ -265,7 +272,7 @@ const erroJanela = ref<string | null>(null)
 const salvando = ref(false)
 
 function abrir(c: Conta | null) {
-  if (!isAdmin.value) return
+  if (!podeEditar.value) return
   editando.value = c
   Object.assign(form, c ? formularioDe(c) : formularioVazio())
   antes = { ...form }
@@ -472,8 +479,8 @@ async function salvar() {
       <button
         type="button"
         class="btn btn-sm h-7 py-0"
-        :disabled="!isAdmin"
-        :title="isAdmin ? undefined : 'Só administrador'"
+        :disabled="!podeEditar"
+        :title="podeEditar ? undefined : SEM_PERMISSAO"
         data-acao="incluir"
         @click="abrir(null)"
       >
@@ -562,7 +569,7 @@ async function salvar() {
           <tr
             v-for="c in visiveis"
             :key="c.id"
-            :class="{ 'cursor-pointer': isAdmin }"
+            :class="{ 'cursor-pointer': podeEditar }"
             :data-conta="c.id"
             @click="abrirLinha(c)"
           >
@@ -589,7 +596,7 @@ async function salvar() {
               </span>
               <template v-else-if="coluna.chave === 'pago'">
                 <span v-if="c.pago_em" :title="c.pago_por ? `Baixa de ${c.pago_por}` : undefined">{{ dataBr(c.pago_em) }}</span>
-                <button v-else type="button" class="btn btn-sm h-6 px-2 py-0 text-xs" :disabled="!isAdmin" :title="isAdmin ? 'Já paguei: dar baixa' : 'Só administrador'" data-acao="pago" @click.stop="abrirPago(c)">Pago</button>
+                <button v-else type="button" class="btn btn-sm h-6 px-2 py-0 text-xs" :disabled="!podeEditar" :title="podeEditar ? 'Já paguei: dar baixa' : SEM_PERMISSAO" data-acao="pago" @click.stop="abrirPago(c)">Pago</button>
               </template>
               <template v-else>{{ celula(c, coluna.chave) }}</template>
             </td>
@@ -604,7 +611,7 @@ async function salvar() {
         v-for="c in visiveis"
         :key="c.id"
         class="relative border rounded-md p-3 pl-8 hover:bg-muted/20"
-        :class="{ 'cursor-pointer': isAdmin }"
+        :class="{ 'cursor-pointer': podeEditar }"
         :data-cartao="c.id"
         @click="abrirLinha(c)"
       >
@@ -612,7 +619,7 @@ async function salvar() {
         <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs" data-cartao-miolo>
           <div v-for="coluna in colunasVisiveis" :key="coluna.chave" :data-campo="coluna.chave" class="break-words" :class="{ 'col-span-2': coluna.esquerda }">
             <span class="mr-1 text-muted-foreground">{{ coluna.rotulo }}:</span>
-            <button v-if="coluna.chave === 'pago' && !c.pago_em" type="button" class="btn btn-sm h-7 px-3 py-0" :disabled="!isAdmin" data-acao="pago" @click.stop="abrirPago(c)">Pago</button>
+            <button v-if="coluna.chave === 'pago' && !c.pago_em" type="button" class="btn btn-sm h-7 px-3 py-0" :disabled="!podeEditar" :title="podeEditar ? undefined : SEM_PERMISSAO" data-acao="pago" @click.stop="abrirPago(c)">Pago</button>
             <span v-else-if="coluna.chave === 'pagamento' && c.pagamento" class="inline-flex items-center gap-1 align-middle">
               <span class="[overflow-wrap:anywhere]">{{ rotuloDoPagamento(c.pagamento) }} {{ textoDoPagamento(c.pagamento) }}</span>
               <CopiarTexto :texto="textoDoPagamento(c.pagamento)" :rotulo="c.pagamento.forma === 'pix' ? 'Copiar a chave PIX' : 'Copiar os dados da conta'" />
@@ -675,7 +682,8 @@ async function salvar() {
         </div>
         <p v-if="!erroCadastros && !agentes.length" class="text-xs text-muted-foreground" data-aviso="sem-agente">
           Nenhum {{ aba.agente.toLowerCase() }} cadastrado. Cadastre em
-          <NuxtLink :to="aba.cadastro" class="text-primary hover:underline">Cadastros › Financeiro › {{ aba.agente }}</NuxtLink>.
+          <NuxtLink v-if="isAdmin" :to="aba.cadastro" class="text-primary hover:underline">Cadastros › Financeiro › {{ aba.agente }}</NuxtLink>
+          <template v-else>Cadastros › Financeiro › {{ aba.agente }} (só o administrador)</template>.
         </p>
         <div class="grid grid-cols-2 gap-2">
           <label class="block text-xs text-muted-foreground">

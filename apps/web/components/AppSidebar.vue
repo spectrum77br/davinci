@@ -9,7 +9,7 @@ import {
   ReceiptText, MessagesSquare, Radar, Flag, Inbox, Smartphone, X, Scale, Gavel,
   GitPullRequest, ShoppingCart,
 } from 'lucide-vue-next'
-import { allowedTabs, destinoDoGrupo, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_NF } from '~/lib/navGroups'
+import { allowedTabs, destinoDoGrupo, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_CONTAS, TABS_NF } from '~/lib/navGroups'
 
 const props = withDefaults(defineProps<{ collapsed: boolean; mobile?: boolean; mobileOpen?: boolean }>(), {
   mobile: false,
@@ -72,6 +72,8 @@ const pendingTarefasCount = useState<number>('davinci.pendentes.tarefas', () => 
 // M-727: o item Contas (e a aba Pagar) mostra ao administrador as contas a pagar vencidas ou
 // vencendo (antes, o item Contas a pagar, com as faturas).
 const pendingContasCount = useState<number>('davinci.pendentes.contas', () => 0)
+// M-974 (16/12/2026): a contagem e a bolinha da Pagar também para quem vê a aba pelo grupo (financeiro_pagar).
+const vePagar = computed(() => auth.isAdmin || auth.user?.permissions?.financeiro_pagar?.view === true)
 // M-789: a subaba Insumos de Cadastros › Marketing (e, por ela, Marketing e Cadastros na fileira
 // de cima) mostra ao administrador os insumos vencidos ou vencendo até amanhã. Só a fileira de
 // abas (RouteTabs) usa: o menu lateral não ganha bolinha (pontoDe não muda).
@@ -88,7 +90,7 @@ async function fetchPendingTarefas() {
 }
 
 async function fetchPendingContas() {
-  if (!auth.user || !auth.isAdmin) return
+  if (!auth.user || !vePagar.value) return
   try {
     const r = await api<{ count: number }>('/api/financeiro/contas/vencendo-count')
     pendingContasCount.value = r.count ?? 0
@@ -150,7 +152,8 @@ type Item = {
   // observação: toda pessoa ativa, menos o operador de estoque).
   atendimentoOnly?: boolean
   // /celulares (09/12/2026): só quem vem com `celulares: true` no /me (o dono e
-  // CELULARES_USUARIOS; nem todo admin).
+  // CELULARES_USUARIOS; nem todo admin). M-975 (16/12/2026): o item lê `celulares_ver` (também quem tem a
+  // caixinha Celulares Ver do grupo, só para ver a lista).
   celularesOnly?: boolean
   // DaVinci ERP: só quem vem com `erp: true` no /me (por enquanto thorfinn e heisenberg).
   erpOnly?: boolean
@@ -240,9 +243,12 @@ const sections = computed<Section[]>(() => [
       // Contas aparece também para quem não é administrador e tem o Consórcio "ver"
       // (financeiro_consorcio), e para essa pessoa abre a aba Consórcio, sem bolinha (a contagem das
       // contas vencendo é só do administrador).
+      // M-974 (16/12/2026): também com Pagar ou Receber do grupo; leva à 1ª aba da fileira que a pessoa vê (o
+      // administrador ao Gerente; os outros a Consórcio, Pagar ou Receber) e a bolinha aparece para quem vê a Pagar.
       {
-        to: auth.isAdmin ? '/financeiro/contas/gerente' : '/financeiro/contas/consorcio',
-        label: 'Contas', icon: ReceiptText, resource: 'financeiro_consorcio', soComPermissao: true, match: ['/financeiro/contas'],
+        to: allowedTabs(TABS_CONTAS, auth.user)[0]?.to ?? '/financeiro/contas/consorcio',
+        label: 'Contas', icon: ReceiptText, resource: 'financeiro_consorcio', tambemCom: ['financeiro_pagar', 'financeiro_receber'],
+        soComPermissao: true, match: ['/financeiro/contas'],
       },
       // 15/12/2026 (Eduardo): a Conciliação saiu de Operação e veio para cá; a tela e a permissão são as mesmas.
       // 19/10 (Vinicius): a Margem saiu do menu — já é aba da Conciliação. Quem só tem
@@ -250,7 +256,8 @@ const sections = computed<Section[]>(() => [
       { to: '/conciliacao', label: 'Conciliação', icon: Scale, resource: 'conciliacao', tambemCom: ['margem'], soComPermissao: true },
       // Celulares de prontidão (09/12/2026): a tela do celular da facial, na casa do
       // titular. Só o dono e quem ele pôs em CELULARES_USUARIOS (a mesma regra da página e da API).
-      { to: '/celulares', label: 'Celulares', icon: Smartphone, adminOnly: true, celularesOnly: true },
+      // M-975 (16/12/2026): também quem tem a caixinha Celulares Ver do grupo, só para ver a lista (`celulares_ver`).
+      { to: '/celulares', label: 'Celulares', icon: Smartphone, celularesOnly: true },
     ],
   },
   {
@@ -390,7 +397,7 @@ const visibleSections = computed(() => {
         if (it.adminOnly && !auth.isAdmin) return false
         if (it.hideForAdmin && auth.isAdmin) return false
         if (it.atendimentoOnly && auth.user?.atendimento !== true) return false
-        if (it.celularesOnly && auth.user?.celulares !== true) return false
+        if (it.celularesOnly && auth.user?.celulares_ver !== true) return false
         if (it.pedidos && !temPedidos.value) return false
         if (it.erpOnly && !(it.erpMovimentacao && soMovimentacao.value) && (naGestaoEstoque || auth.user?.erp !== true)) return false
         if (
@@ -412,8 +419,9 @@ function pontoDe(it: Item): string | null {
   const t = pendingTarefasCount.value
   const f = pendingContasCount.value
   if (rotas.includes('/tarefas') && t > 0) partes.push(`${t} tarefa${t === 1 ? '' : 's'} pendente${t === 1 ? '' : 's'}`)
-  // M-805: o item Contas de quem não é administrador (só a aba Consórcio) fica sem bolinha.
-  if (auth.isAdmin && rotas.includes('/financeiro/contas') && f > 0) partes.push(`${f} conta${f === 1 ? '' : 's'} vencendo`)
+  // M-805: o item Contas de quem não é administrador (só a aba Consórcio) fica sem bolinha. M-974: quem vê a Pagar
+  // pelo grupo tem a bolinha.
+  if (vePagar.value && rotas.includes('/financeiro/contas') && f > 0) partes.push(`${f} conta${f === 1 ? '' : 's'} vencendo`)
   return partes.length ? partes.join(' · ') : null
 }
 

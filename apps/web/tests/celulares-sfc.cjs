@@ -2,8 +2,10 @@
 // Admin › Celulares (09/12/2026): a página DE VERDADE (pages/celulares.vue) com a tela
 // (components/CelularTela.vue) e o cadastro (components/CelularForm.vue), montada no jsdom.
 // Servidor de mentira e noVNC de mentira (só dados FALSOS, nenhuma rede). Confere:
-//  - quem vê: a página responde 404 sem `celulares: true` no /me; o item do menu idem (admin sem a
-//    chave não vê);
+//  - quem vê: a página responde 404 sem `celulares_ver: true` no /me; o item do menu idem (admin sem a
+//    chave não vê). M-975 (16/12/2026): com `celulares_ver` e sem `celulares` (a caixinha Celulares Ver do
+//    grupo), só a LISTA: nenhum botão (Abrir, Cadastrar, Editar, Encerrar), sem o "Para preparar" (nem o
+//    GET /servidor) e o aviso de que só vê;
 //  - a lista: bolinha verde/cinza, o texto do estado, o "último sinal", Abrir desligado quando não dá;
 //  - Abrir: o segundo código no corpo ({password}), os erros em português, a tela com o WebSocket do
 //    ws_path e os subprotocolos (o ticket nunca no endereço) e a senha da tela para o noVNC;
@@ -214,6 +216,7 @@ new Function('exports', 'require', transpile(ler('../lib/celulares.ts')))(lib, r
 {
   assert.doesNotMatch(ler('../nuxt.config.ts'), /'\/celulares'/, 'o redirect antigo para /configuracoes saiu')
   assert.match(ler('../stores/auth.ts'), /celulares\?: boolean/)
+  assert.match(ler('../stores/auth.ts'), /celulares_ver\?: boolean/)
   const nav = {}
   new Function('exports', 'require', transpile(ler('../lib/navGroups.ts')))(nav, require)
   function montarMenu(user) {
@@ -234,10 +237,12 @@ new Function('exports', 'require', transpile(ler('../lib/celulares.ts')))(lib, r
   }
   const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i.to))
   const A = { status: 'active', role: 'admin', permissions: {} }
+  // M-975: o item lê `celulares_ver` (quem abre ou a caixinha Celulares Ver do grupo).
   const casos = [
-    [{ ...A, celulares: true }, true],
-    [{ ...A, celulares: false }, false],
+    [{ ...A, celulares: true, celulares_ver: true }, true],
+    [{ ...A, celulares: false, celulares_ver: false }, false],
     [{ ...A }, false],
+    [{ status: 'active', role: 'user', celulares: false, celulares_ver: true, permissions: { celulares: { view: true } } }, true],
     [{ status: 'active', role: 'user', celulares: true, permissions: { configuracoes: { view: true } } }, false],
   ]
   for (const [u, ve] of casos) {
@@ -419,8 +424,9 @@ const esperar = async (ms = 0) => {
 }
 const texto = (no) => (no?.textContent ?? '').replace(/\s+/g, ' ').trim()
 
-async function montar({ user = { status: 'active', role: 'admin', celulares: true } } = {}) {
+async function montar({ user = { status: 'active', role: 'admin', celulares: true, celulares_ver: true }, lista } = {}) {
   const srv = servidor()
+  if (lista) srv.estado.lista = lista
   let meta = null
   const abortados = []
   const g = {
@@ -575,12 +581,50 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
   {
     const t = await montar()
     const mw = t.meta.middleware[0]
-    for (const [user, passa] of [[{ role: 'admin', status: 'active', celulares: true }, true], [{ role: 'admin', status: 'active', celulares: false }, false], [{ role: 'admin', status: 'active' }, false], [null, false]]) {
+    for (const [user, passa] of [
+      [{ role: 'admin', status: 'active', celulares: true, celulares_ver: true }, true],
+      [{ role: 'admin', status: 'active', celulares: false, celulares_ver: false }, false],
+      [{ role: 'admin', status: 'active' }, false],
+      [{ role: 'user', status: 'active', celulares: false, celulares_ver: true }, true], // M-975: só vê
+      [{ role: 'admin', status: 'active', celulares: true }, false], // a página lê a `celulares_ver`
+      [null, false],
+    ]) {
       const r = new Function('useAuthStore', 'abortNavigation', 'createError', `return (${mw.toString()})`)(() => ({ user }), (e) => ({ abortou: e }), (e) => e)({ fullPath: '/celulares' })
       if (passa) assert.equal(r, undefined)
       else assert.equal(r.abortou.statusCode, 404)
     }
     t.fechar()
+  }
+
+  // ─── M-975: quem só vê (a caixinha Celulares Ver do grupo). A API manda a lista sem a configuração.
+  {
+    const CONFIG = ['tem_chave', 'impressao_chave', 'tem_senha_vnc', 'porta_vnc', 'porta_ctl', 'alerta', 'vpn_suspeita', 'chaves_gravadas']
+    const semConfig = LISTA().map((c) => ({ ...c, ...Object.fromEntries(CONFIG.map((k) => [k, null])) }))
+    const v = await montar({ user: { status: 'active', role: 'user', celulares: false, celulares_ver: true }, lista: semConfig })
+    assert.deepEqual(v.abortados, [])
+    assert.equal(v.chamadas('GET', /^\/api\/celulares$/).length, 1)
+    for (const pedaco of ['Celular Ana', 'nº 1', 'Ana Teste', 'Loja Falsa 1', 'Pronto']) assert.ok(texto(v.cartao(1)).includes(pedaco), pedaco)
+    assert.match(texto(v.cartao(2)), /Sem sinal · último sinal há 3 h/)
+    assert.match(texto(v.cartao(3)), /Em uso por Outra Pessoa/)
+    assert.match(texto(v.$('[data-so-ver]')), /Você vê a lista\. Abrir e configurar os celulares é só do dono e do administrador de confiança\./)
+    // Nenhum botão de mexer, nem o preparo; sem a dica "Cole a chave em Editar" nem "Falta a senha da tela".
+    for (const acao of ['abrir', 'cadastrar', 'editar', 'encerrar']) assert.equal(v.$(`[data-acao="${acao}"]`), null, acao)
+    assert.ok(!texto(v.el).includes('Para preparar um celular'))
+    assert.ok(!texto(v.el).includes('Cole a chave em Editar'))
+    assert.ok(!texto(v.el).includes('Falta a senha da tela'))
+    assert.equal(v.$('[data-vpn]'), null)
+    assert.equal(v.$('[data-alerta]'), null)
+    // Os desativados aparecem, sem o Editar.
+    assert.ok(v.$('[data-inativo="5"]'))
+    assert.equal(v.$('[data-inativo="5"] button'), null)
+    assert.deepEqual(v.srv.estado.chamadas.map((c) => `${c.metodo} ${c.url}`), ['GET /api/celulares'])
+    v.fechar()
+  }
+  // Quem abre vê o aviso? Não: só quem só vê.
+  {
+    const d = await montar()
+    assert.equal(d.$('[data-so-ver]'), null)
+    d.fechar()
   }
 
   // ─── a lista

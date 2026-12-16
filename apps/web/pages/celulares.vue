@@ -9,6 +9,11 @@
 // API confere de novo (apps/api/app/routers/celulares.py).
 //
 // O que NÃO muda: o IP da loja no celular (Empresas › Usar este IP no celular).
+//
+// M-975 (Prévia 172, dono 16/12/2026): quem tem a caixinha Celulares Ver do grupo (o /me manda
+// `celulares_ver: true`) entra e vê SÓ a lista, sem a configuração (a API não manda). Abrir,
+// Cadastrar, Editar, Encerrar e o "Para preparar um celular" aparecem só para quem abre
+// (`celulares: true`, o dono e CELULARES_USUARIOS).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Check, ChevronDown, Copy, Loader2, MonitorSmartphone, Pencil, Plus, Power, RefreshCw, Smartphone, TriangleAlert, X } from 'lucide-vue-next'
 import {
@@ -20,7 +25,7 @@ definePageMeta({
   middleware: [
     (to) => {
       const auth = useAuthStore()
-      if (auth.user?.celulares !== true) {
+      if (auth.user?.celulares_ver !== true) {
         // Mesma resposta de uma página que não existe (como o Histórico).
         return abortNavigation(
           createError({ statusCode: 404, statusMessage: `Page not found: ${to.fullPath}`, fatal: true }),
@@ -31,6 +36,9 @@ definePageMeta({
 })
 
 const { api } = useApi()
+const auth = useAuthStore()
+// M-975: abre e configura (o dono e o admin de confiança). Sem isto, só a lista.
+const abre = computed(() => auth.user?.celulares === true)
 
 const lista = ref<Celular[]>([])
 const carregou = ref(false)
@@ -90,7 +98,7 @@ async function carregar(silencioso = false) {
 }
 
 async function pedirAbrir(c: Celular) {
-  if (!podeAbrir(c).pode) return
+  if (!abre.value || !podeAbrir(c).pode) return
   pedindo.value = c
   codigo.value = ''
   erroAbrir.value = ''
@@ -232,7 +240,7 @@ onBeforeUnmount(() => {
         <Button variant="outline" class="h-11" :disabled="carregando" @click="carregar()">
           <RefreshCw class="mr-2 size-4" :class="carregando ? 'animate-spin' : ''" /> Atualizar
         </Button>
-        <Button data-acao="cadastrar" class="h-11 text-base" @click="editando = 'novo'">
+        <Button v-if="abre" data-acao="cadastrar" class="h-11 text-base" @click="editando = 'novo'">
           <Plus class="mr-2 size-5" /> Cadastrar celular
         </Button>
       </template>
@@ -252,6 +260,10 @@ onBeforeUnmount(() => {
         <X class="size-4" />
       </button>
     </div>
+
+    <p v-if="!abre" data-so-ver class="mb-4 text-sm text-muted-foreground">
+      Você vê a lista. Abrir e configurar os celulares é só do dono e do administrador de confiança.
+    </p>
 
     <p
       v-if="erroLista"
@@ -301,7 +313,7 @@ onBeforeUnmount(() => {
             <span data-estado class="font-semibold" :class="corEstado(c)">{{ textoEstado(c) }}</span>
             <span class="text-muted-foreground"> · último sinal {{ haQuanto(c.ultimo_sinal_em, agora) }}</span>
           </p>
-          <p v-if="dicaEstado(c)" class="text-xs text-muted-foreground">{{ dicaEstado(c) }}</p>
+          <p v-if="dicaEstado(c) && (abre || c.estado !== 'sem_chave')" class="text-xs text-muted-foreground">{{ dicaEstado(c) }}</p>
           <p v-if="c.tem_chave && !c.tem_senha_vnc" class="text-xs text-amber-700 dark:text-amber-400">Falta a senha da tela (Editar).</p>
           <p v-if="c.alerta" data-alerta class="flex items-start gap-1.5 rounded-md bg-red-50 px-2 py-1.5 text-xs font-medium text-red-800 dark:bg-red-950/40 dark:text-red-200">
             <TriangleAlert class="mt-px size-3.5 shrink-0" />
@@ -315,7 +327,7 @@ onBeforeUnmount(() => {
           <p v-if="c.observacao" class="line-clamp-2 text-xs text-muted-foreground" :title="c.observacao">{{ c.observacao }}</p>
         </div>
 
-        <div class="mt-auto flex flex-wrap gap-2 pt-1">
+        <div v-if="abre" class="mt-auto flex flex-wrap gap-2 pt-1">
           <!-- Em uso por outra pessoa: só o Encerrar (abrir daria "em uso"). -->
           <Button
             v-if="!(c.estado === 'em_uso' && c.sessao && !c.sessao.minha)"
@@ -355,13 +367,13 @@ onBeforeUnmount(() => {
         <li v-for="c in inativos" :key="c.id" :data-inativo="c.id" class="flex items-center gap-3 px-4 py-2 text-sm">
           <span class="size-3 shrink-0 rounded-full bg-zinc-300 dark:bg-zinc-600" aria-hidden="true" />
           <span class="min-w-0 flex-1 truncate"><b>{{ c.nome }}</b> · {{ c.titular }} <span class="text-muted-foreground">· nº {{ c.id }}</span></span>
-          <Button data-acao="editar" variant="outline" size="sm" @click="editando = c">Editar</Button>
+          <Button v-if="abre" data-acao="editar" variant="outline" size="sm" @click="editando = c">Editar</Button>
         </li>
       </ul>
     </details>
 
     <!-- O que o preparo no Mac pede (infra/celulares-prontidao/celular/LEIA-ME.md). -->
-    <details class="group mt-6 rounded-xl border" @toggle="abriuPreparo">
+    <details v-if="abre" class="group mt-6 rounded-xl border" @toggle="abriuPreparo">
       <summary class="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium">
         <ChevronDown class="size-4 transition-transform group-open:rotate-180" /> Para preparar um celular
       </summary>
@@ -444,7 +456,7 @@ onBeforeUnmount(() => {
     </Teleport>
 
     <CelularForm
-      v-if="editando"
+      v-if="abre && editando"
       :celular="editando === 'novo' ? null : editando"
       @fechar="editando = null"
       @salvo="salvo"

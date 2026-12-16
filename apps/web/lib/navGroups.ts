@@ -97,11 +97,13 @@ export function tabPontos(t: RouteTab): NonNullable<RouteTab['ponto']>[] {
 // M-805 (11/12/2026): + a aba Consórcio (o Consórcio saiu do menu lateral e veio para cá), para o
 // administrador e para quem tem o Consórcio "ver" (financeiro_consorcio), como a tela de antes; essa
 // pessoa vê só ela. Gerente, Pagar e Receber continuam só do administrador.
+// M-974 (Prévia 172, 16/12/2026): Pagar e Receber pelos grupos (financeiro_pagar e financeiro_receber). O Gerente
+// segue só do administrador.
 export const TABS_CONTAS: RouteTab[] = [
   { to: '/financeiro/contas/gerente', label: 'Gerente', adminOnly: true },
   { to: '/financeiro/contas/consorcio', label: 'Consórcio', resource: 'financeiro_consorcio' },
-  { to: '/financeiro/contas/pagar', label: 'Pagar', adminOnly: true, ponto: 'contas' },
-  { to: '/financeiro/contas/receber', label: 'Receber', adminOnly: true },
+  { to: '/financeiro/contas/pagar', label: 'Pagar', resource: 'financeiro_pagar', ponto: 'contas' },
+  { to: '/financeiro/contas/receber', label: 'Receber', resource: 'financeiro_receber' },
 ]
 
 // Configurações gerais. As tarefas ficam em Cadastros e as contas no Financeiro.
