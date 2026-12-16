@@ -5029,21 +5029,30 @@ function chavesEquipeDaColuna(a: Account): string[] {
   return eq.map((e) => String(e.numero))
 }
 
-// Opções do Equipes ▾: sempre 1, 2 e 3, nessa ordem, mesmo sem conta da
-// equipe no departamento (101/102/103 = Equipe 1/2/3, como na aba Contas).
+// As equipes de Cadastros › Venda › Equipe (M-930, 15/12/2026): o id é o código da
+// equipe (101…), o mesmo de a.equipes[].numero. null = não leu (ainda, ou falhou).
+const equipesDoCadastro = ref<{ id: number; numero: number; nome: string }[] | null>(null)
+async function carregarEquipesDoCadastro() {
+  try {
+    equipesDoCadastro.value = await api<{ id: number; numero: number; nome: string }[]>('/api/equipes')
+  } catch {
+    equipesDoCadastro.value = null
+  }
+}
+
+// Opções do Equipes ▾, pelo Nome em A–Z (o número pelo valor: Equipe 2 antes de Equipe 10):
+// o administrador vê todas as do cadastro, mesmo sem conta da equipe no departamento.
 // Não é permissão: quem é de equipe só recebe as contas dela, então a lista
-// mostra só as equipes que aparecem nas contas que a pessoa vê.
-const EQUIPES_DO_FILTRO = [
-  { value: '101', label: '1' },
-  { value: '102', label: '2' },
-  { value: '103', label: '3' },
-]
+// mostra só as equipes que aparecem nas contas que a pessoa vê (e o administrador também,
+// enquanto o cadastro não veio). Sem nenhuma nas contas: as do cadastro.
 const gridEquipeOptions = computed<{ value: string; label: string }[]>(() => {
-  if (isAdmin.value) return EQUIPES_DO_FILTRO
-  const vistas = new Set<string>()
-  for (const a of accounts.value) for (const e of a.equipes ?? []) vistas.add(String(e.numero))
-  const minhas = EQUIPES_DO_FILTRO.filter((o) => vistas.has(o.value))
-  return minhas.length ? minhas : EQUIPES_DO_FILTRO
+  const doCadastro = (equipesDoCadastro.value ?? []).map((e) => ({ value: String(e.id), label: e.nome }))
+  const dasContas = new Map<string, string>()
+  for (const a of accounts.value) for (const e of a.equipes ?? []) dasContas.set(String(e.numero), e.nome)
+  const opcoes = (isAdmin.value && equipesDoCadastro.value) || !dasContas.size
+    ? doCadastro
+    : [...dasContas].map(([value, label]) => ({ value, label }))
+  return opcoes.sort((a, b) => a.label.localeCompare(b.label, 'pt-BR', { numeric: true, sensitivity: 'base' }))
 })
 
 // "Equipes (1)": com filtro parcial, o botão mostra quantas estão marcadas.
@@ -6419,6 +6428,8 @@ function fmtMoney(v: string | number | null) {
 if (podePrecos.value) {
   await loadSegments()
   await loadAccounts()
+  // Sem await: a página não espera pelos nomes do filtro Equipes ▾ (M-930).
+  void carregarEquipesDoCadastro()
   if (!abaDeCima.value && tab.value !== 'conferencia') {
     await loadIntegrations()
   }
