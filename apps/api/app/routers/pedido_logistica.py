@@ -445,10 +445,13 @@ async def _para_a_consulta(
     lido_em = dados.get("lido_em")
     if "logistica" in acesso_colunas.ocultas(user, "pedidos"):
         return {"grupos": [], "lido_em": lido_em}
-    todos = sorted({n for g in dados["grupos"] for n in g["numeros"]})
+    # 16/12/2026: as opções do Filtrar do Monitorar que o grupo desliga não vêm (nem na célula).
+    fora = acesso_colunas.opcoes_fechadas(user, "pedidos", "logistica")
+    abertos = [g for g in dados["grupos"] if g["chave"] not in fora]
+    todos = sorted({n for g in abertos for n in g["numeros"]})
     dentro = set(await pedidos_consulta.numeros_na_cerca(session, user, todos)) if todos else set()
     grupos = []
-    for g in dados["grupos"]:
+    for g in abertos:
         numeros = [n for n in g["numeros"] if n in dentro]
         grupos.append({**g, "numeros": numeros, "pedidos": len(numeros)})
     return {"grupos": grupos, "lido_em": lido_em}

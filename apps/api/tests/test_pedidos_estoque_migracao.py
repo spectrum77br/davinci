@@ -959,6 +959,19 @@ async def test_o_monitorar_vai_a_quem_consulta_so_com_os_pedidos_da_cerca(
     assert [g["chave"] for g in corpo["grupos"]] == [g["chave"] for g in todos["grupos"]]
     assert all(set(g["numeros"]) <= {"313501"} for g in corpo["grupos"])
 
+    # 16/12/2026: o grupo que desliga opções do Filtrar do Monitorar: elas não vêm (nem os pedidos).
+    marco.colunas_grupo = {
+        "pedidos": {"ocultas": ["logistica:problemas", "logistica:sem_regra"], "sem_layout": False}
+    }
+    await db.commit()
+    corpo = (await client.get("/api/pedidos-venda/logistica/urgentes")).json()
+    assert [g["chave"] for g in corpo["grupos"]] == [
+        g["chave"] for g in todos["grupos"] if g["chave"] not in ("problemas", "sem_regra")
+    ]
+    # As que ficam seguem com os pedidos da cerca dele (sem chamado: o 313501 continua ali).
+    por = {g["chave"]: g["numeros"] for g in corpo["grupos"]}
+    assert por["problemas_sem_chamado"] == ["313501"]
+
     # O grupo que fecha o Monitorar: nada.
     marco.colunas_grupo = {"pedidos": {"ocultas": ["logistica"], "sem_layout": False}}
     await db.commit()
@@ -993,3 +1006,37 @@ async def test_a_localizacao_vem_com_o_status_fechado_e_some_fechada(
     paris.colunas_grupo = {"pedidos": {"ocultas": ["status", "localizacao"], "sem_layout": False}}
     await db.commit()
     assert (await client.post("/api/pedidos-venda/logistica", json=corpo)).json()["pedidos"] == {}
+
+
+def test_as_opcoes_do_monitorar_sao_os_grupos_da_logistica_e_valem_como_colunas():
+    """16/12/2026 (Eduardo: "no Monitorar tem filtros hoje, você esqueceu de colocar para mim poder
+    marcar"): as opções do Filtrar do Monitorar no registro, iguais aos grupos da rota, gravadas
+    nas `ocultas` como "logistica:<grupo>" e somadas entre os grupos como as colunas."""
+    t = acesso_colunas.POR_CHAVE["pedidos"]
+    monitorar = {c.chave: c for c in t.colunas}["logistica"]
+    assert list(monitorar.opcoes) == [(g[0], g[1]) for g in pedido_logistica.GRUPOS]
+    assert monitorar.chaves_das_opcoes[0] == "logistica:problemas_sem_chamado"
+    # Na ordem da tabela: as opções logo depois do Monitorar.
+    i = t.todas.index("logistica")
+    assert t.todas[i + 1 : i + 7] == monitorar.chaves_das_opcoes
+    assert len(t.chaves) == 27 and len(t.todas) == 33
+    na_tela = {
+        c["chave"]: c
+        for c in {x["chave"]: x for x in acesso_colunas.para_a_tela()}["pedidos"]["colunas"]
+    }
+    assert [o["rotulo"] for o in na_tela["logistica"]["opcoes"]] == [n for _, n in monitorar.opcoes]
+    assert "opcoes" not in na_tela["status"]
+    # Gravar: a opção conhecida fica, a desconhecida é recusada.
+    abre = {"erp_pedidos": {"view": True}}
+    assert acesso_colunas.limpar(
+        {"pedidos": {"ocultas": ["logistica:sem_regra", "cep", "logistica:xyz"]}}, abre
+    ) == {"pedidos": {"ocultas": ["cep", "logistica:sem_regra"], "sem_layout": False}}
+    assert acesso_colunas.desconhecidas({"pedidos": {"ocultas": ["logistica:xyz"]}}) == [
+        "pedidos.logistica:xyz"
+    ]
+    # Vale o mais aberto: a opção só some se todos os grupos que abrem Pedidos a desligam.
+    um = {"pedidos": {"ocultas": ["logistica:sem_regra", "logistica:problemas"]}}
+    outro = {"pedidos": {"ocultas": ["logistica:sem_regra"]}}
+    assert acesso_colunas.resultado([(abre, um), (abre, outro)]) == {
+        "pedidos": {"ocultas": ["logistica:sem_regra"], "sem_layout": False}
+    }

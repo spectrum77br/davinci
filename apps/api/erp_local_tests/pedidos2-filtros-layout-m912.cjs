@@ -193,7 +193,7 @@ test('M-912: the two together with the other filters go to the list and to the E
 test('M-912: who only consults has no Filtrar in Total nor in Previsão de entrega, and nothing of them goes in the body',async()=>{
  const e=await setup({me:EU});
  const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);
- assert.deepEqual(filtros,['plataforma','produtos_categoria','tag_envio']);
+ assert.deepEqual(filtros,['plataforma','produtos_categoria','logistica','tag_envio']); // 16/12/2026: + o Monitorar
  assert.ok(e.layout().querySelector('[data-pv-layout-row="total"]')&&e.layout().querySelector('[data-pv-layout-row="previsao_entrega"]'),'as colunas continuam');
  assert.equal('total' in e.corpo()||'previsao' in e.corpo(),false);
 });
@@ -366,7 +366,7 @@ test('M-913: what is saved with the box shut and the filter off also counts — 
 test('M-913: who only consults has no Filtrar in the five columns, reads none of the whole-list numbers and sends nothing of them',async()=>{
  const e=await setup({me:EU,reembolso:REEMBOLSOS});
  const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);
- assert.deepEqual(filtros,['plataforma','produtos_categoria','tag_envio']);
+ assert.deepEqual(filtros,['plataforma','produtos_categoria','logistica','tag_envio']); // 16/12/2026: + o Monitorar
  for(const k of ['video_envio','video_devolucao','devolucao','reembolso'])assert.ok(e.layout().querySelector(`[data-pv-layout-row="${k}"]`),k);
  assert.equal(e.calls(NUMEROS).length+e.todos().length+e.calls(URGENTES).length,0);
  const b=e.corpo();assert.equal('sim_nao' in b||'status_plataforma' in b,false);

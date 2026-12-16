@@ -20,7 +20,10 @@ export type PessoaDoGrupo = { id: string, nome: string, ativo: boolean }
 export type ColunasDaTabela = { ocultas: string[], sem_layout: boolean }
 export type ColunasDoGrupo = Record<string, ColunasDaTabela>
 /** `servidor`: desligada, o servidor nem envia o dado (as outras só somem da tela). */
-export type ColunaDaTabela = { chave: string, rotulo: string, servidor: boolean }
+// 16/12/2026: `opcoes` = as opções do Filtrar da coluna que o grupo também liga e desliga (hoje, os grupos do
+// Monitorar da Pedidos); a chave de cada uma é "coluna:opção" e ela vai nas `ocultas` como as colunas.
+export type OpcaoDaColuna = { chave: string, rotulo: string }
+export type ColunaDaTabela = { chave: string, rotulo: string, servidor: boolean, opcoes?: OpcaoDaColuna[] }
 /** Uma tabela com colunas que o grupo pode desligar; `tela` = a permissão que a abre. */
 export type TabelaDoGrupo = { chave: string, tela: string, nome: string, colunas: ColunaDaTabela[], layout?: boolean }
 export type Grupo = { id: number, nome: string, descricao: string, permissoes: Matriz, colunas: ColunasDoGrupo, telas: number, pessoas: PessoaDoGrupo[] }
@@ -263,12 +266,17 @@ export function escolhaDaTabela(colunas: ColunasDoGrupo | null | undefined, tabe
   return c ? { ocultas: [...(c.ocultas ?? [])], sem_layout: !!c.sem_layout } : { ...TUDO_A_VISTA, ocultas: [] }
 }
 
-/** Liga ou desliga uma coluna da tabela; devolve a escolha nova (as desligadas na ordem da tabela). */
+/** As chaves da tabela na ordem dela: cada coluna e, logo depois, as opções do Filtrar dela (16/12/2026). */
+export const chavesDaTabela = (tabela: TabelaDoGrupo): string[] =>
+  tabela.colunas.flatMap((c) => [c.chave, ...(c.opcoes ?? []).map((o) => o.chave)])
+
+/** Liga ou desliga uma coluna (ou uma opção do Filtrar dela) da tabela; devolve a escolha nova (as desligadas na
+ *  ordem da tabela). */
 export function comColuna(tabela: TabelaDoGrupo, escolha: ColunasDaTabela, chave: string, ligar: boolean): ColunasDaTabela {
   const fora = new Set(escolha.ocultas)
   if (ligar) fora.delete(chave)
   else fora.add(chave)
-  return { ocultas: tabela.colunas.map((c) => c.chave).filter((c) => fora.has(c)), sem_layout: escolha.sem_layout }
+  return { ocultas: chavesDaTabela(tabela).filter((c) => fora.has(c)), sem_layout: escolha.sem_layout }
 }
 
 // 16/12/2026 (Eduardo: "precisa separar por layout, aí fica separado organizadamente"): no quadro das colunas, a
@@ -311,7 +319,7 @@ export function colunasParaGravar(colunas: ColunasDoGrupo, tabelas: readonly Tab
   for (const t of tabelas) {
     if (!matriz[t.tela]?.view) continue
     const e = escolhaDaTabela(colunas, t.chave)
-    const ocultas = t.colunas.map((c) => c.chave).filter((c) => e.ocultas.includes(c))
+    const ocultas = chavesDaTabela(t).filter((c) => e.ocultas.includes(c))
     if (ocultas.length || e.sem_layout) saida[t.chave] = { ocultas, sem_layout: e.sem_layout }
   }
   return saida

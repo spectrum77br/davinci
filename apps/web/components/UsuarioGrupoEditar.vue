@@ -20,7 +20,7 @@ import { computed, reactive, ref } from 'vue'
 import { ChevronDown, ChevronRight, Loader2, Lock, Save, Search, X } from 'lucide-vue-next'
 import { RESOURCE_LABELS } from '~/composables/useCan'
 import {
-  ACOES, ARVORE, TITULO_DA_ACAO, aoMarcar, blocosDaTabela, caixinhasDe, colunasParaGravar, comBloco, comColuna, contagemDasColunas, dicaDoLayout, erroDaApi,
+  ACOES, ARVORE, TITULO_DA_ACAO, aoMarcar, blocosDaTabela, caixinhasDe, chavesDaTabela, colunasParaGravar, comBloco, comColuna, contagemDasColunas, dicaDoLayout, erroDaApi,
   escolhaDaTabela, legendaDoLayout, linhasDoQuadro, marcaDa, marcaDoBloco, nomesPelaArvore, notaDa, resumoDaTabela, resumoDasMudancas, resumoDasSubabas,
   type Acao, type BlocoDeColunas, type ColunasDoGrupo, type Grupo, type Linha, type Matriz, type MudancaDaPessoa, type TabelaDoGrupo,
 } from '~/lib/acessoGrupos'
@@ -112,7 +112,7 @@ function ligarBloco(t: TabelaDoGrupo, b: BlocoDeColunas, ligar: boolean) {
 }
 // "Marcar todas" e "Limpar", como no menu Layout das tabelas.
 function marcarTodas(t: TabelaDoGrupo, sim: boolean) {
-  colunas[t.chave] = { ocultas: sim ? [] : t.colunas.map((c) => c.chave), sem_layout: escolha(t).sem_layout }
+  colunas[t.chave] = { ocultas: sim ? [] : chavesDaTabela(t), sem_layout: escolha(t).sem_layout }
 }
 function comLayout(t: TabelaDoGrupo, sim: boolean) {
   colunas[t.chave] = { ocultas: escolha(t).ocultas, sem_layout: !sim }
@@ -341,9 +341,8 @@ const BOTAO_AO_LADO = 'inline-flex max-w-full items-center gap-1 whitespace-nowr
                               />
                               <span class="truncate">{{ b.nome }}</span>
                             </label>
+                            <template v-for="c in b.colunas" :key="c.chave">
                             <label
-                              v-for="c in b.colunas"
-                              :key="c.chave"
                               class="flex h-6 cursor-pointer break-inside-avoid items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
                               :class="b.nome && 'pl-7'"
                               :title="c.servidor ? 'Desmarcada, o servidor nem envia este dado.' : undefined"
@@ -358,6 +357,28 @@ const BOTAO_AO_LADO = 'inline-flex max-w-full items-center gap-1 whitespace-nowr
                               <span class="truncate">{{ c.rotulo }}</span>
                               <Lock v-if="c.servidor" class="size-3 shrink-0 text-muted-foreground" aria-label="o servidor corta" />
                             </label>
+                            <!-- 16/12/2026: as opções do Filtrar da coluna (os grupos do Monitorar), embaixo dela; com a coluna
+                                 desligada elas não valem e ficam apagadas. -->
+                              <div v-if="c.opcoes?.length" class="break-inside-avoid" :data-opcoes-de="c.chave" role="group" :aria-label="`Filtrar ${c.rotulo}`">
+                                <label
+                                  v-for="o in c.opcoes"
+                                  :key="o.chave"
+                                  class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
+                                  :class="[b.nome ? 'pl-12' : 'pl-7', !ligada(tab, c.chave) && 'opacity-50']"
+                                  :title="`Filtrar ${c.rotulo}: desmarcada, a pessoa não vê esta opção nem os pedidos dela nesta coluna.`"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    class="size-4 shrink-0 accent-primary"
+                                    :checked="ligada(tab, o.chave)"
+                                    :disabled="!ligada(tab, c.chave)"
+                                    :data-opcao="o.chave"
+                                    @change="ligarColuna(tab, o.chave, ($event.target as HTMLInputElement).checked)"
+                                  />
+                                  <span class="truncate">{{ o.rotulo }}</span>
+                                </label>
+                              </div>
+                            </template>
                           </div>
                         </div>
                         <!-- Tabela de colunas paradas (sem o botão Layout na tela): não há Layout para tirar. -->

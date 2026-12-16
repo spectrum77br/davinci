@@ -35,6 +35,19 @@ class Coluna:
     # Campos da resposta que o servidor apaga quando a coluna está desligada. Vazio = a coluna só
     # some da tela (o dado continua na resposta).
     campos: tuple[str, ...] = ()
+    # 16/12/2026 (Eduardo: "no Monitorar tem filtros hoje, você esqueceu de colocar para mim poder
+    # marcar"): as opções do Filtrar da coluna que o grupo também liga e desliga, cada uma
+    # (chave, nome). Gravadas nas `ocultas` como "coluna:opção" (OPCAO), na ordem da tabela.
+    opcoes: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def chaves_das_opcoes(self) -> tuple[str, ...]:
+        return tuple(opcao(self.chave, o) for o, _ in self.opcoes)
+
+
+def opcao(coluna: str, chave: str) -> str:
+    """A chave de uma opção do Filtrar de uma coluna nas `ocultas`: "logistica:problemas"."""
+    return f"{coluna}:{chave}"
 
 
 @dataclass(frozen=True)
@@ -50,6 +63,11 @@ class Tabela:
     @property
     def chaves(self) -> tuple[str, ...]:
         return tuple(c.chave for c in self.colunas)
+
+    @property
+    def todas(self) -> tuple[str, ...]:
+        """As colunas e, logo depois de cada uma, as opções do Filtrar dela (16/12/2026)."""
+        return tuple(k for c in self.colunas for k in (c.chave, *c.chaves_das_opcoes))
 
 
 # Cadastros › Contas (pages/store-info.vue, COLUNAS). Os dados de acesso e de cadastro da conta o
@@ -136,6 +154,17 @@ _ESTOQUE_PRODUTOS = Tabela(
 # Operação › Pedidos para quem não é administrador (erp_local/static/pedidos2.js: pvColumns, as de
 # PV_CONSULTA; routers/pedidos_consulta.py). Cliente, CEP e Total o servidor também deixa de
 # mandar (services/pedidos_consulta.lista).
+# 16/12/2026: os grupos do Monitorar (routers/pedido_logistica.GRUPOS, na mesma ordem e com o
+# mesmo nome; lá não se importa daqui por causa do ciclo de imports).
+MONITORAR_OPCOES: tuple[tuple[str, str], ...] = (
+    ("problemas_sem_chamado", "Problemas sem chamado"),
+    ("problemas", "Problemas"),
+    ("sem_regra", "Sem regra"),
+    ("divergencia", "Divergência"),
+    ("correios_parado", "Correios parados"),
+    ("monitorar", "Monitorar"),
+)
+
 _PEDIDOS = Tabela(
     chave="pedidos",
     tela="erp_pedidos",
@@ -164,7 +193,9 @@ _PEDIDOS = Tabela(
         # a mesma regra) e Monitorar (os grupos da Logística › Monitorar, só os pedidos da cerca).
         Coluna("localizacao", "Localização"),
         Coluna("previsao_entrega", "Previsão de entrega"),
-        Coluna("logistica", "Monitorar"),
+        # As opções são os grupos da Logística › Monitorar (routers/pedido_logistica.GRUPOS; o
+        # teste confere): a opção desligada não vem na rota do Monitorar para a pessoa.
+        Coluna("logistica", "Monitorar", opcoes=MONITORAR_OPCOES),
         Coluna("envio", "Envio"),
         # M-817 (12/12/2026): "Corte", o mesmo nome da tela (era "Horário de corte").
         Coluna("corte", "Corte"),
@@ -202,7 +233,16 @@ def para_a_tela() -> list[dict[str, Any]]:
             "nome": t.nome,
             "layout": t.layout,
             "colunas": [
-                {"chave": c.chave, "rotulo": c.rotulo, "servidor": bool(c.campos)}
+                {
+                    "chave": c.chave,
+                    "rotulo": c.rotulo,
+                    "servidor": bool(c.campos),
+                    **(
+                        {"opcoes": [{"chave": opcao(c.chave, o), "rotulo": n} for o, n in c.opcoes]}
+                        if c.opcoes
+                        else {}
+                    ),
+                }
                 for c in t.colunas
             ],
         }
@@ -222,7 +262,7 @@ def desconhecidas(colunas: Any) -> list[str]:
             continue
         ocultas = valor.get("ocultas") if isinstance(valor, Mapping) else None
         for c in ocultas if isinstance(ocultas, list) else []:
-            if c not in tabela.chaves:
+            if c not in tabela.todas:
                 sobra.append(f"{chave}.{c}")
     return sorted(sobra)
 
@@ -232,7 +272,7 @@ def _uma(tabela: Tabela, valor: Any) -> dict[str, Any]:
     pedidas = valor.get("ocultas")
     pedidas = set(pedidas) if isinstance(pedidas, list) else set()
     return {
-        "ocultas": [c for c in tabela.chaves if c in pedidas],  # na ordem da tabela
+        "ocultas": [c for c in tabela.todas if c in pedidas],  # na ordem da tabela
         "sem_layout": tabela.layout and valor.get("sem_layout") is True,
     }
 
@@ -274,13 +314,13 @@ def resultado(grupos: Iterable[tuple[Any, Any]]) -> dict[str, dict[str, Any]] | 
         dos_que_abrem = [c.get(tabela.chave) for abertas, c in pares if tabela.tela in abertas]
         if not dos_que_abrem:
             continue
-        comuns = set(tabela.chaves)
+        comuns = set(tabela.todas)
         for uma in dos_que_abrem:
             comuns &= set(uma["ocultas"]) if uma else set()
         sem_layout = all(uma is not None and uma["sem_layout"] for uma in dos_que_abrem)
         if comuns or sem_layout:
             saida[tabela.chave] = {
-                "ocultas": [c for c in tabela.chaves if c in comuns],
+                "ocultas": [c for c in tabela.todas if c in comuns],
                 "sem_layout": sem_layout,
             }
     return saida or None
@@ -349,7 +389,7 @@ def da_pessoa(user: User | None) -> dict[str, dict[str, Any]]:
             do_grupo = (saida.get(_PEDIDOS.chave) or {}).get("ocultas") or ()
             fechadas = set(travada["ocultas"]) | set(do_grupo)
             saida[_PEDIDOS.chave] = {
-                "ocultas": [c for c in _PEDIDOS.chaves if c in fechadas],
+                "ocultas": [c for c in _PEDIDOS.todas if c in fechadas],
                 "sem_layout": True,
                 # 11/12/2026: as situações que ele lê (erp_acesso.SITUACOES_DO_ARMAZEM; o servidor
                 # já cerca a lista nelas). Com elas a tela abre sem o filtro Situação de fábrica
@@ -378,6 +418,13 @@ def _dos_grupos(user: User | None) -> dict[str, dict[str, Any]]:
 def ocultas(user: User | None, tabela: str) -> frozenset[str]:
     """As colunas da tabela desligadas para a pessoa."""
     return frozenset(da_pessoa(user).get(tabela, {}).get("ocultas", ()))
+
+
+def opcoes_fechadas(user: User | None, tabela: str, coluna: str) -> frozenset[str]:
+    """16/12/2026: as opções do Filtrar da coluna que os grupos da pessoa desligam (sem o prefixo
+    "coluna:")."""
+    prefixo = opcao(coluna, "")
+    return frozenset(c[len(prefixo) :] for c in ocultas(user, tabela) if c.startswith(prefixo))
 
 
 def campos_cortados(user: User | None, tabela: str) -> frozenset[str]:

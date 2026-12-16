@@ -2727,8 +2727,9 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),semReembolso.map(c=>c[0]));
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),semReembolso.map(c=>c[1]));
- assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','tag_envio']);
- assert.deepEqual(e.n.filtra().sort(),['plataforma','produtos_categoria','tag_envio']);
+ // 16/12/2026: + o Monitorar (os grupos vêm do DaVinci, na cerca da pessoa).
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','logistica','tag_envio']);
+ assert.deepEqual(e.n.filtra().sort(),['logistica','plataforma','produtos_categoria','tag_envio']);
  e.columns(['etiqueta']);await settle();
  // Número, cliente e situação são só texto; a etiqueta da conta não baixa; nada de "Ler na conta".
  const numero=e.row(ML).querySelector('.pv-numero .pv-num');

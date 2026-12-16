@@ -52,7 +52,9 @@ const PV_CONSULTA_ROTA='/api/pedidos-consulta/lista';
 const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','status','localizacao','logistica','nota','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao','devolucao']);
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele). M-817 (12/12/2026): a Etiqueta
 // saiu do Layout e virou o filtro Etiqueta da barra.
-const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio']);
+// 16/12/2026 (Eduardo: o Filtrar do Monitorar também para quem só consulta): os grupos vêm do DaVinci já na cerca da
+// pessoa e sem as opções que o grupo dela desliga (pedido_logistica._para_a_consulta).
+const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','logistica']);
 // M-959 (16/12/2026): quem tem só a subaba Devolução (a linha Devoluções dos grupos, sem o Pedidos) também está na
 // consulta, e vê só ela: nem a lista nem outra subaba (pvSoDevolucao).
 const pvConsulta=()=>erpNivel==='movimentacao'&&(erpPessoa?.pedidos===true||erpPessoa?.devolucao===true);

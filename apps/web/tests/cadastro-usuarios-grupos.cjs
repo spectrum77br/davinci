@@ -69,7 +69,9 @@ function tabelasDoServidor() {
   const tabelas = []
   for (const bloco of fonte.split(/^_[A-Z0-9_]+ = Tabela\(/m).slice(1)) {
     const campo = (nome) => new RegExp(`^    ${nome}="([^"]+)",$`, 'm').exec(bloco)[1]
-    const colunas = [...bloco.matchAll(/^        Coluna\("([^"]+)", "([^"]+)"(, campos=\(([^)]*)\))?\),$/gm)].map((m) => ({ chave: m[1], rotulo: m[2], servidor: !!m[3] }))
+    // 16/12/2026: a coluna com as opções do Filtrar (o Monitorar, opcoes=MONITORAR_OPCOES): lidas da constante.
+    const opcoesDe = (nome, coluna) => [...new RegExp(`^${nome}: [^=]+= \\(\\n([\\s\\S]*?)^\\)`, 'm').exec(fonte)[1].matchAll(/\("([^"]+)", "([^"]+)"\)/g)].map((o) => ({ chave: `${coluna}:${o[1]}`, rotulo: o[2] }))
+    const colunas = [...bloco.matchAll(/^        Coluna\("([^"]+)", "([^"]+)"(, campos=\(([^)]*)\))?(, opcoes=([A-Z_]+))?\),$/gm)].map((m) => ({ chave: m[1], rotulo: m[2], servidor: !!m[3], ...(m[6] ? { opcoes: opcoesDe(m[6], m[1]) } : {}) }))
     assert.equal(colunas.length, (bloco.split(/^TABELAS/m)[0].match(/^        Coluna\(/gm) || []).length, 'todas as colunas lidas')
     tabelas.push({ chave: campo('chave'), tela: campo('tela'), nome: campo('nome'), layout: !/^    layout=False,$/m.test(bloco), colunas })
   }
@@ -263,10 +265,11 @@ function dubleApi(banco) {
     const fica = {}
     for (const [chave, e] of Object.entries(colunas || {})) {
       const tabela = TABELAS.find((t) => t.chave === chave)
-      const fora = (e.ocultas || []).find((c) => !tabela?.colunas.some((x) => x.chave === c))
+      // 16/12/2026: as opções do Filtrar ("logistica:problemas") também valem, como no servidor (Tabela.todas).
+      const fora = (e.ocultas || []).find((c) => !(tabela ? G.chavesDaTabela(tabela) : []).includes(c))
       if (!tabela || fora) throw erro(400, { code: 'coluna_desconhecida', message: 'Coluna que não existe.' })
       if (!permissoes[tabela.tela]?.view) continue
-      const ocultas = tabela.colunas.map((c) => c.chave).filter((c) => e.ocultas.includes(c))
+      const ocultas = G.chavesDaTabela(tabela).filter((c) => e.ocultas.includes(c))
       if (ocultas.length || e.sem_layout) fica[chave] = { ocultas, sem_layout: !!e.sem_layout }
     }
     return fica
@@ -1516,6 +1519,19 @@ const celula = (linha, i) => linha[i]
     await t.clicar(mov.querySelector('[data-coluna="saldo"]'))
     await t.clicar(cons.querySelector('[data-coluna="fotos"]'))
     await t.clicar(ped.querySelector('[data-coluna="cliente"]'))
+    // 16/12/2026 (Eduardo: "no Monitorar tem filtros hoje, você esqueceu de colocar para mim poder marcar"): as opções
+    // do Filtrar do Monitorar logo embaixo dele, todas marcadas; desmarcar uma não muda a conta das colunas.
+    const opcoes = ped.querySelector('[data-opcoes-de="logistica"]')
+    assert.equal(opcoes.previousElementSibling, ped.querySelector('[data-coluna="logistica"]').closest('label'), 'logo embaixo do Monitorar')
+    assert.deepEqual([...opcoes.querySelectorAll('label')].map((l) => t.texto(l)), ['Problemas sem chamado', 'Problemas', 'Sem regra', 'Divergência', 'Correios parados', 'Monitorar'])
+    assert.ok([...opcoes.querySelectorAll('input[data-opcao]')].every((c) => c.checked && !c.disabled))
+    await t.clicar(opcoes.querySelector('[data-opcao="logistica:sem_regra"]'))
+    assert.ok(!opcoes.querySelector('[data-opcao="logistica:sem_regra"]').checked)
+    // Com o Monitorar desligado, as opções ficam apagadas (não valem sem a coluna); religado, voltam como estavam.
+    await t.clicar(ped.querySelector('[data-coluna="logistica"]'))
+    assert.ok([...opcoes.querySelectorAll('input[data-opcao]')].every((c) => c.disabled))
+    await t.clicar(ped.querySelector('[data-coluna="logistica"]'))
+    assert.deepEqual([...opcoes.querySelectorAll('input[data-opcao]')].filter((c) => !c.checked).map((c) => c.dataset.opcao), ['logistica:sem_regra'])
     await t.clicar(ped.querySelector('[data-campo="layout"]'))
     assert.ok(!ped.querySelector('[data-campo="layout"]').checked)
     assert.equal(t.texto(legenda()), LEGENDA_PEDIDOS, 'desmarcada, a legenda continua ali')
@@ -1526,7 +1542,7 @@ const celula = (linha, i) => linha[i]
     await salvar()
     assert.deepEqual(banco.grupos.find((g) => g.nome === 'Estoque').colunas, {
       estoque_movimentacao: { ocultas: ['saldo'], sem_layout: false }, estoque_produtos: { ocultas: ['fotos'], sem_layout: false },
-      pedidos: { ocultas: ['cliente'], sem_layout: true },
+      pedidos: { ocultas: ['cliente', 'logistica:sem_regra'], sem_layout: true },
     })
     // M-823: as duas caixinhas que saíram do cadastro de grupos continuam sem linha; o rótulo diz que saíram.
     for (const chave of SAIRAM_DOS_GRUPOS) {
