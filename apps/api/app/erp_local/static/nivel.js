@@ -105,6 +105,11 @@ const erpRotaDeMelhorEnvio=(c,metodo)=>{
  if(r[1]==='cancelar')return erpPessoa?.melhorEnvioExclui===true;
  return erpPessoa?.melhorEnvioEdita===true;
 };
+// M-959 (16/12/2026, Prévia 167): a subaba Devolução da Pedidos para quem tem a linha Devoluções dos grupos (o /me traz
+// erp_devolucao: true), com ou sem o Pedidos dos grupos. Só a LISTA (GET), na cerca da pessoa: o Financeiro
+// (…/devolucoes/financeiro) é só do administrador e não sai daqui.
+const ERP_ROTA_DEVOLUCAO='/api/pedidos-venda/devolucoes';
+const erpRotaDeDevolucao=(c,metodo)=>erpPessoa?.devolucao===true&&c===ERP_ROTA_DEVOLUCAO&&String(metodo||'GET').toUpperCase()==='GET';
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';
@@ -127,7 +132,7 @@ const erpBarrados=[];
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
  const metodoDe=(url,options)=>options?.method||url?.method||'GET';
- const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo));
+ const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -170,6 +175,9 @@ function erpPessoaDe(me){
   // 11/12/2026 (Marco: "só admin e as equipes podem alterar ... as 3 de vendas"): as três equipes de venda abrem o
   // painel do pedido para o Alterar, o Incluir e o Tirar produto (erp_acesso.altera_produtos_do_pedido).
   pedidoProdutos:me?.erp_pedido_produtos===true,
+  // M-959 (16/12/2026): a subaba Devolução da Pedidos (a linha Devoluções dos grupos, erp_acesso.ve_devolucao). Quem só
+  // tem ela (sem `pedidos`) entra na tela Pedidos e vê só esta subaba (pedidos2.js, pvSoDevolucao).
+  devolucao:me?.erp_devolucao===true,
   pedidos:me?.erp_pedidos===true,imprime:me?.permissions?.controle_estoque?.view===true,
   // 10/12/2026: a subaba Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (erp_pedidos "ver").
   manutencao:me?.permissions?.erp_pedidos?.view===true,

@@ -103,7 +103,7 @@ assert.match(servico, /AREA_ATENDIMENTO: "\/atendimento\?tab=gerente&gerente=res
   assert.equal(gerenteAbaDe({}), 'tarefas')
   // A conta da aba Gerente: só o administrador (o watch fecha a aba de quem deixa de ser).
   assert.match(pagina, /const veAbaGerente = computed\(\(\) => ABA_GERENTE_NA_TELA && ehAdmin\.value\)/)
-  assert.match(pagina, /function abasDe\(veEmail: boolean, veGerente: boolean\) \{\s*return ABAS\.filter\(\(a\) => \(a\.value !== 'mail' \|\| veEmail\) && \(a\.value !== 'gerente' \|\| veGerente\)\)/)
+  assert.match(pagina, /function abasDe\(veEmail: boolean, veGerente: boolean\) \{\s*return ABAS\.filter\(\(a\) => \(a\.value !== 'mail' \|\| veEmail\) && \(a\.value !== 'gerente' \|\| veGerente\) && veDoGrupo\(a\.value\)\)/)
   assert.match(pagina, /watch\(veAbaGerente, \(v\) => \{\s*if \(!v && aba\.value === 'gerente'\) aba\.value = 'caixa'\s*\}\)/)
   assert.match(pagina, /if \(aba\.value === 'gerente'\) query\.gerente = gerenteAba\.value\s*\n\s*else delete query\.gerente/)
   assert.match(pagina, /watch\(\[aba, selecionada, emailConversa, gerenteAba\], sincronizarUrl\)/)

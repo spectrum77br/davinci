@@ -36,8 +36,10 @@ const soMovimentacao = computed(() => estoqueAqui.value && !completo.value && (a
 // para o pessoal de estoque (Controle de Estoque "ver" + tag; o servidor manda erp_pedidos para eles) e, para eles,
 // também no gestaoestoque.com (o completo continua fora do portal; o Estoque deles, desde 11/12/2026, acima). Quem não tem o
 // Controle de Estoque (o Pedidos só pela permissão erp_pedidos) continua sem ele no portal, como antes.
-const soPedidos = computed(() => !completo.value && !dentroDeMoldura && auth.user?.erp_pedidos === true &&
-  (!portalEstoque || auth.user?.permissions?.controle_estoque?.view === true))
+// M-959 (16/12/2026): e para quem tem só a subaba Devolução da Pedidos (erp_devolucao), fora do portal.
+const soPedidos = computed(() => !completo.value && !dentroDeMoldura && ((auth.user?.erp_pedidos === true &&
+  (!portalEstoque || auth.user?.permissions?.controle_estoque?.view === true)) ||
+  (!portalEstoque && auth.user?.erp_devolucao === true)))
 // 09/12/2026 (Marco): saíram as abas Estoque e Operação de dentro de Pedidos; o endereço não esconde mais a tela.
 const atual = computed(() => {
   if (route.path === '/erp-pedidos' && soPedidos.value) return route.path

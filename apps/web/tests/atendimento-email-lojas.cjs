@@ -943,7 +943,10 @@ async function principal() {
       // `veEmail`: quem vê a aba E-mail sem ser admin (a permissão da aba) — o padrão é o admin.
       // M-731: o `?tab=lojas` antigo vai para Cadastros › Atendimento › Contas (navigateTo).
       const idas = []
-      const montarAbas = (admin, tab, veEmail = admin, conversa) => new Function('computed', 'ref', 'veAbaEmail', 'ehAdmin', 'route', 'navigateTo', 'Inbox', 'UserRound', 'Store', 'BookOpen', 'MessageSquareText', 'Bot', 'BarChart3', 'Library', `${abas}\n${ini}\n${aba0}\nreturn { ABAS, abasVisiveis, aba }`)(
+      // M-959 (16/12/2026): `minhas` = o atendimento_abas do /me (as subabas que os grupos abrem); sem ela, as três.
+      const doGrupo = trecho('const PELO_GRUPO: Aba[]', 'const veCaixa = computed(')
+      const montarAbas = (admin, tab, veEmail = admin, conversa, minhas) => new Function('auth', 'computed', 'ref', 'veAbaEmail', 'ehAdmin', 'route', 'navigateTo', 'Inbox', 'UserRound', 'Store', 'BookOpen', 'MessageSquareText', 'Bot', 'BarChart3', 'Library', `${abas}\n${doGrupo}\n${ini}\n${aba0}\nreturn { ABAS, abasVisiveis, aba }`)(
+        { user: { atendimento_abas: minhas } },
         Vue.computed, Vue.ref, Vue.ref(veEmail), Vue.ref(admin), { query: { tab, conversa } }, (...a) => idas.push(a), 'i', 'u', 's', 'b', 'm', 'bot', 'bar', 'lib',
       )
       const admin = montarAbas(true, 'mail')
@@ -989,6 +992,44 @@ async function principal() {
       assert.equal(montarAbas(false, 'banco').aba.value, 'caixa', 'o ?tab=banco de quem não é admin cai na Caixa')
       const soEmail = montarAbas(false, 'banco', true)
       assert.ok(soEmail.abasVisiveis.value.some((a) => a.value === 'mail') && !soEmail.abasVisiveis.value.some((a) => a.value === 'banco'))
+      // M-959 (16/12/2026): a Caixa, a Garantia e as Métricas só para quem o grupo as abre; quem não vê a Caixa entra
+      // na 1ª que vê, também com um ?tab= que ele não tem e com o ?conversa= (que é da Caixa).
+      const doGrupoDe = (minhas, tab, conversa) => {
+        const m = montarAbas(false, tab, false, conversa, minhas)
+        return [m.abasVisiveis.value.map((a) => a.value).join(' '), m.aba.value]
+      }
+      const casos = [
+        [['caixa', 'garantia', 'metricas'], undefined, undefined, 'caixa garantia metricas', 'caixa'],
+        [['caixa', 'garantia'], 'metricas', undefined, 'caixa garantia', 'caixa'],
+        [['metricas'], undefined, undefined, 'metricas', 'metricas'],
+        [['metricas'], 'caixa', undefined, 'metricas', 'metricas'],
+        [['metricas'], undefined, 'c-1', 'metricas', 'metricas'],
+        [['garantia'], 'mail', undefined, 'garantia', 'garantia'],
+        [['garantia', 'metricas'], 'metricas', undefined, 'garantia metricas', 'metricas'],
+      ]
+      for (const [minhas, tab, conversa, visiveis, abre] of casos) {
+        assert.deepEqual(doGrupoDe(minhas, tab, conversa), [visiveis, abre], JSON.stringify([minhas, tab, conversa]))
+      }
+      const adm = montarAbas(true, undefined, true, undefined, ['caixa', 'garantia', 'metricas'])
+      assert.deepEqual(adm.abasVisiveis.value.map((a) => a.value), ['gerente', 'caixa', 'mail', 'garantia', 'metricas'])
+      // O grupo mudou com a tela aberta e a aba saiu: a 1ª que sobra; a que continua não se mexe.
+      for (const [estava, minhas, fica] of [['caixa', ['metricas'], 'metricas'], ['metricas', ['caixa', 'garantia'], 'caixa'], ['garantia', ['caixa', 'garantia'], 'garantia'], ['gerente', ['metricas'], 'gerente']]) {
+        const auth = Vue.reactive({ user: { atendimento_abas: ['caixa', 'garantia', 'metricas'] } })
+        const abaAberta = Vue.ref(estava)
+        const escopo = Vue.effectScope()
+        escopo.run(() => new Function('auth', 'computed', 'watch', 'aba', `${doGrupo}
+          const abasVisiveis = computed(() => PELO_GRUPO.filter(veDoGrupo).map((value) => ({ value })))
+          ${trecho('watch([abasVisiveis, aba], ([abas]) => {', '// ─── resumo (contadores')}`)(auth, Vue.computed, Vue.watch, abaAberta))
+        auth.user.atendimento_abas = minhas
+        await Vue.nextTick()
+        assert.equal(abaAberta.value, fica, `${estava} → ${minhas}`)
+        escopo.stop()
+      }
+      // Sem a Caixa nada dela é pedido (a API recusaria): o resumo, os nomes dos assuntos e os e-mails por loja.
+      assert.match(pagina, /async function carregarResumo\(\) \{\n\s*if \(!veCaixa\.value\) return/)
+      assert.match(pagina, /onMounted\(async \(\) => \{\n\s*if \(!veCaixa\.value\) return\n\s*try \{\n\s*registrarCategorias/)
+      assert.match(pagina, /const canSugerir = computed\(\(\) => auth\.user\?\.atendimento === true && veCaixa\.value\)/)
+      assert.match(pagina, /const selecionada = ref<string \| null>\(aba\.value === 'mail' \|\| !veCaixa\.value \? null : conversaQuery\)/)
     }
     {
       // abrirAba('mail') e a conversa de e-mail de quem não é admin: na Caixa.

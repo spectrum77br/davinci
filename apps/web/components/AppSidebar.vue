@@ -221,8 +221,9 @@ const sections = computed<Section[]>(() => [
       itemPedidos,
       // Atendimento (25/09/2026): conversas de Shopee, ML, TikTok e Amazon numa
       // caixa só, com a resposta sugerida pela IA. Fase de observação
-      // (07/10/2026): toda pessoa ativa vê (só leitura, com "Sugerir" e 👍/👎);
-      // só ATENDIMENTO_USUARIOS mexe — a mesma regra da página e da API, pelo
+      // (07/10/2026): só leitura, com "Sugerir" e 👍/👎; desde a M-959 vê quem tem a Caixa, as
+      // Métricas ou a Garantia no grupo, o administrador e o dono.
+      // Só ATENDIMENTO_USUARIOS mexe — a mesma regra da página e da API, pelo
       // /me. Quando a fase acabar, volta para `resource: 'atendimento'` (ver useCan.ts).
       { to: '/atendimento', label: 'Atendimento', icon: Inbox, atendimentoOnly: true },
       { to: '/chamados', label: 'Chamados', icon: MessagesSquare, resource: 'chamados' },
@@ -354,7 +355,8 @@ const naGestaoEstoque = hostAtual().toLowerCase().endsWith('gestaoestoque.com')
 const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true)
   && (!naGestaoEstoque || auth.user?.permissions?.controle_estoque?.view === true))
 
-const soPedidos = computed(() => !naGestaoEstoque && auth.user?.erp_pedidos === true)
+// M-959 (16/12/2026): ou só a subaba Devolução da Pedidos (a linha Devoluções dos grupos: erp_devolucao).
+const soPedidos = computed(() => !naGestaoEstoque && (auth.user?.erp_pedidos === true || auth.user?.erp_devolucao === true))
 // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o pessoal de estoque que já vem
 // com erp_pedidos (não administrador, Controle de Estoque "ver" + tag) fica com Pedidos, em qualquer domínio
 // (middleware/auth.global.ts leva o endereço antigo para /erp-pedidos). 11/12/2026: o item Controle de Estoque

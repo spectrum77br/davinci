@@ -334,7 +334,7 @@ async def test_estoque_fora_do_ar_nao_derruba_a_lista(client, db, admin, estoque
 
 
 async def test_quem_so_consulta_ve_a_cerca_e_nada_do_financeiro(client, db, make_user, auth_as):
-    ver = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+    ver = {"devolucoes": {"view": True, "edit": False, "delete": False}}
     await _gravar(
         db,
         _pedido("300601", item_codigo="dg053.pi"),
@@ -365,15 +365,21 @@ async def test_quem_so_consulta_ve_a_cerca_e_nada_do_financeiro(client, db, make
     }
     assert (await client.post(PREVIA, json={"pedidos": [_ref("300601")]})).status_code == 403
     assert (await _lancar(client, corpo)).status_code == 403
-    # Sem a permissão do Pedidos, nem a lista.
-    auth_as(await make_user(role=UserRole.USER, permissions={}))
-    assert (await client.get(ROTA)).status_code == 403
+    # Sem a linha Devoluções, nem a lista (M-959: o Pedidos dos grupos sozinho não abre a subaba).
+    so_pedidos = await make_user(
+        role=UserRole.USER, permissions={"erp_pedidos": {"view": True, "edit": True}}
+    )
+    so_pedidos.stock_tags = ["pi"]
+    await db.commit()
+    for quem in (await make_user(role=UserRole.USER, permissions={}), so_pedidos):
+        auth_as(quem)
+        assert (await client.get(ROTA)).status_code == 403
 
 
 async def test_a_cerca_e_do_pedido_nao_do_numero(client, db, make_user, auth_as):
     """O número se repete entre anos: o pedido de 2025 dentro da cerca não abre o de 2026, nem pela
     tag do item nem pela loja da equipe; e o item de qualquer linha do pedido vale."""
-    ver = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+    ver = {"devolucoes": {"view": True, "edit": False, "delete": False}}
     ano_passado = datetime(2025, 5, 1, tzinfo=UTC)
     await _gravar(
         db,
@@ -397,7 +403,7 @@ async def test_a_cerca_e_do_pedido_nao_do_numero(client, db, make_user, auth_as)
 async def test_a_cerca_da_equipe_e_a_loja_do_pedido(client, db, make_user, auth_as, monkeypatch):
     from app.routers import estoque as estoque_router
 
-    ver = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+    ver = {"devolucoes": {"view": True, "edit": False, "delete": False}}
     ano_passado = datetime(2025, 5, 1, tzinfo=UTC)
     await _gravar(
         db,

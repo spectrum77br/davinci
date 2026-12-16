@@ -11,10 +11,13 @@
 
 (A devolução de UM pedido, a janela da M-834, é outra rota: routers/pedido_devolucao.py.)
 
-Quem lê é quem lê a Manutenção: o Pedidos inteiro e o de consulta dos grupos, este com a cerca
-dele. O Financeiro é só do administrador: as duas rotas dele recusam os outros (403) e a lista
-manda `financeiro` vazio para quem não é. As regras (qual pedido é o da peça, quem pode ser lançado,
-as travas) estão em services/devolucao_financeiro.py. Recusas: {"detail": {"code", "message"}}.
+Quem lê (M-959, 16/12/2026): o Pedidos inteiro e quem tem a linha Devoluções dos grupos
+(`devolucoes` Ver, a mesma da tela Devoluções), este com a cerca dele. Esta lista só consulta: mover
+(`devolucoes_mover`) e resolver (`devolucoes_resolver`) são de /api/devolutions e de
+/api/devolucoes-painel. O Financeiro é só do administrador: as duas rotas dele recusam os outros
+(403) e a lista manda `financeiro` vazio para quem não é. As regras (qual pedido é o da peça, quem
+pode ser lançado, as travas) estão em services/devolucao_financeiro.py.
+Recusas: {"detail": {"code", "message"}}.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_admin
-from app.deps.erp import require_pedidos_ler_dos_grupos
+from app.deps.erp import require_pedidos_devolucao
 from app.models import User, UserRole
 from app.routers.pedido_manutencao import _codigo_plataforma, _dia, _txt
 from app.services import devolucao_financeiro as regras
@@ -41,7 +44,7 @@ from app.services.plataformas import nome_da_plataforma, plataformas_do_cadastro
 router = APIRouter(prefix="/api/pedidos-venda/devolucoes", tags=["pedidos"])
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
-Le = Annotated[User, Depends(require_pedidos_ler_dos_grupos)]
+Le = Annotated[User, Depends(require_pedidos_devolucao)]
 Admin = Annotated[User, Depends(require_admin)]
 
 

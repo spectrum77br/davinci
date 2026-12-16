@@ -394,7 +394,7 @@ async def _acesso_versao(session: AsyncSession, mailbox: MailMailbox, user: User
         "permissions": user.permissions,
         "sales_teams": sorted(user.sales_teams or []),
         "stock_tags": sorted(user.stock_tags or []),
-        "pode_ver": acesso.pode_ver(user),
+        "pode_ver": acesso.ve_caixa(user),
         "pode_mexer": acesso.pode_mexer(user),
         "scope": [
             scope.unrestricted,
@@ -618,7 +618,7 @@ async def pastas_da_caixa(
 async def _conversas_abriveis(session: AsyncSession, user: User, ids: set[UUID]) -> set[UUID]:
     """As conversas de E-MAIL da ponte destes ids que a pessoa abre no
     /atendimento (quem vê, no escopo da equipe) — uma consulta, só a página."""
-    if not ids or not acesso.pode_ver(user):
+    if not ids or not acesso.ve_caixa(user):
         return set()
     scope = await escopo_do_atendimento(session, user)
     c = AtendimentoConversa
