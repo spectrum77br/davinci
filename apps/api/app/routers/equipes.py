@@ -10,7 +10,7 @@
   é sempre o número + 100: nenhum dos dois muda depois;
 - POST /excluir-varios: a lixeira (a peça da M-550) com UM destino para as em uso: contas (também as
   arquivadas), pessoas, respostas prontas e avisos sem integração passam juntos, no mesmo item. O
-  Fornecedor e a Comissão da excluída não passam.
+  Fornecedor e a Comissão da excluída não passam. Com comissão lançada (M-955), a equipe não sai.
 
 Escrever é só do administrador, e a tabela da aba também. "Sem equipe" nunca é destino: quem fica
 sem equipe vê TODAS as contas (deps/team_scope.resolve_team_scope). Não mudam: o Atendimento, que é
@@ -45,10 +45,12 @@ from app.models import (
     UserRole,
     UserStatus,
 )
+from app.models.comissao import ComissaoPagamento
 from app.models.equipe import NOME_MAX, numero_seq
 from app.models.financeiro_contas import FinanceiroAgente
 from app.models.pricing import StoreInfo
 from app.services import tag_fornecedor
+from app.services.comissao import mes_curto
 from app.services.equipes import chave_da_equipe, equipes_do_cadastro
 from app.services.excluir_varios import LoteIn, id_inteiro, ids_sem_repetir, responder_lote
 from app.services.pedido_transicoes import chave_az
@@ -392,6 +394,21 @@ async def _passar(session: AsyncSession, e: Equipe, destino: Equipe) -> None:
     )
 
 
+async def _conferir_comissao(session: AsyncSession, e: Equipe) -> None:
+    """M-955: a equipe com comissão lançada fica no cadastro — sem ela, o mês pago sumiria da tela
+    Comissão e o estorno dos 3 meses seguintes não seria mais descontado."""
+    ultima = await session.scalar(
+        select(func.max(ComissaoPagamento.competencia)).where(
+            ComissaoPagamento.equipe_id == e.id, ComissaoPagamento.financeiro_conta_id.is_not(None)
+        )
+    )
+    if ultima is not None:
+        raise _recusa(
+            "equipe_com_comissao",
+            f"tem comissão lançada (a última, de {mes_curto(ultima)}) e não pode sair do cadastro.",
+        )
+
+
 @router.post("/excluir-varios")
 async def excluir_varios(body: LoteEquipesIn, _admin: Admin, session: Sessao) -> dict[str, Any]:
     para = body.transferir_para
@@ -414,6 +431,7 @@ async def excluir_varios(body: LoteEquipesIn, _admin: Admin, session: Sessao) ->
         e = await session.get(Equipe, codigo) if 0 < codigo <= _INT_MAX else None
         if e is None:
             raise _nao_encontrada()
+        await _conferir_comissao(session, e)
         uso = await _uso(session, e)
         return {"texto": uso.texto, "em_uso": bool(uso.partes), **uso._asdict()}
 
@@ -435,6 +453,7 @@ async def excluir_varios(body: LoteEquipesIn, _admin: Admin, session: Sessao) ->
             raise _nao_encontrada()
         if len(todas) == 1:
             raise _recusa("ultima_equipe", "É a última equipe: deixe pelo menos uma no cadastro.")
+        await _conferir_comissao(session, e)
         uso = await _uso(session, e)
         destino = todas.get(para) if para is not None else None
         if body.confirmado(id_) and not body.confirmado(id_, detalhe=uso.texto):
@@ -468,6 +487,10 @@ async def excluir_varios(body: LoteEquipesIn, _admin: Admin, session: Sessao) ->
                 passadas[id_] = (nome_destino, uso)
         await session.execute(
             delete(AtendimentoModeloDesativado).where(AtendimentoModeloDesativado.equipe == codigo)
+        )
+        # A foto de uma comissão cuja conta foi excluída (M-955) não vale mais e segura a equipe.
+        await session.execute(
+            delete(ComissaoPagamento).where(ComissaoPagamento.equipe_id == codigo)
         )
         await session.delete(e)
         await session.flush()

@@ -46,6 +46,7 @@ from app.routers import chamados_emails as chamados_emails_router
 from app.routers import chamados_gerente as chamados_gerente_router
 from app.routers import chamados_ia as chamados_ia_router
 from app.routers import claude_conector as claude_conector_router
+from app.routers import comissao as comissao_router
 from app.routers import companies as companies_router
 from app.routers import company_certificates as company_certificates_router
 from app.routers import company_proxy as company_proxy_router
@@ -429,6 +430,8 @@ app.include_router(reembolso_tipos_router.router)
 app.include_router(pedido_servicos_router.router)
 # M-918 (15/12/2026, migration 0658): Cadastros › Venda › Equipe.
 app.include_router(equipes_router.router)
+# M-955 (15/12/2026, migration 0664): Vendas › Faturamento › Comissão.
+app.include_router(comissao_router.router)
 app.include_router(pedido_situacoes_router.router)
 app.include_router(pedido_devolucao_router.router)
 app.include_router(pedido_alteracoes_router.router)

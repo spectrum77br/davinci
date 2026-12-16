@@ -667,6 +667,10 @@ _CLEANUP_TABLES = (
     "reembolso_virada",
     # 0647 (M-870): o que a Conferência pagou aponta para a conta (SET NULL).
     "conferencia_pagamentos",
+    # 0664 (M-955): a comissão aponta para a conta (SET NULL) e para a equipe (RESTRICT).
+    "comissao_pagamento_pedidos",
+    "comissao_pagamentos",
+    "comissao_pendencias",
     "financeiro_contas",
     # 0614 (M-746): os tipos de reembolso (Cadastros › Pedidos › Reembolso); o teste põe os dele.
     "reembolso_tipos",
