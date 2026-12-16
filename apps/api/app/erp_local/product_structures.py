@@ -8,6 +8,7 @@ when a recipe changes. A physical recipe never creates assembled stock.
 import json
 from decimal import Decimal
 
+from app.erp_local import quem_fez
 from app.erp_local.core import ERPError, dumps, number, text
 
 SCHEMA = """
@@ -220,9 +221,20 @@ def apply(erp, db, key, payload, *, recalcular_proprio=True):
     }
 
 
-def history(db, sku):
+def history(db, sku, quem=None):
+    """The last 20 versions, with who saved each one by name (M-957). `quem`: the translator of a
+    caller that reads many products (one reading of the names for all of them)."""
+    quem = quem or quem_fez.tradutor(db)
+
+    def por_nome(data):
+        return {**data, "actor": quem(data["actor"])} if data.get("actor") else data
+
     return [
-        {"version": r["version"], "data": json.loads(r["data"]), "created_at": r["created_at"]}
+        {
+            "version": r["version"],
+            "data": por_nome(json.loads(r["data"])),
+            "created_at": r["created_at"],
+        }
         for r in db.execute(
             "SELECT * FROM product_structure_history WHERE sku=? ORDER BY version DESC LIMIT 20",
             (sku,),

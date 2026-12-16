@@ -56,6 +56,20 @@ function plataformaDoCadastro(codigo){const c=erpPlataformaCodigo(codigo);return
 function nomePlataforma(codigo,padrao){return plataformaDoCadastro(codigo)||String(padrao||codigo||'');}
 // As plataformas do cadastro, na ordem dele: [{codigo, nome}] (antes de a leitura chegar, as 11 da reserva).
 function plataformasDoCadastro(){return [...erpPlataformasMapa()].map(([codigo,nome])=>({codigo,nome}));}
+// Prévia 165 (M-940, M-941 — 15/12/2026): o Nome de cada equipe vem do cadastro Equipe (Cadastros › Venda › Equipe,
+// M-916), que o ERP recebe na cópia de leitura e manda com a lista da Pedidos e a dos Anúncios (equipes_cadastro:
+// [{id, nome}], M-939). O id é o número da equipe e continua a chave de tudo (o filtro, a cerca); o nome só aparece.
+// Reserva (a mesma do servidor): as 3 de hoje, usadas só enquanto nenhuma leitura do cadastro chegou à tela.
+const ERP_EQUIPES_RESERVA=[{id:'1',nome:'Equipe 1'},{id:'2',nome:'Equipe 2'},{id:'3',nome:'Equipe 3'}];
+let erpEquipesLidas=null;
+function erpEquipesGuardar(lista){if(Array.isArray(lista)&&lista.length)erpEquipesLidas=lista;}
+// O Nome do cadastro; '' fora dele (cada tela põe o traço dela).
+function equipeDoCadastro(numero){
+  const n=String(numero??'').trim();
+  return n?String((erpEquipesLidas||ERP_EQUIPES_RESERVA).find(e=>String(e?.id??'').trim()===n)?.nome??'').trim():'';
+}
+// A–Z sem olhar acento nem maiúscula, com o número pelo valor (Equipe 2 antes de Equipe 10).
+const erpEquipeAZ=new Intl.Collator('pt-BR',{numeric:true,sensitivity:'base'}).compare;
 function copyText(value,label){return value?`<button type="button" class="copy-text" data-copy="${esc(String(value))}" title="Clique para copiar o ${esc(label)}">${esc(String(value))}</button>`:'<span class="dim">—</span>';}
 document.addEventListener('click',async e=>{
   const button=e.target.closest('[data-copy]');if(!button)return;

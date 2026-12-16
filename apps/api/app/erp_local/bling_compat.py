@@ -30,6 +30,7 @@ from app.erp_local import (
     product_actions,
     product_details,
     product_structures,
+    quem_fez,
 )
 from app.erp_local.core import ERPError, text
 from app.erp_local.product_title import fiscal_name
@@ -721,12 +722,13 @@ def remove_occurrence(erp, db, key, p):
 
 
 def occurrences(db, order_id):
+    quem = quem_fez.tradutor(db)  # M-957: who, by name (the table keeps the key)
     return [
         {
             "id": r["id"],
             "occurred_at": r["occurred_at"],
             "text": r["text"],
-            "actor": r["actor"],
+            "actor": quem(r["actor"]),
             "situation_id": r["situation_id"],
             "situation": SITUATIONS.get(r["situation_id"], ""),
         }

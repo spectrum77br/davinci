@@ -1651,6 +1651,7 @@ def test_m908_sem_filtro_novo_a_lista_sai_igual_e_o_dia_nao_sai_na_linha(prazos)
             "opcoes",
             "contagens",
             "plataformas_cadastro",
+            "equipes_cadastro",
         }
     (item,) = lista(prazos, {"q": "400002"})["items"]
     assert item["previsao_entrega"] == "15/12/2026"

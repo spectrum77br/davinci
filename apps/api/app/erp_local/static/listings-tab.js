@@ -120,12 +120,13 @@ const anuCodOn=c=>c.modo==='so'||c.lista.size>0;
 const anuCodMarcado=(c,v)=>c.lista.has(anuNorm(v))===(c.modo==='so');
 const anuCodTexto=lista=>[...lista].join('\n');
 // As opções de Plataforma/Contas/Equipes vêm da resposta do ERP e ficam até a próxima resposta boa.
-let anuLists={plataformas:[],contas:[],equipes:['1','2','3']};
+let anuLists={plataformas:[],contas:[],equipes:[]};
 const anuAZ=(a,b)=>a[1].localeCompare(b[1],'pt-BR');
 function anuOptions(key){
  if(key==='plataforma')return anuLists.plataformas.filter(p=>Number(p.contas)>0).map(p=>[String(p.id),anuPlataformaNome(p.id,p.nome)]).sort(anuAZ);
  if(key==='conta')return anuLists.contas.map(c=>[String(c.nome),String(c.nome)]).sort(anuAZ);
- if(key==='equipe')return anuLists.equipes.map(e=>[String(e),String(e)]);
+ // M-941: o Nome do cadastro Equipe em A–Z (chrome.js); o valor continua o número (é ele que vai no endereço).
+ if(key==='equipe')return anuLists.equipes.map(e=>[String(e),equipeDoCadastro(e)||ANU_DASH]).sort((a,b)=>erpEquipeAZ(a[1],b[1]));
  if(key==='situacao')return ANU_SITUACOES;
  if(key==='virtual')return [['com','Com virtual'],['sem','Sem virtual']];
  if(key==='estoque_flex')return ANU_FLEX_ESTOQUE;
@@ -233,7 +234,7 @@ async function anuLoad(key){
  if(seq!==anuSeq)return;
  anuLoading=false;anuError=error;
  if(d){
-  anuData=d;erpPlataformasGuardar(d.plataformas_cadastro);
+  anuData=d;erpPlataformasGuardar(d.plataformas_cadastro);erpEquipesGuardar(d.equipes_cadastro);
   for(const r of d.rows)if(r&&typeof r==='object')anuDoServidor.set(r,anuVendaDe(r));
   anuLists={plataformas:Array.isArray(d.plataformas)?d.plataformas:anuLists.plataformas,contas:Array.isArray(d.contas)?d.contas:anuLists.contas,equipes:Array.isArray(d.equipes)?d.equipes.map(String):anuLists.equipes};
   anuOverlayPrune(d.copia?.captured_at);anuSairamPrune(d.copia?.captured_at);
@@ -357,7 +358,7 @@ function anuCell(c,r){
  switch(c.key){
   case 'plataforma':return anuText(anuPlataformaNome(r.plataforma,r.plataforma_nome));
   case 'conta':return anuText(r.conta);
-  case 'equipe':return anuText(r.equipe);
+  case 'equipe':return anuText(equipeDoCadastro(r.equipe));
   case 'anuncio':return anuText(r.anuncio,'lst-code');
   case 'variacao':return anuText(r.variacao,'lst-code');
   case 'nome_anuncio':return anuText(r.nome_anuncio,'lst-name');
@@ -731,6 +732,7 @@ document.addEventListener('change',e=>{
 function anuExcelValue(key,r){
  const linked=r.situacao==='Vinculado';
  if(key==='plataforma')return anuPlataformaNome(r.plataforma,r.plataforma_nome);
+ if(key==='equipe')return equipeDoCadastro(r.equipe);
  if(key==='nome_produto')return linked?r.produto_nome||'':'';
  if(key==='sku_produto')return linked?r.produto_numero||r.produto_sku||'':'';
  if(key==='estoque_produto'&&r.sem_registro_estoque===true)return 'Sem registro no Estoque';

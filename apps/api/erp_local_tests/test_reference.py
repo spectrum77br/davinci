@@ -73,6 +73,8 @@ def capture():
         "product_models": [],
         "situations": [],
         "plataformas": [],
+        "equipes": [],
+        "usuarios": [],
         "coverage": {
             "products_total": 3,
             "orders_total": 0,
