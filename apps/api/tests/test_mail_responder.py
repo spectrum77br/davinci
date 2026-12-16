@@ -44,6 +44,9 @@ from tests.test_mail_ponte import (
 )
 from tests.test_mail_ponte import cena as cena  # noqa: F401 — o mundo da ponte
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 API = "/api/atendimento"
 MAIL = "/api/mail"
 
@@ -258,7 +261,7 @@ async def test_a_equipe_responde_e_quem_nao_ve_nao(
     r = await _responder(client, conversa_id)
     assert r.status_code == 403
     assert await _jobs(db) == []
-    auth_as(await make_user(role=UserRole.USER))
+    auth_as(await make_user(role=UserRole.USER, permissions=CAIXA))
     r = await _responder(client, conversa_id)
     assert r.status_code == 200, r.text
     assert len(await _jobs(db)) == 1

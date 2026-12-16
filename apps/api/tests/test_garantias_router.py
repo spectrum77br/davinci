@@ -42,11 +42,14 @@ CPF_3 = "12345678909"
 
 CADASTRA = {"garantias": {"view": True, "edit": True}}
 CONSULTA = {"garantias": {"view": True}}
-REGISTRA = {"garantias_atendimento": {"view": True, "edit": True}}
+# M-959 (16/12/2026): quem registra parte da conversa, e a conversa é da Caixa do Atendimento.
+CAIXA = {"atendimento_caixa": {"view": True}}
+REGISTRA = {"garantias_atendimento": {"view": True, "edit": True}, **CAIXA}
 VE_CPF = {"garantias": {"view": True}, "garantias_cpf": {"view": True}}
 ATENDENTE = {
     "garantias": {"view": True},
     "garantias_atendimento": {"view": True, "edit": True},
+    **CAIXA,
 }
 
 

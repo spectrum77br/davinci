@@ -47,10 +47,13 @@ from tests.test_garantia_resumo import _devolucao
 from tests.test_garantia_sac_rotas import _caso, _garantia
 from tests.test_garantias_router import _loja_padrao
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 # `lojas_por_pessoa`: a regra de verdade do escopo (sem loja, nenhuma venda).
 pytestmark = [pytest.mark.asyncio, pytest.mark.lojas_por_pessoa]
 
-LE = {"atendimento": {"view": True}}
+LE = {"atendimento": {"view": True}, **CAIXA}
 ENTREGA = date(2026, 10, 6)
 
 
@@ -165,7 +168,7 @@ async def test_sem_acesso_nada_e_lido(
     sem_venda = await _caso(db, protocolo="US-26-0102")
     auth_as(await make_user(permissions=LE))
     with monkeypatch.context() as m:
-        m.setattr(acesso, "pode_ver", lambda _u: False)
+        m.setattr(acesso, "ve_garantia", lambda _u: False)
         r = await client.get(f"/api/garantias/sac/{caso.id}/ficha")
         assert r.status_code == 403 and r.json()["detail"]["resource"] == "atendimento"
 

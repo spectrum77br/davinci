@@ -54,7 +54,10 @@ DIA = date(2026, 11, 10)
 # 15:00 em São Paulo; o dia vai de 00:00 a 24:00 de lá (03:00 a 03:00 em UTC).
 BASE = datetime.combine(DIA, time(15, 0), tzinfo=FUSO).astimezone(UTC)
 FIM_DO_DIA = datetime.combine(DIA + timedelta(days=1), time.min, tzinfo=FUSO).astimezone(UTC)
-PODE_TUDO = {"atendimento": {"view": True, "edit": True, "delete": True}}
+PODE_TUDO = {
+    "atendimento": {"view": True, "edit": True, "delete": True},
+    "atendimento_caixa": {"view": True},
+}
 TITULO = "Celular Uranyx Fossibot F105 64 Gb Memoria 6 Gb Ram"
 RESPOSTA_IA = "Tem sim, NFC para pagamento por aproximação."
 

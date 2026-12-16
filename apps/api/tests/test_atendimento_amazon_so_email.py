@@ -43,6 +43,9 @@ from tests.test_atendimento_amazon_email import (
 from tests.test_atendimento_enviar import amazon, ligado
 from tests.test_mail_ponte import cena
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 pytestmark = pytest.mark.lojas_por_pessoa
 
 
@@ -217,7 +220,7 @@ async def test_so_quem_tem_o_canal_ve_a_conversa(db, make_user, client, auth_as)
         enviada_em=datetime.now(UTC) - timedelta(minutes=30),
     )
     await db.commit()
-    israel, londres = await make_user(), await make_user()
+    israel, londres = await make_user(permissions=CAIXA), await make_user(permissions=CAIXA)
     await dar_lojas(db, israel, escopo.chave(escopo.CANAL, vr.id))
     await dar_lojas(db, londres, escopo.chave(escopo.FICHA, vr.id))  # outra chave qualquer
     auth_as(israel)
@@ -342,7 +345,9 @@ async def test_zap_para_todos_os_vendedores(db, make_user, client, auth_as):
     alguma loja no atendimento vê e responde TODOS os números; quem não tem loja, não
     (404); a tela dos números continua só do admin. As chaves "c:" ficam gravadas."""
     canal, conversa = await _zap_mini(db)
-    londres, israel, sem_loja = await make_user(), await make_user(), await make_user()
+    londres = await make_user(permissions=CAIXA)
+    israel = await make_user(permissions=CAIXA)
+    sem_loja = await make_user(permissions=CAIXA)
     await dar_lojas(db, londres, escopo.chave(escopo.CANAL, canal.id))
     await dar_lojas(db, israel, escopo.chave(escopo.FICHA, canal.id))  # outra loja qualquer
 
@@ -366,7 +371,7 @@ async def test_zap_por_vendedor_volta_com_a_chave(db, make_user, client, auth_as
     """Com `ZAP_PARA_TODOS = False`, o recorte de 30/10 volta: só quem tem o número."""
     monkeypatch.setattr(escopo, "ZAP_PARA_TODOS", False)
     canal, conversa = await _zap_mini(db)
-    londres, israel = await make_user(), await make_user()
+    londres, israel = await make_user(permissions=CAIXA), await make_user(permissions=CAIXA)
     await dar_lojas(db, londres, escopo.chave(escopo.CANAL, canal.id))
     await dar_lojas(db, israel, escopo.chave(escopo.FICHA, canal.id))
     auth_as(londres)
@@ -380,7 +385,7 @@ async def test_quem_so_ve_os_numeros_dela(db, make_user, client, auth_as, monkey
     """09/11/2026, o Eduardo: "tire o zap de marrocos de todas essas lojas". Com o Zap para
     todos, a pessoa da lista vê só os números dela (as chaves "c:"); os outros, todos."""
     canal, conversa = await _zap_mini(db)
-    marrocos, israel = await make_user(), await make_user()
+    marrocos, israel = await make_user(permissions=CAIXA), await make_user(permissions=CAIXA)
     monkeypatch.setattr(escopo, "ZAP_SO_OS_NUMEROS_DELA", frozenset({marrocos.id}))
     await dar_lojas(db, marrocos, escopo.chave(escopo.FICHA, canal.id))
     await dar_lojas(db, israel, escopo.chave(escopo.FICHA, canal.id))
@@ -411,7 +416,7 @@ async def test_marcar_como_nao_lida_volta_a_bolinha_para_todos(
     from app.services.atendimento import pendente
 
     canal, conversa = await _zap_mini(db)
-    londres, israel = await make_user(), await make_user()
+    londres, israel = await make_user(permissions=CAIXA), await make_user(permissions=CAIXA)
     await dar_lojas(db, londres, escopo.chave(escopo.CANAL, canal.id))
     await dar_lojas(db, israel, escopo.chave(escopo.FICHA, canal.id))
     url = f"/api/atendimento/conversas/{conversa.id}"
@@ -441,7 +446,7 @@ async def test_marcar_como_nao_lida_volta_a_bolinha_para_todos(
     )
     assert falta is True
     # Quem não tem a conversa: 404, nada muda.
-    sem_loja = await make_user()
+    sem_loja = await make_user(permissions=CAIXA)
     auth_as(sem_loja)
     assert (await client.post(f"{url}/nao-lida")).status_code == 404
     # O Direct do Instagram não é conversa da Caixa.

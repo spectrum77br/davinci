@@ -22,7 +22,7 @@ from app.services.atendimento import banco_obsidian, etiqueta_fatos, reclamacoes
 from app.services.atendimento.nome_plataforma import nome_no_texto
 
 URL = "/api/atendimento"
-PODE_TUDO = {"atendimento": {"view": True, "edit": True}}
+PODE_TUDO = {"atendimento": {"view": True, "edit": True}, "atendimento_caixa": {"view": True}}
 
 
 @pytest.fixture(autouse=True)

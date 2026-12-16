@@ -56,11 +56,14 @@ from app.services.atendimento import ficha_pedido, gravar
 from app.services.sentry import _sem_query_com_segredo
 from tests.lojas_da_pessoa import dar_lojas
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 AGORA = datetime.now(UTC)
 SHOPEE, N_SHOPEE = "261130KQCTTCRB", "311299"
 ML_ORDER, ML_PACK, N_ML = "2000016301250687", "2000007000000001", "310854"
 TEMU, N_TEMU = "PO-029-00000000000000001", "303455"
-VER = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+VER = {"erp_pedidos": {"view": True, "edit": False, "delete": False}, **CAIXA}
 CPF, RUA, TELEFONE, CEP = "12345678909", "Rua Augusta", "11999990000", "01310100"
 ESTOQUE_DE_VERDADE = pedido_alteracoes._estoque_para_a_tela  # a fixture troca por uma sem rede
 PODE = ("pode_alterar", "pode_incluir", "pode_tirar", "pode_tirar_o_unico", "pode_alterar_cliente")
@@ -290,7 +293,9 @@ async def test_sem_pedidos_o_dado_do_cliente_sai_mascarado_do_servidor(
     c = await caixa.conversa(IntegrationPlatform.SHOPEE, SHOPEE)
     await caixa.espelho(N_SHOPEE, SHOPEE, [("dg090.pi+a001.pi", 1)])
     integ, _ = await caixa.loja(IntegrationPlatform.SHOPEE)
-    leitora = await make_user(role=UserRole.USER, email=f"u-{uuid4().hex[:6]}@davinci-test.com")
+    leitora = await make_user(
+        role=UserRole.USER, permissions=CAIXA, email=f"u-{uuid4().hex[:6]}@davinci-test.com"
+    )
     await dar_lojas(db, leitora, integ)
     # O administrador fora da lista do ERP é a mesma coisa: quem manda é `liberado`.
     for quem in (leitora, caixa.dono):
@@ -570,7 +575,10 @@ async def test_a_leitura_fica_60_s_na_memoria_e_o_atualizar_pula(
 @pytest.mark.lojas_por_pessoa
 async def test_conversa_de_outra_loja_e_404(client, erp, caixa, make_user, auth_as):
     c = await caixa.conversa(IntegrationPlatform.SHOPEE, SHOPEE)
-    auth_as(await make_user(role=UserRole.USER, email=f"z-{uuid4().hex[:6]}@davinci-test.com"))
+    de_fora = await make_user(
+        role=UserRole.USER, permissions=CAIXA, email=f"z-{uuid4().hex[:6]}@davinci-test.com"
+    )
+    auth_as(de_fora)
     r = await client.get(f"/api/atendimento/conversas/{c.id}/ficha")
     assert r.status_code == 404
     assert erp.rede.pedidos == []
@@ -776,7 +784,9 @@ async def test_quem_nao_tem_pedidos_nao_corrige(db, client, erp, caixa, dono, ma
         role=UserRole.USER, permissions=VER, email=f"v-{uuid4().hex[:6]}@davinci-test.com"
     )
     venda.stock_tags, venda.sales_teams = ["pi"], [102]
-    leitora = await make_user(role=UserRole.USER, email=f"u-{uuid4().hex[:6]}@davinci-test.com")
+    leitora = await make_user(
+        role=UserRole.USER, permissions=CAIXA, email=f"u-{uuid4().hex[:6]}@davinci-test.com"
+    )
     await db.commit()
     for u in (venda, leitora):
         await dar_lojas(db, u, integ)

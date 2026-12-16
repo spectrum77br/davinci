@@ -55,6 +55,9 @@ from app.services.atendimento.constantes import (
 from app.services.marketplaces.shopee import ShopeeClient
 from tests.lojas_da_pessoa import dar_lojas
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 # A regra de verdade das lojas por pessoa (sem o legado do conftest).
 pytestmark = pytest.mark.lojas_por_pessoa
 
@@ -174,7 +177,7 @@ async def _cenario(
 @pytest.fixture
 async def pessoa(make_user, auth_as) -> User:
     """Quem responde (não é admin): a caixa como em produção, `SO_ADMIN` ligado."""
-    u = await make_user()
+    u = await make_user(permissions=CAIXA)
     auth_as(u)
     return u
 

@@ -89,7 +89,7 @@ from tests.zap_apoio import (  # noqa: F401  (fixtures: zap, graph, envio)
 
 TOKEN = "token-de-mentira"  # o do `zap_apoio.cadastrar` (cifrado no banco)
 URL = "/api/atendimento"
-PODE_TUDO = {"atendimento": {"view": True, "edit": True}}
+PODE_TUDO = {"atendimento": {"view": True, "edit": True}, "atendimento_caixa": {"view": True}}
 CAMINHO_POST = f"/v26.0/{PNID}/messages"
 # O mesmo celular SEM o 9º dígito (como a Meta às vezes manda).
 WA_ID_SEM_9 = "551187654321"

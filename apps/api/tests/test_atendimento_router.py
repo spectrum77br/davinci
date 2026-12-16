@@ -54,7 +54,8 @@ from app.services.atendimento.constantes import (
 
 URL = "/api/atendimento"
 AGORA = datetime.now(UTC)
-PODE_TUDO = {"atendimento": {"view": True, "edit": True}}
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+PODE_TUDO = {"atendimento": {"view": True, "edit": True}, "atendimento_caixa": {"view": True}}
 
 
 # ─────────────── falsos (contratos dos outros lotes) ───────────────

@@ -56,6 +56,9 @@ from tests.test_atendimento_amazon_email import (
     redis_falso,
 )
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 URL = "/api/atendimento"
 JPG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"1" * 300
 JPG_2 = b"\xff\xd8\xff\xe1\x00\x10Exif\x00" + b"2" * 280
@@ -246,7 +249,7 @@ async def test_leitor_guarda_a_foto_no_disco_e_a_mensagem_aponta_para_ela(
 ):
     bruto = _email([("image.jpg", JPG, "image/jpg"), ("image1.jpg", JPG_2, "image/jpg")])
     caixa = _instalar_caixa(monkeypatch, CaixaFalsa({255: bruto}))
-    user = await make_user()
+    user = await make_user(permissions=CAIXA)
     kfa, canal = await _conta(db, user, "kfa")
     with capture_logs() as logs:
         r = await amazon_email.sincronizar(db, canal, kfa, None)
@@ -292,7 +295,7 @@ async def test_disco_que_falha_nao_segura_o_email(
     bloqueio.write_bytes(b"x")
     monkeypatch.setattr(get_settings(), "uploads_dir", str(bloqueio))
     _instalar_caixa(monkeypatch, CaixaFalsa({255: _email([("image.jpg", JPG, "image/jpeg")])}))
-    user = await make_user()
+    user = await make_user(permissions=CAIXA)
     kfa, canal = await _conta(db, user, "kfa")
     with capture_logs() as logs:
         r = await amazon_email.sincronizar(db, canal, kfa, None)
@@ -493,7 +496,7 @@ async def test_travas_de_quem_le_a_conversa(db, client, make_user, auth_as, monk
         return TeamScope(unrestricted=False, integration_ids=set(ids), email_user=user)
 
     monkeypatch.setattr(rota_atendimento, "escopo_do_atendimento", escopo)
-    vendedora = await make_user(role=UserRole.USER)
+    vendedora = await make_user(role=UserRole.USER, permissions=CAIXA)
     auth_as(vendedora)
     r = await client.get(_rota(alheia, arquivo_alheio))
     assert r.status_code == 404
@@ -547,7 +550,7 @@ async def test_recuperar_antigos_seco_so_conta_e_aplicar_completa(
     caixa = _instalar_caixa(
         monkeypatch, CaixaFalsa({255: _email([("image.jpg", JPG, "image/jpg")])})
     )
-    user = await make_user()
+    user = await make_user(permissions=CAIXA)
     integ = await _loja(db, user)
     m = await _antiga(db, integ)
     # Já com a cópia: nem entra na conta.
@@ -604,7 +607,7 @@ async def test_recuperar_antigos_so_com_o_mesmo_email_e_os_mesmos_anexos(
             }
         ),
     )
-    user = await make_user()
+    user = await make_user(permissions=CAIXA)
     integ = await _loja(db, user)
     outro = await _antiga(db, integ, uid=255)
     diferente = await _antiga(db, integ, uid=256, message_id="<m256@amazon.com.br>")

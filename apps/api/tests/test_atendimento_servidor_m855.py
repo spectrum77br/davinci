@@ -49,7 +49,10 @@ from tests.zap_apoio import cadastrar, zap  # noqa: F401  (fixture: zap)
 pytestmark = pytest.mark.asyncio
 
 ZAP = "/api/atendimento/zap"
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
 PODE_TUDO = {
+    **CAIXA,
     "atendimento": {"view": True, "edit": True, "delete": True},
     "marcas": {"view": True, "edit": True, "delete": False},
     "redes_sociais": {"view": True, "edit": True, "delete": False},
@@ -725,12 +728,12 @@ async def test_resumo_de_quem_nao_e_admin_segue_o_escopo(client, db, admin, make
     caixas SAC/Laudo (a Admin nunca); o WhatsApp só nos canais que a pessoa vê; contas só as dela."""
     await _cena(db, admin)
     await _carga(db)
-    vendedor = await make_user(permissions={"atendimento": {"view": True}})
+    vendedor = await make_user(permissions=CAIXA)
     auth_as(vendedor)
     d = (await client.get("/api/atendimento/resumo")).json()
     assert d["redes"] == [] and d["sites"] == [] and d["whatsapp"] == [] and d["contas"] == []
     sites = await make_user(
-        permissions={"atendimento": {"view": True}, "atendimento_sites": {"view": True}}
+        permissions={**CAIXA, "atendimento_sites": {"view": True}}
     )
     auth_as(sites)
     d = (await client.get("/api/atendimento/resumo")).json()

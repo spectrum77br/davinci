@@ -63,10 +63,16 @@ def test_o_atendimento_tem_tela_e_regra():
 
 def test_quem_ve_o_gerente_do_atendimento():
     ve = gerentes.ve_o_atendimento
-    assert ve(_pessoa("qualquer"))
-    assert ve(_pessoa("vendas", permissions={"tabela_precos": VER}))
+    # M-959 (16/12/2026): entra quem tem uma das subabas do Atendimento no grupo.
+    assert not ve(_pessoa("qualquer"))
+    assert not ve(_pessoa("vendas", permissions={"tabela_precos": VER}))
+    assert ve(_pessoa("vendas", permissions={"atendimento_caixa": VER}))
     estoque_e_mais = _operador_de_estoque("estoque e mais")
-    estoque_e_mais.permissions = {**estoque_e_mais.permissions, "margem": VER}
+    estoque_e_mais.permissions = {
+        **estoque_e_mais.permissions,
+        "margem": VER,
+        "atendimento_caixa": VER,
+    }
     assert ve(estoque_e_mais), "com outra permissão, não é o operador puro"
     assert not ve(_operador_de_estoque("operador"))
     assert not ve(_pessoa("pendente", status=UserStatus.PENDING))

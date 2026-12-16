@@ -78,6 +78,9 @@ from app.services.marketplaces.ml import MercadoLivreClient
 from app.services.marketplaces.shopee import ShopeeClient
 from app.services.marketplaces.tiktok import TikTokClient
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 URL = "/api/atendimento"
 AGORA = datetime.now(UTC)
 DONO = "dono@davinci-test.com"
@@ -451,7 +454,7 @@ async def test_a_equipe_marca_e_quem_nao_ve_leva_403(db, make_user, auth_as, cli
     assert r.status_code == 403, r.text
     assert plataforma.chamadas == [] and plataforma.montados == []
     assert await _nao_lidas(db, conversa) == 3
-    auth_as(await make_user())  # equipe
+    auth_as(await make_user(permissions=CAIXA))  # equipe
     r = await _marcar(client, conversa)
     assert r.status_code == 200 and r.json()["marcada"] is True, r.text
     assert len(plataforma.chamadas) == 1
@@ -730,7 +733,7 @@ async def test_detalhe_diz_marcar_lida_com_as_mesmas_travas(
     # Abrir o detalhe NÃO marca nada (quem marca é o POST, depois do atraso).
     assert plataforma.chamadas == [] and await _nao_lidas(db, cid) == 3
 
-    auth_as(await make_user())  # a equipe responde (28/10/2026): marca também
+    auth_as(await make_user(permissions=CAIXA))  # a equipe responde (28/10/2026): marca também
     assert await _flag(client, cid) is True
     auth_as(dono_loja)
 
@@ -863,7 +866,7 @@ async def test_quem_so_le_abre_sem_apagar_o_numero_e_le_o_email(
     integ, canal = await _loja(db, dono_loja, "shopee", "chat", "observar")
     conversa = await _conversa(db, integ, canal)
     email = await _email_do_site(db, integ)
-    for leitor in (await make_user(), await make_user(role=UserRole.ADMIN)):
+    for leitor in (await make_user(permissions=CAIXA), await make_user(role=UserRole.ADMIN)):
         auth_as(leitor)
         r = await _visto(client, conversa)
         assert r.status_code == 200, r.text
@@ -1166,7 +1169,7 @@ async def test_sem_pessoa_o_servico_recusa(db, make_user, plataforma):
     with pytest.raises(lida.LidaRecusada):
         await lida.marcar_como_lida(db, conversa, user=operador)
     assert await lida.marcar_ao_abrir(db, conversa, None) is False
-    leitor = await make_user()
+    leitor = await make_user(permissions=CAIXA)
     # Ninguém (a IA, os crons) nunca grava o visto; quem só lê grava (28/10/2026)
     # — desde 16/11/2026 só fora do número (o e-mail do site); no chat, nada.
     with pytest.raises(lida.LidaRecusada) as e:
@@ -1368,7 +1371,7 @@ async def test_quem_so_le_nao_zera(db, make_user, auth_as, client, plataforma):
     dono_loja = await make_user(email=DONO, role=UserRole.ADMIN)
     integ, canal = await _loja(db, dono_loja, "shopee", "chat", "observar")
     conversa = await _conversa(db, integ, canal)
-    for leitor in (await make_user(), await make_user(role=UserRole.ADMIN)):
+    for leitor in (await make_user(permissions=CAIXA), await make_user(role=UserRole.ADMIN)):
         auth_as(leitor)
         r = await client.post(f"{URL}/zerar-nao-lidas", json={})
         assert r.status_code == 403, r.text

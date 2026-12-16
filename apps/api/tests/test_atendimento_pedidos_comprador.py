@@ -45,6 +45,9 @@ from app.security.cipher import encrypt_json
 from app.services.atendimento import clientes, enriquecer, gravar
 from tests.lojas_da_pessoa import dar_lojas
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 URL = "/api/atendimento"
 COMPRADORA = "778899"
 DONO = "dono-compras@davinci-test.com"
@@ -374,7 +377,7 @@ async def test_a_trava_e_a_da_rota_do_detalhe(client, db, dono, make_user, auth_
     c = await _chat(db, integ, canal)
     await _compra(db, integ, "OUTRO1")
     da_outra_loja, _ = await _loja(db, dono)
-    leitor = await make_user()
+    leitor = await make_user(permissions=CAIXA)
     await dar_lojas(db, leitor, da_outra_loja)
     auth_as(leitor)
 
@@ -699,7 +702,7 @@ async def test_quem_ve_abre_os_retratos_e_o_atualizar_e_de_quem_responde(
     cliente.pedidos["A"] = detalhe_shopee("A")
     url = f"{URL}/conversas/{c.id}/pedidos-comprador"
 
-    equipe = await make_user()
+    equipe = await make_user(permissions=CAIXA)
     await dar_lojas(db, equipe, integ)
     auth_as(equipe)
     assert (await client.get(url)).status_code == 200
@@ -708,7 +711,7 @@ async def test_quem_ve_abre_os_retratos_e_o_atualizar_e_de_quem_responde(
     assert (await client.post(f"{url}/A/atualizar")).json()["atualizado"] is True
 
     monkeypatch.setattr(rota, "SO_ADMIN", False)
-    so_ve = await make_user(permissions={"atendimento": {"view": True}})
+    so_ve = await make_user(permissions={"atendimento": {"view": True}, **CAIXA})
     await dar_lojas(db, so_ve, integ)
     auth_as(so_ve)
     assert (await client.get(url)).status_code == 200

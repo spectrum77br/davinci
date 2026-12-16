@@ -66,6 +66,9 @@ from app.services.atendimento.reclamacoes import (
 )
 from app.services.marketplaces.ml import MercadoLivreClient
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 T0 = datetime(2026, 10, 1, 18, 0, tzinfo=UTC)
 PEDIDO_ML = "2000018509205724"
 PEDIDO_BLING = "297840"
@@ -975,7 +978,7 @@ async def test_rota_do_cartao_mesma_trava_do_atendimento(
     conversa = await _conversa_da_reclamacao(db)
 
     # Fase de observação (07/10/2026): toda pessoa ativa lê o cartão (é GET).
-    auth_as(await make_user(role=UserRole.USER))
+    auth_as(await make_user(role=UserRole.USER, permissions=CAIXA))
     r = await client.get(f"/api/atendimento/conversas/{conversa.id}/reclamacoes")
     assert r.status_code == 200 and r.json()["abertas"] == 1
 

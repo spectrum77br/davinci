@@ -78,6 +78,9 @@ from tests.zap_apoio import (  # noqa: F401  (fixtures: zap, graph)
     zap,
 )
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 URL = "/api/atendimento/zap"
 V = "v26.0"
 TOKEN = "EAAzapTOKENdeMENTIRAcadastro000000000"
@@ -88,7 +91,10 @@ NOVO_APP = "910000000000777"
 NOVA_WABA = "920000000000777"
 NUM_TESTE = "930000000000777"
 DISPLAY_TESTE = "+1 555-169-8240"
-PODE_TUDO = {"atendimento": {"view": True, "edit": True, "delete": True}}
+PODE_TUDO = {
+    "atendimento": {"view": True, "edit": True, "delete": True},
+    "atendimento_caixa": {"view": True},
+}
 JPG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"j" * 300
 
 

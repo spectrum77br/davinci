@@ -45,7 +45,7 @@ CLIENTE = "maria@example.com"  # o e-mail do `_formulario` dos testes do SAC
 OUTRO = "joana@example.com"
 SAC = "sac@uranyx.com.br"
 PROTOCOLO = "US-26-0101"
-LE = {"atendimento": {"view": True}}
+LE = {"atendimento": {"view": True}, "atendimento_caixa": {"view": True}}
 
 
 @pytest.fixture
@@ -661,7 +661,7 @@ async def test_o_email_inteiro_tem_o_acesso_da_lista(
     conv.dados = {"mail": {**conv.dados["mail"], "clientes": [CLIENTE, OUTRO]}}
     await db.commit()
     assert await _um_recusado(client, caso.id, eid) == (403, "sem_acesso_emails")
-    monkeypatch.setattr(acesso, "pode_ver", lambda _u: False)
+    monkeypatch.setattr(acesso, "ve_garantia", lambda _u: False)
     assert await _um_recusado(client, caso.id, eid) == (403, "forbidden")
 
 
@@ -1216,7 +1216,7 @@ async def test_quem_nao_le_o_atendimento_403(
 ):
     await correio("O formulário", horas=0, estado="gravado", conversa=caso.conversa_id)
     auth_as(await make_user(permissions=LE))
-    monkeypatch.setattr(acesso, "pode_ver", lambda _u: False)
+    monkeypatch.setattr(acesso, "ve_garantia", lambda _u: False)
     assert await _recusa(client, caso.id) == (403, "forbidden")
 
 

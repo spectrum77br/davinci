@@ -11,6 +11,9 @@ from app.models.mail_atendimento import MailMessageMeta
 from tests.test_atendimento_separa_email_venda import _venda_com_email
 from tests.test_mail_ponte import _config, cena, conversa, entrar, meta_de, pedido_existe, rodar
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 BASE = "/api/atendimento/email/venda"
 X = "2000012345678901"
 Y = "2000012345678902"
@@ -199,7 +202,7 @@ async def test_leitor_pode_ver_email_vinculado_e_escopo_negado_nao_revela_ids(
 ):
     v = await _venda_com_email(db, cena)
     ids = list(await db.scalars(select(MailMessageMeta.message_id)))
-    leitor = await make_user(role=UserRole.USER)
+    leitor = await make_user(role=UserRole.USER, permissions=CAIXA)
     auth_as(leitor)
     monkeypatch.setattr("app.services.atendimento.acesso.pode_mexer", lambda user: False)
     d = (await client.get(f"{BASE}/{v['pack'].id}")).json()

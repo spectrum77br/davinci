@@ -44,6 +44,9 @@ from app.models import (
 from app.security.cipher import encrypt_json
 from app.services.alerts import emit_alert
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 pytestmark = pytest.mark.asyncio
 
 _MIGRATION = (
@@ -52,7 +55,9 @@ _MIGRATION = (
 
 
 async def _usuario(make_user, db: AsyncSession, *, equipes=None, admin=False) -> User:
-    u = await make_user(role=UserRole.ADMIN if admin else UserRole.USER)
+    u = await make_user(
+        role=UserRole.ADMIN if admin else UserRole.USER, permissions=CAIXA
+    )
     if equipes is not None:
         u.sales_teams = equipes
         await db.commit()

@@ -29,6 +29,9 @@ from tests.test_atendimento_separa_email import admin as admin
 from tests.test_atendimento_separa_email import quem_le as quem_le
 from tests.test_mail_ponte import cena, entrar, meta_de, rodar
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 LIMPO = html_caixa.TITULO_SEM_LINK
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
@@ -220,7 +223,7 @@ async def test_a_rota_continua_so_do_atendimento(db, cena, client, admin, auth_a
     auth_as(cena.dono)
     loja = await db.get(StoreInfo, cena.loja_oliveira_ml.id)
     loja.sales_team = 101
-    membro = await make_user()
+    membro = await make_user(permissions=CAIXA)
     membro.sales_teams = [101]
     await db.commit()
     auth_as(membro)

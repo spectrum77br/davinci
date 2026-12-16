@@ -210,7 +210,7 @@ async def test_acesso_o_mesmo_dos_emails(
     antes = await _consultas(db)
     for partes in ("historico", "laudo", "tudo"):  # antes do 409: não diz se há laudo
         assert await _recusa(client, caso.id, partes) == (403, "sem_acesso_emails")
-    monkeypatch.setattr(acesso, "pode_ver", lambda _u: False)
+    monkeypatch.setattr(acesso, "ve_garantia", lambda _u: False)
     assert await _recusa(client, caso.id) == (403, "forbidden")
     assert await _consultas(db) == antes
 

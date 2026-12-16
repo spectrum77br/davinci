@@ -46,6 +46,9 @@ from tests.test_mail_ponte import (
 )
 from tests.test_mail_ponte import cena as cena  # noqa: F401 — o mundo da ponte
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 URL = "/api/atendimento"
 EMAIL = f"{URL}/email"
 PEDIDO = "2000012345678901"
@@ -244,7 +247,7 @@ async def test_quem_nao_ve_nao_recebe_id_nem_numero(
             integration_id=cena.shopee.id,
         )
     )
-    membro = await make_user(role=UserRole.USER)
+    membro = await make_user(role=UserRole.USER, permissions=CAIXA)
     membro.sales_teams = [101]
     await db.commit()
     auth_as(membro)
@@ -255,7 +258,7 @@ async def test_quem_nao_ve_nao_recebe_id_nem_numero(
     r = await client.get(f"{URL}/conversas", params={"caixa": "email", "filtro": "todas"})
     assert r.status_code == 403, "a lista inteira (a aba E-mail) é só de admin"
     # Quem tem o ML (30/10/2026, as lojas por pessoa): vê o chat, os números e o id.
-    do_ml = await make_user(role=UserRole.USER)
+    do_ml = await make_user(role=UserRole.USER, permissions=CAIXA)
     await dar_lojas(db, do_ml, cena.ml)
     auth_as(do_ml)
     corpo = (await client.get(_venda(pack.id))).json()
@@ -263,13 +266,13 @@ async def test_quem_nao_ve_nao_recebe_id_nem_numero(
     assert await _abre_a_conversa(client, email.id)
     # Quem só lê, com as lojas, vê como na lista da aba E-mail.
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", OUTRO)
-    leitor = await make_user(role=UserRole.USER)
+    leitor = await make_user(role=UserRole.USER, permissions=CAIXA)
     await dar_todas_as_lojas(db, leitor)
     auth_as(leitor)
     corpo = (await client.get(_venda(pack.id))).json()
     assert corpo["total"] == 3 and corpo["aguardando"] == 1
     # Quem não vê o /atendimento: 403, nada.
-    monkeypatch.setattr("app.services.atendimento.acesso.pode_ver", lambda user: False)
+    monkeypatch.setattr("app.services.atendimento.acesso.ve_caixa", lambda user: False)
     r = await client.get(_venda(pack.id))
     assert r.status_code == 403
     assert str(email.id) not in r.text and '"total"' not in r.text

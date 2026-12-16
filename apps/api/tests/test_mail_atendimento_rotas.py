@@ -42,6 +42,9 @@ from tests.test_mail_ponte import (
 )
 from tests.test_mail_ponte import cena as cena  # noqa: F401 — o mundo da ponte
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 EMAIL = "/api/atendimento/email"
 OUTRO = "quem-mexe@davinci-test.com"
 
@@ -56,7 +59,7 @@ async def admin(cena, auth_as):
 async def quem_le(make_user, auth_as, monkeypatch):
     """Pessoa ativa do DaVinci, sem equipe: LÊ o /atendimento (não mexe)."""
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", OUTRO)
-    user = await make_user(role=UserRole.USER)
+    user = await make_user(role=UserRole.USER, permissions=CAIXA)
     auth_as(user)
     return user
 
@@ -210,7 +213,7 @@ async def test_equipe_de_outra_loja_nao_ve_o_email(db, cena, client, make_user, 
     outra = await _loja(db, cena.dono, "shopee", "zz99", None, "Outra")
     outra.sales_team = 101
     await db.commit()
-    user = await make_user(role=UserRole.USER)
+    user = await make_user(role=UserRole.USER, permissions=CAIXA)
     user.sales_teams = [101]
     await db.commit()
     auth_as(user)

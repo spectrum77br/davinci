@@ -58,6 +58,9 @@ from app.security.cipher import encrypt_json
 from app.services.atendimento import gravar, painel, troca, troca_oferta, troca_sugestoes
 from tests.lojas_da_pessoa import dar_lojas
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 URL = "/api/atendimento/ag-cancelamento"
 AGORA = datetime.now(UTC)
 
@@ -407,8 +410,10 @@ async def _duas_equipes(db, make_user, monkeypatch, _chaves):
         db, "300201", "sem_estoque", "Aguardando Cancelamento — saldo negativo: dg053.sp"
     )
     integ_outra, canal_outra, conversa_outra = await _outra_loja(db, dono, "SHPOUTRA")
-    londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
-    israel = await make_user(email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
+    londres = await make_user(
+        permissions=CAIXA, email=f"londres-{uuid4().hex[:6]}@davinci-test.com"
+    )
+    israel = await make_user(permissions=CAIXA, email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
     await dar_lojas(db, londres, conversa.integration_id)
     await dar_lojas(db, israel, integ_outra)
 
@@ -736,7 +741,7 @@ async def test_lista_nao_toma_a_avaliacao_como_chat_do_comprador(db, client, adm
 
 async def test_lista_mascara_a_margem_para_quem_nao_ve(db, client, make_user, auth_as):
     """Quem só lê e não vê a Margem: o motivo da Margem vira "em análise" (e conta assim)."""
-    u = await make_user(permissions={"atendimento": {"view": True}})
+    u = await make_user(permissions=CAIXA)
     auth_as(u)
     await _cenario(db, u)
     r = await client.get(URL)
@@ -816,7 +821,7 @@ async def test_lista_sem_o_custo_para_quem_nao_ve_a_margem(
 ):
     monkeypatch.setattr(rota, "SO_ADMIN", False)
     monkeypatch.setattr(_chaves, "atendimento_troca_sugestoes_ativa", True)
-    u = await make_user(permissions={"atendimento": {"view": True}})
+    u = await make_user(permissions=CAIXA)
     auth_as(u)
     await _cenario(db, u)
 

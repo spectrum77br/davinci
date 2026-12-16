@@ -58,10 +58,12 @@ from tests.lojas_da_pessoa import dar_lojas
 URL = "/api/atendimento"
 AGORA = datetime.now(UTC)
 DONO = "dono@davinci-test.com"
-TUDO = {"atendimento": {"view": True, "edit": True, "delete": True}}
+# M-959 (16/12/2026): as duas subabas que a virada marcou em todos os grupos.
+CAIXA = {"atendimento_caixa": {"view": True}, "atendimento_metricas": {"view": True}}
+TUDO = {"atendimento": {"view": True, "edit": True, "delete": True}, **CAIXA}
 # A aba E-mail para ver (28/10/2026): a permissão `atendimento_email`. Só o view
 # vale — com edit e delete marcados, quem só lê continua sem mexer em nada.
-ABA_EMAIL = {"atendimento_email": {"view": True, "edit": True, "delete": True}}
+ABA_EMAIL = {"atendimento_email": {"view": True, "edit": True, "delete": True}, **CAIXA}
 SO_LEITURA = "atendimento_so_leitura"
 
 
@@ -170,7 +172,7 @@ async def dono(make_user) -> User:
 @pytest.fixture
 async def leitor(make_user) -> User:
     """Pessoa ativa comum, sem permissão nenhuma e sem equipe: lê tudo, não mexe."""
-    return await make_user()
+    return await make_user(permissions=CAIXA)
 
 
 def _rotas_da_caixa() -> list[APIRoute]:
@@ -271,7 +273,7 @@ async def test_quem_so_le_le_tudo_e_nao_mexe_em_nada(client, make_user, auth_as,
         u = await make_user(role=UserRole.ADMIN)
     else:
         perms = {"comum_com_o_recurso_inteiro": TUDO, "comum_com_a_aba_email": ABA_EMAIL}
-        u = await make_user(permissions=perms.get(quem))
+        u = await make_user(permissions=perms.get(quem, CAIXA))
     auth_as(u)
     chamadas = _chamadas()
     assert chamadas
@@ -347,7 +349,8 @@ async def test_quem_esta_na_lista_mexe_como_antes(client, auth_as, dono):
 
 
 async def test_operador_de_estoque_e_inativo_nao_entram(client, db, make_user, auth_as):
-    operador = await make_user(permissions={"controle_estoque": {"view": True, "edit": True}})
+    estoque = {"controle_estoque": {"view": True, "edit": True}}
+    operador = await make_user(permissions={**estoque, **CAIXA})
     operador.stock_tags = ["ci"]
     await db.commit()
     auth_as(operador)
@@ -423,7 +426,9 @@ async def test_quem_so_le_ve_sugere_avalia_e_responde_mas_nao_configura(
 ):
     integ, canal = await _loja(db, dono, "kfa")
     conversa = await _conversa(db, integ, canal, "c1")
-    u = await make_user(role=UserRole.ADMIN if quem == "admin_fora_da_lista" else UserRole.USER)
+    u = await make_user(
+        role=UserRole.ADMIN if quem == "admin_fora_da_lista" else UserRole.USER, permissions=CAIXA
+    )
     await dar_lojas(db, u, integ)  # 30/10/2026: quem não é admin vê as lojas dele
     auth_as(u)
 
@@ -506,8 +511,8 @@ async def test_quem_so_le_nao_troca_a_nota_de_outra_pessoa(client, db, make_user
     do_dono = await _rascunho(db, conversa)
     # Uma pendente por conversa: a outra já foi respondida por fora (a do "IA × equipe").
     livre = await _rascunho(db, conversa, status="substituido")
-    leitor = await make_user()
-    outro_leitor = await make_user()
+    leitor = await make_user(permissions=CAIXA)
+    outro_leitor = await make_user(permissions=CAIXA)
     for quem in (leitor, outro_leitor):
         await dar_lojas(db, quem, integ)  # 30/10/2026: as lojas dele
 
@@ -571,8 +576,8 @@ async def test_quem_so_le_preenche_a_nota_da_linha_sem_nota(client, db, make_use
     integ, canal = await _loja(db, dono, "kfa")
     conversa = await _conversa(db, integ, canal, "c1")
     r = await _rascunho(db, conversa)
-    leitor = await make_user()
-    outro_leitor = await make_user()
+    leitor = await make_user(permissions=CAIXA)
+    outro_leitor = await make_user(permissions=CAIXA)
     for quem in (leitor, outro_leitor):
         await dar_lojas(db, quem, integ)  # 30/10/2026: as lojas dele
 
@@ -607,7 +612,7 @@ async def test_sugerir_sem_limite_para_quem_so_le(
     barram o "Sugerir"; o freio de gasto é o teto em dólar do agente."""
     integ, canal = await _loja(db, dono, "kfa")
     conversa = await _conversa(db, integ, canal, "c1")
-    leitor = await make_user()
+    leitor = await make_user(permissions=CAIXA)
     await dar_lojas(db, leitor, integ)  # 30/10/2026: as lojas dele
     monkeypatch.setattr(_fase_de_observacao, "atendimento_ia_teto_diario", 2)
     auth_as(leitor)
@@ -630,7 +635,7 @@ async def test_equipe_so_ve_as_proprias_lojas_em_todas_as_rotas(
     conv_b = await _conversa(db, integ_b, canal_b, "b1")
     rasc_b = await _rascunho(db, conv_b)
     await _dm(db)
-    membro = await make_user()  # sem permissão nenhuma: só a loja dele (30/10/2026)
+    membro = await make_user(permissions=CAIXA)  # sem outra permissão: só a loja dele (30/10/2026)
     await dar_lojas(db, membro, integ_a)
 
     # A faixa "lojas sem ler": uma linha de cada loja e uma sem integração (robô).
@@ -683,7 +688,7 @@ async def test_equipe_so_ve_as_proprias_lojas_em_todas_as_rotas(
     assert (await client.get(f"{URL}/conversas/{conv_a.id}/abas")).status_code == 200
 
     # Sem loja nenhuma (30/10/2026, as lojas por pessoa): nada. O admin vê tudo.
-    sem_loja = await make_user()
+    sem_loja = await make_user(permissions=CAIXA)
     auth_as(sem_loja)
     assert (await client.get(f"{URL}/conversas")).json()["itens"] == []
     auth_as(dono)
@@ -710,7 +715,7 @@ async def test_me_diz_quem_ve_e_quem_mexe(client, db, make_user, auth_as, dono):
 
     so_leem = (
         await make_user(role=UserRole.ADMIN),
-        await make_user(),
+        await make_user(permissions=CAIXA),
         await make_user(permissions=TUDO),
     )
     for u in so_leem:

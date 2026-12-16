@@ -73,7 +73,8 @@ MENU = (
     "1 - Previsão de entrega / envio\n6 - Falar com Atendente"
 )
 SN = "251005ABCDEFGH"
-PODE_TUDO = {"atendimento": {"view": True, "edit": True}}
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+PODE_TUDO = {"atendimento": {"view": True, "edit": True}, "atendimento_caixa": {"view": True}}
 
 
 # ── falsos ────────────────────────────────────────────────────────────────

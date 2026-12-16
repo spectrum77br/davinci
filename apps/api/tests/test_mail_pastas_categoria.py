@@ -59,6 +59,9 @@ from tests.test_mail_ponte import (
     rodar,
 )
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 EMAIL = "/api/atendimento/email"
 ML = "nao-responder@mercadolivre.com.br"
 
@@ -565,7 +568,7 @@ async def test_informativos_so_para_quem_mexe(db, cena, client, auth_as, make_us
     from app.config import get_settings
 
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", "outra@davinci-test.com")
-    auth_as(await make_user(role=UserRole.USER))
+    auth_as(await make_user(role=UserRole.USER, permissions=CAIXA))
     r = await client.get(f"{EMAIL}/informativos")
     assert r.status_code == 403
     assert r.json()["detail"]["code"] == "atendimento_so_quem_mexe"
@@ -930,7 +933,7 @@ async def test_patch_categoria_recusas(db, cena, client, auth_as, make_user):
     )
     assert (coisas.plataforma_manual, coisas.categoria) == ("ml", "venda")
     # Só admin.
-    auth_as(await make_user(role=UserRole.USER))
+    auth_as(await make_user(role=UserRole.USER, permissions=CAIXA))
     assert (await patch("vendas ml", categoria="venda")).status_code == 403
 
 

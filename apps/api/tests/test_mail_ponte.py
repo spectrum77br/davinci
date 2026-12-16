@@ -60,6 +60,9 @@ from app.services import mail_central
 from app.services.atendimento.constantes import CHAVE_VEZ_DA_LOJA
 from app.services.mail_atendimento import ponte
 
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 AGORA = datetime.now(UTC)
 GERAL = "geral@tuta.com"
 GOSLIN = "goslin@tuta.com"
@@ -1792,7 +1795,7 @@ async def test_cetico_2_caixa_de_site_nunca_mostra_o_segredo(
     vistos = [msg.texto, json.dumps(msg.payload, ensure_ascii=False), json.dumps(conv.dados)]
     # Quem só LÊ (sem equipe) pelas rotas da conversa e dos cartões.
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", "quem-mexe@davinci-test.com")
-    leitor = await make_user(role=UserRole.USER)
+    leitor = await make_user(role=UserRole.USER, permissions=CAIXA)
     auth_as(leitor)
     for rota in (
         f"/api/atendimento/conversas/{m.conversa_id}",

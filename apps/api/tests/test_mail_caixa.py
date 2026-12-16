@@ -45,6 +45,9 @@ from tests.test_mail_ponte import (
 )
 from tests.test_mail_ponte import cena as cena  # noqa: F401 — o mundo da ponte
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 URL = "/api/mail/mailboxes"
 # Antes do corte da ponte (`ponte_desde` = ontem): a ponte nunca olha.
 ANTIGO = AGORA - timedelta(days=3)
@@ -80,7 +83,7 @@ async def _contar(db, modelo) -> int:
 async def test_so_admin_ve_pastas_e_lista_mesmo_com_dono_legado(
     db, cena, client, make_user, auth_as
 ):
-    dona = await make_user(role=UserRole.USER)
+    dona = await make_user(role=UserRole.USER, permissions=CAIXA)
     caixa = _caixa(dona, "Da Dona — Tuta", "dona@tuta.com", [], "token-da-dona-0123456789abc")
     db.add(caixa)
     await db.commit()
@@ -96,7 +99,7 @@ async def test_so_admin_ve_pastas_e_lista_mesmo_com_dono_legado(
     assert (await _pastas(client, caixa))["pastas"][0]["total"] == 1
     assert len((await _lista(client, caixa))["itens"]) == 1
 
-    outra = await make_user(role=UserRole.USER)
+    outra = await make_user(role=UserRole.USER, permissions=CAIXA)
     auth_as(outra)
     for rota in ("pastas", "lista"):
         r = await client.get(f"{URL}/{caixa.id}/{rota}")

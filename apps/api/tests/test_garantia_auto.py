@@ -530,7 +530,7 @@ async def test_quem_nao_le_o_atendimento_so_ve_restrito_se_ha_conversa(
 ):
     from app.services.atendimento import acesso
 
-    monkeypatch.setattr(acesso, "pode_ver", lambda _u: False)
+    monkeypatch.setattr(acesso, "ve_caixa", lambda _u: False)
     auth_as(await make_user(role=UserRole.ADMIN))
     await _pedido(db)
     await _nf(db)

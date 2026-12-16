@@ -58,6 +58,9 @@ from tests.test_mail_ponte import (
 )
 from tests.test_mail_ponte import cena as cena  # noqa: F401 — o mundo da ponte
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 _ALEMBIC = Path(__file__).resolve().parents[1] / "alembic"
 _spec = importlib.util.spec_from_file_location(
     "m0391", _ALEMBIC / "versions" / "0391_email_fora_do_chat.py"
@@ -82,7 +85,7 @@ async def quem_le(make_user, auth_as, monkeypatch, request, db):
     """Pessoa ativa do DaVinci, não admin: LÊ o /atendimento (não mexe). Desde
     30/10/2026 (as lojas por pessoa) com TODAS as lojas do cenário (`cena`)."""
     monkeypatch.setattr(get_settings(), "atendimento_usuarios", OUTRO)
-    user = await make_user(role=UserRole.USER)
+    user = await make_user(role=UserRole.USER, permissions=CAIXA)
     if "cena" in request.fixturenames:
         request.getfixturevalue("cena")
         await dar_todas_as_lojas(db, user)
@@ -510,7 +513,7 @@ async def test_caixas_sem_conversa_para_quem_nao_ve_o_atendimento(
     db, cena, client, auth_as, monkeypatch
 ):
     m = await _mundo(db, cena)
-    monkeypatch.setattr("app.services.atendimento.acesso.pode_ver", lambda user: False)
+    monkeypatch.setattr("app.services.atendimento.acesso.ve_caixa", lambda user: False)
     auth_as(cena.dono)
     r = await client.get(f"/api/mail/mailboxes/{cena.geral.id}/lista")
     assert r.status_code == 200, r.text

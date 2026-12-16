@@ -41,6 +41,9 @@ from app.services.atendimento.constantes import (
     TIPO_NOTA,
 )
 
+# M-959: a Caixa do Atendimento pelo grupo.
+CAIXA = {"atendimento_caixa": {"view": True}}
+
 URL = "/api/atendimento"
 SELLER = 999000111
 CLAIM = "5601757827"
@@ -370,7 +373,7 @@ async def test_fora_do_escopo_da_equipe_e_404(db, client, make_user, auth_as, mo
         return TeamScope(unrestricted=False, integration_ids=set(ids), email_user=user)
 
     monkeypatch.setattr(rota_atendimento, "escopo_do_atendimento", escopo)
-    vendedora = await make_user(role=UserRole.USER)
+    vendedora = await make_user(role=UserRole.USER, permissions=CAIXA)
     auth_as(vendedora)
     r = await client.get(_rota(alheia))
     assert r.status_code == 404

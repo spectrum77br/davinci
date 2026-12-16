@@ -60,8 +60,10 @@ from tests.test_mail_responder import _jobs, _ligar_envio, _responder
 pytestmark = pytest.mark.lojas_por_pessoa
 
 EMAIL = f"{URL}/email"
-VE = {"atendimento_sites": {"view": True, "edit": False, "delete": False}}
-RESPONDE = {"atendimento_sites": {"view": True, "edit": True, "delete": False}}
+# M-959 (16/12/2026): a Caixa do Atendimento pelo grupo; os sites são um pedaço dela.
+CAIXA = {"atendimento_caixa": {"view": True}}
+VE = {**CAIXA, "atendimento_sites": {"view": True, "edit": False, "delete": False}}
+RESPONDE = {**CAIXA, "atendimento_sites": {"view": True, "edit": True, "delete": False}}
 # A lista /conversas?caixa=email pede a aba E-mail. Desde a M-732 (10/12/2026) a aba é só de
 # administrador: a concessão antiga não abre mais a lista (os testes abaixo conferem o 403).
 ABA = {"atendimento_email_aba": {"view": True}}
@@ -69,7 +71,7 @@ ABA = {"atendimento_email_aba": {"view": True}}
 
 async def _pessoa(db, make_user, cena, permissoes: dict | None) -> User:
     """Um vendedor (não admin) com uma loja do cenário — e a permissão dos sites, se vier."""
-    u = await make_user(role=UserRole.USER, permissions=permissoes or {})
+    u = await make_user(role=UserRole.USER, permissions=permissoes or CAIXA)
     await dar_lojas(db, u, cena.ml)
     return u
 
