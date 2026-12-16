@@ -123,8 +123,6 @@ for (const [rel, ancora, esperado] of [
   ['pages/pricing/[tab].vue', 'const DEPARTMENTS_FALLBACK', ORDEM],
   ['pages/importacao.vue', 'const CATEGORIAS =', ORDEM],
   ['pages/produtos.vue', 'const DEPARTAMENTOS:', ORDEM],
-  ['pages/store-info.vue', 'const DEPARTMENTS =', ORDEM],
-  ['pages/store-info.vue', 'const TIPO_OPTIONS:', ORDEM],
 ]) assert.deepEqual(categoriasDoBloco(rel, ancora), esperado, `${rel}: ${ancora}`)
 
 // Quem recebe a lista de fora ordena pela lista única.
@@ -135,8 +133,12 @@ for (const [rel, ancora, esperado] of [
   assert.match(pricing, /\.sort\(\(a, b\) => a\.name\.localeCompare\(b\.name, 'pt-BR'\)\)/)
   const lojas = ler('pages/store-info.vue')
   assert.match(lojas, /const DEPT_ORDER = \[\.\.\.ORDEM_CATEGORIAS, 'catalogo', 'shein'\]/, 'Lojas: faturador por tipo')
-  assert.match(lojas, /v-for="d in tiposEmOrdem\(row\)"/, 'Lojas: os tipos do cartão')
-  assert.match(lojas, /v-for="d in tiposEmOrdem\(row\)\.filter/, 'Lojas: as etiquetas da coluna Tipo')
+  // M-980 (16/12/2026): a coluna Tipo virou "Centro de custo": a ordem é a da lista do cadastro (GET
+  // /api/pricing/store-info-centros: Celular, Eletro, Mala e os novos de A a Z, como o servidor ordena
+  // pela lista única); sem ela, a reserva é a lista única. O que não está na lista vem depois, pela DEPT_ORDER.
+  assert.match(lojas, /const CENTROS_RESERVA: CentroDaConta\[\] = ORDEM_CATEGORIAS\.map\(/, 'Lojas: a reserva pela lista única')
+  assert.match(lojas, /v-for="c in centrosDaConta\(row\)"/, 'Lojas: os centros do cartão')
+  assert.match(lojas, /const posicao = \(d: string\) => \(DEPT_ORDER\.includes\(d\)/, 'Lojas: o resto pela DEPT_ORDER')
   // Faturamento (M-22, 24/11/2026): o select Tipo saiu; os chips da coluna Tipo
   // e as Pendências (as três categorias) vêm da lista única.
   const fat = ler('components/FaturamentoPainel.vue')

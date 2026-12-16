@@ -113,8 +113,11 @@ async function run() {
   const s = user.state, row = s.items[0]
   // M-23 (23/11/2026): os tipos da loja e as caixinhas do Tipo em ordem
   // alfabética (Celular, Eletro, Mala); Catálogo/Shein, que não são categoria, depois.
-  assert.deepEqual(s.tiposEmOrdem({ departments: ['catalogo', 'mala', 'celular', 'eletro', 'shein'] }),
+  // M-980 (16/12/2026): a coluna é "Centro de custo", com os nomes do cadastro (aqui a
+  // reserva de lib/categorias: a API falsa não manda a lista).
+  assert.deepEqual(s.centrosDaConta({ departments: ['catalogo', 'mala', 'celular', 'eletro', 'shein'] }).map((c) => c.slug),
     ['celular', 'eletro', 'mala', 'catalogo', 'shein'])
+  assert.equal(s.textoCentros({ departments: ['catalogo', 'mala', 'celular', 'eletro', 'shein'] }), 'Celular, Eletro, Mala, Catálogo, Shein')
   assert.deepEqual(s.tipoOpcoes({ departments: [] }).map((o) => o.label), ['Celular', 'Eletro', 'Mala'])
   assert.deepEqual(s.fatTipos({ departments: ['mala', 'eletro', 'celular'] }), ['celular', 'eletro', 'mala'])
   assert.equal(s.canEdit, false)
@@ -179,7 +182,7 @@ async function run() {
   s.openRestRowId = row.id; s.openHorRowId = row.id
   s.tipoPopoverFor = row.id; s.fatPopoverFor = row.id
   let html = await user.render()
-  assert.doesNotMatch(html, /Nova conta|Incluir|Editar na tabela|Arquivar|Ativar conta|Excluir|Desvincular|Vincular departamentos|adicionar regra|clique em qualquer célula para editar/)
+  assert.doesNotMatch(html, /Nova conta|Incluir|Editar na tabela|Arquivar|Ativar conta|Excluir|Desvincular|Vincular departamentos|Escolher o centro de custo|adicionar regra|clique em qualquer célula para editar/)
   assert.doesNotMatch(html, /type="checkbox"|type="time"|id="new-store-account"|ring-2 ring-blue-500 ring-inset bg-background/)
   assert.match(html, /Mostrar senha|Ocultar senha/)
   assert.match(html, /Copiar senha|Copiada/)
