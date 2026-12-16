@@ -23,7 +23,7 @@ from app.models import Integration, IntegrationPlatform, StoreInfo, UserRole
 from app.models.equipe import Equipe
 from app.services import estoque_movimentacao, pedidos_consulta
 from tests.conftest import TEST_SCHEMA
-from tests.test_pedidos_consulta import MALAS, PI, erp, exemplo, numeros
+from tests.test_pedidos_consulta import MALAS, PI, erp, exemplo, numeros  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
 
