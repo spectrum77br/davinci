@@ -61,7 +61,7 @@ from app.services import pedido_armazem
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.logistica_rules import _ML_PLATAFORMAS
 from app.services.quem_fez import nome_do_usuario
-from app.services.sku_tags import classify_sku_tag, z_do_centro
+from app.services.sku_tags import na_cerca, z_do_centro
 
 logger = structlog.get_logger()
 
@@ -484,10 +484,11 @@ async def montar(
         # Mesma cerca de tag da listagem: quem só enxerga a própria operação
         # não abre chamado de pedido de outro time só por saber o número.
         if tags is not None and not any(
-            classify_sku_tag(
-                pedido_armazem.codigo_de_saida(escolhas, i.bling_id, i.item_codigo), do_centro
+            na_cerca(
+                pedido_armazem.codigo_de_saida(escolhas, i.bling_id, i.item_codigo),
+                tags,
+                do_centro,
             )
-            in tags
             for i in rows
         ):
             excluidos.append(Excluido(numero, None, "fora_da_sua_tag", "pedido de outra operação"))

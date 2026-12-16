@@ -238,7 +238,7 @@ async def test_batch_service_records_progress_and_reports_to_the_sino(
     )
     assert alerta.escopo == ESCOPO_ADM and alerta.user_id is None
     assert alerta.title.startswith("Relatório de envio de preços em lote")
-    assert "Enviados: 1" in alerta.message and user_full.email in alerta.message
+    assert "Enviados: 1" in alerta.message and user_full.email not in alerta.message
     assert "<b>" not in alerta.message and "<code>" not in alerta.message
 
 

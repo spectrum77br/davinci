@@ -55,6 +55,7 @@ from app.services.equipes import chave_da_equipe, equipes_do_cadastro
 from app.services.excluir_varios import LoteIn, id_inteiro, ids_sem_repetir, responder_lote
 from app.services.pedido_transicoes import chave_az
 from app.services.plataformas import nome_da_plataforma, plataformas_do_cadastro
+from app.services.quem_fez import nome_ou_traco
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/equipes", tags=["cadastros"])
@@ -150,14 +151,14 @@ async def cadastro(_admin: Admin, session: Sessao) -> list[dict[str, Any]]:
             {"conta": conta or "", "plataforma": nome_da_plataforma(plataforma, plataformas)}
         )
     usuarios: dict[int, list[str]] = {}
-    for numero, nome, email in (
+    for numero, nome in (
         await session.execute(
-            select(User.commercial_team, User.name, User.email).where(
+            select(User.commercial_team, User.name).where(
                 User.commercial_team.is_not(None), _pessoa_da_equipe()
             )
         )
     ).all():
-        usuarios.setdefault(numero, []).append((nome or "").strip() or email)
+        usuarios.setdefault(numero, []).append(nome_ou_traco(nome))
     return [
         {
             **_saida(e),

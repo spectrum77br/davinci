@@ -448,6 +448,39 @@ def _soma_dos_pedidos(pedidos: list[Row]) -> Decimal:
     return sum((centavos(v) for v in por_loja.values()), ZERO)
 
 
+async def _conferir_loja_de_outra_equipe(
+    session: AsyncSession, e: Equipe, mes: date, pedidos: list[Row]
+) -> None:
+    """A loja que trocou de equipe leva os pedidos junto: o que já entrou na comissão deste mês de
+    outra equipe não é pago de novo."""
+    p, c = ComissaoPagamentoPedido, ComissaoPagamento
+    dela = {(r.loja, r.bling_id) for r in pedidos}
+    if not dela:
+        return
+    ja = await session.execute(
+        select(p.loja, p.bling_id, Equipe.nome, StoreInfo.account_name)
+        .join(c, c.id == p.pagamento_id)
+        .join(Equipe, Equipe.id == c.equipe_id)
+        .outerjoin(StoreInfo, StoreInfo.id == p.loja)
+        .where(
+            c.competencia == mes,
+            c.equipe_id != e.id,
+            c.financeiro_conta_id.is_not(None),
+            p.loja.in_({loja for loja, _ in dela}),
+        )
+        .order_by(StoreInfo.account_name, p.bling_id)
+    )
+    for loja, bling_id, outra, conta in ja.all():
+        if (loja, bling_id) in dela:
+            raise recusa(
+                "loja_de_outra_equipe",
+                f"As vendas de {mes_curto(mes)} da conta {conta} já entraram na comissão da"
+                f" {outra}. Para lançar com a {e.nome}, exclua primeiro a conta da {outra} em"
+                " Financeiro › Contas.",
+                equipe=e.id,
+            )
+
+
 async def _conferir_estorno_de_depois(session: AsyncSession, p: ComissaoPagamento) -> None:
     """Relançar um mês cujo estorno já foi descontado 3 meses depois cobraria a equipe duas vezes:
     os pedidos que caíram já saíram do faturamento de agora."""
@@ -577,6 +610,7 @@ async def lancar(
         # Um pedido mudou entre a conta e a lista: a foto tem de ser a do valor lançado.
         if (_soma_dos_pedidos(dela), len(dela)) != (x.soma.faturamento, x.soma.pedidos):
             raise _mudou(e.nome, valores[e.id], e.id)
+        await _conferir_loja_de_outra_equipe(session, e, mes, dela)
         foto = await _gravar_foto(session, x, mes, dela, admin.id)
         conta = await financeiro_lancar.criar_conta_pagar(
             session,

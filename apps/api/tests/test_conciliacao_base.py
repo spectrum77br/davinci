@@ -2434,18 +2434,18 @@ async def test_fechar_dias_prontos_so_fecha_dia_100_por_cento(db, make_user):
     loja, _integ = await _loja(db, make_user)
     movs = await _dia_de_exemplo(db, loja)
     # 13/10 tem uma linha sem dono: fica aberto
-    r = await fechar_dias_prontos(db, loja)
+    r = await fechar_dias_prontos(db, loja, maximo_dias=3650)
     assert r["fechados"] == [] and "2026-10-13" in r["abertos"]
     # deu destino à linha: o robô fecha
     movs["pendente"].classificacao = "ajuste"
     await db.commit()
-    r = await fechar_dias_prontos(db, loja)
+    r = await fechar_dias_prontos(db, loja, maximo_dias=3650)
     assert r["fechados"] == ["2026-10-13"]
     dia = (await db.execute(select(ConciliacaoDia))).scalar_one()
     assert dia.fechado_por == "robô" and dia.pendentes == 0 and dia.linhas == 5
     assert dia.saldo_informado == Decimal("200.46")
     # já fechado: não mexe de novo
-    r = await fechar_dias_prontos(db, loja)
+    r = await fechar_dias_prontos(db, loja, maximo_dias=3650)
     assert r["fechados"] == [] and "2026-10-13" not in r["abertos"]
 
 
@@ -3025,11 +3025,11 @@ async def test_fechar_dia_so_ate_ontem_saldo_diferente_exige_motivo_e_reaberto_a
     # …e o robô não refecha, mesmo com tudo casado e batendo
     ultima.saldo_apos = saldo_final
     await db.commit()
-    saida = await fechar_dias_prontos(db, loja)
+    saida = await fechar_dias_prontos(db, loja, maximo_dias=3650)
     assert "2026-10-13" in saida["reabertos_a_mao"] and "2026-10-13" not in saida["fechados"]
     r = await client.get("/api/conciliacao/resumo", params={"dia": "2026-10-13"})
     linha = r.json()["lojas"][0]
-    assert "dia reaberto por " + quem.email + ": conferir de novo" in linha["problemas_dia"]
+    assert "dia reaberto por —: conferir de novo" in linha["problemas_dia"]
     # a pessoa fecha: o rastro sai e o robô volta a cuidar do dia
     r = await client.post("/api/conciliacao/dias/2026-10-13/fechar", params={"loja": "jlas2"})
     assert r.status_code == 200 and r.json()["fechado"]["motivo"] is None

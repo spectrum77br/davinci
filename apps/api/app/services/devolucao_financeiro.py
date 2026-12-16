@@ -236,7 +236,7 @@ async def na_cerca(session: AsyncSession, user: User, pedidos: dict[Chave, Pedid
     entre anos, e o pedido de um ano não abre o de outro."""
     from app.routers.estoque import _lojas_da_equipe, _na_equipe, _tags_pedidos
     from app.services import pedido_armazem
-    from app.services.sku_tags import classify_sku_tag, z_do_centro
+    from app.services.sku_tags import na_cerca, z_do_centro
 
     if user.role == UserRole.ADMIN or erp_acesso.liberado(user) or not pedidos:
         return set(pedidos)
@@ -257,7 +257,7 @@ async def na_cerca(session: AsyncSession, user: User, pedidos: dict[Chave, Pedid
             .distinct()
         )
         centros = await z_do_centro(session)
-        dentro = {b for b, sku in itens.all() if classify_sku_tag(sku, centros) in tags}
+        dentro = {b for b, sku in itens.all() if na_cerca(sku, tags, centros)}
     return {chave for chave in pedidos if chave[1] in dentro}
 
 

@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import BlingOrder
 from app.services import pedido_armazem
 from app.services.bling_situacoes import SITUACAO_EM_ABERTO, SITUACOES_ENVIADO_ETIQUETA_STR
-from app.services.sku_tags import classify_sku_tag, z_do_centro
+from app.services.sku_tags import tags_da_cerca, z_do_centro
 
 BRT = ZoneInfo("America/Sao_Paulo")
 # Ainda não saiu: Em aberto (6) e a etiqueta pronta (21; 83965 é a de antes). O mesmo conjunto de
@@ -54,15 +54,16 @@ class Pedido:
     situacao: str
     # O dia do Corte em Brasília (None = sem Corte).
     dia: date | None
-    # (loja, tag de estoque) de cada item: é por eles que a cerca da pessoa decide.
-    itens: tuple[tuple[str | None, str | None], ...]
+    # (loja, tags do código) de cada item: é por eles que a cerca da pessoa decide (M-949: o código
+    # pode ter duas, ex. a mala `b0xx.dv`).
+    itens: tuple[tuple[str | None, frozenset[str]], ...]
 
     def na_cerca(self, tags: list[str] | None, lojas: set[str] | None) -> bool:
         """A regra de routers/estoque._pedidos_na_cerca: ALGUM item de loja da equipe (None = sem
         cerca de equipe) e de tag da pessoa (None = todas)."""
         return any(
-            (lojas is None or loja in lojas) and (tags is None or tag in tags)
-            for loja, tag in self.itens
+            (lojas is None or loja in lojas) and (tags is None or not do_item.isdisjoint(tags))
+            for loja, do_item in self.itens
         )
 
 
@@ -137,7 +138,8 @@ async def ler(session: AsyncSession, agora: datetime) -> Leitura:
                 situacao=situacao,
                 dia=dia_de_brasilia(p["prazo"]) if p["prazo"] is not None else None,
                 itens=tuple(
-                    (loja, classify_sku_tag(codigo, do_centro)) for loja, codigo in p["itens"]
+                    (loja, frozenset(tags_da_cerca(codigo, do_centro)))
+                    for loja, codigo in p["itens"]
                 ),
             )
         )
