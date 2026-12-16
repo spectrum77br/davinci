@@ -116,6 +116,16 @@ Custo do Estoque › Produtos:
   o custo que a linha tem (na que nasce, o da cópia `products`);
 - o Bling não regrava mais o custo da Compras (saíram o repasse do cron diário,
   product_cost_sync, e o do envio do produto, sync_orchestrator): senão os dois se desfaziam.
+
+M-969 (16/12/2026), pedido do dono: "porque nao esta aparecendo o modelo dos purificador?". O
+Estoque › Incluir (M-741) grava no ERP e no `produto_regras`, nunca na cópia `products`: o produto
+novo ficava na Compras sem Produto modelo, centro e cor, e a linha dele não nascia. Agora o código
+que está no cadastro do ERP e NÃO está na cópia também entra na vista (`so_no_cadastro`, pela mesma
+leitura do CSV da M-615), se é simples e ativo lá (`simples_no_cadastro`): nome, custo e categoria
+do cadastro, sem id do Bling, e os `dados` da mesma `produto_regras.lista`. Tudo o que vale para os
+da cópia (a linha que nasce, o Compras, o excluído que sai) vale para ele. O código que está na
+cópia, em qualquer situação, continua só por ela. Cadastro não lido: como antes. Nada é gravado na
+cópia nem vai ao Bling, e a coluna Estoque (services/pricing/estoque_linha) não muda.
 """
 
 from __future__ import annotations
@@ -127,6 +137,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -153,6 +164,9 @@ from app.services import produto_regras as pregras
 from app.services.pricing.estoque_linha import produto_ativo, produto_simples
 from app.services.sku_tag_envio import tag_do_sku, tags_de_envio
 
+if TYPE_CHECKING:  # o linhas_do_cadastro_leitura importa este módulo
+    from app.services.pricing.linhas_do_cadastro_leitura import ProdutoErp
+
 logger = structlog.get_logger()
 
 # Categoria da Importação → nome do Centro de custo do departamento (Cadastros › Centro de custo).
@@ -172,6 +186,8 @@ _SITUACAO_EXCLUIDO = "E"
 # quanto a leitura dele pode esperar (a tela relê a cada 60 s; passou disso, fica como antes).
 SITUACAO_EXCLUIDO_ERP = "deleted"
 TIMEOUT_SITUACAO_ERP = 15.0
+# M-969: o Formato do produto simples no cadastro do ERP (os outros: "kit" = Composto, "service").
+TIPO_SIMPLES_ERP = "simple"
 # M-615 item 6: o que a prévia da lixeira diz que acontece com a linha da Compras.
 EFEITO_SAI = "Sai da tabela"
 EFEITO_LOTE = "Continua até o lote fechar"
@@ -539,6 +555,26 @@ def custos_do_erp(cadastro: Sequence | None) -> dict[str, Decimal] | None:
     return custos
 
 
+def so_no_cadastro(cadastro: Sequence | None, copia: Iterable[str | None]) -> dict[str, ProdutoErp]:
+    """M-969 (PURA): {código (minúsculo, sem espaços em volta): o produto} dos códigos do cadastro
+    do ERP que não estão na cópia `products` (`copia`: os códigos dela, em qualquer situação), sem
+    os excluídos. Código em mais de um registro: o primeiro, como em `nomes_do_erp` e
+    `custos_do_erp`. Sem o cadastro (None: a leitura falhou): nenhum, como antes."""
+    na_copia = {str(c or "").strip().lower() for c in copia}
+    fora: dict[str, ProdutoErp] = {}
+    for p in cadastro or ():
+        chave = str(p.sku or "").strip().lower()
+        if chave and chave not in na_copia and p.situacao != SITUACAO_EXCLUIDO_ERP:
+            fora.setdefault(chave, p)
+    return fora
+
+
+def simples_no_cadastro(p: ProdutoErp) -> bool:
+    """M-969 (PURA): as regras do simples ativo (`produto_simples` e `produto_ativo`) num produto do
+    cadastro do ERP: Formato Simples (não é Composto nem Serviço), sem "+" e ativo."""
+    return p.tipo == TIPO_SIMPLES_ERP and p.ativo and produto_simples(p.sku, None)
+
+
 async def cores_do_cadastro(session: AsyncSession) -> dict[str, str] | None:
     """M-673: {sku_base: nome da Cor} de todos os produtos com Cor no cadastro — a mesma conta da
     `produto_regras.lista` (`produto_regras.cor_id` → o nome em Cadastros), numa consulta só para a
@@ -619,6 +655,7 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
     )
     # 11/12/2026: e o Custo de cada código (`custos_do_erp`), o que a linha da Compras segue.
     custos_erp = custos_do_erp(cadastro)
+    nomes_erp = nomes_do_erp(cadastro)
     existentes: set[str] = set()
     excluidos: set[str] = set()
     bases: dict[str, BaseEstoque] = {}
@@ -642,11 +679,24 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
             atual = simples.get(chave)
             if atual is None or r.updated_at > atual.updated_at:
                 simples[chave] = r
+    # M-969: e os que o cadastro do ERP tem e a cópia não (o Estoque › Incluir não grava nela).
+    simples_erp: dict[str, ProdutoErp] = {}
+    for chave, p in so_no_cadastro(cadastro, (r.sku for r in linhas)).items():
+        # Está no Estoque, mesmo inativo: a linha da Compras com este código não é trocada (item 5).
+        existentes.add(chave)
+        if simples_no_cadastro(p):
+            simples_erp[chave] = p
+            base = pregras.sku_base(p.sku, tags)
+            bases.setdefault(base, BaseEstoque(base))
 
     indice = await ler_indice_de_linhas(session)
     itens = [
         pregras.ItemLista(r.sku.strip(), linha_do_codigo(indice, r.sku), _vazio(r.categoria))
         for r in simples.values()
+    ]
+    itens += [
+        pregras.ItemLista(p.sku.strip(), linha_do_codigo(indice, p.sku), _vazio(p.categoria))
+        for p in simples_erp.values()
     ]
     dados: dict[str, dict] = {}
     lida = True
@@ -684,18 +734,27 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
     compras = frozenset(ligados - await pcv.kits(session, ligados)) if ligados else frozenset()
     for base_estoque in bases.values():
         base_estoque.compras = base_estoque.base in compras
-    for chave in sorted(simples):
-        r = simples[chave]
+    produtos: dict[str, ProdutoEstoque] = {}
+    for chave, r in simples.items():
         sku = r.sku.strip()
-        bases[pregras.sku_base(sku, tags)].simples.append(
-            ProdutoEstoque(
-                sku=sku,
-                nome=(r.name or "").strip(),
-                custo=_custo((custos_erp or {}).get(chave), r.bling_cost_price, r.cost_price),
-                dados=dados.get(sku),
-                bling_id=int(r.bling_product_id) if r.bling_product_id is not None else None,
-            )
+        produtos[chave] = ProdutoEstoque(
+            sku=sku,
+            nome=(r.name or "").strip(),
+            custo=_custo((custos_erp or {}).get(chave), r.bling_cost_price, r.cost_price),
+            dados=dados.get(sku),
+            bling_id=int(r.bling_product_id) if r.bling_product_id is not None else None,
         )
+    for chave, p in simples_erp.items():  # M-969: nome e custo do cadastro, sem id do Bling
+        sku = p.sku.strip()
+        produtos[chave] = ProdutoEstoque(
+            sku=sku,
+            nome=(nomes_erp or {}).get(chave, "").strip(),
+            custo=_custo((custos_erp or {}).get(chave), None, None),
+            dados=dados.get(sku),
+        )
+    for chave in sorted(produtos):
+        produto = produtos[chave]
+        bases[pregras.sku_base(produto.sku, tags)].simples.append(produto)
     return VistaEstoque(
         tags,
         bases,
@@ -705,7 +764,7 @@ async def _montar_vista(session: AsyncSession) -> VistaEstoque:
         excluidos=frozenset(excluidos - existentes),
         compras=compras,
         numeros_excluidos=numeros_excluidos,
-        nomes_erp=nomes_do_erp(cadastro),
+        nomes_erp=nomes_erp,
         cores=await cores_do_cadastro(session),
         custos_erp=custos_erp,
     )
