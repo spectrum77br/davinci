@@ -18,7 +18,9 @@ O que é só da pessoa vai junto (`LEVA_JUNTO`: grupos, preferências, trava da 
 Histórico, conector do Claude, rascunhos e pastas do e-mail, Threema, alertas, aprovador de
 mudanças, prévias do Organizar, lojas do Atendimento); chave SET NULL vira NULL; o Histórico
 continua com o `ator_nome`. Ela também sai dos leitores das caixas de e-mail (uma lista em JSON,
-sem chave). Depois de apagada, o nome fica livre.
+sem chave). Depois de apagada, o nome fica livre. O id, as chaves (e-mail, open_id) e o nome vão
+para `usuarios_excluidos` (0678): o ERP e o DaVinci mostram o nome de quem lançou pela chave
+guardada, e sem isso viraria "—".
 
 A linha 'D' de `users` no Histórico (a única com o nome de quem saiu) é garantida: no lote, as
 linhas de quem saiu antes podem gastar o teto do gatilho (200 por pedido), e ela é gravada à mão
@@ -42,7 +44,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import HistoricoAlteracao, MailMailboxSettings, User, UserRole
-from app.models.user import LOGIN_DE_GERENTE
+from app.models.user import LOGIN_DE_GERENTE, UsuarioExcluido
 
 logger = structlog.get_logger()
 
@@ -146,6 +148,7 @@ MSG_ADMIN = "É administrador: não sai."
 MSG_SISTEMA = "É usuário do sistema: não sai."
 MSG_GERENTE = "É um gerente do OpenBot (a IA): não sai por aqui."
 MSG_MUDOU = "Ganhou dados novos agora há pouco: confira de novo."
+MSG_SEM_0678 = "Falta rodar a atualização do banco (0678): tente de novo daqui a pouco."
 PODE = "pode excluir"
 
 
@@ -285,8 +288,18 @@ async def apagar(session: AsyncSession, admin_id: UUID, user_id: UUID) -> str:
         ),
         {"id": str(user_id)},
     )
+    if not await _tem_tabela(session, UsuarioExcluido):
+        # O código novo subiu antes da 0678: sem onde guardar o nome, ninguém sai.
+        raise _recusa("falta_migracao", MSG_SEM_0678)
     try:
         async with session.begin_nested():
+            await session.execute(
+                text(
+                    f"INSERT INTO {_tabela(UsuarioExcluido)} (id, open_id, email, nome)"
+                    " VALUES (:id, :open_id, :email, :nome) ON CONFLICT (id) DO NOTHING"
+                ),
+                {"id": u.id, "open_id": u.open_id, "email": u.email, "nome": u.name},
+            )
             await session.execute(
                 delete(User)
                 .where(User.id == user_id)
@@ -360,3 +373,7 @@ async def _garantir_linha_do_historico(session: AsyncSession, u: User) -> None:
 def _tabela(model: type) -> str:
     t = model.__table__
     return f'"{t.schema}"."{t.name}"' if t.schema else f'"{t.name}"'
+
+
+async def _tem_tabela(session: AsyncSession, model: type) -> bool:
+    return await session.scalar(text("SELECT to_regclass(:t)"), {"t": _tabela(model)}) is not None

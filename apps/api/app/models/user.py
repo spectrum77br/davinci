@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, Index, String, text
+from sqlalchemy import Boolean, DateTime, Enum, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -113,3 +113,24 @@ class User(Base, TimestampMixin):
     # espelha sales_teams trocando ints por strings. Usuário não-admin
     # com ≥1 equipe só enxerga linhas de Criativos da(s) equipe(s) dele.
     marketing_teams: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+
+
+class UsuarioExcluido(Base):
+    """Quem foi APAGADO do cadastro (M-976; revisão da junção, 16/12/2026): id, chaves e nome.
+
+    O ERP e o DaVinci guardam a CHAVE de quem lançou (o e-mail, o open_id ou o id) e mostram o nome
+    pela tabela de usuários; sem a pessoa, viraria "—". Esta tabela guarda o nome de quem saiu: ela
+    entra na cópia `usuarios` do ERP (erp_local/reference.excluidos_of) e no
+    services/quem_fez.nomes_por_chave. Gravada pelo services/apagar_usuario junto com o DELETE. Sem
+    chave estrangeira (a pessoa não existe mais) e fora do gatilho do Histórico (a linha 'D' de
+    `users` já diz quem saiu). Migration 0678."""
+
+    __tablename__ = "usuarios_excluidos"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    open_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email: Mapped[str | None] = mapped_column(Text, nullable=True)
+    nome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    excluido_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
