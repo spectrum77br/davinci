@@ -1,45 +1,35 @@
 <script setup lang="ts">
-// Cadastros › Usuários, a janela "Editar" (08/12/2026). Pedido do Marco: a página da pessoa de
-// Configurações › Usuários (com a matriz de caixinhas) sai e vira esta janela, "algo como foi feito
-// na aba de e-mail" (Atendimento › E-mail › Administração): a lista e, em Editar, tudo da pessoa.
-// As permissões agora são dos GRUPOS (Cadastros › Usuários grupos): aqui se marca em quais a pessoa
-// está, e ela abre a soma deles. As lojas e as tags de estoque seguem por pessoa (a decisão de
-// 08/12/2026: "pode ser por pessoa, já temos a equipe de vendas 1, 2 e 3").
+// Cadastros › Usuários, a janela da pessoa (08/12/2026, no lugar da página de Configurações). Na forma
+// da M-965 (16/12/2026, Prévia 167): sem frase nenhuma, e cada lista é um campo com setinha que mostra
+// só os escolhidos (components/UsuarioCaixas.vue).
 //
-//   Grupos    as caixinhas dos grupos; ao mexer, a tela mostra o que a pessoa ganha e perde antes
-//             de salvar (PUT /api/users/{id}/grupos?so_conferir=true). Quem ainda não entrou em
-//             nenhum continua abrindo o que já abria; administrador abre tudo, sem grupo.
-//   Dados     nome, e-mail, status e os logins (Tuta, UpSeller, Bling, AdsPower, Duoke, Threema).
-//   Lojas     a Equipe (a lista de Cadastros › Venda › Equipe, M-923), as contas das equipes que a pessoa vê (`sales_teams`) e as
-//             contas no atendimento (UsuarioLojasAtendimento, com o salvar dela).
+//   Grupos    a pessoa abre a soma deles; o Salvar pergunta antes quando ela perde alguma tela.
+//   Dados     nome, status, a Equipe (a lista de Cadastros › Venda › Equipe, M-923) e os logins.
+//   Contas    as equipes das contas que a pessoa vê (`sales_teams`).
 //   Estoque   as tags de envio.
 //   Marketing as equipes de marketing.
-//   Senha     definir ou trocar (o botão dela).
-// Um Salvar só para Grupos, Dados, Lojas (equipe e contas das equipes), Estoque e Marketing. Os
-// avisos de antes continuam: o do Threema (quem recebe envios) e o do Imobilizado (RN08: desativar
-// quem responde por bens ativos abre a transferência).
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+//   Senha     definir ou trocar (o botão dela; o Salvar também grava a digitada).
+// O administrador abre e vê tudo: esses campos ficam travados. O e-mail e o login do Bling não
+// aparecem, não vão no Salvar e continuam no banco. Os avisos do Salvar continuam: o do Threema (quem
+// recebe envios) e o do Imobilizado (RN08: desativar quem responde por bens ativos).
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Loader2, Save, X } from 'lucide-vue-next'
 import { RESOURCE_LABELS } from '~/composables/useCan'
 import { errosDaApi, formatBRL, type Pessoa } from '~/lib/imobilizado'
-import { EQUIPES_RESERVA, compararNomes, equipePeloCodigo, equipesDaApi, nomePeloNumero, type Equipe } from '~/lib/equipes'
+import { EQUIPES_RESERVA, compararNomes, equipesDaApi, nomePeloNumero, type Equipe } from '~/lib/equipes'
 import { normalizarThreema, textoAvisoPessoa, threemaIdValido, type EnviosDaPessoa } from '~/lib/enviosThreema'
-import {
-  PAPEIS, STATUS, TAGS_DE_ESTOQUE, erroDaApi, mesmosGrupos, resumoDasMudancas, semMudanca, telasLigadas,
-  type Grupo, type ListaDeGrupos, type Mudancas,
-} from '~/lib/acessoGrupos'
+import { PAPEIS, STATUS, erroDaApi, mesmosGrupos, resumoDasMudancas, type Grupo, type ListaDeGrupos, type Mudancas } from '~/lib/acessoGrupos'
 import { campoDaSenha, campoDeSenhaNova, faltaNaSenha } from '~/lib/senha'
+import { TAGS_DE_ENVIO, tagComPonto } from '~/lib/tagsDeEnvio'
 
 type UserDetail = {
   id: string
   open_id?: string
-  email: string | null
   name: string | null
   role: 'admin' | 'user'
   status: 'pending' | 'active' | 'suspended'
   tuta: string | null
   upseller: string | null
-  bling_login: string | null
   adspower: string | null
   duoke: string | null
   threema: string | null
@@ -47,13 +37,16 @@ type UserDetail = {
   commercial_team: number | null
   sales_teams: number[] | null
   marketing_teams: string[] | null
-  permissions: Record<string, any>
   grupos: { id: number, nome: string }[]
   has_password: boolean
   disabled_at: string | null
 }
 
-const props = defineProps<{ userId: string }>()
+const props = withDefaults(defineProps<{
+  userId: string
+  /** As tags do cadastro Tag de envio, sem o ponto (a lista lê). */
+  tagsDeEnvio?: readonly string[]
+}>(), { tagsDeEnvio: () => TAGS_DE_ENVIO })
 const emit = defineEmits<{ (e: 'fechar'): void, (e: 'mudou'): void }>()
 
 const auth = useAuthStore()
@@ -68,18 +61,18 @@ let descartado = false
 const isAdminUser = computed(() => user.value?.role === 'admin')
 const isSelf = computed(() => user.value?.id === auth.user?.id)
 
-// ── Dados, Estoque e Marketing (o formulário) ─────────────────────────
+// ── O formulário ──────────────────────────────────────────────────────
 const form = reactive({
   name: '',
-  email: '',
   tuta: '',
   upseller: '',
-  bling_login: '',
   adspower: '',
   duoke: '',
   threema: '',
-  stock_tags: [] as string[],
+  grupos: [] as number[],
   commercial_team: null as number | null,
+  sales_teams: [] as number[],
+  stock_tags: [] as string[],
   marketing_teams: [] as string[],
   status: 'pending' as 'pending' | 'active' | 'suspended',
 })
@@ -87,159 +80,61 @@ function resetForm() {
   const u = user.value
   if (!u) return
   form.name = u.name || ''
-  form.email = u.email || ''
   form.tuta = u.tuta || ''
   form.upseller = u.upseller || ''
-  form.bling_login = u.bling_login || ''
   form.adspower = u.adspower || ''
   form.duoke = u.duoke || ''
   form.threema = u.threema || ''
-  form.stock_tags = [...(u.stock_tags || [])]
-  // M-945: administrador não entra em equipe (o servidor recusa, admin_sem_equipe): fica "Sem equipe".
+  form.grupos = (u.grupos ?? []).map((g) => g.id)
+  // M-945: administrador não entra em equipe (o servidor recusa, admin_sem_equipe): fica "—".
   form.commercial_team = u.role === 'admin' ? null : u.commercial_team ?? null
+  form.sales_teams = [...(u.sales_teams || [])]
+  form.stock_tags = [...(u.stock_tags || [])]
   form.marketing_teams = [...(u.marketing_teams || [])]
   form.status = u.status
 }
 
-function toggleStockTag(slug: string) {
-  const i = form.stock_tags.indexOf(slug)
-  if (i >= 0) form.stock_tags.splice(i, 1)
-  else form.stock_tags.push(slug)
-}
-
-// ── Grupos ────────────────────────────────────────────────────────────
+// ── As listas dos campos com setinha ──────────────────────────────────
 const grupos = ref<Grupo[]>([])
-// As telas que um grupo pode ligar (a lista do servidor): a conta das "N telas" de quem não tem grupo.
-const telasDeGrupo = ref<string[]>([])
-const marcados = ref<number[]>([])
-const gravados = computed(() => (user.value?.grupos ?? []).map((g) => g.id))
-const gruposMudaram = computed(() => !isAdminUser.value && !mesmosGrupos(marcados.value, gravados.value))
-const telasDeAntes = computed(() => telasLigadas(user.value?.permissions, telasDeGrupo.value))
-function alternarGrupo(id: number, sim: boolean) {
-  const resto = marcados.value.filter((g) => g !== id)
-  marcados.value = sim ? [...resto, id] : resto
-}
-
-// O que a pessoa ganha e perde com os grupos marcados agora (nada é gravado).
-const previa = ref<Mudancas | null>(null)
-const conferindo = ref(false)
-let pedidoPrevia = 0
+const opcoesGrupos = computed(() => grupos.value.map((g) => ({ valor: g.id, rotulo: g.nome })).sort((a, b) => compararNomes(a.rotulo, b.rotulo)))
+const gruposMudaram = computed(() => !isAdminUser.value && !mesmosGrupos(form.grupos, (user.value?.grupos ?? []).map((g) => g.id)))
+/** O que a pessoa ganha e perde com os grupos marcados (nada é gravado). */
 function conferirGrupos(): Promise<Mudancas> {
-  return api<Mudancas>(`/api/users/${props.userId}/grupos`, { method: 'PUT', query: { so_conferir: true }, body: { grupo_ids: [...marcados.value] } })
+  return api<Mudancas>(`/api/users/${props.userId}/grupos`, { method: 'PUT', query: { so_conferir: true }, body: { grupo_ids: [...form.grupos] } })
 }
-watch(marcados, async () => {
-  const pedido = ++pedidoPrevia
-  previa.value = null
-  if (!gruposMudaram.value) { conferindo.value = false; return }
-  conferindo.value = true
-  try {
-    const r = await conferirGrupos()
-    if (pedido === pedidoPrevia && !descartado) previa.value = r
-  } catch (e) {
-    if (pedido === pedidoPrevia && !descartado) erro.value = erroDaApi(e, 'Não consegui conferir os grupos.')
-  } finally {
-    if (pedido === pedidoPrevia) conferindo.value = false
-  }
-})
-const textoGanha = computed(() => resumoDasMudancas(previa.value?.ganha ?? [], RESOURCE_LABELS))
-const textoPerde = computed(() => resumoDasMudancas(previa.value?.perde ?? [], RESOURCE_LABELS))
 
-// ── Lojas: a Equipe ───────────────────────────────────────────────────
-// M-923 (Prévia 165, 15/12/2026): a lista de Cadastros › Venda › Equipe, pelo Nome em A–Z; grava o
-// número. Sem a lista (a leitura falhou), valem as três de reserva e a pessoa abre do mesmo jeito.
+// M-923 (Prévia 165, 15/12/2026): a lista de Cadastros › Venda › Equipe, pelo Nome em A–Z. Sem ela (a
+// leitura falhou), valem as três de reserva. A Equipe da pessoa grava o número; as das contas, o código
+// (101 = Equipe 1). Código que não é de equipe (201, 10001) não aparece e continua com a pessoa.
 const equipes = ref<Equipe[]>([...EQUIPES_RESERVA])
+const opcoesEquipes = computed(() => equipes.value.map((e) => ({ valor: e.id, rotulo: e.nome })))
 async function carregarEquipes() {
   try {
     equipes.value = equipesDaApi(await api<unknown>('/api/equipes')) ?? equipes.value
   } catch { /* fica a reserva */ }
 }
-let equipesProntas = Promise.resolve() // nunca falha; as contas das equipes esperam por ela
 
-// ── Lojas: as contas das equipes (`sales_teams`) ──────────────────────
-// M-924 (Prévia 165, 15/12/2026): uma caixinha por equipe do cadastro, pelo Nome em A–Z, com as contas
-// dela; o código é o `id` da equipe (101 = Equipe 1), o mesmo `sales_team` da conta. Depois, só os
-// códigos desta pessoa que não são equipe (os de outra pessoa não aparecem aqui). Sem nenhuma marcada,
-// a pessoa vê as contas de todas.
-type AccountAccessStore = { sales_team: number | null, account_name: string | null, platform: string }
-const selectedAccountAccess = ref<number[]>([])
-const accountAccessStores = ref<AccountAccessStore[]>([])
-const accountAccessLoaded = ref(false)
-const accountAccessError = ref<string | null>(null)
-const accountAccessOptions = computed(() => {
-  const contas = new Map<number, Set<string>>()
-  for (const store of accountAccessStores.value) {
-    if (store.sales_team == null || !store.account_name) continue
-    if (!contas.has(store.sales_team)) contas.set(store.sales_team, new Set())
-    contas.get(store.sales_team)!.add(`${store.account_name} (${store.platform})`)
-  }
-  const contasDe = (code: number) => [...(contas.get(code) ?? [])].sort(compararNomes).join(' · ')
-  const semEquipe = [...new Set([...(user.value?.sales_teams || []), ...selectedAccountAccess.value])]
-    .filter((code) => !equipePeloCodigo(equipes.value, code))
-    .sort((a, b) => a - b)
-  return [
-    ...equipes.value.map((e) => ({ code: e.id, nome: e.nome as string | null, label: contasDe(e.id) || '—' })),
-    ...semEquipe.map((code) => ({ code, nome: null, label: contasDe(code) || `Vínculo de acesso ${code}` })),
-  ]
-})
-const accountAccessDirty = computed(() => {
-  const selected = [...selectedAccountAccess.value].sort((a, b) => a - b)
-  const saved = [...(user.value?.sales_teams || [])].sort((a, b) => a - b)
-  return JSON.stringify(selected) !== JSON.stringify(saved)
-})
-function resetAccountAccess() {
-  selectedAccountAccess.value = [...(user.value?.sales_teams || [])]
-}
-async function loadAccountAccessOptions() {
-  accountAccessError.value = null
-  try {
-    const [stores, archivedStores] = await Promise.all([
-      api<AccountAccessStore[]>('/api/pricing/store-info'),
-      api<AccountAccessStore[]>('/api/pricing/store-info?archived=true'),
-      equipesProntas,
-    ])
-    accountAccessStores.value = [...stores, ...archivedStores]
-    accountAccessLoaded.value = true
-  } catch {
-    accountAccessError.value = 'Não foi possível carregar as contas das equipes. Feche e abra de novo para mexer nelas.'
-  }
-}
-function toggleAccountAccess(code: number) {
-  const index = selectedAccountAccess.value.indexOf(code)
-  if (index >= 0) selectedAccountAccess.value.splice(index, 1)
-  else selectedAccountAccess.value.push(code)
-}
+// As do cadastro e a que só esta pessoa ainda tem (a tag saiu do cadastro), em A–Z.
+const opcoesTags = computed(() => [...new Set([...props.tagsDeEnvio, ...(user.value?.stock_tags ?? [])])].sort().map((t) => ({ valor: t, rotulo: tagComPonto(t) })))
 
-// ── Marketing: nomes livres, com as opções já usadas e as da pessoa ───
-const marketingTeamOptions = ref<string[]>([])
-async function loadMarketingTeamOptions() {
-  const own = user.value?.marketing_teams || []
-  try {
-    const opts = await api<string[]>('/api/marketing/creatives/equipes')
-    const map = new Map<string, string>()
-    for (const t of [...opts, ...own]) {
-      const k = t.trim().toLowerCase()
-      if (k && !map.has(k)) map.set(k, t.trim())
-    }
-    marketingTeamOptions.value = [...map.values()].sort((a, b) => a.localeCompare(b))
-  } catch {
-    marketingTeamOptions.value = [...own].sort((a, b) => a.localeCompare(b))
+// Equipes de marketing: nomes livres. As da pessoa, como ela tem escrito, e as já usadas no DaVinci.
+const marketingUsadas = ref<string[] | null>(null) // null = não veio: "todas" não dá para dizer
+const marketingNovas = ref<string[]>([])
+const opcoesMarketing = computed(() => {
+  const nomes = new Map<string, string>()
+  for (const nome of [...(user.value?.marketing_teams ?? []), ...(marketingUsadas.value ?? []), ...marketingNovas.value].map((n) => n.trim())) {
+    if (nome && !nomes.has(nome.toLowerCase())) nomes.set(nome.toLowerCase(), nome)
   }
+  return [...nomes.values()].sort(compararNomes).map((nome) => ({ valor: nome, rotulo: nome }))
+})
+async function carregarMarketing() {
+  marketingUsadas.value = await api<string[]>('/api/marketing/creatives/equipes').catch(() => null)
 }
-function toggleMarketingTeam(t: string) {
-  const i = form.marketing_teams.indexOf(t)
-  if (i >= 0) form.marketing_teams.splice(i, 1)
-  else form.marketing_teams.push(t)
-}
-const newMarketingTeam = ref('')
-function addMarketingTeam() {
-  const t = newMarketingTeam.value.trim().slice(0, 64)
-  if (!t) return
-  const k = t.toLowerCase()
-  if (!form.marketing_teams.some((x) => x.toLowerCase() === k)) form.marketing_teams.push(t)
-  if (!marketingTeamOptions.value.some((x) => x.toLowerCase() === k)) {
-    marketingTeamOptions.value = [...marketingTeamOptions.value, t].sort((a, b) => a.localeCompare(b))
-  }
-  newMarketingTeam.value = ''
+function adicionarMarketing(nome: string) {
+  marketingNovas.value.push(nome)
+  // Já existe com outra maiúscula: marca a que existe.
+  const valor = opcoesMarketing.value.find((o) => o.valor.toLowerCase() === nome.toLowerCase())!.valor
+  if (!form.marketing_teams.includes(valor)) form.marketing_teams.push(valor)
 }
 
 // ── Senha ─────────────────────────────────────────────────────────────
@@ -249,7 +144,8 @@ function addMarketingTeam() {
 const newPassword = ref('')
 const settingPassword = ref(false)
 const passwordMsg = ref<string | null>(null)
-const canSetPassword = computed(() => !isAdminUser.value || isSelf.value)
+const ehGerente = computed(() => !!user.value?.open_id?.startsWith('gerente:')) // a IA: a senha dela fica em outra tela
+const canSetPassword = computed(() => !ehGerente.value && (!isAdminUser.value || isSelf.value))
 const senhaLonga = computed(() => isSelf.value && !!auth.user?.senha_longa)
 // Devolve se gravou: o Salvar da janela também grava a senha digitada (antes fechava e a jogava fora).
 async function setPassword(): Promise<boolean> {
@@ -312,17 +208,20 @@ async function textoEnviosThreema(acao: string): Promise<string | null> {
 
 // ── Salvar ────────────────────────────────────────────────────────────
 // `jaConfirmado`: a volta da janela do Imobilizado (os avisos já foram respondidos).
+const campoNome = ref<HTMLInputElement | null>(null)
+const erroNome = ref<string | null>(null)
+function recusarNome(frase: string) {
+  erroNome.value = frase
+  campoNome.value?.focus() // a janela rola até ele
+}
 async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
   const u = user.value
   if (!u || salvando.value) return
-  erro.value = null
+  erro.value = erroNome.value = null
+  if (!form.name.trim()) return recusarNome('Preencha o nome.')
   const threemaNovo = normalizarThreema(form.threema)
   if (threemaNovo && !threemaIdValido(threemaNovo)) {
     erro.value = 'O ID do Threema tem 8 letras/números (ex.: ABCD1234): confira.'
-    return
-  }
-  if (u.email && !form.email.trim()) {
-    erro.value = 'O e-mail não pode ficar vazio: escreva de novo ou feche sem salvar.'
     return
   }
   salvando.value = true
@@ -340,9 +239,8 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
       }
       // Perder tela pede a confirmação: a pessoa deixa de abrir na hora.
       if (gruposMudaram.value) {
-        const mudou = previa.value ?? await conferirGrupos()
-        const perde = resumoDasMudancas(mudou.perde, RESOURCE_LABELS)
-        if (perde && !confirm(`${u.name || u.email} deixa de ter: ${perde}.\n\nSalvar assim mesmo?`)) return
+        const perde = resumoDasMudancas((await conferirGrupos()).perde, RESOURCE_LABELS)
+        if (perde && !confirm(`${u.name || 'A pessoa'} deixa de ter: ${perde}.\n\nSalvar assim mesmo?`)) return
       }
     }
     if (newPassword.value && !(await setPassword())) {
@@ -350,28 +248,28 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
       return
     }
     const body: Record<string, any> = {}
-    for (const k of ['name', 'tuta', 'upseller', 'bling_login', 'adspower', 'duoke', 'threema'] as const) body[k] = form[k] || null
-    // Quem entra só pelo nome não tem e-mail (M-950): o campo vazio não vai.
-    if (u.email || form.email) body.email = form.email
+    for (const k of ['name', 'tuta', 'upseller', 'adspower', 'duoke', 'threema'] as const) body[k] = form[k] || null
     body.status = form.status
     // Tags de envio: a lista vazia limpa.
     body.stock_tags = [...form.stock_tags]
     body.commercial_team = form.commercial_team
     body.marketing_teams = [...form.marketing_teams]
-    // As contas das equipes só vão se a lista carregou e alguém mexeu nela (administrador, nunca: M-945).
-    if (!isAdminUser.value && accountAccessLoaded.value && accountAccessDirty.value) body.sales_teams = [...selectedAccountAccess.value]
+    // As das contas só vão se alguém mexeu (administrador, nunca: M-945), e exatamente as marcadas: a
+    // lista vazia quer dizer outra coisa (vê as contas de todas).
+    if (!isAdminUser.value && !mesmosGrupos(form.sales_teams, u.sales_teams ?? [])) body.sales_teams = [...form.sales_teams].sort((a, b) => a - b)
     user.value = await api<UserDetail>(`/api/users/${props.userId}`, {
       method: 'PATCH', body, query: ignorarImobilizado ? { ignorar_imobilizado: true } : undefined,
     })
     emit('mudou')
     if (gruposMudaram.value) {
-      const r = await api<{ usuario: UserDetail }>(`/api/users/${props.userId}/grupos`, { method: 'PUT', body: { grupo_ids: [...marcados.value] } })
+      const r = await api<{ usuario: UserDetail }>(`/api/users/${props.userId}/grupos`, { method: 'PUT', body: { grupo_ids: [...form.grupos] } })
       user.value = r.usuario
       emit('mudou')
     }
     emit('fechar')
   } catch (e: any) {
-    if (!(await avisarImobilizado(e))) {
+    if (String(e?.data?.detail?.code).startsWith('nome_')) recusarNome(erroDaApi(e))
+    else if (!(await avisarImobilizado(e))) {
       erro.value = e?.data?.detail?.code === 'equipe_inexistente' ? 'Essa equipe não existe mais em Cadastros › Venda › Equipe.' : erroDaApi(e)
     }
   } finally {
@@ -382,9 +280,16 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
 function fechar() {
   if (!salvando.value && !imob.enviando) emit('fechar')
 }
+// Clicar no fundo fecha a janela; com uma lista aberta, só a lista. Vale onde o clique começou:
+// selecionar o texto de um campo e soltar o mouse fora dele não fecha nada.
+let comecouNoFundo = false
+function apertar(e: Event) {
+  comecouNoFundo = e.target === e.currentTarget && !document.querySelector('[data-caixas-menu]')
+}
 
 onMounted(async () => {
-  equipesProntas = carregarEquipes()
+  void carregarEquipes()
+  void carregarMarketing()
   try {
     const [u, lista] = await Promise.all([
       api<UserDetail>(`/api/users/${props.userId}`),
@@ -393,12 +298,7 @@ onMounted(async () => {
     if (descartado) return
     user.value = u
     grupos.value = lista.grupos
-    telasDeGrupo.value = lista.telas
-    marcados.value = (u.grupos ?? []).map((g) => g.id)
     resetForm()
-    resetAccountAccess()
-    void loadMarketingTeamOptions()
-    void loadAccountAccessOptions()
   } catch (e) {
     if (!descartado) erro.value = erroDaApi(e, 'Não consegui abrir esta pessoa.')
   } finally {
@@ -407,10 +307,9 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => { descartado = true })
 
-const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm'
-const LOGINS = [
-  ['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['bling_login', 'Bling login'], ['adspower', 'AdsPower'], ['duoke', 'Duoke'], ['threema', 'Threema'],
-] as const
+const CAMPO = 'mt-1 h-8 w-full rounded border border-input bg-background px-2 text-sm'
+const SECAO = 'text-xs font-semibold uppercase tracking-wider text-muted-foreground'
+const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPower'], ['duoke', 'Duoke'], ['threema', 'Threema']] as const
 </script>
 
 <template>
@@ -418,169 +317,80 @@ const LOGINS = [
     class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
     role="dialog"
     aria-modal="true"
-    :aria-label="`Editar ${user?.name || user?.email || 'usuário'}`"
+    :aria-label="`Editar ${user?.name || 'usuário'}`"
     data-usuario-editar
-    @click.self="fechar"
+    @pointerdown="apertar"
+    @click.self="comecouNoFundo && fechar()"
   >
     <form class="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-lg border bg-background shadow-lg" @submit.prevent="salvar()">
-      <div class="flex items-start justify-between gap-3 border-b px-5 py-4">
-        <div class="min-w-0">
-          <h2 class="truncate font-semibold" data-usuario-titulo>{{ user ? (user.name || user.email) : 'Usuário' }}</h2>
-          <p v-if="user" class="break-all text-xs text-muted-foreground">
-            <template v-if="user.email">{{ user.email }} · </template>{{ PAPEIS[user.role] }} · {{ STATUS[user.status] }}
-          </p>
-        </div>
+      <div class="flex items-center justify-between gap-3 border-b px-5 py-4">
+        <h2 class="min-w-0 truncate font-semibold" data-usuario-titulo>{{ user ? user.name || '—' : 'Usuário' }}</h2>
         <button type="button" class="rounded p-1 hover:bg-muted" aria-label="Fechar" @click="fechar"><X class="size-4" /></button>
       </div>
 
       <p v-if="carregando" class="flex items-center gap-2 px-5 py-8 text-sm text-muted-foreground"><Loader2 class="size-4 animate-spin" /> Carregando…</p>
       <div v-else-if="user" class="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-4">
-        <!-- Grupos -->
         <section class="space-y-2" data-secao="grupos">
-          <h3 class="text-sm font-semibold">Grupos</h3>
-          <p v-if="isAdminUser" class="rounded border bg-muted/40 px-3 py-2 text-xs" data-grupos-admin>
-            Administrador abre tudo: não entra em grupo.
-          </p>
-          <template v-else>
-            <p class="text-xs text-muted-foreground">
-              A pessoa abre as telas dos grupos marcados (a soma deles). As telas de cada grupo ficam em Cadastros › Usuários › Grupos.
-            </p>
-            <p v-if="!gravados.length" class="rounded border bg-muted/40 px-3 py-2 text-xs" data-grupos-sem>
-              <template v-if="telasDeAntes">
-                Ainda sem grupo: continua abrindo {{ telasDeAntes === 1 ? 'a 1 tela' : `as ${telasDeAntes} telas` }} que já tinha.
-                Ao marcar um grupo, passa a valer só o que os grupos liberam.
-              </template>
-              <template v-else>Ainda sem grupo: hoje não abre nenhuma tela. Marque os grupos dela.</template>
-            </p>
-            <p v-if="!grupos.length" class="text-xs text-muted-foreground">Nenhum grupo cadastrado ainda (Cadastros › Usuários › Grupos).</p>
-            <div v-else class="grid gap-1.5 sm:grid-cols-2">
-              <label
-                v-for="g in grupos"
-                :key="g.id"
-                class="flex cursor-pointer items-start gap-2 rounded border px-3 py-2 text-sm hover:bg-muted/50"
-                :data-grupo="g.id"
-              >
-                <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary" :checked="marcados.includes(g.id)" @change="alternarGrupo(g.id, ($event.target as HTMLInputElement).checked)" />
-                <span class="min-w-0">
-                  <span class="font-medium">{{ g.nome }}</span>
-                  <span class="ml-1 text-xs text-muted-foreground">{{ g.telas }} {{ g.telas === 1 ? 'tela' : 'telas' }}</span>
-                  <span v-if="g.descricao" class="block truncate text-xs text-muted-foreground" :title="g.descricao">{{ g.descricao }}</span>
-                </span>
-              </label>
-            </div>
-            <div v-if="gruposMudaram" class="space-y-1 rounded border px-3 py-2 text-xs" role="status" data-grupos-previa>
-              <p v-if="conferindo" class="flex items-center gap-2 text-muted-foreground"><Loader2 class="size-3.5 animate-spin" /> Conferindo o que muda…</p>
-              <template v-else-if="previa">
-                <p v-if="semMudanca(previa)">Com estes grupos a pessoa continua abrindo as mesmas telas.</p>
-                <p v-if="textoGanha" data-grupos-ganha><span class="font-semibold">Passa a ter:</span> {{ textoGanha }}</p>
-                <p v-if="textoPerde" class="text-destructive" data-grupos-perde><span class="font-semibold">Deixa de ter:</span> {{ textoPerde }}</p>
-              </template>
-            </div>
-          </template>
+          <h3 :class="SECAO">Grupos</h3>
+          <UsuarioCaixas v-model="form.grupos" chave="grupos" rotulo="Grupos" :opcoes="opcoesGrupos" :travado="isAdminUser ? PAPEIS.admin : undefined" />
         </section>
 
-        <!-- Dados -->
         <section class="space-y-2" data-secao="dados">
-          <h3 class="text-sm font-semibold">Dados</h3>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label class="text-xs">Nome<input v-model="form.name" type="text" maxlength="255" autocomplete="off" :class="CAMPO" /></label>
-            <!-- O e-mail é a identidade (entra com ele): o de OUTRO administrador só ele mesmo troca
-                 (o servidor recusa, cannot_edit_admin_email, como a senha). -->
-            <label class="text-xs">E-mail<input v-model="form.email" type="email" autocomplete="off" :class="CAMPO" :disabled="isAdminUser && !isSelf" :title="isAdminUser && !isSelf ? 'Só o próprio administrador troca o e-mail dele.' : undefined" /></label>
-            <label class="text-xs">Status
+          <h3 :class="SECAO">Dados</h3>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label class="block text-xs">Nome *
+              <input ref="campoNome" v-model="form.name" type="text" maxlength="255" autocomplete="off" :class="CAMPO" :aria-invalid="!!erroNome" data-campo="nome" />
+              <span v-if="erroNome" role="alert" class="mt-1 block text-destructive" data-erro="nome">{{ erroNome }}</span>
+            </label>
+            <label class="block text-xs">Status
               <select v-model="form.status" :class="CAMPO" data-campo="status">
                 <option v-for="(nome, valor) in STATUS" :key="valor" :value="valor">{{ nome }}</option>
               </select>
             </label>
-            <label v-for="[chave, nome] in LOGINS" :key="chave" class="text-xs">{{ nome }}
-              <input v-model="form[chave]" type="text" autocomplete="off" :placeholder="chave === 'threema' ? 'ex. CDSA84BZ' : undefined" :class="CAMPO" />
+            <label class="block text-xs">Equipe
+              <select v-model="form.commercial_team" :class="[CAMPO, 'disabled:opacity-60']" :disabled="isAdminUser" data-campo="equipe">
+                <option :value="null">—</option>
+                <option v-for="e in equipes" :key="e.id" :value="e.numero">{{ e.nome }}</option>
+                <option v-if="user.commercial_team != null && !equipes.some((e) => e.numero === user?.commercial_team)" :value="user.commercial_team">{{ nomePeloNumero(equipes, user.commercial_team) }}</option>
+              </select>
+            </label>
+            <label v-for="[chave, nome] in LOGINS" :key="chave" class="block text-xs">{{ nome }}
+              <input v-model="form[chave]" type="text" autocomplete="off" :placeholder="chave === 'threema' ? 'ex. CDSA84BZ' : undefined" :class="CAMPO" :data-campo="chave" />
             </label>
           </div>
-          <p class="text-[11px] text-muted-foreground">O papel (administrador ou usuário) não muda por aqui.</p>
         </section>
 
-        <!-- Lojas -->
-        <section class="space-y-2" data-secao="lojas">
-          <h3 class="text-sm font-semibold">Lojas</h3>
-          <label class="block text-xs sm:w-1/2">Equipe
-            <select v-model="form.commercial_team" :class="[CAMPO, 'disabled:opacity-60']" :disabled="isAdminUser" :title="isAdminUser ? 'Administrador vê todas as contas' : undefined" data-campo="equipe">
-              <option :value="null">Sem equipe</option>
-              <option v-for="e in equipes" :key="e.id" :value="e.numero">{{ e.nome }}</option>
-              <option v-if="user.commercial_team != null && !equipes.some((e) => e.numero === user?.commercial_team)" :value="user.commercial_team">{{ nomePeloNumero(equipes, user.commercial_team) }}</option>
-            </select>
-          </label>
-          <fieldset :disabled="!accountAccessLoaded || isAdminUser" class="space-y-1.5 disabled:opacity-60" data-contas-equipes>
-            <legend class="text-xs">Contas das equipes que a pessoa vê</legend>
-            <p class="text-[11px]" :class="isAdminUser ? 'text-foreground' : 'text-muted-foreground'" data-ajuda-equipes>
-              {{ isAdminUser ? 'Administrador vê todas as contas' : 'Sem nenhuma marcada, vê as contas de todas as equipes (nas telas que os grupos liberam).' }}
-            </p>
-            <p v-if="accountAccessError" class="text-xs text-destructive" role="alert">{{ accountAccessError }}</p>
-            <label
-              v-for="option in accountAccessOptions"
-              :key="option.code"
-              class="flex items-start gap-2 rounded border px-3 py-2 text-xs"
-              :class="isAdminUser ? 'cursor-default' : 'cursor-pointer hover:bg-muted/50'"
-              :data-vinculo="option.code"
-            >
-              <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary" :checked="!isAdminUser && selectedAccountAccess.includes(option.code)" @change="toggleAccountAccess(option.code)" />
-              <span><strong v-if="option.nome" class="font-semibold">{{ option.nome }} —</strong> {{ option.label }}</span>
-            </label>
-            <p v-if="accountAccessLoaded && !accountAccessOptions.length" class="text-xs text-muted-foreground">Nenhuma equipe cadastrada.</p>
-          </fieldset>
-          <!-- As lojas que a pessoa vê no Atendimento, nos e-mails das lojas e na Garantia (30/10/2026). -->
-          <UsuarioLojasAtendimento :user-id="userId" :is-admin-user="isAdminUser" />
+        <section class="space-y-2" data-secao="contas">
+          <h3 :class="SECAO">Contas</h3>
+          <div class="text-xs">Equipes
+            <UsuarioCaixas v-model="form.sales_teams" chave="equipes" rotulo="Equipes" :opcoes="opcoesEquipes" todas="Todas as equipes" :travado="isAdminUser ? 'Todas as equipes' : undefined" />
+          </div>
         </section>
 
-        <!-- Estoque -->
         <section class="space-y-2" data-secao="estoque">
-          <h3 class="text-sm font-semibold">Estoque</h3>
-          <div>
-            <p class="text-xs">Tags de envio</p>
-            <div class="mt-1 grid grid-cols-2 gap-1.5 rounded border p-2 sm:grid-cols-4">
-              <label v-for="opt in TAGS_DE_ESTOQUE" :key="opt.slug" class="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 text-sm hover:bg-muted/50">
-                <input type="checkbox" class="size-4 accent-primary" :checked="form.stock_tags.includes(opt.slug)" @change="toggleStockTag(opt.slug)" />
-                <span>{{ opt.label }}</span>
-              </label>
-            </div>
-            <p class="mt-1 text-[11px] text-muted-foreground">
-              A pessoa vê os produtos e os pedidos das tags marcadas. Quem não é administrador e só tem tags (sem outra tela) fica só no Controle de Estoque.
-            </p>
+          <h3 :class="SECAO">Estoque</h3>
+          <div class="text-xs">Tags de envio
+            <UsuarioCaixas v-model="form.stock_tags" chave="tags" rotulo="Tags de envio" :opcoes="opcoesTags" todas="Todas as tags" :travado="isAdminUser ? 'Todas as tags' : undefined" />
           </div>
         </section>
 
-        <!-- Marketing -->
         <section class="space-y-2" data-secao="marketing">
-          <h3 class="text-sm font-semibold">Marketing</h3>
-          <div v-if="marketingTeamOptions.length" class="grid grid-cols-2 gap-1.5 rounded border p-2 sm:grid-cols-4">
-            <label v-for="t in marketingTeamOptions" :key="t" class="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 text-sm hover:bg-muted/50">
-              <input type="checkbox" class="size-4 accent-primary" :checked="form.marketing_teams.includes(t)" @change="toggleMarketingTeam(t)" />
-              <span>{{ t }}</span>
-            </label>
+          <h3 :class="SECAO">Marketing</h3>
+          <div class="text-xs">Equipes de marketing
+            <UsuarioCaixas v-model="form.marketing_teams" chave="marketing" rotulo="Equipes de marketing" :opcoes="opcoesMarketing" :todas="marketingUsadas ? 'Todas as equipes' : undefined" :travado="isAdminUser ? 'Todas as equipes' : undefined" :adicionar-ate="64" @adicionar="adicionarMarketing" />
           </div>
-          <p v-else class="text-[11px] italic text-muted-foreground">Nenhuma equipe de marketing cadastrada ainda.</p>
-          <div class="flex items-center gap-2">
-            <input v-model="newMarketingTeam" type="text" autocomplete="off" placeholder="+ adicionar equipe (ex.: vídeo)" class="h-8 w-56 rounded border border-input bg-background px-2 text-sm" @keydown.enter.prevent="addMarketingTeam" />
-            <button type="button" class="btn btn-sm h-8 py-0" @click="addMarketingTeam">Adicionar</button>
-          </div>
-          <p class="text-[11px] text-muted-foreground">Quem não é administrador e tem equipe marcada só vê, na aba Criativos, as linhas da equipe dele.</p>
         </section>
 
-        <!-- Senha -->
-        <section class="space-y-2" data-secao="senha">
-          <h3 class="text-sm font-semibold">Senha de acesso</h3>
-          <p v-if="user.open_id?.startsWith('gerente:')" class="text-xs text-muted-foreground" data-senha-gerente>É um gerente do OpenBot e não entra por esta tela: a senha dele fica em Cadastros › Usuários › Tarefas › Gerentes do OpenBot.</p>
-          <p v-else class="text-xs text-muted-foreground">
-            A pessoa entra com o nome e esta senha.
-            <span v-if="user.has_password">Hoje: senha definida.</span>
-            <span v-else>Hoje: sem senha, {{ user.email ? 'entra só por código' : 'não entra' }}.</span>
-          </p>
-          <div v-if="canSetPassword" class="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <input v-bind="campoDeSenhaNova(senhaLonga)" :value="newPassword" type="text" autocomplete="new-password" :placeholder="`${user.has_password ? 'nova senha' : 'definir senha'} (${senhaLonga ? '8 letras ou mais' : '4 números'})`" class="h-8 flex-1 rounded border border-input bg-background px-2 text-sm" data-campo="senha" @input="newPassword = campoDaSenha($event, senhaLonga)" @keydown.enter.prevent="setPassword" />
-            <button type="button" class="btn btn-sm h-8 py-0" :disabled="settingPassword || !newPassword" data-acao="senha" @click="setPassword">
-              {{ settingPassword ? 'Salvando…' : (user.has_password ? 'Trocar a senha' : 'Definir a senha') }}
+        <!-- A de outro administrador só ele troca (o servidor recusa): sem a seção. -->
+        <section v-if="ehGerente || canSetPassword" class="space-y-2" data-secao="senha">
+          <h3 :class="SECAO">Senha de acesso</h3>
+          <p v-if="ehGerente" class="text-xs text-muted-foreground" data-senha-gerente>É um gerente do OpenBot e não entra por esta tela: a senha dele fica em Cadastros › Usuários › Tarefas › Gerentes do OpenBot.</p>
+          <div v-else class="flex items-center gap-2">
+            <input v-bind="campoDeSenhaNova(senhaLonga)" :value="newPassword" type="text" autocomplete="new-password" aria-label="Senha de acesso" :placeholder="senhaLonga ? '8 letras ou mais' : '4 números'" class="h-8 min-w-0 flex-1 rounded border border-input bg-background px-2 text-sm sm:max-w-[14rem]" data-campo="senha" @input="newPassword = campoDaSenha($event, senhaLonga)" @keydown.enter.prevent="setPassword" />
+            <button type="button" class="btn btn-sm h-8 py-0" :disabled="settingPassword || !!faltaNaSenha(newPassword, senhaLonga)" data-acao="senha" @click="setPassword">
+              {{ settingPassword ? 'Salvando…' : user.has_password ? 'Trocar senha' : 'Definir senha' }}
             </button>
           </div>
-          <p v-else-if="!user.open_id?.startsWith('gerente:')" class="text-xs text-muted-foreground">Não dá para trocar a senha de outro administrador.</p>
           <p v-if="passwordMsg" class="text-xs" role="status">{{ passwordMsg }}</p>
         </section>
       </div>
@@ -602,7 +412,7 @@ const LOGINS = [
           <button type="button" class="ml-auto rounded p-1 hover:bg-muted" aria-label="Fechar" @click="imob.aberta = false"><X class="size-4" /></button>
         </div>
         <p class="text-sm text-muted-foreground">
-          {{ user.name || user.email }} é responsável por {{ imob.itens.length }}
+          {{ user.name || 'A pessoa' }} é responsável por {{ imob.itens.length }}
           {{ imob.itens.length === 1 ? 'item ativo' : 'itens ativos' }}. Transfira para outra pessoa antes de desativar.
         </p>
         <ul class="max-h-56 divide-y overflow-auto rounded-md border text-sm">

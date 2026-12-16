@@ -25,7 +25,7 @@ async function editar(alvo, { eu = 'adm', responder = () => null } = {}) {
   const tela = await montar('components/UsuarioEditar.vue', {
     props: { userId: alvo.id },
     globais: { useApi: () => ({ api }), useAuthStore: () => Vue.reactive({ user: { id: eu, role: 'admin' } }), confirm: () => true },
-    pecas: { UsuarioLojasAtendimento: { render: () => null } },
+    pecas: { UsuarioCaixas: 'components/UsuarioCaixas.vue' },
   })
   return { tela, chamadas, senhas: () => chamadas.filter((c) => c.url.endsWith('/password')) }
 }
@@ -60,12 +60,14 @@ async function principal() {
     const campo = tela.um('[data-campo=senha]')
     assert.equal(campo.getAttribute('inputmode'), 'numeric')
     assert.equal(campo.getAttribute('maxlength'), '4')
-    assert.equal(campo.getAttribute('placeholder'), 'nova senha (4 números)')
-    assert.doesNotMatch(tela.texto() + campo.placeholder, /caracteres/)
+    assert.equal(campo.getAttribute('placeholder'), '4 números')
+    // M-965: só o campo e o botão, liberado com 4 números.
+    assert.equal(tela.um('[data-secao=senha]').textContent.replace(/\s+/g, ' ').trim(), 'Senha de acessoTrocar senha')
     assert.equal(await tela.digitar('[data-campo=senha]', 'abc'), '', 'letra não entra')
     assert.equal(tela.um('[data-acao=senha]').disabled, true)
     assert.equal(await tela.digitar('[data-campo=senha]', '48'), '48')
-    await tela.clicar('[data-acao=senha]')
+    assert.equal(tela.um('[data-acao=senha]').disabled, true)
+    await tela.tecla(tela.um('[data-campo=senha]'), 'Enter')
     assert.match(tela.texto(), /A senha tem 4 números\./)
     assert.equal(senhas().length, 0, 'incompleta: nem pergunta ao servidor')
     assert.equal(await tela.digitar('[data-campo=senha]', '4827'), '4827')
@@ -78,7 +80,7 @@ async function principal() {
   // Senha fácil: quem recusa é o servidor, e a tela mostra a frase dele.
   {
     const { tela, senhas } = await editar(pessoa({ has_password: false }), { responder: () => { throw recusa({ code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' }) } })
-    assert.equal(tela.um('[data-campo=senha]').placeholder, 'definir senha (4 números)')
+    assert.equal(tela.um('[data-acao=senha]').textContent.trim(), 'Definir senha')
     await tela.digitar('[data-campo=senha]', '1234')
     await tela.clicar('[data-acao=senha]')
     assert.equal(senhas().length, 1)
@@ -104,19 +106,13 @@ async function principal() {
     await tela.enviar('form')
     assert.match(tela.texto(), /Nada foi salvo\. Senha de acesso: Senha fácil demais\. Escolha outra\./)
     assert.equal(chamadas.filter((c) => c.metodo === 'PATCH').length, 0)
-    // O e-mail apagado: uma frase, e não o erro técnico do servidor.
-    await tela.digitar('[data-campo=senha]', '')
-    await tela.digitar('input[type=email]', '')
-    await tela.enviar('form')
-    assert.match(tela.texto(), /O e-mail não pode ficar vazio/)
-    assert.equal(chamadas.filter((c) => c.metodo === 'PATCH').length, 0)
     tela.desmontar()
   }
-  // Outro administrador: sem campo, como antes. O próprio: com campo.
+  // Outro administrador: sem a seção (M-965). O próprio: com campo.
   {
     const outro = await editar(pessoa({ role: 'admin' }))
-    assert.equal(outro.tela.tem('[data-campo=senha]'), false)
-    assert.match(outro.tela.texto(), /Não dá para trocar a senha de outro administrador\./)
+    assert.equal(outro.tela.tem('[data-secao=senha]'), false)
+    assert.doesNotMatch(outro.tela.texto(), /senha/i)
     outro.tela.desmontar()
     const eu = await editar(pessoa({ role: 'admin' }), { eu: 'u1' })
     assert.equal(eu.tela.tem('[data-campo=senha]'), true)

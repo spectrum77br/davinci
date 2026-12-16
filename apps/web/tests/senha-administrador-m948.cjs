@@ -35,7 +35,7 @@ async function editar(alvo, eu) {
   const tela = await montar('components/UsuarioEditar.vue', {
     props: { userId: alvo.id },
     globais: { useApi: () => ({ api }), useAuthStore: () => Vue.reactive({ user: eu }), confirm: () => true },
-    pecas: { UsuarioLojasAtendimento: { render: () => null } },
+    pecas: { UsuarioCaixas: 'components/UsuarioCaixas.vue' },
   })
   return { tela, senhas }
 }
@@ -97,9 +97,10 @@ async function principal() {
     const { tela, senhas } = await editar(alvo, quem)
     const campo = tela.um('[data-campo=senha]')
     assert.equal(campo.getAttribute('maxlength'), longa ? '128' : '4')
-    assert.equal(campo.placeholder, `nova senha (${longa ? '8 letras ou mais' : '4 números'})`)
+    assert.equal(campo.placeholder, longa ? '8 letras ou mais' : '4 números')
     await tela.digitar('[data-campo=senha]', longa ? '4827' : '48')
-    await tela.clicar('[data-acao=senha]')
+    assert.equal(tela.um('[data-acao=senha]').disabled, true)
+    await tela.tecla(campo, 'Enter')
     assert.ok(tela.texto().includes(longa ? CURTA : QUATRO))
     assert.deepEqual(senhas, [])
     await tela.digitar('[data-campo=senha]', longa ? 'cavalo-amarelo' : '4827')

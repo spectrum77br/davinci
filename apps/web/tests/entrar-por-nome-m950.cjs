@@ -93,7 +93,7 @@ async function principal() {
     tela.desmontar()
   }
 
-  // Cadastros › Usuários › Editar: quem não tem e-mail abre, e salvar não manda o campo vazio.
+  // Cadastros › Usuários, a janela da pessoa: com ou sem e-mail, ele não aparece nem vai no Salvar (M-965).
   for (const email of [null, 'fulano@exemplo.com']) {
     const u = {
       id: 'u1', email, name: 'maria', role: 'user', status: 'active', tuta: null, upseller: null, bling_login: null, adspower: null, duoke: null, threema: null,
@@ -108,17 +108,15 @@ async function principal() {
     const tela = await montar('components/UsuarioEditar.vue', {
       props: { userId: 'u1' },
       globais: { useApi: () => ({ api }), useAuthStore: () => Vue.reactive({ user: { id: 'adm', role: 'admin' } }), confirm: () => true },
-      pecas: { UsuarioLojasAtendimento: { render: () => null } },
+      pecas: { UsuarioCaixas: 'components/UsuarioCaixas.vue' },
     })
     const t = tela.texto()
-    assert.match(t, /A pessoa entra com o nome e esta senha\./)
-    assert.match(t, email ? /fulano@exemplo\.com · .*sem senha, entra só por código\./ : /sem senha, não entra\./)
-    assert.doesNotMatch(t, /null|undefined/)
+    assert.equal(tela.um('[data-usuario-titulo]').textContent, 'maria')
+    assert.doesNotMatch(t, /null|undefined|@|e-mail/)
     await tela.enviar()
     const salvo = pedidos.find((p) => p.metodo === 'PATCH')
     assert.equal(salvo.body.name, 'maria')
-    assert.equal(salvo.body.email, email ?? undefined)
-    assert.equal('email' in salvo.body, !!email)
+    assert.equal('email' in salvo.body, false)
     tela.desmontar()
   }
   console.log('entrar pelo nome ok')
