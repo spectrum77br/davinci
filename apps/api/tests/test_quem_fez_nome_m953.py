@@ -64,7 +64,8 @@ def test_o_nome_aparado_ou_o_traco():
 
 def test_so_a_chave_de_pessoa_e_traduzida():
     """O nome pronto e o rótulo de robô passam como vieram; traduzir duas vezes dá o mesmo."""
-    for pronto in ("Ana Inventada", "Base anterior", "recepção de pedidos", "manutencao", "", None):
+    prontos = ("Ana Inventada", "Base anterior", "robô de pedidos", "Loja @ Centro", "—", "", None)
+    for pronto in prontos:
         assert chave_de_pessoa(pronto) is None
         assert traduzir(pronto, {}) == pronto
     nomes = {"ana@teste.invalid": "Ana Inventada"}

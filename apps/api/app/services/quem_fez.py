@@ -12,6 +12,7 @@ aparece. Quem não tem nome aparece "—".
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
@@ -24,6 +25,7 @@ from app.models import User
 SEM_NOME = "—"
 # O open_id de quem foi cadastrado sem e-mail (M-950).
 OPEN_ID_SEM_EMAIL = "usuario:"
+_EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
 
 
 def nome_ou_traco(nome: str | None) -> str:
@@ -44,9 +46,9 @@ def _uuid(texto: str) -> UUID | None:
 
 def chave_de_pessoa(quem: str | None) -> str | None:
     """`quem` como chave de pessoa (aparada, em minúscula), ou None quando ele já é para mostrar:
-    nome pronto, rótulo de robô, "Base anterior"."""
+    nome pronto, rótulo de robô, "Base anterior". A mesma regra de erp_local/quem_fez.py (M-957)."""
     texto = (quem or "").strip().lower()
-    if "@" in texto or texto.startswith(OPEN_ID_SEM_EMAIL) or _uuid(texto) is not None:
+    if _EMAIL.fullmatch(texto) or _uuid(texto.removeprefix(OPEN_ID_SEM_EMAIL)) is not None:
         return texto
     return None
 
