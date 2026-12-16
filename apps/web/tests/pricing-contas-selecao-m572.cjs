@@ -363,7 +363,7 @@ async function montar({ admin = true, contas = TUDO, dept = 'celular' } = {}) {
     await t.clicar([...nomes.querySelectorAll('button')].find((b) => t.texto(b) === 'Marcar todas'))
     await t.clicar(t.caixa('Shopee bravo'))
     const equipes = t.menu('data-filtro-equipe')
-    await t.clicar([...equipes.querySelectorAll('label')].find((l) => t.texto(l) === '2').querySelector('input'))
+    await t.clicar([...equipes.querySelectorAll('label')].find((l) => t.texto(l) === 'Equipe 2').querySelector('input'))
     assert.equal(t.contador(), '3 contas · 0 selecionadas', 'o Equipes ▾ limpou')
     await t.clicar([...equipes.querySelectorAll('button')].find((b) => t.texto(b) === 'Marcar todas'))
     assert.equal(t.contador(), '4 contas · 0 selecionadas')

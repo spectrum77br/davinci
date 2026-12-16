@@ -148,7 +148,7 @@ function tarefa(id, plataformas, texto) {
   }
 }
 const linhaR = (id, plataforma, conta, tarefaTexto, o = {}) => ({
-  id, lote_id: 'L1', tarefa_id: `t-${id}`, conta_id: `c-${id}`, plataforma, conta, equipe: '2', tarefa: tarefaTexto,
+  id, lote_id: 'L1', tarefa_id: `t-${id}`, conta_id: `c-${id}`, plataforma, conta, equipe: '2', equipes: [{ numero: 2, nome: 'Equipe 2' }], tarefa: tarefaTexto,
   executada_em: '2026-12-13T10:00:00-03:00', modo: 'equipe', resumo: `Resumo de ${id}`, erro: true, erro_detalhe: 'detalhe técnico',
   melhoria: 'a melhoria antiga (sai da tela)', melhoria_por_nome: 'velho', melhoria_em: '2026-12-01T10:00:00-03:00',
   melhoria_equipe: null, melhoria_equipe_por_nome: null, melhoria_equipe_em: null, ...o,

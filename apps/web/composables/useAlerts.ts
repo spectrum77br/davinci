@@ -15,6 +15,8 @@ export interface AlertItem {
   created_at: string
   escopo: EscopoAlerta
   equipe: number | null
+  // M-936: o Nome de Cadastros › Venda › Equipe; null = ADM, Pessoal ou equipe que saiu do cadastro.
+  equipe_nome?: string | null
   plataforma: string | null
   conta: string | null
   integration_id: string | null
@@ -24,7 +26,10 @@ export interface AlertItem {
 interface AlertList { items: AlertItem[]; total: number; unread: number; encontrados: number }
 
 export interface OpcoesAlertas {
+  // 'adm', os códigos das equipes (em A–Z pelo Nome) e 'pessoal', na ordem do servidor…
   equipes: string[]
+  // …e o Nome de cada código (M-936).
+  nomes_equipes?: Record<string, string>
   plataformas: string[]
   contas: { id: string; nome: string; plataforma: string | null; equipe: number | null }[]
 }

@@ -184,7 +184,7 @@ export const ERROS_CONFERENCIA: Record<string, string> = {
   conferencia_em_andamento: 'Já tem uma conferência coletando. Espere ela terminar ou cancele antes de gerar outra.',
   conferencia_sem_contas: 'Nenhuma conta ativa — ative ao menos uma em Contas antes de gerar.',
   conferencia_sem_leitura: 'O TikTok ainda não tem leitura.',
-  conferencia_link_invalido: 'Link do Excel vencido ou inválido — baixe pela aba Conferência no DaVinci.',
+  conferencia_link_invalido: 'Link do Excel vencido ou inválido — baixe pela aba Ads no DaVinci.',
   conferencia_nao_encontrada: 'Essa conferência não existe mais.',
   execucao_nao_encontrada: 'Essa conferência não existe mais.',
   conferencia_sem_relatorio: 'Essa conferência ainda não tem relatório.',

@@ -62,7 +62,11 @@ const f = new Function('usePlataformas', [
 // ---------- 1) colunas Equipe / Plataforma / Conta
 assert.equal(f.rotuloEquipe({ escopo: 'adm', equipe: null }), 'ADM')
 assert.equal(f.rotuloEquipe({ escopo: 'pessoal', equipe: null }), 'Pessoal')
-assert.equal(f.rotuloEquipe({ escopo: 'equipe', equipe: 101 }), '101')
+// M-936: o Nome do cadastro, como o servidor manda; equipe que saiu do cadastro, "—" (nunca o código).
+assert.equal(f.rotuloEquipe({ escopo: 'equipe', equipe: 101, equipe_nome: 'Equipe 1' }), 'Equipe 1')
+assert.equal(f.rotuloEquipe({ escopo: 'equipe', equipe: 102, equipe_nome: 'Israel' }), 'Israel')
+assert.equal(f.rotuloEquipe({ escopo: 'equipe', equipe: 104, equipe_nome: null }), '—')
+assert.equal(f.rotuloEquipe({ escopo: 'equipe', equipe: 104 }), '—')
 assert.equal(f.rotuloEquipe({ escopo: 'equipe', equipe: null }), '—')
 assert.equal(f.plataformaDaLinha({ escopo: 'equipe', plataforma: 'ml' }), 'ML')
 assert.equal(f.plataformaDaLinha({ escopo: 'equipe', plataforma: 'tiktok' }), 'TikTok')
@@ -80,7 +84,10 @@ assert.equal(f.contaDaLinha({ escopo: 'equipe', conta: 'atlas' }), 'atlas')
 assert.equal(f.contaDaLinha({ escopo: 'equipe', conta: null }), '—')
 assert.equal(f.rotuloEquipeFiltro('adm'), 'ADM')
 assert.equal(f.rotuloEquipeFiltro('pessoal'), 'Pessoal')
-assert.equal(f.rotuloEquipeFiltro('102'), '102')
+assert.equal(f.rotuloEquipeFiltro('adm', { adm: 'outra' }), 'ADM')
+assert.equal(f.rotuloEquipeFiltro('102', { 102: 'Equipe 2' }), 'Equipe 2')
+assert.equal(f.rotuloEquipeFiltro('102', { 101: 'Equipe 1' }), '—')
+assert.equal(f.rotuloEquipeFiltro('102'), '—')
 
 // ---------- 1b) M-778: o filtro Plataforma — só as do servidor (as que têm alerta), sem opção vazia,
 // em A–Z pelo nome que aparece; grava o código. A rota de opções devolve em A–Z pelo código.
@@ -155,6 +162,12 @@ assert.ok(limpo.includes('{{ rotuloPlataforma(p) }}'))
 assert.ok(limpo.includes('<p v-if="!plataformasDoFiltro.length"'))
 assert.ok(limpo.includes('{{ rotuloPlataforma(c.plataforma) }}'), 'a lista de Contas também com o nome do cadastro')
 assert.match(setup, /const plataformasDoFiltro = computed\(\(\) => plataformasEmOrdem\(op\.value\.plataformas\)\)/)
+// M-936: cada caixa do Equipe ▾ com o Nome do cadastro, na ordem do servidor; grava o código.
+assert.ok(limpo.includes('<label v-for="v in op.equipes" :key="v"'))
+assert.ok(limpo.includes('{{ rotuloEquipeFiltro(v, op.nomes_equipes) }}'))
+assert.ok(limpo.includes('{{ rotuloEquipe(a) }}'))
+assert.match(setup, /const op = ref<OpcoesAlertas>\(\{ equipes: \[\], nomes_equipes: \{\}, plataformas: \[\], contas: \[\] \}\)/)
+assert.match(setup, /equipes: marcadas\(op\.value\.equipes, equipesDesmarcadas\.value\)/)
 for (const filtro of ['equipe', 'plataforma', 'contas']) {
   assert.ok(limpo.includes(`class="btn btn-sm h-7 py-0" data-filtro="${filtro}"`), filtro)
 }

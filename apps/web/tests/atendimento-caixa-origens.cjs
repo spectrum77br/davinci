@@ -2,7 +2,7 @@
 // e as PASTAS MARCADAS do e-mail debaixo da conta (M-859). Sem rede, com o /resumo no formato do
 // contrato da M-855 (contrato_atendimento_1412.md §4):
 //  - as funções puras: o Layout guardado (à prova de valor estragado), as opções das caixinhas (A–Z,
-//    nome repetido = uma opção, Equipe 1, 2, 3 e "—"), os filtros do bloco Contas (Arquivadas: SÓ
+//    nome repetido = uma opção, Equipe pelo Nome do cadastro e "—"), os filtros do bloco Contas (Arquivadas: SÓ
 //    arquivadas), para onde vai cada loja (conta, rede, site, Zap ou "Sem conta" — nenhuma some), os
 //    e-mails da conta, as caixas do site, o clique e a linha acesa;
 //  - a coluna renderizada (Vue SSR, setup de verdade): os blocos na ordem do Layout, as contas
@@ -87,13 +87,13 @@ const PASTAS = [
   { chave: 'informativo', rotulo: 'informativo', pastas: ['informativo'], status: 'liga', ids: ['f4'] },
 ]
 const CONTAS = [
-  { id: 'c-mq', account_name: 'marquezini', plataforma: 'ml', sales_team: 1, arquivada: false, nao_lidas_duoke: 3 },
-  { id: 'c-at', account_name: 'atlas', plataforma: 'ml', sales_team: 2, arquivada: false, nao_lidas_duoke: 0 },
-  { id: 'c-am-at', account_name: 'atlas', plataforma: 'amazon', sales_team: 2, arquivada: false, nao_lidas_duoke: 0 },
-  { id: 'c-vr', account_name: 'VR', plataforma: 'amazon', sales_team: null, arquivada: false, nao_lidas_duoke: 0 },
-  { id: 'c-jl2', account_name: 'jlas2', plataforma: 'ml', sales_team: 1, arquivada: true, nao_lidas_duoke: 0 },
-  { id: 'c-er', account_name: 'eron', plataforma: 'ml', sales_team: 3, arquivada: true, nao_lidas_duoke: 4 },
-  { id: 'c-sh', account_name: 'jlas', plataforma: 'shopee', sales_team: 1, arquivada: false, nao_lidas_duoke: 0 },
+  { id: 'c-mq', account_name: 'marquezini', plataforma: 'ml', sales_team: 101, equipe_nome: 'Equipe 1', arquivada: false, nao_lidas_duoke: 3 },
+  { id: 'c-at', account_name: 'atlas', plataforma: 'ml', sales_team: 102, equipe_nome: 'Equipe 2', arquivada: false, nao_lidas_duoke: 0 },
+  { id: 'c-am-at', account_name: 'atlas', plataforma: 'amazon', sales_team: 102, equipe_nome: 'Equipe 2', arquivada: false, nao_lidas_duoke: 0 },
+  { id: 'c-vr', account_name: 'VR', plataforma: 'amazon', sales_team: null, equipe_nome: null, arquivada: false, nao_lidas_duoke: 0 },
+  { id: 'c-jl2', account_name: 'jlas2', plataforma: 'ml', sales_team: 101, equipe_nome: 'Equipe 1', arquivada: true, nao_lidas_duoke: 0 },
+  { id: 'c-er', account_name: 'eron', plataforma: 'ml', sales_team: 103, equipe_nome: 'Equipe 3', arquivada: true, nao_lidas_duoke: 4 },
+  { id: 'c-sh', account_name: 'jlas', plataforma: 'shopee', sales_team: 101, equipe_nome: 'Equipe 1', arquivada: false, nao_lidas_duoke: 0 },
 ]
 const RESUMO = {
   plataformas: [], flags: {}, canais: [],
@@ -164,11 +164,18 @@ async function principal() {
     assert.deepEqual(C.BLOCOS_DA_CAIXA.map((b) => b.rotulo), ['Contas', 'Redes sociais', 'Sites', 'WhatsApp'])
     assert.deepEqual(C.blocosVisiveis(['redes', 'contas', 'sites', 'whatsapp'], { ocultos: ['sites'] }), ['redes', 'contas', 'whatsapp'])
 
-    // As caixinhas, A–Z: Plataforma pelo nome; Conta com nome repetido = uma opção; Equipe 1, 2, 3 e "—" no fim.
+    // As caixinhas, A–Z: Plataforma pelo nome; Conta com nome repetido = uma opção; Equipe pelo Nome do cadastro e "—" no fim.
     const nome = (c) => ({ ml: 'Mercado Livre', amazon: 'Amazon', shopee: 'Shopee' }[c] || c)
     assert.deepEqual(C.opcoesDePlataforma(CONTAS, nome).map((o) => o.rotulo), ['Amazon', 'Mercado Livre', 'Shopee'])
     assert.deepEqual(C.opcoesDeConta(CONTAS).map((o) => o.rotulo), ['atlas', 'eron', 'jlas', 'jlas2', 'marquezini', 'VR'])
     assert.deepEqual(C.opcoesDeEquipe(CONTAS).map((o) => o.rotulo), ['Equipe 1', 'Equipe 2', 'Equipe 3', '—'])
+    // M-927: o valor é o código (o Layout guardado de cada pessoa continua valendo); o rótulo, o Nome do cadastro.
+    const eq = (...pares) => C.opcoesDeEquipe(pares.map(([sales_team, equipe_nome]) => ({ sales_team, equipe_nome }))).map((o) => `${o.valor} ${o.rotulo}`)
+    assert.deepEqual(C.opcoesDeEquipe(CONTAS).map((o) => o.valor), ['101', '102', '103', '—'])
+    assert.deepEqual(eq([101, 'Londres'], [null, null], [102, 'Israel'], [101, 'Londres']), ['102 Israel', '101 Londres', '— —'], 'A–Z pelo nome, não pelo código')
+    assert.deepEqual(eq([110, 'Equipe 10'], [102, 'Equipe 2'], [101, 'Londres']), ['102 Equipe 2', '110 Equipe 10', '101 Londres'], 'o número pelo valor')
+    assert.deepEqual(eq([104, null], [null, undefined], [101, 'Israel'], [104, undefined]), ['104 104', '101 Israel', '— —'], 'código sem nome: o próprio código, longe do "—"')
+    assert.deepEqual(eq([104, ''], [104, 'Marrocos'], [104, 'Outro']), ['104 Marrocos'], 'um item por código, com o primeiro nome que vier')
     assert.deepEqual(C.opcoesDeRede(RESUMO.redes).map((o) => o.rotulo), ['Facebook', 'Instagram', 'YouTube'])
     // Com o cadastro de redes: as 6 ativas A–Z (a desligada não), mais a do /resumo que não está nele.
     const CADASTRO = [['instagram', 'Instagram'], ['facebook', 'Facebook'], ['twitter', 'X (Twitter)'], ['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['shopee', 'Shopee Vídeo'], ['orkut', 'Orkut', false]]
@@ -182,11 +189,11 @@ async function principal() {
     const L = (o = {}) => ({ ...C.layoutPadrao(), ...o })
     assert.deepEqual(CONTAS.filter((c) => C.contaPassa(c, L())).map((c) => c.id), ['c-mq', 'c-at', 'c-am-at', 'c-vr', 'c-sh'])
     assert.deepEqual(CONTAS.filter((c) => C.contaPassa(c, L({ arquivadas: true }))).map((c) => c.id), ['c-jl2', 'c-er'])
-    assert.deepEqual(CONTAS.filter((c) => C.contaPassa(c, L({ filtros: { equipe: ['2', '3', '—'] } }))).map((c) => c.id), ['c-mq', 'c-sh'])
+    assert.deepEqual(CONTAS.filter((c) => C.contaPassa(c, L({ filtros: { equipe: ['102', '103', '—'] } }))).map((c) => c.id), ['c-mq', 'c-sh'])
     assert.deepEqual(CONTAS.filter((c) => C.contaPassa(c, L({ filtros: { contas: ['amazon', 'shopee'] } }))).map((c) => c.id), ['c-mq', 'c-at'])
     assert.deepEqual(CONTAS.filter((c) => C.contaPassa(c, L({ filtros: { conta: ['atlas'] } }))).map((c) => c.id), ['c-mq', 'c-vr', 'c-sh'])
     assert.equal(C.filtroLigado(L({ filtros: { equipe: ['9'] } }), 'equipe', C.opcoesDeEquipe(CONTAS)), false, 'valor que não existe mais não liga o filtro')
-    assert.equal(C.filtroLigado(L({ filtros: { equipe: ['1'] } }), 'equipe', C.opcoesDeEquipe(CONTAS)), true)
+    assert.equal(C.filtroLigado(L({ filtros: { equipe: ['101'] } }), 'equipe', C.opcoesDeEquipe(CONTAS)), true)
 
     // Para onde vai cada loja: nenhuma some (a do Instagram sem a flag e a da Shopee sem conta vão para "Sem conta").
     const lojas = C.lojasDoResumo(RESUMO)
@@ -341,7 +348,7 @@ async function principal() {
     for (const b of ['redes', 'sites', 'whatsapp']) assert.match(html, new RegExp(`data-bloco="${b}"`))
     assert.match(html, /Loja sem cadastro/)
     // Equipe 1: só as contas dela; o WhatsApp fica.
-    html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ layout: { ...C.layoutPadrao(), filtros: { equipe: ['2', '3', '—'] } } }))
+    html = await renderizar('../components/AtendimentoCaixaOrigens.vue', base({ layout: { ...C.layoutPadrao(), filtros: { equipe: ['102', '103', '—'] } } }))
     assert.match(html, />marquezini</)
     assert.doesNotMatch(html, /data-linha="conta:c-at"/)
     assert.match(html, /data-bloco="whatsapp"/)
@@ -420,11 +427,11 @@ async function principal() {
     assert.match(html, /aria-pressed="true"[^>]*data-acao="caixa-arquivadas"/)
     assert.match(html, /data-botao="caixa-conta" data-opcoes="eron\|jlas2"/)
     // O botão de caixinhas de verdade: A–Z, Marcar todas · Limpar, o desmarcado sem tique.
-    html = await renderizar('../components/AtendimentoCaixaFiltroBotao.vue', { rotulo: 'Equipe', acao: 'caixa-equipe', opcoes: C.opcoesDeEquipe(CONTAS), desmarcados: ['3'] })
+    html = await renderizar('../components/AtendimentoCaixaFiltroBotao.vue', { rotulo: 'Equipe', acao: 'caixa-equipe', opcoes: C.opcoesDeEquipe(CONTAS), desmarcados: ['103'] })
     assert.match(html, /Marcar todas/)
     assert.match(html, /Limpar/)
-    assert.match(html, /data-opcao="3"[^>]*>\s*<input type="checkbox"(?![^>]*checked)/)
-    assert.match(html, /data-opcao="1"[^>]*>\s*<input type="checkbox"[^>]*checked/)
+    assert.match(html, /data-opcao="103"[^>]*>\s*<input type="checkbox"(?![^>]*checked)/)
+    assert.match(html, /data-opcao="101"[^>]*>\s*<input type="checkbox"[^>]*checked/)
     assert.match(html, /border-primary bg-primary/, 'com filtro ligado o botão fica na cor do tema')
   }
 

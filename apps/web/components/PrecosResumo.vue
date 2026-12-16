@@ -152,7 +152,8 @@ const { api } = useApi()
 const toast = useToasts()
 
 // Uma linha do Resumo (M-221). Plataforma, conta, equipe e tarefa são a foto
-// gravada no disparo; equipe "1", "1 / 2" ou null.
+// gravada no disparo. `equipes` (M-931): o número gravado e o Nome de hoje de
+// Cadastros › Venda › Equipe (null = equipe excluída); o `equipe` (texto) a tela não usa mais.
 type ResumoOut = {
   id: string
   // De qual departamento da tela a linha veio (a chave de `deptos`; posta aqui na leitura).
@@ -163,6 +164,7 @@ type ResumoOut = {
   plataforma: string
   conta: string
   equipe: string | null
+  equipes?: { numero: number; nome: string | null }[]
   tarefa: string
   executada_em: string
   modo: string
@@ -248,9 +250,13 @@ function textoDataHora(iso: string | null | undefined): string {
   return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`
 }
 
-// Equipe como na aba Contas: "2", "1 / 2" ou "—".
-function textoEquipe(equipe: string | null | undefined): string {
-  return equipe && equipe.trim() ? equipe.trim() : '—'
+// Equipe como na aba Contas (M-931): os nomes em A–Z, com o número pelo valor ("Equipe 1 / Equipe 2").
+// As excluídas do cadastro são um "—" só, no fim ("Equipe 2 / —"); sem equipe, "—".
+function textoEquipe(l: Pick<ResumoOut, 'equipes'>): string {
+  const eq = l.equipes ?? []
+  const nomes = eq.flatMap((e) => (e.nome ? [e.nome] : []))
+    .sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true, sensitivity: 'base' }))
+  return (nomes.length < eq.length ? [...nomes, '—'] : nomes).join(' / ') || '—'
 }
 
 // ---------------------------------------------------------------- ordem
@@ -275,16 +281,21 @@ function ordenarLinhas(linhas: ResumoOut[]): ResumoOut[] {
 // Como na aba Contas (M-9/M-51): guardam o que está DESMARCADO; vazio = tudo
 // marcado = sem filtro. As opções saem das linhas que vieram do servidor.
 const SEM_EQUIPE = 'sem'
+// A equipe da linha saiu do cadastro (M-931): o número não tem mais nome.
+const EQUIPE_EXCLUIDA = 'excluida'
 type Opcao = { valor: string; rotulo: string }
 
 function chaveConta(nome: string | null | undefined): string {
   return (nome || '').trim().toLocaleLowerCase('pt-BR')
 }
 
-// As chaves da linha no Equipes ▾: cada número ("1 / 2" → 1 e 2), ou 'sem'.
-function chavesEquipe(equipe: string | null | undefined): string[] {
-  const partes = (equipe || '').split('/').map((s) => s.trim()).filter(Boolean)
-  return partes.length ? partes : [SEM_EQUIPE]
+// As chaves da linha no Equipes ▾: o número de cada equipe do cadastro, 'excluida' (uma só, para
+// as que saíram dele) ou 'sem'.
+function chavesEquipe(l: Pick<ResumoOut, 'equipes'>): string[] {
+  const eq = l.equipes ?? []
+  const chaves = eq.filter((e) => e.nome).map((e) => String(e.numero))
+  if (chaves.length < eq.length) chaves.push(EQUIPE_EXCLUIDA)
+  return chaves.length ? chaves : [SEM_EQUIPE]
 }
 
 function opcoesPlataforma(linhas: ResumoOut[]): Opcao[] {
@@ -305,19 +316,22 @@ function opcoesContas(linhas: ResumoOut[]): Opcao[] {
   return [...porChave].map(([valor, rotulo]) => ({ valor, rotulo })).sort((a, b) => compararAZ(a.rotulo, b.rotulo))
 }
 
-// Equipes em ordem de número e "Sem equipe" no fim (como na aba Contas).
+// Equipes pelo Nome em A–Z e, no fim, "—" (as excluídas) e "Sem equipe" (como na aba Contas).
 function opcoesEquipe(linhas: ResumoOut[]): Opcao[] {
-  const numeros = new Set<string>()
+  const nomes = new Map<string, string>()
+  let excluida = false
   let semEquipe = false
   for (const l of linhas) {
-    for (const k of chavesEquipe(l.equipe)) {
+    for (const e of l.equipes ?? []) if (e.nome) nomes.set(String(e.numero), e.nome)
+    for (const k of chavesEquipe(l)) {
       if (k === SEM_EQUIPE) semEquipe = true
-      else numeros.add(k)
+      else if (k === EQUIPE_EXCLUIDA) excluida = true
     }
   }
-  const out = [...numeros]
-    .sort((a, b) => (Number(a) - Number(b)) || compararAZ(a, b))
-    .map((valor) => ({ valor, rotulo: valor }))
+  const out = [...nomes]
+    .map(([valor, rotulo]) => ({ valor, rotulo }))
+    .sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR', { numeric: true, sensitivity: 'base' }))
+  if (excluida) out.push({ valor: EQUIPE_EXCLUIDA, rotulo: '—' })
   if (semEquipe) out.push({ valor: SEM_EQUIPE, rotulo: 'Sem equipe' })
   return out
 }
@@ -506,7 +520,7 @@ function valoresDaLinha(f: FiltroResumo, l: ResumoOut): string[] {
   if (f === 'departamento') return [l.depto ?? '']
   if (f === 'plataforma') return [l.plataforma]
   if (f === 'conta') return [chaveConta(l.conta)]
-  if (f === 'equipe') return chavesEquipe(l.equipe)
+  if (f === 'equipe') return chavesEquipe(l)
   // M-722: cada marca e cada rede da linha ("—" sem nenhuma: a linha nunca some sem valor).
   if (f === 'marcas') return l.marcas?.length ? l.marcas : [VAZIO_DO_FILTRO]
   if (f === 'redes') return l.redes?.length ? l.redes : [VAZIO_DO_FILTRO]
@@ -719,7 +733,7 @@ function filtrarLinhas(linhas: ResumoOut[], f: FiltrosTela): ResumoOut[] {
   return linhas.filter((l) => {
     if (f.plataformas.includes(l.plataforma)) return false
     if (f.contas.length && f.contas.includes(chaveConta(l.conta))) return false
-    if (f.equipes.length && !chavesEquipe(l.equipe).some((k) => !f.equipes.includes(k))) return false
+    if (f.equipes.length && !chavesEquipe(l).some((k) => !f.equipes.includes(k))) return false
     if (f.erro.has(l.erro ? 'sim' : 'nao')) return false
     return true
   })
@@ -1142,7 +1156,7 @@ function linhasExcel(
     if (ehContas && mostra('agente')) linha.push(semTraco(textoAgente(l)))
     if (mostra('plataforma')) linha.push(rotuloPlataforma(l.plataforma))
     if (mostra('conta')) linha.push(l.conta || '')
-    if (mostra('equipe')) linha.push(semTraco(textoEquipe(l.equipe)))
+    if (mostra('equipe')) linha.push(semTraco(textoEquipe(l)))
     if (mostra('tarefa')) linha.push(l.tarefa || '')
     if (mostra('data')) linha.push(semTraco(textoDataHora(l.executada_em)))
     if (mostra('resumo')) linha.push(l.resumo || '')
@@ -1412,7 +1426,7 @@ onMounted(() => {
           </PopoverPortal>
         </PopoverRoot>
       </template>
-      <!-- Equipes ▾ (como na aba Contas): 1, 2, 3 e "Sem equipe" no fim. -->
+      <!-- Equipes ▾ (como na aba Contas): os nomes em A–Z e, no fim, "—" (excluída) e "Sem equipe". -->
       <PopoverRoot>
         <PopoverTrigger as-child>
           <button
@@ -1753,7 +1767,7 @@ onMounted(() => {
             <!-- M-828: Plataforma = só o símbolo (coluna mais estreita); Tarefa = só o título (estreita). -->
             <th v-if="mostraColuna('plataforma')" class="h-6 w-[80px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="plataforma">Plataforma</th>
             <th v-if="mostraColuna('conta')" class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="conta">Conta</th>
-            <th v-if="mostraColuna('equipe')" class="h-6 w-[70px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
+            <th v-if="mostraColuna('equipe')" class="h-6 w-[110px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="equipe">Equipe</th>
             <th v-if="mostraColuna('tarefa')" class="h-6 w-[130px] px-2 py-0 align-middle text-left text-[11px] font-semibold leading-[14px]" data-coluna="tarefa">Tarefa</th>
             <th v-if="mostraColuna('data')" class="h-6 w-[130px] px-2 py-0 align-middle text-center text-[11px] font-semibold leading-[14px]" data-coluna="data">Data e hora</th>
             <!-- M-479: estas na ordem da pessoa (colunasNaTela), aqui e nas linhas. M-828: o "Resumo" se
@@ -1805,7 +1819,9 @@ onMounted(() => {
             <td v-if="mostraColuna('conta')" class="px-2 py-1 text-center">
               <div class="truncate" :title="l.conta">{{ l.conta }}</div>
             </td>
-            <td v-if="mostraColuna('equipe')" class="px-2 py-1 text-center tabular-nums">{{ textoEquipe(l.equipe) }}</td>
+            <td v-if="mostraColuna('equipe')" class="px-2 py-1 text-center">
+              <div class="truncate" :title="textoEquipe(l)">{{ textoEquipe(l) }}</div>
+            </td>
             <!-- M-828: só o título (o 1º item do texto da tarefa); o texto inteiro ao passar o mouse e na linha aberta. -->
             <td v-if="mostraColuna('tarefa')" class="px-2 py-1 text-left" data-coluna="tarefa">
               <div class="truncate" :title="l.tarefa">{{ tituloDaTarefa(l.tarefa) || '—' }}</div>

@@ -137,7 +137,26 @@ async function montar(iniciais, resp = async (url) => resposta(url)) {
   return { el, props, textos, linhas, instancia, fechar: () => app.unmount() }
 }
 
+// M-915: 1 = célula cinza. Nas 2 linhas do cabeçalho e no corpo (todas as linhas iguais), sem a Métrica.
+const cada = (grupos, n) => grupos.flatMap((v) => Array(n).fill(v))
+function faixas(el) {
+  const cinzas = (tr) => [...tr.cells].filter((c) => !c.classList.contains('metrica')).map((c) => (c.classList.contains('faixa') ? 1 : 0))
+  for (const c of el.querySelectorAll('.metrica')) assert.ok(!c.classList.contains('faixa'), 'a Métrica não muda')
+  // As classes bg-azul, vermelha, rosa e verde deixam a célula fora da linha com o mouse (globals.css).
+  for (const c of el.querySelectorAll('.faixa')) assert.doesNotMatch(c.className, /bg-/)
+  const corpo = [...el.querySelectorAll('tbody tr')].map(cinzas)
+  for (const l of corpo) assert.deepEqual(l, corpo[0], 'o período inteiro, em todas as linhas')
+  const [alto, baixo] = [...el.querySelectorAll('thead tr')].map(cinzas)
+  return { alto, baixo, corpo: corpo[0] }
+}
+
 ;(async () => {
+  // O cinza e o traço entre as 2 linhas do cabeçalho vêm do <style> do componente.
+  {
+    const css = descriptor.styles.map((s) => s.content).join('\n')
+    assert.match(css, /\.resumo \.faixa \{ background-color: rgb\(247, 248, 250\); \}/)
+    assert.match(css, /\.resumo > thead > tr:first-child > \.faixa \{ border-bottom-color: rgb\(247, 248, 250\); \}/)
+  }
   const BASE = '/api/marketing/conferencia-shopee/resumo?'
   // Os 4 modos: períodos do mais antigo ao mais novo e a Variação; os 3 centros e o Geral embaixo de cada um.
   const t = await montar({})
@@ -149,6 +168,8 @@ async function montar(iniciais, resp = async (url) => resposta(url)) {
     assert.deepEqual(baixo, Array(5).fill(['Celular', 'Eletro', 'Mala', 'Geral']).flat())
     assert.equal(chamadas.at(-1), `${BASE}plataforma=shopee&modo=${modo}`, 'sem a prop: todos os centros')
     assert.equal(t.textos.at(-1), `Atualizado: shopee ${modo}`)
+    // M-915: os períodos alternam branco e cinza; a Variação é o próximo da sequência (o 5º: branca).
+    assert.deepEqual(faixas(t.el), { alto: [0, 1, 0, 1, 0], baixo: cada([0, 1, 0, 1, 0], 4), corpo: cada([0, 1, 0, 1, 0], 4) }, `${modo}: faixas`)
   }
   const corpo = t.linhas('tbody')
   assert.deepEqual(corpo.map((l) => l[0]), LINHAS.map((l) => l[0]), 'as 10 linhas, na ordem')
@@ -173,6 +194,7 @@ async function montar(iniciais, resp = async (url) => resposta(url)) {
   await esperar()
   assert.equal(new URL(chamadas.at(-1), 'http://x').searchParams.get('centros'), 'id-celular,id-mala')
   assert.deepEqual(t.linhas('thead')[1].slice(0, 4), ['Celular', 'Mala', 'Geral', 'Celular'])
+  assert.deepEqual(faixas(t.el), { alto: [0, 1, 0, 1, 0], baixo: cada([0, 1, 0, 1, 0], 3), corpo: cada([0, 1, 0, 1, 0], 3) }, '2 centros')
   const antes = chamadas.length
   t.props.centros = ['id-celular', 'id-mala']
   await esperar()
@@ -180,6 +202,7 @@ async function montar(iniciais, resp = async (url) => resposta(url)) {
   t.props.centros = ['id-mala']
   await esperar()
   assert.deepEqual(t.linhas('thead')[1], Array(5).fill('Mala'))
+  assert.deepEqual(faixas(t.el), { alto: [0, 1, 0, 1, 0], baixo: [0, 1, 0, 1, 0], corpo: [0, 1, 0, 1, 0] }, '1 centro')
   t.props.centros = []
   await esperar()
   assert.match(chamadas.at(-1), /&centros=$/)
@@ -207,6 +230,14 @@ async function montar(iniciais, resp = async (url) => resposta(url)) {
   await esperar()
   noFim('depois do "Tentar de novo"')
   g.fechar()
+
+  // M-915: com 3 períodos, a Variação seria o 4º da sequência: cinza.
+  const tres = await montar({}, async (url) => {
+    const r = resposta(url)
+    return { ...r, periodos: r.periodos.slice(1), linhas: r.linhas.map((l) => ({ ...l, valores: l.valores.slice(1) })) }
+  })
+  assert.deepEqual(faixas(tres.el), { alto: [0, 1, 0, 1], baixo: cada([0, 1, 0, 1], 4), corpo: cada([0, 1, 0, 1], 4) })
+  tres.fechar()
 
   // TikTok: a mesma rota e nenhuma outra; tudo "—", com os centros marcados.
   const tk = await montar({ plataforma: 'tiktok' })

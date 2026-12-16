@@ -47,7 +47,7 @@ import { leituraParada, semLeitura, statusCanalCodigo, viaRobo, type Resumo, typ
 import { EM_BRANCO, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
 // ── O /resumo novo (M-855, contrato_atendimento_1412.md §4) ──
-export type ContaDoResumo = { id: string; account_name: string | null; plataforma: string; sales_team: number | null; arquivada: boolean; nao_lidas_duoke?: number }
+export type ContaDoResumo = { id: string; account_name: string | null; plataforma: string; sales_team: number | null; equipe_nome?: string | null; arquivada: boolean; nao_lidas_duoke?: number }
 export type RedeDoResumo = { marca_id: string; marca: string; rede: string; rede_nome: string; simbolo: string | null; rede_social_id: string | null; rede_social_ids?: string[]; ligado: boolean; nao_lidas_duoke?: number }
 export type SiteDoResumo = { email: string; marca_id: string; marca: string; caixa: string | null; ligado: boolean; externo_ref: string | null; nao_lidas_duoke?: number }
 export type ZapDoResumo = { id: string | null; telefone: string; final: string; nome: string | null; simbolo: string | null; marca_logo_url: string | null; marca_logo_fundo: string | null; ligado: boolean; canal_id: string | null; externo_ref: string | null; nao_lidas_duoke?: number }
@@ -120,9 +120,6 @@ export const SEM_NOME = '—'
 export function equipeDe(c: Pick<ContaDoResumo, 'sales_team'>): string {
   return c.sales_team === null || c.sales_team === undefined || Number.isNaN(Number(c.sales_team)) ? SEM_EQUIPE : String(c.sales_team)
 }
-export function rotuloDaEquipe(v: string): string {
-  return v === SEM_EQUIPE ? '—' : `Equipe ${v}`
-}
 
 // ── As opções das caixinhas (A–Z) ──
 export function opcoesDePlataforma(contas: readonly Pick<ContaDoResumo, 'plataforma'>[], nome: (codigo: string) => string): OpcaoFiltro[] {
@@ -138,11 +135,20 @@ export function opcoesDeConta(contas: readonly Pick<ContaDoResumo, 'account_name
   }
   return [...porValor].map(([valor, rotulo]) => ({ valor, rotulo: valor === EM_BRANCO ? '(em branco)' : rotulo })).sort((a, b) => (a.valor === EM_BRANCO ? 1 : b.valor === EM_BRANCO ? -1 : aZ(a.rotulo, b.rotulo)))
 }
-export function opcoesDeEquipe(contas: readonly Pick<ContaDoResumo, 'sales_team'>[]): OpcaoFiltro[] {
-  const vs = [...new Set(contas.map(equipeDe))]
-  return vs
-    .sort((a, b) => (a === SEM_EQUIPE ? 1 : b === SEM_EQUIPE ? -1 : Number(a) - Number(b) || aZ(a, b)))
-    .map((v) => ({ valor: v, rotulo: rotuloDaEquipe(v) }))
+// M-927 (15/12/2026): o valor é o CÓDIGO da equipe (o que o Layout de cada pessoa já guarda); o rótulo, o Nome de
+// Cadastros › Venda › Equipe, como o servidor manda (`equipe_nome`). Código sem nome fica com o próprio código: não se
+// junta ao "—" nem some. A–Z com o número pelo valor (Equipe 2 antes de Equipe 10); "—" (sem equipe) no fim.
+const azComNumero = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' })
+export function opcoesDeEquipe(contas: readonly Pick<ContaDoResumo, 'sales_team' | 'equipe_nome'>[]): OpcaoFiltro[] {
+  const nomes = new Map<string, string>()
+  for (const c of contas) {
+    const valor = equipeDe(c)
+    const nome = valor === SEM_EQUIPE ? '—' : (c.equipe_nome || '').trim()
+    if (!nomes.get(valor)) nomes.set(valor, nome)
+  }
+  return [...nomes]
+    .map(([valor, nome]) => ({ valor, rotulo: nome || valor }))
+    .sort((a, b) => (a.valor === SEM_EQUIPE ? 1 : b.valor === SEM_EQUIPE ? -1 : azComNumero.compare(a.rotulo, b.rotulo) || Number(a.valor) - Number(b.valor)))
 }
 // O "Filtrar" das Redes sociais: as redes do cadastro de redes (GET /api/redes-sociais-cadastro, as
 // ativas: Facebook, Instagram, Shopee Vídeo, TikTok, X (Twitter), YouTube), A–Z, mais as que vierem

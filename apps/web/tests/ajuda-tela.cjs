@@ -472,7 +472,7 @@ async function principal() {
       'faturamento ÷ pedidos.',
       'quantos cartões vermelhos a conta tem na tela Vendas (Celular, Eletro e Mala).',
       // M-36 (24/11/2026): "afiliados + Ads, do Marketing".
-      'afiliados + Ads, do Marketing, na conta no período. Shopee: as semanas fechadas da Conferência (a semana que cruza o período entra pelos dias; a semana atual entra quando fechar). Mercado Livre: o Ads de cada dia. Passe o mouse para ver as duas partes. \\"—\\" quer dizer sem dado.',
+      'afiliados + Ads, do Marketing, na conta no período. Shopee: as semanas fechadas da aba Ads (a semana que cruza o período entra pelos dias; a semana atual entra quando fechar). Mercado Livre: o Ads de cada dia. Passe o mouse para ver as duas partes. \\"—\\" quer dizer sem dado.',
       'investimento ÷ faturamento da conta. Na linha Total, a soma dos investimentos ÷ o faturamento total.',
       // M-37 (24/11/2026): a Margem virou a margem real da Conciliação.
       'resultado das vendas no período, da Conciliação: (sobrou de todos os pedidos − Ads) ÷ custo dos produtos. Pedido ainda não pago entra pelo valor previsto; pedido sem valor de venda fica fora até a plataforma calcular a venda. Só o Ads é descontado: os afiliados já saem do valor de cada pedido. Negativa em vermelho. \\"—\\" quer dizer conta fora da Conciliação, sem pedido no período (fica fora do Total, com o Ads dela) ou período que começa antes do início dela (24/10/2026). Passe o mouse para ver a conta.',

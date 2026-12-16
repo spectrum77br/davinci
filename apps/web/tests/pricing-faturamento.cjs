@@ -129,7 +129,7 @@ assert.match(setup, /if \(abaDeCima\.value\) \{\s*const destino = abasVisiveis\.
 // de custo do Layout dela (M-427). M-529 (06/12/2026): ninguém mais carrega a lista de produtos (a
 // sub-aba Produtos saiu; a grade vem do /grid).
 assert.doesNotMatch(setup, /loadProducts/)
-assert.match(setup, /if \(podePrecos\.value\) \{\s*await loadSegments\(\)\s*await loadAccounts\(\)\s*if \(!abaDeCima\.value && tab\.value !== 'conferencia'\) \{\s*await loadIntegrations\(\)\s*\}\s*\} else if \(tab\.value === 'conferencia'\) \{\s*(?:\/\/[^\n]*\s*)?await loadSegments\(\)\s*\}/)
+assert.match(setup, /if \(podePrecos\.value\) \{\s*await loadSegments\(\)\s*await loadAccounts\(\)\s*(?:\/\/[^\n]*\s*)?void carregarEquipesDoCadastro\(\)\s*if \(!abaDeCima\.value && tab\.value !== 'conferencia'\) \{\s*await loadIntegrations\(\)\s*\}\s*\} else if \(tab\.value === 'conferencia'\) \{\s*(?:\/\/[^\n]*\s*)?await loadSegments\(\)\s*\}/)
 
 // /pricing (sem aba) deixa entrar quem /pricing/[tab] deixa. M-797 (11/12/2026): abre no Gerente —
 // Tarefas para quem as vê (admin, ou tabela_precos + tabela_precos_tarefas), senão Resumo; com query

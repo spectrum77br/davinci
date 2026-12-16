@@ -68,6 +68,11 @@ defineExpose({ ler })
 
 const colunas = computed(() => colunasDoResumo(dados.value?.centros ?? []))
 
+// M-915 (dono, 15/12/2026, opção A): os períodos alternam branco e cinza-claro para uma semana se separar da outra: o
+// 1º fica como era, o 2º cinza, o 3º como era… A Variação conta como o próximo da sequência. Exceção aprovada à regra de
+// não pintar célula; o cinza está no <style> (as classes bg-… deixariam a célula fora da linha com o mouse).
+const faixa = (grupo: number) => grupo % 2 === 1
+
 // ---------- larguras
 
 const moldura = ref<HTMLElement | null>(null)
@@ -132,8 +137,8 @@ watch(() => !!medidas.value && naTela.value, async (aberta) => {
           <th class="metrica" :rowspan="colunas.length ? 2 : 1" scope="col">Métrica</th>
           <template v-if="colunas.length">
             <th
-              v-for="rotulo in [...dados.periodos.map((p) => p.rotulo), dados.variacao_rotulo]" :key="rotulo"
-              :colspan="colunas.length" class="inicio" scope="colgroup"
+              v-for="(rotulo, g) in [...dados.periodos.map((p) => p.rotulo), dados.variacao_rotulo]" :key="rotulo"
+              :colspan="colunas.length" class="inicio" :class="{ faixa: faixa(g) }" scope="colgroup"
             >
               <span class="periodo">{{ rotulo }}</span>
             </th>
@@ -143,7 +148,7 @@ watch(() => !!medidas.value && naTela.value, async (aberta) => {
         </tr>
         <tr v-if="colunas.length" class="h-6">
           <template v-for="g in dados.periodos.length + 1" :key="g">
-            <th v-for="(c, i) in colunas" :key="c.id" :class="!i && 'inicio'" scope="col">{{ c.nome }}</th>
+            <th v-for="(c, i) in colunas" :key="c.id" :class="{ inicio: !i, faixa: faixa(g - 1) }" scope="col">{{ c.nome }}</th>
           </template>
         </tr>
       </thead>
@@ -151,13 +156,13 @@ watch(() => !!medidas.value && naTela.value, async (aberta) => {
         <tr v-for="l in dados.linhas" :key="l.chave" class="h-[34px]">
           <th class="metrica bg-white" scope="row">{{ l.rotulo }}</th>
           <template v-for="(v, p) in l.valores" :key="p">
-            <td v-for="(c, i) in colunas" :key="c.id" :class="{ inicio: !i, 'font-bold': c.id === 'geral' }">
+            <td v-for="(c, i) in colunas" :key="c.id" :class="{ inicio: !i, faixa: faixa(p), 'font-bold': c.id === 'geral' }">
               {{ textoValor(v[c.id], l.tipo) }}
             </td>
           </template>
           <td
             v-for="(c, i) in colunas" :key="c.id"
-            :class="[{ inicio: !i, 'font-bold': c.id === 'geral' }, CORES[corVariacao(l.variacao.valores[c.id], l.variacao.unidade, l.bom)]]"
+            :class="[{ inicio: !i, faixa: faixa(dados.periodos.length), 'font-bold': c.id === 'geral' }, CORES[corVariacao(l.variacao.valores[c.id], l.variacao.unidade, l.bom)]]"
           >
             {{ textoVariacao(l.variacao.valores[c.id], l.variacao.unidade) }}
           </td>
@@ -179,6 +184,10 @@ watch(() => !!medidas.value && naTela.value, async (aberta) => {
 .resumo th,
 .resumo td { padding: 0; white-space: nowrap; }
 .resumo .inicio { padding-left: var(--grupo); }
+/* M-915: o período cinza, no cabeçalho (no lugar da cor do tema) e no corpo. O mouse pinta por cima. */
+.resumo .faixa { background-color: rgb(247, 248, 250); }
+/* E o traço entre as 2 linhas do cabeçalho dele, que é da cor do cabeçalho (globals.css). */
+.resumo > thead > tr:first-child > .faixa { border-bottom-color: rgb(247, 248, 250); }
 .resumo .metrica {
   position: sticky;
   left: 0;

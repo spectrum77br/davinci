@@ -61,7 +61,7 @@ function modulo(nomes, ctx, expor, extra = '') {
 }
 
 const BASE = ['rotuloPlataforma', 'compararAZ', 'FORMATO_DATA_HORA', 'textoDataHora', 'textoEquipe',
-  'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe', 'opcoesPlataforma', 'opcoesContas', 'opcoesEquipe',
+  'ordenarLinhas', 'SEM_EQUIPE', 'EQUIPE_EXCLUIDA', 'chaveConta', 'chavesEquipe', 'opcoesPlataforma', 'opcoesContas', 'opcoesEquipe',
   'ITENS_LAYOUT', 'OPCOES_FILTRO', 'filtrosIniciais', 'filtrarLinhas', 'OPCOES_DATA', 'diasAntes', 'periodoInvalidoEm',
   'intervaloDaData', 'linhasExcel', 'slugDepartamento', 'COLUNAS_FIXAS', 'lerColunasOcultas']
 const P = modulo(BASE, {}, BASE)
@@ -82,9 +82,11 @@ const FILTRAR_M721 = ['COLUNAS_FIXAS', 'fixasNoLayout', 'filtrosColunas', 'busca
 
 // O exemplo do pedido (Celular, Amazon): tarefa de cobrança dos anúncios às
 // 13:24 e de preços às 12:39 (Brasília), 5 contas cada; atlas e vortan com erro.
+// M-931: o servidor manda o número gravado e o Nome de hoje do cadastro ('1 / 2' → as duas).
+const equipesDe = (texto) => (texto ? texto.split(' / ').map((n) => ({ numero: Number(n), nome: `Equipe ${n}` })) : [])
 let n = 0
 const linha = (lote, hora, tarefa, conta, equipe, erro, extra = {}) => ({
-  id: `r${++n}`, lote_id: lote, tarefa_id: `t-${lote}`, conta_id: `c-${conta}`, plataforma: 'amazon', conta, equipe,
+  id: `r${++n}`, lote_id: lote, tarefa_id: `t-${lote}`, conta_id: `c-${conta}`, plataforma: 'amazon', conta, equipe, equipes: equipesDe(equipe),
   tarefa, executada_em: `2026-12-01T${hora}:00-03:00`, modo: 'equipe',
   resumo: erro ? 'Não cobrada: ninguém da equipe 2 tem Threema' : `Cobrança enviada à equipe ${equipe}`,
   erro, erro_detalhe: erro ? 'sem Threema' : null, melhoria: null, melhoria_por_nome: null, melhoria_em: null, ...extra,
@@ -139,14 +141,25 @@ const EXEMPLO = [
   ]
   assert.deepEqual(P.ordenarLinhas(lote).map((l) => `${l.lote_id} ${P.rotuloPlataforma(l.plataforma)} ${l.conta}`),
     ['B Amazon gama', 'A ML alfa', 'A Shopee beta', 'A Shopee zeta'])
-  // Equipe como na aba Contas: "2", "1 / 2" ou "—".
-  assert.equal(P.textoEquipe('2'), '2')
-  assert.equal(P.textoEquipe('1 / 2'), '1 / 2')
-  assert.equal(P.textoEquipe(null), '—')
-  assert.equal(P.textoEquipe(''), '—')
-  assert.deepEqual(P.chavesEquipe('1 / 2'), ['1', '2'])
-  assert.deepEqual(P.chavesEquipe(null), ['sem'])
-  // Opções: A–Z (Plataforma, Contas) e por número com "Sem equipe" no fim (Equipes).
+  // Equipe (M-931): o Nome do cadastro em A–Z, com o número pelo valor; a excluída do cadastro
+  // (número sem nome) é um "—" só, no fim; sem equipe (ou sem o campo), "—".
+  const com = (...pares) => ({ equipes: pares.map(([numero, nome]) => ({ numero, nome })) })
+  assert.equal(P.textoEquipe(com([1, 'Equipe 1'])), 'Equipe 1')
+  assert.equal(P.textoEquipe(com([1, 'Equipe 1'], [2, 'Equipe 2'])), 'Equipe 1 / Equipe 2')
+  assert.equal(P.textoEquipe(com([2, 'Equipe 10'], [3, 'Londres'], [10, 'Equipe 2'])), 'Equipe 2 / Equipe 10 / Londres')
+  assert.equal(P.textoEquipe(com()), '—')
+  assert.equal(P.textoEquipe({}), '—')
+  assert.equal(P.textoEquipe(com([4, null])), '—')
+  assert.equal(P.textoEquipe(com([4, null], [5, null])), '—')
+  assert.equal(P.textoEquipe(com([4, null], [2, 'Equipe 2'], [5, null])), 'Equipe 2 / —')
+  assert.deepEqual(P.chavesEquipe(com([1, 'Equipe 1'], [2, 'Equipe 2'])), ['1', '2'])
+  assert.deepEqual(P.chavesEquipe(com([4, null], [2, 'Equipe 2'], [5, null])), ['2', 'excluida'])
+  assert.deepEqual(P.chavesEquipe(com([4, null])), ['excluida'])
+  assert.deepEqual(P.chavesEquipe(com()), ['sem'])
+  assert.deepEqual(P.chavesEquipe({}), ['sem'])
+  // O nome com "/" não é quebrado (antes a tela separava o texto por "/").
+  assert.deepEqual(P.chavesEquipe(com([1, 'Sul / Norte'])), ['1'])
+  // Opções: A–Z (Plataforma, Contas e Equipes), com "Sem equipe" no fim das Equipes.
   const mistura = [
     ...EXEMPLO,
     linha('L3', '09:00', 'z', 'atlas', null, false, { plataforma: 'shopee' }),
@@ -157,7 +170,12 @@ const EXEMPLO = [
   assert.deepEqual(P.opcoesContas(mistura).map((o) => o.rotulo), ['atlas', 'eron', 'Fiore', 'kia', 'nexus', 'vortan', 'VR'])
   assert.deepEqual(P.opcoesContas(mistura).map((o) => o.valor), ['atlas', 'eron', 'fiore', 'kia', 'nexus', 'vortan', 'vr'])
   assert.deepEqual(P.opcoesEquipe(mistura), [
-    { valor: '1', rotulo: '1' }, { valor: '2', rotulo: '2' }, { valor: '10', rotulo: '10' }, { valor: 'sem', rotulo: 'Sem equipe' },
+    { valor: '1', rotulo: 'Equipe 1' }, { valor: '2', rotulo: 'Equipe 2' }, { valor: '10', rotulo: 'Equipe 10' }, { valor: 'sem', rotulo: 'Sem equipe' },
+  ])
+  // Renomeada entra em A–Z com o mesmo valor; as excluídas são um "—" só, antes do "Sem equipe".
+  assert.deepEqual(P.opcoesEquipe([com([4, null]), com(), com([3, 'Equipe 3'], [5, null]), com([1, 'Londres']), com([2, 'Equipe 2'])]), [
+    { valor: '2', rotulo: 'Equipe 2' }, { valor: '3', rotulo: 'Equipe 3' }, { valor: '1', rotulo: 'Londres' },
+    { valor: 'excluida', rotulo: '—' }, { valor: 'sem', rotulo: 'Sem equipe' },
   ])
   // Filtros da tela: Plataforma, Contas (pelo nome, todas as plataformas), Equipes
   // (conta "1 / 2" passa com qualquer uma marcada) e o Erro do Layout.
@@ -169,6 +187,10 @@ const EXEMPLO = [
   assert.deepEqual(P.filtrarLinhas(mistura, { ...sem, equipes: ['2', 'sem', '10'] }).map((l) => l.conta).sort(),
     ['Fiore', 'kia', 'kia', 'vortan', 'vortan'], 'equipe 1 e a "1 / 2"')
   assert.deepEqual(P.filtrarLinhas(mistura, { ...sem, equipes: ['1', '2', '10'] }).map((l) => l.conta), ['atlas'], 'só sem equipe')
+  // M-931: "—" (a excluída) e "Sem equipe" são caixas separadas.
+  const velhas = [linha('L4', '08:00', 'w', 'antiga', null, false, { equipes: [{ numero: 7, nome: null }] }), linha('L4', '08:00', 'w', 'solta', null, false)]
+  assert.deepEqual(P.filtrarLinhas(velhas, { ...sem, equipes: ['sem'] }).map((l) => l.conta), ['antiga'])
+  assert.deepEqual(P.filtrarLinhas(velhas, { ...sem, equipes: ['excluida'] }).map((l) => l.conta), ['solta'])
   assert.equal(P.filtrarLinhas(mistura, { ...sem, erro: new Set(['nao']) }).length, 4)
   assert.equal(P.filtrarLinhas(mistura, { ...sem, erro: new Set(['sim']) }).length, 9)
   assert.equal(P.filtrarLinhas(mistura, { ...sem, erro: new Set(['sim', 'nao']) }).length, 0)
@@ -195,7 +217,7 @@ const EXEMPLO = [
     'marcarColunasLayout', 'filtrosLinhas', 'filtroLayoutAberto', 'opcaoFiltroMarcada', 'marcarOpcaoFiltro',
     'marcarTodasDoFiltro', 'erroDaBusca', 'filtroLinhaLigado', 'filtroLayoutLigado', 'alternarFiltroLayoutAberto',
     'aoAbrirFecharLayout', 'zerarFiltrosResumo',
-    'rotuloPlataforma', 'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe',
+    'rotuloPlataforma', 'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'EQUIPE_EXCLUIDA', 'chaveConta', 'chavesEquipe',
     'filtrarLinhas', 'linhas', 'linhasOrdenadas', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas',
     'deptosDesmarcados', 'linhasDosDeptos', 'linhasFiltradas', ...FILTRAR_M721.filter((x) => !['textoDataHora', 'FORMATO_DATA_HORA'].includes(x))]
   let buscas = 0
@@ -451,7 +473,7 @@ async function main() {
     }
     const nomesT = [...nomes, 'variosDeptos', 'nomeDoDepto', 'deptosDesmarcados', 'rotuloFiltroDeptos', 'linhasOrdenadas', 'linhasDosDeptos',
       'linhasFiltradas', 'plataformasDesmarcadas', 'contasDesmarcadas', 'equipesDesmarcadas', 'rotuloPlataforma',
-      'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'chaveConta', 'chavesEquipe', 'filtrarLinhas', 'OPCOES_FILTRO',
+      'compararAZ', 'ordenarLinhas', 'SEM_EQUIPE', 'EQUIPE_EXCLUIDA', 'chaveConta', 'chavesEquipe', 'filtrarLinhas', 'OPCOES_FILTRO',
       // M-721: o Filtrar das colunas que não estão na barra
       'filtrosColunas', 'buscasTexto', 'FILTROS_DE_TEXTO', 'VAZIO_DO_FILTRO', 'semAcento', 'QUEBRA_TAREFA', 'NUMERO_DO_ITEM', 'COMECA_COM_NUMERO', 'separarNumeros', 'espacoDepoisDoNumero', 'itensDaTarefa', 'tituloDaTarefa', 'FORMATO_DATA_HORA',
       'textoDataHora', 'diaDaLinha', 'textoDaMelhoria', 'valoresDaLinha', 'passaNasColunas']
@@ -655,11 +677,11 @@ async function main() {
   const tudo = P.linhasExcel(rows, () => true)
   assert.deepEqual(tudo[0], ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
   assert.equal(tudo.length, 5, 'cabeçalho + as 4 linhas da tela')
-  assert.deepEqual(tudo[1], ['Amazon', 'atlas', '2', ANUNCIOS, '01/12/2026 13:24', 'Não cobrada: ninguém da equipe 2 tem Threema', 'Cadastrar o Threema'])
+  assert.deepEqual(tudo[1], ['Amazon', 'atlas', 'Equipe 2', ANUNCIOS, '01/12/2026 13:24', 'Não cobrada: ninguém da equipe 2 tem Threema', 'Cadastrar o Threema'])
   assert.equal(tudo[2][6], '', 'sem melhoria fica em branco')
   const semResumo = P.linhasExcel(rows, (c) => c !== 'resumo' && c !== 'melhoria')
   assert.deepEqual(semResumo[0], ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora'])
-  assert.deepEqual(semResumo[1], ['Amazon', 'atlas', '2', ANUNCIOS, '01/12/2026 13:24'])
+  assert.deepEqual(semResumo[1], ['Amazon', 'atlas', 'Equipe 2', ANUNCIOS, '01/12/2026 13:24'])
   const acerto = P.linhasExcel([linha('X', '10:00', 'x', 'kia', null, false, { melhoria_equipe: 'Orientar' })], () => true)[1]
   assert.equal(acerto[2], '', 'sem equipe em branco (não "—")')
   assert.equal(acerto.length, 7)
@@ -759,7 +781,7 @@ async function main() {
   // símbolo) e Tarefa (só o título) mais estreitas. A caixinha de seleção (1ª, com o input) fica fora desta lista.
   assert.deepEqual(ths.map((t) => t.texto), ['Plataforma', 'Conta', 'Equipe', 'Tarefa', 'Data e hora', 'Erro', 'Melhoria'])
   const largura = (t) => (/ w-\[(\d+)px\]/.exec(t.attrs) || [])[1] ?? null
-  assert.deepEqual(ths.map(largura), ['80', '110', '70', '130', '130', null, '230'])
+  assert.deepEqual(ths.map(largura), ['80', '110', '110', '130', '130', null, '230'])
   const lado = (t) => (/text-(left|center)/.exec(t.attrs) || [])[1]
   assert.deepEqual(ths.map(lado), ['left', 'center', 'center', 'left', 'center', 'left', 'left'])
   assert.match(cab, /<th class="h-6 w-8 px-2 py-0 align-middle text-center" data-coluna="selecao">\s*<input[\s\S]*?:checked="selecao\.todosMarcados"[\s\S]*?@change="selecao\.alternarTodos\(\)"/)
@@ -819,7 +841,7 @@ async function main() {
   assert.match(corpo, /<span class="inline-flex align-middle" :title="rotuloPlataforma\(l\.plataforma\)" :data-simbolo-plataforma="l\.plataforma">\s*<PlataformaSimbolo :plataforma="l\.plataforma" :tamanho="16" decorativo \/>\s*<span class="sr-only">\{\{ rotuloPlataforma\(l\.plataforma\) \}\}<\/span>/)
   assert.match(corpo, /<div class="truncate" :title="l\.resumo \|\| undefined">/)
   assert.match(corpo, /\{\{ textoDataHora\(l\.executada_em\) \}\}/)
-  assert.match(corpo, /\{\{ textoEquipe\(l\.equipe\) \}\}/)
+  assert.match(corpo, /<div class="truncate" :title="textoEquipe\(l\)">\{\{ textoEquipe\(l\) \}\}<\/div>/)
   // M-828: a coluna Erro (Sim/Não) saiu.
   assert.doesNotMatch(corpo, /col\.chave === 'erro'/)
   assert.doesNotMatch(tpl, /l\.erro \? 'Sim' : 'Não'/)

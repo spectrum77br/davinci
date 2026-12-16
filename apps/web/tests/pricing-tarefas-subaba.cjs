@@ -105,7 +105,7 @@ function abas(user, tabDaRota, query = {}, router) {
   assert.deepEqual(TABS, [
     { key: 'tabela', label: 'Vendas' },
     { key: 'contas', label: 'Contas' },
-    { key: 'conferencia', label: 'Conferência' },
+    { key: 'conferencia', label: 'Ads' },
   ], 'as sub-abas; só a chave e o nome (M-395: sem ícone)')
 }
 const ADMIN = { role: 'admin', permissions: {} }
@@ -273,7 +273,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   }
   const acesas = (botoes) => botoes.filter((b) => /aba-ativa/.test(b.attrs)).map((b) => b.texto)
   const NOME_DEPT = { celular: 'Celular', eletro: 'Eletro', mala: 'Mala' }
-  const NOME = { tabela: 'Vendas', contas: 'Contas', conferencia: 'Conferência' }
+  const NOME = { tabela: 'Vendas', contas: 'Contas', conferencia: 'Ads' }
 
   ;(async () => {
     // [quem, vê o Gerente, vê a Conferência] — todos com o Faturamento (o botão dele é da permissão dele).
@@ -286,8 +286,8 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
         // M-717: o botão de cima se chama Gerente (as sub-abas continuam Tarefas | Resumo; M-823: + Chamados).
         // M-797 (11/12/2026): o Gerente é o 1º e o resto vem em A–Z, com o Faturamento no meio.
         const cima = [...(comGerente ? ['Gerente'] : []), 'Celular', 'Eletro', 'Faturamento', 'Mala']
-        // 2ª fileira: Vendas | Contas | Conferência (a Conferência pela permissão dela; M-529: sem Produtos).
-        const sub = ['Vendas', 'Contas', ...(comConferencia ? ['Conferência'] : [])]
+        // 2ª fileira: Vendas | Contas | Ads (a Conferência até a M-914, pela permissão dela; M-529: sem Produtos).
+        const sub = ['Vendas', 'Contas', ...(comConferencia ? ['Ads'] : [])]
         for (const aba of ['tabela', 'contas', 'conferencia']) {
           const { html, botoes } = await desenhar(user, aba, dept)
           assert.deepEqual(textos(botoes), [...cima, ...sub], `${dept}/${aba}: as duas fileiras, só os nomes`)
@@ -345,9 +345,9 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
     // Quem só tem a Conferência: os departamentos (para escolher o dela) e a sub-aba dela, mais nada.
     for (const aba of ['tabela', 'conferencia', 'tarefas', 'resumo', 'chamados']) {
       const { html, botoes } = await desenhar(SO_CONF, aba, 'mala')
-      assert.deepEqual(textos(botoes), ['Celular', 'Eletro', 'Mala', 'Conferência'], `só a Conferência (${aba}): nada novo da Tabela de Preços`)
+      assert.deepEqual(textos(botoes), ['Celular', 'Eletro', 'Mala', 'Ads'], `só a Conferência (${aba}): nada novo da Tabela de Preços`)
       semSimbolo(html, botoes, 'só a Conferência')
-      assert.deepEqual(acesas(botoes), ['Mala', 'Conferência'])
+      assert.deepEqual(acesas(botoes), ['Mala', 'Ads'])
     }
     // Quem só tem o Faturamento continua só com ele.
     {
