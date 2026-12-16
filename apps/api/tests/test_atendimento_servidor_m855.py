@@ -609,12 +609,12 @@ async def _equipe_das_contas(client) -> dict[tuple[str, str], tuple[int | None, 
 
 
 async def test_resumo_manda_o_nome_da_equipe_de_cada_conta(client, db, admin, equipe_4):
-    """M-926: o Nome é o do cadastro; sem equipe, ou com código fora dele, vai sem nome (nunca
-    "Equipe 201"). O código e a ordem das contas continuam os de antes."""
+    """M-926: o Nome é o do cadastro e a conta sem equipe vai sem nome. O código e a ordem das
+    contas continuam os de antes. (Código fora do cadastro o banco não aceita mais: M-921.)"""
     contas = (await _cena(db, admin))["contas"]
     contas["atv"].sales_team = 101
     contas["minas"].sales_team = equipe_4
-    contas["poofy"].sales_team = 201  # o código solto que não é equipe
+    contas["poofy"].sales_team = None
     await db.commit()
     antes = await _equipe_das_contas(client)
     assert antes == {
@@ -622,7 +622,7 @@ async def test_resumo_manda_o_nome_da_equipe_de_cada_conta(client, db, admin, eq
         ("ml", "atv"): (101, "Equipe 1"),
         ("shopee", "counhago"): (None, None),
         ("shopee", "jlas2"): (None, None),
-        ("shopee", "poofy"): (201, None),
+        ("shopee", "poofy"): (None, None),
         ("tiktok", "minas"): (104, "Equipe 4"),
     }
     assert list(antes) == sorted(antes)
