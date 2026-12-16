@@ -92,14 +92,22 @@ const UF_OPTIONS = [
   'PA','PB','PE','PI','PR','RJ','RN','RO','RR','RS','SC','SE','SP','TO',
 ]
 
-// Tipo badges all share the neutral palette — colors per dept were too noisy.
-const DEPT_BADGE_CLS = 'bg-muted text-muted-foreground border-border'
-const DEPT_BADGE: Record<string, { label: string; cls: string }> = {
-  celular:  { label: 'Cel',      cls: DEPT_BADGE_CLS },
-  mala:     { label: 'Mala',     cls: DEPT_BADGE_CLS },
-  eletro:   { label: 'Eletro',   cls: DEPT_BADGE_CLS },
-  catalogo: { label: 'Catálogo', cls: DEPT_BADGE_CLS },
-  shein:    { label: 'Shein',    cls: DEPT_BADGE_CLS },
+// M-980 (Eduardo 16/12/2026: "troque a coluna tipo em contas por centro de custo"): a coluna
+// "Centro de custo" (chave `departments`, a antiga "Tipo") mostra os NOMES dos centros de Cadastros ›
+// Centro de custo que têm raiz em Segmentos (GET /api/pricing/store-info-centros, M-979), na ordem
+// dessa lista (Celular, Eletro, Mala e os novos de A a Z). Se a lista não vier, ficam os três de
+// lib/categorias. O slug é o mesmo de antes (o da raiz): marcar e desmarcar não mudam.
+type CentroDaConta = { slug: string; nome: string }
+const CENTROS_RESERVA: CentroDaConta[] = ORDEM_CATEGORIAS.map((slug) => ({ slug, nome: ROTULO_CATEGORIA[slug] }))
+// Os slugs antigos que não são centro de custo (o Catálogo, que saiu em 06/10/2026, e a Shein): vêm
+// no fim da célula com o nome de sempre, para a célula bater com o menu.
+const ROTULO_ANTIGO: Record<string, string> = { catalogo: 'Catálogo', shein: 'Shein' }
+
+function centrosDaApi(dados: unknown): CentroDaConta[] | null {
+  if (!Array.isArray(dados)) return null
+  const lidos = dados.filter((c): c is CentroDaConta =>
+    !!c && typeof c.slug === 'string' && !!c.slug && typeof c.nome === 'string' && !!c.nome.trim())
+  return lidos.length ? lidos.map((c) => ({ slug: c.slug, nome: c.nome.trim() })) : null
 }
 
 type IntegrationRef = {
@@ -169,16 +177,6 @@ function iconeGrupo(platform: string): string {
   return cod === 'mercadolivre' ? 'ml' : cod
 }
 
-// M-23 (23/11/2026): categorias em ordem alfabética (Celular, Eletro, Mala),
-// Catálogo e Shein depois.
-const DEPARTMENTS = [
-  { value: 'celular', label: 'Celular' },
-  { value: 'eletro', label: 'Eletro' },
-  { value: 'mala', label: 'Mala' },
-  { value: 'catalogo', label: 'Catálogo' },
-  { value: 'shein', label: 'Shein' },
-]
-
 const { api } = useApi()
 // O acesso de leitura continua obedecendo a lojas_info e ao escopo da conta.
 // Alterações no cadastro de lojas são exclusivas de administradores, mesmo
@@ -188,6 +186,8 @@ const canDelete = canEdit
 
 const items = ref<StoreInfo[]>([])
 const integrations = ref<IntegrationRef[]>([])
+// M-980: as opções da coluna Centro de custo (a lista da M-979).
+const centros = ref<CentroDaConta[]>(CENTROS_RESERVA)
 // Cadastros de NF (admin-only). Não-admin recebe 403 → lista vazia (dropdowns
 // ficam sem opção, o que é ok: quem gerencia NF é admin).
 const faturadores = ref<NfRef[]>([])
@@ -230,7 +230,7 @@ async function load() {
   error.value = null
   try {
     const q = archivedView.value ? '?archived=true' : ''
-    const [storeInfo, integs, fats, etqs, imps, listas, equipesLidas] = await Promise.all([
+    const [storeInfo, integs, fats, etqs, imps, listas, equipesLidas, centrosLidos] = await Promise.all([
       api<StoreInfo[]>(`/api/pricing/store-info${q}`),
       api<IntegrationRef[]>('/api/integrations').catch(() => [] as IntegrationRef[]),
       api<any[]>('/api/nf-cadastro/faturadores').catch(() => [] as any[]),
@@ -238,6 +238,8 @@ async function load() {
       api<any[]>('/api/nf-cadastro/impressoes').catch(() => [] as any[]),
       api<{ tags_envio: string[] }>('/api/produto-cadastros/listas').catch(() => null),
       api<unknown>('/api/equipes').catch(() => null),
+      // M-980: os centros de custo da coluna Centro de custo (M-979); falhou = Celular, Eletro e Mala.
+      api<unknown>('/api/pricing/store-info-centros').catch(() => null),
       plataformas.carregar().catch(() => undefined), // M-772: o cadastro de Plataformas (o Nome da coluna Etiqueta)
     ])
     items.value = storeInfo
@@ -247,6 +249,7 @@ async function load() {
     impressoes.value = imps.map((i) => ({ id: i.id, label: i.tipo }))
     tagsEnvio.value = listas?.tags_envio ?? null
     equipes.value = equipesDaApi(equipesLidas) ?? equipes.value
+    centros.value = centrosDaApi(centrosLidos) ?? CENTROS_RESERVA
     // M-444: a busca e os filtros (que ficam) valem para a lista que chegou.
     aplicarFiltros()
   } catch (e: any) {
@@ -537,7 +540,7 @@ const COLUNAS: ColunaLayout[] = [
   { chave: 'return_address', rotulo: 'End. Devolução', th: 'w-32 text-left whitespace-nowrap' },
   { chave: 'flex_tag', rotulo: 'Flex', th: 'min-w-[70px] text-center' },
   { chave: 'observation', rotulo: 'Obs', th: 'min-w-[160px] text-left' },
-  { chave: 'departments', rotulo: 'Tipo', th: 'min-w-[110px] text-center' },
+  { chave: 'departments', rotulo: 'Centro de custo', th: 'min-w-[110px] text-center' },
   { chave: 'has_pricing', rotulo: 'Vendas', th: 'w-20 text-center' },
   { chave: 'has_integration', rotulo: 'Integração', th: 'w-20 text-center' },
   { chave: 'bling_store_id', rotulo: 'Bling ID', th: 'min-w-[110px] text-center' },
@@ -622,7 +625,7 @@ function textoCelula(row: StoreInfo, chave: string): string {
     case 'nf_faturador_id':
       if (fatMulti(row) && fatTiposDefinidos(row).length) {
         return fatTiposDefinidos(row)
-          .map((d) => `${DEPT_BADGE[d]?.label || d}: ${nfLabel(faturadores.value, row.nf_faturador_por_tipo?.[d] || null)}`)
+          .map((d) => `${nomeDoCentro(d)}: ${nfLabel(faturadores.value, row.nf_faturador_por_tipo?.[d] || null)}`)
           .join(', ')
       }
       return nfLabel(faturadores.value, row.nf_faturador_id)
@@ -636,8 +639,7 @@ function textoCelula(row: StoreInfo, chave: string): string {
     case 'banco': return textoOuTraco(row.banco_nome)
     case 'password': return row.has_password ? '••••••••' : '—'
     case 'flex_tag': return flexLabel(row)
-    case 'departments':
-      return tiposEmOrdem(row).filter((d) => DEPT_BADGE[d]).map((d) => DEPT_BADGE[d]?.label || d).join(', ')
+    case 'departments': return textoCentros(row)
     case 'has_pricing': return row.has_pricing ? 'Sim' : 'Não'
     case 'has_integration': return row.has_integration ? 'Sim' : 'Não'
     case 'upseseller': return labelTriBool(row.upseseller).replace('✕ ', '')
@@ -976,19 +978,41 @@ function toggleArchivedView() {
 
 // "Catálogo" saiu dos tipos de loja em 06/10/2026: o catálogo do ML agora é
 // ligado por conta em Tabela de Preços › Contas (e a API recusa o tipo).
-// M-23 (23/11/2026): Celular, Eletro, Mala (ordem alfabética de todas as telas).
-const TIPO_OPTIONS: { slug: string; label: string }[] = [
-  { slug: 'celular',  label: 'Celular' },
-  { slug: 'eletro',   label: 'Eletro' },
-  { slug: 'mala',     label: 'Mala' },
-]
-
+// M-980 (16/12/2026): as opções são os centros de custo da M-979 (saiu a lista fixa Celular,
+// Eletro, Mala): o centro novo marcado em Vendas aparece sozinho. Marcar cria a coluna da conta
+// na Vendas e desmarcar apaga a coluna e os preços dela, como antes (o slug é o mesmo).
 // Loja antiga que ainda tenha "Catálogo" marcado continua vendo a caixa,
 // só para poder desmarcar.
 function tipoOpcoes(row: StoreInfo): { slug: string; label: string }[] {
+  const opcoes = centros.value.map((c) => ({ slug: c.slug, label: c.nome }))
   return row.departments.includes('catalogo')
-    ? [...TIPO_OPTIONS, { slug: 'catalogo', label: 'Catálogo (antigo)' }]
-    : TIPO_OPTIONS
+    ? [...opcoes, { slug: 'catalogo', label: 'Catálogo (antigo)' }]
+    : opcoes
+}
+
+// O nome de um slug na coluna: o do centro de custo; os antigos (Catálogo, Shein) com o nome de
+// sempre; o que não se conhece, o próprio slug.
+function nomeDoCentro(slug: string): string {
+  return centros.value.find((c) => c.slug === slug)?.nome
+    || ROTULO_ANTIGO[slug]
+    || (ROTULO_CATEGORIA as Record<string, string>)[slug]
+    || slug
+}
+
+// Os centros da conta na ordem da lista (Celular, Eletro, Mala, os novos); o que não está na lista
+// (Catálogo, Shein) vem no fim, na ordem de sempre.
+function centrosDaConta(row: StoreInfo): CentroDaConta[] {
+  const tem = new Set(row.departments)
+  const daLista = centros.value.filter((c) => tem.has(c.slug)).map((c) => ({ slug: c.slug, nome: c.nome }))
+  const naLista = new Set(daLista.map((c) => c.slug))
+  const posicao = (d: string) => (DEPT_ORDER.includes(d) ? DEPT_ORDER.indexOf(d) : DEPT_ORDER.length)
+  const resto = [...tem].filter((d) => !naLista.has(d)).sort((a, b) => posicao(a) - posicao(b) || a.localeCompare(b))
+  return [...daLista, ...resto.map((d) => ({ slug: d, nome: nomeDoCentro(d) }))]
+}
+
+// A célula e o Filtrar: "Celular, Eletro" (sem etiquetas); vazio = "".
+function textoCentros(row: StoreInfo): string {
+  return centrosDaConta(row).map((c) => c.nome).join(', ')
 }
 
 const tipoPopoverFor = ref<string | null>(null)
@@ -1009,7 +1033,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 // ==================================== faturador por tipo (migration 0228)
 // Eduardo (26/08): "tem contas que tem dois tipos de produtos vendendo nela
 // … celular e um faturador, eletro que vende na mesma conta e outra". Conta
-// com 2+ tipos (coluna Tipo) → a célula Faturador abre um popover com um
+// com 2+ tipos (coluna Centro de custo, antes Tipo) → a célula Faturador abre um popover com um
 // select POR TIPO (grava o JSONB nf_faturador_por_tipo) + o select "Padrão"
 // (o nf_faturador_id de sempre, fallback pros tipos sem regra). Conta de
 // tipo único segue no select inline de hoje. "Faturador produto" NÃO muda.
@@ -1017,14 +1041,8 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 // Catálogo e Shein, que não são categoria, depois.
 const DEPT_ORDER = [...ORDEM_CATEGORIAS, 'catalogo', 'shein']
 
-// Os tipos da loja na tela (etiquetas e cartão), na mesma ordem. A API já
-// manda em ordem alfabética de slug (o Catálogo antigo ficaria na frente).
-function tiposEmOrdem(row: StoreInfo): string[] {
-  return ordenarCategorias(row.departments)
-}
-
 function fatTipos(row: StoreInfo): string[] {
-  return DEPT_ORDER.filter((d) => row.departments.includes(d) && DEPT_BADGE[d])
+  return DEPT_ORDER.filter((d) => row.departments.includes(d))
 }
 
 function fatMulti(row: StoreInfo): boolean {
@@ -1291,7 +1309,7 @@ async function toggleDepartment(row: StoreInfo, slug: string, input: HTMLInputEl
       )
     }
     flash(row.id, 'department')
-    // M-444: gravar o Tipo relê a lista, mas é uma edição: quem está na tela continua nela (menos
+    // M-444: gravar o Centro de custo relê a lista, mas é uma edição: quem está na tela continua nela (menos
     // se a busca ou um filtro mudou enquanto a lista vinha).
     const naTela = [...idsVisiveis.value]
     const antes = buscaEFiltros()
@@ -1301,12 +1319,12 @@ async function toggleDepartment(row: StoreInfo, slug: string, input: HTMLInputEl
     input.checked = row.departments.includes(slug)
     const code = e?.data?.detail?.code
     error.value = code === 'store_info_platform_unsupported'
-      ? 'Esta plataforma ainda não permite configurar o tipo da conta.'
+      ? 'Esta plataforma ainda não permite configurar o centro de custo da conta.'
       : code === 'invalid_department'
-        ? 'Tipo de conta inválido.'
+        ? 'Centro de custo inválido.'
         : code === 'departamento_invalido'
           ? 'Catálogo não é mais tipo de conta: o Catálogo ML agora é ligado em Vendas › Contas.'
-          : code || e?.message || 'Não foi possível salvar o tipo da conta.'
+          : code || e?.message || 'Não foi possível salvar o centro de custo da conta.'
   } finally {
     tipoBusy.value.delete(key)
   }
@@ -1562,7 +1580,7 @@ await load()
               <div class="min-w-0 pl-5"><h3 v-if="vis('account_name')" class="break-words text-sm font-semibold">{{ row.account_name || 'Sem nome de conta' }}</h3><p v-if="vis('platform') || vis('commercial_team')" class="mt-1 text-xs text-muted-foreground">{{ [vis('platform') ? platformLabel(row.platform) : '', vis('commercial_team') ? rotuloEquipeLoja(row.commercial_team) : ''].filter(Boolean).join(' · ') }}</p></div>
               <span v-if="archivedView" class="rounded-md border bg-muted px-2 py-1 text-xs">Arquivada</span>
             </div>
-            <div v-if="vis('departments')" class="mt-3 flex flex-wrap gap-1.5" aria-label="Tipos da conta"><span v-for="d in tiposEmOrdem(row)" :key="d" class="rounded-md border bg-muted/40 px-2 py-1 text-xs">{{ DEPARTMENTS.find(x => x.value === d)?.label || d }}</span><span v-if="!row.departments.length" class="text-xs text-muted-foreground">Sem tipo</span></div>
+            <div v-if="vis('departments')" class="mt-3 flex flex-wrap gap-1.5" aria-label="Centros de custo da conta"><span v-for="c in centrosDaConta(row)" :key="c.slug" class="rounded-md border bg-muted/40 px-2 py-1 text-xs">{{ c.nome }}</span><span v-if="!row.departments.length" class="text-xs text-muted-foreground">Sem centro de custo</span></div>
             <dl class="store-card-data mt-3 grid grid-cols-2 gap-3 text-xs">
               <div v-if="vis('cpf_name')"><dt>Responsável</dt><dd>{{ row.cpf_name || '—' }}</dd></div>
               <div v-if="vis('server')"><dt>Servidor</dt><dd>{{ row.server || '—' }}</dd></div>
@@ -1577,7 +1595,7 @@ await load()
                 <div v-if="vis('email')"><dt>E-mail</dt><dd>{{ row.email || '—' }}</dd></div>
                 <div v-if="vis('phone')"><dt>Fone</dt><dd>{{ row.phone || '—' }}</dd></div>
                 <div v-if="vis('password')"><dt>Senha</dt><dd>{{ row.has_password ? (revealed.has(row.id) ? revealedPasswords.get(row.id) || '••••' : '••••••••') : 'Não cadastrada' }}</dd><div v-if="row.has_password" class="mt-1 flex flex-wrap gap-2"><Button size="sm" variant="outline" @click="toggleReveal(row.id)">{{ revealed.has(row.id) ? 'Ocultar senha' : 'Mostrar senha' }}</Button><Button size="sm" variant="outline" @click="copyPassword(row.id)">{{ copiedId === row.id ? 'Copiada' : 'Copiar senha' }}</Button></div></div>
-                <div v-if="vis('nf_faturador_id')"><dt>Faturador</dt><dd>{{ nfLabel(faturadores, row.nf_faturador_id) }}</dd><dd v-for="d in fatTiposDefinidos(row)" :key="d">{{ DEPT_BADGE[d]?.label || d }}: {{ nfLabel(faturadores, row.nf_faturador_por_tipo?.[d] || null) }}</dd></div>
+                <div v-if="vis('nf_faturador_id')"><dt>Faturador</dt><dd>{{ nfLabel(faturadores, row.nf_faturador_id) }}</dd><dd v-for="d in fatTiposDefinidos(row)" :key="d">{{ nomeDoCentro(d) }}: {{ nfLabel(faturadores, row.nf_faturador_por_tipo?.[d] || null) }}</dd></div>
                 <div v-if="vis('nf_faturador_produto_id')"><dt>Faturador produto</dt><dd>{{ nfLabel(faturadores, row.nf_faturador_produto_id) }}</dd></div>
                 <div v-if="vis('nf_etiqueta_id')"><dt>Etiqueta</dt><dd>{{ nfLabel(etiquetas, row.nf_etiqueta_id) }}</dd></div>
                 <div v-if="vis('etiqueta_horarios')"><dt>Horários da etiqueta</dt><dd>{{ row.etiqueta_horarios || 'Contínuo' }}</dd><dd v-if="row.etiqueta_sabado_horario">Sábado: {{ row.etiqueta_sabado_horario }}{{ row.etiqueta_sabado_tags ? ' · ' + row.etiqueta_sabado_tags : '' }}</dd></div>
@@ -1778,7 +1796,7 @@ await load()
                     :key="d"
                     class="whitespace-nowrap leading-tight"
                   >
-                    <span>{{ DEPT_BADGE[d]?.label || d }}:</span>
+                    <span>{{ nomeDoCentro(d) }}:</span>
                     {{ nfLabel(faturadores, row.nf_faturador_por_tipo?.[d] || null) }}
                   </div>
                 </div>
@@ -1794,7 +1812,7 @@ await load()
                 >
                   <div v-for="d in fatTipos(row)" :key="d">
                     <div class="text-[10px] font-semibold text-muted-foreground mb-0.5">
-                      {{ DEPT_BADGE[d]?.label || d }}
+                      {{ nomeDoCentro(d) }}
                     </div>
                     <select
                       class="w-full text-xs border border-border rounded px-1 py-0.5 bg-background outline-none"
@@ -2214,28 +2232,19 @@ await load()
                 {{ textoOuTraco(row.observation) }}
               </span>
             </td>
-            <!-- Tipo: classificação da loja; clique para selecionar os tipos. -->
+            <!-- M-980: Centro de custo (a antiga "Tipo"): os nomes do cadastro em texto simples, na
+                 ordem da lista; clique para marcar os centros da conta. -->
             <td
               v-else-if="c.chave === 'departments'"
-              class="px-1 py-1 relative text-center"
-              :class="{ 'ring-2 ring-blue-500 ring-inset bg-background': canEdit && tipoPopoverFor === row.id }"
-              :title="canEdit ? 'Vincular departamentos' : ''"
+              class="px-2 py-1.5 relative text-center"
+              :class="{ 'ring-2 ring-primary ring-inset bg-background': canEdit && tipoPopoverFor === row.id }"
+              :title="canEdit ? 'Escolher o centro de custo' : ''"
+              data-centro-celula
               @click.stop="openTipoPopover(row.id)"
             >
-              <div
-                v-if="row.departments.some((d) => DEPT_BADGE[d])"
-                class="flex flex-wrap gap-0.5 justify-center" :class="canEdit ? 'cursor-pointer' : 'select-text'"
-              >
-                <span
-                  v-for="d in tiposEmOrdem(row).filter((x) => DEPT_BADGE[x])"
-                  :key="d"
-                  class="px-1.5 py-0.5 rounded border text-[10px] font-semibold"
-                  :class="DEPT_BADGE[d].cls"
-                >
-                  {{ DEPT_BADGE[d].label }}
-                </span>
-              </div>
-              <span v-else class="text-muted-foreground text-xs" :class="canEdit ? 'cursor-pointer' : 'select-text'">—</span>
+              <span
+                :class="[textoCentros(row) ? '' : 'text-muted-foreground', canEdit ? 'cursor-pointer' : 'select-text']"
+              >{{ textoCentros(row) || '—' }}</span>
               <!-- popover -->
               <div
                 v-if="canEdit && tipoPopoverFor === row.id"

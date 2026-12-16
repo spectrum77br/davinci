@@ -204,8 +204,8 @@ function resto() {
     // M-444: mais as 2 do Layout ▾ (colunas e valores do "Filtrar") e a do Banco (M-446), na cor do tema.
     assert.equal((si.match(/type="checkbox"\s+class="size-4 shrink-0 accent-primary"/g) || []).length, 3, 'caixinhas do Layout e do Banco na cor do tema')
     assert.equal((si.match(/type="checkbox"/g) || []).length, 9) // M-676: + Centro de custo
-    // Faturador por tipo: 12px pretos (sem os 11px nem o rótulo cinza).
-    assert.match(si, /class="whitespace-nowrap leading-tight"\s*>\s*<span>\{\{ DEPT_BADGE\[d\]\?\.label \|\| d \}\}:<\/span>/)
+    // Faturador por tipo: 12px pretos (sem os 11px nem o rótulo cinza). M-980: o nome do centro de custo.
+    assert.match(si, /class="whitespace-nowrap leading-tight"\s*>\s*<span>\{\{ nomeDoCentro\(d\) \}\}:<\/span>/)
     assert.doesNotMatch(si, /text-\[11px\] leading-tight/)
   }
   // Textos compridos à esquerda: cabeçalho junto com o corpo, em todas as telas.

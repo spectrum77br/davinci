@@ -18,6 +18,8 @@
 // composables/useOrdemColunas.ts; as regras dela em tests/ordem-colunas.cjs).
 // M-568 (06/12/2026): a 1ª coluna é a da caixinha de seleção (sem título, sempre à vista); saiu a última, a
 // dos botões (Arquivar/Desarquivar e lixeira de cada conta). O resto em tests/store-info-selecao-m568.cjs.
+// M-980 (16/12/2026): a coluna "Tipo" virou "Centro de custo" (a mesma chave `departments`), com os nomes do
+// cadastro ("Celular", não mais "Cel"). O resto em tests/store-info-centro-custo-m980.cjs.
 const assert = require('node:assert/strict')
 const Vue = require('vue')
 const { renderToString } = require('vue/server-renderer')
@@ -154,7 +156,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
 
 ;(async () => {
   const TITULOS = ['Plataforma', 'Conta', 'Faturador', 'Faturador produto', 'Etiqueta', 'Horário Etiqueta', 'Impressão', 'Responsável', 'Equipe',
-    'Servidor', 'CNPJ', 'Banco', 'E-mail', 'Fone', 'Senha', 'End. Envio', 'End. Devolução', 'Flex', 'Obs', 'Tipo', 'Vendas', 'Integração', 'Bling ID',
+    'Servidor', 'CNPJ', 'Banco', 'E-mail', 'Fone', 'Senha', 'End. Envio', 'End. Devolução', 'Flex', 'Obs', 'Centro de custo', 'Vendas', 'Integração', 'Bling ID',
     'Upseller', 'Restrição'] // M-676: a Exceções saiu (as regras ficam na janela da Restrição)
 
   // ─────────────── 1) a barra e o menu
@@ -194,7 +196,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     assert.deepEqual(rotulos(s, 'upseseller'), ['Não', 'Sim', '(em branco)'])
     assert.deepEqual(rotulos(s, 'commercial_team'), ['Equipe 1'])
     assert.deepEqual(rotulos(s, 'etiqueta_horarios'), ['contínuo'])
-    assert.deepEqual(rotulos(s, 'departments'), ['Cel'])
+    assert.deepEqual(rotulos(s, 'departments'), ['Celular'], 'M-980: o nome do centro de custo')
     assert.deepEqual(rotulos(s, 'email'), ['a@exemplo.test', '(em branco)'])
     // Quem só vê tem também o sábado na célula do Horário.
     const sabado = { contas: ATIVAS.map((c) => (c.id === 'ml-a' ? { ...c, etiqueta_sabado_horario: '11:00', etiqueta_sabado_tags: 'ci' } : c)) }
@@ -260,7 +262,7 @@ const rotulos = (s, chave) => s.opcoes[chave].map((o) => o.rotulo)
     s.mostrarColuna('platform', false)
     await tick()
     const titulos = (await p.html()).match(/<thead[\s\S]*?<\/thead>/)[0]
-    for (const titulo of ['Conta', 'Senha', 'Tipo']) {
+    for (const titulo of ['Conta', 'Senha', 'Centro de custo']) {
       assert.match(titulos, new RegExp(`<th class="[^"]*\\btext-center\\b[^"]*"[^>]*>${titulo}</th>`), `${titulo}: título no centro`)
     }
 
