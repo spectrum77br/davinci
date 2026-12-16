@@ -863,6 +863,7 @@ async def test_a_equipe_nova_do_cadastro_altera_como_as_de_antes(
 
     def esquece():  # cada porta é conferida sozinha, sem a leitura da anterior
         equipes_svc._ultima = None
+        equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
 
     esquece()
     auth_as(nova)

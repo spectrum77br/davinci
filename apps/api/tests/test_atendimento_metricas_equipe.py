@@ -171,6 +171,7 @@ async def test_as_equipes_do_cadastro_em_ordem_do_nome(db: AsyncSession, make_us
     await _envio(db, loja_c, constantes.ORIGEM_HUMANO, "eq1")
     await _envio(db, loja_d, constantes.ORIGEM_HUMANO, "eq1")
     equipes_svc._ultima = None
+    equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
     r = await metricas_equipe.resumo(db, dias=7, agora=AGORA)
     assert [e["equipe"] for e in r["equipes"]] == ["Equipe 2", "Equipe 4", "Equipe 10"]
     assert [x["equipe"] for x in r["lojas"]] == ["Equipe 2", "Equipe 4", "Equipe 10", None]
@@ -191,6 +192,7 @@ async def test_a_divisao_pela_pessoa_fica_so_para_a_regua(db: AsyncSession, make
         db.add(AtendimentoLojaPessoa(user_id=u.id, chave=escopo.chave("i", loja_b.integration_id)))
     await db.commit()
     equipes_svc._ultima = None
+    equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
     times = await metricas_equipe.equipes(db)
     assert [(t.numero, t.nome, t.integration_ids) for t in times] == [
         (101, "Equipe 1", {loja_a.integration_id}),

@@ -422,9 +422,11 @@ async def test_a_equipe_nova_do_cadastro_entra_nos_alertas(
     )
     await db.commit()
     equipes_svc._ultima = None
+    equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
     assert await alertas_cerca.equipes_das_integracoes(db) == {c.i101.id: 104, c.i102.id: 102}
     auth_as(c.admin)
     equipes_svc._ultima = None
+    equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
     body = (await client.get("/api/alerts/opcoes")).json()
     assert body["equipes"] == ["adm", "104", "102", "103", "101", "pessoal"]
     assert [(x["nome"], x["equipe"]) for x in body["contas"]] == [
@@ -453,6 +455,7 @@ async def test_a_equipe_das_contas_chega_ao_erp(db: AsyncSession, cenario, equip
     await db.execute(update(StoreInfo).where(StoreInfo.id == c.loja101.id).values(sales_team=104))
     await db.commit()
     equipes_svc._ultima = None
+    equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
     async with _test_session() as so_leitura:
         await so_leitura.execute(text("SET TRANSACTION READ ONLY"))
         saida = await teams_of(so_leitura)

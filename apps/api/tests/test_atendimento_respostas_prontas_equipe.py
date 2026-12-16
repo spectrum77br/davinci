@@ -218,6 +218,7 @@ async def test_as_equipes_do_formulario(client, auth_as, gente):
 def _esquece():
     """Ninguém leu o cadastro ainda neste processo: cada porta tem de ler sozinha."""
     equipes_svc._ultima = None
+    equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
 
 
 async def test_a_equipe_nova_do_cadastro_cria_edita_desativa_e_apaga(
