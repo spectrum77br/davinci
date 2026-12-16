@@ -50,6 +50,9 @@ export type AuthUser = {
   // Admin › Celulares (09/12/2026): true só para o dono e os admins de CELULARES_USUARIOS
   // no .env da api (vem sempre, true ou false).
   celulares?: boolean
+  // M-975 (16/12/2026): vê a LISTA dos celulares (quem abre ou a caixinha `celulares` Ver do grupo). O menu e a
+  // página leem esta; os botões Abrir, Cadastrar, Editar e Encerrar, a `celulares`. Vem sempre, true ou false.
+  celulares_ver?: boolean
   // DaVinci ERP (18/11/2026): true só para quem o portão do /erp deixa entrar
   // (ERP_USUARIOS, ou a lista do App Uranyx enquanto vazia: thorfinn e heisenberg).
   erp?: boolean

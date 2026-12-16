@@ -223,12 +223,14 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
     assert.deepEqual(NAV.TABS_CONTAS.map((t) => [t.label, t.to, !!t.adminOnly, t.ponto ?? null]), [
       ['Gerente', '/financeiro/contas/gerente', true, null],
       ['Consórcio', '/financeiro/contas/consorcio', false, null],
-      ['Pagar', '/financeiro/contas/pagar', true, 'contas'],
-      ['Receber', '/financeiro/contas/receber', true, null],
+      // M-974: Pagar e Receber pelas caixinhas dos grupos (financeiro_pagar / financeiro_receber).
+      ['Pagar', '/financeiro/contas/pagar', false, 'contas'],
+      ['Receber', '/financeiro/contas/receber', false, null],
     ])
     assert.deepEqual(NAV.allowedTabs(NAV.TABS_CONTAS, { role: 'admin', permissions: {} }).map((t) => t.label), ['Gerente', 'Consórcio', 'Pagar', 'Receber'])
     const tudo = { view: true, edit: true }
-    assert.equal(NAV.allowedTabs(NAV.TABS_CONTAS, { role: 'user', permissions: { faturas: tudo, valuation: tudo, tabela_precos_tarefas: tudo } }).length, 0, 'Gerente, Pagar e Receber: só administrador')
+    assert.equal(NAV.allowedTabs(NAV.TABS_CONTAS, { role: 'user', permissions: { faturas: tudo, valuation: tudo, tabela_precos_tarefas: tudo } }).length, 0, 'as caixinhas de outras telas não abrem a Contas')
+    assert.deepEqual(NAV.allowedTabs(NAV.TABS_CONTAS, { role: 'user', permissions: { financeiro_pagar: tudo, financeiro_receber: tudo } }).map((t) => t.label), ['Pagar', 'Receber'], 'o Gerente segue só do administrador')
     console.log('PASS abas: Gerente | Consórcio | Pagar | Receber (Gerente só administrador, sem bolinha)')
   }
 
@@ -256,6 +258,7 @@ const VAZIO_RESUMO = GERENTES.fraseResumoVazio('contas')
       const params = {
         computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, onMounted: (fn) => { aoMontar.push(fn) },
         TABS_CONTAS: NAV.TABS_CONTAS,
+        allowedTabs: NAV.allowedTabs, // M-974: o middleware usa a regra da fileira
         useRoute: () => route,
         useRouter: () => ({ replace: async (r) => { enderecos.push(r.query); await Promise.resolve(); route.query = r.query } }),
         navigateTo: (...a) => ({ navigateTo: a }),

@@ -29,10 +29,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session, is_unique_violation
-from app.deps.auth import require_admin
+from app.deps.auth import require_active_user, require_admin
 from app.models import User
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroAgenteModelo
 from app.schemas.financeiro_agentes import AgenteCreate, AgenteOut, AgentePatch, Papel
+from app.services import contas_acesso
 from app.services import financeiro_agentes as regras
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
@@ -96,9 +97,16 @@ async def _salvar(session: AsyncSession, agente: FinanceiroAgente, quem: User) -
     return resposta
 
 
+async def _ve_a_lista(papel: Papel, user: Annotated[User, Depends(require_active_user)]) -> User:
+    """M-973 (16/12/2026): a janela de Incluir/editar conta lê esta lista. Além do administrador,
+    quem VÊ a aba da Contas que lança para este cadastro (Fornecedor = Pagar, Cliente = Receber).
+    Incluir, editar e excluir o cadastro continuam só do administrador."""
+    return contas_acesso.exigir(user, contas_acesso.CHAVE_DO_PAPEL[papel], "view")
+
+
 @router.get("/{papel}", response_model=list[AgenteOut])
 async def listar(
-    papel: Papel, session: Sessao, admin: Annotated[User, Depends(require_admin)]
+    papel: Papel, session: Sessao, admin: Annotated[User, Depends(_ve_a_lista)]
 ) -> list[AgenteOut]:
     # M-971: o nome do modelo vem junto (um join, não uma consulta por linha).
     q = (

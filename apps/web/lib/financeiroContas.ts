@@ -109,6 +109,9 @@ export const VAZIO = '—'
 // O que muda de uma aba para a outra.
 export const ABAS: Record<TipoConta, {
   aba: string
+  // M-973/M-974 (Prévia 172, 16/12/2026): a caixinha do grupo que abre a aba ("Tudo liberado": Ver, Editar com o
+  // Pago, Excluir). Mesmos nomes em apps/api/app/schemas/permissions.py.
+  chave: 'financeiro_pagar' | 'financeiro_receber'
   agente: string // a coluna e o campo
   papel: 'fornecedor' | 'cliente'
   incluir: string
@@ -117,6 +120,7 @@ export const ABAS: Record<TipoConta, {
 }> = {
   pagar: {
     aba: 'Pagar',
+    chave: 'financeiro_pagar',
     agente: 'Fornecedor',
     papel: 'fornecedor',
     incluir: 'Incluir conta a pagar',
@@ -125,6 +129,7 @@ export const ABAS: Record<TipoConta, {
   },
   receber: {
     aba: 'Receber',
+    chave: 'financeiro_receber',
     agente: 'Cliente',
     papel: 'cliente',
     incluir: 'Incluir conta a receber',

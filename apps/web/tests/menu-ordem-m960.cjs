@@ -62,7 +62,8 @@ async function montar(user, { rota = '/', host = 'app.hadken.com', props = {}, c
 }
 
 const v = { view: true }
-const ADMIN = { id: 'a', name: 'admin', role: 'admin', status: 'active', permissions: {}, erp: true, atendimento: true, celulares: true, app_uranyx: true, mudancas: true }
+// M-975 (16/12/2026): o item Celulares lê `celulares_ver` (quem abre também vê a lista).
+const ADMIN = { id: 'a', name: 'admin', role: 'admin', status: 'active', permissions: {}, erp: true, atendimento: true, celulares: true, celulares_ver: true, app_uranyx: true, mudancas: true }
 // O administrador que não está em nenhuma lista (App Uranyx, aprovadores, celulares) nem no ERP.
 const ADMIN_FORA = { id: 'f', name: 'fora', role: 'admin', status: 'active', permissions: {}, atendimento: true }
 const OPERADOR = { id: 'o', name: 'operador', role: 'user', status: 'active', stock_tags: ['pi'], permissions: { controle_estoque: v }, erp_movimentacao: true, erp_pedidos: true, erp_pedidos_estoque: true }

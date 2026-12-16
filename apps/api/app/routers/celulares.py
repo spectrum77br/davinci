@@ -6,6 +6,13 @@ relatorios/celulares_prontidao/plano.md.
 Só o dono e os admins de CELULARES_USUARIOS (app/celulares/acesso.py). Todas
 as respostas saem com `Cache-Control: no-store`.
 
+M-975 (Prévia 172, dono 16/12/2026): a LISTA e a ficha de um celular (os dois
+GET) também para quem tem a caixinha `celulares` Ver do grupo
+(`acesso.ve_a_lista`), mas sem a configuração: chave (impressão), se tem chave
+e senha da tela, portas, o aviso da chave em dois lugares e o da VPN vêm
+vazios (`_saida`, `completo=False`). Todo o resto (cadastrar, editar,
+/servidor, abrir, encerrar e a tela) continua só de `acesso.liberado`.
+
 - GET    /api/celulares                    lista (com a bolinha: o controle respondeu?)
 - POST   /api/celulares                    cadastra
 - GET    /api/celulares/servidor           o que o preparo precisa (host, porta, chave do servidor)
@@ -76,7 +83,7 @@ from app.celulares import (
 )
 from app.config import get_settings
 from app.db import get_session
-from app.deps.auth import require_admin
+from app.deps.auth import require_active_user, require_admin
 from app.models import User
 from app.models.celular import Celular
 from app.routers.auth import _client_ip
@@ -127,6 +134,13 @@ async def require_celulares(user: Annotated[User, Depends(require_admin)]) -> Us
     return user
 
 
+async def require_celulares_ver(user: Annotated[User, Depends(require_active_user)]) -> User:
+    """M-975: só para os dois GET (a lista e a ficha). Quem não abre recebe sem a configuração."""
+    if not acesso.ve_a_lista(user):
+        raise HTTPException(403, detail={"code": "celulares_restrito"}, headers=SEM_CACHE)
+    return user
+
+
 def _sem_cache(response: Response) -> None:
     response.headers.update(SEM_CACHE)
 
@@ -136,6 +150,7 @@ router = APIRouter(prefix="/api/celulares", tags=["celulares"], dependencies=[De
 router_tela = APIRouter(prefix="/api/celulares", tags=["celulares"])
 
 Liberado = Annotated[User, Depends(require_celulares)]
+Ve = Annotated[User, Depends(require_celulares_ver)]
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 CelularId = Annotated[int, Path(ge=1, le=controle.ID_MAX)]
 
@@ -206,17 +221,21 @@ class VpnSuspeitaOut(BaseModel):
 
 
 class CelularOut(BaseModel):
+    """M-975: para quem só vê a lista (sem `acesso.liberado`), a configuração vem vazia (None):
+    tem_chave, impressao_chave, tem_senha_vnc, porta_vnc, porta_ctl, alerta, vpn_suspeita e
+    chaves_gravadas (`CONFIGURACAO`)."""
+
     id: int
     nome: str
     titular: str
     lojas: str | None = None
     observacao: str | None = None
     ativo: bool
-    tem_chave: bool
+    tem_chave: bool | None = None
     impressao_chave: str | None = None
-    tem_senha_vnc: bool
-    porta_vnc: int
-    porta_ctl: int
+    tem_senha_vnc: bool | None = None
+    porta_vnc: int | None = None
+    porta_ctl: int | None = None
     # inativo | sem_chave | offline | sem_resposta | pronto | em_uso | nao_sondado
     estado: str
     online: bool
@@ -233,6 +252,21 @@ class CelularOut(BaseModel):
     chaves_gravadas: bool | None = None
     criado_em: datetime | None = None
     atualizado_em: datetime | None = None
+
+
+# M-975: o que quem só vê a lista NÃO recebe (vem None). O teste confere campo por campo.
+CONFIGURACAO: frozenset[str] = frozenset(
+    {
+        "tem_chave",
+        "impressao_chave",
+        "tem_senha_vnc",
+        "porta_vnc",
+        "porta_ctl",
+        "alerta",
+        "vpn_suspeita",
+        "chaves_gravadas",
+    }
+)
 
 
 class AbrirIn(BaseModel):
@@ -480,7 +514,9 @@ def _saida(
     avisos: dict[str, alertas.Alerta] | None = None,
     chaves_gravadas: bool | None = None,
     suspeita: vpn.Suspeita | None = None,
+    completo: bool = True,
 ) -> CelularOut:
+    """`completo=False` (M-975, quem só vê a lista): sem nada de `CONFIGURACAO`."""
     if not c.ativo:
         estado, online, tela = "inativo", False, None
     elif not c.chave_publica:
@@ -491,7 +527,7 @@ def _saida(
         estado, online, tela = "nao_sondado", False, None
     else:
         estado, online, tela = sinal.estado, sinal.online, sinal.tela_ligada
-    return CelularOut(
+    saida = CelularOut(
         id=c.id,
         nome=c.nome,
         titular=c.titular,
@@ -525,6 +561,9 @@ def _saida(
         criado_em=c.criado_em,
         atualizado_em=c.atualizado_em,
     )
+    if completo:
+        return saida
+    return saida.model_copy(update=dict.fromkeys(CONFIGURACAO))
 
 
 async def _marcar_sem_sessao(vistos: Iterable[tuple[int, controle.Sinal | None]]) -> list[int]:
@@ -589,6 +628,7 @@ async def varrer_no_boot() -> list[int]:
 async def _com_sinal(
     session: AsyncSession, lista: list[Celular], user: User, sondar: bool
 ) -> list[CelularOut]:
+    completo = acesso.liberado(user)
     travas = await asyncio.gather(*(_trava(c.id) for c in lista))
     alvos = [
         (i, c)
@@ -641,6 +681,7 @@ async def _com_sinal(
             sinal=sinais[i],
             avisos=avisos,
             suspeita=suspeitas.get(c.id),
+            completo=completo,
         )
         for i, c in enumerate(lista)
     ]
@@ -690,7 +731,7 @@ def _nome(user: User) -> str:
 
 
 @router.get("", response_model=list[CelularOut])
-async def listar(session: Sessao, user: Liberado, sondar: bool = True) -> list[CelularOut]:
+async def listar(session: Sessao, user: Ve, sondar: bool = True) -> list[CelularOut]:
     lista = list(
         (
             await session.execute(
@@ -759,7 +800,7 @@ async def servidor(session: Sessao, _user: Liberado) -> ServidorOut:
 
 
 @router.get("/{celular_id}", response_model=CelularOut)
-async def ver(celular_id: CelularId, session: Sessao, user: Liberado) -> CelularOut:
+async def ver(celular_id: CelularId, session: Sessao, user: Ve) -> CelularOut:
     c = await _carregar(session, celular_id)
     return (await _com_sinal(session, [c], user, True))[0]
 

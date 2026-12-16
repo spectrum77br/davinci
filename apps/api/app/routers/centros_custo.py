@@ -4,7 +4,9 @@ Aba nova logo depois de Cadastros › Produtos, com a mesma tela (Nome | Ações
 Mala são as raízes de Cadastros › Segmentos (não uma lista paralela); a raiz "Catálogo" não é
 centro de custo. Quem pode:
 - ver (GET): quem vê Cadastros › Produtos (permissão `cadastro_produtos`, view) — é a fonte do
-  menu "Centro de custo" das Categorias de venda e, depois da M-73, do Produtos 2;
+  menu "Centro de custo" das Categorias de venda e, depois da M-73, do Produtos 2. M-973
+  (16/12/2026): também quem vê Financeiro › Contas › Pagar ou Receber (`financeiro_pagar` ou
+  `financeiro_receber`, view), para a janela de Incluir/editar conta;
 - incluir, renomear e excluir: só administrador (`require_admin`), como em Cadastros › Produtos.
 
 Regras (services/centros_custo.py):
@@ -58,7 +60,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session, is_unique_violation
-from app.deps.auth import require_admin, require_permission
+from app.deps.auth import require_admin, require_permission_any
 from app.models import CentroCusto, Segment, User
 from app.routers.produto_cadastros import tabela_contas
 from app.schemas.centros_custo import (
@@ -69,11 +71,12 @@ from app.schemas.centros_custo import (
     UsoCentroOut,
 )
 from app.services import centros_custo as svc
+from app.services import contas_acesso
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
 router = APIRouter(prefix="/api/centros-custo", tags=["centros_custo"])
 
-_view = require_permission("cadastro_produtos", "view")
+_view = require_permission_any(("cadastro_produtos", *contas_acesso.CHAVES), "view")
 
 
 def _out(c: CentroCusto) -> CentroCustoOut:

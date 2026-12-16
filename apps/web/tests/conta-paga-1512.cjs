@@ -91,7 +91,7 @@ const requerer = (n) => {
 const assentar = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)) }
 const erroHttp = (status, mensagem) => Object.assign(new Error('fetch'), { status, data: { detail: { code: 'x', mensagem } } })
 
-async function tela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) {
+async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CONTAS() } = {}) {
   const banco = { contas, chamadas: [], segurar: null, falha: null, gravaEFalha: false, leituraPresa: null }
   const api = async (url, { method = 'GET', body } = {}) => {
     banco.chamadas.push([method, url, ...(body ? [body] : [])])
@@ -120,7 +120,8 @@ async function tela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) {
     }
     return []
   }
-  const globais = { useApi: () => ({ api }), useIsAdmin: () => Vue.ref(admin) }
+  // M-974: Pagar/Receber pelas caixinhas do grupo (o administrador sempre pode).
+  const globais = { useApi: () => ({ api }), useIsAdmin: () => Vue.ref(admin), useCan: (r, a) => Vue.computed(() => admin || permissoes[r]?.[a] === true) }
   document.body.innerHTML = '<div id="app"></div>'
   const app = Vue.createApp(montar('ContasTabela', globais, requerer), { tipo })
   for (const n of ['SelecaoLoteBarra', 'SelecaoLoteCaixa', 'SelecaoLoteResultado', 'LayoutColunasMenu', 'CopiarTexto', 'ContaPagoJanela']) app.component(n, montar(n, globais, requerer))
@@ -374,7 +375,7 @@ async function tela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) {
     v.fim()
   }
   {
-    // Sem dados de pagamento: a janela leva ao cadastro. Quem não é administrador: o botão apagado.
+    // Sem dados de pagamento: a janela leva ao cadastro. Sem a caixinha Editar da Pagar: o botão apagado.
     const t = await tela()
     await t.clicar(t.cel('s1', 'pago').querySelector('[data-acao="pago"]'))
     assert.equal(t.$('[data-janela="pago"] [data-dado="pagamento"] a').getAttribute('href'), '/cadastros/financeiro-fornecedor')
@@ -386,6 +387,20 @@ async function tela({ tipo = 'pagar', admin = true, contas = CONTAS() } = {}) {
     await n.clicar(b)
     assert.equal(n.$('[data-janela="pago"]'), null)
     n.fim()
+    // M-974: quem não é administrador e tem Editar na Pagar dá o Pago (a mesma janela e a mesma rota).
+    const g = await tela({ admin: false, permissoes: { financeiro_pagar: { view: true, edit: true } } })
+    const bg = g.cel('r1', 'pago').querySelector('[data-acao="pago"]')
+    assert.equal(bg.disabled, false)
+    await g.clicar(bg)
+    assert.ok(g.$('[data-janela="pago"]'), 'a janela do Pago abre')
+    g.fim()
+    // Sem dados de pagamento, para quem não é administrador: o cadastro em texto, sem o link (só admin).
+    const g2 = await tela({ admin: false, permissoes: { financeiro_pagar: { view: true, edit: true } } })
+    await g2.clicar(g2.cel('s1', 'pago').querySelector('[data-acao="pago"]'))
+    const dado = g2.$('[data-janela="pago"] [data-dado="pagamento"]')
+    assert.equal(dado.querySelector('a'), null, 'sem o link do cadastro')
+    assert.match(g2.txt(dado), /Cadastros › Financeiro › Fornecedor \(só o administrador\)\./)
+    g2.fim()
   }
   {
     // A Receber fica como era: sem PIX, sem Pago e sem o Em aberto | Pagas.

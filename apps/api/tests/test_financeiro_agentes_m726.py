@@ -161,7 +161,10 @@ async def test_so_administrador(client, make_user, auth_as):
         auth_as(await make_user(role=UserRole.USER, permissions=permissoes))
         for metodo, url, corpo in reqs:
             r = await client.request(metodo, url, json=corpo)
-            assert r.status_code == 403 and r.json()["detail"]["code"] == "admin_only", (
+            # M-973 (16/12/2026): o GET da lista aceita também a caixinha Pagar/Receber da Contas
+            # (tests/test_financeiro_contas_grupos_m973.py); sem ela, a recusa é a da caixinha.
+            codigo = "forbidden" if metodo == "GET" else "admin_only"
+            assert r.status_code == 403 and r.json()["detail"]["code"] == codigo, (
                 permissoes,
                 metodo,
                 url,

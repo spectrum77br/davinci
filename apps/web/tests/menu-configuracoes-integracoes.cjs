@@ -146,7 +146,7 @@ function montarMenu(user, { rota = '/', tarefas = 0, contas = 0, abasCadastros =
   const { descriptor } = parse(ler('../components/AppSidebar.vue'))
   let src = descriptor.scriptSetup.content
   const icones = src.match(/import\s*\{([^}]*)\}\s*from\s*'lucide-vue-next'/)[1].split(',').map((s) => s.trim()).filter(Boolean)
-  assert.match(src, /import \{ allowedTabs, destinoDoGrupo, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_NF \} from '~\/lib\/navGroups'/)
+  assert.match(src, /import \{ allowedTabs, destinoDoGrupo, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_CONTAS, TABS_NF \} from '~\/lib\/navGroups'/)
   src = src.replace(/^import[\s\S]*?from\s+'[^']+'\s*$/gm, '').replace(/import\.meta\.client/g, 'false')
   // O watch do usuário zera as contagens ao montar; elas chegam depois (o poll).
   const estado = { 'davinci.pendentes.tarefas': Vue.ref(0), 'davinci.pendentes.contas': Vue.ref(0) }
@@ -238,6 +238,20 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.equal(mc.pontoDe(contasConsorcio), null, 'sem bolinha (as contas vencendo são do administrador)')
   assert.deepEqual(ativo(consorcio, '/financeiro/contas/consorcio'), ['Contas'])
   assert.equal(secao(montarMenu(P({ role: 'user', permissions: { financeiro_consorcio: { edit: true } } })), 'Financeiro'), undefined)
+  // M-974: com a caixinha da Pagar (grupo), o item Contas abre a Pagar e tem a bolinha das contas
+  // vencendo; só a Receber: abre a Receber, sem bolinha. Sem o "ver" (true de verdade), nada.
+  const pagar = P({ role: 'user', permissions: { financeiro_pagar: { view: true } } })
+  const mp = montarMenu(pagar, { contas: 3 })
+  assert.deepEqual(itens(mp, 'Financeiro'), ['Contas'])
+  assert.equal(secao(mp, 'Financeiro').items[0].to, '/financeiro/contas/pagar')
+  assert.equal(mp.pontoDe(secao(mp, 'Financeiro').items[0]), '3 contas vencendo', 'a bolinha de quem vê a Pagar')
+  assert.deepEqual(ativo(pagar, '/financeiro/contas/pagar'), ['Contas'])
+  const receber = montarMenu(P({ role: 'user', permissions: { financeiro_receber: { view: true } } }), { contas: 3 })
+  assert.equal(secao(receber, 'Financeiro').items[0].to, '/financeiro/contas/receber')
+  assert.equal(receber.pontoDe(secao(receber, 'Financeiro').items[0]), null, 'a Receber não tem bolinha')
+  for (const view of ['true', false]) {
+    assert.equal(secao(montarMenu(P({ role: 'user', permissions: { financeiro_pagar: { view } } })), 'Financeiro'), undefined, `view ${view}`)
+  }
   assert.deepEqual(ativo(ADMIN, '/usuarios'), ['Cadastros'], 'Usuários marca o item Cadastros')
   assert.deepEqual(ativo(ADMIN, '/usuarios-grupos'), ['Cadastros'])
   assert.deepEqual(ativo(ADMIN, '/tarefas'), ['Cadastros'], 'Tarefas (09/12/2026) marca o item Cadastros do administrador')
@@ -365,8 +379,11 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.match(pagina('faturas.vue'), /\/financeiro\/contas\/pagar/)
   assert.match(pagina('financeiro/contas-a-pagar.vue'), /\/financeiro\/contas\/pagar/)
   assert.match(pagina('financeiro/contas-a-receber.vue'), /\/financeiro\/contas\/receber/)
-  for (const p of ['financeiro/contas-a-pagar.vue', 'financeiro/contas-a-receber.vue']) {
-    assert.match(pagina(p), /middleware:\s*\[\s*'admin',/, `${p}: só administrador (antes do redirecionamento)`)
+  // M-974: Pagar e Receber também pelos grupos: sem o 'admin' antes de levar (a Contas confere a
+  // caixinha no middleware dela, como no endereço antigo do Consórcio); só o redirecionamento.
+  for (const p of ['faturas.vue', 'financeiro/contas-a-pagar.vue', 'financeiro/contas-a-receber.vue', 'financeiro/consorcio.vue']) {
+    assert.doesNotMatch(pagina(p), /'admin'/, `${p}: sem o middleware 'admin'`)
+    assert.match(pagina(p), /middleware:\s*\[\s*to => navigateTo\(\{ path: '\/financeiro\/contas\/(pagar|receber|consorcio)', query: to\.query, hash: to\.hash \}, \{ replace: true \}\),\s*\]/, p)
     assert.doesNotMatch(pagina(p), /TABS_CONFIGURACOES/)
   }
   // M-805: a Contas confere quem entra no middleware dela (administrador: tudo; com o Consórcio "ver":

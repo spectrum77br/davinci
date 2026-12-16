@@ -923,7 +923,11 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(LINHAS.filter((l) => l.soAdmin && l.nome !== 'Gerente').map((l) => l.id).sort(), [
       'Atendimento › E-mail', 'Cadastros › Banco', 'Cadastros › Cadastros › Financeiro', 'Cadastros › Threema', 'Cadastros › Usuários',
       'Cadastros › Usuários › Grupos', 'Cadastros › Usuários › Tarefas', 'Cadastros › Usuários › Usuários',
-      'Celulares', 'Contas › Pagar', 'Contas › Receber', 'Estoque › Conferência', 'Pedidos › Reembolsos', 'Valuation',
+      'Estoque › Conferência', 'Pedidos › Reembolsos', 'Valuation',
+    ])
+    // M-974/M-975 (Prévia 172, 16/12/2026): Contas › Pagar e Receber com as três caixinhas; Celulares só com o Ver.
+    assert.deepEqual(['Contas › Pagar', 'Contas › Receber', 'Celulares'].map((id) => [daLinha(id).chave, !!daLinha(id).soVer, !!daLinha(id).soAdmin]), [
+      ['financeiro_pagar', false, false], ['financeiro_receber', false, false], ['celulares', true, false],
     ])
 
     // Os nomes das subabas, lidos das telas: mudou lá e não aqui, o teste acusa.
@@ -1051,7 +1055,18 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(marcas('Pedidos'), ['sim', 'sim', 'parte'], 'Devolução e Logística sem o Excluir; Gerente e Reembolsos não contam')
     assert.deepEqual(marcas('Vendas'), ['nao', 'nao', 'nao'])
     // Só do administrador: "—" nas três, na subaba e na aba inteira; o Histórico só tem o Ver.
-    for (const id of ['Valuation', 'Celulares', 'Estoque › Gerente', 'Estoque › Conferência', 'Cadastros › Usuários']) assert.deepEqual(marcas(id), ['—', '—', '—'], id)
+    for (const id of ['Valuation', 'Estoque › Gerente', 'Estoque › Conferência', 'Cadastros › Usuários', 'Contas › Gerente']) assert.deepEqual(marcas(id), ['—', '—', '—'], id)
+    // M-975: o Celulares só tem o Ver; M-974: Pagar e Receber têm as três, e a aba Contas junta as três subabas (o Gerente não).
+    assert.deepEqual(marcas('Celulares'), ['nao', '—', '—'])
+    assert.deepEqual(marcas('Contas › Pagar'), ['nao', 'nao', 'nao'])
+    assert.deepEqual(marcas('Contas', { financeiro_pagar: P(true, true, true) }), ['parte', 'parte', 'parte'])
+    assert.deepEqual(marcas('Contas', { financeiro_pagar: P(true, true, true), financeiro_receber: P(true, true, true), financeiro_consorcio: P(true, true, true) }), ['sim', 'sim', 'sim'])
+    assert.deepEqual(G.aoMarcar({}, daLinha('Contas'), 'view', true), { financeiro_pagar: P(true), financeiro_receber: P(true), financeiro_consorcio: P(true) })
+    assert.deepEqual(G.aoMarcar({}, daLinha('Contas › Pagar'), 'delete', true), { financeiro_pagar: P(true, true, true) })
+    assert.deepEqual(G.aoMarcar({}, daLinha('Celulares'), 'view', true), { celulares: P(true) })
+    for (const acao of ['edit', 'delete']) assert.deepEqual(G.aoMarcar({}, daLinha('Celulares'), acao, true), {}, acao)
+    // O Editar da aba Contas não mexe no Celulares (outra aba) nem no Gerente (sem chave).
+    assert.deepEqual(Object.keys(G.aoMarcar({}, daLinha('Contas'), 'edit', true)).sort(), ['financeiro_consorcio', 'financeiro_pagar', 'financeiro_receber'])
     assert.deepEqual(marcas('Cadastros › Usuários › Histórico'), ['nao', '—', '—'])
     // O Histórico fica fora da conta de Cadastros: a aba aparece inteira (menos o Excluir dos Criativos) e marcá-la não o dá.
     assert.deepEqual(marcas('Cadastros'), ['sim', 'sim', 'parte'])
@@ -1231,12 +1246,39 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual([...j().querySelectorAll('[data-secao]')].map(t.texto), ['Operação', 'Financeiro', 'Suprimentos', 'Cadastro', 'Ouvidoria'])
     assert.deepEqual(w.linhas(), G.ARVORE.flatMap((s) => s.abas.map((a) => a.nome)), 'só as abas: todas fechadas')
     assert.deepEqual(w.abertas(), [])
-    // A Valuation e o Celulares inteiros são só do administrador: sem setinha e sem caixinha.
-    for (const id of ['Valuation', 'Celulares']) {
+    // A Valuation inteira é só do administrador: sem setinha e sem caixinha.
+    for (const id of ['Valuation']) {
       assert.deepEqual(marcas(id), ['—', '—', '—'])
       assert.equal(t.texto(w.tr(id).querySelector('td')), `${id}só administrador`)
       assert.equal(w.tr(id).querySelector('[data-acao="abrir-linha"]'), null)
     }
+    // M-975 (16/12/2026): o Celulares tem só a caixinha Ver (Editar e Excluir com "—"), sem "só administrador".
+    assert.deepEqual(marcas('Celulares'), [false, '—', '—'])
+    assert.equal(t.texto(w.tr('Celulares').querySelector('td')), 'Celulares')
+    assert.equal(w.tr('Celulares').querySelector('[data-acao="abrir-linha"]'), null)
+    await w.clicar('Ver', 'Celulares')
+    assert.deepEqual(marcas('Celulares'), [true, '—', '—'])
+    await w.clicar('Ver', 'Celulares')
+    assert.deepEqual(marcas('Celulares'), [false, '—', '—'])
+    // M-974: Contas › Pagar e Receber com as três caixinhas, sem "só administrador"; o Gerente continua do administrador.
+    await w.abrirOuFechar('Contas')
+    assert.deepEqual(w.linhas().filter((l) => l.startsWith('Contas ›')), ['Contas › Gerente', 'Contas › Consórcio', 'Contas › Pagar', 'Contas › Receber'])
+    assert.deepEqual(marcas('Contas › Gerente'), ['—', '—', '—'])
+    for (const id of ['Contas › Pagar', 'Contas › Receber']) {
+      assert.deepEqual(marcas(id), [false, false, false], id)
+      assert.equal(w.tr(id).querySelector('[data-nota]'), null, `${id}: sem "só administrador"`)
+      assert.doesNotMatch(t.texto(w.tr(id)), /só administrador/, id)
+    }
+    // Excluir na Pagar liga as três dela (a cascata); a aba Contas fica com o traço.
+    await w.clicar('Excluir', 'Contas › Pagar')
+    assert.deepEqual([marcas('Contas › Pagar'), marcas('Contas › Receber'), marcas('Contas')], [[true, true, true], [false, false, false], ['traço', 'traço', 'traço']])
+    // O Ver da aba Contas marca o Ver das três subabas (a regra de sempre); desmarcar tira todas.
+    await w.clicar('Ver', 'Contas')
+    assert.deepEqual([marcas('Contas › Consórcio'), marcas('Contas › Pagar'), marcas('Contas › Receber'), marcas('Contas')], [[true, false, false], [true, true, true], [true, false, false], [true, 'traço', 'traço']])
+    await w.clicar('Ver', 'Contas')
+    for (const id of ['Contas', 'Contas › Consórcio', 'Contas › Pagar', 'Contas › Receber']) assert.deepEqual(marcas(id), [false, false, false], id)
+    await w.abrirOuFechar('Contas')
+    assert.deepEqual(w.abertas(), [])
     // A setinha abre as subabas: o Gerente na frente, as só do administrador com "—".
     await w.abrirOuFechar('Estoque')
     assert.deepEqual(w.linhas().filter((l) => l.startsWith('Estoque ›')), ['Estoque › Gerente', 'Estoque › Anúncios', 'Estoque › Conferência', 'Estoque › Movimentação', 'Estoque › Produto x Anúncio', 'Estoque › Produtos'])

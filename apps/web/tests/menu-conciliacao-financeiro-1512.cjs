@@ -70,7 +70,8 @@ assert.match(ler('components/ChamadosPainel.vue'), /path: '\/devolucoes'/)
 // Na janela do grupo, as caixinhas da Conciliação ficam em Financeiro, uma vez só, e as outras duas continuam.
 {
   const de = (rotulo) => can.RESOURCE_GROUPS.find((g) => g.label === rotulo).resources
-  assert.deepEqual(de('Financeiro'), ['financeiro_consorcio', 'conciliacao', 'margem'])
+  // M-973/M-975 (16/12/2026): + Contas › Pagar e Receber e Celulares (só ver).
+  assert.deepEqual(de('Financeiro'), ['financeiro_consorcio', 'financeiro_pagar', 'financeiro_receber', 'conciliacao', 'margem', 'celulares'])
   for (const r of ['conciliacao', 'margem', 'devolucoes', 'logistica', 'notas_fiscais']) assert.equal(can.RESOURCES.filter((x) => x === r).length, 1, r)
   for (const r of ['devolucoes', 'logistica', 'notas_fiscais']) assert.ok(de('Pós-venda').includes(r), r)
 }

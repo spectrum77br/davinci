@@ -159,6 +159,20 @@ Resource = Literal[
     "financeiro_suprimentos",
     "financeiro_simulacao",
     "financeiro_dnp",
+    # Financeiro › Contas › Pagar e Receber pelos grupos (M-973, Prévia 172, dono 16/12/2026: "Tudo
+    # liberado"). Quem tem a caixinha faz na aba o que o administrador faz: view = vê a lista (com o
+    # PIX e a conta do fornecedor na Pagar); edit = inclui, edita e marca/desfaz o Pago; delete =
+    # exclui. A IA do Gerentão continua sem PIX e com o Pago bloqueado. Lidas em
+    # services/contas_acesso.py (routers/financeiro_contas.py, financeiro_agentes.py,
+    # centros_custo.py e o aviso de vencimento do worker); mesmos nomes no useCan.ts.
+    # Não é "financeiro_contas": esse é o nome da área do Gerente (services/gerentes.py).
+    "financeiro_pagar",
+    "financeiro_receber",
+    # Financeiro › Celulares só para VER a lista (M-975, Prévia 172, dono 16/12/2026). Só o `view`
+    # vale: abrir, cadastrar, editar e encerrar continuam só do dono e do admin de confiança
+    # (celulares/acesso.py). Quem só vê não recebe chave, portas nem nada da configuração. Mesmo
+    # nome no useCan.ts.
+    "celulares",
     # Cadastros › Imobilizado (06/10/2026): bens da empresa. view = vê todos
     # (Gestor); edit = cadastra, edita e transfere; delete = dá baixa
     # (Administrador de patrimônio). Sem view a pessoa vê só os itens de que é

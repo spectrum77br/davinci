@@ -2,7 +2,8 @@
 // M-805 (11/12/2026, pedido do dono; Prévia 147): o Consórcio virou a aba Consórcio de Financeiro ›
 // Contas (Gerente | Consórcio | Pagar | Receber) e saiu do menu. O que estas travas protegem:
 //  - a ordem das abas: Gerente 1º (M-800), as outras em A–Z; Consórcio com a permissão de antes
-//    (financeiro_consorcio "ver"), Gerente, Pagar e Receber só do administrador;
+//    (financeiro_consorcio "ver"), Gerente só do administrador; Pagar e Receber com caixinha própria
+//    (financeiro_pagar / financeiro_receber, M-974);
 //  - os endereços: /financeiro/consorcio (o antigo) → /financeiro/contas/consorcio com a query e o
 //    hash, sem ficar no histórico (replace); na Contas, o administrador sem aba vai ao Gerente; quem
 //    só tem o Consórcio vai à aba Consórcio de qualquer outra (Contas, Gerente, Pagar, Receber), com
@@ -203,11 +204,15 @@ const esperar = async (n = 20) => {
     const consorcio = NAV.TABS_CONTAS[1]
     assert.equal(consorcio.resource, 'financeiro_consorcio', 'a permissão de antes')
     assert.ok(!consorcio.adminOnly && !consorcio.ponto, 'sem trava de administrador e sem bolinha')
-    for (const i of [0, 2, 3]) assert.equal(NAV.TABS_CONTAS[i].adminOnly, true, `${NAV.TABS_CONTAS[i].label}: só administrador`)
+    assert.equal(NAV.TABS_CONTAS[0].adminOnly, true, 'Gerente: só administrador')
+    // M-974: Pagar e Receber com caixinhas próprias nos grupos (não mais só do administrador).
+    assert.deepEqual([NAV.TABS_CONTAS[2], NAV.TABS_CONTAS[3]].map((t) => [t.resource, !!t.adminOnly]),
+      [['financeiro_pagar', false], ['financeiro_receber', false]], 'Pagar e Receber: a caixinha de cada uma')
     const rotulos = (u) => NAV.allowedTabs(NAV.TABS_CONTAS, u).map((t) => t.label)
     assert.deepEqual(rotulos(ADMIN), ['Gerente', 'Consórcio', 'Pagar', 'Receber'])
     assert.deepEqual(rotulos(SO_CONSORCIO), ['Consórcio'])
     assert.deepEqual(rotulos(SO_VER), ['Consórcio'])
+    assert.deepEqual(rotulos({ role: 'user', status: 'active', permissions: { financeiro_pagar: { view: true } } }), ['Pagar'])
     for (const u of SEM) assert.deepEqual(rotulos(u), [], JSON.stringify(u))
     console.log('PASS abas: Gerente | Consórcio | Pagar | Receber; o Consórcio com a permissão de antes')
   }
@@ -245,6 +250,23 @@ const esperar = async (n = 20) => {
       }
       assert.equal(entrada(u, 'consorcio'), undefined, 'na aba Consórcio, fica')
     }
+    // M-974: só a Pagar → vai à Pagar de qualquer outra; Pagar e Receber → fica nas duas; com o
+    // Consórcio também, sem aba vai à 1ª da fileira (Consórcio). O Gerente segue só do administrador.
+    const SO_PAGAR = { role: 'user', status: 'active', permissions: { financeiro_pagar: { view: true } } }
+    for (const aba of [undefined, 'gerente', 'consorcio', 'receber']) {
+      assert.deepEqual(entrada(SO_PAGAR, aba, {}, '').navigateTo,
+        [{ path: '/financeiro/contas/pagar', query: {}, hash: '' }, { replace: true }], `só Pagar: ${aba} → pagar`)
+    }
+    assert.equal(entrada(SO_PAGAR, 'pagar'), undefined, 'só Pagar: na Pagar, fica')
+    const PAGAR_RECEBER = { role: 'user', status: 'active', permissions: { financeiro_pagar: { view: true }, financeiro_receber: { view: true } } }
+    for (const aba of ['pagar', 'receber']) assert.equal(entrada(PAGAR_RECEBER, aba), undefined, `Pagar+Receber: ${aba}`)
+    assert.deepEqual(entrada(PAGAR_RECEBER, 'gerente', {}, '').navigateTo[0].path, '/financeiro/contas/pagar')
+    const TRES = { role: 'user', status: 'active', permissions: { ...PAGAR_RECEBER.permissions, financeiro_consorcio: { view: true } } }
+    assert.deepEqual(entrada(TRES, undefined, {}, '').navigateTo[0].path, '/financeiro/contas/consorcio')
+    // Caixinha torta ("true" em texto, view false) não abre a aba.
+    for (const view of ['true', false, 1]) {
+      assert.deepEqual(entrada({ role: 'user', status: 'active', permissions: { financeiro_pagar: { view } } }, 'pagar').navigateTo, ['/403'], `view ${view}`)
+    }
     // Sem o "ver" do Consórcio: 403 em todas, como antes (a Contas só do administrador; o Consórcio,
     // o middleware `permission`).
     for (const u of SEM) {
@@ -256,7 +278,7 @@ const esperar = async (n = 20) => {
     // (as travas do menu: tests/menu-configuracoes-integracoes.cjs).
     const menu = ler('../components/AppSidebar.vue')
     assert.doesNotMatch(menu, /to: '\/financeiro\/consorcio'/)
-    assert.match(menu, /to: auth\.isAdmin \? '\/financeiro\/contas\/gerente' : '\/financeiro\/contas\/consorcio'/)
+    assert.match(menu, /to: allowedTabs\(TABS_CONTAS, auth\.user\)\[0\]\?\.to \?\? '\/financeiro\/contas\/consorcio'/)
     console.log('PASS endereços: /financeiro/consorcio → a aba (query e hash, replace); só o Consórcio → a aba; sem permissão, 403')
   }
 

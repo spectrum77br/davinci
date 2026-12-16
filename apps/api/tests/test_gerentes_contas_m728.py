@@ -767,18 +767,27 @@ async def test_so_o_administrador_ve_o_gerente_da_contas(
     nada = _pessoa("nada")
     db.add_all([tudo, nada])
     await db.commit()
-    leituras = (
+    gerente = (
         ("/api/pricing/tarefas", {"area": "contas"}),
         ("/api/pricing/tarefas/opcoes", {"area": "contas"}),
         ("/api/pricing/resumo", {"area": "contas"}),
-        ("/api/financeiro/agentes/fornecedor", {}),
-        ("/api/financeiro/agentes/cliente", {}),
     )
+    # M-973 (16/12/2026): a lista do cadastro segue a caixinha da aba (Fornecedor = Pagar, Cliente =
+    # Receber, tests/test_financeiro_contas_grupos_m973.py); sem ela, o 403 da caixinha.
+    cadastro = (
+        ("/api/financeiro/agentes/fornecedor", "financeiro_pagar"),
+        ("/api/financeiro/agentes/cliente", "financeiro_receber"),
+    )
+    leituras = (*gerente, *((caminho, {}) for caminho, _ in cadastro))
     for quem in (tudo, nada, c["londres"], c["so_tabela"]):
         auth_as(quem)
-        for caminho, params in leituras:
+        for caminho, params in gerente:
             r = await client.get(caminho, params=params)
             assert (r.status_code, r.json()["detail"]) == (403, ADMIN_ONLY), (quem.name, caminho)
+        for caminho, chave in cadastro:
+            r = await client.get(caminho)
+            esperado = {"code": "forbidden", "resource": chave, "action": "view"}
+            assert (r.status_code, r.json()["detail"]) == (403, esperado), (quem.name, caminho)
         r = await client.post("/api/pricing/tarefas", json=_contas())
         assert (r.status_code, r.json()["detail"]) == (403, ADMIN_ONLY)
         r = await client.patch(f"/api/pricing/tarefas/{contas['id']}", json={"tarefa": "x"})

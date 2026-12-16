@@ -30,11 +30,13 @@ export type Celular = {
   lojas: string | null
   observacao: string | null
   ativo: boolean
-  tem_chave: boolean
+  // M-975 (16/12/2026): para quem só VÊ a lista (sem `celulares` no /me), a configuração vem vazia (null): chave,
+  // impressão, senha da tela, portas e os avisos do túnel (apps/api/app/routers/celulares.py, CONFIGURACAO).
+  tem_chave: boolean | null
   impressao_chave: string | null
-  tem_senha_vnc: boolean
-  porta_vnc: number
-  porta_ctl: number
+  tem_senha_vnc: boolean | null
+  porta_vnc: number | null
+  porta_ctl: number | null
   estado: Estado
   online: boolean
   tela_ligada: boolean | null

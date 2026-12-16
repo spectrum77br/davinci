@@ -11,6 +11,8 @@ import { AlertCircle, Loader2, X } from 'lucide-vue-next'
 import { dataBr, rotuloDoPagamento, textoDoPagamento, valorBr, type Conta } from '~/lib/financeiroContas'
 
 const props = defineProps<{ conta: Conta; hoje: string; gravando: boolean; erro: string | null }>()
+// M-974: o Pago também é de quem tem a caixinha Pagar Editar; o cadastro segue só do administrador.
+const isAdmin = useIsAdmin()
 const emit = defineEmits<{ fechar: []; pagar: [dia: string]; desfazer: [] }>()
 
 const dia = ref(props.hoje)
@@ -86,7 +88,8 @@ function girarFoco(e: KeyboardEvent) {
           </span>
           <span v-else class="text-muted-foreground">
             Não está no cadastro. Complete em
-            <NuxtLink to="/cadastros/financeiro-fornecedor" class="text-primary hover:underline">Cadastros › Financeiro › Fornecedor</NuxtLink>.
+            <NuxtLink v-if="isAdmin" to="/cadastros/financeiro-fornecedor" class="text-primary hover:underline">Cadastros › Financeiro › Fornecedor</NuxtLink>
+            <template v-else>Cadastros › Financeiro › Fornecedor (só o administrador)</template>.
           </span>
         </dd>
         <dt class="text-muted-foreground">Vencimento</dt>
