@@ -195,7 +195,7 @@ async def listar(
 
     para_a_tela = opcoes.para_a_tela()
     return {
-        "items": items,
+        "items": leitura.sem_codigo(items),
         "total": total,
         "limit": limit,
         "offset": offset,
@@ -495,7 +495,7 @@ async def detalhe(evento_id: str, acesso: Acesso, session: Sessao) -> dict:
     fk_nomes = await leitura.nomes_de_fk(session, list(alteracoes))
     atores = await _nomes_dos_atores(session, [e])
     saidas = [leitura.alteracao_out(a, fk_nomes) for a in alteracoes]
-    return {
+    saida = {
         "id": e.id,
         "criado_em": e.criado_em.isoformat(),
         "ator": atores.get(e.ator_id, e.ator_nome),
@@ -515,6 +515,7 @@ async def detalhe(evento_id: str, acesso: Acesso, session: Sessao) -> dict:
         "itens": e.itens_texto,
         "alteracoes": leitura.agrupar(saidas),
     }
+    return leitura.sem_codigo(saida)
 
 
 # Qualquer outro método/caminho daqui: o mesmo 404 (sem isso, um POST em

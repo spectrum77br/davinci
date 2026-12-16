@@ -922,6 +922,17 @@ SEM_CORPO = re.compile(
 # Parâmetro de caminho que é segredo: vira *** no endereço guardado.
 PARAMETROS_SECRETOS = {"token", "secret", "state"}
 
+# Endereço que abre algo SEM LOGIN só com o código dele (aprovar pelo celular, dossiê do Jurídico, o
+# Excel do Threema…). A pessoa abre o link e clica: o endereço inteiro fica gravado na página do
+# evento. A leitura troca o código por *** (leitura.sem_codigo, M-966); o banco fica como está.
+# Rota nova assim? tests/test_historico_sem_codigo.py avisa.
+LINK_SEM_LOGIN = re.compile(
+    r"(/api/(?:aprovar|reprovar|ipcel|claude-mcp|webhooks/17track|sites/midia/a"
+    r"|chamados/juridico/dossie|marketing/creatives/video"
+    r"|(?:integrations|redes-sociais)/shopee/callback)/"
+    r"|/api/[^\s?\"'<>]+/excel/link\?(?:[^\s\"'<>]*&)?t=)[^/\s?&#\"'<>]+"
+)
+
 
 # --- o que mudou -------------------------------------------------------------
 TABELAS: dict[str, str] = {

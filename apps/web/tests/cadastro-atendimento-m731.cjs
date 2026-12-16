@@ -69,7 +69,7 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     ], 'Contas | Zap (M-857: sem E-mails)')
     const fonte = ler('lib/navGroups.ts')
     assert.match(fonte, /export const TABS_CADASTROS_GRUPO: RouteTab\[\] = \[\.\.\.abasEmOrdemAZ\(\[/, 'os 6 de antes seguem em A–Z')
-    assert.match(fonte, /soComChave\?: 'historico' \| 'atendimento'/)
+    assert.match(fonte, /soComChave\?: (?:'\w+' \| )*'atendimento'/, 'a chave do Atendimento (M-968: as outras podem mudar)')
     // Quem vê: a chave `atendimento` do /me (a régua de "Contas e modo"); o Zap só administrador.
     const ve = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).find((g) => g.label === 'Atendimento')
     const abas = (u) => nav.allowedTabs(ve(u)?.abas || [], u).map((t) => t.label)
