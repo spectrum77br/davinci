@@ -10,10 +10,13 @@ ERP também não lê estas rotas por fora.
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import get_session
 from app.deps.auth import require_active_user
 from app.models import User
 from app.services import erp_acesso
+from app.services.equipes import equipes_do_cadastro
 
 
 async def require_erp_pedidos(user: Annotated[User, Depends(require_active_user)]) -> User:
@@ -22,12 +25,17 @@ async def require_erp_pedidos(user: Annotated[User, Depends(require_active_user)
     return user
 
 
-async def require_pedido_produtos(user: Annotated[User, Depends(require_active_user)]) -> User:
+async def require_pedido_produtos(
+    user: Annotated[User, Depends(require_active_user)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> User:
     """11/12/2026 (Marco): quem mexe nos produtos do pedido (Alterar, Incluir e Tirar): o
     administrador com o Pedidos inteiro e as três equipes de venda
     (`erp_acesso.altera_produtos_do_pedido`). A rota ainda confere a cerca da pessoa.
     14/12/2026 (Marco: "tem que deixar as equipes mudar a situação"): a mesma régua abre o painel
-    das Situações e o Mudar situação (routers/pedido_situacoes.py)."""
+    das Situações e o Mudar situação (routers/pedido_situacoes.py).
+    15/12/2026 (M-925): "de equipe" é quem tem o código de uma equipe do cadastro, lido aqui."""
+    await equipes_do_cadastro(session)
     if not erp_acesso.altera_produtos_do_pedido(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return user

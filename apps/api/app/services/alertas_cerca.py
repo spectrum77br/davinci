@@ -24,10 +24,10 @@ from sqlalchemy import and_, case, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.deps.team_scope import NOMES_EQUIPES, escopo_das_equipes, resolve_team_scope
+from app.deps.team_scope import escopo_das_equipes, resolve_team_scope
 from app.models import Alert, AlertaLeitura, AlertType, Integration, User, UserRole
 from app.models.alert import ESCOPO_ADM, ESCOPO_EQUIPE, ESCOPO_PESSOAL
-from app.services.equipes import equipes_do_cadastro
+from app.services.equipes import codigos_das_equipes, equipes_do_cadastro
 
 # Os valores do filtro Equipe ▾ além do número da equipe.
 FILTRO_ADM = "adm"
@@ -113,10 +113,10 @@ async def contar_nao_lidos(session: AsyncSession, user: User) -> int:
 
 
 async def equipes_das_integracoes(session: AsyncSession) -> dict[UUID, int]:
-    """integração → equipe (101/102/103), pela MESMA régua da cerca."""
+    """integração → equipe (101, 102…), pela MESMA régua da cerca, com as equipes do cadastro
+    (M-925). Em ordem de CÓDIGO: a integração de duas equipes fica com a de menor código."""
     mapa: dict[UUID, int] = {}
-    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
-    for numero in sorted(NOMES_EQUIPES):
+    for numero in sorted(codigos_das_equipes(await equipes_do_cadastro(session))):
         scope = await escopo_das_equipes(session, {numero})
         for iid in scope.integration_ids:
             mapa.setdefault(iid, numero)
@@ -162,16 +162,17 @@ def clausula_busca(q: str) -> ColumnElement[bool]:
 
 
 async def opcoes_de_equipe(session: AsyncSession, user: User) -> list[str]:
-    """As caixas do Equipe ▾: o administrador vê ADM, as três e Pessoal; quem
-    é de equipe, só a dele e Pessoal; quem não tem equipe, as três e Pessoal."""
-    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
-    todas = [str(n) for n in sorted(NOMES_EQUIPES)]
+    """As caixas do Equipe ▾: o administrador vê ADM, as do cadastro (A–Z pelo Nome, M-925) e
+    Pessoal; quem é de equipe, só as dele e Pessoal; quem não tem equipe, todas e Pessoal."""
+    cadastro = codigos_das_equipes(await equipes_do_cadastro(session))
+    todas = [str(n) for n in cadastro]
     if e_admin(user):
         return [FILTRO_ADM, *todas, FILTRO_PESSOAL]
     scope = await resolve_team_scope(session, user)
     if scope.unrestricted:
         return [*todas, FILTRO_PESSOAL]
-    minhas = [str(n) for n in _equipes_do_usuario(user) if n in NOMES_EQUIPES]
+    dele = set(_equipes_do_usuario(user))
+    minhas = [str(n) for n in cadastro if n in dele]
     return [*minhas, FILTRO_PESSOAL]
 
 

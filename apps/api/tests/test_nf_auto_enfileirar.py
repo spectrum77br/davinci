@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -38,7 +38,9 @@ from app.models import (
     UserStatus,
 )
 from app.config import get_settings
+from app.routers.informar import _linhas_estoque
 from app.security.cipher import encrypt
+from app.services import equipes as equipes_svc
 from app.services import nf_auto_enfileirar, nf_emissao_gerar, threema
 from app.services.nf_auto_enfileirar import (
     avaliar_restricao_loja,
@@ -1330,10 +1332,75 @@ async def test_sweep_sem_estoque_avisa_threema(
     texto, recipients = _FakeThreema.enviados[0]
     assert recipients == ["7KMPCBS5", "M5TT27JA"]
     assert "830001" in texto
-    # rótulo = "plataforma conta equipe N", ex. "(shopee vortan equipe 2)"
-    assert "(shopee loja 930001 equipe 2)" in texto
+    # rótulo = "plataforma conta Nome da equipe" (M-943), ex. "(shopee vortan Equipe 2)"
+    assert "(shopee loja 930001 Equipe 2)" in texto
     assert "x1" in texto
     assert "Aguardando Cancelamento" in texto
+
+
+def test_rotulo_da_loja_com_o_nome_da_equipe():
+    """M-943: sem equipe fica de fora; número fora da lista, "equipe N" (para nada sumir)."""
+    lista = [{"id": 101, "numero": 1, "nome": "Londres"}, {"id": 104, "numero": 4, "nome": "Sul"}]
+    rotulo = equipes_svc.rotulo_da_loja
+    assert rotulo("shopee", "vortan", 1, lista) == "shopee vortan Londres"
+    assert rotulo("shopee", "vortan", 4, lista) == "shopee vortan Sul"
+    assert rotulo("shopee", "vortan", None, lista) == "shopee vortan"
+    assert rotulo("shopee", "vortan", 2, lista) == "shopee vortan equipe 2"
+    assert rotulo(None, "vortan", 1, []) == "vortan equipe 1"
+    assert rotulo(None, None, None, lista) == ""
+    assert equipes_svc.nome_pelo_numero(101, lista) is None  # o número, não o código
+
+
+@pytest.mark.asyncio
+async def test_os_avisos_de_pedidos_levam_o_nome_da_equipe(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """M-943: o texto comum aos 4 avisos da NF automática (`_linhas_pedidos`) e o do Informar ›
+    Estoque (`_linhas_estoque`): o Nome do cadastro, lido na hora."""
+    for n, time in (("1", 2), ("2", None)):
+        await _seed_loja(
+            db, admin, plataforma="shopee", bling_store_id=f"93000{n}", commercial_team=time,
+            account_name=f"vortan{n}",
+        )
+        await _seed_pedido(
+            db, numero=f"83000{n}", loja=f"93000{n}", sku="x1", bling_id=700000 + int(n),
+            situacao="83955",
+        )
+        db.add(
+            NfFaturamento(
+                pedido_bling=f"83000{n}",
+                status_faturamento="sem_estoque",
+                erro_faturamento="saldo negativo: x1",
+            )
+        )
+    await db.commit()
+    pedidos = {"830001": ["x1"], "830002": ["x1"], "999": ["y"]}
+
+    async def textos() -> tuple[str, list[str]]:
+        return (
+            await nf_auto_enfileirar._linhas_pedidos(db, pedidos, "Título:"),
+            await _linhas_estoque(db),
+        )
+
+    def com(equipe: str) -> tuple[str, list[str]]:
+        linhas = [
+            f"Pedido 830001 (shopee vortan1 {equipe}): x1",
+            "Pedido 830002 (shopee vortan2): x1",
+        ]
+        return "\n".join(["Título:", *linhas, "Pedido 999: y"]), linhas
+
+    assert await textos() == com("Equipe 2")
+    await db.execute(text("UPDATE equipes SET nome = 'Londres' WHERE id = 102"))
+    await db.commit()
+    assert await textos() == com("Londres")
+
+    # Sem conseguir ler o cadastro, os avisos saem com a reserva (as 3 de hoje).
+    async def _quebra(session):
+        await session.execute(text("select * from tabela_que_nao_existe_1512"))
+
+    monkeypatch.setattr(equipes_svc, "_ler", _quebra)
+    monkeypatch.setattr(equipes_svc, "_ultima", None)
+    assert await textos() == com("Equipe 2")
 
 
 @pytest.mark.asyncio

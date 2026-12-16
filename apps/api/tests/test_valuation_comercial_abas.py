@@ -1,4 +1,4 @@
-"""Comercial agrupa Equipe 1/2/3 pela equipe da loja.
+"""Comercial: uma linha por equipe do cadastro (M-937), pela equipe da loja.
 
 Taxas usam pedidos distintos, inclusive kits, e preservam o total ponderado.
 """
@@ -10,9 +10,11 @@ from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import BlingOrder, Devolution, StoreInfo, User, UserRole, UserStatus
+from app.routers import financeiro
 from app.routers.financeiro import _make_valuation_token
 
 
@@ -169,3 +171,93 @@ async def test_comercial_sem_equipe_vira_aba_sem_membros(
     assert labels["Sem equipe"]["membros"] == []
     # Total = 1 ÷ 2 × 100 = 50.
     assert com["total_taxa_devolucao"][i] == 50.0
+
+
+async def _comercial(client: AsyncClient) -> tuple[dict, int]:
+    r = await client.get("/api/financeiro/valuation", headers=_headers())
+    assert r.status_code == 200, r.text
+    return r.json()["comercial"], _idx_mes_atual(r.json())
+
+
+@pytest.mark.asyncio
+async def test_comercial_uma_linha_por_equipe_do_cadastro_na_ordem_do_nome(
+    db: AsyncSession, client: AsyncClient,
+    auth_as: Callable[[User | None], None],
+):
+    """M-937: a equipe nova aparece (vazia), "Equipe 10" depois da "Equipe 3", e o renomear muda o
+    nome e a ordem; o número e os valores continuam os da equipe."""
+    admin = await _admin(db)
+    await _loja(db, admin, loja="6001", team=101, commercial_team=1)
+    await _pedido(db, bling_id=6101, loja="6001", situacao="83957", total=150)
+    await _pedido(db, bling_id=6102, loja="sem-ficha", situacao="83957", total=70)
+    await db.execute(text("INSERT INTO equipes (id, numero, nome) VALUES (104, 4, 'Equipe 10')"))
+    await db.commit()
+    auth_as(admin)
+
+    com, i = await _comercial(client)
+    assert [
+        (e["empresa"], e["label"], e["aguardando_devolucao"][i]) for e in com["empresas"]
+    ] == [
+        (1, "Equipe 1", 150.0),
+        (2, "Equipe 2", 0.0),
+        (3, "Equipe 3", 0.0),
+        (4, "Equipe 10", 0.0),
+        (None, "Sem equipe", 70.0),
+    ]
+    vazia = com["empresas"][3]
+    assert (vazia["taxa_devolucao"][i], vazia["membros"]) == (None, [])
+    assert com["total_aguardando_devolucao"][i] == 220.0
+
+    await db.execute(text("UPDATE equipes SET nome = 'Londres' WHERE id = 101"))
+    await db.commit()
+    com, i = await _comercial(client)
+    assert [
+        (e["empresa"], e["label"], e["aguardando_devolucao"][i]) for e in com["empresas"]
+    ] == [
+        (2, "Equipe 2", 0.0),
+        (3, "Equipe 3", 0.0),
+        (4, "Equipe 10", 0.0),
+        (1, "Londres", 150.0),
+        (None, "Sem equipe", 70.0),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_comercial_o_numero_fora_do_cadastro_cai_em_sem_equipe(
+    db: AsyncSession, client: AsyncClient,
+    auth_as: Callable[[User | None], None], monkeypatch,
+):
+    """Nada some da quebra: a loja de um número que não está na lista lida soma em "Sem equipe",
+    junto da loja sem equipe, e o Total fica igual."""
+    admin = await _admin(db)
+    await _loja(db, admin, loja="5001", team=103, commercial_team=3)
+    await _pedido(db, bling_id=5101, loja="5001", situacao="83957", total=300)
+    await _pedido(db, bling_id=5102, loja="5001", situacao="83953")
+    await _devolucao(db, pedido=5102, condicao="Novo", quantidade=1)
+    auth_as(admin)
+    antes, i = await _comercial(client)
+    assert {e["label"]: e["aguardando_devolucao"][i] for e in antes["empresas"]} == {
+        "Equipe 1": 0.0,
+        "Equipe 2": 0.0,
+        "Equipe 3": 300.0,
+    }
+
+    async def _sem_a_tres(_session=None):
+        return [
+            {"id": 101, "numero": 1, "nome": "Equipe 1"},
+            {"id": 102, "numero": 2, "nome": "Equipe 2"},
+        ]
+
+    monkeypatch.setattr(financeiro, "equipes_do_cadastro", _sem_a_tres)
+    await _pedido(db, bling_id=5103, loja="sem-ficha", situacao="83957", total=50)
+    com, i = await _comercial(client)
+    assert [
+        (e["empresa"], e["label"], e["aguardando_devolucao"][i], e["taxa_devolucao"][i])
+        for e in com["empresas"]
+    ] == [
+        (1, "Equipe 1", 0.0, None),
+        (2, "Equipe 2", 0.0, None),
+        (None, "Sem equipe", 350.0, 100.0),
+    ]
+    assert com["total_aguardando_devolucao"][i] == 350.0
+    assert com["total_taxa_devolucao"] == antes["total_taxa_devolucao"]

@@ -439,7 +439,7 @@ async def me(
     extra["erp_anuncios"] = erp_acesso.ve_anuncios(user)
     await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     # 11/12/2026: Alterar, Incluir e Tirar produto no painel do pedido (o administrador com o
-    # Pedidos inteiro e as três equipes de venda). Vem SEMPRE.
+    # Pedidos inteiro e as equipes de venda do cadastro, M-925). Vem SEMPRE.
     extra["erp_pedido_produtos"] = erp_acesso.altera_produtos_do_pedido(user)
     # Sistema › Mudanças (17/11/2026): como o Histórico, a chave só aparece
     # para quem aprova; falha aqui nunca tranca o login.

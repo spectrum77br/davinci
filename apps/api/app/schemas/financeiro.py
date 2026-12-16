@@ -418,10 +418,11 @@ class ComercialMembroOut(BaseModel):
 
 
 class ComercialEmpresaOut(BaseModel):
-    """Resumo de uma equipe comercial (Equipe 1 / Equipe 2 / Sem equipe).
+    """Resumo de uma equipe do cadastro (M-937: uma por equipe de Cadastros ›
+    Venda › Equipe, com o Nome, A–Z; "Sem equipe" no fim, só com dados).
 
-    `empresa` e `membros` mantêm o formato anterior da API; `empresa` agora
-    identifica a equipe comercial e `membros` fica vazio.
+    `empresa` e `membros` mantêm o formato anterior da API; `empresa` é o
+    número da equipe (None = sem equipe) e `membros` fica vazio.
     """
 
     empresa: int | None = None

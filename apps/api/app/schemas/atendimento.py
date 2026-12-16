@@ -1341,6 +1341,8 @@ class ContaAtendimentoOut(BaseModel):
     account_name: str | None = None
     plataforma: str
     sales_team: int | None = None
+    # M-926: o Nome da equipe em Cadastros › Venda › Equipe (None: sem equipe ou fora do cadastro).
+    equipe_nome: str | None = None
     arquivada: bool = False
     nao_lidas_duoke: int = 0
 
