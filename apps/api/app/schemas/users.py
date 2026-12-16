@@ -11,36 +11,16 @@ from app.schemas.permissions import Permissions
 CommercialTeam = Annotated[int, Field(strict=True, ge=1, le=3)]
 
 
-# Single source of truth for the valid operator-of-stock tags. The UI
-# shows labels in PT-BR (CI, PI, RA, SA, SP, Usados, Centro de
-# Distribuição, Fake, Mala, Eletro, Insumos) — the stored values are
-# always the short slug below.
+# As tags do CÓDIGO que o campo de estoque das Contas aceita (schemas/pricing.py,
+# normaliza_tags_estoque). Não são as da pessoa: desde a M-949 (15/12/2026) `users.stock_tags`
+# guarda as tags de ENVIO, conferidas no cadastro Tag de envio (routers/users._tags_de_envio).
 STOCK_TAGS = ("ci", "pi", "ra", "sa", "sp", "us", "cd", "fake", "mala", "eletro", "insumos")
-_STOCK_TAG_SET = frozenset(STOCK_TAGS)
-
-
-def _normalize_stock_tags(raw: list | None) -> list[str] | None:
-    """Trim/lowercase + dedupe + drop unknowns. Empty list becomes
-    None so the DB column stays null when the admin clears all tags."""
-    if raw is None:
-        return None
-    out: list[str] = []
-    seen: set[str] = set()
-    for v in raw:
-        if not isinstance(v, str):
-            continue
-        t = v.strip().lower()
-        if t and t in _STOCK_TAG_SET and t not in seen:
-            seen.add(t)
-            out.append(t)
-    return out or None
 
 
 def _normalize_sales_teams(raw: list | None) -> list[int] | None:
     """Coerce ints/strings → positive ints; dedupe; sort ascending.
     Empty list becomes None so the DB stays null when the admin clears
-    all teams. Espelha _normalize_stock_tags trocando "lista de slugs"
-    por "lista de números inteiros positivos"."""
+    all teams."""
     if raw is None:
         return None
     out: list[int] = []
@@ -92,6 +72,7 @@ class UserOut(BaseModel):
     adspower: str | None = None
     duoke: str | None = None
     threema: str | None = None
+    # As tags de ENVIO da pessoa, sem o ponto (M-949): o que ela vê do estoque.
     stock_tags: list[str] | None = None
     sales_teams: list[int] | None = None
     commercial_team: CommercialTeam | None = None
@@ -151,16 +132,15 @@ class UserPatch(BaseModel):
     adspower: str | None = None
     duoke: str | None = None
     threema: str | None = None
-    # Pass a list of slugs (any subset of STOCK_TAGS) or [] / null to
-    # clear. Backend dedupes / lowercases / drops unknowns.
+    # As tags do cadastro Tag de envio (M-949); [] / null limpa. Valor fora dele: 422 tag_invalida.
     stock_tags: list[str] | None = None
     # Pass a list of positive integers or [] / null to clear. Backend
     # dedupes/sorts/drops non-positives.
     sales_teams: list[int] | None = None
     commercial_team: CommercialTeam | None = None
     marketing_teams: list[str] | None = None
-    # Trava de vídeo: mesma whitelist/normalização das stock_tags; [] / null
-    # limpa (o usuário passa a só ver a lista como aviso).
+    # Trava de vídeo: a mesma regra das stock_tags; [] / null limpa (o usuário
+    # passa a só ver a lista como aviso).
     video_trava_tags: list[str] | None = None
     status: str | None = Field(default=None, pattern="^(pending|active|suspended)$")
 

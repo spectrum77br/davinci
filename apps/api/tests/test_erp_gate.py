@@ -132,7 +132,7 @@ def test_m258_quem_fica_de_fora_mesmo_com_a_chave_desligada(monkeypatch):
     monkeypatch.setattr(estoque_movimentacao, "SO_ADMINISTRADOR", False)
     fora = [
         _operador(stock_tags=[]),  # sem tag
-        _operador(stock_tags=["zz", None]),  # só tag inválida
+        _operador(stock_tags=[" ", None]),  # nada que seja tag
         _operador(permissions={}),  # sem Controle de Estoque
         _operador(permissions={"controle_estoque": {"view": False, "edit": True}}),
         _operador(status="suspended"),
@@ -145,6 +145,9 @@ def test_m258_quem_fica_de_fora_mesmo_com_a_chave_desligada(monkeypatch):
         assert _cliente(u).get("/api/erp-gate/authorize-tela").status_code == 403, u
     # Tag em maiúscula vale (as tags do cadastro são comparadas em minúscula).
     assert erp_acesso.nivel(_operador(stock_tags=["PI"])) == "movimentacao"
+    # M-949: a tag nova do cadastro Tag de envio vale sozinha (a que não é de lá, o cadastro da
+    # pessoa recusa).
+    assert erp_acesso.nivel(_operador(stock_tags=["xx"])) == "movimentacao"
 
 
 # 05/12/2026: a aba Produtos do Estoque só para consultar (Permissões › estoque_produtos).

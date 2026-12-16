@@ -66,17 +66,16 @@ class User(Base, TimestampMixin):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    # Operator-of-stock tags (multi). When non-empty AND role != admin,
-    # this user is locked to /controle-estoque and sees the union of
-    # products matching ANY tag in the list. Stored as JSONB array of
-    # short strings. Valid values: ci/pi/ra/sa/sp/us/cd/fake/mala/
-    # eletro/insumos. Tag-to-SKU mapping lives in services/marketing
-    # ... actually in routers/estoque.py (TAG_PATTERNS).
+    # As tags de ENVIO da pessoa (multi; M-949, 15/12/2026): as do cadastro
+    # Tag de envio, sem o ponto (cd, ci, dv, pi, ra, sp). When non-empty AND
+    # role != admin, this user is locked to /controle-estoque and sees the
+    # union of the codes those tags open: services/sku_tags.tags_da_pessoa.
     stock_tags: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     # Trava de vídeo (migration 0294, Vinicius 17/09): tags cujas solicitações
     # de vídeo (tela Devoluções) TRANCAM a aba Pedidos do Controle de Estoque
-    # deste usuário até ele responder. Subconjunto de stock_tags; NULL/[] =
-    # nunca tranca, só vê a lista como aviso. Editado na tela de Usuários.
+    # deste usuário até ele responder. Subconjunto de stock_tags, também em tags
+    # de envio desde a M-949; NULL/[] = nunca tranca, só vê a lista como aviso.
+    # Editado na tela de Usuários.
     video_trava_tags: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
     # Códigos internos de acesso às lojas (multi). Preservam o escopo

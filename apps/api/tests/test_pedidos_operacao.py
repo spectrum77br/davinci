@@ -219,11 +219,18 @@ async def test_consulta_e_estoque_juntos_usam_apenas_a_operacao_com_as_colunas_d
 
 
 async def test_grupo_e_troca_de_tags_valem_na_sessao_ja_aberta(
-    client, equipe, make_user, auth_as, monkeypatch
+    client, equipe, make_user, auth_as, monkeypatch, db
 ):
     from app.config import get_settings
+    from app.models import ProdutoCadastro, ProdutoCadastroTipo
     from app.security.jwt import issue_session_token
 
+    # A tag da pessoa vem do cadastro Tag de envio (M-949).
+    tipo = ProdutoCadastroTipo(nome="Tag de envio", chave="tag_envio")
+    db.add(tipo)
+    await db.flush()
+    db.add_all([ProdutoCadastro(tipo_id=tipo.id, nome=nome) for nome in (".ci", ".pi")])
+    await db.commit()
     admin = await make_user(role=UserRole.ADMIN)
     auth_as(None)
     cookie = get_settings().cookie_name

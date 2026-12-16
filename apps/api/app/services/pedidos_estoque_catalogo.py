@@ -11,7 +11,7 @@ from app.models import User, UserStatus
 from app.services import erp_acesso
 from app.services import estoque_movimentacao as mov
 from app.services.estoque_consulta import ROTA, _produtos_do_erp
-from app.services.sku_tags import classify_sku_tag, z_do_centro
+from app.services.sku_tags import na_cerca, tag_para_mostrar, z_do_centro
 
 
 async def por_sku(skus: Iterable[str]) -> dict[str, dict]:
@@ -72,8 +72,7 @@ async def da_equipe(
         produtos = _produtos_do_erp(await mov.ler_erp(ROTA, params))
         linhas = []
         for p in produtos:
-            tag = classify_sku_tag(p["sku"], centros)
-            if (visiveis is not None and tag not in visiveis) or (
+            if (visiveis is not None and not na_cerca(p["sku"], visiveis, centros)) or (
                 sku is not None and p["sku"] != sku
             ):
                 continue
@@ -91,7 +90,8 @@ async def da_equipe(
                 estoque_filter == "sem" and com_saldo
             ):
                 continue
-            linhas.append({"sku": p["sku"], "produto": p["nome"], "tag": tag, **saldos})
+            linhas.append({"sku": p["sku"], "produto": p["nome"],
+                           "tag": tag_para_mostrar(p["sku"], centros), **saldos})
     except mov.ErpForaError:
         raise HTTPException(503, detail={"code": "catalogo_estoque_indisponivel"}) from None
     return linhas

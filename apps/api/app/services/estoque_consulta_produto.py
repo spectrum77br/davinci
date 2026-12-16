@@ -12,7 +12,7 @@ Pedido do dono (11/12/2026, para o pessoal de vendas: "em estoque e em pedidos e
     peso Reais). O Código (SKU), Custo, Situação, Fiscal, Tags, Estrutura do kit e Excluir continuam
     só do administrador. Excluir não libera nada a mais (services/erp_acesso.produtos_edita).
   * A cerca: só produto das tags de estoque da pessoa (a mesma da lista, `estoque_consulta.lista`:
-    mov.tags_do_usuario + sku_tags.classify_sku_tag), conferida ANTES de ler o ERP e antes de olhar
+    mov.tags_do_usuario + sku_tags.na_cerca), conferida ANTES de ler o ERP e antes de olhar
     o corpo do PUT. Fora das tags, inativo ou inexistente: o MESMO 404. Sem tag nenhuma: nada abre.
   * Gravar tem EXATAMENTE os efeitos de quando o administrador muda o mesmo campo, pelo mesmo
     caminho:
@@ -55,7 +55,7 @@ from app.services import acesso_colunas, erp_acesso
 from app.services import estoque_movimentacao as mov
 from app.services.importacao_estoque import ler_indice_de_linhas, linha_do_codigo
 from app.services.produto_tag_envio import tags_gravadas
-from app.services.sku_tags import classify_sku_tag, z_do_centro
+from app.services.sku_tags import na_cerca, z_do_centro
 
 logger = structlog.get_logger()
 
@@ -106,7 +106,7 @@ async def _cerca(session: AsyncSession, user: User):
 
 
 def _dentro(sku: str, tags, centros) -> bool:
-    return tags is None or classify_sku_tag(sku, centros) in tags
+    return tags is None or na_cerca(sku, tags, centros)
 
 
 def _codigo(sku: Any) -> str:

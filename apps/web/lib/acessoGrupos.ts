@@ -5,6 +5,8 @@
 // abria. As regras e o que fica gravado: apps/api/app/services/acesso_grupos.py.
 // Aqui, só as contas e os textos das duas telas (sem Vue), para o teste ler direto.
 
+import { TAGS_DE_ENVIO, tagComPonto } from '~/lib/tagsDeEnvio'
+
 export type Acao = 'view' | 'edit' | 'delete'
 export type Tela = { view: boolean, edit: boolean, delete: boolean }
 export type Matriz = Record<string, Tela>
@@ -33,23 +35,11 @@ export const STATUS: Record<string, string> = { active: 'Ativo', pending: 'Pende
 export const EQUIPES = [1, 2, 3] as const
 export const nomeDaEquipe = (n: number | null | undefined) => (n ? `Equipe ${n}` : '')
 
-// As tags de estoque (a mesma lista de apps/api/app/schemas/users.py, STOCK_TAGS).
-export const TAGS_DE_ESTOQUE: { slug: string, label: string }[] = [
-  { slug: 'ci', label: 'CI' },
-  { slug: 'pi', label: 'PI' },
-  { slug: 'ra', label: 'RA' },
-  { slug: 'sa', label: 'SA' },
-  { slug: 'sp', label: 'SP' },
-  { slug: 'us', label: 'Usados' },
-  { slug: 'cd', label: 'Centro de Distribuição' },
-  { slug: 'fake', label: 'Fake' },
-  { slug: 'mala', label: 'Mala' },
-  { slug: 'eletro', label: 'Eletro' },
-  { slug: 'insumos', label: 'Insumos' },
-]
+// As caixinhas das tags da janela do usuário: as tags de envio, com o ponto (M-949).
+export const TAGS_DE_ESTOQUE: { slug: string, label: string }[] = TAGS_DE_ENVIO.map((slug) => ({ slug, label: tagComPonto(slug) }))
+/** ".cd, .pi": as tags de envio da pessoa, com o ponto e em A–Z. */
 export function nomesDasTags(tags: readonly string[] | null | undefined): string {
-  const nome = new Map(TAGS_DE_ESTOQUE.map((t) => [t.slug, t.label]))
-  return (tags ?? []).map((t) => nome.get(t) ?? t).join(', ')
+  return [...(tags ?? [])].sort().map(tagComPonto).join(', ')
 }
 
 /** A cascata de sempre ao marcar ou desmarcar uma caixinha: excluir liga editar e ver; editar liga

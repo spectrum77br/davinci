@@ -24,6 +24,7 @@ import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka
 import { isoDateBrt, isoDaysAgo, isoToday } from '~/lib/date'
 import { avisoEtiquetaRestrita, corteTitulo, horaExpedicaoBrt as _HORA_BRT, periodoExpedicao, podeImprimirEtiqueta, previsaoDia } from '~/lib/expedicaoPedido'
 import { erroLinkMega } from '~/lib/linkMega'
+import { tagsDoCodigo } from '~/lib/tagsDeEnvio'
 
 definePageMeta({
   middleware: ['permission'],
@@ -232,7 +233,7 @@ const podeEditarEstoque = computed(
 )
 
 // Operador específico (churchill) tem acesso ao filtro de tag, mesmo não
-// sendo admin (stock_tags dele cobre todas as 9 tags). Hardcoded por nome
+// sendo admin (as tags de envio dele cobrem todas). Hardcoded por nome
 // — se aparecer outro caso, vira permissão. Backend continua validando a
 // tag contra user.stock_tags, então segurança não muda.
 const canUseTagFilter = computed(() => {
@@ -263,9 +264,8 @@ const visibleTabs = computed<readonly Tab[]>(() => somentePedidos.value ? ['pedi
 // match what the operator sees on screen.
 const estoqueFilter = ref<'all' | 'com' | 'sem'>('all')
 
-// Single source of truth for tag labels — keep in sync with backend
-// STOCK_TAGS list. The admin dropdown uses these; operadores never
-// see this UI (they have a fixed set from user.stock_tags).
+// As tags do CÓDIGO no filtro (TAGS_DO_FILTRO, em services/sku_tags.py). As da
+// pessoa são as de envio (M-949): lib/tagsDeEnvio diz quais destas elas abrem.
 const TAG_OPTIONS: { slug: string; label: string }[] = [
   { slug: 'ci', label: 'CI' },
   { slug: 'pi', label: 'PI' },
@@ -274,11 +274,20 @@ const TAG_OPTIONS: { slug: string; label: string }[] = [
   { slug: 'sp', label: 'SP' },
   { slug: 'us', label: 'Usados' },
   { slug: 'cd', label: 'Centro de Distribuição' },
+  { slug: 'dv', label: 'DV' },
   { slug: 'fake', label: 'Fake' },
   { slug: 'mala', label: 'Mala' },
   { slug: 'eletro', label: 'Eletro' },
   { slug: 'insumos', label: 'Insumos' },
 ]
+
+// Só as que o servidor aceita desta pessoa: o administrador e o gerente de
+// etiquetas, todas; quem tem tags, as que elas abrem (outra daria 403).
+const tagOptions = computed(() => {
+  if (isAdmin.value || isGerenteEtiquetas.value) return TAG_OPTIONS
+  const dela = tagsDoCodigo(auth.user?.stock_tags)
+  return TAG_OPTIONS.filter((o) => dela.includes(o.slug))
+})
 
 // Menu de caixinhas do filtro de Tag: marca à vontade e só recarrega ao
 // fechar (clicar fora, Esc ou "Aplicar") — cada clique não refaz a busca.
@@ -2307,7 +2316,7 @@ async function conferirTodos() {
               </div>
               <div class="max-h-72 overflow-y-auto">
                 <label
-                  v-for="opt in TAG_OPTIONS"
+                  v-for="opt in tagOptions"
                   :key="opt.slug"
                   class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
                 >

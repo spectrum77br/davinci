@@ -24,6 +24,7 @@ as lojas dele (`atendimento_lojas_pessoa`) — sem loja, nenhuma.
 from app.config import get_settings
 from app.models import User, UserRole, UserStatus
 from app.services.mail_atendimento import constantes as mail_constantes
+from app.services.sku_tags import tags_da_pessoa
 
 
 def usuarios_liberados() -> frozenset[str]:
@@ -62,7 +63,7 @@ def operador_de_estoque(user: User) -> bool:
     do estoque (`SO_DE_ESTOQUE`). Para ele a tela do atendimento nem existe; a API não
     abre o que o menu não mostra.
     """
-    if user.role == UserRole.ADMIN or not (user.stock_tags or []):
+    if user.role == UserRole.ADMIN or not tags_da_pessoa(user.stock_tags):
         return False
     for recurso, perm in (user.permissions or {}).items():
         if recurso in SO_DE_ESTOQUE or not isinstance(perm, dict):
