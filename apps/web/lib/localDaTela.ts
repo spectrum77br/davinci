@@ -86,6 +86,8 @@ type Subabas = {
   campo: string
   abas: Record<string, string>
   nada?: (ehAdmin: boolean, query: Record<string, unknown>) => string | undefined
+  /** As subabas que esta pessoa vê, na ordem da tela, quando o grupo escolhe (sem isso, todas). */
+  minhas?: (pessoa: Pessoa) => readonly string[] | undefined
 }
 const GERENTE: Record<string, string> = { tarefas: 'Tarefas', resumo: 'Resumo', chamados: 'Chamados' }
 // Só o Gerente da Chamados tem a subaba Casos (components/GerenteArea.vue).
@@ -103,6 +105,7 @@ const SUBABAS: Record<string, Subabas> = {
     campo: 'tab',
     abas: { gerente: 'Gerente', caixa: 'Caixa', mail: 'E-mail', garantia: 'Garantia', metricas: 'Métricas' },
     nada: (ehAdmin, query) => (ehAdmin && !query.conversa ? 'gerente' : 'caixa'),
+    minhas: (pessoa) => (pessoa?.role !== 'admin' && Array.isArray(pessoa?.atendimento_abas) ? pessoa.atendimento_abas : undefined),
   },
   '/financeiro/valuation': {
     campo: 'tab',
@@ -144,11 +147,15 @@ const texto = (v: unknown) => (typeof v === 'string' ? v : '')
 const proprio = <T>(tabela: Record<string, T>, chave: string): T | undefined =>
   (Object.prototype.hasOwnProperty.call(tabela, chave) ? tabela[chave] : undefined)
 
-function daSubaba(rota: string, query: Record<string, unknown>, ehAdmin: boolean): string[] {
+function daSubaba(rota: string, query: Record<string, unknown>, pessoa: Pessoa): string[] {
+  const ehAdmin = pessoa?.role === 'admin'
   const s = proprio(SUBABAS, rota)
   if (!s) return []
   // Aba sem nome aqui (um departamento da Compras, um endereço errado): fica só o nome da tela.
-  const pedida = texto(query[s.campo]) || s.nada?.(ehAdmin, query)
+  let pedida = texto(query[s.campo]) || s.nada?.(ehAdmin, query)
+  // A que a pessoa não vê: a tela abre a Caixa ou, sem ela, a primeira das suas (pages/atendimento.vue, abaInicial).
+  const minhas = s.minhas?.(pessoa)
+  if (minhas && !minhas.includes(pedida ?? '')) pedida = minhas.includes('caixa') ? 'caixa' : minhas[0]
   if (!pedida || !proprio(s.abas, pedida)) return []
   // Sem a aba Gerente (só do administrador), a tela abre outra: fica só o nome dela.
   if (pedida === 'gerente' && !ehAdmin) return []
@@ -160,7 +167,6 @@ function daSubaba(rota: string, query: Record<string, unknown>, ehAdmin: boolean
 export function localDaTela(rota: EnderecoDaTela, pessoa: Pessoa): string | null {
   const path = rota.path.replace(/\/+$/, '') || '/'
   const query = rota.query ?? {}
-  const ehAdmin = pessoa?.role === 'admin'
 
   if (path === '/gerente') {
     const tela = proprio(GERENTE_DAS_AREAS, texto(query.area))
@@ -171,12 +177,12 @@ export function localDaTela(rota: EnderecoDaTela, pessoa: Pessoa): string | null
     const nasAbas = caminhoNasAbas(allowedTabs(f.abas, pessoa), path)
     if (!nasAbas) continue
     const gerente = path === '/financeiro/contas/gerente' ? proprio(GERENTE, texto(query.gerente)) : undefined
-    return juntarLocal([...f.menu, ...nasAbas, ...daSubaba(path, query, ehAdmin), gerente])
+    return juntarLocal([...f.menu, ...nasAbas, ...daSubaba(path, query, pessoa), gerente])
   }
   const tela = Object.keys(MENU).filter((r) => naRota(path, r)).sort((a, b) => b.length - a.length)[0]
   if (!tela) return null
   if (tela === '/pricing') return juntarLocal([...MENU[tela], ...(proprio(VENDAS, path.slice('/pricing/'.length)) ?? [])])
-  return juntarLocal([...MENU[tela], ...daSubaba(path, query, ehAdmin)])
+  return juntarLocal([...MENU[tela], ...daSubaba(path, query, pessoa)])
 }
 
 /** Cabeçalho só aceita letra sem acento: o caminho vai com os % do endereço, e o servidor desfaz. */

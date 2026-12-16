@@ -43,6 +43,6 @@ export default defineNuxtRouteMiddleware((to) => {
     return navigateTo(opera ? '/controle-estoque' : '/403')
   }
   if (u.erp === true) return
-  if ((u.erp_movimentacao === true || u.erp_produtos === true) && ERP_SO_MOVIMENTACAO.includes(to.path)) return
+  if ((u.erp_movimentacao === true || u.erp_produtos === true || u.erp_anuncios === true) && ERP_SO_MOVIMENTACAO.includes(to.path)) return
   return navigateTo('/403')
 })

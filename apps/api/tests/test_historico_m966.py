@@ -311,6 +311,20 @@ async def test_a_busca_acha_o_que_a_tela_mostra(client, cena):
 
 
 @pytest.mark.asyncio
+async def test_a_frase_de_quem_foi_excluido_vale_inteira(client, db, cena):
+    """Só a frase do Sistema perde o que vem entre parênteses. O evento de uma pessoa excluída também
+    fica sem `ator_id`: desmarcar a ação dela no filtro tem de tirar a linha."""
+    frase = "mandou puxar o estoque (Sincronizações)"
+    _evento(db, _brt("2026-08-12", "09:00:00"), acao=frase, ator_nome="x@antigo.com", via="tela")
+    await db.commit()
+    nomes = [o["nome"] for o in (await _ler(client))["acoes"]]
+    assert nomes.count(frase) == 1 and "mandou puxar o estoque" not in nomes
+    antes = (await _ler(client))["total"]
+    depois = await _ler(client, sem_acao=_id((await _ler(client))["acoes"], frase))
+    assert depois["total"] == antes - 2 and frase not in _textos(depois)
+
+
+@pytest.mark.asyncio
 async def test_evento_sem_frase_e_sem_mudanca_e_acao(client, db, cena):
     _evento(db, _brt("2026-08-12", "07:00:00"), tela="Chamados")
     await db.commit()

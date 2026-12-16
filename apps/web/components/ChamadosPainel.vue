@@ -389,11 +389,11 @@ function tabDaRota(): AbaChamados {
 const tab = ref<AbaChamados>(tabDaRota())
 // Marco 14/12/2026: o Gerente da Chamados abre em "Casos" (o que o Gerente de Chamados responderia).
 const gerenteAba = ref(typeof rota.query.gerente === 'string' ? rota.query.gerente : 'casos')
-// M-830: para quem vê o Gerente (o administrador), a aba vai para o endereço (?tab=, e o ?gerente= com o Gerente
-// aberto), para o F5 e o link do sino voltarem ao lugar, como no Jurídico; para os demais, o endereço fica como chegou.
+// M-830: a aba vai para o endereço (?tab=, e o ?gerente= com o Gerente aberto, para quem o vê), para o F5 e o link do
+// sino voltarem ao lugar, como no Jurídico. M-966 (16/12/2026): para todos, porque o Local do Histórico sai do endereço.
 const roteador = useRouter()
 watch([tab, gerenteAba], ([t, g]) => {
-  if (!veGerente.value) return
+  if (ehGerente.value) return
   const query: Record<string, any> = { ...rota.query }
   if (t === 'chamados') delete query.tab
   else query.tab = t
@@ -404,8 +404,9 @@ watch([tab, gerenteAba], ([t, g]) => {
 })
 // O endereço muda com a tela aberta (o sino do Resumo da Chamados): abre a aba e a sub-aba pedidas.
 watch(() => [rota.query.tab, rota.query.gerente], ([t, g]) => {
-  if (!veGerente.value) return
+  if (ehGerente.value) return
   if (t === 'gerente') {
+    if (!veGerente.value) return
     tab.value = 'gerente'
     if (typeof g === 'string') gerenteAba.value = g
   } else if (t === 'ia') tab.value = 'ia'

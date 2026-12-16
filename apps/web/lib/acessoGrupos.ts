@@ -185,6 +185,11 @@ export function aoMarcar(matriz: MatrizLida, l: Linha, acao: Acao, ligar: boolea
   for (const { chave, precisa } of caixinhasDe(l, acao)) {
     muda[chave!] = comCascata(matriz[chave!], acao, ligar)
     if (ligar && precisa) muda[precisa] = comCascata(muda[precisa] ?? matriz[precisa], 'view', true)
+    // Sem a tela de que ela precisa, a outra sai junto: some da janela, mas continuaria abrindo pelo endereço.
+    if (ligar || acao !== 'view') continue
+    for (const { chave: outra, precisa: daqui } of todasAsLinhas()) {
+      if (daqui === chave && outra && matriz[outra]?.view) muda[outra] = comCascata(matriz[outra], 'view', false)
+    }
   }
   return muda
 }

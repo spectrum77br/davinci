@@ -142,6 +142,18 @@ const DONO = [
     m.fechar()
   }
 
+  // Quem só tem os Anúncios (Produto x Anúncio) abre a Estoque: o item Produtos ficou só para o administrador.
+  {
+    const SO_ANUNCIOS = { id: 'n', name: 'anuncios', role: 'user', status: 'active', stock_tags: [], erp_movimentacao: false, erp_produtos: false, erp_anuncios: true, permissions: { produtos: v } }
+    const m = await montar(SO_ANUNCIOS)
+    assert.deepEqual(m.mapa(), [['Operação', ['Estoque']], [null, ['Tarefas']]])
+    m.fechar()
+    const portal = await montar(SO_ANUNCIOS, { host: 'gestaoestoque.com' })
+    assert.ok(!portal.el.textContent.includes('Estoque'), 'fora do portal de estoque, como antes')
+    portal.fechar()
+    for (const arquivo of ['middleware/erp.ts', 'components/ErpTelas.vue']) assert.match(ler(arquivo), /erp_anuncios === true/, arquivo)
+  }
+
   // 4) O operador de estoque continua com o menu dele: Pedidos e Estoque, sem título.
   for (const host of ['app.hadken.com', 'gestaoestoque.com']) {
     const m = await montar(OPERADOR, { host })

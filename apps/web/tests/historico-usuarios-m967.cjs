@@ -103,6 +103,19 @@ assert.equal(local('/tarefas', VENDAS), 'Tarefas')
 assert.equal(local('/conciliacao', VENDAS), 'Conciliação')
 assert.equal(local('/conciliacao?visao=gerente', VENDAS), 'Conciliação')
 assert.equal(local('/usuarios-historico', VENDAS), 'Cadastros › Usuários › Histórico')
+// O Atendimento abre na Caixa ou, para quem não a tem no grupo, na primeira aba da pessoa.
+const doAtendimento = (...abas) => ({ role: 'user', status: 'active', permissions: {}, atendimento: true, atendimento_abas: abas })
+for (const [url, pessoa, nome] of [
+  ['/atendimento', doAtendimento('caixa', 'garantia', 'metricas'), 'Atendimento › Caixa'],
+  ['/atendimento?tab=metricas', doAtendimento('caixa', 'metricas'), 'Atendimento › Métricas'],
+  ['/atendimento', doAtendimento('garantia', 'metricas'), 'Atendimento › Garantia'],
+  ['/atendimento?conversa=abc', doAtendimento('garantia'), 'Atendimento › Garantia'],
+  ['/atendimento?tab=mail', doAtendimento('metricas'), 'Atendimento › Métricas'],
+  ['/atendimento?tab=mail', doAtendimento('caixa', 'garantia'), 'Atendimento › Caixa'],
+  ['/atendimento', doAtendimento(), 'Atendimento'],
+  ['/atendimento', { ...doAtendimento(), atendimento_abas: undefined }, 'Atendimento › Caixa'],
+  ['/atendimento', { ...ADMIN, atendimento_abas: ['caixa', 'garantia', 'metricas'] }, 'Atendimento › Gerente'],
+]) assert.equal(local(url, pessoa), nome, `${url} ${pessoa.atendimento_abas}`)
 // Tudo o que pode sair está na lista, cabe no limite do servidor (120) e vira cabeçalho válido.
 const doSite = L.locaisDoSite()
 assert.equal(new Set(doSite).size, doSite.length)

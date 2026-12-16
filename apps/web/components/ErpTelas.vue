@@ -31,7 +31,7 @@ const comReembolsos = computed(() => completo.value || (!portalEstoque && auth.u
 const estoqueAqui = computed(() => !portalEstoque ||
   (!dentroDeMoldura && auth.user?.erp !== true && auth.user?.permissions?.controle_estoque?.view === true))
 const soProdutos = computed(() => estoqueAqui.value && !completo.value && auth.user?.erp_produtos === true)
-const soMovimentacao = computed(() => estoqueAqui.value && !completo.value && (auth.user?.erp_movimentacao === true || soProdutos.value))
+const soMovimentacao = computed(() => estoqueAqui.value && !completo.value && (auth.user?.erp_movimentacao === true || auth.user?.erp_anuncios === true || soProdutos.value))
 // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o Pedidos de consulta monta também
 // para o pessoal de estoque (Controle de Estoque "ver" + tag; o servidor manda erp_pedidos para eles) e, para eles,
 // também no gestaoestoque.com (o completo continua fora do portal; o Estoque deles, desde 11/12/2026, acima). Quem não tem o

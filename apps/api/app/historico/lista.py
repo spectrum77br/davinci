@@ -84,8 +84,9 @@ def codigo(nome: str) -> str:
     return hashlib.blake2s(nome.encode(), digest_size=5).hexdigest()
 
 
-# A frase do Sistema traz detalhes entre parênteses: o tipo dela é o começo.
-_FRASE = case((E.ator_id.is_(None), func.split_part(E.acao, " (", 1)), else_=E.acao)
+# A frase do Sistema traz detalhes entre parênteses: o tipo dela é o começo. É pela `via`: o evento de uma
+# pessoa já excluída também fica sem `ator_id`, e a frase dela vale inteira.
+_FRASE = case((E.via == "sistema", func.split_part(E.acao, " (", 1)), else_=E.acao)
 # A primeira alteração de um evento sem frase ("U:products"; ":" = nenhuma).
 _PRIMEIRA = func.coalesce(
     select(A.operacao + ":" + A.tabela)

@@ -33,6 +33,9 @@ TABELA = "historico_alteracao"
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
+    # O drop vem antes: ele já pega a trava total. Na ordem contrária, quem gravava no meio (o gatilho lê a
+    # tabela e depois insere) e a migração ficavam um esperando o outro, e o Postgres derrubava a migração.
+    op.drop_index("ix_historico_alteracao_req", table_name=TABELA, schema=SCHEMA)
     op.create_index(
         "ix_historico_alteracao_primeira",
         TABELA,
@@ -40,10 +43,9 @@ def upgrade() -> None:
         schema=SCHEMA,
         postgresql_include=["operacao", "tabela"],
     )
-    op.drop_index("ix_historico_alteracao_req", table_name=TABELA, schema=SCHEMA)
 
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
-    op.create_index("ix_historico_alteracao_req", TABELA, ["req_id"], schema=SCHEMA)
     op.drop_index("ix_historico_alteracao_primeira", table_name=TABELA, schema=SCHEMA)
+    op.create_index("ix_historico_alteracao_req", TABELA, ["req_id"], schema=SCHEMA)

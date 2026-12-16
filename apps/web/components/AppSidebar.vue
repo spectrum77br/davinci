@@ -351,8 +351,9 @@ function hostAtual(): string {
   return typeof window !== 'undefined' ? String(window.location?.hostname ?? '') : ''
 }
 const naGestaoEstoque = hostAtual().toLowerCase().endsWith('gestaoestoque.com')
-// 05/12/2026: ou só a aba Produtos de consulta (erp_produtos).
-const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true)
+// 05/12/2026: ou só a aba Produtos de consulta (erp_produtos). 16/12/2026: ou só os Anúncios (erp_anuncios), porque o
+// item Produtos do menu virou só do administrador (M-960).
+const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true || auth.user?.erp_anuncios === true)
   && (!naGestaoEstoque || auth.user?.permissions?.controle_estoque?.view === true))
 
 // M-959 (16/12/2026): ou só a subaba Devolução da Pedidos (a linha Devoluções dos grupos: erp_devolucao).

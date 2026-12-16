@@ -40,6 +40,7 @@ type UserLike = {
   historico?: boolean | null
   historico_threema?: boolean | null
   atendimento?: boolean | null
+  atendimento_abas?: readonly string[] | null
 } | null | undefined
 
 /** Abas que ESTE usuário pode ver (mesma regra do useCan: admin vê tudo). */

@@ -1021,6 +1021,11 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(G.aoMarcar({}, daLinha('Compras › Certificações'), 'view', true), { financeiro_suprimentos: P(true), importacao: P(true) })
     assert.deepEqual(G.aoMarcar({}, daLinha('Compras'), 'delete', true), { financeiro_suprimentos: P(true, true, true), importacao: P(true, true, true) })
     assert.deepEqual(G.aoMarcar({ financeiro_suprimentos: P(true), importacao: P(true, true) }, daLinha('Compras › Certificações'), 'view', false), { financeiro_suprimentos: P() })
+    // Tirar o Ver da Compras tira as Certificações junto: elas sumiam da janela, mas a pessoa seguia abrindo pelo endereço.
+    const comAsDuas = { financeiro_suprimentos: P(true, true), importacao: P(true, true) }
+    assert.deepEqual(G.aoMarcar(comAsDuas, daLinha('Compras › Compras'), 'view', false), { importacao: P(), financeiro_suprimentos: P() })
+    assert.deepEqual(G.aoMarcar(comAsDuas, daLinha('Compras › Compras'), 'edit', false), { importacao: P(true) })
+    assert.deepEqual(G.aoMarcar({ importacao: P(true) }, daLinha('Compras › Compras'), 'view', false), { importacao: P() })
     // O aviso ao lado do nome.
     const nota = (id, matriz = m) => G.notaDa(matriz, daLinha(id))
     assert.equal(nota('Estoque › Gerente'), 'só administrador')
