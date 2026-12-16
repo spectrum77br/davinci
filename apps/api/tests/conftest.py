@@ -783,6 +783,8 @@ _CLEANUP_TABLES = (
     "threema_informar_config",
     "user_settings",
     "users",
+    # 0658 (M-916): as equipes, depois de quem aponta para elas; o `_wipe` grava de novo as 3.
+    "equipes",
 )
 
 
@@ -791,6 +793,14 @@ async def _wipe(db: AsyncSession) -> None:
     await db.execute(text("SELECT set_config('davinci.garantia_expurgo', 'sim', true)"))
     for tbl in _CLEANUP_TABLES:
         await db.execute(text(f"DELETE FROM {tbl}"))  # noqa: S608
+    # As 3 equipes de hoje, como a 0658 deixa a produção: a próxima é a 104/4.
+    await db.execute(
+        text(
+            "INSERT INTO equipes (id, numero, nome) VALUES "
+            "(101, 1, 'Equipe 1'), (102, 2, 'Equipe 2'), (103, 3, 'Equipe 3')"
+        )
+    )
+    await db.execute(text("SELECT setval('equipes_numero_seq', 3)"))
     await db.commit()
 
 
