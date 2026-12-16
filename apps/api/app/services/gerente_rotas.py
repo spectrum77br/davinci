@@ -63,6 +63,7 @@ BLOQUEADAS: dict[str, str] = {
     "POST /api/companies/{company_id}/certificates": "senha",
     "POST /api/companies/{company_id}/certificates/{cert_id}/download": "senha",
     "POST /api/conciliacao/amazon/upload/chave": "senha",
+    "POST /api/equipes/excluir-varios": "acesso",
     "POST /api/financeiro/contas/pagar/{id_}/pago": "dinheiro",
     "POST /api/financeiro/valuation/unlock": "senha",
     "POST /api/gerentes-openbot": "acesso",
@@ -563,6 +564,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "PATCH /api/devolutions/{devolution_id}": (
         "fora",
         "Mudar um campo pode estornar estoque, encerrar chamado ou mandar mensagem; mude só o campo pedido.",
+    ),
+    "PATCH /api/equipes/{equipe_id}": (
+        "massa",
+        "O nome muda em todas as telas, filtros e avisos do Threema; mande só o campo errado e confira a comissão com quem pediu.",
     ),
     "PATCH /api/financeiro/agentes/{papel}/{id_}": (
         "financeiro",
@@ -1235,6 +1240,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "POST /api/email-padroes/{padrao_id}/enviar-teste": (
         "fora",
         "Manda um e-mail de verdade; confira o endereço, porque não dá para cancelar depois.",
+    ),
+    "POST /api/equipes": (
+        "massa",
+        "A equipe aparece na hora nos filtros e avisos de todos e o número não volta atrás; veja antes se ela já existe com outro nome.",
     ),
     "POST /api/estoque/atualizar-bling": (
         "estoque",
