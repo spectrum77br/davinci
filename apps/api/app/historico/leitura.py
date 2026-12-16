@@ -128,6 +128,18 @@ def corpo_sem_ids_threema(corpo: Any) -> Any:
     return corpo
 
 
+def sem_codigo(valor: Any) -> Any:
+    """O que sai do Histórico (em qualquer profundidade), sem o código dos links que abrem algo sem
+    login: "/api/aprovar/***" (nomes.LINK_SEM_LOGIN)."""
+    if isinstance(valor, str):
+        return nomes.LINK_SEM_LOGIN.sub(r"\1***", valor) if "/api/" in valor else valor
+    if isinstance(valor, dict):
+        return {k: sem_codigo(v) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [sem_codigo(v) for v in valor]
+    return valor
+
+
 def _tabela_meta(tabela: str):
     return Base.metadata.tables.get(f"{Base.metadata.schema}.{tabela}")
 
@@ -423,7 +435,7 @@ def texto_da_acao(e, operacao: str | None, tabela: str | None, nome_item: str | 
         partes.append(f"+{mais} {'alteração' if mais == 1 else 'alterações'}")
     if e.status >= 400:
         partes.append(COM_ERRO)
-    return " · ".join(p for p in partes if p)
+    return sem_codigo(" · ".join(p for p in partes if p))
 
 
 def agrupar(saidas: list[dict]) -> list[dict]:
