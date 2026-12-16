@@ -297,8 +297,10 @@ async function createUser() {
     // A pessoa nasce pendente e sem grupo: a janela dela abre para marcar os grupos.
     if (criado?.id) abrirEditar(criado.id)
   } catch (e: any) {
-    const [campo, frase] = ERROS_DO_SERVIDOR[e?.data?.detail?.code] ?? ['geral', erroDaApi(e)]
-    errosNovo[campo as 'geral'] = frase
+    // A frase do servidor vale mais: no nome repetido, ela diz se a pessoa está desabilitada (fora da lista).
+    const d = e?.data?.detail
+    const [campo, frase] = ERROS_DO_SERVIDOR[d?.code] ?? ['geral', erroDaApi(e)]
+    errosNovo[campo as 'geral'] = d?.mensagem || frase
   } finally {
     creating.value = false
   }

@@ -1208,7 +1208,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/devolutions/acompanhamento/{pedido_bling}/video/solicitar": (
         "apaga",
-        "Trava a equipe até ela mandar o vídeo e apaga o link antigo; só peça quando precisar mesmo.",
+        "Pede o vídeo à equipe e apaga o link antigo, se houver; guarde o link antes.",
     ),
     "POST /api/devolutions/backfill-addresses": (
         "massa",
@@ -1308,7 +1308,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/estoque/videos-pendentes/{pedido_bling}": (
         "massa",
-        "A resposta libera a trava do armazém e o link vira prova na disputa com a plataforma; só mande o vídeo certo, e não diga que não tem sem perguntar.",
+        "O link vira prova na disputa com a plataforma; só mande o vídeo certo, e não diga que não tem sem perguntar.",
     ),
     "POST /api/financeiro/agentes/{papel}": (
         "financeiro",

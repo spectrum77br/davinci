@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session, is_unique_violation
 from app.deps.auth import require_admin
 from app.models import GerenteAgente, User, UserStatus
-from app.services import gerente_api, gerente_porta
+from app.services import gerente_api, gerente_porta, nome_usuario
 from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
@@ -161,11 +161,12 @@ async def listar(session: Sessao, _admin: Admin) -> GerentesOut:
 
 @router.post("", response_model=GerenteOut, status_code=status.HTTP_201_CREATED)
 async def criar(body: GerenteIn, session: Sessao, admin: Admin) -> GerenteOut:
-    if codigo := await _repetido(session, body.nome, body.digital):
+    nome = nome_usuario.arrumar(body.nome)
+    if codigo := await _repetido(session, nome, body.digital):
         raise HTTPException(409, detail={"code": codigo})
     g = GerenteAgente(
         id=uuid4(),
-        nome=body.nome,
+        nome=nome,
         areas=body.areas,
         token_hash=body.digital,
         api_toda=body.api_toda,
@@ -174,8 +175,6 @@ async def criar(body: GerenteIn, session: Sessao, admin: Admin) -> GerenteOut:
     try:
         if body.api_toda:
             usuario = await gerente_api.usuario_para(session, g)
-            if usuario is None:
-                raise HTTPException(409, detail={"code": "nome_de_usuario"})
             await session.flush()
             g.user_id = usuario.id
         session.add(g)
@@ -185,7 +184,7 @@ async def criar(body: GerenteIn, session: Sessao, admin: Admin) -> GerenteOut:
         await session.rollback()
         if not is_unique_violation(e):
             raise
-        codigo = await _repetido(session, body.nome, body.digital) or "nome_de_usuario"
+        codigo = await _repetido(session, nome, body.digital) or "nome_de_usuario"
         raise HTTPException(409, detail={"code": codigo}) from e
     await session.refresh(g)
     logger.info(

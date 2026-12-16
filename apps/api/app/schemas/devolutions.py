@@ -514,7 +514,7 @@ class SituacaoBlingResult(BaseModel):
 
 FilaDevolucao = Literal["acompanhamento", "fraude"]
 # Vídeo da expedição (17/09): 'nao_solicitado' → 'pendente' (a equipe do SKU
-# fica travada na aba Pedidos do Controle de Estoque até responder) →
+# vê o pedido na aba Pedidos do Controle de Estoque) →
 # 'enviado' (link) | 'sem_video' (respondeu "não tenho o vídeo" + motivo).
 # Apagar o link (com motivo) volta pra 'pendente'.
 VideoStatus = Literal["nao_solicitado", "pendente", "enviado", "sem_video"]

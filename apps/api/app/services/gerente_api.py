@@ -103,17 +103,23 @@ def usuario_do_gerente(agente: GerenteAgente) -> User:
     )
 
 
-async def usuario_para(session: AsyncSession, agente: GerenteAgente) -> User | None:
+async def usuario_para(session: AsyncSession, agente: GerenteAgente) -> User:
     """O usuário do gerente que está sendo cadastrado. O nome não repete em Usuários (M-950): o do
-    gerente revogado, que troca de senha com o mesmo nome, volta a valer; com o nome de uma pessoa,
-    ou de um gerente ativo, None."""
+    gerente revogado, que troca de senha com o mesmo nome, volta a valer. 409 com o nome de uma
+    pessoa, ou de um gerente que ainda tem senha."""
     tem = await nome_usuario.achar(session, agente.nome, aceita_email=False)
     if tem is None:
         novo = usuario_do_gerente(agente)
         session.add(novo)
         return novo
     if not tem.e_gerente_openbot or tem.disabled_at is None:
-        return None
+        raise HTTPException(409, detail={"code": "nome_de_usuario"})
+    # Cortado só em Cadastros › Usuários, sem revogar: a senha antiga voltaria a valer com ele.
+    com_senha = select(GerenteAgente.id).where(
+        GerenteAgente.user_id == tem.id, GerenteAgente.revoked_at.is_(None)
+    )
+    if await session.scalar(com_senha.limit(1)) is not None:
+        raise HTTPException(409, detail={"code": "nome_repetido"})  # a frase manda revogar antes
     tem.status, tem.disabled_at = UserStatus.ACTIVE, None
     return tem
 
