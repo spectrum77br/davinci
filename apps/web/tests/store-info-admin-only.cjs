@@ -183,7 +183,7 @@ async function run() {
   s.tipoPopoverFor = row.id; s.fatPopoverFor = row.id
   let html = await user.render()
   assert.doesNotMatch(html, /Nova conta|Incluir|Editar na tabela|Arquivar|Ativar conta|Excluir|Desvincular|Vincular departamentos|Escolher o centro de custo|adicionar regra|clique em qualquer célula para editar/)
-  assert.doesNotMatch(html, /type="checkbox"|type="time"|id="new-store-account"|ring-2 ring-blue-500 ring-inset bg-background/)
+  assert.doesNotMatch(html, /type="checkbox"|type="time"|id="new-store-account"|ring-2 ring-(?:blue-500|primary) ring-inset bg-background/)
   assert.match(html, /Mostrar senha|Ocultar senha/)
   assert.match(html, /Copiar senha|Copiada/)
   assert.match(html, /local-test-password/)
