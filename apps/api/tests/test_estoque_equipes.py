@@ -38,6 +38,7 @@ from app.models import (
 )
 from app.models.logistica import Logistica
 from app.models.nf import NfEtiquetaArquivo
+from app.services import pdf_para_baixar
 
 # As listas do Controle de Estoque pedidas como o operador: ver conftest.tela_antiga_aberta.
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("tela_antiga_aberta")]
@@ -399,6 +400,84 @@ async def test_etiqueta_de_outra_equipe_recusada(
     r = await client.post("/api/estoque/pedidos/etiquetas", json={"pedidos": ["873001", "873003"]})
     assert r.status_code == 200, r.text
     assert r.headers["x-etiquetas-total"] == "2"
+
+
+async def test_o_pdf_do_lote_baixa_por_um_endereco(
+    client: AsyncClient,
+    db: AsyncSession,
+    auth_as: Callable[[User | None], None],
+    cenario: dict[str, User],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """16/12/2026: no Safari o PDF montado na página não baixava; agora é um endereço do servidor,
+    só para quem pediu, por 10 minutos."""
+    agora = [1000.0]
+    monkeypatch.setattr(pdf_para_baixar, "monotonic", lambda: agora[0])
+    monkeypatch.setattr(pdf_para_baixar, "_guardados", {})
+    blob = _pdf("ETIQUETA 873001")
+    db.add(
+        NfEtiquetaArquivo(
+            pedido_bling="873001",
+            filename="etiqueta_873001.pdf",
+            content_type="application/pdf",
+            size_bytes=len(blob),
+            blob=blob,
+        )
+    )
+    await db.commit()
+    rota, corpo = "/api/estoque/pedidos/etiquetas", {"pedidos": ["873001"], "guardar": True}
+
+    auth_as(cenario["londres"])
+    # A recusa é a mesma, e nada fica guardado.
+    r = await client.post(rota, json={"pedidos": ["873001", "873003"], "guardar": True})
+    assert r.status_code == 403, r.text
+    assert pdf_para_baixar._guardados == {}
+
+    r = await client.post(rota, json=corpo)
+    assert r.status_code == 200, r.text
+    baixar = r.json()["baixar"]
+    assert r.json() == {"baixar": baixar, "total": 1}
+    assert baixar.startswith(f"{rota}/baixar/")
+    carimbo = (
+        await db.execute(
+            select(NfEtiquetaArquivo.impressa_em).where(NfEtiquetaArquivo.pedido_bling == "873001")
+        )
+    ).scalar_one()
+    assert carimbo is not None
+    for _ in range(2):  # o navegador pode pedir mais de uma vez
+        r = await client.get(baixar)
+        assert r.status_code == 200, r.text
+        assert r.content.startswith(b"%PDF")
+        assert r.headers["content-type"] == "application/pdf"
+        assert r.headers["content-disposition"] == 'attachment; filename="etiquetas_lote_1.pdf"'
+        assert "no-store" in r.headers["cache-control"]
+    r = await client.post(rota, json={**corpo, "incluir_relatorio": True})
+    do_relatorio = await client.get(r.json()["baixar"])
+    assert do_relatorio.headers["content-disposition"].endswith('"etiquetas_relatorio_1.pdf"')
+
+    # De outra pessoa (nem o administrador), sem entrar ou inventado: não abre.
+    auth_as(cenario["admin"])
+    assert (await client.get(baixar)).status_code == 404
+    auth_as(None)
+    assert (await client.get(baixar)).status_code == 401
+    auth_as(cenario["londres"])
+    assert (await client.get(f"{rota}/baixar/inventado")).status_code == 404
+    agora[0] += pdf_para_baixar.VALE_SEGUNDOS
+    assert (await client.get(baixar)).status_code == 404
+    assert pdf_para_baixar._guardados == {}
+
+
+async def test_o_que_fica_guardado_tem_limite(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(pdf_para_baixar, "_guardados", {})
+    monkeypatch.setattr(pdf_para_baixar, "NO_TOTAL", 10)
+    eu, outra = uuid.uuid4(), uuid.uuid4()
+    chaves = [pdf_para_baixar.guardar(eu, f"{n}.pdf", b"ab") for n in range(4)]
+    vivos = [pdf_para_baixar.pegar(eu, c) is not None for c in chaves]
+    assert vivos == [False, True, True, True], "os 3 últimos da pessoa"
+    ultimo = pdf_para_baixar.guardar(outra, "x.pdf", b"12345")
+    assert pdf_para_baixar.pegar(outra, ultimo) is not None
+    assert pdf_para_baixar.pegar(eu, chaves[1]) is None, "no total, sai o mais antigo"
+    assert pdf_para_baixar.pegar(eu, chaves[3]) is not None
 
 
 async def test_video_da_embalagem_de_outra_equipe(

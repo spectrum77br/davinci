@@ -345,7 +345,7 @@ function fake(opts={}){
   }
   if(u.pathname==='/api/pedidos-venda/cortes')return f.cortesResp?reply(...f.cortesResp):f.cortes?reply(200,f.cortes):reply(404,{});
   if(u.pathname==='/api/pedidos-venda/enviados')return f.enviadosErro?reply(503,{}):f.enviadosResp?reply(...f.enviadosResp):reply(200,{de:body.de,ate:body.ate,numeros:f.enviados});
-  if(u.pathname==='/api/estoque/pedidos/etiquetas')return f.etiquetasResp?reply(...f.etiquetasResp):reply(200,{},{'X-Etiquetas-Total':String(body.pedidos.length)});
+  if(u.pathname==='/api/estoque/pedidos/etiquetas')return f.etiquetasResp?reply(...f.etiquetasResp):reply(200,body.guardar?{baixar:`/api/estoque/pedidos/etiquetas/baixar/etiquetas_${body.incluir_relatorio?'relatorio':'lote'}_${body.pedidos.length}`,total:body.pedidos.length}:{});
   if(u.pathname==='/api/erp-local/store-sales/lista'){
    // `numeros` (o filtro "Logística"): só os pedidos com um desses números, do sistema ou da conta.
    const so=Array.isArray(body.numeros)?new Set(body.numeros):null;

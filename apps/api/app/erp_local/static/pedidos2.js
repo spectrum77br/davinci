@@ -1824,6 +1824,12 @@ function pvEtiquetasBotoes(){
  const off=pvEtqBusy?' disabled':'';
  return `<button type="button" class="catalog-bar-button" data-pv-etiquetas="etiquetas"${off} title="Juntar num PDF as etiquetas prontas dos pedidos marcados, na ordem da lista">${pvEtqBusy==='etiquetas'?'Gerando…':`Imprimir selecionadas (${n})`}</button><button type="button" class="catalog-bar-button" data-pv-etiquetas="relatorio"${off} title="As etiquetas dos marcados e, nas últimas páginas, o relatório de conferência">${pvEtqBusy==='relatorio'?'Gerando…':'Etiquetas + relatório'}</button>`;
 }
+// Só o endereço do próprio DaVinci; o servidor manda como anexo, então a tela fica onde está.
+function pvBaixarEtiquetas(url){
+ if(!/^\/api\/estoque\/pedidos\/etiquetas\/baixar\/[\w-]+$/.test(String(url||'')))return false;
+ const a=document.createElement('a');a.href=url;a.download='';document.body.append(a);a.click();a.remove();
+ return true;
+}
 async function pvImprimirLote(qual){
  if(pvEtqBusy||!pvPicks.size)return;
  // Na ordem da lista à vista; os marcados de outras páginas depois, na ordem em que foram marcados.
@@ -1846,7 +1852,7 @@ async function pvImprimirLote(qual){
   if(impressas.length&&!await fxConfirmar('Imprimir de novo?',[`${plural(impressas.length,'etiqueta já foi impressa','etiquetas já foram impressas')} (${impressas.join(', ')}).`],'Imprimir de novo'))return;
   const divididos=prontos.filter(n=>lido[n].compartilhado);
   if(divididos.length&&!await pvCompartilhado(divididos))return;
-  let r;try{r=await fetch('/api/estoque/pedidos/etiquetas',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pedidos:prontos,incluir_relatorio:qual==='relatorio'})});}catch(_){message('Sem resposta do DaVinci. Tente de novo.',true);return;}
+  let r;try{r=await fetch('/api/estoque/pedidos/etiquetas',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pedidos:prontos,incluir_relatorio:qual==='relatorio',guardar:true})});}catch(_){message('Sem resposta do DaVinci. Tente de novo.',true);return;}
   if(r.status===404){message(PV_ETQ_NENHUMA,true);return;}
   if(!r.ok){
    const det=(await r.json().catch(()=>null))?.detail;
@@ -1855,8 +1861,10 @@ async function pvImprimirLote(qual){
    if(r.status===409)pvExpReler(0);
    return;
   }
-  const total=Number(r.headers?.get?.('X-Etiquetas-Total'))||prontos.length,fora=marcados-total-semImpressao.length;
-  await downloadBlob(r,qual==='relatorio'?`etiquetas_relatorio_${total}.pdf`:`etiquetas_lote_${total}.pdf`);
+  // 16/12/2026: o PDF vem por um endereço do servidor; o montado na página o Safari do armazém não baixava.
+  const pronto=await r.json().catch(()=>null);
+  if(!pvBaixarEtiquetas(pronto?.baixar)){message('Não foi possível gerar o PDF das etiquetas.',true);return;}
+  const total=Number(pronto.total)||prontos.length,fora=marcados-total-semImpressao.length;
   pvPicksClear();
   const foraSem=listaSem?` ${semImpressao.length===1?'Ficou':'Ficaram'} de fora ${listaSem}, que ${naoImprime} etiqueta.`:'';
   message(`${plural(total,'etiqueta','etiquetas')} no PDF baixado.${foraSem}${fora>0?` ${plural(fora,'marcado ficou','marcados ficaram')} de fora, sem etiqueta pronta.`:''}`);

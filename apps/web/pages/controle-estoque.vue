@@ -1860,7 +1860,7 @@ async function executarLote(pedidos: string[], comRelatorio: boolean) {
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        pedidos, incluir_relatorio: comRelatorio,
+        pedidos, incluir_relatorio: comRelatorio, guardar: true,
       }),
     })
     if (resp.status === 404) {
@@ -1898,22 +1898,20 @@ async function executarLote(pedidos: string[], comRelatorio: boolean) {
       }
     }
     if (!resp.ok) throw new Error(String(resp.status))
-    const blob = await resp.blob()
-    const objUrl = URL.createObjectURL(blob)
+    // 16/12/2026: o PDF vem por um endereço do servidor, como anexo; o montado na página (blob:) o
+    // Safari do armazém abria numa aba com erro em vez de baixar.
+    const { baixar } = await resp.json() as { baixar: string }
+    if (!baixar?.startsWith('/api/estoque/pedidos/etiquetas/baixar/')) throw new Error('sem endereço')
     // <a download> em vez de window.open: depois do await o navegador já perdeu
     // o "user activation" do clique e bloqueia o popup SEM avisar. Quanto mais
     // etiquetas, mais demora a resposta e mais certo é o bloqueio — por isso 5
     // funcionava e 8 não. Download não depende de gesto, então não tem limite.
     const a = document.createElement('a')
-    a.href = objUrl
-    a.download = comRelatorio
-      ? `etiquetas_relatorio_${pedidos.length}.pdf`
-      : `etiquetas_lote_${pedidos.length}.pdf`
+    a.href = baixar
+    a.download = ''
     document.body.appendChild(a)
     a.click()
     a.remove()
-    // Só revoga depois que o navegador pegou o blob.
-    setTimeout(() => URL.revokeObjectURL(objUrl), 60_000)
     etiquetasSel.value = new Set()
     await loadPedidos()  // repuxa pra marcar "Impressa"
   } catch {
