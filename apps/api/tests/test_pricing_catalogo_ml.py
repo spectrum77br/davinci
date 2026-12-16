@@ -2219,7 +2219,7 @@ async def test_ligar_catalogo_respeita_a_equipe(
     conta de outra equipe → 404 (e a coluna dela não muda)."""
     seg = await _segmentos(db)
     contas = {}
-    for equipe, nome in ((1, "loja equipe 1"), (2, "loja equipe 2")):
+    for equipe, nome in ((101, "loja equipe 1"), (102, "loja equipe 2")):
         integ = await _integracao_ml(db, dono, nome)
         db.add(StoreInfo(user_id=dono.id, platform="ml", account_name=nome,
                          integration_id=integ.id, sales_team=equipe))
@@ -2235,7 +2235,7 @@ async def test_ligar_catalogo_respeita_a_equipe(
 
     # Quem não tem equipe liga a coluna da equipe 2.
     auth_as(dono)
-    assert (await _ligar(client, contas[2].id)).status_code == 200
+    assert (await _ligar(client, contas[102].id)).status_code == 200
 
     membro = User(
         open_id=f"email:eq-{uuid.uuid4().hex[:6]}@davinci-test.com",
@@ -2243,23 +2243,23 @@ async def test_ligar_catalogo_respeita_a_equipe(
         role=UserRole.USER,
         status=UserStatus.ACTIVE,
         permissions=PERM_FULL,
-        sales_teams=[1],
+        sales_teams=[101],
     )
     db.add(membro)
     await db.commit()
     auth_as(membro)
     for ativo in (False, True):
-        r = await _ligar(client, contas[2].id, ativo)
+        r = await _ligar(client, contas[102].id, ativo)
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "account_not_found"
     filha = (
         await db.execute(
-            select(PricingAccount).where(PricingAccount.conta_base_id == contas[2].id)
+            select(PricingAccount).where(PricingAccount.conta_base_id == contas[102].id)
         )
     ).scalar_one_or_none()
     assert filha is not None
     # A conta da própria equipe liga normalmente.
-    r = await _ligar(client, contas[1].id)
+    r = await _ligar(client, contas[101].id)
     assert r.status_code == 200, r.text
     assert r.json()["ativo"] is True
 

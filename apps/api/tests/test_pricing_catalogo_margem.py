@@ -315,7 +315,7 @@ async def test_margem_propria_permissao_e_equipe(
 ):
     seg = await _segmentos(db)
     contas = {}
-    for equipe, nome in ((1, "loja equipe 1"), (2, "loja equipe 2")):
+    for equipe, nome in ((101, "loja equipe 1"), (102, "loja equipe 2")):
         integ = await _integracao_ml(db, dono, nome)
         db.add(StoreInfo(user_id=dono.id, platform="ml", account_name=nome,
                          integration_id=integ.id, sales_team=equipe))
@@ -349,12 +349,12 @@ async def test_margem_propria_permissao_e_equipe(
         role=UserRole.USER,
         status=UserStatus.ACTIVE,
         permissions=PERM_FULL,
-        sales_teams=[1],
+        sales_teams=[101],
     )
     db.add_all([leitor, membro])
     await db.commit()
     auth_as(leitor)
-    assert (await _margem(client, filhas[1], margin1="0.4")).status_code == 403
+    assert (await _margem(client, filhas[101], margin1="0.4")).status_code == 403
 
     # M-10 (18/11/2026): margem só o administrador muda — quem não é ADM,
     # mesmo com "editar Contas", ouve 403 na coluna da própria equipe também.
@@ -365,15 +365,15 @@ async def test_margem_propria_permissao_e_equipe(
         assert r.json()["detail"]["code"] == "campos_so_admin"
 
     auth_as(dono)
-    assert (await _margem(client, filhas[2], margin1="0.4")).status_code == 200
+    assert (await _margem(client, filhas[102], margin1="0.4")).status_code == 200
 
     linhas = {
         eq: await db.get(PricingAccount, uuid.UUID(fid)) for eq, fid in filhas.items()
     }
     for linha in linhas.values():
         await db.refresh(linha)
-    assert linhas[1].margin1 is None
-    assert linhas[2].margin1 == Decimal("0.4")
+    assert linhas[101].margin1 is None
+    assert linhas[102].margin1 == Decimal("0.4")
 
 
 # =========================================================== histórico
