@@ -185,8 +185,8 @@ async def test_quem_nao_tem_senha_nao_poe_uma_por_aqui(client, db):
 
 
 async def test_sao_20_tentativas_por_dia(client, db, relogio):
-    """Num computador deixado aberto, ninguém descobre a senha tentando o dia todo. Nem a certa passa
-    da 20ª; a senha nova do administrador solta."""
+    """Num computador deixado aberto, ninguém descobre a senha tentando o dia todo. Nem a certa
+    passa da 20ª; a senha nova do administrador solta."""
     chefe = await pessoa(db, "chefe", role=UserRole.ADMIN)
     u = await pessoa(db, "fulano")
     assert await logar(client, "fulano") == 200
