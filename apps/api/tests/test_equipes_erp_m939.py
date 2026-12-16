@@ -16,8 +16,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.erp_local import quem_fez, store_sales_filtros
 from app.erp_local import reference as erp_reference
-from app.erp_local import store_sales_filtros
+from app.erp_local.core import ERPError
 from app.models import Integration, IntegrationPlatform, StoreInfo, UserRole
 from app.models.equipe import Equipe
 from app.services import estoque_movimentacao, pedidos_consulta
@@ -151,3 +152,26 @@ async def test_renomear_a_equipe_chega_na_copia_seguinte(db, client, auth_as, er
     assert [e["nome"] for e in r["equipes_cadastro"]] == ["África", "Equipe 2", "Equipe 3", "Norte"]
     assert [s["number"] for s in r["items"]] == [MALAS]
     assert {t["team"] for t in dados["teams"]} == {"1", "4"}
+
+
+async def test_m957_os_usuarios_vem_com_a_chave_o_nome_e_mais_nada(db, erp, norte):
+    """Com a pessoa na cópia, o ERP mostra o nome de quem corrigiu o pedido (a tabela guarda o
+    e-mail); a rota de leitura por área não entrega a lista."""
+    dados = await _copiar(db, erp)
+    (ana,) = [u for u in dados["usuarios"] if u["id"] == str(norte.id)]
+    assert ana == {
+        "id": str(norte.id),
+        "open_id": norte.open_id,
+        "email": norte.email,
+        "nome": "Ana Inventada",
+        "ativo": True,
+    }
+    with erp.connection() as con:
+        quem = quem_fez.tradutor(con)
+        assert [quem(norte.email), quem(str(norte.id)), quem("outra@exemplo.test")] == [
+            "Ana Inventada",
+            "Ana Inventada",
+            "—",
+        ]
+    with pytest.raises(ERPError):
+        erp_reference.ReferenceStore(erp).rows("usuarios")
