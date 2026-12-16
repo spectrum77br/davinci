@@ -209,9 +209,9 @@ const OPCOES = {
     { id: 'u-mar', nome: 'marrocos' },
   ],
   equipes: [
-    { equipe: 2, nomes: ['israel'] },
-    { equipe: 1, nomes: ['heisenberg', 'londres'] },
-    { equipe: 3, nomes: ['marrocos'] },
+    { equipe: 2, nome: 'Equipe 2', nomes: ['israel'] },
+    { equipe: 1, nome: 'Equipe 1', nomes: ['heisenberg', 'londres'] },
+    { equipe: 3, nome: 'Equipe 3', nomes: ['marrocos'] },
   ],
 }
 function tarefa(v = {}) {
@@ -588,8 +588,22 @@ async function run() {
     // usuários A–Z); traço; INFORMATIVO (Nenhum, Pelo Threema, Equipes, usuários A–Z); rodapé.
     {
       const RODAPE = 'Pelo Threema vai uma cobrança dividida por equipe. "Equipes": cada equipe recebe a sua parte '
-        + '(equipe 1: heisenberg, londres; equipe 2: israel; equipe 3: marrocos).'
+        + '(Equipe 1: heisenberg, londres; Equipe 2: israel; Equipe 3: marrocos).'
       assert.equal(s.rodapeCobranca.value, RODAPE)
+      // M-933: A–Z pelo Nome do cadastro (o número pelo valor); sem nome, "—", no fim e pelo número.
+      {
+        const antes = s.opcoesPorDepto.value
+        const com = (equipes) => { s.opcoesPorDepto.value = Object.fromEntries(Object.entries(antes).map(([k, o]) => [k, { ...o, equipes }])) }
+        com([
+          { equipe: 9, nomes: ['zeca'] }, { equipe: 10, nome: 'Equipe 10', nomes: ['dez'] }, { equipe: 1, nome: 'Londres', nomes: ['londres'] },
+          { equipe: 8, nome: null, nomes: ['ana'] }, { equipe: 2, nome: 'Equipe 2', nomes: ['israel'] },
+        ])
+        assert.match(s.rodapeCobranca.value, / \(Equipe 2: israel; Equipe 10: dez; Londres: londres; —: ana; —: zeca\)\.$/)
+        com([])
+        assert.match(s.rodapeCobranca.value, /"Equipes": cada equipe recebe a sua parte\.$/)
+        s.opcoesPorDepto.value = antes
+        assert.equal(s.rodapeCobranca.value, RODAPE)
+      }
       const m = menuDaLinha(html, 't2', 'cobranca')
       assert.equal(desescapa(semTags(m)),
         'Cobrança: quem faz ou cobra a tarefa (a plataforma faz sozinha; pelo Threema cobra o usuário). '
