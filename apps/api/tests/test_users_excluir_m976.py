@@ -23,6 +23,7 @@ from app.models import (
     HistoricoEvento,
     Integration,
     IntegrationPlatform,
+    NfCatalogoMala,
     Product,
     SenhaTrava,
     Tarefa,
@@ -298,3 +299,39 @@ async def test_o_gerente_revogado_nao_volta_como_inativo(db, client, make_user, 
     nomes = {u["name"] for u in r.json()["items"]}
     assert {"gerente-ativo", "pessoa-inativa"} <= nomes
     assert "gerente-revogado" not in nomes
+
+
+@pytest.mark.asyncio
+async def test_no_lote_cada_excluido_tem_a_linha_d_com_o_nome(db, client, make_user):
+    """Revisão da junção: o teto do gatilho (200 por pedido) não pode tirar a linha 'D' de quem sai
+    depois. A tem 250 malas (SET NULL, com gatilho); B não tem nada: os dois saem e o Histórico tem
+    a 'D' de cada um, do administrador, com o nome."""
+    eu = await _pessoa(db, make_user, f"chefe-{uuid.uuid4().hex[:6]}", role=UserRole.ADMIN)
+    _logar(client, eu)
+    a = await _pessoa(db, make_user, "muitas-malas")
+    b = await _pessoa(db, make_user, "sem-nada")
+    db.add_all(
+        NfCatalogoMala(modelo=f"T976-{i}", valor=Decimal("1.00"), created_by=a.id)
+        for i in range(250)
+    )
+    await db.commit()
+    r = await client.post(URL, json={"ids": [str(a.id), str(b.id)]})
+    assert r.json()["excluidos"] == [str(a.id), str(b.id)], r.text
+    linhas = (
+        await db.execute(
+            select(HistoricoAlteracao).where(
+                HistoricoAlteracao.tabela == "users",
+                HistoricoAlteracao.operacao == "D",
+                HistoricoAlteracao.registro_id.in_([str(a.id), str(b.id)]),
+            )
+        )
+    ).scalars().all()
+    assert {x.registro_id: (x.rotulo, x.ator_id) for x in linhas} == {
+        str(a.id): ("muitas-malas", eu.id),
+        str(b.id): ("sem-nada", eu.id),
+    }
+    assert len({x.req_id for x in linhas}) == 1, "o mesmo pedido"
+    assert next(x for x in linhas if x.registro_id == str(b.id)).antes["name"] == "sem-nada"
+    # O evento do lote conta a linha nova (o itens_texto tem o nome dos dois).
+    evento = await db.scalar(select(HistoricoEvento).where(HistoricoEvento.req_id == linhas[0].req_id))
+    assert "sem-nada" in (evento.itens_texto or "") and "muitas-malas" in (evento.itens_texto or "")

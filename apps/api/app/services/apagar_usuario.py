@@ -20,6 +20,10 @@ mudanças, prévias do Organizar, lojas do Atendimento); chave SET NULL vira NUL
 continua com o `ator_nome`. Ela também sai dos leitores das caixas de e-mail (uma lista em JSON,
 sem chave). Depois de apagada, o nome fica livre.
 
+A linha 'D' de `users` no Histórico (a única com o nome de quem saiu) é garantida: no lote, as
+linhas de quem saiu antes podem gastar o teto do gatilho (200 por pedido), e ela é gravada à mão
+quando falta (revisão da junção, 16/12/2026).
+
 Diferença da 0670: lá `background_jobs`, `oauth_states` e `pricing_push_idempotency` iam junto; aqui
 SEGURAM, como pede o texto da M-976 (estão na lista do negócio).
 """
@@ -27,6 +31,7 @@ SEGURAM, como pede o texto da M-976 (estão na lista do negócio).
 # ruff: noqa: S608 — SQL montado só com nomes lidos do pg_constraint (entre aspas, quote_ident)
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -36,7 +41,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import MailMailboxSettings, User, UserRole
+from app.models import HistoricoAlteracao, MailMailboxSettings, User, UserRole
 from app.models.user import LOGIN_DE_GERENTE
 
 logger = structlog.get_logger()
@@ -291,8 +296,64 @@ async def apagar(session: AsyncSession, admin_id: UUID, user_id: UUID) -> str:
         # Alguém gravou uma linha que segura a pessoa entre a conferência e o DELETE.
         logger.warning("usuario_nao_apagado", user_id=str(user_id), erro=str(e.orig)[:200])
         raise _recusa("tem_dados", MSG_MUDOU) from None
+    await _garantir_linha_do_historico(session, u)
     session.expunge(u)
     return nome
+
+
+async def _garantir_linha_do_historico(session: AsyncSession, u: User) -> None:
+    """A linha 'D' de `users` deste pedido, com o nome. O gatilho do Histórico detalha até
+    `TETO_POR_PEDIDO` linhas por pedido (historico/sql.py) e o lote apaga todos no MESMO pedido: as
+    linhas de quem saiu antes (as que viram NULL, as que vão junto) gastam o teto e a 'D' da pessoa
+    seguinte não é gravada. Aí vai à mão, como a 0670 fez. Pedido sem a marca do Histórico (robô,
+    teste sem login): nada."""
+    req, ator = (
+        await session.execute(
+            text(
+                "SELECT current_setting('davinci.req', true),"
+                " current_setting('davinci.ator', true)"
+            )
+        )
+    ).one()
+    try:
+        req_id, ator_id = UUID(req or ""), UUID(ator or "")
+    except ValueError:
+        return
+    ja = await session.scalar(
+        select(HistoricoAlteracao.id)
+        .where(
+            HistoricoAlteracao.req_id == req_id,
+            HistoricoAlteracao.tabela == "users",
+            HistoricoAlteracao.operacao == "D",
+            HistoricoAlteracao.registro_id == str(u.id),
+        )
+        .limit(1)
+    )
+    if ja is not None:
+        return
+    rotulo = ((u.name or "").strip() or u.email or str(u.id))[:200]
+    antes = {
+        "name": u.name,
+        "email": u.email,
+        "role": u.role.value if u.role else None,
+        "status": u.status.value if u.status else None,
+    }
+    await session.execute(
+        text(
+            f"INSERT INTO {_tabela(HistoricoAlteracao)}"
+            " (req_id, ator_id, tabela, operacao, registro_id, rotulo, item, antes, app)"
+            " VALUES (:req, :ator, 'users', 'D', :registro, :rotulo, :rotulo,"
+            " CAST(:antes AS jsonb), current_setting('application_name', true))"
+        ),
+        {
+            "req": req_id,
+            "ator": ator_id,
+            "registro": str(u.id),
+            "rotulo": rotulo,
+            # Como o gatilho: o campo vazio não vai.
+            "antes": json.dumps({k: v for k, v in antes.items() if v is not None}),
+        },
+    )
 
 
 def _tabela(model: type) -> str:
