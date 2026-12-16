@@ -1,4 +1,4 @@
-"""Histórico de alterações (Sistema › Histórico). Ver app/historico/__init__.py.
+"""Histórico de alterações (Cadastros › Usuários › Histórico). Ver app/historico/__init__.py.
 
 Sem chave estrangeira com CASCADE para o que foi mudado: apagar uma empresa
 ou um chamado não pode apagar o registro de quem apagou.
@@ -55,7 +55,13 @@ class HistoricoAlteracao(Base):
 
     __tablename__ = "historico_alteracao"
     __table_args__ = (
-        Index("ix_historico_alteracao_req", "req_id"),
+        # M-966 (migration 0672): a primeira alteração do evento, sem abrir a linha.
+        Index(
+            "ix_historico_alteracao_primeira",
+            "req_id",
+            "id",
+            postgresql_include=["operacao", "tabela"],
+        ),
         Index("ix_historico_alteracao_registro", "tabela", "registro_id"),
         Index("ix_historico_alteracao_criado_em", "criado_em"),
     )
@@ -81,9 +87,9 @@ class HistoricoAlteracao(Base):
 
 
 class HistoricoAcesso(Base):
-    """Quem pode ver o Histórico. Fora desta tabela, a tela e a API respondem
-    "não encontrada" — inclusive para admin. `pode_gerenciar` = pode liberar
-    outras pessoas (só o Eduardo)."""
+    """A lista "Quem pode ver" do Histórico. Fora dela e sem a caixinha do grupo
+    (historico/acesso.py), a tela e a API respondem "não encontrada" — inclusive
+    para admin. `pode_gerenciar` = pode liberar outras pessoas (só o Eduardo)."""
 
     __tablename__ = "historico_acesso"
 

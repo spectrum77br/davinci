@@ -250,7 +250,7 @@ new Function('exports', 'require', transpile(ler('../lib/celulares.ts')))(lib, r
       assert.equal(m.isActive(item), true)
     }
   }
-  assert.match(fs.readFileSync(path.join(RAIZ, 'apps/api/app/historico/nomes.py'), 'utf8'), /"\/celulares": "Admin › Celulares"/)
+  assert.match(fs.readFileSync(path.join(RAIZ, 'apps/api/app/historico/nomes.py'), 'utf8'), /"\/celulares": "Celulares"/)
 }
 
 // ═══════════════════════════════════════════════ a página no jsdom

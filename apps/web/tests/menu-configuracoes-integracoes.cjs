@@ -388,15 +388,16 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
 
   const nomes = fs.readFileSync(path.resolve(__dirname, '../../api/app/historico/nomes.py'), 'utf8')
   for (const [rota, nome] of [
-    ['/historico', 'Integrações › Histórico'], ['/users', 'Cadastros › Usuários'], ['/permissoes', 'Cadastros › Usuários grupos'],
-    ['/usuarios', 'Cadastros › Usuários'], ['/usuarios-grupos', 'Cadastros › Usuários grupos'],
-    ['/cadastros/usuarios', 'Cadastros › Usuários'], ['/cadastros/usuarios-grupos', 'Cadastros › Usuários grupos'],
-    ['/api/acesso/grupos', 'Cadastros › Usuários grupos'],
-    ['/faturas', 'Financeiro › Contas › Pagar'], ['/configuracoes', 'Configurações'], ['/api/historico', 'Integrações › Histórico'],
+    ['/historico', 'Cadastros › Usuários › Histórico'], ['/users', 'Cadastros › Usuários'], ['/permissoes', 'Cadastros › Usuários › Grupos'],
+    ['/usuarios', 'Cadastros › Usuários'], ['/usuarios-grupos', 'Cadastros › Usuários › Grupos'],
+    ['/cadastros/usuarios', 'Cadastros › Usuários'], ['/cadastros/usuarios-grupos', 'Cadastros › Usuários › Grupos'],
+    ['/api/acesso/grupos', 'Cadastros › Usuários › Grupos'],
+    ['/faturas', 'Financeiro › Contas › Pagar'], ['/configuracoes', 'Configurações'], ['/api/historico', 'Cadastros › Usuários › Histórico'],
     ['/api/users', 'Cadastros › Usuários'], ['/api/financeiro/contas/pagar', 'Financeiro › Contas › Pagar'], ['/api/settings', 'Configurações'],
     ['/envios-threema', 'Cadastros › Threema'], ['/api/threema', 'Cadastros › Threema'],
   ]) assert.ok(nomes.includes(`    "${rota}": "${nome}",`), `nomes.py: ${rota} → ${nome}`)
-  assert.doesNotMatch(nomes, /"Sistema › Histórico"|"Admin › (Usuários|Permissões|Faturas|Configurações)"/)
+  // Os nomes de antes só nos TELAS_RENOMEADAS (a chave), nunca como o nome de hoje (o valor).
+  assert.doesNotMatch(nomes, /: "(Sistema › Histórico|Admin › (Usuários|Permissões|Faturas|Configurações))"/)
 }
 
 console.log('menu-configuracoes-integracoes: ok')

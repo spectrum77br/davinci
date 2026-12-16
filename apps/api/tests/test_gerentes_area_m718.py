@@ -461,6 +461,6 @@ def test_historico_grava_o_gerente_de_cada_area():
     assert _pagina(_ref("https://davinci.x/gerente?area=xyz")) == "/gerente"
     assert nomes.tela_da_pagina("/gerente") == "Gerente"
     assert set(nomes.GERENTE_DAS_AREAS) == set(AREAS)
-    # As outras páginas, como antes.
+    # A da Vendas tem endereço próprio: com o caminho inteiro (M-966).
     assert _pagina(_ref("https://davinci.x/pricing/tarefas?dept=celular")) == "/pricing/tarefas"
-    assert nomes.tela_da_pagina("/pricing/tarefas") == "Vendas"
+    assert nomes.tela_da_pagina("/pricing/tarefas") == "Vendas › Gerente › Tarefas"

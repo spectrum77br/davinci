@@ -62,8 +62,8 @@ def _logar(client, user) -> None:
 
 
 async def test_m719_filtro_acha_as_linhas_antigas_e_as_novas(client, db, make_user):
-    """As linhas mostram o nome com que foram gravadas; o filtro por qualquer um dos três nomes acha
-    as três; a lista de telas do filtro mostra só o nome de hoje."""
+    """As linhas mostram o nome de hoje (M-966), seja qual for o gravado; o filtro por qualquer um
+    dos três nomes acha as três; a lista de telas do filtro mostra só o nome de hoje."""
     eu = await make_user(role=UserRole.USER)
     db.add(HistoricoAcesso(user_id=eu.id, pode_gerenciar=False))
     agora = datetime.now(UTC)
@@ -99,6 +99,6 @@ async def test_m719_filtro_acha_as_linhas_antigas_e_as_novas(client, db, make_us
     for filtro in (HOJE, *ANTES):
         r = await client.get("/api/historico", params={"tela": filtro})
         assert r.status_code == 200, r.text
-        assert [e["tela"] for e in r.json()["items"]] == [HOJE, *reversed(ANTES)], filtro
+        assert [e["tela"] for e in r.json()["items"]] == [HOJE] * 3, filtro
     r = await client.get("/api/historico", params={"tela": "Cadastros › Marcas"})
-    assert [e["tela"] for e in r.json()["items"]] == ["Cadastros › Marcas"]
+    assert [e["tela"] for e in r.json()["items"]] == ["Cadastros › Marketing › Marcas x sites"]

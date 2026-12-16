@@ -2519,6 +2519,8 @@ CONFERIDAS: frozenset[str] = frozenset(
         "GET /api/conciliacao/melhor-envio/token",
         "GET /api/flex/acesso",
         "GET /api/historico/acesso",
+        # Só leitura, e o Gerentão não vê o Histórico (não está na lista nem em grupo): 404 para ele.
+        "GET /api/historico/excel",
         "GET /api/ouvidoria/robos/{chave}",
         "GET /api/refunds",
         "GET /api/refunds/export.xlsx",

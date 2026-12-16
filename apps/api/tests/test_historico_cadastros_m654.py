@@ -49,8 +49,10 @@ def test_m654_pagina_grava_o_nome_novo():
     # Desde a M-692, o nome de hoje é o do grupo › aba.
     for caminho, _antes, m654 in RENOMEADAS:
         assert nomes.tela_da_pagina(caminho) == HOJE_M692[m654], caminho
-    # Centro de custo (a nova aba de entrada) não muda de nome.
-    assert nomes.tela_da_pagina("/cadastros/centro-custo") == "Cadastros › Centro de custo"
+    # Centro de custo (a nova aba de entrada): com o grupo dela (M-966).
+    assert nomes.tela_da_pagina("/cadastros/centro-custo") == (
+        "Cadastros › Conciliação › Centro de custo"
+    )
 
 
 def test_m654_registros_antigos_aparecem_pelo_nome_novo():

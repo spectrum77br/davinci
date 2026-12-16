@@ -1,12 +1,13 @@
-"""Sistema › Histórico: quem mudou o quê no DaVinci.
+"""Cadastros › Usuários › Histórico: quem mudou o quê no DaVinci.
 
-Invisível para quem não está em `historico_acesso` — inclusive admin
-(Eduardo, 25/09/2026: "essa aba tem que ser invisível para todas as outras
-pessoas do nosso sistema, ATÉ PARA ADMIN"). Para essas pessoas toda rota daqui
-responde exatamente o 404 de uma rota que não existe, com qualquer método, e o
-router fica fora da documentação pública (/api/docs).
+Invisível para quem não está em `historico_acesso` nem tem a caixinha "Usuários — Histórico" no
+grupo (M-966) — inclusive admin (Eduardo, 25/09/2026: "essa aba tem que ser invisível para todas as
+outras pessoas do nosso sistema, ATÉ PARA ADMIN"). Para essas pessoas toda rota daqui responde
+exatamente o 404 de uma rota que não existe, com qualquer método, e o router fica fora da
+documentação pública (/api/docs).
 
-Como as linhas cruas viram texto legível: app/historico/leitura.py.
+Como as linhas cruas viram texto legível: app/historico/leitura.py. Os filtros e o período:
+app/historico/lista.py. O Excel: app/historico/excel.py.
 """
 
 from __future__ import annotations
@@ -15,9 +16,8 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import and_, distinct, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +25,8 @@ from sqlalchemy.orm import aliased
 
 from app.db import get_session
 from app.deps.auth import get_current_user
-from app.historico import leitura, nomes
+from app.historico import excel, leitura, lista, nomes
+from app.historico.acesso import pelo_grupo
 from app.models import (
     HistoricoAcesso,
     HistoricoAlteracao,
@@ -39,7 +40,7 @@ from app.services.quem_fez import nome_do_usuario, nome_ou_traco
 from app.services.threema_catalogo import CATALOGO
 
 router = APIRouter(prefix="/api/historico", include_in_schema=False)
-BRT = ZoneInfo("America/Sao_Paulo")
+BRT = lista.BRT
 
 
 def _nao_existe() -> HTTPException:
@@ -50,16 +51,25 @@ def _nao_existe() -> HTTPException:
 async def _acesso(
     user: Annotated[User | None, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> tuple[User, HistoricoAcesso]:
+) -> tuple[User, HistoricoAcesso | None]:
+    """Quem vê o Histórico, com a linha dela na lista "Quem pode ver" (None = vê pelo grupo)."""
     if user is None or user.status != UserStatus.ACTIVE:
         raise _nao_existe()
-    acesso = await session.get(HistoricoAcesso, user.id)
-    if acesso is None:
+    linha = await session.get(HistoricoAcesso, user.id)
+    if linha is None and not pelo_grupo(user):
         raise _nao_existe()
-    return user, acesso
+    return user, linha
 
 
-Acesso = Annotated[tuple[User, HistoricoAcesso], Depends(_acesso)]
+Acesso = Annotated[tuple[User, HistoricoAcesso | None], Depends(_acesso)]
+
+
+async def _na_lista(acesso: Acesso) -> None:
+    """Os envios do Threema: só quem está na lista (pelo grupo não basta)."""
+    if acesso[1] is None:
+        raise _nao_existe()
+
+
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 
 
@@ -85,65 +95,69 @@ async def _nomes_dos_atores(
     return {uid: nome_ou_traco(nome) for uid, nome in linhas}
 
 
-def _ator_tem(termo: str):
-    """A busca acha pelo que a tela mostra: o nome do cadastro ou, sem `ator_id`, o gravado."""
-    E = HistoricoEvento  # noqa: N806 - apelido curto das consultas
-    return or_(
-        E.ator_id.in_(select(User.id).where(User.name.ilike(termo, escape="\\"))),
-        and_(E.ator_id.is_(None), E.ator_nome.ilike(termo, escape="\\")),
-    )
-
-
 # --- lista ------------------------------------------------------------------------
 
 TIPOS = {"criou": "I", "alterou": "U", "excluiu": "D"}
+
+
+class Filtros:
+    """Os filtros da tela, iguais na lista e no Excel. Os `sem_*` são os desmarcados do Layout (o
+    `id` de `atores`, `locais` e `acoes`), repetidos ou com vírgula."""
+
+    def __init__(
+        self,
+        de: str | None = None,
+        ate: str | None = None,
+        tela: str | None = None,
+        ator: UUID | None = None,
+        tipo: str | None = None,
+        busca: Annotated[str | None, Query(max_length=100)] = None,
+        sem_ator: Annotated[list[str] | None, Query()] = None,
+        sem_tela: Annotated[list[str] | None, Query()] = None,
+        sem_acao: Annotated[list[str] | None, Query()] = None,
+    ) -> None:
+        self.de, self.ate = de, ate
+        self.tela, self.ator, self.tipo, self.busca = tela, ator, tipo, busca
+        self.sem = (sem_ator, sem_tela, sem_acao)
+
+    def condicoes(self, periodo: lista.Periodo, opcoes: lista.Opcoes) -> list:
+        E, A = HistoricoEvento, HistoricoAlteracao  # noqa: N806 - apelidos curtos das consultas
+        onde = [*periodo.filtro(), *lista.sem(opcoes, *self.sem)]
+        if self.tela:
+            # Tela que mudou de nome (M-350): acha também as linhas gravadas com o nome de antes.
+            onde.append(E.tela.in_(nomes.telas_do_filtro(self.tela)))
+        if self.ator:
+            onde.append(E.ator_id == self.ator)
+        if self.tipo in TIPOS:
+            onde.append(
+                exists().where(
+                    A.req_id == E.req_id,
+                    A.criado_em >= periodo.inicio,
+                    A.operacao == TIPOS[self.tipo],
+                )
+            )
+        elif self.tipo == "acao":
+            onde.append(E.n_alteracoes == 0)
+        return [*onde, *lista.busca(opcoes, self.busca)]
 
 
 @router.get("")
 async def listar(
     acesso: Acesso,
     session: Sessao,
-    dias: Annotated[int, Query(ge=1, le=366)] = 7,
-    tela: str | None = None,
-    ator: UUID | None = None,
-    tipo: str | None = None,
-    busca: Annotated[str | None, Query(max_length=100)] = None,
+    filtros: Annotated[Filtros, Depends()],
+    dias: Annotated[int, Query(ge=1, le=lista.MAXIMO_DIAS)] = 7,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    _user, meu_acesso = acesso
-    desde = _desde(dias)
+    _user, linha = acesso
+    periodo = lista.periodo(dias, filtros.de, filtros.ate)
+    opcoes = await lista.opcoes(session, periodo)
+    onde = filtros.condicoes(periodo, opcoes)
     E, A = HistoricoEvento, HistoricoAlteracao  # noqa: N806 - apelidos curtos das consultas
-    base = [E.criado_em >= desde]
-    if tela:
-        # Tela que mudou de nome (M-350): acha também as linhas gravadas com o nome de antes.
-        base.append(E.tela.in_(nomes.telas_do_filtro(tela)))
-    if ator:
-        base.append(E.ator_id == ator)
-    if tipo in TIPOS:
-        base.append(
-            exists().where(
-                and_(A.req_id == E.req_id, A.criado_em >= desde, A.operacao == TIPOS[tipo])
-            )
-        )
-    elif tipo == "acao":
-        base.append(E.n_alteracoes == 0)
-    if busca and busca.strip():
-        # % e _ digitados valem como texto, não como curinga
-        termo = busca.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        b = f"%{termo}%"
-        base.append(
-            or_(
-                E.itens_texto.ilike(b, escape="\\"),
-                _ator_tem(b),
-                E.tela.ilike(b, escape="\\"),
-                E.acao.ilike(b, escape="\\"),
-                E.caminho.ilike(b, escape="\\"),
-            )
-        )
 
-    total = (await session.execute(select(func.count()).select_from(E).where(*base))).scalar_one()
-    pagina = select(E).where(*base).order_by(E.criado_em.desc(), E.id.desc())
+    total = await lista.quantas(session, onde)
+    pagina = select(E).where(*onde).order_by(E.criado_em.desc(), E.id.desc())
     eventos = (await session.execute(pagina.limit(limit).offset(offset))).scalars().all()
 
     # As 3 primeiras alterações de cada evento, para o resumo da linha.
@@ -156,52 +170,75 @@ async def listar(
         for a in (await session.execute(q)).scalars().all():
             primeiras.setdefault(a.req_id, []).append(a)
     fk_nomes = await leitura.nomes_de_fk(session, [a for v in primeiras.values() for a in v])
-
-    # Só o nome de hoje no filtro: a linha gravada com o nome de antes (M-350) entra nele.
-    telas = sorted(
-        {
-            nomes.tela_de_hoje(r[0])
-            for r in await session.execute(
-                select(distinct(E.tela)).where(E.criado_em >= desde, E.tela.is_not(None))
-            )
-        }
-    )
-    pessoas = [
-        {"id": str(uid), "nome": nome_ou_traco(nome)}
-        for uid, nome in await session.execute(
-            select(User.id, User.name)
-            .where(User.id.in_(select(E.ator_id).where(E.criado_em >= desde)))
-            .order_by(User.name, User.id)
-        )
-    ]
     atores = await _nomes_dos_atores(session, eventos)
 
-    return {
-        "items": [
+    items = []
+    for e in eventos:
+        alteracoes = [leitura.alteracao_out(a, fk_nomes) for a in primeiras.get(e.req_id, [])]
+        items.append(
             {
                 "id": e.id,
                 "criado_em": e.criado_em.isoformat(),
                 "ator": atores.get(e.ator_id, e.ator_nome),
                 "via": e.via,
-                "tela": e.tela,
-                "acao": e.acao,
+                "tela": nomes.tela_de_hoje(e.tela) if e.tela else None,
+                "acao": nomes.frase_de_hoje(e.acao),
+                # A coluna Ação pronta: o mesmo texto do Excel.
+                "acao_texto": _acao_texto(e, alteracoes),
                 "metodo": e.metodo,
                 "status": e.status,
                 "n_alteracoes": e.n_alteracoes,
                 "itens": e.itens_texto,
-                "alteracoes": leitura.agrupar(
-                    [leitura.alteracao_out(a, fk_nomes) for a in primeiras.get(e.req_id, [])]
-                ),
+                "alteracoes": leitura.agrupar(alteracoes),
             }
-            for e in eventos
-        ],
+        )
+
+    para_a_tela = opcoes.para_a_tela()
+    return {
+        "items": items,
         "total": total,
         "limit": limit,
         "offset": offset,
-        "telas": telas,
-        "pessoas": pessoas,
-        "pode_gerenciar": meu_acesso.pode_gerenciar,
+        # As opções dos filtros do Layout: tudo o que existe no período.
+        **para_a_tela,
+        # Os dois filtros da tela de antes (Integrações › Histórico).
+        "telas": sorted(x["nome"] for x in para_a_tela["locais"] if x["id"] != lista.EM_BRANCO),
+        "pessoas": [a for a in para_a_tela["atores"] if a["id"] != lista.SISTEMA],
+        "pode_gerenciar": bool(linha and linha.pode_gerenciar),
     }
+
+
+def _acao_texto(e: HistoricoEvento, alteracoes: list[dict]) -> str:
+    a = alteracoes[0] if alteracoes else {}
+    return leitura.texto_da_acao(e, a.get("operacao"), a.get("tabela"), a.get("item"))
+
+
+# --- Excel (M-966) ------------------------------------------------------------------
+#
+# Declarada ANTES de `/{evento_id}`, que capturaria "excel".
+
+
+@router.get("/excel")
+async def baixar_excel(
+    acesso: Acesso,
+    session: Sessao,
+    filtros: Annotated[Filtros, Depends()],
+    colunas: Annotated[str | None, Query(max_length=100)] = None,
+) -> Response:
+    """O período inteiro (não só a página), com as colunas, os filtros e a busca da tela."""
+    if not filtros.de or not filtros.ate:
+        raise HTTPException(400, detail="Escolha o De e o Até.")
+    periodo = lista.periodo(lista.MAXIMO_DIAS, filtros.de, filtros.ate)
+    onde = filtros.condicoes(periodo, await lista.opcoes(session, periodo))
+    if await lista.quantas(session, onde) > excel.MAIS_LINHAS:
+        raise HTTPException(400, detail="Período grande demais.")
+    arquivo = await excel.gerar(session, onde, excel.colunas(colunas))
+    nome = f"historico_{periodo.de}_a_{periodo.ate}.xlsx"
+    return Response(
+        arquivo,
+        media_type=excel.TIPO,
+        headers={"Content-Disposition": f'attachment; filename="{nome}"'},
+    )
 
 
 # --- Envios Threema (tarefa 16, C2) -----------------------------------------------
@@ -231,9 +268,8 @@ def _envio_info(chave: str | None) -> dict:
     return {"chave": d.chave, "nome": d.nome, "painel": d.painel}
 
 
-@router.get("/threema")
+@router.get("/threema", dependencies=[Depends(_na_lista)])
 async def envios_threema(
-    acesso: Acesso,
     session: Sessao,
     dias: Annotated[int, Query(ge=1, le=366)] = 7,
     chave: Annotated[str | None, Query(max_length=60)] = None,
@@ -374,9 +410,9 @@ class AcessoIn(BaseModel):
     liberado: bool
 
 
-def _gerente(acesso: tuple[User, HistoricoAcesso]) -> User:
+def _gerente(acesso: tuple[User, HistoricoAcesso | None]) -> User:
     user, meu = acesso
-    if not meu.pode_gerenciar:
+    if meu is None or not meu.pode_gerenciar:
         raise _nao_existe()
     return user
 
@@ -458,14 +494,16 @@ async def detalhe(evento_id: str, acesso: Acesso, session: Sessao) -> dict:
     alteracoes = (await session.execute(q)).scalars().all()
     fk_nomes = await leitura.nomes_de_fk(session, list(alteracoes))
     atores = await _nomes_dos_atores(session, [e])
+    saidas = [leitura.alteracao_out(a, fk_nomes) for a in alteracoes]
     return {
         "id": e.id,
         "criado_em": e.criado_em.isoformat(),
         "ator": atores.get(e.ator_id, e.ator_nome),
         "via": e.via,
-        "tela": e.tela,
+        "tela": nomes.tela_de_hoje(e.tela) if e.tela else None,
         "pagina": e.pagina,
-        "acao": e.acao,
+        "acao": nomes.frase_de_hoje(e.acao),
+        "acao_texto": _acao_texto(e, saidas),
         "metodo": e.metodo,
         "status": e.status,
         "caminho": e.caminho,
@@ -475,7 +513,7 @@ async def detalhe(evento_id: str, acesso: Acesso, session: Sessao) -> dict:
         "motivo": e.corpo.get("_motivo_do_gerente") if isinstance(e.corpo, dict) else None,
         "n_alteracoes": e.n_alteracoes,
         "itens": e.itens_texto,
-        "alteracoes": leitura.agrupar([leitura.alteracao_out(a, fk_nomes) for a in alteracoes]),
+        "alteracoes": leitura.agrupar(saidas),
     }
 
 

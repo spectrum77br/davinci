@@ -892,8 +892,8 @@ async def test_colunas_no_me_e_o_corte_em_contas(client, make_user, auth_as, db)
 
 
 def test_nomes_no_historico():
-    assert nomes.tela_da_api("/api/acesso/grupos/3") == "Cadastros › Usuários grupos"
+    assert nomes.tela_da_api("/api/acesso/grupos/3") == "Cadastros › Usuários › Grupos"
     assert nomes.tela_da_api("/api/users/abc/grupos") == "Cadastros › Usuários"
     assert nomes.tela_de_hoje("Configurações › Usuários") == "Cadastros › Usuários"
-    assert nomes.tela_de_hoje("Configurações › Permissões") == "Cadastros › Usuários grupos"
+    assert nomes.tela_de_hoje("Configurações › Permissões") == "Cadastros › Usuários › Grupos"
     assert "Configurações › Usuários" in nomes.telas_do_filtro("Cadastros › Usuários")
