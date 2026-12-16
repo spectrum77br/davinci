@@ -41,6 +41,10 @@ export type Resource =
   | 'atendimento_email_leitura'
   | 'atendimento_email_operacao'
   | 'atendimento_sites'
+  | 'atendimento_caixa'
+  | 'atendimento_metricas'
+  | 'atendimento_redes'
+  | 'atendimento_zap'
   | 'sincronizacoes'
   | 'sync_logs'
   | 'integracoes'
@@ -59,6 +63,7 @@ export type Resource =
   | 'ouvidoria'
   | 'denuncia'
   | 'usuarios'
+  | 'usuarios_historico'
   | 'permissoes'
   | 'configuracoes'
 
@@ -146,7 +151,7 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       // precisa da área Sites): view = vê o chat do carrinho e o SAC/Laudo dos
       // sites (a caixa Admin nunca); edit = responde o SAC/Laudo. Mesmo nome em
       // apps/api/app/schemas/permissions.py.
-      'atendimento_sites',
+      'atendimento_sites', 'atendimento_caixa', 'atendimento_metricas', 'atendimento_redes', 'atendimento_zap',
     ],
   },
   {
@@ -200,7 +205,7 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
   },
   {
     label: 'Admin',
-    resources: ['usuarios', 'permissoes', 'configuracoes'],
+    resources: ['usuarios', 'usuarios_historico', 'permissoes', 'configuracoes'],
   },
 ]
 
@@ -274,6 +279,10 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   atendimento_email_aba: 'Atendimento — ver a aba E-mail (só ler, nas contas da pessoa; as ações seguem de admin)',
   atendimento_email_leitura: 'Atendimento — caixa de e-mail (somente leitura)',
   atendimento_email_operacao: 'Atendimento — operar e-mail (editar: enviar; excluir: lixeira local)',
+  atendimento_caixa: 'Atendimento › Caixa',
+  atendimento_metricas: 'Atendimento › Métricas',
+  atendimento_redes: 'Atendimento › Redes sociais',
+  atendimento_zap: 'Atendimento › Zap',
   atendimento_sites: 'Atendimento › Sites (chat do carrinho e SAC/Laudo dos sites; editar: responde o SAC/Laudo — a caixa Admin dos sites segue só de admin)',
   sincronizacoes: 'Sincronizações',
   sync_logs: 'Sync Logs',
@@ -300,6 +309,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   ouvidoria: 'Robôs (Ouvidoria)',
   denuncia: 'Denúncia (Anúncios, Denúncias, Casos)',
   usuarios: 'Usuários',
+  usuarios_historico: 'Usuários — Histórico',
   permissoes: 'Permissões',
   configuracoes: 'Configurações',
 }

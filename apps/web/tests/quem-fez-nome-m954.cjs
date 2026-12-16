@@ -156,7 +156,7 @@ const SEM = { ...ANA, id: 'p-sem', name: null, email: 'sem.nome@teste.invalid' }
   // 8. Nenhuma tela volta a fazer "nome || e-mail". Ficam de fora as de Cadastros › Usuários e a barra
   // do topo, que mudam nas partes delas (M-950 em diante).
   {
-    const OUTRA_PARTE = new Set(['components/AppTopbar.vue', 'components/UsuarioEditar.vue', 'pages/cadastro-usuarios.vue', 'pages/cadastro-usuarios-grupos.vue'])
+    const OUTRA_PARTE = new Set(['components/AppTopbar.vue', 'pages/cadastro-usuarios.vue', 'pages/cadastro-usuarios-grupos.vue'])
     const RUIM = [/\b\w*(?:name|nome)\w*(?:\?\.trim\(\))?\s*(?:\|\||\?\?)\s*[\w.?!]*email/i, /(?:responsavel|mudado_por|criado_por|autor|user)_email\b/]
     const achados = []
     const varrer = (dir) => {

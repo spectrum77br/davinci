@@ -51,7 +51,17 @@ liberado = pode_mexer
 # gravada e escondida, não pode abrir o Atendimento. As mesmas do web: middleware/auth.global.ts
 # e components/AppSidebar.vue.
 SO_DE_ESTOQUE = frozenset(
-    {"controle_estoque", "estoque_produtos", "estoque_gerente", "tabela_precos_tarefas"}
+    {
+        "controle_estoque",
+        "estoque_produtos",
+        "estoque_gerente",
+        "tabela_precos_tarefas",
+        # M-959 e M-962: as subabas do Atendimento pelo grupo não fazem do operador um supervisor.
+        "atendimento_caixa",
+        "atendimento_metricas",
+        "atendimento_redes",
+        "atendimento_zap",
+    }
 )
 
 

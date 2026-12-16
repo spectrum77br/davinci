@@ -391,7 +391,7 @@ const isOperator = computed(() => {
   if (!(auth.user?.stock_tags?.length ?? 0)) return false
   const perms = auth.user?.permissions ?? {}
   const hasOtherAccess = Object.entries(perms).some(
-    ([key, val]) => key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'estoque_gerente' && key !== 'tabela_precos_tarefas' && (val as any)?.view === true,
+    ([key, val]) => key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'estoque_gerente' && key !== 'tabela_precos_tarefas' && !/^atendimento_(caixa|metricas|redes|zap)$/.test(key) && (val as any)?.view === true,
   )
   return !hasOtherAccess
 })

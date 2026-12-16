@@ -136,6 +136,14 @@ Resource = Literal[
     # (`ve_sites`, `responde_sites`) e no escopo (`escopo_do_atendimento`);
     # mesmo nome no useCan.ts.
     "atendimento_sites",
+    # As subabas do Atendimento pelo grupo (Prévia 167: M-959 e M-962). Caixa e Métricas: `view` abre.
+    # Redes sociais: `view` = Direct e comentários. Zap: `view` = os números das contas das equipes
+    # da pessoa, `edit` = responde. Mesmos nomes no useCan.ts; nenhuma tira a pessoa do operador de
+    # estoque (services/atendimento/acesso.py:SO_DE_ESTOQUE).
+    "atendimento_caixa",
+    "atendimento_metricas",
+    "atendimento_redes",
+    "atendimento_zap",
     # Legacy single-bucket — no longer used by any route after the
     # financeiro_* split below, but kept in the literal so stored
     # permissions JSON containing the old key still validates.
@@ -196,6 +204,8 @@ Resource = Literal[
     # dentro da Ouvidoria no menu. Mesmo nome no useCan.ts.
     "denuncia",
     "usuarios",
+    # Cadastros › Usuários › Histórico (M-966): só `view` vale. Mesmo nome no useCan.ts.
+    "usuarios_historico",
     "permissoes",
     "configuracoes",
 ]

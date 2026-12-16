@@ -9,10 +9,11 @@
 //   (DESABILITA os marcados, não apaga) | "17 usuários · 0 selecionados" ×.
 //   Tabela (.tabela-padrao): Nome | Grupos | Tags de envio | UpSeller | AdsPower | Threema | Status |
 //   Último login. Clicar na linha abre a janela da pessoa (components/UsuarioEditar.vue): os grupos,
-//   os dados, as lojas, o estoque, o marketing e a senha numa janela só.
+//   os dados, as contas, o estoque, o marketing e a senha numa janela só.
 //   M-952 (15/12/2026, Prévia 167): saíram da tabela (do Layout e do Excel junto) o E-mail, o Bling e
-//   o botão Editar, como em 09/12 saíram Papel, Duoke, Tuta e Equipe: continuam no banco e na janela
-//   da pessoa. O Threema é texto: troca na janela. O + Incluir pede só o Nome e a Senha (4 números).
+//   o botão Editar, como em 09/12 saíram Papel, Duoke, Tuta e Equipe: continuam no banco, e Duoke,
+//   Tuta e Equipe também na janela da pessoa (M-965). O Threema é texto: troca na janela. O + Incluir
+//   pede só o Nome e a Senha (4 números).
 //   O que já existia e continua: o Aprovar de quem está pendente ao lado do Status e os avisos do
 //   Threema na janela do Desabilitar.
 // Endereços de antes: /users vem para cá e /users/<id> abre aqui a janela da pessoa (?editar=<id>).
@@ -60,7 +61,7 @@ useAjuda({
         { termo: 'Grupos', texto: 'o que a pessoa abre no DaVinci vem dos grupos em que ela está (a soma deles). As telas de cada grupo ficam na aba ao lado, Grupos. Quem ainda não entrou em nenhum (—) continua abrindo o que já abria.' },
         { termo: 'Administrador', texto: 'abre tudo e não entra em grupo.' },
         { termo: 'Tags de envio', texto: 'o que a pessoa vê do estoque: as tags de Cadastros › Estoque › Tag de envio.' },
-        { termo: 'Clicar na linha', texto: 'abre a janela da pessoa: grupos, dados, lojas (equipe e contas), tags de envio, marketing e senha. A caixinha só marca.' },
+        { termo: 'Clicar na linha', texto: 'abre a janela da pessoa: grupos, dados, contas (as equipes), tags de envio, marketing e senha. A caixinha só marca.' },
       ],
     },
     {
@@ -428,7 +429,7 @@ onMounted(() => {
       </table>
     </div>
 
-    <UsuarioEditar v-if="editando" :key="editando" class="!mt-0" :user-id="editando" @fechar="fecharEditar" @mudou="carregar" />
+    <UsuarioEditar v-if="editando" :key="editando" class="!mt-0" :user-id="editando" :tags-de-envio="tagsDoCadastro" @fechar="fecharEditar" @mudou="carregar" />
 
     <!-- + Incluir: o Nome e a Senha; os grupos, as equipes e as tags, na janela que abre em seguida. -->
     <div v-if="showNew" class="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Novo usuário" data-usuario-novo @click.self="showNew = false">
