@@ -65,6 +65,7 @@ function requerer(nome) {
 }
 const R = requerer('~/components/AtendimentoGarantiaResposta.vue')
 const E = requerer('~/components/AtendimentoEmailResposta.vue')
+const L = requerer('~/lib/garantiaResposta')
 const { LEGENDA_NF } = requerer('~/components/AtendimentoConversa.vue')
 
 // ------------------------------------------------ o servidor falso
@@ -103,7 +104,7 @@ window.confirm = (t) => { perguntas.push(t); assert.ok(respostas.length, `pergun
 // ------------------------------------------------ montar
 const BOTAO = { props: ['disabled', 'size', 'variant'], setup: (p, { slots }) => () => Vue.h('button', { type: 'button', disabled: p.disabled }, slots.default()) }
 let n = 0
-async function montar({ flags = { transcricao_disponivel: true }, canResponder = true, versao = 2, garantiaId = null, previa = {}, envio = {}, id = `conv-${++n}`, outras = {}, enviados = null, mais = {} } = {}) {
+async function montar({ flags = { transcricao_disponivel: true }, canResponder = true, versao = 2, garantiaId = null, previa = {}, envio = {}, id = `conv-${++n}`, outras = {}, enviados = null, rotulo = '', mais = {} } = {}) {
   chamadas = []; presas = []; prender = () => false; toasts.length = 0; perguntas.length = 0; respostas = []
   rotas = {}
   const daConversa = (i, p = {}, e = {}) => {
@@ -116,7 +117,7 @@ async function montar({ flags = { transcricao_disponivel: true }, canResponder =
   daConversa(id, previa, envio)
   for (const [i, o] of Object.entries(outras)) daConversa(i, o.previa, o.envio)
   Object.assign(rotas, mais)
-  const props = Vue.reactive({ conversaId: id, versao, flags, canResponder, garantiaId, enviados })
+  const props = Vue.reactive({ conversaId: id, versao, flags, canResponder, garantiaId, enviados, ultimoEnviado: null, rotulo })
   let pedidos = 0
   const raiz = document.createElement('div')
   document.body.append(raiz)
@@ -221,7 +222,7 @@ const ENVIAR = '[data-enviar-email]'
     assert.equal(m.campo().value, '')
     assert.equal(m.campo().disabled, false)
     assert.equal(m.enviados(), 1)
-    assert.deepEqual(toasts, [['info', E.AVISO_EMAIL_NA_FILA.titulo, R.NA_FILA_DO_EMAIL]])
+    assert.deepEqual(toasts, [['info', E.AVISO_EMAIL_NA_FILA.titulo, L.NA_FILA_DO_EMAIL]])
     assert.equal(gets('/previa'), previas + 1, 'as travas são relidas')
     for (const tecla of [{ ctrlKey: true }, { metaKey: true }]) {
       prender = () => false
@@ -597,7 +598,22 @@ const ENVIAR = '[data-enviar-email]'
     await passar()
     assert.equal(m.campo().value, 'Outro texto')
     assert.deepEqual(m.anexos(), [])
+    // Enviar o que está escrito (sai, é recusado ou a pessoa desiste) não apaga o que falhou.
+    rotas[`POST ${base(m.id)}/responder`] = falha(409, 'loja_sem_email', 'A loja está sem e-mail.')
+    await m.clicar(ENVIAR)
+    assert.ok(m.q('[data-devolvido]'), 'recusado: continua guardado')
+    rotas[`POST ${base(m.id)}/responder`] = { mensagem: { id: 'm2', status: 'enviando', erro: null } }
+    rotas[`GET ${base(m.id)}`] = { mensagens: [fala(1), nossa('m1', 'falhou'), nossa('m2', 'enviada')] }
+    await m.clicar(ENVIAR)
+    assert.equal(m.campo().value, '')
+    assert.ok(m.q('[data-devolvido]'), 'saiu: o outro continua guardado')
+    // No X, pergunta antes de apagar.
+    respostas = [false]
+    await m.clicar('[aria-label="apagar o texto que não saiu"]')
+    assert.ok(m.q('[data-devolvido]'))
+    await m.escrever('Outro texto')
     await m.clicar('[data-trazer-de-volta]')
+    assert.equal(m.q('[data-devolvido]'), null)
     assert.equal(m.campo().value, 'Outro texto\n\nSegue o laudo.')
     assert.deepEqual(m.anexos(), ['laudo.pdf'])
     assert.equal(m.q('[data-erro-resposta]'), null)
@@ -608,7 +624,8 @@ const ENVIAR = '[data-enviar-email]'
     const { m, ficou } = await enviarPelaFila()
     ficou('revisar')
     await passar()
-    assert.equal(m.q('[data-aviso-saida="revisar"]').textContent.trim(), 'Pode ter saído. Confira no Tuta antes de mandar de novo.')
+    assert.match(m.q('[data-aviso-saida="revisar"]').textContent.trim(), /^O e-mail pode ter saído\. Confira no Tuta e diga aqui:\s*Saiu\s*Não saiu$/)
+    assert.equal(m.q('[data-aviso-saida] [aria-label="fechar o aviso"]'), null, 'só sai quando alguém disser')
     assert.equal(m.campo().value, '')
     assert.equal(m.q('[data-erro-resposta]'), null, 'um aviso só')
     m.desmontar()
@@ -616,6 +633,84 @@ const ENVIAR = '[data-enviar-email]'
     assert.match(volta.q('[data-erro-resposta]').textContent, /O e-mail não saiu/)
     assert.equal(volta.campo().value, 'Segue o laudo.')
     volta.desmontar()
+  })
+  // Diz ali mesmo se saiu (a rota da Caixa). Não saiu: pergunta antes, e o texto e o arquivo voltam.
+  for (const saiu of [true, false]) {
+    await comRelogio(async (passar) => {
+      const { m, ficou } = await enviarPelaFila()
+      ficou('revisar')
+      await passar()
+      const rota = 'POST /api/atendimento/mensagens/m1/conferir'
+      rotas[rota] = () => { ficou(saiu ? 'enviada' : 'falhou', { erro: null }); return {} }
+      if (!saiu) {
+        respostas = [false]
+        await m.clicar('[data-nao-saiu]')
+        assert.equal(chamadas.filter((x) => x.chave === rota).length, 0, 'disse não na pergunta')
+        respostas = [true]
+      }
+      await m.clicar(saiu ? '[data-saiu]' : '[data-nao-saiu]')
+      assert.deepEqual(chamadas.filter((x) => x.chave === rota).map((x) => x.body), [{ saiu }])
+      assert.equal(m.q('[data-aviso-saida="revisar"]'), null)
+      assert.equal(!!m.q('[data-aviso-saida="enviada"]'), saiu)
+      assert.equal(m.campo().value, saiu ? '' : 'Segue o laudo.')
+      assert.deepEqual(m.anexos(), saiu ? [] : ['laudo.pdf'])
+      m.desmontar()
+    })
+  }
+  // Passou para outro caso com a resposta na fila: a aba confere as outras caixas e avisa uma vez.
+  await comRelogio(async () => {
+    const { m, ficou } = await enviarPelaFila({ rotulo: 'US-26-0101 · Ana B.' })
+    m.desmontar()
+    const avisos = []
+    const ler = async (id) => structuredClone(rotas[`GET ${base(id)}`].mensagens)
+    const conferir = (menos, pessoaId = 'pessoa-1') => L.conferirOutrasCaixas(ler, pessoaId, menos, (rotulo, x) => avisos.push([rotulo, x.status]))
+    await conferir('outro')
+    ficou('falhou', SEM_CAIXA)
+    await conferir(m.id)
+    await conferir('outro', 'pessoa-2')
+    assert.deepEqual(avisos, [], 'na fila, no caso aberto ou de outra pessoa: nada')
+    assert.equal(L.seloDaResposta('pessoa-1', m.id), '')
+    await conferir('outro'); await conferir('outro')
+    assert.deepEqual(avisos, [['US-26-0101 · Ana B.', 'falhou']])
+    assert.equal(L.seloDaResposta('pessoa-1', m.id), 'e-mail não saiu')
+    assert.equal(L.seloDaResposta('pessoa-2', m.id), '')
+    const volta = await montar({ id: m.id, enviados: 1 })
+    assert.equal(volta.campo().value, 'Segue o laudo.')
+    assert.deepEqual(volta.anexos(), ['laudo.pdf'])
+    volta.desmontar()
+  })
+  // A resposta de um colega: na fila, saindo e sem a cópia, a tela diz, relê e não a conta como vista.
+  await comRelogio(async (passar) => {
+    const id = `conv-${++n}`
+    const saiuAs = () => new Date(Date.now()).toISOString()
+    const beto = (status, o = {}) => ({ mensagens: [fala(1), nossa(7, status, { autor_nome: 'Beto', ...o })] })
+    const m = await montar({ id, enviados: 0, mais: { [`GET ${base(id)}/painel`]: NA_FILA_PAINEL, [`GET ${base(id)}`]: beto('enviando', { enviada_em: null }) } })
+    const alheio = () => m.q('[data-aviso-alheio]')?.textContent.trim() ?? null
+    assert.equal(alheio(), 'Beto respondeu: o e-mail está saindo.')
+    const ate = m.enviados()
+    rotas[`GET ${base(id)}/painel`] = { envio_foto: ENVIO }
+    rotas[`GET ${base(id)}`] = beto('enviada', { enviada_em: saiuAs() })
+    await passar(); await passar()
+    assert.match(alheio(), /^Beto respondeu às \d\d:\d\d\. O e-mail aparece aqui em instantes\.$/)
+    assert.ok(m.enviados() >= ate + 2, 'relê os e-mails até a cópia chegar')
+    rotas[`POST ${base(id)}/responder`] = (op) => (op.body.confirmar ? NA_FILA : falha(409, 'conversa_mudou', 'Beto respondeu às 14:10.'))
+    await m.escrever('Oi')
+    respostas = [false]
+    await m.clicar(ENVIAR)
+    assert.equal(posts().at(-1).body.ultima_vista_id, uuid(1), 'a do Beto não foi vista')
+    Object.assign(m.props, { versao: 3, enviados: 1, ultimoEnviado: saiuAs() }); await tick()
+    assert.equal(alheio(), null, 'apareceu na conversa')
+    await m.clicar(ENVIAR)
+    assert.equal(posts().at(-1).body.ultima_vista_id, uuid(7))
+    m.desmontar()
+    // Se a do colega falha, avisa.
+    const outro = `conv-${++n}`
+    const o = await montar({ id: outro, enviados: 0, mais: { [`GET ${base(outro)}/painel`]: NA_FILA_PAINEL, [`GET ${base(outro)}`]: beto('enviando', { enviada_em: null }) } })
+    rotas[`GET ${base(outro)}/painel`] = { envio_foto: ENVIO }
+    rotas[`GET ${base(outro)}`] = beto('falhou', SEM_CAIXA)
+    await passar()
+    assert.match(o.q('[data-erro-resposta]').textContent, /A última resposta deste caso não saiu/)
+    o.desmontar()
   })
   // Saiu: avisa e procura a cópia nos e-mails do caso a cada volta, até ela aparecer.
   await comRelogio(async (passar) => {
@@ -664,7 +759,6 @@ const ENVIAR = '[data-enviar-email]'
   // Depois de um F5 a caixa não lembra do envio: avisa da última resposta sem sucesso, uma vez.
   for (const [mensagens, frase] of [
     [[fala(1), nossa(2, 'falhou', SEM_CAIXA), fala(3)], /^A última resposta deste caso não saiu\s*O Mac não conseguiu enviar/],
-    [[fala(1), nossa(2, 'revisar')], /^A última resposta deste caso pode ter saído\. Confira no Tuta/],
     [[nossa(2, 'falhou', SEM_CAIXA), nossa(3, 'enviada')], null],
     [[fala(1), nossa(2, 'enviando')], null],
   ]) {
@@ -678,6 +772,18 @@ const ENVIAR = '[data-enviar-email]'
       m.props.versao++; await tick()
       assert.equal(m.q('[data-erro-resposta]'), null)
     }
+    m.desmontar()
+  }
+
+  // A que pode ter saído também volta depois do F5, com o texto para quem disser que não saiu.
+  {
+    const id = `conv-${++n}`
+    const m = await montar({ id, mais: { [`GET ${base(id)}`]: { mensagens: [fala(1), nossa(2, 'revisar', { texto: 'O que eu mandei' })] } } })
+    assert.ok(m.q('[data-aviso-saida="revisar"]'))
+    rotas[`POST /api/atendimento/mensagens/${uuid(2)}/conferir`] = () => { rotas[`GET ${base(id)}`] = { mensagens: [fala(1), nossa(2, 'falhou', { erro: null })] }; return {} }
+    respostas = [true]
+    await m.clicar('[data-nao-saiu]')
+    assert.equal(m.campo().value, 'O que eu mandei')
     m.desmontar()
   }
 

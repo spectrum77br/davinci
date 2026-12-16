@@ -3,57 +3,11 @@
 // 15/12/2026). A resposta sai pela conversa do caso, pelos caminhos da Caixa: /responder sem anexo e
 // /foto com anexo (todos no mesmo e-mail, com o texto). Quem escreve é sempre uma pessoa: a IA não
 // sugere nem manda e-mail. As travas são as da prévia (AtendimentoEmailResposta) e as do servidor.
-import { reactive } from 'vue'
-import type { Mensagem } from '~/components/AtendimentoPlataforma.vue'
 
 // A mesma frase do servidor (MOTIVO_EMAIL_SO_PESSOA, services/atendimento/constantes.py).
 export const MOTIVO_EMAIL_SO_PESSOA =
   'E-mail: a IA não sugere nem manda resposta de e-mail (nem a mensagem automática). Quem responde é uma pessoa, pela caixa de resposta desta conversa.'
 
-// `nfChave`: a NF do botão "NF" (vai no `nf_chave` do /foto, como na Caixa).
-export type AnexoDaResposta = { id: number; arquivo: File; previa: string; nfChave?: string }
-// O que a pessoa mandou, até saber se saiu: o e-mail que falha volta com o texto e os arquivos.
-type Guardado = { texto: string; anexos: AnexoDaResposta[] }
-// A resposta que saiu da caixa. `id`: a mensagem na conversa. `antes`: quantos e-mails nossos o caso
-// tinha na hora (null = a lista ainda não tinha sido lida). `desde`: quando soubemos que ela saiu.
-type Saida = Guardado & { id: string; antes: number | null; estado: 'fila' | 'revisar' | 'enviada'; hora: string; desde: number }
-type Caixa = {
-  texto: string
-  anexos: AnexoDaResposta[]
-  enviando: boolean
-  // `guardado`: o que falhou e não voltou sozinho, porque a pessoa já escrevia outra coisa.
-  erro: { texto: string; motivos: string[]; guardado?: Guardado } | null
-  saida: Saida | null
-  // A última resposta sem sucesso que a caixa já contou: não conta duas vezes.
-  avisada: string | null
-}
-
-// Uma caixa por pessoa e conversa, fora do componente: trocar de caso ou voltar à lista não perde o
-// que foi escrito, o envio que ainda está no ar continua preso ao caso dele, e quem entra depois no
-// mesmo navegador não recebe o rascunho do outro.
-const caixas = new Map<string, Caixa>()
-export function caixaDaConversa(pessoa: string | number | null | undefined, id: string): Caixa {
-  const chave = `${pessoa ?? ''}:${id}`
-  let c = caixas.get(chave)
-  if (!c) caixas.set(chave, (c = reactive<Caixa>({ texto: '', anexos: [], enviando: false, erro: null, saida: null, avisada: null })))
-  return c
-}
-
-export const NAO_SAIU = 'O e-mail não saiu'
-export const PODE_TER_SAIDO = 'Pode ter saído. Confira no Tuta antes de mandar de novo.'
-export const NA_FILA_DO_EMAIL = 'A resposta ficou salva. Esta caixa avisa quando ela sair, ou se não sair.'
-// A cópia do enviado chega pelo Mac em até 2 minutos; depois deste tempo a tela para de procurar.
-export const PROCURA_A_COPIA_MS = 5 * 60_000
-// Só id de mensagem do banco: outro formato o servidor recusa (o mesmo da Caixa).
-const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-export function ultimaVista(mensagens: { id: string }[] | null | undefined): string | null {
-  return [...(mensagens ?? [])].reverse().find((m) => RE_UUID.test(m.id))?.id ?? null
-}
-// A última fala da loja na conversa, se foi um e-mail que não saiu ou que pode ter saído.
-export function semSucesso(mensagens: Mensagem[] | null | undefined): Mensagem | null {
-  const ultima = [...(mensagens ?? [])].reverse().find((m) => m.autor === 'loja')
-  return ultima?.email?.tipo === 'resposta' && ['falhou', 'revisar'].includes(ultima.status) ? ultima : null
-}
 // Janela baixa: a prévia "Resposta por e-mail" começa minimizada, para o texto e o Enviar caberem.
 export const JANELA_BAIXA = '(max-height: 599px), (max-width: 1023px) and (max-height: 799px)'
 let seqAnexo = 0
@@ -64,17 +18,25 @@ import { CheckCheck, FileText, ImagePlus, Loader2, Mic, Sparkles, TriangleAlert,
 import { LEGENDA_NF, escolherAnexos, opcoesDeVideo, tituloDaNf } from '~/components/AtendimentoConversa.vue'
 import { AVISO_EMAIL_NA_FILA, CODIGOS_CONFIRMAVEIS, LIMITE_RESPOSTA_EMAIL, corpoDoEmail } from '~/components/AtendimentoEmailResposta.vue'
 import type { EnvioFoto, Painel } from '~/components/AtendimentoPedido.vue'
-import { ERROS, erroDaApi, erroDoBalao, erroEnvioLegivel, statusDoErro, tamanhoDoEnvio, usePollingVisivel, type Flags } from '~/components/AtendimentoPlataforma.vue'
+import { ERROS, erroDaApi, erroEnvioLegivel, statusDoErro, tamanhoDoEnvio, usePollingVisivel, type Flags, type Mensagem } from '~/components/AtendimentoPlataforma.vue'
 import { useDitado } from '~/composables/useDitado'
 import { tamanhoLegivel } from '~/lib/garantias'
+import {
+  aCaminho, caixaDaConversa, conferirEnvio, horaDe, juntar, motivoDe, NA_FILA_DO_EMAIL, PODE_TER_SAIDO, PROCURA_A_COPIA_MS, RE_UUID, semSucesso, soltar, ultimaVista,
+  type AnexoDaResposta, type Caixa,
+} from '~/lib/garantiaResposta'
 
 const props = defineProps<{
   // A conversa do caso (`conversa_id` do item, M-898): é por ela que a resposta sai.
   conversaId: string
   // O nº de e-mails do caso: mudou, a prévia (De/Para) e a conversa são relidas.
   versao: number
-  // Quantos e-mails nossos para o cliente o caso já mostra; null = a lista ainda não foi lida.
+  // Quantos e-mails nossos o caso já mostra; null = a lista ainda não foi lida.
   enviados?: number | null
+  // Quando saiu o mais novo deles.
+  ultimoEnviado?: string | null
+  // O caso ("US-26-0101 · Ana B."), para o aviso de quem já abriu outro.
+  rotulo?: string
   flags: Flags | null
   canResponder: boolean
   // Mudou (Vincular venda): relê o painel, para a NF da venda aparecer.
@@ -109,13 +71,20 @@ let vez = 0
 async function lerPainel() {
   if (!props.canResponder) return
   const v = ++vez
+  const tinhaFila = envio.value?.codigo === NA_FILA
   lendoPainel.value = true
   try {
     const p = await api<Painel>(`${rota(props.conversaId)}/painel`)
     if (v !== vez) return
     envio.value = p?.envio_foto ?? null
+    if (envio.value?.codigo === NA_FILA) return
     // Fora da fila, o que houve com a resposta está na mensagem dela.
-    if (envio.value?.codigo !== NA_FILA) void conferirSaida()
+    if (c.value.saida) void conferirSaida()
+    else if (tinhaFila) {
+      // A que saiu não era desta caixa (um colega, ou esta pessoa antes de um F5).
+      emit('enviado')
+      void lerVista()
+    }
   } catch {
     // Sem o painel, o anexo fica apagado e diz por quê; o texto sai do mesmo jeito.
   } finally {
@@ -130,10 +99,10 @@ usePollingVisivel(async () => {
   if (c.value.enviando) return
   agora.value = Date.now()
   // Saiu e a cópia ainda não chegou: procura nos e-mails do caso, por alguns minutos.
-  if (procurando.value) emit('enviado')
+  if (procurando.value || alheia.value) emit('enviado')
   await Promise.all([
     previa.value?.revalidar(true),
-    !vista.value && props.canResponder ? lerVista() : undefined,
+    (!vista.value || alheia.value) && props.canResponder ? lerVista() : undefined,
     !lendoPainel.value && (!envio.value || PASSAGEIRAS.has(envio.value.codigo || '') || c.value.saida?.estado === 'fila') ? lerPainel() : undefined,
   ])
 }, 15_000)
@@ -142,6 +111,8 @@ usePollingVisivel(async () => {
 // `vista` vai no envio (`ultima_vista_id`): se outra pessoa respondeu depois dela, o servidor
 // pergunta (`conversa_mudou`). É a da leitura feita junto com os e-mails que a pessoa vê.
 const vista = ref<string | null>(null)
+// A resposta de outra pessoa que ainda não está nos e-mails: a tela diz, e ela não conta como vista.
+const alheia = ref<Mensagem | null>(null)
 const agora = ref(Date.now())
 let vezVista = 0
 const lerMensagens = async (id: string) => (await api<{ mensagens: Mensagem[] }>(rota(id)))?.mensagens ?? []
@@ -151,87 +122,75 @@ async function lerVista() {
   try {
     const ms = await lerMensagens(id)
     if (v !== vezVista || !aberta(id)) return
-    vista.value = ultimaVista(ms)
+    alheia.value = aCaminho(ms, c.value.minhas, props.ultimoEnviado, Date.now())
+    vista.value = ultimaVista(alheia.value ? ms.slice(0, ms.indexOf(alheia.value)) : ms)
     // Depois de um F5 a caixa não lembra do envio: a última resposta sem sucesso ainda é avisada.
     const m = c.value.saida ? null : semSucesso(ms)
-    if (!m || c.value.avisada === m.id || c.value.erro) return
+    if (!m || c.value.erro) return
+    if (m.status === 'revisar') {
+      c.value.saida = { id: m.id, rotulo: props.rotulo ?? '', texto: m.texto ?? '', anexos: [], antes: null, estado: 'revisar', hora: '', desde: 0 }
+    } else if (c.value.avisada !== m.id) {
+      c.value.erro = { texto: 'A última resposta deste caso não saiu', motivos: [motivoDe(m)] }
+    }
     c.value.avisada = m.id
-    c.value.erro = m.status === 'revisar'
-      ? { texto: 'A última resposta deste caso pode ter saído. Confira no Tuta antes de mandar de novo.', motivos: [] }
-      : { texto: 'A última resposta deste caso não saiu', motivos: [motivoDe(m)] }
   } catch {
     // Sem a leitura, o envio segue sem a pergunta, e a próxima volta tenta de novo.
   }
 }
-watch(() => props.conversaId, () => { vista.value = null })
+watch(() => props.conversaId, () => { vista.value = null; alheia.value = null })
 // Antes da lista de e-mails não há o que a pessoa tenha visto.
-watch(() => [props.conversaId, props.versao, props.canResponder, props.enviados == null], () => {
+watch(() => [props.conversaId, props.versao, props.canResponder, props.enviados == null, props.ultimoEnviado], () => {
   if (props.canResponder && (props.versao || props.enviados != null)) void lerVista()
 }, { immediate: true })
 
-// O motivo do servidor, sem repetir o "O e-mail não saiu" do título.
-const motivoDe = (m: Mensagem) => erroDoBalao(m).replace(/^O e-mail não saiu: ./, (x) => x.slice(-1).toLocaleUpperCase('pt-BR'))
-// O e-mail que falhou volta para a caixa. O que a pessoa já escreveu de novo fica em cima.
-function devolver(cx: Caixa, g: Guardado) {
-  cx.texto = cx.texto.trim() ? `${cx.texto.trimEnd()}\n\n${g.texto}` : g.texto
-  const cabem = Math.max(0, (envio.value?.max_anexos ?? Infinity) - cx.anexos.length)
-  cx.anexos.push(...g.anexos.slice(0, cabem))
-  soltar(g.anexos.slice(cabem))
-}
-function soltar(anexos: AnexoDaResposta[]) {
-  for (const a of anexos) URL.revokeObjectURL(a.previa)
-}
+const avisoAlheio = computed(() => {
+  const m = alheia.value
+  if (!m) return ''
+  const quem = m.autor_nome || 'Outra pessoa'
+  return m.status === 'enviando' ? `${quem} respondeu: o e-mail está saindo.` : `${quem} respondeu às ${horaDe(m.enviada_em)}. O e-mail aparece aqui em instantes.`
+})
+
+// O que falhou enquanto a pessoa escrevia outra coisa: entra embaixo do que está escrito.
 function trazerDeVolta() {
-  const g = c.value.erro?.guardado
-  if (!g || c.value.enviando) return
-  c.value.erro = null
-  devolver(c.value, g)
-}
-function fecharErro(cx: Caixa) {
-  soltar(cx.erro?.guardado?.anexos ?? [])
+  const cx = c.value
+  if (!cx.devolvido || cx.enviando) return
+  soltar(juntar(cx, cx.devolvido, Math.max(0, (envio.value?.max_anexos ?? Infinity) - cx.anexos.length)))
+  cx.devolvido = null
   cx.erro = null
 }
-function fecharAviso(cx: Caixa) {
-  soltar(cx.saida?.anexos ?? [])
-  cx.saida = null
+function apagarDevolvido() {
+  if (!window.confirm('Apagar o texto do e-mail que não saiu?')) return
+  soltar(c.value.devolvido?.anexos ?? [])
+  c.value.devolvido = null
 }
 async function conferirSaida() {
   const id = props.conversaId
   const minha = c.value
-  const s = minha.saida
-  if (!s || s.estado === 'enviada') return
-  let m: Mensagem | undefined
-  try {
-    m = (await lerMensagens(id)).find((x) => x.id === s.id)
-  } catch {
-    return
-  }
-  if (!m || minha.saida?.id !== s.id || m.status === 'enviando') return
-  const saiuDaFila = minha.saida.estado === 'fila'
-  if (m.status === 'falhou') {
-    const guardado = { texto: s.texto, anexos: s.anexos }
-    const vazia = !minha.texto.trim() && !minha.anexos.length
-    minha.saida = null
-    minha.avisada = m.id
-    fecharErro(minha)
-    minha.erro = { texto: NAO_SAIU, motivos: [motivoDe(m)], ...(vazia ? {} : { guardado }) }
-    if (vazia) devolver(minha, guardado)
-  } else if (m.status === 'revisar') {
-    minha.avisada = m.id
-    minha.saida.estado = 'revisar'
-  } else {
-    soltar(s.anexos)
-    Object.assign(minha.saida, { anexos: [], estado: 'enviada', hora: horaDe(m.enviada_em), desde: Date.now() })
-    agora.value = Date.now()
-  }
-  if (!aberta(id)) return
+  const antes = minha.saida?.estado
+  const m = await conferirEnvio(lerMensagens, id, minha)
+  if (!m || !aberta(id)) return
+  agora.value = Date.now()
   if (m.status !== 'falhou') emit('enviado')
   // As travas da prévia ainda são as de quando havia uma resposta na fila.
-  if (saiuDaFila) void previa.value?.revalidar(false)
+  if (minha.saida?.estado !== antes) void previa.value?.revalidar(false)
 }
-function horaDe(instante: string | null): string {
-  const d = new Date(instante || Date.now())
-  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }).format(d)
+// "Pode ter saído": quem conferiu no Tuta diz (a rota é a da Caixa). Sem isso a fila fica presa.
+const conferindo = ref(false)
+async function dizerSeSaiu(saiu: boolean) {
+  const s = c.value.saida
+  if (s?.estado !== 'revisar' || conferindo.value) return
+  if (!saiu && !window.confirm('Marcar que este e-mail NÃO saiu?\n\nConfira no Tuta antes: se ele saiu e alguém mandar de novo, o cliente recebe duas vezes.')) return
+  conferindo.value = true
+  try {
+    await api(`/api/atendimento/mensagens/${encodeURIComponent(s.id)}/conferir`, { method: 'POST', body: { saiu } })
+  } catch (e: any) {
+    const er = erroDaApi(e, 'Não consegui marcar')
+    toasts.error(er.texto, er.motivos)
+  } finally {
+    conferindo.value = false
+    void conferirSaida()
+    void lerPainel()
+  }
 }
 // A resposta apareceu nos e-mails do caso: o aviso dá lugar a ela.
 watch(() => [props.enviados, c.value.saida?.estado], () => {
@@ -249,8 +208,8 @@ const avisoDaSaida = computed(() => {
 })
 // O aviso é o último do miolo, que rola: ele aparece sem a pessoa procurar.
 const miolo = ref<HTMLElement | null>(null)
-watch(() => [c.value.erro, avisoDaSaida.value], ([erro, aviso]) => {
-  if (erro || aviso) void nextTick(() => { if (miolo.value) miolo.value.scrollTop = miolo.value.scrollHeight })
+watch(() => [c.value.erro, avisoDaSaida.value, avisoAlheio.value], (avisos) => {
+  if (avisos.some(Boolean)) void nextTick(() => { if (miolo.value) miolo.value.scrollTop = miolo.value.scrollHeight })
 }, { immediate: true })
 
 // ─── anexos ─────────────────────────────────────────────────────────────────
@@ -360,7 +319,7 @@ async function enviar() {
   }
   const antes = props.enviados ?? null
   minha.enviando = true
-  fecharErro(minha)
+  minha.erro = null
   try {
     let m: Mensagem | null = null
     for (;;) {
@@ -380,6 +339,7 @@ async function enviar() {
         else confirmouAgora = true
       }
     }
+    if (m) minha.minhas.push(m.id)
     // A próxima resposta parte desta: a do próprio envio nunca é "outra pessoa respondeu".
     if (m && aberta(id) && RE_UUID.test(m.id)) {
       vezVista++
@@ -395,7 +355,7 @@ async function enviar() {
     minha.anexos = minha.anexos.filter((a) => !foram.has(a.id))
     soltar(minha.saida?.anexos ?? [])
     // Ainda não saiu: o texto e os arquivos ficam guardados até o recibo do Mac.
-    minha.saida = m ? { id: m.id, texto: t, anexos, antes, estado: 'fila', hora: '', desde: 0 } : null
+    minha.saida = m ? { id: m.id, rotulo: props.rotulo ?? '', texto: t, anexos, antes, estado: 'fila', hora: '', desde: 0 } : null
     if (aberta(id)) confirmou.value = false
     toasts.info(AVISO_EMAIL_NA_FILA.titulo, NA_FILA_DO_EMAIL)
   } catch (e: any) {
@@ -483,14 +443,24 @@ const APAGADO = 'disabled:pointer-events-auto disabled:cursor-not-allowed'
           <ul v-if="c.erro.motivos.length" class="mt-0.5 list-inside list-disc">
             <li v-for="(m, i) in c.erro.motivos" :key="i">{{ m }}</li>
           </ul>
-          <button v-if="c.erro.guardado" type="button" class="mt-0.5 underline underline-offset-2" title="junta embaixo do que está escrito" data-trazer-de-volta @click="trazerDeVolta">trazer o texto que não saiu</button>
         </div>
-        <button type="button" class="shrink-0 opacity-70 hover:opacity-100" title="fechar" aria-label="fechar o aviso" @click="fecharErro(c)"><X class="size-3.5" /></button>
+        <button type="button" class="shrink-0 opacity-70 hover:opacity-100" title="fechar" aria-label="fechar o aviso" @click="c.erro = null"><X class="size-3.5" /></button>
+      </div>
+      <div v-if="c.devolvido" class="flex items-start gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-700 dark:text-red-300" data-devolvido>
+        <span class="flex-1">O texto do e-mail que não saiu está guardado: <button type="button" class="underline underline-offset-2" title="junta embaixo do que está escrito" :disabled="c.enviando" data-trazer-de-volta @click="trazerDeVolta">trazer para a caixa</button></span>
+        <button type="button" class="shrink-0 opacity-70 hover:opacity-100" title="apagar o texto guardado" aria-label="apagar o texto que não saiu" @click="apagarDevolvido"><X class="size-3.5" /></button>
+      </div>
+      <div v-if="avisoAlheio" class="flex items-start gap-2 rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs text-sky-900 dark:text-sky-200" role="status" data-aviso-alheio>
+        <CheckCheck class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="flex-1">{{ avisoAlheio }}</span>
       </div>
       <div v-if="avisoDaSaida" class="flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs" :class="c.saida?.estado === 'revisar' ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200' : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'" role="status" :data-aviso-saida="c.saida?.estado">
         <TriangleAlert v-if="c.saida?.estado === 'revisar'" class="mt-px size-3.5 shrink-0" aria-hidden="true" /><CheckCheck v-else class="mt-px size-3.5 shrink-0" aria-hidden="true" />
         <span class="flex-1">{{ avisoDaSaida }}</span>
-        <button v-if="!procurando" type="button" class="shrink-0 opacity-70 hover:opacity-100" title="fechar" aria-label="fechar o aviso" @click="fecharAviso(c)"><X class="size-3.5" /></button>
+        <span v-if="c.saida?.estado === 'revisar'" class="flex shrink-0 gap-2">
+          <button type="button" class="underline underline-offset-2" :disabled="conferindo" title="conferi no Tuta: o e-mail saiu" data-saiu @click="dizerSeSaiu(true)">Saiu</button>
+          <button type="button" class="underline underline-offset-2" :disabled="conferindo" title="conferi no Tuta: não saiu. O texto volta para a caixa" data-nao-saiu @click="dizerSeSaiu(false)">Não saiu</button>
+        </span>
+        <button v-else-if="!procurando" type="button" class="shrink-0 opacity-70 hover:opacity-100" title="fechar" aria-label="fechar o aviso" @click="c.saida = null"><X class="size-3.5" /></button>
       </div>
     </div>
 

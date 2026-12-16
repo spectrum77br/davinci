@@ -233,8 +233,8 @@ async function vincular(v: Venda) {
 // ── os e-mails ───────────────────────────────────────────────────────────────
 const linhas = computed(() => linhasDosEmails(emails.value ?? [], props.hoje))
 const doSac = (e: EmailTrocado) => e.direcao === 'sent'
-// Quantos e-mails nossos para o cliente a lista mostra: a caixa de resposta sabe que a dela chegou.
-const enviados = computed(() => emails.value?.filter((e) => doSac(e) && !e.de_terceiro).length ?? null)
+// Os e-mails nossos que a lista mostra (também para o técnico): a caixa de resposta sabe que a dela chegou.
+const enviados = computed(() => emails.value?.filter(doSac) ?? null)
 const arquivosDoFormulario = computed(() => [
   ...props.caso.fotos.map((a) => ({ id: a.id, rotulo: a.papel || a.nome || 'foto', url: a.url, nome: a.nome })),
   ...(props.caso.video ? [{ id: props.caso.video.id, rotulo: 'Vídeo', url: props.caso.video.url, nome: props.caso.video.nome }] : []),
@@ -307,9 +307,13 @@ function pertoDoFim(): boolean {
   const el = rolagem.value
   return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 140
 }
+let ultimoEmail: string | null = null
 watch(emails, (agora) => {
   if (!agora) return
-  if (!irProFim && !pertoDoFim()) return
+  // A releitura que não trouxe e-mail novo não mexe em quem subiu para ler.
+  const chegou = (agora.at(-1)?.id ?? null) !== ultimoEmail
+  ultimoEmail = agora.at(-1)?.id ?? null
+  if (!irProFim && !(chegou && pertoDoFim())) return
   irProFim = false
   void nextTick(() => {
     const el = rolagem.value
@@ -501,11 +505,13 @@ watch(() => props.caso.id, () => {
       :key="caso.conversa_id"
       :conversa-id="caso.conversa_id"
       :versao="emails?.length ?? 0"
-      :enviados="enviados"
+      :enviados="enviados?.length ?? null"
+      :ultimo-enviado="enviados?.at(-1)?.recebido_em ?? null"
+      :rotulo="`${caso.protocolo} · ${nomeCurto(caso.nome)}`"
       :flags="flags"
       :can-responder="canResponder"
       :garantia-id="caso.garantia_id"
-      @enviado="leitura.reler('emails')"
+      @enviado="leitura.reler('emails', true)"
     />
   </div>
 </template>

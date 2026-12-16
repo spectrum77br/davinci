@@ -248,18 +248,20 @@ export const RESUMO_KEY = 'davinci.atendimento.garantia.resumoRecolhido'
 <script setup lang="ts">
 import { Download, RefreshCw, RotateCcw, Search, ShieldCheck, X } from 'lucide-vue-next'
 import { useMediaQuery, useResizeObserver, useWindowSize } from '@vueuse/core'
-import { erroDaApi, horaLista, statusDoErro, type Flags } from '~/components/AtendimentoPlataforma.vue'
+import { erroDaApi, horaLista, statusDoErro, usePollingVisivel, type Flags, type Mensagem } from '~/components/AtendimentoPlataforma.vue'
 import { useGarantiaCaso } from '~/composables/useGarantiaCaso'
 import { csvDoExcel } from '~/lib/acessoGrupos'
+import { conferirOutrasCaixas, seloDaResposta } from '~/lib/garantiaResposta'
 import { passaBusca } from '~/lib/importacaoFiltros'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   // Quem responde à conversa do caso e as flags do /resumo: vão para a caixa de resposta (M-907).
   canResponder?: boolean
   flags?: Flags | null
 }>(), { canResponder: false, flags: null })
 
 const { api } = useApi()
+const auth = useAuthStore()
 const toasts = useToasts()
 // Mexer no caso (finalizar, custo, vincular): quem registra atendimento de garantia (a API confere).
 const podeMexer = useCan('garantias_atendimento', 'edit')
@@ -323,6 +325,16 @@ function atualizar() {
   return carregar()
 }
 const leitura = useGarantiaCaso(escolhido, atualizarTique)
+
+// Quem respondeu um caso e passou para outro fica sabendo se o e-mail não saiu (M-907).
+usePollingVisivel(() => {
+  if (!props.canResponder) return
+  const ler = async (id: string) => (await api<{ mensagens: Mensagem[] }>(`/api/atendimento/conversas/${encodeURIComponent(id)}`))?.mensagens ?? []
+  return conferirOutrasCaixas(ler, auth.user?.id, escolhido.value?.conversa_id ?? null, (rotulo, m) => {
+    if (m.status === 'falhou') toasts.error(`O e-mail de ${rotulo} não saiu`, 'O texto está guardado: abra o caso para mandar de novo.')
+    else toasts.warning(`O e-mail de ${rotulo} pode ter saído`, 'Confira no Tuta e marque no caso se ele saiu.')
+  })
+}, 15_000)
 
 const busca = ref('')
 const centro = ref('')
@@ -599,7 +611,7 @@ async function abrirAnexo(a: Pick<Anexo, 'url' | 'nome'>) {
                 </span>
                 <span class="mt-0.5 block truncate text-xs" :class="f.id === escolhido?.id ? 'text-primary-foreground/85' : 'text-muted-foreground'" :title="`${f.protocolo} · ${textoDaCelula(f, 'produto_descricao', hoje) || VAZIO}`" data-produto>{{ f.protocolo }} · {{ textoDaCelula(f, 'produto_descricao', hoje) || VAZIO }}</span>
                 <span class="mt-0.5 block truncate text-xs" :class="f.id === escolhido?.id ? 'text-primary-foreground/85' : 'text-muted-foreground'" data-situacao-linha>
-                  {{ f.centro_custo || VAZIO }} · <span :class="prazo(f, hoje).vencido ? vermelho(f) : ''" data-prazo>{{ prazo(f, hoje).texto }}</span><template v-if="!f.reconhecida"> · <span :class="vermelho(f)" data-nao-reconhecida>{{ NAO_RECONHECIDA }}</span></template>
+                  {{ f.centro_custo || VAZIO }} · <span :class="prazo(f, hoje).vencido ? vermelho(f) : ''" data-prazo>{{ prazo(f, hoje).texto }}</span><template v-if="!f.reconhecida"> · <span :class="vermelho(f)" data-nao-reconhecida>{{ NAO_RECONHECIDA }}</span></template><template v-if="seloDaResposta(auth.user?.id, f.conversa_id)"> · <span class="font-medium" :class="vermelho(f)" data-selo-resposta>{{ seloDaResposta(auth.user?.id, f.conversa_id) }}</span></template>
                 </span>
               </button>
             </li>

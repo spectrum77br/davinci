@@ -152,6 +152,7 @@ function montar({ respostas, pode = true, canResponder = true }) {
     useApi: () => ({ api: responder }),
     useCan: () => Vue.computed(() => pode),
     useToasts: () => ({ error: (...a) => avisos.push(a) }),
+    useAuthStore: () => ({ user: { id: 'pessoa-1' } }),
     window: { confirm: () => true, open: () => null },
     URL: { createObjectURL: (b) => { baixados.push(b); return 'blob:x' }, revokeObjectURL: () => {} },
     document: { createElement: () => { const a = { click() {} }; links.push(a); return a } },

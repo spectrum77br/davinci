@@ -250,7 +250,7 @@ const nAvisos = computed(() => travas.value.length + avisos.value.length)
 
 <template>
   <div class="space-y-1 rounded-md border border-slate-300/70 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900/30" data-email-previa>
-    <div class="flex items-center gap-1.5" :class="compacta && !aberta ? 'whitespace-nowrap' : 'flex-wrap'">
+    <div class="flex items-center gap-1.5" :class="compacta && !aberta && !nAvisos ? 'whitespace-nowrap' : 'flex-wrap'">
       <button
         type="button"
         class="-ml-1 inline-flex items-center gap-1 rounded px-1 font-medium hover:bg-slate-500/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
@@ -272,7 +272,7 @@ const nAvisos = computed(() => travas.value.length + avisos.value.length)
       </button>
       <span v-if="previa?.modo === 'teste'" class="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 text-[11px] text-violet-800 dark:text-violet-300" :title="rotuloDoModo(previa.modo)"><FlaskConical class="size-3" />modo de teste</span>
       <Loader2 v-if="carregando" class="size-3 animate-spin" />
-      <span v-if="!aberta && previa?.mail_message_id" class="min-w-0 truncate text-[11px] text-muted-foreground" :title="`${previa.de || '—'} → ${previa.para || '—'}`"><template v-if="!compacta">{{ previa.de || '—' }} </template>→ {{ previa.para || '—' }}</span>
+      <span v-if="!aberta && previa?.mail_message_id" class="min-w-0 truncate text-[11px] text-muted-foreground" :title="`${previa.de || '—'} → ${previa.para || '—'}`">{{ compacta ? '' : `${previa.de || '—'} ` }}→ {{ previa.para || '—' }}</span>
       <button v-if="mailMessageId" type="button" class="ml-auto underline" @click="emit('responderMaisNovo')">responder o mais novo</button>
       <a v-if="previa?.abrir_no_tuta" :href="previa.abrir_no_tuta" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 underline" :class="mailMessageId ? '' : 'ml-auto'" title="abre o e-mail respondido no Tuta (lá ele fica lido)"><ExternalLink class="size-3" /><span :class="compacta && !aberta ? 'sr-only' : ''">Abrir no Tuta</span></a>
     </div>

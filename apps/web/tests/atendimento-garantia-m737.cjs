@@ -164,6 +164,7 @@ function montar({ respostas, pode = true, confirma = true }) {
     useApi: () => ({ api: responder }),
     useCan: () => Vue.computed(() => pode),
     useToasts: () => ({ error: () => {} }),
+    useAuthStore: () => ({ user: { id: 'pessoa-1' } }),
     window: { confirm: (t) => { perguntas.push(t); return confirma }, open: () => null },
   }
   const nomes = Object.keys(g)

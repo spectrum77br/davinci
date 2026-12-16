@@ -143,7 +143,7 @@ async function montar(caso = COM_VENDA, props = {}) {
   })
   app.component('Button', BOTAO)
   app.component('AtendimentoIconePlataforma', { props: ['plataforma', 'tamanho', 'decorativo'], render() { return Vue.h('i', { 'data-plataforma': this.plataforma }) } })
-  app.component('AtendimentoGarantiaResposta', { props: ['conversaId', 'versao', 'enviados', 'flags', 'canResponder', 'garantiaId'], emits: ['enviado'], render() { return Vue.h('div', { 'data-resposta': `${this.conversaId}|${this.versao}|${this.garantiaId}`, 'data-enviados': String(this.enviados), onClick: () => this.$emit('enviado') }) } })
+  app.component('AtendimentoGarantiaResposta', { props: ['conversaId', 'versao', 'enviados', 'ultimoEnviado', 'rotulo', 'flags', 'canResponder', 'garantiaId'], emits: ['enviado'], render() { return Vue.h('div', { 'data-resposta': `${this.conversaId}|${this.versao}|${this.garantiaId}`, 'data-enviados': String(this.enviados), onClick: () => this.$emit('enviado') }) } })
   const avisos = []
   app.config.warnHandler = (m) => avisos.push(m)
   const el = document.createElement('div')
@@ -525,10 +525,25 @@ async function montar(caso = COM_VENDA, props = {}) {
     const t = await montar()
     const r = t.$('[data-garantia-emails]')
     assert.equal(r.scrollTop, 2000)
-    r.scrollTop = 300; t.tique.value++; await tick()
-    assert.equal(r.scrollTop, 300, 'lendo em cima: fica onde está')
     r.scrollTop = 1450; t.tique.value++; await tick()
+    assert.equal(r.scrollTop, 1450, 'a releitura sem e-mail novo não mexe em quem subiu um pouco')
+    const chega = async (id) => {
+      const { itens } = rotas[`GET ${R}/10/emails`]
+      rotas[`GET ${R}/10/emails`] = { total: itens.length + 1, itens: [...itens, email(id, '2026-12-15T12:00:00Z', 'inbound', 'Mais um')] }
+      t.tique.value++; await tick()
+    }
+    r.scrollTop = 300; await chega('n1')
+    assert.equal(r.scrollTop, 300, 'lendo em cima: fica onde está')
+    r.scrollTop = 1450; await chega('n2')
     assert.equal(r.scrollTop, 2000)
+    // A busca da resposta que saiu (a cada 15 s): se uma leitura falhar, os e-mails continuam na tela.
+    const quantos = t.$$('[data-email]').length
+    rotas[`GET ${R}/10/emails`] = falha(502, null)
+    await t.leitura.reler('emails', true); await tick()
+    assert.equal(t.$$('[data-email]').length, quantos)
+    assert.equal(t.$('[data-aviso-emails]'), null)
+    await t.leitura.reler('emails'); await tick()
+    assert.match(texto(t.$('[data-aviso-emails]')), /^Não consegui carregar os e-mails/, 'a pedida pela pessoa diz que falhou')
     r.scrollTop = 10; t.s.caso = copia(SEM_VENDA); await tick()
     assert.equal(r.scrollTop, 2000, 'outro caso abre no fim')
     await t.fim()
@@ -545,7 +560,7 @@ async function montar(caso = COM_VENDA, props = {}) {
     assert.deepEqual(t.$$('[data-email]').slice(-3).map((e) => e.dataset.email), ['cliente', 'sac', 'outro'])
     assert.match(t.$$('[data-email]').at(-1).className, /items-start/)
     assert.equal(t.$('[data-situacao]').dataset.situacao, 'falta_responder')
-    assert.equal(t.$('[data-resposta]').dataset.enviados, '1', 'só os nossos para o cliente')
+    assert.equal(t.$('[data-resposta]').dataset.enviados, '2', 'os nossos, também o que foi para o técnico')
     rotas[`GET ${R}/10/emails/t1`] = { de: 'sac@exemplo.test', para: ['tecnico@exemplo.test'], cc: [], reply_to: [], assunto: 'x', texto: 'Ver orçamento', links_removidos: 0 }
     await t.clicar(t.$$('[data-email]').at(-2).querySelector('[data-acao="ver-inteiro"]'))
     assert.equal(rotulos()[0], 'SAC · sac@exemplo.test para tecnico@exemplo.test')
