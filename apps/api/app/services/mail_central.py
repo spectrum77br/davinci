@@ -14,7 +14,7 @@ from app.models.enums import UserRole
 from app.models.mail import MailAttachment, MailMailbox, MailMessage, MailOutbox
 from app.models.mail_atendimento import MailMessageMeta
 from app.models.user import User
-from app.schemas.mail import Ingest, MessageIn, ReplyIn
+from app.schemas.mail import MAX_BRIDGE_FILE_BYTES, BridgeIngest, Ingest, MessageIn, ReplyIn
 from app.security.cipher import decrypt_bytes, decrypt_json, encrypt_bytes, encrypt_json
 from app.services.mail_atendimento import caixa as mailbox_settings
 from app.services.mail_atendimento.constantes import ESTADO_IGNORADO, IGNORADO_INVENTARIO
@@ -126,6 +126,16 @@ def reply_envelope(
     content = decrypt_json(message.content_enc)
     ordered_aliases = list(dict.fromkeys(address.lower() for address in config["aliases"]))
     aliases = set(ordered_aliases)
+    if content.get("archived_headers"):
+        # No valid reply target can be inferred from an incomplete envelope.
+        return {
+            "to": "",
+            "from_address": None,
+            "can_reply": False,
+            "strict_sender": strict,
+            "receiving_aliases": [],
+            "allowed_from_addresses": [],
+        }
     recipient = content.get("reply_to") or content["from_address"]
     received = receiving_aliases(aliases, content)
     if not main_allowed:
@@ -249,7 +259,11 @@ async def enrich_presentation(session: AsyncSession, message: MailMessage, item:
                 raise MailError("mail_enrichment_attachment_not_inline")
             additions.append((attachment, data))
             known_cids[attachment.content_id] = None
-    if len(stored) + len(additions) > 10:
+    if additions and (
+        len(stored) + len(additions) > 10
+        or sum(a.size for a in stored) + sum(len(data) for _, data in additions)
+        > MAX_BRIDGE_FILE_BYTES
+    ):
         raise MailError("mail_enrichment_attachment_limit")
     html_changed = item.html is not None and content.get("html") != item.html
     changed = html_changed or bool(updates or additions)
@@ -279,6 +293,13 @@ async def ingest(session: AsyncSession, mailbox: MailMailbox, body: Ingest) -> d
     # unique constraint is the second defense against replay/concurrent batches.
     from app.services import mail_bridge_sync
 
+    if isinstance(body, BridgeIngest):
+        [item] = body.messages
+        digest = mail_bridge_sync.identity_digest(item.message_id)
+        if not digest or item.source_id != "tuta-bridge:" + digest:
+            raise MailError("invalid_bridge_identity", 422)
+        if item.archived_headers and not body.inventory_recovery:
+            raise MailError("archive_requires_inventory_proof", 422)
     if body.inventory_recovery:
         mail_bridge_sync.validate_recovery(mailbox, body)
     accepted = duplicates = updated = 0
@@ -309,6 +330,8 @@ async def ingest(session: AsyncSession, mailbox: MailMailbox, body: Ingest) -> d
                 "attachments",
             },
         )
+        if not content.get("archived_headers"):
+            content.pop("archived_headers", None)
         content = mail_bridge_sync.decorate_ingest_content(mailbox, item.source_id, content)
         message = MailMessage(
             id=uuid4(),

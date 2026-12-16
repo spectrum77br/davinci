@@ -76,12 +76,12 @@ async def context(session, mailbox, user, source=None, action="new"):
         if action in ("reply", "reply_all"):
             allowed = envelope["allowed_from_addresses"]
         content = decrypt_json(source.content_enc)
-        target = str(content.get("reply_to") or content["from_address"]).lower()
-        reply_to = [target] if target not in own else []
+        target = envelope["to"].lower()
+        reply_to = [target] if target and target not in own else []
         seen = set(own)
         for field, candidates in (
-            (reply_all_to, [target, *content.get("to", [])]),
-            (reply_all_cc, content.get("cc", [])),
+            (reply_all_to, [target, *content.get("to", [])] if target else []),
+            (reply_all_cc, content.get("cc", []) if target else []),
         ):
             for address in candidates:
                 address = address.lower()

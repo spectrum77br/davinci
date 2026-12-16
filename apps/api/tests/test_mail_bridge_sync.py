@@ -498,3 +498,130 @@ async def test_simultaneous_folder_renames_take_marks_from_original_ids(
         )
     )
     assert selected.all() == ["beta"]
+
+
+@pytest.mark.asyncio
+async def test_single_bridge_import_many_files_and_recovery_replay(client, account, db):
+    from app.schemas.mail import MAX_BRIDGE_ATTACHMENTS
+
+    digest = hashlib.sha256(HEADER.encode("ascii")).hexdigest()
+    result = await reconcile(client, account, snapshot())
+    assert result.status_code == 200
+    item = {
+        "message_id": HEADER,
+        "source_id": "tuta-bridge:" + digest,
+        "folder": "informativo",
+        "received_at": (datetime.now(UTC) - timedelta(days=3)).isoformat(),
+        "from_address": "sender@example.com",
+        "html": "<p>body</p>",
+        "attachments": [
+            {"filename": f"part{i}.txt", "data_base64": "eA==", "content_id": f"part{i}"}
+            for i in range(MAX_BRIDGE_ATTACHMENTS)
+        ],
+    }
+
+    async def post(*messages, **options):
+        return await client.post(
+            account["url"] + "/ingest",
+            headers={**account["headers"], "X-DaVinci-Tuta-Single": "1"},
+            json={"messages": messages, **options},
+        )
+
+    extra = {"filename": "extra.txt", "data_base64": "eA=="}
+    assert (await post(dict(item, attachments=[*item["attachments"], extra]))).status_code == 422
+    assert (await post(item, item)).status_code == 422
+    assert (await post(dict(item, source_id="tuta-bridge:" + "0" * 64))).status_code == 422
+    assert (await post(item, inventory_recovery=True)).status_code == 409
+    assert not await stored(db, account)
+    recovery = {"inventory_recovery": True, "recovery_proofs": result.json()["recovery_proofs"]}
+    assert (await post(item, **recovery)).json()["accepted"] == 1
+    assert (await post(item, **recovery)).json()["duplicates"] == 1
+    assert (await post(item)).json()["duplicates"] == 1
+    [message] = await stored(db, account)
+    assert message.attachment_count == MAX_BRIDGE_ATTACHMENTS
+    assert (
+        await db.scalar(
+            select(func.count())
+            .select_from(MailAttachment)
+            .where(MailAttachment.message_id == message.id)
+        )
+    ) == MAX_BRIDGE_ATTACHMENTS
+    assert (await db.get(MailMessageMeta, message.id)).estado == "ignorado"
+    assert (await reconcile(client, account, snapshot(seconds=1))).json()["missing_digests"] == []
+
+
+@pytest.mark.asyncio
+async def test_history_invalid_sender_is_read_only_and_requires_proof(client, account, db):
+    from app.models.mail import MailMailbox
+    from app.services.mail_central import reply_envelope
+
+    digest = hashlib.sha256(HEADER.encode("ascii")).hexdigest()
+    result = await reconcile(client, account, snapshot())
+    item = {
+        "source_id": "tuta-bridge:" + digest,
+        "message_id": HEADER,
+        "received_at": (datetime.now(UTC) - timedelta(days=3)).isoformat(),
+        "from_address": "",
+        "archived_headers": {"from": "unknown"},
+        "folder": "informativo",
+        "text": "Historical message",
+    }
+    payload = {"messages": [item]}
+    endpoint = account["url"] + "/ingest"
+    headers = {**account["headers"], "X-DaVinci-Tuta-Single": "1"}
+    assert (await client.post(endpoint, headers=headers, json=payload)).status_code == 422
+    payload.update(inventory_recovery=True, recovery_proofs=result.json()["recovery_proofs"])
+    assert (
+        await client.post(endpoint, headers=account["headers"], json=payload)
+    ).status_code == 422
+    item["reply_to"] = "someone@example.com"
+    assert (await client.post(endpoint, headers=headers, json=payload)).status_code == 422
+    item.pop("reply_to")
+    assert (await client.post(endpoint, headers=headers, json=payload)).status_code == 200
+    [message] = await stored(db, account)
+    content = decrypt_json(message.content_enc)
+    assert content["archived_headers"] == {"from": "unknown"}
+    assert content["from_address"] == ""
+    assert (await db.get(MailMessageMeta, message.id)).estado == "ignorado"
+    mailbox = await db.get(MailMailbox, account["id"])
+    envelope = reply_envelope(mailbox, message)
+    assert not envelope["can_reply"] and not envelope["allowed_from_addresses"]
+    assert not envelope["to"] and not envelope["from_address"]
+
+
+def test_tuta_large_attachment_does_not_raise_legacy_or_send_limits():
+    import base64
+
+    from pydantic import ValidationError
+
+    from app.schemas.mail import AttachmentIn, BridgeAttachmentIn, ComposeAttachmentIn
+
+    raw = b"z" * (10 * 1024 * 1024 + 1)
+    file = {
+        "filename": "big.txt",
+        "content_type": "text/plain",
+        "data_base64": base64.b64encode(raw).decode(),
+    }
+    assert BridgeAttachmentIn(**file).filename == "big.txt"
+    for model in [AttachmentIn, ComposeAttachmentIn]:
+        with pytest.raises(ValidationError):
+            model(**file)
+
+
+def test_bridge_validates_combined_bytes_and_rejects_extra_padding(monkeypatch):
+    from pydantic import ValidationError
+
+    from app.schemas import mail
+
+    monkeypatch.setattr(mail, "MAX_BRIDGE_FILE_BYTES", 5)
+    part = {"filename": "small.bin", "data_base64": "YWJj"}
+    with pytest.raises(ValidationError, match="invalid_base64"):
+        mail.BridgeAttachmentIn(**{**part, "data_base64": "YWJj===="})
+    with pytest.raises(ValidationError, match="attachments_too_large"):
+        mail.BridgeMessageIn(
+            source_id="tuta-bridge:test",
+            received_at=datetime.now(UTC),
+            from_address="test@example.com",
+            folder="INBOX",
+            attachments=[part, part],
+        )

@@ -19,6 +19,8 @@ from app.models.mail import MailAttachment, MailDraft, MailMailbox, MailMessage,
 from app.models.mail_admin import MailLixeira
 from app.models.user import User
 from app.schemas.mail import (
+    MAX_BRIDGE_REQUEST_BYTES,
+    BridgeIngest,
     ComposeDraftIn,
     ComposeSendIn,
     Heartbeat,
@@ -665,7 +667,10 @@ async def reconcile(request: Request, session: Session, mailbox: AgentMailbox):
 
 @router.post("/agent/{mailbox_id}/ingest")
 async def ingest(request: Request, session: Session, mailbox: AgentMailbox):
-    body = await limited_body(request, Ingest, 25 * 1024 * 1024)
+    if request.headers.get("X-DaVinci-Tuta-Single") == "1":
+        body = await limited_body(request, BridgeIngest, MAX_BRIDGE_REQUEST_BYTES)
+    else:
+        body = await limited_body(request, Ingest, 25 * 1024 * 1024)
     try:
         result = await service.ingest(session, mailbox, body)
     except service.MailError as error:

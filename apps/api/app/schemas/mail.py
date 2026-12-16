@@ -2,7 +2,7 @@
 
 import base64
 import binascii
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
 from email_validator import validate_email
@@ -44,6 +44,7 @@ class MailboxPatch(StrictModel):
 
 
 class AttachmentIn(StrictModel):
+    max_bytes: ClassVar[int] = 10 * 1024 * 1024
     filename: str = Field(min_length=1, max_length=255, pattern=r"^[^\r\n\x00]*$")
     content_type: str = Field(
         default="application/octet-stream",
@@ -75,7 +76,7 @@ class AttachmentIn(StrictModel):
             data = base64.b64decode(value, validate=True)
         except (ValueError, binascii.Error) as error:
             raise ValueError("invalid_base64") from error
-        if len(data) > 10 * 1024 * 1024:
+        if len(data) > cls.max_bytes:
             raise ValueError("attachment_too_large")
         return value
 
@@ -118,6 +119,52 @@ class Ingest(StrictModel):
     enrich_existing_only: bool = Field(default=False, strict=True)
     inventory_recovery: bool = Field(default=False, strict=True)
     recovery_proofs: dict[str, str] = Field(default_factory=dict, max_length=20)
+
+
+# The bridge sends one message at a time. Allow for MIME/base64 overhead
+# without changing the limits for legacy batches, v2 or outbound messages.
+MAX_BRIDGE_ATTACHMENTS = 64
+MAX_BRIDGE_FILE_BYTES = 25 * 1024 * 1024
+MAX_BRIDGE_REQUEST_BYTES = 40 * 1024 * 1024
+
+
+class BridgeAttachmentIn(AttachmentIn):
+    max_bytes: ClassVar[int] = MAX_BRIDGE_FILE_BYTES
+    data_base64: str = Field(max_length=4 * ((MAX_BRIDGE_FILE_BYTES + 2) // 3))
+
+    @field_validator("data_base64")
+    @classmethod
+    def canonical_padding(cls, value: str) -> str:
+        if len(value) % 4 or value.endswith("==="):
+            raise ValueError("invalid_base64_padding")
+        return value
+
+
+class BridgeMessageIn(MessageIn):
+    attachments: list[BridgeAttachmentIn] = Field(
+        default_factory=list, max_length=MAX_BRIDGE_ATTACHMENTS
+    )
+    from_address: EmailStr | Literal[""]
+    archived_headers: dict[Literal["from", "to", "cc", "reply-to"], Header] = Field(
+        default_factory=dict
+    )
+
+    @model_validator(mode="after")
+    def bridge_limits(self):
+        total = sum(
+            len(a.data_base64) // 4 * 3 - a.data_base64.count("=") for a in self.attachments
+        )
+        if total > MAX_BRIDGE_FILE_BYTES:
+            raise ValueError("attachments_too_large")
+        if not self.from_address and "from" not in self.archived_headers:
+            raise ValueError("missing_sender")
+        if self.archived_headers and self.reply_to:
+            raise ValueError("archived_message_not_replyable")
+        return self
+
+
+class BridgeIngest(Ingest):
+    messages: list[BridgeMessageIn] = Field(min_length=1, max_length=1)
 
 
 class Heartbeat(StrictModel):
