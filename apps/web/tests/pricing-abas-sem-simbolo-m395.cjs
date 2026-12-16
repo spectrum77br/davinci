@@ -81,7 +81,7 @@ assert.match(internas[2].attrs, /v-if="verChamados"[\s\S]*data-subaba-chamados/)
 {
   const corpo = setup.slice(setup.indexOf('const TABS:'), setup.indexOf('\n]', setup.indexOf('const TABS:')))
   // M-529 (06/12/2026): a sub-aba Produtos saiu.
-  assert.deepEqual([...corpo.matchAll(/label: '([^']+)'/g)].map((m) => m[1]), ['Vendas', 'Contas', 'Conferência'],
+  assert.deepEqual([...corpo.matchAll(/label: '([^']+)'/g)].map((m) => m[1]), ['Vendas', 'Contas', 'Ads'],
     '2ª fileira: Vendas | Contas | Conferência')
 }
 assert.match(fileira2, /<button\s+v-for="t in abasVisiveis"/)

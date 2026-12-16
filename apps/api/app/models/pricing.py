@@ -505,15 +505,16 @@ class StoreInfo(Base, TimestampMixin):
     segment: Mapped[str | None] = mapped_column(String(128), nullable=True)
     freight: Mapped[str | None] = mapped_column(String(128), nullable=True)
     cpf_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    # Equipe de vendas da loja (101 Londres, 102 Israel, 103 Marrocos): é ela
-    # que decide quem vê a loja (team_scope). Desde 03/11/2026 (0445) anda
-    # junto com `commercial_team` (1/2/3, a "Equipe" da tela de Lojas): gravar
-    # um grava o outro (`team_scope.equipe_de_vendas` / `numero_da_equipe`).
-    sales_team: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Equipe de vendas da loja (o `id` do cadastro de equipes: 101, 102, 103…):
+    # é ela que decide quem vê a loja (team_scope). Desde 03/11/2026 (0445)
+    # anda junto com `commercial_team` (o `numero`: 1, 2, 3…, a "Equipe" da
+    # tela de Lojas): gravar um grava o outro (`team_scope.equipe_de_vendas` /
+    # `numero_da_equipe`). Desde a 0659 (M-921) a chave garante que existe.
+    sales_team: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("equipes.id", ondelete="RESTRICT"), nullable=True
+    )
     commercial_team: Mapped[int | None] = mapped_column(
-        Integer,
-        CheckConstraint("commercial_team IN (1, 2, 3)", name="commercial_team_valid"),
-        nullable=True,
+        Integer, ForeignKey("equipes.numero", ondelete="RESTRICT"), nullable=True
     )
     account_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     server: Mapped[str | None] = mapped_column(String(64), nullable=True)

@@ -31,6 +31,7 @@ from app.schemas.users import (
 from app.security.password import hash_password
 from app.services import acesso_grupos, threema
 from app.services import imobilizado as imobilizado_svc
+from app.services.equipes import conferir_equipes
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
 _settings = get_settings()
@@ -56,6 +57,22 @@ def _threema_normalizado(valor: str | None) -> str | None:
             },
         )
     return rid
+
+
+MSG_ADMIN_SEM_EQUIPE = "Administrador vê todas as contas: não entra em equipe."
+
+
+def _recusar_equipe_em_admin(u: User, data: dict) -> None:
+    """M-945 (15/12/2026): administrador já vê tudo e não entra em equipe — a equipe dele só
+    servia para a Cobrança das Tarefas ir também para ele. Recusa (como o admin_sem_grupo), em
+    vez de limpar calado. `null` e `[]` passam: é assim que se tira a equipe."""
+    if u.role != UserRole.ADMIN:
+        return
+    if data.get("commercial_team") is not None or data.get("sales_teams"):
+        raise HTTPException(
+            422,
+            detail={"code": "admin_sem_equipe", "mensagem": MSG_ADMIN_SEM_EQUIPE},
+        )
 
 
 def _to_out(u: User, grupos: list[AcessoGrupo] | tuple[AcessoGrupo, ...] = ()) -> UserOut:
@@ -229,6 +246,8 @@ async def create_user(
             )
         password_hash = hash_password(body.password)
 
+    sales_teams = _normalize_sales_teams(body.sales_teams)
+    await conferir_equipes(session, numero=body.commercial_team, codigos=sales_teams)
     u = User(
         open_id=open_id,
         email=email,
@@ -241,7 +260,7 @@ async def create_user(
         duoke=body.duoke,
         threema=_threema_normalizado(body.threema),
         stock_tags=_normalize_stock_tags(body.stock_tags),
-        sales_teams=_normalize_sales_teams(body.sales_teams),
+        sales_teams=sales_teams,
         commercial_team=body.commercial_team,
         marketing_teams=_normalize_marketing_teams(body.marketing_teams),
         video_trava_tags=_normalize_stock_tags(body.video_trava_tags),
@@ -270,6 +289,16 @@ async def patch_user(
         raise HTTPException(404, detail={"code": "user_not_found"})
 
     data = body.model_dump(exclude_unset=True)
+    if "sales_teams" in data:
+        # Lista de números positivos, sem repetir e em ordem; lista vazia → null.
+        data["sales_teams"] = _normalize_sales_teams(data["sales_teams"])
+    _recusar_equipe_em_admin(u, data)
+    await conferir_equipes(
+        session,
+        numero=data.get("commercial_team"),
+        codigos=data.get("sales_teams"),
+        ja_tinha=u.sales_teams,
+    )
     if "threema" in data:
         data["threema"] = _threema_normalizado(data["threema"])
 
@@ -323,10 +352,8 @@ async def patch_user(
     if "stock_tags" in data:
         u.stock_tags = _normalize_stock_tags(data["stock_tags"])
 
-    # sales_teams: lista de números positivos. Normalisation dedupes/
-    # sorts/drops non-positives; lista vazia → null.
     if "sales_teams" in data:
-        u.sales_teams = _normalize_sales_teams(data["sales_teams"])
+        u.sales_teams = data["sales_teams"]
 
     # Metadado organizacional: não altera códigos de acesso ou permissões.
     if "commercial_team" in data:

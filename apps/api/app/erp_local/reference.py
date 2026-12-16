@@ -221,7 +221,16 @@ FIELDS = {
     # order; `simbolo` = the address of the uploaded image or "", M-783). id = codigo. Read through
     # erp_local/plataformas.py (with the 11 of before as the fallback).
     "plataformas": {"id", "codigo", "nome", "ordem", "simbolo"},
+    # M-939 (15/12/2026): Cadastros › Venda › Equipe, the sales teams. id = the team's number as
+    # text ("1"), the key of everything in the ERP; `nome` is only shown. Read through
+    # erp_local/equipes.py (with the 3 of before as the fallback).
+    "equipes": {"id", "nome"},
+    # M-957 (15/12/2026): the DaVinci users, to show the NAME of who did it where the ERP keeps the
+    # key (the e-mail, or the open_id). Read only through erp_local/quem_fez.py.
+    "usuarios": {"id", "open_id", "email", "nome", "ativo"},
 }
+# Kinds that the reading by area (/api/erp-local/reference/{kind}) does not deliver: e-mails.
+SO_DE_DENTRO = {"usuarios"}
 ITEM_FIELDS = {"sku", "product_id", "name", "quantity", "unit_price"}
 ROOT_FIELDS = {"version", "source", "read_only", "captured_at", "coverage", *FIELDS}
 COVERAGE_FIELDS = {
@@ -350,16 +359,18 @@ def reference_query():
 
 async def teams_of(session):
     """The team of each account by DaVinci's own rule, read in the caller's session (the copy's
-    read-only transaction): [{id: integration_id, team: "1"|"2"|"3"}]."""
-    from app.deps.team_scope import numero_da_equipe
+    read-only transaction): [{id: integration_id, team: "1"|"2"|…}], the number by the register
+    (M-939); a code outside it (201, 10001) stays out."""
     from app.services.alertas_cerca import equipes_das_integracoes
+    from app.services.equipes import equipes_do_cadastro
 
+    numeros = {e["id"]: e["numero"] for e in await equipes_do_cadastro(session)}
     found = await equipes_das_integracoes(session)
     return sorted(
         (
-            {"id": str(iid), "team": str(numero_da_equipe(code))}
+            {"id": str(iid), "team": str(numeros[code])}
             for iid, code in found.items()
-            if numero_da_equipe(code) is not None
+            if code in numeros
         ),
         key=lambda r: r["id"],
     )
@@ -551,7 +562,7 @@ class ReferenceStore:
                 self.lock.release()
 
     def rows(self, kind, query="", offset=0, limit=50):
-        if kind not in FIELDS:
+        if kind not in FIELDS or kind in SO_DE_DENTRO:
             raise ERPError("unknown_reference", "Área de referência desconhecida.", 404)
         query = query[:120].lower().replace("^", "^^").replace("%", "^%").replace("_", "^_")
         with self.erp.connection() as db:

@@ -264,8 +264,8 @@ async def test_coluna_equipe_usa_a_regua_da_cerca(
     MESMA régua da cerca: o pedido manda (D pelo lote, G pelo pedido de Israel
     com conta de Londres digitada), sem pedido no espelho vale a conta (E, F, I)
     e a loja sem cadastro fica sem equipe (H)."""
-    esperado = {letra: ["Londres"] for letra in DE_LONDRES}
-    esperado |= {letra: ["Israel"] for letra in DE_ISRAEL}
+    esperado = {letra: ["Equipe 1"] for letra in DE_LONDRES}
+    esperado |= {letra: ["Equipe 2"] for letra in DE_ISRAEL}
     esperado["H"] = []
     por_id = {str(v): k for k, v in cenario["ids"].items()}
 
@@ -276,11 +276,11 @@ async def test_coluna_equipe_usa_a_regua_da_cerca(
     # Quem é de uma equipe vê a própria em todas as linhas.
     auth_as(cenario["londres"])
     body = await _lista(client)
-    assert {tuple(i["equipes"]) for i in body["items"]} == {("Londres",)}
+    assert {tuple(i["equipes"]) for i in body["items"]} == {("Equipe 1",)}
 
     # A resposta de uma edição traz a equipe (a linha não perde a coluna).
     r = await client.patch(f"/api/chamados/{cenario['ids']['D']}", json={"observacao": "x"})
-    assert r.status_code == 200 and r.json()["equipes"] == ["Londres"], r.text
+    assert r.status_code == 200 and r.json()["equipes"] == ["Equipe 1"], r.text
 
 
 async def test_filtros_continuam_dentro_da_equipe(

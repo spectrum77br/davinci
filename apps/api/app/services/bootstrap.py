@@ -45,4 +45,7 @@ async def promote_owner_if_needed() -> None:
         owner.role = UserRole.ADMIN
         owner.status = UserStatus.ACTIVE
         owner.disabled_at = None
+        # Administrador vê todas as contas: não entra em equipe (M-945).
+        owner.commercial_team = None
+        owner.sales_teams = None
         logger.info("bootstrap_owner_promoted", open_id=owner_open_id, id=str(owner.id))

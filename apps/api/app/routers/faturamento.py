@@ -77,6 +77,7 @@ from app.schemas.faturamento import FaturamentoLinha, FaturamentoOut, MargemReal
 from app.services import departamento as dep_svc
 from app.services import faturamento_contas as contas_svc
 from app.services import faturamento_margem as margem_svc
+from app.services.equipes import equipes_do_cadastro
 from app.services.faturamento_pedidos import filtros_faturaveis
 from app.services.store_departments import resolve_store_departments
 
@@ -285,6 +286,7 @@ async def list_faturamento(
     if start is None:
         start = end - timedelta(days=90)
 
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     # Equipes de VENDAS entre as lojas que o usuário já pode consultar
     # (30/10/2026: era a comercial, que é 1 em toda loja e escondia o
     # filtro). Admin vê as três; quem é de equipe, só a(s) dele.

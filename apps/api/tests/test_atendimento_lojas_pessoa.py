@@ -161,8 +161,8 @@ async def test_a_equipe_de_vendas_nao_vale_mais_no_atendimento(db, cena, client,
     """A divisão 101/102/103 (sales_teams) não é a da planilha: no atendimento só
     valem as lojas da pessoa."""
     m = await _mundo(db, cena)
-    db.add(StoreInfo(user_id=cena.dono.id, platform="ml", account_name="oliveira-ml", sales_team=7))
-    vendedor.sales_teams = [7]
+    db.add(StoreInfo(user_id=cena.dono.id, platform="ml", account_name="oliveira-ml", sales_team=101))
+    vendedor.sales_teams = [101]
     await db.commit()
     auth_as(vendedor)
     assert await _ids(client, filtro="todas") == set()

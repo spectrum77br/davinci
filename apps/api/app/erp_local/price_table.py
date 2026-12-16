@@ -48,6 +48,7 @@ import re
 import sqlite3
 from decimal import Decimal, InvalidOperation
 
+from app.erp_local import quem_fez
 from app.erp_local.stock_families import SALE_LOTS, lot
 
 SCHEMA = """
@@ -347,7 +348,8 @@ def cost_changes(db, limit=500):
         ).fetchall()
     except sqlite3.OperationalError:
         return []
-    return [dict(r) for r in rows]
+    quem = quem_fez.tradutor(db)  # M-957: who, by name (the table keeps the key)
+    return [{**dict(r), "actor": quem(r["actor"])} for r in rows]
 
 
 def cost_changes_csv(db):

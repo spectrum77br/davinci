@@ -366,7 +366,7 @@ def test_the_new_copy_is_checked_field_by_field_with_its_coverage(erp, monkeypat
     sql = (reference.Path(reference.__file__).with_name("reference.sql")).read_text()
     assert sql.count("LIMIT 400000") == 2 and "'links_limit',400000" in sql
     assert "'variacoes_limit',400000" in sql and "'teams','[]'::json" in sql
-    for kind in ("variacoes", "desfeitos", "sem_vinculo_lista"):
+    for kind in ("variacoes", "desfeitos", "sem_vinculo_lista", "equipes"):
         assert f"'{kind}'," in sql
         assert all(field in sql for field in FIELDS[kind])
     assert "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" in sql and "ROLLBACK" in sql
@@ -395,7 +395,8 @@ def test_a_copy_kept_from_before_is_read_without_revalidating(erp):
 
 
 def _fake_davinci(monkeypatch, value, teams=None, fail=False):
-    """Doubles of DaVinci's session, of alertas_cerca and of team_scope (no Postgres here)."""
+    """Doubles of DaVinci's session, of alertas_cerca and of services/equipes (no Postgres here).
+    The register has a fourth team (104 → 4, M-939); 201 is a person's code, not a team."""
     seen = {"sql": [], "rolled_back": False, "disposed": False, "session": None}
 
     class Connection:
@@ -431,24 +432,34 @@ def _fake_davinci(monkeypatch, value, teams=None, fail=False):
     db.SessionLocal, db.engine = Session, types.SimpleNamespace(dispose=dispose)
     cerca = types.ModuleType("app.services.alertas_cerca")
     cerca.equipes_das_integracoes = equipes
-    scope = types.ModuleType("app.deps.team_scope")
-    scope.numero_da_equipe = {101: 1, 102: 2, 103: 3}.get
+
+    async def cadastro(session=None):
+        assert session is seen["session"], "the register comes from the copy's own session"
+        return [{"id": 100 + n, "numero": n, "nome": f"Equipe {n}"} for n in (1, 2, 3, 4)]
+
+    equipes_mod = types.ModuleType("app.services.equipes")
+    equipes_mod.equipes_do_cadastro = cadastro
     for name, module in [
         ("app.db", db),
         ("app.services.alertas_cerca", cerca),
-        ("app.deps.team_scope", scope),
+        ("app.services.equipes", equipes_mod),
     ]:
         monkeypatch.setitem(sys.modules, name, module)
     return seen
 
 
 def test_local_reference_fills_the_teams_in_the_same_read_only_session(monkeypatch):
-    one, three, other = uuid4(), uuid4(), uuid4()
+    one, three, four, other = uuid4(), uuid4(), uuid4(), uuid4()
     value = json.dumps(capture(**{**scenario(), "teams": []}))
-    seen = _fake_davinci(monkeypatch, value, {one: 101, three: 103, other: 104})
+    seen = _fake_davinci(monkeypatch, value, {one: 101, three: 103, four: 104, other: 201})
     data = reference.LocalReference().read()
     assert data["teams"] == sorted(
-        [{"id": str(one), "team": "1"}, {"id": str(three), "team": "3"}], key=lambda r: r["id"]
+        [
+            {"id": str(one), "team": "1"},
+            {"id": str(three), "team": "3"},
+            {"id": str(four), "team": "4"},
+        ],
+        key=lambda r: r["id"],
     )
     assert seen["sql"][:2] == ["SET TRANSACTION READ ONLY", "SET LOCAL statement_timeout = '25s'"]
     assert seen["sql"][2] == reference.reference_query() and "BEGIN" not in seen["sql"][2]

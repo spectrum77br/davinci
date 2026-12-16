@@ -380,10 +380,12 @@ function pvPick(key,s,on){
 }
 function pvPicksClear(){pvPicks.clear();pvPickPedido.clear();}
 // As opções que existem na lista inteira (a resposta do ERP); ficam até a próxima resposta boa.
-let pvOpcoes={plataformas:[],contas:[],equipes:['1','2','3'],situacoes:[],categorias:[],tags:[]};
+let pvOpcoes={plataformas:[],contas:[],equipes:[],situacoes:[],categorias:[],tags:[]};
 function pvTakeOpcoes(d){
  // M-773: o cadastro Plataforma que vem com a lista (quem abre só a Pedidos não tem o state do ERP).
  erpPlataformasGuardar(d?.plataformas_cadastro);
+ // M-940: e o cadastro Equipe (o Nome de cada número do filtro Equipes), no inteiro e no de consulta.
+ erpEquipesGuardar(d?.equipes_cadastro);
  const o=d?.opcoes;if(!o||typeof o!=='object')return;
  const list=(v,old)=>Array.isArray(v)?v:old;
  pvOpcoes={plataformas:list(o.plataformas,pvOpcoes.plataformas),contas:list(o.contas,pvOpcoes.contas),equipes:list(o.equipes,pvOpcoes.equipes).map(String),
@@ -399,7 +401,8 @@ function pvSituationList(){
 function pvOptions(key){
  if(key==='plataforma')return pvOpcoes.plataformas.map(p=>[String(p.id),String(p.nome||p.id)]).sort((a,b)=>pvAZ(a[1],b[1]));
  if(key==='conta')return pvOpcoes.contas.map(c=>[`${c.channel}|${c.store_id}`,String(c.nome||c.store_id),String(c.plataforma||nomePlataforma(c.channel))]).sort((a,b)=>pvAZ(a[2],b[2])||pvAZ(a[1],b[1]));
- if(key==='equipe')return [...pvOpcoes.equipes.map(e=>[e,e]).sort((a,b)=>pvAZ(a[1],b[1])),['sem','Sem equipe']];
+ // M-940: o Nome do cadastro em A–Z; o valor continua o número (é ele que vai ao ERP). Sem nome no cadastro: "—".
+ if(key==='equipe')return [...pvOpcoes.equipes.map(e=>[e,equipeDoCadastro(e)||pvDash]).sort((a,b)=>erpEquipeAZ(a[1],b[1])),['sem','Sem equipe']];
  if(key==='situacao'){
   // 11/12/2026: para o armazém o menu são as três que ele lê, sempre e na ordem do trabalho (Em aberto, Em digitação,
   // Em andamento) — também com a lista vazia (sem isso o menu caía em todas as situações do Bling) e sem "Sem

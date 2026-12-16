@@ -28,6 +28,22 @@ _MIGRATION = (
 LONDRES, ISRAEL, MARROCOS, MAKISA, JA_CERTA = (str(uuid4()) for _ in range(5))
 
 
+@pytest.fixture(autouse=True)
+async def _sem_check_no_fim(db):
+    """A 0445 põe o CHECK (1, 2) ou (1, 2, 3) no schema de teste, que é de todos. Desde a 0659
+    (M-921) o model não tem mais CHECK (é a chave para `equipes`): sai no fim de cada teste."""
+    yield
+    await db.rollback()
+    for tabela in ("users", "store_info"):
+        await db.execute(
+            text(
+                f'ALTER TABLE "{Base.metadata.schema}".{tabela}'
+                f" DROP CONSTRAINT IF EXISTS ck_{tabela}_commercial_team_valid"
+            )
+        )
+    await db.commit()
+
+
 def _carregar():
     spec = importlib.util.spec_from_file_location("migration_0445", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)

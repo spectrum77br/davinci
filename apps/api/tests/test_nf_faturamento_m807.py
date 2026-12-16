@@ -324,7 +324,7 @@ async def test_cerca_de_equipe_no_sku_produto_e_valor(
     db: AsyncSession, client: AsyncClient, admin: User, auth_as: Callable[[User | None], None]
 ):
     await _cenario(db, admin)
-    # uma loja da equipe 807, também com cadastro de NF
+    # uma loja da equipe 101, também com cadastro de NF
     fat = (await db.execute(select(NfFaturador))).scalars().first()
     db.add(
         StoreInfo(
@@ -333,7 +333,7 @@ async def test_cerca_de_equipe_no_sku_produto_e_valor(
             account_name="da-equipe",
             bling_store_id="807003",
             nf_faturador_id=fat.id,
-            sales_team=807,
+            sales_team=101,
         )
     )
     db.add(
@@ -357,7 +357,7 @@ async def test_cerca_de_equipe_no_sku_produto_e_valor(
         role=UserRole.USER,
         status=UserStatus.ACTIVE,
         permissions={"nf_faturamento": {"view": True, "edit": False, "delete": False}},
-        sales_teams=[807],
+        sales_teams=[101],
     )
     db.add(da_equipe)
     await db.commit()

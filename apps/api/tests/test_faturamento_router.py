@@ -61,8 +61,8 @@ async def _seed_lojas(db: AsyncSession, owner: User) -> dict[str, dict]:
     await db.flush()
     out: dict[str, dict] = {}
     plan = [
-        ("ml", 1001, "Conta ML", "ml", 1),
-        ("shopee", 1002, "Conta Shopee", "shopee", 2),
+        ("ml", 1001, "Conta ML", "ml", 101),
+        ("shopee", 1002, "Conta Shopee", "shopee", 102),
     ]
     for key, bling_id, account, plat, team in plan:
         s = Store(
@@ -77,7 +77,7 @@ async def _seed_lojas(db: AsyncSession, owner: User) -> dict[str, dict]:
             user_id=owner.id, platform=plat,
             account_name=account,
             bling_store_id=str(bling_id),
-            sales_team=team, commercial_team=team,
+            sales_team=team, commercial_team=team - 100,
         )
         db.add(si)
         await db.flush()
@@ -159,7 +159,7 @@ async def test_user_com_equipe_ve_so_lojas_da_equipe(
         db, bling_id=9012, store_id=lojas["shopee"]["store_id"],
         total=Decimal("250.00"), data=_HOJE,
     )
-    user = await _seed_user(db, role=UserRole.USER, sales_teams=[1])
+    user = await _seed_user(db, role=UserRole.USER, sales_teams=[101])
     auth_as(user)
 
     r = await client.get(
@@ -247,25 +247,25 @@ async def test_mesma_equipe_comercial_preserva_contas_individuais(
 ):
     lojas = await _seed_lojas(db, owner)
     await db.execute(update(StoreInfo).values(commercial_team=1))
-    user = await _seed_user(db, role=UserRole.USER, sales_teams=[1])
+    user = await _seed_user(db, role=UserRole.USER, sales_teams=[101])
     user.commercial_team = 1
     await db.commit()
     auth_as(user)
-    for filtro in (None, 1):
+    for filtro in (None, 101):
         params = {"start": _PERIODO[0], "end": _PERIODO[1]}
         if filtro is not None:
             params["team"] = filtro
         response = await client.get("/api/faturamento", params=params)
         assert response.status_code == 200, response.text
         body = response.json()
-        assert body["teams"] == [1]
+        assert body["teams"] == [101]
         assert {row["store_id"] for row in body["itens"]} == {lojas["ml"]["store_id"]}
-    response = await client.get("/api/faturamento", params={"team": 2})
+    response = await client.get("/api/faturamento", params={"team": 102})
     assert response.status_code == 403
     # Alterar apenas a equipe organizacional do usuário não muda o acesso.
     user.commercial_team = 2
     await db.commit()
-    response = await client.get("/api/faturamento", params={"team": 1})
+    response = await client.get("/api/faturamento", params={"team": 101})
     assert response.status_code == 200, response.text
     assert {row["store_id"] for row in response.json()["itens"]} == {lojas["ml"]["store_id"]}
 
@@ -337,9 +337,9 @@ def _faturamento_params(**extra) -> dict:
 
 
 _TRES_EQUIPES = [
-    {"numero": 101, "nome": "Londres"},
-    {"numero": 102, "nome": "Israel"},
-    {"numero": 103, "nome": "Marrocos"},
+    {"numero": 101, "nome": "Equipe 1"},
+    {"numero": 102, "nome": "Equipe 2"},
+    {"numero": 103, "nome": "Equipe 3"},
 ]
 
 

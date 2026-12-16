@@ -724,11 +724,12 @@ document.addEventListener('close',e=>{
  const scope=e.target?.dataset?.idemScope;if(!scope)return;
  for(const [k,x] of Object.entries(prov.entries))if(x.scope===scope&&x.estado!=='ok'&&!provSending.has(k))provDropPaint(k);
 },true);
-// Quem lançou, como o servidor grava (o nome, sem ele o e-mail): pedido ao abrir a janela.
+// Quem lançou, pelo nome, como o ERP mostra depois de gravado (M-957; sem nome, "—", nunca o e-mail): pedido ao abrir a
+// janela. O que o ERP grava continua a chave da pessoa.
 let provQuemLido=null;
 function provQuemPedir(){
  if(!provQuemLido)provQuemLido=(async()=>{
-  try{const r=await fetch('/api/auth/me',{credentials:'same-origin',headers:{Accept:'application/json'}});const u=r.ok?await r.json():null;const nome=String(u?.name??'').trim()||String(u?.email??'').trim();if(!nome)provQuemLido=null;return nome;}
+  try{const r=await fetch('/api/auth/me',{credentials:'same-origin',headers:{Accept:'application/json'}});const u=r.ok?await r.json():null;if(!u){provQuemLido=null;return '';}return String(u.name??'').trim()||'—';}
   catch(_){provQuemLido=null;return '';}
  })();
  return provQuemLido;

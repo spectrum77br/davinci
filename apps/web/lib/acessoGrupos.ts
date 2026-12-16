@@ -30,8 +30,6 @@ export const TITULO_DA_ACAO: Record<Acao, string> = { view: 'Ver', edit: 'Editar
 
 export const PAPEIS: Record<string, string> = { admin: 'Administrador', user: 'Usuário' }
 export const STATUS: Record<string, string> = { active: 'Ativo', pending: 'Pendente', suspended: 'Suspenso' }
-export const EQUIPES = [1, 2, 3] as const
-export const nomeDaEquipe = (n: number | null | undefined) => (n ? `Equipe ${n}` : '')
 
 // As tags de estoque (a mesma lista de apps/api/app/schemas/users.py, STOCK_TAGS).
 export const TAGS_DE_ESTOQUE: { slug: string, label: string }[] = [

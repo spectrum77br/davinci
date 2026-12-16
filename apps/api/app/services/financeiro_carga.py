@@ -73,6 +73,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.historico.sistema import NOME_SISTEMA, VIA_SISTEMA
 from app.models import ContaAReceber, Fatura, HistoricoEvento
+from app.models.equipe import Equipe
 from app.models.financeiro_contas import PAPEL_DO_TIPO, FinanceiroAgente, FinanceiroConta
 from app.models.pricing_tarefa import AREA_CONTAS, PricingTarefa
 from app.services import financeiro_agentes
@@ -470,10 +471,12 @@ async def planejar_desfazer(session: AsyncSession) -> PlanoDesfazer:
     ).all()
     for id_, papel, nome in linhas:
         # M-728: as tarefas da Contas › Gerente que marcam o cadastro também seguram (sem FK).
-        n_contas, n_tarefas = await financeiro_agentes.usos_por_tipo(session, id_)
+        # M-946: as equipes de venda de que ele é o Fornecedor também (chave RESTRICT).
+        n_contas, *outros = await financeiro_agentes.usos_por_tipo(session, id_)
         n_contas -= saem_do_agente[id_]
-        if n_contas or n_tarefas:
-            plano.ficam.append((papel, nome, financeiro_agentes.texto_dos_usos(n_contas, n_tarefas)))
+        if n_contas or any(outros):
+            texto = financeiro_agentes.texto_dos_usos(n_contas, *outros)
+            plano.ficam.append((papel, nome, texto))
         elif id_ not in intocados:
             plano.ficam.append((papel, nome, "editado pela equipe"))
         else:
@@ -516,6 +519,8 @@ async def desfazer(session: AsyncSession, plano: PlanoDesfazer) -> tuple[int, in
                     PricingTarefa.area == AREA_CONTAS,
                     FinanceiroAgente.id == any_(PricingTarefa.agente_ids),
                 ),
+                # M-946: nem o Fornecedor de uma equipe (a chave RESTRICT derrubaria o DELETE todo).
+                ~exists().where(Equipe.fornecedor_id == FinanceiroAgente.id),
             )
             .returning(FinanceiroAgente.id)
         )

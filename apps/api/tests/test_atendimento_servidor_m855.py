@@ -599,6 +599,57 @@ async def test_resumo_acrescenta_contas_redes_sites_e_whatsapp(client, db, admin
     assert redes == {("charlots", "facebook"), ("charlots", "instagram")}  # locagil sem a flag
 
 
+async def _equipe_das_contas(client) -> dict[tuple[str, str], tuple[int | None, str | None]]:
+    r = await client.get("/api/atendimento/resumo")
+    assert r.status_code == 200, r.text
+    return {
+        (c["plataforma"], c["account_name"]): (c["sales_team"], c["equipe_nome"])
+        for c in r.json()["contas"]
+    }
+
+
+async def test_resumo_manda_o_nome_da_equipe_de_cada_conta(client, db, admin, equipe_4):
+    """M-926: o Nome é o do cadastro e a conta sem equipe vai sem nome. O código e a ordem das
+    contas continuam os de antes. (Código fora do cadastro o banco não aceita mais: M-921.)"""
+    contas = (await _cena(db, admin))["contas"]
+    contas["atv"].sales_team = 101
+    contas["minas"].sales_team = equipe_4
+    contas["poofy"].sales_team = None
+    await db.commit()
+    antes = await _equipe_das_contas(client)
+    assert antes == {
+        ("amazon", "poofy"): (None, None),
+        ("ml", "atv"): (101, "Equipe 1"),
+        ("shopee", "counhago"): (None, None),
+        ("shopee", "jlas2"): (None, None),
+        ("shopee", "poofy"): (None, None),
+        ("tiktok", "minas"): (104, "Equipe 4"),
+    }
+    assert list(antes) == sorted(antes)
+    # Renomeou no cadastro: o próximo /resumo já vem com o nome novo.
+    await db.execute(text("UPDATE equipes SET nome = 'Norte' WHERE id = 101"))
+    await db.commit()
+    assert (await _equipe_das_contas(client))[("ml", "atv")] == (101, "Norte")
+
+
+async def test_resumo_com_o_cadastro_de_equipes_fora_fica_com_as_contas(
+    client, db, admin, monkeypatch
+):
+    """A leitura das equipes nunca derruba o bloco Contas: sem ela, valem os últimos nomes."""
+    from app.services import equipes as equipes_svc
+
+    contas = (await _cena(db, admin))["contas"]
+    contas["atv"].sales_team = 102
+    await db.commit()
+
+    async def _quebra(session):
+        await session.execute(text("select * from tabela_que_nao_existe_1512"))
+
+    monkeypatch.setattr(equipes_svc, "_ler", _quebra)
+    vistas = await _equipe_das_contas(client)
+    assert len(vistas) == 6 and vistas[("ml", "atv")] == (102, "Equipe 2")
+
+
 async def test_resumo_nao_cai_se_o_pedaco_novo_falhar(client, db, admin, monkeypatch):
     await _cena(db, admin)
 

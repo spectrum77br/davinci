@@ -19,8 +19,10 @@ class AlertOut(BaseModel):
     created_at: datetime
     # M-19 (23/11/2026): quem vê e de qual loja é.
     escopo: str = "adm"
-    # A equipe de vendas da loja agora (101/102/103); só nos de equipe.
+    # A equipe de vendas da loja agora (101, 102…); só nos de equipe.
     equipe: int | None = None
+    # M-935: o Nome dela no cadastro (None: ADM, Pessoal, sem equipe ou equipe fora do cadastro).
+    equipe_nome: str | None = None
     plataforma: str | None = None
     conta: str | None = None
     integration_id: UUID | None = None
@@ -50,8 +52,10 @@ class AlertOpcaoConta(BaseModel):
 
 
 class AlertOpcoesOut(BaseModel):
-    # 'adm', '101', '102', '103', 'pessoal' — só o que a pessoa pode ver.
+    # 'adm', os códigos das equipes ('101'…, A–Z pelo Nome) e 'pessoal': só o que a pessoa pode ver.
     equipes: list[str]
+    # M-935: {código: Nome} das equipes dessa lista.
+    nomes_equipes: dict[str, str] = {}
     plataformas: list[str]
     contas: list[AlertOpcaoConta]
 

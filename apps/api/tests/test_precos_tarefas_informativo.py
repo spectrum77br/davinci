@@ -261,11 +261,30 @@ async def test_m504_informativo_equipe_sem_threema_e_envio_que_falha(db: AsyncSe
         f"Informativo não enviado: o envio pelo Threema falhou para londres\n{INFO}\n"
     )
     assert sinos["2"].message.startswith(
-        f"Informativo não enviado: ninguém da equipe 2 tem Threema\n{INFO}\n"
+        f"Informativo não enviado: ninguém da Equipe 2 tem Threema\n{INFO}\n"
     )
     assert "Equipe 2 · Amazon: atlas, nexus, VR" in sinos["2"].message
     assert await _linhas(db) == {}
     assert await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA) == []
+
+
+@pytest.mark.asyncio
+async def test_m943_o_informativo_leva_o_nome_da_equipe(db: AsyncSession, c):
+    """M-943: na mensagem e no sino, o Nome do cadastro lido no disparo."""
+    await db.execute(text("UPDATE equipes SET nome = 'Norte' WHERE id = 101"))
+    await db.execute(text("UPDATE equipes SET nome = 'Londres' WHERE id = 102"))
+    israel = await db.get(User, c["israel"].id)
+    israel.threema = "X"
+    await db.commit()
+    await _tarefa_info(db, c, contas=CINCO, tipo="nenhuma", informativo="equipe")
+    await disparo.disparar(sp(1, 9, 1))
+    info1 = f"{INFO}\nTarefa: {TAREFA}\n\nNorte · Amazon: kia, vortan"
+    assert sorted(_envios()) == [("HEISEN01", info1), ("LONDRE01", info1)]
+    (sino,) = await _alertas(db, AlertType.GENERIC)
+    assert sino.message == (
+        f"Informativo não enviado: ninguém da Londres tem Threema\n{INFO}\nTarefa: {TAREFA}"
+        "\n\nLondres · Amazon: atlas, nexus, VR"
+    )
 
 
 @pytest.mark.asyncio

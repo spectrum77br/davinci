@@ -9491,6 +9491,10 @@ test('M-300: a Observação é a definitiva — "quem · observação" como text
  const s=await m300Page({routes:{'/api/estoque/saidas':m300Ok('S1'),'/api/auth/me':{status:401,body:null}}});
  await s.open('mala.sucata');await s.send('saida',1,'avaria');
  assert.deepEqual(s.lines()[0].slice(2),['1','avaria',true]);
+ // M-957: a pessoa sem nome no cadastro é o traço, nunca o e-mail (é como o ERP mostra depois de gravado).
+ const n=await m300Page({routes:{'/api/estoque/saidas':m300Ok('S1'),'/api/auth/me':{body:{name:' ',email:'sem.nome@exemplo.com'}}}});
+ await n.open('mala.sucata');await n.send('saida',1,'avaria');
+ assert.deepEqual(n.lines()[0].slice(2),['1','— · avaria',true]);
 });
 
 const m300Perms=a=>a.length<=1?[a]:a.flatMap((x,i)=>m300Perms([...a.slice(0,i),...a.slice(i+1)]).map(p=>[x,...p]));
@@ -10797,10 +10801,16 @@ test('stock priority rule saves through a command and removal is explicit',async
 });
 
 test('access screen saves a person and a custom profile with its modules',async()=>{
-  const {dom,document:d,requests}=await setup({access:{enforced:true,users:[{actor:'ana@x.com',profile:'vendas',active:true}],profiles:{administrador:['vendas'],vendas:['vendas']},areas:['vendas','fiscal']}});
+  const {dom,document:d,requests}=await setup({access:{enforced:true,users:[{actor:'ana@x.com',nome:'Ana <b>M</b>',profile:'vendas',active:true},{actor:'fora@x.com',nome:'—',profile:'vendas',active:true}],
+    pessoas:[{chave:'ana@x.com',nome:'Ana <b>M</b>'},{chave:'bia@x.com',nome:'Bia'},{chave:'usuario:11111111-2222-4333-8444-555555555555',nome:'Caio'}],profiles:{administrador:['vendas'],vendas:['vendas']},areas:['vendas','fiscal']}});
   d.querySelector('[data-menu-target="access"]').click();
-  assert.equal(d.querySelector('tbody td').textContent,'ana@x.com');
-  const user=d.getElementById('access-user-form');
+  // M-957: a lista e a escolha são pelo nome; o e-mail não aparece, e o que se grava continua a chave.
+  assert.deepEqual([...d.querySelectorAll('tbody tr')].slice(0,2).map(tr=>tr.children[0].textContent),['Ana <b>M</b>','—']);
+  const user=d.getElementById('access-user-form'),escolha=user.querySelector('[name=actor]');
+  assert.equal(escolha.tagName,'SELECT');assert.equal(escolha.closest('label').firstChild.textContent,'Usuário');
+  assert.deepEqual([...escolha.options].map(o=>o.textContent),['Escolha pelo nome','Ana <b>M</b>','Bia','Caio']);
+  assert.equal(escolha.value,'');assert.equal(escolha.checkValidity(),false,'sem escolher a pessoa, o navegador não envia');
+  assert.doesNotMatch(d.getElementById('content').textContent,/@|usuario:/);
   user.querySelector('[name=actor]').value='bia@x.com';user.querySelector('[name=profile]').value='vendas';
   user.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
   await new Promise(r=>setImmediate(r));
@@ -13684,6 +13694,18 @@ test('Prévia 144: renamed in the cadastro, the newest reading wins (a list of a
   assert.equal(w.nomePlataforma('ml'),'Meli 2');
   w.__erp("state={...state,plataformas_cadastro:[]}");
   assert.equal(w.nomePlataforma('ml'),'Meli 2','state sem o cadastro: fica a última leitura, não a reserva');
+});
+
+test('Prévia 165 (M-940/M-941): before any reading of the cadastro the team names are the 3 of the reserve; a reading wins, an empty one keeps the last; a number outside it has no name',async()=>{
+  const {dom}=await setup({}),w=dom.window;
+  assert.deepEqual(['1',2,'3'].map(n=>w.equipeDoCadastro(n)),['Equipe 1','Equipe 2','Equipe 3']);
+  assert.deepEqual(['4','',null,undefined].map(n=>w.equipeDoCadastro(n)),['','','','']);
+  w.erpEquipesGuardar([{id:'1',nome:'Londres'},{id:'4',nome:'Norte'}]);
+  assert.deepEqual(['1','2','4'].map(n=>w.equipeDoCadastro(n)),['Londres','','Norte']);
+  for(const nada of [[],null,undefined])w.erpEquipesGuardar(nada);
+  assert.equal(w.equipeDoCadastro('1'),'Londres','resposta sem o cadastro não apaga o que chegou');
+  w.__erp("window.__az=['Londres','Equipe 10','equipe 2','África'].sort(erpEquipeAZ)");
+  assert.deepEqual([...w.__az],['África','equipe 2','Equipe 10','Londres']);
 });
 
 // 12/12/2026, Eduardo (depois do vídeo da tela Estoque › Produtos): o kit (Composto) mostra, em cada armazém, quantos

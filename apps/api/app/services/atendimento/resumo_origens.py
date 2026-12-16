@@ -8,7 +8,8 @@ Nada do resumo de antes muda: só campos novos (a C = M-860 desenha a Caixa com 
   Sem ligação: None ("Sem conta").
 - `contas`: TODAS as contas do Cadastros › Contas (ativas e arquivadas), mesmo sem conversa, com a
   soma do `nao_lidas_duoke` das lojas ligadas. `nao_lidas_arquivadas` = a soma das arquivadas.
-  Quem não vê todas as equipes só vê as contas dele (`scope.store_info_ids`).
+  Quem não vê todas as equipes só vê as contas dele (`scope.store_info_ids`). `equipe_nome` = o
+  Nome do cadastro das equipes (M-926); o código que não está no cadastro vai sem nome.
 - `redes`: uma linha por (marca com a flag `atendimento_redes`, rede) — as contas da marca em
   Marcas x redes sociais; `ligado` = alguma delas está na barra (o Atendimento lê).
 - `sites`: um por e-mail da lista das marcas com `atendimento_sites`; `ligado` = o domínio é de um
@@ -41,6 +42,7 @@ from app.schemas.atendimento import (
 from app.services import imagens_publicas, marca_listas
 from app.services.atendimento import zap_linhas
 from app.services.atendimento.constantes import SITES, URL_SITE
+from app.services.equipes import equipes_do_cadastro
 from app.services.plataformas import APELIDOS
 
 
@@ -109,12 +111,14 @@ async def acrescentar(session: AsyncSession, out: Any, scope: Any) -> None:
     if not getattr(scope, "unrestricted", True):
         visiveis = set(getattr(scope, "store_info_ids", set()) or set())
         contas = [c for c in contas if c.id in visiveis]
+    nome_da = {e["id"]: e["nome"] for e in await equipes_do_cadastro(session)}
     out.contas = [
         ContaAtendimentoOut(
             id=c.id,
             account_name=c.account_name,
             plataforma=_plat(c.platform),
             sales_team=c.sales_team,
+            equipe_nome=nome_da.get(c.sales_team),
             arquivada=c.archived_at is not None,
             nao_lidas_duoke=duoke_da_conta.get(c.id, 0),
         )

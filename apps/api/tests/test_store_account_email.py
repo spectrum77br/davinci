@@ -248,11 +248,11 @@ async def test_precisa_das_tres_permissoes(db, client, make_user, auth_as, missi
 async def test_respeita_equipe_da_aba_lojas(db, client, make_user, auth_as):
     """Editor de outra equipe continua bloqueado; agora a mutação exige admin."""
     _, company, info, store, velho = await seed(db, make_user, auth_as)
-    info.sales_team = 2
+    info.sales_team = 102
     user = await make_user(role=UserRole.USER, permissions={
         r: {"view": True, "edit": True} for r in ("empresa", "cadastro", "lojas_info")
     })
-    user.sales_teams = [1]
+    user.sales_teams = [101]
     await db.commit()
     await db.refresh(user)
     auth_as(user)

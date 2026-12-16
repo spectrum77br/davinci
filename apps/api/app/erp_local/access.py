@@ -7,7 +7,9 @@ and a command this map does not know belongs to administrators alone.
 import json
 import os
 
+from app.erp_local import quem_fez
 from app.erp_local.core import ERPError, dumps, text
+from app.erp_local.equipes import chave_az
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS access_users (
@@ -272,12 +274,23 @@ def apply(erp, db, kind, p):
 
 
 def snapshot(db):
+    """For Cadastros › Usuários e perfis. M-957: the screen shows each person's name and picks one
+    by name (`pessoas`); what is stored, and compared by the gate, is still the key (`actor`)."""
+    quem = quem_fez.tradutor(db)
+    users = [
+        {
+            "actor": r["actor"],
+            "nome": quem(r["actor"]),
+            "profile": r["profile"],
+            "active": bool(r["active"]),
+        }
+        for r in db.execute("SELECT * FROM access_users ORDER BY actor")
+    ]
+    users.sort(key=lambda u: (u["nome"] == quem_fez.SEM_NOME, chave_az(u["nome"])))
     return {
         "enforced": enforced(),
-        "users": [
-            {"actor": r["actor"], "profile": r["profile"], "active": bool(r["active"])}
-            for r in db.execute("SELECT * FROM access_users ORDER BY actor")
-        ],
+        "users": users,
+        "pessoas": quem_fez.pessoas(db, [u["actor"] for u in users]),
         "profiles": profiles(db),
         "areas": sorted(AREAS),
     }

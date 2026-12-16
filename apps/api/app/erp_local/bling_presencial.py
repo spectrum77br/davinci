@@ -5,7 +5,6 @@ import sqlite3
 
 from app.erp_local import bling_mirror
 from app.erp_local.core import ERPError
-from app.services.equipes import numero_da_equipe
 
 STORE = "205975478"
 CHANNEL = "presencial"
@@ -31,16 +30,18 @@ SELECT coalesce(json_agg(p ORDER BY number), '[]') FROM (
     SELECT v.numero AS number, max(b.situacao) AS situation,
            min((b.data AT TIME ZONE 'America/Sao_Paulo')::date)::text AS day,
            max(b.total)::text AS total, c.name, c.sales_team,
+           q.numero::text AS equipe_numero,
            json_agg(json_build_object(
                'sku', b.item_codigo, 'name', b.item_descricao,
                'quantity', coalesce(nullif(b.item_quantidade, 0), 1)::text,
                'price', b.itemvalor::text) ORDER BY b.item_index) AS items
     FROM versoes v JOIN davinci.bling_orders b ON b.bling_id = v.bling_id AND b.numero = v.numero
     CROSS JOIN cadastro c
+    LEFT JOIN davinci.equipes q ON q.id = c.sales_team
     WHERE b.loja = '{STORE}' AND nullif(trim(b.numeroloja), '') IS NULL
       AND b.situacao ~ '^[0-9]+$' AND b.item_index IS NOT NULL
       AND nullif(trim(b.item_codigo), '') IS NOT NULL
-    GROUP BY v.numero, c.name, c.sales_team
+    GROUP BY v.numero, c.name, c.sales_team, q.numero
 ) p
 """  # noqa: S608 - the store id is a static identifier
 SIGNATURE_SQL = "SELECT number, data FROM bling_vendas_presenciais ORDER BY number"
@@ -61,12 +62,13 @@ def run(erp, reader=bling_mirror.read_local):
         items = bling_mirror.display_lines(row.get("items"))
         if not items:
             return {"state": "invalid_rows"}
-        team = numero_da_equipe(row.get("sales_team"))
+        # M-939: the number comes from Cadastros › Venda › Equipe, in the same read.
+        team = str(row.get("equipe_numero") or "").strip()
         total = bling_mirror._number(row.get("total"))
         record = {
             **row,
             "items": items,
-            "equipe": str(team) if team is not None else None,
+            "equipe": team or None,
             "total": f"{total:.2f}" if total is not None else None,
         }
         number = str(row["number"])

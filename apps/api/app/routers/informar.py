@@ -87,6 +87,7 @@ from app.services import (
     threema_envios,
     threema_registro,
 )
+from app.services.equipes import equipes_do_cadastro, rotulo_da_loja
 from app.services.logistica_ingest import _ids_pendentes
 from app.services.margem_auto_hold import _motivo as _motivo_margem
 from app.services.threema_catalogo import CATALOGO, EnvioDef, K
@@ -431,7 +432,7 @@ async def _linhas_logistica_amazon(session: AsyncSession) -> list[str]:
 async def _linhas_estoque(session: AsyncSession) -> list[str]:
     """Pedidos com a marca `sem_estoque` que AINDA estão em Aguardando
     Cancelamento no Bling. Rótulo da loja igual ao aviso automático do sweep
-    (`plataforma conta equipe N`); SKUs saem do erro gravado na marca."""
+    (`plataforma conta Nome da equipe`, M-943); SKUs saem do erro gravado na marca."""
     marcados = (
         await session.execute(
             select(NfFaturamento.pedido_bling, NfFaturamento.erro_faturamento).where(
@@ -442,16 +443,9 @@ async def _linhas_estoque(session: AsyncSession) -> list[str]:
     if not marcados:
         return []
     numeros = [m.pedido_bling for m in marcados]
+    equipes = await equipes_do_cadastro(session)
     lojas = {
-        numero: " ".join(
-            p
-            for p in (
-                plataforma,
-                conta,
-                f"equipe {equipe}" if equipe is not None else None,
-            )
-            if p
-        )
+        numero: rotulo_da_loja(plataforma, conta, equipe, equipes)
         for numero, plataforma, conta, equipe in (
             await session.execute(
                 select(

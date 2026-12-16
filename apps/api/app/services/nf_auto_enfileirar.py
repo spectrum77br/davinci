@@ -119,6 +119,7 @@ from app.services import (
     threema_envios,
 )
 from app.services.advisory_lock import SYNC_NAMESPACE
+from app.services.equipes import equipes_do_cadastro, rotulo_da_loja
 from app.services.prioridade_estoque import aplicar_prioridade_estoque
 from app.services.saldo_lojas_erp import LIGADO, OBSERVAR
 from app.services.sku_tags import classify_sku_tag, z_do_centro
@@ -808,19 +809,12 @@ async def _notificar_sem_estoque(
 
 async def _linhas_pedidos(session, pedidos: dict[str, list[str]], titulo: str) -> str:
     """Texto do aviso: título + "Pedido N (loja): SKUs" por pedido."""
-    # Rótulo = "plataforma conta equipe N" (ex. "shopee vortan equipe 2")
+    # Rótulo = "plataforma conta Nome da equipe" (ex. "shopee vortan Equipe 2")
     # — nome da loja + equipe de vendas a que ela pertence (pedido do
-    # usuário 17/08); equipe NULL fica de fora.
+    # usuário 17/08), com o Nome do cadastro (M-943); equipe NULL fica de fora.
+    equipes = await equipes_do_cadastro(session)
     lojas = {
-        numero: " ".join(
-            p
-            for p in (
-                plataforma,
-                conta,
-                f"equipe {equipe}" if equipe is not None else None,
-            )
-            if p
-        )
+        numero: rotulo_da_loja(plataforma, conta, equipe, equipes)
         for numero, plataforma, conta, equipe in (
             await session.execute(
                 select(

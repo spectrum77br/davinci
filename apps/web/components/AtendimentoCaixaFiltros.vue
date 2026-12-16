@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // O cabeçalho da Caixa por origem (M-860): Plataforma | Conta | Equipe | Layout | Arquivadas. Sai o
 // menu "PLATAFORMA [Todas]" (no celular, sem a coluna das origens, ele continua). Plataforma, Conta
-// (nome repetido = uma opção) e Equipe (Equipe 1, 2, 3 e "—"): caixinhas A–Z. Conta e Equipe valem só
+// (nome repetido = uma opção) e Equipe (o Nome do cadastro, A–Z, e —): caixinhas A–Z. Conta e Equipe valem só
 // para o bloco Contas; o Plataforma é o MESMO filtro do "Filtrar" do bloco Contas no Layout e, desde a
 // M-879 (14/12/2026), filtra também as conversas (`filtroDasConversas`). Layout = a peça das tabelas novas (a da Vendas):
 // "Marcar todas · Limpar · Ordem original", e por bloco a alça, a caixinha e o "Filtrar". Arquivadas

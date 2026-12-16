@@ -351,6 +351,7 @@ from app.models.estoque_entrada import EstoqueEntrada
 from app.models.estoque_saida import EstoqueSaida
 from app.models.estoque_transferencia import EstoqueTransferencia, EstoqueTransferenciaLinha
 from app.models.centro_custo import CentroCusto
+from app.models.equipe import Equipe  # M-916
 from app.models.plataforma import CodigoPlataforma, Plataforma
 from app.models.product import (
     BackgroundJob,
@@ -669,6 +670,7 @@ __all__ = [
     "CentroCusto",
     "CodigoPlataforma",
     "Plataforma",
+    "Equipe",
     "PedidoAjusteLocal",
     "PedidoAlteracao",
     "MlAgendaEnvio",

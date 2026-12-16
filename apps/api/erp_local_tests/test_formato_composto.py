@@ -499,9 +499,11 @@ def test_e_only_the_administrator_changes_the_format_and_anyone_reads_the_previe
     done = send(client, "eduardo@x.com", "product.to_kit", payload, role="admin")
     assert done.status_code == 200, done.text
     kit = product(erp, "x1+x2")
-    assert (
-        kit["kind"] == "kit" and kit["structure"]["history"][0]["data"]["actor"] == "eduardo@x.com"
-    )
+    # M-957: the base keeps the key; the history shows the name ("—": no such user in the copy).
+    assert kit["kind"] == "kit" and kit["structure"]["history"][0]["data"]["actor"] == "—"
+    with erp.connection() as db:
+        salvo = db.execute("SELECT data FROM product_structures WHERE sku='x1+x2'").fetchone()[0]
+    assert json.loads(salvo)["actor"] == "eduardo@x.com"
 
 
 def test_g_the_lock_cannot_be_skipped_by_a_command_sent_from_outside(gate):

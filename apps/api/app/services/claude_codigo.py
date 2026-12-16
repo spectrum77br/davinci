@@ -902,7 +902,7 @@ def _mapa() -> str:
         "- Menu lateral (nome no menu → endereço): apps/web/components/AppSidebar.vue; abas "
         "de Cadastros e Configurações: apps/web/lib/navGroups.ts. O endereço /x é "
         "apps/web/pages/x.vue (ex.: Vendas = /pricing/tabela = apps/web/pages/pricing/[tab].vue, "
-        "com as abas Vendas, Contas, Conferência, Tarefas/Resumo e Faturamento). Se o nome que "
+        "com as abas Vendas, Contas, Ads, Tarefas/Resumo e Faturamento). Se o nome que "
         "o usuário usa não aparecer, procure pelo menu ou por uma palavra vizinha na tela.\n"
         "- A regra costuma estar em apps/api/app/services; os robôs agendados estão em "
         "apps/api/app/worker.py.\n"

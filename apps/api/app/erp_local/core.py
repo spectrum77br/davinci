@@ -1312,8 +1312,16 @@ class LocalERP:
         (the screen's full product, opened one at a time)."""
         with self.connection() as db:
             db.execute("BEGIN")
-            from app.erp_local import categories, custo_kit, product_details, product_structures
+            from app.erp_local import (
+                categories,
+                custo_kit,
+                product_details,
+                product_structures,
+                quem_fez,
+            )
 
+            # M-957: who did it, by name; one reading of the names for the whole snapshot.
+            quem = quem_fez.tradutor(db)
             products = []
             pricing = {
                 r["sku"]: dict(r) for r in db.execute("SELECT sku,cost_price FROM product_pricing")
@@ -1377,7 +1385,9 @@ class LocalERP:
                 # photos that count are DaVinci's).
                 product["structure"] = product_structures.details(db, row)
                 if product["structure"]["version"]:
-                    product["structure"]["history"] = product_structures.history(db, product["sku"])
+                    product["structure"]["history"] = product_structures.history(
+                        db, product["sku"], quem
+                    )
                 product["category"] = categories.document_snapshot(db, product["sku"])
                 product["balances"] = self.balances(db, product, deposits, product["origin"])
                 do = armazem.do_produto(db, product["sku"]) if nova else {}
@@ -1404,7 +1414,7 @@ class LocalERP:
                 dict(r) for r in db.execute("SELECT * FROM r_movements ORDER BY id DESC LIMIT 500")
             ]
             events = [
-                dict(r)
+                {**dict(r), "actor": quem(r["actor"])}
                 for r in db.execute(
                     "SELECT seq,operation_key,kind,actor,created_at FROM events "
                     "ORDER BY seq DESC LIMIT 100"

@@ -105,12 +105,15 @@ async def test_venda_presencial_sem_marketplace_mantem_linhas_e_somente_a_loja_d
             )
         )
     await db.flush()
-    sql = bling_presencial.SQL.replace("davinci.bling_orders", "bling_orders").replace(
-        "davinci.store_info", "loja_presencial_teste"
+    sql = (
+        bling_presencial.SQL.replace("davinci.bling_orders", "bling_orders")
+        .replace("davinci.store_info", "loja_presencial_teste")
+        .replace("davinci.equipes", "equipes")
     )
     result = (await db.execute(text(sql))).scalar_one()
-    assert [(r["number"], r["name"], r["sales_team"]) for r in result] == [
-        ("998000", "Loja alterada", 103)
+    # M-939: o número da equipe vem do cadastro (davinci.equipes), na mesma leitura.
+    assert [(r["number"], r["name"], r["sales_team"], r["equipe_numero"]) for r in result] == [
+        ("998000", "Loja alterada", 103, "3")
     ]
     assert [(i["sku"], i["name"], i["quantity"]) for i in result[0]["items"]] == [
         ("repetido", "Linha 0", "1"),
@@ -167,8 +170,10 @@ async def test_m831_a_copia_e_a_venda_presencial_alcancam_180_dias_e_nao_mais(db
         "M831-179",
         "M831-30",
     ]
-    sql = bling_presencial.SQL.replace("davinci.bling_orders", "bling_orders").replace(
-        "davinci.store_info", "loja_presencial_m831"
+    sql = (
+        bling_presencial.SQL.replace("davinci.bling_orders", "bling_orders")
+        .replace("davinci.store_info", "loja_presencial_m831")
+        .replace("davinci.equipes", "equipes")
     )
     presencial = (await db.execute(text(sql))).scalar_one()
     assert sorted(r["number"] for r in presencial) == ["832000", "832001", "832002", "832003"]

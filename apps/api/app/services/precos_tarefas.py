@@ -44,7 +44,7 @@ from sqlalchemy import and_, delete, exists, func, not_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.deps.team_scope import numero_da_equipe
+from app.deps.team_scope import nome_da_equipe, numero_da_equipe
 from app.models import (
     Alert,
     AlertType,
@@ -86,6 +86,7 @@ from app.schemas.pricing_tarefas import (
     CentroDaTarefaOut,
     ContaDaTarefaOut,
     EquipeDaCobranca,
+    EquipeDoResumoOut,
     MarcaDaTarefaOut,
     PlataformaOpcao,
     ResumoOut,
@@ -93,6 +94,7 @@ from app.schemas.pricing_tarefas import (
     TarefasOpcoesOut,
     UsuarioDaCobrancaOut,
 )
+from app.services.equipes import equipe_de_vendas, equipes_do_cadastro
 from app.services.store_departments import (
     ler_plataformas_da_vendas,
     nome_na_vendas,
@@ -200,6 +202,13 @@ def rotulo_equipes(numeros: Iterable[int] | None) -> str | None:
     """[1] → "1"; [1, 2] → "1 / 2"; vazio → None (a tela escreve "—")."""
     lista = sorted(set(numeros or ()))
     return " / ".join(str(n) for n in lista) or None
+
+
+def nome_da_equipe_do_numero(numero: int) -> str | None:
+    """1 → o Nome da equipe no cadastro (a última leitura: quem responde lê antes). Número fora do
+    cadastro (equipe excluída) → None: nunca o "Equipe N" de reserva de `nome_da_equipe`."""
+    codigo = equipe_de_vendas(numero)
+    return nome_da_equipe(codigo) if codigo is not None else None
 
 
 async def equipes_das_contas(
@@ -472,9 +481,14 @@ def usuarios_por_equipe(usuarios: Sequence[User]) -> dict[int, list[User]]:
 
 
 def equipes_da_cobranca(usuarios: Sequence[User]) -> list[EquipeDaCobranca]:
-    """O rodapé do menu Cobrança: os nomes de `usuarios_por_equipe`."""
+    """O rodapé do menu Cobrança: os nomes de `usuarios_por_equipe` e o Nome de cada equipe no
+    cadastro (M-932; a última leitura: `opcoes` lê antes)."""
     return [
-        EquipeDaCobranca(equipe=n, nomes=[nome_do_usuario(u) or "" for u in lista])
+        EquipeDaCobranca(
+            equipe=n,
+            nome=nome_da_equipe_do_numero(n),
+            nomes=[nome_do_usuario(u) or "" for u in lista],
+        )
         for n, lista in usuarios_por_equipe(usuarios).items()
     ]
 
@@ -1230,6 +1244,7 @@ async def opcoes(
     centro, a união das contas deles (`contas_dos_centros`), cada uma com o seu centro."""
     lista = [centros] if isinstance(centros, UUID) else list(centros)
     await ler_plataformas_da_vendas(session)  # M-769: os nomes do cadastro, lidos uma vez
+    await equipes_do_cadastro(session)  # M-932: e os das equipes (o rodapé da Cobrança)
     contas = await contas_dos_centros(session, lista)
     plataformas = sorted({c.plataforma for c in contas}, key=lambda v: rotulo_plataforma(v).lower())
     usuarios = await usuarios_com_threema(session) if com_usuarios else []
@@ -1256,6 +1271,7 @@ async def equipes_que_ve(session: AsyncSession, user: User) -> set[int] | None:
         return None
     if (await _escopo_precos(session, user)).unrestricted:
         return None
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     return _equipes_do_usuario(user)
 
 
@@ -1366,6 +1382,8 @@ def ordem_do_resumo() -> list:
 
 
 def resumo_out(linha: PricingTarefaResumo) -> ResumoOut:
+    """A linha para a tela. O Nome das equipes é o da última leitura do cadastro: quem chama lê
+    antes (`equipes_do_cadastro`, M-928); o gravado na linha são só os números."""
     return ResumoOut(
         id=linha.id,
         lote_id=linha.lote_id,
@@ -1374,6 +1392,10 @@ def resumo_out(linha: PricingTarefaResumo) -> ResumoOut:
         plataforma=linha.plataforma,
         conta=linha.conta,
         equipe=rotulo_equipes(linha.equipes),
+        equipes=[
+            EquipeDoResumoOut(numero=n, nome=nome_da_equipe_do_numero(n))
+            for n in sorted(set(linha.equipes or ()))
+        ],
         tarefa=linha.tarefa,
         executada_em=linha.executada_em,
         modo=linha.modo,

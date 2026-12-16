@@ -199,7 +199,7 @@ type Opcoes = {
   plataformas: { valor: string; rotulo: string }[]
   contas: ContaDaTarefa[]
   usuarios: Usuario[]
-  equipes: { equipe: number; nomes: string[] }[]
+  equipes: { equipe: number; nome?: string | null; nomes: string[] }[]
   // M-722 (só na Marketing): as marcas ativas A–Z e as redes sociais (código e nome).
   marcas?: MarcaDaTarefa[]
   redes?: { valor: string; rotulo: string }[]
@@ -1210,12 +1210,15 @@ function notaContas(plataformas: string[]): string {
 }
 
 // Rodapé do menu Cobrança: as equipes de verdade (commercial_team dos usuários
-// ativos com Threema), em ordem numérica.
+// ativos com Threema), em A–Z pelo Nome de Cadastros › Venda › Equipe (M-933), com o
+// número pelo valor (Equipe 2 antes de Equipe 10); sem nome no cadastro, "—", no fim.
 const rodapeCobranca = computed(() => {
   const partes = (opcoes.value?.equipes ?? [])
     .slice()
-    .sort((a, b) => a.equipe - b.equipe)
-    .map((e) => `equipe ${e.equipe}: ${e.nomes.join(', ')}`)
+    .sort((a, b) => Number(!a.nome) - Number(!b.nome)
+      || (a.nome || '').localeCompare(b.nome || '', 'pt-BR', { numeric: true, sensitivity: 'base' })
+      || a.equipe - b.equipe)
+    .map((e) => `${e.nome || '—'}: ${e.nomes.join(', ')}`)
   return 'Pelo Threema vai uma cobrança dividida por equipe. "Equipes": cada equipe recebe a sua parte'
     + (partes.length ? ` (${partes.join('; ')})` : '')
     + '.'

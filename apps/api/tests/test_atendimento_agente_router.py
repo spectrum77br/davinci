@@ -995,12 +995,12 @@ async def test_lista_de_fatos_com_filtros_contagem_e_escopo(client, db, make_use
             user_id=leitor.id,
             platform="shopee",
             account_name="loja-a",
-            sales_team=7,
+            sales_team=101,
             integration_id=integ_a.id,
         )
     )
     membro = await make_user(permissions=PODE_TUDO)
-    membro.sales_teams = [7]
+    membro.sales_teams = [101]
     await db.commit()
     auth_as(membro)
     vistos = textos(await client.get(f"{URL}/fatos"))

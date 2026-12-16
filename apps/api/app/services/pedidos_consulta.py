@@ -56,6 +56,7 @@ from app.config import get_settings
 from app.deps.team_scope import numero_da_equipe
 from app.models import BlingOrder, User, UserRole
 from app.services import acesso_colunas, erp_acesso
+from app.services.equipes import equipes_do_cadastro
 from app.services.sku_tags import z_do_centro
 
 logger = structlog.get_logger(__name__)
@@ -200,6 +201,7 @@ async def cerca(session: AsyncSession, user: User) -> dict[str, Any] | None:
     from app.routers.estoque import _tags_pedidos
 
     tags = _tags_pedidos(user, None)  # 403 no_stock_tag para quem não tem tag nem é o gerente
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     equipes = _equipes(user)
     situacoes = situacoes_da_pessoa(user)
     if tags is None and equipes is None and situacoes is None:

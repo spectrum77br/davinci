@@ -783,7 +783,13 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         } <= nomes
         assert "ck_atendimento_canais_integracao_ou_robo" not in nomes
         assert da_migration["colunas"] == do_model["colunas"]
-        assert da_migration["constraints"] == do_model["constraints"]
+        # A chave da equipe da resposta pronta é da 0659 (M-921), conferida contra o model em
+        # test_equipes_chaves_m921.py; aqui as migrations param antes dela.
+        da_0659 = "fk_atendimento_modelos_equipe_equipes"
+        assert da_0659 in {c[1] for c in do_model["constraints"]}
+        assert da_migration["constraints"] == [
+            c for c in do_model["constraints"] if c[1] != da_0659
+        ]
         assert da_migration["indices"] == do_model["indices"]
         # Os dois parciais, com o predicado certo.
         defs = {nome: d for _, nome, d in da_migration["indices"]}

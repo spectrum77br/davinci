@@ -122,7 +122,7 @@ function ajudaFaturamento(admin: boolean) {
           { termo: 'Faturamento', texto: 'soma do total dos pedidos, como está no Bling. É o valor bruto: não desconta comissão nem reembolso.' },
           { termo: 'Ticket médio', texto: 'faturamento ÷ pedidos.' },
           { termo: 'Pendências', cartao: true, texto: 'quantos cartões vermelhos a conta tem na tela Vendas (Celular, Eletro e Mala).' },
-          { termo: 'Investimento', texto: 'afiliados + Ads, do Marketing, na conta no período. Shopee: as semanas fechadas da Conferência (a semana que cruza o período entra pelos dias; a semana atual entra quando fechar). Mercado Livre: o Ads de cada dia. Passe o mouse para ver as duas partes. "—" quer dizer sem dado.' },
+          { termo: 'Investimento', texto: 'afiliados + Ads, do Marketing, na conta no período. Shopee: as semanas fechadas da aba Ads (a semana que cruza o período entra pelos dias; a semana atual entra quando fechar). Mercado Livre: o Ads de cada dia. Passe o mouse para ver as duas partes. "—" quer dizer sem dado.' },
           { termo: '% Investimento', texto: 'investimento ÷ faturamento da conta. Na linha Total, a soma dos investimentos ÷ o faturamento total.' },
           ...(admin
             ? [{ termo: 'Margem (só ADM)', texto: 'resultado das vendas no período, da Conciliação: (sobrou de todos os pedidos − Ads) ÷ custo dos produtos. Pedido ainda não pago entra pelo valor previsto; pedido sem valor de venda fica fora até a plataforma calcular a venda. Só o Ads é descontado: os afiliados já saem do valor de cada pedido. Negativa em vermelho. "—" quer dizer conta fora da Conciliação, sem pedido no período (fica fora do Total, com o Ads dela) ou período que começa antes do início dela (24/10/2026). Passe o mouse para ver a conta.' }]
@@ -327,12 +327,6 @@ function platformLabel(value: string | null): string {
   const platform = value === 'mercadolivre' ? 'ml' : value
   return MARKETPLACE_LABELS[platform as Marketplace] ?? value
 }
-// Só o número da equipe, como na aba Contas: 101/102/103 → 1/2/3.
-const NUMERO_DA_EQUIPE: Record<number, string> = { 101: '1', 102: '2', 103: '3' }
-function numeroEquipe(n: number | null | undefined): string {
-  if (n == null) return '—'
-  return NUMERO_DA_EQUIPE[n] ?? String(n)
-}
 function chaveConta(r: FaturamentoLinha): string {
   return (r.loja ?? '').trim().toLocaleLowerCase('pt-BR')
 }
@@ -374,10 +368,16 @@ const contaOptionsBuscadas = computed(() => {
   const q = buscaContas.value.trim().toLocaleLowerCase('pt-BR')
   return q ? contaOptions.value.filter((o) => o.value.includes(q)) : contaOptions.value
 })
-// Só as equipes que o servidor deixa esta pessoa ver (a regra de sempre).
-const equipeOptions = computed(() => [...(respostaDasOpcoes.value?.teams ?? [])]
-  .sort((a, b) => a - b)
-  .map((n) => ({ value: String(n), label: numeroEquipe(n) })))
+// M-934 (15/12/2026): o Nome da equipe que o servidor manda (Cadastros › Venda › Equipe), como na aba
+// Contas. Sem equipe ou código que não veio na lista: "—", nunca o código cru.
+function nomeDaEquipe(codigo: number | null | undefined): string {
+  return respostaDasOpcoes.value?.equipes?.find((e) => e.numero === codigo)?.nome || '—'
+}
+// Só as equipes que o servidor deixa esta pessoa ver (a regra de sempre), em A–Z com o número pelo
+// valor (Equipe 2 antes de Equipe 10).
+const equipeOptions = computed(() => (respostaDasOpcoes.value?.teams ?? [])
+  .map((n) => ({ value: String(n), label: nomeDaEquipe(n) }))
+  .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR', { numeric: true, sensitivity: 'base' })))
 
 function rotuloParcial(nome: string, opcoes: { value: string }[], desmarcadas: Set<string>): string {
   const marcadas = opcoes.filter((o) => !desmarcadas.has(o.value)).length
@@ -580,7 +580,7 @@ const tituloMargemTotal = computed(() => {
   if (!t.margem) return [fora, semPedido].filter(Boolean).join('\n') || 'Nenhuma conta filtrada está na Conciliação.'
   const linhas = contaMargem(t.margem)
   if (!t.margem.ads_com_dado) linhas.push('Conta sem dado de Ads no Marketing entra com R$ 0,00.')
-  if (t.margem.ads_ate) linhas.push('Alguma conta só tem o Ads das semanas fechadas da Conferência (a semana atual entra quando fechar).')
+  if (t.margem.ads_ate) linhas.push('Alguma conta só tem o Ads das semanas fechadas da aba Ads (a semana atual entra quando fechar).')
   if (fora) linhas.push(fora)
   if (semPedido) linhas.push(semPedido)
   return linhas.join('\n')
@@ -603,7 +603,7 @@ const tituloInvestimentoTotal = computed(() => {
   if (t.investimento == null) return 'Sem dado de afiliados nem de Ads no Marketing nas contas filtradas.'
   const linhas = [partesInvestimento(t.afiliados, t.ads)]
   if (t.parcial) linhas.push('Alguma conta só tem dado depois do início do período.')
-  if (t.ate) linhas.push('Alguma conta só tem as semanas fechadas da Conferência (a semana atual entra quando fechar).')
+  if (t.ate) linhas.push('Alguma conta só tem as semanas fechadas da aba Ads (a semana atual entra quando fechar).')
   return linhas.join('\n')
 })
 function tituloPendencias(p: number | null): string {
@@ -776,7 +776,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-      <!-- Equipes ▾: só o número (1, 2, 3, como na aba Contas) das equipes que o servidor deixa ver. -->
+      <!-- Equipes ▾: o nome (como na aba Contas) das equipes que o servidor deixa ver. -->
       <PopoverRoot>
         <PopoverTrigger as-child>
           <button type="button" class="btn btn-sm h-7 py-0" data-filtro="equipes" title="Escolher as equipes">
@@ -850,7 +850,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
           <tr>
             <th class="text-left px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[140px]">Conta</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[100px]">Plataforma</th>
-            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-16" title="A equipe de vendas da conta (1, 2 ou 3), como na aba Contas.">Equipe</th>
+            <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px]" title="A equipe de vendas da conta, como na aba Contas.">Equipe</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]">Tipo</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] w-20">Pedidos</th>
             <th class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[120px]">Faturamento</th>
@@ -877,7 +877,7 @@ const colunas = computed(() => (isAdmin.value ? 11 : 10))
           <tr v-for="r in linhasFiltradas" :key="r.store_id" class="h-[33px]" data-linha-faturamento>
             <td class="px-2 py-1 text-xs text-left">{{ r.loja || '—' }}</td>
             <td class="px-2 py-1 text-xs text-center">{{ platformLabel(r.tipo) }}</td>
-            <td class="px-2 py-1 text-xs text-center tabular-nums">{{ numeroEquipe(r.equipe) }}</td>
+            <td class="px-2 py-1 text-xs text-center whitespace-nowrap">{{ nomeDaEquipe(r.equipe) }}</td>
             <td class="px-2 py-1 text-xs text-center">
               <div v-if="r.departments?.length" class="flex flex-wrap justify-center gap-1">
                 <span

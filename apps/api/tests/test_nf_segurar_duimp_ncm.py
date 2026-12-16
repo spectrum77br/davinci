@@ -225,7 +225,7 @@ async def cena(db: AsyncSession, admin: User):
             ),
             StoreInfo(
                 user_id=admin.id, platform="ml", account_name="fiore", bling_store_id=ML,
-                nf_faturador_id=fat.id, integration_id=integ.id, sales_team=1,
+                nf_faturador_id=fat.id, integration_id=integ.id, sales_team=101,
             ),
         ]
     )  # fmt: skip
@@ -647,7 +647,7 @@ async def test_robo_sino_um_por_pedido_produto_e_falta_de_todo_o_painel_ml_tambe
     assert (ml.severity.value, ml.escopo, ml.equipe, ml.plataforma, ml.conta) == (
         "warning",
         "equipe",
-        1,
+        101,
         "ml",
         "fiore",
     )

@@ -190,18 +190,18 @@ async def test_manual_types_require_valid_root_and_cannot_be_written_via_raw_pat
 async def test_manual_type_edits_respect_permissions_and_store_team_scope(
     client, db, manual_editor, make_user, auth_as,
 ):
-    store_id = await _create_store(client, "site", sales_team=1)
+    store_id = await _create_store(client, "site", sales_team=101)
     for permissions, teams in (
-        ({"lojas_info": {"view": True}}, [1]),
-        (EDIT_PERMISSION, [2]),
-        (EDIT_PERMISSION, [1]),
+        ({"lojas_info": {"view": True}}, [101]),
+        (EDIT_PERMISSION, [102]),
+        (EDIT_PERMISSION, [101]),
     ):
         user = await make_user(permissions=permissions)
         user.sales_teams = teams
         await db.commit()
         auth_as(user)
         listed = (await client.get("/api/pricing/store-info")).json()
-        assert (store_id in {row["id"] for row in listed}) == (teams == [1])
+        assert (store_id in {row["id"] for row in listed}) == (teams == [101])
         response = await client.post(f"/api/pricing/store-info/{store_id}/department", json={
             "department": "mala",
         })

@@ -64,7 +64,7 @@ function fake(){
   if(p==='/api/produto-cadastros/listas')return reply(200,{categorias:['Celular','Celular Kit'],tags_envio:['.ci','.pi']});
   if(p==='/api/estoque/movimentacao')return reply(200,{data:[],periodo:{de:params.de,ate:params.ate},tags_envio:[]});
   if(p==='/api/estoque-anuncios/catalogo')return f.catalogo===200?reply(200,{products:CATALOGO}):reply(503,{detail:{code:'estoque_indisponivel'}});
-  if(p==='/api/estoque-anuncios/lista')return reply(200,{rows:f.rows,total:f.rows.length,fora_da_lista:0,offset:0,limit:100,plataformas:[{id:'shopee',nome:'Shopee'}],contas:CONTAS,equipes:['2'],contas_visiveis:CONTAS.map(c=>c.integration_id),copia:{captured_at:f.captured,aviso:null}});
+  if(p==='/api/estoque-anuncios/lista')return reply(200,{rows:f.rows,total:f.rows.length,fora_da_lista:0,offset:0,limit:100,plataformas:[{id:'shopee',nome:'Shopee'}],contas:CONTAS,equipes:['2'],equipes_cadastro:f.equipes,contas_visiveis:CONTAS.map(c=>c.integration_id),copia:{captured_at:f.captured,aviso:null}});
   if(p==='/api/estoque-anuncios/produtos')return reply(200,{itens:[{id:'p-kit',sku:'dg088.ci+a001.ci',nome:'Kit DG088 + A001'}],mostrando:1,total:1,sugestao:null,busca_inicial:'dg088',motivo:null});
   // Como o ERP responde (listings.produto_anuncio): as colunas de plataforma (o cadastro Plataforma, A–Z) e o cadastro.
   if(p==='/api/estoque-anuncios/produto-anuncio')return reply(200,{plataformas:[['aliexpress','AliExpress'],['amazon','Amazon'],['carrefour','Carrefour'],['magalu','Magalu'],['ml','ML'],['netshoes','Netshoes'],['shein','Shein'],['shopee','Shopee'],['site','Site'],['temu','Temu'],['tiktok','TikTok']].map(([id,nome])=>({id,nome})),plataformas_cadastro:[{codigo:'ml',nome:'ML',ordem:1},{codigo:'shopee',nome:'Shopee',ordem:2}],rows:[{base:'dg088',nome:'Celular DG088 Preto',categoria:'Celular',lotes:['dg088.ci','dg088.pi'],estoque:14,contas:{'i-sh-barbosa':{numero:14,anuncios:1}}}],contas:CONTAS,copia:{captured_at:f.captured,aviso:null}});
@@ -132,6 +132,17 @@ test('quem vende: as abas Anúncios e Produto x Anúncio com as de hoje (M-795: 
  assert.equal(e.text('9001','Estoque produto'),'14');
  assert.equal(e.t.linhas()[0].estoque_produto,14);
  assert.equal(e.t.nome('dg088.ci'),'Celular DG088 Preto');
+});
+
+test('M-941: quem só vê as equipes dele vê o nome da equipe dele no filtro, e o pedido leva o número',async()=>{
+ const e=await setup(null,f=>{f.equipes=[{id:'1',nome:'Londres'},{id:'2',nome:'Lisboa'}];}),{d}=e;await e.aba('listings');
+ d.querySelector('[data-lst-menu=equipe]').click();
+ const caixa=[...d.querySelectorAll('[data-lst-menu-box] label')].map(l=>l.textContent.trim());
+ assert.deepEqual(caixa,['Lisboa'],'só a equipe dele, nunca as outras do cadastro');
+ assert.equal(d.querySelector('[data-lst-menu-box] [data-lst-option]').value,'2');
+ // Sem o cadastro na resposta, a reserva.
+ const r=await setup();await r.aba('listings');r.d.querySelector('[data-lst-menu=equipe]').click();
+ assert.deepEqual([...r.d.querySelectorAll('[data-lst-menu-box] label')].map(l=>l.textContent.trim()),['Equipe 2']);
 });
 
 test('quem vende vincula pela aba: o menu lê os produtos pelo DaVinci e grava na rota de sempre',async()=>{

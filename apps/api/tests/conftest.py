@@ -99,6 +99,7 @@ from app.security.senha_extra import (  # noqa: E402
     require_empresas_unlock,
     require_nfse_unlock,
 )
+from app.services import equipes as equipes_svc  # noqa: E402
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
@@ -658,7 +659,8 @@ _CLEANUP_TABLES = (
     "pricing_products",
     "pricing_accounts",
     # 0607 (M-727): as contas do Financeiro apontam para o centro de custo e para o cadastro
-    # Financeiro (RESTRICT): saem antes dos dois; o cadastro (0606, M-726) logo depois.
+    # Financeiro (RESTRICT): saem antes dos dois; o cadastro (0606, M-726) sai no fim, depois das
+    # equipes.
     # 0615 (M-748): os reembolsos apontam para a conta (SET NULL), o tipo e o centro de custo
     # (RESTRICT): saem antes dos três. A virada (uma linha) junto.
     "reembolsos",
@@ -666,7 +668,6 @@ _CLEANUP_TABLES = (
     # 0647 (M-870): o que a Conferência pagou aponta para a conta (SET NULL).
     "conferencia_pagamentos",
     "financeiro_contas",
-    "financeiro_agentes",
     # 0614 (M-746): os tipos de reembolso (Cadastros › Pedidos › Reembolso); o teste põe os dele.
     "reembolso_tipos",
     # 0617 (M-756): o cadastro de Plataforma (cada teste põe o dele; vazio = a reserva).
@@ -784,6 +785,11 @@ _CLEANUP_TABLES = (
     "user_settings",
     "gerente_agentes",  # 0654: FK -> users (SET NULL, não some sozinha)
     "users",
+    # 0658 (M-916): as equipes, depois de quem aponta para elas; o `_wipe` grava de novo as 3.
+    "equipes",
+    # 0606 (M-726): o cadastro Financeiro. Desde a 0661 (M-946) a equipe aponta para o Fornecedor
+    # (RESTRICT): sai depois das equipes.
+    "financeiro_agentes",
 )
 
 
@@ -792,7 +798,19 @@ async def _wipe(db: AsyncSession) -> None:
     await db.execute(text("SELECT set_config('davinci.garantia_expurgo', 'sim', true)"))
     for tbl in _CLEANUP_TABLES:
         await db.execute(text(f"DELETE FROM {tbl}"))  # noqa: S608
+    # As 3 equipes de hoje, como a 0658 deixa a produção: a próxima é a 104/4.
+    await db.execute(
+        text(
+            "INSERT INTO equipes (id, numero, nome) VALUES "
+            "(101, 1, 'Equipe 1'), (102, 2, 'Equipe 2'), (103, 3, 'Equipe 3')"
+        )
+    )
+    await db.execute(text("SELECT setval('equipes_numero_seq', 3)"))
     await db.commit()
+    # A lista que este processo guarda volta à das três (M-917), no lugar: quem importou
+    # `NOMES_EQUIPES` pelo nome continua com o mesmo objeto.
+    equipes_svc._ultima = None
+    equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -822,6 +840,19 @@ async def _make_user(
     await db.commit()
     await db.refresh(u)
     return u
+
+
+@pytest_asyncio.fixture
+async def equipe_4(db: AsyncSession) -> int:
+    """Uma equipe NOVA no cadastro, a 104/4 "Equipe 4" (as três de hoje já vêm do `_wipe`), sem
+    nenhuma leitura guardada: só quem lê o cadastro a conhece."""
+    from app.services import equipes as _equipes
+
+    await db.execute(text("INSERT INTO equipes (id, numero, nome) VALUES (104, 4, 'Equipe 4')"))
+    await db.execute(text("SELECT setval('equipes_numero_seq', 4)"))
+    await db.commit()
+    _equipes._ultima = None
+    return 104
 
 
 @pytest.fixture

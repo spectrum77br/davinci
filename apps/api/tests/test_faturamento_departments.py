@@ -51,16 +51,16 @@ async def department_roster(db, make_user):
     # a comercial (1/2) fica de ruído, não decide nada no Faturamento.
     # Mesmos nomes em plataformas diferentes não misturam tipos.
     plan = (
-        ("legacy_ml", "ml", "kfa", 11, 1, None),
-        ("kfa2", "mercadolivre", "kfa2", 22, 1, None),
-        ("shopee", "shopee", "kfa", 11, 2, None),
-        ("explicit_fk", "mercadolivre", "Outro nome", 22, 2, None),
-        ("site", "site", "kfa", 11, 1, ["mala"]),
-        ("carrefour", "carrefour", "kfa", 22, 1, None),
-        ("netshoes", "netshoes", "kfa", 11, 2, None),
-        ("child_only", "amazon", "Só subtipo", 22, 2, None),
-        ("zero", "amazon", "Sem vendas", 11, 1, None),
-        ("untyped", "magalu", "Sem tipo", 22, 2, None),
+        ("legacy_ml", "ml", "kfa", 101, 1, None),
+        ("kfa2", "mercadolivre", "kfa2", 102, 1, None),
+        ("shopee", "shopee", "kfa", 101, 2, None),
+        ("explicit_fk", "mercadolivre", "Outro nome", 102, 2, None),
+        ("site", "site", "kfa", 101, 1, ["mala"]),
+        ("carrefour", "carrefour", "kfa", 102, 1, None),
+        ("netshoes", "netshoes", "kfa", 101, 2, None),
+        ("child_only", "amazon", "Só subtipo", 102, 2, None),
+        ("zero", "amazon", "Sem vendas", 101, 1, None),
+        ("untyped", "magalu", "Sem tipo", 102, 2, None),
     )
     stores = {}
     for index, (key, platform, name, sales_team, team, manual) in enumerate(plan, start=1001):
@@ -335,21 +335,21 @@ async def test_admin_department_and_sales_team_filters_intersect(
     auth_as(department_roster["owner"])
     stores = department_roster["stores"]
     await _seed_revenue(db, stores)
-    body = await _revenue(client, department="celular", team=22)
+    body = await _revenue(client, department="celular", team=102)
     # Com equipe, o órfão fica de fora (não tem equipe).
     assert {row["store_id"] for row in body["itens"]} == _ids(
         stores, "kfa2", "carrefour", "child_only"
     )
     assert body["total_faturamento"] == 175
     assert body["total_pedidos"] == 3
-    assert body["teams"] == [11, 22]
-    # Equipe sem nome cadastrado aparece como "Equipe N".
+    assert body["teams"] == [101, 102]
+    # O nome é o do cadastro de equipes (M-917).
     assert body["equipes"] == [
-        {"numero": 11, "nome": "Equipe 11"},
-        {"numero": 22, "nome": "Equipe 22"},
+        {"numero": 101, "nome": "Equipe 1"},
+        {"numero": 102, "nome": "Equipe 2"},
     ]
-    assert body["team"] == 22
-    body = await _revenue(client, department="mala", team=11)
+    assert body["team"] == 102
+    body = await _revenue(client, department="mala", team=101)
     assert {row["store_id"] for row in body["itens"]} == _ids(
         stores, "legacy_ml", "shopee", "site"
     )
@@ -390,7 +390,7 @@ async def test_admin_department_filter_accepts_only_product_departments(
     assert response.json()["detail"]["code"] == "invalid_department"
 
 
-@pytest.mark.parametrize("teams", ([11], None))
+@pytest.mark.parametrize("teams", ([101], None))
 async def test_revenue_viewer_sees_types_without_store_permission_but_cannot_filter_them(
     db, client, make_user, auth_as, department_roster, teams,
 ):
@@ -411,17 +411,17 @@ async def test_revenue_viewer_sees_types_without_store_permission_but_cannot_fil
         assert body["total_faturamento"] == 825.25
         assert body["total_pedidos"] == 4
         # Uma equipe só: o filtro não tem o que escolher (a tela esconde).
-        assert body["teams"] == [11]
-        assert (await _revenue(client, team=11))["itens"] == body["itens"]
-        response = await client.get("/api/faturamento", params={**PERIOD, "team": 22})
+        assert body["teams"] == [101]
+        assert (await _revenue(client, team=101))["itens"] == body["itens"]
+        response = await client.get("/api/faturamento", params={**PERIOD, "team": 102})
         assert response.status_code == 403, response.text
         assert response.json()["detail"]["code"] == "team_not_allowed"
     else:
         assert "orphan-99" in reported
         assert body["total_faturamento"] == 1190.25
         # Sem equipe vê tudo e pode afunilar; com filtro o órfão fica de fora.
-        assert body["teams"] == [11, 22]
-        body = await _revenue(client, team=22)
+        assert body["teams"] == [101, 102]
+        body = await _revenue(client, team=102)
         assert {row["store_id"] for row in body["itens"]} == _ids(
             stores, "kfa2", "explicit_fk", "carrefour", "child_only", "untyped"
         )

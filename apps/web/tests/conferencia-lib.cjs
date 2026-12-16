@@ -577,6 +577,8 @@ assert.equal(L.coletaTerminou('ok'), true)
 assert.equal(L.coletaTerminou('expirada'), true)
 assert.equal(L.rotuloStatusExecucao('pronto'), 'pronto')
 assert.equal(L.ERROS_CONFERENCIA.conferencia_em_andamento.includes('coletando'), true)
+// M-914 (15/12/2026): a aba se chama Ads; o aviso do link vencido manda para ela.
+assert.equal(L.ERROS_CONFERENCIA.conferencia_link_invalido, 'Link do Excel vencido ou inválido — baixe pela aba Ads no DaVinci.')
 
 // ---------------------------------------------------------------- 04/12/2026: Conferência na Tabela de Preços
 // Por departamento (só a coluna dele, sem o Geral).

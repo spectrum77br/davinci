@@ -358,7 +358,7 @@ function fake(opts={}){
    // `ordem` (08/12/2026, o clique no cabeçalho): o servidor ordena; aqui, qualquer ordem que não a de fábrica vem ao contrário.
    if(body.ordem&&body.ordem!=='data_desc')items=[...items].reverse();
    const quantos=f.quantos?.(body);
-   return reply(200,{items,total:quantos!==undefined?quantos:body.q==='nada'?0:so||fora||enviados?items.length:f.total,offset:body.offset,limit:body.limit,...(f.contagens?{contagens:contagensDe(f,body)}:{}),...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes||OPCOES,plataformas_cadastro:f.plataformas});
+   return reply(200,{items,total:quantos!==undefined?quantos:body.q==='nada'?0:so||fora||enviados?items.length:f.total,offset:body.offset,limit:body.limit,...(f.contagens?{contagens:contagensDe(f,body)}:{}),...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes||OPCOES,plataformas_cadastro:f.plataformas,equipes_cadastro:f.equipes});
   }
   if(u.pathname==='/api/erp-local/store-sales/excel')return f.excelResp?reply(...f.excelResp):reply(200,{}, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   if(u.pathname==='/api/erp-local/store-sales/labels')return f.labelResp?reply(...f.labelResp):reply(200,{},{'X-Labels-Missing':'0'});

@@ -460,7 +460,7 @@ async def equipe(db: AsyncSession, cena, make_user):
             user_id=admin.id,
             platform="ml",
             account_name="loja7",
-            sales_team=7,
+            sales_team=101,
             integration_id=loja7.id,
             bling_store_id="77",
         )
@@ -503,7 +503,7 @@ async def equipe(db: AsyncSession, cena, make_user):
     )
     await db.commit()
     membro = await make_user(permissions={"logistica": {"view": True, "edit": True}})
-    membro.sales_teams = [7]
+    membro.sales_teams = [101]
     await db.commit()
     return {"loja7": loja7.id, "membro": membro}
 

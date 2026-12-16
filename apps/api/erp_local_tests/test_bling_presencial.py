@@ -10,11 +10,12 @@ from app.erp_local import bling_presencial, store_sales_excel, store_sales_resum
 from app.erp_local.core import ERPError
 
 
-def order(number, items, total="0.00"):
+def order(number, items, total="0.00", equipe=3):
     return {
         "number": number,
         "name": "Venda Presencial",
-        "sales_team": 103,
+        "sales_team": 100 + equipe,
+        "equipe_numero": str(equipe),
         "day": "2026-12-09",
         "total": total,
         "situation": "15",

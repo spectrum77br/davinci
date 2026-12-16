@@ -18,7 +18,7 @@ const plataformas = usePlataformas()
 const POR_PAGINA = 100
 
 // As caixas da barra vêm do servidor (só o que a pessoa pode ver).
-const op = ref<OpcoesAlertas>({ equipes: [], plataformas: [], contas: [] })
+const op = ref<OpcoesAlertas>({ equipes: [], nomes_equipes: {}, plataformas: [], contas: [] })
 
 // Cada filtro guarda o que está DESMARCADO: vazio = tudo marcado (o começo).
 const busca = ref('')
@@ -31,11 +31,11 @@ const mostrarLidos = ref(true)
 const pagina = ref(1)
 const erro = ref('')
 
-// Equipe: só o número (101, 102, 103); ADM e Pessoal por extenso.
-function rotuloEquipeFiltro(valor: string): string {
+// Equipe: o Nome do cadastro (M-936, 15/12/2026), pelo código da caixinha; ADM e Pessoal por extenso.
+function rotuloEquipeFiltro(valor: string, nomes: Record<string, string> = {}): string {
   if (valor === 'adm') return 'ADM'
   if (valor === 'pessoal') return 'Pessoal'
-  return valor
+  return nomes[valor] || '—'
 }
 
 // M-778 (11/12/2026): saiu o dicionário fixo (não tinha Netshoes nem Site). O nome que aparece no
@@ -57,11 +57,12 @@ function plataformasEmOrdem(codigos: string[]): string[] {
     .map((x) => x.c)
 }
 
-// A coluna Equipe da tabela: ADM, Pessoal ou o número da equipe da loja.
-function rotuloEquipe(a: Pick<AlertItem, 'escopo' | 'equipe'>): string {
+// A coluna Equipe da tabela: ADM, Pessoal ou o Nome do cadastro da equipe da loja ("—" sem equipe
+// ou com equipe que saiu do cadastro).
+function rotuloEquipe(a: Pick<AlertItem, 'escopo' | 'equipe_nome'>): string {
   if (a.escopo === 'adm') return 'ADM'
   if (a.escopo === 'pessoal') return 'Pessoal'
-  return a.equipe != null ? String(a.equipe) : '—'
+  return a.equipe_nome || '—'
 }
 
 // ADM e Pessoal mostram "—" em Plataforma e Conta.
@@ -247,7 +248,7 @@ await carregar()
           />
         </div>
 
-        <!-- Equipe ▾: ADM, 101, 102, 103, Pessoal — só o que a pessoa pode ver. -->
+        <!-- Equipe ▾: ADM, as equipes (o Nome do cadastro, em A–Z) e Pessoal — só o que a pessoa pode ver. -->
         <PopoverRoot>
           <PopoverTrigger as-child>
             <button type="button" class="btn btn-sm h-7 py-0" data-filtro="equipe" title="Escolher as equipes que a lista mostra">
@@ -271,7 +272,7 @@ await carregar()
                     :data-equipe="v"
                     @change="equipesDesmarcadas = alternar(equipesDesmarcadas, v, ($event.target as HTMLInputElement).checked)"
                   />
-                  {{ rotuloEquipeFiltro(v) }}
+                  {{ rotuloEquipeFiltro(v, op.nomes_equipes) }}
                 </label>
               </div>
             </PopoverContent>

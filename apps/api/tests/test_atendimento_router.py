@@ -941,11 +941,11 @@ async def test_equipe_so_ve_as_proprias_lojas(client, db, make_user, auth_as):
     await _dm(db)
     db.add(
         StoreInfo(user_id=dono.id, platform="shopee", account_name="loja-a",
-                  sales_team=7, integration_id=integ_a.id)
+                  sales_team=101, integration_id=integ_a.id)
     )
     await db.commit()
     membro = await make_user(permissions=PODE_TUDO)
-    membro.sales_teams = [7]
+    membro.sales_teams = [101]
     await db.commit()
     auth_as(membro)
 

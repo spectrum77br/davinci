@@ -88,7 +88,7 @@ const NOMES = [
   // contas, ordem e grupos (Plataforma, Contas e Equipes)
   'PLATFORMS', 'platformLabel', 'ehCatalogo', 'contasPorId', 'contaBase', 'contaParametros', 'nomeColuna', 'tipoDe', 'rotuloTipo',
   'ordemTipo', 'compararContasKit', 'gridAccountsOrdenadas', 'chavePlataforma', 'rotuloPlataforma', 'chaveConta',
-  'equipesPorConta', 'chavesEquipeDaColuna', 'EQUIPES_DO_FILTRO', 'gridEquipeOptions', 'gridAccounts', 'gridPlatformOptions',
+  'equipesPorConta', 'chavesEquipeDaColuna', 'gridEquipeOptions', 'gridAccounts', 'gridPlatformOptions',
   'gridContaOptions', 'alternarFiltro', 'marcarEquipes', 'grupoDaConta', 'agruparContas', 'accountGroups',
   // M-528 (06/12/2026): as contas da tela (com os grupos do Layout; aqui nenhum escondido) e as do Excel
   'POSICAO_FORA', 'contasNaOrdemDoLayout', 'contasNaTela', 'gruposNaTela', 'contasPorGrupo',
@@ -141,6 +141,8 @@ function montar({ contas = CONTAS, kits = KITS_DO_EXEMPLO, semCampo = false, adm
     // M-768: as plataformas vêm do cadastro (dublê com as 11 de hoje).
     ...require('./plataformas-vendas-duble.cjs').vendas(),
     grid: ref(grid), accounts: ref(daAba), isAdmin: ref(admin), department: ref(dept),
+    // M-930: as equipes do cadastro (GET /api/equipes).
+    equipesDoCadastro: ref([1, 2, 3].map((n) => ({ id: 100 + n, numero: n, nome: `Equipe ${n}` }))),
     plataformasDesmarcadas: ref(new Set()), contasDesmarcadas: ref(new Set()), equipesDesmarcadas: ref(new Set()),
     produtosDaBusca: ref(PRODS), cartoes: ref(cartoes),
     estoqueEstado: ref('ok'), vendas7Estado: ref('ok'), vendasEstado: ref('ok'),

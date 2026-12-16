@@ -39,6 +39,7 @@ from app.deps.auth import require_permission
 from app.deps.team_scope import nome_da_equipe, resolve_team_scope
 from app.models import Integration, IntegrationPlatform, User
 from app.security.cipher import decrypt_json
+from app.services.equipes import equipes_do_cadastro
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/nf", tags=["notas_fiscais"])
@@ -148,6 +149,7 @@ async def _list_ml_stores(
 async def _integracoes_da_equipe(session: AsyncSession, user: User) -> set[UUID] | None:
     """Integrações que o chamador pode usar. None = sem cerca de equipe.
     Vazio = equipe sem loja cadastrada: nenhuma loja (nunca "todas")."""
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     scope = await resolve_team_scope(session, user)
     if scope.unrestricted:
         return None

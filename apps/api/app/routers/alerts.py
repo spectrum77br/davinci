@@ -42,6 +42,7 @@ from app.schemas.alerts import (
     UnreadCountOut,
 )
 from app.services import alertas_cerca as cerca
+from app.services.equipes import NOMES_EQUIPES
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"])
 
@@ -103,6 +104,8 @@ def _saida(a: Alert, lido_em, nome_integracao: str | None, mapa: dict[UUID, int]
     equipe = None
     if a.escopo == ESCOPO_EQUIPE:
         equipe = mapa.get(a.integration_id) if a.integration_id else a.equipe
+    # M-935: o Nome da última leitura do cadastro (a de `equipes_das_integracoes`, que fez o
+    # `mapa`). Equipe que não está nele (excluída): sem nome, nunca o "Equipe N" de reserva.
     vencimento = (a.dedupe_key or "").startswith(cerca.PREFIXO_VENCIMENTO)
     return AlertOut(
         id=a.id,
@@ -115,6 +118,7 @@ def _saida(a: Alert, lido_em, nome_integracao: str | None, mapa: dict[UUID, int]
         created_at=a.created_at,
         escopo=a.escopo,
         equipe=equipe,
+        equipe_nome=NOMES_EQUIPES.get(equipe) if equipe is not None else None,
         plataforma=a.plataforma,
         conta=nome_integracao or a.conta,
         integration_id=a.integration_id,
@@ -214,8 +218,10 @@ async def opcoes(
         )
     ).all()
     mapa = await cerca.equipes_das_integracoes(session)
+    equipes = await cerca.opcoes_de_equipe(session, user)
     return AlertOpcoesOut(
-        equipes=await cerca.opcoes_de_equipe(session, user),
+        equipes=equipes,
+        nomes_equipes={str(n): nome for n, nome in NOMES_EQUIPES.items() if str(n) in equipes},
         plataformas=sorted(p for p in plataformas if p),
         contas=[
             AlertOpcaoConta(

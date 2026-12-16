@@ -210,11 +210,11 @@ async def test_leitor_pode_ver_email_vinculado_e_escopo_negado_nao_revela_ids(
             user_id=cena.dono.id,
             platform="shopee",
             account_name="só-shopee",
-            sales_team=7,
+            sales_team=101,
             integration_id=cena.shopee.id,
         )
     )
-    leitor.sales_teams = [7]
+    leitor.sales_teams = [101]
     await db.commit()
     for path in (f"{BASE}/{v['pack'].id}", f"{BASE}/{v['pack'].id}/emails/{ids[0]}"):
         r = await client.get(path)

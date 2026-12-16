@@ -801,8 +801,10 @@ async def test_situacao_lida_na_hora_e_nota_no_pedido_nao_seguram(
 VER_PEDIDOS = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
 
 
-async def _da_equipe(db, make_user, dono, *, nome="israel", equipes=(102,), tags=("mala",)):
-    """Uma pessoa de equipe de venda que lê os pedidos, e a loja do pedido na equipe 102."""
+async def _da_equipe(
+    db, make_user, dono, *, nome="israel", equipes=(102,), tags=("mala",), loja=102
+):
+    """Uma pessoa de equipe de venda que lê os pedidos, e a loja do pedido na equipe `loja`."""
     ja_tem = await db.scalar(
         select(func.count()).select_from(StoreInfo).where(StoreInfo.bling_store_id == str(LOJA))
     )
@@ -813,7 +815,7 @@ async def _da_equipe(db, make_user, dono, *, nome="israel", equipes=(102,), tags
                 platform="ml",
                 account_name="loja-israel",
                 bling_store_id=str(LOJA),
-                sales_team=102,
+                sales_team=loja,
             )
         )
     u = await make_user(
@@ -844,6 +846,56 @@ async def test_a_equipe_de_venda_altera_inclui_e_tira_no_pedido_da_loja_dela(
     assert r.json()["alteracao"]["usuario"] == "israel"
     assert (r.json()["pode_incluir"], r.json()["pode_tirar"]) == (True, True)
     assert len(pedido.puts()) == 1
+
+
+async def test_a_equipe_nova_do_cadastro_altera_como_as_de_antes(
+    client, db, harry, make_user, auth_as, monkeypatch, equipe_4
+):
+    """M-925: "de equipe" é quem tem o código de uma equipe do cadastro. A 104 acabou de ser
+    incluída e ninguém leu o cadastro ainda: o /me, a trava da rota e o botão da ficha do
+    Atendimento leem antes de conferir."""
+    from app.services import equipes as equipes_svc
+    from app.services.atendimento import ficha_pedido
+
+    pedido = await _cenario(db, monkeypatch, harry)
+    nova = await _da_equipe(db, make_user, harry, nome="quarta", equipes=(equipe_4,), loja=equipe_4)
+    solta = await _da_equipe(db, make_user, harry, nome="cairo", equipes=(201, 10001))
+
+    def esquece():  # cada porta é conferida sozinha, sem a leitura da anterior
+        equipes_svc._ultima = None
+
+    esquece()
+    auth_as(nova)
+    assert (await client.get("/api/auth/me")).json()["erp_pedido_produtos"] is True
+    esquece()
+    g = await client.get(f"{URL}/alteracoes")
+    assert g.status_code == 200, g.text
+    assert (g.json()["pode_alterar"], g.json()["pode_incluir"], g.json()["pode_tirar"]) == (
+        True,
+        True,
+        True,
+    )
+    esquece()
+    assert await ficha_pedido._pode_nos_produtos(db, nova, str(NUMERO)) is True
+    esquece()
+    r = await _incluir(client)
+    assert r.status_code == 201, r.text
+    assert r.json()["alteracao"]["usuario"] == "quarta"
+    assert len(pedido.puts()) == 1
+    # 201 e 10001 são códigos soltos de acesso: seguem fora, com o cadastro lido.
+    assert erp_acesso.das_equipes_de_venda(nova) is True
+    assert erp_acesso.das_equipes_de_venda(solta) is False
+    auth_as(solta)
+    assert (await client.get("/api/auth/me")).json()["erp_pedido_produtos"] is False
+    assert await ficha_pedido._pode_nos_produtos(db, solta, str(NUMERO)) is False
+    assert (await client.get(f"{URL}/alteracoes")).status_code == 403
+    # E a equipe que saiu do cadastro deixa de valer na leitura seguinte (antes, a loja dela passa
+    # para outra: o banco não apaga equipe com conta, M-921).
+    await db.execute(text("UPDATE store_info SET sales_team = 102 WHERE sales_team = 104"))
+    await db.execute(text("DELETE FROM equipes WHERE id = 104"))
+    await db.commit()
+    auth_as(nova)
+    assert (await client.get("/api/auth/me")).json()["erp_pedido_produtos"] is False
 
 
 async def test_a_equipe_nao_alcanca_pedido_de_outra_loja_nem_de_outra_tag(

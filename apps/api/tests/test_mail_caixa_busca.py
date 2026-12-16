@@ -205,9 +205,9 @@ async def test_versao_de_acesso_cobre_configuracao_e_equipe_resolvida(
     from app.models.mail_atendimento import MailMailboxSettings
 
     pessoa = await make_user(role=UserRole.USER)
-    pessoa.sales_teams = [1]
-    cena.loja_ml.sales_team = 1
-    cena.loja_oliveira_ml.sales_team = 2
+    pessoa.sales_teams = [101]
+    cena.loja_ml.sales_team = 101
+    cena.loja_oliveira_ml.sales_team = 102
     settings = await db.get(MailMailboxSettings, cena.geral.id)
     settings.leitores = [str(pessoa.id)]
     await db.commit()
@@ -215,7 +215,7 @@ async def test_versao_de_acesso_cobre_configuracao_e_equipe_resolvida(
     assert (await client.get(f"/api/mail/mailboxes/{cena.geral.id}/pastas")).status_code == 403
     antes = await mail_caixa._acesso_versao(db, cena.geral, pessoa)
     # A pessoa continua na mesma equipe; quem muda é uma loja da equipe.
-    cena.loja_oliveira_ml.sales_team = 1
+    cena.loja_oliveira_ml.sales_team = 101
     await db.commit()
     equipe = await mail_caixa._acesso_versao(db, cena.geral, pessoa)
     assert equipe != antes

@@ -185,6 +185,7 @@ from app.services.devolution_stock_return import (
     estorno_pendente,
     status_estoque,
 )
+from app.services.equipes import equipes_do_cadastro
 from app.services.excluir_varios import LIMITE as LIMITE_LOTE
 from app.services.excluir_varios import MOTIVO_FALHA as MOTIVO_FALHA_LOTE
 from app.services.excluir_varios import MOTIVO_LIMITE as MOTIVO_LIMITE_LOTE
@@ -559,6 +560,7 @@ async def _equipes_dos_chamados(session: AsyncSession, ids: list[UUID]) -> dict[
     Sem equipe (loja sem cadastro, conta que não casa): lista vazia."""
     if not ids:
         return {}
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     numeros = (
         await session.execute(
             select(StoreInfo.sales_team)

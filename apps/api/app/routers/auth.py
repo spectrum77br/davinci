@@ -27,6 +27,7 @@ from app.security.password import dummy_verify, verify_password
 from app.services import acesso_colunas, erp_acesso, sistema_mudancas
 from app.services.app_uranyx import acesso as app_uranyx_acesso
 from app.services.atendimento import acesso as atendimento_acesso
+from app.services.equipes import equipes_do_cadastro
 from app.services.rate_limit import RateLimitError, sliding_window_check
 from app.services.turnstile import verify_turnstile
 from app.worker_pool import get_arq_pool
@@ -245,6 +246,9 @@ async def verify_otp(
         if is_owner and user.role != UserRole.ADMIN:
             user.role = UserRole.ADMIN
             user.status = UserStatus.ACTIVE
+            # Administrador vê todas as contas: não entra em equipe (M-945).
+            user.commercial_team = None
+            user.sales_teams = None
         if user.status == UserStatus.SUSPENDED:
             await session.commit()
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "suspended"})
@@ -433,8 +437,9 @@ async def me(
     extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
     # 11/12/2026: as abas Anúncios e Produto x Anúncio do Estoque (`produtos` ver). Vem SEMPRE.
     extra["erp_anuncios"] = erp_acesso.ve_anuncios(user)
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     # 11/12/2026: Alterar, Incluir e Tirar produto no painel do pedido (o administrador com o
-    # Pedidos inteiro e as três equipes de venda). Vem SEMPRE.
+    # Pedidos inteiro e as equipes de venda do cadastro, M-925). Vem SEMPRE.
     extra["erp_pedido_produtos"] = erp_acesso.altera_produtos_do_pedido(user)
     # Sistema › Mudanças (17/11/2026): como o Histórico, a chave só aparece
     # para quem aprova; falha aqui nunca tranca o login.

@@ -68,6 +68,9 @@ async function mount({ admin = true, tags = ['.cd', '.sp'], contas = CONTAS, err
   // M-446: a mensagem da recusa (a lib de verdade).
   const libErros = {}
   new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/apiError.ts'), 'utf8')))(libErros)
+  // M-922: as equipes do cadastro (a lib de verdade; o dublê não responde /api/equipes com a lista: vale a reserva).
+  const libEquipes = {}
+  new Function('exports', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/equipes.ts'), 'utf8')))(libEquipes)
   const pecaDaSelecao = {}
   new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../composables/useSelecaoLote.ts'), 'utf8')))(pecaDaSelecao, require)
   const requireMock = (name) => {
@@ -75,6 +78,7 @@ async function mount({ admin = true, tags = ['.cd', '.sp'], contas = CONTAS, err
     if (name === '~/lib/categorias') return libCategorias
     if (name === '~/lib/importacaoFiltros') return libFiltros
     if (name === '~/lib/apiError') return libErros
+    if (name === '~/lib/equipes') return libEquipes
     if (name === 'reka-ui') return new Proxy({}, { get: (_, nome) => (nome === 'PopoverPortal' ? { render: () => null } : { setup: (_p, { slots }) => () => slots.default?.() }) })
     if (name === '~/lib/menuCelula') return { vMenuCelula: {} }
     if (name === '~/composables/useOrdemColunas') return pecaDaOrdem()

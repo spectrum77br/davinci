@@ -49,7 +49,7 @@ function lib(nome) {
 }
 const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)) }
 
-async function mount({ admin = true } = {}) {
+async function mount({ admin = true, equipes = null, recusa = null } = {}) {
   const banco = structuredClone(ATIVAS)
   const calls = [], avisos = []
   const auth = Vue.reactive({ user: { role: admin ? 'admin' : 'user', status: 'active', permissions: { lojas_info: { view: true } } } })
@@ -59,8 +59,10 @@ async function mount({ admin = true } = {}) {
     useIsAdmin: () => Vue.computed(() => auth.user.role === 'admin'), useAuthStore: () => auth, useCan: () => Vue.computed(() => true),
     useApi: () => ({ api: async (url, options = {}) => {
       if (options.method) calls.push([options.method, url, options.body])
+      if (options.method === 'PATCH' && recusa) throw recusa
       if (options.method === 'PATCH') return structuredClone(Object.assign(banco.find((x) => url.endsWith(`/${x.id}`)), options.body))
       if (url.startsWith('/api/pricing/store-info')) return structuredClone(url.includes('archived=true') ? ARQUIVADAS : banco)
+      if (url === '/api/equipes' && equipes) return typeof equipes === 'function' ? equipes() : structuredClone(equipes)
       return url === '/api/produto-cadastros/listas' ? { tags_envio: ['.sp'] } : []
     } }),
     confirm: (texto) => { avisos.push(texto); return true }, navigator: {}, setTimeout: () => 1,
@@ -227,6 +229,69 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
     await s.commitEdit()
     assert.match(p.avisos[0], /de Sem equipe para Equipe 2/)
     assert.deepEqual(p.calls.splice(0).map((c) => c[2]), [{ commercial_team: 2 }])
+  }
+
+  // ─────────────── M-922 (15/12/2026): a coluna Equipe lê Cadastros › Venda › Equipe (GET /api/equipes)
+  {
+    const QUATRO = [
+      { id: 104, numero: 4, nome: 'Vendas Norte' }, { id: 103, numero: 3, nome: 'Equipe 3' },
+      { id: 101, numero: 1, nome: 'Equipe 1' }, { id: 102, numero: 2, nome: 'Equipe 2' },
+    ]
+    const opcoes = (hh, id) => [...celulas(hh, id)[col('commercial_team')].matchAll(/<option value(?:="(\d+)")?[^>]*>([\s\S]*?)<\/option>/g)].map((m) => [m[1] ?? '', limpa(m[2])])
+    const q = await mount({ equipes: QUATRO })
+    const abrir = async (m, id) => { (await m.celula(id, 'commercial_team')).td.props.onClick(); await tick(); return m.html() }
+    assert.deepEqual(opcoes(await abrir(q, 'ml-b'), 'ml-b'),
+      [['', 'Sem equipe'], ['1', 'Equipe 1'], ['2', 'Equipe 2'], ['3', 'Equipe 3'], ['4', 'Vendas Norte']], '"Sem equipe" e as do cadastro, em A–Z')
+    q.s.editValue = '4'
+    await q.s.commitEdit()
+    assert.match(q.avisos[0], /de Sem equipe para Vendas Norte\? Ela passa a aparecer para a Vendas Norte e sai/)
+    assert.deepEqual(q.calls.splice(0).map((c) => c[2]), [{ commercial_team: 4 }], 'só o número, sem sales_team')
+    let hh = await q.html()
+    assert.equal(texto(hh, 'ml-b', 'commercial_team'), 'Vendas Norte', 'a célula, pelo Nome')
+    assert.match(limpa(hh), /ml-b ML · Vendas Norte/, 'o cartão do celular também')
+    assert.deepEqual(q.s.opcoes.commercial_team.map((o) => o.rotulo), ['Equipe 1', 'Vendas Norte'], 'e o Filtrar')
+    // Número que não está na lista não é gravado.
+    await q.s.startEdit(q.s.items.find((r) => r.id === 'ml-c'), 'commercial_team')
+    q.s.editValue = '5'
+    await q.s.commitEdit()
+    assert.deepEqual([q.calls, q.avisos.length, q.s.editing], [[], 1, null])
+    // Tirar a equipe continua igual.
+    await q.s.startEdit(q.s.items.find((r) => r.id === 'ml-c'), 'commercial_team')
+    q.s.editValue = ''
+    await q.s.commitEdit()
+    assert.match(q.avisos[1], /^Tirar a equipe da conta "ml-c" \(Equipe 1\)\?/)
+    assert.deepEqual(q.calls.splice(0).map((c) => c[2]), [{ commercial_team: null }])
+
+    // Quem não é administrador vê o Nome e não edita.
+    const leitor = await mount({ admin: false, equipes: [{ id: 101, numero: 1, nome: 'Vendas Sul' }] })
+    assert.equal(texto(await leitor.html(), 'ml-a', 'commercial_team'), 'Vendas Sul')
+    assert.doesNotMatch(await abrir(leitor, 'ml-a'), /<select[^>]*aria-label="Equipe da conta"/)
+
+    // A leitura falhando: a reserva; a conta de equipe fora dela ganha a opção dela, para o campo não
+    // ficar em branco, e sair sem mexer não grava. O Atualizar lê de novo.
+    let fora = true
+    const r = await mount({ equipes: () => { if (fora) throw new Error('fora'); return structuredClone(QUATRO) } })
+    r.s.items.find((x) => x.id === 'ml-d').commercial_team = 4
+    assert.equal(texto(await r.html(), 'ml-d', 'commercial_team'), 'Equipe 4')
+    assert.deepEqual(opcoes(await abrir(r, 'ml-d'), 'ml-d'),
+      [['', 'Sem equipe'], ['1', 'Equipe 1'], ['2', 'Equipe 2'], ['3', 'Equipe 3'], ['4', 'Equipe 4']])
+    await r.s.commitEdit()
+    assert.deepEqual([r.calls, r.s.error], [[], null], 'a lista falhar não dá erro na tela')
+    fora = false
+    await r.s.load()
+    r.s.items.find((x) => x.id === 'ml-d').commercial_team = 4
+    assert.equal(texto(await r.html(), 'ml-d', 'commercial_team'), 'Vendas Norte')
+    fora = true
+    await r.s.load()
+    assert.equal(r.s.equipes.length, 4, 'falhou depois: fica a última lida')
+
+    // O servidor recusou a equipe (excluída com a tela aberta): a frase, não o código.
+    const x = await mount({ equipes: QUATRO, recusa: { data: { detail: { code: 'equipe_inexistente', message: 'Equipe não existe no cadastro.' } } } })
+    await x.s.startEdit(x.s.items.find((c) => c.id === 'ml-a'), 'commercial_team')
+    x.s.editValue = '4'
+    await x.s.commitEdit()
+    assert.equal(x.s.error, 'Essa equipe não existe mais em Cadastros › Venda › Equipe. Clique em Atualizar.')
+    assert.equal(texto(await x.html(), 'ml-a', 'commercial_team'), 'Equipe 1')
   }
 
   // ─────────────── 5) o "—" é só da tela: o campo abre com o valor gravado; sair sem digitar não grava

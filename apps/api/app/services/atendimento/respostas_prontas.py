@@ -3,9 +3,10 @@
 O Eduardo: "separe por 3 equipes que separamos la mas as q ja tem la deixe pra
 todos mas as novas que eles vao criar vai ter essa ideia de especifico por
 equipe". A equipe é a de vendas de 30/10/2026 (`deps/team_scope.py`): o número
-de `users.sales_teams` e de `store_info.sales_team` — 101 Londres, 102 Israel,
-103 Marrocos (`NOMES_EQUIPES`). Os outros códigos de `sales_teams` (o cairo tem
-201 e 10001) não são equipe do atendimento: quem só tem esses fica sem equipe.
+de `users.sales_teams` e de `store_info.sales_team`, e vale a lista de Cadastros ›
+Venda › Equipe (M-925, 15/12/2026; `services/equipes.py`). Os outros códigos de
+`sales_teams` (o cairo tem 201 e 10001) não são equipe do atendimento: quem só tem
+esses fica sem equipe.
 
 `atendimento_modelos.equipe` NULL = para todos (as de antes da 0443).
 
@@ -32,13 +33,14 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.deps.team_scope import NOMES_EQUIPES
 from app.models import AtendimentoModelo, AtendimentoModeloDesativado, User, UserRole
 from app.models.pricing import StoreInfo
+from app.services.equipes import e_codigo_de_equipe, equipes_do_cadastro
 
 
 def equipe_valida(numero: object) -> bool:
-    return isinstance(numero, int) and not isinstance(numero, bool) and numero in NOMES_EQUIPES
+    """O código é de uma equipe do cadastro (a última leitura: quem confere lê antes)."""
+    return e_codigo_de_equipe(numero)
 
 
 def equipes_do_usuario(user: User) -> frozenset[int]:
@@ -119,6 +121,7 @@ async def equipes_da_loja(session: AsyncSession, integration_id: UUID | None) ->
     """
     if integration_id is None:
         return set()
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     times = set(
         (
             await session.execute(

@@ -1220,10 +1220,10 @@ async def test_escolha_da_copia_so_amazon_e_so_dentro_da_equipe(
     amazon_email._marcar_a_conferir(copia, [a])
     shopee, canais_s = await _loja(db, dono, "loja-s", "shopee")
     s = await _conversa(db, shopee, canais_s["chat"], "s-1")
-    db.add(StoreInfo(user_id=dono.id, platform="shopee", account_name="s", sales_team=7,
+    db.add(StoreInfo(user_id=dono.id, platform="shopee", account_name="s", sales_team=101,
                      integration_id=shopee.id))  # fmt: skip
     membro = await make_user(permissions=PODE_TUDO)
-    membro.sales_teams = [7]
+    membro.sales_teams = [101]
     await db.commit()
     corpo = {"message_id": "<rb@amazon.com>", "foi_esta": True}
     auth_as(membro)
@@ -1274,10 +1274,10 @@ async def test_lista_filtra_por_uma_ou_varias_plataformas_dentro_da_equipe(
     assert r.status_code == 200 and r.json()["itens"] == []  # todas respondidas
 
     # Quem é de uma equipe só vê as lojas dela, com ou sem o filtro.
-    db.add(StoreInfo(user_id=dono.id, platform="ml", account_name="ml", sales_team=7,
+    db.add(StoreInfo(user_id=dono.id, platform="ml", account_name="ml", sales_team=101,
                      integration_id=lojas["ml"][0].id))  # fmt: skip
     membro = await make_user(permissions=PODE_TUDO)
-    membro.sales_teams = [7]
+    membro.sales_teams = [101]
     await db.commit()
     auth_as(membro)
     assert await _ids("shopee,ml") == {ids["ml"]}

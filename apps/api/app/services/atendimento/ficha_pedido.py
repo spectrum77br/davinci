@@ -47,6 +47,7 @@ from app.services.atendimento.etiqueta_fatos import (
     pedido_bling_da_conversa,
 )
 from app.services.atendimento.pedidos_comprador import status_texto
+from app.services.equipes import equipes_do_cadastro
 
 logger = structlog.get_logger(__name__)
 
@@ -391,7 +392,9 @@ def _partes_do_comprador(linha: dict, resumo: dict, detalhe: dict, inteiro: bool
 
 
 async def _pode_nos_produtos(session: AsyncSession, user: User, numero: str) -> bool:
-    """Quem mexe nos produtos deste pedido: a régua das rotas de `routers/pedido_alteracoes`."""
+    """Quem mexe nos produtos deste pedido: a régua das rotas de `routers/pedido_alteracoes`
+    (a equipe pelo cadastro de agora, M-925)."""
+    await equipes_do_cadastro(session)
     if not erp_acesso.altera_produtos_do_pedido(user):
         return False
     if user.role == UserRole.ADMIN:

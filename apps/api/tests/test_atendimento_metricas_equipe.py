@@ -1,9 +1,10 @@
 """As MÉTRICAS POR EQUIPE e a análise do dia (13/11/2026, `metricas_equipe.py`).
 
 O Eduardo: "em métricas ... por equipe e não mais por loja; traz as %; faz o agente 1 vez
-por dia trazer uma análise geral". A equipe é a divisão da planilha (as lojas da pessoa em
-`atendimento_lojas_pessoa`); a aprovação é a conta da régua (igual/forma sobre as decisões
-julgadas); "saiu sozinho" = origem davinci_ia; "pela equipe" = davinci_humano.
+por dia trazer uma análise geral". A equipe é a da CONTA (M-925, 15/12/2026: a Equipe de
+Cadastros › Contas, com o Nome do cadastro), não mais a da pessoa; a aprovação é a conta da
+régua (igual/forma sobre as decisões julgadas); "saiu sozinho" = origem davinci_ia; "pela
+equipe" = davinci_humano.
 """
 
 from __future__ import annotations
@@ -13,12 +14,14 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AtendimentoAvaliacao, AtendimentoCanal, AtendimentoRascunho, UserRole
 from app.models.atendimento import AtendimentoJulgamento
 from app.models.atendimento_lojas_pessoa import AtendimentoLojaPessoa
+from app.models.pricing import StoreInfo
+from app.services import equipes as equipes_svc
 from app.services.atendimento import constantes, escopo, gravar, metricas_equipe
 from tests.test_atendimento_ia import _conversa
 
@@ -61,6 +64,17 @@ async def _envio(db: AsyncSession, conversa, origem: str, n: str):
     await db.commit()
 
 
+def _ficha(dono, conversa, equipe: int | None) -> StoreInfo:
+    """A conta em Cadastros › Contas, com a Equipe dela."""
+    return StoreInfo(
+        user_id=dono.id,
+        platform="shopee",
+        account_name=f"loja {conversa.externo_id}",
+        integration_id=conversa.integration_id,
+        sales_team=equipe,
+    )
+
+
 async def _cenario(db: AsyncSession, make_user):
     londres = await make_user()
     londres.name = "londres"
@@ -77,6 +91,9 @@ async def _cenario(db: AsyncSession, make_user):
         db.add(
             AtendimentoLojaPessoa(user_id=empresa.id, chave=escopo.chave("i", loja.integration_id))
         )
+    # M-925: quem dá a equipe é a conta (Cadastros › Contas). A loja B fica sem equipe.
+    db.add(_ficha(londres, loja_a, 101))
+    db.add(_ficha(londres, loja_b, None))
     await db.commit()
     for j in ("igual", "igual", "forma", "conteudo", "so_saudacao"):
         await _julgamento(db, loja_a, j)
@@ -92,8 +109,8 @@ async def _cenario(db: AsyncSession, make_user):
 async def test_resumo_por_equipe_e_por_loja(db: AsyncSession, make_user):
     _londres, loja_a, loja_b = await _cenario(db, make_user)
     r = await metricas_equipe.resumo(db, dias=7, agora=AGORA)
-    # Só as três equipes de vendas (Londres, Israel, Marrocos): o login da empresa não é equipe.
-    assert [e["equipe"] for e in r["equipes"]] == ["Londres"]
+    # Só a equipe que tem conta: a da loja A. O login da empresa não é equipe.
+    assert [e["equipe"] for e in r["equipes"]] == ["Equipe 1"]
     (equipe,) = r["equipes"]
     # A loja A: 4 decisões (a saudação fica fora), 3 acertos (igual, igual, forma).
     assert (equipe["lojas"], equipe["decisoes"], equipe["acertos"]) == (1, 4, 3)
@@ -102,7 +119,7 @@ async def test_resumo_por_equipe_e_por_loja(db: AsyncSession, make_user):
     # 16/11/2026: das 3 respostas da loja no chat, 1 saiu sozinha; 1 foi por fora.
     assert (equipe["respostas"], equipe["fora"], equipe["pct_sozinho"]) == (3, 1, 0.3333)
     lojas = {x["integration_id"]: x for x in r["lojas"]}
-    assert lojas[str(loja_a.integration_id)]["equipe"] == "Londres"
+    assert lojas[str(loja_a.integration_id)]["equipe"] == "Equipe 1"
     sem_equipe = lojas[str(loja_b.integration_id)]
     assert sem_equipe["equipe"] is None and sem_equipe["aprovacao"] == 0.0
     assert r["sem_equipe"]["lojas"] == 1 and r["sem_equipe"]["respostas"] == 1
@@ -110,6 +127,75 @@ async def test_resumo_por_equipe_e_por_loja(db: AsyncSession, make_user):
     assert r["total"]["respostas"] == 4 and r["total"]["pct_sozinho"] == 0.25
     # Sem os turnos (a análise do dia), nada de tempo.
     assert equipe["tempo_medio_min"] is None and equipe["pct_no_prazo"] is None
+
+
+async def test_a_equipe_e_a_da_conta_e_nao_a_da_pessoa(db: AsyncSession, make_user):
+    """M-925: a pessoa da equipe com a loja dela em `atendimento_lojas_pessoa` não dá equipe à
+    conta; a conta de outra equipe conta nela mesmo com a pessoa errada."""
+    _londres, loja_a, loja_b = await _cenario(db, make_user)
+    await db.execute(update(StoreInfo).values(sales_team=None))
+    await db.commit()
+    r = await metricas_equipe.resumo(db, dias=7, agora=AGORA)
+    assert r["equipes"] == []
+    assert {x["equipe"] for x in r["lojas"]} == {None}
+    assert r["sem_equipe"]["lojas"] == 2
+    assert r["sem_equipe"]["respostas"] == r["total"]["respostas"] == 4
+    # A loja A (da pessoa de Londres) está em Cadastros › Contas na equipe 103: é dela.
+    await db.execute(
+        update(StoreInfo)
+        .where(StoreInfo.integration_id == loja_a.integration_id)
+        .values(sales_team=103)
+    )
+    await db.commit()
+    r = await metricas_equipe.resumo(db, dias=7, agora=AGORA)
+    assert [(e["equipe"], e["lojas"], e["respostas"]) for e in r["equipes"]] == [("Equipe 3", 1, 3)]
+    assert {x["integration_id"]: x["equipe"] for x in r["lojas"]} == {
+        str(loja_a.integration_id): "Equipe 3",
+        str(loja_b.integration_id): None,
+    }
+
+
+async def test_as_equipes_do_cadastro_em_ordem_do_nome(db: AsyncSession, make_user, equipe_4):
+    """A–Z com o número pelo valor (Equipe 2 antes da Equipe 10), sem equipe no fim; a equipe
+    nova entra e a que não tem conta não aparece. A análise do dia lê as mesmas."""
+    londres, loja_a, loja_b = await _cenario(db, make_user)
+    await db.execute(text("UPDATE equipes SET nome = 'Equipe 10' WHERE id = 101"))
+    loja_c = await _conversa(db, make_user, externo_id="c1")
+    db.add(_ficha(londres, loja_c, equipe_4))
+    loja_d = await _conversa(db, make_user, externo_id="d1")
+    db.add(_ficha(londres, loja_d, 102))
+    await db.commit()
+    # Cinco respostas na B (sem equipe): nem assim ela passa na frente de uma com equipe.
+    for n in range(5):
+        await _envio(db, loja_b, constantes.ORIGEM_HUMANO, f"mais{n}")
+    await _envio(db, loja_c, constantes.ORIGEM_HUMANO, "eq1")
+    await _envio(db, loja_d, constantes.ORIGEM_HUMANO, "eq1")
+    equipes_svc._ultima = None
+    r = await metricas_equipe.resumo(db, dias=7, agora=AGORA)
+    assert [e["equipe"] for e in r["equipes"]] == ["Equipe 2", "Equipe 4", "Equipe 10"]
+    assert [x["equipe"] for x in r["lojas"]] == ["Equipe 2", "Equipe 4", "Equipe 10", None]
+    assert [x["integration_id"] for x in r["lojas"]] == [
+        str(x.integration_id) for x in (loja_d, loja_c, loja_a, loja_b)
+    ]
+    dados = await metricas_equipe.dados_da_analise(db, agora=AGORA)
+    assert dados["semana"]["equipes"] == r["equipes"]
+
+
+async def test_a_divisao_pela_pessoa_fica_so_para_a_regua(db: AsyncSession, make_user, equipe_4):
+    """`equipes()` (a régua do envio sozinho) segue pela pessoa, com a lista e o Nome do
+    cadastro: a pessoa da 104 entra; o login da empresa e o código solto, não."""
+    londres, loja_a, loja_b = await _cenario(db, make_user)
+    for codigos in ([equipe_4], [201, 10001]):
+        u = await make_user()
+        u.sales_teams = codigos
+        db.add(AtendimentoLojaPessoa(user_id=u.id, chave=escopo.chave("i", loja_b.integration_id)))
+    await db.commit()
+    equipes_svc._ultima = None
+    times = await metricas_equipe.equipes(db)
+    assert [(t.numero, t.nome, t.integration_ids) for t in times] == [
+        (101, "Equipe 1", {loja_a.integration_id}),
+        (104, "Equipe 4", {loja_b.integration_id}),
+    ]
 
 
 async def test_o_tempo_medio_e_o_no_prazo_vem_dos_turnos(db: AsyncSession, make_user):
@@ -151,7 +237,7 @@ async def test_a_rota_das_equipes_traz_o_tempo(db: AsyncSession, make_user, clie
     resp = await client.get("/api/atendimento/metricas/equipes?dias=7")
     assert resp.status_code == 200, resp.text
     corpo = resp.json()
-    assert [e["equipe"] for e in corpo["equipes"]] == ["Londres"]
+    assert [e["equipe"] for e in corpo["equipes"]] == ["Equipe 1"]
     assert {"sem_equipe", "lojas", "total"} <= set(corpo)
     assert {"pct_sozinho", "tempo_medio_min", "pct_no_prazo", "respostas"} <= set(corpo["total"])
     # 15/12/2026: a rota liga o filtro — só a conta do agente no automático (a loja A); a
@@ -251,7 +337,7 @@ async def test_so_as_contas_em_que_o_agente_responde_sozinho(db: AsyncSession, m
     assert (r["total"]["respondidas"], r["total"]["tempo_soma_min"]) == (3, 64.0)
     # As equipes e o "sem equipe" contam as mesmas contas.
     (equipe,) = r["equipes"]
-    assert (equipe["equipe"], equipe["lojas"], equipe["respostas"]) == ("Londres", 1, 3)
+    assert (equipe["equipe"], equipe["lojas"], equipe["respostas"]) == ("Equipe 1", 1, 3)
     assert (r["sem_equipe"]["lojas"], r["sem_equipe"]["respostas"]) == (1, 2)
     for chave in _CONTAGENS:
         assert r["total"][chave] == equipe[chave] + r["sem_equipe"][chave], chave
@@ -284,7 +370,7 @@ async def test_sem_conta_do_agente_no_automatico_a_tela_fica_vazia(db: AsyncSess
     assert (r["total"]["respostas"], r["total"]["decisoes"]) == (0, 0)
     assert r["total"]["pct_sozinho"] is None
     # A equipe continua na lista, sem loja que a tela conte.
-    assert [(e["equipe"], e["lojas"], e["respostas"]) for e in r["equipes"]] == [("Londres", 0, 0)]
+    assert [(e["equipe"], e["lojas"], e["respostas"]) for e in r["equipes"]] == [("Equipe 1", 0, 0)]
     assert r["sem_equipe"]["lojas"] == 0
 
 

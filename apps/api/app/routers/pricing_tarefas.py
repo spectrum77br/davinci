@@ -91,6 +91,7 @@ from app.schemas.pricing_tarefas import (
 )
 from app.services import gerentes
 from app.services import precos_tarefas as svc
+from app.services.equipes import equipes_do_cadastro
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.precos_tarefas_disparo import itens_da_tarefa
 
@@ -406,6 +407,7 @@ async def listar_resumo(
         )
     area_ok = gerentes.validar_area(area)
     sem_centro = area_ok in AREAS_SEM_CENTRO
+    await equipes_do_cadastro(session)  # M-928: o Nome das equipes da linha (`resumo_out`)
     equipes = await svc.equipes_que_ve(session, user)
     filtros = [
         # M-718: só as linhas da área (ausente = Vendas).
@@ -467,6 +469,7 @@ async def gravar_melhoria(
     # M-718: a linha é de uma área; a de uma área cujo Resumo a pessoa não lê fica fora da cerca
     # (404).
     areas = gerentes.areas_do_resumo(user)
+    await equipes_do_cadastro(session)  # M-928, como no GET
     equipes = await svc.equipes_que_ve(session, user)
     linha = (
         await session.execute(
@@ -531,6 +534,7 @@ async def gravar_melhoria_equipe(
     leva 403 {"code": "admin_only"} (a dependência, antes do corpo). Escrita, tira do sino o aviso
     "Escreva a melhoria" da linha (a coluna Melhoria da tela agora é esta). O robô (M-829) lê a
     mais recente da mesma tarefa, plataforma e conta."""
+    await equipes_do_cadastro(session)  # M-928, como no GET
     linha = await _linha_do_resumo(session, user, resumo_id, travar=True)
     texto = (body.melhoria_equipe or "").strip()
     if len(texto) > LIMITE_MELHORIA_EQUIPE:

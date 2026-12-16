@@ -805,7 +805,9 @@ class AtendimentoModelo(Base, TimestampMixin):
     # o número de `users.sales_teams` / `store_info.sales_team` (101 Londres,
     # 102 Israel, 103 Marrocos — `deps/team_scope.NOMES_EQUIPES`). NULL = para
     # todos (as de antes da 0443 e as que o admin faz para todos).
-    equipe: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    equipe: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("equipes.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     criado_por: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
@@ -829,7 +831,9 @@ class AtendimentoModeloDesativado(Base):
         ForeignKey("atendimento_modelos.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    equipe: Mapped[int] = mapped_column(Integer, primary_key=True)
+    equipe: Mapped[int] = mapped_column(
+        Integer, ForeignKey("equipes.id", ondelete="CASCADE"), primary_key=True
+    )
     desativada_por: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

@@ -337,6 +337,8 @@ async def test_opcoes_so_o_que_a_pessoa_pode_ver(client, auth_as, cenario):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["equipes"] == ["adm", "101", "102", "103", "pessoal"]
+    tres = {"101": "Equipe 1", "102": "Equipe 2", "103": "Equipe 3"}
+    assert body["nomes_equipes"] == tres
     assert body["plataformas"] == ["ml", "shopee"]
     assert [(x["nome"], x["equipe"]) for x in body["contas"]] == [
         ("loja israel", 102),
@@ -345,11 +347,117 @@ async def test_opcoes_so_o_que_a_pessoa_pode_ver(client, auth_as, cenario):
     auth_as(c.londres)
     body = (await client.get("/api/alerts/opcoes")).json()
     assert body["equipes"] == ["101", "pessoal"]
+    assert body["nomes_equipes"] == {"101": "Equipe 1"}
     assert body["plataformas"] == ["ml"]
     assert [x["nome"] for x in body["contas"]] == ["loja londres"]
     auth_as(c.livre)
     body = (await client.get("/api/alerts/opcoes")).json()
     assert body["equipes"] == ["101", "102", "103", "pessoal"]
+    assert body["nomes_equipes"] == tres
+
+
+async def test_o_nome_da_equipe_e_o_do_cadastro(client, auth_as, db: AsyncSession, cenario):
+    """M-935: o Nome vai na linha (lista e "marcar lido") e nas opções, na ordem dele. ADM,
+    Pessoal e a equipe que não está no cadastro vão sem nome (nunca "Equipe 104")."""
+    c = cenario
+    await db.execute(text("UPDATE equipes SET nome = 'Londres' WHERE id = 101"))
+    await db.execute(text("UPDATE equipes SET nome = 'Israel' WHERE id = 102"))
+    # O aviso de uma conta apagada: vale a equipe gravada, que já saiu do cadastro.
+    solto = Alert(
+        type=AlertType.SYNC_FAILURE,
+        title="Falha sync de uma conta apagada",
+        escopo="equipe",
+        equipe=104,
+        dedupe_key="sync_failure:apagada",
+    )
+    db.add(solto)
+    await db.commit()
+    auth_as(c.admin)
+    body = (await client.get("/api/alerts/opcoes")).json()
+    assert body["equipes"] == ["adm", "103", "102", "101", "pessoal"]
+    assert body["nomes_equipes"] == {"101": "Londres", "102": "Israel", "103": "Equipe 3"}
+    r = await client.get("/api/alerts")
+    assert r.status_code == 200, r.text
+    por_titulo = {i["title"]: (i["equipe"], i["equipe_nome"]) for i in r.json()["items"]}
+    assert por_titulo == {
+        c.adm.title: (None, None),
+        c.tarefa_admin.title: (None, None),
+        c.eq101.title: (101, "Londres"),
+        c.eq102.title: (102, "Israel"),
+        solto.title: (104, None),
+    }
+    for alerta, esperado in (
+        (c.eq102, (102, "Israel")),
+        (solto, (104, None)),
+        (c.adm, (None, None)),
+        (c.tarefa_admin, (None, None)),
+    ):
+        r = await client.post(f"/api/alerts/{alerta.id}/read")
+        assert r.status_code == 200, r.text
+        assert (r.json()["equipe"], r.json()["equipe_nome"]) == esperado, alerta.title
+    assert await _titulos(client, equipes="104") == {solto.title}
+
+
+async def test_a_equipe_nova_do_cadastro_entra_nos_alertas(
+    client, auth_as, db: AsyncSession, cenario, make_user, equipe_4
+):
+    """M-925: as opções e a equipe da loja vêm do cadastro; as opções em ordem do Nome (o número
+    pelo valor), a régua da loja em ordem de CÓDIGO."""
+    from app.services import alertas_cerca
+    from app.services import equipes as equipes_svc
+
+    c = cenario
+    await db.execute(text("UPDATE equipes SET nome = 'Equipe 10' WHERE id = 101"))
+    await db.execute(text("UPDATE equipes SET nome = 'Aurora' WHERE id = 104"))
+    # A loja israel passa para a 104; e a mesma conta tem outra ficha, na 102 (empate).
+    await db.execute(update(StoreInfo).where(StoreInfo.id == c.loja101.id).values(sales_team=104))
+    db.add(
+        StoreInfo(
+            user_id=c.admin.id,
+            platform="shopee",
+            account_name="loja israel 2",
+            sales_team=104,
+            integration_id=c.i102.id,
+        )
+    )
+    await db.commit()
+    equipes_svc._ultima = None
+    assert await alertas_cerca.equipes_das_integracoes(db) == {c.i101.id: 104, c.i102.id: 102}
+    auth_as(c.admin)
+    equipes_svc._ultima = None
+    body = (await client.get("/api/alerts/opcoes")).json()
+    assert body["equipes"] == ["adm", "104", "102", "103", "101", "pessoal"]
+    assert [(x["nome"], x["equipe"]) for x in body["contas"]] == [
+        ("loja israel", 102),
+        ("loja londres", 104),
+    ]
+    assert await _titulos(client, equipes="104") == _t(c.eq101)
+    # Quem é de duas: só as dele, na mesma ordem; o código solto não é equipe.
+    duas = await _usuario(make_user, db, equipes=[101, 104, 201])
+    auth_as(duas)
+    body = (await client.get("/api/alerts/opcoes")).json()
+    assert body["equipes"] == ["104", "101", "pessoal"]
+    auth_as(c.livre)
+    body = (await client.get("/api/alerts/opcoes")).json()
+    assert body["equipes"] == ["104", "102", "103", "101", "pessoal"]
+
+
+async def test_a_equipe_das_contas_chega_ao_erp(db: AsyncSession, cenario, equipe_4):
+    """`teams_of` (a cópia que o ERP lê) roda numa transação só de leitura: o cadastro é lido
+    ali dentro, e a conta da equipe nova vai com o número dela."""
+    from app.erp_local.reference import teams_of
+    from app.services import equipes as equipes_svc
+    from tests.conftest import _test_session
+
+    c = cenario
+    await db.execute(update(StoreInfo).where(StoreInfo.id == c.loja101.id).values(sales_team=104))
+    await db.commit()
+    equipes_svc._ultima = None
+    async with _test_session() as so_leitura:
+        await so_leitura.execute(text("SET TRANSACTION READ ONLY"))
+        saida = await teams_of(so_leitura)
+        await so_leitura.rollback()
+    assert {x["id"]: x["team"] for x in saida} == {str(c.i101.id): "4", str(c.i102.id): "2"}
 
 
 async def test_loja_que_muda_de_equipe_leva_os_alertas(client, auth_as, db: AsyncSession, cenario):
@@ -366,7 +474,7 @@ async def test_loja_que_muda_de_equipe_leva_os_alertas(client, auth_as, db: Asyn
     assert await _titulos(client) == _t(c.eq101, c.eq102)
     auth_as(c.admin)
     r = await client.get("/api/alerts", params={"q": "dg003"})
-    assert [i["equipe"] for i in r.json()["items"]] == [102]
+    assert [(i["equipe"], i["equipe_nome"]) for i in r.json()["items"]] == [(102, "Equipe 2")]
 
 
 # ============================================================ emit_alert
