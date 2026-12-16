@@ -12,6 +12,9 @@ def test_m527_tela_vendas_pela_pagina_e_pela_api():
     assert nomes.tela_da_pagina("/pricing/celular") == "Vendas"
     assert nomes.tela_da_pagina("/pricing/contas") == "Vendas › Contas"
     assert nomes.tela_da_pagina("/pricing/produtos") == "Vendas › Produtos"
+    # M-956 (15/12/2026): a subaba Comissão tem o nome dela, e o Faturamento fica com o de sempre.
+    assert nomes.tela_da_pagina("/pricing/faturamento") == "Vendas › Faturamento"
+    assert nomes.tela_da_pagina("/pricing/comissao") == "Vendas › Faturamento › Comissão"
     assert nomes.tela_da_api("/api/pricing") == "Vendas"
     assert nomes.tela_da_api("/api/pricing/grid") == "Vendas"
     # Cadastros › Contas continua com o nome dela (prefixo mais longo vence).

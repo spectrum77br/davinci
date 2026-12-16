@@ -41,7 +41,7 @@ const tp = ler('pages/pricing/[tab].vue')
   assert.equal((dep.match(/class="aba-padrao"/g) || []).length, 3, 'departamentos, Faturamento e Tarefas')
   // M-797 (11/12/2026): os departamentos e o Faturamento num v-for só (abasDeCimaAZ), depois do Gerente.
   assert.match(dep, /:class="!abaDeCima && department === a\.departamento \? 'aba-ativa' : ''"/)
-  assert.match(dep, /:class="tab === 'faturamento' \? 'aba-ativa' : ''"/)
+  assert.match(dep, /:class="naAreaFaturamento \? 'aba-ativa' : ''"/, 'M-956: acesa também na subaba Comissão')
   assert.match(dep, /:class="naAreaTarefas \? 'aba-ativa' : ''"/)
   assert.doesNotMatch(dep, /hover:bg-muted|rounded-md border px-3/, 'sem as classes próprias de antes')
   const iSub = tpl.indexOf('<!-- ============================================ Sub-tabs')

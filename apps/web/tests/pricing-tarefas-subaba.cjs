@@ -32,7 +32,7 @@ const transpile = (codigo) => ts.transpileModule(codigo, { compilerOptions: { ta
   const script = compileScript(descriptor, { id: 'pricing-tab', inlineTemplate: false })
   // M-823: sem o podeTarefas (a caixinha tabela_precos_tarefas); com o auth e o verChamados.
   for (const b of ['TABS', 'naAreaTarefas', 'abasVisiveis', 'abaDeCima', 'auth', 'verTarefas', 'verResumo', 'verChamados', 'podeConferencia',
-    'departamentosDasTarefas']) {
+    'departamentosDasTarefas', 'verComissao', 'naAreaFaturamento']) {
     assert.ok(script.bindings[b], `${b} no script`)
   }
   assert.ok(!script.bindings.podeTarefas, 'M-823: o podeTarefas saiu')
@@ -49,7 +49,7 @@ const transpile = (codigo) => ts.transpileModule(codigo, { compilerOptions: { ta
 // ---------------------------------------------------------------- TABS e o tipo Tab
 // M-529 (06/12/2026): a sub-aba Produtos saiu (o link antigo /pricing/produtos abre Vendas).
 // M-823: + a sub-aba Chamados do Gerente.
-assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'conferencia' \| 'tarefas' \| 'resumo' \| 'chamados' \| 'faturamento'$/m)
+assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'conferencia' \| 'tarefas' \| 'resumo' \| 'chamados' \| 'faturamento' \| 'comissao'$/m)
 // M-395: os ícones que só serviam às abas saíram do import (o Tags fica: é usado na grade).
 {
   const imp = setup.slice(0, setup.indexOf("} from 'lucide-vue-next'"))
@@ -81,17 +81,19 @@ function abas(user, tabDaRota, query = {}, router) {
     pegar('verTarefas'),
     pegar('verResumo'),
     pegar('verChamados'),
+    pegar('verComissao'),
     pegar('podeConferencia'),
     pegar('abasVisiveis'),
     pegar('tab'),
     pegar('naAreaTarefas'),
+    pegar('naAreaFaturamento'),
     pegar('abaDeCima'),
     pegar('SO_DA_CONFERENCIA'),
     pegar('queryPara'),
     pegar('setTab'),
     // M-797 (11/12/2026): a linha de cima — Gerente e, depois, departamentos e Faturamento em A–Z.
     pegar('abasDeCimaAZ'),
-    'return { TABS, abasVisiveis, tab, podePrecos, podeFaturamento, verTarefas, verResumo, verChamados, podeConferencia, naAreaTarefas, abaDeCima, setTab, abasDeCimaAZ }',
+    'return { TABS, abasVisiveis, tab, podePrecos, podeFaturamento, verTarefas, verResumo, verChamados, verComissao, podeConferencia, naAreaTarefas, naAreaFaturamento, abaDeCima, setTab, abasDeCimaAZ }',
   ].join('\n')
   const DEPARTMENTS = Vue.ref([{ value: 'celular', label: 'Celular' }, { value: 'eletro', label: 'Eletro' }, { value: 'mala', label: 'Mala' }])
   return new Function('useCan', 'computed', 'route', 'router', 'DEPARTMENTS', 'useAuthStore', 'podeVerTarefas', 'podeVerResumo', 'temChamados', transpile(codigo))(
@@ -143,6 +145,13 @@ assert.equal(abas(SEM, 'tarefas').tab.value, 'tabela', '/pricing/tarefas sem per
 assert.equal(abas(SEM, 'resumo').tab.value, 'tabela', 'M-823: /pricing/resumo de quem não é administrador cai na Tabela')
 assert.equal(abas(SEM, 'coisa').tab.value, 'tabela', 'aba que não existe: Tabela, como antes')
 assert.equal(abas(SEM, 'faturamento').tab.value, 'faturamento')
+// M-956 (15/12/2026): a Comissão é só do administrador; quem não é, e abre o link dela, vê o Faturamento.
+assert.equal(abas(ADMIN, 'comissao').tab.value, 'comissao')
+for (const u of [SO_FAT, { role: 'user', permissions: { ...COM_CONF.permissions, faturamento: { view: true, edit: true, delete: true } } }]) {
+  assert.equal(abas(u, 'comissao').tab.value, 'faturamento')
+  assert.equal(abas(u, 'comissao').verComissao.value, false)
+}
+assert.equal(abas(null, 'tabela').verComissao.value, false)
 assert.equal(abas(SEM, 'contas').tab.value, 'contas')
 assert.equal(abas(SEM, 'produtos').tab.value, 'tabela', 'M-529: /pricing/produtos (a sub-aba saiu) cai em Vendas')
 assert.equal(abas(SEM, 'conferencia').tab.value, 'tabela', '/pricing/conferencia sem a permissão cai na Tabela')
@@ -152,7 +161,7 @@ for (const k of ['tabela', 'contas', 'produtos', 'tarefas', 'resumo', 'chamados'
   assert.equal(abas(SO_CONF, k).tab.value, 'conferencia', `só a Conferência: /pricing/${k} abre nela`)
 }
 // As sub-abas de departamento somem no Faturamento, nas Tarefas, no Resumo e (M-823) nos Chamados.
-for (const [k, deCima] of [['tabela', false], ['contas', false], ['conferencia', false], ['faturamento', true], ['tarefas', true], ['resumo', true], ['chamados', true]]) {
+for (const [k, deCima] of [['tabela', false], ['contas', false], ['conferencia', false], ['faturamento', true], ['tarefas', true], ['resumo', true], ['chamados', true], ['comissao', true]]) {
   assert.equal(abas(ADMIN, k).abaDeCima.value, deCima, `${k}: ${deCima ? 'sem' : 'com'} as sub-abas`)
 }
 // M-823 (Eduardo 12/12/2026): o Gerente é só do administrador (lib/gerentes.ts), com a Tabela de Preços.
@@ -248,7 +257,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
     const app = Vue.createSSRApp({
       setup: () => ({
         podePrecos: a.podePrecos.value, podeFaturamento: a.podeFaturamento.value, podeConferencia: a.podeConferencia.value,
-        verTarefas: a.verTarefas.value, verResumo: a.verResumo.value, verChamados: a.verChamados.value, naAreaTarefas: a.naAreaTarefas.value, abaDeCima: a.abaDeCima.value,
+        verTarefas: a.verTarefas.value, verResumo: a.verResumo.value, verChamados: a.verChamados.value, verComissao: a.verComissao.value, naAreaTarefas: a.naAreaTarefas.value, naAreaFaturamento: a.naAreaFaturamento.value, abaDeCima: a.abaDeCima.value,
         DEPARTMENTS: DEPTS, department, tab: a.tab.value, abasVisiveis: a.abasVisiveis.value, abasDeCimaAZ: a.abasDeCimaAZ.value,
         setTab: a.setTab,
       }),
@@ -296,21 +305,23 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
           const aberta = !comConferencia && aba === 'conferencia' ? 'Vendas' : NOME[aba]
           assert.deepEqual(acesas(botoes), [NOME_DEPT[dept], aberta], `${dept}/${aba}: abas acesas`)
         }
-        // Só o Faturamento fica sem segunda fileira. Tarefas, Resumo e Chamados acendem o mesmo pai.
-        for (const [aba, nome] of [['faturamento', 'Faturamento'], ['tarefas', 'Tarefas'], ['resumo', 'Resumo'], ['chamados', 'Chamados']]) {
+        // Tarefas, Resumo e Chamados acendem o mesmo pai. M-956 (15/12/2026): o Faturamento ganhou a fileira Comissão |
+        // Faturamento (A–Z), só para o administrador; para os outros ele continua sem segunda fileira.
+        for (const [aba, nome] of [['faturamento', 'Faturamento'], ['comissao', comGerente ? 'Comissão' : 'Faturamento'], ['tarefas', 'Tarefas'], ['resumo', 'Resumo'], ['chamados', 'Chamados']]) {
           const { html, botoes } = await desenhar(user, aba, dept)
-          if (aba !== 'faturamento' && !comGerente) {
+          const doFaturamento = aba === 'faturamento' || aba === 'comissao'
+          if (!doFaturamento && !comGerente) {
             // /pricing/tarefas|resumo|chamados de quem não vê o Gerente (M-823: quem não é administrador): a Tabela
             // de Preços do departamento.
             assert.deepEqual(textos(botoes), [...cima, ...sub])
             assert.deepEqual(acesas(botoes), [NOME_DEPT[dept], 'Vendas'])
             continue
           }
-          const internas = aba === 'faturamento' ? [] : ['Tarefas', 'Resumo', 'Chamados']
+          const internas = !doFaturamento ? ['Tarefas', 'Resumo', 'Chamados'] : comGerente ? ['Comissão', 'Faturamento'] : []
           assert.deepEqual(textos(botoes), [...cima, ...internas], `${aba}: sub-abas conforme o acesso`)
           semSimbolo(html, botoes, aba)
           assert.doesNotMatch(html, /\d/)
-          assert.deepEqual(acesas(botoes), aba === 'faturamento' ? [nome] : ['Gerente', nome], `${aba}: botão e sub-aba ativos`)
+          assert.deepEqual(acesas(botoes), !doFaturamento ? ['Gerente', nome] : comGerente ? ['Faturamento', nome] : [nome], `${aba}: botão e sub-aba ativos`)
         }
       }
     }
@@ -329,6 +340,11 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
       [ADMIN, 'resumo', 'data-subaba-tarefas', 'tarefas'],
       [ADMIN, 'tarefas', 'data-subaba-chamados', 'chamados'],
       [ADMIN, 'chamados', 'data-botao-resumo', 'resumo'],
+      // M-956: as subabas do Faturamento; o botão de cima volta para a subaba Faturamento.
+      [ADMIN, 'tabela', 'data-botao-faturamento', 'faturamento'],
+      [ADMIN, 'faturamento', 'data-subaba-comissao', 'comissao'],
+      [ADMIN, 'comissao', 'data-subaba-faturamento', 'faturamento'],
+      [ADMIN, 'comissao', 'data-botao-faturamento', 'faturamento'],
     ]) {
       const { cliques, navegacoes } = await desenhar(user, de, 'mala')
       assert.ok(cliques.has(marca), `${de}: ${marca} disponível`)
@@ -351,9 +367,12 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
     }
     // Quem só tem o Faturamento continua só com ele.
     {
-      const { botoes } = await desenhar(SO_FAT, 'faturamento', 'celular')
-      assert.deepEqual(textos(botoes), ['Faturamento'])
-      assert.deepEqual(acesas(botoes), ['Faturamento'])
+      for (const aba of ['faturamento', 'comissao']) {
+        const { html, botoes } = await desenhar(SO_FAT, aba, 'celular')
+        assert.deepEqual(textos(botoes), ['Faturamento'], `${aba}: quem não é administrador não vê a Comissão`)
+        assert.deepEqual(acesas(botoes), ['Faturamento'])
+        assert.doesNotMatch(html, /data-subabas-faturamento|data-subaba-comissao/)
+      }
     }
     console.log('pricing-tarefas-subaba: ok')
   })().catch((e) => {
@@ -370,6 +389,8 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   const iResumo = tpl.indexOf(`<section v-else-if="tab === 'resumo'">`)
   const iFat = tpl.indexOf(`<FaturamentoPainel v-else-if="tab === 'faturamento'" embutido />`)
   assert.ok(iTabela > 0 && iConf > iTabela && iTarefas > iConf && iResumo > iTarefas && iFat > iResumo, 'na corrente v-if, antes do Faturamento')
+  // M-956: a Comissão fecha a corrente, depois do Faturamento.
+  assert.ok(tpl.indexOf(`<ComissaoPainel v-else-if="tab === 'comissao'" />`) > iFat)
   // A Conferência: o departamento aberto (o slug do ?dept=) e todos, para o Layout dela (M-427).
   assert.match(tpl.slice(iConf, iTarefas), /^<section v-else-if="tab === 'conferencia'">\s*<PrecosConferencia :departamento="department" :centros="departamentosDasTarefas" \/>\s*<\/section>/)
   // Tarefas e Resumo: todos os departamentos (o filtro Departamento ▾ é de dentro).
@@ -410,7 +431,7 @@ assert.match(fs.readFileSync(path.resolve(__dirname, '../composables/useCan.ts')
   const codigo = [pegar('SO_DA_CONFERENCIA'), pegar('queryPara'), pegar('setTab'), 'return { queryPara, setTab }'].join('\n')
   const f = new Function('route', 'router', transpile(codigo))(route, { push: (r) => rotas.push(r) })
   assert.deepEqual(f.queryPara('conferencia'), route.query, 'dentro da Conferência o link fica inteiro')
-  for (const t of ['tabela', 'contas', 'tarefas', 'resumo', 'chamados', 'faturamento']) {
+  for (const t of ['tabela', 'contas', 'tarefas', 'resumo', 'chamados', 'faturamento', 'comissao']) {
     assert.deepEqual(f.queryPara(t), { dept: 'mala', outra: 'x' }, `${t}: sem o que é só da Conferência`)
   }
   f.setTab('tarefas')
