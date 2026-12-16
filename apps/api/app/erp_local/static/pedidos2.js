@@ -1591,7 +1591,12 @@ function storeSalesPage(){
   // Quem só consulta: a lista e o que o DaVinci guarda dos pedidos da página; nada da Logística, do Flex ou do ERP.
   loadStoreSales();
   if(PV_EXP_COLUNAS.some(pvShown))pvExpEnsure();
-  if(pvShown('status')||pvShown('envio'))pvStatusEnsure();
+  // 16/12/2026 (Eduardo, na tela do Churchill: o Filtrar do Monitorar ficava em "Carregando…"): este ramo não lia o
+  // Monitorar, a Localização nem a Nota que a consulta ganhou de manhã. O Monitorar é lido com a coluna à vista, com
+  // o Filtrar dele aberto no Layout ou com um grupo marcado (a lista espera por ele: loadStoreSales).
+  if(pvShown('status')||pvShown('envio')||pvShown('localizacao'))pvStatusEnsure();
+  if(pvShown('logistica')||pvMenu==='layout'&&pvLayoutOpen.has('logistica')||pvLogistica.size)pvUrgEnsure();
+  if(pvShown('nota'))pvNfEnsure(); // M-808: só abre com a caixinha Notas fiscais (pvColunaAberta)
   if(pvShown('chamado'))pvChamadosConsultaEnsure();
   if(pvShown('reembolso'))pvReembolsoEnsure();
   const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
