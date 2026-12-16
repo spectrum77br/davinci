@@ -725,7 +725,11 @@ def test_o_erro_no_alterar_cliente_nao_leva_o_corpo():
         assert ("data" in _sem_query_com_segredo(evento)["request"]) == fica, url
 
 
-async def test_quem_tem_pedidos_corrige_e_a_ficha_volta_corrigida(client, erp, caixa, liberado):
+async def test_quem_tem_pedidos_corrige_e_a_ficha_volta_corrigida(
+    db, client, erp, caixa, liberado
+):
+    liberado.name = "Harry Inventado"
+    await db.commit()
     c = await da_shopee(caixa)
     assert (await ler(client, c))["cliente"]["documento"] == CPF  # fica na memória de 60 s
     r = await salvar(client, c)
@@ -735,9 +739,10 @@ async def test_quem_tem_pedidos_corrige_e_a_ficha_volta_corrigida(client, erp, c
     assert f["cliente"]["documento"] == "52998224725"
     assert f["endereco"]["endereco"] == "Rua Inventada" and f["endereco"]["uf"] == "RJ"
     assert {"Cliente", "CPF/CNPJ", "CEP", "Endereço", "Telefone"} <= set(f["changed"])
-    # "Corrigido à mão": o e-mail de quem salvou e os campos, nunca os valores.
+    # "Corrigido à mão": o nome de quem salvou (M-953; o ERP guarda o e-mail) e os campos, nunca
+    # os valores.
     (x,) = f["adicionais"]["corrigido"]
-    assert x["quem"] == liberado.email and x["quando"] and "CEP" in x["campos"]
+    assert x["quem"] == "Harry Inventado" and x["quando"] and "CEP" in x["campos"]
     assert "20040002" not in json.dumps(x)
     ultimo = next(
         h for h, p in zip(erp.rede.cabecalhos, erp.rede.pedidos, strict=True)

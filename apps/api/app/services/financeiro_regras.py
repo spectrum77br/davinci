@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ConfiguracaoSegura, User
 from app.services.financeiro_lancar import recusa
+from app.services.quem_fez import nome_do_usuario
 
 CHAVE = "financeiro_regras:"
 DIAS_MAX = 3650
@@ -126,7 +127,7 @@ async def gravar(session: AsyncSession, tabela: str, corpo: Any, quem: User) -> 
     if faltam := [c.rotulo for k, c in campos.items() if corpo.get(k) is None]:
         raise recusa("regra_invalida", f"Preencha: {', '.join(faltam)}.", 422)
     regra = {k: c.conferir(corpo[k], c.rotulo) for k, c in campos.items()}
-    novo = {"detalhe": _para_json(regra), "atualizado_por": quem.name or quem.email}
+    novo = {"detalhe": _para_json(regra), "atualizado_por": nome_do_usuario(quem)}
     await session.execute(
         insert(ConfiguracaoSegura)
         .values(chave=CHAVE + tabela, valor=b"", **novo)

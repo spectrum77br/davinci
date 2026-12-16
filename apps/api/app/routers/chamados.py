@@ -191,6 +191,7 @@ from app.services.excluir_varios import MOTIVO_LIMITE as MOTIVO_LIMITE_LOTE
 from app.services.excluir_varios import conferir_varios, id_uuid
 from app.services.excluir_varios import motivo_de as motivo_do_lote
 from app.services.mail_atendimento.enderecos import endereco_do_cadastro
+from app.services.quem_fez import nome_do_usuario
 from app.services.plataformas import plataformas_do_cadastro
 from app.services.texto_html import limpar_html
 from app.worker_pool import get_arq_ui_pool
@@ -203,7 +204,7 @@ _ANEXO_MAX_BYTES = 8 * 1024 * 1024  # 8 MB
 
 
 def _autor(user: User) -> str:
-    return (user.name or user.email or "").strip() or "usuário"
+    return nome_do_usuario(user)
 
 
 def _pode(user: User, resource: str, action: str) -> bool:
@@ -392,7 +393,7 @@ async def _to_out(session: AsyncSession, rows: list[Chamado]) -> list[ChamadoOut
     nomes: dict[UUID, str] = {}
     if quem_ids:
         for u in (await session.execute(select(User).where(User.id.in_(quem_ids)))).scalars():
-            nomes[u.id] = u.name or u.email
+            nomes[u.id] = nome_do_usuario(u)
 
     equipes = await _equipes_dos_chamados(session, ids)
 

@@ -294,7 +294,7 @@ async def test_a_pessoa_dita_por_quem_chama(db, bling, quadro, make_user):
     with psh.quem_fez(psh.ROBO_CHAMADOS, usuario_id=uuid4()):
         await bling.client.update_order_situacao(BID, 6)
     a, b = await _linhas(db)
-    assert (a.usuario_id, a.usuario_nome) == (eu.id, "vinicius@davinci-test.com")
+    assert (a.usuario_id, a.usuario_nome) == (eu.id, "—")
     assert (b.usuario_id, b.usuario_nome) == (None, "Robô dos Chamados")
 
 

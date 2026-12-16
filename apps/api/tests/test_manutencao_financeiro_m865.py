@@ -100,7 +100,7 @@ async def _limpar(db):
 async def admin(make_user, auth_as):
     u = await make_user(role=UserRole.ADMIN, email="dona@davinci-test.com")
     auth_as(u)
-    return SimpleNamespace(id=u.id, nome=u.name or u.email, email=u.email)
+    return SimpleNamespace(id=u.id, nome="—", email=u.email)
 
 
 @pytest.fixture

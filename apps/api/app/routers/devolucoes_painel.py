@@ -60,6 +60,7 @@ from app.services.devolution_stock_return import (
     codigo_criado,
     status_estoque,
 )
+from app.services.quem_fez import nome_do_usuario
 from app.services.sku_tags import classify_sku_tag, z_do_centro
 
 logger = structlog.get_logger()
@@ -949,7 +950,7 @@ class PreviaOut(BaseModel):
 
 
 def _nome(user: User) -> str:
-    return (user.name or user.email or "").strip() or "alguém"
+    return nome_do_usuario(user)
 
 
 async def _linhas(session: AsyncSession, pedido: str) -> list[Devolution]:
@@ -1088,7 +1089,7 @@ async def _janela(session: AsyncSession, pedido: str) -> ChamadoJanelaOut:
         out.instrucoes.append(
             InstrucaoOut(
                 texto=rast.instrucao_ia_pendente,
-                autor_nome=(autor.name or autor.email) if autor is not None else None,
+                autor_nome=nome_do_usuario(autor) if autor is not None else None,
                 em=rast.instrucao_ia_em,
                 esperando_chamado=True,
             )

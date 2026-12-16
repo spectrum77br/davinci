@@ -174,7 +174,7 @@ async def test_envio_do_servidor_nao_migrado_nao_se_edita(
 @pytest.mark.asyncio
 async def test_envio_do_mac_se_edita(db, monkeypatch, client, make_user, auth_as):
     c = await montar(db, monkeypatch)
-    admin = await _admin(make_user, auth_as)
+    await _admin(make_user, auth_as)
     corpo = {
         "destinatarios": [_ref(c.usuarios["thatcher"]), _ref(c.roma), _ref(c.usuarios["thatcher"])],
         "observacao": "  o Thatcher confere o ID  ",
@@ -191,7 +191,7 @@ async def test_envio_do_mac_se_edita(db, monkeypatch, client, make_user, auth_as
     ], "repetido vira um só, na ordem"
     assert d["observacao"] == "o Thatcher confere o ID"
     linhas = await _linhas(db, _MAC)
-    assert [x.criado_por for x in linhas] == [admin.email] * 2
+    assert [x.criado_por for x in linhas] == ["—"] * 2
     # O Mac ainda não lê o Cadastro: quem liga e desliga é o .env de lá. Um
     # "desligado" aqui não pararia nada (e valeria sozinho depois da C13).
     assert d["desligavel"] is False
@@ -225,7 +225,7 @@ async def test_envio_do_mac_se_edita(db, monkeypatch, client, make_user, auth_as
     assert r.json()["desligavel"] is True and r.json()["ativo_texto"] == "desligado"
     linha = await db.get(ThreemaEnvio, _MAC, populate_existing=True)
     assert linha.ativo is False and linha.observacao is None
-    assert linha.ativo_alterado_por == admin.email
+    assert linha.ativo_alterado_por == "—"
     # re-aviso só na Ouvidoria
     r = await client.patch(f"/api/threema/envios/{_MAC}", json={"reaviso_horas": 4})
     assert r.json()["detail"]["code"] == "sem_reaviso"
@@ -614,7 +614,7 @@ async def test_contato_usado_pela_configuracao_antiga(db, monkeypatch, client, m
 @pytest.mark.asyncio
 async def test_emergencia(db, monkeypatch, client, make_user, auth_as):
     c = await montar(db, monkeypatch)
-    admin = await _admin(make_user, auth_as)
+    await _admin(make_user, auth_as)
     chave = K.LOGISTICA_VIGIA_AUTOMACAO
     migrar(monkeypatch, chave)
     await semeado(db, chave, c.usuarios["joana"])
@@ -622,7 +622,7 @@ async def test_emergencia(db, monkeypatch, client, make_user, auth_as):
     try:
         r = await client.post("/api/threema/emergencia", json={"usar_legado": True})
         assert r.status_code == 200, r.text
-        assert r.json()["usar_legado"] is True and r.json()["alterado_por"] == admin.email
+        assert r.json()["usar_legado"] is True and r.json()["alterado_por"] == "—"
         res = await threema_envios.resolver(chave)
         assert res.via == "legado" and res.motivo == threema_envios.EMERGENCIA
         corpo = (await client.get("/api/threema/envios")).json()

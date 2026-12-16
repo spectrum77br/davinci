@@ -29,6 +29,7 @@ from app.db import get_session
 from app.deps.auth import require_admin
 from app.models import User, UserRole
 from app.services.atendimento import escopo
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger(__name__)
 
@@ -52,7 +53,7 @@ async def _pessoa_ou_404(session: AsyncSession, user_id: UUID) -> User:
 
 
 def _nome(u: User) -> str:
-    return (u.name or u.email or "").strip() or str(u.id)
+    return nome_do_usuario(u)
 
 
 async def _resposta(session: AsyncSession, pessoa: User) -> dict[str, Any]:

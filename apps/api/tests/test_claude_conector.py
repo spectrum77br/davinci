@@ -327,7 +327,7 @@ async def test_token_errado_revogado_e_listagem_sem_url(
     lista = r.json()
     assert [c["nome"] for c in lista] == ["Celular do chefe"]
     assert lista[0]["url"] is None  # só na criação; o banco guarda o hash
-    assert lista[0]["criado_por"] == "admin@davinci-test.com"
+    assert lista[0]["criado_por"] == "—"
     # Conector pra outra pessoa: ela foi avisada.
     assert len(sem_alerta) == 1 and sem_alerta[0]["title"].startswith("🔗")
     assert (await client.delete(f"/api/claude-conector/{body['id']}")).status_code == 204

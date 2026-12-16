@@ -194,7 +194,7 @@ async def test_admin_cria_fato_ativo_da_marca_que_o_agente_acha(client, db, admi
         "dono",
         True,
         "ativo",
-        admin.email,
+        "—",
     )
     assert f["aprovado_em"] is not None
     assert f["chave"].startswith("dono_") and len(f["chave"]) == len("dono_") + 8

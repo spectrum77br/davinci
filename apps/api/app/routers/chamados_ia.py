@@ -59,6 +59,7 @@ from app.services.excluir_varios import (
     id_uuid,
     responder_lote,
 )
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 # incluído ANTES do router da aba (senão "/ia" cairia em "/{chamado_id}")
@@ -68,9 +69,7 @@ _DECISOES = 40
 
 
 def _nome(user: User | None) -> str | None:
-    if user is None:
-        return None
-    return (user.name or user.email or "").strip() or None
+    return nome_do_usuario(user) if user is not None else None
 
 
 def _plataforma(valor: str | None) -> str | None:

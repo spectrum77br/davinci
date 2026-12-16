@@ -47,6 +47,7 @@ from app.services.atendimento.etiqueta_fatos import (
     pedido_bling_da_conversa,
 )
 from app.services.atendimento.pedidos_comprador import status_texto
+from app.services.quem_fez import nomes_por_chave, traduzir
 
 logger = structlog.get_logger(__name__)
 
@@ -341,9 +342,16 @@ def _cep_oculto(cep: str | None) -> str | None:
     return f"{digitos[:5]}-{OCULTO}" if len(digitos) == 8 else OCULTO
 
 
-def _partes_do_comprador(linha: dict, resumo: dict, detalhe: dict, inteiro: bool) -> dict[str, Any]:
+def _correcoes(detalhe: dict) -> list[dict]:
+    return [x for x in detalhe.get("edits") or [] if isinstance(x, dict)]
+
+
+def _partes_do_comprador(
+    linha: dict, resumo: dict, detalhe: dict, inteiro: bool, nomes: dict[str, str] | None = None
+) -> dict[str, Any]:
     """Dados do cliente, Endereço de entrega e Dados adicionais. `inteiro` False (quem não tem
-    Pedidos): o CPF, a rua, o número, o complemento, o telefone e o fim do CEP não saem daqui."""
+    Pedidos): o CPF, a rua, o número, o complemento, o telefone e o fim do CEP não saem daqui.
+    `nomes` (`nomes_por_chave`): o "Corrigido à mão" vem do ERP com o e-mail e sai com o nome."""
     b = detalhe.get("buyer") or {}
     e = detalhe.get("recipient") or {}
     documento = _texto(b.get("document"))
@@ -379,12 +387,11 @@ def _partes_do_comprador(linha: dict, resumo: dict, detalhe: dict, inteiro: bool
             "falta": ", ".join(str(m) for m in detalhe.get("missing") or []) or "Nada",
             "corrigido": [
                 {
-                    "quem": _texto(x.get("actor")),
+                    "quem": traduzir(_texto(x.get("actor")), nomes or {}),
                     "quando": _texto(x.get("at")),
                     "campos": [str(c) for c in x.get("fields") or []],
                 }
-                for x in detalhe.get("edits") or []
-                if isinstance(x, dict)
+                for x in _correcoes(detalhe)
             ],
         },
     }
@@ -502,6 +509,9 @@ async def _montar(
 
     itens = await produtos_com_alteracoes(session, resumo.get("produtos") or [], alt["alteracoes"])
     t = totais_com_alteracoes(resumo.get("totais") or {}, alt["alteracoes"])
+    nomes = await nomes_por_chave(
+        session, (_texto(x.get("actor")) for x in _correcoes(detalhe or {}))
+    )
     ficha_da_venda = detalhe or {}
     plataforma = _texto(resumo.get("plataforma"))
     canal = _texto(linha.get("channel"))
@@ -512,7 +522,7 @@ async def _montar(
         "cliente": None,
         "endereco": None,
         "adicionais": None,
-        **(_partes_do_comprador(linha, resumo, detalhe, inteiro) if detalhe else {}),
+        **(_partes_do_comprador(linha, resumo, detalhe, inteiro, nomes) if detalhe else {}),
         "produtos": itens,
         "totais": {
             "itens": len(itens),

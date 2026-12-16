@@ -53,6 +53,7 @@ from app.models import (
 )
 from app.models.product import ORIGEM_AUTOMATICO, ORIGEM_MANUAL
 from app.services.estoque_virtual import apagar_da_linha as apagar_virtual_da_linha
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -480,7 +481,7 @@ async def vinculo_out(session: AsyncSession, link: ProductLink) -> dict[str, Any
         "updated_at": link.updated_at,
         "origem": link.origem,
         "origem_por": link.origem_por,
-        "origem_por_nome": (quem.name or quem.email) if quem else None,
+        "origem_por_nome": nome_do_usuario(quem) if quem else None,
         "origem_em": link.origem_em,
         "auto_anterior_product_id": link.auto_anterior_product_id,
         "auto_anterior_sku": anterior.sku if anterior else None,
@@ -488,9 +489,7 @@ async def vinculo_out(session: AsyncSession, link: ProductLink) -> dict[str, Any
         "estoque_virtual_ligado": bool(link.estoque_virtual_ligado),
         "estoque_virtual": link.estoque_virtual,
         "estoque_virtual_por": link.estoque_virtual_por,
-        "estoque_virtual_por_nome": (
-            (quem_virtual.name or quem_virtual.email) if quem_virtual else None
-        ),
+        "estoque_virtual_por_nome": nome_do_usuario(quem_virtual) if quem_virtual else None,
         "estoque_virtual_em": link.estoque_virtual_em,
         "produto_sku": product.sku if product else None,
         "produto_nome": product.name if product else None,

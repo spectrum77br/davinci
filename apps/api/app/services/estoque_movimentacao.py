@@ -77,6 +77,7 @@ from app.services import produto_modelo_mala as pmm
 from app.services.produto_cadastros import ordem as ordem_nome
 from app.services.produto_regras import base_valida
 from app.services.produto_tag_envio import tag_de_envio, tag_gravada, tags_gravadas
+from app.services.quem_fez import nome_ou_traco, nomes_por_chave, traduzir
 from app.services.sku_tag_envio import tag_do_sku, tags_de_envio
 from app.services.sku_tags import sql_clause_for_tag
 
@@ -455,7 +456,6 @@ async def _conferidos(
                 StockCheck.created_at,
                 StockCheck.updated_at,
                 User.name,
-                User.email,
             )
             .join(User, User.id == StockCheck.user_id)
             .where(and_(*onde))
@@ -465,7 +465,7 @@ async def _conferidos(
     out: dict[str, tuple[str | None, datetime, set[date]]] = {}
     for r in linhas:
         if r.reference_id not in out:  # a 1ª linha de cada código é a marca mais nova
-            quem = (r.name or "").strip() or r.email or None
+            quem = nome_ou_traco(r.name)
             out[r.reference_id] = (quem, r.updated_at, set())
         if r.reference_date in (
             _dia_de_brasilia(r.created_at),
@@ -915,6 +915,10 @@ async def lancamentos(
     nomes = await _nomes_das_transferencias(session, {n for _, n in transferencias})
     for linha, numero in transferencias:
         linha["quem"] = nomes.get(numero)
+    # M-953: o ERP guarda quem lançou pelo e-mail (X-ERP-Actor); a tela mostra o nome.
+    das_pessoas = await nomes_por_chave(session, (linha["quem"] for linha in linhas))
+    for linha in linhas:
+        linha["quem"] = traduzir(linha["quem"], das_pessoas)
 
     for venda in vendas.values():
         linhas.append(

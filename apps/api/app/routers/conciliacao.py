@@ -74,6 +74,7 @@ from app.services.conciliacao_jobs import (
     trava_da_loja,
 )
 from app.services.conciliacao_mp_csv import ler_csv_mp
+from app.services.quem_fez import nome_do_usuario
 from app.worker_pool import get_arq_pool
 
 logger = structlog.get_logger()
@@ -2557,7 +2558,7 @@ async def marcar_pedido(
         await _travar_loja(session, alvo.integration_id)
     p = await _pedido_ou_404(session, alvo, pedido)
     agora = datetime.now(UTC)
-    quem = (getattr(user, "name", None) or user.email or "?")[:120]
+    quem = nome_do_usuario(user)[:120]
     if body.observacao is not None:
         p.observacao = body.observacao.strip() or None
     if body.conferido is not None:
@@ -3697,7 +3698,7 @@ async def marcar_movimento(
     if await origens_ativas(session, [m.id]):
         raise HTTPException(status.HTTP_409_CONFLICT, detail=_ERRO_LINHA_RATEADA)
     agora = datetime.now(UTC)
-    quem = (getattr(user, "name", None) or user.email or "?")[:120]
+    quem = nome_do_usuario(user)[:120]
     # Dia fechado não se mexe: reabre primeiro (15/10, Vinicius).
     dia_mov = m.data.astimezone(_BRT).date()
     fechado = (
@@ -3826,7 +3827,7 @@ async def fechar_dia(
             },
         )
     agora = datetime.now(UTC)
-    quem = (getattr(user, "name", None) or user.email or "?")[:120]
+    quem = nome_do_usuario(user)[:120]
     row = (
         await session.execute(
             select(ConciliacaoDia).where(
@@ -3870,7 +3871,7 @@ async def reabrir_dia(
             )
         )
     ).scalar_one_or_none()
-    quem = (getattr(user, "name", None) or user.email or "?")[:120]
+    quem = nome_do_usuario(user)[:120]
     reaberto = None
     if row is not None and row.fechado_em is not None:
         # 16/10 (revisão, aprovado): fica gravado quem reabriu — o robô não refecha
@@ -7491,7 +7492,7 @@ async def melhor_envio_token_salvar(
     await guardar_token_do_painel(
         session,
         token,
-        por=(user.name or user.email),
+        por=nome_do_usuario(user),
         detalhe={"conta": nome_da_conta(corpo), "testado_em": agora},
     )
     await session.commit()
@@ -8514,7 +8515,7 @@ async def criar_rateio(
     except rat.RateioInvalido as e:
         raise _erro_rateio(e) from e
     agora = datetime.now(UTC)
-    quem = (getattr(user, "name", None) or user.email or "?")[:120]
+    quem = nome_do_usuario(user)[:120]
     rateio = ConciliacaoRateio(
         integration_id=alvo.integration_id,
         valor_total=total,
@@ -8656,7 +8657,7 @@ async def desfazer_rateio(
             },
         )
     agora = datetime.now(UTC)
-    quem = (getattr(user, "name", None) or user.email or "?")[:120]
+    quem = nome_do_usuario(user)[:120]
     origens, partes = await rat.partes_por_rateio(session, [r.id])
     ids_movs = {o.movimento_id for o in origens.get(r.id, []) if o.movimento_id}
     movs = (

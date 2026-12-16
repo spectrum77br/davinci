@@ -735,6 +735,29 @@ async def test_saidas_menos_3_sao_2_manuais_e_1_venda_e_a_sem_pedido_e_ajuste(
 
 
 @pytest.mark.asyncio
+async def test_m953_quem_sai_com_o_nome_nunca_o_email(db, client, auth_as, erp, cena, make_user):
+    """O ERP guarda o e-mail de quem lançou (X-ERP-Actor): Entradas e Saídas mostram o nome. Sem
+    pessoa ou sem nome = "—"; o rótulo de robô e o nome pronto passam como vieram."""
+    ana = await make_user(email=f"ana-{uuid.uuid4().hex[:6]}@davinci-test.com")
+    ana.name = "Ana Inventada"
+    sem = await make_user(email=f"sem-{uuid.uuid4().hex[:6]}@davinci-test.com")
+    await db.commit()
+    quem = [ana.email.upper(), sem.email, "saiu@davinci-test.com", "Base anterior", "joana", None]
+    for hora, (origem, sinal) in enumerate((("entrada", 1), ("saida", -1)), start=9):
+        for n, q in enumerate(quem):
+            mov = lancar(erp, "a001.ci", sinal, brasilia(DIA, hora, n))
+            ligar(erp, mov, f"M{hora}{n}", 1, origem, brasilia(DIA, hora, n), None, q)
+    auth_as(cena.admin)
+    for rota in ("/entradas", "/saidas"):
+        r = await _pegar(client, rota, sku="a001.ci", de=DIA, ate=DIA)
+        assert r.status_code == 200, r.text
+        assert [x["quem"] for x in reversed(r.json())] == [
+            "Ana Inventada", "—", "—", "Base anterior", "joana", None,
+        ], rota
+        assert "@" not in r.text
+
+
+@pytest.mark.asyncio
 async def test_entradas_mais_12_sao_10_da_entrada_e_2_de_ajuste(db, client, auth_as, erp, cena):
     m1 = lancar(erp, "a001.ci", 12, brasilia(DIA, 11))
     ligar(erp, m1, "E3", 10, "entrada", brasilia(DIA, 10, 59), "", "harry potter")

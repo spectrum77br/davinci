@@ -553,7 +553,7 @@ async def test_responder_409_422_e_200(client, db, make_user, pessoa, _chaves):
     assert r.status_code == 200
     m = r.json()["mensagem"]
     assert (m["status"], m["autor"], m["origem"]) == ("enviada", "loja", "davinci_humano")
-    assert m["autor_nome"] == pessoa.email
+    assert m["autor_nome"] == "—"
     assert m["texto"] == "Seu pedido saiu hoje."
 
     d = (await client.get(f"{URL}/conversas/{c.id}")).json()
@@ -576,7 +576,7 @@ async def test_patch_conversa(client, db, make_user, pessoa):
     c = r.json()["conversa"]
     assert (c["atribuido_a"], c["atribuido_a_nome"], c["ia_pausada"]) == (
         str(pessoa.id),
-        pessoa.email,
+        "—",
         True,
     )
     r = await client.get(f"{URL}/conversas", params={"filtro": "minhas"})
@@ -775,21 +775,23 @@ async def test_regras_dizem_quem_mexeu_por_ultimo(
     from app.models.atendimento import AtendimentoRegra
 
     ana = await make_user(permissions=PODE_TUDO)
+    ana.name = "Ana Inventada"
+    await db.commit()
     auth_as(ana)
     criada = (
         await client.post(f"{URL}/regras", json={"quando": "q", "faca": "f", "categoria": "outro"})
     ).json()
-    assert criada["atualizado_por_nome"] == ana.email
-    bia = await make_user(permissions=PODE_TUDO)
+    assert criada["atualizado_por_nome"] == "Ana Inventada"
+    bia = await make_user(permissions=PODE_TUDO)  # sem nome no cadastro: "—", nunca o e-mail
     auth_as(bia)
     r = await client.patch(f"{URL}/regras/{criada['id']}", json={"faca": "outro texto"})
-    assert r.status_code == 200 and r.json()["atualizado_por_nome"] == bia.email
+    assert r.status_code == 200 and r.json()["atualizado_por_nome"] == "—"
     # A regra sem autor (o importador do manual base): sem nome.
     db.add(AtendimentoRegra(quando="a", faca="b", categoria="rastreio"))
     await db.commit()
     lista = (await client.get(f"{URL}/regras")).json()["regras"]
     assert [(x["id"] == criada["id"], x["atualizado_por_nome"]) for x in lista] == [
-        (True, bia.email),
+        (True, "—"),
         (False, None),
     ]
     assert all(x["updated_at"] for x in lista)

@@ -60,6 +60,7 @@ from app.models import (
     ProductLink,
     User,
 )
+from app.services.quem_fez import nome_ou_traco
 from app.services.vinculo_manual import _condicao_chave, normalizar_chave
 
 logger = structlog.get_logger()
@@ -595,7 +596,7 @@ async def listar(session: AsyncSession, *, limite: int = 500) -> dict[str, Any]:
         )
     ).scalar_one()
     rows = await session.execute(
-        select(AnuncioLixeira, Integration.name, User.name, User.email)
+        select(AnuncioLixeira, Integration.name, User.id, User.name)
         .join(Integration, Integration.id == AnuncioLixeira.integration_id)
         .outerjoin(User, User.id == AnuncioLixeira.excluido_por)
         .where(AnuncioLixeira.restaurado_em.is_(None))
@@ -603,7 +604,7 @@ async def listar(session: AsyncSession, *, limite: int = 500) -> dict[str, Any]:
         .limit(limite)
     )
     itens = []
-    for x, conta, nome, email in rows.all():
+    for x, conta, quem, nome in rows.all():
         plataforma = getattr(x.platform, "value", x.platform)
         itens.append(
             {
@@ -618,7 +619,7 @@ async def listar(session: AsyncSession, *, limite: int = 500) -> dict[str, Any]:
                 "sku": x.sku,
                 "titulo": x.titulo,
                 "excluido_em": x.excluido_em.isoformat() if x.excluido_em else None,
-                "excluido_por": nome or email,
+                "excluido_por": nome_ou_traco(nome) if quem else None,
             }
         )
     return {"itens": itens, "total": total}

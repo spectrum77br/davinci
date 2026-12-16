@@ -83,6 +83,7 @@ from app.routers.auth import _client_ip
 from app.security import senha_extra
 from app.security.cipher import decrypt_bytes, encrypt_bytes
 from app.security.jwt import decode_session_token
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -682,7 +683,7 @@ async def _encerrar_sessao(celular_id: int, motivo: str, *, por: str | None) -> 
 
 
 def _nome(user: User) -> str:
-    return user.name or user.email or str(user.id)
+    return nome_do_usuario(user)
 
 
 # ------------------------------------------------------------------ rotas
@@ -982,12 +983,14 @@ async def encerrar(
     fim = datetime.now(UTC)
     havia = viva is not None or trava is not None
     dono = (viva.nome if viva is not None else (trava or {}).get("nome")) or ""
+    dono_id = viva.user_id if viva is not None else (trava or {}).get("u")
     # A ponte, se houver, não manda outro stop (o motivo é o botão): a marca é daqui.
     pendente = await _stop_pendente(c.id, erro, nome=dono or _nome(user)) if not parou else False
     itens = []
     if havia:
         itens += [f"{historico.hora(inicio)}–{historico.hora(fim)}", historico.duracao(inicio, fim)]
-        if dono and dono != _nome(user):
+        # Pela pessoa, não pelo nome: duas sem nome no cadastro aparecem as duas como "—" (M-953).
+        if dono and str(dono_id) != str(user.id):
             itens.append(f"sessão de {dono}")
     else:
         itens.append("sem sessão aberta")

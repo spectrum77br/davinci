@@ -50,6 +50,7 @@ from app.models import (
     UserStatus,
 )
 from app.services import ouvidoria, threema, threema_envios, threema_registro
+from app.services.quem_fez import nome_do_usuario
 from app.services.threema_catalogo import CATALOGO, ENVIOS, PAINEIS, RENOMEADAS, EnvioDef
 from app.services.threema_envios import (
     Destino,
@@ -162,7 +163,7 @@ def _iso(v: datetime | None) -> str | None:
 
 
 def _nome_user(u: User) -> str:
-    return u.name or u.email
+    return nome_do_usuario(u)
 
 
 def editavel(d: EnvioDef) -> bool:

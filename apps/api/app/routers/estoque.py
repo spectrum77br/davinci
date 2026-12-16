@@ -93,6 +93,7 @@ from app.services.nf_etiqueta_picking import (
     ler_picking,
 )
 from app.services.nf_etiqueta_temu import PedidoTemu, acrescentar_declaracao, pedidos_temu
+from app.services.quem_fez import nome_do_usuario, nome_ou_traco
 from app.services.sku_tags import VALID_TAGS as _VALID_TAGS
 from app.services.sku_tags import classify_sku_tag as _classify_sku_tag
 from app.services.sku_tags import sql_clause_for_tag as _sql_clause_for_tag
@@ -1967,7 +1968,7 @@ async def abrir_chamado_pedido(
         mensagem=texto,
         claim_id=None,
         regra="pedido parado (Controle de Estoque)",
-        autor_nome=user.email,
+        autor_nome=nome_do_usuario(user),
     )
     await session.commit()
     logger.info(
@@ -3534,12 +3535,15 @@ async def _videos_por_pedido(
         return {}
     rows = (
         await session.execute(
-            select(EstoquePedidoVideo, User.name, User.email)
+            select(EstoquePedidoVideo, User.id, User.name)
             .join(User, User.id == EstoquePedidoVideo.salvo_por, isouter=True)
             .where(EstoquePedidoVideo.pedido_bling.in_(numeros))
         )
     ).all()
-    return {v.pedido_bling: _video_out(v, name or email) for v, name, email in rows}
+    return {
+        v.pedido_bling: _video_out(v, nome_ou_traco(nome) if quem else None)
+        for v, quem, nome in rows
+    }
 
 
 async def _videos_por_dia(session: AsyncSession, ledger_where: list) -> dict[str, dict[str, Any]]:
@@ -3621,7 +3625,7 @@ async def salvar_video_pedido(
     logger.info(
         "estoque_pedido_video_salvo", pedido_bling=pedido_bling, user_id=str(user.id)
     )
-    return {"pedido_bling": pedido_bling, **_video_out(row, user.name or user.email)}
+    return {"pedido_bling": pedido_bling, **_video_out(row, nome_do_usuario(user))}
 
 
 @router.delete("/pedidos/{pedido_bling}/video", status_code=204)

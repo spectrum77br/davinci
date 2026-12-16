@@ -71,6 +71,7 @@ from app.services.atendimento.nome_plataforma import nome_no_texto
 from app.services.bling_situacoes import SITUACAO_CANCELADO
 from app.services.chamados import lookup_pedido
 from app.services.devolution_stock_return import ESTOQUE_PENDENTES, status_estoque
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -302,7 +303,7 @@ async def criar_tarefa(session: AsyncSession, *, dono: User, args: dict[str, Any
                     message=t.tarefa,
                     payload={
                         "tarefa_id": str(t.id),
-                        "atribuida_por": dono.name or dono.email,
+                        "atribuida_por": nome_do_usuario(dono),
                         "data_inicio": hoje.isoformat(),
                         "origem": "claude",
                     },
@@ -318,7 +319,7 @@ async def criar_tarefa(session: AsyncSession, *, dono: User, args: dict[str, Any
         created_by=str(dono.id),
     )
 
-    quem = responsavel.name or responsavel.email
+    quem = nome_do_usuario(responsavel)
     linhas = [f"Tarefa criada no DaVinci: {descricao}", f"Responsável: {quem}"]
     linhas.append(f"Início: {hoje.strftime('%d/%m/%Y')}")
     if prazo:
@@ -477,7 +478,7 @@ def _linha_tarefa(t: Tarefa, nomes: dict[Any, str], *, hoje: date | None = None)
 
 async def _nomes_usuarios(session: AsyncSession) -> dict[Any, str]:
     rows = (await session.execute(select(User))).scalars().all()
-    return {u.id: (u.name or u.email) for u in rows}
+    return {u.id: nome_do_usuario(u) for u in rows}
 
 
 async def listar_tarefas(session: AsyncSession, *, dono: User, args: dict[str, Any]) -> str:

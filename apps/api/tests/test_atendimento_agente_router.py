@@ -1035,7 +1035,7 @@ async def test_aprovar_com_texto_corrigido_e_reprovar_so_admin(
         "ativo",
         True,
         novo,
-        admin.email,
+        "—",
     )
     assert f["aprovado_em"] is not None
     # O `tsv` acompanhou o texto novo (a busca do agente acha pela palavra nova).
@@ -1051,7 +1051,7 @@ async def test_aprovar_com_texto_corrigido_e_reprovar_so_admin(
     assert (r.json()["estado"], r.json()["ativo"], r.json()["aprovado_por"]) == (
         "reprovado",
         False,
-        admin.email,
+        "—",
     )
     r = await client.post(f"{URL}/fatos/{alvo.id}/aprovar", json={"texto": "x" * 2001})
     assert r.status_code == 422

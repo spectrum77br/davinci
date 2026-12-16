@@ -107,6 +107,7 @@ from app.services import (
     flex_tag_em_uso,
     flex_textos,
 )
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -221,7 +222,7 @@ async def _local_out(session: AsyncSession, local: flex_local.LocalFlex) -> Flex
     nome = None
     if local.atualizado_por is not None:
         quem = await session.get(User, local.atualizado_por)
-        nome = (quem.name or quem.email) if quem is not None else None
+        nome = nome_do_usuario(quem) if quem is not None else None
     return FlexLocalOut(
         cidade=local.cidade,
         lote=local.lote,
@@ -403,7 +404,7 @@ async def _ajustes_out(session: AsyncSession) -> FlexAjustesOut:
     nome = None
     if a.atualizado_por is not None:
         quem = await session.get(User, a.atualizado_por)
-        nome = (quem.name or quem.email) if quem is not None else None
+        nome = nome_do_usuario(quem) if quem is not None else None
     return FlexAjustesOut(
         modo_origem=flex_config.origem("modo"),
         shopee_escrita_origem=flex_config.origem("shopee_escrita"),

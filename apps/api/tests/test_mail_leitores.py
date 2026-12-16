@@ -224,7 +224,7 @@ async def test_usuario_inativo_na_lista_nao_ve_e_nao_entra(
     visao = (await client.get(f"{ROOT}/mailboxes/{box}/leitores")).json()
     # Continua na lista guardada, marcado inativo (para o admin tirar).
     assert visao["leitores"] == [
-        {"id": str(israel.id), "nome": israel.email.split("@")[0], "ativo": False}
+        {"id": str(israel.id), "nome": "—", "ativo": False}
     ]
     assert str(israel.id) not in {c["id"] for c in visao["candidatos"]}
 

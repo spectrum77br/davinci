@@ -43,6 +43,7 @@ from app.models.mail_atendimento import MailMailboxSettings
 from app.models.user import User
 from app.services.atendimento import acesso
 from app.services.mail_atendimento.leitores import MAX_LEITORES
+from app.services.quem_fez import nome_do_usuario
 
 LEITURA = "atendimento_email_leitura"
 MAX_PASTAS = 200
@@ -94,7 +95,7 @@ def _linha(
     return {
         "id": str(user.id),
         "login": user.email,
-        "nome": user.name or user.email.split("@", 1)[0],
+        "nome": nome_do_usuario(user),
         "admin": admin,
         "ativo": user.status == UserStatus.ACTIVE,
         "ligado": admin or ligado(user),

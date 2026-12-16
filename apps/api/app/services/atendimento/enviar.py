@@ -248,6 +248,7 @@ from app.services.atendimento.constantes import (
     motivo_canal_sem_envio,
     reclamacao_aberta,
 )
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -1829,7 +1830,7 @@ async def _conferir_mudou(
         return
     if outra.origem == ORIGEM_HUMANO and outra.autor_user_id is not None:
         autor = await session.get(User, outra.autor_user_id)
-        quem = (autor.name or autor.email or "Alguém da equipe") if autor else "Alguém da equipe"
+        quem = nome_do_usuario(autor) if autor else "Alguém da equipe"
     elif outra.origem == ORIGEM_IA:
         quem = "A IA"
     elif outra.origem == ORIGEM_AUTO:

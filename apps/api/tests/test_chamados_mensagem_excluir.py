@@ -80,7 +80,7 @@ async def test_lixeirinha_esconde_da_tela_e_da_ia_mas_a_fala_nao_volta(client, m
     assert FALA_SHOPEE not in await _textos_na_tela(client, ch)
     # a linha fica, com quem e quando
     await db.refresh(msgs["fala"])
-    assert msgs["fala"].excluida_at is not None and msgs["fala"].excluida_por == "vinicius@davinci-test.com"
+    assert msgs["fala"].excluida_at is not None and msgs["fala"].excluida_por == "—"
     # a IA de Chamado também não lê
     item = await _item_do_cerebro(db, ch)
     assert FALA_SHOPEE not in [m.texto for m in item.mensagens]

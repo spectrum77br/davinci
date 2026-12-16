@@ -19,6 +19,7 @@ from app.db import get_session
 from app.deps.auth import require_owner
 from app.models import MargemAudit, User
 from app.schemas.margem_audit import MargemAuditOut, MargemAuditPage
+from app.services.quem_fez import nome_do_usuario
 
 router = APIRouter(prefix="/api", tags=["margem-audit"])
 
@@ -58,7 +59,7 @@ async def list_margem_audit(
 
     rows = (
         await session.execute(
-            select(MargemAudit, User.email, User.name)
+            select(MargemAudit, User)
             .outerjoin(User, User.id == MargemAudit.mudado_por)
             .where(and_(*where))
             .order_by(MargemAudit.created_at.desc())
@@ -79,9 +80,8 @@ async def list_margem_audit(
             valor_novo=r.valor_novo,
             origem=r.origem,
             mudado_por=r.mudado_por,
-            mudado_por_email=email,
-            mudado_por_nome=name,
+            mudado_por_nome=nome_do_usuario(quem) if quem is not None else None,
         )
-        for r, email, name in rows
+        for r, quem in rows
     ]
     return MargemAuditPage(items=items, total=int(total), limit=limit, offset=offset)

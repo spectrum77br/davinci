@@ -59,6 +59,7 @@ from dataclasses import dataclass
 import structlog
 
 from app.config import get_settings
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -195,7 +196,7 @@ async def _nomes(session, ids: set[str]) -> dict[str, Nome]:
         return out
     rows = (
         await session.execute(
-            select(User.id, User.name, User.email, User.threema, User.status, User.disabled_at)
+            select(User.id, User.name, User.threema, User.status, User.disabled_at)
             .where(func.upper(func.trim(User.threema)).in_(sorted(ids)))
             .order_by(User.created_at)
         )
@@ -206,7 +207,7 @@ async def _nomes(session, ids: set[str]) -> dict[str, Nome]:
     for r in ativos:
         rid = (r.threema or "").strip().upper()
         if rid in ids and rid not in out:
-            out[rid] = ((r.name or r.email or "")[:_TAM_NOME], r.id, None)
+            out[rid] = (nome_do_usuario(r)[:_TAM_NOME], r.id, None)
     faltam = ids - set(out)
     if faltam:
         linhas = await threema._contatos_ativos(session)

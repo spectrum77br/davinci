@@ -71,6 +71,7 @@ from app.services import compra_emissao as emissao
 from app.services.atendimento.danfe import DanfeInvalida
 from app.services.nf_xml import NfXmlError, parse_nfe
 from app.services.nfse.erros import NfseError
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 router = APIRouter(
@@ -110,9 +111,9 @@ async def _nomes(session: AsyncSession, ids: set[UUID | None]) -> dict[UUID, str
     if not ids:
         return {}
     linhas = (
-        await session.execute(select(User.id, User.name, User.email).where(User.id.in_(ids)))
+        await session.execute(select(User.id, User.name).where(User.id.in_(ids)))
     ).all()
-    return {r.id: (r.name or r.email) for r in linhas}
+    return {r.id: nome_do_usuario(r) for r in linhas}
 
 
 def _saida(p: CompraPedido, itens: list[CompraPedidoItem], nomes: dict[UUID, str]) -> CompraOut:
@@ -676,7 +677,7 @@ async def parar_robo(
     if p.status != "emitindo":
         raise _erro(409, "fora_do_robo", "O robô não está com essa compra.")
     p.status, p.updated_by = "erro", u.id
-    p.emissao_erro = f"tirada do robô por {u.name or u.email}"
+    p.emissao_erro = f"tirada do robô por {nome_do_usuario(u)}"
     await session.commit()
     await session.refresh(p)
     logger.info(

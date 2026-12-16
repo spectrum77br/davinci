@@ -55,6 +55,7 @@ from app.models.garantia import Garantia
 from app.models.pricing import PricingGarantiaPrazo, PricingProduct
 from app.services import garantia as svc
 from app.services import garantia_pedido, garantia_resumo
+from app.services.quem_fez import nome_do_usuario
 
 # Quem "recalculou" no log da garantia quando a mudança não é de uma pessoa
 # (o robô de 15 min, a carga do deploy).
@@ -370,7 +371,7 @@ async def registrar_mudancas(
                 meses=linha.garantia_meses,
                 meses_anterior=antes,
                 user_id=ator.id if ator is not None else None,
-                user_nome=(ator.name or ator.email) if ator is not None else ROTULO_CERTIFICADO,
+                user_nome=nome_do_usuario(ator) if ator is not None else ROTULO_CERTIFICADO,
             )
         )
     if mudancas:

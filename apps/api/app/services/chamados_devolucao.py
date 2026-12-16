@@ -95,6 +95,7 @@ from app.services import devolucao_conferencia as conferencia
 from app.services.marketplaces.ml import MercadoLivreClient
 from app.services.marketplaces.shopee import ShopeeClient
 from app.services.marketplaces.tiktok import TikTokClient
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -759,7 +760,7 @@ async def _instrucao_pendente_pro_chamado(
     if not texto:
         return
     autor = await session.get(User, rast.instrucao_ia_por) if rast.instrucao_ia_por else None
-    nome = (getattr(autor, "name", None) or getattr(autor, "email", None) or "").strip()
+    nome = nome_do_usuario(autor) if autor is not None else ""
     m = chamados_svc.nova_mensagem(
         ch,
         texto=texto,

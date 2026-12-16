@@ -116,6 +116,7 @@ from app.services.devolution_stock_return import (
 from app.services.excluir_varios import MOTIVO_FALHA, LoteIn, motivo_de, responder_lote
 from app.services.link_mega import erro_link_mega
 from app.services.margem_audit import record_margem_audit
+from app.services.quem_fez import nome_do_usuario
 from app.services.sku_tags import sql_clause_for_tag, z_do_centro
 
 logger = structlog.get_logger()
@@ -3176,7 +3177,7 @@ async def patch_devolution(
     motivo_mudou = "motivo_devolucao" in data and (
         (prev_motivo or "").strip().lower() != (row.motivo_devolucao or "").strip().lower()
     )
-    autor_chamado = f"Devoluções ({(user.name or user.email or '').strip() or 'usuário'})"
+    autor_chamado = f"Devoluções ({nome_do_usuario(user)})"
     troca_motivo: str | None = None
     # De um motivo que abre chamado pra OUTRO que abre (Vinicius 21/09: "Não
     # recebido" → o pacote chegou danificado → "Danificado"): o chamado antigo
@@ -3543,7 +3544,7 @@ async def pedir_senha_de_novo(
     await _exigir_devolucao_da_equipe(session, await resolve_team_scope(session, user), row.id)
     try:
         linha = await devolucao_mensagem_comprador.pedir_de_novo(
-            session, row, quem=(user.name or user.email or "").strip()
+            session, row, quem=nome_do_usuario(user)
         )
     except devolucao_mensagem_comprador.NaoDaPraPedirDeNovo as e:
         raise HTTPException(409, detail={"code": e.codigo}) from e

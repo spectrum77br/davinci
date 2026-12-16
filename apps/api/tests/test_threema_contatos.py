@@ -99,7 +99,7 @@ async def _diretorio_antigo(session) -> list[dict[str, str]]:
     por_id: dict[str, str] = {}
     for u in rows:
         for rid in threema.parse_recipients(u.threema):
-            por_id.setdefault(rid, u.name or u.email)
+            por_id.setdefault(rid, (u.name or "").strip() or "—")
     s = threema.get_settings()
     linha = (
         await session.execute(

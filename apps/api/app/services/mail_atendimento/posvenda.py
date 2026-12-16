@@ -87,6 +87,7 @@ from app.services.mail_atendimento.constantes import (
     VINCULADO_CHAMADO_MANUAL,
 )
 from app.services.mail_atendimento.suspeito import FRASES as FRASES_SUSPEITO
+from app.services.quem_fez import nome_do_usuario
 
 if TYPE_CHECKING:
     from app.services.mail_atendimento import rotear
@@ -352,7 +353,7 @@ async def ligar_a_mao(
     )
     if not _da_loja(chamado, loja):
         raise LigacaoError("chamado_de_outra_loja")
-    quem = user.name or user.email
+    quem = nome_do_usuario(user)
     meta.estado = ESTADO_GRAVADO
     meta.motivo = None
     meta.chamado_id = chamado.id

@@ -337,6 +337,7 @@ from app.services.mail_atendimento import administracao as mail_admin
 from app.services.mail_atendimento import barra_lojas as mail_barra
 from app.services.mail_atendimento import rotear as mail_rotear
 from app.services.mail_atendimento.constantes import ROTULO_TIPO_CAIXA
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -822,9 +823,7 @@ def _so_le(user: User) -> bool:
 
 
 def _nome(user: User | None) -> str | None:
-    if user is None:
-        return None
-    return (user.name or user.email or "").strip() or None
+    return nome_do_usuario(user) if user is not None else None
 
 
 def _utc(quando: datetime | None) -> datetime | None:
@@ -6439,7 +6438,7 @@ async def aprovar_fato(
     if body.texto is not None and body.texto != f.texto:
         f.texto = body.texto  # o `tsv` é refeito no flush (ouvinte do model)
     f.ativo = True
-    f.aprovado_por = _nome(user) or str(user.id)
+    f.aprovado_por = _nome(user)
     f.aprovado_em = datetime.now(UTC)
     await session.commit()
     await session.refresh(f)
@@ -6463,7 +6462,7 @@ async def reprovar_fato(
     """Desliga o fato (o candidato não entra; o ativo deixa de valer) e guarda quem decidiu."""
     f = await _fato_para_decidir(session, user, fato_id)
     f.ativo = False
-    f.aprovado_por = _nome(user) or str(user.id)
+    f.aprovado_por = _nome(user)
     f.aprovado_em = datetime.now(UTC)
     await session.commit()
     await session.refresh(f)
@@ -6512,7 +6511,7 @@ async def criar_fato(
                 422,
                 detail={"code": "loja_nao_encontrada", "detail": "Loja não encontrada."},
             )
-    quem = (_nome(user) or str(user.id)) if body.ativo else None
+    quem = _nome(user) if body.ativo else None
     f = AtendimentoFato(
         chave=f"dono_{uuid4().hex[:8]}",
         escopo=body.escopo,

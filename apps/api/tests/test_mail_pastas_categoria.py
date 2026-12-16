@@ -865,7 +865,7 @@ async def test_pastas_mostram_categoria_sugestao_e_trava(db, cena, client, auth_
         "Venda",
         True,
     )
-    assert vendas["categoria_por"] == (cena.dono.name or cena.dono.email)
+    assert vendas["categoria_por"] == "—"
     assert vendas["categoria_em"]
 
 

@@ -67,6 +67,7 @@ from app.models import BlingOrder, Chamado, ChamadoMensagem, Logistica, Logistic
 from app.services import chamados as chamados_svc
 from app.services import logistica_meli, logistica_rules, logistica_shopee, tracken
 from app.services.atendimento import ml as atendimento_ml
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -373,7 +374,7 @@ AUTOR_AUTOMATICO = "automático (Tracken)"
 def _autor(user: User | None) -> str:
     if user is None:
         return AUTOR_AUTOMATICO
-    return (user.name or user.email or "").strip() or "usuário"
+    return nome_do_usuario(user)
 
 
 def _instrucao(ch: Chamado, texto: str, user: User | None) -> ChamadoMensagem:

@@ -64,6 +64,7 @@ from app.services import logistica_status_juntar, threema
 from app.services import threema_envios_edicao as edicao
 from app.services import threema_envios_tela as tela
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.quem_fez import nome_do_usuario
 from app.services.threema_catalogo import CATALOGO
 
 router = APIRouter(prefix="/api/threema", tags=["threema"])
@@ -233,7 +234,7 @@ async def detalhe_envio(chave: str, session: Sessao, _admin: Admin) -> dict:
 
 
 def _autor(user: User) -> str:
-    return (user.name or user.email or "admin")[:120]
+    return nome_do_usuario(user)[:120]
 
 
 def _refs(itens: list[RefIn] | None) -> list[edicao.RefIn] | None:
