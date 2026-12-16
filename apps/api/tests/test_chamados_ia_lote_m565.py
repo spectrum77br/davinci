@@ -40,7 +40,8 @@ _HERMES = "cerebro_hermes_m565"  # noqa: S105
 
 
 def _quem_edita() -> dict:
-    return {"chamados": {"view": True, "edit": True, "delete": True}}
+    total = {"view": True, "edit": True, "delete": True}
+    return {"chamados": total, "chamados_ia": total}  # a IA tem a caixinha dela (16/12/2026)
 
 
 async def _regras(db, *nomes: str, ativa: bool = True) -> dict[str, str]:
@@ -217,7 +218,7 @@ async def test_quem_so_ve_chamados_e_recusado(db, client, make_user, auth_as):
     vê leva 403 nas três rotas e nada muda."""
     t = await _regras(db, "T1")
     t.update(await _regras(db, "T2", ativa=False))
-    auth_as(await make_user(permissions={"chamados": {"view": True, "edit": False}}))
+    auth_as(await make_user(permissions={"chamados_ia": {"view": True, "edit": False}}))
     for acao, ids in (
         ("excluir-varios", [t["T1"], t["T2"]]),
         ("desativar-varios", [t["T1"]]),

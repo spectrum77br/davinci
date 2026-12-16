@@ -328,6 +328,9 @@ const podeAvisoIa = computed(() => {
 })
 const avisoIaCfgOpen = ref(false)
 const canDelete = useCan('chamados', 'delete')
+// 16/12/2026: a subaba IA de Chamado tem a caixinha dela no grupo (antes ia junto com Chamados).
+const veIa = useCan('chamados_ia', 'view')
+const editaIa = useCan('chamados_ia', 'edit')
 // 11/11/2026 (Vinicius): "somente eu consigo encerrar". Vem da lista (`pode_encerrar`:
 // edita e vê todas as lojas). M-821: sem ele, o painel não mostra o Encerrar.
 const podeEncerrar = ref(false)
@@ -382,7 +385,7 @@ type AbaChamados = 'gerente' | 'chamados' | 'ia'
 const veGerente = computed(() => !ehGerente.value && podeVerGerente(auth.user, 'chamados'))
 function tabDaRota(): AbaChamados {
   if (ehGerente.value) return 'chamados'
-  if (rota.query.tab === 'ia') return 'ia'
+  if (rota.query.tab === 'ia' && veIa.value) return 'ia'
   if (rota.query.tab === 'gerente' && veGerente.value) return 'gerente'
   return 'chamados'
 }
@@ -409,14 +412,14 @@ watch(() => [rota.query.tab, rota.query.gerente], ([t, g]) => {
     if (!veGerente.value) return
     tab.value = 'gerente'
     if (typeof g === 'string') gerenteAba.value = g
-  } else if (t === 'ia') tab.value = 'ia'
+  } else if (t === 'ia') { if (veIa.value) tab.value = 'ia' }
   else if (t === undefined) tab.value = 'chamados'
 })
 // M-827 (13/12/2026): a fileira de subabas embaixo do título, num lugar só; a M-830 põe o "Gerente" na frente.
 const ABAS_CHAMADOS = computed<ReadonlyArray<{ chave: AbaChamados; rotulo: string }>>(() => [
   ...(veGerente.value ? [{ chave: 'gerente' as const, rotulo: 'Gerente' }] : []),
   { chave: 'chamados', rotulo: 'Chamados' },
-  { chave: 'ia', rotulo: 'IA de Chamado' },
+  ...(veIa.value ? [{ chave: 'ia' as const, rotulo: 'IA de Chamado' }] : []),
 ])
 
 // Chegando com ?search=... (link da coluna Chamado em Devoluções): abre já
@@ -2228,7 +2231,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
       {{ error }}
     </div>
 
-    <ChamadosIa v-if="tab === 'ia'" :can-edit="canEdit" />
+    <ChamadosIa v-if="tab === 'ia' && veIa" :can-edit="editaIa" />
     <!-- M-830: o Gerente da Chamados (Tarefas | Resumo; sem a sub-aba Chamados), só do administrador. -->
     <GerenteArea v-if="tab === 'gerente'" v-model:aba="gerenteAba" area="chamados" data-gerente-da-chamados />
 

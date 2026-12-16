@@ -42,7 +42,10 @@ from app.models import (
 
 pytestmark = pytest.mark.asyncio
 
-PERM = {"chamados": {"view": True, "edit": True, "delete": True}}
+PERM = {
+    "chamados": {"view": True, "edit": True, "delete": True},
+    "chamados_ia": {"view": True, "edit": True, "delete": True},
+}
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 IA = "IA de Chamado"
 

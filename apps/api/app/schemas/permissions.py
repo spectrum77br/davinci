@@ -94,6 +94,11 @@ Resource = Literal[
     # plataformas (origem Margem/Logística/Devolução), com histórico,
     # réplica manual/automática e alterar status Bling.
     "chamados",
+    # Chamados › IA de Chamado (Eduardo, 16/12/2026: "quero mexer em chamados, mas não quero que
+    # ninguém veja IA de Chamado"): a subaba tem a caixinha dela; antes ia junto com `chamados`.
+    # view = abre; edit = liga, desliga e muda as regras. Sem ela, só o administrador. O ✓/✗ da
+    # decisão dentro da conversa do chamado segue `chamados`. Mesmo nome no useCan.ts.
+    "chamados_ia",
     # Garantias (07/10/2026) — Painel de Garantia Uranyx, em Pós-venda. As
     # três permissões do documento não cabem num recurso só (a cascata
     # delete→edit→view): `garantias` view = Consultar e edit = Cadastrar;

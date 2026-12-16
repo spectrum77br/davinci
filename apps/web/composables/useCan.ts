@@ -32,6 +32,7 @@ export type Resource =
   | 'logistica'
   | 'notas_fiscais'
   | 'chamados'
+  | 'chamados_ia'
   | 'garantias'
   | 'garantias_atendimento'
   | 'garantias_cpf'
@@ -144,7 +145,7 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
       // (16/11/2026): idem pro Resolver/reabrir do painel novo.
       // `notas_fiscais` (17/11/2026) abre a aba Notas fiscais da Logística:
       // fica logo depois de `logistica`, como no menu.
-      'devolucoes', 'devolucoes_mover', 'devolucoes_resolver', 'reembolso', 'logistica', 'notas_fiscais', 'chamados',
+      'devolucoes', 'devolucoes_mover', 'devolucoes_resolver', 'reembolso', 'logistica', 'notas_fiscais', 'chamados', 'chamados_ia',
       'garantias', 'garantias_atendimento', 'garantias_cpf',
       'atendimento_email', 'atendimento_email_aba', 'atendimento_email_leitura', 'atendimento_email_operacao',
       // Atendimento › Sites (01/12/2026, o dono: o "cairo sa" não é admin e
@@ -271,6 +272,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   logistica: 'Logística',
   notas_fiscais: 'Notas Fiscais (desde 17/11/2026 é a aba Notas fiscais da Logística)',
   chamados: 'Chamados',
+  chamados_ia: 'Chamados › IA de Chamado (ver: abre a subaba; editar: liga, desliga e muda as regras da IA)',
   garantias: 'Garantias — Consultar (view) e Cadastrar (edit)',
   garantias_atendimento: 'Garantias — Registrar atendimento (edit)',
   garantias_cpf: 'Garantias — Ver o CPF completo (view)',

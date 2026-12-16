@@ -125,7 +125,7 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
       adm(GERENTE), adm('E-mail'), { nome: 'Caixa', chave: 'atendimento_caixa', soVer: true }, ...com('garantias', 'Garantia'), { nome: 'Métricas', chave: 'atendimento_metricas', soVer: true },
       { nome: 'Redes sociais', chave: 'atendimento_redes', soVer: true }, ...com('atendimento_sites', 'Sites'), ...com('atendimento_zap', 'Zap'),
     ] },
-    { nome: 'Chamados', dentro: [adm(GERENTE), ...com('chamados', 'Chamados', 'IA de Chamado')] },
+    { nome: 'Chamados', dentro: [adm(GERENTE), ...com('chamados', 'Chamados'), { nome: 'IA de Chamado', chave: 'chamados_ia', precisa: 'chamados' }] },
   ]],
   ['Financeiro', [
     adm('Valuation'),

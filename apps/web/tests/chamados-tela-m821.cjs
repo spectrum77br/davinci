@@ -220,7 +220,9 @@ async function montar(w, props = {}) {
 }
 
 const ADMIN = { id: 'u1', role: 'admin', email: 'admin@teste', permissions: {} }
-const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { chamados: { view: true, edit: true, delete: true } } }
+const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { chamados: { view: true, edit: true, delete: true }, chamados_ia: { view: true, edit: true, delete: false } } }
+// 16/12/2026: a IA de Chamado tem a caixinha dela; com Chamados e sem ela, a subaba não aparece.
+const SEM_IA = { ...EQUIPE, permissions: { chamados: EQUIPE.permissions.chamados } }
 
 ;(async () => {
   // ---------------------------------------------------------------- o que saiu do código
@@ -557,6 +559,10 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.equal(t.linha('c1').getAttribute('aria-selected'), null)
     t.fechar()
     // não administrador: a mesma fileira e a mesma tabela
+    const semIa = await montar(mundo({ user: SEM_IA, query: { tab: 'ia' } }))
+    assert.deepEqual([...semIa.$$('[data-abas-chamados] button')].map((b) => texto(b)), ['Chamados'], 'sem a caixinha da IA, nem a subaba')
+    assert.equal(semIa.$('[data-aba-ia]'), null, 'nem pelo endereço (?tab=ia)')
+    semIa.fechar()
     const t2 = await montar(mundo({ user: EQUIPE }))
     assert.deepEqual([...t2.$$('[data-abas-chamados] button')].map((b) => texto(b)), ['Chamados', 'IA de Chamado'])
     assert.ok(t2.$('[data-tabela-chamados]').classList.contains('tabela-padrao'))

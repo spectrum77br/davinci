@@ -23,7 +23,8 @@ IA = {"X-Agent-Token": _IA}
 
 
 def _perms() -> dict:
-    return {"chamados": {"view": True, "edit": True, "delete": True}}
+    total = {"view": True, "edit": True, "delete": True}
+    return {"chamados": total, "chamados_ia": total}  # a IA tem a caixinha dela (16/12/2026)
 
 
 @pytest.fixture

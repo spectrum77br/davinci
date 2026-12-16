@@ -197,7 +197,7 @@ async def _regras_out(session: AsyncSession) -> list[IaRegraOut]:
 @router.get("", response_model=IaEstadoOut)
 async def estado(
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("chamados", "view"))],
+    user: Annotated[User, Depends(require_permission("chamados_ia", "view"))],
 ) -> IaEstadoOut:
     ia = await _ia(session)
     # Equipe (30/10/2026): o "esperando" e as decisões contam só os chamados
@@ -281,7 +281,7 @@ async def propostas(
 async def ligar(
     body: IaEstadoIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+    user: Annotated[User, Depends(require_permission("chamados_ia", "edit"))],
 ) -> IaEstadoOut:
     ia = await _ia(session)
     if ia.ligada != body.ligada:
@@ -295,7 +295,7 @@ async def ligar(
 async def criar_regra(
     body: IaRegraIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+    user: Annotated[User, Depends(require_permission("chamados_ia", "edit"))],
 ) -> IaRegraOut:
     r = ChamadoIaRegra(
         quando=body.quando,
@@ -316,7 +316,7 @@ async def editar_regra(
     regra_id: UUID,
     body: IaRegraPatch,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+    user: Annotated[User, Depends(require_permission("chamados_ia", "edit"))],
 ) -> IaRegraOut:
     r = await session.get(ChamadoIaRegra, regra_id)
     if r is None:
@@ -360,7 +360,7 @@ async def _apagar_regra(session: AsyncSession, regra_id: UUID, user: User) -> No
 async def apagar_regra(
     regra_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+    user: Annotated[User, Depends(require_permission("chamados_ia", "edit"))],
 ) -> Response:
     await _apagar_regra(session, regra_id, user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -439,7 +439,7 @@ async def _ativa_do_lote(session: AsyncSession, regra_id: UUID, ativa: bool, use
 async def excluir_varias_regras(
     body: LoteIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+    user: Annotated[User, Depends(require_permission("chamados_ia", "edit"))],
 ) -> dict:
     """Apagar as regras marcadas (cada uma como o DELETE de hoje). Sem detalhe por regra: o "só
     conferir" é recusado e nada sai."""
@@ -459,7 +459,7 @@ async def excluir_varias_regras(
 async def desativar_varias_regras(
     body: LoteIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+    user: Annotated[User, Depends(require_permission("chamados_ia", "edit"))],
 ) -> dict:
     """Desativar as regras marcadas (cada uma como o "desativar" de hoje); a que já está
     desativada é recusada."""
@@ -480,7 +480,7 @@ async def desativar_varias_regras(
 async def ativar_varias_regras(
     body: LoteIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("chamados", "edit"))],
+    user: Annotated[User, Depends(require_permission("chamados_ia", "edit"))],
 ) -> dict:
     """Ativar as regras marcadas (cada uma como o "ativar" de hoje); a que já está ativa é
     recusada."""

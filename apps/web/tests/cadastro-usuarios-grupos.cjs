@@ -1052,7 +1052,12 @@ const celula = (linha, i) => linha[i]
     for (const acao of ACOES) assert.equal(G.aoMarcar({}, daLinha('Cadastros'), acao, true).usuarios_historico, undefined, acao)
     assert.deepEqual(G.aoMarcar({}, daLinha('Cadastros › Usuários › Histórico'), 'view', true), { usuarios_historico: P(true) })
     // A aba marca a mesma coluna em todas as subabas, com a cascata; o que a subaba já tinha a mais fica.
-    assert.deepEqual(G.aoMarcar({ chamados: P(true, true) }, daLinha('Chamados'), 'view', true), { chamados: P(true, true) })
+    assert.deepEqual(G.aoMarcar({ chamados: P(true, true) }, daLinha('Chamados'), 'view', true), { chamados: P(true, true), chamados_ia: P(true) })
+    // 16/12/2026 (Eduardo): Chamados e IA de Chamado são caixinhas separadas; a IA abre dentro de Chamados e sai com ela.
+    assert.deepEqual(G.aoMarcar({}, daLinha('Chamados › Chamados'), 'edit', true), { chamados: P(true, true) })
+    assert.deepEqual(G.aoMarcar({ chamados: P(true, true), chamados_ia: P(true, true) }, daLinha('Chamados › IA de Chamado'), 'view', false), { chamados_ia: P() })
+    assert.deepEqual(G.aoMarcar({ chamados: P(true, true), chamados_ia: P(true, true) }, daLinha('Chamados › Chamados'), 'view', false), { chamados: P(), chamados_ia: P() })
+    assert.deepEqual(G.aoMarcar({}, daLinha('Chamados › IA de Chamado'), 'view', true), { chamados_ia: P(true), chamados: P(true) })
     const estoque = G.aoMarcar(m, daLinha('Estoque'), 'edit', true)
     assert.deepEqual(estoque, { produtos: P(true, true), controle_estoque: P(true, true, true), estoque_produtos: P(true, true) })
     assert.deepEqual(G.aoMarcar(m, daLinha('Estoque'), 'view', false), { produtos: P(), controle_estoque: P(), estoque_produtos: P() })
@@ -1351,7 +1356,7 @@ const celula = (linha, i) => linha[i]
     assert.equal(t.texto(j().querySelector('[data-grupo-usuarios]')), 'israel, londres')
     assert.equal(j().querySelector('[data-campo="copiar"]'), null)
     assert.deepEqual(w.abertas(), ['Estoque', 'Chamados'], 'abertas só as abas com algo marcado')
-    assert.deepEqual([marcas('Estoque'), marcas('Chamados')], [['traço', false, false], [true, true, false]])
+    assert.deepEqual([marcas('Estoque'), marcas('Chamados')], [['traço', false, false], ['traço', 'traço', false]], 'a IA de Chamado é caixinha à parte')
     // Mudar as telas CONFERE antes e mostra quem muda; só grava no "Salvar assim".
     await w.clicar('Ver', 'Estoque › Anúncios')
     await w.abrirOuFechar('Vendas')
@@ -1374,7 +1379,7 @@ const celula = (linha, i) => linha[i]
     assert.equal(j().querySelector('[data-grupo-conferido]'), null)
     assert.equal(t.texto(j().querySelector('[data-acao="salvar"]')), 'Salvar')
     await salvar()
-    assert.match(t.texto(j().querySelector('[data-muda="israel"]')), /passa a ter: Vendas › Celular, Eletro, Mala › Contas, Vendas \(ver, editar\) · Chamados › Chamados, IA de Chamado \(excluir\) — deixa de ter: Estoque › Anúncios, Produto x Anúncio \(ver\)/)
+    assert.match(t.texto(j().querySelector('[data-muda="israel"]')), /passa a ter: Vendas › Celular, Eletro, Mala › Contas, Vendas \(ver, editar\) · Chamados › Chamados \(excluir\) · Chamados › IA de Chamado \(ver, editar, excluir\) — deixa de ter: Estoque › Anúncios, Produto x Anúncio \(ver\)/)
     await salvar() // "Salvar assim"
     assert.equal(j(), null)
     const gravou = t.calls.filter(([m, u, , modo]) => m === 'PATCH' && u === '/api/acesso/grupos/1' && modo !== 'so_conferir')

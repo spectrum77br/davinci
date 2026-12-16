@@ -22,7 +22,8 @@ _HERMES = "cerebro_hermes_teste"  # noqa: S105
 
 
 def _perms() -> dict:
-    return {"chamados": {"view": True, "edit": True, "delete": True}}
+    total = {"view": True, "edit": True, "delete": True}
+    return {"chamados": total, "chamados_ia": total}  # a IA tem a caixinha dela (16/12/2026)
 
 
 @pytest.fixture
@@ -373,7 +374,7 @@ async def test_aba_ia_de_chamado(client, make_user, auth_as, db, cenario):
     assert await _analisar(client, _HERMES) == []
 
     # só quem edita chamados mexe
-    auth_as(await make_user(permissions={"chamados": {"view": True, "edit": False}}))
+    auth_as(await make_user(permissions={"chamados_ia": {"view": True, "edit": False}}))
     assert (await client.get("/api/chamados/ia")).status_code == 200
     assert (await client.patch("/api/chamados/ia", json={"ligada": True})).status_code == 403
     assert (
@@ -751,3 +752,18 @@ async def test_feito_na_tela_vale_pra_qualquer_cerebro():
     )
     # texto que não é análise do cérebro fica como está
     assert svc.corpo_da_analise("Feito na tela: abri") == "Feito na tela: abri"
+
+
+async def test_chamados_sem_a_caixinha_da_ia_nao_abre_a_ia(client, auth_as, make_user):
+    """16/12/2026 (Eduardo): mexer em Chamados não dá a IA de Chamado; a caixinha dela dá."""
+    tudo = {"view": True, "edit": True, "delete": True}
+    regra = {"texto": "regra"}
+    auth_as(await make_user(permissions={"chamados": tudo}))
+    assert (await client.get("/api/chamados/ia")).status_code == 403
+    assert (await client.patch("/api/chamados/ia", json={"ligada": False})).status_code == 403
+    assert (await client.post("/api/chamados/ia/regras", json=regra)).status_code == 403
+    assert (await client.get("/api/chamados/dias")).status_code == 200
+
+    auth_as(await make_user(permissions={"chamados": tudo, "chamados_ia": {"view": True}}))
+    assert (await client.get("/api/chamados/ia")).status_code != 403
+    assert (await client.patch("/api/chamados/ia", json={"ligada": False})).status_code == 403
