@@ -47,6 +47,7 @@ const auto = {
   useToasts: () => ({ success: (t) => toasts.push(t), error: (t) => toasts.push(t) }),
   useApi: () => ({ api: (url, op) => servidor(url, op) }),
   useCan: () => Vue.ref(true),
+  useAuthStore: () => ({ user: { id: 'pessoa-1' } }),
 }
 // Os módulos reais do projeto, com o ciclo AbaGarantia ↔ GarantiaCaso como no navegador: as
 // exportações ficam no cache antes de o módulo rodar.
@@ -78,6 +79,7 @@ function requerer(nome) {
 
 const G = requerer('~/components/AtendimentoAbaGarantia.vue')
 const M = requerer('~/components/AtendimentoGarantiaCaso.vue')
+const ABA_LAUDO = requerer('~/components/AtendimentoGarantiaLaudo.vue')
 const L = requerer('~/lib/garantiaCaso')
 const { useGarantiaCaso } = requerer('~/composables/useGarantiaCaso')
 
@@ -88,7 +90,7 @@ const COM_VENDA = { ...VAZIOS, id: 10, protocolo: 'US-26-9010', recebido_em: '20
   fotos: [{ id: 'f1', nome: 'produto.jpg', tipo: 'image/jpeg', papel: 'Foto do produto', url: '/api/garantias/sac/10/anexos/f1' }], video: { id: 'v1', nome: 'defeito.mp4', tipo: 'video/mp4', papel: null, url: '/api/garantias/sac/10/anexos/v1' },
   estoque_codigo: 'dg089', estoque_descricao: 'Air Fryer 4,5 L', estoque_produto_modelo: 'AF-45D', estoque_cor: 'Preto', estoque_condicao: 'Novo', estoque_custo: 123.45 }
 const SEM_VENDA = { ...VAZIOS, id: 7, protocolo: 'US-26-9007', recebido_em: '2026-12-12T21:40:00Z', nome: 'Marta Modelo', reconhecida: false, nf_cliente: '9999', produto_cliente: 'Caixa de som preta', data_defeito: '2026-10-01', garantia_id: null, conversa_id: 'conv-7' }
-const email = (id, quando, direcao, txt, o = {}) => ({ id, recebido_em: quando, direcao, de: direcao === 'sent' ? 'sac@exemplo.test' : 'cliente@exemplo.test', de_nome: null, assunto: `Assunto ${id}`, pasta: 'Entrada', tem_anexos: false, texto: txt, anexos: [], formulario: false, ...o })
+const email = (id, quando, direcao, txt, o = {}) => ({ id, recebido_em: quando, direcao, de: direcao === 'sent' ? 'sac@exemplo.test' : 'cliente@exemplo.test', de_nome: null, assunto: `Assunto ${id}`, pasta: 'Entrada', tem_anexos: false, texto: txt, anexos: [], formulario: false, de_terceiro: false, ...o })
 const EMAILS = [
   email('e1', '2026-12-09T12:12:00Z', 'inbound', null, { formulario: true, de: 'site@exemplo.test', assunto: 'SEGREDO DO FORMULARIO' }),
   email('e2', '2026-12-09T17:30:00Z', 'sent', 'Olá!\n\nRecebemos o formulário.'),
@@ -119,7 +121,7 @@ async function servidor(url, op = {}) {
   return v instanceof Blob ? v : copia(v)
 }
 const PADRAO = () => ({
-  [`GET ${R}/10/ficha`]: FICHA, [`GET ${R}/10/emails`]: { itens: EMAILS, total: 4 }, [`GET ${R}/10/laudo`]: LAUDO,
+  [`GET ${R}/10/ficha`]: FICHA, [`GET ${R}/10/ficha?atualizar=1`]: FICHA, [`GET ${R}/10/emails`]: { itens: EMAILS, total: 4 }, [`GET ${R}/10/laudo`]: LAUDO,
   [`GET ${R}/7/ficha`]: FICHA_SEM, [`GET ${R}/7/emails`]: { itens: [email('m1', '2026-12-12T21:40:00Z', 'sent', 'Só do 7')], total: 1 }, [`GET ${R}/7/laudo`]: { ...LAUDO, laudo_status: null, laudo_tecnico: null },
 })
 
@@ -141,7 +143,7 @@ async function montar(caso = COM_VENDA, props = {}) {
   })
   app.component('Button', BOTAO)
   app.component('AtendimentoIconePlataforma', { props: ['plataforma', 'tamanho', 'decorativo'], render() { return Vue.h('i', { 'data-plataforma': this.plataforma }) } })
-  app.component('AtendimentoGarantiaResposta', { props: ['conversaId', 'versao', 'flags', 'canResponder', 'garantiaId'], emits: ['enviado'], render() { return Vue.h('div', { 'data-resposta': `${this.conversaId}|${this.versao}|${this.garantiaId}`, onClick: () => this.$emit('enviado') }) } })
+  app.component('AtendimentoGarantiaResposta', { props: ['conversaId', 'versao', 'enviados', 'flags', 'canResponder', 'garantiaId'], emits: ['enviado'], render() { return Vue.h('div', { 'data-resposta': `${this.conversaId}|${this.versao}|${this.garantiaId}`, 'data-enviados': String(this.enviados), onClick: () => this.$emit('enviado') }) } })
   const avisos = []
   app.config.warnHandler = (m) => avisos.push(m)
   const el = document.createElement('div')
@@ -169,6 +171,9 @@ async function montar(caso = COM_VENDA, props = {}) {
     assert.equal(M.situacaoDoCaso(false, EMAILS), 'falta_responder')
     assert.equal(M.situacaoDoCaso(false, EMAILS.slice(0, 2)), 'respondida', 'o último é do SAC')
     assert.equal(M.situacaoDoCaso(false, []), 'falta_responder')
+    // o e-mail com o técnico não conta: nem responde o cliente, nem pede resposta
+    assert.equal(M.situacaoDoCaso(false, [...EMAILS, email('t1', '2026-12-15T11:00:00Z', 'sent', 'Ver orçamento', { de_terceiro: true })]), 'falta_responder')
+    assert.equal(M.situacaoDoCaso(false, [...EMAILS.slice(0, 2), email('t2', '2026-12-15T11:00:00Z', 'inbound', 'Placa oxidada', { de_terceiro: true })]), 'respondida')
     assert.equal(M.situacaoDoCaso(true, EMAILS), 'fechada')
     assert.equal(M.situacaoDoCaso(true, null), 'fechada')
 
@@ -399,6 +404,33 @@ async function montar(caso = COM_VENDA, props = {}) {
     await y.fim()
   }
 
+  // ─── mudança por salvar na aba Laudo: o PDF sairia com o texto velho, então o laudo não imprime
+  {
+    const t = await montar()
+    const aba = document.createElement('div')
+    document.body.appendChild(aba)
+    const app = Vue.createApp({ setup: () => () => Vue.h(ABA_LAUDO.default, { caso: t.s.caso, leitura: t.leitura, podeMexer: true }) })
+    app.component('AtendimentoFichaGrupo', { props: ['titulo'], setup: (_, { slots }) => () => Vue.h('div', [slots.acao?.(), slots.default()]) })
+    app.mount(aba)
+    await tick()
+    const digitar = async (v) => { const c = aba.querySelector('[data-laudo-texto]'); c.value = v; c.dispatchEvent(new window.Event('input')); await tick() }
+    const apagados = () => t.$$('[data-imprimir]').map((b) => b.disabled)
+    await t.clicar('[data-acao="imprimir"]')
+    assert.deepEqual(apagados(), [false, false, false])
+    await digitar('Corrigido e não salvo')
+    assert.deepEqual(apagados(), [false, true, true])
+    assert.deepEqual(t.$$('[data-imprimir]').map((b) => b.title), ['', 'Salve o laudo primeiro', 'Salve o laudo primeiro'])
+    t.s.caso = { ...copia(COM_VENDA), id: 7 }; await tick()
+    assert.equal(ABA_LAUDO.laudoPorSalvar('pessoa-1', 7), false, 'a mudança é de cada caso')
+    assert.equal(ABA_LAUDO.laudoPorSalvar('pessoa-2', 10), false, 'e de cada pessoa')
+    assert.equal(ABA_LAUDO.laudoPorSalvar('pessoa-1', 10), true)
+    t.s.caso = copia(COM_VENDA); await tick()
+    await digitar('x')
+    assert.equal(ABA_LAUDO.laudoPorSalvar('pessoa-1', 10), false, 'desfez a mudança: imprime')
+    app.unmount(); aba.remove()
+    await t.fim()
+  }
+
   // ══════════════════════════════════════════════ 5. os e-mails
   {
     const t = await montar()
@@ -503,6 +535,40 @@ async function montar(caso = COM_VENDA, props = {}) {
     for (const k of Object.keys(alturas)) delete window.HTMLElement.prototype[k]
   }
 
+  // ─── o e-mail que não é do cliente, nem foi para ele
+  {
+    const t = await montar(COM_VENDA, { rotas: { [`GET ${R}/10/emails`]: { total: 6, itens: [...EMAILS,
+      email('t1', '2026-12-15T11:00:00Z', 'sent', 'Ver orçamento', { de_terceiro: true }),
+      email('t2', '2026-12-15T12:00:00Z', 'inbound', 'Placa oxidada', { de: 'tecnico@exemplo.test', de_terceiro: true })] } } })
+    const rotulos = () => t.$$('[data-de]').map(texto).slice(-2)
+    assert.deepEqual(rotulos(), ['SAC · sac@exemplo.test para outra pessoa', 'Outro · tecnico@exemplo.test'])
+    assert.deepEqual(t.$$('[data-email]').slice(-3).map((e) => e.dataset.email), ['cliente', 'sac', 'outro'])
+    assert.match(t.$$('[data-email]').at(-1).className, /items-start/)
+    assert.equal(t.$('[data-situacao]').dataset.situacao, 'falta_responder')
+    assert.equal(t.$('[data-resposta]').dataset.enviados, '1', 'só os nossos para o cliente')
+    rotas[`GET ${R}/10/emails/t1`] = { de: 'sac@exemplo.test', para: ['tecnico@exemplo.test'], cc: [], reply_to: [], assunto: 'x', texto: 'Ver orçamento', links_removidos: 0 }
+    await t.clicar(t.$$('[data-email]').at(-2).querySelector('[data-acao="ver-inteiro"]'))
+    assert.equal(rotulos()[0], 'SAC · sac@exemplo.test para tecnico@exemplo.test')
+    await t.fim()
+  }
+
+  // ─── o meio em tela baixa: os e-mails têm um mínimo e o meio rola inteiro
+  {
+    const t = await montar()
+    assert.match(t.$('[data-garantia-caso]').className, /\boverflow-y-auto\b/)
+    assert.match(t.$('[data-garantia-emails]').className, /min-h-\[200px\].*lg:min-h-\[96px\]/)
+    // com o cabeçalho rolado para fora, o voltar e o nome continuam à mão
+    assert.equal(t.$('[data-acao="voltar-flutuante"]'), null)
+    const meio = t.$('[data-garantia-caso]')
+    meio.scrollTop = 90; meio.dispatchEvent(new window.Event('scroll')); await tick()
+    assert.equal(texto(t.$('[data-acao="voltar-flutuante"]')), 'Ivan E.')
+    await t.clicar('[data-acao="voltar-flutuante"]')
+    assert.deepEqual(t.emitidos.splice(0), [['voltar']])
+    meio.scrollTop = 0; meio.dispatchEvent(new window.Event('scroll')); await tick()
+    assert.equal(t.$('[data-acao="voltar-flutuante"]'), null)
+    await t.fim()
+  }
+
   // ══════════════════════════════════════════════ 6. a leitura por caso
   {
     const t = await montar()
@@ -512,7 +578,7 @@ async function montar(caso = COM_VENDA, props = {}) {
     // o Atualizar relê as três, sem apagar o que está na tela
     prender = () => true; chamadas = []
     t.tique.value++; await tick()
-    assert.deepEqual([...chamadas].sort(), TRES)
+    assert.deepEqual([...chamadas].sort(), TRES.map((c) => (c.endsWith('/ficha') ? `${c}?atualizar=1` : c)), 'só o Atualizar relê o pedido no ERP')
     assert.equal(t.leitura.emails.estado, 'lendo')
     assert.equal(t.$$('[data-email]').length, 4)
     // mexer no caso (custo, finalizado) não relê
@@ -523,6 +589,7 @@ async function montar(caso = COM_VENDA, props = {}) {
 
     // troca rápida 10 → 7 → 10 com tudo preso: cada resposta atrasada é descartada
     t.s.caso = copia(SEM_VENDA); await tick()
+    assert.deepEqual([...chamadas].sort(), TRES.map((c) => c.replace('/10/', '/7/')), 'trocar de caso, sem o atualizar')
     assert.equal(t.$$('[data-email]').length, 0, 'nada do caso de antes')
     assert.equal(texto(t.$('h2')), 'Marta M.')
     const do7 = presas; presas = []

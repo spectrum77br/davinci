@@ -403,9 +403,10 @@ async function doLaudo() {
   novoMundo({ rotas: { [`POST ${base}/gerar`]: () => espera.p, [`PUT ${base}`]: (op) => ({ ...SALVO, laudo_diagnostico: op.body.laudo_diagnostico, laudo_tecnico: op.body.laudo_tecnico }) } })
   const t = await montar({ c, aba: 'laudo' })
   // Sem laudo: o diagnóstico, a ajuda e a frase.
-  assert.equal(texto(t.um('[data-sem-laudo]')), 'Escreva o diagnóstico e clique em Pedir laudo ao Agente.')
+  assert.equal(texto(t.um('[data-sem-laudo]')), 'Escreva o diagnóstico e clique em Pedir laudo ao Agente, ou escreva o laudo aqui.')
   assert.match(t.tudo(), /O que foi encontrado no aparelho/)
-  assert.equal(t.um(TEXTO), null)
+  assert.equal(t.um(TEXTO).value, '')
+  assert.deepEqual(t.todos(`${COPIAR}, ${PDF}, ${SALVAR}`).map((b) => [texto(b), b.disabled]), [['Salvar', true]], 'dá para escrever à mão; sem texto, nada a salvar')
   assert.equal(t.um(GERAR).disabled, true, 'sem diagnóstico não pede')
   await t.digitar(DIAG, ' Placa oxidada ')
   // Dois cliques seguidos: um pedido só.
@@ -428,7 +429,7 @@ async function doLaudo() {
   await t.digitar(DIAG, 'Outro defeito')
   espera.soltar(RASCUNHO)
   await esperar()
-  assert.equal(t.um(TEXTO), null, 'o laudo do outro caso não aparece aqui')
+  assert.equal(t.um(TEXTO).value, '', 'o laudo do outro caso não aparece aqui')
   assert.equal(t.um(DIAG).value, 'Outro defeito')
   t.props.caso = c
   Object.assign(t.leitura.laudo, { estado: 'ok', dados: { ...RASCUNHO }, erro: null })
@@ -448,7 +449,7 @@ async function doLaudo() {
   t.um(SALVAR).click()
   t.um(SALVAR).click()
   await esperar()
-  assert.deepEqual(M.chamadas.slice(1), [[`PUT ${base}`, { laudo_diagnostico: 'Placa oxidada', laudo_tecnico: 'LAUDO corrigido', salvar: true }]])
+  assert.deepEqual(M.chamadas.slice(1), [[`PUT ${base}`, { laudo_diagnostico: 'Placa oxidada', laudo_tecnico: 'LAUDO corrigido', salvar: true, visto: { laudo_tecnico: RASCUNHO.laudo_tecnico, laudo_diagnostico: 'Placa oxidada' } }]])
   assert.equal(texto(t.um('[data-laudo-status]')), 'Salvo')
   assert.equal(t.um(SALVAR).disabled, true, 'nada a salvar')
   assert.deepEqual(t.leitura.relidos, ['laudo', 'laudo'], 'gerou e salvou: acende o Laudo do Imprimir')
@@ -572,6 +573,8 @@ async function quemSoLe() {
   t = await montar({ aba: 'laudo', leitura: leituraDe({ ficha: FICHA, laudo: { ...VAZIO, pode_editar: false } }) })
   assert.equal(t.um(GERAR), null)
   assert.equal(texto(t.um('[data-sem-laudo]')), 'Este caso ainda não tem laudo.')
+  assert.equal(t.um(TEXTO), null, 'quem só lê não ganha o campo')
+  assert.equal(t.um(SALVAR), null)
   t.desmontar()
   // Lendo, erro e sem acesso.
   t = await montar({ aba: 'laudo', leitura: leituraDe({ ficha: FICHA }) })
@@ -619,7 +622,9 @@ async function oColegaSalvou() {
   await doColega('Laudo do colega 2')
   t = await montar({ c, aba: 'laudo', leitura })
   assert.equal(t.um(TEXTO).value, 'O meu texto')
-  assert.match(texto(t.um('[data-laudo-mudou]')), /^Este laudo mudou depois que você começou a escrever\. ver o novo$/)
+  assert.match(texto(t.um('[data-laudo-mudou]')), /^Este laudo mudou depois que você começou a escrever\. ficar com o novo$/)
+  assert.equal(t.um('[data-do-colega="texto"]').textContent, 'Laudo do colega 2', 'o do colega ao lado do meu')
+  assert.equal(t.um('[data-do-colega="diagnostico"]'), null)
   await t.digitar(TEXTO, 'O meu texto, mais um pouco')
   assert.ok(t.um('[data-laudo-mudou]'), 'continuar digitando não apaga o aviso')
   await t.clicar(SALVAR)
@@ -643,6 +648,78 @@ async function oColegaSalvou() {
   await t.digitar(TEXTO, 'O meu texto 2')
   await t.clicar(SALVAR)
   assert.equal(M.perguntas.length, 2)
+  t.desmontar()
+}
+
+// O colega salvou e esta tela não releu: o servidor recusa (laudo_mudou), o dele aparece, e gravar por
+// cima pergunta. O que a pessoa escreveu fica.
+async function oBancoMudou() {
+  const c = caso()
+  const base = `/api/garantias/sac/${c.id}/laudo`
+  let banco = { ...SALVO }
+  // O contrato do PUT: com o `visto` diferente do banco, 409 e nada gravado.
+  const gravar = (op) => {
+    const { visto, laudo_tecnico: texto, laudo_diagnostico: diagnostico } = op.body
+    if (visto.laudo_tecnico !== banco.laudo_tecnico || visto.laudo_diagnostico !== banco.laudo_diagnostico) return erroHttp(409, 'laudo_mudou', 'Este laudo mudou enquanto você escrevia.')
+    return (banco = { ...banco, laudo_tecnico: texto, laudo_diagnostico: diagnostico })
+  }
+  novoMundo({ confirma: false, rotas: { [`PUT ${base}`]: gravar, [`GET ${base}`]: () => banco } })
+  const t = await montar({ c, aba: 'laudo', leitura: leituraDe({ ficha: FICHA, laudo: SALVO }) })
+  const puts = () => M.chamadas.filter(([k]) => k.startsWith('PUT')).map(([, b]) => b)
+  await t.digitar(TEXTO, 'O meu texto')
+  banco = { ...SALVO, laudo_tecnico: 'Laudo do colega', laudo_diagnostico: 'Diagnóstico do colega' }
+  await t.clicar(SALVAR)
+  assert.deepEqual(puts()[0].visto, { laudo_tecnico: SALVO.laudo_tecnico, laudo_diagnostico: 'Placa oxidada' })
+  assert.equal(banco.laudo_tecnico, 'Laudo do colega', 'nada gravado')
+  assert.equal(texto(t.um('[data-laudo-erro]')), 'Este laudo mudou enquanto você escrevia. O que você escreveu continua aqui. Confira o do colega e salve de novo.')
+  assert.equal(t.um(TEXTO).value, 'O meu texto')
+  assert.equal(t.um('[data-do-colega="texto"]').textContent, 'Laudo do colega')
+  assert.equal(t.um(DIAG).value, 'Diagnóstico do colega', 'o diagnóstico que a pessoa não mexeu é o dele')
+  assert.deepEqual(M.perguntas, [])
+  // Salvar de novo pergunta; com o não, nada sai; com o sim, vai por cima do que ela viu.
+  await t.clicar(SALVAR)
+  assert.equal(puts().length, 1)
+  assert.match(M.perguntas.at(-1), /Salvar o seu por cima\?$/)
+  M.confirma = true
+  await t.clicar(SALVAR)
+  assert.deepEqual(puts()[1], { laudo_tecnico: 'O meu texto', laudo_diagnostico: 'Diagnóstico do colega', salvar: true, visto: { laudo_tecnico: 'Laudo do colega', laudo_diagnostico: 'Diagnóstico do colega' } })
+  assert.equal(banco.laudo_tecnico, 'O meu texto')
+  assert.equal(t.um('[data-laudo-mudou]'), null)
+  assert.equal(t.um('[data-laudo-erro]'), null)
+  // Só o diagnóstico: o texto velho da tela não apaga o do colega, e o diagnóstico dele também aparece.
+  await t.digitar(DIAG, 'O meu diagnóstico')
+  banco = { ...banco, laudo_tecnico: 'Laudo do colega 2', laudo_diagnostico: 'Diagnóstico do colega 2' }
+  await t.clicar(SALVAR)
+  assert.equal(t.um(TEXTO).value, 'Laudo do colega 2')
+  assert.equal(t.um(DIAG).value, 'O meu diagnóstico')
+  assert.equal(t.um('[data-do-colega="diagnostico"]').textContent, 'Diagnóstico do colega 2')
+  assert.equal(t.um('[data-do-colega="texto"]'), null)
+  await t.clicar('[data-acao="ver-laudo-novo"]')
+  assert.equal(t.um(DIAG).value, 'Diagnóstico do colega 2')
+  assert.equal(t.um('[data-laudo-do-colega]'), null)
+  t.desmontar()
+}
+
+// Sem laudo e com o Agente parado: dá para escrever à mão, e pedir ao Agente não apaga sem perguntar.
+async function escreveAMao() {
+  const c = caso()
+  const base = `/api/garantias/sac/${c.id}/laudo`
+  novoMundo({ confirma: false, rotas: { [`POST ${base}/gerar`]: () => erroHttp(409, 'teto_do_dia', 'O Agente chegou ao teto de gasto de hoje. Peça o laudo amanhã ou escreva-o.'), [`PUT ${base}`]: (op) => ({ ...SALVO, laudo_tecnico: op.body.laudo_tecnico, laudo_diagnostico: op.body.laudo_diagnostico, linha_do_agente: null }) } })
+  const t = await montar({ c, aba: 'laudo' })
+  await t.digitar(DIAG, 'Placa oxidada')
+  await t.clicar(GERAR)
+  assert.match(texto(t.um('[data-laudo-erro]')), /ou escreva-o\.$/)
+  await t.digitar(TEXTO, 'Laudo escrito à mão')
+  const ate = M.chamadas.length
+  await t.clicar(GERAR)
+  assert.match(M.perguntas.at(-1), /ainda não foi salvo\. Pedir ao Agente troca o texto\. Pedir mesmo assim\?$/)
+  assert.equal(M.chamadas.length, ate)
+  assert.equal(t.um(TEXTO).value, 'Laudo escrito à mão')
+  await t.clicar(SALVAR)
+  assert.deepEqual(M.chamadas.at(-1), [`PUT ${base}`, { laudo_diagnostico: 'Placa oxidada', laudo_tecnico: 'Laudo escrito à mão', salvar: true, visto: { laudo_tecnico: null, laudo_diagnostico: null } }])
+  assert.equal(texto(t.um('[data-laudo-status]')), 'Salvo')
+  assert.equal(t.um('[data-sem-laudo]'), null)
+  assert.deepEqual(t.todos(`${COPIAR}, ${PDF}`).map((b) => b.disabled), [false, false])
   t.desmontar()
 }
 
@@ -696,7 +773,7 @@ async function escondeEVolta() {
 
 async function principal() {
   daMascara()
-  for (const f of [asAbas, doPedido, semVenda, doProduto, doFormulario, doCusto, doLaudo, pedirDeNovo, oColegaSalvou, erroJaLido, doPdf, quemSoLe, escondeEVolta]) {
+  for (const f of [asAbas, doPedido, semVenda, doProduto, doFormulario, doCusto, doLaudo, pedirDeNovo, oColegaSalvou, oBancoMudou, escreveAMao, erroJaLido, doPdf, quemSoLe, escondeEVolta]) {
     novoMundo()
     try { await f() } catch (e) { e.message = `${f.name}: ${e.message}`; throw e }
   }

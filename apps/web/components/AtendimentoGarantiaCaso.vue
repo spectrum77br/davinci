@@ -11,6 +11,7 @@
 //  - no pé, a caixa de resposta (M-907).
 // Quem finaliza e abre o anexo é o pai (AtendimentoAbaGarantia). O que se lê do caso vem pronto em
 // `leitura` (useGarantiaCaso), a mesma do resumo.
+import type { ComponentPublicInstance } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { custoTexto, dataHora, diaEmSP, VAZIO, type EmailTrocado, type Formulario } from '~/components/AtendimentoAbaGarantia.vue'
 import { rotuloDia } from '~/components/AtendimentoPlataforma.vue'
@@ -35,7 +36,16 @@ export type SituacaoDoCaso = 'fechada' | 'respondida' | 'falta_responder' | null
 export function situacaoDoCaso(finalizado: boolean, emails: EmailTrocado[] | null): SituacaoDoCaso {
   if (finalizado) return 'fechada'
   if (!emails) return null
-  return emails[emails.length - 1]?.direcao === 'sent' ? 'respondida' : 'falta_responder'
+  // O e-mail trocado com outra pessoa (o técnico) não responde o cliente.
+  return emails.filter((e) => !e.de_terceiro).at(-1)?.direcao === 'sent' ? 'respondida' : 'falta_responder'
+}
+// Em cima do balão. O e-mail que não é do cliente, nem foi para ele, diz "Outro"; no nosso, `para`
+// (só vem com o "ver inteiro" aberto) diz para quem foi.
+export function rotuloDoEmail(e: Pick<EmailTrocado, 'direcao' | 'de' | 'de_terceiro'>, para: string[] = []): string {
+  const de = e.de || VAZIO
+  if (e.direcao !== 'sent') return `${e.de_terceiro ? 'Outro' : 'Cliente'} · ${de}`
+  if (!e.de_terceiro) return `SAC · ${de}`
+  return para.length ? `SAC · ${de} para ${para.join(', ')}` : `SAC · ${de} para outra pessoa`
 }
 export type LinhaDosEmails = { tipo: 'dia'; chave: string; texto: string } | { tipo: 'email'; chave: string; e: EmailTrocado }
 // Os e-mails com o separador de dia (o dia é o de Brasília, como a hora embaixo do balão).
@@ -70,6 +80,7 @@ import { ArrowLeft, CheckCheck, ChevronDown, Copy, FileText, Hash, Loader2, Pape
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { CARREGANDO_EMAILS, nomeCurto, prazo, rotaDosEmails, SEM_EMAILS } from '~/components/AtendimentoAbaGarantia.vue'
 import { avisosDeProtecao, tamanhoLegivel } from '~/components/AtendimentoEmailCartao.vue'
+import { laudoPorSalvar, SALVE_PRIMEIRO } from '~/components/AtendimentoGarantiaLaudo.vue'
 import { copiar, plataformaInfo, type Flags } from '~/components/AtendimentoPlataforma.vue'
 import type { LeituraDaGarantia } from '~/composables/useGarantiaCaso'
 import { abrirPdfDoCaso, fraseDoErro, rotaDoCaso } from '~/lib/garantiaCaso'
@@ -100,6 +111,7 @@ const emit = defineEmits<{
 }>()
 
 const { api } = useApi()
+const auth = useAuthStore()
 const toasts = useToasts()
 
 // Cada abertura de caso é uma visita: o que foi pedido na de antes não mexe na tela desta.
@@ -138,8 +150,12 @@ const imprimindo = ref(false)
 const erroPdf = ref<string | null>(null)
 const laudo = computed(() => props.leitura.laudo)
 const temLaudo = computed(() => laudo.value.dados?.laudo_status === 'salvo')
+// O PDF sai do texto gravado: com mudança por salvar na aba Laudo, ele sairia com o texto velho.
+const porSalvar = computed(() => laudoPorSalvar(auth.user?.id, props.caso.id))
+const imprimeLaudo = computed(() => temLaudo.value && !porSalvar.value)
 const motivoSemLaudo = computed(() => {
-  if (temLaudo.value) return undefined
+  if (imprimeLaudo.value) return undefined
+  if (porSalvar.value) return SALVE_PRIMEIRO
   if (laudo.value.estado === 'lendo' && !laudo.value.dados) return 'Conferindo o laudo…'
   return laudo.value.erro || ERROS.sem_laudo
 })
@@ -217,6 +233,8 @@ async function vincular(v: Venda) {
 // ── os e-mails ───────────────────────────────────────────────────────────────
 const linhas = computed(() => linhasDosEmails(emails.value ?? [], props.hoje))
 const doSac = (e: EmailTrocado) => e.direcao === 'sent'
+// Quantos e-mails nossos para o cliente a lista mostra: a caixa de resposta sabe que a dela chegou.
+const enviados = computed(() => emails.value?.filter((e) => doSac(e) && !e.de_terceiro).length ?? null)
 const arquivosDoFormulario = computed(() => [
   ...props.caso.fotos.map((a) => ({ id: a.id, rotulo: a.papel || a.nome || 'foto', url: a.url, nome: a.nome })),
   ...(props.caso.video ? [{ id: props.caso.video.id, rotulo: 'Vídeo', url: props.caso.video.url, nome: props.caso.video.nome }] : []),
@@ -268,6 +286,22 @@ function cabecalhoDo(i: EmailInteiro): CampoDoProduto[] {
 
 // Abre no fim, como na Caixa. Ao reler (Atualizar, resposta enviada), só desce quem já estava no fim.
 const rolagem = ref<HTMLElement | null>(null)
+// Em tela baixa o meio também rola (o cabeçalho sai por cima): ele abre com os e-mails e o Enviar à
+// vista e fica assim enquanto a resposta cresce. Com o cabeçalho fora, o voltar e o nome flutuam.
+const raiz = ref<HTMLElement | null>(null)
+const resposta = ref<ComponentPublicInstance | null>(null)
+const cabecalhoFora = ref(false)
+let raizNoFim = true
+function aoRolarRaiz() {
+  const el = raiz.value
+  if (!el) return
+  raizNoFim = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+  cabecalhoFora.value = el.scrollTop > 40
+}
+function raizProFim() {
+  if (raiz.value && raizNoFim) raiz.value.scrollTop = raiz.value.scrollHeight
+}
+useResizeObserver(resposta, raizProFim)
 let irProFim = true
 function pertoDoFim(): boolean {
   const el = rolagem.value
@@ -280,6 +314,7 @@ watch(emails, (agora) => {
   void nextTick(() => {
     const el = rolagem.value
     if (el) el.scrollTop = el.scrollHeight
+    raizProFim()
   })
 }, { immediate: true })
 
@@ -295,6 +330,7 @@ watch(() => props.caso.id, () => {
   visita++
   irProFim = true
   noFim = true
+  raizNoFim = true
   menuImprimir.value = false
   imprimindo.value = false
   erroPdf.value = null
@@ -305,7 +341,12 @@ watch(() => props.caso.id, () => {
 </script>
 
 <template>
-  <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-garantia-caso>
+  <!-- Em tela baixa o meio rola inteiro: os e-mails não ficam menores que o mínimo e a caixa de
+       resposta continua presa ao pé, com o Enviar à vista. Cabendo tudo, só os e-mails rolam. -->
+  <div ref="raiz" class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain" data-garantia-caso @scroll.passive="aoRolarRaiz">
+    <div v-if="cabecalhoFora" class="sticky top-0 z-20 flex h-0 items-start justify-end lg:hidden">
+      <button type="button" class="m-2 inline-flex items-center gap-1 rounded-full border bg-background px-2.5 py-1 text-xs font-medium shadow-md" title="voltar para a lista" data-acao="voltar-flutuante" @click="emit('voltar')"><ArrowLeft class="size-3.5" aria-hidden="true" />{{ nomeCurto(caso.nome) }}</button>
+    </div>
     <!-- Os botões flutuam à direita das 2 linhas; o que não couber ao lado desce e usa a largura toda.
          No celular eles ficam embaixo das linhas. -->
     <div class="shrink-0 border-b px-3 py-2">
@@ -334,7 +375,7 @@ watch(() => props.caso.id, () => {
                   :key="o.partes"
                   type="button"
                   class="flex w-full items-center rounded px-2 py-1 text-left text-sm hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
-                  :disabled="o.partes !== 'historico' && !temLaudo"
+                  :disabled="o.partes !== 'historico' && !imprimeLaudo"
                   :title="o.partes === 'historico' ? undefined : motivoSemLaudo"
                   :data-imprimir="o.partes"
                   @click="imprimir(o.partes)"
@@ -401,7 +442,7 @@ watch(() => props.caso.id, () => {
     </div>
 
     <!-- os e-mails, um embaixo do outro -->
-    <div ref="rolagem" @scroll.passive="noFim = pertoDoFim()" class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-muted/40 px-3 py-3 dark:bg-muted/20" data-garantia-emails>
+    <div ref="rolagem" @scroll.passive="noFim = pertoDoFim()" class="min-h-[200px] flex-1 space-y-3 overflow-y-auto overscroll-contain bg-muted/40 px-3 py-3 dark:bg-muted/20 lg:min-h-[96px] [@media(max-width:1023px)_and_(max-height:799px)]:overscroll-auto" data-garantia-emails>
       <div v-if="!emails && leitura.emails.estado === 'lendo'" class="flex items-center justify-center gap-1.5 py-10 text-sm text-muted-foreground" role="status" data-aviso-emails>
         <Loader2 class="size-4 animate-spin" />{{ CARREGANDO_EMAILS }}
       </div>
@@ -428,8 +469,8 @@ watch(() => props.caso.id, () => {
             </div>
           </div>
         </div>
-        <div v-else class="flex flex-col" :class="doSac(l.e) ? 'items-end' : 'items-start'" :data-email="doSac(l.e) ? 'sac' : 'cliente'">
-          <div class="mb-0.5 max-w-[85%] truncate px-1 text-[11px] text-muted-foreground md:max-w-[75%]" :title="l.e.assunto || undefined" data-de>{{ doSac(l.e) ? 'SAC' : 'Cliente' }} · {{ l.e.de || VAZIO }}</div>
+        <div v-else class="flex flex-col" :class="doSac(l.e) ? 'items-end' : 'items-start'" :data-email="doSac(l.e) ? 'sac' : l.e.de_terceiro ? 'outro' : 'cliente'">
+          <div class="mb-0.5 max-w-[85%] truncate px-1 text-[11px] text-muted-foreground md:max-w-[75%]" :title="l.e.assunto || undefined" data-de>{{ rotuloDoEmail(l.e, aberto(l.e.id)?.para) }}</div>
           <div class="max-w-[85%] rounded-lg px-3 py-2 md:max-w-[75%]" :class="doSac(l.e) ? 'rounded-tr-sm bg-sky-100 dark:bg-sky-900/45' : 'rounded-tl-sm border border-border/70 bg-background'" data-balao>
             <dl v-if="aberto(l.e.id)" class="mb-1.5 space-y-px border-b border-border/60 pb-1.5 text-[11px] text-muted-foreground" data-cabecalho-email>
               <div v-for="c in cabecalhoDo(aberto(l.e.id)!)" :key="c.rotulo" class="break-words"><dt class="inline">{{ c.rotulo }}: </dt><dd class="inline text-foreground">{{ c.valor }}</dd></div>
@@ -455,10 +496,12 @@ watch(() => props.caso.id, () => {
     </div>
 
     <AtendimentoGarantiaResposta
+      ref="resposta"
       v-if="canResponder && caso.conversa_id"
       :key="caso.conversa_id"
       :conversa-id="caso.conversa_id"
       :versao="emails?.length ?? 0"
+      :enviados="enviados"
       :flags="flags"
       :can-responder="canResponder"
       :garantia-id="caso.garantia_id"

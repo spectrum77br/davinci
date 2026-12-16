@@ -165,6 +165,8 @@ const props = defineProps<{
   mailMessageId: string | null
   // Muda quando a conversa é relida (mensagem nova, envio): a prévia acompanha.
   versao: number | string
+  // A janela (media query) em que ela começa minimizada, sem ler nem mudar a escolha lembrada (M-907).
+  minimizadaEm?: string
 }>()
 const confirmouNaoResponde = defineModel<boolean>('confirmouNaoResponde', { default: false })
 // A frase que desliga a caixa de baixo ('' = pode; null = sem prévia: vale o `envio` da conversa).
@@ -219,8 +221,15 @@ const avisos = computed(() => avisosVisiveis(previa.value))
 
 // Minimizar: começa aberta; o navegador lembra (sem localStorage, só não lembra).
 const aberta = ref(true)
+// Em janela baixa, uma linha só: o "De" já está na caixa de texto, e o resto aparece ao abrir.
+const compacta = ref(false)
 onMounted(() => {
   try {
+    if (props.minimizadaEm && window.matchMedia(props.minimizadaEm).matches) {
+      compacta.value = true
+      aberta.value = false
+      return
+    }
     const salvo = localStorage.getItem(RESPOSTA_ABERTA_KEY)
     if (salvo !== null) aberta.value = salvo === '1'
   } catch {
@@ -229,6 +238,7 @@ onMounted(() => {
 })
 function alternar() {
   aberta.value = !aberta.value
+  if (compacta.value) return
   try {
     localStorage.setItem(RESPOSTA_ABERTA_KEY, aberta.value ? '1' : '0')
   } catch {
@@ -240,7 +250,7 @@ const nAvisos = computed(() => travas.value.length + avisos.value.length)
 
 <template>
   <div class="space-y-1 rounded-md border border-slate-300/70 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900/30" data-email-previa>
-    <div class="flex flex-wrap items-center gap-1.5">
+    <div class="flex items-center gap-1.5" :class="compacta && !aberta ? 'whitespace-nowrap' : 'flex-wrap'">
       <button
         type="button"
         class="-ml-1 inline-flex items-center gap-1 rounded px-1 font-medium hover:bg-slate-500/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
@@ -262,9 +272,9 @@ const nAvisos = computed(() => travas.value.length + avisos.value.length)
       </button>
       <span v-if="previa?.modo === 'teste'" class="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 text-[11px] text-violet-800 dark:text-violet-300" :title="rotuloDoModo(previa.modo)"><FlaskConical class="size-3" />modo de teste</span>
       <Loader2 v-if="carregando" class="size-3 animate-spin" />
-      <span v-if="!aberta && previa?.mail_message_id" class="min-w-0 truncate text-[11px] text-muted-foreground" :title="`${previa.de || '—'} → ${previa.para || '—'}`">{{ previa.de || '—' }} → {{ previa.para || '—' }}</span>
+      <span v-if="!aberta && previa?.mail_message_id" class="min-w-0 truncate text-[11px] text-muted-foreground" :title="`${previa.de || '—'} → ${previa.para || '—'}`"><template v-if="!compacta">{{ previa.de || '—' }} </template>→ {{ previa.para || '—' }}</span>
       <button v-if="mailMessageId" type="button" class="ml-auto underline" @click="emit('responderMaisNovo')">responder o mais novo</button>
-      <a v-if="previa?.abrir_no_tuta" :href="previa.abrir_no_tuta" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 underline" :class="mailMessageId ? '' : 'ml-auto'" title="abre o e-mail respondido no Tuta (lá ele fica lido)"><ExternalLink class="size-3" />Abrir no Tuta</a>
+      <a v-if="previa?.abrir_no_tuta" :href="previa.abrir_no_tuta" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 underline" :class="mailMessageId ? '' : 'ml-auto'" title="abre o e-mail respondido no Tuta (lá ele fica lido)"><ExternalLink class="size-3" /><span :class="compacta && !aberta ? 'sr-only' : ''">Abrir no Tuta</span></a>
     </div>
     <div v-if="erro" class="text-red-700 dark:text-red-300">{{ erro }}</div>
     <div v-else-if="previa" v-show="aberta" class="max-h-[22vh] space-y-1 overflow-y-auto overscroll-contain" data-email-previa-corpo>

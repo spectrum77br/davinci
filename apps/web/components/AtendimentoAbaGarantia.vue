@@ -81,6 +81,8 @@ export type EmailTrocado = {
   texto: string | null
   anexos: SacAnexo[]
   formulario: boolean
+  // Não é do cliente nem foi para ele (o técnico, um recado interno).
+  de_terceiro: boolean
 }
 export const COLUNAS_EMAILS = ['Data', 'Sentido', 'De', 'Assunto', 'Pasta'] as const
 export const SEM_EMAILS = 'Nenhum e-mail com este cliente'
@@ -473,8 +475,9 @@ async function mudarFinalizado(f: Formulario, valor: string) {
         } catch (e: any) {
           const code = e?.data?.detail?.code
           if (statusDoErro(e) !== 409 || !['garantia_vencida', 'produto_sem_garantia'].includes(code)) throw e
-          const frase = code === 'garantia_vencida' ? 'A garantia desta venda está vencida.' : 'Este produto foi vendido sem garantia.'
-          if (!window.confirm(`${frase} Finalizar mesmo assim?`)) return
+          const frase = code === 'garantia_vencida' ? 'a garantia desta venda está vencida.' : 'este produto foi vendido sem garantia.'
+          // Diz de qual caso é: com o servidor lento, o meio já pode mostrar outro.
+          if (!window.confirm(`${f.protocolo} · ${nomeCurto(f.nome)}: ${frase} Finalizar mesmo assim?`)) return
           await api(`/api/garantias/sac/${f.id}/confirmar`, { method: 'POST', body: { ciente_vencida: true } })
         }
       }

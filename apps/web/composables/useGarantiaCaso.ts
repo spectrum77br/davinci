@@ -69,14 +69,15 @@ export function useGarantiaCaso(caso: Ref<Formulario | null>, tique: Ref<number>
     Object.assign(leituras[qual], { estado: 'lendo', dados: null, erro: null })
   }
   // Na releitura, o que já estava na tela fica até a resposta chegar.
-  async function ler(qual: QualLeitura) {
+  // `doErp`: a ficha sai do ERP, e não da cópia que o servidor guarda por 1 minuto.
+  async function ler(qual: QualLeitura, doErp = false) {
     const id = caso.value?.id
     if (id === undefined) return
     const meu = ++pedido[qual]
     const alvo = leituras[qual]
     Object.assign(alvo, { estado: 'lendo', erro: null })
     try {
-      const r = await api<any>(qual === 'emails' ? rotaDosEmails(id) : rotaDoCaso(id, qual))
+      const r = await api<any>(qual === 'emails' ? rotaDosEmails(id) : rotaDoCaso(id, qual === 'ficha' && doErp ? 'ficha?atualizar=1' : qual))
       if (pedido[qual] !== meu) return
       Object.assign(alvo, { estado: 'ok', dados: qual === 'emails' ? (r?.itens ?? []) : r })
     } catch (e) {
@@ -90,17 +91,18 @@ export function useGarantiaCaso(caso: Ref<Formulario | null>, tique: Ref<number>
     }
   }
   const TODAS: QualLeitura[] = ['ficha', 'emails', 'laudo']
-  async function reler(qual?: QualLeitura) {
-    await Promise.all((qual ? [qual] : TODAS).map(ler))
+  async function reler(qual?: QualLeitura, doErp = false) {
+    await Promise.all((qual ? [qual] : TODAS).map((q) => ler(q, doErp)))
   }
 
-  watch([() => caso.value?.id, () => caso.value?.garantia_id, tique], ([id, garantia], [idAntes, garantiaAntes]) => {
+  watch([() => caso.value?.id, () => caso.value?.garantia_id, tique], ([id, garantia, vez], [idAntes, garantiaAntes, vezAntes]) => {
     if (id !== idAntes) TODAS.forEach(limpar)
     // Vinculou a venda: a ficha de antes era a do caso sem venda.
     else if (garantia !== garantiaAntes) limpar('ficha')
-    void reler()
+    // Só o Atualizar relê o ERP; abrir e trocar de caso usam a cópia do servidor.
+    void reler(undefined, id === idAntes && vez !== vezAntes)
   }, { immediate: true })
   onScopeDispose(() => TODAS.forEach((q) => { pedido[q]++ }))
 
-  return { ...leituras, reler }
+  return { ...leituras, reler: (qual) => reler(qual) }
 }

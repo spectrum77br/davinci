@@ -683,6 +683,7 @@ export const ERROS: Record<string, string> = {
   email_nao_encontrado: 'Este e-mail não está mais disponível. Atualize a lista.',
   // O laudo do caso (M-900/M-901, 15/12/2026).
   sem_laudo: 'Este caso ainda não tem laudo salvo.',
+  laudo_mudou: 'Este laudo mudou enquanto você escrevia.',
   muitas_consultas: 'Muitas consultas em pouco tempo — espere um minuto.',
   forbidden: 'Sem permissão para isso.',
 }

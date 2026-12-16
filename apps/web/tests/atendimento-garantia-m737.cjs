@@ -143,6 +143,7 @@ assert.deepEqual(tpl.errors, [], 'o template compila')
 const vazio = (nome) => ({ render: () => Vue.h('div', { 'data-filho': nome }) })
 const conflito = (code) => Object.assign(new Error('HTTP 409'), { statusCode: 409, data: { detail: { code } } })
 
+const perguntas = []
 function montar({ respostas, pode = true, confirma = true }) {
   const chamadas = []
   const montados = []
@@ -163,7 +164,7 @@ function montar({ respostas, pode = true, confirma = true }) {
     useApi: () => ({ api: responder }),
     useCan: () => Vue.computed(() => pode),
     useToasts: () => ({ error: () => {} }),
-    window: { confirm: () => confirma, open: () => null },
+    window: { confirm: (t) => { perguntas.push(t); return confirma }, open: () => null },
   }
   const nomes = Object.keys(g)
   const mod = { exports: {} }
@@ -272,6 +273,9 @@ async function principal() {
       ['POST', '/api/garantias/sac/1/encerrar', undefined],
     ])
     assert.equal(f().finalizado, true)
+    // A pergunta diz de qual caso é: com o servidor lento, o meio já pode mostrar outro.
+    assert.deepEqual(perguntas, [`US-26-0005 · ${G.nomeCurto(f().nome)}: a garantia desta venda está vencida. Finalizar mesmo assim?`])
+    assert.match(perguntas[0], /^US-26-0005 · \S+ \S\.: /)
     assert.equal(G.prazo(f(), HOJE).texto, 'resolvido em 5 dias')
     assert.doesNotMatch(await t.html(), /data-formulario="US-26-0005"/, 'finalizado, sai da aba Abertas na hora')
     // Não = reabrir: o prazo volta a contar.
