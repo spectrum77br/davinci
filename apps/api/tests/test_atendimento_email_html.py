@@ -219,9 +219,9 @@ async def test_a_rota_continua_so_do_atendimento(db, cena, client, admin, auth_a
     # A equipe de OUTRA loja: nem o e-mail nem a imagem (404, nunca diz que existe).
     auth_as(cena.dono)
     loja = await db.get(StoreInfo, cena.loja_oliveira_ml.id)
-    loja.sales_team = 9
+    loja.sales_team = 101
     membro = await make_user()
-    membro.sales_teams = [9]
+    membro.sales_teams = [101]
     await db.commit()
     auth_as(membro)
     for rota in (f"lojas/emails/{mid}", f"lojas/anexos/{imagem}"):

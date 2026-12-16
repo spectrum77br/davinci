@@ -240,12 +240,12 @@ async def test_quem_nao_ve_nao_recebe_id_nem_numero(
             user_id=cena.dono.id,
             platform="shopee",
             account_name="equipe-7",
-            sales_team=7,
+            sales_team=101,
             integration_id=cena.shopee.id,
         )
     )
     membro = await make_user(role=UserRole.USER)
-    membro.sales_teams = [7]
+    membro.sales_teams = [101]
     await db.commit()
     auth_as(membro)
     r = await client.get(_venda(pack.id))

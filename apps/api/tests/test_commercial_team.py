@@ -21,7 +21,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.deps.team_scope import resolve_team_scope
-from app.models import StoreInfo, User, UserRole
+from app.models import Equipe, StoreInfo, User, UserRole
 from app.schemas.pricing import StoreInfoCreate, StoreInfoPatch
 from app.schemas.users import UserCreate, UserPatch
 
@@ -233,6 +233,45 @@ async def test_criar_com_equipe_que_nao_existe_nao_grava_nada(client, make_user,
     )
     assert r.status_code == 201, r.text
     assert (r.json()["commercial_team"], r.json()["sales_teams"]) == (3, [101, 103])
+
+
+@pytest.mark.asyncio
+async def test_equipe_nova_do_cadastro_vale_na_conta_e_na_pessoa(client, make_user, auth_as, db):
+    """M-921: sem o CHECK (1, 2, 3), a equipe 4 cadastrada grava pela rota e pelo banco, e decide
+    quem vê a conta como as outras."""
+    admin = await make_user(role=UserRole.ADMIN)
+    auth_as(admin)
+    db.add(Equipe(id=104, numero=4, nome="Norte"))
+    pessoa = await make_user()
+    pessoa.sales_teams = [101]
+    conta = StoreInfo(user_id=admin.id, platform="shopee", sales_team=101, commercial_team=1)
+    db.add(conta)
+    await db.commit()
+
+    r = await client.patch(f"/api/pricing/store-info/{conta.id}", json={"commercial_team": 4})
+    assert r.status_code == 200, r.text
+    assert (r.json()["commercial_team"], r.json()["sales_team"]) == (4, 104)
+    assert (await resolve_team_scope(db, pessoa)).store_info_ids == set()
+    r = await client.patch(
+        f"/api/users/{pessoa.id}", json={"commercial_team": 4, "sales_teams": [104]}
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["commercial_team"], r.json()["sales_teams"]) == (4, [104])
+    await db.refresh(pessoa)
+    assert (await resolve_team_scope(db, pessoa)).store_info_ids == {conta.id}
+    r = await client.post("/api/pricing/store-info", json={"platform": "ml", "sales_team": 104})
+    assert r.status_code == 201, r.text
+    assert (r.json()["commercial_team"], r.json()["sales_team"]) == (4, 104)
+    # E as listas devolvem o 4 (o teto do número também saiu da resposta).
+    for rota, lista in (("/api/users", "items"), ("/api/pricing/store-info", None)):
+        r = await client.get(rota)
+        assert r.status_code == 200, r.text
+        linhas = r.json()[lista] if lista and isinstance(r.json(), dict) else r.json()
+        assert 4 in {x["commercial_team"] for x in linhas}
+
+    db.add(User(email="norte@davinci-test.com", open_id="email:norte", commercial_team=4))
+    db.add(StoreInfo(user_id=admin.id, platform="ml", sales_team=104, commercial_team=4))
+    await db.commit()
 
 
 @pytest.mark.asyncio

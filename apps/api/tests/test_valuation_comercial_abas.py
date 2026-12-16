@@ -119,7 +119,7 @@ async def test_comercial_organizacao_independe_dos_codigos_de_acesso(
     admin = await _admin(db)
     # Códigos de acesso distintos não determinam a organização comercial.
     await _loja(db, admin, loja="8001", team=101)
-    await _loja(db, admin, loja="8002", team=201, commercial_team=1)
+    await _loja(db, admin, loja="8002", team=103, commercial_team=1)
     await _loja(db, admin, loja="8003", team=101, commercial_team=2)
     for bid, loja in ((8101, "8001"), (8201, "8002"), (8202, "8003")):
         await _pedido(db, bling_id=bid, loja=loja, situacao="83953")

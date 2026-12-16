@@ -37,9 +37,9 @@ async def _seed_user(
 
 
 async def _seed_lojas(db: AsyncSession, owner: User) -> dict[str, str]:
-    """3 lojas: t1 (equipe 1), t2 (equipe 2), tn (sem equipe)."""
+    """3 lojas: t1 (101), t2 (102), tn (sem equipe)."""
     out: dict[str, str] = {}
-    for key, team in [("t1", 1), ("t2", 2), ("tn", None)]:
+    for key, team in [("t1", 101), ("t2", 102), ("tn", None)]:
         s = StoreInfo(
             user_id=owner.id, platform="ml",
             account_name=f"loja-{key}", sales_team=team,
@@ -78,7 +78,7 @@ async def test_user_com_equipe_ve_so_lojas_da_equipe(
     auth_as: Callable[[User | None], None], owner: User,
 ):
     ids = await _seed_lojas(db, owner)
-    user = await _seed_user(db, role=UserRole.USER, sales_teams=[1])
+    user = await _seed_user(db, role=UserRole.USER, sales_teams=[101])
     auth_as(user)
 
     r = await client.get("/api/pricing/store-info")
@@ -93,7 +93,7 @@ async def test_user_com_multiplas_equipes_ve_uniao(
     auth_as: Callable[[User | None], None], owner: User,
 ):
     ids = await _seed_lojas(db, owner)
-    user = await _seed_user(db, role=UserRole.USER, sales_teams=[1, 2])
+    user = await _seed_user(db, role=UserRole.USER, sales_teams=[101, 102])
     auth_as(user)
 
     r = await client.get("/api/pricing/store-info")

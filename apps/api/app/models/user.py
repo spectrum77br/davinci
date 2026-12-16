@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, Enum, Integer, String, text
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -83,10 +83,12 @@ class User(Base, TimestampMixin):
     # individual existente; o vínculo vive em StoreInfo.sales_team.
     sales_teams: Mapped[list[int] | None] = mapped_column(JSONB, nullable=True)
 
-    # Organização comercial, independente dos códigos de acesso acima.
+    # Organização comercial, independente dos códigos de acesso acima: o
+    # `numero` do cadastro de equipes (0659, M-921). `use_alter`: equipes
+    # também aponta para cá (criado_por), e a ordem das tabelas precisa disto.
     commercial_team: Mapped[int | None] = mapped_column(
         Integer,
-        CheckConstraint("commercial_team IN (1, 2, 3)", name="commercial_team_valid"),
+        ForeignKey("equipes.numero", ondelete="RESTRICT", use_alter=True),
         nullable=True,
     )
 

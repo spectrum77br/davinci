@@ -53,7 +53,7 @@ def _mk_user(role: UserRole, teams: list[int] | None) -> User:
 
 @pytest_asyncio.fixture
 async def scope_setup(db: AsyncSession) -> dict:
-    """Duas lojas: uma da equipe 1, outra da equipe 2. Cada uma com integração,
+    """Duas lojas: uma da equipe 101, outra da 102. Cada uma com integração,
     anúncio, reembolso e logística próprios."""
     owner = _mk_user(UserRole.ADMIN, None)
     db.add(owner)
@@ -69,8 +69,8 @@ async def scope_setup(db: AsyncSession) -> dict:
         db.add(integ)
         return {"integ": integ, "team": team, "tag": tag}
 
-    a = _seed(1, "alpha")
-    b = _seed(2, "beta")
+    a = _seed(101, "alpha")
+    b = _seed(102, "beta")
     await db.flush()
 
     for s in (a, b):
@@ -119,7 +119,7 @@ async def scope_setup(db: AsyncSession) -> dict:
 async def test_resolver_admin_and_no_team_unrestricted(
     db: AsyncSession, scope_setup: dict
 ):
-    admin = _mk_user(UserRole.ADMIN, [1])
+    admin = _mk_user(UserRole.ADMIN, [101])
     no_team = _mk_user(UserRole.USER, None)
     for u in (admin, no_team):
         scope = await resolve_team_scope(db, u)
@@ -128,12 +128,12 @@ async def test_resolver_admin_and_no_team_unrestricted(
 
 @pytest.mark.asyncio
 async def test_resolver_team_user_restricted(db: AsyncSession, scope_setup: dict):
-    u = _mk_user(UserRole.USER, [1])
+    u = _mk_user(UserRole.USER, [101])
     scope = await resolve_team_scope(db, u)
     assert scope.unrestricted is False
     assert scope_setup["integ_alpha"] in scope.integration_ids
     assert scope_setup["integ_beta"] not in scope.integration_ids
-    assert scope.bling_store_ids == {"loja1"}
+    assert scope.bling_store_ids == {"loja101"}
     assert scope.account_names == {"conta-alpha"}
 
 
@@ -155,7 +155,7 @@ async def test_resolver_resolve_integracao_sem_fk_por_nome_plataforma(
     )
     db.add(integ)
     await db.flush()
-    # loja da equipe 3 SEM o FK (integration_id=None), mas com nome+plataforma
+    # loja da equipe 103 SEM o FK (integration_id=None), mas com nome+plataforma
     # que casam a integração acima
     db.add(
         StoreInfo(
@@ -164,12 +164,12 @@ async def test_resolver_resolve_integracao_sem_fk_por_nome_plataforma(
             account_name="marquezini",
             integration_id=None,
             bling_store_id="loja3",
-            sales_team=3,
+            sales_team=103,
         )
     )
     await db.commit()
 
-    u = _mk_user(UserRole.USER, [3])
+    u = _mk_user(UserRole.USER, [103])
     scope = await resolve_team_scope(db, u)
     assert scope.unrestricted is False
     assert integ.id in scope.integration_ids
@@ -182,7 +182,7 @@ async def test_integrations_and_listings_scoped(
     auth_as: Callable[[User | None], None],
     scope_setup: dict,
 ):
-    u = _mk_user(UserRole.USER, [1])
+    u = _mk_user(UserRole.USER, [101])
     db.add(u)
     await db.commit()
     auth_as(u)
@@ -205,7 +205,7 @@ async def test_refunds_and_logistica_scoped(
     auth_as: Callable[[User | None], None],
     scope_setup: dict,
 ):
-    u = _mk_user(UserRole.USER, [1])
+    u = _mk_user(UserRole.USER, [101])
     db.add(u)
     await db.commit()
     auth_as(u)
@@ -217,8 +217,8 @@ async def test_refunds_and_logistica_scoped(
 
     r = await client.get("/api/logistica")
     pedidos = {i["pedido_bling"] for i in r.json()}
-    assert "ped1" in pedidos
-    assert "ped2" not in pedidos
+    assert "ped101" in pedidos
+    assert "ped102" not in pedidos
 
 
 @pytest.mark.asyncio
@@ -235,12 +235,12 @@ async def test_refund_que_o_proprio_usuario_lancou_nao_some_da_lista(
     que não tinha salvado e relançava o mesmo pedido — foi o que aconteceu no
     pedido 289662 em 20-21/08/2026, pego depois na conferência.
     """
-    u = _mk_user(UserRole.USER, [1])
+    u = _mk_user(UserRole.USER, [101])
     db.add(u)
     await db.commit()
     auth_as(u)
 
-    # conta-beta é da equipe 2; o pedido também não é de loja da equipe 1.
+    # conta-beta é da equipe 102; o pedido também não é de loja da 101.
     created = await client.post(
         "/api/refunds",
         json={"pedido_bling": "ped-fora", "conta": "conta-beta", "plataforma": "shopee"},
@@ -253,7 +253,7 @@ async def test_refund_que_o_proprio_usuario_lancou_nao_some_da_lista(
     pedidos = {i["pedido_bling"] for i in body["items"]}
     assert "ped-fora" in pedidos, "o autor tem que ver o que ele mesmo lançou"
     # E continua sem enxergar o que é da outra equipe e não foi ele que criou.
-    assert "ped2" not in pedidos
+    assert "ped102" not in pedidos
     # O rodapé conta o mesmo conjunto da lista.
     assert body["total"] == len(body["items"])
 
@@ -272,8 +272,8 @@ async def test_nao_ve_o_que_outra_pessoa_lancou_em_outra_equipe(
     errado (por exemplo comparando com NULL ou ignorando o id), o reembolso da
     outra equipe apareceria.
     """
-    outro = _mk_user(UserRole.USER, [2])
-    eu = _mk_user(UserRole.USER, [1])
+    outro = _mk_user(UserRole.USER, [102])
+    eu = _mk_user(UserRole.USER, [101])
     db.add_all([outro, eu])
     await db.flush()
     db.add(
@@ -291,7 +291,7 @@ async def test_nao_ve_o_que_outra_pessoa_lancou_em_outra_equipe(
     assert r.status_code == 200
     pedidos = {i["pedido_bling"] for i in r.json()["items"]}
     assert "ped-do-outro" not in pedidos
-    assert "ped2" not in pedidos
+    assert "ped102" not in pedidos
 
 
 @pytest.mark.asyncio
@@ -306,13 +306,13 @@ async def test_seletor_de_plataforma_nao_encolhe_com_o_filtro_escolhido(
     Aplicar o `where` inteiro nessa consulta deixava só a plataforma
     selecionada na lista, e a pessoa ficava presa nela sem como voltar.
     """
-    u = _mk_user(UserRole.USER, [1])
+    u = _mk_user(UserRole.USER, [101])
     db.add(u)
     await db.flush()
     db.add_all(
         [
-            Refund(pedido_bling="ped1", conta="conta-alpha", plataforma="ml", created_by=u.id),
-            Refund(pedido_bling="ped1", conta="conta-alpha", plataforma="amazon", created_by=u.id),
+            Refund(pedido_bling="ped101", conta="conta-alpha", plataforma="ml", created_by=u.id),
+            Refund(pedido_bling="ped101", conta="conta-alpha", plataforma="amazon", created_by=u.id),
         ]
     )
     await db.commit()

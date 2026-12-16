@@ -208,10 +208,10 @@ async def test_equipe_de_outra_loja_nao_ve_o_email(db, cena, client, make_user, 
     ids = await _mundo_de_emails(db, cena)
     meta = await meta_de(db, ids["gravado"])
     outra = await _loja(db, cena.dono, "shopee", "zz99", None, "Outra")
-    outra.sales_team = 7
+    outra.sales_team = 101
     await db.commit()
     user = await make_user(role=UserRole.USER)
-    user.sales_teams = [7]
+    user.sales_teams = [101]
     await db.commit()
     auth_as(user)
     assert (await client.get(f"{EMAIL}/conversas/{meta.conversa_id}/emails")).status_code == 404

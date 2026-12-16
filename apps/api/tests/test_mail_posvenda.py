@@ -445,10 +445,10 @@ async def test_outra_equipe_nem_abre_os_emails_do_chamado(db, cena, client, auth
     equipe nem abre — antes a pessoa via que o e-mail existia, sem o texto."""
     pasta = await _pasta_chamado(db, cena)
     ch, meta = await _ligado(db, cena, pasta, anexos=[("foto.jpg", "image/jpeg", b"jpeg!")])
-    cena.loja_ml.sales_team = 1
+    cena.loja_ml.sales_team = 101
     await db.commit()
     outra_equipe = await make_user(permissions={"chamados": {"view": True}})
-    outra_equipe.sales_teams = [2]
+    outra_equipe.sales_teams = [102]
     await db.commit()
     auth_as(outra_equipe)
 

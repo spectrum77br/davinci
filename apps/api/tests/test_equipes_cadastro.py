@@ -180,10 +180,11 @@ async def test_incluir_da_o_numero_seguinte(client, db, make_user, auth_as):
 
 
 async def test_incluir_pula_codigo_que_alguem_ja_usa(client, db, make_user, auth_as):
-    adm = await _admin(make_user, auth_as)
+    await _admin(make_user, auth_as)
     assert (await _incluir(client, "A"))["id"] == 104
+    # Só na pessoa: na conta o banco recusa código que não é equipe (M-921).
     await _pessoa(db, make_user, "Solta Falsa", None, [105, 201])
-    await _conta(db, adm, 106, "conta solta")
+    await _pessoa(db, make_user, "Outra Falsa", None, [106])
     assert (await _incluir(client, "B"))["id"] == 107
     # O número de uma excluída não volta.
     assert (await _excluir(client, 107)).json()["excluidos"] == ["107"]
