@@ -937,12 +937,15 @@ const celula = (linha, i) => linha[i]
       const doLayout = [...pv.matchAll(/\['(\w+)','([^']+)',\d+,'[^']*','(\w+)'\]/g)].map((m) => [m[1], m[2], nomes[m[3]]])
       const servidor = entre('../api/app/services/acesso_colunas.py', '_PEDIDOS = Tabela(', 'TABELAS:')
       const tab = { chave: 'pedidos', colunas: [...servidor.matchAll(/Coluna\("(\w+)", "([^"]+)"/g)].map((m) => ({ chave: m[1], rotulo: m[2], servidor: false })) }
-      assert.equal(tab.colunas.length, 24)
+      assert.equal(tab.colunas.length, 27) // 16/12/2026: + Localização, Monitorar e Nota
       const blocos = G.blocosDaTabela(tab)
       assert.deepEqual(blocos.map((b) => b.nome), Object.values(nomes))
+      // E a Logística dos grupos tem Localização e Monitorar; o Envio, a Nota (Eduardo: "precisa ter todos").
+      assert.deepEqual(blocos[2].colunas.map((c) => c.chave), ['status', 'localizacao', 'previsao_entrega', 'logistica'])
+      assert.equal(blocos[3].colunas.at(-1).chave, 'nota')
       for (const b of blocos) assert.deepEqual(b.colunas.map((c) => c.chave), doLayout.filter((c) => c[2] === b.nome && tab.colunas.some((x) => x.chave === c[0])).map((c) => c[0]), b.nome)
       assert.deepEqual(G.blocosDaTabela({ chave: 'pedidos', colunas: [{ chave: 'nova', rotulo: 'Nova' }] }).map((b) => b.nome), ['Outras'], 'coluna sem bloco não some')
-      assert.deepEqual(G.blocosDaTabela({ chave: 'contas', colunas: tab.colunas }).map((b) => [b.nome, b.colunas.length]), [['', 24]])
+      assert.deepEqual(G.blocosDaTabela({ chave: 'contas', colunas: tab.colunas }).map((b) => [b.nome, b.colunas.length]), [['', 27]])
       const nada = { ocultas: [], sem_layout: true }
       const semEnvio = G.comBloco(tab, nada, blocos[3], false)
       assert.deepEqual([semEnvio.ocultas, semEnvio.sem_layout], [blocos[3].colunas.map((c) => c.chave), true])
@@ -1469,7 +1472,8 @@ const celula = (linha, i) => linha[i]
       // 09/12/2026: o Pedidos só para consultar (a tela erp_pedidos), com o Layout.
       // 10/12/2026: +Status na plataforma, Envio e Chamado (as colunas de trabalho do pessoal de estoque).
       // 14/12/2026: +Reembolso (a soma dos reembolsos do pedido, para as equipes de venda).
-      ['pedidos', 'erp_pedidos', 'Pedidos', true, 24],
+      // 16/12/2026: +Localização e Monitorar (Logística) e Nota (Envio).
+      ['pedidos', 'erp_pedidos', 'Pedidos', true, 27],
     ])
     await t.clicar('[data-acao="incluir"]')
     // O texto comprido da permissão (o que cada caixinha faz) saiu da linha e ficou na dica do mouse. O dela diz o que
@@ -1497,9 +1501,9 @@ const celula = (linha, i) => linha[i]
     const cons = j().querySelector('[data-colunas-quadro="estoque_produtos"] [data-tabela="estoque_produtos"]')
     assert.deepEqual([...cons.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna), ['produto_modelo', 'cor', 'condicao', 'code', 'estoque', 'fotos'])
     assert.equal(cons.querySelector('[data-campo="layout"]'), null, 'colunas paradas: sem a caixinha do Layout')
-    // O Pedidos: as 24 colunas do registro, com a caixinha do Layout; Cliente, Total e CEP o servidor também corta (cadeado).
+    // O Pedidos: as 27 colunas do registro, com a caixinha do Layout; Cliente, Total e CEP o servidor também corta (cadeado).
     const ped = j().querySelector('[data-colunas-quadro="pedidos"] [data-tabela="pedidos"]')
-    assert.match(t.texto(ped), /^PedidosMarcar todas·Limpartodas as 24 colunas à vista/)
+    assert.match(t.texto(ped), /^PedidosMarcar todas·Limpartodas as 27 colunas à vista/)
     assert.deepEqual([...ped.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna).slice(0, 5), ['data', 'cliente', 'cep', 'plataforma', 'conta'])
     assert.ok(ped.querySelector('[data-campo="layout"]').checked)
     assert.equal(ped.querySelectorAll('[data-icone="Lock"]').length, 3)
@@ -1517,7 +1521,7 @@ const celula = (linha, i) => linha[i]
     assert.equal(t.texto(legenda()), LEGENDA_PEDIDOS, 'desmarcada, a legenda continua ali')
     assert.equal(t.texto(j().querySelector('[data-colunas-de="estoque_movimentacao"]')), '14 de 15 colunas')
     assert.equal(t.texto(j().querySelector('[data-colunas-de="estoque_produtos"]')), '5 de 6 colunas')
-    assert.equal(t.texto(j().querySelector('[data-colunas-de="pedidos"]')), '23 de 24 colunas · sem Layout')
+    assert.equal(t.texto(j().querySelector('[data-colunas-de="pedidos"]')), '26 de 27 colunas · sem Layout')
     await w.nome('Estoque')
     await salvar()
     assert.deepEqual(banco.grupos.find((g) => g.nome === 'Estoque').colunas, {

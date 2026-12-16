@@ -277,9 +277,9 @@ export function comColuna(tabela: TabelaDoGrupo, escolha: ColunasDaTabela, chave
 const BLOCOS_DO_LAYOUT: Record<string, [string, string[]][]> = {
   pedidos: [
     ['Pedido', ['data', 'cliente', 'cep', 'plataforma', 'conta', 'situacao', 'total']],
-    ['Estoque', ['produtos', 'sku', 'qtd', 'produtos_categoria']],
-    ['Logística', ['status', 'previsao_entrega']],
-    ['Envio', ['envio', 'corte', 'imprimir', 'etiqueta', 'tag_envio', 'video_envio', 'impressao']],
+    ['Estoque', ['produtos', 'sku', 'qtd', 'produtos_categoria', 'categoria_venda', 'produtos_condicoes', 'centro_custo']],
+    ['Logística', ['status', 'localizacao', 'previsao_entrega', 'logistica']],
+    ['Envio', ['envio', 'corte', 'imprimir', 'etiqueta', 'tag_envio', 'video_envio', 'impressao', 'nota']],
     ['Devolução', ['video_devolucao', 'devolucao']],
     ['Problemas', ['reembolso', 'chamado']],
   ],

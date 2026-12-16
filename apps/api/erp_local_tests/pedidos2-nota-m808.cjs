@@ -161,17 +161,20 @@ test('M-808: read again only when the page changes or on Atualizar (not on a red
  assert.equal(e.leituras().length,lidas);assert.ok(!e.headers().includes('Nota'));
 });
 
-test('M-808: the column is only of the whole Pedidos — not in the Excel (buttons are screen only) and not offered to who only consults',async()=>{
+test('M-808: the column is not in the Excel (buttons are screen only); 16/12/2026: who only consults has it only with Notas fiscais "ver", and the fence opens only its routes',async()=>{
  const e=await setup({guardado:{'erp.pedidos2.colunas':JSON.stringify({nota:true})}}),d=e.d;
  d.querySelector('[data-pv-excel]').click();await settle(12);
  const x=e.calls('/api/erp-local/store-sales/excel').at(-1).body;
  assert.equal(x.colunas.includes('nota'),false);
  const src=fs.readFileSync(path.join(assets,'pedidos2.js'),'utf8');
  const consulta=/const PV_CONSULTA=new Set\(\[([^\]]*)\]\)/.exec(src)[1];
- assert.doesNotMatch(consulta,/'nota'/,'fora das colunas do Pedidos de consulta');
+ assert.match(consulta,/'nota'/,'nas colunas do Pedidos de consulta (16/12/2026)');
+ assert.match(src,/\(key!=='nota'\|\|erpPessoa\?\.notas===true\)/,'só com Notas fiscais "ver"');
  assert.match(/const PV_SO_NA_TELA=new Set\(\[([^\]]*)\]\)/.exec(src)[1],/'nota'/);
- // A rota não entra na cerca do Pedidos de consulta (nivel.js): nada a mais para quem só consulta.
- assert.doesNotMatch(fs.readFileSync(path.join(assets,'nivel.js'),'utf8'),/notas-fiscais/);
+ // A cerca do Pedidos de consulta (nivel.js) abre só as rotas da Nota, e só com Notas fiscais "ver".
+ const nivel=fs.readFileSync(path.join(assets,'nivel.js'),'utf8');
+ assert.match(nivel,/notas:me\?\.role==='admin'\|\|me\?\.permissions\?\.notas_fiscais\?\.view===true/);
+ assert.match(nivel,/const erpRotaDeNota=\(c,metodo\)=>erpPessoa\?\.pedidos===true&&erpPessoa\?\.notas===true&&/);
 });
 
 test('M-808 (revisão): the note of the Bling order of the row comes first (por_bling); a marketplace number of more than one Bling order (reenvio) is not in `pedidos`, so each row keeps its own; an order whose shipping was not read says so',async()=>{

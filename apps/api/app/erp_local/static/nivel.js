@@ -34,7 +34,12 @@ const ERP_ROTAS_PRODUTO=['/api/estoque/consulta/produto'];
 // (POST /api/pedidos-venda/logistica) e Chamado (POST /api/pedidos-venda/chamados), as duas na cerca da pessoa.
 // M-817 (12/12/2026): e o filtro Corte da barra (GET /api/pedidos-venda/cortes, só leitura, na cerca da pessoa;
 // pedidos2-corte.js), no lugar da previsão de 11/12, que saiu.
-const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/chamados','/api/pedidos-venda/cortes'];
+// 16/12/2026 (Eduardo: Localização e Monitorar nos grupos): e a coluna Monitorar (GET /api/pedidos-venda/logistica/
+// urgentes, só os grupos e só os pedidos da cerca da pessoa). A Nota (XML e DANFE) só com Notas fiscais "ver"
+// (erpRotaDeNota, abaixo).
+const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/logistica/urgentes','/api/pedidos-venda/chamados','/api/pedidos-venda/cortes'];
+const ERP_ROTA_NOTA_RE=/^\/api\/notas-fiscais\/pos-vendas\/nota\/[^/]{1,80}\/(?:xml|pdf)$/;
+const erpRotaDeNota=(c,metodo)=>erpPessoa?.pedidos===true&&erpPessoa?.notas===true&&(c==='/api/notas-fiscais/pos-vendas/notas-produto'&&String(metodo||'GET').toUpperCase()==='POST'||String(metodo||'GET').toUpperCase()==='GET'&&ERP_ROTA_NOTA_RE.test(c));
 // 11/12/2026 (Marco, depois da virada dos reembolsos: "ativa pedidos pra eles ver o reembolso", "quem usa hoje"): a
 // subaba Reembolsos do Pedidos de consulta para as equipes de venda (o Pedidos dos grupos com a permissão `reembolso`,
 // pedidos2-reembolsos.js): a lista, a janela do pedido, o Incluir e o Estornar do novo sem conta (DELETE …/<id>). A
@@ -132,7 +137,7 @@ const erpBarrados=[];
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
  const metodoDe=(url,options)=>options?.method||url?.method||'GET';
- const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo));
+ const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo)||erpRotaDeNota(c,metodo));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -182,6 +187,8 @@ function erpPessoaDe(me){
   // 10/12/2026: a subaba Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (erp_pedidos "ver").
   manutencao:me?.permissions?.erp_pedidos?.view===true,
   // 11/12/2026: a subaba Reembolsos das equipes de venda (o Pedidos dos grupos + `reembolso` "ver"; "editar" inclui).
+  // 16/12/2026: a coluna Nota da Pedidos de consulta (a rota das notas pede Notas fiscais "ver").
+  notas:me?.role==='admin'||me?.permissions?.notas_fiscais?.view===true,
   reembolsos:me?.erp_pedidos===true&&me?.permissions?.erp_pedidos?.view===true&&me?.permissions?.reembolso?.view===true,
   reembolsosEdita:me?.erp_pedidos===true&&me?.permissions?.erp_pedidos?.view===true&&me?.permissions?.reembolso?.view===true&&me?.permissions?.reembolso?.edit===true,
   // M-794 (11/12/2026): a subaba Logística da Pedidos (as regras da Logística › Status): a linha Logística do cadastro

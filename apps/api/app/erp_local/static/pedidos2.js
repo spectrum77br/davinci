@@ -34,7 +34,8 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 //     dentro da cerca da pessoa (as tags de estoque e as lojas da equipe dela), nunca de /api/erp-local;
 //   - as colunas são as de PV_CONSULTA (as do registro apps/api/app/services/acesso_colunas.py, tabela "pedidos")
 //     menos as que os grupos dela fecham (erpColunasDoGrupo); o grupo pode tirar o Layout (valem as abertas, na
-//     ordem de fábrica). Ficam de fora o Status, o Envio e a Logística, o Centro de custo, as Condições e o Chamado;
+//     ordem de fábrica). Ficam de fora o Centro de custo, as Condições e a Categoria de venda (16/12/2026: entraram a
+//     Localização, o Monitorar e a Nota);
 //   - nada de painel do pedido, ficha da venda, Excel, etiqueta lida na conta nem "Ler na conta": número, cliente
 //     e situação são só texto. A etiqueta guardada no sistema imprime como no Controle de Estoque (o botão e as
 //     marcadas), para quem tem o Controle de Estoque "ver" (as rotas são as de lá);
@@ -48,7 +49,7 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 // some no pedido cuja etiqueta a pessoa não imprime (`restrita`: algum item de outro armazém ou equipe), como no
 // Controle de Estoque.
 const PV_CONSULTA_ROTA='/api/pedidos-consulta/lista';
-const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','status','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao','devolucao']);
+const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','status','localizacao','logistica','nota','envio','previsao_entrega','plataforma','conta','corte','produtos','sku','qtd','produtos_categoria','tag_envio','cep','imprimir','etiqueta','impressao','chamado','video_envio','video_devolucao','devolucao']);
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele). M-817 (12/12/2026): a Etiqueta
 // saiu do Layout e virou o filtro Etiqueta da barra.
 const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio']);
@@ -68,10 +69,11 @@ const pvImprime=()=>!pvConsulta()||erpPessoa?.imprime===true;
 // Chamado) só para quem tem o Controle de Estoque "ver" (o pessoal do estoque; o servidor:
 // deps.erp.require_pedidos_do_estoque). Quem tem só o erp_pedidos dos grupos segue como em 09/12. 14/12/2026: o Envio
 // também para quem tem a linha Envios Melhor Envio dos grupos (a etiqueta se faz no painel que abre nele).
-const PV_DO_ESTOQUE=new Set(['imprimir','status','envio','chamado']);
+// 16/12/2026: a Localização é a mesma leitura do Status (POST /api/pedidos-venda/logistica), com a mesma regra.
+const PV_DO_ESTOQUE=new Set(['imprimir','status','localizacao','envio','chamado']);
 // 14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também"): a coluna Reembolso (a soma e a
 // janela "Reembolsos do pedido") também na consulta, só para quem tem a subaba Reembolsos (erpPessoa.reembolsos).
-const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime()||key==='envio'&&erpPessoa?.melhorEnvio===true)&&(key!=='reembolso'||erpPessoa?.reembolsos===true);
+const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime()||key==='envio'&&erpPessoa?.melhorEnvio===true)&&(key!=='reembolso'||erpPessoa?.reembolsos===true)&&(key!=='nota'||erpPessoa?.notas===true);
 // 02/12/2026: o Pedidos ganhou duas vistas, "Todos os pedidos" (a lista) e "Pedidos Flex" (flex-pedidos.js).
 // 03/12/2026 (pedido do dono: "tiraremos pedidos flex dali"): a aba SAIU da tela. O que importa do Flex abre
 // no painel do Envio (pedidos2-paineis.js) e no filtro Situação (pvFlexOpcoes). A vista continua no código,
@@ -932,8 +934,11 @@ const PV_ENVIO_FLEX_DICA='Pedidos que a plataforma mandou pelo Flex (Mercado Liv
 const PV_ENVIO_NOTA='Vale junto com a Situação e os outros filtros.';
 function pvUrgEnsure({force=false}={}){
  const comStatus=pvFiltroUsado('status');
- if(!force&&pvUrg.from===stateAt&&(pvUrg.comStatus||!comStatus))return;
- pvUrg.from=stateAt;const seq=++pvUrg.seq;pvUrg.lendo=true;pvUrg.comStatus=comStatus;if(pvUrg.state!=='ok')pvUrg.state='loading';
+ // 16/12/2026: quem só consulta não tem o estado do ERP (stateAt fica vazio): a coluna Monitorar relê a cada minuto,
+ // como a lista dela.
+ const marca=pvConsulta()?`consulta:${Math.floor(Date.now()/60000)}`:stateAt;
+ if(!force&&pvUrg.from===marca&&(pvUrg.comStatus||!comStatus))return;
+ pvUrg.from=marca;const seq=++pvUrg.seq;pvUrg.lendo=true;pvUrg.comStatus=comStatus;if(pvUrg.state!=='ok')pvUrg.state='loading';
  pvUrg.promise=fetch(`/api/pedidos-venda/logistica/urgentes${comStatus?'?status=1':''}`,{credentials:'same-origin',headers:{Accept:'application/json'}})
   .then(r=>r.ok?r.json():Promise.reject(new Error(String(r.status))))
   .then(d=>{
@@ -1607,7 +1612,8 @@ function storeSalesPage(){
  if(pvShown('reembolso'))pvReembolsoEnsure();
  if(pvShown('nota'))pvNfEnsure(); // M-808
  // Os casos do Flex só são lidos quando o menu Situação abre (ou com um grupo do Flex marcado, em loadStoreSales).
- pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();
+ // Na consulta, o Monitorar só é lido com a coluna à vista (o servidor passa os pedidos pela cerca da pessoa).
+ if(!pvConsulta()||pvShown('logistica'))pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
  return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvSubabas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
 }

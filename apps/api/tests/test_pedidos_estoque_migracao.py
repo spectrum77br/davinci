@@ -244,7 +244,12 @@ async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_
     # Um grupo que fecha o Status na plataforma e o Envio: o servidor também não manda. 11/12: como
     # o cadastro grava (o grupo abre Pedidos para fechar colunas dela), com a caixinha do Layout
     # desmarcada (travado) e marcada (liberado: aí o Chamado, que só a trava fechava, responde).
-    for sem_layout, chamados in ((True, set()), (False, {"313501"})):
+    # 16/12/2026: a Localização é coluna própria nos grupos: com o Layout liberado ela segue aberta
+    # (só ela vai); na trava do estoque ela é fechada como as outras fora das colunas de trabalho.
+    for sem_layout, chamados, pedidos in (
+        (True, set(), {}),
+        (False, {"313501"}, {"313501": {"localizacao": None}}),
+    ):
         paris.permissions = {**ESTOQUE, **VER}
         paris.colunas_grupo = {
             "pedidos": {"ocultas": ["status", "envio"], "sem_layout": sem_layout}
@@ -253,7 +258,7 @@ async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_
         assert erp_acesso.layout_liberado(paris) is not sem_layout
         auth_as(paris)
         r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501"]})
-        assert r.status_code == 200 and r.json() == {"envios": {}, "pedidos": {}}, sem_layout
+        assert r.status_code == 200 and r.json() == {"envios": {}, "pedidos": pedidos}, sem_layout
         r = await client.post(
             "/api/pedidos-venda/chamados",
             json={"pedidos": [{"numero": "313501"}, {"numero": "313502"}]},
@@ -895,3 +900,96 @@ async def test_chamado_pelo_numero_do_marketplace_m835(client, db, harry, make_u
         "/api/pedidos-venda/chamados", json={"pedidos": [{"marketplace": "'; drop"}]}
     )
     assert r.status_code == 200 and r.json() == {"pedidos": {}}
+
+
+# ── 16/12/2026: Localização e Monitorar também nos grupos (Eduardo: "precisa ter todos") ──────
+
+
+async def _casos_de_problemas(client, db):
+    db.add_all([*_pedido(1, "313501", ["dg090.pi"]), *_pedido(2, "313502", ["dg091.sp"])])
+    await db.commit()
+    for numero, onde in (("313501", "RECIFE/PE — em trânsito"), ("313502", "SP — saiu")):
+        r = await client.post(
+            "/api/logistica",
+            json={
+                "data": "2026-12-09",
+                "pedido_bling": numero,
+                "pedido_marketplace": f"MK{numero}",
+                "plataforma": "Shopee",
+                "conta": "kfa",
+                "status_bling": "Problemas",
+                "localizacao": onde,
+            },
+        )
+        assert r.status_code == 201, r.text
+
+
+def test_localizacao_monitorar_e_nota_estao_no_registro_dos_grupos():
+    colunas = {c.chave: c.rotulo for c in acesso_colunas.POR_CHAVE["pedidos"].colunas}
+    assert colunas["localizacao"] == "Localização"
+    assert colunas["logistica"] == "Monitorar"
+    assert colunas["nota"] == "Nota"
+    ordem = list(colunas)
+    assert ordem.index("status") < ordem.index("localizacao") < ordem.index("previsao_entrega")
+    assert ordem.index("previsao_entrega") < ordem.index("logistica") < ordem.index("envio")
+    assert ordem.index("impressao") < ordem.index("nota") < ordem.index("video_devolucao")
+    # As colunas de trabalho do estoque (a trava) não mudam.
+    assert not {"localizacao", "logistica", "nota"} & set(acesso_colunas.COLUNAS_DO_ESTOQUE)
+
+
+async def test_o_monitorar_vai_a_quem_consulta_so_com_os_pedidos_da_cerca(
+    client, db, harry, make_user, auth_as
+):
+    await _casos_de_problemas(client, db)
+    todos = (await client.get("/api/pedidos-venda/logistica/urgentes")).json()
+    assert {g["chave"]: g["numeros"] for g in todos["grupos"]}["problemas"] == ["313501", "313502"]
+
+    marco = await make_user(role=UserRole.USER, permissions=VER)
+    marco.stock_tags = ["pi"]
+    await db.commit()
+    assert erp_acesso.ve_pedidos(marco) and not erp_acesso.liberado(marco)
+    auth_as(marco)
+    r = await client.get("/api/pedidos-venda/logistica/urgentes", params={"status": 1})
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    # Só os grupos (sem Envio, Flex nem Status, que a consulta não filtra) e só a cerca dele.
+    assert set(corpo) == {"grupos", "lido_em"}
+    problemas = {g["chave"]: g for g in corpo["grupos"]}["problemas"]
+    assert problemas["numeros"] == ["313501"] and problemas["pedidos"] == 1
+    assert [g["chave"] for g in corpo["grupos"]] == [g["chave"] for g in todos["grupos"]]
+    assert all(set(g["numeros"]) <= {"313501"} for g in corpo["grupos"])
+
+    # O grupo que fecha o Monitorar: nada.
+    marco.colunas_grupo = {"pedidos": {"ocultas": ["logistica"], "sem_layout": False}}
+    await db.commit()
+    fechado = (await client.get("/api/pedidos-venda/logistica/urgentes")).json()
+    assert fechado["grupos"] == []
+
+    # Sem o Pedidos (nem inteiro nem dos grupos): continua 403.
+    auth_as(await make_user(role=UserRole.USER, permissions=ESTOQUE))
+    r = await client.get("/api/pedidos-venda/logistica/urgentes")
+    assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+
+async def test_a_localizacao_vem_com_o_status_fechado_e_some_fechada(
+    client, db, harry, make_user, auth_as
+):
+    await _casos_de_problemas(client, db)
+    paris = await make_user(role=UserRole.USER, permissions={**ESTOQUE, **VER})
+    paris.stock_tags = ["pi"]
+    paris.colunas_grupo = {"pedidos": {"ocultas": ["status"], "sem_layout": False}}
+    await db.commit()
+    auth_as(paris)
+    corpo = {"numeros": ["313501", "313502"]}
+    r = await client.post("/api/pedidos-venda/logistica", json=corpo)
+    assert r.status_code == 200, r.text
+    assert r.json()["pedidos"] == {"313501": {"localizacao": "RECIFE/PE — em trânsito"}}
+
+    paris.colunas_grupo = {"pedidos": {"ocultas": ["localizacao"], "sem_layout": False}}
+    await db.commit()
+    so_status = (await client.post("/api/pedidos-venda/logistica", json=corpo)).json()["pedidos"]
+    assert set(so_status) == {"313501"} and set(so_status["313501"]) == {"status"}
+
+    paris.colunas_grupo = {"pedidos": {"ocultas": ["status", "localizacao"], "sem_layout": False}}
+    await db.commit()
+    assert (await client.post("/api/pedidos-venda/logistica", json=corpo)).json()["pedidos"] == {}

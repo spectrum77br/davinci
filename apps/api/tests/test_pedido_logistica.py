@@ -424,13 +424,16 @@ async def test_o_status_de_todos_respeita_a_coluna_fechada_e_nao_vai_a_quem_so_c
 ):
     await _caso(client, "311431")
     consulta = {"erp_pedidos": {"view": True}, "controle_estoque_pedidos_todas_tags": True}
-    # Quem lê todos os pedidos só para consultar: sem e com o Controle de Estoque.
+    # Quem lê todos os pedidos só para consultar: sem e com o Controle de Estoque. 16/12/2026:
+    # recebe o Monitorar (os grupos, na cerca dele), mas nunca o Status de todos, o Envio nem o
+    # Flex.
     for permissoes in ({**consulta, "controle_estoque": {"view": True}}, consulta):
         pessoa = await make_user(permissions=permissoes)
         assert erp_acesso.ve_pedidos(pessoa)
         auth_as(pessoa)
         r = await client.get(URGENTES, params={"status": 1})
-        assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+        assert r.status_code == 200, r.text
+        assert set(r.json()) == {"grupos", "lido_em"}
 
     # Com o Pedidos inteiro, a coluna que o grupo fecha não vem nem quando a tela pede.
     monkeypatch.setattr(erp_acesso, "liberado", lambda _user: True)

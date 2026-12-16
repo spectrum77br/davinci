@@ -159,7 +159,12 @@ _PEDIDOS = Tabela(
         # 10/12/2026: Status na plataforma e Envio (a leitura da Logística) e Chamado entram na
         # consulta para o pessoal do estoque (as colunas de trabalho deles, abaixo).
         Coluna("status", "Status na plataforma"),
+        # 16/12/2026 (Eduardo: "não está aparecendo em Logística na hora de colocar no grupo
+        # Localização e Monitorar, precisa ter todos"): Localização (a mesma leitura do Status, com
+        # a mesma regra) e Monitorar (os grupos da Logística › Monitorar, só os pedidos da cerca).
+        Coluna("localizacao", "Localização"),
         Coluna("previsao_entrega", "Previsão de entrega"),
+        Coluna("logistica", "Monitorar"),
         Coluna("envio", "Envio"),
         # M-817 (12/12/2026): "Corte", o mesmo nome da tela (era "Horário de corte").
         Coluna("corte", "Corte"),
@@ -168,6 +173,8 @@ _PEDIDOS = Tabela(
         Coluna("tag_envio", "Tag de envio"),
         Coluna("video_envio", "Vídeo envio"),
         Coluna("impressao", "Impressão"),
+        # 16/12/2026: a Nota (XML e DANFE da NF produto), só para quem tem Notas fiscais "ver".
+        Coluna("nota", "Nota"),
         Coluna("video_devolucao", "Vídeo devolução"),
         # M-836 (13/12/2026, Devolução → Pedidos, parte D): o botão Iniciar da devolução no pedido
         # em Aguardando Devolução (só para quem pode mudar a situação) ou a data da devolução

@@ -2718,10 +2718,12 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Devolução']);
  // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
  const registro=pedidosDoServidor();
- assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,24);
+ // 16/12/2026: + Localização, Monitorar e Nota (27).
+ assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,27);
  assert.deepEqual(e.n.colunas(),registro.colunas);
  // 14/12/2026: a Reembolso é do registro, mas a tela só a mostra a quem tem a subaba Reembolsos (aqui, não).
- const semReembolso=registro.colunas.filter(c=>c[0]!=='reembolso');assert.equal(semReembolso.length,23);
+ // 16/12/2026: a Nota idem, só a quem tem Notas fiscais "ver" (aqui, não).
+ const semReembolso=registro.colunas.filter(c=>c[0]!=='reembolso'&&c[0]!=='nota');assert.equal(semReembolso.length,25);
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),semReembolso.map(c=>c[0]));
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),semReembolso.map(c=>c[1]));
@@ -2788,17 +2790,19 @@ test('09/12 consulta: the columns the person\'s groups close leave the table and
  // M-786: a ordem guardada antes dos grupos vale dentro de cada grupo (no Pedido: a Conta na frente).
  assert.deepEqual(e.headers(),['','Pedido marketplace','Conta','Situação','Plataforma','Status','Prev. entrega','Envio','Imprimir','Devolução']);
  d.querySelector('[data-pv-menu="layout"]').click();
- assert.equal(e.linhas().length,20);
- for(const k of ['status','envio','chamado'])assert.ok(e.linhas().includes(k),k);
- for(const k of ['cliente','total','cep','logistica','centro_custo','produtos_condicoes'])assert.ok(!e.linhas().includes(k),k);
+ // 16/12/2026: + Localização e Monitorar (a Nota só com Notas fiscais "ver").
+ assert.equal(e.linhas().length,22);
+ for(const k of ['status','envio','chamado','localizacao','logistica'])assert.ok(e.linhas().includes(k),k);
+ for(const k of ['cliente','total','cep','nota','centro_custo','produtos_condicoes'])assert.ok(!e.linhas().includes(k),k);
  d.querySelector('[data-pv-layout-all]').click();await settle();
- assert.equal(e.headers().length,22);
- for(const h of ['Cliente','Total (R$)','CEP','Monitorar','Número','Rastreamento'])assert.ok(!e.headers().includes(h),h);
- for(const h of ['Status','Envio','Chamado'])assert.ok(e.headers().includes(h),h);
+ assert.equal(e.headers().length,24);
+ for(const h of ['Cliente','Total (R$)','CEP','Nota','Número','Rastreamento'])assert.ok(!e.headers().includes(h),h);
+ for(const h of ['Status','Envio','Chamado','Localização'])assert.ok(e.headers().includes(h),h);
+ assert.ok(d.querySelector('th[data-column="logistica"]'),'16/12/2026: o Monitorar');
  assert.ok(d.querySelector('th[data-column="data"]').hasAttribute('data-ordem-th'),'com Layout, o cabeçalho arrasta');
  // Sem Layout: todas as abertas, na ordem de fábrica; o que estava guardado neste navegador não muda nada.
  const s=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:true}}},{guardado});
- assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Status','Prev. entrega','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Vídeo devolução','Devolução','Chamado']);
+ assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Vídeo devolução','Devolução','Chamado']);
  assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Atualizar']);
  assert.equal(s.d.querySelector('[data-pv-menu="layout"]'),null);
  assert.equal(s.d.querySelector('th[data-ordem-th]'),null);
@@ -2820,7 +2824,8 @@ test('09/12 consulta: without Controle de Estoque "ver" there is nothing to prin
  assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,'/api/pedidos-venda/expedicao'],'sem coluna que peça a leitura da etiqueta (o Corte só é lido com o menu aberto)');
  assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
  d.querySelector('[data-pv-menu="layout"]').click();
- assert.ok(!e.linhas().includes('imprimir'));assert.equal(e.linhas().length,19);
+ // 16/12/2026: + Monitorar (a Localização é do Controle de Estoque "ver", como o Status).
+ assert.ok(!e.linhas().includes('imprimir'));assert.ok(!e.linhas().includes('localizacao'));assert.equal(e.linhas().length,20);
  // O número encosta na borda (não há a caixinha de 34px antes dele).
  assert.equal(e.css(d.querySelector('td.pv-numero')).left,'0px');
  // Erros da rota: o motivo e o "Tentar de novo".
@@ -2841,7 +2846,8 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
  // `colunas` = o que o /me manda para ele (services/acesso_colunas.da_pessoa, a trava do estoque de 10/12):
  // o Corte entra; Chamado, os vídeos, Total, CEP e Produtos categoria ficam fora; sem Layout. M-785 e M-786 (11/12): entra a
  // Plataforma e saem o Número e o Rastreamento, que a tela não tem mais.
- const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao'],sem_layout:true}};
+ // 16/12/2026: a trava também fecha Localização, Monitorar e Nota (não são colunas de trabalho do estoque).
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao','localizacao','logistica','nota'],sem_layout:true}};
  const so={...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava};
  const e=await setupConsulta(so),d=e.d;
  assert.equal(e.n.nivel(),'movimentacao');

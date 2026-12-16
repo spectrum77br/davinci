@@ -79,6 +79,7 @@ from app.deps.erp import (
     require_erp_pedidos,
     require_pedidos_do_envio,
     require_pedidos_do_estoque,
+    require_pedidos_ler,
 )
 from app.models import (
     BlingOrder,
@@ -105,6 +106,7 @@ router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 Quem = Annotated[User, Depends(require_erp_pedidos)]
+QuemLe = Annotated[User, Depends(require_pedidos_ler)]
 QuemDoEstoque = Annotated[User, Depends(require_pedidos_do_estoque)]
 QuemDoEnvio = Annotated[User, Depends(require_pedidos_do_envio)]
 Numero = Annotated[str, Path(pattern=r"^[0-9]{1,20}$")]
@@ -433,16 +435,38 @@ def _para(user: User, dados: dict[str, Any], *, com_status: bool = False) -> dic
     return saida
 
 
+async def _para_a_consulta(
+    session: AsyncSession, user: User, dados: dict[str, Any]
+) -> dict[str, Any]:
+    """16/12/2026 (Eduardo: o Monitorar também nos grupos): quem só consulta (o Pedidos dos
+    grupos) recebe só os grupos do Monitorar, cada um com os pedidos da cerca dela
+    (`pedidos_consulta.numeros_na_cerca`) e a conta refeita por eles. Envio, Flex e Status não vão:
+    a consulta não filtra por eles. Coluna Monitorar fechada pelo grupo: nada."""
+    lido_em = dados.get("lido_em")
+    if "logistica" in acesso_colunas.ocultas(user, "pedidos"):
+        return {"grupos": [], "lido_em": lido_em}
+    todos = sorted({n for g in dados["grupos"] for n in g["numeros"]})
+    dentro = set(await pedidos_consulta.numeros_na_cerca(session, user, todos)) if todos else set()
+    grupos = []
+    for g in dados["grupos"]:
+        numeros = [n for n in g["numeros"] if n in dentro]
+        grupos.append({**g, "numeros": numeros, "pedidos": len(numeros)})
+    return {"grupos": grupos, "lido_em": lido_em}
+
+
 @router.get("/logistica/urgentes")
 async def urgentes(
-    session: Sessao, user: Quem, com_status: Annotated[bool, Query(alias="status")] = False
+    session: Sessao, user: QuemLe, com_status: Annotated[bool, Query(alias="status")] = False
 ) -> dict[str, Any]:
-    if _urgentes["dados"] is not None and time.monotonic() - _urgentes["em"] < URGENTES_TTL:
-        return _para(user, _urgentes["dados"], com_status=com_status)
-    async with _urgentes_trava:
-        if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
-            _urgentes.update(dados=await _urgentes_agora(session), em=time.monotonic())
-        return _para(user, _urgentes["dados"], com_status=com_status)
+    if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
+        async with _urgentes_trava:
+            if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
+                _urgentes.update(dados=await _urgentes_agora(session), em=time.monotonic())
+    dados = _urgentes["dados"]
+    # 16/12/2026: antes só o Pedidos inteiro (`require_erp_pedidos`) lia esta rota.
+    if not erp_acesso.liberado(user):
+        return await _para_a_consulta(session, user, dados)
+    return _para(user, dados, com_status=com_status)
 
 
 async def _envios(
@@ -492,21 +516,26 @@ async def status_dos_pedidos(body: StatusIn, session: Sessao, user: QuemDoEnvio)
     ver_estoque = ((user.permissions or {}).get("controle_estoque") or {}).get("view") is True
     if not (erp_acesso.liberado(user) or ver_estoque):
         # 14/12/2026: quem entra pela linha do Melhor Envio, sem o Controle de Estoque, só o Envio.
-        fechadas.add("status")
+        # 16/12/2026: a Localização segue a mesma regra do Status.
+        fechadas |= {"status", "localizacao"}
     casos = await _casos(session, numeros)
+
+    def _do_pedido(c: Logistica) -> dict[str, Any]:
+        # 16/12/2026: Status e Localização são colunas separadas nos grupos: cada uma só vai aberta.
+        saida: dict[str, Any] = {}
+        if "status" not in fechadas:
+            saida["status"] = logistica_rules.assinatura_para(c.plataforma, c.meli_status or {})
+        if "localizacao" not in fechadas:
+            saida["localizacao"] = (c.localizacao or "").strip() or None
+        return saida
+
     return {
         "envios": {}
         if "envio" in fechadas
         else await _envios(session, numeros, casos, ver_flex=flex_config.pode_ver(user)),
         "pedidos": {}
-        if "status" in fechadas
-        else {
-            numero: {
-                "status": logistica_rules.assinatura_para(c.plataforma, c.meli_status or {}),
-                "localizacao": (c.localizacao or "").strip() or None,
-            }
-            for numero, c in casos.items()
-        },
+        if {"status", "localizacao"} <= fechadas
+        else {numero: _do_pedido(c) for numero, c in casos.items()},
     }
 
 
