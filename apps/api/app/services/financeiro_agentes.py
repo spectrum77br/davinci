@@ -26,6 +26,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.equipe import Equipe
 from app.models.financeiro_contas import FinanceiroAgente
 from app.models.pricing_tarefa import AREA_CONTAS, PricingTarefa
 from app.services.nfse.texto import cnpj_valido, documento_valido, normalizar_documento
@@ -172,38 +173,52 @@ async def tarefas_do_agente(session: AsyncSession, agente_id: UUID) -> int:
     )
 
 
-async def usos_por_tipo(session: AsyncSession, agente_id: UUID) -> tuple[int, int]:
-    """(contas, tarefas): em quantas contas (Financeiro › Contas, M-727) o cadastro é o Fornecedor
-    ou o Cliente e em quantas tarefas da Contas › Gerente (M-728) ele está marcado."""
+async def equipes_do_agente(session: AsyncSession, agente_id: UUID) -> int:
+    """M-946: em quantas equipes (Cadastros › Venda › Equipe) o cadastro é o Fornecedor."""
+    q = select(func.count()).select_from(Equipe).where(Equipe.fornecedor_id == agente_id)
+    return int((await session.execute(q)).scalar_one() or 0)
+
+
+async def usos_por_tipo(session: AsyncSession, agente_id: UUID) -> tuple[int, int, int]:
+    """(contas, tarefas, equipes): em quantas contas (Financeiro › Contas, M-727) o cadastro é o
+    Fornecedor ou o Cliente, em quantas tarefas da Contas › Gerente (M-728) ele está marcado e em
+    quantas equipes de venda (M-946) ele é o Fornecedor."""
     from app.services.financeiro_contas import contas_do_agente
 
     return (
         await contas_do_agente(session, agente_id),
         await tarefas_do_agente(session, agente_id),
+        await equipes_do_agente(session, agente_id),
     )
 
 
 async def usos(session: AsyncSession, agente_id: UUID) -> int:
     """Em quantas contas (Financeiro › Contas, M-727) o cadastro é o Fornecedor ou o Cliente e,
-    desde a M-728, em quantas tarefas da Contas › Gerente ele está marcado (a soma). A lixeira só
-    tira o que não tem uso (nas contas a chave do banco, RESTRICT, também não deixa; nas tarefas,
-    sem FK, só esta conta)."""
+    desde a M-728, em quantas tarefas da Contas › Gerente ele está marcado, e desde a M-946 em
+    quantas equipes ele é o Fornecedor (a soma). A lixeira só tira o que não tem uso (nas contas e
+    nas equipes a chave do banco, RESTRICT, também não deixa; nas tarefas, só esta conta)."""
     return sum(await usos_por_tipo(session, agente_id))
 
 
-def texto_dos_usos(n: int, tarefas: int = 0) -> str:
-    """O texto do uso: "sem uso", "em uso em N conta(s)", "em uso em N tarefa(s) da Contas ›
-    Gerente" ou "em uso em N conta(s) e N tarefa(s) da Contas › Gerente" (`n` = as contas;
-    `tarefas`, M-728)."""
+def texto_dos_usos(n: int, tarefas: int = 0, equipes: int = 0) -> str:
+    """O texto do uso: "sem uso" ou "em uso em " + o que houver de "N conta(s)", "N tarefa(s) da
+    Contas › Gerente" (`tarefas`, M-728) e "N equipe(s) (Cadastros › Venda › Equipe)" (`equipes`,
+    M-946), juntos como "a, b e c" (`n` = as contas)."""
     partes = []
     if n:
         partes.append(f"{n} conta" + ("" if n == 1 else "s"))
     if tarefas:
         partes.append(f"{tarefas} tarefa" + ("" if tarefas == 1 else "s") + " da Contas › Gerente")
-    return "sem uso" if not partes else "em uso em " + " e ".join(partes)
+    if equipes:
+        partes.append(
+            f"{equipes} equipe" + ("" if equipes == 1 else "s") + " (Cadastros › Venda › Equipe)"
+        )
+    if not partes:
+        return "sem uso"
+    return "em uso em " + " e ".join(x for x in (", ".join(partes[:-1]), partes[-1]) if x)
 
 
-def frase_dos_usos(contas: int, tarefas: int = 0) -> str:
+def frase_dos_usos(contas: int, tarefas: int = 0, equipes: int = 0) -> str:
     """O motivo do 409 "em uso" (a 1ª letra maiúscula, o resto como está: "Contas › Gerente")."""
-    texto = texto_dos_usos(contas, tarefas)
+    texto = texto_dos_usos(contas, tarefas, equipes)
     return texto[:1].upper() + texto[1:] + "."

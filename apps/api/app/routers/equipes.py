@@ -4,10 +4,12 @@
 
 - GET: [{id, numero, nome}] em A–Z, para quem está ativo (as opções das outras telas);
 - GET /cadastro: a tabela da aba, com as contas ativas e as pessoas de cada equipe;
-- POST e PATCH /{id}: incluir e renomear. O número vem da sequência (não reaproveita o de uma
-  excluída) e o código é sempre o número + 100; só o nome muda depois;
+- POST e PATCH /{id}: incluir e editar o nome e o Fornecedor (M-946, de Cadastros › Financeiro ›
+  Fornecedor; opcional). O número vem da sequência (não reaproveita o de uma excluída) e o código é
+  sempre o número + 100: nenhum dos dois muda depois;
 - POST /excluir-varios: a lixeira (a peça da M-550) com UM destino para as em uso: contas (também as
-  arquivadas), pessoas, respostas prontas e avisos sem integração passam juntos, no mesmo item.
+  arquivadas), pessoas, respostas prontas e avisos sem integração passam juntos, no mesmo item. O
+  Fornecedor da excluída não passa.
 
 Escrever é só do administrador, e a tabela da aba também. "Sem equipe" nunca é destino: quem fica
 sem equipe vê TODAS as contas (deps/team_scope.resolve_team_scope). Não mudam: o Atendimento, que é
@@ -19,6 +21,7 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Iterable
 from typing import Annotated, Any, NamedTuple
+from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -39,7 +42,9 @@ from app.models import (
     UserStatus,
 )
 from app.models.equipe import NOME_MAX, numero_seq
+from app.models.financeiro_contas import FinanceiroAgente
 from app.models.pricing import StoreInfo
+from app.services import tag_fornecedor
 from app.services.equipes import chave_da_equipe, equipes_do_cadastro
 from app.services.excluir_varios import LoteIn, id_inteiro, ids_sem_repetir, responder_lote
 from app.services.pedido_transicoes import chave_az
@@ -73,6 +78,7 @@ def _saida(e: Equipe) -> dict[str, Any]:
 class EquipeIn(BaseModel):
     # Folga no tamanho: o espaço sobrando sai antes de conferir os 120.
     nome: str | None = Field(default=None, max_length=1000)
+    fornecedor_id: UUID | None = None
 
 
 class LoteEquipesIn(LoteIn):
@@ -92,8 +98,15 @@ async def listar(_user: Ativo, session: Sessao) -> list[dict[str, Any]]:
 
 @router.get("/cadastro")
 async def cadastro(_admin: Admin, session: Sessao) -> list[dict[str, Any]]:
-    """A tabela da aba: contas ATIVAS e pessoas, sem suspensos nem administradores, em A–Z."""
-    equipes = (await session.scalars(select(Equipe))).all()
+    """A tabela da aba: o Fornecedor, as contas ATIVAS e as pessoas, sem suspensos nem
+    administradores, em A–Z."""
+    equipes = (
+        await session.execute(
+            select(Equipe, FinanceiroAgente.nome).outerjoin(
+                FinanceiroAgente, FinanceiroAgente.id == Equipe.fornecedor_id
+            )
+        )
+    ).all()
     plataformas = await plataformas_do_cadastro(session)
     contas: dict[int, list[dict[str, str]]] = {}
     for codigo, conta, plataforma in (
@@ -118,13 +131,16 @@ async def cadastro(_admin: Admin, session: Sessao) -> list[dict[str, Any]]:
     return [
         {
             **_saida(e),
+            "fornecedor": {"id": str(e.fornecedor_id), "nome": fornecedor}
+            if e.fornecedor_id
+            else None,
             "contas": sorted(
                 contas.get(e.id, []),
                 key=lambda c: (chave_da_equipe(c["conta"]), chave_da_equipe(c["plataforma"])),
             ),
             "usuarios": sorted(usuarios.get(e.numero, []), key=chave_da_equipe),
         }
-        for e in sorted(equipes, key=lambda e: (chave_da_equipe(e.nome), e.id))
+        for e, fornecedor in sorted(equipes, key=lambda x: (chave_da_equipe(x[0].nome), x[0].id))
     ]
 
 
@@ -140,6 +156,14 @@ async def _conferir_nome(session: AsyncSession, bruto: str | None, menos: int | 
         if codigo != menos and chave_az(outro) == igual:
             raise _repetida(outro)
     return nome
+
+
+async def _conferir_fornecedor(session: AsyncSession, fornecedor_id: UUID | None) -> UUID | None:
+    """M-946: só fornecedor de Cadastros › Financeiro › Fornecedor (o cliente, que mora na mesma
+    tabela, não: a chave do banco não vê o papel). Fica travado até gravar."""
+    if fornecedor_id is not None and not await tag_fornecedor.existe(session, fornecedor_id):
+        raise _recusa("fornecedor_invalido", tag_fornecedor.FORNECEDOR_INVALIDO, 422)
+    return fornecedor_id
 
 
 async def _gravar(session: AsyncSession, nome: str) -> None:
@@ -173,10 +197,17 @@ async def _codigos_soltos(session: AsyncSession) -> set[int]:
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def incluir(body: EquipeIn, admin: Admin, session: Sessao) -> dict[str, Any]:
     nome = await _conferir_nome(session, body.nome)
+    fornecedor_id = await _conferir_fornecedor(session, body.fornecedor_id)
     soltos = await _codigos_soltos(session)
     while (numero := await session.scalar(select(numero_seq.next_value()))) + 100 in soltos:
         pass
-    equipe = Equipe(id=numero + 100, numero=numero, nome=nome, criado_por=admin.id)
+    equipe = Equipe(
+        id=numero + 100,
+        numero=numero,
+        nome=nome,
+        fornecedor_id=fornecedor_id,
+        criado_por=admin.id,
+    )
     saida = _saida(equipe)
     session.add(equipe)
     await _gravar(session, nome)
@@ -186,14 +217,20 @@ async def incluir(body: EquipeIn, admin: Admin, session: Sessao) -> dict[str, An
 
 
 @router.patch("/{equipe_id}")
-async def renomear(
-    equipe_id: int, body: EquipeIn, _admin: Admin, session: Sessao
-) -> dict[str, Any]:
+async def editar(equipe_id: int, body: EquipeIn, _admin: Admin, session: Sessao) -> dict[str, Any]:
+    """Só o que veio no corpo muda: campo ausente fica como está e `null` tira o Fornecedor (o Nome
+    vazio é recusado). Tudo é conferido antes de mudar qualquer um, e o valor igual não grava."""
     equipe = await _travada(session, equipe_id)
-    nome = await _conferir_nome(session, body.nome, menos=equipe.id)
-    equipe.nome = nome
+    novo: dict[str, Any] = {}
+    if "nome" in body.model_fields_set:
+        novo["nome"] = await _conferir_nome(session, body.nome, menos=equipe.id)
+    if "fornecedor_id" in body.model_fields_set:
+        novo["fornecedor_id"] = await _conferir_fornecedor(session, body.fornecedor_id)
+    for campo, valor in novo.items():
+        if getattr(equipe, campo) != valor:
+            setattr(equipe, campo, valor)
     saida = _saida(equipe)
-    await _gravar(session, nome)
+    await _gravar(session, saida["nome"])
     await equipes_do_cadastro(session)
     return saida
 

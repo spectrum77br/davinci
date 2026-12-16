@@ -136,9 +136,9 @@ async def editar(
 
 async def _remover(session: AsyncSession, papel: str, id_: UUID) -> None:
     agente = await _buscar(session, papel, id_)
-    contas, tarefas = await regras.usos_por_tipo(session, agente.id)
-    if contas or tarefas:
-        raise regras.recusa("em_uso", regras.frase_dos_usos(contas, tarefas), 409)
+    usos = await regras.usos_por_tipo(session, agente.id)
+    if any(usos):
+        raise regras.recusa("em_uso", regras.frase_dos_usos(*usos), 409)
     await session.delete(agente)
     await session.commit()
 

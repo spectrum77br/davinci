@@ -9,6 +9,8 @@ O cadastro único das equipes de venda. Quem monta nome, opção ou conversão d
 - `numero`: o de `commercial_team` (contas e usuários). Vem da sequência, que não reaproveita o
   número de uma equipe excluída.
 - `nome`: só o que aparece. Único sem olhar maiúsculas.
+- `fornecedor_id` (M-946, migration 0661): o Fornecedor da equipe, de Cadastros › Financeiro ›
+  Fornecedor; opcional. RESTRICT: fornecedor usado em equipe não sai do cadastro.
 
 Os códigos 201 e 10001 de `users.sales_teams` são soltos: não são equipe e não entram aqui.
 """
@@ -55,6 +57,12 @@ class Equipe(Base):
         Integer, nullable=False, server_default=numero_seq.next_value()
     )
     nome: Mapped[str] = mapped_column(Text, nullable=False)
+    fornecedor_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_agentes.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     criado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -659,7 +659,8 @@ _CLEANUP_TABLES = (
     "pricing_products",
     "pricing_accounts",
     # 0607 (M-727): as contas do Financeiro apontam para o centro de custo e para o cadastro
-    # Financeiro (RESTRICT): saem antes dos dois; o cadastro (0606, M-726) logo depois.
+    # Financeiro (RESTRICT): saem antes dos dois; o cadastro (0606, M-726) sai no fim, depois das
+    # equipes.
     # 0615 (M-748): os reembolsos apontam para a conta (SET NULL), o tipo e o centro de custo
     # (RESTRICT): saem antes dos três. A virada (uma linha) junto.
     "reembolsos",
@@ -667,7 +668,6 @@ _CLEANUP_TABLES = (
     # 0647 (M-870): o que a Conferência pagou aponta para a conta (SET NULL).
     "conferencia_pagamentos",
     "financeiro_contas",
-    "financeiro_agentes",
     # 0614 (M-746): os tipos de reembolso (Cadastros › Pedidos › Reembolso); o teste põe os dele.
     "reembolso_tipos",
     # 0617 (M-756): o cadastro de Plataforma (cada teste põe o dele; vazio = a reserva).
@@ -786,6 +786,9 @@ _CLEANUP_TABLES = (
     "users",
     # 0658 (M-916): as equipes, depois de quem aponta para elas; o `_wipe` grava de novo as 3.
     "equipes",
+    # 0606 (M-726): o cadastro Financeiro. Desde a 0661 (M-946) a equipe aponta para o Fornecedor
+    # (RESTRICT): sai depois das equipes.
+    "financeiro_agentes",
 )
 
 

@@ -6,7 +6,7 @@ das pessoas, das respostas prontas e dos avisos). Só dados FALSOS.
 
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import func, select, text
@@ -26,6 +26,7 @@ from app.models import (
     UserRole,
     UserStatus,
 )
+from app.models.financeiro_contas import FinanceiroAgente
 from app.models.pricing import StoreInfo
 from app.routers import equipes as rota
 from app.services import equipes as svc
@@ -220,6 +221,84 @@ async def test_nome_repetido(client, db, make_user, auth_as, monkeypatch):
     r = await client.patch(f"{ROTA}/101", json={"nome": "NORTE"})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "equipe_ja_existe"
     assert svc.NOMES_EQUIPES[101] == "Equipe 1"
+
+
+async def _linha(client, codigo: int) -> dict:
+    r = await client.get(f"{ROTA}/cadastro")
+    assert r.status_code == 200, r.text
+    return next(e for e in r.json() if e["id"] == codigo)
+
+
+async def _agente(db, nome: str, papel: str = "fornecedor") -> str:
+    a = FinanceiroAgente(papel=papel, nome=nome)
+    db.add(a)
+    await db.commit()
+    return str(a.id)
+
+
+async def _versao(db, codigo: int) -> str:
+    """Muda a cada UPDATE da linha: igual = nada foi gravado."""
+    return await db.scalar(text("SELECT xmin::text FROM equipes WHERE id = :i"), {"i": codigo})
+
+
+async def test_o_fornecedor_da_equipe(client, db, make_user, auth_as):
+    """M-946: opcional, de Cadastros › Financeiro › Fornecedor, no incluir e no editar."""
+    await _admin(make_user, auth_as)
+    um, dois = await _agente(db, "Fornecedor Um"), await _agente(db, "Fornecedor Dois")
+    assert (await _linha(client, 101))["fornecedor"] is None
+    r = await client.post(ROTA, json={"nome": "Norte", "fornecedor_id": um})
+    assert r.status_code == 201 and r.json() == {"id": 104, "numero": 4, "nome": "Norte"}
+    assert (await _linha(client, 104))["fornecedor"] == {"id": um, "nome": "Fornecedor Um"}
+    # A lista das outras telas continua só com código, número e nome.
+    assert {"id": 104, "numero": 4, "nome": "Norte"} in (await client.get(ROTA)).json()
+
+    rota = f"{ROTA}/104"
+    r = await client.patch(rota, json={"fornecedor_id": dois})
+    assert r.status_code == 200 and r.json()["nome"] == "Norte"
+    assert (await _linha(client, 104))["fornecedor"]["nome"] == "Fornecedor Dois"
+    # Ausente não mexe (nem o nome, nem o fornecedor); o mesmo valor não grava.
+    assert (await client.patch(rota, json={"nome": "Sul"})).status_code == 200
+    antes = await _versao(db, 104)
+    for corpo in ({}, {"fornecedor_id": dois}, {"nome": "Sul", "fornecedor_id": dois}):
+        assert (await client.patch(rota, json=corpo)).json()["nome"] == "Sul"
+    assert await _versao(db, 104) == antes
+    linha = await _linha(client, 104)
+    assert (linha["nome"], linha["fornecedor"]["id"]) == ("Sul", dois)
+    # null tira.
+    assert (await client.patch(rota, json={"fornecedor_id": None})).status_code == 200
+    assert (await _linha(client, 104))["fornecedor"] is None
+
+
+async def test_fornecedor_que_nao_e_do_cadastro_e_recusado(client, db, make_user, auth_as):
+    await _admin(make_user, auth_as)
+    cliente = await _agente(db, "Cliente Falso", papel="cliente")
+    for errado in (cliente, str(uuid4())):
+        for r in (
+            await client.post(ROTA, json={"nome": "Norte", "fornecedor_id": errado}),
+            # O nome bom, que veio junto, também não grava.
+            await client.patch(f"{ROTA}/101", json={"nome": "Outro", "fornecedor_id": errado}),
+        ):
+            assert r.status_code == 422, r.text
+            assert r.json()["detail"] == {
+                "code": "fornecedor_invalido",
+                "mensagem": "Escolha um fornecedor de Cadastros › Financeiro › Fornecedor.",
+            }
+    assert (await client.patch(f"{ROTA}/101", json={"fornecedor_id": "abc"})).status_code == 422
+    assert await _cadastradas(db) == [101, 102, 103]
+    linha = await _linha(client, 101)
+    assert (linha["nome"], linha["fornecedor"]) == ("Equipe 1", None)
+
+
+async def test_excluir_nao_passa_o_fornecedor_ao_destino(client, db, make_user, auth_as):
+    adm = await _admin(make_user, auth_as)
+    um = await _agente(db, "Fornecedor Um")
+    await client.patch(f"{ROTA}/103", json={"fornecedor_id": um})
+    await _conta(db, adm, 103, "um")
+    assert (await _excluir(client, 103, para=102)).json()["excluidos"] == ["103"]
+    assert (await _linha(client, 102))["fornecedor"] is None
+    # Sem equipe nenhuma com ele, o fornecedor volta a poder sair do cadastro.
+    r = await client.delete(f"/api/financeiro/agentes/fornecedor/{um}")
+    assert r.status_code == 204, r.text
 
 
 async def test_renomear_muda_so_o_nome(client, db, make_user, auth_as):

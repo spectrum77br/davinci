@@ -29,10 +29,13 @@ from app.models import Base, Equipe
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0658_equipes.py"
 DE_HOJE = [(101, 1, "Equipe 1"), (102, 2, "Equipe 2"), (103, 3, "Equipe 3")]
+# As que mexem na mesma tabela depois da 0658: o model já tem as colunas delas.
+DEPOIS = ("0661_equipes_fornecedor",)
 
 
-def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0658_m916", _MIGRATION)
+def _carregar(nome: str = "0658_equipes"):
+    caminho = _MIGRATION.with_name(f"{nome}.py")
+    spec = importlib.util.spec_from_file_location(f"migration_{nome}_m916", caminho)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -109,7 +112,9 @@ async def rascunho(db):
     """Um schema só do teste, com o mínimo das tabelas que a 0658 lê, e `rodar(passo)`."""
     schema = f"{Base.metadata.schema}_m0658"
     mod = _carregar()
-    mod.SCHEMA = schema
+    mods = {m: _carregar(m) for m in DEPOIS} | {"": mod}
+    for m in mods.values():
+        m.SCHEMA = schema
     for comando in (
         f'DROP SCHEMA IF EXISTS "{schema}" CASCADE',
         f'CREATE SCHEMA "{schema}"',
@@ -121,6 +126,7 @@ async def rascunho(db):
         "equipe int)",
         f'CREATE TABLE "{schema}".atendimento_modelos_desativados (equipe int)',
         f'CREATE TABLE "{schema}".alerts (equipe int)',
+        f'CREATE TABLE "{schema}".financeiro_agentes (id uuid PRIMARY KEY)',
         f'CREATE FUNCTION "{schema}".historico_captura() RETURNS trigger LANGUAGE plpgsql '
         "AS $$ BEGIN RETURN NULL; END $$",
         # Como na produção: contas das três e sem equipe, código solto, lista vazia e JSON null.
@@ -135,14 +141,14 @@ async def rascunho(db):
         await db.execute(text(comando))
     await db.commit()
 
-    def _passo(conn, passo: str) -> None:
+    def _passo(conn, passo: str, qual: str) -> None:
         with Operations.context(MigrationContext.configure(conn)):
-            getattr(mod, passo)()
+            getattr(mods[qual], passo)()
 
-    async def rodar(passo: str) -> None:
+    async def rodar(passo: str, qual: str = "") -> None:
         conn = await db.connection()
         try:
-            await conn.run_sync(_passo, passo)
+            await conn.run_sync(_passo, passo, qual)
         except Exception:
             await db.rollback()
             raise
@@ -161,6 +167,8 @@ async def test_0658_igual_ao_model_com_as_tres_e_a_proxima_e_a_4(db, rascunho, c
     assert "Equipe 1: 2 conta(s)" in saida and "avisos guardados da equipe 101: 1" in saida
     assert "ATENÇÃO" not in saida
 
+    for qual in DEPOIS:
+        await rodar("upgrade", qual)
     da_migration = await _catalogo(db, schema)
     assert da_migration["colunas"] and da_migration["sequencia"]
     assert da_migration == await _catalogo(db, Base.metadata.schema)
