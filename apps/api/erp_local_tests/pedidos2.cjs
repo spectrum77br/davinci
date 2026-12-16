@@ -35,7 +35,8 @@ async function setup(opts={}){
  const w=dom.window,d=w.document,f=fake(opts);opts.prepara?.(f);
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
  const downloads=[];w.URL.createObjectURL=()=>'blob:x';w.URL.revokeObjectURL=()=>{};
- w.HTMLAnchorElement.prototype.click=function(){downloads.push(this.download);};
+ // O PDF das etiquetas baixa pelo endereço do servidor (16/12/2026), com o nome que o servidor dá.
+ w.HTMLAnchorElement.prototype.click=function(){const m=/\/api\/estoque\/pedidos\/etiquetas\/baixar\/([\w-]+)$/.exec(this.href);downloads.push(m&&!this.target&&this.hasAttribute('download')?`${m[1]}.pdf`:this.download);};
  if(opts.css!==false){const st=d.createElement('style');st.textContent=realCss;d.head.append(st);}
  w.fetch=(url,options)=>f.handle(url,options);
  // `tema`: a tela dentro de um DaVinci de mentira (a janela em volta), com o <html data-tema="…"> da pessoa.
@@ -2510,14 +2511,14 @@ test('08/12: "Imprimir selecionadas" joins in one PDF the ready labels of the ma
  botao('etiquetas').click();await settle();await e.confirmar(true);
  assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent)[0],'O pedido 310854 sai de mais de um armazém.');
  await e.confirmar(true);await settle();
- assert.deepEqual(e.calls(ETQ_ROTA).map(c=>[c.method,c.body,c.credentials]),[['POST',{pedidos:['311214','310854'],incluir_relatorio:false},'same-origin']]);
+ assert.deepEqual(e.calls(ETQ_ROTA).map(c=>[c.method,c.body,c.credentials]),[['POST',{pedidos:['311214','310854'],incluir_relatorio:false,guardar:true},'same-origin']]);
  assert.deepEqual(e.downloads,['etiquetas_lote_2.pdf']);
  assert.equal(e.notice(),'2 etiquetas no PDF baixado. 2 marcados ficaram de fora, sem etiqueta pronta.');
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');assert.equal(d.querySelector('[data-pv-etiquetas]'),null);
  // Etiquetas + relatório.
  marcar(ML);assert.equal(botao('etiquetas').textContent,'Imprimir selecionadas (1)');
  botao('relatorio').click();await settle();await settle();
- assert.deepEqual(e.calls(ETQ_ROTA).at(-1).body,{pedidos:['311214'],incluir_relatorio:true});assert.equal(e.downloads.at(-1),'etiquetas_relatorio_1.pdf');assert.equal(e.notice(),'1 etiqueta no PDF baixado.');
+ assert.deepEqual(e.calls(ETQ_ROTA).at(-1).body,{pedidos:['311214'],incluir_relatorio:true,guardar:true});assert.equal(e.downloads.at(-1),'etiquetas_relatorio_1.pdf');assert.equal(e.notice(),'1 etiqueta no PDF baixado.');
  // Só marcados sem etiqueta pronta: nem chama a impressão.
  const antes=e.calls(ETQ_ROTA).length;
  marcar(SHOPEE,'2611SEMNUMERO');botao('etiquetas').click();await settle();await settle();
@@ -2531,6 +2532,8 @@ test('08/12: "Imprimir selecionadas" joins in one PDF the ready labels of the ma
  assert.equal(e.notice(),'Pedido de conta de outra equipe entre os marcados: 311214. Nada foi impresso.');
  e.f.etiquetasResp=[422,{detail:'nf_etiqueta_lote_invalido'}];botao('etiquetas').click();await settle();await settle();
  assert.equal(e.notice(),'Não foi possível gerar o PDF das etiquetas.');
+ // Sem o endereço do DaVinci na resposta: não baixa nada e os marcados ficam.
+ for(const baixar of [undefined,'https://outro.exemplo/x.pdf','blob:x']){e.f.etiquetasResp=[200,{baixar,total:1}];botao('etiquetas').click();await settle();await settle();assert.equal(e.notice(),'Não foi possível gerar o PDF das etiquetas.');}
  assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);assert.equal(e.downloads.length,2);
 });
 
@@ -2554,7 +2557,7 @@ test('11/12: an order in Aguardando cancelamento or Cancelado shows the short na
  assert.equal(d.querySelectorAll('a[data-pv-imprimir="311214"],a[data-pv-imprimir="311299"]').length,0);
  // Os marcados: os dois ficam de fora (nem vão à rota) e a tela diz quais; o outro imprime.
  marcar(SHOPEE,ML,KIT);botao('etiquetas').click();await settle();await settle();
- assert.deepEqual(e.calls(ETQ_ROTA).map(c=>c.body),[{pedidos:['310854'],incluir_relatorio:false}]);
+ assert.deepEqual(e.calls(ETQ_ROTA).map(c=>c.body),[{pedidos:['310854'],incluir_relatorio:false,guardar:true}]);
  assert.deepEqual(e.downloads,['etiquetas_lote_1.pdf']);
  assert.equal(e.notice(),'1 etiqueta no PDF baixado. Ficaram de fora 311214 (Aguardando cancelamento) e 311299 (Cancelado), que não imprimem etiqueta.');
  // Só desses marcados: nada sai, os marcados ficam e a tela avisa.
@@ -2752,7 +2755,7 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.equal(d.querySelector('[data-pv-count]').textContent.replace('×',''),'197 pedidos · 1 selecionado');
  d.querySelector('[data-pv-etiquetas="etiquetas"]').click();await settle();
  for(let i=0;i<4&&!e.calls(LOTE_ROTA).length;i++){d.querySelector('[data-fx-sim]')?.click();await settle();}
- assert.deepEqual(e.calls(LOTE_ROTA).map(c=>c.body),[{pedidos:['311214'],incluir_relatorio:false}]);
+ assert.deepEqual(e.calls(LOTE_ROTA).map(c=>c.body),[{pedidos:['311214'],incluir_relatorio:false,guardar:true}]);
  // Do começo ao fim: nada do ERP foi pedido, nada foi barrado.
  // 10/12: o pessoal do estoque também lê o Status/Envio e o Chamado da página (pedido_logistica.py).
  assert.ok(e.caminhos().every(c=>[...SO_PEDIDOS,'/api/pedidos-venda/logistica','/api/pedidos-venda/chamados'].includes(c)),JSON.stringify(e.caminhos()));

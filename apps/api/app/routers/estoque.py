@@ -39,7 +39,7 @@ from zoneinfo import ZoneInfo
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Date, and_, case, cast, exists, false, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -69,6 +69,7 @@ from app.services import (
     acesso_colunas,
     erp_acesso,
     estoque_movimentacao,
+    pdf_para_baixar,
     pedido_armazem,
     pedidos_estoque_catalogo,
 )
@@ -1525,6 +1526,8 @@ class EtiquetasLoteIn(BaseModel):
     # Anexa o relatório de conferência como últimas páginas do PDF
     # (etiquetas em cima, relatório embaixo — um documento só).
     incluir_relatorio: bool = False
+    # 16/12/2026: em vez do PDF, a resposta é o endereço para baixá-lo (services/pdf_para_baixar).
+    guardar: bool = False
 
 
 async def _linhas_relatorio(
@@ -1641,6 +1644,9 @@ async def get_pedidos_etiquetas_lote(
     `pedidos_nao_imprimem`, com os números e a situação de cada um). As telas
     já tiram esses pedidos da seleção; a recusa pega o que mudou de situação
     depois que a lista carregou.
+
+    `guardar` (16/12/2026): responde `{baixar, total}`, e a tela baixa o PDF por esse endereço
+    (GET /pedidos/etiquetas/baixar/{chave}); montado na página, ele não baixava no Safari.
     """
     # dict.fromkeys: dedupe preservando a ordem da seleção.
     pedidos = [p for p in dict.fromkeys(payload.pedidos) if p]
@@ -1724,6 +1730,15 @@ async def get_pedidos_etiquetas_lote(
             r.impressa_em = agora
     await session.commit()
 
+    if payload.guardar:
+        qual = "relatorio" if payload.incluir_relatorio else "lote"
+        chave = pdf_para_baixar.guardar(
+            user.id, f"etiquetas_{qual}_{len(ordenados)}.pdf", conteudo
+        )
+        return JSONResponse(
+            {"baixar": f"/api/estoque/pedidos/etiquetas/baixar/{chave}", "total": len(ordenados)},
+            headers={"Cache-Control": "no-store"},
+        )
     return Response(
         content=conteudo,
         media_type="application/pdf",
@@ -1732,6 +1747,26 @@ async def get_pedidos_etiquetas_lote(
             "Cache-Control": "no-store, must-revalidate",
             "X-Etiquetas-Total": str(len(ordenados)),
             "Access-Control-Expose-Headers": "X-Etiquetas-Total",
+        },
+    )
+
+
+@router.get("/pedidos/etiquetas/baixar/{chave}")
+async def baixar_pedidos_etiquetas_lote(
+    chave: str,
+    user: Annotated[User, Depends(require_permission("controle_estoque", "view"))],
+) -> Response:
+    """O PDF do lote que a própria pessoa acabou de gerar. Não gera de novo nem carimba."""
+    pdf = pdf_para_baixar.pegar(user.id, chave)
+    if pdf is None:
+        raise HTTPException(status_code=404, detail="etiquetas_nao_estao_mais_guardadas")
+    return Response(
+        content=pdf.conteudo,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{pdf.nome}"',
+            "Cache-Control": "no-store, must-revalidate",
+            "X-Content-Type-Options": "nosniff",
         },
     )
 
