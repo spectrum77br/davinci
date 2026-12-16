@@ -21,6 +21,7 @@ O que não pode falhar:
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -43,6 +44,7 @@ from tests.test_atendimento_separa_email import URL, _ids
 from tests.test_atendimento_separa_email import admin as admin
 from tests.test_atendimento_separa_email import quem_le as quem_le
 from tests.test_atendimento_separa_email_ui import _historico
+from tests.test_mail_bridge_sync import BASE_FOLDERS, account, reconcile, snapshot
 from tests.test_mail_ponte import AGORA, _caixa, _config, cena, entrar, rodar
 
 _RAIZ = Path(__file__).resolve().parent.parent
@@ -368,6 +370,29 @@ async def test_pasta_recriada_herda_a_marca_e_renomear_mantem(db, cena):
     assert set(linha.ids) == {por_chave["k-nova"].id, por_chave["k-dev"].id, marcada.id}
 
 
+async def test_pasta_vazia_renomeada_nao_reativa_marca_historica(db, client, account):
+    antiga = MailFolder(
+        mailbox_id=account["id"],
+        chave="destino",
+        nome="destino",
+        tipo_tuta="0",
+        na_caixa=True,
+        sumiu_em=AGORA,
+    )
+    db.add(antiga)
+    await db.commit()
+    for segundo, nome in enumerate(("vazia", "destino")):
+        folders = [*BASE_FOLDERS, {"id": "empty", "name": nome, "kind": "custom"}]
+        r = await reconcile(
+            client, account, snapshot(folders=folders, messages=[], seconds=segundo)
+        )
+        assert r.status_code == 200
+        await db.refresh(antiga)
+        assert antiga.na_caixa is (segundo == 0)
+    assert antiga.sumiu_em is None
+    assert "destino" not in (await barra_lojas.pastas_da_barra(db)).por_grupo
+
+
 async def test_pasta_apagada_no_tuta_sai_da_caixa(db, cena, client, admin):
     inf = await _pasta(db, cena, "informativo", na_caixa=True)
     await db.commit()
@@ -514,6 +539,23 @@ async def test_caixinha_so_de_admin(db, cena, client, auth_as, make_user):
     lista = (await client.get(f"{EMAIL}/pastas")).json()["itens"]
     assert {i["id"]: i["na_caixa"] for i in lista}[str(pasta.id)] is True
     assert all(isinstance(i["na_caixa"], bool) for i in lista)
+
+
+async def test_marca_recusa_pasta_em_renomeacao_ou_ja_sumida(db, cena, client, admin):
+    pasta = await _pasta(db, cena, "anterior", na_caixa=False)
+    await db.commit()
+    # A reconciliação segura esta linha até publicar o novo catálogo.
+    await db.scalar(select(MailFolder).where(MailFolder.id == pasta.id).with_for_update())
+    async with asyncio.timeout(3):
+        r = await _patch(client, pasta.id, na_caixa=True)
+    assert r.status_code == 409
+    pasta.sumiu_em = AGORA
+    await db.commit()
+    r = await _patch(client, pasta.id, na_caixa=True)
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "pasta_em_atualizacao_ou_removida"
+    assert (await _relida(db, pasta)).na_caixa is False
+    assert (await _patch(client, uuid.uuid4(), na_caixa=True)).status_code == 404
 
 
 async def test_so_a_caixinha_nao_mexe_em_revisada_nem_categoria(db, cena, client, admin):

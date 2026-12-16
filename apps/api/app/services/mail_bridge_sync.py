@@ -208,6 +208,49 @@ async def remember_message(
         )
 
 
+async def _rename_folders(
+    session: AsyncSession,
+    mailbox_id: UUID,
+    folders: dict[str, MailFolder],
+    renames: dict[str, dict],
+    by_name: dict[str, dict],
+    now: datetime,
+) -> dict[str, bool]:
+    # The public table is keyed by path. Capture choices by the bridge's stable
+    # identity before touching any rows, including for swaps and rename chains.
+    original = folders.copy()
+    choices = {}
+    for source, target in renames.items():
+        row = original.get(source)
+        name = target["name"]
+        if row is None or row.sumiu_em is not None:
+            # An empty folder may have no public row. A historical destination
+            # belongs to a different folder and must not opt this one in.
+            destination = original.get(name)
+            if destination is not None and destination.sumiu_em is not None:
+                choices[name] = False
+            continue
+        kind = folder_content(target)["tuta"]["folder_kind"]
+        choices.setdefault(source, False)
+        choices[name] = bool(row.na_caixa and kind == KINDS["custom"] and pastas.e_criada(row))
+        if name not in original and source not in by_name:
+            # Ordinary rename: preserve the UUID and all existing metadata.
+            del folders[source]
+            row.chave = row.caminho = name
+            row.nome = name.rsplit("/", 1)[-1]
+            row.tipo_tuta = kind
+            folders[name] = row
+
+    for name, marked in choices.items():
+        # On a collision only the sidebar choice follows the rename. A real
+        # deletion/recreation (no matching ID) keeps its normal inheritance.
+        if name not in folders and name in by_name and marked:
+            folders[name], _ = await pastas.garantir(
+                session, mailbox_id, pastas.do_conteudo(folder_content(by_name[name])), agora=now
+            )
+    return choices
+
+
 async def reconcile(session: AsyncSession, mailbox: MailMailbox, body: BridgeSnapshot) -> dict:
     from app.services.mail_central import MailError
 
@@ -268,27 +311,26 @@ async def reconcile(session: AsyncSession, mailbox: MailMailbox, body: BridgeSna
             )
         ).all()
     }
-    public_folders = {
-        f.chave: f
-        for f in (
-            await session.scalars(select(MailFolder).where(MailFolder.mailbox_id == mailbox.id))
-        ).all()
+    renames = {
+        old["name"]: by_id[key]
+        for key, old in old_by_id.items()
+        if key in by_id and old["name"] != by_id[key]["name"]
     }
-    for old in old_by_id.values():
-        target = by_id.get(old["id"])
-        public = public_folders.get(old["name"])
-        if (
-            target
-            and target["name"] != old["name"]
-            and public
-            and target["name"] not in public_folders
-        ):
-            del public_folders[old["name"]]
-            public.chave = target["name"]
-            public.nome = target["name"].rsplit("/", 1)[-1]
-            public.caminho = target["name"]
-            public.tipo_tuta = folder_content(target)["tuta"]["folder_kind"]
-            public_folders[target["name"]] = public
+    query = select(MailFolder).where(MailFolder.mailbox_id == mailbox.id)
+    if renames:
+        # Serialize with sidebar edits while the rows change names.
+        involved = set(renames) | {target["name"] for target in renames.values()}
+        await session.execute(
+            select(MailFolder.id)
+            .where(MailFolder.mailbox_id == mailbox.id, MailFolder.chave.in_(involved))
+            .order_by(MailFolder.id)
+            .with_for_update()
+        )
+        query = query.execution_options(populate_existing=True)
+    public_folders = {f.chave: f for f in (await session.scalars(query)).all()}
+    choices = {}
+    if renames:
+        choices = await _rename_folders(session, mailbox.id, public_folders, renames, by_name, now)
 
     bootstrap = not previous.get("inventory_ready")
     targets = {}
@@ -425,6 +467,10 @@ async def reconcile(session: AsyncSession, mailbox: MailMailbox, body: BridgeSna
             break
 
     for name, public in public_folders.items():
+        # Include rows just created by the first moved message; an explicit
+        # uncheck also takes precedence over same-name historical inheritance.
+        if name in choices:
+            public.na_caixa = choices[name]
         if name in by_name:
             public.sumiu_em = None
             public.vista_em = now

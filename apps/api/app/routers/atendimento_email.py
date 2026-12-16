@@ -3109,9 +3109,27 @@ async def alterar_pasta(
     """
     _mexe(user)
     _admin(user)
-    pasta = await session.get(MailFolder, pasta_id)
-    if pasta is None:
+    # A renomeação pode transferir a marca enquanto a tela ainda mostra o UUID antigo.
+    # Não esperar pela reindexação da caixa nem gravar na linha que virou histórica.
+    marcar = body.na_caixa is not None
+    pasta = await session.get(
+        MailFolder,
+        pasta_id,
+        with_for_update={"skip_locked": True} if marcar else None,
+        populate_existing=marcar,
+    )
+    if pasta is None and (
+        not marcar or not await session.scalar(select(exists().where(MailFolder.id == pasta_id)))
+    ):
         raise HTTPException(404, detail={"code": "pasta_nao_encontrada"})
+    if pasta is None or (marcar and pasta.sumiu_em is not None):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "pasta_em_atualizacao_ou_removida",
+                "mensagem": "A pasta está em atualização ou saiu da caixa. Atualize a lista.",
+            },
+        )
     campos = body.model_fields_set
     marca_de = bool(pasta.na_caixa)
     if "na_caixa" in campos and body.na_caixa is not None:

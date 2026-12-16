@@ -414,3 +414,87 @@ def test_trash_subfolder_kind_is_authoritative():
         folder_content({"id": "x", "name": "Trash news", "kind": "custom"})["tuta"]["folder_kind"]
         == "0"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("marked", [True, False])
+async def test_rename_over_historical_name_keeps_current_sidebar_choice(
+    client, account, db, marked
+):
+    from app.services.mail_atendimento.barra_lojas import pastas_da_barra
+
+    current = MailFolder(
+        mailbox_id=account["id"],
+        chave="*problemas",
+        nome="*problemas",
+        tipo_tuta="0",
+        na_caixa=marked,
+    )
+    historical = MailFolder(
+        mailbox_id=account["id"],
+        chave="problemas",
+        nome="problemas",
+        tipo_tuta="0",
+        na_caixa=not marked,
+        sumiu_em=datetime.now(UTC),
+        categoria="informativo",
+    )
+    db.add_all([current, historical])
+    await db.commit()
+
+    async def observe(name, seconds):
+        folders = [*BASE_FOLDERS, {"id": "stable", "name": name, "kind": "custom"}]
+        result = await reconcile(
+            client, account, snapshot(folders=folders, messages=[], seconds=seconds)
+        )
+        assert result.status_code == 200
+        await db.refresh(current)
+        await db.refresh(historical)
+
+    await observe("*problemas", 0)
+    await observe("problemas", 1)
+    assert historical.sumiu_em is None and historical.na_caixa is marked
+    assert historical.categoria == "informativo"
+    assert current.sumiu_em is not None and not current.na_caixa
+    sidebar = await pastas_da_barra(db)
+    assert ("problemas" in sidebar.por_grupo) is marked
+    assert "*problemas" not in sidebar.por_grupo
+    # A later manual choice must survive both polling and the reverse rename.
+    historical.na_caixa = not marked
+    await db.commit()
+    await observe("problemas", 2)
+    assert historical.na_caixa is not marked
+    await observe("*problemas", 3)
+    assert current.sumiu_em is None and current.na_caixa is not marked
+    assert historical.sumiu_em is not None and not historical.na_caixa
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination", ["alpha", "gamma"])
+async def test_simultaneous_folder_renames_take_marks_from_original_ids(
+    client, account, db, destination
+):
+    for key, marked in [("alpha", True), ("beta", False)]:
+        db.add(
+            MailFolder(
+                mailbox_id=account["id"], chave=key, nome=key, tipo_tuta="0", na_caixa=marked
+            )
+        )
+    await db.commit()
+    for seconds, (a, b) in enumerate([("alpha", "beta"), ("beta", destination)]):
+        folders = [
+            *BASE_FOLDERS,
+            {"id": "a", "name": a, "kind": "custom"},
+            {"id": "b", "name": b, "kind": "custom"},
+        ]
+        assert (
+            await reconcile(
+                client, account, snapshot(folders=folders, messages=[], seconds=seconds)
+            )
+        ).status_code == 200
+    selected = await db.scalars(
+        select(MailFolder.chave).where(
+            MailFolder.mailbox_id == account["id"], MailFolder.na_caixa.is_(True)
+        )
+    )
+    assert selected.all() == ["beta"]
