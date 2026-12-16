@@ -331,7 +331,8 @@ async def _garantir_linha_do_historico(session: AsyncSession, u: User) -> None:
     )
     if ja is not None:
         return
-    rotulo = ((u.name or "").strip() or u.email or str(u.id))[:200]
+    # Como o gatilho (historico/sql._ROTULO): o rótulo de `users` é o nome; nunca o e-mail (M-953).
+    rotulo = (u.name or "").strip()[:200] or None
     antes = {
         "name": u.name,
         "email": u.email,
@@ -341,8 +342,8 @@ async def _garantir_linha_do_historico(session: AsyncSession, u: User) -> None:
     await session.execute(
         text(
             f"INSERT INTO {_tabela(HistoricoAlteracao)}"
-            " (req_id, ator_id, tabela, operacao, registro_id, rotulo, item, antes, app)"
-            " VALUES (:req, :ator, 'users', 'D', :registro, :rotulo, :rotulo,"
+            " (req_id, ator_id, tabela, operacao, registro_id, rotulo, antes, app)"
+            " VALUES (:req, :ator, 'users', 'D', :registro, :rotulo,"
             " CAST(:antes AS jsonb), current_setting('application_name', true))"
         ),
         {
