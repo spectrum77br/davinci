@@ -681,12 +681,11 @@ async def test_editar_tudo_nao_muda_quem_recebe_nenhum_envio_do_servidor(
 @pytest.mark.asyncio
 async def test_usuarios_validam_o_formato_do_threema(db, client, make_user, auth_as):
     await _admin(make_user, auth_as)
-    r = await client.post("/api/users", json={"email": "novo@davinci-test.com", "threema": "ABC"})
+    novo = {"email": "novo@davinci-test.com", "name": "Pessoa Nova"}
+    r = await client.post("/api/users", json={**novo, "threema": "ABC"})
     assert r.status_code == 422
     assert r.json()["detail"]["code"] == "threema_invalido"
-    r = await client.post(
-        "/api/users", json={"email": "novo@davinci-test.com", "threema": " abcd1234 "}
-    )
+    r = await client.post("/api/users", json={**novo, "threema": " abcd1234 "})
     assert r.status_code == 201, r.text
     uid = r.json()["id"]
     assert r.json()["threema"] == "ABCD1234"

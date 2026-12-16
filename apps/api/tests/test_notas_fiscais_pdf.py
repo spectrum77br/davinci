@@ -415,7 +415,7 @@ async def _user(db: AsyncSession, perms: dict | None) -> User:
     u = User(
         open_id=f"email:{email}",
         email=email,
-        name="nf-pdf",
+        name=email.split("@")[0],
         role=UserRole.USER,
         status=UserStatus.ACTIVE,
         permissions=perms,

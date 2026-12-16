@@ -137,7 +137,12 @@ async def test_create_commercial_team_does_not_invent_access_codes(client, make_
     admin = await make_user(role=UserRole.ADMIN)
     auth_as(admin)
     response = await client.post(
-        "/api/users", json={"email": "commercial-new@davinci-test.com", "commercial_team": 2}
+        "/api/users",
+        json={
+            "email": "commercial-new@davinci-test.com",
+            "name": "Time Novo",
+            "commercial_team": 2,
+        },
     )
     assert response.status_code == 201, response.text
     assert response.json()["commercial_team"] == 2

@@ -229,7 +229,8 @@ def _perms(**caixas) -> dict:
 def pessoa(make_user, auth_as):
     async def _f(**caixas):
         u = await make_user(role=UserRole.USER, permissions=_perms(**caixas))
-        u.name = "operador"
+        # M-950: o nome não se repete, e há teste com duas destas pessoas.
+        u.name = f"operador {u.email}"
         auth_as(u)
         return u
 
@@ -2018,7 +2019,7 @@ async def test_com_a_caixinha_de_comprar_compra(client, pedidos, pessoa, me_fals
     u = await pessoa(melhor_envio="view edit", melhor_envio_comprar="view edit")
     await _ate(client, "comprar")
     assert me_falso.caminhos().count("/api/v2/me/shipment/checkout") == 1
-    assert u.name == "operador"
+    assert u.name.startswith("operador")
 
 
 async def test_fora_da_cerca_nao_abre(client, pedidos, pessoa, monkeypatch):
