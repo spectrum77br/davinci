@@ -24,6 +24,7 @@ from app.models import Alert, Base, SenhaTrava, User, UserRole, UserStatus
 from app.security.password import verify_password
 from app.services import rate_limit, senha_trava
 from app.worker_pool import get_arq_pool
+from tests import login_de_teste
 from tests.login_de_teste import FilaDeEmail, RedisDeMentira, Relogio, pessoa
 
 HOJE = "senha-de-hoje"  # a senha de antes, com mais de 8 letras
@@ -53,18 +54,8 @@ async def fila():
     app.dependency_overrides.pop(get_arq_pool, None)
 
 
-_IP = iter(range(1, 10**6))
-
-
 async def entrar(client, email, senha):
-    """Um IP por tentativa: aqui se testa a trava da pessoa, não o limite por IP."""
-    client.cookies.clear()
-    ip = f"10.0.{(n := next(_IP)) // 250}.{n % 250}"
-    return await client.post(
-        "/api/auth/login",
-        json={"email": email, "password": senha},
-        headers={"x-forwarded-for": ip},
-    )
+    return await login_de_teste.entrar(client, {"email": email, "password": senha})
 
 
 async def errar(client, u, vezes):

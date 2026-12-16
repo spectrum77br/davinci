@@ -71,7 +71,7 @@ async def test_create_user_email_conflict(client, make_user, auth_as):
     admin = await make_user(role=UserRole.ADMIN)
     await make_user(email="dup@davinci-test.com")
     auth_as(admin)
-    r = await client.post("/api/users", json={"email": "dup@davinci-test.com"})
+    r = await client.post("/api/users", json={"email": "dup@davinci-test.com", "name": "outro"})
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "email_exists"
 
@@ -192,7 +192,7 @@ async def test_create_user_with_password(client, make_user, auth_as):
     auth_as(admin)
     r = await client.post(
         "/api/users",
-        json={"email": "comsenha@davinci-test.com", "password": "4827"},
+        json={"email": "comsenha@davinci-test.com", "name": "fulano", "password": "4827"},
     )
     assert r.status_code == 201, r.text
     assert r.json()["has_password"] is True
@@ -204,7 +204,7 @@ async def test_create_user_senha_sem_4_numeros(client, make_user, auth_as):
     auth_as(admin)
     r = await client.post(
         "/api/users",
-        json={"email": "curta@davinci-test.com", "password": "123"},
+        json={"email": "curta@davinci-test.com", "name": "fulano", "password": "123"},
     )
     assert r.status_code == 422
     assert r.json()["detail"]["code"] == "senha_4_digitos"

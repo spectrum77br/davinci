@@ -330,7 +330,7 @@ async def _comando(user: User, kind: str, payload: dict[str, Any]) -> dict[str, 
     headers = {
         "X-ERP-Local": "1",
         "X-ERP-Role": "admin",
-        "X-ERP-Actor": user.email or str(user.id),
+        "X-ERP-Actor": user.email or user.open_id,
     }
     try:
         async with httpx.AsyncClient(timeout=20, transport=mov._TRANSPORTE_ERP) as client:

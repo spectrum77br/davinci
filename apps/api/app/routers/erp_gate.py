@@ -20,7 +20,8 @@ async def authorize(user: Annotated[User, Depends(require_active_user)]) -> Resp
     if not erp_acesso.liberado(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return Response(
-        status_code=204, headers={"X-ERP-Actor": user.email or str(user.id), "X-ERP-Role": "admin"}
+        status_code=204,
+        headers={"X-ERP-Actor": user.email or user.open_id, "X-ERP-Role": "admin"},
     )
 
 
@@ -35,5 +36,5 @@ async def authorize_tela(user: Annotated[User, Depends(require_active_user)]) ->
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     papel = "admin" if nivel == "completo" else "movimentacao"
     return Response(
-        status_code=204, headers={"X-ERP-Actor": user.email or str(user.id), "X-ERP-Role": papel}
+        status_code=204, headers={"X-ERP-Actor": user.email or user.open_id, "X-ERP-Role": papel}
     )

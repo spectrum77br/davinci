@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     # services/senha_trava.py (M-948).
     login_rate_per_ip: int = 20
     login_rate_per_pessoa: int = 8
+    # A pessoa entra pelo nome (M-950). Na transição o mesmo campo aceita o e-mail, e o corpo de
+    # antes ({email, password}) também. Desligar só com o ok do dono.
+    login_aceita_email: bool = True
 
     log_level: str = "info"
     sentry_dsn: str = ""

@@ -638,9 +638,12 @@ class CompradorRecusadoError(Exception):
 
 def _ator(user: User) -> str:
     """Quem salvou, como o portão do ERP o apresenta (routers/erp_gate.py): é o nome que fica no
-    "Corrigido à mão". Cabeçalho HTTP é só ASCII: o e-mail fora disso vai pelo id."""
+    "Corrigido à mão". Cabeçalho HTTP é só ASCII: o e-mail fora disso vai pelo id. Quem não tem
+    e-mail vai pelo open_id ("usuario:<uuid>", M-950)."""
     email = (user.email or "").strip()
-    return email if email and email.isascii() else str(user.id)
+    if not email:
+        return user.open_id
+    return email if email.isascii() else str(user.id)
 
 
 async def _gravar_no_erp(corpo: dict[str, Any], ator: str) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, Enum, Integer, String, text
+from sqlalchemy import CheckConstraint, DateTime, Enum, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -12,10 +12,22 @@ from app.models.enums import UserRole, UserStatus
 
 class User(Base, TimestampMixin):
     __tablename__ = "users"
+    # A pessoa entra pelo nome (M-950): sem repetir, sem diferenciar maiúscula nem o espaço das
+    # pontas. Quem está sem nome não conta.
+    __table_args__ = (
+        Index(
+            "uq_users_nome",
+            text("lower(btrim(name))"),
+            unique=True,
+            postgresql_where=text("btrim(name) <> ''"),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     open_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
-    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    # A identidade de quem entra por código e das listas de liberação. NULL (nunca '') = pessoa
+    # incluída só com o nome: o open_id dela é "usuario:<uuid>" (M-950).
+    email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True, index=True)
     name: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     role: Mapped[UserRole] = mapped_column(

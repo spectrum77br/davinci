@@ -466,7 +466,7 @@ async def criar_execucao(
     agora = _agora()
     try:
         ex = await fila.criar_execucao(
-            session, body.tipo, "manual", user.email, agora, plataforma=plataforma
+            session, body.tipo, "manual", user.email or user.name, agora, plataforma=plataforma
         )
     except fila.FilaError as e:
         raise _http(e) from e
@@ -489,7 +489,7 @@ async def atualizar_plataforma(
 ) -> list[dict]:
     """O botão Atualizar: uma linha por plataforma, com a mensagem pronta para
     a tela. Já coletando, sem leitura ou erro também é 200."""
-    return await atualizar.atualizar(session, body.plataforma, user.email, _agora())
+    return await atualizar.atualizar(session, body.plataforma, user.email or user.name, _agora())
 
 
 @router.get("/atualizar")

@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -28,7 +28,7 @@ from app.schemas.users import (
     _normalize_stock_tags,
 )
 from app.security.password import hash_password
-from app.services import acesso_grupos, senha_trava, threema
+from app.services import acesso_grupos, nome_usuario, senha_trava, threema
 from app.services import imobilizado as imobilizado_svc
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
@@ -209,12 +209,16 @@ async def create_user(
     session: Annotated[AsyncSession, Depends(get_session)],
     _admin: Annotated[User, Depends(require_admin)],
 ) -> UserOut:
-    email = body.email.lower().strip()
-    open_id = f"email:{email}"
-
-    exists = await session.execute(select(User).where(User.email == email))
-    if exists.scalar_one_or_none():
-        raise HTTPException(409, detail={"code": "email_exists"})
+    nome = await nome_usuario.conferir(session, body.name)
+    novo_id = uuid4()
+    # Sem e-mail (M-950): a identidade é interna, nunca um e-mail inventado.
+    email, open_id = None, f"usuario:{novo_id}"
+    if body.email:
+        email = body.email.lower().strip()
+        open_id = f"email:{email}"
+        exists = await session.execute(select(User).where(User.email == email))
+        if exists.scalar_one_or_none():
+            raise HTTPException(409, detail={"code": "email_exists"})
 
     perms = (body.permissions or Permissions.from_jsonb({})).to_jsonb()
 
@@ -224,9 +228,10 @@ async def create_user(
         password_hash = hash_password(body.password)
 
     u = User(
+        id=novo_id,
         open_id=open_id,
         email=email,
-        name=body.name,
+        name=nome,
         password_hash=password_hash,
         tuta=body.tuta,
         upseller=body.upseller,
@@ -244,7 +249,7 @@ async def create_user(
         permissions=perms,
     )
     session.add(u)
-    await session.commit()
+    await nome_usuario.gravar(session)
     await session.refresh(u)
     logger.info("user_created", id=str(u.id), email=u.email)
     return _to_out(u)
@@ -266,6 +271,8 @@ async def patch_user(
     data = body.model_dump(exclude_unset=True)
     if "threema" in data:
         data["threema"] = _threema_normalizado(data["threema"])
+    if "name" in data:
+        data["name"] = await nome_usuario.conferir(session, data["name"], menos=u.id)
 
     if "email" in data and data["email"]:
         new_email = data["email"].lower().strip()
@@ -335,7 +342,7 @@ async def patch_user(
     if "video_trava_tags" in data:
         u.video_trava_tags = _normalize_stock_tags(data["video_trava_tags"])
 
-    await session.commit()
+    await nome_usuario.gravar(session)
     await session.refresh(u)
     return await _saida(session, u)
 

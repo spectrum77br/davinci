@@ -113,6 +113,17 @@ class FilaDeEmail:
         self.codigos.append(dados)
 
 
+_IP = iter(range(1, 10**6))
+
+
+async def entrar(client, corpo: dict):
+    """POST /api/auth/login sem o cookie de antes. Um IP por tentativa: o limite por IP tem o teste
+    dele."""
+    client.cookies.clear()
+    ip = f"10.1.{(n := next(_IP)) // 250}.{n % 250}"
+    return await client.post("/api/auth/login", json=corpo, headers={"x-forwarded-for": ip})
+
+
 async def pessoa(
     db,
     nome: str | None,

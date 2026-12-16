@@ -6,7 +6,7 @@ import structlog
 from arq.connections import ArqRedis
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import AliasChoices, BaseModel, EmailStr, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,13 @@ from app.security.otp import (
     verify_code,
 )
 from app.security.password import dummy_verify, verify_password
-from app.services import acesso_colunas, erp_acesso, senha_trava, sistema_mudancas
+from app.services import (
+    acesso_colunas,
+    erp_acesso,
+    nome_usuario,
+    senha_trava,
+    sistema_mudancas,
+)
 from app.services.app_uranyx import acesso as app_uranyx_acesso
 from app.services.atendimento import acesso as atendimento_acesso
 from app.services.rate_limit import RateLimitError, sliding_window_check
@@ -55,14 +61,19 @@ class VerifyOtpBody(BaseModel):
 
 
 class LoginBody(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=1, max_length=128)
+    """{nome, senha}. O corpo de antes ({email, password}) continua aceito na transição: uma aba
+    aberta antes da publicação ainda o manda (M-950)."""
+
+    nome: str = Field(max_length=255, validation_alias=AliasChoices("nome", "email"))
+    senha: str = Field(
+        min_length=1, max_length=128, validation_alias=AliasChoices("senha", "password")
+    )
 
 
 class UserOut(BaseModel):
     id: str
     open_id: str
-    email: str
+    email: str | None
     name: str | None
     role: str
     status: str
@@ -292,30 +303,31 @@ async def login_password(
     resp: Response,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> VerifyOtpResp:
-    """Login por e-mail + senha (definida pelo admin). Erros são genéricos
+    """Login por nome + senha (definida pelo admin). Erros são genéricos
     (`invalid_credentials`) e o caminho de usuário inexistente roda um
-    bcrypt decoy — nada vaza quais e-mails existem. O OTP (POST /request +
+    bcrypt decoy — nada vaza quais nomes existem. O OTP (POST /request +
     /verify) continua disponível como recuperação.
+
+    M-950: na transição o mesmo campo aceita o e-mail (services/nome_usuario).
 
     M-948: a trava das tentativas é por pessoa e fica no banco
     (services/senha_trava); quem não existe passa pela mesma contagem, no Redis."""
-    email = body.email.lower().strip()
     ip = _client_ip(req)
 
     if ip:
         await _limite_por_hora(f"login:rl:ip:{ip}", _settings.login_rate_per_ip)
 
-    user_res = await session.execute(select(User).where(User.email == email))
-    user = user_res.scalar_one_or_none()
+    user = await nome_usuario.achar(session, body.nome, aceita_email=_settings.login_aceita_email)
 
     if user is None:
-        await senha_trava.barrar_nome_desconhecido(email)
+        digitado = nome_usuario.arrumar(body.nome).lower()
+        await senha_trava.barrar_nome_desconhecido(digitado)
         await _limite_por_hora(
-            f"login:rl:{senha_trava.chave_do_nome(email)}", _settings.login_rate_per_pessoa
+            f"login:rl:{senha_trava.chave_do_nome(digitado)}", _settings.login_rate_per_pessoa
         )
         # Spend the same bcrypt cost as a real verify (anti-enumeration).
         dummy_verify()
-        await senha_trava.nome_desconhecido(email)
+        await senha_trava.nome_desconhecido(digitado)
         raise _senha_errada()
 
     trava = await senha_trava.segurar(session, user)
@@ -326,7 +338,7 @@ async def login_password(
         dummy_verify()
         certa = False
     else:
-        certa = verify_password(body.password, user.password_hash)
+        certa = verify_password(body.senha, user.password_hash)
     if not certa:
         await senha_trava.errou(session, trava, user)
         # O 5º erro já responde com os 15 minutos, e o 10º com o acesso travado.
@@ -344,7 +356,12 @@ async def login_password(
     token, exp, _jti = issue_session_token(sub=user.open_id, role=user.role.value)
     _set_session_cookie(resp, token, exp)
 
-    logger.info("password_login", email=email, role=user.role.value, status=user.status.value)
+    logger.info(
+        "password_login",
+        user_id=str(user.id),
+        role=user.role.value,
+        status=user.status.value,
+    )
 
     return VerifyOtpResp(
         user=UserOut(

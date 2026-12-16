@@ -2524,7 +2524,7 @@ async def aplicar_alterar_status_bling(
         raise HTTPException(404, detail={"code": "logistica_not_found"})
     try:
         data = await logistica_bling.apply_alterar_status_bling(
-            session, c, forcar=forcar, por=_user.email
+            session, c, forcar=forcar, por=_user.email or _user.name
         )
     except logistica_bling.BlingObsError as e:
         raise HTTPException(422, detail={"code": e.code}) from e

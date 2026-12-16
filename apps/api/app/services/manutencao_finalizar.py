@@ -555,7 +555,7 @@ def _erp(user: User | None) -> httpx.AsyncClient:
         headers={
             "X-ERP-Local": "1",
             "X-ERP-Role": "admin",
-            "X-ERP-Actor": (user.email if user is not None and user.email else "manutencao"),
+            "X-ERP-Actor": (user.email or user.open_id) if user is not None else "manutencao",
         },
     )
 
