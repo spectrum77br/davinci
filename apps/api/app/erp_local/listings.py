@@ -48,6 +48,8 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.erp_local.core import ERPError, available_total
+from app.erp_local.equipes import RESERVA as EQUIPES_RESERVA
+from app.erp_local.equipes import equipes_do_cadastro
 from app.erp_local.numero import numero, tags_da_lista
 from app.erp_local.plataformas import RESERVA, nome_da_plataforma, plataformas_do_cadastro
 
@@ -114,7 +116,6 @@ PUBLISHED = "active"
 ENDED_REASON = "Anúncio encerrado na loja"
 UNPUBLISHED_REASON = "Anúncio não publicado na Magalu"
 NO_CODE_REASON = "Anúncio sem código na loja"
-TEAMS = ["1", "2", "3"]
 DRAFTS = {"DRAFT", "FAILED"}
 PAGE, PAGE_MAX = 100, 500
 # The filters by Código do anúncio and Código do produto (M-269): one code per line (a code may
@@ -217,6 +218,7 @@ def _copy(db):
         "meta": json.loads(meta[0]) if meta else None,
         **data,
         "plataformas": plataformas_do_cadastro(db),
+        "equipes": equipes_do_cadastro(db),
     }
 
 
@@ -605,6 +607,7 @@ def build(copy):
         "accounts": accounts,
         "by_key": by_key,
         "plataformas": plataformas,
+        "equipes": copy.get("equipes") or [dict(e) for e in EQUIPES_RESERVA],
     }
 
 
@@ -1248,12 +1251,14 @@ def anuncios(
         "limit": len(matched) if todas else limit,
         "plataformas": _platforms(built["accounts"], built["plataformas"]),
         "contas": _names(built["accounts"]),
-        "equipes": list(TEAMS),
+        "equipes": [e["id"] for e in built["equipes"]],
         "contas_visiveis": visible,
         "copia": _copy_note(cached["meta"]),
         # M-774: the register itself ({codigo, nome, ordem}): the screen's code → name map (also for
         # whoever opens Anúncios through DaVinci's API, without the ERP's state).
         "plataformas_cadastro": built["plataformas"],
+        # M-939: the teams' register ([{id, nome}]): the key is the number, the name is only shown.
+        "equipes_cadastro": built["equipes"],
     }
 
 

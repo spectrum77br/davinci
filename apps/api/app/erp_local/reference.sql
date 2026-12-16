@@ -133,6 +133,8 @@ SELECT json_build_object(
    CASE WHEN simbolo_mime IS NULL THEN ''
      ELSE '/api/plataformas/'||codigo||'/simbolo?v='||coalesce(floor(extract(epoch FROM simbolo_em))::bigint,0)::text
    END AS simbolo
-   FROM davinci.plataformas ORDER BY ordem,codigo) t)
+   FROM davinci.plataformas ORDER BY ordem,codigo) t),
+ 'equipes',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT numero::text AS id,nome FROM davinci.equipes ORDER BY numero) t)
 );
 ROLLBACK;

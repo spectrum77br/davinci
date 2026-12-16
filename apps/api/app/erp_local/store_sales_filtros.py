@@ -40,6 +40,7 @@ from app.erp_local import (
 )
 from app.erp_local import numero as numero_do_codigo
 from app.erp_local.core import ERPError
+from app.erp_local.equipes import equipes_do_cadastro
 from app.erp_local.plataformas import nome_da_plataforma, plataformas_do_cadastro
 
 ZONE = ZoneInfo("America/Sao_Paulo")
@@ -677,6 +678,8 @@ def _sources(db, before=None):
         "by_code": by_code,
         "contas": _contas_equipe(_reference(db, "contas_equipe")),
         "plataformas": plataformas,
+        # M-939: Cadastros › Venda › Equipe (the names; every order keeps the team's number).
+        "equipes_cadastro": equipes_do_cadastro(db),
         "tracking_raw": tracking_raw,
         "tracking": _parsed(
             tracking_raw, before.get("tracking_raw", {}), before.get("tracking", {})
@@ -1258,6 +1261,7 @@ def _build(db, previous):
         "options": _options(rows, src["situations"], src.get("tags_envio", ()), src["plataformas"]),
         "situations": src["situations"],
         "plataformas": src["plataformas"],
+        "equipes_cadastro": src["equipes_cadastro"],
     }
 
 
@@ -1861,6 +1865,10 @@ def lista(db, body=None):
         # o Nome do cadastro também a quem abre só a Pedidos pela API do DaVinci (sem o state do
         # ERP).
         "plataformas_cadastro": built["plataformas"],
+        # M-939 (15/12/2026): o cadastro Equipe ([{id, nome}], o id é o número), para a tela mostrar
+        # o Nome. Vai sem corte também a quem tem cerca (só nomes); `opcoes.equipes` segue o que ela
+        # vê.
+        "equipes_cadastro": built["equipes_cadastro"],
     }
 
 
