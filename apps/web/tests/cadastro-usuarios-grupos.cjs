@@ -16,7 +16,7 @@
 //  (d) a janela da pessoa: a prévia do que ganha e perde, o Salvar grava a pessoa e os grupos, a
 //      confirmação de quem perde tela, administrador sem grupo, ?editar=<id>;
 //  (d2) a Equipe da pessoa e as contas das equipes pela lista de Cadastros › Venda › Equipe (M-923
-//      e M-924);
+//      e M-924); administrador não entra em equipe (M-945);
 //  (e) Usuários grupos: a lista, o grupo novo copiando de uma pessoa, a cascata, o "só conferir"
 //      de quem muda com o "Salvar assim", o grupo com pessoas não é excluído.
 const assert = require('node:assert/strict')
@@ -321,6 +321,8 @@ function dubleApi(banco) {
         const n = options.body.commercial_team
         if (n != null && typeof n !== 'number') throw erro(422, { code: 'numero_invalido' })
         if (n != null && banco.equipes && !banco.equipes.some((e) => e.numero === n)) throw erro(422, { code: 'equipe_inexistente', message: 'Equipe não existe no cadastro.' })
+        // M-945: administrador não entra em equipe.
+        if (u.role === 'admin' && (n != null || options.body.sales_teams?.length)) throw erro(422, { code: 'admin_sem_equipe', mensagem: 'Administrador vê todas as contas: não entra em equipe.' })
         Object.assign(u, clone(options.body))
       }
       return publico(u)
@@ -752,7 +754,7 @@ const celula = (linha, i) => linha[i]
       b.equipes.unshift(norte)
       b.contas = CONTAS
       b.usuarios[1].sales_teams = [201, 101] // londres
-      b.usuarios[3].sales_teams = [10001, 102] // paris: o código solto dela não aparece para ninguém mais
+      b.usuarios[3].sales_teams = [10001, 300, 102] // paris: os códigos soltos dela não aparecem para ninguém mais
     }
     const DAS_EQUIPES = ['101 Equipe 1 — Amora (Amazon) · loja 2 (ML) · loja 10 (ML)', '102 Equipe 2 — beta (Shopee)', '103 Equipe 3 — —', '104 Vendas Norte — gama (TikTok)']
     p = await abrir('israel', mundo)
@@ -780,7 +782,7 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(p.patch().sales_teams, [101])
     p.t.desmontar()
     p = await abrir('paris', mundo)
-    assert.deepEqual(p.caixas().slice(4), ['[x] 10001 Vínculo de acesso 10001'])
+    assert.deepEqual(p.caixas().slice(4), ['[x] 300 outra (ML)', '[x] 10001 Vínculo de acesso 10001'], 'em ordem de número')
     // Marcar e desmarcar volta ao que era: não vai.
     await p.t.clicar(p.caixa(101))
     await p.t.clicar(p.caixa(101))
@@ -808,6 +810,26 @@ const celula = (linha, i) => linha[i]
     assert.match(p.t.texto(p.j().querySelector('[data-contas-equipes] [role="alert"]')), /^Não foi possível carregar as contas das equipes\./)
     await p.salvar()
     assert.ok(!('sales_teams' in p.patch()))
+    p.t.desmontar()
+
+    // ── M-945: administrador com equipe e contas marcadas (como estava no cadastro): tudo desligado,
+    // "Sem equipe", nada marcado e a dica; o Salvar limpa a Equipe e não manda as contas.
+    const adminDeEquipe = (b) => { mundo(b); Object.assign(b.usuarios[0], { commercial_team: 1, sales_teams: [101, 104] }) }
+    p = await abrir('admin', adminDeEquipe)
+    assert.deepEqual([p.campo().disabled, p.escolhida(), p.campo().title], [true, 'Sem equipe', 'Administrador vê todas as contas'])
+    assert.equal(p.travadas(), true)
+    assert.deepEqual(p.caixas(), DAS_EQUIPES.map((l) => `[ ] ${l}`), 'nada marcado')
+    assert.equal(p.t.texto(p.j().querySelector('[data-ajuda-equipes]')), 'Administrador vê todas as contas')
+    assert.doesNotMatch(p.t.texto(p.j().querySelector('[data-secao="lojas"]')), /Sem nenhuma marcada|com ou sem marcação/)
+    await p.salvar()
+    assert.equal(p.patch().commercial_team, null)
+    assert.ok(!('sales_teams' in p.patch()), 'as contas das equipes de administrador nunca vão')
+    assert.equal(p.j(), null, 'o servidor aceitou')
+    p.t.desmontar()
+    // Quem não é administrador segue com os dois ligados.
+    p = await abrir('londres', mundo)
+    assert.deepEqual([p.campo().disabled, p.campo().title, p.travadas()], [false, '', false])
+    assert.equal(p.t.texto(p.j().querySelector('[data-ajuda-equipes]')), 'Sem nenhuma marcada, vê as contas de todas as equipes (nas telas que os grupos liberam).')
     p.t.desmontar()
   }
 

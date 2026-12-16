@@ -98,7 +98,8 @@ function resetForm() {
   form.threema = u.threema || ''
   form.stock_tags = [...(u.stock_tags || [])]
   form.video_trava_tags = [...(u.video_trava_tags || [])]
-  form.commercial_team = u.commercial_team ?? null
+  // M-945: administrador não entra em equipe (o servidor recusa, admin_sem_equipe): fica "Sem equipe".
+  form.commercial_team = u.role === 'admin' ? null : u.commercial_team ?? null
   form.marketing_teams = [...(u.marketing_teams || [])]
   form.status = u.status
 }
@@ -363,8 +364,8 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
     body.video_trava_tags = [...form.video_trava_tags]
     body.commercial_team = form.commercial_team
     body.marketing_teams = [...form.marketing_teams]
-    // As contas das equipes só vão se a lista carregou e alguém mexeu nela.
-    if (accountAccessLoaded.value && accountAccessDirty.value) body.sales_teams = [...selectedAccountAccess.value]
+    // As contas das equipes só vão se a lista carregou e alguém mexeu nela (administrador, nunca: M-945).
+    if (!isAdminUser.value && accountAccessLoaded.value && accountAccessDirty.value) body.sales_teams = [...selectedAccountAccess.value]
     user.value = await api<UserDetail>(`/api/users/${props.userId}`, {
       method: 'PATCH', body, query: ignorarImobilizado ? { ignorar_imobilizado: true } : undefined,
     })
@@ -508,26 +509,26 @@ const LOGINS = [
         <section class="space-y-2" data-secao="lojas">
           <h3 class="text-sm font-semibold">Lojas</h3>
           <label class="block text-xs sm:w-1/2">Equipe
-            <select v-model="form.commercial_team" :class="CAMPO" data-campo="equipe">
+            <select v-model="form.commercial_team" :class="[CAMPO, 'disabled:opacity-60']" :disabled="isAdminUser" :title="isAdminUser ? 'Administrador vê todas as contas' : undefined" data-campo="equipe">
               <option :value="null">Sem equipe</option>
               <option v-for="e in equipes" :key="e.id" :value="e.numero">{{ e.nome }}</option>
               <option v-if="user.commercial_team != null && !equipes.some((e) => e.numero === user?.commercial_team)" :value="user.commercial_team">{{ nomePeloNumero(equipes, user.commercial_team) }}</option>
             </select>
           </label>
-          <fieldset :disabled="!accountAccessLoaded" class="space-y-1.5 disabled:opacity-60" data-contas-equipes>
+          <fieldset :disabled="!accountAccessLoaded || isAdminUser" class="space-y-1.5 disabled:opacity-60" data-contas-equipes>
             <legend class="text-xs">Contas das equipes que a pessoa vê</legend>
-            <p class="text-[11px] text-muted-foreground">
-              Sem nenhuma marcada, vê as contas de todas as equipes (nas telas que os grupos liberam).
-              <span v-if="isAdminUser">Administrador vê todas, com ou sem marcação.</span>
+            <p class="text-[11px]" :class="isAdminUser ? 'text-foreground' : 'text-muted-foreground'" data-ajuda-equipes>
+              {{ isAdminUser ? 'Administrador vê todas as contas' : 'Sem nenhuma marcada, vê as contas de todas as equipes (nas telas que os grupos liberam).' }}
             </p>
             <p v-if="accountAccessError" class="text-xs text-destructive" role="alert">{{ accountAccessError }}</p>
             <label
               v-for="option in accountAccessOptions"
               :key="option.code"
-              class="flex cursor-pointer items-start gap-2 rounded border px-3 py-2 text-xs hover:bg-muted/50"
+              class="flex items-start gap-2 rounded border px-3 py-2 text-xs"
+              :class="isAdminUser ? 'cursor-default' : 'cursor-pointer hover:bg-muted/50'"
               :data-vinculo="option.code"
             >
-              <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary" :checked="selectedAccountAccess.includes(option.code)" @change="toggleAccountAccess(option.code)" />
+              <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary" :checked="!isAdminUser && selectedAccountAccess.includes(option.code)" @change="toggleAccountAccess(option.code)" />
               <span><strong v-if="option.nome" class="font-semibold">{{ option.nome }} —</strong> {{ option.label }}</span>
             </label>
             <p v-if="accountAccessLoaded && !accountAccessOptions.length" class="text-xs text-muted-foreground">Nenhuma equipe cadastrada.</p>
