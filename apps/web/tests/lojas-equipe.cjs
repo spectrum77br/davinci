@@ -89,7 +89,8 @@ const usuarios = parse(fs.readFileSync(path.resolve(__dirname, '../components/Us
   { filename: 'UsuarioEditar.vue' }).descriptor
 assert.match(usuarios.scriptSetup.content, /const EQUIPE_DO_VINCULO: Record<number, number> = \{ 101: 1, 102: 2, 103: 3 \}/)
 assert.match(usuarios.template.content, /<strong v-if="option\.equipe"[^>]*>Equipe \{\{ option\.equipe \}\} —<\/strong> \{\{ option\.label \}\}/)
-assert.match(usuarios.template.content, /<option v-for="n in EQUIPES" :key="n" :value="n">Equipe \{\{ n \}\}<\/option>/)
-assert.match(fs.readFileSync(path.resolve(__dirname, '../lib/acessoGrupos.ts'), 'utf8'), /export const EQUIPES = \[1, 2, 3\] as const/)
+// M-923 (15/12/2026): a lista do cadastro, pelo Nome; o valor é o número (não o texto).
+assert.match(usuarios.template.content, /<option :value="null">Sem equipe<\/option>\s*<option v-for="e in equipes" :key="e\.id" :value="e\.numero">\{\{ e\.nome \}\}<\/option>/)
+assert.doesNotMatch(fs.readFileSync(path.resolve(__dirname, '../lib/acessoGrupos.ts'), 'utf8'), /EQUIPES|nomeDaEquipe/)
 assert.doesNotMatch(usuarios.template.content, /Londres|Israel|Marrocos/)
 console.log('usuarios-equipe: ok')

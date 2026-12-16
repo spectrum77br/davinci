@@ -15,6 +15,7 @@
 //      a lixeira DESABILITA; "+ Incluir" cria e abre o Editar;
 //  (d) a janela da pessoa: a prévia do que ganha e perde, o Salvar grava a pessoa e os grupos, a
 //      confirmação de quem perde tela, administrador sem grupo, ?editar=<id>;
+//  (d2) a Equipe da pessoa pela lista de Cadastros › Venda › Equipe (M-923);
 //  (e) Usuários grupos: a lista, o grupo novo copiando de uma pessoa, a cascata, o "só conferir"
 //      de quem muda com o "Salvar assim", o grupo com pessoas não é excluído.
 const assert = require('node:assert/strict')
@@ -106,8 +107,6 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   assert.equal(G.textoDosGrupos({ role: 'user', grupos: [] }), 'Sem grupo')
   // Na ordem que o servidor manda (A–Z pelo nome do grupo).
   assert.equal(G.textoDosGrupos({ role: 'user', grupos: [{ id: 1, nome: 'Estoque' }, { id: 2, nome: 'Vendas' }] }), 'Estoque, Vendas')
-  assert.equal(G.nomeDaEquipe(2), 'Equipe 2')
-  assert.equal(G.nomeDaEquipe(null), '')
   // ── as colunas das tabelas (09/12/2026)
   assert.deepEqual(TABELAS.map((t) => [t.chave, t.tela]).find(([c]) => c === 'contas'), ['contas', 'lojas_info'])
   // M-676: a coluna Exceções saiu de Contas (as regras ficam na janela da Restrição): 25 colunas.
@@ -238,6 +237,7 @@ function BANCO() {
       pessoa('paris', { name: 'paris', stock_tags: ['sp', 'ci'], permissions: { controle_estoque: P(true, true) } }),
       pessoa('novata', { name: 'novata', status: 'pending' }),
     ],
+    equipes: [101, 102, 103].map((id, i) => ({ id, numero: i + 1, nome: `Equipe ${i + 1}` })), // M-923: Cadastros › Venda › Equipe
     grupos: [], // { id, nome, descricao, permissoes, colunas, membros: [id da pessoa] }
     proximo: 1,
   }
@@ -315,7 +315,13 @@ function dubleApi(banco) {
     if (um) {
       const u = achar(um[1])
       if (!u) throw erro(404, { code: 'user_not_found' })
-      if (metodo === 'PATCH') Object.assign(u, clone(options.body))
+      if (metodo === 'PATCH') {
+        // M-920: o número vem como número e tem de estar no cadastro.
+        const n = options.body.commercial_team
+        if (n != null && typeof n !== 'number') throw erro(422, { code: 'numero_invalido' })
+        if (n != null && banco.equipes && !banco.equipes.some((e) => e.numero === n)) throw erro(422, { code: 'equipe_inexistente', message: 'Equipe não existe no cadastro.' })
+        Object.assign(u, clone(options.body))
+      }
       return publico(u)
     }
     // ── grupos
@@ -364,6 +370,10 @@ function dubleApi(banco) {
       g.permissoes = nova
       if (options.body.permissoes || options.body.colunas) g.colunas = colunasDe(options.body.colunas ?? g.colunas, nova)
       return { ...saida(g), mudancas }
+    }
+    if (metodo === 'GET' && url === '/api/equipes') {
+      if (!banco.equipes) throw erro(500, 'fora do ar')
+      return clone(banco.equipes)
     }
     if (url.startsWith('/api/pricing/store-info')) return []
     if (url === '/api/marketing/creatives/equipes') return []
@@ -664,6 +674,64 @@ const celula = (linha, i) => linha[i]
     assert.equal(t.texto(j().querySelector('[data-grupos-admin]')), 'Administrador abre tudo: não entra em grupo.')
     assert.equal(j().querySelectorAll('[data-grupo]').length, 0)
     t.desmontar()
+  }
+
+  // ═══════════════════════════════════════════════ (d2) a Equipe da pessoa: a lista do cadastro (M-923, 15/12/2026)
+  {
+    const abrir = async (id, mudar = () => {}) => {
+      armazem.clear()
+      const banco = BANCO()
+      mudar(banco)
+      const t = await montar('pages/cadastro-usuarios.vue', banco, { editar: id })
+      const j = () => t.$('[data-usuario-editar]')
+      const campo = () => j().querySelector('[data-campo="equipe"]')
+      return {
+        t, j, banco, campo,
+        opcoes: () => [...campo().options].map(t.texto),
+        escolhida: () => t.texto(campo().selectedOptions[0]),
+        escolher: (nome) => t.digitar(campo(), [...campo().options].find((o) => t.texto(o) === nome).value),
+        salvar: async () => { j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true })); await esperar() },
+        patch: () => t.calls.filter(([m]) => m === 'PATCH').at(-1)?.[2],
+      }
+    }
+    const norte = { id: 104, numero: 4, nome: 'Vendas Norte' }
+    const tresMaisNorte = ['Sem equipe', 'Equipe 1', 'Equipe 2', 'Equipe 3', 'Vendas Norte']
+    // Uma 4ª equipe aparece pelo Nome e vai pelo número.
+    let p = await abrir('londres', (b) => b.equipes.unshift(norte))
+    assert.deepEqual(p.opcoes(), tresMaisNorte, 'em A–Z, venha como vier')
+    assert.equal(p.escolhida(), 'Equipe 1')
+    await p.escolher('Vendas Norte')
+    await p.salvar()
+    assert.equal(p.patch().commercial_team, 4)
+    assert.ok(!('sales_teams' in p.patch()), 'a Equipe não mexe nas contas das equipes')
+    assert.equal(p.j(), null)
+    p.t.desmontar()
+    // Renomeada: o nome novo, o mesmo número; e a Equipe 10 depois da Equipe 2.
+    p = await abrir('londres', (b) => { b.equipes[0].nome = 'Sul'; b.equipes.push({ id: 110, numero: 10, nome: 'Equipe 10' }) })
+    assert.deepEqual(p.opcoes(), ['Sem equipe', 'Equipe 2', 'Equipe 3', 'Equipe 10', 'Sul'])
+    assert.equal(p.escolhida(), 'Sul')
+    await p.escolher('Sem equipe')
+    await p.salvar()
+    assert.equal(p.patch().commercial_team, null)
+    p.t.desmontar()
+    // A lista não veio: a pessoa abre com as três de reserva; quem é da 4ª não fica com o campo em branco.
+    p = await abrir('londres', (b) => { b.equipes = null })
+    assert.deepEqual(p.opcoes(), ['Sem equipe', 'Equipe 1', 'Equipe 2', 'Equipe 3'])
+    assert.equal(p.j().querySelector('[role="alert"]'), null, 'sem mensagem')
+    p.t.desmontar()
+    p = await abrir('londres', (b) => { b.equipes = null; b.usuarios[1].commercial_team = 4 })
+    assert.deepEqual(p.opcoes(), ['Sem equipe', 'Equipe 1', 'Equipe 2', 'Equipe 3', 'Equipe 4'])
+    assert.equal(p.escolhida(), 'Equipe 4')
+    await p.salvar()
+    assert.equal(p.patch().commercial_team, 4, 'salvar outra coisa não tira a pessoa da equipe')
+    p.t.desmontar()
+    // Excluída com a janela aberta: a frase da tela, não a do servidor, e a janela continua.
+    p = await abrir('londres', (b) => b.equipes.push(norte))
+    await p.escolher('Vendas Norte')
+    p.banco.equipes.pop()
+    await p.salvar()
+    assert.equal(p.t.texto(p.j().querySelector('[role="alert"]')), 'Essa equipe não existe mais em Cadastros › Venda › Equipe.')
+    p.t.desmontar()
   }
 
   // ═══════════════════════════════════════════════ (e0) a caixinha "Estoque — aba Gerente" (Eduardo 12/12/2026)

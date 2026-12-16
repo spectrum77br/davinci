@@ -10,7 +10,7 @@
 //             de salvar (PUT /api/users/{id}/grupos?so_conferir=true). Quem ainda não entrou em
 //             nenhum continua abrindo o que já abria; administrador abre tudo, sem grupo.
 //   Dados     nome, e-mail, status e os logins (Tuta, UpSeller, Bling, AdsPower, Duoke, Threema).
-//   Lojas     a Equipe (1, 2 ou 3), as contas das equipes que a pessoa vê (`sales_teams`) e as
+//   Lojas     a Equipe (a lista de Cadastros › Venda › Equipe, M-923), as contas das equipes que a pessoa vê (`sales_teams`) e as
 //             contas no atendimento (UsuarioLojasAtendimento, com o salvar dela).
 //   Estoque   as tags de estoque e a trava de vídeo.
 //   Marketing as equipes de marketing.
@@ -24,9 +24,10 @@ import { RESOURCE_LABELS } from '~/composables/useCan'
 import { errosDaApi, formatBRL, type Pessoa } from '~/lib/imobilizado'
 import { normalizarThreema, textoAvisoPessoa, threemaIdValido, type EnviosDaPessoa } from '~/lib/enviosThreema'
 import {
-  EQUIPES, PAPEIS, STATUS, TAGS_DE_ESTOQUE, erroDaApi, mesmosGrupos, resumoDasMudancas, semMudanca, telasLigadas,
+  PAPEIS, STATUS, TAGS_DE_ESTOQUE, erroDaApi, mesmosGrupos, resumoDasMudancas, semMudanca, telasLigadas,
   type Grupo, type ListaDeGrupos, type Mudancas,
 } from '~/lib/acessoGrupos'
+import { EQUIPES_RESERVA, equipesDaApi, nomePeloNumero, type Equipe } from '~/lib/equipes'
 
 type UserDetail = {
   id: string
@@ -44,7 +45,7 @@ type UserDetail = {
   // Trava de vídeo (17/09): tags cujas solicitações de vídeo trancam a aba Pedidos deste usuário
   // (subconjunto de stock_tags). null = nunca tranca.
   video_trava_tags: string[] | null
-  commercial_team: 1 | 2 | 3 | null
+  commercial_team: number | null
   sales_teams: number[] | null
   marketing_teams: string[] | null
   permissions: Record<string, any>
@@ -80,7 +81,7 @@ const form = reactive({
   threema: '',
   stock_tags: [] as string[],
   video_trava_tags: [] as string[],
-  commercial_team: null as 1 | 2 | 3 | null,
+  commercial_team: null as number | null,
   marketing_teams: [] as string[],
   status: 'pending' as 'pending' | 'active' | 'suspended',
 })
@@ -157,6 +158,17 @@ watch(marcados, async () => {
 })
 const textoGanha = computed(() => resumoDasMudancas(previa.value?.ganha ?? [], RESOURCE_LABELS))
 const textoPerde = computed(() => resumoDasMudancas(previa.value?.perde ?? [], RESOURCE_LABELS))
+
+// ── Lojas: a Equipe ───────────────────────────────────────────────────
+// M-923 (Prévia 165, 15/12/2026): a lista de Cadastros › Venda › Equipe, pelo Nome em A–Z; grava o
+// número. Sem a lista (a leitura falhou), valem as três de reserva e a pessoa abre do mesmo jeito.
+const equipes = ref<Equipe[]>([...EQUIPES_RESERVA])
+async function carregarEquipes() {
+  try {
+    equipes.value = equipesDaApi(await api<unknown>('/api/equipes')) ?? equipes.value
+  } catch { /* fica a reserva */ }
+}
+let equipesProntas = Promise.resolve() // nunca falha; as contas das equipes esperam por ela
 
 // ── Lojas: as contas das equipes (`sales_teams`) ──────────────────────
 // Os vínculos 101/102/103 são as Equipes 1/2/3 das lojas (03/11/2026: a equipe da loja em Contas e
@@ -364,7 +376,9 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
     }
     emit('fechar')
   } catch (e: any) {
-    if (!(await avisarImobilizado(e))) erro.value = erroDaApi(e)
+    if (!(await avisarImobilizado(e))) {
+      erro.value = e?.data?.detail?.code === 'equipe_inexistente' ? 'Essa equipe não existe mais em Cadastros › Venda › Equipe.' : erroDaApi(e)
+    }
   } finally {
     salvando.value = false
   }
@@ -375,6 +389,7 @@ function fechar() {
 }
 
 onMounted(async () => {
+  equipesProntas = carregarEquipes()
   try {
     const [u, lista] = await Promise.all([
       api<UserDetail>(`/api/users/${props.userId}`),
@@ -495,7 +510,8 @@ const LOGINS = [
           <label class="block text-xs sm:w-1/2">Equipe
             <select v-model="form.commercial_team" :class="CAMPO" data-campo="equipe">
               <option :value="null">Sem equipe</option>
-              <option v-for="n in EQUIPES" :key="n" :value="n">Equipe {{ n }}</option>
+              <option v-for="e in equipes" :key="e.id" :value="e.numero">{{ e.nome }}</option>
+              <option v-if="user.commercial_team != null && !equipes.some((e) => e.numero === user?.commercial_team)" :value="user.commercial_team">{{ nomePeloNumero(equipes, user.commercial_team) }}</option>
             </select>
           </label>
           <fieldset :disabled="!accountAccessLoaded" class="space-y-1.5 disabled:opacity-60" data-contas-equipes>
