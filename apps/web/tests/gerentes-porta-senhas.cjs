@@ -312,7 +312,7 @@ async function montarPagina(user) {
     await t.clicar(t.caixa(t.$('[data-novo-gerente]'), 'Vendas'))
     await t.digitar('[data-campo="digital"]', D('c'))
     const CASOS = [
-      [recusa(409, { code: 'nome_de_usuario' }), /^Já existe um usuário com esse nome \(Cadastros › Usuários\)\. Escreva outro\.$/],
+      [recusa(409, { code: 'nome_de_usuario' }), /^Esse nome já é de um usuário, mesmo que desabilitado \(Cadastros › Usuários\)\. Escreva outro\.$/],
       [recusa(409, { code: 'nome_repetido' }), /^Já existe um gerente ativo com esse nome\. Escreva outro ou, para trocar a senha dele, revogue a antiga antes\.$/],
       [recusa(409, { code: 'digital_repetida' }), /^Essa digital já foi cadastrada \(as revogadas também contam\)\. Cada gerente tem a própria senha: crie outra com o comando acima e a pasta dele\.$/],
       [recusa(403, { code: 'admin_only' }), /^Só o administrador cuida dos gerentes do OpenBot\.$/],

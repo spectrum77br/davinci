@@ -32,6 +32,7 @@ import { campoDaSenha, campoDeSenhaNova, faltaNaSenha } from '~/lib/senha'
 
 type UserDetail = {
   id: string
+  open_id?: string
   email: string | null
   name: string | null
   role: 'admin' | 'user'
@@ -604,7 +605,8 @@ const LOGINS = [
         <!-- Senha -->
         <section class="space-y-2" data-secao="senha">
           <h3 class="text-sm font-semibold">Senha de acesso</h3>
-          <p class="text-xs text-muted-foreground">
+          <p v-if="user.open_id?.startsWith('gerente:')" class="text-xs text-muted-foreground" data-senha-gerente>É um gerente do OpenBot e não entra por esta tela: a senha dele fica em Cadastros › Usuários › Tarefas › Gerentes do OpenBot.</p>
+          <p v-else class="text-xs text-muted-foreground">
             A pessoa entra com o nome e esta senha.
             <span v-if="user.has_password">Hoje: senha definida.</span>
             <span v-else>Hoje: sem senha, {{ user.email ? 'entra só por código' : 'não entra' }}.</span>
@@ -615,7 +617,7 @@ const LOGINS = [
               {{ settingPassword ? 'Salvando…' : (user.has_password ? 'Trocar a senha' : 'Definir a senha') }}
             </button>
           </div>
-          <p v-else class="text-xs text-muted-foreground">Não dá para trocar a senha de outro administrador.</p>
+          <p v-else-if="!user.open_id?.startsWith('gerente:')" class="text-xs text-muted-foreground">Não dá para trocar a senha de outro administrador.</p>
           <p v-if="passwordMsg" class="text-xs" role="status">{{ passwordMsg }}</p>
         </section>
       </div>

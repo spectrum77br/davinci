@@ -550,6 +550,29 @@ async def test_cadastrar_com_api_toda_cria_o_usuario_e_revogar_suspende(
     assert len((await db.execute(select(User).where(User.open_id.like("gerente:%")))).all()) == 1
 
 
+async def test_senha_de_quem_foi_so_desabilitado_nao_volta_com_outro_cadastro(
+    client, db, make_user, gerentao
+):
+    """Cortado em Cadastros › Usuários, sem revogar: com o usuário de volta, a senha antiga abriria
+    tudo de novo."""
+    cookies = await _admin(make_user)
+    u = await db.get(User, gerentao.user_id)
+    u.name, u.status, u.disabled_at = "Gerente Loja", UserStatus.SUSPENDED, datetime.now(UTC)
+    await db.commit()
+    corpo = {"areas": ["vendas"], "digital": _digital("n" * 64), "api_toda": True}
+    r = await client.post(
+        "/api/gerentes-openbot", json={**corpo, "nome": "Gerente  Loja"}, cookies=cookies
+    )
+    assert (r.status_code, r.json()["detail"]) == (409, {"code": "nome_repetido"})
+    client.cookies.clear()
+    assert (await client.get("/api/users", headers=_h())).status_code == 401
+    # O espaço a mais no meio não faz outro nome: o ativo continua único.
+    r = await client.post(
+        "/api/gerentes-openbot", json={**corpo, "nome": " gerentão  "}, cookies=cookies
+    )
+    assert (r.status_code, r.json()["detail"]) == (409, {"code": "nome_repetido"})
+
+
 @pytest.mark.parametrize("desabilitada", [False, True])
 async def test_o_gerente_nao_toma_o_nome_de_uma_pessoa(
     client, db, make_user, redis_falso, desabilitada

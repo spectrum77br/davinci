@@ -327,6 +327,9 @@ async def login_password(
         await _limite_por_hora(f"login:rl:ip:{ip}", _settings.login_rate_per_ip)
 
     user = await nome_usuario.achar(session, body.nome, aceita_email=_settings.login_aceita_email)
+    if user is not None and user.e_gerente_openbot:
+        # A IA do Gerentão não entra pela tela: errar o nome dela não trava nem avisa ninguém.
+        user = None
 
     if user is None:
         digitado = nome_usuario.arrumar(body.nome).lower()

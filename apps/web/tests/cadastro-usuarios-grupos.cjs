@@ -284,7 +284,8 @@ function dubleApi(banco) {
     if (metodo === 'POST' && url === '/api/users') {
       // Como o servidor da M-948 e da M-950: o nome e a senha de 4 números; o e-mail não vem.
       const { name: nome, password: senha, ...resto } = options.body
-      if (banco.usuarios.some((u) => u.name?.toLowerCase() === nome.toLowerCase())) throw erro(409, { code: 'nome_repetido', mensagem: 'Já existe um usuário com este nome.' })
+      const dono = banco.usuarios.find((u) => u.name?.toLowerCase() === nome.toLowerCase())
+      if (dono) throw erro(409, { code: 'nome_repetido', mensagem: dono.disabled_at ? 'Este nome é de um usuário desabilitado. Use outro.' : 'Já existe um usuário com este nome.' })
       if (senha === '1234') throw erro(422, { code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' })
       if (resto.threema === 'CURTO') throw erro(422, { code: 'threema_invalido', message: 'O ID do Threema tem 8 letras/números (ex.: ABCD1234): confira.' })
       banco.usuarios.push(pessoa(nome, { ...resto, email: null, name: nome, status: 'pending', has_password: true }))
@@ -596,6 +597,10 @@ const celula = (linha, i) => linha[i]
     await t.digitar(campo('nome'), ' Londres ')
     await criar()
     assert.deepEqual([erroDe('nome'), erroDe('senha')], ['Já existe um usuário com este nome.', ''], 'do servidor, no campo do nome')
+    // O israel saiu da lista, desabilitado: a frase diz por que o nome não serve.
+    await t.digitar(campo('nome'), 'israel')
+    await criar()
+    assert.equal(erroDe('nome'), 'Este nome é de um usuário desabilitado. Use outro.')
     await t.digitar(campo('nome'), 'tokyo')
     await criar()
     assert.deepEqual([erroDe('nome'), erroDe('senha')], ['', 'Senha fácil demais. Escolha outra.'])

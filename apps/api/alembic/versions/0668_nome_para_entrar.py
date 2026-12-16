@@ -8,13 +8,20 @@ ESTRUTURA:
   - índice único `uq_users_nome` em lower(btrim(name)), só para nome preenchido.
 Nenhum e-mail muda: ele continua sendo a identidade e a chave das listas de liberação.
 
+DADO, só onde precisa: o nome gravado com espaço a mais ou acento solto fica como a tela Entrar o
+procura (nome_usuario.arrumar); e o usuário de um gerente do OpenBot revogado, com o mesmo nome do
+que entrou no lugar dele, ganha "(revogado …)".
+
 Conferido na produção em 15/12/2026 (só leitura): 22 pessoas, nenhum nome repetido, 2 sem nome (os
 suspensos, que ficam fora do índice) e nenhuma sem e-mail. Se aparecer um repetido até lá, a
 migration para com a contagem, sem mudar nada.
 
 `SET LOCAL lock_timeout`: `users` é lida a cada pedido; com ela presa, a migration desiste em 5 s.
 
-O código de antes continua funcionando com ela: a migration sobe ANTES da API nova.
+O código de antes continua funcionando com ela, enquanto ninguém estiver sem e-mail: a migration
+sobe ANTES da API nova. PARA VOLTAR, nesta ordem: pôr e-mail em quem está sem (a API de antes dá
+erro na lista de Usuários); descer até a 0666 ainda com a imagem nova; e logo depois subir o código
+de antes.
 
 DOWNGRADE: recusa se já existir pessoa sem e-mail (inventar um e-mail mexeria em quem entra).
 
@@ -43,6 +50,21 @@ INDICE = "uq_users_nome"
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute(
+        f"""
+        UPDATE "{SCHEMA}".users
+           SET name = regexp_replace(btrim(normalize(name, NFC)), '\\s+', ' ', 'g')
+         WHERE name <> regexp_replace(btrim(normalize(name, NFC)), '\\s+', ' ', 'g')
+        """
+    )
+    op.execute(
+        f"""
+        UPDATE "{SCHEMA}".users u SET name = u.name || ' (revogado ' || left(u.id::text, 8) || ')'
+         WHERE u.open_id LIKE 'gerente:%' AND u.disabled_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM "{SCHEMA}".users o
+                        WHERE o.id <> u.id AND lower(btrim(o.name)) = lower(btrim(u.name)))
+        """
+    )
     repetidos = (
         op.get_bind()
         .execute(
