@@ -91,7 +91,7 @@ class User(Base, TimestampMixin):
     # role != admin, this user is locked to /controle-estoque and sees the
     # union of the codes those tags open: services/sku_tags.tags_da_pessoa.
     stock_tags: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
-    # A antiga Trava de vídeo (migration 0294). Saiu em 16/12/2026 (M-949, 0668):
+    # A antiga Trava de vídeo (migration 0294). Saiu em 16/12/2026 (M-949, 0669):
     # ninguém lê nem grava; a coluna ficou, vazia.
     video_trava_tags: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
