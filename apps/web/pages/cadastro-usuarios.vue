@@ -5,8 +5,9 @@
 // administrador (a aba, a página e as rotas). Fica na primeira fileira de Cadastros, na aba
 // Usuários (lib/navGroups: TABS_USUARIOS), em /usuarios.
 //   Barra: Buscar | Layout ▾ (colunas, "Filtrar" e a ordem; também arrastando o cabeçalho) | Excel |
-//   Atualizar | + Incluir e, à direita, a peça de seleção (M-550/M-574): Selecionar todos | lixeira
-//   (DESABILITA os marcados, não apaga) | "17 usuários · 0 selecionados" ×.
+//   Atualizar | + Incluir e, à direita, a peça de seleção (M-550): Selecionar todos | lixeira
+//   (APAGA os marcados do banco, M-976; até 16/12 desabilitava, M-574) | "17 usuários · 0
+//   selecionados" ×.
 //   Tabela (.tabela-padrao): Nome | Grupos | Tags de envio | UpSeller | AdsPower | Threema | Status |
 //   Último login. Clicar na linha abre a janela da pessoa (components/UsuarioEditar.vue): os grupos,
 //   os dados, as contas, o estoque, o marketing e a senha numa janela só.
@@ -15,14 +16,16 @@
 //   também na janela da pessoa (M-965). Duoke e Equipe saíram da janela e do banco (M-977, 16/12).
 //   O Threema é texto: troca na janela. O + Incluir pede o Nome e a Senha (letras e números).
 //   O que já existia e continua: o Aprovar de quem está pendente ao lado do Status e os avisos do
-//   Threema na janela do Desabilitar.
+//   Threema na janela da lixeira.
+//   M-976 (16/12/2026, Prévia 172): a lista traz também os desabilitados de antes (Status "Inativo",
+//   em cinza), para poder excluí-los; desativar continua pelo Status, na janela da pessoa.
 // Endereços de antes: /users vem para cá e /users/<id> abre aqui a janela da pessoa (?editar=<id>).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Download, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import { textoAvisoPessoa, type EnviosDaPessoa } from '~/lib/enviosThreema'
 import { caixasLigado, opcoesDeNomes, passaBusca, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
-import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import { detalheFalhouLote, rotaDeLote, useSelecaoLote, type DetalhesLote } from '~/composables/useSelecaoLote'
 import { STATUS, csvDoExcel, erroDaApi, nomesDasTags, textoDosGrupos } from '~/lib/acessoGrupos'
 import { isoToday } from '~/lib/date'
 import { CAMPO_DA_SENHA_NOVA, DICA_DA_SENHA, FRASE_DA_SENHA, SENHA_LETRAS_E_NUMEROS, faltaNaSenha } from '~/lib/senha'
@@ -45,6 +48,7 @@ type UserRow = {
   stock_tags: string[] | null
   grupos: { id: number, nome: string }[]
   last_login_at: string | null
+  disabled_at?: string | null
 }
 type UserList = { items: UserRow[], total: number, page: number, per_page: number }
 
@@ -72,7 +76,8 @@ useAjuda({
         { termo: 'Layout', texto: 'escolhe as colunas e, em "Filtrar", filtra por Grupos, Tags e Status. Arraste a linha (ou o cabeçalho da tabela) para mudar a ordem.' },
         { termo: 'Excel', texto: 'baixa todos os usuários.' },
         { termo: '+ Incluir', texto: 'cadastra a pessoa com o nome e a senha e abre a janela dela, para marcar os grupos.' },
-        { termo: 'Lixeira', texto: 'DESABILITA os usuários marcados (não apaga): deixam de entrar e o cadastro continua guardado.' },
+        { termo: 'Lixeira', texto: 'APAGA do DaVinci os usuários marcados (não voltam). Quem ainda responde por tarefa, garantia, Imobilizado ou cadastro em nome dele não sai: a janela mostra o motivo antes do Excluir. Para só desativar, troque o Status na janela da pessoa.' },
+        { termo: 'Inativo', texto: 'quem foi desabilitado antes: aparece em cinza e pode ser excluído.' },
       ],
     },
     { titulo: 'Observação', itens: ['Esta tela é só para administradores.'] },
@@ -95,7 +100,8 @@ async function carregar() {
   carregando.value = true
   erro.value = null
   try {
-    const [r] = await Promise.all([api<UserList>('/api/users?per_page=200'), carregarTags()])
+    // M-976: com os desabilitados de antes (Inativo), para poder excluí-los.
+    const [r] = await Promise.all([api<UserList>('/api/users?per_page=200&include_disabled=true'), carregarTags()])
     usuarios.value = [...r.items].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'))
     lido.value = true
   } catch (e) {
@@ -119,6 +125,7 @@ const COLUNAS = [
 ] as const
 type Campo = (typeof COLUNAS)[number]['chave']
 const VAZIO = '—'
+const INATIVO = 'Inativo'
 
 function fmtData(s: string | null): string {
   if (!s) return ''
@@ -136,7 +143,7 @@ function texto(u: UserRow, c: Campo): string {
     case 'upseller': return u.upseller || ''
     case 'adspower': return u.adspower || ''
     case 'threema': return u.threema || ''
-    case 'status': return STATUS[u.status] ?? u.status
+    case 'status': return u.disabled_at ? INATIVO : STATUS[u.status] ?? u.status
     case 'ultimo_login': return fmtData(u.last_login_at)
   }
 }
@@ -184,15 +191,28 @@ function passaFiltro(u: UserRow, c: Campo): boolean {
 const naTela = computed(() => usuarios.value.filter((u) =>
   passaBusca(COLUNAS.map((c) => texto(u, c.chave)), busca.value) && FILTRAVEIS.every((c) => passaFiltro(u, c))))
 
-// ── As marcadas: Desabilitar (M-574, a peça da M-550) ─────────────────
-// A lixeira DESABILITA os marcados (não apaga): a rota de lote faz em CADA um o "excluir" de sempre
-// (nunca o próprio usuário, nunca o último administrador, a trava do Imobilizado). A janela traz o
-// aviso de que nada é apagado e os avisos do Threema ("Fulano recebe N envios"), que não seguram o
-// botão. Trocar a busca ou o filtro e o Atualizar limpam a seleção.
+// ── As marcadas: Excluir (M-976, a peça da M-550) ─────────────────────
+// A lixeira APAGA os marcados do banco (até 16/12 desabilitava, M-574): a rota de lote apaga CADA um
+// pela mesma função do DELETE (services/apagar_usuario) e recusa, com o motivo, o próprio usuário,
+// administrador, sistema, gerente do OpenBot e quem tem tarefa, garantia, Imobilizado, e-mail ou
+// dado do negócio em nome dele. Ao abrir, a janela pergunta a prévia (GET …/previa) e mostra, ao
+// lado de cada nome, "pode excluir" ou o motivo; traz também o aviso e os do Threema ("Fulano recebe
+// N envios"), que não seguram o botão. Trocar a busca ou o filtro e o Atualizar limpam a seleção.
 const SO_ADMIN = 'Só administrador'
-const AVISO_DESABILITAR =
-  'Os usuários marcados serão DESABILITADOS, não apagados: deixam de entrar no sistema e o cadastro continua guardado.'
-const rotaUsuarios = rotaDeLote<UserRow>({ api, url: '/api/users/desabilitar-varios', idDe: (u) => u.id })
+const AVISO_EXCLUIR =
+  'Os usuários marcados são APAGADOS do DaVinci e não voltam. O que eles fizeram continua no Histórico, com o nome. Quem ainda responde por tarefa, garantia, Imobilizado ou cadastro em nome dele não sai: o motivo aparece aqui.'
+const rotaUsuarios = rotaDeLote<UserRow>({ api, url: '/api/users/excluir-varios', idDe: (u) => u.id })
+// A prévia, em pedaços de 50 (o endereço não cresce demais).
+type Previa = { itens: { id: string, pode: boolean, motivo: string | null }[] }
+async function previaDaLixeira(itens: UserRow[]): Promise<DetalhesLote> {
+  const detalhes: DetalhesLote = {}
+  for (let i = 0; i < itens.length; i += 50) {
+    const ids = itens.slice(i, i + 50).map((u) => u.id).join(',')
+    const r = await api<Previa>('/api/users/excluir-varios/previa', { query: { ids } })
+    for (const x of r?.itens ?? []) detalhes[x.id] = x.pode ? 'pode excluir' : detalheFalhouLote(x.motivo || 'não sai')
+  }
+  return detalhes
+}
 const avisosThreema = ref<{ id: string, texto: string }[]>([])
 const conferindoThreema = ref(false)
 let pedidoThreema = 0
@@ -207,7 +227,7 @@ async function carregarAvisosThreema(itens: UserRow[]) {
       try {
         const r = await api<EnviosDaPessoa>(`/api/threema/pessoas/${u.id}/envios`)
         // O texto de sempre sem a pergunta do fim (a pergunta é a da janela).
-        const aviso = textoAvisoPessoa(r, 'desabilitar este usuário')?.replace(/\nQuer mesmo [^\n]*$/, '')
+        const aviso = textoAvisoPessoa(r, 'excluir este usuário')?.replace(/\nQuer mesmo [^\n]*$/, '')
         if (aviso) achados.set(u.id, aviso)
       } catch {
         // melhor esforço: sem o aviso desta pessoa
@@ -228,9 +248,13 @@ const selecao = useSelecaoLote<UserRow>({
   genero: 'o',
   limparAo: [busca, () => JSON.stringify(filtros)],
   excluir: {
-    rotulo: 'Desabilitar',
+    rotulo: 'Excluir',
+    titulo: 'Excluir selecionados',
+    frase: (itens) => (itens.length === 1 ? 'Excluir de vez o usuário marcado?' : `Excluir de vez os ${itens.length} usuários marcados?`),
+    botao: 'Excluir',
     pode: isAdmin,
     dica: SO_ADMIN,
+    detalhe: previaDaLixeira,
     lote: rotaUsuarios.lote,
     aoAbrir: (itens) => { void carregarAvisosThreema(itens) },
   },
@@ -366,8 +390,8 @@ onMounted(() => {
         </button>
         <SelecaoLoteBarra :selecao="selecao">
           <template #janela>
-            <p class="rounded border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs" data-aviso="desabilitar">
-              {{ AVISO_DESABILITAR }}
+            <p class="rounded border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs" data-aviso="excluir">
+              {{ AVISO_EXCLUIR }}
             </p>
             <p v-if="conferindoThreema" class="text-xs text-muted-foreground" data-aviso="threema-conferindo">
               Conferindo os envios do Threema…
@@ -418,11 +442,12 @@ onMounted(() => {
               v-for="c in colunasVisiveis"
               :key="c.chave"
               class="h-[34px] whitespace-nowrap px-2 py-0"
-              :class="c.chave === 'nome' ? 'text-left' : 'text-center'"
+              :class="[c.chave === 'nome' ? 'text-left' : 'text-center', c.chave === 'status' && u.disabled_at ? 'text-muted-foreground' : '']"
               :data-celula="c.chave"
+              :data-inativo="c.chave === 'status' && u.disabled_at ? '' : undefined"
             >
               {{ texto(u, c.chave) || VAZIO }}
-              <button v-if="c.chave === 'status' && u.status === 'pending'" type="button" class="btn btn-sm ml-2 h-6 py-0" data-acao="aprovar" @click="approve(u)">Aprovar</button>
+              <button v-if="c.chave === 'status' && u.status === 'pending' && !u.disabled_at" type="button" class="btn btn-sm ml-2 h-6 py-0" data-acao="aprovar" @click="approve(u)">Aprovar</button>
             </td>
           </tr>
         </tbody>

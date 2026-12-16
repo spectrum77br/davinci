@@ -28,10 +28,11 @@ from app.schemas.users import (
     _normalize_sales_teams,
 )
 from app.security.password import hash_password
-from app.services import acesso_grupos, nome_usuario, senha_trava, threema
+from app.services import acesso_grupos, apagar_usuario, nome_usuario, senha_trava, threema
 from app.services import imobilizado as imobilizado_svc
 from app.services.equipes import conferir_equipes
-from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.excluir_varios import LIMITE as LIMITE_LOTE
+from app.services.excluir_varios import MOTIVO_LIMITE, LoteIn, id_uuid, motivo_de, responder_lote
 from app.services.quem_fez import nome_do_usuario
 from app.services.sku_tag_envio import tags_de_envio
 
@@ -541,11 +542,12 @@ async def delete_user(
     user_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     admin: Annotated[User, Depends(require_admin)],
-    ignorar_imobilizado: bool = False,
 ) -> None:
-    if await _desabilitar_um(session, admin.id, user_id, ignorar_imobilizado=ignorar_imobilizado):
-        await session.commit()
-        logger.info("user_disabled", id=str(user_id))
+    """APAGA a pessoa (M-976, 16/12/2026; até ali desabilitava): as recusas e o motivo são os de
+    services/apagar_usuario, os mesmos da lixeira."""
+    await apagar_usuario.apagar(session, admin.id, user_id)
+    await session.commit()
+    logger.info("user_deleted", id=str(user_id), by=str(admin.id))
     return None
 
 
@@ -633,4 +635,63 @@ async def desabilitar_varios(
     for id_ in r.get("desabilitados", []):
         if id_ in desabilitados_agora:
             logger.info("user_disabled", id=id_)
+    return r
+
+
+# ==================================== M-976: Excluir os usuários marcados (APAGA)
+# Prévia 172 (4 de 6), pedido do dono 16/12/2026: "excluir os usuários inativos, quando excluir o
+# usuário, exclua do banco de dados do DaVinci". A lixeira da lista APAGA os marcados; cada um passa
+# pela MESMA função do DELETE (services/apagar_usuario.apagar): só administrador, nunca o próprio,
+# administrador, sistema e gerente do OpenBot, nem quem tem tarefa, garantia, Imobilizado, e-mail ou
+# dado do negócio em nome dele (o motivo vai na janela). Um commit por usuário; o recusado não para
+# os outros. A prévia (GET …/previa e o "só conferir" do POST) diz, por usuário, "pode excluir" ou o
+# motivo, sem apagar nada. Desativar continua pelo Status, na janela da pessoa.
+
+
+@router.get("/excluir-varios/previa")
+async def excluir_varios_previa(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin: Annotated[User, Depends(require_admin)],
+    ids: list[str] = Query(default_factory=list),
+) -> dict:
+    """?ids=a&ids=b (ou ?ids=a,b): por usuário, `pode` e o `motivo` de ficar. Só lê."""
+    lista = list(dict.fromkeys(i.strip() for v in ids for i in v.split(",") if i.strip()))
+    if len(lista) > LIMITE_LOTE:
+        raise HTTPException(422, detail={"code": "muitos", "mensagem": MOTIVO_LIMITE})
+    nomes = await _nomes_dos_usuarios(session, lista)
+    itens = []
+    for id_ in lista:
+        try:
+            await apagar_usuario.previa(session, admin.id, id_uuid(id_))
+            itens.append({"id": id_, "nome": nomes.get(id_, id_), "pode": True, "motivo": None})
+        except HTTPException as e:
+            itens.append(
+                {"id": id_, "nome": nomes.get(id_, id_), "pode": False, "motivo": motivo_de(e)}
+            )
+    return {"itens": itens}
+
+
+@router.post("/excluir-varios")
+async def excluir_varios(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin: Annotated[User, Depends(require_admin)],
+) -> dict:
+    admin_id = admin.id
+
+    async def conferir_um(id_: str) -> str:
+        return await apagar_usuario.previa(session, admin_id, id_uuid(id_))
+
+    async def fazer_um(id_: str) -> None:
+        await apagar_usuario.apagar(session, admin_id, id_uuid(id_))
+
+    r = await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=conferir_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_dos_usuarios(session, ids),
+    )
+    for id_ in r.get("excluidos", []):
+        logger.info("user_deleted", id=id_, by=str(admin_id))
     return r

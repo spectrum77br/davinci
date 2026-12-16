@@ -11,8 +11,9 @@
 //  (b) o menu: a aba Usuários na primeira fileira de Cadastros (só administrador), com as duas
 //      telas dentro; fora das sub-abas do grupo Cadastros e de Configurações;
 //  (c) Usuários (M-952): a barra, as colunas sem E-mail, Bling e Editar, "Todas as tags", a linha
-//      abre a janela e a caixinha só marca; a lixeira DESABILITA; "+ Incluir" pede Nome e Senha (4
-//      números), mostra o erro embaixo do campo e abre a janela da pessoa nova;
+//      abre a janela e a caixinha só marca; a lixeira APAGA, com o motivo de quem não sai (M-976);
+//      "+ Incluir" pede Nome e Senha (letras e números), mostra o erro embaixo do campo e abre a
+//      janela da pessoa nova; (c3) os desabilitados de antes aparecem como "Inativo", em cinza;
 //  (d) a janela da pessoa (M-965): as seções, o Salvar grava a pessoa e os grupos, a confirmação de
 //      quem perde tela, ?editar=<id>. Os campos com setinha de verdade: usuario-janela-m965.cjs;
 //  (d2) as equipes das contas pela lista de Cadastros › Venda › Equipe (M-923 e M-965); a Equipe
@@ -278,8 +279,9 @@ function dubleApi(banco) {
     calls.push([metodo, url, ...(options.body ? [clone(options.body)] : []), ...(conferir ? ['so_conferir'] : [])])
     if (achar(banco.logado).role !== 'admin') throw erro(403, { code: 'admin_only' })
     // ── pessoas
-    if (metodo === 'GET' && url === '/api/users?per_page=200') {
-      const itens = banco.usuarios.filter((u) => !u.disabled_at)
+    if (metodo === 'GET' && (url === '/api/users?per_page=200' || url === '/api/users?per_page=200&include_disabled=true')) {
+      // M-976: Cadastros › Usuários pede também os desabilitados de antes (a tela mostra "Inativo").
+      const itens = url.endsWith('include_disabled=true') ? banco.usuarios : banco.usuarios.filter((u) => !u.disabled_at)
       return { items: itens.map(publico), total: itens.length, page: 1, per_page: 200 }
     }
     if (metodo === 'POST' && url === '/api/users') {
@@ -296,16 +298,21 @@ function dubleApi(banco) {
       if (!banco.tags_envio) throw erro(500, null)
       return { tags_envio: [...banco.tags_envio] }
     }
-    if (url === '/api/users/desabilitar-varios') {
-      const desabilitados = [], recusados = []
+    // M-976: como services/apagar_usuario — o próprio, administrador e quem tem dados ficam, com o motivo.
+    const motivoDe = (u) => (u.id === banco.logado ? 'É o seu usuário: não dá para excluir o próprio.'
+      : u.role === 'admin' ? 'É administrador: não sai.' : banco.segura?.[u.id] ?? null)
+    if (metodo === 'GET' && url === '/api/users/excluir-varios/previa') {
+      return { itens: options.query.ids.split(',').map((id) => ({ id, nome: achar(id).name, pode: !motivoDe(achar(id)), motivo: motivoDe(achar(id)) })) }
+    }
+    if (metodo === 'POST' && url === '/api/users/excluir-varios') {
+      const excluidos = [], recusados = []
       for (const id of options.body.ids) {
         const u = achar(id)
-        if (id === banco.logado) { recusados.push({ id, nome: u.name, motivo: 'Você não pode desabilitar o próprio usuário.' }); continue }
-        u.disabled_at = '2026-12-08T12:00:00Z'
-        u.status = 'suspended'
-        desabilitados.push(id)
+        if (motivoDe(u)) { recusados.push({ id, nome: u.name, motivo: motivoDe(u) }); continue }
+        banco.usuarios.splice(banco.usuarios.indexOf(u), 1)
+        excluidos.push(id)
       }
-      return { desabilitados, recusados, notas: [] }
+      return { excluidos, recusados, notas: [] }
     }
     const envios = /^\/api\/threema\/pessoas\/([^/]+)\/envios$/.exec(url)
     if (envios) {
@@ -494,7 +501,7 @@ const celula = (linha, i) => linha[i]
     const banco = BANCO()
     banco.grupos.push({ id: banco.proximo++, nome: 'Estoque', descricao: 'Controle de Estoque', permissoes: { controle_estoque: P(true, true) }, membros: ['paris'] })
     const t = await montar('pages/cadastro-usuarios.vue', banco)
-    assert.deepEqual(t.calls, [['GET', '/api/users?per_page=200'], ['GET', '/api/produto-cadastros/listas']])
+    assert.deepEqual(t.calls, [['GET', '/api/users?per_page=200&include_disabled=true'], ['GET', '/api/produto-cadastros/listas']])
     // O topo de Cadastros (um título só): Usuários acesa na primeira fileira e, na de dentro, as
     // duas telas com a desta página acesa; sem a fileira das sub-abas do grupo Cadastros. A barra
     // na ordem do padrão.
@@ -562,15 +569,20 @@ const celula = (linha, i) => linha[i]
     await t.clicar('tr[data-usuario="israel"] input[data-selecionar]')
     assert.equal(t.$('[data-usuario-editar]'), null)
     assert.equal(t.contador(), '5 usuários · 1 selecionado')
-    // A lixeira DESABILITA (não apaga): o aviso na janela e a rota de lote.
+    // A lixeira APAGA (M-976): o título, a frase, o aviso, a prévia ("pode excluir") e a rota de lote.
     await t.clicar('[data-acao="excluir-selecionados"]')
     const janela = document.querySelector('[data-janela="selecao-lote"]')
-    assert.match(t.texto(janela), /Os usuários marcados serão DESABILITADOS, não apagados/)
-    assert.equal(t.texto(janela.querySelector('[data-acao="confirmar-selecao"]')), 'Desabilitar')
+    assert.match(t.texto(janela), /^Excluir selecionados/)
+    assert.match(t.texto(janela), /Excluir de vez o usuário marcado\?/)
+    assert.equal(t.texto(janela.querySelector('[data-aviso="excluir"]')),
+      'Os usuários marcados são APAGADOS do DaVinci e não voltam. O que eles fizeram continua no Histórico, com o nome. Quem ainda responde por tarefa, garantia, Imobilizado ou cadastro em nome dele não sai: o motivo aparece aqui.')
+    assert.match(t.texto(janela), /israel — pode excluir/)
+    assert.deepEqual(t.calls.filter(([, u]) => u === '/api/users/excluir-varios/previa').length, 1)
+    assert.equal(t.texto(janela.querySelector('[data-acao="confirmar-selecao"]')), 'Excluir')
     await t.clicar(janela.querySelector('[data-acao="confirmar-selecao"]'))
-    assert.deepEqual(t.calls.filter(([, u]) => u === '/api/users/desabilitar-varios').map(([, , corpo]) => corpo.ids), [['israel']])
+    assert.deepEqual(t.calls.filter(([, u]) => u === '/api/users/excluir-varios').map(([, , corpo]) => corpo.ids), [['israel']])
     assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['Admin de sempre', 'londres', 'novata', 'paris'], 'sai da lista')
-    assert.ok(banco.usuarios.find((u) => u.id === 'israel').disabled_at, 'continua guardado, desabilitado')
+    assert.equal(banco.usuarios.find((u) => u.id === 'israel'), undefined, 'saiu do banco')
 
     // "+ Incluir": o Nome e a Senha, sem frase (só a dica da senha, M-978), sem E-mail e sem Bling.
     await t.clicar('[data-acao="incluir"]')
@@ -604,10 +616,10 @@ const celula = (linha, i) => linha[i]
     await t.digitar(campo('nome'), ' Londres ')
     await criar()
     assert.deepEqual([erroDe('nome'), erroDe('senha')], ['Já existe um usuário com este nome.', ''], 'do servidor, no campo do nome')
-    // O israel saiu da lista, desabilitado: a frase diz por que o nome não serve.
+    // O israel foi excluído (M-976): o nome ficou livre (o servidor só reclama da senha).
     await t.digitar(campo('nome'), 'israel')
     await criar()
-    assert.equal(erroDe('nome'), 'Este nome é de um usuário desabilitado. Use outro.')
+    assert.deepEqual([erroDe('nome'), erroDe('senha')], ['', 'Senha fácil demais. Escolha outra.'])
     await t.digitar(campo('nome'), 'tokyo')
     await criar()
     assert.deepEqual([erroDe('nome'), erroDe('senha')], ['', 'Senha fácil demais. Escolha outra.'])
@@ -641,6 +653,40 @@ const celula = (linha, i) => linha[i]
     assert.equal(excel[0], '"Nome","Grupos","Tags de envio","UpSeller","AdsPower","Threema","Status","Último login"')
     assert.equal(excel[1], '"Admin de sempre","Administrador","Todas as tags","—","—","—","Ativo","—"')
     assert.doesNotMatch(excel.join('\n'), /@/, 'sem e-mail no Excel')
+    t.desmontar()
+  }
+
+  // ═══════════════════════════════════════════════ (c3) M-976: o Inativo e quem não sai
+  {
+    armazem.clear()
+    const banco = BANCO()
+    // Um desabilitado de antes (a lista o traz agora) e quem responde por tarefas (o servidor segura).
+    Object.assign(banco.usuarios.find((u) => u.id === 'israel'), { disabled_at: '2026-12-08T12:00:00Z', status: 'suspended' })
+    banco.segura = { paris: 'Responde por 3 tarefas.' }
+    const t = await montar('pages/cadastro-usuarios.vue', banco)
+    assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['Admin de sempre', 'israel', 'londres', 'novata', 'paris'])
+    const status = t.$('tr[data-usuario="israel"] [data-celula="status"]')
+    assert.equal(t.texto(status), 'Inativo')
+    assert.ok(status.hasAttribute('data-inativo'))
+    assert.match(status.className, /\btext-muted-foreground\b/, 'em cinza')
+    assert.doesNotMatch(t.$('tr[data-usuario="paris"] [data-celula="status"]').className, /text-muted-foreground/)
+    assert.equal(t.$('tr[data-usuario="paris"] [data-celula="status"]').hasAttribute('data-inativo'), false)
+    // O Filtrar do Status tem o Inativo.
+    const filtro = t.$$('[data-menu-layout] [data-ordem-item]').find((i) => /^Status/.test(t.texto(i)))
+    await t.clicar([...filtro.querySelectorAll('button')].find((b) => t.texto(b) === 'Filtrar'))
+    assert.match(t.texto(t.el), /Inativo/)
+    // A janela: dois marcados, a frase no plural e, ao lado de cada nome, "pode excluir" ou o motivo.
+    for (const id of ['israel', 'paris']) await t.clicar(`tr[data-usuario="${id}"] input[data-selecionar]`)
+    await t.clicar('[data-acao="excluir-selecionados"]')
+    const janela = document.querySelector('[data-janela="selecao-lote"]')
+    assert.match(t.texto(janela), /Excluir de vez os 2 usuários marcados\?/)
+    assert.match(t.texto(janela), /israel — pode excluir/)
+    assert.match(t.texto(janela), /paris — Responde por 3 tarefas\./)
+    assert.deepEqual(t.calls.filter(([, u]) => u === '/api/users/excluir-varios/previa').length, 1)
+    await t.clicar(janela.querySelector('[data-acao="confirmar-selecao"]'))
+    assert.deepEqual(t.calls.filter(([, u]) => u === '/api/users/excluir-varios').map(([, , corpo]) => corpo.ids), [['israel', 'paris']])
+    assert.deepEqual(banco.usuarios.map((u) => u.id), ['admin', 'londres', 'paris', 'novata'], 'só o inativo saiu')
+    assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['Admin de sempre', 'londres', 'novata', 'paris'])
     t.desmontar()
   }
 

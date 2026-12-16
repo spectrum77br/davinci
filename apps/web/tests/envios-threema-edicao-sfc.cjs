@@ -539,9 +539,10 @@ const SEM_LOTES = { items: [], mais: false }
     assert.match(um, /trocar o Threema/)
     assert.match(um, /apagar o Threema/)
     // M-574: o "excluir (desabilitar)" saiu da página da pessoa; o aviso vai na janela da lixeira
-    // dos marcados, na lista (sem a pergunta do fim: a pergunta é a da janela).
+    // dos marcados, na lista (sem a pergunta do fim: a pergunta é a da janela). M-976: a lixeira
+    // APAGA ("excluir este usuário").
     assert.doesNotMatch(um, /excluir \(desabilitar\)/)
-    assert.match(lista, /textoAvisoPessoa\(r, 'desabilitar este usuário'\)\?\.replace\(\/\\nQuer mesmo \[\^\\n\]\*\$\/, ''\)/)
+    assert.match(lista, /textoAvisoPessoa\(r, 'excluir este usuário'\)\?\.replace\(\/\\nQuer mesmo \[\^\\n\]\*\$\/, ''\)/)
     sfc('../pages/cadastro-usuarios.vue')
     sfc('../components/UsuarioEditar.vue')
   }

@@ -787,6 +787,9 @@ ACOES: dict[tuple[str, str], str] = {
     ("PATCH", "/api/acesso/grupos/{grupo_id}"): "alterou um grupo de usuários",
     ("POST", "/api/acesso/grupos/excluir-varios"): "excluiu grupos de usuários",
     ("PUT", "/api/users/{user_id}/grupos"): "trocou os grupos de um usuário",
+    # M-976 (16/12/2026): a lixeira e o DELETE APAGAM a pessoa (antes desabilitavam).
+    ("POST", "/api/users/excluir-varios"): "excluiu usuários",
+    ("DELETE", "/api/users/{user_id}"): "excluiu um usuário",
     # M-918 (15/12/2026): Cadastros › Venda › Equipe.
     ("POST", "/api/equipes"): "cadastrou uma equipe de venda",
     ("PATCH", "/api/equipes/{equipe_id}"): "alterou uma equipe de venda",

@@ -258,21 +258,17 @@ async def test_cannot_set_other_admin_password(client, make_user, auth_as):
 
 
 @pytest.mark.asyncio
-async def test_delete_user_soft_deletes(client, make_user, auth_as):
+async def test_delete_user_apaga(client, make_user, auth_as):
+    """M-976 (16/12/2026): o DELETE APAGA (até ali desabilitava). As recusas estão em
+    test_users_excluir_m976."""
     admin = await make_user(role=UserRole.ADMIN)
     target = await make_user(email="del@davinci-test.com")
     auth_as(admin)
     r = await client.delete(f"/api/users/{target.id}")
     assert r.status_code == 204
 
-    # By default list excludes disabled.
-    r = await client.get("/api/users")
+    # Nem com os desabilitados ele volta: saiu do banco.
+    r = await client.get("/api/users?include_disabled=true")
     emails = {u["email"] for u in r.json()["items"]}
     assert "del@davinci-test.com" not in emails
-
-    # include_disabled=true brings it back, with status=suspended.
-    r = await client.get("/api/users?include_disabled=true")
-    rows = {u["email"]: u for u in r.json()["items"]}
-    assert "del@davinci-test.com" in rows
-    assert rows["del@davinci-test.com"]["status"] == "suspended"
-    assert rows["del@davinci-test.com"]["disabled_at"] is not None
+    assert (await client.get(f"/api/users/{target.id}")).status_code == 404

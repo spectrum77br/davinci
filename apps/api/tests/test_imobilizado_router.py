@@ -309,5 +309,12 @@ async def test_desativar_sem_transferir_quando_pedido(client, make_user, auth_as
     ana = await make_user()
     auth_as(admin)
     await client.post("/api/imobilizado", json=_novo(ana))
-    r = await client.delete(f"/api/users/{ana.id}", params={"ignorar_imobilizado": "true"})
-    assert r.status_code == 204
+    # Desativar é pelo Status (o DELETE APAGA desde a M-976, e o Imobilizado segura).
+    r = await client.patch(
+        f"/api/users/{ana.id}",
+        params={"ignorar_imobilizado": "true"},
+        json={"status": "suspended"},
+    )
+    assert r.status_code == 200
+    r = await client.delete(f"/api/users/{ana.id}")
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "tem_dados")
