@@ -69,17 +69,15 @@ class Settings(BaseSettings):
 
     # Login por senha. Os rate limits do login (por hora) protegem contra
     # brute-force — mais folgados que o OTP porque não disparam e-mail. A regra
-    # da senha nova (4 números) e a trava por pessoa ficam em
-    # services/senha_trava.py (M-948).
+    # da senha nova (letras e números, M-978) e a trava por pessoa (M-948) ficam em
+    # services/senha_trava.py.
     login_rate_per_ip: int = 20
     login_rate_per_pessoa: int = 8
     # A pessoa entra pelo nome (M-950). Na transição o mesmo campo aceita o e-mail, e o corpo de
     # antes ({email, password}) também. Desligar só com o ok do dono.
     login_aceita_email: bool = True
-    # A senha NOVA do administrador: False = 4 números, como a de todos (o texto da M-948); True =
-    # 8 letras ou mais, como era. É o único lugar que decide isso: o servidor pergunta a
-    # senha_trava.senha_longa, e as telas leem o `senha_longa` do /api/auth/me.
-    senha_longa_do_administrador: bool = False
+    # A "senha longa do administrador" (SENHA_LONGA_DO_ADMINISTRADOR) saiu em 16/12/2026 (M-978):
+    # todos na mesma regra, a de services/senha_trava. Variável velha no .env é ignorada.
 
     log_level: str = "info"
     sentry_dsn: str = ""

@@ -6,10 +6,10 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from app.schemas.permissions import Permissions
 
 # O número da equipe de Cadastros › Venda › Equipe (M-920: quem confere se ela existe é a rota,
-# `services/equipes.conferir_equipes`). No usuário é só organização (não mexe no acesso); na LOJA
-# anda junto com a equipe de vendas (`store_info.sales_team` = número + 100), ver
+# `services/equipes.conferir_equipes`). Só na CONTA desde a M-977 (16/12/2026: a Equipe única da
+# pessoa saiu): anda junto com a equipe de vendas (`store_info.sales_team` = número + 100), ver
 # `team_scope.equipe_de_vendas`. Sem teto também na resposta: número gravado que a API não aceita
-# devolver é erro 500 em Usuários e Contas.
+# devolver é erro 500 em Contas.
 CommercialTeam = Annotated[int, Field(strict=True, ge=1)]
 
 
@@ -72,12 +72,10 @@ class UserOut(BaseModel):
     upseller: str | None = None
     bling_login: str | None = None
     adspower: str | None = None
-    duoke: str | None = None
     threema: str | None = None
     # As tags de ENVIO da pessoa, sem o ponto (M-949): o que ela vê do estoque.
     stock_tags: list[str] | None = None
     sales_teams: list[int] | None = None
-    commercial_team: CommercialTeam | None = None
     marketing_teams: list[str] | None = None
     permissions: dict
     # Os grupos de permissão da pessoa (Cadastros › Usuários grupos, 08/12/2026), em A–Z. Com
@@ -104,18 +102,16 @@ class UserCreate(BaseModel):
     email: EmailStr | None = None
     name: str | None = Field(default=None, max_length=255)
     # Senha inicial opcional. Se omitida, o usuário entra por OTP até um
-    # admin definir uma senha. A regra dos 4 números (services/senha_trava) é
+    # admin definir uma senha. A regra da senha (services/senha_trava) é
     # conferida no router.
     password: str | None = Field(default=None, max_length=128)
     tuta: str | None = None
     upseller: str | None = None
     bling_login: str | None = None
     adspower: str | None = None
-    duoke: str | None = None
     threema: str | None = None
     stock_tags: list[str] | None = None
     sales_teams: list[int] | None = None
-    commercial_team: CommercialTeam | None = None
     marketing_teams: list[str] | None = None
     permissions: Permissions | None = None
 
@@ -136,14 +132,12 @@ class UserPatch(BaseModel):
     upseller: str | None = None
     bling_login: str | None = None
     adspower: str | None = None
-    duoke: str | None = None
     threema: str | None = None
     # As tags do cadastro Tag de envio (M-949); [] / null limpa. Valor fora dele: 422 tag_invalida.
     stock_tags: list[str] | None = None
     # Pass a list of positive integers or [] / null to clear. Backend
     # dedupes/sorts/drops non-positives.
     sales_teams: list[int] | None = None
-    commercial_team: CommercialTeam | None = None
     marketing_teams: list[str] | None = None
     status: str | None = Field(default=None, pattern="^(pending|active|suspended)$")
 

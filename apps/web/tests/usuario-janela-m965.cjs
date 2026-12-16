@@ -2,6 +2,7 @@
 // Cadastros › Usuários, sem frases. Os campos com setinha de verdade (a lista abre e fecha), o que
 // cada um mostra, o administrador travado e o que vai no Salvar. A conta com o servidor (grupos,
 // equipes) fica em cadastro-usuarios-grupos.cjs; a senha, em senha-quatro-numeros-m948.cjs.
+// M-977 (16/12/2026): a Equipe única e o Duoke saíram do bloco Dados e do Salvar.
 const assert = require('node:assert/strict')
 const { montar, recusa, esperar, Vue, window } = require('./montar-no-dom.cjs')
 
@@ -13,7 +14,7 @@ for (const k of ['NodeFilter', 'getComputedStyle', 'CustomEvent', 'MutationObser
 const textos = (no) => [...no.childNodes].flatMap((n) => (n.nodeType === 3 ? [n.textContent.replace(/\s+/g, ' ').trim()] : textos(n))).filter(Boolean)
 const pessoa = (o = {}) => ({
   id: 'u1', open_id: 'email:x', email: 'fulano@exemplo.com', name: 'londres', role: 'user', status: 'active', tuta: null, upseller: 'lon-up', bling_login: 'lon-b',
-  adspower: null, duoke: null, threema: null, stock_tags: ['sp', 'cd'], commercial_team: 1, sales_teams: [101, 103], marketing_teams: null,
+  adspower: null, threema: null, stock_tags: ['sp', 'cd'], sales_teams: [101, 103], marketing_teams: null,
   permissions: {}, grupos: [{ id: 2, nome: 'Vendas' }, { id: 1, nome: 'Estoque' }], has_password: true, disabled_at: null, ...o,
 })
 const GRUPOS = [{ id: 2, nome: 'Vendas' }, { id: 3, nome: 'Ética' }, { id: 1, nome: 'Estoque' }]
@@ -64,11 +65,13 @@ async function principal() {
     assert.deepEqual(['grupos', 'equipes', 'tags', 'marketing'].map(j.valor), ['Estoque, Vendas', 'Equipe 1, Equipe 3', '.cd, .sp', '—'])
     assert.deepEqual(textos(j.tela.um('[data-usuario-editar]')), [
       'londres', 'Grupos', 'Estoque, Vendas',
-      'Dados', 'Nome *', 'Status', 'Ativo', 'Pendente', 'Suspenso', 'Equipe', '—', 'Equipe 1', 'Equipe 2', 'Equipe 3', 'Tuta', 'UpSeller', 'AdsPower', 'Duoke', 'Threema',
+      'Dados', 'Nome *', 'Status', 'Ativo', 'Pendente', 'Suspenso', 'Tuta', 'UpSeller', 'AdsPower', 'Threema',
       'Contas', 'Equipes', 'Equipe 1, Equipe 3', 'Estoque', 'Tags de envio', '.cd, .sp', 'Marketing', 'Equipes de marketing', '—',
-      'Senha de acesso', 'Trocar senha', 'Cancelar', 'Salvar',
-    ], 'nenhuma frase')
+      'Senha de acesso', 'Trocar senha', 'Mínimo de 2 letras e 2 números (ex.: ab12).', 'Cancelar', 'Salvar',
+    ], 'nenhuma frase, só a dica da senha (M-978)')
     assert.equal(j.campo('grupos').getAttribute('aria-label'), 'Grupos: Estoque, Vendas')
+    assert.deepEqual([j.tela.tem('[data-campo=equipe]'), j.tela.tem('[data-campo=duoke]')], [false, false], 'M-977')
+    assert.deepEqual([...j.tela.um('[data-secao=dados]').querySelectorAll('[data-campo]')].map((c) => c.dataset.campo), ['nome', 'status', 'tuta', 'upseller', 'adspower', 'threema'])
     j.tela.desmontar()
   }
 
@@ -98,7 +101,7 @@ async function principal() {
     await j.salvar()
     // Sem e-mail, sem Bling e sem trava de vídeo: o servidor guarda o que não vem. As equipes não mudaram.
     assert.deepEqual(j.gravados, [['PATCH /api/users/u1', {
-      name: 'londres', tuta: null, upseller: 'lon-up', adspower: null, duoke: null, threema: null, status: 'active', stock_tags: ['ra'], commercial_team: 1, marketing_teams: [],
+      name: 'londres', tuta: null, upseller: 'lon-up', adspower: null, threema: null, status: 'active', stock_tags: ['ra'], marketing_teams: [],
     }]])
     assert.equal(j.fechou.length, 1)
     j.tela.desmontar()
@@ -156,7 +159,7 @@ async function principal() {
 
   // ── administrador: tudo travado; nada do que está travado muda ao salvar
   {
-    const j = await abrir(pessoa({ role: 'admin', grupos: [], stock_tags: ['cd'], sales_teams: [101], commercial_team: null }))
+    const j = await abrir(pessoa({ role: 'admin', grupos: [], stock_tags: ['cd'], sales_teams: [101] }))
     assert.deepEqual(['grupos', 'equipes', 'tags', 'marketing'].map(j.valor), ['Administrador', 'Todas as equipes', 'Todas as tags', 'Todas as equipes'])
     for (const c of ['grupos', 'equipes', 'tags', 'marketing']) {
       assert.equal(j.campo(c).disabled, true)

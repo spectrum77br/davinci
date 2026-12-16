@@ -28,10 +28,11 @@ from app.schemas.users import (
     _normalize_sales_teams,
 )
 from app.security.password import hash_password
-from app.services import acesso_grupos, nome_usuario, senha_trava, threema
+from app.services import acesso_grupos, apagar_usuario, nome_usuario, senha_trava, threema
 from app.services import imobilizado as imobilizado_svc
 from app.services.equipes import conferir_equipes
-from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.excluir_varios import LIMITE as LIMITE_LOTE
+from app.services.excluir_varios import MOTIVO_LIMITE, LoteIn, id_uuid, motivo_de, responder_lote
 from app.services.quem_fez import nome_do_usuario
 from app.services.sku_tag_envio import tags_de_envio
 
@@ -66,10 +67,11 @@ MSG_ADMIN_SEM_EQUIPE = "Administrador vê todas as contas: não entra em equipe.
 def _recusar_equipe_em_admin(u: User, data: dict) -> None:
     """M-945 (15/12/2026): administrador já vê tudo e não entra em equipe — a equipe dele só
     servia para a Cobrança das Tarefas ir também para ele. Recusa (como o admin_sem_grupo), em
-    vez de limpar calado. `null` e `[]` passam: é assim que se tira a equipe."""
+    vez de limpar calado. `null` e `[]` passam: é assim que se tira a equipe. Desde a M-977 a
+    equipe é só a das Contas (`sales_teams`)."""
     if u.role != UserRole.ADMIN:
         return
-    if data.get("commercial_team") is not None or data.get("sales_teams"):
+    if data.get("sales_teams"):
         raise HTTPException(
             422,
             detail={"code": "admin_sem_equipe", "mensagem": MSG_ADMIN_SEM_EQUIPE},
@@ -110,11 +112,9 @@ def _to_out(u: User, grupos: list[AcessoGrupo] | tuple[AcessoGrupo, ...] = ()) -
         upseller=u.upseller,
         bling_login=u.bling_login,
         adspower=u.adspower,
-        duoke=u.duoke,
         threema=u.threema,
         stock_tags=u.stock_tags or None,
         sales_teams=u.sales_teams or None,
-        commercial_team=u.commercial_team,
         marketing_teams=u.marketing_teams or None,
         permissions=u.permissions or {},
         grupos=[GrupoDoUsuario(id=g.id, nome=g.nome) for g in grupos],
@@ -265,11 +265,11 @@ async def create_user(
 
     password_hash = None
     if body.password is not None:
-        senha_trava.conferir_senha_nova(body.password)
+        senha_trava.conferir_senha_nova(body.password, nome=body.name)
         password_hash = hash_password(body.password)
 
     sales_teams = _normalize_sales_teams(body.sales_teams)
-    await conferir_equipes(session, numero=body.commercial_team, codigos=sales_teams)
+    await conferir_equipes(session, codigos=sales_teams)
     u = User(
         id=novo_id,
         open_id=open_id,
@@ -280,11 +280,9 @@ async def create_user(
         upseller=body.upseller,
         bling_login=body.bling_login,
         adspower=body.adspower,
-        duoke=body.duoke,
         threema=_threema_normalizado(body.threema),
         stock_tags=await _tags_de_envio(session, body.stock_tags),
         sales_teams=sales_teams,
-        commercial_team=body.commercial_team,
         marketing_teams=_normalize_marketing_teams(body.marketing_teams),
         role=UserRole.USER,
         status=UserStatus.PENDING,
@@ -315,12 +313,7 @@ async def patch_user(
         # Lista de números positivos, sem repetir e em ordem; lista vazia → null.
         data["sales_teams"] = _normalize_sales_teams(data["sales_teams"])
     _recusar_equipe_em_admin(u, data)
-    await conferir_equipes(
-        session,
-        numero=data.get("commercial_team"),
-        codigos=data.get("sales_teams"),
-        ja_tinha=u.sales_teams,
-    )
+    await conferir_equipes(session, codigos=data.get("sales_teams"), ja_tinha=u.sales_teams)
     if "threema" in data:
         data["threema"] = _threema_normalizado(data["threema"])
     if "stock_tags" in data:
@@ -368,7 +361,7 @@ async def patch_user(
             await _avisar_imobilizado(session, u, ignorar_imobilizado)
         u.status = new_status
 
-    for field in ("name", "tuta", "upseller", "bling_login", "adspower", "duoke", "threema"):
+    for field in ("name", "tuta", "upseller", "bling_login", "adspower", "threema"):
         if field in data:
             setattr(u, field, data[field])
 
@@ -378,10 +371,6 @@ async def patch_user(
 
     if "sales_teams" in data:
         u.sales_teams = data["sales_teams"]
-
-    # Metadado organizacional: não altera códigos de acesso ou permissões.
-    if "commercial_team" in data:
-        u.commercial_team = data["commercial_team"]
 
     # marketing_teams: nomes livres de equipe. Mesma semântica.
     if "marketing_teams" in data:
@@ -553,11 +542,12 @@ async def delete_user(
     user_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
     admin: Annotated[User, Depends(require_admin)],
-    ignorar_imobilizado: bool = False,
 ) -> None:
-    if await _desabilitar_um(session, admin.id, user_id, ignorar_imobilizado=ignorar_imobilizado):
-        await session.commit()
-        logger.info("user_disabled", id=str(user_id))
+    """APAGA a pessoa (M-976, 16/12/2026; até ali desabilitava): as recusas e o motivo são os de
+    services/apagar_usuario, os mesmos da lixeira."""
+    await apagar_usuario.apagar(session, admin.id, user_id)
+    await session.commit()
+    logger.info("user_deleted", id=str(user_id), by=str(admin.id))
     return None
 
 
@@ -645,4 +635,63 @@ async def desabilitar_varios(
     for id_ in r.get("desabilitados", []):
         if id_ in desabilitados_agora:
             logger.info("user_disabled", id=id_)
+    return r
+
+
+# ==================================== M-976: Excluir os usuários marcados (APAGA)
+# Prévia 172 (4 de 6), pedido do dono 16/12/2026: "excluir os usuários inativos, quando excluir o
+# usuário, exclua do banco de dados do DaVinci". A lixeira da lista APAGA os marcados; cada um passa
+# pela MESMA função do DELETE (services/apagar_usuario.apagar): só administrador, nunca o próprio,
+# administrador, sistema e gerente do OpenBot, nem quem tem tarefa, garantia, Imobilizado, e-mail ou
+# dado do negócio em nome dele (o motivo vai na janela). Um commit por usuário; o recusado não para
+# os outros. A prévia (GET …/previa e o "só conferir" do POST) diz, por usuário, "pode excluir" ou o
+# motivo, sem apagar nada. Desativar continua pelo Status, na janela da pessoa.
+
+
+@router.get("/excluir-varios/previa")
+async def excluir_varios_previa(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin: Annotated[User, Depends(require_admin)],
+    ids: list[str] = Query(default_factory=list),
+) -> dict:
+    """?ids=a&ids=b (ou ?ids=a,b): por usuário, `pode` e o `motivo` de ficar. Só lê."""
+    lista = list(dict.fromkeys(i.strip() for v in ids for i in v.split(",") if i.strip()))
+    if len(lista) > LIMITE_LOTE:
+        raise HTTPException(422, detail={"code": "muitos", "mensagem": MOTIVO_LIMITE})
+    nomes = await _nomes_dos_usuarios(session, lista)
+    itens = []
+    for id_ in lista:
+        try:
+            await apagar_usuario.previa(session, admin.id, id_uuid(id_))
+            itens.append({"id": id_, "nome": nomes.get(id_, id_), "pode": True, "motivo": None})
+        except HTTPException as e:
+            itens.append(
+                {"id": id_, "nome": nomes.get(id_, id_), "pode": False, "motivo": motivo_de(e)}
+            )
+    return {"itens": itens}
+
+
+@router.post("/excluir-varios")
+async def excluir_varios(
+    body: LoteIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    admin: Annotated[User, Depends(require_admin)],
+) -> dict:
+    admin_id = admin.id
+
+    async def conferir_um(id_: str) -> str:
+        return await apagar_usuario.previa(session, admin_id, id_uuid(id_))
+
+    async def fazer_um(id_: str) -> None:
+        await apagar_usuario.apagar(session, admin_id, id_uuid(id_))
+
+    r = await responder_lote(
+        body,
+        fazer_um=fazer_um,
+        conferir_um=conferir_um,
+        sessao=session,
+        nomes=lambda ids: _nomes_dos_usuarios(session, ids),
+    )
+    for id_ in r.get("excluidos", []):
+        logger.info("user_deleted", id=id_, by=str(admin_id))
     return r

@@ -1,31 +1,29 @@
-// A senha de acesso do DaVinci (M-948, 15/12/2026): 4 números. Quem manda é o servidor
-// (services/senha_trava); aqui só o que o campo aceita e as frases da tela Entrar.
-//
-// `longa` é o `senha_longa` do /api/auth/me: o administrador com a senha de 8 letras ou mais.
+// A senha de acesso do DaVinci (M-978, 16/12/2026): letras e números, pelo menos 2 letras e 2
+// números, de 4 a 128, sem espaço nem acento. Quem manda é o servidor (services/senha_trava: as
+// fracas da lista e a senha igual ao nome também são dele); aqui só o espelho da regra, para o
+// botão e a frase embaixo do campo, e as frases da tela Entrar. Até a M-978 era de 4 números, e o
+// administrador podia ter a longa: as duas saíram.
 
-/** O campo da senha nova: só números, no máximo 4. */
-export function soQuatroNumeros(texto: unknown): string {
-  return String(texto ?? '').replace(/[^0-9]/g, '').slice(0, 4)
+/** A frase do servidor (`senha_fraca`), igual. */
+export const FRASE_DA_SENHA = 'A senha precisa ter pelo menos 2 letras e 2 números (ex.: ab12).'
+/** A dica embaixo do campo da senha nova. */
+export const DICA_DA_SENHA = 'Mínimo de 2 letras e 2 números (ex.: ab12).'
+/** O placeholder e o rótulo. */
+export const SENHA_LETRAS_E_NUMEROS = 'letras e números'
+
+/** O tamanho do campo da senha nova (sem teclado numérico: tem letras). */
+export const CAMPO_DA_SENHA_NOVA = { maxlength: 128 } as const
+
+/** O que falta na senha nova, ou '' se segue a regra. */
+export function faltaNaSenha(senha: string): string {
+  const letras = (senha.match(/[A-Za-z]/g) ?? []).length
+  const numeros = (senha.match(/[0-9]/g) ?? []).length
+  return /^[A-Za-z0-9]{4,128}$/.test(senha) && letras >= 2 && numeros >= 2 ? '' : FRASE_DA_SENHA
 }
 
-/** O teclado e o tamanho do campo da senha nova. */
-export function campoDeSenhaNova(longa: boolean) {
-  return longa ? { maxlength: 128 } : { inputmode: 'numeric' as const, maxlength: 4 }
-}
-
-/** O que falta na senha nova, ou '' se está inteira. */
-export function faltaNaSenha(senha: string, longa: boolean): string {
-  if (longa) return senha.length >= 8 ? '' : 'A senha de administrador tem 8 letras ou mais.'
-  return senha.length === 4 ? '' : 'A senha tem 4 números.'
-}
-
-/** Para o `@input` do campo: limpa o que foi digitado ou colado e devolve o que fica. */
-export function campoDaSenha(e: Event, longa = false): string {
-  const campo = e.target as HTMLInputElement
-  if (longa) return campo.value
-  const limpo = soQuatroNumeros(campo.value)
-  if (campo.value !== limpo) campo.value = limpo
-  return limpo
+/** Para o `@input` do campo: o que foi digitado, como foi digitado (nada é tirado). */
+export function campoDaSenha(e: Event): string {
+  return (e.target as HTMLInputElement).value
 }
 
 /** O 429 do login: diz em quantos minutos dá para tentar de novo (`retry_after`, em segundos). */

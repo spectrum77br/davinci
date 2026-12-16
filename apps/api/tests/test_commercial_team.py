@@ -1,8 +1,9 @@
-"""A Equipe da conta e do usuário (1, 2, 3…; 03/11/2026).
+"""A Equipe da conta (1, 2, 3…; 03/11/2026).
 
-No USUÁRIO é só organização: não altera o acesso individual. Na LOJA anda
-junto com a equipe de vendas (101/102/103…), que decide quem vê a loja.
+Na LOJA anda junto com a equipe de vendas (101/102/103…), que decide quem vê a loja.
 M-920 (15/12/2026): vale qualquer equipe de Cadastros › Venda › Equipe, e só elas.
+M-977 (16/12/2026): a Equipe do USUÁRIO (era só organização) e o Duoke saíram da janela e do
+banco; a da pessoa é só a das Equipes do bloco Contas (`sales_teams`).
 """
 # ruff: noqa: S608
 # SQL usa apenas nomes locais constantes e um schema temporário gerado por UUID.
@@ -23,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from app.deps.team_scope import resolve_team_scope
 from app.models import Equipe, StoreInfo, User, UserRole
 from app.schemas.pricing import StoreInfoCreate, StoreInfoPatch
-from app.schemas.users import UserCreate, UserPatch
+from app.schemas.users import UserCreate, UserOut, UserPatch
 
 
 def _equipe_recusada(resposta) -> None:
@@ -37,8 +38,6 @@ def _equipe_recusada(resposta) -> None:
 @pytest.mark.parametrize(
     ("schema", "required"),
     [
-        (UserCreate, {"email": "team@davinci-test.com"}),
-        (UserPatch, {}),
         (StoreInfoCreate, {"platform": "shopee"}),
         (StoreInfoPatch, {}),
     ],
@@ -52,15 +51,28 @@ def test_commercial_team_accepts_only_positive_integer_or_null(schema, required)
             schema(**required, commercial_team=value)
 
 
-@pytest.mark.parametrize("schema", [UserPatch, StoreInfoPatch])
-def test_commercial_team_patch_does_not_include_access_fields(schema):
+def test_commercial_team_patch_does_not_include_access_fields():
+    schema = StoreInfoPatch
     assert schema(commercial_team=2).model_dump(exclude_unset=True) == {"commercial_team": 2}
     assert schema(commercial_team=None).model_dump(exclude_unset=True) == {"commercial_team": None}
     assert "commercial_team" not in schema().model_dump(exclude_unset=True)
 
 
+@pytest.mark.parametrize(
+    ("schema", "required"), [(UserCreate, {"email": "team@davinci-test.com"}), (UserPatch, {})]
+)
+def test_m977_usuario_sem_equipe_unica_nem_duoke(schema, required):
+    """M-977: a aba antiga que ainda manda os dois campos não quebra: eles são ignorados."""
+    corpo = schema(**required, commercial_team=2, duoke="fulano").model_dump(exclude_unset=True)
+    assert "commercial_team" not in corpo and "duoke" not in corpo
+    assert "commercial_team" not in schema.model_fields and "duoke" not in schema.model_fields
+    assert not {"commercial_team", "duoke"} & set(UserOut.model_fields)
+    assert not {"commercial_team", "duoke"} & {c.name for c in User.__table__.columns}
+
+
 @pytest.mark.asyncio
 async def test_patch_user_commercial_team_preserves_access(client, make_user, auth_as, db):
+    """M-977: a Equipe única que a aba antiga mande não grava nada e não mexe no acesso."""
     admin = await make_user(role=UserRole.ADMIN)
     target = await make_user(
         permissions={
@@ -71,7 +83,6 @@ async def test_patch_user_commercial_team_preserves_access(client, make_user, au
     target.sales_teams = [101, 10001]
     target.stock_tags = ["sa"]
     target.marketing_teams = ["video"]
-    target.commercial_team = 1
     visible = StoreInfo(user_id=admin.id, platform="ml", sales_team=101, commercial_team=1)
     hidden = StoreInfo(user_id=admin.id, platform="ml", sales_team=102, commercial_team=1)
     db.add_all([visible, hidden])
@@ -80,9 +91,11 @@ async def test_patch_user_commercial_team_preserves_access(client, make_user, au
     auth_as(admin)
 
     for value in (2, None):
-        response = await client.patch(f"/api/users/{target.id}", json={"commercial_team": value})
+        response = await client.patch(
+            f"/api/users/{target.id}", json={"commercial_team": value, "duoke": "x"}
+        )
         assert response.status_code == 200, response.text
-        assert response.json()["commercial_team"] == value
+        assert "commercial_team" not in response.json() and "duoke" not in response.json()
         await db.refresh(target)
         assert target.sales_teams == [101, 10001]
         assert target.stock_tags == ["sa"]
@@ -153,6 +166,7 @@ async def test_patch_store_equipe_troca_quem_ve_a_loja(client, make_user, auth_a
 async def test_create_commercial_team_does_not_invent_access_codes(client, make_user, auth_as, db):
     admin = await make_user(role=UserRole.ADMIN)
     auth_as(admin)
+    # M-977: a Equipe única da pessoa saiu; a que vier é ignorada e não vira código de acesso.
     response = await client.post(
         "/api/users",
         json={
@@ -162,10 +176,9 @@ async def test_create_commercial_team_does_not_invent_access_codes(client, make_
         },
     )
     assert response.status_code == 201, response.text
-    assert response.json()["commercial_team"] == 2
+    assert "commercial_team" not in response.json()
     assert response.json()["sales_teams"] is None
     user = await db.get(User, UUID(response.json()["id"]))
-    assert user.commercial_team == 2
     assert user.sales_teams is None
 
     # Na LOJA a equipe é a de vendas: criar na Equipe 2 cria na 102 (Israel).
@@ -191,32 +204,29 @@ async def test_equipe_que_nao_existe_nao_entra_na_pessoa(client, make_user, auth
     equipe ninguém ganha."""
     auth_as(await make_user(role=UserRole.ADMIN))
     alvo = await make_user()
-    alvo.sales_teams, alvo.commercial_team, alvo.name = [101, 201], 1, "Antes"
+    alvo.sales_teams, alvo.name = [101, 201], "Antes"
     await db.commit()
     rota = f"/api/users/{alvo.id}"
     for corpo in (
-        {"commercial_team": 4},
-        {"commercial_team": 101},
         {"sales_teams": [101, 104]},
         {"sales_teams": [102, 202]},
-        {"commercial_team": 2, "sales_teams": [1]},
-        {"commercial_team": 4, "sales_teams": [101], "name": "Depois", "status": "suspended"},
+        {"sales_teams": [1]},
+        {"sales_teams": [104], "name": "Depois", "status": "suspended"},
     ):
         _equipe_recusada(await client.patch(rota, json=corpo))
         await db.refresh(alvo)
-        assert (alvo.sales_teams, alvo.commercial_team) == ([101, 201], 1)
+        assert alvo.sales_teams == [101, 201]
         assert (alvo.name, alvo.status.value) == ("Antes", "active")
 
-    for corpo, codigos, numero in (
-        ({"sales_teams": [201, 102, 102]}, [102, 201], 1),
-        ({"name": "Depois"}, [102, 201], 1),
-        ({"commercial_team": 3}, [102, 201], 3),
-        ({"sales_teams": [103], "commercial_team": None}, [103], None),
-        ({"sales_teams": []}, None, None),
+    for corpo, codigos in (
+        ({"sales_teams": [201, 102, 102]}, [102, 201]),
+        ({"name": "Depois"}, [102, 201]),
+        ({"sales_teams": [103]}, [103]),
+        ({"sales_teams": []}, None),
     ):
         r = await client.patch(rota, json=corpo)
         assert r.status_code == 200, r.text
-        assert (r.json()["sales_teams"], r.json()["commercial_team"]) == (codigos, numero)
+        assert r.json()["sales_teams"] == codigos
     # O 201 saiu: agora é código novo, e não volta.
     _equipe_recusada(await client.patch(rota, json={"sales_teams": [201]}))
 
@@ -225,7 +235,7 @@ async def test_equipe_que_nao_existe_nao_entra_na_pessoa(client, make_user, auth
 async def test_criar_com_equipe_que_nao_existe_nao_grava_nada(client, make_user, auth_as, db):
     auth_as(await make_user(role=UserRole.ADMIN))
     email = f"equipe-{uuid4().hex[:8]}@davinci-test.com"
-    for corpo in ({"commercial_team": 4}, {"sales_teams": [101, 201]}, {"sales_teams": [4]}):
+    for corpo in ({"sales_teams": [101, 201]}, {"sales_teams": [4]}):
         _equipe_recusada(await client.post("/api/users", json={"email": email, "name": email[:13], **corpo}))
     assert await db.scalar(select(User.id).where(User.email == email)) is None
     for corpo in ({"commercial_team": 4}, {"sales_team": 201}, {"sales_team": 1}):
@@ -235,10 +245,10 @@ async def test_criar_com_equipe_que_nao_existe_nao_grava_nada(client, make_user,
 
     r = await client.post(
         "/api/users",
-        json={"email": email, "name": email[:13], "commercial_team": 3, "sales_teams": [103, 101]},
+        json={"email": email, "name": email[:13], "sales_teams": [103, 101]},
     )
     assert r.status_code == 201, r.text
-    assert (r.json()["commercial_team"], r.json()["sales_teams"]) == (3, [101, 103])
+    assert r.json()["sales_teams"] == [101, 103]
 
 
 @pytest.mark.asyncio
@@ -258,24 +268,19 @@ async def test_equipe_nova_do_cadastro_vale_na_conta_e_na_pessoa(client, make_us
     assert r.status_code == 200, r.text
     assert (r.json()["commercial_team"], r.json()["sales_team"]) == (4, 104)
     assert (await resolve_team_scope(db, pessoa)).store_info_ids == set()
-    r = await client.patch(
-        f"/api/users/{pessoa.id}", json={"commercial_team": 4, "sales_teams": [104]}
-    )
+    r = await client.patch(f"/api/users/{pessoa.id}", json={"sales_teams": [104]})
     assert r.status_code == 200, r.text
-    assert (r.json()["commercial_team"], r.json()["sales_teams"]) == (4, [104])
+    assert r.json()["sales_teams"] == [104]
     await db.refresh(pessoa)
     assert (await resolve_team_scope(db, pessoa)).store_info_ids == {conta.id}
     r = await client.post("/api/pricing/store-info", json={"platform": "ml", "sales_team": 104})
     assert r.status_code == 201, r.text
     assert (r.json()["commercial_team"], r.json()["sales_team"]) == (4, 104)
-    # E as listas devolvem o 4 (o teto do número também saiu da resposta).
-    for rota, lista in (("/api/users", "items"), ("/api/pricing/store-info", None)):
-        r = await client.get(rota)
-        assert r.status_code == 200, r.text
-        linhas = r.json()[lista] if lista and isinstance(r.json(), dict) else r.json()
-        assert 4 in {x["commercial_team"] for x in linhas}
+    # E a lista devolve o 4 (o teto do número também saiu da resposta).
+    r = await client.get("/api/pricing/store-info")
+    assert r.status_code == 200, r.text
+    assert 4 in {x["commercial_team"] for x in r.json()}
 
-    db.add(User(email="norte@davinci-test.com", open_id="email:norte", commercial_team=4))
     db.add(StoreInfo(user_id=admin.id, platform="ml", sales_team=104, commercial_team=4))
     await db.commit()
 

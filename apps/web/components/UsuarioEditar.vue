@@ -4,8 +4,10 @@
 // só os escolhidos (components/UsuarioCaixas.vue).
 //
 //   Grupos    a pessoa abre a soma deles; o Salvar pergunta antes quando ela perde alguma tela.
-//   Dados     nome, status, a Equipe (a lista de Cadastros › Venda › Equipe, M-923) e os logins.
-//   Contas    as equipes das contas que a pessoa vê (`sales_teams`).
+//   Dados     nome, status e os logins (Tuta, UpSeller, AdsPower, Threema). A Equipe única e o Duoke
+//             saíram da janela e do banco (M-977, 16/12/2026).
+//   Contas    as equipes das contas que a pessoa vê (`sales_teams`); também dizem de que equipes ela
+//             recebe a Cobrança das Tarefas (M-977).
 //   Estoque   as tags de envio.
 //   Marketing as equipes de marketing.
 //   Senha     definir ou trocar (o botão dela; o Salvar também grava a digitada).
@@ -16,10 +18,10 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Loader2, Save, X } from 'lucide-vue-next'
 import { RESOURCE_LABELS } from '~/composables/useCan'
 import { errosDaApi, formatBRL, type Pessoa } from '~/lib/imobilizado'
-import { EQUIPES_RESERVA, compararNomes, equipesDaApi, nomePeloNumero, type Equipe } from '~/lib/equipes'
+import { EQUIPES_RESERVA, compararNomes, equipesDaApi, type Equipe } from '~/lib/equipes'
 import { normalizarThreema, textoAvisoPessoa, threemaIdValido, type EnviosDaPessoa } from '~/lib/enviosThreema'
 import { PAPEIS, STATUS, erroDaApi, mesmosGrupos, resumoDasMudancas, type Grupo, type ListaDeGrupos, type Mudancas } from '~/lib/acessoGrupos'
-import { campoDaSenha, campoDeSenhaNova, faltaNaSenha } from '~/lib/senha'
+import { CAMPO_DA_SENHA_NOVA, DICA_DA_SENHA, SENHA_LETRAS_E_NUMEROS, campoDaSenha, faltaNaSenha } from '~/lib/senha'
 import { TAGS_DE_ENVIO, tagComPonto } from '~/lib/tagsDeEnvio'
 
 type UserDetail = {
@@ -31,10 +33,8 @@ type UserDetail = {
   tuta: string | null
   upseller: string | null
   adspower: string | null
-  duoke: string | null
   threema: string | null
   stock_tags: string[] | null
-  commercial_team: number | null
   sales_teams: number[] | null
   marketing_teams: string[] | null
   grupos: { id: number, nome: string }[]
@@ -67,10 +67,8 @@ const form = reactive({
   tuta: '',
   upseller: '',
   adspower: '',
-  duoke: '',
   threema: '',
   grupos: [] as number[],
-  commercial_team: null as number | null,
   sales_teams: [] as number[],
   stock_tags: [] as string[],
   marketing_teams: [] as string[],
@@ -83,11 +81,8 @@ function resetForm() {
   form.tuta = u.tuta || ''
   form.upseller = u.upseller || ''
   form.adspower = u.adspower || ''
-  form.duoke = u.duoke || ''
   form.threema = u.threema || ''
   form.grupos = (u.grupos ?? []).map((g) => g.id)
-  // M-945: administrador não entra em equipe (o servidor recusa, admin_sem_equipe): fica "—".
-  form.commercial_team = u.role === 'admin' ? null : u.commercial_team ?? null
   form.sales_teams = [...(u.sales_teams || [])]
   form.stock_tags = [...(u.stock_tags || [])]
   form.marketing_teams = [...(u.marketing_teams || [])]
@@ -104,8 +99,8 @@ function conferirGrupos(): Promise<Mudancas> {
 }
 
 // M-923 (Prévia 165, 15/12/2026): a lista de Cadastros › Venda › Equipe, pelo Nome em A–Z. Sem ela (a
-// leitura falhou), valem as três de reserva. A Equipe da pessoa grava o número; as das contas, o código
-// (101 = Equipe 1). Código que não é de equipe (201, 10001) não aparece e continua com a pessoa.
+// leitura falhou), valem as três de reserva. As Equipes das contas gravam o código (101 = Equipe 1).
+// Código que não é de equipe (201, 10001) não aparece e continua com a pessoa.
 const equipes = ref<Equipe[]>([...EQUIPES_RESERVA])
 const opcoesEquipes = computed(() => equipes.value.map((e) => ({ valor: e.id, rotulo: e.nome })))
 async function carregarEquipes() {
@@ -138,18 +133,17 @@ function adicionarMarketing(nome: string) {
 }
 
 // ── Senha ─────────────────────────────────────────────────────────────
-// 4 números (M-948); a senha fácil (1234, 0000…) e a de OUTRO administrador
-// (cannot_set_admin_password) quem recusa é o servidor. Senha nova também destrava a pessoa.
-// O administrador só mexe na dele aqui: se ela for a longa, o /me diz.
+// Letras e números, pelo menos 2 de cada (M-978, 16/12/2026; até ali, 4 números). As fracas, a
+// igual ao nome e a de OUTRO administrador (cannot_set_admin_password) quem recusa é o servidor.
+// Senha nova também destrava a pessoa. A senha longa do administrador saiu na M-978.
 const newPassword = ref('')
 const settingPassword = ref(false)
 const passwordMsg = ref<string | null>(null)
 const ehGerente = computed(() => !!user.value?.open_id?.startsWith('gerente:')) // a IA: a senha dela fica em outra tela
 const canSetPassword = computed(() => !ehGerente.value && (!isAdminUser.value || isSelf.value))
-const senhaLonga = computed(() => isSelf.value && !!auth.user?.senha_longa)
 // Devolve se gravou: o Salvar da janela também grava a senha digitada (antes fechava e a jogava fora).
 async function setPassword(): Promise<boolean> {
-  passwordMsg.value = faltaNaSenha(newPassword.value, senhaLonga.value) || null
+  passwordMsg.value = faltaNaSenha(newPassword.value) || null
   if (passwordMsg.value) return false
   settingPassword.value = true
   try {
@@ -248,11 +242,10 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
       return
     }
     const body: Record<string, any> = {}
-    for (const k of ['name', 'tuta', 'upseller', 'adspower', 'duoke', 'threema'] as const) body[k] = form[k] || null
+    for (const k of ['name', 'tuta', 'upseller', 'adspower', 'threema'] as const) body[k] = form[k] || null
     body.status = form.status
     // Tags de envio: a lista vazia limpa.
     body.stock_tags = [...form.stock_tags]
-    body.commercial_team = form.commercial_team
     body.marketing_teams = [...form.marketing_teams]
     // As das contas só vão se alguém mexeu (administrador, nunca: M-945), e exatamente as marcadas: a
     // lista vazia quer dizer outra coisa (vê as contas de todas).
@@ -309,7 +302,7 @@ onBeforeUnmount(() => { descartado = true })
 
 const CAMPO = 'mt-1 h-8 w-full rounded border border-input bg-background px-2 text-sm'
 const SECAO = 'text-xs font-semibold uppercase tracking-wider text-muted-foreground'
-const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPower'], ['duoke', 'Duoke'], ['threema', 'Threema']] as const
+const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPower'], ['threema', 'Threema']] as const
 </script>
 
 <template>
@@ -347,13 +340,6 @@ const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPow
                 <option v-for="(nome, valor) in STATUS" :key="valor" :value="valor">{{ nome }}</option>
               </select>
             </label>
-            <label class="block text-xs">Equipe
-              <select v-model="form.commercial_team" :class="[CAMPO, 'disabled:opacity-60']" :disabled="isAdminUser" data-campo="equipe">
-                <option :value="null">—</option>
-                <option v-for="e in equipes" :key="e.id" :value="e.numero">{{ e.nome }}</option>
-                <option v-if="user.commercial_team != null && !equipes.some((e) => e.numero === user?.commercial_team)" :value="user.commercial_team">{{ nomePeloNumero(equipes, user.commercial_team) }}</option>
-              </select>
-            </label>
             <label v-for="[chave, nome] in LOGINS" :key="chave" class="block text-xs">{{ nome }}
               <input v-model="form[chave]" type="text" autocomplete="off" :placeholder="chave === 'threema' ? 'ex. CDSA84BZ' : undefined" :class="CAMPO" :data-campo="chave" />
             </label>
@@ -386,12 +372,13 @@ const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPow
           <h3 :class="SECAO">Senha de acesso</h3>
           <p v-if="ehGerente" class="text-xs text-muted-foreground" data-senha-gerente>É um gerente do OpenBot e não entra por esta tela: a senha dele fica em Cadastros › Usuários › Tarefas › Gerentes do OpenBot.</p>
           <div v-else class="flex items-center gap-2">
-            <input v-bind="campoDeSenhaNova(senhaLonga)" :value="newPassword" type="text" autocomplete="new-password" aria-label="Senha de acesso" :placeholder="senhaLonga ? '8 letras ou mais' : '4 números'" class="h-8 min-w-0 flex-1 rounded border border-input bg-background px-2 text-sm sm:max-w-[14rem]" data-campo="senha" @input="newPassword = campoDaSenha($event, senhaLonga)" @keydown.enter.prevent="setPassword" />
-            <button type="button" class="btn btn-sm h-8 py-0" :disabled="settingPassword || !!faltaNaSenha(newPassword, senhaLonga)" data-acao="senha" @click="setPassword">
+            <input v-bind="CAMPO_DA_SENHA_NOVA" :value="newPassword" type="text" autocomplete="new-password" aria-label="Senha de acesso" :placeholder="SENHA_LETRAS_E_NUMEROS" class="h-8 min-w-0 flex-1 rounded border border-input bg-background px-2 text-sm sm:max-w-[14rem]" data-campo="senha" @input="newPassword = campoDaSenha($event)" @keydown.enter.prevent="setPassword" />
+            <button type="button" class="btn btn-sm h-8 py-0" :disabled="settingPassword || !!faltaNaSenha(newPassword)" data-acao="senha" @click="setPassword">
               {{ settingPassword ? 'Salvando…' : user.has_password ? 'Trocar senha' : 'Definir senha' }}
             </button>
           </div>
           <p v-if="passwordMsg" class="text-xs" role="status">{{ passwordMsg }}</p>
+          <p v-else-if="!ehGerente" class="text-xs text-muted-foreground" data-dica="senha">{{ DICA_DA_SENHA }}</p>
         </section>
       </div>
 

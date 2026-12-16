@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.config import get_settings
 from app.deps.auth import require_admin
@@ -333,15 +333,16 @@ async def test_so_conferir_nao_desabilita_ninguem(db, client, make_user, auth_as
 
 
 @pytest.mark.asyncio
-async def test_o_excluir_de_hoje_continua_igual(db, client, make_user, auth_as):
-    """O DELETE de hoje usa a mesma função: o próprio (409), o inexistente (404), o já
-    desabilitado (204 sem mexer) e o Imobilizado (409 com a lista; com ignorar, desabilita)."""
+async def test_o_delete_agora_apaga(db, client, make_user, auth_as):
+    """M-976 (16/12/2026): o DELETE deixou de desabilitar e APAGA (services/apagar_usuario); o
+    Desabilitar das marcadas continua aqui. O próprio (409), o inexistente (404) e o Imobilizado
+    (409 com o motivo, mesmo com o `ignorar_imobilizado` de antes); sem o item, sai do banco."""
     eu = await _admin(make_user, auth_as)
     t1 = await _teste(make_user, 1)
     r = await client.delete(f"/api/users/{eu.id}")
-    assert (r.status_code, r.json()["detail"]) == (409, {"code": "cannot_delete_self"})
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "cannot_delete_self")
     r = await client.delete(f"/api/users/{uuid.uuid4()}")
-    assert (r.status_code, r.json()["detail"]) == (404, {"code": "user_not_found"})
+    assert (r.status_code, r.json()["detail"]["code"]) == (404, "user_not_found")
     db.add(
         Imobilizado(
             numero="T574-9",
@@ -352,16 +353,17 @@ async def test_o_excluir_de_hoje_continua_igual(db, client, make_user, auth_as):
         )
     )
     await db.commit()
-    r = await client.delete(f"/api/users/{t1.id}")
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "responsavel_imobilizado"
-    assert _ativo((await _relidos(db, t1.id))[str(t1.id)])
-    r = await client.delete(f"/api/users/{t1.id}", params={"ignorar_imobilizado": "true"})
-    assert r.status_code == 204
-    u = (await _relidos(db, t1.id))[str(t1.id)]
-    assert u.disabled_at is not None and u.status == UserStatus.SUSPENDED
-    quando = u.disabled_at
+    for params in ({}, {"ignorar_imobilizado": "true"}):
+        r = await client.delete(f"/api/users/{t1.id}", params=params)
+        assert (r.status_code, r.json()["detail"]) == (
+            409,
+            {"code": "tem_dados", "mensagem": "Aparece em 1 item do Imobilizado."},
+        )
+        assert _ativo((await _relidos(db, t1.id))[str(t1.id)])
+    await db.execute(delete(Imobilizado).where(Imobilizado.numero == "T574-9"))
+    await db.commit()
     assert (await client.delete(f"/api/users/{t1.id}")).status_code == 204
-    assert (await _relidos(db, t1.id))[str(t1.id)].disabled_at == quando
+    assert await _relidos(db, t1.id) == {}
 
 
 def _logar(client, user) -> None:

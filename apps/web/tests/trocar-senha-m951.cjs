@@ -89,21 +89,28 @@ async function principal() {
     const { tela, pedidos, avisos } = await topo(harry)
     await abrirJanela(tela)
     assert.equal(tela.tem('[role=menu]'), false)
-    // Só a senha nova, com os números à vista (Eduardo, 16/12): sem a atual e sem repetir.
-    assert.equal(tela.um('[data-trocar-senha]').textContent.replace(/\s+/g, ' ').trim(), 'Trocar senhaNova senha (4 números) * Cancelar Salvar', 'sem frase de explicação')
+    // Só a senha nova, à vista (Eduardo, 16/12): sem a atual e sem repetir. Embaixo, a dica (M-978).
+    assert.equal(tela.um('[data-trocar-senha]').textContent.replace(/\s+/g, ' ').trim(), 'Trocar senhaNova senha (letras e números) * Mínimo de 2 letras e 2 números (ex.: ab12).Cancelar Salvar', 'só a dica')
+    assert.equal(tela.um('[data-campo=nova]').getAttribute('maxlength'), '128')
+    assert.equal(tela.um('[data-campo=nova]').hasAttribute('inputmode'), false, 'teclado com letras')
     assert.equal(tela.um('[data-trocar-senha] [data-icone=Save]') !== null, true, 'o disquete')
     assert.deepEqual([...window.document.querySelectorAll('[data-trocar-senha] [data-campo]')].map((c) => [c.dataset.campo, c.type]), [['nova', 'text']])
     assert.equal(window.document.activeElement, tela.um('[data-campo=nova]'))
     const salvar = tela.um('[data-acao=salvar]')
     assert.equal(salvar.disabled, true)
-    assert.equal(await tela.digitar('[data-campo=nova]', 'a4b8'), '48')
-    assert.equal(salvar.disabled, false)
-    await tela.enviar('[data-trocar-senha] form')
-    assert.deepEqual([erros(), pedidos], [{ nova: 'A senha tem 4 números.' }, []], 'incompleta: nem pergunta ao servidor')
-    await tela.digitar('[data-campo=nova]', '4828')
+    // Nada é tirado do que se digita (M-978): a regra fala embaixo do campo.
+    for (const fraca of ['4828', 'abcd', 'a123', 'ab1', 'ab 12']) {
+      assert.equal(await tela.digitar('[data-campo=nova]', fraca), fraca)
+      assert.equal(salvar.disabled, false)
+      await tela.enviar('[data-trocar-senha] form')
+      assert.deepEqual([erros(), pedidos], [{ nova: 'A senha precisa ter pelo menos 2 letras e 2 números (ex.: ab12).' }, []], 'fora da regra: nem pergunta ao servidor')
+      assert.equal(tela.tem('[data-dica=nova]'), false, 'o erro no lugar da dica')
+    }
+    await tela.digitar('[data-campo=nova]', 'ab12')
     assert.deepEqual(erros(), {})
+    assert.equal(tela.tem('[data-dica=nova]'), true)
     await tela.enviar('[data-trocar-senha] form')
-    assert.deepEqual(pedidos, [{ url: '/api/auth/senha', metodo: 'POST', body: { senha_nova: '4828' } }])
+    assert.deepEqual(pedidos, [{ url: '/api/auth/senha', metodo: 'POST', body: { senha_nova: 'ab12' } }])
     assert.deepEqual(avisos, ['Senha trocada.'])
     assert.equal(tela.tem('[data-trocar-senha]'), false)
     assert.equal(window.document.activeElement, tela.um('[data-conta-botao]'))
@@ -114,7 +121,7 @@ async function principal() {
     let soltar
     const { tela } = await topo(harry, { responder: () => new Promise((r) => { soltar = r }) })
     await abrirJanela(tela)
-    await tela.digitar('[data-campo=nova]', '4827')
+    await tela.digitar('[data-campo=nova]', 'pe4827')
     await tela.enviar('[data-trocar-senha] form')
     assert.deepEqual([tela.um('[data-campo=nova]').type, tela.um('[data-acao=salvar]').disabled], ['password', true])
     soltar(null)
@@ -125,19 +132,20 @@ async function principal() {
   // O erro do servidor embaixo do campo; a janela fica aberta e o digitado também.
   for (const [detail, status, esperado] of [
     [{ code: 'sem_senha', mensagem: 'Você ainda não tem senha. Peça uma a um administrador.' }, 422, { nova: 'Você ainda não tem senha. Peça uma a um administrador.' }],
-    [{ code: 'senha_4_digitos', mensagem: 'A senha tem 4 números.' }, 422, { nova: 'A senha tem 4 números.' }],
+    [{ code: 'senha_fraca', mensagem: 'A senha precisa ter pelo menos 2 letras e 2 números (ex.: ab12).' }, 422, { nova: 'A senha precisa ter pelo menos 2 letras e 2 números (ex.: ab12).' }],
+    [{ code: 'senha_obvia', mensagem: 'A senha não pode ser o seu nome.' }, 422, { nova: 'A senha não pode ser o seu nome.' }],
     [{ code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' }, 422, { nova: 'Senha fácil demais. Escolha outra.' }],
     [undefined, 502, { geral: 'Não consegui trocar a senha. Tente de novo.' }],
     [[{ type: 'missing', msg: 'Field required' }], 422, { geral: 'Não consegui trocar a senha. Tente de novo.' }],
   ]) {
     const { tela, avisos } = await topo(harry, { responder: () => { throw recusa(detail, status) } })
     await abrirJanela(tela)
-    await tela.digitar('[data-campo=nova]', '4827')
+    await tela.digitar('[data-campo=nova]', 'pe4827')
     await tela.enviar('[data-trocar-senha] form')
     assert.deepEqual([erros(), avisos], [esperado, []])
-    assert.deepEqual([tela.um('[data-campo=nova]').value, tela.um('[data-campo=nova]').type], ['4827', 'text'])
+    assert.deepEqual([tela.um('[data-campo=nova]').value, tela.um('[data-campo=nova]').type], ['pe4827', 'text'])
     assert.equal(tela.um('[data-acao=salvar]').disabled, false, 'dá para tentar de novo')
-    await tela.digitar('[data-campo=nova]', '7392')
+    await tela.digitar('[data-campo=nova]', 'sol7392')
     assert.deepEqual(erros(), {}, 'mexer no campo limpa o erro')
     tela.desmontar()
   }
@@ -153,7 +161,7 @@ async function principal() {
     for (const fechar of jeitos) {
       await abrirJanela(tela)
       assert.equal(tela.um('[data-campo=nova]').value, '')
-      await tela.digitar('[data-campo=nova]', '4827')
+      await tela.digitar('[data-campo=nova]', 'pe4827')
       await fechar()
       assert.equal(tela.tem('[data-trocar-senha]'), false)
     }
@@ -180,11 +188,11 @@ async function principal() {
   {
     let erro = { code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' }
     const t = await telinha({ ...harry, pedir_senha_nova: true }, { responder: () => { if (erro) throw recusa(erro); return null } })
-    // Só a senha nova, uma vez, com os números à vista (Eduardo, 16/12).
+    // Só a senha nova, uma vez, à vista (Eduardo, 16/12).
     assert.deepEqual([...window.document.querySelectorAll('[data-trocar-senha] [data-campo]')].map((c) => [c.dataset.campo, c.type]), [['nova', 'text']])
     assert.equal(window.document.activeElement, t.tela.um('[data-campo=nova]'))
     assert.equal(t.tela.um('h2').textContent, 'Escolha sua senha nova')
-    assert.equal(t.tela.um('[data-aviso]').textContent.trim(), 'Agora a senha do DaVinci tem 4 números. Seu usuário continua o mesmo: harry potter.')
+    assert.equal(t.tela.um('[data-aviso]').textContent.trim(), 'Agora a senha do DaVinci tem letras e números. Seu usuário continua o mesmo: harry potter.')
     assert.doesNotMatch(window.document.body.innerHTML, /segredo/, 'nunca o e-mail')
     assert.deepEqual([...window.document.querySelectorAll('button')].map((b) => b.textContent.trim()), ['Sair', 'Salvar'], 'sem X, sem Cancelar e sem Agora não')
     // Não some sem trocar: nem Esc, nem clicar fora.
@@ -193,14 +201,14 @@ async function principal() {
     assert.equal(t.fechou(), 0)
     await t.tela.digitar('[data-campo=nova]', '48')
     await t.tela.enviar()
-    assert.equal(t.pedidos.length, 0, 'faltam números: nem pede')
+    assert.equal(t.pedidos.length, 0, 'faltam letras: nem pede')
     assert.deepEqual(Object.keys(erros()), ['nova'])
-    await t.tela.digitar('[data-campo=nova]', '4827')
+    await t.tela.digitar('[data-campo=nova]', 'pe4827')
     await t.tela.enviar()
     assert.deepEqual([erros(), t.fechou(), t.auth.user.pedir_senha_nova], [{ nova: 'Senha fácil demais. Escolha outra.' }, 0, true])
     erro = null
     await t.tela.enviar()
-    assert.deepEqual(t.pedidos.at(-1), { url: '/api/auth/senha', metodo: 'POST', body: { senha_nova: '4827' } })
+    assert.deepEqual(t.pedidos.at(-1), { url: '/api/auth/senha', metodo: 'POST', body: { senha_nova: 'pe4827' } })
     assert.deepEqual([t.fechou(), t.auth.user.pedir_senha_nova, t.avisos], [1, false, ['Senha trocada.']])
     assert.ok(window.localStorage.getItem('davinci:senha-trocada'), 'avisa as outras abas')
     t.tela.desmontar()
@@ -235,11 +243,14 @@ async function principal() {
     await esperar()
     assert.equal(t.pedidos.length, 5, 'fechada, não pergunta mais')
   }
-  // O administrador pode deixar para depois.
+  // M-978: o administrador também troca, sem "Agora não" (até 16/12 ele podia deixar para depois).
   {
     const t = await telinha({ ...harry, role: 'admin', pedir_senha_nova: true })
-    await t.tela.clicar('[data-acao=agora-nao]')
-    assert.deepEqual([t.fechou(), t.auth.user.pedir_senha_nova, t.pedidos], [1, true, []])
+    assert.deepEqual([...window.document.querySelectorAll('button')].map((b) => b.textContent.trim()), ['Sair', 'Salvar'])
+    assert.equal(t.tela.tem('[data-acao=agora-nao]'), false)
+    await t.tela.tecla(t.tela.um('[data-campo=nova]'), 'Escape')
+    await t.tela.clicar('[data-trocar-senha]')
+    assert.deepEqual([t.fechou(), t.auth.user.pedir_senha_nova, t.pedidos], [0, true, []])
     t.tela.desmontar()
   }
   // Quem a abre é o layout, e o resto da página fica parado atrás dela.

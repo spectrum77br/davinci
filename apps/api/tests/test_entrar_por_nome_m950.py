@@ -160,13 +160,13 @@ async def chefe(client, db):
 
 
 async def test_incluir_so_com_nome_e_senha(client, db, chefe):
-    r = await client.post("/api/users", json={"name": "  maria   joana ", "password": "4827"})
+    r = await client.post("/api/users", json={"name": "  maria   joana ", "password": "pe4827"})
     assert r.status_code == 201, r.text
     u = r.json()
     assert (u["name"], u["email"], u["open_id"]) == ("maria joana", None, f"usuario:{u['id']}")
     assert (u["role"], u["status"], u["has_password"]) == ("user", "pending", True)
     # Outra pessoa sem e-mail cabe (o único de hoje aceita vários NULL) e '' nunca é gravado.
-    r = await client.post("/api/users", json={"name": "jose", "password": "4827", "email": " "})
+    r = await client.post("/api/users", json={"name": "jose", "password": "pe4827", "email": " "})
     assert r.status_code == 201, r.text
     assert await db.scalar(text("SELECT count(*) FROM users WHERE email IS NULL")) == 2
     assert await db.scalar(text("SELECT count(*) FROM users WHERE btrim(email) = ''")) == 0
@@ -182,7 +182,7 @@ async def test_incluir_so_com_nome_e_senha(client, db, chefe):
     }
     assert (await client.get("/api/users", params={"q": "maria"})).json()["total"] == 1
     assert (await client.get(f"/api/users/{u['id']}")).json()["email"] is None
-    r = await entrar(client, {"nome": "Maria Joana", "senha": "4827"})
+    r = await entrar(client, {"nome": "Maria Joana", "senha": "pe4827"})
     assert (r.status_code, r.json()["user"]["email"]) == (200, None)
     eu = (await client.get("/api/auth/me")).json()
     assert (eu["id"], eu["email"], eu["role"], eu["erp"]) == (u["id"], None, "user", False)
@@ -207,7 +207,7 @@ async def test_nome_vazio_e_recusado(client, db, chefe):
     alvo = await pessoa(db, "fulano")
     for nome in (None, "", "   ", " "):
         for r in (
-            await client.post("/api/users", json={"name": nome, "password": "4827"}),
+            await client.post("/api/users", json={"name": nome, "password": "pe4827"}),
             await client.patch(f"/api/users/{alvo.id}", json={"name": nome}),
         ):
             assert (r.status_code, r.json()["detail"]) == (422, OBRIGATORIO)
@@ -223,7 +223,7 @@ async def test_nome_repetido_e_recusado(client, db, chefe):
     await pessoa(db, "joão suspenso", status=UserStatus.SUSPENDED)
     for nome in ("CHEFE", " chefe ", "JOÃO  suspenso", "joão suspenso"):
         for r in (
-            await client.post("/api/users", json={"name": nome, "password": "4827"}),
+            await client.post("/api/users", json={"name": nome, "password": "pe4827"}),
             await client.patch(f"/api/users/{alvo.id}", json={"name": nome}),
         ):
             assert (r.status_code, r.json()["detail"]) == (409, REPETIDO), nome
@@ -238,7 +238,7 @@ async def test_nome_de_quem_esta_desabilitado_diz_isso(client, db, chefe):
     u = await pessoa(db, "cairo")
     u.status, u.disabled_at = UserStatus.SUSPENDED, datetime.now(UTC)
     await db.commit()
-    r = await client.post("/api/users", json={"name": " Cairo ", "password": "4827"})
+    r = await client.post("/api/users", json={"name": " Cairo ", "password": "pe4827"})
     assert (r.status_code, r.json()["detail"]) == (
         409,
         {
@@ -251,7 +251,7 @@ async def test_nome_de_quem_esta_desabilitado_diz_isso(client, db, chefe):
 async def test_nome_comprido_demais_nao_e_erro_do_servidor(client, db, chefe):
     u = await pessoa(db, "beltrana")
     for n, incluir, editar in ((255, 201, 200), (256, 422, 422)):
-        r = await client.post("/api/users", json={"name": "a" * n, "password": "4827"})
+        r = await client.post("/api/users", json={"name": "a" * n, "password": "pe4827"})
         assert r.status_code == incluir, r.text
         r = await client.patch(f"/api/users/{u.id}", json={"name": "b" * n})
         assert r.status_code == editar, r.text
@@ -264,7 +264,7 @@ async def test_dois_administradores_com_o_mesmo_nome_ao_mesmo_tempo(client, db, 
         return nome_usuario.arrumar(nome)
 
     monkeypatch.setattr(nome_usuario, "conferir", nao_viu)
-    corpo = {"name": "maria", "password": "4827"}
+    corpo = {"name": "maria", "password": "pe4827"}
     rs = await asyncio.gather(*(client.post("/api/users", json=corpo) for _ in range(2)))
     assert sorted(r.status_code for r in rs) == [201, 409]
     alvo = await pessoa(db, "fulano")
@@ -275,7 +275,7 @@ async def test_dois_administradores_com_o_mesmo_nome_ao_mesmo_tempo(client, db, 
 
 async def test_editar_sem_email_no_corpo_nao_mexe_nele(client, db, chefe):
     com = await pessoa(db, "fulano", email="fulano@davinci-test.com")
-    r = await client.post("/api/users", json={"name": "maria", "password": "4827"})
+    r = await client.post("/api/users", json={"name": "maria", "password": "pe4827"})
     sem = r.json()
     for u, email, open_id in (
         (str(com.id), "fulano@davinci-test.com", "email:fulano@davinci-test.com"),

@@ -398,7 +398,6 @@ async def test_revenue_viewer_sees_types_without_store_permission_but_cannot_fil
     await _seed_revenue(db, stores)
     viewer = await make_user(permissions=REVENUE_PERMISSION)
     viewer.sales_teams = teams
-    viewer.commercial_team = 1
     await db.commit()
     auth_as(viewer)
     assert (await client.get("/api/pricing/store-info")).status_code == 403

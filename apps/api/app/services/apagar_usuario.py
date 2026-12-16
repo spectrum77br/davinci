@@ -1,0 +1,300 @@
+"""Apagar o usuário do banco (M-976, 16/12/2026).
+
+Pedido do dono: "excluir os usuários inativos, quando excluir o usuário, exclua do banco de dados do
+DaVinci". A lixeira de Cadastros › Usuários (POST /api/users/excluir-varios) e o DELETE
+/api/users/{id} APAGAM a pessoa; antes, para cada uma, o servidor confere e RECUSA com o motivo, sem
+apagar nada:
+
+- o próprio usuário, administrador (o último administrador inclusive), o usuário do sistema
+  (`system:`) e o gerente do OpenBot (`gerente:`);
+- quem tem linha numa tabela que SEGURA a pessoa. As chaves para `users.id` são lidas no próprio
+  banco (pg_constraint, como a migration 0670), não de uma lista fixa:
+  - RESTRICT ou sem ON DELETE (o Postgres não deixaria apagar): tarefas, garantias, Imobilizado,
+    caixa de e-mail e fila de saída. Todas as linhas, não só os itens ativos;
+  - CASCADE de dado do negócio (sumiria junto): produtos, contas, integrações, anúncios, Tabela de
+    Preços, auditorias, conferências, sincronizações… Tudo que é CASCADE e não está em `LEVA_JUNTO`.
+
+O que é só da pessoa vai junto (`LEVA_JUNTO`: grupos, preferências, trava da senha, acessos ao
+Histórico, conector do Claude, rascunhos e pastas do e-mail, Threema, alertas, aprovador de
+mudanças, prévias do Organizar, lojas do Atendimento); chave SET NULL vira NULL; o Histórico
+continua com o `ator_nome`. Ela também sai dos leitores das caixas de e-mail (uma lista em JSON,
+sem chave). Depois de apagada, o nome fica livre.
+
+Diferença da 0670: lá `background_jobs`, `oauth_states` e `pricing_push_idempotency` iam junto; aqui
+SEGURAM, como pede o texto da M-976 (estão na lista do negócio).
+"""
+
+# ruff: noqa: S608 — SQL montado só com nomes lidos do pg_constraint (entre aspas, quote_ident)
+from __future__ import annotations
+
+from dataclasses import dataclass
+from uuid import UUID
+
+import structlog
+from fastapi import HTTPException, status
+from sqlalchemy import delete, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import MailMailboxSettings, User, UserRole
+from app.models.user import LOGIN_DE_GERENTE
+
+logger = structlog.get_logger()
+
+# As tabelas CASCADE em que a linha da pessoa sai junto com ela: são dela, não do negócio.
+LEVA_JUNTO: frozenset[str] = frozenset(
+    {
+        "acesso_grupo_membros",
+        "alerta_leituras",
+        "alerts",
+        "atendimento_lojas_pessoa",
+        "claude_conectores",
+        "historico_acesso",
+        "mail_drafts",
+        "mail_leitor_pastas",
+        "organizar_previas",
+        "senha_travas",
+        "sistema_mudanca_aprovador",
+        # Não está no texto do Harry: é a regra de auto-aprovação pedida pela pessoa (dela).
+        "sistema_mudanca_auto_aprovacao",
+        "threema_envio_destinatario",
+        "threema_grupo_membro",
+        "user_settings",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Grupo:
+    """Como o motivo conta as linhas de uma ou mais tabelas: `frase` com {n} e o substantivo;
+    `distinto` = tabela → a coluna que identifica a coisa (a garantia em 3 tabelas conta 1)."""
+
+    frase: str
+    singular: str
+    plural: str
+    distinto: dict[str, str] | None = None
+    negocio: bool = False
+
+
+GRUPOS: dict[str, Grupo] = {
+    "tarefas": Grupo("responde por {n}", "tarefa", "tarefas"),
+    "garantia": Grupo(
+        "aparece em {n}",
+        "garantia",
+        "garantias",
+        {"garantias": "id", "garantia_atendimentos": "garantia_id", "garantia_log": "garantia_id"},
+    ),
+    "imobilizado": Grupo(
+        "aparece em {n} do Imobilizado",
+        "item",
+        "itens",
+        {"imobilizado": "id", "imobilizado_historico": "imobilizado_id"},
+    ),
+    "mail_mailboxes": Grupo("é dono de {n}", "caixa de e-mail", "caixas de e-mail"),
+    "mail_outbox": Grupo("tem {n} na fila de saída", "e-mail", "e-mails"),
+    # O que é do negócio: "tem em nome dele: 12 produtos, 1 conta".
+    "products": Grupo("{n}", "produto", "produtos", negocio=True),
+    "store_info": Grupo("{n}", "conta", "contas", negocio=True),
+    "integrations": Grupo("{n}", "integração", "integrações", negocio=True),
+    "listings": Grupo("{n}", "anúncio", "anúncios", negocio=True),
+    "listing_requests": Grupo("{n}", "pedido de anúncio", "pedidos de anúncio", negocio=True),
+    "product_links": Grupo("{n}", "vínculo de produto", "vínculos de produto", negocio=True),
+    "pricing_accounts": Grupo(
+        "{n}", "conta da Tabela de Preços", "contas da Tabela de Preços", negocio=True
+    ),
+    "pricing_products": Grupo(
+        "{n}", "produto da Tabela de Preços", "produtos da Tabela de Preços", negocio=True
+    ),
+    "pricing_overrides": Grupo("{n}", "ajuste de preço", "ajustes de preço", negocio=True),
+    "pricing_push_idempotency": Grupo("{n}", "envio de preço", "envios de preço", negocio=True),
+    "segments": Grupo("{n}", "segmento", "segmentos", negocio=True),
+    "stock_checks": Grupo(
+        "{n}", "conferência de estoque", "conferências de estoque", negocio=True
+    ),
+    "auditoria": Grupo("{n}", "registro de auditoria", "registros de auditoria", negocio=True),
+    "sync_logs": Grupo(
+        "{n}", "registro de sincronização", "registros de sincronização", negocio=True
+    ),
+    "background_jobs": Grupo(
+        "{n}", "tarefa em segundo plano", "tarefas em segundo plano", negocio=True
+    ),
+    "oauth_states": Grupo(
+        "{n}", "autorização em andamento", "autorizações em andamento", negocio=True
+    ),
+}
+# A tabela → o grupo dela (sem entrada: o grupo é a própria tabela).
+GRUPO_DA_TABELA: dict[str, str] = {
+    "garantias": "garantia",
+    "garantia_atendimentos": "garantia",
+    "garantia_log": "garantia",
+    "imobilizado": "imobilizado",
+    "imobilizado_historico": "imobilizado",
+    "audit_dismissed_skus": "auditoria",
+    "audit_findings": "auditoria",
+    "audit_runs": "auditoria",
+    "audit_uploads": "auditoria",
+}
+
+MSG_PROPRIO = "É o seu usuário: não dá para excluir o próprio."
+MSG_NAO_ENCONTRADO = "Usuário não encontrado (já saiu da lista?)."
+MSG_ADMIN = "É administrador: não sai."
+MSG_SISTEMA = "É usuário do sistema: não sai."
+MSG_GERENTE = "É um gerente do OpenBot (a IA): não sai por aqui."
+MSG_MUDOU = "Ganhou dados novos agora há pouco: confira de novo."
+PODE = "pode excluir"
+
+
+def _n(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def _recusa(code: str, mensagem: str, http: int = status.HTTP_409_CONFLICT) -> HTTPException:
+    return HTTPException(http, detail={"code": code, "mensagem": mensagem})
+
+
+@dataclass(frozen=True)
+class Chave:
+    tabela: str
+    onde: str  # "schema"."tabela", já entre aspas
+    col: str  # a coluna, já entre aspas
+    regra: str  # a (NO ACTION), r (RESTRICT), c (CASCADE), n (SET NULL), d (SET DEFAULT)
+
+
+async def chaves(session: AsyncSession) -> list[Chave]:
+    """Toda chave estrangeira para `users.id`. A tabela partida em meses entra uma vez (a de
+    cima)."""
+    tabela = User.__table__
+    linhas = await session.execute(
+        text(
+            "SELECT t.relname AS tabela, c.confdeltype::text AS regra,"
+            " quote_ident(n.nspname) || '.' || quote_ident(t.relname) AS onde,"
+            " quote_ident(a.attname) AS col"
+            " FROM pg_constraint c"
+            " JOIN pg_class t ON t.oid = c.conrelid"
+            " JOIN pg_namespace n ON n.oid = t.relnamespace"
+            " CROSS JOIN LATERAL unnest(c.conkey, c.confkey) AS k(de, para)"
+            " JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.de"
+            " JOIN pg_attribute d ON d.attrelid = c.confrelid AND d.attnum = k.para"
+            " WHERE c.contype = 'f' AND c.conparentid = 0 AND d.attname = 'id'"
+            " AND c.confrelid = to_regclass(:users) ORDER BY 1, 4"
+        ),
+        {"users": f'"{tabela.schema}".{tabela.name}' if tabela.schema else tabela.name},
+    )
+    return [Chave(x.tabela, x.onde, x.col, x.regra) for x in linhas]
+
+
+def segura(ch: Chave) -> bool:
+    """A linha nesta chave segura a pessoa? RESTRICT, NO ACTION e SET DEFAULT sim; CASCADE só fora
+    de `LEVA_JUNTO`; SET NULL não."""
+    return ch.regra in ("a", "r", "d") or (ch.regra == "c" and ch.tabela not in LEVA_JUNTO)
+
+
+async def _contar_grupo(
+    session: AsyncSession, grupo: Grupo, tabelas: dict[str, list[Chave]], user_id: UUID
+) -> int:
+    partes = []
+    for nome, cs in tabelas.items():
+        onde = cs[0].onde
+        cond = " OR ".join(f"{c.col} = :id" for c in cs)
+        if grupo.distinto and nome in grupo.distinto:
+            partes.append(f'SELECT "{grupo.distinto[nome]}"::text AS x FROM {onde} WHERE {cond}')
+        else:
+            # tableoid: a tabela partida em meses repete o ctid entre as partes.
+            partes.append(f"SELECT tableoid::text || ctid::text AS x FROM {onde} WHERE {cond}")
+    sql = f"SELECT count(DISTINCT x) FROM ({' UNION ALL '.join(partes)}) s"
+    return int((await session.execute(text(sql), {"id": user_id})).scalar_one())
+
+
+async def o_que_segura(session: AsyncSession, user_id: UUID) -> str | None:
+    """O motivo de a pessoa ficar ("Responde por 3 tarefas; tem em nome dele: 12 produtos."), ou
+    None se nada segura. Só lê."""
+    por_grupo: dict[str, dict[str, list[Chave]]] = {}
+    for ch in await chaves(session):
+        if segura(ch):
+            g = GRUPO_DA_TABELA.get(ch.tabela, ch.tabela)
+            por_grupo.setdefault(g, {}).setdefault(ch.tabela, []).append(ch)
+    partes: list[str] = []
+    negocio: list[str] = []
+    # Os conhecidos na ordem de GRUPOS; os outros (tabela nova), pelo nome.
+    ordem = [g for g in GRUPOS if g in por_grupo] + sorted(set(por_grupo) - set(GRUPOS))
+    for g in ordem:
+        grupo = GRUPOS.get(g) or Grupo("{n}", f"linha em {g}", f"linhas em {g}", negocio=True)
+        n = await _contar_grupo(session, grupo, por_grupo[g], user_id)
+        if not n:
+            continue
+        texto = grupo.frase.format(n=_n(n, grupo.singular, grupo.plural))
+        (negocio if grupo.negocio else partes).append(texto)
+    if negocio:
+        partes.append("tem em nome dele: " + ", ".join(negocio))
+    if not partes:
+        return None
+    motivo = "; ".join(partes)
+    return motivo[0].upper() + motivo[1:] + "."
+
+
+async def conferir(session: AsyncSession, admin_id: UUID, u: User | None) -> None:
+    """Levanta a recusa (409/404, com a frase) se a pessoa não pode sair. Só lê."""
+    if u is None:
+        raise _recusa("user_not_found", MSG_NAO_ENCONTRADO, status.HTTP_404_NOT_FOUND)
+    if u.id == admin_id:
+        raise _recusa("cannot_delete_self", MSG_PROPRIO)
+    open_id = u.open_id or ""
+    if open_id.startswith("system:"):
+        raise _recusa("usuario_do_sistema", MSG_SISTEMA)
+    if open_id.startswith(LOGIN_DE_GERENTE):
+        raise _recusa("gerente_openbot", MSG_GERENTE)
+    if u.role == UserRole.ADMIN:
+        raise _recusa("administrador", MSG_ADMIN)
+    if motivo := await o_que_segura(session, u.id):
+        raise _recusa("tem_dados", motivo)
+
+
+async def previa(session: AsyncSession, admin_id: UUID, user_id: UUID) -> str:
+    """O "pode excluir", ou a recusa (como `conferir`). Só lê."""
+    u = await session.get(User, user_id)
+    await conferir(session, admin_id, u)
+    return PODE
+
+
+async def apagar(session: AsyncSession, admin_id: UUID, user_id: UUID) -> str:
+    """Confere de novo com a linha da pessoa trancada (ninguém passa a apontar para ela enquanto
+    isso) e apaga. Devolve o nome (para o log). Não faz commit."""
+    u = (
+        await session.execute(
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    await conferir(session, admin_id, u)
+    nome = (u.name or "").strip() or "—"
+    # Sai dos leitores das caixas de e-mail (JSON, sem chave estrangeira).
+    await session.execute(
+        text(
+            f"UPDATE {_tabela(MailMailboxSettings)} SET leitores = coalesce(("
+            "SELECT jsonb_agg(e.valor ORDER BY e.i)"
+            " FROM jsonb_array_elements(leitores) WITH ORDINALITY AS e(valor, i)"
+            " WHERE e.valor <> to_jsonb(CAST(:id AS text))), '[]'::jsonb)"
+            " WHERE leitores @> jsonb_build_array(CAST(:id AS text))"
+        ),
+        {"id": str(user_id)},
+    )
+    try:
+        async with session.begin_nested():
+            await session.execute(
+                delete(User)
+                .where(User.id == user_id)
+                .execution_options(synchronize_session=False)
+            )
+    except IntegrityError as e:
+        # Alguém gravou uma linha que segura a pessoa entre a conferência e o DELETE.
+        logger.warning("usuario_nao_apagado", user_id=str(user_id), erro=str(e.orig)[:200])
+        raise _recusa("tem_dados", MSG_MUDOU) from None
+    session.expunge(u)
+    return nome
+
+
+def _tabela(model: type) -> str:
+    t = model.__table__
+    return f'"{t.schema}"."{t.name}"' if t.schema else f'"{t.name}"'

@@ -3,8 +3,9 @@
 Cenário (o EXEMPLO da M-218): Celular com as 5 contas Amazon atlas, kia, nexus, vortan e VR
 (kia e vortan na equipe 1; atlas, nexus e VR na equipe 2), uma Shopee (mega, equipe 1), o par
 Clássico/Premium do ML (forpaper, com a coluna de catálogo) e uma Amazon de loja arquivada;
-Eletro com uma Amazon. Usuários com Threema por commercial_team: heisenberg (admin) e londres
-na equipe 1, israel na 2, marrocos na 3; mais um ativo sem Threema e um suspenso com Threema.
+Eletro com uma Amazon. Usuários com Threema pelas Equipes do bloco Contas (`sales_teams`, M-977):
+heisenberg (admin) e londres na equipe 1, israel na 2, marrocos na 3; mais um ativo sem Threema e
+um suspenso com Threema.
 """
 
 from __future__ import annotations
@@ -58,7 +59,11 @@ def _pessoa(
     vendas: list[int] | None = None,
     permissions: dict | None = None,
 ) -> User:
+    """`comercial` (1, 2, 3): a equipe que recebe a Cobrança. Desde a M-977 (16/12/2026) é a das
+    Equipes do bloco Contas (`sales_teams`: 101, 102, 103); sem `vendas`, vira o código dela."""
     tag = uuid.uuid4().hex[:6]
+    if vendas is None and comercial is not None:
+        vendas = [comercial + 100]
     return User(
         open_id=f"email:{nome.replace(' ', '')}-{tag}@davinci-test.com",
         email=f"{nome.replace(' ', '')}-{tag}@davinci-test.com",
@@ -66,7 +71,6 @@ def _pessoa(
         role=role,
         status=status,
         threema=threema,
-        commercial_team=comercial,
         sales_teams=vendas,
         permissions=permissions or {},
     )
@@ -85,7 +89,8 @@ async def cenario(db: AsyncSession) -> dict[str, Any]:
     marrocos = _pessoa(
         "marrocos", threema="MARROC01", comercial=3, vendas=[103], permissions=perms_tela
     )
-    sem_threema = _pessoa("paris", comercial=2, permissions=perms_tela)
+    # Sem Threema e sem equipe no bloco Contas (até a M-977 tinha a Equipe única 2).
+    sem_threema = _pessoa("paris", permissions=perms_tela)
     suspenso = _pessoa("antigo", status=UserStatus.SUSPENDED, threema="ANTIGO01", comercial=1)
     so_tabela = _pessoa("so tabela", vendas=[101], permissions={"tabela_precos": VER})
     db.add_all([admin, londres, israel, marrocos, sem_threema, suspenso, so_tabela])
@@ -563,16 +568,15 @@ async def test_rodape_da_cobranca_com_o_nome_do_cadastro(
         {"equipe": 2, "nome": "Israel", "nomes": ["israel"]},
         {"equipe": 3, "nome": "Equipe 3", "nomes": ["marrocos"]},
     ]
-    # Número que não está no cadastro: sem nome (a tela escreve "—"), nunca "Equipe 9".
+    # M-977: código que não é equipe do cadastro (109, ou os soltos 201 e 10001) não recebe.
     fora = User(
         open_id="email:nove@davinci-test.com",
         email="nove@davinci-test.com",
         name="nove",
-        commercial_team=9,
+        sales_teams=[109, 201, 10001],
         threema="ABCD1234",
     )
-    (item,) = svc.equipes_da_cobranca([fora])
-    assert item.model_dump() == {"equipe": 9, "nome": None, "nomes": ["nove"]}
+    assert svc.equipes_da_cobranca([fora]) == []
 
 
 @pytest.mark.asyncio
@@ -1628,3 +1632,25 @@ async def test_m501_linha_do_resumo_grava_o_centro_da_conta(db: AsyncSession, ce
         erro=True,
     )
     assert sem.segment_id == c["celular"].id
+
+
+def test_m977_a_cobranca_vai_pelas_equipes_do_bloco_contas():
+    """M-977 (16/12/2026): a Equipe única saiu; a Cobrança "Equipe das contas" vai pelas Equipes do
+    bloco Contas (`sales_teams`). Quem tem as três recebe a parte das três (cairo sa e thatcher na
+    produção); sem equipe, ou só com código solto, não recebe; o código repetido não manda duas."""
+
+    def gente(nome: str, codigos: list[int] | None) -> User:
+        return User(open_id=f"email:{nome}@davinci-test.com", name=nome, sales_teams=codigos)
+
+    tres = gente("cairo sa", [101, 102, 103])
+    israel = gente("israel", [102])
+    solto = gente("solto", [201, 10001])
+    sem = gente("sem equipe", None)
+    repetido = gente("repetido", [103, 103])
+    por_equipe = svc.usuarios_por_equipe([tres, israel, solto, sem, repetido])
+    assert {n: [u.name for u in lista] for n, lista in por_equipe.items()} == {
+        1: ["cairo sa"],
+        2: ["cairo sa", "israel"],
+        3: ["cairo sa", "repetido"],
+    }
+    assert list(por_equipe) == [1, 2, 3]

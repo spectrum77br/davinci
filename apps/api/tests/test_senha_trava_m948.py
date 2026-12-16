@@ -1,4 +1,5 @@
-"""M-948 (15/12/2026): a senha de 4 números, a recusa das fáceis e a trava por pessoa.
+"""M-948 (15/12/2026): a trava por pessoa. A regra da senha nova saiu daqui: é a de letras e
+números da M-978 (test_senha_letras_e_numeros_m978).
 
 Aqui o login é de verdade (cookie, banco, bcrypt): nada de `auth_as`. O Redis é de mentira."""
 
@@ -79,76 +80,29 @@ def _sem_limite_por_hora(redis):
 
 
 # --------------------------------------------------------------------------- a senha nova
-
-FACEIS = [str(n) * 4 for n in range(10)] + (
-    "0123 1234 2345 3456 4567 5678 6789 9876 8765 7654 6543 5432 4321 3210".split()
-)
+# A regra é a da M-978 (letras e números): os testes dela estão em test_senha_letras_e_numeros_m978.
 
 
-def test_as_faceis_sao_as_24_do_pedido():
-    assert sorted(senha_trava.SENHAS_OBVIAS) == sorted(FACEIS)
-    assert len(FACEIS) == 24
-
-
-@pytest.mark.parametrize(
-    "senha",
-    ["", "482", "48271", "48a7", " 4827", "4827 ", "4827\n", "senha-de-hoje", "４８２７", "٤٨٢٧"],
-)
-async def test_senha_nova_tem_4_numeros(client, db, auth_as, senha):
-    chefe = await pessoa(db, "chefe", role=UserRole.ADMIN)
-    alvo = await pessoa(db, "fulano")
-    antes = alvo.password_hash
-    auth_as(chefe)
-    for r in (
-        await client.post(f"/api/users/{alvo.id}/password", json={"password": senha}),
-        await client.post(
-            "/api/users", json={"email": "n@davinci-test.com", "name": "novo", "password": senha}
-        ),
-    ):
-        assert r.status_code == 422, r.text
-        assert r.json()["detail"] == {
-            "code": "senha_4_digitos",
-            "mensagem": "A senha tem 4 números.",
-        }
-    await db.refresh(alvo)
-    assert alvo.password_hash == antes
-
-
-async def test_senha_facil_e_recusada(client, db, auth_as):
-    chefe = await pessoa(db, "chefe", role=UserRole.ADMIN)
-    auth_as(chefe)
-    for senha in FACEIS:
-        r = await client.post(f"/api/users/{chefe.id}/password", json={"password": senha})
-        assert r.status_code == 422, senha
-        assert r.json()["detail"] == {
-            "code": "senha_obvia",
-            "mensagem": "Senha fácil demais. Escolha outra.",
-        }
-    r = await client.post(
-        "/api/users", json={"email": "n@davinci-test.com", "name": "novo", "password": "1234"}
-    )
-    assert r.json()["detail"]["code"] == "senha_obvia"
-
-
-async def test_a_senha_de_4_numeros_entra_e_o_hash_continua_bcrypt(client, db, auth_as, redis):
+async def test_a_senha_nova_entra_e_o_hash_continua_bcrypt(client, db, auth_as, redis):
     chefe = await pessoa(db, "chefe", role=UserRole.ADMIN)
     alvo = await pessoa(db, "fulano")
     auth_as(chefe)
-    r = await client.post(f"/api/users/{alvo.id}/password", json={"password": "0417"})
+    r = await client.post(f"/api/users/{alvo.id}/password", json={"password": "Lua0417"})
     assert r.status_code == 204, r.text
     auth_as(None)
     await db.refresh(alvo)
-    assert alvo.password_hash.startswith("$2b$12$") and verify_password("0417", alvo.password_hash)
-    assert (await entrar(client, alvo.email, "0417")).status_code == 200
+    assert alvo.password_hash.startswith("$2b$12$")
+    assert verify_password("Lua0417", alvo.password_hash)
+    assert (await entrar(client, alvo.email, "Lua0417")).status_code == 200
     assert (await entrar(client, alvo.email, HOJE)).status_code == 401  # a de antes saiu
-    assert (await entrar(client, alvo.email, "417")).status_code == 401  # o zero conta
+    assert (await entrar(client, alvo.email, "lua0417")).status_code == 401  # maiúscula conta
 
 
 async def test_um_administrador_continua_sem_trocar_a_senha_de_outro(client, db, auth_as):
     um = await pessoa(db, "um", role=UserRole.ADMIN)
     outro = await pessoa(db, "outro", role=UserRole.ADMIN)
     auth_as(um)
-    r = await client.post(f"/api/users/{outro.id}/password", json={"password": "4827"})
+    r = await client.post(f"/api/users/{outro.id}/password", json={"password": "pe4827"})
     assert (r.status_code, r.json()["detail"]["code"]) == (403, "cannot_set_admin_password")
 
 
@@ -262,11 +216,11 @@ async def test_senha_nova_do_administrador_destrava_e_zera_tudo(client, db, redi
     assert (await trava_de(db, u)).travado_em is not None
 
     assert (await entrar(client, chefe.email, HOJE)).status_code == 200
-    r = await client.post(f"/api/users/{u.id}/password", json={"password": "4827"})
+    r = await client.post(f"/api/users/{u.id}/password", json={"password": "pe4827"})
     assert r.status_code == 204, r.text
     t = await trava_de(db, u)
     assert (t.travado_em, t.bloqueado_ate, t.erros_seguidos, t.erros_em) == (None, None, 0, [])
-    assert (await entrar(client, u.email, "4827")).status_code == 200
+    assert (await entrar(client, u.email, "pe4827")).status_code == 200
 
 
 async def test_errar_o_nome_do_gerentao_nao_trava_nem_avisa(client, db, relogio):
@@ -275,7 +229,7 @@ async def test_errar_o_nome_do_gerentao_nao_trava_nem_avisa(client, db, relogio)
     g.open_id, g.password_hash = f"gerente:{g.id}", None
     await db.commit()
     for _ in range(5):
-        r = await entrar(client, "gerentão", "4827")
+        r = await entrar(client, "gerentão", "pe4827")
     assert r.status_code == 429
     assert (await db.scalars(select(SenhaTrava))).all() == []
 
@@ -297,9 +251,9 @@ async def test_senha_nova_zera_tambem_o_limite_por_hora(client, db, redis, relog
         assert (await entrar(client, quem.email, HOJE)).status_code == 429
 
     assert (await entrar(client, chefe.email, HOJE)).status_code == 200
-    r = await client.post(f"/api/users/{u.id}/password", json={"password": "4827"})
+    r = await client.post(f"/api/users/{u.id}/password", json={"password": "pe4827"})
     assert r.status_code == 204, r.text
-    assert (await entrar(client, u.email, "4827")).status_code == 200
+    assert (await entrar(client, u.email, "pe4827")).status_code == 200
     assert (await entrar(client, outra.email, HOJE)).status_code == 429
 
     # O Redis que falha na hora de zerar não desfaz a senha nova.
@@ -308,9 +262,9 @@ async def test_senha_nova_zera_tambem_o_limite_por_hora(client, db, redis, relog
 
     assert (await entrar(client, chefe.email, HOJE)).status_code == 200
     monkeypatch.setattr(redis, "delete", fora)
-    r = await client.post(f"/api/users/{u.id}/password", json={"password": "7392"})
+    r = await client.post(f"/api/users/{u.id}/password", json={"password": "sol7392"})
     assert r.status_code == 204, r.text
-    assert (await entrar(client, u.email, "7392")).status_code == 200
+    assert (await entrar(client, u.email, "sol7392")).status_code == 200
 
 
 @pytest.mark.parametrize("antes", [0, 1])
@@ -361,9 +315,9 @@ async def test_o_codigo_por_email_do_administrador_ignora_a_trava(client, db, re
     # Entrar pelo código não destrava a senha…
     assert (await trava_de(db, chefe)).travado_em is not None
     # … e a senha nova posta por ele mesmo, sim.
-    r = await client.post(f"/api/users/{chefe.id}/password", json={"password": "4827"})
+    r = await client.post(f"/api/users/{chefe.id}/password", json={"password": "pe4827"})
     assert r.status_code == 204, r.text
-    assert (await entrar(client, chefe.email, "4827")).status_code == 200
+    assert (await entrar(client, chefe.email, "pe4827")).status_code == 200
 
 
 async def test_a_sessao_aberta_nao_cai(client, db, redis, relogio):
@@ -386,7 +340,7 @@ async def test_a_sessao_aberta_nao_cai(client, db, redis, relogio):
         assert await dentro()
         _sem_limite_por_hora(redis)
         assert (await entrar(client, chefe.email, HOJE)).status_code == 200
-        r = await client.post(f"/api/users/{u.id}/password", json={"password": "4827"})
+        r = await client.post(f"/api/users/{u.id}/password", json={"password": "pe4827"})
         assert r.status_code == 204
         assert await dentro()
 

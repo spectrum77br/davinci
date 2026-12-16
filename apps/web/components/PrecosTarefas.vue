@@ -1209,8 +1209,8 @@ function notaContas(plataformas: string[]): string {
     : 'Só as contas das plataformas escolhidas.'
 }
 
-// Rodapé do menu Cobrança: as equipes de verdade (commercial_team dos usuários
-// ativos com Threema), em A–Z pelo Nome de Cadastros › Venda › Equipe (M-933), com o
+// Rodapé do menu Cobrança: as equipes de verdade (as Equipes do bloco Contas dos usuários
+// ativos com Threema, M-977), em A–Z pelo Nome de Cadastros › Venda › Equipe (M-933), com o
 // número pelo valor (Equipe 2 antes de Equipe 10); sem nome no cadastro, "—", no fim.
 const rodapeCobranca = computed(() => {
   const partes = (opcoes.value?.equipes ?? [])

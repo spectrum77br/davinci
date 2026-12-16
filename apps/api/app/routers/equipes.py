@@ -150,15 +150,19 @@ async def cadastro(_admin: Admin, session: Sessao) -> list[dict[str, Any]]:
         contas.setdefault(codigo, []).append(
             {"conta": conta or "", "plataforma": nome_da_plataforma(plataforma, plataformas)}
         )
+    # As pessoas pelas Equipes do bloco Contas da janela delas (`sales_teams`; a Equipe única saiu
+    # na M-977, 16/12/2026). Quem tem várias aparece em cada uma; os códigos soltos (201, 10001) não
+    # são equipe e não aparecem.
     usuarios: dict[int, list[str]] = {}
-    for numero, nome in (
+    for codigos, nome in (
         await session.execute(
-            select(User.commercial_team, User.name).where(
-                User.commercial_team.is_not(None), _pessoa_da_equipe()
+            select(User.sales_teams, User.name).where(
+                User.sales_teams.is_not(None), _pessoa_da_equipe()
             )
         )
     ).all():
-        usuarios.setdefault(numero, []).append(nome_ou_traco(nome))
+        for codigo in dict.fromkeys(codigos or ()):
+            usuarios.setdefault(codigo, []).append(nome_ou_traco(nome))
     return [
         {
             **_saida(e),
@@ -170,7 +174,7 @@ async def cadastro(_admin: Admin, session: Sessao) -> list[dict[str, Any]]:
                 contas.get(e.id, []),
                 key=lambda c: (chave_da_equipe(c["conta"]), chave_da_equipe(c["plataforma"])),
             ),
-            "usuarios": sorted(usuarios.get(e.numero, []), key=chave_da_equipe),
+            "usuarios": sorted(usuarios.get(e.id, []), key=chave_da_equipe),
         }
         for e, fornecedor in sorted(equipes, key=lambda x: (chave_da_equipe(x[0].nome), x[0].id))
     ]
@@ -318,7 +322,8 @@ def _contas_de(e: Equipe) -> ColumnElement[bool]:
 
 
 def _pessoas_de(e: Equipe) -> ColumnElement[bool]:
-    return or_(User.commercial_team == e.numero, User.sales_teams.contains([e.id]))
+    """Só as Equipes do bloco Contas (`sales_teams`): a Equipe única saiu na M-977."""
+    return User.sales_teams.contains([e.id])
 
 
 async def _uso(session: AsyncSession, e: Equipe) -> Uso:
@@ -356,8 +361,6 @@ async def _passar_pessoas(session: AsyncSession, e: Equipe, destino: Equipe | No
     for u in pessoas:
         # O administrador não entra em equipe (já vê todas as contas): só sai desta.
         para = None if u.role == UserRole.ADMIN else destino
-        if u.commercial_team == e.numero:
-            u.commercial_team = para.numero if para else None
         codigos = u.sales_teams or []
         if e.id in codigos:
             novos = _trocar_codigo(codigos, e.id, para.id if para else None)

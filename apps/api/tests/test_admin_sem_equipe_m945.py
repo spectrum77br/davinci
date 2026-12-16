@@ -3,6 +3,9 @@
 Eduardo: "Equipe 1 é do Londres. haisemberg é ADM Ele já visualiza todas as contas." A equipe do
 administrador só servia para a Cobrança por equipe das Tarefas ir também para ele; o que ele vê
 não depende dela. Pessoas FABRICADAS (nunca a produção).
+
+M-977 (16/12/2026): a Equipe única da pessoa (`commercial_team`) saiu; a equipe é só a das Contas
+(`sales_teams`). O teste da migration 0660 a põe de volta só durante ele.
 """
 
 # ruff: noqa: S608
@@ -24,15 +27,15 @@ from app.models import AuthCode, Base, StoreInfo, UserRole, UserStatus
 from app.routers import auth as auth_router
 from app.security.otp import hash_code
 from app.services import bootstrap, precos_tarefas
+from tests.colunas_antes_da_0676 import colunas_de_antes
 
 _RAIZ = Path(__file__).resolve().parent.parent
 DONO = "dono@davinci-test.com"
 
 
-async def _pessoa(db, make_user, nome, *, papel=UserRole.USER, equipe=None, times=..., **mais):
+async def _pessoa(db, make_user, nome, *, papel=UserRole.USER, times=..., **mais):
     u = await make_user(role=papel, email=mais.pop("email", f"{nome}@davinci-test.com"))
     u.name = nome
-    u.commercial_team = equipe
     if times is not ...:  # sem isto fica SQL NULL; None gravaria JSON null, como a tela
         u.sales_teams = times
     for campo, valor in mais.items():
@@ -46,11 +49,9 @@ async def _pessoa(db, make_user, nome, *, papel=UserRole.USER, equipe=None, time
 
 async def test_patch_recusa_equipe_em_administrador_e_nada_muda(client, db, make_user, auth_as):
     dono = await make_user(role=UserRole.ADMIN)
-    alvo = await _pessoa(db, make_user, "adm", papel=UserRole.ADMIN, equipe=1, times=[101])
+    alvo = await _pessoa(db, make_user, "adm", papel=UserRole.ADMIN, times=[101])
     auth_as(dono)
     for corpo in (
-        {"commercial_team": 1},
-        {"commercial_team": 2, "name": "outro"},
         {"sales_teams": [101]},
         {"sales_teams": [201], "name": "outro"},
         {"commercial_team": None, "sales_teams": [102]},
@@ -62,7 +63,12 @@ async def test_patch_recusa_equipe_em_administrador_e_nada_muda(client, db, make
             "mensagem": "Administrador vê todas as contas: não entra em equipe.",
         }
         await db.refresh(alvo)
-        assert (alvo.name, alvo.commercial_team, alvo.sales_teams) == ("adm", 1, [101])
+        assert (alvo.name, alvo.sales_teams) == ("adm", [101])
+    # M-977: a Equipe única saiu; a que a aba antiga mande é ignorada (não recusa, não grava).
+    r = await client.patch(f"/api/users/{alvo.id}", json={"commercial_team": 2})
+    assert r.status_code == 200, r.text
+    await db.refresh(alvo)
+    assert (alvo.name, alvo.sales_teams) == ("adm", [101])
 
 
 async def test_patch_de_administrador_sem_mexer_na_equipe_ou_limpando_passa(
@@ -70,27 +76,18 @@ async def test_patch_de_administrador_sem_mexer_na_equipe_ou_limpando_passa(
 ):
     dono = await make_user(role=UserRole.ADMIN)
     alvo = await _pessoa(
-        db, make_user, "adm", papel=UserRole.ADMIN, equipe=1, times=[101], stock_tags=["sa"]
+        db, make_user, "adm", papel=UserRole.ADMIN, times=[101], stock_tags=["sa"]
     )
     auth_as(dono)
     # Outro campo, sem falar de equipe: salva e a equipe de antes nem é olhada.
     r = await client.patch(f"/api/users/{alvo.id}", json={"name": "Adm Dois"})
     assert r.status_code == 200, r.text
-    # O Salvar da tela manda sempre o commercial_team: null passa e limpa.
-    r = await client.patch(f"/api/users/{alvo.id}", json={"commercial_team": None})
-    assert r.status_code == 200, r.text
     r = await client.patch(f"/api/users/{alvo.id}", json={"sales_teams": []})
     assert r.status_code == 200, r.text
     saida = r.json()
-    assert (saida["name"], saida["commercial_team"], saida["sales_teams"]) == (
-        "Adm Dois",
-        None,
-        None,
-    )
+    assert (saida["name"], saida["sales_teams"]) == ("Adm Dois", None)
     assert saida["stock_tags"] == ["sa"]
-    r = await client.patch(
-        f"/api/users/{alvo.id}", json={"commercial_team": None, "sales_teams": None}
-    )
+    r = await client.patch(f"/api/users/{alvo.id}", json={"sales_teams": None})
     assert r.status_code == 200, r.text
 
 
@@ -98,11 +95,9 @@ async def test_patch_de_quem_nao_e_administrador_segue_igual(client, db, make_us
     dono = await make_user(role=UserRole.ADMIN)
     alvo = await _pessoa(db, make_user, "vendedor")
     auth_as(dono)
-    r = await client.patch(
-        f"/api/users/{alvo.id}", json={"commercial_team": 2, "sales_teams": [102]}
-    )
+    r = await client.patch(f"/api/users/{alvo.id}", json={"sales_teams": [102]})
     assert r.status_code == 200, r.text
-    assert (r.json()["commercial_team"], r.json()["sales_teams"]) == (2, [102])
+    assert r.json()["sales_teams"] == [102]
 
 
 # ------------------------------------------------------------------ virar administrador
@@ -127,9 +122,9 @@ async def test_dono_que_vira_administrador_no_login_sai_da_equipe(
     client, db, make_user, monkeypatch
 ):
     _como_dono(monkeypatch)
-    dono = await _pessoa(db, make_user, "dono", equipe=1, times=[101], email=DONO)
+    dono = await _pessoa(db, make_user, "dono", times=[101], email=DONO)
     dono.status = UserStatus.PENDING
-    outro = await _pessoa(db, make_user, "vendedor", equipe=2, times=[102])
+    outro = await _pessoa(db, make_user, "vendedor", times=[102])
     agora = datetime.now(UTC)
     for email in (DONO, outro.email):
         db.add(
@@ -152,21 +147,21 @@ async def test_dono_que_vira_administrador_no_login_sai_da_equipe(
     await db.refresh(dono)
     await db.refresh(outro)
     assert (dono.role, dono.status) == (UserRole.ADMIN, UserStatus.ACTIVE)
-    assert (dono.commercial_team, dono.sales_teams) == (None, None)
+    assert dono.sales_teams is None
     # Quem entra e não vira administrador continua na equipe.
-    assert (outro.role, outro.commercial_team, outro.sales_teams) == (UserRole.USER, 2, [102])
+    assert (outro.role, outro.sales_teams) == (UserRole.USER, [102])
 
 
 async def test_dono_que_vira_administrador_ao_subir_a_api_sai_da_equipe(db, make_user, monkeypatch):
     _como_dono(monkeypatch)
-    dono = await _pessoa(db, make_user, "dono", equipe=1, times=[101], email=DONO)
-    outro = await _pessoa(db, make_user, "vendedor", equipe=2, times=[102])
+    dono = await _pessoa(db, make_user, "dono", times=[101], email=DONO)
+    outro = await _pessoa(db, make_user, "vendedor", times=[102])
     await bootstrap.promote_owner_if_needed()
     await db.refresh(dono)
     await db.refresh(outro)
     assert dono.role == UserRole.ADMIN
-    assert (dono.commercial_team, dono.sales_teams) == (None, None)
-    assert (outro.role, outro.commercial_team, outro.sales_teams) == (UserRole.USER, 2, [102])
+    assert dono.sales_teams is None
+    assert (outro.role, outro.sales_teams) == (UserRole.USER, [102])
 
 
 # ------------------------------------------------------------------ a migration 0660
@@ -204,6 +199,11 @@ async def _linhas(db) -> dict[str, dict]:
 
 
 async def test_migration_0660_tira_so_os_administradores_da_equipe(db, make_user, capsys):
+    async with colunas_de_antes(db):
+        await _a_0660(db, make_user, capsys)
+
+
+async def _a_0660(db, make_user, capsys):
     mod = _carregar()
     assert mod.revision == "0660_admin_sem_equipe"
     cfg = Config(str(_RAIZ / "alembic.ini"))
@@ -211,7 +211,7 @@ async def test_migration_0660_tira_so_os_administradores_da_equipe(db, make_user
     assert len(ScriptDirectory.from_config(cfg).get_heads()) == 1
 
     adm = UserRole.ADMIN
-    heis = await _pessoa(db, make_user, "heisenberg", papel=adm, equipe=1, times=[101])
+    heis = await _pessoa(db, make_user, "heisenberg", papel=adm, times=[101])
     heis.threema = "ABCD1234"
     heis.stock_tags, heis.marketing_teams = ["sa"], ["video"]
     so_contas = await _pessoa(db, make_user, "so contas", papel=adm, times=[102, 201])
@@ -219,11 +219,17 @@ async def test_migration_0660_tira_so_os_administradores_da_equipe(db, make_user
     await _pessoa(db, make_user, "json null", papel=adm, times=None)
     await _pessoa(db, make_user, "lista vazia", papel=adm, times=[])
     await _pessoa(db, make_user, "sem nada", papel=adm)
-    londres = await _pessoa(db, make_user, "londres", equipe=1, times=[101])
+    londres = await _pessoa(db, make_user, "londres", times=[101])
     londres.threema = "EFGH5678"
-    await _pessoa(db, make_user, "israel", equipe=2, times=[102])
+    await _pessoa(db, make_user, "israel", times=[102])
     await _pessoa(db, make_user, "armazem", stock_tags=["ra"])
-    await _pessoa(db, make_user, "saiu", equipe=1, times=[101], status=UserStatus.SUSPENDED)
+    await _pessoa(db, make_user, "saiu", times=[101], status=UserStatus.SUSPENDED)
+    # A Equipe única (a coluna que a 0676 tirou) só por SQL: o model não a conhece mais.
+    for nome, equipe in (("heisenberg", 1), ("londres", 1), ("israel", 2), ("saiu", 1)):
+        await db.execute(
+            text(f'UPDATE "{Base.metadata.schema}".users SET commercial_team = :e WHERE name = :n'),
+            {"e": equipe, "n": nome},
+        )
     loja = StoreInfo(user_id=heis.id, platform="ml", sales_team=103, commercial_team=3)
     da_1 = StoreInfo(user_id=heis.id, platform="ml", sales_team=101, commercial_team=1)
     db.add_all([loja, da_1])
@@ -286,7 +292,7 @@ async def test_o_que_a_pessoa_ve_so_depende_do_papel_e_dos_codigos(db, make_user
     outra = StoreInfo(user_id=dono.id, platform="ml", sales_team=102, commercial_team=2)
     db.add_all([minha, outra])
     await db.commit()
-    com = await _pessoa(db, make_user, "com", papel=papel, equipe=1, times=[101])
+    com = await _pessoa(db, make_user, "com", papel=papel, times=[101])
     sem = await _pessoa(db, make_user, "sem", papel=papel)
     e_com, e_sem = await resolve_team_scope(db, com), await resolve_team_scope(db, sem)
     assert e_sem.unrestricted is True

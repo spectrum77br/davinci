@@ -89,8 +89,9 @@ const usuarios = parse(fs.readFileSync(path.resolve(__dirname, '../components/Us
   { filename: 'UsuarioEditar.vue' }).descriptor
 assert.doesNotMatch(usuarios.scriptSetup.content, /EQUIPE_DO_VINCULO|101: 1/)
 assert.match(usuarios.scriptSetup.content, /equipes\.value\.map\(\(e\) => \(\{ valor: e\.id, rotulo: e\.nome \}\)\)/)
-// M-923 (15/12/2026): a lista do cadastro, pelo Nome; o valor é o número (não o texto).
-assert.match(usuarios.template.content, /<option :value="null">—<\/option>\s*<option v-for="e in equipes" :key="e\.id" :value="e\.numero">\{\{ e\.nome \}\}<\/option>/)
+// M-977 (16/12/2026): o select Equipe (a Equipe única, `commercial_team`, da M-923) saiu da janela.
+assert.doesNotMatch(usuarios.template.content, /data-campo="equipe"|commercial_team|:value="e\.numero"/)
+assert.doesNotMatch(usuarios.scriptSetup.content, /commercial_team|duoke/)
 assert.doesNotMatch(fs.readFileSync(path.resolve(__dirname, '../lib/acessoGrupos.ts'), 'utf8'), /EQUIPES|nomeDaEquipe/)
 assert.doesNotMatch(usuarios.template.content, /Londres|Israel|Marrocos/)
 console.log('usuarios-equipe: ok')

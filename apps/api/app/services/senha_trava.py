@@ -1,7 +1,13 @@
-"""A senha de 4 números e a trava das tentativas (M-948, 15/12/2026).
+"""A regra da senha nova (M-978, 16/12/2026) e a trava das tentativas (M-948, 15/12/2026).
 
-Pedido do dono: "senha de 4 dígitos só números". São só 10 mil combinações, então a regra vem com
-a trava, POR PESSOA (o id do usuário: entrar pelo nome ou pelo e-mail conta junto):
+A senha (M-978, pedido do dono: "obrigar usuário a ter senha alfanumérica, mínimo de 2 letras e 2
+números"): de 4 a 128 caracteres, só letras (A–Z, a–z) e algarismos (0–9), com pelo menos 2 de cada.
+Sem espaço nem acento. As fracas da lista e a senha igual ao nome da pessoa são recusadas. Vale
+para todos, administrador inclusive (a "senha longa do administrador" saiu), e para as três portas:
+a senha que o administrador põe, a de quem cria o usuário e a que a própria pessoa troca.
+
+A trava vem desde os 4 números (M-948), POR PESSOA (o id do usuário: entrar pelo nome ou pelo
+e-mail conta junto):
 
 - 5 erros seguidos: 15 minutos sem entrar, nem com a senha certa;
 - 10 erros em 24 horas: travado até um administrador pôr senha nova, com aviso no sino de todos os
@@ -16,8 +22,8 @@ Nome que não existe conta pelo nome digitado, no Redis, com os mesmos 5 e 10: e
 não diz se o nome existe. Não é segredo total: a contagem do Redis vence em 24 horas e a do banco
 não, e muitas tentativas no mesmo instante também respondem diferente.
 
-A senha de antes (8 letras ou mais) continua entrando até alguém trocar: a regra dos 4 números só
-vale para senha NOVA. A do administrador pode continuar longa: `senha_longa_do_administrador`.
+A senha de antes continua entrando: a regra só vale para senha NOVA. Quem tem senha troca no próximo
+acesso (a migration 0677 marca `pedir_senha_nova` em todos, e a janela não tem "Agora não").
 """
 
 from __future__ import annotations
@@ -34,8 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
-from app.models import AlertSeverity, SenhaTrava, User, UserRole
+from app.models import AlertSeverity, SenhaTrava, User
 from app.security.password import hash_password
 from app.services.alerts import avisar_administradores
 
@@ -46,54 +51,50 @@ BLOQUEIO = timedelta(minutes=15)
 ERROS_NO_DIA = 10
 JANELA = timedelta(hours=24)
 
-# [0-9], e não \d: o \d do Python aceita algarismo de outros alfabetos.
-_QUATRO_NUMEROS = re.compile(r"[0-9]{4}")
-SENHA_LONGA_MIN = 8
-SENHAS_OBVIAS = frozenset(
-    [str(n) * 4 for n in range(10)]
-    + ["0123", "1234", "2345", "3456", "4567", "5678", "6789"]
-    + ["9876", "8765", "7654", "6543", "5432", "4321", "3210"]
+# [A-Za-z0-9], e não \w nem \d: os do Python aceitam acento e algarismo de outros alfabetos.
+_SO_LETRAS_E_NUMEROS = re.compile(r"[A-Za-z0-9]{4,128}")
+_LETRA = re.compile(r"[A-Za-z]")
+_NUMERO = re.compile(r"[0-9]")
+SENHA_FRACA = {
+    "code": "senha_fraca",
+    "mensagem": "A senha precisa ter pelo menos 2 letras e 2 números (ex.: ab12).",
+}
+# As fracas que passam na regra (maiúscula ou minúscula, tanto faz). O "ab12" do exemplo fica fora.
+SENHAS_FRACAS = frozenset(
+    "abc123 abcd12 abcd1234 123abc 1234ab 1234abcd a1b2c3 a1b2c3d4 qwe123 qwerty12 qwerty123 "
+    "senha123 senha1234 senha12 admin123 admin1234 davinci123 davinci12".split()
 )
+SENHA_OBVIA = {"code": "senha_obvia", "mensagem": "Senha fácil demais. Escolha outra."}
+SENHA_E_O_NOME = {"code": "senha_obvia", "mensagem": "A senha não pode ser o seu nome."}
 
 
 # ---------------------------------------------------------------- a senha nova
 
 
 def pedir_senha_nova(user: User) -> bool:
-    """O site abre a telinha da senha nova? Quem continua com a longa não muda de senha."""
-    return user.pedir_senha_nova and user.password_hash is not None and not senha_longa(user)
+    """O site abre a telinha da senha nova? Só para quem tem senha (quem entra pelo código do
+    e-mail não tem o que trocar)."""
+    return user.pedir_senha_nova and user.password_hash is not None
 
 
-def senha_longa(user: User) -> bool:
-    """A senha nova desta pessoa é a longa (só administrador, e só com a chave ligada)?"""
-    return get_settings().senha_longa_do_administrador and user.role == UserRole.ADMIN
-
-
-def conferir_senha_nova(senha: str, *, longa: bool = False) -> None:
-    """Levanta 422 se a senha nova não tem 4 números ou é fácil demais (a longa: 8 letras)."""
-    if longa:
-        if len(senha) < SENHA_LONGA_MIN:
-            raise HTTPException(
-                422,
-                detail={
-                    "code": "senha_curta",
-                    "mensagem": "A senha de administrador tem 8 letras ou mais.",
-                },
-            )
-        return
-    if not _QUATRO_NUMEROS.fullmatch(senha):
-        raise HTTPException(
-            422, detail={"code": "senha_4_digitos", "mensagem": "A senha tem 4 números."}
-        )
-    if senha in SENHAS_OBVIAS:
-        raise HTTPException(
-            422, detail={"code": "senha_obvia", "mensagem": "Senha fácil demais. Escolha outra."}
-        )
+def conferir_senha_nova(senha: str, *, nome: str | None = None) -> None:
+    """Levanta 422 se a senha nova não segue a regra (`senha_fraca`), é uma das fracas da lista ou é
+    o nome da pessoa (`senha_obvia`). O nome é comparado sem espaços e sem olhar maiúscula."""
+    if not (
+        _SO_LETRAS_E_NUMEROS.fullmatch(senha)
+        and len(_LETRA.findall(senha)) >= 2
+        and len(_NUMERO.findall(senha)) >= 2
+    ):
+        raise HTTPException(422, detail=SENHA_FRACA)
+    if senha.lower() in SENHAS_FRACAS:
+        raise HTTPException(422, detail=SENHA_OBVIA)
+    if nome and senha.lower() == "".join(nome.split()).lower():
+        raise HTTPException(422, detail=SENHA_E_O_NOME)
 
 
 async def por_senha(session: AsyncSession, user: User, senha: str) -> None:
     """Confere e põe a senha nova na pessoa, e destrava. Não faz commit."""
-    conferir_senha_nova(senha, longa=senha_longa(user))
+    conferir_senha_nova(senha, nome=user.name)
     trava = await segurar(session, user)
     user.password_hash = hash_password(senha)
     user.pedir_senha_nova = False
