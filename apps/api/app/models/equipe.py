@@ -11,6 +11,8 @@ O cadastro único das equipes de venda. Quem monta nome, opção ou conversão d
 - `nome`: só o que aparece. Único sem olhar maiúsculas.
 - `fornecedor_id` (M-946, migration 0661): o Fornecedor da equipe, de Cadastros › Financeiro ›
   Fornecedor; opcional. RESTRICT: fornecedor usado em equipe não sai do cadastro.
+- `comissao_pct` (M-947, migration 0662): a Comissão da equipe, em % (0.40 = 0,40%); opcional. Só
+  cadastro: nada é calculado com ela aqui.
 
 Os códigos 201 e 10001 de `users.sales_teams` são soltos: não são equipe e não entram aqui.
 """
@@ -18,6 +20,7 @@ Os códigos 201 e 10001 de `users.sales_teams` são soltos: não são equipe e n
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import (
@@ -26,6 +29,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     Sequence,
     Text,
     UniqueConstraint,
@@ -48,6 +52,7 @@ class Equipe(Base):
         CheckConstraint("id = numero + 100", name="id_do_numero"),
         CheckConstraint("length(btrim(nome)) > 0", name="nome_preenchido"),
         CheckConstraint(f"length(nome) <= {NOME_MAX}", name="nome_tamanho"),
+        CheckConstraint("comissao_pct BETWEEN 0 AND 100", name="comissao_pct"),
         UniqueConstraint("numero", name="uq_equipes_numero"),
         Index("uq_equipes_nome", text("lower(nome)"), unique=True),
     )
@@ -63,6 +68,7 @@ class Equipe(Base):
         nullable=True,
         index=True,
     )
+    comissao_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     criado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

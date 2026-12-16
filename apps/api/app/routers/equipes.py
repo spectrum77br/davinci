@@ -4,12 +4,13 @@
 
 - GET: [{id, numero, nome}] em A–Z, para quem está ativo (as opções das outras telas);
 - GET /cadastro: a tabela da aba, com as contas ativas e as pessoas de cada equipe;
-- POST e PATCH /{id}: incluir e editar o nome e o Fornecedor (M-946, de Cadastros › Financeiro ›
-  Fornecedor; opcional). O número vem da sequência (não reaproveita o de uma excluída) e o código é
-  sempre o número + 100: nenhum dos dois muda depois;
+- POST e PATCH /{id}: incluir e editar o nome, o Fornecedor (M-946, de Cadastros › Financeiro ›
+  Fornecedor; opcional) e a Comissão (M-947, em %, de 0 a 100; opcional; só cadastro, nada é
+  calculado com ela aqui). O número vem da sequência (não reaproveita o de uma excluída) e o código
+  é sempre o número + 100: nenhum dos dois muda depois;
 - POST /excluir-varios: a lixeira (a peça da M-550) com UM destino para as em uso: contas (também as
   arquivadas), pessoas, respostas prontas e avisos sem integração passam juntos, no mesmo item. O
-  Fornecedor da excluída não passa.
+  Fornecedor e a Comissão da excluída não passam.
 
 Escrever é só do administrador, e a tabela da aba também. "Sem equipe" nunca é destino: quem fica
 sem equipe vê TODAS as contas (deps/team_scope.resolve_team_scope). Não mudam: o Atendimento, que é
@@ -18,8 +19,11 @@ por pessoa (`atendimento_lojas_pessoa`), e o retrato das Tarefas (`pricing_taref
 
 from __future__ import annotations
 
+import math
+import re
 import unicodedata
 from collections.abc import Iterable
+from decimal import Decimal
 from typing import Annotated, Any, NamedTuple
 from uuid import UUID
 
@@ -57,6 +61,10 @@ Admin = Annotated[User, Depends(require_admin)]
 Ativo = Annotated[User, Depends(require_active_user)]
 
 _INT_MAX = 2**31 - 1
+MSG_COMISSAO = "Comissão inválida: use de 0 a 100, com até 2 casas."
+_CENTESIMO = Decimal("0.01")
+# O texto aceito: "1", "0,40" ou "0.40".
+_PORCENTAGEM = re.compile(r"[0-9]{1,3}([.,][0-9]{1,2})?")
 
 
 def _recusa(codigo: str, mensagem: str, status_code: int = 409) -> HTTPException:
@@ -75,10 +83,30 @@ def _saida(e: Equipe) -> dict[str, Any]:
     return {"id": e.id, "numero": e.numero, "nome": e.nome}
 
 
+def _comissao(valor: Any) -> Decimal | None:
+    """M-947: a Comissão digitada (número, "0,40" ou "0.40") como fica gravada, em % com 2 casas.
+    None = vazia; 0 vale. Nada é arredondado calado: casa a mais é recusada."""
+    if valor is None:
+        return None
+    pct: Decimal | None = None
+    if isinstance(valor, str):
+        texto = valor.strip()
+        if _PORCENTAGEM.fullmatch(texto):
+            pct = Decimal(texto.replace(",", "."))
+    elif isinstance(valor, int | float) and not isinstance(valor, bool) and math.isfinite(valor):
+        pct = Decimal(str(valor))
+    # O teto antes do quantize: um número enorme (1e30) não cabe nele e viraria erro 500.
+    if pct is None or not 0 <= pct <= 100 or pct != pct.quantize(_CENTESIMO):
+        raise _recusa("comissao_invalida", MSG_COMISSAO, 422)
+    return pct.quantize(_CENTESIMO) + Decimal("0.00")  # -0 vira 0
+
+
 class EquipeIn(BaseModel):
     # Folga no tamanho: o espaço sobrando sai antes de conferir os 120.
     nome: str | None = Field(default=None, max_length=1000)
     fornecedor_id: UUID | None = None
+    # Any: o true/false chega como está e é recusado, em vez de virar 1 (quem confere: _comissao).
+    comissao: Any = None
 
 
 class LoteEquipesIn(LoteIn):
@@ -98,7 +126,7 @@ async def listar(_user: Ativo, session: Sessao) -> list[dict[str, Any]]:
 
 @router.get("/cadastro")
 async def cadastro(_admin: Admin, session: Sessao) -> list[dict[str, Any]]:
-    """A tabela da aba: o Fornecedor, as contas ATIVAS e as pessoas, sem suspensos nem
+    """A tabela da aba: o Fornecedor, a Comissão, as contas ATIVAS e as pessoas, sem suspensos nem
     administradores, em A–Z."""
     equipes = (
         await session.execute(
@@ -134,6 +162,7 @@ async def cadastro(_admin: Admin, session: Sessao) -> list[dict[str, Any]]:
             "fornecedor": {"id": str(e.fornecedor_id), "nome": fornecedor}
             if e.fornecedor_id
             else None,
+            "comissao": float(e.comissao_pct) if e.comissao_pct is not None else None,
             "contas": sorted(
                 contas.get(e.id, []),
                 key=lambda c: (chave_da_equipe(c["conta"]), chave_da_equipe(c["plataforma"])),
@@ -197,6 +226,7 @@ async def _codigos_soltos(session: AsyncSession) -> set[int]:
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def incluir(body: EquipeIn, admin: Admin, session: Sessao) -> dict[str, Any]:
     nome = await _conferir_nome(session, body.nome)
+    comissao_pct = _comissao(body.comissao)
     fornecedor_id = await _conferir_fornecedor(session, body.fornecedor_id)
     soltos = await _codigos_soltos(session)
     while (numero := await session.scalar(select(numero_seq.next_value()))) + 100 in soltos:
@@ -206,6 +236,7 @@ async def incluir(body: EquipeIn, admin: Admin, session: Sessao) -> dict[str, An
         numero=numero,
         nome=nome,
         fornecedor_id=fornecedor_id,
+        comissao_pct=comissao_pct,
         criado_por=admin.id,
     )
     saida = _saida(equipe)
@@ -218,14 +249,17 @@ async def incluir(body: EquipeIn, admin: Admin, session: Sessao) -> dict[str, An
 
 @router.patch("/{equipe_id}")
 async def editar(equipe_id: int, body: EquipeIn, _admin: Admin, session: Sessao) -> dict[str, Any]:
-    """Só o que veio no corpo muda: campo ausente fica como está e `null` tira o Fornecedor (o Nome
-    vazio é recusado). Tudo é conferido antes de mudar qualquer um, e o valor igual não grava."""
+    """Só o que veio no corpo muda: campo ausente fica como está e `null` tira o Fornecedor e
+    a Comissão (o Nome vazio é recusado). Tudo é conferido antes de mudar qualquer um, e o valor
+    igual não grava."""
     equipe = await _travada(session, equipe_id)
     novo: dict[str, Any] = {}
     if "nome" in body.model_fields_set:
         novo["nome"] = await _conferir_nome(session, body.nome, menos=equipe.id)
     if "fornecedor_id" in body.model_fields_set:
         novo["fornecedor_id"] = await _conferir_fornecedor(session, body.fornecedor_id)
+    if "comissao" in body.model_fields_set:
+        novo["comissao_pct"] = _comissao(body.comissao)
     for campo, valor in novo.items():
         if getattr(equipe, campo) != valor:
             setattr(equipe, campo, valor)

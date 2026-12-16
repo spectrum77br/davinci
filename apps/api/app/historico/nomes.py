@@ -1076,6 +1076,8 @@ CAMPOS: dict[str, str] = {
     "par_id": "Par Clássico + Premium (ML)",
     # M-85 (26/11/2026, migration 0519): em % como o Custo total (25 = 25%).
     "margem_minima_pct": "Margem mínima (%)",
+    # M-947 (15/12/2026, migration 0662): a Comissão da equipe de venda (equipes), em %.
+    "comissao_pct": "Comissão (%)",
     # M-322 (03/12/2026, migration 0552): a caixinha da Categoria de venda (segments).
     "obedece_margem_minima": "Obedece a margem mínima",
     # M-586 (07/12/2026, migration 0587): a caixinha Salvado da aba Contas (pricing_accounts).

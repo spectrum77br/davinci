@@ -30,7 +30,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0658_equipes.py"
 DE_HOJE = [(101, 1, "Equipe 1"), (102, 2, "Equipe 2"), (103, 3, "Equipe 3")]
 # As que mexem na mesma tabela depois da 0658: o model já tem as colunas delas.
-DEPOIS = ("0661_equipes_fornecedor",)
+DEPOIS = ("0661_equipes_fornecedor", "0662_equipes_comissao")
 
 
 def _carregar(nome: str = "0658_equipes"):

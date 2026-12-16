@@ -289,16 +289,113 @@ async def test_fornecedor_que_nao_e_do_cadastro_e_recusado(client, db, make_user
     assert (linha["nome"], linha["fornecedor"]) == ("Equipe 1", None)
 
 
-async def test_excluir_nao_passa_o_fornecedor_ao_destino(client, db, make_user, auth_as):
+async def test_excluir_nao_passa_o_fornecedor_nem_a_comissao_ao_destino(
+    client, db, make_user, auth_as
+):
     adm = await _admin(make_user, auth_as)
     um = await _agente(db, "Fornecedor Um")
-    await client.patch(f"{ROTA}/103", json={"fornecedor_id": um})
+    await client.patch(f"{ROTA}/103", json={"fornecedor_id": um, "comissao": 1})
     await _conta(db, adm, 103, "um")
     assert (await _excluir(client, 103, para=102)).json()["excluidos"] == ["103"]
-    assert (await _linha(client, 102))["fornecedor"] is None
+    linha = await _linha(client, 102)
+    assert (linha["fornecedor"], linha["comissao"]) == (None, None)
     # Sem equipe nenhuma com ele, o fornecedor volta a poder sair do cadastro.
     r = await client.delete(f"/api/financeiro/agentes/fornecedor/{um}")
     assert r.status_code == 204, r.text
+
+
+@pytest.mark.parametrize(
+    ("valor", "fica"),
+    [
+        (0, 0),
+        (-0.0, 0),
+        (0.4, 0.4),
+        ("0,40", 0.4),
+        (" 0.4 ", 0.4),
+        (1, 1),
+        (100, 100),
+        (None, None),
+    ],
+)
+async def test_a_comissao_da_equipe(client, db, make_user, auth_as, valor, fica):
+    """M-947: em % (0,4 = 0,40%), opcional, no incluir e no editar."""
+    await _admin(make_user, auth_as)
+    assert (await _linha(client, 101))["comissao"] is None
+    r = await client.post(ROTA, json={"nome": "Norte", "comissao": valor})
+    assert r.status_code == 201 and r.json() == {"id": 104, "numero": 4, "nome": "Norte"}
+    assert (await _linha(client, 104))["comissao"] == fica
+    assert (await client.patch(f"{ROTA}/101", json={"comissao": valor})).status_code == 200
+    linha = await _linha(client, 101)
+    assert (linha["nome"], linha["comissao"]) == ("Equipe 1", fica)
+    # A lista das outras telas não leva a comissão.
+    assert all(set(e) == {"id", "numero", "nome"} for e in (await client.get(ROTA)).json())
+
+
+async def test_editar_a_comissao_so_mexe_no_que_veio(client, db, make_user, auth_as):
+    await _admin(make_user, auth_as)
+    rota = f"{ROTA}/102"
+    assert (await client.patch(rota, json={"comissao": 0.4})).status_code == 200
+    antes = await _versao(db, 102)
+    for corpo in ({}, {"comissao": 0.4}, {"comissao": "0,40"}, {"nome": "Equipe 2"}):
+        assert (await client.patch(rota, json=corpo)).status_code == 200
+    assert await _versao(db, 102) == antes
+    assert (await client.patch(rota, json={"nome": "Norte"})).status_code == 200
+    assert (await _linha(client, 102))["comissao"] == 0.4
+    assert (await client.patch(rota, json={"comissao": 1})).status_code == 200
+    linha = await _linha(client, 102)
+    assert (linha["nome"], linha["comissao"]) == ("Norte", 1)
+    assert (await client.patch(rota, json={"comissao": None})).status_code == 200
+    assert (await _linha(client, 102))["comissao"] is None
+
+
+@pytest.mark.parametrize(
+    "valor",
+    [
+        -1,
+        -0.01,
+        100.01,
+        101,
+        0.401,
+        "0,401",
+        1e30,
+        10**40,
+        "abc",
+        "",
+        "-1",
+        "0,40%",
+        True,
+        False,
+        [],
+    ],
+)
+async def test_comissao_invalida_nao_grava_nada(client, db, make_user, auth_as, valor):
+    await _admin(make_user, auth_as)
+    assert (await client.patch(f"{ROTA}/101", json={"comissao": 0.4})).status_code == 200
+    for r in (
+        await client.post(ROTA, json={"nome": "Norte", "comissao": valor}),
+        await client.patch(f"{ROTA}/101", json={"nome": "Outro", "comissao": valor}),
+    ):
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"] == {
+            "code": "comissao_invalida",
+            "mensagem": "Comissão inválida: use de 0 a 100, com até 2 casas.",
+        }
+    assert await _cadastradas(db) == [101, 102, 103]
+    linha = await _linha(client, 101)
+    assert (linha["nome"], linha["comissao"]) == ("Equipe 1", 0.4)
+
+
+async def test_comissao_nan_e_infinito(client, make_user, auth_as):
+    """O leitor de JSON do Python aceita NaN e Infinity."""
+    await _admin(make_user, auth_as)
+    for valor in ("NaN", "Infinity", "-Infinity"):
+        r = await client.patch(
+            f"{ROTA}/101",
+            content=f'{{"comissao": {valor}}}',
+            headers={"content-type": "application/json"},
+        )
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["code"] == "comissao_invalida"
 
 
 async def test_renomear_muda_so_o_nome(client, db, make_user, auth_as):
