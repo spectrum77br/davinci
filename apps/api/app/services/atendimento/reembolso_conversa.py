@@ -451,6 +451,11 @@ async def _nomes(session: AsyncSession, ids: set[UUID | None]) -> dict[UUID, str
     }
 
 
+def _ve_pix(user: User) -> bool:
+    """Só o ADM, e não a IA do Gerentão: dado de pagamento fica com as pessoas."""
+    return e_admin(user) and not getattr(user, "e_gerente_openbot", False)
+
+
 def item(r: Refund, nomes: dict[UUID, str | None], *, ve_pix: bool) -> dict[str, Any]:
     """Um reembolso no formato do bloco. `valor` positivo (para mostrar); o Pix só com `ve_pix`."""
     return {
@@ -521,7 +526,6 @@ async def bloco_da_conversa(
     session: AsyncSession, conversa: AtendimentoConversa, user: User
 ) -> dict[str, Any]:
     """O GET /conversas/{id}/reembolsos: o pedido, os reembolsos dele e se a pessoa lança."""
-    admin = e_admin(user)
     pedido = await pedido_da_conversa(session, conversa)
     if pedido is None:
         return sem_pedido(user)
@@ -536,7 +540,7 @@ async def bloco_da_conversa(
         "pode_lancar": motivo is None,
         "motivo_bloqueio": motivo,
         "pode_aprovar": pode_aprovar(user),
-        "itens": await _itens(session, linhas, ve_pix=admin),
+        "itens": await _itens(session, linhas, ve_pix=_ve_pix(user)),
     }
 
 
@@ -589,6 +593,8 @@ async def lancar(
     confere — o pedido, a conta e o valor pago continuam saindo da conversa.
     """
     admin = e_admin(user)
+    # Lido antes do commit: se a releitura da Margem falha, o rollback dela expira o usuário.
+    ve_pix = _ve_pix(user)
     user_id = user.id
     conversa_id = conversa.id
     if not acesso.pode_responder(user):
@@ -674,7 +680,7 @@ async def lancar(
     ).scalar_one_or_none()
     if repetido is not None:
         logger.info("reembolso_cliente_repetido", id=str(repetido.id), conversa_id=str(conversa_id))
-        saida = (await _itens(session, [repetido], ve_pix=admin))[0]
+        saida = (await _itens(session, [repetido], ve_pix=ve_pix))[0]
         await session.rollback()
         return saida
 
@@ -722,7 +728,7 @@ async def lancar(
         plataforma_reembolsou=plataforma is not None,
     )
     salvo = await session.get(Refund, refund_id, populate_existing=True)
-    return (await _itens(session, [salvo], ve_pix=admin))[0]
+    return (await _itens(session, [salvo], ve_pix=ve_pix))[0]
 
 
 # ── O POST: aprovar ───────────────────────────────────────────────────────

@@ -63,6 +63,10 @@ def filtro_mensagem(user: User, message_id=MailMessage.id, *, incluir_lixeira=Fa
         .exists()
     )
     visivel = literal(True) if incluir_lixeira else not_(excluida)
+    # O Gerentão (OpenBot, 15/12/2026) é administrador, mas código de login, troca de senha e o
+    # e-mail privado do dono são só do Eduardo: para ele vale a régua da equipe.
+    if user.e_gerente_openbot:
+        return and_(visivel, _so_da_equipe(user, message_id))
     if user.role == UserRole.ADMIN:
         return visivel
     if user.status != UserStatus.ACTIVE:
@@ -73,17 +77,9 @@ def filtro_mensagem(user: User, message_id=MailMessage.id, *, incluir_lixeira=Fa
 SELOS_DA_EQUIPE = (indice.SELO_LOJA, indice.SELO_SITE, indice.SELO_SEM_LOJA)
 
 
-def filtro_da_caixa(user: User, message_id=MailMessage.id, *, incluir_lixeira=False):
-    """A CAIXA INTEIRA (Caixas da aba E-mail, `/api/mail`): `filtro_mensagem` e,
-    para quem não é admin nem dono da caixa, só o e-mail das LOJAS (loja, site,
-    sem loja). O e-mail PRIVADO do dono (caixa "só aliases de loja", fora das
-    lojas) e o de SEGURANÇA (código, senha, acesso) nunca aparecem para a pessoa
-    a quem o admin marcou a caixa (12/11/2026). Se o admin marcou só ALGUMAS
-    pastas da caixa (`mail_leitor_pastas`), só o e-mail dessas pastas. Sem selo
-    ou sem pasta no índice: falha fechada."""
-    base = filtro_mensagem(user, message_id, incluir_lixeira=incluir_lixeira)
-    if user.role == UserRole.ADMIN or user.status != UserStatus.ACTIVE:
-        return base
+def _so_da_equipe(user: User, message_id):
+    """O e-mail das LOJAS (nunca o de segurança nem o privado), nas pastas marcadas, ou o da caixa
+    de que a pessoa é dona. Sem selo no índice: falha fechada."""
     msg, caixa, m, i, lp = (
         aliased(MailMessage),
         aliased(MailMailbox),
@@ -96,7 +92,7 @@ def filtro_da_caixa(user: User, message_id=MailMessage.id, *, incluir_lixeira=Fa
         lp.user_id.is_(None),
         func.coalesce(lp.pastas.bool_op("?")(i.pasta_chave), false()),
     )
-    liberada = (
+    return (
         select(literal(1))
         .select_from(msg)
         .join(caixa, caixa.id == msg.mailbox_id)
@@ -113,7 +109,20 @@ def filtro_da_caixa(user: User, message_id=MailMessage.id, *, incluir_lixeira=Fa
         .correlate_except(msg, caixa, m, i, lp)
         .exists()
     )
-    return and_(base, liberada)
+
+
+def filtro_da_caixa(user: User, message_id=MailMessage.id, *, incluir_lixeira=False):
+    """A CAIXA INTEIRA (Caixas da aba E-mail, `/api/mail`): `filtro_mensagem` e,
+    para quem não é admin nem dono da caixa, só o e-mail das LOJAS (loja, site,
+    sem loja). O e-mail PRIVADO do dono (caixa "só aliases de loja", fora das
+    lojas) e o de SEGURANÇA (código, senha, acesso) nunca aparecem para a pessoa
+    a quem o admin marcou a caixa (12/11/2026). Se o admin marcou só ALGUMAS
+    pastas da caixa (`mail_leitor_pastas`), só o e-mail dessas pastas. Sem selo
+    ou sem pasta no índice: falha fechada."""
+    base = filtro_mensagem(user, message_id, incluir_lixeira=incluir_lixeira)
+    if user.role == UserRole.ADMIN or user.status != UserStatus.ACTIVE:
+        return base
+    return and_(base, _so_da_equipe(user, message_id))
 
 
 def filtro_conversa(user: User, c=AtendimentoConversa):
@@ -212,7 +221,9 @@ class VisaoRapida:
 
 async def visao_rapida(session: AsyncSession, user: User) -> VisaoRapida:
     """A `VisaoRapida` de quem pede (uma ou duas consultas leves)."""
-    if user.role != UserRole.ADMIN and user.status != UserStatus.ACTIVE:
+    if user.e_gerente_openbot or (
+        user.role != UserRole.ADMIN and user.status != UserStatus.ACTIVE
+    ):
         return VisaoRapida(exato=True, user=user)
     # A lixeira que vale: a do e-mail que existe na Central (a cópia na
     # conversa só esconde quando o original existe — `filtro_conversa`).

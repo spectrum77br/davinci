@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import select, update
 
 from app.config import get_settings
-from app.models import UserRole, UserStatus
+from app.models import User, UserRole, UserStatus
 from app.models.mail import MailMessage
 from app.models.mail_admin import MailAdminEvento, MailLeitorPastas
 from app.models.mail_atendimento import MailCaixaIndice, MailMailboxSettings
@@ -237,6 +237,14 @@ async def test_email_privado_e_de_seguranca_so_para_admin_e_dono(
     todos = {privado, loja, seguranca, sem_indice}
     assert await visiveis(pessoa) == {loja}, "só o e-mail da loja; sem índice = fechado"
     assert await visiveis(cena.dono) == todos, "admin vê tudo"
+    # 15/12/2026: o Gerentão (OpenBot) é administrador, mas com o recorte da equipe.
+    gerentao = User(
+        id=uuid4(), open_id="gerente:x", role=UserRole.ADMIN, status=UserStatus.ACTIVE
+    )
+    assert await visiveis(gerentao) == {loja}
+    visao = await administracao.visao_rapida(db, gerentao)
+    da_caixa = (MailMessage.mailbox_id == cena.goslin.id, visao.filtro_mensagem(MailMessage.id))
+    assert set(await db.scalars(select(MailMessage.id).where(*da_caixa))) == {loja}
     # M-732 (10/12/2026): pela API, quem não é admin não abre nada (o recorte acima fica).
     auth_as(pessoa)
     for path in (

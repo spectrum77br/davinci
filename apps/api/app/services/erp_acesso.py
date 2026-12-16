@@ -33,6 +33,11 @@ LIBERADOS_POR_ID = frozenset(
 def liberado(user: User) -> bool:
     if user.role != UserRole.ADMIN:
         return False
+    # 15/12/2026 (Eduardo, para o Gerentão: "pode liberar ela toda"): a IA com a API toda usa as
+    # rotas de Pedidos e Estoque do DaVinci, que avisam antes de gravar. No ERP em si ela não entra:
+    # o portão (routers/erp_gate.py) a recusa, porque lá não há aviso nem Histórico.
+    if getattr(user, "e_gerente_openbot", False):
+        return True
     email = (user.email or "").strip().lower()
     return email in usuarios_liberados() or str(getattr(user, "id", "")) in LIBERADOS_POR_ID
 

@@ -496,7 +496,10 @@ async def montar_pastas(
     # O dono e o admin veem também as pastas novas/vazias logo após o sync. Quem
     # o admin marcou na caixa (12/11/2026) só conhece as pastas pelos e-mails que
     # pode ler: o nome de uma pasta particular do dono nunca aparece para ele.
-    if user.role == UserRole.ADMIN or mailbox.owner_user_id == user.id:
+    # A IA do Gerentão (15/12/2026) segue a mesma régua: conhece só as pastas do que pode ler.
+    if (
+        user.role == UserRole.ADMIN and not user.e_gerente_openbot
+    ) or mailbox.owner_user_id == user.id:
         for chave, lida in _pastas_do_catalogo(mailbox).items():
             todas.setdefault((chave, lida.tipo_tuta), 0)
             nomes[chave] = (indice.nome_da_pasta(lida), lida.caminho)
@@ -578,7 +581,8 @@ async def pastas_da_caixa(
     ]
     lojas.sort(key=_ordem_da_loja)
     inventario_tuta = None
-    if user.role == UserRole.ADMIN and loja is None and pasta is None:
+    ve_tudo = user.role == UserRole.ADMIN and not user.e_gerente_openbot
+    if ve_tudo and loja is None and pasta is None:
         inventario = mail_bridge_sync.catalog(mailbox)
         if (
             mail_bridge_sync.confirmed_inventory(inventario)

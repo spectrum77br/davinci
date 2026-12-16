@@ -286,6 +286,10 @@ API: dict[str, str] = {
     "/api/garantias": "Pós-venda › Garantias",
     "/api/claude-conector": "Tarefas › Conector do Claude",
     "/api/claude-mcp": "Claude (conector)",
+    # Porta de leitura dos gerentes do OpenBot (Eduardo, 14/12/2026): o cadastro das senhas, e o
+    # endereço que os agentes leem (só GET: quase nada dele chega ao Histórico).
+    "/api/gerentes-openbot": "Tarefas › Gerentes do OpenBot",
+    "/api/gerente-agente": "Gerentes do OpenBot (porta de leitura)",
     "/api/settings": "Configurações",
     # Zap (Onda 4, 27/10/2026): a tela ficava em Atendimento › Lojas e modo; desde a M-731
     # (10/12/2026), em Cadastros › Atendimento › Zap (o nome de antes em TELAS_RENOMEADAS).
@@ -759,6 +763,10 @@ FRASES: dict[tuple[str, str], str] = {
         "/api/atendimento/conversas/{conversa_id}/reembolsos",
     ): "lançou reembolso ao cliente pela conversa",
     ("POST", "/api/atendimento/reembolsos/{refund_id}/aprovar"): "aprovou reembolso ao cliente",
+    # Porta de leitura dos gerentes do OpenBot (14/12/2026).
+    ("POST", "/api/gerentes-openbot"): "cadastrou um gerente do OpenBot",
+    ("PATCH", "/api/gerentes-openbot/{gerente_id}"): "trocou as áreas de um gerente do OpenBot",
+    ("DELETE", "/api/gerentes-openbot/{gerente_id}"): "revogou a senha de um gerente do OpenBot",
 }
 
 # Ver uma senha ou baixar um certificado: não muda nada, mas precisa ficar.
@@ -843,6 +851,9 @@ SEM_CORPO = re.compile(
     # Admin › Celulares (09/12/2026): o corpo leva o segundo código, a senha da
     # tela e a chave de acesso do celular.
     r"|^/api/celulares(/|$)"
+    # Gerentes do OpenBot (14/12/2026): o corpo leva a digital da senha (e a própria senha, se
+    # colarem a errada: as duas têm 64 letras). A linha da tabela já mostra o nome e as áreas.
+    r"|^/api/gerentes-openbot(/|$)"
 )
 
 # Parâmetro de caminho que é segredo: vira *** no endereço guardado.
@@ -990,6 +1001,8 @@ TABELAS: dict[str, str] = {
     "devolucao_pedido_financeiro": "Pedido da Devolução no Financeiro",
     "integrations": "Integração",
     "claude_conectores": "Conector do Claude",
+    # Porta de leitura dos gerentes do OpenBot (14/12/2026, migration 0654).
+    "gerente_agentes": "Gerente do OpenBot",
     "nf_faturador": "Faturador de NF",
     "margem_saldo_manual": "Saldo manual (Margem)",
     "historico_acesso": "Acesso ao Histórico",
@@ -1295,6 +1308,11 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("devolucao_pedido_financeiro", "pecas"): "Peças",
     ("devolucao_pedido_financeiro", "finalizado_sem_conta_em"): "Finalizado sem conta em",
     ("devolucao_pedido_financeiro", "finalizado_motivo"): "Motivo do finalizado",
+    # Porta de leitura dos gerentes do OpenBot (14/12/2026, migration 0654).
+    ("gerente_agentes", "areas"): "Áreas",
+    ("gerente_agentes", "token_hash"): "Digital da senha",
+    ("gerente_agentes", "created_by"): "Cadastrado por",
+    ("gerente_agentes", "revoked_at"): "Revogado em",
 }
 
 

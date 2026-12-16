@@ -18,8 +18,8 @@ O código de antes continua funcionando com ela: a migration sobe ANTES da API n
 
 DOWNGRADE: recusa se já existir pessoa sem e-mail (inventar um e-mail mexeria em quem entra).
 
-Revision ID: 0667_nome_para_entrar
-Revises: 0666_trava_de_senha
+Revision ID: 0668_nome_para_entrar
+Revises: 0667_trava_de_senha
 Create Date: 2026-12-15
 """
 
@@ -30,8 +30,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0667_nome_para_entrar"
-down_revision: str | None = "0666_trava_de_senha"
+revision: str = "0668_nome_para_entrar"
+down_revision: str | None = "0667_trava_de_senha"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

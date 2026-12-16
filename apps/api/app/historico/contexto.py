@@ -53,6 +53,8 @@ class Ator:
     user_id: UUID | None = None
     nome: str | None = None
     via: str = "tela"
+    # O motivo que o gerente do OpenBot dá antes de gravar (services/gerente_api).
+    motivo: str | None = None
 
 
 _ator: ContextVar[Ator | None] = ContextVar("historico_ator", default=None)

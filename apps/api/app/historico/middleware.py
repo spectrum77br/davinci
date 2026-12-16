@@ -125,6 +125,14 @@ class HistoricoMiddleware:
                     logger.warning("historico_evento_falhou", erro=type(e).__name__, rota=_rota(scope))
 
 
+def _com_motivo(corpo, motivo: str | None):
+    """O motivo do gerente do OpenBot vai junto do resumo do pedido, limpo como ele."""
+    if motivo is None:
+        return corpo
+    resto = corpo if isinstance(corpo, dict) else {} if corpo is None else {"_lista": corpo}
+    return {"_motivo_do_gerente": limpar_texto(motivo), **resto}
+
+
 async def _gravar_evento(ator: Ator, scope, corpo: bytes, status: int) -> None:
     from app.db import SessionLocal
     from app.models import HistoricoAlteracao, HistoricoEvento
@@ -150,7 +158,9 @@ async def _gravar_evento(ator: Ator, scope, corpo: bytes, status: int) -> None:
         # Com alteração no banco, o evento fica mesmo que o pedido termine em
         # erro (rota que comita e depois responde 502: a mudança aconteceu).
         # Sem alteração, só ação conhecida que deu certo.
-        if n == 0 and (acao is None or status >= 400 or ator.sem_mudanca):
+        # O que o gerente do OpenBot confirmou fica sempre, até o que falhou (15/12/2026).
+        do_gerente = ator.escrita and ator.motivo is not None
+        if n == 0 and not do_gerente and (acao is None or status >= 400 or ator.sem_mudanca):
             return  # pedido que não mudou nada (prévia, consulta, senha extra)
 
         pagina = _pagina(scope)
@@ -177,10 +187,11 @@ async def _gravar_evento(ator: Ator, scope, corpo: bytes, status: int) -> None:
                 caminho=limpar_texto(_caminho_sem_segredo(scope, rota)),
                 tela=nomes.tela_da_pagina(pagina) or nomes.tela_da_api(scope["path"]),
                 pagina=pagina,
-                acao=frase,
+                # ação do gerente que o Histórico não sabe nomear e que não mudou nada: a rota
+                acao=frase or (f"{ator.metodo} {rota}" if do_gerente and not n else None),
                 status=status,
                 ip=_cabecalho(scope, b"cf-connecting-ip"),
-                corpo=corpo_resumo,
+                corpo=_com_motivo(corpo_resumo, ator.motivo),
                 n_alteracoes=n,
                 itens_texto=itens_texto,
             )

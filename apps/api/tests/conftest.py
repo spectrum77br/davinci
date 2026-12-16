@@ -787,6 +787,7 @@ _CLEANUP_TABLES = (
     "conferencia_shopee_saldo",
     "threema_informar_config",
     "user_settings",
+    "gerente_agentes",  # 0654: FK -> users (SET NULL, não some sozinha)
     "users",
     # 0658 (M-916): as equipes, depois de quem aponta para elas; o `_wipe` grava de novo as 3.
     "equipes",
