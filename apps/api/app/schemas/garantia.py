@@ -12,6 +12,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.atendimento_painel import FichaOut
+
 
 def _texto(v):
     return v.strip() if isinstance(v, str) else v
@@ -766,7 +768,10 @@ class GarantiaFormularioOut(BaseModel):
     defeito, a queda, a conexão, as fotos e o vídeo vêm do formulário; a NF,
     a Produto descrição, o modelo e o Centro de custo, da venda achada (o
     produto do Estoque). Sem venda: `reconhecida` falso e o que o cliente
-    digitou (`nf_cliente`, `produto_cliente`)."""
+    digitou (`nf_cliente`, `produto_cliente`). `conversa_id` (M-898): a conversa
+    do formulário no Atendimento. `estoque_*` (M-897): o cadastro
+    do aparelho vendido no Estoque › Produtos; o `estoque_custo` (o Custo do
+    produto, não o do conserto) só para quem o vê lá."""
 
     id: int
     protocolo: str
@@ -796,6 +801,13 @@ class GarantiaFormularioOut(BaseModel):
     finalizado: bool = False
     encerrado_em: datetime | None = None
     garantia_id: int | None = None
+    conversa_id: UUID
+    estoque_codigo: str | None = None
+    estoque_descricao: str | None = None
+    estoque_produto_modelo: str | None = None
+    estoque_cor: str | None = None
+    estoque_condicao: str | None = None
+    estoque_custo: float | None = None
 
 
 class GarantiaFormulariosOut(BaseModel):
@@ -807,7 +819,10 @@ class GarantiaFormulariosOut(BaseModel):
 class GarantiaEmailOut(BaseModel):
     """Um e-mail trocado com o cliente do formulário (M-877): `direcao` é
     "inbound" (recebido) ou "sent" (enviado); `pasta`, o nome que a aba E-mail
-    mostra (Entrada, Enviados, *uranyx)."""
+    mostra (Entrada, Enviados, *uranyx). `texto` (M-899): o que foi escrito
+    nele, sem a citação; null no que não abre e no do formulário
+    (`formulario`), que tem CPF e endereço. `de_terceiro`: não é do cliente nem
+    foi para ele (o técnico, um recado interno)."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -819,6 +834,10 @@ class GarantiaEmailOut(BaseModel):
     assunto: str
     pasta: str
     tem_anexos: bool
+    texto: str | None = None
+    anexos: list[SacAnexoOut] = Field(default_factory=list)
+    formulario: bool = False
+    de_terceiro: bool = False
 
 
 class GarantiaEmailsOut(BaseModel):
@@ -845,3 +864,113 @@ class NfDoSiteOut(BaseModel):
     """A rota do site: só se a NF é reconhecida (a do produto de uma venda). Nenhum dado pessoal."""
 
     reconhecida: bool
+
+
+class GarantiaEmailInteiroOut(BaseModel):
+    """GET /api/garantias/sac/{id}/emails/{message_id} (M-899): o e-mail
+    inteiro, com a citação, como no cartão da Caixa. Só texto, nunca HTML; null
+    no que não abre e no do formulário."""
+
+    id: UUID
+    recebido_em: datetime
+    direcao: str
+    pasta: str
+    de: str | None = None
+    de_nome: str | None = None
+    para: list[str] = Field(default_factory=list)
+    cc: list[str] = Field(default_factory=list)
+    # Só quando é outro endereço que não o do De (o sinal de golpe).
+    reply_to: list[str] = Field(default_factory=list)
+    assunto: str
+    texto: str | None = None
+    links_removidos: int = 0
+    formulario: bool = False
+    de_terceiro: bool = False
+    anexos: list[SacAnexoOut] = Field(default_factory=list)
+
+
+class GarantiaConsertoOut(BaseModel):
+    """O aparelho da venda (`garantia_resumo.desfechos`), com o rótulo da lista: "No técnico ·
+    faltam 5 dias". Os reais do rótulo são só do administrador."""
+
+    situacao: str | None = None
+    rotulo: str | None = None
+    vencido: bool = False
+
+
+class GarantiaDaFichaOut(BaseModel):
+    """A garantia da venda ligada ao caso do SAC (M-902). `plataforma` é o código cru; `conta`, o
+    nome da loja hoje. `hardware` e `software` são os prazos do certificado; `prazo_meses` e
+    `fim_garantia`, o prazo da venda."""
+
+    garantia_id: int
+    pedido: str
+    pedido_loja: str | None = None
+    plataforma: str | None = None
+    conta: str | None = None
+    nf_numero: str
+    nf_serie: str
+    entrega: EntregaOut
+    prazo_meses: int | None = None
+    fim_garantia: date | None = None
+    hardware: PrazoOut | None = None
+    software: PrazoOut | None = None
+    conserto: GarantiaConsertoOut | None = None
+
+
+class GarantiaFichaOut(FichaOut):
+    """GET /api/garantias/sac/{id}/ficha (M-902): a ficha do pedido, só para ler, e a garantia.
+    `motivo` "sem_venda" = o caso sem a venda (`garantia` null); nos outros `sem_ficha` a garantia
+    vem, porque é do banco."""
+
+    garantia: GarantiaDaFichaOut | None = None
+
+
+# ── O laudo do caso do SAC (M-900, Prévia 162, 15/12/2026) ───────────────────
+
+
+class SacLaudoOut(BaseModel):
+    """O laudo técnico do caso: `laudo_status` é "rascunho", "salvo" ou null (sem laudo);
+    `linha_do_agente`, a frase de baixo quando o Agente redigiu. `pode_editar`: quem registra
+    atendimento."""
+
+    laudo_diagnostico: str | None = None
+    laudo_tecnico: str | None = None
+    laudo_status: str | None = None
+    laudo_gerado_em: datetime | None = None
+    laudo_gerado_por: str | None = None
+    laudo_salvo_em: datetime | None = None
+    laudo_salvo_por: str | None = None
+    linha_do_agente: str | None = None
+    pode_editar: bool = False
+
+
+class SacLaudoVisto(BaseModel):
+    """Os textos que a tela tinha lido do servidor quando a pessoa escreveu (null = vazio)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    laudo_diagnostico: str | None = None
+    laudo_tecnico: str | None = None
+
+
+class SacLaudoIn(BaseModel):
+    """PUT /api/garantias/sac/{id}/laudo. O campo que não vem (ou vem null) fica como está; ""
+    apaga. Com `visto`, se o banco já tem outro texto, 409 `laudo_mudou` e nada é gravado."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    laudo_diagnostico: str | None = Field(default=None, max_length=4_000)
+    laudo_tecnico: str | None = Field(default=None, max_length=20_000)
+    salvar: bool = False
+    visto: SacLaudoVisto | None = None
+
+
+class SacLaudoGerarIn(BaseModel):
+    """POST /api/garantias/sac/{id}/laudo/gerar. Sem `laudo_diagnostico`, vale o gravado.
+    `substituir`: a pessoa confirmou que o laudo que existe pode ser trocado."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    laudo_diagnostico: str | None = Field(default=None, max_length=4_000)
+    substituir: bool = False

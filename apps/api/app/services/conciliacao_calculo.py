@@ -42,7 +42,6 @@ from app.models import (
     Integration,
     Logistica,
     MarketplaceOrderFinancial,
-    Refund,
     SituacaoBling,
 )
 from app.models.conciliacao import (
@@ -67,6 +66,7 @@ from app.services.conciliacao_extrato import (
 from app.services.conciliacao_fatura import tipo_do_detalhe
 from app.services.conciliacao_rateio import rateio_por_pedido, vigiar_rateios
 from app.services.devolution_stock_return import ESTOQUE_OK, status_estoque
+from app.services.reembolso_sync import reembolsos_que_contam
 
 logger = structlog.get_logger()
 BRT = ZoneInfo("America/Sao_Paulo")
@@ -1917,19 +1917,15 @@ async def recalcular_loja(
             movs_por_numero[numero].append(m)
             if not m.pedido_bling:
                 m.pedido_bling = numero
-    reembolsos = (
-        await session.execute(
-            select(Refund.pedido_bling, Refund.reembolso).where(
-                Refund.pedido_bling.in_(numeros or {"-"})
-            )
-        )
-    ).all()
+    # 15/12: as linhas da tabela antiga E as lançadas por Pedidos › Reembolsos, sem contar
+    # duas vezes (services/reembolso_sync); conferido ou não, como sempre foi aqui
+    reembolsos = (await session.execute(reembolsos_que_contam(numeros or {"-"}))).all()
     # O painel Reembolso grava com o sinal da Margem (ao cliente = negativo; "Saldo
     # Final = Saldo Efetivo + reembolso"). Aqui "reembolso" é o que SAIU: inverte o
     # sinal pra que Sobrou = recebido − custo − reembolso desconte de verdade
     # (16/10, revisão: Inova 300489 mostrava −7,38 em vez de −43,60).
     reembolso_por_numero: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    for numero, valor in reembolsos:
+    for numero, valor, _conferido in reembolsos:
         if numero and valor:
             reembolso_por_numero[str(numero)] -= _d(valor) or ZERO
     # 19/11 (tarefa 14): a parte de cada pedido nos rateios de despesa ATIVOS — pela loja

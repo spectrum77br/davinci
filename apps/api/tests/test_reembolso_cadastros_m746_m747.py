@@ -167,6 +167,16 @@ async def test_0614_desce_e_sobe_com_a_carga(db):
     await _passo(depois.upgrade)
     total = await db.scalar(text("SELECT count(*) FROM financeiro_agentes WHERE papel = 'cliente'"))
     assert total == 4
+    # A coluna da 0634 e a origem "chamado" da 0636, que vêm depois na corrente: sem elas, os testes
+    # que rodam depois deste no mesmo schema não gravam.
+    tabela = f'"{schema}".reembolsos'
+    for sql in (
+        f"ALTER TABLE {tabela} ADD COLUMN IF NOT EXISTS situacao_id bigint",
+        f"ALTER TABLE {tabela} DROP CONSTRAINT IF EXISTS ck_reembolsos_origem_valida",
+        f"ALTER TABLE {tabela} ADD CONSTRAINT ck_reembolsos_origem_valida CHECK (origem IN"
+        " ('tela', 'migrado', 'manutencao', 'garantia', 'automatico', 'chamado'))",
+    ):
+        await db.execute(text(sql))
     await db.commit()
 
 

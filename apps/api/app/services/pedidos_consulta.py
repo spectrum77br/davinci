@@ -16,7 +16,8 @@ busca pelo número inteiro e da página: o total e as páginas já saem cercados
 do navegador é jogado fora; o daqui é sempre o da pessoa.
 
 As colunas que os grupos dela fecham (services/acesso_colunas, tabela "pedidos") somem da tela;
-Cliente, CEP e Total também saem da resposta.
+Cliente, CEP e Total também saem da resposta, e o filtro Total (M-908) sai do corpo de quem tem a
+coluna Total fechada.
 
 11/12/2026 (Eduardo: "Sim, travar nas 3"): o pessoal de armazém (o operador de estoque com o
 Layout travado) lê só os pedidos nas situações de trabalho do armazém
@@ -278,13 +279,16 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     cerca dela, sem os campos das colunas que os grupos dela fecham."""
     da_pessoa = await cerca(session, user)
     pedido = await filtros_da_tela(session, corpo)
+    cortados = acesso_colunas.campos_cortados(user, TABELA)
+    if "total" in cortados:
+        # M-908: com o filtro "maior que" daria para descobrir o valor que o grupo dela não vê.
+        pedido.pop("total", None)
     if da_pessoa is not None:
         pedido["cerca"] = da_pessoa
     dados = await _postar(ROTA_LISTA, pedido)
     itens = dados.get("items")
     if not isinstance(itens, list):
         raise ErpForaError
-    cortados = acesso_colunas.campos_cortados(user, TABELA)
     for item in itens:
         if isinstance(item, dict):
             if user.role != UserRole.ADMIN:

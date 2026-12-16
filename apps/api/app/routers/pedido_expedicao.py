@@ -67,11 +67,19 @@ logo antes de cada leitura da lista e do Excel, e os manda no filtro `enviados`:
        um número por pedido, em ordem. Sem `ate` = sem teto; sem `de` = os 180 dias até o `ate`.
        422 filtro_invalido "Dia do envio: escolha um período de até 180 dias."
 
-SÓ para o Pedidos inteiro (`deps.erp.require_erp_pedidos`, o administrador liberado; 403
+15/12/2026 (M-910): o Filtrar de Vídeo envio, Vídeo devolução e Devolução vale na lista INTEIRA, e
+a /expedicao só lê a página. Os números de todos os pedidos com cada dado, com as mesmas fontes e a
+mesma régua das células:
+
+  POST /api/pedidos-venda/expedicao/numeros   (sem corpo)
+       → 200 {"video_envio": ["313138", …], "video_devolucao": […], "devolucao": […]}
+       números do sistema, em ordem. A coluna fechada pelo grupo vem vazia.
+
+As duas SÓ para o Pedidos inteiro (`deps.erp.require_erp_pedidos`, o administrador liberado; 403
 erp_sem_acesso para os outros): a resposta NÃO passa pela cerca de ninguém. Quem só consulta nunca
-chama esta rota (ela não está em static/nivel.js): manda `data_por: "envio"` para
-/api/pedidos-consulta/lista e o servidor faz a troca sem os números saírem dele
-(services/pedidos_consulta.filtros_da_tela). Só leitura, só banco.
+chama essas rotas (elas não estão em static/nivel.js): no dia do envio, manda
+`data_por: "envio"` para /api/pedidos-consulta/lista e o servidor faz a troca sem os números saírem
+dele (services/pedidos_consulta.filtros_da_tela). Só leitura, só banco.
 """
 
 from __future__ import annotations
@@ -97,6 +105,7 @@ from app.models import (
     User,
 )
 from app.services import (
+    acesso_colunas,
     devolucao_pecas,
     erp_acesso,
     ml_agenda_envio,
@@ -226,16 +235,21 @@ async def _cortes(
 
 
 async def _videos(
-    session: AsyncSession, numeros: list[str]
+    session: AsyncSession, numeros: list[str] | None
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """(vídeo do envio, vídeo da devolução) de cada pedido que tem um."""
+    """(vídeo do envio, vídeo da devolução) de cada pedido que tem um. `numeros` None = todos os
+    pedidos (M-910)."""
+
+    def destes(coluna: Any) -> list[Any]:
+        return [] if numeros is None else [coluna.in_(numeros)]
+
     envio: dict[str, dict[str, Any]] = {}
     devolucao: dict[str, dict[str, Any]] = {}
     estoque = (
         await session.execute(
             select(EstoquePedidoVideo, User.name, User.email)
             .join(User, User.id == EstoquePedidoVideo.salvo_por, isouter=True)
-            .where(EstoquePedidoVideo.pedido_bling.in_(numeros))
+            .where(*destes(EstoquePedidoVideo.pedido_bling))
         )
     ).all()
     for video, nome, email in estoque:
@@ -254,7 +268,7 @@ async def _videos(
                 DevolucaoRastreio.video_link,
                 DevolucaoRastreio.video_enviado_em,
             ).where(
-                DevolucaoRastreio.pedido_bling.in_(numeros),
+                *destes(DevolucaoRastreio.pedido_bling),
                 DevolucaoRastreio.video_link.isnot(None),
             )
         )
@@ -274,7 +288,7 @@ async def _videos(
         await session.execute(
             select(Devolution.pedido_bling, Devolution.link_envio, Devolution.link_abertura)
             .where(
-                Devolution.pedido_bling.in_(numeros),
+                *destes(Devolution.pedido_bling),
                 or_(Devolution.link_envio.isnot(None), Devolution.link_abertura.isnot(None)),
             )
             .order_by(Devolution.created_at)
@@ -343,6 +357,25 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
             "devolucao_em": salvas.get(numero),
         }
     return {"pedidos": pedidos, "pode_iniciar": pode_iniciar}
+
+
+@router.post("/expedicao/numeros")
+async def numeros_da_lista_inteira(session: Sessao, user: QuemInteiro) -> dict[str, list[str]]:
+    """M-910: os pedidos com vídeo de envio, com vídeo de devolução e com devolução salva, para o
+    Filtrar dessas colunas. Um número que não é do sistema não chega a célula nenhuma: fica fora."""
+    envio, devolucao = await _videos(session, None)
+    achados = {
+        "video_envio": envio,
+        "video_devolucao": devolucao,
+        "devolucao": await devolucao_pecas.devolucao_em_dos_pedidos(session, None),
+    }
+    fechadas = acesso_colunas.ocultas(user, "pedidos")
+    return {
+        coluna: []
+        if coluna in fechadas
+        else sorted({n for cru in pedidos if _NUMERO.fullmatch(n := (cru or "").strip())})
+        for coluna, pedidos in achados.items()
+    }
 
 
 @router.post("/enviados")

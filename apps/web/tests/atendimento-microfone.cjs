@@ -1,7 +1,7 @@
 // node tests/atendimento-microfone.cjs — o microfone que escreve (M-891 e M-892, 14/12/2026).
 // O dono: "pegar o áudio e transformar ele em escrita, com um botão de microfone". Aqui roda o
-// bloco do setup de verdade (AtendimentoConversa.vue), com gravador, microfone, relógio e API de
-// mentira:
+// composables/useDitado.ts de verdade (M-907: saiu do AtendimentoConversa.vue) ligado pelo trecho
+// do setup da Caixa, com gravador, microfone, relógio e API de mentira:
 //  - quando o botão aparece;
 //  - Parar: solta o microfone, manda o áudio e o texto entra no cursor, sem trocar nem apagar nada
 //    (nem a sugestão intocada); nada é enviado ao comprador;
@@ -39,13 +39,17 @@ const P = (() => {
 })()
 const tique = () => new Promise((r) => setImmediate(r))
 
-const INI = 'const LIMITE_DITADO_MS = '
+// O trecho da Caixa que liga o microfone às coisas dela; o resto é do composable.
+const INI = 'const { ditado, mostraMicrofone, alternarDitado, pararDitado } = useDitado({'
 const FIM = '// Reclamação do ML (28/10/2026)'
 const a = setup.indexOf(INI)
 const b = setup.indexOf(FIM, a + 1)
-assert.ok(a > 0 && b > a, 'o bloco do microfone fica entre o balão do "Não precisa" e a reclamação do ML')
+assert.ok(a > 0 && b > a, 'o microfone fica entre o balão do "Não precisa" e a reclamação do ML')
 assert.ok(setup.lastIndexOf('watch(naoPrecisaComBalao,', a) > 0, 'depois do watch(naoPrecisaComBalao)')
-const bloco = transpile(setup.slice(a, b))
+assert.match(setup, /import \{ useDitado \} from '~\/composables\/useDitado'/)
+assert.doesNotMatch(setup, /useSpeechRecognition|MediaRecorder|LIMITE_DITADO_MS/, 'a Caixa não tem outra cópia do microfone')
+const ligacao = transpile(setup.slice(a, b))
+const composable = transpile(fs.readFileSync(path.resolve(__dirname, '../composables/useDitado.ts'), 'utf8'))
 
 function montar({
   flags = { transcricao_disponivel: true }, grava = true, texto = '', cursor = null, erroDoMicrofone = null,
@@ -127,24 +131,38 @@ function montar({
       },
     },
   }
-  const nomes = {
-    ...g, props, caixa: Vue.ref(campo), ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick,
-    onMounted: (f) => aoMontar.push(f), onBeforeUnmount: (f) => aoDesmontar.push(f),
+  // O que o composable importa e o navegador que ele vê.
+  const pecas = {
+    vue: { ...Vue, onMounted: (f) => aoMontar.push(f), onBeforeUnmount: (f) => aoDesmontar.push(f) },
+    '@vueuse/core': {
+      useSpeechRecognition: (o) => {
+        assert.deepEqual(o, { lang: 'pt-BR', continuous: true, interimResults: false })
+        return useSpeechRecognition({ ...o, window: comVoz ? { webkitSpeechRecognition: SpeechRecognition } : {} })
+      },
+    },
+    '~/components/AtendimentoPlataforma.vue': { erroDaApi: P.erroDaApi },
+  }
+  const mod = { exports: {} }
+  const doNavegador = {
     MediaRecorder: grava ? MediaRecorder : undefined, navigator,
     setTimeout: (f, ms) => { relogio.set(++n, { f, ms }); return n }, clearTimeout: (i) => relogio.delete(i),
+  }
+  new Function('require', 'module', 'exports', ...Object.keys(doNavegador), composable)(
+    (nome) => pecas[nome], mod, mod.exports, ...Object.values(doNavegador))
+  // A Caixa liga com o que é dela.
+  let r
+  const nomes = {
+    ...g, props, caixa: Vue.ref(campo),
     toasts: {
       error: (t, l) => avisos.push(['erro', t, l]), warning: (t, l) => avisos.push(['aviso', t, l]),
       info: (t, l) => avisos.push(['info', t, l]), success: (t) => avisos.push(['ok', t]),
     },
-    erroDaApi: P.erroDaApi,
-    useSpeechRecognition: (o) => {
-      assert.deepEqual(o, { lang: 'pt-BR', continuous: true, interimResults: false })
-      return useSpeechRecognition({ ...o, window: comVoz ? { webkitSpeechRecognition: SpeechRecognition } : {} })
-    },
     api: (url, opcoes) => new Promise((resolve, reject) => pedidos.push({ url, ...opcoes, responder: resolve, recusar: reject })),
+    useDitado: (o) => { r = mod.exports.useDitado(o); return r },
   }
   const escopo = Vue.effectScope()
-  const r = escopo.run(() => new Function(...Object.keys(nomes), `${bloco}\nreturn { ditado, modoDitado, mostraMicrofone, alternarDitado, pararDitado }`)(...Object.values(nomes)))
+  const daCaixa = escopo.run(() => new Function(...Object.keys(nomes), `${ligacao}\nreturn { ditado, mostraMicrofone, alternarDitado, pararDitado }`)(...Object.values(nomes)))
+  for (const [nome, v] of Object.entries(daCaixa)) assert.equal(v, r[nome], nome)
   for (const f of aoMontar) f()
   return {
     ...r, ...g, props, campo, avisos, pedidos, sons, gravadores, relogio, navigator, voz: vozes[0],

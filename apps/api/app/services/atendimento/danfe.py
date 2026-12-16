@@ -41,6 +41,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
 import structlog
@@ -49,6 +50,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AtendimentoConversa, BlingOrder, NfNota
 from app.services.bling_situacoes import SITUACAO_CANCELADO
+
+if TYPE_CHECKING:
+    from app.deps.team_scope import TeamScope
 
 logger = structlog.get_logger()
 
@@ -170,6 +174,60 @@ async def nf_da_conversa(session: AsyncSession, conversa: AtendimentoConversa) -
             "A conversa não tem pedido ligado no Bling: não dá para achar a NF. "
             "Baixe a DANFE no Bling e anexe pelo botão Anexar.",
         )
+    return await nf_cheia_do_pedido(session, pedido)
+
+
+async def nf_para_anexar(
+    session: AsyncSession, conversa: AtendimentoConversa, *, escopo: TeamScope | None = None
+) -> NfDoPedido:
+    """A NF do botão "NF": a do pedido da conversa; na conversa do caso do SAC (sem pedido), a da
+    venda ligada ao caso, só no CPF do formulário (M-906). Levanta `NfIndisponivel`.
+
+    `escopo` (as lojas de quem clica): sem ele, é a `nf_da_conversa`. A venda que a pessoa não vê
+    recebe a frase de quem não tem pedido, sem dizer que ela existe. O CPF é conferido na NOTA: o
+    vínculo pelo nº longo da plataforma não olha o CPF e o nº do Bling se repete entre as lojas."""
+    try:
+        return await nf_da_conversa(session, conversa)
+    except NfIndisponivel as e:
+        if e.code != "nf_sem_pedido" or escopo is None:
+            raise
+        sem_pedido = e
+    from app.models.garantia import Garantia, GarantiaSac
+    from app.services import garantia_sac
+
+    caso = await session.scalar(select(GarantiaSac).where(GarantiaSac.conversa_id == conversa.id))
+    if caso is None:
+        raise sem_pedido
+    venda = await session.get(Garantia, caso.garantia_id) if caso.garantia_id is not None else None
+    if venda is None:
+        if not escopo.unrestricted:
+            raise sem_pedido
+        raise NfIndisponivel(
+            "nf_sem_pedido",
+            "A venda deste caso não foi reconhecida; vincule a venda para anexar a NF.",
+        )
+    if not escopo.unrestricted and (not venda.loja or venda.loja not in escopo.bling_store_ids):
+        raise sem_pedido
+    if garantia_sac.com_outra_pessoa(conversa):
+        raise NfIndisponivel(
+            "nf_outra_pessoa",
+            "Outra pessoa escreveu neste protocolo. Confira para quem vai e anexe pelo botão "
+            "Anexar.",
+        )
+    cpf = garantia_sac.cpf_do_formulario(caso.campos or {})
+    if cpf is None:
+        raise NfIndisponivel(
+            "nf_sem_cpf",
+            "O formulário não tem CPF válido para conferir a NF. Anexe pelo botão Anexar.",
+        )
+    return await nf_cheia_do_pedido(session, venda.pedido_bling, cpf=cpf)
+
+
+async def nf_cheia_do_pedido(
+    session: AsyncSession, pedido: str, *, cpf: str | None = None
+) -> NfDoPedido:
+    """A nota cheia autorizada do pedido do Bling; levanta `NfIndisponivel`. Com `cpf`, só a que
+    está nele (`destinatario_doc`)."""
     total, situacoes = (
         await session.execute(
             select(
@@ -195,6 +253,7 @@ async def nf_da_conversa(session: AsyncSession, conversa: AtendimentoConversa) -
                 NfNota.data_emissao,
                 NfNota.xml,
                 NfNota.chave,
+                NfNota.destinatario_doc,
             )
             .where(NfNota.pedido_bling == pedido, NfNota.situacao == SITUACAO_AUTORIZADA)
             .order_by(NfNota.data_emissao.desc().nulls_last())
@@ -219,6 +278,14 @@ async def nf_da_conversa(session: AsyncSession, conversa: AtendimentoConversa) -
             "embalagem, uma devolução, ou sem valor para conferir). Baixe a NF do produto no "
             "Bling e anexe pelo botão Anexar.",
         )
+    if cpf is not None:
+        cheias = [n for n in cheias if n.destinatario_doc == cpf]
+        if not cheias:
+            raise NfIndisponivel(
+                "nf_outro_cpf",
+                f"A NF do pedido {pedido} não está no CPF do formulário. Confira no Bling e anexe "
+                "pelo botão Anexar.",
+            )
     n = cheias[0]
     return NfDoPedido(
         id=str(n.id),

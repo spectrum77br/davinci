@@ -15,8 +15,9 @@ COMO A TABELA NOVA É ALIMENTADA
    plataforma"). A migração grava a virada (`reembolso_virada`).
 3. Depois da virada, o que continua nascendo na tabela antiga (frete, extravio, sucata, reembolso ao
    cliente do Atendimento, custo da Garantia) é trazido para cá como linha NOVA (`em_dia`): a
-   tabela antiga segue sendo gravada por esses lançamentos porque a Margem, a Conciliação, o
-   Valuation e a Garantia ainda leem de lá.
+   tabela antiga segue sendo gravada por esses lançamentos porque o Valuation e a Garantia ainda
+   leem de lá. A Conciliação e a Margem leem as duas, sem contar as cópias duas vezes: a regra do
+   que desconta é de services/reembolso_sync (15/12/2026).
 4. O custo da Manutenção (`devolutions.custo_manutencao`) é uma linha por lançamento
    (`lancamento_id`): mudar o custo muda o Valor da mesma linha; com conta aberta, recusa
    ("estorne a conta antes"). A linha gêmea que a Devolução grava na tabela antiga não entra de
@@ -62,6 +63,7 @@ from app.services import financeiro_agentes as cadastro
 from app.services import financeiro_lancar
 from app.services import pedido_manutencao as pm
 from app.services.nfse.texto import cnpj_valido, normalizar_documento
+from app.services.reembolso_sync import muda_a_conta, sync_reembolso_for_pedido
 
 logger = structlog.get_logger()
 
@@ -706,6 +708,8 @@ async def incluir(
     )
     session.add(r)
     await session.flush()
+    if muda_a_conta(r):
+        await sync_reembolso_for_pedido(session, r.pedido_interno)
     return r
 
 
@@ -720,18 +724,23 @@ async def _conta_de(session: AsyncSession, r: Reembolso) -> FinanceiroConta | No
     return await session.get(FinanceiroConta, r.conta_id) if r.conta_id else None
 
 
-async def _sair(session: AsyncSession, r: Reembolso) -> None:
-    """A linha da tela é apagada; a que veio de outro lugar fica guardada e escondida."""
+async def _sair(session: AsyncSession, r: Reembolso) -> str | None:
+    """A linha da tela é apagada; a que veio de outro lugar fica guardada e escondida. Nos dois
+    casos ela deixa de descontar do pedido: devolve o número dele (None = não descontava)."""
+    pedido = r.pedido_interno if muda_a_conta(r) else None
     if r.origem == "tela":
         await session.delete(r)
     else:
         r.excluido_em = datetime.now(UTC)
     await session.flush()
+    await sync_reembolso_for_pedido(session, pedido)
+    return pedido
 
 
-async def excluir(session: AsyncSession, id_: UUID, *, so_novo: bool = False) -> None:
+async def excluir(session: AsyncSession, id_: UUID, *, so_novo: bool = False) -> str | None:
     """A lixeira da subaba tira o "—" e o "Gerar conta"; o Estornar da janela do pedido
-    (`so_novo`), só o novo ainda sem conta."""
+    (`so_novo`), só o novo ainda sem conta. Devolve o pedido cuja conta mudou (`_sair`), para quem
+    chama reler a Margem dele depois do commit."""
     r = await _buscar(session, id_)
     est = estado(r, await _conta_de(session, r))
     if est in ("pagar", "receber"):
@@ -740,7 +749,7 @@ async def excluir(session: AsyncSession, id_: UUID, *, so_novo: bool = False) ->
         raise recusa("finalizado", "Já foi paga ou recebida: não pode ser excluída.", 409)
     if so_novo and est != "gerar":
         raise recusa("so_novo", "Só o reembolso novo ainda não pago pode ser estornado.", 409)
-    await _sair(session, r)
+    return await _sair(session, r)
 
 
 CAMPOS_DO_FORNECEDOR = ("tipo_pessoa", "documento", *cadastro.CAMPOS_PAGAMENTO)

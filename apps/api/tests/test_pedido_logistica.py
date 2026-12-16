@@ -353,6 +353,95 @@ async def test_os_urgentes_ficam_guardados_por_um_minuto_e_so_para_quem_ve_o_ped
     assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
 
 
+# ─── 15/12/2026 (M-910): o status de TODOS os pedidos, para o Filtrar da coluna ─────────────
+
+URGENTES = "/api/pedidos-venda/logistica/urgentes"
+AMAZON = {"plataforma": "Amazon", "conta": "kfa", "meli_status": {"order_status": "Shipped"}}
+
+
+async def _muda(db, caso, **valores):
+    await db.execute(update(Logistica).where(Logistica.id == caso["id"]).values(**valores))
+
+
+async def test_o_status_de_todos_os_pedidos_e_o_mesmo_da_celula(client, db, harry):
+    await _caso(client, "311432", **AMAZON)
+    await _caso(client, "311431")
+    await _caso(client, "311430")
+    # Dois casos no mesmo pedido, o mais velho gravado DEPOIS: vale o texto do mais novo.
+    novo = await _caso(client, "311433", **AMAZON)
+    velho = await _caso(client, "311433")
+    await _muda(db, novo, created_at=datetime(2026, 12, 2, tzinfo=UTC))
+    await _muda(db, velho, created_at=datetime(2026, 11, 1, tzinfo=UTC))
+    # O mais novo sem status: a célula mostra o da conta, e não o do caso velho.
+    velho = await _caso(client, "311434")
+    await _muda(db, velho, created_at=datetime(2026, 11, 1, tzinfo=UTC))
+    await _caso(client, "311434", meli_status={})
+    # Sem status nenhum; só com o número da plataforma; com um número que não é do sistema.
+    await _caso(client, "311435", meli_status={})
+    await _caso(client, None, pedido_marketplace="SO-PLATAFORMA")
+    torto = await _caso(client, "311436")
+    await _muda(db, torto, pedido_bling="S/N 311436")
+    await db.commit()
+
+    r = await client.get(URGENTES, params={"status": 1})
+
+    assert r.status_code == 200, r.text
+    status = r.json()["status"]
+    celulas = (
+        await client.post(
+            "/api/pedidos-venda/logistica",
+            json={"numeros": [str(n) for n in range(311430, 311437)]},
+        )
+    ).json()["pedidos"]
+    assert celulas["311434"]["status"] == celulas["311435"]["status"] == ""
+    da_amazon = celulas["311432"]["status"]
+    assert da_amazon and da_amazon != "Reembolso solicitado"
+    assert status == {
+        "Reembolso solicitado": ["311430", "311431"],
+        da_amazon: ["311432", "311433"],
+    }
+    # A régua inteira: cada número com o texto da célula dele, e nenhuma célula com texto de fora.
+    assert {n: texto for texto, numeros in status.items() for n in numeros} == {
+        n: c["status"] for n, c in celulas.items() if c["status"]
+    }
+
+
+async def test_sem_o_pedido_do_status_a_resposta_dos_urgentes_e_a_de_antes(client, db, harry):
+    await _caso(client, "311431")
+    sem = (await client.get(URGENTES)).json()
+    assert set(sem) == {"grupos", "flex", "envio", "lido_em"}
+    assert (await client.get(URGENTES, params={"status": 0})).json() == sem
+    # A mesma conta guardada serve aos dois: ligar o filtro não relê todos os casos.
+    await _caso(client, "311432", **AMAZON)
+    com = (await client.get(URGENTES, params={"status": 1})).json()
+    assert com.pop("status") == {"Reembolso solicitado": ["311431"]}
+    assert com == sem
+    assert (await client.get(URGENTES)).json() == sem
+
+
+async def test_o_status_de_todos_respeita_a_coluna_fechada_e_nao_vai_a_quem_so_consulta(
+    client, db, harry, make_user, auth_as, monkeypatch
+):
+    await _caso(client, "311431")
+    consulta = {"erp_pedidos": {"view": True}, "controle_estoque_pedidos_todas_tags": True}
+    # Quem lê todos os pedidos só para consultar: sem e com o Controle de Estoque.
+    for permissoes in ({**consulta, "controle_estoque": {"view": True}}, consulta):
+        pessoa = await make_user(permissions=permissoes)
+        assert erp_acesso.ve_pedidos(pessoa)
+        auth_as(pessoa)
+        r = await client.get(URGENTES, params={"status": 1})
+        assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+    # Com o Pedidos inteiro, a coluna que o grupo fecha não vem nem quando a tela pede.
+    monkeypatch.setattr(erp_acesso, "liberado", lambda _user: True)
+    assert "status" in (await client.get(URGENTES, params={"status": 1})).json()
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["status"], "sem_layout": False}}
+    await db.commit()
+    fechada = (await client.get(URGENTES, params={"status": 1})).json()
+    assert "status" not in fechada and fechada["grupos"]
+    assert fechada == (await client.get(URGENTES)).json()
+
+
 # ─── 02/12/2026: a coluna "Envio" (Flex, Agência, Correios, Envio próprio) e o filtro Flex ───
 
 

@@ -1420,7 +1420,7 @@ watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [
     </template>
     <!-- M-729: o Manual do agente, as Automáticas e o Banco de respostas saíram só da tela -->
     <LazyAtendimentoMetricas v-if="aba === 'metricas'" />
-    <LazyAtendimentoAbaGarantia v-if="aba === 'garantia'" />
+    <LazyAtendimentoAbaGarantia v-if="aba === 'garantia'" :can-responder="canResponder" :flags="resumo?.flags || null" />
     <!-- M-730: Atendimento › Gerente (Tarefas e Resumo, a lista própria do Atendimento) -->
     <GerenteArea v-if="aba === 'gerente' && veAbaGerente" v-model:aba="gerenteAba" area="atendimento" />
     </div>

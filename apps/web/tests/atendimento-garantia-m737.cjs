@@ -4,12 +4,13 @@
 //  - a aba fica depois do E-mail (M-798: Gerente | Caixa | E-mail | Garantia | Métricas);
 //  - as ROTAS existem no backend: GET /sac/formularios, PUT /sac/{id}/custo, as de hoje (confirmar,
 //    encerrar, reabrir, vincular, busca) e a do site (GET /site/nf/{numero});
-//  - as colunas na ordem do pedido; o Prazo (data do defeito + 30 dias: faltam / vence hoje /
+//  - as colunas (do Excel) na ordem do pedido; o Prazo (data do defeito + 30 dias: faltam / vence hoje /
 //    vencido há, "resolvido em N dias" ao finalizar, "sem data"); o Custo lido em R$;
-//  - a tela (setup + SSR, API falsa): a linha reconhecida (NF, descrição, modelo, centro) e a "não
-//    reconhecida" (vermelho, "(cliente)" em cinza, botão Vincular venda); os filtros Centro de custo
-//    e Finalizado; a busca por descrição; o Finalizado Sim confirma e encerra; o Não reabre; o
-//    Custo salva pelo PUT.
+//  - a tela (setup + SSR, API falsa), em 3 colunas desde a M-903 (15/12/2026, o resto dela em
+//    atendimento-garantia-colunas-m903.cjs): a LISTA lê ?situacao= pela aba (Abertas | Fechadas |
+//    Todas); a linha reconhecida (nome, protocolo e descrição, centro e prazo) e a "não reconhecida"
+//    (vermelho, "(cliente)"), que é Aberta; o filtro Centro de custo e a busca por nome, protocolo, NF
+//    ou produto; Finalizar confirma e encerra; Reabrir; o Custo salva pelo PUT.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -40,6 +41,9 @@ const icones = new Proxy({}, { get: (_, nome) => ({ name: String(nome), render: 
 const cache = new Map()
 function requerer(nome) {
   if (nome === 'lucide-vue-next') return icones
+  // A leitura do caso (M-904) e as medidas da janela: dublês.
+  if (nome === '~/composables/useGarantiaCaso') return { useGarantiaCaso: () => ({ ficha: {}, emails: {}, laudo: {}, reler: async () => {} }) }
+  if (nome === '@vueuse/core') return { useMediaQuery: () => Vue.ref(true), useResizeObserver: () => {}, useWindowSize: () => ({ width: Vue.ref(1440), height: Vue.ref(900) }) }
   if (!nome.startsWith('~/')) return require(nome)
   if (nome.endsWith('.css')) return {}
   if (!cache.has(nome)) {
@@ -73,7 +77,8 @@ const G = requerer('~/components/AtendimentoAbaGarantia.vue')
   const pagina = fs.readFileSync(path.resolve(__dirname, '../pages/atendimento.vue'), 'utf8')
   const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => m[2])
   assert.deepEqual(abas, ['Gerente', 'Caixa', 'E-mail', 'Garantia', 'Métricas'])
-  assert.match(pagina, /<LazyAtendimentoAbaGarantia v-if="aba === 'garantia'" \/>/)
+  // M-907: a aba recebe quem responde e as flags do /resumo, para a caixa de resposta.
+  assert.match(pagina, /<LazyAtendimentoAbaGarantia v-if="aba === 'garantia'" :can-responder="canResponder" :flags="resumo\?\.flags \|\| null" \/>/)
   // O bloco de garantia da conversa (outro componente) continua.
   assert.ok(fs.existsSync(path.resolve(__dirname, '../components/AtendimentoGarantia.vue')))
 }
@@ -135,9 +140,10 @@ const script = compileScript(tela.descriptor, { id: 'garantia', inlineTemplate: 
 const tpl = compileTemplate({ source: tela.descriptor.template.content, filename: tela.filename, id: 'garantia', compilerOptions: { isTS: true, bindingMetadata: script.bindings } })
 assert.deepEqual(tpl.errors, [], 'o template compila')
 
-const LAYOUT = { props: ['colunas', 'ocultas', 'filtros', 'opcoes', 'ordem'], render() { return Vue.h('span', { 'data-layout': this.colunas.map((c) => c.chave).join(',') }) } }
+const vazio = (nome) => ({ render: () => Vue.h('div', { 'data-filho': nome }) })
 const conflito = (code) => Object.assign(new Error('HTTP 409'), { statusCode: 409, data: { detail: { code } } })
 
+const perguntas = []
 function montar({ respostas, pode = true, confirma = true }) {
   const chamadas = []
   const montados = []
@@ -157,7 +163,9 @@ function montar({ respostas, pode = true, confirma = true }) {
     setInterval: () => 0, clearInterval: () => {},
     useApi: () => ({ api: responder }),
     useCan: () => Vue.computed(() => pode),
-    window: { confirm: () => confirma, open: () => null },
+    useToasts: () => ({ error: () => {} }),
+    useAuthStore: () => ({ user: { id: 'pessoa-1' } }),
+    window: { confirm: (t) => { perguntas.push(t); return confirma }, open: () => null },
   }
   const nomes = Object.keys(g)
   const mod = { exports: {} }
@@ -165,13 +173,13 @@ function montar({ respostas, pode = true, confirma = true }) {
   const tmod = { exports: {} }
   new Function('require', 'module', 'exports', transpile(tpl.code))(requerer, tmod, tmod.exports)
   const comp = mod.exports.default
-  const bruto = comp.setup({}, { emit: () => {}, expose: () => {}, attrs: {}, slots: {} })
+  const bruto = comp.setup({ canResponder: false, flags: null }, { emit: () => {}, expose: () => {}, attrs: {}, slots: {} })
   const estado = Vue.proxyRefs(bruto)
   const filho = { ...comp, render: tmod.exports.render, setup: () => bruto }
   async function html() {
     const a = Vue.createSSRApp({ render: () => Vue.h(filho) })
     a.config.warnHandler = () => {}
-    a.component('LayoutColunasMenu', LAYOUT)
+    for (const n of ['AtendimentoGarantiaCaso', 'AtendimentoGarantiaResumo', 'EmptyState']) a.component(n, vazio(n))
     return semComentarios(await renderToString(a))
   }
   return { estado, chamadas, html, async montar() { for (const fn of montados) await fn(); await esperar() } }
@@ -186,71 +194,72 @@ const LIGADO = { ...BASE, id: 1, protocolo: 'US-26-0005', nome: 'Maria da Nota',
   fotos: [{ id: 'a1', nome: 'US-26-0005-01-produto.jpg', tipo: 'image/jpeg', papel: 'Foto do produto', url: '/api/garantias/sac/1/anexos/a1' }, { id: 'a2', nome: 'x.jpg', tipo: 'image/jpeg', papel: 'Foto do defeito 1', url: '/api/garantias/sac/1/anexos/a2' }],
   video: { id: 'v1', nome: 'v.mp4', tipo: 'video/mp4', papel: 'Vídeo', url: '/api/garantias/sac/1/anexos/v1' } }
 const SOLTO = { ...BASE, id: 2, protocolo: 'US-26-0006', nome: 'João Teste', reconhecida: false, nota_fiscal: null, nf_cliente: '9999', produto_descricao: null, produto_modelo: null, centro_custo: null, produto_cliente: 'A17 Pro', data_defeito: '2026-11-01', garantia_id: null, queda: true, conexao: 'Extensão' }
+const FECHADO = { ...LIGADO, id: 3, protocolo: 'US-26-0007', nome: 'Rita Fechada', finalizado: true, confirmado: true, encerrado_em: '2026-12-08T15:00:00Z' }
 const LISTA = { itens: [LIGADO, SOLTO], total: 2, prazo_dias: 30 }
-const linhaDe = (html, protocolo) => trecho(html, new RegExp(`<tr[^>]*data-formulario="${protocolo}"[\\s\\S]*?</tr>`))
-const celula = (linha, chave) => trecho(linha, new RegExp(`<td[^>]*data-celula="${chave}"[^>]*>[\\s\\S]*?</td>`)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+const ABERTAS = 'GET /api/garantias/sac/formularios?situacao=abertas'
+const linhaDe = (html, protocolo) => trecho(html, new RegExp(`<button[^>]*data-formulario="${protocolo}"[\\s\\S]*?</button>`))
+const texto = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+const parte = (linha, dado) => trecho(linha, new RegExp(`<span[^>]*data-${dado}>[\\s\\S]*?(?=<span[^>]*data-(?:nome|produto|situacao-linha)>|</button>)`))
 
 async function principal() {
   {
-    const t = montar({ respostas: { 'GET /api/garantias/sac/formularios': LISTA } })
+    const t = montar({ respostas: { [ABERTAS]: LISTA, 'GET /api/garantias/sac/formularios?situacao=fechadas': { ...LISTA, itens: [FECHADO] }, 'GET /api/garantias/sac/formularios?situacao=todas': { ...LISTA, itens: [LIGADO, SOLTO, FECHADO] } } })
     await t.montar()
     t.estado.hoje = HOJE
-    assert.deepEqual(t.chamadas, [['GET', '/api/garantias/sac/formularios', undefined]])
+    assert.deepEqual(t.chamadas, [['GET', '/api/garantias/sac/formularios?situacao=abertas', undefined]], 'abre em Abertas')
     let html = await t.html()
-    const tabela = trecho(html, /<div[^>]*data-tabela-garantia[\s\S]*<\/table>/)
-    assert.match(tabela, /class="tabela-padrao/)
-    const cab = [...trecho(tabela, /<thead[\s\S]*?<\/thead>/).matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1])
-    assert.deepEqual(cab, G.COLUNAS.map((c) => c.rotulo))
-    assert.match(trecho(tabela, /<thead[\s\S]*?<\/thead>/), /data-marcar-todos/, 'caixinha no cabeçalho')
-    // A barra: busca, Centro de custo, Finalizado, Layout (todas as colunas), Excel, Atualizar.
-    const barra = trecho(html, /<div[^>]*data-barra-garantia[\s\S]*?data-contador[^>]*>[^<]*</)
-    assert.match(barra, /placeholder="Buscar por descrição…"/)
-    assert.match(barra, /data-filtro="centro"[\s\S]*Celular[\s\S]*Eletro[\s\S]*Mala/)
-    assert.match(barra, /data-filtro="finalizado"/)
-    assert.match(barra, new RegExp(`data-layout="${G.COLUNAS.map((c) => c.chave).join(',')}"`))
-    assert.match(barra, /data-acao="excel"[\s\S]*data-acao="atualizar"/)
-    assert.match(barra, /2 formulários/)
-    // A linha com venda achada: a NF, o produto do Estoque, o prazo contando.
+    // A barra: Centro de custo, Excel e Atualizar. Saíram a busca antiga, o Finalizado, o Layout e o contador.
+    const barra = trecho(html, /<div[^>]*data-barra-garantia[\s\S]*?(?=<div[^>]*data-garantia-colunas)/)
+    assert.match(barra, /data-filtro="centro"[\s\S]*Celular[\s\S]*Eletro[\s\S]*Mala[\s\S]*data-acao="excel"[\s\S]*data-acao="atualizar"/)
+    assert.equal((barra.match(/<button/g) || []).length, 2)
+    assert.doesNotMatch(html, /<table|type="checkbox"|data-filtro="finalizado"|data-contador|data-layout|Buscar por descrição/)
+    // As abas sublinhadas da lista, com Abertas escolhida.
+    const abas = [...html.matchAll(/<button[^>]*role="tab"[^>]*>/g)].map((m) => m[0])
+    assert.deepEqual(abas.map((b) => /data-situacao="([a-z]+)"/.exec(b)[1]), ['abertas', 'fechadas', 'todas'])
+    assert.deepEqual(abas.map((b) => /aria-selected="(true|false)"/.exec(b)[1]), ['true', 'false', 'false'])
+    assert.match(abas[0], /border-primary text-primary/)
+    // A linha com venda achada.
     const a = linhaDe(html, 'US-26-0005')
-    assert.equal(celula(a, 'nota_fiscal'), '2444')
-    assert.equal(celula(a, 'produto_descricao'), 'Uranyx A17 Pro Max 12.128')
-    assert.equal(celula(a, 'produto_modelo'), 'USM003')
-    assert.equal(celula(a, 'centro_custo'), 'Celular')
-    assert.equal(celula(a, 'nome'), 'Maria da Nota US-26-0005')
-    assert.equal(celula(a, 'data_defeito'), '05/12/2026')
-    assert.equal(celula(a, 'queda'), 'Não')
-    assert.equal(celula(a, 'conexao'), 'Tomada')
-    assert.equal(celula(a, 'fotos'), '2 fotos')
-    assert.equal(celula(a, 'video'), 'abrir')
-    assert.equal(celula(a, 'prazo'), 'faltam 25 dias')
-    assert.doesNotMatch(a, /data-acao="vincular"/)
-    // Sem venda: "não reconhecida" em vermelho, o do cliente em cinza, o botão Vincular venda.
+    assert.match(texto(a), /^Maria N\./, 'o nome curto')
+    assert.equal(texto(parte(a, 'produto')), 'US-26-0005 · Uranyx A17 Pro Max 12.128')
+    assert.equal(texto(parte(a, 'situacao-linha')), 'Celular · faltam 25 dias')
+    assert.doesNotMatch(a, /text-red-600/)
+    // Sem venda: é Aberta; o que o cliente escreveu, centro "—", o vencido e o "não reconhecida" em vermelho.
     const b = linhaDe(html, 'US-26-0006')
-    assert.match(b, /<span class="text-red-600[^"]*"[^>]*data-nao-reconhecida>não reconhecida<\/span>/)
-    assert.match(b, /data-acao="vincular"[^>]*>Vincular venda</)
-    assert.match(b, /class="[^"]*text-muted-foreground[^"]*"[^>]*data-cliente>A17 Pro \(cliente\)</)
-    assert.match(trecho(b, /<td[^>]*data-celula="prazo"[\s\S]*?<\/td>/), /text-red-600[^>]*data-prazo>vencido há 9 dias</)
-    assert.equal(celula(b, 'queda'), 'Sim')
-    assert.match(trecho(b, /<select[^>]*data-campo-finalizado[^>]*>/), /disabled/, 'sem venda não finaliza')
-    // Filtros: Centro de custo e Finalizado; a busca por descrição.
+    assert.equal(texto(parte(b, 'produto')), 'US-26-0006 · A17 Pro (cliente)')
+    assert.equal(texto(parte(b, 'situacao-linha')), '— · vencido há 9 dias · não reconhecida')
+    assert.match(b, /<span class="text-red-600[^"]*" data-prazo>vencido há 9 dias</)
+    assert.match(b, /<span class="text-red-600[^"]*" data-nao-reconhecida>não reconhecida</)
+    // Centro de custo e a busca (nome, protocolo, NF achada ou digitada, descrição ou o que o cliente escreveu).
+    const aVista = async () => [...(await t.html()).matchAll(/data-formulario="([^"]+)"/g)].map((m) => m[1])
     t.estado.centro = 'Celular'
-    html = await t.html()
-    assert.match(html, /data-formulario="US-26-0005"/)
-    assert.doesNotMatch(html, /data-formulario="US-26-0006"/)
+    assert.deepEqual(await aVista(), ['US-26-0005'])
     t.estado.centro = ''
-    t.estado.finalizado = 'sim'
+    for (const [q, esperado] of [['maria da', ['US-26-0005']], ['26-0006', ['US-26-0006']], ['2444', ['US-26-0005']], ['9999', ['US-26-0006']], ['A17 PRO MAX', ['US-26-0005']], ['a17 pro', ['US-26-0005', 'US-26-0006']], ['joao', ['US-26-0006']], ['USM003', []]]) {
+      t.estado.busca = q
+      assert.deepEqual(await aVista(), esperado, q)
+    }
+    t.estado.busca = ''
+    // Cada aba lê a sua situação.
+    t.estado.situacao = 'fechadas'
+    await esperar()
+    assert.equal(t.chamadas.at(-1)[1], '/api/garantias/sac/formularios?situacao=fechadas')
+    assert.deepEqual(await aVista(), ['US-26-0007'])
+    assert.doesNotMatch(linhaDe(await t.html(), 'US-26-0007'), /opacity-60/, 'na aba Fechadas, sem apagar')
+    t.estado.situacao = 'todas'
+    await esperar()
+    assert.equal(t.chamadas.at(-1)[1], '/api/garantias/sac/formularios?situacao=todas')
     html = await t.html()
-    assert.doesNotMatch(html, /data-formulario="US-26/)
-    t.estado.finalizado = 'nao'
-    t.estado.busca = 'a17 pro max'
-    html = await t.html()
-    assert.match(html, /data-formulario="US-26-0005"/)
-    assert.doesNotMatch(html, /data-formulario="US-26-0006"/)
+    assert.deepEqual(await aVista(), ['US-26-0005', 'US-26-0006', 'US-26-0007'])
+    assert.match(linhaDe(html, 'US-26-0007'), /opacity-60/, 'a fechada, em Todas, apagada')
+    assert.doesNotMatch(linhaDe(html, 'US-26-0005'), /opacity-60/)
+    assert.equal(texto(parte(linhaDe(html, 'US-26-0007'), 'situacao-linha')), 'Celular · resolvido em 3 dias')
+    assert.equal(t.chamadas.length, 3)
   }
   // ── Finalizado Sim: confirma (o caso sem confirmação) e encerra; o prazo para.
   {
     const t = montar({ respostas: {
-      'GET /api/garantias/sac/formularios': LISTA,
+      [ABERTAS]: LISTA,
       'POST /api/garantias/sac/1/confirmar': [conflito('garantia_vencida'), {}],
       'POST /api/garantias/sac/1/encerrar': { encerrado_em: '2026-12-10T15:00:00Z' },
       'POST /api/garantias/sac/1/reabrir': {},
@@ -265,41 +274,15 @@ async function principal() {
       ['POST', '/api/garantias/sac/1/encerrar', undefined],
     ])
     assert.equal(f().finalizado, true)
-    let html = await t.html()
-    assert.equal(celula(linhaDe(html, 'US-26-0005'), 'prazo'), 'resolvido em 5 dias')
+    // A pergunta diz de qual caso é: com o servidor lento, o meio já pode mostrar outro.
+    assert.deepEqual(perguntas, [`US-26-0005 · ${G.nomeCurto(f().nome)}: a garantia desta venda está vencida. Finalizar mesmo assim?`])
+    assert.match(perguntas[0], /^US-26-0005 · \S+ \S\.: /)
+    assert.equal(G.prazo(f(), HOJE).texto, 'resolvido em 5 dias')
+    assert.doesNotMatch(await t.html(), /data-formulario="US-26-0005"/, 'finalizado, sai da aba Abertas na hora')
     // Não = reabrir: o prazo volta a contar.
     await t.estado.mudarFinalizado(f(), 'nao')
     assert.deepEqual(t.chamadas.at(-1).slice(0, 2), ['POST', '/api/garantias/sac/1/reabrir'])
-    html = await t.html()
-    assert.equal(celula(linhaDe(html, 'US-26-0005'), 'prazo'), 'faltam 25 dias')
-  }
-  // ── Custo: salva pelo PUT (vai ao Reembolso na API); inválido não chama.
-  {
-    const t = montar({ respostas: {
-      'GET /api/garantias/sac/formularios': LISTA,
-      'PUT /api/garantias/sac/1/custo': (op) => ({ id: 1, custo: op.body.custo, no_reembolso: true }),
-    } })
-    await t.montar()
-    const f = () => t.estado.dados.itens.find((x) => x.id === 1)
-    t.estado.rascunhoCusto = { 1: '1,555' }
-    await t.estado.salvarCusto(f())
-    assert.equal(t.chamadas.length, 1, 'custo inválido não vai à API')
-    assert.match(t.estado.erroDaLinha[1], /Custo inválido/)
-    t.estado.rascunhoCusto = { 1: '150,50' }
-    await t.estado.salvarCusto(f())
-    assert.deepEqual(t.chamadas.at(-1), ['PUT', '/api/garantias/sac/1/custo', { custo: 150.5 }])
-    assert.equal(f().custo, 150.5)
-    t.estado.rascunhoCusto = { 1: '' }
-    await t.estado.salvarCusto(f())
-    assert.deepEqual(t.chamadas.at(-1), ['PUT', '/api/garantias/sac/1/custo', { custo: null }])
-  }
-  // ── Quem não mexe: sem Vincular venda, custo e finalizado travados.
-  {
-    const t = montar({ pode: false, respostas: { 'GET /api/garantias/sac/formularios': LISTA } })
-    await t.montar()
-    const html = await t.html()
-    assert.doesNotMatch(html, /data-acao="vincular"/)
-    assert.match(trecho(linhaDe(html, 'US-26-0005'), /<input[^>]*data-campo-custo[^>]*>/), /disabled/)
+    assert.equal(texto(parte(linhaDe(await t.html(), 'US-26-0005'), 'situacao-linha')), 'Celular · faltam 25 dias')
   }
   console.log('atendimento-garantia-m737: ok')
 }

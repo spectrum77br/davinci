@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -268,10 +268,11 @@ class Cadastro:
 
 
 async def _cadastros(
-    session: AsyncSession, skus: list[str], *, strict_centers: bool = False
+    session: AsyncSession, skus: list[str], *, strict_centers: bool = False, so_textos: bool = False
 ) -> tuple[dict[str, Cadastro], list]:
     """Cor, Produto modelo, Condições e dados da China de cada código, como a lista Produtos os
-    recebe de POST /api/produto-regras/lista — uma consulta para a lista inteira por tabela."""
+    recebe de POST /api/produto-regras/lista — uma consulta para a lista inteira por tabela.
+    `so_textos` (M-897): sem ler os dados da China nem o Centro de custo (ficam None)."""
     tags = await tags_de_envio(session)
     bases = {sku: b for sku in skus if (b := base_valida(sku, tags))}
     unicas = sorted(set(bases.values()))
@@ -307,8 +308,10 @@ async def _cadastros(
             lidas.setdefault(b, []).append(nome)
         marcadas = {b: sorted(v, key=ordem_nome) for b, v in lidas.items()}
     catalogo = await pcomp.carregar(session, tags)
-    china = await pmm.carregar_china(session)
-    if strict_centers:
+    china = None if so_textos else await pmm.carregar_china(session)
+    if so_textos:
+        centros = {}
+    elif strict_centers:
         # Documento do cliente: falha de leitura nunca vira centro vazio silenciosamente.
         from app.services.importacao_estoque import centros_de_custo
 
@@ -328,7 +331,7 @@ async def _cadastros(
             cor=nomes.get(regra.cor_id) if regra is not None and regra.cor_id else None,
             produto_modelo=((modelo.nome or "").strip() or None) if modelo is not None else None,
             condicoes=marcadas.get(base, []) if base else [],
-            china=china.do_produto(sku).out(),
+            china=china.do_produto(sku).out() if china is not None else None,
             centro=centros.get(sku.strip()),
             # M-643: da mesma regra já lida acima (nenhuma consulta a mais).
             produto_modelo_fabricante=(
@@ -336,6 +339,13 @@ async def _cadastros(
             ),
         )
     return out, tags
+
+
+async def cadastros_dos_codigos(session: AsyncSession, skus: Iterable[str]) -> dict[str, Cadastro]:
+    """{código, como veio: a Cor, o Produto modelo e as Condições do cadastro} (M-897, a aba
+    Garantia do Atendimento), numa leitura só. `china` e `centro` não são lidos (None)."""
+    codigos = sorted({s for s in skus if s})
+    return (await _cadastros(session, codigos, so_textos=True))[0] if codigos else {}
 
 
 async def _centros(session: AsyncSession, skus: list[str]) -> dict[str, str | None]:

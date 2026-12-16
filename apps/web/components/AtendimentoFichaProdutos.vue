@@ -8,6 +8,7 @@
 //   com a sua Idempotency-Key: tentar de novo depois de um erro não grava duas vezes. Trocar a
 //   escolha depois de já ter mandado é outro pedido: chave nova.
 // - Quem relê a ficha é o painel (`mudou`).
+// - `soLeitura` (M-905, a Garantia): só os itens e os Totais, sem botões, avisos nem Alterações.
 import { Trash2 } from 'lucide-vue-next'
 import {
   estoqueDe,
@@ -27,7 +28,7 @@ import {
   type FichaProduto,
 } from '~/lib/fichaPedido'
 
-const props = defineProps<{ ficha: FichaPedido }>()
+const props = defineProps<{ ficha: FichaPedido; soLeitura?: boolean }>()
 const emit = defineEmits<{ (e: 'mudou'): void }>()
 const { api } = useApi()
 const toasts = useToasts()
@@ -50,11 +51,11 @@ type Caixa = {
   busca: { estado: 'vazio' | 'carregando' | 'ok' | 'erro'; itens: Achado[]; total: number }
 }
 
-const altera = computed(() => podeAlterar(props.ficha))
-const inclui = computed(() => podeIncluir(props.ficha))
-const tira = computed(() => podeTirar(props.ficha))
+const altera = computed(() => !props.soLeitura && podeAlterar(props.ficha))
+const inclui = computed(() => !props.soLeitura && podeIncluir(props.ficha))
+const tira = computed(() => !props.soLeitura && podeTirar(props.ficha))
 const colunas = computed(() => (tira.value ? 4 : 3))
-const porQueNaoAltera = computed(() => (props.ficha.numero && !props.ficha.pode_alterar ? props.ficha.motivo : null))
+const porQueNaoAltera = computed(() => (!props.soLeitura && props.ficha.numero && !props.ficha.pode_alterar ? props.ficha.motivo : null))
 const avisoDaNota = computed(() => (altera.value ? props.ficha.aviso_nota : null))
 const totais = computed<CampoDaFicha[]>(() => {
   const t = props.ficha.totais
@@ -252,7 +253,7 @@ async function gravar() {
 
     <AtendimentoFichaGrupo titulo="Totais" :campos="totais" />
 
-    <AtendimentoFichaGrupo v-if="ficha.numero" titulo="Alterações">
+    <AtendimentoFichaGrupo v-if="ficha.numero && !soLeitura" titulo="Alterações">
       <p v-if="!ficha.alteracoes.length" class="text-xs text-muted-foreground">Nenhuma alteração neste pedido.</p>
       <div v-else class="overflow-hidden rounded border">
         <table class="w-full table-fixed text-xs leading-4" data-ficha-alteracoes>

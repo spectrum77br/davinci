@@ -102,7 +102,7 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
@@ -165,6 +165,9 @@ from app.services.bling_situacoes import (
     SITUACAO_AGUARDANDO_CANCELAMENTO_STR,
 )
 from app.services.sku_tags import SUFFIX_TAGS
+
+if TYPE_CHECKING:
+    from app.deps.team_scope import TeamScope
 
 logger = structlog.get_logger()
 
@@ -1267,13 +1270,16 @@ async def perfil_adspower(session: AsyncSession, conversa: AtendimentoConversa) 
 # ── Foto (a situação do botão) ────────────────────────────────────────────
 
 
-async def situacao_da_foto(session: AsyncSession, conversa: AtendimentoConversa) -> dict:
+async def situacao_da_foto(
+    session: AsyncSession, conversa: AtendimentoConversa, *, escopo: TeamScope | None = None
+) -> dict:
     """Se o botão de foto pode enviar AGORA, e o porquê quando não pode.
 
     As mesmas travas do envio de texto (`enviar.motivo_para_nao_enviar`) +
     a plataforma/caixa aceitar foto (`foto.motivo_sem_foto`). Com a NF cheia
     do pedido (`danfe.nf_da_conversa`: o número, ou a frase de por que não há)
-    para o atalho "Anexar a NF".
+    para o atalho "Anexar a NF". `escopo` (M-906): as lojas de quem olha; com ele, a conversa
+    do caso do SAC acha a NF da venda ligada (`danfe.nf_para_anexar`).
     """
     from app.services.atendimento import danfe, enviar, foto, video
 
@@ -1304,7 +1310,7 @@ async def situacao_da_foto(session: AsyncSession, conversa: AtendimentoConversa)
     }
     try:
         async with session.begin_nested():
-            nf = await danfe.nf_da_conversa(session, conversa)
+            nf = await danfe.nf_para_anexar(session, conversa, escopo=escopo)
         base["nf_numero"] = nf.numero
     except danfe.NfIndisponivel as e:
         base["nf_motivo"] = e.detail

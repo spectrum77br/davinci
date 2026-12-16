@@ -40,8 +40,9 @@ a garantia guarda uma CÓPIA do atendimento.
 import logging
 import re
 from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID
 
@@ -51,6 +52,7 @@ from sqlalchemy import Integer, Text, and_, any_, cast, false, func, literal, or
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.config import get_settings
 from app.db import get_session
@@ -75,9 +77,11 @@ from app.models.atendimento import (
     AtendimentoPedidoComprador,
 )
 from app.models.devolution import Devolution
+from app.models.enums import MarcaEmailTipo
 from app.models.garantia import GarantiaConversa, GarantiaPendencia, GarantiaSac
 from app.models.mail import MailAttachment
 from app.models.mail_atendimento import MailMessageMeta
+from app.models.marca import Marca, MarcaEmail
 from app.models.pricing import PricingProduct, StoreInfo
 from app.schemas.garantia import (
     AbaOut,
@@ -89,9 +93,13 @@ from app.schemas.garantia import (
     ContatoOut,
     EmAtendimentoOut,
     EntregaOut,
+    GarantiaConsertoOut,
     GarantiaCreate,
+    GarantiaDaFichaOut,
+    GarantiaEmailInteiroOut,
     GarantiaEmailOut,
     GarantiaEmailsOut,
+    GarantiaFichaOut,
     GarantiaFormularioOut,
     GarantiaFormulariosOut,
     GarantiaLinhaOut,
@@ -124,6 +132,9 @@ from app.schemas.garantia import (
     SacCustoOut,
     SacDaLinhaOut,
     SacDetalheOut,
+    SacLaudoGerarIn,
+    SacLaudoIn,
+    SacLaudoOut,
     SacOut,
     SacSecaoOut,
     SacSemPedidoListaOut,
@@ -137,15 +148,20 @@ from app.services import garantia as svc
 from app.services import (
     garantia_contato,
     garantia_emails,
+    garantia_laudo,
     garantia_pedido,
     garantia_prazo,
     garantia_sac,
+    garantia_sac_pdf,
+    reembolsos,
 )
-from app.services.atendimento import acesso, cartoes_plataforma, separa_email
+from app.services.assinatura_email import MARCA_DA_ASSINATURA, NOME_EXIBICAO
+from app.services.atendimento import acesso, cartoes_plataforma, ficha_pedido, separa_email
 from app.services.atendimento.contexto import _chaves_do_pedido
 from app.services.atendimento.escopo import escopo_do_atendimento
 from app.services.mail_atendimento import administracao as mail_admin
 from app.services.mail_atendimento.constantes import ESTADOS_COM_TEXTO
+from app.services.mail_atendimento.pedido import MARCA_DA_LETRA
 from app.services.rate_limit import RateLimitError, sliding_window_check
 
 logger = structlog.get_logger()
@@ -1878,7 +1894,7 @@ async def vincular_sac(
     # é só do cliente do formulário — não vai para o histórico de uma garantia
     # (revisão de 06/11/2026; a tela mostra a frase).
     conv = await session.get(AtendimentoConversa, caso.conversa_id)
-    if conv is not None and _com_outra_pessoa_no_sac(conv):
+    if conv is not None and garantia_emails.com_outra_pessoa_no_sac(conv):
         raise _erro(409, "sac_outra_pessoa")
     if caso.garantia_id is not None:
         # M-738: o Custo sai da linha do Reembolso da venda de antes (o Prejuízo vai a zero).
@@ -1947,6 +1963,105 @@ async def _produtos_das_vendas(
     return saida
 
 
+# M-897: o produto do Estoque em cada caso. Vazio: sem venda, item sem código ou Estoque com erro.
+_ESTOQUE_VAZIO: dict = dict.fromkeys(
+    (
+        "estoque_codigo",
+        "estoque_descricao",
+        "estoque_produto_modelo",
+        "estoque_cor",
+        "estoque_condicao",
+        "estoque_custo",
+    )
+)
+
+
+def _ve_custo_do_estoque(user: User) -> bool:
+    """Quem vê o Custo do produto no Estoque › Produtos: o administrador e quem tem "Ver" lá com
+    tag de estoque."""
+    from app.services import erp_acesso
+
+    return user.role == UserRole.ADMIN or erp_acesso.ve_produtos(user)
+
+
+async def _estoque_das_vendas(
+    session: AsyncSession, vendas: Iterable[Garantia], *, ve_custo: bool
+) -> dict[int, dict]:
+    """{garantia: os campos `estoque_*`} pelo cadastro do Estoque › Produtos: o do APARELHO, a 1ª
+    peça do código vendido sem a tag de envio (dg089.ci+a001.ci → dg089); se o Estoque não tem
+    essa peça, o do kit (dg089+a001). O Estoque é lido uma vez para todas. Sem Produto modelo no
+    cadastro: None, nunca o do certificado. `ve_custo`: só para quem vê o Custo no Estoque; o
+    laudo e o PDF pedem sem. Nunca levanta: o que falhar fica None (e o custo nunca vai ao log)."""
+    from app.services import (
+        custo_do_estoque,
+        estoque_movimentacao,
+        garantia_resumo,
+        produto_regras,
+    )
+
+    saida: dict[int, dict] = {}
+    skus: dict[int, str] = {}
+    for g in vendas:
+        saida[g.id] = dict(_ESTOQUE_VAZIO)
+        sku = str((garantia_resumo.item_principal(g.itens) or {}).get("sku") or "").strip()
+        if sku:
+            skus[g.id] = sku
+    if not skus:
+        return saida
+    try:
+        # Só lê, e sempre volta ao ponto em vez de confirmar: as duas leituras do Estoque guardam
+        # o erro do banco para si, e só assim a transação volta boa para o resto da lista.
+        ponto = await session.begin_nested()
+        try:
+            tags = await produto_regras.tags_de_envio(session)
+            # {garantia: (a peça, o kit)}; sem "+", os dois são o mesmo código.
+            numeros = {gid: produto_regras.sku_base(sku, tags) for gid, sku in skus.items()}
+            pares = {gid: (kit.split("+", 1)[0] or kit, kit) for gid, kit in numeros.items()}
+            nomes = await custo_do_estoque.nomes_dos_codigos(
+                session, {codigo for par in pares.values() for codigo in par}
+            )
+            achados = {
+                gid: codigo
+                for gid, par in pares.items()
+                if (codigo := next((c for c in par if c in nomes), None))
+            }
+            custos = (
+                await custo_do_estoque.custos_dos_codigos(session, set(achados.values()))
+                if ve_custo
+                else {}
+            )
+        finally:
+            await ponto.rollback()
+    except Exception as e:  # noqa: BLE001 — sem o Estoque, a lista abre do mesmo jeito
+        logger.warning("garantia.estoque_falhou", erro=type(e).__name__)
+        return saida
+    for gid, (peca, _kit) in pares.items():
+        codigo = achados.get(gid)
+        saida[gid]["estoque_codigo"] = codigo or peca
+        if codigo is None:
+            continue
+        custo = custos.get(codigo)
+        saida[gid]["estoque_descricao"] = nomes[codigo]
+        saida[gid]["estoque_custo"] = float(custo) if custo is not None else None
+    if not achados:
+        return saida
+    try:
+        async with session.begin_nested():
+            cadastros = await estoque_movimentacao.cadastros_dos_codigos(
+                session, set(achados.values())
+            )
+    except Exception as e:  # noqa: BLE001 — sem o cadastro: cor, modelo e condição vazios
+        logger.warning("garantia.estoque_cadastro_falhou", erro=type(e).__name__)
+        return saida
+    for gid, codigo in achados.items():
+        cadastro = cadastros.get(codigo)
+        if cadastro is not None:
+            saida[gid]["estoque_produto_modelo"] = cadastro.produto_modelo
+            saida[gid]["estoque_cor"] = cadastro.cor
+            saida[gid]["estoque_condicao"] = ", ".join(cadastro.condicoes) or None
+    return saida
+
+
 def _texto(campos: dict, chave: str) -> str | None:
     v = campos.get(chave)
     return v.strip() or None if isinstance(v, str) else None
@@ -1956,23 +2071,31 @@ def _texto(campos: dict, chave: str) -> str | None:
 async def formularios_do_sac(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_active_user)],
+    situacao: Literal["abertas", "fechadas", "todas"] = "todas",
 ) -> GarantiaFormulariosOut:
     """M-737: a aba Garantia do Atendimento — uma linha por formulário do SAC
     do site, com a venda achada (NF, produto do Estoque, centro de custo), o
     Prazo (a data do defeito + 30 dias, a tela conta), o Custo e o Finalizado
-    (encerrado). Só para quem lê o Atendimento."""
+    (encerrado). Só para quem lê o Atendimento. `situacao` (M-898): as fechadas
+    (encerradas), as abertas (o resto, com as sem venda) ou todas; o limite
+    conta depois dela, então as fechadas antigas não somem atrás das novas."""
     if not acesso.pode_ver(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
         )
     scope = await escopo_do_atendimento(session, user)
+    consulta = select(GarantiaSac)
+    if situacao == "abertas":
+        consulta = consulta.where(GarantiaSac.encerrado_em.is_(None))
+    elif situacao == "fechadas":
+        consulta = consulta.where(GarantiaSac.encerrado_em.is_not(None))
     casos = list(
         (
             await session.execute(
-                select(GarantiaSac)
-                .order_by(GarantiaSac.recebido_em.desc(), GarantiaSac.id.desc())
-                .limit(FORMULARIOS_MAX)
+                consulta.order_by(GarantiaSac.recebido_em.desc(), GarantiaSac.id.desc()).limit(
+                    FORMULARIOS_MAX
+                )
             )
         ).scalars()
     )
@@ -1989,9 +2112,9 @@ async def formularios_do_sac(
         return g is not None and _pedido_no_escopo(scope, g.loja)
 
     casos = [k for k in casos if visivel(k)]
-    produtos = await _produtos_das_vendas(
-        session, [garantias[k.garantia_id] for k in casos if k.garantia_id is not None]
-    )
+    vendas = [garantias[k.garantia_id] for k in casos if k.garantia_id is not None]
+    produtos = await _produtos_das_vendas(session, vendas)
+    estoque = await _estoque_das_vendas(session, vendas, ve_custo=_ve_custo_do_estoque(user))
     ve = _ve_cpf(user)
     itens = []
     for k in casos:
@@ -2035,6 +2158,8 @@ async def formularios_do_sac(
                 finalizado=k.encerrado_em is not None,
                 encerrado_em=k.encerrado_em,
                 garantia_id=k.garantia_id,
+                conversa_id=k.conversa_id,
+                **(estoque.get(g.id, _ESTOQUE_VAZIO) if g is not None else _ESTOQUE_VAZIO),
             )
         )
     return GarantiaFormulariosOut(itens=itens, total=len(itens), prazo_dias=garantia_sac.PRAZO_DIAS)
@@ -2048,10 +2173,41 @@ async def emails_do_sac(
     user: Annotated[User, Depends(require_active_user)],
 ) -> GarantiaEmailsOut:
     """M-877: os e-mails trocados com o cliente do formulário, de qualquer
-    caixa e pasta gravada (`garantia_emails`), do mais novo para o mais antigo.
-    O acesso é o da lista (quem lê o Atendimento, com o escopo aplicado ao CASO
-    — sem o recorte por conversa: quem vê a linha vê os e-mails dela); fora do
-    escopo, 404; quem não lê a conversa do caso, 403. Só leitura."""
+    caixa e pasta gravada (`garantia_emails`), do mais antigo para o mais novo,
+    com o texto de cada um e os anexos (M-899). O acesso é o da lista (quem lê
+    o Atendimento, com o escopo aplicado ao CASO — sem o recorte por conversa:
+    quem vê a linha vê os e-mails dela); fora do escopo, 404; quem não lê a
+    conversa do caso, 403. Só leitura."""
+    caso = await _caso_dos_emails(session, sac_id, user)
+    response.headers["Cache-Control"] = "private, no-store"
+    itens = await garantia_emails.do_cliente(session, caso, user, ve_cpf=_ve_cpf(user))
+    return GarantiaEmailsOut(
+        itens=[GarantiaEmailOut.model_validate(i, from_attributes=True) for i in itens],
+        total=len(itens),
+    )
+
+
+@router.get("/sac/{sac_id}/emails/{message_id}", response_model=GarantiaEmailInteiroOut)
+async def email_do_sac(
+    sac_id: int,
+    message_id: UUID,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> GarantiaEmailInteiroOut:
+    """M-899: um e-mail do caso inteiro (com a citação), só texto. O acesso é o
+    de `/emails`; o que não é do caso, ou a pessoa não vê, é 404. Só leitura."""
+    caso = await _caso_dos_emails(session, sac_id, user)
+    email = await garantia_emails.um_do_caso(session, user, caso, message_id, ve_cpf=_ve_cpf(user))
+    if email is None:
+        raise _erro(404, "email_nao_encontrado")
+    response.headers["Cache-Control"] = "private, no-store"
+    return GarantiaEmailInteiroOut.model_validate(email, from_attributes=True)
+
+
+async def _caso_dos_emails(session: AsyncSession, sac_id: int, user: User) -> GarantiaSac:
+    """O caso, para quem pode ler os e-mails dele: lê o Atendimento, tem o caso
+    no escopo e lê a conversa dele."""
     if not acesso.pode_ver(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -2060,10 +2216,174 @@ async def emails_do_sac(
     caso, _g = await _caso_visivel(session, sac_id, user)
     if not await _caso_legivel(session, caso, user):
         raise _erro(403, "sem_acesso_emails")
+    return caso
+
+
+async def _garantia_da_ficha(session: AsyncSession, g: Garantia, user: User) -> GarantiaDaFichaOut:
+    """O bloco "garantia" da ficha (M-902): a entrega, os prazos e o andamento do conserto, com as
+    contas da lista e do detalhe."""
+    from app.services import garantia_resumo
+
+    dia = svc.hoje()
+    contas = await _contas_ao_vivo(session, [g])
+    f = (await garantia_resumo.desfechos(session, [g], dia)).get(g.id)
+    conserto = None
+    if f is not None and (f.situacao or f.gasto):
+        rotulo = garantia_resumo.rotulo_do_desfecho(f, dia, user.role == UserRole.ADMIN)
+        # Só o gasto, para quem não vê os reais: não há o que dizer.
+        if rotulo:
+            conserto = GarantiaConsertoOut(situacao=f.situacao, rotulo=rotulo, vencido=f.vencido)
+    return GarantiaDaFichaOut(
+        garantia_id=g.id,
+        pedido=g.pedido_bling,
+        pedido_loja=g.pedido_marketplace,
+        plataforma=g.plataforma,
+        conta=contas.get(g.loja or "") or g.conta,
+        nf_numero=g.nf_numero,
+        nf_serie=g.nf_serie,
+        entrega=_entrega(g),
+        prazo_meses=g.prazo_meses,
+        fim_garantia=g.fim_garantia,
+        hardware=_prazo(g.data_inicio, g.fim_hardware, dia),
+        software=_prazo(g.data_inicio, g.fim_software, dia),
+        conserto=conserto,
+    )
+
+
+@router.get("/sac/{sac_id}/ficha", response_model=GarantiaFichaOut)
+async def ficha_do_sac(
+    sac_id: int,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+    atualizar: Annotated[bool, Query()] = False,
+) -> GarantiaFichaOut:
+    """M-902: a ficha do pedido da venda ligada ao caso, a mesma da Caixa e só para ler, com o
+    bloco "garantia". O acesso é o da lista: 403 para quem não lê o Atendimento, 404 fora do
+    escopo, e só depois disso o ERP é lido. Sem ficha, 200 com o motivo. `atualizar=1` relê o ERP
+    na hora (pula a memória de 60 s). Nada é gravado, nem no log da garantia."""
+    if not acesso.pode_ver(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
+        )
+    caso, g = await _caso_visivel(session, sac_id, user)
     response.headers["Cache-Control"] = "private, no-store"
-    itens = await garantia_emails.do_cliente(session, caso, user)
-    return GarantiaEmailsOut(
-        itens=[GarantiaEmailOut.model_validate(i) for i in itens], total=len(itens)
+    if g is None:
+        return GarantiaFichaOut(**ficha_pedido.sem_ficha(ficha_pedido.SEM_VENDA))
+    garantia = await _garantia_da_ficha(session, g, user)
+    dados = await ficha_pedido.ficha_da_garantia(
+        session, caso.conversa_id, g.pedido_bling, user=user, atualizar=atualizar
+    )
+    # Só leitura: nada a gravar.
+    await session.rollback()
+    return GarantiaFichaOut(**dados, garantia=garantia)
+
+
+# ── O PDF do caso (M-901, Prévia 162 F) ─────────────────────────────────────
+
+
+async def _marca_do_pdf(session: AsyncSession, protocolo: str) -> garantia_sac_pdf.MarcaDoPdf:
+    """A marca do cabeçalho, pela letra do protocolo: a que assina por ela (a Charlots é
+    `charlots-park` no protocolo, mas o nome, o logo e o e-mail estão na `poofy`). O e-mail do SAC
+    é o da resposta (`responder`): o da própria marca e, sem ele, o da que assina."""
+    slug = MARCA_DA_LETRA.get(protocolo[:1], ("",))[0]
+    assina = MARCA_DA_ASSINATURA.get(slug, slug)
+    linhas = await session.execute(
+        select(Marca, MarcaEmail.email)
+        .outerjoin(
+            MarcaEmail,
+            and_(MarcaEmail.marca_id == Marca.id, MarcaEmail.tipo == MarcaEmailTipo.SAC),
+        )
+        .options(undefer(Marca.logo))
+        .where(Marca.slug.in_({slug, assina}))
+    )
+    achadas = {m.slug: (m, email) for m, email in linhas.all()}
+    marca, email_dela = achadas.get(assina, (None, None))
+    _propria, email = achadas.get(slug, (None, None))
+    nome = NOME_EXIBICAO.get(assina) or (marca.nome if marca else "SAC")
+    return garantia_sac_pdf.MarcaDoPdf(
+        nome=nome,
+        email_sac=email or email_dela,
+        logo=marca.logo if marca is not None and marca.logo_mime else None,
+    )
+
+
+async def _produto_do_pdf(session: AsyncSession, g: Garantia) -> str | None:
+    """A descrição do Estoque (M-897), pedida sem o custo; sem ela, a da lista."""
+    estoque = await _estoque_das_vendas(session, [g], ve_custo=False)
+    if descricao := estoque[g.id]["estoque_descricao"]:
+        return descricao
+    return (await _produtos_das_vendas(session, [g]))[g.id][0]
+
+
+@router.get("/sac/{sac_id}/pdf")
+async def pdf_do_sac(
+    sac_id: int,
+    partes: garantia_sac_pdf.Partes,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> Response:
+    """M-901: o PDF do Histórico e/ou do Laudo do caso (o Imprimir da aba Garantia), com o acesso
+    dos e-mails dele (`emails_do_sac`). O laudo, só o salvo: sem ele, 409. Nada é enviado nem
+    gravado, fora o "consultou" no log da garantia."""
+    if not acesso.pode_ver(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
+        )
+    caso, g = await _caso_visivel(session, sac_id, user)
+    if not await _caso_legivel(session, caso, user):
+        raise _erro(403, "sem_acesso_emails")
+    laudo = (caso.laudo_tecnico or "").strip() if caso.laudo_status == "salvo" else ""
+    if partes != "historico" and not laudo:
+        raise _erro(409, "sem_laudo", message="Este caso ainda não tem laudo salvo.")
+    com_historico = partes != "laudo"
+    venda = None
+    if g is not None:
+        contas = await _contas_ao_vivo(session, [g])
+        venda = garantia_sac_pdf.VendaDoPdf(
+            produto=await _produto_do_pdf(session, g) if com_historico else None,
+            plataforma=reembolsos.plataforma_de(g.plataforma) or g.plataforma,
+            conta=contas.get(g.loja or "") or g.conta,
+            pedido=g.pedido_marketplace,
+            nota_fiscal=g.nf_numero,
+        )
+    protocolo = caso.protocolo
+    # Os e-mails como vieram: quem tira o dado pessoal é o `limpador` do PDF.
+    emails = (
+        await garantia_emails.do_cliente(session, caso, user, ve_cpf=True) if com_historico else ()
+    )
+    # O PyMuPDF não roda em duas threads: aqui mesmo, como no PDF das certificações.
+    pdf = garantia_sac_pdf.montar(
+        partes,
+        garantia_sac_pdf.CasoDoPdf(
+            protocolo=protocolo,
+            recebido_em=caso.recebido_em,
+            encerrado_em=caso.encerrado_em,
+            campos=caso.campos if isinstance(caso.campos, dict) else {},
+            venda=venda,
+        ),
+        await _marca_do_pdf(session, protocolo),
+        emails=emails,
+        laudo=laudo,
+        agente=garantia_laudo.linha_do_agente(caso.laudo_gerado_em),
+    )
+    if g is not None:
+        svc.registrar_log(
+            session, g.id, "consultou", user, detalhe=f"imprimiu PDF ({partes}) {protocolo}"
+        )
+        await session.commit()
+    else:
+        logger.info("garantia_sac_pdf", sac_id=sac_id, partes=partes)
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="garantia_{protocolo}_{partes}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -2104,6 +2424,247 @@ async def custo_do_sac(
     )
 
 
+# ── O laudo do caso (M-900, Prévia 162, 15/12/2026) ─────────────────────────
+# A pessoa escreve o diagnóstico, o Agente do Atendimento redige o laudo como
+# rascunho (`garantia_laudo`) e a pessoa confere, muda e salva. Ler: quem lê os
+# e-mails do caso. Gerar, mudar e salvar: quem registra atendimento, com as
+# mesmas travas. Nada aqui envia e-mail, e texto nenhum vai para o log.
+
+
+async def _caso_do_laudo(
+    session: AsyncSession, sac_id: int, user: User, *, travar: bool = False
+) -> tuple[GarantiaSac, Garantia | None]:
+    """As travas de GET /sac/{id}/emails: lê o Atendimento (403), enxerga o caso (404) e lê a
+    conversa dele (403)."""
+    if not acesso.pode_ver(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
+        )
+    caso, g = await _caso_visivel(session, sac_id, user, travar=travar)
+    if not await _caso_legivel(session, caso, user):
+        raise _erro(403, "sem_acesso_emails")
+    return caso, g
+
+
+async def _laudo_out(
+    session: AsyncSession, response: Response, caso: GarantiaSac, user: User
+) -> SacLaudoOut:
+    response.headers["Cache-Control"] = "private, no-store"
+    pessoas = await _pessoas(session, {caso.laudo_gerado_por, caso.laudo_salvo_por})
+
+    def nome(uid: UUID | None) -> str | None:
+        return svc.nome_pessoa(pessoas.get(uid)) if uid else None
+
+    return SacLaudoOut(
+        laudo_diagnostico=caso.laudo_diagnostico,
+        laudo_tecnico=caso.laudo_tecnico,
+        laudo_status=caso.laudo_status,
+        laudo_gerado_em=caso.laudo_gerado_em,
+        laudo_gerado_por=nome(caso.laudo_gerado_por),
+        laudo_salvo_em=caso.laudo_salvo_em,
+        laudo_salvo_por=nome(caso.laudo_salvo_por),
+        linha_do_agente=garantia_laudo.linha_do_agente(caso.laudo_gerado_em),
+        pode_editar=_pode(user, "garantias_atendimento", "edit"),
+    )
+
+
+def _registrar_laudo(
+    session: AsyncSession, caso: GarantiaSac, user: User, anterior: str | None
+) -> None:
+    """Quem mexeu no laudo e em que ele ficou (rascunho ou salvo), nunca o texto. O caso sem venda
+    não tem histórico de garantia: fica só no log do sistema."""
+    if caso.garantia_id is None:
+        logger.info("garantia_laudo", sac_id=caso.id, antes=anterior, agora=caso.laudo_status)
+        return
+    svc.registrar_log(
+        session,
+        caso.garantia_id,
+        "alterou",
+        user,
+        campo="laudo_tecnico",
+        anterior=anterior,
+        novo=caso.laudo_status,
+        detalhe=caso.protocolo,
+    )
+
+
+async def _fatos_do_laudo(
+    session: AsyncSession, caso: GarantiaSac, g: Garantia | None, user: User
+) -> garantia_laudo.Fatos:
+    """O que o laudo usa do caso. O produto é o do Estoque, sem o custo; sem cadastro lá, o da tela
+    Vendas. Dos e-mails, só os que a equipe vê, mesmo para o administrador."""
+    produto: dict[str, str | None] = {}
+    conta = None
+    if g is not None:
+        do_estoque = (await _estoque_das_vendas(session, [g], ve_custo=False)).get(g.id) or {}
+        produto = {k: do_estoque.get(f"estoque_{k}") for k in ("codigo", "descricao", "cor")}
+        if not produto["descricao"]:
+            da_venda = (await _produtos_das_vendas(session, [g])).get(g.id)
+            produto["descricao"] = da_venda[0] if da_venda else None
+        conta = (await _contas_ao_vivo(session, [g])).get(g.loja or "")
+    # Como vieram: quem tira o dado pessoal é a `Mascara`, igual para qualquer pessoa que peça.
+    emails = await garantia_emails.do_cliente(session, caso, user, ve_cpf=True, so_da_equipe=True)
+    return garantia_laudo.fatos_do_caso(
+        caso,
+        g,
+        caso.laudo_diagnostico or "",
+        produto=produto,
+        conta=conta,
+        emails=emails,
+    )
+
+
+async def _teto_de_laudos(user: User) -> None:
+    """10 pedidos de laudo por pessoa em 10 minutos (cada um custa IA)."""
+    try:
+        await sliding_window_check(
+            key=f"garantias:laudo:{user.id}",
+            limit=garantia_laudo.PEDIDOS_POR_PESSOA,
+            window_seconds=garantia_laudo.PEDIDOS_JANELA_S,
+        )
+    except RateLimitError as e:
+        erro = _erro(
+            429,
+            "muitos_pedidos",
+            message="Muitos pedidos de laudo seguidos. Espere alguns minutos e peça de novo.",
+            retry_after=e.retry_after,
+        )
+        erro.headers = {"Retry-After": str(e.retry_after)}
+        raise erro from None
+    except Exception as e:  # noqa: BLE001 — sem o Redis, o teto do dia em dólar continua
+        logger.warning("garantias_laudo_sem_teto", err=type(e).__name__)
+
+
+def _laudo_ja_salvo() -> HTTPException:
+    return _erro(
+        409, "laudo_salvo", message="Este caso já tem laudo salvo. Confirme para substituir."
+    )
+
+
+@router.get("/sac/{sac_id}/laudo", response_model=SacLaudoOut)
+async def laudo_do_sac(
+    sac_id: int,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> SacLaudoOut:
+    """M-900: o laudo do caso, com o acesso de GET /sac/{id}/emails."""
+    caso, _g = await _caso_do_laudo(session, sac_id, user)
+    return await _laudo_out(session, response, caso, user)
+
+
+@router.put("/sac/{sac_id}/laudo", response_model=SacLaudoOut)
+async def mudar_laudo_do_sac(
+    sac_id: int,
+    body: SacLaudoIn,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_registrar)],
+) -> SacLaudoOut:
+    """M-900: o diagnóstico e o texto que a pessoa escreveu. `salvar` deixa o laudo Salvo; mudar o
+    texto sem salvar volta a Rascunho. Salvar de novo o mesmo texto não muda nada. Com `visto` (o
+    que a tela leu), o laudo que um colega mudou nesse meio tempo não é trocado: 409."""
+    caso, _g = await _caso_do_laudo(session, sac_id, user, travar=True)
+    if body.visto is not None and garantia_laudo.mudou_desde(
+        caso, body.visto.model_dump(exclude_unset=True), body.model_dump(exclude={"visto"})
+    ):
+        raise _erro(409, "laudo_mudou", message="Este laudo mudou enquanto você escrevia.")
+    anterior = caso.laudo_status
+    if body.laudo_diagnostico is not None:
+        caso.laudo_diagnostico = garantia_laudo.limpo(body.laudo_diagnostico)
+    mudou = body.laudo_tecnico is not None and garantia_laudo.mudar_texto(
+        caso, garantia_laudo.limpo(body.laudo_tecnico)
+    )
+    if body.salvar:
+        if not caso.laudo_tecnico:
+            raise _erro(
+                422, "laudo_vazio", "laudo_tecnico", message="Escreva o laudo antes de salvar."
+            )
+        mudou = garantia_laudo.salvar(caso, user_id=user.id) or mudou
+    if mudou:
+        _registrar_laudo(session, caso, user, anterior)
+    await session.commit()
+    return await _laudo_out(session, response, caso, user)
+
+
+@router.post("/sac/{sac_id}/laudo/gerar", response_model=SacLaudoOut)
+async def gerar_laudo_do_sac(
+    sac_id: int,
+    body: SacLaudoGerarIn,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(_registrar)],
+) -> SacLaudoOut:
+    """M-900: "Pedir laudo ao Agente". O diagnóstico é gravado antes; o laudo nasce rascunho. O
+    laudo salvo só é trocado com `substituir`. Pedir de novo sem nada ter mudado devolve o laudo
+    que existe, sem chamar a IA."""
+    caso, g = await _caso_do_laudo(session, sac_id, user, travar=True)
+    if caso.laudo_status == garantia_laudo.SALVO and not body.substituir:
+        raise _laudo_ja_salvo()
+    if body.laudo_diagnostico is not None:
+        caso.laudo_diagnostico = garantia_laudo.limpo(body.laudo_diagnostico)
+    if not caso.laudo_diagnostico:
+        raise _erro(
+            422,
+            "sem_diagnostico",
+            "laudo_diagnostico",
+            message="Escreva o diagnóstico: o que foi encontrado no aparelho.",
+        )
+    await _teto_de_laudos(user)
+    salvo_em = caso.laudo_salvo_em
+    await session.commit()
+
+    entrada = garantia_laudo.entrada(fatos := await _fatos_do_laudo(session, caso, g, user))
+    fonte = garantia_laudo.fonte(entrada)
+
+    def ja_feito() -> bool:
+        return not body.substituir and bool(caso.laudo_tecnico) and caso.laudo_fonte == fonte
+
+    if ja_feito():
+        return await _laudo_out(session, response, caso, user)
+    # A IA leva até 90 s: nem trava nem transação aberta enquanto isso.
+    await session.commit()
+    try:
+        partes, modelo = await garantia_laudo.perguntar(entrada)
+    except garantia_laudo.TetoDoDia as e:
+        raise _erro(
+            409,
+            "teto_do_dia",
+            message="O Agente chegou ao teto de gasto de hoje. Peça o laudo amanhã ou escreva-o.",
+        ) from e
+    except garantia_laudo.SemChave as e:
+        raise _erro(
+            503, "sem_chave", message="O Agente está sem a chave da IA. Avise o administrador."
+        ) from e
+    except garantia_laudo.Falhou as e:
+        raise _erro(
+            502, "ia_falhou", message="O Agente não conseguiu escrever o laudo. Tente de novo."
+        ) from e
+
+    # O caso de agora: alguém pode ter salvado o laudo enquanto a IA escrevia.
+    session.expire(caso)
+    if g is not None:
+        session.expire(g)
+    caso, _g = await _caso_do_laudo(session, sac_id, user, travar=True)
+    if caso.laudo_status == garantia_laudo.SALVO and (
+        not body.substituir or caso.laudo_salvo_em != salvo_em
+    ):
+        raise _laudo_ja_salvo()
+    if not ja_feito():  # o duplo clique: os dois pedidos respondem o mesmo laudo
+        anterior = caso.laudo_status
+        garantia_laudo.gravar_gerado(
+            caso,
+            garantia_laudo.texto_do_laudo(fatos, partes),
+            user_id=user.id,
+            modelo=modelo,
+            hash_=fonte,
+        )
+        _registrar_laudo(session, caso, user, anterior)
+    await session.commit()
+    return await _laudo_out(session, response, caso, user)
+
+
 # A rota do site (M-738): o formulário do SAC confere a NF antes de enviar. Sem
 # login; responde só reconhecida / não reconhecida. Teto por IP contra varredura
 # (Redis fora do ar não trava o formulário).
@@ -2141,20 +2702,17 @@ async def anexo_do_sac(
     user: Annotated[User, Depends(_consultar_ou_registrar)],
 ) -> Response:
     """Um arquivo do e-mail do caso (as fotos, o vídeo e o comprovante do
-    formulário), aberto no próprio painel. Só os anexos das mensagens da
-    conversa do caso, com a trava de quem lê o e-mail. Foto, vídeo e PDF abrem
+    formulário, e os de qualquer e-mail trocado com o cliente: M-899), aberto no
+    próprio painel, com a trava de quem lê o e-mail. Foto, vídeo e PDF abrem
     (inline); o resto baixa. CSP sandbox sempre: o arquivo veio do cliente."""
     caso, _g = await _caso_visivel(session, sac_id, user)
     a = await session.get(MailAttachment, attachment_id)
-    meta = await session.get(MailMessageMeta, a.message_id) if a is not None else None
     if (
         # Quem não lê a conversa do caso (a trava do Resumo do SAC e do
         # /historico) não baixa os arquivos dela.
         not await _caso_legivel(session, caso, user)
         or a is None
-        or meta is None
-        or meta.conversa_id != caso.conversa_id
-        or meta.estado not in ESTADOS_COM_TEXTO
+        or await garantia_emails.um_do_caso(session, user, caso, a.message_id) is None
     ):
         raise _erro(404, "anexo_nao_encontrado")
     try:
@@ -2303,7 +2861,7 @@ async def historico(
         )
     ).all()
     do_caso = {cid for cid, _conf, _vinc in casos_daqui}
-    decididos = {cid for cid, conf, vinc in casos_daqui if _sac_decidido(conf, vinc)}
+    decididos = {cid for cid, conf, vinc in casos_daqui if garantia_emails.sac_decidido(conf, vinc)}
     ligadas = [
         (conv, como)
         for conv, como in (
@@ -2318,7 +2876,7 @@ async def historico(
         # O SAC em que outra pessoa escreveu sai já (o robô desliga na volta)
         # — menos o caso que a pessoa já decidiu (confirmou ou vinculou à mão):
         # o robô não desfaz e a conversa continua na linha do tempo.
-        and (conv.id in decididos or not _com_outra_pessoa_no_sac(conv))
+        and (conv.id in decididos or not garantia_emails.com_outra_pessoa_no_sac(conv))
     ]
     if not ligadas:
         out.restrito = bool(
@@ -2495,19 +3053,7 @@ async def _caso_legivel(session: AsyncSession, caso: GarantiaSac, user: User) ->
             select(c).where(c.id == caso.conversa_id, mail_admin.filtro_conversa(user, c))
         )
     ).scalar_one_or_none()
-    if conv is None:
-        return False
-    return _sac_decidido(caso.confirmado_em, caso.vinculo) or not _com_outra_pessoa_no_sac(conv)
-
-
-def _sac_decidido(confirmado_em, vinculo: str | None) -> bool:
-    """A pessoa já decidiu que o caso é desta garantia (confirmou ou vinculou à
-    mão): o alerta de outra pessoa no protocolo não tira mais a conversa."""
-    return confirmado_em is not None or vinculo == "manual"
-
-
-def _com_outra_pessoa_no_sac(conv: AtendimentoConversa) -> bool:
-    return bool(garantia_sac.protocolo_da_conversa(conv)) and garantia_sac.com_outra_pessoa(conv)
+    return conv is not None and garantia_emails.liberado(caso, conv)
 
 
 def _cpf_do_sac(cpf: str | None, ve: bool) -> str | None:
@@ -2529,8 +3075,8 @@ async def _anexos_do_sac(session: AsyncSession, caso: GarantiaSac, user: User) -
             select(a)
             .join(m, m.message_id == a.message_id)
             .where(
+                # Só pela mensagem: o Agrupar leva o e-mail para outra conversa e a do caso fica.
                 m.mensagem_id == caso.mensagem_id,
-                m.conversa_id == caso.conversa_id,
                 m.estado.in_(ESTADOS_COM_TEXTO),
                 mail_admin.filtro_mensagem(user, m.message_id),
             )

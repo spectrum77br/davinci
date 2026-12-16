@@ -20,7 +20,7 @@ import re
 import sqlite3
 import threading
 import unicodedata
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
@@ -92,6 +92,16 @@ POSTED_OBJECTS = {0, 1, 2, 3, 4, 7}
 READY_OBJECT = 13
 LABELS = {"aguardando": "Aguardando", "disponivel": "Disponível"}
 NONE_KEY = "sem"
+# M-908 (15/12/2026, the Filtrar of Total and Previsão de entrega in Layout): what the body says of
+# the Total, and the groups of the day the store promises, in the order of the menu: before today,
+# today, tomorrow, from the day after tomorrow on, and none.
+TOTAL_OPS = ("igual", "maior", "menor")
+PREVISAO_GRUPOS = ("vencida", "hoje", "amanha", "depois", NONE_KEY)
+# M-909 (the Filtrar of Reembolso, Vídeo envio, Vídeo devolução and Devolução): which orders have
+# one lives in DaVinci, so the screen sends their numbers, and what it wants: the ones that have
+# it, the ones that do not, none at all (both unticked) or only the count (null).
+SIM_NAO = ("reembolso", "video_envio", "video_devolucao", "devolucao")
+QUER = ("sim", "nao", "nenhum", None)
 # The account's status in Portuguese (the hint of "Pedido marketplace"), per marketplace.
 STATUS_PT = {
     "shopee": {
@@ -841,6 +851,8 @@ def _finish(row, src, lines, sale=None):
     promised = (sale or {}).get("deliver_by") or str(track.get("estimated_delivery") or "")
     promised = _day(promised) if promised else ""
     row["previsao_entrega"] = "/".join(reversed(promised.split("-"))) if promised else ""
+    # The same day to filter by (AAAA-MM-DD). Never its group ("hoje"): the rows outlive the day.
+    row["_previsao"] = promised
     in_phase = False
     if sale is not None:
         allowed = native_ingest.OPEN_STATUS.get(channel, set())
@@ -1265,28 +1277,108 @@ def rows(db):
 # ---------------------------------------------------------------- filters
 
 
-def _list(body, name, *, items=MAX_LIST):
+def _list(body, name, *, items=MAX_LIST, dentro_de=None):
+    """`dentro_de`: the filter this list is a part of, the one a refusal names (its own name would
+    be the one of another filter: "numeros", "de")."""
     value = body.get(name)
     if value is None:
         return None
     if not isinstance(value, list) or len(value) > items:
-        raise _fail(name)
+        raise _fail(dentro_de or name)
     out = []
     for v in value:
         if isinstance(v, bool) or not isinstance(v, str | int) or len(str(v)) > 200:
-            raise _fail(name)
+            raise _fail(dentro_de or name)
         out.append(str(v).strip())
     return out
 
 
-def _date(body, name):
+def _date(body, name, *, dentro_de=None):
     value = body.get(name)
     if value in (None, ""):
         return None
     try:
         return date.fromisoformat(str(value)).isoformat()
     except ValueError:
-        raise _fail(name) from None
+        raise _fail(dentro_de or name) from None
+
+
+def _today():
+    return datetime.now(ZONE).date()
+
+
+def _total(body):
+    """M-908: {"op": "igual"|"maior"|"menor", "valor": "1000.00"} (a dot, no thousands) → (op,
+    Decimal). "1.000,00" is refused, never read as another number."""
+    value = body.get("total")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or value.get("op") not in TOTAL_OPS:
+        raise _fail("total")
+    amount = _decimal(value.get("valor"))
+    if amount is None or amount < 0:
+        raise _fail("total")
+    return value["op"], amount
+
+
+def _previsao(body):
+    """M-908: {"grupos": [PREVISAO_GRUPOS] | None, "de", "ate": AAAA-MM-DD | None}, the groups and
+    the dates together; no group at all = nothing passes."""
+    value = body.get("previsao")
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise _fail("previsao")
+    groups = _list(value, "grupos", dentro_de="previsao")
+    if groups is not None and not set(groups) <= set(PREVISAO_GRUPOS):
+        raise _fail("previsao")
+    return {
+        "grupos": None if groups is None else set(groups),
+        "de": _date(value, "de", dentro_de="previsao"),
+        "ate": _date(value, "ate", dentro_de="previsao"),
+    }
+
+
+def _sim_nao(body):
+    """M-909: {SIM_NAO: {"numeros": [the system's or the marketplace's], "quer": QUER}} →
+    {name: (numbers, quer)}. A list that did not come is refused: read as empty, every order would
+    be a "não"."""
+    value = body.get("sim_nao")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not set(value) <= set(SIM_NAO):
+        raise _fail("sim_nao")
+    out = {}
+    for name, ask in value.items():
+        if ask is None:
+            continue
+        if not isinstance(ask, dict) or ask.get("quer") not in QUER:
+            raise _fail("sim_nao")
+        numbers = _list(ask, "numeros", items=MAX_ENVIADOS, dentro_de="sim_nao")
+        if numbers is None:
+            raise _fail("sim_nao")
+        out[name] = (set(numbers) - {""}, ask.get("quer"))
+    return out
+
+
+def _status_plataforma(body):
+    """M-909: {"casos": {text: [the system's numbers]}, "fora": [texts]} → ({number: text}, texts).
+    The cases are DaVinci's (Logística); `fora` are the texts the person unticked: one nobody
+    knew yet goes on showing. No `fora` = only the count."""
+    value = body.get("status_plataforma")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("casos"), dict):
+        raise _fail("status_plataforma")
+    cases, total = {}, 0
+    for text in value["casos"]:
+        numbers = _list(value["casos"], text, items=MAX_ENVIADOS, dentro_de="status_plataforma")
+        total += len(numbers or ())
+        if numbers is None or len(text) > 200 or total > MAX_ENVIADOS:
+            raise _fail("status_plataforma")
+        cases.update(dict.fromkeys(numbers, text.strip()))
+    cases.pop("", None)
+    return cases, set(_list(value, "fora", dentro_de="status_plataforma") or ())
 
 
 # 08/12/2026 (Marco, beside the Controle de Estoque list, which starts at the oldest order: "qual a
@@ -1423,6 +1515,13 @@ def filters(body):
     # place of the dates): refused, so a period of the shipment is never read as the purchase's.
     if body.get("data_por") is not None:
         raise _fail("data_por")
+    f["total"] = _total(body)
+    f["previsao"] = _previsao(body)
+    f["sim_nao"] = _sim_nao(body)
+    f["status_plataforma"] = _status_plataforma(body)
+    # Worked out on every request, also without the filter: the count of each group goes always.
+    today = _today()
+    f["hoje"], f["amanha"] = today.isoformat(), (today + timedelta(days=1)).isoformat()
     f["ordem"] = _order(body)
     f["cerca"] = _fence(body.get("cerca"))
     return f
@@ -1519,7 +1618,67 @@ def scoped_rows(rows, cerca):
     return visible
 
 
+def _total_passes(row, total):
+    op, amount = total
+    value = _decimal(row["total"])
+    if value is None:
+        return False
+    if op == "igual":
+        return value == amount
+    return value > amount if op == "maior" else value < amount
+
+
+def _previsao_grupo(row, f):
+    day = row.get("_previsao") or ""
+    if not day:
+        return NONE_KEY
+    if day < f["hoje"]:
+        return "vencida"
+    if day == f["hoje"]:
+        return "hoje"
+    return "amanha" if day == f["amanha"] else "depois"
+
+
+def _previsao_passes(row, f):
+    wanted = f["previsao"]
+    if wanted is None:
+        return True
+    if wanted["grupos"] is not None and _previsao_grupo(row, f) not in wanted["grupos"]:
+        return False
+    if not (wanted["de"] or wanted["ate"]):
+        return True
+    day = row.get("_previsao") or ""
+    return bool(day) and (wanted["de"] or day) <= day <= (wanted["ate"] or day)
+
+
+def _status_texto(row, cases):
+    """What the Status na plataforma cell shows (pedidos2.js, pvStatusTexto): the order's case in
+    Logística; without one, the status the ERP read from the account; NONE_KEY when empty."""
+    return cases.get(row["bling_number"]) or (row.get("status_nome") or "").strip() or NONE_KEY
+
+
+def _menus(row, f):
+    """The filters whose menu shows how many orders each option has: (its name, the option this
+    sale is in, whether the sale passes it)."""
+    out = [("previsao", _previsao_grupo(row, f), _previsao_passes(row, f))]
+    if f["sim_nao"]:
+        numbers = {row["number"], row["bling_number"]} - {""}
+        for name, (having, wanted) in f["sim_nao"].items():
+            option = "sim" if numbers & having else "nao"
+            out.append((name, option, wanted is None or wanted == option))
+    if f["status_plataforma"] is not None:
+        cases, without = f["status_plataforma"]
+        text = _status_texto(row, cases)
+        out.append(("status", text, text not in without))
+    return out
+
+
 def passes(row, f):
+    return _others_pass(row, f) and all(ok for _, _, ok in _menus(row, f))
+
+
+def _others_pass(row, f):
+    """Every filter but the ones of `_menus`."""
     if f["plataformas"] is not None and row["channel"] not in f["plataformas"]:
         return False
     if f["contas"] is not None and (row["channel"], row["store_id"]) not in f["contas"]:
@@ -1545,6 +1704,8 @@ def passes(row, f):
     for chosen in f["listas"]:
         if not row["_skus"] & chosen:
             return False
+    if f["total"] is not None and not _total_passes(row, f["total"]):
+        return False
     numbers = {row["number"], row["bling_number"]} - {""}
     if f["numeros"] is not None and not numbers & f["numeros"]:
         return False
@@ -1567,16 +1728,49 @@ def _is_number(row, q):
     return text[:end] == q or text.startswith(q + "\x00", end + 1)
 
 
-def _chosen(rows, f):
+def _counts(f):
+    """M-908 and M-909: how many orders each option of the menus has, {"previsao": {grupo: n}} and,
+    only for what came in the body, "sim_nao": {name: {"sim": n, "nao": n}} and "status": {text: n}.
+    Filled while the list is chosen (`_chosen`), over what passes every OTHER filter (the menu shows
+    its own options whatever is ticked in it) and without the sales found only by their number."""
+    counts = {"previsao": dict.fromkeys(PREVISAO_GRUPOS, 0)}
+    if f["sim_nao"] is not None:
+        counts["sim_nao"] = {name: {"sim": 0, "nao": 0} for name in f["sim_nao"]}
+    if f["status_plataforma"] is not None:
+        counts["status"] = {}
+    return counts
+
+
+def _count(counts, menus, against):
+    """One more sale in the menus it counts for: all of them when it passes; only its own when that
+    is the one filter it does not pass (`against`); none when there are two or more."""
+    if len(against) > 1:
+        return
+    for name, option, _ in menus:
+        if not against or name in against:
+            menu = counts["sim_nao"][name] if name in SIM_NAO else counts[name]
+            menu[option] = menu.get(option, 0) + 1
+
+
+def _chosen(rows, f, counts=None):
     """What passes the filters, in the order asked (newest first when none is), and the sales found
-    only by their number.
+    only by their number. `counts` (_counts) is filled on the way: one pass over the list does both.
 
     30/11/2026: a sale searched by its whole number shows whatever the other filters say. The list
     opens on "Em aberto" and, with months of older orders in it, an order searched by its
     number was not found when it was in another situation. Only the whole number counts (the
     marketplace's or the system's): no two sales share one (40,449 of 40,449 on 30/11/2026) and
     none is another's (the system's has 6 digits, the shortest marketplace's has 14)."""
-    chosen = [r for r in rows if passes(r, f)]
+    chosen = []
+    for r in rows:
+        if not _others_pass(r, f):
+            continue
+        menus = _menus(r, f)
+        against = [name for name, _, ok in menus if not ok]
+        if counts is not None:
+            _count(counts, menus, against)
+        if not against:
+            chosen.append(r)
     if not f["q"]:
         return ordered(chosen, f["ordem"]), frozenset()
     inside = {id(r) for r in chosen}
@@ -1639,7 +1833,8 @@ def lista(db, body=None):
         raise _fail("página")
     built = rows(db)
     visible = scoped_rows(built["rows"], f["cerca"])
-    chosen, outside = _chosen(visible, f)
+    counts = _counts(f)
+    chosen, outside = _chosen(visible, f, counts)
     # Com cerca, as opções são as do que a pessoa vê (as tags dos pedidos dela); a Plataforma
     # mostra também as do cadastro (M-758: só nomes, que já vão a todos no state).
     options = (
@@ -1660,6 +1855,8 @@ def lista(db, body=None):
         "limit": limit,
         "situations": built["situations"],
         "opcoes": options,
+        # M-908: sempre, também sem o filtro no corpo (abrir o Filtrar não relê a lista).
+        "contagens": counts,
         # M-773 (11/12/2026): o cadastro Plataforma inteiro ({codigo, nome, ordem}), para a tela dar
         # o Nome do cadastro também a quem abre só a Pedidos pela API do DaVinci (sem o state do
         # ERP).

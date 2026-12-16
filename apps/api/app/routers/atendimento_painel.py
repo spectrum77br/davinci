@@ -189,7 +189,7 @@ async def painel_do_pedido(
         if recusa is not None:
             envio_foto = {"pode": False, "motivo": recusa, "codigo": enviar.RECUSA_SOMENTE_LEITURA}
         else:
-            envio_foto = await painel.situacao_da_foto(session, c)
+            envio_foto = await painel.situacao_da_foto(session, c, escopo=scope)
         return PainelOut(
             adspower={
                 "motivo": "E-mail do site: não há perfil de loja no AdsPower.",
@@ -453,13 +453,16 @@ async def nf_do_pedido(
     Desenhada do XML autorizado (`danfe.py`); a tela anexa o arquivo e a
     pessoa manda pelo POST /foto (o caminho único de saída). Só de quem
     responde. Sem NF cheia autorizada → 404 com `code` e a frase da tela.
+
+    Na conversa do caso do SAC (M-906), a NF da venda ligada ao caso, só no CPF do formulário.
     """
     if instagram.e_instagram(conversa_id):
         raise _somente_leitura()
     scope = await escopo_do_atendimento(session, user)
     c = await _conversa_ou_404(session, conversa_id, scope)
+    _exigir_quem_responde_o_site(user, c)
     try:
-        nf = await danfe.nf_da_conversa(session, c)
+        nf = await danfe.nf_para_anexar(session, c, escopo=scope)
         pdf = await danfe.pdf_da_nf(session, nf)
     except danfe.NfIndisponivel as e:
         raise HTTPException(404, detail={"code": e.code, "detail": e.detail}) from e

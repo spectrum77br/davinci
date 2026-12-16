@@ -67,7 +67,7 @@ export type FichaPedido = {
 }
 
 // Uma linha "rótulo … valor" de um grupo da ficha (AtendimentoFichaGrupo.vue).
-export type CampoDaFicha = { rotulo: string; valor: string | number | null | undefined; mono?: boolean; forte?: boolean }
+export type CampoDaFicha = { rotulo: string; valor: string | number | null | undefined; mono?: boolean; forte?: boolean; vermelho?: boolean }
 
 export const VAZIO = '—'
 export const CARREGANDO = 'Carregando…'

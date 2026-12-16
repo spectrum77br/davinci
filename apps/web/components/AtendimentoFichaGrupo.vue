@@ -17,7 +17,7 @@ const texto = (v: CampoDaFicha['valor']) => (v === null || v === undefined || v 
     <dl v-if="campos?.length" class="space-y-1 text-xs leading-4">
       <div v-for="c in campos" :key="c.rotulo" class="flex items-start justify-between gap-3">
         <dt class="shrink-0 text-muted-foreground">{{ c.rotulo }}</dt>
-        <dd class="min-w-0 whitespace-pre-line break-words text-right" :class="{ 'font-mono text-[11px]': c.mono, 'font-semibold': c.forte }">{{ texto(c.valor) }}</dd>
+        <dd class="min-w-0 whitespace-pre-line break-words text-right" :class="{ 'font-mono text-[11px]': c.mono, 'font-semibold': c.forte, 'text-red-600 dark:text-red-400': c.vermelho }">{{ texto(c.valor) }}</dd>
       </div>
     </dl>
     <slot />

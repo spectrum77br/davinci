@@ -4,6 +4,7 @@ Everything here only reads: no situation, stock or label changes, nothing goes t
 """
 
 import json
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
@@ -112,6 +113,8 @@ def sale(
     pack=None,
     fulfilled_by=None,
     version=0,
+    total="3095.00",
+    deliver_by=None,
 ):
     order = {
         "id": external,
@@ -120,7 +123,7 @@ def sale(
         "created_at": created,
         "fulfilled_by": fulfilled_by,
         "shipping_id": f"S{external}" if channel == "ml" else None,
-        "total": {"amount": "3095.00", "currency": "BRL"},
+        "total": {"amount": total, "currency": "BRL"},
         "items": [
             {
                 "line_id": str(n),
@@ -133,6 +136,8 @@ def sale(
             for n, (sku, quantity) in enumerate(items)
         ],
     }
+    if deliver_by:
+        order["deliver_by"] = deliver_by
     with erp.connection() as db:
         db.execute("PRAGMA foreign_keys=OFF")
         db.execute(
@@ -1424,3 +1429,522 @@ def test_m773_o_painel_do_pedido_mostra_o_nome_do_cadastro(base):
     # Fora do cadastro: o código, como antes.
     assert (fora["channel"], fora["plataforma"]) == ("shopee", "shopee")
 
+
+# ---------------------------------------------------------------- M-908 (Prévia 163, A de 6)
+
+
+SEM_PREVISAO = {"vencida": 0, "hoje": 0, "amanha": 0, "depois": 0, "sem": 0}
+
+
+def relogio(monkeypatch, momento):
+    """O relógio do servidor parado em `momento` (ISO com fuso)."""
+    parado = datetime.fromisoformat(momento)
+
+    class Parado(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return parado.astimezone(tz)
+
+    monkeypatch.setattr(store_sales_filtros, "datetime", Parado)
+
+
+@pytest.fixture
+def prazos(erp, monkeypatch):
+    """Seis vendas inventadas, vistas em 15/12/2026: uma para cada grupo da Previsão de entrega
+    (a HOJE vence às 23:59 de Brasília, já dia 16 no horário da loja), e mais uma Atendida."""
+    relogio(monkeypatch, "2026-12-15T10:00:00-03:00")
+    catalog(erp)
+    account(erp, "shopee", VORTAN, "vortan")
+    for i, (number, total, promised, situation) in enumerate(
+        [
+            ("ONTEM", "500.00", "2026-12-15T02:59:59+00:00", "6"),
+            ("HOJE", "1000.00", "2026-12-16T02:59:59+00:00", "6"),
+            ("AMANHA", "1000.01", "2026-12-16T18:00:00+00:00", "6"),
+            ("DEPOIS", "999.99", "2026-12-17T18:00:00+00:00", "6"),
+            ("SEM", "2500.00", None, "6"),
+            ("ATENDIDA", "80.00", "2026-12-30T18:00:00+00:00", "9"),
+        ]
+    ):
+        sale(
+            erp,
+            "shopee",
+            VORTAN,
+            number,
+            "READY_TO_SHIP",
+            [("dg090.pi", 1)],
+            created=f"2026-12-1{4 - i // 2}T1{5 - i}:00:00+00:00",
+            total=total,
+            deliver_by=promised,
+        )
+        mirror(erp, number, str(400001 + i), situation)
+    return erp
+
+
+TODAS = ["ONTEM", "HOJE", "AMANHA", "DEPOIS", "SEM", "ATENDIDA"]
+
+
+def maior(valor):
+    return {"total": {"op": "maior", "valor": valor}}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({}, TODAS),
+        ({"total": None, "previsao": None}, TODAS),
+        ({"total": {"op": "igual", "valor": "1000.00"}}, ["HOJE"]),
+        ({"total": {"op": "igual", "valor": 1000}}, ["HOJE"]),
+        (maior("1000.00"), ["AMANHA", "SEM"]),
+        ({"total": {"op": "menor", "valor": "1000.00"}}, ["ONTEM", "DEPOIS", "ATENDIDA"]),
+        (maior("0"), TODAS),
+        ({"total": {"op": "menor", "valor": "0"}}, []),
+        # Junto com os outros filtros.
+        ({**maior("90"), "situacoes": [9]}, []),
+        ({"total": {"op": "menor", "valor": "1000.00"}, "situacoes": [9]}, ["ATENDIDA"]),
+        ({"previsao": {"grupos": ["vencida"]}}, ["ONTEM"]),
+        ({"previsao": {"grupos": ["hoje"], "de": None, "ate": None}}, ["HOJE"]),
+        ({"previsao": {"grupos": ["amanha"]}}, ["AMANHA"]),
+        ({"previsao": {"grupos": ["depois"]}}, ["DEPOIS", "ATENDIDA"]),
+        ({"previsao": {"grupos": ["sem"]}}, ["SEM"]),
+        ({"previsao": {"grupos": ["hoje", "amanha"]}}, ["HOJE", "AMANHA"]),
+        ({"previsao": {"grupos": ["vencida", "hoje", "amanha", "depois", "sem"]}}, TODAS),
+        ({"previsao": {"grupos": []}}, []),
+        ({"previsao": {"grupos": None, "de": "", "ate": ""}}, TODAS),
+        ({"previsao": {}}, TODAS),
+        # De/Até: o dia em Brasília, as duas pontas dentro; sem previsão não passa.
+        ({"previsao": {"de": "2026-12-15", "ate": "2026-12-16"}}, ["HOJE", "AMANHA"]),
+        ({"previsao": {"de": "2026-12-17"}}, ["DEPOIS", "ATENDIDA"]),
+        ({"previsao": {"ate": "2026-12-14"}}, ["ONTEM"]),
+        ({"previsao": {"de": "2026-12-16", "ate": "2026-12-15"}}, []),
+        # Os grupos e as datas valem juntos.
+        ({"previsao": {"grupos": ["hoje", "depois"], "ate": "2026-12-20"}}, ["HOJE", "DEPOIS"]),
+        ({"previsao": {"grupos": ["sem"], "de": "2026-12-01"}}, []),
+        ({**maior("999.99"), "previsao": {"grupos": ["hoje", "depois"]}}, ["HOJE"]),
+    ],
+)
+def test_m908_total_e_previsao_filtram_a_lista_inteira(prazos, body, expected):
+    reply = lista(prazos, body)
+    assert numbers(reply) == expected and reply["total"] == len(expected)
+    with prazos.connection() as db:
+        assert [r["number"] for r in store_sales_filtros.filtered(db, body)] == expected
+    # O total é contado antes do corte da página.
+    assert lista(prazos, {**body, "limit": 1})["total"] == len(expected)
+
+
+@pytest.mark.parametrize(
+    ("nome", "valor"),
+    [
+        ("total", "1000"),
+        ("total", ["maior", "1000"]),
+        ("total", {}),
+        ("total", {"op": "maior"}),
+        ("total", {"valor": "1000.00"}),
+        ("total", {"op": "maior que", "valor": "1000.00"}),
+        ("total", {"op": ["maior"], "valor": "1000.00"}),
+        ("total", {"op": "maior", "valor": "1.000,00"}),
+        ("total", {"op": "maior", "valor": "1000,00"}),
+        ("total", {"op": "maior", "valor": "-1"}),
+        ("total", {"op": "maior", "valor": -1}),
+        ("total", {"op": "maior", "valor": ""}),
+        ("total", {"op": "maior", "valor": None}),
+        ("total", {"op": "maior", "valor": True}),
+        ("total", {"op": "maior", "valor": "NaN"}),
+        ("total", {"op": "maior", "valor": "Infinity"}),
+        ("previsao", "hoje"),
+        ("previsao", ["hoje"]),
+        ("previsao", {"grupos": "hoje"}),
+        ("previsao", {"grupos": ["ontem"]}),
+        ("previsao", {"grupos": [True]}),
+        ("previsao", {"grupos": ["hoje", {"a": 1}]}),
+        ("previsao", {"de": "15/12/2026"}),
+        ("previsao", {"ate": "2026-02-30"}),
+        ("previsao", {"grupos": ["hoje"], "ate": 5}),
+    ],
+)
+def test_m908_filtro_torto_e_recusado_com_o_nome_dele(prazos, nome, valor):
+    """Nunca com o nome de outro filtro ("de", "grupos"), nem ignorado em silêncio."""
+    with pytest.raises(ERPError) as refused:
+        lista(prazos, {nome: valor})
+    assert refused.value.status == 422 and refused.value.code == "filtro_invalido"
+    assert refused.value.message == f"Filtro inválido: {nome}."
+
+
+def test_m908_venda_sem_total_nao_passa_em_nenhum_dos_tres(prazos):
+    with prazos.connection() as db:
+        linhas = {r["number"]: r for r in store_sales_filtros.rows(db)["rows"]}
+    linhas["HOJE"]["total"], linhas["SEM"]["total"] = None, ""
+    for op in ("igual", "maior", "menor"):
+        achados = numbers(lista(prazos, {"total": {"op": op, "valor": "1000.00"}}))
+        assert not {"HOJE", "SEM"} & set(achados)
+    assert numbers(lista(prazos)) == TODAS
+
+
+def test_m908_as_contagens_vem_sempre_e_ignoram_a_propria_previsao(prazos):
+    tudo = {"vencida": 1, "hoje": 1, "amanha": 1, "depois": 2, "sem": 1}
+    assert lista(prazos)["contagens"] == {"previsao": tudo}
+    # O menu mostra todos os grupos, com qualquer marcação e qualquer De/Até, e não a página.
+    for previsao in (
+        {"grupos": ["hoje"]},
+        {"grupos": []},
+        {"de": "2026-12-16"},
+        {"grupos": ["sem"], "ate": "2026-12-01"},
+    ):
+        assert lista(prazos, {"previsao": previsao, "limit": 1})["contagens"]["previsao"] == tudo
+    # Os OUTROS filtros contam: a situação, o Total e a cerca da pessoa.
+    aberto = lista(prazos, {"situacoes": [6], "previsao": {"grupos": ["hoje"]}})
+    assert aberto["total"] == 1 and aberto["contagens"]["previsao"] == {**tudo, "depois": 1}
+    caro = lista(prazos, {**maior("1000.00"), "previsao": {"grupos": ["hoje"]}})
+    assert caro["total"] == 0
+    assert caro["contagens"]["previsao"] == {**SEM_PREVISAO, "amanha": 1, "sem": 1}
+    for cerca, esperado in (
+        ({"situacoes": ["9"]}, {**SEM_PREVISAO, "depois": 1}),
+        ({"tags": ["mala"]}, SEM_PREVISAO),
+    ):
+        assert lista(prazos, {"cerca": cerca})["contagens"]["previsao"] == esperado
+    # A soma dos grupos é o total da lista sem o filtro da Previsão.
+    assert sum(tudo.values()) == lista(prazos)["total"]
+
+
+def test_m908_o_achado_so_pelo_numero_nao_entra_na_contagem(prazos):
+    reply = lista(prazos, {"situacoes": [6], "q": "400006"})
+    assert numbers(reply) == ["ATENDIDA"] and reply["fora_do_filtro"] == 1
+    assert reply["contagens"]["previsao"] == SEM_PREVISAO
+    # Fora só da Previsão: aparece avisado, e o menu conta o grupo dele.
+    reply = lista(prazos, {"q": "400006", "previsao": {"grupos": ["hoje"]}})
+    assert numbers(reply) == ["ATENDIDA"] and reply["fora_do_filtro"] == 1
+    assert reply["contagens"]["previsao"] == {**SEM_PREVISAO, "depois": 1}
+
+
+def test_m908_a_contagem_muda_quando_o_dia_vira(prazos, monkeypatch):
+    with prazos.connection() as db:
+        antes = store_sales_filtros.rows(db)
+    amanha = {"previsao": {"grupos": ["amanha"]}}
+    assert numbers(lista(prazos, amanha)) == ["AMANHA"]
+    # 23:30 em Brasília já é dia 16 em UTC: aqui ainda é dia 15.
+    relogio(monkeypatch, "2026-12-16T02:30:00+00:00")
+    assert numbers(lista(prazos, amanha)) == ["AMANHA"]
+    relogio(monkeypatch, "2026-12-16T03:00:00+00:00")
+    reply = lista(prazos, amanha)
+    assert numbers(reply) == ["DEPOIS"]
+    assert reply["contagens"]["previsao"] == {
+        "vencida": 2,
+        "hoje": 1,
+        "amanha": 1,
+        "depois": 1,
+        "sem": 1,
+    }
+    with prazos.connection() as db:
+        assert store_sales_filtros.rows(db) is antes, "as linhas guardadas são as mesmas"
+
+
+def test_m908_sem_filtro_novo_a_lista_sai_igual_e_o_dia_nao_sai_na_linha(prazos):
+    for body in ({}, {"situacoes": [6], "ordem": "numero_desc"}, {"q": "400002"}, {"limit": 2}):
+        sem, nulos = lista(prazos, body), lista(prazos, {**body, "total": None, "previsao": None})
+        assert sem == nulos
+        assert set(sem) == {
+            "items",
+            "total",
+            "fora_do_filtro",
+            "offset",
+            "limit",
+            "situations",
+            "opcoes",
+            "contagens",
+            "plataformas_cadastro",
+        }
+    (item,) = lista(prazos, {"q": "400002"})["items"]
+    assert item["previsao_entrega"] == "15/12/2026"
+    assert not [k for k in item if k.startswith("_")]
+
+
+# ---------------------------------------------------------------- M-909 (Prévia 163, B de 6)
+
+PI_, MALAS_ = "261130KQCTTCRB", "2000016301250687"  # 311299 e 310854 no sistema
+
+
+def sim_nao(quer, *numeros, chave="reembolso"):
+    return {"sim_nao": {chave: {"numeros": list(numeros), "quer": quer}}}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"sim_nao": None, "status_plataforma": None}, ["V2", PI_, MALAS_, "V3"]),
+        ({"sim_nao": {}}, ["V2", PI_, MALAS_, "V3"]),
+        ({"sim_nao": {"reembolso": None}}, ["V2", PI_, MALAS_, "V3"]),
+        # O número do sistema ou o da plataforma, tanto faz.
+        (sim_nao("sim", "311299", MALAS_, "999"), [PI_, MALAS_]),
+        (sim_nao("sim", 311299), [PI_]),
+        (sim_nao("nao", "311299", MALAS_, "999"), ["V2", "V3"]),
+        (sim_nao(None, "311299"), ["V2", PI_, MALAS_, "V3"]),
+        (sim_nao("nenhum", "311299"), []),
+        (sim_nao("sim"), []),
+        (sim_nao("nao"), ["V2", PI_, MALAS_, "V3"]),
+        # Um número vazio não é de ninguém (V2 e V3 não têm número no sistema).
+        (sim_nao("sim", "", " "), []),
+        # Só o número da plataforma no reembolso e só o do sistema no vídeo: é o mesmo pedido.
+        (
+            {
+                "sim_nao": {
+                    "reembolso": {"numeros": [PI_, "V2"], "quer": "sim"},
+                    "video_envio": {"numeros": ["311299", "310854"], "quer": "sim"},
+                }
+            },
+            [PI_],
+        ),
+        (
+            {
+                "sim_nao": {
+                    "video_devolucao": {"numeros": ["311299"], "quer": "nao"},
+                    "devolucao": {"numeros": ["V2", "310854"], "quer": "sim"},
+                }
+            },
+            ["V2", MALAS_],
+        ),
+        # Junto com os filtros de sempre.
+        ({**sim_nao("sim", "311299", "310854"), "situacoes": [9]}, [MALAS_]),
+        (
+            {**sim_nao("sim", "311299", "310854"), "chamado": {"excluir": ["310854"]}},
+            [PI_],
+        ),
+        ({**sim_nao("nao", "311299"), "numeros": ["311299", "V2"]}, ["V2"]),
+    ],
+)
+def test_m909_sim_e_nao_valem_na_lista_inteira(base, body, expected):
+    reply = lista(base, body)
+    assert numbers(reply) == expected and reply["total"] == len(expected)
+    with base.connection() as db:
+        assert [r["number"] for r in store_sales_filtros.filtered(db, body)] == expected
+
+
+CASOS = {
+    "Pago | Pendente | Programado": ["311299", "777777"],
+    "Pago | Enviado": ["310854"],
+}
+
+
+def status(*fora, casos=CASOS):
+    return {"status_plataforma": {"casos": casos, "fora": list(fora)}}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (status(), ["V2", PI_, MALAS_, "V3"]),
+        ({"status_plataforma": {"casos": CASOS}}, ["V2", PI_, MALAS_, "V3"]),
+        ({"status_plataforma": {"casos": CASOS, "fora": None}}, ["V2", PI_, MALAS_, "V3"]),
+        # O caso vence o status da conta ("Pronto para envio"): é o texto da célula.
+        (status("Pago | Pendente | Programado"), ["V2", MALAS_, "V3"]),
+        (status("Pronto para envio"), ["V2", PI_, MALAS_, "V3"]),
+        # Sem caso, o status que o ERP leu na conta.
+        (status("Processado"), [PI_, MALAS_, "V3"]),
+        (status("Pronto para envio", casos={}), ["V2", MALAS_, "V3"]),
+        (status("Processado", "Cancelado", "Pago | Enviado"), [PI_]),
+        # Um texto que ninguém conhecia continua aparecendo: guarda-se o desmarcado.
+        (status("Outro texto"), ["V2", PI_, MALAS_, "V3"]),
+        # O caso é achado só pelo número do sistema; o vazio não é de ninguém.
+        (status("Do caso", casos={"Do caso": [PI_, "V2", ""]}), ["V2", PI_, MALAS_, "V3"]),
+        # Caso sem texto: como a célula, o da conta.
+        (status("Pronto para envio", casos={"": ["311299"]}), ["V2", MALAS_, "V3"]),
+        ({**status("Processado"), "plataformas": ["shopee"]}, [PI_, "V3"]),
+    ],
+)
+def test_m909_o_status_e_o_texto_da_celula(base, body, expected):
+    reply = lista(base, body)
+    assert numbers(reply) == expected and reply["total"] == len(expected)
+    with base.connection() as db:
+        assert [r["number"] for r in store_sales_filtros.filtered(db, body)] == expected
+
+
+def test_m909_pedido_sem_status_nenhum_e_o_sem(base):
+    with base.connection() as db:
+        (v3,) = [r for r in store_sales_filtros.rows(db)["rows"] if r["number"] == "V3"]
+    for vazio in ("", None):
+        v3["status_nome"] = vazio
+        reply = lista(base, status("sem"))
+        assert numbers(reply) == ["V2", PI_, MALAS_]
+        assert reply["contagens"]["status"]["sem"] == 1
+
+
+def test_m909_as_contagens_so_do_que_veio_e_cada_uma_ignora_o_proprio_filtro(base):
+    assert set(lista(base)["contagens"]) == {"previsao"}
+    assert lista(base, {"sim_nao": {}})["contagens"]["sim_nao"] == {}
+    # Só contar (a caixa aberta e nada desmarcado).
+    reply = lista(base, {**sim_nao(None, "311299"), **status()})
+    assert set(reply["contagens"]) == {"previsao", "sim_nao", "status"}
+    assert reply["contagens"]["sim_nao"] == {"reembolso": {"sim": 1, "nao": 3}}
+    textos = {
+        "Processado": 1,
+        "Pago | Pendente | Programado": 1,
+        "Pago | Enviado": 1,
+        "Cancelado": 1,
+    }
+    assert reply["contagens"]["status"] == textos
+    assert sum(textos.values()) == reply["total"] == 4
+    # Ligado, o menu mostra as mesmas opções com os mesmos números.
+    for quer in ("sim", "nao", "nenhum"):
+        contagens = lista(base, sim_nao(quer, "311299"))["contagens"]
+        assert contagens["sim_nao"] == {"reembolso": {"sim": 1, "nao": 3}}
+        assert "status" not in contagens
+    todos = lista(base, status(*textos))
+    assert todos["total"] == 0 and todos["contagens"]["status"] == textos
+
+
+def test_m909_cada_contagem_segue_os_outros_filtros_ligados(prazos):
+    """Cada menu conta sobre o que passa em todos os OUTROS, os contados também."""
+    corpo = {
+        "previsao": {"grupos": ["hoje", "amanha"]},
+        "sim_nao": {
+            "reembolso": {"numeros": ["400002", "400004"], "quer": "sim"},
+            "video_envio": {"numeros": ["400003"], "quer": None},
+        },
+        **status("B", casos={"A": ["400001", "400002"], "B": ["400003", "400004"]}),
+    }
+    reply = lista(prazos, corpo)
+    assert numbers(reply) == ["HOJE"]
+    assert reply["contagens"] == {
+        # Reembolso sim e status A: só a HOJE (a ONTEM é A, mas sem reembolso).
+        "previsao": {**SEM_PREVISAO, "hoje": 1},
+        "sim_nao": {
+            # Hoje ou amanhã e fora do status B: só a HOJE.
+            "reembolso": {"sim": 1, "nao": 0},
+            "video_envio": {"sim": 0, "nao": 1},
+        },
+        # Hoje ou amanhã, com reembolso.
+        "status": {"A": 1},
+    }
+    # A mesma conta, refeita por fora: cada menu com o corpo SEM o filtro dele.
+    for chave in ("previsao", "status_plataforma"):
+        sem = {k: v for k, v in corpo.items() if k != chave}
+        menu = "previsao" if chave == "previsao" else "status"
+        assert lista(prazos, sem)["total"] == sum(reply["contagens"][menu].values())
+    sem = {**corpo, "sim_nao": {"video_envio": corpo["sim_nao"]["video_envio"]}}
+    contado = reply["contagens"]["sim_nao"]["reembolso"]
+    assert lista(prazos, sem)["total"] == sum(contado.values())
+
+
+def test_m909_nem_a_cerca_nem_a_busca_pelo_numero_mudam(base):
+    """A lista de números nunca faz ver pedido de fora da cerca, nem na contagem; o achado só pelo
+    número aparece avisado e não entra na contagem."""
+    todos = ["311299", "310854", "V2", "V3"]
+    reply = lista(base, {**sim_nao("sim", *todos), **status(), "cerca": {"tags": ["pi"]}})
+    assert numbers(reply) == [PI_]
+    assert reply["contagens"]["sim_nao"]["reembolso"] == {"sim": 1, "nao": 0}
+    assert reply["contagens"]["status"] == {"Pago | Pendente | Programado": 1}
+    reply = lista(base, {**sim_nao("sim", "311299"), **status(), "situacoes": [6], "q": "310854"})
+    assert numbers(reply) == [MALAS_] and reply["fora_do_filtro"] == 1
+    assert reply["contagens"]["sim_nao"]["reembolso"] == {"sim": 0, "nao": 0}
+    assert reply["contagens"]["status"] == {}
+
+
+MUITOS = [str(n) for n in range(400000, 400000 + store_sales_filtros.MAX_ENVIADOS)]
+
+
+@pytest.mark.parametrize(
+    ("nome", "valor"),
+    [
+        ("sim_nao", ["311299"]),
+        ("sim_nao", {"chamado": {"numeros": [], "quer": "sim"}}),
+        ("sim_nao", {"reembolso": ["311299"]}),
+        ("sim_nao", {"reembolso": {"numeros": ["311299"], "quer": "talvez"}}),
+        ("sim_nao", {"reembolso": {"numeros": ["311299"], "quer": True}}),
+        ("sim_nao", {"reembolso": {"numeros": ["311299"], "quer": ["sim"]}}),
+        ("sim_nao", {"reembolso": {"numeros": "311299", "quer": "sim"}}),
+        ("sim_nao", {"reembolso": {"numeros": [True], "quer": "sim"}}),
+        # A lista que não veio não é uma lista vazia.
+        ("sim_nao", {"reembolso": {"quer": "nao"}}),
+        ("sim_nao", {"reembolso": {"numeros": None, "quer": None}}),
+        ("sim_nao", {"video_envio": {"numeros": [*MUITOS, "1"], "quer": "sim"}}),
+        ("status_plataforma", ["Pago"]),
+        ("status_plataforma", {}),
+        ("status_plataforma", {"fora": ["Pago"]}),
+        ("status_plataforma", {"casos": ["311299"]}),
+        ("status_plataforma", {"casos": {"Pago": "311299"}}),
+        ("status_plataforma", {"casos": {"Pago": None}}),
+        ("status_plataforma", {"casos": {"Pago": [{"n": 1}]}}),
+        ("status_plataforma", {"casos": {"x" * 201: ["311299"]}}),
+        ("status_plataforma", {"casos": {}, "fora": "Pago"}),
+        ("status_plataforma", {"casos": {}, "fora": ["x" * 201]}),
+        ("status_plataforma", {"casos": {}, "fora": [True]}),
+        # O teto é o da soma dos casos, não o de cada texto.
+        ("status_plataforma", {"casos": {"A": MUITOS, "B": ["1"]}}),
+    ],
+    ids=lambda v: str(v)[:60],
+)
+def test_m909_filtro_torto_e_recusado_com_o_nome_dele(base, nome, valor):
+    with pytest.raises(ERPError) as refused:
+        lista(base, {nome: valor})
+    assert refused.value.status == 422 and refused.value.code == "filtro_invalido"
+    assert refused.value.message == f"Filtro inválido: {nome}."
+
+
+def test_m909_cem_mil_numeros_cabem_no_filtro(base):
+    muitos = [*MUITOS[1:], "311299"]
+    assert numbers(lista(base, sim_nao("sim", *muitos, chave="video_envio"))) == [PI_]
+    reply = lista(base, status(casos={"Do caso": muitos}))
+    assert reply["contagens"]["status"]["Do caso"] == 1
+
+
+def test_m909_o_corpo_com_os_dois_filtros_cabe_no_limite_das_duas_rotas(tmp_path, monkeypatch):
+    """Conferido em produção em 15/12/2026 (só contagens): 14.638 casos na Logística, uns 30 mil
+    enviados em 180 dias, 362 vídeos de envio, 481 de devolução, 1.225 pedidos com reembolso e
+    2,8 mil produtos. Aqui, o DOBRO de tudo, com o teto do filtro da Logística e as três colunas
+    por código do Excel: cabe nos 2 MB da lista e do Excel, que ficam como estavam."""
+
+    def numeros(quantos):
+        return [str(n) for n in range(400000, 400000 + quantos)]
+
+    corpo = {
+        "situacoes": [6],
+        "total": {"op": "maior", "valor": "1000.00"},
+        "previsao": {"grupos": ["sem"], "de": None, "ate": None},
+        "numeros": [*numeros(store_sales_filtros.MAX_LIST - 1), "311299"],
+        "enviados": [*numeros(60000), "311299"],
+        "sim_nao": {
+            "reembolso": {"numeros": ["311299", *numeros(2450)], "quer": "sim"},
+            "video_envio": {"numeros": numeros(724), "quer": "nao"},
+            "video_devolucao": {"numeros": numeros(962), "quer": "nao"},
+            "devolucao": {"numeros": numeros(2000), "quer": None},
+        },
+        "status_plataforma": {
+            "casos": {f"Pago | Pendente | Texto {i}": numeros(29276)[i::70] for i in range(70)},
+            "fora": ["Pago | Pendente | Texto 1"],
+        },
+    }
+    por_sku = {f"dg{n:04d}.pi+a{n:04d}.pi": "Nome da categoria" for n in range(5600)}
+    planilha = {
+        **corpo,
+        "colunas": ["numero", "reembolso"],
+        "por_sku": dict.fromkeys(("centro_custo", "condicoes", "categoria_venda"), por_sku),
+        "chamados": dict.fromkeys(numeros(1160), "Encerrado"),
+        "reembolsos": dict.fromkeys(numeros(2450), 50.5),
+    }
+    with app_with_one_sale(tmp_path, monkeypatch) as c:
+        one_sale_in(c)
+        mirror(c.app.state.erp, PI_, "311299", "6", [("dg090.pi+a001.pi", "1")])
+        store_sales_filtros.forget()
+        reply = c.post("/api/erp-local/store-sales/lista", json=corpo, headers=LOCAL)
+        assert reply.status_code == 200, reply.text[:200]
+        assert [s["bling_number"] for s in reply.json()["items"]] == ["311299"]
+        assert reply.json()["contagens"]["status"] == {"Pronto para envio": 1}
+        assert reply.json()["contagens"]["sim_nao"]["video_envio"] == {"sim": 0, "nao": 1}
+        reply = c.post("/api/erp-local/store-sales/excel", json=planilha, headers=LOCAL)
+        assert reply.status_code == 200, reply.text[:200]
+        recusado = c.post(
+            "/api/erp-local/store-sales/lista",
+            json=sim_nao("sim", *MUITOS, "1"),
+            headers=LOCAL,
+        )
+        assert recusado.status_code == 422
+        assert recusado.json()["message"] == "Filtro inválido: sim_nao."
+
+
+def test_m909_sem_filtro_novo_a_lista_sai_igual(base):
+    for body in ({}, {"situacoes": [6, 9], "ordem": "qtd_desc"}, {"q": "310854"}):
+        nulos = {**body, "sim_nao": None, "status_plataforma": None}
+        assert lista(base, body) == lista(base, nulos)
+        # A caixa aberta só para contar também não muda a lista.
+        contar = lista(base, {**body, **sim_nao(None, "311299"), **status()})
+        assert {k: v for k, v in contar.items() if k != "contagens"} == {
+            k: v for k, v in lista(base, body).items() if k != "contagens"
+        }
