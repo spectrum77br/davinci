@@ -67,6 +67,7 @@ from app.services import melhor_envio as me
 from app.services import melhor_envio_amazon as amz
 from app.services import melhor_envio_fluxo as fx
 from app.services.conciliacao_melhor_envio import etiquetas
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -155,7 +156,7 @@ async def _na_cerca(session: AsyncSession, user: User, numero: str) -> None:
 
 
 def _nome(user: User) -> str:
-    return (user.name or user.email or "").strip()[:80] or "—"
+    return nome_do_usuario(user)[:80]
 
 
 # ─── Saídas ──────────────────────────────────────────────────────────────────────────────────────

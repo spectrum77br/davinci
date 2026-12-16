@@ -47,6 +47,7 @@ from app.db import get_session
 from app.deps.auth import require_admin
 from app.models import EstoqueSaida, User
 from app.services import estoque_saida as svc
+from app.services.quem_fez import nome_do_usuario
 from app.services.rate_limit import RateLimitError, sliding_window_check
 
 logger = structlog.get_logger()
@@ -155,7 +156,7 @@ async def lancar(
             idem_key=chave,
             # Quem lançou vem SEMPRE do login, nunca do corpo.
             user_id=user.id,
-            user_nome=(user.name or "").strip() or user.email,
+            user_nome=nome_do_usuario(user),
             sku=sku,
             quantidade=body.quantidade,
             observacao=obs,

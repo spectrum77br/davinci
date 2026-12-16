@@ -39,6 +39,7 @@ from app.schemas.company_certificates import (
 )
 from app.security.cipher import decrypt_bytes, encrypt_bytes
 from app.security.senha_extra import require_empresas_unlock
+from app.services.quem_fez import nome_do_usuario, nome_ou_traco
 
 logger = structlog.get_logger()
 # Além de só admin, exige o desbloqueio da tela Empresas (senha extra, 25/09/2026):
@@ -178,11 +179,9 @@ async def list_certificates(
     names: dict[UUID, str] = {}
     if uploader_ids:
         urows = (
-            await session.execute(
-                select(User.id, User.name, User.email).where(User.id.in_(uploader_ids))
-            )
+            await session.execute(select(User.id, User.name).where(User.id.in_(uploader_ids)))
         ).all()
-        names = {uid: (name or email) for uid, name, email in urows}
+        names = {uid: nome_ou_traco(name) for uid, name in urows}
     return [_to_out(r, names.get(r.uploaded_by)) for r in rows]
 
 
@@ -259,7 +258,7 @@ async def upload_certificate(
         by=str(admin.id),
         size=len(raw),
     )
-    return _to_out(cert, admin.name or admin.email)
+    return _to_out(cert, nome_do_usuario(admin))
 
 
 @router.post("/{company_id}/certificates/{cert_id}/download")
@@ -331,12 +330,10 @@ async def patch_certificate(
     uploader_name = None
     if cert.uploaded_by:
         u = (
-            await session.execute(
-                select(User.name, User.email).where(User.id == cert.uploaded_by)
-            )
+            await session.execute(select(User.name).where(User.id == cert.uploaded_by))
         ).first()
         if u:
-            uploader_name = u[0] or u[1]
+            uploader_name = nome_do_usuario(u)
     return _to_out(cert, uploader_name)
 
 

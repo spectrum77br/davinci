@@ -68,6 +68,7 @@ from app.models import (
     User,
 )
 from app.services.advisory_lock import SYNC_NAMESPACE
+from app.services.quem_fez import nome_ou_traco
 
 logger = structlog.get_logger()
 
@@ -400,12 +401,10 @@ async def _ocultos_e_lotes(session: AsyncSession) -> tuple[dict, list[dict]]:
     quem_ids = {lote["oculto_por"] for lote in lotes.values() if lote["oculto_por"]}
     nomes: dict = {}
     if quem_ids:
-        for uid, nome, email in (
-            await session.execute(
-                select(User.id, User.name, User.email).where(User.id.in_(quem_ids))
-            )
+        for uid, nome in (
+            await session.execute(select(User.id, User.name).where(User.id.in_(quem_ids)))
         ).all():
-            nomes[uid] = nome or email
+            nomes[uid] = nome_ou_traco(nome)
     saida = []
     for lote in sorted(
         lotes.values(),

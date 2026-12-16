@@ -51,6 +51,7 @@ from app.models.produto_regras import ProdutoRegra
 from app.services import devolucao_erp, espelho_situacao
 from app.services import pedido_manutencao as pm
 from app.services.importacao_estoque import codigo_sem_tag
+from app.services.quem_fez import nome_do_usuario
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -559,11 +560,9 @@ async def pecas_salvas(session: AsyncSession, numero: str) -> list[dict[str, Any
 
 async def _responsaveis(session: AsyncSession) -> list[dict[str, str]]:
     rows = await session.execute(
-        select(User.id, User.name, User.email).where(User.status == UserStatus.ACTIVE)
+        select(User.id, User.name).where(User.status == UserStatus.ACTIVE)
     )
-    out = [
-        {"id": str(r.id), "nome": (r.name or "").strip() or (r.email or "").strip()} for r in rows
-    ]
+    out = [{"id": str(r.id), "nome": nome_do_usuario(r)} for r in rows]
     out.sort(key=lambda u: u["nome"].casefold())
     return out
 
@@ -1309,7 +1308,7 @@ async def salvar(
     if not chave:
         raise PecaRecusada(422, "sem_chave")
     usuario_id = user.id
-    usuario_nome = (user.name or "").strip() or (user.email or "").strip() or str(user.id)
+    usuario_nome = nome_do_usuario(user)
     await _lock(session, numero)
     p = await _pedido(session, numero)
     if p is None:

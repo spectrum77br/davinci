@@ -875,7 +875,7 @@ async def test_uma_sessao_por_celular(amb, gente, db):
     r = _abrir(confianca, c["id"])
     assert r.status_code == 409
     det = r.json()["detail"]
-    assert det["code"] == "em_uso" and det["por"] == gente.dono.email and det["desde"]
+    assert det["code"] == "em_uso" and det["por"] == "—" and det["desde"]
     item = confianca.get("/api/celulares").json()[0]
     assert item["estado"] == "em_uso" and item["sessao"]["minha"] is False
     with _ws(dono, c["id"], d["ticket"]) as ws:
@@ -924,7 +924,7 @@ async def test_encerrar_para_a_captura_e_fecha_a_tela(amb, gente, db):
     assert amb.ctl.comandos == ["start", "stop"]  # um stop só
     (ev,) = await _eventos(db, historico.ENCERROU)
     assert ev.ator_id == gente.confianca.id
-    assert f"sessão de {gente.dono.email}" in ev.itens_texto
+    assert "sessão de —" in ev.itens_texto
     assert await _eventos(db, historico.FECHOU) == []
     assert await sessao.ler_trava(c["id"]) is None
     # Encerrar sem sessão ainda manda o stop (e fica no Histórico).

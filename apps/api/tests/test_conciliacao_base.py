@@ -1713,7 +1713,7 @@ async def test_painel_marca_conferido_finaliza_e_exige_motivo_na_pendencia(
     )
     assert r.status_code == 200, r.text
     p = r.json()["pedido"]
-    assert p["conferido"] is True and p["conferido_por"] == quem.email and p["observacao"] == "ok"
+    assert p["conferido"] is True and p["conferido_por"] == "—" and p["observacao"] == "ok"
     # pendência sem motivo não finaliza
     r2 = await client.patch(
         "/api/conciliacao/pedidos/300991", json={"loja": "jlas2", "etapa": "finalizado"}
@@ -1725,7 +1725,7 @@ async def test_painel_marca_conferido_finaliza_e_exige_motivo_na_pendencia(
     )
     assert (
         r3.json()["pedido"]["etapa"] == "finalizado"
-        and r3.json()["pedido"]["etapa_por"] == quem.email
+        and r3.json()["pedido"]["etapa_por"] == "—"
     )
     # quem só vê não marca
     auth_as(await make_user(permissions={"conciliacao": {"view": True}}))
@@ -2014,14 +2014,14 @@ async def test_extrato_vincular_classificar_e_fechar_o_dia(db, make_user, auth_a
     # agora fecha
     r = await client.post("/api/conciliacao/dias/2026-10-13/fechar", params={"loja": "jlas2"})
     assert r.status_code == 200, r.text
-    assert r.json()["fechado"]["por"] == quem.email and r.json()["totais"]["diferenca"] == 0.0
+    assert r.json()["fechado"]["por"] == "—" and r.json()["totais"]["diferenca"] == 0.0
     r = await client.get("/api/conciliacao/extrato", params={"loja": "jlas2", "dia": "2026-10-13"})
-    assert r.json()["fechado"]["por"] == quem.email
+    assert r.json()["fechado"]["por"] == "—"
     # dia fechado não se mexe (15/10): vincular, classificar e desvincular dão 409
     for body in ({"classificacao": "ajuste"}, {"desvincular": True}, {"pedido_bling": "301500"}):
         r = await client.patch(f"/api/conciliacao/movimentos/{pend.id}", json=body)
         assert r.status_code == 409 and r.json()["detail"]["code"] == "dia_fechado", body
-        assert r.json()["detail"]["por"] == quem.email
+        assert r.json()["detail"]["por"] == "—"
     r = await client.post("/api/conciliacao/dias/2026-10-13/reabrir", params={"loja": "jlas2"})
     assert r.status_code == 200
     # desvincular uma linha que o robô casou pelo nº da venda: fica desvinculada (o
@@ -2032,7 +2032,7 @@ async def test_extrato_vincular_classificar_e_fechar_o_dia(db, make_user, auth_a
     assert r.json()["status"] == "pendente" and r.json()["movimento"]["pedido_bling"] is None
     r = await client.get("/api/conciliacao/extrato", params={"loja": "jlas2", "dia": "2026-10-13"})
     linha = next(x for x in r.json()["movimentos"] if x["id"] == str(venda.id))
-    assert linha["status"] == "pendente" and linha["vinculado_por"] == quem.email
+    assert linha["status"] == "pendente" and linha["vinculado_por"] == "—"
     r = await client.patch(
         f"/api/conciliacao/movimentos/{venda.id}", json={"pedido_bling": "301102"}
     )
@@ -3021,7 +3021,7 @@ async def test_fechar_dia_so_ate_ontem_saldo_diferente_exige_motivo_e_reaberto_a
         "/api/conciliacao/dias/2026-10-13/reabrir",
         params={"loja": "jlas2", "motivo": "conferir de novo"},
     )
-    assert r.status_code == 200 and r.json()["reaberto"]["por"] == quem.email
+    assert r.status_code == 200 and r.json()["reaberto"]["por"] == "—"
     # …e o robô não refecha, mesmo com tudo casado e batendo
     ultima.saldo_apos = saldo_final
     await db.commit()
@@ -4395,7 +4395,7 @@ async def test_finalizar_zerando_o_custo_e_desfazer(db, make_user, auth_as, clie
     ped = r.json()["pedido"]
     assert ped["custo"] == 0 and ped["custo_regra"] == "manual" and ped["sobrou"] == 450.0
     assert (
-        ped["custo_zerado_por"] == quem.email and ped["custo_zerado_motivo"] == "voltou pro estoque"
+        ped["custo_zerado_por"] == "—" and ped["custo_zerado_motivo"] == "voltou pro estoque"
     )
     assert ped["custo_zerado_em"] and ped["etapa"] == "finalizado"
     # o recálculo respeita, mesmo com o Bling dizendo outra coisa

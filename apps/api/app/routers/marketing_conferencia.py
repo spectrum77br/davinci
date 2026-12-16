@@ -85,6 +85,7 @@ from app.services.conferencia_shopee.contas_tabela import ContaTabela, contas_co
 from app.services.conferencia_shopee.dados import ColetaDadosV1, ConfereDados, limpar_dias
 from app.services.conferencia_shopee.observacao import observacao_da_conta
 from app.services.departamento import departamento_do_centro
+from app.services.quem_fez import nome_do_usuario
 
 # Reexportado: o modelo do ColetaDados morava aqui até 07/10/2026.
 __all__ = ["ColetaDadosV1", "router"]
@@ -466,7 +467,7 @@ async def criar_execucao(
     agora = _agora()
     try:
         ex = await fila.criar_execucao(
-            session, body.tipo, "manual", user.email, agora, plataforma=plataforma
+            session, body.tipo, "manual", nome_do_usuario(user), agora, plataforma=plataforma
         )
     except fila.FilaError as e:
         raise _http(e) from e
@@ -489,7 +490,7 @@ async def atualizar_plataforma(
 ) -> list[dict]:
     """O botão Atualizar: uma linha por plataforma, com a mensagem pronta para
     a tela. Já coletando, sem leitura ou erro também é 200."""
-    return await atualizar.atualizar(session, body.plataforma, user.email, _agora())
+    return await atualizar.atualizar(session, body.plataforma, nome_do_usuario(user), _agora())
 
 
 @router.get("/atualizar")

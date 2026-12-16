@@ -33,6 +33,7 @@ from app.schemas.refunds import (
     _clamp_cliente_reembolso,
 )
 from app.services import reembolso_cliente
+from app.services.quem_fez import nome_ou_traco
 from app.services.reembolso_sync import sync_reembolso_for_pedido
 from app.services.verificar_margem import (
     refresh_for_pedido as _refresh_verificar_margem_for_pedido,
@@ -221,9 +222,9 @@ async def _nomes_dos_aprovadores(session: AsyncSession, rows) -> dict[UUID, str 
     if not ids:
         return {}
     return {
-        uid: (nome or email or None)
-        for uid, nome, email in (
-            await session.execute(select(User.id, User.name, User.email).where(User.id.in_(ids)))
+        uid: nome_ou_traco(nome)
+        for uid, nome in (
+            await session.execute(select(User.id, User.name).where(User.id.in_(ids)))
         ).all()
     }
 

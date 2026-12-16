@@ -62,6 +62,7 @@ from app.services.mail_atendimento.constantes import (
     TIPO_LAUDO,
     TIPO_SAC,
 )
+from app.services.quem_fez import nome_do_usuario
 
 MAX_OUTROS = 10
 # Quantos pedidos do Bling com o nº citado mostrar (o espelho tem 1 linha por item).
@@ -489,7 +490,7 @@ async def agrupar(
         autor=AUTOR_SISTEMA,
         texto=(
             f"Chamado {ponte.dados_mail(origem).get('protocolo') or 'sem protocolo'} agrupado "
-            f"neste por {user.name or user.email}."
+            f"neste por {nome_do_usuario(user)}."
         ),
         enviada_em=agora,
         payload={ponte.CHAVE: {"agrupado_de": str(origem.id)}},

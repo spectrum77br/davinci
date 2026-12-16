@@ -1139,7 +1139,7 @@ async def test_agent_analisar_e_analise_do_cerebro(client, make_user, auth_as, d
     lst3 = await analisar()
     assert len(lst3) == 1 and lst3[0]["status_plataforma"] == "encerrado"
     assert lst3[0]["instrucao"]["texto"] == "Responde que o crédito não caiu na conta ainda."
-    assert lst3[0]["instrucao"]["autor"] == (user.name or user.email)
+    assert lst3[0]["instrucao"]["autor"] == "—"
     assert float(lst3[0]["valor_sugerido"]) == 21.6
     assert any(m["tipo"] == "instrucao" for m in lst3[0]["mensagens"])
     # a análise consome a instrução; `responder` por instrução tira do Encerrado

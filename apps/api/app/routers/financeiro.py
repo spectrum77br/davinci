@@ -94,6 +94,7 @@ from app.services.certificacao_produto import (
 from app.services.equipes import equipes_do_cadastro
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.plataformas import ordem_da_plataforma, plataformas_do_cadastro
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/financeiro", tags=["financeiro"])
@@ -194,7 +195,7 @@ async def put_consorcio_imposto(
             session.add(row)
         # Texto ("7.50"), para o JSON guardar o número exato; o GET devolve 7.5.
         row.detalhe = {"percentual": str(body.percentual)}
-        row.atualizado_por = user.name or user.email
+        row.atualizado_por = nome_do_usuario(user)
         await session.commit()
 
     try:

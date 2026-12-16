@@ -213,12 +213,12 @@ def _numero(v: Any) -> str | None:
 
 
 async def _nome_do_usuario(session: AsyncSession, user_id: UUID) -> str | None:
+    """None = essa pessoa não está (mais) no cadastro."""
     from app.models import User
+    from app.services.quem_fez import nome_do_usuario
 
-    row = (await session.execute(select(User.name, User.email).where(User.id == user_id))).first()
-    if row is None:
-        return None
-    return (row[0] or row[1] or "").strip() or None
+    row = (await session.execute(select(User.name).where(User.id == user_id))).first()
+    return None if row is None else nome_do_usuario(row)
 
 
 async def _quem(

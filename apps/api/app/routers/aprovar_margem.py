@@ -51,6 +51,7 @@ from app.db import get_session
 from app.historico.contexto import identificar
 from app.models import User, UserRole, UserStatus
 from app.services import aprovar_link
+from app.services.quem_fez import nome_do_usuario
 from app.services.verificar_margem import espelhar_decisao_silent, travar_pedido
 
 logger = structlog.get_logger()
@@ -165,7 +166,7 @@ async def _nome_de(session: AsyncSession, user_id: UUID | None) -> str | None:
     u = await session.get(User, user_id)
     if u is None:
         return None
-    return u.name or u.email
+    return nome_do_usuario(u)
 
 
 async def reprovado_pelo_link(session: AsyncSession, dados: dict) -> bool:

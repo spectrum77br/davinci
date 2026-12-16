@@ -50,6 +50,7 @@ from app.models import ClaudeConector, User, UserStatus
 from app.models.enums import AlertSeverity, AlertType
 from app.services import claude_tarefas
 from app.services.alerts import emit_alert
+from app.services.quem_fez import nome_do_usuario
 from app.services.rate_limit import RateLimitError, sliding_window_check
 
 logger = structlog.get_logger()
@@ -137,10 +138,10 @@ def _out(
     return ConectorOut(
         id=c.id,
         user_id=c.user_id,
-        user_nome=(u.name or u.email) if u else None,
+        user_nome=nome_do_usuario(u) if u else None,
         nome=c.nome,
         url=url,
-        criado_por=(criador.name or criador.email) if criador else None,
+        criado_por=nome_do_usuario(criador) if criador else None,
         created_at=c.created_at,
         last_used_at=c.last_used_at,
         revoked_at=c.revoked_at,
@@ -199,7 +200,7 @@ async def criar(
                     title="🔗 Conector do Claude criado para você",
                     severity=AlertSeverity.INFO,
                     message=(
-                        f"{admin.name or admin.email} gerou o conector '{c.nome}' ligado ao "
+                        f"{nome_do_usuario(admin)} gerou o conector '{c.nome}' ligado ao "
                         "seu usuário: quem tiver esse link cria tarefas em seu nome pelo "
                         "Claude. Se não foi você que pediu, avise um administrador para revogar."
                     ),

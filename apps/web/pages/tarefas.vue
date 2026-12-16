@@ -13,7 +13,6 @@ type Tarefa = {
   id: string
   responsavel_id: string
   responsavel_name: string | null
-  responsavel_email: string | null
   data_inicio: string
   data_conclusao: string | null
   tarefa: string
@@ -25,7 +24,6 @@ type Tarefa = {
 
 type UserOption = {
   id: string
-  email: string
   name: string | null
 }
 
@@ -53,7 +51,7 @@ const filteredRows = computed(() => {
 // a janela abre); a janela lista as marcadas (tarefa · responsável) e pergunta como o "deletar"
 // perguntava. Não guarda seleção: trocar o responsável ou recarregar limpa. As recusadas seguem
 // marcadas, com o motivo.
-const responsavelDe = (t: Tarefa) => t.responsavel_name || t.responsavel_email || '—'
+const responsavelDe = (t: Tarefa) => t.responsavel_name || '—'
 function resumoTarefa(texto: string, limite = 100): string {
   const t = (texto || '').replace(/\s+/g, ' ').trim()
   return t.length <= limite ? t : `${t.slice(0, limite - 1).trimEnd()}…`
@@ -124,9 +122,9 @@ async function refresh() {
 async function loadUsers() {
   if (!isAdmin.value || users.value.length > 0) return
   try {
-    type UserList = { items: { id: string; email: string; name: string | null }[] }
+    type UserList = { items: { id: string; name: string | null }[] }
     const r = await api<UserList>('/api/users?per_page=200')
-    users.value = r.items.map((u) => ({ id: u.id, email: u.email, name: u.name }))
+    users.value = r.items.map((u) => ({ id: u.id, name: u.name }))
   } catch (e: any) {
     // Non-fatal: the picker will just be empty.
     error.value = e?.data?.detail?.code || e?.message || 'erro ao carregar usuários'
@@ -334,8 +332,9 @@ function fmtDate(s: string | null) {
   return new Date(y, m - 1, d).toLocaleDateString('pt-BR')
 }
 
+// M-954 (15/12/2026): a pessoa aparece só com o nome; sem nome no cadastro, "—", nunca o e-mail.
 function userLabel(u: UserOption) {
-  return u.name ? `${u.name} (${u.email})` : u.email
+  return u.name?.trim() || '—'
 }
 </script>
 
@@ -363,7 +362,7 @@ function userLabel(u: UserOption) {
         data-filtro="responsavel"
       >
         <option value="all">Todos responsáveis</option>
-        <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name || u.email }}</option>
+        <option v-for="u in users" :key="u.id" :value="u.id">{{ userLabel(u) }}</option>
       </select>
       <Button v-if="isAdmin" size="sm" variant="outline" @click="openConector">
         <Bot class="size-4 mr-1" /> Conector do Claude
@@ -414,7 +413,7 @@ function userLabel(u: UserOption) {
             <td class="px-2 py-2" data-coluna="selecao" @click.stop>
               <SelecaoLoteCaixa :selecao="selecao" :item="t" />
             </td>
-            <td class="px-3 py-2 whitespace-nowrap text-left">{{ t.responsavel_name || t.responsavel_email || '—' }}</td>
+            <td class="px-3 py-2 whitespace-nowrap text-left">{{ t.responsavel_name || '—' }}</td>
             <td class="px-3 py-2 whitespace-nowrap">{{ fmtDate(t.data_inicio) }}</td>
             <td class="px-3 py-2 whitespace-nowrap">
               <span v-if="t.data_conclusao">{{ fmtDate(t.data_conclusao) }}</span>
@@ -463,7 +462,7 @@ function userLabel(u: UserOption) {
           <SelecaoLoteCaixa :selecao="selecao" :item="t" class="mt-0.5" />
           <div class="flex-1 min-w-0">
             <div class="font-medium truncate">{{ t.tarefa }}</div>
-            <div class="text-xs text-muted-foreground truncate">{{ t.responsavel_name || t.responsavel_email || '—' }}</div>
+            <div class="text-xs text-muted-foreground truncate">{{ t.responsavel_name || '—' }}</div>
           </div>
           <button
             v-if="isAdmin"

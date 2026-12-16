@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.services.alerts import avisar_administradores
 from app.services.pricing.push import push_one, resultado_para
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -213,7 +214,7 @@ async def run_push_prices_batch(
         logger.warning("batch_push_departamento_falhou", err=type(e).__name__)
         department_label = None
     titulo, texto, erros = _format_report(summary, failures, department_label)
-    quem = user.name or user.email or str(user.id)
+    quem = nome_do_usuario(user)
     await avisar_administradores(
         titulo,
         f"Enviado por: {quem}\n{texto}",

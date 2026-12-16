@@ -410,7 +410,7 @@ async def test_gerar_agora_e_409_com_outra_coletando(client, db, make_user, auth
     corpo = r.json()
     assert corpo["relatorio"] is None
     assert corpo["execucao"]["origem"] == "manual"
-    assert corpo["execucao"]["criado_por"] == editor.email
+    assert corpo["execucao"]["criado_por"] == "—"
     assert corpo["execucao"]["semanas"][0] == {"inicio": "2026-09-27", "fim": "2026-10-03"}
     assert [c["nome"] for c in corpo["coletas"]] == ["Caio", "Ana", "Bia"]
     r = await client.post(f"{API}/execucoes", json={"tipo": "parcial"})

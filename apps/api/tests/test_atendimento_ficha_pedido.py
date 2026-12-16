@@ -729,7 +729,11 @@ def test_o_erro_no_alterar_cliente_nao_leva_o_corpo():
         assert ("data" in _sem_query_com_segredo(evento)["request"]) == fica, url
 
 
-async def test_quem_tem_pedidos_corrige_e_a_ficha_volta_corrigida(client, erp, caixa, liberado):
+async def test_quem_tem_pedidos_corrige_e_a_ficha_volta_corrigida(
+    db, client, erp, caixa, liberado
+):
+    liberado.name = "Harry Inventado"
+    await db.commit()
     c = await da_shopee(caixa)
     assert (await ler(client, c))["cliente"]["documento"] == CPF  # fica na memória de 60 s
     r = await salvar(client, c)

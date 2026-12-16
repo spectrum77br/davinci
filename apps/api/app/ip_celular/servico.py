@@ -47,6 +47,7 @@ from app.models import Company, User
 from app.models.pricing import StoreInfo
 from app.security.cipher import decrypt_bytes
 from app.services.plataformas import nome_da_plataforma, plataformas_do_cadastro
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -339,7 +340,7 @@ async def criar(session: AsyncSession, alvo: Alvo, minutos: int, por: User) -> d
         "minutos": minutos,
         "criado_em": int(agora),
         "criado_por": str(por.id),
-        "criado_por_nome": por.name or por.email,
+        "criado_por_nome": nome_do_usuario(por),
         "link_vence_em": link_vence,
     }
     await gravar_link(

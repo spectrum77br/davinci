@@ -119,6 +119,7 @@ from app.services.atendimento.constantes import (
     TIPO_NOTA,
 )
 from app.services.atendimento.enviar import EnvioRecusado
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -392,7 +393,7 @@ async def _conferir_pedido(session: AsyncSession, p: Any) -> None:
 
 
 def _nome(user: User) -> str:
-    return (user.name or "").strip() or (user.email or "").strip() or str(user.id)
+    return nome_do_usuario(user)
 
 
 def texto_da_nota(

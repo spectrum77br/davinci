@@ -410,7 +410,7 @@ async def test_o_voto_grava_a_avaliacao_automatico_e_a_correcao_entra_no_banco(
     assert corpo["item"]["rascunho_id"] == str(r.id)
     assert corpo["item"]["avaliacao"]["nota"] == "ok"
     assert corpo["item"]["avaliacao"]["correcao"] is None
-    assert corpo["item"]["avaliacao"]["por"] == "revisora@davinci-test.com"
+    assert corpo["item"]["avaliacao"]["por"] == "—"
     assert corpo["banco"] == {"entrou": False, "motivo": None, "frase": None, "retirada": False}
     av = await _avaliacao(db, r.id)
     assert (av.acao, av.nota, av.correcao, av.user_id) == ("automatico", "ok", None, admin.id)

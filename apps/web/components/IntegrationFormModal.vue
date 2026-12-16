@@ -199,7 +199,8 @@ const isEdit = computed(() => !!props.editing)
 
 const { api } = useApi()
 const auth = useAuthStore()
-const defaultName = computed(() => auth.user?.email || '')
+// M-954 (15/12/2026): o campo vem com o nome da pessoa (vinha com o e-mail dela).
+const defaultName = computed(() => auth.user?.name?.trim() || '')
 
 const localStores = ref<Store[]>([])
 const localCompanies = ref<Company[]>([])

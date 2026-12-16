@@ -729,7 +729,7 @@ async def apply_alterar_status_bling(
             motivo="envio nao confirmado pela plataforma",
         )
         raise BlingObsError("logistica_promocao_sem_envio_confirmado")
-    # M-173: quem fez. Da tela vem `por` (o e-mail de quem clicou; o clique já
+    # M-173: quem fez. Da tela vem `por` (o nome de quem clicou; o clique já
     # identifica a pessoa, isto cobre quem chama sem ela); o lote é o robô.
     with quem_fez(ROBO_LOGISTICA, usuario_nome=por):
         await r["client"].update_order_situacao(r["bling_id"], alvo_id)

@@ -560,7 +560,7 @@ async def test_a_iguais_grava_e_o_centavo_vai_pro_de_maior_base(db, make_user, a
     assert r.status_code == 200, r.text
     corpo = r.json()
     assert corpo["valor_total"] == 100.0 and corpo["criterio"] == "iguais"
-    assert corpo["criado_por"] == quem.email and corpo["ativo"] is True
+    assert corpo["criado_por"] == "—" and corpo["ativo"] is True
     assert corpo["descricao"] == "Ads ML 01–07/10" and corpo["periodo_de"] == "2026-10-01"
     assert corpo["n_pedidos"] == 3 and corpo["n_linhas"] == 1
     assert {x["pedido_bling"]: x["valor"] for x in corpo["partes"]} == {
@@ -574,7 +574,7 @@ async def test_a_iguais_grava_e_o_centavo_vai_pro_de_maior_base(db, make_user, a
         "orfao": False,
     }
     linha = await _linha(db, c.movs["ads_ml"].id)
-    assert linha.classificacao == "rateado" and linha.vinculado_por == quem.email
+    assert linha.classificacao == "rateado" and linha.vinculado_por == "—"
     assert linha.pedido_bling is None
     origem = (await db.execute(select(ConciliacaoRateioOrigem))).scalar_one()
     assert origem.classificacao_anterior == "publicidade" and origem.valor == D("100.00")
@@ -1232,7 +1232,7 @@ async def test_j_desfazer_devolve_tudo_igual(db, make_user, auth_as, client, mon
     assert r.status_code == 200, r.text
     assert r.json()["ok"] is True and r.json()["dias_reabertos"] == ["2026-10-13"]
     desfeito = r.json()["rateio"]
-    assert desfeito["ativo"] is False and desfeito["desfeito_por"] == quem.email
+    assert desfeito["ativo"] is False and desfeito["desfeito_por"] == "—"
     assert desfeito["desfeito_motivo"] == "período errado"
     assert all(not o["ativa"] for o in desfeito["origens"])
     assert all(not p["ativa"] for p in desfeito["partes"])
@@ -1493,9 +1493,9 @@ async def test_m_patch_em_linha_rateada_e_botoes(db, make_user, auth_as, client)
     linha = next(x for x in r.json()["movimentos"] if x["id"] == str(mid))
     assert linha["classificacao"] == "rateado"
     assert linha["classificacao_label"] == "Rateada entre pedidos"
-    assert linha["vinculado_por"] == quem.email
+    assert linha["vinculado_por"] == "—"
     assert linha["rateio"]["id"] == rid and linha["rateio"]["n_pedidos"] == 2
-    assert linha["rateio"]["criado_por"] == quem.email
+    assert linha["rateio"]["criado_por"] == "—"
     outra = c.movs["ajuste"].id
     r = await client.patch(
         f"/api/conciliacao/movimentos/{outra}", json={"classificacao": "rateado"}
@@ -1546,7 +1546,7 @@ async def test_n_duplicata_pobre_passa_o_rateio_pra_gemea(db, make_user, auth_as
     assert res["duplicata_pobre_apagada"] == 1 and "rateio_orfao" not in res
     assert await _linha(db, pobre.id) is None
     cheia = await _linha(db, cheia.id)
-    assert cheia.classificacao == "rateado" and cheia.vinculado_por == quem.email
+    assert cheia.classificacao == "rateado" and cheia.vinculado_por == "—"
     origem = (
         await db.execute(select(ConciliacaoRateioOrigem).execution_options(populate_existing=True))
     ).scalar_one()

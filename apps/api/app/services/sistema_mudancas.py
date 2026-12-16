@@ -66,6 +66,7 @@ from app.models import (
 from app.models.alert import ESCOPO_ADM, ESCOPO_PESSOAL
 from app.models.enums import AlertSeverity, AlertType
 from app.services.alerts import emit_alert
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger(__name__)
 BRT = ZoneInfo("America/Sao_Paulo")
@@ -475,8 +476,8 @@ async def nomes(session: AsyncSession, ids: Iterable[UUID | None]) -> dict[UUID,
     lista = sorted({i for i in ids if i is not None}, key=str)
     if not lista:
         return {}
-    rows = await session.execute(select(User.id, User.name, User.email).where(User.id.in_(lista)))
-    return {r.id: (r.name or r.email or "?") for r in rows.all()}
+    rows = await session.execute(select(User.id, User.name).where(User.id.in_(lista)))
+    return {r.id: nome_do_usuario(r) for r in rows.all()}
 
 
 def resumo_dict(m: SistemaMudanca, nomes_: dict[UUID, str]) -> dict[str, Any]:

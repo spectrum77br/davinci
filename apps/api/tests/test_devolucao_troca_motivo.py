@@ -108,7 +108,7 @@ async def test_abertura_pendente_troca_no_mesmo_chamado_e_dispara_com_o_motivo_n
     assert ch.observacao == "Aberto automaticamente pela devolução — motivo: Danificado (Outros)"
     assert p.json()["chamado_ml_status"] == "pendente" and p.json()["chamado_ml_erro"] == "devolucao_sem_foto"
     hist = await _sistema_txts(db, ch.id)
-    assert any('Devoluções (thays@davinci-test.com) trocou o motivo da devolução de "Não recebido" para "Danificado (Outros)"' in t and "ainda não tinha saído" in t for t in hist), hist
+    assert any('Devoluções (—) trocou o motivo da devolução de "Não recebido" para "Danificado (Outros)"' in t and "ainda não tinha saído" in t for t in hist), hist
     assert ml.reviews == []
 
     # salvar de novo sem mudar o motivo (o front manda o motivo em todo save) não repete
@@ -173,7 +173,7 @@ async def test_robo_shopee_pendente_encerra_o_antigo_e_abre_outro_pela_api(clien
     await db.refresh(ab)
     assert ab.status == "registrada" and ab.erro == "contestacao_cancelada"
     hist = await _sistema_txts(db, antigo.id)
-    assert any('Encerrado: thays@davinci-test.com trocou o motivo de "Não recebido" para "Danificado (Outros)" na aba Devoluções — outro chamado foi aberto com o motivo novo' in t for t in hist), hist
+    assert any('Encerrado: — trocou o motivo de "Não recebido" para "Danificado (Outros)" na aba Devoluções — outro chamado foi aberto com o motivo novo' in t for t in hist), hist
     assert any("pendente na fila do robô" in t for t in hist), hist
     assert (await _status_aba(db, antigo))[0] == "encerrado"
     # novo: canal api, esperando a foto do dano; observação diz de onde veio

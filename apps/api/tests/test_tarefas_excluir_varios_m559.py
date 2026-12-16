@@ -127,7 +127,7 @@ async def test_tarefa_com_erro_no_meio_volta_inteira(db, client, make_user, auth
     corpo = r.json()
     assert corpo["excluidos"] == [a, c]
     assert corpo["recusados"] == [
-        {"id": b, "nome": f"TESTE padrão B · {pessoa.email}", "motivo": MOTIVO_FALHA}
+        {"id": b, "nome": "TESTE padrão B · —", "motivo": MOTIVO_FALHA}
     ]
     assert await _ids_no_banco(db) == {b}, "a B não sai pela metade"
 

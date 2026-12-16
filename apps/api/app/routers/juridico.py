@@ -49,6 +49,7 @@ from app.models.user import User
 from app.routers import denuncia as den
 from app.services import chamados_juridico, juridico_diario
 from app.services.excluir_varios import LoteIn, responder_lote
+from app.services.quem_fez import nome_do_usuario
 
 router = APIRouter(prefix="/api/juridico", tags=["juridico"])
 sync_router = APIRouter(prefix="/api/juridico/sync", tags=["juridico"], include_in_schema=False)
@@ -72,7 +73,7 @@ _CAMPOS_DATA = ("encaminhado_em",)
 
 
 def _nome(u: User) -> str:
-    return u.name or u.email
+    return nome_do_usuario(u)
 
 
 def _data(v: Any) -> date | None:

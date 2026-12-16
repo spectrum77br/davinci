@@ -114,6 +114,7 @@ from app.services import (
 )
 from app.services.atendimento import troca
 from app.services.bling_situacoes import SITUACAO_EM_ABERTO, SITUACOES_ENVIADO_ETIQUETA_STR
+from app.services.quem_fez import nome_ou_traco
 from app.services.sku_tags import classify_sku_tag, z_do_centro
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
@@ -247,18 +248,18 @@ async def _videos(
     devolucao: dict[str, dict[str, Any]] = {}
     estoque = (
         await session.execute(
-            select(EstoquePedidoVideo, User.name, User.email)
+            select(EstoquePedidoVideo, User.id, User.name)
             .join(User, User.id == EstoquePedidoVideo.salvo_por, isouter=True)
             .where(*destes(EstoquePedidoVideo.pedido_bling))
         )
     ).all()
-    for video, nome, email in estoque:
+    for video, quem, nome in estoque:
         link = _link(video.link)
         if link:
             envio[video.pedido_bling] = {
                 "link": link,
                 "em": _iso(video.updated_at),
-                "por": nome or email,
+                "por": nome_ou_traco(nome) if quem else None,
                 "origem": ORIGEM_ESTOQUE,
             }
     respostas = (

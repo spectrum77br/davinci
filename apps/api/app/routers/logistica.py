@@ -146,6 +146,7 @@ from app.services import (
     tracken,
 )
 from app.services.excluir_varios import LoteIn, responder_lote
+from app.services.quem_fez import nome_do_usuario
 from app.services.plataformas import plataformas_do_cadastro
 from app.services.threema_catalogo import K
 from app.worker_pool import get_arq_marketplace_pool
@@ -1697,7 +1698,7 @@ async def melhor_envio_abrir(
             descricao=descricao,
             recebedor=recebedor,
             anexos=anexos,
-            por=(user.name or user.email or "alguém").strip(),
+            por=nome_do_usuario(user),
         )
     except chamados_melhor_envio_abrir.AberturaRecusadaError as e:
         await session.rollback()
@@ -2273,7 +2274,7 @@ async def enviar_chamado(
     from app.services import chamados as chamados_svc
 
     await chamados_svc.abrir_chamado_logistica(
-        session, c, claim_id=claim_id, mensagem=mensagem, autor_nome=_user.email
+        session, c, claim_id=claim_id, mensagem=mensagem, autor_nome=nome_do_usuario(_user)
     )
     c.chamado_auto_at = datetime.now(UTC)
     c.chamado_auto_erro = None
@@ -2524,7 +2525,7 @@ async def aplicar_alterar_status_bling(
         raise HTTPException(404, detail={"code": "logistica_not_found"})
     try:
         data = await logistica_bling.apply_alterar_status_bling(
-            session, c, forcar=forcar, por=_user.email
+            session, c, forcar=forcar, por=nome_do_usuario(_user)
         )
     except logistica_bling.BlingObsError as e:
         raise HTTPException(422, detail={"code": e.code}) from e

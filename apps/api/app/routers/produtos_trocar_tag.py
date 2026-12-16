@@ -28,6 +28,7 @@ from app.db import get_session
 from app.deps.auth import require_admin
 from app.models import User
 from app.services import produto_troca_tag as svc
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -144,7 +145,7 @@ async def trocar(
             client,
             idem_key=chave,
             user_id=user.id,
-            user_nome=user.name or user.email,
+            user_nome=nome_do_usuario(user),
             skus=body.skus,
             tag=body.tag,
         )

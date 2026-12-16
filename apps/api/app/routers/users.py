@@ -32,6 +32,7 @@ from app.services import acesso_grupos, threema
 from app.services import imobilizado as imobilizado_svc
 from app.services.equipes import conferir_equipes
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.quem_fez import nome_do_usuario
 
 _settings = get_settings()
 
@@ -581,7 +582,7 @@ def _recusa_desabilitar(e: HTTPException) -> HTTPException:
 
 
 async def _nomes_dos_usuarios(session: AsyncSession, ids: list[str]) -> dict[str, str]:
-    """id → o nome (ou o e-mail), como o título da página da pessoa."""
+    """id → o nome (sem nome: "—"), como o título da página da pessoa."""
     uuids: list[UUID] = []
     for i in ids:
         try:
@@ -591,9 +592,9 @@ async def _nomes_dos_usuarios(session: AsyncSession, ids: list[str]) -> dict[str
     if not uuids:
         return {}
     linhas = (
-        await session.execute(select(User.id, User.name, User.email).where(User.id.in_(uuids)))
+        await session.execute(select(User.id, User.name).where(User.id.in_(uuids)))
     ).all()
-    return {str(x.id): (x.name or x.email) for x in linhas}
+    return {str(x.id): nome_do_usuario(x) for x in linhas}
 
 
 @router.post("/desabilitar-varios")
