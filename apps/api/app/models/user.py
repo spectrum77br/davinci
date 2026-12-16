@@ -9,6 +9,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, TimestampMixin
 from app.models.enums import UserRole, UserStatus
 
+# O login de mentira do usuário de um gerente do OpenBot (services/gerente_api.py, 15/12/2026).
+LOGIN_DE_GERENTE = "gerente:"
+
 
 class User(Base, TimestampMixin):
     __tablename__ = "users"
@@ -22,6 +25,11 @@ class User(Base, TimestampMixin):
             postgresql_where=text("btrim(name) <> ''"),
         ),
     )
+
+    @property
+    def e_gerente_openbot(self) -> bool:
+        """É a IA do Gerentão, e não uma pessoa: administrador, menos no que é só do Eduardo."""
+        return (self.open_id or "").startswith(LOGIN_DE_GERENTE)
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     open_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)

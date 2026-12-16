@@ -174,6 +174,7 @@ from app.models.garantia import (
     GarantiaPendencia,
     GarantiaSac,
 )
+from app.models.gerente_agente import GerenteAgente
 from app.models.imagem_publica import ImagemPublica
 from app.models.imobilizado import IMOBILIZADO_STATUS, Imobilizado, ImobilizadoHistorico
 from app.models.importacao import (
@@ -781,6 +782,7 @@ __all__ = [
     "GarantiaLog",
     "GarantiaPendencia",
     "GarantiaSac",
+    "GerenteAgente",
     "IMOBILIZADO_STATUS",
     "Imobilizado",
     "ImobilizadoHistorico",

@@ -115,6 +115,26 @@ async def test_marked_reader_does_not_learn_owner_empty_catalog_names(
     ]
 
 
+async def test_gerentao_nao_conhece_as_pastas_particulares_do_dono(
+    db, cena, client, make_user, auth_as
+):
+    """15/12/2026: a IA do Gerentão entra como administradora, mas o e-mail particular do dono e o
+    nome das pastas dele não são dela."""
+    ia = await make_user(role=UserRole.ADMIN)
+    ia.open_id = "gerente:teste"
+    await db.commit()
+    assert ia.e_gerente_openbot
+    await _catalog(db, cena.geral, [("private", "Banco particular", "custom")])
+    auth_as(ia)
+    for url in (f"/api/mail/mailboxes/{cena.geral.id}/pastas", "/api/atendimento/email/pastas"):
+        r = await client.get(url)
+        assert r.status_code == 200, r.text
+        assert "Banco particular" not in r.text, url
+    auth_as(cena.dono)
+    r = await client.get(f"/api/mail/mailboxes/{cena.geral.id}/pastas")
+    assert "Banco particular" in r.text
+
+
 async def test_inventory_refresh_does_not_reset_search_or_open_draft(db, cena, client, auth_as):
     auth_as(cena.dono)
     before = (await _pastas(client, cena.geral))["acesso_versao"]

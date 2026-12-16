@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from app.config import get_settings
 from app.db import session_scope
 from app.models import User, UserRole, UserStatus
+from app.models.user import LOGIN_DE_GERENTE
 
 logger = structlog.get_logger()
 
@@ -25,7 +26,11 @@ async def promote_owner_if_needed() -> None:
             await session.execute(
                 select(func.count())
                 .select_from(User)
-                .where(User.role == UserRole.ADMIN, User.disabled_at.is_(None))
+                .where(
+                    User.role == UserRole.ADMIN,
+                    User.disabled_at.is_(None),
+                    User.open_id.not_like(f"{LOGIN_DE_GERENTE}%"),  # a IA não é dona de nada
+                )
             )
         ).scalar_one()
         if admin_count and int(admin_count) > 0:
