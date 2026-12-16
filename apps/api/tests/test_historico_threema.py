@@ -308,9 +308,9 @@ async def test_alteracoes_nunca_mostram_o_id_inteiro(client, db, make_user):
 @pytest.mark.asyncio
 async def test_filtro_por_tela_acha_o_nome_de_antes_e_o_de_hoje(client, db, make_user):
     """M-350: a aba "Envios Threema" virou "Threema". O nome da tela é GRAVADO no evento e
-    nada é reescrito: a linha antiga fica com "Cadastros › Envios Threema" e a nova sai com
-    "Cadastros › Threema". O filtro por tela acha as duas, escolhendo qualquer um dos nomes,
-    e a lista de telas do filtro mostra só o nome de hoje."""
+    nada é reescrito no banco; desde a M-966 a leitura mostra o nome de hoje nas duas. O filtro
+    por tela acha as duas, escolhendo qualquer um dos nomes, e a lista de telas do filtro mostra
+    só o nome de hoje."""
     eu = await make_user(role=UserRole.USER)
     db.add(HistoricoAcesso(user_id=eu.id, pode_gerenciar=False))
     agora = datetime.now(UTC)
@@ -342,19 +342,15 @@ async def test_filtro_por_tela_acha_o_nome_de_antes_e_o_de_hoje(client, db, make
     telas = r.json()["telas"]
     assert "Cadastros › Threema" in telas and "Cadastros › Envios Threema" not in telas
     assert telas == sorted(set(telas)), "uma vez só e em ordem"
-    # as linhas mostram o nome com que foram gravadas
     assert [e["tela"] for e in r.json()["items"][:3]] == [
-        "Cadastros › Marcas",
+        "Cadastros › Marketing › Marcas x sites",
         "Cadastros › Threema",
-        "Cadastros › Envios Threema",
+        "Cadastros › Threema",
     ]
     for filtro in ("Cadastros › Threema", "Cadastros › Envios Threema"):
         r = await client.get("/api/historico", params={"tela": filtro})
         assert r.status_code == 200, r.text
         assert r.json()["total"] == 2, filtro
-        assert [e["tela"] for e in r.json()["items"]] == [
-            "Cadastros › Threema",
-            "Cadastros › Envios Threema",
-        ], filtro
+        assert {e["tela"] for e in r.json()["items"]} == {"Cadastros › Threema"}, filtro
     r = await client.get("/api/historico", params={"tela": "Cadastros › Marcas"})
-    assert [e["tela"] for e in r.json()["items"]] == ["Cadastros › Marcas"]
+    assert [e["tela"] for e in r.json()["items"]] == ["Cadastros › Marketing › Marcas x sites"]
