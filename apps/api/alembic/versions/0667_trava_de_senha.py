@@ -18,8 +18,8 @@ A API nova lê a tabela a cada login: a migration sobe ANTES dela. O código de 
 
 DOWNGRADE: apaga a tabela (quem estava travado volta a poder tentar).
 
-Revision ID: 0666_trava_de_senha
-Revises: 0665_quem_fez_com_nome
+Revision ID: 0667_trava_de_senha
+Revises: 0666_gerente_agentes
 Create Date: 2026-12-15
 """
 
@@ -30,9 +30,9 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0666_trava_de_senha"
-# na junção: 0665_quem_fez_com_nome
-down_revision: str | None = "0665_quem_fez_com_nome"
+revision: str = "0667_trava_de_senha"
+# na junção: 0666_gerente_agentes
+down_revision: str | None = "0666_gerente_agentes"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

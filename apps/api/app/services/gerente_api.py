@@ -35,7 +35,7 @@ from app.historico import nomes
 from app.historico.contexto import ator_atual, identificar
 from app.models import GerenteAgente, User, UserRole, UserStatus
 from app.models.user import LOGIN_DE_GERENTE
-from app.services import gerente_regras
+from app.services import gerente_regras, nome_usuario
 from app.services.rate_limit import RateLimitError, sliding_window_check
 
 logger = structlog.get_logger()
@@ -96,11 +96,26 @@ def usuario_do_gerente(agente: GerenteAgente) -> User:
     return User(
         open_id=f"{LOGIN_DE_GERENTE}{agente.id}",
         email=f"gerente-{agente.id.hex[:12]}@{DOMINIO}",
-        name=agente.nome,
+        name=nome_usuario.arrumar(agente.nome),
         role=UserRole.ADMIN,
         status=UserStatus.ACTIVE,
         permissions={},
     )
+
+
+async def usuario_para(session: AsyncSession, agente: GerenteAgente) -> User | None:
+    """O usuário do gerente que está sendo cadastrado. O nome não repete em Usuários (M-950): o do
+    gerente revogado, que troca de senha com o mesmo nome, volta a valer; com o nome de uma pessoa,
+    ou de um gerente ativo, None."""
+    tem = await nome_usuario.achar(session, agente.nome, aceita_email=False)
+    if tem is None:
+        novo = usuario_do_gerente(agente)
+        session.add(novo)
+        return novo
+    if not tem.e_gerente_openbot or tem.disabled_at is None:
+        return None
+    tem.status, tem.disabled_at = UserStatus.ACTIVE, None
+    return tem
 
 
 async def entrar(request: Request, session: AsyncSession, senha: str) -> User:

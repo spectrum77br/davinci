@@ -50,6 +50,7 @@ const rotuloDa = (chave: string) => areas.value.find(a => a.chave === chave)?.ro
 const ERROS: Record<string, string> = {
   admin_only: 'Só o administrador cuida dos gerentes do OpenBot.',
   nome_repetido: 'Já existe um gerente ativo com esse nome. Escreva outro ou, para trocar a senha dele, revogue a antiga antes.',
+  nome_de_usuario: 'Já existe um usuário com esse nome (Cadastros › Usuários). Escreva outro.',
   digital_repetida: 'Essa digital já foi cadastrada (as revogadas também contam). Cada gerente tem a própria senha: crie outra com o comando acima e a pasta dele.',
   not_found: 'Esse gerente não está mais no cadastro.',
   revogada: 'Esse gerente já foi revogado: as áreas dele não mudam mais.',

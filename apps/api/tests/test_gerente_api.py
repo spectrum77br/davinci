@@ -536,9 +536,38 @@ async def test_cadastrar_com_api_toda_cria_o_usuario_e_revogar_suspende(
     assert (await client.get("/api/users", headers=_h())).status_code == 401
     await db.refresh(u)
     assert u.status == UserStatus.SUSPENDED and u.disabled_at is not None
-    # o nome volta a valer, com senha e usuário novos
+    # o nome volta a valer, com senha nova e o mesmo usuário (o nome não repete em Usuários, M-950)
+    nova = "n" * 64
     r = await client.post(
-        "/api/gerentes-openbot", json={**corpo, "digital": _digital("n" * 64)}, cookies=cookies
+        "/api/gerentes-openbot", json={**corpo, "digital": _digital(nova)}, cookies=cookies
+    )
+    assert r.status_code == 201, r.text
+    client.cookies.clear()
+    assert (await client.get("/api/users", headers=_h(**{"X-Gerente-Token": nova}))).status_code == 200
+    assert (await client.get("/api/users", headers=_h())).status_code == 401  # a cortada não volta
+    await db.refresh(u)
+    assert (u.status, u.disabled_at) == (UserStatus.ACTIVE, None)
+    assert len((await db.execute(select(User).where(User.open_id.like("gerente:%")))).all()) == 1
+
+
+@pytest.mark.parametrize("desabilitada", [False, True])
+async def test_o_gerente_nao_toma_o_nome_de_uma_pessoa(
+    client, db, make_user, redis_falso, desabilitada
+):
+    cookies = await _admin(make_user)
+    pessoa = await make_user(email="cairo@x.com")
+    pessoa.name = "Cairo"
+    pessoa.disabled_at = datetime.now(UTC) if desabilitada else None
+    await db.commit()
+    corpo = {"nome": " cairo ", "areas": ["vendas"], "digital": _digital(SENHA), "api_toda": True}
+    r = await client.post("/api/gerentes-openbot", json=corpo, cookies=cookies)
+    assert (r.status_code, r.json()["detail"]) == (409, {"code": "nome_de_usuario"})
+    assert (await db.execute(select(GerenteAgente))).first() is None
+    await db.refresh(pessoa)
+    assert (pessoa.role, pessoa.disabled_at is not None) == (UserRole.USER, desabilitada)
+    # O gerente que só lê não vira usuário: o nome dele não encosta no das pessoas.
+    r = await client.post(
+        "/api/gerentes-openbot", json={**corpo, "api_toda": False}, cookies=cookies
     )
     assert r.status_code == 201, r.text
 

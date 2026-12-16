@@ -171,20 +171,21 @@ async def criar(body: GerenteIn, session: Sessao, admin: Admin) -> GerenteOut:
         api_toda=body.api_toda,
         created_by=admin.id,
     )
-    if body.api_toda:
-        usuario = gerente_api.usuario_do_gerente(g)
-        session.add(usuario)
-        await session.flush()
-        g.user_id = usuario.id
-    session.add(g)
     try:
+        if body.api_toda:
+            usuario = await gerente_api.usuario_para(session, g)
+            if usuario is None:
+                raise HTTPException(409, detail={"code": "nome_de_usuario"})
+            await session.flush()
+            g.user_id = usuario.id
+        session.add(g)
         await session.commit()
     except IntegrityError as e:
         # Dois cadastros ao mesmo tempo: quem chegou depois recebe o mesmo 409 da conferência.
         await session.rollback()
         if not is_unique_violation(e):
             raise
-        codigo = await _repetido(session, body.nome, body.digital) or "nome_repetido"
+        codigo = await _repetido(session, body.nome, body.digital) or "nome_de_usuario"
         raise HTTPException(409, detail={"code": codigo}) from e
     await session.refresh(g)
     logger.info(

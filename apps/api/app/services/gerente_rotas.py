@@ -56,6 +56,7 @@ BLOQUEADAS: dict[str, str] = {
     "POST /api/atendimento/zap/contas/{conta_ref}/token": "senha",
     "POST /api/atendimento/zap/numeros/{numero_ref}/registrar": "senha",
     "POST /api/bancos": "dinheiro",
+    "POST /api/auth/senha": "senha",
     "POST /api/celulares": "senha",
     "POST /api/celulares/{celular_id}/abrir": "senha",
     "POST /api/claude-conector": "senha",
