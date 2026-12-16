@@ -85,8 +85,8 @@ COLUNAS: dict[str, tuple[str, ...]] = {
     "chamado_revisoes": ("autor_nome",),
     "chamado_revisao_dias": ("fechado_por_nome",),
     "chamados": ("revisao_por_nome",),
-    # garantia_log fica de fora: só aceita linha nova (gatilho garantia_log_so_insercao), e uma linha
-    # com e-mail derrubaria a subida inteira. Em 16/12/2026 nenhuma tinha.
+    # garantia_log fica de fora: só aceita linha nova (gatilho garantia_log_so_insercao), e uma
+    # linha com e-mail derrubaria a subida inteira. Em 16/12/2026 nenhuma tinha.
     "pricing_garantia_prazo": ("user_nome",),
     # Estoque e pedidos
     "estoque_entradas": ("criado_por_nome",),
