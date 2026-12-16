@@ -143,7 +143,9 @@ function fileiras(h) {
       // M-789: o administrador vê também Insumos e Tipos.
       // M-857: "Marcas" virou "Marcas x sites" (A–Z depois da Marcas x redes sociais).
       ['/cadastros/redes-sociais', 'Marketing', ['Insumos', '*Marcas x redes sociais', 'Marcas x sites', 'Redes sociais', 'Tipos']],
-      ['/cadastros/categoria-venda', 'Venda', ['*Categoria']],
+      // M-919: o administrador vê também a Equipe.
+      ['/cadastros/categoria-venda', 'Venda', ['*Categoria', 'Equipe']],
+      ['/cadastros/venda-equipe', 'Venda', ['Categoria', '*Equipe']],
       // M-857: a E-mails saiu; o administrador sem a chave `atendimento` não vê mais o grupo Atendimento.
     ]) {
       rota = r
@@ -250,9 +252,9 @@ function fileiras(h) {
     // (cadastro-pedidos-situacao-m692.cjs). M-731: as do Atendimento (Contas e Zap) também
     // (cadastro-atendimento-m731.cjs). M-726: Financeiro › Fornecedor e Cliente também
     // (cadastro-financeiro-m726.cjs). M-789: Marketing › Insumos e Tipos também
-    // (cadastro-marketing-insumos-m789.cjs).
+    // (cadastro-marketing-insumos-m789.cjs). M-919: Venda › Equipe também (cadastro-venda-equipe.cjs).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Serviços', 'Fornecedor', 'Cliente', 'Insumos', 'Tipos'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes').map((t) => t.to)
+      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Serviços', 'Fornecedor', 'Cliente', 'Insumos', 'Tipos', 'Equipe'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes').map((t) => t.to)
     assert.equal(subabas.length, 9, '9 sub-abas (M-755: Celular, E-mail e Servidor subiram para a aba Contas)')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

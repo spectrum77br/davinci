@@ -75,7 +75,7 @@ async function run(filename, denyTeam) {
       listings++
       return {
         stores: listings === 1 ? ['A', 'B', 'C', 'A'] : ['C'],
-        equipe: { numeros: [101], nomes: ['Londres'] },
+        equipe: { numeros: [101], nomes: ['Equipe 1'] },
       }
     }
     assert.equal(url, '/api/nf/upload')
@@ -94,7 +94,11 @@ async function run(filename, denyTeam) {
 
   await state.loadNfStores()
   assert.deepEqual([...state.nfSelectedStores], ['A', 'B', 'C'])
-  assert.deepEqual(state.nfEquipeNomes, ['Londres'])
+  assert.deepEqual(state.nfEquipeNomes, ['Equipe 1'])
+  // M-942 (15/12/2026): o aviso diz os nomes como estão no cadastro, em A–Z, sem "Equipe " na frente.
+  assert.equal(state.rotuloEquipe(['Equipe 1']), 'Equipe 1')
+  assert.equal(state.rotuloEquipe(['Vendas Norte', 'Equipe 10', 'Equipe 2']), 'Equipe 2, Equipe 10, Vendas Norte')
+  assert.equal(state.rotuloEquipe(['', 'Equipe 1', 'Equipe 1']), 'Equipe 1')
   await state.processNfFiles()
   const addFiles = (files) => {
     const target = { files, value: 'arquivo' }

@@ -10,7 +10,7 @@
 //             de salvar (PUT /api/users/{id}/grupos?so_conferir=true). Quem ainda não entrou em
 //             nenhum continua abrindo o que já abria; administrador abre tudo, sem grupo.
 //   Dados     nome, e-mail, status e os logins (Tuta, UpSeller, Bling, AdsPower, Duoke, Threema).
-//   Lojas     a Equipe (1, 2 ou 3), as contas das equipes que a pessoa vê (`sales_teams`) e as
+//   Lojas     a Equipe (a lista de Cadastros › Venda › Equipe, M-923), as contas das equipes que a pessoa vê (`sales_teams`) e as
 //             contas no atendimento (UsuarioLojasAtendimento, com o salvar dela).
 //   Estoque   as tags de estoque e a trava de vídeo.
 //   Marketing as equipes de marketing.
@@ -22,9 +22,10 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Loader2, Save, X } from 'lucide-vue-next'
 import { RESOURCE_LABELS } from '~/composables/useCan'
 import { errosDaApi, formatBRL, type Pessoa } from '~/lib/imobilizado'
+import { EQUIPES_RESERVA, compararNomes, equipePeloCodigo, equipesDaApi, nomePeloNumero, type Equipe } from '~/lib/equipes'
 import { normalizarThreema, textoAvisoPessoa, threemaIdValido, type EnviosDaPessoa } from '~/lib/enviosThreema'
 import {
-  EQUIPES, PAPEIS, STATUS, TAGS_DE_ESTOQUE, erroDaApi, mesmosGrupos, resumoDasMudancas, semMudanca, telasLigadas,
+  PAPEIS, STATUS, TAGS_DE_ESTOQUE, erroDaApi, mesmosGrupos, resumoDasMudancas, semMudanca, telasLigadas,
   type Grupo, type ListaDeGrupos, type Mudancas,
 } from '~/lib/acessoGrupos'
 
@@ -44,7 +45,7 @@ type UserDetail = {
   // Trava de vídeo (17/09): tags cujas solicitações de vídeo trancam a aba Pedidos deste usuário
   // (subconjunto de stock_tags). null = nunca tranca.
   video_trava_tags: string[] | null
-  commercial_team: 1 | 2 | 3 | null
+  commercial_team: number | null
   sales_teams: number[] | null
   marketing_teams: string[] | null
   permissions: Record<string, any>
@@ -80,7 +81,7 @@ const form = reactive({
   threema: '',
   stock_tags: [] as string[],
   video_trava_tags: [] as string[],
-  commercial_team: null as 1 | 2 | 3 | null,
+  commercial_team: null as number | null,
   marketing_teams: [] as string[],
   status: 'pending' as 'pending' | 'active' | 'suspended',
 })
@@ -97,7 +98,8 @@ function resetForm() {
   form.threema = u.threema || ''
   form.stock_tags = [...(u.stock_tags || [])]
   form.video_trava_tags = [...(u.video_trava_tags || [])]
-  form.commercial_team = u.commercial_team ?? null
+  // M-945: administrador não entra em equipe (o servidor recusa, admin_sem_equipe): fica "Sem equipe".
+  form.commercial_team = u.role === 'admin' ? null : u.commercial_team ?? null
   form.marketing_teams = [...(u.marketing_teams || [])]
   form.status = u.status
 }
@@ -158,30 +160,42 @@ watch(marcados, async () => {
 const textoGanha = computed(() => resumoDasMudancas(previa.value?.ganha ?? [], RESOURCE_LABELS))
 const textoPerde = computed(() => resumoDasMudancas(previa.value?.perde ?? [], RESOURCE_LABELS))
 
+// ── Lojas: a Equipe ───────────────────────────────────────────────────
+// M-923 (Prévia 165, 15/12/2026): a lista de Cadastros › Venda › Equipe, pelo Nome em A–Z; grava o
+// número. Sem a lista (a leitura falhou), valem as três de reserva e a pessoa abre do mesmo jeito.
+const equipes = ref<Equipe[]>([...EQUIPES_RESERVA])
+async function carregarEquipes() {
+  try {
+    equipes.value = equipesDaApi(await api<unknown>('/api/equipes')) ?? equipes.value
+  } catch { /* fica a reserva */ }
+}
+let equipesProntas = Promise.resolve() // nunca falha; as contas das equipes esperam por ela
+
 // ── Lojas: as contas das equipes (`sales_teams`) ──────────────────────
-// Os vínculos 101/102/103 são as Equipes 1/2/3 das lojas (03/11/2026: a equipe da loja em Contas e
-// o vínculo de acesso dela andam juntos). Sem nenhum marcado, a pessoa vê as contas de todas.
-const EQUIPE_DO_VINCULO: Record<number, number> = { 101: 1, 102: 2, 103: 3 }
+// M-924 (Prévia 165, 15/12/2026): uma caixinha por equipe do cadastro, pelo Nome em A–Z, com as contas
+// dela; o código é o `id` da equipe (101 = Equipe 1), o mesmo `sales_team` da conta. Depois, só os
+// códigos desta pessoa que não são equipe (os de outra pessoa não aparecem aqui). Sem nenhuma marcada,
+// a pessoa vê as contas de todas.
 type AccountAccessStore = { sales_team: number | null, account_name: string | null, platform: string }
 const selectedAccountAccess = ref<number[]>([])
 const accountAccessStores = ref<AccountAccessStore[]>([])
-const knownAccountAccessCodes = ref<number[]>([])
 const accountAccessLoaded = ref(false)
 const accountAccessError = ref<string | null>(null)
 const accountAccessOptions = computed(() => {
-  const codes = new Set([...knownAccountAccessCodes.value, ...(user.value?.sales_teams || []), ...selectedAccountAccess.value])
-  const storeLabels = new Map<number, Set<string>>()
+  const contas = new Map<number, Set<string>>()
   for (const store of accountAccessStores.value) {
-    if (store.sales_team == null || store.sales_team <= 0) continue
-    codes.add(store.sales_team)
-    const labels = storeLabels.get(store.sales_team) || new Set<string>()
-    if (store.account_name) labels.add(`${store.account_name} (${store.platform})`)
-    storeLabels.set(store.sales_team, labels)
+    if (store.sales_team == null || !store.account_name) continue
+    if (!contas.has(store.sales_team)) contas.set(store.sales_team, new Set())
+    contas.get(store.sales_team)!.add(`${store.account_name} (${store.platform})`)
   }
-  return [...codes].sort((a, b) => a - b).map((code) => {
-    const labels = [...(storeLabels.get(code) || [])].sort((a, b) => a.localeCompare(b))
-    return { code, equipe: EQUIPE_DO_VINCULO[code] ?? null, label: labels.length ? labels.join(' · ') : `Vínculo de acesso ${code}` }
-  })
+  const contasDe = (code: number) => [...(contas.get(code) ?? [])].sort(compararNomes).join(' · ')
+  const semEquipe = [...new Set([...(user.value?.sales_teams || []), ...selectedAccountAccess.value])]
+    .filter((code) => !equipePeloCodigo(equipes.value, code))
+    .sort((a, b) => a - b)
+  return [
+    ...equipes.value.map((e) => ({ code: e.id, nome: e.nome as string | null, label: contasDe(e.id) || '—' })),
+    ...semEquipe.map((code) => ({ code, nome: null, label: contasDe(code) || `Vínculo de acesso ${code}` })),
+  ]
 })
 const accountAccessDirty = computed(() => {
   const selected = [...selectedAccountAccess.value].sort((a, b) => a - b)
@@ -194,13 +208,12 @@ function resetAccountAccess() {
 async function loadAccountAccessOptions() {
   accountAccessError.value = null
   try {
-    const [stores, archivedStores, users] = await Promise.all([
+    const [stores, archivedStores] = await Promise.all([
       api<AccountAccessStore[]>('/api/pricing/store-info'),
       api<AccountAccessStore[]>('/api/pricing/store-info?archived=true'),
-      api<{ items: Array<{ sales_teams: number[] | null }> }>('/api/users?per_page=200'),
+      equipesProntas,
     ])
     accountAccessStores.value = [...stores, ...archivedStores]
-    knownAccountAccessCodes.value = users.items.flatMap((item) => item.sales_teams || [])
     accountAccessLoaded.value = true
   } catch {
     accountAccessError.value = 'Não foi possível carregar as contas das equipes. Feche e abra de novo para mexer nelas.'
@@ -351,8 +364,8 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
     body.video_trava_tags = [...form.video_trava_tags]
     body.commercial_team = form.commercial_team
     body.marketing_teams = [...form.marketing_teams]
-    // As contas das equipes só vão se a lista carregou e alguém mexeu nela.
-    if (accountAccessLoaded.value && accountAccessDirty.value) body.sales_teams = [...selectedAccountAccess.value]
+    // As contas das equipes só vão se a lista carregou e alguém mexeu nela (administrador, nunca: M-945).
+    if (!isAdminUser.value && accountAccessLoaded.value && accountAccessDirty.value) body.sales_teams = [...selectedAccountAccess.value]
     user.value = await api<UserDetail>(`/api/users/${props.userId}`, {
       method: 'PATCH', body, query: ignorarImobilizado ? { ignorar_imobilizado: true } : undefined,
     })
@@ -364,7 +377,9 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
     }
     emit('fechar')
   } catch (e: any) {
-    if (!(await avisarImobilizado(e))) erro.value = erroDaApi(e)
+    if (!(await avisarImobilizado(e))) {
+      erro.value = e?.data?.detail?.code === 'equipe_inexistente' ? 'Essa equipe não existe mais em Cadastros › Venda › Equipe.' : erroDaApi(e)
+    }
   } finally {
     salvando.value = false
   }
@@ -375,6 +390,7 @@ function fechar() {
 }
 
 onMounted(async () => {
+  equipesProntas = carregarEquipes()
   try {
     const [u, lista] = await Promise.all([
       api<UserDetail>(`/api/users/${props.userId}`),
@@ -493,27 +509,29 @@ const LOGINS = [
         <section class="space-y-2" data-secao="lojas">
           <h3 class="text-sm font-semibold">Lojas</h3>
           <label class="block text-xs sm:w-1/2">Equipe
-            <select v-model="form.commercial_team" :class="CAMPO" data-campo="equipe">
+            <select v-model="form.commercial_team" :class="[CAMPO, 'disabled:opacity-60']" :disabled="isAdminUser" :title="isAdminUser ? 'Administrador vê todas as contas' : undefined" data-campo="equipe">
               <option :value="null">Sem equipe</option>
-              <option v-for="n in EQUIPES" :key="n" :value="n">Equipe {{ n }}</option>
+              <option v-for="e in equipes" :key="e.id" :value="e.numero">{{ e.nome }}</option>
+              <option v-if="user.commercial_team != null && !equipes.some((e) => e.numero === user?.commercial_team)" :value="user.commercial_team">{{ nomePeloNumero(equipes, user.commercial_team) }}</option>
             </select>
           </label>
-          <fieldset :disabled="!accountAccessLoaded" class="space-y-1.5 disabled:opacity-60" data-contas-equipes>
+          <fieldset :disabled="!accountAccessLoaded || isAdminUser" class="space-y-1.5 disabled:opacity-60" data-contas-equipes>
             <legend class="text-xs">Contas das equipes que a pessoa vê</legend>
-            <p class="text-[11px] text-muted-foreground">
-              Sem nenhuma marcada, vê as contas de todas as equipes (nas telas que os grupos liberam).
-              <span v-if="isAdminUser">Administrador vê todas, com ou sem marcação.</span>
+            <p class="text-[11px]" :class="isAdminUser ? 'text-foreground' : 'text-muted-foreground'" data-ajuda-equipes>
+              {{ isAdminUser ? 'Administrador vê todas as contas' : 'Sem nenhuma marcada, vê as contas de todas as equipes (nas telas que os grupos liberam).' }}
             </p>
             <p v-if="accountAccessError" class="text-xs text-destructive" role="alert">{{ accountAccessError }}</p>
             <label
               v-for="option in accountAccessOptions"
               :key="option.code"
-              class="flex cursor-pointer items-start gap-2 rounded border px-3 py-2 text-xs hover:bg-muted/50"
+              class="flex items-start gap-2 rounded border px-3 py-2 text-xs"
+              :class="isAdminUser ? 'cursor-default' : 'cursor-pointer hover:bg-muted/50'"
+              :data-vinculo="option.code"
             >
-              <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary" :checked="selectedAccountAccess.includes(option.code)" @change="toggleAccountAccess(option.code)" />
-              <span><strong v-if="option.equipe" class="font-semibold">Equipe {{ option.equipe }} —</strong> {{ option.label }}</span>
+              <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary" :checked="!isAdminUser && selectedAccountAccess.includes(option.code)" @change="toggleAccountAccess(option.code)" />
+              <span><strong v-if="option.nome" class="font-semibold">{{ option.nome }} —</strong> {{ option.label }}</span>
             </label>
-            <p v-if="accountAccessLoaded && !accountAccessOptions.length" class="text-xs text-muted-foreground">Nenhuma conta com equipe cadastrada.</p>
+            <p v-if="accountAccessLoaded && !accountAccessOptions.length" class="text-xs text-muted-foreground">Nenhuma equipe cadastrada.</p>
           </fieldset>
           <!-- As lojas que a pessoa vê no Atendimento, nos e-mails das lojas e na Garantia (30/10/2026). -->
           <UsuarioLojasAtendimento :user-id="userId" :is-admin-user="isAdminUser" />

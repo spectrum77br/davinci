@@ -222,8 +222,11 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // As categorias de venda (os grupos de margem/frete da aba Contas da Tabela de Preços), em
   // pages/cadastro-produtos.vue. M-654: Categoria de venda virou Venda categoria; M-692: Venda ›
   // Categoria.
+  // M-919 (Prévia 165, 15/12/2026): Venda › Equipe, as equipes de venda (pages/cadastro-venda-equipe.vue),
+  // só administrador: a aba, a página (middleware `admin`) e o servidor. O grupo segue abrindo em Categoria.
   { to: '/cadastros/categoria-venda', label: 'Venda', abas: abasEmOrdemAZ([
     { to: '/cadastros/categoria-venda', label: 'Categoria', resource: 'cadastro_produtos' },
+    { to: '/cadastros/venda-equipe', label: 'Equipe', adminOnly: true },
   ]) },
 ]),
   // M-731: no fim, depois de Venda (fora da A–Z, como o pedido manda). As abas, em A–Z: Contas | Zap.

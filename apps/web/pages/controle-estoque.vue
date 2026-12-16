@@ -22,6 +22,7 @@ import {
 } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { isoDateBrt, isoDaysAgo, isoToday } from '~/lib/date'
+import { rotuloEquipe } from '~/lib/equipes'
 import { avisoEtiquetaRestrita, corteTitulo, horaExpedicaoBrt as _HORA_BRT, periodoExpedicao, podeImprimirEtiqueta, previsaoDia } from '~/lib/expedicaoPedido'
 import { erroLinkMega } from '~/lib/linkMega'
 
@@ -435,13 +436,11 @@ const pedidos = ref<PedidoRow[]>([])
 // gerada em dia passado e ainda não confirmados. O chip do topo os exibe
 // só quando o operador está no filtro de hoje.
 const pedidosAtrasadosRaw = ref<{ date: string; count: number }[]>([])
-// Equipe de vendas (30/10/2026): quem é de uma equipe (Londres, Israel,
-// Marrocos) só vê pedidos e envios das lojas dela. A API já cerca e diz a
-// equipe; a tela só avisa, pra ninguém achar que pedido sumiu.
+// Equipe de vendas (30/10/2026): quem é de uma equipe (Cadastros › Venda ›
+// Equipe) só vê pedidos e envios das lojas dela. A API já cerca e diz o nome
+// da equipe; a tela só avisa (M-942), pra ninguém achar que pedido sumiu.
 type EquipeInfo = { numeros: number[]; nomes: string[] } | null
 const equipeNomes = ref<string[]>([])
-// "Equipe Londres" / "Equipe 104" — a API já manda "Equipe N" para equipe sem nome.
-const rotuloEquipe = (nomes: string[]) => `Equipe ${nomes.map((n) => n.replace(/^Equipe /, '')).join(', ')}`
 const envios = ref<{
   items: EnvioRow[]
   total: number                 // sum of conferido envios (footer "Total")
@@ -2441,7 +2440,7 @@ async function conferirTodos() {
     </p>
     <!-- Equipe de vendas (30/10/2026): a lista vem cercada pelas lojas da equipe. -->
     <p
-      v-if="(tab === 'pedidos' || tab === 'envios') && equipeNomes.length"
+      v-if="(tab === 'pedidos' || tab === 'envios') && rotuloEquipe(equipeNomes)"
       class="text-xs text-muted-foreground"
     >
       {{ rotuloEquipe(equipeNomes) }}: aqui aparecem só os pedidos das contas da sua equipe.

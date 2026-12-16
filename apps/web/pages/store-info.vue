@@ -2,6 +2,7 @@
 import { ORDEM_CATEGORIAS, ROTULO_CATEGORIA, ordenarCategorias } from '~/lib/categorias'
 import { vMenuCelula } from '~/lib/menuCelula'
 import { apiErrMsg } from '~/lib/apiError'
+import { EQUIPES_RESERVA, equipesDaApi, nomePeloNumero, type Equipe } from '~/lib/equipes'
 import { EM_BRANCO, caixasLigado, nomeEscondido, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { numeroLote, rotaDeLote, useSelecaoLote, type AcaoLote, type ResultadoLote } from '~/composables/useSelecaoLote'
@@ -64,7 +65,7 @@ type StoreInfo = {
   excecoes: StoreExcecao[] | null
   // M-676: os centros de custo que a Restrição barra ('celular', 'eletro', 'mala'); null = nenhum.
   restricao_centros?: string[] | null
-  commercial_team: 1 | 2 | 3 | null
+  commercial_team: number | null
   nf_faturador_id: string | null
   // Faturador POR TIPO (0228): {"celular": "<uuid>", "eletro": "<uuid>"}.
   // Contas com 2+ tipos escolhem uma regra por tipo; null = regra única.
@@ -194,6 +195,9 @@ const etiquetas = ref<NfRef[]>([])
 const impressoes = ref<NfRef[]>([])
 // As tags de Cadastros › Tag de envio (A–Z), para o menu do Flex; null = lista não lida.
 const tagsEnvio = ref<string[] | null>(null)
+// M-922: as equipes de Cadastros › Venda › Equipe, em A–Z (GET /api/equipes, todo logado); a reserva
+// vale até a lista chegar e se a leitura falhar.
+const equipes = ref<Equipe[]>([...EQUIPES_RESERVA])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const search = ref('')
@@ -226,13 +230,14 @@ async function load() {
   error.value = null
   try {
     const q = archivedView.value ? '?archived=true' : ''
-    const [storeInfo, integs, fats, etqs, imps, listas] = await Promise.all([
+    const [storeInfo, integs, fats, etqs, imps, listas, equipesLidas] = await Promise.all([
       api<StoreInfo[]>(`/api/pricing/store-info${q}`),
       api<IntegrationRef[]>('/api/integrations').catch(() => [] as IntegrationRef[]),
       api<any[]>('/api/nf-cadastro/faturadores').catch(() => [] as any[]),
       api<any[]>('/api/nf-cadastro/etiquetas').catch(() => [] as any[]),
       api<any[]>('/api/nf-cadastro/impressoes').catch(() => [] as any[]),
       api<{ tags_envio: string[] }>('/api/produto-cadastros/listas').catch(() => null),
+      api<unknown>('/api/equipes').catch(() => null),
       plataformas.carregar().catch(() => undefined), // M-772: o cadastro de Plataformas (o Nome da coluna Etiqueta)
     ])
     items.value = storeInfo
@@ -241,6 +246,7 @@ async function load() {
     etiquetas.value = etqs.map((e) => ({ id: e.id, label: nomeDaEtiqueta(e.plataforma) }))
     impressoes.value = imps.map((i) => ({ id: i.id, label: i.tipo }))
     tagsEnvio.value = listas?.tags_envio ?? null
+    equipes.value = equipesDaApi(equipesLidas) ?? equipes.value
     // M-444: a busca e os filtros (que ficam) valem para a lista que chegou.
     aplicarFiltros()
   } catch (e: any) {
@@ -786,13 +792,12 @@ async function startEdit(row: StoreInfo, field: string) {
   }
 }
 
-// Equipe da loja (03/11/2026): 1, 2 ou 3 — a mesma equipe de vendas que
-// decide quem vê a loja (a API grava as duas juntas). Só o número na tela
-// (Eduardo: "não precisa colocar o nome, só o número").
-const EQUIPES_DA_LOJA = [1, 2, 3] as const
-
+// Equipe da loja (03/11/2026): a mesma equipe de vendas que decide quem vê a
+// loja (a API grava as duas juntas). M-922 (15/12/2026): a lista é a de
+// Cadastros › Venda › Equipe, e a tela mostra o Nome de lá (hoje "Equipe 1",
+// "Equipe 2" e "Equipe 3"); grava só o número.
 function rotuloEquipeLoja(n: number | null | undefined): string {
-  return n == null ? '—' : `Equipe ${n}`
+  return nomePeloNumero(equipes.value, n)
 }
 
 function cancelEdit() {
@@ -823,7 +828,7 @@ async function commitEdit() {
     if (Number.isNaN(n)) return cancelEdit()
     payload.sort_order = n
   } else if (field === 'commercial_team') {
-    if (raw !== '' && !(EQUIPES_DA_LOJA as readonly number[]).includes(Number(raw))) return cancelEdit()
+    if (raw !== '' && !equipes.value.some((e) => e.numero === Number(raw))) return cancelEdit()
     const nova = raw ? Number(raw) : null
     // Trocar a equipe troca quem vê a loja (cerca por equipe): confirma antes.
     // O Atendimento (conversas, e-mails, Garantia) é por PESSOA desde a 0440
@@ -854,7 +859,7 @@ async function commitEdit() {
     error.value = null // só depois de gravar: a faixa sumindo no meio do clique tiraria a célula do lugar
     flash(id, field)
   } catch (e) {
-    error.value = apiErrMsg(e)
+    error.value = apiErrMsg(e, { equipe_inexistente: 'Essa equipe não existe mais em Cadastros › Venda › Equipe. Clique em Atualizar.' })
   } finally {
     cancelEdit()
   }
@@ -2004,7 +2009,7 @@ await load()
                 {{ textoOuTraco(row.cpf_name) }}
               </span>
             </td>
-            <!-- Equipe da loja (1, 2, 3): decide quem vê a loja. -->
+            <!-- Equipe da loja (a lista de Cadastros › Venda › Equipe): decide quem vê a loja. -->
             <td
               v-else-if="c.chave === 'commercial_team'"
               class="px-2 py-1.5 text-center"
@@ -2024,7 +2029,12 @@ await load()
                 @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
               >
                 <option value="">Sem equipe</option>
-                <option v-for="n in EQUIPES_DA_LOJA" :key="n" :value="String(n)">Equipe {{ n }}</option>
+                <option v-for="e in equipes" :key="e.id" :value="String(e.numero)">{{ e.nome }}</option>
+                <!-- O número que não está na lista (a leitura falhou): a conta não fica com o campo em branco. -->
+                <option
+                  v-if="editOriginal && !equipes.some((e) => String(e.numero) === editOriginal)"
+                  :value="editOriginal"
+                >{{ rotuloEquipeLoja(Number(editOriginal)) }}</option>
               </select>
               <span v-else class="whitespace-nowrap" :class="{ 'text-muted-foreground': row.commercial_team == null }">
                 {{ rotuloEquipeLoja(row.commercial_team) }}
