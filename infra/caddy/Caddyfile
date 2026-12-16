@@ -18,6 +18,18 @@
 {
 	email {$ACME_EMAIL}
 	# auto_https on by default
+
+	# O log de erro (a API fora do ar numa publicação, por exemplo) não passa pelo `log` de cada
+	# site: sai por este, com o pedido e os cabeçalhos. As senhas dos robôs não entram nele.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Gerente-Token delete
+				request>headers>X-Agent-Token delete
+			}
+		}
+	}
 }
 
 {$DOMAIN_APP} {
@@ -71,10 +83,14 @@
 	log {
 		output stdout
 		# O conector do Claude leva o token no path: mascara antes de logar.
+		# Os cabeçalhos: o Caddy só esconde sozinho Cookie e Authorization. A senha do gerente do
+		# OpenBot (Eduardo, 14/12/2026: porta de leitura dos gerentes) e a dos robôs saem do log.
 		format filter {
 			wrap console
 			fields {
 				request>uri regexp "claude-mcp/[0-9a-f]+" "claude-mcp/***"
+				request>headers>X-Gerente-Token delete
+				request>headers>X-Agent-Token delete
 			}
 		}
 	}
@@ -137,6 +153,13 @@ gestaoestoque.com, www.gestaoestoque.com {
 
 	log {
 		output stdout
-		format console
+		# Este site também repassa /api/*: as senhas dos robôs não entram no log (como no de cima).
+		format filter {
+			wrap console
+			fields {
+				request>headers>X-Gerente-Token delete
+				request>headers>X-Agent-Token delete
+			}
+		}
 	}
 }

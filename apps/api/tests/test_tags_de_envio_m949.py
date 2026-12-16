@@ -499,12 +499,12 @@ async def test_a_migracao_converte_e_desce_igual(db):
         await db.commit()
 
 
-async def test_a_0668_tira_a_trava_de_todos_e_desce_igual(db):
-    arquivo = _RAIZ / "alembic" / "versions" / "0668_fim_da_trava_de_video.py"
-    spec = importlib.util.spec_from_file_location("m0668", arquivo)
+async def test_a_0669_tira_a_trava_de_todos_e_desce_igual(db):
+    arquivo = _RAIZ / "alembic" / "versions" / "0669_fim_da_trava_de_video.py"
+    spec = importlib.util.spec_from_file_location("m0669", arquivo)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    r = mod.SCHEMA = f"{Base.metadata.schema}_m0668"
+    r = mod.SCHEMA = f"{Base.metadata.schema}_m0669"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{r}"'))
     await db.execute(

@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import require_active_user, require_admin
 from app.models import AcessoGrupo, User, UserRole, UserStatus
+from app.models.user import LOGIN_DE_GERENTE
 from app.schemas.permissions import Permissions
 from app.schemas.users import (
     GrupoDoUsuario,
@@ -160,6 +161,7 @@ async def _count_active_admins(session: AsyncSession, exclude_id: UUID | None = 
     stmt = select(func.count()).select_from(User).where(
         User.role == UserRole.ADMIN,
         User.disabled_at.is_(None),
+        User.open_id.not_like(f"{LOGIN_DE_GERENTE}%"),  # a IA do Gerentão não entra pela tela
     )
     if exclude_id is not None:
         stmt = stmt.where(User.id != exclude_id)

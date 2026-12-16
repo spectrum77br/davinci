@@ -711,6 +711,27 @@ async def test_so_da_equipe_tira_o_privado_tambem_para_o_admin(
     assert item.assunto == "O formulário"
 
 
+async def test_a_ia_do_gerentao_nao_ve_o_privado_nem_o_de_seguranca(
+    client, db, caso, caixas, correio, make_user, auth_as
+):
+    """Ela entra como administrador (16/12/2026), mas lê o e-mail pela régua da equipe."""
+    do_fio = {"conversa": caso.conversa_id}
+    await correio("O formulário", horas=0, estado="gravado", **do_fio)
+    escondidos = [
+        await correio("Privado", horas=1, estado="privado", **do_fio),
+        await correio("Segurança", horas=2, estado="seguranca", **do_fio),
+        await correio("Privado sem a ponte", horas=3, caixa=caixas[1], selo="privado"),
+    ]
+    gerente = await make_user(role=UserRole.ADMIN)
+    gerente.open_id = f"gerente:{gerente.id}"
+    await db.commit()
+    [item] = await garantia_emails.do_cliente(db, caso, gerente)
+    assert item.assunto == "O formulário"
+    auth_as(gerente)
+    for eid in escondidos:
+        assert await _um_recusado(client, caso.id, eid) == (404, "email_nao_encontrado")
+
+
 # ── O outro caso do cliente que a pessoa não abriria ────────────────────────
 
 

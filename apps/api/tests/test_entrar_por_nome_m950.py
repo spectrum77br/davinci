@@ -363,7 +363,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 
 def _carregar():
     spec = importlib.util.spec_from_file_location(
-        "migration_0667", _RAIZ / "alembic/versions/0667_nome_para_entrar.py"
+        "migration_0668", _RAIZ / "alembic/versions/0668_nome_para_entrar.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -397,11 +397,11 @@ async def _estrutura(db, schema):
     return (indice or "").replace(f"{schema}.", "").replace(f'"{schema}".', ""), aceita_null
 
 
-async def test_migration_0667_sobe_igual_ao_modelo_e_desce(db):
+async def test_migration_0668_sobe_igual_ao_modelo_e_desce(db):
     mod = _carregar()
-    assert (mod.revision, mod.down_revision) == ("0667_nome_para_entrar", "0666_trava_de_senha")
+    assert (mod.revision, mod.down_revision) == ("0668_nome_para_entrar", "0667_trava_de_senha")
     modelo = Base.metadata.schema
-    r = mod.SCHEMA = f"{modelo}_m0667"
+    r = mod.SCHEMA = f"{modelo}_m0668"
 
     async def linhas():
         return [

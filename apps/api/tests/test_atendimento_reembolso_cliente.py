@@ -497,6 +497,28 @@ async def test_lanca_abaixo_do_limite_em_aberto(client, db, auth_as, cenario, eq
     assert [i["id"] for i in bloco["itens"]] == [item["id"]]
 
 
+async def test_margem_que_falha_nao_vira_erro_depois_de_gravar(
+    client, db, cenario, equipe, monkeypatch
+):
+    """15/12/2026: a releitura da Margem falhava, o rollback dela expirava o usuário do login e a
+    pessoa via erro com o reembolso já gravado (e lançava outro). Com o login de verdade, porque
+    o `auth_as` usa um usuário de fora da sessão da rota."""
+    from app.security.jwt import issue_session_token
+    from app.services import verificar_margem
+
+    async def recusa(sessao, *_a, **_k):
+        await sessao.execute(text("SELECT 1/0"))  # erro do banco: é ele que faz o rollback valer
+
+    monkeypatch.setattr(verificar_margem, "refresh_for_pedido", recusa)
+    token, _exp, _jti = issue_session_token(sub=equipe.open_id, role=equipe.role.value)
+    r = await client.post(
+        _url(cenario["conversa"]), json=_corpo(30.0), cookies={get_settings().cookie_name: token}
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["item"]["valor"] == 30.0
+    assert len(await _refunds(db)) == 1
+
+
 async def test_a_conta_digitada_e_ignorada(client, db, auth_as, cenario, equipe):
     auth_as(equipe)
     # O `pedido_bling` (17/11/2026) é o que o diálogo mostrou: só confere.

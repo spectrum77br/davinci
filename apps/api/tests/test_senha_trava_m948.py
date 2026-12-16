@@ -453,7 +453,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 
 def _carregar():
     spec = importlib.util.spec_from_file_location(
-        "migration_0666", _RAIZ / "alembic/versions/0666_trava_de_senha.py"
+        "migration_0667", _RAIZ / "alembic/versions/0667_trava_de_senha.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -490,14 +490,14 @@ async def _estrutura(db, schema):
     return [tuple(x) for x in colunas], [tuple(x) for x in travas]
 
 
-async def test_migration_0666_sobe_igual_ao_modelo_e_desce(db):
+async def test_migration_0667_sobe_igual_ao_modelo_e_desce(db):
     mod = _carregar()
-    assert mod.revision == "0666_trava_de_senha"
+    assert mod.revision == "0667_trava_de_senha"
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     assert len(ScriptDirectory.from_config(cfg).get_heads()) == 1
     modelo = Base.metadata.schema
-    r = f"{modelo}_m0666"
+    r = f"{modelo}_m0667"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{r}"'))
     await db.execute(text(f'CREATE TABLE "{r}".users (id uuid PRIMARY KEY)'))

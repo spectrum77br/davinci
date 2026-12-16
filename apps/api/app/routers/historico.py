@@ -471,6 +471,8 @@ async def detalhe(evento_id: str, acesso: Acesso, session: Sessao) -> dict:
         "caminho": e.caminho,
         "ip": e.ip,
         "corpo": leitura.corpo_sem_ids_threema(e.corpo),
+        # O que o gerente do OpenBot disse antes de gravar (services/gerente_api).
+        "motivo": e.corpo.get("_motivo_do_gerente") if isinstance(e.corpo, dict) else None,
         "n_alteracoes": e.n_alteracoes,
         "itens": e.itens_texto,
         "alteracoes": leitura.agrupar([leitura.alteracao_out(a, fk_nomes) for a in alteracoes]),

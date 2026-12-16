@@ -75,9 +75,12 @@ async def opcoes(
 @router.get("", response_model=list[BancoOut])
 async def listar(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    admin: Annotated[User, Depends(require_admin)],
 ) -> list[BancoOut]:
-    return [_out(banco, apelido) for banco, apelido in await svc.listar(session)]
+    saida = [_out(banco, apelido) for banco, apelido in await svc.listar(session)]
+    if admin.e_gerente_openbot:  # 15/12/2026: a IA do Gerentão não lê agência e conta
+        saida = [b.model_copy(update={"agencia": "", "conta": ""}) for b in saida]
+    return saida
 
 
 @router.post("", response_model=BancoOut, status_code=status.HTTP_201_CREATED)

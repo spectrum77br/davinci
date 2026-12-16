@@ -144,8 +144,8 @@ def _erro_outra_equipe() -> HTTPException:
 
 
 def _ve_pix(user: User) -> bool:
-    """Quem vê os dados do Pix na tela Reembolso: só ADM (o mesmo de quem aprova)."""
-    return user.role == UserRole.ADMIN
+    """Quem vê os dados do Pix na tela Reembolso: só ADM (o mesmo de quem aprova), e não a IA."""
+    return user.role == UserRole.ADMIN and not user.e_gerente_openbot
 
 
 # ── O limite do ADM também por aqui (17/11/2026, revisão da 3/6) ─────────────
