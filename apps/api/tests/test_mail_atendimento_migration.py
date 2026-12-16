@@ -1,8 +1,8 @@
-"""A 0387 (camada do atendimento por cima da Central de e-mail) cria EXATAMENTE
-o que o model declara, em cima da 0386 dele — e o downgrade desfaz só o nosso.
+"""A 0387 e as migrações seguintes do atendimento por e-mail criam exatamente
+o que o model declara em cima da 0386. O downgrade desfaz só o nosso.
 
 O conftest monta o schema de teste pelo `create_all` do model, nunca pela
-migration. Aqui a 0386 (dele) e a 0387 (nossa) rodam de verdade num schema
+migration. Aqui a 0386 e as migrações do atendimento rodam de verdade num schema
 descartável e o catálogo do Postgres dos dois lados é comparado: colunas (com
 o padrão), CHECK, FK com ON DELETE, PK e índices das tabelas laterais.
 
@@ -33,13 +33,12 @@ from app.models import Base
 _ALEMBIC = Path(__file__).resolve().parent.parent / "alembic"
 _DELE = _ALEMBIC / "versions" / "0386_mail_central.py"
 _NOSSA = _ALEMBIC / "versions" / "0387_mail_atendimento.py"
-# A 0389 (leitores, 09/10) só acrescenta colunas na configuração: o model de
-# hoje = 0387 + 0389 (o teste dela é `test_mail_leitores.py`).
+# A 0389 acrescenta os leitores à configuração.
 _LEITORES = _ALEMBIC / "versions" / "0389_mail_leitores.py"
-# A 0424 (categoria da pasta, 21/10/2026) acrescenta a categoria nas pastas, o
-# estado `informativo` e o chamado da Pós-venda na meta: o model de hoje = 0387 +
-# 0389 + 0424 (o teste dela é `test_mail_pastas_categoria_migration.py`).
+# A 0424 acrescenta a categoria nas pastas, o estado `informativo` e o chamado na meta.
 _CATEGORIA = _ALEMBIC / "versions" / "0424_mail_pastas_categoria.py"
+# A 0641 marca as pastas que aparecem na Caixa.
+_NA_CAIXA = _ALEMBIC / "versions" / "0641_atendimento_pastas_na_caixa.py"
 TABELAS = [
     "atendimento_regras_pasta_email",
     "mail_agente_v2",
@@ -144,6 +143,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     rascunho = f"{schema_model}_mig0387"
     dele, nossa, leitores = _carregar(_DELE), _carregar(_NOSSA), _carregar(_LEITORES)
     categoria = _carregar(_CATEGORIA)
+    na_caixa = _carregar(_NA_CAIXA)
     assert (nossa.revision, nossa.down_revision) == ("0387_mail_atendimento", "0386_mail_central")
 
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
@@ -162,6 +162,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     nossa.SCHEMA = rascunho
     leitores.SCHEMA = rascunho
     categoria.SCHEMA = rascunho
+    na_caixa.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(_rodar, [(dele, "upgrade")])
@@ -171,6 +172,8 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         await conn.run_sync(
             _rodar, [(nossa, "upgrade"), (leitores, "upgrade"), (categoria, "upgrade")]
         )
+        antes_0641 = await _catalogo(db, rascunho, TABELAS)
+        await conn.run_sync(_rodar, [(na_caixa, "upgrade")])
         await db.commit()
 
         da_migration = await _catalogo(db, rascunho, TABELAS)
@@ -234,6 +237,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         assert "ON DELETE CASCADE" in fks["fk_mail_message_tuta_message_id_mail_messages"]
         assert "ON DELETE CASCADE" in fks["fk_mail_reconciliation_folder_id_mail_folders"]
         cols = {(c[0], c[1]): c for c in da_migration["colunas"]}
+        assert cols[("mail_folders", "na_caixa")][2:5] == ("bool", "NO", "false")
         padroes = {c[1]: c[4] for c in da_migration["colunas"] if c[0] == "mail_mailbox_settings"}
         assert padroes["visibilidade"].startswith("'privada'")
         assert padroes["ponte_ligada"] == "false"
@@ -308,8 +312,11 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         restam = await db.scalar(text(f'SELECT count(*) FROM "{rascunho}".mail_mailbox_settings'))
         assert restam == 0
 
-        # O downgrade da 0387 tira só o que é nosso.
+        # A 0641 deve devolver as tabelas do atendimento à estrutura anterior.
         conn = await db.connection()
+        await conn.run_sync(_rodar, [(na_caixa, "downgrade")])
+        assert await _catalogo(db, rascunho, TABELAS) == antes_0641
+        # O downgrade da 0387 tira só o que é nosso.
         await conn.run_sync(
             _rodar, [(categoria, "downgrade"), (leitores, "downgrade"), (nossa, "downgrade")]
         )

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.mail import MailMailbox, MailMessage
+from app.models.mail_admin import MailLeitorPastas
 from app.models.mail_atendimento import MailCaixaIndice, MailFolder, MailMessageMeta
 from app.models.mail_bridge import MailBridgeIdentity
 from app.schemas.mail import Ingest
@@ -208,6 +209,44 @@ async def remember_message(
         )
 
 
+async def _rename_reader_keys(
+    session: AsyncSession, mailbox_id: UUID, old_by_id: dict, renames: dict[str, dict]
+) -> None:
+    # A restricted reader follows the same personal folder, never a replacement
+    # that reuses its path. Do not convert a personal grant to all of Trash/Spam.
+    def personal_key(folder: dict) -> str | None:
+        item = pastas.do_conteudo(folder_content(folder))
+        if item.tipo_tuta != KINDS["custom"]:
+            return None
+        return indice.chave_da_pasta(mailbox_id, item)
+
+    moves = {}
+    for target in renames.values():
+        old, new = personal_key(old_by_id[target["id"]]), personal_key(target)
+        if old:
+            moves[old] = new
+        if new:
+            # Discard stale grants on the destination unless that folder also
+            # moved in this snapshot. Resolve swaps from the original list once.
+            moves.setdefault(new, None)
+    if not moves:
+        return
+    readers = await session.scalars(
+        select(MailLeitorPastas)
+        .where(MailLeitorPastas.mailbox_id == mailbox_id)
+        .order_by(MailLeitorPastas.user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    for reader in readers:
+        if moves.keys().isdisjoint(reader.pastas):
+            continue
+        updated = {moves.get(key, key) for key in reader.pastas}
+        # An empty list means no visible folders. Removing the row would give
+        # the reader the entire mailbox.
+        reader.pastas = sorted(updated - {None})
+
+
 async def _rename_folders(
     session: AsyncSession,
     mailbox_id: UUID,
@@ -226,9 +265,7 @@ async def _rename_folders(
         if row is None or row.sumiu_em is not None:
             # An empty folder may have no public row. A historical destination
             # belongs to a different folder and must not opt this one in.
-            destination = original.get(name)
-            if destination is not None and destination.sumiu_em is not None:
-                choices[name] = False
+            choices[name] = False
             continue
         kind = folder_content(target)["tuta"]["folder_kind"]
         choices.setdefault(source, False)
@@ -331,6 +368,7 @@ async def reconcile(session: AsyncSession, mailbox: MailMailbox, body: BridgeSna
     choices = {}
     if renames:
         choices = await _rename_folders(session, mailbox.id, public_folders, renames, by_name, now)
+        await _rename_reader_keys(session, mailbox.id, old_by_id, renames)
 
     bootstrap = not previous.get("inventory_ready")
     targets = {}

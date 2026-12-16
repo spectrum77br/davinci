@@ -370,19 +370,22 @@ async def test_pasta_recriada_herda_a_marca_e_renomear_mantem(db, cena):
     assert set(linha.ids) == {por_chave["k-nova"].id, por_chave["k-dev"].id, marcada.id}
 
 
-async def test_pasta_vazia_renomeada_nao_reativa_marca_historica(db, client, account):
+@pytest.mark.parametrize("simultanea", [True, False])
+async def test_pasta_vazia_renomeada_nao_reativa_marca_historica(db, client, account, simultanea):
     antiga = MailFolder(
         mailbox_id=account["id"],
         chave="destino",
         nome="destino",
         tipo_tuta="0",
         na_caixa=True,
-        sumiu_em=AGORA,
+        sumiu_em=None if simultanea else AGORA,
     )
     db.add(antiga)
     await db.commit()
     for segundo, nome in enumerate(("vazia", "destino")):
         folders = [*BASE_FOLDERS, {"id": "empty", "name": nome, "kind": "custom"}]
+        if simultanea and segundo == 0:
+            folders.append({"id": "replaced", "name": "destino", "kind": "custom"})
         r = await reconcile(
             client, account, snapshot(folders=folders, messages=[], seconds=segundo)
         )

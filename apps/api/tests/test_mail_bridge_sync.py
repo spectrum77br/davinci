@@ -625,3 +625,77 @@ def test_bridge_validates_combined_bytes_and_rejects_extra_padding(monkeypatch):
             folder="INBOX",
             attachments=[part, part],
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination", ["problemas", "Trash/problemas", "Spam/problemas"])
+async def test_restricted_folders_follow_identity_not_reused_name(
+    client, account, db, make_user, destination
+):
+    from app.models.mail_admin import MailLeitorPastas
+    from app.services.mail_atendimento import indice, pastas
+    from app.services.mail_bridge_sync import folder_content
+
+    def key(name):
+        folder = {"kind": "custom", "name": name}
+        return indice.chave_da_pasta(account["id"], pastas.do_conteudo(folder_content(folder)))
+
+    async def observe(name, other, seconds):
+        folders = [
+            *BASE_FOLDERS,
+            {"id": "same", "name": name, "kind": "custom"},
+            {"id": "other", "name": other, "kind": "custom"},
+        ]
+        result = await reconcile(
+            client, account, snapshot(folders=folders, folder="same", seconds=seconds)
+        )
+        assert result.status_code == 200
+
+    await ingest(client, account)
+    await observe("*problemas", "problemas", 0)
+    first, second = await make_user(role=UserRole.USER), await make_user(role=UserRole.USER)
+    a = MailLeitorPastas(mailbox_id=account["id"], user_id=first.id, pastas=[key("*problemas")])
+    b = MailLeitorPastas(
+        mailbox_id=account["id"], user_id=second.id, pastas=[key("problemas"), "s1"]
+    )
+    db.add_all([a, b])
+    await db.commit()
+    for seconds in (1, 2):
+        await observe(destination, "*problemas", seconds)
+        await db.refresh(a)
+        await db.refresh(b)
+        assert a.pastas == ([key("problemas")] if destination == "problemas" else [])
+        assert set(b.pastas) == {key("*problemas"), "s1"}
+        assert (
+            await db.scalar(
+                select(MailCaixaIndice.pasta_chave).where(
+                    MailCaixaIndice.mailbox_id == account["id"]
+                )
+            )
+        ) == key(destination)
+
+
+@pytest.mark.asyncio
+async def test_atendimento_refresh_after_rename_keeps_messages_and_sidebar(client, account, db):
+    await ingest(client, account)
+    row = MailFolder(
+        mailbox_id=account["id"],
+        chave="*problemas",
+        nome="*problemas",
+        tipo_tuta="0",
+        na_caixa=True,
+    )
+    db.add(row)
+    await db.commit()
+    for seconds, name in enumerate(["*problemas", "problemas", "problemas"]):
+        folders = [*BASE_FOLDERS, {"id": "stable", "name": name, "kind": "custom"}]
+        result = await reconcile(
+            client, account, snapshot(folders=folders, folder="stable", seconds=seconds)
+        )
+        assert result.status_code == 200
+        r = await client.get(f"/api/mail/mailboxes/{account['id']}/pastas")
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+        shown = [f for f in r.json()["pastas"] if f["nome"] in {"*problemas", "problemas"}]
+        assert [(f["nome"], f["total"], f["na_caixa"], f["pasta_id"]) for f in shown] == [
+            (name, 1, True, str(row.id))
+        ]
