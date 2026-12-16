@@ -1,4 +1,4 @@
-// Cadastros › Usuários e Usuários grupos (08/12/2026): as permissões por grupo.
+// Cadastros › Usuários e Grupos (08/12/2026): as permissões por grupo.
 // Pedido do Marco: as permissões saem das caixinhas por pessoa (Configurações › Usuários) e passam
 // a ser de grupos ("Vendas", "Estoque"…); a pessoa entra em um ou mais e abre a SOMA deles. O
 // administrador segue com tudo, sem grupo. Quem ainda não entrou em grupo continua abrindo o que já
@@ -160,13 +160,10 @@ export function mesmosGrupos(a: readonly number[], b: readonly number[]): boolea
 }
 
 type PessoaDaLista = { role: string, grupos?: { id: number, nome: string }[] | null }
-/** A coluna Grupos da lista: os nomes; o administrador abre tudo; quem não entrou em nenhum. */
-export const ADMIN_SEM_GRUPO = 'Tudo (administrador)'
-export const SEM_GRUPO = 'Sem grupo'
+/** A coluna Grupos da lista: os nomes em A–Z; "Administrador"; sem grupo, vazio (a tela põe "—"). */
 export function textoDosGrupos(u: PessoaDaLista): string {
-  if (u.role === 'admin') return ADMIN_SEM_GRUPO
-  const nomes = (u.grupos ?? []).map((g) => g.nome)
-  return nomes.length ? nomes.join(', ') : SEM_GRUPO
+  if (u.role === 'admin') return PAPEIS.admin
+  return (u.grupos ?? []).map((g) => g.nome).sort((a, b) => a.localeCompare(b, 'pt-BR')).join(', ')
 }
 
 /** O .csv do Excel das sub-abas de Cadastros: vírgula, tudo entre aspas e o BOM para os acentos. */

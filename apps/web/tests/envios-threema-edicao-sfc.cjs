@@ -528,14 +528,16 @@ const SEM_LOTES = { items: [], mais: false }
 
   // ---------------------------------------------------------------- Usuários
   {
-    // 08/12/2026: a lista é Cadastros › Usuários e a pessoa, a janela Editar dela.
+    // 08/12/2026: a lista é Cadastros › Usuários e a pessoa, a janela dela.
     const lista = fs.readFileSync(path.resolve(__dirname, '../pages/cadastro-usuarios.vue'), 'utf8')
-    assert.match(lista, /if \(v && !threemaIdValido\(v\)\) \{/)
+    // M-952: o lápis do Threema saiu da lista; trocar ou apagar (com o aviso dos envios) é só na janela.
+    assert.doesNotMatch(lista, /confirmarEnviosThreema|editingThreema/)
     assert.match(lista, /api<EnviosDaPessoa>\(`\/api\/threema\/pessoas\/\$\{u\.id\}\/envios`\)/)
-    assert.match(lista, /confirmarEnviosThreema\(u, v \? 'trocar o Threema' : 'apagar o Threema'\)/)
     const um = fs.readFileSync(path.resolve(__dirname, '../components/UsuarioEditar.vue'), 'utf8')
     assert.match(um, /threemaNovo && !threemaIdValido\(threemaNovo\)/)
     assert.match(um, /'suspender esta pessoa'/)
+    assert.match(um, /trocar o Threema/)
+    assert.match(um, /apagar o Threema/)
     // M-574: o "excluir (desabilitar)" saiu da página da pessoa; o aviso vai na janela da lixeira
     // dos marcados, na lista (sem a pergunta do fim: a pergunta é a da janela).
     assert.doesNotMatch(um, /excluir \(desabilitar\)/)

@@ -1,8 +1,8 @@
 """Cadastros › Usuários grupos (08/12/2026): os grupos de permissão.
 
 Pedido do Marco (08/12/2026): as permissões saem das caixinhas por pessoa e passam a ser de
-grupos; a pessoa entra em um ou mais (Cadastros › Usuários, Editar) e abre o que a soma deles
-libera. As regras e o que fica gravado: services/acesso_grupos. Tudo aqui é só administrador.
+grupos; a pessoa entra em um ou mais (Cadastros › Usuários, na janela dela) e abre o que a soma
+deles libera. As regras e o que fica gravado: services/acesso_grupos. Tudo aqui é só administrador.
 
 - GET   /api/acesso/grupos: os grupos em A–Z, cada um com as telas (todas as de grupo, ligadas ou
   não), quantas liga e as pessoas dele; `telas` = as telas que um grupo pode ligar e
@@ -286,7 +286,7 @@ async def excluir_varios(
         if n := await _quantas(session, g.id):
             raise _erro(
                 "grupo_com_pessoas",
-                f"Tem {_pessoas(n)}: tire do grupo antes (Cadastros › Usuários, Editar).",
+                f"Tem {_pessoas(n)}: tire do grupo antes (Cadastros › Usuários, clique na pessoa).",
                 409,
                 pessoas=n,
             )

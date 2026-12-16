@@ -341,7 +341,7 @@ function userLabel(u: UserOption) {
 <template>
   <div class="space-y-4">
     <!-- 09/12/2026 (Marco): Tarefas saiu de Configurações e virou a 3ª aba de Cadastros › Usuários
-         (Usuários | Usuários grupos | Tarefas). O topo de Cadastros é só de administrador, que é
+         (Usuários | Grupos | Tarefas). O topo de Cadastros é só de administrador, que é
          quem vê essas abas; os outros seguem com o item Tarefas do menu, sem barra e com o título. -->
     <CadastrosTopo v-if="isAdmin"><RouteTabs :tabs="TABS_USUARIOS" sub /></CadastrosTopo>
     <!-- M-559: à esquerda, recarregar | + Incluir | Todos responsáveis | Conector do Claude (o

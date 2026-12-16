@@ -1,31 +1,31 @@
 <script setup lang="ts">
 // Cadastros › Usuários (08/12/2026). Pedido do Marco: a lista de usuários sai de Configurações e
 // vem para Cadastros, no padrão novo das tabelas (o de Categoria de venda, Banco, Origem fiscal), e
-// as permissões deixam de ser as caixinhas por pessoa: são dos GRUPOS (a aba ao lado, Usuários
-// grupos). Só administrador (a aba, a página e as rotas). Fica na primeira fileira de Cadastros,
-// na aba Usuários (lib/navGroups: TABS_USUARIOS), em /usuarios.
+// as permissões deixam de ser as caixinhas por pessoa: são dos GRUPOS (a aba ao lado, Grupos). Só
+// administrador (a aba, a página e as rotas). Fica na primeira fileira de Cadastros, na aba
+// Usuários (lib/navGroups: TABS_USUARIOS), em /usuarios.
 //   Barra: Buscar | Layout ▾ (colunas, "Filtrar" e a ordem; também arrastando o cabeçalho) | Excel |
 //   Atualizar | + Incluir e, à direita, a peça de seleção (M-550/M-574): Selecionar todos | lixeira
 //   (DESABILITA os marcados, não apaga) | "17 usuários · 0 selecionados" ×.
-//   Tabela (.tabela-padrao): Nome | E-mail | Grupos | Tags de estoque | os logins (UpSeller, Bling,
-//   AdsPower, Threema) | Status | Último login e, no fim, o botão Editar. Clicar na linha também
-//   abre o Editar (components/UsuarioEditar.vue): os grupos, os dados, as lojas, o estoque, o
-//   marketing e a senha da pessoa numa janela só.
-//   09/12/2026 (Marco): saíram da tabela (do Layout e do Excel junto) Papel (os Grupos já dizem
-//   quem é administrador), Duoke (hoje é o Atendimento), Tuta e Equipe. Os quatro continuam no
-//   cadastro da pessoa (Editar); só não são mais colunas.
-//   O que já existia e continua: o lápis do Threema na própria célula (tarefa 16), o Aprovar de
-//   quem está pendente ao lado do Status e os avisos do Threema na janela do Desabilitar.
-// Endereços de antes: /users vem para cá e /users/<id> abre aqui o Editar da pessoa (?editar=<id>).
+//   Tabela (.tabela-padrao): Nome | Grupos | Tags de envio | UpSeller | AdsPower | Threema | Status |
+//   Último login. Clicar na linha abre a janela da pessoa (components/UsuarioEditar.vue): os grupos,
+//   os dados, as lojas, o estoque, o marketing e a senha numa janela só.
+//   M-952 (15/12/2026, Prévia 167): saíram da tabela (do Layout e do Excel junto) o E-mail, o Bling e
+//   o botão Editar, como em 09/12 saíram Papel, Duoke, Tuta e Equipe: continuam no banco e na janela
+//   da pessoa. O Threema é texto: troca na janela. O + Incluir pede só o Nome e a Senha (4 números).
+//   O que já existia e continua: o Aprovar de quem está pendente ao lado do Status e os avisos do
+//   Threema na janela do Desabilitar.
+// Endereços de antes: /users vem para cá e /users/<id> abre aqui a janela da pessoa (?editar=<id>).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Download, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
-import { normalizarThreema, textoAvisoPessoa, threemaIdValido, type EnviosDaPessoa } from '~/lib/enviosThreema'
+import { textoAvisoPessoa, type EnviosDaPessoa } from '~/lib/enviosThreema'
 import { caixasLigado, opcoesDeNomes, passaBusca, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import { STATUS, csvDoExcel, erroDaApi, nomesDasTags, textoDosGrupos } from '~/lib/acessoGrupos'
 import { isoToday } from '~/lib/date'
 import { TABS_USUARIOS } from '~/lib/navGroups'
+import { TAGS_DE_ENVIO } from '~/lib/tagsDeEnvio'
 
 definePageMeta({
   path: '/usuarios',
@@ -34,21 +34,15 @@ definePageMeta({
 
 type UserRow = {
   id: string
-  email: string
   name: string | null
   role: 'admin' | 'user'
   status: 'pending' | 'active' | 'suspended'
-  tuta: string | null
   upseller: string | null
-  bling_login: string | null
   adspower: string | null
-  duoke: string | null
   threema: string | null
   stock_tags: string[] | null
-  commercial_team: number | null
   grupos: { id: number, nome: string }[]
   last_login_at: string | null
-  disabled_at: string | null
 }
 type UserList = { items: UserRow[], total: number, page: number, per_page: number }
 
@@ -63,11 +57,10 @@ useAjuda({
     {
       titulo: 'Usuários',
       itens: [
-        { termo: 'Grupos', texto: 'o que a pessoa abre no DaVinci vem dos grupos em que ela está (a soma deles). As telas de cada grupo ficam na aba ao lado, Usuários grupos.' },
-        { termo: 'Sem grupo', texto: 'quem ainda não entrou em nenhum grupo continua abrindo o que já abria.' },
+        { termo: 'Grupos', texto: 'o que a pessoa abre no DaVinci vem dos grupos em que ela está (a soma deles). As telas de cada grupo ficam na aba ao lado, Grupos. Quem ainda não entrou em nenhum (—) continua abrindo o que já abria.' },
         { termo: 'Administrador', texto: 'abre tudo e não entra em grupo.' },
-        { termo: 'Editar', texto: 'abre a pessoa: grupos, dados, lojas (equipe e contas), tags de estoque, marketing e senha. Clicar na linha faz o mesmo.' },
-        { termo: 'Threema', texto: 'clique na célula para trocar o ID; grava no Enter ou ao sair dela. Esc desfaz.' },
+        { termo: 'Tags de envio', texto: 'o que a pessoa vê do estoque: as tags de Cadastros › Estoque › Tag de envio.' },
+        { termo: 'Clicar na linha', texto: 'abre a janela da pessoa: grupos, dados, lojas (equipe e contas), tags de envio, marketing e senha. A caixinha só marca.' },
       ],
     },
     {
@@ -76,7 +69,7 @@ useAjuda({
         { termo: 'Buscar', texto: 'procura em todas as colunas.' },
         { termo: 'Layout', texto: 'escolhe as colunas e, em "Filtrar", filtra por Grupos, Tags e Status. Arraste a linha (ou o cabeçalho da tabela) para mudar a ordem.' },
         { termo: 'Excel', texto: 'baixa todos os usuários.' },
-        { termo: '+ Incluir', texto: 'cadastra a pessoa e abre o Editar dela, para marcar os grupos.' },
+        { termo: '+ Incluir', texto: 'cadastra a pessoa com o nome e a senha e abre a janela dela, para marcar os grupos.' },
         { termo: 'Lixeira', texto: 'DESABILITA os usuários marcados (não apaga): deixam de entrar e o cadastro continua guardado.' },
       ],
     },
@@ -89,12 +82,19 @@ const usuarios = ref<UserRow[]>([])
 const carregando = ref(false)
 const lido = ref(false)
 const erro = ref<string | null>(null)
+// As tags que existem hoje (Cadastros › Estoque › Tag de envio), sem o ponto: quem tem todas vê
+// "Todas as tags". Sem resposta, valem as seis.
+const tagsDoCadastro = ref<readonly string[]>(TAGS_DE_ENVIO)
+async function carregarTags() {
+  const r = await api<{ tags_envio?: string[] }>('/api/produto-cadastros/listas').catch(() => null)
+  if (r?.tags_envio?.length) tagsDoCadastro.value = r.tags_envio.map((t) => t.replace(/^\./, '').toLowerCase())
+}
 async function carregar() {
   carregando.value = true
   erro.value = null
   try {
-    const r = await api<UserList>('/api/users?per_page=200')
-    usuarios.value = [...r.items].sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'pt-BR'))
+    const [r] = await Promise.all([api<UserList>('/api/users?per_page=200'), carregarTags()])
+    usuarios.value = [...r.items].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'))
     lido.value = true
   } catch (e) {
     erro.value = erroDaApi(e, 'Não consegui carregar os usuários.')
@@ -107,11 +107,9 @@ async function carregar() {
 // Na ordem de fábrica (a do "Ordem original").
 const COLUNAS = [
   { chave: 'nome', rotulo: 'Nome' },
-  { chave: 'email', rotulo: 'E-mail' },
   { chave: 'grupos', rotulo: 'Grupos' },
-  { chave: 'tags', rotulo: 'Tags de estoque' },
+  { chave: 'tags', rotulo: 'Tags de envio' },
   { chave: 'upseller', rotulo: 'UpSeller' },
-  { chave: 'bling', rotulo: 'Bling' },
   { chave: 'adspower', rotulo: 'AdsPower' },
   { chave: 'threema', rotulo: 'Threema' },
   { chave: 'status', rotulo: 'Status' },
@@ -125,15 +123,15 @@ function fmtData(s: string | null): string {
   const d = new Date(s)
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('pt-BR')
 }
+// As tags que a pessoa vê: as dela; o administrador, todas.
+const tagsDe = (u: UserRow): readonly string[] => (u.role === 'admin' ? tagsDoCadastro.value : u.stock_tags ?? [])
 // O texto de cada célula (a busca, o Excel e a tela).
 function texto(u: UserRow, c: Campo): string {
   switch (c) {
     case 'nome': return u.name || ''
-    case 'email': return u.email
     case 'grupos': return textoDosGrupos(u)
-    case 'tags': return nomesDasTags(u.stock_tags)
+    case 'tags': return tagsDe(u).length && tagsDoCadastro.value.every((t) => tagsDe(u).includes(t)) ? 'Todas as tags' : nomesDasTags(u.stock_tags)
     case 'upseller': return u.upseller || ''
-    case 'bling': return u.bling_login || ''
     case 'adspower': return u.adspower || ''
     case 'threema': return u.threema || ''
     case 'status': return STATUS[u.status] ?? u.status
@@ -167,7 +165,7 @@ const busca = ref('')
 const FILTRAVEIS: Campo[] = ['grupos', 'tags', 'status']
 function valores(u: UserRow, c: Campo): string[] {
   if (c === 'grupos') return u.role === 'admin' || !u.grupos?.length ? [textoDosGrupos(u)] : u.grupos.map((g) => g.nome)
-  if (c === 'tags') return u.stock_tags?.length ? u.stock_tags.map((t) => nomesDasTags([t])) : ['']
+  if (c === 'tags') return tagsDe(u).length ? tagsDe(u).map((t) => nomesDasTags([t])) : ['']
   return [texto(u, c)]
 }
 const filtros = reactive<Record<string, string[]>>({})
@@ -222,7 +220,7 @@ async function carregarAvisosThreema(itens: UserRow[]) {
 const selecao = useSelecaoLote<UserRow>({
   itens: naTela,
   idDe: (u) => u.id,
-  nomeDe: (u) => u.name || u.email,
+  nomeDe: (u) => u.name || VAZIO,
   singular: 'usuário',
   plural: 'usuários',
   genero: 'o',
@@ -241,7 +239,7 @@ async function atualizar() {
   await carregar()
 }
 
-// ── Editar (a janela da pessoa) ───────────────────────────────────────
+// ── A janela da pessoa ────────────────────────────────────────────────
 const editando = ref<string | null>(null)
 function abrirEditar(id: string) {
   editando.value = id
@@ -251,7 +249,7 @@ function fecharEditar() {
   // O endereço de antes (/users/<id>) chega com ?editar=<id>: fechar a janela tira.
   if (route.query.editar) void router.replace({ query: { ...route.query, editar: undefined } })
 }
-// Clicar na linha abre o Editar; na caixinha, no Threema, no Aprovar e no próprio botão, não.
+// Clicar em qualquer lugar da linha abre a janela; na caixinha e no Aprovar, não.
 function abrirPelaLinha(u: UserRow, e: Event) {
   const alvo = e.target as Element | null
   if (alvo?.closest?.('a, button, input, select, textarea, label, [data-caixa-selecao]')) return
@@ -259,26 +257,48 @@ function abrirPelaLinha(u: UserRow, e: Event) {
 }
 
 // ── + Incluir ─────────────────────────────────────────────────────────
-const CAMPOS_NOVO = ['name', 'password', 'tuta', 'upseller', 'bling_login', 'adspower', 'duoke', 'threema'] as const
-const rascunhoVazio = () => ({ email: '', name: '', password: '', tuta: '', upseller: '', bling_login: '', adspower: '', duoke: '', threema: '' })
+const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPower'], ['duoke', 'Duoke'], ['threema', 'Threema']] as const
+const rascunhoVazio = () => ({ name: '', password: '', tuta: '', upseller: '', adspower: '', duoke: '', threema: '' })
+const CAMPO = 'mt-1 h-8 w-full rounded border border-input bg-background px-2 text-sm'
 const showNew = ref(false)
 const draft = ref(rascunhoVazio())
 const creating = ref(false)
-const createErr = ref<string | null>(null)
+// O erro fica embaixo do campo dele; o de campo nenhum, no rodapé.
+const errosNovo = reactive<{ name?: string, password?: string, geral?: string }>({})
+const ERROS_DO_SERVIDOR: Record<string, ['name' | 'password', string]> = {
+  nome_obrigatorio: ['name', 'Preencha o nome.'],
+  nome_repetido: ['name', 'Já existe um usuário com este nome.'],
+  senha_4_digitos: ['password', 'A senha tem 4 números.'],
+  senha_obvia: ['password', 'Senha fácil demais. Escolha outra.'],
+}
+function limparErrosNovo() {
+  errosNovo.name = errosNovo.password = errosNovo.geral = undefined
+}
+function abrirNovo() {
+  draft.value = rascunhoVazio()
+  limparErrosNovo()
+  showNew.value = true
+}
+function digitarSenha(e: Event) {
+  const campo = e.target as HTMLInputElement
+  draft.value.password = campo.value = campo.value.replace(/\D/g, '').slice(0, 4)
+}
 async function createUser() {
+  limparErrosNovo()
+  const d = Object.fromEntries(Object.entries(draft.value).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v))
+  if (!d.name) errosNovo.name = ERROS_DO_SERVIDOR.nome_obrigatorio[1]
+  if (d.password?.length !== 4) errosNovo.password = ERROS_DO_SERVIDOR.senha_4_digitos[1]
+  if (errosNovo.name || errosNovo.password) return
   creating.value = true
-  createErr.value = null
   try {
-    const body: Record<string, any> = { email: draft.value.email }
-    for (const k of CAMPOS_NOVO) if (draft.value[k]) body[k] = draft.value[k]
-    const criado = await api<UserRow>('/api/users', { method: 'POST', body })
+    const criado = await api<UserRow>('/api/users', { method: 'POST', body: d })
     showNew.value = false
-    draft.value = rascunhoVazio()
     await carregar()
-    // A pessoa nasce pendente e sem grupo: o Editar dela abre para marcar os grupos.
+    // A pessoa nasce pendente e sem grupo: a janela dela abre para marcar os grupos.
     if (criado?.id) abrirEditar(criado.id)
   } catch (e: any) {
-    createErr.value = erroDaApi(e)
+    const [campo, frase] = ERROS_DO_SERVIDOR[e?.data?.detail?.code] ?? ['geral', erroDaApi(e)]
+    errosNovo[campo as 'geral'] = frase
   } finally {
     creating.value = false
   }
@@ -290,49 +310,6 @@ async function approve(u: UserRow) {
     await carregar()
   } catch (e: any) {
     erro.value = erroDaApi(e)
-  }
-}
-
-// ── O lápis do Threema na célula (tarefa 16) ──────────────────────────
-const editingThreema = ref<string | null>(null)
-const threemaDraft = ref('')
-const savingThreema = ref(false)
-function startEditThreema(u: UserRow) {
-  editingThreema.value = u.id
-  threemaDraft.value = u.threema || ''
-}
-// Antes de trocar ou apagar o Threema de quem recebe aviso: "Fulano recebe N envios; em X é a
-// única". Melhor esforço: se a consulta falhar, segue sem perguntar.
-async function confirmarEnviosThreema(u: UserRow, acao: string): Promise<boolean> {
-  try {
-    const r = await api<EnviosDaPessoa>(`/api/threema/pessoas/${u.id}/envios`)
-    const aviso = textoAvisoPessoa(r, acao)
-    return !aviso || confirm(aviso)
-  } catch {
-    return true
-  }
-}
-async function saveThreema(u: UserRow) {
-  // Enter e blur chamam os dois: o Enter fecha o campo e o blur que vem logo depois (o campo
-  // sumindo, ou a janela de confirmação roubando o foco) chamava de novo — dois avisos, e cancelar
-  // o primeiro não adiantava. Esc também fecha o campo antes do blur: cancela de verdade.
-  if (editingThreema.value !== u.id) return
-  const v = normalizarThreema(threemaDraft.value) || null
-  editingThreema.value = null
-  if (v === (u.threema || null)) return
-  if (v && !threemaIdValido(v)) {
-    erro.value = `Threema "${v}": o ID tem 8 letras/números (ex.: ABCD1234). Nada foi salvo.`
-    return
-  }
-  if (u.threema && !(await confirmarEnviosThreema(u, v ? 'trocar o Threema' : 'apagar o Threema'))) return
-  savingThreema.value = true
-  try {
-    await api(`/api/users/${u.id}`, { method: 'PATCH', body: { threema: v } })
-    u.threema = v
-  } catch (e: any) {
-    erro.value = erroDaApi(e)
-  } finally {
-    savingThreema.value = false
   }
 }
 
@@ -348,12 +325,6 @@ function baixarExcel() {
   a.download = `cadastros-usuarios-${isoToday()}.csv`
   a.click()
   URL.revokeObjectURL(url)
-}
-
-const CLASSE_STATUS: Record<string, string> = {
-  active: 'border-green-600/50 text-green-700 dark:text-green-400',
-  pending: 'border-amber-500/60 text-amber-700 dark:text-amber-400',
-  suspended: 'border-red-500/60 text-red-700 dark:text-red-400',
 }
 
 await carregar()
@@ -374,7 +345,7 @@ onMounted(() => {
             v-model="busca"
             type="text"
             autocomplete="off"
-            placeholder="buscar nome, e-mail, grupo..."
+            placeholder="buscar nome, grupo…"
             aria-label="Buscar usuário"
             class="h-7 w-full rounded border border-input bg-background py-0 pl-7 pr-2 text-sm"
             data-campo="busca"
@@ -387,7 +358,7 @@ onMounted(() => {
         <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> Atualizar
         </button>
-        <button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="showNew = true">
+        <button type="button" class="btn btn-sm h-7 py-0" data-acao="incluir" @click="abrirNovo">
           <Plus class="mr-1 size-4" /> Incluir
         </button>
         <SelecaoLoteBarra :selecao="selecao">
@@ -415,7 +386,7 @@ onMounted(() => {
     <SelecaoLoteResultado :selecao="selecao" />
 
     <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só; a partir de 1024px rola por dentro, com o
-         cabeçalho preso (duas fileiras de abas: 290px). Na frente a caixinha de seleção; no fim, o Editar. -->
+         cabeçalho preso (duas fileiras de abas: 290px). Na frente a caixinha de seleção. -->
     <div class="overflow-x-auto scroll-pt-10 rounded border-[0.75px] lg:max-h-[max(240px,calc(100vh-290px))] lg:overflow-auto">
       <table class="tabela-padrao w-full border-collapse">
         <thead class="sticky top-0 z-10">
@@ -428,16 +399,15 @@ onMounted(() => {
               :class="c.chave === 'nome' ? 'text-left' : 'text-center'"
               v-bind="cabecalhoDaColuna(c.chave)"
             >{{ c.rotulo }}</th>
-            <th class="h-[34px] w-20 px-2 py-[5px]" aria-label="Editar" data-coluna="editar"></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!naTela.length">
-            <td :colspan="colunasVisiveis.length + 2" class="py-6 text-center text-muted-foreground">
+            <td :colspan="colunasVisiveis.length + 1" class="py-6 text-center text-muted-foreground">
               {{ carregando ? 'Carregando...' : lido && !usuarios.length ? 'Nenhum usuário' : 'Nenhuma linha' }}
             </td>
           </tr>
-          <tr v-for="u in naTela" :key="u.id" class="cursor-pointer" :data-usuario="u.id" @click="abrirPelaLinha(u, $event)">
+          <tr v-for="u in naTela" :key="u.id" class="cursor-pointer" tabindex="0" :data-usuario="u.id" @click="abrirPelaLinha(u, $event)" @keydown.enter.self="abrirEditar(u.id)">
             <td class="h-[34px] w-8 px-2 py-0 text-center" data-coluna="selecao" @click.stop>
               <SelecaoLoteCaixa :selecao="selecao" :item="u" />
             </td>
@@ -448,65 +418,48 @@ onMounted(() => {
               :class="c.chave === 'nome' ? 'text-left' : 'text-center'"
               :data-celula="c.chave"
             >
-              <template v-if="c.chave === 'threema'">
-                <input
-                  v-if="editingThreema === u.id"
-                  v-model="threemaDraft"
-                  type="text"
-                  autocomplete="off"
-                  class="h-6 w-28 rounded border border-ring bg-background px-1 text-center text-xs outline-none"
-                  placeholder="ex. CDSA84BZ"
-                  autofocus
-                  :disabled="savingThreema"
-                  @keydown.enter="saveThreema(u)"
-                  @keydown.esc="editingThreema = null"
-                  @blur="saveThreema(u)"
-                />
-                <button v-else type="button" class="decoration-dotted hover:underline" title="clique para editar" data-acao="threema" @click="startEditThreema(u)">
-                  {{ u.threema || VAZIO }}
-                </button>
-              </template>
-              <template v-else-if="c.chave === 'status'">
-                <span class="rounded border px-2 py-0.5 text-xs" :class="CLASSE_STATUS[u.status]">{{ texto(u, 'status') }}</span>
-                <button v-if="u.status === 'pending'" type="button" class="btn btn-sm ml-2 h-6 py-0" data-acao="aprovar" @click="approve(u)">Aprovar</button>
-              </template>
-              <template v-else>{{ texto(u, c.chave) || VAZIO }}</template>
-            </td>
-            <td class="h-[34px] w-20 px-2 py-0 text-center" data-coluna="editar">
-              <button type="button" class="btn btn-sm btn-primary h-6 py-0" data-acao="editar" @click="abrirEditar(u.id)">Editar</button>
+              {{ texto(u, c.chave) || VAZIO }}
+              <button v-if="c.chave === 'status' && u.status === 'pending'" type="button" class="btn btn-sm ml-2 h-6 py-0" data-acao="aprovar" @click="approve(u)">Aprovar</button>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
 
-    <UsuarioEditar v-if="editando" :key="editando" :user-id="editando" @fechar="fecharEditar" @mudou="carregar" />
+    <UsuarioEditar v-if="editando" :key="editando" class="!mt-0" :user-id="editando" @fechar="fecharEditar" @mudou="carregar" />
 
-    <!-- + Incluir: o cadastro de sempre (a pessoa nasce pendente; os grupos, no Editar que abre em seguida). -->
-    <div v-if="showNew" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Novo usuário" data-usuario-novo @click.self="showNew = false">
-      <form class="w-full max-w-md space-y-4 rounded-lg border bg-background p-5 shadow-lg" @submit.prevent="createUser">
+    <!-- + Incluir: o Nome e a Senha; os grupos, as equipes e as tags, na janela que abre em seguida. -->
+    <div v-if="showNew" class="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Novo usuário" data-usuario-novo @click.self="showNew = false">
+      <form class="max-h-[92vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-lg border bg-background p-5 shadow-lg" novalidate @submit.prevent="createUser">
         <div class="flex items-center">
           <h2 class="font-semibold">Novo usuário</h2>
           <button type="button" class="ml-auto rounded p-1 hover:bg-muted" aria-label="Fechar" @click="showNew = false"><X class="size-4" /></button>
         </div>
-        <div class="space-y-3">
-          <label class="block text-xs">E-mail *<input v-model="draft.email" type="email" required autocomplete="off" class="h-8 w-full rounded border border-input bg-background px-2 text-sm" /></label>
-          <label class="block text-xs">Nome<input v-model="draft.name" type="text" autocomplete="off" class="h-8 w-full rounded border border-input bg-background px-2 text-sm" /></label>
-          <label class="block text-xs">Senha
-            <input v-model="draft.password" type="text" autocomplete="new-password" placeholder="opcional — mín. 8 caracteres" class="h-8 w-full rounded border border-input bg-background px-2 text-sm" />
-            <span class="mt-1 block text-[11px] text-muted-foreground">Em branco, a pessoa só entra por código até a senha ser definida no Editar.</span>
-          </label>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label v-for="[k, nome] in ([['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['bling_login', 'Bling login'], ['adspower', 'AdsPower'], ['duoke', 'Duoke'], ['threema', 'Threema']] as const)" :key="k" class="block text-xs">{{ nome }}
-              <input v-model="draft[k]" type="text" autocomplete="off" :placeholder="k === 'threema' ? 'ex. CDSA84BZ' : undefined" class="h-8 w-full rounded border border-input bg-background px-2 text-sm" />
+        <section class="space-y-2" data-secao="dados">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Dados</h3>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label class="block text-xs">Nome *
+              <input v-model="draft.name" type="text" autocomplete="off" :class="CAMPO" :aria-invalid="!!errosNovo.name" data-campo="nome" />
+              <span v-if="errosNovo.name" role="alert" class="mt-1 block text-destructive" data-erro="nome">{{ errosNovo.name }}</span>
+            </label>
+            <label v-for="[k, nome] in LOGINS" :key="k" class="block text-xs">{{ nome }}
+              <input v-model="draft[k]" type="text" autocomplete="off" :placeholder="k === 'threema' ? 'ex. CDSA84BZ' : undefined" :class="CAMPO" :data-campo="k" />
             </label>
           </div>
-        </div>
-        <p v-if="createErr" role="alert" class="text-xs text-destructive">{{ createErr }}</p>
-        <p class="text-[11px] text-muted-foreground">A pessoa nasce pendente e sem grupo. Depois de criar, o Editar dela abre para marcar os grupos.</p>
-        <div class="flex justify-end gap-2">
+        </section>
+        <section class="space-y-2" data-secao="senha">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Senha de acesso</h3>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label class="block text-xs">Senha *
+              <input :value="draft.password" type="text" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="4 números" :class="CAMPO" :aria-invalid="!!errosNovo.password" data-campo="senha" @input="digitarSenha" />
+              <span v-if="errosNovo.password" role="alert" class="mt-1 block text-destructive" data-erro="senha">{{ errosNovo.password }}</span>
+            </label>
+          </div>
+        </section>
+        <div class="flex items-center justify-end gap-2">
+          <p v-if="errosNovo.geral" role="alert" class="mr-auto min-w-0 flex-1 text-xs text-destructive" data-erro="geral">{{ errosNovo.geral }}</p>
           <button type="button" class="btn btn-sm h-8 py-0" :disabled="creating" @click="showNew = false">Cancelar</button>
-          <button type="submit" class="btn btn-sm btn-primary h-8 py-0" :disabled="creating || !draft.email">{{ creating ? 'Criando…' : 'Criar' }}</button>
+          <button type="submit" class="btn btn-sm btn-primary h-8 py-0" :disabled="creating" data-acao="criar">{{ creating ? 'Criando…' : 'Criar' }}</button>
         </div>
       </form>
     </div>

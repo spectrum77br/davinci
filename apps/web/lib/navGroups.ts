@@ -271,7 +271,7 @@ export function grupoDaRota(tabs: RouteTab[], path: string): RouteTab | undefine
 // Precisa vir antes de TABS_CADASTROS, que a usa.
 export const TABS_USUARIOS: RouteTab[] = [
   { to: '/usuarios', label: 'Usuários', adminOnly: true },
-  { to: '/usuarios-grupos', label: 'Usuários grupos', adminOnly: true },
+  { to: '/usuarios-grupos', label: 'Grupos', adminOnly: true },
   // Tarefas (09/12/2026, veio de Configurações): `adminOnly` só na BARRA. A tela é de todos, e
   // quem não é admin continua com o item "Tarefas" próprio no menu (sem a barra, só as dele).
   { to: '/tarefas', label: 'Tarefas', adminOnly: true, ponto: 'tarefas' },
@@ -317,7 +317,7 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/bancos', label: 'Banco', adminOnly: true },
   // Integrações (17/11/2026): Integrações · Sincronizações · Alertas · Histórico.
   { to: '/integrations', label: 'Integrações', abas: TABS_INTEGRACOES },
-  // Usuários (08/12/2026): Usuários · Usuários grupos · Tarefas (esta desde 09/12/2026). Só
+  // Usuários (08/12/2026): Usuários · Grupos · Tarefas (esta desde 09/12/2026). Só
   // admin; por último na fileira (A–Z).
   { to: '/usuarios', label: 'Usuários', adminOnly: true, abas: TABS_USUARIOS },
 ])
