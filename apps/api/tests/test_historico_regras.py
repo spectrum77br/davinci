@@ -111,13 +111,13 @@ def test_sub_abas_de_cadastros_tem_nome():
         # M-654 (08/12/2026): Venda categoria e Estoque … (eram Categoria de venda e Produtos …).
         # M-692 (10/12/2026): grupo › aba onde o nome mostrado mudou (Contas, Estoque, Venda).
         "/cadastros/categoria-venda": "Cadastros › Venda › Categoria",
-        "/cadastros/centro-custo": "Cadastros › Centro de custo",
+        "/cadastros/centro-custo": "Cadastros › Conciliação › Centro de custo",
         "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
         "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
         "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
         # M-857 (13/12/2026): Marcas virou Marketing › Marcas x sites (só o nome).
         "/cadastros/marcas": "Cadastros › Marketing › Marcas x sites",
-        "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
+        "/cadastros/origem-fiscal": "Cadastros › Estoque › Origem fiscal",
         "/cadastros/produtos-categoria": "Cadastros › Estoque › Categoria",
         "/cadastros/produtos-composicao": "Cadastros › Estoque › Composição",
         "/cadastros/produtos-condicoes": "Cadastros › Estoque › Condições",
@@ -125,10 +125,10 @@ def test_sub_abas_de_cadastros_tem_nome():
         "/cadastros/produtos-modelo": "Cadastros › Estoque › Modelo",
         # M-719 (10/12/2026): Redes sociais virou Marcas x redes sociais (só o nome).
         "/cadastros/redes-sociais": "Cadastros › Marketing › Marcas x redes sociais",
-        "/cadastros/tag-envio": "Cadastros › Tag de envio",
+        "/cadastros/tag-envio": "Cadastros › Estoque › Tag de envio",
     }
-    assert nomes.tela_da_pagina("/cadastros") == "Cadastros › Cadastros"
-    assert nomes.tela_da_pagina("/cadastro-produtos") == "Cadastros › Produtos"
+    assert nomes.tela_da_pagina("/cadastros") == "Cadastros"
+    assert nomes.tela_da_pagina("/cadastro-produtos") == "Cadastros › Estoque"
     assert nomes.tela_da_pagina("/marcas") == "Cadastros › Marketing › Marcas x sites"
 
 

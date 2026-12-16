@@ -29,6 +29,8 @@ def test_m527_registros_antigos_com_tabela_de_precos_aparecem_em_vendas():
         assert nomes.telas_do_filtro(f"Vendas › {aba}") == [
             f"Vendas › {aba}",
             f"Tabela de preços › {aba}",
+            # M-966: a aba Faturamento gravava só o nome dela.
+            *(["Faturamento"] if aba == "Faturamento" else []),
         ]
     # As de antes continuam valendo.
     assert nomes.telas_do_filtro("Compras") == ["Compras", "Importação"]

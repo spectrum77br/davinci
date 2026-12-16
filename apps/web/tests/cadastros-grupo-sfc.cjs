@@ -82,7 +82,7 @@ const tos = (tabs) => tabs.map((t) => t.to)
 // Contas › Celular). Pedidos ganhou a aba Situação (só de ver). Caminhos e permissões ficam.
 // [grupo, [[aba, caminho, permissão, nome no Histórico]]]
 const GRUPOS = [
-  ['Conciliação', [['Centro de custo', '/cadastros/centro-custo', 'cadastro_produtos', 'Cadastros › Centro de custo']]],
+  ['Conciliação', [['Centro de custo', '/cadastros/centro-custo', 'cadastro_produtos', 'Cadastros › Conciliação › Centro de custo']]],
   // M-755 (11/12/2026): o grupo Contas (Celular, E-mail, Servidor) subiu para a aba Contas da primeira
   // fileira (tests/cadastros-contas-plataforma-m755-m756.cjs).
   ['Estoque', [
@@ -92,8 +92,8 @@ const GRUPOS = [
     ['Cor', '/cadastros/produtos-cor', 'cadastro_produtos', 'Cadastros › Estoque › Cor'],
     ['Modelo', '/cadastros/produtos-modelo', 'cadastro_produtos', 'Cadastros › Estoque › Modelo'],
     // M-533 (06/12/2026): só de administrador (adminOnly, sem resource).
-    ['Origem fiscal', '/cadastros/origem-fiscal', undefined, 'Cadastros › Origem fiscal'],
-    ['Tag de envio', '/cadastros/tag-envio', 'cadastro_produtos', 'Cadastros › Tag de envio'],
+    ['Origem fiscal', '/cadastros/origem-fiscal', undefined, 'Cadastros › Estoque › Origem fiscal'],
+    ['Tag de envio', '/cadastros/tag-envio', 'cadastro_produtos', 'Cadastros › Estoque › Tag de envio'],
   ]],
   // M-726 (10/12/2026): o grupo Financeiro, com Fornecedor e Cliente — só de administrador
   // (adminOnly, sem resource; decisão do Eduardo, 10/12/2026).
@@ -444,7 +444,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     ['Venda categoria', 'Venda › Categoria'],
   ]) assert.ok(nomes.includes(`    "Cadastros › ${antes}": "Cadastros › ${hoje}",`), `nomes.py: ${antes} → ${hoje}`)
   for (const antigo of ['/cadastros', '/marcas', '/redes-sociais', '/cadastro-produtos', '/cadastro-centro-custo']) {
-    assert.ok(nomes.includes(`    "${antigo}": "Cadastros › `), `nomes.py: ${antigo} fica para os registros antigos`)
+    assert.ok(nomes.includes(`    "${antigo}": "Cadastros`), `nomes.py: ${antigo} fica para os registros antigos`)
   }
 }
 

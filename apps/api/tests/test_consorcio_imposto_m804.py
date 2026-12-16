@@ -194,7 +194,7 @@ async def test_imposto_nao_cai_na_rota_com_id(client, make_user, auth_as):
 
 
 async def test_troca_entra_no_historico_como_consorcio(client, make_user, db):
-    """Tela "Consórcio", antes e depois, quem e quando — pela rota e pela página nova da aba."""
+    """Tela "Financeiro › Contas › Consórcio", antes e depois, quem e quando — pela rota e pela página nova da aba."""
     eu = await make_user(role=UserRole.ADMIN, email="quem-trocou@davinci-test.com")
     eu_id = eu.id
     _logar(client, eu)
@@ -233,8 +233,8 @@ async def test_troca_entra_no_historico_como_consorcio(client, make_user, db):
             break
         await asyncio.sleep(0.05)
     assert [(e.tela, e.pagina, e.metodo) for e in eventos] == [
-        ("Consórcio", "/financeiro/contas/consorcio", "PUT"),
-        ("Consórcio", None, "PUT"),
+        ("Financeiro › Contas › Consórcio", "/financeiro/contas/consorcio", "PUT"),
+        ("Financeiro › Contas › Consórcio", None, "PUT"),
     ]
     assert all(str(e.ator_id) == str(eu_id) for e in eventos)
 

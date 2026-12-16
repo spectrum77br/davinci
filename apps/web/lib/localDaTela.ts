@@ -11,8 +11,9 @@
 // Nome repetido em seguida aparece uma vez só: a aba Usuários de Cadastros › Usuários é "Cadastros ›
 // Usuários" e as subabas do grupo Cadastros são "Cadastros › Estoque › Categoria".
 //
-// Nome novo aqui = nome novo na lista do servidor (apps/api/app/historico/nomes.py): sem ele o servidor
-// não acha o nome e fica com a regra de antes. tests/historico-usuarios-m967.cjs confere os dois.
+// Nome novo aqui = nome novo na lista do servidor (apps/api/app/historico/locais.py): sem ele o servidor
+// não acha o nome e fica com a regra de antes. As fileiras do navGroups são conferidas com ela em
+// apps/api/tests/test_historico_local.py, e as abas daqui e do ERP em tests/historico-usuarios-m967.cjs.
 import {
   allowedTabs, tabRoutes, TABS_CADASTROS, TABS_CONFIGURACOES, TABS_CONTAS, TABS_NF, type RouteTab,
 } from '~/lib/navGroups'
@@ -66,7 +67,7 @@ const MENU: Record<string, string[]> = {
   '/atendimento': ['Atendimento'],
   '/app-uranyx': ['App Uranyx'],
   '/financeiro/valuation': ['Valuation'],
-  '/financeiro/suprimentos': ['Certificações'],
+  '/financeiro/suprimentos': ['Compras', 'Certificações'],
   '/conciliacao': ['Conciliação'],
   '/importacao': ['Compras'],
   '/mudancas': ['Mudanças'],
@@ -74,7 +75,7 @@ const MENU: Record<string, string[]> = {
   '/ouvidoria/robos': ['Ouvidoria', 'Robôs'],
   '/ouvidoria/juridico': ['Ouvidoria', 'Jurídico'],
   '/denuncia': ['Ouvidoria', 'Denúncia'],
-  '/celulares': ['Admin', 'Celulares'],
+  '/celulares': ['Celulares'],
   '/tarefas': ['Tarefas'],
 }
 

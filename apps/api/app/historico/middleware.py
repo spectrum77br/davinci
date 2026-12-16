@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import structlog
 from sqlalchemy import func, select
 
-from app.historico import nomes
+from app.historico import locais, nomes
 from app.historico.contexto import Ator, abrir, fechar
 from app.historico.leitura import congelar, nomes_da_acao
 from app.historico.mascara import limpar_texto, resumir_corpo
@@ -185,7 +185,9 @@ async def _gravar_evento(ator: Ator, scope, corpo: bytes, status: int) -> None:
                 metodo=ator.metodo,
                 rota=rota,
                 caminho=limpar_texto(_caminho_sem_segredo(scope, rota)),
-                tela=nomes.tela_da_pagina(pagina) or nomes.tela_da_api(scope["path"]),
+                tela=locais.do_pedido(
+                    _cabecalho(scope, locais.CABECALHO), pagina, scope["path"]
+                ),
                 pagina=pagina,
                 # ação do gerente que o Histórico não sabe nomear e que não mudou nada: a rota
                 acao=frase or (f"{ator.metodo} {rota}" if do_gerente and not n else None),

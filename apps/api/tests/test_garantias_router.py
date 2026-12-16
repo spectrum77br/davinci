@@ -1324,7 +1324,7 @@ def test_historico_nao_copia_nome_cpf_nem_corpo():
     # O "ao informar o pedido" mostra nome/CPF do pedido antes de haver garantia.
     assert ("GET", "/api/garantias/pedido") in nomes.REVELACOES
     assert ("POST", "/api/garantias") in nomes.ACOES
-    assert nomes.tela_da_api("/api/garantias/3") == "Pós-venda › Garantias"
+    assert nomes.tela_da_api("/api/garantias/3") == "Atendimento › Garantia"
 
 
 async def test_regras_para_a_tela(client, make_user, auth_as):

@@ -172,6 +172,10 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
     const abas = [...estatico('listings-tab.js').match(/const productViews=\[(.*?)\]\.sort/)[1].matchAll(/'([^']+)'\]/g)].map((m) => `Estoque › ${m[1]}`)
     const subabas = [...estatico('pedidos2.js').match(/const PV_SUBABAS=\[(.*?)\];/)[1].matchAll(/'([^']+)'\]/g)].map((m) => (m[1] === 'Pedidos' ? 'Pedidos' : `Pedidos › ${m[1]}`))
     for (const n of [...abas, ...subabas, 'Estoque › Gerente']) assert.ok(e.todos.includes(n), n)
+    // O servidor conhece cada pedaço de cada nome do site e do ERP (o nome inteiro: locais.do_cabecalho).
+    const doServidor = ['nomes', 'locais'].map((n) => ler(`../api/app/historico/${n}.py`)).join('\n')
+    const pedacosConhecidos = new Set([...doServidor.matchAll(/"([^"\n]+)"/g)].flatMap((m) => m[1].split(' › ')))
+    for (const n of [...doSite, ...e.todos]) for (const p of n.split(' › ')) assert.ok(pedacosConhecidos.has(p), `${n}: "${p}" não está em historico/locais.py`)
   }
 
   // ═══════════════════════════════════════════════ 4) a subaba e quem entra

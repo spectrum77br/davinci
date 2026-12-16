@@ -18,7 +18,7 @@ def test_m731_paginas_novas_gravam_grupo_e_aba():
     assert nomes.tela_da_pagina("/cadastros/atendimento-zap") == "Cadastros › Atendimento › Zap"
     # As vizinhas não mudam.
     assert nomes.tela_da_pagina("/cadastros/categoria-venda") == "Cadastros › Venda › Categoria"
-    assert nomes.tela_da_pagina("/cadastros") == "Cadastros › Cadastros"
+    assert nomes.tela_da_pagina("/cadastros") == "Cadastros"
 
 
 def test_m731_api_do_zap_com_o_nome_novo_e_registros_antigos_no_filtro():

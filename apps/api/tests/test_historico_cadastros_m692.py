@@ -43,12 +43,12 @@ RENOMEADAS = [
     ("/cadastros/marcas", "Cadastros › Marcas", "Cadastros › Marketing › Marcas x sites"),
 ]
 
-# As que não mudaram de nome (a aba se chama igual dentro do grupo). Redes sociais saiu daqui na
-# M-719 (virou "Marcas x redes sociais": tests/test_historico_redes_m719.py).
+# As que se chamam igual dentro do grupo: desde a M-966 (16/12/2026) com o caminho inteiro. Redes
+# sociais saiu daqui na M-719 (virou "Marcas x redes sociais": tests/test_historico_redes_m719.py).
 IGUAIS = {
-    "/cadastros/centro-custo": "Cadastros › Centro de custo",
-    "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
-    "/cadastros/tag-envio": "Cadastros › Tag de envio",
+    "/cadastros/centro-custo": "Cadastros › Conciliação › Centro de custo",
+    "/cadastros/origem-fiscal": "Cadastros › Estoque › Origem fiscal",
+    "/cadastros/tag-envio": "Cadastros › Estoque › Tag de envio",
 }
 
 
@@ -62,8 +62,8 @@ def test_m692_pagina_grava_o_nome_do_grupo_e_da_aba():
     assert nomes.tela_da_api("/api/pedido-transicoes/situacoes") == (
         "Cadastros › Pedidos › Transições"
     )
-    # /cadastros puro e os endereços antigos ficam como estavam.
-    assert nomes.tela_da_pagina("/cadastros") == "Cadastros › Cadastros"
+    # /cadastros puro é o menu.
+    assert nomes.tela_da_pagina("/cadastros") == "Cadastros"
     # M-857: o endereço antigo de Marcas segue a aba (Marcas x sites).
     assert nomes.tela_da_pagina("/marcas") == "Cadastros › Marketing › Marcas x sites"
 
@@ -92,10 +92,15 @@ def test_m692_registros_antigos_aparecem_pelo_nome_novo():
         "Cadastros › Contas › Celular",
         "Cadastros › Contas celular",
     ]
-    # As de antes continuam valendo; quem nunca mudou, só ele.
+    # As de antes continuam valendo; quem nunca mudou, só ele; e a M-966 pôs o grupo na frente.
     assert nomes.telas_do_filtro("Compras") == ["Compras", "Importação"]
-    assert nomes.telas_do_filtro("Cadastros › Origem fiscal") == ["Cadastros › Origem fiscal"]
-    assert nomes.tela_de_hoje("Cadastros › Origem fiscal") == "Cadastros › Origem fiscal"
+    assert nomes.telas_do_filtro("Cadastros › Venda › Equipe") == ["Cadastros › Venda › Equipe"]
+    origem = "Cadastros › Estoque › Origem fiscal"
+    assert nomes.telas_do_filtro("Cadastros › Origem fiscal") == [
+        origem,
+        "Cadastros › Origem fiscal",
+    ]
+    assert nomes.tela_de_hoje("Cadastros › Origem fiscal") == origem
     # M-857: Marcas virou Marketing › Marcas x sites; o filtro acha os dois nomes.
     # A aba E-mails também saiu (a janela do e-mail da Marcas x sites): os nomes dela entram no mesmo filtro.
     assert nomes.telas_do_filtro("Cadastros › Marcas") == [
