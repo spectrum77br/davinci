@@ -21,7 +21,7 @@ sem elas; o de antes lê as duas em todo `select(User)` (até no login) e quebra
 DOWNGRADE: as duas colunas e a chave voltam, VAZIAS (o que havia não volta).
 
 Revision ID: 0676_usuario_sem_equipe_unica_e_duoke
-Revises: 0674_historico_primeira_alteracao
+Revises: 0675_financeiro_agente_modelos (reencadeada na junção de M-971 a M-978)
 Create Date: 2026-12-16
 """
 
