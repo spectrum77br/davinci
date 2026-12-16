@@ -87,7 +87,7 @@ const { default: PrecosResumo } = rodar(compilado.content, (n) => ({
 })
 
 const linha = (id, hora, erro, melhoria = null) => ({
-  id, lote_id: id, tarefa_id: 't', conta_id: 'c', plataforma: 'amazon', conta: `conta ${id}`, equipe: '1', tarefa: `Tarefa ${id}`,
+  id, lote_id: id, tarefa_id: 't', conta_id: 'c', plataforma: 'amazon', conta: `conta ${id}`, equipe: '1', equipes: [{ numero: 1, nome: 'Equipe 1' }], tarefa: `Tarefa ${id}`,
   executada_em: `2026-12-04T${hora}:00-03:00`, modo: 'equipe', resumo: `Resumo ${id}`, erro, erro_detalhe: erro ? `Detalhe ${id}` : null,
   melhoria: null, melhoria_por_nome: null, melhoria_em: null, melhoria_equipe: melhoria,
 })
@@ -158,7 +158,7 @@ function confere(t, naTela, onde, noMenu = naTela, fixas = true) {
   assert.deepEqual(t.menu(), noMenu.map((c) => ROTULOS[c]), `${onde}: menu`)
   assert.deepEqual(t.cab(), ['', ...(fixas ? PARADAS : []), ...naTela.map((c) => ROTULOS[c])], `${onde}: cabeçalho`)
   const celulas = { resumo: 'Resumo r1', melhoria: '' }
-  const paradas = ['Celular', 'Amazon', 'conta r1', '1', 'Tarefa r1', '04/12/2026 12:00']
+  const paradas = ['Celular', 'Amazon', 'conta r1', 'Equipe 1', 'Tarefa r1', '04/12/2026 12:00']
   assert.deepEqual(t.corpo(), ['', ...(fixas ? paradas : []), ...naTela.map((c) => celulas[c])], `${onde}: linha`)
 }
 
@@ -338,7 +338,7 @@ function confere(t, naTela, onde, noMenu = naTela, fixas = true) {
   {
     const r4 = {
       ...linha('r4', '09:00', true), executada_em: '2026-12-03T09:00:00-03:00', plataforma: 'shopee', conta: 'Kia',
-      equipe: '1 / 2', tarefa: 'Corrigir anúncios\n1. Amazon\n2. Shopee', resumo: '',
+      equipe: '1 / 2', equipes: [{ numero: 1, nome: 'Equipe 1' }, { numero: 2, nome: 'Equipe 2' }], tarefa: 'Corrigir anúncios\n1. Amazon\n2. Shopee', resumo: '',
     }
     LINHAS.push(r4)
     try {
