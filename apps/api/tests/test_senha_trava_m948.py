@@ -18,7 +18,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 
 from app.config import get_settings
-from app.historico.sql import a_cobrir
+from app.historico.sql import a_cobrir, a_descobrir
 from app.main import app
 from app.models import Alert, Base, SenhaTrava, User, UserRole, UserStatus
 from app.security.password import verify_password
@@ -267,6 +267,21 @@ async def test_senha_nova_do_administrador_destrava_e_zera_tudo(client, db, redi
     t = await trava_de(db, u)
     assert (t.travado_em, t.bloqueado_ate, t.erros_seguidos, t.erros_em) == (None, None, 0, [])
     assert (await entrar(client, u.email, "4827")).status_code == 200
+
+
+async def test_errar_o_nome_do_gerentao_nao_trava_nem_avisa(client, db, relogio):
+    """A IA tem um usuário com nome e sem senha: na tela Entrar é como um nome que não existe."""
+    g = await pessoa(db, "Gerentão", role=UserRole.ADMIN)
+    g.open_id, g.password_hash = f"gerente:{g.id}", None
+    await db.commit()
+    for _ in range(5):
+        r = await entrar(client, "gerentão", "4827")
+    assert r.status_code == 429
+    assert (await db.scalars(select(SenhaTrava))).all() == []
+
+
+def test_o_gatilho_do_historico_sai_da_senha_travas():
+    assert a_descobrir(["senha_travas", "users"]) == ["senha_travas"]
 
 
 async def test_senha_nova_zera_tambem_o_limite_por_hora(client, db, redis, relogio, monkeypatch):

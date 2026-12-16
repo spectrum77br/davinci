@@ -123,6 +123,16 @@ async function principal() {
     eu.tela.desmontar()
   }
 
+  // O Gerentão (a IA) não é pessoa: a senha dele fica em outra tela.
+  {
+    const { tela } = await editar(pessoa({ role: 'admin', name: 'Gerentão', open_id: 'gerente:x', has_password: false }))
+    const t = tela.um('[data-secao=senha]').textContent
+    assert.match(t, /a senha dele fica em Cadastros › Usuários › Tarefas › Gerentes do OpenBot\./)
+    assert.doesNotMatch(t, /entra só por código|outro administrador/)
+    assert.equal(tela.tem('[data-campo=senha]'), false)
+    tela.desmontar()
+  }
+
   // A tela Entrar: bloqueada, travada, e o resto como antes.
   assert.match(await entrar(recusa({ code: 'rate_limited', retry_after: 900 }, 429)), /Muitas tentativas\. Tente de novo em 15 minutos\./)
   assert.match(await entrar(recusa({ code: 'rate_limited', retry_after: 290 }, 429)), /Tente de novo em 5 minutos\./)

@@ -414,7 +414,7 @@ async def test_migration_0668_sobe_igual_ao_modelo_e_desce(db):
     await db.execute(
         text(
             f'CREATE TABLE "{r}".users (id int PRIMARY KEY, email varchar(255) NOT NULL UNIQUE,'
-            " name varchar(255))"
+            " name varchar(255), open_id text DEFAULT '', disabled_at timestamptz)"
         )
     )
     await db.execute(
@@ -456,6 +456,27 @@ async def test_migration_0668_sobe_igual_ao_modelo_e_desce(db):
         await db.commit()
         await _passo(db, mod, "upgrade")
         assert (await linhas())[2] == (3, None, None)
+        await db.execute(text(f"""UPDATE "{r}".users SET email = 'c@x.com' WHERE id = 3"""))
+        await db.commit()
+        await _passo(db, mod, "downgrade")
+
+        # O nome fica como a tela Entrar o procura, e o gerente revogado sai do caminho do novo.
+        solto = unicodedata.normalize("NFD", "João")
+        await db.execute(
+            text(
+                f"""INSERT INTO "{r}".users VALUES (8, 'g@x.com', :a, 'email:g@x.com', NULL),
+                (9, 'h@x.com', 'Gerentão', 'gerente:a', now()),
+                (10, 'i@x.com', 'Gerentão', 'gerente:b', NULL)"""
+            ),
+            {"a": f" {solto}  da   Silva"},
+        )
+        await db.commit()
+        await _passo(db, mod, "upgrade")
+        assert [n for i, _, n in await linhas() if i >= 8] == [
+            "João da Silva",
+            "Gerentão (revogado 9)",
+            "Gerentão",
+        ]
     finally:
         await db.rollback()
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))

@@ -508,7 +508,9 @@ def a_cobrir(nomes: list[str]) -> list[str]:
 _TIRAR_GATILHO = re.compile(
     r"^(conciliacao_rateio(s|_origens|_partes)|prioridade_regras_registro|conferencia_dia"
     # M-955: um worker de antes, subindo com a 0664 já no banco, poria o gatilho nas duas.
-    r"|comissao_pagamento_pedidos|comissao_pendencias|bancos)$"
+    r"|comissao_pagamento_pedidos|comissao_pendencias|bancos"
+    # M-948: o mesmo com a 0667.
+    r"|senha_travas)$"
 )
 
 
