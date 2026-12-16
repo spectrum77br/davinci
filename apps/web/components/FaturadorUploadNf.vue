@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref } from 'vue'
 import { FileUp, Loader2, Trash2, Upload } from 'lucide-vue-next'
+import { rotuloEquipe } from '~/lib/equipes'
 
 const { api } = useApi()
-const rotuloEquipe = (nomes: string[]) => `Equipe ${nomes.map((n) => n.replace(/^Equipe /, '')).join(', ')}`
 
 type NfAttempt = { store: string; success: boolean; error: string | null; shipping_id: string | null }
 type NfResult = {
@@ -132,7 +132,7 @@ onActivated(loadStoresIfEmpty)
         </span>
       </div>
       <!-- Equipe de vendas (30/10/2026): a lista vem cercada pelas lojas da equipe. -->
-      <p v-if="nfEquipeNomes.length" class="text-xs text-muted-foreground">
+      <p v-if="rotuloEquipe(nfEquipeNomes)" class="text-xs text-muted-foreground">
         {{ rotuloEquipe(nfEquipeNomes) }}: aqui aparecem só as contas ML da sua equipe.
       </p>
       <div v-if="!nfStores.length" class="text-xs text-muted-foreground">

@@ -39,6 +39,12 @@ export function nomePeloNumero(lista: readonly Equipe[], n: number | null | unde
   return lista.find((e) => e.numero === n)?.nome ?? `Equipe ${n}`
 }
 
+// Os nomes das equipes da pessoa como o servidor manda (o aviso do Controle de Estoque e o do NF
+// Faturador, M-942): como estão no cadastro, sem vazio nem repetido, em A–Z. Nenhum nome = '' (sem aviso).
+export function rotuloEquipe(nomes: readonly string[]): string {
+  return [...new Set(nomes.map((n) => (n ?? '').trim()).filter(Boolean))].sort(compararNomes).join(', ')
+}
+
 // A equipe de um código de acesso (101 → Equipe 1); null = o código não é de equipe (201, 10001).
 export function equipePeloCodigo(lista: readonly Equipe[], codigo: number | null | undefined): Equipe | null {
   return lista.find((e) => e.id === codigo) ?? null
