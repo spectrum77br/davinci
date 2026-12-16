@@ -77,9 +77,9 @@ function tabelas(t) {
     for (const a of abas) assert.ok(a.cls.split(' ').includes('aba-padrao'), a.to)
     assert.deepEqual(abas.filter((a) => a.cls.includes('aba-ativa')).length, 1, 'só uma ativa')
     assert.match(h, /<nav aria-label="Seções desta área" class="abas-padrao max-w-full flex-nowrap overflow-x-auto sm:flex-wrap">/)
-    const hs = await html(nav.TABS_INTEGRACOES, '/historico', true)
+    const hs = await html(nav.TABS_INTEGRACOES, '/alertas', true)
     assert.match(hs, /<nav aria-label="Seções dentro desta aba" class="abas-padrao max-w-full flex-nowrap overflow-x-auto">/, 'a sub: mesma fileira, sem quebrar')
-    assert.match(hs, /href="\/historico" class="aba-padrao shrink-0 aba-ativa" aria-current="page"/)
+    assert.match(hs, /href="\/alertas" class="aba-padrao shrink-0 aba-ativa" aria-current="page"/)
     // 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários (a fileira de dentro).
     const hc = await html(nav.TABS_USUARIOS, '/tarefas', true)
     assert.match(hc, /href="\/tarefas" class="aba-padrao shrink-0 aba-ativa"[^>]*>Tarefas <span class="inline-block size-2 rounded-full bg-red-500"/, 'ponto vermelho dentro da aba')
@@ -96,11 +96,11 @@ function tabelas(t) {
       // M-755: sem o grupo Contas; o Atendimento aparecia pela aba E-mails.
       // M-857 (13/12/2026): a E-mails saiu; sem a chave `atendimento`, sem o grupo Atendimento.
       [['Conciliação', false], ['Estoque', false], ['Financeiro', false], ['Marketing', false], ['Pedidos', true], ['Venda', false]])
-    const hu = await html(nav.TABS_INTEGRACOES, '/historico', false, true)
+    const hu = await html(nav.TABS_INTEGRACOES, '/alertas', false, true)
     assert.match(hu, /<nav aria-label="Seções desta área" class="flex max-w-full flex-nowrap overflow-x-auto gap-1 rounded-md bg-muted\/40 p-1 sm:w-fit sm:flex-wrap">/)
     assert.match(hu, /class="inline-flex shrink-0 items-center gap-1\.5 text-sm whitespace-nowrap transition-colors rounded px-3 py-2\.5 sm:py-1\.5 bg-background shadow-sm" aria-current="page"/)
     assert.doesNotMatch(hu, /aba-padrao|abas-padrao|aba-ativa/)
-    const hus = await html(nav.TABS_INTEGRACOES, '/historico', true, true)
+    const hus = await html(nav.TABS_INTEGRACOES, '/alertas', true, true)
     assert.match(hus, /class="flex max-w-full flex-nowrap overflow-x-auto gap-4 border-b"/, 'legado + sub: a barra sublinhada de antes')
     assert.match(hus, /class="inline-flex shrink-0 items-center gap-1\.5 text-sm whitespace-nowrap transition-colors -mb-px border-b-2 px-1 py-2\.5 sm:py-1\.5 border-primary text-foreground font-medium" aria-current="page"/)
     resto()
@@ -119,7 +119,6 @@ function resto() {
     'pages/integrations.vue': /<div class="abas-padrao">\s*<button\s+class="aba-padrao"\s+:class="\{ 'aba-ativa': tab === 'integracoes' \}"[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': tab === 'automacoes' \}"/,
     'components/JuridicoPainel.vue': /<div class="abas-padrao flex-1 justify-center">[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': aba === t\.k \}"[\s\S]*?\{\{ t\.l \}\} <span>\{\{ contagemAba\[t\.k\] \|\| 0 \}\}<\/span>/,
     'pages/envios-threema.vue': /<nav class="abas-padrao" aria-label="Seções do Threema">[\s\S]*?class="aba-padrao"\s+:class="\{ 'aba-ativa': aba === k \}"/,
-    'pages/historico.vue': /<div class="abas-padrao" role="tablist"[\s\S]*?class="aba-padrao"\s+:aria-selected="ver === o\[0\]"\s+:class="\{ 'aba-ativa': ver === o\[0\] \}"/,
   }
   for (const [rel, re] of Object.entries(fileiras)) {
     const t = tpl(rel)
@@ -146,7 +145,7 @@ function resto() {
     'pages/sincronizacoes.vue': 1,
     'pages/alertas.vue': 1,
     'components/HistoricoEnviosThreema.vue': 1,
-    'pages/historico.vue': 1,
+    'pages/usuarios-historico.vue': 1,
   }
   for (const [rel, n] of Object.entries(telas)) {
     const t = tpl(rel)
@@ -169,7 +168,7 @@ function resto() {
     }
   }
   // Envios Threema, Sincronizações e Histórico: a .table-card sai (a moldura fica).
-  for (const rel of ['pages/envios-threema.vue', 'pages/sincronizacoes.vue', 'pages/historico.vue', 'components/HistoricoEnviosThreema.vue']) {
+  for (const rel of ['pages/envios-threema.vue', 'pages/sincronizacoes.vue', 'pages/usuarios-historico.vue', 'components/HistoricoEnviosThreema.vue']) {
     assert.doesNotMatch(tpl(rel), /class="[^"]*\btable-card\b/, `${rel}: sem .table-card`)
   }
   // A regra .table-card do globals.css não muda (NÃO MEXER).

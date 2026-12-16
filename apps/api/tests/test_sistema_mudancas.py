@@ -835,6 +835,7 @@ def test_arquivos_sensiveis_le_o_proprio_diff():
         "apps/api/app/__init__.py",
         "apps/web/pages/login.vue",
         "apps/web/pages/historico.vue",
+        "apps/web/pages/usuarios-historico.vue",
         "apps/web/stores/auth.ts",
         # pasta com o nome do arquivo sensível
         "apps/api/app/services/sistema_mudancas/__init__.py",

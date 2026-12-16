@@ -187,10 +187,14 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
     ['Grupos', '/usuarios-grupos', true, undefined],
     // 09/12/2026: Tarefas saiu de Configurações e veio para cá (só na barra do administrador).
     ['Tarefas', '/tarefas', true, undefined],
+    // M-967 (16/12/2026): o Histórico, para quem tem a chave `historico` do /me.
+    ['Histórico', '/usuarios-historico', undefined, undefined],
   ])
   const daFileira = nav.TABS_CADASTROS.find((t) => t.label === 'Usuários')
-  assert.ok(daFileira.adminOnly && daFileira.abas === nav.TABS_USUARIOS)
-  assert.deepEqual(nav.tabRoutes(daFileira), ['/usuarios', '/usuarios-grupos', '/tarefas'])
+  // M-967: a aba não é mais só do administrador (a subaba Histórico pode vir pelo grupo); cada subaba
+  // guarda a sua regra.
+  assert.ok(!daFileira.adminOnly && daFileira.abas === nav.TABS_USUARIOS)
+  assert.deepEqual(nav.tabRoutes(daFileira), ['/usuarios', '/usuarios-grupos', '/tarefas', '/usuarios-historico'])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(-2), ['Threema', 'Usuários'], 'no fim da primeira fileira (A–Z)')
   assert.ok(!rotulos(nav.allowedTabs(nav.TABS_CADASTROS, VENDAS)).includes('Usuários'), 'quem não é administrador não vê a aba')
   assert.deepEqual(nav.allowedTabs(nav.TABS_USUARIOS, VENDAS), [])

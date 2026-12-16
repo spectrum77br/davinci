@@ -14,9 +14,13 @@ export type AuthUser = {
   // usuário (M-949), sem o ponto: cd|ci|dv|pi|ra|sp (lib/tagsDeEnvio.ts).
   stock_tags?: string[] | null
   sales_teams?: number[] | null
-  // Sistema › Histórico (25/09/2026): só vem (true) para quem o Eduardo
-  // liberou. Para os outros, inclusive admin, a chave nem existe.
+  // Cadastros › Usuários › Histórico (25/09/2026; M-966, 16/12/2026): só vem (true) para quem está na
+  // lista "Quem pode ver" ou tem o Histórico no grupo (usuarios_historico). Para os outros, inclusive
+  // admin, a chave nem existe.
   historico?: boolean
+  // M-966/M-968: Cadastros › Threema › Envios, só para quem está na lista "Quem pode ver" (quem tem o
+  // Histórico só pelo grupo não vê os envios).
+  historico_threema?: boolean
   // M-948: a senha nova desta pessoa é a longa (8 letras ou mais), e não a de 4 números. Quem decide
   // é o servidor (SENHA_LONGA_DO_ADMINISTRADOR).
   senha_longa?: boolean

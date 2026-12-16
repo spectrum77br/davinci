@@ -9,8 +9,10 @@
 //   - `filtros`: coluna -> os valores DESMARCADOS (tudo marcado = sem filtro; valor novo entra
 //     marcado); a peça avisa com `filtrar(coluna, desmarcados)`;
 //   - `opcoes`: coluna -> os valores para marcar; coluna sem opções não tem "Filtrar";
-//   - `ordem`: o que o useOrdemColunas devolveu (original, pegar, classe, estilo, dica).
-import { computed, reactive } from 'vue'
+//   - `ordem`: o que o useOrdemColunas devolveu (original, pegar, classe, estilo, dica);
+//   - `ligadas` (M-967) e o slot `quadro-<chave>`: coluna cujo "Filtrar" não é a lista de caixinhas (o
+//     período do Histórico). O slot é o que aparece no quadro dela e `ligadas[chave]` diz se filtra.
+import { computed, reactive, useSlots } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { EM_BRANCO, caixasLigado, nomeEscondido, type OpcaoFiltro } from '~/lib/importacaoFiltros'
@@ -30,7 +32,9 @@ const props = defineProps<{
   filtros: Record<string, string[]>
   opcoes: Record<string, OpcaoFiltro[]>
   ordem: Ordem
+  ligadas?: Record<string, boolean>
 }>()
+const slots = useSlots()
 const emit = defineEmits<{
   (e: 'update:ocultas', v: string[]): void
   (e: 'filtrar', coluna: string, desmarcados: string[]): void
@@ -44,8 +48,11 @@ function marcarTodas(sim: boolean) {
   emit('update:ocultas', sim ? [] : props.colunas.map((c) => c.chave))
 }
 
-const temFiltro = (chave: string) => (props.opcoes[chave]?.length ?? 0) > 0
-const filtroLigado = (chave: string) => caixasLigado(props.filtros[chave], props.opcoes[chave] ?? [])
+const temQuadro = (chave: string) => !!slots[`quadro-${chave}`]
+const temFiltro = (chave: string) => temQuadro(chave) || (props.opcoes[chave]?.length ?? 0) > 0
+const filtroLigado = (chave: string) => (temQuadro(chave)
+  ? props.ligadas?.[chave] === true
+  : caixasLigado(props.filtros[chave], props.opcoes[chave] ?? []))
 const ligado = computed(() => props.colunas.some((c) => filtroLigado(c.chave)))
 
 // Quadros do "Filtrar" abertos (vários de uma vez): coluna -> a busca de dentro dele.
@@ -126,7 +133,10 @@ function marcarValores(chave: string, sim: boolean) {
                 {{ filtroLigado(c.chave) ? 'Filtro ligado' : 'Filtrar' }}
               </button>
             </div>
-            <div v-if="c.chave in quadros && temFiltro(c.chave)" class="mx-1 mb-1 rounded border-[0.75px] bg-muted/40 px-1.5 py-1 text-xs" :data-quadro="c.chave">
+            <div v-if="c.chave in quadros && temQuadro(c.chave)" class="mx-1 mb-1 rounded border-[0.75px] bg-muted/40 px-1.5 py-1 text-xs" :data-quadro="c.chave">
+              <slot :name="`quadro-${c.chave}`" />
+            </div>
+            <div v-else-if="c.chave in quadros && temFiltro(c.chave)" class="mx-1 mb-1 rounded border-[0.75px] bg-muted/40 px-1.5 py-1 text-xs" :data-quadro="c.chave">
               <input
                 v-if="temBusca(c.chave)"
                 v-model="quadros[c.chave]"

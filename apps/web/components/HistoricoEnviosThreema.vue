@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Histórico › Envios Threema (tarefa 16, C2). Cada mensagem que o servidor
+// Cadastros › Threema › Envios (tarefa 16, C2; até a M-968, Integrações › Histórico). Cada mensagem que o servidor
 // mandou pelo Threema: quando, de qual envio, quem disparou (ou se foi
 // automático), para quem e se chegou. Lê o registro gravado pelo envio
 // (`threema_envio_registro`), um item por LOTE (uma chamada de envio, que pode
@@ -53,8 +53,8 @@ const carregando = ref(false)
 const erro = ref<string | null>(null)
 const pagina = ref(1)
 
-// O endereço pode chegar filtrado (o "Ver tudo no Histórico" da gaveta de
-// Cadastros › Envios Threema manda ?chave=<envio>&dias=180).
+// O endereço pode chegar filtrado (o "Ver todos os envios" da gaveta de
+// Cadastros › Threema manda ?chave=<envio>&dias=180).
 const PERIODOS = [1, 7, 30, 90, 180]
 const diasDoEndereco = Number(route.query.dias)
 const busca = ref('')
@@ -177,8 +177,7 @@ function alternar(l: Lote) {
 
 <template>
   <div>
-    <!-- M-417 (03/12/2026): a barra no padrão de Cadastros (da esquerda, 28px, 13px até a moldura);
-         o slot `acoes` é o "Quem pode ver" do Histórico. -->
+    <!-- M-417 (03/12/2026): a barra no padrão de Cadastros (da esquerda, 28px, 13px até a moldura). -->
     <div class="flex min-w-0 flex-wrap items-center gap-2 mb-[13px]" data-barra>
       <div class="relative flex-1 min-w-[200px] max-w-sm" data-campo-busca>
         <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -214,7 +213,6 @@ function alternar(l: Lote) {
         <option value="teste">Origem: teste</option>
       </select>
       <button v-if="temFiltro" class="text-xs text-muted-foreground underline" @click="limparFiltros">limpar filtros</button>
-      <slot name="acoes" />
       <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="carregar">
         <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> Atualizar
       </button>
@@ -228,7 +226,7 @@ function alternar(l: Lote) {
          cor do tema, células brancas 12px/400 pretas (a 2ª linha também), tudo no centro (o Quando
          também: é data), só o traço horizontal. Recuos de antes (12px × 10px). A linha aberta (os
          destinatários) fica como está: é de uma célula só. -->
-    <div class="rounded border-[0.75px] bg-card overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
+    <div class="rounded border-[0.75px] bg-card overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-290px))]">
       <table class="tabela-padrao w-full text-sm">
         <thead class="sticky top-0 z-10">
           <tr>

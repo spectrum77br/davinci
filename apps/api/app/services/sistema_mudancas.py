@@ -256,7 +256,7 @@ _SENSIVEIS = re.compile(
     # o que fica registrado (Histórico) e a montagem do app
     r"|routers/historico|models/historico|historico|config|main|db|__init__"
     r")(?:\.py$|/))"
-    r"|web/(?:pages/(?:mudancas|login|historico)\.vue$|middleware/|stores/auth\.ts$))"
+    r"|web/(?:pages/(?:mudancas|login|(?:usuarios-)?historico)\.vue$|middleware/|stores/auth\.ts$))"
 )
 # Linha mexida (acrescentada OU tirada) no código do servidor que fala de
 # permissão, sessão, papel, Histórico ou da própria trava: também espera o

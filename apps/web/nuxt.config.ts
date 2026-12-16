@@ -74,6 +74,9 @@ export default defineNuxtConfig({
     // As duas ficaram umas horas (08/12/2026) como sub-abas do grupo Cadastros, nestes endereços.
     '/cadastros/usuarios': { redirect: '/usuarios' },
     '/cadastros/usuarios-grupos': { redirect: '/usuarios-grupos' },
+    // M-968 (16/12/2026): Integrações › Histórico virou Cadastros › Usuários › Histórico. O antigo
+    // /historico?ver=threema chega lá com a query e a página leva aos Envios (pages/usuarios-historico.vue).
+    '/historico': { redirect: '/usuarios-historico' },
   },
   app: {
     head: {
