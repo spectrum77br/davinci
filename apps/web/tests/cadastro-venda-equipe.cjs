@@ -388,7 +388,7 @@ const E = (t) => t.linhas().map((l) => l[0])
     const campo = '[data-campo="passar-para"]'
     assert.deepEqual(t.opcoes(campo), ['—', 'Equipe 1', 'Vendas Norte'], 'sem as marcadas e sem "Sem equipe"')
     assert.equal(t.um(campo).value, '')
-    assert.match(texto(t.um('[data-janela-equipe]')), /^Passar para.*As contas, as pessoas e as respostas prontas da equipe excluída passam para a equipe escolhida\. O Atendimento é por pessoa e não muda\.$/)
+    assert.match(texto(t.um('[data-janela-equipe]')), /^Passar para.*As contas, as pessoas e as respostas prontas da equipe excluída passam para a equipe escolhida\. No Atendimento também\.$/)
     assert.equal(botaoExcluir(t).disabled, true, 'sem destino, desligado')
     await t.digitar(campo, '104')
     assert.equal(botaoExcluir(t).disabled, false)

@@ -19,14 +19,14 @@ qualquer outra escrita de quem só lê responde 403 `atendimento_so_leitura`,
 mesmo para os outros admins. As permissões finas (view/edit/delete)
 continuam nas rotas e passam a valer quando `SO_ADMIN` voltar para False.
 
-ESCOPO POR PESSOA (30/10/2026, `services/atendimento/escopo.py`): pela
-`integration_id` da conversa/canal (e o canal da loja do robô), com as lojas
-da pessoa (`atendimento_lojas_pessoa`, a planilha "Separação de contas" do
-Eduardo). Admin vê tudo; quem não é admin vê só as lojas dele — sem loja
-nenhuma, nenhuma. As DMs do Instagram, os sites, as redes e o Zap não são
-loja da planilha: só aparecem para o admin — fora o SITE para quem tem a
-permissão `atendimento_sites` (01/12/2026): o chat do carrinho e os chamados de
-e-mail das caixas SAC e Laudo (a Admin nunca; `sites_pessoa`).
+ESCOPO POR EQUIPE (M-962, 15/12/2026, `services/atendimento/escopo.py`): pela
+`integration_id` da conversa/canal (e o canal da loja do robô), com as contas
+das Equipes da pessoa. Admin vê tudo; quem não é admin vê só as contas dele —
+sem equipe, nenhuma. O resto é por caixinha do grupo: o ZAP dos números dessas
+contas (`atendimento_zap`), as redes e as DMs do Instagram
+(`atendimento_redes`) e o SITE (`atendimento_sites`, 01/12/2026): o chat do
+carrinho e os chamados de e-mail das caixas SAC e Laudo (a Admin nunca;
+`sites_pessoa`).
 
 A lista mistura as conversas do marketplace com as DMs do Instagram (id
 `ig:<uuid>`, SÓ LEITURA), paginando as duas pela mesma chave
@@ -882,11 +882,11 @@ async def _conversa_visivel(
     return await sites_pessoa.chamado_nas_caixas(session, c, scope.sites_caixas)
 
 
-# Zap do número (decisão do Eduardo, 26/10/2026): SÓ ADMINISTRADOR vê o Zap —
-# a conversa, a linha da lista e da barra, o canal em "Lojas e modo". A
-# conversa e o canal do Zap não têm loja (`integration_id` NULL); desde
-# 30/10/2026 o escopo por pessoa (`escopo_do_atendimento`) só deixa ver tudo
-# ao admin, e esta trava continua como a segunda chave. Quem é a pessoa vem do
+# Zap do número: o ADMINISTRADOR vê todos; os outros, só os canais que o escopo
+# trouxe (`scope.canal_ids`: com `atendimento_zap`, os números das contas das
+# Equipes da pessoa, M-962) — a conversa, a linha da lista e da barra, o canal
+# em "Lojas e modo". A conversa e o canal do Zap não têm loja
+# (`integration_id` NULL). Esta trava é a segunda chave. Quem é a pessoa vem do
 # próprio escopo (`email_user`, o usuário do pedido); escopo sem pessoa não vê.
 def _ve_o_zap(scope: TeamScope) -> bool:
     quem = scope.email_user
@@ -895,8 +895,7 @@ def _ve_o_zap(scope: TeamScope) -> bool:
 
 def _zap_escondido(scope: TeamScope, obj: Any) -> bool:
     """A conversa (ou o canal) é do Zap do número e a pessoa não é admin nem tem o
-    número? PURA. Desde 30/10/2026 o vendedor vê o Zap das lojas dele (o canal do
-    número nas lojas da pessoa, `escopo.CANAL`)."""
+    número? PURA. Quem não é admin vê o Zap das contas dele (`scope.canal_ids`)."""
     if not (
         getattr(obj, "plataforma", None) == PLATAFORMA_WHATSAPP
         and getattr(obj, "canal", None) == CANAL_ZAP
@@ -2523,12 +2522,13 @@ async def resumo(
     canais = await _canais(session, scope)
     # As do robô (Temu/AliExpress) e as externas (sites, redes — 02/10/2026)
     # só quando existem: loja com canal ou conversa. O Direct do Instagram
-    # (adaptador só leitura) só para quem vê todas as equipes.
+    # (adaptador só leitura) só para o admin e quem tem Redes sociais.
     existem = {c.plataforma for c in canais} | set(por_plataforma)
     # Uma consulta só para o Direct: por conta (a barra) e o total (a
     # plataforma) é a soma das contas.
-    contas_ig = await instagram.contar_por_conta(session) if scope.unrestricted else []
-    ig = instagram.somar(contas_ig) if scope.unrestricted else None
+    ve_o_direct = scope.unrestricted or scope.redes
+    contas_ig = await instagram.contar_por_conta(session) if ve_o_direct else []
+    ig = instagram.somar(contas_ig) if ve_o_direct else None
     if ig and ig["total"]:
         existem.add(instagram.PLATAFORMA)
     plataformas = [
@@ -2616,7 +2616,7 @@ async def resumo(
         if lj.integration_id in sem_canal:
             lj.conta = nomes.get(lj.integration_id) or lj.conta
     barra = _juntar_externas(list(lojas.values()), canais_da_loja)
-    if scope.unrestricted:
+    if ve_o_direct:
         barra = _com_direct(barra, contas_ig)
     leitura_parada = await _leitura_parada(session, scope, canais)
     s = get_settings()
@@ -3282,7 +3282,7 @@ async def listar_conversas(
         and canal_id is None
         and externo_ref is None
         and canal in (None, instagram.CANAL)
-        and scope.unrestricted
+        and (scope.unrestricted or scope.redes)
         # O DM do Instagram não tem etiqueta gravada nem pedido: só entra na
         # MÍDIA (RF7: a mensagem privada das redes é Mídia).
         and etiqueta in (None, ETIQUETA_MIDIA)
@@ -3691,7 +3691,8 @@ async def detalhe_conversa(
     """A conversa aberta: mensagens, sugestão da IA, pedido e se dá para enviar."""
     scope = await escopo_do_atendimento(session, user)
     if instagram.e_instagram(conversa_id):
-        dados = await instagram.detalhe(session, conversa_id) if scope.unrestricted else None
+        ve_o_direct = scope.unrestricted or scope.redes
+        dados = await instagram.detalhe(session, conversa_id) if ve_o_direct else None
         if dados is None:
             raise HTTPException(404, detail={"code": "conversa_nao_encontrada"})
         return dados
@@ -3803,13 +3804,14 @@ async def detalhe_conversa(
     # `atendimento_sites`): só ver (sem editar) é só leitura — a tela esconde a
     # caixa de resposta e as ações, e o envio recusa do mesmo jeito
     # (`responder.enfileirar_resposta`, `sites_pessoa.recusa_da_resposta`).
-    so_ve_o_site = sites_pessoa.recusa_da_resposta(user, c)
-    if so_ve_o_site is not None:
+    # O Zap com `atendimento_zap` Ver sem Editar (M-962): o mesmo.
+    so_ve = sites_pessoa.recusa_da_resposta(user, c) or enviar.recusa_de_quem_so_ve_o_zap(user, c)
+    if so_ve is not None:
         detalhe["conversa"].somente_leitura = True
         detalhe["envio"] = detalhe["envio"].model_copy(
             update={
                 "pode_enviar": False,
-                "motivo": so_ve_o_site,
+                "motivo": so_ve,
                 "codigo": enviar.RECUSA_SOMENTE_LEITURA,
             }
         )

@@ -1,5 +1,9 @@
 """As lojas de cada pessoa no /atendimento (30/10/2026, migration 0440).
 
+SEM USO desde a M-962 (15/12/2026): o Atendimento segue as contas das Equipes da
+pessoa (`services/atendimento/escopo.py`). A tabela fica, para dar para voltar.
+O que segue é como era.
+
 O Eduardo, 30/10: "será separado as lojas no atendimento por pessoas então x
 usuario vai poder ver x lojas e outros não isso também se aplica pra caixa de
 e-mail das lojas delas" — com a planilha "Separação de contas" (Vendedor 1 =

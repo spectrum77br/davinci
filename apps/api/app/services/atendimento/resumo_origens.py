@@ -244,10 +244,11 @@ async def acrescentar(session: AsyncSession, out: Any, scope: Any) -> None:
 
 
 def _so_o_que_a_pessoa_ve(out: Any, scope: Any) -> None:
-    """Quem não é admin: as MESMAS réguas da barra (services/atendimento/escopo.py) — as redes são
-    só do admin; o site só com a permissão dos Sites e só nas caixas SAC/Laudo (a Admin nunca); o
-    WhatsApp só os números (canais) que a pessoa vê."""
-    out.redes = []
+    """Quem não é admin: as MESMAS réguas da barra (services/atendimento/escopo.py) — as redes só
+    com a permissão de Redes sociais; o site só com a dos Sites e só nas caixas SAC/Laudo (a Admin
+    nunca); o WhatsApp só os números (canais) que a pessoa vê."""
+    if not getattr(scope, "redes", False):
+        out.redes = []
     caixas = {str(c).lower() for c in (getattr(scope, "sites_caixas", None) or ())}
     out.sites = [x for x in out.sites if caixas and (x.caixa or "") in caixas]
     canais = set(getattr(scope, "canal_ids", None) or ())

@@ -4117,7 +4117,7 @@ watch(() => props.conversaId, (novo, velho) => {
             v-else
             :key="`publicacao-${conversa.id}`"
             :conversa="conversa"
-            :can-edit="canEdit"
+            :can-edit="canEdit && mexeNaCaixa"
             topo
             @fechar="cartaoExternoAberto = false"
             @mudou="aoMudarPainelExterno"

@@ -17,8 +17,8 @@ plataforma). O que passa para quem só lê está no router
 A trava do router e o `/api/auth/me` (chaves `atendimento` = vê e
 `atendimento_mexe` = mexe, que o menu e a página leem) usam estas mesmas
 funções: menu, página e API nunca discordam. Por cima vale o escopo por
-PESSOA (30/10/2026, `services/atendimento/escopo.py`): quem não é admin vê só
-as lojas dele (`atendimento_lojas_pessoa`) — sem loja, nenhuma.
+EQUIPE (M-962, 15/12/2026, `services/atendimento/escopo.py`): quem não é admin
+vê só as contas das Equipes dele — sem equipe, nenhuma.
 """
 
 from app.config import get_settings
@@ -173,20 +173,51 @@ def _concessao(user: User, recurso: str) -> dict:
     return grant if isinstance(grant, dict) else {}
 
 
-def ve_sites(user: User) -> bool:
-    """Vê a área Sites (o chat do carrinho e o SAC/Laudo dos sites): admin, ou a
-    permissão `atendimento_sites` view — sempre com o usuário ATIVO."""
+def _ve_na_caixa(user: User, recurso: str) -> bool:
+    """Ver numa caixinha de dentro da Caixa (Sites, Redes sociais, Zap): admin, ou Ver nela E na
+    Caixa (M-962: sem a Caixa, nenhuma das três abre nada) — sempre com o usuário ATIVO."""
     if user.status != UserStatus.ACTIVE:
         return False
-    return user.role == UserRole.ADMIN or _concessao(user, "atendimento_sites").get("view") is True
+    if user.role == UserRole.ADMIN:
+        return True
+    return (
+        _concessao(user, "atendimento_caixa").get("view") is True
+        and _concessao(user, recurso).get("view") is True
+    )
+
+
+def ve_sites(user: User) -> bool:
+    """Vê a área Sites (o chat do carrinho e o SAC/Laudo dos sites): admin, ou a
+    permissão `atendimento_sites` view."""
+    return _ve_na_caixa(user, "atendimento_sites")
+
+
+def _responde_na_caixa(user: User, recurso: str) -> bool:
+    return _ve_na_caixa(user, recurso) and (
+        user.role == UserRole.ADMIN or _concessao(user, recurso).get("edit") is True
+    )
 
 
 def responde_sites(user: User) -> bool:
     """Responde o SAC/Laudo dos sites: admin, ou `atendimento_sites` view + edit (ativo).
     Só ver não responde; a caixa Admin do site continua fora para quem não é admin."""
-    if user.status != UserStatus.ACTIVE:
-        return False
-    if user.role == UserRole.ADMIN:
-        return True
-    grant = _concessao(user, "atendimento_sites")
-    return grant.get("view") is True and grant.get("edit") is True
+    return _responde_na_caixa(user, "atendimento_sites")
+
+
+# ── Atendimento › Redes sociais e Zap pelo grupo (M-962, 15/12/2026) ─────
+
+
+def ve_redes(user: User) -> bool:
+    """Vê o Direct e os comentários das redes: admin, ou `atendimento_redes` Ver. Responder um
+    comentário continua só de quem mexe na caixa (`pode_mexer`)."""
+    return _ve_na_caixa(user, "atendimento_redes")
+
+
+def ve_zap(user: User) -> bool:
+    """Vê o Zap dos números das contas dele (`escopo`): admin, ou `atendimento_zap` Ver."""
+    return _ve_na_caixa(user, "atendimento_zap")
+
+
+def responde_zap(user: User) -> bool:
+    """Responde o Zap dos números das contas dele: admin, ou `atendimento_zap` Ver e Editar."""
+    return _responde_na_caixa(user, "atendimento_zap")

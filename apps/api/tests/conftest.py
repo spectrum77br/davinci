@@ -1157,16 +1157,15 @@ def _sem_espera_pela_chegada(request, monkeypatch):
     monkeypatch.setattr(ia, "ESPERA_CHEGADA", timedelta(0))
 
 
-# ── As lojas do atendimento por pessoa (30/10/2026) ───────────────────────────
+# ── As contas do atendimento por equipe (30/10/2026; M-962, 15/12/2026) ───────
 # Desde `services/atendimento/escopo.py`, quem não é admin vê no atendimento e na
-# Garantia só as lojas dele (`atendimento_lojas_pessoa`) — sem loja, nenhuma. Os
-# testes de ANTES foram escritos quando o não-admin sem equipe via tudo: para
-# eles, quem não é admin e não tem loja gravada continua no escopo por equipe de
-# antes. O teste marcado `lojas_por_pessoa` (e todo teste em que a pessoa TEM
-# loja gravada) vê a regra de verdade.
+# Garantia só as contas das Equipes dele — sem equipe, nenhuma. Os testes de ANTES
+# foram escritos quando o não-admin sem equipe via tudo: para eles, quem não é
+# admin e não tem equipe continua vendo tudo. O teste marcado `lojas_por_pessoa`
+# (e todo teste em que a pessoa TEM equipe) vê a regra de verdade.
 def pytest_configure(config):
     config.addinivalue_line(
-        "markers", "lojas_por_pessoa: a regra de verdade das lojas por pessoa, sem o legado"
+        "markers", "lojas_por_pessoa: a regra de verdade das contas da pessoa, sem o legado"
     )
     config.addinivalue_line(
         "markers", "espera_na_chegada: a espera de silêncio pela chegada ao banco (03/11/2026)"
@@ -1185,7 +1184,7 @@ def _lojas_por_pessoa_legado(request, monkeypatch):
     real = escopo.escopo_do_atendimento
 
     async def legado(session, user):
-        if user.role != UserRole.ADMIN and not await escopo.chaves_da_pessoa(session, user.id):
+        if user.role != UserRole.ADMIN and not user.sales_teams:
             return await resolve_team_scope(session, user)
         return await real(session, user)
 

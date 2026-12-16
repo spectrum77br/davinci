@@ -26,7 +26,7 @@ from app.models import AtendimentoCanal, AtendimentoConversa
 from app.services.atendimento import amazon_email, canais_externos, enviar, escopo
 from app.services.mail_atendimento import regras
 from app.services.mail_atendimento.constantes import PLATAFORMAS_PASTA
-from tests.lojas_da_pessoa import dar_lojas
+from tests.lojas_da_pessoa import RESPONDE_ZAP, chave, dar_lojas, ligar_o_numero
 from tests.test_atendimento_amazon_email import (
     PEDIDO_KFA,
     RELAY_JOAO,
@@ -218,8 +218,9 @@ async def test_so_quem_tem_o_canal_ve_a_conversa(db, make_user, client, auth_as)
     )
     await db.commit()
     israel, londres = await make_user(), await make_user()
-    await dar_lojas(db, israel, escopo.chave(escopo.CANAL, vr.id))
-    await dar_lojas(db, londres, escopo.chave(escopo.FICHA, vr.id))  # outra chave qualquer
+    await dar_lojas(db, israel, chave("c", vr.id))
+    londres.sales_teams = [103]  # a equipe de outra conta
+    await db.commit()
     auth_as(israel)
     assert (await client.get(f"/api/atendimento/conversas/{conversa.id}")).status_code == 200
     r = (await client.get("/api/atendimento/resumo")).json()
@@ -228,20 +229,21 @@ async def test_so_quem_tem_o_canal_ve_a_conversa(db, make_user, client, auth_as)
     assert (await client.get(f"/api/atendimento/conversas/{conversa.id}")).status_code == 404
 
 
-async def test_o_editor_junta_o_canal_da_amazon_com_a_ficha(db, make_user):
+async def test_o_canal_da_amazon_segue_a_ficha_de_mesmo_nome(db, make_user):
+    """A conta é plataforma + nome: "VR " da Amazon traz o canal VR; a VR da Shopee, não."""
     from app.models import StoreInfo
 
     dono = await make_user()
-    ficha = StoreInfo(user_id=dono.id, platform="amazon", account_name="VR ")
-    db.add(ficha)
+    db.add_all(
+        [
+            StoreInfo(user_id=dono.id, platform="amazon", account_name="VR ", sales_team=101),
+            StoreInfo(user_id=dono.id, platform="shopee", account_name="VR", sales_team=102),
+        ]
+    )
+    await db.commit()
     vr = await _canal_vr(db)
-    lojas = {lj["chave"]: lj for lj in await escopo.lojas_para_vincular(db)}
-    linha = lojas[escopo.chave(escopo.FICHA, ficha.id)]
-    assert linha["chaves"] == [
-        escopo.chave(escopo.FICHA, ficha.id),
-        escopo.chave(escopo.CANAL, vr.id),
-    ]
-    assert linha["chat"] is True and linha["nome_no_chat"] == "VR"
+    assert (await escopo.escopo_das_contas(db, [101])).canal_ids == {vr.id}
+    assert (await escopo.escopo_das_contas(db, [102])).canal_ids == set()
 
 
 def test_netshoes_e_plataforma_de_pasta():
@@ -337,66 +339,17 @@ async def _zap_mini(db):
     return canal, conversa
 
 
-async def test_zap_para_todos_os_vendedores(db, make_user, client, auth_as):
-    """03/11/2026 ("mudar pro whatsapp mostrar pra todas as contas todos ali"): quem tem
-    alguma loja no atendimento vê e responde TODOS os números; quem não tem loja, não
-    (404); a tela dos números continua só do admin. As chaves "c:" ficam gravadas."""
-    canal, conversa = await _zap_mini(db)
-    londres, israel, sem_loja = await make_user(), await make_user(), await make_user()
-    await dar_lojas(db, londres, escopo.chave(escopo.CANAL, canal.id))
-    await dar_lojas(db, israel, escopo.chave(escopo.FICHA, canal.id))  # outra loja qualquer
+async def _numero_das_duas_equipes(db, canal, londres, israel) -> None:
+    """O número do canal é de duas contas, uma da Equipe 1 e uma da Equipe 2."""
+    from app.models import StoreInfo
 
-    for vendedor in (londres, israel):
-        auth_as(vendedor)
-        assert (await client.get(f"/api/atendimento/conversas/{conversa.id}")).status_code == 200
-        r = (await client.get("/api/atendimento/resumo")).json()
-        assert "Mini" in [lj["conta"] for lj in r["lojas"]]
-        assert await enviar._responde_o_zap(db, vendedor, conversa) is True
-        assert (await client.get("/api/atendimento/zap/numeros")).status_code == 404
-
-    auth_as(sem_loja)
-    assert (await client.get(f"/api/atendimento/conversas/{conversa.id}")).status_code == 404
-    assert await enviar._responde_o_zap(db, sem_loja, conversa) is False
-
-    lojas = {lj["chave"]: lj for lj in await escopo.lojas_para_vincular(db)}
-    assert lojas[escopo.chave(escopo.CANAL, canal.id)]["plataforma"] == "whatsapp"
-
-
-async def test_zap_por_vendedor_volta_com_a_chave(db, make_user, client, auth_as, monkeypatch):
-    """Com `ZAP_PARA_TODOS = False`, o recorte de 30/10 volta: só quem tem o número."""
-    monkeypatch.setattr(escopo, "ZAP_PARA_TODOS", False)
-    canal, conversa = await _zap_mini(db)
-    londres, israel = await make_user(), await make_user()
-    await dar_lojas(db, londres, escopo.chave(escopo.CANAL, canal.id))
-    await dar_lojas(db, israel, escopo.chave(escopo.FICHA, canal.id))
-    auth_as(londres)
-    assert (await client.get(f"/api/atendimento/conversas/{conversa.id}")).status_code == 200
-    auth_as(israel)
-    assert (await client.get(f"/api/atendimento/conversas/{conversa.id}")).status_code == 404
-    assert await enviar._responde_o_zap(db, israel, conversa) is False
-
-
-async def test_quem_so_ve_os_numeros_dela(db, make_user, client, auth_as, monkeypatch):
-    """09/11/2026, o Eduardo: "tire o zap de marrocos de todas essas lojas". Com o Zap para
-    todos, a pessoa da lista vê só os números dela (as chaves "c:"); os outros, todos."""
-    canal, conversa = await _zap_mini(db)
-    marrocos, israel = await make_user(), await make_user()
-    monkeypatch.setattr(escopo, "ZAP_SO_OS_NUMEROS_DELA", frozenset({marrocos.id}))
-    await dar_lojas(db, marrocos, escopo.chave(escopo.FICHA, canal.id))
-    await dar_lojas(db, israel, escopo.chave(escopo.FICHA, canal.id))
-    url = f"/api/atendimento/conversas/{conversa.id}"
-    auth_as(marrocos)
-    assert (await client.get(url)).status_code == 404
-    r = (await client.get("/api/atendimento/resumo")).json()
-    assert "Mini" not in [lj["conta"] for lj in r["lojas"]]
-    assert await enviar._responde_o_zap(db, marrocos, conversa) is False
-    auth_as(israel)
-    assert (await client.get(url)).status_code == 200
-    # Com o número dele, volta a ver.
-    await dar_lojas(db, marrocos, escopo.chave(escopo.CANAL, canal.id))
-    auth_as(marrocos)
-    assert (await client.get(url)).status_code == 200
-    assert await enviar._responde_o_zap(db, marrocos, conversa) is True
+    fichas = [
+        StoreInfo(user_id=londres.id, platform="shopee", account_name="mini", sales_team=101),
+        StoreInfo(user_id=londres.id, platform="ml", account_name="mini", sales_team=102),
+    ]
+    db.add_all(fichas)
+    londres.sales_teams, israel.sales_teams = [101], [102]
+    await ligar_o_numero(db, canal, "+55 11 90000-0001", *fichas)
 
 
 async def test_marcar_como_nao_lida_volta_a_bolinha_para_todos(
@@ -411,9 +364,9 @@ async def test_marcar_como_nao_lida_volta_a_bolinha_para_todos(
     from app.services.atendimento import pendente
 
     canal, conversa = await _zap_mini(db)
-    londres, israel = await make_user(), await make_user()
-    await dar_lojas(db, londres, escopo.chave(escopo.CANAL, canal.id))
-    await dar_lojas(db, israel, escopo.chave(escopo.FICHA, canal.id))
+    londres = await make_user(permissions=RESPONDE_ZAP)
+    israel = await make_user(permissions=RESPONDE_ZAP)
+    await _numero_das_duas_equipes(db, canal, londres, israel)
     url = f"/api/atendimento/conversas/{conversa.id}"
 
     async def numero():

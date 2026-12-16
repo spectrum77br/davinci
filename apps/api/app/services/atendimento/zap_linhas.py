@@ -25,7 +25,8 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AtendimentoZapNumero, Cadastro, CadastroTipo, Marca
+from app.deps.team_scope import TeamScope, conta_no_escopo
+from app.models import AtendimentoZapNumero, Cadastro, CadastroTipo, Marca, StoreInfo
 from app.models.atendimento_zap_linha import AtendimentoZapLinha
 from app.services import imagens_publicas, marca_listas
 
@@ -157,6 +158,71 @@ async def contexto(session: AsyncSession, *, com_opcoes: bool = True) -> Context
                     if n:
                         nomes.add(n)
     return ctx
+
+
+async def canais_das_contas(session: AsyncSession, scope: TeamScope) -> set[UUID]:
+    """Os canais do Zap ("zap:<phone_number_id>") cujos números são das contas do `scope` (M-962).
+
+    O número é das contas ligadas a ele em Cadastros › Contas › Celular, pelo TELEFONE e nunca pelo
+    nome do canal (o nome é o da Meta ou o que alguém escreveu na barra). De contas de duas equipes,
+    é das duas. Número de marca (`marcas.sac_fone` ou `marca_id`), sem conta no Celular ou só com
+    conta sem equipe ou arquivada: não entra, fica só para o administrador.
+    """
+    canais: dict[str, set[UUID]] = {}
+    for canal_id, telefone, marca_id in (
+        await session.execute(
+            select(
+                AtendimentoZapNumero.canal_id,
+                AtendimentoZapNumero.display_phone_number,
+                AtendimentoZapNumero.marca_id,
+            ).where(AtendimentoZapNumero.canal_id.is_not(None))
+        )
+    ).all():
+        if marca_id is None and (tel := digitos(telefone)):
+            canais.setdefault(tel, set()).add(canal_id)
+    for sac in (
+        await session.execute(select(Marca.sac_fone).where(Marca.sac_fone.is_not(None)))
+    ).scalars():
+        canais.pop(digitos(sac), None)
+    if not canais or not scope.platform_accounts:
+        return set()
+    cadastros = [
+        c
+        for c in (
+            await session.execute(select(Cadastro).where(Cadastro.tipo == CadastroTipo.FONE))
+        ).scalars()
+        if digitos(c.codigo) in canais
+    ]
+    if not cadastros:
+        return set()
+    # As MESMAS contas da grade do Celular, cada uma pela plataforma + nome.
+    from app.routers.cadastros import _celulas
+
+    celulas = await _celulas(session, cadastros, so_estes=True)
+    # A grade mostra uma conta por plataforma; com o mesmo número em duas contas da mesma
+    # plataforma (a Shopee minas e a Shopee atv), a outra vale pelo telefone da ficha dela.
+    das_fichas = {
+        digitos(fone)
+        for fone in (
+            await session.execute(
+                select(StoreInfo.phone).where(
+                    StoreInfo.id.in_(scope.store_info_ids),
+                    StoreInfo.phone.is_not(None),
+                    StoreInfo.archived_at.is_(None),
+                )
+            )
+        ).scalars()
+    }
+    saida: set[UUID] = set()
+    for c in cadastros:
+        tel = digitos(c.codigo)
+        if tel in das_fichas or any(
+            conta_no_escopo(scope, plataforma, celula.company_apelido)
+            for plataforma, linha in celulas.get(c.id, {}).items()
+            for celula in linha
+        ):
+            saida |= canais[tel]
+    return saida
 
 
 def opcoes_da_linha(ctx: Contexto, linha: AtendimentoZapLinha) -> list[str]:

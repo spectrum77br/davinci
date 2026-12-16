@@ -28,11 +28,11 @@ from app.models.garantia import Garantia, GarantiaSac
 from app.schemas.garantia import SacLaudoGerarIn, SacLaudoIn
 from app.services import garantia as svc
 from app.services import garantia_laudo as laudo
-from app.services.atendimento import acesso, escopo
+from app.services.atendimento import acesso
 from app.services.atendimento.agente import custo
 from app.services.rate_limit import RateLimitError
 from tests.conftest import _make_user
-from tests.lojas_da_pessoa import dar_lojas
+from tests.lojas_da_pessoa import chave, dar_lojas
 from tests.test_garantia_emails_m877 import SAC, Correio, caixas  # noqa: F401
 from tests.test_garantia_sac import _formulario
 from tests.test_garantia_sac_rotas import _caso, _garantia
@@ -159,7 +159,7 @@ def make_user(db):
         u = await _make_user(db, **kwargs)
         if u.role != UserRole.ADMIN:
             _integ, ficha = await _loja_padrao(db)
-            await dar_lojas(db, u, escopo.chave(escopo.FICHA, ficha.id))
+            await dar_lojas(db, u, chave("f", ficha.id))
         return u
 
     return _f

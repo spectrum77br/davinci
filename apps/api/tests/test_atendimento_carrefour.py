@@ -49,7 +49,7 @@ from app.models import (
 )
 from app.security.cipher import encrypt_json
 from app.services.atendimento import carrefour as carrefour_atd
-from app.services.atendimento import enviar, escopo, gravar, ia, lojas, pendente, sync
+from app.services.atendimento import enviar, gravar, ia, lojas, pendente, sync
 from app.services.atendimento.constantes import (
     CANAIS_POR_PLATAFORMA,
     CHAVE_VEZ_DA_LOJA,
@@ -58,7 +58,7 @@ from app.services.atendimento.constantes import (
 )
 from app.services.marketplaces.base import SyncStatus
 from app.services.marketplaces.carrefour import CarrefourClient
-from tests.lojas_da_pessoa import dar_lojas
+from tests.lojas_da_pessoa import chave, dar_lojas
 
 T0 = datetime(2026, 10, 30, 12, 0, tzinfo=UTC)
 CREDS = {"api_key": "chave-falsa-0001", "shop_id": "2001"}
@@ -805,8 +805,8 @@ async def test_cada_vendedor_ve_e_responde_so_o_carrefour_dele(
 
     israel = await make_user(role=UserRole.USER)
     marrocos = await make_user(role=UserRole.USER)
-    await dar_lojas(db, israel, escopo.chave(escopo.INTEGRACAO, vr.id))
-    await dar_lojas(db, marrocos, escopo.chave(escopo.INTEGRACAO, poofy.id))
+    await dar_lojas(db, israel, chave("i", vr.id))
+    await dar_lojas(db, marrocos, chave("i", poofy.id))
 
     auth_as(israel)
     assert await _ids(client) == {str(c_vr.id)}

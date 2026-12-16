@@ -25,9 +25,9 @@ from app.models.pricing import StoreInfo
 from app.models.refund import Refund
 from app.services import garantia as svc
 from app.services import garantia_resumo, pedido_alteracoes
-from app.services.atendimento import acesso, escopo, ficha_pedido
+from app.services.atendimento import acesso, ficha_pedido
 from tests.conftest import _make_user
-from tests.lojas_da_pessoa import dar_lojas
+from tests.lojas_da_pessoa import chave, dar_lojas
 from tests.test_atendimento_ficha_pedido import (
     CEP,
     CPF,
@@ -62,7 +62,7 @@ def make_user(db):
         u = await _make_user(db, **kwargs)
         if u.role != UserRole.ADMIN:
             _integ, ficha = await _loja_padrao(db)
-            await dar_lojas(db, u, escopo.chave(escopo.FICHA, ficha.id))
+            await dar_lojas(db, u, chave("f", ficha.id))
         return u
 
     return _f

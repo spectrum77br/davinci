@@ -18,9 +18,9 @@
        `services/atendimento/redes.py`.
 
 A MESMA TRAVA do router do atendimento (`_so_admin`), a mesma permissão
-(`_view` para ler, `_edit` para agir) e o escopo por equipe: o canal das
-redes não tem loja de marketplace, então só quem vê todas as lojas
-(`_no_escopo` com integração nula), como o Direct.
+(`_view` para ler, `_edit` para agir) e o escopo: o canal das redes não tem
+loja de marketplace, então só o admin e quem tem `atendimento_redes` Ver
+(`TeamScope.redes`, M-962), como o Direct.
 """
 
 from __future__ import annotations
@@ -175,8 +175,8 @@ async def _comentario_ou_404(
     uid = _uuid_ou_404(comentario_id, "comentario_nao_encontrado")
     c = await session.get(AtendimentoComentario, uid)
     scope = await escopo_do_atendimento(session, user)
-    # Canal de rede não tem loja de marketplace: só quem vê todas (como o Direct).
-    if c is None or not _no_escopo(scope, None):
+    # Canal de rede não tem loja de marketplace: o admin ou quem tem Redes sociais (como o Direct).
+    if c is None or not (scope.redes or _no_escopo(scope, None)):
         raise HTTPException(404, detail={"code": "comentario_nao_encontrado"})
     return c
 

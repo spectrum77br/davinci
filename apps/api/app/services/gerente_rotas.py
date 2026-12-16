@@ -95,7 +95,6 @@ BLOQUEADAS: dict[str, str] = {
     "PUT /api/mail/mailboxes/{mailbox_id}/leitores": "acesso",
     "PUT /api/marketing/schedules/{account_id}": "dinheiro",
     "PUT /api/users/{user_id}/grupos": "acesso",
-    "PUT /api/users/{user_id}/lojas-atendimento": "acesso",
 }
 
 CUIDADOS: dict[str, tuple[str, str]] = {
@@ -2532,7 +2531,6 @@ CONFERIDAS: frozenset[str] = frozenset(
         "GET /api/users",
         "GET /api/users/me/permissions",
         "GET /api/users/{user_id}",
-        "GET /api/users/{user_id}/lojas-atendimento",
         "POST /api/conciliacao/melhor-envio/token/testar",
         "POST /api/threema/grupos",
     }

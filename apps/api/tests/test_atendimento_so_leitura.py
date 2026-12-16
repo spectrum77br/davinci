@@ -461,7 +461,6 @@ async def test_quem_so_le_ve_sugere_avalia_e_responde_mas_nao_configura(
     escritas = [
         ("PATCH", f"/canais/{canal.id}", {"modo": "copiloto"}),
         ("POST", "/regras", {"quando": "a", "faca": "b"}),
-        ("POST", "/modelos", {"titulo": "t", "texto": "x"}),
         ("POST", "/sincronizar", None),
         ("POST", "/zerar-nao-lidas", None),
         ("PATCH", f"/automacoes/shopee_entregue/{integ.id}", {"modo": "simular"}),
@@ -473,6 +472,10 @@ async def test_quem_so_le_ve_sugere_avalia_e_responde_mas_nao_configura(
         assert r.json()["detail"]["code"] == SO_LEITURA, (metodo, caminho)
     await db.refresh(canal)
     assert canal.modo == "observar"
+    # A resposta pronta é da EQUIPE: quem tem equipe cria a dela (M-962: quem vê conta tem equipe);
+    # o admin fora da lista, não.
+    r = await client.post(f"{URL}/modelos", json={"titulo": "t", "texto": "x"})
+    assert r.status_code == (201 if quem == "comum" else 403), r.text
 
     # Cuidar da CONVERSA (28/10/2026, o Eduardo: "ative resposta pra todos"):
     # a equipe responde, fecha, atribui, pausa a IA, etiqueta e anota.

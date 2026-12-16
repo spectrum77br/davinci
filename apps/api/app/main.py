@@ -26,7 +26,6 @@ from app.routers import atendimento_email as atendimento_email_router
 from app.routers import atendimento_email_lixeira as atendimento_email_lixeira_router
 from app.routers import atendimento_email_selecao as atendimento_email_selecao_router
 from app.routers import atendimento_lida as atendimento_lida_router
-from app.routers import atendimento_lojas_pessoa as atendimento_lojas_pessoa_router
 from app.routers import atendimento_painel as atendimento_painel_router
 from app.routers import atendimento_reclamacoes as atendimento_reclamacoes_router
 from app.routers import atendimento_redes as atendimento_redes_router
@@ -539,8 +538,6 @@ app.include_router(atendimento_abas_router.router)
 # marcar como visto, igual lá no Duoke"): só a pessoa que mexe, só nas lojas
 # em que o DaVinci responde (services/atendimento/lida.py).
 app.include_router(atendimento_lida_router.router)
-# 30/10/2026: as lojas de cada pessoa no atendimento (Usuários › Lojas no atendimento).
-app.include_router(atendimento_lojas_pessoa_router.router)
 # 13/11/2026: a aba "Banco de respostas" (só admin) — a revisão diária do que a IA mandou
 # sozinha (👍/👎 e a correção, que entra no banco) e a busca no banco. Mesma trava da caixa.
 app.include_router(atendimento_banco_router.router)

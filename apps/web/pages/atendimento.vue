@@ -1158,13 +1158,13 @@ watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [
       </button>
     </div>
 
-    <!-- 30/10/2026: as lojas são por pessoa — quem não é admin e não tem loja vê o porquê da Caixa vazia -->
+    <!-- M-962: as contas são as das Equipes da pessoa — quem não é admin e não tem nenhuma vê o porquê da Caixa vazia -->
     <p
       v-if="naCaixa && !ehAdmin && resumo && !resumo.lojas.length"
       class="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
       data-sem-lojas
     >
-      Você ainda não tem contas no Atendimento. Peça a um administrador para marcar as suas em Usuários › Contas no atendimento.
+      Você ainda não tem contas no Atendimento. Peça a um administrador para colocar você na equipe delas, em Cadastros › Usuários.
     </p>
     <!-- lojas sem ler: no topo da Caixa, com o link para Cadastros › Atendimento › Contas (M-731) -->
     <AtendimentoLeituraParada

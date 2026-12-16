@@ -152,6 +152,9 @@ const blocoTopo = (conversa.match(/<div\s+v-if="canalExterno"\s+v-show="cartaoEx
 assert.ok(blocoTopo, 'o cartão do topo existe, antes das mensagens')
 assert.match(blocoTopo, /<AtendimentoCarrinho\s+v-if="canalExterno === 'carrinho'"[\s\S]*?\btopo\b/)
 assert.match(blocoTopo, /<AtendimentoPublicacao\s+v-else[\s\S]*?\btopo\b/)
+// M-962: quem vê as redes pela caixinha do grupo só vê; responder o comentário é de quem mexe na caixa
+// (a API já recusa, e sem isto a caixa de resposta apareceria e daria 403).
+assert.match(blocoTopo, /<AtendimentoPublicacao\s[\s\S]*?:can-edit="canEdit && mexeNaCaixa"/)
 assert.match(blocoTopo, /@mudou="aoMudarPainelExterno"/)
 // (19/10/2026: o painel some por `semPainelDePedido` = carrinho/comentário OU
 // Zap — atendimento-zap.cjs confere que ele inclui o `canalExterno`.)

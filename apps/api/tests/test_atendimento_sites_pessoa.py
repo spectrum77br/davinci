@@ -60,8 +60,10 @@ from tests.test_mail_responder import _jobs, _ligar_envio, _responder
 pytestmark = pytest.mark.lojas_por_pessoa
 
 EMAIL = f"{URL}/email"
-VE = {"atendimento_sites": {"view": True, "edit": False, "delete": False}}
-RESPONDE = {"atendimento_sites": {"view": True, "edit": True, "delete": False}}
+# M-962: Sites, Redes sociais e Zap valem com a Caixa.
+CAIXA = {"atendimento_caixa": {"view": True, "edit": False, "delete": False}}
+VE = {**CAIXA, "atendimento_sites": {"view": True, "edit": False, "delete": False}}
+RESPONDE = {**CAIXA, "atendimento_sites": {"view": True, "edit": True, "delete": False}}
 # A lista /conversas?caixa=email pede a aba E-mail. Desde a M-732 (10/12/2026) a aba é só de
 # administrador: a concessão antiga não abre mais a lista (os testes abaixo conferem o 403).
 ABA = {"atendimento_email_aba": {"view": True}}
@@ -115,6 +117,9 @@ def _user(role=UserRole.USER, permissoes=None, ativo=True):
 def test_quem_ve_e_quem_responde_os_sites():
     assert acesso.CAIXAS_DOS_SITES_FORA_DO_ADMIN == frozenset({"sac", "laudo"})
     assert not acesso.ve_sites(_user())
+    sem_a_caixa = {"atendimento_sites": RESPONDE["atendimento_sites"]}
+    assert not acesso.ve_sites(_user(permissoes=sem_a_caixa))
+    assert not acesso.responde_sites(_user(permissoes=sem_a_caixa))
     assert acesso.ve_sites(_user(permissoes=VE)) and not acesso.responde_sites(_user(permissoes=VE))
     assert acesso.responde_sites(_user(permissoes=RESPONDE))
     assert not acesso.ve_sites(_user(permissoes=RESPONDE, ativo=False))

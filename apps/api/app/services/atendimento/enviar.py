@@ -199,6 +199,7 @@ from app.models import (
     User,
 )
 from app.services.atendimento import (
+    acesso,
     agente_config,
     canais_externos,
     clientes,
@@ -339,19 +340,30 @@ RECUSA_ZAP_FORA_DOS_TESTES = "zap_fora_dos_testes"
 RECUSA_FORA_DA_JANELA = "fora_da_janela"
 RECUSA_ZAP_LACO = "zap_laco"
 RECUSA_ZAP_TETO_DIA = "zap_teto_dia"
-# Só administrador vê e responde o Zap (decisão do Eduardo, 26/10/2026). A
-# rota já esconde a conversa de quem não é admin (404); isto é o cinto no
+# Responde o Zap o administrador e quem tem `atendimento_zap` Editar, só nos
+# números das contas dele (M-962; até 26/10/2026, só o administrador). A rota
+# já esconde a conversa de quem não vê o número (404); isto é o cinto no
 # caminho único, para qualquer outro caminho que chegue com uma pessoa.
 RECUSA_ZAP_SO_ADMIN = "zap_so_admin"
 
 
 async def _responde_o_zap(session: AsyncSession, user: User | None, conversa) -> bool:
-    """Quem responde o Zap do número: o admin e, desde 03/11/2026, quem tem alguma
-    loja no atendimento (`escopo.ZAP_PARA_TODOS`; antes, 30/10, só o vendedor com o
-    número). A régua é a de `escopo.pode_o_zap`, a mesma da tela."""
+    """Quem responde o Zap do número: o admin e, desde a M-962 (15/12/2026), quem tem
+    `atendimento_zap` Editar no grupo, só nos números das contas das Equipes dele. A régua
+    é a de `escopo.pode_o_zap`, a mesma da tela."""
     from app.services.atendimento import escopo
 
     return await escopo.pode_o_zap(session, user, conversa.canal_id)
+
+
+def recusa_de_quem_so_ve_o_zap(user: User, conversa) -> str | None:
+    """O motivo para quem vê a conversa do Zap e não a responde (`atendimento_zap` só Ver); None =
+    não é Zap ou responde. Só a permissão: quem chama já conferiu que a pessoa vê a conversa."""
+    if conversa.canal != CANAL_ZAP or conversa.plataforma != PLATAFORMA_WHATSAPP:
+        return None
+    return None if acesso.responde_zap(user) else MOTIVO_ZAP_SO_ADMIN
+
+
 MOTIVO_ZAP_ENVIO_DESLIGADO = "Zap: o envio pelo DaVinci está desligado. Responda pelo Duoke."
 MOTIVO_ZAP_SEM_NUMERO = "Este número de WhatsApp não está mais cadastrado no DaVinci."
 # M-731 (10/12/2026): os números do WhatsApp moram em Cadastros › Atendimento › Zap.
@@ -385,7 +397,7 @@ MOTIVO_ZAP_LACO = "Muitas mensagens seguidas para este cliente. Espere alguns mi
 MOTIVO_ZAP_TETO_DIA = (
     "Este número já mandou o máximo de mensagens de hoje. Fale com o administrador."
 )
-MOTIVO_ZAP_SO_ADMIN = "No Zap (WhatsApp) só administrador responde."
+MOTIVO_ZAP_SO_ADMIN = "Você não responde o Zap (WhatsApp) deste número."
 
 # Temu/AliExpress (lidas pelo robô do Mac mini): nada sai pelo DaVinci.
 _NOME_SELLER_CENTER = {"temu": "Temu", "aliexpress": "AliExpress"}
@@ -1998,7 +2010,7 @@ async def enviar_resposta(
         and origem == ORIGEM_HUMANO
         and not await _responde_o_zap(session, user, conversa)
     ):
-        # Zap do número: só administrador (26/10/2026). A IA e a automática
+        # Zap do número: `_responde_o_zap`. A IA e a automática
         # caem na trava 1 do `_destino_zap`, com a frase delas.
         raise EnvioRecusado(RECUSA_ZAP_SO_ADMIN, MOTIVO_ZAP_SO_ADMIN)
     # ── 0. a conversa travada e relida: daqui em diante, o estado é o de AGORA
@@ -2672,7 +2684,7 @@ async def enviar_foto(
         and conversa.plataforma == PLATAFORMA_WHATSAPP
         and not await _responde_o_zap(session, user, conversa)
     ):
-        # Zap do número: só administrador (o mesmo cinto do texto).
+        # Zap do número: o mesmo cinto do texto.
         raise EnvioRecusado(RECUSA_ZAP_SO_ADMIN, MOTIVO_ZAP_SO_ADMIN)
     ponto = await session.begin_nested()
     try:
