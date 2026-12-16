@@ -217,6 +217,49 @@ def test_mensagem_automatica_reconhece_duoke_senha_e_amazon_e_nao_a_pessoa():
     assert not any(e_resposta_automatica(t) for t in _senhas() + _emails_amazon())
 
 
+# O aviso em massa aos afiliados, mandado por fora do DaVinci (16/12/2026: 185 iguais em 15/12,
+# de 11 lojas da Shopee — a tela de Métricas contava como resposta "por fora").
+AVISOS_A_AFILIADOS = [
+    "Olá! A Air Fryer de Vidro Uranyx de 4 litros voltou ao estoque na nossa loja, em 110V e "
+    "220V, e já está disponível para você divulgar. Link do produto: "
+    "https://shopee.com.br/product/1125973317/23399558756/ Boas vendas!",
+    "Olá! O Cooktop Uranyx 5 bocas voltou ao estoque na nossa loja e já está disponível para "
+    "você divulgar. Link do produto: https://shopee.com.br/product/1/2 Boas vendas!",
+    "OLÁ!  A mala P8\nvoltou ao estoque na nossa loja, e já está disponível para você divulgar.",
+]
+# Perto do aviso, mas é a pessoa respondendo quem perguntou do estoque (ou outra saudação).
+PERTO_DO_AVISO_A_AFILIADOS = [
+    "Olá! A Air Fryer de Vidro voltou ao estoque na nossa loja, já pode comprar pelo anúncio.",
+    "Olá! O produto já está disponível para você divulgar.",
+    "Oi! A Air Fryer voltou ao estoque na nossa loja e já está disponível para você divulgar.",
+    "Bom dia! Olá! A Air Fryer voltou ao estoque na nossa loja e já está disponível para você "
+    "divulgar.",
+]
+
+
+def test_aviso_aos_afiliados_nao_e_resposta_e_a_fala_da_pessoa_e():
+    for texto in AVISOS_A_AFILIADOS:
+        assert e_mensagem_automatica(texto), texto
+        # A régua da fila (só o robô e as campanhas do Duoke) não muda.
+        assert not e_resposta_automatica(texto), texto
+    for texto in PERTO_DO_AVISO_A_AFILIADOS:
+        assert not e_mensagem_automatica(texto), texto
+
+
+async def test_aviso_aos_afiliados_no_sql_diz_o_mesmo_que_o_python(db):
+    textos = [*AVISOS_A_AFILIADOS, *PERTO_DO_AVISO_A_AFILIADOS]
+    consulta = select(
+        *(
+            gravar.mensagem_automatica_sql(literal(t, type_=Text)).label(f"t{i}")
+            for i, t in enumerate(textos)
+        )
+    )
+    linha = (await db.execute(consulta)).one()
+    for i, texto in enumerate(textos):
+        assert linha[i] is e_mensagem_automatica(texto), texto
+    assert [linha[i] for i in range(len(AVISOS_A_AFILIADOS))] == [True] * len(AVISOS_A_AFILIADOS)
+
+
 async def test_mensagem_automatica_sql_diz_o_mesmo_que_o_python(db):
     textos = [*AUTOMATICAS, *DE_PESSOA]
     consulta = select(

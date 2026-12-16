@@ -1374,6 +1374,18 @@ MENSAGENS_DAVINCI_FORA: tuple[str, ...] = (
     r"|sentimos que a sua experiencia nao foi a ideal"
     r"|recebemos a sua avaliacao\. o que aconteceu com o seu pedido)",
 )
+# O aviso em massa aos AFILIADOS, mandado por fora do DaVinci (o robô do OpenBot, pelo chat da
+# Shopee no navegador: `source` "mini_webchat", origem `externo`). Medido em produção em
+# 16/12/2026: em 15/12, das 16:57 às 21:47, saíram 185 iguais de 11 lojas ("Olá! A Air Fryer de
+# Vidro Uranyx de 4 litros voltou ao estoque na nossa loja, em 110V e 220V, e já está disponível
+# para você divulgar. Link do produto: … Boas vendas!"), nenhuma depois de uma fala do comprador
+# — e a tela de Métricas contava as 185 como resposta "por fora" (32% de respostas da IA no
+# período em vez de 74%). O produto e a voltagem mudam; o "voltou ao estoque na nossa loja" com o
+# "disponível para você divulgar" não. Só o "voltou ao estoque" não basta: é o que a pessoa
+# responde a quem perguntou do estoque. Escritos como os de cima.
+AVISOS_A_AFILIADOS: tuple[str, ...] = (
+    r"^ola! .*voltou ao estoque na nossa loja.*disponivel para voce divulgar",
+)
 # Campanhas do Duoke que começam pelo USUÁRIO do comprador, sem saudação
 # ("fulana.123 já segue nossa loja aqui no TikTok? …"). No TikTok chegam como
 # mensagem da LOJA (286 em 30 dias, 6 lojas; na Shopee, "…aqui na Shopee?",
@@ -1467,6 +1479,7 @@ PADRAO_MENSAGEM_AUTOMATICA = _sobre_o_texto_cru(
         (
             "^(" + "|".join(_literal_regex(p) for p in RESPOSTAS_AUTOMATICAS) + ")",
             *MENSAGENS_DAVINCI_FORA,
+            *AVISOS_A_AFILIADOS,
             # O usuário: uma palavra (`\S`, igual nos dois) antes da frase.
             *(r"^\S+ " + _literal_regex(frase) for frase in CAMPANHAS_COM_USUARIO),
         )
@@ -1486,7 +1499,7 @@ PADRAO_RESPOSTA_AUTOMATICA = _sobre_o_texto_cru(
 PRIMEIRAS_LETRAS_AUTOMATICA = frozenset(
     "".join(
         _com_acento(p.lstrip("^")[0]) + p.lstrip("^")[0].upper()
-        for p in (*RESPOSTAS_AUTOMATICAS, *MENSAGENS_DAVINCI_FORA)
+        for p in (*RESPOSTAS_AUTOMATICAS, *MENSAGENS_DAVINCI_FORA, *AVISOS_A_AFILIADOS)
     )
 )
 
@@ -1613,7 +1626,8 @@ def e_mensagem_automatica(texto: str | None, payload: object = None) -> bool:
 
     A resposta automática do Duoke (`RESPOSTAS_AUTOMATICAS`), a campanha do
     Duoke que começa pelo usuário do comprador (`CAMPANHAS_COM_USUARIO`), a
-    que o DaVinci manda sozinho fora do /atendimento (`MENSAGENS_DAVINCI_FORA`)
+    que o DaVinci manda sozinho fora do /atendimento (`MENSAGENS_DAVINCI_FORA`), o aviso em
+    massa aos afiliados mandado por fora (`AVISOS_A_AFILIADOS`)
     e, com o `payload`, a figurinha da campanha e os cartões da Shopee
     (`e_automatica_pelo_payload`). Não é resposta ao comprador: não fecha a
     vez dele na FILA (`aguardando_resposta`, `gravar.recalcular` — menos no
