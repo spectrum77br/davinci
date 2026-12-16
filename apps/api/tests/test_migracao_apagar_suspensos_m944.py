@@ -1,4 +1,4 @@
-"""M-944 (16/12/2026): a 0668 apaga de vez os 2 usuários suspensos sem nome, e só eles.
+"""M-944 (16/12/2026): a 0669 apaga de vez os 2 usuários suspensos sem nome, e só eles.
 
 Roda a migration de verdade no schema de teste (as chaves para `users.id` são as do model), com
 pessoas FABRICADAS com os ids da lista: nunca a produção. Cada um sai sozinho; quem tem alguma coisa
@@ -48,7 +48,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 
 def _carregar():
     spec = importlib.util.spec_from_file_location(
-        "migration_0668", _RAIZ / "alembic/versions/0668_apagar_usuarios_suspensos.py"
+        "migration_0669", _RAIZ / "alembic/versions/0669_apagar_usuarios_suspensos.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -116,7 +116,7 @@ async def _de(db, email: str) -> User:
 
 
 def test_revisao_e_uma_ponta_so():
-    assert mod.revision == "0668_apagar_usuarios_suspensos"
+    assert mod.revision == "0669_apagar_usuarios_suspensos"
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     assert ScriptDirectory.from_config(cfg).get_heads() == [mod.revision]
@@ -210,7 +210,7 @@ async def test_sem_nada_que_segure_os_quatro_saem(db, capsys):
     }
     assert set(alteracoes[2].antes) == {"email", "role", "status"}
     saida = capsys.readouterr().out
-    assert "[0668] saíram: africa, cairo, sem nome (ee8a880e), sem nome (7e72b4c5);" in saida
+    assert "[0669] saíram: africa, cairo, sem nome (ee8a880e), sem nome (7e72b4c5);" in saida
     assert "ficaram: ninguém" in saida
     assert "ficou sem o id: bling_orders.aprovado_por (1); saiu junto: background_jobs" in saida
     assert "@" not in saida  # nenhum e-mail no log do deploy
@@ -296,7 +296,7 @@ async def test_quem_tem_algo_que_segura_fica_e_os_outros_saem(db, capsys, o_que)
     )
     assert n == 1  # o que o segura continua lá
     saida = capsys.readouterr().out
-    assert f"[0668] cairo NÃO APAGOU: precisa da equipe — segurado por {o_que} (1)" in saida
+    assert f"[0669] cairo NÃO APAGOU: precisa da equipe — segurado por {o_que} (1)" in saida
     assert "saíram: africa, sem nome (ee8a880e), sem nome (7e72b4c5); ficaram: cairo" in saida
     evento = (await db.execute(select(HistoricoEvento))).scalar_one()
     assert evento.n_alteracoes == 3 and "cairo" not in evento.itens_texto
@@ -317,7 +317,7 @@ async def test_quem_nao_e_mais_o_da_lista_fica(db, capsys, mudar, motivo):
     await _semear(db, africa=mudar)
     await _rodar(db, "upgrade")
     assert await _ids(db) == FICAM | {"africa"}
-    assert f"[0668] africa NÃO APAGOU: precisa da equipe — {motivo}" in capsys.readouterr().out
+    assert f"[0669] africa NÃO APAGOU: precisa da equipe — {motivo}" in capsys.readouterr().out
 
 
 async def test_sem_nome_que_ganhou_nome_fica_e_ninguem_saindo_nao_ha_evento(db, capsys):
@@ -327,7 +327,7 @@ async def test_sem_nome_que_ganhou_nome_fica_e_ninguem_saindo_nao_ha_evento(db, 
     assert await _ids(db) == TODOS
     assert (await db.execute(select(HistoricoEvento))).scalars().all() == []
     assert (await db.execute(select(HistoricoAlteracao))).scalars().all() == []
-    assert "[0668] saíram: ninguém; ficaram: africa" in capsys.readouterr().out
+    assert "[0669] saíram: ninguém; ficaram: africa" in capsys.readouterr().out
 
 
 async def test_erro_do_banco_numa_pessoa_volta_so_a_dela(db, capsys):
@@ -363,7 +363,7 @@ async def test_erro_do_banco_numa_pessoa_volta_so_a_dela(db, capsys):
         assert await _ids(db) == FICAM | {"cairo"}
         assert await db.scalar(select(MailMailboxSettings.leitores)) == [str(CAIRO)]
         saida = capsys.readouterr().out
-        assert "[0668] cairo NÃO APAGOU: precisa da equipe" in saida
+        assert "[0669] cairo NÃO APAGOU: precisa da equipe" in saida
         assert "recusado no teste" in saida
         registros = (await db.execute(select(HistoricoAlteracao.registro_id))).scalars().all()
         assert set(registros) == {str(AFRICA), str(SEM_1), str(SEM_2)}

@@ -25,8 +25,8 @@ ninguém.
 
 DOWNGRADE: não volta; só imprime.
 
-Revision ID: 0668_apagar_usuarios_suspensos
-Revises: 0667_nome_para_entrar
+Revision ID: 0669_apagar_usuarios_suspensos
+Revises: 0668_fim_da_trava_de_video
 Create Date: 2026-12-16
 """
 
@@ -41,8 +41,8 @@ from sqlalchemy.exc import DBAPIError
 
 from alembic import op
 
-revision: str = "0668_apagar_usuarios_suspensos"
-down_revision: str | None = "0667_nome_para_entrar"
+revision: str = "0669_apagar_usuarios_suspensos"
+down_revision: str | None = "0668_fim_da_trava_de_video"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -232,10 +232,10 @@ def upgrade() -> None:
         if motivo is None:
             candidatos[id_] = u
         elif u is None:
-            print(f"[0668] {quem[id_]}: {motivo}")
+            print(f"[0669] {quem[id_]}: {motivo}")
         else:
             ficam.append(f"{quem[id_]} ({motivo})")
-            print(f"[0668] {quem[id_]} NÃO APAGOU: precisa da equipe — {motivo}")
+            print(f"[0669] {quem[id_]} NÃO APAGOU: precisa da equipe — {motivo}")
 
     achados = _contar(conn, _chaves(conn), list(candidatos)) if candidatos else {}
     req_id = uuid4()
@@ -243,12 +243,12 @@ def upgrade() -> None:
     sairam: list[str] = []
     for id_, u in candidatos.items():
         for ch, n in achados[id_]:
-            print(f"[0668] {quem[id_]}: {ch.tabela}.{ch.coluna} ({REGRAS[ch.regra]}): {n}")
+            print(f"[0669] {quem[id_]}: {ch.tabela}.{ch.coluna} ({REGRAS[ch.regra]}): {n}")
         presos = [f"{ch.tabela}.{ch.coluna} ({n})" for ch, n in achados[id_] if _segura(ch)]
         if presos:
             ficam.append(f"{quem[id_]} ({', '.join(presos)})")
             print(
-                f"[0668] {quem[id_]} NÃO APAGOU: precisa da equipe — segurado por"
+                f"[0669] {quem[id_]} NÃO APAGOU: precisa da equipe — segurado por"
                 f" {', '.join(presos)}"
             )
             continue
@@ -258,22 +258,22 @@ def upgrade() -> None:
         except (DBAPIError, RuntimeError) as e:
             motivo = str(getattr(e, "orig", None) or e).splitlines()[0][:200]
             ficam.append(f"{quem[id_]} (erro)")
-            print(f"[0668] {quem[id_]} NÃO APAGOU: precisa da equipe — {motivo}")
+            print(f"[0669] {quem[id_]} NÃO APAGOU: precisa da equipe — {motivo}")
             continue
         sairam.append(quem[id_])
         rotulos.append((u.name or "").strip() or u.email)
         zerou = [f"{ch.tabela}.{ch.coluna} ({n})" for ch, n in achados[id_] if ch.regra == "n"]
         levou = [f"{ch.tabela} ({n})" for ch, n in achados[id_] if ch.regra == "c"]
         print(
-            f"[0668] {quem[id_]} apagado; ficou sem o id: {', '.join(zerou) or 'nada'};"
+            f"[0669] {quem[id_]} apagado; ficou sem o id: {', '.join(zerou) or 'nada'};"
             f" saiu junto: {', '.join(levou) or 'nada'}"
         )
     if rotulos:
         _evento(conn, req_id, rotulos)
     print(
-        f"[0668] saíram: {', '.join(sairam) or 'ninguém'}; ficaram: {'; '.join(ficam) or 'ninguém'}"
+        f"[0669] saíram: {', '.join(sairam) or 'ninguém'}; ficaram: {'; '.join(ficam) or 'ninguém'}"
     )
 
 
 def downgrade() -> None:
-    print("[0668] volta: quem foi apagado não volta (o de antes está em Sistema › Histórico)")
+    print("[0669] volta: quem foi apagado não volta (o de antes está em Sistema › Histórico)")
