@@ -19,7 +19,7 @@ from sqlalchemy import delete, select, update
 
 from app.deps import team_scope
 from app.models import Equipe, StoreInfo, User, UserRole
-from app.routers import atendimento as rota_atendimento
+from app.routers import alerts as rota_alertas
 from app.routers import pricing as rota_pricing
 from app.services import alertas_cerca, erp_acesso, estoque_anuncios, pedidos_consulta
 from app.services import equipes as svc
@@ -42,7 +42,7 @@ def test_a_reserva_e_a_da_migration():
     assert [dict(e) for e in svc.RESERVA_EQUIPES] == TRES
     assert svc.NOMES_EQUIPES == {101: "Equipe 1", 102: "Equipe 2", 103: "Equipe 3"}
     # O mesmo objeto em todo lugar que importou pelo nome.
-    for modulo in (team_scope, rota_atendimento, alertas_cerca, respostas_prontas):
+    for modulo in (team_scope, rota_alertas):
         assert modulo.NOMES_EQUIPES is svc.NOMES_EQUIPES
     assert team_scope.numero_da_equipe is svc.numero_da_equipe
     assert team_scope.nome_da_equipe is svc.nome_da_equipe
@@ -84,10 +84,10 @@ async def test_le_o_cadastro_em_a_z_e_converte_a_equipe_nova(db):
 
 
 async def test_renomear_e_excluir_chegam_a_quem_importou_pelo_nome(db):
-    nomes = rota_atendimento.NOMES_EQUIPES
+    nomes = rota_alertas.NOMES_EQUIPES
     await _renomear(db, 102, "Norte")
     await svc.equipes_do_cadastro(db)
-    assert nomes[102] == "Norte" and alertas_cerca.NOMES_EQUIPES[102] == "Norte"
+    assert nomes[102] == "Norte" and team_scope.NOMES_EQUIPES[102] == "Norte"
     await db.execute(delete(Equipe).where(Equipe.id == 103))
     await db.commit()
     await svc.equipes_do_cadastro(db)

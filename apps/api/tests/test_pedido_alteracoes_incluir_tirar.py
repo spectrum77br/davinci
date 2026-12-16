@@ -889,7 +889,9 @@ async def test_a_equipe_nova_do_cadastro_altera_como_as_de_antes(
     assert (await client.get("/api/auth/me")).json()["erp_pedido_produtos"] is False
     assert await ficha_pedido._pode_nos_produtos(db, solta, str(NUMERO)) is False
     assert (await client.get(f"{URL}/alteracoes")).status_code == 403
-    # E a equipe que saiu do cadastro deixa de valer na leitura seguinte.
+    # E a equipe que saiu do cadastro deixa de valer na leitura seguinte (antes, a loja dela passa
+    # para outra: o banco não apaga equipe com conta, M-921).
+    await db.execute(text("UPDATE store_info SET sales_team = 102 WHERE sales_team = 104"))
     await db.execute(text("DELETE FROM equipes WHERE id = 104"))
     await db.commit()
     auth_as(nova)

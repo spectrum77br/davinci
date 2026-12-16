@@ -19,8 +19,10 @@ ANTES de mexer, confere: com valor que não é de equipe nenhuma, PARA com a lis
 
 TRAVAS: users antes de store_info, como a 0445 (a API lê users no login e depois store_info na
 mesma transação; na ordem contrária pode dar deadlock), e a trava mais forte primeiro, para não
-pedir mais no meio com alguém esperando. O `lock_timeout` desiste em vez de congelar o DaVinci
-atrás de uma transação longa: é só rodar de novo.
+pedir mais no meio com alguém esperando. Enquanto espera a trava, toda leitura de `users` fica na
+fila atrás dela, e toda rota com login lê `users`: por isso o `lock_timeout` é curto (5 s). Os
+robôs seguram essas tabelas por até 2 min (medido em produção em 16/12): aí ela desiste, nada muda
+e é só rodar de novo.
 
 DEPLOY: só com a M-920 no ar. A API de antes dela recusa número maior que 3 na RESPOSTA: com uma
 equipe 4 gravada, Contas e Usuários dariam 500.
@@ -80,7 +82,7 @@ def _parar_se(condicao: str, chaves, aviso: str) -> None:
 
 
 def _travar() -> None:
-    op.execute("SET LOCAL lock_timeout = '30s'")
+    op.execute("SET LOCAL lock_timeout = '5s'")
     for tabela in COM_CHECK:
         op.execute(f'LOCK TABLE "{SCHEMA}".{tabela} IN ACCESS EXCLUSIVE MODE')
 

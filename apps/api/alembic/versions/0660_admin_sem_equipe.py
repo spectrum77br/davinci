@@ -41,7 +41,7 @@ _NOME = "coalesce(nullif(btrim(name), ''), 'sem nome ' || left(id::text, 8))"
 
 
 def upgrade() -> None:
-    op.execute("SET LOCAL lock_timeout = '30s'")
+    op.execute("SET LOCAL lock_timeout = '5s'")
     conn = op.get_bind()
     admins = conn.execute(
         sa.text(

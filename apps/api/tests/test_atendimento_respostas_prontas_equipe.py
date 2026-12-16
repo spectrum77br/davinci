@@ -456,10 +456,11 @@ async def test_equipes_da_loja_pela_ficha(db, make_user):
 
 
 async def test_a_loja_da_equipe_nova_usa_as_respostas_dela(db, make_user, equipe_4):
-    """M-925: o agente (`equipes_da_loja`) lê o cadastro; o código que não é de equipe, não."""
+    """M-925: o agente (`equipes_da_loja`) lê o cadastro; a conta sem equipe, nenhuma (o código
+    solto, 201, o banco não deixa mais pôr numa conta: M-921)."""
     dono = await make_user()
     ids = []
-    for nome, codigo in (("kia", equipe_4), ("vortan", 201)):
+    for nome, codigo in (("kia", equipe_4), ("vortan", None)):
         i = Integration(
             user_id=dono.id,
             platform=IntegrationPlatform.SHOPEE,
