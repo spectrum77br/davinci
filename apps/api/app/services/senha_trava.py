@@ -15,7 +15,7 @@ Nome que não existe responde igual ao que existe (mesmos 5 e 10, contados no Re
 digitado): sem isso, errar 5 vezes diria quais nomes existem.
 
 A senha de antes (8 letras ou mais) continua entrando até alguém trocar: a regra dos 4 números só
-vale para senha NOVA.
+vale para senha NOVA. A do administrador pode continuar longa: `senha_longa_do_administrador`.
 """
 
 from __future__ import annotations
@@ -31,7 +31,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AlertSeverity, SenhaTrava, User
+from app.config import get_settings
+from app.models import AlertSeverity, SenhaTrava, User, UserRole
 from app.security.password import hash_password
 from app.services.alerts import avisar_administradores
 
@@ -44,6 +45,7 @@ JANELA = timedelta(hours=24)
 
 # [0-9], e não \d: o \d do Python aceita algarismo de outros alfabetos.
 _QUATRO_NUMEROS = re.compile(r"[0-9]{4}")
+SENHA_LONGA_MIN = 8
 SENHAS_OBVIAS = frozenset(
     [str(n) * 4 for n in range(10)]
     + ["0123", "1234", "2345", "3456", "4567", "5678", "6789"]
@@ -54,8 +56,23 @@ SENHAS_OBVIAS = frozenset(
 # ---------------------------------------------------------------- a senha nova
 
 
-def conferir_senha_nova(senha: str) -> None:
-    """Levanta 422 se a senha nova não tem 4 números ou é fácil demais."""
+def senha_longa(user: User) -> bool:
+    """A senha nova desta pessoa é a longa (só administrador, e só com a chave ligada)?"""
+    return get_settings().senha_longa_do_administrador and user.role == UserRole.ADMIN
+
+
+def conferir_senha_nova(senha: str, *, longa: bool = False) -> None:
+    """Levanta 422 se a senha nova não tem 4 números ou é fácil demais (a longa: 8 letras)."""
+    if longa:
+        if len(senha) < SENHA_LONGA_MIN:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "senha_curta",
+                    "mensagem": "A senha de administrador tem 8 letras ou mais.",
+                },
+            )
+        return
     if not _QUATRO_NUMEROS.fullmatch(senha):
         raise HTTPException(
             422, detail={"code": "senha_4_digitos", "mensagem": "A senha tem 4 números."}
@@ -68,7 +85,7 @@ def conferir_senha_nova(senha: str) -> None:
 
 async def por_senha(session: AsyncSession, user: User, senha: str) -> None:
     """Confere e põe a senha nova na pessoa, e destrava. Não faz commit."""
-    conferir_senha_nova(senha)
+    conferir_senha_nova(senha, longa=senha_longa(user))
     trava = await segurar(session, user)
     user.password_hash = hash_password(senha)
     destravar(trava)
