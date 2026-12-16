@@ -45,9 +45,6 @@ ERROS_SEGUIDOS = 5
 BLOQUEIO = timedelta(minutes=15)
 ERROS_NO_DIA = 10
 JANELA = timedelta(hours=24)
-# No Trocar senha quem está travado pode tentar (é a saída dele), mas não sem fim: com 4 números, um
-# computador deixado aberto daria 480 tentativas por dia.
-TROCAS_NO_DIA = 20
 
 # [0-9], e não \d: o \d do Python aceita algarismo de outros alfabetos.
 _QUATRO_NUMEROS = re.compile(r"[0-9]{4}")
@@ -108,17 +105,13 @@ def chave_por_hora(user_id: UUID) -> str:
     return f"login:rl:pessoa:{user_id}"
 
 
-def chave_das_trocas(user_id: UUID) -> str:
-    return f"senha:rl:trocar:{user_id}"
-
-
 async def zerar_limites(user_id: UUID) -> None:
     """Depois do commit da senha nova: sem isto, quem errou 8 vezes na hora continuava de fora com a
     senha que o administrador acabou de pôr. O Redis fora do ar não desfaz a troca."""
     from app.redis_client import redis
 
     try:
-        await redis.delete(chave_por_hora(user_id), chave_das_trocas(user_id))
+        await redis.delete(chave_por_hora(user_id))
     except Exception as e:  # noqa: BLE001
         logger.warning("senha_limites_nao_zerados", user_id=str(user_id), erro=type(e).__name__)
 
@@ -170,13 +163,10 @@ def _falta(trava: SenhaTrava) -> int:
     return max(0, ceil((trava.bloqueado_ate - _agora()).total_seconds()))
 
 
-def barrar(trava: SenhaTrava, *, olhar_travado: bool = True) -> None:
+def barrar(trava: SenhaTrava) -> None:
     """Recusa ANTES de conferir a senha (nem a certa entra) e sem contar: quem está bloqueado e
-    insiste não empurra o fim dos 15 minutos.
-
-    `olhar_travado=False` é a pessoa já dentro, no Trocar senha: ela destrava trocando a própria
-    senha, mas os 15 minutos continuam valendo."""
-    if olhar_travado and trava.travado_em is not None:
+    insiste não empurra o fim dos 15 minutos."""
+    if trava.travado_em is not None:
         raise _travado()
     if falta := _falta(trava):
         raise muitas_tentativas(falta)

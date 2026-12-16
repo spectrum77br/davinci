@@ -72,8 +72,6 @@ class LoginBody(BaseModel):
 
 
 class TrocarSenhaBody(BaseModel):
-    # Sem ela só na telinha da senha nova (16/12/2026), para quem ainda tem a de antes.
-    senha_atual: str | None = Field(default=None, min_length=1, max_length=128)
     senha_nova: str = Field(max_length=128)
 
 
@@ -295,9 +293,9 @@ async def verify_otp(
     )
 
 
-async def _limite_por_hora(chave: str, limite: int, *, horas: int = 1) -> None:
+async def _limite_por_hora(chave: str, limite: int) -> None:
     try:
-        await sliding_window_check(key=chave, limit=limite, window_seconds=3600 * horas)
+        await sliding_window_check(key=chave, limit=limite, window_seconds=3600)
     except RateLimitError as e:
         raise senha_trava.muitas_tentativas(e.retry_after) from None
 
@@ -397,12 +395,10 @@ async def trocar_senha(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_active_user)],
 ) -> None:
-    """A pessoa troca a própria senha (M-951). A regra da nova e a contagem dos erros da atual são
-    as de services/senha_trava. Quem foi travado e tem a sessão aberta se destrava por aqui; os 15
-    minutos valem, e são 20 tentativas por dia. Nenhuma sessão cai.
-
-    Quem é chamado pela telinha (`pedir_senha_nova`) põe só a nova, uma vez (Eduardo, 16/12/2026:
-    "tire o negocio de colocar a senha antiga"): ele acabou de entrar. Depois, volta a atual."""
+    """A pessoa troca a própria senha (M-951), só com a nova: a atual saiu por decisão do Eduardo
+    (16/12/2026), avisado de que num computador aberto qualquer um troca. A regra da nova é a de
+    services/senha_trava. Quem foi travado e tem a sessão aberta se destrava por aqui. Nenhuma
+    sessão cai."""
     if user.password_hash is None:
         # Entrou pelo código do e-mail e nunca teve senha: não é erro de senha, não conta.
         raise HTTPException(
@@ -411,32 +407,6 @@ async def trocar_senha(
                 "code": "sem_senha",
                 "mensagem": "Você ainda não tem senha. Peça uma a um administrador.",
             },
-        )
-    senha_trava.conferir_senha_nova(body.senha_nova, longa=senha_trava.senha_longa(user))
-    if body.senha_nova == body.senha_atual:
-        raise HTTPException(
-            422, detail={"code": "senha_igual", "mensagem": "A nova senha é igual à atual."}
-        )
-
-    trava = await senha_trava.segurar(session, user)
-    # Lido depois da espera: duas abas ao mesmo tempo não trocam duas vezes sem a atual.
-    so_a_nova = body.senha_atual is None and senha_trava.pedir_senha_nova(user)
-    if not so_a_nova:
-        if body.senha_atual is None:
-            raise HTTPException(
-                422, detail={"code": "falta_senha_atual", "mensagem": "Digite a senha atual."}
-            )
-        senha_trava.barrar(trava, olhar_travado=False)
-    await _limite_por_hora(
-        senha_trava.chave_das_trocas(user.id), senha_trava.TROCAS_NO_DIA, horas=24
-    )
-    if not so_a_nova and (
-        user.password_hash is None or not verify_password(body.senha_atual, user.password_hash)
-    ):
-        await senha_trava.errou(session, trava, user)
-        senha_trava.barrar(trava, olhar_travado=False)
-        raise HTTPException(
-            422, detail={"code": "senha_atual_errada", "mensagem": "Senha atual errada."}
         )
     await senha_trava.por_senha(session, user, body.senha_nova)
     await session.commit()

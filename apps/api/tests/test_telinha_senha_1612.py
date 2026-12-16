@@ -47,12 +47,8 @@ async def test_a_propria_troca_desliga_o_pedido(client, db):
     u = await antiga(db, "azeroth")
     assert (await entrar(client, {"nome": "azeroth", "senha": HOJE})).status_code == 200
     assert await pede(client) is True
-    # Uma fácil não desliga; a aba de antes, que ainda manda a de hoje, é conferida como sempre.
-    for corpo in (
-        {"senha_nova": "1234"},
-        {"senha_nova": "48"},
-        {"senha_atual": "outra", "senha_nova": "4827"},
-    ):
+    # Uma fácil ou incompleta não desliga.
+    for corpo in ({"senha_nova": "1234"}, {"senha_nova": "48"}):
         assert (await client.post("/api/auth/senha", json=corpo)).status_code == 422
         assert await pede(client) is True
     # Só a nova (Eduardo, 16/12).
@@ -61,20 +57,6 @@ async def test_a_propria_troca_desliga_o_pedido(client, db):
     await db.refresh(u)
     assert u.pedir_senha_nova is False
     assert (await entrar(client, {"nome": "azeroth", "senha": "4827"})).status_code == 200
-
-
-async def test_sem_a_atual_so_uma_vez(client, db):
-    """Depois da telinha, e para quem não foi chamado, o Trocar senha volta a pedir a atual."""
-    u = await antiga(db, "azeroth")
-    await entrar(client, {"nome": "azeroth", "senha": HOJE})
-    assert (await client.post("/api/auth/senha", json={"senha_nova": "4827"})).status_code == 204
-    r = await client.post("/api/auth/senha", json={"senha_nova": "5938"})
-    assert (r.status_code, r.json()["detail"]["code"]) == (422, "falta_senha_atual")
-    assert (await entrar(client, {"nome": "azeroth", "senha": "4827"})).status_code == 200
-    r = await client.post("/api/auth/senha", json={"senha_atual": "4827", "senha_nova": "5938"})
-    assert r.status_code == 204
-    await db.refresh(u)
-    assert u.pedir_senha_nova is False
 
 
 async def test_sem_entrar_ninguem_troca(client, db):

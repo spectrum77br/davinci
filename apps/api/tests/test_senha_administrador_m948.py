@@ -34,9 +34,9 @@ def lido(r):
     return (r.status_code, r.json()["detail"] if r.status_code >= 400 else None)
 
 
-async def pelos_dois_caminhos(client, u, atual, nova):
+async def pelos_dois_caminhos(client, u, nova):
     """Trocar senha, e o campo Senha do próprio cadastro. Os dois têm de responder igual."""
-    a = await client.post("/api/auth/senha", json={"senha_atual": atual, "senha_nova": nova})
+    a = await client.post("/api/auth/senha", json={"senha_nova": nova})
     if a.status_code >= 400:
         b = await client.post(f"/api/users/{u.id}/password", json={"password": nova})
         assert lido(a) == lido(b)
@@ -62,11 +62,11 @@ async def test_o_administrador_dos_dois_jeitos(client, db, chave, longa, boa, re
     assert (await entrar(client, {"nome": "chefe", "senha": HOJE})).status_code == 200
     assert (await client.get("/api/auth/me")).json()["senha_longa"] is longa
     for nova, esperado in recusadas.items():
-        assert await pelos_dois_caminhos(client, u, HOJE, nova) == esperado, nova
+        assert await pelos_dois_caminhos(client, u, nova) == esperado, nova
     await db.refresh(u)
     assert verify_password(HOJE, u.password_hash), "recusada não troca"
 
-    assert await pelos_dois_caminhos(client, u, HOJE, boa) == (204, None)
+    assert await pelos_dois_caminhos(client, u, boa) == (204, None)
     r = await client.post(f"/api/users/{u.id}/password", json={"password": boa})
     assert r.status_code == 204
     assert (await client.get("/api/auth/me")).status_code == 200, "a sessão não cai"
@@ -92,7 +92,7 @@ async def test_os_outros_sao_sempre_4_numeros(client, db, chave, longa):
     # E a própria pessoa.
     assert (await entrar(client, {"nome": "fulano", "senha": "4827"})).status_code == 200
     assert (await client.get("/api/auth/me")).json()["senha_longa"] is False
-    r = await client.post("/api/auth/senha", json={"senha_atual": "4827", "senha_nova": LONGA})
+    r = await client.post("/api/auth/senha", json={"senha_nova": LONGA})
     assert lido(r) == QUATRO
 
 
@@ -101,9 +101,9 @@ async def test_virar_a_chave_nao_tira_ninguem(client, db, chave):
     chave(False)
     u = await pessoa(db, "chefe", role=UserRole.ADMIN)
     assert (await entrar(client, {"nome": "chefe", "senha": HOJE})).status_code == 200
-    assert await pelos_dois_caminhos(client, u, HOJE, "4827") == (204, None)
+    assert await pelos_dois_caminhos(client, u, "4827") == (204, None)
     chave(True)
     assert (await client.get("/api/auth/me")).json()["senha_longa"] is True
     assert (await entrar(client, {"nome": "chefe", "senha": "4827"})).status_code == 200
-    assert await pelos_dois_caminhos(client, u, "4827", LONGA) == (204, None)
+    assert await pelos_dois_caminhos(client, u, LONGA) == (204, None)
     assert (await entrar(client, {"nome": "chefe", "senha": LONGA})).status_code == 200

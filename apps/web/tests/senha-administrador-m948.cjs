@@ -45,47 +45,35 @@ async function principal() {
   assert.deepEqual([S.faltaNaSenha('4827', true), S.faltaNaSenha('1234567', true), S.faltaNaSenha('12345678', true)], [CURTA, CURTA, ''])
 
   // Trocar senha. Sem o campo (o /me de antes) e com false: 4 números, como está hoje.
+  const campo = '[data-campo=nova]'
   for (const user of [{ id: 'a', role: 'admin' }, { id: 'a', role: 'admin', senha_longa: false }]) {
     const { tela, pedidos } = await trocarSenha(user)
-    for (const c of ['nova', 'repetir']) {
-      assert.equal(tela.um(`[data-campo=${c}]`).getAttribute('maxlength'), '4')
-      assert.equal(tela.um(`[data-campo=${c}]`).getAttribute('inputmode'), 'numeric')
-    }
-    await tela.digitar('[data-campo=atual]', 'senha-de-hoje')
-    assert.equal(await tela.digitar('[data-campo=nova]', 'cavalo-amarelo'), '', 'letra não entra')
-    await tela.digitar('[data-campo=nova]', '4827')
-    await tela.digitar('[data-campo=repetir]', '4827')
+    assert.equal(tela.um(campo).getAttribute('maxlength'), '4')
+    assert.equal(tela.um(campo).getAttribute('inputmode'), 'numeric')
+    assert.equal(await tela.digitar(campo, 'cavalo-amarelo'), '', 'letra não entra')
+    await tela.digitar(campo, '4827')
     await tela.enviar('form')
-    assert.deepEqual(pedidos, [{ senha_atual: 'senha-de-hoje', senha_nova: '4827' }])
+    assert.deepEqual(pedidos, [{ senha_nova: '4827' }])
     tela.desmontar()
   }
   // Com a longa: letras entram, o teclado é o comum e o mínimo é 8.
   {
     const { tela, pedidos, erro } = await trocarSenha({ id: 'a', role: 'admin', senha_longa: true })
-    for (const c of ['nova', 'repetir']) {
-      assert.equal(tela.um(`[data-campo=${c}]`).getAttribute('maxlength'), '128')
-      assert.equal(tela.um(`[data-campo=${c}]`).hasAttribute('inputmode'), false)
-      assert.equal(tela.um(`[data-campo=${c}]`).type, 'password')
-    }
-    await tela.digitar('[data-campo=atual]', 'senha-de-hoje')
-    await tela.digitar('[data-campo=nova]', '4827')
-    await tela.digitar('[data-campo=repetir]', '4827')
+    assert.equal(tela.um(campo).getAttribute('maxlength'), '128')
+    assert.equal(tela.um(campo).hasAttribute('inputmode'), false)
+    assert.match(tela.um('label').textContent, /^Nova senha \*/)
+    await tela.digitar(campo, '4827')
     await tela.enviar('form')
     assert.deepEqual([erro('nova'), pedidos], [CURTA, []])
-    assert.equal(await tela.digitar('[data-campo=nova]', 'cavalo-amarelo'), 'cavalo-amarelo')
-    await tela.digitar('[data-campo=repetir]', 'cavalo-')
-    assert.equal(erro('repetir'), '', 'ainda digitando: não reclama')
-    await tela.digitar('[data-campo=repetir]', 'cavalo-amarela')
-    assert.equal(erro('repetir'), 'As duas senhas não batem')
-    await tela.digitar('[data-campo=repetir]', 'cavalo-amarelo')
+    assert.equal(await tela.digitar(campo, 'cavalo-amarelo'), 'cavalo-amarelo')
     await tela.enviar('form')
-    assert.deepEqual(pedidos, [{ senha_atual: 'senha-de-hoje', senha_nova: 'cavalo-amarelo' }])
+    assert.deepEqual(pedidos, [{ senha_nova: 'cavalo-amarelo' }])
     tela.desmontar()
   }
   // A recusa do servidor também vai embaixo da Nova senha.
   {
     const { tela, erro } = await trocarSenha({ id: 'a', senha_longa: false }, () => { throw recusa({ code: 'senha_curta', mensagem: CURTA }) })
-    for (const [c, v] of [['atual', 'x'], ['nova', '4827'], ['repetir', '4827']]) await tela.digitar(`[data-campo=${c}]`, v)
+    await tela.digitar(campo, '4827')
     await tela.enviar('form')
     assert.equal(erro('nova'), CURTA)
     tela.desmontar()
