@@ -92,6 +92,8 @@ PAGINAS: dict[str, str] = {
     # Onde o nome mostrado mudou, o de antes vai para TELAS_RENOMEADAS; Centro de custo, Marcas,
     # Origem fiscal, Redes sociais e Tag de envio ficam como estão (o nome da aba não mudou).
     "/cadastros/categoria-venda": "Cadastros › Venda › Categoria",
+    # M-918 (15/12/2026, migration 0658): as equipes de venda.
+    "/cadastros/venda-equipe": "Cadastros › Venda › Equipe",
     "/cadastros/centro-custo": "Cadastros › Centro de custo",
     # M-726 (10/12/2026): o grupo Financeiro, com Fornecedor e Cliente.
     "/cadastros/financeiro-cliente": "Cadastros › Financeiro › Cliente",
@@ -272,6 +274,8 @@ API: dict[str, str] = {
     "/api/pedido-transicoes": "Cadastros › Pedidos › Transições",
     # M-832 (13/12/2026): Cadastros › Pedidos › Serviços (prefixo próprio, fora de /api/pedidos-venda).
     "/api/pedido-servicos": "Cadastros › Pedidos › Serviços",
+    # M-918 (15/12/2026): Cadastros › Venda › Equipe.
+    "/api/equipes": "Cadastros › Venda › Equipe",
     # M-173/M-179/M-180 (29/11/2026): o que o Pedidos 2 lê e faz no DaVinci pelo número do
     # pedido (situações, frete, alterações e o "Alterar" do produto).
     # 02/12/2026: o menu passou a chamar a tela de "Pedidos" (era "Pedidos 2").
@@ -708,6 +712,10 @@ ACOES: dict[tuple[str, str], str] = {
     ("PATCH", "/api/acesso/grupos/{grupo_id}"): "alterou um grupo de usuários",
     ("POST", "/api/acesso/grupos/excluir-varios"): "excluiu grupos de usuários",
     ("PUT", "/api/users/{user_id}/grupos"): "trocou os grupos de um usuário",
+    # M-918 (15/12/2026): Cadastros › Venda › Equipe.
+    ("POST", "/api/equipes"): "cadastrou uma equipe de venda",
+    ("PATCH", "/api/equipes/{equipe_id}"): "alterou uma equipe de venda",
+    ("POST", "/api/equipes/excluir-varios"): "excluiu equipes de venda",
     # M-532 (06/12/2026): Cadastros › Origem fiscal.
     ("POST", "/api/origens-fiscais"): "cadastrou uma origem fiscal",
     ("PATCH", "/api/origens-fiscais/{codigo}"): "alterou uma origem fiscal",
@@ -898,6 +906,8 @@ TABELAS: dict[str, str] = {
     "pedido_transicoes": "Transição de situação (Cadastros › Pedidos › Transições)",
     # M-832 (13/12/2026, migration 0633): Cadastros › Pedidos › Serviços.
     "pedido_servicos": "Serviço (Cadastros › Pedidos › Serviços)",
+    # M-918 (15/12/2026, migration 0658): Cadastros › Venda › Equipe.
+    "equipes": "Equipe (Cadastros › Venda › Equipe)",
     "listings": "Anúncio",
     "listing_requests": "Solicitação de anúncio",
     "bling_orders": "Pedido",

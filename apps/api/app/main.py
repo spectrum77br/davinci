@@ -128,6 +128,7 @@ from app.routers import pedido_devolucoes as pedido_devolucoes_router
 from app.routers import pedido_transicoes as pedido_transicoes_router
 from app.routers import reembolso_tipos as reembolso_tipos_router
 from app.routers import pedido_servicos as pedido_servicos_router
+from app.routers import equipes as equipes_router
 from app.routers import anuncios as anuncios_router
 from app.routers import produtos_atualizar as produtos_atualizar_router
 from app.routers import produtos_trocar_tag as produtos_trocar_tag_router
@@ -426,6 +427,8 @@ app.include_router(pedido_transicoes_router.router)
 app.include_router(reembolso_tipos_router.router)
 # M-832 (13/12/2026, migration 0633): Cadastros › Pedidos › Serviços.
 app.include_router(pedido_servicos_router.router)
+# M-918 (15/12/2026, migration 0658): Cadastros › Venda › Equipe.
+app.include_router(equipes_router.router)
 app.include_router(pedido_situacoes_router.router)
 app.include_router(pedido_devolucao_router.router)
 app.include_router(pedido_alteracoes_router.router)
