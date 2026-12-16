@@ -439,7 +439,7 @@ onMounted(() => {
           <h3 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Dados</h3>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label class="block text-xs">Nome *
-              <input v-model="draft.name" type="text" autocomplete="off" :class="CAMPO" :aria-invalid="!!errosNovo.name" data-campo="nome" />
+              <input v-model="draft.name" type="text" maxlength="255" autocomplete="off" :class="CAMPO" :aria-invalid="!!errosNovo.name" data-campo="nome" />
               <span v-if="errosNovo.name" role="alert" class="mt-1 block text-destructive" data-erro="nome">{{ errosNovo.name }}</span>
             </label>
             <label v-for="[k, nome] in LOGINS" :key="k" class="block text-xs">{{ nome }}

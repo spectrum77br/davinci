@@ -7,6 +7,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ChevronDown, KeyRound, LogOut } from 'lucide-vue-next'
 
 const auth = useAuthStore()
+const toast = useToasts()
 const nome = computed(() => (auth.user?.name || '').trim() || '—')
 const inicial = computed(() => [...nome.value][0]!.toUpperCase())
 
@@ -40,7 +41,13 @@ function itens(): HTMLElement[] {
 
 async function sair() {
   fechar()
-  await auth.logout()
+  try {
+    await auth.logout()
+  } catch {
+    // Num computador dividido, sem o aviso a pessoa acha que saiu.
+    toast.error('Não consegui sair. Tente de novo.')
+    return
+  }
   await navigateTo('/login')
 }
 function trocarSenha() {

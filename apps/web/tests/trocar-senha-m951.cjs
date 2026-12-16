@@ -3,16 +3,16 @@
 const assert = require('node:assert/strict')
 const { montar, recusa, ler, esperar, window, Vue } = require('./montar-no-dom.cjs')
 
-async function topo(user, { responder = () => null } = {}) {
+async function topo(user, { responder = () => null, sairFalha = false } = {}) {
   const pedidos = []
   const avisos = []
   const idas = []
-  const auth = Vue.reactive({ user, async logout() { pedidos.push({ url: 'logout' }); auth.user = null } })
+  const auth = Vue.reactive({ user, async logout() { pedidos.push({ url: 'logout' }); if (sairFalha) throw new Error('fora do ar'); auth.user = null } })
   const tela = await montar('components/AppConta.vue', {
     globais: {
       useAuthStore: () => auth,
       useApi: () => ({ api: async (url, o = {}) => { pedidos.push({ url, metodo: o.method, body: o.body }); return responder(o.body) } }),
-      useToasts: () => ({ success: (t) => avisos.push(t) }),
+      useToasts: () => ({ success: (t) => avisos.push(t), error: (t) => avisos.push(t) }),
       navigateTo: (p) => idas.push(p),
     },
     pecas: { AppTrocarSenha: 'components/AppTrocarSenha.vue' },
@@ -72,6 +72,15 @@ async function principal() {
     assert.equal(tela.tem('[data-conta-botao]'), false, 'saiu: sem botão')
     tela.desmontar()
   }
+  // O servidor fora do ar no Sair: avisa e continua dentro, sem ir para a tela Entrar.
+  {
+    const { tela, avisos, idas } = await topo(harry, { sairFalha: true })
+    await tela.clicar('[data-conta-botao]')
+    await tela.clicar('[data-conta-sair]')
+    assert.deepEqual([avisos, idas], [['Não consegui sair. Tente de novo.'], []])
+    assert.equal(tela.tem('[data-conta-botao]'), true)
+    tela.desmontar()
+  }
   // Só o nome, nunca o e-mail: nem sem nome, nem sem e-mail.
   for (const [user, esperado] of [[{ ...harry, name: null }, '——user'], [{ ...harry, name: '  ' }, '——user'], [{ ...harry, name: 'álvaro', email: null, role: 'admin' }, 'Áálvaroadmin']]) {
     const { tela } = await topo(user)
@@ -118,6 +127,7 @@ async function principal() {
   // Cada erro do servidor embaixo do campo dele; a janela fica aberta e o digitado também.
   for (const [detail, status, esperado] of [
     [{ code: 'senha_atual_errada', mensagem: 'Senha atual errada.' }, 422, { atual: 'Senha atual errada.' }],
+    [{ code: 'sem_senha', mensagem: 'Você ainda não tem senha. Peça uma a um administrador.' }, 422, { atual: 'Você ainda não tem senha. Peça uma a um administrador.' }],
     [{ code: 'rate_limited', retry_after: 900 }, 429, { atual: 'Muitas tentativas. Tente de novo em 15 minutos.' }],
     [{ code: 'senha_4_digitos', mensagem: 'A senha tem 4 números.' }, 422, { nova: 'A senha tem 4 números.' }],
     [{ code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' }, 422, { nova: 'Senha fácil demais. Escolha outra.' }],

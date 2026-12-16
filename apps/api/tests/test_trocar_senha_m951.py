@@ -171,9 +171,36 @@ async def test_quem_nao_tem_senha_nao_poe_uma_por_aqui(client, db):
     assert await logar(client, "fulano") == 200
     u.password_hash = None
     await db.commit()
-    assert await trocar(client, HOJE, "4827") == ERRADA
+    for _ in range(6):  # não é erro de senha: não bloqueia nem trava
+        assert await trocar(client, HOJE, "4827") == (
+            422,
+            {
+                "code": "sem_senha",
+                "mensagem": "Você ainda não tem senha. Peça uma a um administrador.",
+            },
+        )
     await db.refresh(u)
     assert u.password_hash is None
+    assert (await trava_de(db, u)).erros_em == []
+
+
+async def test_sao_20_tentativas_por_dia(client, db, relogio):
+    """Num computador deixado aberto, ninguém descobre a senha tentando o dia todo. Nem a certa passa
+    da 20ª; a senha nova do administrador solta."""
+    chefe = await pessoa(db, "chefe", role=UserRole.ADMIN)
+    u = await pessoa(db, "fulano")
+    assert await logar(client, "fulano") == 200
+    for _ in range(4):
+        saidas = [(await trocar(client, "errada", "4827"))[0] for _ in range(5)]
+        assert saidas == [422] * 4 + [429]
+        relogio.andar(minutes=16)
+    s, d = await trocar(client, HOJE, "4827")
+    assert (s, d["code"]) == (429, "rate_limited") and d["retry_after"] > 20 * 3600
+    async with outro_navegador() as adm:
+        assert await logar(adm, chefe.name) == 200
+        r = await adm.post(f"/api/users/{u.id}/password", json={"password": "4827"})
+        assert r.status_code == 204, r.text
+    assert await trocar(client, "4827", "7392") == (204, None)
 
 
 async def test_a_senha_nao_vai_para_o_log_nem_para_o_historico(client, db):

@@ -268,9 +268,10 @@ const settingPassword = ref(false)
 const passwordMsg = ref<string | null>(null)
 const canSetPassword = computed(() => !isAdminUser.value || isSelf.value)
 const senhaLonga = computed(() => isSelf.value && !!auth.user?.senha_longa)
-async function setPassword() {
+// Devolve se gravou: o Salvar da janela também grava a senha digitada (antes fechava e a jogava fora).
+async function setPassword(): Promise<boolean> {
   passwordMsg.value = faltaNaSenha(newPassword.value, senhaLonga.value) || null
-  if (passwordMsg.value) return
+  if (passwordMsg.value) return false
   settingPassword.value = true
   try {
     await api(`/api/users/${props.userId}/password`, { method: 'POST', body: { password: newPassword.value } })
@@ -278,8 +279,10 @@ async function setPassword() {
     passwordMsg.value = 'Senha definida.'
     if (user.value) user.value.has_password = true
     emit('mudou')
+    return true
   } catch (e: any) {
     passwordMsg.value = erroDaApi(e)
+    return false
   } finally {
     settingPassword.value = false
   }
@@ -335,6 +338,10 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
     erro.value = 'O ID do Threema tem 8 letras/números (ex.: ABCD1234): confira.'
     return
   }
+  if (u.email && !form.email.trim()) {
+    erro.value = 'O e-mail não pode ficar vazio: escreva de novo ou feche sem salvar.'
+    return
+  }
   salvando.value = true
   try {
     if (!jaConfirmado) {
@@ -354,6 +361,10 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
         const perde = resumoDasMudancas(mudou.perde, RESOURCE_LABELS)
         if (perde && !confirm(`${u.name || u.email} deixa de ter: ${perde}.\n\nSalvar assim mesmo?`)) return
       }
+    }
+    if (newPassword.value && !(await setPassword())) {
+      erro.value = `Nada foi salvo. Senha de acesso: ${passwordMsg.value}`
+      return
     }
     const body: Record<string, any> = {}
     for (const k of ['name', 'tuta', 'upseller', 'bling_login', 'adspower', 'duoke', 'threema'] as const) body[k] = form[k] || null
@@ -450,7 +461,7 @@ const LOGINS = [
           </p>
           <template v-else>
             <p class="text-xs text-muted-foreground">
-              A pessoa abre as telas dos grupos marcados (a soma deles). As telas de cada grupo ficam em Cadastros › Usuários grupos.
+              A pessoa abre as telas dos grupos marcados (a soma deles). As telas de cada grupo ficam em Cadastros › Usuários › Grupos.
             </p>
             <p v-if="!gravados.length" class="rounded border bg-muted/40 px-3 py-2 text-xs" data-grupos-sem>
               <template v-if="telasDeAntes">
@@ -459,7 +470,7 @@ const LOGINS = [
               </template>
               <template v-else>Ainda sem grupo: hoje não abre nenhuma tela. Marque os grupos dela.</template>
             </p>
-            <p v-if="!grupos.length" class="text-xs text-muted-foreground">Nenhum grupo cadastrado ainda (Cadastros › Usuários grupos).</p>
+            <p v-if="!grupos.length" class="text-xs text-muted-foreground">Nenhum grupo cadastrado ainda (Cadastros › Usuários › Grupos).</p>
             <div v-else class="grid gap-1.5 sm:grid-cols-2">
               <label
                 v-for="g in grupos"
@@ -490,7 +501,7 @@ const LOGINS = [
         <section class="space-y-2" data-secao="dados">
           <h3 class="text-sm font-semibold">Dados</h3>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label class="text-xs">Nome<input v-model="form.name" type="text" autocomplete="off" :class="CAMPO" /></label>
+            <label class="text-xs">Nome<input v-model="form.name" type="text" maxlength="255" autocomplete="off" :class="CAMPO" /></label>
             <!-- O e-mail é a identidade (entra com ele): o de OUTRO administrador só ele mesmo troca
                  (o servidor recusa, cannot_edit_admin_email, como a senha). -->
             <label class="text-xs">E-mail<input v-model="form.email" type="email" autocomplete="off" :class="CAMPO" :disabled="isAdminUser && !isSelf" :title="isAdminUser && !isSelf ? 'Só o próprio administrador troca o e-mail dele.' : undefined" /></label>
@@ -542,7 +553,7 @@ const LOGINS = [
         <section class="space-y-2" data-secao="estoque">
           <h3 class="text-sm font-semibold">Estoque</h3>
           <div>
-            <p class="text-xs">Tags de estoque</p>
+            <p class="text-xs">Tags de envio</p>
             <div class="mt-1 grid grid-cols-2 gap-1.5 rounded border p-2 sm:grid-cols-4">
               <label v-for="opt in TAGS_DE_ESTOQUE" :key="opt.slug" class="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 text-sm hover:bg-muted/50">
                 <input type="checkbox" class="size-4 accent-primary" :checked="form.stock_tags.includes(opt.slug)" @change="toggleStockTag(opt.slug)" />
@@ -561,7 +572,7 @@ const LOGINS = [
                 :key="opt.slug"
                 class="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-sm"
                 :class="form.stock_tags.includes(opt.slug) ? 'cursor-pointer hover:bg-muted/50' : 'cursor-not-allowed opacity-40'"
-                :title="form.stock_tags.includes(opt.slug) ? '' : 'Marque primeiro em Tags de estoque'"
+                :title="form.stock_tags.includes(opt.slug) ? '' : 'Marque primeiro em Tags de envio'"
               >
                 <input type="checkbox" class="size-4 accent-primary" :checked="form.video_trava_tags.includes(opt.slug)" :disabled="!form.stock_tags.includes(opt.slug)" @change="toggleVideoTravaTag(opt.slug)" />
                 <span>{{ opt.label }}</span>

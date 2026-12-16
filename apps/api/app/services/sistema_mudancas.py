@@ -250,8 +250,8 @@ _SENSIVEIS = re.compile(
     r"(?:services|routers)/sistema_mudancas[^/]*|models/sistema_mudanca"
     r"|services/claude_tarefas|(?:routers|models)/claude_conector"
     # quem entra: login, sessão, usuários, papéis, ERP, limites, robô de verificação
-    r"|routers/(?:auth|oauth|users|dev|erp_gate)|models/(?:user|auth_code|enums|__init__)"
-    r"|services/(?:erp_acesso|bootstrap|rate_limit|turnstile)"
+    r"|routers/(?:auth|oauth|users|dev|erp_gate)|models/(?:user|auth_code|senha_trava|enums|__init__)"
+    r"|services/(?:erp_acesso|bootstrap|rate_limit|turnstile|senha_trava|nome_usuario)"
     r"|services/(?:atendimento|app_uranyx)/acesso|deps|security"
     # o que fica registrado (Histórico) e a montagem do app
     r"|routers/historico|models/historico|historico|config|main|db|__init__"

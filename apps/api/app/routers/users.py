@@ -519,6 +519,7 @@ async def set_user_password(
 
     await senha_trava.por_senha(session, u, body.password)
     await session.commit()
+    await senha_trava.zerar_limites(u.id)
     logger.info("user_password_set", id=str(u.id), by=str(admin.id))
     return None
 

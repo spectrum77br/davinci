@@ -105,7 +105,7 @@ class UserCreate(BaseModel):
     # Opcional desde a M-950: a pessoa entra pelo nome, que é obrigatório e não repete
     # (services/nome_usuario, conferido no router).
     email: EmailStr | None = None
-    name: str | None = None
+    name: str | None = Field(default=None, max_length=255)
     # Senha inicial opcional. Se omitida, o usuário entra por OTP até um
     # admin definir uma senha. A regra dos 4 números (services/senha_trava) é
     # conferida no router.
@@ -134,7 +134,7 @@ class PasswordSet(BaseModel):
 
 
 class UserPatch(BaseModel):
-    name: str | None = None
+    name: str | None = Field(default=None, max_length=255)
     email: EmailStr | None = None
     tuta: str | None = None
     upseller: str | None = None

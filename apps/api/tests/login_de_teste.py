@@ -42,6 +42,13 @@ class RedisDeMentira:
         self.fim[k] = self.agora() + s
         return 1
 
+    async def delete(self, *chaves):
+        tinha = [k for k in chaves if self._vivo(k) is not None]
+        for k in tinha:
+            self.dados.pop(k)
+            self.fim.pop(k, None)
+        return len(tinha)
+
     async def ttl(self, k):
         if self._vivo(k) is None:
             return -2

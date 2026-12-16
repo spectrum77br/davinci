@@ -85,6 +85,33 @@ async function principal() {
     assert.match(tela.texto(), /Senha fácil demais\. Escolha outra\./)
     tela.desmontar()
   }
+  // O Salvar da janela também grava a senha digitada (antes fechava e a jogava fora).
+  {
+    const { tela, chamadas, senhas } = await editar(pessoa())
+    await tela.digitar('[data-campo=senha]', '48')
+    await tela.enviar('form')
+    assert.match(tela.texto(), /Nada foi salvo\. Senha de acesso: A senha tem 4 números\./)
+    assert.deepEqual([senhas().length, chamadas.filter((c) => c.metodo === 'PATCH').length], [0, 0], 'incompleta: nada é gravado')
+    await tela.digitar('[data-campo=senha]', '4827')
+    await tela.enviar('form')
+    assert.deepEqual(chamadas.filter((c) => c.metodo !== 'GET').map((c) => c.metodo + ' ' + c.url), ['POST /api/users/u1/password', 'PATCH /api/users/u1'])
+    assert.deepEqual(senhas()[0].body, { password: '4827' })
+    tela.desmontar()
+  }
+  {
+    const { tela, chamadas } = await editar(pessoa(), { responder: () => { throw recusa({ code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' }) } })
+    await tela.digitar('[data-campo=senha]', '1234')
+    await tela.enviar('form')
+    assert.match(tela.texto(), /Nada foi salvo\. Senha de acesso: Senha fácil demais\. Escolha outra\./)
+    assert.equal(chamadas.filter((c) => c.metodo === 'PATCH').length, 0)
+    // O e-mail apagado: uma frase, e não o erro técnico do servidor.
+    await tela.digitar('[data-campo=senha]', '')
+    await tela.digitar('input[type=email]', '')
+    await tela.enviar('form')
+    assert.match(tela.texto(), /O e-mail não pode ficar vazio/)
+    assert.equal(chamadas.filter((c) => c.metodo === 'PATCH').length, 0)
+    tela.desmontar()
+  }
   // Outro administrador: sem campo, como antes. O próprio: com campo.
   {
     const outro = await editar(pessoa({ role: 'admin' }))

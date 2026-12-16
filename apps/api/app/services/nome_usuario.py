@@ -45,11 +45,14 @@ async def achar(session: AsyncSession, digitado: str, *, aceita_email: bool) -> 
     return await session.scalar(select(User).where(_mesmo(nome)))
 
 
-def _repetido() -> HTTPException:
-    return HTTPException(
-        409,
-        detail={"code": "nome_repetido", "mensagem": "Já existe um usuário com este nome."},
+def _repetido(*, desabilitado: bool = False) -> HTTPException:
+    # A lista de Usuários não traz os desabilitados: sem dizer, o nome parece livre.
+    frase = (
+        "Este nome é de um usuário desabilitado. Use outro."
+        if desabilitado
+        else "Já existe um usuário com este nome."
     )
+    return HTTPException(409, detail={"code": "nome_repetido", "mensagem": frase})
 
 
 async def conferir(session: AsyncSession, nome: str | None, *, menos: UUID | None = None) -> str:
@@ -59,11 +62,11 @@ async def conferir(session: AsyncSession, nome: str | None, *, menos: UUID | Non
         raise HTTPException(
             422, detail={"code": "nome_obrigatorio", "mensagem": "Preencha o nome."}
         )
-    busca = select(User.id).where(_mesmo(limpo))
+    busca = select(User.disabled_at.is_not(None)).where(_mesmo(limpo))
     if menos is not None:
         busca = busca.where(User.id != menos)
-    if await session.scalar(busca.limit(1)) is not None:
-        raise _repetido()
+    if (desabilitado := await session.scalar(busca.limit(1))) is not None:
+        raise _repetido(desabilitado=desabilitado)
     return limpo
 
 

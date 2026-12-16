@@ -260,7 +260,6 @@ async def test_senha_nova_do_administrador_destrava_e_zera_tudo(client, db, redi
     _sem_limite_por_hora(redis)
     await errar(client, u, 5)
     assert (await trava_de(db, u)).travado_em is not None
-    _sem_limite_por_hora(redis)
 
     assert (await entrar(client, chefe.email, HOJE)).status_code == 200
     r = await client.post(f"/api/users/{u.id}/password", json={"password": "4827"})
@@ -268,6 +267,35 @@ async def test_senha_nova_do_administrador_destrava_e_zera_tudo(client, db, redi
     t = await trava_de(db, u)
     assert (t.travado_em, t.bloqueado_ate, t.erros_seguidos, t.erros_em) == (None, None, 0, [])
     assert (await entrar(client, u.email, "4827")).status_code == 200
+
+
+async def test_senha_nova_zera_tambem_o_limite_por_hora(client, db, redis, relogio, monkeypatch):
+    """8 erros na mesma hora: a senha que o administrador acabou de pôr entra na hora, e o limite
+    das outras pessoas fica como estava."""
+    chefe = await pessoa(db, "chefe", role=UserRole.ADMIN)
+    u, outra = await pessoa(db, "fulano"), await pessoa(db, "beltrana")
+    for quem in (u, outra):
+        await errar(client, quem, 5)
+    relogio.andar(minutes=16)
+    for quem in (u, outra):
+        await errar(client, quem, 3)
+        assert (await entrar(client, quem.email, HOJE)).status_code == 429
+
+    assert (await entrar(client, chefe.email, HOJE)).status_code == 200
+    r = await client.post(f"/api/users/{u.id}/password", json={"password": "4827"})
+    assert r.status_code == 204, r.text
+    assert (await entrar(client, u.email, "4827")).status_code == 200
+    assert (await entrar(client, outra.email, HOJE)).status_code == 429
+
+    # O Redis que falha na hora de zerar não desfaz a senha nova.
+    async def fora(*_):
+        raise ConnectionError
+
+    assert (await entrar(client, chefe.email, HOJE)).status_code == 200
+    monkeypatch.setattr(redis, "delete", fora)
+    r = await client.post(f"/api/users/{u.id}/password", json={"password": "7392"})
+    assert r.status_code == 204, r.text
+    assert (await entrar(client, u.email, "7392")).status_code == 200
 
 
 @pytest.mark.parametrize("antes", [0, 1])
@@ -320,7 +348,6 @@ async def test_o_codigo_por_email_do_administrador_ignora_a_trava(client, db, re
     # … e a senha nova posta por ele mesmo, sim.
     r = await client.post(f"/api/users/{chefe.id}/password", json={"password": "4827"})
     assert r.status_code == 204, r.text
-    _sem_limite_por_hora(redis)
     assert (await entrar(client, chefe.email, "4827")).status_code == 200
 
 

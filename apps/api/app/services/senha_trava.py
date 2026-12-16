@@ -6,13 +6,15 @@ a trava, POR PESSOA (o id do usuário: entrar pelo nome ou pelo e-mail conta jun
 - 5 erros seguidos: 15 minutos sem entrar, nem com a senha certa;
 - 10 erros em 24 horas: travado até um administrador pôr senha nova, com aviso no sino de todos os
   administradores;
-- acertar zera os erros seguidos; senha nova (do administrador ou da própria pessoa) zera tudo.
+- acertar zera os erros seguidos; senha nova (do administrador ou da própria pessoa) zera tudo,
+  inclusive o limite por hora (`zerar_limites`, depois do commit).
 
 A trava é SÓ da senha. O código por e-mail (/api/auth/request e /verify) não passa por aqui: é a
 saída do administrador travado, porque um administrador não põe senha em outro.
 
-Nome que não existe responde igual ao que existe (mesmos 5 e 10, contados no Redis pelo nome
-digitado): sem isso, errar 5 vezes diria quais nomes existem.
+Nome que não existe conta pelo nome digitado, no Redis, com os mesmos 5 e 10: errar 5 vezes seguidas
+não diz se o nome existe. Não é segredo total: a contagem do Redis vence em 24 horas e a do banco
+não, e muitas tentativas no mesmo instante também respondem diferente.
 
 A senha de antes (8 letras ou mais) continua entrando até alguém trocar: a regra dos 4 números só
 vale para senha NOVA. A do administrador pode continuar longa: `senha_longa_do_administrador`.
@@ -24,6 +26,7 @@ import hashlib
 import re
 from datetime import UTC, datetime, timedelta
 from math import ceil
+from uuid import UUID
 
 import structlog
 from fastapi import HTTPException, status
@@ -42,6 +45,9 @@ ERROS_SEGUIDOS = 5
 BLOQUEIO = timedelta(minutes=15)
 ERROS_NO_DIA = 10
 JANELA = timedelta(hours=24)
+# No Trocar senha quem está travado pode tentar (é a saída dele), mas não sem fim: com 4 números, um
+# computador deixado aberto daria 480 tentativas por dia.
+TROCAS_NO_DIA = 20
 
 # [0-9], e não \d: o \d do Python aceita algarismo de outros alfabetos.
 _QUATRO_NUMEROS = re.compile(r"[0-9]{4}")
@@ -89,6 +95,26 @@ async def por_senha(session: AsyncSession, user: User, senha: str) -> None:
     trava = await segurar(session, user)
     user.password_hash = hash_password(senha)
     destravar(trava)
+
+
+def chave_por_hora(user_id: UUID) -> str:
+    """O limite por hora da tela Entrar, por pessoa (Redis)."""
+    return f"login:rl:pessoa:{user_id}"
+
+
+def chave_das_trocas(user_id: UUID) -> str:
+    return f"senha:rl:trocar:{user_id}"
+
+
+async def zerar_limites(user_id: UUID) -> None:
+    """Depois do commit da senha nova: sem isto, quem errou 8 vezes na hora continuava de fora com a
+    senha que o administrador acabou de pôr. O Redis fora do ar não desfaz a troca."""
+    from app.redis_client import redis
+
+    try:
+        await redis.delete(chave_por_hora(user_id), chave_das_trocas(user_id))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("senha_limites_nao_zerados", user_id=str(user_id), erro=type(e).__name__)
 
 
 # ---------------------------------------------------------------- a trava da pessoa

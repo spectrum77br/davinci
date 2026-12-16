@@ -294,9 +294,9 @@ async def verify_otp(
     )
 
 
-async def _limite_por_hora(chave: str, limite: int) -> None:
+async def _limite_por_hora(chave: str, limite: int, *, horas: int = 1) -> None:
     try:
-        await sliding_window_check(key=chave, limit=limite, window_seconds=3600)
+        await sliding_window_check(key=chave, limit=limite, window_seconds=3600 * horas)
     except RateLimitError as e:
         raise senha_trava.muitas_tentativas(e.retry_after) from None
 
@@ -341,7 +341,7 @@ async def login_password(
 
     trava = await senha_trava.segurar(session, user)
     senha_trava.barrar(trava)
-    await _limite_por_hora(f"login:rl:pessoa:{user.id}", _settings.login_rate_per_pessoa)
+    await _limite_por_hora(senha_trava.chave_por_hora(user.id), _settings.login_rate_per_pessoa)
 
     if user.password_hash is None:
         dummy_verify()
@@ -395,7 +395,16 @@ async def trocar_senha(
 ) -> None:
     """A pessoa troca a própria senha (M-951). A regra da nova e a contagem dos erros da atual são
     as de services/senha_trava. Quem foi travado e tem a sessão aberta se destrava por aqui; os 15
-    minutos valem. Nenhuma sessão cai."""
+    minutos valem, e são 20 tentativas por dia. Nenhuma sessão cai."""
+    if user.password_hash is None:
+        # Entrou pelo código do e-mail e nunca teve senha: não é erro de senha, não conta.
+        raise HTTPException(
+            422,
+            detail={
+                "code": "sem_senha",
+                "mensagem": "Você ainda não tem senha. Peça uma a um administrador.",
+            },
+        )
     senha_trava.conferir_senha_nova(body.senha_nova, longa=senha_trava.senha_longa(user))
     if body.senha_nova == body.senha_atual:
         raise HTTPException(
@@ -404,6 +413,9 @@ async def trocar_senha(
 
     trava = await senha_trava.segurar(session, user)
     senha_trava.barrar(trava, olhar_travado=False)
+    await _limite_por_hora(
+        senha_trava.chave_das_trocas(user.id), senha_trava.TROCAS_NO_DIA, horas=24
+    )
     if user.password_hash is None or not verify_password(body.senha_atual, user.password_hash):
         await senha_trava.errou(session, trava, user)
         senha_trava.barrar(trava, olhar_travado=False)
@@ -412,6 +424,7 @@ async def trocar_senha(
         )
     await senha_trava.por_senha(session, user, body.senha_nova)
     await session.commit()
+    await senha_trava.zerar_limites(user.id)
     logger.info("senha_trocada", user_id=str(user.id))
 
 

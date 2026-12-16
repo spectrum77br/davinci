@@ -820,6 +820,10 @@ def test_arquivos_sensiveis_le_o_proprio_diff():
         "apps/api/app/services/erp_acesso.py",
         "apps/api/app/services/bootstrap.py",
         "apps/api/app/services/rate_limit.py",
+        # M-948/M-950: a trava da senha e o nome de entrar
+        "apps/api/app/services/senha_trava.py",
+        "apps/api/app/services/nome_usuario.py",
+        "apps/api/app/models/senha_trava.py",
         "apps/api/app/services/turnstile.py",
         "apps/api/app/services/atendimento/acesso.py",
         "apps/api/app/services/app_uranyx/acesso.py",

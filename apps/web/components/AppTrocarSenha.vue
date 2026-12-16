@@ -35,7 +35,7 @@ function naoBate() {
 }
 
 const CAMPO_DO_ERRO: Record<string, Campo> = {
-  senha_atual_errada: 'atual', rate_limited: 'atual', senha_4_digitos: 'nova', senha_curta: 'nova', senha_obvia: 'nova', senha_igual: 'nova',
+  senha_atual_errada: 'atual', sem_senha: 'atual', rate_limited: 'atual', senha_4_digitos: 'nova', senha_curta: 'nova', senha_obvia: 'nova', senha_igual: 'nova',
 }
 
 async function salvar() {

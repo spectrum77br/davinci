@@ -6,6 +6,7 @@ O login é de verdade (cookie, banco, bcrypt). O Redis é de mentira."""
 import asyncio
 import importlib.util
 import unicodedata
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -230,6 +231,30 @@ async def test_nome_repetido_e_recusado(client, db, chefe):
     for nome in ("Fulano", "fulano"):
         r = await client.patch(f"/api/users/{alvo.id}", json={"name": nome})
         assert (r.status_code, r.json()["name"]) == (200, nome)
+
+
+async def test_nome_de_quem_esta_desabilitado_diz_isso(client, db, chefe):
+    """A lista de Usuários não mostra os desabilitados: a frase diz por que o nome não serve."""
+    u = await pessoa(db, "cairo")
+    u.status, u.disabled_at = UserStatus.SUSPENDED, datetime.now(UTC)
+    await db.commit()
+    r = await client.post("/api/users", json={"name": " Cairo ", "password": "4827"})
+    assert (r.status_code, r.json()["detail"]) == (
+        409,
+        {
+            "code": "nome_repetido",
+            "mensagem": "Este nome é de um usuário desabilitado. Use outro.",
+        },
+    )
+
+
+async def test_nome_comprido_demais_nao_e_erro_do_servidor(client, db, chefe):
+    u = await pessoa(db, "beltrana")
+    for n, incluir, editar in ((255, 201, 200), (256, 422, 422)):
+        r = await client.post("/api/users", json={"name": "a" * n, "password": "4827"})
+        assert r.status_code == incluir, r.text
+        r = await client.patch(f"/api/users/{u.id}", json={"name": "b" * n})
+        assert r.status_code == editar, r.text
 
 
 async def test_dois_administradores_com_o_mesmo_nome_ao_mesmo_tempo(client, db, chefe, monkeypatch):
