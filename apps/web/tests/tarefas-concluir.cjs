@@ -58,7 +58,7 @@ const selecaoLote = (() => {
 
 const EU = 'u-eu'
 const linha = (id, resp, conclusao) => ({
-  id, responsavel_id: resp, responsavel_name: resp, responsavel_email: null, data_inicio: '2026-11-15',
+  id, responsavel_id: resp, responsavel_name: resp, data_inicio: '2026-11-15',
   data_conclusao: conclusao, tarefa: `tarefa ${id}`, observacao: null, created_by: null,
   created_at: '2026-11-15T12:00:00Z', updated_at: '2026-11-15T12:00:00Z',
 })

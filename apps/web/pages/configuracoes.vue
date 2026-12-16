@@ -259,14 +259,11 @@ onMounted(() => {
 
         <section v-if="active === 'conta'" class="rounded-xl border bg-card p-5 space-y-3">
           <h2 class="font-semibold">Conta</h2>
+          <!-- M-954 (15/12/2026): só o Nome; o e-mail saiu da tela. Sem nome no cadastro, "—". -->
           <div class="grid grid-cols-2 gap-3">
             <div>
               <Label>Nome</Label>
-              <Input :value="auth.user?.name || ''" disabled />
-            </div>
-            <div>
-              <Label>E-mail</Label>
-              <Input :value="auth.user?.email || ''" disabled />
+              <Input :model-value="auth.user?.name?.trim() || '—'" disabled />
             </div>
           </div>
         </section>
