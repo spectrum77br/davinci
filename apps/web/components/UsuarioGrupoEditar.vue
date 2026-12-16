@@ -4,6 +4,9 @@
 //   - a caixinha da aba marca e desmarca a mesma coluna em todas as subabas; com só algumas marcadas, o traço. A
 //     cascata é a de sempre: Excluir liga Editar e Ver; Editar liga Ver; tirar o Ver tira os três;
 //   - a setinha abre e fecha; a aba sem nada marcado começa fechada; a busca abre o que achar;
+//   - 16/12/2026 (Eduardo: "é para colocar do ladinho, igual em pedidos"): as subabas de DENTRO de uma subaba (Cadastros ›
+//     Contas: Celular, E-mail…) não são mais linhas embaixo: ficam num botão ao lado, como o das colunas, que abre um
+//     quadro com o Ver, o Editar e o Excluir de cada uma;
 //   - a subaba só do administrador mostra "—" e "só administrador" e fica fora da conta da aba;
 //   - o que se grava são as chaves de sempre. As que não têm linha aqui (anuncios, reembolso, garantias_cpf…) vão
 //     e voltam como vieram, e quem salva sem mexer não manda nada para o servidor;
@@ -18,7 +21,7 @@ import { ChevronDown, ChevronRight, Loader2, Lock, Save, Search, X } from 'lucid
 import { RESOURCE_LABELS } from '~/composables/useCan'
 import {
   ACOES, ARVORE, TITULO_DA_ACAO, aoMarcar, caixinhasDe, colunasParaGravar, comColuna, contagemDasColunas, dicaDoLayout, erroDaApi,
-  escolhaDaTabela, legendaDoLayout, marcaDa, nomesPelaArvore, notaDa, resumoDaTabela, resumoDasMudancas,
+  escolhaDaTabela, legendaDoLayout, linhasDoQuadro, marcaDa, nomesPelaArvore, notaDa, resumoDaTabela, resumoDasMudancas, resumoDasSubabas,
   type Acao, type ColunasDoGrupo, type Grupo, type Linha, type Matriz, type MudancaDaPessoa, type TabelaDoGrupo,
 } from '~/lib/acessoGrupos'
 import { passaBusca } from '~/lib/importacaoFiltros'
@@ -53,18 +56,8 @@ const original = JSON.stringify(matriz)
 const telasMudaram = computed(() => JSON.stringify(matriz) !== original)
 
 // ── A árvore à vista ──────────────────────────────────────────────────
-/** Começam abertas: a aba com alguma subaba marcada e, dentro dela, a fileira com só uma parte marcada (e a de
- *  Usuários, que não tem caixinha e guarda o Histórico). */
-function abertasNoComeco(): Set<string> {
-  const ids = new Set<string>()
-  for (const aba of ARVORE.flatMap((s) => s.abas)) {
-    if (aba.dentro && marcaDa(matriz, aba, 'view') !== 'nao') ids.add(aba.id)
-    for (const sub of aba.dentro ?? []) {
-      if (sub.dentro && (sub.soAdmin || ACOES.some((a) => marcaDa(matriz, sub, a) === 'parte'))) ids.add(sub.id)
-    }
-  }
-  return ids
-}
+/** Começa aberta a aba com alguma subaba marcada; os quadros das subabas de dentro começam fechados (o botão diz quantas). */
+const abertasNoComeco = () => new Set(ARVORE.flatMap((s) => s.abas).filter((aba) => aba.dentro && marcaDa(matriz, aba, 'view') !== 'nao').map((aba) => aba.id))
 const abertas = ref(abertasNoComeco())
 const buscaTela = ref('')
 const buscando = computed(() => !!buscaTela.value.trim())
@@ -75,8 +68,15 @@ function abrirOuFechar(l: Linha) {
 // A busca olha o caminho inteiro: achar a aba traz as subabas dela, achar a subaba traz a aba.
 const achou = (l: Linha): boolean => passaBusca([l.id], buscaTela.value) || (l.dentro ?? []).some(achou)
 type LinhaNaTela = { l: Linha, nivel: number, tab?: TabelaDoGrupo }
-function aVista(linhas: readonly Linha[], nivel = 0): LinhaNaTela[] {
-  return linhas.filter(achou).flatMap((l) => [{ l, nivel, tab: props.tabelas?.find((t) => t.chave === l.tabela) }, ...(l.dentro && estaAberta(l) ? aVista(l.dentro, nivel + 1) : [])])
+const naTela = (l: Linha, nivel: number): LinhaNaTela => ({ l, nivel, tab: props.tabelas?.find((t) => t.chave === l.tabela) })
+function aVista(abas: readonly Linha[]): LinhaNaTela[] {
+  return abas.filter(achou).flatMap((aba) => [naTela(aba, 0), ...(aba.dentro && estaAberta(aba) ? aba.dentro.filter(achou).map((l) => naTela(l, 1)) : [])])
+}
+// O quadro das subabas, em duas metades lado a lado (a ordem desce a primeira e continua na segunda). Na busca, só as achadas.
+function metadesDoQuadro(l: Linha) {
+  const todas = linhasDoQuadro(l).filter((x) => achou(x.l))
+  const meio = Math.ceil(todas.length / 2)
+  return todas.length > 3 ? [todas.slice(0, meio), todas.slice(meio)] : [todas]
 }
 const secoesNaTela = computed(() => ARVORE.map((s) => ({ secao: s.secao, linhas: aVista(s.abas) })).filter((s) => s.linhas.length))
 
@@ -166,7 +166,9 @@ function fechar() {
   if (!salvando.value) emit('fechar')
 }
 const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm'
-const RECUO = ['pl-2', 'pl-7', 'pl-12']
+const RECUO = ['pl-2', 'pl-7']
+const RECUO_DO_QUADRO = ['', 'pl-4', 'pl-8']
+const BOTAO_AO_LADO = 'inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5'
 </script>
 
 <template>
@@ -178,7 +180,7 @@ const RECUO = ['pl-2', 'pl-7', 'pl-12']
     data-grupo-editar
     @click.self="fechar"
   >
-    <form class="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-lg border bg-background shadow-lg" @submit.prevent="salvar">
+    <form class="flex max-h-[92vh] w-full max-w-4xl flex-col rounded-lg border bg-background shadow-lg" @submit.prevent="salvar">
       <div class="flex items-start justify-between gap-3 border-b px-5 py-4">
         <div class="min-w-0">
           <h2 class="truncate font-semibold">{{ grupo ? grupo.nome : 'Novo grupo' }}</h2>
@@ -208,7 +210,7 @@ const RECUO = ['pl-2', 'pl-7', 'pl-12']
               <tr>
                 <th class="px-2 py-[5px] text-left">Tela</th>
                 <th v-for="a in ACOES" :key="a" class="w-12 px-1 py-[5px] text-center sm:w-16">{{ TITULO_DA_ACAO[a] }}</th>
-                <th class="w-44 px-2 py-[5px] text-left">Colunas das tabelas</th>
+                <th class="w-80 px-2 py-[5px] text-left">Subabas e colunas</th>
               </tr>
             </thead>
             <tbody>
@@ -222,9 +224,9 @@ const RECUO = ['pl-2', 'pl-7', 'pl-12']
                 <template v-for="{ l, nivel, tab } in s.linhas" :key="l.id">
                   <tr class="h-[30px]" :data-linha="l.id" :data-nivel="nivel">
                     <td class="min-w-40 py-0 pr-2 text-left sm:whitespace-nowrap" :class="[RECUO[nivel], nivel ? '' : 'font-semibold']" :title="dica(l)">
-                      <div class="flex flex-wrap items-center gap-x-2" :class="l.dentro ? '' : 'pl-[18px]'">
+                      <div class="flex flex-wrap items-center gap-x-2" :class="l.dentro && !nivel ? '' : 'pl-[18px]'">
                         <button
-                          v-if="l.dentro"
+                          v-if="l.dentro && !nivel"
                           type="button"
                           class="inline-flex items-center gap-1 text-left hover:underline"
                           :aria-expanded="estaAberta(l)"
@@ -250,21 +252,64 @@ const RECUO = ['pl-2', 'pl-7', 'pl-12']
                       />
                       <span v-else class="text-muted-foreground">—</span>
                     </td>
-                    <td class="px-2 py-0 text-left text-[11px]">
-                      <button
-                        v-if="tab"
-                        type="button"
-                        class="inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5"
-                        :class="paraGravar[tab.chave] ? 'border-primary text-primary' : 'border-input hover:bg-muted'"
-                        :disabled="!abreATela(tab)"
-                        :aria-expanded="quadroAberto(tab)"
-                        :title="abreATela(tab) ? 'Escolher as colunas que o grupo vê nesta tela' : 'Ligue o Ver para escolher as colunas'"
-                        :data-colunas-de="tab.chave"
-                        @click="abrirColunas(tab)"
-                      >
-                        <ChevronDown v-if="quadroAberto(tab)" class="size-3 shrink-0" /><ChevronRight v-else class="size-3 shrink-0" />
-                        <span class="truncate">{{ abreATela(tab) ? resumoDaTabela(tab, escolha(tab)) : 'Colunas' }}</span>
-                      </button>
+                    <td class="px-2 py-0.5 text-left text-[11px]">
+                      <div class="flex flex-wrap items-center gap-1">
+                        <span v-if="l.inclui" class="text-muted-foreground" title="As abas de dentro, que abrem todas com esta caixinha" data-inclui>{{ l.inclui }}</span>
+                        <button
+                          v-if="nivel && l.dentro"
+                          type="button"
+                          :class="[BOTAO_AO_LADO, linhasDoQuadro(l).some((x) => x.l.chave && marcaDa(matriz, x.l, 'view') === 'sim') ? 'border-primary text-primary' : 'border-input hover:bg-muted']"
+                          :aria-expanded="estaAberta(l)"
+                          :disabled="buscando"
+                          :title="`Escolher o que o grupo abre dentro de ${l.nome}`"
+                          :data-subabas-de="l.id"
+                          @click="abrirOuFechar(l)"
+                        >
+                          <ChevronDown v-if="estaAberta(l)" class="size-3 shrink-0" /><ChevronRight v-else class="size-3 shrink-0" />
+                          <span class="truncate">{{ resumoDasSubabas(matriz, l) }}</span>
+                        </button>
+                        <button
+                          v-if="tab"
+                          type="button"
+                          :class="[BOTAO_AO_LADO, paraGravar[tab.chave] ? 'border-primary text-primary' : 'border-input hover:bg-muted']"
+                          :disabled="!abreATela(tab)"
+                          :aria-expanded="quadroAberto(tab)"
+                          :title="abreATela(tab) ? 'Escolher as colunas que o grupo vê nesta tela' : 'Ligue o Ver para escolher as colunas'"
+                          :data-colunas-de="tab.chave"
+                          @click="abrirColunas(tab)"
+                        >
+                          <ChevronDown v-if="quadroAberto(tab)" class="size-3 shrink-0" /><ChevronRight v-else class="size-3 shrink-0" />
+                          <span class="truncate">{{ abreATela(tab) ? resumoDaTabela(tab, escolha(tab)) : 'Colunas' }}</span>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  <!-- As subabas de dentro: o quadro que o botão ao lado abre, cada uma com as caixinhas dela. -->
+                  <tr v-if="nivel && l.dentro && estaAberta(l)" :data-subabas-quadro="l.id">
+                    <td :colspan="ACOES.length + 2" class="bg-muted/20 px-3 py-2 text-left">
+                      <div class="grid grid-cols-1 gap-x-8 rounded-md border bg-background p-2 text-xs" :class="metadesDoQuadro(l).length > 1 ? 'sm:grid-cols-2' : 'sm:max-w-md'">
+                        <div v-for="(metade, i) in metadesDoQuadro(l)" :key="i">
+                          <div class="h-5 grid-cols-[minmax(0,1fr)_repeat(3,3rem)] items-center border-b text-[11px] font-semibold" :class="i ? 'hidden sm:grid' : 'grid'">
+                            <span class="truncate">{{ i ? '' : l.nome }}</span>
+                            <span v-for="a in ACOES" :key="a" class="text-center">{{ TITULO_DA_ACAO[a] }}</span>
+                          </div>
+                          <div v-for="x in metade" :key="x.l.id" class="grid min-h-6 grid-cols-[minmax(0,1fr)_repeat(3,3rem)] items-center rounded py-0.5 hover:bg-muted/50" :data-linha="x.l.id" :data-nivel="x.nivel + 2" :title="dica(x.l)">
+                            <span class="min-w-0 leading-tight" :class="[RECUO_DO_QUADRO[x.nivel], x.l.dentro ? 'font-medium' : '']">{{ x.l.nome }}<span v-if="x.l.inclui" class="ml-1.5 text-[11px] text-muted-foreground" data-inclui>{{ x.l.inclui }}</span><span v-if="notaDa(matriz, x.l)" class="ml-1.5 text-[11px] font-normal text-muted-foreground" data-nota>{{ notaDa(matriz, x.l) }}</span></span>
+                            <span v-for="a in ACOES" :key="a" class="text-center" :data-acao-da-linha="a">
+                              <input
+                                v-if="caixinhasDe(x.l, a).length"
+                                type="checkbox"
+                                class="size-4 accent-primary align-middle"
+                                :checked="marcaDa(matriz, x.l, a) === 'sim'"
+                                :indeterminate.prop="marcaDa(matriz, x.l, a) === 'parte'"
+                                :aria-label="`${TITULO_DA_ACAO[a]}: ${x.l.id}`"
+                                @change="marcar(x.l, a, ($event.target as HTMLInputElement).checked)"
+                              />
+                              <span v-else class="text-muted-foreground">—</span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
                     </td>
                   </tr>
                   <tr v-if="tab && quadroAberto(tab)" :data-colunas-quadro="tab.chave">

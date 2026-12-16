@@ -79,10 +79,14 @@ export type Linha = {
   abreCom?: { por?: Resource, nota: string }
   /** A tabela com colunas que o grupo pode desligar (TabelaDoGrupo.chave). */
   tabela?: string
+  /** As abas da última fileira desta subaba, que abrem todas com a mesma caixinha: em cinza, ao lado do nome. */
+  inclui?: string
   dentro?: Linha[]
 }
 type Sem<T> = Omit<T, 'id' | 'dentro'> & { dentro?: Sem<Linha>[] }
 const GERENTE = 'Gerente'
+/** Vendas e Compras: a fileira de cima é a dos departamentos, e a permissão é a mesma nos três. Por isso, uma linha só. */
+const DEPARTAMENTOS = 'Celular, Eletro, Mala'
 /** Monta a aba: o caminho de cada linha, o Gerente na frente (quando a tela tem) e o resto em A–Z. */
 function linha(l: Sem<Linha>, pai = ''): Linha {
   const { dentro, ...resto } = l
@@ -103,11 +107,15 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
       { nome: 'Produtos', chave: 'estoque_produtos', tabela: 'estoque_produtos' },
     ] },
     { nome: 'Marketing', dentro: [
-      adm(GERENTE), ...com('marketing_criativos', 'Criativos', 'Desempenho', 'Roteiros'),
+      adm(GERENTE), ...com('marketing_criativos', 'Criativos', 'Desempenho'),
+      { nome: 'Roteiros', chave: 'marketing_criativos', inclui: 'Roteiros, Personagens, Pedidos' },
       { nome: 'Lives', chave: 'marketing_lives', abreCom: { por: 'marketing_criativos', nota: 'abre com Criativos' } },
     ] },
     // "Ads" é a Conferência de antes da M-914. A Comissão (dentro do Faturamento) é só do administrador.
-    { nome: 'Vendas', dentro: [adm(GERENTE), ...com('marketing', 'Ads'), ...com('tabela_precos', 'Contas', 'Vendas'), ...com('faturamento', 'Faturamento')] },
+    { nome: 'Vendas', dentro: [
+      adm(GERENTE), ...com('faturamento', 'Faturamento'),
+      { nome: DEPARTAMENTOS, dentro: [{ nome: 'Ads', chave: 'marketing', inclui: 'Resumo, Horário, Conferência' }, ...com('tabela_precos', 'Contas', 'Vendas')] },
+    ] },
     { nome: 'Pedidos', dentro: [
       adm(GERENTE), adm('Reembolsos'), ...com('devolucoes', 'Devolução'), ...com('logistica', 'Logística'), ...com('erp_pedidos', 'Manutenção'),
       { nome: 'Pedidos', chave: 'erp_pedidos', tabela: 'pedidos', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
@@ -122,13 +130,15 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
   ['Financeiro', [
     adm('Valuation'),
     { nome: 'Contas', dentro: [adm(GERENTE), adm('Pagar'), adm('Receber'), ...com('financeiro_consorcio', 'Consórcio')] },
-    { nome: 'Conciliação', dentro: [adm(GERENTE), ...com('conciliacao', 'Extrato do dia', 'Pedidos', 'Resumo'), ...com('margem', 'Margem')] },
+    { nome: 'Conciliação', dentro: [adm(GERENTE), ...com('conciliacao', 'Extrato do dia', 'Pedidos', 'Resumo'), { nome: 'Margem', chave: 'margem', inclui: 'Pendentes (30d), Buscar pedido' }] },
     adm('Celulares'), // a regra é própria, do dono (celulares/acesso.py): nenhum grupo a abre
   ]],
   ['Suprimentos', [
     { nome: 'Compras', dentro: [
-      adm(GERENTE), ...com('importacao', 'Compras', 'Cotação', 'Frete', 'Lote', 'Resumo'),
-      { nome: 'Certificações', chave: 'financeiro_suprimentos', precisa: 'importacao' },
+      adm(GERENTE), ...com('importacao', 'Lote'),
+      { nome: DEPARTAMENTOS, dentro: [
+        ...com('importacao', 'Compras', 'Cotação', 'Frete', 'Resumo'), { nome: 'Certificações', chave: 'financeiro_suprimentos', precisa: 'importacao' },
+      ] },
     ] },
   ]],
   ['Cadastro', [
@@ -136,20 +146,23 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
     { nome: 'Cadastros', dentro: [
       adm('Banco'), adm('Threema'),
       { nome: 'Cadastros', dentro: [
-        { nome: 'Atendimento', abreCom: { nota: 'abre com o Atendimento' } }, adm('Financeiro'),
-        ...com('cadastro_produtos', 'Conciliação', 'Estoque', 'Pedidos', 'Venda'),
+        { nome: 'Atendimento', inclui: 'Contas', abreCom: { nota: 'abre com o Atendimento' } }, { nome: 'Financeiro', soAdmin: true, inclui: 'Cliente, Fornecedor' },
+        { nome: 'Conciliação', chave: 'cadastro_produtos', inclui: 'Centro de custo' },
+        { nome: 'Estoque', chave: 'cadastro_produtos', inclui: 'Categoria, Composição, Condições, Cor, Modelo, Tag de envio' },
+        { nome: 'Pedidos', chave: 'cadastro_produtos', inclui: 'Serviços, Situação, Transições' },
+        { nome: 'Venda', chave: 'cadastro_produtos', inclui: 'Categoria' },
         ...com('redes_sociais', 'Marketing › Marcas x redes sociais', 'Marketing › Redes sociais'), ...com('marcas', 'Marketing › Marcas x sites'),
       ] },
       ...com('emissao_servico', 'Contabilidade'),
       { nome: 'Contas', tabela: 'contas', dentro: [...com('lojas_info', 'Contas', 'Plataforma'), ...com('cadastro', 'Celular', 'E-mail', 'Servidor')] },
       ...com('empresa', 'Empresas'), ...com('imobilizado', 'Imobilizado'),
-      { nome: 'Integrações', dentro: [...com('integracoes', 'Integrações'), ...com('sincronizacoes', 'Sincronizações'), ...com('alertas', 'Alertas')] },
+      { nome: 'Integrações', dentro: [{ nome: 'Integrações', chave: 'integracoes', inclui: 'Integrações, Automações' }, ...com('sincronizacoes', 'Sincronizações'), ...com('alertas', 'Alertas')] },
       ...com('marketing_criativos', 'Legendas'),
       // M-966: o Histórico mostra o que todos fizeram. Por isso fica à parte: marcar a aba inteira não o dá.
-      { nome: 'Usuários', soAdmin: true, dentro: [{ nome: 'Histórico', chave: 'usuarios_historico', soVer: true, aParte: true }] },
+      { nome: 'Usuários', soAdmin: true, dentro: [adm('Grupos'), adm('Tarefas'), adm('Usuários'), { nome: 'Histórico', chave: 'usuarios_historico', soVer: true, aParte: true }] },
     ] },
     { nome: 'Faturador', dentro: [
-      { nome: 'Faturador', chave: 'nf_faturador', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
+      { nome: 'Faturador', chave: 'nf_faturador', inclui: 'Faturador, Etiqueta, Impressão', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
       ...com('nf_faturamento', 'Faturamento NF'),
     ] },
   ]],
@@ -193,6 +206,21 @@ export function aoMarcar(matriz: MatrizLida, l: Linha, acao: Acao, ligar: boolea
     }
   }
   return muda
+}
+
+/** As subabas de dentro de uma subaba (Cadastros › Contas: Celular, E-mail…) ficam num quadro que o botão ao lado
+ *  abre, como as colunas das tabelas: aqui, as linhas dele, de cima para baixo, com o recuo de cada uma. */
+export function linhasDoQuadro(l: Linha, nivel = 0): { l: Linha, nivel: number }[] {
+  return (l.dentro ?? []).flatMap((d) => [{ l: d, nivel }, ...linhasDoQuadro(d, nivel + 1)])
+}
+/** O botão das subabas: "todas as 7 subabas", "3 de 7 subabas" ou "nenhuma subaba" (as que o grupo VÊ; as só do
+ *  administrador não contam). Com uma só que o grupo possa abrir, o nome dela (Usuários: "Histórico"). */
+export function resumoDasSubabas(matriz: MatrizLida, l: Linha): string {
+  const todas = linhasDoQuadro(l).map((x) => x.l).filter((x) => !!x.chave)
+  const n = todas.filter((x) => marcaDa(matriz, x, 'view') === 'sim').length
+  if (todas.length < 2) return todas[0]?.nome ?? 'Subabas'
+  if (!n) return 'nenhuma subaba'
+  return n === todas.length ? `todas as ${n} subabas` : `${n} de ${todas.length} subabas`
 }
 
 /** O aviso cinza ao lado do nome: "só administrador" ou a outra caixinha que já abre esta subaba ('' = nenhum). */
@@ -262,9 +290,9 @@ export function contagemDasColunas(tabela: TabelaDoGrupo, escolha: ColunasDaTabe
   return fora ? `${total - fora} de ${total}` : `todas as ${total}`
 }
 
-/** O botão da tela: a contagem, mais "sem Layout" quando o grupo o tira. */
+/** O botão da tela: "todas as 24 colunas", mais "sem Layout" quando o grupo o tira. */
 export function resumoDaTabela(tabela: TabelaDoGrupo, escolha: ColunasDaTabela): string {
-  const colunas = contagemDasColunas(tabela, escolha)
+  const colunas = `${contagemDasColunas(tabela, escolha)} colunas`
   return escolha.sem_layout ? `${colunas} · sem Layout` : colunas
 }
 
