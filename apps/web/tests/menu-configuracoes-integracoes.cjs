@@ -103,12 +103,12 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   assert.equal(cfg.resource, 'configuracoes')
   // 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários. Só de admin NA BARRA (a tela é de
   // todos: quem não é admin tem o item próprio no menu).
-  assert.deepEqual(rotulos(nav.TABS_USUARIOS), ['Usuários', 'Grupos', 'Tarefas'])
+  assert.deepEqual(rotulos(nav.TABS_USUARIOS), ['Usuários', 'Grupos', 'Tarefas', 'Histórico'])
   const tar = nav.TABS_USUARIOS[2]
   assert.ok(tar.adminOnly && tar.to === '/tarefas' && !tar.abas, 'Tarefas: aba de dentro de Usuários')
   assert.ok(nav.TABS_CONFIGURACOES.every((t) => !t.abas), 'a fileira Usuários › Permissões › Tarefas saiu de Configurações')
   const abaUsuarios = nav.TABS_CADASTROS.find((t) => t.label === 'Usuários')
-  assert.deepEqual(nav.tabRoutes(abaUsuarios), ['/usuarios', '/usuarios-grupos', '/tarefas'])
+  assert.deepEqual(nav.tabRoutes(abaUsuarios), ['/usuarios', '/usuarios-grupos', '/tarefas', '/usuarios-historico'])
   assert.deepEqual(nav.tabPontos(abaUsuarios), ['tarefas'], 'a bolinha das tarefas sobe para a aba Usuários')
   assert.deepEqual(nav.tabRoutes(tar), ['/tarefas'])
   assert.deepEqual(nav.tabPontos(tar), ['tarefas'])
@@ -116,7 +116,10 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // Abas de Configurações por perfil.
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, ADMIN)), ['/configuracoes'])
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, GESTOR)), ['/configuracoes'])
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, ADMIN)), ['/usuarios', '/usuarios-grupos', '/tarefas'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, ADMIN)), ['/usuarios', '/usuarios-grupos', '/tarefas', '/usuarios-historico'])
+  // M-967: o Histórico vem da chave do /me, para administrador ou não.
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, ADMIN_SEM_HISTORICO)), ['/usuarios', '/usuarios-grupos', '/tarefas'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, { ...GESTOR, historico: true })), ['/usuarios-historico'])
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, GESTOR)), [], 'quem não é admin não vê Tarefas na barra (tem o item do menu)')
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, COMUM)), [])
   // Abas de Integrações: o Histórico só com a chave do /me, nem todo admin.
@@ -232,6 +235,9 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(ativo(ADMIN, '/usuarios'), ['Cadastros'], 'Usuários marca o item Cadastros')
   assert.deepEqual(ativo(ADMIN, '/usuarios-grupos'), ['Cadastros'])
   assert.deepEqual(ativo(ADMIN, '/tarefas'), ['Cadastros'], 'Tarefas (09/12/2026) marca o item Cadastros do administrador')
+  // M-967: com o Histórico pelo grupo, a pessoa ganha a aba Usuários só com ele; as Tarefas seguem no item delas.
+  assert.deepEqual(ativo({ ...GESTOR, historico: true }, '/usuarios-historico'), ['Cadastros'])
+  assert.deepEqual(ativo({ ...GESTOR, historico: true }, '/tarefas'), ['Tarefas'])
   assert.deepEqual(ativo(GESTOR, '/tarefas'), ['Tarefas'], 'quem não é admin: só o item Tarefas, nem Configurações nem Cadastros')
   assert.deepEqual(ativo(GESTOR, '/alertas'), ['Cadastros'])
 
@@ -384,7 +390,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   const cadastros = exp.RESOURCE_GROUPS.find((g) => g.label === 'Cadastros').resources
   // M-29: `cadastro_produtos` (a aba Produtos, depois de Integrações) fecha o grupo.
   assert.deepEqual(cadastros.slice(-5), ['integracoes', 'sincronizacoes', 'alertas', 'sync_logs', 'cadastro_produtos'])
-  assert.deepEqual(exp.RESOURCE_GROUPS.find((g) => g.label === 'Admin').resources, ['usuarios', 'permissoes', 'configuracoes'])
+  assert.deepEqual(exp.RESOURCE_GROUPS.find((g) => g.label === 'Admin').resources, ['usuarios', 'usuarios_historico', 'permissoes', 'configuracoes'])
 
   const nomes = fs.readFileSync(path.resolve(__dirname, '../../api/app/historico/nomes.py'), 'utf8')
   for (const [rota, nome] of [

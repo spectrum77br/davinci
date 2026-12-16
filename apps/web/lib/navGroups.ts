@@ -53,7 +53,10 @@ export function allowedTabs(tabs: RouteTab[], user: UserLike): RouteTab[] {
     if (t.abas) {
       const dentro = allowedTabs(t.abas, user)
       if (!dentro.length) continue
-      visiveis.push({ ...t, to: dentro[0].to })
+      // M-967: sem as de dentro que são só do administrador. Quem tem a aba Usuários só pelo Histórico
+      // não acende Cadastros em /tarefas (para ele, o item Tarefas do menu) nem ganha a bolinha delas.
+      const abas = !isAdmin && t.abas.some((a) => a.adminOnly) ? t.abas.filter((a) => !a.adminOnly) : t.abas
+      visiveis.push({ ...t, to: dentro[0].to, abas })
       continue
     }
     visiveis.push(t)
@@ -265,7 +268,7 @@ export function grupoDaRota(tabs: RouteTab[], path: string): RouteTab | undefine
 
 // Usuários (08/12/2026): as pessoas do DaVinci e os grupos que dizem o que cada uma abre. Vieram de
 // Configurações › Usuários e Permissões (os endereços /users e /permissoes trazem para cá). Só
-// administrador. É uma aba da PRIMEIRA fileira de Cadastros (pedido do Marco: "usuários vai lá pra
+// administrador, menos a subaba Histórico (M-967). É uma aba da PRIMEIRA fileira de Cadastros (pedido do Marco: "usuários vai lá pra
 // cima"), com as duas telas dentro, como Integrações. Rotas fora de /cadastros/ como as das outras
 // abas da primeira fileira (as de /cadastros/* são as sub-abas do grupo Cadastros).
 // Precisa vir antes de TABS_CADASTROS, que a usa.
@@ -275,6 +278,9 @@ export const TABS_USUARIOS: RouteTab[] = [
   // Tarefas (09/12/2026, veio de Configurações): `adminOnly` só na BARRA. A tela é de todos, e
   // quem não é admin continua com o item "Tarefas" próprio no menu (sem a barra, só as dele).
   { to: '/tarefas', label: 'Tarefas', adminOnly: true, ponto: 'tarefas' },
+  // M-967 (16/12/2026): o que cada pessoa fez. Aparece para quem está na lista "Quem pode ver" ou tem o
+  // Histórico no grupo (a chave `historico` do /me), administrador ou não.
+  { to: '/usuarios-historico', label: 'Histórico', soComChave: 'historico' },
 ]
 
 // M-147 (Harry 28/11/2026, regra do dono: "Sempre obedecer a regra de ordenação de A a Z"): a
@@ -317,9 +323,10 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/bancos', label: 'Banco', adminOnly: true },
   // Integrações (17/11/2026): Integrações · Sincronizações · Alertas · Histórico.
   { to: '/integrations', label: 'Integrações', abas: TABS_INTEGRACOES },
-  // Usuários (08/12/2026): Usuários · Grupos · Tarefas (esta desde 09/12/2026). Só
-  // admin; por último na fileira (A–Z).
-  { to: '/usuarios', label: 'Usuários', adminOnly: true, abas: TABS_USUARIOS },
+  // Usuários (08/12/2026): Usuários · Grupos · Tarefas (esta desde 09/12/2026) · Histórico (M-967).
+  // Por último na fileira (A–Z). Cada subaba guarda a sua regra: as três primeiras são só do
+  // administrador; quem não é e vê o Histórico abre a aba só com ele.
+  { to: '/usuarios', label: 'Usuários', abas: TABS_USUARIOS },
 ])
 
 export const TABS_NF: RouteTab[] = [

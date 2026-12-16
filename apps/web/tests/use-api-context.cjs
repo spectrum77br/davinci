@@ -14,8 +14,11 @@ function harness(isServer) {
   const calls = []
   const headerReads = []
   const exports = {}
-  new Function('exports', 'isServer', 'useRuntimeConfig', 'useRequestHeaders', '$fetch', script)(
+  // M-967: no teste nenhuma tela está aberta, então os cabeçalhos passam como vieram.
+  const requerer = () => ({ comLocal: (cabecalhos) => cabecalhos })
+  new Function('exports', 'require', 'isServer', 'useRuntimeConfig', 'useRequestHeaders', '$fetch', script)(
     exports,
+    requerer,
     isServer,
     () => {
       assert.ok(context, 'runtime config requires setup context')

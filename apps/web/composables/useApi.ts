@@ -1,3 +1,5 @@
+import { comLocal } from '~/lib/localNoPedido'
+
 export function useApi() {
   const config = useRuntimeConfig()
   // Client uses relative URLs — Caddy path-routes `/api/*` to the api
@@ -20,8 +22,9 @@ export function useApi() {
   function api<T>(path: string, opts: any = {}) {
     return $fetch<T>(url(path), {
       credentials: 'include',
-      headers: requestHeaders,
       ...opts,
+      // M-967: de qual tela o pedido saiu (só no navegador; no SSR são os cabeçalhos de sempre).
+      headers: comLocal(opts.headers ?? requestHeaders),
     })
   }
 
