@@ -8,15 +8,15 @@
 //   Barra: Buscar | Layout ▾ | Excel | Atualizar | + Incluir e, à direita, a peça de seleção
 //   (M-550): Selecionar todos | lixeira | "3 grupos · 0 selecionados" ×. A lixeira mostra o uso de
 //   cada grupo ("Sem pessoas", "3 pessoas"); o grupo que ainda tem pessoas não sai.
-//   Tabela (.tabela-padrao): Grupo | Descrição | Telas | Colunas fechadas | Pessoas e, no fim, o
-//   botão Editar (a linha também abre): components/UsuarioGrupoEditar.vue, com as caixinhas das
-//   telas e, desde 09/12/2026, as colunas das tabelas de cada tela (o que o grupo desliga).
+//   Tabela (.tabela-padrao), M-964 (Prévia 167, 16/12/2026): só Grupo | Usuários (os nomes em A–Z, sem
+//   e-mail). Saíram a Descrição, as Telas, as Colunas fechadas e o botão Editar, também do Layout e do
+//   Excel: a linha abre o grupo (components/UsuarioGrupoEditar.vue, a árvore das telas).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Download, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { caixasLigado, opcoesDeNomes, passaBusca, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
-import { csvDoExcel, erroDaApi, textoDasColunas, type Grupo, type ListaDeGrupos, type TabelaDoGrupo } from '~/lib/acessoGrupos'
+import { csvDoExcel, erroDaApi, type Grupo, type ListaDeGrupos, type TabelaDoGrupo } from '~/lib/acessoGrupos'
 import { isoToday } from '~/lib/date'
 import { TABS_USUARIOS } from '~/lib/navGroups'
 
@@ -35,8 +35,8 @@ useAjuda({
       titulo: 'Grupos',
       itens: [
         { termo: 'Grupo', texto: 'um conjunto de telas do DaVinci (ver, editar, excluir). A pessoa abre a soma dos grupos em que está.' },
-        { termo: 'Pessoas', texto: 'quem está no grupo. Para pôr ou tirar alguém: Cadastros › Usuários, clique na pessoa.' },
-        { termo: 'Editar', texto: 'abre o grupo com as caixinhas das telas. Se a mudança tirar ou der tela a alguém do grupo, a janela mostra quem muda antes de gravar.' },
+        { termo: 'Usuários', texto: 'quem está no grupo. Para pôr ou tirar alguém: Cadastros › Usuários, clique na pessoa.' },
+        { termo: 'Clicar na linha', texto: 'abre o grupo com as abas do menu: a caixinha da aba vale para todas as subabas dela, e a setinha abre as subabas para marcar uma por uma. Se a mudança tirar ou der tela a alguém do grupo, a janela mostra quem muda antes de gravar.' },
         { termo: 'Lojas e tags', texto: 'não são do grupo: ficam em cada pessoa (equipe, contas e tags de envio).' },
       ],
     },
@@ -55,7 +55,7 @@ useAjuda({
 type PessoaParaCopiar = { id: string, nome: string, permissions: Record<string, any> }
 const grupos = ref<Grupo[]>([])
 const telas = ref<string[]>([])
-// As tabelas com colunas que um grupo pode desligar (09/12/2026), para a janela e a coluna Colunas.
+// As tabelas com colunas que um grupo pode desligar (09/12/2026), para a janela.
 const tabelas = ref<TabelaDoGrupo[]>([])
 const pessoas = ref<PessoaParaCopiar[]>([])
 const carregando = ref(false)
@@ -76,13 +76,13 @@ async function carregar() {
     carregando.value = false
   }
 }
-// Para o "Copiar as telas de" do grupo novo: quem não é administrador (melhor esforço).
+// Para o "Copiar as telas de" do grupo novo: quem não é administrador e tem nome (melhor esforço).
 async function carregarPessoas() {
   try {
-    const r = await api<{ items: { id: string, name: string | null, email: string, role: string, permissions: Record<string, any> }[] }>('/api/users?per_page=200')
+    const r = await api<{ items: { id: string, name: string | null, role: string, permissions: Record<string, any> }[] }>('/api/users?per_page=200')
     pessoas.value = r.items
-      .filter((u) => u.role !== 'admin')
-      .map((u) => ({ id: u.id, nome: u.name || u.email, permissions: u.permissions || {} }))
+      .filter((u) => u.role !== 'admin' && u.name)
+      .map((u) => ({ id: u.id, nome: u.name ?? '', permissions: u.permissions || {} }))
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
   } catch { pessoas.value = [] }
 }
@@ -90,24 +90,13 @@ async function carregarPessoas() {
 // ── Colunas ───────────────────────────────────────────────────────────
 const COLUNAS = [
   { chave: 'nome', rotulo: 'Grupo' },
-  { chave: 'descricao', rotulo: 'Descrição' },
-  { chave: 'telas', rotulo: 'Telas' },
-  // 09/12/2026: o que o grupo fecha nas tabelas ("Contas: sem Senha · sem Layout"); vazio = tudo à vista.
-  { chave: 'colunas', rotulo: 'Colunas fechadas' },
-  { chave: 'pessoas', rotulo: 'Pessoas' },
+  // A chave segue `pessoas`: é a que o Layout de cada um já guardou.
+  { chave: 'pessoas', rotulo: 'Usuários' },
 ] as const
 type Campo = (typeof COLUNAS)[number]['chave']
 const VAZIO = '—'
-const nomesDasPessoas = (g: Grupo) => g.pessoas.map((p) => p.nome)
-function texto(g: Grupo, c: Campo): string {
-  switch (c) {
-    case 'nome': return g.nome
-    case 'descricao': return g.descricao
-    case 'telas': return `${g.telas} ${g.telas === 1 ? 'tela' : 'telas'}`
-    case 'colunas': return textoDasColunas(g, tabelas.value)
-    case 'pessoas': return nomesDasPessoas(g).join(', ')
-  }
-}
+const nomesDasPessoas = (g: Grupo) => g.pessoas.map((p) => p.nome).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+const texto = (g: Grupo, c: Campo) => (c === 'nome' ? g.nome : nomesDasPessoas(g).join(', '))
 
 const CHAVE_COLUNAS_OCULTAS = 'cadastroUsuariosGrupos.colunasOcultas'
 const colunasOcultas = ref<string[]>([])
@@ -130,7 +119,7 @@ onMounted(() => {
 
 // ── Busca e filtro ────────────────────────────────────────────────────
 const busca = ref('')
-// "Filtrar" só nas Pessoas (o grupo passa se ALGUMA das marcadas está nele; o vazio = sem pessoas).
+// "Filtrar" só nos Usuários (o grupo passa se ALGUM dos marcados está nele; o vazio = sem usuários).
 const filtros = reactive<Record<string, string[]>>({})
 const pessoasDoFiltro = (g: Grupo) => (g.pessoas.length ? nomesDasPessoas(g) : [''])
 const opcoes = computed(() => ({ pessoas: opcoesDeNomes(grupos.value.flatMap(pessoasDoFiltro)) }) as Record<string, OpcaoFiltro[]>)
@@ -166,7 +155,7 @@ async function atualizar() {
   await carregar()
 }
 
-// ── Editar e + Incluir (a janela do grupo) ────────────────────────────
+// ── A linha e o + Incluir (a janela do grupo) ─────────────────────────
 // `false` = fechada; `null` = grupo novo.
 const editando = ref<Grupo | null | false>(false)
 function abrirPelaLinha(g: Grupo, e: Event) {
@@ -202,7 +191,7 @@ await carregar()
             v-model="busca"
             type="text"
             autocomplete="off"
-            placeholder="buscar grupo, pessoa..."
+            placeholder="buscar grupo, usuário..."
             aria-label="Buscar grupo"
             class="h-7 w-full rounded border border-input bg-background py-0 pl-7 pr-2 text-sm"
             data-campo="busca"
@@ -235,33 +224,28 @@ await carregar()
             <th
               v-for="c in colunasVisiveis"
               :key="c.chave"
-              class="h-[34px] whitespace-nowrap px-2 py-[5px]"
-              :class="c.chave === 'telas' ? 'w-28 text-center' : 'text-left'"
+              class="h-[34px] whitespace-nowrap px-2 py-[5px] text-left"
+              :class="c.chave === 'nome' ? 'w-64' : ''"
               v-bind="cabecalhoDaColuna(c.chave)"
             >{{ c.rotulo }}</th>
-            <th class="h-[34px] w-20 px-2 py-[5px]" aria-label="Editar" data-coluna="editar"></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!naTela.length">
-            <td :colspan="colunasVisiveis.length + 2" class="py-6 text-center text-muted-foreground" data-vazio>
+            <td :colspan="colunasVisiveis.length + 1" class="py-6 text-center text-muted-foreground" data-vazio>
               {{ carregando ? 'Carregando...' : lido && !grupos.length ? 'Nenhum grupo ainda: use + Incluir (dá para copiar as telas de uma pessoa)' : 'Nenhuma linha' }}
             </td>
           </tr>
-          <tr v-for="g in naTela" :key="g.id" class="cursor-pointer" :data-grupo="g.id" @click="abrirPelaLinha(g, $event)">
+          <tr v-for="g in naTela" :key="g.id" class="cursor-pointer" tabindex="0" :data-grupo="g.id" @click="abrirPelaLinha(g, $event)" @keydown.enter.self="editando = g">
             <td class="h-[34px] w-8 px-2 py-0 text-center" data-coluna="selecao" @click.stop>
               <SelecaoLoteCaixa :selecao="selecao" :item="g" />
             </td>
             <td
               v-for="c in colunasVisiveis"
               :key="c.chave"
-              class="h-[34px] px-2 py-0"
-              :class="c.chave === 'telas' ? 'whitespace-nowrap text-center' : 'text-left'"
+              class="h-[34px] px-2 py-0 text-left"
               :data-celula="c.chave"
             >{{ texto(g, c.chave) || VAZIO }}</td>
-            <td class="h-[34px] w-20 px-2 py-0 text-center" data-coluna="editar">
-              <button type="button" class="btn btn-sm btn-primary h-6 py-0" data-acao="editar" @click="editando = g">Editar</button>
-            </td>
           </tr>
         </tbody>
       </table>

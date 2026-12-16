@@ -5,6 +5,7 @@
 // abria. As regras e o que fica gravado: apps/api/app/services/acesso_grupos.py.
 // Aqui, só as contas e os textos das duas telas (sem Vue), para o teste ler direto.
 
+import type { Resource } from '~/composables/useCan'
 import { TAGS_DE_ENVIO, tagComPonto } from '~/lib/tagsDeEnvio'
 
 export type Acao = 'view' | 'edit' | 'delete'
@@ -53,6 +54,158 @@ export function comCascata(tela: Partial<Tela> | undefined, acao: Acao, ligar: b
     if (acao !== 'delete') t.delete = false
   }
   return t
+}
+
+// ── A janela do grupo em árvore (M-964, Prévia 167, 16/12/2026) ───────────────
+// Pedido do dono: cada aba do menu com as subabas dela, cada uma com Ver, Editar e Excluir; a caixinha da aba
+// inclui todas as de baixo. O que se grava são as chaves de sempre: a de cada linha é a que a TELA usa para
+// mostrar aquela subaba, então linhas com a mesma chave mudam juntas (Estoque › Anúncios e Produto x Anúncio). As
+// chaves que não são subaba nenhuma (anuncios, reembolso, garantias_cpf…) não têm linha e ficam como estão.
+export type Linha = {
+  /** O caminho inteiro: "Cadastros › Contas › Celular". É único e serve de id. */
+  id: string
+  nome: string
+  /** A chave que abre a subaba. Sem ela (e sem `dentro`), a linha é só para ler. */
+  chave?: Resource
+  /** Só abre com o Ver desta outra também (Compras › Certificações fica dentro da Compras). */
+  precisa?: Resource
+  /** Só o administrador abre, com ou sem grupo: sem chave, com "—" e "só administrador". */
+  soAdmin?: boolean
+  /** Só o Ver vale; Editar e Excluir ficam com "—". */
+  soVer?: boolean
+  /** Fora da conta da aba: só liga clicando nela mesma. */
+  aParte?: boolean
+  /** Esta outra chave também abre a subaba: com ela ligada e a própria não, a linha diz `nota`. Sem `por`, sempre. */
+  abreCom?: { por?: Resource, nota: string }
+  /** A tabela com colunas que o grupo pode desligar (TabelaDoGrupo.chave). */
+  tabela?: string
+  dentro?: Linha[]
+}
+type Sem<T> = Omit<T, 'id' | 'dentro'> & { dentro?: Sem<Linha>[] }
+const GERENTE = 'Gerente'
+/** Monta a aba: o caminho de cada linha, o Gerente na frente (quando a tela tem) e o resto em A–Z. */
+function linha(l: Sem<Linha>, pai = ''): Linha {
+  const { dentro, ...resto } = l
+  const id = pai ? `${pai} › ${l.nome}` : l.nome
+  if (!dentro) return { ...resto, id }
+  const ordem = [...dentro].sort((a, b) => Number(b.nome === GERENTE) - Number(a.nome === GERENTE) || a.nome.localeCompare(b.nome, 'pt-BR'))
+  return { ...resto, id, dentro: ordem.map((d) => linha(d, id)) }
+}
+const adm = (nome: string): Sem<Linha> => ({ nome, soAdmin: true })
+const com = (chave: Resource, ...nomes: string[]): Sem<Linha>[] => nomes.map((nome) => ({ nome, chave }))
+
+/** As seções e as abas na ordem do menu (M-960; a seção Retirar, só do administrador, não entra). */
+export const ARVORE: { secao: string, abas: Linha[] }[] = ([
+  ['Operação', [
+    { nome: 'Estoque', dentro: [
+      adm(GERENTE), adm('Conferência'), ...com('produtos', 'Anúncios', 'Produto x Anúncio'),
+      { nome: 'Movimentação', chave: 'controle_estoque', tabela: 'estoque_movimentacao' },
+      { nome: 'Produtos', chave: 'estoque_produtos', tabela: 'estoque_produtos' },
+    ] },
+    { nome: 'Marketing', dentro: [
+      adm(GERENTE), ...com('marketing_criativos', 'Criativos', 'Desempenho', 'Roteiros'),
+      { nome: 'Lives', chave: 'marketing_lives', abreCom: { por: 'marketing_criativos', nota: 'abre com Criativos' } },
+    ] },
+    // "Ads" é a Conferência de antes da M-914. A Comissão (dentro do Faturamento) é só do administrador.
+    { nome: 'Vendas', dentro: [adm(GERENTE), ...com('marketing', 'Ads'), ...com('tabela_precos', 'Contas', 'Vendas'), ...com('faturamento', 'Faturamento')] },
+    { nome: 'Pedidos', dentro: [
+      adm(GERENTE), adm('Reembolsos'), ...com('devolucoes', 'Devolução'), ...com('logistica', 'Logística'), ...com('erp_pedidos', 'Manutenção'),
+      { nome: 'Pedidos', chave: 'erp_pedidos', tabela: 'pedidos', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
+    ] },
+    { nome: 'Atendimento', dentro: [
+      adm(GERENTE), adm('E-mail'), ...com('atendimento_caixa', 'Caixa'), ...com('garantias', 'Garantia'), ...com('atendimento_metricas', 'Métricas'),
+      ...com('atendimento_redes', 'Redes sociais'), ...com('atendimento_sites', 'Sites'), ...com('atendimento_zap', 'Zap'),
+    ] },
+    { nome: 'Chamados', dentro: [adm(GERENTE), ...com('chamados', 'Chamados', 'IA de Chamado')] },
+  ]],
+  ['Financeiro', [
+    adm('Valuation'),
+    { nome: 'Contas', dentro: [adm(GERENTE), adm('Pagar'), adm('Receber'), ...com('financeiro_consorcio', 'Consórcio')] },
+    { nome: 'Conciliação', dentro: [adm(GERENTE), ...com('conciliacao', 'Extrato do dia', 'Pedidos', 'Resumo'), ...com('margem', 'Margem')] },
+    adm('Celulares'), // a regra é própria, do dono (celulares/acesso.py): nenhum grupo a abre
+  ]],
+  ['Suprimentos', [
+    { nome: 'Compras', dentro: [
+      adm(GERENTE), ...com('importacao', 'Compras', 'Cotação', 'Frete', 'Lote', 'Resumo'),
+      { nome: 'Certificações', chave: 'financeiro_suprimentos', precisa: 'importacao' },
+    ] },
+  ]],
+  ['Cadastro', [
+    // As subabas e as chaves de lib/navGroups (TABS_CADASTROS). A que junta chaves diferentes abre mais uma fileira.
+    { nome: 'Cadastros', dentro: [
+      adm('Banco'), adm('Threema'),
+      { nome: 'Cadastros', dentro: [
+        { nome: 'Atendimento', abreCom: { nota: 'abre com o Atendimento' } }, adm('Financeiro'),
+        ...com('cadastro_produtos', 'Conciliação', 'Estoque', 'Pedidos', 'Venda'),
+        ...com('redes_sociais', 'Marketing › Marcas x redes sociais', 'Marketing › Redes sociais'), ...com('marcas', 'Marketing › Marcas x sites'),
+      ] },
+      ...com('emissao_servico', 'Contabilidade'),
+      { nome: 'Contas', tabela: 'contas', dentro: [...com('lojas_info', 'Contas', 'Plataforma'), ...com('cadastro', 'Celular', 'E-mail', 'Servidor')] },
+      ...com('empresa', 'Empresas'), ...com('imobilizado', 'Imobilizado'),
+      { nome: 'Integrações', dentro: [...com('integracoes', 'Integrações'), ...com('sincronizacoes', 'Sincronizações'), ...com('alertas', 'Alertas')] },
+      ...com('marketing_criativos', 'Legendas'),
+      // M-966: o Histórico mostra o que todos fizeram. Por isso fica à parte: marcar a aba inteira não o dá.
+      { nome: 'Usuários', soAdmin: true, dentro: [{ nome: 'Histórico', chave: 'usuarios_historico', soVer: true, aParte: true }] },
+    ] },
+    { nome: 'Faturador', dentro: [
+      { nome: 'Faturador', chave: 'nf_faturador', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
+      ...com('nf_faturamento', 'Faturamento NF'),
+    ] },
+  ]],
+  ['Ouvidoria', [
+    { nome: 'Jurídico', dentro: [adm(GERENTE), ...com('denuncia', 'Processos')] },
+    { nome: 'Denúncia', dentro: com('denuncia', 'Anúncios e denúncias', 'Casos', 'Robô') },
+  ]],
+] as [string, Sem<Linha>[]][]).map(([secao, abas]) => ({ secao, abas: abas.map((a) => linha(a)) }))
+
+/** Todas as linhas, de cima para baixo (a aba, as subabas dela…). */
+export const todasAsLinhas = (linhas: readonly Linha[] = ARVORE.flatMap((s) => s.abas)): Linha[] =>
+  linhas.flatMap((l) => [l, ...todasAsLinhas(l.dentro ?? [])])
+
+/** As caixinhas que a linha junta nesta coluna: a dela mesma ou, na aba, as das subabas — sem as só do
+ *  administrador, as à parte e, em Editar e Excluir, as que só têm Ver. Nenhuma = a coluna mostra "—". */
+export function caixinhasDe(l: Linha, acao: Acao): Linha[] {
+  if (l.dentro) return l.dentro.filter((d) => !d.aParte).flatMap((d) => caixinhasDe(d, acao))
+  return l.chave && (acao === 'view' || !l.soVer) ? [l] : []
+}
+
+export type Marca = 'sim' | 'nao' | 'parte'
+type MatrizLida = Readonly<Record<string, Partial<Tela> | undefined>>
+/** Como a caixinha aparece: marcada, vazia ou, na aba com só algumas subabas marcadas, com o traço. */
+export function marcaDa(matriz: MatrizLida, l: Linha, acao: Acao): Marca {
+  const todas = caixinhasDe(l, acao)
+  const n = todas.filter((c) => !!matriz[c.chave!]?.[acao] && (!c.precisa || !!matriz[c.precisa]?.view)).length
+  return !n ? 'nao' : n === todas.length ? 'sim' : 'parte'
+}
+
+/** As telas que mudam ao marcar ou desmarcar a caixinha (na aba, as de todas as subabas), já com a cascata. Só as
+ *  chaves destas linhas: as outras nem aparecem aqui. */
+export function aoMarcar(matriz: MatrizLida, l: Linha, acao: Acao, ligar: boolean): Matriz {
+  const muda: Matriz = {}
+  for (const { chave, precisa } of caixinhasDe(l, acao)) {
+    muda[chave!] = comCascata(matriz[chave!], acao, ligar)
+    if (ligar && precisa) muda[precisa] = comCascata(muda[precisa] ?? matriz[precisa], 'view', true)
+  }
+  return muda
+}
+
+/** O aviso cinza ao lado do nome: "só administrador" ou a outra caixinha que já abre esta subaba ('' = nenhum). */
+export function notaDa(matriz: MatrizLida, l: Linha): string {
+  if (l.soAdmin) return 'só administrador'
+  if (!l.abreCom || (l.chave && matriz[l.chave]?.view)) return ''
+  return !l.abreCom.por || matriz[l.abreCom.por]?.view ? l.abreCom.nota : ''
+}
+
+/** O nome de cada chave pelas linhas que ela abre ("Estoque › Anúncios, Produto x Anúncio"), para a conferência de
+ *  quem ganha e quem perde falar a língua da janela. A chave sem linha fica com o nome de sempre (`base`). */
+export function nomesPelaArvore(base: Record<string, string>): Record<string, string> {
+  const porChave = new Map<string, Map<string, string[]>>()
+  for (const l of todasAsLinhas().filter((x) => x.chave)) {
+    const pai = l.id.slice(0, -l.nome.length)
+    const pais = porChave.get(l.chave!) ?? new Map<string, string[]>()
+    porChave.set(l.chave!, pais.set(pai, [...(pais.get(pai) ?? []), l.nome]))
+  }
+  return { ...base, ...Object.fromEntries([...porChave].map(([chave, pais]) => [chave, [...pais].map(([pai, nomes]) => pai + nomes.join(', ')).join(' e ')])) }
 }
 
 /** Quantas telas (das mostradas) a matriz liga. */
@@ -126,22 +279,6 @@ export function legendaDoLayout(tabela: Pick<TabelaDoGrupo, 'chave'>): string {
 /** A dica da caixinha do Layout (ao passar o mouse): a legenda da tabela, ou a de sempre. */
 export function dicaDoLayout(tabela: Pick<TabelaDoGrupo, 'chave'>): string {
   return legendaDoLayout(tabela) || DICA_DO_LAYOUT
-}
-
-/** Quantas colunas o grupo desliga ao todo (nas tabelas das telas que ele abre). */
-export function colunasDesligadas(colunas: ColunasDoGrupo | null | undefined, tabelas: readonly TabelaDoGrupo[], matriz: Record<string, Partial<Tela> | undefined>): number {
-  return Object.values(colunasParaGravar(colunas ?? {}, tabelas, matriz)).reduce((n, e) => n + e.ocultas.length, 0)
-}
-
-/** A coluna "Colunas" da lista de grupos: "Contas: sem Senha, E-mail · sem Layout"; vazio = tudo à vista. */
-export function textoDasColunas(g: Pick<Grupo, 'colunas' | 'permissoes'>, tabelas: readonly TabelaDoGrupo[]): string {
-  const gravado = colunasParaGravar(g.colunas ?? {}, tabelas, g.permissoes ?? {})
-  return tabelas.filter((t) => gravado[t.chave]).map((t) => {
-    const e = gravado[t.chave]
-    const nomes = t.colunas.filter((c) => e.ocultas.includes(c.chave)).map((c) => c.rotulo)
-    const partes = [...(nomes.length ? [`sem ${nomes.join(', ')}`] : []), ...(e.sem_layout ? ['sem Layout'] : [])]
-    return `${t.nome}: ${partes.join(' · ')}`
-  }).join('; ')
 }
 
 type PessoaComColunas = { role?: string | null, colunas?: Record<string, Partial<ColunasDaTabela> | undefined> | null } | null | undefined

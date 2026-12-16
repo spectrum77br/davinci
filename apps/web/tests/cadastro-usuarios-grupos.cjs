@@ -149,9 +149,6 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   assert.deepEqual(G.colunasParaGravar(escolhas, TABELAS, { lojas_info: { view: true } }), { contas: { ocultas: ['email', 'password'], sem_layout: false } })
   assert.deepEqual(G.colunasParaGravar(escolhas, TABELAS, { lojas_info: { view: false } }), {}, 'tela fechada: nada das colunas dela')
   assert.deepEqual(G.colunasParaGravar({ contas: vazia }, TABELAS, { lojas_info: { view: true } }), {}, 'tudo no padrão: nada')
-  assert.equal(G.colunasDesligadas(escolhas, TABELAS, { lojas_info: { view: true } }), 2)
-  assert.equal(G.textoDasColunas({ colunas: { contas: { ocultas: ['email', 'password'], sem_layout: true } }, permissoes: { lojas_info: { view: true } } }, TABELAS), 'Contas: sem E-mail, Senha · sem Layout')
-  assert.equal(G.textoDasColunas({ colunas: {}, permissoes: { lojas_info: { view: true } } }, TABELAS), '')
   // Na tela da tabela: o que o /me trouxe; administrador vê tudo, sempre com Layout.
   const doMe = { contas: { ocultas: ['password'], sem_layout: true } }
   assert.deepEqual(G.colunasDaPessoa({ role: 'user', colunas: doMe }, 'contas'), { ocultas: ['password'], sem_layout: true })
@@ -897,137 +894,374 @@ const celula = (linha, i) => linha[i]
     p.t.desmontar()
   }
 
-  // ═══════════════════════════════════════════════ (e0) a caixinha "Estoque — aba Gerente" (Eduardo 12/12/2026)
-  // "Em estoque é pro pessoal ver só movimentação ... É pra aparecer só movimentação em estoque pra eles." O Gerente do
-  // Estoque de quem não é administrador passava a ser da caixinha do grupo (a permissão estoque_gerente), logo depois da
-  // aba Produtos do Estoque. M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — a caixinha "Estoque — aba
-  // Gerente" e a "Vendas — Tarefas" (tabela_precos_tarefas) SAÍRAM do cadastro de grupos (não abrem mais nada: "caixinha
-  // que a tela mostra e o código ignora é defeito"). O servidor ainda aceita as chaves e o grupo que já as tem gravadas
-  // as leva de volta ao salvar (nada se perde); o rótulo fica, dizendo que saiu (o "deixa de ter" de quem as tem).
-  // (Fica antes do bloco (e) de propósito: o (e) já para, no main, na contagem de colunas da tabela Pedidos.)
+  // ═══════════════════════════════════════════════ (e1) a árvore (M-964): as linhas são as das telas de verdade
+  const LINHAS = G.todasAsLinhas()
+  const daLinha = (id) => LINHAS.find((l) => l.id === id)
+  const filhas = (id) => daLinha(id).dentro.map((l) => l.nome)
+  {
+    // As seções e as abas na ordem do menu pedido pelo dono (M-960), sem a Retirar.
+    assert.deepEqual(G.ARVORE.map((s) => [s.secao, s.abas.map((a) => a.nome)]), [
+      ['Operação', ['Estoque', 'Marketing', 'Vendas', 'Pedidos', 'Atendimento', 'Chamados']],
+      ['Financeiro', ['Valuation', 'Contas', 'Conciliação', 'Celulares']],
+      ['Suprimentos', ['Compras']],
+      ['Cadastro', ['Cadastros', 'Faturador']],
+      ['Ouvidoria', ['Jurídico', 'Denúncia']],
+    ])
+    assert.equal(new Set(LINHAS.map((l) => l.id)).size, LINHAS.length, 'o caminho de cada linha é único')
+    // Em toda fileira: o Gerente na frente (só do administrador) e o resto em A–Z.
+    for (const l of LINHAS.filter((x) => x.dentro)) {
+      const nomes = l.dentro.map((d) => d.nome)
+      const resto = nomes.filter((n) => n !== 'Gerente')
+      assert.deepEqual(nomes, [...(nomes.includes('Gerente') ? ['Gerente'] : []), ...resto.sort((x, y) => x.localeCompare(y, 'pt-BR'))], l.id)
+    }
+    assert.ok(LINHAS.filter((l) => l.nome === 'Gerente').every((l) => l.soAdmin))
+    assert.ok(LINHAS.filter((l) => l.soAdmin).every((l) => !l.chave), 'a do administrador não tem chave para marcar')
+    // Só do administrador: as do pedido.
+    assert.deepEqual(LINHAS.filter((l) => l.soAdmin && l.nome !== 'Gerente').map((l) => l.id).sort(), [
+      'Atendimento › E-mail', 'Cadastros › Banco', 'Cadastros › Cadastros › Financeiro', 'Cadastros › Threema', 'Cadastros › Usuários',
+      'Celulares', 'Contas › Pagar', 'Contas › Receber', 'Estoque › Conferência', 'Pedidos › Reembolsos', 'Valuation',
+    ])
+
+    // Os nomes das subabas, lidos das telas: mudou lá e não aqui, o teste acusa.
+    const entre = (rel, de, ate) => { const f = ler(rel); const i = f.indexOf(de); assert.ok(i >= 0, `${rel}: ${de}`); return f.slice(i, f.indexOf(ate, i)) }
+    const todos = (texto, re) => [...texto.matchAll(re)].map((m) => m[1])
+    const iguais = (id, nomes) => assert.deepEqual([...filhas(id)].sort(), [...new Set(nomes)].sort(), id)
+    const ERP = '../api/app/erp_local/static'
+    iguais('Estoque', ['Gerente', ...todos(entre(`${ERP}/listings-tab.js`, 'const productViews=', '.sort('), /,'([^']+)'\]/g)])
+    iguais('Pedidos', todos(entre(`${ERP}/pedidos2.js`, 'const PV_SUBABAS=', ';'), /,'([^']+)'\]/g))
+    iguais('Vendas', ['Gerente', 'Faturamento', ...todos(entre('pages/pricing/[tab].vue', 'const TABS:', '\n]'), /label: '([^']+)'/g)])
+    iguais('Atendimento', [...todos(entre('pages/atendimento.vue', 'const ABAS:', '\n]'), /label: '([^']+)'/g), 'Redes sociais', 'Sites', 'Zap'])
+    iguais('Chamados', todos(entre('components/ChamadosPainel.vue', 'const ABAS_CHAMADOS', '\n])'), /rotulo: '([^']+)'/g))
+    iguais('Conciliação', todos(entre('pages/conciliacao.vue', 'const VISOES', '\n]'), /label: '([^']+)'/g))
+    iguais('Denúncia', todos(entre('pages/denuncia/index.vue', 'const ABAS', '\n])'), /label: '([^']+)'/g))
+    iguais('Compras', ['Gerente', 'Lote', ...todos(entre('pages/importacao.vue', 'function subtabLabel', '\n}'), /[?:] '([^']+)'/g)])
+    const marketing = ler('pages/marketing.vue')
+    for (const n of filhas('Marketing')) assert.match(marketing, new RegExp(`>\\s*${n}\\s*</button>`), `Marketing › ${n}`)
+    const juridico = ler('pages/ouvidoria/juridico.vue')
+    for (const n of filhas('Jurídico')) assert.match(juridico, new RegExp(`>\\s*${n}\\s*</button>`), `Jurídico › ${n}`)
+
+    // Cadastros, Contas e Faturador: os nomes e as chaves são os de lib/navGroups (o que a tela usa para mostrar a aba).
+    const conferir = (id, abas) => {
+      assert.deepEqual([...filhas(id)].sort(), abas.map((t) => t.label).sort(), id)
+      for (const t of abas.filter((x) => !x.abas)) {
+        const l = daLinha(`${id} › ${t.label}`)
+        assert.deepEqual([l.chave, !!l.soAdmin], [t.resource ?? (t.label === 'Imobilizado' ? 'imobilizado' : undefined), !!t.adminOnly], l.id)
+      }
+    }
+    conferir('Contas', nav.TABS_CONTAS)
+    conferir('Faturador', nav.TABS_NF)
+    conferir('Cadastros', nav.TABS_CADASTROS)
+    conferir('Cadastros › Contas', nav.TABS_CADASTROS_CONTAS)
+    conferir('Cadastros › Integrações', nav.TABS_INTEGRACOES.filter((t) => t.soComChave !== 'historico')) // esse é da lista própria dele
+    for (const grupo of nav.TABS_CADASTROS_GRUPO) for (const t of grupo.abas) {
+      const l = daLinha(`Cadastros › Cadastros › ${grupo.label} › ${t.label}`) ?? daLinha(`Cadastros › Cadastros › ${grupo.label}`)
+      if (t.resource) assert.equal(l.chave, t.resource, `${grupo.label} › ${t.label}`)
+      else assert.ok(t.adminOnly || t.soComChave === 'atendimento', `${grupo.label} › ${t.label}: sem chave de grupo`)
+    }
+
+    // Toda chave tem linha ou está nesta lista, de propósito ("chaves de dentro … não aparecem e ficam como estão", e a
+    // seção Retirar, que não entra). Chave nova no useCan cai aqui até alguém decidir onde ela aparece.
+    const comLinha = new Set(LINHAS.map((l) => l.chave).filter(Boolean))
+    assert.deepEqual(CAN.RESOURCES.filter((r) => !FORA.includes(r) && !comLinha.has(r)), [
+      'anuncios', 'melhor_envio', 'melhor_envio_comprar', 'tabela_precos_contas', 'tabela_precos_produtos', 'tabela_precos_concorrencia',
+      'tabela_precos_todas_contas', 'devolucoes_mover', 'devolucoes_resolver', 'reembolso', 'notas_fiscais', 'garantias_atendimento',
+      'garantias_cpf', 'atendimento_email', 'atendimento_email_aba', 'segmentos', 'email_padroes', 'sync_logs', 'ouvidoria', 'usuarios',
+      'permissoes', 'configuracoes',
+    ])
+    for (const chave of comLinha) assert.ok(CAN.RESOURCES.includes(chave), chave)
+    for (const t of TABELAS) assert.equal(LINHAS.filter((l) => l.tabela === t.chave).length, 1, `as colunas de ${t.nome} têm uma linha`)
+    assert.deepEqual(LINHAS.filter((l) => l.tabela).map((l) => l.id), ['Estoque › Movimentação', 'Estoque › Produtos', 'Pedidos › Pedidos', 'Cadastros › Contas'])
+
+    // A conferência de quem muda fala a língua da árvore; a chave sem linha fica com o nome de sempre.
+    const nomes = G.nomesPelaArvore(CAN.RESOURCE_LABELS)
+    assert.equal(nomes.produtos, 'Estoque › Anúncios, Produto x Anúncio')
+    assert.equal(nomes.denuncia, 'Jurídico › Processos e Denúncia › Anúncios e denúncias, Casos, Robô')
+    assert.equal(nomes.cadastro, 'Cadastros › Contas › Celular, E-mail, Servidor')
+    assert.equal(nomes.reembolso, CAN.RESOURCE_LABELS.reembolso)
+  }
+
+  // ═══════════════════════════════════════════════ (e2) as contas das caixinhas
+  // As caixinhas dos grupos de produção, lidas sem gravar em 16/12/2026 (v = ver, e = editar, x = excluir).
+  const CAIRO = 'alertas:vex atendimento_sites:ve cadastro:vex cadastro_produtos:vex chamados:vex controle_estoque:vex devolucoes:ve email_padroes:vex emissao_servico:vex empresa:vex erp_pedidos:vex financeiro_suprimentos:v imobilizado:vex integracoes:vex logistica:ve lojas_info:vex marcas:vex marketing_criativos:ve nf_faturador:vex nf_faturamento:vex redes_sociais:vex segmentos:vex sincronizacoes:vex sync_logs:vex'
+  const PRODUCAO = {
+    Estoque: 'controle_estoque:vex',
+    Vendas: 'anuncios:ve cadastro_produtos:v chamados:ve controle_estoque:ve devolucoes:ve erp_pedidos:vex estoque_produtos:ve faturamento:v logistica:ve lojas_info:ve marketing_lives:ve produtos:ve reembolso:ve tabela_precos:ve tabela_precos_contas:v tabela_precos_produtos:ve tabela_precos_tarefas:v',
+    'Estoque produtos': 'estoque_produtos:v',
+    'Chamados e devoluções': 'chamados:ve devolucoes:vex',
+    Churchill: 'cadastro_produtos:v chamados:vex controle_estoque:vex devolucoes:ve erp_pedidos:vex financeiro_suprimentos:v logistica:ve lojas_info:vex margem:ve tabela_precos:ve tabela_precos_tarefas:v',
+    'Cairo SA': CAIRO,
+  }
+  const lerCaixinhas = (t) => Object.fromEntries(t.split(' ').map((x) => x.split(':')).map(([k, c]) => [k, P(c.includes('v'), c.includes('e'), c.includes('x'))]))
+  // Como estão hoje e como ficam depois da virada do mesmo pacote (M-959): + o Ver da Caixa e das Métricas em todos.
+  const GRUPOS_REAIS = Object.entries(PRODUCAO).flatMap(([nome, t]) => [[nome, lerCaixinhas(t)], [`${nome} (virada)`, lerCaixinhas(`${t} atendimento_caixa:v atendimento_metricas:v`)]])
+  {
+    const m = lerCaixinhas(CAIRO)
+    const marcas = (id, matriz = m) => ACOES.map((a) => (G.caixinhasDe(daLinha(id), a).length ? G.marcaDa(matriz, daLinha(id), a) : '—'))
+    // A subaba, a aba inteira, a aba com uma parte e a vazia.
+    assert.deepEqual(marcas('Estoque › Movimentação'), ['sim', 'sim', 'sim'])
+    assert.deepEqual(marcas('Estoque › Anúncios'), ['nao', 'nao', 'nao'])
+    assert.deepEqual(marcas('Estoque'), ['parte', 'parte', 'parte'])
+    assert.deepEqual(marcas('Faturador'), ['sim', 'sim', 'sim'], 'as duas subabas marcadas')
+    assert.deepEqual(marcas('Pedidos'), ['sim', 'sim', 'parte'], 'Devolução e Logística sem o Excluir; Gerente e Reembolsos não contam')
+    assert.deepEqual(marcas('Vendas'), ['nao', 'nao', 'nao'])
+    // Só do administrador: "—" nas três, na subaba e na aba inteira; o Histórico só tem o Ver.
+    for (const id of ['Valuation', 'Celulares', 'Estoque › Gerente', 'Estoque › Conferência', 'Cadastros › Usuários']) assert.deepEqual(marcas(id), ['—', '—', '—'], id)
+    assert.deepEqual(marcas('Cadastros › Usuários › Histórico'), ['nao', '—', '—'])
+    // O Histórico fica fora da conta de Cadastros: a aba aparece inteira (menos o Excluir dos Criativos) e marcá-la não o dá.
+    assert.deepEqual(marcas('Cadastros'), ['sim', 'sim', 'parte'])
+    for (const acao of ACOES) assert.equal(G.aoMarcar({}, daLinha('Cadastros'), acao, true).usuarios_historico, undefined, acao)
+    assert.deepEqual(G.aoMarcar({}, daLinha('Cadastros › Usuários › Histórico'), 'view', true), { usuarios_historico: P(true) })
+    // A aba marca a mesma coluna em todas as subabas, com a cascata; o que a subaba já tinha a mais fica.
+    assert.deepEqual(G.aoMarcar({ chamados: P(true, true) }, daLinha('Chamados'), 'view', true), { chamados: P(true, true) })
+    const estoque = G.aoMarcar(m, daLinha('Estoque'), 'edit', true)
+    assert.deepEqual(estoque, { produtos: P(true, true), controle_estoque: P(true, true, true), estoque_produtos: P(true, true) })
+    assert.deepEqual(G.aoMarcar(m, daLinha('Estoque'), 'view', false), { produtos: P(), controle_estoque: P(), estoque_produtos: P() })
+    // Compras › Certificações só abre dentro da Compras: sem a Compras não aparece marcada, e marcá-la liga o Ver da Compras.
+    assert.deepEqual(marcas('Compras › Certificações'), ['nao', 'nao', 'nao'], 'Cairo SA tem a chave, mas não abre a Compras')
+    assert.deepEqual(G.aoMarcar({}, daLinha('Compras › Certificações'), 'view', true), { financeiro_suprimentos: P(true), importacao: P(true) })
+    assert.deepEqual(G.aoMarcar({}, daLinha('Compras'), 'delete', true), { financeiro_suprimentos: P(true, true, true), importacao: P(true, true, true) })
+    assert.deepEqual(G.aoMarcar({ financeiro_suprimentos: P(true), importacao: P(true, true) }, daLinha('Compras › Certificações'), 'view', false), { financeiro_suprimentos: P() })
+    // O aviso ao lado do nome.
+    const nota = (id, matriz = m) => G.notaDa(matriz, daLinha(id))
+    assert.equal(nota('Estoque › Gerente'), 'só administrador')
+    assert.equal(nota('Marketing › Lives'), 'abre com Criativos')
+    assert.equal(nota('Marketing › Lives', { marketing_lives: P(true), marketing_criativos: P(true) }), '')
+    assert.equal(nota('Pedidos › Pedidos'), '', 'tem a própria')
+    assert.equal(nota('Pedidos › Pedidos', { controle_estoque: P(true) }), 'abre com Estoque › Movimentação')
+    assert.equal(nota('Pedidos › Pedidos', {}), '')
+    assert.equal(nota('Cadastros › Cadastros › Atendimento'), 'abre com o Atendimento')
+
+    // As abas que cada grupo abre depois da virada: a lista do item 5 da M-959.
+    const abas = (nome) => G.ARVORE.flatMap((s) => s.abas).filter((l) => G.marcaDa(GRUPOS_REAIS.find(([n]) => n === `${nome} (virada)`)[1], l, 'view') !== 'nao').map((l) => l.nome)
+    assert.deepEqual(abas('Cairo SA'), ['Estoque', 'Marketing', 'Pedidos', 'Atendimento', 'Chamados', 'Cadastros', 'Faturador'])
+    assert.deepEqual(abas('Chamados e devoluções'), ['Pedidos', 'Atendimento', 'Chamados'])
+    assert.deepEqual(abas('Churchill'), ['Estoque', 'Vendas', 'Pedidos', 'Atendimento', 'Chamados', 'Conciliação', 'Cadastros'])
+    assert.deepEqual(abas('Estoque'), ['Estoque', 'Atendimento'], 'e a Pedidos, que abre com a Movimentação (o aviso)')
+    assert.deepEqual(abas('Estoque produtos'), ['Estoque', 'Atendimento'])
+    assert.deepEqual(abas('Vendas'), ['Estoque', 'Marketing', 'Vendas', 'Pedidos', 'Atendimento', 'Chamados', 'Cadastros'])
+
+    // Nenhum clique mexe em chave que não é da linha clicada: todas as linhas, as três colunas, ligando e desligando, em
+    // todos os grupos de produção. E a caixinha sempre termina como foi clicada.
+    let cliques = 0
+    for (const [nome, matriz] of GRUPOS_REAIS) for (const l of LINHAS) for (const acao of ACOES) for (const ligar of [true, false]) {
+      const dela = G.caixinhasDe(l, acao)
+      const muda = G.aoMarcar(matriz, l, acao, ligar)
+      const pode = new Set(dela.flatMap((c) => [c.chave, ...(ligar && c.precisa ? [c.precisa] : [])]))
+      assert.deepEqual(Object.keys(muda).filter((k) => !pode.has(k)), [], `${nome}: ${l.id}`)
+      if (dela.length) assert.equal(G.marcaDa({ ...matriz, ...muda }, l, acao), ligar ? 'sim' : 'nao', `${nome}: ${acao} ${l.id}`)
+      else assert.deepEqual(muda, {}, l.id)
+      cliques++
+    }
+    assert.ok(cliques > 5000)
+  }
+
+  // ═══════════════════════════════════════════════ (e3) gravar: abrir e salvar sem mexer não muda nada
+  // As ferramentas da janela do grupo.
+  const janelaDe = (t) => {
+    const j = () => t.$('[data-grupo-editar]')
+    const tr = (id) => j().querySelector(`tr[data-linha="${id}"]`)
+    const caixa = (acao, id) => j().querySelector(`input[aria-label="${acao}: ${id}"]`)
+    return {
+      j, tr, caixa,
+      // [Ver, Editar, Excluir]: true, false, 'traço' ou '—' (sem caixinha).
+      marcas: (id) => [...tr(id).querySelectorAll('[data-acao-da-linha]')].map((td) => { const i = td.querySelector('input'); return i ? (i.indeterminate ? 'traço' : i.checked) : t.texto(td) }),
+      clicar: (acao, id) => t.clicar(caixa(acao, id)),
+      abrirOuFechar: (id) => t.clicar(tr(id).querySelector('[data-acao="abrir-linha"]')),
+      linhas: () => [...j().querySelectorAll('tr[data-linha]')].map((x) => x.dataset.linha),
+      abertas: () => [...j().querySelectorAll('[data-acao="abrir-linha"][aria-expanded="true"]')].map((b) => b.closest('tr').dataset.linha),
+      buscar: (x) => t.digitar(j().querySelector('[data-campo="busca-tela"]'), x),
+      nome: (x) => t.digitar(j().querySelector('[data-campo="nome"]'), x),
+      salvar: async () => { j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true })); await esperar() },
+      cancelar: () => t.clicar([...j().querySelectorAll('button')].find((b) => t.texto(b) === 'Cancelar')),
+      abrirGrupo: (nome) => t.clicar(t.$$('tbody tr[data-grupo]').find((x) => t.texto(x.querySelector('[data-celula="nome"]')) === nome)),
+    }
+  }
   {
     armazem.clear()
     const banco = BANCO()
-    // Um grupo de antes da M-823, com as duas caixinhas gravadas (e o Controle de Estoque).
-    banco.grupos.push({ id: banco.proximo++, nome: 'Estoque com Gerente', descricao: '', permissoes: { controle_estoque: P(true), estoque_gerente: P(true), tabela_precos_tarefas: P(true) }, colunas: {}, membros: [] })
+    // Os grupos de produção, com a trava do Layout do Cairo SA e uma pessoa em cada; as permissões gravadas como o servidor as deixa.
+    for (const [nome, permissoes] of GRUPOS_REAIS) {
+      const id = `pessoa${banco.proximo}`
+      banco.usuarios.push(pessoa(id, { name: id, permissions: { ...calcular({}, [permissoes]), controle_estoque_see_all: true } }))
+      banco.grupos.push({ id: banco.proximo++, nome, descricao: `descrição de ${nome}`, permissoes, colunas: nome.startsWith('Cairo SA') ? { pedidos: { ocultas: [], sem_layout: true } } : {}, membros: [id] })
+    }
     const t = await montar('pages/cadastro-usuarios-grupos.vue', banco)
-    await t.clicar('[data-acao="incluir"]')
-    const j = () => t.$('[data-grupo-editar]')
-    const ROTULOS = {
-      estoque_gerente: 'Estoque — aba Gerente (saiu em 13/12/2026: o Gerente é só do administrador; não abre mais nada)',
-      tabela_precos_tarefas: 'Vendas — Tarefas (saiu em 13/12/2026: o Gerente é só do administrador; não abre mais nada)',
+    const w = janelaDe(t)
+    const antes = clone(banco)
+    const foto = (b) => clone({ grupos: b.grupos, usuarios: b.usuarios })
+    const gravacoes = () => t.calls.filter(([m]) => m !== 'GET')
+    for (const [nome, permissoes] of GRUPOS_REAIS) {
+      // 1. Abrir e salvar: nem chama o servidor.
+      await w.abrirGrupo(nome)
+      assert.equal(t.texto(w.j().querySelector('h2')), nome)
+      // Começa aberta só a aba com alguma subaba marcada (Cairo SA tem a chave das Certificações sem a Compras: fechada).
+      const comMarca = G.ARVORE.flatMap((s) => s.abas).filter((l) => G.marcaDa(permissoes, l, 'view') !== 'nao').map((l) => l.id)
+      assert.deepEqual(w.abertas().filter((id) => !id.includes(' › ')), comMarca, nome)
+      await w.salvar()
+      assert.equal(w.j(), null, `${nome}: fecha`)
+      // 2. Abrir tudo, buscar, abrir as colunas, marcar e desmarcar, e salvar: continua sem gravar.
+      await w.abrirGrupo(nome)
+      for (const l of LINHAS.filter((x) => x.dentro)) if (w.tr(l.id)?.querySelector('[aria-expanded="false"][data-acao="abrir-linha"]')) await w.abrirOuFechar(l.id)
+      assert.deepEqual(w.linhas(), LINHAS.map((l) => l.id), `${nome}: tudo aberto, todas as linhas`)
+      await w.buscar('cont')
+      await w.buscar('')
+      for (const b of [...w.j().querySelectorAll('[data-colunas-de]')].filter((x) => !x.disabled)) await t.clicar(b)
+      for (const id of ['Denúncia › Casos', 'Contas › Consórcio', 'Atendimento › Zap']) {
+        await w.clicar('Excluir', id)
+        assert.deepEqual(w.marcas(id), [true, true, true])
+        await w.clicar('Ver', id)
+      }
+      await w.salvar()
+      assert.equal(w.j(), null, nome)
+      assert.deepEqual(gravacoes(), [], `${nome}: nada foi mandado`)
     }
-    for (const tela of SAIRAM_DOS_GRUPOS) {
-      assert.equal(CAN.RESOURCE_LABELS[tela], ROTULOS[tela], `${tela}: o rótulo diz que saiu`)
-      assert.ok(!CAN.RESOURCE_GROUPS.some((g) => g.resources.includes(tela)), `${tela}: fora do cadastro de grupos`)
-      assert.ok(!CAN.RESOURCES.includes(tela), `${tela}: fora da lista de telas da janela`)
-      assert.equal(j().querySelector(`tr[data-tela="${tela}"]`), null, `${tela}: sem a linha na janela do grupo novo`)
+    assert.deepEqual(foto(banco), foto(antes), 'os grupos e as pessoas como estavam')
+    // 3. Só o nome: vai só o nome; a descrição gravada (que não aparece mais) e as caixinhas ficam.
+    await w.abrirGrupo('Vendas')
+    await w.nome('Vendas e pós')
+    await w.salvar()
+    assert.deepEqual(gravacoes(), [['PATCH', '/api/acesso/grupos/3', { nome: 'Vendas e pós' }]])
+    assert.deepEqual({ ...banco.grupos.find((g) => g.id === 3), nome: 'Vendas' }, antes.grupos.find((g) => g.id === 3))
+    banco.grupos.find((g) => g.id === 3).nome = 'Vendas'
+    await t.clicar('[data-acao="atualizar"]')
+    // 4. Uma caixinha só: muda a dela e mais nenhuma, nem as de dentro que não aparecem.
+    for (const [nome, permissoes] of GRUPOS_REAIS) {
+      const inicio = soma([permissoes])
+      await w.abrirGrupo(nome)
+      await w.abrirOuFechar('Denúncia')
+      await w.clicar('Editar', 'Denúncia › Casos')
+      await w.salvar()
+      assert.match(t.texto(w.j().querySelector('[data-grupo-conferido]')), /1 pessoa do grupo muda: ?pessoa\d+ — passa a ter: Jurídico › Processos e Denúncia › Anúncios e denúncias, Casos, Robô \(ver, editar\)$/, nome)
+      await w.salvar()
+      assert.equal(w.j(), null)
+      const [, , corpo] = t.calls.findLast(([m, , , modo]) => m === 'PATCH' && modo !== 'so_conferir')
+      assert.deepEqual(Object.keys(corpo), ['permissoes', 'colunas'])
+      assert.deepEqual(corpo.permissoes, { ...inicio, denuncia: P(true, true) }, `${nome}: o resto vai como veio`)
+      assert.deepEqual(corpo.colunas, nome.startsWith('Cairo SA') ? { pedidos: { ocultas: [], sem_layout: true } } : {}, nome)
+      const g = banco.grupos.find((x) => x.nome === nome)
+      assert.deepEqual(soma([g.permissoes]), { ...inicio, denuncia: P(true, true) }, `${nome}: gravado`)
+      assert.equal(g.descricao, `descrição de ${nome}`)
     }
-    // As vizinhas continuam: a aba Produtos do Estoque e as da Vendas.
-    const ordem = [...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela)
-    for (const fica of ['estoque_produtos', 'tabela_precos', 'tabela_precos_contas']) assert.ok(ordem.includes(fica), fica)
-    assert.ok(CAN.RESOURCE_GROUPS.find((g) => g.label === 'Operação').resources.includes('estoque_produtos'))
-    // A busca da janela pela palavra Gerente não acha caixinha nenhuma (até aqui, achava a do Estoque).
-    await t.digitar(j().querySelector('[data-campo="busca-tela"]'), 'gerente')
-    assert.deepEqual([...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela), [])
-    await t.digitar(j().querySelector('[data-campo="busca-tela"]'), '')
-    // O grupo novo não manda as duas (nascem desligadas e não aparecem).
-    await t.clicar(j().querySelector('tr[data-tela="controle_estoque"] input[aria-label="Ver: Controle de Estoque"]'))
-    await t.digitar(j().querySelector('[data-campo="nome"]'), 'Estoque novo')
-    j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }))
-    await esperar()
-    const criou = t.calls.find(([m, u]) => m === 'POST' && u === '/api/acesso/grupos')
-    assert.deepEqual(criou[2].permissoes.controle_estoque, P(true))
-    for (const tela of SAIRAM_DOS_GRUPOS) assert.equal(criou[2].permissoes[tela]?.view ?? false, false, `${tela}: o grupo novo não liga`)
-    assert.equal(j(), null)
-    // O grupo de antes: a janela não mostra as duas; mexer em outra tela e salvar leva as gravadas de volta como vieram.
-    const linhaDoAntigo = [...t.$$('tbody tr')].find((tr) => t.texto(tr).includes('Estoque com Gerente'))
-    assert.ok(linhaDoAntigo, 'o grupo de antes na lista')
-    await t.clicar(linhaDoAntigo.querySelector('[data-acao="editar"]'))
-    for (const tela of SAIRAM_DOS_GRUPOS) assert.equal(j().querySelector(`tr[data-tela="${tela}"]`), null, `${tela}: sem a linha no grupo de antes`)
-    await t.clicar(j().querySelector('tr[data-tela="controle_estoque"] input[aria-label="Editar: Controle de Estoque"]'))
-    j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }))
-    await esperar()
-    const gravou = t.calls.filter(([m, u, , modo]) => m === 'PATCH' && /^\/api\/acesso\/grupos\/\d+$/.test(u) && modo !== 'so_conferir').at(-1)
-    assert.ok(gravou, 'o PATCH do grupo de antes')
-    assert.deepEqual(gravou[2].permissoes.controle_estoque, P(true, true))
-    const antigo = banco.grupos.find((g) => g.nome === 'Estoque com Gerente')
-    for (const tela of SAIRAM_DOS_GRUPOS) {
-      assert.deepEqual(gravou[2].permissoes[tela], P(true), `${tela}: vai de volta como veio`)
-      assert.deepEqual(antigo.permissoes[tela], P(true), `${tela}: o gravado fica`)
-    }
-    assert.equal(j(), null)
     t.desmontar()
   }
 
-  // ═══════════════════════════════════════════════ (e) Cadastros › Usuários grupos
+  // ═══════════════════════════════════════════════ (e) Cadastros › Usuários › Grupos
   {
     armazem.clear()
     const banco = BANCO()
     const t = await montar('pages/cadastro-usuarios-grupos.vue', banco)
+    const w = janelaDe(t)
+    const { j, salvar, marcas } = w
     assert.deepEqual(t.fileiras(), [['Usuários'], ['Usuários', 'Grupos', 'Tarefas'], ['Grupos']])
     assert.deepEqual(t.barra(), ['busca', 'layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
-    assert.deepEqual(t.titulos(), ['', 'Grupo', 'Descrição', 'Telas', 'Colunas fechadas', 'Pessoas', ''])
+    assert.equal(t.$('[data-campo="busca"]').placeholder, 'buscar grupo, usuário...')
+    // Só Grupo | Usuários (mais a caixinha da seleção), também no Layout.
+    assert.deepEqual(t.titulos(), ['', 'Grupo', 'Usuários'])
+    assert.deepEqual(t.$$('[data-menu-layout] [data-ordem-item]').map((i) => t.texto(i).replace(/\s*Filtrar$/, '')), ['Grupo', 'Usuários'])
     assert.match(t.texto(t.$('[data-vazio]')), /Nenhum grupo ainda: use \+ Incluir/)
     assert.equal(t.contador(), '0 grupos · 0 selecionados')
     assert.ok(t.$('[data-acao="excel"]').disabled, 'sem grupos: Excel desligado')
 
-    // + Incluir: a janela do grupo novo, com as seções do menu e só as telas que o servidor aceita em grupo.
+    // + Incluir: a janela do grupo novo, sem Descrição, com as abas do menu fechadas (nada marcado).
     await t.clicar('[data-acao="incluir"]')
-    const j = () => t.$('[data-grupo-editar]')
     assert.equal(t.texto(j().querySelector('h2')), 'Novo grupo')
-    assert.equal(t.texto(j().querySelector('[data-grupo-resumo]')), '0 telas ligadas')
-    // Grupo novo: nasce em "Todas" (não há ligada para mostrar).
-    const modos = () => [...j().querySelectorAll('[data-grupo-filtro] [data-modo]')].map((b) => [t.texto(b), b.getAttribute('aria-pressed')])
-    assert.deepEqual(modos().map(([texto]) => texto.replace(/\d+/, 'N')), ['Ligadas (N)', 'Todas (N)'])
-    assert.deepEqual(modos().map(([, ligado]) => ligado), ['false', 'true'])
-    assert.deepEqual([...j().querySelectorAll('[data-grupo-telas] thead th')].map((th) => t.texto(th).replace(/ todas · nenhuma$/, '')), ['Tela', 'Ver', 'Editar', 'Excluir', 'Colunas das tabelas'])
-    const telasNaTela = [...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela)
-    assert.ok(telasNaTela.length > 40 && telasNaTela.every((x) => TELAS.includes(x)))
-    for (const fora of FORA) assert.ok(!telasNaTela.includes(fora), `${fora}: quem liga é o E-mail › Administração`)
-    assert.ok(!telasNaTela.includes('atendimento'), 'tela que o menu das permissões nunca mostrou: fica como está')
-    assert.match(t.texto(j()), /As caixas de e-mail de cada pessoa seguem em Atendimento › E-mail › Administração\./)
+    assert.equal(j().querySelector('[data-grupo-usuarios]'), null)
+    assert.deepEqual([...j().querySelectorAll('[data-campo]')].map((c) => c.dataset.campo), ['nome', 'copiar', 'busca-tela'])
+    assert.equal(j().querySelector('[data-campo="busca-tela"]').placeholder, 'buscar tela...')
+    assert.doesNotMatch(t.texto(j()), /Descrição|Ligadas|todas · nenhuma/)
+    assert.deepEqual([...j().querySelectorAll('[data-grupo-telas] thead th')].map(t.texto), ['Tela', 'Ver', 'Editar', 'Excluir', 'Colunas das tabelas'])
+    assert.deepEqual([...j().querySelectorAll('[data-secao]')].map(t.texto), ['Operação', 'Financeiro', 'Suprimentos', 'Cadastro', 'Ouvidoria'])
+    assert.deepEqual(w.linhas(), G.ARVORE.flatMap((s) => s.abas.map((a) => a.nome)), 'só as abas: todas fechadas')
+    assert.deepEqual(w.abertas(), [])
+    // A Valuation e o Celulares inteiros são só do administrador: sem setinha e sem caixinha.
+    for (const id of ['Valuation', 'Celulares']) {
+      assert.deepEqual(marcas(id), ['—', '—', '—'])
+      assert.equal(t.texto(w.tr(id).querySelector('td')), `${id}só administrador`)
+      assert.equal(w.tr(id).querySelector('[data-acao="abrir-linha"]'), null)
+    }
+    // A setinha abre as subabas: o Gerente na frente, as só do administrador com "—".
+    await w.abrirOuFechar('Estoque')
+    assert.deepEqual(w.linhas().filter((l) => l.startsWith('Estoque ›')), ['Estoque › Gerente', 'Estoque › Anúncios', 'Estoque › Conferência', 'Estoque › Movimentação', 'Estoque › Produto x Anúncio', 'Estoque › Produtos'])
+    assert.deepEqual(marcas('Estoque › Gerente'), ['—', '—', '—'])
+    assert.equal(t.texto(w.tr('Estoque › Conferência').querySelector('[data-nota]')), 'só administrador')
+    // A caixinha da aba marca a coluna em todas as subabas; a cascata liga o Ver.
+    await w.clicar('Editar', 'Estoque')
+    for (const id of ['Estoque', 'Estoque › Anúncios', 'Estoque › Movimentação', 'Estoque › Produto x Anúncio', 'Estoque › Produtos']) assert.deepEqual(marcas(id), [true, true, false], id)
+    // Tirar uma deixa o traço na aba; as da mesma chave mudam juntas.
+    await w.clicar('Ver', 'Estoque › Anúncios')
+    assert.deepEqual(marcas('Estoque › Produto x Anúncio'), [false, false, false], 'a mesma chave')
+    assert.deepEqual(marcas('Estoque'), ['traço', 'traço', false])
+    // Clicar no traço inclui todas; desmarcar a aba tira todas, as três colunas.
+    await w.clicar('Ver', 'Estoque')
+    assert.deepEqual([marcas('Estoque'), marcas('Estoque › Anúncios'), marcas('Estoque › Produtos')], [[true, 'traço', false], [true, false, false], [true, true, false]])
+    await w.clicar('Excluir', 'Estoque › Produtos')
+    assert.deepEqual(marcas('Estoque'), [true, 'traço', 'traço'])
+    await w.clicar('Ver', 'Estoque')
+    for (const id of ['Estoque', 'Estoque › Anúncios', 'Estoque › Movimentação', 'Estoque › Produtos']) assert.deepEqual(marcas(id), [false, false, false], id)
+    // Fechar esconde as subabas; nada se perde.
+    await w.abrirOuFechar('Estoque')
+    assert.deepEqual(w.abertas(), [])
+
+    // A fileira de dentro de Cadastros: a subaba que junta chaves abre mais uma; o Histórico fica dentro de Usuários, só com o Ver.
+    await w.abrirOuFechar('Cadastros')
+    assert.deepEqual(w.linhas().filter((l) => l.startsWith('Cadastros ›') && l.split(' › ').length === 2).map((l) => l.slice(12)), ['Banco', 'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado', 'Integrações', 'Legendas', 'Threema', 'Usuários'])
+    assert.deepEqual(w.abertas(), ['Cadastros', 'Cadastros › Usuários'], 'o Histórico já à vista')
+    assert.deepEqual([marcas('Cadastros › Usuários'), marcas('Cadastros › Usuários › Histórico')], [['—', '—', '—'], [false, '—', '—']])
+    await w.clicar('Ver', 'Cadastros')
+    assert.deepEqual(marcas('Cadastros'), [true, false, false], 'a aba inteira, sem o Histórico na conta')
+    assert.deepEqual(marcas('Cadastros › Usuários › Histórico'), [false, '—', '—'], 'marcar a aba não dá o Histórico')
+    await w.clicar('Ver', 'Cadastros › Usuários › Histórico')
+    assert.deepEqual(marcas('Cadastros › Usuários › Histórico'), [true, '—', '—'])
+    await w.clicar('Ver', 'Cadastros › Usuários › Histórico')
+    await w.clicar('Ver', 'Cadastros')
+    await w.abrirOuFechar('Cadastros')
+
+    // A busca: a aba traz as subabas dela; a subaba traz a aba; sem nada, o aviso. Limpar volta ao que estava aberto.
+    await w.buscar('margem')
+    assert.deepEqual(w.linhas(), ['Conciliação', 'Conciliação › Margem'])
+    await w.buscar('suprimentos')
+    assert.equal(t.texto(j().querySelector('[data-grupo-vazio]')), 'Nenhuma tela com esse nome.')
+    await w.buscar('CHAMADO')
+    assert.deepEqual(w.linhas(), ['Chamados', 'Chamados › Gerente', 'Chamados › Chamados', 'Chamados › IA de Chamado'])
+    await w.buscar('servidor')
+    assert.deepEqual(w.linhas(), ['Cadastros', 'Cadastros › Contas', 'Cadastros › Contas › Servidor'])
+    await w.buscar('')
+    assert.deepEqual(w.abertas(), [])
     // Sem nome não salva.
-    const salvar = async () => { j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true })); await esperar() }
     await salvar()
     assert.equal(t.texto(j().querySelector('[data-grupo-erro]')), 'Dê um nome ao grupo.')
     assert.ok(!t.calls.some(([m]) => m === 'POST'))
-    // "Copiar as telas de": as pessoas que não são administradoras; preenche com o que a pessoa abre hoje.
+    // "Copiar as telas de": quem não é administrador; preenche com o que a pessoa abre hoje e abre as abas marcadas.
     const copiar = j().querySelector('[data-campo="copiar"]')
     assert.deepEqual([...copiar.options].map((o) => o.textContent.trim()), ['— começar em branco —', 'israel', 'londres', 'novata', 'paris'])
     await t.digitar(copiar, 'londres')
-    assert.equal(t.texto(j().querySelector('[data-grupo-resumo]')), '3 telas ligadas', 'as 3 que a tela mostra (a 4ª vai junto, guardada)')
-    const marcas = (tela) => [...j().querySelectorAll(`tr[data-tela="${tela}"] input`)].map((i) => i.checked)
-    assert.deepEqual(marcas('chamados'), [true, true, false])
-    assert.deepEqual(marcas('devolucoes'), [true, false, false])
-    // A cascata: marcar Excluir liga Editar e Ver; desmarcar Ver desliga a linha.
-    await t.clicar(j().querySelector('tr[data-tela="devolucoes"] input[aria-label="Excluir: Devoluções"]'))
-    assert.deepEqual(marcas('devolucoes'), [true, true, true])
-    await t.clicar(j().querySelector('tr[data-tela="devolucoes"] input[aria-label="Ver: Devoluções"]'))
-    assert.deepEqual(marcas('devolucoes'), [false, false, false])
-    assert.equal(t.texto(j().querySelector('[data-grupo-resumo]')), '2 telas ligadas')
-    await t.digitar(j().querySelector('[data-campo="nome"]'), 'Vendas')
-    await t.digitar(j().querySelector('[data-campo="descricao"]'), 'Equipes 1, 2 e 3')
+    assert.deepEqual(w.abertas(), ['Estoque', 'Pedidos', 'Chamados'])
+    assert.deepEqual([marcas('Chamados › Chamados'), marcas('Pedidos › Devolução'), marcas('Estoque › Anúncios')], [[true, true, false], [true, false, false], [true, false, false]])
+    await w.clicar('Excluir', 'Pedidos › Devolução')
+    assert.deepEqual(marcas('Pedidos › Devolução'), [true, true, true])
+    await w.clicar('Ver', 'Pedidos › Devolução')
+    assert.deepEqual(marcas('Pedidos › Devolução'), [false, false, false])
+    await w.nome('Vendas')
     await salvar()
     const criou = t.calls.find(([m, u]) => m === 'POST' && u === '/api/acesso/grupos')
+    assert.deepEqual(Object.keys(criou[2]), ['nome', 'permissoes', 'colunas'], 'sem a descrição')
     assert.equal(criou[2].nome, 'Vendas')
-    assert.equal(criou[2].descricao, 'Equipes 1, 2 e 3')
     assert.deepEqual(criou[2].permissoes.chamados, P(true, true))
     assert.deepEqual(criou[2].permissoes.produtos, P(true))
     assert.deepEqual(criou[2].permissoes.devolucoes, P())
-    assert.deepEqual(criou[2].permissoes.atendimento, P(true), 'a tela que a matriz não mostra vai como a pessoa tem')
+    assert.deepEqual(criou[2].permissoes.atendimento, P(true), 'a tela que a árvore não mostra vai como a pessoa tem')
     assert.equal(criou[2].permissoes.atendimento_email_leitura, undefined, 'as caixas de e-mail não entram em grupo')
-    assert.equal(j(), null)
     assert.deepEqual(criou[2].colunas, {}, 'nenhuma coluna fechada')
-    assert.deepEqual(t.corpo(), [['', 'Vendas', 'Equipes 1, 2 e 3', '3 telas', '—', '—', 'Editar']])
+    assert.equal(j(), null)
+    assert.deepEqual(t.corpo(), [['', 'Vendas', '—']])
     assert.deepEqual(banco.grupos[0].membros, [], 'copiar as telas não põe a pessoa no grupo')
     assert.equal(t.contador(), '1 grupo · 0 selecionados')
     // Nome repetido: o servidor recusa e a janela mostra o motivo.
     await t.clicar('[data-acao="incluir"]')
-    await t.digitar(j().querySelector('[data-campo="nome"]'), 'vendas')
+    await w.nome('vendas')
     await salvar()
     assert.equal(t.texto(j().querySelector('[data-grupo-erro]')), 'Já existe um grupo com esse nome.')
-    await t.clicar(t.$$('[data-grupo-editar] button').find((b) => t.texto(b) === 'Cancelar'))
+    await w.cancelar()
 
     // Com pessoas no grupo (londres e israel entram pela janela delas: aqui, direto no dublê).
     for (const id of ['londres', 'israel']) {
@@ -1036,69 +1270,70 @@ const celula = (linha, i) => linha[i]
       u.permissions = calcular(u.permissions, [banco.grupos[0].permissoes])
     }
     await t.clicar('[data-acao="atualizar"]')
-    assert.deepEqual(t.corpo(), [['', 'Vendas', 'Equipes 1, 2 e 3', '3 telas', '—', 'londres, israel', 'Editar']])
-    // Editar: sem o "Copiar"; mudar as telas CONFERE antes e mostra quem muda; só grava no "Salvar assim".
-    await t.clicar('tbody [data-acao="editar"]')
-    assert.equal(t.texto(j().querySelector('[data-grupo-resumo]')), '2 telas ligadas · 2 pessoas')
-    // Grupo com telas: abre em "Ligadas", só com as que ele tem; "Todas" mostra o resto; a busca filtra pelo nome.
-    assert.deepEqual(modos(), [['Ligadas (2)', 'true'], [`Todas (${telasNaTela.length})`, 'false']])
-    assert.deepEqual([...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela).sort(), ['chamados', 'produtos'])
-    await t.digitar(j().querySelector('[data-campo="busca-tela"]'), 'cham')
-    assert.deepEqual([...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela), ['chamados'])
-    await t.digitar(j().querySelector('[data-campo="busca-tela"]'), 'tela que não existe')
-    assert.match(t.texto(j().querySelector('[data-grupo-vazio]')), /Nenhuma tela/)
-    await t.digitar(j().querySelector('[data-campo="busca-tela"]'), '')
-    await t.clicar(j().querySelector('[data-modo="todas"]'))
-    assert.equal(j().querySelectorAll('tr[data-tela]').length, telasNaTela.length)
-    assert.match(t.texto(j().querySelector('[data-grupo-pessoas]')), /No grupo: londres, israel\. Quem entra e quem sai: Cadastros › Usuários, clique na pessoa\./)
+    assert.deepEqual(t.corpo(), [['', 'Vendas', 'israel, londres']], 'os nomes em A–Z')
+    assert.doesNotMatch(t.texto(t.$('table')), /@/, 'sem e-mail')
+    assert.equal(t.$('tbody button, [data-acao="editar"]'), null, 'sem o botão Editar')
+    // A caixinha só marca; a linha (ou o Enter nela) abre o grupo.
+    await t.clicar('tbody [data-caixa-selecao]')
+    assert.equal(j(), null)
+    await t.clicar('tbody [data-caixa-selecao]')
+    t.$('tbody tr').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }))
+    await esperar()
+    assert.ok(j(), 'o Enter na linha')
+    await w.cancelar()
+    await t.clicar('tbody td[data-celula="pessoas"]')
+    assert.equal(t.texto(j().querySelector('[data-grupo-usuarios]')), 'israel, londres')
     assert.equal(j().querySelector('[data-campo="copiar"]'), null)
-    await t.clicar(j().querySelector('tr[data-tela="produtos"] input[aria-label="Ver: Produtos"]'))
-    await t.clicar(j().querySelector('tr[data-tela="tabela_precos"] input[aria-label="Editar: Vendas"]'))
+    assert.deepEqual(w.abertas(), ['Estoque', 'Chamados'], 'abertas só as abas com algo marcado')
+    assert.deepEqual([marcas('Estoque'), marcas('Chamados')], [['traço', false, false], [true, true, false]])
+    // Mudar as telas CONFERE antes e mostra quem muda; só grava no "Salvar assim".
+    await w.clicar('Ver', 'Estoque › Anúncios')
+    await w.abrirOuFechar('Vendas')
+    await w.clicar('Editar', 'Vendas › Contas')
+    assert.deepEqual(marcas('Vendas › Vendas'), [true, true, false], 'Vendas e Contas têm a mesma chave')
     await salvar()
     assert.deepEqual(t.calls.at(-1).slice(0, 2).concat(t.calls.at(-1).at(-1)), ['PATCH', '/api/acesso/grupos/1', 'so_conferir'])
     assert.equal(Object.keys(t.calls.at(-1)[2]).join(), 'permissoes', 'o "só conferir" leva só as telas')
     const conferido = j().querySelector('[data-grupo-conferido]')
     assert.match(t.texto(conferido), /Com estas telas, 2 pessoas do grupo mudam:/)
-    assert.equal(t.texto(conferido.querySelector('[data-muda="londres"]')), 'londres — passa a ter: Vendas (ver, editar) — deixa de ter: Produtos (ver)')
+    assert.equal(t.texto(conferido.querySelector('[data-muda="londres"]')), 'londres — passa a ter: Vendas › Contas, Vendas (ver, editar) — deixa de ter: Estoque › Anúncios, Produto x Anúncio (ver)')
+    assert.equal(conferido.closest('.overflow-y-auto'), conferido, 'fora da parte que rola: aparece ao clicar em Salvar')
+    assert.equal(conferido.parentElement.tagName, 'FORM')
     assert.equal(t.texto(j().querySelector('[data-acao="salvar"]')), 'Salvar assim')
+    assert.ok(j().querySelector('[data-acao="salvar"]').classList.contains('btn-primary'))
     assert.deepEqual(banco.grupos[0].permissoes.produtos, P(true), 'conferir não grava')
     // Mexer de novo desfaz a conferência (volta a "Salvar").
-    await t.clicar(j().querySelector('tr[data-tela="chamados"] input[aria-label="Excluir: Chamados"]'))
+    await w.clicar('Excluir', 'Chamados')
     assert.equal(j().querySelector('[data-grupo-conferido]'), null)
     assert.equal(t.texto(j().querySelector('[data-acao="salvar"]')), 'Salvar')
     await salvar()
-    assert.match(t.texto(j().querySelector('[data-muda="israel"]')), /passa a ter: Vendas \(ver, editar\) · Chamados \(excluir\) — deixa de ter: Produtos \(ver\)/)
+    assert.match(t.texto(j().querySelector('[data-muda="israel"]')), /passa a ter: Vendas › Contas, Vendas \(ver, editar\) · Chamados › Chamados, IA de Chamado \(excluir\) — deixa de ter: Estoque › Anúncios, Produto x Anúncio \(ver\)/)
     await salvar() // "Salvar assim"
     assert.equal(j(), null)
     const gravou = t.calls.filter(([m, u, , modo]) => m === 'PATCH' && u === '/api/acesso/grupos/1' && modo !== 'so_conferir')
     assert.equal(gravou.length, 1)
-    assert.deepEqual(Object.keys(gravou[0][2]), ['nome', 'descricao', 'permissoes', 'colunas'], 'as telas mudaram: vão com as colunas, que as seguem')
+    assert.deepEqual(Object.keys(gravou[0][2]), ['permissoes', 'colunas'], 'as telas mudaram: vão com as colunas, que as seguem')
     assert.deepEqual(banco.usuarios.find((u) => u.id === 'israel').permissions.tabela_precos, P(true, true), 'as pessoas do grupo mudam junto')
     assert.deepEqual(banco.usuarios.find((u) => u.id === 'israel').permissions.produtos, P())
     assert.deepEqual(banco.usuarios.find((u) => u.id === 'londres').permissions.atendimento_email_leitura, P(true), 'a caixa de e-mail fica')
-    // Só o nome ou a descrição: sem conferência e sem mandar as telas.
-    await t.clicar('tbody [data-acao="editar"]')
-    await t.digitar(j().querySelector('[data-campo="descricao"]'), 'As três equipes de vendas')
-    await salvar()
-    assert.deepEqual(t.calls.at(-2), ['PATCH', '/api/acesso/grupos/1', { nome: 'Vendas', descricao: 'As três equipes de vendas' }])
-    assert.equal(celula(t.corpo()[0], 2), 'As três equipes de vendas')
 
-    // ── As colunas das tabelas (09/12/2026): na linha da tela, o botão abre as caixinhas (como as do
-    // menu Layout). Só abre com o Ver ligado; desligar uma coluna e tirar o Layout grava só o que
-    // foge do padrão, sem conferência (as telas não mudaram).
-    await t.clicar('tbody [data-acao="editar"]')
-    await t.clicar(j().querySelector('[data-modo="todas"]'))
-    const linhaContas = () => j().querySelector('tr[data-tela="lojas_info"]')
-    const botaoColunas = () => linhaContas().querySelector('[data-colunas-de="lojas_info"]')
+    // ── As colunas das tabelas (09/12/2026): na linha da subaba, o botão abre as caixinhas (como as do menu
+    // Layout). Só abre com o Ver ligado; desligar uma coluna e tirar o Layout grava só o que foge do padrão.
+    await w.abrirGrupo('Vendas')
+    await w.abrirOuFechar('Cadastros')
+    const botaoColunas = () => w.tr('Cadastros › Contas').querySelector('[data-colunas-de="contas"]')
     assert.ok(botaoColunas().disabled, 'sem o Ver, as colunas não abrem')
     assert.equal(t.texto(botaoColunas()), 'Colunas')
-    assert.equal(j().querySelector('tr[data-tela="chamados"] [data-colunas-de]'), null, 'tela sem tabela ligada aos grupos: sem o botão')
-    await t.clicar(linhaContas().querySelector('input[aria-label="Ver: Contas (info)"]'))
+    assert.equal(w.tr('Chamados › Chamados').querySelector('[data-colunas-de]'), null, 'subaba sem tabela ligada aos grupos: sem o botão')
+    await w.abrirOuFechar('Cadastros › Contas')
+    await w.clicar('Ver', 'Cadastros › Contas › Contas')
+    assert.deepEqual([marcas('Cadastros › Contas'), marcas('Cadastros › Contas › Plataforma'), marcas('Cadastros › Contas › Celular')], [['traço', false, false], [true, false, false], [false, false, false]], 'Celular, E-mail e Servidor são de outra chave')
     assert.equal(t.texto(botaoColunas()), 'todas as 25')
     assert.equal(j().querySelector('[data-colunas-quadro]'), null, 'fechado até clicar')
     await t.clicar(botaoColunas())
-    const quadro = () => j().querySelector('[data-colunas-quadro="lojas_info"] [data-tabela="contas"]')
+    const quadro = () => j().querySelector('[data-colunas-quadro="contas"] [data-tabela="contas"]')
     const caixas = () => [...quadro().querySelectorAll('input[data-coluna]')]
+    assert.equal(w.tr('Cadastros › Contas').nextElementSibling, quadro().closest('tr'), 'logo embaixo da linha')
     assert.deepEqual(caixas().map((c) => c.dataset.coluna), CONTAS.colunas.map((c) => c.chave))
     assert.ok(caixas().every((c) => c.checked && c.type === 'checkbox' && /\bsize-4\b.*\baccent-primary\b/.test(c.className)), 'caixinhas como as do Layout, todas marcadas')
     assert.deepEqual([...quadro().querySelectorAll('[data-acao]')].map((b) => [b.dataset.acao, t.texto(b)]), [['colunas-marcar-todas', 'Marcar todas'], ['colunas-limpar', 'Limpar']])
@@ -1113,7 +1348,6 @@ const celula = (linha, i) => linha[i]
     await t.clicar(layout())
     assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), '23 de 25 colunas à vista')
     assert.equal(t.texto(botaoColunas()), '23 de 25 · sem Layout')
-    assert.equal(t.texto(j().querySelector('[data-grupo-resumo]')), '3 telas ligadas · 2 colunas desligadas · 2 pessoas')
     // "Limpar" e "Marcar todas", como no Layout.
     await t.clicar(quadro().querySelector('[data-acao="colunas-limpar"]'))
     assert.ok(caixas().every((c) => !c.checked))
@@ -1124,15 +1358,14 @@ const celula = (linha, i) => linha[i]
     await t.clicar(quadro().querySelector('[data-coluna="email"]'))
     // Salvar: as telas mudaram (Contas entrou), então confere quem muda e grava tudo junto.
     await salvar()
-    assert.match(t.texto(j().querySelector('[data-muda="londres"]')), /passa a ter: Contas \(info\) \(ver\)/)
+    assert.match(t.texto(j().querySelector('[data-muda="londres"]')), /passa a ter: Cadastros › Contas › Contas, Plataforma \(ver\)/)
     await salvar()
     assert.equal(j(), null)
     assert.deepEqual(t.calls.findLast(([m, , , modo]) => m === 'PATCH' && modo !== 'so_conferir')[2].colunas, { contas: { ocultas: ['email', 'password'], sem_layout: true } })
     assert.deepEqual(banco.grupos[0].colunas, { contas: { ocultas: ['email', 'password'], sem_layout: true } })
-    assert.equal(celula(t.corpo()[0], 4), 'Contas: sem E-mail, Senha · sem Layout', 'a lista diz o que o grupo fecha')
     // Só as colunas (religar o E-mail): sem conferência e sem mandar as telas.
-    await t.clicar('tbody [data-acao="editar"]')
-    assert.deepEqual([...j().querySelectorAll('tr[data-tela]')].map((tr) => tr.dataset.tela).sort(), ['chamados', 'lojas_info', 'tabela_precos'], 'abre em Ligadas')
+    await w.abrirGrupo('Vendas')
+    assert.deepEqual(w.abertas(), ['Vendas', 'Chamados', 'Cadastros', 'Cadastros › Contas', 'Cadastros › Usuários'], 'a fileira com uma parte marcada também começa aberta')
     assert.equal(t.texto(botaoColunas()), '23 de 25 · sem Layout')
     await t.clicar(botaoColunas())
     assert.deepEqual(caixas().filter((c) => !c.checked).map((c) => c.dataset.coluna), ['email', 'password'], 'abre como foi gravado')
@@ -1140,21 +1373,19 @@ const celula = (linha, i) => linha[i]
     await t.clicar(quadro().querySelector('[data-coluna="email"]'))
     await salvar()
     assert.equal(j(), null)
-    assert.deepEqual(t.calls.findLast(([m]) => m === 'PATCH'), ['PATCH', '/api/acesso/grupos/1', { nome: 'Vendas', descricao: 'As três equipes de vendas', colunas: { contas: { ocultas: ['password'], sem_layout: true } } }])
-    assert.equal(celula(t.corpo()[0], 4), 'Contas: sem Senha · sem Layout')
+    assert.deepEqual(t.calls.findLast(([m]) => m === 'PATCH'), ['PATCH', '/api/acesso/grupos/1', { colunas: { contas: { ocultas: ['password'], sem_layout: true } } }])
     // Desligar o Ver da tela leva as colunas dela embora (o servidor também as tira).
-    await t.clicar('tbody [data-acao="editar"]')
-    await t.clicar(linhaContas().querySelector('input[aria-label="Ver: Contas (info)"]'))
+    await w.abrirGrupo('Vendas')
+    await t.clicar(botaoColunas())
+    await w.clicar('Ver', 'Cadastros › Contas › Plataforma')
     assert.ok(botaoColunas().disabled)
     assert.equal(j().querySelector('[data-colunas-quadro]'), null)
     await salvar()
     await salvar() // "Salvar assim": as pessoas perdem Contas
     assert.equal(j(), null)
     assert.deepEqual(banco.grupos[0].colunas, {})
-    assert.equal(celula(t.corpo()[0], 4), '—')
 
-    // O Estoque (09/12/2026): a Movimentação na tela que a abre (Controle de Estoque), com o Layout;
-    // a aba Produtos de consulta na dela, de colunas paradas (sem Layout para tirar).
+    // As tabelas do registro do servidor, cada uma na linha da subaba dela.
     assert.deepEqual(TABELAS.map((x) => [x.chave, x.tela, x.nome, x.layout, x.colunas.length]), [
       // M-676: sem a coluna Exceções.
       ['contas', 'lojas_info', 'Contas', true, 25],
@@ -1167,27 +1398,23 @@ const celula = (linha, i) => linha[i]
       ['pedidos', 'erp_pedidos', 'Pedidos', true, 24],
     ])
     await t.clicar('[data-acao="incluir"]')
-    // 11/12/2026 (dono, para o pessoal de vendas): na tela "Estoque — aba Produtos" a caixinha vale inteira, e o
-    // texto da linha diz o que cada uma faz (o servidor: services/erp_acesso.ve_produtos e produtos_edita). Antes
-    // dizia "só ver ... sem Custo", e o Editar marcado não mudava nada.
-    const rotuloProdutos = CAN.RESOURCE_LABELS.estoque_produtos
-    assert.match(rotuloProdutos, /^Estoque — aba Produtos \(Ver: .*página do produto só para olhar, com o Custo · Editar: altera Descrição, Cor, Produto modelo, Garantia, EAN, medidas e peso · Excluir: nada a mais · só nas tags de estoque da pessoa\)$/)
-    assert.doesNotMatch(rotuloProdutos, /só ver|sem Custo/)
-    assert.equal(t.texto(j().querySelector('tr[data-tela="estoque_produtos"] td')), rotuloProdutos, 'a linha do cadastro mostra esse texto')
-    for (const acao of ['Ver', 'Editar', 'Excluir']) assert.ok(j().querySelector(`tr[data-tela="estoque_produtos"] input[aria-label="${acao}: ${rotuloProdutos}"]`), acao)
-    // 11/12/2026: a linha Pedidos também diz o que cada caixinha faz. Editar e Excluir não liberam nada (ninguém
-    // lê no servidor); alterar, incluir e tirar produto do pedido é da equipe de venda (erp_acesso.altera_produtos_do_pedido),
-    // e o reembolso é da linha Reembolso. Antes dizia só "só ver", e quem marcava Editar achava que liberava a alteração.
-    // M-794: a subaba Logística da Pedidos é da linha Logística (Ver lê as regras de status, Editar grava).
-    const rotuloPedidos = CAN.RESOURCE_LABELS.erp_pedidos
-    assert.match(rotuloPedidos, /^Pedidos \(Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar e Excluir: nada a mais · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística\)$/)
-    assert.equal(t.texto(j().querySelector('tr[data-tela="erp_pedidos"] td')), rotuloPedidos, 'a linha do cadastro mostra esse texto')
-    for (const acao of ['Ver', 'Editar', 'Excluir']) assert.ok(j().querySelector(`tr[data-tela="erp_pedidos"] input[aria-label="${acao}: ${rotuloPedidos}"]`), acao)
-    for (const [tela, nome] of [['controle_estoque', 'Controle de Estoque'], ['estoque_produtos', CAN.RESOURCE_LABELS.estoque_produtos], ['erp_pedidos', CAN.RESOURCE_LABELS.erp_pedidos]]) {
-      await t.clicar(j().querySelector(`tr[data-tela="${tela}"] input[aria-label="Ver: ${nome}"]`))
-      await t.clicar(j().querySelector(`[data-colunas-de="${tela}"]`))
-    }
-    const mov = j().querySelector('[data-colunas-quadro="controle_estoque"] [data-tabela="estoque_movimentacao"]')
+    // O texto comprido da permissão (o que cada caixinha faz) saiu da linha e ficou na dica do mouse. O dela diz o que
+    // o servidor faz: na Produtos do Estoque vale inteira (erp_acesso.ve_produtos e produtos_edita); na Pedidos, Editar
+    // e Excluir não liberam nada a mais (alterar produto é da equipe de venda, erp_acesso.altera_produtos_do_pedido).
+    await w.abrirOuFechar('Estoque')
+    await w.abrirOuFechar('Pedidos')
+    const dica = (id) => w.tr(id).querySelector('td').title
+    assert.match(dica('Estoque › Produtos'), /^Estoque — aba Produtos \(Ver: .*página do produto só para olhar, com o Custo · Editar: altera Descrição, Cor, Produto modelo, Garantia, EAN, medidas e peso · Excluir: nada a mais · só nas tags de estoque da pessoa\)$/)
+    assert.match(dica('Pedidos › Pedidos'), /^Pedidos \(Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar e Excluir: nada a mais · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística\)$/)
+    assert.equal(t.texto(w.tr('Pedidos › Pedidos').querySelector('td')), 'Pedidos')
+    // Só com a Movimentação, a Pedidos já abre (as colunas de trabalho do armazém): a linha avisa; com a própria, o aviso sai.
+    await w.clicar('Ver', 'Estoque › Movimentação')
+    assert.equal(t.texto(w.tr('Pedidos › Pedidos').querySelector('td')), 'Pedidosabre com Estoque › Movimentação')
+    await w.clicar('Ver', 'Pedidos › Pedidos')
+    assert.equal(t.texto(w.tr('Pedidos › Pedidos').querySelector('td')), 'Pedidos')
+    await w.clicar('Ver', 'Estoque › Produtos')
+    for (const tabela of ['estoque_movimentacao', 'estoque_produtos', 'pedidos']) await t.clicar(j().querySelector(`[data-colunas-de="${tabela}"]`))
+    const mov = j().querySelector('[data-colunas-quadro="estoque_movimentacao"] [data-tabela="estoque_movimentacao"]')
     assert.match(t.texto(mov), /^Estoque › MovimentaçãoMarcar todas·Limpartodas as 15 colunas à vista/)
     assert.deepEqual([...mov.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna).slice(0, 4), ['produto_modelo', 'cor', 'condicao', 'code'])
     assert.ok(mov.querySelector('[data-campo="layout"]').checked)
@@ -1197,7 +1424,7 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual([...cons.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna), ['produto_modelo', 'cor', 'condicao', 'code', 'estoque', 'fotos'])
     assert.equal(cons.querySelector('[data-campo="layout"]'), null, 'colunas paradas: sem a caixinha do Layout')
     // O Pedidos: as 24 colunas do registro, com a caixinha do Layout; Cliente, Total e CEP o servidor também corta (cadeado).
-    const ped = j().querySelector('[data-colunas-quadro="erp_pedidos"] [data-tabela="pedidos"]')
+    const ped = j().querySelector('[data-colunas-quadro="pedidos"] [data-tabela="pedidos"]')
     assert.match(t.texto(ped), /^PedidosMarcar todas·Limpartodas as 24 colunas à vista/)
     assert.deepEqual([...ped.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna).slice(0, 5), ['data', 'cliente', 'cep', 'plataforma', 'conta'])
     assert.ok(ped.querySelector('[data-campo="layout"]').checked)
@@ -1214,23 +1441,36 @@ const celula = (linha, i) => linha[i]
     await t.clicar(ped.querySelector('[data-campo="layout"]'))
     assert.ok(!ped.querySelector('[data-campo="layout"]').checked)
     assert.equal(t.texto(legenda()), LEGENDA_PEDIDOS, 'desmarcada, a legenda continua ali')
-    assert.equal(t.texto(j().querySelector('[data-colunas-de="controle_estoque"]')), '14 de 15')
+    assert.equal(t.texto(j().querySelector('[data-colunas-de="estoque_movimentacao"]')), '14 de 15')
     assert.equal(t.texto(j().querySelector('[data-colunas-de="estoque_produtos"]')), '5 de 6')
-    assert.equal(t.texto(j().querySelector('[data-colunas-de="erp_pedidos"]')), '23 de 24 · sem Layout')
-    await t.digitar(j().querySelector('[data-campo="nome"]'), 'Estoque')
+    assert.equal(t.texto(j().querySelector('[data-colunas-de="pedidos"]')), '23 de 24 · sem Layout')
+    await w.nome('Estoque')
     await salvar()
     assert.deepEqual(banco.grupos.find((g) => g.nome === 'Estoque').colunas, {
       estoque_movimentacao: { ocultas: ['saldo'], sem_layout: false }, estoque_produtos: { ocultas: ['fotos'], sem_layout: false },
       pedidos: { ocultas: ['cliente'], sem_layout: true },
     })
-    assert.match(celula(t.corpo()[0], 4), /^Estoque › Movimentação: sem Saldo; Estoque › Produtos: sem Fotos; Pedidos: sem Cliente/)
+    // M-823: as duas caixinhas que saíram do cadastro de grupos continuam sem linha; o rótulo diz que saíram.
+    for (const chave of SAIRAM_DOS_GRUPOS) {
+      assert.match(CAN.RESOURCE_LABELS[chave], /\(saiu em 13\/12\/2026: o Gerente é só do administrador; não abre mais nada\)$/)
+      assert.ok(!CAN.RESOURCES.includes(chave) && !LINHAS.some((l) => l.chave === chave), chave)
+    }
     banco.grupos = banco.grupos.filter((g) => g.nome !== 'Estoque')
     await t.clicar('[data-acao="atualizar"]')
 
     // Excluir: grupo com pessoas é recusado com o motivo; vazio, sai.
-    banco.grupos.push({ id: banco.proximo++, nome: 'Antigo', descricao: '', permissoes: {}, membros: [] })
+    banco.grupos.push({ id: banco.proximo++, nome: 'Antigo', descricao: 'some da tela', permissoes: {}, membros: [] })
     await t.clicar('[data-acao="atualizar"]')
-    assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['Antigo', 'Vendas'])
+    assert.deepEqual(t.corpo(), [['', 'Antigo', '—'], ['', 'Vendas', 'israel, londres']])
+    // A busca acha pelo grupo e pelo usuário; pela descrição, que saiu da tela, não.
+    await t.digitar(t.$('[data-campo="busca"]'), 'isra')
+    assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['Vendas'])
+    await t.digitar(t.$('[data-campo="busca"]'), 'some da tela')
+    assert.deepEqual(t.corpo(), [['Nenhuma linha']])
+    await t.digitar(t.$('[data-campo="busca"]'), '')
+    await w.abrirGrupo('Antigo')
+    assert.equal(t.texto(j().querySelector('[data-grupo-usuarios]')), 'Nenhum usuário')
+    await w.cancelar()
     await t.clicar('[data-acao="selecionar-todos"]')
     assert.equal(t.contador(), '2 grupos · 2 selecionados')
     await t.clicar('[data-acao="excluir-selecionados"]')
@@ -1241,11 +1481,13 @@ const celula = (linha, i) => linha[i]
     await t.clicar(janela.querySelector('[data-acao="confirmar-selecao"]'))
     assert.match(t.texto(t.$('[data-lista-recusados]')), /Vendas: Tem 2 pessoas: tire do grupo antes \(Cadastros › Usuários, clique na pessoa\)\./)
     assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['Vendas'], 'o vazio saiu; o que tem pessoas ficou')
-    // O "Filtrar" do Layout só nas Pessoas.
+    // O "Filtrar" do Layout só nos Usuários.
     const comFiltro = t.$$('[data-menu-layout] [data-ordem-item]').filter((i) => [...i.querySelectorAll('button')].some((b) => t.texto(b) === 'Filtrar'))
-    assert.deepEqual(comFiltro.map((i) => t.texto(i).replace(/\s*Filtrar$/, '')), ['Pessoas'])
+    assert.deepEqual(comFiltro.map((i) => t.texto(i).replace(/\s*Filtrar$/, '')), ['Usuários'])
+    // O Excel: só as duas colunas.
     await t.clicar('[data-acao="excel"]')
     assert.match(t.baixados[0], /^cadastros-usuarios-grupos-\d{4}-\d{2}-\d{2}\.csv$/)
+    assert.equal((await t.blobs[0].text()).replace('﻿', ''), '"Grupo","Usuários"\n"Vendas","israel, londres"')
     t.desmontar()
   }
 
