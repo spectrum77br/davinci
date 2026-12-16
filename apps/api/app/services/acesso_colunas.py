@@ -96,7 +96,8 @@ _CONTAS = Tabela(
         Coluna("return_address", "End. Devolução", campos=("return_address",)),
         Coluna("flex_tag", "Flex"),
         Coluna("observation", "Obs", campos=("observation",)),
-        Coluna("departments", "Tipo"),
+        # M-979 (16/12/2026): a coluna "Tipo" virou "Centro de custo"; a chave continua.
+        Coluna("departments", "Centro de custo"),
         Coluna("has_pricing", "Vendas"),
         Coluna("has_integration", "Integração"),
         Coluna("bling_store_id", "Bling ID", campos=("bling_store_id",)),

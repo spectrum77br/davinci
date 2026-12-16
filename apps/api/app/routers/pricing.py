@@ -85,6 +85,7 @@ from app.schemas.pricing import (
     PricingPushBatchIn,
     PricingPushItemOut,
     PricingPushOut,
+    StoreInfoCentroOut,
     StoreInfoCreate,
     StoreInfoOut,
     StoreInfoPatch,
@@ -3785,6 +3786,29 @@ async def list_store_info(
         if cortados:
             acesso_colunas.cortar(out_list[-1], cortados)
     return out_list
+
+
+@router.get("/store-info-centros", response_model=list[StoreInfoCentroOut])
+async def list_store_info_centros(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _user: Annotated[User, Depends(require_permission("lojas_info", "view"))],
+) -> list[StoreInfoCentroOut]:
+    """M-979 (Eduardo 16/12/2026: "troque a coluna tipo em contas por centro de custo"): as opções
+    da coluna "Centro de custo" de Cadastros › Contas › Contas.
+
+    Os centros de Cadastros › Centro de custo que têm raiz em Segmentos (os marcados em Vendas), na
+    ordem de `centros_custo.listar` (Celular, Eletro, Mala e os novos de A a Z). `slug` é o da raiz,
+    o mesmo que já vem em `departments` e que o POST/DELETE `/store-info/{id}/department` grava;
+    `nome` é o do centro. Centro sem raiz (Insumos) não vem: não vira coluna na Vendas.
+
+    Pede a mesma permissão do GET /store-info (quem vê a Contas pode não ter `cadastro_produtos`,
+    que o GET /api/centros-custo pede). Fica fora de `/store-info/{id}` para não brigar com as
+    rotas por id."""
+    return [
+        StoreInfoCentroOut(slug=raiz.slug, nome=centro.nome)
+        for centro, raiz in await centros_svc.listar(session)
+        if raiz is not None and raiz.slug
+    ]
 
 
 async def _conferir_equipe_da_conta(session: AsyncSession, data: dict) -> None:

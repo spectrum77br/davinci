@@ -950,6 +950,15 @@ class StoreInfoOut(StoreInfoBase):
         return dados
 
 
+class StoreInfoCentroOut(BaseModel):
+    """M-979: um centro de custo da coluna "Centro de custo" de Cadastros › Contas › Contas.
+    `slug` é o da raiz em Segmentos (o mesmo que vem em `StoreInfoOut.departments`); `nome` é o
+    nome do centro em Cadastros › Centro de custo."""
+
+    slug: str
+    nome: str
+
+
 # ---------------------------------------------------------------- auto-match (9d)
 
 class AutoMatchResult(BaseModel):
