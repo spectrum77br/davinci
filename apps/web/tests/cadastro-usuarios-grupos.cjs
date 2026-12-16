@@ -741,7 +741,8 @@ const celula = (linha, i) => linha[i]
     assert.equal(t.texto(j().querySelector('[data-usuario-titulo]')), 'londres')
     assert.ok(t.calls.some(([m, u]) => m === 'GET' && u === '/api/users/londres') && t.calls.some(([m, u]) => m === 'GET' && u === '/api/acesso/grupos'))
     // As seções e os campos, na ordem, sem frase nenhuma, sem E-mail, sem Bling e sem as lojas no atendimento.
-    assert.deepEqual([...j().querySelectorAll('h3')].map(t.texto), ['Grupos', 'Dados', 'Contas', 'Estoque', 'Marketing', 'Senha de acesso'])
+    // M-983 (16/12/2026): a seção Produtos (os centros de custo), entre Contas e Estoque.
+    assert.deepEqual([...j().querySelectorAll('h3')].map(t.texto), ['Grupos', 'Dados', 'Contas', 'Produtos', 'Estoque', 'Marketing', 'Senha de acesso'])
     assert.deepEqual([...j().querySelectorAll('[data-secao="dados"] label')].map((l) => l.firstChild.textContent.trim()),
       ['Nome *', 'Status', 'Tuta', 'UpSeller', 'AdsPower', 'Threema'])
     assert.deepEqual([...j().querySelectorAll('p')].map((p) => p.dataset.dica), ['senha'], 'só a dica da senha (M-978)')
