@@ -1,7 +1,8 @@
 // Run from apps/web: node tests/pricing-contas-equipe.cjs
 // Coluna "Equipe" e filtros da aba Contas (03/11/2026; M-9, 18/11/2026: a
-// coluna mostra só o número e os filtros Plataforma ▾ e Equipe ▾ viraram
-// caixas de marcar): executa os helpers reais da página e confere o template.
+// coluna mostrava só o número e os filtros Plataforma ▾ e Equipe ▾ viraram
+// caixas de marcar; M-929, 15/12/2026: a coluna, o filtro e o Excel mostram o
+// Nome de Cadastros › Venda › Equipe, em A–Z): executa os helpers reais da página e confere o template.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -13,7 +14,7 @@ const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filena
 assert.deepEqual(errors, [])
 const setup = descriptor.scriptSetup.content
 const source = ts.createSourceFile(filename, setup, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-const names = ['alternarNaLista', 'equipesDaConta', 'numeroDaEquipe', 'rotuloEquipes', 'chavesEquipe',
+const names = ['alternarNaLista', 'equipesDaConta', 'rotuloEquipes', 'chavesEquipe',
   'passaFiltroEquipe', 'opcoesEquipe']
 const selected = names.map((name) => {
   const node = source.statements.find((candidate) =>
@@ -31,7 +32,7 @@ assert.deepEqual(compiled.diagnostics, [])
 const { alternarNaLista, rotuloEquipes, passaFiltroEquipe, opcoesEquipe } = new Function(
   `${compiled.outputText}\nreturn { alternarNaLista, rotuloEquipes, passaFiltroEquipe, opcoesEquipe }`)()
 
-// O nome vem da API como "Equipe N" (routers/pricing.py, _rotulo_equipe).
+// O nome vem da API como está no cadastro (routers/pricing.py, _rotulo_equipe).
 const um = { equipes: [{ numero: 101, nome: 'Equipe 1' }] }
 const dois = { equipes: [{ numero: 102, nome: 'Equipe 2' }] }
 const duas = { equipes: [{ numero: 101, nome: 'Equipe 1' }, { numero: 102, nome: 'Equipe 2' }] }
@@ -39,12 +40,19 @@ const sem = { equipes: [] }
 const antiga = {} // resposta sem o campo (API de antes): sem equipe, sem quebrar
 const outroNome = { equipes: [{ numero: 104, nome: 'Londres' }] }
 
-// 1) Coluna: só o número.
-assert.equal(rotuloEquipes(dois), '2', '"Equipe 2" vira "2"')
-assert.equal(rotuloEquipes(duas), '1 / 2', '"Equipe 1 / Equipe 2" vira "1 / 2"')
-assert.equal(rotuloEquipes(sem), 'Sem equipe')
-assert.equal(rotuloEquipes(antiga), 'Sem equipe')
-assert.equal(rotuloEquipes(outroNome), 'Londres', 'nome fora do formato fica como veio')
+const comNomes = (...pares) => ({ equipes: pares.map(([numero, nome]) => ({ numero, nome })) })
+
+// 1) Coluna: o Nome do cadastro, como vem (M-929; antes, o "Equipe " era cortado).
+assert.equal(rotuloEquipes(dois), 'Equipe 2')
+assert.equal(rotuloEquipes(duas), 'Equipe 1 / Equipe 2')
+assert.equal(rotuloEquipes(sem), '—')
+assert.equal(rotuloEquipes(antiga), '—')
+assert.equal(rotuloEquipes(outroNome), 'Londres')
+// Conta de duas equipes em A–Z, com o número pelo valor; a lista da conta não muda de ordem.
+assert.equal(rotuloEquipes(comNomes([101, 'Londres'], [102, 'Israel'])), 'Israel / Londres')
+const dezEDois = comNomes([102, 'Equipe 10'], [110, 'Equipe 2'])
+assert.equal(rotuloEquipes(dezEDois), 'Equipe 2 / Equipe 10')
+assert.deepEqual(dezEDois.equipes.map((e) => e.numero), [102, 110])
 
 // 2) Caixas de marcar: a lista guarda o que está DESMARCADO.
 assert.deepEqual(alternarNaLista([], '101'), ['101'])
@@ -60,14 +68,20 @@ assert.equal(passaFiltroEquipe(antiga, ['sem']), false)
 assert.equal(passaFiltroEquipe(dois, ['sem']), true)
 assert.equal(passaFiltroEquipe(sem, ['101', '102']), true)
 
-// 3) Opções: os números em ordem e "Sem equipe" no fim, se houver conta sem.
+// 3) Opções: os nomes em A–Z (o valor é o código) e "Sem equipe" no fim, se houver conta sem.
 assert.deepEqual(opcoesEquipe([dois, sem, um]), [
-  { valor: '101', rotulo: '1' },
-  { valor: '102', rotulo: '2' },
+  { valor: '101', rotulo: 'Equipe 1' },
+  { valor: '102', rotulo: 'Equipe 2' },
   { valor: 'sem', rotulo: 'Sem equipe' },
 ])
-assert.deepEqual(opcoesEquipe([dois, duas]), [{ valor: '101', rotulo: '1' }, { valor: '102', rotulo: '2' }])
-assert.deepEqual(opcoesEquipe([dois]), [{ valor: '102', rotulo: '2' }])
+assert.deepEqual(opcoesEquipe([dois, duas]), [{ valor: '101', rotulo: 'Equipe 1' }, { valor: '102', rotulo: 'Equipe 2' }])
+assert.deepEqual(opcoesEquipe([dois]), [{ valor: '102', rotulo: 'Equipe 2' }])
+assert.deepEqual(opcoesEquipe([comNomes([110, 'Equipe 10']), dois]).map((o) => o.rotulo), ['Equipe 2', 'Equipe 10'])
+assert.deepEqual(opcoesEquipe([comNomes([101, 'Londres']), sem, dois]), [
+  { valor: '102', rotulo: 'Equipe 2' },
+  { valor: '101', rotulo: 'Londres' },
+  { valor: 'sem', rotulo: 'Sem equipe' },
+])
 // Só aparece com mais de uma opção (ou com uma opção desta aba desmarcada).
 assert.match(setup, /const mostrarFiltroEquipe = computed\(\(\) => \{\s*const opcoes = equipesPresentesNoDept\.value\s*return opcoes\.length > 1 \|\| opcoes\.some\(\(o\) => contasEquipesDesmarcadas\.value\.includes\(o\.valor\)\)/)
 // Ao recarregar, tudo marcado: as listas começam vazias (não ficam salvas).

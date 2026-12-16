@@ -238,7 +238,7 @@ const AJUDA_CONTAS = {
         { termo: 'Plataforma e Conta', texto: 'o marketplace e o nome da conta. Com muitas categorias a tabela rola para o lado e estas duas, com a caixinha da frente, ficam fixas à esquerda.' },
         { termo: 'Catálogo ML', texto: 'uma caixinha, só nas contas do Mercado Livre (nas outras fica travada). Marcada = catálogo ligado. Marcar liga na hora; desmarcar pede confirmação, porque apaga os preços fixados à mão e as margens próprias do catálogo. As margens próprias, só o ADM muda: passe o mouse na conta marcada e clique em Margens.' },
         { termo: 'Salvado', texto: 'uma caixinha por conta. Marcada = os produtos de Condição Salvado precisam ter anúncio nesta conta; sem anúncio, viram pendência (cartão vermelho "Salvado sem anúncio nesta conta"), mesmo sem preço. Desmarcada = produto Salvado não precisa de anúncio aqui: não acende "sem anúncio" nem "sem integração"; se tiver anúncio, os outros avisos continuam. Produto Novo continua como hoje; não mexe na margem salvado. No ML vale para o Clássico e o Premium (e o Catálogo ML da conta). Marcar ou desmarcar grava na hora. Exige a permissão de editar Contas.' },
-        { termo: 'Equipe', texto: 'número da equipe que vê a conta; vem da conta em Cadastros › Contas ou da integração ligada a ela. Sem nenhuma, aparece "Sem equipe".' },
+        { termo: 'Equipe', texto: 'nome da equipe que vê a conta (o Nome de Cadastros › Venda › Equipe); vem da conta em Cadastros › Contas ou da integração ligada a ela. Sem nenhuma, aparece "—".' },
         { termo: 'Kit (ADM)', texto: 'qual dos kits de custo do produto (kit 1 a kit 8 da tela Vendas) a conta usa.' },
         { termo: 'Comissão (ADM)', texto: '% da plataforma. No ML aparece Clássico · Premium; clique para mudar.' },
         { termo: 'marg e frete (ADM)', texto: 'margem (%) e frete (R$) de cada categoria de venda ativa, na ordem (até 10); são eles que formam o preço. Categoria nova começa com "—" em todas as contas: os produtos dela ficam sem preço calculado até a marg ser preenchida.' },
@@ -1030,8 +1030,8 @@ type Account = {
   // antes da M-93). Os margin1..10 dela continuam vindo com os da base.
   margens_catalogo?: Record<string, string | number | null> | null
   // Coluna "Equipe" da aba Contas (03/11/2026): as equipes de vendas que veem
-  // a conta ("Equipe 1/2/3", a mesma de Lojas), pela régua da cerca. Vazia =
-  // sem equipe. A coluna de catálogo vem com as da base.
+  // a conta (o Nome de Cadastros › Venda › Equipe, M-929), pela régua da cerca.
+  // Vazia = sem equipe. A coluna de catálogo vem com as da base.
   equipes?: EquipeDaConta[]
 }
 
@@ -1408,14 +1408,11 @@ function equipesDaConta(a: Account): EquipeDaConta[] {
   return a.equipes ?? []
 }
 
-// Só o número (M-9): "Equipe 2" → "2". Nome fora desse formato fica como veio.
-function numeroDaEquipe(e: EquipeDaConta): string {
-  return e.nome.replace(/^Equipe\s+/i, '')
-}
-
+// O Nome do cadastro como vem do servidor (M-929, 15/12/2026; da M-9 até aqui, só o
+// número), em A–Z com o número pelo valor (Equipe 2 antes de Equipe 10).
 function rotuloEquipes(a: Account): string {
-  const eq = equipesDaConta(a)
-  return eq.length ? eq.map(numeroDaEquipe).join(' / ') : 'Sem equipe'
+  const nomes = equipesDaConta(a).map((e) => e.nome)
+  return nomes.sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true, sensitivity: 'base' })).join(' / ') || '—'
 }
 
 // As chaves da conta no filtro: o número de cada equipe, ou 'sem'.
@@ -1430,18 +1427,18 @@ function passaFiltroEquipe(a: Account, desmarcadas: string[]): boolean {
 }
 
 // As opções do filtro: as equipes das contas desta aba (celular/mala/eletro),
-// em ordem de número, e "Sem equipe" no fim se houver conta sem nenhuma.
+// pelo nome, na ordem da coluna, e "Sem equipe" no fim se houver conta sem nenhuma.
 function opcoesEquipe(contas: Account[]): { valor: string; rotulo: string }[] {
   const porNumero = new Map<number, string>()
   let semEquipe = false
   for (const a of contas) {
     const eq = equipesDaConta(a)
     if (!eq.length) semEquipe = true
-    for (const e of eq) porNumero.set(e.numero, numeroDaEquipe(e))
+    for (const e of eq) porNumero.set(e.numero, e.nome)
   }
   const out = Array.from(porNumero.entries())
-    .sort(([a], [b]) => a - b)
     .map(([numero, rotulo]) => ({ valor: String(numero), rotulo }))
+    .sort((x, y) => x.rotulo.localeCompare(y.rotulo, 'pt-BR', { numeric: true, sensitivity: 'base' }))
   if (semEquipe) out.push({ valor: SEM_EQUIPE, rotulo: 'Sem equipe' })
   return out
 }
@@ -6195,7 +6192,7 @@ function linhasExcelContas(): CelulaPlanilha[][] {
     if (mostraColunaConta('catalogo')) l.push(podeTerCatalogo(acc) && catalogoAtivo(acc) ? 'Sim' : 'Não')
     // M-586: a caixinha Salvado.
     if (mostraColunaConta('salvado')) l.push(acc.exige_anuncio_salvado ? 'Sim' : 'Não')
-    if (mostraColunaConta('equipe')) l.push(rotuloEquipes(acc))
+    if (mostraColunaConta('equipe')) l.push(semTraco(rotuloEquipes(acc)))
     if (isAdmin.value) {
       if (mostraColunaConta('kit')) l.push(acc.kit_number ?? '')
       if (mostraColunaConta('comissao')) {
@@ -6959,7 +6956,7 @@ watch(department, async () => {
               <th
                 v-else-if="col.chave === 'equipe'"
                 class="text-center px-2 py-2 text-[11px] font-semibold leading-[14px] min-w-[70px]"
-                title="Número da equipe que vê esta conta (1, 2 ou 3, a mesma de Cadastros › Contas), pela conta de Cadastros ligada a ela — a que separa o que cada vendedor enxerga."
+                title="Equipe que vê esta conta (o Nome de Cadastros › Venda › Equipe), pela conta de Cadastros › Contas ligada a ela — a que separa o que cada vendedor enxerga."
                 v-bind="cabecalhoDaColunaConta(col.chave)"
               >Equipe</th>
               <!-- Kit, Comissão e os pares marg/frete: só ADM (M-10, 18/11/2026). -->

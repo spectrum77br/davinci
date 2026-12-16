@@ -122,7 +122,7 @@ const contasSearch = ref('')
 const contasPlataformasDesmarcadas = ref([])
 const contasEquipesDesmarcadas = ref([])
 const nomes = ['SEM_EQUIPE', 'contasNomesDesmarcados', 'buscaNomesContas', 'chaveNomeConta', 'alternarNaLista',
-  'equipesDaConta', 'numeroDaEquipe', 'rotuloEquipes', 'chavesEquipe', 'passaFiltroEquipe',
+  'equipesDaConta', 'rotuloEquipes', 'chavesEquipe', 'passaFiltroEquipe',
   'opcoesNomesContas', 'opcoesNomesContasBuscadas', 'rotuloNomesContas', 'marcarNomesContas', 'accountsFiltered',
   'COLUNAS_LAYOUT_CONTAS', 'colunasOcultasContas', 'opcoesLayoutContas', 'mostraColunaConta', 'lerColunasOcultasContas',
   'STORE_NOTE_FIELDS', 'COLUNAS_CONTAS', 'colunasContasNaTela']
@@ -280,9 +280,9 @@ assert.deepEqual(linhasExcelContas(), [
   cabTodo,
   // M-585: Catálogo ML = "Sim" (marcada) ou "Não" (desmarcada ou conta que não é do ML).
   // M-586: Salvado = "Sim" (caixinha marcada) ou "Não".
-  ['ML', 'forpaper', 'Sim', 'Não', '1', 2, '14% · 19%', '25.0%', '20', '', '', 4.5, 10, 10, 20, 25, 'ver & conferir'],
-  ['ML Premium', 'solo', 'Não', 'Não', 'Sem equipe', 1, '16%', '', '', '', '', '', '', '', '', '', ''],
-  ['Shopee', 'Bravo', 'Não', 'Sim', 'Sem equipe', '', '', '', '', '', '', '', 0, '', '', '', ''],
+  ['ML', 'forpaper', 'Sim', 'Não', 'Equipe 1', 2, '14% · 19%', '25.0%', '20', '', '', 4.5, 10, 10, 20, 25, 'ver & conferir'],
+  ['ML Premium', 'solo', 'Não', 'Não', '', 1, '16%', '', '', '', '', '', '', '', '', '', ''],
+  ['Shopee', 'Bravo', 'Não', 'Sim', '', '', '', '', '', '', '', '', 0, '', '', '', ''],
 ], 'ADM com tudo à mostra: o par do ML numa linha, comissão "14% · 19%" como na tela')
 for (const fora of ['Tipo ML', 'Desconto até', 'Cupom até', 'Oferta limite', 'Nome']) {
   assert.ok(!cabTodo.includes(fora), `coluna removida não volta no Excel: ${fora}`)
@@ -312,7 +312,7 @@ P.colunasOcultasContas.value = ['catalogo', 'salvado']
 const semAdm = linhasExcelContas()
 assert.deepEqual(semAdm[0], ['Plataforma', 'Conta', 'Equipe', 'Afiliado (%)', 'Desconto (%)', 'Ads (%)',
   'Custo total (%)', 'Obs'], 'sem ADM: sem Kit, Comissão, margens e fretes (Custo total todos veem)')
-assert.deepEqual(semAdm[1], ['ML', 'forpaper', '1', 4.5, 10, 10, 20, 'ver & conferir'])
+assert.deepEqual(semAdm[1], ['ML', 'forpaper', 'Equipe 1', 4.5, 10, 10, 20, 'ver & conferir'])
 assert.ok(!/14%|19%|25\.0%/.test(JSON.stringify(semAdm)), 'nada de comissão ou margem')
 assert.ok(!JSON.stringify(semAdm).includes('Margem mínima'), 'sem ADM: sem a Margem mínima (M-85)')
 isAdmin.value = true
