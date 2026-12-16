@@ -1072,7 +1072,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         q: str = Query("", max_length=search_max),
         plataforma: str = Query("", max_length=200),
         conta: str = Query("", max_length=4000),
-        equipe: str = Query("", max_length=20),
+        # The teams come from the registry now (M-939): any number of them.
+        equipe: str = Query("", max_length=400),
         # The four values together have 44 letters; the screen sends them (30/11).
         # M-812: five values (79 letters with every box checked); room for the old keys.
         situacao: str = Query("", max_length=200),
