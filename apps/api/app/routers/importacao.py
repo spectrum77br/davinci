@@ -54,6 +54,7 @@ vista guardada 60 s (services/importacao_estoque.campos_do_cadastro). Não lido 
 from __future__ import annotations
 
 import calendar
+import inspect
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -65,14 +66,24 @@ from urllib.parse import quote
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.responses import Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.db import get_session
-from app.deps.auth import require_permission
+from app.deps.auth import get_current_user, require_permission
 from app.models import (
     CotacaoFabricante,
     CotacaoProduto,
@@ -88,6 +99,7 @@ from app.models import (
     ImportResumo,
     Product,
     User,
+    UserStatus,
 )
 from app.schemas.importacao import (
     CotacaoFabricanteOut,
@@ -134,6 +146,7 @@ from app.schemas.importacao import (
 )
 from app.deps.erp import require_erp_pedidos
 from app.services import (
+    centro_custo_acesso,
     disponivel_erp,
     importacao_estoque,
     importacao_fechar,
@@ -154,7 +167,105 @@ from app.services.vendas_periodo import vendas_por_chave
 from app.worker_pool import get_arq_ui_pool
 
 logger = structlog.get_logger()
-router = APIRouter(prefix="/api/importacao", tags=["importacao"])
+
+
+# ── M-982 (16/12/2026): a cerca dos centros de custo ─────────────────
+# O dono: a pessoa "so conseguira ver os produtos do centro de custo que ele tiver acesso". Cada
+# aba da Compras (Celular, Eletro, Mala) é o departamento de um centro (a raiz em Segmentos tem o
+# slug da categoria). Quem tem cerca (services/centro_custo_acesso) só alcança as categorias dos
+# centros dela: a de fora responde 403 centro_nao_permitido em TODAS as rotas — pelo ?categoria=
+# (sem ele, o padrão da rota), pelo id no endereço (produto, lote, item do lote, linha do Resumo,
+# fabricante e produto da Cotação) e pelo corpo (categoria, lote_id, fabricante_id e base_id). O
+# /categoria-counts e o /lotes/resumo só trazem as categorias dela. Administrador e quem vê todos
+# os centros: como antes.
+
+# O id no endereço → a tabela de onde vem a categoria (a mais comprida primeiro).
+_CATEGORIA_PELO_ID: tuple[tuple[str, str, type], ...] = (
+    ("/api/importacao/cotacao/fabricantes/{row_id}", "row_id", CotacaoFabricante),
+    ("/api/importacao/cotacao/produtos/{row_id}", "row_id", CotacaoProduto),
+    ("/api/importacao/cotacao/produto/{produto_id}", "produto_id", ImportProduct),
+    ("/api/importacao/lote_item/{item_id}", "item_id", ImportLoteItem),
+    ("/api/importacao/products/{row_id}", "row_id", ImportProduct),
+    ("/api/importacao/lotes/{lote_id}", "lote_id", ImportLote),
+    ("/api/importacao/resumo/{row_id}", "row_id", ImportResumo),
+)
+# O id no corpo → a tabela de onde vem a categoria.
+_CATEGORIA_PELO_CORPO: tuple[tuple[str, type], ...] = (
+    ("lote_id", ImportLote),
+    ("product_id", ImportProduct),
+    ("fabricante_id", CotacaoFabricante),
+    ("produto_id", CotacaoProduto),
+    ("base_id", ImportKitBase),
+)
+
+
+async def _categoria_de(session: AsyncSession, modelo: type, valor: object) -> str | None:
+    """A categoria da linha `valor` de `modelo` (o item do lote: a do lote); None = não achou."""
+    try:
+        chave = UUID(str(valor))
+    except ValueError:
+        return None
+    if modelo is ImportLoteItem:
+        consulta = (
+            select(ImportLote.categoria)
+            .join(ImportLoteItem, ImportLoteItem.lote_id == ImportLote.id)
+            .where(ImportLoteItem.id == chave)
+        )
+    else:
+        consulta = select(modelo.categoria).where(modelo.id == chave)
+    return (await session.execute(consulta)).scalar_one_or_none()
+
+
+async def _cerca_dos_centros(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User | None, Depends(get_current_user)],
+) -> None:
+    """M-982: a categoria de cada pedido à Compras tem de ser de um centro da pessoa."""
+    if user is None or user.status != UserStatus.ACTIVE:
+        return  # a permissão da rota responde (401/403)
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    if cerca is None:
+        return
+    categorias: list[str | None] = []
+    rota = request.scope.get("route")
+    endpoint = getattr(rota, "endpoint", None)
+    if endpoint is not None:
+        parametro = inspect.signature(endpoint).parameters.get("categoria")
+        if parametro is not None:
+            padrao = parametro.default if isinstance(parametro.default, str) else None
+            categorias.append(request.query_params.get("categoria", padrao))
+    caminho = str(getattr(rota, "path", ""))
+    for prefixo, nome, modelo in _CATEGORIA_PELO_ID:
+        if caminho == prefixo or caminho.startswith(prefixo + "/"):
+            categorias.append(await _categoria_de(session, modelo, request.path_params.get(nome)))
+            break
+    if request.method in ("POST", "PUT", "PATCH") and "json" in request.headers.get(
+        "content-type", ""
+    ):
+        try:
+            corpo = await request.json()
+        except ValueError:
+            corpo = None  # a rota responde o 422
+        if isinstance(corpo, dict):
+            if isinstance(corpo.get("categoria"), str):
+                categorias.append(corpo["categoria"].strip().lower())
+            for chave, modelo in _CATEGORIA_PELO_CORPO:
+                if corpo.get(chave):
+                    categorias.append(await _categoria_de(session, modelo, corpo[chave]))
+    if any(c is not None and not cerca.permite_departamento(c) for c in categorias):
+        raise centro_custo_acesso.recusa()
+
+
+async def _categorias_da_pessoa(session: AsyncSession, user: User) -> frozenset[str] | None:
+    """M-982: as categorias da Compras que a pessoa vê; None = todas."""
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    return None if cerca is None else frozenset(cerca.departamentos)
+
+
+router = APIRouter(
+    prefix="/api/importacao", tags=["importacao"], dependencies=[Depends(_cerca_dos_centros)]
+)
 
 _ZERO = Decimal("0")
 
@@ -387,7 +498,9 @@ async def categoria_counts(
     for row_id, cat, sku in rows:
         if importacao_estoque.fica_na_resposta(vista, cat, sku, row_id in abertos):
             counts[cat] = counts.get(cat, 0) + 1
-    return counts
+    # M-982: só as categorias dos centros de custo da pessoa.
+    minhas = await _categorias_da_pessoa(session, _u)
+    return counts if minhas is None else {c: n for c, n in counts.items() if c in minhas}
 
 
 # ── Products ─────────────────────────────────────────────────────────
@@ -1318,6 +1431,10 @@ async def resumo_dos_lotes(
     # Os PDFs (até 8 MB cada) nunca são lidos aqui: tocar neles dá erro
     # (M-271: a mesma consulta do GET /lotes, _lotes_sem_conteudo_pdf).
     lotes = (await session.execute(_lotes_sem_conteudo_pdf())).all()
+    # M-982: só os lotes das categorias dos centros de custo da pessoa.
+    minhas = await _categorias_da_pessoa(session, _u)
+    if minhas is not None:
+        lotes = [(lt, s, d) for lt, s, d in lotes if lt.categoria in minhas]
     # M-753: os nomes dos Fornecedores numa leitura só (nenhuma se nenhum lote tem): as consultas
     # não crescem com o número de lotes.
     fornecedores = await importacao_pagamento.nomes_dos_fornecedores(

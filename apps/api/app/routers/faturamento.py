@@ -74,6 +74,7 @@ from app.deps.auth import require_permission, user_scope
 from app.deps.team_scope import nome_da_equipe
 from app.models import BlingOrder, StoreInfo, User, UserRole
 from app.schemas.faturamento import FaturamentoLinha, FaturamentoOut, MargemReal
+from app.services import centro_custo_acesso
 from app.services import departamento as dep_svc
 from app.services import faturamento_contas as contas_svc
 from app.services import faturamento_margem as margem_svc
@@ -97,7 +98,9 @@ class FaturamentoEquipesOut(FaturamentoOut):
     equipes: list[EquipeFaturamento] = []
 
 
-async def _agg_do_departamento(session: AsyncSession, department: str, filtros: tuple):
+async def _agg_do_departamento(
+    session: AsyncSession, department: str | frozenset[str], filtros: tuple
+):
     """CTE `agg` (bling_store_id, pedidos, faturamento) só com a parte de
     `department` (17/11/2026). Uma consulta agregada: o departamento de cada
     item sai do mapa calculado uma vez (dep_svc.mapa_dos_itens) e entra como a
@@ -106,10 +109,14 @@ async def _agg_do_departamento(session: AsyncSession, department: str, filtros: 
     Por pedido (o mesmo dedup bling_id + loja do total): parte = max(total) ×
     peso dos itens do departamento ÷ peso de todos, com peso = itemvalor ×
     quantidade; peso total 0 → pelo número de itens. Pedidos = os que têm
-    item do departamento; só entra loja com algum."""
+    item do departamento; só entra loja com algum.
+
+    M-982 (16/12/2026): `department` também pode ser um conjunto (os departamentos dos centros de
+    custo de quem tem cerca): a parte de todos eles juntos."""
+    departamentos = {department} if isinstance(department, str) else set(department)
     idx = await dep_svc.indice_departamentos(session)
     mapa = await dep_svc.mapa_dos_itens(session, idx, *filtros)
-    chaves = sorted(chave for chave, dep in mapa.items() if dep == department)
+    chaves = sorted(chave for chave, dep in mapa.items() if dep in departamentos)
     # IN (SELECT unnest(...)) e não = ANY(...): o Postgres faz um hash das
     # chaves uma vez (o ANY de um parâmetro compara linha a linha com a lista
     # toda — num período longo são milhares de chaves × dezenas de mil itens).
@@ -281,6 +288,16 @@ async def list_faturamento(
         if department not in dep_svc.DEPARTAMENTOS:
             raise HTTPException(400, detail={"code": "invalid_department"})
 
+    # M-982 (16/12/2026): quem tem cerca de centro de custo vê só a parte dos itens dos centros
+    # dele (os departamentos que eles abrem; o "sem" = produto sem centro, só o administrador). As
+    # lojas são as de sempre (a equipe); a que não vendeu nada desses centros fica zerada.
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    deps_da_cerca = (
+        frozenset(d for d in cerca.departamentos if d in dep_svc.DEPARTAMENTOS and d != "sem")
+        if cerca is not None
+        else None
+    )
+
     if end is None:
         end = datetime.now(UTC)
     if start is None:
@@ -320,7 +337,9 @@ async def list_faturamento(
     scope_clauses.append(StoreInfo.id.in_(list(departments_by_store)))
 
     filtros_pedido = filtros_faturaveis(start, end)
-    if department is None:
+    if department is None and deps_da_cerca is not None:
+        agg_cte = await _agg_do_departamento(session, deps_da_cerca, filtros_pedido)
+    elif department is None:
         # ETAPA 1 — pedidos do período: dedup por bling_id (bling_orders tem
         # uma linha por item, `total` repete) e agrega por loja Bling (pedidos
         # + faturamento). `agg` fica com UMA linha por bling_store_id.

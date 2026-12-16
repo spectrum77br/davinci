@@ -14,6 +14,8 @@ Pedido do dono (11/12/2026, para o pessoal de vendas: "em estoque e em pedidos e
   * A cerca: só produto das tags de estoque da pessoa (a mesma da lista, `estoque_consulta.lista`:
     mov.tags_do_usuario + sku_tags.na_cerca), conferida ANTES de ler o ERP e antes de olhar
     o corpo do PUT. Fora das tags, inativo ou inexistente: o MESMO 404. Sem tag nenhuma: nada abre.
+    M-982 (16/12/2026): de outro centro de custo (o da pessoa, services/centro_custo_acesso), o
+    mesmo 404, na página e no PUT.
   * Gravar tem EXATAMENTE os efeitos de quando o administrador muda o mesmo campo, pelo mesmo
     caminho:
       - Descrição e medidas/peso Reais: product.update do ERP, como o Fechar da página do
@@ -51,7 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.erp_local.numero import numero as numero_do_codigo
 from app.models import User
-from app.services import acesso_colunas, erp_acesso
+from app.services import acesso_colunas, centro_custo_acesso, erp_acesso
 from app.services import estoque_movimentacao as mov
 from app.services.importacao_estoque import ler_indice_de_linhas, linha_do_codigo
 from app.services.produto_tag_envio import tags_gravadas
@@ -103,6 +105,13 @@ def pode_editar(user: User) -> bool:
 async def _cerca(session: AsyncSession, user: User):
     tags = mov.tags_do_usuario(user)  # sem tag: 403 no_stock_tag
     return tags, (await z_do_centro(session) if tags is not None else None)
+
+
+async def _no_centro(session: AsyncSession, user: User, skus: list[str]) -> set[str]:
+    """M-982 (16/12/2026): os códigos de `skus` dos centros de custo da pessoa (sem cerca,
+    todos)."""
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    return await centro_custo_acesso.codigos_permitidos(session, cerca, skus)
 
 
 def _dentro(sku: str, tags, centros) -> bool:
@@ -274,6 +283,12 @@ async def _produto_na_cerca(session: AsyncSession, user: User, sku: Any):
     produto, codigos = await _ler_erp(codigo)
     if not _dentro(produto["sku"], tags, centros):
         raise NaoEncontradoError
+    # M-982: produto de outro centro de custo responde o MESMO 404; os outros códigos do número
+    # (a tabela da página), só os dos centros da pessoa.
+    no_centro = await _no_centro(session, user, [produto["sku"], *(c["sku"] for c in codigos)])
+    if produto["sku"] not in no_centro:
+        raise NaoEncontradoError
+    codigos = [c for c in codigos if c["sku"] in no_centro]
     return produto, codigos, tags, centros
 
 

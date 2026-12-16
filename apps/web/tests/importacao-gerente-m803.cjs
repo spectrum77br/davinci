@@ -285,7 +285,9 @@ const acesas = (doc) => abas(doc).filter((b) => b.classList.contains('aba-ativa'
   {
     const blocoCat = SCRIPT.slice(SCRIPT.indexOf('const CATEGORIAS ='), SCRIPT.indexOf('], (c) => c.key)'))
     assert.doesNotMatch(blocoCat, /gerente|lote/i, 'Gerente e Lote não são departamentos')
-    assert.match(SCRIPT, /\(\['celular', 'eletro', 'mala'\] as const\)\.includes\(route\.query\.cat as Categoria\)/)
+    // M-984 (16/12/2026): a categoria de entrada é um departamento dos centros de custo da pessoa.
+    assert.match(SCRIPT, /const categoria = ref<Categoria>\(categoriaDeEntrada\(route\.query\.cat\)\)/)
+    assert.match(SCRIPT, /const minhas = CATEGORIAS_DA_PESSOA\.value\.map\(\(c\) => c\.key\)/)
     assert.match(SCRIPT, /watch\(categoria, \(c\) => \{\s*fecharPainelLote\(\)\s*zerarFiltros\(\)\s*void router\.replace\(\{ query: \{ \.\.\.semGerente\(route\.query\), cat: c \} \}\)\s*void loadAll\(\)/)
     assert.match(SCRIPT, /watch\(gerenteAba, \(g\) => \{\s*if \(abaGerente\.value && route\.query\.gerente !== g\) \{\s*void router\.replace\(\{ query: \{ \.\.\.route\.query, cat: 'gerente', gerente: g \} \}\)/)
     assert.match(SCRIPT, /function semGerente\(query: Record<string, any>\): Record<string, any> \{\s*const q = \{ \.\.\.query \}\s*delete q\.gerente\s*return q\s*\}/)

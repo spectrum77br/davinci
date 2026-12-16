@@ -203,6 +203,7 @@ async function tela(s = servidor(), { guardado = {} } = {}) {
       const el = document.body.appendChild(document.createElement('div'))
       const Faturamento = montar('FaturamentoPainel', {
         useApi: () => ({ api: s.api }), useAjuda: () => {}, useIsAdmin: () => Vue.ref(true), useCan: () => Vue.ref(true),
+        useAuthStore: () => ({ user: { role: 'admin' } }), // M-984: as Pendências dos centros da pessoa (o administrador: todos)
       })
       const app = Vue.createApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(Faturamento, { embutido: true }) }) })
       app.mount(el)

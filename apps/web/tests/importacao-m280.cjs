@@ -1437,7 +1437,9 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
       assert.match(SCRIPT, /\{ key: 'lote', label: 'Lote', abrir: abrirAbaLote, ativa: \(\) => abaLote\.value \},\s*\]\.sort\(\(a, b\) => a\.label\.localeCompare\(b\.label, 'pt-BR'\)\)/)
       assert.match(TPL, /<ImportacaoLotes v-if="abaLote" @total="\(n: number \| null\) => \(totalLotes = n\)" \/>\s*<GerenteArea v-else-if="abaGerente" v-model:aba="gerenteAba" area="compras" \/>\s*<template v-else>/)
       assert.match(SCRIPT, /function catQs\(\): string \{\s*return `categoria=\$\{categoria\.value\}`/)
-      assert.match(SCRIPT, /\(\['celular', 'eletro', 'mala'\] as const\)\.includes\(route\.query\.cat as Categoria\)/, 'categoria só departamento')
+      // M-984 (16/12/2026): só um departamento dos centros de custo da pessoa.
+      assert.match(SCRIPT, /const categoria = ref<Categoria>\(categoriaDeEntrada\(route\.query\.cat\)\)/, 'categoria só departamento')
+      assert.match(SCRIPT, /const minhas = CATEGORIAS_DA_PESSOA\.value\.map\(\(c\) => c\.key\)/, 'categoria só departamento')
       assert.match(SCRIPT, /const abaLote = ref\(route\.query\.cat === 'lote'\)/)
       assert.match(SCRIPT, /watch\(categoria, \(c\) => \{\s*fecharPainelLote\(\)\s*zerarFiltros\(\)\s*void router\.replace\(\{ query: \{ \.\.\.semGerente\(route\.query\), cat: c \} \}\)\s*void loadAll\(\)/)
       assert.match(SCRIPT, /if \(abaLote\.value \|\| abaGerente\.value\) await loadContadores\(\)\s*else await loadAll\(\)/)

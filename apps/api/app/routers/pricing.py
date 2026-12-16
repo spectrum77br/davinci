@@ -95,6 +95,7 @@ from app.security.cipher import decrypt, encrypt
 from app.services import (
     acesso_colunas,
     bancos,
+    centro_custo_acesso,
     garantia_prazo,
     produto_ean,
     store_info_flex,
@@ -307,6 +308,14 @@ async def _segment_index(
             if parent and parent.parent_id is None:
                 leaves_by_id[s.id] = (parent.slug, int(s.sort_order) + 1)
     return roots_by_id, leaves_by_id, root_id_by_slug
+
+
+def _folhas_da_cerca(
+    leaves_by_id: dict[UUID, tuple[str, int]], cerca: centro_custo_acesso.CercaCentros
+) -> list[UUID]:
+    """M-982: as folhas (tipos) das raízes dos centros de custo da pessoa: o filtro das linhas da
+    Vendas sem `?department=` (linha sem segmento ou de outra raiz fica de fora)."""
+    return [lid for lid, (rs, _pt) in leaves_by_id.items() if cerca.permite_departamento(rs)]
 
 
 async def _default_slot_segments(
@@ -1460,8 +1469,13 @@ async def list_products(
         rid = root_id_by_slug.get(department)
         if rid is None:
             raise HTTPException(400, detail={"code": "invalid_department"})
+    # M-982: só as linhas dos centros de custo da pessoa (departamento de fora: 403).
+    cerca = await centro_custo_acesso.exigir_departamento(session, user, department or None)
+    if department:
         leaf_ids = [lid for lid, (rs, _pt) in leaves_by_id.items() if rs == department]
         stmt = stmt.where(PricingProduct.segment_id.in_(leaf_ids))
+    elif cerca is not None:
+        stmt = stmt.where(PricingProduct.segment_id.in_(_folhas_da_cerca(leaves_by_id, cerca)))
     if is_active is not None:
         stmt = stmt.where(PricingProduct.is_active == is_active)
     # Acessório avulso (balança, chaveiro, encosto, rodinha, mochila) vai pro
@@ -2238,8 +2252,15 @@ async def get_grid(
         rid = root_id_by_slug.get(department)
         if rid is None:
             raise HTTPException(400, detail={"code": "invalid_department"})
+    # M-982: só as linhas dos centros de custo da pessoa (departamento de fora: 403).
+    cerca = await centro_custo_acesso.exigir_departamento(session, user, department or None)
+    if department:
         leaf_ids = [lid for lid, (rs, _pt) in leaves_by_id.items() if rs == department]
         products_stmt = products_stmt.where(PricingProduct.segment_id.in_(leaf_ids))
+    elif cerca is not None:
+        products_stmt = products_stmt.where(
+            PricingProduct.segment_id.in_(_folhas_da_cerca(leaves_by_id, cerca))
+        )
     # As colunas: departamento, sem arquivada, cerca de equipe e catálogo só
     # com a base (`_contas_da_grade`, a mesma régua da conferência).
     accounts = await _contas_da_grade(session, user, rid)

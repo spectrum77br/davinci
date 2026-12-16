@@ -3,6 +3,7 @@
 // cada um mostra, o administrador travado e o que vai no Salvar. A conta com o servidor (grupos,
 // equipes) fica em cadastro-usuarios-grupos.cjs; a senha, em senha-quatro-numeros-m948.cjs.
 // M-977 (16/12/2026): a Equipe única e o Duoke saíram do bloco Dados e do Salvar.
+// M-983 (16/12/2026): a seção Produtos com os Centros de custo (o teste dela é usuario-centros-custo-m983.cjs).
 const assert = require('node:assert/strict')
 const { montar, recusa, esperar, Vue, window } = require('./montar-no-dom.cjs')
 
@@ -18,6 +19,7 @@ const pessoa = (o = {}) => ({
   permissions: {}, grupos: [{ id: 2, nome: 'Vendas' }, { id: 1, nome: 'Estoque' }], has_password: true, disabled_at: null, ...o,
 })
 const GRUPOS = [{ id: 2, nome: 'Vendas' }, { id: 3, nome: 'Ética' }, { id: 1, nome: 'Estoque' }]
+const CENTROS = [{ id: 'c-cel', nome: 'Celular' }, { id: 'c-ele', nome: 'Eletro' }, { id: 'c-mal', nome: 'Mala' }, { id: 'c-ins', nome: 'Insumos' }]
 
 async function abrir(alvo, { marketing = ['Vídeo', 'bill gates'], salvar = () => alvo, props = {}, confirmar = true } = {}) {
   const gravados = []
@@ -30,6 +32,7 @@ async function abrir(alvo, { marketing = ['Vídeo', 'bill gates'], salvar = () =
     if (url === '/api/equipes') return [101, 102, 103].map((id, i) => ({ id, numero: i + 1, nome: `Equipe ${i + 1}` }))
     if (url === '/api/marketing/creatives/equipes') { if (!marketing) throw recusa({}, 500); return [...marketing] }
     if (url === '/api/imobilizado/responsaveis') return []
+    if (url === '/api/centros-custo') return structuredClone(CENTROS)
     if (url.endsWith('/grupos')) return o.query?.so_conferir ? { ganha: [], perde: [{ tela: 'chamados', acao: 'view' }] } : { usuario: alvo }
     if (url === `/api/users/${alvo.id}`) return structuredClone(metodo === 'PATCH' ? salvar(o.body) : alvo)
     throw new Error(`rota inesperada: ${metodo} ${url}`)
@@ -66,7 +69,7 @@ async function principal() {
     assert.deepEqual(textos(j.tela.um('[data-usuario-editar]')), [
       'londres', 'Grupos', 'Estoque, Vendas',
       'Dados', 'Nome *', 'Status', 'Ativo', 'Pendente', 'Suspenso', 'Tuta', 'UpSeller', 'AdsPower', 'Threema',
-      'Contas', 'Equipes', 'Equipe 1, Equipe 3', 'Estoque', 'Tags de envio', '.cd, .sp', 'Marketing', 'Equipes de marketing', '—',
+      'Contas', 'Equipes', 'Equipe 1, Equipe 3', 'Produtos', 'Centros de custo', 'Todos os centros', 'Estoque', 'Tags de envio', '.cd, .sp', 'Marketing', 'Equipes de marketing', '—',
       'Senha de acesso', 'Trocar senha', 'Mínimo de 2 letras e 2 números (ex.: ab12).', 'Cancelar', 'Salvar',
     ], 'nenhuma frase, só a dica da senha (M-978)')
     assert.equal(j.campo('grupos').getAttribute('aria-label'), 'Grupos: Estoque, Vendas')

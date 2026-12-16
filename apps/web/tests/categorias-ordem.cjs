@@ -144,7 +144,9 @@ for (const [rel, ancora, esperado] of [
   const fat = ler('components/FaturamentoPainel.vue')
   assert.match(fat, /import \{ ORDEM_CATEGORIAS, ROTULO_CATEGORIA, ordenarCategorias \} from '~\/lib\/categorias'/)
   assert.match(fat, /return ordenarCategorias\(r\.departments \?\? \[\]\)/, 'Faturamento: os chips de Tipo')
-  assert.match(fat, /Promise\.all\(ORDEM_CATEGORIAS\.map\(/, 'Faturamento: as Pendências de Celular, Eletro e Mala')
+  // M-984 (16/12/2026): as Pendências só das categorias dos centros de custo da pessoa, na ordem da lista única.
+  assert.match(fat, /meus == null \? \[\.\.\.ORDEM_CATEGORIAS\] : ORDEM_CATEGORIAS\.filter\(\(c\) => meus\.includes\(c\)\)/, 'Faturamento: as Pendências de Celular, Eletro e Mala')
+  assert.match(fat, /Promise\.all\(categoriasDaPessoa\.value\.map\(/, 'Faturamento: as Pendências pela lista da pessoa')
   const imp = ler('pages/importacao.vue')
   assert.match(imp, /const CATEGORIAS = ordenarCategorias\(\[/, 'Importação pela lista única')
   // M-280 (02/12/2026): a aba "Lote" (resumo de todos os lotes) não é categoria: fica fora da
@@ -156,8 +158,10 @@ for (const [rel, ancora, esperado] of [
     assert.match(fileira, /v-for="a in ABAS_DE_CIMA"/, 'Importação: a fileira de cima pela lista própria')
     assert.match(fileira, />\s*\{\{ a\.label \}\}\s*<\/button>\s*$/, 'M-409 (03/12/2026): só o nome, sem símbolo')
     const bloco = imp.slice(imp.indexOf('const ABAS_DE_CIMA'), imp.indexOf("'pt-BR')),", imp.indexOf('const ABAS_DE_CIMA')) + 11)
-    assert.ok(bloco.indexOf("key: 'gerente'") < bloco.indexOf('...CATEGORIAS.map('), 'o Gerente na frente')
-    assert.match(bloco, /\.\.\.CATEGORIAS\.map\([\s\S]*\{ key: 'lote', label: 'Lote'[\s\S]*\]\.sort\(\(a, b\) => a\.label\.localeCompare\(b\.label, 'pt-BR'\)\)/,
+    // M-984 (16/12/2026): os departamentos são os dos centros de custo da pessoa (CATEGORIAS_DA_PESSOA, na mesma ordem).
+    assert.ok(bloco.indexOf("key: 'gerente'") < bloco.indexOf('...CATEGORIAS_DA_PESSOA.value.map('), 'o Gerente na frente')
+    assert.match(imp, /return meus == null \? CATEGORIAS : CATEGORIAS\.filter\(\(c\) => meus\.includes\(c\.key\)\)/, 'a lista da pessoa sai da lista única')
+    assert.match(bloco, /\.\.\.CATEGORIAS_DA_PESSOA\.value\.map\([\s\S]*\{ key: 'lote', label: 'Lote'[\s\S]*\]\.sort\(\(a, b\) => a\.label\.localeCompare\(b\.label, 'pt-BR'\)\)/,
       'Importação: os departamentos e o Lote em A–Z')
   }
 }
@@ -184,11 +188,13 @@ for (const [rel, ancora, esperado] of [
     { id: 'e1', parent_id: 'r-ele', name: '1', slug: 'e1', sort_order: 0, active: true },
   ]
   const ref = (v) => ({ value: v })
+  // M-984 (16/12/2026): o loadSegments grava a lista de todos (DEPARTMENTS_TODOS); os botões são ela
+  // filtrada pelos centros de custo da pessoa (centros-abas-vendas-m984.cjs).
   const DEPARTMENTS = ref([])
   const TYPE_HEADERS = ref({})
   const allSegments = ref([])
   const load = new Function(
-    'api', 'allSegments', 'DEPTS_FORA_DA_BARRA', 'DEPARTMENTS', 'TYPE_HEADERS',
+    'api', 'allSegments', 'DEPTS_FORA_DA_BARRA', 'DEPARTMENTS_TODOS', 'TYPE_HEADERS',
     'TYPE_HEADERS_FALLBACK', 'ordenarCategorias', codigo,
   )(
     async (url) => { assert.equal(url, '/api/segments'); return rows },
@@ -204,7 +210,9 @@ for (const [rel, ancora, esperado] of [
   assert.deepEqual(TYPE_HEADERS.value.mala, ['Acessórios', '12"'], 'os tipos da Mala continuam no sort_order')
   assert.deepEqual(rows.map((r) => r.id).slice(0, 3), ['r-cel', 'r-mala', 'r-ele'], 'a resposta da API não é mexida')
   const pricing = fonte
-  assert.match(pricing, /return DEPARTMENTS\.value\.some\(\(d\) => d\.value === v\) \? v : 'celular'/, 'continua abrindo em Celular')
+  // M-984: quem não tem o Celular entre os centros de custo abre no 1º departamento dela.
+  assert.match(pricing, /const padrao = DEPARTMENTS\.value\.some\(\(d\) => d\.value === 'celular'\) \? 'celular' : \(DEPARTMENTS\.value\[0\]\?\.value \?\? 'celular'\)/, 'continua abrindo em Celular')
+  assert.match(pricing, /return DEPARTMENTS\.value\.some\(\(d\) => d\.value === v\) \? v : padrao/, 'continua abrindo em Celular')
   // M-797 (11/12/2026): o Gerente primeiro; os departamentos e o Faturamento juntos, em A–Z pelo nome
   // (Celular | Eletro | Faturamento | Mala) — a conta em pricing-faturamento.cjs.
   const botoes = pricing.indexOf('<template v-for="a in abasDeCimaAZ"')

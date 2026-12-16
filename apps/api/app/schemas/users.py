@@ -77,6 +77,9 @@ class UserOut(BaseModel):
     stock_tags: list[str] | None = None
     sales_teams: list[int] | None = None
     marketing_teams: list[str] | None = None
+    # Os centros de custo que a pessoa vê (M-982): os id de Cadastros › Centro de custo;
+    # null = todos.
+    centros_custo: list[str] | None = None
     permissions: dict
     # Os grupos de permissão da pessoa (Cadastros › Usuários grupos, 08/12/2026), em A–Z. Com
     # grupo, `permissions` é a soma deles; sem nenhum, é o que a pessoa já tinha.
@@ -139,6 +142,10 @@ class UserPatch(BaseModel):
     # dedupes/sorts/drops non-positives.
     sales_teams: list[int] | None = None
     marketing_teams: list[str] | None = None
+    # M-982: os centros de custo que a pessoa vê (os id de Cadastros › Centro de custo). null =
+    # todos (também os criados depois); todos marcados também grava null; [] é recusado
+    # (centro_obrigatorio); id que não existe, centro_inexistente. Administrador: só null.
+    centros_custo: list[str] | None = Field(default=None, max_length=500)
     status: str | None = Field(default=None, pattern="^(pending|active|suspended)$")
 
 

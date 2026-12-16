@@ -27,6 +27,7 @@ from app.security.otp import (
 from app.security.password import dummy_verify, verify_password
 from app.services import (
     acesso_colunas,
+    centro_custo_acesso,
     erp_acesso,
     nome_usuario,
     senha_trava,
@@ -505,6 +506,17 @@ async def me(
     extra["erp_produtos_editar"] = erp_acesso.produtos_edita(user)
     extra["erp_pedidos_estoque"] = erp_acesso.ve_pedidos_estoque(user)
     extra["sales_teams"] = user.sales_teams or None
+    # M-982 (16/12/2026): os centros de custo da pessoa (`centros_custo`, os id) e os departamentos
+    # que eles abrem na Vendas e na Compras (`centros_departamentos`, os slugs). Vêm SEMPRE; os dois
+    # null = todos (administrador e quem não tem cerca). A tela só esconde as abas: quem cerca é a
+    # API (services/centro_custo_acesso).
+    # Falha aqui nunca tranca o login: a tela fica com todas as abas e a API continua cercando.
+    try:
+        async with session.begin_nested():
+            extra.update(await centro_custo_acesso.para_o_me(session, user))
+    except Exception:  # noqa: BLE001
+        logger.warning("centros_me_falhou")
+        extra.update({"centros_custo": None, "centros_departamentos": None})
     # 09/12/2026: Operação › Pedidos só para consultar (erp_pedidos, pelos grupos). Vem SEMPRE.
     extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
     # M-959 (16/12/2026): Pedidos › Devolução pelos grupos (`devolucoes` Ver). Vem SEMPRE.

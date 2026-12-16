@@ -8,6 +8,8 @@
 //             saíram da janela e do banco (M-977, 16/12/2026).
 //   Contas    as equipes das contas que a pessoa vê (`sales_teams`); também dizem de que equipes ela
 //             recebe a Cobrança das Tarefas (M-977).
+//   Produtos  os centros de custo que ela enxerga (`centros_custo`, M-983, 16/12/2026; a cerca é do
+//             servidor, M-982): NULL = todos, também os criados depois.
 //   Estoque   as tags de envio.
 //   Marketing as equipes de marketing.
 //   Senha     definir ou trocar (o botão dela; o Salvar também grava a digitada).
@@ -37,6 +39,7 @@ type UserDetail = {
   stock_tags: string[] | null
   sales_teams: number[] | null
   marketing_teams: string[] | null
+  centros_custo?: string[] | null
   grupos: { id: number, nome: string }[]
   has_password: boolean
   disabled_at: string | null
@@ -72,6 +75,7 @@ const form = reactive({
   sales_teams: [] as number[],
   stock_tags: [] as string[],
   marketing_teams: [] as string[],
+  centros_custo: [] as string[],
   status: 'pending' as 'pending' | 'active' | 'suspended',
 })
 function resetForm() {
@@ -86,6 +90,7 @@ function resetForm() {
   form.sales_teams = [...(u.sales_teams || [])]
   form.stock_tags = [...(u.stock_tags || [])]
   form.marketing_teams = [...(u.marketing_teams || [])]
+  form.centros_custo = centrosGravados()
   form.status = u.status
 }
 
@@ -111,6 +116,30 @@ async function carregarEquipes() {
 
 // As do cadastro e a que só esta pessoa ainda tem (a tag saiu do cadastro), em A–Z.
 const opcoesTags = computed(() => [...new Set([...props.tagsDeEnvio, ...(user.value?.stock_tags ?? [])])].sort().map((t) => ({ valor: t, rotulo: tagComPonto(t) })))
+
+// M-983 (Prévia 173, 16/12/2026): os centros de custo de Cadastros › Centro de custo, pelo nome em A–Z
+// (centro novo aparece sozinho). NULL na pessoa = todos marcados. Sem a lista (a leitura falhou), o
+// campo fica travado e o Salvar não mexe nos centros.
+type Centro = { id: string, nome: string }
+const centros = ref<Centro[] | null>(null)
+const opcoesCentros = computed(() => (centros.value ?? []).map((c) => ({ valor: c.id, rotulo: c.nome })).sort((a, b) => compararNomes(a.rotulo, b.rotulo)))
+/** Os da pessoa que estão na lista (NULL = todos). */
+function centrosGravados(): string[] {
+  const todos = opcoesCentros.value.map((o) => o.valor)
+  const dela = user.value?.centros_custo
+  return dela == null ? todos : todos.filter((id) => dela.includes(id))
+}
+/** O que vai no Salvar: null = todos (também os criados depois); [] = nenhum (não salva). */
+function centrosParaGravar(): string[] | null {
+  const marcados = opcoesCentros.value.map((o) => o.valor).filter((id) => form.centros_custo.includes(id))
+  return marcados.length === opcoesCentros.value.length ? null : marcados
+}
+const centrosMudaram = computed(() => {
+  if (isAdminUser.value || !centros.value) return false
+  const antes = user.value?.centros_custo == null ? null : centrosGravados()
+  const agora = centrosParaGravar()
+  return antes === null || agora === null ? antes !== agora : !mesmosGrupos(antes, agora)
+})
 
 // Equipes de marketing: nomes livres. As da pessoa, como ela tem escrito, e as já usadas no DaVinci.
 const marketingUsadas = ref<string[] | null>(null) // null = não veio: "todas" não dá para dizer
@@ -218,6 +247,11 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
     erro.value = 'O ID do Threema tem 8 letras/números (ex.: ABCD1234): confira.'
     return
   }
+  // Nenhum centro marcado não salva (o servidor também recusa a lista vazia).
+  if (centrosMudaram.value && centrosParaGravar()?.length === 0) {
+    erro.value = 'Marque ao menos um centro de custo.'
+    return
+  }
   salvando.value = true
   try {
     if (!jaConfirmado) {
@@ -250,6 +284,8 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
     // As das contas só vão se alguém mexeu (administrador, nunca: M-945), e exatamente as marcadas: a
     // lista vazia quer dizer outra coisa (vê as contas de todas).
     if (!isAdminUser.value && !mesmosGrupos(form.sales_teams, u.sales_teams ?? [])) body.sales_teams = [...form.sales_teams].sort((a, b) => a - b)
+    // Os centros também só vão se mudaram (administrador, nunca): todos marcados = null.
+    if (centrosMudaram.value) body.centros_custo = centrosParaGravar()
     user.value = await api<UserDetail>(`/api/users/${props.userId}`, {
       method: 'PATCH', body, query: ignorarImobilizado ? { ignorar_imobilizado: true } : undefined,
     })
@@ -284,13 +320,15 @@ onMounted(async () => {
   void carregarEquipes()
   void carregarMarketing()
   try {
-    const [u, lista] = await Promise.all([
+    const [u, lista, listaCentros] = await Promise.all([
       api<UserDetail>(`/api/users/${props.userId}`),
       api<ListaDeGrupos>('/api/acesso/grupos'),
+      api<Centro[]>('/api/centros-custo').catch(() => null),
     ])
     if (descartado) return
     user.value = u
     grupos.value = lista.grupos
+    centros.value = Array.isArray(listaCentros) ? listaCentros.map((c) => ({ id: String(c.id), nome: String(c.nome) })) : null
     resetForm()
   } catch (e) {
     if (!descartado) erro.value = erroDaApi(e, 'Não consegui abrir esta pessoa.')
@@ -350,6 +388,13 @@ const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPow
           <h3 :class="SECAO">Contas</h3>
           <div class="text-xs">Equipes
             <UsuarioCaixas v-model="form.sales_teams" chave="equipes" rotulo="Equipes" :opcoes="opcoesEquipes" todas="Todas as equipes" :travado="isAdminUser ? 'Todas as equipes' : undefined" />
+          </div>
+        </section>
+
+        <section class="space-y-2" data-secao="produtos">
+          <h3 :class="SECAO">Produtos</h3>
+          <div class="text-xs">Centros de custo
+            <UsuarioCaixas v-model="form.centros_custo" chave="centros" rotulo="Centros de custo" :opcoes="opcoesCentros" todas="Todos os centros" :travado="isAdminUser ? 'Todos os centros' : centros ? undefined : 'Não carregou'" />
           </div>
         </section>
 

@@ -10,7 +10,8 @@ De onde vem cada coisa:
     (services/estoque_movimentacao.py), com o kit sempre fora da linha do produto simples.
   * Fotos: as contagens da linha da Tabela de Preços do código (a regra do ERP, linha_do_codigo).
   * Quem vê o quê: a tag do código (sku_tags.na_cerca, a mesma dos pedidos, que já cobre os
-    kits) precisa estar nas stock_tags da pessoa.
+    kits) precisa estar nas stock_tags da pessoa. M-982 (16/12/2026): e o centro de custo do
+    produto, nos centros dela (services/centro_custo_acesso).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.deps.auth import user_scope
 from app.erp_local.numero import numero as numero_do_codigo
 from app.models import PricingProduct, User
+from app.services import centro_custo_acesso
 from app.services import estoque_movimentacao as mov
 from app.services.importacao_estoque import ler_indice_de_linhas, linha_do_codigo
 from app.services.produto_tag_envio import tags_gravadas
@@ -59,6 +61,14 @@ async def lista(session: AsyncSession, user: User) -> tuple[list[dict[str, Any]]
     if tags is not None:
         centros = await z_do_centro(session)
         produtos = [p for p in produtos if na_cerca(p["sku"], tags, centros)]
+    # M-982 (16/12/2026): depois das tags, só os produtos dos centros de custo da pessoa (o centro
+    # que a coluna Centro de custo mostra; sem centro, só o administrador). Falha: 503, nunca tudo.
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    if cerca is not None:
+        meus = await centro_custo_acesso.codigos_permitidos(
+            session, cerca, [p["sku"] for p in produtos]
+        )
+        produtos = [p for p in produtos if p["sku"] in meus]
     cadastros, tags_envio = await mov._cadastros(session, [p["sku"] for p in produtos])
     gravadas = await tags_gravadas(session)
     indice = await ler_indice_de_linhas(session)

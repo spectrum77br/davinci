@@ -624,7 +624,8 @@ async function principal() {
   const fonte = descriptor.scriptSetup.content
   assert.match(fonte, /import \{ cartoesPorConta, type ConferenciaCartao, type GradeCartao \} from '~\/lib\/cartaoVermelho'/,
     'Pendências pela regra da grade')
-  assert.match(fonte, /const porCategoria = await Promise\.all\(ORDEM_CATEGORIAS\.map\(/, 'as três categorias juntas, uma vez')
+  // M-984 (16/12/2026): as categorias dos centros de custo da pessoa (as três para quem tem todos), juntas, uma vez.
+  assert.match(fonte, /const porCategoria = await Promise\.all\(categoriasDaPessoa\.value\.map\(/, 'as três categorias juntas, uma vez')
   assert.doesNotMatch(descriptor.template.content, /v-html/)
   console.log('faturamento-barra: ok')
 }

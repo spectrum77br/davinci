@@ -541,6 +541,61 @@ def _linhas_em_memoria(
     return out
 
 
+async def centros_da_lista(
+    session: AsyncSession, itens: Sequence[ItemLista]
+) -> dict[str, CentroCusto | None]:
+    """M-982 (16/12/2026): SÓ o Centro de custo de cada produto, com a MESMA regra e as mesmas
+    peças da `lista` (o `centro_custo` dela; vazio, o `centro_custo_herdado`), sem ler o resto
+    (DUIMP, China, fotos…): {SKU como veio: centro} — o escolhido no produto
+    (`produto_regras.centro_custo_id`, pela sku_base); vazio, o da linha da tela Vendas (a raiz =
+    `centros_custo.segment_id`); sem linha, o da categoria (M-203). Código que não serve de chave
+    fica de fora (como os ignorados da lista). Quem chama: services/centro_custo_acesso."""
+    tags = await tags_de_envio(session)
+    validos = [(item, base) for item in itens if (base := base_valida(item.sku, tags))]
+    if not validos:
+        return {}
+    bases = sorted({b for _, b in validos})
+    escolhidos = dict(
+        (
+            await session.execute(
+                select(ProdutoRegra.sku_base, ProdutoRegra.centro_custo_id).where(
+                    ProdutoRegra.sku_base.in_(bases), ProdutoRegra.centro_custo_id.is_not(None)
+                )
+            )
+        ).all()
+    )
+    centros = list((await session.execute(select(CentroCusto))).scalars())
+    centro_por_id = {c.id: c for c in centros}
+    centro_da_raiz = {c.segment_id: c for c in centros if c.segment_id is not None}
+    gravados = await centros_gravados_nas_categorias(session)
+    linha_ids = sorted(
+        {u for item, _ in validos if item.linha and (u := uuid_ou_none(item.linha))}, key=str
+    )
+    linhas: dict[UUID, LinhaTabela] = {}
+    if linha_ids:
+        segmentos = {s.id: s for s in (await session.execute(select(Segment))).scalars()}
+        produtos = list(
+            (
+                await session.execute(
+                    select(PricingProduct).where(PricingProduct.id.in_(linha_ids))
+                )
+            ).scalars()
+        )
+        linhas = _linhas_em_memoria(produtos, segmentos, centro_da_raiz)
+    out: dict[str, CentroCusto | None] = {}
+    for item, base in validos:
+        escolhido = centro_por_id.get(escolhidos.get(base))
+        if escolhido is not None:
+            out[item.sku] = escolhido
+            continue
+        linha = linhas.get(uuid_ou_none(item.linha)) if item.linha else None
+        da_categoria = (
+            None if linha is not None else centro_por_categoria(centros, item.categoria, gravados)
+        )
+        out[item.sku] = _herdado(linha, da_categoria, item.categoria).centro
+    return out
+
+
 def _piso_vigente(condicoes: list[ProdutoCondicaoEspecial], hoje: date) -> Decimal | None:
     """O piso da condição que o resumo mostra (a primeira vigente); None = sem condição vigente
     ou condição "sem piso"."""
