@@ -84,11 +84,11 @@ assert.doesNotMatch(ramo, /em todas as telas/)
 console.log('lojas-equipe: ok')
 
 // Cadastros › Usuários, Editar › Lojas (08/12/2026; era a página da pessoa em Configurações ›
-// Usuários): os vínculos 101/102/103 aparecem como Equipe 1/2/3.
+// Usuários). M-924 (15/12/2026): as caixinhas são as equipes do cadastro, pelo Nome, sem mapa fixo.
 const usuarios = parse(fs.readFileSync(path.resolve(__dirname, '../components/UsuarioEditar.vue'), 'utf8'),
   { filename: 'UsuarioEditar.vue' }).descriptor
-assert.match(usuarios.scriptSetup.content, /const EQUIPE_DO_VINCULO: Record<number, number> = \{ 101: 1, 102: 2, 103: 3 \}/)
-assert.match(usuarios.template.content, /<strong v-if="option\.equipe"[^>]*>Equipe \{\{ option\.equipe \}\} —<\/strong> \{\{ option\.label \}\}/)
+assert.doesNotMatch(usuarios.scriptSetup.content, /EQUIPE_DO_VINCULO|101: 1/)
+assert.match(usuarios.template.content, /<strong v-if="option\.nome"[^>]*>\{\{ option\.nome \}\} —<\/strong> \{\{ option\.label \}\}/)
 // M-923 (15/12/2026): a lista do cadastro, pelo Nome; o valor é o número (não o texto).
 assert.match(usuarios.template.content, /<option :value="null">Sem equipe<\/option>\s*<option v-for="e in equipes" :key="e\.id" :value="e\.numero">\{\{ e\.nome \}\}<\/option>/)
 assert.doesNotMatch(fs.readFileSync(path.resolve(__dirname, '../lib/acessoGrupos.ts'), 'utf8'), /EQUIPES|nomeDaEquipe/)

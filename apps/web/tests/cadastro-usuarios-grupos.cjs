@@ -15,7 +15,8 @@
 //      a lixeira DESABILITA; "+ Incluir" cria e abre o Editar;
 //  (d) a janela da pessoa: a prévia do que ganha e perde, o Salvar grava a pessoa e os grupos, a
 //      confirmação de quem perde tela, administrador sem grupo, ?editar=<id>;
-//  (d2) a Equipe da pessoa pela lista de Cadastros › Venda › Equipe (M-923);
+//  (d2) a Equipe da pessoa e as contas das equipes pela lista de Cadastros › Venda › Equipe (M-923
+//      e M-924);
 //  (e) Usuários grupos: a lista, o grupo novo copiando de uma pessoa, a cascata, o "só conferir"
 //      de quem muda com o "Salvar assim", o grupo com pessoas não é excluído.
 const assert = require('node:assert/strict')
@@ -372,10 +373,14 @@ function dubleApi(banco) {
       return { ...saida(g), mudancas }
     }
     if (metodo === 'GET' && url === '/api/equipes') {
+      await banco.esperaEquipes
       if (!banco.equipes) throw erro(500, 'fora do ar')
       return clone(banco.equipes)
     }
-    if (url.startsWith('/api/pricing/store-info')) return []
+    if (url.startsWith('/api/pricing/store-info')) {
+      if (banco.contas === null) throw erro(500, 'fora do ar')
+      return clone((banco.contas ?? []).filter((c) => !!c.arquivada === (url === '/api/pricing/store-info?archived=true')))
+    }
     if (url === '/api/marketing/creatives/equipes') return []
     if (url === '/api/imobilizado/responsaveis') return []
     throw new Error(`rota inesperada no dublê: ${metodo} ${url}`)
@@ -685,8 +690,12 @@ const celula = (linha, i) => linha[i]
       const t = await montar('pages/cadastro-usuarios.vue', banco, { editar: id })
       const j = () => t.$('[data-usuario-editar]')
       const campo = () => j().querySelector('[data-campo="equipe"]')
+      const caixa = (code) => j().querySelector(`[data-vinculo="${code}"] input`)
       return {
-        t, j, banco, campo,
+        t, j, banco, campo, caixa,
+        // As caixinhas das contas das equipes: "[x] 101 Equipe 1 — conta (ML)".
+        caixas: () => [...j().querySelectorAll('[data-vinculo]')].map((l) => `${l.querySelector('input').checked ? '[x]' : '[ ]'} ${l.dataset.vinculo} ${t.texto(l)}`),
+        travadas: () => j().querySelector('[data-contas-equipes]').disabled,
         opcoes: () => [...campo().options].map(t.texto),
         escolhida: () => t.texto(campo().selectedOptions[0]),
         escolher: (nome) => t.digitar(campo(), [...campo().options].find((o) => t.texto(o) === nome).value),
@@ -731,6 +740,74 @@ const celula = (linha, i) => linha[i]
     p.banco.equipes.pop()
     await p.salvar()
     assert.equal(p.t.texto(p.j().querySelector('[role="alert"]')), 'Essa equipe não existe mais em Cadastros › Venda › Equipe.')
+    p.t.desmontar()
+
+    // ── M-924: as contas das equipes que a pessoa vê, uma caixinha por equipe do cadastro
+    const conta = (account_name, platform, sales_team, arquivada) => ({ account_name, platform, sales_team, arquivada })
+    const CONTAS = [
+      conta('loja 10', 'ML', 101), conta('loja 2', 'ML', 101), conta('Amora', 'Amazon', 101, true), conta('loja 2', 'ML', 101, true),
+      conta('beta', 'Shopee', 102), conta('gama', 'TikTok', 104), conta('sem dono', 'ML', null), conta('de fora', 'ML', 201), conta('outra', 'ML', 300),
+    ]
+    const mundo = (b) => {
+      b.equipes.unshift(norte)
+      b.contas = CONTAS
+      b.usuarios[1].sales_teams = [201, 101] // londres
+      b.usuarios[3].sales_teams = [10001, 102] // paris: o código solto dela não aparece para ninguém mais
+    }
+    const DAS_EQUIPES = ['101 Equipe 1 — Amora (Amazon) · loja 2 (ML) · loja 10 (ML)', '102 Equipe 2 — beta (Shopee)', '103 Equipe 3 — —', '104 Vendas Norte — gama (TikTok)']
+    p = await abrir('israel', mundo)
+    assert.deepEqual(p.caixas(), DAS_EQUIPES.map((l) => `[ ] ${l}`), 'as equipes em A–Z; nenhum código de outra pessoa nem de conta solta')
+    assert.equal(p.travadas(), false)
+    assert.match(p.t.texto(p.j().querySelector('[data-contas-equipes]')), /Sem nenhuma marcada, vê as contas de todas as equipes/)
+    assert.equal(p.t.calls.filter(([, u]) => u === '/api/users?per_page=200').length, 1, 'a janela não lê as outras pessoas (a chamada é a da lista)')
+    // Sem mexer, não vai; marcar a equipe nova manda o código dela.
+    await p.salvar()
+    assert.ok(!('sales_teams' in p.patch()))
+    p.t.desmontar()
+    p = await abrir('israel', mundo)
+    await p.t.clicar(p.caixa(104))
+    await p.t.clicar(p.caixa(103))
+    assert.equal(p.escolhida(), 'Equipe 2', 'marcar caixinha não muda a Equipe da pessoa')
+    await p.salvar()
+    assert.deepEqual([p.patch().sales_teams, p.patch().commercial_team], [[104, 103], 2])
+    p.t.desmontar()
+    // O código que não é equipe: no fim, só na janela de quem o tem; desmarcado, sai.
+    p = await abrir('londres', mundo)
+    assert.deepEqual(p.caixas(), [`[x] ${DAS_EQUIPES[0]}`, ...DAS_EQUIPES.slice(1).map((l) => `[ ] ${l}`), '[x] 201 de fora (ML)'])
+    await p.t.clicar(p.caixa(201))
+    assert.ok(p.caixas().includes('[ ] 201 de fora (ML)'), 'desmarcado, continua à vista até salvar')
+    await p.salvar()
+    assert.deepEqual(p.patch().sales_teams, [101])
+    p.t.desmontar()
+    p = await abrir('paris', mundo)
+    assert.deepEqual(p.caixas().slice(4), ['[x] 10001 Vínculo de acesso 10001'])
+    // Marcar e desmarcar volta ao que era: não vai.
+    await p.t.clicar(p.caixa(101))
+    await p.t.clicar(p.caixa(101))
+    await p.salvar()
+    assert.ok(!('sales_teams' in p.patch()))
+    p.t.desmontar()
+    // A lista das equipes demora: a pessoa já abre; as caixinhas só destravam com ela.
+    let soltar
+    p = await abrir('israel', (b) => { mundo(b); b.esperaEquipes = new Promise((r) => { soltar = r }) })
+    assert.equal(p.t.texto(p.j().querySelector('[data-usuario-titulo]')), 'israel')
+    assert.equal(p.travadas(), true)
+    soltar()
+    await esperar()
+    assert.equal(p.travadas(), false)
+    assert.equal(p.caixas().length, 4)
+    p.t.desmontar()
+    // A lista não veio: destravam com as três de reserva (a 4ª de quem a tem fica como código solto).
+    p = await abrir('israel', (b) => { mundo(b); b.equipes = null; b.usuarios[2].sales_teams = [104] })
+    assert.equal(p.travadas(), false)
+    assert.deepEqual(p.caixas(), [...DAS_EQUIPES.slice(0, 3).map((l) => `[ ] ${l}`), '[x] 104 gama (TikTok)'])
+    p.t.desmontar()
+    // As contas não vieram: a mensagem de antes, tudo travado, e o Salvar não manda.
+    p = await abrir('londres', (b) => { mundo(b); b.contas = null })
+    assert.equal(p.travadas(), true)
+    assert.match(p.t.texto(p.j().querySelector('[data-contas-equipes] [role="alert"]')), /^Não foi possível carregar as contas das equipes\./)
+    await p.salvar()
+    assert.ok(!('sales_teams' in p.patch()))
     p.t.desmontar()
   }
 

@@ -22,12 +22,12 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Loader2, Save, X } from 'lucide-vue-next'
 import { RESOURCE_LABELS } from '~/composables/useCan'
 import { errosDaApi, formatBRL, type Pessoa } from '~/lib/imobilizado'
+import { EQUIPES_RESERVA, compararNomes, equipePeloCodigo, equipesDaApi, nomePeloNumero, type Equipe } from '~/lib/equipes'
 import { normalizarThreema, textoAvisoPessoa, threemaIdValido, type EnviosDaPessoa } from '~/lib/enviosThreema'
 import {
   PAPEIS, STATUS, TAGS_DE_ESTOQUE, erroDaApi, mesmosGrupos, resumoDasMudancas, semMudanca, telasLigadas,
   type Grupo, type ListaDeGrupos, type Mudancas,
 } from '~/lib/acessoGrupos'
-import { EQUIPES_RESERVA, equipesDaApi, nomePeloNumero, type Equipe } from '~/lib/equipes'
 
 type UserDetail = {
   id: string
@@ -171,29 +171,30 @@ async function carregarEquipes() {
 let equipesProntas = Promise.resolve() // nunca falha; as contas das equipes esperam por ela
 
 // ── Lojas: as contas das equipes (`sales_teams`) ──────────────────────
-// Os vínculos 101/102/103 são as Equipes 1/2/3 das lojas (03/11/2026: a equipe da loja em Contas e
-// o vínculo de acesso dela andam juntos). Sem nenhum marcado, a pessoa vê as contas de todas.
-const EQUIPE_DO_VINCULO: Record<number, number> = { 101: 1, 102: 2, 103: 3 }
+// M-924 (Prévia 165, 15/12/2026): uma caixinha por equipe do cadastro, pelo Nome em A–Z, com as contas
+// dela; o código é o `id` da equipe (101 = Equipe 1), o mesmo `sales_team` da conta. Depois, só os
+// códigos desta pessoa que não são equipe (os de outra pessoa não aparecem aqui). Sem nenhuma marcada,
+// a pessoa vê as contas de todas.
 type AccountAccessStore = { sales_team: number | null, account_name: string | null, platform: string }
 const selectedAccountAccess = ref<number[]>([])
 const accountAccessStores = ref<AccountAccessStore[]>([])
-const knownAccountAccessCodes = ref<number[]>([])
 const accountAccessLoaded = ref(false)
 const accountAccessError = ref<string | null>(null)
 const accountAccessOptions = computed(() => {
-  const codes = new Set([...knownAccountAccessCodes.value, ...(user.value?.sales_teams || []), ...selectedAccountAccess.value])
-  const storeLabels = new Map<number, Set<string>>()
+  const contas = new Map<number, Set<string>>()
   for (const store of accountAccessStores.value) {
-    if (store.sales_team == null || store.sales_team <= 0) continue
-    codes.add(store.sales_team)
-    const labels = storeLabels.get(store.sales_team) || new Set<string>()
-    if (store.account_name) labels.add(`${store.account_name} (${store.platform})`)
-    storeLabels.set(store.sales_team, labels)
+    if (store.sales_team == null || !store.account_name) continue
+    if (!contas.has(store.sales_team)) contas.set(store.sales_team, new Set())
+    contas.get(store.sales_team)!.add(`${store.account_name} (${store.platform})`)
   }
-  return [...codes].sort((a, b) => a - b).map((code) => {
-    const labels = [...(storeLabels.get(code) || [])].sort((a, b) => a.localeCompare(b))
-    return { code, equipe: EQUIPE_DO_VINCULO[code] ?? null, label: labels.length ? labels.join(' · ') : `Vínculo de acesso ${code}` }
-  })
+  const contasDe = (code: number) => [...(contas.get(code) ?? [])].sort(compararNomes).join(' · ')
+  const semEquipe = [...new Set([...(user.value?.sales_teams || []), ...selectedAccountAccess.value])]
+    .filter((code) => !equipePeloCodigo(equipes.value, code))
+    .sort((a, b) => a - b)
+  return [
+    ...equipes.value.map((e) => ({ code: e.id, nome: e.nome as string | null, label: contasDe(e.id) || '—' })),
+    ...semEquipe.map((code) => ({ code, nome: null, label: contasDe(code) || `Vínculo de acesso ${code}` })),
+  ]
 })
 const accountAccessDirty = computed(() => {
   const selected = [...selectedAccountAccess.value].sort((a, b) => a - b)
@@ -206,13 +207,12 @@ function resetAccountAccess() {
 async function loadAccountAccessOptions() {
   accountAccessError.value = null
   try {
-    const [stores, archivedStores, users] = await Promise.all([
+    const [stores, archivedStores] = await Promise.all([
       api<AccountAccessStore[]>('/api/pricing/store-info'),
       api<AccountAccessStore[]>('/api/pricing/store-info?archived=true'),
-      api<{ items: Array<{ sales_teams: number[] | null }> }>('/api/users?per_page=200'),
+      equipesProntas,
     ])
     accountAccessStores.value = [...stores, ...archivedStores]
-    knownAccountAccessCodes.value = users.items.flatMap((item) => item.sales_teams || [])
     accountAccessLoaded.value = true
   } catch {
     accountAccessError.value = 'Não foi possível carregar as contas das equipes. Feche e abra de novo para mexer nelas.'
@@ -525,11 +525,12 @@ const LOGINS = [
               v-for="option in accountAccessOptions"
               :key="option.code"
               class="flex cursor-pointer items-start gap-2 rounded border px-3 py-2 text-xs hover:bg-muted/50"
+              :data-vinculo="option.code"
             >
               <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-primary" :checked="selectedAccountAccess.includes(option.code)" @change="toggleAccountAccess(option.code)" />
-              <span><strong v-if="option.equipe" class="font-semibold">Equipe {{ option.equipe }} —</strong> {{ option.label }}</span>
+              <span><strong v-if="option.nome" class="font-semibold">{{ option.nome }} —</strong> {{ option.label }}</span>
             </label>
-            <p v-if="accountAccessLoaded && !accountAccessOptions.length" class="text-xs text-muted-foreground">Nenhuma conta com equipe cadastrada.</p>
+            <p v-if="accountAccessLoaded && !accountAccessOptions.length" class="text-xs text-muted-foreground">Nenhuma equipe cadastrada.</p>
           </fieldset>
           <!-- As lojas que a pessoa vê no Atendimento, nos e-mails das lojas e na Garantia (30/10/2026). -->
           <UsuarioLojasAtendimento :user-id="userId" :is-admin-user="isAdminUser" />
