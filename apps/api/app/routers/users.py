@@ -66,10 +66,11 @@ MSG_ADMIN_SEM_EQUIPE = "Administrador vê todas as contas: não entra em equipe.
 def _recusar_equipe_em_admin(u: User, data: dict) -> None:
     """M-945 (15/12/2026): administrador já vê tudo e não entra em equipe — a equipe dele só
     servia para a Cobrança das Tarefas ir também para ele. Recusa (como o admin_sem_grupo), em
-    vez de limpar calado. `null` e `[]` passam: é assim que se tira a equipe."""
+    vez de limpar calado. `null` e `[]` passam: é assim que se tira a equipe. Desde a M-977 a
+    equipe é só a das Contas (`sales_teams`)."""
     if u.role != UserRole.ADMIN:
         return
-    if data.get("commercial_team") is not None or data.get("sales_teams"):
+    if data.get("sales_teams"):
         raise HTTPException(
             422,
             detail={"code": "admin_sem_equipe", "mensagem": MSG_ADMIN_SEM_EQUIPE},
@@ -110,11 +111,9 @@ def _to_out(u: User, grupos: list[AcessoGrupo] | tuple[AcessoGrupo, ...] = ()) -
         upseller=u.upseller,
         bling_login=u.bling_login,
         adspower=u.adspower,
-        duoke=u.duoke,
         threema=u.threema,
         stock_tags=u.stock_tags or None,
         sales_teams=u.sales_teams or None,
-        commercial_team=u.commercial_team,
         marketing_teams=u.marketing_teams or None,
         permissions=u.permissions or {},
         grupos=[GrupoDoUsuario(id=g.id, nome=g.nome) for g in grupos],
@@ -269,7 +268,7 @@ async def create_user(
         password_hash = hash_password(body.password)
 
     sales_teams = _normalize_sales_teams(body.sales_teams)
-    await conferir_equipes(session, numero=body.commercial_team, codigos=sales_teams)
+    await conferir_equipes(session, codigos=sales_teams)
     u = User(
         id=novo_id,
         open_id=open_id,
@@ -280,11 +279,9 @@ async def create_user(
         upseller=body.upseller,
         bling_login=body.bling_login,
         adspower=body.adspower,
-        duoke=body.duoke,
         threema=_threema_normalizado(body.threema),
         stock_tags=await _tags_de_envio(session, body.stock_tags),
         sales_teams=sales_teams,
-        commercial_team=body.commercial_team,
         marketing_teams=_normalize_marketing_teams(body.marketing_teams),
         role=UserRole.USER,
         status=UserStatus.PENDING,
@@ -315,12 +312,7 @@ async def patch_user(
         # Lista de números positivos, sem repetir e em ordem; lista vazia → null.
         data["sales_teams"] = _normalize_sales_teams(data["sales_teams"])
     _recusar_equipe_em_admin(u, data)
-    await conferir_equipes(
-        session,
-        numero=data.get("commercial_team"),
-        codigos=data.get("sales_teams"),
-        ja_tinha=u.sales_teams,
-    )
+    await conferir_equipes(session, codigos=data.get("sales_teams"), ja_tinha=u.sales_teams)
     if "threema" in data:
         data["threema"] = _threema_normalizado(data["threema"])
     if "stock_tags" in data:
@@ -368,7 +360,7 @@ async def patch_user(
             await _avisar_imobilizado(session, u, ignorar_imobilizado)
         u.status = new_status
 
-    for field in ("name", "tuta", "upseller", "bling_login", "adspower", "duoke", "threema"):
+    for field in ("name", "tuta", "upseller", "bling_login", "adspower", "threema"):
         if field in data:
             setattr(u, field, data[field])
 
@@ -378,10 +370,6 @@ async def patch_user(
 
     if "sales_teams" in data:
         u.sales_teams = data["sales_teams"]
-
-    # Metadado organizacional: não altera códigos de acesso ou permissões.
-    if "commercial_team" in data:
-        u.commercial_team = data["commercial_team"]
 
     # marketing_teams: nomes livres de equipe. Mesma semântica.
     if "marketing_teams" in data:

@@ -21,6 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.models import Base, StoreInfo, User, UserRole, UserStatus
+from tests.colunas_antes_da_0676 import colunas_de_antes
 
 _MIGRATION = (
     Path(__file__).resolve().parent.parent / "alembic" / "versions" / "0445_equipe_da_loja_123.py"
@@ -31,17 +32,19 @@ LONDRES, ISRAEL, MARROCOS, MAKISA, JA_CERTA = (str(uuid4()) for _ in range(5))
 @pytest.fixture(autouse=True)
 async def _sem_check_no_fim(db):
     """A 0445 põe o CHECK (1, 2) ou (1, 2, 3) no schema de teste, que é de todos. Desde a 0659
-    (M-921) o model não tem mais CHECK (é a chave para `equipes`): sai no fim de cada teste."""
-    yield
-    await db.rollback()
-    for tabela in ("users", "store_info"):
-        await db.execute(
-            text(
-                f'ALTER TABLE "{Base.metadata.schema}".{tabela}'
-                f" DROP CONSTRAINT IF EXISTS ck_{tabela}_commercial_team_valid"
+    (M-921) o model não tem mais CHECK (é a chave para `equipes`): sai no fim de cada teste. E a
+    coluna do usuário, que saiu na 0676 (M-977), volta só durante o teste."""
+    async with colunas_de_antes(db):
+        yield
+        await db.rollback()
+        for tabela in ("users", "store_info"):
+            await db.execute(
+                text(
+                    f'ALTER TABLE "{Base.metadata.schema}".{tabela}'
+                    f" DROP CONSTRAINT IF EXISTS ck_{tabela}_commercial_team_valid"
+                )
             )
-        )
-    await db.commit()
+        await db.commit()
 
 
 def _carregar():
@@ -122,6 +125,8 @@ async def _semear(db, mod, make_user, **valores_usuario) -> None:
             ),
         ]
     )
+    # A Equipe do usuário (a coluna que a 0676 tirou) só por SQL: o model não a conhece mais.
+    equipe_de: dict[str, int | None] = {}
     for uid, nome, antes, _novo in mod.USUARIOS:
         email = f"{nome.replace(' ', '')}@davinci-test.com"
         db.add(
@@ -132,9 +137,9 @@ async def _semear(db, mod, make_user, **valores_usuario) -> None:
                 name=nome,
                 role=UserRole.USER,
                 status=UserStatus.ACTIVE,
-                commercial_team=valores_usuario.get(nome, antes),
             )
         )
+        equipe_de[nome] = valores_usuario.get(nome, antes)
     db.add(
         User(
             open_id="email:londres@davinci-test.com",
@@ -142,10 +147,16 @@ async def _semear(db, mod, make_user, **valores_usuario) -> None:
             name="londres",
             role=UserRole.USER,
             status=UserStatus.ACTIVE,
-            commercial_team=1,
             sales_teams=[101],
         )
     )
+    equipe_de["londres"] = 1
+    await db.flush()
+    for nome, equipe in equipe_de.items():
+        await db.execute(
+            text(f'UPDATE "{Base.metadata.schema}".users SET commercial_team = :e WHERE name = :n'),
+            {"e": equipe, "n": nome},
+        )
     await db.commit()
 
 

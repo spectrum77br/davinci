@@ -16,6 +16,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+import pytest_asyncio
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
@@ -42,6 +43,7 @@ from app.models import (
     UserStatus,
 )
 from app.models.garantia import Garantia, GarantiaLog
+from tests.colunas_antes_da_0676 import colunas_de_antes
 
 _RAIZ = Path(__file__).resolve().parent.parent
 
@@ -66,6 +68,13 @@ mod.PESSOAS = (
 AFRICA, CAIRO, SEM_1, SEM_2 = (UUID(i) for i, _ in mod.PESSOAS)
 
 
+@pytest_asyncio.fixture
+async def colunas(db):
+    """A 0670 lê `users.commercial_team`, que saiu na 0676 (M-977): de volta só no teste."""
+    async with colunas_de_antes(db):
+        yield
+
+
 async def _rodar(db, passo: str) -> None:
     def _executar(conn) -> None:
         with Operations.context(MigrationContext.configure(conn)):
@@ -81,7 +90,8 @@ async def _semear(db, **mudar) -> None:
     """Os 4 como na produção em 15/12, mais um administrador, uma pessoa ativa e outra suspensa que
     não está na lista. `mudar` = {"africa": {campo: valor}}."""
     valores = {
-        "africa": {"id": AFRICA, "name": " Africa ", "commercial_team": 1, "sales_teams": [101]},
+        # A Equipe única saiu do usuário na M-977 (0676): só as das contas.
+        "africa": {"id": AFRICA, "name": " Africa ", "sales_teams": [101]},
         "cairo": {"id": CAIRO, "name": "cairo", "sales_teams": [201, 10001]},
         "sem1": {"id": SEM_1, "name": None},
         "sem2": {"id": SEM_2, "name": "  "},
@@ -134,7 +144,7 @@ def test_revisao_e_uma_ponta_so():
     assert mod.LEVA_JUNTO <= cascade
 
 
-async def test_sem_nada_que_segure_os_quatro_saem(db, capsys):
+async def test_sem_nada_que_segure_os_quatro_saem(db, colunas, capsys):
     await _semear(db)
     ativo = await _de(db, "ativo")
     caixa = MailMailbox(
@@ -207,7 +217,6 @@ async def test_sem_nada_que_segure_os_quatro_saem(db, capsys):
         "email": "africa@davinci-test.com",
         "role": "user",
         "status": "suspended",
-        "commercial_team": 1,
         "sales_teams": [101],
     }
     assert set(alteracoes[2].antes) == {"email", "role", "status"}
@@ -285,7 +294,7 @@ async def _prende(db, o_que: str) -> None:
         "stock_checks.user_id",  # CASCADE: apagaria a conferência junto (o caso da produção)
     ],
 )
-async def test_quem_tem_algo_que_segura_fica_e_os_outros_saem(db, capsys, o_que):
+async def test_quem_tem_algo_que_segura_fica_e_os_outros_saem(db, colunas, capsys, o_que):
     await _semear(db)
     await _prende(db, o_que)
     await _rodar(db, "upgrade")
@@ -315,14 +324,14 @@ async def test_quem_tem_algo_que_segura_fica_e_os_outros_saem(db, capsys, o_que)
         ({"open_id": "system:africa"}, "é usuário do sistema"),
     ],
 )
-async def test_quem_nao_e_mais_o_da_lista_fica(db, capsys, mudar, motivo):
+async def test_quem_nao_e_mais_o_da_lista_fica(db, colunas, capsys, mudar, motivo):
     await _semear(db, africa=mudar)
     await _rodar(db, "upgrade")
     assert await _ids(db) == FICAM | {"africa"}
     assert f"[0670] africa NÃO APAGOU: precisa da equipe — {motivo}" in capsys.readouterr().out
 
 
-async def test_sem_nome_que_ganhou_nome_fica_e_ninguem_saindo_nao_ha_evento(db, capsys):
+async def test_sem_nome_que_ganhou_nome_fica_e_ninguem_saindo_nao_ha_evento(db, colunas, capsys):
     ativo = {"status": UserStatus.ACTIVE}
     await _semear(db, sem1={"name": "fulano"}, africa=ativo, cairo=ativo, sem2=ativo)
     await _rodar(db, "upgrade")
@@ -332,7 +341,7 @@ async def test_sem_nome_que_ganhou_nome_fica_e_ninguem_saindo_nao_ha_evento(db, 
     assert "[0670] saíram: ninguém; ficaram: africa" in capsys.readouterr().out
 
 
-async def test_erro_do_banco_numa_pessoa_volta_so_a_dela(db, capsys):
+async def test_erro_do_banco_numa_pessoa_volta_so_a_dela(db, colunas, capsys):
     """Um erro no meio (aqui, um gatilho que recusa o cairo) não leva o que já foi feito nos
     outros, e a lista de leitores dele volta junto."""
     await _semear(db)
@@ -376,7 +385,9 @@ async def test_erro_do_banco_numa_pessoa_volta_so_a_dela(db, capsys):
         await db.commit()
 
 
-async def test_a_lista_de_usuarios_com_suspensos_nao_traz_mais_os_quatro(client, db, auth_as):
+async def test_a_lista_de_usuarios_com_suspensos_nao_traz_mais_os_quatro(
+    client, db, colunas, auth_as
+):
     await _semear(db)
     auth_as(await _de(db, "adm"))
     filtro = {"include_disabled": "true", "status": "suspended"}

@@ -3,8 +3,9 @@
 // hoje (a mesma do servidor, services/equipes.py) e as contas de nome. Sem Vue e sem `~/`, para os
 // testes carregarem o arquivo de verdade.
 //
-// `numero` (1, 2, 3, 4…) é o que se grava na conta e na pessoa (commercial_team); `id` (101, 102, 103,
-// 104…) é o código do acesso às contas (sales_team, sales_teams). Os dois nunca mudam: só o Nome.
+// `numero` (1, 2, 3, 4…) é o que se grava na conta (commercial_team; na pessoa saiu na M-977); `id`
+// (101, 102, 103, 104…) é o código do acesso às contas (sales_team, sales_teams). Os dois nunca mudam:
+// só o Nome.
 export type Equipe = { id: number; numero: number; nome: string }
 
 // Vale enquanto a lista não foi lida (ou se a leitura falhou).

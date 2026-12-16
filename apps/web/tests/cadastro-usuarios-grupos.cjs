@@ -15,8 +15,8 @@
 //      números), mostra o erro embaixo do campo e abre a janela da pessoa nova;
 //  (d) a janela da pessoa (M-965): as seções, o Salvar grava a pessoa e os grupos, a confirmação de
 //      quem perde tela, ?editar=<id>. Os campos com setinha de verdade: usuario-janela-m965.cjs;
-//  (d2) a Equipe da pessoa e as equipes das contas pela lista de Cadastros › Venda › Equipe (M-923
-//      e M-965); administrador não entra em equipe (M-945);
+//  (d2) as equipes das contas pela lista de Cadastros › Venda › Equipe (M-923 e M-965); a Equipe
+//      única e o Duoke saíram (M-977); administrador não entra em equipe (M-945);
 //  (e) Grupos: a lista, o grupo novo copiando de uma pessoa, a cascata, o "só conferir"
 //      de quem muda com o "Salvar assim", o grupo com pessoas não é excluído.
 const assert = require('node:assert/strict')
@@ -227,8 +227,8 @@ function diferenca(antes, depois) {
 }
 const pessoa = (id, extra = {}) => ({
   id, email: `${id}@exemplo.test`, name: id, role: 'user', status: 'active', tuta: null, upseller: null, bling_login: null,
-  adspower: null, duoke: null, threema: null, last_login_at: null, disabled_at: null, permissions: {}, has_password: false,
-  stock_tags: null, commercial_team: null, sales_teams: null, marketing_teams: null, ...extra,
+  adspower: null, threema: null, last_login_at: null, disabled_at: null, permissions: {}, has_password: false,
+  stock_tags: null, sales_teams: null, marketing_teams: null, ...extra,
 })
 function BANCO() {
   return {
@@ -236,8 +236,8 @@ function BANCO() {
     usuarios: [
       pessoa('admin', { role: 'admin', name: 'Admin de sempre' }),
       // Vendas de hoje: três telas e a caixa de e-mail (fora dos grupos), mais uma chave solta.
-      pessoa('londres', { name: 'londres', commercial_team: 1, threema: 'TSTL0001', permissions: { chamados: P(true, true), devolucoes: P(true), produtos: P(true), atendimento: P(true), atendimento_email_leitura: P(true), controle_estoque_see_all: true } }),
-      pessoa('israel', { name: 'israel', commercial_team: 2, permissions: { chamados: P(true, true), devolucoes: P(true), produtos: P(true) } }),
+      pessoa('londres', { name: 'londres', threema: 'TSTL0001', permissions: { chamados: P(true, true), devolucoes: P(true), produtos: P(true), atendimento: P(true), atendimento_email_leitura: P(true), controle_estoque_see_all: true } }),
+      pessoa('israel', { name: 'israel', permissions: { chamados: P(true, true), devolucoes: P(true), produtos: P(true) } }),
       // Estoque de hoje: só o Controle de Estoque, com as tags.
       pessoa('paris', { name: 'paris', stock_tags: ['sp', 'ci'], permissions: { controle_estoque: P(true, true) } }),
       pessoa('novata', { name: 'novata', status: 'pending' }),
@@ -332,12 +332,13 @@ function dubleApi(banco) {
       const u = achar(um[1])
       if (!u) throw erro(404, { code: 'user_not_found' })
       if (metodo === 'PATCH') {
-        // M-920: o número vem como número e tem de estar no cadastro.
-        const n = options.body.commercial_team
-        if (n != null && typeof n !== 'number') throw erro(422, { code: 'numero_invalido' })
-        if (n != null && banco.equipes && !banco.equipes.some((e) => e.numero === n)) throw erro(422, { code: 'equipe_inexistente', message: 'Equipe não existe no cadastro.' })
+        // M-977: a Equipe única e o Duoke saíram; quem mandar, erro do teste.
+        assert.ok(!('commercial_team' in options.body) && !('duoke' in options.body), 'M-977: sem Equipe única nem Duoke')
+        // M-920: o código novo das contas tem de estar no cadastro (o que a pessoa já tinha passa).
+        const novos = (options.body.sales_teams ?? []).filter((c) => !(u.sales_teams ?? []).includes(c))
+        if (banco.equipes && novos.some((c) => !banco.equipes.some((e) => e.id === c))) throw erro(422, { code: 'equipe_inexistente', message: 'Equipe não existe no cadastro.' })
         // M-945: administrador não entra em equipe.
-        if (u.role === 'admin' && (n != null || options.body.sales_teams?.length)) throw erro(422, { code: 'admin_sem_equipe', mensagem: 'Administrador vê todas as contas: não entra em equipe.' })
+        if (u.role === 'admin' && options.body.sales_teams?.length) throw erro(422, { code: 'admin_sem_equipe', mensagem: 'Administrador vê todas as contas: não entra em equipe.' })
         Object.assign(u, clone(options.body))
       }
       return publico(u)
@@ -579,7 +580,7 @@ const celula = (linha, i) => linha[i]
     const erroDe = (c) => t.texto(novo().querySelector(`[data-erro="${c}"]`))
     const postados = () => t.calls.filter(([m, u]) => m === 'POST' && u === '/api/users')
     assert.deepEqual([...novo().querySelectorAll('h2, h3, label, p, button')].map(t.texto).filter(Boolean),
-      ['Novo usuário', 'Dados', 'Nome *', 'Tuta', 'UpSeller', 'AdsPower', 'Duoke', 'Threema', 'Senha de acesso', 'Senha *', 'Cancelar', 'Criar'])
+      ['Novo usuário', 'Dados', 'Nome *', 'Tuta', 'UpSeller', 'AdsPower', 'Threema', 'Senha de acesso', 'Senha *', 'Cancelar', 'Criar'])
     assert.ok([...novo().querySelectorAll('h3')].every((h) => /\buppercase\b/.test(h.className)), 'as seções em caixa alta')
     assert.match(novo().querySelector('[data-secao="dados"] .grid').className, /sm:grid-cols-3/, '3 por linha')
     assert.deepEqual(['inputmode', 'maxlength'].map((a) => campo('senha').getAttribute(a)), ['numeric', '4'])
@@ -685,7 +686,7 @@ const celula = (linha, i) => linha[i]
     // As seções e os campos, na ordem, sem frase nenhuma, sem E-mail, sem Bling e sem as lojas no atendimento.
     assert.deepEqual([...j().querySelectorAll('h3')].map(t.texto), ['Grupos', 'Dados', 'Contas', 'Estoque', 'Marketing', 'Senha de acesso'])
     assert.deepEqual([...j().querySelectorAll('[data-secao="dados"] label')].map((l) => l.firstChild.textContent.trim()),
-      ['Nome *', 'Status', 'Equipe', 'Tuta', 'UpSeller', 'AdsPower', 'Duoke', 'Threema'])
+      ['Nome *', 'Status', 'Tuta', 'UpSeller', 'AdsPower', 'Threema'])
     assert.equal(j().querySelectorAll('p').length, 0)
     assert.doesNotMatch(j().innerHTML, /@exemplo|e-mail|bling|atendimento/i)
     const valor = (chave) => t.texto(j().querySelector(`[data-caixas="${chave}"]`))
@@ -713,8 +714,8 @@ const celula = (linha, i) => linha[i]
     const gravou = t.calls.filter(([m, , , modo]) => (m === 'PATCH' || m === 'PUT') && modo !== 'so_conferir')
     assert.deepEqual(gravou.map(([m, u]) => [m, u]), [['PATCH', '/api/users/londres'], ['PUT', '/api/users/londres/grupos']])
     assert.deepEqual(gravou[0][2], {
-      name: 'londres', tuta: null, upseller: null, adspower: null, duoke: null, threema: 'TSTL0001',
-      status: 'active', stock_tags: [], commercial_team: 1, marketing_teams: [],
+      name: 'londres', tuta: null, upseller: null, adspower: null, threema: 'TSTL0001',
+      status: 'active', stock_tags: [], marketing_teams: [],
     }, 'as equipes das contas só vão se alguém mexeu; o e-mail e o Bling nunca (o servidor guarda)')
     assert.deepEqual(gravou[1][2], { grupo_ids: [2] })
     assert.equal(j(), null)
@@ -748,14 +749,16 @@ const celula = (linha, i) => linha[i]
     assert.equal(banco.usuarios.find((u) => u.id === 'paris').name, 'paris sa')
     assert.deepEqual(banco.usuarios.find((u) => u.id === 'paris').stock_tags, ['sp', 'ci'], 'as tags voltam como estavam')
 
-    // Administrador: abre e vê tudo, com os quatro campos e a Equipe travados.
+    // Administrador: abre e vê tudo, com os quatro campos travados.
     await t.clicar('tr[data-usuario="admin"] [data-celula="nome"]')
     assert.deepEqual(['grupos', 'equipes', 'tags', 'marketing'].map(valor), ['Administrador', 'Todas as equipes', 'Todas as tags', 'Todas as equipes'])
-    assert.ok([...j().querySelectorAll('[data-caixas], [data-campo="equipe"]')].every((b) => b.disabled))
+    assert.ok([...j().querySelectorAll('[data-caixas]')].every((b) => b.disabled))
+    assert.equal(j().querySelector('[data-campo="equipe"], [data-campo="duoke"]'), null, 'M-977')
     t.desmontar()
   }
 
-  // ═══════════════════════════════════════════════ (d2) a Equipe da pessoa: a lista do cadastro (M-923, 15/12/2026)
+  // ═══════════════════════════════════════════════ (d2) as equipes das contas: a lista do cadastro (M-923, M-965)
+  // M-977 (16/12/2026): a Equipe única da pessoa saiu da janela e do banco; ficam as das contas.
   {
     const abrir = async (id, mudar = () => {}) => {
       armazem.clear()
@@ -763,54 +766,25 @@ const celula = (linha, i) => linha[i]
       mudar(banco)
       const t = await montar('pages/cadastro-usuarios.vue', banco, { editar: id })
       const j = () => t.$('[data-usuario-editar]')
-      const campo = () => j().querySelector('[data-campo="equipe"]')
       const caixa = (code) => j().querySelector(`[data-caixas-menu="equipes"] [data-opcao="${code}"] input`)
       return {
-        t, j, banco, campo, caixa,
+        t, j, banco, caixa,
         // As caixinhas das equipes das contas: "[x] 101 Equipe 1", e o que o campo mostra fechado.
         caixas: () => [...j().querySelectorAll('[data-caixas-menu="equipes"] [data-opcao]')].map((l) => `${l.querySelector('input').checked ? '[x]' : '[ ]'} ${l.dataset.opcao} ${t.texto(l)}`),
         contas: () => t.texto(j().querySelector('[data-caixas="equipes"]')),
-        opcoes: () => [...campo().options].map(t.texto),
-        escolhida: () => t.texto(campo().selectedOptions[0]),
-        escolher: (nome) => t.digitar(campo(), [...campo().options].find((o) => t.texto(o) === nome).value),
         salvar: async () => { j().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true })); await esperar() },
         patch: () => t.calls.filter(([m]) => m === 'PATCH').at(-1)?.[2],
       }
     }
     const norte = { id: 104, numero: 4, nome: 'Vendas Norte' }
-    const tresMaisNorte = ['—', 'Equipe 1', 'Equipe 2', 'Equipe 3', 'Vendas Norte']
-    // Uma 4ª equipe aparece pelo Nome e vai pelo número.
-    let p = await abrir('londres', (b) => b.equipes.unshift(norte))
-    assert.deepEqual(p.opcoes(), tresMaisNorte, 'em A–Z, venha como vier')
-    assert.equal(p.escolhida(), 'Equipe 1')
-    await p.escolher('Vendas Norte')
+    let p = await abrir('londres')
+    assert.equal(p.j().querySelector('[data-campo="equipe"]'), null, 'sem a Equipe única')
     await p.salvar()
-    assert.equal(p.patch().commercial_team, 4)
-    assert.ok(!('sales_teams' in p.patch()), 'a Equipe não mexe nas equipes das contas')
-    assert.equal(p.j(), null)
-    p.t.desmontar()
-    // Renomeada: o nome novo, o mesmo número; e a Equipe 10 depois da Equipe 2.
-    p = await abrir('londres', (b) => { b.equipes[0].nome = 'Sul'; b.equipes.push({ id: 110, numero: 10, nome: 'Equipe 10' }) })
-    assert.deepEqual(p.opcoes(), ['—', 'Equipe 2', 'Equipe 3', 'Equipe 10', 'Sul'])
-    assert.equal(p.escolhida(), 'Sul')
-    await p.escolher('—')
-    await p.salvar()
-    assert.equal(p.patch().commercial_team, null)
-    p.t.desmontar()
-    // A lista não veio: a pessoa abre com as três de reserva; quem é da 4ª não fica com o campo em branco.
-    p = await abrir('londres', (b) => { b.equipes = null })
-    assert.deepEqual(p.opcoes(), ['—', 'Equipe 1', 'Equipe 2', 'Equipe 3'])
-    assert.equal(p.j().querySelector('[role="alert"]'), null, 'sem mensagem')
-    p.t.desmontar()
-    p = await abrir('londres', (b) => { b.equipes = null; b.usuarios[1].commercial_team = 4 })
-    assert.deepEqual(p.opcoes(), ['—', 'Equipe 1', 'Equipe 2', 'Equipe 3', 'Equipe 4'])
-    assert.equal(p.escolhida(), 'Equipe 4')
-    await p.salvar()
-    assert.equal(p.patch().commercial_team, 4, 'salvar outra coisa não tira a pessoa da equipe')
+    assert.ok(!('commercial_team' in p.patch()) && !('duoke' in p.patch()))
     p.t.desmontar()
     // Excluída com a janela aberta: a frase da tela, não a do servidor, e a janela continua.
     p = await abrir('londres', (b) => b.equipes.push(norte))
-    await p.escolher('Vendas Norte')
+    await p.t.clicar(p.caixa(104))
     p.banco.equipes.pop()
     await p.salvar()
     assert.equal(p.t.texto(p.j().querySelector('[role="alert"]')), 'Essa equipe não existe mais em Cadastros › Venda › Equipe.')
@@ -834,9 +808,8 @@ const celula = (linha, i) => linha[i]
     await p.t.clicar(p.caixa(104))
     await p.t.clicar(p.caixa(103))
     assert.equal(p.contas(), 'Equipe 3, Vendas Norte')
-    assert.equal(p.escolhida(), 'Equipe 2', 'marcar caixinha não muda a Equipe da pessoa')
     await p.salvar()
-    assert.deepEqual([p.patch().sales_teams, p.patch().commercial_team], [[103, 104], 2])
+    assert.deepEqual(p.patch().sales_teams, [103, 104])
     p.t.desmontar()
     // Todas = os códigos de todas, e não a lista vazia (que é outra coisa).
     p = await abrir('israel', mundo)
@@ -883,12 +856,11 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(p.patch().sales_teams, [101, 104])
     p.t.desmontar()
 
-    // ── M-945: administrador com equipe e contas marcadas (como estava no cadastro): tudo desligado;
-    // o Salvar limpa a Equipe e não manda as das contas.
-    p = await abrir('admin', (b) => { mundo(b); Object.assign(b.usuarios[0], { commercial_team: 1, sales_teams: [101, 104] }) })
-    assert.deepEqual([p.campo().disabled, p.escolhida(), p.contas()], [true, '—', 'Todas as equipes'])
+    // ── M-945: administrador com contas marcadas (como estava no cadastro): tudo desligado; o Salvar
+    // não manda as das contas.
+    p = await abrir('admin', (b) => { mundo(b); Object.assign(b.usuarios[0], { sales_teams: [101, 104] }) })
+    assert.equal(p.contas(), 'Todas as equipes')
     await p.salvar()
-    assert.equal(p.patch().commercial_team, null)
     assert.ok(!('sales_teams' in p.patch()), 'as de administrador nunca vão')
     assert.equal(p.j(), null, 'o servidor aceitou')
     p.t.desmontar()

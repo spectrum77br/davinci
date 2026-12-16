@@ -248,7 +248,6 @@ async def test_mesma_equipe_comercial_preserva_contas_individuais(
     lojas = await _seed_lojas(db, owner)
     await db.execute(update(StoreInfo).values(commercial_team=1))
     user = await _seed_user(db, role=UserRole.USER, sales_teams=[101])
-    user.commercial_team = 1
     await db.commit()
     auth_as(user)
     for filtro in (None, 101):
@@ -262,12 +261,7 @@ async def test_mesma_equipe_comercial_preserva_contas_individuais(
         assert {row["store_id"] for row in body["itens"]} == {lojas["ml"]["store_id"]}
     response = await client.get("/api/faturamento", params={"team": 102})
     assert response.status_code == 403
-    # Alterar apenas a equipe organizacional do usuário não muda o acesso.
-    user.commercial_team = 2
-    await db.commit()
-    response = await client.get("/api/faturamento", params={"team": 101})
-    assert response.status_code == 200, response.text
-    assert {row["store_id"] for row in response.json()["itens"]} == {lojas["ml"]["store_id"]}
+    # A Equipe única da pessoa (a "organizacional") saiu na M-977: o acesso é só o das contas.
 
 
 # ── Filtro "Equipe" pelas equipes de vendas (30/10/2026) ────────────────────

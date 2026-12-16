@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, text
+from sqlalchemy import Boolean, DateTime, Enum, Index, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -78,7 +78,7 @@ class User(Base, TimestampMixin):
     upseller: Mapped[str | None] = mapped_column(String(255), nullable=True)
     bling_login: Mapped[str | None] = mapped_column(String(255), nullable=True)
     adspower: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    duoke: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # O Duoke saiu em 16/12/2026 (M-977, migration 0676): ninguém lia.
     # Threema ID (8 caracteres) da pessoa, usado para enviar mensagens.
     threema: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
@@ -105,14 +105,9 @@ class User(Base, TimestampMixin):
     # individual existente; o vínculo vive em StoreInfo.sales_team.
     sales_teams: Mapped[list[int] | None] = mapped_column(JSONB, nullable=True)
 
-    # Organização comercial, independente dos códigos de acesso acima: o
-    # `numero` do cadastro de equipes (0659, M-921). `use_alter`: equipes
-    # também aponta para cá (criado_por), e a ordem das tabelas precisa disto.
-    commercial_team: Mapped[int | None] = mapped_column(
-        Integer,
-        ForeignKey("equipes.numero", ondelete="RESTRICT", use_alter=True),
-        nullable=True,
-    )
+    # A Equipe única da pessoa (`commercial_team`) saiu em 16/12/2026 (M-977, migration 0676): as
+    # Equipes do bloco Contas (`sales_teams`) fazem o papel dela, também na Cobrança das Tarefas.
+    # A Equipe da CONTA (`store_info.commercial_team`) continua.
 
     # Equipes de Marketing (multi). Lista de NOMES livres de equipe —
     # espelha sales_teams trocando ints por strings. Usuário não-admin

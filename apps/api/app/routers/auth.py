@@ -263,7 +263,6 @@ async def verify_otp(
             user.role = UserRole.ADMIN
             user.status = UserStatus.ACTIVE
             # Administrador vê todas as contas: não entra em equipe (M-945).
-            user.commercial_team = None
             user.sales_teams = None
         if user.status == UserStatus.SUSPENDED:
             await session.commit()

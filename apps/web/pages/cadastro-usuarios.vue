@@ -11,9 +11,9 @@
 //   Último login. Clicar na linha abre a janela da pessoa (components/UsuarioEditar.vue): os grupos,
 //   os dados, as contas, o estoque, o marketing e a senha numa janela só.
 //   M-952 (15/12/2026, Prévia 167): saíram da tabela (do Layout e do Excel junto) o E-mail, o Bling e
-//   o botão Editar, como em 09/12 saíram Papel, Duoke, Tuta e Equipe: continuam no banco, e Duoke,
-//   Tuta e Equipe também na janela da pessoa (M-965). O Threema é texto: troca na janela. O + Incluir
-//   pede só o Nome e a Senha (4 números).
+//   o botão Editar, como em 09/12 saíram Papel, Duoke, Tuta e Equipe: continuam no banco, e Tuta
+//   também na janela da pessoa (M-965). Duoke e Equipe saíram da janela e do banco (M-977, 16/12).
+//   O Threema é texto: troca na janela. O + Incluir pede o Nome e a Senha (letras e números).
 //   O que já existia e continua: o Aprovar de quem está pendente ao lado do Status e os avisos do
 //   Threema na janela do Desabilitar.
 // Endereços de antes: /users vem para cá e /users/<id> abre aqui a janela da pessoa (?editar=<id>).
@@ -258,8 +258,9 @@ function abrirPelaLinha(u: UserRow, e: Event) {
 }
 
 // ── + Incluir ─────────────────────────────────────────────────────────
-const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPower'], ['duoke', 'Duoke'], ['threema', 'Threema']] as const
-const rascunhoVazio = () => ({ name: '', password: '', tuta: '', upseller: '', adspower: '', duoke: '', threema: '' })
+// M-977 (16/12/2026): o Duoke saiu (da janela e do banco).
+const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPower'], ['threema', 'Threema']] as const
+const rascunhoVazio = () => ({ name: '', password: '', tuta: '', upseller: '', adspower: '', threema: '' })
 const CAMPO = 'mt-1 h-8 w-full rounded border border-input bg-background px-2 text-sm'
 const showNew = ref(false)
 const draft = ref(rascunhoVazio())

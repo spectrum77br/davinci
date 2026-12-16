@@ -25,8 +25,8 @@ sem mensagem e sem linha no Resumo. O robô grava o que fez, conta a conta, em
 Cobrança pelo Threema, sempre dividida por equipe (a Equipe da conta é a da coluna Equipe da
 aba Contas; conta arquivada ou excluída fica de fora):
 - "Equipe das contas": uma mensagem por equipe, para os usuários ATIVOS com Threema válido
-  da equipe (`users.commercial_team` = a Equipe da conta), só com as contas dela. A conta
-  sem Equipe não tem para quem ir: a linha dela vai ao sino dos administradores.
+  da equipe (as Equipes do bloco Contas da pessoa, `users.sales_teams`, M-977), só com as contas
+  dela. A conta sem Equipe não tem para quem ir: a linha dela vai ao sino dos administradores.
 - Um usuário escolhido: uma mensagem só, para ele, com todas as linhas.
 - Texto: "Tarefa: <texto>" e uma linha por equipe e plataforma ("Equipe 1 · Amazon: kia,
   vortan"; sem Equipe, "Equipe — · …"), com o Nome da equipe em Cadastros › Venda › Equipe

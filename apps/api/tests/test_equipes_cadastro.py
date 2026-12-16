@@ -55,16 +55,16 @@ async def _conta(db, dono: UUID, equipe: int | None, nome: str, plataforma="shop
     return loja.id
 
 
-async def _pessoa(db, make_user, nome, numero, codigos, **k) -> UUID:
+async def _pessoa(db, make_user, nome, codigos, **k) -> UUID:
+    """A pessoa com as Equipes do bloco Contas (`sales_teams`): a Equipe única saiu na M-977."""
     u = await make_user(**k)
-    u.name, u.commercial_team, u.sales_teams = nome, numero, codigos
+    u.name, u.sales_teams = nome, codigos
     await db.commit()
     return u.id
 
 
-async def _equipes_de(db, pessoa: UUID) -> tuple[int | None, list[int] | None]:
-    q = select(User.commercial_team, User.sales_teams).where(User.id == pessoa)
-    return tuple((await db.execute(q)).one())
+async def _equipes_de(db, pessoa: UUID) -> list[int] | None:
+    return await db.scalar(select(User.sales_teams).where(User.id == pessoa))
 
 
 async def _incluir(client, nome: str) -> dict:
@@ -149,15 +149,17 @@ async def test_a_tabela_traz_contas_ativas_e_pessoas(client, db, make_user, auth
     await _conta(db, adm, 102, "conta 2", plataforma="mercadolivre")
     await _conta(db, adm, 102, "arquivada", archived_at=func.now())
     await _conta(db, adm, None, "sem equipe")
-    await _pessoa(db, make_user, "Zeca Falso", 2, [102])
-    await _pessoa(db, make_user, "Ágata Falsa", 2, None)
-    await _pessoa(db, make_user, None, 2, [102], email="sem-nome@example.com")
-    await _pessoa(db, make_user, "Suspenso Falso", 2, [102], status=UserStatus.SUSPENDED)
-    await _pessoa(db, make_user, "Outro Adm", 2, [102], role=UserRole.ADMIN)
+    await _pessoa(db, make_user, "Zeca Falso", [102])
+    # M-977: a das várias equipes aparece em cada uma; a da Equipe única de antes, em nenhuma.
+    await _pessoa(db, make_user, "Ágata Falsa", [101, 102])
+    await _pessoa(db, make_user, "Só a Única", None)
+    await _pessoa(db, make_user, None, [102], email="sem-nome@example.com")
+    await _pessoa(db, make_user, "Suspenso Falso", [102], status=UserStatus.SUSPENDED)
+    await _pessoa(db, make_user, "Outro Adm", [102], role=UserRole.ADMIN)
     r = await client.get(f"{ROTA}/cadastro")
     assert r.status_code == 200, r.text
     um, dois, tres = r.json()
-    assert (um["contas"], um["usuarios"]) == ([], [])
+    assert (um["contas"], um["usuarios"]) == ([], ["Ágata Falsa"])
     assert (tres["id"], tres["contas"], tres["usuarios"]) == (103, [], [])
     assert (dois["id"], dois["numero"], dois["nome"]) == (102, 2, "Equipe 2")
     assert dois["contas"] == [
@@ -184,8 +186,8 @@ async def test_incluir_pula_codigo_que_alguem_ja_usa(client, db, make_user, auth
     await _admin(make_user, auth_as)
     assert (await _incluir(client, "A"))["id"] == 104
     # Só na pessoa: na conta o banco recusa código que não é equipe (M-921).
-    await _pessoa(db, make_user, "Solta Falsa", None, [105, 201])
-    await _pessoa(db, make_user, "Outra Falsa", None, [106])
+    await _pessoa(db, make_user, "Solta Falsa", [105, 201])
+    await _pessoa(db, make_user, "Outra Falsa", [106])
     assert (await _incluir(client, "B"))["id"] == 107
     # O número de uma excluída não volta.
     assert (await _excluir(client, 107)).json()["excluidos"] == ["107"]
@@ -466,11 +468,11 @@ async def test_tudo_da_equipe_vai_para_o_destino(client, db, make_user, auth_as)
     ativa = await _conta(db, adm, 101, "ativa")
     velha = await _conta(db, adm, 101, "velha", archived_at=func.now())
     outra = await _conta(db, adm, 103, "da tres")
-    solta = await _pessoa(db, make_user, "Ana Falsa", 1, [101, 201])
-    dupla = await _pessoa(db, make_user, "Beto Falso", 1, [101, 102])
-    so_ve = await _pessoa(db, make_user, "Caio Falso", 3, [101, 103])
-    suspenso = await _pessoa(db, make_user, "Davi Falso", 1, [101], status=UserStatus.SUSPENDED)
-    chefe = await _pessoa(db, make_user, "Eva Falsa", 1, [101], role=UserRole.ADMIN)
+    solta = await _pessoa(db, make_user, "Ana Falsa", [101, 201])
+    dupla = await _pessoa(db, make_user, "Beto Falso", [101, 102])
+    so_ve = await _pessoa(db, make_user, "Caio Falso", [101, 103])
+    suspenso = await _pessoa(db, make_user, "Davi Falso", [101], status=UserStatus.SUSPENDED)
+    chefe = await _pessoa(db, make_user, "Eva Falsa", [101], role=UserRole.ADMIN)
     integracao = Integration(
         user_id=adm, platform=IntegrationPlatform.SHOPEE, name="ativa", credentials=b"x"
     )
@@ -508,11 +510,11 @@ async def test_tudo_da_equipe_vai_para_o_destino(client, db, make_user, auth_as)
         velha: (102, 2),
         outra: (103, 3),
     }
-    assert await _equipes_de(db, solta) == (2, [102, 201])
-    assert await _equipes_de(db, dupla) == (2, [102])
-    assert await _equipes_de(db, so_ve) == (3, [102, 103])
-    assert await _equipes_de(db, suspenso) == (2, [102])
-    assert await _equipes_de(db, chefe) == (None, None)
+    assert await _equipes_de(db, solta) == [102, 201]
+    assert await _equipes_de(db, dupla) == [102]
+    assert await _equipes_de(db, so_ve) == [102, 103]
+    assert await _equipes_de(db, suspenso) == [102]
+    assert await _equipes_de(db, chefe) is None
     assert (
         await db.scalar(select(AtendimentoModelo.equipe).where(AtendimentoModelo.id == resposta))
     ) == 102
@@ -549,15 +551,15 @@ async def test_sem_destino_ninguem_passa_a_ver_todas_as_contas(client, db, make_
     equipes vazia abre TODAS as contas: o suspenso só com esta equipe guarda o código antigo, que
     não abre nenhuma."""
     await _admin(make_user, auth_as)
-    chefe = await _pessoa(db, make_user, "Eva Falsa", 3, [103], role=UserRole.ADMIN)
-    so_esta = await _pessoa(db, make_user, "Davi", 3, [103], status=UserStatus.SUSPENDED)
-    com_outra = await _pessoa(db, make_user, "Gil", 3, [102, 103], status=UserStatus.SUSPENDED)
+    chefe = await _pessoa(db, make_user, "Eva Falsa", [103], role=UserRole.ADMIN)
+    so_esta = await _pessoa(db, make_user, "Davi", [103], status=UserStatus.SUSPENDED)
+    com_outra = await _pessoa(db, make_user, "Gil", [102, 103], status=UserStatus.SUSPENDED)
     assert (await _janela(client, 103))["103"]["texto"] == "sem uso"
     assert (await _excluir(client, 103)).json()["excluidos"] == ["103"]
     db.expire_all()
-    assert await _equipes_de(db, chefe) == (None, None)
-    assert await _equipes_de(db, so_esta) == (None, [103])
-    assert await _equipes_de(db, com_outra) == (None, [102])
+    assert await _equipes_de(db, chefe) is None
+    assert await _equipes_de(db, so_esta) == [103]
+    assert await _equipes_de(db, com_outra) == [102]
 
 
 async def test_destino_que_o_banco_ainda_nao_aceita(client, db, make_user, auth_as):
@@ -569,7 +571,7 @@ async def test_destino_que_o_banco_ainda_nao_aceita(client, db, make_user, auth_
     )
     tem_trava = bool(await db.scalar(text(trava)))
     loja = await _conta(db, adm, 103, "um")
-    pessoa = await _pessoa(db, make_user, "Ana Falsa", 3, [103])
+    pessoa = await _pessoa(db, make_user, "Ana Falsa", [103])
     nova = (await _incluir(client, "Norte"))["id"]
     r = await _excluir(client, 103, para=nova)
     db.expire_all()
@@ -579,11 +581,11 @@ async def test_destino_que_o_banco_ainda_nao_aceita(client, db, make_user, auth_
         assert r.json()["recusados"][0]["motivo"] == (
             "A equipe Norte ainda não pode receber contas."
         )
-        assert (onde, await _equipes_de(db, pessoa)) == (103, (3, [103]))
+        assert (onde, await _equipes_de(db, pessoa)) == (103, [103])
         assert 103 in await _cadastradas(db)
     else:
         assert r.json()["mensagem"] == "1 conta e 1 usuário foram para Norte."
-        assert (onde, await _equipes_de(db, pessoa)) == (104, (4, [104]))
+        assert (onde, await _equipes_de(db, pessoa)) == (104, [104])
 
 
 def test_o_historico_tem_o_nome_da_tela_da_tabela_e_das_acoes():

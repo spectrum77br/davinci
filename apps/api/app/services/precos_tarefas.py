@@ -8,7 +8,8 @@
 - Equipe da conta: a MESMA régua da coluna Equipe da aba Contas
   (`routers/pricing._equipes_das_contas`, reaproveitada por import tardio como em
   services/pricing/conferencia.py), escrita como o número da equipe: 1/2/3 (a equipe de
-  vendas 101/102/103) — o mesmo número do `users.commercial_team` e do rótulo "1 / 2".
+  vendas 101/102/103) — o mesmo número do rótulo "1 / 2". A pessoa recebe a parte das Equipes do
+  bloco Contas da janela dela (`users.sales_teams`, M-977: `usuarios_por_equipe`).
 - Validação de criar e editar (M-218 item 3): `aplicar`, que levanta `TarefaInvalidaError` com
   a frase curta que a rota devolve em 422.
 - Resumo: quem vê cada linha (`equipes_que_ve`: a equipe GRAVADA na linha contra
@@ -469,12 +470,16 @@ async def usuarios_com_threema(session: AsyncSession) -> list[User]:
 
 def usuarios_por_equipe(usuarios: Sequence[User]) -> dict[int, list[User]]:
     """Quem recebe a parte de cada equipe no tipo "equipe" (M-220): os usuários com Threema
-    (`usuarios_com_threema`) por `users.commercial_team` (1/2/3, o mesmo número da Equipe da
-    conta), em ordem numérica e, dentro da equipe, A–Z. Usuário sem equipe não recebe."""
+    (`usuarios_com_threema`) pelas Equipes do bloco Contas da janela deles (`users.sales_teams`,
+    101/102/103 → o número 1/2/3 da Equipe da conta, pelo cadastro de equipes: quem chama lê o
+    cadastro antes), em ordem numérica e, dentro da equipe, A–Z. Desde a M-977 (16/12/2026), no
+    lugar da Equipe única que saiu: quem tem várias equipes recebe a parte de cada uma; sem equipe
+    (ou só com código solto, 201 ou 10001, que não é equipe) não recebe."""
     por_equipe: dict[int, list[User]] = {}
     for u in usuarios:
-        if u.commercial_team is not None:
-            por_equipe.setdefault(u.commercial_team, []).append(u)
+        numeros = {numero_da_equipe(c) for c in u.sales_teams or ()} - {None}
+        for n in numeros:
+            por_equipe.setdefault(n, []).append(u)
     return {
         n: sorted(lista, key=lambda u: (nome_do_usuario(u) or "").lower())
         for n, lista in sorted(por_equipe.items())

@@ -22,6 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.models import Base
+from tests.colunas_antes_da_0676 import colunas_de_antes
 
 _RAIZ = Path(__file__).resolve().parent.parent
 S = Base.metadata.schema
@@ -98,14 +99,16 @@ async def _limpar(db) -> None:
 
 @pytest.fixture
 async def do_model(db):
-    """As travas do model; deixa o banco como era ANTES da 0659 e, no fim, como é no model."""
-    travas = await _travas(db)
-    await _rodar(db, "downgrade")
-    yield travas
-    await db.rollback()
-    if not CHAVES.keys() <= (await _travas(db)).keys():
-        await _limpar(db)
-        await _rodar(db, "upgrade")
+    """As travas do model; deixa o banco como era ANTES da 0659 e, no fim, como é no model. A
+    Equipe do usuário (e a chave dela), que saiu na 0676 (M-977), volta só durante o teste."""
+    async with colunas_de_antes(db):
+        travas = await _travas(db)
+        await _rodar(db, "downgrade")
+        yield travas
+        await db.rollback()
+        if not CHAVES.keys() <= (await _travas(db)).keys():
+            await _limpar(db)
+            await _rodar(db, "upgrade")
 
 
 def test_revisao_e_uma_ponta_so():
