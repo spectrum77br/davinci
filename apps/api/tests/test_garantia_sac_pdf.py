@@ -197,8 +197,9 @@ def test_emails_na_ordem_com_sentido_e_anexos():
     assert pdf.SEM_EMAILS not in texto
 
 
-def test_email_de_terceiro_leva_o_endereco_no_lugar_de_cliente():
-    """O recado ao técnico e a resposta dele não são conversa com o cliente."""
+def test_email_de_terceiro_sai_como_outro_sem_o_endereco():
+    """O recado ao técnico e a resposta dele não são conversa com o cliente, e o PDF pode ir para
+    fora: o endereço dele não sai nem no título, nem no texto, nem no nome do anexo (M-961)."""
     tecnico = {"terceiro": "tecnico@example.com"}
     texto = _corrido(
         _gerar(
@@ -206,13 +207,20 @@ def test_email_de_terceiro_leva_o_endereco_no_lugar_de_cliente():
                 _email("Faça o orçamento.", dia=10, enviado=True, **tecnico),
                 _email("A placa está oxidada.", dia=11, **tecnico),
                 _email("E o meu aparelho?", dia=12),
+                _email(
+                    "Fale com Tecnico@Example.com amanhã.",
+                    dia=13,
+                    enviado=True,
+                    anexos=["orçamento tecnico@example.com.pdf"],
+                ),
             ]
         )
     )
-    assert "· SAC → tecnico@example.com Faça o orçamento." in texto
-    assert "· tecnico@example.com → SAC A placa está oxidada." in texto
+    assert "· SAC → Outro Faça o orçamento." in texto
+    assert "· Outro → SAC A placa está oxidada." in texto
     assert "· Cliente → SAC E o meu aparelho?" in texto
-    assert texto.count("Cliente →") == 1 and "→ Cliente" not in texto
+    assert texto.count("Cliente →") == 1 and texto.count("→ Cliente") == 1
+    assert "tecnico@example" not in texto.lower()
 
 
 def test_texto_comprido_sai_inteiro_com_cabecalho_em_todas_as_paginas():

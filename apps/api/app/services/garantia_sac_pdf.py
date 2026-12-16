@@ -444,8 +444,8 @@ def _historico(
 
 def _email(e: Any, campos: dict, data_defeito: str, limpar: Callable[[str | None], str]) -> str:
     rotulo = "Anexos"
-    # O técnico ou um recado interno: o endereço no lugar de "Cliente".
-    quem = e.terceiro or "Cliente"
+    # O técnico ou um recado interno: só "Outro", porque o PDF pode ir para fora (M-961).
+    quem = "Outro" if e.terceiro else "Cliente"
     sentido = f"SAC → {quem}" if e.direcao == ENVIADO else f"{quem} → SAC"
     if e.formulario:
         # Nunca o corpo cru: é ele que tem o CPF e o endereço.
