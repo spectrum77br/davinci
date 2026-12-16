@@ -1,27 +1,25 @@
 <script setup lang="ts">
-// Cadastros › Usuários grupos, a janela do grupo (08/12/2026): o nome, a descrição e as telas que
-// o grupo libera (Ver / Editar / Excluir por tela, com a cascata de sempre: excluir liga editar e
-// ver; editar liga ver). É a matriz que ficava na página de cada pessoa, agora uma por grupo.
-//   - grupo novo: "Copiar as telas de" preenche as caixinhas com o que uma pessoa abre hoje (dá
-//     para ajustar antes de salvar; a pessoa NÃO entra no grupo por isso);
-//   - grupo que já tem pessoas: antes de gravar a tela confere (PATCH ?so_conferir=true) e mostra o
-//     que cada pessoa ganha e perde; só grava depois do "Salvar assim";
-//   - 09/12/2026 (Marco: "dar a flexibilidade de telas e ver as colunas das tabelas, de uma forma
-//     simples de visualizar e ativar"): a lista abre só com as telas LIGADAS do grupo ("Todas"
-//     mostra as outras, e a busca acha pelo nome); a tela que tem tabela ganha o botão "Colunas",
-//     que abre as colunas dela em etiquetas (clicar liga ou desliga) e a caixa do Layout. O que
-//     fica gravado e como vale para a pessoa: apps/api/app/services/acesso_colunas.py. A coluna
-//     "Linha" (tudo · nada) saiu: marcar Excluir liga os três e desmarcar Ver desliga os três;
-//   - as duas telas do e-mail (`foraDosGrupos`) não aparecem: quem liga é Atendimento › E-mail ›
-//     Administração, por pessoa. As telas que o servidor conhece e esta lista não mostra ficam como
-//     estão (a matriz inteira volta para o servidor).
+// Cadastros › Usuários › Grupos, a janela do grupo. M-964 (Prévia 167, 16/12/2026): a lista comprida de telas virou
+// uma ÁRVORE na ordem do menu, com Ver | Editar | Excluir em cada aba e em cada subaba (lib/acessoGrupos: ARVORE).
+//   - a caixinha da aba marca e desmarca a mesma coluna em todas as subabas; com só algumas marcadas, o traço. A
+//     cascata é a de sempre: Excluir liga Editar e Ver; Editar liga Ver; tirar o Ver tira os três;
+//   - a setinha abre e fecha; a aba sem nada marcado começa fechada; a busca abre o que achar;
+//   - a subaba só do administrador mostra "—" e "só administrador" e fica fora da conta da aba;
+//   - o que se grava são as chaves de sempre. As que não têm linha aqui (anuncios, reembolso, garantias_cpf…) vão
+//     e voltam como vieram, e quem salva sem mexer não manda nada para o servidor;
+//   - Colunas das tabelas (09/12/2026): o que o grupo vê de cada tabela, na linha da subaba. O que fica gravado e
+//     como vale para a pessoa: apps/api/app/services/acesso_colunas.py;
+//   - grupo novo: "Copiar as telas de" preenche as caixinhas com o que uma pessoa abre hoje (ela NÃO entra no grupo);
+//   - grupo que já tem pessoas: antes de gravar a tela confere (PATCH ?so_conferir=true) e mostra o que cada uma
+//     ganha e perde; só grava depois do "Salvar assim".
+// A descrição do grupo saiu da tela; a gravada fica como está.
 import { computed, reactive, ref } from 'vue'
 import { ChevronDown, ChevronRight, Loader2, Lock, Save, Search, X } from 'lucide-vue-next'
-import { RESOURCE_GROUPS, RESOURCE_LABELS } from '~/composables/useCan'
+import { RESOURCE_LABELS } from '~/composables/useCan'
 import {
-  ACOES, TITULO_DA_ACAO, colunasDesligadas, colunasParaGravar, comCascata, comColuna, contagemDasColunas, dicaDoLayout, erroDaApi,
-  escolhaDaTabela, legendaDoLayout, resumoDaTabela, resumoDasMudancas, telasLigadas,
-  type Acao, type ColunasDoGrupo, type Grupo, type Matriz, type MudancaDaPessoa, type TabelaDoGrupo,
+  ACOES, ARVORE, TITULO_DA_ACAO, aoMarcar, caixinhasDe, colunasParaGravar, comColuna, contagemDasColunas, dicaDoLayout, erroDaApi,
+  escolhaDaTabela, legendaDoLayout, marcaDa, nomesPelaArvore, notaDa, resumoDaTabela, resumoDasMudancas,
+  type Acao, type ColunasDoGrupo, type Grupo, type Linha, type Matriz, type MudancaDaPessoa, type TabelaDoGrupo,
 } from '~/lib/acessoGrupos'
 import { passaBusca } from '~/lib/importacaoFiltros'
 
@@ -38,10 +36,11 @@ const emit = defineEmits<{ (e: 'fechar'): void, (e: 'salvo'): void }>()
 const { api } = useApi()
 
 const nome = ref(props.grupo?.nome ?? '')
-const descricao = ref(props.grupo?.descricao ?? '')
+const usuarios = computed(() => (props.grupo?.pessoas ?? []).map((p) => p.nome).sort((a, b) => a.localeCompare(b, 'pt-BR')).join(', '))
+
+// TODAS as telas de grupo do servidor, também as que a árvore não mostra: nenhuma se perde ao gravar.
 const vazia = () => ({ view: false, edit: false, delete: false })
 function matrizDe(origem: Record<string, any> | null | undefined): Matriz {
-  // As telas de grupo do servidor, mais as que a origem já traz (nenhuma se perde ao gravar).
   const m: Matriz = {}
   for (const t of props.telas) {
     const p = origem?.[t]
@@ -53,57 +52,55 @@ const matriz = reactive<Matriz>(matrizDe(props.grupo?.permissoes))
 const original = JSON.stringify(matriz)
 const telasMudaram = computed(() => JSON.stringify(matriz) !== original)
 
-// Só as telas que o servidor aceita em grupo, nas seções do menu de sempre.
-const dentro = computed(() => new Set(props.telas))
-const secoes = computed(() => RESOURCE_GROUPS
-  .map((g) => ({ label: g.label, telas: g.resources.filter((r) => dentro.value.has(r)) }))
-  .filter((g) => g.telas.length))
-const mostradas = computed(() => secoes.value.flatMap((g) => g.telas))
-const ligadas = computed(() => telasLigadas(matriz, mostradas.value))
-
-// ── O que a lista mostra: só as ligadas (o começo, no grupo que já tem telas) ou todas; e a busca.
-// A tela desligada agora não some na hora (`fixas`: as que estavam à vista ao escolher "Ligadas").
-const modo = ref<'ligadas' | 'todas'>(props.grupo && ligadas.value ? 'ligadas' : 'todas')
-const buscaTela = ref('')
-const fixas = ref(new Set(mostradas.value.filter((t) => matriz[t]?.view)))
-function mostrar(qual: 'ligadas' | 'todas') {
-  modo.value = qual
-  fixas.value = new Set(mostradas.value.filter((t) => matriz[t]?.view))
+// ── A árvore à vista ──────────────────────────────────────────────────
+/** Começam abertas: a aba com alguma subaba marcada e, dentro dela, a fileira com só uma parte marcada (e a de
+ *  Usuários, que não tem caixinha e guarda o Histórico). */
+function abertasNoComeco(): Set<string> {
+  const ids = new Set<string>()
+  for (const aba of ARVORE.flatMap((s) => s.abas)) {
+    if (aba.dentro && marcaDa(matriz, aba, 'view') !== 'nao') ids.add(aba.id)
+    for (const sub of aba.dentro ?? []) {
+      if (sub.dentro && (sub.soAdmin || ACOES.some((a) => marcaDa(matriz, sub, a) === 'parte'))) ids.add(sub.id)
+    }
+  }
+  return ids
 }
-const aVista = (t: string) =>
-  (modo.value === 'todas' || !!matriz[t]?.view || fixas.value.has(t)) && passaBusca([RESOURCE_LABELS[t as keyof typeof RESOURCE_LABELS] ?? t], buscaTela.value)
-const secoesNaTela = computed(() => secoes.value
-  .map((g) => ({ label: g.label, telas: g.telas.filter(aVista) }))
-  .filter((g) => g.telas.length))
-const telasNaTela = computed(() => secoesNaTela.value.flatMap((g) => g.telas))
+const abertas = ref(abertasNoComeco())
+const buscaTela = ref('')
+const buscando = computed(() => !!buscaTela.value.trim())
+const estaAberta = (l: Linha) => buscando.value || abertas.value.has(l.id)
+function abrirOuFechar(l: Linha) {
+  if (!abertas.value.delete(l.id)) abertas.value.add(l.id)
+}
+// A busca olha o caminho inteiro: achar a aba traz as subabas dela, achar a subaba traz a aba.
+const achou = (l: Linha): boolean => passaBusca([l.id], buscaTela.value) || (l.dentro ?? []).some(achou)
+type LinhaNaTela = { l: Linha, nivel: number, tab?: TabelaDoGrupo }
+function aVista(linhas: readonly Linha[], nivel = 0): LinhaNaTela[] {
+  return linhas.filter(achou).flatMap((l) => [{ l, nivel, tab: props.tabelas?.find((t) => t.chave === l.tabela) }, ...(l.dentro && estaAberta(l) ? aVista(l.dentro, nivel + 1) : [])])
+}
+const secoesNaTela = computed(() => ARVORE.map((s) => ({ secao: s.secao, linhas: aVista(s.abas) })).filter((s) => s.linhas.length))
 
-function marcar(tela: string, acao: Acao, ligar: boolean) {
-  matriz[tela] = comCascata(matriz[tela], acao, ligar)
-  if (!matriz[tela].view) abertas.value = abertas.value.filter((t) => t !== tela)
+function marcar(l: Linha, acao: Acao, ligar: boolean) {
+  Object.assign(matriz, aoMarcar(matriz, l, acao, ligar))
   conferido.value = null
 }
-// "todas · nenhuma" do cabeçalho: as telas que estão à vista na lista.
-function coluna(acao: Acao, ligar: boolean) {
-  for (const t of telasNaTela.value) marcar(t, acao, ligar)
-}
+// O texto de sempre da permissão (o que cada caixinha faz) fica na dica do mouse.
+const dica = (l: Linha) => (l.chave ? RESOURCE_LABELS[l.chave] : undefined)
+const NOMES = nomesPelaArvore(RESOURCE_LABELS)
 
 // ── As colunas das tabelas (09/12/2026) ───────────────────────────────
 // `colunas`: a escolha do grupo por tabela (só o que foge do padrão vai para o servidor).
 const colunas = reactive<ColunasDoGrupo>(JSON.parse(JSON.stringify(props.grupo?.colunas ?? {})))
-const tabelasDaTela = computed(() => {
-  const m = new Map<string, TabelaDoGrupo[]>()
-  for (const t of props.tabelas ?? []) m.set(t.tela, [...(m.get(t.tela) ?? []), t])
-  return m
-})
 const paraGravar = computed(() => colunasParaGravar(colunas, props.tabelas ?? [], matriz))
 const colunasOriginais = JSON.stringify(colunasParaGravar(props.grupo?.colunas ?? {}, props.tabelas ?? [], props.grupo?.permissoes ?? {}))
 const colunasMudaram = computed(() => JSON.stringify(paraGravar.value) !== colunasOriginais)
-const desligadas = computed(() => colunasDesligadas(colunas, props.tabelas ?? [], matriz))
-// As telas com o quadro das colunas aberto (vários de uma vez).
-const abertas = ref<string[]>([])
-function abrirColunas(tela: string) {
-  abertas.value = abertas.value.includes(tela) ? abertas.value.filter((t) => t !== tela) : [...abertas.value, tela]
+// As tabelas com o quadro das colunas aberto (várias de uma vez); sem o Ver da tela, o quadro não aparece.
+const quadros = ref(new Set<string>())
+function abrirColunas(t: TabelaDoGrupo) {
+  if (!quadros.value.delete(t.chave)) quadros.value.add(t.chave)
 }
+const abreATela = (t: TabelaDoGrupo) => !!matriz[t.tela]?.view
+const quadroAberto = (t: TabelaDoGrupo) => quadros.value.has(t.chave) && abreATela(t)
 const escolha = (t: TabelaDoGrupo) => escolhaDaTabela(colunas, t.chave)
 const ligada = (t: TabelaDoGrupo, chave: string) => !escolha(t).ocultas.includes(chave)
 function ligarColuna(t: TabelaDoGrupo, chave: string, ligar: boolean) {
@@ -116,15 +113,12 @@ function marcarTodas(t: TabelaDoGrupo, sim: boolean) {
 function comLayout(t: TabelaDoGrupo, sim: boolean) {
   colunas[t.chave] = { ocultas: escolha(t).ocultas, sem_layout: !sim }
 }
-const resumoDasTabelas = (tela: string) => (tabelasDaTela.value.get(tela) ?? []).map((t) => resumoDaTabela(t, escolha(t))).join(' · ')
-const temFechado = (tela: string) => (tabelasDaTela.value.get(tela) ?? []).some((t) => !!paraGravar.value[t.chave])
 
 // Grupo novo: as caixinhas como o que a pessoa escolhida abre hoje.
 const copiarDe = ref('')
 function copiar() {
-  const pessoa = props.pessoas.find((p) => p.id === copiarDe.value)
-  Object.assign(matriz, matrizDe(pessoa?.permissions))
-  mostrar(pessoa && ligadas.value ? 'ligadas' : 'todas')
+  Object.assign(matriz, matrizDe(props.pessoas.find((p) => p.id === copiarDe.value)?.permissions))
+  abertas.value = abertasNoComeco()
 }
 
 // O que muda para as pessoas do grupo (só aparece quando alguma muda): a tela pede o "Salvar assim".
@@ -134,24 +128,31 @@ const erro = ref<string | null>(null)
 async function salvar() {
   if (salvando.value) return
   erro.value = null
-  if (!nome.value.trim()) { erro.value = 'Dê um nome ao grupo.'; return }
+  const novoNome = nome.value.trim()
+  if (!novoNome) { erro.value = 'Dê um nome ao grupo.'; return }
+  // Só vai o que mudou: o nome, as telas (com as colunas, que as seguem) ou só as colunas.
+  const telas = { permissoes: { ...matriz }, colunas: paraGravar.value }
+  const corpo = props.grupo
+    ? {
+        ...(novoNome !== props.grupo.nome ? { nome: novoNome } : {}),
+        ...(telasMudaram.value ? telas : colunasMudaram.value ? { colunas: telas.colunas } : {}),
+      }
+    : { nome: novoNome, ...telas }
+  if (!Object.keys(corpo).length) { emit('fechar'); return }
   salvando.value = true
   try {
-    const corpo = { nome: nome.value, descricao: descricao.value, permissoes: { ...matriz }, colunas: paraGravar.value }
     if (!props.grupo) {
       await api('/api/acesso/grupos', { method: 'POST', body: corpo })
     } else {
       const url = `/api/acesso/grupos/${props.grupo.id}`
       if (telasMudaram.value && props.grupo.pessoas.length && !conferido.value) {
-        const r = await api<{ mudancas: MudancaDaPessoa[] }>(url, { method: 'PATCH', query: { so_conferir: true }, body: { permissoes: corpo.permissoes } })
+        const r = await api<{ mudancas: MudancaDaPessoa[] }>(url, { method: 'PATCH', query: { so_conferir: true }, body: { permissoes: telas.permissoes } })
         if (r.mudancas.length) {
           conferido.value = r.mudancas // mostra e espera o "Salvar assim"
           return
         }
       }
-      // Só vai o que mudou: as telas (com as colunas, que as seguem), só as colunas, ou só o nome.
-      const soNome = { nome: corpo.nome, descricao: corpo.descricao }
-      await api(url, { method: 'PATCH', body: telasMudaram.value ? corpo : colunasMudaram.value ? { ...soNome, colunas: corpo.colunas } : soNome })
+      await api(url, { method: 'PATCH', body: corpo })
     }
     emit('salvo')
     emit('fechar')
@@ -165,11 +166,12 @@ function fechar() {
   if (!salvando.value) emit('fechar')
 }
 const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm'
+const RECUO = ['pl-2', 'pl-7', 'pl-12']
 </script>
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+    class="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-black/40 p-4"
     role="dialog"
     aria-modal="true"
     :aria-label="grupo ? `Editar o grupo ${grupo.nome}` : 'Novo grupo'"
@@ -180,9 +182,7 @@ const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm
       <div class="flex items-start justify-between gap-3 border-b px-5 py-4">
         <div class="min-w-0">
           <h2 class="truncate font-semibold">{{ grupo ? grupo.nome : 'Novo grupo' }}</h2>
-          <p class="text-xs text-muted-foreground" data-grupo-resumo>
-            {{ ligadas }} {{ ligadas === 1 ? 'tela ligada' : 'telas ligadas' }}<template v-if="desligadas"> · {{ desligadas }} {{ desligadas === 1 ? 'coluna desligada' : 'colunas desligadas' }}</template><template v-if="grupo"> · {{ grupo.pessoas.length }} {{ grupo.pessoas.length === 1 ? 'pessoa' : 'pessoas' }}</template>
-          </p>
+          <p v-if="grupo" class="text-xs text-muted-foreground" data-grupo-usuarios>{{ usuarios || 'Nenhum usuário' }}</p>
         </div>
         <button type="button" class="rounded p-1 hover:bg-muted" aria-label="Fechar" @click="fechar"><X class="size-4" /></button>
       </div>
@@ -190,43 +190,16 @@ const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label class="text-xs">Nome *<input v-model="nome" type="text" maxlength="60" autocomplete="off" placeholder="ex.: Vendas" :class="CAMPO" data-campo="nome" /></label>
-          <label class="text-xs">Descrição<input v-model="descricao" type="text" maxlength="200" autocomplete="off" placeholder="para que serve o grupo" :class="CAMPO" data-campo="descricao" /></label>
+          <label v-if="!grupo && pessoas.length" class="text-xs" title="Preenche as caixinhas com o que a pessoa abre hoje; ela não entra no grupo por isso.">Copiar as telas de
+            <select v-model="copiarDe" :class="CAMPO" data-campo="copiar" @change="copiar">
+              <option value="">— começar em branco —</option>
+              <option v-for="p in pessoas" :key="p.id" :value="p.id">{{ p.nome }}</option>
+            </select>
+          </label>
         </div>
-        <label v-if="!grupo && pessoas.length" class="block text-xs sm:w-1/2">Copiar as telas de
-          <select v-model="copiarDe" :class="CAMPO" data-campo="copiar" @change="copiar">
-            <option value="">— começar em branco —</option>
-            <option v-for="p in pessoas" :key="p.id" :value="p.id">{{ p.nome }}</option>
-          </select>
-          <span class="mt-1 block text-[11px] text-muted-foreground">Preenche as caixinhas com o que a pessoa abre hoje; ela não entra no grupo por isso.</span>
-        </label>
-        <p v-if="grupo?.pessoas.length" class="text-xs text-muted-foreground" data-grupo-pessoas>
-          No grupo: {{ grupo.pessoas.map((p) => p.nome).join(', ') }}. Quem entra e quem sai: Cadastros › Usuários, clique na pessoa.
-        </p>
-
-        <!-- O que a lista mostra: as ligadas (o começo) ou todas, e a busca pelo nome da tela. -->
-        <div class="flex flex-wrap items-center gap-2" data-grupo-filtro>
-          <div class="inline-flex overflow-hidden rounded border border-input text-xs" role="group" aria-label="Telas à vista">
-            <button
-              type="button"
-              class="h-7 px-2.5"
-              :class="modo === 'ligadas' ? 'bg-primary text-primary-foreground' : 'bg-background hover:bg-muted'"
-              :aria-pressed="modo === 'ligadas'"
-              data-modo="ligadas"
-              @click="mostrar('ligadas')"
-            >Ligadas ({{ ligadas }})</button>
-            <button
-              type="button"
-              class="h-7 border-l border-input px-2.5"
-              :class="modo === 'todas' ? 'bg-primary text-primary-foreground' : 'bg-background hover:bg-muted'"
-              :aria-pressed="modo === 'todas'"
-              data-modo="todas"
-              @click="mostrar('todas')"
-            >Todas ({{ mostradas.length }})</button>
-          </div>
-          <div class="relative min-w-[180px] max-w-xs flex-1">
-            <Search class="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input v-model="buscaTela" type="text" autocomplete="off" placeholder="buscar tela..." aria-label="Buscar tela" class="h-7 w-full rounded border border-input bg-background py-0 pl-7 pr-2 text-sm" data-campo="busca-tela" />
-          </div>
+        <div class="relative max-w-xs">
+          <Search class="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input v-model="buscaTela" type="text" autocomplete="off" placeholder="buscar tela..." aria-label="Buscar tela" class="h-7 w-full rounded border border-input bg-background py-0 pl-7 pr-2 text-sm" data-campo="busca-tela" />
         </div>
 
         <div class="overflow-x-auto rounded border-[0.75px]">
@@ -234,60 +207,70 @@ const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm
             <thead>
               <tr>
                 <th class="px-2 py-[5px] text-left">Tela</th>
-                <th v-for="a in ACOES" :key="a" class="w-24 px-2 py-[5px] text-center">
-                  {{ TITULO_DA_ACAO[a] }}
-                  <span class="block text-[10px] font-normal">
-                    <button type="button" class="underline" :data-coluna-todas="a" @click="coluna(a, true)">todas</button>
-                    ·
-                    <button type="button" class="underline" :data-coluna-nenhuma="a" @click="coluna(a, false)">nenhuma</button>
-                  </span>
-                </th>
+                <th v-for="a in ACOES" :key="a" class="w-12 px-1 py-[5px] text-center sm:w-16">{{ TITULO_DA_ACAO[a] }}</th>
                 <th class="w-44 px-2 py-[5px] text-left">Colunas das tabelas</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!secoesNaTela.length">
-                <td :colspan="ACOES.length + 2" class="px-2 py-4 text-center text-xs text-muted-foreground" data-grupo-vazio>
-                  {{ buscaTela.trim() ? 'Nenhuma tela com esse nome.' : 'Nenhuma tela ligada: escolha "Todas" para ligar.' }}
-                </td>
+                <td :colspan="ACOES.length + 2" class="px-2 py-4 text-center text-xs text-muted-foreground" data-grupo-vazio>Nenhuma tela com esse nome.</td>
               </tr>
-              <template v-for="g in secoesNaTela" :key="g.label">
+              <template v-for="s in secoesNaTela" :key="s.secao">
                 <tr>
-                  <td :colspan="ACOES.length + 2" class="bg-muted/40 px-2 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{{ g.label }}</td>
+                  <td :colspan="ACOES.length + 2" class="bg-muted/40 px-2 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground" data-secao>{{ s.secao }}</td>
                 </tr>
-                <template v-for="t in g.telas" :key="t">
-                  <tr :data-tela="t">
-                    <td class="px-2 py-1 text-left">{{ RESOURCE_LABELS[t] }}</td>
-                    <td v-for="a in ACOES" :key="a" class="px-2 py-1 text-center">
-                      <input
-                        type="checkbox"
-                        class="size-4 accent-primary"
-                        :checked="matriz[t]?.[a]"
-                        :aria-label="`${TITULO_DA_ACAO[a]}: ${RESOURCE_LABELS[t]}`"
-                        @change="marcar(t, a, ($event.target as HTMLInputElement).checked)"
-                      />
+                <template v-for="{ l, nivel, tab } in s.linhas" :key="l.id">
+                  <tr class="h-[30px]" :data-linha="l.id" :data-nivel="nivel">
+                    <td class="min-w-40 py-0 pr-2 text-left sm:whitespace-nowrap" :class="[RECUO[nivel], nivel ? '' : 'font-semibold']" :title="dica(l)">
+                      <div class="flex flex-wrap items-center gap-x-2" :class="l.dentro ? '' : 'pl-[18px]'">
+                        <button
+                          v-if="l.dentro"
+                          type="button"
+                          class="inline-flex items-center gap-1 text-left hover:underline"
+                          :aria-expanded="estaAberta(l)"
+                          :disabled="buscando"
+                          data-acao="abrir-linha"
+                          @click="abrirOuFechar(l)"
+                        >
+                          <ChevronDown v-if="estaAberta(l)" class="size-3.5 shrink-0" /><ChevronRight v-else class="size-3.5 shrink-0" />{{ l.nome }}
+                        </button>
+                        <span v-else>{{ l.nome }}</span>
+                        <span v-if="notaDa(matriz, l)" class="text-[11px] font-normal text-muted-foreground" data-nota>{{ notaDa(matriz, l) }}</span>
+                      </div>
                     </td>
-                    <td class="px-2 py-1 text-left text-[11px]">
+                    <td v-for="a in ACOES" :key="a" class="px-1 py-0 text-center" :data-acao-da-linha="a">
+                      <input
+                        v-if="caixinhasDe(l, a).length"
+                        type="checkbox"
+                        class="size-4 accent-primary align-middle"
+                        :checked="marcaDa(matriz, l, a) === 'sim'"
+                        :indeterminate.prop="marcaDa(matriz, l, a) === 'parte'"
+                        :aria-label="`${TITULO_DA_ACAO[a]}: ${l.id}`"
+                        @change="marcar(l, a, ($event.target as HTMLInputElement).checked)"
+                      />
+                      <span v-else class="text-muted-foreground">—</span>
+                    </td>
+                    <td class="px-2 py-0 text-left text-[11px]">
                       <button
-                        v-if="tabelasDaTela.has(t)"
+                        v-if="tab"
                         type="button"
                         class="inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5"
-                        :class="temFechado(t) ? 'border-primary text-primary' : 'border-input hover:bg-muted'"
-                        :disabled="!matriz[t]?.view"
-                        :aria-expanded="abertas.includes(t)"
-                        :title="matriz[t]?.view ? 'Escolher as colunas que o grupo vê nesta tela' : 'Ligue o Ver para escolher as colunas'"
-                        :data-colunas-de="t"
-                        @click="abrirColunas(t)"
+                        :class="paraGravar[tab.chave] ? 'border-primary text-primary' : 'border-input hover:bg-muted'"
+                        :disabled="!abreATela(tab)"
+                        :aria-expanded="quadroAberto(tab)"
+                        :title="abreATela(tab) ? 'Escolher as colunas que o grupo vê nesta tela' : 'Ligue o Ver para escolher as colunas'"
+                        :data-colunas-de="tab.chave"
+                        @click="abrirColunas(tab)"
                       >
-                        <ChevronDown v-if="abertas.includes(t)" class="size-3 shrink-0" /><ChevronRight v-else class="size-3 shrink-0" />
-                        <span class="truncate">{{ matriz[t]?.view ? resumoDasTabelas(t) : 'Colunas' }}</span>
+                        <ChevronDown v-if="quadroAberto(tab)" class="size-3 shrink-0" /><ChevronRight v-else class="size-3 shrink-0" />
+                        <span class="truncate">{{ abreATela(tab) ? resumoDaTabela(tab, escolha(tab)) : 'Colunas' }}</span>
                       </button>
                     </td>
                   </tr>
-                  <tr v-if="abertas.includes(t) && matriz[t]?.view" :data-colunas-quadro="t">
-                    <td :colspan="ACOES.length + 2" class="space-y-2 bg-muted/20 px-3 py-2 text-left">
+                  <tr v-if="tab && quadroAberto(tab)" :data-colunas-quadro="tab.chave">
+                    <td :colspan="ACOES.length + 2" class="bg-muted/20 px-3 py-2 text-left">
                       <!-- As caixinhas no desenho do menu Layout das tabelas (pedido do Marco, 09/12/2026). -->
-                      <div v-for="tab in tabelasDaTela.get(t)" :key="tab.chave" class="rounded-md border bg-background p-2" :data-tabela="tab.chave">
+                      <div class="rounded-md border bg-background p-2" :data-tabela="tab.chave">
                         <div class="flex min-h-6 flex-wrap items-center gap-x-[6px] px-1 text-xs">
                           <span class="mr-1 font-semibold">{{ tab.nome }}</span>
                           <button type="button" class="text-primary hover:underline" data-acao="colunas-marcar-todas" @click="marcarTodas(tab, true)">Marcar todas</button>
@@ -332,18 +315,16 @@ const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm
             </tbody>
           </table>
         </div>
-        <p class="text-[11px] text-muted-foreground">
-          Ver abre a tela; Editar e Excluir liberam mexer nela (marcar Excluir liga os três; desmarcar Ver desliga os três). Em Colunas, marque as que o grupo vê, como no Layout: a desmarcada some da tabela para quem está só neste grupo (quem está em outro grupo que a mostra continua vendo), e as com cadeado o servidor nem envia. As caixas de e-mail de cada pessoa seguem em Atendimento › E-mail › Administração.
-        </p>
+      </div>
 
-        <div v-if="conferido" class="space-y-1 rounded border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs" role="status" data-grupo-conferido>
-          <p class="font-semibold">Com estas telas, {{ conferido.length === 1 ? '1 pessoa do grupo muda' : `${conferido.length} pessoas do grupo mudam` }}:</p>
-          <p v-for="m in conferido" :key="m.id" :data-muda="m.id">
-            <span class="font-medium">{{ m.nome }}</span>
-            <template v-if="m.ganha.length"> — passa a ter: {{ resumoDasMudancas(m.ganha, RESOURCE_LABELS) }}</template>
-            <template v-if="m.perde.length"> — <span class="text-destructive">deixa de ter: {{ resumoDasMudancas(m.perde, RESOURCE_LABELS) }}</span></template>
-          </p>
-        </div>
+      <!-- Fora da parte que rola: a árvore é comprida, e a conferência tem de ficar à vista ao clicar em Salvar. -->
+      <div v-if="conferido" class="max-h-[30vh] shrink-0 space-y-1 overflow-y-auto border-t border-amber-500/50 bg-amber-500/10 px-5 py-2 text-xs" role="status" data-grupo-conferido>
+        <p class="font-semibold">Com estas telas, {{ conferido.length === 1 ? '1 pessoa do grupo muda' : `${conferido.length} pessoas do grupo mudam` }}:</p>
+        <p v-for="m in conferido" :key="m.id" :data-muda="m.id">
+          <span class="font-medium">{{ m.nome }}</span>
+          <template v-if="m.ganha.length"> — passa a ter: {{ resumoDasMudancas(m.ganha, NOMES) }}</template>
+          <template v-if="m.perde.length"> — <span class="text-destructive">deixa de ter: {{ resumoDasMudancas(m.perde, NOMES) }}</span></template>
+        </p>
       </div>
 
       <div class="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
