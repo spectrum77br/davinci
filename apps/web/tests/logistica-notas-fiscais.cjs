@@ -153,11 +153,9 @@ function montarMenu(user, rota = '/') {
     const m = montarMenu(u)
     const itens = m.visibleSections.value.flatMap((s) => s.items)
     assert.ok(!itens.some((i) => i.to === '/notas-fiscais'), 'Notas fiscais não é mais item do menu')
-    // 15/12/2026 (Eduardo): a Logística e Devoluções também saíram; as telas abrem pelo endereço.
-    for (const rota of ['/logistica', '/devolucoes']) assert.ok(!itens.some((i) => i.to === rota), `${rota} fora do menu`)
+    // 15/12/2026 (Eduardo): a Logística e Devoluções também saíram; M-960 (16/12/2026): voltaram só para o administrador.
+    for (const rota of ['/logistica', '/devolucoes']) assert.equal(itens.some((i) => i.to === rota), u === ADMIN, rota)
   }
-  const posVenda = montarMenu(SO_NOTAS).visibleSections.value.find((s) => s.label === 'Pós-venda')
-  assert.deepEqual(posVenda.items.map((i) => i.label), ['Chamados'])
   for (const rota of ['/logistica', '/notas-fiscais', '/devolucoes']) {
     const m = montarMenu(SO_NOTAS, rota)
     assert.deepEqual(m.visibleSections.value.flatMap((s) => s.items).filter((i) => m.isActive(i)), [], `${rota}: nenhum item marcado`)

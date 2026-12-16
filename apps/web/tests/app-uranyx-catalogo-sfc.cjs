@@ -371,10 +371,10 @@ function menuPara(user, rota = '/') {
   const item = todas(liberado).find((i) => i.to === '/app-uranyx/catalogo')
   assert.ok(item, 'admin liberado vê o App Uranyx')
   assert.equal(item.label, 'App Uranyx')
-  assert.equal(item.adminOnly, true)
-  assert.equal(item.appUranyxOnly, true)
   assert.ok(liberado.isActive(item), 'o item fica aceso em qualquer aba do módulo')
-  assert.ok(!todas(menuPara(ADMIN)).some((i) => i.to.startsWith('/app-uranyx')), 'admin fora da lista não vê')
+  // M-960 (16/12/2026): o item fica em Retirar, para todo administrador; quem abre a página continua a lista.
+  assert.ok(todas(menuPara(ADMIN)).some((i) => i.to === '/app-uranyx/catalogo'), 'o item é de todo administrador')
+  assert.match(fs.readFileSync(path.resolve(__dirname, '../middleware/app-uranyx.ts'), 'utf8'), /if \(u\.app_uranyx !== true\) return navigateTo\('\/403'\)/)
   assert.ok(!todas(menuPara({ id: 'u', role: 'user', status: 'active', permissions: {}, app_uranyx: true })).some((i) => i.to.startsWith('/app-uranyx')), 'não-admin não vê nem com a chave')
 }
 

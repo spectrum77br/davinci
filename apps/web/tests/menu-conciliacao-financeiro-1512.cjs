@@ -1,5 +1,6 @@
 // 15/12/2026 (Eduardo): Devoluções e Logística saem do menu (as telas ficam, pelo endereço) e a
 // Conciliação muda de Operação para Financeiro, com a mesma permissão.
+// M-960 (16/12/2026): as duas voltaram só para o administrador, em Retirar (tests/menu-ordem-m960.cjs).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -47,16 +48,15 @@ const DEVOL = { id: 'd', role: 'user', status: 'active', permissions: ve('devolu
 
 {
   const g = grupos(ADMIN)
-  assert.deepEqual(g['Pós-venda'], ['Chamados', 'Atendimento', 'App Uranyx'])
   assert.deepEqual(g.Financeiro, ['Valuation', 'Contas', 'Conciliação'])
-  assert.deepEqual(g['Operação'], ['Estoque', 'Pedidos', 'Marketing', 'Vendas'])
+  assert.deepEqual(g['Operação'], ['Estoque', 'Marketing', 'Vendas', 'Pedidos', 'Atendimento', 'Chamados'])
 }
 // A permissão é a de antes: quem tem Conciliação ou só a Margem vê o item, em Financeiro; os outros não.
 for (const u of [CONC, MARGEM]) assert.deepEqual(grupos(u).Financeiro, ['Conciliação'], u.id)
 assert.equal(grupos(DEVOL).Financeiro, undefined, 'sem a permissão, sem o item (e sem o grupo vazio)')
 for (const u of [ADMIN, CONC, MARGEM, DEVOL]) {
   const itens = menu(u).visibleSections.value.flatMap((s) => s.items)
-  for (const rota of ['/devolucoes', '/logistica', '/notas-fiscais']) assert.ok(!itens.some((i) => [i.to, ...(i.match ?? [])].includes(rota)), `${u.id}: ${rota} fora do menu`)
+  for (const rota of ['/devolucoes', '/logistica', '/notas-fiscais']) if (u !== ADMIN) assert.ok(!itens.some((i) => [i.to, ...(i.match ?? [])].includes(rota)), `${u.id}: ${rota} fora do menu`)
   assert.ok(itens.filter((i) => i.to === '/conciliacao').length <= 1, 'um item só')
 }
 {

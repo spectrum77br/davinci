@@ -62,13 +62,11 @@ assert.ok(pagina.template.content.includes(`v-if="detalhe.tipo !== 'pergunta'" c
 const sidebar = sfc('components/AppSidebar.vue')
 {
   const s = sidebar.scriptSetup.content
-  assert.match(s, /mudancasOnly\?: boolean/, 'flag no tipo Item')
-  assert.match(s, /\{ to: '\/mudancas', label: 'Mudanças', icon: GitPullRequest, mudancasOnly: true \}/, 'item no menu')
-  assert.match(s, /if \(it\.mudancasOnly && auth\.user\?\.mudancas !== true\) return false/, 'filtro do menu')
+  assert.match(s, /\{ to: '\/mudancas', label: 'Mudanças', icon: GitPullRequest \}/, 'item no menu')
   assert.match(s, /\bGitPullRequest\b[\s\S]*from 'lucide-vue-next'/, 'ícone importado')
-  const sistema = s.slice(s.indexOf("label: 'Sistema'"))
-  assert.ok(sistema.indexOf("'/mudancas'") > 0, 'na seção Sistema')
-  assert.ok(sistema.indexOf("'/mudancas'") < sistema.indexOf("label: 'Cadastros'"), 'antes de Cadastros')
+  // M-960 (16/12/2026): o item fica em Retirar, para todo administrador; a página continua só dos aprovadores.
+  assert.ok(s.slice(s.indexOf("label: 'Retirar'")).includes("'/mudancas'"), 'na seção Retirar')
+  assert.match(pagina.scriptSetup.content, /auth\.user\?\.mudancas !== true/, 'a regra da página')
 }
 assert.match(ler('stores/auth.ts'), /\n\s+mudancas\?: boolean\n/, 'AuthUser.mudancas')
 

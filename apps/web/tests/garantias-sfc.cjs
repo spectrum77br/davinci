@@ -761,9 +761,9 @@ const mesmoPy = (a, b, msg) => {
   const rotasDe = (u) => menuPara({ status: 'active', ...u }).flatMap((s) => s.items.map((i) => i.to))
   // M-738 item 4 (11/12/2026): o PÓS-VENDA › Garantia (/garantias) saiu do menu para todo mundo.
   for (const u of [ADMIN, CONSULTA, CADASTRA, REGISTRA, COMUM]) assert.ok(!rotasDe(u).includes('/garantias'), `${u.id} não vê mais Garantias no menu`)
-  const posVendaMenu = menuPara({ status: 'active', ...CONSULTA, atendimento: true }).find((s) => s.label === 'Pós-venda')
-  // (M-752, 11/12/2026: "Reembolso" saiu do menu; 15/12/2026: Devoluções e Logística também.)
-  assert.deepEqual(posVendaMenu.items.map((i) => i.to), ['/chamados', '/atendimento'])
+  const operacao = menuPara({ status: 'active', ...CONSULTA, atendimento: true }).find((s) => s.label === 'Operação')
+  // (M-752, 11/12/2026: "Reembolso" saiu do menu; 15/12/2026: Devoluções e Logística também. M-960: Pós-venda acabou.)
+  assert.deepEqual(operacao.items.map((i) => i.to), ['/pricing', '/atendimento', '/chamados'])
   assert.ok(!/to: '\/garantias'/.test(ler('../components/AppSidebar.vue')), 'nenhum item do menu aponta para /garantias')
   assert.ok(!fs.existsSync(path.resolve(__dirname, '../pages/garantias.vue')), 'a tela /garantias deixou de existir')
   assert.match(ler('../components/AppSidebar.vue'), /:title="compact \? it\.label : undefined"/, 'a dica do menu recolhido é o mesmo texto')

@@ -167,11 +167,11 @@ function menu(user, host) {
     assert.equal(await rodar(DOMINIO, ADMIN, '/controle-estoque', host), undefined)
     assert.equal(await rodar(ERP, ADMIN, '/erp-pedidos', host), '/controle-estoque', 'o portal não monta o ERP do admin')
     assert.deepEqual(moldura('/erp-pedidos', ADMIN, host).abertas.value, [])
-    assert.ok(!menu(ADMIN, host).includes('/controle-estoque'), '11/12/2026: sem o item no menu')
+    assert.ok(menu(ADMIN, host).includes('/controle-estoque'), 'M-960 (16/12/2026): o item voltou, só para ele, em Retirar')
   }
   for (const u of [ADMIN, ADMIN_FORA]) {
     assert.equal(await rodar(GLOBAL, u, '/controle-estoque'), undefined, 'admin abre o Controle de Estoque')
-    assert.ok(!menu(u, 'app.hadken.com').includes('/controle-estoque'), '11/12/2026: só pelo endereço')
+    assert.ok(menu(u, 'app.hadken.com').includes('/controle-estoque'), 'M-960: e pelo menu, em Retirar')
   }
   assert.equal(await rodar(ERP, ADMIN, '/erp-pedidos'), undefined)
   assert.equal(moldura('/erp-pedidos', ADMIN, 'app.hadken.com').completo.value, true, 'fora do portal, o completo')

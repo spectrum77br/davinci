@@ -1,12 +1,14 @@
 // Run from apps/web: node tests/menu-sem-produtos-controle-1112.cjs
 // 11/12/2026 (Eduardo, sobre Operação › Produtos e o Controle de Estoque: "porque em estoque já temos o que ela faz").
+// M-960 (16/12/2026): os dois itens voltaram, só para o administrador, na seção Retirar (tests/menu-ordem-m960.cjs);
+// quem não é administrador não vê nenhum dos dois. A navegação abaixo não mudou.
 // O que este teste trava, com o menu de verdade (AppSidebar.vue) e a navegação de verdade (os middlewares globais na
 // ordem do Nuxt, depois os da página, seguindo cada desvio até a tela onde a pessoa fica):
-//  · o administrador com o ERP completo (`erp: true`) não vê Produtos nem Controle de Estoque no menu, vê o Estoque;
-//    só o item saiu: /produtos abre SEM desvio (com a query dele) e /anuncios continua indo para
+//  · o administrador com o ERP completo (`erp: true`) tem o Estoque em Operação, e Produtos e Controle de Estoque só em
+//    Retirar; /produtos abre SEM desvio (com a query dele) e /anuncios continua indo para
 //    /produtos?aba=anuncios, porque há botões que só existem lá (Importar do Bling, Importar CSV, Atualizar,
 //    Vincular, Sincronizar, Organizar). Não existe desvio de /produtos nem de /anuncios para /erp-produtos;
-//  · quem não tem o ERP completo e vê Produtos: com o Estoque novo (israel, londres, marrocos) perde o item, sem ele (jinshi) fica; a página abre;
+//  · quem não é administrador e vê Produtos (israel, londres, marrocos) não tem o item; a página abre;
 //  · o operador de estoque continua caindo no Pedidos;
 //  · o administrador ainda abre /controle-estoque pelo endereço (sem desvio), e os desvios de antes não mudaram;
 //  · nenhum caminho anda em círculo, e a página, as permissões e a API de Produtos continuam.
@@ -60,7 +62,8 @@ function menu(user, host = APP, rota = '/') {
   const nomes = Object.keys(params)
   const r = new Function(...nomes, transpile(src, ts.ModuleKind.ESNext) + '\nreturn { visibleSections, isActive }')(...nomes.map((n) => params[n]))
   const itens = r.visibleSections.value.flatMap((s) => s.items)
-  return { rotas: itens.map((i) => i.to), rotulos: itens.map((i) => i.label), ativos: itens.filter((i) => r.isActive(i)).map((i) => i.label) }
+  const foraDeRetirar = r.visibleSections.value.filter((s) => s.label !== 'Retirar').flatMap((s) => s.items.map((i) => i.to))
+  return { foraDeRetirar, rotas: itens.map((i) => i.to), rotulos: itens.map((i) => i.label), ativos: itens.filter((i) => r.isActive(i)).map((i) => i.label) }
 }
 
 // ═══════════════════════════════════════════════ a navegação (middlewares globais + da página, desvio a desvio)
@@ -144,17 +147,16 @@ async function navegar(user, endereco, host = APP) {
 }
 
 ;(async () => {
-  // ── 1) o administrador com o ERP completo: sem Produtos e sem Controle de Estoque no menu; o Estoque no lugar
+  // ── 1) o administrador com o ERP completo: o Estoque em Operação; Produtos e Controle de Estoque só em Retirar
   {
     const m = menu(ADMIN_ERP)
-    assert.ok(!m.rotas.includes('/produtos') && !m.rotulos.includes('Produtos'), `sem Produtos: ${m.rotulos}`)
-    assert.ok(!m.rotas.includes('/controle-estoque') && !m.rotulos.includes('Controle de Estoque'), `sem Controle: ${m.rotulos}`)
-    assert.deepEqual(m.rotas.slice(0, 2), ['/erp-produtos', '/erp-pedidos'], 'Operação começa no Estoque e no Pedidos')
+    assert.equal(m.rotas[0], '/erp-produtos', 'Operação começa no Estoque')
+    for (const x of [m, menu(ADMIN_ERP, PORTAL)]) {
+      for (const r of ['/produtos', '/controle-estoque']) assert.ok(x.rotas.includes(r) && !x.foraDeRetirar.includes(r), `${r} só em Retirar: ${x.rotas}`)
+    }
     assert.deepEqual(menu(ADMIN_ERP, APP, '/erp-produtos').ativos, ['Estoque'])
-    const portal = menu(ADMIN_ERP, PORTAL)
-    assert.ok(!portal.rotas.includes('/produtos') && !portal.rotas.includes('/controle-estoque'), `portal: ${portal.rotas}`)
 
-    // Só o item saiu do menu. /produtos abre pelo endereço SEM desvio, com a query dele (os botões que só existem
+    // /produtos abre pelo endereço SEM desvio, com a query dele (os botões que só existem
     // lá continuam alcançáveis), como o Controle de Estoque para o administrador.
     for (const [endereco, query] of [
       ['/produtos', {}], ['/produtos/', {}], ['/produtos?dept=mala', { dept: 'mala' }],
@@ -173,9 +175,9 @@ async function navegar(user, endereco, host = APP) {
       assert.equal(r.passos.length, 2, `${endereco}: um desvio só, o de sempre (${r.passos.join(' → ')})`)
       assert.deepEqual(r.opcoes, { replace: true })
     }
-    // Aberta pelo endereço, a página não marca item nenhum do menu (nem o Estoque por engano).
-    assert.deepEqual(menu(ADMIN_ERP, APP, '/produtos').ativos, [])
-    assert.deepEqual(menu(ADMIN_ERP, APP, '/anuncios').ativos, [])
+    // Aberta, a página marca o item dela (nunca o Estoque por engano).
+    assert.deepEqual(menu(ADMIN_ERP, APP, '/produtos').ativos, ['Produtos'])
+    assert.deepEqual(menu(ADMIN_ERP, APP, '/anuncios').ativos, ['Produtos'])
     assert.equal((await navegar(ADMIN_ERP, '/erp-produtos')).fim, '/erp-produtos', 'o Estoque abre direto')
     assert.equal((await navegar(ADMIN_ERP, '/erp-pedidos')).fim, '/erp-pedidos')
     // Controle de Estoque: pelo endereço continua abrindo, sem desvio.
@@ -190,12 +192,11 @@ async function navegar(user, endereco, host = APP) {
     }
   }
 
-  // ── 2) o administrador fora do ERP: Produtos fica (item e página); o Controle só pelo endereço
+  // ── 2) o administrador fora do ERP: Produtos e o Controle também em Retirar
   {
     const m = menu(ADMIN_FORA)
-    assert.equal(m.rotas[0], '/produtos', 'Produtos continua o primeiro item')
     assert.ok(!m.rotas.includes('/erp-produtos'), 'sem o ERP, sem o Estoque')
-    assert.ok(!m.rotas.includes('/controle-estoque'), 'o Controle de Estoque saiu do menu de todos')
+    for (const r of ['/produtos', '/controle-estoque']) assert.ok(m.rotas.includes(r) && !m.foraDeRetirar.includes(r), r)
     assert.deepEqual(menu(ADMIN_FORA, APP, '/anuncios').ativos, ['Produtos'], 'o item fica marcado em /anuncios, como antes')
     assert.equal((await navegar(ADMIN_FORA, '/produtos?dept=mala')).fim, '/produtos')
     const anuncios = await navegar(ADMIN_FORA, '/anuncios?dept=celular')
@@ -206,15 +207,14 @@ async function navegar(user, endereco, host = APP) {
     assert.equal((await navegar(ADMIN_FORA, '/erp-pedidos')).fim, '/controle-estoque')
   }
 
-  // ── 3) quem vê Produtos sem o ERP completo. 11/12/2026 (Eduardo: "o marrocos ainda aparece produtos"): quem tem
-  // o Estoque novo (israel, londres, marrocos) perde o item Produtos; quem não tem nenhum Estoque (jinshi) fica com
-  // ele. A página continua abrindo pelo endereço para os dois.
+  // ── 3) quem vê Produtos sem ser administrador: sem o item, com ou sem o Estoque novo (M-960). A página continua
+  // abrindo pelo endereço para os dois.
   {
     const m = menu(ISRAEL)
     assert.ok(!m.rotas.includes('/produtos') && !m.rotulos.includes('Produtos'), `israel: sem Produtos (${m.rotulos})`)
     assert.ok(m.rotas.includes('/erp-produtos'), 'israel: com o Estoque')
   }
-  assert.ok(menu(JINSHI).rotas.includes('/produtos'), 'jinshi (sem Estoque): continua com Produtos')
+  assert.ok(!menu(JINSHI).rotas.includes('/produtos'), 'jinshi: sem o item, só o endereço')
   for (const u of [ISRAEL, JINSHI]) {
     const m = menu(u)
     assert.ok(!m.rotas.includes('/controle-estoque'), `${u.name}: sem Controle de Estoque`)
@@ -252,12 +252,6 @@ async function navegar(user, endereco, host = APP) {
   }
 
   // ── 5) o que fica: a página Produtos, a do Controle, as permissões e a API (nada apagado)
-  const sidebar = ler('../components/AppSidebar.vue')
-  assert.doesNotMatch(sidebar, /label: 'Controle de Estoque'/, 'o item saiu do menu')
-  assert.doesNotMatch(sidebar, /to: '\/controle-estoque'/)
-  assert.doesNotMatch(sidebar, /\bWarehouse\b/, 'o ícone dele não fica sobrando')
-  assert.match(sidebar, /\{ to: '\/produtos', label: 'Produtos', icon: Package, resource: 'produtos', match: \['\/produtos', '\/anuncios'\], foraDoErpCompleto: true \}/)
-  assert.match(sidebar, /if \(it\.foraDoErpCompleto && \(auth\.user\?\.erp === true \|\| soMovimentacao\.value\)\) return false/)
   for (const rel of ['../pages/produtos.vue', '../pages/controle-estoque.vue', '../components/ProdutosAnunciosPainel.vue']) {
     assert.ok(fs.existsSync(path.resolve(__dirname, rel)), `${rel} continua`)
   }
