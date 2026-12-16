@@ -1429,7 +1429,7 @@ async def test_historico_diz_quem_cadastrou_sem_guardar_a_digital(client, db, ma
     ]
 
 
-# ================================================================ a migration 0663
+# ================================================================ a migration 0666
 
 
 async def _desenho(db, schema: str) -> tuple[list[tuple], ...]:
@@ -1464,17 +1464,17 @@ async def _desenho(db, schema: str) -> tuple[list[tuple], ...]:
     return tuple([tuple(x) for x in achado.all()] for achado in (colunas, chaves, indices))
 
 
-async def test_migration_0663_igual_ao_modelo_e_desce(db):
+async def test_migration_0666_igual_ao_modelo_e_desce(db):
     spec = importlib.util.spec_from_file_location(
-        "migration_0663",
-        Path(__file__).resolve().parents[1] / "alembic/versions/0663_gerente_agentes.py",
+        "migration_0666",
+        Path(__file__).resolve().parents[1] / "alembic/versions/0666_gerente_agentes.py",
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.revision == "0663_gerente_agentes"
-    assert mod.down_revision == "0662_equipes_comissao"
+    assert mod.revision == "0666_gerente_agentes"
+    assert mod.down_revision == "0665_quem_fez_com_nome"
     modelo = Base.metadata.schema
-    r = f"{modelo}_m0663"
+    r = f"{modelo}_m0666"
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{r}"'))
     await db.execute(text(f'CREATE TABLE "{r}".users (id uuid PRIMARY KEY)'))

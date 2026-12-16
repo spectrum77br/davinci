@@ -13,8 +13,8 @@ que existe lê esta tabela e o código de antes não a usa.
 
 DOWNGRADE: apaga a tabela (as senhas deixam de valer; nada do negócio depende delas).
 
-Revision ID: 0663_gerente_agentes
-Revises: 0662_equipes_comissao
+Revision ID: 0666_gerente_agentes
+Revises: 0665_quem_fez_com_nome
 Create Date: 2026-12-14
 """
 
@@ -25,8 +25,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0663_gerente_agentes"
-down_revision: str | None = "0662_equipes_comissao"
+revision: str = "0666_gerente_agentes"
+down_revision: str | None = "0665_quem_fez_com_nome"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

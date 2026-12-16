@@ -30,6 +30,7 @@ from app.db import get_session, is_unique_violation
 from app.deps.auth import require_admin
 from app.models import GerenteAgente, User, UserStatus
 from app.services import gerente_api, gerente_porta
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/gerentes-openbot", tags=["gerentes-openbot"])
@@ -95,7 +96,7 @@ def _out(g: GerenteAgente, criador: User | None) -> GerenteOut:
         nome=g.nome,
         areas=list(g.areas),
         api_toda=g.api_toda,
-        criado_por=(criador.name or criador.email) if criador else None,
+        criado_por=nome_do_usuario(criador) if criador else None,
         created_at=g.created_at,
         last_used_at=g.last_used_at,
         revoked_at=g.revoked_at,

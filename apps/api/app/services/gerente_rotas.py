@@ -1097,6 +1097,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "massa",
         "Fixo ou Encerrar tira o caso dos lembretes da IA e ele pode perder prazo; a marca vale para todos os pedidos do caso.",
     ),
+    "POST /api/comissao/financeiro/lancar": (
+        "financeiro",
+        "Cria a conta a pagar da comissão de cada equipe e congela o mês; só com pedido do Eduardo, conferindo pendências, estorno e valor.",
+    ),
     "POST /api/companies": (
         "fiscal",
         "CNPJ, razão social e IE daqui saem nas notas, e o IP é o do navegador das contas; confira tudo e veja se a empresa já não existe.",
