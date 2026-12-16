@@ -255,10 +255,11 @@ def ve_redes(user: User) -> bool:
 
 
 def ve_zap(user: User) -> bool:
-    """Vê o Zap dos números das contas dele (`escopo`): admin, ou `atendimento_zap` Ver."""
+    """Vê o Zap de TODOS os números ligados à Meta (M-981, `escopo`): admin, ou `atendimento_zap`
+    Ver (com a Caixa)."""
     return _ve_na_caixa(user, "atendimento_zap")
 
 
 def responde_zap(user: User) -> bool:
-    """Responde o Zap dos números das contas dele: admin, ou `atendimento_zap` Ver e Editar."""
+    """Responde o Zap de todos os números (M-981): admin, ou `atendimento_zap` Ver e Editar."""
     return _responde_na_caixa(user, "atendimento_zap")

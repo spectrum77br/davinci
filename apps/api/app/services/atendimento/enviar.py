@@ -340,8 +340,8 @@ RECUSA_ZAP_FORA_DOS_TESTES = "zap_fora_dos_testes"
 RECUSA_FORA_DA_JANELA = "fora_da_janela"
 RECUSA_ZAP_LACO = "zap_laco"
 RECUSA_ZAP_TETO_DIA = "zap_teto_dia"
-# Responde o Zap o administrador e quem tem `atendimento_zap` Editar, só nos
-# números das contas dele (M-962; até 26/10/2026, só o administrador). A rota
+# Responde o Zap o administrador e quem tem `atendimento_zap` Editar, em todos os
+# números (M-981; M-962 só nos das contas dele; até 26/10/2026, só o administrador). A rota
 # já esconde a conversa de quem não vê o número (404); isto é o cinto no
 # caminho único, para qualquer outro caminho que chegue com uma pessoa.
 RECUSA_ZAP_SO_ADMIN = "zap_so_admin"
@@ -349,8 +349,8 @@ RECUSA_ZAP_SO_ADMIN = "zap_so_admin"
 
 async def _responde_o_zap(session: AsyncSession, user: User | None, conversa) -> bool:
     """Quem responde o Zap do número: o admin e, desde a M-962 (15/12/2026), quem tem
-    `atendimento_zap` Editar no grupo, só nos números das contas das Equipes dele. A régua
-    é a de `escopo.pode_o_zap`, a mesma da tela."""
+    `atendimento_zap` Editar no grupo, em todos os números (M-981). A régua é a de
+    `escopo.pode_o_zap`, a mesma da tela."""
     from app.services.atendimento import escopo
 
     return await escopo.pode_o_zap(session, user, conversa.canal_id)

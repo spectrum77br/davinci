@@ -8,8 +8,8 @@ Onda 3 (27/10/2026) com SÓ a rota da mídia; o cadastro, a saúde e o "pausar"
        documento (`services/atendimento/zap_midia.py`), para o `<img>`,
        `<audio>`, `<video>` e o link do balão. Autenticação pelo cookie (o
        `<img src>` funciona); quem vê a conversa (`_conversa_ou_404`, com a
-       régua do Zap da tela: desde a M-962, quem tem `atendimento_zap` e só
-       nos números das contas dele).
+       régua do Zap da tela: desde a M-981, quem tem `atendimento_zap` vê
+       todos os números).
        O `Content-Type` é o da NOSSA lista (pelo
        `mime_detectado`, a assinatura do arquivo — nunca o que o cliente
        declarou), com `X-Content-Type-Options: nosniff` e

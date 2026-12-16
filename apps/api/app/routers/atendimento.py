@@ -894,8 +894,8 @@ async def _conversa_visivel(
 
 
 # Zap do número: o ADMINISTRADOR vê todos; os outros, só os canais que o escopo
-# trouxe (`scope.canal_ids`: com `atendimento_zap`, os números das contas das
-# Equipes da pessoa, M-962) — a conversa, a linha da lista e da barra, o canal
+# trouxe (`scope.canal_ids`: com `atendimento_zap`, todos os números ligados à
+# Meta, M-981) — a conversa, a linha da lista e da barra, o canal
 # em "Lojas e modo". A conversa e o canal do Zap não têm loja
 # (`integration_id` NULL). Esta trava é a segunda chave. Quem é a pessoa vem do
 # próprio escopo (`email_user`, o usuário do pedido); escopo sem pessoa não vê.
@@ -906,7 +906,7 @@ def _ve_o_zap(scope: TeamScope) -> bool:
 
 def _zap_escondido(scope: TeamScope, obj: Any) -> bool:
     """A conversa (ou o canal) é do Zap do número e a pessoa não é admin nem tem o
-    número? PURA. Quem não é admin vê o Zap das contas dele (`scope.canal_ids`)."""
+    número? PURA. Quem não é admin vê o Zap dos canais do escopo (`scope.canal_ids`)."""
     if not (
         getattr(obj, "plataforma", None) == PLATAFORMA_WHATSAPP
         and getattr(obj, "canal", None) == CANAL_ZAP

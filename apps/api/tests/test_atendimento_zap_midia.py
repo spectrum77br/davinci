@@ -710,7 +710,7 @@ async def test_rota_vale_para_quem_ve_a_conversa_e_404_para_os_outros(
     r = await client.get(f"{URL}/zap/midia/{baixada.id}")
     assert r.status_code == 401
     # 09/11/2026, o Israel: o vendedor via o Zap e o áudio e a foto davam erro. Quem vê o número
-    # (M-962: `atendimento_zap` e o número de uma conta da Equipe dele) abre a mídia.
+    # (M-981: `atendimento_zap`, em todos os números) abre a mídia.
     vendedor = await make_user(permissions={**PODE_TUDO, **VE_ZAP}, role=UserRole.USER)
     ficha = StoreInfo(
         user_id=vendedor.id, platform="shopee", account_name="charlots", sales_team=101
@@ -722,11 +722,18 @@ async def test_rota_vale_para_quem_ve_a_conversa_e_404_para_os_outros(
     auth_as(vendedor)
     r = await client.get(f"{URL}/zap/midia/{baixada.id}")
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
-    # De outra equipe: 404 (o Zap nem existe para ela).
+    # De outra equipe, com a chave: abre também (M-981: o Zap liberado vale para todos os números).
     u = await make_user(permissions={**PODE_TUDO, **VE_ZAP}, role=UserRole.USER)
     u.sales_teams = [102]
     await db.commit()
     auth_as(u)
+    r = await client.get(f"{URL}/zap/midia/{baixada.id}")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    # Sem a chave do Zap: 404 (o Zap nem existe para ela).
+    sem = await make_user(permissions=dict(PODE_TUDO), role=UserRole.USER)
+    sem.sales_teams = [101]
+    await db.commit()
+    auth_as(sem)
     r = await client.get(f"{URL}/zap/midia/{baixada.id}")
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "midia_nao_encontrada"

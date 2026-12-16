@@ -11,8 +11,10 @@ lista por pessoa, `atendimento_lojas_pessoa`: a tabela fica, sem uso.
   • quem não é admin → só as contas das Equipes dele (`escopo_das_contas`). SEM equipe, nenhuma
     conta e nenhum número: aqui não vale o `resolve_team_scope`, em que vazio é irrestrito;
   • conta sem equipe, e canal ou integração sem conta no cadastro → só o admin;
-  • o ZAP: com `atendimento_zap` Ver, só os números das contas dele
-    (`zap_linhas.canais_das_contas`);
+  • o ZAP (M-981, 16/12/2026): com `atendimento_zap` Ver (e a Caixa), TODOS os números do Zap
+    ligados à Meta, sem olhar equipe, conta, Celular ou marca (`_canais_do_zap`); Editar responde
+    em todos. Quem não tem equipe também vê todos. Até a M-981, só os das contas dele
+    (`zap_linhas.canais_das_contas`, que fica para a 0673);
   • as REDES: com `atendimento_redes` Ver, os comentários ("rede:*" em `canal_ids`) e o Direct
     (`TeamScope.redes`);
   • o SITE (01/12/2026): com `atendimento_sites` Ver, o chat do carrinho ("site:*") e os
@@ -34,7 +36,14 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deps.team_scope import TeamScope, _chave_da_conta, _norm
-from app.models import AtendimentoCanal, Integration, StoreInfo, User, UserRole
+from app.models import (
+    AtendimentoCanal,
+    AtendimentoZapNumero,
+    Integration,
+    StoreInfo,
+    User,
+    UserRole,
+)
 from app.services.atendimento import acesso, canais_externos
 
 # As fichas que não são loja de venda (o CD, a venda presencial): nunca no Atendimento.
@@ -161,12 +170,28 @@ async def _canais_das_redes(session: AsyncSession) -> set[UUID]:
     )
 
 
+async def _canais_do_zap(session: AsyncSession) -> set[UUID]:
+    """TODOS os canais do Zap ("zap:<phone_number_id>") dos números ligados à Meta, a mesma base da
+    coluna WHATSAPP do resumo (`AtendimentoZapNumero.canal_id`). Sem filtro de conta nem de marca
+    (M-981, o dono: "quando o campo zap estiver liberado no cadastro do grupo do usuario, libere
+    todos os zap sem restrição"). O número sem Meta (sem canal) não tem conversa: fica de fora."""
+    return set(
+        (
+            await session.execute(
+                select(AtendimentoZapNumero.canal_id).where(
+                    AtendimentoZapNumero.canal_id.is_not(None)
+                )
+            )
+        ).scalars()
+    )
+
+
 async def pode_o_zap(
     session: AsyncSession, user: User | None, canal_id: UUID | None, *, responder: bool = True
 ) -> bool:
     """A pessoa responde (ou, com `responder=False`, vê) o Zap deste número? Admin sempre; os
-    outros, com `atendimento_zap` no grupo (Ver vê, Editar responde) e só nos números das contas
-    deles."""
+    outros, com `atendimento_zap` no grupo (Ver vê, Editar responde), em todos os números ligados
+    à Meta (M-981)."""
     if user is None:
         return False
     if user.role == UserRole.ADMIN:
@@ -176,9 +201,8 @@ async def pode_o_zap(
     return canal_id is not None and canal_id in (await _escopo(session, user)).canal_ids
 
 
-# Guardado por pedido (M-962): a mesma tela pergunta mais de uma vez, e os números do Zap leem o
-# Celular inteiro. Vale só na mesma transação (o commit ou o rollback jogam fora) e para as mesmas
-# Equipes e permissões da pessoa.
+# Guardado por pedido (M-962): a mesma tela pergunta mais de uma vez. Vale só na mesma transação
+# (o commit ou o rollback jogam fora) e para as mesmas Equipes e permissões da pessoa.
 _CHAVE_CACHE = "atendimento_escopo"
 
 
@@ -207,11 +231,10 @@ async def _escopo(session: AsyncSession, user: User) -> TeamScope:
 
 
 async def _montar(session: AsyncSession, user: User) -> TeamScope:
-    from app.services.atendimento import zap_linhas
-
     scope = await escopo_das_contas(session, user.sales_teams or (), email_user=user)
     if acesso.ve_zap(user):
-        scope.canal_ids |= await zap_linhas.canais_das_contas(session, scope)
+        # M-981: todos os números, também para quem não tem equipe (as contas continuam pela equipe).
+        scope.canal_ids |= await _canais_do_zap(session)
     if acesso.ve_redes(user):
         scope.redes = True
         scope.canal_ids |= await _canais_das_redes(session)

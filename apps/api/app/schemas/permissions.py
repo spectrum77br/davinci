@@ -142,8 +142,8 @@ Resource = Literal[
     # mesmo nome no useCan.ts.
     "atendimento_sites",
     # As subabas do Atendimento pelo grupo (Prévia 167: M-959 e M-962). Caixa e Métricas: `view` abre.
-    # Redes sociais: `view` = Direct e comentários. Zap: `view` = os números das contas das equipes
-    # da pessoa, `edit` = responde. Mesmos nomes no useCan.ts; nenhuma tira a pessoa do operador de
+    # Redes sociais: `view` = Direct e comentários. Zap: `view` = todos os números do Zap (M-981),
+    # `edit` = responde. Mesmos nomes no useCan.ts; nenhuma tira a pessoa do operador de
     # estoque (services/atendimento/acesso.py:SO_DE_ESTOQUE).
     "atendimento_caixa",
     "atendimento_metricas",
