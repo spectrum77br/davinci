@@ -144,7 +144,7 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
   assert.deepEqual(scripts.slice(0, 2), ['nivel.js', 'local-da-tela.js'], 'logo depois da cerca')
   function erp({ portao = true, ...estado }) {
     const pedidos = []
-    const win = { fetch: async (u, o) => { pedidos.push([String(u), o ? Object.fromEntries(new Headers(o.headers)) : null]) } }
+    const win = { fetch: async (u, o) => { pedidos.push([String(u), o ? Object.fromEntries(new Headers(o.headers)) : null, o?.headers]) } }
     const tela = { page: 'products', productsView: 'products', editingProduct: '', salesView: 'store', pvSubaba: null, ...estado }
     const nomes = Object.keys(tela)
     const todos = new Function('window', 'location', 'erpAtrasDoPortao', ...nomes, `${estatico('local-da-tela.js')}\nreturn LOCAIS_DO_ERP`)(
@@ -168,6 +168,16 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
     const e = erp({})
     await e.win.fetch('/api/logistica/status', { method: 'POST', headers: { 'X-DaVinci-Logistica-Plataformas': '1' } })
     assert.deepEqual(e.pedidos.pop()[1], { 'x-davinci-local': 'Estoque%20%E2%80%BA%20Produtos', 'x-davinci-logistica-plataformas': '1' }, 'os outros cabeçalhos ficam')
+    // O formato é o da tela: o objeto comum continua objeto comum, com os nomes como vieram (a cerca do nivel.js lê
+    // por eles); um Headers continua Headers, e os dela não são mexidos.
+    const daTela = { 'Idempotency-Key': 'k1' }
+    await e.win.fetch('/api/pedidos-venda/1/trocar-produto', { method: 'POST', headers: daTela })
+    assert.deepEqual(e.pedidos.pop()[2], { 'Idempotency-Key': 'k1', 'X-DaVinci-Local': 'Estoque%20%E2%80%BA%20Produtos' })
+    assert.deepEqual(daTela, { 'Idempotency-Key': 'k1' })
+    await e.win.fetch('/api/x', { headers: new Headers({ a: 'b' }) })
+    assert.deepEqual(e.pedidos.pop()[1], { a: 'b', 'x-davinci-local': 'Estoque%20%E2%80%BA%20Produtos' })
+    await e.win.fetch('/api/x')
+    assert.deepEqual(e.pedidos.pop()[2], { 'X-DaVinci-Local': 'Estoque%20%E2%80%BA%20Produtos' })
     // A lista e as abas de hoje do ERP.
     const abas = [...estatico('listings-tab.js').match(/const productViews=\[(.*?)\]\.sort/)[1].matchAll(/'([^']+)'\]/g)].map((m) => `Estoque › ${m[1]}`)
     const subabas = [...estatico('pedidos2.js').match(/const PV_SUBABAS=\[(.*?)\];/)[1].matchAll(/'([^']+)'\]/g)].map((m) => (m[1] === 'Pedidos' ? 'Pedidos' : `Pedidos › ${m[1]}`))

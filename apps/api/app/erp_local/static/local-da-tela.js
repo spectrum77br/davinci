@@ -25,8 +25,10 @@ const LOCAIS_DO_ERP=['Estoque',...new Set(Object.values(LOCAL_ESTOQUE).map(a=>`E
   try{
    const local=doDaVinci(url)?localDaTela():null;
    if(local){
-    const headers=new Headers(options?.headers||url?.headers);
-    headers.set('X-DaVinci-Local',encodeURIComponent(local));
+    // O cabeçalho entra sem trocar o formato dos que a tela mandou: objeto comum continua objeto comum.
+    const deles=options?.headers||url?.headers||{},valor=encodeURIComponent(local);
+    if(typeof deles.get!=='function'&&!Array.isArray(deles))return real(url,{...options,headers:{...deles,'X-DaVinci-Local':valor}});
+    const headers=new Headers(deles);headers.set('X-DaVinci-Local',valor);
     return real(url,{...options,headers});
    }
   }catch(_){/* o Histórico nunca atrapalha o pedido */}
