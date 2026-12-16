@@ -271,6 +271,40 @@ export function comColuna(tabela: TabelaDoGrupo, escolha: ColunasDaTabela, chave
   return { ocultas: tabela.colunas.map((c) => c.chave).filter((c) => fora.has(c)), sem_layout: escolha.sem_layout }
 }
 
+// 16/12/2026 (Eduardo: "precisa separar por layout, aí fica separado organizadamente"): no quadro das colunas, a
+// tabela que tem blocos no menu Layout da tela fica nos mesmos blocos, na mesma ordem. Hoje só a Pedidos
+// (apps/api/app/erp_local/static/pedidos2.js, PV_GRUPOS e pvColumns; o teste confere os nomes e as colunas).
+const BLOCOS_DO_LAYOUT: Record<string, [string, string[]][]> = {
+  pedidos: [
+    ['Pedido', ['data', 'cliente', 'cep', 'plataforma', 'conta', 'situacao', 'total']],
+    ['Estoque', ['produtos', 'sku', 'qtd', 'produtos_categoria']],
+    ['Logística', ['status', 'previsao_entrega']],
+    ['Envio', ['envio', 'corte', 'imprimir', 'etiqueta', 'tag_envio', 'video_envio', 'impressao']],
+    ['Devolução', ['video_devolucao', 'devolucao']],
+    ['Problemas', ['reembolso', 'chamado']],
+  ],
+}
+export type BlocoDeColunas = { nome: string, colunas: ColunaDaTabela[] }
+/** As colunas da tabela nos blocos do Layout; tabela sem blocos = um só, sem nome. Coluna que o servidor
+ *  mandar e nenhum bloco tiver fica em "Outras" (nunca some do quadro). */
+export function blocosDaTabela(tabela: TabelaDoGrupo): BlocoDeColunas[] {
+  const blocos = BLOCOS_DO_LAYOUT[tabela.chave]
+  if (!blocos) return [{ nome: '', colunas: tabela.colunas }]
+  const em = new Set(blocos.flatMap(([, chaves]) => chaves))
+  return [
+    ...blocos.map(([nome, chaves]) => ({ nome, colunas: tabela.colunas.filter((c) => chaves.includes(c.chave)) })),
+    { nome: 'Outras', colunas: tabela.colunas.filter((c) => !em.has(c.chave)) },
+  ].filter((b) => b.colunas.length)
+}
+/** A caixinha do bloco: marcada com todas à vista; com só algumas, o traço. */
+export function marcaDoBloco(bloco: BlocoDeColunas, escolha: ColunasDaTabela): Marca {
+  const fora = bloco.colunas.filter((c) => escolha.ocultas.includes(c.chave)).length
+  return !fora ? 'sim' : fora < bloco.colunas.length ? 'parte' : 'nao'
+}
+/** Liga ou desliga o bloco inteiro; os outros ficam como estão. */
+export const comBloco = (tabela: TabelaDoGrupo, escolha: ColunasDaTabela, bloco: BlocoDeColunas, ligar: boolean): ColunasDaTabela =>
+  bloco.colunas.reduce((e, c) => comColuna(tabela, e, c.chave, ligar), escolha)
+
 /** O que vai para o servidor: só as tabelas das telas que o grupo abre e só o que foge do padrão. */
 export function colunasParaGravar(colunas: ColunasDoGrupo, tabelas: readonly TabelaDoGrupo[], matriz: Record<string, Partial<Tela> | undefined>): ColunasDoGrupo {
   const saida: ColunasDoGrupo = {}

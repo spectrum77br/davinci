@@ -930,6 +930,25 @@ const celula = (linha, i) => linha[i]
     const ERP = '../api/app/erp_local/static'
     iguais('Estoque', ['Gerente', ...todos(entre(`${ERP}/listings-tab.js`, 'const productViews=', '.sort('), /,'([^']+)'\]/g)])
     iguais('Pedidos', todos(entre(`${ERP}/pedidos2.js`, 'const PV_SUBABAS=', ';'), /,'([^']+)'\]/g))
+    // 16/12/2026: os blocos das colunas de Pedidos são os do menu Layout da tela (PV_GRUPOS e pvColumns), na mesma ordem.
+    {
+      const pv = entre(`${ERP}/pedidos2.js`, 'const PV_GRUPOS=', '].map(([key,')
+      const nomes = Object.fromEntries([...pv.slice(0, pv.indexOf('.map(')).matchAll(/\['(\w+)','([^']+)'\]/g)].map((m) => [m[1], m[2]]))
+      const doLayout = [...pv.matchAll(/\['(\w+)','([^']+)',\d+,'[^']*','(\w+)'\]/g)].map((m) => [m[1], m[2], nomes[m[3]]])
+      const servidor = entre('../api/app/services/acesso_colunas.py', '_PEDIDOS = Tabela(', 'TABELAS:')
+      const tab = { chave: 'pedidos', colunas: [...servidor.matchAll(/Coluna\("(\w+)", "([^"]+)"/g)].map((m) => ({ chave: m[1], rotulo: m[2], servidor: false })) }
+      assert.equal(tab.colunas.length, 24)
+      const blocos = G.blocosDaTabela(tab)
+      assert.deepEqual(blocos.map((b) => b.nome), Object.values(nomes))
+      for (const b of blocos) assert.deepEqual(b.colunas.map((c) => c.chave), doLayout.filter((c) => c[2] === b.nome && tab.colunas.some((x) => x.chave === c[0])).map((c) => c[0]), b.nome)
+      assert.deepEqual(G.blocosDaTabela({ chave: 'pedidos', colunas: [{ chave: 'nova', rotulo: 'Nova' }] }).map((b) => b.nome), ['Outras'], 'coluna sem bloco não some')
+      assert.deepEqual(G.blocosDaTabela({ chave: 'contas', colunas: tab.colunas }).map((b) => [b.nome, b.colunas.length]), [['', 24]])
+      const nada = { ocultas: [], sem_layout: true }
+      const semEnvio = G.comBloco(tab, nada, blocos[3], false)
+      assert.deepEqual([semEnvio.ocultas, semEnvio.sem_layout], [blocos[3].colunas.map((c) => c.chave), true])
+      assert.deepEqual(blocos.map((b) => G.marcaDoBloco(b, G.comColuna(tab, semEnvio, 'cep', false))), ['parte', 'sim', 'sim', 'nao', 'sim', 'sim'])
+      assert.deepEqual(G.comBloco(tab, semEnvio, blocos[3], true).ocultas, [])
+    }
     iguais('Vendas', ['Gerente', 'Faturamento', 'Celular, Eletro, Mala'])
     iguais('Vendas › Celular, Eletro, Mala', [...todos(entre('pages/pricing/[tab].vue', 'const TABS:', '\n]'), /label: '([^']+)'/g)])
     iguais('Atendimento', [...todos(entre('pages/atendimento.vue', 'const ABAS:', '\n]'), /label: '([^']+)'/g), 'Redes sociais', 'Sites', 'Zap'])

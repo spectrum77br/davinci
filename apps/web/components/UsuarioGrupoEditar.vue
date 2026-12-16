@@ -20,9 +20,9 @@ import { computed, reactive, ref } from 'vue'
 import { ChevronDown, ChevronRight, Loader2, Lock, Save, Search, X } from 'lucide-vue-next'
 import { RESOURCE_LABELS } from '~/composables/useCan'
 import {
-  ACOES, ARVORE, TITULO_DA_ACAO, aoMarcar, caixinhasDe, colunasParaGravar, comColuna, contagemDasColunas, dicaDoLayout, erroDaApi,
-  escolhaDaTabela, legendaDoLayout, linhasDoQuadro, marcaDa, nomesPelaArvore, notaDa, resumoDaTabela, resumoDasMudancas, resumoDasSubabas,
-  type Acao, type ColunasDoGrupo, type Grupo, type Linha, type Matriz, type MudancaDaPessoa, type TabelaDoGrupo,
+  ACOES, ARVORE, TITULO_DA_ACAO, aoMarcar, blocosDaTabela, caixinhasDe, colunasParaGravar, comBloco, comColuna, contagemDasColunas, dicaDoLayout, erroDaApi,
+  escolhaDaTabela, legendaDoLayout, linhasDoQuadro, marcaDa, marcaDoBloco, nomesPelaArvore, notaDa, resumoDaTabela, resumoDasMudancas, resumoDasSubabas,
+  type Acao, type BlocoDeColunas, type ColunasDoGrupo, type Grupo, type Linha, type Matriz, type MudancaDaPessoa, type TabelaDoGrupo,
 } from '~/lib/acessoGrupos'
 import { passaBusca } from '~/lib/importacaoFiltros'
 
@@ -105,6 +105,10 @@ const escolha = (t: TabelaDoGrupo) => escolhaDaTabela(colunas, t.chave)
 const ligada = (t: TabelaDoGrupo, chave: string) => !escolha(t).ocultas.includes(chave)
 function ligarColuna(t: TabelaDoGrupo, chave: string, ligar: boolean) {
   colunas[t.chave] = comColuna(t, escolha(t), chave, ligar)
+}
+// O título do bloco (Pedido, Estoque, Logística…) marca e desmarca as colunas dele, como no Layout da tela.
+function ligarBloco(t: TabelaDoGrupo, b: BlocoDeColunas, ligar: boolean) {
+  colunas[t.chave] = comBloco(t, escolha(t), b, ligar)
 }
 // "Marcar todas" e "Limpar", como no menu Layout das tabelas.
 function marcarTodas(t: TabelaDoGrupo, sim: boolean) {
@@ -324,22 +328,37 @@ const BOTAO_AO_LADO = 'inline-flex max-w-full items-center gap-1 whitespace-nowr
                           <span class="ml-auto text-muted-foreground" data-tabela-resumo>{{ contagemDasColunas(tab, escolha(tab)) }} colunas à vista</span>
                         </div>
                         <div class="columns-2 gap-x-4 border-t pt-1 sm:columns-3 md:columns-4">
-                          <label
-                            v-for="c in tab.colunas"
-                            :key="c.chave"
-                            class="flex h-6 cursor-pointer break-inside-avoid items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
-                            :title="c.servidor ? 'Desmarcada, o servidor nem envia este dado.' : undefined"
-                          >
-                            <input
-                              type="checkbox"
-                              class="size-4 shrink-0 accent-primary"
-                              :checked="ligada(tab, c.chave)"
-                              :data-coluna="c.chave"
-                              @change="ligarColuna(tab, c.chave, ($event.target as HTMLInputElement).checked)"
-                            />
-                            <span class="truncate">{{ c.rotulo }}</span>
-                            <Lock v-if="c.servidor" class="size-3 shrink-0 text-muted-foreground" aria-label="o servidor corta" />
-                          </label>
+                          <!-- 16/12/2026: nos mesmos blocos do Layout da tela (lib/acessoGrupos, blocosDaTabela); tabela sem blocos, a lista corrida. -->
+                          <div v-for="b in blocosDaTabela(tab)" :key="b.nome" :class="b.nome ? 'break-inside-avoid pb-2' : 'contents'" :role="b.nome ? 'group' : undefined" :aria-label="b.nome || undefined" :data-bloco="b.nome || undefined">
+                            <label v-if="b.nome" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 text-xs font-semibold hover:bg-muted/50" :title="`Marcar ou desmarcar todas as colunas de ${b.nome}`">
+                              <input
+                                type="checkbox"
+                                class="size-4 shrink-0 accent-primary"
+                                :checked="marcaDoBloco(b, escolha(tab)) === 'sim'"
+                                :indeterminate.prop="marcaDoBloco(b, escolha(tab)) === 'parte'"
+                                data-bloco-todas
+                                @change="ligarBloco(tab, b, ($event.target as HTMLInputElement).checked)"
+                              />
+                              <span class="truncate">{{ b.nome }}</span>
+                            </label>
+                            <label
+                              v-for="c in b.colunas"
+                              :key="c.chave"
+                              class="flex h-6 cursor-pointer break-inside-avoid items-center gap-2 rounded px-1 text-xs hover:bg-muted/50"
+                              :class="b.nome && 'pl-7'"
+                              :title="c.servidor ? 'Desmarcada, o servidor nem envia este dado.' : undefined"
+                            >
+                              <input
+                                type="checkbox"
+                                class="size-4 shrink-0 accent-primary"
+                                :checked="ligada(tab, c.chave)"
+                                :data-coluna="c.chave"
+                                @change="ligarColuna(tab, c.chave, ($event.target as HTMLInputElement).checked)"
+                              />
+                              <span class="truncate">{{ c.rotulo }}</span>
+                              <Lock v-if="c.servidor" class="size-3 shrink-0 text-muted-foreground" aria-label="o servidor corta" />
+                            </label>
+                          </div>
                         </div>
                         <!-- Tabela de colunas paradas (sem o botão Layout na tela): não há Layout para tirar. -->
                         <label
