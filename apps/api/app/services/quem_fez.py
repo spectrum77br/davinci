@@ -7,7 +7,9 @@ aparece. Quem não tem nome aparece "—".
 - `nome_do_usuario(u)`: a pessoa (ou qualquer coisa com `.name`) → o nome, ou "—".
 - `nome_ou_traco(nome)`: o mesmo, quando a consulta já trouxe só o nome.
 - `nomes_por_chave` + `traduzir`: para o dado que chega do ERP com a CHAVE da pessoa no lugar do
-  nome (o X-ERP-Actor: o e-mail, o open_id "usuario:<uuid>" ou o id).
+  nome (o X-ERP-Actor: o e-mail, o open_id "usuario:<uuid>" ou o id). Quem foi EXCLUÍDO do
+  cadastro (M-976) continua com o nome, pela `usuarios_excluidos` (0678); quem está no cadastro
+  vale primeiro.
 """
 
 from __future__ import annotations
@@ -17,10 +19,11 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User
+from app.models.user import UsuarioExcluido
 
 SEM_NOME = "—"
 # O open_id de quem foi cadastrado sem e-mail (M-950).
@@ -66,6 +69,34 @@ async def nomes_por_chave(session: AsyncSession, quem: Iterable[str | None]) -> 
             select(User.id, email, open_id, User.name).where(
                 or_(email.in_(chaves), open_id.in_(chaves), User.id.in_(ids))
             )
+        )
+    ).all()
+    saida: dict[str, str] = {}
+    for uid, do_email, do_open_id, nome in linhas:
+        for chave in (str(uid), do_open_id, do_email):
+            if chave in chaves:
+                saida[chave] = nome_ou_traco(nome)
+    if faltam := chaves - saida.keys():
+        for chave, nome in (await _dos_excluidos(session, faltam)).items():
+            saida.setdefault(chave, nome)
+    return saida
+
+
+async def _dos_excluidos(session: AsyncSession, chaves: set[str]) -> dict[str, str]:
+    """{chave: nome} de quem foi excluído do cadastro (o mais recente vence). Antes da 0678: {}."""
+    t = UsuarioExcluido.__table__
+    tabela = f'"{t.schema}"."{t.name}"' if t.schema else f'"{t.name}"'
+    if await session.scalar(text("SELECT to_regclass(:t)"), {"t": tabela}) is None:
+        return {}
+    ids = [i for i in map(_uuid, chaves) if i is not None]
+    x = UsuarioExcluido
+    email = func.lower(func.btrim(x.email))
+    open_id = func.lower(x.open_id)
+    linhas = (
+        await session.execute(
+            select(x.id, email, open_id, x.nome)
+            .where(or_(email.in_(chaves), open_id.in_(chaves), x.id.in_(ids)))
+            .order_by(x.excluido_em, x.id)
         )
     ).all()
     saida: dict[str, str] = {}

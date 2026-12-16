@@ -789,6 +789,8 @@ _CLEANUP_TABLES = (
     "user_settings",
     "gerente_agentes",  # 0654: FK -> users (SET NULL, não some sozinha)
     "users",
+    # 0678 (M-976): o nome de quem foi excluído; sem chave estrangeira, não some com a pessoa.
+    "usuarios_excluidos",
     # 0658 (M-916): as equipes, depois de quem aponta para elas; o `_wipe` grava de novo as 3.
     "equipes",
     # 0606 (M-726): o cadastro Financeiro. Desde a 0661 (M-946) a equipe aponta para o Fornecedor

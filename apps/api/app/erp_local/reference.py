@@ -378,6 +378,51 @@ async def teams_of(session):
     )
 
 
+async def excluidos_of(session):
+    """M-976 (revisão da junção, 16/12/2026): who was DELETED from DaVinci's users, as rows of the
+    `usuarios` kind (ativo false), so that erp_local/quem_fez keeps showing the NAME of who did it.
+    Read in the caller's session (the copy's read-only transaction), outside reference.sql: with no
+    table yet (migration 0678 not run) the copy goes on without them. A row whose id, e-mail or
+    open_id is a current user's stays out (the current user wins); the latest deletion comes
+    last."""
+    from sqlalchemy import exists, func, or_, select, text
+
+    from app.models import User
+    from app.models.user import UsuarioExcluido as X
+
+    t = X.__table__
+    nome = f'"{t.schema}"."{t.name}"' if t.schema else f'"{t.name}"'
+    if await session.scalar(text("SELECT to_regclass(:t)"), {"t": nome}) is None:
+        return []
+    mesma_pessoa = or_(
+        User.id == X.id,
+        func.lower(func.btrim(User.email)) == func.lower(func.btrim(X.email)),
+        func.lower(User.open_id) == func.lower(X.open_id),
+    )
+    linhas = await session.execute(
+        select(X.id, X.open_id, X.email, X.nome)
+        .where(~exists().where(mesma_pessoa))
+        .order_by(X.excluido_em, X.id)
+    )
+    return [
+        {
+            "id": str(uid),
+            "open_id": open_id,
+            "email": email or "",
+            "nome": (nome or "").strip(),
+            "ativo": False,
+        }
+        for uid, open_id, email, nome in linhas
+    ]
+
+
+def com_excluidos(data, excluidos):
+    """The copy with the deleted users at the end of `usuarios` (see `excluidos_of`)."""
+    if excluidos and isinstance(data, dict) and isinstance(data.get("usuarios"), list):
+        data["usuarios"] = [*data["usuarios"], *excluidos]
+    return data
+
+
 class LocalReference:
     """On the server: the same curated query through DaVinci's database settings, read-only."""
 
@@ -398,13 +443,18 @@ class LocalReference:
                     except Exception as error:  # noqa: BLE001 - the copy goes on without teams
                         log.warning("equipes das contas não lidas: %s", type(error).__name__)
                         teams = []
+                    try:
+                        excluidos = await excluidos_of(session)
+                    except Exception as error:  # noqa: BLE001 - the copy goes on without them
+                        log.warning("usuários excluídos não lidos: %s", type(error).__name__)
+                        excluidos = []
                     await session.rollback()
-                    return value, teams
+                    return value, teams, excluidos
             finally:
                 await engine.dispose()
 
         try:
-            value, teams = asyncio.run(run())
+            value, teams, excluidos = asyncio.run(run())
         except Exception:
             raise ERPError(
                 "source_unavailable",
@@ -415,7 +465,7 @@ class LocalReference:
             data = json.loads(value) if isinstance(value, str) else value
             if isinstance(data, dict) and data.get("teams") == []:
                 data["teams"] = teams
-            return validate_reference(data)
+            return validate_reference(com_excluidos(data, excluidos))
         except (json.JSONDecodeError, TypeError):
             raise ERPError(
                 "invalid_reference", "A origem retornou uma captura inválida.", 502

@@ -20,6 +20,7 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.historico import leitura, nomes
+from app.historico.sistema import NOME_SISTEMA
 from app.models import HistoricoAlteracao as A
 from app.models import HistoricoEvento as E
 from app.models import User
@@ -28,6 +29,9 @@ from app.services.quem_fez import nome_ou_traco
 BRT = ZoneInfo("America/Sao_Paulo")
 MAXIMO_DIAS = 366
 SISTEMA = "sistema"  # sem pessoa (`ator_id` vazio)
+# Quem saiu do cadastro (M-976: a lixeira apaga; o `ator_id` vira NULL e o nome fica gravado):
+# uma opção pelo nome, "nome:<código>", e não o "Sistema" (revisão da junção, 16/12/2026).
+EXCLUIDO = "nome:"
 EM_BRANCO = "em_branco"  # sem Local
 
 
@@ -107,6 +111,8 @@ class Opcoes:
     telas: list[str | None]
     frases: list[str]
     primeiras: list[str]  # a primeira alteração dos eventos sem frase ("U:products")
+    # Sem `ator_id`, com o nome gravado que não é o do sistema: quem foi excluído do cadastro.
+    excluidos: tuple[str, ...] = ()
 
     def tipos(self) -> set[str]:
         return {*map(tipo_da_frase, self.frases), *map(tipo_da_primeira, self.primeiras)}
@@ -116,6 +122,7 @@ class Opcoes:
             {"id": str(uid or SISTEMA), "nome": nome_ou_traco(nome) if uid else "Sistema"}
             for uid, nome in self.atores.items()
         ]
+        atores += [{"id": EXCLUIDO + codigo(n), "nome": n} for n in self.excluidos]
         locais = _com_codigo({nomes.tela_de_hoje(t) for t in self.telas if t})
         if None in self.telas:
             locais.append({"id": EM_BRANCO, "nome": "(em branco)"})
@@ -153,6 +160,11 @@ async def opcoes(session: AsyncSession, p: Periodo) -> Opcoes:
         .where(*onde)
         .group_by(E.ator_id)
     )
+    excluidos = await session.execute(
+        select(E.ator_nome)
+        .where(*onde, E.ator_id.is_(None), E.ator_nome.is_not(None), E.ator_nome != NOME_SISTEMA)
+        .distinct()
+    )
     telas = await session.execute(select(E.tela).where(*onde).distinct())
     frases = await session.execute(select(_FRASE).where(*onde, E.acao.is_not(None)).distinct())
     primeira = (
@@ -170,6 +182,7 @@ async def opcoes(session: AsyncSession, p: Periodo) -> Opcoes:
         telas=list(telas.scalars()),
         frases=list(frases.scalars()),
         primeiras=list(primeiras.scalars()),
+        excluidos=tuple(sorted(excluidos.scalars(), key=lambda n: (_ordem(n), n))),
     )
 
 
@@ -204,7 +217,15 @@ def sem(
 
     fora = _pedidos(sem_ator)
     if SISTEMA in fora:
-        onde.append(E.ator_id.is_not(None))
+        # Só o sistema sai: quem foi excluído (sem `ator_id`, com o nome) tem a opção dele.
+        if o.excluidos:
+            onde.append(or_(E.ator_id.is_not(None), E.ator_nome.in_(o.excluidos)))
+        else:
+            onde.append(E.ator_id.is_not(None))
+    if nomes_fora := [n for n in o.excluidos if EXCLUIDO + codigo(n) in fora]:
+        onde.append(
+            or_(E.ator_id.is_not(None), E.ator_nome.is_(None), E.ator_nome.not_in(nomes_fora))
+        )
     if pessoas := [uid for uid in o.atores if uid is not None and str(uid) in fora]:
         onde.append(or_(E.ator_id.is_(None), E.ator_id.not_in(pessoas)))
 

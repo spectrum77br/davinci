@@ -200,7 +200,9 @@ EXCLUIDAS = re.compile(
     r"|comissao_(pagamento_pedidos|pendencias)$"
     # A trava das tentativas de senha (0667, M-948): escrita pela máquina a cada tentativa. A senha
     # nova posta pelo administrador já aparece pela própria pessoa (`users`).
-    r"|senha_travas$)"
+    r"|senha_travas$"
+    # O nome de quem foi excluído (0678, M-976): a linha 'D' de `users` já diz quem saiu.
+    r"|usuarios_excluidos$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )
@@ -509,8 +511,8 @@ _TIRAR_GATILHO = re.compile(
     r"^(conciliacao_rateio(s|_origens|_partes)|prioridade_regras_registro|conferencia_dia"
     # M-955: um worker de antes, subindo com a 0664 já no banco, poria o gatilho nas duas.
     r"|comissao_pagamento_pedidos|comissao_pendencias|bancos"
-    # M-948: o mesmo com a 0667.
-    r"|senha_travas)$"
+    # M-948: o mesmo com a 0667; M-976, com a 0678.
+    r"|senha_travas|usuarios_excluidos)$"
 )
 
 

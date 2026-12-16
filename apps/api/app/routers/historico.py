@@ -203,7 +203,12 @@ async def listar(
         **para_a_tela,
         # Os dois filtros da tela de antes (Integrações › Histórico).
         "telas": sorted(x["nome"] for x in para_a_tela["locais"] if x["id"] != lista.EM_BRANCO),
-        "pessoas": [a for a in para_a_tela["atores"] if a["id"] != lista.SISTEMA],
+        # (o filtro `ator` de antes é pelo id: quem foi excluído fica só no Layout)
+        "pessoas": [
+            a
+            for a in para_a_tela["atores"]
+            if a["id"] != lista.SISTEMA and not a["id"].startswith(lista.EXCLUIDO)
+        ],
         "pode_gerenciar": bool(linha and linha.pode_gerenciar),
     }
 

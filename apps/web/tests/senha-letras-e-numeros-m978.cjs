@@ -61,7 +61,10 @@ async function principal() {
   // A regra, igual à do servidor (services/senha_trava): as do texto do Harry e mais.
   assert.equal(S.FRASE_DA_SENHA, 'A senha precisa ter pelo menos 2 letras e 2 números (ex.: ab12).')
   assert.equal(S.DICA_DA_SENHA, 'Mínimo de 2 letras e 2 números (ex.: ab12).')
-  assert.deepEqual(S.CAMPO_DA_SENHA_NOVA, { maxlength: 128 }, 'sem teclado numérico')
+  // Sem teclado numérico; no celular, sem maiúscula automática nem corretor (revisão da junção).
+  assert.deepEqual(S.CAMPO_DA_SENHA_NOVA, { maxlength: 128, autocapitalize: 'none', autocorrect: 'off', spellcheck: false })
+  const celular = (campo) => [campo.getAttribute('autocapitalize'), campo.getAttribute('autocorrect'), campo.getAttribute('spellcheck')]
+  const CELULAR = ['none', 'off', 'false']
   assert.equal('soQuatroNumeros' in S || 'campoDeSenhaNova' in S, false)
   for (const fraca of ['1234', 'abcd', 'a123', 'ab1', 'ab 12', '', 'abc1', 'ab-12', 'ação12', 'ab١٢', 'ａｂ１２', ' ab12', 'ab12 ', 'cavalo-amarelo', 'a'.repeat(127) + '12']) {
     assert.equal(S.faltaNaSenha(fraca), S.FRASE_DA_SENHA, JSON.stringify(fraca))
@@ -78,6 +81,7 @@ async function principal() {
     const campo = tela.um('[data-campo=senha]')
     assert.equal(campo.hasAttribute('inputmode'), false, 'teclado com letras')
     assert.equal(campo.getAttribute('maxlength'), '128')
+    assert.deepEqual(celular(campo), CELULAR, 'no celular, a 1ª letra não vira maiúscula')
     assert.equal(campo.getAttribute('placeholder'), 'letras e números')
     // M-965: o campo e o botão; M-978: a dica embaixo. O botão só libera com a regra.
     assert.equal(tela.um('[data-secao=senha]').textContent.replace(/\s+/g, ' ').trim(), 'Senha de acessoTrocar senhaMínimo de 2 letras e 2 números (ex.: ab12).')
@@ -153,6 +157,7 @@ async function principal() {
     const { tela, pedidos, erro } = await trocarSenha(user)
     const campo = '[data-campo=nova]'
     assert.equal(tela.um(campo).getAttribute('maxlength'), '128')
+    assert.deepEqual(celular(tela.um(campo)), CELULAR, 'a janela obrigatória também')
     assert.equal(tela.um(campo).hasAttribute('inputmode'), false)
     assert.match(tela.um('label').textContent, /^Nova senha \(letras e números\) \*/)
     assert.equal(tela.um('[data-dica=nova]').textContent, S.DICA_DA_SENHA)

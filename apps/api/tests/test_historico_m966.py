@@ -326,6 +326,36 @@ async def test_a_frase_de_quem_foi_excluido_vale_inteira(client, db, cena):
 
 
 @pytest.mark.asyncio
+async def test_quem_foi_excluido_tem_opcao_pelo_nome_e_nao_vira_sistema(client, db, cena):
+    """M-976 (a lixeira apaga; revisão da junção): o evento de quem saiu do cadastro fica sem
+    `ator_id` e com o nome. No "Quem" ele tem a opção dele (pelo nome) e não entra no "Sistema":
+    desmarcar o Sistema não esconde o que ele fez, e dá para filtrar só ele."""
+    for hora in ("09:00:00", "09:10:00"):
+        _evento(db, _brt("2026-08-12", hora), acao="excluiu bancos", ator_nome="Carla Saiu",
+                via="tela", tela="Cadastros › Banco")
+    await db.commit()
+    d = await _ler(client)
+    carla = {"id": "nome:" + lista.codigo("Carla Saiu"), "nome": "Carla Saiu"}
+    assert d["atores"] == [
+        {"id": cena["ana"], "nome": "Ana"},
+        {"id": cena["bia"], "nome": "Bia"},
+        carla,
+        {"id": "sistema", "nome": "Sistema"},
+    ]
+    assert [p["nome"] for p in d["pessoas"]] == ["Ana", "Bia"], "o filtro de antes é pelo id"
+
+    async def total(**sem) -> int:
+        return (await _ler(client, **sem))["total"]
+
+    assert d["total"] == 7
+    assert await total(sem_ator="sistema") == 5, "o Sistema sai; a Carla fica"
+    assert await total(sem_ator=carla["id"]) == 5
+    assert await total(sem_ator=f"{carla['id']},sistema") == 3
+    assert await total(sem_ator=[cena["ana"], cena["bia"], "sistema"]) == 2
+    assert await total(sem_ator=[cena["ana"], cena["bia"], "sistema", carla["id"]]) == 0
+
+
+@pytest.mark.asyncio
 async def test_evento_sem_frase_e_sem_mudanca_e_acao(client, db, cena):
     _evento(db, _brt("2026-08-12", "07:00:00"), tela="Chamados")
     await db.commit()
