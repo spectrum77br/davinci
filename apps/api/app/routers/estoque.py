@@ -76,6 +76,7 @@ from app.services.bling_situacoes import (
     SITUACOES_ENVIADO_ETIQUETA_STR as _SITUACOES_ENVIADO_ETIQUETA,
 )
 from app.services.bling_situacoes import SITUACOES_SEM_IMPRESSAO
+from app.services.equipes import equipes_do_cadastro
 from app.services.estoque_relatorio_pdf import relatorio_pedidos_pdf
 from app.services.link_mega import com_https, erro_link_mega
 from app.services.nf_etiqueta_declaracao import ItemDeclaracao, reescrever_declaracao
@@ -301,6 +302,7 @@ async def _lojas_da_equipe(session: AsyncSession, user: User) -> set[str] | None
     """Lojas do Bling (`BlingOrder.loja`) que o chamador enxerga. None = sem
     cerca de equipe. Vazio = equipe sem loja cadastrada: não vê pedido
     nenhum (nunca "tudo")."""
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     scope = await resolve_team_scope(session, user)
     if scope.unrestricted:
         return None

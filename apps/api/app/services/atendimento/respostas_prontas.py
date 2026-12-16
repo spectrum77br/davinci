@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.deps.team_scope import NOMES_EQUIPES
 from app.models import AtendimentoModelo, AtendimentoModeloDesativado, User, UserRole
 from app.models.pricing import StoreInfo
+from app.services.equipes import equipes_do_cadastro
 
 
 def equipe_valida(numero: object) -> bool:
@@ -119,6 +120,7 @@ async def equipes_da_loja(session: AsyncSession, integration_id: UUID | None) ->
     """
     if integration_id is None:
         return set()
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     times = set(
         (
             await session.execute(

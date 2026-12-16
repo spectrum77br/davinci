@@ -99,6 +99,7 @@ from app.security.senha_extra import (  # noqa: E402
     require_empresas_unlock,
     require_nfse_unlock,
 )
+from app.services import equipes as equipes_svc  # noqa: E402
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
@@ -802,6 +803,10 @@ async def _wipe(db: AsyncSession) -> None:
     )
     await db.execute(text("SELECT setval('equipes_numero_seq', 3)"))
     await db.commit()
+    # A lista que este processo guarda volta à das três (M-917), no lugar: quem importou
+    # `NOMES_EQUIPES` pelo nome continua com o mesmo objeto.
+    equipes_svc._ultima = None
+    equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
 
 
 @pytest_asyncio.fixture(autouse=True)

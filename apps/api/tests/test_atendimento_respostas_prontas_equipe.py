@@ -93,7 +93,7 @@ async def test_quem_e_de_equipe_cria_a_da_equipe_e_ve_todos_mais_a_dele(
     assert r.status_code == 201, r.text
     assert (r.json()["equipe"], r.json()["equipe_nome"], r.json()["pode_editar"]) == (
         101,
-        "Londres",
+        "Equipe 1",
         True,
     )
     # Pedir "para todos" não vale para quem é de equipe: nasce com a dele.
@@ -175,7 +175,7 @@ async def test_o_admin_escolhe_a_equipe_ou_todos_e_mexe_em_qualquer_uma(
     auth_as(gente["dono"])
     r = await client.post(f"{URL}/modelos", json={"titulo": "M", "texto": "m", "equipe": 103})
     marrocos = r.json()
-    assert (r.status_code, marrocos["equipe"], marrocos["equipe_nome"]) == (201, 103, "Marrocos")
+    assert (r.status_code, marrocos["equipe"], marrocos["equipe_nome"]) == (201, 103, "Equipe 3")
     r = await client.post(f"{URL}/modelos", json={"titulo": "T", "texto": "t"})
     assert (r.status_code, r.json()["equipe"]) == (201, None)
     r = await client.post(f"{URL}/modelos", json={"titulo": "X", "texto": "x", "equipe": 7})
@@ -197,9 +197,9 @@ async def test_as_equipes_do_formulario(client, auth_as, gente):
 
     dono = await equipes("dono")
     assert dono["equipes"] == [
-        {"numero": 101, "nome": "Londres"},
-        {"numero": 102, "nome": "Israel"},
-        {"numero": 103, "nome": "Marrocos"},
+        {"numero": 101, "nome": "Equipe 1"},
+        {"numero": 102, "nome": "Equipe 2"},
+        {"numero": 103, "nome": "Equipe 3"},
     ]
     assert (dono["todas"], dono["minhas"]) == (True, [])
     assert ((await equipes("londres"))["todas"], (await equipes("londres"))["minhas"]) == (
@@ -228,7 +228,7 @@ async def test_cada_equipe_desativa_a_padrao_so_para_ela(client, auth_as, gente,
     r = await _na_equipe(client, auth_as, gente["londres"], antiga.id, ativo=False)
     assert r.status_code == 200, r.text
     assert (r.json()["ativo"], r.json()["desativada_na_equipe"]) == (True, True)
-    assert r.json()["desativada_equipes"] == ["Londres"]
+    assert r.json()["desativada_equipes"] == ["Equipe 1"]
     # Repetir não muda nada.
     r = await _na_equipe(client, auth_as, gente["londres"], antiga.id, ativo=False)
     assert (r.status_code, r.json()["desativada_na_equipe"]) == (200, True)
@@ -246,16 +246,16 @@ async def test_cada_equipe_desativa_a_padrao_so_para_ela(client, auth_as, gente,
     )
     dono = (await _lista(client, auth_as, gente["dono"]))["Obrigado"]
     assert (dono["ativo"], dono["desativada_na_equipe"]) == (True, False)
-    assert dono["desativada_equipes"] == ["Londres"]
+    assert dono["desativada_equipes"] == ["Equipe 1"]
 
     # A Israel desativa também: cada uma enxerga a própria; o admin, as duas.
     await _na_equipe(client, auth_as, gente["israel"], antiga.id, ativo=False)
     assert (await _lista(client, auth_as, gente["dono"]))["Obrigado"]["desativada_equipes"] == [
-        "Londres",
-        "Israel",
+        "Equipe 1",
+        "Equipe 2",
     ]
     londres = (await _lista(client, auth_as, gente["londres"]))["Obrigado"]
-    assert londres["desativada_equipes"] == ["Londres"]
+    assert londres["desativada_equipes"] == ["Equipe 1"]
 
     # A Londres reativa: a Israel continua com ela desativada.
     r = await _na_equipe(client, auth_as, gente["londres"], antiga.id, ativo=True)

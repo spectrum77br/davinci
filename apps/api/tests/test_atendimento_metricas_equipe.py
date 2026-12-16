@@ -93,7 +93,7 @@ async def test_resumo_por_equipe_e_por_loja(db: AsyncSession, make_user):
     _londres, loja_a, loja_b = await _cenario(db, make_user)
     r = await metricas_equipe.resumo(db, dias=7, agora=AGORA)
     # Só as três equipes de vendas (Londres, Israel, Marrocos): o login da empresa não é equipe.
-    assert [e["equipe"] for e in r["equipes"]] == ["Londres"]
+    assert [e["equipe"] for e in r["equipes"]] == ["Equipe 1"]
     (equipe,) = r["equipes"]
     # A loja A: 4 decisões (a saudação fica fora), 3 acertos (igual, igual, forma).
     assert (equipe["lojas"], equipe["decisoes"], equipe["acertos"]) == (1, 4, 3)
@@ -102,7 +102,7 @@ async def test_resumo_por_equipe_e_por_loja(db: AsyncSession, make_user):
     # 16/11/2026: das 3 respostas da loja no chat, 1 saiu sozinha; 1 foi por fora.
     assert (equipe["respostas"], equipe["fora"], equipe["pct_sozinho"]) == (3, 1, 0.3333)
     lojas = {x["integration_id"]: x for x in r["lojas"]}
-    assert lojas[str(loja_a.integration_id)]["equipe"] == "Londres"
+    assert lojas[str(loja_a.integration_id)]["equipe"] == "Equipe 1"
     sem_equipe = lojas[str(loja_b.integration_id)]
     assert sem_equipe["equipe"] is None and sem_equipe["aprovacao"] == 0.0
     assert r["sem_equipe"]["lojas"] == 1 and r["sem_equipe"]["respostas"] == 1
@@ -151,7 +151,7 @@ async def test_a_rota_das_equipes_traz_o_tempo(db: AsyncSession, make_user, clie
     resp = await client.get("/api/atendimento/metricas/equipes?dias=7")
     assert resp.status_code == 200, resp.text
     corpo = resp.json()
-    assert [e["equipe"] for e in corpo["equipes"]] == ["Londres"]
+    assert [e["equipe"] for e in corpo["equipes"]] == ["Equipe 1"]
     assert {"sem_equipe", "lojas", "total"} <= set(corpo)
     assert {"pct_sozinho", "tempo_medio_min", "pct_no_prazo", "respostas"} <= set(corpo["total"])
     # 15/12/2026: a rota liga o filtro — só a conta do agente no automático (a loja A); a
@@ -251,7 +251,7 @@ async def test_so_as_contas_em_que_o_agente_responde_sozinho(db: AsyncSession, m
     assert (r["total"]["respondidas"], r["total"]["tempo_soma_min"]) == (3, 64.0)
     # As equipes e o "sem equipe" contam as mesmas contas.
     (equipe,) = r["equipes"]
-    assert (equipe["equipe"], equipe["lojas"], equipe["respostas"]) == ("Londres", 1, 3)
+    assert (equipe["equipe"], equipe["lojas"], equipe["respostas"]) == ("Equipe 1", 1, 3)
     assert (r["sem_equipe"]["lojas"], r["sem_equipe"]["respostas"]) == (1, 2)
     for chave in _CONTAGENS:
         assert r["total"][chave] == equipe[chave] + r["sem_equipe"][chave], chave
@@ -284,7 +284,7 @@ async def test_sem_conta_do_agente_no_automatico_a_tela_fica_vazia(db: AsyncSess
     assert (r["total"]["respostas"], r["total"]["decisoes"]) == (0, 0)
     assert r["total"]["pct_sozinho"] is None
     # A equipe continua na lista, sem loja que a tela conte.
-    assert [(e["equipe"], e["lojas"], e["respostas"]) for e in r["equipes"]] == [("Londres", 0, 0)]
+    assert [(e["equipe"], e["lojas"], e["respostas"]) for e in r["equipes"]] == [("Equipe 1", 0, 0)]
     assert r["sem_equipe"]["lojas"] == 0
 
 

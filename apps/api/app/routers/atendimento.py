@@ -333,6 +333,7 @@ from app.services.atendimento.constantes import (
 )
 from app.services.atendimento.enviar import EnvioRecusado
 from app.services.atendimento.escopo import escopo_do_atendimento
+from app.services.equipes import equipes_do_cadastro
 from app.services.mail_atendimento import administracao as mail_admin
 from app.services.mail_atendimento import barra_lojas as mail_barra
 from app.services.mail_atendimento import rotear as mail_rotear
@@ -6087,6 +6088,7 @@ def _modelo_out(m: AtendimentoModelo, user: User, desativadas: Collection[int] =
 
 async def _modelo_saida(session: AsyncSession, m: AtendimentoModelo, user: User) -> ModeloOut:
     """A resposta de uma só, com a escolha das equipes."""
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     desativadas = await respostas_prontas.desativadas_por_modelo(session, [m.id])
     return _modelo_out(m, user, desativadas.get(m.id, ()))
 
@@ -6100,6 +6102,7 @@ async def listar_modelos(
 ) -> list[ModeloOut]:
     """As respostas prontas que a pessoa vê (as "para todos" + as da equipe dela;
     o admin, todas); com plataforma/canal, as que valem ali (e as gerais)."""
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     consulta = select(AtendimentoModelo)
     if (visivel := respostas_prontas.clausula_visivel(user)) is not None:
         consulta = consulta.where(visivel)
@@ -6147,6 +6150,7 @@ async def criar_modelo(
     user: Annotated[User, Depends(_edita_pronta)],
 ) -> ModeloOut:
     _validar_par(body.plataforma, body.canal)
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     equipe = _equipe_pedida(user, body.equipe)
     await _conferir_categoria(session, body.categoria)
     m = AtendimentoModelo(
@@ -6173,6 +6177,7 @@ async def editar_modelo(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(_edita_pronta)],
 ) -> ModeloOut:
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     m = await session.get(AtendimentoModelo, modelo_id)
     if m is None:
         raise HTTPException(404, detail={"code": "modelo_nao_encontrado"})

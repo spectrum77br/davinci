@@ -342,7 +342,9 @@ async def equipes(session: AsyncSession) -> list[Equipe]:
     from app.models import User
     from app.models.atendimento_lojas_pessoa import AtendimentoLojaPessoa
     from app.services.atendimento import escopo
+    from app.services.equipes import equipes_do_cadastro
 
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     ids = (await session.scalars(select(AtendimentoLojaPessoa.user_id).distinct())).all()
     por_numero: dict[int, Equipe] = {}
     for user in (await session.scalars(select(User).where(User.id.in_(ids)))).all():

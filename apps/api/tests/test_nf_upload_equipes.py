@@ -208,12 +208,12 @@ async def test_lista_so_traz_as_lojas_ml_da_equipe(
     # Londres vê UMA inova (a dela). Sem a delta (inativa), a cosmo (sem
     # equipe) e a bravo: a ML é da Israel, a Shopee da Londres não é do ML.
     assert body["stores"] == ["aurora", "inova"]
-    assert body["equipe"] == {"numeros": [101], "nomes": ["Londres"]}
+    assert body["equipe"] == {"numeros": [101], "nomes": ["Equipe 1"]}
 
     auth_as(cenario["israel"])
     body = await _lojas(client)
     assert body["stores"] == ["bravo", "inova"]
-    assert body["equipe"] == {"numeros": [102], "nomes": ["Israel"]}
+    assert body["equipe"] == {"numeros": [102], "nomes": ["Equipe 2"]}
 
 
 async def test_admin_e_sem_equipe_seguem_vendo_todas_as_lojas(

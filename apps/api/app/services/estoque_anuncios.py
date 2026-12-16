@@ -36,7 +36,7 @@ from app.config import get_settings
 from app.deps.team_scope import resolve_team_scope
 from app.models import User
 from app.services import estoque_movimentacao as mov
-from app.services.equipes import numero_da_equipe
+from app.services.equipes import equipes_do_cadastro, numero_da_equipe
 
 logger = structlog.get_logger()
 
@@ -73,6 +73,7 @@ async def cerca_da_pessoa(session: AsyncSession, user: User) -> Cerca | None:
     scope = await resolve_team_scope(session, user)
     if scope.unrestricted:
         return None
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     equipes = (numero_da_equipe(e) for e in user.sales_teams or [])
     return Cerca(
         frozenset(str(n) for n in equipes if n is not None),

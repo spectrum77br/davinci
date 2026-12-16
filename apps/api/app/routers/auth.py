@@ -27,6 +27,7 @@ from app.security.password import dummy_verify, verify_password
 from app.services import acesso_colunas, erp_acesso, sistema_mudancas
 from app.services.app_uranyx import acesso as app_uranyx_acesso
 from app.services.atendimento import acesso as atendimento_acesso
+from app.services.equipes import equipes_do_cadastro
 from app.services.rate_limit import RateLimitError, sliding_window_check
 from app.services.turnstile import verify_turnstile
 from app.worker_pool import get_arq_pool
@@ -433,6 +434,7 @@ async def me(
     extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
     # 11/12/2026: as abas Anúncios e Produto x Anúncio do Estoque (`produtos` ver). Vem SEMPRE.
     extra["erp_anuncios"] = erp_acesso.ve_anuncios(user)
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     # 11/12/2026: Alterar, Incluir e Tirar produto no painel do pedido (o administrador com o
     # Pedidos inteiro e as três equipes de venda). Vem SEMPRE.
     extra["erp_pedido_produtos"] = erp_acesso.altera_produtos_do_pedido(user)

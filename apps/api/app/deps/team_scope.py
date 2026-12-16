@@ -42,22 +42,17 @@ from app.models.enums import PLATFORMS
 from app.models.integration import Integration
 from app.models.pricing import StoreInfo
 from app.services.atendimento.lojas import _PLATAFORMA_DA_FICHA, _PREFIXOS, _SEPARADOR
+
+# Os nomes e os números das equipes moram em services/equipes.py, lidos de Cadastros › Venda ›
+# Equipe (M-917). Aqui só saem de novo: `NOMES_EQUIPES` é o MESMO objeto, atualizado no lugar.
 from app.services.equipes import (
     EQUIPE_DE_VENDAS_DO_NUMERO,  # noqa: F401 - public definitions used by callers
+    NOMES_EQUIPES,  # noqa: F401
     NUMERO_DA_EQUIPE_DE_VENDAS,  # noqa: F401
     equipe_de_vendas,
+    nome_da_equipe,  # noqa: F401
     numero_da_equipe,
 )
-
-# Os nomes das equipes de vendas (30/10/2026, Eduardo: "agora vai ter 3
-# equipes: 1 - londres, 2 - Israel, 3 - marrocos" — a "Separação de contas":
-# Vendedor 1 e 2 Celular/Eletro, Vendedor 3 Mala). O número é o de
-# `store_info.sales_team` / `users.sales_teams`; sem nome, "Equipe N".
-NOMES_EQUIPES: dict[int, str] = {101: "Londres", 102: "Israel", 103: "Marrocos"}
-
-
-def nome_da_equipe(numero: int) -> str:
-    return NOMES_EQUIPES.get(numero, f"Equipe {numero}")
 
 
 def alinhar_equipes_da_loja(data: dict) -> dict:

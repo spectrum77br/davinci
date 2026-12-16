@@ -337,9 +337,9 @@ def _faturamento_params(**extra) -> dict:
 
 
 _TRES_EQUIPES = [
-    {"numero": 101, "nome": "Londres"},
-    {"numero": 102, "nome": "Israel"},
-    {"numero": 103, "nome": "Marrocos"},
+    {"numero": 101, "nome": "Equipe 1"},
+    {"numero": 102, "nome": "Equipe 2"},
+    {"numero": 103, "nome": "Equipe 3"},
 ]
 
 

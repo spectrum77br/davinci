@@ -93,6 +93,7 @@ from app.schemas.pricing_tarefas import (
     TarefasOpcoesOut,
     UsuarioDaCobrancaOut,
 )
+from app.services.equipes import equipes_do_cadastro
 from app.services.store_departments import (
     ler_plataformas_da_vendas,
     nome_na_vendas,
@@ -1256,6 +1257,7 @@ async def equipes_que_ve(session: AsyncSession, user: User) -> set[int] | None:
         return None
     if (await _escopo_precos(session, user)).unrestricted:
         return None
+    await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     return _equipes_do_usuario(user)
 
 

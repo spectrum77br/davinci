@@ -223,7 +223,7 @@ async def test_pedidos_equipe_so_ve_as_lojas_dela(
     body = await _lista(client)
     assert {p["pedido_bling"] for p in body["data"]} == {"873001", "873002"}
     assert body["atrasados"] == [{"date": _DIA_ATRASO.isoformat(), "count": 1}]
-    assert body["equipe"] == {"numeros": [101], "nomes": ["Londres"]}
+    assert body["equipe"] == {"numeros": [101], "nomes": ["Equipe 1"]}
 
     # Admin e galpão (sem equipe): nada muda — todas as lojas, inclusive a
     # que nem tem cadastro, e a tela não mostra aviso de equipe.
