@@ -725,6 +725,7 @@ ACOES: dict[tuple[str, str], str] = {
 FRASES: dict[tuple[str, str], str] = {
     # M-741 (10/12/2026): o cadastro que o Novo produto grava do produto e dos kits dele.
     ("POST", "/api/produtos-incluir"): "Incluído pelo Novo produto",
+    ("POST", "/api/auth/senha"): "trocou a própria senha",
     ("GET", "/api/estoque/pedidos/{pedido_bling}/etiqueta"): "imprimiu a etiqueta",
     ("GET", "/api/nfse/compras/{pedido_id}/planilha"): "baixou a planilha da compra",
     ("GET", "/api/integrations/ml/callback"): "conectou conta do Mercado Livre",

@@ -77,7 +77,9 @@ const TEMA = avaliar(ler('composables/useTema.ts').replaceAll('import.meta.clien
   // 99+ e inicial na cor do tema.
   assert.match(tpl, /class="absolute [^"]*\bbg-primary text-primary-foreground\b[^"]*"\n\s*>\{\{ unread > 99 \? '99\+' : unread \}\}/, '99+ no --primary com letra --primary-foreground')
   // Fundo nos 10% de antes (não 12%): em Azul e Dia a inicial não muda (M-235 item 6).
-  assert.match(tpl, /<div class="size-8 rounded-full bg-primary\/10 text-primary /, 'inicial: fundo --primary a 10%, letra --tema-texto')
+  // M-951 (15/12/2026): a inicial mora no botão da conta (AppConta).
+  assert.match(tpl, /<AppConta \/>/)
+  assert.match(ler('components/AppConta.vue'), /<span class="size-8 shrink-0 rounded-full bg-primary\/10 text-primary /, 'inicial: fundo --primary a 10%, letra --tema-texto')
 }
 
 // ═══════════════════════════════════════════════ menu lateral

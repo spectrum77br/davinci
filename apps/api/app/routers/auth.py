@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.celulares import acesso as celulares_acesso
 from app.config import get_settings
 from app.db import get_session
-from app.deps.auth import get_current_user
+from app.deps.auth import get_current_user, require_active_user
 from app.models import AuthCode, HistoricoAcesso, User, UserRole, UserStatus
 from app.security.jwt import issue_session_token
 from app.security.otp import (
@@ -68,6 +68,11 @@ class LoginBody(BaseModel):
     senha: str = Field(
         min_length=1, max_length=128, validation_alias=AliasChoices("senha", "password")
     )
+
+
+class TrocarSenhaBody(BaseModel):
+    senha_atual: str = Field(min_length=1, max_length=128)
+    senha_nova: str = Field(max_length=128)
 
 
 class UserOut(BaseModel):
@@ -376,6 +381,34 @@ async def login_password(
         ),
         requires_approval=user.status == UserStatus.PENDING,
     )
+
+
+@router.post("/senha", status_code=status.HTTP_204_NO_CONTENT)
+async def trocar_senha(
+    body: TrocarSenhaBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_active_user)],
+) -> None:
+    """A pessoa troca a própria senha (M-951). A regra da nova e a contagem dos erros da atual são
+    as de services/senha_trava. Quem foi travado e tem a sessão aberta se destrava por aqui; os 15
+    minutos valem. Nenhuma sessão cai."""
+    senha_trava.conferir_senha_nova(body.senha_nova)
+    if body.senha_nova == body.senha_atual:
+        raise HTTPException(
+            422, detail={"code": "senha_igual", "mensagem": "A nova senha é igual à atual."}
+        )
+
+    trava = await senha_trava.segurar(session, user)
+    senha_trava.barrar(trava, olhar_travado=False)
+    if user.password_hash is None or not verify_password(body.senha_atual, user.password_hash):
+        await senha_trava.errou(session, trava, user)
+        senha_trava.barrar(trava, olhar_travado=False)
+        raise HTTPException(
+            422, detail={"code": "senha_atual_errada", "mensagem": "Senha atual errada."}
+        )
+    await senha_trava.por_senha(session, user, body.senha_nova)
+    await session.commit()
+    logger.info("senha_trocada", user_id=str(user.id))
 
 
 @router.post("/resend")
