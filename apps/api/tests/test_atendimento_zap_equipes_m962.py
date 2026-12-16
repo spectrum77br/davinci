@@ -251,8 +251,9 @@ async def test_o_escopo_e_lido_uma_vez_por_pedido_e_nunca_de_outro(db, mundo, ma
 async def test_a_conta_arquivada_so_entra_com_a_chave_do_codigo(
     db, mundo, make_user, monkeypatch, ficam
 ):
-    """`ARQUIVADAS_DA_EQUIPE`: hoje a arquivada é só do administrador. Ligada, o histórico volta à
-    equipe (o pedido do Bling e a ficha), e o número do Zap continua fora."""
+    """`ARQUIVADAS_DA_EQUIPE` (ligada, decisão do dono de 16/12/2026): a equipe vê o histórico da
+    arquivada (o pedido do Bling e a ficha), e o número do Zap continua fora."""
+    assert escopo.ARQUIVADAS_DA_EQUIPE is True
     monkeypatch.setattr(escopo, "ARQUIVADAS_DA_EQUIPE", ficam)
     mundo.um.archived_at, mundo.um.bling_store_id = datetime.now(UTC), "B1"
     await ligar_o_numero(db, mundo.canal, TEL, mundo.um)

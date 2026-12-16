@@ -112,9 +112,10 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
       adm(GERENTE), adm('Reembolsos'), ...com('devolucoes', 'Devolução'), ...com('logistica', 'Logística'), ...com('erp_pedidos', 'Manutenção'),
       { nome: 'Pedidos', chave: 'erp_pedidos', tabela: 'pedidos', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
     ] },
+    // Caixa, Métricas e Redes: o servidor só lê o Ver (quem vê a Caixa responde), por isso o "—".
     { nome: 'Atendimento', dentro: [
-      adm(GERENTE), adm('E-mail'), ...com('atendimento_caixa', 'Caixa'), ...com('garantias', 'Garantia'), ...com('atendimento_metricas', 'Métricas'),
-      ...com('atendimento_redes', 'Redes sociais'), ...com('atendimento_sites', 'Sites'), ...com('atendimento_zap', 'Zap'),
+      adm(GERENTE), adm('E-mail'), { nome: 'Caixa', chave: 'atendimento_caixa', soVer: true }, ...com('garantias', 'Garantia'), { nome: 'Métricas', chave: 'atendimento_metricas', soVer: true },
+      { nome: 'Redes sociais', chave: 'atendimento_redes', soVer: true }, ...com('atendimento_sites', 'Sites'), ...com('atendimento_zap', 'Zap'),
     ] },
     { nome: 'Chamados', dentro: [adm(GERENTE), ...com('chamados', 'Chamados', 'IA de Chamado')] },
   ]],

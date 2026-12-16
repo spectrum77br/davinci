@@ -1,4 +1,4 @@
-"""A conversão única do Atendimento por equipe (M-963, migration 0671), rodada de verdade.
+"""A conversão única do Atendimento por equipe (M-963, migration 0673), rodada de verdade.
 
 O que não pode falhar: só mudam a cairo sa, o thatcher, os três grupos e as permissões dos membros
 deles; qualquer coisa diferente do esperado para ANTES de gravar; o log diz quem entra e quem sai,
@@ -40,14 +40,14 @@ EDITAR = {"view": True, "edit": True, "delete": False}
 
 
 @pytest.fixture
-async def m0671(db):
+async def m0673(db):
     arquivo = (
         Path(__file__).resolve().parent.parent
         / "alembic"
         / "versions"
-        / "0671_atendimento_por_equipe.py"
+        / "0673_atendimento_por_equipe.py"
     )
-    spec = importlib.util.spec_from_file_location("m0671", arquivo)
+    spec = importlib.util.spec_from_file_location("m0673", arquivo)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.SCHEMA = Base.metadata.schema
@@ -139,9 +139,9 @@ async def mundo(db):
     return {n: x.id for n, x in (contas | canais).items()}
 
 
-async def test_sobe_e_desce_so_o_que_deve(db, m0671, mundo, capsys):
+async def test_sobe_e_desce_so_o_que_deve(db, m0673, mundo, capsys):
     antes = await _retrato(db)
-    await _passo(db, m0671, "upgrade")
+    await _passo(db, m0673, "upgrade")
     depois = await _retrato(db)
 
     for nome in ("cairo sa", "thatcher"):
@@ -169,10 +169,10 @@ async def test_sobe_e_desce_so_o_que_deve(db, m0671, mundo, capsys):
     assert "4321" in log and "8765: contas 1: shopee agil (sem equipe); só administrador" in log
     assert "90000" not in log, "nunca o telefone inteiro"
 
-    await _passo(db, m0671, "downgrade")
+    await _passo(db, m0673, "downgrade")
     assert await _retrato(db) == antes
     assert await db.scalar(select(AtendimentoLojaPessoa.user_id).limit(1)) is not None
-    await _passo(db, m0671, "upgrade")  # e sobe de novo
+    await _passo(db, m0673, "upgrade")  # e sobe de novo
     assert await _retrato(db) == depois
 
 
@@ -195,27 +195,27 @@ async def test_sobe_e_desce_so_o_que_deve(db, m0671, mundo, capsys):
         ),
     ],
 )
-async def test_para_sem_gravar_nada_se_algo_nao_bate(db, m0671, mundo, estrago, diz):
-    await db.execute(text(estrago.format(s=f'"{m0671.SCHEMA}"')))
+async def test_para_sem_gravar_nada_se_algo_nao_bate(db, m0673, mundo, estrago, diz):
+    await db.execute(text(estrago.format(s=f'"{m0673.SCHEMA}"')))
     await db.commit()
     antes = await _retrato(db)
-    with pytest.raises(m0671.NaoBateError, match=diz.replace("(", r"\(").replace(")", r"\)")):
-        await _passo(db, m0671, "upgrade")
+    with pytest.raises(m0673.NaoBateError, match=diz.replace("(", r"\(").replace(")", r"\)")):
+        await _passo(db, m0673, "upgrade")
     await db.rollback()
     assert await _retrato(db) == antes
     ficou = await db.scalar(
-        text("SELECT to_regclass(:t)"), {"t": f'"{m0671.SCHEMA}".{m0671.ANTES}'}
+        text("SELECT to_regclass(:t)"), {"t": f'"{m0673.SCHEMA}".{m0673.ANTES}'}
     )
     assert ficou is None
 
 
-async def test_num_banco_sem_ninguem_da_m963_nao_faz_nada(db, m0671, make_user, capsys):
+async def test_num_banco_sem_ninguem_da_m963_nao_faz_nada(db, m0673, make_user, capsys):
     await make_user()
-    await _passo(db, m0671, "upgrade")
+    await _passo(db, m0673, "upgrade")
     assert "nada a fazer" in capsys.readouterr().out
-    await _passo(db, m0671, "downgrade")
+    await _passo(db, m0673, "downgrade")
     assert "nada foi gravado" in capsys.readouterr().out
 
 
-def test_a_ordem_das_migracoes(m0671):
-    assert m0671.revision == "0671_atendimento_por_equipe"
+def test_a_ordem_das_migracoes(m0673):
+    assert m0673.revision == "0673_atendimento_por_equipe"

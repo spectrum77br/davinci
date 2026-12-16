@@ -39,9 +39,10 @@ def _evento(db, quando, *mudancas, ator=None, **kw) -> HistoricoEvento:
     req = uuid.uuid4()
     base = {"ator_nome": "Sistema" if ator is None else "x@antigo.com", "metodo": "POST"}
     base |= {"rota": "/api/x", "caminho": "/api/x", "status": 200, "itens_texto": None}
+    base |= {"via": "tela" if ator else "sistema"}
     e = HistoricoEvento(
         req_id=req, criado_em=quando, ator_id=ator.id if ator else None,
-        n_alteracoes=len(mudancas), via="tela" if ator else "sistema", **(base | kw),
+        n_alteracoes=len(mudancas), **(base | kw),
     )
     db.add(e)
     for operacao, tabela, item in mudancas:

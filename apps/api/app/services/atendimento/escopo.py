@@ -39,10 +39,10 @@ from app.services.atendimento import acesso, canais_externos
 
 # As fichas que não são loja de venda (o CD, a venda presencial): nunca no Atendimento.
 _FICHAS_QUE_NAO_SAO_LOJA = frozenset({"interno", "presencial"})
-# A conta ARQUIVADA continua da equipe dela no histórico e na Garantia? M-962: "sem arquivada"
-# (só o admin vê). Com True, a equipe volta a ver as conversas, os e-mails e as garantias dela; o
+# A conta ARQUIVADA continua da equipe dela no histórico e na Garantia. Decisão do dono de
+# 16/12/2026 ("Sim, continuam vendo"): a equipe vê as conversas, os e-mails e as garantias dela; o
 # número do Zap e os canais de hoje não mudam, porque só conta ativa os dá.
-ARQUIVADAS_DA_EQUIPE = False
+ARQUIVADAS_DA_EQUIPE = True
 
 
 def _plataforma(valor: Any) -> str:
@@ -77,7 +77,7 @@ async def _canais_sem_integracao(session: AsyncSession) -> dict[tuple[str, str],
 async def escopo_das_contas(
     session: AsyncSession, equipes: Iterable[int], *, email_user: User | None = None
 ) -> TeamScope:
-    """As contas das `equipes` em Cadastros › Contas, sem as arquivadas (`ARQUIVADAS_DA_EQUIPE`) e
+    """As contas das `equipes` em Cadastros › Contas, com as arquivadas (`ARQUIVADAS_DA_EQUIPE`) e
     sem o que não é loja (interno, presencial), com a integração e os canais de cada uma. Sem
     equipe, nenhuma."""
     from app.services.mail_atendimento import rotear

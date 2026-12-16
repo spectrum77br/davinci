@@ -814,7 +814,7 @@ async def test_painel_diz_se_a_oferta_pode_sair(db, make_user, monkeypatch, _cha
         "foto": True,  # o chat da Shopee recebe foto: a do modelo vai antes do texto
     }
     # Quem responde, sem permissão nenhuma (03/11/2026, as 3 equipes): liberado.
-    equipe = await make_user()
+    equipe = await make_user(permissions={"atendimento_caixa": {"view": True}})
     out = await painel.painel_da_conversa(db, c.conversa, user=equipe)
     assert out["ag_cancelamento"]["oferta_envio"]["disponivel"] is True
     # Quem não responde (o operador de estoque): o botão desligado com o porquê.

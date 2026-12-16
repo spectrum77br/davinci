@@ -305,6 +305,7 @@ async def test_o_botao_e_a_rota_dizem_o_mesmo(monkeypatch, _chaves, so_admin):
         "admin da lista": dono,
         "admin fora da lista": _pessoa(UserRole.ADMIN),
         "equipe sem permissão": _pessoa(),
+        "equipe com a Caixa": _pessoa(permissions=CAIXA),
         "com atendimento.edit": _pessoa(permissions={"atendimento": {"view": True, "edit": True}}),
         "com a Margem": _pessoa(permissions={"margem": {"view": True, "edit": True}}),
         "operador de estoque": _pessoa(
@@ -322,7 +323,8 @@ async def test_o_botao_e_a_rota_dizem_o_mesmo(monkeypatch, _chaves, so_admin):
         assert troca_oferta.pode_escrever(u) is passa, nome
     if so_admin:
         # Na fase de observação: toda pessoa que responde, sem a Margem; o operador, não.
-        assert troca.pode_escrever(pessoas["equipe sem permissão"]) is True
+        assert troca.pode_escrever(pessoas["equipe com a Caixa"]) is True
+        assert troca.pode_escrever(pessoas["equipe sem permissão"]) is False
         assert troca.pode_escrever(pessoas["admin fora da lista"]) is True
         assert troca.pode_escrever(pessoas["operador de estoque"]) is False
         suspenso = _pessoa(status=UserStatus.SUSPENDED)
@@ -821,7 +823,7 @@ async def test_lista_sem_o_custo_para_quem_nao_ve_a_margem(
 ):
     monkeypatch.setattr(rota, "SO_ADMIN", False)
     monkeypatch.setattr(_chaves, "atendimento_troca_sugestoes_ativa", True)
-    u = await make_user(permissions=CAIXA)
+    u = await make_user(permissions=CAIXA | {"atendimento": {"view": True}})
     auth_as(u)
     await _cenario(db, u)
 

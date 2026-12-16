@@ -87,7 +87,7 @@ function textosDoCodigo(codigo, arquivo) {
   assert.match(dt, /<dt>Vendas<\/dt><dd :class="row\.has_pricing/, 'Lojas: "Vendas: Sim/Não"')
   assert.match(dt, /\{ chave: 'has_pricing', rotulo: 'Vendas', th: 'w-20 text-center' \}/, 'Lojas: a coluna (era "Tab. Preço")')
   // A lista de telas que a Equipe da conta cerca (dica da coluna e os dois avisos): Vendas, não "Preços".
-  assert.equal((dt.match(/em Pedidos, Produtos, Vendas, Logística e Faturamento/g) || []).length, 3, 'Lojas › Equipe: as telas com Vendas')
+  assert.equal((dt.match(/em Pedidos, Produtos, Vendas, Logística(?: e|,) Faturamento/g) || []).length, 3, 'Lojas › Equipe: as telas com Vendas')
   assert.doesNotMatch(dt, /Produtos, Preços, Logística/)
   const cc = ler('pages/cadastro-centro-custo.vue')
   // M-674: a Compras entrou entre a Vendas e a Tabela de contas.
