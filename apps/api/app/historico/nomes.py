@@ -23,6 +23,8 @@ PAGINAS: dict[str, str] = {
     "/pricing/concorrencia": "Vendas › Concorrência",
     # Faturamento virou botão da Tabela de Preços em 13/11/2026.
     "/pricing/faturamento": "Vendas › Faturamento",
+    # M-956 (15/12/2026): a Comissão é subaba do Faturamento.
+    "/pricing/comissao": "Vendas › Faturamento › Comissão",
     "/pricing": "Vendas",
     "/produtos": "Produtos",
     # Anúncios virou aba de Produtos em 13/11/2026 (/anuncios redireciona).

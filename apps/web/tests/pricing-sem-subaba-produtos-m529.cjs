@@ -85,7 +85,7 @@ const principal = async () => {
     const { TABS } = modulo(['TABS'], {}, ['TABS'])
     assert.deepEqual(TABS.map((t) => [t.key, t.label]), [['tabela', 'Vendas'], ['contas', 'Contas'], ['conferencia', 'Ads']])
     // M-823 (13/12/2026): o Gerente da Vendas ganhou a sub-aba Chamados (Tarefas | Resumo | Chamados).
-    assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'conferencia' \| 'tarefas' \| 'resumo' \| 'chamados' \| 'faturamento'$/m)
+    assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'conferencia' \| 'tarefas' \| 'resumo' \| 'chamados' \| 'faturamento' \| 'comissao'$/m)
     assert.match(setup, /if \(to\.params\.tab !== 'concorrencia' && to\.params\.tab !== 'produtos'\) return\s*return navigateTo\(\{ path: '\/pricing\/tabela', query: to\.query, hash: to\.hash \}, \{ replace: true \}\)/)
     assert.doesNotMatch(semComentarios(tpl), /tab === 'produtos'/, 'nenhuma seção da sub-aba Produtos')
     // A permissão continua (sustenta o Catálogo da grade, o MEGA, as fotos e a leitura do Produtos 2).

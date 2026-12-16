@@ -39,7 +39,7 @@ assert.match(sub, /v-if="verChamados"[\s\S]*data-subaba-chamados\s*@click="setTa
 
 // Rotas não mudam (M-823: + /pricing/chamados). M-823 (Eduardo 12/12/2026): o Gerente é só do administrador — a
 // caixinha tabela_precos_tarefas não é mais lida; quem vê é a Tabela de Preços E o administrador (lib/gerentes.ts).
-assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'conferencia' \| 'tarefas' \| 'resumo' \| 'chamados' \| 'faturamento'$/m)
+assert.match(setup, /^type Tab = 'tabela' \| 'contas' \| 'conferencia' \| 'tarefas' \| 'resumo' \| 'chamados' \| 'faturamento' \| 'comissao'$/m)
 assert.doesNotMatch(setup, /useCan\('tabela_precos_tarefas'/)
 assert.doesNotMatch(setup, /\bpodeTarefas\b/)
 assert.match(setup, /const verTarefas = computed\(\(\) => podePrecos\.value && podeVerTarefas\(auth\.user, 'vendas'\)\)/)
