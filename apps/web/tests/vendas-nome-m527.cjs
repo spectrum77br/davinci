@@ -50,7 +50,7 @@ function textosDoCodigo(codigo, arquivo) {
   assert.match(descriptor.template.content, /^\s*<div class="space-y-4">[\s\S]*?<PageHeader title="Vendas" \/>/, 'título: Vendas')
   const tabs = setup.slice(setup.indexOf('const TABS:'), setup.indexOf('\n]', setup.indexOf('const TABS:')))
   assert.deepEqual([...tabs.matchAll(/\{ key: '([^']+)', label: '([^']+)' \}/g)].map((m) => [m[1], m[2]]),
-    [['tabela', 'Vendas'], ['contas', 'Contas'], ['conferencia', 'Conferência']],
+    [['tabela', 'Vendas'], ['contas', 'Contas'], ['conferencia', 'Ads']],
     'sub-abas Vendas | Contas | Conferência (mesma ordem; a chave tabela fica; M-529: a Produtos saiu)')
   assert.match(setup, /\n {2}titulo: 'Vendas',\n {2}conteudo: \[/, 'a Ajuda da 1ª sub-aba se chama Vendas')
   assert.match(setup, /a\.download = `vendas-\$\{department\.value\}-\$\{isoToday\(\)\}\.csv`/, 'Excel da grade: vendas-<departamento>-<data>')

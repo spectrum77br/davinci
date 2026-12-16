@@ -77,13 +77,15 @@ definePageMeta({
 // M-529 (06/12/2026): a sub-aba "Produtos" saiu nas três abas (as linhas nascem do cadastro do
 // produto desde a M-526; o Catálogo virou coluna da grade de Vendas, o MEGA e as fotos foram para o
 // Produtos 2, a Validade fica na Certificações): ficam Vendas | Contas | Conferência.
+// M-914 (15/12/2026): a Conferência passa a se chamar "Ads". Só o nome: a key, o endereço
+// /pricing/conferencia (o link do aviso do Threema) e a permissão `marketing` ficam.
 // M-823 (Eduardo 12/12/2026): + a sub-aba Chamados do Gerente (/pricing/chamados).
 type Tab = 'tabela' | 'contas' | 'conferencia' | 'tarefas' | 'resumo' | 'chamados' | 'faturamento'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'tabela', label: 'Vendas' },
   { key: 'contas', label: 'Contas' },
-  { key: 'conferencia', label: 'Conferência' },
+  { key: 'conferencia', label: 'Ads' },
 ]
 // Quem vê o quê na linha dos botões: os departamentos (e as sub-abas Vendas e
 // Contas) são da Tabela de Preços; o botão Faturamento, da permissão Faturamento.

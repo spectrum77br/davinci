@@ -42,7 +42,7 @@ const { TABS, META } = new Function('navigateTo', 'useAuthStore', `${compiled.ou
 // entrou a Conferência; a Concorrência continua fora — tests/pricing-tarefas-subaba.cjs
 // confere as fileiras).
 // M-529 (06/12/2026): a sub-aba Produtos saiu (o link antigo /pricing/produtos abre Vendas, como a Concorrência).
-assert.deepEqual(TABS.map((t) => t.label), ['Vendas', 'Contas', 'Conferência'])
+assert.deepEqual(TABS.map((t) => t.label), ['Vendas', 'Contas', 'Ads'])
 assert.deepEqual(TABS.map((t) => t.key), ['tabela', 'contas', 'conferencia'])
 
 // A permissão da página: Tabela de Preços (ou, desde o item 6, Faturamento).

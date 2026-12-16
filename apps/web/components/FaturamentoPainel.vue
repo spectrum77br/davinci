@@ -122,7 +122,7 @@ function ajudaFaturamento(admin: boolean) {
           { termo: 'Faturamento', texto: 'soma do total dos pedidos, como está no Bling. É o valor bruto: não desconta comissão nem reembolso.' },
           { termo: 'Ticket médio', texto: 'faturamento ÷ pedidos.' },
           { termo: 'Pendências', cartao: true, texto: 'quantos cartões vermelhos a conta tem na tela Vendas (Celular, Eletro e Mala).' },
-          { termo: 'Investimento', texto: 'afiliados + Ads, do Marketing, na conta no período. Shopee: as semanas fechadas da Conferência (a semana que cruza o período entra pelos dias; a semana atual entra quando fechar). Mercado Livre: o Ads de cada dia. Passe o mouse para ver as duas partes. "—" quer dizer sem dado.' },
+          { termo: 'Investimento', texto: 'afiliados + Ads, do Marketing, na conta no período. Shopee: as semanas fechadas da aba Ads (a semana que cruza o período entra pelos dias; a semana atual entra quando fechar). Mercado Livre: o Ads de cada dia. Passe o mouse para ver as duas partes. "—" quer dizer sem dado.' },
           { termo: '% Investimento', texto: 'investimento ÷ faturamento da conta. Na linha Total, a soma dos investimentos ÷ o faturamento total.' },
           ...(admin
             ? [{ termo: 'Margem (só ADM)', texto: 'resultado das vendas no período, da Conciliação: (sobrou de todos os pedidos − Ads) ÷ custo dos produtos. Pedido ainda não pago entra pelo valor previsto; pedido sem valor de venda fica fora até a plataforma calcular a venda. Só o Ads é descontado: os afiliados já saem do valor de cada pedido. Negativa em vermelho. "—" quer dizer conta fora da Conciliação, sem pedido no período (fica fora do Total, com o Ads dela) ou período que começa antes do início dela (24/10/2026). Passe o mouse para ver a conta.' }]
@@ -580,7 +580,7 @@ const tituloMargemTotal = computed(() => {
   if (!t.margem) return [fora, semPedido].filter(Boolean).join('\n') || 'Nenhuma conta filtrada está na Conciliação.'
   const linhas = contaMargem(t.margem)
   if (!t.margem.ads_com_dado) linhas.push('Conta sem dado de Ads no Marketing entra com R$ 0,00.')
-  if (t.margem.ads_ate) linhas.push('Alguma conta só tem o Ads das semanas fechadas da Conferência (a semana atual entra quando fechar).')
+  if (t.margem.ads_ate) linhas.push('Alguma conta só tem o Ads das semanas fechadas da aba Ads (a semana atual entra quando fechar).')
   if (fora) linhas.push(fora)
   if (semPedido) linhas.push(semPedido)
   return linhas.join('\n')
@@ -603,7 +603,7 @@ const tituloInvestimentoTotal = computed(() => {
   if (t.investimento == null) return 'Sem dado de afiliados nem de Ads no Marketing nas contas filtradas.'
   const linhas = [partesInvestimento(t.afiliados, t.ads)]
   if (t.parcial) linhas.push('Alguma conta só tem dado depois do início do período.')
-  if (t.ate) linhas.push('Alguma conta só tem as semanas fechadas da Conferência (a semana atual entra quando fechar).')
+  if (t.ate) linhas.push('Alguma conta só tem as semanas fechadas da aba Ads (a semana atual entra quando fechar).')
   return linhas.join('\n')
 })
 function tituloPendencias(p: number | null): string {

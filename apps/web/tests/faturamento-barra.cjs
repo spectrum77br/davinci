@@ -402,10 +402,10 @@ async function principal() {
   assert.equal(balao(rodapeHtml, 'data-margem-total'),
     `Sobrou ${brl(73127.55)} − Ads ${brl(2868.63)} ÷ custo ${brl(279715)} · 409 pedidos: 179 pagos, 185 com valor previsto, `
     + '34 cancelados, 11 sem valor de venda\nConta sem dado de Ads no Marketing entra com R$ 0,00.\n'
-    + 'Alguma conta só tem o Ads das semanas fechadas da Conferência (a semana atual entra quando fechar).')
+    + 'Alguma conta só tem o Ads das semanas fechadas da aba Ads (a semana atual entra quando fechar).')
   assert.equal(balao(rodapeHtml, 'data-investimento-total'),
     `Afiliados ${brl(5711.94)} + Ads ${brl(2868.63)}\nAlguma conta só tem dado depois do início do período.\n`
-    + 'Alguma conta só tem as semanas fechadas da Conferência (a semana atual entra quando fechar).')
+    + 'Alguma conta só tem as semanas fechadas da aba Ads (a semana atual entra quando fechar).')
 
   // As pendências: uma grade e uma conferência por categoria, uma vez só.
   const doPreco = adm.chamadas.filter((u) => u.startsWith('/api/pricing/'))
@@ -536,7 +536,7 @@ async function principal() {
   assert.equal(balao(html.match(/<tfoot\b[^>]*>([\s\S]*?)<\/tfoot>/)[1], 'data-margem-total'),
     `Sobrou ${brl(73017.55)} − Ads ${brl(2718.63)} ÷ custo ${brl(278695)} · 397 pedidos: 172 pagos, 182 com valor previsto, `
     + '33 cancelados, 10 sem valor de venda\n'
-    + 'Alguma conta só tem o Ads das semanas fechadas da Conferência (a semana atual entra quando fechar).\n'
+    + 'Alguma conta só tem o Ads das semanas fechadas da aba Ads (a semana atual entra quando fechar).\n'
     + '1 conta(s) fora: a Conciliação começa em 24/10/2026.\n'
     + '1 conta(s) sem pedido no período ficam fora (o Ads delas também).')
   // Só a conta sem pedido filtrada: o Total fica "—" e diz por quê.
