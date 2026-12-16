@@ -103,7 +103,7 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   assert.equal(cfg.resource, 'configuracoes')
   // 09/12/2026: Tarefas é a 3ª aba de Cadastros › Usuários. Só de admin NA BARRA (a tela é de
   // todos: quem não é admin tem o item próprio no menu).
-  assert.deepEqual(rotulos(nav.TABS_USUARIOS), ['Usuários', 'Usuários grupos', 'Tarefas'])
+  assert.deepEqual(rotulos(nav.TABS_USUARIOS), ['Usuários', 'Grupos', 'Tarefas'])
   const tar = nav.TABS_USUARIOS[2]
   assert.ok(tar.adminOnly && tar.to === '/tarefas' && !tar.abas, 'Tarefas: aba de dentro de Usuários')
   assert.ok(nav.TABS_CONFIGURACOES.every((t) => !t.abas), 'a fileira Usuários › Permissões › Tarefas saiu de Configurações')
@@ -338,7 +338,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.match(pagina('tarefas.vue'), /<h1 v-if="!isAdmin" [^>]*>Tarefas<\/h1>/)
   assert.doesNotMatch(pagina('tarefas.vue'), /TABS_CONFIGURACOES/)
   // 08/12/2026: as duas telas no topo de Cadastros, só de admin: a aba Usuários da primeira fileira
-  // e, embaixo, a fileira de dentro dela (Usuários · Usuários grupos), como Integrações. Os
+  // e, embaixo, a fileira de dentro dela (Usuários · Grupos), como Integrações. Os
   // endereços de antes levam a elas.
   for (const p of ['cadastro-usuarios.vue', 'cadastro-usuarios-grupos.vue']) {
     assert.match(pagina(p), /<CadastrosTopo>\s*<RouteTabs :tabs="TABS_USUARIOS" sub \/>/, p)

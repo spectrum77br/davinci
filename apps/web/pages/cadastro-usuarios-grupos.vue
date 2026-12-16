@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// Cadastros › Usuários grupos (08/12/2026). Pedido do Marco: as permissões saem das caixinhas por
-// pessoa (Configurações › Usuários e Permissões) e passam a ser de GRUPOS ("Vendas", "Estoque"…):
+// Cadastros › Grupos (08/12/2026; "Usuários grupos" até a M-952). Pedido do Marco: as permissões
+// saem das caixinhas por pessoa (Configurações › Usuários e Permissões) e passam a ser de GRUPOS ("Vendas", "Estoque"…):
 // cada grupo diz quais telas libera (ver, editar, excluir) e a pessoa abre a soma dos grupos em
-// que está (quem entra e quem sai: Cadastros › Usuários, Editar). Administrador abre tudo, sem
+// que está (quem entra e quem sai: Cadastros › Usuários, clicando na pessoa). Administrador abre tudo, sem
 // grupo. Só administrador (a aba, a página e as rotas: routers/acesso_grupos.py). Fica na primeira
 // fileira de Cadastros, dentro da aba Usuários (lib/navGroups: TABS_USUARIOS), em /usuarios-grupos.
 //   Barra: Buscar | Layout ▾ | Excel | Atualizar | + Incluir e, à direita, a peça de seleção
@@ -32,12 +32,12 @@ useAjuda({
   titulo: 'Cadastros',
   conteudo: [
     {
-      titulo: 'Usuários grupos',
+      titulo: 'Grupos',
       itens: [
         { termo: 'Grupo', texto: 'um conjunto de telas do DaVinci (ver, editar, excluir). A pessoa abre a soma dos grupos em que está.' },
-        { termo: 'Pessoas', texto: 'quem está no grupo. Para pôr ou tirar alguém: Cadastros › Usuários, Editar.' },
+        { termo: 'Pessoas', texto: 'quem está no grupo. Para pôr ou tirar alguém: Cadastros › Usuários, clique na pessoa.' },
         { termo: 'Editar', texto: 'abre o grupo com as caixinhas das telas. Se a mudança tirar ou der tela a alguém do grupo, a janela mostra quem muda antes de gravar.' },
-        { termo: 'Lojas e tags', texto: 'não são do grupo: ficam em cada pessoa (equipe, contas e tags de estoque).' },
+        { termo: 'Lojas e tags', texto: 'não são do grupo: ficam em cada pessoa (equipe, contas e tags de envio).' },
       ],
     },
     {

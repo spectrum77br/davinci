@@ -200,7 +200,7 @@ const CAMPO = 'h-8 w-full rounded border border-input bg-background px-2 text-sm
           <span class="mt-1 block text-[11px] text-muted-foreground">Preenche as caixinhas com o que a pessoa abre hoje; ela não entra no grupo por isso.</span>
         </label>
         <p v-if="grupo?.pessoas.length" class="text-xs text-muted-foreground" data-grupo-pessoas>
-          No grupo: {{ grupo.pessoas.map((p) => p.nome).join(', ') }}. Quem entra e quem sai: Cadastros › Usuários, Editar.
+          No grupo: {{ grupo.pessoas.map((p) => p.nome).join(', ') }}. Quem entra e quem sai: Cadastros › Usuários, clique na pessoa.
         </p>
 
         <!-- O que a lista mostra: as ligadas (o começo) ou todas, e a busca pelo nome da tela. -->

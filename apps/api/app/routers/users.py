@@ -393,7 +393,7 @@ async def patch_permissions(
             detail={
                 "code": "usuario_em_grupos",
                 "message": "Esta pessoa está em grupos: as telas dela são as dos grupos "
-                "(Cadastros › Usuários grupos).",
+                "(Cadastros › Usuários › Grupos).",
             },
         )
 
@@ -572,7 +572,7 @@ def _recusa_desabilitar(e: HTTPException) -> HTTPException:
         itens = "item ativo" if n == 1 else "itens ativos"
         msg = (
             f"Responde por {n} {itens} do Imobilizado: transfira antes de desabilitar "
-            "(no Editar da pessoa, ao trocar o Status)."
+            "(na janela da pessoa, ao trocar o Status)."
         )
     else:
         return e

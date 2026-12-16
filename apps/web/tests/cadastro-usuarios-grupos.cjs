@@ -1,5 +1,5 @@
 // Run from apps/web: node tests/cadastro-usuarios-grupos.cjs
-// Cadastros › Usuários e Cadastros › Usuários grupos (08/12/2026, pedido do Marco): as permissões
+// Cadastros › Usuários e Grupos (08/12/2026, pedido do Marco): as permissões
 // saem das caixinhas por pessoa (Configurações › Usuários e Permissões, que deixam de existir) e
 // passam a ser de GRUPOS; a pessoa abre a soma dos grupos dela. As páginas e as janelas de verdade
 // (pages/cadastro-usuarios.vue, pages/cadastro-usuarios-grupos.vue, components/UsuarioEditar.vue,
@@ -10,12 +10,12 @@
 //  (a) lib/acessoGrupos.ts: a cascata, a conta das telas, o resumo "Chamados (ver, editar)";
 //  (b) o menu: a aba Usuários na primeira fileira de Cadastros (só administrador), com as duas
 //      telas dentro; fora das sub-abas do grupo Cadastros e de Configurações;
-//  (c) Usuários: a barra, as colunas, "Sem grupo" / "Tudo (administrador)", o Editar no fim, a
-//      linha abre a janela; o filtro por Grupos; o lápis do Threema (Enter + blur = um aviso só);
-//      a lixeira DESABILITA; "+ Incluir" cria e abre o Editar;
+//  (c) Usuários (M-952): a barra, as colunas sem E-mail, Bling e Editar, "Todas as tags", a linha
+//      abre a janela e a caixinha só marca; a lixeira DESABILITA; "+ Incluir" pede Nome e Senha (4
+//      números), mostra o erro embaixo do campo e abre a janela da pessoa nova;
 //  (d) a janela da pessoa: a prévia do que ganha e perde, o Salvar grava a pessoa e os grupos, a
 //      confirmação de quem perde tela, administrador sem grupo, ?editar=<id>;
-//  (e) Usuários grupos: a lista, o grupo novo copiando de uma pessoa, a cascata, o "só conferir"
+//  (e) Grupos: a lista, o grupo novo copiando de uma pessoa, a cascata, o "só conferir"
 //      de quem muda com o "Salvar assim", o grupo com pessoas não é excluído.
 const assert = require('node:assert/strict')
 // O DOM antes do Vue (o runtime-dom guarda o `document` ao carregar).
@@ -102,9 +102,12 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   assert.equal(G.mesmosGrupos([2, 1], [1, 2]), true)
   assert.equal(G.mesmosGrupos([1], [1, 2]), false)
   // O texto da coluna Grupos.
-  assert.equal(G.textoDosGrupos({ role: 'admin', grupos: [] }), 'Tudo (administrador)')
-  assert.equal(G.textoDosGrupos({ role: 'user', grupos: [] }), 'Sem grupo')
-  // Na ordem que o servidor manda (A–Z pelo nome do grupo).
+  assert.equal(G.textoDosGrupos({ role: 'admin', grupos: [] }), 'Administrador')
+  assert.equal(G.textoDosGrupos({ role: 'user', grupos: [] }), '', 'sem grupo: a tela põe o traço')
+  assert.equal(G.textoDosGrupos({ role: 'user', grupos: [{ id: 2, nome: 'Vendas' }, { id: 3, nome: 'Ética' }, { id: 1, nome: 'Estoque' }] }), 'Estoque, Ética, Vendas', 'A–Z, venha como vier')
+  // As tags de envio, com o ponto e em A–Z.
+  assert.equal(G.nomesDasTags(['sp', 'cd']), '.cd, .sp')
+  assert.equal(G.nomesDasTags(null), '')
   assert.equal(G.textoDosGrupos({ role: 'user', grupos: [{ id: 1, nome: 'Estoque' }, { id: 2, nome: 'Vendas' }] }), 'Estoque, Vendas')
   assert.equal(G.nomeDaEquipe(2), 'Equipe 2')
   assert.equal(G.nomeDaEquipe(null), '')
@@ -181,7 +184,7 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   // da segunda fileira (as sub-abas do grupo Cadastros). Rotas fora de /cadastros/.
   assert.deepEqual(nav.TABS_USUARIOS.map((t) => [t.label, t.to, t.adminOnly, t.resource]), [
     ['Usuários', '/usuarios', true, undefined],
-    ['Usuários grupos', '/usuarios-grupos', true, undefined],
+    ['Grupos', '/usuarios-grupos', true, undefined],
     // 09/12/2026: Tarefas saiu de Configurações e veio para cá (só na barra do administrador).
     ['Tarefas', '/tarefas', true, undefined],
   ])
@@ -238,6 +241,7 @@ function BANCO() {
       pessoa('paris', { name: 'paris', stock_tags: ['sp', 'ci'], permissions: { controle_estoque: P(true, true) } }),
       pessoa('novata', { name: 'novata', status: 'pending' }),
     ],
+    tags_envio: ['.cd', '.ci', '.dv', '.pi', '.ra', '.sp'],
     grupos: [], // { id, nome, descricao, permissoes, colunas, membros: [id da pessoa] }
     proximo: 1,
   }
@@ -277,8 +281,17 @@ function dubleApi(banco) {
       return { items: itens.map(publico), total: itens.length, page: 1, per_page: 200 }
     }
     if (metodo === 'POST' && url === '/api/users') {
-      banco.usuarios.push(pessoa(options.body.email.split('@')[0], { email: options.body.email, name: options.body.name ?? null, status: 'pending' }))
+      // Como o servidor da M-948 e da M-950: o nome e a senha de 4 números; o e-mail não vem.
+      const { name: nome, password: senha, ...resto } = options.body
+      if (banco.usuarios.some((u) => u.name?.toLowerCase() === nome.toLowerCase())) throw erro(409, { code: 'nome_repetido', mensagem: 'Já existe um usuário com este nome.' })
+      if (senha === '1234') throw erro(422, { code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' })
+      if (resto.threema === 'CURTO') throw erro(422, { code: 'threema_invalido', message: 'O ID do Threema tem 8 letras/números (ex.: ABCD1234): confira.' })
+      banco.usuarios.push(pessoa(nome, { ...resto, email: null, name: nome, status: 'pending', has_password: true }))
       return publico(banco.usuarios.at(-1))
+    }
+    if (url === '/api/produto-cadastros/listas') {
+      if (!banco.tags_envio) throw erro(500, null)
+      return { tags_envio: [...banco.tags_envio] }
     }
     if (url === '/api/users/desabilitar-varios') {
       const desabilitados = [], recusados = []
@@ -333,7 +346,7 @@ function dubleApi(banco) {
     if (url === '/api/acesso/grupos/excluir-varios') {
       const ids = options.body.ids.map(Number)
       const com = (g) => g.membros.length
-      const motivo = (g) => `Tem ${com(g)} ${com(g) === 1 ? 'pessoa' : 'pessoas'}: tire do grupo antes (Cadastros › Usuários, Editar).`
+      const motivo = (g) => `Tem ${com(g)} ${com(g) === 1 ? 'pessoa' : 'pessoas'}: tire do grupo antes (Cadastros › Usuários, clique na pessoa).`
       if (options.body.so_conferir) {
         return { detalhes: Object.fromEntries(ids.map((id) => { const g = banco.grupos.find((x) => x.id === id); return [String(id), com(g) ? `${com(g)} ${com(g) === 1 ? 'pessoa' : 'pessoas'}` : 'Sem pessoas'] })), recusados: [] }
       }
@@ -381,6 +394,7 @@ const esperar = async () => {
   }
 }
 const confirmacoes = []
+const ajuda = []
 let responderConfirm = true
 function componente(rel, globais) {
   const { descriptor, errors } = parse(ler(rel), { filename: rel })
@@ -399,7 +413,7 @@ async function montar(rel, banco, { editar = null } = {}) {
   const baixados = []
   const blobs = []
   const globais = {
-    definePageMeta: () => {}, useApi: () => ({ api }), useAjuda: () => {}, useAuthStore: () => sessao,
+    definePageMeta: () => {}, useApi: () => ({ api }), useAjuda: (a) => { ajuda.push(a) }, useAuthStore: () => sessao,
     useIsAdmin: () => Vue.computed(() => sessao.user.role === 'admin'),
     useRoute: () => rota,
     useRouter: () => ({ replace: (to) => { trocas.push(to); rota.query = Object.fromEntries(Object.entries(to.query || {}).filter(([, v]) => v !== undefined)) } }),
@@ -440,7 +454,7 @@ async function montar(rel, banco, { editar = null } = {}) {
     await esperar()
   }
   return {
-    el, $, $$, texto, clicar, digitar, calls, trocas, baixados, rota, banco,
+    el, $, $$, texto, clicar, digitar, calls, trocas, baixados, blobs, rota, banco,
     titulos: () => $$('table.tabela-padrao:not([data-grupo-telas]) thead th').map(texto),
     corpo: () => $$('table.tabela-padrao:not([data-grupo-telas]) tbody tr').map((tr) => [...tr.children].map(texto)),
     contador: () => texto($('[data-contador]')).replace(/\s*×$/, ''),
@@ -465,35 +479,39 @@ const celula = (linha, i) => linha[i]
     const banco = BANCO()
     banco.grupos.push({ id: banco.proximo++, nome: 'Estoque', descricao: 'Controle de Estoque', permissoes: { controle_estoque: P(true, true) }, membros: ['paris'] })
     const t = await montar('pages/cadastro-usuarios.vue', banco)
-    assert.deepEqual(t.calls, [['GET', '/api/users?per_page=200']])
+    assert.deepEqual(t.calls, [['GET', '/api/users?per_page=200'], ['GET', '/api/produto-cadastros/listas']])
     // O topo de Cadastros (um título só): Usuários acesa na primeira fileira e, na de dentro, as
     // duas telas com a desta página acesa; sem a fileira das sub-abas do grupo Cadastros. A barra
     // na ordem do padrão.
     assert.equal(t.$$('h1').length, 1)
     assert.equal(t.texto(t.$('h1')), 'Cadastros')
-    assert.deepEqual(t.fileiras(), [['Usuários'], ['Usuários', 'Usuários grupos', 'Tarefas'], ['Usuários']])
+    assert.deepEqual(t.fileiras(), [['Usuários'], ['Usuários', 'Grupos', 'Tarefas'], ['Usuários']])
     assert.deepEqual(t.barra(), ['busca', 'layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
     assert.match(t.$('[data-acao="atualizar"]').className, /\bbtn-primary\b/)
     assert.doesNotMatch(t.$('[data-acao="incluir"]').className, /btn-primary/, '+ Incluir branco')
-    // As colunas, a caixinha na frente e o Editar (cheio, na cor do tema) no fim.
-    // 09/12/2026 (Marco): sem Papel (os Grupos já dizem quem é administrador), Duoke, Tuta e Equipe.
-    assert.deepEqual(t.titulos(), ['', 'Nome', 'E-mail', 'Grupos', 'Tags de estoque', 'UpSeller', 'Bling', 'AdsPower', 'Threema', 'Status', 'Último login', ''])
+    // As colunas, com a caixinha na frente. 09/12/2026 (Marco): sem Papel, Duoke, Tuta e Equipe.
+    // M-952 (15/12/2026): sem E-mail, sem Bling e sem o botão Editar.
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'Grupos', 'Tags de envio', 'UpSeller', 'AdsPower', 'Threema', 'Status', 'Último login'])
+    assert.equal(t.$('[data-campo="busca"]').placeholder, 'buscar nome, grupo…')
+    assert.doesNotMatch(t.el.innerHTML, /exemplo\.test|E-mail|Bling|Editar/i, 'nem o e-mail de ninguém na página')
+    assert.doesNotMatch(JSON.stringify(ajuda.at(-1)), /e-mail|bling|editar|Usuários grupos|estoque, marketing/i)
     assert.match(t.$('table').className, /^tabela-padrao /)
     assert.match(t.$('thead').className, /sticky top-0/)
     const linhas = t.corpo()
     assert.deepEqual(linhas.map((l) => celula(l, 1)), ['Admin de sempre', 'israel', 'londres', 'novata', 'paris'], 'A–Z pelo nome')
-    assert.deepEqual(linhas.map((l) => celula(l, 3)), ['Tudo (administrador)', 'Sem grupo', 'Sem grupo', 'Sem grupo', 'Estoque'])
-    assert.equal(celula(linhas[4], 4), '.ci, .sp')
-    assert.equal(celula(linhas[3], 9), 'PendenteAprovar', 'o Aprovar ao lado do Status de quem está pendente')
-    assert.ok(linhas.every((l) => l.at(-1) === 'Editar'))
-    assert.match(t.$('tbody [data-acao="editar"]').className, /btn btn-sm btn-primary h-6/)
+    assert.deepEqual(linhas.map((l) => celula(l, 2)), ['Administrador', '—', '—', '—', 'Estoque'])
+    assert.deepEqual(linhas.map((l) => celula(l, 3)), ['Todas as tags', '—', '—', '—', '.ci, .sp'])
+    assert.equal(celula(linhas[3], 7), 'Pendente Aprovar', 'o Aprovar ao lado do Status de quem está pendente')
+    // O Status e o Threema são só texto: sem cor, sem moldura e sem lápis.
+    assert.equal(t.$('tr[data-usuario="paris"] [data-celula="status"]').innerHTML.replace(/<!--.*?-->/g, '').trim(), 'Ativo')
+    assert.equal(t.$('tr[data-usuario="londres"] [data-celula="threema"]').innerHTML.replace(/<!--.*?-->/g, '').trim(), 'TSTL0001')
     assert.equal(t.contador(), '5 usuários · 0 selecionados')
-    // O cabeçalho arrasta (a peça comum) e o Layout tem as 10 colunas, com "Filtrar" só nas 3 de poucos valores.
-    assert.equal(t.$$('thead th[data-ordem-th]').length, 10)
+    // O cabeçalho arrasta (a peça comum) e o Layout tem as 8 colunas, com "Filtrar" só nas 3 de poucos valores.
+    assert.equal(t.$$('thead th[data-ordem-th]').length, 8)
     const itens = t.$$('[data-menu-layout] [data-ordem-item]')
-    assert.equal(itens.length, 10)
+    assert.equal(itens.length, 8)
     assert.deepEqual(itens.filter((i) => [...i.querySelectorAll('button')].some((b) => t.texto(b) === 'Filtrar')).map((i) => t.texto(i).replace(/\s*Filtrar$/, '')),
-      ['Grupos', 'Tags de estoque', 'Status'])
+      ['Grupos', 'Tags de envio', 'Status'])
     // Esconder uma coluna guarda as ESCONDIDAS neste navegador.
     await t.clicar(itens.find((i) => t.texto(i) === 'UpSeller').querySelector('input[type="checkbox"]'))
     assert.ok(!t.titulos().includes('UpSeller'))
@@ -504,47 +522,28 @@ const celula = (linha, i) => linha[i]
     await t.digitar(t.$('[data-campo="busca"]'), 'estoque')
     assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['paris'])
     assert.equal(t.contador(), '1 usuário · 0 selecionados')
+    // …mas não o e-mail, que saiu da tela.
+    await t.digitar(t.$('[data-campo="busca"]'), 'exemplo.test')
+    assert.equal(t.contador(), '0 usuários · 0 selecionados')
     await t.digitar(t.$('[data-campo="busca"]'), '')
-
-    // O lápis do Threema: Enter salva e o blur que vem logo depois NÃO salva de novo (um aviso só).
-    const campoThreema = async (id) => { await t.clicar(`tr[data-usuario="${id}"] [data-acao="threema"]`); return t.$(`tr[data-usuario="${id}"] [data-celula="threema"] input`) }
-    let n0 = confirmacoes.length
-    responderConfirm = false
-    let campo = await campoThreema('londres')
-    assert.equal(campo.value, 'TSTL0001')
-    campo.value = 'TSTL0002'
-    campo.dispatchEvent(new window.Event('input'))
-    campo.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }))
-    campo.dispatchEvent(new window.Event('blur'))
-    await esperar()
-    assert.equal(confirmacoes.length - n0, 1, 'um aviso só')
-    assert.match(confirmacoes.at(-1), /londres recebe 1 envio/)
-    assert.ok(!t.calls.some(([m]) => m === 'PATCH'), 'cancelou: nada salvo')
-    responderConfirm = true
-    campo = await campoThreema('londres')
-    campo.value = 'tstl0002'
-    campo.dispatchEvent(new window.Event('input'))
-    campo.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }))
-    campo.dispatchEvent(new window.Event('blur'))
-    await esperar()
-    assert.deepEqual(t.calls.filter(([m]) => m === 'PATCH'), [['PATCH', '/api/users/londres', { threema: 'TSTL0002' }]], 'confirmou: salva uma vez, em maiúsculas')
-    assert.equal(t.texto(t.$('tr[data-usuario="londres"] [data-acao="threema"]')), 'TSTL0002')
-    // ID torto: nada vai, a tela diz o porquê.
-    campo = await campoThreema('israel')
-    campo.value = 'curto'
-    campo.dispatchEvent(new window.Event('input'))
-    campo.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }))
-    await esperar()
-    assert.match(t.texto(t.$('[role="alert"]')), /Threema "CURTO": o ID tem 8 letras\/números/)
-    assert.equal(t.calls.filter(([m]) => m === 'PATCH').length, 1)
 
     // Aprovar quem está pendente.
     await t.clicar('tr[data-usuario="novata"] [data-acao="aprovar"]')
     assert.deepEqual(t.calls.filter(([m]) => m === 'PATCH').at(-1), ['PATCH', '/api/users/novata', { status: 'active' }])
-    assert.equal(celula(t.corpo()[3], 9), 'Ativo')
+    assert.equal(celula(t.corpo()[3], 7), 'Ativo')
+    assert.equal(t.$('[data-usuario-editar]'), null, 'o Aprovar não abre a janela')
 
-    // A linha abre a janela da pessoa; a caixinha, o Threema e o Editar não abrem pela linha.
-    assert.equal(t.$('[data-usuario-editar]'), null)
+    // Clicar em qualquer lugar da linha abre a janela da pessoa (ou Enter na linha); a caixinha só marca.
+    for (const c of ['nome', 'grupos', 'tags', 'upseller', 'adspower', 'threema', 'status', 'ultimo_login']) {
+      await t.clicar(`tr[data-usuario="londres"] [data-celula="${c}"]`)
+      assert.equal(t.texto(t.$('[data-usuario-titulo]')), 'londres', c)
+      await t.clicar(t.$$('[data-usuario-editar] button').find((b) => t.texto(b) === 'Cancelar'))
+      assert.equal(t.$('[data-usuario-editar]'), null)
+    }
+    t.$('tr[data-usuario="paris"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }))
+    await esperar()
+    assert.equal(t.texto(t.$('[data-usuario-titulo]')), 'paris')
+    await t.clicar(t.$$('[data-usuario-editar] button').find((b) => t.texto(b) === 'Cancelar'))
     await t.clicar('tr[data-usuario="israel"] input[data-selecionar]')
     assert.equal(t.$('[data-usuario-editar]'), null)
     assert.equal(t.contador(), '5 usuários · 1 selecionado')
@@ -558,25 +557,92 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['Admin de sempre', 'londres', 'novata', 'paris'], 'sai da lista')
     assert.ok(banco.usuarios.find((u) => u.id === 'israel').disabled_at, 'continua guardado, desabilitado')
 
-    // "+ Incluir": cria (sem senha: só o que foi preenchido) e abre o Editar da pessoa nova.
+    // "+ Incluir": o Nome e a Senha, sem frase, sem E-mail e sem Bling.
     await t.clicar('[data-acao="incluir"]')
-    const novo = t.$('[data-usuario-novo]')
-    assert.match(t.texto(novo), /A pessoa nasce pendente e sem grupo\. Depois de criar, o Editar dela abre para marcar os grupos\./)
-    await t.digitar(novo.querySelector('input[type="email"]'), 'tokyo@exemplo.test')
-    novo.querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true }))
-    await esperar()
-    assert.deepEqual(t.calls.find(([m, u]) => m === 'POST' && u === '/api/users'), ['POST', '/api/users', { email: 'tokyo@exemplo.test' }])
-    assert.equal(t.$('[data-usuario-novo]'), null)
-    assert.equal(t.texto(t.$('[data-usuario-editar] [data-usuario-titulo]')), 'tokyo@exemplo.test')
+    const novo = () => t.$('[data-usuario-novo]')
+    const campo = (c) => novo().querySelector(`[data-campo="${c}"]`)
+    const criar = async () => { novo().querySelector('form').dispatchEvent(new window.Event('submit', { cancelable: true })); await esperar() }
+    const erroDe = (c) => t.texto(novo().querySelector(`[data-erro="${c}"]`))
+    const postados = () => t.calls.filter(([m, u]) => m === 'POST' && u === '/api/users')
+    assert.deepEqual([...novo().querySelectorAll('h2, h3, label, p, button')].map(t.texto).filter(Boolean),
+      ['Novo usuário', 'Dados', 'Nome *', 'Tuta', 'UpSeller', 'AdsPower', 'Duoke', 'Threema', 'Senha de acesso', 'Senha *', 'Cancelar', 'Criar'])
+    assert.ok([...novo().querySelectorAll('h3')].every((h) => /\buppercase\b/.test(h.className)), 'as seções em caixa alta')
+    assert.match(novo().querySelector('[data-secao="dados"] .grid').className, /sm:grid-cols-3/, '3 por linha')
+    assert.deepEqual(['inputmode', 'maxlength'].map((a) => campo('senha').getAttribute(a)), ['numeric', '4'])
+    // Faltando: o erro embaixo do campo certo, e nada vai.
+    await criar()
+    assert.deepEqual([erroDe('nome'), erroDe('senha')], ['Preencha o nome.', 'A senha tem 4 números.'])
+    assert.ok(campo('nome').closest('label').contains(novo().querySelector('[data-erro="nome"]')) && campo('senha').closest('label').contains(novo().querySelector('[data-erro="senha"]')))
+    // A senha só aceita números, no máximo 4.
+    await t.digitar(campo('senha'), '1a2-34567')
+    assert.equal(campo('senha').value, '1234')
+    await t.digitar(campo('nome'), ' Londres ')
+    await criar()
+    assert.deepEqual([erroDe('nome'), erroDe('senha')], ['Já existe um usuário com este nome.', ''], 'do servidor, no campo do nome')
+    await t.digitar(campo('nome'), 'tokyo')
+    await criar()
+    assert.deepEqual([erroDe('nome'), erroDe('senha')], ['', 'Senha fácil demais. Escolha outra.'])
+    // O de outro campo, no rodapé.
+    await t.digitar(campo('senha'), '7305')
+    await t.digitar(campo('threema'), 'CURTO')
+    await criar()
+    assert.match(erroDe('geral'), /^O ID do Threema tem 8 letras/)
+    // Certo: só o que foi preenchido (nada de e-mail nem de Bling); a janela da pessoa nova abre.
+    await t.digitar(campo('threema'), '')
+    await t.digitar(campo('upseller'), 'tokyo-up')
+    const antes = postados().length
+    await criar()
+    assert.deepEqual(postados().slice(antes), [['POST', '/api/users', { name: 'tokyo', password: '7305', upseller: 'tokyo-up' }]])
+    assert.equal(novo(), null)
+    assert.equal(t.texto(t.$('[data-usuario-editar] [data-usuario-titulo]')), 'tokyo')
     assert.match(t.texto(t.$('[data-grupos-sem]')), /Ainda sem grupo: hoje não abre nenhuma tela\. Marque os grupos dela\./)
     await t.clicar(t.$$('[data-usuario-editar] button').find((b) => t.texto(b) === 'Cancelar'))
     assert.equal(t.$('[data-usuario-editar]'), null)
+    // Abrir de novo começa em branco (nem a senha nem o erro de antes).
+    await t.clicar('[data-acao="incluir"]')
+    assert.deepEqual([campo('nome').value, campo('senha').value, novo().querySelector('[role="alert"]')], ['', '', null])
+    await t.clicar([...novo().querySelectorAll('button')].find((b) => t.texto(b) === 'Cancelar'))
+    assert.equal(novo(), null)
 
     // Excel: todas as linhas, com o nome do dia.
     await t.clicar('[data-acao="excel"]')
     assert.equal(t.baixados.length, 1)
     assert.match(t.baixados[0], /^cadastros-usuarios-\d{4}-\d{2}-\d{2}\.csv$/)
+    const excel = (await t.blobs[0].text()).replace(/^\uFEFF/, '').split('\n')
+    assert.equal(excel[0], '"Nome","Grupos","Tags de envio","UpSeller","AdsPower","Threema","Status","Último login"')
+    assert.equal(excel[1], '"Admin de sempre","Administrador","Todas as tags","—","—","—","Ativo","—"')
+    assert.doesNotMatch(excel.join('\n'), /@/, 'sem e-mail no Excel')
     t.desmontar()
+  }
+
+  // ═══════════════════════════════════════════════ (c2) M-952: "Todas as tags" segue o cadastro Tag de envio
+  {
+    armazem.clear()
+    // Quem já tinha escondido ou arrastado a coluna que saiu não fica com nada estranho.
+    armazem.set('cadastroUsuarios.colunasOcultas', 'email,bling,adspower')
+    armazem.set('cadastroUsuarios.colunasOrdem', JSON.stringify(['email', 'status', 'nome', 'bling', 'grupos', 'tags', 'upseller', 'adspower', 'threema', 'ultimo_login']))
+    const SEIS = ['sp', 'ra', 'pi', 'dv', 'ci', 'cd']
+    const tags = async (cadastro) => {
+      const banco = BANCO()
+      banco.tags_envio = cadastro
+      banco.usuarios.find((u) => u.id === 'israel').stock_tags = [...SEIS]
+      banco.usuarios.find((u) => u.id === 'paris').stock_tags = ['mg', ...SEIS]
+      const t = await montar('pages/cadastro-usuarios.vue', banco)
+      const celulas = Object.fromEntries(t.$$('tbody tr').map((tr) => [tr.dataset.usuario, t.texto(tr.querySelector('[data-celula="tags"]'))]))
+      const titulos = t.titulos()
+      t.desmontar()
+      return [celulas, titulos]
+    }
+    const [comSeis, titulos] = await tags(['.cd', '.ci', '.dv', '.pi', '.ra', '.sp'])
+    assert.deepEqual(titulos, ['', 'Status', 'Nome', 'Grupos', 'Tags de envio', 'UpSeller', 'Threema', 'Último login'])
+    assert.deepEqual([comSeis.admin, comSeis.israel, comSeis.londres], ['Todas as tags', 'Todas as tags', '—'])
+    // Entrou a .mg no cadastro: com as 6 de antes já não são todas.
+    const [comSete] = await tags(['.cd', '.ci', '.dv', '.mg', '.pi', '.ra', '.sp'])
+    assert.deepEqual([comSete.admin, comSete.israel, comSete.paris], ['Todas as tags', '.cd, .ci, .dv, .pi, .ra, .sp', 'Todas as tags'])
+    // Sem resposta do cadastro, valem as seis e a lista abre igual.
+    const [semResposta] = await tags(null)
+    assert.deepEqual([semResposta.admin, semResposta.israel, semResposta.londres], ['Todas as tags', 'Todas as tags', '—'])
+    armazem.clear()
   }
 
   // ═══════════════════════════════════════════════ (d) a janela da pessoa (Editar)
@@ -629,7 +695,7 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(gravou[1][2], { grupo_ids: [2] })
     assert.equal(j(), null)
     assert.deepEqual(t.trocas.at(-1), { query: { editar: undefined } }, 'o ?editar= sai do endereço')
-    assert.equal(celula(t.corpo().find((l) => celula(l, 1) === 'londres'), 3), 'Vendas')
+    assert.equal(celula(t.corpo().find((l) => celula(l, 1) === 'londres'), 2), 'Vendas')
     const londres = banco.usuarios.find((u) => u.id === 'londres')
     assert.deepEqual(londres.permissions.chamados, P(true, true, true))
     assert.deepEqual(londres.permissions.devolucoes, P())
@@ -638,7 +704,7 @@ const celula = (linha, i) => linha[i]
     assert.equal(londres.permissions.controle_estoque_see_all, true)
 
     // De novo na pessoa: já em grupo (sem o aviso de "ainda sem grupo"); somar Estoque só ganha: sem pergunta.
-    await t.clicar('tr[data-usuario="londres"] [data-acao="editar"]')
+    await t.clicar('tr[data-usuario="londres"] [data-celula="nome"]')
     assert.equal(j().querySelector('[data-grupos-sem]'), null)
     assert.equal(j().querySelector('[data-grupo="2"] input').checked, true)
     await t.clicar(j().querySelector('[data-grupo="1"] input'))
@@ -648,10 +714,10 @@ const celula = (linha, i) => linha[i]
     await salvar()
     assert.equal(confirmacoes.length, n0, 'só ganha: sem pergunta')
     assert.deepEqual(t.calls.filter(([m, , , modo]) => m === 'PUT' && modo !== 'so_conferir').at(-1)[2], { grupo_ids: [2, 1] })
-    assert.equal(celula(t.corpo().find((l) => celula(l, 1) === 'londres'), 3), 'Estoque, Vendas')
+    assert.equal(celula(t.corpo().find((l) => celula(l, 1) === 'londres'), 2), 'Estoque, Vendas')
 
     // Sem mexer nos grupos, o Salvar não toca neles (só a pessoa).
-    await t.clicar('tr[data-usuario="paris"] [data-acao="editar"]')
+    await t.clicar('tr[data-usuario="paris"] [data-celula="nome"]')
     const antes = t.calls.length
     await t.digitar(j().querySelector('[data-secao="dados"] input[type="text"]'), 'paris sa')
     await salvar()
@@ -660,7 +726,7 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(banco.usuarios.find((u) => u.id === 'paris').stock_tags, ['sp', 'ci'], 'as tags voltam como estavam')
 
     // Administrador: abre tudo, não entra em grupo (sem as caixinhas dos grupos).
-    await t.clicar('tr[data-usuario="admin"] [data-acao="editar"]')
+    await t.clicar('tr[data-usuario="admin"] [data-celula="nome"]')
     assert.equal(t.texto(j().querySelector('[data-grupos-admin]')), 'Administrador abre tudo: não entra em grupo.')
     assert.equal(j().querySelectorAll('[data-grupo]').length, 0)
     t.desmontar()
@@ -734,7 +800,7 @@ const celula = (linha, i) => linha[i]
     armazem.clear()
     const banco = BANCO()
     const t = await montar('pages/cadastro-usuarios-grupos.vue', banco)
-    assert.deepEqual(t.fileiras(), [['Usuários'], ['Usuários', 'Usuários grupos', 'Tarefas'], ['Usuários grupos']])
+    assert.deepEqual(t.fileiras(), [['Usuários'], ['Usuários', 'Grupos', 'Tarefas'], ['Grupos']])
     assert.deepEqual(t.barra(), ['busca', 'layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
     assert.deepEqual(t.titulos(), ['', 'Grupo', 'Descrição', 'Telas', 'Colunas fechadas', 'Pessoas', ''])
     assert.match(t.texto(t.$('[data-vazio]')), /Nenhum grupo ainda: use \+ Incluir/)
@@ -819,7 +885,7 @@ const celula = (linha, i) => linha[i]
     await t.digitar(j().querySelector('[data-campo="busca-tela"]'), '')
     await t.clicar(j().querySelector('[data-modo="todas"]'))
     assert.equal(j().querySelectorAll('tr[data-tela]').length, telasNaTela.length)
-    assert.match(t.texto(j().querySelector('[data-grupo-pessoas]')), /No grupo: londres, israel\. Quem entra e quem sai: Cadastros › Usuários, Editar\./)
+    assert.match(t.texto(j().querySelector('[data-grupo-pessoas]')), /No grupo: londres, israel\. Quem entra e quem sai: Cadastros › Usuários, clique na pessoa\./)
     assert.equal(j().querySelector('[data-campo="copiar"]'), null)
     await t.clicar(j().querySelector('tr[data-tela="produtos"] input[aria-label="Ver: Produtos"]'))
     await t.clicar(j().querySelector('tr[data-tela="tabela_precos"] input[aria-label="Editar: Vendas"]'))
@@ -1008,7 +1074,7 @@ const celula = (linha, i) => linha[i]
     assert.match(t.texto(janela), /Antigo — Sem pessoas/)
     assert.match(t.texto(janela), /Vendas — 2 pessoas/)
     await t.clicar(janela.querySelector('[data-acao="confirmar-selecao"]'))
-    assert.match(t.texto(t.$('[data-lista-recusados]')), /Vendas: Tem 2 pessoas: tire do grupo antes \(Cadastros › Usuários, Editar\)\./)
+    assert.match(t.texto(t.$('[data-lista-recusados]')), /Vendas: Tem 2 pessoas: tire do grupo antes \(Cadastros › Usuários, clique na pessoa\)\./)
     assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['Vendas'], 'o vazio saiu; o que tem pessoas ficou')
     // O "Filtrar" do Layout só nas Pessoas.
     const comFiltro = t.$$('[data-menu-layout] [data-ordem-item]').filter((i) => [...i.querySelectorAll('button')].some((b) => t.texto(b) === 'Filtrar'))
