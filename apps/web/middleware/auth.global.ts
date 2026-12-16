@@ -34,6 +34,8 @@ export default defineNuxtRouteMiddleware(async (to) => {
       // (o Gerente é só do administrador); gravada e escondida, não pode tirar ninguém do operador.
       key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'estoque_gerente'
       && key !== 'tabela_precos_tarefas'
+      // M-959 e M-962: as subabas do Atendimento pelo grupo, também não.
+      && !/^atendimento_(caixa|metricas|redes|zap)$/.test(key)
       && Boolean(val?.view || val?.edit || val?.delete),
   )
   const temControle = perms.controle_estoque?.view === true
