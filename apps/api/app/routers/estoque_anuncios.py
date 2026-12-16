@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.auth import require_permission
 from app.models import User
+from app.services import centro_custo_acesso
 from app.services import estoque_anuncios as svc
 from app.services import estoque_movimentacao as mov
 
@@ -35,11 +36,31 @@ async def _ler(nome: str, request: Request, cerca: svc.Cerca | None = None) -> J
     return JSONResponse(corpo, status_code=status)
 
 
+async def _ler_com_centro(
+    nome: str, request: Request, session: AsyncSession, user: User, cerca: svc.Cerca | None = None
+) -> JSONResponse:
+    """M-982 (16/12/2026): a leitura `nome`, com os produtos só dos centros de custo da pessoa
+    (services/estoque_anuncios.cortar_por_centro). Sem cerca de centro, a de sempre."""
+    centros = await centro_custo_acesso.da_pessoa(session, user)
+    if centros is None:
+        return await _ler(nome, request, cerca)
+    try:
+        status, corpo = await svc.ler_com_centro(
+            nome, list(request.query_params.multi_items()), cerca, session, centros
+        )
+    except mov.ErpForaError:
+        raise _erp_fora() from None
+    return JSONResponse(corpo, status_code=status)
+
+
 @router.get("/lista")
 async def lista(request: Request, user: Ver, session: Sessao) -> JSONResponse:
     """Aba Anúncios: uma linha por variação de anúncio (os mesmos filtros da tela), só das contas
-    da equipe de quem pede."""
-    return await _ler("lista", request, await svc.cerca_da_pessoa(session, user))
+    da equipe de quem pede. M-982: e, das vinculadas, só as de produto dos centros de custo dela (a
+    sem vínculo fica, senão ninguém vincula)."""
+    return await _ler_com_centro(
+        "lista", request, session, user, await svc.cerca_da_pessoa(session, user)
+    )
 
 
 @router.get("/venda")
@@ -54,21 +75,25 @@ async def venda(request: Request, user: Ver, session: Sessao) -> JSONResponse:
 
 
 @router.get("/codigos")
-async def codigos(request: Request, _user: Ver) -> JSONResponse:
-    """Os códigos do Filtrar de Código do anúncio / Código do produto."""
-    return await _ler("codigos", request)
+async def codigos(request: Request, user: Ver, session: Sessao) -> JSONResponse:
+    """Os códigos do Filtrar de Código do anúncio / Código do produto. M-982: só os dos centros
+    de custo da pessoa."""
+    return await _ler_com_centro("codigos", request, session, user)
 
 
 @router.get("/produtos")
-async def produtos(request: Request, _user: Ver) -> JSONResponse:
-    """Os produtos que o menu Vincular oferece."""
-    return await _ler("produtos", request)
+async def produtos(request: Request, user: Ver, session: Sessao) -> JSONResponse:
+    """Os produtos que o menu Vincular oferece. M-982: só os dos centros de custo da pessoa."""
+    return await _ler_com_centro("produtos", request, session, user)
 
 
 @router.get("/produto-anuncio")
 async def produto_anuncio(request: Request, user: Ver, session: Sessao) -> JSONResponse:
-    """Aba Produto x Anúncio: todas as linhas de uma vez, com as contas da equipe de quem pede."""
-    return await _ler("produto-anuncio", request, await svc.cerca_da_pessoa(session, user))
+    """Aba Produto x Anúncio: todas as linhas de uma vez, com as contas da equipe de quem pede.
+    M-982: só as linhas de produto dos centros de custo dela."""
+    return await _ler_com_centro(
+        "produto-anuncio", request, session, user, await svc.cerca_da_pessoa(session, user)
+    )
 
 
 @router.get("/copia")

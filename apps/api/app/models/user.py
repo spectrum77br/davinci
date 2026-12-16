@@ -114,6 +114,11 @@ class User(Base, TimestampMixin):
     # com ≥1 equipe só enxerga linhas de Criativos da(s) equipe(s) dele.
     marketing_teams: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
+    # Os centros de custo que a pessoa enxerga (M-982, 16/12/2026, migration 0679): os id (texto) de
+    # Cadastros › Centro de custo. NULL = todos, também os criados depois. Administrador sempre vê
+    # todos (a API recusa gravar nele). Quem decide o que cada um vê: services/centro_custo_acesso.
+    centros_custo: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+
 
 class UsuarioExcluido(Base):
     """Quem foi APAGADO do cadastro (M-976; revisão da junção, 16/12/2026): id, chaves e nome.

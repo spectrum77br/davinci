@@ -63,8 +63,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.erp import require_erp_pedidos, require_pedido_produtos
 from app.models import BlingOrder, Integration, User, UserRole
+from app.services import centro_custo_acesso, pedidos_consulta
 from app.services import pedido_alteracoes as svc
-from app.services import pedidos_consulta
 from app.services.atendimento import brinde
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
@@ -203,12 +203,41 @@ async def produtos_com_estoque(
 ) -> dict[str, Any]:
     # 11/12/2026: a busca do "Incluir" e a do "Alterar" são pelo NÚMERO do produto (sem o armazém
     # no código), com o saldo do Estoque do DaVinci. `incluir` fica aceito (a tela o manda).
+    # M-982 (16/12/2026): só os produtos dos centros de custo da pessoa — a busca vem inteira, o
+    # corte é feito e só então ela é cortada nos 8 (o `total` conta só os dela).
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    maximo: dict[str, int] = {} if cerca is None else {"maximo": _BUSCA_INTEIRA}
     if not svc._incluir_pelo_bling():
         try:
-            return await svc.buscar_pelo_numero(session, q, quantidade=quantidade, sem=sem or [])
+            achados = await svc.buscar_pelo_numero(
+                session, q, quantidade=quantidade, sem=sem or [], **maximo
+            )
         except svc.AlteracaoRecusada as e:
             raise HTTPException(e.status, detail={"code": e.code, "message": e.message}) from e
-    return await svc.buscar_com_estoque(session, q, quantidade=quantidade, sem=sem or [])
+    else:
+        achados = await svc.buscar_com_estoque(
+            session, q, quantidade=quantidade, sem=sem or [], **maximo
+        )
+    if cerca is None:
+        return achados
+    itens = achados.get("itens") or []
+    meus = await centro_custo_acesso.codigos_permitidos(
+        session, cerca, [str(i.get("sku") or "") for i in itens]
+    )
+    ficam = [i for i in itens if str(i.get("sku") or "") in meus]
+    return {**achados, "itens": ficam[: svc.BUSCA_MAXIMO], "total": len(ficam)}
+
+
+# M-982: a busca inteira de quem tem cerca de centro (cortada nos 8 depois do corte por centro).
+_BUSCA_INTEIRA = 100_000
+
+
+async def _exigir_centro(session: AsyncSession, user: User, sku: str) -> None:
+    """M-982: o produto que entra no pedido (Trocar por, Incluir) é de um centro da pessoa;
+    senão 403 centro_nao_permitido, nada gravado. O que já está no pedido não é conferido."""
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    if not await centro_custo_acesso.permite_codigo(session, cerca, sku.strip()):
+        raise centro_custo_acesso.recusa()
 
 
 @router.post("/{numero}/trocar-produto", status_code=status.HTTP_201_CREATED)
@@ -220,6 +249,7 @@ async def trocar_produto(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     chave = _chave_da_tela(idempotency_key)
+    await _exigir_centro(session, user, body.sku_depois)
     # Antes do serviço: a recusa faz rollback e expira o usuário (a mesma sessão da autenticação).
     usuario_id, usuario_nome = user.id, svc.nome_de_quem(user)
     flags = (True, True)
@@ -248,6 +278,7 @@ async def incluir_produto(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     chave = _chave_da_tela(idempotency_key)
+    await _exigir_centro(session, user, body.sku)
     usuario_id, usuario_nome = user.id, svc.nome_de_quem(user)
     try:
         alteracao, _nova = await svc.incluir_produto(

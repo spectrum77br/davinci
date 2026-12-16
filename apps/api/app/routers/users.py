@@ -29,6 +29,7 @@ from app.schemas.users import (
 )
 from app.security.password import hash_password
 from app.services import acesso_grupos, apagar_usuario, nome_usuario, senha_trava, threema
+from app.services import centros_custo as centros_custo_svc
 from app.services import imobilizado as imobilizado_svc
 from app.services.equipes import conferir_equipes
 from app.services.excluir_varios import LIMITE as LIMITE_LOTE
@@ -78,6 +79,45 @@ def _recusar_equipe_em_admin(u: User, data: dict) -> None:
         )
 
 
+MSG_ADMIN_TODOS_CENTROS = "Administrador vê todos os centros de custo."
+MSG_CENTRO_OBRIGATORIO = "Marque ao menos um centro de custo."
+MSG_CENTRO_INEXISTENTE = "Esse centro de custo não existe mais em Cadastros › Centro de custo."
+
+
+async def _centros_custo(
+    session: AsyncSession, u: User, pedidos: list[str] | None
+) -> list[str] | None:
+    """M-982 (16/12/2026): os centros de custo que a pessoa vê. null = todos (também os criados
+    depois); todos marcados também vira null. Lista vazia: 400 centro_obrigatorio. Id que não está
+    em Cadastros › Centro de custo: 400 centro_inexistente. Administrador vê todos: só o null passa
+    (422 admin_todos_centros, como a M-945 nas equipes). Grava os id em texto, na ordem do cadastro
+    (Celular, Eletro, Mala e os novos A–Z)."""
+    if pedidos is None:
+        return None
+    if u.role == UserRole.ADMIN:
+        raise HTTPException(
+            422, detail={"code": "admin_todos_centros", "mensagem": MSG_ADMIN_TODOS_CENTROS}
+        )
+    if not pedidos:
+        raise HTTPException(
+            400, detail={"code": "centro_obrigatorio", "mensagem": MSG_CENTRO_OBRIGATORIO}
+        )
+    ordem = [c.id for c, _ in await centros_custo_svc.listar(session)]
+    ids: set[UUID] = set()
+    for valor in pedidos:
+        try:
+            ids.add(UUID(str(valor).strip()))
+        except ValueError:
+            ids.add(uuid4())  # não é id: cai no "não existe" abaixo
+    if ids - set(ordem):
+        raise HTTPException(
+            400, detail={"code": "centro_inexistente", "mensagem": MSG_CENTRO_INEXISTENTE}
+        )
+    if ids == set(ordem):
+        return None
+    return [str(i) for i in ordem if i in ids]
+
+
 async def _tags_de_envio(
     session: AsyncSession, pedidas: list[str] | None, ja_tem: list[str] | None = None
 ) -> list[str] | None:
@@ -116,6 +156,7 @@ def _to_out(u: User, grupos: list[AcessoGrupo] | tuple[AcessoGrupo, ...] = ()) -
         stock_tags=u.stock_tags or None,
         sales_teams=u.sales_teams or None,
         marketing_teams=u.marketing_teams or None,
+        centros_custo=u.centros_custo,
         permissions=u.permissions or {},
         grupos=[GrupoDoUsuario(id=g.id, nome=g.nome) for g in grupos],
         has_password=u.password_hash is not None,
@@ -324,6 +365,8 @@ async def patch_user(
         data["threema"] = _threema_normalizado(data["threema"])
     if "stock_tags" in data:
         data["stock_tags"] = await _tags_de_envio(session, data["stock_tags"], u.stock_tags)
+    if "centros_custo" in data:
+        data["centros_custo"] = await _centros_custo(session, u, data["centros_custo"])
     if "name" in data:
         data["name"] = await nome_usuario.conferir(session, data["name"], menos=u.id)
 
@@ -382,6 +425,10 @@ async def patch_user(
 
     if "sales_teams" in data:
         u.sales_teams = data["sales_teams"]
+
+    # M-982: os centros de custo (null = todos).
+    if "centros_custo" in data:
+        u.centros_custo = data["centros_custo"]
 
     # marketing_teams: nomes livres de equipe. Mesma semântica.
     if "marketing_teams" in data:

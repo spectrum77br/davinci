@@ -217,6 +217,18 @@ def _onde_produtos(tags: list[str] | None) -> list:
     return onde
 
 
+async def _no_centro(session: AsyncSession, user: User, itens: list, codigo) -> list:
+    """M-982 (16/12/2026): os itens (`codigo(item)` = o código) cujo produto é de um centro de
+    custo da pessoa (services/centro_custo_acesso), na mesma ordem. Sem cerca, todos."""
+    from app.services import centro_custo_acesso
+
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    if cerca is None:
+        return itens
+    meus = await centro_custo_acesso.codigos_permitidos(session, cerca, [codigo(i) for i in itens])
+    return [i for i in itens if codigo(i) in meus]
+
+
 async def na_lista(session: AsyncSession, user: User, skus) -> dict[str, tuple[int, int]]:
     """Os códigos de `skus` (o código exato, como a lista os manda) que a lista desta aba mostra
     a `user` — a mesma cerca de `_produtos_e_pedidos` (`_onde_produtos` com as tags dele): {sku:
@@ -239,7 +251,8 @@ async def na_lista(session: AsyncSession, user: User, skus) -> dict[str, tuple[i
         )
         for p in linhas:
             out.setdefault(p.sku, (int(p.stock or 0), int(p.reserved_stock or 0)))
-    return out
+    # M-982: o ✓ só nos produtos que a lista mostra (os centros de custo da pessoa).
+    return dict(await _no_centro(session, user, list(out.items()), lambda e: e[0]))
 
 
 def _no_erp(sku: str, erp: dict[str, dict], minusculos: dict[str, list[str]]) -> dict | None:
@@ -587,6 +600,8 @@ async def lista(
     quem só vê algumas tags recebe só as tag_envio das suas linhas; sem os cadastros, []."""
     tags = tags_do_usuario(user)
     escolhidos, pedidos_erp = await _produtos_e_pedidos(session, tags, de, ate)
+    # M-982 (16/12/2026): depois das tags, só os produtos dos centros de custo da pessoa.
+    escolhidos = await _no_centro(session, user, escolhidos, lambda e: e[0].sku)
     skus = [p.sku for p, _ in escolhidos]
 
     cadastros: dict[str, Cadastro] = {}
@@ -856,6 +871,8 @@ async def lancamentos(
     [{data_hora, quem, quantidade, observacao}] (+ pedido nas saídas). Levanta ForaDaListaError."""
     tags = tags_do_usuario(user)
     codigo = await _produto_da_lista(session, tags, sku)
+    if not await _no_centro(session, user, [codigo], lambda c: c):
+        raise ForaDaListaError  # M-982: de outro centro de custo, como fora da lista
     dados = await ler_erp(
         ROTA_LANCAMENTOS, {"sku": codigo, "de": de.isoformat(), "ate": ate.isoformat()}
     )

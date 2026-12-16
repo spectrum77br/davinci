@@ -166,6 +166,104 @@ async def ler(
     return status, corpo
 
 
+# ------------------------------------------------------------------ M-982: o centro de custo
+
+# A página da lista quando a tela não manda (a do ERP, erp_local/listings.PAGE e PAGE_MAX).
+PAGINA, PAGINA_MAX = 100, 500
+
+
+def _inteiro(params: list[tuple[str, str]], chave: str, padrao: int) -> int:
+    for k, v in params:
+        if k == chave:
+            try:
+                return int(v)
+            except ValueError:
+                return padrao
+    return padrao
+
+
+async def ler_com_centro(
+    nome: str,
+    params: list[tuple[str, str]],
+    cerca: Cerca | None,
+    session: AsyncSession,
+    centros: Any,
+) -> tuple[int, Any]:
+    """M-982 (16/12/2026): `ler` com os produtos só dos centros de custo da pessoa (`centros`, a
+    cerca de services/centro_custo_acesso; quem chama já sabe que ela existe).
+      * lista: a linha VINCULADA a produto de outro centro sai; a sem vínculo fica (é da conta da
+        equipe; senão ninguém vincula). A lista é paginada no ERP: aqui ela vem inteira (`todas`) e
+        a página (offset, limit) e o total são feitos depois do corte.
+      * produto-anuncio: a linha fica se algum código dela é dos centros da pessoa.
+      * produtos (o menu Vincular): só os produtos dos centros dela; a sugestão de fora some e, no
+        `exato`, o produto de fora responde como não cadastrado.
+      * codigos (o Filtrar): Código do produto, só os dos centros dela; Código do anúncio, sai o
+        que é com certeza de outro centro (o desconhecido fica, como a linha sem vínculo)."""
+    from app.services import centro_custo_acesso as cca
+
+    todas = _inteiro(params, "todas", 0) == 1
+    offset = max(0, _inteiro(params, "offset", 0))
+    limite = max(1, min(PAGINA_MAX, _inteiro(params, "limit", PAGINA)))
+    if nome == "lista":
+        params = [(k, v) for k, v in params if k not in ("offset", "limit", "todas")]
+        params = [*params, ("todas", "1")]
+    status, corpo = await ler(nome, params, cerca)
+    if status != 200 or not isinstance(corpo, dict):
+        return status, corpo
+
+    if nome == "lista":
+        linhas = [r for r in corpo.get("rows") or [] if isinstance(r, dict)]
+        vinculados = {str(r["produto_sku"]) for r in linhas if r.get("produto_sku")}
+        meus = await cca.codigos_permitidos(session, centros, sorted(vinculados))
+        linhas = [r for r in linhas if not r.get("produto_sku") or str(r["produto_sku"]) in meus]
+        pagina = linhas if todas else linhas[offset : offset + limite]
+        corpo.update(
+            rows=pagina,
+            total=len(linhas),
+            offset=0 if todas else offset,
+            limit=len(linhas) if todas else limite,
+        )
+        return status, corpo
+    if nome == "produto-anuncio":
+        linhas = [r for r in corpo.get("rows") or [] if isinstance(r, dict)]
+        codigos = {str(c) for r in linhas for c in r.get("lotes") or [] if c}
+        meus = await cca.codigos_permitidos(session, centros, sorted(codigos))
+        corpo["rows"] = [r for r in linhas if any(str(c) in meus for c in r.get("lotes") or [])]
+        return status, corpo
+    if nome == "produtos":
+        itens = [i for i in corpo.get("itens") or [] if isinstance(i, dict)]
+        sugestao = corpo.get("sugestao") if isinstance(corpo.get("sugestao"), dict) else None
+        todos = {str(i.get("sku") or "") for i in itens} | (
+            {str(sugestao.get("sku") or "")} if sugestao else set()
+        )
+        meus = await cca.codigos_permitidos(session, centros, sorted(todos - {""}))
+        ficam = [i for i in itens if str(i.get("sku") or "") in meus]
+        corpo["itens"] = ficam
+        if sugestao is not None and str(sugestao.get("sku") or "") not in meus:
+            corpo["sugestao"] = None
+        if "mostrando" in corpo:
+            corpo["mostrando"] = len(ficam)
+        if isinstance(corpo.get("total"), int):
+            corpo["total"] = max(len(ficam), corpo["total"] - (len(itens) - len(ficam)))
+        if _inteiro(params, "exato", 0) == 1 and itens and not ficam:
+            corpo["motivo"] = "nao_cadastrado"
+        return status, corpo
+    if nome == "codigos":
+        itens = [str(c) for c in corpo.get("itens") or [] if isinstance(c, str)]
+        coluna = next((v for k, v in params if k == "coluna"), "")
+        meus = await cca.codigos_permitidos(session, centros, itens)
+        if coluna == "produto":
+            ficam = [c for c in itens if c in meus]
+        else:
+            conhecidos = await cca.centros_dos_codigos(session, [c for c in itens if c not in meus])
+            ficam = [c for c in itens if c in meus or conhecidos.get(c.strip()) is None]
+        corpo["itens"] = ficam
+        if isinstance(corpo.get("total"), int):
+            corpo["total"] = max(len(ficam), corpo["total"] - (len(itens) - len(ficam)))
+        return status, corpo
+    return status, corpo
+
+
 async def pedir_releitura() -> tuple[int, Any]:
     """Pede ao ERP a releitura da cópia dos anúncios (só o DaVinci é lido)."""
     r = await _erp("POST", RELEITURA)
