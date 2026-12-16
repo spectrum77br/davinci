@@ -194,7 +194,8 @@ async def test_imposto_nao_cai_na_rota_com_id(client, make_user, auth_as):
 
 
 async def test_troca_entra_no_historico_como_consorcio(client, make_user, db):
-    """Tela "Financeiro › Contas › Consórcio", antes e depois, quem e quando — pela rota e pela página nova da aba."""
+    """O Local com o caminho inteiro, antes e depois, quem e quando — pela rota e pela página nova
+    da aba."""
     eu = await make_user(role=UserRole.ADMIN, email="quem-trocou@davinci-test.com")
     eu_id = eu.id
     _logar(client, eu)
