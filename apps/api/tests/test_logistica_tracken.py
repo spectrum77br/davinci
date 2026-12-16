@@ -114,6 +114,74 @@ def test_interpretar_entregue_com_tentativa():
     assert not tracken.eh_problema("PEDIDO POSTADO")
 
 
+# O evento de tentativa como o Tracken passou a mandar (pedido 314149,
+# 16/12/2026; números trocados): o status e dois links — mapa e foto — com os
+# dados dentro do onclick. Antes da limpeza nova, o "=>" fechava a tag antes da
+# hora e a coordenada e a foto iam parar no texto do evento.
+_LINK_MAPA = (
+    '<a href="#" onclick="carregaForm(\'6|recuo=>|arquivo=>view_mapa|vform=>view_mapa|'
+    "typeview=>modal|description=>Remessa #100000001: Status AUSENTE|apirastreio=>TRUE|"
+    "latitude=>-23.1234567|longitude=>-46.7654321|mapzoom=>16|moveup=>TRUE');\">"
+    '<i class="fa fa-map"></i></a>'
+)
+_LINK_FOTO = (
+    '<a href="#" onclick="carregaForm(\'7|recuo=>|arquivo=>view_pedido_protocolo|'
+    "imgprot=>images_system/img_pedidos/2/100000001_200000002.jpg|nameview=>Imagem|"
+    "description=>- AUSENTE em 15/12/2026 - 18:35|apirastreio=>TRUE');\">"
+    '<i class="fa fa-camera"></i></a>'
+)
+# O que a limpeza velha deixou gravado no 314149 (o histórico de antes).
+_LIXO_GRAVADO = (
+    "AUSENTE 6|recuo=>|arquivo=>view_mapa|vform=>view_mapa|typeview=>modal|"
+    "description=>Remessa #100000001: Status AUSENTE|apirastreio=>TRUE|"
+    "latitude=>-23.1234567|longitude=>-46.7654321|mapzoom=>16|moveup=>TRUE');\"> "
+    "7|recuo=>|arquivo=>view_pedido_protocolo|typeview=>modal|"
+    "imgprot=>images_system/img_pedidos/2/100000001_200000002.jpg|nameview=>Imagem|"
+    "description=>- AUSENTE em 15/12/2026 - 18:35|ap"
+)
+
+
+@pytest.mark.parametrize(
+    "bruto",
+    [
+        f"AUSENTE {_LINK_MAPA} {_LINK_FOTO}",
+        _LIXO_GRAVADO,
+        "AUSENTE &lt;a onclick=&quot;x('6|latitude=>-23.1234567');&quot;&gt;mapa&lt;/a&gt;",
+    ],
+)
+def test_limpar_texto_tira_link_mapa_e_foto(bruto: str):
+    limpo = tracken.limpar_texto(bruto)
+    assert limpo is not None and limpo.startswith("AUSENTE")
+    for lixo in ("=>", "latitude", "-23.12", "img_pedidos", ".jpg", "onclick", "|"):
+        assert lixo not in limpo, (lixo, limpo)
+
+
+def test_limpar_texto_nao_estraga_texto_normal():
+    assert tracken.limpar_texto("DESTINATÁRIO&nbsp; AUSENTE") == "DESTINATÁRIO AUSENTE"
+    assert tracken.limpar_texto("<b>ENTREGA</b> REALIZADA") == "ENTREGA REALIZADA"
+    assert tracken.limpar_texto("- AUSENTE em 15/12/2026 - 18:35") == (
+        "- AUSENTE em 15/12/2026 - 18:35"
+    )
+    assert tracken.limpar_texto("   ") is None
+
+
+def test_interpretar_evento_com_link_do_tracken():
+    item = {
+        "sts_nome": "AUSENTE",
+        "historico": [
+            {
+                "hsp_dtstatus": "2026-12-15",
+                "hsp_hrstatus": "18:35:38",
+                "deschistorico": f"AUSENTE {_LINK_MAPA} {_LINK_FOTO}",
+            }
+        ],
+    }
+    d = tracken.interpretar(item)
+    assert d["historico"][0]["descricao"] == "AUSENTE"
+    assert d["ultimo_evento"] == "AUSENTE"
+    assert d["tentativas"] == 1
+
+
 async def _pedido(
     db: AsyncSession,
     *,

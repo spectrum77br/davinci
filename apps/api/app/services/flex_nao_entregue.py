@@ -147,10 +147,23 @@ def _dt(v: Any) -> datetime | None:
     return d if d.tzinfo else d.replace(tzinfo=UTC)
 
 
+# Pedaço que não é texto de gente: resto de link, coordenada, arquivo, site.
+# Não vai no chamado nem no chat do comprador (pedido 314149, 16/12/2026: o
+# motivo saiu na Shopee com o mapa e a foto da tentativa do Tracken).
+_NAO_E_TEXTO = re.compile(
+    r"=>|[|<>{}\\]|https?:|www\.|\.(?:jpe?g|png|gif|webp|pdf)\b|-?\d{1,3}\.\d{4,}",
+    re.IGNORECASE,
+)
+# Motivo mais comprido que isto não vai ao comprador (a mensagem sai sem ele).
+MOTIVO_MAX_CLIENTE = 120
+
+
 def _motivo(descricao: str | None, observacao: str | None = None) -> str | None:
-    """ "DESTINATÁRIO AUSENTE" → "destinatário ausente" (vai no meio da frase)."""
-    partes = [re.sub(r"\s+", " ", (p or "")).strip() for p in (descricao, observacao)]
-    partes = [p for p in partes if p]
+    """ "DESTINATÁRIO AUSENTE" → "destinatário ausente" (vai no meio da frase).
+    Passa pela limpeza do Tracken (o histórico gravado antes dela ainda tem o
+    lixo) e larga o pedaço que continua sem cara de texto."""
+    partes = [tracken.limpar_texto(p) or "" for p in (descricao, observacao)]
+    partes = [p for p in partes if p and not _NAO_E_TEXTO.search(p)]
     if not partes:
         return None
     return " - ".join(dict.fromkeys(partes)).lower()
@@ -271,7 +284,8 @@ def texto_cliente(nome: str | None, plataforma: str, t: Tentativa, agora: dateti
             "pessoa para receber, é só responder esta mensagem."
         )
 
-    texto = montar(t.motivo)
+    motivo = t.motivo if t.motivo and len(t.motivo) <= MOTIVO_MAX_CLIENTE else None
+    texto = montar(motivo)
     if plataforma == PLAT_ML:
         texto = normalizar_ml(texto)
         if len(texto) > ML_LIMITE:
