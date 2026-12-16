@@ -27,6 +27,7 @@ import {
   EQUIPES, PAPEIS, STATUS, TAGS_DE_ESTOQUE, erroDaApi, mesmosGrupos, resumoDasMudancas, semMudanca, telasLigadas,
   type Grupo, type ListaDeGrupos, type Mudancas,
 } from '~/lib/acessoGrupos'
+import { campoDaSenha } from '~/lib/senha'
 
 type UserDetail = {
   id: string
@@ -246,16 +247,16 @@ function addMarketingTeam() {
 }
 
 // ── Senha ─────────────────────────────────────────────────────────────
-// O servidor recusa mexer na senha de OUTRO administrador (cannot_set_admin_password).
-const PASSWORD_MIN = 8
+// 4 números (M-948); a senha fácil (1234, 0000…) e a de OUTRO administrador
+// (cannot_set_admin_password) quem recusa é o servidor. Senha nova também destrava a pessoa.
 const newPassword = ref('')
 const settingPassword = ref(false)
 const passwordMsg = ref<string | null>(null)
 const canSetPassword = computed(() => !isAdminUser.value || isSelf.value)
 async function setPassword() {
   passwordMsg.value = null
-  if (newPassword.value.length < PASSWORD_MIN) {
-    passwordMsg.value = `A senha precisa de pelo menos ${PASSWORD_MIN} caracteres.`
+  if (newPassword.value.length !== 4) {
+    passwordMsg.value = 'A senha tem 4 números.'
     return
   }
   settingPassword.value = true
@@ -580,7 +581,7 @@ const LOGINS = [
             <span v-else>Hoje: sem senha, entra só por código.</span>
           </p>
           <div v-if="canSetPassword" class="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <input v-model="newPassword" type="text" autocomplete="new-password" :placeholder="`${user.has_password ? 'nova senha' : 'definir senha'} (mín. ${PASSWORD_MIN} caracteres)`" class="h-8 flex-1 rounded border border-input bg-background px-2 text-sm" data-campo="senha" @keydown.enter.prevent="setPassword" />
+            <input :value="newPassword" type="text" inputmode="numeric" maxlength="4" autocomplete="new-password" :placeholder="`${user.has_password ? 'nova senha' : 'definir senha'} (4 números)`" class="h-8 flex-1 rounded border border-input bg-background px-2 text-sm" data-campo="senha" @input="newPassword = campoDaSenha($event)" @keydown.enter.prevent="setPassword" />
             <button type="button" class="btn btn-sm h-8 py-0" :disabled="settingPassword || !newPassword" data-acao="senha" @click="setPassword">
               {{ settingPassword ? 'Salvando…' : (user.has_password ? 'Trocar a senha' : 'Definir a senha') }}
             </button>

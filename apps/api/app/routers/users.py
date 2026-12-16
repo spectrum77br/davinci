@@ -28,7 +28,7 @@ from app.schemas.users import (
     _normalize_stock_tags,
 )
 from app.security.password import hash_password
-from app.services import acesso_grupos, threema
+from app.services import acesso_grupos, senha_trava, threema
 from app.services import imobilizado as imobilizado_svc
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 
@@ -220,11 +220,7 @@ async def create_user(
 
     password_hash = None
     if body.password is not None:
-        if len(body.password) < _settings.password_min_length:
-            raise HTTPException(
-                400,
-                detail={"code": "password_too_short", "min": _settings.password_min_length},
-            )
+        senha_trava.conferir_senha_nova(body.password)
         password_hash = hash_password(body.password)
 
     u = User(
@@ -449,12 +445,10 @@ async def set_user_password(
 ) -> None:
     """Admin define ou reseta a senha de um usuário. Senha em claro nunca
     é logada/retornada. Um admin não pode mexer na senha de OUTRO admin
-    (só na própria) — mesma regra de patch_permissions."""
-    if len(body.password) < _settings.password_min_length:
-        raise HTTPException(
-            400,
-            detail={"code": "password_too_short", "min": _settings.password_min_length},
-        )
+    (só na própria) — mesma regra de patch_permissions.
+
+    M-948: a senha nova tem 4 números (services/senha_trava) e destrava a pessoa."""
+    senha_trava.conferir_senha_nova(body.password)
 
     res = await session.execute(select(User).where(User.id == user_id))
     u = res.scalar_one_or_none()
@@ -464,7 +458,7 @@ async def set_user_password(
     if u.role == UserRole.ADMIN and u.id != admin.id:
         raise HTTPException(403, detail={"code": "cannot_set_admin_password"})
 
-    u.password_hash = hash_password(body.password)
+    await senha_trava.por_senha(session, u, body.password)
     await session.commit()
     logger.info("user_password_set", id=str(u.id), by=str(admin.id))
     return None

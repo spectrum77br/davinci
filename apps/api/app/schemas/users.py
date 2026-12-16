@@ -122,7 +122,8 @@ class UserCreate(BaseModel):
     email: EmailStr
     name: str | None = None
     # Senha inicial opcional. Se omitida, o usuário entra por OTP até um
-    # admin definir uma senha. Validada contra password_min_length no router.
+    # admin definir uma senha. A regra dos 4 números (services/senha_trava) é
+    # conferida no router.
     password: str | None = Field(default=None, max_length=128)
     tuta: str | None = None
     upseller: str | None = None

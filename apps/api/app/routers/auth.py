@@ -24,7 +24,7 @@ from app.security.otp import (
     verify_code,
 )
 from app.security.password import dummy_verify, verify_password
-from app.services import acesso_colunas, erp_acesso, sistema_mudancas
+from app.services import acesso_colunas, erp_acesso, senha_trava, sistema_mudancas
 from app.services.app_uranyx import acesso as app_uranyx_acesso
 from app.services.atendimento import acesso as atendimento_acesso
 from app.services.rate_limit import RateLimitError, sliding_window_check
@@ -274,6 +274,17 @@ async def verify_otp(
     )
 
 
+async def _limite_por_hora(chave: str, limite: int) -> None:
+    try:
+        await sliding_window_check(key=chave, limit=limite, window_seconds=3600)
+    except RateLimitError as e:
+        raise senha_trava.muitas_tentativas(e.retry_after) from None
+
+
+def _senha_errada() -> HTTPException:
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail={"code": "invalid_credentials"})
+
+
 @router.post("/login", response_model=VerifyOtpResp)
 async def login_password(
     body: LoginBody,
@@ -284,43 +295,44 @@ async def login_password(
     """Login por e-mail + senha (definida pelo admin). Erros são genéricos
     (`invalid_credentials`) e o caminho de usuário inexistente roda um
     bcrypt decoy — nada vaza quais e-mails existem. O OTP (POST /request +
-    /verify) continua disponível como recuperação."""
+    /verify) continua disponível como recuperação.
+
+    M-948: a trava das tentativas é por pessoa e fica no banco
+    (services/senha_trava); quem não existe passa pela mesma contagem, no Redis."""
     email = body.email.lower().strip()
     ip = _client_ip(req)
 
-    try:
-        if ip:
-            await sliding_window_check(
-                key=f"login:rl:ip:{ip}",
-                limit=_settings.login_rate_per_ip,
-                window_seconds=3600,
-            )
-        await sliding_window_check(
-            key=f"login:rl:email:{email}",
-            limit=_settings.login_rate_per_email,
-            window_seconds=3600,
-        )
-    except RateLimitError as e:
-        resp.headers["Retry-After"] = str(e.retry_after)
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={"code": "rate_limited", "retry_after": e.retry_after},
-        ) from None
+    if ip:
+        await _limite_por_hora(f"login:rl:ip:{ip}", _settings.login_rate_per_ip)
 
     user_res = await session.execute(select(User).where(User.email == email))
     user = user_res.scalar_one_or_none()
 
-    if user is None or user.password_hash is None:
+    if user is None:
+        await senha_trava.barrar_nome_desconhecido(email)
+        await _limite_por_hora(
+            f"login:rl:{senha_trava.chave_do_nome(email)}", _settings.login_rate_per_pessoa
+        )
         # Spend the same bcrypt cost as a real verify (anti-enumeration).
         dummy_verify()
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, detail={"code": "invalid_credentials"}
-        )
+        await senha_trava.nome_desconhecido(email)
+        raise _senha_errada()
 
-    if not verify_password(body.password, user.password_hash):
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, detail={"code": "invalid_credentials"}
-        )
+    trava = await senha_trava.segurar(session, user)
+    senha_trava.barrar(trava)
+    await _limite_por_hora(f"login:rl:pessoa:{user.id}", _settings.login_rate_per_pessoa)
+
+    if user.password_hash is None:
+        dummy_verify()
+        certa = False
+    else:
+        certa = verify_password(body.password, user.password_hash)
+    if not certa:
+        await senha_trava.errou(session, trava, user)
+        # O 5º erro já responde com os 15 minutos, e o 10º com o acesso travado.
+        senha_trava.barrar(trava)
+        raise _senha_errada()
+    senha_trava.acertou(trava)
 
     if user.status == UserStatus.SUSPENDED:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "suspended"})

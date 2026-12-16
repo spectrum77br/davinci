@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ShieldCheck, Loader2, Lock } from 'lucide-vue-next'
+import { fraseMuitasTentativas } from '~/lib/senha'
 
 definePageMeta({ layout: false })
 
@@ -19,6 +20,8 @@ const turnstileToken = ref('')
 const prefix = ref('')
 const expiresAt = ref<Date | null>(null)
 const error = ref<string | null>(null)
+// Quanto falta (em segundos) quando o servidor responde "muitas tentativas".
+const espera = ref<number | null>(null)
 const loading = ref(false)
 const resendCooldown = ref(0)
 
@@ -36,6 +39,11 @@ function startCooldown(s = 30) {
   }, 1000)
 }
 
+function mostrarErro(e: any) {
+  espera.value = e?.data?.detail?.retry_after ?? null
+  error.value = e?.data?.detail?.code || e?.message || 'erro'
+}
+
 function goToNext(requiresApproval: boolean) {
   const next = (route.query.next as string) || (requiresApproval ? '/pending-approval' : '/')
   return navigateTo(next)
@@ -48,7 +56,7 @@ async function submitPassword() {
     const r = await auth.login(email.value.trim().toLowerCase(), password.value)
     await goToNext(r.requires_approval)
   } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+    mostrarErro(e)
   } finally {
     loading.value = false
   }
@@ -68,7 +76,7 @@ async function submitEmail() {
     step.value = 'otp-code'
     startCooldown(30)
   } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+    mostrarErro(e)
   } finally {
     loading.value = false
   }
@@ -81,7 +89,7 @@ async function submitCode() {
     const r = await auth.verifyOtp(email.value.trim().toLowerCase(), code.value.trim().toUpperCase())
     await goToNext(r.requires_approval)
   } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+    mostrarErro(e)
   } finally {
     loading.value = false
   }
@@ -96,7 +104,7 @@ async function resend() {
     expiresAt.value = new Date(r.expires_at)
     startCooldown(30)
   } catch (e: any) {
-    error.value = e?.data?.detail?.code || e?.message || 'erro'
+    mostrarErro(e)
   }
 }
 
@@ -127,7 +135,8 @@ const errorLabel = computed(() => {
     turnstile_required: 'Confirme que você não é um robô.',
     turnstile_failed: 'Verificação anti-bot falhou. Recarregue.',
     invalid_email: 'E-mail inválido.',
-    rate_limited: 'Muitas tentativas. Aguarde antes de tentar novamente.',
+    rate_limited: fraseMuitasTentativas(espera.value),
+    acesso_travado: 'Acesso travado. Procure um administrador.',
     code_invalid: 'Código incorreto.',
     code_not_found: 'Código não encontrado ou expirado. Peça um novo.',
     nonce_mismatch: 'Sessão divergente. Reabra o login no mesmo navegador.',

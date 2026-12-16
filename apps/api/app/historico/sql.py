@@ -193,7 +193,10 @@ EXCLUIDAS = re.compile(
     # O que a Conferência do Estoque já pagou (0647, M-870): uma linha por armazém × pedido — um
     # lançamento de 5 dias são ~500 linhas de uma vez, e a própria linha já diz quem lançou e
     # quando. A conta a pagar gerada (`financeiro_contas`) continua COM o gatilho.
-    r"|conferencia_pagamentos$)"
+    r"|conferencia_pagamentos$"
+    # A trava das tentativas de senha (0666, M-948): escrita pela máquina a cada tentativa. A senha
+    # nova posta pelo administrador já aparece pela própria pessoa (`users`).
+    r"|senha_travas$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )
