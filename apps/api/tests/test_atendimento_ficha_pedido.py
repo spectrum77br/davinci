@@ -212,9 +212,13 @@ def caixa(db, dono):
 
 
 @pytest.fixture
-def liberado(dono, auth_as, monkeypatch):
-    """Quem tem Pedidos inteiro (o DaVinci ERP)."""
+def liberado(dono, erp, auth_as, monkeypatch):
+    """Quem tem Pedidos inteiro (o DaVinci ERP), com o nome na cópia que o ERP lê (M-957)."""
     monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({dono.email}))
+    e.reference(erp, "usuarios", [{
+        "id": str(dono.id), "open_id": dono.open_id, "email": dono.email,
+        "nome": "Harry Inventado", "ativo": True,
+    }])
     auth_as(dono)
     return dono
 
@@ -735,9 +739,10 @@ async def test_quem_tem_pedidos_corrige_e_a_ficha_volta_corrigida(client, erp, c
     assert f["cliente"]["documento"] == "52998224725"
     assert f["endereco"]["endereco"] == "Rua Inventada" and f["endereco"]["uf"] == "RJ"
     assert {"Cliente", "CPF/CNPJ", "CEP", "Endereço", "Telefone"} <= set(f["changed"])
-    # "Corrigido à mão": o e-mail de quem salvou e os campos, nunca os valores.
+    # "Corrigido à mão": o nome de quem salvou (M-953; o ERP guarda o e-mail) e os campos, nunca
+    # os valores.
     (x,) = f["adicionais"]["corrigido"]
-    assert x["quem"] == liberado.email and x["quando"] and "CEP" in x["campos"]
+    assert x["quem"] == "Harry Inventado" and x["quando"] and "CEP" in x["campos"]
     assert "20040002" not in json.dumps(x)
     ultimo = next(
         h for h, p in zip(erp.rede.cabecalhos, erp.rede.pedidos, strict=True)

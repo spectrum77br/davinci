@@ -9,7 +9,7 @@ import json
 from decimal import Decimal
 from uuid import uuid4
 
-from app.erp_local import cash_refunds
+from app.erp_local import cash_refunds, quem_fez
 from app.erp_local.core import ERPError, dumps, number, text
 
 SCHEMA = """
@@ -457,6 +457,9 @@ def apply(erp, db, kind, payload, actor):
 
 
 def snapshot(erp, db):
+    """The registers for the screen: who opened, closed or checked, by name (M-957). What is stored
+    keeps the key (get, persist)."""
+    quem = quem_fez.tradutor(db)
     result = []
     for row in db.execute("SELECT * FROM cash_sessions ORDER BY rowid DESC"):
         summary = summaries(erp, db, row["id"])
@@ -464,10 +467,10 @@ def snapshot(erp, db):
         result.append(
             {
                 **dict(row),
-                "data": data,
-                "summary": summary,
+                "data": quem_fez.traduzir(data, quem),
+                "summary": quem_fez.traduzir(summary, quem),
                 "operations": [
-                    {**dict(op), "data": json.loads(op["data"])}
+                    {**dict(op), "data": quem_fez.traduzir(json.loads(op["data"]), quem)}
                     for op in db.execute(
                         "SELECT * FROM cash_operations WHERE session_id=? ORDER BY rowid DESC",
                         (row["id"],),
@@ -548,7 +551,7 @@ def print_html(erp, db, identifier):
         + " · "
         + e(state)
         + "</p><p>Operador da abertura: "
-        + e(data["opened_by"])
+        + e(quem_fez.tradutor(db)(data["opened_by"]))
         + "</p><p>Troco inicial: R$ "
         + money(data["opening"])
         + "</p><p>Relatório interno de conferência física.</p>"

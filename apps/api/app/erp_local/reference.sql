@@ -135,6 +135,9 @@ SELECT json_build_object(
    END AS simbolo
    FROM davinci.plataformas ORDER BY ordem,codigo) t),
  'equipes',(SELECT coalesce(json_agg(t),'[]') FROM (
-   SELECT numero::text AS id,nome FROM davinci.equipes ORDER BY numero) t)
+   SELECT numero::text AS id,nome FROM davinci.equipes ORDER BY numero) t),
+ 'usuarios',(SELECT coalesce(json_agg(t),'[]') FROM (
+   SELECT id::text AS id,open_id,coalesce(email,'') AS email,coalesce(btrim(name),'') AS nome,
+     status::text='active' AS ativo FROM davinci.users ORDER BY id) t)
 );
 ROLLBACK;

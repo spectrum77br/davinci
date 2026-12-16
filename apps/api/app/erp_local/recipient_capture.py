@@ -17,7 +17,7 @@ import os
 import re
 from datetime import UTC, datetime
 
-from app.erp_local import bling_copy_order_probe, channel_recipients, pii
+from app.erp_local import bling_copy_order_probe, channel_recipients, pii, quem_fez
 from app.erp_local.core import ERPError, dumps, text
 
 SCHEMA = (
@@ -332,9 +332,11 @@ def apply_correction(erp, db, key, p):
 
 
 def edits(db, channel, store, number, limit=10):
-    """Who corrected the buyer of a sale, when and which fields (never the values), newest first."""
+    """Who corrected the buyer of a sale, when and which fields (never the values), newest first.
+    Who, by name (M-957); the table keeps the key."""
+    quem = quem_fez.tradutor(db)
     return [
-        {"actor": row["actor"], "at": row["edited_at"], "fields": json.loads(row["fields"])}
+        {"actor": quem(row["actor"]), "at": row["edited_at"], "fields": json.loads(row["fields"])}
         for row in db.execute(
             "SELECT actor,fields,edited_at FROM native_order_recipient_edits "
             "WHERE channel=? AND store=? AND number=? ORDER BY id DESC LIMIT ?",

@@ -225,7 +225,12 @@ FIELDS = {
     # text ("1"), the key of everything in the ERP; `nome` is only shown. Read through
     # erp_local/equipes.py (with the 3 of before as the fallback).
     "equipes": {"id", "nome"},
+    # M-957 (15/12/2026): the DaVinci users, to show the NAME of who did it where the ERP keeps the
+    # key (the e-mail, or the open_id). Read only through erp_local/quem_fez.py.
+    "usuarios": {"id", "open_id", "email", "nome", "ativo"},
 }
+# Kinds that the reading by area (/api/erp-local/reference/{kind}) does not deliver: e-mails.
+SO_DE_DENTRO = {"usuarios"}
 ITEM_FIELDS = {"sku", "product_id", "name", "quantity", "unit_price"}
 ROOT_FIELDS = {"version", "source", "read_only", "captured_at", "coverage", *FIELDS}
 COVERAGE_FIELDS = {
@@ -557,7 +562,7 @@ class ReferenceStore:
                 self.lock.release()
 
     def rows(self, kind, query="", offset=0, limit=50):
-        if kind not in FIELDS:
+        if kind not in FIELDS or kind in SO_DE_DENTRO:
             raise ERPError("unknown_reference", "Área de referência desconhecida.", 404)
         query = query[:120].lower().replace("^", "^^").replace("%", "^%").replace("_", "^_")
         with self.erp.connection() as db:

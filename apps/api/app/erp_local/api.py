@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.erp_local import access, consulta
+from app.erp_local import access, consulta, quem_fez
 from app.erp_local.channels import ChannelFlow
 from app.erp_local.core import ERPError, LocalERP
 from app.erp_local.parity import parity_status
@@ -2109,6 +2109,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             # with who launched it.
             try:
                 linked, moved, by_hand = {}, {}, {}
+                quem = quem_fez.tradutor(db)  # M-957: by name (movement_orders keeps the key)
                 for link in db.execute(
                     "SELECT o.* FROM movement_orders o "
                     "JOIN r_movements m ON m.id=o.movement_id WHERE m.sku=? ORDER BY o.rowid",
@@ -2132,7 +2133,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
                                 "numero": link["number"],
                                 "quantidade": link["quantity"],
                                 "observacao": link.get("note") or "",
-                                "quem": link.get("who") or "",
+                                "quem": quem(link.get("who") or ""),
                                 "lancada_em": link.get("shipped_at"),
                             }
                         )
