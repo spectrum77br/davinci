@@ -14,7 +14,8 @@
 
 Escrever é só do administrador, e a tabela da aba também. "Sem equipe" nunca é destino: quem fica
 sem equipe vê TODAS as contas (deps/team_scope.resolve_team_scope), menos no Atendimento, em que não
-vê nenhuma (M-962). Não muda o retrato das Tarefas (`pricing_tarefas_resumo.equipes`).
+vê nenhuma conta (M-962; o Zap segue a caixinha do grupo, M-981). Não muda o retrato das Tarefas
+(`pricing_tarefas_resumo.equipes`).
 """
 
 from __future__ import annotations

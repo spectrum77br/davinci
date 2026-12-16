@@ -98,7 +98,8 @@ async def _ve(db, user, mundo) -> bool:
 )
 async def test_com_a_chave_ve_o_numero_de_qualquer_conta_ou_equipe(db, mundo, make_user, caso):
     """Antes (M-962) o número era só das equipes das contas dele no Celular, e o de marca, sem
-    conta, de conta sem equipe ou arquivada era só do administrador. Agora é de todos com a chave."""
+    conta, de conta sem equipe ou arquivada era só do administrador. Agora é de todos com a
+    chave."""
     marca_id = None
     if caso.startswith("marca"):
         marca = Marca(
@@ -241,6 +242,37 @@ async def test_ver_mostra_e_so_editar_responde(db, mundo, make_user, client, aut
     assert (await client.get(f"{URL}/conversas/{cid}")).json()["envio"]["pode_enviar"] is False
     with pytest.raises(EnvioRecusado):
         await enviar.enviar_resposta(db, mundo.conversa, "Oi", user=so_ve)
+
+
+async def test_so_ver_nao_mexe_na_conversa_de_nenhum_numero(db, mundo, make_user, client, auth_as):
+    """Revisão da M-981: com o Zap aberto a todos os números, quem só tem Ver (de outra equipe ou
+    sem equipe) não fecha, não atribui, não põe etiqueta nem nota (403 somente_leitura) e a conversa
+    fica igual; o "visto" continua. Quem responde mexe."""
+    await ligar_o_numero(db, mundo.canal, TEL, mundo.um)
+    cid = str(mundo.conversa.id)
+    antes = (mundo.conversa.situacao, mundo.conversa.atribuido_a, mundo.conversa.etiqueta)
+    for so_ve in (
+        await _pessoa(db, make_user, 102, permissoes=VE_ZAP),
+        await _pessoa(db, make_user, permissoes=VE_ZAP),
+    ):
+        auth_as(so_ve)
+        for metodo, rota, corpo in (
+            ("post", "notas", {"texto": "nota"}),
+            ("post", "etiqueta", {"etiqueta": "reclamacao"}),
+            ("patch", "", {"situacao": "fechada"}),
+            ("patch", "", {"atribuido_a": str(so_ve.id)}),
+        ):
+            url = f"{URL}/conversas/{cid}" + (f"/{rota}" if rota else "")
+            r = await getattr(client, metodo)(url, json=corpo)
+            assert r.status_code == 403, (rota, corpo, r.text)
+            assert r.json()["detail"]["code"] == enviar.RECUSA_SOMENTE_LEITURA
+        assert (await client.post(f"{URL}/conversas/{cid}/visto")).status_code < 400
+    await db.refresh(mundo.conversa)
+    assert (mundo.conversa.situacao, mundo.conversa.atribuido_a, mundo.conversa.etiqueta) == antes
+    assert mundo.graph.chamadas == []
+    auth_as(await _pessoa(db, make_user, 102))
+    r = await client.post(f"{URL}/conversas/{cid}/notas", json={"texto": "nota"})
+    assert r.status_code == 201, r.text
 
 
 # ── O escopo guardado no pedido ──────────────────────────────────────────────

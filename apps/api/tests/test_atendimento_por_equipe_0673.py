@@ -155,12 +155,14 @@ async def test_sobe_e_desce_so_o_que_deve(db, m0673, mundo, capsys):
     londres = await db.scalar(select(User).where(User.name == "londres"))
     assert londres.permissions["controle_estoque_see_all"] is True, "a chave solta fica"
 
-    # O código de verdade, com o que a conversão gravou.
+    # O código de verdade, com o que a conversão gravou. Desde a M-981 (16/12/2026) a chave do Zap
+    # dá TODOS os números ligados (o 1002 é de conta sem equipe); as contas seguem pela equipe.
     assert acesso.responde_zap(londres)
-    assert (await escopo.escopo_do_atendimento(db, londres)).canal_ids == {mundo["1001"]}
+    todos = {mundo["1001"], mundo["1002"]}
+    assert (await escopo.escopo_do_atendimento(db, londres)).canal_ids == todos
     thatcher = await db.get(User, THATCHER)
     s = await escopo.escopo_do_atendimento(db, thatcher)
-    assert s.canal_ids == {mundo["1001"]} and mundo["agil"] not in s.store_info_ids
+    assert s.canal_ids == todos and mundo["agil"] not in s.store_info_ids
 
     log = capsys.readouterr().out
     assert "cairo sa: contas 3 → 2; entram 0; saem 1: shopee agil (sem equipe)" in log

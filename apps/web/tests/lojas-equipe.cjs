@@ -78,8 +78,10 @@ assert.ok(inicio > 0 && ramo.length > 0, 'commercial_team branch found')
 assert.match(ramo, /cancelEdit\(\)\s*\n\s*if \(!confirm\(aviso\)\) return/)
 assert.match(ramo, /row\.commercial_team == null \? 'Sem equipe'/)
 assert.match(ramo, /passa a aparecer para a \$\{depois\}/)
-// O Atendimento segue a equipe da conta (M-962): o aviso diz que muda junto.
-assert.match(ramo, /O Atendimento \(conversas, e-mails, Garantia e o Zap do número dela\) muda junto/)
+// O Atendimento segue a equipe da conta (M-962): o aviso diz que muda junto. O Zap não (M-981): quem
+// tem o Zap marcado no grupo vê todos os números.
+assert.equal((ramo.match(/O Atendimento \(conversas, e-mails e Garantia\) muda junto\. O Zap não muda: quem tem o Zap marcado no grupo vê todos os números\./g) || []).length, 2)
+assert.doesNotMatch(ramo, /Zap do número dela/)
 assert.doesNotMatch(ramo, /em todas as telas/)
 console.log('lojas-equipe: ok')
 

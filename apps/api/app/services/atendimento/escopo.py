@@ -9,7 +9,8 @@ lista por pessoa, `atendimento_lojas_pessoa`: a tabela fica, sem uso.
 
   • admin → vê tudo (`unrestricted`), como sempre;
   • quem não é admin → só as contas das Equipes dele (`escopo_das_contas`). SEM equipe, nenhuma
-    conta e nenhum número: aqui não vale o `resolve_team_scope`, em que vazio é irrestrito;
+    conta (o Zap vem só da caixinha, abaixo): aqui não vale o `resolve_team_scope`, em que vazio é
+    irrestrito;
   • conta sem equipe, e canal ou integração sem conta no cadastro → só o admin;
   • o ZAP (M-981, 16/12/2026): com `atendimento_zap` Ver (e a Caixa), TODOS os números do Zap
     ligados à Meta, sem olhar equipe, conta, Celular ou marca (`_canais_do_zap`); Editar responde
@@ -49,8 +50,8 @@ from app.services.atendimento import acesso, canais_externos
 # As fichas que não são loja de venda (o CD, a venda presencial): nunca no Atendimento.
 _FICHAS_QUE_NAO_SAO_LOJA = frozenset({"interno", "presencial"})
 # A conta ARQUIVADA continua da equipe dela no histórico e na Garantia. Decisão do dono de
-# 16/12/2026 ("Sim, continuam vendo"): a equipe vê as conversas, os e-mails e as garantias dela; o
-# número do Zap e os canais de hoje não mudam, porque só conta ativa os dá.
+# 16/12/2026 ("Sim, continuam vendo"): a equipe vê as conversas, os e-mails e as garantias dela; os
+# canais de hoje não mudam, porque só conta ativa os dá (o Zap não depende da conta, M-981).
 ARQUIVADAS_DA_EQUIPE = True
 
 
@@ -233,7 +234,7 @@ async def _escopo(session: AsyncSession, user: User) -> TeamScope:
 async def _montar(session: AsyncSession, user: User) -> TeamScope:
     scope = await escopo_das_contas(session, user.sales_teams or (), email_user=user)
     if acesso.ve_zap(user):
-        # M-981: todos os números, também para quem não tem equipe (as contas continuam pela equipe).
+        # M-981: todos os números, também para quem não tem equipe (as contas seguem a equipe).
         scope.canal_ids |= await _canais_do_zap(session)
     if acesso.ve_redes(user):
         scope.redes = True

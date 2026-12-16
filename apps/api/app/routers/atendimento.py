@@ -22,8 +22,8 @@ continuam nas rotas e passam a valer quando `SO_ADMIN` voltar para False.
 ESCOPO POR EQUIPE (M-962, 15/12/2026, `services/atendimento/escopo.py`): pela
 `integration_id` da conversa/canal (e o canal da loja do robô), com as contas
 das Equipes da pessoa. Admin vê tudo; quem não é admin vê só as contas dele —
-sem equipe, nenhuma. O resto é por caixinha do grupo: o ZAP dos números dessas
-contas (`atendimento_zap`), as redes e as DMs do Instagram
+sem equipe, nenhuma. O resto é por caixinha do grupo: o ZAP de todos os
+números ligados à Meta (`atendimento_zap`, M-981), as redes e as DMs do Instagram
 (`atendimento_redes`) e o SITE (`atendimento_sites`, 01/12/2026): o chat do
 carrinho e os chamados de e-mail das caixas SAC e Laudo (a Admin nunca;
 `sites_pessoa`).
@@ -1062,11 +1062,16 @@ def _somente_leitura() -> HTTPException:
 
 
 def _exigir_quem_responde_o_site(user: User, c: AtendimentoConversa) -> None:
-    """O chamado de e-mail do SITE para quem não é admin (01/12/2026,
-    `atendimento_sites`): só ver não MEXE na conversa (fechar, etiqueta, nota) —
-    a mesma régua do envio (`sites_pessoa.recusa_da_resposta`). O "visto" e o
-    "não lida" continuam de quem vê."""
+    """O chamado de e-mail do SITE (01/12/2026, `atendimento_sites`) e o ZAP do
+    número (M-981, `atendimento_zap`) para quem não é admin: só ver não MEXE na
+    conversa (fechar, atribuir, etiqueta, nota, conferir, apagar, NF) — a mesma
+    régua do envio (`sites_pessoa.recusa_da_resposta` e
+    `enviar.recusa_de_quem_so_ve_o_zap`). O "visto" e o "não lida" continuam de
+    quem vê. Com o Zap aberto a todos os números (M-981), quem só tem Ver não
+    mexe em nenhum."""
     motivo = sites_pessoa.recusa_da_resposta(user, c)
+    if motivo is None and user.role != UserRole.ADMIN:
+        motivo = enviar.recusa_de_quem_so_ve_o_zap(user, c)
     if motivo is not None:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
