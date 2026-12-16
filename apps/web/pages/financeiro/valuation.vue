@@ -49,7 +49,8 @@ type OperacionalSecao = {
   linhas: OperacionalLinha[]
 }
 type ComercialEquipe = {
-  empresa: 1 | 2 | null
+  // O número da equipe do cadastro (M-938); null = Sem equipe.
+  empresa: number | null
   label: string
   aguardando_devolucao: (number | null)[]
   taxa_devolucao: (number | null)[]
@@ -140,8 +141,10 @@ const resumo = ref<Report | null>(null)
 const estoque = ref<EstoqueSnapshot | null>(null)
 const saldo = ref<SaldoSnapshot | null>(null)
 
-// Total e equipes comerciais, sem subdivisão por membros.
+// Total e equipes comerciais, sem subdivisão por membros. A chave é a equipe, não o nome: uma equipe
+// pode se chamar "Total" ou "Sem equipe" (M-938).
 type ComRow = {
+  chave: string
   label: string
   aguardando_devolucao: (number | null)[]
   taxa_devolucao: (number | null)[]
@@ -152,11 +155,11 @@ const comRows = computed<ComRow[]>(() => {
   if (!c) return []
   return [
     {
-      label: 'Total', aguardando_devolucao: c.total_aguardando_devolucao,
+      chave: 'total', label: 'Total', aguardando_devolucao: c.total_aguardando_devolucao,
       taxa_devolucao: c.total_taxa_devolucao, isTotal: true,
     },
     ...c.empresas.map((e) => ({
-      label: e.label, aguardando_devolucao: e.aguardando_devolucao,
+      chave: e.empresa == null ? 'sem' : `e${e.empresa}`, label: e.label, aguardando_devolucao: e.aguardando_devolucao,
       taxa_devolucao: e.taxa_devolucao,
     })),
   ]
@@ -650,14 +653,14 @@ const loading = computed(() =>
               <tbody>
                 <tr
                   v-for="row in comRows"
-                  :key="row.label"
+                  :key="row.chave"
                   class="border-t hover:brightness-95 dark:hover:brightness-110"
                   :class="{ 'font-semibold': row.isTotal }"
                 >
                   <td class="px-2 py-1 border">
                     {{ row.label }}
                   </td>
-                  <template v-for="(m, i) in resumo.comercial.meses" :key="`${row.label}-${m}`">
+                  <template v-for="(m, i) in resumo.comercial.meses" :key="`${row.chave}-${m}`">
                     <td class="px-2 py-1 text-right tabular-nums border" :class="[mesBand(i).cell, mesBand(i).sep]">{{ fmtBRL(row.aguardando_devolucao[i]) }}</td>
                     <td class="px-2 py-1 text-right tabular-nums border" :class="mesBand(i).cell">{{ fmtPct(row.taxa_devolucao[i]) }}</td>
                   </template>
