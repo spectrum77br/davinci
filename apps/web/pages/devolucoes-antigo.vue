@@ -1538,7 +1538,7 @@ type AcompanhamentoRow = {
   fila: Fila
   fila_manual: boolean
   // Vídeo da expedição (17/09): pedido pela coluna Vídeo à equipe do SKU, que
-  // responde no Controle de Estoque (aba Pedidos travada até responder).
+  // responde no Controle de Estoque (aba Pedidos).
   video_status: VideoStatus
   video_link: string | null
   video_solicitado_em: string | null
@@ -1870,7 +1870,7 @@ async function moverFila(row: AcompanhamentoRow, destino: Fila | 'regra') {
 
 // ── Vídeo da expedição (Vinicius 17/09) ──────────────────────────────
 // "solicitar" cria a pendência: a equipe do SKU (mesma cerca de tag da aba
-// Pedidos) fica travada na aba Pedidos do Controle de Estoque até colar o
+// Pedidos) vê o pedido na aba Pedidos do Controle de Estoque e cola o
 // link — que volta pra esta coluna. Apagar o link pede um motivo curto e
 // devolve a pendência pra equipe refazer; "cancelar" desfaz um pedido feito
 // por engano. Grão = pedido: a resposta espelha nas linhas irmãs.
@@ -3119,10 +3119,10 @@ onMounted(() => {
               <!-- Observação (10/09): recado livre por pedido pra quem acompanha o
                    pacote — salva ao sair do campo, como rastreio/localização. -->
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[240px] bg-emerald-50 dark:bg-emerald-900/20 border-l-[3px] border-gray-400 dark:border-gray-600" title="Recado livre pra quem acompanha este pacote — salva ao sair do campo">Observação</th>
-              <!-- Vídeo (17/09): vídeo da expedição do pedido. "solicitar" trava
-                   a aba Pedidos da equipe do SKU no Controle de Estoque até ela
-                   colar o link; apagar o link (com motivo) devolve pra refazer. -->
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[120px] bg-emerald-50 dark:bg-emerald-900/20" title="Vídeo da expedição do pedido. Solicitar = a equipe do SKU fica travada na aba Pedidos do Controle de Estoque até colar o link (ou responder que não tem o vídeo). Apagar o link, com motivo, devolve pra equipe refazer.">Vídeo</th>
+              <!-- Vídeo (17/09): vídeo da expedição do pedido. "solicitar" mostra
+                   o pedido à equipe do SKU na aba Pedidos do Controle de Estoque,
+                   e ela cola o link; apagar o link (com motivo) devolve pra refazer. -->
+              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[120px] bg-emerald-50 dark:bg-emerald-900/20" title="Vídeo da expedição do pedido. Solicitar = a equipe do SKU vê o pedido de vídeo na aba Pedidos do Controle de Estoque e cola o link (ou responde que não tem o vídeo). Apagar o link, com motivo, devolve pra equipe refazer.">Vídeo</th>
               <th class="px-2 py-1 text-center font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[95px] bg-emerald-50 dark:bg-emerald-900/20">Lançada</th>
               <!-- Painel (17/09): botão pra mover o pedido pro outro painel quando a
                    plataforma classificou errado (a regra automática não mexe mais). -->
