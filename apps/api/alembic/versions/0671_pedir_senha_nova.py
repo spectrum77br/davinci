@@ -9,8 +9,8 @@ tela. Nenhuma senha muda e nenhuma sessão cai.
 O código de antes não lê a coluna, e o valor padrão serve a quem ele incluir: a migration sobe ANTES
 da API nova. DOWNGRADE: tira a coluna (a telinha some; quem já trocou fica com a senha nova).
 
-Revision ID: 0673_pedir_senha_nova
-Revises: 0669_fim_da_trava_de_video
+Revision ID: 0671_pedir_senha_nova
+Revises: 0670_apagar_usuarios_suspensos
 Create Date: 2026-12-16
 """
 
@@ -20,8 +20,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0673_pedir_senha_nova"
-down_revision: str | None = "0669_fim_da_trava_de_video"
+revision: str = "0671_pedir_senha_nova"
+down_revision: str | None = "0670_apagar_usuarios_suspensos"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

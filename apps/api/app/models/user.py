@@ -68,7 +68,7 @@ class User(Base, TimestampMixin):
     # guarda a senha em claro. Ver app/security/password.py.
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # 16/12/2026 (Eduardo: "vai aparecer uma telinha para todos os nossos usuarios para trocar a
-    # senha"): a senha é a de antes da regra dos 4 números, e o site pede a nova ao abrir. A 0673
+    # senha"): a senha é a de antes da regra dos 4 números, e o site pede a nova ao abrir. A 0671
     # marcou quem já tinha senha; a senha nova, da pessoa ou do administrador, desmarca.
     pedir_senha_nova: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")

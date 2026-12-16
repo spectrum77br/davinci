@@ -16,7 +16,7 @@ from app.services import rate_limit
 from tests.login_de_teste import RedisDeMentira, entrar, pessoa
 
 HOJE = "senha-de-hoje"
-ARQUIVO = Path(__file__).parents[1] / "alembic/versions/0673_pedir_senha_nova.py"
+ARQUIVO = Path(__file__).parents[1] / "alembic/versions/0671_pedir_senha_nova.py"
 
 
 @pytest.fixture(autouse=True)
@@ -98,11 +98,11 @@ async def test_quem_e_incluido_agora_ja_nasce_com_a_de_4(client, db):
     assert novo.scalar_one() is False
 
 
-async def test_migration_0673_marca_quem_tem_senha_e_desce(db):
-    spec = importlib.util.spec_from_file_location("m0673", ARQUIVO)
+async def test_migration_0671_marca_quem_tem_senha_e_desce(db):
+    spec = importlib.util.spec_from_file_location("m0671", ARQUIVO)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    r = mod.SCHEMA = f"{Base.metadata.schema}_m0673"
+    r = mod.SCHEMA = f"{Base.metadata.schema}_m0671"
 
     async def passo(nome):
         def rodar(conexao):
