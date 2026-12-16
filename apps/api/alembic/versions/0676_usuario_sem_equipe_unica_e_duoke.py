@@ -32,7 +32,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0676_usuario_sem_equipe_unica_e_duoke"
-down_revision: str | None = "0674_historico_primeira_alteracao"
+down_revision: str | None = "0675_financeiro_agente_modelos"  # 16/12/2026: reencadeada na junção
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
