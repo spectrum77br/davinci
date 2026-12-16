@@ -1,4 +1,4 @@
-"""M-959 (16/12/2026) — a migração 0670: Caixa e Métricas marcadas nos 6 grupos e a saída do grupo
+"""M-959 (16/12/2026) — a migração 0672: Caixa e Métricas marcadas nos 6 grupos e a saída do grupo
 "E-mail do atendimento", com os grupos como estavam na produção em 16/12/2026 (só as caixinhas).
 
 Cobre: o que cada pessoa abria e o que passa a abrir (ninguém perde tela), as travas que param sem
@@ -94,7 +94,7 @@ def _via_antes(u) -> bool:
 @pytest.fixture
 def migracao():
     spec = importlib.util.spec_from_file_location(
-        "migration_0670", _RAIZ / "alembic/versions/0670_grupos_atendimento.py"
+        "migration_0672", _RAIZ / "alembic/versions/0672_grupos_atendimento.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -339,8 +339,8 @@ async def test_sem_grupo_nenhum_sobe_e_desce(db, make_user, migracao):
 
 
 def test_a_cadeia_e_as_colunas_das_tabelas(migracao):
-    assert migracao.revision == "0670_grupos_atendimento"
-    assert migracao.down_revision == "0669_fim_da_trava_de_video"
+    assert migracao.revision == "0672_grupos_atendimento"
+    assert migracao.down_revision == "0671_pedir_senha_nova"
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     assert len(ScriptDirectory.from_config(cfg).get_heads()) == 1

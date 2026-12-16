@@ -30,11 +30,11 @@ novo, um nome trocado, outra pessoa no grupo 3) para a migração SEM mudar nada
 (a conta de services/acesso_grupos.calcular); as outras telas não são tocadas.
 
 DOWNGRADE: devolve o grupo 3 (mesmo número, nome e pessoa) e as três chaves como estavam, com a
-tabela `acesso_grupos_antes_0670` (só números, nomes de grupo e caixinhas). O que o administrador
+tabela `acesso_grupos_antes_0672` (só números, nomes de grupo e caixinhas). O que o administrador
 tiver mudado nas outras telas dos grupos depois daqui fica como está.
 
-Revision ID: 0670_grupos_atendimento
-Revises: 0669_fim_da_trava_de_video
+Revision ID: 0672_grupos_atendimento
+Revises: 0671_pedir_senha_nova
 Create Date: 2026-12-16
 """
 
@@ -47,14 +47,14 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from alembic import op
 
-revision: str = "0670_grupos_atendimento"
-down_revision: str | None = "0669_fim_da_trava_de_video"
+revision: str = "0672_grupos_atendimento"
+down_revision: str | None = "0671_pedir_senha_nova"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 # Constante de módulo: o teste troca pelo schema de teste.
 SCHEMA = "davinci"
-ANTES = "acesso_grupos_antes_0670"
+ANTES = "acesso_grupos_antes_0672"
 
 MARCAR = ("atendimento_caixa", "atendimento_metricas")
 CHAVE_DO_EMAIL = "atendimento_email"
@@ -72,7 +72,7 @@ SAI, SAI_NOME, SAI_PESSOA = 3, "E-mail do atendimento", "israel"
 
 
 def _log(texto: str) -> None:
-    print(f"[0670 grupos] {texto}", flush=True)  # noqa: T201
+    print(f"[0672 grupos] {texto}", flush=True)  # noqa: T201
 
 
 def _travar() -> None:
@@ -134,9 +134,9 @@ def _conferir(grupos: dict[int, dict], membros: list) -> None:
     achado = {i: g["nome"] for i, g in grupos.items()}
     if achado != esperado:
         difere = sorted(i for i in {*achado, *esperado} if achado.get(i) != esperado.get(i))
-        raise RuntimeError(f"0670: os grupos {difere} não são os conferidos. Nada foi mudado.")
+        raise RuntimeError(f"0672: os grupos {difere} não são os conferidos. Nada foi mudado.")
     if set(grupos[SAI]["permissoes"] or {}) - {CHAVE_DO_EMAIL} or grupos[SAI]["colunas"]:
-        raise RuntimeError(f"0670: o grupo {SAI} libera mais que o e-mail. Nada foi mudado.")
+        raise RuntimeError(f"0672: o grupo {SAI} libera mais que o e-mail. Nada foi mudado.")
     dentro = [m for m in membros if m["grupo_id"] == SAI]
     de_vendas = {m["user_id"] for m in membros if m["grupo_id"] == VENDAS}
     if (
@@ -145,7 +145,7 @@ def _conferir(grupos: dict[int, dict], membros: list) -> None:
         or dentro[0]["user_id"] not in de_vendas
     ):
         raise RuntimeError(
-            f"0670: no grupo {SAI} tinha de haver só {SAI_PESSOA}, que também está em"
+            f"0672: no grupo {SAI} tinha de haver só {SAI_PESSOA}, que também está em"
             f" {GRUPOS[VENDAS]}. Nada foi mudado."
         )
 
@@ -180,7 +180,7 @@ def upgrade() -> None:
     )
     op.execute(
         f'COMMENT ON TABLE "{SCHEMA}".{ANTES} IS'
-        " 'Os grupos e as caixinhas do Atendimento antes da 0670 (M-959), para o downgrade.'"
+        " 'Os grupos e as caixinhas do Atendimento antes da 0672 (M-959), para o downgrade.'"
     )
     if not grupos:
         _log("sem grupos: nada a fazer")
@@ -236,7 +236,7 @@ def downgrade() -> None:
     )
     if repetido:
         raise RuntimeError(
-            f"0670: já existe um grupo com o número ou o nome do que volta ({SAI_NOME})."
+            f"0672: já existe um grupo com o número ou o nome do que volta ({SAI_NOME})."
             " Nada foi mudado."
         )
     op.execute(

@@ -1,4 +1,4 @@
-"""M-966 (16/12/2026): a migration 0672 — o índice da primeira alteração no lugar do de antes, igual
+"""M-966 (16/12/2026): a migration 0674 — o índice da primeira alteração no lugar do de antes, igual
 ao do model, sem mudar nenhuma linha, e o downgrade."""
 
 # ruff: noqa: S608
@@ -19,20 +19,20 @@ from sqlalchemy import text
 from app.models import Base
 
 _RAIZ = Path(__file__).resolve().parent.parent
-_MIGRATION = _RAIZ / "alembic" / "versions" / "0672_historico_primeira_alteracao.py"
+_MIGRATION = _RAIZ / "alembic" / "versions" / "0674_historico_primeira_alteracao.py"
 NOVO, ANTES = "ix_historico_alteracao_primeira", "ix_historico_alteracao_req"
 
 
 def _carregar():
-    spec = importlib.util.spec_from_file_location("migration_0672", _MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0674", _MIGRATION)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-def test_0672_uma_ponta_e_so_o_indice():
+def test_0674_uma_ponta_e_so_o_indice():
     mod = _carregar()
-    assert mod.revision == "0672_historico_primeira_alteracao"
+    assert mod.revision == "0674_historico_primeira_alteracao"
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     roteiro = ScriptDirectory.from_config(cfg)
@@ -46,7 +46,7 @@ def test_0672_uma_ponta_e_so_o_indice():
 
 @pytest_asyncio.fixture
 async def rascunho(db):
-    schema, mod = f"{Base.metadata.schema}_m0672", _carregar()
+    schema, mod = f"{Base.metadata.schema}_m0674", _carregar()
     mod.SCHEMA = schema
     for comando in (
         f'DROP SCHEMA IF EXISTS "{schema}" CASCADE',
@@ -87,7 +87,7 @@ async def _indices(db, schema: str) -> dict[str, str]:
 
 
 @pytest.mark.asyncio
-async def test_0672_troca_o_indice_e_volta(db, rascunho):
+async def test_0674_troca_o_indice_e_volta(db, rascunho):
     schema, rodar = rascunho
     antes = await _indices(db, schema)
     assert ANTES in antes

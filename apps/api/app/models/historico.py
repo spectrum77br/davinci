@@ -55,7 +55,7 @@ class HistoricoAlteracao(Base):
 
     __tablename__ = "historico_alteracao"
     __table_args__ = (
-        # M-966 (migration 0672): a primeira alteração do evento, sem abrir a linha.
+        # M-966 (migration 0674): a primeira alteração do evento, sem abrir a linha.
         Index(
             "ix_historico_alteracao_primeira",
             "req_id",

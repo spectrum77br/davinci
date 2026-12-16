@@ -12,8 +12,8 @@ migration desiste em 5 s.
 
 O código de antes funciona com ele e o novo funciona sem ele, só mais devagar: a ordem não importa.
 
-Revision ID: 0672_historico_primeira_alteracao
-Revises: 0669_fim_da_trava_de_video
+Revision ID: 0674_historico_primeira_alteracao
+Revises: 0672_grupos_atendimento
 Create Date: 2026-12-16
 """
 
@@ -21,8 +21,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0672_historico_primeira_alteracao"
-down_revision: str | None = "0669_fim_da_trava_de_video"
+revision: str = "0674_historico_primeira_alteracao"
+down_revision: str | None = "0672_grupos_atendimento"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
