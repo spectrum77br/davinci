@@ -29,10 +29,11 @@ aba Contas; conta arquivada ou excluída fica de fora):
   sem Equipe não tem para quem ir: a linha dela vai ao sino dos administradores.
 - Um usuário escolhido: uma mensagem só, para ele, com todas as linhas.
 - Texto: "Tarefa: <texto>" e uma linha por equipe e plataforma ("Equipe 1 · Amazon: kia,
-  vortan"; sem Equipe, "Equipe — · …"). Equipes em ordem numérica; plataformas e contas
-  A–Z. A conta com duas equipes entra na linha de cada uma. Desde a M-346, o texto da
-  tarefa sai um item por linha (`itens_da_tarefa`) e uma linha em branco antes das equipes;
-  o texto gravado não muda.
+  vortan"; sem Equipe, "Equipe — · …"), com o Nome da equipe em Cadastros › Venda › Equipe
+  (M-943: lido no disparo; número fora do cadastro, "Equipe N"). Equipes em ordem numérica;
+  plataformas e contas A–Z. A conta com duas equipes entra na linha de cada uma. Desde a M-346,
+  o texto da tarefa sai um item por linha (`itens_da_tarefa`) e uma linha em branco antes das
+  equipes; o texto gravado não muda.
 - Centros de custo (M-501, 05/12/2026): a cobrança usa as contas de TODOS os centros da
   tarefa. Com mais de um centro, o nome do centro vai na linha: "Equipe 1 · Celular · Amazon:
   kia, vortan" (equipe, centro e plataforma, nessa ordem, cada um A–Z). Com um centro só, o
@@ -46,7 +47,7 @@ aba Contas; conta arquivada ou excluída fica de fora):
   cobrada", com erro "Sim" (configuração).
 
 Resumo (M-221 item 2): em cada disparo de cobrança, uma linha por conta (o mesmo lote e a
-mesma hora), com a foto da hora. "Cobrança enviada à equipe N (nomes)" ou "Cobrança enviada
+mesma hora), com a foto da hora. "Cobrança enviada à <Nome da equipe> (nomes)" ou "Cobrança enviada
 a <usuário>", erro "Não". Erro "Sim" se alguém não recebeu, se o envio quebrou
 (configuração ou rede) ou se ninguém tem Threema; sem ninguém que recebeu, o resumo é
 "Não cobrada: <motivo>".
@@ -135,6 +136,7 @@ from app.models.pricing_tarefa import (
 )
 from app.services import gerentes, threema, threema_envios
 from app.services.alerts import emit_alert
+from app.services.equipes import equipes_do_cadastro, nome_pelo_numero
 from app.services.precos_tarefas import (
     SP_TZ,
     ContaDaTarefa,
@@ -421,7 +423,11 @@ _TODAS = object()
 
 
 def linhas_da_cobranca(
-    contas: Sequence[ContaDaTarefa], *, equipe: Any = _TODAS, com_centro: bool = False
+    contas: Sequence[ContaDaTarefa],
+    *,
+    equipe: Any = _TODAS,
+    com_centro: bool = False,
+    cadastro: Sequence[Mapping[str, Any]] = (),
 ) -> list[str]:
     """Uma linha por equipe e plataforma: "Equipe 1 · Amazon: kia, vortan" (sem Equipe,
     "Equipe — · …"). Equipes em ordem numérica (sem Equipe por último), plataformas e
@@ -430,7 +436,10 @@ def linhas_da_cobranca(
 
     `com_centro` (M-501: a tarefa com mais de um centro de custo): uma linha por equipe,
     centro e plataforma, com o nome do centro no meio — "Equipe 1 · Celular · Amazon: kia,
-    vortan"; centros A–Z dentro da equipe. Sem ele, as linhas de antes, letra por letra."""
+    vortan"; centros A–Z dentro da equipe. Sem ele, as linhas de antes, letra por letra.
+
+    `cadastro` (M-943: a lista de `equipes_do_cadastro`): "Equipe 1" vira o Nome da equipe. Sem
+    ela, ou com o número fora dela, "Equipe N"; a ordem segue pelo número."""
     grupos: dict[tuple[int | None, str, str], list[str]] = {}
     for c in contas:
         centro = (c.centro or "—") if com_centro else ""
@@ -443,8 +452,11 @@ def linhas_da_cobranca(
         n, centro, plataforma = chave
         return (n is None, n or 0, centro.casefold(), plataforma.casefold())
 
+    def nome(n: int | None) -> str:
+        return "Equipe —" if n is None else nome_pelo_numero(n, cadastro) or f"Equipe {n}"
+
     return [
-        f"Equipe {'—' if n is None else n} · "
+        f"{nome(n)} · "
         + (f"{centro} · " if com_centro else "")
         + f"{plataforma}: "
         + ", ".join(sorted(nomes, key=str.casefold))
@@ -516,12 +528,14 @@ def texto_da_cobranca(
     *,
     equipe: Any = _TODAS,
     com_centro: bool = False,
+    cadastro: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """A mensagem: "Tarefa: " e o primeiro item de `itens_da_tarefa`, os outros itens embaixo
     (um por linha), uma linha em branco e as linhas de `linhas_da_cobranca` (`com_centro`:
-    com o nome do centro, M-501). Se a separação quebrar ou não sobrar nada, a mensagem de
-    antes: "Tarefa: <texto>" e as linhas, sem a linha em branco (nunca derruba o disparo)."""
-    linhas = linhas_da_cobranca(contas, equipe=equipe, com_centro=com_centro)
+    com o nome do centro, M-501; `cadastro`: com o Nome da equipe, M-943). Se a separação quebrar
+    ou não sobrar nada, a mensagem de antes: "Tarefa: <texto>" e as linhas, sem a linha em branco
+    (nunca derruba o disparo)."""
+    linhas = linhas_da_cobranca(contas, equipe=equipe, com_centro=com_centro, cadastro=cadastro)
     try:
         itens = itens_da_tarefa(tarefa)
     except Exception as exc:  # noqa: BLE001 — a separação nunca derruba o disparo
@@ -538,11 +552,14 @@ def texto_do_informativo(
     *,
     equipe: Any = _TODAS,
     com_centro: bool = False,
+    cadastro: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """M-504: a mensagem do Informativo — a da cobrança (`texto_da_cobranca`, letra por letra,
     com o centro quando a tarefa tem mais de um), com a linha "Informativo, sem cobrança" antes
     de "Tarefa: …"."""
-    cobranca = texto_da_cobranca(tarefa, contas, equipe=equipe, com_centro=com_centro)
+    cobranca = texto_da_cobranca(
+        tarefa, contas, equipe=equipe, com_centro=com_centro, cadastro=cadastro
+    )
     return f"{LINHA_INFORMATIVO}\n{cobranca}"
 
 
@@ -557,6 +574,8 @@ class _Parte:
     texto: str
     para: list[User]
     equipe: int | None = None
+    # M-943: o Nome da equipe no cadastro (None: sem equipe ou número fora dele).
+    nome_equipe: str | None = None
     # Por que ninguém recebeu (o "Não cobrada: <motivo>").
     motivo: str | None = None
     recebeu: list[str] = field(default_factory=list)
@@ -566,7 +585,8 @@ class _Parte:
     def enviada(self) -> str:
         """O pedaço do "Cobrança enviada …" desta parte."""
         if self.equipe is not None:
-            return f"à equipe {self.equipe} ({', '.join(self.recebeu)})"
+            equipe = self.nome_equipe or f"equipe {self.equipe}"
+            return f"à {equipe} ({', '.join(self.recebeu)})"
         return f"a {', '.join(self.recebeu)}"
 
 
@@ -601,13 +621,15 @@ def _partes(
     por_usuario: bool,
     texto: Any = texto_da_cobranca,
     motivo_sem_usuario: str = MOTIVO_SEM_USUARIO,
+    cadastro: Sequence[Mapping[str, Any]] = (),
 ) -> list[_Parte]:
     """As mensagens de um disparo: uma só para o `escolhido` (`por_usuario`) ou uma por equipe
     das contas (mais a das contas sem Equipe, que vai ao sino). `texto`: `texto_da_cobranca`
-    ou, no Informativo (M-504), `texto_do_informativo`."""
+    ou, no Informativo (M-504), `texto_do_informativo`. `cadastro`: as equipes lidas no disparo,
+    para o Nome delas (M-943)."""
     com_centro = _com_centro(tarefa)
     if por_usuario:
-        mensagem = texto(tarefa.tarefa, contas, com_centro=com_centro)
+        mensagem = texto(tarefa.tarefa, contas, com_centro=com_centro, cadastro=cadastro)
         if escolhido is None:
             return [_Parte("usuario", list(contas), mensagem, [], motivo=motivo_sem_usuario)]
         if escolhido.id not in {u.id for u in com_threema}:
@@ -620,14 +642,16 @@ def _partes(
     for n in sorted({n for c in contas for n in c.equipes}):
         dela = [c for c in contas if n in c.equipes]
         para = por_equipe.get(n, [])
+        nome = nome_pelo_numero(n, cadastro)
         partes.append(
             _Parte(
                 str(n),
                 dela,
-                texto(tarefa.tarefa, dela, equipe=n, com_centro=com_centro),
+                texto(tarefa.tarefa, dela, equipe=n, com_centro=com_centro, cadastro=cadastro),
                 list(para),
                 equipe=n,
-                motivo=None if para else f"ninguém da equipe {n} tem Threema",
+                nome_equipe=nome,
+                motivo=None if para else f"ninguém da {nome or f'equipe {n}'} tem Threema",
             )
         )
     sem_equipe = [c for c in contas if not c.equipes]
@@ -636,7 +660,7 @@ def _partes(
             _Parte(
                 "sem_equipe",
                 sem_equipe,
-                texto(tarefa.tarefa, sem_equipe, com_centro=com_centro),
+                texto(tarefa.tarefa, sem_equipe, com_centro=com_centro, cadastro=cadastro),
                 [],
                 motivo=MOTIVO_SEM_EQUIPE,
             )
@@ -649,6 +673,7 @@ def _partes_da_cobranca(
     contas: Sequence[ContaDaTarefa],
     com_threema: Sequence[User],
     cobrado: User | None,
+    cadastro: Sequence[Mapping[str, Any]] = (),
 ) -> list[_Parte]:
     return _partes(
         tarefa,
@@ -656,6 +681,7 @@ def _partes_da_cobranca(
         com_threema,
         cobrado,
         por_usuario=tarefa.cobranca_tipo == COBRANCA_USUARIO,
+        cadastro=cadastro,
     )
 
 
@@ -664,6 +690,7 @@ def _partes_do_informativo(
     contas: Sequence[ContaDaTarefa],
     com_threema: Sequence[User],
     informado: User | None,
+    cadastro: Sequence[Mapping[str, Any]] = (),
 ) -> list[_Parte]:
     """M-504: as mensagens do Informativo, com as mesmas regras da cobrança."""
     return _partes(
@@ -674,6 +701,7 @@ def _partes_do_informativo(
         por_usuario=tarefa.informativo_tipo == INFORMATIVO_USUARIO,
         texto=texto_do_informativo,
         motivo_sem_usuario=MOTIVO_SEM_USUARIO_INFORMATIVO,
+        cadastro=cadastro,
     )
 
 
@@ -792,6 +820,7 @@ async def cobrar(
     async with _db.session_scope() as s:
         contas = contas_da_tarefa(tarefa, await contas_dos_centros(s, tarefa.centros))
         com_threema = await usuarios_com_threema(s)
+        cadastro = await equipes_do_cadastro(s)  # M-943: o Nome das equipes na mensagem
         cobrado = None
         if tarefa.cobranca_tipo == COBRANCA_USUARIO and tarefa.cobranca_usuario_id is not None:
             cobrado = await s.get(User, tarefa.cobranca_usuario_id)
@@ -811,7 +840,7 @@ async def cobrar(
             ],
             slugs=slugs,
         )
-    partes = _partes_da_cobranca(tarefa, contas, com_threema, cobrado)
+    partes = _partes_da_cobranca(tarefa, contas, com_threema, cobrado, cadastro)
     for p in partes:
         if p.para:
             await _mandar(p)
@@ -1079,6 +1108,7 @@ async def informar(tarefa: TarefaDoDisparo, *, alvo: datetime) -> list[_Parte]:
     async with _db.session_scope() as s:
         contas = contas_da_tarefa(tarefa, await contas_dos_centros(s, tarefa.centros))
         com_threema = await usuarios_com_threema(s)
+        cadastro = await equipes_do_cadastro(s)  # M-943: o Nome das equipes na mensagem
         informado = None
         if (
             tarefa.informativo_tipo == INFORMATIVO_USUARIO
@@ -1091,7 +1121,7 @@ async def informar(tarefa: TarefaDoDisparo, *, alvo: datetime) -> list[_Parte]:
     if not contas:
         logger.info("precos_tarefa_informativo_sem_contas", tarefa=str(tarefa.id))
         return []
-    partes = _partes_do_informativo(tarefa, contas, com_threema, informado)
+    partes = _partes_do_informativo(tarefa, contas, com_threema, informado, cadastro)
     for p in partes:
         if p.para:
             await _mandar(p, evento="precos_tarefa_informativo")

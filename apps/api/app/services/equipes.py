@@ -133,7 +133,8 @@ def numero_da_equipe(sales_team: int | None) -> int | None:
 
 def codigos_das_equipes(equipes=None) -> list[int]:
     """Os códigos (101, 102…) das equipes do cadastro, na ordem dele. Sem `equipes`, a última
-    leitura deste processo (ou a reserva): quem decide por aqui chama `equipes_do_cadastro` antes."""
+    leitura deste processo (ou a reserva): quem decide por aqui chama `equipes_do_cadastro`
+    antes."""
     lista = equipes if equipes is not None else (_ultima or RESERVA_EQUIPES)
     return [e["id"] for e in lista]
 
@@ -144,3 +145,16 @@ def e_codigo_de_equipe(codigo: object) -> bool:
     return (
         isinstance(codigo, int) and not isinstance(codigo, bool) and codigo in codigos_das_equipes()
     )
+
+
+def nome_pelo_numero(numero: int | None, lista) -> str | None:
+    """O Nome da equipe pelo NÚMERO (`commercial_team`: 1, 2, 3…) na `lista` de
+    `equipes_do_cadastro`; sem número ou fora dela, None."""
+    return next((e["nome"] for e in lista if e["numero"] == numero), None)
+
+
+def rotulo_da_loja(plataforma: str | None, conta: str | None, numero: int | None, lista) -> str:
+    """A loja nos avisos do Threema (M-943): "shopee vortan Equipe 2". Sem equipe, só a plataforma
+    e a conta; número fora da `lista`, "equipe N" (para nada sumir)."""
+    equipe = None if numero is None else nome_pelo_numero(numero, lista) or f"equipe {numero}"
+    return " ".join(p for p in (plataforma, conta, equipe) if p)

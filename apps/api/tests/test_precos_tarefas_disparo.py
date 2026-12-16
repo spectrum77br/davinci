@@ -381,15 +381,66 @@ async def test_equipe_das_contas_o_exemplo_do_pedido(db: AsyncSession, c):
     assert len({x.lote_id for x in linhas.values()}) == 1
     assert {x.executada_em for x in linhas.values()} == {sp(1, 9, 1)}
     for nome in ("kia", "vortan"):
-        assert linhas[nome].resumo == "Cobrança enviada à equipe 1 (heisenberg, londres)"
+        assert linhas[nome].resumo == "Cobrança enviada à Equipe 1 (heisenberg, londres)"
         assert linhas[nome].equipes == [1]
     for nome in ("atlas", "nexus", "VR"):
-        assert linhas[nome].resumo == "Cobrança enviada à equipe 2 (israel)"
+        assert linhas[nome].resumo == "Cobrança enviada à Equipe 2 (israel)"
         assert linhas[nome].equipes == [2]
     for x in linhas.values():
         assert (x.erro, x.erro_detalhe, x.modo, x.tarefa_id) == (False, None, "equipe", t.id)
         assert (x.plataforma, x.tarefa, x.segment_id) == ("amazon", TAREFA, c["celular"].id)
     assert await _alertas(db) == []
+
+
+@pytest.mark.asyncio
+async def test_o_nome_da_equipe_e_o_do_cadastro(db: AsyncSession, c):
+    """M-943: a mensagem, o Resumo e o "ninguém da …" levam o Nome lido no disparo; quem recebe e
+    a ordem (pelo número) não mudam."""
+    await db.execute(text("UPDATE equipes SET nome = 'Londres' WHERE id = 102"))
+    await db.execute(text("UPDATE equipes SET nome = 'Zona Sul' WHERE id = 101"))
+    await db.commit()
+    await _tarefa(db, c)
+    await disparo.disparar(sp(1, 9, 1))
+    equipe1 = f"Tarefa: {TAREFA}\n\nZona Sul · Amazon: kia, vortan"
+    equipe2 = f"Tarefa: {TAREFA}\n\nLondres · Amazon: atlas, nexus, VR"
+    assert _mensagens() == {
+        ("HEISEN01",): equipe1,
+        ("LONDRE01",): equipe1,
+        ("ISRAEL01",): equipe2,
+    }
+    linhas = await _linhas(db)
+    assert linhas["kia"].resumo == "Cobrança enviada à Zona Sul (heisenberg, londres)"
+    assert linhas["atlas"].resumo == "Cobrança enviada à Londres (israel)"
+    assert (linhas["kia"].equipes, linhas["atlas"].equipes) == ([1], [2])
+
+
+def test_o_nome_da_equipe_nas_linhas_e_o_numero_fora_do_cadastro():
+    """Com o centro no meio e sem a lista (ou com o número fora dela), o texto de antes."""
+    contas = [
+        svc.ContaDaTarefa(
+            id=uuid.uuid4(), nome="kia", plataforma="amazon", equipes=(2, 1, 7), centro="Celular"
+        ),
+        svc.ContaDaTarefa(id=uuid.uuid4(), nome="solta", plataforma="amazon", equipes=()),
+    ]
+    cadastro = [
+        {"id": 102, "numero": 2, "nome": "Aurora"},
+        {"id": 101, "numero": 1, "nome": "Londres"},
+    ]
+    assert disparo.linhas_da_cobranca(contas, cadastro=cadastro) == [
+        "Londres · Amazon: kia",
+        "Aurora · Amazon: kia",
+        "Equipe 7 · Amazon: kia",
+        "Equipe — · Amazon: solta",
+    ]
+    assert disparo.linhas_da_cobranca(contas, com_centro=True, cadastro=cadastro)[0] == (
+        "Londres · Celular · Amazon: kia"
+    )
+    assert disparo.linhas_da_cobranca(contas)[:2] == [
+        "Equipe 1 · Amazon: kia",
+        "Equipe 2 · Amazon: kia",
+    ]
+    parte = disparo._Parte("7", contas, "", [], equipe=7, recebeu=["israel"])
+    assert parte.enviada() == "à equipe 7 (israel)"
 
 
 @pytest.mark.asyncio
@@ -447,12 +498,12 @@ async def test_equipe_sem_threema_nao_chama_o_envio(db: AsyncSession, c):
     assert {d for _, _, ds in _Threema.envios for d in ds} == {"HEISEN01", "LONDRE01"}
     linhas = await _linhas(db)
     for nome in ("atlas", "nexus", "VR"):
-        assert linhas[nome].resumo == "Não cobrada: ninguém da equipe 2 tem Threema"
+        assert linhas[nome].resumo == "Não cobrada: ninguém da Equipe 2 tem Threema"
         assert linhas[nome].erro is True
     assert linhas["kia"].erro is False
     (sino,) = await _alertas(db, AlertType.GENERIC)
     assert sino.escopo == "adm"
-    assert sino.message.startswith("Não cobrada: ninguém da equipe 2 tem Threema\nTarefa: ")
+    assert sino.message.startswith("Não cobrada: ninguém da Equipe 2 tem Threema\nTarefa: ")
     assert "Equipe 2 · Amazon: atlas, nexus, VR" in sino.message
     avisos = await _alertas(db, AlertType.TABELA_PRECOS_MELHORIA)
     # Por linha: só o dos administradores.
@@ -539,7 +590,7 @@ async def test_envio_ao_israel_falha_o_exemplo_do_resumo(db: AsyncSession, c):
     await disparo.disparar(sp(1, 9, 1))
     linhas = await _linhas(db)
     for nome in ("kia", "vortan"):
-        assert linhas[nome].resumo == "Cobrança enviada à equipe 1 (heisenberg, londres)"
+        assert linhas[nome].resumo == "Cobrança enviada à Equipe 1 (heisenberg, londres)"
         assert linhas[nome].erro is False
     for nome in ("atlas", "nexus", "VR"):
         x = linhas[nome]
@@ -625,7 +676,7 @@ async def test_alguem_da_equipe_nao_recebeu_e_erro(db: AsyncSession, c):
     await _tarefa(db, c, contas=("kia",))
     await disparo.disparar(sp(1, 9, 1))
     kia = (await _linhas(db))["kia"]
-    assert kia.resumo == "Cobrança enviada à equipe 1 (londres)"
+    assert kia.resumo == "Cobrança enviada à Equipe 1 (londres)"
     assert (kia.erro, kia.erro_detalhe) == (True, "não recebeu: heisenberg")
     # Só o dos administradores.
     # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
@@ -688,7 +739,7 @@ async def test_conta_de_duas_equipes_vai_nas_duas_e_avisa_uma_vez_cada(db: Async
     }
     kia = (await _linhas(db))["kia"]
     assert kia.equipes == [1, 2]
-    assert kia.resumo == "Cobrança enviada à equipe 1 (heisenberg, londres)"
+    assert kia.resumo == "Cobrança enviada à Equipe 1 (heisenberg, londres)"
     assert (kia.erro, kia.erro_detalhe) == (True, "não recebeu: israel")
     # Uma vez por erro: o dos administradores (o admin vê um só).
     # M-823 (Eduardo 12/12/2026): o Gerente é só do administrador
@@ -997,8 +1048,8 @@ async def test_m501_cobranca_com_dois_centros_cita_o_centro(db: AsyncSession, ce
         ("eletro1", "eletro"),
     }
     assert len({x.lote_id for x in linhas.values()}) == 1
-    assert linhas[("kia", "eletro")].resumo == "Cobrança enviada à equipe 1 (heisenberg, londres)"
-    assert linhas[("atlas", "eletro")].resumo == "Cobrança enviada à equipe 2 (israel)"
+    assert linhas[("kia", "eletro")].resumo == "Cobrança enviada à Equipe 1 (heisenberg, londres)"
+    assert linhas[("atlas", "eletro")].resumo == "Cobrança enviada à Equipe 2 (israel)"
     assert {x.erro for x in linhas.values()} == {False}
 
 
