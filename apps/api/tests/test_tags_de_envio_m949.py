@@ -9,7 +9,7 @@ Cobre:
   ganhou e quem perdeu o quê;
 - o cadastro: só as tags do cadastro Tag de envio, 422 `tag_invalida`, nada calado; o /me;
 - as telas por papel (administrador, equipe de venda, armazém, sem nada);
-- a Trava de vídeo vale com as tags de envio: tranca quem trancava, por tudo que a tag abre;
+- a Trava de vídeo não tranca, não grava e não aparece mais;
 - a migração 0663 (sobe, converte, para em tag desconhecida e desce igual);
 - o espelho do navegador (nivel.js) e a lista das Contas, que não muda.
 """
@@ -278,21 +278,19 @@ async def test_so_vale_a_tag_do_cadastro_e_nada_some_calado(
     assert r.status_code == 201 and r.json()["stock_tags"] == ["dv"]
 
 
-async def test_a_trava_de_video_usa_as_mesmas_tags(client, db, make_user, auth_as, cadastro):
+async def test_a_trava_de_video_nao_grava_nem_aparece(client, db, make_user, auth_as, cadastro):
     pessoa = await make_user(email=f"alvo-{uuid.uuid4().hex[:6]}@davinci-test.com")
     auth_as(await make_user(role=UserRole.ADMIN))
-    url = f"/api/users/{pessoa.id}"
-    corpo = {"stock_tags": ["cd", "sp"], "video_trava_tags": ["sp", ".CD", "cd"]}
-    r = await client.patch(url, json=corpo)
-    assert r.status_code == 200 and r.json()["video_trava_tags"] == ["cd", "sp"]
-    r = await client.patch(url, json={"video_trava_tags": ["mala"]})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "tag_invalida"
+    # A janela do usuário ainda manda o campo (Parte B2): é ignorado.
+    r = await client.patch(
+        f"/api/users/{pessoa.id}", json={"stock_tags": ["sp"], "video_trava_tags": ["sp"]}
+    )
+    assert r.status_code == 200 and "video_trava_tags" not in r.json()
     await db.refresh(pessoa)
+    assert pessoa.video_trava_tags is None
     auth_as(pessoa)
-    assert (await client.get("/api/auth/me")).json()["video_trava_tags"] == ["cd", "sp"]
-    auth_as(await make_user(role=UserRole.ADMIN))
-    r = await client.patch(url, json={"video_trava_tags": []})
-    assert r.status_code == 200 and r.json()["video_trava_tags"] is None
+    eu = (await client.get("/api/auth/me")).json()
+    assert eu["stock_tags"] == ["sp"] and "video_trava_tags" not in eu
 
 
 # ------------------------------------------------------------------ as telas, por papel
@@ -362,25 +360,18 @@ async def test_o_que_cada_papel_ve_nos_pedidos(client, db, make_user, auth_as, v
     assert await lista(["ra"], permissions={}) == 403  # com tag e sem a tela
 
 
-@pytest.mark.usefixtures("tela_antiga_aberta")
-async def test_a_trava_de_video_vale_com_as_tags_de_envio(client, db, make_user, auth_as, vendas):
-    """`.cd` marcada na trava tranca pelo código cd, mala e eletro; `.dv`, por dv e us."""
+async def test_o_video_pedido_nao_tranca_os_pedidos(client, db, make_user, auth_as, vendas):
     pessoa = await make_user(permissions={"controle_estoque": {"view": True, "edit": True}})
-    pessoa.stock_tags = ["cd", "dv", "ra"]
+    pessoa.stock_tags, pessoa.video_trava_tags = ["ra"], ["ra"]  # como antes da migração
+    numero = str(949000 + list(CODIGOS).index("dg900.ra"))
+    db.add(DevolucaoRastreio(pedido_bling=numero, video_solicitado_em=datetime.now(UTC)))
+    await db.commit()
     auth_as(pessoa)
-    for codigo, tranca in (("b900", "cd"), ("u900", "cd"), ("dg900.us", "dv"), ("dg900.ra", "ra")):
-        numero = str(949000 + list(CODIGOS).index(codigo))
-        pedido = DevolucaoRastreio(pedido_bling=numero, video_solicitado_em=datetime.now(UTC))
-        db.add(pedido)
-        for trava in (["cd"], ["dv"], ["ra"], None):
-            pessoa.video_trava_tags = trava
-            await db.commit()
-            sim = trava == [tranca]
-            r = await client.get("/api/estoque/videos-pendentes")
-            assert (r.json()["total"], r.json()["total_trava"]) == (1, int(sim)), (codigo, trava)
-            r = await client.get("/api/estoque/pedidos", params=PERIODO)
-            assert r.status_code == (409 if sim else 200), (codigo, trava, r.text)
-        await db.delete(pedido)
+    r = await client.get("/api/estoque/pedidos/operacao", params=PERIODO)
+    assert r.status_code != 409, r.text
+    r = await client.get("/api/estoque/videos-pendentes")
+    assert r.status_code == 200 and r.json()["total"] == 1  # o aviso continua
+    assert "total_trava" not in r.json() and "trava" not in r.json()["data"][0]
 
 
 # ------------------------------------------------------------------ o que não muda e o espelho
@@ -502,6 +493,45 @@ async def test_a_migracao_converte_e_desce_igual(db):
             await _passo(db, mod, "upgrade")
         await db.rollback()
         assert await ler() == antes
+    finally:
+        await db.rollback()
+        await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
+        await db.commit()
+
+
+async def test_a_0668_tira_a_trava_de_todos_e_desce_igual(db):
+    arquivo = _RAIZ / "alembic" / "versions" / "0668_fim_da_trava_de_video.py"
+    spec = importlib.util.spec_from_file_location("m0668", arquivo)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    r = mod.SCHEMA = f"{Base.metadata.schema}_m0668"
+    await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))
+    await db.execute(text(f'CREATE SCHEMA "{r}"'))
+    await db.execute(
+        text(
+            f'CREATE TABLE "{r}".users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),'
+            " nome text, video_trava_tags jsonb)"
+        )
+    )
+    await db.execute(
+        text(
+            f'INSERT INTO "{r}".users (nome, video_trava_tags)'
+            " VALUES ('com', '[\"ci\",\"pi\"]'), ('sem', NULL)"
+        )
+    )
+    await db.commit()
+
+    async def ler():
+        linhas = await db.execute(text(f'SELECT nome, video_trava_tags FROM "{r}".users'))
+        return dict(tuple(x) for x in linhas.all())
+
+    try:
+        antes = await ler()
+        await _passo(db, mod, "upgrade")
+        assert await ler() == {"com": None, "sem": None}
+        await _passo(db, mod, "downgrade")
+        assert await ler() == antes
+        assert await db.scalar(text("SELECT to_regclass(:t)"), {"t": f"{r}.{mod.ANTES}"}) is None
     finally:
         await db.rollback()
         await db.execute(text(f'DROP SCHEMA IF EXISTS "{r}" CASCADE'))

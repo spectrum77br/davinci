@@ -97,7 +97,7 @@ async function principal() {
   for (const email of [null, 'fulano@exemplo.com']) {
     const u = {
       id: 'u1', email, name: 'maria', role: 'user', status: 'active', tuta: null, upseller: null, bling_login: null, adspower: null, duoke: null, threema: null,
-      stock_tags: null, video_trava_tags: null, commercial_team: null, sales_teams: null, marketing_teams: null, permissions: {}, grupos: [], has_password: false, disabled_at: null,
+      stock_tags: null, commercial_team: null, sales_teams: null, marketing_teams: null, permissions: {}, grupos: [], has_password: false, disabled_at: null,
     }
     const pedidos = []
     const api = async (url, o = {}) => {

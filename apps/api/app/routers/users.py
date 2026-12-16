@@ -115,7 +115,6 @@ def _to_out(u: User, grupos: list[AcessoGrupo] | tuple[AcessoGrupo, ...] = ()) -
         sales_teams=u.sales_teams or None,
         commercial_team=u.commercial_team,
         marketing_teams=u.marketing_teams or None,
-        video_trava_tags=u.video_trava_tags or None,
         permissions=u.permissions or {},
         grupos=[GrupoDoUsuario(id=g.id, nome=g.nome) for g in grupos],
         has_password=u.password_hash is not None,
@@ -285,7 +284,6 @@ async def create_user(
         sales_teams=sales_teams,
         commercial_team=body.commercial_team,
         marketing_teams=_normalize_marketing_teams(body.marketing_teams),
-        video_trava_tags=await _tags_de_envio(session, body.video_trava_tags),
         role=UserRole.USER,
         status=UserStatus.PENDING,
         permissions=perms,
@@ -325,10 +323,6 @@ async def patch_user(
         data["threema"] = _threema_normalizado(data["threema"])
     if "stock_tags" in data:
         data["stock_tags"] = await _tags_de_envio(session, data["stock_tags"], u.stock_tags)
-    if "video_trava_tags" in data:
-        data["video_trava_tags"] = await _tags_de_envio(
-            session, data["video_trava_tags"], u.video_trava_tags
-        )
     if "name" in data:
         data["name"] = await nome_usuario.conferir(session, data["name"], menos=u.id)
 
@@ -390,11 +384,6 @@ async def patch_user(
     # marketing_teams: nomes livres de equipe. Mesma semântica.
     if "marketing_teams" in data:
         u.marketing_teams = _normalize_marketing_teams(data["marketing_teams"])
-
-    # video_trava_tags (17/09): tags cujas solicitações de vídeo trancam a aba
-    # Pedidos deste usuário. A mesma regra das stock_tags.
-    if "video_trava_tags" in data:
-        u.video_trava_tags = data["video_trava_tags"]
 
     await nome_usuario.gravar(session)
     await session.refresh(u)

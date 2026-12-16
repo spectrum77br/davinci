@@ -14,7 +14,6 @@ export type AuthUser = {
   // usuário (M-949), sem o ponto: cd|ci|dv|pi|ra|sp (lib/tagsDeEnvio.ts).
   stock_tags?: string[] | null
   sales_teams?: number[] | null
-  video_trava_tags?: string[] | null
   // Sistema › Histórico (25/09/2026): só vem (true) para quem o Eduardo
   // liberou. Para os outros, inclusive admin, a chave nem existe.
   historico?: boolean

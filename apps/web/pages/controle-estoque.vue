@@ -177,9 +177,6 @@ type VideoPendente = {
   // Etiqueta guardada (pedidos desde 03/08) — botão pra imprimir de novo.
   etiqueta_disponivel: boolean
   etiqueta_restrita?: boolean
-  // true = tranca a aba deste usuário (tag marcada em "Trava de vídeo" no
-  // cadastro dele); false = só aviso, responde se quiser.
-  trava: boolean
 }
 
 // ── State ─────────────────────────────────────────────────────────────
@@ -486,29 +483,20 @@ async function refreshConferenciaHoje() {
 }
 
 // ── Vídeos solicitados pela Devoluções (Vinicius 17/09) ───────────────
-// Enquanto houver solicitação que TRANCA (tag marcada em "Trava de vídeo" no
-// cadastro do usuário — o backend já diz qual, `trava`), a aba Pedidos fica
-// trancada: "Envie o link do vídeo do pedido abaixo antes de acessar seus
-// pedidos". As outras pendências da cerca dele são só aviso. Independe do dia
-// do filtro. Admin nunca tranca. Sem passe-livre por e-mail aqui: churchill,
-// londres e cairo obedecem ao cadastro como todo mundo (Vinicius 17/09).
+// Só aviso, em cima da lista: a Trava de vídeo saiu em 15/12/2026 (M-949) e a
+// aba Pedidos abre com ou sem solicitação pendente. Independe do dia do filtro.
 const videosPendentes = ref<VideoPendente[]>([])
 const videoLinkDraft = reactive<Record<string, string>>({})
 const videoSemMotivoDraft = reactive<Record<string, string>>({})
 const videoSemAberto = ref<Set<string>>(new Set())
 const videoEnviando = ref<Set<string>>(new Set())
 const videoErro = ref<string | null>(null)
-const validaVideos = computed(() => auth.user?.erp_pedidos_estoque === true)
-const consultaVideos = ref<'carregando' | 'ok' | 'erro'>('carregando')
-const acessoListaPedidos = ref<'carregando' | 'ok' | 'trava' | 'erro'>('carregando')
 let ultimaConsultaVideos = 0
 async function refreshVideosPendentes() {
   const consulta = ++ultimaConsultaVideos
-  if (validaVideos.value) consultaVideos.value = 'carregando'
   try {
     const params = new URLSearchParams()
-    // No painel da equipe, o bloqueio considera todas as suas tags, mesmo com a lista filtrada.
-    if (!validaVideos.value && (canUseTagFilter.value || isGerenteEtiquetas.value) && tagOverride.value)
+    if ((canUseTagFilter.value || isGerenteEtiquetas.value) && tagOverride.value)
       params.set('tag', tagOverride.value)
     const r = await api<{ data: VideoPendente[]; total: number }>(
       `/api/estoque/videos-pendentes${params.toString() ? `?${params.toString()}` : ''}`,
@@ -516,23 +504,16 @@ async function refreshVideosPendentes() {
     if (consulta !== ultimaConsultaVideos) return
     if (!Array.isArray(r?.data)) throw new Error()
     videosPendentes.value = r.data
-    consultaVideos.value = 'ok'
-    if (validaVideos.value && r.data.some(v => v.trava)) acessoListaPedidos.value = 'trava'
   } catch {
-    if (consulta === ultimaConsultaVideos) {
-      consultaVideos.value = 'erro'
-      if (validaVideos.value) videosPendentes.value = []
-    }
+    if (consulta === ultimaConsultaVideos && equipeDoEstoque.value) videosPendentes.value = []
   }
 }
-const canAccessPedidos = computed(() => {
-  if (isAdmin.value) return true
-  if (validaVideos.value && acessoListaPedidos.value !== 'ok') return false
-  return !videosPendentes.value.some((v) => v.trava)
-})
-// Há pendência que NÃO tranca junto com as que trancam? Aí vale explicar
-// quais são quais (só nos logins com várias tags, tipo cairo.sa).
-const videosSoAviso = computed(() => videosPendentes.value.some((v) => !v.trava))
+// O pessoal do estoque vê "Carregando…" ou o "Tentar novamente" no lugar da lista que não veio.
+const equipeDoEstoque = computed(() => auth.user?.erp_pedidos_estoque === true)
+const acessoListaPedidos = ref<'carregando' | 'ok' | 'erro'>('carregando')
+const mostraPedidos = computed(() =>
+  isAdmin.value || !equipeDoEstoque.value || acessoListaPedidos.value === 'ok',
+)
 // Etiqueta do pedido de novo, pra achar o vídeo. carimbar=false: não conta
 // como 1ª impressão (o pedido já saiu faz tempo).
 function etiquetaVideoUrl(p: VideoPendente) {
@@ -574,8 +555,6 @@ async function responderVideo(p: VideoPendente, modo: 'link' | 'sem') {
     videosPendentes.value = videosPendentes.value.filter((v) => v.pedido_bling !== p.pedido_bling)
     delete videoLinkDraft[p.pedido_bling]
     delete videoSemMotivoDraft[p.pedido_bling]
-    // A aba destrava sozinha quando a última pendência sai — carrega os pedidos.
-    if (tab.value === 'pedidos' && !videosPendentes.value.some(v => v.trava)) void loadPedidos()
   } catch (e: any) {
     const code = e?.data?.detail?.code
     videoErro.value = String(code || '').startsWith('video_link_')
@@ -660,11 +639,6 @@ async function loadPedidos() {
       equipe?: EquipeInfo
     }>(`/api/estoque/pedidos?${qs.join('&')}`)
     if (consulta !== ultimaConsultaPedidos) return
-    if (validaVideos.value && videosPendentes.value.some(v => v.trava)) {
-      acessoListaPedidos.value = 'trava'
-      limparPedidos()
-      return
-    }
     acessoListaPedidos.value = 'ok'
     pedidos.value = r.data || []
     pedidosAtrasadosRaw.value = r.atrasados || []
@@ -672,13 +646,8 @@ async function loadPedidos() {
   } catch (e: any) {
     if (consulta !== ultimaConsultaPedidos) return
     limparPedidos()
-    if (validaVideos.value && e?.data?.detail?.code === 'video_pendente') {
-      acessoListaPedidos.value = 'trava'
-      await refreshVideosPendentes()
-    } else {
-      acessoListaPedidos.value = 'erro'
-      errorText.value = validaVideos.value ? 'Não foi possível carregar os pedidos.' : e?.data?.detail?.code || e?.message || 'load_failed'
-    }
+    acessoListaPedidos.value = 'erro'
+    errorText.value = equipeDoEstoque.value ? 'Não foi possível carregar os pedidos.' : e?.data?.detail?.code || e?.message || 'load_failed'
   } finally {
     if (consulta === ultimaConsultaPedidos) loading.value = false
   }
@@ -2619,35 +2588,24 @@ async function conferirTodos() {
     <!-- Stats bar: total + breakdown por tag. Reflete pedidosFiltered
          (search + filtros). Tag extraída do SKU no frontend — ver
          extractPedidoTag(). -->
-    <!-- Vídeos solicitados pela Devoluções (17/09). Pro operador é uma TRAVA:
-         enquanto houver pedido de vídeo de tag marcada em "Trava de vídeo" no
-         cadastro dele, a aba só mostra esta lista (canAccessPedidos). O resto
-         da cerca dele (e o admin) vê a mesma lista só como aviso. -->
-    <div v-if="tab === 'pedidos' && validaVideos && !canAccessPedidos && !videosPendentes.some(v => v.trava)"
-      class="rounded-md border p-3 text-sm" role="status">
+    <div v-if="tab === 'pedidos' && !mostraPedidos" class="rounded-md border p-3 text-sm" role="status">
       <span v-if="acessoListaPedidos === 'carregando'">Carregando pedidos…</span>
-      <span v-else-if="acessoListaPedidos === 'trava' && consultaVideos === 'carregando'">Verificando as solicitações de vídeo…</span>
       <template v-else>
-        {{ acessoListaPedidos === 'erro' ? 'Não foi possível carregar os pedidos.' : consultaVideos === 'erro' ? 'Não foi possível consultar o vídeo pendente.' : 'Há uma solicitação de vídeo pendente.' }}
+        Não foi possível carregar os pedidos.
         <button class="btn btn-sm" type="button" @click="loadPedidos">Tentar novamente</button>
       </template>
     </div>
+    <!-- Vídeos solicitados pela Devoluções (17/09): só aviso, não tranca a lista. -->
     <div
       v-if="tab === 'pedidos' && videosPendentes.length"
-      class="stock-pending-videos border rounded-md overflow-x-auto"
-      :class="canAccessPedidos ? 'border-amber-400' : ''"
+      class="stock-pending-videos border border-amber-400 rounded-md overflow-x-auto"
     >
-      <div class="px-4 text-center space-y-1" :class="canAccessPedidos ? 'py-3' : 'py-6'">
-        <p class="text-sm" :class="canAccessPedidos ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'">
-          {{ canAccessPedidos
-            ? `📹 ${videosPendentes.length} vídeo${videosPendentes.length !== 1 ? 's' : ''} solicitado${videosPendentes.length !== 1 ? 's' : ''} pela Devoluções`
-            : '⚠️ Envie o link do vídeo do pedido abaixo antes de acessar seus pedidos.' }}
+      <div class="px-4 py-3 text-center space-y-1">
+        <p class="text-sm text-amber-700 dark:text-amber-400">
+          {{ `📹 ${videosPendentes.length} vídeo${videosPendentes.length !== 1 ? 's' : ''} solicitado${videosPendentes.length !== 1 ? 's' : ''} pela Devoluções` }}
         </p>
         <p class="text-[11px] text-muted-foreground">
           Cole o link do vídeo da expedição de cada pedido. Não tem o vídeo? Clique em "não tenho o vídeo" e diga o motivo.
-          <template v-if="!canAccessPedidos && videosSoAviso">
-            Os pedidos marcados <span class="text-red-600 dark:text-red-400 font-medium">trava</span> são da sua equipe e trancam a aba; os outros são só aviso.
-          </template>
         </p>
       </div>
       <table class="grid-table w-full text-xs border-collapse">
@@ -2676,11 +2634,6 @@ async function conferirTodos() {
               <td data-label="Solicitado" class="whitespace-nowrap text-[11px] align-top">
                 <template v-if="i === 0">
                   {{ fmtVideoQuando(p.solicitado_em) }}
-                  <span
-                    v-if="p.trava && !canAccessPedidos"
-                    class="ml-1 inline-block rounded bg-red-100 px-1 py-px text-[9px] font-medium text-red-700 dark:bg-red-900/30 dark:text-red-300"
-                    title="Tag marcada em Trava de vídeo no seu cadastro — tranca a aba até responder"
-                  >trava</span>
                   <div class="text-[9px] text-muted-foreground">{{ p.solicitado_por || '' }}</div>
                   <div
                     v-if="p.refazer_motivo"
@@ -2781,7 +2734,7 @@ async function conferirTodos() {
       </table>
       <p v-if="videoErro" class="px-4 py-2 text-xs text-red-500">{{ videoErro }}</p>
     </div>
-    <div v-if="tab === 'pedidos' && canAccessPedidos" class="stock-order-actions flex flex-wrap items-center gap-2 text-xs">
+    <div v-if="tab === 'pedidos' && mostraPedidos" class="stock-order-actions flex flex-wrap items-center gap-2 text-xs">
       <span class="inline-flex items-center gap-1.5 rounded-md bg-primary text-primary-foreground px-2.5 py-1 font-semibold">
         Total: {{ totalPedidos }} pedidos
       </span>
@@ -2896,7 +2849,7 @@ async function conferirTodos() {
         Abrir chamados de atraso ({{ selecionadosCount }})
       </button>
     </div>
-    <section v-if="tab === 'pedidos' && canAccessPedidos" class="stock-mobile-cards" aria-label="Pedidos por conta" :aria-busy="loading">
+    <section v-if="tab === 'pedidos' && mostraPedidos" class="stock-mobile-cards" aria-label="Pedidos por conta" :aria-busy="loading">
       <label v-if="pedidosComEtiqueta.length" class="stock-card-empty flex min-h-11 cursor-pointer items-center gap-2 text-xs">
         <input type="checkbox" class="size-4" :checked="todasSelecionadas" @change="toggleTodasEtiquetas" />
         Selecionar todos os pedidos com etiqueta
@@ -2967,7 +2920,7 @@ async function conferirTodos() {
         </div>
       </article>
     </section>
-    <div v-if="tab === 'pedidos' && canAccessPedidos" class="stock-table stock-orders border rounded-md overflow-x-auto" tabindex="0" role="region" aria-label="Tabela de pedidos">
+    <div v-if="tab === 'pedidos' && mostraPedidos" class="stock-table stock-orders border rounded-md overflow-x-auto" tabindex="0" role="region" aria-label="Tabela de pedidos">
       <table class="grid-table w-full text-xs border-collapse">
         <thead>
           <tr class="bg-muted/30 text-[11px] font-bold">

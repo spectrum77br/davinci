@@ -308,25 +308,19 @@ async def test_perm_tag_e_estado_do_catalogo(client, make_user, equipe, db, auth
     assert (await client.get(URL)).status_code == 403
 
 
-async def test_trava_de_video_antes_da_projecao(client, equipe, db, monkeypatch):
+async def test_o_video_pendente_nao_tranca_e_a_resposta_continua(client, equipe, db, monkeypatch):
+    """M-949 (15/12/2026): a Trava de vídeo saiu; a lista abre com a solicitação pendente."""
     equipe.stock_tags = ["pi", "ci"]
     equipe.permissions = {"controle_estoque": {"view": True, "edit": True}}
     equipe.video_trava_tags = ["pi"]
     db.add(DevolucaoRastreio(pedido_bling="961003", video_solicitado_em=datetime.now(UTC)))
     await db.commit()
-    catalogo = AsyncMock()
-    monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", catalogo)
-    resp = await client.get(URL, params=PERIODO)
-    assert resp.status_code == 409
-    assert resp.json()["detail"]["code"] == "video_pendente"
-    catalogo.assert_not_awaited()
-    # O filtro visual e o período da lista antiga não dispensam a resposta pendente.
+    monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", AsyncMock(return_value={}))
     antiga = "/api/estoque/pedidos"
-    bloqueada = await client.get(antiga, params={**PERIODO, "tag": "ci"})
-    assert bloqueada.status_code == 409
-    assert bloqueada.json()["detail"]["code"] == "video_pendente"
+    assert (await client.get(URL, params=PERIODO)).status_code == 200
+    assert (await client.get(antiga, params={**PERIODO, "tag": "ci"})).status_code == 200
     pendentes = await client.get("/api/estoque/videos-pendentes")
-    assert pendentes.status_code == 200 and pendentes.json()["total_trava"] == 1
+    assert pendentes.status_code == 200 and pendentes.json()["total"] == 1
     resposta = await client.post(
         "/api/estoque/videos-pendentes/961003",
         json={
@@ -334,9 +328,7 @@ async def test_trava_de_video_antes_da_projecao(client, equipe, db, monkeypatch)
         },
     )
     assert resposta.status_code == 200, resposta.text
-    assert (await client.get(antiga, params=PERIODO)).status_code == 200
-    catalogo.return_value = {}
-    assert (await client.get(URL, params=PERIODO)).status_code == 200
+    assert (await client.get("/api/estoque/videos-pendentes")).json()["total"] == 0
 
 
 async def test_etiqueta_individual_e_lote_validam_tags_antes_de_imprimir(client, equipe):

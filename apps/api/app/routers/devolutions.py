@@ -1511,8 +1511,8 @@ async def solicitar_video(
     body: AcompanhamentoVideoSolicitarIn | None = None,
 ) -> AcompanhamentoVideoOut:
     """Pede (ou pede DE NOVO) o vídeo da expedição do pedido. A partir daqui a
-    equipe do SKU fica travada na aba Pedidos do Controle de Estoque até colar
-    o link (ou responder "não tenho o vídeo"). Chamado com o link já
+    equipe do SKU vê o pedido de vídeo na aba Pedidos do Controle de Estoque e
+    cola o link (ou responde "não tenho o vídeo"); nada tranca. Chamado com o link já
     preenchido = "apaguei, refaz": o link some e `motivo` vai pra equipe."""
     pedido_bling = pedido_bling.strip()
     await _exigir_pedido_da_equipe(session, await resolve_team_scope(session, user), pedido_bling)

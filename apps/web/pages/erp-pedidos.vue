@@ -19,7 +19,7 @@ const tabelaComercial = computed(() => auth.user?.erp === true && !portalEstoque
 const tabelaOperacional = computed(() => !tabelaComercial.value && auth.user?.erp_pedidos_estoque === true &&
   auth.user?.erp_pedidos !== true)
 const escopo = computed(() => [
-  auth.user?.id, JSON.stringify(auth.user?.stock_tags), JSON.stringify(auth.user?.sales_teams), JSON.stringify(auth.user?.video_trava_tags),
+  auth.user?.id, JSON.stringify(auth.user?.stock_tags), JSON.stringify(auth.user?.sales_teams),
   auth.user?.erp_pedidos_estoque, JSON.stringify(auth.user?.permissions), JSON.stringify(auth.user?.colunas),
 ].join('|'))
 </script>

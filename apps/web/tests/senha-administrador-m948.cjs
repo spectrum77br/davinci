@@ -23,7 +23,7 @@ async function editar(alvo, eu) {
   const senhas = []
   const pessoa = {
     email: null, name: 'fulano', status: 'active', tuta: null, upseller: null, bling_login: null, adspower: null, duoke: null,
-    threema: null, stock_tags: null, video_trava_tags: null, commercial_team: null, sales_teams: null, marketing_teams: null,
+    threema: null, stock_tags: null, commercial_team: null, sales_teams: null, marketing_teams: null,
     permissions: {}, grupos: [], has_password: true, disabled_at: null, ...alvo,
   }
   const api = async (url, opts = {}) => {

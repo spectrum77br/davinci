@@ -227,7 +227,7 @@ function diferenca(antes, depois) {
 const pessoa = (id, extra = {}) => ({
   id, email: `${id}@exemplo.test`, name: id, role: 'user', status: 'active', tuta: null, upseller: null, bling_login: null,
   adspower: null, duoke: null, threema: null, last_login_at: null, disabled_at: null, permissions: {}, has_password: false,
-  stock_tags: null, video_trava_tags: null, commercial_team: null, sales_teams: null, marketing_teams: null, ...extra,
+  stock_tags: null, commercial_team: null, sales_teams: null, marketing_teams: null, ...extra,
 })
 function BANCO() {
   return {
@@ -707,7 +707,7 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(gravou.map(([m, u]) => [m, u]), [['PATCH', '/api/users/londres'], ['PUT', '/api/users/londres/grupos']])
     assert.deepEqual(gravou[0][2], {
       name: 'londres', tuta: null, upseller: null, bling_login: null, adspower: null, duoke: null, threema: 'TSTL0001',
-      email: 'londres@exemplo.test', status: 'active', stock_tags: [], video_trava_tags: [], commercial_team: 1, marketing_teams: [],
+      email: 'londres@exemplo.test', status: 'active', stock_tags: [], commercial_team: 1, marketing_teams: [],
     }, 'as contas das equipes só vão se alguém mexeu nelas; a matriz não vai mais')
     assert.deepEqual(gravou[1][2], { grupo_ids: [2] })
     assert.equal(j(), null)

@@ -8,7 +8,7 @@ const S = requerer('~/lib/senha')
 function pessoa(o = {}) {
   return {
     id: 'u1', email: 'fulano@exemplo.com', name: 'fulano', role: 'user', status: 'active', tuta: null, upseller: null, bling_login: null,
-    adspower: null, duoke: null, threema: null, stock_tags: null, video_trava_tags: null, commercial_team: null, sales_teams: null,
+    adspower: null, duoke: null, threema: null, stock_tags: null, commercial_team: null, sales_teams: null,
     marketing_teams: null, permissions: {}, grupos: [], has_password: true, disabled_at: null, ...o,
   }
 }

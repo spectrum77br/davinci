@@ -83,11 +83,8 @@ class User(Base, TimestampMixin):
     # role != admin, this user is locked to /controle-estoque and sees the
     # union of the codes those tags open: services/sku_tags.tags_da_pessoa.
     stock_tags: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
-    # Trava de vídeo (migration 0294, Vinicius 17/09): tags cujas solicitações
-    # de vídeo (tela Devoluções) TRANCAM a aba Pedidos do Controle de Estoque
-    # deste usuário até ele responder. Subconjunto de stock_tags, também em tags
-    # de envio desde a M-949; NULL/[] = nunca tranca, só vê a lista como aviso.
-    # Editado na tela de Usuários.
+    # A antiga Trava de vídeo (migration 0294). Saiu em 16/12/2026 (M-949, 0668):
+    # ninguém lê nem grava; a coluna ficou, vazia.
     video_trava_tags: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
     # Códigos internos de acesso às lojas (multi). Preservam o escopo

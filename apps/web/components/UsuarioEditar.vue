@@ -12,7 +12,7 @@
 //   Dados     nome, e-mail, status e os logins (Tuta, UpSeller, Bling, AdsPower, Duoke, Threema).
 //   Lojas     a Equipe (a lista de Cadastros › Venda › Equipe, M-923), as contas das equipes que a pessoa vê (`sales_teams`) e as
 //             contas no atendimento (UsuarioLojasAtendimento, com o salvar dela).
-//   Estoque   as tags de estoque e a trava de vídeo.
+//   Estoque   as tags de envio.
 //   Marketing as equipes de marketing.
 //   Senha     definir ou trocar (o botão dela).
 // Um Salvar só para Grupos, Dados, Lojas (equipe e contas das equipes), Estoque e Marketing. Os
@@ -43,9 +43,6 @@ type UserDetail = {
   duoke: string | null
   threema: string | null
   stock_tags: string[] | null
-  // Trava de vídeo (17/09): tags cujas solicitações de vídeo trancam a aba Pedidos deste usuário
-  // (subconjunto de stock_tags). null = nunca tranca.
-  video_trava_tags: string[] | null
   commercial_team: number | null
   sales_teams: number[] | null
   marketing_teams: string[] | null
@@ -81,7 +78,6 @@ const form = reactive({
   duoke: '',
   threema: '',
   stock_tags: [] as string[],
-  video_trava_tags: [] as string[],
   commercial_team: null as number | null,
   marketing_teams: [] as string[],
   status: 'pending' as 'pending' | 'active' | 'suspended',
@@ -98,7 +94,6 @@ function resetForm() {
   form.duoke = u.duoke || ''
   form.threema = u.threema || ''
   form.stock_tags = [...(u.stock_tags || [])]
-  form.video_trava_tags = [...(u.video_trava_tags || [])]
   // M-945: administrador não entra em equipe (o servidor recusa, admin_sem_equipe): fica "Sem equipe".
   form.commercial_team = u.role === 'admin' ? null : u.commercial_team ?? null
   form.marketing_teams = [...(u.marketing_teams || [])]
@@ -107,21 +102,8 @@ function resetForm() {
 
 function toggleStockTag(slug: string) {
   const i = form.stock_tags.indexOf(slug)
-  if (i >= 0) {
-    form.stock_tags.splice(i, 1)
-    // Sem a tag de estoque o usuário nem vê o pedido — a trava perde o sentido.
-    const j = form.video_trava_tags.indexOf(slug)
-    if (j >= 0) form.video_trava_tags.splice(j, 1)
-  } else {
-    form.stock_tags.push(slug)
-  }
-}
-// Trava de vídeo: só tags que o usuário tem em Tags de estoque.
-function toggleVideoTravaTag(slug: string) {
-  if (!form.stock_tags.includes(slug)) return
-  const i = form.video_trava_tags.indexOf(slug)
-  if (i >= 0) form.video_trava_tags.splice(i, 1)
-  else form.video_trava_tags.push(slug)
+  if (i >= 0) form.stock_tags.splice(i, 1)
+  else form.stock_tags.push(slug)
 }
 
 // ── Grupos ────────────────────────────────────────────────────────────
@@ -371,9 +353,8 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
     // Quem entra só pelo nome não tem e-mail (M-950): o campo vazio não vai.
     if (u.email || form.email) body.email = form.email
     body.status = form.status
-    // Tags de estoque e trava de vídeo: a lista vazia limpa.
+    // Tags de envio: a lista vazia limpa.
     body.stock_tags = [...form.stock_tags]
-    body.video_trava_tags = [...form.video_trava_tags]
     body.commercial_team = form.commercial_team
     body.marketing_teams = [...form.marketing_teams]
     // As contas das equipes só vão se a lista carregou e alguém mexeu nela (administrador, nunca: M-945).
@@ -562,24 +543,6 @@ const LOGINS = [
             </div>
             <p class="mt-1 text-[11px] text-muted-foreground">
               A pessoa vê os produtos e os pedidos das tags marcadas. Quem não é administrador e só tem tags (sem outra tela) fica só no Controle de Estoque.
-            </p>
-          </div>
-          <div>
-            <p class="text-xs">Trava de vídeo (aba Pedidos)</p>
-            <div class="mt-1 grid grid-cols-2 gap-1.5 rounded border p-2 sm:grid-cols-4">
-              <label
-                v-for="opt in TAGS_DE_ESTOQUE"
-                :key="opt.slug"
-                class="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-sm"
-                :class="form.stock_tags.includes(opt.slug) ? 'cursor-pointer hover:bg-muted/50' : 'cursor-not-allowed opacity-40'"
-                :title="form.stock_tags.includes(opt.slug) ? '' : 'Marque primeiro em Tags de envio'"
-              >
-                <input type="checkbox" class="size-4 accent-primary" :checked="form.video_trava_tags.includes(opt.slug)" :disabled="!form.stock_tags.includes(opt.slug)" @change="toggleVideoTravaTag(opt.slug)" />
-                <span>{{ opt.label }}</span>
-              </label>
-            </div>
-            <p class="mt-1 text-[11px] text-muted-foreground">
-              Uma solicitação de vídeo (tela Devoluções) para pedido dessas tags tranca a aba Pedidos do Controle de Estoque desta pessoa até ela responder. Vazio = nunca tranca.
             </p>
           </div>
         </section>

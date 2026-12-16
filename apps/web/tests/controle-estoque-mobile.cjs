@@ -167,58 +167,53 @@ async function testeConferenciaEmLote(contexto) {
   assert.match(html, /<input[^>]*disabled[^>]*aria-label="Conferido: b001"/)
   assert.deepEqual(leitura.state.produtos.map(p => p.conferido), [false,false,true])
 }
-async function testeTravaVideos(contexto) {
+// M-949 (15/12/2026): a solicitação de vídeo virou só aviso — a lista abre com ela pendente. O que ficou
+// é o "Carregando…" e o "Tentar novamente" do pessoal do estoque, no lugar da lista que não veio.
+async function testeVideoNaoTranca(contexto) {
   let responder
   const equipe = await page('user', contexto, undefined,
     {erp_pedidos_estoque:true, stock_tags:['sp'], permissions:{controle_estoque:{view:true},controle_estoque_pedidos_todas_tags:true}},
     undefined, (url, opcoes) => responder(url, opcoes))
   const dados = equipe.state
-  assert.equal(dados.canAccessPedidos,false)
+  const tabela = /aria-label="Tabela de pedidos"/
+  assert.equal(dados.mostraPedidos,false)
   let liberar
   responder = () => new Promise(resolve => { liberar = resolve })
   const leitura = dados.loadPedidos()
   assert.match(await equipe.html(), /Carregando pedidos/)
-  assert.doesNotMatch(await equipe.html(), /aria-label="Tabela de pedidos"/)
+  assert.doesNotMatch(await equipe.html(), tabela)
   liberar({ data:[structuredClone(BASE_ORDER)] })
   await leitura
-  assert.equal(dados.canAccessPedidos,true)
-  responder = () => { throw Error('avisos indisponíveis') }
+  assert.match(await equipe.html(), tabela)
+  // O pedido de vídeo aparece em cima e a lista continua embaixo, mesmo com o `trava` da API antiga.
+  responder = url => {
+    assert.equal(url,'/api/estoque/videos-pendentes')
+    return { data: [{pedido_bling:'999', itens:[{ sku: 'dg019.sp', produto: 'Caixa', quantidade: 1 }], trava:true}] }
+  }
   await dados.refreshVideosPendentes()
-  assert.equal(dados.canAccessPedidos,true,'o sucesso da listagem protegida basta para ver os pedidos')
-  responder = url => url.startsWith('/api/estoque/videos-pendentes')
-    ? { data: [{pedido_bling:'999', itens:[], trava:true}] }
-    : new Promise(resolve => { liberar = resolve })
-  const anterior = dados.loadPedidos()
-  await dados.refreshVideosPendentes()
-  liberar({ data:[structuredClone(BASE_ORDER)] })
-  await anterior
-  assert.equal(dados.canAccessPedidos,false,'um pedido solicitado antes da notificação não desfaz a trava')
-  assert.doesNotMatch(await equipe.html(), /aria-label="Tabela de pedidos"/)
+  let html = await equipe.html()
+  assert.match(html, /1 vídeo solicitado pela Devoluções/)
+  assert.match(html, tabela)
+  assert.doesNotMatch(text(html), /antes de acessar seus pedidos|trava|tranca/)
+  responder = url => url.startsWith('/api/estoque/videos-pendentes') ? {data:[]} : {data:[structuredClone(BASE_ORDER)]}
+  await dados.loadPedidos()
+  html = await equipe.html()
+  assert.match(html, tabela); assert.match(html, /1 vídeo solicitado/)
+  // Responder tira o aviso e não relê a lista.
+  dados.videoLinkDraft['999'] = 'https://mega.nz/file/oMV0HRyS#vK2VCD7kON8nv9zplMPFaPfWSzP5jxYrhprVtjQd3V8'
+  const pedidas = []
+  responder = url => { pedidas.push(url); return {} }
+  await dados.responderVideo(dados.videosPendentes[0], 'link')
+  assert.deepEqual(pedidas, ['/api/estoque/videos-pendentes/999'])
+  assert.doesNotMatch(await equipe.html(), /solicitado pela Devoluções/)
+  // Falhou a lista: some, com o "Tentar novamente"; falhou só o aviso: a lista fica.
   responder = () => { throw Error('indisponível') }
   await dados.refreshVideosPendentes()
-  assert.equal(dados.canAccessPedidos,false,'uma falha de avisos não pode desfazer a trava já confirmada')
+  assert.match(await equipe.html(), tabela)
   await dados.loadPedidos()
-  assert.equal(dados.canAccessPedidos,false)
   assert.equal(dados.pedidos.length,0)
-  assert.doesNotMatch(await equipe.html(), /aria-label="Tabela de pedidos"/)
-  assert.match(await equipe.html(), /Tentar novamente/)
-  dados.tagsSelecionadas = ['sp']
-  responder = url => {
-    if (url.startsWith('/api/estoque/videos-pendentes')) {
-      assert.equal(url,'/api/estoque/videos-pendentes')
-      return {data:[{pedido_bling:'999', itens:[], trava:true}]}
-    }
-    throw {status:409, data:{detail:{code:'video_pendente'}}}
-  }
-  await dados.loadPedidos()
-  assert.equal(dados.canAccessPedidos,false)
-  assert.match(await equipe.html(), /Envie o link do vídeo do pedido abaixo/)
-  assert.doesNotMatch(await equipe.html(), /aria-label="Tabela de pedidos"/)
-  responder = url => url.startsWith('/api/estoque/videos-pendentes') ? {data:[]} : {data:[structuredClone(BASE_ORDER)]}
-  await dados.refreshVideosPendentes()
-  await dados.loadPedidos()
-  assert.equal(dados.canAccessPedidos,true)
-  assert.match(await equipe.html(), /aria-label="Tabela de pedidos"/)
+  html = await equipe.html()
+  assert.doesNotMatch(html, tabela); assert.match(html, /Tentar novamente/)
 }
 // M-949: o filtro de tag só oferece o que o servidor aceita da pessoa: as tags do código que as tags de envio abrem.
 async function testeFiltroDeTag() {
@@ -286,7 +281,7 @@ async function run() {
     await testeConferenciaEmLote(contexto)
   }
   for (const contexto of [{ aba: 'pedidos' }, { aba: 'operacao', subaba: 'pedidos' }]) {
-    await testeTravaVideos(contexto)
+    await testeVideoNaoTranca(contexto)
   }
   await testeFiltroDeTag()
   await testeObservacaoPedido()
@@ -483,10 +478,10 @@ async function run() {
   reader.state.pedidos = structuredClone(ORDERS)
   reader.state.videosPendentes = [{ pedido_bling: '999', pedido_marketplace: 'P-999', loja: 'Loja teste', cliente: 'Cliente',
     itens: [{ sku: 'mala', produto: 'Mala', quantidade: 1 }], solicitado_em: null, solicitado_por: 'Teste',
-    refazer_motivo: null, etiqueta_disponivel: false, etiqueta_restrita: true, trava: true }]
+    refazer_motivo: null, etiqueta_disponivel: false, etiqueta_restrita: true }]
   html = await reader.html()
-  assert.doesNotMatch(html, /aria-label="Pedidos por conta"/, 'mobile cannot bypass the pending video lock')
-  assert.match(html, /Envie o link do vídeo do pedido abaixo/)
+  assert.match(html, /aria-label="Pedidos por conta"/, 'M-949: o vídeo pendente é só aviso, também no celular')
+  assert.match(html, /1 vídeo solicitado pela Devoluções/)
   assert.match(html, /Impressão pela equipe autorizada/)
   assert.doesNotMatch(html, /href="\/api\/estoque\/pedidos\/999\/etiqueta"/)
   reader.state.tab = 'envios'

@@ -59,7 +59,6 @@ const busca = ref('')
 const pagina = shallowRef<Pagina | null>(null)
 const carregando = ref(false)
 const erro = ref('')
-const videoPendente = ref(false)
 let consulta: AbortController | null = null
 let timer: ReturnType<typeof setInterval> | undefined
 
@@ -68,7 +67,6 @@ async function atualizar() {
   const atual = new AbortController()
   consulta = atual
   erro.value = ''
-  videoPendente.value = false
   carregando.value = true
   try {
     const resposta = await api<Pagina>('/api/estoque/pedidos/operacao', {
@@ -81,9 +79,7 @@ async function atualizar() {
     if (atual.signal.aborted) return
     pagina.value = null
     const codigo = e?.data?.detail?.code
-    videoPendente.value = codigo === 'video_pendente'
-    erro.value = videoPendente.value ? 'Há um vídeo pendente para liberar a consulta de pedidos.'
-      : codigo === 'catalogo_estoque_indisponivel' ? 'O catálogo de estoque está indisponível. Tente atualizar novamente.'
+    erro.value = codigo === 'catalogo_estoque_indisponivel' ? 'O catálogo de estoque está indisponível. Tente atualizar novamente.'
       : (e?.statusCode ?? e?.status) === 403 ? 'Seu acesso a estes pedidos foi encerrado.'
       : 'Não foi possível carregar os pedidos. Tente atualizar novamente.'
   } finally {
@@ -252,7 +248,7 @@ function excel() {
       </span>
     </div>
     <p v-if="erro" role="alert" class="text-sm text-destructive">
-      {{ erro }} <NuxtLink v-if="videoPendente" :to="caminhoOperacao()" class="underline">Responder à solicitação de vídeo</NuxtLink>
+      {{ erro }}
     </p>
     <p v-else-if="!pagina" role="status" class="text-sm text-muted-foreground">Carregando pedidos…</p>
     <p v-else-if="!visiveis.length" class="text-sm text-muted-foreground">{{ permitidas.length ? 'Selecione as colunas em Layout.' : 'Nenhuma coluna disponível para este acesso.' }}</p>

@@ -121,18 +121,13 @@ async function run() {
     const skuXml = await abrirPlanilha(blob)
     assert.match(skuXml, /<c r="A2" t="inlineStr">.*?>=SOMA\(1\+2\)</)
     assert.doesNotMatch(skuXml, /<f[\s>]/)
+    // M-949: o vídeo pendente não tranca mais a lista: nem a recusa da API antiga vira o aviso com o atalho para o vídeo.
     responder = async () => { throw { status: 409, data: { detail: { code: 'video_pendente' } } } }
     button('Atualizar').click(); await tick()
     assert.equal(document.querySelector('table'), null)
     assert.equal(button('Excel').disabled, true)
-    assert.match(document.querySelector('[role="alert"]').textContent, /vídeo pendente/)
-    const atalho = new URL(document.querySelector('[role="alert"] a').getAttribute('href'), 'http://localhost')
-    // 09/12/2026 (Marco): a Operação saiu de dentro de Pedidos; o atalho abre o Controle de Estoque › Pedidos.
-    assert.equal(atalho.pathname, '/controle-estoque')
-    assert.equal(atalho.searchParams.get('aba'), 'pedidos')
-    assert.equal(atalho.searchParams.get('subaba'), null)
-    assert.ok(atalho.searchParams.get('data_inicio'))
-    assert.ok(atalho.searchParams.get('data_fim'))
+    assert.match(document.querySelector('[role="alert"]').textContent, /Não foi possível carregar os pedidos/)
+    assert.equal(document.querySelector('[role="alert"] a'), null)
     const linkVideo = 'https://mega.nz/file/Exemplo#CHAVE_DE_TESTE_1234567890123456'
     const camposDoControle = ['pedido_marketplace','loja','cliente','observacao','ship_deadline','etiqueta_em','etiqueta_impressa_em','enviado_em','previsao_impressa_em','video','chamado_atraso','etiqueta_disponivel']
     responder = async () => ({ colunas: camposDoControle, data: [{ pedido_marketplace:'MP-45', id:'45', loja:'Conta teste', cliente:'Cliente teste',

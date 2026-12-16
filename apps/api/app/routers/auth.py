@@ -509,7 +509,6 @@ async def me(
     extra["erp_produtos_editar"] = erp_acesso.produtos_edita(user)
     extra["erp_pedidos_estoque"] = erp_acesso.ve_pedidos_estoque(user)
     extra["sales_teams"] = user.sales_teams or None
-    extra["video_trava_tags"] = user.video_trava_tags or None
     # 09/12/2026: Operação › Pedidos só para consultar (erp_pedidos, pelos grupos). Vem SEMPRE.
     extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
     # 11/12/2026: as abas Anúncios e Produto x Anúncio do Estoque (`produtos` ver). Vem SEMPRE.
