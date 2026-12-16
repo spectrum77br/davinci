@@ -243,8 +243,8 @@ test('M-176: the bar filters send the contract body (nothing or all checked = no
  assert.equal(d.activeElement,d.querySelector('[data-pv-contas-q]'),'o foco fica na busca');
  e.change(e.option('data-pv-option','conta',`shopee|${VORTAN}`),true);await settle();
  assert.deepEqual(e.last().contas,[{channel:'shopee',store_id:VORTAN}]);assert.equal(d.querySelector('[data-pv-menu="conta"]').textContent.trim(),'Contas (1)');
- // Equipes 1, 2, 3, Sem equipe.
- box=e.menu('equipe');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['1','2','3','Sem equipe']);
+ // Equipes: o Nome do cadastro (M-940; a resposta sem ele: a reserva) e Sem equipe no fim.
+ box=e.menu('equipe');assert.deepEqual([...box.querySelectorAll('label')].map(l=>l.textContent),['Equipe 1','Equipe 2','Equipe 3','Sem equipe']);
  e.change(e.option('data-pv-option','equipe','sem'),true);await settle();assert.deepEqual(e.last().equipes,['sem']);
  // Situação: A–Z e "Sem situação" por último; abre em Em aberto.
  box=e.menu('situacao');
@@ -2670,7 +2670,7 @@ async function setupConsulta(me=EU_PEDIDOS,opts={}){
   if(u.pathname!==CONSULTA_ROTA)return null;
   if(f.consultaResp)return resposta(...f.consultaResp);
   const vazia=body.q==='nada';
-  return resposta(200,{items:vazia?[]:f.vendas,total:vazia?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes,plataformas_cadastro:f.plataformas});
+  return resposta(200,{items:vazia?[]:f.vendas,total:vazia?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes,plataformas_cadastro:f.plataformas,equipes_cadastro:f.equipes});
  };
  const e=await setup({portao:true,rotas,address:'http://127.0.0.1:8765/erp?embed=1#orders/store',...opts,
   prepara:f=>{f.me=me;f.opcoes=CONSULTA_OPCOES;opts.prepara?.(f);},
@@ -3320,6 +3320,33 @@ test('M-758/M-773: renamed in the cadastro, the Plataforma cell and its tip, the
  assert.equal(e.panel().querySelector('.pv-painel-sub').textContent,'Meli · marquezini');
  assert.equal(p144Campo(e,'Origem canal venda'),'Meli');assert.equal(p144Campo(e,'Serviço'),'Logística Meli');
  assert.doesNotMatch(e.panel().textContent,/Mercado Livre/);
+});
+// Prévia 165 (M-940, 15/12/2026): o filtro Equipes mostra o Nome do cadastro Equipe (Cadastros › Venda › Equipe), que vem
+// com a lista (equipes_cadastro); o valor que vai ao ERP continua o número.
+const M940=[{id:'1',nome:'Londres'},{id:'2',nome:'Equipe 2'},{id:'3',nome:'Equipe 10'},{id:'4',nome:'África'}];
+const m940Nomes=box=>[...box.querySelectorAll('label')].map(l=>l.textContent);
+test('M-940: the Equipes filter shows the names of the cadastro in A–Z (no accents, Equipe 2 before Equipe 10) with Sem equipe last, and sends the number; renamed there, the next list shows the new name',async()=>{
+ const e=await setup({prepara:f=>{f.equipes=M940;f.opcoes={...P144_OPCOES,equipes:['1','2','3','4','9']};}}),d=e.d;
+ let box=e.menu('equipe');
+ assert.deepEqual(m940Nomes(box),['—','África','Equipe 2','Equipe 10','Londres','Sem equipe'],'fora do cadastro: traço, nunca o número');
+ assert.deepEqual([...box.querySelectorAll('[data-pv-option]')].map(x=>x.value),['9','4','2','3','1','sem']);
+ e.change(e.option('data-pv-option','equipe','1'),true);await settle();
+ assert.deepEqual(e.last(),{equipes:['1'],situacoes:[6],offset:0,limit:50});
+ assert.equal(d.querySelector('[data-pv-menu="equipe"]').textContent.trim(),'Equipes (1)');
+ // A marca é do número: renomear não a perde.
+ e.f.equipes=M940.map(x=>x.id==='1'?{...x,nome:'<i>Norte</i>'}:x);
+ d.querySelector('[data-pv-refresh]').click();await settle();
+ box=d.querySelector('[data-pv-menu-box="equipe"]')||e.menu('equipe');
+ assert.deepEqual(m940Nomes(box),['—','<i>Norte</i>','África','Equipe 2','Equipe 10','Sem equipe']);
+ assert.equal(box.querySelector('i'),null);assert.equal(e.option('data-pv-option','equipe','1').checked,true);
+ assert.deepEqual(e.last().equipes,['1']);
+});
+test('M-940 consulta: one team only keeps the Equipes filter hidden (the rule of before); two show their names, never the other teams of the cadastro',async()=>{
+ const uma=await setupConsulta(EU_PEDIDOS,{prepara:f=>{f.equipes=M940;f.opcoes={...CONSULTA_OPCOES,equipes:['2']};}});
+ assert.equal(uma.d.querySelector('[data-pv-menu="equipe"]'),null);
+ const duas=await setupConsulta(EU_PEDIDOS,{prepara:f=>{f.equipes=M940;}});
+ assert.deepEqual(m940Nomes(duas.menu('equipe')),['Equipe 2','Londres','Sem equipe']);
+ duas.change(duas.option('data-pv-option','equipe','2'),true);await settle();assert.deepEqual(duas.ultima().equipes,['2']);
 });
 test('M-773: Site (in the cadastro) shows its Nome and "Logística Site"; a channel outside the cadastro shows the code and an empty Serviço, as before; Presencial stays fixed',async()=>{
  const e=await setup({prepara(f){

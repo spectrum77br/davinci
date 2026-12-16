@@ -13686,6 +13686,18 @@ test('Prévia 144: renamed in the cadastro, the newest reading wins (a list of a
   assert.equal(w.nomePlataforma('ml'),'Meli 2','state sem o cadastro: fica a última leitura, não a reserva');
 });
 
+test('Prévia 165 (M-940/M-941): before any reading of the cadastro the team names are the 3 of the reserve; a reading wins, an empty one keeps the last; a number outside it has no name',async()=>{
+  const {dom}=await setup({}),w=dom.window;
+  assert.deepEqual(['1',2,'3'].map(n=>w.equipeDoCadastro(n)),['Equipe 1','Equipe 2','Equipe 3']);
+  assert.deepEqual(['4','',null,undefined].map(n=>w.equipeDoCadastro(n)),['','','','']);
+  w.erpEquipesGuardar([{id:'1',nome:'Londres'},{id:'4',nome:'Norte'}]);
+  assert.deepEqual(['1','2','4'].map(n=>w.equipeDoCadastro(n)),['Londres','','Norte']);
+  for(const nada of [[],null,undefined])w.erpEquipesGuardar(nada);
+  assert.equal(w.equipeDoCadastro('1'),'Londres','resposta sem o cadastro não apaga o que chegou');
+  w.__erp("window.__az=['Londres','Equipe 10','equipe 2','África'].sort(erpEquipeAZ)");
+  assert.deepEqual([...w.__az],['África','equipe 2','Equipe 10','Londres']);
+});
+
 // 12/12/2026, Eduardo (depois do vídeo da tela Estoque › Produtos): o kit (Composto) mostra, em cada armazém, quantos
 // kits as peças DAQUELE armazém montam — a peça com menos, dividida pela quantidade dela no kit, para baixo. Peça sem
 // registro, 0 ou negativa no armazém: "—", nunca 0. O Total soma os armazéns que deram número. Antes (Marco, 10/12),
