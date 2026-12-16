@@ -193,7 +193,11 @@ EXCLUIDAS = re.compile(
     # O que a Conferência do Estoque já pagou (0647, M-870): uma linha por armazém × pedido — um
     # lançamento de 5 dias são ~500 linhas de uma vez, e a própria linha já diz quem lançou e
     # quando. A conta a pagar gerada (`financeiro_contas`) continua COM o gatilho.
-    r"|conferencia_pagamentos$)"
+    r"|conferencia_pagamentos$"
+    # Os pedidos que formaram a comissão de um mês (0664, M-955): mais de mil linhas por equipe a
+    # cada lançamento; a foto (`comissao_pagamentos`) e a conta a pagar continuam COM o gatilho. E a
+    # contagem diária das Pendências, escrita pelo robô.
+    r"|comissao_(pagamento_pedidos|pendencias)$)"
     r"|(_bak|bkp|backup)",
     re.I,
 )
