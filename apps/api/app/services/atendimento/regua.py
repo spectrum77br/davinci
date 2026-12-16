@@ -199,8 +199,8 @@ def com_a_equipe(taxas: dict[str, Taxa], da_equipe: dict[str, Taxa]) -> dict[str
 
 
 async def lojas_da_equipe(session: AsyncSession) -> dict[UUID, frozenset[UUID]]:
-    """Loja → as lojas da equipe dela (Londres, Israel, Marrocos: `metricas_equipe.equipes`).
-    A loja de duas equipes fica com a de menor número (a dona, como na tela das métricas).
+    """Loja → as lojas da equipe dela em Cadastros › Contas (`metricas_equipe.equipes`, M-962).
+    A integração de contas de duas equipes fica com a de menor número.
     Nunca levanta: sem as equipes, a régua fica como sempre (03/12/2026)."""
     from app.services.atendimento import metricas_equipe
 

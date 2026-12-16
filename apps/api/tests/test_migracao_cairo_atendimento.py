@@ -2,8 +2,8 @@
 
 Roda a migration de verdade no schema de teste, com lojas e usuários FABRICADOS
 (nunca a produção). O que não pode falhar: as chaves gravadas são exatamente as
-que a tela de Usuários lista para marcar, o escopo dele passa a enxergar as
-lojas, ninguém mais muda, e sem achar exatamente um não-admin nada é gravado.
+que a tela de Usuários da época listava para marcar, ninguém mais muda, e sem
+achar exatamente um não-admin nada é gravado.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from sqlalchemy import select
 
 from app.models import (
     AtendimentoCanal,
@@ -25,7 +26,7 @@ from app.models import (
     UserRole,
 )
 from app.security.cipher import encrypt_json
-from app.services.atendimento import escopo
+from tests.lojas_da_pessoa import chave
 
 pytestmark = pytest.mark.lojas_por_pessoa  # a regra de verdade, sem o legado do conftest
 
@@ -118,8 +119,24 @@ async def _semear(db, make_user) -> dict:
     }
 
 
-async def _da_tela(db) -> set[str]:
-    return {c for loja in await escopo.lojas_para_vincular(db) for c in loja["chaves"]}
+def _da_tela(lojas: dict) -> set[str]:
+    """As chaves que a tela da época gravava com todas as lojas marcadas."""
+    return {
+        chave("i", lojas["shopee"].id),
+        chave("f", lojas["ficha"].id),
+        chave("f", lojas["ml"].id),
+        chave("c", lojas["robo"].id),
+        chave("c", lojas["amazon"].id),
+        chave("c", lojas["zap"].id),
+    }
+
+
+async def _gravadas(db, user_id) -> set[str]:
+    return set(
+        await db.scalars(
+            select(AtendimentoLojaPessoa.chave).where(AtendimentoLojaPessoa.user_id == user_id)
+        )
+    )
 
 
 async def test_grava_o_mesmo_que_marcar_todas_na_tela(db, make_user):
@@ -129,37 +146,18 @@ async def test_grava_o_mesmo_que_marcar_todas_na_tela(db, make_user):
 
     await _rodar(db, mod, "upgrade")
 
-    gravadas = await escopo.chaves_da_pessoa(db, cairo.id)
-    assert gravadas == await _da_tela(db)
-    assert escopo.chave(escopo.INTEGRACAO, lojas["shopee"].id) in gravadas
-    assert escopo.chave(escopo.FICHA, lojas["ml"].id) in gravadas
-    assert escopo.chave(escopo.CANAL, lojas["robo"].id) in gravadas
-    assert escopo.chave(escopo.CANAL, lojas["amazon"].id) in gravadas
-    assert escopo.chave(escopo.CANAL, lojas["zap"].id) in gravadas
+    gravadas = await _gravadas(db, cairo.id)
+    assert gravadas == _da_tela(lojas)
+    assert chave("i", lojas["shopee"].id) in gravadas
+    assert chave("f", lojas["ml"].id) in gravadas
+    assert chave("c", lojas["robo"].id) in gravadas
+    assert chave("c", lojas["amazon"].id) in gravadas
+    assert chave("c", lojas["zap"].id) in gravadas
     for fora in (lojas["bling"], lojas["guardada"]):
-        assert escopo.chave(escopo.INTEGRACAO, fora.id) not in gravadas
+        assert chave("i", fora.id) not in gravadas
     for fora in (lojas["interna"], lojas["presencial"], lojas["ficha_guardada"]):
-        assert escopo.chave(escopo.FICHA, fora.id) not in gravadas
-    assert escopo.chave(escopo.CANAL, lojas["site"].id) not in gravadas
-
-
-async def test_o_escopo_passa_a_ver_as_lojas_sem_virar_admin(db, make_user):
-    mod = _carregar()
-    cairo = await make_user(email=mod.EMAIL)
-    lojas = await _semear(db, make_user)
-
-    antes = await escopo.escopo_do_atendimento(db, cairo)
-    assert not antes.integration_ids and not antes.canal_ids
-
-    await _rodar(db, mod, "upgrade")
-
-    await db.refresh(cairo)
-    assert cairo.role == UserRole.USER
-    depois = await escopo.escopo_do_atendimento(db, cairo)
-    assert depois.unrestricted is False
-    assert lojas["shopee"].id in depois.integration_ids
-    assert lojas["robo"].id in depois.canal_ids
-    assert lojas["site"].id not in depois.canal_ids
+        assert chave("f", fora.id) not in gravadas
+    assert chave("c", lojas["site"].id) not in gravadas
 
 
 async def test_mantem_o_que_ele_tinha_e_nao_mexe_nos_outros(db, make_user):
@@ -167,8 +165,8 @@ async def test_mantem_o_que_ele_tinha_e_nao_mexe_nos_outros(db, make_user):
     cairo = await make_user(email=mod.EMAIL)
     outro = await make_user()
     lojas = await _semear(db, make_user)
-    ja_tinha = escopo.chave(escopo.FICHA, lojas["ficha"].id)
-    de_outro = escopo.chave(escopo.FICHA, lojas["ml"].id)
+    ja_tinha = chave("f", lojas["ficha"].id)
+    de_outro = chave("f", lojas["ml"].id)
     db.add_all(
         [
             AtendimentoLojaPessoa(user_id=cairo.id, chave=ja_tinha, criado_por=outro.id),
@@ -180,8 +178,8 @@ async def test_mantem_o_que_ele_tinha_e_nao_mexe_nos_outros(db, make_user):
     await _rodar(db, mod, "upgrade")
     await _rodar(db, mod, "upgrade")  # rodar de novo não duplica nem quebra
 
-    assert await escopo.chaves_da_pessoa(db, cairo.id) == await _da_tela(db)
-    assert await escopo.chaves_da_pessoa(db, outro.id) == {de_outro}
+    assert await _gravadas(db, cairo.id) == _da_tela(lojas)
+    assert await _gravadas(db, outro.id) == {de_outro}
 
 
 async def test_o_outro_cairo_nao_recebe_nada(db, make_user):
@@ -191,7 +189,7 @@ async def test_o_outro_cairo_nao_recebe_nada(db, make_user):
 
     await _rodar(db, mod, "upgrade")
 
-    assert await escopo.chaves_da_pessoa(db, outro_cairo.id) == set()
+    assert await _gravadas(db, outro_cairo.id) == set()
 
 
 async def test_admin_nao_ganha_linha(db, make_user):
@@ -201,7 +199,7 @@ async def test_admin_nao_ganha_linha(db, make_user):
 
     await _rodar(db, mod, "upgrade")
 
-    assert await escopo.chaves_da_pessoa(db, cairo.id) == set()
+    assert await _gravadas(db, cairo.id) == set()
 
 
 async def test_downgrade_tira_so_as_linhas_da_migration(db, make_user):
@@ -209,11 +207,11 @@ async def test_downgrade_tira_so_as_linhas_da_migration(db, make_user):
     cairo = await make_user(email=mod.EMAIL)
     outro = await make_user()
     lojas = await _semear(db, make_user)
-    marcada_na_tela = escopo.chave(escopo.FICHA, lojas["ficha"].id)
+    marcada_na_tela = chave("f", lojas["ficha"].id)
     db.add(AtendimentoLojaPessoa(user_id=cairo.id, chave=marcada_na_tela, criado_por=outro.id))
     await db.commit()
 
     await _rodar(db, mod, "upgrade")
     await _rodar(db, mod, "downgrade")
 
-    assert await escopo.chaves_da_pessoa(db, cairo.id) == {marcada_na_tela}
+    assert await _gravadas(db, cairo.id) == {marcada_na_tela}

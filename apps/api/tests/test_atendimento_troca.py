@@ -68,6 +68,7 @@ from app.security.cipher import decrypt_json, encrypt_json
 from app.services import margem_auto_hold, nf_auto_enfileirar
 from app.services.atendimento import gravar, painel, troca, troca_sugestoes
 from app.services.marketplaces.bling import BlingCloudflareError
+from tests.lojas_da_pessoa import chave as chave_da_loja
 from tests.lojas_da_pessoa import dar_lojas
 
 NUMERO = "300101"
@@ -2478,7 +2479,6 @@ async def test_equipe_com_a_ficha_sem_o_chat_troca_sem_conversa(
     nulo: a prévia não devolve a conversa nem as falas de israel, e o "Trocar" fica sem
     conversa (nenhuma nota na de israel). O motivo segue lido da conversa do pedido (a
     recusa do IN_CANCEL não some porque a equipe não vê o chat)."""
-    from app.services.atendimento import escopo
 
     c = await _cenario(db, make_user, monkeypatch)
     ficha = (await db.execute(select(StoreInfo))).scalars().one()
@@ -2487,7 +2487,7 @@ async def test_equipe_com_a_ficha_sem_o_chat_troca_sem_conversa(
     await db.commit()
     londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
     israel = await make_user(email=f"israel-{uuid4().hex[:6]}@davinci-test.com")
-    await dar_lojas(db, londres, escopo.chave(escopo.FICHA, ficha.id))
+    await dar_lojas(db, londres, chave_da_loja("f", ficha.id))
     await dar_lojas(db, israel, c.integ)
     await _mensagem(db, c.conversa, "cliente", "Mensagem que só israel deveria ver", 5)
     corpo = {"sku_antigo": c.antigo, "sku_novo": c.novo}
@@ -2530,7 +2530,6 @@ async def test_equipe_sem_ver_o_chat_a_recusa_do_comprador_continua(
     """O filtro da equipe só tira a conversa da tela e da troca: o motivo continua lido
     da conversa do pedido. O comprador pediu o cancelamento (IN_CANCEL na Shopee) e a
     equipe não vê o chat: a troca segue recusada, como para o admin."""
-    from app.services.atendimento import escopo
 
     c = await _cenario(db, make_user, monkeypatch)
     ficha = (await db.execute(select(StoreInfo))).scalars().one()
@@ -2541,7 +2540,7 @@ async def test_equipe_sem_ver_o_chat_a_recusa_do_comprador_continua(
     c.conversa.dados = dados
     await db.commit()
     londres = await make_user(email=f"londres-{uuid4().hex[:6]}@davinci-test.com")
-    await dar_lojas(db, londres, escopo.chave(escopo.FICHA, ficha.id))
+    await dar_lojas(db, londres, chave_da_loja("f", ficha.id))
     corpo = {"sku_antigo": c.antigo, "sku_novo": c.novo}
     for quem in (c.adm, londres):
         auth_as(quem)

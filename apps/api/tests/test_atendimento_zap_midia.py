@@ -57,11 +57,11 @@ import app.db as _db
 from app.config import get_settings
 from app.models import (
     AtendimentoCanal,
-    AtendimentoLojaPessoa,
     AtendimentoMensagem,
     AtendimentoZapConta,
     AtendimentoZapMidia,
     AtendimentoZapNumero,
+    StoreInfo,
     User,
     UserRole,
 )
@@ -70,12 +70,12 @@ from app.services.atendimento import (
     canais_externos,
     clientes,
     enviar,
-    escopo,
     foto,
     zap_entrada,
     zap_midia,
 )
 from app.services.atendimento.enviar import EnvioRecusado
+from tests.lojas_da_pessoa import VE_ZAP, ligar_o_numero
 from tests.zap_apoio import (  # noqa: F401  (fixtures: zap, graph, envio)
     PNID,
     WA_ID,
@@ -709,17 +709,23 @@ async def test_rota_vale_para_quem_ve_a_conversa_e_404_para_os_outros(
     # Sem login: 401.
     r = await client.get(f"{URL}/zap/midia/{baixada.id}")
     assert r.status_code == 401
-    # 09/11/2026, o Israel: o vendedor vê o Zap desde 03/11 (`escopo.ZAP_PARA_TODOS`) e
-    # o áudio e a foto davam erro. Com loja no atendimento, a mídia abre.
-    vendedor = await make_user(permissions=PODE_TUDO, role=UserRole.USER)
-    loja = escopo.chave(escopo.INTEGRACAO, uuid4())
-    db.add(AtendimentoLojaPessoa(user_id=vendedor.id, chave=loja))
-    await db.commit()
+    # 09/11/2026, o Israel: o vendedor via o Zap e o áudio e a foto davam erro. Quem vê o número
+    # (M-962: `atendimento_zap` e o número de uma conta da Equipe dele) abre a mídia.
+    vendedor = await make_user(permissions={**PODE_TUDO, **VE_ZAP}, role=UserRole.USER)
+    ficha = StoreInfo(
+        user_id=vendedor.id, platform="shopee", account_name="charlots", sales_team=101
+    )
+    db.add(ficha)
+    vendedor.sales_teams = [101]
+    canal = await db.scalar(select(AtendimentoCanal).where(AtendimentoCanal.canal == "zap"))
+    await ligar_o_numero(db, canal, "+55 11 90000-0001", ficha)
     auth_as(vendedor)
     r = await client.get(f"{URL}/zap/midia/{baixada.id}")
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
-    # Sem loja nenhuma no atendimento: 404 (o Zap nem existe para ela).
-    u = await make_user(permissions=PODE_TUDO, role=UserRole.USER)
+    # De outra equipe: 404 (o Zap nem existe para ela).
+    u = await make_user(permissions={**PODE_TUDO, **VE_ZAP}, role=UserRole.USER)
+    u.sales_teams = [102]
+    await db.commit()
     auth_as(u)
     r = await client.get(f"{URL}/zap/midia/{baixada.id}")
     assert r.status_code == 404

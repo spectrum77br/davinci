@@ -6,9 +6,9 @@ todas e as %".
 
 EQUIPE = a da CONTA (M-925, 15/12/2026): a Equipe dela em Cadastros › Contas
 (`store_info.sales_team`), pela régua da cerca (`alertas_cerca.equipes_das_integracoes`), com o
-Nome de Cadastros › Venda › Equipe. Conta sem equipe fica em "sem equipe". Antes valia a pessoa
-de cada equipe e as lojas dela (`atendimento_lojas_pessoa`): essa divisão (`equipes`) segue só
-na régua do envio sozinho (`regua.lojas_da_equipe`). Por loja e por equipe, no período:
+Nome de Cadastros › Venda › Equipe. Conta sem equipe fica em "sem equipe". A régua do envio
+sozinho (`regua.lojas_da_equipe`) usa `equipes`, as contas que a pessoa da equipe vê (M-962).
+Por loja e por equipe, no período:
 
 - APROVAÇÃO DA IA: das decisões da equipe sobre o rascunho (o juiz, `juiz_edicao`: igual ou
   só forma = acerto; conteúdo ou outra ação = erro; só saudação fica fora), quantas foram
@@ -325,40 +325,25 @@ class Numeros:
 
 @dataclass
 class Equipe:
-    user_id: UUID
     nome: str
+    numero: int
     integration_ids: set[UUID] = field(default_factory=set)
-    numero: int | None = None
 
 
 async def equipes(session: AsyncSession) -> list[Equipe]:
-    """As equipes do atendimento PELA PESSOA (`users.sales_teams`) e as integrações das lojas das
-    pessoas delas (`atendimento_lojas_pessoa`), na ordem do número. Só para a régua do envio
-    sozinho (`regua.lojas_da_equipe`): a tela das Métricas conta pela conta (M-925, `resumo`).
-
-    16/11/2026: a tela mostrava o login "cairo sa" (as 165 lojas, sem equipe de vendas) como
-    equipe. Só é equipe quem é de uma do cadastro (lido aqui: roda no robô); duas pessoas da
-    mesma equipe somam as lojas.
-    """
-    from app.models import User
-    from app.models.atendimento_lojas_pessoa import AtendimentoLojaPessoa
+    """As equipes do cadastro com as integrações das contas delas, na ordem do número, pela MESMA
+    régua do que a pessoa da equipe vê (`escopo.escopo_das_contas`, M-962): conta arquivada ou sem
+    equipe não entra. Só para a régua do envio sozinho (`regua.lojas_da_equipe`): a tela das
+    Métricas conta por `equipes_das_contas` (M-925, `resumo`)."""
     from app.services.atendimento import escopo
     from app.services.equipes import equipes_do_cadastro
 
-    nomes = {e["id"]: e["nome"] for e in await equipes_do_cadastro(session)}
-    ids = (await session.scalars(select(AtendimentoLojaPessoa.user_id).distinct())).all()
-    por_numero: dict[int, Equipe] = {}
-    for user in (await session.scalars(select(User).where(User.id.in_(ids)))).all():
-        numeros = [n for n in (getattr(user, "sales_teams", None) or []) if n in nomes]
-        if not numeros:
-            continue  # sem equipe de vendas (o login da empresa) não é equipe
-        scope = await escopo.escopo_do_atendimento(session, user)
-        if scope.unrestricted:
-            continue  # admin com lojas marcadas não é equipe
-        numero = min(numeros)
-        equipe = por_numero.setdefault(numero, Equipe(user.id, nomes[numero], numero=numero))
-        equipe.integration_ids |= set(scope.integration_ids)
-    return [por_numero[n] for n in sorted(por_numero)]
+    saida = []
+    for e in sorted(await equipes_do_cadastro(session), key=lambda e: e["id"]):
+        integracoes = (await escopo.escopo_das_contas(session, {e["id"]})).integration_ids
+        if integracoes:
+            saida.append(Equipe(e["nome"], e["id"], integracoes))
+    return saida
 
 
 async def equipes_das_contas(session: AsyncSession) -> list[tuple[str, set[UUID]]]:

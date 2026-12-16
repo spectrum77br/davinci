@@ -95,6 +95,9 @@ class TeamScope:
     # mostra só estas caixas (`routers/atendimento_email.py`). O escopo por
     # equipe não as conhece: fica vazio aqui.
     sites_caixas: frozenset[str] = field(default_factory=frozenset)
+    # Atendimento › Redes sociais (M-962, 15/12/2026, a permissão `atendimento_redes`): vê o Direct
+    # sem ser admin. Os comentários entram pelos canais "rede:*" em `canal_ids`.
+    redes: bool = False
     # A leitura das conversas de e-mail tem uma política adicional por pessoa.
     # Mantém o usuário da requisição disponível aos detalhes compartilhados;
     # não muda o escopo comercial nem a igualdade dos escopos existentes.

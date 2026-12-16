@@ -25,8 +25,8 @@ from sqlalchemy import select
 from app.deps.team_scope import TeamScope
 from app.models import AtendimentoConversa, AtendimentoMensagem, GarantiaSac, UserRole
 from app.services import garantia_sac as sac
-from app.services.atendimento import danfe, escopo, painel
-from tests.lojas_da_pessoa import dar_lojas
+from app.services.atendimento import danfe, painel
+from tests.lojas_da_pessoa import chave, dar_lojas
 from tests.test_atendimento_danfe import AGORA, _nota, _pedido
 from tests.test_atendimento_email_sites import BREVO_U, _com_os_enderecos_do_site, _pastas_dos_sites
 from tests.test_atendimento_sites_pessoa import RESPONDE, VE
@@ -92,7 +92,7 @@ def pessoa(db, make_user, auth_as):
         u = await make_user(role=UserRole.USER, permissions=permissoes)
         if loja:
             integ, ficha = await _loja_padrao(db)
-            await dar_lojas(db, u, integ, escopo.chave(escopo.FICHA, ficha.id))
+            await dar_lojas(db, u, integ, chave("f", ficha.id))
         auth_as(u)
         return u
 

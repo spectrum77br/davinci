@@ -58,7 +58,7 @@ watch(
         </select>
       </label>
       <p class="text-[11px] text-muted-foreground" data-aviso="passar-para">
-        As contas, as pessoas e as respostas prontas da equipe excluída passam para a equipe escolhida. O Atendimento é por pessoa e não muda.
+        As contas, as pessoas e as respostas prontas da equipe excluída passam para a equipe escolhida. No Atendimento também.
       </p>
     </template>
   </div>

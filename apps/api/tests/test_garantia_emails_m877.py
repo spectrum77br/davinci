@@ -30,10 +30,10 @@ from app.models.mail_atendimento import MailCaixaIndice, MailMessageMeta
 from app.routers import garantias as rotas
 from app.security.cipher import encrypt_bytes, encrypt_json
 from app.services import garantia_emails, garantia_laudo, mail_central
-from app.services.atendimento import acesso, escopo
+from app.services.atendimento import acesso
 from app.services.mail_atendimento import chamados, constantes, ponte
 from tests.conftest import _make_user
-from tests.lojas_da_pessoa import dar_lojas
+from tests.lojas_da_pessoa import chave, dar_lojas
 from tests.test_garantia_sac import _formulario
 from tests.test_garantia_sac_pdf import _corrido
 from tests.test_garantia_sac_rotas import ATENDENTE, _caso, _garantia
@@ -56,7 +56,7 @@ def make_user(db):
         u = await _make_user(db, **kwargs)
         if u.role != UserRole.ADMIN:
             _integ, ficha = await _loja_padrao(db)
-            await dar_lojas(db, u, escopo.chave(escopo.FICHA, ficha.id))
+            await dar_lojas(db, u, chave("f", ficha.id))
         return u
 
     return _f

@@ -553,19 +553,26 @@ async def test_sem_as_equipes_a_regua_fica_como_sempre(db: AsyncSession, make_us
         assert (linha.tipo, linha.escopo, linha.liberado) == ("rastreio", "loja", True)
 
 
-async def _pessoa(db: AsyncSession, make_user, numero: int, lojas):
-    from app.models.atendimento_lojas_pessoa import AtendimentoLojaPessoa
-    from app.services.atendimento import escopo
+async def _contas(db: AsyncSession, make_user, numero: int, lojas) -> None:
+    """As contas das integrações, em Cadastros › Contas, na Equipe `numero`."""
+    from app.models import Integration, StoreInfo
 
-    u = await make_user()
-    u.sales_teams = [numero]
+    dono = await make_user()
     for i in lojas:
-        db.add(AtendimentoLojaPessoa(user_id=u.id, chave=escopo.chave("i", i)))
+        integ = await db.get(Integration, i)
+        db.add(
+            StoreInfo(
+                user_id=dono.id,
+                platform=getattr(integ.platform, "value", integ.platform),
+                account_name=f"{integ.name} {numero}",
+                integration_id=i,
+                sales_team=numero,
+            )
+        )
     await db.commit()
-    return u
 
 
-async def test_a_equipe_vem_das_lojas_de_cada_pessoa(db: AsyncSession, make_user):
+async def test_a_equipe_vem_das_contas_do_cadastro(db: AsyncSession, make_user):
     """As equipes de verdade (`metricas_equipe.equipes`): a loja de duas equipes fica com a de
     número menor, e as decisões dela soltam a outra equipe sem soltar a própria loja."""
     from app.models import AtendimentoCanal
@@ -578,8 +585,8 @@ async def test_a_equipe_vem_das_lojas_de_cada_pessoa(db: AsyncSession, make_user
         canal.agente = True
     await db.commit()
     a, b, c = israel.integration_id, vizinha.integration_id, londres.integration_id
-    await _pessoa(db, make_user, 102, [a, b])  # Israel
-    await _pessoa(db, make_user, 101, [b, c])  # Londres também tem a b
+    await _contas(db, make_user, 102, [a, b])  # Israel
+    await _contas(db, make_user, 101, [b, c])  # Londres também tem a b
     mapa = await regua.lojas_da_equipe(db)
     assert mapa[a] == frozenset({a, b})
     assert mapa[b] == mapa[c] == frozenset({b, c})
@@ -618,8 +625,8 @@ async def test_a_regua_com_as_equipes_nunca_tira_de_lista_nenhuma(
         conversas.append(cv)
     await db.commit()
     ids = [cv.integration_id for cv in conversas]
-    await _pessoa(db, make_user, 102, ids[:2])
-    await _pessoa(db, make_user, 101, ids[2:])
+    await _contas(db, make_user, 102, ids[:2])
+    await _contas(db, make_user, 101, ids[2:])
     plano = [
         (0, "rastreio", 5, 0, 100),
         (1, "rastreio", 8, 1, 120),

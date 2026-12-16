@@ -78,8 +78,8 @@ assert.ok(inicio > 0 && ramo.length > 0, 'commercial_team branch found')
 assert.match(ramo, /cancelEdit\(\)\s*\n\s*if \(!confirm\(aviso\)\) return/)
 assert.match(ramo, /row\.commercial_team == null \? 'Sem equipe'/)
 assert.match(ramo, /passa a aparecer para a \$\{depois\}/)
-// O aviso não promete o Atendimento (por pessoa desde a 0440).
-assert.match(ramo, /O Atendimento \(conversas, e-mails, Garantia\) é por pessoa e não muda/)
+// O Atendimento segue a equipe da conta (M-962): o aviso diz que muda junto.
+assert.match(ramo, /O Atendimento \(conversas, e-mails, Garantia e o Zap do número dela\) muda junto/)
 assert.doesNotMatch(ramo, /em todas as telas/)
 console.log('lojas-equipe: ok')
 

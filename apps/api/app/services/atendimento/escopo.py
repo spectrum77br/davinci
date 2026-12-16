@@ -1,122 +1,132 @@
-"""As lojas que a pessoa vê no /atendimento, nos e-mails das lojas e na Garantia.
+"""As contas que a pessoa vê no /atendimento, nos e-mails das lojas e na Garantia.
 
-30/10/2026, o Eduardo: "será separado as lojas no atendimento por pessoas
-então x usuario vai poder ver x lojas e outros não isso também se aplica pra
-caixa de e-mail das lojas delas" — e, da Garantia, "eles só vão poder ver das
-lojas deles". A divisão é a da planilha "Separação de contas" (Vendedor 1 =
-londres, 2 = israel, 3 = marrocos), por PLATAFORMA + CONTA, gravada em
-`atendimento_lojas_pessoa` (`models/atendimento_lojas_pessoa.py`).
+15/12/2026 (M-962, Prévia 167, Parte G1), o dono: "Cada usuário deve haver apenas as contas da
+sua equipe". A divisão é a Equipe de cada conta em Cadastros › Contas (`store_info.sales_team`) e
+as Equipes da pessoa em Cadastros › Usuários (`users.sales_teams`). Antes (30/10/2026) era uma
+lista por pessoa, `atendimento_lojas_pessoa`: a tabela fica, sem uso.
 
-`escopo_do_atendimento` devolve o MESMO `TeamScope` que as telas do
-atendimento já aplicavam (o escopo por equipe, `deps/team_scope.py`), agora
-montado pelas lojas da pessoa:
+`escopo_do_atendimento` devolve o MESMO `TeamScope` que as telas do atendimento já aplicavam:
 
   • admin → vê tudo (`unrestricted`), como sempre;
-  • quem não é admin → só as lojas dela; SEM loja nenhuma, não vê nenhuma
-    (as redes, o Direct e o Zap, que não são loja da planilha, ficam só para
-    o admin, como já ficavam para quem tinha equipe);
-  • o SITE (01/12/2026, o dono: o "cairo sa" precisa da área Sites): quem tem
-    a permissão `atendimento_sites` view (`acesso.ve_sites`) vê também o chat
-    do carrinho dos sites (os canais "site:*" entram em `canal_ids`) e os
-    chamados/e-mails dos sites só nas caixas SAC e Laudo (`sites_caixas`;
-    a Admin NUNCA). Sem a permissão, o site continua só do admin.
+  • quem não é admin → só as contas das Equipes dele (`escopo_das_contas`). SEM equipe, nenhuma
+    conta e nenhum número: aqui não vale o `resolve_team_scope`, em que vazio é irrestrito;
+  • conta sem equipe, e canal ou integração sem conta no cadastro → só o admin;
+  • o ZAP: com `atendimento_zap` Ver, só os números das contas dele
+    (`zap_linhas.canais_das_contas`);
+  • as REDES: com `atendimento_redes` Ver, os comentários ("rede:*" em `canal_ids`) e o Direct
+    (`TeamScope.redes`);
+  • o SITE (01/12/2026): com `atendimento_sites` Ver, o chat do carrinho ("site:*") e os
+    chamados/e-mails dos sites só nas caixas SAC e Laudo (`sites_caixas`; a Admin NUNCA).
 
-A equipe de vendas (`sales_teams`) deixa de valer AQUI: a divisão de antes
-(101/102/103) não é a da planilha, e a planilha é a regra do atendimento.
-
-As chaves andam juntas (a tela de Usuários grava a loja inteira), mas o
-escopo completa pelo vínculo da ponte (`rotear.integracoes_das_fichas`: o FK
-ativo, senão o par nome + plataforma): a ficha traz a integração dela e a
-integração traz as fichas dela. Da ficha saem também os pedidos do Bling
-(`bling_store_ids`: Troca e Garantia) e o nome da conta.
-
-O filtro do e-mail (`mail_atendimento/administracao.filtro_mensagem`) é SQL
-síncrono e compara a chave do e-mail ("i:"/"f:") com as chaves GRAVADAS
-(`chaves_da_pessoa_sql`).
+A conta traz a integração dela pelo vínculo da ponte (`rotear.integracoes_das_fichas`: o FK ativo,
+senão o par nome + plataforma), o canal sem integração do mesmo par (o robô da Temu/AliExpress, a
+Amazon só de e-mail), os pedidos do Bling (`bling_store_ids`: Troca e Garantia) e o nome.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.deps.team_scope import TeamScope
+from app.deps.team_scope import TeamScope, _chave_da_conta, _norm
 from app.models import AtendimentoCanal, Integration, StoreInfo, User, UserRole
-from app.models.atendimento_lojas_pessoa import PADRAO_CHAVE_LOJA, AtendimentoLojaPessoa
 from app.services.atendimento import acesso, canais_externos
 
-INTEGRACAO, FICHA, CANAL = "i", "f", "c"
-_CHAVE = re.compile(PADRAO_CHAVE_LOJA)
-# As fichas que não são loja de venda (o CD, a venda presencial): nunca na lista.
+# As fichas que não são loja de venda (o CD, a venda presencial): nunca no Atendimento.
 _FICHAS_QUE_NAO_SAO_LOJA = frozenset({"interno", "presencial"})
+# A conta ARQUIVADA continua da equipe dela no histórico e na Garantia? M-962: "sem arquivada"
+# (só o admin vê). Com True, a equipe volta a ver as conversas, os e-mails e as garantias dela; o
+# número do Zap e os canais de hoje não mudam, porque só conta ativa os dá.
+ARQUIVADAS_DA_EQUIPE = False
 
 
-def chave(tipo: str, ident: UUID | str) -> str:
-    return f"{tipo}:{str(ident).lower()}"
+def _plataforma(valor: Any) -> str:
+    return str(getattr(valor, "value", valor) or "").strip().lower()
 
 
-def chave_valida(valor: Any) -> bool:
-    return isinstance(valor, str) and _CHAVE.match(valor) is not None
-
-
-def _ids(chaves: Iterable[str], tipo: str) -> set[UUID]:
-    return {UUID(c[2:]) for c in chaves if c.startswith(f"{tipo}:")}
-
-
-def _norm(valor: str | None) -> str | None:
-    valor = " ".join((valor or "").split()).lower()
-    return valor or None
-
-
-async def chaves_da_pessoa(session: AsyncSession, user_id: UUID) -> set[str]:
-    return set(
-        (
-            await session.execute(
-                select(AtendimentoLojaPessoa.chave).where(AtendimentoLojaPessoa.user_id == user_id)
+async def _canais_sem_integracao(session: AsyncSession) -> dict[tuple[str, str], set[UUID]]:
+    """{(plataforma, nome da conta): os canais} dos que são loja sem ter integração: o do robô
+    (Temu/AliExpress) e a Amazon só de e-mail ("amazon:<tag>")."""
+    saida: dict[tuple[str, str], set[UUID]] = {}
+    for c in (
+        await session.execute(
+            select(AtendimentoCanal).where(
+                AtendimentoCanal.integration_id.is_(None),
+                or_(
+                    AtendimentoCanal.robo_perfil_id.is_not(None),
+                    AtendimentoCanal.externo_ref.like(f"{canais_externos.PREFIXO_AMAZON}%"),
+                ),
             )
-        ).scalars()
-    )
+        )
+    ).scalars():
+        if c.robo_perfil_id is not None:
+            nome = ((c.cursor or {}).get("robo") or {}).get("loja") or ""
+        else:
+            nome = canais_externos.nome_do_canal(c)
+        conta = _chave_da_conta(c.plataforma, nome)
+        if conta is not None:
+            saida.setdefault(conta, set()).add(c.id)
+    return saida
 
 
-def chaves_da_pessoa_sql(user_id: UUID):
-    """As chaves gravadas da pessoa — o SELECT que o filtro do e-mail usa no IN."""
-    return select(AtendimentoLojaPessoa.chave).where(AtendimentoLojaPessoa.user_id == user_id)
+async def escopo_das_contas(
+    session: AsyncSession, equipes: Iterable[int], *, email_user: User | None = None
+) -> TeamScope:
+    """As contas das `equipes` em Cadastros › Contas, sem as arquivadas (`ARQUIVADAS_DA_EQUIPE`) e
+    sem o que não é loja (interno, presencial), com a integração e os canais de cada uma. Sem
+    equipe, nenhuma."""
+    from app.services.mail_atendimento import rotear
 
-
-# O Zap (WhatsApp dos números) PARA TODOS (03/11/2026, o Eduardo: "mudar pro
-# whatsapp mostrar pra todas as contas todos ali"): quem tem alguma loja no
-# atendimento vê e responde TODOS os números — o recorte por vendedor só do
-# Zap (30/10/2026) fica desligado. As chaves "c:" dos números continuam
-# gravadas: voltar ao recorte é este `False`.
-ZAP_PARA_TODOS = True
-# Quem, mesmo com o Zap para todos, vê SÓ os números dele (as chaves "c:"). 09/11/2026,
-# o Eduardo: "tire o zap de marrocos de todas essas lojas" (16 números).
-ZAP_SO_OS_NUMEROS_DELA = frozenset({UUID("8731f741-396d-4b86-9969-b4f2638d2cc6")})  # marrocos
-
-
-def _zap_para_todos(user: User) -> bool:
-    """A pessoa vê todos os números do Zap (`ZAP_PARA_TODOS`), fora quem só vê os dela."""
-    return ZAP_PARA_TODOS and user.id not in ZAP_SO_OS_NUMEROS_DELA
-
-
-async def _canais_do_zap(session: AsyncSession) -> set[UUID]:
-    from app.services.atendimento.constantes import CANAL_ZAP, PLATAFORMA_WHATSAPP
-
-    return set(
-        (
-            await session.execute(
-                select(AtendimentoCanal.id).where(
-                    AtendimentoCanal.plataforma == PLATAFORMA_WHATSAPP,
-                    AtendimentoCanal.canal == CANAL_ZAP,
+    scope = TeamScope(unrestricted=False, email_user=email_user)
+    equipes = set(equipes)
+    if not equipes:
+        return scope
+    das_equipes = select(
+        StoreInfo.id,
+        StoreInfo.platform,
+        StoreInfo.account_name,
+        StoreInfo.bling_store_id,
+        StoreInfo.archived_at,
+    ).where(StoreInfo.sales_team.in_(equipes))
+    if not ARQUIVADAS_DA_EQUIPE:
+        das_equipes = das_equipes.where(StoreInfo.archived_at.is_(None))
+    ativas: set[UUID] = set()
+    for fid, plataforma, nome, bling, arquivada in (await session.execute(das_equipes)).all():
+        if rotear.plataforma_da_ficha(_plataforma(plataforma)) in _FICHAS_QUE_NAO_SAO_LOJA:
+            continue
+        scope.store_info_ids.add(fid)
+        if bling:
+            scope.bling_store_ids.add(bling)
+        if (nm := _norm(nome)) is not None:
+            scope.account_names.add(nm)
+        if arquivada is not None:
+            continue
+        ativas.add(fid)
+        if (conta := _chave_da_conta(plataforma, nome)) is not None:
+            scope.platform_accounts.add(conta)
+    scope.integration_ids = set((await rotear.integracoes_das_fichas(session, ativas)).values())
+    if arquivadas := scope.store_info_ids - ativas:
+        # A arquivada só traz a integração que foi arquivada com ela: a ativa é de quem a usa hoje.
+        scope.integration_ids |= set(
+            (
+                await session.execute(
+                    select(Integration.id)
+                    .join(StoreInfo, StoreInfo.integration_id == Integration.id)
+                    .where(StoreInfo.id.in_(arquivadas), Integration.archived_at.is_not(None))
                 )
-            )
-        ).scalars()
-    )
+            ).scalars()
+        )
+    if not scope.platform_accounts:
+        return scope
+    for conta, canais in (await _canais_sem_integracao(session)).items():
+        if conta in scope.platform_accounts:
+            scope.canal_ids |= canais
+    return scope
 
 
 async def _canais_dos_sites(session: AsyncSession) -> set[UUID]:
@@ -137,209 +147,93 @@ async def _canais_dos_sites(session: AsyncSession) -> set[UUID]:
     )
 
 
-async def pode_o_zap(session: AsyncSession, user: User | None, canal_id: UUID | None) -> bool:
-    """A pessoa vê/responde o Zap deste número? Admin sempre; com `ZAP_PARA_TODOS`,
-    quem tem alguma loja no atendimento; senão, quem tem o número ("c:")."""
+async def _canais_das_redes(session: AsyncSession) -> set[UUID]:
+    """Os canais dos comentários das redes ("rede:instagram:…", "rede:facebook:…")."""
+    return set(
+        (
+            await session.execute(
+                select(AtendimentoCanal.id).where(
+                    AtendimentoCanal.integration_id.is_(None),
+                    AtendimentoCanal.externo_ref.like(f"{canais_externos.PREFIXO_REDE}%"),
+                )
+            )
+        ).scalars()
+    )
+
+
+async def pode_o_zap(
+    session: AsyncSession, user: User | None, canal_id: UUID | None, *, responder: bool = True
+) -> bool:
+    """A pessoa responde (ou, com `responder=False`, vê) o Zap deste número? Admin sempre; os
+    outros, com `atendimento_zap` no grupo (Ver vê, Editar responde) e só nos números das contas
+    deles."""
     if user is None:
         return False
     if user.role == UserRole.ADMIN:
         return True
-    chaves = await chaves_da_pessoa(session, user.id)
-    if _zap_para_todos(user):
-        return bool(chaves)
-    return canal_id is not None and chave(CANAL, canal_id) in chaves
+    if not (acesso.responde_zap(user) if responder else acesso.ve_zap(user)):
+        return False
+    return canal_id is not None and canal_id in (await _escopo(session, user)).canal_ids
 
 
-async def escopo_do_atendimento(session: AsyncSession, user: User) -> TeamScope:
-    """O `TeamScope` do atendimento (e da Garantia) pelas lojas da pessoa."""
-    if user.role == UserRole.ADMIN:
-        return TeamScope(unrestricted=True, email_user=user)
-    from app.services.mail_atendimento import rotear
+# Guardado por pedido (M-962): a mesma tela pergunta mais de uma vez, e os números do Zap leem o
+# Celular inteiro. Vale só na mesma transação (o commit ou o rollback jogam fora) e para as mesmas
+# Equipes e permissões da pessoa.
+_CHAVE_CACHE = "atendimento_escopo"
 
-    chaves = await chaves_da_pessoa(session, user.id)
-    integracoes = _ids(chaves, INTEGRACAO)
-    fichas = _ids(chaves, FICHA)
-    scope = TeamScope(unrestricted=False, email_user=user, canal_ids=_ids(chaves, CANAL))
-    if _zap_para_todos(user) and chaves:
-        scope.canal_ids |= await _canais_do_zap(session)
+
+def _assinatura(user: User) -> tuple[Any, ...]:
+    return (
+        user.id,
+        user.role,
+        user.status,
+        tuple(user.sales_teams or ()),
+        acesso.ve_sites(user),
+        acesso.ve_redes(user),
+        acesso.ve_zap(user),
+    )
+
+
+async def _escopo(session: AsyncSession, user: User) -> TeamScope:
+    """O escopo de quem não é admin (o guardado: quem recebe não mexe nele)."""
+    transacao = session.sync_session.get_transaction()
+    assinatura = _assinatura(user)
+    guardado = session.info.get(_CHAVE_CACHE)
+    if transacao is not None and guardado is not None and guardado[:2] == (transacao, assinatura):
+        return guardado[2]
+    scope = await _montar(session, user)
+    session.info[_CHAVE_CACHE] = (session.sync_session.get_transaction(), assinatura, scope)
+    return scope
+
+
+async def _montar(session: AsyncSession, user: User) -> TeamScope:
+    from app.services.atendimento import zap_linhas
+
+    scope = await escopo_das_contas(session, user.sales_teams or (), email_user=user)
+    if acesso.ve_zap(user):
+        scope.canal_ids |= await zap_linhas.canais_das_contas(session, scope)
+    if acesso.ve_redes(user):
+        scope.redes = True
+        scope.canal_ids |= await _canais_das_redes(session)
     if acesso.ve_sites(user):
         # Atendimento › Sites (01/12/2026): o chat do carrinho dos sites e as
         # caixas SAC/Laudo dos chamados de e-mail — a Admin nunca.
         scope.canal_ids |= await _canais_dos_sites(session)
         scope.sites_caixas = acesso.CAIXAS_DOS_SITES_FORA_DO_ADMIN
-    if integracoes or fichas:
-        da_integracao = await rotear.integracoes_das_fichas(session)
-        integracoes |= {da_integracao[f] for f in fichas if f in da_integracao}
-        fichas |= {f for f, i in da_integracao.items() if i in integracoes}
-    scope.integration_ids = integracoes
-    scope.store_info_ids = fichas
-    if fichas:
-        for bling, nome in (
-            await session.execute(
-                select(StoreInfo.bling_store_id, StoreInfo.account_name).where(
-                    StoreInfo.id.in_(fichas)
-                )
-            )
-        ).all():
-            if bling:
-                scope.bling_store_ids.add(bling)
-            if (nm := _norm(nome)) is not None:
-                scope.account_names.add(nm)
     return scope
 
 
-# ── A tela de Usuários: as lojas para marcar e o que cada pessoa tem ──────────
-
-
-def _plataforma(valor: Any) -> str:
-    return str(getattr(valor, "value", valor) or "").strip().lower()
-
-
-async def lojas_para_vincular(session: AsyncSession) -> list[dict[str, Any]]:
-    """As LOJAS que a tela de Usuários lista para marcar, cada uma com as chaves dela.
-
-    Uma linha por ficha de loja (Lojas: a "plataforma + conta" da planilha),
-    com a integração ligada a ela (o vínculo da ponte) e o canal do robô da
-    mesma plataforma e nome (Temu/AliExpress). A integração e o canal do robô
-    sem ficha viram linha própria. `chat`: a loja tem chat no DaVinci (API ou
-    robô) — sem ele, a linha leva só os e-mails, os pedidos e a Garantia.
-    Só ids, nomes e plataformas.
-    """
-    from app.services.atendimento import lojas as lojas_svc
-    from app.services.mail_atendimento import rotear
-
-    integracoes = list(
-        (
-            await session.execute(
-                select(Integration).where(
-                    Integration.archived_at.is_(None), Integration.platform != "bling"
-                )
-            )
-        ).scalars()
+async def escopo_do_atendimento(session: AsyncSession, user: User) -> TeamScope:
+    """O `TeamScope` do atendimento (e da Garantia) pelas contas das Equipes da pessoa."""
+    if user.role == UserRole.ADMIN:
+        return TeamScope(unrestricted=True, email_user=user)
+    s = await _escopo(session, user)
+    return replace(
+        s,
+        store_info_ids=set(s.store_info_ids),
+        integration_ids=set(s.integration_ids),
+        bling_store_ids=set(s.bling_store_ids),
+        account_names=set(s.account_names),
+        platform_accounts=set(s.platform_accounts),
+        canal_ids=set(s.canal_ids),
     )
-    nomes_chat = await lojas_svc.nomes_das_lojas(session, integracoes)
-    da_integracao = await rotear.integracoes_das_fichas(session)
-    # Os canais SEM integração que são loja: o do robô (Temu/AliExpress), a
-    # Amazon só de e-mail ("amazon:<tag>") e o número do WhatsApp (30/10/2026).
-    sem_integracao = (
-        (
-            await session.execute(
-                select(AtendimentoCanal).where(
-                    AtendimentoCanal.integration_id.is_(None),
-                    or_(
-                        AtendimentoCanal.robo_perfil_id.is_not(None),
-                        AtendimentoCanal.externo_ref.like(f"{canais_externos.PREFIXO_AMAZON}%"),
-                        # O número do WhatsApp da loja (30/10/2026): linha própria.
-                        AtendimentoCanal.externo_ref.like(f"{canais_externos.PREFIXO_ZAP}%"),
-                    ),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    robos = []
-    for c in sem_integracao:
-        if c.robo_perfil_id is not None:
-            nome = ((c.cursor or {}).get("robo") or {}).get("loja") or ""
-        else:
-            nome = canais_externos.nome_do_canal(c)
-        robos.append((c.id, c.plataforma, nome))
-    robo_por_nome: dict[tuple[str, str], tuple[UUID, str]] = {}
-    for cid, plataforma, nome in robos:
-        robo_por_nome.setdefault((_plataforma(plataforma), _norm(nome) or ""), (cid, nome))
-
-    lojas: list[dict[str, Any]] = []
-    usadas_i: set[UUID] = set()
-    usados_c: set[UUID] = set()
-    fichas = (
-        await session.execute(
-            select(StoreInfo.id, StoreInfo.platform, StoreInfo.account_name).where(
-                StoreInfo.archived_at.is_(None)
-            )
-        )
-    ).all()
-    por_id = {i.id: i for i in integracoes}
-    for fid, plataforma, nome in fichas:
-        plat = rotear.plataforma_da_ficha(_plataforma(plataforma))
-        if plat in _FICHAS_QUE_NAO_SAO_LOJA:
-            continue
-        chaves = [chave(FICHA, fid)]
-        nome_chat = None
-        iid = da_integracao.get(fid)
-        if iid is not None and iid in por_id:
-            chaves.append(chave(INTEGRACAO, iid))
-            usadas_i.add(iid)
-            nome_chat = nomes_chat.get(iid)
-        robo = robo_por_nome.get((plat, _norm(nome) or ""))
-        if robo is not None:
-            chaves.append(chave(CANAL, robo[0]))
-            usados_c.add(robo[0])
-            nome_chat = nome_chat or robo[1]
-        lojas.append(
-            {
-                "chave": chaves[0],
-                "plataforma": plat,
-                "nome": " ".join((nome or "").split()) or "—",
-                "nome_no_chat": nome_chat,
-                "chat": len(chaves) > 1,
-                "chaves": chaves,
-            }
-        )
-    for integ in integracoes:
-        if integ.id in usadas_i:
-            continue
-        lojas.append(
-            {
-                "chave": chave(INTEGRACAO, integ.id),
-                "plataforma": _plataforma(integ.platform),
-                "nome": nomes_chat.get(integ.id) or " ".join((integ.name or "").split()),
-                "nome_no_chat": nomes_chat.get(integ.id),
-                "chat": True,
-                "chaves": [chave(INTEGRACAO, integ.id)],
-            }
-        )
-    for cid, plataforma, nome in robos:
-        if cid in usados_c:
-            continue
-        nome = nome or "—"
-        lojas.append(
-            {
-                "chave": chave(CANAL, cid),
-                "plataforma": _plataforma(plataforma),
-                "nome": nome,
-                "nome_no_chat": nome,
-                "chat": True,
-                "chaves": [chave(CANAL, cid)],
-            }
-        )
-    return sorted(lojas, key=lambda lj: (lj["plataforma"], lj["nome"].casefold(), lj["chave"]))
-
-
-async def vinculos(session: AsyncSession) -> dict[UUID, list[str]]:
-    """{pessoa: as chaves gravadas dela} — só quem tem alguma."""
-    saida: dict[UUID, list[str]] = {}
-    for uid, ch in (
-        await session.execute(
-            select(AtendimentoLojaPessoa.user_id, AtendimentoLojaPessoa.chave).order_by(
-                AtendimentoLojaPessoa.chave
-            )
-        )
-    ).all():
-        saida.setdefault(uid, []).append(ch)
-    return saida
-
-
-async def salvar(
-    session: AsyncSession, user_id: UUID, chaves: Iterable[str], autor: User
-) -> list[str]:
-    """Troca as lojas da pessoa pelas `chaves` (já validadas). Não faz commit."""
-    novas = sorted({c.lower() for c in chaves})
-    await session.execute(
-        delete(AtendimentoLojaPessoa).where(AtendimentoLojaPessoa.user_id == user_id)
-    )
-    session.add_all(
-        AtendimentoLojaPessoa(user_id=user_id, chave=c, criado_por=autor.id) for c in novas
-    )
-    await session.flush()
-    return novas

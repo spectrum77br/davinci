@@ -19,10 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AtendimentoAvaliacao, AtendimentoCanal, AtendimentoRascunho, UserRole
 from app.models.atendimento import AtendimentoJulgamento
-from app.models.atendimento_lojas_pessoa import AtendimentoLojaPessoa
 from app.models.pricing import StoreInfo
 from app.services import equipes as equipes_svc
-from app.services.atendimento import constantes, escopo, gravar, metricas_equipe
+from app.services.atendimento import constantes, gravar, metricas_equipe, regua
 from tests.test_atendimento_ia import _conversa
 
 AGORA = datetime.now(UTC)
@@ -79,18 +78,12 @@ async def _cenario(db: AsyncSession, make_user):
     londres = await make_user()
     londres.name = "londres"
     londres.sales_teams = [101]
-    # O login da empresa (16/11/2026: "cairo sa", as lojas todas, sem equipe de vendas).
+    # O login da empresa ("cairo sa", M-963): as três equipes.
     empresa = await make_user()
     empresa.name = "cairo sa"
+    empresa.sales_teams = [101, 102, 103]
     loja_a = await _conversa(db, make_user, externo_id="a1", comprador_nome="Maria Souza")
     loja_b = await _conversa(db, make_user, externo_id="b1", comprador_nome="Maria Souza")
-    db.add(
-        AtendimentoLojaPessoa(user_id=londres.id, chave=escopo.chave("i", loja_a.integration_id))
-    )
-    for loja in (loja_a, loja_b):
-        db.add(
-            AtendimentoLojaPessoa(user_id=empresa.id, chave=escopo.chave("i", loja.integration_id))
-        )
     # M-925: quem dá a equipe é a conta (Cadastros › Contas). A loja B fica sem equipe.
     db.add(_ficha(londres, loja_a, 101))
     db.add(_ficha(londres, loja_b, None))
@@ -130,8 +123,7 @@ async def test_resumo_por_equipe_e_por_loja(db: AsyncSession, make_user):
 
 
 async def test_a_equipe_e_a_da_conta_e_nao_a_da_pessoa(db: AsyncSession, make_user):
-    """M-925: a pessoa da equipe com a loja dela em `atendimento_lojas_pessoa` não dá equipe à
-    conta; a conta de outra equipe conta nela mesmo com a pessoa errada."""
+    """M-925: a pessoa da equipe não dá equipe à conta; a conta de outra equipe conta nela."""
     _londres, loja_a, loja_b = await _cenario(db, make_user)
     await db.execute(update(StoreInfo).values(sales_team=None))
     await db.commit()
@@ -182,22 +174,26 @@ async def test_as_equipes_do_cadastro_em_ordem_do_nome(db: AsyncSession, make_us
     assert dados["semana"]["equipes"] == r["equipes"]
 
 
-async def test_a_divisao_pela_pessoa_fica_so_para_a_regua(db: AsyncSession, make_user, equipe_4):
-    """`equipes()` (a régua do envio sozinho) segue pela pessoa, com a lista e o Nome do
-    cadastro: a pessoa da 104 entra; o login da empresa e o código solto, não."""
+async def test_a_regua_usa_as_contas_das_equipes_do_cadastro(db: AsyncSession, make_user, equipe_4):
+    """M-962: `equipes()` (a régua do envio sozinho) é pelas contas, com a lista e o Nome do
+    cadastro: a conta da Equipe 3 vai para ela, qualquer que seja a pessoa (a Vita); a sem equipe,
+    a arquivada e a equipe sem conta ficam fora."""
     londres, loja_a, loja_b = await _cenario(db, make_user)
-    for codigos in ([equipe_4], [201, 10001]):
-        u = await make_user()
-        u.sales_teams = codigos
-        db.add(AtendimentoLojaPessoa(user_id=u.id, chave=escopo.chave("i", loja_b.integration_id)))
+    vita = await _conversa(db, make_user, externo_id="v1")
+    guardada = await _conversa(db, make_user, externo_id="g1")
+    arquivada = _ficha(londres, guardada, 103)
+    arquivada.archived_at = AGORA
+    db.add_all([_ficha(londres, vita, 103), arquivada])
     await db.commit()
     equipes_svc._ultima = None
     equipes_svc._atualizar_mapas(equipes_svc.RESERVA_EQUIPES)
     times = await metricas_equipe.equipes(db)
     assert [(t.numero, t.nome, t.integration_ids) for t in times] == [
         (101, "Equipe 1", {loja_a.integration_id}),
-        (104, "Equipe 4", {loja_b.integration_id}),
+        (103, "Equipe 3", {vita.integration_id}),
     ]
+    mapa = await regua.lojas_da_equipe(db)
+    assert set(mapa) == {loja_a.integration_id, vita.integration_id}
 
 
 async def test_o_tempo_medio_e_o_no_prazo_vem_dos_turnos(db: AsyncSession, make_user):

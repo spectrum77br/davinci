@@ -54,7 +54,7 @@ from app.security.cipher import encrypt_json
 from app.services.atendimento import escopo
 from app.services.mail_atendimento import barra_lojas
 from app.services.mail_atendimento import constantes as mail_constantes
-from tests.lojas_da_pessoa import dar_lojas
+from tests.lojas_da_pessoa import chave, dar_lojas
 from tests.test_atendimento_separa_email import URL, _ids
 from tests.test_atendimento_separa_email import admin as admin
 from tests.test_atendimento_separa_email import quem_le as quem_le
@@ -458,7 +458,7 @@ async def test_a_caixa_mostra_todo_email_da_pasta_uma_vez_so(
         assert (await client.get(f"{EMAIL}/lojas/emails", params=p)).status_code == 422
 
     # Quem só lê (não é admin) e tem a loja (30/10/2026, as lojas por pessoa): o mesmo, pela barra.
-    await dar_lojas(db, quem_le, cena.ml, escopo.chave(escopo.FICHA, cena.loja_ml.id))
+    await dar_lojas(db, quem_le, cena.ml, chave("f", cena.loja_ml.id))
     auth_as(quem_le)
     assert await caixa("devolucoes") == [str(codigo)]
     d = await client.get(f"{EMAIL}/lojas/emails/{codigo}")
@@ -466,9 +466,7 @@ async def test_a_caixa_mostra_todo_email_da_pasta_uma_vez_so(
 
     # Quem tem OUTRA loja: nem o número nem o e-mail.
     membro = await make_user()
-    await dar_lojas(
-        db, membro, cena.oliveira_ml, escopo.chave(escopo.FICHA, cena.loja_oliveira_ml.id)
-    )
+    await dar_lojas(db, membro, cena.oliveira_ml, chave("f", cena.loja_oliveira_ml.id))
     auth_as(membro)
     assert str(cena.ml.id) not in await _por_loja(client)
     assert await caixa("devolucoes") == []
@@ -512,7 +510,7 @@ async def test_quem_nao_e_admin_ve_email_so_pela_barra(db, cena, client, quem_le
     ficha_cid, ficha = await _ficha_sem_integracao(db, cena)
     await _na_pasta(db, cena, ficha_cid, "envio")
     # 30/10/2026: as lojas dele (a ficha sem integração também).
-    await dar_lojas(db, quem_le, cena.oliveira_ml, cena.shopee, escopo.chave(escopo.FICHA, ficha))
+    await dar_lojas(db, quem_le, cena.oliveira_ml, cena.shopee, chave("f", ficha))
     auth_as(quem_le)
 
     async def lista(**p):
@@ -592,6 +590,6 @@ async def test_escopo_corta_os_numeros(db, cena, client, make_user, auth_as, adm
     # (12/11/2026: a regra "loja bloqueada" por pessoa saiu com a administração antiga.)
     # Quem tem só a Barbosa do ML (30/10/2026, as lojas por pessoa): só a linha dela.
     membro = await make_user()
-    await dar_lojas(db, membro, cena.ml, escopo.chave(escopo.FICHA, cena.loja_ml.id))
+    await dar_lojas(db, membro, cena.ml, chave("f", cena.loja_ml.id))
     auth_as(membro)
     assert set(await _por_loja(client)) == {str(cena.ml.id)}

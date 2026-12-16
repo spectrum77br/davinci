@@ -44,6 +44,7 @@ from app.routers.plataformas import tipo_do_simbolo
 from app.services import assinatura_email
 from app.services.atendimento import carga_1412, resumo_origens
 from tests.conftest import TEST_SCHEMA
+from tests.lojas_da_pessoa import VE_REDES
 from tests.zap_apoio import cadastrar, zap  # noqa: F401  (fixture: zap)
 
 pytestmark = pytest.mark.asyncio
@@ -721,7 +722,7 @@ def test_ligar_lojas_por_nome_da_integracao():
 
 @pytest.mark.lojas_por_pessoa
 async def test_resumo_de_quem_nao_e_admin_segue_o_escopo(client, db, admin, make_user, auth_as):
-    """As réguas da barra (escopo.py): redes só do admin; site só com a permissão dos Sites e só nas
+    """As réguas da barra (escopo.py): redes só com a permissão delas; site só com a permissão dos Sites e só nas
     caixas SAC/Laudo (a Admin nunca); o WhatsApp só nos canais que a pessoa vê; contas só as dela."""
     await _cena(db, admin)
     await _carga(db)
@@ -730,7 +731,11 @@ async def test_resumo_de_quem_nao_e_admin_segue_o_escopo(client, db, admin, make
     d = (await client.get("/api/atendimento/resumo")).json()
     assert d["redes"] == [] and d["sites"] == [] and d["whatsapp"] == [] and d["contas"] == []
     sites = await make_user(
-        permissions={"atendimento": {"view": True}, "atendimento_sites": {"view": True}}
+        permissions={
+            "atendimento": {"view": True},
+            "atendimento_caixa": {"view": True},
+            "atendimento_sites": {"view": True},
+        }
     )
     auth_as(sites)
     d = (await client.get("/api/atendimento/resumo")).json()
@@ -740,6 +745,14 @@ async def test_resumo_de_quem_nao_e_admin_segue_o_escopo(client, db, admin, make
         "sac@charlots.com.br",
         "sac@poofy.com.br",
     }  # a caixa Admin (admin@uranyx.com.br) nunca
+    # M-962: com Redes sociais no grupo, as redes aparecem (e só elas).
+    auth_as(admin)
+    todas = (await client.get("/api/atendimento/resumo")).json()["redes"]
+    assert todas
+    auth_as(await make_user(permissions={"atendimento": {"view": True}, **VE_REDES}))
+    d = (await client.get("/api/atendimento/resumo")).json()
+    assert [(r["marca"], r["rede"]) for r in d["redes"]] == [(r["marca"], r["rede"]) for r in todas]
+    assert d["sites"] == [] and d["whatsapp"] == [] and d["contas"] == []
 
 
 async def test_trocar_a_caixa_por_endereco_novo_entra_na_lista(client, db, admin):

@@ -35,9 +35,8 @@ from app.services import garantia as svc
 from app.services import garantia_atendimento as atend
 from app.services import garantia_auto, garantia_sac
 from app.services import garantia_resumo as resumo
-from app.services.atendimento import escopo
 from tests.conftest import _make_user
-from tests.lojas_da_pessoa import dar_lojas
+from tests.lojas_da_pessoa import chave, dar_lojas
 from tests.test_garantia_resumo import _cpf
 from tests.test_garantias_router import _loja_padrao
 
@@ -68,7 +67,7 @@ def make_user(db):
         u = await _make_user(db, **kwargs)
         if u.role != UserRole.ADMIN:
             integ, ficha = await _loja_padrao(db)
-            await dar_lojas(db, u, integ, escopo.chave(escopo.FICHA, ficha.id))
+            await dar_lojas(db, u, integ, chave("f", ficha.id))
         return u
 
     return _f

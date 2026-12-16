@@ -934,10 +934,10 @@ async def test_modo_humano_do_numero_so_admin_liga(db, envio, make_user, auth_as
 
 
 async def test_so_admin_ve_e_responde_o_zap(db, envio, make_user, auth_as, client, monkeypatch):
-    """Decisão do Eduardo (26/10/2026): só ADMINISTRADOR vê o Zap. A pessoa
-    ativa sem equipe (escopo sem restrição) não acha a conversa, nem a linha
-    na lista e na barra, nem o canal; e o caminho único recusa a resposta
-    dela mesmo que ela chegue lá por outro caminho."""
+    """Sem a permissão do Zap (`atendimento_zap`, M-962) só o ADMINISTRADOR vê.
+    A pessoa ativa sem equipe não acha a conversa, nem a linha na lista e na
+    barra, nem o canal; e o caminho único recusa a resposta dela mesmo que ela
+    chegue lá por outro caminho."""
     conversa_id = str(envio.conversa.id)
     equipe = await make_user(permissions=PODE_TUDO)
     auth_as(equipe)

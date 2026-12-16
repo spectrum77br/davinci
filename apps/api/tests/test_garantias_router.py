@@ -29,9 +29,8 @@ from app.models.segment import Segment
 from app.routers import garantias as rota
 from app.security.cipher import encrypt_json
 from app.services import garantia as svc
-from app.services.atendimento import escopo
 from tests.conftest import _make_user
-from tests.lojas_da_pessoa import dar_lojas
+from tests.lojas_da_pessoa import chave, dar_lojas
 
 pytestmark = pytest.mark.asyncio
 
@@ -195,7 +194,7 @@ def make_user(db):
         u = await _make_user(db, **kwargs)
         if u.role != UserRole.ADMIN:
             integ, ficha = await _loja_padrao(db)
-            await dar_lojas(db, u, integ, escopo.chave(escopo.FICHA, ficha.id))
+            await dar_lojas(db, u, integ, chave("f", ficha.id))
         return u
 
     return _f
@@ -1281,7 +1280,7 @@ async def test_equipe_ve_so_as_garantias_das_suas_lojas(client, db, make_user, a
 
     # Sem o `make_user` daqui (que dá a loja L1): só a loja L2.
     equipe2 = await _make_user(db, permissions={**CADASTRA, **REGISTRA})
-    await dar_lojas(db, equipe2, escopo.chave(escopo.FICHA, l2.id))
+    await dar_lojas(db, equipe2, chave("f", l2.id))
     auth_as(equipe2)
     lista = (await client.post("/api/garantias/lista", json={})).json()
     assert [i["id"] for i in lista["itens"]] == [g2["id"]]
