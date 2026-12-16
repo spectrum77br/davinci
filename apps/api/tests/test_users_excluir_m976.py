@@ -8,7 +8,7 @@ próprio, administrador, sistema e gerente do OpenBot também. Só usuários cri
 """
 
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -251,3 +251,32 @@ async def test_a_lista_das_chaves_bate_com_o_texto(db):
         t for t in seguram if apagar_usuario.GRUPO_DA_TABELA.get(t, t) not in apagar_usuario.GRUPOS
     }
     assert sem_frase == set()
+
+
+@pytest.mark.asyncio
+async def test_reativar_o_inativo_pelo_status_tira_o_disabled_at(db, client, make_user, auth_as):
+    """Revisão da junção: a lista mostra o "Inativo" (disabled_at) e a janela dele troca o Status.
+    Ativo de novo = sem disabled_at (senão continua "Inativo" e fora das escolhas de usuário);
+    Suspenso mantém; o gerente do OpenBot não muda por aqui."""
+    await _admin(db, make_user, auth_as)
+    a = await _pessoa(db, make_user, "reativada")
+    b = await _pessoa(db, make_user, "segue-fora")
+    r = await client.post("/api/users/desabilitar-varios", json={"ids": [str(a.id), str(b.id)]})
+    assert r.json()["desabilitados"] == [str(a.id), str(b.id)], r.text
+
+    r = await client.patch(f"/api/users/{a.id}", json={"status": "active"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["disabled_at"]) == ("active", None)
+    r = await client.patch(f"/api/users/{b.id}", json={"status": "suspended"})
+    assert r.status_code == 200 and r.json()["disabled_at"] is not None
+    lista = (await client.get("/api/users", params={"per_page": 200})).json()["items"]
+    assert {u["name"] for u in lista} >= {"reativada"}
+    assert "segue-fora" not in {u["name"] for u in lista}
+
+    g = await _pessoa(db, make_user, "gerente-revogado")
+    g.open_id = f"{LOGIN_DE_GERENTE}{uuid.uuid4().hex[:6]}"
+    g.disabled_at = datetime.now(UTC)
+    await db.commit()
+    r = await client.patch(f"/api/users/{g.id}", json={"status": "active"})
+    await db.refresh(g)
+    assert g.disabled_at is not None, "o gerente tem a reativação dele"

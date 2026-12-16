@@ -359,6 +359,11 @@ async def patch_user(
                 raise HTTPException(409, detail={"code": "last_admin"})
         if u.status == UserStatus.ACTIVE and new_status != UserStatus.ACTIVE:
             await _avisar_imobilizado(session, u, ignorar_imobilizado)
+        # Reativar quem a lixeira de antes desabilitou (o "Inativo" da lista, M-976): volta inteiro,
+        # sem o `disabled_at` que o deixava fora das escolhas de usuário (Cobrança, Threema,
+        # Mudanças, Imobilizado…). O gerente do OpenBot tem a reativação dele (gerente_api).
+        if new_status == UserStatus.ACTIVE and not u.e_gerente_openbot:
+            u.disabled_at = None
         u.status = new_status
 
     for field in ("name", "tuta", "upseller", "bling_login", "adspower", "threema"):
