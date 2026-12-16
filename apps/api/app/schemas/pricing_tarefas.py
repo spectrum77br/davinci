@@ -211,6 +211,14 @@ class TarefasOpcoesOut(BaseModel):
     agentes: list[AgenteDaTarefaOut] = []
 
 
+class EquipeDoResumoOut(BaseModel):
+    """M-928: uma equipe GRAVADA no disparo. `nome` = o Nome do cadastro de agora; None = o número
+    não está mais no cadastro (equipe excluída)."""
+
+    numero: int
+    nome: str | None = None
+
+
 class ResumoOut(BaseModel):
     id: UUID
     lote_id: UUID
@@ -220,6 +228,8 @@ class ResumoOut(BaseModel):
     conta: str
     # Como na aba Contas: "2", "1 / 2" ou None (sem equipe) — a equipe GRAVADA no disparo.
     equipe: str | None = None
+    # M-928: as mesmas equipes, uma a uma (número e Nome), em ordem numérica.
+    equipes: list[EquipeDoResumoOut] = []
     tarefa: str
     executada_em: datetime
     modo: str

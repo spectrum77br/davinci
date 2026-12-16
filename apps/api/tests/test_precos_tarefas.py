@@ -663,11 +663,57 @@ async def test_resumo_admin_ve_tudo_em_ordem(client: AsyncClient, auth_as, cenar
         ("shopee", "mega", "1 / 2"),
         ("amazon", "kia", "1"),
     ]
+    # M-928: as mesmas equipes, uma a uma, com o Nome do cadastro.
+    um, dois = {"numero": 1, "nome": "Equipe 1"}, {"numero": 2, "nome": "Equipe 2"}
+    assert [(x["conta"], x["equipes"]) for x in corpo["linhas"]] == [
+        ("atlas", [dois]),
+        ("sem equipe", []),
+        ("vortan", [um]),
+        ("mega", [um, dois]),
+        ("kia", [um]),
+    ]
     vortan = corpo["linhas"][2]
     assert vortan["erro"] is True and vortan["erro_detalhe"] == "falhou"
     assert vortan["modo"] == "equipe" and vortan["tarefa"] == TAREFA
     assert vortan["melhoria"] is None and vortan["lote_id"] == str(resumo["vortan"].lote_id)
     assert vortan["executada_em"].startswith("2026-12-01T16:24:00")
+
+
+@pytest.mark.asyncio
+async def test_resumo_o_nome_da_equipe_e_o_do_cadastro_de_agora(
+    client: AsyncClient, auth_as, cenario, resumo, db: AsyncSession, equipe_4
+):
+    """M-928: renomear vale na próxima leitura; a linha continua com os números da hora. Número
+    fora do cadastro (equipe excluída) vai sem nome, nunca "Equipe 107" nem "Equipe 7"."""
+    c = cenario
+    auth_as(c["admin"])
+    await db.execute(text("UPDATE equipes SET nome = 'Londres' WHERE id = 101"))
+    velha = _linha(
+        c, "velha", [7, 2, 7], datetime(2026, 12, 1, 16, 24, tzinfo=UTC), plataforma="temu"
+    )
+    nova = _linha(c, "nova", [4], datetime(2026, 12, 1, 16, 24, tzinfo=UTC), plataforma="temu")
+    db.add_all([velha, nova])
+    await db.commit()
+    londres, dois = {"numero": 1, "nome": "Londres"}, {"numero": 2, "nome": "Equipe 2"}
+    equipes = {x["conta"]: x["equipes"] for x in (await _resumo(client, c))["linhas"]}
+    assert equipes["mega"] == [londres, dois]
+    assert equipes["velha"] == [dois, {"numero": 7, "nome": None}]
+    assert equipes["nova"] == [{"numero": 4, "nome": "Equipe 4"}]
+    await db.refresh(resumo["mega"])
+    assert resumo["mega"].equipes == [1, 2]
+    # As duas rotas que devolvem a linha mandam o mesmo que o GET, lendo o cadastro sozinhas.
+    await db.execute(text("UPDATE equipes SET nome = 'Norte' WHERE id = 102"))
+    await db.commit()
+    url = f"/api/pricing/resumo/{resumo['atlas'].id}"
+    norte = [{"numero": 2, "nome": "Norte"}]
+    r = await client.patch(f"{url}/melhoria-equipe", json={"melhoria_equipe": "Cobrar antes."})
+    assert (r.status_code, r.json()["equipes"], r.json()["equipe"]) == (200, norte, "2")
+    await db.execute(text("UPDATE equipes SET nome = 'Sul' WHERE id = 102"))
+    await db.commit()
+    r = await client.patch(f"{url}/melhoria", json={"melhoria": "Cobrar antes."})
+    assert (r.status_code, r.json()["equipes"]) == (200, [{"numero": 2, "nome": "Sul"}])
+    equipes = {x["conta"]: x["equipes"] for x in (await _resumo(client, c))["linhas"]}
+    assert equipes["atlas"] == [{"numero": 2, "nome": "Sul"}]
 
 
 async def _cerca(db: AsyncSession, c: dict, quem: User, *filtros) -> list[str]:
