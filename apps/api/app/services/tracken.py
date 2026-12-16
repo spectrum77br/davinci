@@ -155,14 +155,30 @@ def _sem_acento(v: str) -> str:
     ).lower()
 
 
-def _texto(v: Any) -> str | None:
-    """Texto limpo: sem HTML (`&nbsp;`), sem espaço sobrando; vazio = None."""
+# Tag HTML com o atributo entre aspas inteiro: o "=>" de dentro do onclick do
+# Tracken não fecha a tag antes da hora.
+_TAG = re.compile(r"""<(?:[^>"']|"[^"]*"|'[^']*')*>""")
+# Resto de link do Tracken que escapava da limpeza e ia parar no evento (pedido
+# 314149, 16/12/2026 — e no chat do comprador, pelo aviso do Flex):
+# "AUSENTE 6|recuo=>|arquivo=>view_mapa|…|latitude=>…|longitude=>…');"> 7|…|
+# imgprot=>images_system/img_pedidos/….jpg|…". É o mapa e a foto da tentativa,
+# não texto: sai do "|chave=>" até o fim do onclick (');">) ou do texto.
+_LIXO_LINK = re.compile(r"""[^\s|]*\|\s*\w+\s*=>.*?(?:'\)\s*;?\s*"?\s*>|$)""", re.S)
+
+
+def limpar_texto(v: Any) -> str | None:
+    """Texto limpo: sem HTML (`&nbsp;`, tags, resto de link do Tracken), sem
+    espaço sobrando; vazio = None."""
     if v is None or isinstance(v, (dict, list)):
         return None
     s = html.unescape(str(v)).replace("\xa0", " ")
-    s = re.sub(r"<[^>]+>", " ", s)
+    s = _TAG.sub(" ", s)
+    s = _LIXO_LINK.sub(" ", s)
     s = " ".join(s.split())
     return s[:_MAX_TEXTO] or None
+
+
+_texto = limpar_texto
 
 
 def _data(v: Any) -> date | None:

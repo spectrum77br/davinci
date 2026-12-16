@@ -167,11 +167,44 @@ def test_ultima_tentativa_e_textos():
     # Motivo comprido no ML: sai sem o motivo pra caber nos 350.
     longo = flex_nao_entregue.Tentativa("x" * 300, None)
     assert "x" * 10 not in flex_nao_entregue.texto_cliente(None, "ml", longo, _AGORA)
-    assert "x" * 300 in flex_nao_entregue.texto_cliente(None, "shopee", longo, _AGORA)
+    # Na Shopee também: motivo comprido demais não vai ao comprador (16/12/2026).
+    assert "x" * 10 not in flex_nao_entregue.texto_cliente(None, "shopee", longo, _AGORA)
+    curto = flex_nao_entregue.Tentativa("x" * flex_nao_entregue.MOTIVO_MAX_CLIENTE, None)
+    assert "x" * 120 in flex_nao_entregue.texto_cliente(None, "shopee", curto, _AGORA)
     # Sem Tracken: textos sem hora nem motivo, a pessoa completa.
     vazio = flex_nao_entregue.ultima_tentativa(None)
     assert flex_nao_entregue.texto_cliente(None, "shopee", vazio, _AGORA).startswith(
         "Olá! Tentamos entregar seu pedido, mas não conseguimos. Vamos"
+    )
+
+
+def test_motivo_sem_mapa_nem_foto_do_tracken():
+    """Pedido 314149 (16/12/2026, números trocados): o evento gravado com o
+    resto do link do Tracken mandou coordenada e foto no chat da Shopee."""
+    gravado = (
+        "AUSENTE 6|recuo=>|arquivo=>view_mapa|description=>Remessa #100000001: Status "
+        "AUSENTE|latitude=>-23.1234567|longitude=>-46.7654321|moveup=>TRUE');\"> "
+        "7|recuo=>|imgprot=>images_system/img_pedidos/2/100000001_200000002.jpg|"
+        "description=>- AUSENTE em 15/12/2026 - 18:35|ap"
+    )
+    tk = LogisticaTracken(historico=[_ev("2026-12-15T21:35:38+00:00", gravado)])
+    t = flex_nao_entregue.ultima_tentativa(tk)
+    assert t.motivo == "ausente"
+    assert flex_nao_entregue.tentativa_confirmada(tk).motivo == "ausente"
+    cli = flex_nao_entregue.texto_cliente("THAIS", "shopee", t, _AGORA)
+    assert "(ausente)" in cli
+    linha = Logistica(pedido_marketplace="2612ABC", pedido_bling="314000")
+    ch = flex_nao_entregue.texto_chamado(linha, "shopee", t)
+    for texto in (cli, ch):
+        for lixo in ("=>", "latitude", "-23.12", "img_pedidos", ".jpg", "|"):
+            assert lixo not in texto, (lixo, texto)
+
+    # Pedaço que continua sem cara de texto sai; o resto fica.
+    assert flex_nao_entregue._motivo("AUSENTE", "ver https://x.y/foto.jpg") == "ausente"
+    assert flex_nao_entregue._motivo("AUSENTE", "lat -23.1234567") == "ausente"
+    assert flex_nao_entregue._motivo("{x}", None) is None
+    assert flex_nao_entregue._motivo("AUSENTE", "portaria fechada") == (
+        "ausente - portaria fechada"
     )
 
 
