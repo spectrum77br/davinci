@@ -47,6 +47,34 @@ TIPOS_PESSOA = ("PJ", "PF")
 # M-747 (Prévia 142, Parte B, 11/12/2026): os dados de pagamento do Fornecedor. Com PIX vale a
 # Chave PIX; com Transferência, Banco, Agência e Conta (o campo que não vale fica vazio).
 FORMAS_PAGAMENTO = ("pix", "transferencia")
+MODELO_NOME_MAX = 60
+
+
+class FinanceiroAgenteModelo(Base, TimestampMixin):
+    """M-971 (Prévia 171, 16/12/2026): Cadastros › Financeiro › Cliente modelo e › Fornecedor
+    modelo. Uma tabela só, separada pelo `papel` (o mesmo do cliente/fornecedor que usa o modelo).
+
+    Nome obrigatório, até 60, único no papel sem diferenciar maiúscula ("Loja" e "loja" são o
+    mesmo; o mesmo nome no Cliente e no Fornecedor pode). Nasce VAZIA (o dono cadastra os nomes).
+    O modelo usado por algum cliente/fornecedor não sai (RESTRICT em `FinanceiroAgente.modelo_id`;
+    a rota recusa antes, dizendo quantos usam). Excluir APAGA de vez."""
+
+    __tablename__ = "financeiro_agente_modelos"
+    __table_args__ = (
+        CheckConstraint("papel IN ('fornecedor', 'cliente')", name="papel_valido"),
+        CheckConstraint("length(btrim(nome)) > 0", name="nome_preenchido"),
+        CheckConstraint(f"length(nome) <= {MODELO_NOME_MAX}", name="nome_tamanho"),
+        Index("uq_financeiro_agente_modelos_papel_nome", "papel", text("lower(nome)"), unique=True),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    papel: Mapped[str] = mapped_column(Text, nullable=False)
+    nome: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class FinanceiroAgente(Base, TimestampMixin):
@@ -69,6 +97,7 @@ class FinanceiroAgente(Base, TimestampMixin):
             unique=True,
             postgresql_where=text("documento IS NOT NULL"),
         ),
+        Index("ix_financeiro_agentes_modelo_id", "modelo_id"),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -87,6 +116,13 @@ class FinanceiroAgente(Base, TimestampMixin):
     banco: Mapped[str | None] = mapped_column(Text)
     agencia: Mapped[str | None] = mapped_column(Text)
     conta: Mapped[str | None] = mapped_column(Text)
+    # M-971: o Cliente modelo / Fornecedor modelo (do MESMO papel, conferido na rota). Vazio = sem
+    # modelo ("—" na tela); RESTRICT: o modelo em uso não sai.
+    modelo_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_agente_modelos.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
     @property
     def com_dados_de_pagamento(self) -> bool:

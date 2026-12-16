@@ -149,7 +149,7 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
     { nome: 'Cadastros', dentro: [
       adm('Banco'), adm('Threema'),
       { nome: 'Cadastros', dentro: [
-        { nome: 'Atendimento', inclui: 'Contas', abreCom: { nota: 'abre com o Atendimento' } }, { nome: 'Financeiro', soAdmin: true, inclui: 'Cliente, Fornecedor' },
+        { nome: 'Atendimento', inclui: 'Contas', abreCom: { nota: 'abre com o Atendimento' } }, { nome: 'Financeiro', soAdmin: true, inclui: 'Cliente, Cliente modelo, Fornecedor, Fornecedor modelo' },
         { nome: 'Conciliação', chave: 'cadastro_produtos', inclui: 'Centro de custo' },
         { nome: 'Estoque', chave: 'cadastro_produtos', inclui: 'Categoria, Composição, Condições, Cor, Modelo, Tag de envio' },
         { nome: 'Pedidos', chave: 'cadastro_produtos', inclui: 'Serviços, Situação, Transições' },

@@ -107,6 +107,9 @@ PAGINAS: dict[str, str] = {
     # M-726 (10/12/2026): o grupo Financeiro, com Fornecedor e Cliente.
     "/cadastros/financeiro-cliente": "Cadastros › Financeiro › Cliente",
     "/cadastros/financeiro-fornecedor": "Cadastros › Financeiro › Fornecedor",
+    # M-972 (16/12/2026): os modelos (o casamento é por trecho inteiro: não caem nos de cima).
+    "/cadastros/financeiro-cliente-modelo": "Cadastros › Financeiro › Cliente modelo",
+    "/cadastros/financeiro-fornecedor-modelo": "Cadastros › Financeiro › Fornecedor modelo",
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
     "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
     "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
@@ -308,6 +311,9 @@ API: dict[str, str] = {
     # M-726 (10/12/2026): Cadastros › Financeiro › Fornecedor e Cliente.
     "/api/financeiro/agentes/fornecedor": "Cadastros › Financeiro › Fornecedor",
     "/api/financeiro/agentes/cliente": "Cadastros › Financeiro › Cliente",
+    # M-971 (16/12/2026): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo.
+    "/api/financeiro/agente-modelos/fornecedor": "Cadastros › Financeiro › Fornecedor modelo",
+    "/api/financeiro/agente-modelos/cliente": "Cadastros › Financeiro › Cliente modelo",
     "/api/historico": "Cadastros › Usuários › Histórico",
 }
 
@@ -1071,6 +1077,8 @@ TABELAS: dict[str, str] = {
     "financeiro_contas": "Conta (Financeiro › Contas)",
     # M-726: Cadastros › Financeiro (o papel diz se é fornecedor ou cliente).
     "financeiro_agentes": "Fornecedor / Cliente (Cadastros › Financeiro)",
+    # M-971 (migration 0675): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo.
+    "financeiro_agente_modelos": "Cliente / Fornecedor modelo (Cadastros › Financeiro)",
     # M-746: Cadastros › Pedidos › Reembolso (os tipos de reembolso).
     "reembolso_tipos": "Tipo de reembolso (Cadastros › Pedidos)",
     # M-748: os reembolsos da tabela nova (Pedidos › Reembolsos) e a marca da virada.
@@ -1374,6 +1382,9 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     # M-788 (11/12/2026): as colunas da tela Cadastros › Marketing › Insumos.
     ("marketing_insumos", "tipo_id"): "Tipo",
     ("marketing_insumos", "obs"): "Obs",
+    # M-971 (16/12/2026, migration 0675): o Cliente modelo / Fornecedor modelo do cadastro (a FK
+    # mostra o nome do modelo).
+    ("financeiro_agentes", "modelo_id"): "Modelo",
     # M-832 (13/12/2026): a coluna da tela Cadastros › Pedidos › Serviços.
     ("pedido_servicos", "valor_maximo"): "Valor máximo",
     # M-833 (13/12/2026, migration 0634): a Situação de Pedidos › Reembolsos (no lugar do Tipo).

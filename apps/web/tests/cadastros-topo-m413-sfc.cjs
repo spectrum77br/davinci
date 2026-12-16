@@ -253,8 +253,9 @@ function fileiras(h) {
     // (cadastro-atendimento-m731.cjs). M-726: Financeiro › Fornecedor e Cliente também
     // (cadastro-financeiro-m726.cjs). M-789: Marketing › Insumos e Tipos também
     // (cadastro-marketing-insumos-m789.cjs). M-919: Venda › Equipe também (cadastro-venda-equipe.cjs).
+    // M-972: Financeiro › Cliente modelo e Fornecedor modelo também (cadastro-financeiro-modelo-m972.cjs).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Serviços', 'Fornecedor', 'Cliente', 'Insumos', 'Tipos', 'Equipe'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes').map((t) => t.to)
+      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Serviços', 'Fornecedor', 'Cliente', 'Cliente modelo', 'Fornecedor modelo', 'Insumos', 'Tipos', 'Equipe'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes').map((t) => t.to)
     assert.equal(subabas.length, 9, '9 sub-abas (M-755: Celular, E-mail e Servidor subiram para a aba Contas)')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

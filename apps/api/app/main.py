@@ -67,6 +67,7 @@ from app.routers import estoque_saidas as estoque_saidas_router
 from app.routers import estoque_transferencias as estoque_transferencias_router
 from app.routers import faturamento as faturamento_router
 from app.routers import conciliacao as conciliacao_router
+from app.routers import financeiro_agente_modelos as financeiro_agente_modelos_router
 from app.routers import financeiro_agentes as financeiro_agentes_router
 from app.routers import financeiro_contas as financeiro_contas_router
 from app.routers import financeiro_regras as financeiro_regras_router
@@ -465,6 +466,8 @@ app.include_router(garantias_router.router)
 # Garantias: nada de query de /api/garantias no access log (nome/CPF ficam no corpo).
 garantias_router.mascarar_query_no_access_log()
 app.include_router(financeiro_agentes_router.router)
+# M-971: Cadastros › Financeiro › Cliente modelo e Fornecedor modelo (prefixo próprio).
+app.include_router(financeiro_agente_modelos_router.router)
 app.include_router(financeiro_contas_router.router)
 app.include_router(financeiro_regras_router.router)
 app.include_router(automacoes_router.router)

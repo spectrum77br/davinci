@@ -14,6 +14,10 @@ pagar de reembolso usa, M-750).
 A lixeira (POST …/excluir-varios, a peça da M-550) tira cada um pela exclusão de um só: o
 que está em uso é recusado com o motivo ("em uso em 3 contas"). M-728: também o marcado numa tarefa
 da Contas › Gerente ("em uso em 1 tarefa da Contas › Gerente").
+
+M-971 (Prévia 171, 16/12/2026): cada um tem o seu modelo (Cliente modelo / Fornecedor modelo, o
+cadastro de routers/financeiro_agente_modelos.py), opcional e do MESMO papel: `modelo_id` entra e
+sai; a resposta traz também `modelo_nome` (a lista, num join só).
 """
 
 from typing import Annotated
@@ -27,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session, is_unique_violation
 from app.deps.auth import require_admin
 from app.models import User
-from app.models.financeiro_contas import FinanceiroAgente
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroAgenteModelo
 from app.schemas.financeiro_agentes import AgenteCreate, AgenteOut, AgentePatch, Papel
 from app.services import financeiro_agentes as regras
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
@@ -45,6 +49,8 @@ CAMPOS = (
     "telefone",
     "contato",
     *regras.CAMPOS_PAGAMENTO,
+    # M-971: o Cliente modelo / Fornecedor modelo.
+    "modelo_id",
 )
 
 
@@ -60,9 +66,11 @@ def _nao_encontrado(papel: str) -> HTTPException:
     return regras.recusa("nao_encontrado", f"{quem} não encontrado.", 404)
 
 
-def _out(agente: FinanceiroAgente, quem: User) -> AgenteOut:
-    """15/12/2026: a IA do Gerentão vê o cadastro e se ele tem os dados de pagamento, não quais."""
+def _out(agente: FinanceiroAgente, quem: User, modelo_nome: str | None = None) -> AgenteOut:
+    """15/12/2026: a IA do Gerentão vê o cadastro e se ele tem os dados de pagamento, não quais.
+    M-971: `modelo_nome` = o nome do modelo (`modelo_id`), lido por quem chama."""
     saida = AgenteOut.model_validate(agente)
+    saida.modelo_nome = modelo_nome if agente.modelo_id is not None else None
     if quem.e_gerente_openbot:
         saida = saida.model_copy(update=dict.fromkeys(("chave_pix", "banco", "agencia", "conta")))
     return saida
@@ -83,7 +91,7 @@ async def _salvar(session: AsyncSession, agente: FinanceiroAgente, quem: User) -
             409,
         ) from e
     await session.refresh(agente)
-    resposta = _out(agente, quem)
+    resposta = _out(agente, quem, await regras.nome_do_modelo(session, agente.modelo_id))
     await session.commit()
     return resposta
 
@@ -92,12 +100,14 @@ async def _salvar(session: AsyncSession, agente: FinanceiroAgente, quem: User) -
 async def listar(
     papel: Papel, session: Sessao, admin: Annotated[User, Depends(require_admin)]
 ) -> list[AgenteOut]:
+    # M-971: o nome do modelo vem junto (um join, não uma consulta por linha).
     q = (
-        select(FinanceiroAgente)
+        select(FinanceiroAgente, FinanceiroAgenteModelo.nome)
+        .outerjoin(FinanceiroAgenteModelo, FinanceiroAgenteModelo.id == FinanceiroAgente.modelo_id)
         .where(FinanceiroAgente.papel == papel)
         .order_by(func.lower(FinanceiroAgente.nome), FinanceiroAgente.id)
     )
-    return [_out(a, admin) for a in (await session.scalars(q)).all()]
+    return [_out(a, admin, nome) for a, nome in (await session.execute(q)).all()]
 
 
 @router.post("/{papel}", response_model=AgenteOut, status_code=status.HTTP_201_CREATED)
@@ -110,6 +120,7 @@ async def incluir(
     _pagamento_so_do_fornecedor(papel, body.model_dump())
     dados = regras.conferir(body.model_dump(), set(body.model_fields_set))
     await regras.conferir_repetidos(session, papel, dados["nome"], dados["documento"], None)
+    await regras.conferir_modelo(session, papel, dados.get("modelo_id"))
     agente = FinanceiroAgente(papel=papel, **{c: dados.get(c) for c in CAMPOS})
     session.add(agente)
     return await _salvar(session, agente, admin)
@@ -136,6 +147,8 @@ async def editar(
     juntos = {c: getattr(agente, c) for c in CAMPOS} | mudou
     dados = regras.conferir(juntos, set(mudou))
     await regras.conferir_repetidos(session, papel, dados["nome"], dados["documento"], agente.id)
+    if "modelo_id" in mudou and dados.get("modelo_id") != agente.modelo_id:
+        await regras.conferir_modelo(session, papel, dados.get("modelo_id"))
     for campo in CAMPOS:
         if getattr(agente, campo) != dados.get(campo):
             setattr(agente, campo, dados.get(campo))
