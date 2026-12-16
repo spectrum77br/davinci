@@ -148,7 +148,8 @@ const CONTAS = () => [
   ]) {
     const f = ler(arquivo)
     assert.ok(f.includes(`navigateTo({ path: '${destino}', query: to.query, hash: to.hash }, { replace: true })`), arquivo)
-    assert.match(f, /'admin',/, arquivo)
+    // M-974: sem o 'admin' antes de levar (a Contas confere a caixinha da aba).
+    assert.doesNotMatch(f, /'admin'/, arquivo)
   }
   const nomes = ler('../api/app/historico/nomes.py')
   for (const linha of [

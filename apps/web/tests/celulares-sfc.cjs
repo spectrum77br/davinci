@@ -626,6 +626,17 @@ async function montar({ user = { status: 'active', role: 'admin', celulares: tru
     assert.equal(d.$('[data-so-ver]'), null)
     d.fechar()
   }
+  // Lista vazia: quem abre lê o "Cadastre aqui…"; quem só vê, que o dono cadastra.
+  {
+    const dono = await montar({ lista: [] })
+    assert.match(texto(dono.el), /Nenhum celular cadastrado\.\s*Cadastre aqui, depois rode o preparo no Mac com o nº dele\./)
+    assert.equal(dono.$('[data-vazio-so-ver]'), null)
+    dono.fechar()
+    const ve = await montar({ user: { status: 'active', role: 'user', celulares: false, celulares_ver: true }, lista: [] })
+    assert.equal(texto(ve.$('[data-vazio-so-ver]')), 'Quando o dono cadastrar, os celulares aparecem aqui.')
+    assert.ok(!texto(ve.el).includes('Cadastre aqui'), 'sem o "Cadastre aqui"')
+    ve.fechar()
+  }
 
   // ─── a lista
   const t = await montar()

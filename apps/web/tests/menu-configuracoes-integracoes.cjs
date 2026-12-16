@@ -379,8 +379,11 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.match(pagina('faturas.vue'), /\/financeiro\/contas\/pagar/)
   assert.match(pagina('financeiro/contas-a-pagar.vue'), /\/financeiro\/contas\/pagar/)
   assert.match(pagina('financeiro/contas-a-receber.vue'), /\/financeiro\/contas\/receber/)
-  for (const p of ['financeiro/contas-a-pagar.vue', 'financeiro/contas-a-receber.vue']) {
-    assert.match(pagina(p), /middleware:\s*\[\s*'admin',/, `${p}: só administrador (antes do redirecionamento)`)
+  // M-974: Pagar e Receber também pelos grupos: sem o 'admin' antes de levar (a Contas confere a
+  // caixinha no middleware dela, como no endereço antigo do Consórcio); só o redirecionamento.
+  for (const p of ['faturas.vue', 'financeiro/contas-a-pagar.vue', 'financeiro/contas-a-receber.vue', 'financeiro/consorcio.vue']) {
+    assert.doesNotMatch(pagina(p), /'admin'/, `${p}: sem o middleware 'admin'`)
+    assert.match(pagina(p), /middleware:\s*\[\s*to => navigateTo\(\{ path: '\/financeiro\/contas\/(pagar|receber|consorcio)', query: to\.query, hash: to\.hash \}, \{ replace: true \}\),\s*\]/, p)
     assert.doesNotMatch(pagina(p), /TABS_CONFIGURACOES/)
   }
   // M-805: a Contas confere quem entra no middleware dela (administrador: tudo; com o Consórcio "ver":

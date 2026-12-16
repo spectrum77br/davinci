@@ -278,7 +278,8 @@ onBeforeUnmount(() => {
     <div v-else-if="!ativos.length && !erroLista" class="rounded-xl border border-dashed px-6 py-12 text-center">
       <Smartphone class="mx-auto mb-3 size-10 text-muted-foreground" />
       <p class="text-base font-medium">Nenhum celular cadastrado.</p>
-      <p class="mt-1 text-sm text-muted-foreground">Cadastre aqui, depois rode o preparo no Mac com o nº dele.</p>
+      <p v-if="abre" class="mt-1 text-sm text-muted-foreground">Cadastre aqui, depois rode o preparo no Mac com o nº dele.</p>
+      <p v-else class="mt-1 text-sm text-muted-foreground" data-vazio-so-ver>Quando o dono cadastrar, os celulares aparecem aqui.</p>
     </div>
 
     <!-- Os celulares ativos: um cartão por celular, com botões grandes. -->

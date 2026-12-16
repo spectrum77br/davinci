@@ -394,6 +394,13 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     await g.clicar(bg)
     assert.ok(g.$('[data-janela="pago"]'), 'a janela do Pago abre')
     g.fim()
+    // Sem dados de pagamento, para quem não é administrador: o cadastro em texto, sem o link (só admin).
+    const g2 = await tela({ admin: false, permissoes: { financeiro_pagar: { view: true, edit: true } } })
+    await g2.clicar(g2.cel('s1', 'pago').querySelector('[data-acao="pago"]'))
+    const dado = g2.$('[data-janela="pago"] [data-dado="pagamento"]')
+    assert.equal(dado.querySelector('a'), null, 'sem o link do cadastro')
+    assert.match(g2.txt(dado), /Cadastros › Financeiro › Fornecedor \(só o administrador\)\./)
+    g2.fim()
   }
   {
     // A Receber fica como era: sem PIX, sem Pago e sem o Em aberto | Pagas.
