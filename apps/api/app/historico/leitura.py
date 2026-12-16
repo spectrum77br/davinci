@@ -63,6 +63,8 @@ ITEM_FKS: dict[str, tuple[str, ...]] = {
     "store_info_flex": ("store_info_id",),
 }
 
+COM_ERRO = "terminou com erro"
+
 # Guardados como fração (0,125) e digitados como porcentagem (12,5%).
 PERCENTUAIS = {
     "commission", "min_margin", *CAMPOS_MARGEM,
@@ -400,6 +402,28 @@ def alteracao_out(a, fk_nomes: dict) -> dict:
         "campos": campos(a, fk_nomes) if a.operacao != "X" else [],
         "vezes": 1,
     }
+
+
+def o_que_fez(acao: str | None, operacao: str | None, tabela: str | None) -> str:
+    """O que a pessoa fez: a frase do evento ou, sem ela, a primeira alteração ("alterou preço da
+    célula"). É também o tipo do filtro da Ação (historico/lista.py)."""
+    if acao:
+        return nomes.frase_de_hoje(acao)
+    if not operacao:
+        return "ação"
+    return f"{nomes.VERBOS.get(operacao, 'alterou')} {nomes.nome_tabela(tabela).lower()}"
+
+
+def texto_da_acao(e, operacao: str | None, tabela: str | None, nome_item: str | None) -> str:
+    """A coluna Ação, igual na tela e no Excel. `operacao`, `tabela` e `nome_item` são da primeira
+    alteração do evento."""
+    partes = [o_que_fez(e.acao, operacao, tabela), nome_item or e.itens_texto]
+    mais = e.n_alteracoes - 1
+    if mais > 0:
+        partes.append(f"+{mais} {'alteração' if mais == 1 else 'alterações'}")
+    if e.status >= 400:
+        partes.append(COM_ERRO)
+    return " · ".join(p for p in partes if p)
 
 
 def agrupar(saidas: list[dict]) -> list[dict]:

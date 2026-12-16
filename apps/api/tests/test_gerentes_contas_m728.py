@@ -329,7 +329,7 @@ def test_historico_e_o_texto_do_agente():
     from app.historico import nomes
 
     assert nomes.tela_da_pagina("/financeiro/contas/gerente") == "Financeiro › Contas › Gerente"
-    assert nomes.GERENTE_DAS_AREAS["contas"] == "Contas"
+    assert nomes.GERENTE_DAS_AREAS["contas"] == "Financeiro › Contas"
     um, dois, sumiu = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     nomes_ag = {um: "zeca", dois: "Alibaba"}
     # Sem nenhum marcado: o do tipo.

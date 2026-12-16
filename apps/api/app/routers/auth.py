@@ -14,6 +14,7 @@ from app.celulares import acesso as celulares_acesso
 from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import get_current_user, require_active_user
+from app.historico import acesso as historico_acesso
 from app.models import AuthCode, HistoricoAcesso, User, UserRole, UserStatus
 from app.security.jwt import issue_session_token
 from app.security.otp import (
@@ -449,18 +450,21 @@ async def me(
         permissions=user.permissions,
         stock_tags=user.stock_tags or None,
     )
-    # Sistema › Histórico: a chave só aparece para quem está na lista — para
-    # os outros (inclusive admin) nem o nome do campo existe na resposta.
+    # Cadastros › Usuários › Histórico: `historico` só aparece para quem está na lista ou tem a
+    # caixinha do grupo (M-966), e `historico_threema` (os envios do Threema) só para quem está na
+    # lista — para os outros (inclusive admin) nem o nome dos campos existe na resposta.
     # Falha aqui (ex. migration que não rodou) nunca pode trancar o login.
     try:
         async with session.begin_nested():
-            ve = await session.get(HistoricoAcesso, user.id) is not None
+            na_lista = await session.get(HistoricoAcesso, user.id) is not None
     except Exception:  # noqa: BLE001
         logger.warning("historico_me_falhou")
-        ve = False
+        na_lista = False
     extra: dict[str, Any] = {}
-    if ve:
+    if na_lista or historico_acesso.pelo_grupo(user):
         extra["historico"] = True
+    if na_lista:
+        extra["historico_threema"] = True
     # As colunas das tabelas fechadas pelos grupos da pessoa (09/12/2026): por tabela, as
     # desligadas e se o Layout saiu. Vem SEMPRE; vazio para administrador e para quem não tem
     # nada fechado (composables/useColunasDoGrupo, no web).

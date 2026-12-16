@@ -1410,7 +1410,7 @@ async def test_historico_diz_quem_cadastrou_sem_guardar_a_digital(client, db, ma
     ).scalar_one()
     assert (ev.corpo, ev.tela, ev.acao) == (
         None,
-        "Tarefas › Gerentes do OpenBot",
+        "Cadastros › Usuários › Tarefas › Gerentes do OpenBot",
         "cadastrou um gerente do OpenBot",
     )
     sobra = await db.execute(

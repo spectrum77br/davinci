@@ -62,12 +62,12 @@ const transpile = (source, module = ts.ModuleKind.CommonJS) => ts.transpileModul
   assert.ok(ve({ role: 'admin' }))
   assert.equal(exp.destinoDoGrupo(exp.TABS_CADASTROS_GRUPO, { role: 'admin' }), '/cadastros/centro-custo', 'o /cadastros abre aqui')
   const nomes = fs.readFileSync(path.join(__dirname, '../../api/app/historico/nomes.py'), 'utf8')
-  assert.ok(nomes.includes('    "/cadastro-centro-custo": "Cadastros › Centro de custo",'), 'Histórico: nome da tela (registros antigos)')
-  assert.ok(nomes.includes('    "/cadastros/centro-custo": "Cadastros › Centro de custo",'), 'Histórico: nome da sub-aba')
+  assert.ok(nomes.includes('    "/cadastro-centro-custo": "Cadastros › Conciliação › Centro de custo",'), 'Histórico: nome da tela (registros antigos)')
+  assert.ok(nomes.includes('    "/cadastros/centro-custo": "Cadastros › Conciliação › Centro de custo",'), 'Histórico: nome da sub-aba')
   // O endereço antigo leva à sub-aba.
   const cfg = fs.readFileSync(path.join(__dirname, '../nuxt.config.ts'), 'utf8')
   assert.ok(cfg.includes("'/cadastro-centro-custo': { redirect: '/cadastros/centro-custo' },"))
-  assert.ok(nomes.includes('    "/api/centros-custo": "Cadastros › Centro de custo",'), 'Histórico: nome da API')
+  assert.ok(nomes.includes('    "/api/centros-custo": "Cadastros › Conciliação › Centro de custo",'), 'Histórico: nome da API')
 }
 
 // ---------------------------------------------------------------- SFC

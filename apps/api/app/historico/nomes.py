@@ -13,8 +13,12 @@ from app.services.pricing.posicoes import POSICOES
 
 # --- tela em que a pessoa estava (página do front, pelo Referer) ------------
 # Nome do MENU ou da ABA, que é o que a pessoa clica. Prefixo mais longo vence.
+# M-966 (16/12/2026): o CAMINHO INTEIRO, item do menu › aba › subaba, sem o título da seção do menu
+# e sem repetir o nível igual ao de cima ("Cadastros › Contas › Contas" = "Cadastros › Contas").
+# Trocou um nome aqui? O de antes vai para TELAS_RENOMEADAS. Os nomes que o site e o ERP podem
+# mandar no cabeçalho X-DaVinci-Local estão em locais.py.
 PAGINAS: dict[str, str] = {
-    "/celulares": "Admin › Celulares",
+    "/celulares": "Celulares",
     # M-527 (06/12/2026): a Tabela de preços virou "Vendas" (só o nome; a rota fica). Os registros
     # antigos ficam com "Tabela de preços" e o filtro acha os dois (TELAS_RENOMEADAS, abaixo).
     "/pricing/contas": "Vendas › Contas",
@@ -25,15 +29,19 @@ PAGINAS: dict[str, str] = {
     "/pricing/faturamento": "Vendas › Faturamento",
     # M-956 (15/12/2026): a Comissão é subaba do Faturamento.
     "/pricing/comissao": "Vendas › Faturamento › Comissão",
+    "/pricing/conferencia": "Vendas › Ads",
+    "/pricing/tarefas": "Vendas › Gerente › Tarefas",
+    "/pricing/resumo": "Vendas › Gerente › Resumo",
+    "/pricing/chamados": "Vendas › Gerente › Chamados",
     "/pricing": "Vendas",
     "/produtos": "Produtos",
     # Anúncios virou aba de Produtos em 13/11/2026 (/anuncios redireciona).
     "/anuncios": "Produtos › Anúncios",
     "/marketing": "Marketing",
     "/margem-audit": "Auditoria de pedidos",
-    "/margem": "Margem",
+    "/margem": "Conciliação › Margem",
     "/conciliacao": "Conciliação",
-    "/faturamento": "Faturamento",
+    "/faturamento": "Vendas › Faturamento",
     "/controle-estoque": "Controle de Estoque",
     # 16/11/2026: a tela de antes (abas Acompanhamento/Fraude/Lançamentos) ficou
     # guardada fora do menu; o painel novo passou a morar em /devolucoes.
@@ -52,51 +60,50 @@ PAGINAS: dict[str, str] = {
     "/financeiro/contas/receber": "Financeiro › Contas › Receber",
     "/financeiro/contas/gerente": "Financeiro › Contas › Gerente",
     # M-805 (11/12/2026): o Consórcio virou a aba Consórcio da Contas (/financeiro/contas/consorcio;
-    # /financeiro/consorcio leva para lá). No Histórico o nome continua "Consórcio" (o da tela e o
-    # das rotas /api/financeiro/consorcio).
-    "/financeiro/contas/consorcio": "Consórcio",
+    # /financeiro/consorcio leva para lá).
+    "/financeiro/contas/consorcio": "Financeiro › Contas › Consórcio",
     "/financeiro/contas-a-pagar": "Financeiro › Contas › Pagar",
     "/financeiro/contas-a-receber": "Financeiro › Contas › Receber",
     "/financeiro/valuation": "Valuation",
-    "/financeiro/consorcio": "Consórcio",
-    "/financeiro/suprimentos": "Certificações",
+    "/financeiro/consorcio": "Financeiro › Contas › Consórcio",
+    "/financeiro/suprimentos": "Compras › Certificações",
     "/financeiro/simulacao": "Simulação",
     "/financeiro/dnp": "DNP",
     "/imobilizado": "Cadastros › Imobilizado",
-    "/cadastro-produtos": "Cadastros › Produtos",
-    "/cadastro-centro-custo": "Cadastros › Centro de custo",
-    "/garantias": "Pós-venda › Garantias",
+    "/cadastro-produtos": "Cadastros › Estoque",
+    "/cadastro-centro-custo": "Cadastros › Conciliação › Centro de custo",
+    "/garantias": "Atendimento › Garantia",
     # M-517 (05/12/2026): a tela Importação virou "Compras" (só o nome; a rota fica). Os registros
     # antigos ficam com "Importação" e o filtro acha os dois (TELAS_RENOMEADAS, abaixo).
     "/importacao": "Compras",
-    # Integrações virou aba de Cadastros em 17/11/2026, com o Histórico dentro
-    # (antes Sistema › Histórico); os nomes seguem o menu de hoje.
-    "/sincronizacoes": "Integrações › Sincronizações",
-    "/integrations": "Integrações",
-    "/alertas": "Integrações › Alertas",
+    # Integrações virou aba de Cadastros em 17/11/2026, com o Histórico dentro (antes Sistema ›
+    # Histórico). M-966 (16/12/2026): o Histórico passa a Cadastros › Usuários.
+    "/sincronizacoes": "Cadastros › Integrações › Sincronizações",
+    "/integrations": "Cadastros › Integrações",
+    "/alertas": "Cadastros › Integrações › Alertas",
     "/sync-logs": "Sync logs",
-    "/historico": "Integrações › Histórico",
+    "/historico": "Cadastros › Usuários › Histórico",
+    "/usuarios-historico": "Cadastros › Usuários › Histórico",
     "/companies": "Cadastros › Empresas",
     "/bancos": "Cadastros › Banco",
-    "/cadastros": "Cadastros › Cadastros",
+    "/cadastros": "Cadastros",
     # M-148 (28/11/2026): Cadastros virou grupo com 11 sub-abas, cada uma em /cadastros/<sub-aba>
     # (a tela Cadastros virou Lojas e-mail/celular/servidor e a de Cadastros › Produtos, Produtos
     # categoria/condições/cor, Tag de envio e Categoria de venda). Os endereços de antes ficam
     # para os registros antigos.
     # M-181 (29/11/2026): "Lojas" virou "Contas" (só o nome; as rotas ficam). Como na troca de
     # 17/11 (Sistema › Histórico → Integrações › Histórico), os registros antigos ficam com o nome
-    # que tinham ("Cadastros › Lojas…", "viu a senha da loja"): nada muda no banco.
+    # que tinham ("Cadastros › Lojas…", "viu a senha da loja"): nada muda no banco (a leitura mostra
+    # o nome de hoje, M-966).
     # M-654 (08/12/2026): Categoria de venda virou Venda categoria e Produtos categoria/condições/
     # cor/composição/modelo viraram Estoque … (só o nome; as rotas ficam). Os registros antigos
     # ficam com o nome de antes e o filtro acha os dois (TELAS_RENOMEADAS, abaixo).
     # M-692 (10/12/2026): as 15 sub-abas viraram 6 grupos (Conciliação, Contas, Estoque, Marketing,
     # Pedidos, Venda) e a aba ganhou o nome de dentro do grupo: "Contas celular" → "Contas › Celular".
-    # Onde o nome mostrado mudou, o de antes vai para TELAS_RENOMEADAS; Centro de custo, Marcas,
-    # Origem fiscal, Redes sociais e Tag de envio ficam como estão (o nome da aba não mudou).
     "/cadastros/categoria-venda": "Cadastros › Venda › Categoria",
     # M-918 (15/12/2026, migration 0658): as equipes de venda.
     "/cadastros/venda-equipe": "Cadastros › Venda › Equipe",
-    "/cadastros/centro-custo": "Cadastros › Centro de custo",
+    "/cadastros/centro-custo": "Cadastros › Conciliação › Centro de custo",
     # M-726 (10/12/2026): o grupo Financeiro, com Fornecedor e Cliente.
     "/cadastros/financeiro-cliente": "Cadastros › Financeiro › Cliente",
     "/cadastros/financeiro-fornecedor": "Cadastros › Financeiro › Fornecedor",
@@ -109,7 +116,7 @@ PAGINAS: dict[str, str] = {
     # grupo no meio. O nome de antes vai para TELAS_RENOMEADAS.
     "/cadastros/marcas": "Cadastros › Marketing › Marcas x sites",
     # M-533 (06/12/2026): as origens fiscais da M-532 (só administrador).
-    "/cadastros/origem-fiscal": "Cadastros › Origem fiscal",
+    "/cadastros/origem-fiscal": "Cadastros › Estoque › Origem fiscal",
     # M-172 (29/11/2026, migration 0532): o quadro de transições de situação dos pedidos.
     # M-692 (10/12/2026): as situações ativas dos pedidos, só de ver.
     # M-746 (11/12/2026): os tipos de reembolso, só de ver.
@@ -136,7 +143,7 @@ PAGINAS: dict[str, str] = {
     # M-788 (11/12/2026, migration 0620): Cadastros › Marketing › Insumos e › Tipos.
     "/cadastros/marketing-insumos": "Cadastros › Marketing › Insumos",
     "/cadastros/marketing-tipos": "Cadastros › Marketing › Tipos",
-    "/cadastros/tag-envio": "Cadastros › Tag de envio",
+    "/cadastros/tag-envio": "Cadastros › Estoque › Tag de envio",
     # M-731 (10/12/2026): o grupo Atendimento, no fim de Cadastros — Contas (as caixas de todas
     # as contas, que eram a aba "Contas e modo" do Atendimento) e Zap (números do WhatsApp e
     # Apps da Meta).
@@ -157,22 +164,23 @@ PAGINAS: dict[str, str] = {
     # GRAVADO no evento: os registros antigos ficam com "Cadastros › Envios Threema" e o filtro
     # por tela do Histórico acha os dois (TELAS_RENOMEADAS, abaixo).
     "/envios-threema": "Cadastros › Threema",
+    "/threema-envios": "Cadastros › Threema › Envios",
     "/nf-cadastros": "Faturador",
     "/nf-faturamento": "Faturador › Faturamento NF",
     "/ouvidoria": "Ouvidoria › Robôs",
     # M-825 (13/12/2026): o Jurídico (Processos e, para o administrador, o Gerente) caía em Robôs.
     "/ouvidoria/juridico": "Ouvidoria › Jurídico",
     # Usuários e Permissões saíram de Configurações em 08/12/2026: são Cadastros › Usuários e
-    # Cadastros › Usuários grupos (as permissões por grupo). Os endereços de antes levam às
+    # Cadastros › Usuários › Grupos (as permissões por grupo). Os endereços de antes levam às
     # sub-abas novas; os registros antigos ficam com o nome de antes (TELAS_RENOMEADAS).
-    "/usuarios-grupos": "Cadastros › Usuários grupos",
+    "/usuarios-grupos": "Cadastros › Usuários › Grupos",
     "/usuarios": "Cadastros › Usuários",
     # (os dois de baixo valeram umas horas em 08/12/2026; ficam para os registros desse dia)
-    "/cadastros/usuarios-grupos": "Cadastros › Usuários grupos",
+    "/cadastros/usuarios-grupos": "Cadastros › Usuários › Grupos",
     "/cadastros/usuarios": "Cadastros › Usuários",
     "/users": "Cadastros › Usuários",
-    "/permissoes": "Cadastros › Usuários grupos",
-    "/tarefas": "Tarefas",
+    "/permissoes": "Cadastros › Usuários › Grupos",
+    "/tarefas": "Cadastros › Usuários › Tarefas",
     # M-718 (10/12/2026): a aba Gerente das telas (Estoque, Pedidos…) é a página /gerente num
     # quadro; com a área, "<tela> › Gerente" (tela_da_pagina, abaixo).
     "/gerente": "Gerente",
@@ -183,7 +191,7 @@ PAGINAS: dict[str, str] = {
 
 # --- plano B: pelo endereço da API (Claude conectado, pedido sem Referer) ---
 API: dict[str, str] = {
-    "/api/celulares": "Admin › Celulares",
+    "/api/celulares": "Celulares",
     "/api/bancos": "Cadastros › Banco",
     "/api/pricing/store-info": "Cadastros › Contas",
     "/api/pricing": "Vendas",
@@ -197,10 +205,10 @@ API: dict[str, str] = {
     "/api/anuncios": "Estoque › Anúncios",
     "/api/anuncio": "Produtos",
     "/api/sync": "Produtos",
-    "/api/jobs": "Integrações › Sincronizações",
+    "/api/jobs": "Cadastros › Integrações › Sincronizações",
     "/api/listings": "Produtos › Anúncios",
     "/api/listing-requests": "Produtos › Anúncios",
-    "/api/margens": "Margem",
+    "/api/margens": "Conciliação › Margem",
     "/api/estoque": "Controle de Estoque",
     "/api/nf/": "Faturador",
     "/api/devolutions": "Devoluções",
@@ -218,18 +226,18 @@ API: dict[str, str] = {
     "/api/financeiro/contas/receber": "Financeiro › Contas › Receber",
     "/api/financeiro/regras": "Financeiro › Regras",
     "/api/financeiro/valuation": "Valuation",
-    "/api/financeiro/consorcio": "Consórcio",
-    "/api/financeiro/suprimentos": "Certificações",
+    "/api/financeiro/consorcio": "Financeiro › Contas › Consórcio",
+    "/api/financeiro/suprimentos": "Compras › Certificações",
     "/api/financeiro/simulacao": "Simulação",
     "/api/financeiro/ncm": "Simulação",
     "/api/financeiro/dnp": "DNP",
     "/api/importacao": "Compras",
-    "/api/integrations": "Integrações",
-    "/api/automacoes": "Integrações › Automações",
-    "/api/alerts": "Integrações › Alertas",
+    "/api/integrations": "Cadastros › Integrações",
+    "/api/automacoes": "Cadastros › Integrações › Automações",
+    "/api/alerts": "Cadastros › Integrações › Alertas",
     "/api/companies": "Cadastros › Empresas",
     "/api/ip-celular": "Cadastros › Empresas",
-    "/api/cadastros": "Cadastros › Cadastros",
+    "/api/cadastros": "Cadastros",
     "/api/stores": "Cadastros › Empresas",
     "/api/segments": "Cadastros › Segmentos",
     "/api/marcas": "Cadastros › Marketing › Marcas x sites",
@@ -264,14 +272,14 @@ API: dict[str, str] = {
     "/api/nf-cadastro": "Faturador",
     "/api/ouvidoria": "Ouvidoria › Robôs",
     "/api/users": "Cadastros › Usuários",
-    "/api/acesso/grupos": "Cadastros › Usuários grupos",
-    "/api/tarefas": "Tarefas",
+    "/api/acesso/grupos": "Cadastros › Usuários › Grupos",
+    "/api/tarefas": "Cadastros › Usuários › Tarefas",
     "/api/imobilizado": "Cadastros › Imobilizado",
-    "/api/produto-cadastros": "Cadastros › Produtos",
-    "/api/centros-custo": "Cadastros › Centro de custo",
+    "/api/produto-cadastros": "Cadastros › Estoque",
+    "/api/centros-custo": "Cadastros › Conciliação › Centro de custo",
     "/api/plataformas": "Cadastros › Contas › Plataforma",
     # M-532 (06/12/2026): Cadastros › Origem fiscal (as 9 origens da SEFAZ).
-    "/api/origens-fiscais": "Cadastros › Origem fiscal",
+    "/api/origens-fiscais": "Cadastros › Estoque › Origem fiscal",
     # M-172 (29/11/2026): o quadro de transições (Cadastros › Pedidos transições).
     "/api/pedido-transicoes": "Cadastros › Pedidos › Transições",
     # M-832 (13/12/2026): Cadastros › Pedidos › Serviços (prefixo próprio, fora de /api/pedidos-venda).
@@ -283,21 +291,24 @@ API: dict[str, str] = {
     # pedido (situações, frete, alterações e o "Alterar" do produto).
     # 02/12/2026: o menu passou a chamar a tela de "Pedidos" (era "Pedidos 2").
     "/api/pedidos-venda": "Pedidos",
-    "/api/garantias": "Pós-venda › Garantias",
-    "/api/claude-conector": "Tarefas › Conector do Claude",
+    "/api/garantias": "Atendimento › Garantia",
+    "/api/claude-conector": "Cadastros › Usuários › Tarefas › Conector do Claude",
     "/api/claude-mcp": "Claude (conector)",
     # Porta de leitura dos gerentes do OpenBot (Eduardo, 14/12/2026): o cadastro das senhas, e o
     # endereço que os agentes leem (só GET: quase nada dele chega ao Histórico).
-    "/api/gerentes-openbot": "Tarefas › Gerentes do OpenBot",
+    "/api/gerentes-openbot": "Cadastros › Usuários › Tarefas › Gerentes do OpenBot",
     "/api/gerente-agente": "Gerentes do OpenBot (porta de leitura)",
     "/api/settings": "Configurações",
     # Zap (Onda 4, 27/10/2026): a tela ficava em Atendimento › Lojas e modo; desde a M-731
     # (10/12/2026), em Cadastros › Atendimento › Zap (o nome de antes em TELAS_RENOMEADAS).
     "/api/atendimento/zap": "Cadastros › Atendimento › Zap",
+    "/api/atendimento": "Atendimento",
+    "/api/mail": "Atendimento › E-mail",
+    "/api/denuncia": "Ouvidoria › Denúncia",
     # M-726 (10/12/2026): Cadastros › Financeiro › Fornecedor e Cliente.
     "/api/financeiro/agentes/fornecedor": "Cadastros › Financeiro › Fornecedor",
     "/api/financeiro/agentes/cliente": "Cadastros › Financeiro › Cliente",
-    "/api/historico": "Integrações › Histórico",
+    "/api/historico": "Cadastros › Usuários › Histórico",
 }
 
 
@@ -317,13 +328,13 @@ GERENTE_DAS_AREAS: dict[str, str] = {
     "marketing": "Marketing",
     "conciliacao": "Conciliação",
     "pedidos": "Pedidos",
-    "contas": "Contas",
+    "contas": "Financeiro › Contas",
     "atendimento": "Atendimento",
     # M-801 (11/12/2026): o Gerente da Financeiro › Valuation e o da Compras.
     "valuation": "Valuation",
     "compras": "Compras",
     # M-825 (13/12/2026): o Gerente da Ouvidoria › Jurídico.
-    "juridico": "Jurídico",
+    "juridico": "Ouvidoria › Jurídico",
     # M-830 (13/12/2026): o Gerente da Pós-venda › Chamados.
     "chamados": "Chamados",
 }
@@ -346,8 +357,8 @@ def tela_da_api(caminho: str) -> str | None:
 
 
 # Tela que mudou de nome (nome gravado antes → nome de hoje). `historico_evento.tela` é gravado
-# na hora do evento e nada é reescrito no banco: o filtro por tela do Histórico procura pelos
-# dois nomes e a lista de telas do filtro mostra só o de hoje (routers/historico.listar).
+# na hora do evento e nada é reescrito no banco: a leitura troca pelo nome de hoje (M-966) e o
+# filtro por tela do Histórico procura pelos dois (historico/lista.py).
 TELAS_RENOMEADAS: dict[str, str] = {
     "NF Faturador": "Faturador",
     "NF Faturador › Faturamento NF": "Faturador › Faturamento NF",
@@ -362,7 +373,7 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Importação": "Compras",
     # 08/12/2026: Usuários e Permissões saíram de Configurações e viraram sub-abas de Cadastros.
     "Configurações › Usuários": "Cadastros › Usuários",
-    "Configurações › Permissões": "Cadastros › Usuários grupos",
+    "Configurações › Permissões": "Cadastros › Usuários › Grupos",
     # M-527 (06/12/2026): Tabela de preços virou Vendas (a tela e as abas).
     "Tabela de preços": "Vendas",
     "Tabela de preços › Contas": "Vendas › Contas",
@@ -401,6 +412,41 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Cadastros › Redes sociais": "Cadastros › Marketing › Marcas x redes sociais",
     # M-857 (13/12/2026): Marcas virou Marketing › Marcas x sites.
     "Cadastros › Marcas": "Cadastros › Marketing › Marcas x sites",
+    # M-966 (16/12/2026): o caminho inteiro, do menu até a subaba.
+    "Cadastros › Cadastros": "Cadastros",
+    "Cadastros › Centro de custo": "Cadastros › Conciliação › Centro de custo",
+    "Cadastros › Origem fiscal": "Cadastros › Estoque › Origem fiscal",
+    "Cadastros › Produtos": "Cadastros › Estoque",
+    "Cadastros › Tag de envio": "Cadastros › Estoque › Tag de envio",
+    "Cadastros › Usuários grupos": "Cadastros › Usuários › Grupos",
+    "Certificações": "Compras › Certificações",
+    "Consórcio": "Financeiro › Contas › Consórcio",
+    "Contas › Gerente": "Financeiro › Contas › Gerente",
+    "Faturamento": "Vendas › Faturamento",
+    "Integrações": "Cadastros › Integrações",
+    "Integrações › Alertas": "Cadastros › Integrações › Alertas",
+    "Integrações › Automações": "Cadastros › Integrações › Automações",
+    "Integrações › Histórico": "Cadastros › Usuários › Histórico",
+    "Cadastros › Integrações › Histórico": "Cadastros › Usuários › Histórico",
+    "Integrações › Sincronizações": "Cadastros › Integrações › Sincronizações",
+    "Jurídico › Gerente": "Ouvidoria › Jurídico › Gerente",
+    "Margem": "Conciliação › Margem",
+    "Pós-venda › Garantias": "Atendimento › Garantia",
+    "Tarefas": "Cadastros › Usuários › Tarefas",
+    "Tarefas › Conector do Claude": "Cadastros › Usuários › Tarefas › Conector do Claude",
+    "Tarefas › Gerentes do OpenBot": "Cadastros › Usuários › Tarefas › Gerentes do OpenBot",
+    # Nomes de telas que já tinham mudado antes, sem entrar aqui (estão nos registros antigos).
+    "Admin › Celulares": "Celulares",
+    "Admin › Faturas": "Financeiro › Contas › Pagar",
+    "Admin › Usuários": "Cadastros › Usuários",
+    "Administração · Permissões": "Cadastros › Usuários › Grupos",
+    "Anúncios": "Produtos › Anúncios",
+    "Cadastros › Emissão de Serviço": "Cadastros › Contabilidade › Emissão de Serviço",
+    "Cadastros › Lojas": "Cadastros › Contas",
+    "Produtos 2 › Cadastro do produto": "Estoque › Cadastro do produto",
+    "Sistema › Histórico": "Cadastros › Usuários › Histórico",
+    # A aba da Valuation, sem o nome do sistema de fora.
+    "Valuation › Estoque Bling": "Valuation › Estoque",
 }
 
 
@@ -421,6 +467,23 @@ def telas_do_filtro(tela: str) -> list[str]:
     return [hoje, *(antes for antes in TELAS_RENOMEADAS if antes != hoje and tela_de_hoje(antes) == hoje)]
 
 
+# Frase que mudou (gravada antes → de hoje), M-966: a tela não cita o sistema de fora. Como nas
+# telas, o banco fica como está e a troca é na leitura (lista, detalhe, filtro, busca e Excel).
+FRASES_RENOMEADAS: dict[str, str] = {
+    "mandou puxar o estoque do Bling": "mandou puxar o estoque (Sincronizações)",
+    "mandou puxar os custos do Bling": "mandou puxar os custos (Vendas)",
+    "corrigiu estoque no Bling": "corrigiu o estoque",
+    "escreveu nas observações do pedido no Bling": "escreveu nas observações do pedido",
+    "disparou o Atualizar da tela Produtos (produtos novos do Bling e anúncios)": (
+        "disparou o Atualizar da tela Produtos (produtos novos e anúncios)"
+    ),
+}
+
+
+def frase_de_hoje(frase: str | None) -> str | None:
+    return FRASES_RENOMEADAS.get(frase, frase) if frase else frase
+
+
 # --- ações que não mudam o banco mas importam -------------------------------
 # (método, rota) → frase. Sem estas, o evento só fica se o banco mudou.
 ACOES: dict[tuple[str, str], str] = {
@@ -435,7 +498,7 @@ ACOES: dict[tuple[str, str], str] = {
     ("POST", "/api/pricing/push"): "enviou preço ao marketplace",
     ("POST", "/api/pricing/push-batch"): "enviou preços em lote ao marketplace",
     ("POST", "/api/pricing/push-report"): "mandou o resumo do envio de preços",
-    ("POST", "/api/pricing/jobs/sync-bling-costs"): "mandou puxar os custos do Bling",
+    ("POST", "/api/pricing/jobs/sync-bling-costs"): "mandou puxar os custos (Vendas)",
     ("POST", "/api/jobs/auto-link"): "disparou o vínculo automático de anúncios",
     (
         "POST",
@@ -452,7 +515,7 @@ ACOES: dict[tuple[str, str], str] = {
     ("POST", "/api/jobs/auto-import-link"): "disparou a importação automática de vínculos",
     ("POST", "/api/jobs/sync-all"): "disparou a sincronização geral de estoque",
     ("POST", "/api/jobs/backfill-ml-stock"): "disparou o reparo de estoque do Mercado Livre",
-    ("POST", "/api/jobs/refresh-bling-stock"): "mandou puxar o estoque do Bling",
+    ("POST", "/api/jobs/refresh-bling-stock"): "mandou puxar o estoque (Sincronizações)",
     ("POST", "/api/sync/product/{product_id}"): "sincronizou o estoque do produto nos marketplaces",
     ("POST", "/api/sync/reset-lock"): "destravou a sincronização",
     ("POST", "/api/anuncio/sync"): "vinculou e sincronizou um anúncio",
@@ -460,7 +523,7 @@ ACOES: dict[tuple[str, str], str] = {
     ("POST", "/api/marketing/metricas/atualizar"): "pediu a atualização das métricas",
     ("POST", "/api/nf/upload"): "subiu XML de nota fiscal no Mercado Livre",
     ("POST", "/api/nf/upload-multiple"): "subiu XMLs de nota fiscal no Mercado Livre",
-    ("POST", "/api/devolutions/stock-correction"): "corrigiu estoque no Bling",
+    ("POST", "/api/devolutions/stock-correction"): "corrigiu o estoque",
     ("POST", "/api/logistica/status/{status_id}/enviar-threema"): "enviou mensagem no Threema",
     # Envios do Threema sem rótulo até a tarefa 16 (C2): o botão da linha do
     # pedido, o Encaminhar ao jurídico e o teste do relatório da Denúncia. O
@@ -479,7 +542,7 @@ ACOES: dict[tuple[str, str], str] = {
     (
         "POST",
         "/api/logistica/{logistica_id}/mensagem-bling",
-    ): "escreveu nas observações do pedido no Bling",
+    ): "escreveu nas observações do pedido",
     ("POST", "/api/notas-fiscais/export-job"): "exportou notas fiscais",
     ("POST", "/api/ouvidoria/robos/{chave}/rodar"): "mandou rodar um robô",
     ("POST", "/api/informar/{contexto}/enviar"): "enviou relatório no Threema",
@@ -514,7 +577,7 @@ ACOES: dict[tuple[str, str], str] = {
     (
         "POST",
         "/api/produtos/atualizar",
-    ): "disparou o Atualizar da tela Produtos (produtos novos do Bling e anúncios)",
+    ): "disparou o Atualizar da tela Produtos (produtos novos e anúncios)",
     (
         "POST",
         "/api/produtos/organizar/aplicar",

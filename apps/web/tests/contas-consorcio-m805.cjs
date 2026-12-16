@@ -429,10 +429,10 @@ const esperar = async (n = 20) => {
     // O nome "Consórcio": na tela de Permissões (o mesmo de antes) e no Histórico (também o endereço novo).
     assert.match(ler('../composables/useCan.ts'), /financeiro_consorcio: 'Consórcio',/)
     const nomes = ler('../../api/app/historico/nomes.py')
-    assert.match(nomes, /"\/financeiro\/contas\/consorcio": "Consórcio",/)
-    assert.match(nomes, /"\/financeiro\/consorcio": "Consórcio",/)
-    assert.match(nomes, /"\/api\/financeiro\/consorcio": "Consórcio",/)
-    // O prefixo mais comprido ganha: a aba é "Consórcio", não "Financeiro › Contas" (o teste da API
+    assert.match(nomes, /"\/financeiro\/contas\/consorcio": "Financeiro › Contas › Consórcio",/)
+    assert.match(nomes, /"\/financeiro\/consorcio": "Financeiro › Contas › Consórcio",/)
+    assert.match(nomes, /"\/api\/financeiro\/consorcio": "Financeiro › Contas › Consórcio",/)
+    // O prefixo mais comprido ganha: a aba é a Consórcio, não a "Financeiro › Contas" (o teste da API
     // confere o evento gravado).
     assert.match(nomes, /def _por_prefixo[\s\S]*?len\(prefixo\) > len\(melhor\[0\]\)/)
     console.log('PASS nomes: "Consórcio" nas Permissões e no Histórico')

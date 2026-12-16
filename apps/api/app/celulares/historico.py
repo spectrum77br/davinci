@@ -1,4 +1,4 @@
-"""O que a tela Celulares deixa no Histórico (Sistema › Histórico).
+"""O que a tela Celulares deixa no Histórico (Cadastros › Usuários › Histórico).
 
 O middleware do Histórico só grava pedido HTTP que deu certo ou mudou o banco;
 o WebSocket nem passa por ele, e "abrir" não muda o banco. Por isso cada
@@ -35,7 +35,7 @@ from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
-TELA = "Admin › Celulares"
+TELA = "Celulares"  # o mesmo nome de historico/nomes.py
 PAGINA = "/celulares"
 _SP = ZoneInfo("America/Sao_Paulo")
 
