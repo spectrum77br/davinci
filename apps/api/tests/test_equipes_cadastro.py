@@ -165,7 +165,7 @@ async def test_a_tabela_traz_contas_ativas_e_pessoas(client, db, make_user, auth
         {"conta": "conta 2", "plataforma": "ML"},
         {"conta": "conta 10", "plataforma": "Shopee"},
     ]
-    assert dois["usuarios"] == ["Ágata Falsa", "sem-nome@example.com", "Zeca Falso"]
+    assert dois["usuarios"] == ["Ágata Falsa", "Zeca Falso", "—"]
 
 
 # ----------------------------------------------------------- incluir e renomear

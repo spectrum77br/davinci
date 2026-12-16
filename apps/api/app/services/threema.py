@@ -27,6 +27,7 @@ import structlog
 
 from app.config import get_settings
 from app.services import threema_registro
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -261,7 +262,7 @@ async def diretorio(session) -> list[dict[str, str]]:
         # parse_recipients normaliza (maiúsculas, separadores) — aceita o
         # campo como for digitado.
         for rid in parse_recipients(u.threema):
-            por_id.setdefault(rid, u.name or u.email)
+            por_id.setdefault(rid, nome_do_usuario(u))
     s = get_settings()
     avulsos = await contatos(session)
     env = parse_recipient_directory(s.threema_recipient_names, s.threema_recipients)

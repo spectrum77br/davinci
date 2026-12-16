@@ -22,6 +22,7 @@ from app.models.enums import AlertSeverity, AlertType
 from app.schemas.tarefas import TarefaCreate, TarefaOut, TarefaPatch
 from app.services.alerts import emit_alert
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.quem_fez import nome_do_usuario, nome_ou_traco
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/tarefas", tags=["tarefas"])
@@ -35,8 +36,7 @@ def _to_out(t: Tarefa, responsavel: User | None) -> TarefaOut:
     return TarefaOut(
         id=t.id,
         responsavel_id=t.responsavel_id,
-        responsavel_name=responsavel.name if responsavel else None,
-        responsavel_email=responsavel.email if responsavel else None,
+        responsavel_name=nome_do_usuario(responsavel) if responsavel else None,
         data_inicio=t.data_inicio,
         data_conclusao=t.data_conclusao,
         tarefa=t.tarefa,
@@ -132,7 +132,7 @@ async def create_tarefa(
             message=t.tarefa,
             payload={
                 "tarefa_id": str(t.id),
-                "atribuida_por": admin.name or admin.email,
+                "atribuida_por": nome_do_usuario(admin),
                 "data_inicio": t.data_inicio.isoformat() if t.data_inicio else None,
             },
         )
@@ -212,7 +212,7 @@ async def patch_tarefa(
             message=t.tarefa,
             payload={
                 "tarefa_id": str(t.id),
-                "atribuida_por": user.name or user.email,
+                "atribuida_por": nome_do_usuario(user),
                 "data_inicio": t.data_inicio.isoformat() if t.data_inicio else None,
             },
         )
@@ -270,14 +270,14 @@ async def _nomes_tarefas(session: AsyncSession, ids: list[str]) -> dict[str, str
     resp = aliased(User)
     linhas = (
         await session.execute(
-            select(Tarefa.id, Tarefa.tarefa, resp.name, resp.email)
+            select(Tarefa.id, Tarefa.tarefa, resp.name)
             .outerjoin(resp, resp.id == Tarefa.responsavel_id)
             .where(Tarefa.id.in_(uuids))
         )
     ).all()
     return {
-        str(tid): f"{_resumo_tarefa(texto)} · {nome or email or '—'}"
-        for (tid, texto, nome, email) in linhas
+        str(tid): f"{_resumo_tarefa(texto)} · {nome_ou_traco(nome)}"
+        for (tid, texto, nome) in linhas
     }
 
 

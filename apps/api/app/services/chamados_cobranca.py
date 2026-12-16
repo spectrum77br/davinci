@@ -50,6 +50,7 @@ from app.services import chamados as chamados_svc
 from app.services import reembolsos as reembolsos_svc
 from app.services import sku_tag_envio
 from app.services.importacao_estoque import codigo_sem_tag
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -581,7 +582,7 @@ async def _quem_gravou(session: AsyncSession, pecas: list[Devolution]) -> str | 
         salvas, key=lambda d: getattr(d, "peca_salva_em", None) or datetime.min.replace(tzinfo=UTC)
     )
     user = await session.get(User, ultima.peca_salva_por)
-    return (user.name or user.email) if user is not None else None
+    return nome_do_usuario(user) if user is not None else None
 
 
 async def _abrir(

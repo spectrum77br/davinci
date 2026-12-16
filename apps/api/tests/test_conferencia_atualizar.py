@@ -158,7 +158,7 @@ async def test_cada_plataforma_poe_so_a_sua_rodada(
         "execucao_id": str(ex.id),
         "mensagem": mensagem,
     }
-    assert (ex.plataforma, ex.status, ex.criado_por) == (plataforma, "coletando", editor.email)
+    assert (ex.plataforma, ex.status, ex.criado_por) == (plataforma, "coletando", "—")
     assert [c.nome for c in await coletas_de(db, ex.id)] == nomes
     # Os prazos do "Gerar agora": 17:30 não começa loja, 18:00 expira.
     assert ex.corte == datetime(2026, 12, 4, 17, 30, tzinfo=SP)

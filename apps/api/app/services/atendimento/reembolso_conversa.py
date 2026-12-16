@@ -62,6 +62,7 @@ from app.services import reembolso_cliente as regras
 from app.services.atendimento import acesso, etiqueta_fatos, painel, reclamacoes
 from app.services.atendimento.enriquecer import CHAVE_CARIMBOS, CHAVE_PEDIDO
 from app.services.bling_situacoes import SITUACAO_CANCELADO
+from app.services.quem_fez import nome_ou_traco
 from app.services.reembolso_sync import sync_reembolso_for_pedido
 
 logger = structlog.get_logger()
@@ -443,9 +444,9 @@ async def _nomes(session: AsyncSession, ids: set[UUID | None]) -> dict[UUID, str
     if not ids:
         return {}
     return {
-        uid: regras.texto_limpo(nome) or regras.texto_limpo(email)
-        for uid, nome, email in (
-            await session.execute(select(User.id, User.name, User.email).where(User.id.in_(ids)))
+        uid: nome_ou_traco(nome)
+        for uid, nome in (
+            await session.execute(select(User.id, User.name).where(User.id.in_(ids)))
         ).all()
     }
 

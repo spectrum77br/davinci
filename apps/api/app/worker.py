@@ -69,6 +69,7 @@ from app.services.bling_orders import run_ingest_bling_order
 from app.services.bling_product_create import run_auto_create_product_from_bling
 from app.services.bling_situacoes_sync import sync_situacoes_bling
 from app.services.chamados import run_replica_automatica as run_chamados_replica_automatica
+from app.services.comissao_pendencias import fotografar as fotografar_pendencias
 from app.services.email import get_email_sender, render_otp_html
 from app.services.import_lote_bling_stock import push_lote_stock_to_bling_job
 from app.services.import_product_bling_create import sync_import_product_to_bling_job
@@ -2936,6 +2937,15 @@ async def valuation_estoque_snapshot(ctx: dict) -> None:
     async with session_scope() as s:
         summary = await run_valuation_estoque_snapshot(s)
     logger.info("valuation_estoque_snapshot_done", **summary)
+
+
+async def comissao_pendencias_diaria(ctx: dict) -> None:
+    """M-955 (15/12/2026): diário, 23:40 de Brasília — guarda quantos cartões vermelhos as contas
+    de cada equipe têm na tela Vendas (`comissao_pendencias`). A subaba Comissão do Faturamento
+    mostra, no mês fechado, a última contagem do mês. Só lê o banco."""
+    async with session_scope() as s:
+        summary = await fotografar_pendencias(s)
+    logger.info("comissao_pendencias_done", **summary)
 
 
 async def valuation_estoque_catchup(ctx: dict) -> None:
@@ -6679,6 +6689,7 @@ class WorkerSettings:
         kit_components_sync,
         valuation_estoque_snapshot,
         valuation_estoque_catchup,
+        comissao_pendencias_diaria,
         logistica_ml_ingest,
         logistica_marketplaces_ingest,
         # Escopo normal (pendentes do painel) termina em minutos, mas se a fila
@@ -6829,6 +6840,9 @@ class WorkerSettings:
         # linha e já passou das 08:00 BRT. Sem isso, um deploy na janela das
         # 08:00 deixava o dia sem Estoque (02/09, 11/09, 14/09).
         cron(valuation_estoque_catchup, minute=20, run_at_startup=True),
+        # M-955: diário 02:40 UTC = 23:40 BRT, para a última contagem do mês ser a do fim do último
+        # dia. Um deploy nessa hora pula o dia; a Comissão usa a última que houver.
+        cron(comissao_pendencias_diaria, hour=2, minute=40, run_at_startup=False),
         # Toda hora (:00) — era 1x/dia às 07:00 BRT; pedido do usuário 25/08.
         # Importa os novos pedidos ML pra Logística, realinha status, limpa os
         # finalizados e enriquece o status do Meli (só linhas ainda vazias).

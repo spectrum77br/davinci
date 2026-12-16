@@ -303,6 +303,11 @@ from app.models.nf import (
     NfNota,
 )
 from app.models.configuracao_segura import ConfiguracaoSegura
+from app.models.comissao import (  # M-955
+    ComissaoPagamento,
+    ComissaoPagamentoPedido,
+    ComissaoPendencias,
+)
 from app.models.conferencia_pagamento import ConferenciaPagamento  # M-870
 from app.models.melhor_envio import MelhorEnvioEnvio, MelhorEnvioRemetente
 from app.models.conciliacao import (
@@ -670,6 +675,9 @@ __all__ = [
     "CentroCusto",
     "CodigoPlataforma",
     "Plataforma",
+    "ComissaoPagamento",
+    "ComissaoPagamentoPedido",
+    "ComissaoPendencias",
     "Equipe",
     "PedidoAjusteLocal",
     "PedidoAlteracao",

@@ -60,7 +60,13 @@ const fimTarefas = tpl.indexOf('</div>', iTarefas) + '</div>'.length
 const internas = botoes(tpl.slice(iTarefas, fimTarefas))
 // M-823 (Eduardo 12/12/2026): + a sub-aba Chamados do Gerente (só o administrador).
 assert.deepEqual(internas.map((b) => b.corpo), ['Tarefas', 'Resumo', 'Chamados'])
-for (const b of [...b1, ...b2, ...internas]) {
+// M-956 (15/12/2026): a fileira do Faturamento (Comissão | Faturamento, A–Z), no mesmo padrão.
+const iFaturamento = tpl.indexOf('data-subabas-faturamento', fimTarefas)
+const fimFaturamento = tpl.indexOf('</div>', iFaturamento) + '</div>'.length
+assert.match(tpl.slice(fimTarefas, fimFaturamento), /^\s*<div v-else-if="verComissao" class="abas-padrao" data-subabas-faturamento>/)
+const doFaturamento = botoes(tpl.slice(iFaturamento, fimFaturamento))
+assert.deepEqual(doFaturamento.map((b) => b.corpo), ['Comissão', 'Faturamento'])
+for (const b of [...b1, ...b2, ...internas, ...doFaturamento]) {
   assert.match(b.attrs, /class="aba-padrao"/, 'abas no padrão do tema')
   assert.doesNotMatch(b.attrs, /\btitle=|:title=|aria-label|aria-description/, 'sem dica nem texto de leitor de tela')
   assert.doesNotMatch(b.corpo, /</, 'nenhum elemento dentro da aba (nem símbolo, nem contagem)')
@@ -87,7 +93,7 @@ assert.match(internas[2].attrs, /v-if="verChamados"[\s\S]*data-subaba-chamados/)
 assert.match(fileira2, /<button\s+v-for="t in abasVisiveis"/)
 assert.match(b2[0].attrs, /:class="tab === t\.key \? 'aba-ativa' : ''"\s*@click="setTab\(t\.key\)"/)
 // Logo depois da 2ª fileira vêm as seções (nada novo no meio).
-assert.match(tpl.slice(fimTarefas), /^\s*<section v-if="tab === 'contas'" class="space-y-3">/)
+assert.match(tpl.slice(fimFaturamento), /^\s*<section v-if="tab === 'contas'" class="space-y-3">/)
 
 // ------------------------------------------------------------------ medidas (janela larga, 2133)
 const css = ler('assets/css/globals.css')

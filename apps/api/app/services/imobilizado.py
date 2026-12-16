@@ -7,10 +7,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Imobilizado, ImobilizadoHistorico, User, UserStatus
+from app.services.quem_fez import nome_do_usuario
 
 
 def nome_pessoa(u: User | None) -> str:
-    return (u.name or u.email) if u else "—"
+    return nome_do_usuario(u)
 
 
 def pessoa_ativa(u: User | None) -> bool:

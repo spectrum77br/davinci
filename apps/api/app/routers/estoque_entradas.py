@@ -31,6 +31,7 @@ from app.db import get_session
 from app.deps.auth import require_admin
 from app.models import EstoqueEntrada, User
 from app.services import estoque_entrada as svc
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -138,7 +139,7 @@ async def incluir(
             client,
             idem_key=chave,
             user_id=user.id,
-            user_nome=user.name or user.email,
+            user_nome=nome_do_usuario(user),
             sku=body.sku,
             quantidade=body.quantidade,
             observacao=body.observacao,

@@ -62,6 +62,11 @@ for (const tab of ['tabela', 'contas', 'produtos']) {
   assert.equal(ir(tab, fat), '/pricing/faturamento', 'only Faturamento → straight to it')
 }
 assert.equal(ir('faturamento', fat), undefined)
+// M-956 (15/12/2026): /pricing/comissao (a outra subaba do Faturamento) com a regra do Faturamento.
+assert.equal(ir('comissao', {}, 'admin'), undefined, 'admin opens /pricing/comissao')
+assert.equal(ir('comissao', fat), undefined, 'quem tem o Faturamento entra (e, sem ser administrador, vê o Faturamento)')
+assert.equal(ir('comissao', ambos), undefined)
+assert.equal(ir('comissao', precos), '/pricing/tabela', 'sem o Faturamento: a 1ª aba que vê')
 // A Conferência (`marketing`): quem só tem ela cai nela de qualquer aba e não abre mais nada;
 // quem não tem e abre o link dela cai no que pode ver. Tarefas e Resumo seguem da Tabela de Preços.
 const conf = { marketing: { view: true } }
@@ -112,15 +117,18 @@ assert.match(botao, /v-if="a\.faturamento"/)
 assert.match(botao, />\s*Faturamento\s*$/, 'just the name, no count')
 assert.doesNotMatch(botao, /<Coins|<component|\d/, 'no icon, no number')
 // M-237 (02/12/2026): abas do tema (.aba-padrao; a escolhida, .aba-ativa).
-assert.match(botao, /class="aba-padrao"\s*:class="tab === 'faturamento' \? 'aba-ativa' : ''"/, 'same tab style as the departments')
-assert.match(setup, /const abaDeCima = computed\(\(\) => naAreaTarefas\.value \|\| tab\.value === 'faturamento'\)/)
+// M-956 (15/12/2026): acesa também na subaba Comissão; o clique de lá volta para a subaba Faturamento.
+assert.match(botao, /class="aba-padrao"\s*:class="naAreaFaturamento \? 'aba-ativa' : ''"/, 'same tab style as the departments')
+assert.match(botao, /@click="tab !== 'faturamento' && setTab\('faturamento'\)"/)
+assert.match(setup, /const naAreaFaturamento = computed\(\(\) => tab\.value === 'faturamento' \|\| tab\.value === 'comissao'\)/)
+assert.match(setup, /const abaDeCima = computed\(\(\) => naAreaTarefas\.value \|\| naAreaFaturamento\.value\)/)
 assert.match(linha, /:class="!abaDeCima && department === a\.departamento/, 'no department lit while Faturamento (or Tarefas/Resumo) is open')
 assert.match(setup, /if \(podePrecos\.value \|\| podeConferencia\.value\) \{\s*for \(const d of DEPARTMENTS\.value\)/, 'departments are for whoever sees the Tabela de Preços (or only the Conferência)')
 assert.match(setup, /if \(podeFaturamento\.value\) abas\.push\(\{ chave: 'faturamento'/)
 // O Faturamento continua sem as sub-abas dos departamentos.
 assert.match(tpl, /<!-- ============================================ Sub-tabs -->[\s\S]*?<div v-if="!abaDeCima" class="abas-padrao">/)
-assert.match(tpl, /<\/section>\s*(<!--[\s\S]*?-->\s*)*<FaturamentoPainel v-else-if="tab === 'faturamento'" embutido \/>/,
-  'Faturamento panel closes the v-if chain of the sections')
+assert.match(tpl, /<\/section>\s*(<!--[\s\S]*?-->\s*)*<FaturamentoPainel v-else-if="tab === 'faturamento'" embutido \/>\s*(<!--[\s\S]*?-->\s*)*<ComissaoPainel v-else-if="tab === 'comissao'" \/>\s*<\/div>\s*$/,
+  'Faturamento and Comissão (M-956) close the v-if chain of the sections')
 // Escolher um departamento com o Faturamento aberto volta para a Tabela (quem só vê a
 // Conferência, para ela: a 1ª sub-aba que a pessoa vê).
 assert.match(setup, /if \(abaDeCima\.value\) \{\s*const destino = abasVisiveis\.value\[0\]\?\.key \?\? 'tabela'\s*router\.push\(\{ path: `\/pricing\/\$\{destino\}`, query: \{ \.\.\.queryPara\(destino\), dept: v \} \}\)/)

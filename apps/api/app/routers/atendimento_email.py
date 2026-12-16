@@ -219,6 +219,7 @@ from app.services.mail_atendimento.constantes import (
     ROTULO_TIPO_CAIXA,
 )
 from app.services.mail_atendimento.suspeito import FRASES as FRASES_SUSPEITO
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -1137,7 +1138,7 @@ async def _vincular(
         alvo_final,
         externo_id=f"mail-vinculo:{message_id}:{int(agora.timestamp())}",
         autor=AUTOR_SISTEMA,
-        texto=f"E-mail vinculado ao pedido {pedido} por {user.name or user.email}.",
+        texto=f"E-mail vinculado ao pedido {pedido} por {_nome(user)}.",
         enviada_em=agora,
         payload={ponte.CHAVE: {"vinculado": True}},
     )
@@ -1159,7 +1160,7 @@ async def _vincular(
 
 
 def _nome(user: User) -> str:
-    return user.name or user.email
+    return nome_do_usuario(user)
 
 
 async def _registrar_pessoa(
@@ -3007,7 +3008,7 @@ async def listar_pastas(
         }
     quem = {p.categoria_por for p in linhas if p.categoria_por is not None}
     nomes_de_quem = {
-        u.id: (u.name or u.email)
+        u.id: nome_do_usuario(u)
         for u in (
             (await session.execute(select(User).where(User.id.in_(quem)))).scalars() if quem else []
         )

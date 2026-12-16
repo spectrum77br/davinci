@@ -478,7 +478,7 @@ async def test_encerrar_vence_e_manda_um_stop_so(spa, gente, db):
     assert spa.amb.ctl.comandos == ["start", "stop"]
     assert await _eventos(db, historico.FECHOU) == []
     (ev,) = await _eventos(db, historico.ENCERROU)
-    assert ev.ator_id == gente.confianca.id and f"sessão de {gente.dono.email}" in ev.itens_texto
+    assert ev.ator_id == gente.confianca.id and "sessão de —" in ev.itens_texto
     assert sp.SESSOES == {} and sessao.VIVAS == {}
 
 
@@ -496,7 +496,7 @@ async def test_pulso_aberta_de_novo_trava_trocada_e_sumida(spa, gente, db, monke
     assert (await sessao.ler_trava(cid))["sid"] == d2["sessao_id"]
     (ev,) = await _eventos(db, historico.FECHOU)
     assert ev.itens_texto.endswith(
-        f"aberta de novo em outra aba por {gente.dono.email} · via São Paulo"
+        "aberta de novo em outra aba por — · via São Paulo"
     )
 
     r = _entrar(d2, cid)

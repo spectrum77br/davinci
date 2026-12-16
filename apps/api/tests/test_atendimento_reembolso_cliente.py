@@ -673,7 +673,7 @@ async def test_acima_do_limite_aguarda_o_adm(client, db, auth_as, cenario, equip
     assert r.status_code == 200, r.text
     aprovado = r.json()["item"]
     assert aprovado["situacao"] == "em_aberto"
-    assert aprovado["aprovado_por"] == adm.email and aprovado["aprovado_em"]
+    assert aprovado["aprovado_por"] == "—" and aprovado["aprovado_em"]
     r = await client.post(f"{URL}/reembolsos/{item['id']}/aprovar")
     assert r.status_code == 409 and r.json()["detail"]["code"] == "ja_aprovado"
     # Aprovado, quem paga Finaliza na tela Reembolso — e aí a margem conta (como hoje).
@@ -681,7 +681,7 @@ async def test_acima_do_limite_aguarda_o_adm(client, db, auth_as, cenario, equip
     r = await client.patch(f"/api/refunds/{item['id']}", json={"conferido": True})
     assert r.status_code == 200, r.text
     assert r.json()["situacao"] == "finalizado"
-    assert r.json()["aprovado_por_nome"] == adm.email
+    assert r.json()["aprovado_por_nome"] == "—"
     assert await _reembolso_no_bling(db) == -60.0
     bloco = (await client.get(_url(cenario["conversa"]))).json()
     assert bloco["itens"][0]["situacao"] == "finalizado"
@@ -728,7 +728,7 @@ async def test_adm_que_lanca_ja_aprova(client, db, auth_as, cenario, adm):
     assert r.status_code == 201, r.text
     item = r.json()["item"]
     assert item["situacao"] == "em_aberto"
-    assert item["aprovado_por"] == adm.email and item["aprovado_em"]
+    assert item["aprovado_por"] == "—" and item["aprovado_em"]
     (row,) = await _refunds(db)
     assert row.requer_aprovacao is True and row.aprovado_por == adm.id
     r = await client.post(f"{URL}/reembolsos/{item['id']}/aprovar")
@@ -1052,7 +1052,7 @@ async def test_patch_da_tela_reembolso_refaz_o_limite_do_adm(
     await _aprovar(client, auth_as, adm, item["id"])
     auth_as(equipe)
     r = await client.patch(url, json=_corpo_da_tela(-500.0, observacao="conferido"))
-    assert r.json()["situacao"] == "em_aberto" and r.json()["aprovado_por_nome"] == adm.email
+    assert r.json()["situacao"] == "em_aberto" and r.json()["aprovado_por_nome"] == "—"
     r = await client.patch(url, json=_corpo_da_tela(-1500.0))
     assert r.status_code == 200, r.text
     assert r.json()["situacao"] == "aguardando_adm"
@@ -1154,7 +1154,7 @@ async def test_tela_antiga_cliente_segue_o_limite_do_adm(client, db, auth_as, ce
     assert r.status_code == 201, r.text
     assert r.json()["situacao"] == "em_aberto" and r.json()["requer_aprovacao"] is True
     assert r.json()["aprovado_por"] == str(adm.id) and r.json()["aprovado_em"]
-    assert r.json()["aprovado_por_nome"] == adm.email
+    assert r.json()["aprovado_por_nome"] == "—"
     r = await client.patch(f"/api/refunds/{r.json()['id']}", json={"conferido": True})
     assert r.status_code == 200 and r.json()["situacao"] == "finalizado"
 

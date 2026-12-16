@@ -31,6 +31,7 @@ import structlog
 import app.db as _db
 from app.historico.mascara import limpar_texto
 from app.historico.sistema import NOME_SISTEMA
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -129,7 +130,7 @@ async def registrar(
                 HistoricoEvento(
                     req_id=uuid4(),
                     ator_id=getattr(user, "id", None),
-                    ator_nome=getattr(user, "name", None) or getattr(user, "email", None),
+                    ator_nome=nome_do_usuario(user) if user is not None else None,
                     via=via,
                     metodo=metodo,
                     rota=rota,

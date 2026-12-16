@@ -144,6 +144,7 @@ from app.services.prioridade_estoque_movimentos import (
     _pedido_saiu,
     pecas_que_mudam,
 )
+from app.services.quem_fez import nome_do_usuario
 from app.services.verificar_margem import patch_status_for_pedido
 
 logger = structlog.get_logger()
@@ -352,7 +353,7 @@ def _agora() -> datetime:
 def _nome(user: User | None) -> str:
     if user is None:
         return NOME_ROBO
-    return (user.name or "").strip() or (user.email or "").strip() or str(user.id)
+    return nome_do_usuario(user)
 
 
 def _dec(valor: Any, casas: str = "0.01") -> Decimal | None:

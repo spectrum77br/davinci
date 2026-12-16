@@ -32,7 +32,7 @@ exatamente o mesmo resultado.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -189,9 +189,62 @@ def classify_sku_tag(sku: str | None, do_centro: Mapping[str, str] | None = None
     return None
 
 
+# ── A cerca do estoque (M-949, 15/12/2026) ───────────────────────────────
+# `users.stock_tags` guarda as tags de ENVIO da pessoa (Cadastros › Estoque › Tag de envio: cd, ci,
+# dv, pi, ra, sp, sem o ponto). A tag do CÓDIGO continua a do `classify_sku_tag`, que não muda: só a
+# cerca (quem vê o quê) traduz uma na outra, e só por estas três funções.
+
+# A tag de envio que abre mais do que ela mesma. O espelho no navegador: `ERP_TAGS_DA_PESSOA`
+# (erp_local/static/nivel.js) e `TAGS_DO_CODIGO` (web/lib/tagsDeEnvio.ts); mudou aqui, muda lá.
+TAGS_DO_CODIGO: dict[str, tuple[str, ...]] = {
+    "cd": ("cd", "mala", "eletro"),
+    "dv": ("dv", "us"),
+}
+
+# O que o filtro de tag do Controle de Estoque (`?tag=`) aceita: as do código e a `.dv` da cerca.
+TAGS_DO_FILTRO = VALID_TAGS | {"dv"}
+
+
+def tags_da_pessoa(stock_tags: Iterable[object] | None) -> list[str]:
+    """As tags de código que as tags de envio da pessoa abrem; vazio = ela não vê o estoque.
+    É a única leitura de `users.stock_tags` para decidir acesso."""
+    out: dict[str, None] = {}
+    for t in stock_tags or ():
+        tag = t.strip().lower() if isinstance(t, str) else ""
+        if tag:
+            out.update(dict.fromkeys(TAGS_DO_CODIGO.get(tag, (tag,))))
+    return list(out)
+
+
+def tags_da_cerca(sku: str | None, do_centro: Mapping[str, str] | None = None) -> set[str]:
+    """As tags que deixam ver este código: a do `classify_sku_tag` e, somada a ela, a do fim do
+    código que ele não conhece (`.dv` e a tag de envio que entrar no cadastro). Assim a mala
+    `b0xx.dv` continua mala e passa a ser também dv: ninguém perde."""
+    tags = {classify_sku_tag(sku, do_centro)}
+    for p in (sku or "").lower().split("+"):
+        _, ponto, fim = p.strip().rpartition(".")
+        if ponto and fim and fim not in VALID_TAGS:
+            tags.add(fim)
+    return {t for t in tags if t}
+
+
+def tag_para_mostrar(sku: str | None, do_centro: Mapping[str, str] | None = None) -> str | None:
+    """A tag do código na lista de quem passou pela cerca: a de sempre ou, sem ela, a do fim
+    (`.dv`)."""
+    return classify_sku_tag(sku, do_centro) or min(tags_da_cerca(sku, do_centro), default=None)
+
+
+def na_cerca(
+    sku: str | None, tags: Collection[str], do_centro: Mapping[str, str] | None = None
+) -> bool:
+    """O código está dentro das tags de código (`tags_da_pessoa`, ou as do filtro)?"""
+    return not tags_da_cerca(sku, do_centro).isdisjoint(tags)
+
+
 def sql_clause_for_tag(column, tag: str):
     """Expressão booleana SQLAlchemy que casa SKUs cuja tag de operador é
-    `tag`. Espelha `classify_sku_tag()`. Como sufixo vence sobre prefixo,
+    `tag`. Espelha `classify_sku_tag()` e, no fim de código que ele não
+    conhece (`.dv`), o `tags_da_cerca()`. Como sufixo vence sobre prefixo,
     fake/mala/eletro excluem qualquer SKU que carregue um sufixo regional.
 
     Sufixos casam case-sensitive via ILIKE; os prefixos mala/eletro usam o
@@ -265,6 +318,9 @@ def sql_clause_for_tag(column, tag: str):
             z_eletro,
         )
         return _apply_sku_overrides(base, column, "eletro")
+    if tag not in VALID_TAGS:
+        # `.dv` e a tag de envio nova: só o fim do código, somado às outras tags (tags_da_cerca).
+        return func.lower(column).endswith(f".{tag}", autoescape=True)
     # insumos — sem padrão de SKU ainda. Não tem override que aponte
     # pra cá, então não precisa de _apply_sku_overrides.
     return literal(False)

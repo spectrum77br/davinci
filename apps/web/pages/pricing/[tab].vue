@@ -52,7 +52,9 @@ definePageMeta({
       const outra = tem('tabela_precos') ? 'tabela' : tem('faturamento') ? 'faturamento' : 'conferencia'
       const tab = to.params.tab
       if (tab === 'conferencia') return tem('marketing') ? undefined : ir(outra)
-      if (tab === 'faturamento') return tem('faturamento') ? undefined : ir(outra)
+      // M-956 (15/12/2026): a Comissão é a outra subaba do Faturamento, com a mesma regra daqui (ela é só do
+      // administrador: quem não é, e tem o Faturamento, vê o Faturamento — o `tab`, abaixo).
+      if (tab === 'faturamento' || tab === 'comissao') return tem('faturamento') ? undefined : ir(outra)
       if (!tem('tabela_precos')) return ir(outra)
     },
   ],
@@ -80,7 +82,8 @@ definePageMeta({
 // M-914 (15/12/2026): a Conferência passa a se chamar "Ads". Só o nome: a key, o endereço
 // /pricing/conferencia (o link do aviso do Threema) e a permissão `marketing` ficam.
 // M-823 (Eduardo 12/12/2026): + a sub-aba Chamados do Gerente (/pricing/chamados).
-type Tab = 'tabela' | 'contas' | 'conferencia' | 'tarefas' | 'resumo' | 'chamados' | 'faturamento'
+// M-956 (Prévia 168, 15/12/2026): + a Comissão (/pricing/comissao), subaba do Faturamento.
+type Tab = 'tabela' | 'contas' | 'conferencia' | 'tarefas' | 'resumo' | 'chamados' | 'faturamento' | 'comissao'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'tabela', label: 'Vendas' },
@@ -99,6 +102,8 @@ const verTarefas = computed(() => podePrecos.value && podeVerTarefas(auth.user, 
 const verResumo = computed(() => podePrecos.value && podeVerResumo(auth.user, 'vendas'))
 // A sub-aba Chamados: os chamados de origem Margem e Vendas (lib/gerentes.ts, ORIGENS_DO_GERENTE).
 const verChamados = computed(() => (verTarefas.value || verResumo.value) && temChamados('vendas'))
+// M-956: a Comissão é só do administrador (o servidor dá 403 aos outros).
+const verComissao = computed(() => podeFaturamento.value && auth.user?.role === 'admin')
 // A Conferência continua na permissão dela (`marketing`, a mesma da API): quem
 // via em Marketing › Conferência vê aqui, e quem vê a Tabela de Preços sem ela
 // não ganha a aba.
@@ -112,6 +117,8 @@ const { api } = useApi()
 const tab = computed<Tab>(() => {
   const t = route.params.tab as string
   if (t === 'faturamento') return 'faturamento'
+  // Quem não é administrador e abre o link da Comissão vê o Faturamento.
+  if (t === 'comissao') return verComissao.value ? 'comissao' : 'faturamento'
   // /pricing/tarefas sem a permissão cai na Tabela, como uma aba que não existe.
   if (t === 'tarefas' && verTarefas.value) return 'tarefas'
   if (t === 'resumo' && verResumo.value) return 'resumo'
@@ -120,7 +127,8 @@ const tab = computed<Tab>(() => {
   return (abasVisiveis.value.find((x) => x.key === t)?.key ?? abasVisiveis.value[0]?.key ?? 'tabela') as Tab
 })
 const naAreaTarefas = computed(() => tab.value === 'tarefas' || tab.value === 'resumo' || tab.value === 'chamados')
-const abaDeCima = computed(() => naAreaTarefas.value || tab.value === 'faturamento')
+const naAreaFaturamento = computed(() => tab.value === 'faturamento' || tab.value === 'comissao')
+const abaDeCima = computed(() => naAreaTarefas.value || naAreaFaturamento.value)
 
 // O que só vale dentro da Conferência (o marketplace, o relatório aberto e a
 // conta dos Horários): sai do link junto com ela.
@@ -6596,7 +6604,7 @@ watch(department, async () => {
           v-if="a.faturamento"
           type="button"
           class="aba-padrao"
-          :class="tab === 'faturamento' ? 'aba-ativa' : ''"
+          :class="naAreaFaturamento ? 'aba-ativa' : ''"
           data-botao-faturamento
           @click="tab !== 'faturamento' && setTab('faturamento')"
         >
@@ -6662,6 +6670,28 @@ watch(department, async () => {
         @click="setTab('chamados')"
       >
         Chamados
+      </button>
+    </div>
+    <!-- M-956: as subabas do Faturamento, em A–Z. Sem a Comissão (quem não é administrador) a tela fica
+         como era, sem esta fileira. -->
+    <div v-else-if="verComissao" class="abas-padrao" data-subabas-faturamento>
+      <button
+        type="button"
+        class="aba-padrao"
+        :class="tab === 'comissao' ? 'aba-ativa' : ''"
+        data-subaba-comissao
+        @click="setTab('comissao')"
+      >
+        Comissão
+      </button>
+      <button
+        type="button"
+        class="aba-padrao"
+        :class="tab === 'faturamento' ? 'aba-ativa' : ''"
+        data-subaba-faturamento
+        @click="setTab('faturamento')"
+      >
+        Faturamento
       </button>
     </div>
 
@@ -9361,5 +9391,9 @@ watch(department, async () => {
     <!-- A tela de Faturamento de antes (/faturamento), com os mesmos filtros
          e a mesma tabela (13/11/2026). -->
     <FaturamentoPainel v-else-if="tab === 'faturamento'" embutido />
+
+    <!-- ============================================ COMISSÃO -->
+    <!-- M-956 (Prévia 168): a comissão de cada equipe no mês; só administrador. -->
+    <ComissaoPainel v-else-if="tab === 'comissao'" />
   </div>
 </template>

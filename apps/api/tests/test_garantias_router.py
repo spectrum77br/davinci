@@ -908,7 +908,7 @@ async def test_vincular_atendimento_copia_a_conversa(client, db, make_user, auth
     # (relógio da plataforma): 06/10 12:00 — a loja respondeu e o cliente
     # voltou no dia seguinte, sem pausa de mais de 7 dias.
     assert datetime.fromisoformat(a["data_atendimento"]) == datetime(2026, 10, 6, 12, tzinfo=UTC)
-    assert a["atendente"] == {"id": str(atendente.id), "nome": "ana@davinci-test.com"}
+    assert a["atendente"] == {"id": str(atendente.id), "nome": "—"}
     assert a["conversa_id"] == str(c.id)
     assert a["conversa_link"] == f"/atendimento?conversa={c.id}"
     assert a["conversa_plataforma"] == "shopee" and a["conversa_pedido"] == "251007ABCD1234"

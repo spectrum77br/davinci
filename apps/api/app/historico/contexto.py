@@ -97,8 +97,11 @@ async def identificar(session, user, via: str = "tela") -> None:
     a = ator_atual()
     if a is None or user is None:
         return
+    # Aqui dentro: o banco carrega este módulo antes dos modelos.
+    from app.services.quem_fez import nome_do_usuario
+
     a.user_id = user.id
-    a.nome = user.name or user.email
+    a.nome = nome_do_usuario(user)
     a.via = via
     if deve_marcar(a) and session.in_transaction():
         await session.execute(MARCAR_TRANSACAO, {"ator": str(a.user_id), "req": str(a.req_id)})

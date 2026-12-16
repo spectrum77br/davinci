@@ -36,6 +36,7 @@ from sqlalchemy.types import Text
 from app.models import ConferenciaPagamento, ConfiguracaoSegura, User
 from app.models.financeiro_contas import FinanceiroConta
 from app.services import tag_fornecedor
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger(__name__)
 
@@ -191,7 +192,7 @@ async def gravar_regra(
             else:
                 atual[tag] = v
         row.detalhe = {t: float(v) for t, v in sorted(atual.items())}
-        row.atualizado_por = user.name or user.email
+        row.atualizado_por = nome_do_usuario(user)
         await session.commit()
         return atual
 

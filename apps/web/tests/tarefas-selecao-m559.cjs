@@ -103,7 +103,7 @@ const PESSOAS = [
   { id: 'p-bia', email: 'bia@teste', name: 'Bia Teste' },
 ]
 const linhaTarefa = (id, o = {}) => ({
-  id, responsavel_id: 'p-ana', responsavel_name: 'Ana Teste', responsavel_email: 'ana@teste',
+  id, responsavel_id: 'p-ana', responsavel_name: 'Ana Teste',
   data_inicio: '2026-12-01', data_conclusao: null, tarefa: `tarefa de teste ${id}`, observacao: null,
   created_by: null, created_at: '2026-12-01T12:00:00Z', updated_at: '2026-12-01T12:00:00Z', ...o,
 })
@@ -117,7 +117,7 @@ function mundo({ user, n = 61, quebrar = [], rotaRecusa = null } = {}) {
     toasts: [],
     chamadas: [], // [método, url, corpo]
     lotes: [], // o corpo de cada POST da lixeira
-    tarefas: Array.from({ length: n }, (_, i) => linhaTarefa(`t${i + 1}`, i < 5 ? { responsavel_id: 'p-bia', responsavel_name: 'Bia Teste', responsavel_email: 'bia@teste' } : {})),
+    tarefas: Array.from({ length: n }, (_, i) => linhaTarefa(`t${i + 1}`, i < 5 ? { responsavel_id: 'p-bia', responsavel_name: 'Bia Teste' } : {})),
     quebrar: new Set(quebrar),
     rotaRecusa,
     novas: 0,
@@ -136,7 +136,7 @@ function mundo({ user, n = 61, quebrar = [], rotaRecusa = null } = {}) {
       if (!admin) throw recusa(403, { code: 'admin_only' })
       const p = PESSOAS.find((x) => x.id === opts.body.responsavel_id)
       const t = linhaTarefa(`nova-${++w.novas}`, {
-        responsavel_id: p.id, responsavel_name: p.name, responsavel_email: p.email,
+        responsavel_id: p.id, responsavel_name: p.name,
         data_inicio: opts.body.data_inicio, tarefa: opts.body.tarefa,
       })
       w.tarefas.unshift(t)

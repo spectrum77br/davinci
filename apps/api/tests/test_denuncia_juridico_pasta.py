@@ -132,7 +132,7 @@ async def test_montar_baixar_e_enviar_ao_advogado(client, editor, pasta_uploads)
     r = await client.post("/api/denuncia/casos/7/pasta")
     assert r.status_code == 200, r.text
     p = r.json()["pasta"]
-    assert (p["status"], p["pedido_por"], p["envio_status"]) == ("pedida", editor.email, None)
+    assert (p["status"], p["pedido_por"], p["envio_status"]) == ("pedida", "—", None)
     assert await _comandos(client, "juridico_montar") == [{
         "pasta_id": p["id"], "caso_id": 7, "codigo": "CASO-001", "anuncio_id": "A1", "selo_anatel": "sim"}]
     # montando: nem outra pasta, nem envio
@@ -174,7 +174,7 @@ async def test_montar_baixar_e_enviar_ao_advogado(client, editor, pasta_uploads)
                           json={"para": "ADV@escritorio.com.br", "cc": "sac@makisa.com.br"})
     assert r.status_code == 200, r.text
     p = r.json()["pasta"]
-    assert (p["envio_status"], p["envio_pedido_por"]) == ("pedido", editor.email)
+    assert (p["envio_status"], p["envio_pedido_por"]) == ("pedido", "—")
     assert p["envio_info"] == {"para": "ADV@escritorio.com.br", "cc": "sac@makisa.com.br", "teste": False}
     assert await _comandos(client, "juridico_enviar") == [{
         "pasta_id": p["id"], "caso_id": 7, "codigo": "CASO-001", "anuncio_id": "A1",

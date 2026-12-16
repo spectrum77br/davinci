@@ -23,6 +23,8 @@ PAGINAS: dict[str, str] = {
     "/pricing/concorrencia": "Vendas › Concorrência",
     # Faturamento virou botão da Tabela de Preços em 13/11/2026.
     "/pricing/faturamento": "Vendas › Faturamento",
+    # M-956 (15/12/2026): a Comissão é subaba do Faturamento.
+    "/pricing/comissao": "Vendas › Faturamento › Comissão",
     "/pricing": "Vendas",
     "/produtos": "Produtos",
     # Anúncios virou aba de Produtos em 13/11/2026 (/anuncios redireciona).
@@ -276,6 +278,7 @@ API: dict[str, str] = {
     "/api/pedido-servicos": "Cadastros › Pedidos › Serviços",
     # M-918 (15/12/2026): Cadastros › Venda › Equipe.
     "/api/equipes": "Cadastros › Venda › Equipe",
+    "/api/comissao": "Vendas › Faturamento › Comissão",
     # M-173/M-179/M-180 (29/11/2026): o que o Pedidos 2 lê e faz no DaVinci pelo número do
     # pedido (situações, frete, alterações e o "Alterar" do produto).
     # 02/12/2026: o menu passou a chamar a tela de "Pedidos" (era "Pedidos 2").
@@ -720,6 +723,11 @@ ACOES: dict[tuple[str, str], str] = {
     ("POST", "/api/equipes"): "cadastrou uma equipe de venda",
     ("PATCH", "/api/equipes/{equipe_id}"): "alterou uma equipe de venda",
     ("POST", "/api/equipes/excluir-varios"): "excluiu equipes de venda",
+    # M-955 (15/12/2026): o botão Financeiro da Comissão. As contas e a foto vêm do gatilho.
+    (
+        "POST",
+        "/api/comissao/financeiro/lancar",
+    ): "lançou a comissão das equipes no Financeiro (Vendas › Faturamento › Comissão)",
     # M-532 (06/12/2026): Cadastros › Origem fiscal.
     ("POST", "/api/origens-fiscais"): "cadastrou uma origem fiscal",
     ("PATCH", "/api/origens-fiscais/{codigo}"): "alterou uma origem fiscal",
@@ -919,6 +927,8 @@ TABELAS: dict[str, str] = {
     "pedido_servicos": "Serviço (Cadastros › Pedidos › Serviços)",
     # M-918 (15/12/2026, migration 0658): Cadastros › Venda › Equipe.
     "equipes": "Equipe (Cadastros › Venda › Equipe)",
+    # M-955 (15/12/2026, migration 0664): a comissão lançada de uma equipe no mês.
+    "comissao_pagamentos": "Comissão (Vendas › Faturamento)",
     "listings": "Anúncio",
     "listing_requests": "Solicitação de anúncio",
     "bling_orders": "Pedido",

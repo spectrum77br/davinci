@@ -32,6 +32,7 @@ from app.models.marketplace_financial import MarketplaceOrderFreightReconciliati
 from app.models.nf import NfNota
 from app.models.pricing import StoreInfo
 from app.services.pos_vendas import _FRACAO_EMBALAGEM_MAX, _FRACAO_PRODUTO_MIN
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -814,7 +815,7 @@ async def recalcular_todas(session: AsyncSession) -> dict[str, int]:
 
 
 def nome_pessoa(u: User | None) -> str:
-    return ((u.name or u.email) if u else None) or "—"
+    return nome_do_usuario(u)
 
 
 def registrar_log(

@@ -302,7 +302,7 @@ async def test_editor_so_admin_e_grava_a_loja_inteira(
     # Quem mais tem a loja aparece para a outra pessoa.
     outra = await make_user(role=UserRole.USER)
     d2 = (await client.get(f"{EDITOR}/{outra.id}/lojas-atendimento")).json()
-    assert d2["outros"][_i(cena.ml)] == [vendedor.name or vendedor.email]
+    assert d2["outros"][_i(cena.ml)] == ["—"]
 
     # E vale na hora: o vendedor vê o chat da Temu e não o da Shopee.
     auth_as(vendedor)

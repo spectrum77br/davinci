@@ -164,6 +164,7 @@ async def massa_em_andamento(
     """
     # Import local: app.models importa cedo demais p/ topo deste módulo.
     from app.models import BackgroundJob, BackgroundJobStatus, BackgroundJobType, User
+    from app.services.quem_fez import nome_ou_traco
 
     now = datetime.now(UTC)
     cutoff = now - _MASS_SYNC_ACTIVE_WINDOW
@@ -202,7 +203,7 @@ async def massa_em_andamento(
         filtros.append(BackgroundJob.created_by == user_id)
     row = (
         await session.execute(
-            select(BackgroundJob, User.name, User.email)
+            select(BackgroundJob, User.id, User.name)
             .outerjoin(User, User.id == BackgroundJob.created_by)
             .where(and_(*filtros))
             .order_by(BackgroundJob.created_at.desc())
@@ -211,7 +212,7 @@ async def massa_em_andamento(
     ).first()
     if row is None:
         return None
-    job, nome, email = row
+    job, quem, nome = row
     tipo = job.type.value
     gatilho = (job.payload or {}).get("trigger") or None
     desde = job.started_at or job.created_at
@@ -221,7 +222,7 @@ async def massa_em_andamento(
         "tipo": tipo,
         "status": job.status.value,
         "gatilho": gatilho,
-        "quem": nome or (email.split("@")[0] if email else None),
+        "quem": nome_ou_traco(nome) if quem else None,
         "desde": desde.isoformat() if desde else None,
         "rotulo": _rotulo_massa(tipo, gatilho),
     }

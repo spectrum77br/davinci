@@ -43,9 +43,9 @@ def liberado(user: User) -> bool:
 
 
 def _tem_tag(user: User) -> bool:
-    from app.services.sku_tags import VALID_TAGS
+    from app.services.sku_tags import tags_da_pessoa
 
-    return any(isinstance(t, str) and t.lower() in VALID_TAGS for t in (user.stock_tags or []))
+    return bool(tags_da_pessoa(user.stock_tags))
 
 
 # M-258 (dono, 02/12/2026: "Cada tag vai poder ver apenas a sua movimentação"): o segundo nível de

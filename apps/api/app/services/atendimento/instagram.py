@@ -64,6 +64,7 @@ from app.services.atendimento.constantes import (
     ORIGEM_HUMANO,
     ORIGEM_IA,
 )
+from app.services.quem_fez import nome_do_usuario
 
 PREFIXO_ID = "ig:"
 PLATAFORMA = "instagram"
@@ -128,9 +129,7 @@ def _utc(quando: datetime | None) -> datetime | None:
 
 
 def _nome(user: User | None) -> str | None:
-    if user is None:
-        return None
-    return (user.name or user.email or "").strip() or None
+    return nome_do_usuario(user) if user is not None else None
 
 
 def _ultimas():

@@ -36,6 +36,7 @@ from app.models import (
 )
 from app.services import chamados as chamados_svc
 from app.services import threema, threema_envios
+from app.services.quem_fez import nome_do_usuario
 from app.services.threema_catalogo import K
 
 logger = structlog.get_logger()
@@ -126,7 +127,7 @@ async def dados_dossie(session: AsyncSession, ch: Chamado) -> dict:
         "anexos_por_msg": por_msg,
         "devolucao": dev,
         "devolucao_anexos": dev_anexos,
-        "quem": (quem.name or quem.email) if quem else None,
+        "quem": nome_do_usuario(quem) if quem else None,
         "n_fotos": len(anexos) + len(dev_anexos),
     }
 
@@ -283,7 +284,7 @@ async def encaminhar(
     token = ch.juridico_token or novo_token()
     link = link_dossie(token)
     d = await dados_dossie(session, ch)
-    quem = user.name or user.email
+    quem = nome_do_usuario(user)
     texto = texto_threema(
         ch, link=link, n_msgs=len(d["mensagens"]), n_fotos=d["n_fotos"], quem=quem, obs=obs
     )

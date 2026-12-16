@@ -43,6 +43,7 @@ from app.models.acesso_grupo import DESCRICAO_MAX, NOME_MAX
 from app.services import acesso_colunas
 from app.services import acesso_grupos as svc
 from app.services.excluir_varios import LoteIn, id_inteiro, responder_lote
+from app.services.quem_fez import nome_do_usuario
 
 router = APIRouter(prefix="/api/acesso/grupos", tags=["acesso_grupos"])
 
@@ -119,7 +120,7 @@ def _saida(g: AcessoGrupo, pessoas: list[User]) -> dict:
         # Só o que foge do padrão: {tabela: {ocultas, sem_layout}} (services/acesso_colunas).
         "colunas": acesso_colunas.limpar(g.colunas, g.permissoes),
         "pessoas": [
-            {"id": str(p.id), "nome": p.name or p.email, "ativo": p.disabled_at is None}
+            {"id": str(p.id), "nome": nome_do_usuario(p), "ativo": p.disabled_at is None}
             for p in pessoas
         ],
     }

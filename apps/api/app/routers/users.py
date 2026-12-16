@@ -26,13 +26,14 @@ from app.schemas.users import (
     UserPatch,
     _normalize_marketing_teams,
     _normalize_sales_teams,
-    _normalize_stock_tags,
 )
 from app.security.password import hash_password
 from app.services import acesso_grupos, threema
 from app.services import imobilizado as imobilizado_svc
 from app.services.equipes import conferir_equipes
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
+from app.services.quem_fez import nome_do_usuario
+from app.services.sku_tag_envio import tags_de_envio
 
 _settings = get_settings()
 
@@ -73,6 +74,28 @@ def _recusar_equipe_em_admin(u: User, data: dict) -> None:
             422,
             detail={"code": "admin_sem_equipe", "mensagem": MSG_ADMIN_SEM_EQUIPE},
         )
+
+
+async def _tags_de_envio(
+    session: AsyncSession, pedidas: list[str] | None, ja_tem: list[str] | None = None
+) -> list[str] | None:
+    """As tags de envio da pessoa (M-949): sem o ponto, sem repetir, em A–Z; vazio = None. Valem as
+    do cadastro Tag de envio (a tag nova de lá entra sozinha) e as que a pessoa já tem. Outra
+    qualquer recusa tudo: nada é jogado fora calado."""
+    tags = sorted({t.strip().lower().lstrip(".") for t in pedidas or ()} - {""})
+    if tags:
+        validas = {t.lstrip(".") for t in await tags_de_envio(session)} | set(ja_tem or ())
+        fora = [t for t in tags if t not in validas]
+        if fora:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "tag_invalida",
+                    "message": "Não existe no cadastro Tag de envio: "
+                    + ", ".join(f".{t}" for t in fora),
+                },
+            )
+    return tags or None
 
 
 def _to_out(u: User, grupos: list[AcessoGrupo] | tuple[AcessoGrupo, ...] = ()) -> UserOut:
@@ -259,11 +282,11 @@ async def create_user(
         adspower=body.adspower,
         duoke=body.duoke,
         threema=_threema_normalizado(body.threema),
-        stock_tags=_normalize_stock_tags(body.stock_tags),
+        stock_tags=await _tags_de_envio(session, body.stock_tags),
         sales_teams=sales_teams,
         commercial_team=body.commercial_team,
         marketing_teams=_normalize_marketing_teams(body.marketing_teams),
-        video_trava_tags=_normalize_stock_tags(body.video_trava_tags),
+        video_trava_tags=await _tags_de_envio(session, body.video_trava_tags),
         role=UserRole.USER,
         status=UserStatus.PENDING,
         permissions=perms,
@@ -301,6 +324,12 @@ async def patch_user(
     )
     if "threema" in data:
         data["threema"] = _threema_normalizado(data["threema"])
+    if "stock_tags" in data:
+        data["stock_tags"] = await _tags_de_envio(session, data["stock_tags"], u.stock_tags)
+    if "video_trava_tags" in data:
+        data["video_trava_tags"] = await _tags_de_envio(
+            session, data["video_trava_tags"], u.video_trava_tags
+        )
 
     if "email" in data and data["email"]:
         new_email = data["email"].lower().strip()
@@ -346,11 +375,9 @@ async def patch_user(
         if field in data:
             setattr(u, field, data[field])
 
-    # stock_tags: list of slugs from the whitelist. Normalisation
-    # dedupes, lowercases, drops unknowns; empty list → null. Done in
-    # the schema helper so create + patch share the rule.
+    # stock_tags: as tags do cadastro Tag de envio (M-949); lista vazia → null.
     if "stock_tags" in data:
-        u.stock_tags = _normalize_stock_tags(data["stock_tags"])
+        u.stock_tags = data["stock_tags"]
 
     if "sales_teams" in data:
         u.sales_teams = data["sales_teams"]
@@ -364,9 +391,9 @@ async def patch_user(
         u.marketing_teams = _normalize_marketing_teams(data["marketing_teams"])
 
     # video_trava_tags (17/09): tags cujas solicitações de vídeo trancam a aba
-    # Pedidos deste usuário. Mesma whitelist/normalização das stock_tags.
+    # Pedidos deste usuário. A mesma regra das stock_tags.
     if "video_trava_tags" in data:
-        u.video_trava_tags = _normalize_stock_tags(data["video_trava_tags"])
+        u.video_trava_tags = data["video_trava_tags"]
 
     await session.commit()
     await session.refresh(u)
@@ -583,7 +610,7 @@ def _recusa_desabilitar(e: HTTPException) -> HTTPException:
 
 
 async def _nomes_dos_usuarios(session: AsyncSession, ids: list[str]) -> dict[str, str]:
-    """id → o nome (ou o e-mail), como o título da página da pessoa."""
+    """id → o nome (sem nome: "—"), como o título da página da pessoa."""
     uuids: list[UUID] = []
     for i in ids:
         try:
@@ -593,9 +620,9 @@ async def _nomes_dos_usuarios(session: AsyncSession, ids: list[str]) -> dict[str
     if not uuids:
         return {}
     linhas = (
-        await session.execute(select(User.id, User.name, User.email).where(User.id.in_(uuids)))
+        await session.execute(select(User.id, User.name).where(User.id.in_(uuids)))
     ).all()
-    return {str(x.id): (x.name or x.email) for x in linhas}
+    return {str(x.id): nome_do_usuario(x) for x in linhas}
 
 
 @router.post("/desabilitar-varios")

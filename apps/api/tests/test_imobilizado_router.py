@@ -40,7 +40,7 @@ async def test_cadastra_e_aparece_na_listagem(client, make_user, auth_as):
     assert item["numero"] == "IMB-000124"
     assert item["status"] == "ativo"
     assert item["valor"] == "6890.00"
-    assert item["responsavel"]["nome"] == "ana@davinci-test.com"
+    assert item["responsavel"]["nome"] == "—"
     assert item["criado_por"]["id"] == str(patrimonio.id)
 
     r = await client.get("/api/imobilizado")
@@ -111,6 +111,8 @@ async def test_numero_nao_muda_na_edicao(client, make_user, auth_as):
 
 async def test_edicao_grava_historico(client, make_user, auth_as, db):
     patrimonio, ana, bia = await _pessoas(make_user)
+    ana.name, bia.name = "Ana Inventada", "Bia Inventada"
+    await db.commit()
     auth_as(patrimonio)
     item = (await client.post("/api/imobilizado", json=_novo(ana))).json()
     url = f"/api/imobilizado/{item['id']}"
@@ -127,8 +129,8 @@ async def test_edicao_grava_historico(client, make_user, auth_as, db):
 
     hist = (await client.get(f"{url}/historico")).json()
     por_campo = {h["campo"]: h for h in hist}
-    assert por_campo["responsavel"]["valor_anterior"] == "ana@davinci-test.com"
-    assert por_campo["responsavel"]["valor_novo"] == "bia@davinci-test.com"
+    assert por_campo["responsavel"]["valor_anterior"] == "Ana Inventada"
+    assert por_campo["responsavel"]["valor_novo"] == "Bia Inventada"
     assert por_campo["responsavel"]["alterado_por"]["id"] == str(patrimonio.id)
     assert por_campo["responsavel"]["alterado_em"]
     assert (por_campo["valor"]["valor_anterior"], por_campo["valor"]["valor_novo"]) == (
@@ -261,12 +263,14 @@ async def test_editar_sem_permissao_de_baixa(client, make_user, auth_as):
     ).status_code == 403
 
 
-async def test_desativar_responsavel_avisa_e_transfere(client, make_user, auth_as):
+async def test_desativar_responsavel_avisa_e_transfere(client, make_user, auth_as, db):
     """RN08: desativar quem responde por itens ativos devolve a lista; depois
     de transferir, desativa normalmente."""
     admin = await make_user(role=UserRole.ADMIN)
     ana = await make_user(email="ana@davinci-test.com")
     bia = await make_user(email="bia@davinci-test.com")
+    ana.name, bia.name = "Ana Inventada", "Bia Inventada"
+    await db.commit()
     auth_as(admin)
     item = (await client.post("/api/imobilizado", json=_novo(ana))).json()
 
@@ -294,7 +298,7 @@ async def test_desativar_responsavel_avisa_e_transfere(client, make_user, auth_a
     assert r.json() == {"transferidos": 1}
     hist = (await client.get(f"/api/imobilizado/{item['id']}/historico")).json()
     assert hist[0]["campo"] == "responsavel"
-    assert hist[0]["valor_novo"] == "bia@davinci-test.com"
+    assert hist[0]["valor_novo"] == "Bia Inventada"
 
     r = await client.patch(f"/api/users/{ana.id}", json={"status": "suspended"})
     assert r.status_code == 200

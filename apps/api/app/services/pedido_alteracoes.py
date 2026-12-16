@@ -159,6 +159,7 @@ from app.services.nf_auto_enfileirar import _SWEEP_LOCK_KEY as _CHAVE_NF
 from app.services.prioridade_estoque import _SWEEP_LOCK_KEY as _CHAVE_PRIORIDADE
 from app.services.prioridade_estoque import ORIGEM_NA_ALTERACAO as _ORIGEM_ROBO_PRIORIDADE
 from app.services.prioridade_estoque import aplicar_trocas_nos_itens
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -356,8 +357,8 @@ def _agora() -> datetime:
 
 
 def nome_de_quem(user: User) -> str:
-    """O login da sessão (`user.name or user.email`), o mesmo do Histórico."""
-    return (user.name or "").strip() or (user.email or "").strip() or str(user.id)
+    """O nome de quem está na sessão, o mesmo do Histórico (sem nome: "—")."""
+    return nome_do_usuario(user)
 
 
 # ── Leitura ───────────────────────────────────────────────────────────────

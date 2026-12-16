@@ -224,6 +224,24 @@ async def test_cerca_de_tag(client, db, cenario, pessoa_de, auth_as):
     assert dias(await client.get(ROTA)) == (TODOS, ["400007"])
 
 
+async def test_o_codigo_dv_aparece_para_quem_tem_a_tag_dele(client, db, pessoa_de, auth_as):
+    """M-949: o Corte usa a mesma cerca da lista. Quem tem .dv vê o código .dv puro e a mala .dv;
+    quem tem .cd vê a mala."""
+    db.add_all(
+        [
+            *pedido(31, "400831", [brt(13, 12)], codigos=["dg900.dv"]),
+            *pedido(32, "400832", [brt(13, 12)], codigos=["b007.dv"]),
+            *pedido(33, "400833", [brt(13, 12)], codigos=["a001.pi"]),
+        ]
+    )
+    await db.commit()
+    for tags, vistos in ((["dv"], ["400831", "400832"]), (["cd"], ["400832"])):
+        svc.esquecer()
+        auth_as(await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=tags))
+        por_dia, _sem = dias(await client.get(ROTA))
+        assert sorted(n for ns in por_dia.values() for n in ns) == vistos, tags
+
+
 async def test_pedido_dividido_entre_armazens_aparece_para_os_dois(
     client, db, pessoa_de, auth_as
 ):

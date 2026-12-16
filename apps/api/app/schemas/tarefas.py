@@ -8,7 +8,6 @@ class TarefaOut(BaseModel):
     id: UUID
     responsavel_id: UUID
     responsavel_name: str | None = None
-    responsavel_email: str | None = None
     data_inicio: date
     data_conclusao: date | None = None
     tarefa: str

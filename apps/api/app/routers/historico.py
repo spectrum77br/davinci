@@ -11,6 +11,7 @@ Como as linhas cruas viram texto legível: app/historico/leitura.py.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID
@@ -34,6 +35,7 @@ from app.models import (
     UserRole,
     UserStatus,
 )
+from app.services.quem_fez import nome_do_usuario, nome_ou_traco
 from app.services.threema_catalogo import CATALOGO
 
 router = APIRouter(prefix="/api/historico", include_in_schema=False)
@@ -65,6 +67,31 @@ def _desde(dias: int) -> datetime:
     """'hoje' = desde a meia-noite de Brasília; '7 dias' = hoje e os 6 antes."""
     hoje = datetime.now(BRT).replace(hour=0, minute=0, second=0, microsecond=0)
     return hoje - timedelta(days=dias - 1)
+
+
+# --- quem fez (M-953) -------------------------------------------------------------
+#
+# O nome sai do cadastro pelo `ator_id`, também nos eventos antigos, gravados com o e-mail.
+# Sem `ator_id` (o robô, quem já saiu do cadastro) fica o `ator_nome` gravado.
+
+
+async def _nomes_dos_atores(
+    session: AsyncSession, eventos: Iterable[HistoricoEvento]
+) -> dict[UUID | None, str]:
+    ids = {e.ator_id for e in eventos if e.ator_id is not None}
+    if not ids:
+        return {}
+    linhas = await session.execute(select(User.id, User.name).where(User.id.in_(ids)))
+    return {uid: nome_ou_traco(nome) for uid, nome in linhas}
+
+
+def _ator_tem(termo: str):
+    """A busca acha pelo que a tela mostra: o nome do cadastro ou, sem `ator_id`, o gravado."""
+    E = HistoricoEvento  # noqa: N806 - apelido curto das consultas
+    return or_(
+        E.ator_id.in_(select(User.id).where(User.name.ilike(termo, escape="\\"))),
+        and_(E.ator_id.is_(None), E.ator_nome.ilike(termo, escape="\\")),
+    )
 
 
 # --- lista ------------------------------------------------------------------------
@@ -108,7 +135,7 @@ async def listar(
         base.append(
             or_(
                 E.itens_texto.ilike(b, escape="\\"),
-                E.ator_nome.ilike(b, escape="\\"),
+                _ator_tem(b),
                 E.tela.ilike(b, escape="\\"),
                 E.acao.ilike(b, escape="\\"),
                 E.caminho.ilike(b, escape="\\"),
@@ -140,21 +167,21 @@ async def listar(
         }
     )
     pessoas = [
-        {"id": str(r[0]), "nome": r[1]}
-        for r in await session.execute(
-            select(E.ator_id, func.max(E.ator_nome))
-            .where(E.criado_em >= desde, E.ator_id.is_not(None))
-            .group_by(E.ator_id)
-            .order_by(func.max(E.ator_nome))
+        {"id": str(uid), "nome": nome_ou_traco(nome)}
+        for uid, nome in await session.execute(
+            select(User.id, User.name)
+            .where(User.id.in_(select(E.ator_id).where(E.criado_em >= desde)))
+            .order_by(User.name, User.id)
         )
     ]
+    atores = await _nomes_dos_atores(session, eventos)
 
     return {
         "items": [
             {
                 "id": e.id,
                 "criado_em": e.criado_em.isoformat(),
-                "ator": e.ator_nome,
+                "ator": atores.get(e.ator_id, e.ator_nome),
                 "via": e.via,
                 "tela": e.tela,
                 "acao": e.acao,
@@ -375,7 +402,7 @@ async def listar_acesso(acesso: Acesso, session: Sessao) -> list[dict]:
     return [
         {
             "id": str(u.id),
-            "nome": u.name or u.email,
+            "nome": nome_do_usuario(u),
             "liberado": u.id in liberados,
             "pode_gerenciar": bool(liberados.get(u.id) and liberados[u.id].pode_gerenciar),
             "situacao": _situacao(u),
@@ -430,10 +457,11 @@ async def detalhe(evento_id: str, acesso: Acesso, session: Sessao) -> dict:
     )
     alteracoes = (await session.execute(q)).scalars().all()
     fk_nomes = await leitura.nomes_de_fk(session, list(alteracoes))
+    atores = await _nomes_dos_atores(session, [e])
     return {
         "id": e.id,
         "criado_em": e.criado_em.isoformat(),
-        "ator": e.ator_nome,
+        "ator": atores.get(e.ator_id, e.ator_nome),
         "via": e.via,
         "tela": e.tela,
         "pagina": e.pagina,

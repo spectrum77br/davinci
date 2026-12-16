@@ -35,6 +35,7 @@ from app.db import get_session
 from app.deps.auth import require_admin
 from app.models import EstoqueTransferencia, EstoqueTransferenciaLinha, User
 from app.services import estoque_transferencia as svc
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -257,7 +258,7 @@ async def transferir(
             client,
             idem_key=chave,
             user_id=user.id,
-            user_nome=user.name or user.email,
+            user_nome=nome_do_usuario(user),
             observacao=body.observacao,
             linhas=[x.model_dump() for x in body.linhas],
             mesma_numeracao=body.mesma_numeracao,
@@ -344,7 +345,7 @@ async def resolver(
             linha_id,
             acao=body.acao,
             conferi_extrato=body.conferi_extrato,
-            quem=(user.name or user.email or "admin"),
+            quem=nome_do_usuario(user),
             tentativa=body.tentativa,
         )
     except svc.AcaoInvalidaError as exc:

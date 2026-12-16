@@ -15,7 +15,7 @@ const props = withDefaults(
     open: boolean
     titulo: string
     descricao?: string
-    tamanho?: 'sm' | 'md' | 'lg'
+    tamanho?: 'sm' | 'md' | 'lg' | 'xl'
     tom?: 'padrao' | 'perigo'
     icone?: Component
     fechavel?: boolean
@@ -30,7 +30,7 @@ const props = withDefaults(
 const travaSenha = inject(SENHA_EXTRA_TRAVA, null)
 const emit = defineEmits<{ (e: 'update:open', v: boolean): void }>()
 
-const largura = computed(() => ({ sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl' })[props.tamanho])
+const largura = computed(() => ({ sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl' })[props.tamanho])
 const z = computed(() => (props.camada === 'topo' ? 'z-[70]' : 'z-50'))
 
 function mudar(v: boolean) {

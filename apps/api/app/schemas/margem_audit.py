@@ -15,7 +15,6 @@ class MargemAuditOut(BaseModel):
     valor_novo: str | None = None
     origem: str
     mudado_por: UUID | None = None
-    mudado_por_email: str | None = None
     mudado_por_nome: str | None = None
 
 

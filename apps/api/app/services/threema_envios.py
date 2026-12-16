@@ -77,6 +77,7 @@ from app.models import (
     UserStatus,
 )
 from app.services import threema, threema_registro
+from app.services.quem_fez import nome_do_usuario
 from app.services.threema_catalogo import CATALOGO, ENVIOS, FATIAS, EnvioDef, chave_ouvidoria
 
 logger = structlog.get_logger()
@@ -488,7 +489,7 @@ async def _nomear(session: AsyncSession, ids: Sequence[str]) -> tuple[Destino, .
     por_id: dict[str, Destino] = {}
     for u in sorted(users, key=lambda u: not _usuario_valido(u)):
         rid = (u.threema or "").strip().upper()
-        por_id.setdefault(rid, Destino(rid, u.name or u.email, "usuario", u.id))
+        por_id.setdefault(rid, Destino(rid, nome_do_usuario(u), "usuario", u.id))
     contatos = (
         (await session.execute(select(ThreemaContato).where(ThreemaContato.threema_id.in_(alvo))))
         .scalars()
@@ -544,7 +545,7 @@ def _usuario_valido(u: User) -> bool:
 
 
 def _motivo_usuario(u: User) -> str:
-    nome = u.name or u.email
+    nome = nome_do_usuario(u)
     if (u.open_id or "").startswith("system:"):
         return f"{nome} é usuário do sistema"
     if u.disabled_at is not None:
@@ -633,7 +634,7 @@ async def _expandir(session: AsyncSession, linhas: Sequence[ThreemaEnvioDestinat
             rid = u.threema.strip().upper()
             if rid not in vistos:
                 vistos.add(rid)
-                out.destinos.append(Destino(rid, u.name or u.email, "usuario", u.id))
+                out.destinos.append(Destino(rid, nome_do_usuario(u), "usuario", u.id))
         elif ref.contato_id:
             c = contatos.get(ref.contato_id)
             if c is None:
@@ -1170,12 +1171,12 @@ class _Mapa:
             ordem = sorted(ativos, key=lambda u: (u.role != UserRole.ADMIN, u.created_at))
             u = ordem[0]
             if len(ordem) > 1:
-                outros = ", ".join(x.name or x.email for x in ordem[1:])
+                outros = ", ".join(nome_do_usuario(x) for x in ordem[1:])
                 self.casos.append(
                     f"{mascara(rid)} é de {len(ordem)} usuários ativos: ficou com "
-                    f"{u.name or u.email} (antes: admin, depois o mais antigo; também: {outros})"
+                    f"{nome_do_usuario(u)} (antes: admin, depois o mais antigo; também: {outros})"
                 )
-            return Ref(rid, u.name or u.email, "usuario", u.id)
+            return Ref(rid, nome_do_usuario(u), "usuario", u.id)
         c = self.contatos.get(rid)
         if c is not None:
             if not c.ativo:
@@ -1189,7 +1190,7 @@ class _Mapa:
         nome = self.nomes_env.get(rid) or f"Sem nome ({mascara(rid)})"
         de_quem = self.inativos.get(rid)
         extra = (
-            f" (o ID é de {de_quem[0].name or de_quem[0].email}, fora de ativo)" if de_quem else ""
+            f" (o ID é de {nome_do_usuario(de_quem[0])}, fora de ativo)" if de_quem else ""
         )
         self.casos.append(f"{mascara(rid)} não é de ninguém ativo: vira o contato '{nome}'{extra}")
         novo = Ref(rid, nome[:80], "contato_novo")

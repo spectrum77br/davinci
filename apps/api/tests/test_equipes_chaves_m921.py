@@ -59,12 +59,14 @@ async def _rodar(db, passo: str) -> None:
 
 
 async def _travas(db) -> dict[str, tuple[str, bool]]:
-    """nome → (definição, validada): as chaves para `equipes` e os CHECKs de `commercial_team`."""
+    """nome → (definição, validada): as chaves para `equipes` e os CHECKs de `commercial_team`. As
+    das tabelas da Comissão (M-955) vêm depois, com a migration delas."""
     linhas = await db.execute(
         text(
             "SELECT c.conname, pg_get_constraintdef(c.oid), c.convalidated FROM pg_constraint c"
             " JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = :n"
             " AND (c.confrelid = to_regclass(:e) OR c.conname LIKE 'ck_%commercial_team%')"
+            " AND c.conname NOT LIKE 'fk_comissao_%'"
         ),
         {"n": S, "e": f'"{S}".equipes'},
     )

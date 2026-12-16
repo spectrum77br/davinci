@@ -75,7 +75,7 @@ async def test_encaminhar_manda_threema_com_link_e_dossie_publico(client, make_u
     assert c["juridico_enviado_at"] and c["juridico_link"] == out["link"]
     assert c["juridico_obs"] == "cliente ameaça processar"
     assert c["juridico_enviados"] == ["ABCDEFGH", "IJKLMNOP"]
-    assert c["juridico_enviado_por_nome"] in (user.name, user.email)
+    assert c["juridico_enviado_por_nome"] == "—"
     # texto do Threema
     assert len(threema_fake) == 1
     texto, dest = threema_fake[0]

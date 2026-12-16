@@ -35,6 +35,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.models import AcessoGrupo, AcessoGrupoMembro, User
 from app.schemas.permissions import RESOURCES
 from app.services import acesso_colunas
+from app.services.quem_fez import nome_do_usuario
 
 ACOES: tuple[str, ...] = ("view", "edit", "delete")
 # Telas que não entram em grupo: quem liga é Atendimento › E-mail › Administração, por pessoa
@@ -208,7 +209,7 @@ async def mudancas_do_grupo(
         novo = calcular(pessoa.permissions, matrizes)
         mudou = diferenca(pessoa.permissions, novo)
         if mudou["ganha"] or mudou["perde"]:
-            saida.append({"id": str(pessoa.id), "nome": pessoa.name or pessoa.email, **mudou})
+            saida.append({"id": str(pessoa.id), "nome": nome_do_usuario(pessoa), **mudou})
             if gravar:
                 _gravar(pessoa, novo)
     return saida

@@ -57,6 +57,7 @@ from app.schemas.ouvidoria import (
 )
 from app.services import ouvidoria as svc
 from app.services import threema, threema_envios
+from app.services.quem_fez import nome_do_usuario
 from app.services.threema_catalogo import CATALOGO, ENVIOS, EnvioDef, chave_ouvidoria
 
 logger = structlog.get_logger()
@@ -126,7 +127,7 @@ COOLDOWN_S = 60
 
 
 def _autor(user: User) -> str:
-    return (user.name or user.email or "").strip() or "usuário"
+    return nome_do_usuario(user)
 
 
 async def _nomes_threema(session: AsyncSession) -> dict[str, str]:

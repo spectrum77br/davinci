@@ -629,8 +629,8 @@ watch(() => route.path, (p) => openSectionOf(p))
     </nav>
 
     <div v-if="!compact" class="sidebar-account shrink-0 border-t p-3 text-[11px] text-muted-foreground">
-      <div class="font-medium text-foreground truncate">{{ auth.user?.name || auth.user?.email }}</div>
-      <div class="sidebar-account-email truncate">{{ auth.user?.email }}</div>
+      <!-- M-954 (15/12/2026): quem está logado aparece só com o nome; sem nome, "—", nunca o e-mail. -->
+      <div class="font-medium text-foreground truncate" data-menu-pessoa>{{ auth.user?.name?.trim() || '—' }}</div>
     </div>
   </aside>
 </template>
@@ -654,6 +654,5 @@ watch(() => route.path, (p) => openSectionOf(p))
     padding-top: 0.5rem;
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
   }
-  .sidebar-account-email { display: none; }
 }
 </style>

@@ -23,7 +23,7 @@ async function logout() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <p class="text-xs text-muted-foreground">{{ auth.user?.email }}</p>
+        <p class="text-xs text-muted-foreground">{{ auth.user?.name?.trim() || '—' }}</p>
       </CardContent>
       <CardFooter class="justify-center">
         <Button variant="outline" size="sm" @click="logout">

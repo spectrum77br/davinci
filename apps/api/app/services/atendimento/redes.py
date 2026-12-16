@@ -162,6 +162,7 @@ from app.services.atendimento.constantes import (
 )
 from app.services.atendimento.enviar import EnvioRecusado
 from app.services.marketing import meta_client
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -2157,7 +2158,7 @@ async def ocultar(
         conversa = await session.get(AtendimentoConversa, comentario.conversa_id)
         if conversa is not None:
             rede = "Instagram" if pub.plataforma == PLATAFORMA_INSTAGRAM else "Facebook"
-            quem = ((user.name or user.email or "").strip() if user else "") or "alguém"
+            quem = nome_do_usuario(user) if user else "alguém"
             acao = "ocultado" if esconder else "mostrado"
             await gravar.gravar_mensagem(
                 session,

@@ -23,7 +23,6 @@ type MargemAudit = {
   valor_novo: string | null
   origem: string
   mudado_por: string | null
-  mudado_por_email: string | null
   mudado_por_nome: string | null
 }
 
@@ -64,7 +63,7 @@ function acaoPill(a: string) {
 
 function quem(row: MargemAudit) {
   if (!row.mudado_por) return 'sistema'
-  return row.mudado_por_nome || row.mudado_por_email || row.mudado_por.slice(0, 8)
+  return row.mudado_por_nome?.trim() || '—' // M-954: o nome; nunca o e-mail nem o começo do id
 }
 
 function val(row: MargemAudit, v: string | null) {

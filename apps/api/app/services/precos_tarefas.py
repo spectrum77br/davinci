@@ -94,6 +94,7 @@ from app.schemas.pricing_tarefas import (
     TarefasOpcoesOut,
     UsuarioDaCobrancaOut,
 )
+from app.services import quem_fez
 from app.services.equipes import equipe_de_vendas, equipes_do_cadastro
 from app.services.store_departments import (
     ler_plataformas_da_vendas,
@@ -454,7 +455,7 @@ def threema_valido(u: User) -> bool:
 def nome_do_usuario(u: User | None) -> str | None:
     if u is None:
         return None
-    return u.name or u.email
+    return quem_fez.nome_do_usuario(u)
 
 
 async def usuarios_com_threema(session: AsyncSession) -> list[User]:

@@ -85,10 +85,10 @@ async function logout() {
         <!-- Inicial na cor do tema (M-236): fundo --primary, letra --tema-texto (clara no Noite). O
              fundo fica nos 10% de antes, não nos 12% do pedido: em Azul e Dia nada muda (M-235). -->
         <div class="size-8 rounded-full bg-primary/10 text-primary grid place-items-center text-[12px] font-semibold">
-          {{ (auth.user.name || auth.user.email)[0]?.toUpperCase() }}
+          {{ (auth.user.name?.trim() || '—')[0]?.toUpperCase() }}
         </div>
         <div class="hidden lg:block leading-tight">
-          <div class="text-[13px] font-medium">{{ auth.user.name || auth.user.email.split('@')[0] }}</div>
+          <div class="text-[13px] font-medium">{{ auth.user.name?.trim() || '—' }}</div>
           <div class="text-[11px] text-muted-foreground">{{ auth.user.role }}</div>
         </div>
       </div>

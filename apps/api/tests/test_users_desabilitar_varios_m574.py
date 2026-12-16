@@ -128,7 +128,7 @@ async def test_o_logado_marcado_e_recusado_e_os_outros_seguem(db, client, make_u
     corpo = r.json()
     assert corpo["desabilitados"] == [b]
     assert corpo["recusados"] == [
-        {"id": a, "nome": eu.email, "motivo": "Você não pode desabilitar o próprio usuário."}
+        {"id": a, "nome": "—", "motivo": "Você não pode desabilitar o próprio usuário."}
     ]
     us = await _relidos(db, eu.id, t3.id)
     assert _ativo(us[a]), "ninguém se tranca fora"
@@ -166,7 +166,7 @@ async def test_quem_responde_pelo_imobilizado_e_recusado_e_os_outros_seguem(
     assert corpo["recusados"] == [
         {
             "id": a,
-            "nome": t1.email,
+            "nome": "—",
             "motivo": "Responde por 2 itens ativos do Imobilizado: transfira antes de desabilitar "
             "(no Editar da pessoa, ao trocar o Status).",
         }
@@ -205,7 +205,7 @@ async def test_ultimo_administrador_e_recusado(db, client, make_user, auth_as, m
     assert r.json()["recusados"] == [
         {
             "id": str(outro.id),
-            "nome": outro.email,
+            "nome": "—",
             "motivo": "É o último administrador ativo: não pode ser desabilitado.",
         }
     ]
@@ -230,7 +230,7 @@ async def test_inexistente_ou_ja_desabilitado(db, client, make_user, auth_as):
     corpo = r.json()
     assert corpo["desabilitados"] == [str(velho.id), str(t1.id)]
     assert corpo["notas"] == [
-        {"id": str(velho.id), "nome": velho.email, "motivo": "já estava desabilitado"}
+        {"id": str(velho.id), "nome": "—", "motivo": "já estava desabilitado"}
     ]
     assert corpo["recusados"] == [
         {"id": sumido, "nome": sumido, "motivo": "Usuário não encontrado (já saiu da lista?)."},
@@ -259,7 +259,7 @@ async def test_usuario_com_erro_no_meio_volta_inteiro(db, client, make_user, aut
     r = await client.post(URL, json={"ids": [a, b]})
     assert r.status_code == 200, r.text
     assert r.json()["desabilitados"] == [b]
-    assert r.json()["recusados"] == [{"id": a, "nome": t1.email, "motivo": MOTIVO_FALHA}]
+    assert r.json()["recusados"] == [{"id": a, "nome": "—", "motivo": MOTIVO_FALHA}]
     us = await _relidos(db, t1.id, t2.id)
     assert _ativo(us[a]) and us[a].name is None, "o recusado volta inteiro"
     assert us[b].disabled_at is not None

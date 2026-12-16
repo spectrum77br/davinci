@@ -31,6 +31,7 @@ from app.models.mail import MailMailbox
 from app.models.mail_atendimento import MailMailboxSettings
 from app.models.user import User
 from app.services import mail_central
+from app.services.quem_fez import nome_do_usuario
 
 MAX_LEITORES = 50
 
@@ -89,7 +90,7 @@ async def _usuarios(session: AsyncSession, ids: list[str]) -> dict[str, User]:
 
 
 def _pessoa(u: User) -> dict:
-    return {"id": str(u.id), "nome": u.name or u.email.split("@", 1)[0]}
+    return {"id": str(u.id), "nome": nome_do_usuario(u)}
 
 
 async def visao(session: AsyncSession, mailbox: MailMailbox) -> dict:

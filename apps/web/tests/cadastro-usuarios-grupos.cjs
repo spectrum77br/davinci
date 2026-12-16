@@ -500,7 +500,7 @@ const celula = (linha, i) => linha[i]
     const linhas = t.corpo()
     assert.deepEqual(linhas.map((l) => celula(l, 1)), ['Admin de sempre', 'israel', 'londres', 'novata', 'paris'], 'A–Z pelo nome')
     assert.deepEqual(linhas.map((l) => celula(l, 3)), ['Tudo (administrador)', 'Sem grupo', 'Sem grupo', 'Sem grupo', 'Estoque'])
-    assert.equal(celula(linhas[4], 4), 'SP, CI')
+    assert.equal(celula(linhas[4], 4), '.ci, .sp')
     assert.equal(celula(linhas[3], 9), 'PendenteAprovar', 'o Aprovar ao lado do Status de quem está pendente')
     assert.ok(linhas.every((l) => l.at(-1) === 'Editar'))
     assert.match(t.$('tbody [data-acao="editar"]').className, /btn btn-sm btn-primary h-6/)

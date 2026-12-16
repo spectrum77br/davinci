@@ -1044,7 +1044,7 @@ async def test_router_robos_lista_e_patch(client, make_user, auth_as, db, monkey
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["modo"] == "silencioso" and body["reaviso_horas"] == 12
-    assert body["modo_alterado_por"] == "eduardo@davinci-test.com"
+    assert body["modo_alterado_por"] == "—"
     assert body["modo_alterado_em"] is not None
     assert body["threema_recipients"] is None  # "" limpou o override
     assert body["threema_origem"] in (None, "env", "geral")
@@ -1160,7 +1160,7 @@ async def test_router_arquivar_tira_da_lista_sem_mexer_no_robo(
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["arquivado_em"] is not None
-    assert body["arquivado_por"] == "eduardo@davinci-test.com"
+    assert body["arquivado_por"] == "—"
     assert body["modo"] == "ligado"  # arquivar não desliga
 
     # A linha continua no banco e na listagem (quem esconde é a tela), e o

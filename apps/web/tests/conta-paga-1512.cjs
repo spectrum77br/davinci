@@ -65,6 +65,7 @@ const CONTAS = () => [
   assert.deepEqual(ex[2][col('Pago')], { data: '2026-12-01' })
   assert.deepEqual(lib.opcoesDaColuna(CONTAS(), 'pago').map((o) => o.rotulo), ['01/12/2026', '(em branco)'])
   assert.match(lib.avisoLibera([r1]), /reembolsos .*Se esta já foi paga, não exclua .*clique em Pago/)
+  assert.match(lib.avisoLibera([{ ...r1, origem: 'comissao' }]), /os meses da Comissão .*Se esta já foi paga, não exclua/)
   assert.equal(lib.avisoPagas([r1]), '')
   assert.match(lib.avisoPagas([r1, p1]), /^1 conta já foi paga e não será excluída/)
   assert.match(lib.avisoPagas([p1, p1]), /^2 contas já foram pagas/)

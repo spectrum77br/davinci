@@ -82,6 +82,7 @@ from app.services.denuncia_robo import (
     normalizar_horarios,
     normalizar_janela,
 )
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 
@@ -903,7 +904,7 @@ async def robo(
 
 
 async def _comando(session: AsyncSession, u: User, tipo: str, dados: dict) -> dict:
-    c = DenunciaRoboComando(tipo=tipo, dados=dados, pedido_por=u.name or u.email)
+    c = DenunciaRoboComando(tipo=tipo, dados=dados, pedido_por=nome_do_usuario(u))
     session.add(c)
     await session.flush()
     cid = c.id
@@ -937,7 +938,7 @@ async def robo_tratar(
     if not isinstance(chave, str) or not chave.startswith(("prob:", "agora:")) or len(chave) > 300:
         raise HTTPException(422, detail={"code": "denuncia_ocorrencia_invalida"})
     stmt = pg_insert(DenunciaRoboTratada).values(
-        chave=chave, titulo=str(corpo.get("titulo") or "")[:300], tratada_por=u.name or u.email,
+        chave=chave, titulo=str(corpo.get("titulo") or "")[:300], tratada_por=nome_do_usuario(u),
         tratada_em=datetime.now(UTC),
     )
     await session.execute(stmt.on_conflict_do_update(
@@ -947,7 +948,7 @@ async def robo_tratar(
     robo_chave = corpo.get("robo_chave")
     if isinstance(robo_chave, str) and robo_chave and chave == f"prob:{robo_chave}":
         session.add(DenunciaRoboComando(
-            tipo="resolver", dados={"chave": robo_chave}, pedido_por=u.name or u.email
+            tipo="resolver", dados={"chave": robo_chave}, pedido_por=nome_do_usuario(u)
         ))
     await session.commit()
     return {"ok": True}
@@ -999,7 +1000,7 @@ async def robo_agenda(
         row.ligado = corpo["ligado"]
     if horarios is not None:
         row.horarios = horarios
-    row.atualizado_por = u.name or u.email
+    row.atualizado_por = nome_do_usuario(u)
     await session.flush()
     dados = {"acao": acao, "ligado": row.ligado, "horarios": list(row.horarios or [])}
     await _comando(session, u, "agenda", dados)   # commita a linha junto
@@ -1023,7 +1024,7 @@ async def robo_janela(
         row = DenunciaRoboConfig(chave="janela_noite", valor={})
         session.add(row)
     row.valor = janela
-    row.atualizado_por = u.name or u.email
+    row.atualizado_por = nome_do_usuario(u)
     await session.flush()
     await _comando(session, u, "agenda", {"janela_noite": janela})   # commita a linha junto
     return janela
@@ -1143,7 +1144,7 @@ async def relatorio_lido(
     if row is None or row.fechado_em is None:
         raise HTTPException(404, detail={"code": "denuncia_relatorio_nao_fechado"})
     row.lido_em = datetime.now(UTC)
-    row.lido_por = u.name or u.email
+    row.lido_por = nome_do_usuario(u)
     await session.commit()
     return {"ok": True}
 
@@ -2159,7 +2160,7 @@ async def criar_casos(
         dados = {"shop_id": shop, "marketplace": mp or ordem[0].marketplace, "loja": nome,
                  "anuncio_ids": [a.id for a in ordem]}
         session.add(
-            DenunciaRoboComando(tipo="criar_caso", dados=dados, pedido_por=u.name or u.email)
+            DenunciaRoboComando(tipo="criar_caso", dados=dados, pedido_por=nome_do_usuario(u))
         )
         criados.append({"loja": nome, "shop_id": shop, "anuncios": len(ordem)})
     await session.commit()
@@ -2186,7 +2187,7 @@ async def excluir_caso(
     motivo = str((corpo or {}).get("motivo") or "").strip()[:500]
     session.add(DenunciaRoboComando(
         tipo="excluir_caso", dados={"caso_id": caso_id, "codigo": c.codigo, "motivo": motivo},
-        pedido_por=u.name or u.email,
+        pedido_por=nome_do_usuario(u),
     ))
     await session.commit()
     logger.info("denuncia_excluir_caso", caso=c.codigo, por=u.email)
@@ -2229,7 +2230,7 @@ async def trocar_principal(
         tipo="trocar_principal",
         dados={"caso_id": caso_id, "codigo": c.codigo, "anuncio_id": anuncio_id,
                "anterior": c.anuncio_id},
-        pedido_por=u.name or u.email,
+        pedido_por=nome_do_usuario(u),
     ))
     await session.commit()
     logger.info("denuncia_trocar_principal", caso=c.codigo, anuncio=anuncio_id, por=u.email)
@@ -2373,7 +2374,7 @@ async def editar_caso_extra(
     link = x.processo_link or ""
     if link and not link.startswith(("https://", "http://")):
         raise HTTPException(422, detail={"code": "denuncia_link_invalido"})
-    x.atualizado_por = u.name or u.email
+    x.atualizado_por = nome_do_usuario(u)
     await session.commit()
     return {"ok": True, "extra": _extra_dict(x)}
 
@@ -2415,9 +2416,9 @@ async def trocar_status_caso(
     if novo in _ANTES_DO_JURIDICO:
         x.juridico_data = None
     x.status_manual = novo
-    x.status_manual_por = (u.name or u.email) if novo else None
+    x.status_manual_por = nome_do_usuario(u) if novo else None
     x.status_manual_em = datetime.now(UTC) if novo else None
-    x.atualizado_por = u.name or u.email
+    x.atualizado_por = nome_do_usuario(u)
     await session.commit()
     return {"ok": True, "extra": _extra_dict(x)}
 
@@ -2541,7 +2542,7 @@ async def anexar_ao_caso(
         raise HTTPException(422, detail={"code": "denuncia_anexo_sem_arquivo"})
     x = DenunciaAnexo(
         caso_id=caso_id, anuncio_id=c.anuncio_id, tipo=tipo, link=link or None,
-        obs=(obs or "").strip()[:1000] or None, enviado_por=u.name or u.email,
+        obs=(obs or "").strip()[:1000] or None, enviado_por=nome_do_usuario(u),
         nome=(arquivo.filename if arquivo else None),
     )
     session.add(x)
@@ -2710,7 +2711,7 @@ async def montar_pasta_juridico(
     if faltam:
         raise HTTPException(422, detail={"code": "denuncia_juridico_incompleto", "faltam": faltam})
     p = DenunciaJuridicoPasta(
-        caso_id=caso_id, pedido_por=u.name or u.email, pedido_em=datetime.now(UTC),
+        caso_id=caso_id, pedido_por=nome_do_usuario(u), pedido_em=datetime.now(UTC),
         status="pedida", info={},
     )
     session.add(p)
@@ -2718,7 +2719,7 @@ async def montar_pasta_juridico(
     session.add(DenunciaRoboComando(
         tipo="juridico_montar",
         dados={**_dados_do_comando(c, p), "selo_anatel": x.selo_anatel if x else None},
-        pedido_por=u.name or u.email,
+        pedido_por=nome_do_usuario(u),
     ))
     await session.commit()
     logger.info("denuncia_pasta_juridico_pedida", caso=c.codigo, pasta=p.id, por=u.email)
@@ -2771,12 +2772,12 @@ async def enviar_pasta_juridico(
     email_adv = str((advogado.get("email") if isinstance(advogado, dict) else None) or "")
     teste = para.lower() != email_adv.strip().lower()
     p.envio_status, p.envio_resultado, p.envio_em = "pedido", None, None
-    p.envio_pedido_por, p.envio_pedido_em = u.name or u.email, datetime.now(UTC)
+    p.envio_pedido_por, p.envio_pedido_em = nome_do_usuario(u), datetime.now(UTC)
     p.envio_info = {"para": para, "cc": cc, "teste": teste}
     session.add(DenunciaRoboComando(
         tipo="juridico_enviar",
         dados={**_dados_do_comando(c, p), "para": para, "cc": cc, "teste": teste},
-        pedido_por=u.name or u.email,
+        pedido_por=nome_do_usuario(u),
     ))
     await session.commit()
     logger.info("denuncia_pasta_juridico_enviar", caso=c.codigo, pasta=p.id, teste=teste,
