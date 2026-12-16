@@ -221,7 +221,7 @@ CAIXAS_DOS_SITES_FORA_DO_ADMIN: frozenset[str] = frozenset(
 
 def _ve_na_caixa(user: User, recurso: str) -> bool:
     """Ver numa caixinha de dentro da Caixa (Sites, Redes sociais, Zap): admin, ou Ver nela E na
-    Caixa (M-962: sem a Caixa, `ve_caixa`, nenhuma das três abre nada) — sempre com o usuário ATIVO."""
+    Caixa (M-962: sem a Caixa, nenhuma das três abre nada)."""
     if not ve_caixa(user):
         return False
     return user.role == UserRole.ADMIN or _concessao(user, recurso).get("view") is True

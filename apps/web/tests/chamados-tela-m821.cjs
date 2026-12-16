@@ -608,7 +608,8 @@ const EQUIPE = { id: 'u2', role: 'user', email: 'equipe@teste', permissions: { c
     assert.equal(t3.$('[data-gerente-dubla]'), null)
     assert.ok(t3.$('[data-tabela-chamados]'))
     await t3.clicar('[data-abas-chamados] [data-aba="ia"]')
-    assert.equal(G.trocas, undefined, 'quem não é administrador: o endereço fica como chegou')
+    // M-966: a aba aberta vai para o endereço de todos (o Local do Histórico sai dele); o ?gerente= não.
+    assert.deepEqual(G.trocas, [{ query: { tab: 'ia' } }])
     t3.fechar()
     // no modo 'gerente' (a sub-aba Chamados dos outros Gerentes): nem fileira, nem Gerente, mesmo com ?tab=gerente
     const t4 = await montar(mundo({ user: ADMIN, query: { tab: 'gerente' } }), { origens: ['estoque'], modo: 'gerente', origensAbrir: ['estoque'] })

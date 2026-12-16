@@ -1051,7 +1051,9 @@ const celula = (linha, i) => linha[i]
     for (const [nome, matriz] of GRUPOS_REAIS) for (const l of LINHAS) for (const acao of ACOES) for (const ligar of [true, false]) {
       const dela = G.caixinhasDe(l, acao)
       const muda = G.aoMarcar(matriz, l, acao, ligar)
-      const pode = new Set(dela.flatMap((c) => [c.chave, ...(ligar && c.precisa ? [c.precisa] : [])]))
+      // Fora as da linha: a tela de que ela precisa (ao ligar) e as que precisavam dela (ao tirar o Ver).
+      const semEla = (c) => (!ligar && acao === 'view' && matriz[c.chave]?.view ? LINHAS.filter((x) => x.precisa === c.chave).map((x) => x.chave) : [])
+      const pode = new Set(dela.flatMap((c) => [c.chave, ...(ligar && c.precisa ? [c.precisa] : []), ...semEla(c)]))
       assert.deepEqual(Object.keys(muda).filter((k) => !pode.has(k)), [], `${nome}: ${l.id}`)
       if (dela.length) assert.equal(G.marcaDa({ ...matriz, ...muda }, l, acao), ligar ? 'sim' : 'nao', `${nome}: ${acao} ${l.id}`)
       else assert.deepEqual(muda, {}, l.id)

@@ -13,7 +13,7 @@ migration desiste em 5 s.
 O código de antes funciona com ele e o novo funciona sem ele, só mais devagar: a ordem não importa.
 
 Revision ID: 0674_historico_primeira_alteracao
-Revises: 0672_grupos_atendimento
+Revises: 0673_atendimento_por_equipe
 Create Date: 2026-12-16
 """
 
@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0674_historico_primeira_alteracao"
-down_revision: str | None = "0672_grupos_atendimento"
+down_revision: str | None = "0673_atendimento_por_equipe"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

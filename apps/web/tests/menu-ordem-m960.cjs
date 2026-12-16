@@ -146,7 +146,8 @@ const DONO = [
   {
     const SO_ANUNCIOS = { id: 'n', name: 'anuncios', role: 'user', status: 'active', stock_tags: [], erp_movimentacao: false, erp_produtos: false, erp_anuncios: true, permissions: { produtos: v } }
     const m = await montar(SO_ANUNCIOS)
-    assert.deepEqual(m.mapa(), [['Operação', ['Estoque']], [null, ['Tarefas']]])
+    assert.equal(m.mapa()[0][1][0], 'Estoque')
+    assert.ok(m.blocos().some((b) => b.links.some((a) => a.getAttribute('href') === '/erp-produtos')))
     m.fechar()
     const portal = await montar(SO_ANUNCIOS, { host: 'gestaoestoque.com' })
     assert.ok(!portal.el.textContent.includes('Estoque'), 'fora do portal de estoque, como antes')

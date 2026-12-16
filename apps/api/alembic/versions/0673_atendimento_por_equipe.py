@@ -20,10 +20,10 @@ pessoa de hoje × a regra da M-962) e de quem é cada número, só com o final d
 por pessoa (`atendimento_lojas_pessoa`) não é apagada.
 
 DOWNGRADE: devolve as equipes das duas pessoas e a caixinha dos grupos como estavam
-(`atendimento_equipe_antes_0671`) e refaz as permissões dos membros.
+(`atendimento_equipe_antes_0673`) e refaz as permissões dos membros.
 
-Revision ID: 0671_atendimento_por_equipe
-Revises: 0669_fim_da_trava_de_video
+Revision ID: 0673_atendimento_por_equipe
+Revises: 0672_grupos_atendimento
 Create Date: 2026-12-16
 """
 
@@ -37,14 +37,14 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0671_atendimento_por_equipe"
-down_revision: str | None = "0669_fim_da_trava_de_video"
+revision: str = "0673_atendimento_por_equipe"
+down_revision: str | None = "0672_grupos_atendimento"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 # Constante de módulo: o teste troca pelo schema de teste.
 SCHEMA = "davinci"
-ANTES = "atendimento_equipe_antes_0671"
+ANTES = "atendimento_equipe_antes_0673"
 
 PESSOAS = {
     UUID("dc20330d-e9f6-47b7-acd8-9546e5cc5b04"): "cairo sa",
@@ -65,7 +65,7 @@ class NaoBateError(RuntimeError):
 
 
 def _diz(texto: str) -> None:
-    print(f"[0671] {texto}", flush=True)
+    print(f"[0673] {texto}", flush=True)
 
 
 def _lista(nomes) -> str:
@@ -371,7 +371,7 @@ def upgrade() -> None:
     conn.execute(
         sa.text(
             f'COMMENT ON TABLE "{SCHEMA}".{ANTES} IS \'As equipes das pessoas e a caixinha Zap dos'
-            " grupos antes da 0671 (M-963), para o downgrade.'"
+            " grupos antes da 0673 (M-963), para o downgrade.'"
         )
     )
     conn.execute(
