@@ -54,7 +54,7 @@ class LigarEmailIn(BaseModel):
 def _le_os_emails(user: User) -> bool:
     """A trava do /atendimento para LER — a mesma do `_view` de lá."""
     if ATENDIMENTO_SO_ADMIN:
-        return acesso.pode_ver(user)
+        return acesso.ve_caixa(user)
     if user.role == UserRole.ADMIN:
         return True
     return bool(((user.permissions or {}).get("atendimento") or {}).get("view", False))

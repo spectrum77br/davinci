@@ -13,7 +13,7 @@ FASE DE OBSERVAÇÃO (`SO_ADMIN`, logo abaixo do `router`): a caixa nasceu só
 para os admins de ATENDIMENTO_USUARIOS (Eduardo, 30/09/2026). Desde
 07/10/2026 ("pode liberar pras outras pessoas do DaVinci verem pra já
 obtermos feedbacks, mas claro por enquanto só leitura"), TODA pessoa ativa
-do DaVinci LÊ (`acesso.pode_ver`) — e pode pedir a sugestão da IA e dar
+do DaVinci com a Caixa no grupo LÊ (`acesso.ve_caixa`, M-959) — e pode pedir a sugestão da IA e dar
 👍/👎 nela (`ROTAS_DE_QUEM_LE`) —, e só a lista MEXE (`acesso.pode_mexer`):
 qualquer outra escrita de quem só lê responde 403 `atendimento_so_leitura`,
 mesmo para os outros admins. As permissões finas (view/edit/delete)
@@ -508,13 +508,24 @@ def _quem_responde_passa(request: Request) -> bool:
     return (request.method, getattr(rota, "path", None)) in ROTAS_DE_QUEM_RESPONDE
 
 
+# M-959 (16/12/2026): a subaba Métricas tem a chave dela; todo o resto destas rotas é da Caixa.
+ROTAS_DAS_METRICAS = "/api/atendimento/metricas"
+
+
+def _ve_a_rota(request: Request, user: User) -> bool:
+    molde = getattr(request.scope.get("route"), "path", None) or ""
+    if molde == ROTAS_DAS_METRICAS or molde.startswith(f"{ROTAS_DAS_METRICAS}/"):
+        return acesso.ve_metricas(user)
+    return acesso.ve_caixa(user)
+
+
 async def _so_admin(
     request: Request, user: Annotated[User, Depends(require_active_user)]
 ) -> User:
     """A trava da caixa (o nome é de 30/09/2026, quando ela era só de admin)."""
     if not SO_ADMIN or acesso.pode_mexer(user):
         return user
-    if not acesso.pode_ver(user):
+    if not _ve_a_rota(request, user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "atendimento_restrito"})
     if _quem_le_passa(request):
         return user

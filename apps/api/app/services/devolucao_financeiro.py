@@ -233,14 +233,17 @@ async def ler_pedidos(
 async def na_cerca(session: AsyncSession, user: User, pedidos: dict[Chave, Pedido]) -> set[Chave]:
     """Os pedidos que a pessoa vê. É a cerca dos grupos no Pedidos de consulta (as tags dos itens e
     as lojas da equipe: pedidos_consulta.numeros_na_cerca), mas pelo `bling_id`: o número se repete
-    entre anos, e o pedido de um ano não abre o de outro."""
+    entre anos, e o pedido de um ano não abre o de outro.
+
+    M-959 (16/12/2026): quem tem a linha Devoluções e nenhuma tag de estoque fica só com a cerca da
+    equipe, o mesmo que ele já lê na tela Devoluções."""
     from app.routers.estoque import _lojas_da_equipe, _na_equipe, _tags_pedidos
     from app.services import pedido_armazem
-    from app.services.sku_tags import na_cerca, z_do_centro
+    from app.services.sku_tags import na_cerca, tags_da_pessoa, z_do_centro
 
     if user.role == UserRole.ADMIN or erp_acesso.liberado(user) or not pedidos:
         return set(pedidos)
-    tags = _tags_pedidos(user, None)
+    tags = _tags_pedidos(user, None) if tags_da_pessoa(user.stock_tags) else None
     lojas = await _lojas_da_equipe(session, user)
     if tags is None and lojas is None:
         return set(pedidos)

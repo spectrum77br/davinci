@@ -81,7 +81,7 @@ o Duoke, e no Duoke abrir a conversa zera o número dela). Separado do "lida
 na plataforma" acima:
 
   - `gravar_visto` grava `conversa.visto_em` quando uma PESSOA que vê a
-    caixa (`acesso.pode_ver`; desde 28/10/2026 — antes só quem mexe) abre a
+    caixa (`acesso.ve_caixa`; desde 28/10/2026 — antes só quem mexe) abre a
     conversa na tela — o mesmo gatilho (1,5 s aberta com a aba visível, uma
     vez por abertura) — em QUALQUER modo de loja (inclusive `observar`), com
     o envio ligado ou não, em qualquer canal. NUNCA vai à plataforma: é a
@@ -440,7 +440,7 @@ async def gravar_visto(
     vê continua levando `LidaRecusada`. A aba antiga, que ainda chama o
     /visto ao abrir, também não apaga mais a bolinha.
     """
-    if user is None or not acesso.pode_ver(user):
+    if user is None or not acesso.ve_caixa(user):
         raise LidaRecusada(RECUSA_SO_LEITURA, "Só quem vê o Atendimento marca como vista.")
     from app.services.atendimento import pendente
 
@@ -501,7 +501,7 @@ async def desfazer_visto(
     para a bolinha e para o "Falta responder", para todos (a regra do Duoke em
     `pendente.nao_lidas_duoke`, que não muda). Nada vai à plataforma. Quem vê a
     caixa pode (como o /visto); IA e crons nunca. Commita e relê a conversa."""
-    if user is None or not acesso.pode_ver(user):
+    if user is None or not acesso.ve_caixa(user):
         raise LidaRecusada(RECUSA_SO_LEITURA, "Só quem vê o Atendimento marca como não lida.")
     await session.execute(
         update(AtendimentoConversa)

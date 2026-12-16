@@ -14,11 +14,16 @@ IA e dar 👍/👎 nela (o feedback que o dono quer; nada disso sai para a
 plataforma). O que passa para quem só lê está no router
 (`routers/atendimento.py`, `ROTAS_DE_QUEM_LE`).
 
+16/12/2026 (M-959): quem VÊ passou a ser do cadastro de grupos, por subaba: a Caixa
+(`ve_caixa`), as Métricas (`ve_metricas`) e a Garantia (`ve_garantia`). Administrador e o dono
+(`owner_open_id`) veem sempre; o operador de estoque, nunca. `pode_ver` = vê alguma das três.
+
 A trava do router e o `/api/auth/me` (chaves `atendimento` = vê e
-`atendimento_mexe` = mexe, que o menu e a página leem) usam estas mesmas
-funções: menu, página e API nunca discordam. Por cima vale o escopo por
-PESSOA (30/10/2026, `services/atendimento/escopo.py`): quem não é admin vê só
-as lojas dele (`atendimento_lojas_pessoa`) — sem loja, nenhuma.
+`atendimento_mexe` = mexe, que o menu e a página leem; e `atendimento_abas`, as
+subabas da pessoa) usam estas mesmas funções: menu, página e API nunca
+discordam. Por cima vale o escopo por PESSOA (30/10/2026,
+`services/atendimento/escopo.py`): quem não é admin vê só as lojas dele
+(`atendimento_lojas_pessoa`) — sem loja, nenhuma.
 """
 
 from app.config import get_settings
@@ -83,16 +88,62 @@ def operador_de_estoque(user: User) -> bool:
     return True
 
 
-def pode_ver(user: User) -> bool:
-    """Lê a caixa: toda pessoa ATIVA do DaVinci, admin ou não (menos o operador
-    de estoque). O escopo por equipe decide QUAIS lojas ela vê."""
+def _concessao(user: User, recurso: str) -> dict:
+    grant = (user.permissions or {}).get(recurso)
+    return grant if isinstance(grant, dict) else {}
+
+
+def e_o_dono(user: User) -> bool:
+    """O dono do sistema, pelo `owner_open_id` (como em celulares/acesso.py). Aqui ele não precisa
+    ser administrador: vê o Atendimento sem estar em grupo nenhum."""
+    dono = get_settings().owner_open_id
+    return bool(dono) and getattr(user, "open_id", None) == dono
+
+
+def _ve_a_subaba(user: User, *recursos: str) -> bool:
+    """M-959 (16/12/2026): a subaba abre para o administrador, para o dono e para quem tem o Ver de
+    uma destas chaves nos grupos, sempre com o usuário ATIVO. O operador de estoque fica de fora
+    mesmo com a caixinha marcada."""
     if user.status != UserStatus.ACTIVE:
         return False
-    return pode_mexer(user) or not operador_de_estoque(user)
+    if user.role == UserRole.ADMIN or e_o_dono(user):
+        return True
+    if operador_de_estoque(user):
+        return False
+    return any(_concessao(user, r).get("view") is True for r in recursos)
+
+
+def ve_caixa(user: User) -> bool:
+    """Atendimento › Caixa (`atendimento_caixa` Ver): a fila, as conversas e tudo o que é delas."""
+    return _ve_a_subaba(user, "atendimento_caixa")
+
+
+def ve_metricas(user: User) -> bool:
+    """Atendimento › Métricas (`atendimento_metricas` Ver)."""
+    return _ve_a_subaba(user, "atendimento_metricas")
+
+
+def ve_garantia(user: User) -> bool:
+    """Atendimento › Garantia: quem tem `garantias` Ver e, como sempre foi, quem vê a Caixa (a aba
+    nasceu "para quem já pode ver o Atendimento" e ninguém pode perder a tela)."""
+    return _ve_a_subaba(user, "garantias", "atendimento_caixa")
+
+
+def abas(user: User) -> list[str]:
+    """As subabas do Atendimento que a pessoa abre, para a tela (o /me, `atendimento_abas`). E-mail
+    e Gerente são só do administrador e têm a régua deles."""
+    regras = (("caixa", ve_caixa), ("garantia", ve_garantia), ("metricas", ve_metricas))
+    return [nome for nome, ve in regras if ve(user)]
+
+
+def pode_ver(user: User) -> bool:
+    """Entra no Atendimento (o item do menu e a página): vê ao menos uma das subabas (M-959). O
+    escopo por equipe decide QUAIS lojas ela vê."""
+    return bool(abas(user))
 
 
 def pode_responder(user: User) -> bool:
-    """Responde e cuida das conversas: toda pessoa que vê a caixa.
+    """Responde e cuida das conversas: toda pessoa que vê a Caixa.
 
     28/10/2026, o Eduardo, ao trocar o Duoke pelo DaVinci: "ative resposta pra
     todos — a IA só sugere por enquanto, mas a pessoa já pode responder em
@@ -106,7 +157,7 @@ def pode_responder(user: User) -> bool:
     gerenciar" — a troca de produto e a oferta (`troca.pode_escrever`) também
     são de quem responde, nas lojas dela.
     """
-    return pode_ver(user)
+    return ve_caixa(user)
 
 
 def so_le(user: User) -> bool:
@@ -166,11 +217,6 @@ def responde_email(user: User) -> bool:
 CAIXAS_DOS_SITES_FORA_DO_ADMIN: frozenset[str] = frozenset(
     {mail_constantes.CAIXA_DO_SITE_SAC, mail_constantes.CAIXA_DO_SITE_LAUDO}
 )
-
-
-def _concessao(user: User, recurso: str) -> dict:
-    grant = (user.permissions or {}).get(recurso)
-    return grant if isinstance(grant, dict) else {}
 
 
 def ve_sites(user: User) -> bool:

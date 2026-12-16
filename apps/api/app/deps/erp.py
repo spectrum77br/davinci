@@ -88,3 +88,14 @@ async def require_pedidos_ler_dos_grupos(
     if not (ver and erp_acesso.ve_pedidos(user)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return user
+
+
+async def require_pedidos_devolucao(
+    user: Annotated[User, Depends(require_active_user)],
+) -> User:
+    """M-959 (16/12/2026): a subaba Pedidos › Devolução: o Pedidos inteiro (`liberado`) e quem tem a
+    linha Devoluções dos grupos (`erp_acesso.ve_devolucao`), com ou sem o Pedidos dos grupos. A
+    resposta passa pela cerca da pessoa."""
+    if not (erp_acesso.liberado(user) or erp_acesso.ve_devolucao(user)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    return user

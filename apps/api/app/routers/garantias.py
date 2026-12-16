@@ -33,7 +33,7 @@ garantia achada ganha "buscou pelo CPF" no log dela.
 Escopo por equipe: a garantia guarda a loja do pedido (`bling_orders.loja`) e
 quem tem equipe vê só as lojas dela (como o Reembolso). A conversa do
 Comunicador segue o escopo dela (integração) e a trava de quem LÊ a caixa
-(`atendimento.acesso.pode_ver`). Nada aqui grava nas tabelas do /atendimento:
+(`atendimento.acesso.ve_caixa`). Nada aqui grava nas tabelas do /atendimento:
 a garantia guarda uma CÓPIA do atendimento.
 """
 
@@ -240,7 +240,7 @@ async def _garantia_visivel(
 
 
 async def _conversa(session: AsyncSession, conversa_id: str, user: User) -> AtendimentoConversa:
-    if not acesso.pode_ver(user):
+    if not acesso.ve_caixa(user):
         raise _erro(403, "atendimento_restrito")
     try:
         uid = UUID(str(conversa_id))
@@ -363,7 +363,7 @@ async def _conversas_das(
             .distinct(gc.garantia_id)
         )
     ).all()
-    le = user is not None and acesso.pode_ver(user)
+    le = user is not None and acesso.ve_caixa(user)
     scope = await escopo_do_atendimento(session, user) if le else None
     saida: dict[int, dict] = {}
     for r in linhas:
@@ -582,7 +582,7 @@ async def _trechos_do_pedido(
             )
         ).all():
             saida[por_dev[did]] = f"devolução: {motivo or condicao or 'por defeito'}"
-    if por_msg and user is not None and acesso.pode_ver(user):
+    if por_msg and user is not None and acesso.ve_caixa(user):
         scope = await escopo_do_atendimento(session, user)
         m, c = AtendimentoMensagem, AtendimentoConversa
         for mid, texto, integracao, email in (
@@ -1912,7 +1912,7 @@ async def vincular_sac(
 
 # ── A aba Garantia do Atendimento (M-737/M-738, Prévia 140, 10/12/2026) ─────
 # Uma linha por formulário do SAC (os mais novos primeiro). "Dados pessoais só
-# para quem já pode ver o Atendimento" (`acesso.pode_ver`); o escopo é o de
+# para quem já pode ver o Atendimento" (`acesso.ve_garantia`, M-959); o escopo é o de
 # sempre: o caso sem venda só para quem tem escopo irrestrito, o com venda se a
 # venda está nas lojas da pessoa. O CPF segue a regra do painel (mascarado sem
 # `garantias_cpf`). As fotos e o vídeo abrem pela rota dos anexos do caso.
@@ -2079,7 +2079,7 @@ async def formularios_do_sac(
     (encerrado). Só para quem lê o Atendimento. `situacao` (M-898): as fechadas
     (encerradas), as abertas (o resto, com as sem venda) ou todas; o limite
     conta depois dela, então as fechadas antigas não somem atrás das novas."""
-    if not acesso.pode_ver(user):
+    if not acesso.ve_garantia(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
@@ -2208,7 +2208,7 @@ async def email_do_sac(
 async def _caso_dos_emails(session: AsyncSession, sac_id: int, user: User) -> GarantiaSac:
     """O caso, para quem pode ler os e-mails dele: lê o Atendimento, tem o caso
     no escopo e lê a conversa dele."""
-    if not acesso.pode_ver(user):
+    if not acesso.ve_garantia(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
@@ -2262,7 +2262,7 @@ async def ficha_do_sac(
     bloco "garantia". O acesso é o da lista: 403 para quem não lê o Atendimento, 404 fora do
     escopo, e só depois disso o ERP é lido. Sem ficha, 200 com o motivo. `atualizar=1` relê o ERP
     na hora (pula a memória de 60 s). Nada é gravado, nem no log da garantia."""
-    if not acesso.pode_ver(user):
+    if not acesso.ve_garantia(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
@@ -2327,7 +2327,7 @@ async def pdf_do_sac(
     """M-901: o PDF do Histórico e/ou do Laudo do caso (o Imprimir da aba Garantia), com o acesso
     dos e-mails dele (`emails_do_sac`). O laudo, só o salvo: sem ele, 409. Nada é enviado nem
     gravado, fora o "consultou" no log da garantia."""
-    if not acesso.pode_ver(user):
+    if not acesso.ve_garantia(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
@@ -2436,7 +2436,7 @@ async def _caso_do_laudo(
 ) -> tuple[GarantiaSac, Garantia | None]:
     """As travas de GET /sac/{id}/emails: lê o Atendimento (403), enxerga o caso (404) e lê a
     conversa dele (403)."""
-    if not acesso.pode_ver(user):
+    if not acesso.ve_garantia(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail={"code": "forbidden", "resource": "atendimento", "action": "view"},
@@ -2835,7 +2835,7 @@ async def historico(
             )
         )
     out = HistoricoOut(garantia_id=g.id, desde=desde, marcos=marcos)
-    if not acesso.pode_ver(user):
+    if not acesso.ve_caixa(user):
         # Quem não lê o Atendimento: só se há conversa (escondida) ligada.
         out.restrito = bool(
             await session.scalar(
@@ -3041,11 +3041,11 @@ _SECOES_DO_SAC = (
 
 async def _caso_legivel(session: AsyncSession, caso: GarantiaSac, user: User) -> bool:
     """A pessoa lê a conversa do caso? A mesma trava do /historico (revisão de
-    06/11/2026): lê o Atendimento (`acesso.pode_ver`), a caixa/e-mail da
+    06/11/2026): vê a Garantia (`acesso.ve_garantia`), a caixa/e-mail da
     conversa não está bloqueada para ela (`filtro_conversa`) e, se outra
     pessoa escreveu no protocolo, o caso já foi decidido (confirmado ou
     vinculado à mão)."""
-    if not acesso.pode_ver(user):
+    if not acesso.ve_garantia(user):
         return False
     c = AtendimentoConversa
     conv = (

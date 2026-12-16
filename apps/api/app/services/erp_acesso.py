@@ -131,6 +131,18 @@ def ve_pedidos(user: User) -> bool:
     return _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
 
 
+# 16/12/2026 (M-959, Prévia 167): a subaba Pedidos › Devolução deixou de ser só de administrador e
+# abre com a linha Devoluções dos grupos (`devolucoes` Ver), a mesma da tela Devoluções. Não pede o
+# Pedidos dos grupos nem tag de estoque: quem só tem `devolucoes` entra na tela Pedidos e vê só esta
+# subaba. A cerca da lista está em services/devolucao_financeiro.na_cerca. O Financeiro dela continua
+# só do administrador.
+def ve_devolucao(user: User) -> bool:
+    if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    devolucoes = (user.permissions or {}).get("devolucoes")
+    return isinstance(devolucoes, Mapping) and devolucoes.get("view") is True
+
+
 # 14/12/2026 (a etiqueta do Melhor Envio passou para o painel do Envio da tela Pedidos): quem só
 # consulta os pedidos e tem a linha "Pedidos — Envios Melhor Envio" dos grupos (qualquer caixinha
 # dela). A mesma régua em routers/melhor_envio_envios.pode e na coluna Envio da lista, que é por onde
@@ -242,9 +254,15 @@ def situacoes_do_armazem(user: User) -> tuple[int, ...] | None:
 def nivel(user: User) -> str | None:
     """ "completo" (o ERP inteiro), "movimentacao" (só o que é da pessoa: as abas Produtos, de
     consulta, e/ou Movimentação do Estoque, das tags dela, e/ou o Pedidos de consulta, e/ou as
-    abas Anúncios e Produto x Anúncio) ou None."""
+    abas Anúncios e Produto x Anúncio, e/ou a subaba Devolução da Pedidos) ou None."""
     if liberado(user):
         return "completo"
-    if so_movimentacao(user) or ve_produtos(user) or ve_pedidos(user) or ve_anuncios(user):
+    if (
+        so_movimentacao(user)
+        or ve_produtos(user)
+        or ve_pedidos(user)
+        or ve_anuncios(user)
+        or ve_devolucao(user)
+    ):
         return "movimentacao"
     return None

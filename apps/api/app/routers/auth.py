@@ -485,14 +485,17 @@ async def me(
     # A senha nova desta pessoa é a longa, e não a de 4 números (M-948)? Vem SEMPRE.
     extra["senha_longa"] = senha_trava.senha_longa(user)
     # /atendimento: a mesma regra da trava da API (menu e página leem isto).
-    # Fase de observação (07/10/2026): `atendimento` = vê a caixa (toda pessoa
-    # ativa, menos o operador de estoque); `atendimento_mexe` = responde e muda
+    # Fase de observação (07/10/2026): `atendimento` = entra no Atendimento;
+    # `atendimento_mexe` = responde e muda
     # a caixa (ATENDIMENTO_USUARIOS). Quem vê e não mexe lê, pede a sugestão
     # da IA e dá 👍/👎. As duas vêm SEMPRE, true ou false.
+    # M-959 (16/12/2026): entra quem vê alguma subaba pelos grupos; `atendimento_abas` diz quais
+    # ("caixa", "garantia", "metricas"). Vem SEMPRE.
     extra["atendimento"] = atendimento_acesso.pode_ver(user)
+    extra["atendimento_abas"] = atendimento_acesso.abas(user)
     extra["atendimento_mexe"] = extra["atendimento"] and atendimento_acesso.pode_mexer(user)
     # 28/10/2026: `atendimento_responde` = responde e cuida da conversa (toda a
-    # equipe que vê); `atendimento_mexe` fica para configurar a caixa.
+    # equipe que vê a Caixa); `atendimento_mexe` fica para configurar a caixa.
     extra["atendimento_responde"] = extra["atendimento"] and atendimento_acesso.pode_responder(
         user
     )
@@ -514,6 +517,8 @@ async def me(
     extra["sales_teams"] = user.sales_teams or None
     # 09/12/2026: Operação › Pedidos só para consultar (erp_pedidos, pelos grupos). Vem SEMPRE.
     extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
+    # M-959 (16/12/2026): Pedidos › Devolução pelos grupos (`devolucoes` Ver). Vem SEMPRE.
+    extra["erp_devolucao"] = erp_acesso.ve_devolucao(user)
     # 11/12/2026: as abas Anúncios e Produto x Anúncio do Estoque (`produtos` ver). Vem SEMPRE.
     extra["erp_anuncios"] = erp_acesso.ve_anuncios(user)
     await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
