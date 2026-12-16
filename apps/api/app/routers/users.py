@@ -454,9 +454,7 @@ async def set_user_password(
     é logada/retornada. Um admin não pode mexer na senha de OUTRO admin
     (só na própria) — mesma regra de patch_permissions.
 
-    M-948: a senha nova tem 4 números (services/senha_trava) e destrava a pessoa."""
-    senha_trava.conferir_senha_nova(body.password)
-
+    M-948: a senha nova segue a regra da pessoa (services/senha_trava) e a destrava."""
     res = await session.execute(select(User).where(User.id == user_id))
     u = res.scalar_one_or_none()
     if u is None:

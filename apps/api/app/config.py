@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     # A pessoa entra pelo nome (M-950). Na transição o mesmo campo aceita o e-mail, e o corpo de
     # antes ({email, password}) também. Desligar só com o ok do dono.
     login_aceita_email: bool = True
+    # A senha NOVA do administrador: False = 4 números, como a de todos (o texto da M-948); True =
+    # 8 letras ou mais, como era. É o único lugar que decide isso: o servidor pergunta a
+    # senha_trava.senha_longa, e as telas leem o `senha_longa` do /api/auth/me.
+    senha_longa_do_administrador: bool = False
 
     log_level: str = "info"
     sentry_dsn: str = ""

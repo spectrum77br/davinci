@@ -27,7 +27,7 @@ import {
   EQUIPES, PAPEIS, STATUS, TAGS_DE_ESTOQUE, erroDaApi, mesmosGrupos, resumoDasMudancas, semMudanca, telasLigadas,
   type Grupo, type ListaDeGrupos, type Mudancas,
 } from '~/lib/acessoGrupos'
-import { campoDaSenha } from '~/lib/senha'
+import { campoDaSenha, campoDeSenhaNova, faltaNaSenha } from '~/lib/senha'
 
 type UserDetail = {
   id: string
@@ -249,16 +249,15 @@ function addMarketingTeam() {
 // ── Senha ─────────────────────────────────────────────────────────────
 // 4 números (M-948); a senha fácil (1234, 0000…) e a de OUTRO administrador
 // (cannot_set_admin_password) quem recusa é o servidor. Senha nova também destrava a pessoa.
+// O administrador só mexe na dele aqui: se ela for a longa, o /me diz.
 const newPassword = ref('')
 const settingPassword = ref(false)
 const passwordMsg = ref<string | null>(null)
 const canSetPassword = computed(() => !isAdminUser.value || isSelf.value)
+const senhaLonga = computed(() => isSelf.value && !!auth.user?.senha_longa)
 async function setPassword() {
-  passwordMsg.value = null
-  if (newPassword.value.length !== 4) {
-    passwordMsg.value = 'A senha tem 4 números.'
-    return
-  }
+  passwordMsg.value = faltaNaSenha(newPassword.value, senhaLonga.value) || null
+  if (passwordMsg.value) return
   settingPassword.value = true
   try {
     await api(`/api/users/${props.userId}/password`, { method: 'POST', body: { password: newPassword.value } })
@@ -582,7 +581,7 @@ const LOGINS = [
             <span v-else>Hoje: sem senha, {{ user.email ? 'entra só por código' : 'não entra' }}.</span>
           </p>
           <div v-if="canSetPassword" class="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <input :value="newPassword" type="text" inputmode="numeric" maxlength="4" autocomplete="new-password" :placeholder="`${user.has_password ? 'nova senha' : 'definir senha'} (4 números)`" class="h-8 flex-1 rounded border border-input bg-background px-2 text-sm" data-campo="senha" @input="newPassword = campoDaSenha($event)" @keydown.enter.prevent="setPassword" />
+            <input v-bind="campoDeSenhaNova(senhaLonga)" :value="newPassword" type="text" autocomplete="new-password" :placeholder="`${user.has_password ? 'nova senha' : 'definir senha'} (${senhaLonga ? '8 letras ou mais' : '4 números'})`" class="h-8 flex-1 rounded border border-input bg-background px-2 text-sm" data-campo="senha" @input="newPassword = campoDaSenha($event, senhaLonga)" @keydown.enter.prevent="setPassword" />
             <button type="button" class="btn btn-sm h-8 py-0" :disabled="settingPassword || !newPassword" data-acao="senha" @click="setPassword">
               {{ settingPassword ? 'Salvando…' : (user.has_password ? 'Trocar a senha' : 'Definir a senha') }}
             </button>

@@ -18,6 +18,9 @@ export type AuthUser = {
   // Sistema › Histórico (25/09/2026): só vem (true) para quem o Eduardo
   // liberou. Para os outros, inclusive admin, a chave nem existe.
   historico?: boolean
+  // M-948: a senha nova desta pessoa é a longa (8 letras ou mais), e não a de 4 números. Quem decide
+  // é o servidor (SENHA_LONGA_DO_ADMINISTRADOR).
+  senha_longa?: boolean
   // Sistema › Mudanças (17/11/2026): só vem (true) para os aprovadores das
   // mudanças pedidas pelo Claude (heisenberg e thorfinn). Para os outros a
   // chave nem existe.

@@ -3,15 +3,17 @@
 // trava das tentativas) é do servidor, e a frase dele aparece embaixo do campo certo.
 //
 // A senha ATUAL aceita qualquer letra: a de antes tem 8 ou mais e continua valendo até a pessoa
-// trocar. Só as duas novas são presas em 4 números.
+// trocar. Só as duas novas são presas em 4 números (menos a do administrador, se for a longa).
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Loader2, Save, X } from 'lucide-vue-next'
-import { campoDaSenha, fraseMuitasTentativas } from '~/lib/senha'
+import { campoDaSenha, campoDeSenhaNova, faltaNaSenha, fraseMuitasTentativas } from '~/lib/senha'
 
 const emit = defineEmits<{ (e: 'fechar'): void }>()
 
 const { api } = useApi()
 const toast = useToasts()
+const auth = useAuthStore()
+const longa = computed(() => !!auth.user?.senha_longa)
 
 type Campo = 'atual' | 'nova' | 'repetir'
 const form = reactive<Record<Campo, string>>({ atual: '', nova: '', repetir: '' })
@@ -22,25 +24,25 @@ const primeiro = ref<HTMLInputElement | null>(null)
 const cheios = computed(() => !!(form.atual && form.nova && form.repetir))
 
 function digitou(campo: Campo, evento: Event) {
-  form[campo] = campo === 'atual' ? (evento.target as HTMLInputElement).value : campoDaSenha(evento)
+  form[campo] = campo === 'atual' ? (evento.target as HTMLInputElement).value : campoDaSenha(evento, longa.value)
   erros[campo] = ''
   erros.geral = ''
   // As duas novas inteiras e diferentes: avisa já, sem esperar o Salvar.
-  if (campo !== 'atual') erros.repetir = form.repetir.length === 4 && form.nova.length === 4 ? naoBate() : ''
+  if (campo !== 'atual') erros.repetir = !faltaNaSenha(form.nova, longa.value) && form.repetir.length >= form.nova.length ? naoBate() : ''
 }
 function naoBate() {
   return form.nova === form.repetir ? '' : 'As duas senhas não batem'
 }
 
 const CAMPO_DO_ERRO: Record<string, Campo> = {
-  senha_atual_errada: 'atual', rate_limited: 'atual', senha_4_digitos: 'nova', senha_obvia: 'nova', senha_igual: 'nova',
+  senha_atual_errada: 'atual', rate_limited: 'atual', senha_4_digitos: 'nova', senha_curta: 'nova', senha_obvia: 'nova', senha_igual: 'nova',
 }
 
 async function salvar() {
   if (salvando.value || !cheios.value) return
   erros.atual = ''
   erros.geral = ''
-  erros.nova = form.nova.length === 4 ? '' : 'A senha tem 4 números.'
+  erros.nova = faltaNaSenha(form.nova, longa.value)
   erros.repetir = naoBate()
   if (erros.nova || erros.repetir) return
   salvando.value = true
@@ -86,11 +88,11 @@ const CAMPO = 'mt-1 h-10 w-full rounded border border-input bg-background px-2 t
           <span v-if="erros.atual" role="alert" class="mt-1 block text-destructive" data-erro="atual">{{ erros.atual }}</span>
         </label>
         <label class="block text-xs">Nova senha *
-          <input :value="form.nova" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" :class="CAMPO" :aria-invalid="!!erros.nova" data-campo="nova" @input="digitou('nova', $event)">
+          <input v-bind="campoDeSenhaNova(longa)" :value="form.nova" type="password" autocomplete="new-password" :class="CAMPO" :aria-invalid="!!erros.nova" data-campo="nova" @input="digitou('nova', $event)">
           <span v-if="erros.nova" role="alert" class="mt-1 block text-destructive" data-erro="nova">{{ erros.nova }}</span>
         </label>
         <label class="block text-xs">Repetir nova senha *
-          <input :value="form.repetir" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" :class="CAMPO" :aria-invalid="!!erros.repetir" data-campo="repetir" @input="digitou('repetir', $event)">
+          <input v-bind="campoDeSenhaNova(longa)" :value="form.repetir" type="password" autocomplete="new-password" :class="CAMPO" :aria-invalid="!!erros.repetir" data-campo="repetir" @input="digitou('repetir', $event)">
           <span v-if="erros.repetir" role="alert" class="mt-1 block text-destructive" data-erro="repetir">{{ erros.repetir }}</span>
         </label>
       </div>

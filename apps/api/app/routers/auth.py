@@ -392,7 +392,7 @@ async def trocar_senha(
     """A pessoa troca a própria senha (M-951). A regra da nova e a contagem dos erros da atual são
     as de services/senha_trava. Quem foi travado e tem a sessão aberta se destrava por aqui; os 15
     minutos valem. Nenhuma sessão cai."""
-    senha_trava.conferir_senha_nova(body.senha_nova)
+    senha_trava.conferir_senha_nova(body.senha_nova, longa=senha_trava.senha_longa(user))
     if body.senha_nova == body.senha_atual:
         raise HTTPException(
             422, detail={"code": "senha_igual", "mensagem": "A nova senha é igual à atual."}
@@ -462,6 +462,8 @@ async def me(
     # desligadas e se o Layout saiu. Vem SEMPRE; vazio para administrador e para quem não tem
     # nada fechado (composables/useColunasDoGrupo, no web).
     extra["colunas"] = acesso_colunas.da_pessoa(user)
+    # A senha nova desta pessoa é a longa, e não a de 4 números (M-948)? Vem SEMPRE.
+    extra["senha_longa"] = senha_trava.senha_longa(user)
     # /atendimento: a mesma regra da trava da API (menu e página leem isto).
     # Fase de observação (07/10/2026): `atendimento` = vê a caixa (toda pessoa
     # ativa, menos o operador de estoque); `atendimento_mexe` = responde e muda
