@@ -67,8 +67,8 @@ async function principal() {
       'londres', 'Grupos', 'Estoque, Vendas',
       'Dados', 'Nome *', 'Status', 'Ativo', 'Pendente', 'Suspenso', 'Tuta', 'UpSeller', 'AdsPower', 'Threema',
       'Contas', 'Equipes', 'Equipe 1, Equipe 3', 'Estoque', 'Tags de envio', '.cd, .sp', 'Marketing', 'Equipes de marketing', '—',
-      'Senha de acesso', 'Trocar senha', 'Cancelar', 'Salvar',
-    ], 'nenhuma frase')
+      'Senha de acesso', 'Trocar senha', 'Mínimo de 2 letras e 2 números (ex.: ab12).', 'Cancelar', 'Salvar',
+    ], 'nenhuma frase, só a dica da senha (M-978)')
     assert.equal(j.campo('grupos').getAttribute('aria-label'), 'Grupos: Estoque, Vendas')
     assert.deepEqual([j.tela.tem('[data-campo=equipe]'), j.tela.tem('[data-campo=duoke]')], [false, false], 'M-977')
     assert.deepEqual([...j.tela.um('[data-secao=dados]').querySelectorAll('[data-campo]')].map((c) => c.dataset.campo), ['nome', 'status', 'tuta', 'upseller', 'adspower', 'threema'])

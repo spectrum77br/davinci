@@ -2,17 +2,19 @@
 // A janela Trocar senha, da própria pessoa (M-951, 15/12/2026). Pede só a senha nova: a atual e a
 // repetição saíram (Eduardo, 16/12/2026: "tire o negocio de colocar a senha antiga, so coloca a
 // senha nova"). Sem a repetição, os números aparecem enquanto a pessoa digita e somem no Salvar,
-// quando o campo volta a ser de senha e o navegador oferece guardar. A regra (4 números, as fáceis)
-// é do servidor, e a frase dele aparece embaixo do campo.
+// quando o campo volta a ser de senha e o navegador oferece guardar. A regra (M-978: letras e
+// números, pelo menos 2 de cada; as fracas; o próprio nome) é do servidor, e a frase dele aparece
+// embaixo do campo; antes do Salvar, a tela só confere o que o lib/senha espelha.
 //
 // `obrigatoria` (16/12/2026; Eduardo: "vai aparecer uma telinha para todos os nossos usuarios para
 // trocar a senha quando atualizarmos"): a mesma janela, aberta pelo layout para quem ainda tem a
-// senha de antes. Não fecha no X, no Esc nem clicando fora: troca ou sai; o administrador tem
-// "Agora não". Trocou numa aba, a telinha some das outras: elas perguntam ao servidor na hora do
-// aviso (localStorage) e quando a pessoa volta para elas (trocou em outro aparelho).
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+// senha de antes. Não fecha no X, no Esc nem clicando fora: troca ou sai. O "Agora não" do
+// administrador saiu na M-978 (16/12/2026: todos trocam, administrador também). Trocou numa aba, a
+// telinha some das outras: elas perguntam ao servidor na hora do aviso (localStorage) e quando a
+// pessoa volta para elas (trocou em outro aparelho).
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Loader2, Save, X } from 'lucide-vue-next'
-import { campoDaSenha, campoDeSenhaNova, faltaNaSenha } from '~/lib/senha'
+import { CAMPO_DA_SENHA_NOVA, DICA_DA_SENHA, campoDaSenha, faltaNaSenha } from '~/lib/senha'
 
 const props = defineProps<{ obrigatoria?: boolean }>()
 const emit = defineEmits<{ (e: 'fechar'): void }>()
@@ -20,7 +22,6 @@ const emit = defineEmits<{ (e: 'fechar'): void }>()
 const { api } = useApi()
 const toast = useToasts()
 const auth = useAuthStore()
-const longa = computed(() => !!auth.user?.senha_longa)
 
 const nova = ref('')
 const erro = ref('')
@@ -29,7 +30,7 @@ const salvando = ref(false)
 const campo = ref<HTMLInputElement | null>(null)
 
 function digitou(evento: Event) {
-  nova.value = campoDaSenha(evento, longa.value)
+  nova.value = campoDaSenha(evento)
   erro.value = ''
   erroGeral.value = ''
 }
@@ -37,7 +38,7 @@ function digitou(evento: Event) {
 async function salvar() {
   if (salvando.value || !nova.value) return
   erroGeral.value = ''
-  erro.value = faltaNaSenha(nova.value, longa.value)
+  erro.value = faltaNaSenha(nova.value)
   if (erro.value) return
   salvando.value = true
   try {
@@ -120,18 +121,18 @@ const CAMPO = 'mt-1 h-10 w-full rounded border border-input bg-background px-2 t
       <input type="text" name="username" autocomplete="username" class="sr-only" tabindex="-1" aria-hidden="true" readonly :value="auth.user?.name ?? ''">
       <div class="space-y-3 overflow-y-auto px-5 py-4">
         <p v-if="obrigatoria" class="text-sm" data-aviso>
-          Agora a senha do DaVinci tem 4 números. Seu usuário continua o mesmo: <strong class="break-words">{{ auth.user?.name }}</strong>.
+          Agora a senha do DaVinci tem letras e números. Seu usuário continua o mesmo: <strong class="break-words">{{ auth.user?.name }}</strong>.
         </p>
-        <label class="block text-xs">{{ longa ? 'Nova senha *' : 'Nova senha (4 números) *' }}
-          <input ref="campo" v-bind="campoDeSenhaNova(longa)" :value="nova" :type="salvando ? 'password' : 'text'" autocomplete="new-password" :class="CAMPO" :aria-invalid="!!erro" data-campo="nova" @input="digitou">
+        <label class="block text-xs">Nova senha (letras e números) *
+          <input ref="campo" v-bind="CAMPO_DA_SENHA_NOVA" :value="nova" :type="salvando ? 'password' : 'text'" autocomplete="new-password" :class="CAMPO" :aria-invalid="!!erro" data-campo="nova" @input="digitou">
           <span v-if="erro" role="alert" class="mt-1 block text-destructive" data-erro="nova">{{ erro }}</span>
+          <span v-else class="mt-1 block text-muted-foreground" data-dica="nova">{{ DICA_DA_SENHA }}</span>
         </label>
       </div>
       <div class="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
         <p v-if="erroGeral" role="alert" class="min-w-full text-xs text-destructive" data-erro="geral">{{ erroGeral }}</p>
         <template v-if="obrigatoria">
           <button type="button" class="btn btn-sm mr-auto h-9 py-0 sm:h-8" :disabled="salvando" data-acao="sair" @click="sair">Sair</button>
-          <button v-if="auth.isAdmin" type="button" class="btn btn-sm h-9 py-0 sm:h-8" :disabled="salvando" data-acao="agora-nao" @click="fechar">Agora não</button>
         </template>
         <button v-else type="button" class="btn btn-sm h-9 py-0 sm:h-8" :disabled="salvando" data-acao="cancelar" @click="fechar">Cancelar</button>
         <button type="submit" class="btn btn-sm btn-primary h-9 py-0 sm:h-8" :disabled="salvando || !nova" data-acao="salvar">

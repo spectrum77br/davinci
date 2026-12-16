@@ -25,6 +25,7 @@ import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import { STATUS, csvDoExcel, erroDaApi, nomesDasTags, textoDosGrupos } from '~/lib/acessoGrupos'
 import { isoToday } from '~/lib/date'
+import { CAMPO_DA_SENHA_NOVA, DICA_DA_SENHA, FRASE_DA_SENHA, SENHA_LETRAS_E_NUMEROS, faltaNaSenha } from '~/lib/senha'
 import { TABS_USUARIOS } from '~/lib/navGroups'
 import { TAGS_DE_ENVIO } from '~/lib/tagsDeEnvio'
 
@@ -270,7 +271,8 @@ const errosNovo = reactive<{ name?: string, password?: string, geral?: string }>
 const ERROS_DO_SERVIDOR: Record<string, ['name' | 'password', string]> = {
   nome_obrigatorio: ['name', 'Preencha o nome.'],
   nome_repetido: ['name', 'Já existe um usuário com este nome.'],
-  senha_4_digitos: ['password', 'A senha tem 4 números.'],
+  // M-978 (16/12/2026): a regra é a de letras e números, a mesma do lib/senha e do servidor.
+  senha_fraca: ['password', FRASE_DA_SENHA],
   senha_obvia: ['password', 'Senha fácil demais. Escolha outra.'],
 }
 function limparErrosNovo() {
@@ -281,15 +283,12 @@ function abrirNovo() {
   limparErrosNovo()
   showNew.value = true
 }
-function digitarSenha(e: Event) {
-  const campo = e.target as HTMLInputElement
-  draft.value.password = campo.value = campo.value.replace(/\D/g, '').slice(0, 4)
-}
 async function createUser() {
   limparErrosNovo()
-  const d = Object.fromEntries(Object.entries(draft.value).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v))
+  // A senha vai como foi digitada (o espaço é recusado, não cortado).
+  const d = Object.fromEntries(Object.entries(draft.value).map(([k, v]) => [k, k === 'password' ? v : v.trim()]).filter(([, v]) => v))
   if (!d.name) errosNovo.name = ERROS_DO_SERVIDOR.nome_obrigatorio[1]
-  if (d.password?.length !== 4) errosNovo.password = ERROS_DO_SERVIDOR.senha_4_digitos[1]
+  errosNovo.password = faltaNaSenha(d.password ?? '') || undefined
   if (errosNovo.name || errosNovo.password) return
   creating.value = true
   try {
@@ -455,8 +454,9 @@ onMounted(() => {
           <h3 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Senha de acesso</h3>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label class="block text-xs">Senha *
-              <input :value="draft.password" type="text" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="4 números" :class="CAMPO" :aria-invalid="!!errosNovo.password" data-campo="senha" @input="digitarSenha" />
+              <input v-model="draft.password" v-bind="CAMPO_DA_SENHA_NOVA" type="text" autocomplete="new-password" :placeholder="SENHA_LETRAS_E_NUMEROS" :class="CAMPO" :aria-invalid="!!errosNovo.password" data-campo="senha" />
               <span v-if="errosNovo.password" role="alert" class="mt-1 block text-destructive" data-erro="senha">{{ errosNovo.password }}</span>
+              <span v-else class="mt-1 block text-muted-foreground" data-dica="senha">{{ DICA_DA_SENHA }}</span>
             </label>
           </div>
         </section>

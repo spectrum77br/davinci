@@ -264,7 +264,7 @@ async def create_user(
 
     password_hash = None
     if body.password is not None:
-        senha_trava.conferir_senha_nova(body.password)
+        senha_trava.conferir_senha_nova(body.password, nome=body.name)
         password_hash = hash_password(body.password)
 
     sales_teams = _normalize_sales_teams(body.sales_teams)

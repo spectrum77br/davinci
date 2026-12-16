@@ -283,11 +283,11 @@ function dubleApi(banco) {
       return { items: itens.map(publico), total: itens.length, page: 1, per_page: 200 }
     }
     if (metodo === 'POST' && url === '/api/users') {
-      // Como o servidor da M-948 e da M-950: o nome e a senha de 4 números; o e-mail não vem.
+      // Como o servidor da M-950 e da M-978: o nome e a senha de letras e números; o e-mail não vem.
       const { name: nome, password: senha, ...resto } = options.body
       const dono = banco.usuarios.find((u) => u.name?.toLowerCase() === nome.toLowerCase())
       if (dono) throw erro(409, { code: 'nome_repetido', mensagem: dono.disabled_at ? 'Este nome é de um usuário desabilitado. Use outro.' : 'Já existe um usuário com este nome.' })
-      if (senha === '1234') throw erro(422, { code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' })
+      if (senha === 'abc123') throw erro(422, { code: 'senha_obvia', mensagem: 'Senha fácil demais. Escolha outra.' })
       if (resto.threema === 'CURTO') throw erro(422, { code: 'threema_invalido', message: 'O ID do Threema tem 8 letras/números (ex.: ABCD1234): confira.' })
       banco.usuarios.push(pessoa(nome, { ...resto, email: null, name: nome, status: 'pending', has_password: true }))
       return publico(banco.usuarios.at(-1))
@@ -572,7 +572,7 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(t.corpo().map((l) => celula(l, 1)), ['Admin de sempre', 'londres', 'novata', 'paris'], 'sai da lista')
     assert.ok(banco.usuarios.find((u) => u.id === 'israel').disabled_at, 'continua guardado, desabilitado')
 
-    // "+ Incluir": o Nome e a Senha, sem frase, sem E-mail e sem Bling.
+    // "+ Incluir": o Nome e a Senha, sem frase (só a dica da senha, M-978), sem E-mail e sem Bling.
     await t.clicar('[data-acao="incluir"]')
     const novo = () => t.$('[data-usuario-novo]')
     const campo = (c) => novo().querySelector(`[data-campo="${c}"]`)
@@ -580,17 +580,27 @@ const celula = (linha, i) => linha[i]
     const erroDe = (c) => t.texto(novo().querySelector(`[data-erro="${c}"]`))
     const postados = () => t.calls.filter(([m, u]) => m === 'POST' && u === '/api/users')
     assert.deepEqual([...novo().querySelectorAll('h2, h3, label, p, button')].map(t.texto).filter(Boolean),
-      ['Novo usuário', 'Dados', 'Nome *', 'Tuta', 'UpSeller', 'AdsPower', 'Threema', 'Senha de acesso', 'Senha *', 'Cancelar', 'Criar'])
+      ['Novo usuário', 'Dados', 'Nome *', 'Tuta', 'UpSeller', 'AdsPower', 'Threema', 'Senha de acesso', 'Senha * Mínimo de 2 letras e 2 números (ex.: ab12).', 'Cancelar', 'Criar'])
     assert.ok([...novo().querySelectorAll('h3')].every((h) => /\buppercase\b/.test(h.className)), 'as seções em caixa alta')
     assert.match(novo().querySelector('[data-secao="dados"] .grid').className, /sm:grid-cols-3/, '3 por linha')
-    assert.deepEqual(['inputmode', 'maxlength'].map((a) => campo('senha').getAttribute(a)), ['numeric', '4'])
-    // Faltando: o erro embaixo do campo certo, e nada vai.
+    // M-978: letras e números, com a dica embaixo; o teclado é o comum.
+    assert.deepEqual(['inputmode', 'maxlength', 'placeholder'].map((a) => campo('senha').getAttribute(a)), [null, '128', 'letras e números'])
+    assert.equal(t.texto(novo().querySelector('[data-dica="senha"]')), 'Mínimo de 2 letras e 2 números (ex.: ab12).')
+    // Faltando: o erro embaixo do campo certo (no lugar da dica), e nada vai.
     await criar()
-    assert.deepEqual([erroDe('nome'), erroDe('senha')], ['Preencha o nome.', 'A senha tem 4 números.'])
+    assert.deepEqual([erroDe('nome'), erroDe('senha')], ['Preencha o nome.', 'A senha precisa ter pelo menos 2 letras e 2 números (ex.: ab12).'])
+    assert.equal(novo().querySelector('[data-dica="senha"]'), null)
     assert.ok(campo('nome').closest('label').contains(novo().querySelector('[data-erro="nome"]')) && campo('senha').closest('label').contains(novo().querySelector('[data-erro="senha"]')))
-    // A senha só aceita números, no máximo 4.
-    await t.digitar(campo('senha'), '1a2-34567')
-    assert.equal(campo('senha').value, '1234')
+    // Nada é tirado do que se digita, nem o espaço: a regra recusa, sem perguntar ao servidor.
+    for (const fraca of ['1234', 'abcd', 'a123', 'ab1', 'ab 12', ' ab12']) {
+      await t.digitar(campo('senha'), fraca)
+      assert.equal(campo('senha').value, fraca)
+      const antes = postados().length
+      await t.digitar(campo('nome'), 'tokyo')
+      await criar()
+      assert.deepEqual([erroDe('senha'), postados().length], ['A senha precisa ter pelo menos 2 letras e 2 números (ex.: ab12).', antes], fraca)
+    }
+    await t.digitar(campo('senha'), 'abc123')
     await t.digitar(campo('nome'), ' Londres ')
     await criar()
     assert.deepEqual([erroDe('nome'), erroDe('senha')], ['Já existe um usuário com este nome.', ''], 'do servidor, no campo do nome')
@@ -602,7 +612,7 @@ const celula = (linha, i) => linha[i]
     await criar()
     assert.deepEqual([erroDe('nome'), erroDe('senha')], ['', 'Senha fácil demais. Escolha outra.'])
     // O de outro campo, no rodapé.
-    await t.digitar(campo('senha'), '7305')
+    await t.digitar(campo('senha'), 'to7305')
     await t.digitar(campo('threema'), 'CURTO')
     await criar()
     assert.match(erroDe('geral'), /^O ID do Threema tem 8 letras/)
@@ -611,7 +621,7 @@ const celula = (linha, i) => linha[i]
     await t.digitar(campo('upseller'), 'tokyo-up')
     const antes = postados().length
     await criar()
-    assert.deepEqual(postados().slice(antes), [['POST', '/api/users', { name: 'tokyo', password: '7305', upseller: 'tokyo-up' }]])
+    assert.deepEqual(postados().slice(antes), [['POST', '/api/users', { name: 'tokyo', password: 'to7305', upseller: 'tokyo-up' }]])
     assert.equal(novo(), null)
     assert.equal(t.texto(t.$('[data-usuario-editar] [data-usuario-titulo]')), 'tokyo')
     assert.equal(t.texto(t.$('[data-caixas="grupos"]')), '—', 'sem grupo: para marcar agora')
@@ -687,7 +697,7 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual([...j().querySelectorAll('h3')].map(t.texto), ['Grupos', 'Dados', 'Contas', 'Estoque', 'Marketing', 'Senha de acesso'])
     assert.deepEqual([...j().querySelectorAll('[data-secao="dados"] label')].map((l) => l.firstChild.textContent.trim()),
       ['Nome *', 'Status', 'Tuta', 'UpSeller', 'AdsPower', 'Threema'])
-    assert.equal(j().querySelectorAll('p').length, 0)
+    assert.deepEqual([...j().querySelectorAll('p')].map((p) => p.dataset.dica), ['senha'], 'só a dica da senha (M-978)')
     assert.doesNotMatch(j().innerHTML, /@exemplo|e-mail|bling|atendimento/i)
     const valor = (chave) => t.texto(j().querySelector(`[data-caixas="${chave}"]`))
     const caixa = (chave, v) => j().querySelector(`[data-caixas-menu="${chave}"] [data-opcao="${v}"] input`)

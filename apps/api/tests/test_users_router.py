@@ -192,22 +192,22 @@ async def test_create_user_with_password(client, make_user, auth_as):
     auth_as(admin)
     r = await client.post(
         "/api/users",
-        json={"email": "comsenha@davinci-test.com", "name": "fulano", "password": "4827"},
+        json={"email": "comsenha@davinci-test.com", "name": "fulano", "password": "pe4827"},
     )
     assert r.status_code == 201, r.text
     assert r.json()["has_password"] is True
 
 
 @pytest.mark.asyncio
-async def test_create_user_senha_sem_4_numeros(client, make_user, auth_as):
+async def test_create_user_senha_fraca(client, make_user, auth_as):
     admin = await make_user(role=UserRole.ADMIN)
     auth_as(admin)
     r = await client.post(
         "/api/users",
-        json={"email": "curta@davinci-test.com", "name": "fulano", "password": "123"},
+        json={"email": "curta@davinci-test.com", "name": "fulano", "password": "1234"},
     )
     assert r.status_code == 422
-    assert r.json()["detail"]["code"] == "senha_4_digitos"
+    assert r.json()["detail"]["code"] == "senha_fraca"
 
 
 @pytest.mark.asyncio
@@ -222,7 +222,7 @@ async def test_admin_sets_user_password(client, make_user, auth_as):
 
     r = await client.post(
         f"/api/users/{target.id}/password",
-        json={"password": "4827"},
+        json={"password": "pe4827"},
     )
     assert r.status_code == 204, r.text
 
@@ -232,7 +232,7 @@ async def test_admin_sets_user_password(client, make_user, auth_as):
 
 
 @pytest.mark.asyncio
-async def test_set_password_sem_4_numeros(client, make_user, auth_as):
+async def test_set_password_senha_fraca(client, make_user, auth_as):
     admin = await make_user(role=UserRole.ADMIN)
     target = await make_user(email="alvo@davinci-test.com")
     auth_as(admin)
@@ -241,7 +241,7 @@ async def test_set_password_sem_4_numeros(client, make_user, auth_as):
         json={"password": "abc"},
     )
     assert r.status_code == 422
-    assert r.json()["detail"]["code"] == "senha_4_digitos"
+    assert r.json()["detail"]["code"] == "senha_fraca"
 
 
 @pytest.mark.asyncio
@@ -251,7 +251,7 @@ async def test_cannot_set_other_admin_password(client, make_user, auth_as):
     auth_as(admin1)
     r = await client.post(
         f"/api/users/{admin2.id}/password",
-        json={"password": "4827"},
+        json={"password": "pe4827"},
     )
     assert r.status_code == 403
     assert r.json()["detail"]["code"] == "cannot_set_admin_password"
