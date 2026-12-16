@@ -31,7 +31,7 @@ function loadLib(rel) {
 const nav = loadLib('../lib/navGroups.ts')
 const v = { view: true }
 const P = (o) => ({ status: 'active', ...o })
-const ADMIN = P({ role: 'admin', historico: true })
+const ADMIN = P({ role: 'admin', historico: true, historico_threema: true })
 const ADMIN_SEM_HISTORICO = P({ role: 'admin' })
 // Como o jinshi em produção: vê Configurações e as três telas de Integrações.
 const GESTOR = P({ role: 'user', permissions: { configuracoes: v, integracoes: v, sincronizacoes: v, alertas: v } })
@@ -44,9 +44,9 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
 // ═══════════════════════════════════════════════ lib/navGroups
 {
   assert.equal(nav.TABS_SISTEMA, undefined, 'o grupo Sistema acabou')
-  assert.deepEqual(rotulos(nav.TABS_INTEGRACOES), ['Integrações', 'Sincronizações', 'Alertas', 'Histórico'])
+  assert.deepEqual(rotulos(nav.TABS_INTEGRACOES), ['Integrações', 'Sincronizações', 'Alertas'])
   assert.deepEqual(nav.TABS_INTEGRACOES.map((t) => t.resource ?? t.soComChave),
-    ['integracoes', 'sincronizacoes', 'alertas', 'historico'], 'mesmas permissões de antes')
+    ['integracoes', 'sincronizacoes', 'alertas'], 'mesmas permissões de antes')
   // M-147 (28/11/2026): a primeira fileira de Cadastros em A–Z pelo nome da aba (localeCompare
   // pt-BR: "E-mails" antes de "Empresas"; "Integrações" entre "Imobilizado" e "Legendas").
   // M-148: Marcas, Redes Sociais, Produtos e Centro de custo saíram da primeira fileira (foram
@@ -66,7 +66,8 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // M-148: a aba Cadastros virou grupo, como Integrações.
   assert.equal(cadastrosAba.abas, nav.TABS_CADASTROS_GRUPO)
   // Envios Threema (tarefa 16) e Banco (M-443): só para admin.
-  assert.deepEqual(envios, { to: '/envios-threema', label: 'Threema', adminOnly: true })
+  // M-968: a Threema virou grupo (Threema | Envios).
+  assert.deepEqual([envios.to, envios.abas], ['/envios-threema', nav.TABS_THREEMA])
   assert.deepEqual(aba('Banco'), { to: '/bancos', label: 'Banco', adminOnly: true })
   // Quem vê só parte das abas: as dele, em A–Z entre si.
   const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
@@ -122,17 +123,22 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, { ...GESTOR, historico: true })), ['/usuarios-historico'])
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_USUARIOS, GESTOR)), [], 'quem não é admin não vê Tarefas na barra (tem o item do menu)')
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CONFIGURACOES, COMUM)), [])
-  // Abas de Integrações: o Histórico só com a chave do /me, nem todo admin.
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_INTEGRACOES, ADMIN)), ['/integrations', '/sincronizacoes', '/alertas', '/historico'])
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_INTEGRACOES, ADMIN_SEM_HISTORICO)), ['/integrations', '/sincronizacoes', '/alertas'])
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_INTEGRACOES, GESTOR)), ['/integrations', '/sincronizacoes', '/alertas'])
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_INTEGRACOES, { ...GESTOR, historico: false })), ['/integrations', '/sincronizacoes', '/alertas'])
+  // M-968: o Histórico saiu de Integrações, com ou sem a chave do /me.
+  for (const u of [ADMIN, ADMIN_SEM_HISTORICO, GESTOR, { ...GESTOR, historico: true }]) assert.deepEqual(tos(nav.allowedTabs(nav.TABS_INTEGRACOES, u)), ['/integrations', '/sincronizacoes', '/alertas'])
+  // M-968: Threema | Envios; os envios só para quem está na lista "Quem pode ver", não pelo grupo.
+  assert.deepEqual(rotulos(nav.TABS_THREEMA), ['Threema', 'Envios'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_THREEMA, ADMIN)), ['/envios-threema', '/threema-envios'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_THREEMA, { ...ADMIN_SEM_HISTORICO, historico: true })), ['/envios-threema'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_THREEMA, { ...GESTOR, historico: true })), [])
+  const threemaDe = (u) => nav.allowedTabs(nav.TABS_CADASTROS, u).find((t) => t.label === 'Threema')
+  assert.equal(threemaDe(ADMIN).to, '/envios-threema')
+  assert.equal(threemaDe({ ...GESTOR, historico: true }), undefined)
   // A aba Integrações de Cadastros: só para quem vê alguma de dentro, levando à primeira.
   const integDe = (u) => nav.allowedTabs(nav.TABS_CADASTROS, u).find((t) => t.label === 'Integrações')
   assert.equal(integDe(ADMIN).to, '/integrations')
   assert.equal(integDe(SO_ALERTAS).to, '/alertas', 'quem só vê Alertas cai nos Alertas')
   assert.equal(integDe(COMUM), undefined, 'sem nenhuma das telas, sem a aba')
-  assert.equal(integDe(P({ role: 'user', historico: true })).to, '/historico')
+  assert.equal(integDe(P({ role: 'user', historico: true })), undefined, 'só o Histórico não abre mais Integrações')
 }
 
 // ═══════════════════════════════════════════════ menu lateral (AppSidebar de verdade)
@@ -165,7 +171,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
 {
   for (const u of [ADMIN, ADMIN_SEM_HISTORICO, GESTOR, SO_ALERTAS, COMUM]) {
     const m = montarMenu(u)
-    for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/historico', '/users', '/faturas', '/permissoes', '/usuarios', '/usuarios-grupos', '/cadastros/usuarios', '/cadastros/usuarios-grupos']) {
+    for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/usuarios-historico', '/threema-envios', '/users', '/faturas', '/permissoes', '/usuarios', '/usuarios-grupos', '/cadastros/usuarios', '/cadastros/usuarios-grupos']) {
       assert.ok(!rotas(m).includes(r), `${r} não é mais item do menu`)
     }
     assert.equal(secao(m, 'Sistema'), undefined, 'Sistema some (só a Auditoria do dono ficou)')
@@ -193,7 +199,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.ok(itemCadastros(ADMIN).match.includes('/aba-de-mentira'), 'a aba nova acende o item')
   assert.equal(itemCadastros(P({ role: 'user', permissions: { cadastro_produtos: v, lojas_info: v } })).to, '/cadastros/centro-custo')
   assert.equal(itemCadastros(P({ role: 'user', permissions: { lojas_info: v, empresa: v } })).to, '/store-info')
-  for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/historico']) assert.ok(cad.match.includes(r), `Cadastros marcado em ${r}`)
+  for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/usuarios-historico', '/threema-envios']) assert.ok(cad.match.includes(r), `Cadastros marcado em ${r}`)
   for (const t of nav.TABS_CADASTROS_GRUPO) assert.ok(cad.match.includes(t.to), `Cadastros marcado em ${t.to}`)
 
   // Marcação do item certo em cada página.
@@ -201,7 +207,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     const m = montarMenu(u, { rota })
     return m.visibleSections.value.flatMap((s) => s.items).filter((i) => m.isActive(i)).map((i) => i.label)
   }
-  assert.deepEqual(ativo(ADMIN, '/historico'), ['Cadastros'])
+  for (const r of ['/usuarios-historico', '/threema-envios']) assert.deepEqual(ativo(ADMIN, r), ['Cadastros'])
   // M-148: o item Cadastros fica marcado em todas as sub-abas do grupo Cadastros.
   for (const t of nav.TABS_CADASTROS_GRUPO) assert.deepEqual(ativo(ADMIN, t.to), ['Cadastros'], t.to)
   assert.deepEqual(ativo(ADMIN, '/envios-threema'), ['Cadastros'], 'Threema marca o item Cadastros do menu')
@@ -295,13 +301,13 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
       ...nomes.map((n) => params[n]))
   }
   // Em /envios-threema e em /bancos só a aba delas acende (não a aba Cadastros, que acende em /cadastros/*).
-  for (const [rota, label] of [['/envios-threema', 'Threema'], ['/bancos', 'Banco']]) {
+  for (const [rota, label] of [['/envios-threema', 'Threema'], ['/threema-envios', 'Threema'], ['/usuarios-historico', 'Usuários'], ['/bancos', 'Banco']]) {
     const m = montar(nav.TABS_CADASTROS, ADMIN, rota)
     assert.deepEqual(m.visible.value.filter((t) => m.isActive(t)).map((t) => t.label), [label])
   }
-  const c = montar(nav.TABS_CADASTROS, ADMIN, '/historico')
+  const c = montar(nav.TABS_CADASTROS, ADMIN, '/alertas')
   const integ = c.visible.value.find((t) => t.label === 'Integrações')
-  assert.ok(c.isActive(integ), 'em /historico a aba Integrações de Cadastros fica marcada')
+  assert.ok(c.isActive(integ), 'em /alertas a aba Integrações de Cadastros fica marcada')
   assert.ok(!c.isActive(c.visible.value.find((t) => t.label === 'Cadastros')))
   // M-148: a aba Cadastros (grupo) fica marcada em todas as sub-abas, e só ela.
   for (const sub of nav.TABS_CADASTROS_GRUPO) {
@@ -332,7 +338,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   for (const p of ['pages/integrations.vue', 'components/IntegracoesTopo.vue']) {
     assert.match(pagina(`../${p}`), /<CadastrosTopo[^>]*>\s*<RouteTabs :tabs="TABS_INTEGRACOES" sub \/>/, `${p}: Cadastros e, embaixo, Integrações`)
   }
-  for (const p of ['sincronizacoes.vue', 'alertas.vue', 'historico.vue']) assert.match(pagina(p), /<IntegracoesTopo\s+titulo="/, p)
+  for (const p of ['sincronizacoes.vue', 'alertas.vue']) assert.match(pagina(p), /<IntegracoesTopo\s+titulo="/, p)
   {
     const p = 'configuracoes.vue'
     assert.match(pagina(p), /<RouteTabs :tabs="TABS_CONFIGURACOES" \/>/, p)
@@ -376,7 +382,7 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.match(pagina('integrations.vue'), /permission: \{ resource: 'integracoes', action: 'view' \}/)
   assert.match(pagina('sincronizacoes.vue'), /permission: \{ resource: 'sincronizacoes', action: 'view' \}/)
   assert.match(pagina('alertas.vue'), /permission: \{ resource: 'alertas', action: 'view' \}/)
-  assert.match(pagina('historico.vue'), /if \(auth\.user\?\.historico !== true\) \{\s*\/\/ Mesma mensagem do Nuxt para rota inexistente\./)
+  assert.match(pagina('usuarios-historico.vue'), /if \(auth\.user\?\.historico !== true\) \{\s*\/\/ Mesma mensagem do Nuxt para rota inexistente\./)
   assert.doesNotMatch(pagina('tarefas.vue'), /definePageMeta/, 'Tarefas continua aberta a todos (cada um vê as suas)')
   assert.match(pagina('ouvidoria/robos.vue'), />Cadastros › Integrações<\/NuxtLink>/)
 }

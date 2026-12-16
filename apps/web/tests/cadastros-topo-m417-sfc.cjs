@@ -1,13 +1,13 @@
 // Run from apps/web: node tests/cadastros-topo-m417-sfc.cjs
 // M-417 (Harry 03/12/2026): o topo de Cadastros (components/CadastrosTopo.vue) em Integrações,
-// Sincronizações, Alertas, Histórico, Empresas e Contabilidade. O pedaço do topo de cada página é
+// Sincronizações, Alertas, Threema › Envios (M-968), Empresas e Contabilidade. O pedaço do topo de cada página é
 // compilado e renderizado DE VERDADE (com CadastrosTopo, RouteTabs, IntegracoesTopo e
 // NfseSegmentado de verdade; o resto da página não entra). Trava:
 //  - "Cadastros" uma vez; abas sem símbolo nem número; "recarregar" não aparece em nenhuma das 6;
 //  - Empresas e Contabilidade: antes da senha, só o título e a 1ª fileira (a barra nem é montada);
 //    depois, a barra na ordem do pedido; trancou de novo, some; o resto só existe com a senha;
 //  - Alertas pelo sino: com a aba Integrações na fileira, o topo; sem ela, título e frase de antes;
-//  - Histórico nas duas visões; o menu da célula de Empresas fora da rolagem.
+//  - Threema › Envios com e sem a fileira Threema | Envios; o menu da célula de Empresas fora da rolagem.
 // Só código e HTML de SSR; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -27,7 +27,7 @@ const nav = {}
 new Function('exports', 'require', transpile(ler('lib/navGroups.ts')))(nav, require)
 
 // ═══════════════════════════════════════════════ componentes de verdade
-let usuario = { role: 'admin', status: 'active', historico: true }
+let usuario = { role: 'admin', status: 'active', historico: true, historico_threema: true }
 let rota = '/integrations'
 let semIntegracoes = false // o caso "a fileira dela não tem a aba Integrações"
 const navDaVez = {
@@ -61,7 +61,7 @@ async function topo(rel, tag, estado) {
   assert.deepEqual(c.errors, [], rel)
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', transpile(c.code))(requerer, mod, mod.exports)
-  const app = Vue.createSSRApp({ setup: () => ({ TABS_INTEGRACOES: nav.TABS_INTEGRACOES, ...estado }), render: mod.exports.render })
+  const app = Vue.createSSRApp({ setup: () => ({ TABS_INTEGRACOES: nav.TABS_INTEGRACOES, TABS_THREEMA: nav.TABS_THREEMA, ...estado }), render: mod.exports.render })
   app.config.warnHandler = () => {}
   for (const [n, comp] of Object.entries(DE_VERDADE)) app.component(n, comp)
   app.component('NuxtLink', { props: ['to'], setup: (p, { slots: s }) => () => Vue.h('a', { href: p.to }, s.default?.()) })
@@ -88,7 +88,7 @@ function umTitulo(h, rel) {
   assert.deepEqual([...h.matchAll(/<h1\b[^>]*>([^<]*)<\/h1>/g)].map((m) => m[1]), ['Cadastros'], `${rel}: "Cadastros" uma vez`)
 }
 const nada = () => {}
-const INTEG = ['Integrações', 'Sincronizações', 'Alertas', 'Histórico']
+const INTEG = ['Integrações', 'Sincronizações', 'Alertas']
 const marca = (lista, qual) => lista.map((n) => (n === qual ? `*${n}` : n))
 
 ;(async () => {
@@ -97,7 +97,7 @@ const marca = (lista, qual) => lista.map((n) => (n === qual ? `*${n}` : n))
     'pages/integrations.vue': null, // a página rola
     'pages/sincronizacoes.vue': 290,
     'pages/alertas.vue': 290,
-    'pages/historico.vue': 340,
+    'components/HistoricoEnviosThreema.vue': 290,
     'pages/companies/index.vue': 240,
     'pages/emissao-servico.vue': null,
   }
@@ -160,21 +160,22 @@ const marca = (lista, qual) => lista.map((n) => (n === qual ? `*${n}` : n))
     for (const t of itens) assert.ok(sem.includes(t), `sem a aba: ${t}`)
   }
 
-  // ─────────────── 4) Histórico nas duas visões
+  // ─────────────── 4) Threema › Envios (M-968): a fileira Threema | Envios e, embaixo, a barra da lista
   {
-    rota = '/historico'
-    const base = { trocarVer: nada, busca: '', dias: 7, tela: '', ator: '', tipo: '', telasConhecidas: [], pessoasConhecidas: [], temFiltro: false, limparFiltros: nada, podeGerenciar: true, abrirAcesso: nada, carregando: false, carregar: nada, de: 1, ate: 2, total: 2 }
-    const h = await topo('pages/historico.vue', 'IntegracoesTopo', { ...base, ver: 'alteracoes' })
-    umTitulo(h, 'Histórico')
-    assert.deepEqual(fileiras(h).slice(1), [marca(INTEG, 'Histórico'), ['*Alterações', 'Envios Threema']])
-    ordem(barra(h), ['SKU, empresa, pessoa, pedido…', 'Período: hoje', 'Tela: todas', 'Quem: todos', 'Tipo: tudo', '> Quem pode ver', '> Atualizar', '1–2 de 2'], 'Histórico')
-    assert.doesNotMatch(await topo('pages/historico.vue', 'IntegracoesTopo', { ...base, ver: 'alteracoes', podeGerenciar: false }), /Quem pode ver/, 'só quem pode')
-    const w = await topo('pages/historico.vue', 'IntegracoesTopo', { ...base, ver: 'threema' })
-    umTitulo(w, 'Histórico › Envios Threema')
-    assert.deepEqual(fileiras(w)[2], ['Alterações', '*Envios Threema'])
-    assert.equal(barra(w), null, 'nos Envios Threema a barra é a do painel deles')
-    assert.match(tplDe('pages/historico.vue'), /<HistoricoEnviosThreema v-if="ver === 'threema'">\s*<template #acoes>\s*<button\s+v-if="podeGerenciar"[\s\S]*?Quem pode ver/)
-    assert.match(tplDe('components/HistoricoEnviosThreema.vue'), /<slot name="acoes" \/>[\s\S]*?Atualizar/)
+    rota = '/threema-envios'
+    const h = await topo('pages/threema-envios.vue', 'CadastrosTopo', {})
+    umTitulo(h, 'Threema › Envios')
+    assert.ok(fileiras(h)[0].includes('*Threema'))
+    assert.deepEqual(fileiras(h).slice(1), [['Threema', '*Envios']])
+    assert.equal(barra(h), null, 'a barra é a da lista dos envios')
+    ordem(tplDe('components/HistoricoEnviosThreema.vue'), ['data-barra', 'pessoa, assunto da mensagem…', 'Período: hoje', 'Envio: todos', 'Resultado: todos', 'Origem: todas', 'Atualizar', 'data-contador'], 'Envios')
+
+    rota = '/envios-threema'
+    const gestos = { ABAS: [['envios', 'Envios'], ['grupos', 'Grupos'], ['contatos', 'Contatos externos']], aba: 'envios', trocarAba: nada, busca: '', painel: '', ondeRoda: '', situacao: '', lista: null, ONDE_RODA: {}, SITUACAO: {}, contagem: {}, pessoa: '', temFiltro: false, carregando: false, carregar: nada, selecaoDaAba: null }
+    assert.deepEqual(fileiras(await topo('pages/envios-threema.vue', 'CadastrosTopo', gestos)).slice(1), [['*Threema', 'Envios'], ['*Envios', 'Grupos', 'Contatos externos']])
+    usuario = { ...usuario, historico_threema: undefined }
+    assert.deepEqual(fileiras(await topo('pages/envios-threema.vue', 'CadastrosTopo', gestos)).slice(1), [['*Envios', 'Grupos', 'Contatos externos']], 'quem não vê os envios: a tela de antes')
+    usuario = { ...usuario, historico_threema: true }
   }
 
   // ─────────────── 5) Empresas: antes da senha, depois dela e trancada de novo

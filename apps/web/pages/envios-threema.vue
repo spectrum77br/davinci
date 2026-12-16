@@ -25,6 +25,7 @@
 // painel e limpa a seleção. Só administrador (a dica de hoje). Envios não muda.
 import { computed, onMounted, ref, watch } from 'vue'
 import { MessageSquare, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
+import { TABS_THREEMA } from '~/lib/navGroups'
 import type { AcaoLote, SelecaoLote } from '~/composables/useSelecaoLote'
 import {
   FREQUENCIA, ONDE_RODA, SITUACAO, classeFaixa, porRegraTexto, quemRecebeTexto, roboDesligado, ultimoEnvioTexto,
@@ -211,6 +212,8 @@ function fechar() {
            fileira, Envios | Grupos | Contatos externos e a barra numa linha. Saíram o título
            Threema, a frase, as contagens e a caixa da emergência (virou botão da barra). -->
       <CadastrosTopo>
+        <!-- M-968 (16/12/2026): Threema | Envios (todos os envios, só para quem está na lista do Histórico). -->
+        <RouteTabs :tabs="TABS_THREEMA" sub />
         <!-- M-241 (02/12/2026): as seções no padrão das abas do tema (globals.css: .abas-padrao,
              .aba-padrao e .aba-ativa): botões de 34px, a ativa na cor do tema; sem o sublinhado. -->
         <nav class="abas-padrao" aria-label="Seções do Threema">

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// A gaveta de um registro do Histórico (M-967: saiu da tela de Integrações › Histórico para a tela nova
-// usar a mesma): o Antes e o Depois de cada campo, "O que a tela enviou", a página, o endereço e o IP.
+// A gaveta de um registro do Histórico (Cadastros › Usuários › Histórico, M-967): o Antes e o Depois de
+// cada campo, "O que a tela enviou", a página, o endereço e o IP.
 // `id` = o registro aberto (null = fechada); quem manda é a tela, que ouve o `fechar`.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'

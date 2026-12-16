@@ -222,7 +222,9 @@ const LISTA = {
   assert.match(fonte, /definePageMeta\(\{ middleware: \['admin'\] \}\)/, 'só admin')
   // M-416: o topo de Cadastros no lugar da fileira e do PageHeader próprios.
   assert.match(pagina.template.content, /^\s*<div>\s*<!--[\s\S]*?-->\s*<div class="space-y-4">\s*<!--[\s\S]*?-->\s*<CadastrosTopo>/, 'o topo é o primeiro da tela')
-  assert.doesNotMatch(pagina.template.content, /<RouteTabs\b|<PageHeader\b|<h1\b/)
+  assert.doesNotMatch(pagina.template.content, /<PageHeader\b|<h1\b/)
+  // M-968: entre a 1ª fileira e as seções, Threema | Envios (a lista de todos os envios).
+  assert.match(pagina.template.content, /<RouteTabs :tabs="TABS_THREEMA" sub \/>[\s\S]*?<nav class="abas-padrao" aria-label="Seções do Threema">/)
   {
     const m = montar('../pages/envios-threema.vue', { responder: () => LISTA })
     await m.montar()
@@ -413,7 +415,7 @@ const LISTA = {
   {
     const m = montar('../components/EnviosThreemaGaveta.vue', {
       props: { chave: 'logistica.vigia_automacao', regra: null },
-      user: { role: 'admin', historico: true },
+      user: { role: 'admin', historico: true, historico_threema: true },
       responder: (url) => (url.endsWith('/registros') ? LOTES : DETALHE_VIGIA),
     })
     await esperar(); await esperar()
@@ -433,8 +435,8 @@ const LISTA = {
     assert.match(html, /title="chave logistica\.vigia_automacao"/)
     assert.match(html, /pill-warning[^>]*>1\/2 receberam/)
     assert.match(html, /harry potter<span class="text-red-700 dark:text-red-400"> \(sem crédito no Threema \(402\)\)/)
-    assert.match(html, /Ver tudo no Histórico/)
-    assert.deepEqual(m.estado.linkHistorico, { path: '/historico', query: { ver: 'threema', chave: 'logistica.vigia_automacao', dias: '180' } }, 'o Histórico abre neste envio')
+    assert.match(html, /Ver todos os envios/)
+    assert.deepEqual(m.estado.linkEnvios, { path: '/threema-envios', query: { chave: 'logistica.vigia_automacao', dias: '180' } }, 'a lista abre neste envio')
     assert.match(html, /data-se-desligar[^>]*>\s*Se desligar: os avisos deste período se perdem\./)
     assert.ok(!/TSTL0001/.test(html))
     m.props.chave = null

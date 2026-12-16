@@ -4,6 +4,7 @@
 //  - a subaba: Usuários | Grupos | Tarefas | Histórico, quem a vê e o 404 dos outros;
 //  - Nome | Local | Ação | Horário, a busca e os filtros que vão ao servidor, o período e as páginas;
 //  - o Excel: o período da janela, as colunas da tela, o erro em vermelho;
+//  - M-968: "Quem pode ver" só para quem gerencia, gravando na hora; os endereços antigos do Histórico;
 //  - o Local: o caminho de cada tela do site e do ERP, e o cabeçalho só nos pedidos à API do DaVinci.
 // Só dados inventados; nenhuma rede.
 const assert = require('node:assert/strict')
@@ -69,6 +70,9 @@ for (const [url, nome] of [
   ['/cadastros/categoria-venda', 'Cadastros › Venda › Categoria'],
   ['/cadastros/lojas-celular', 'Cadastros › Contas › Celular'],
   ['/bancos', 'Cadastros › Banco'],
+  ['/envios-threema', 'Cadastros › Threema'],
+  ['/envios-threema?aba=grupos', 'Cadastros › Threema › Grupos'],
+  ['/threema-envios?chave=x', 'Cadastros › Threema › Envios'],
   ['/tarefas', 'Cadastros › Usuários › Tarefas'],
   ['/financeiro/contas/pagar', 'Financeiro › Contas › Pagar'],
   ['/financeiro/contas/gerente?gerente=resumo', 'Financeiro › Contas › Gerente › Resumo'],
@@ -185,7 +189,9 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
     useAuthStore: () => ({ user: mundo.user }),
     createError: (e) => e, abortNavigation: (e) => { barrados.push(e.statusCode); return false },
     useOrdemColunas: pecaDaOrdem({ onMounted: Vue.onMounted, localStorage }).useOrdemColunas,
-    useApi: () => ({ api: async (url, { query, responseType } = {}) => {
+    navigateTo: (para, opcoes) => ({ para, opcoes }),
+    useApi: () => ({ api: async (url, { query, responseType, method, body } = {}) => {
+      if (method) { mundo.gravados.push([method, url, body]); if (mundo.falha) throw mundo.falha; return { ok: true } }
       mundo.chamadas.push([url, structuredClone(query ?? null), ...(responseType ? [responseType] : [])])
       return structuredClone(await mundo.servidor(url, query))
     } }),
@@ -218,6 +224,12 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
       if (mundo.falha) throw mundo.falha
       return { items: REGISTROS, total: 3, pode_gerenciar: false, telas: [], pessoas: [], ...LISTAS, ...extra }
     }
+    if (url === '/api/historico/acesso') return [
+      { id: 'u-h', nome: 'Helena', liberado: true, pode_gerenciar: true, situacao: null },
+      { id: 'u-a', nome: 'Ana', liberado: true, pode_gerenciar: false, situacao: null },
+      { id: 'u-c', nome: 'Caio', liberado: false, pode_gerenciar: false, situacao: null },
+      { id: 'u-d', nome: 'Davi', liberado: false, pode_gerenciar: false, situacao: 'desativado' },
+    ]
     if (url === '/api/historico/excel') { if (mundo.falha) throw mundo.falha; return 'planilha' }
     const m = /^\/api\/historico\/(\d+)$/.exec(url)
     if (m) return { ...REGISTROS.find((r) => r.id === Number(m[1])), pagina: '/alertas', caminho: '/api/alertas/1', ip: '10.0.0.1', corpo: { limite: 9, senha: { _oculto: true } } }
@@ -229,7 +241,7 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
   let desmontar = () => {}
   async function montar({ user = ADMIN, extra, falha } = {}) {
     desmontar()
-    mundo = { user, chamadas: [], servidor: servidor(extra), falha }
+    mundo = { user, chamadas: [], gravados: [], servidor: servidor(extra), falha }
     const raiz = document.createElement('div')
     document.body.appendChild(raiz)
     const quebras = []
@@ -237,7 +249,7 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
     app.config.warnHandler = (m) => quebras.push(m)
     app.config.errorHandler = (e) => quebras.push(String(e?.stack || e))
     registrarTopo(app, { user, rota: '/usuarios-historico' })
-    for (const n of ['LayoutColunasMenu', 'HistoricoDetalhe', 'HistoricoExcelJanela']) app.component(n, componente(`components/${n}.vue`))
+    for (const n of ['LayoutColunasMenu', 'HistoricoDetalhe', 'HistoricoExcelJanela', 'HistoricoQuemPodeVer']) app.component(n, componente(`components/${n}.vue`))
     app.mount(raiz)
     desmontar = () => { app.unmount(); raiz.remove(); assert.deepEqual(quebras, []) }
     await esperar()
@@ -257,9 +269,14 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
   const ESPERA = 320
   let t = await montar()
   assert.equal(meta.middleware.length, 1)
-  assert.equal(meta.middleware[0]({ fullPath: '/usuarios-historico' }), undefined, 'com a chave, entra')
+  const entrar = (query = {}) => meta.middleware[0]({ fullPath: '/usuarios-historico', query })
+  assert.equal(entrar(), undefined, 'com a chave, entra')
+  // M-968: /historico (e o ?ver=threema dele) leva às telas novas.
+  assert.ok(ler('nuxt.config.ts').includes("    '/historico': { redirect: '/usuarios-historico' },"))
+  assert.ok(!fs.existsSync(path.resolve(__dirname, '../pages/historico.vue')), 'a tela antiga saiu')
+  assert.deepEqual(entrar({ ver: 'threema', chave: 'x', dias: '180' }), { para: { path: '/threema-envios', query: { chave: 'x', dias: '180' } }, opcoes: { replace: true } })
   mundo.user = { ...ADMIN, historico: undefined }
-  meta.middleware[0]({ fullPath: '/usuarios-historico' })
+  entrar()
   assert.deepEqual(barrados, [404], 'sem a chave, a página não existe, nem para administrador')
 
   const PADRAO = { de: '2026-12-10', ate: HOJE, limit: 100, offset: 0 }
@@ -272,7 +289,7 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
   ])
   assert.equal(texto(t.um('[data-contador]')), '1–3 de 3')
   assert.equal(t.um('[data-paginas]'), null, 'com uma página só, sem os botões')
-  assert.deepEqual(t.todos('[data-cadastros-barra] > * [data-acao], [data-cadastros-barra] > [data-acao]').map((b) => b.dataset.acao).filter((a) => !a.startsWith('layout-')), ['layout', 'excel', 'atualizar'], 'Layout, Excel e Atualizar; sem Incluir')
+  assert.deepEqual(t.todos('[data-cadastros-barra] > * [data-acao], [data-cadastros-barra] > [data-acao]').map((b) => b.dataset.acao).filter((a) => !a.startsWith('layout-')), ['layout', 'excel', 'atualizar'], 'Layout, Excel e Atualizar; sem Incluir nem, para quem não gerencia, Quem pode ver')
   assert.deepEqual(t.todos('[data-tabela-historico] th').map((th) => th.style.width), ['150px', '330px', '', '160px'])
   assert.equal(t.todos('[data-celula="acao"] .truncate')[0].title, 'alterou alerta · Estoque baixo · +2 alterações', 'o mouse mostra tudo')
   assert.ok(t.um('[data-cadastros-topo]').textContent.includes('Histórico'))
@@ -360,6 +377,23 @@ for (const url of ['/alertas', '/usuarios-historico', '/pricing/comissao', '/con
   for (const p of ['alterou alerta', 'Campo Antes Depois Limite 5 9', 'O que a tela enviou', '(oculta)', 'Página: /alertas · endereço: PUT /api/alertas/1 · IP: 10.0.0.1', 'Ana · 16/12/2026 08:24:17 · Cadastros › Integrações › Alertas']) assert.ok(gaveta.includes(p), `${p} em ${gaveta}`)
   await t.clicar('[data-gaveta="historico"] [title="Fechar"]')
   assert.equal(t.um('[data-gaveta="historico"]'), null)
+
+  // ─────────────── M-968: Quem pode ver (os administradores), só para quem gerencia
+  t = await montar({ extra: { pode_gerenciar: true } })
+  await t.clicar('[data-acao="quem-pode-ver"]')
+  const quem = () => t.um('[data-janela="quem-pode-ver"]')
+  assert.deepEqual(t.todos('[data-janela="quem-pode-ver"] li').map(texto), ['Helena você (quem libera)', 'Ana', 'Caio', 'Davi (desativado: desmarque para tirar)'])
+  const acessos = () => t.todos('[data-janela="quem-pode-ver"] input').map((i) => [i.checked, i.disabled])
+  assert.deepEqual(acessos(), [[true, true], [true, false], [false, false], [false, true]], 'quem gerencia não se tira; desativado não entra')
+  await t.clicar('#acesso-u-c')
+  assert.deepEqual(mundo.gravados.splice(0), [['PUT', '/api/historico/acesso/u-c', { liberado: true }]])
+  mundo.falha = new Error('500')
+  await t.clicar('#acesso-u-a')
+  assert.equal(texto(quem().querySelector('[role="alert"]')), 'Não deu para tirar Ana.')
+  assert.deepEqual(acessos()[1], [true, false], 'a caixa volta a mostrar o que vale')
+  mundo.falha = null
+  await t.clicar('[data-janela="quem-pode-ver"] [title="Fechar"]')
+  assert.equal(quem(), null)
 
   // ─────────────── a coluna guardada, as páginas e quem só tem o Histórico
   t = await montar({ user: VENDAS, extra: { total: 250 } })

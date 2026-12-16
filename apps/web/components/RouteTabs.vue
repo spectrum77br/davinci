@@ -4,7 +4,7 @@
 // permissão de view do usuário; com 0 ou 1 aba visível a barra some inteira
 // (ex.: operador vendo /tarefas não ganha barra "Usuários | Permissões").
 // `sub` (17/11/2026) = a segunda barra, a das abas de dentro de uma aba
-// (Cadastros › Integrações › Histórico).
+// (Cadastros › Integrações › Alertas).
 // M-241 (02/12/2026): as duas barras (normal e `sub`) no padrão das abas do tema (globals.css:
 // .abas-padrao, .aba-padrao e .aba-ativa): botões de 34px, raio 8px, 14px/400, 8px entre eles
 // (mais de 8 abas: 4px); a inativa branca com letra preta, a ativa na cor do tema. Saem o fundo

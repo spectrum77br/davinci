@@ -1,10 +1,9 @@
-// node tests/historico-envios-threema-sfc.cjs — Histórico › Envios Threema (tarefa 16, C2).
-// A página do Histórico ganha a alternância "Alterações | Envios Threema"
-// (?ver=threema); a lista dos envios lê GET /api/historico/threema (um item por
-// lote, o ID do Threema já mascarado pela API). Sem rede e sem dado real:
+// node tests/historico-envios-threema-sfc.cjs — Cadastros › Threema › Envios (tarefa 16, C2; M-968).
+// A lista dos envios lê GET /api/historico/threema (um item por lote, o ID do
+// Threema já mascarado pela API). Sem rede e sem dado real:
 //  - as duas SFCs compilam (template e script);
-//  - a página: a alternância, o endereço ?ver=threema e a lista de Alterações
-//    só quando não é Envios Threema;
+//  - a página: o topo com Threema | Envios e o 404 de quem não está na lista
+//    "Quem pode ver" (ter o Histórico pelo grupo não abre);
 //  - a lista (setup de verdade, API falsa): a consulta de fábrica (7 dias,
 //    100 por página), os filtros viram parâmetros (chave, ok, origem), o
 //    resultado do lote (todos receberam / com falha / não saiu), quem disparou
@@ -94,13 +93,23 @@ function montar(rel, responder, query = {}) {
 
 // ---------------------------------------------------------------- a página
 {
-  const { fonte } = sfc('../pages/historico.vue')
-  assert.match(fonte, /route\.query\.ver === 'threema' \? 'threema' : 'alteracoes'/, 'a lista certa pelo endereço')
-  assert.match(fonte, /\['alteracoes', 'Alterações'\], \['threema', 'Envios Threema'\]/, 'a alternância')
-  assert.match(fonte, /if \(v === 'threema'\) query\.ver = 'threema'\s*\n\s*else delete query\.ver/, 'trocar mexe só no ?ver')
-  assert.match(fonte, /<HistoricoEnviosThreema v-if="ver === 'threema'">[\s\S]*?<\/HistoricoEnviosThreema>\s*\n\s*<div v-else\b/, 'Envios Threema no lugar das Alterações')
-  // a porta da página continua a mesma (só quem foi liberado no Histórico)
-  assert.match(fonte, /if \(auth\.user\?\.historico !== true\) \{/)
+  const { descriptor } = sfc('../pages/threema-envios.vue')
+  assert.match(descriptor.template.content, /<CadastrosTopo>\s*<RouteTabs :tabs="TABS_THREEMA" sub mesmo-com-uma \/>\s*<\/CadastrosTopo>\s*<HistoricoEnviosThreema \/>/)
+  const porta = (user) => {
+    let meta
+    const barrados = []
+    const g = {
+      definePageMeta: (m) => { meta = m }, useAuthStore: () => ({ user }),
+      createError: (e) => e, abortNavigation: (e) => { barrados.push(e.statusCode); return false },
+    }
+    new Function('exports', 'require', ...Object.keys(g), transpile(descriptor.scriptSetup.content))({}, requerer, ...Object.values(g))
+    meta.middleware[0]({ fullPath: '/threema-envios' })
+    return barrados
+  }
+  assert.deepEqual(porta({ role: 'admin', historico: true, historico_threema: true }), [], 'quem está na lista entra')
+  assert.deepEqual(porta({ role: 'user', historico: true }), [404], 'ter o Histórico pelo grupo não abre os envios')
+  assert.deepEqual(porta({ role: 'admin' }), [404], 'nem todo administrador')
+  assert.deepEqual(porta(null), [404])
 }
 
 // ---------------------------------------------------------------- a lista
@@ -187,9 +196,9 @@ const RESPOSTA = {
   await esperar(); await esperar()
   assert.deepEqual(m.chamadas.at(-1).query, { dias: 7, limit: 100, offset: 0 })
 
-  // O "Ver tudo no Histórico" da gaveta chega com ?chave=&dias=: já filtrado.
+  // O "Ver todos os envios" da gaveta chega com ?chave=&dias=: já filtrado.
   {
-    const m2 = montar('../components/HistoricoEnviosThreema.vue', () => RESPOSTA, { ver: 'threema', chave: 'logistica.informar', dias: '180' })
+    const m2 = montar('../components/HistoricoEnviosThreema.vue', () => RESPOSTA, { chave: 'logistica.informar', dias: '180' })
     await m2.montar()
     assert.deepEqual(m2.chamadas[0].query, { dias: 180, limit: 100, offset: 0, chave: 'logistica.informar' })
     const h = await m2.html()

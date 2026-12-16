@@ -58,7 +58,7 @@ async function carregar(chave: string) {
 }
 
 const aberto = computed(() => !!props.chave)
-const podeVerHistorico = computed(() => (auth.user as any)?.historico === true)
+const podeVerEnvios = computed(() => auth.user?.historico_threema === true)
 
 // Fechar (fundo, Esc ou X) com mudança não salva pergunta antes.
 function fechar() {
@@ -122,10 +122,11 @@ const temMudanca = computed(
 // "só leitura" não repete a mesma frase logo abaixo.
 const temFaixaLegado = computed(() => !!detalhe.value?.faixas.some((f) => f.situacao === 'legado'))
 
-// Link do Histórico já filtrado neste envio (e no período longo do registro).
-const linkHistorico = computed(() => ({
-  path: '/historico',
-  query: { ver: 'threema', chave: detalhe.value?.chave || '', dias: '180' },
+// Cadastros › Threema › Envios já filtrada neste envio (e no período longo do registro). M-968: era
+// Integrações › Histórico › Envios Threema.
+const linkEnvios = computed(() => ({
+  path: '/threema-envios',
+  query: { chave: detalhe.value?.chave || '', dias: '180' },
 }))
 
 function desfazer() {
@@ -467,10 +468,10 @@ watch(
             </ul>
             <p v-if="maisLotes" class="mt-1 text-xs text-muted-foreground">Mostrando os últimos 50.</p>
             <NuxtLink
-              v-if="podeVerHistorico"
-              :to="linkHistorico"
+              v-if="podeVerEnvios"
+              :to="linkEnvios"
               class="mt-1 inline-block text-xs underline"
-            >Ver tudo no Histórico</NuxtLink>
+            >Ver todos os envios</NuxtLink>
           </section>
         </template>
       </div>

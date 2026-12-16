@@ -8,7 +8,7 @@
 //    neste navegador. O "Filtrar" guarda os DESMARCADOS; sem escolha de período, valem os 366 dias.
 //  - Clicar na linha abre a gaveta (components/HistoricoDetalhe.vue). Nada é gravado por esta tela.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { AlertCircle, Download, Loader2, RefreshCw, Search } from 'lucide-vue-next'
+import { AlertCircle, Download, Loader2, RefreshCw, Search, UserCheck } from 'lucide-vue-next'
 import { TABS_USUARIOS } from '~/lib/navGroups'
 import { isoToday } from '~/lib/date'
 import type { OpcaoFiltro } from '~/lib/importacaoFiltros'
@@ -19,6 +19,11 @@ import {
 definePageMeta({
   middleware: [
     (to) => {
+      // M-968: o endereço antigo dos Envios do Threema (/historico?ver=threema…), com os filtros dele.
+      if (to.query.ver === 'threema') {
+        const { ver: _ver, ...query } = to.query
+        return navigateTo({ path: '/threema-envios', query }, { replace: true })
+      }
       const auth = useAuthStore()
       if (auth.user?.historico !== true) {
         // Mesma mensagem do Nuxt para rota inexistente.
@@ -118,7 +123,11 @@ const contador = computed(() => {
   return `${n(primeiro)}–${n(Math.min(total.value, pagina.value * POR_PAGINA))} de ${n(total.value)}`
 })
 
-type Resposta = { items: Evento[]; total: number; atores: Opcao[]; locais: Opcao[]; acoes: Opcao[] }
+// Quem muda a lista "Quem pode ver" (M-968); o servidor diz.
+const podeGerenciar = ref(false)
+const quemPodeVer = ref(false)
+
+type Resposta = { items: Evento[]; total: number; atores: Opcao[]; locais: Opcao[]; acoes: Opcao[]; pode_gerenciar: boolean }
 let seq = 0
 async function carregar() {
   const meu = ++seq
@@ -131,6 +140,7 @@ async function carregar() {
     if (meu !== seq) return
     itens.value = r.items
     total.value = r.total
+    podeGerenciar.value = r.pode_gerenciar === true
     opcoes.value = {
       nome: comAsDesmarcadas('nome', r.atores),
       local: comAsDesmarcadas('local', r.locais),
@@ -285,6 +295,9 @@ async function gerarExcel(p: Periodo) {
         <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
           <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> Atualizar
         </button>
+        <button v-if="podeGerenciar" type="button" class="btn btn-sm h-7 py-0" title="Escolher quais administradores veem o Histórico" data-acao="quem-pode-ver" @click="quemPodeVer = true">
+          <UserCheck class="mr-1 size-4" /> Quem pode ver
+        </button>
         <span class="ml-auto whitespace-nowrap text-xs text-muted-foreground" data-contador>{{ contador }}</span>
       </template>
     </CadastrosTopo>
@@ -367,6 +380,7 @@ async function gerarExcel(p: Periodo) {
       <button type="button" class="h-8 w-8 rounded border disabled:opacity-40" aria-label="Última página" :disabled="pagina >= paginas" @click="irPara(paginas)">»</button>
     </div>
 
+    <HistoricoQuemPodeVer v-if="quemPodeVer" @fechar="quemPodeVer = false" />
     <HistoricoDetalhe :id="aberto" @fechar="aberto = null" />
     <HistoricoExcelJanela v-if="excelAberto" :inicio="periodo" :gerando="gerando" :erro="erroExcel" @gerar="gerarExcel" @fechar="excelAberto = false" />
   </div>

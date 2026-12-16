@@ -17,7 +17,7 @@ export type RouteTab = {
   /** Só quem vem com esta chave `true` no /me — vale até para admin (o
    *  Histórico só abre para quem o Eduardo liberou; M-731: Cadastros › Atendimento, só quem vê o
    *  Atendimento, a mesma régua do middleware `atendimento`). */
-  soComChave?: 'historico' | 'atendimento'
+  soComChave?: 'historico' | 'historico_threema' | 'atendimento'
   /** Aba que é um grupo de outras abas (17/11/2026: Integrações dentro de
    *  Cadastros; 28/11/2026, M-148: a aba
    *  Cadastros, com as 12 sub-abas desde a M-172 e 14 desde a M-208; desde a M-692, 10/12/2026, os
@@ -38,6 +38,7 @@ type UserLike = {
   role?: string | null
   permissions?: Record<string, Record<string, boolean> | undefined> | null
   historico?: boolean | null
+  historico_threema?: boolean | null
   atendimento?: boolean | null
 } | null | undefined
 
@@ -109,14 +110,13 @@ export const TABS_CONFIGURACOES: RouteTab[] = [
 
 // ── Integrações (17/11/2026, Novos procedimentos 9): era o item Integrações
 // de Sistema (Sincronizações · Integrações · Alertas) e virou a aba
-// Integrações de Cadastros, com o Histórico dentro. Mesmas permissões de
-// antes; o Histórico continua só para quem o Eduardo liberou (nem todo admin).
+// Integrações de Cadastros. Mesmas permissões de antes. M-968 (16/12/2026): o
+// Histórico saiu daqui; agora é Cadastros › Usuários › Histórico (/historico leva lá).
 // Precisa vir antes de TABS_CADASTROS, que a usa.
 export const TABS_INTEGRACOES: RouteTab[] = [
   { to: '/integrations', label: 'Integrações', resource: 'integracoes' },
   { to: '/sincronizacoes', label: 'Sincronizações', resource: 'sincronizacoes' },
   { to: '/alertas', label: 'Alertas', resource: 'alertas' },
-  { to: '/historico', label: 'Histórico', soComChave: 'historico' },
 ]
 
 /** Abas em ordem alfabética do nome mostrado (português: "E-mails" antes de "Empresas", acento
@@ -268,8 +268,8 @@ export function grupoDaRota(tabs: RouteTab[], path: string): RouteTab | undefine
 
 // Usuários (08/12/2026): as pessoas do DaVinci e os grupos que dizem o que cada uma abre. Vieram de
 // Configurações › Usuários e Permissões (os endereços /users e /permissoes trazem para cá). Só
-// administrador, menos a subaba Histórico (M-967). É uma aba da PRIMEIRA fileira de Cadastros (pedido do Marco: "usuários vai lá pra
-// cima"), com as duas telas dentro, como Integrações. Rotas fora de /cadastros/ como as das outras
+// administrador, menos a subaba Histórico (M-967). É uma aba da PRIMEIRA fileira de Cadastros (pedido
+// do Marco: "usuários vai lá pra cima"), com as telas dentro, como Integrações. Rotas fora de /cadastros/ como as das outras
 // abas da primeira fileira (as de /cadastros/* são as sub-abas do grupo Cadastros).
 // Precisa vir antes de TABS_CADASTROS, que a usa.
 export const TABS_USUARIOS: RouteTab[] = [
@@ -281,6 +281,14 @@ export const TABS_USUARIOS: RouteTab[] = [
   // M-967 (16/12/2026): o que cada pessoa fez. Aparece para quem está na lista "Quem pode ver" ou tem o
   // Histórico no grupo (a chave `historico` do /me), administrador ou não.
   { to: '/usuarios-historico', label: 'Histórico', soComChave: 'historico' },
+]
+
+// Threema (M-968, 16/12/2026): o cadastro dos avisos e, ao lado, todos os envios (a lista que ficava em
+// Integrações › Histórico › Envios Threema). Os Envios só para quem está na lista "Quem pode ver" do
+// Histórico (a chave `historico_threema` do /me). Precisa vir antes de TABS_CADASTROS, que a usa.
+export const TABS_THREEMA: RouteTab[] = [
+  { to: '/envios-threema', label: 'Threema', adminOnly: true },
+  { to: '/threema-envios', label: 'Envios', soComChave: 'historico_threema' },
 ]
 
 // M-147 (Harry 28/11/2026, regra do dono: "Sempre obedecer a regra de ordenação de A a Z"): a
@@ -315,13 +323,13 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // que é responsável (a tela e a API filtram). Admin/Gestor veem todos.
   { to: '/imobilizado', label: 'Imobilizado' },
   // Envios Threema (tarefa 16, 19/11/2026): cada aviso do Threema — quem
-  // recebe, se está ligado, como foi o último envio. Só admin. Rota fora de
+  // recebe, se está ligado, como foi o último envio. Só admin. M-968: Threema · Envios. Rota fora de
   // /cadastros/ de propósito: a aba Cadastros acende nas rotas /cadastros/* das sub-abas.
-  { to: '/envios-threema', label: 'Threema', adminOnly: true },
+  { to: '/envios-threema', label: 'Threema', abas: TABS_THREEMA },
   // Banco (M-443, 04/12/2026): banco, agência e conta de cada empresa. Só admin. Fica em 1º na
   // fileira (A–Z), mas o item Cadastros do menu continua abrindo a aba de entrada.
   { to: '/bancos', label: 'Banco', adminOnly: true },
-  // Integrações (17/11/2026): Integrações · Sincronizações · Alertas · Histórico.
+  // Integrações (17/11/2026): Integrações · Sincronizações · Alertas.
   { to: '/integrations', label: 'Integrações', abas: TABS_INTEGRACOES },
   // Usuários (08/12/2026): Usuários · Grupos · Tarefas (esta desde 09/12/2026) · Histórico (M-967).
   // Por último na fileira (A–Z). Cada subaba guarda a sua regra: as três primeiras são só do
