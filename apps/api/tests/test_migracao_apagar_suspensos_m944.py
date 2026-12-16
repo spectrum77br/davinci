@@ -1,8 +1,9 @@
-"""M-944 (15/12/2026): a 0668 apaga de vez os 4 usuários suspensos, e só eles.
+"""M-944 (16/12/2026): a 0668 apaga de vez os 2 usuários suspensos sem nome, e só eles.
 
 Roda a migration de verdade no schema de teste (as chaves para `users.id` são as do model), com
 pessoas FABRICADAS com os ids da lista: nunca a produção. Cada um sai sozinho; quem tem alguma coisa
-que o segura fica, com o motivo no log, e os outros seguem.
+que o segura fica, com o motivo no log, e os outros seguem. Os testes somam o africa e o cairo à lista
+para provar quem é segurado; na de verdade os dois não estão.
 """
 
 # ruff: noqa: S608
@@ -56,6 +57,12 @@ def _carregar():
 
 
 mod = _carregar()
+DE_VERDADE = mod.PESSOAS
+mod.PESSOAS = (
+    ("7ec91f06-5ffe-4cb2-877e-c12ca0681c02", "africa"),
+    ("9f89ffdb-9bf0-4062-8845-742f3ad603e1", "cairo"),
+    *DE_VERDADE,
+)
 AFRICA, CAIRO, SEM_1, SEM_2 = (UUID(i) for i, _ in mod.PESSOAS)
 
 
@@ -113,7 +120,8 @@ def test_revisao_e_uma_ponta_so():
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
     assert ScriptDirectory.from_config(cfg).get_heads() == [mod.revision]
-    assert len({i for i, _ in mod.PESSOAS}) == 4
+    # Só os 2 sem nome: africa e cairo ficam.
+    assert [(i[:8], nome) for i, nome in DE_VERDADE] == [("ee8a880e", ""), ("7e72b4c5", "")]
     # Cada tabela da lista existe e tem mesmo uma chave CASCADE para `users`.
     cascade = {
         t.name

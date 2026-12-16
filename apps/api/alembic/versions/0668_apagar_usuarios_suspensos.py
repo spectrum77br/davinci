@@ -1,11 +1,12 @@
-"""apaga de vez os 4 usuários suspensos: africa, cairo e os 2 sem nome — só dado
+"""apaga de vez os 2 usuários suspensos sem nome — só dado
 
-Eduardo, 15/12/2026 (M-944, Prévia 165 U1): "Apagar de vez". Só estes 4 ids, uma vez. O Desabilitar
+Só estes 2 ids, uma vez (M-944, Prévia 165 U1). africa e cairo também estão suspensos, mas têm
+dados do negócio no nome deles (conferências, garantia): ficam suspensos, fora daqui. O Desabilitar
 da tela continua só suspendendo (routers/users.py): nada se apaga por lá.
 
 CADA UM À PARTE, pelo id e nunca pelo nome. Só sai quem:
 1. ainda é ele: papel `user`, status `suspended`, não é usuário do sistema (`system:`) e o nome é o
-   esperado (africa, cairo, vazio nos 2 sem nome). Se o id sumiu, só avisa; qualquer outra
+   esperado (vazio). Se o id sumiu, só avisa; qualquer outra
    diferença, a pessoa fica;
 2. não é segurado por nada. Lê no próprio banco (pg_constraint) TODA chave para `users.id` e conta
    as linhas de cada pessoa. Segura: linha em chave RESTRICT, NO ACTION ou SET DEFAULT, e linha em
@@ -25,8 +26,8 @@ ninguém.
 DOWNGRADE: não volta; só imprime.
 
 Revision ID: 0668_apagar_usuarios_suspensos
-Revises: 0662_equipes_comissao
-Create Date: 2026-12-15
+Revises: 0667_nome_para_entrar
+Create Date: 2026-12-16
 """
 
 # ruff: noqa: S608 — SQL montado só com o schema fixo e com nomes lidos do pg_constraint (entre
@@ -41,7 +42,7 @@ from sqlalchemy.exc import DBAPIError
 from alembic import op
 
 revision: str = "0668_apagar_usuarios_suspensos"
-down_revision: str | None = "0662_equipes_comissao"  # na junção: 0667_nome_para_entrar
+down_revision: str | None = "0667_nome_para_entrar"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -50,8 +51,6 @@ SCHEMA = "davinci"
 
 # (id, nome esperado sem maiúscula nem espaço nas pontas; vazio = sem nome).
 PESSOAS: tuple[tuple[str, str], ...] = (
-    ("7ec91f06-5ffe-4cb2-877e-c12ca0681c02", "africa"),
-    ("9f89ffdb-9bf0-4062-8845-742f3ad603e1", "cairo"),
     ("ee8a880e-e621-4dc6-93a3-a3fcc7bdcb64", ""),
     ("7e72b4c5-3260-416a-8bce-744a9acab774", ""),
 )
@@ -71,6 +70,7 @@ LEVA_JUNTO: frozenset[str] = frozenset(
         "mail_leitor_pastas",
         "organizar_previas",
         "pricing_push_idempotency",
+        "senha_travas",
         "sistema_mudanca_aprovador",
         "sistema_mudanca_auto_aprovacao",
         "threema_grupo_membro",
