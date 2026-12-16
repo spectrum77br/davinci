@@ -52,7 +52,10 @@ const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','stat
 // O "Filtrar" do Layout que não depende do cadastro do ERP (Produtos e Código buscam nele). M-817 (12/12/2026): a Etiqueta
 // saiu do Layout e virou o filtro Etiqueta da barra.
 const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio']);
-const pvConsulta=()=>erpNivel==='movimentacao'&&erpPessoa?.pedidos===true;
+// M-959 (16/12/2026): quem tem só a subaba Devolução (a linha Devoluções dos grupos, sem o Pedidos) também está na
+// consulta, e vê só ela: nem a lista nem outra subaba (pvSoDevolucao).
+const pvConsulta=()=>erpNivel==='movimentacao'&&(erpPessoa?.pedidos===true||erpPessoa?.devolucao===true);
+const pvSoDevolucao=()=>pvConsulta()&&erpPessoa?.pedidos!==true;
 // 11/12/2026 (Marco: "só admin e as equipes podem alterar, fazer essas coisas que botamos tudo em Produtos ... as 3
 // de vendas"): quem só consulta e é de uma das três equipes de venda (o /me: erp_pedido_produtos) abre o painel do
 // pedido que já tem número no sistema, só com a venda, os produtos (Alterar, Incluir e Tirar) e as alterações, lido
@@ -85,8 +88,8 @@ function pvNoFlex(){return pvNaTela()&&pvVista==='flex'&&typeof flexAcesso!=='un
 // demais em ordem alfabética; quem não vê o Gerente abre na 1ª aba que pode ver"): a ordem é FIXA, Gerente |
 // Logística | Manutenção | Pedidos | Reembolsos, cada aba só para quem tem a permissão dela (pvSubabasDaPessoa). A
 // Logística é a M-794 (pedidos2-logistica.js): sem o arquivo, ela não aparece. M-868 (14/12/2026): a Devolução
-// (pedidos2-devolucoes.js) entra logo depois do Gerente, só no Pedidos inteiro, e NUNCA é a de entrada (quem não vê o
-// Gerente continua abrindo na Logística ou na Manutenção, como antes dela). Entrar pela porta da tela abre na
+// (pedidos2-devolucoes.js) entra logo depois do Gerente e NUNCA é a de entrada (quem não vê o Gerente continua abrindo
+// na Logística ou na Manutenção, como antes dela), a não ser para quem só tem ela (M-959). Entrar pela porta da tela abre na
 // subaba de ENTRADA (pvSubabaDeEntrada: o Gerente, se a pessoa o vê; senão, a 1ª que ela vê): a 1ª abertura e o F5
 // (pvSubaba nasce null = ainda não decidida; decide no 1º desenho, com a pessoa já conhecida), o menu Vendas › Gestão
 // e o da esquerda do ERP (pvSubabaDoMenu: chrome.js, app.js) e o menu do DaVinci, que guarda a tela carregada e avisa
@@ -113,9 +116,10 @@ const pvSubabaReembolsos=()=>!pvConsulta()&&pvComReembolsos();
 const pvReembolsoNaBarra=()=>!pvSubabaReembolsos()&&pvComReembolsos()&&erpPessoa?.reembolsosEdita===true;
 // M-794: a Logística (as regras de status, pedidos2-logistica.js): no Pedidos inteiro, sempre; na consulta, quem tem
 // a Logística "ver" (nivel.js erpPessoaDe: `logistica`). Sem o arquivo, nunca.
-const pvComLogistica=()=>(!pvConsulta()||erpPessoa?.logistica===true)&&typeof plPagina==='function';
-// M-868: a Devolução (as peças devolvidas e o Financeiro por pedido, pedidos2-devolucoes.js): só no Pedidos inteiro.
-const pvComDevolucao=()=>!pvConsulta()&&typeof pdoPagina==='function';
+const pvComLogistica=()=>(!pvConsulta()||erpPessoa?.logistica===true&&!pvSoDevolucao())&&typeof plPagina==='function';
+// M-868: a Devolução (as peças devolvidas e o Financeiro por pedido, pedidos2-devolucoes.js): no Pedidos
+// inteiro, sempre; na consulta, quem tem a linha Devoluções dos grupos (M-959, 16/12/2026; nivel.js erpPessoaDe).
+const pvComDevolucao=()=>(!pvConsulta()||erpPessoa?.devolucao===true)&&typeof pdoPagina==='function';
 const pvOnList=()=>pvNaTela()&&!pvNoFlex()&&pvSubaba==='pedidos';
 // M-724 (10/12/2026, Prévia 136): "Gerente", para quem vê a tela Pedidos (gerente.js: gerenteVisivel). Embaixo, só as
 // Tarefas e o Resumo da Pedidos (a página /gerente?area=pedidos do DaVinci num quadro, gerente.js): sem a barra e
@@ -124,14 +128,14 @@ const pvGerenteVisivel=()=>typeof gerenteVisivel==='function'&&gerenteVisivel('p
 // A fileira é montada ABA POR ABA, cada uma com a sua regra (coordenadora, 10/12, com a migração do estoque para a
 // tela Pedidos): a Gerente, pvGerenteVisivel (o pessoal do estoque não vê até o Eduardo decidir; o servidor diz o
 // mesmo, services/gerentes.ve_os_pedidos); a Devolução, pvComDevolucao; a Logística, pvComLogistica; a Manutenção, pvComManutencao (na consulta,
-// só quem tem erp_pedidos "ver"); a Pedidos, sempre; a Reembolsos, pvSubabaReembolsos. Com uma aba só (o pessoal do
+// só quem tem erp_pedidos "ver"); a Pedidos, sempre (menos para quem só tem a Devolução); a Reembolsos, pvSubabaReembolsos. Com uma aba só (o pessoal do
 // estoque: só a Pedidos), nem a fileira.
-const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),devolucao:()=>pvComDevolucao(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>true,reembolsos:()=>pvSubabaReembolsos()};
+const PV_SUBABA_DA_PESSOA={gerente:()=>pvGerenteVisivel(),devolucao:()=>pvComDevolucao(),logistica:()=>pvComLogistica(),manutencao:()=>pvComManutencao(),pedidos:()=>!pvSoDevolucao(),reembolsos:()=>pvSubabaReembolsos()};
 const pvSubabasDaPessoa=()=>PV_SUBABAS.filter(([id])=>PV_SUBABA_DA_PESSOA[id]());
 const pvTemSubaba=id=>pvSubabasDaPessoa().some(([s])=>s===id);
 // M-792: a subaba de entrada: o Gerente, se a pessoa o vê; senão, a 1ª que ela vê, na ordem da fileira, pulando a
-// Devolução (M-868: a entrada não mudou com ela).
-const pvSubabaDeEntrada=()=>pvSubabasDaPessoa().find(([id])=>id!=='devolucao')?.[0]||'pedidos';
+// Devolução (M-868: a entrada não mudou com ela). M-959: quem só tem a Devolução entra nela.
+const pvSubabaDeEntrada=()=>pvSubabasDaPessoa().find(([id])=>id!=='devolucao')?.[0]||(pvSoDevolucao()?'devolucao':'pedidos');
 function pvSubabas(){
  const abas=pvSubabasDaPessoa();
  if(abas.length<2)return '';

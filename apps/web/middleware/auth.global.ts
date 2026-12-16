@@ -44,7 +44,8 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
   const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
   // M-724: o Pedidos de consulta (erp_pedidos) abre a tela Pedidos (o Gerente dela é só do administrador desde a M-823).
-  const temPedidosConsulta = !portalEstoque && auth.user?.erp_pedidos === true
+  // M-959: ou só a subaba Devolução dela (erp_devolucao).
+  const temPedidosConsulta = !portalEstoque && (auth.user?.erp_pedidos === true || auth.user?.erp_devolucao === true)
   const temPedidos = temOperacao || temPedidosConsulta
   // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"; "para amanha ja trabalharem no
   // sistema novo"): o pessoal de estoque que já vem com erp_pedidos (não administrador, Controle de Estoque "ver" +

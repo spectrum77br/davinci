@@ -117,7 +117,7 @@ const can = loadLib('../composables/useCan.ts', { useAuthStore: lojaFalsa })
   // O recurso legado continua listado, mas não reabre a aba.
   // Atendimento › Sites (01/12/2026): a permissão nova do chat do carrinho e do
   // SAC/Laudo dos sites para quem não é admin, no fim do grupo.
-  assert.deepEqual(posVenda.resources, ['devolucoes', 'devolucoes_mover', 'devolucoes_resolver', 'reembolso', 'logistica', 'notas_fiscais', 'chamados', 'garantias', 'garantias_atendimento', 'garantias_cpf', 'atendimento_email', 'atendimento_email_aba', 'atendimento_email_leitura', 'atendimento_email_operacao', 'atendimento_sites'],
+  assert.deepEqual(posVenda.resources, ['devolucoes', 'devolucoes_mover', 'devolucoes_resolver', 'reembolso', 'logistica', 'notas_fiscais', 'chamados', 'garantias', 'garantias_atendimento', 'garantias_cpf', 'atendimento_email', 'atendimento_email_aba', 'atendimento_email_leitura', 'atendimento_email_operacao', 'atendimento_sites', 'atendimento_caixa', 'atendimento_metricas', 'atendimento_redes', 'atendimento_zap'],
     'o recurso continua fora da tela de Permissões (quem vê e quem mexe vêm do /me)')
   assert.equal(can.RESOURCE_LABELS.atendimento_sites, 'Atendimento › Sites (chat do carrinho e SAC/Laudo dos sites; editar: responde o SAC/Laudo — a caixa Admin dos sites segue só de admin)')
   assert.equal(can.RESOURCE_LABELS.atendimento_email_leitura, 'Atendimento — caixa de e-mail (somente leitura)')
@@ -327,6 +327,7 @@ const conversa = sfc('../components/AtendimentoConversa.vue')
     'POST /api/atendimento/conversas/{conversa_id}/pedidos-comprador/retratos',
     'POST /api/atendimento/conversas/{conversa_id}/rascunho',
     'POST /api/atendimento/conversas/{conversa_id}/visto',
+    'POST /api/atendimento/email/marcar-todos-lidos',
     'POST /api/atendimento/rascunhos/{rascunho_id}/avaliacao',
   ])
   // E a tela chama exatamente essas para sugerir, avaliar, ver a prévia e registrar o AdsPower.

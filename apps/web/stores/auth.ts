@@ -24,13 +24,16 @@ export type AuthUser = {
   // mudanças pedidas pelo Claude (heisenberg e thorfinn). Para os outros a
   // chave nem existe.
   mudancas?: boolean
-  // /atendimento, fase de observação (07/10/2026): `atendimento` = VÊ a caixa
-  // (toda pessoa ativa, menos o operador de estoque); `atendimento_mexe` =
+  // /atendimento, fase de observação (07/10/2026): `atendimento` = ENTRA no Atendimento
+  // (M-959: quem vê alguma subaba pelos grupos, abaixo); `atendimento_mexe` =
   // responde e muda a caixa (ATENDIMENTO_USUARIOS no .env da api: hoje
   // thorfinn e heisenberg). Quem vê e não mexe lê, pede a sugestão da IA e
   // dá 👍/👎. As duas vêm sempre (true/false).
   atendimento?: boolean
   atendimento_mexe?: boolean
+  // M-959 (16/12/2026): as subabas do Atendimento que a pessoa abre pelos grupos. Administrador e o dono, todas; o
+  // operador de estoque, nenhuma. A E-mail e a Gerente são só do administrador e não vêm aqui.
+  atendimento_abas?: ('caixa' | 'garantia' | 'metricas')[]
   // 28/10/2026: responde e cuida da conversa (toda a equipe que vê a caixa);
   // `atendimento_mexe` fica para configurar a caixa.
   atendimento_responde?: boolean
@@ -55,6 +58,9 @@ export type AuthUser = {
   // 09/12/2026: Operação › Pedidos só para consultar (permissão erp_pedidos, pelos grupos): os pedidos
   // das tags de estoque e das lojas da equipe da pessoa. Nunca junto com `erp`.
   erp_pedidos?: boolean
+  // M-959 (16/12/2026): a subaba Pedidos › Devolução pelos grupos (a linha Devoluções, `devolucoes` "ver"), com ou
+  // sem o Pedidos acima: quem só tem ela entra na tela Pedidos e vê só esta subaba. Nunca vem para administrador.
+  erp_devolucao?: boolean
   // 09/12/2026: as colunas das tabelas que os grupos da pessoa fecham (Cadastros › Usuários
   // grupos): por tabela, as desligadas e se o Layout saiu. Vem sempre; vazio para administrador
   // e para quem não tem nada fechado. Quem lê: lib/acessoGrupos (colunasDaPessoa) e a tela da tabela.

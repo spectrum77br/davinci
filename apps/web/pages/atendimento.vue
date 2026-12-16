@@ -129,8 +129,16 @@ const auth = useAuthStore()
 // desligadas com o AVISO_SO_LEITURA — inclusive para os outros admins. A API
 // recusa do mesmo jeito (403 `atendimento_so_leitura`).
 const mexe = computed(() => auth.user?.atendimento_mexe === true)
+// M-959 (16/12/2026): a Caixa, a Garantia e as Métricas abrem pelos grupos (Cadastros › Usuários grupos); o
+// /me traz as desta pessoa em `atendimento_abas`, a mesma conta da API. Sem a lista (a API de antes), as três.
+const PELO_GRUPO: Aba[] = ['caixa', 'garantia', 'metricas']
+function veDoGrupo(a: Aba) {
+  const minhas = auth.user?.atendimento_abas
+  return !PELO_GRUPO.includes(a) || !Array.isArray(minhas) || minhas.includes(a)
+}
+const veCaixa = computed(() => veDoGrupo('caixa'))
 // O aviso de "só leitura" some para quem responde (28/10/2026).
-const soLeitura = computed(() => !mexe.value && auth.user?.atendimento_responde !== true)
+const soLeitura = computed(() => veCaixa.value && !mexe.value && auth.user?.atendimento_responde !== true)
 const podeEditar = useCan('atendimento', 'edit')
 const ehAdmin = useIsAdmin()
 const canEdit = computed(() => mexe.value && podeEditar.value)
@@ -141,7 +149,7 @@ const canEdit = computed(() => mexe.value && podeEditar.value)
 const canResponder = computed(() => canEdit.value || auth.user?.atendimento_responde === true)
 const isAdmin = computed(() => mexe.value && ehAdmin.value)
 // "Sugerir agora" e 👍/👎: todo mundo que vê a caixa (é o feedback que o dono quer).
-const canSugerir = computed(() => auth.user?.atendimento === true)
+const canSugerir = computed(() => auth.user?.atendimento === true && veCaixa.value)
 const agora = useRelogio()
 
 // Sem acesso, links para `?tab=mail` e `abrirAba('mail')` voltam à Caixa.
@@ -152,15 +160,15 @@ const veAbaEmail = computed(() => ehAdmin.value)
 // M-823: a aba Gerente, só o administrador.
 const veAbaGerente = computed(() => ABA_GERENTE_NA_TELA && ehAdmin.value)
 function abasDe(veEmail: boolean, veGerente: boolean) {
-  return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'gerente' || veGerente))
+  return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'gerente' || veGerente) && veDoGrupo(a.value))
 }
 const abasVisiveis = computed(() => abasDe(veAbaEmail.value, veAbaGerente.value))
 // A aba que abre ao entrar (M-798, 11/12/2026): a pedida no ?tab= (se a pessoa a vê); um ?tab=
 // antigo ou inválido, ou um ?conversa= sem ?tab=, abre a Caixa (como antes); sem nenhum dos
-// dois, a 1ª aba que a pessoa vê — o Gerente.
+// dois, a 1ª aba que a pessoa vê — o Gerente. Quem não vê a Caixa (M-959) cai sempre na 1ª que vê.
 function abaInicial(abas: { value: Aba }[], tab: string, conversa: string | null): Aba {
   if (abas.some((a) => a.value === tab)) return tab as Aba
-  if (tab || conversa) return 'caixa'
+  if ((tab || conversa) && abas.some((a) => a.value === 'caixa')) return 'caixa'
   return abas[0]?.value ?? 'caixa'
 }
 
@@ -179,7 +187,7 @@ const gerenteAba = ref<'tarefas' | 'resumo' | 'chamados'>(
 )
 // M-731: a aba "Contas e modo" virou Cadastros › Atendimento › Contas.
 if (abaQuery === 'lojas') void navigateTo({ path: CONTAS_DO_ATENDIMENTO }, { replace: true })
-const selecionada = ref<string | null>(aba.value === 'mail' ? null : conversaQuery)
+const selecionada = ref<string | null>(aba.value === 'mail' || !veCaixa.value ? null : conversaQuery)
 // A conversa de E-MAIL aberta na aba E-mail (13/10/2026): nunca na Caixa.
 const emailConversa = ref<string | null>(aba.value === 'mail' ? conversaQuery : null)
 // A linha dela (o `mudou` da conversa): a barra decide o "vincular ao pedido".
@@ -225,12 +233,17 @@ function aoVoltarAoEnderecoPuro() {
   if (primeira && aba.value !== primeira) aba.value = primeira
 }
 watch(() => [route.query.tab, route.query.conversa], aoVoltarAoEnderecoPuro)
+// M-959: a aba aberta deixou de ser da pessoa (o grupo mudou com a tela aberta): a 1ª que ela vê.
+watch([abasVisiveis, aba], ([abas]) => {
+  if (!veDoGrupo(aba.value) && abas[0]) aba.value = abas[0].value
+})
 
 // ─── resumo (contadores, lojas, flags) ──────────────────────────────────────
 const resumo = ref<Resumo | null>(null)
 const resumoErro = ref<string | null>(null)
 let geracaoResumo = 0
 async function carregarResumo() {
+  if (!veCaixa.value) return // M-959: o /resumo é da Caixa (a API recusaria)
   const g = ++geracaoResumo
   try {
     const recebido = await api<Resumo>('/api/atendimento/resumo')
@@ -567,6 +580,7 @@ watch([selecionada, emailConversa], ([chat, email]) => {
 // (GET /categorias), que pode ter assunto novo que a lista fixa da tela não
 // conhece. Só no navegador e sem aviso: falhou, fica o nome fixo.
 onMounted(async () => {
+  if (!veCaixa.value) return
   try {
     registrarCategorias(categoriasDe(await api<unknown>('/api/atendimento/categorias')))
   } catch {

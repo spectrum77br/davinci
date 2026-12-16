@@ -5,7 +5,8 @@
 // inteira do DaVinci (GET /api/pedidos-venda/devolucoes, routers/pedido_devolucoes.py, M-867: ~4 mil linhas em 14/12);
 // aqui ficam os filtros, as páginas, o Excel (xlsx.js, no navegador) e a marca do Financeiro. O molde é a subaba
 // Manutenção (pedidos2-manutencao.js); a janela "Devolução do pedido N" é OUTRA coisa (pedidos2-devolucao.js, pdv*).
-// Só no Pedidos inteiro (pvComDevolucao, pedidos2.js): no modo consulta a subaba não aparece.
+// Quem vê (pvComDevolucao, pedidos2.js): o Pedidos inteiro e, desde a M-959 (16/12/2026), no modo consulta, quem tem a
+// linha Devoluções dos grupos, só para ler (a lista vem na cerca da pessoa e sem o Financeiro).
 // O FINANCEIRO é por PEDIDO, não por peça: marcar uma peça marca o pedido inteiro (as outras peças dele também, em
 // outra página ou fora do filtro), pela chave {numero, bling_id} que o DaVinci manda (a do POST: o número do sistema se
 // repete entre anos). A caixinha da esquerda é do Excel e não tem nada com a marca do Financeiro. A coluna e o botão só
@@ -242,9 +243,10 @@ function pdoPaginador(){
 }
 function pdoPagina(){
  pdoCarregar();
+ const consulta=pvConsulta();
  const erro=pdo.estado==='erro'?`<p class="lst-erro" role="alert">${esc(pdo.erro)} <button type="button" class="lst-link" data-pdo-atualizar>Tentar de novo</button></p>`:'';
  const semEstoque=pdo.estado==='ok'&&!pdo.estoqueLido?'<p class="pv-fora-do-filtro" data-pdo-sem-estoque>Não foi possível ler o Estoque agora: o Custo fica "—" até o Atualizar.</p>':'';
- return `<section class="native-list pv-list pv-devolucoes${pdo.estado==='lendo'&&pdo.itens.length?' is-loading':''}" data-pv-devolucoes>${pvOwnTab()?salesTabs():''}${pvSubabas()}${pdoBarra()}${erro}${semEstoque}<div class="pv-split"><div class="pv-split-list">${pdoTabela()}${pdoPaginador()}</div></div></section>`;
+ return `<section class="native-list pv-list pv-devolucoes${consulta?' pv-consulta':''}${pdo.estado==='lendo'&&pdo.itens.length?' is-loading':''}" data-pv-devolucoes>${!consulta&&pvOwnTab()?salesTabs():''}${pvSubabas()}${pdoBarra()}${erro}${semEstoque}<div class="pv-split"><div class="pv-split-list">${pdoTabela()}${pdoPaginador()}</div></div></section>`;
 }
 
 // ─── Desenho ─────────────────────────────────────────────────────────────────────────────────────

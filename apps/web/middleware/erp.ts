@@ -37,7 +37,8 @@ export default defineNuxtRouteMiddleware((to) => {
     if (opera && !novaTela && to.query?.aba === 'operacao') return navigateTo(controleDoLinkAntigo(to.query))
     // Quem tem tabela em Pedidos: o completo (fora do portal de estoque), a equipe de estoque e a consulta.
     if ((u.erp === true && !portalEstoque) || u.erp_pedidos_estoque === true || novaTela) return
-    if (!portalEstoque && u.erp_pedidos === true && ERP_SO_PEDIDOS.includes(to.path)) return
+    // M-959 (16/12/2026): e quem tem só a subaba Devolução (a linha Devoluções dos grupos).
+    if (!portalEstoque && (u.erp_pedidos === true || u.erp_devolucao === true) && ERP_SO_PEDIDOS.includes(to.path)) return
     // Sem tabela aqui (o administrador fora do ERP, o operador sem tag): a tela dele é o Controle de Estoque.
     return navigateTo(opera ? '/controle-estoque' : '/403')
   }
