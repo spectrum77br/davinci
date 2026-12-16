@@ -58,6 +58,22 @@ def _threema_normalizado(valor: str | None) -> str | None:
     return rid
 
 
+MSG_ADMIN_SEM_EQUIPE = "Administrador vê todas as contas: não entra em equipe."
+
+
+def _recusar_equipe_em_admin(u: User, data: dict) -> None:
+    """M-945 (15/12/2026): administrador já vê tudo e não entra em equipe — a equipe dele só
+    servia para a Cobrança das Tarefas ir também para ele. Recusa (como o admin_sem_grupo), em
+    vez de limpar calado. `null` e `[]` passam: é assim que se tira a equipe."""
+    if u.role != UserRole.ADMIN:
+        return
+    if data.get("commercial_team") is not None or data.get("sales_teams"):
+        raise HTTPException(
+            422,
+            detail={"code": "admin_sem_equipe", "mensagem": MSG_ADMIN_SEM_EQUIPE},
+        )
+
+
 def _to_out(u: User, grupos: list[AcessoGrupo] | tuple[AcessoGrupo, ...] = ()) -> UserOut:
     return UserOut(
         id=str(u.id),
@@ -274,6 +290,7 @@ async def patch_user(
     if "sales_teams" in data:
         # Lista de números positivos, sem repetir e em ordem; lista vazia → null.
         data["sales_teams"] = _normalize_sales_teams(data["sales_teams"])
+    _recusar_equipe_em_admin(u, data)
     await conferir_equipes(
         session,
         numero=data.get("commercial_team"),
