@@ -596,7 +596,8 @@ const celula = (linha, i) => linha[i]
     assert.ok([...novo().querySelectorAll('h3')].every((h) => /\buppercase\b/.test(h.className)), 'as seções em caixa alta')
     assert.match(novo().querySelector('[data-secao="dados"] .grid').className, /sm:grid-cols-3/, '3 por linha')
     // M-978: letras e números, com a dica embaixo; o teclado é o comum.
-    assert.deepEqual(['inputmode', 'maxlength', 'placeholder'].map((a) => campo('senha').getAttribute(a)), [null, '128', 'letras e números'])
+    assert.deepEqual(['inputmode', 'maxlength', 'placeholder', 'autocapitalize', 'autocorrect', 'spellcheck'].map((a) => campo('senha').getAttribute(a)),
+      [null, '128', 'letras e números', 'none', 'off', 'false'], 'no celular, sem maiúscula automática nem corretor')
     assert.equal(t.texto(novo().querySelector('[data-dica="senha"]')), 'Mínimo de 2 letras e 2 números (ex.: ab12).')
     // Faltando: o erro embaixo do campo certo (no lugar da dica), e nada vai.
     await criar()

@@ -11,8 +11,12 @@ export const DICA_DA_SENHA = 'Mínimo de 2 letras e 2 números (ex.: ab12).'
 /** O placeholder e o rótulo. */
 export const SENHA_LETRAS_E_NUMEROS = 'letras e números'
 
-/** O tamanho do campo da senha nova (sem teclado numérico: tem letras). */
-export const CAMPO_DA_SENHA_NOVA = { maxlength: 128 } as const
+/** O campo da senha nova (sem teclado numérico: tem letras). Ele é `type="text"` enquanto se
+ * digita, e no celular o teclado põe a 1ª letra em maiúscula e corrige a palavra: a pessoa digita
+ * "casa47", grava "Casa47" e depois não entra (a tela Entrar é type=password e não muda nada).
+ * Por isso, nos três campos (Trocar senha, a janela da pessoa e o + Incluir): sem maiúscula
+ * automática, sem corretor e sem sublinhado de ortografia (revisão da junção, 16/12/2026). */
+export const CAMPO_DA_SENHA_NOVA = { maxlength: 128, autocapitalize: 'none', autocorrect: 'off', spellcheck: false } as const
 
 /** O que falta na senha nova, ou '' se segue a regra. */
 export function faltaNaSenha(senha: string): string {
