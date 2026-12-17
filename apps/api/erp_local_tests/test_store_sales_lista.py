@@ -930,6 +930,40 @@ def test_the_fence_of_situations_holds_for_everything(base, cerca, expected):
     assert read is None or offered <= {int(x) for x in read}
 
 
+def test_numeros_da_cerca_are_the_numbers_the_list_of_the_person_shows(base):
+    """17/12/2026 (revisão do Filtrar de quem só consulta): `numeros_da_cerca` (only DaVinci sends
+    it: services/pedidos_consulta.numeros_da_lista_do_erp) answers, of the numbers asked (the
+    system's or the marketplace's), those of a sale the fence leaves in the list, with the
+    situation of THIS mirror (the warehouse's Monitorar and Envio follow the list, not DaVinci's
+    copy). Nothing else: no filter of the screen, no page."""
+    armazem = {"situacoes": ["6", "21", "15"], "tags": ["mala", "pi"]}
+    asked = ["311299", "310854", "261130KQCTTCRB", "2000016301250687", "V2", "999999", ""]
+    reply = lista(base, {"cerca": armazem, "numeros_da_cerca": asked, "situacoes": [9]})
+    assert reply == {"numeros_da_cerca": ["261130KQCTTCRB", "311299"]}
+    # Without the situations, the suitcase order (Atendido) and V2 (no order yet) come in.
+    reply = lista(base, {"cerca": {"tags": ["mala", "pi"]}, "numeros_da_cerca": asked})
+    assert reply["numeros_da_cerca"] == [
+        "2000016301250687",
+        "261130KQCTTCRB",
+        "310854",
+        "311299",
+        "V2",
+    ]
+    # The situation is the one of this mirror: the order that changes comes in (and goes out).
+    mirror(base, "2000016301250687", "310854", "15")
+    store_sales_filtros.forget()
+    reply = lista(base, {"cerca": armazem, "numeros_da_cerca": asked})
+    assert reply["numeros_da_cerca"] == ["2000016301250687", "261130KQCTTCRB", "310854", "311299"]
+    mirror(base, "261130KQCTTCRB", "311299", "9")
+    store_sales_filtros.forget()
+    reply = lista(base, {"cerca": armazem, "numeros_da_cerca": asked})
+    assert reply["numeros_da_cerca"] == ["2000016301250687", "310854"]
+    # No fence: every number a sale has; a malformed list is refused like the other filters.
+    assert lista(base, {"numeros_da_cerca": ["V3", "nada"]})["numeros_da_cerca"] == ["V3"]
+    with pytest.raises(ERPError):
+        lista(base, {"numeros_da_cerca": "311299"})
+
+
 def test_the_search_by_the_whole_number_does_not_go_around_the_situations_of_the_fence(base):
     armazem = {"situacoes": ["6", "21", "15"], "tags": ["mala", "pi"]}
     # 310854 is Atendido: outside the fence, by its number in the system or in the store.

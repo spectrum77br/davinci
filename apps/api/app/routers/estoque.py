@@ -41,7 +41,22 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Date, and_, case, cast, exists, false, func, or_, select, text
+from sqlalchemy import (
+    Date,
+    Text,
+    and_,
+    any_,
+    bindparam,
+    case,
+    cast,
+    exists,
+    false,
+    func,
+    or_,
+    select,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -3256,7 +3271,16 @@ async def _pedidos_na_cerca(
     (None = sem cerca de equipe). Mesmas clauses da aba Pedidos."""
     if not pedidos:
         return set()
-    where = [BlingOrder.numero.in_(pedidos)]
+    # 17/12/2026: os números vão numa lista só (`= ANY`), não um parâmetro por número, e cada
+    # código é classificado uma vez: o Monitorar, o Envio e o Status de quem só consulta passam
+    # por aqui, a cada leitura, a história inteira dos casos da Logística
+    # (services/pedidos_consulta._na_cerca_da_celula), e montar a consulta com milhares de
+    # parâmetros custava mais que lê-la (15 mil números: ~0,6 s -> ~0,1 s). Mesma régua.
+    numeros = sorted({str(p) for p in pedidos if p is not None})
+    where = [
+        BlingOrder.numero
+        == any_(bindparam("pedidos_na_cerca", numeros, type_=PG_ARRAY(Text), unique=True))
+    ]
     cerca_equipe = _na_equipe(BlingOrder.loja, lojas)
     if cerca_equipe is not None:
         where.append(cerca_equipe)
@@ -3269,7 +3293,16 @@ async def _pedidos_na_cerca(
             .distinct()
         )).all()
         centros = await z_do_centro(session)
-        return {n for n, sku in itens if n and na_cerca(sku, tags, centros)}
+        cabe: dict[str | None, bool] = {}
+        dentro: set[str] = set()
+        for n, sku in itens:
+            if not n or n in dentro:
+                continue
+            if sku not in cabe:
+                cabe[sku] = na_cerca(sku, tags, centros)
+            if cabe[sku]:
+                dentro.add(n)
+        return dentro
     rows = (
         await session.execute(select(BlingOrder.numero).where(and_(*where)).distinct())
     ).scalars().all()

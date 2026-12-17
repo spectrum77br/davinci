@@ -75,7 +75,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -291,10 +291,8 @@ async def _casos(session: AsyncSession, numeros: list[str]) -> dict[str, Logisti
 
 
 def esquecer_urgentes() -> None:
-    """Joga fora a conta guardada (os testes, e quem precisar reler já), e com ela a cerca que
-    quem consulta leu dela (pedidos_consulta._MEMO_DA_CERCA)."""
+    """Joga fora a conta guardada (os testes, e quem precisar reler já)."""
     _urgentes.update(em=0.0, dados=None)
-    pedidos_consulta.esquecer_a_cerca_da_conta()
 
 
 def _fuso(valor: datetime) -> datetime:
@@ -469,9 +467,11 @@ async def _para_a_consulta(
     leitura da cerca, com as situações da pessoa (`pedidos_consulta.numeros_na_lista`: o armazém
     não recebe o número de um pedido Cancelado ou Entregue que a lista dele nunca mostra). O
     Status e o `flex` não vão: o Status de quem consulta é posto no servidor
-    (services/pedidos_consulta.lista). 17/12/2026 (revisão): a cerca de cada número é lida uma
-    vez por conta guardada e por cerca, e o caso só com o nº da plataforma entra pelos pedidos dele
-    (o espelho) na cerca dela."""
+    (services/pedidos_consulta.lista). 17/12/2026 (revisão): o caso só com o nº da plataforma
+    entra pelos pedidos dele (o espelho) na cerca dela; a cerca é lida na HORA, a cada leitura
+    (a conta guardada pode estar até um minuto atrás; a cerca, não), e a situação do armazém é a da
+    lista dele, no ERP (`numeros_da_lista_do_erp`: o ERP fora do ar dá 503, nunca os números sem
+    a cerca)."""
     abertos: list[dict[str, Any]] = []
     if pedidos_consulta.coluna_aberta(user, "logistica"):
         # 16/12/2026: as opções do Filtrar do Monitorar que o grupo desliga não vêm (nem na célula).
@@ -487,9 +487,9 @@ async def _para_a_consulta(
         }
     todos = {n for g in abertos for n in g["numeros"]}
     todos |= {n for numeros in (modos or {}).values() for n in numeros}
-    # 17/12/2026 (revisão): a cerca de cada número uma vez por conta guardada (não a cada leitura),
-    # o armazém só com os pedidos nas situações dele, e o caso só com o nº da plataforma pelos
-    # pedidos dele na cerca (pedidos_consulta.numeros_na_lista).
+    # 17/12/2026 (revisão): a cerca lida na hora, o armazém só com os pedidos que a lista dele
+    # mostra (as situações pelo espelho do ERP), e o caso só com o nº da plataforma pelos pedidos
+    # dele na cerca (pedidos_consulta.numeros_na_lista).
     dentro = (
         await pedidos_consulta.numeros_na_lista(session, user, dados, todos) if todos else set()
     )
@@ -524,7 +524,15 @@ async def urgentes(
     dados = await urgentes_guardados(session)
     # 16/12/2026: antes só o Pedidos inteiro (`require_erp_pedidos`) lia esta rota.
     if not erp_acesso.liberado(user):
-        return await _para_a_consulta(session, user, dados)
+        try:
+            return await _para_a_consulta(session, user, dados)
+        except (pedidos_consulta.ErpForaError, pedidos_consulta.FiltroInvalidoError):
+            # 17/12/2026 (revisão): o armazém lê a cerca da lista no ERP; sem ela, nada (a tela diz
+            # que não deu para ler, como a lista), nunca os números sem a cerca.
+            raise HTTPException(
+                503,
+                detail={"code": "pedidos_indisponiveis", "message": pedidos_consulta.ERP_FORA},
+            ) from None
     return _para(user, dados, com_status=com_status)
 
 

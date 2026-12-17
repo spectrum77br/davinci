@@ -22,13 +22,14 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
+import httpx
 import pytest
 from sqlalchemy import update
 
 from app.erp_local import store_sales_filtros
 from app.models import BlingOrder, Chamado, Logistica, NfEtiquetaArquivo, UserRole
 from app.routers import pedido_logistica
-from app.services import acesso_colunas, erp_acesso, flex_config
+from app.services import acesso_colunas, erp_acesso, flex_config, logistica_rules
 from app.services import pedidos_consulta as svc
 from tests.test_pedidos_consulta import (  # noqa: F401
     MALAS,
@@ -38,6 +39,7 @@ from tests.test_pedidos_consulta import (  # noqa: F401
     erp,
     exemplo,
     numeros,
+    para_o_erp,
     pessoa_de,
 )
 
@@ -1072,22 +1074,9 @@ async def test_o_envio_vai_a_quem_consulta_so_com_os_pedidos_da_cerca_e_das_situ
     corpo = (await client.get(envio)).json()
     assert corpo["grupos"] == [] and corpo["envio"]["opcoes"]
 
-    # O operador de armazém travado (Em aberto, Em digitação e Em andamento): o pedido em outra
-    # situação (Atendido, 9) não vem, nem pelo número; de volta a Em digitação (21), vem.
-    await modos("90006 · Correios", False)
-    paris = await make_user(role=UserRole.USER, permissions=ESTOQUE)
-    paris.stock_tags = ["pi"]
-    await db.commit()
-    assert erp_acesso.situacoes_do_armazem(paris) == erp_acesso.SITUACOES_DO_ARMAZEM
-    auth_as(paris)
-    for situacao, esperado in (("9", []), ("21", ["313501"])):
-        await db.execute(
-            update(BlingOrder).where(BlingOrder.numero == "313501").values(situacao=situacao)
-        )
-        await db.commit()
-        corpo = (await client.get(envio)).json()
-        assert corpo["grupos"] == []  # a trava fecha o Monitorar
-        assert opcoes(corpo)["correios"] == esperado, situacao
+    # O operador de armazém travado (Em aberto, Em digitação e Em andamento): só o pedido que a
+    # LISTA dele mostra, com a situação do espelho do ERP (17/12/2026, revisão):
+    # test_revisao_2_o_armazem_segue_a_situacao_da_lista_do_erp.
 
 
 # ── 17/12/2026 (revisão): o Monitorar e o Envio de quem consulta ─────────────────────────────────
@@ -1105,7 +1094,8 @@ async def test_revisao_o_caso_so_com_o_numero_da_plataforma_vale_pelo_pedido_da_
     administrador o recebe; a lista do ERP acha a venda pelos dois). Para quem consulta, ele vale
     pelo pedido com esse nº da plataforma (o espelho, `numeroloja`), sem alargar a cerca: só com
     pedido dela e nenhum de fora (o pedido em dobro com um de outra tag fica fora, e o sem
-    espelho também); nas situações do armazém basta um dos pedidos (o outro cancelado)."""
+    espelho também). Um pedido do espelho fora das situações do armazém (o 313606, cancelado)
+    não tira o nº da plataforma de quem não é do armazém."""
 
     def pedido(bling_id, numero, codigo, da_plataforma, situacao="21"):
         return BlingOrder(
@@ -1156,39 +1146,43 @@ async def test_revisao_o_caso_so_com_o_numero_da_plataforma_vale_pelo_pedido_da_
         "MK-JUNTO",
     ]
 
-    paris = await make_user(role=UserRole.USER, permissions=ESTOQUE)
-    paris.stock_tags = ["pi"]
-    await db.commit()
-    auth_as(paris)
-    assert _correios((await client.get(URGENTES)).json()) == ["MK-DENTRO", "MK-JUNTO"]
-    await db.execute(
-        update(BlingOrder).where(BlingOrder.numero == "313601").values(situacao="9")
-    )
-    await db.commit()
-    assert _correios((await client.get(URGENTES)).json()) == ["MK-JUNTO"]
+    # O armazém (as situações) segue a lista dele no ERP, também pelo nº da plataforma:
+    # test_revisao_2_o_armazem_segue_a_situacao_da_lista_do_erp (o V2).
 
 
-async def test_revisao_a_cerca_dos_urgentes_de_quem_consulta_nao_rele_a_historia(
+async def test_revisao_2_a_cerca_dos_urgentes_e_do_status_e_lida_na_hora(
     db, make_user, monkeypatch
 ):
-    """Os números do Envio, do Monitorar e do Status de quem consulta passam pela cerca uma vez
-    por conta guardada (o minuto dos urgentes) e por cerca, não a cada leitura; o armazém (as três
-    situações) só passa os pedidos que estão nelas, não a história inteira. O Status da lista
-    dela (services/pedidos_consulta.lista) usa a mesma conta."""
+    """17/12/2026 (revisão, 2ª rodada): a cerca de quem consulta é lida na HORA, a cada leitura. O
+    pedido que SAI da cerca (o produto trocado por um de outra tag, ou a loja de outra equipe) some
+    do Monitorar, do Envio e do Status já na leitura seguinte, com a MESMA conta guardada (o memo
+    de um minuto da 1ª rodada o deixava ir ao navegador, com o número e a contagem, até a conta
+    virar); o que entra aparece também na hora. Cada leitura passa a história pela cerca numa
+    consulta só por lote (routers/estoque._pedidos_na_cerca lê os números com `= ANY`)."""
     from app.routers import estoque
 
     historia = [str(400000 + i) for i in range(3000)]
     db.add_all(
         [
             BlingOrder(
-                bling_id=80000 + i, numero=n, item_codigo="dg090.pi", item_index=0, situacao="9"
+                bling_id=80000 + i,
+                numero=n,
+                item_codigo="dg090.pi",
+                item_index=0,
+                situacao="9",
+                loja="L1",
             )
             for i, n in enumerate(historia)
         ]
     )
     db.add(
         BlingOrder(
-            bling_id=79999, numero="313701", item_codigo="dg090.pi", item_index=0, situacao="21"
+            bling_id=79999,
+            numero="313701",
+            item_codigo="dg090.pi",
+            item_index=0,
+            situacao="6",
+            loja="L1",
         )
     )
     await db.commit()
@@ -1199,6 +1193,11 @@ async def test_revisao_a_cerca_dos_urgentes_de_quem_consulta_nao_rele_a_historia
         "status": {"Entregue": historia, "A caminho": ["313701"]},
         "lido_em": "2026-12-17T10:00:00+00:00",
     }
+
+    async def guardada(_session):
+        return dados
+
+    monkeypatch.setattr(pedido_logistica, "urgentes_guardados", guardada)
     cercados: list[int] = []
     de_verdade = estoque._pedidos_na_cerca
 
@@ -1207,33 +1206,151 @@ async def test_revisao_a_cerca_dos_urgentes_de_quem_consulta_nao_rele_a_historia
         return await de_verdade(session, pedidos, tags, lojas=lojas)
 
     monkeypatch.setattr(estoque, "_pedidos_na_cerca", espia)
-
-    paris = await make_user(role=UserRole.USER, permissions=ESTOQUE)
-    paris.stock_tags = ["pi"]
-    await db.commit()
-    for _ in range(2):
-        saida = await pedido_logistica._para_a_consulta(db, paris, dados)
-        assert _correios(saida) == ["313701"]
-    assert sum(cercados) <= 1, "o armazém só passa o pedido aberto, e uma vez"
-
-    cercados.clear()
     marco = await make_user(role=UserRole.USER, permissions=VER)
     marco.stock_tags = ["pi"]
     await db.commit()
-    for _ in range(3):
+
+    leituras: list[list[int]] = []
+
+    async def le():
+        cercados.clear()
         saida = await pedido_logistica._para_a_consulta(db, marco, dados)
-        assert len(_correios(saida)) == 3001
-    # A mesma cerca do paris (as tags .pi, sem equipe): o 313701 ele já passou.
-    assert sum(cercados) == 3000, "a história passa uma vez por conta guardada e por cerca"
+        status = await svc._status_dos_casos(db, marco)
+        leituras.append(list(cercados))
+        grupos = {g["chave"]: g for g in saida["grupos"]}
+        return grupos["problemas"], _correios(saida), status
 
-    async def guardada(_session):
-        return dados
+    async def troca(**valores):
+        await db.execute(update(BlingOrder).where(BlingOrder.numero == "313701").values(**valores))
+        await db.commit()
 
-    monkeypatch.setattr(pedido_logistica, "urgentes_guardados", guardada)
-    assert await svc._status_dos_casos(db, marco) == dados["status"]
-    assert sum(cercados) == 3000, "o Status da lista usa a mesma conta"
-    await pedido_logistica._para_a_consulta(db, marco, {**dados})
-    assert sum(cercados) == 3000 + 3001, "a conta do minuto seguinte relê"
+    grupo, correios, status = await le()
+    assert grupo["numeros"] == ["313701"] and grupo["pedidos"] == 1
+    assert correios == [*historia, "313701"] and status == dados["status"]
+
+    # O produto trocado por um de outra tag: fora já na leitura seguinte, com a mesma conta.
+    await troca(item_codigo="dg090.cd")
+    grupo, correios, status = await le()
+    assert grupo["numeros"] == [] and grupo["pedidos"] == 0
+    assert "313701" not in correios and len(correios) == 3000
+    assert status == {"Entregue": historia}
+    # De volta à tag dela: dentro na hora.
+    await troca(item_codigo="dg090.pi")
+    grupo, correios, status = await le()
+    assert grupo["numeros"] == ["313701"] and "313701" in correios and "A caminho" in status
+
+    # A equipe: só as lojas dela (L1). O pedido que passa a outra loja sai na hora, e volta.
+    async def lojas_do_marco(_session, _user):
+        return {"L1"}
+
+    monkeypatch.setattr(estoque, "_lojas_da_equipe", lojas_do_marco)
+    grupo, correios, _ = await le()
+    assert grupo["numeros"] == ["313701"]
+    await troca(loja="L2")
+    grupo, correios, status = await le()
+    assert grupo["numeros"] == [] and "313701" not in correios and "A caminho" not in status
+    await troca(loja="L1")
+    grupo, _, _ = await le()
+    assert grupo["numeros"] == ["313701"]
+    # Cada leitura: os urgentes e o Status passam a história pela cerca, uma consulta cada.
+    assert leituras == [[3001, 3001]] * 6
+
+
+async def test_revisao_2_o_armazem_segue_a_situacao_da_lista_do_erp(
+    client, db, erp, pessoa_de, auth_as, para_o_erp, monkeypatch
+):
+    """17/12/2026 (revisão, 2ª rodada): a situação do armazém é a da LISTA dele (o espelho do
+    ERP), não a de `bling_orders.situacao` do DaVinci, que pode divergir por um tempo. O 311299
+    (.pi) está Em aberto no ERP e Atendido no DaVinci: a lista do paris o mostra, e o Envio e o
+    Status dele também (o filtro bate com a célula). O 310854 (mala) está Atendido no ERP e Em
+    digitação no DaVinci: a lista não o mostra, e o número dele não vai ao navegador. O caso só
+    com o nº da plataforma (V2) vale pela venda da lista e pelo pedido do espelho na cerca. O ERP
+    fora do ar: 503, nunca os números sem a cerca; quem não é do armazém não depende do ERP."""
+    exemplo.mirror(erp, V2, "311400", "21")
+    store_sales_filtros.forget()
+    enviado = {"order_status": "SHIPPED"}
+    texto = logistica_rules.assinatura_para("Shopee", enviado)
+    assert texto
+
+    def pedido(bling_id, numero, codigo, da_plataforma, situacao):
+        return BlingOrder(
+            bling_id=bling_id,
+            numero=numero,
+            numeroloja=da_plataforma,
+            item_codigo=codigo,
+            item_index=0,
+            situacao=situacao,
+        )
+
+    def caso(numero, da_plataforma):
+        return Logistica(
+            pedido_bling=numero,
+            pedido_marketplace=da_plataforma,
+            plataforma="Shopee",
+            conta="kfa",
+            status_bling="Problemas",
+            envio_tipo="90006 · Correios",
+            envio_flex=False,
+            meli_status=enviado,
+        )
+
+    db.add_all(
+        [
+            pedido(81, "311299", "dg090.pi", PI, "9"),
+            pedido(82, "310854", "b112.16.20.24", MALAS, "21"),
+            pedido(83, "311400", "b007.20", V2, "9"),
+            caso("311299", PI),
+            caso("310854", MALAS),
+            caso(None, V2),
+        ]
+    )
+    await db.commit()
+    pedido_logistica.esquecer_urgentes()
+
+    paris = await pessoa_de(role=UserRole.USER, permissions=ESTOQUE, stock_tags=["pi", "mala"])
+    assert erp_acesso.situacoes_do_armazem(paris) == erp_acesso.SITUACOES_DO_ARMAZEM
+    auth_as(paris)
+    assert numeros(await client.post(ROTA, json={})) == [V2, PI]
+    r = await client.get(URGENTES)
+    assert r.status_code == 200, r.text
+    assert r.json()["grupos"] == []  # a trava fecha o Monitorar
+    assert _correios(r.json()) == ["311299", V2]
+    perguntas = [c for c in para_o_erp if "numeros_da_cerca" in c]
+    assert perguntas and perguntas[-1]["cerca"]["situacoes"] == ["6", "21", "15"]
+
+    # O Status: o caso do 311299 vai ao ERP (a célula dele o mostra) e conta; o do 310854 também
+    # vai (está na cerca da célula), mas o ERP só aplica o caso aos pedidos da lista dele.
+    r = await client.post(ROTA, json={"status_plataforma": {"casos": {}, "fora": []}})
+    assert numeros(r) == [V2, PI]
+    assert para_o_erp[-1]["status_plataforma"]["casos"] == {texto: ["310854", "311299"]}
+    assert r.json()["contagens"]["status"][texto] == 1
+    celula = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["311299"]})
+    assert celula.json()["pedidos"]["311299"]["status"] == texto
+    r = await client.post(ROTA, json={"status_plataforma": {"casos": {}, "fora": [texto]}})
+    assert numeros(r) == [V2], "desmarcar o texto da célula tira a linha"
+
+    # Os espelhos se invertem: o 311299 sai da lista (Atendido no ERP), ainda que o DaVinci o
+    # diga Em aberto; o número dele deixa de ir ao navegador.
+    exemplo.mirror(erp, PI, "311299", "9")
+    store_sales_filtros.forget()
+    await db.execute(update(BlingOrder).where(BlingOrder.numero == "311299").values(situacao="6"))
+    await db.commit()
+    assert numeros(await client.post(ROTA, json={})) == [V2]
+    assert _correios((await client.get(URGENTES)).json()) == [V2]
+
+    # O ERP fora do ar: o armazém não recebe os números (503, como a lista); quem não é do
+    # armazém não pergunta ao ERP (a cerca dele é a da célula, no DaVinci).
+    def fora(_request):
+        raise httpx.ConnectError("sem rede")
+
+    monkeypatch.setattr(svc, "_TRANSPORTE_ERP", httpx.MockTransport(fora))
+    r = await client.get(URGENTES)
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "pedidos_indisponiveis"
+    marco = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi", "mala"])
+    auth_as(marco)
+    r = await client.get(URGENTES)
+    assert r.status_code == 200, r.text
+    assert _correios(r.json()) == ["310854", "311299", V2]
 
 
 async def test_a_localizacao_vem_com_o_status_fechado_e_some_fechada(

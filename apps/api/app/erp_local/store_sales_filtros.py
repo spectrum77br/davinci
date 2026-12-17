@@ -1935,10 +1935,34 @@ def produtos_da_cerca(db, visible):
     return [{"sku": sku, "nome": nome, "regra": regras.get(sku)} for sku, nome in vivos]
 
 
+def numeros_da_cerca(visible, pedidos):
+    """17/12/2026 (revisão do Filtrar de quem só consulta): dentre `pedidos` (números do sistema ou
+    da plataforma), os de alguma venda de `visible` (as linhas que a cerca da pessoa deixa na
+    lista: scoped_rows). A situação do armazém vale por ESTE espelho, o mesmo da lista, e não pelo
+    do DaVinci (bling_orders), que pode estar atrás ou à frente: o Monitorar e o Envio do armazém
+    (services/pedidos_consulta.numeros_da_lista_do_erp) só levam o pedido que a lista dele mostra,
+    e a linha que a lista mostra não perde o Monitorar."""
+    pedidos = set(pedidos) - {""}
+    achados = set()
+    for row in visible:
+        for numero in (row.get("number"), row.get("bling_number")):
+            if numero and str(numero) in pedidos:
+                achados.add(str(numero))
+    return sorted(achados)
+
+
 def lista(db, body=None):
-    """POST /api/erp-local/store-sales/lista: the page, the total and the options of the menus."""
+    """POST /api/erp-local/store-sales/lista: the page, the total and the options of the menus.
+
+    17/12/2026: com `numeros_da_cerca` (só o DaVinci manda: services/pedidos_consulta), só isso:
+    os números pedidos que a cerca do corpo deixa na lista (`numeros_da_cerca`), sem filtro nem
+    página."""
     f = filters(body)
     page = body or {}
+    pedidos = _list(page, "numeros_da_cerca", items=MAX_ENVIADOS)
+    if pedidos is not None:
+        visible = scoped_rows(rows(db)["rows"], f["cerca"])
+        return {"numeros_da_cerca": numeros_da_cerca(visible, pedidos)}
     try:
         offset = int(0 if page.get("offset") is None else page["offset"])
         limit = int(50 if page.get("limit") is None else page["limit"])

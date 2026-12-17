@@ -51,7 +51,6 @@ armazém (a situação do pedido, o Melhor Envio, o Imprimir da etiqueta).
 
 from __future__ import annotations
 
-import asyncio
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -215,7 +214,8 @@ async def numeros_enviados(session: AsyncSession, de: date, ate: date | None) ->
 # O que não segue para o ERP como a tela mandou (filtros_da_tela). 17/12/2026: nem
 # `produtos_da_cerca` (a marca do catálogo dos filtros, que só o servidor manda:
 # produtos_dos_filtros; vinda do navegador, a resposta traria a linha da Tabela de Preços de cada
-# produto).
+# produto). 17/12/2026 (revisão): nem `numeros_da_cerca` (a pergunta do armazém ao ERP:
+# numeros_da_lista_do_erp).
 _SO_DO_SERVIDOR = frozenset(
     (
         "cerca",
@@ -226,6 +226,7 @@ _SO_DO_SERVIDOR = frozenset(
         "sim_nao",
         "chamado",
         "produtos_da_cerca",
+        "numeros_da_cerca",
     )
 )
 
@@ -823,49 +824,23 @@ def tags_dos_pedidos(user: User) -> list[str] | None:
     return tags
 
 
-# 17/12/2026 (revisão do Filtrar de quem consulta): os números da conta guardada dos urgentes
-# (routers/pedido_logistica.urgentes_guardados: o Monitorar, o Envio e o Status de TODOS os casos da
-# Logística, refeita a cada URGENTES_TTL) passam pela cerca de quem consulta UMA vez por conta e por
-# cerca (as tags e as lojas da equipe): o resultado de cada número fica em `_MEMO_DA_CERCA` até a
-# conta mudar. Antes, cada leitura dos urgentes (por pessoa, a cada minuto) e cada página da lista
-# com o Filtrar do Status passariam a história inteira dos casos pela cerca, crescendo sem fim. O
-# armazém (as situações da pessoa) nem passa a história: só os números com pedido nas situações
-# dela, lidos de novo a cada leitura (a situação vale na hora; só a tag e a loja de um pedido podem
-# ficar até um minuto atrás, como a própria conta). Medida: tests/test_pedidos_estoque_migracao
-# (test_revisao_a_cerca_dos_urgentes_…) e a nota do commit.
-_MEMO_DA_CERCA: dict[str, Any] = {"dados": None, "numeros": None, "do_status": None, "cercas": {}}
-MEMO_CERCAS_MAX = 256
-
-
-def esquecer_a_cerca_da_conta() -> None:
-    """Joga fora o memo (routers/pedido_logistica.esquecer_urgentes)."""
-    _MEMO_DA_CERCA.update(dados=None, numeros=None, do_status=None, cercas={})
-
-
-def _memo_da_conta(dados: dict[str, Any]) -> dict[str, Any]:
-    """O memo da conta guardada `dados` (outra conta: começa vazio)."""
-    if _MEMO_DA_CERCA["dados"] is not dados:
-        _MEMO_DA_CERCA.update(dados=dados, numeros=None, do_status=None, cercas={})
-    return _MEMO_DA_CERCA
-
-
-def _numeros_da_conta(dados: dict[str, Any]) -> tuple[frozenset[str], frozenset[str]]:
-    """(os números do sistema, os só da plataforma) de toda a conta guardada: os casos sem o número
-    do sistema entram nos urgentes pelo da plataforma (`so_marketplace`)."""
-    memo = _memo_da_conta(dados)
-    if memo["numeros"] is None:
-        todos: set[str] = set()
-        for g in dados.get("grupos") or ():
-            todos.update(g.get("numeros") or ())
-        for listas in (
-            (dados.get("envio_modos") or {}).values(),
-            (dados.get("status") or {}).values(),
-        ):
-            for numeros in listas:
-                todos.update(numeros)
-        plataforma = frozenset(set(dados.get("so_marketplace") or ()) & todos)
-        memo["numeros"] = (frozenset(todos - plataforma), plataforma)
-    return memo["numeros"]
+# 17/12/2026 (revisão do Filtrar de quem consulta, 2ª rodada): o Monitorar e o Envio dos urgentes
+# (os números vão ao navegador) e o Status da lista de quem consulta (os casos vão ao ERP) passam
+# pela cerca LIDA NA HORA, a cada leitura, com a régua da célula (`_na_cerca_da_celula`: a própria
+# `numeros_na_cerca` com `sem_tag_de_quem_devolve`), como a coluna Monitorar sempre leu. O memo de
+# um minuto da 1ª rodada deixava o pedido que acabou de SAIR da cerca (o produto trocado por um de
+# outra tag, a loja de outra equipe) indo ao navegador, com o número e a contagem, até a conta
+# virar: a cerca alargava por até um minuto. Para a leitura caber a cada minuto com a história
+# inteira dos casos, routers/estoque._pedidos_na_cerca lê os números numa lista só (`= ANY`) e
+# classifica cada código uma vez (15 mil números: ~0,6 s -> ~0,1 s na máquina de teste).
+#
+# E a situação do armazém (as situações da pessoa) vale pela LISTA dela, que é do ERP: o espelho
+# do próprio ERP, não `bling_orders.situacao` do DaVinci (os dois podem divergir por um tempo).
+# Pelo espelho do DaVinci, a linha que a lista mostra perdia o Monitorar e o Envio, e o Status
+# dela era filtrado pelo texto da conta, diferente da célula. Agora o Monitorar e o Envio do
+# armazém passam antes pela cerca da lista no ERP (`numeros_da_lista_do_erp`); o Status não passa
+# pela situação (o ERP só aplica o caso aos pedidos da cerca da lista, e a célula Status não olha
+# a situação).
 
 
 async def _cerca_das_colunas(
@@ -886,40 +861,6 @@ async def _cerca_das_colunas(
     return tags, lojas
 
 
-async def _na_cerca_pela_conta(
-    session: AsyncSession,
-    dados: dict[str, Any],
-    cerca_das_colunas: tuple[list[str] | None, set[str] | None],
-    numeros: set[str],
-) -> set[str]:
-    """Dentre `numeros` (do sistema), os da cerca (a régua de `numeros_na_cerca`:
-    routers/estoque._pedidos_na_cerca), cada um lido uma vez por conta guardada e por cerca."""
-    from app.routers.estoque import _pedidos_na_cerca
-
-    tags, lojas = cerca_das_colunas
-    chave = (
-        None if tags is None else tuple(sorted(tags)),
-        None if lojas is None else frozenset(lojas),
-    )
-    cercas = _memo_da_conta(dados)["cercas"]
-    # (os da cerca, os de fora, a trava) já lidos nesta conta, nesta cerca. A trava: duas leituras
-    # juntas da mesma cerca (a virada do minuto) não leem a história duas vezes.
-    vistos: tuple[set[str], set[str], asyncio.Lock] | None = cercas.get(chave)
-    if vistos is None:
-        vistos = (set(), set(), asyncio.Lock())
-        if len(cercas) < MEMO_CERCAS_MAX:
-            cercas[chave] = vistos
-    dentro, fora, trava = vistos
-    async with trava:
-        faltam = sorted(numeros - dentro - fora)
-        for i in range(0, len(faltam), LOTE_DA_CERCA):
-            lote = faltam[i : i + LOTE_DA_CERCA]
-            achados = await _pedidos_na_cerca(session, lote, tags, lojas=lojas)
-            dentro.update(n for n in lote if n in achados)
-            fora.update(n for n in lote if n not in achados)
-    return numeros & dentro
-
-
 async def _espelho(session: AsyncSession, plataforma: set[str]) -> dict[str, frozenset[str]]:
     """Nº da plataforma -> os números do sistema dos pedidos com ele (o espelho, `numeroloja`)."""
     achados: dict[str, set[str]] = {m: set() for m in plataforma}
@@ -936,62 +877,71 @@ async def _espelho(session: AsyncSession, plataforma: set[str]) -> dict[str, fro
     return {m: frozenset(ns) for m, ns in achados.items()}
 
 
-async def _com_pedido_nas_situacoes(session: AsyncSession, situacoes: list[str]) -> set[str]:
-    """Os números com algum pedido numa das `situacoes` (o que a lista do armazém pode mostrar:
-    poucos, os de trabalho; o índice ix_bling_orders_situacao)."""
-    linhas = await session.execute(
-        select(BlingOrder.numero)
-        .where(BlingOrder.situacao.in_(situacoes), BlingOrder.bling_id.is_not(None))
-        .distinct()
-    )
-    return {n for (n,) in linhas if n}
-
-
-async def _da_conta_na_cerca(
-    session: AsyncSession, user: User, dados: dict[str, Any], numeros: set[str]
+async def _na_cerca_da_celula(
+    session: AsyncSession, user: User, sistema: set[str], plataforma: set[str]
 ) -> tuple[set[str], dict[str, frozenset[str]]]:
-    """Dentre `numeros` da conta guardada `dados`: (os do sistema na cerca das colunas da lista,
-    os só da plataforma com os pedidos do espelho deles que estão na cerca). O nº da plataforma só
-    fica com pedido no espelho e TODOS na cerca (pelo nº da plataforma o ERP e a célula achariam
-    também o pedido de fora); sem cerca, todos ficam, como para o administrador. Para o armazém (as
-    situações da pessoa), os do sistema sem pedido nas situações dela nem passam pela cerca: a
-    lista dela não os mostra."""
-    do_sistema, so_plataforma = _numeros_da_conta(dados)
-    sistema = numeros & do_sistema
-    plataforma = numeros & so_plataforma
-    situacoes = situacoes_da_pessoa(user)
-    if situacoes is not None and sistema:
-        sistema &= await _com_pedido_nas_situacoes(session, situacoes)
+    """Lida na hora: (dentre `sistema`, os números do sistema na cerca das colunas da lista;
+    dentre `plataforma`, os nº da plataforma com os pedidos do espelho deles, todos na cerca). A
+    régua é a PRÓPRIA da célula (`numeros_na_cerca` com `sem_tag_de_quem_devolve`, em lotes): a
+    regra que mudar lá vale aqui. O nº da plataforma só fica com pedido no espelho e TODOS na
+    cerca (pelo nº da plataforma o ERP e a célula achariam também o pedido de fora); sem cerca,
+    todos ficam, como para o administrador (`_marketplaces_na_cerca`, `livre`)."""
     espelho = await _espelho(session, plataforma) if plataforma else {}
-    cerca_das_colunas = await _cerca_das_colunas(session, user)
-    if cerca_das_colunas is None:
-        return sistema, {m: espelho.get(m, frozenset()) for m in plataforma}
-    pedir = sistema | {n for ns in espelho.values() for n in ns}
-    dentro = await _na_cerca_pela_conta(session, dados, cerca_das_colunas, pedir)
+    if await _cerca_das_colunas(session, user) is None:
+        return set(sistema), {m: espelho.get(m, frozenset()) for m in plataforma}
+    pedir = sorted(sistema | {n for ns in espelho.values() for n in ns})
+    dentro: set[str] = set()
+    for i in range(0, len(pedir), LOTE_DA_CERCA):
+        dentro.update(
+            await numeros_na_cerca(
+                session, user, pedir[i : i + LOTE_DA_CERCA], sem_tag_de_quem_devolve=True
+            )
+        )
     return sistema & dentro, {m: ns for m, ns in espelho.items() if ns and ns <= dentro}
+
+
+async def numeros_da_lista_do_erp(session: AsyncSession, user: User, numeros: set[str]) -> set[str]:
+    """Dentre os números (do sistema ou da plataforma), os de alguma venda que a LISTA da pessoa
+    mostra: a cerca dela (`cerca`: as tags, as equipes e as situações do armazém) aplicada pelo
+    ERP, com a situação do espelho do próprio ERP, o mesmo da lista
+    (store_sales_filtros.lista com `numeros_da_cerca`). Sem cerca, todos. O ERP fora do ar, ou o
+    ERP de antes (sem a chave): `ErpForaError`, nunca "todos"."""
+    if not numeros:
+        return set()
+    da_pessoa = await cerca(session, user)
+    if da_pessoa is None:
+        return set(numeros)
+    pedir = sorted(numeros)
+    achados: set[str] = set()
+    for i in range(0, len(pedir), ENVIADOS_MAX):
+        dados = await _postar(
+            ROTA_LISTA,
+            {"cerca": da_pessoa, "numeros_da_cerca": pedir[i : i + ENVIADOS_MAX], "limit": 1},
+        )
+        lidos = dados.get("numeros_da_cerca")
+        if not isinstance(lidos, list):
+            raise ErpForaError
+        achados.update(str(n) for n in lidos)
+    return numeros & achados
 
 
 async def _status_dos_casos(session: AsyncSession, user: User) -> dict[str, list[str]]:
     """{texto do Status na plataforma: [números do sistema]} dos casos da Logística (a conta
     guardada dos urgentes, routers/pedido_logistica.urgentes_guardados) que a célula Status da
-    pessoa mostra: 17/12/2026 (revisão), só os da cerca das colunas da lista (a célula: POST
-    /api/pedidos-venda/logistica, `numeros_na_cerca` com `sem_tag_de_quem_devolve`). O ERP aplica
-    os casos a todo pedido da cerca da lista, que solta a tag no Aguardando Devolução para quem só
-    vê a devolução (`situacoes_sem_tag`): sem este corte, o filtro e a contagem diriam o texto do
-    caso que a célula desse pedido não mostra. O pedido sem o caso conta pelo texto da conta, como
-    a célula dele. Para o armazém, só os pedidos nas situações dele (os outros a lista não
-    mostra)."""
+    pessoa mostra: 17/12/2026 (revisão), só os da cerca das colunas da lista, lida na hora (a
+    célula: POST /api/pedidos-venda/logistica, `numeros_na_cerca` com `sem_tag_de_quem_devolve`).
+    O ERP aplica os casos a todo pedido da cerca da lista, que solta a tag no Aguardando Devolução
+    para quem só vê a devolução (`situacoes_sem_tag`): sem este corte, o filtro e a contagem diriam
+    o texto do caso que a célula desse pedido não mostra. O pedido sem o caso conta pelo texto da
+    conta, como a célula dele. A situação do armazém não corta aqui: o ERP só aplica o caso aos
+    pedidos da lista (a situação pelo espelho dela), e a célula não olha a situação."""
     from app.routers.pedido_logistica import urgentes_guardados  # o router importa este módulo
 
-    dados = await urgentes_guardados(session)
-    casos = dados.get("status") or {}
+    casos = (await urgentes_guardados(session)).get("status") or {}
     if not casos:
         return {}
-    memo = _memo_da_conta(dados)
-    if memo.get("do_status") is None:
-        memo["do_status"] = frozenset(n for numeros in casos.values() for n in numeros)
-    todos = memo["do_status"]
-    dentro, _ = await _da_conta_na_cerca(session, user, dados, todos)
+    todos = {n for numeros in casos.values() for n in numeros}
+    dentro, _ = await _na_cerca_da_celula(session, user, todos, set())
     if dentro == todos:
         return casos
     saida = {texto: [n for n in numeros if n in dentro] for texto, numeros in casos.items()}
@@ -1002,24 +952,22 @@ async def numeros_na_lista(
     session: AsyncSession, user: User, dados: dict[str, Any], numeros: set[str]
 ) -> set[str]:
     """17/12/2026: dentre os números da conta guardada `dados`, os que a LISTA da pessoa pode
-    mostrar (o Monitorar e o Envio de quem consulta: routers/pedido_logistica._para_a_consulta): a
-    cerca das colunas da lista (`_da_conta_na_cerca`: as tags e as lojas da equipe; quem faz a
-    devolução pelos grupos, sem a tag) e as situações dela (`situacoes_da_pessoa`, a do pedido MAIS
-    NOVO com o número, lida na hora). Sem as situações, o armazém receberia o número (e o modo de
-    envio) de um pedido Cancelado ou Entregue que a lista dele nunca mostra. 17/12/2026 (revisão):
-    o caso só com o nº da plataforma vale pelos pedidos dele (o espelho): o nº fica quando a cerca
-    tem todos e as situações, algum."""
-    sistema, plataforma = await _da_conta_na_cerca(session, user, dados, numeros)
-    situacoes = situacoes_da_pessoa(user)
-    if situacoes is None:
-        return sistema | set(plataforma)
-    pedir = sorted(sistema | {n for ns in plataforma.values() for n in ns})
-    nas: set[str] = set()
-    for i in range(0, len(pedir), LOTE_DA_CERCA):
-        nas |= await _da_equipe_nas_situacoes(
-            session, pedir[i : i + LOTE_DA_CERCA], situacoes, None
-        )
-    return (sistema & nas) | {m for m, ns in plataforma.items() if ns & nas}
+    mostrar com o dado da célula (o Monitorar e o Envio de quem consulta:
+    routers/pedido_logistica._para_a_consulta), lidos na hora: a cerca das colunas da lista
+    (`_na_cerca_da_celula`: as tags e as lojas da equipe; quem faz a devolução pelos grupos, sem a
+    tag) e, para o armazém (`situacoes_da_pessoa`), a cerca da lista no ERP
+    (`numeros_da_lista_do_erp`: as situações pelo espelho do ERP, o mesmo da lista). Sem as
+    situações, o armazém receberia o número (e o modo de envio) de um pedido Cancelado ou Entregue
+    que a lista dele nunca mostra; pelo espelho do DaVinci, a linha que a lista mostra perderia o
+    Monitorar quando os dois espelhos divergem. O caso só com o nº da plataforma (`so_marketplace`
+    da conta) vale pelos pedidos dele (o espelho): o nº fica quando a cerca tem todos."""
+    plataforma = numeros & set(dados.get("so_marketplace") or ())
+    if situacoes_da_pessoa(user) is not None:
+        numeros = await numeros_da_lista_do_erp(session, user, numeros)
+    sistema, da_plataforma = await _na_cerca_da_celula(
+        session, user, numeros - plataforma, numeros & plataforma
+    )
+    return sistema | set(da_plataforma)
 
 
 async def numeros_na_cerca(
