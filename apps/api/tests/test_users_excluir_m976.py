@@ -34,6 +34,7 @@ from app.models import (
     NfCatalogoMala,
     Product,
     SenhaTrava,
+    StockCheck,
     Tarefa,
     User,
     UserRole,
@@ -177,6 +178,73 @@ async def test_quem_tem_dados_e_recusado_com_o_motivo_e_nada_muda(db, client, ma
     ]
     n_produtos = select(func.count()).where(Product.user_id == produto.id)
     assert await db.scalar(n_produtos) == 2, "nada sumiu junto"
+
+
+@pytest.mark.asyncio
+async def test_conferencias_da_tela_antiga_saem_junto_m991(db, client, make_user, auth_as):
+    """M-991 (dono, 17/12/2026: "excluir usuario africa", "Apagar junto"): as marcas de conferido da
+    tela antiga Controle de Estoque (stock_checks) são da pessoa e saem junto com ela. Quem tem
+    também um produto continua recusado como antes (e as marcas dele ficam)."""
+    await _admin(db, make_user, auth_as)
+    conferente = await _pessoa(db, make_user, "conferente")
+    conferente.disabled_at = datetime(2026, 8, 4, 12, tzinfo=UTC)  # inativa, como a do pedido
+    tres = await _pessoa(db, make_user, "tres-marcas")
+    vendedor = await _pessoa(db, make_user, "vendedor-991")
+    outro = await _pessoa(db, make_user, "outro-991")
+    dia = date(2026, 8, 4)
+
+    def marca(quem: User, section: str = "estoque", sku: str = "T991-A") -> StockCheck:
+        return StockCheck(
+            user_id=quem.id, section=section, reference_id=sku, reference_date=dia,
+            conferido=True, saldo_virtual=3, reserved=0,
+        )
+
+    db.add_all(
+        [
+            marca(conferente),
+            *(marca(tres, s) for s in ("estoque", "pedido", "envio")),
+            marca(vendedor),
+            Product(user_id=vendedor.id, sku="T991-P", name="Produto"),
+            marca(outro),  # o mesmo código e dia, de outra pessoa: fica
+        ]
+    )
+    await db.commit()
+
+    def marcas_de(quem: User):
+        return select(func.count()).select_from(StockCheck).where(StockCheck.user_id == quem.id)
+
+    # A prévia: quem só tem conferência pode sair; quem tem produto continua recusado.
+    ids = [str(x.id) for x in (conferente, tres, vendedor)]
+    r = await client.get(PREVIA, params={"ids": ",".join(ids)})
+    assert {x["id"]: (x["pode"], x["motivo"]) for x in r.json()["itens"]} == {
+        str(conferente.id): (True, None),
+        str(tres.id): (True, None),
+        str(vendedor.id): (False, "Tem em nome dele: 1 produto."),
+    }
+    assert await db.scalar(marcas_de(conferente)) == 1, "a prévia não apaga"
+
+    # Excluir pela lixeira: a pessoa e a marca dela saem; o vendedor fica inteiro.
+    r = await client.post(URL, json={"ids": [str(conferente.id), str(vendedor.id)]})
+    assert r.status_code == 200, r.text
+    assert r.json()["excluidos"] == [str(conferente.id)]
+    assert [(x["id"], x["motivo"]) for x in r.json()["recusados"]] == [
+        (str(vendedor.id), "Tem em nome dele: 1 produto.")
+    ]
+    assert await _existe(db, conferente.id, vendedor.id, outro.id) == [False, True, True]
+    assert await db.scalar(marcas_de(conferente)) == 0
+    assert await db.scalar(marcas_de(vendedor)) == 1
+    assert await db.scalar(marcas_de(outro)) == 1
+    # O DELETE também leva as três marcas (estoque, pedido e envio) da pessoa.
+    assert (await client.delete(f"/api/users/{tres.id}")).status_code == 204
+    assert await _existe(db, tres.id) == [False]
+    assert await db.scalar(marcas_de(tres)) == 0
+
+    # A chave de stock_checks deixou de segurar: vai junto (e não tem mais frase de recusa).
+    chaves = await apagar_usuario.chaves(db)
+    (ch,) = [c for c in chaves if c.tabela == "stock_checks"]
+    assert ch.regra == "c" and not apagar_usuario.segura(ch)
+    assert "stock_checks" in apagar_usuario.LEVA_JUNTO
+    assert "stock_checks" not in apagar_usuario.GRUPOS
 
 
 @pytest.mark.asyncio

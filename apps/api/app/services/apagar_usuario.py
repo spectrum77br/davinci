@@ -12,11 +12,12 @@ apagar nada:
   - RESTRICT ou sem ON DELETE (o Postgres não deixaria apagar): tarefas, garantias, Imobilizado,
     caixa de e-mail e fila de saída. Todas as linhas, não só os itens ativos;
   - CASCADE de dado do negócio (sumiria junto): produtos, contas, integrações, anúncios, Tabela de
-    Preços, auditorias, conferências, sincronizações… Tudo que é CASCADE e não está em `LEVA_JUNTO`.
+    Preços, auditorias, sincronizações… Tudo que é CASCADE e não está em `LEVA_JUNTO`.
 
 O que é só da pessoa vai junto (`LEVA_JUNTO`: grupos, preferências, trava da senha, acessos ao
 Histórico, conector do Claude, rascunhos e pastas do e-mail, Threema, alertas, aprovador de
-mudanças, prévias do Organizar, lojas do Atendimento); chave SET NULL vira NULL; o Histórico
+mudanças, prévias do Organizar, lojas do Atendimento e, desde a M-991 de 17/12/2026, as marcas de
+conferido da tela antiga Controle de Estoque); chave SET NULL vira NULL; o Histórico
 continua com o `ator_nome`. Ela também sai dos leitores das caixas de e-mail (uma lista em JSON,
 sem chave). Depois de apagada, o nome fica livre. O id, as chaves (e-mail, open_id) e o nome vão
 para `usuarios_excluidos` (0678): o ERP e o DaVinci mostram o nome de quem lançou pela chave
@@ -27,7 +28,8 @@ linhas de quem saiu antes podem gastar o teto do gatilho (200 por pedido), e ela
 quando falta (revisão da junção, 16/12/2026).
 
 Diferença da 0670: lá `background_jobs`, `oauth_states` e `pricing_push_idempotency` iam junto; aqui
-SEGURAM, como pede o texto da M-976 (estão na lista do negócio).
+SEGURAM, como pede o texto da M-976 (estão na lista do negócio). E `stock_checks` (M-991): lá
+segura, aqui vai junto.
 """
 
 # ruff: noqa: S608 — SQL montado só com nomes lidos do pg_constraint (entre aspas, quote_ident)
@@ -64,6 +66,11 @@ LEVA_JUNTO: frozenset[str] = frozenset(
         "sistema_mudanca_aprovador",
         # Não está no texto do Harry: é a regra de auto-aprovação pedida pela pessoa (dela).
         "sistema_mudanca_auto_aprovacao",
+        # M-991: a marca de conferido da tela antiga Controle de Estoque é da pessoa (dono,
+        # 17/12/2026: apagar junto). A aba Operação › Estoque › Movimentação grava na mesma tabela
+        # (seção "estoque"), e a Conferência e o Financeiro contam essas marcas
+        # (services/estoque_movimentacao): excluir a pessoa as leva junto.
+        "stock_checks",
         "threema_envio_destinatario",
         "threema_grupo_membro",
         "user_settings",
@@ -115,9 +122,6 @@ GRUPOS: dict[str, Grupo] = {
     "pricing_overrides": Grupo("{n}", "ajuste de preço", "ajustes de preço", negocio=True),
     "pricing_push_idempotency": Grupo("{n}", "envio de preço", "envios de preço", negocio=True),
     "segments": Grupo("{n}", "segmento", "segmentos", negocio=True),
-    "stock_checks": Grupo(
-        "{n}", "conferência de estoque", "conferências de estoque", negocio=True
-    ),
     "auditoria": Grupo("{n}", "registro de auditoria", "registros de auditoria", negocio=True),
     "sync_logs": Grupo(
         "{n}", "registro de sincronização", "registros de sincronização", negocio=True
