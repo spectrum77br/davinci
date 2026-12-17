@@ -373,7 +373,8 @@ def test_m1005_a_conta_sem_codigo_e_achada_pelo_cadastro_e_pelo_numero_proprio(m
         assert store_code(db, "shein", "204808793") == 204808793
         assert store_code(db, "bling", "manual") == 0
         assert store_code(db, "ml", "sem-politica") == 0
-    # Conta ligada pela integração sem código e, com o mesmo nome, outra com código: o de verdade.
+    # Conta ligada pela integração sem código e, com o mesmo nome, outra (arquivada) com código:
+    # vale a ligada, como na Pedidos (_na_conta); o código da outra conta não é emprestado.
     politica(erp, "ml", "integ-5", adopted_from_davinci=True, name="eron")
     contas_do_cadastro(
         erp,
@@ -381,7 +382,11 @@ def test_m1005_a_conta_sem_codigo_e_achada_pelo_cadastro_e_pelo_numero_proprio(m
         {"name": "eron", "bling_store_id": "206288707", "codigo_vinculo": outro, "archived": True},
     )
     with erp.connection() as db:
-        assert store_code(db, "ml", "integ-5") == 206288707
+        assert store_code(db, "ml", "integ-5") == int(vinculo)
+    # Sem a ligada, a mesma arquivada achada pelo nome dá o código de verdade dela.
+    politica(erp, "ml", "integ-6", adopted_from_davinci=True, name="eron")
+    with erp.connection() as db:
+        assert store_code(db, "ml", "integ-6") == 206288707
     # Só a ligada, sem código: o número dela. Dois códigos na mesma integração: nenhum.
     contas_do_cadastro(erp, {"integration_id": "integ-5", "codigo_vinculo": vinculo})
     with erp.connection() as db:

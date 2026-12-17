@@ -218,7 +218,9 @@ EXCLUIDAS = re.compile(
 # "Recontar fotos e embalagens" virava ~86 "alterações" em nome de quem
 # clicou; as contagens em si continuam registradas quando mudam.
 _RUIDO = ("updated_at", "atualizado_em", "last_used_at", "ultimo_erro", "midias_contadas_em")
-_RUIDO_CRIACAO = ("updated_at", "atualizado_em", "created_at", "criado_em")
+# codigo_vinculo (store_info, M-1005, 17/12/2026): o número próprio da conta é escondido (nenhuma
+# tela mostra) e nunca muda depois de nascer: fica fora da linha inteira da conta criada/apagada.
+_RUIDO_CRIACAO = ("updated_at", "atualizado_em", "created_at", "criado_em", "codigo_vinculo")
 
 # Colunas que identificam a linha na tela ("dg053", "kia", "pedido 293114").
 _IDENT = (

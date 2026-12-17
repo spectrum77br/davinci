@@ -351,12 +351,14 @@ def store_code(db, channel, store):
     ML fiore among them) and their orders would reach DaVinci with store 0: no issuer, no invoice.
 
     M-1005 (17/12/2026, Prévia 177): then the account of Cadastros › Contas (the copy
-    "contas_cadastro"): the one linked to this integration and, without it, the one of the same
-    platform with the account's name (the policy's "name", found as Pedidos finds it,
-    store_sales_filtros._na_conta); its store code (bling_store_id) first. Only at the very end the
-    account's own number (codigo_vinculo, 800000000000001 on), of the account found: the real code
-    always wins over it. Two different values at a step: 0, as before (never guessed). Nothing here
-    writes the number anywhere: copying it into bling_store_id is for the switch day.
+    "contas_cadastro"): the one linked to this integration and, ONLY when none is linked, the one
+    of the same platform with the account's name (the policy's "name"), as Pedidos finds it
+    (store_sales_filtros._na_conta: the linked one ends the search, even without a code; another
+    account with the same name, often an archived one, never lends it its code). Of the account
+    found: its store code (bling_store_id) and, only without it, the account's own number
+    (codigo_vinculo, 800000000000001 on): the real code always wins over it. Two different values:
+    0, as before (never guessed). Nothing here writes the number anywhere: copying it into
+    bling_store_id is for the switch day.
     """
     store = str(store or "")
     row = db.execute(
@@ -389,15 +391,14 @@ def store_code(db, channel, store):
         code = next(iter(codes)) if len(codes) == 1 else ""
         return int(code) if code.isdigit() else 0
     ligadas = [c for c in contas if store and str(c.get("integration_id") or "").strip() == store]
-    pelo_nome = _contas_pelo_nome(contas, channel, policy.get("name"))
-    for achadas in (ligadas, pelo_nome):
-        code = _valor_das_contas(achadas, "bling_store_id")
-        if code is None:  # two Contas, two codes
-            return 0
-        if code:
-            return int(code) if code.isdigit() else 0
+    achadas = ligadas or _contas_pelo_nome(contas, channel, policy.get("name"))
+    code = _valor_das_contas(achadas, "bling_store_id")
+    if code is None:  # two Contas, two codes
+        return 0
+    if code:
+        return int(code) if code.isdigit() else 0
     # A copy taken before M-1005 brings no codigo_vinculo (.get): 0, as before.
-    own = _valor_das_contas(ligadas or pelo_nome, "codigo_vinculo")
+    own = _valor_das_contas(achadas, "codigo_vinculo")
     return int(own) if own and own.isdigit() else 0
 
 

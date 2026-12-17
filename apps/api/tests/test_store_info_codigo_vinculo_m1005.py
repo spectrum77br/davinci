@@ -221,3 +221,43 @@ async def test_a_conta_nova_ganha_numero_e_nenhuma_rota_mostra_ou_grava(
         )
     ).one()
     assert tuple(linha) == (numero, None)
+
+
+async def test_o_numero_nao_entra_no_historico_ao_criar_nem_ao_apagar(
+    db: AsyncSession, make_user, client
+):
+    """O Sistema › Histórico grava a linha inteira da conta criada e da apagada: sem o número."""
+    from app.config import get_settings
+    from app.models import HistoricoAlteracao
+    from app.security.jwt import issue_session_token
+
+    admin = await make_user(role=UserRole.ADMIN)
+    token, _, _ = issue_session_token(sub=admin.open_id, role=admin.role.value)
+    client.cookies.set(get_settings().cookie_name, token)
+    r = await client.post(
+        "/api/pricing/store-info",
+        json={"platform": "mercadolivre", "account_name": "historico-m1005"},
+    )
+    assert r.status_code == 201, r.text
+    numero = await db.scalar(
+        select(StoreInfo.codigo_vinculo).where(StoreInfo.account_name == "historico-m1005")
+    )
+    r = await client.delete(f"/api/pricing/store-info/{r.json()['id']}")
+    assert r.status_code == 204, r.text
+    linhas = (
+        (
+            await db.execute(
+                select(HistoricoAlteracao)
+                .where(HistoricoAlteracao.tabela == "store_info")
+                .order_by(HistoricoAlteracao.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [x.operacao for x in linhas] == ["I", "D"]
+    assert linhas[0].depois["account_name"] == "historico-m1005", "a criação entrou"
+    for x in linhas:
+        assert "codigo_vinculo" not in (x.antes or {}) and "codigo_vinculo" not in (x.depois or {})
+        assert str(numero) not in repr((x.antes, x.depois))
