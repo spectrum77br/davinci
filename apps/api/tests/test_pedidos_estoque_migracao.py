@@ -273,36 +273,38 @@ async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_
     # O painel e os urgentes seguem só para o Pedidos inteiro.
     assert (await client.get("/api/pedidos-venda/313501/logistica")).status_code == 403
 
-    # Sem tag: nada. E quem só tem a permissão erp_pedidos (os grupos do Marco, 09/12) segue sem o
-    # Chamado (do pessoal do estoque, Controle "ver"). 17/12/2026 (Eduardo: "se marcar que e para
-    # ver e para ver", "não pode ter uma trava"): o Status, a Localização e o Envio vão a ele como a
-    # todo mundo que lê os pedidos, só da cerca dele (o 313502 é .sp) e só com a coluna aberta.
+    # Sem tag: nada. 17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma
+    # trava"): quem só tem a permissão erp_pedidos (os grupos do Marco, 09/12), sem o Controle de
+    # Estoque "ver", recebe o Status, a Localização, o Envio e o Chamado como todo mundo que lê os
+    # pedidos, só da cerca dele (o 313502 é .sp) e só com a coluna aberta no grupo.
     jinshi = await make_user(role=UserRole.USER, permissions=ESTOQUE)
     marco = await make_user(role=UserRole.USER, permissions=VER)
     marco.stock_tags = ["pi"]
     await db.commit()
-    for quem, rotas in (
-        (jinshi, ("/api/pedidos-venda/logistica", "/api/pedidos-venda/chamados")),
-        (marco, ("/api/pedidos-venda/chamados",)),
+    chamados = "/api/pedidos-venda/chamados"
+    auth_as(jinshi)
+    for rota, corpo in (
+        ("/api/pedidos-venda/logistica", {"numeros": ["313501"]}),
+        (chamados, {"pedidos": [{"numero": "313501"}]}),
     ):
-        auth_as(quem)
-        for rota in rotas:
-            corpo = (
-                {"numeros": ["313501"]}
-                if rota.endswith("/logistica")
-                else {"pedidos": [{"numero": "313501"}]}
-            )
-            r = await client.post(rota, json=corpo)
-            assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}, rota
+        r = await client.post(rota, json=corpo)
+        assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}, rota
     auth_as(marco)
     r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501", "313502"]})
     assert r.status_code == 200, r.text
     assert set(r.json()["pedidos"]) == {"313501"}
     assert set(r.json()["pedidos"]["313501"]) == {"status", "localizacao"}
-    marco.colunas_grupo = {"pedidos": {"ocultas": ["status", "localizacao"], "sem_layout": False}}
+    corpo = {"pedidos": [{"numero": "313501"}, {"numero": "313502"}]}
+    r = await client.post(chamados, json=corpo)
+    assert r.status_code == 200, r.text
+    assert {v["pedido_bling"] for v in r.json()["pedidos"].values()} == {"313501"}
+    marco.colunas_grupo = {
+        "pedidos": {"ocultas": ["status", "localizacao", "chamado"], "sem_layout": False}
+    }
     await db.commit()
     r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501", "313502"]})
     assert r.status_code == 200 and r.json()["pedidos"] == {}
+    assert (await client.post(chamados, json=corpo)).json() == {"pedidos": {}}
 
 
 async def test_quem_tem_a_linha_do_melhor_envio_recebe_as_colunas_abertas_no_grupo(
@@ -311,10 +313,10 @@ async def test_quem_tem_a_linha_do_melhor_envio_recebe_as_colunas_abertas_no_gru
     """14/12/2026 (dono: "precisamos fazer tudo na aba que abre em envio proprio"): sem a subaba, a
     pessoa chega à etiqueta do Melhor Envio pela coluna Envio da lista. Quem tem a linha "Pedidos —
     Envios Melhor Envio" dos grupos sem o Controle de Estoque recebe o Envio dos pedidos da cerca
-    dela; os chamados e o painel do Status continuam fechados.
+    dela; o painel do Status continua fechado.
     17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): o Status
     e a Localização também, como para todo mundo que lê os pedidos: cada coluna só aberta no grupo,
-    com ou sem o Controle de Estoque."""
+    com ou sem o Controle de Estoque. E os chamados valem para quem lê os pedidos."""
     db.add_all([*_pedido(21, "313701", ["dg090.pi"]), *_pedido(22, "313702", ["dg091.sp"])])
     await db.commit()
     for numero in ("313701", "313702"):
@@ -354,10 +356,12 @@ async def test_quem_tem_a_linha_do_melhor_envio_recebe_as_colunas_abertas_no_gru
             "envios": {"313701": do_admin["envios"]["313701"]},
             "pedidos": {"313701": do_admin["pedidos"]["313701"]},
         }
+        # 17/12/2026: o Chamado deixou de ser só do pessoal do estoque (a caixinha do grupo
+        # decide); o painel do Status continua fechado.
         r = await client.post(
             "/api/pedidos-venda/chamados", json={"pedidos": [{"numero": "313701"}]}
         )
-        assert r.status_code == 403
+        assert r.status_code == 200 and r.json() == {"pedidos": {}}
         assert (await client.get("/api/pedidos-venda/313701/logistica")).status_code == 403
 
     # A coluna que o grupo fechou continua fechada; com o Controle de Estoque, o mesmo.

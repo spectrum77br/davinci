@@ -1905,6 +1905,36 @@ def com_estoque(item, catalogo):
     }
 
 
+def produtos_da_cerca(db, visible):
+    """17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei
+    todos e mesmo assim nao apareceu", "se marcar que e para ver e para ver", "não pode ter uma
+    trava"): o catálogo do Filtrar da Descrição, do Código, da Categoria de venda, das Produtos
+    condições e do Centro de custo de quem só consulta. A tela inteira busca e conta sobre o
+    cadastro inteiro (pvCatalog: os produtos do state sem o excluído); aqui, só os produtos do
+    cadastro cujo código (sem acento e sem maiúscula, como o filtro casa: `fold`) aparece nos
+    pedidos que a pessoa vê (`visible`, já cercados: o item, as peças do kit e o registro; nunca os
+    filtros). Um código de fora daria zero pedidos dentro da cerca: o resultado é o mesmo da tela
+    inteira. Cada um com o mesmo par linha/categoria que p2RulesItems manda (`regra`; None para o
+    código longo, como lá). [{sku, nome, regra}] por código; None = a leitura falhou (o DaVinci
+    responde "fora do ar", nunca um catálogo vazio no lugar)."""
+    try:
+        dentro = set().union(*(row["_skus"] for row in visible))
+        vivos = [
+            (sku, name or "")
+            for sku, name in db.execute("SELECT sku, name FROM r_products ORDER BY sku")
+            if sku
+            and fold(sku) in dentro
+            and stock_consult.product_details.details(db, sku)["status"] != "deleted"
+        ]
+        regras = stock_consult.regras_dos_codigos(
+            db, [sku for sku, _ in vivos if len(sku) <= stock_consult.REGRA_SKU_MAX]
+        )
+    except Exception:  # noqa: BLE001 — a lista sai assim mesmo; o catálogo, não
+        logging.getLogger(__name__).exception("store_sales_lista.produtos_da_cerca_falhou")
+        return None
+    return [{"sku": sku, "nome": nome, "regra": regras.get(sku)} for sku, nome in vivos]
+
+
 def lista(db, body=None):
     """POST /api/erp-local/store-sales/lista: the page, the total and the options of the menus."""
     f = filters(body)
@@ -1944,7 +1974,13 @@ def lista(db, body=None):
             for row in items:
                 for i in row["itens"]:
                     i.pop("regra", None)
+    extra = {}
+    # 17/12/2026: com `produtos_da_cerca` (só o DaVinci manda: services/pedidos_consulta
+    # .produtos_dos_filtros), o catálogo dos filtros de quem só consulta.
+    if page.get("produtos_da_cerca") is True:
+        extra["produtos_da_cerca"] = produtos_da_cerca(db, visible)
     return {
+        **extra,
         "items": items,
         "total": len(chosen),
         # Sales shown only because their whole number was searched (the screen says so).

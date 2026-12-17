@@ -37,7 +37,10 @@ const ERP_ROTAS_PRODUTO=['/api/estoque/consulta/produto'];
 // 16/12/2026 (Eduardo: Localização e Monitorar nos grupos): e a coluna Monitorar (GET /api/pedidos-venda/logistica/
 // urgentes, só os grupos e só os pedidos da cerca da pessoa). A Nota (XML e DANFE) só com Notas fiscais "ver"
 // (erpRotaDeNota, abaixo).
-const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/logistica/urgentes','/api/pedidos-venda/chamados','/api/pedidos-venda/cortes'];
+// 17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): e o catálogo do Filtrar da
+// Descrição, do Código, da Categoria de venda, das Produtos condições e do Centro de custo (GET
+// /api/pedidos-consulta/produtos, só os produtos dos pedidos da cerca da pessoa e só das colunas que o grupo abre).
+const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-consulta/produtos','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/logistica/urgentes','/api/pedidos-venda/chamados','/api/pedidos-venda/cortes'];
 const ERP_ROTA_NOTA_RE=/^\/api\/notas-fiscais\/pos-vendas\/nota\/[^/]{1,80}\/(?:xml|pdf)$/;
 const erpRotaDeNota=(c,metodo)=>erpPessoa?.pedidos===true&&erpPessoa?.notas===true&&(c==='/api/notas-fiscais/pos-vendas/notas-produto'&&String(metodo||'GET').toUpperCase()==='POST'||String(metodo||'GET').toUpperCase()==='GET'&&ERP_ROTA_NOTA_RE.test(c));
 // 11/12/2026 (Marco, depois da virada dos reembolsos: "ativa pedidos pra eles ver o reembolso", "quem usa hoje"): a

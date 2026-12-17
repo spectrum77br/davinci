@@ -45,25 +45,13 @@ async def require_pedidos_ler(user: Annotated[User, Depends(require_active_user)
     """Quem LÊ os pedidos: o Pedidos inteiro (`liberado`) ou o de consulta (09/12/2026, a
     permissão `erp_pedidos` dos grupos, `erp_acesso.ve_pedidos`). Só para rotas de leitura que
     passam a resposta pela cerca da pessoa (services/pedidos_consulta); as que mudam o pedido
-    seguem em `require_erp_pedidos`."""
-    if not (erp_acesso.liberado(user) or erp_acesso.ve_pedidos(user)):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
-    return user
-
-
-async def require_pedidos_do_estoque(user: Annotated[User, Depends(require_active_user)]) -> User:
-    """10/12/2026 (migração do Controle de Estoque para a tela Pedidos): as colunas que eram do
-    Controle de Estoque (Status na plataforma, Envio e Chamado) só para o Pedidos inteiro
-    (`liberado`) e para quem lê os pedidos de consulta COM o Controle de Estoque "ver" (o pessoal do
-    estoque, o mesmo `imprime` da tela, static/nivel.js). Quem tem só a permissão `erp_pedidos` dos
-    grupos segue como em 09/12, sem elas. A resposta passa pela cerca da pessoa.
+    seguem em `require_erp_pedidos`.
     17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): o Status
-    na plataforma, a Localização e o Envio saíram desta régua (POST /api/pedidos-venda/logistica é
-    de `require_pedidos_ler`; cada coluna só aberta no grupo). Aqui fica o Chamado."""
-    if erp_acesso.liberado(user):
-        return user
-    ver_estoque = ((user.permissions or {}).get("controle_estoque") or {}).get("view") is True
-    if not (ver_estoque and erp_acesso.ve_pedidos(user)):
+    na plataforma, a Localização, o Envio (POST /api/pedidos-venda/logistica) e o Chamado (POST
+    /api/pedidos-venda/chamados) também são daqui; a régua do Controle de Estoque "ver"
+    (`require_pedidos_do_estoque`, de 10/12) saiu, e cada coluna só vem aberta na caixinha do
+    grupo."""
+    if not (erp_acesso.liberado(user) or erp_acesso.ve_pedidos(user)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return user
 

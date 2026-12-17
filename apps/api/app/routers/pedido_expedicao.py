@@ -80,11 +80,19 @@ erp_sem_acesso para os outros): a resposta NÃO passa pela cerca de ninguém. Qu
 chama essas rotas (elas não estão em static/nivel.js): no dia do envio, manda
 `data_por: "envio"` para /api/pedidos-consulta/lista e o servidor faz a troca sem os números saírem
 dele (services/pedidos_consulta.filtros_da_tela). Só leitura, só banco.
+
+17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): o Filtrar
+do Vídeo envio, do Vídeo devolução e da Devolução também para quem só consulta, do mesmo jeito: a
+tela manda só a escolha e o servidor lê os números aqui (`numeros_de_todos`, a mesma conta da rota
+/expedicao/numeros) dentro de /api/pedidos-consulta/lista, sem eles saírem dele. E a /expedicao
+deixa de mandar a quem só consulta o dado da coluna que os grupos dela fecham (nem o pedido que só
+tinha esse dado vem).
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import date, datetime
 from typing import Annotated, Any
 
@@ -130,6 +138,8 @@ _LINK = re.compile(r"https?://\S+", re.IGNORECASE)
 _A_ENVIAR = frozenset({str(SITUACAO_EM_ABERTO), *SITUACOES_ENVIADO_ETIQUETA_STR})
 ORIGEM_ESTOQUE = "controle_estoque"
 ORIGEM_DEVOLUCAO = "devolucao"
+# As colunas cujo Filtrar lê os números da lista inteira (M-910), na ordem da resposta.
+COLUNAS_DE_TODOS = ("video_envio", "video_devolucao", "devolucao")
 
 
 class ExpedicaoIn(BaseModel):
@@ -322,6 +332,13 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
     cortes, compartilhados = await _cortes(session, numeros)
     envio, devolucao = await _videos(session, numeros)
     salvas = await devolucao_pecas.devolucao_em_dos_pedidos(session, numeros)
+    if not erp_acesso.liberado(user):
+        # 17/12/2026: a coluna que os grupos da pessoa fecham não vem, nem diz que o pedido tem o
+        # dado (o pedido que só tinha ele sai da resposta, como os outros sem dado nenhum).
+        fechadas = acesso_colunas.ocultas(user, "pedidos")
+        envio = {} if "video_envio" in fechadas else envio
+        devolucao = {} if "video_devolucao" in fechadas else devolucao
+        salvas = {} if "devolucao" in fechadas else salvas
     # 10/12/2026: o pedido cuja etiqueta a pessoa não imprime (algum item de outro armazém ou de
     # outra equipe; a rota da etiqueta recusa com 403): a tela esconde o Imprimir, como o
     # Controle de Estoque (etiqueta_restrita).
@@ -362,23 +379,34 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
     return {"pedidos": pedidos, "pode_iniciar": pode_iniciar}
 
 
+async def numeros_de_todos(session: AsyncSession, colunas: Iterable[str]) -> dict[str, list[str]]:
+    """M-910: os pedidos com vídeo de envio, com vídeo de devolução e com devolução salva, só das
+    `colunas` pedidas (das COLUNAS_DE_TODOS), com as fontes e a régua das células. Um número que
+    não é do sistema não chega a célula nenhuma: fica fora. SEM cerca: quem chama não deixa os
+    números saírem para quem só consulta (17/12/2026: services/pedidos_consulta os manda ao ERP,
+    que cerca antes de filtrar e de contar)."""
+    pedidas = set(colunas)
+    achados: dict[str, Any] = {}
+    if pedidas & {"video_envio", "video_devolucao"}:
+        achados["video_envio"], achados["video_devolucao"] = await _videos(session, None)
+    if "devolucao" in pedidas:
+        achados["devolucao"] = await devolucao_pecas.devolucao_em_dos_pedidos(session, None)
+    return {
+        coluna: sorted(
+            {n for cru in achados[coluna] if _NUMERO.fullmatch(n := (cru or "").strip())}
+        )
+        for coluna in COLUNAS_DE_TODOS
+        if coluna in pedidas
+    }
+
+
 @router.post("/expedicao/numeros")
 async def numeros_da_lista_inteira(session: Sessao, user: QuemInteiro) -> dict[str, list[str]]:
-    """M-910: os pedidos com vídeo de envio, com vídeo de devolução e com devolução salva, para o
-    Filtrar dessas colunas. Um número que não é do sistema não chega a célula nenhuma: fica fora."""
-    envio, devolucao = await _videos(session, None)
-    achados = {
-        "video_envio": envio,
-        "video_devolucao": devolucao,
-        "devolucao": await devolucao_pecas.devolucao_em_dos_pedidos(session, None),
-    }
+    """M-910: os números de `numeros_de_todos` para o Filtrar dessas colunas. A coluna fechada
+    pelo grupo vem vazia (e nem é lida)."""
     fechadas = acesso_colunas.ocultas(user, "pedidos")
-    return {
-        coluna: []
-        if coluna in fechadas
-        else sorted({n for cru in pedidos if _NUMERO.fullmatch(n := (cru or "").strip())})
-        for coluna, pedidos in achados.items()
-    }
+    achados = await numeros_de_todos(session, (c for c in COLUNAS_DE_TODOS if c not in fechadas))
+    return {coluna: achados.get(coluna, []) for coluna in COLUNAS_DE_TODOS}
 
 
 @router.post("/enviados")

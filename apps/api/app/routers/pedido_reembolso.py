@@ -34,6 +34,10 @@ existir também no Pedidos de consulta das equipes de venda, para quem lê a sub
 (`routers/pedido_reembolsos.require_reembolsos_ler`: o Pedidos dos grupos com o Reembolso "ver").
 A equipe só soma as linhas que ela vê na subaba (a mesma cerca: `reembolsos.clausula_da_equipe`),
 com `numeros` ou sem (`null`, o Excel). Para o Pedidos inteiro nada muda.
+
+17/12/2026: a conta é `somas_da_pessoa`, que o Filtrar do Reembolso de quem só consulta também
+usa (services/pedidos_consulta.lista: os números de todos os pedidos com reembolso vão ao ERP sem
+sair do servidor).
 """
 
 from __future__ import annotations
@@ -71,15 +75,29 @@ def _txt(valor: str | None) -> str:
 
 @router.post("/reembolso")
 async def reembolso_dos_pedidos(body: ReembolsoIn, session: Sessao, user: Quem) -> dict[str, Any]:
-    """M-751: a soma (com sinal) dos reembolsos do pedido na tabela nova. Antes da virada (a
+    """M-751: a soma (com sinal) dos reembolsos do pedido na tabela nova."""
+    return {"pedidos": await somas_da_pessoa(session, user, body.numeros)}
+
+
+async def somas_da_pessoa(
+    session: AsyncSession, user: User, numeros: list[str] | None, *, sincronizar: bool = True
+) -> dict[str, dict[str, Any]]:
+    """A soma de cada pedido que a pessoa vê (a cerca da equipe dela). Antes da virada (a
     migração dos antigos ainda não rodou), o custo da Manutenção ainda não virou linha: entra
     daqui, já com o sinal de débito, para a coluna não perder o que mostrava (só sem cerca: o
-    lançamento antigo não tem a loja para cercar)."""
-    await regras.em_dia(session)
-    cerca = regras.clausula_da_equipe(await _escopo(session, user), user.id)
-    pedidos = await regras.somas(session, body.numeros, cerca)
+    lançamento antigo não tem a loja para cercar).
+
+    `sincronizar=False` (17/12/2026, o Filtrar do Reembolso de quem só consulta, lido dentro de
+    services/pedidos_consulta.lista): sem `regras.em_dia`, que desfaz a transação quando a trava
+    está ocupada; a célula da página (esta rota) o chama a cada leitura. A cerca e a pessoa são
+    lidas ANTES dele: o desfazer expira o usuário da sessão."""
+    escopo, quem = await _escopo(session, user), user.id
+    if sincronizar:
+        await regras.em_dia(session)
+    cerca = regras.clausula_da_equipe(escopo, quem)
+    pedidos = await regras.somas(session, numeros, cerca)
     if cerca is None and await regras.virada(session) is None:
-        for chave, p in (await _custos_da_manutencao(session, body.numeros)).items():
+        for chave, p in (await _custos_da_manutencao(session, numeros)).items():
             atual = pedidos.setdefault(
                 chave, {"valor": 0.0, "n": 0, "pedido_bling": None, "pedido_marketplace": None}
             )
@@ -89,7 +107,7 @@ async def reembolso_dos_pedidos(body: ReembolsoIn, session: Sessao, user: Quem) 
             atual["pedido_marketplace"] = atual["pedido_marketplace"] or p["pedido_marketplace"]
     for p in pedidos.values():
         p["valor"] = round(p["valor"], 2)
-    return {"pedidos": pedidos}
+    return pedidos
 
 
 async def _custos_da_manutencao(
