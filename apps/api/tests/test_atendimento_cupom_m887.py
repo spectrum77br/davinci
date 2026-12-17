@@ -523,7 +523,11 @@ def test_nenhum_texto_do_brinde_fala_em_bling():
     [
         brinde.TEXTOS["incerto"],
         brinde.TEXTOS["espelho_atrasado"],
-        # As frases de antes, como estão gravadas em `atendimento_brindes.erro`.
+        # As frases de antes, como estão gravadas em `atendimento_brindes.erro`: as da M-887
+        # ("Pedidos …") e as de antes dela ("O Bling …").
+        "Pedidos não respondeu e não sei se o brinde entrou: clique de novo em instantes (ele "
+        "confere antes de qualquer coisa).",
+        "Pedidos já tem o brinde, mas o DaVinci não atualizou o pedido: clique de novo.",
         "O Bling não respondeu e não sei se o brinde entrou: clique de novo em instantes (ele "
         "confere antes de qualquer coisa).",
         "O Bling já tem o brinde, mas o DaVinci não atualizou o pedido: clique de novo.",

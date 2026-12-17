@@ -210,7 +210,7 @@ export const ESTADO_TROCA: Record<string, string> = {
   nf_liberada: 'Em aberto e NF de volta à fila; falta o fechamento',
   concluida: 'Concluída',
   abortada: 'Abortada',
-  incerta: 'Incerta: não sei se o Bling trocou o item',
+  incerta: 'Incerta: não sei se o item foi trocado no pedido',
 }
 export function rotuloEstado(estado: string | null | undefined): string {
   const e = (estado || '').trim()
@@ -228,9 +228,9 @@ export function tomEstado(estado: string | null | undefined): 'ok' | 'erro' | 'p
 export const ROTULO_PASSO: Record<string, string> = {
   iniciada: 'Troca registrada',
   conferencia: 'Conferência ao vivo',
-  put: 'Item e observação no Bling',
+  put: 'Item e observação no pedido',
   item_trocado: 'Espelho, trilha e Margem no DaVinci',
-  situacao: 'Situação no Bling',
+  situacao: 'Situação do pedido',
   situacao_9: 'Ag. Cancelamento → Atendido (9)',
   situacao_6: 'Em aberto (6)',
   nf_liberada: 'NF de volta à fila',
@@ -254,9 +254,14 @@ export const TEXTO_SEM_DETALHE: Record<string, string> = {
 export function rotuloBotao(nivel: number | null | undefined): string {
   return nivel === 0 ? 'Trocar lote e voltar para Em aberto' : 'Trocar e voltar para Em aberto'
 }
-// O título do diálogo.
+// O título do diálogo. Prévia 180 (M-1030): o `numero` é o da plataforma quando há (o símbolo
+// vem à parte, no h2); sem ele, o de hoje.
 export function tituloDialogo(nivel: number | null | undefined, numero: string): string {
   return `${nivel === 0 ? 'Trocar lote' : 'Trocar produto'} do pedido ${numero}`
+}
+// O começo do título, sem o número: o h2 desenha o símbolo da plataforma entre os dois.
+export function tituloSemNumero(nivel: number | null | undefined): string {
+  return `${nivel === 0 ? 'Trocar lote' : 'Trocar produto'} do pedido`
 }
 
 // Quem pode trocar e quem pode mandar a oferta: a MESMA regra (a oferta
@@ -359,7 +364,7 @@ export type EstadoClique = {
 // Por que o botão do clique está desligado (null = pode clicar). PURA.
 export function motivoSemClique(e: EstadoClique): string | null {
   const p = e.previa
-  if (e.carregando) return 'Conferindo a troca no Bling…'
+  if (e.carregando) return 'Conferindo a troca ao vivo…'
   if (!p) return 'Sem a prévia da troca: confira de novo.'
   if (e.precisaNovaPrevia) return 'Confira a prévia de novo antes de trocar.'
   if (!p.pode) return p.travas.find((t) => !t.ok)?.texto || 'A troca não pode ser feita agora.'
@@ -452,15 +457,19 @@ import { erroDaApi, statusDoErro } from '~/components/AtendimentoPlataforma.vue'
 import { textoCusto } from '~/components/AtendimentoTrocaSugestoes.vue'
 
 const props = withDefaults(defineProps<{
-  // O nº do pedido no Bling.
+  // O nº do pedido no Bling: as rotas (prévia, troca, retomar) seguem por ele.
   numero: string
+  // Prévia 180 (M-1030): só para o título — o nº do pedido na plataforma e o código dela. A
+  // prévia e a troca, quando chegam, valem mais (elas trazem os dois).
+  numeroLoja?: string | null
+  plataforma?: string | null
   // A sugestão escolhida no "Trocar"; null = abrir só a troca aberta (Retomar).
   escolha?: EscolhaTroca | null
   // A conversa de onde se abriu (as provas do aceite saem dela).
   conversaId?: string | null
   // A troca aberta do pedido (o resumo do cartão/lista): abre no resultado.
   trocaAberta?: TrocaAberta | null
-}>(), { escolha: null, conversaId: null, trocaAberta: null })
+}>(), { numeroLoja: null, plataforma: null, escolha: null, conversaId: null, trocaAberta: null })
 const aberto = defineModel<boolean>('aberto', { required: true })
 // `mudou` só ao FECHAR, se algo foi escrito: reler o painel antes faria o
 // cartão (e este diálogo com o resultado) sumir — o pedido sai de 83955.
@@ -488,7 +497,11 @@ const erroTroca = ref<ErroTroca | null>(null)
 let houveEscrita = false
 
 const nivel = computed(() => previa.value?.nivel ?? props.escolha?.nivel ?? troca.value?.nivel ?? props.trocaAberta?.nivel ?? null)
-const titulo = computed(() => tituloDialogo(nivel.value, props.numero))
+// O nº do título: o da plataforma (da prévia, da troca ou de quem abriu); sem ele, o de hoje.
+const numeroDoTitulo = computed(() => previa.value?.numeroloja ?? troca.value?.numeroloja ?? props.numeroLoja ?? props.numero)
+const plataformaDoTitulo = computed(() => previa.value?.plataforma ?? troca.value?.plataforma ?? props.plataforma ?? null)
+// O texto inteiro (aria-label): sem o símbolo.
+const titulo = computed(() => tituloDialogo(nivel.value, numeroDoTitulo.value))
 const semClique = computed(() => motivoSemClique({
   previa: previa.value,
   carregando: carregando.value,
@@ -647,8 +660,12 @@ function fechar() {
       <header class="flex shrink-0 items-start gap-2 border-b px-4 py-3">
         <Shuffle class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <div class="min-w-0 flex-1">
-          <h2 class="text-sm font-semibold">{{ titulo }}</h2>
-          <p class="text-[11px] text-muted-foreground">O cliente paga o mesmo. Tudo é conferido ao vivo no Bling antes de mudar o pedido.</p>
+          <h2 class="flex flex-wrap items-center gap-1 text-sm font-semibold" data-titulo-troca>
+            {{ tituloSemNumero(nivel) }}
+            <PlataformaSimbolo v-if="plataformaDoTitulo && numeroDoTitulo !== numero" :plataforma="plataformaDoTitulo" :tamanho="14" />
+            <span :class="numeroDoTitulo !== numero ? 'font-mono' : ''">{{ numeroDoTitulo }}</span>
+          </h2>
+          <p class="text-[11px] text-muted-foreground">O cliente paga o mesmo. Tudo é conferido ao vivo antes de mudar o pedido.</p>
         </div>
         <button type="button" class="rounded p-1 hover:bg-muted disabled:opacity-50" aria-label="fechar" :disabled="ocupado" @click="fechar">
           <X class="size-4" />
@@ -657,7 +674,7 @@ function fechar() {
 
       <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
         <div v-if="carregando && !previa && !troca" class="flex items-center gap-2 text-muted-foreground" aria-busy="true">
-          <Loader2 class="size-4 animate-spin" /> {{ escolha ? 'conferindo ao vivo no Bling e na Shopee…' : 'lendo a troca…' }}
+          <Loader2 class="size-4 animate-spin" /> {{ escolha ? 'conferindo ao vivo no pedido e na Shopee…' : 'lendo a troca…' }}
         </div>
         <div v-if="erroPrevia" class="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-red-700 dark:text-red-300" data-erro-previa :data-code="erroPrevia.code">
           <p>{{ erroPrevia.texto }}</p>
@@ -697,10 +714,10 @@ function fechar() {
             Alguém está conduzindo esta troca agora — espere um pouco e leia de novo.
           </p>
           <p v-else-if="troca.aberta && troca.estado === 'incerta'" class="text-muted-foreground">
-            O Retomar confere por GET no Bling e decide; nunca repete a troca do item.
+            O Retomar confere o pedido ao vivo e decide; nunca repete a troca do item.
           </p>
           <p v-else-if="troca.aberta" class="text-muted-foreground">
-            Parada no meio: o Retomar segue de onde parou (lê o Bling primeiro e só anda para frente).
+            Parada no meio: o Retomar segue de onde parou (lê o pedido primeiro e só anda para frente).
           </p>
         </section>
 
@@ -719,7 +736,7 @@ function fechar() {
               <p class="break-words font-mono">{{ previa.depois.sku }}<template v-if="(previa.depois.quantidade ?? 1) > 1"> ×{{ previa.depois.quantidade }}</template></p>
               <p v-if="previa.depois.nome" class="break-words">{{ previa.depois.nome }}</p>
               <p class="text-[10px] text-muted-foreground">
-                <template v-if="previa.depois.saldo_ao_vivo !== null">saldo no Bling agora: {{ previa.depois.saldo_ao_vivo }}</template>
+                <template v-if="previa.depois.saldo_ao_vivo !== null">saldo agora: {{ previa.depois.saldo_ao_vivo }}</template>
                 <template v-if="previa.depois.custo !== null"> · custo {{ moeda(previa.depois.custo) }}</template>
               </p>
             </div>
@@ -732,7 +749,7 @@ function fechar() {
           <p v-if="previa.nivel === 0" class="text-muted-foreground">Mesmo produto, outro lote: a troca não pede o aceite do cliente.</p>
 
           <div class="space-y-0.5">
-            <p class="text-[11px] text-muted-foreground">Vai nas Observações do Bling:</p>
+            <p class="text-[11px] text-muted-foreground">Vai nas Observações do pedido:</p>
             <p class="whitespace-pre-wrap break-words rounded bg-muted/50 px-2 py-1 font-mono text-[11px]" data-observacao>{{ previa.observacao }}</p>
           </div>
 

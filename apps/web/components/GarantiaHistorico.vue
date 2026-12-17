@@ -346,7 +346,7 @@ const situacaoDoModal = computed<SituacaoConversa | null>(() => {
     cpf_conhecido: true,
     alerta_cpf_sem_garantia: false,
     garantias: [props.garantia],
-    busca_sugerida: props.garantia.pedido_bling,
+    busca_sugerida: props.garantia.pedido_marketplace || props.garantia.pedido_bling,
     vinculos: [],
   }
 })
@@ -365,8 +365,14 @@ function aoRegistrar(_a: AtendimentoGarantia) {
         <div class="min-w-0 flex-1">
           <h2 class="break-words text-base font-semibold" data-nome-caso>{{ nomeDaLinha(garantia) }}</h2>
           <p class="text-xs text-muted-foreground">
-            pedido <span class="font-medium text-foreground" data-pedido-bling>{{ garantia.pedido_bling }}</span><template v-if="garantia.pedido_marketplace"> ({{ garantia.pedido_marketplace }})</template>
-            <template v-if="garantia.plataforma"> · {{ nomePlataforma(garantia.plataforma) }}</template>
+            <!-- Prévia 180 (M-1032): com o nº da plataforma, o símbolo + ele; sem, o nº de hoje e o nome. -->
+            <template v-if="garantia.pedido_marketplace">
+              pedido <span class="inline-flex items-center gap-0.5 align-bottom font-medium text-foreground" data-pedido-plataforma><PlataformaSimbolo v-if="garantia.plataforma" :plataforma="garantia.plataforma" :tamanho="13" />{{ garantia.pedido_marketplace }}</span>
+            </template>
+            <template v-else>
+              pedido <span class="font-medium text-foreground" data-pedido-bling>{{ garantia.pedido_bling }}</span>
+              <template v-if="garantia.plataforma"> · {{ nomePlataforma(garantia.plataforma) }}</template>
+            </template>
             <template v-if="garantia.conta"> · {{ garantia.conta }}</template>
             <template v-if="garantia.status_pedido"> · {{ garantia.status_pedido }}</template>
           </p>

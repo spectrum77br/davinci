@@ -81,17 +81,36 @@ export function perguntaNaoAgrupar(outro: Pick<Chamado, 'protocolo'>): string {
   return `Não agrupar com ${outro.protocolo || 'o outro chamado'}?\n\nA sugestão some dos dois chamados (fica registrado quem decidiu). Dá para agrupar depois, se mudar de ideia.`
 }
 
-// O pedido do formulário no Bling: a frase da sugestão (nunca o nome de ninguém).
-export function frasePedidoSugerido(c: Pick<Chamado, 'pedido_citado' | 'pedido_sugerido'>): string {
+// O pedido do formulário no sistema de pedidos: a frase da sugestão (nunca o nome de ninguém).
+// Prévia 180 (M-1031, 17/12/2026): cada pedido achado pelo nº da plataforma (o símbolo vem à parte,
+// na tela); sem ele, o nº de hoje. Nunca a palavra "Bling".
+export type PedidoAchado = { numero: string; plataforma: string | null; conferencia: string }
+export const FIM_PEDIDO_SUGERIDO = 'Só sugestão: nada foi ligado.'
+export function inicioPedidoSugerido(c: Pick<Chamado, 'pedido_citado'>): string {
+  return `Pedido citado no formulário: ${c.pedido_citado} — achado: `
+}
+// O pedido dividido (vários do sistema com o mesmo nº da plataforma e o mesmo nome) sai uma vez só.
+export function pedidosAchados(c: Pick<Chamado, 'pedido_citado' | 'pedido_sugerido'>): PedidoAchado[] {
   const s = c.pedido_sugerido
-  if (!c.pedido_citado) return ''
-  if (!s || !s.achado) return `Pedido citado no formulário: ${c.pedido_citado} (não achado no Bling)`
-  const partes = s.pedidos.map((p) => {
-    const nums = [p.numero_bling && `Bling ${p.numero_bling}`, p.numero_loja && p.numero_loja !== p.numero_bling && `plataforma ${p.numero_loja}`].filter(Boolean).join(' / ')
-    const conf = p.confere === true ? 'o nome confere' : p.confere === false ? 'OUTRO nome: confira antes de ligar' : 'sem nome para conferir'
-    return `${nums} (${conf})`
+  if (!c.pedido_citado || !s || !s.achado) return []
+  const vistos = new Set<string>()
+  return s.pedidos.flatMap((p) => {
+    const numero = p.numero_loja || p.numero_bling
+    if (!numero) return []
+    const conferencia = p.confere === true ? 'o nome confere' : p.confere === false ? 'OUTRO nome: confira antes de ligar' : 'sem nome para conferir'
+    const achado = { numero, plataforma: p.numero_loja ? (p.plataforma ?? null) : null, conferencia }
+    const chave = `${achado.numero}|${achado.plataforma}|${achado.conferencia}`
+    if (vistos.has(chave)) return []
+    vistos.add(chave)
+    return [achado]
   })
-  return `Pedido citado no formulário: ${c.pedido_citado} — no Bling: ${partes.join('; ')}. Só sugestão: nada foi ligado.`
+}
+export function frasePedidoSugerido(c: Pick<Chamado, 'pedido_citado' | 'pedido_sugerido'>): string {
+  if (!c.pedido_citado) return ''
+  const achados = pedidosAchados(c)
+  if (!achados.length) return `Pedido citado no formulário: ${c.pedido_citado} (não achado)`
+  const partes = achados.map((p) => `${p.numero} (${p.conferencia})`)
+  return `${inicioPedidoSugerido(c)}${partes.join('; ')}. ${FIM_PEDIDO_SUGERIDO}`
 }
 
 // O que a faixa recolhida avisa que ficou escondido ('' = nada que chame atenção).
@@ -131,6 +150,7 @@ const recusados = ref<string[]>([])
 const sugestoes = computed(() => props.outros.filter((o) => !recusados.value.includes(o.conversa_id)))
 const protocolos = computed(() => protocolosDoChamado(props.chamado))
 const pedidoSugerido = computed(() => frasePedidoSugerido(props.chamado))
+const achadosDoPedido = computed(() => pedidosAchados(props.chamado))
 
 // Minimizar: começa recolhida; o navegador lembra (sem localStorage, só não lembra).
 const aberto = ref(false)
@@ -246,7 +266,8 @@ async function naoAgrupar(outro: Chamado) {
       <div v-if="chamado.cliente_nome || chamado.telefone" class="text-muted-foreground" data-email-chamado-cliente>
         Cliente: {{ [chamado.cliente_nome, chamado.telefone].filter(Boolean).join(' · ') }}
       </div>
-      <div v-if="pedidoSugerido" class="text-muted-foreground" data-email-pedido-sugerido>{{ pedidoSugerido }}</div>
+      <div v-if="pedidoSugerido && achadosDoPedido.length" class="text-muted-foreground" data-email-pedido-sugerido>{{ inicioPedidoSugerido(chamado) }}<template v-for="(p, i) in achadosDoPedido" :key="i"><template v-if="i">; </template><span class="inline-flex items-center gap-0.5 align-bottom" data-email-pedido-achado><PlataformaSimbolo v-if="p.plataforma" :plataforma="p.plataforma" :tamanho="13" /><span class="font-mono text-foreground">{{ p.numero }}</span></span> ({{ p.conferencia }})</template>. {{ FIM_PEDIDO_SUGERIDO }}</div>
+      <div v-else-if="pedidoSugerido" class="text-muted-foreground" data-email-pedido-sugerido>{{ pedidoSugerido }}</div>
       <div v-for="a in chamado.alertas || []" :key="a.codigo" class="flex items-start gap-1 text-amber-800 dark:text-amber-300" data-email-chamado-alerta>
         <TriangleAlert class="mt-px size-3 shrink-0" aria-hidden="true" /><span>{{ a.texto }}</span>
       </div>

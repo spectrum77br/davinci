@@ -1498,7 +1498,10 @@ async def situacao_da_conversa(
         cpf_conhecido=cpf is not None,
         alerta_cpf_sem_garantia=bool(cpf and pedido and pedido.produto_uranyx and not cpf_tem),
         garantias=await _linhas(session, garantias, svc.hoje()),
-        busca_sugerida=(pedido.numero if pedido else (chaves[0] if chaves else None)),
+        # O nº da plataforma (M-1027, 17/12/2026); a busca aceita os dois (`_filtro_busca`).
+        busca_sugerida=(
+            (pedido.numeroloja or pedido.numero) if pedido else (chaves[0] if chaves else None)
+        ),
         vinculos=[
             VinculoOut(
                 atendimento_id=a.id,

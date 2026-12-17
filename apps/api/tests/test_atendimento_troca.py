@@ -2664,3 +2664,23 @@ async def test_painel_mascara_o_motivo_da_margem(db, make_user, monkeypatch):
     assert ag["conflito"] is None and ag["skus"] == []
     assert "margem" not in ag["texto"].lower()
     assert out["margem"] is None and out["ve_margem"] is False
+
+
+def test_m1027_nota_da_troca_diz_o_numero_da_plataforma():
+    """Prévia 180, parte 2/7 (17/12/2026): a nota da troca leva o nº do pedido na plataforma;
+    sem ele, o nº de hoje. O resto do texto não muda."""
+    from app.services.atendimento.troca import _texto_da_nota
+
+    troca = SimpleNamespace(
+        automatica=True,
+        nivel="lote",
+        pedido_bling="314711",
+        numeroloja="2612162AWPSD54",
+        sku_antigo="dg053.sp",
+        sku_novo="dg053.ci",
+    )
+    texto = _texto_da_nota(troca)
+    assert texto.startswith("Troca de produto no pedido 2612162AWPSD54: dg053.sp → dg053.ci")
+    assert "314711" not in texto and "Bling" not in texto
+    troca.numeroloja = None
+    assert _texto_da_nota(troca).startswith("Troca de produto no pedido 314711: dg053.sp →")

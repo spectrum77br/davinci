@@ -172,7 +172,8 @@ async function imprimir(partes: PartesDoPdf) {
 }
 
 // ── Vincular venda: a busca de hoje (pedido, NF, CPF ou nome) ────────────────
-type Venda = { id: number; cliente_nome: string; nf_numero: string; pedido_bling: string; conta: string | null }
+// `pedido_marketplace`/`plataforma` (Prévia 180, M-1032): o nº da plataforma e o símbolo na linha.
+type Venda = { id: number; cliente_nome: string; nf_numero: string; pedido_bling: string; pedido_marketplace?: string | null; plataforma?: string | null; conta: string | null }
 const vincularAberto = ref(false)
 const termo = ref('')
 const vendas = ref<Venda[]>([])
@@ -215,7 +216,7 @@ async function buscarVenda() {
 async function vincular(v: Venda) {
   if (vinculando.value) return
   const { id, protocolo } = props.caso
-  if (!window.confirm(`Vincular o SAC ${protocolo} à venda do pedido ${v.pedido_bling} (NF ${v.nf_numero})?`)) return
+  if (!window.confirm(`Vincular o SAC ${protocolo} à venda do pedido ${v.pedido_marketplace || v.pedido_bling} (NF ${v.nf_numero})?`)) return
   const desta = visita
   vinculando.value = true
   erroVinculo.value = ''
@@ -438,7 +439,7 @@ watch(() => props.caso.id, () => {
         </div>
         <ul v-if="vendas.length" class="max-h-40 space-y-1 overflow-y-auto">
           <li v-for="v in vendas" :key="v.id" class="flex items-center gap-2 text-sm">
-            <span class="min-w-0">Pedido {{ v.pedido_bling }} · NF {{ v.nf_numero }} · {{ v.cliente_nome }}<template v-if="v.conta"> · {{ v.conta }}</template></span>
+            <span class="min-w-0" data-venda-pedido><template v-if="v.pedido_marketplace && v.plataforma"><PlataformaSimbolo :plataforma="v.plataforma" :tamanho="13" class="mr-1 inline-block align-[-2px]" /><span class="font-mono">{{ v.pedido_marketplace }}</span></template><template v-else>Pedido {{ v.pedido_marketplace || v.pedido_bling }}</template> · NF {{ v.nf_numero }} · {{ v.cliente_nome }}<template v-if="v.conta"> · {{ v.conta }}</template></span>
             <button type="button" class="btn btn-sm h-6 shrink-0 py-0 text-xs" :disabled="vinculando" data-acao="vincular-esta" @click="vincular(v)">Vincular</button>
           </li>
         </ul>

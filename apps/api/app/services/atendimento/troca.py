@@ -1908,7 +1908,8 @@ def _texto_da_nota(troca: AtendimentoTroca) -> str:
             f"{troca.criado_por_nome}."
         )
     return (
-        f"Troca de produto no pedido {troca.pedido_bling}: {troca.sku_antigo} → "
+        f"Troca de produto no pedido {troca.numeroloja or troca.pedido_bling}: "
+        f"{troca.sku_antigo} → "
         f"{troca.sku_novo} (nível {troca.nivel}). {quem} O pedido voltou para Em aberto e "
         "a NF volta à fila."
     )

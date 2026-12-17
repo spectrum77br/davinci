@@ -632,7 +632,7 @@ async function testarBloco() {
 
 // ================================================ o diálogo
 const ICONES_DIALOGO = ['HandCoins', 'Loader2', 'Lock', 'TriangleAlert', 'X']
-const RETORNO_DIALOGO = ['props', 'aberto', 'valorTexto', 'motivo', 'detalhe', 'forma', 'dadosPix', 'enviando', 'erro', 'atual', 'relendo', 'falhaAoReler', 'travado', 'pedido', 'valorPago', 'limite', 'valor', 'porquesAdm', 'anteriores', 'problema', 'bloqueio', 'qualPedido', 'formatarValor', 'reler', 'lancar', 'campoValor', 'fechar', 'apertarFundo', 'clicarFundo']
+const RETORNO_DIALOGO = ['props', 'aberto', 'valorTexto', 'motivo', 'detalhe', 'forma', 'dadosPix', 'enviando', 'erro', 'atual', 'relendo', 'falhaAoReler', 'travado', 'pedido', 'valorPago', 'limite', 'valor', 'porquesAdm', 'anteriores', 'problema', 'bloqueio', 'qualPedido', 'simboloDoPedido', 'formatarValor', 'reler', 'lancar', 'campoValor', 'fechar', 'apertarFundo', 'clicarFundo']
 // `responde` é o POST. O GET (a releitura ao abrir, 17/11/2026) devolve `get` ou, sem
 // ele, o mesmo que o bloco leu. `confirma` é a resposta do confirm() do fundo escuro.
 function montarDialogo(responde, dados = resposta(), { get, confirma = true } = {}) {
@@ -664,6 +664,8 @@ function montarDialogo(responde, dados = resposta(), { get, confirma = true } = 
     const app = Vue.createSSRApp({ setup: () => ({ ...RC, ...estado, dados: p.dados }), render: renderDe(dialogoSfc) })
     app.config.warnHandler = () => {}
     for (const n of ICONES_DIALOGO) app.component(n, icone(n))
+    // O símbolo da plataforma (Prévia 180): só diz qual.
+    app.component('PlataformaSimbolo', { props: ['plataforma', 'tamanho', 'decorativo'], setup: (q) => () => Vue.h('i', { 'data-simbolo': q.plataforma }) })
     return semComentarios(await renderToString(app))
   }
   const posts = () => falsa.chamadas.filter((c) => c.metodo === 'POST')
@@ -688,7 +690,10 @@ async function testarDialogo() {
     let t = texto(h)
     assert.match(h, /data-dialogo-reembolso/)
     assert.match(h, /role="dialog" aria-modal="true" aria-label="Lançar reembolso ao cliente" tabindex="-1"/)
-    assert.match(t, /Lançar reembolso ao cliente Pedido 251117ABC · Bling 300101 · Shopee ATV/, 'de qual pedido é (o da conversa)')
+    // Prévia 180 (M-1031): o símbolo + o nº da plataforma, sem o nº do Bling escrito.
+    assert.match(t, /Lançar reembolso ao cliente 251117ABC · Shopee ATV/, 'de qual pedido é (o da conversa)')
+    assert.match(h, /data-reembolso-pedido><i data-simbolo="shopee"><\/i><span>251117ABC · Shopee ATV<\/span>/)
+    assert.doesNotMatch(t, /Bling|300101/, 'nada do Bling escrito no diálogo')
     assert.match(h, /id="reembolso-valor"[^>]*inputmode="decimal"[^>]*autocomplete="off"[^>]*placeholder="0,00"/)
     assert.match(h, /data-valor-pago[^>]*>de R\$.189,90 pagos</, 'mostra "de R$ X pagos"')
     // O "escolha o motivo…" vazio (o SSR escreve `value` sem o ="") e as 5 do dono.
@@ -802,7 +807,7 @@ async function testarDialogo() {
     await esperar()
     assert.deepEqual(m.emitidos, [['recarregar']])
     const h = await m.html()
-    assert.match(texto(h), /Lançar reembolso ao cliente Pedido 251117XYZ · Bling 300102 · Shopee ATV/)
+    assert.match(texto(h), /Lançar reembolso ao cliente 251117XYZ · Shopee ATV/)
     assert.match(h, /data-valor-pago[^>]*>de R\$.40,00 pagos</, 'o teto do pedido de agora')
     m.estado.valorTexto.value = '20'
     m.estado.motivo.value = 'frete'
@@ -937,7 +942,7 @@ async function testarDialogo() {
     h = await x.html()
     assert.match(h, /data-erro-reembolso data-code="pedido_mudou"/)
     assert.ok(texto(h).includes(frase), 'a frase do servidor')
-    assert.match(texto(h), /Lançar reembolso ao cliente Pedido 251117ABC · Bling 300101/)
+    assert.match(texto(h), /Lançar reembolso ao cliente 251117ABC · Shopee ATV/)
     assert.deepEqual(x.emitidos, [['recarregar']], 'o bloco relê')
     let b = botao(h, 'data-botao-lancar')
     assert.ok(desligado(b))

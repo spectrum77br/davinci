@@ -186,7 +186,7 @@ onKeyStroke('Escape', () => emit('fechar'))
           <h2 id="garantia-detalhe-titulo" class="break-words text-base font-semibold">{{ g ? nomeDaLinha(g) : (carregando ? 'carregando…' : 'Garantia') }}</h2>
           <div v-if="g" class="mt-1 flex flex-wrap items-center gap-1.5">
             <GarantiaStatus :status="g.status" :entregue-sem-data="g.entregue_sem_data" />
-            <span class="text-xs text-muted-foreground">NF {{ textoNf(g.nf_numero, g.nf_serie) }} · pedido {{ g.pedido_bling }}</span>
+            <span class="inline-flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground" data-detalhe-pedido>NF {{ textoNf(g.nf_numero, g.nf_serie) }} · <PlataformaSimbolo v-if="g.pedido_marketplace && g.plataforma" :plataforma="g.plataforma" :tamanho="13" /><template v-else>pedido </template>{{ g.pedido_marketplace || g.pedido_bling }}</span>
           </div>
         </div>
         <Button size="sm" variant="ghost" aria-label="Fechar" @click="emit('fechar')"><X class="size-4" /></Button>
@@ -268,8 +268,13 @@ onKeyStroke('Escape', () => emit('fechar'))
               </dd>
               <dt class="text-muted-foreground">Pedido</dt>
               <dd>
-                <span class="font-mono">{{ g.pedido_bling }}</span> <span class="text-xs text-muted-foreground">(Bling)</span>
-                <div v-if="g.pedido_marketplace" class="text-xs"><span class="font-mono">{{ g.pedido_marketplace }}</span> <span class="text-muted-foreground">{{ nomePlataforma(g.plataforma) }}<template v-if="g.conta"> · {{ g.conta }}</template></span></div>
+                <!-- Prévia 180 (M-1032): com o nº da plataforma, o símbolo + ele · conta; sem, o nº de hoje. -->
+                <span v-if="g.pedido_marketplace" class="inline-flex flex-wrap items-center gap-1" data-detalhe-pedido-plataforma>
+                  <PlataformaSimbolo v-if="g.plataforma" :plataforma="g.plataforma" :tamanho="14" />
+                  <span class="font-mono">{{ g.pedido_marketplace }}</span>
+                  <span v-if="g.conta" class="text-xs text-muted-foreground">· {{ g.conta }}</span>
+                </span>
+                <span v-else class="font-mono">{{ g.pedido_bling }}</span>
               </dd>
               <dt class="text-muted-foreground">Produto</dt>
               <dd data-produto>
@@ -277,7 +282,7 @@ onKeyStroke('Escape', () => emit('fechar'))
                 <span v-if="g.produto_nome && g.produto_na_tabela === false" class="ml-1 text-xs text-amber-700 dark:text-amber-300" title="o SKU não está na tela Vendas: o nome é o da nota fiscal">(fora da tela Vendas)</span>
               </dd>
               <template v-if="g.status_pedido">
-                <dt class="text-muted-foreground">Status do pedido</dt><dd data-status-pedido>{{ g.status_pedido }} <span class="text-xs text-muted-foreground">(Bling)</span></dd>
+                <dt class="text-muted-foreground">Status do pedido</dt><dd data-status-pedido>{{ g.status_pedido }}</dd>
               </template>
               <template v-if="g.sac">
                 <dt class="text-muted-foreground">SAC do site</dt>
@@ -307,7 +312,7 @@ onKeyStroke('Escape', () => emit('fechar'))
               </div>
               <p class="text-xs text-muted-foreground">
                 <template v-if="g.entrega.data">Entrega {{ dataBR(g.entrega.data) }}<template v-if="g.entrega.origem_rotulo"> — {{ g.entrega.origem_rotulo }}</template>.</template>
-                <template v-else-if="g.entregue_sem_data"><span data-entregue-sem-data-texto>O Bling já dá o pedido como entregue, mas nenhuma fonte do DaVinci tem a data de entrega (a Logística guarda a data só desde 15/07/2026). Sem ela não há prazo — a data inicial não se digita; o DaVinci confere de hora em hora.</span></template>
+                <template v-else-if="g.entregue_sem_data"><span data-entregue-sem-data-texto>O sistema de pedidos já dá o pedido como entregue, mas nenhuma fonte do DaVinci tem a data de entrega (a Logística guarda a data só desde 15/07/2026). Sem ela não há prazo — a data inicial não se digita; o DaVinci confere de hora em hora.</span></template>
                 <template v-else-if="vendidoSemGarantia(g)">O pedido ainda não tem data de entrega.</template>
                 <template v-else>O pedido ainda não tem data de entrega: o prazo entra sozinho quando ela aparecer (o DaVinci confere de hora em hora).</template>
                 <template v-if="g.entrega.verificada_em"> Conferida em {{ dataHoraBR(g.entrega.verificada_em) }}.</template>

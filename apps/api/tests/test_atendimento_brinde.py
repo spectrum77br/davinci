@@ -485,6 +485,10 @@ async def test_adicionar_feliz(db, make_user, monkeypatch):
     )
     assert any(t.valor_novo == "Aprovado" and t.origem == "atendimento_brinde" for t in trilha)
     assert any("a019.sp" in n for n in await _notas(db, c_id))
+    # M-1027 (17/12/2026): a nota diz o nº da plataforma, não o do Bling.
+    nota = next(n for n in await _notas(db, c_id) if "a019.sp" in n)
+    assert nota.startswith(f"Brinde adicionado ao pedido {PEDIDO}: a019.sp")
+    assert NUMERO not in nota and "Bling" not in nota
     linha = (
         await db.execute(select(AtendimentoBrinde).where(AtendimentoBrinde.pedido == PEDIDO))
     ).scalar_one()

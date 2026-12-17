@@ -826,7 +826,7 @@ async def test_motivo_da_etiqueta_diz_falta_de_estoque(db):
     fatos = await etiqueta_fatos.fatos_da_conversa(db, c)
     assert fatos.ag_cancelamento is True
     assert fatos.motivo_ag_cancelamento == (
-        "pedido 310001 em Aguardando Cancelamento — falta de estoque: dg053.sp"
+        "pedido 2510SEM em Aguardando Cancelamento — falta de estoque: dg053.sp"
     )
 
     # A pessoa trocou o item à mão no Bling (o espelho já tem o SKU novo):
@@ -844,7 +844,7 @@ async def test_motivo_da_etiqueta_diz_falta_de_estoque(db):
     fatos = await etiqueta_fatos.fatos_da_conversa(db, c)
     assert fatos.ag_cancelamento is True
     assert fatos.motivo_ag_cancelamento.startswith(
-        "pedido 310001 em Aguardando Cancelamento — motivo não registrado"
+        "pedido 2510SEM em Aguardando Cancelamento — motivo não registrado"
     )
 
 
@@ -896,7 +896,7 @@ async def test_comprador_pediu_pelo_retrato_da_conversa(db):
     fatos = await etiqueta_fatos.fatos_da_conversa(db, c)
     assert fatos.ag_cancelamento is True
     assert fatos.motivo_ag_cancelamento == (
-        "pedido 310006 em Aguardando Cancelamento — o comprador pediu o cancelamento na "
+        "pedido 2510CANC em Aguardando Cancelamento — o comprador pediu o cancelamento na "
         "plataforma (IN_CANCEL)"
     )
 

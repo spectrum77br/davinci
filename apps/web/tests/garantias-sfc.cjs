@@ -122,6 +122,8 @@ const STUBS = {
   NuxtLink: { props: ['to'], setup: (p, { slots, attrs }) => () => Vue.h('a', { ...attrs, href: p.to }, slots.default?.()) },
   EmptyState: { props: ['title', 'description', 'icon'], setup: (p, { slots, attrs }) => () => Vue.h('div', { ...attrs, 'data-empty': '' }, [p.title, ' ', p.description, slots.default?.()]) },
   PageHeader: { props: ['title', 'description'], setup: (p, { slots }) => () => Vue.h('header', [Vue.h('h1', p.title), slots.actions?.()]) },
+  // O símbolo da plataforma (Prévia 180): só diz qual.
+  PlataformaSimbolo: { props: ['plataforma', 'tamanho', 'decorativo'], setup: (p) => () => Vue.h('i', { 'data-simbolo': p.plataforma }) },
 }
 // Os componentes de garantia que a página/detalhe usam: vazios, a não ser os passados em `extras`.
 const VAZIOS = ['GarantiaStatus', 'GarantiaAparelho', 'GarantiaCobertura', 'GarantiaPrazoBarra', 'GarantiaDetalhe', 'GarantiaForm', 'GarantiaVincular', 'AtendimentoGarantia',
@@ -863,6 +865,20 @@ async function testarFormulario() {
   assert.match(html, /fim = entrega \+ o prazo do produto em Estoque › Produtos \(Garantia do produto\) · vale até o último dia, inclusive/)
   assert.ok(!/hardware|software/i.test(texto(html)), 'o cadastro sem hardware/software (06/11/2026)')
   assert.match(html, /data-fim-garantia/)
+  assert.match(html, /placeholder="nº do pedido"/)
+  // Prévia 180 (M-1032): o pedido consultado com o símbolo + o nº da plataforma, sem "Bling".
+  {
+    const gf = { user: CADASTRA, api: fakeApi, onMounted: (fn) => fn() }
+    const cf = comEstado(componente('../components/GarantiaForm.vue', gf))
+    const props = { garantia: null, pedidoInicial: '55001', regras: L.REGRAS_PADRAO }
+    const extras = { GarantiaStatus: '../components/GarantiaStatus.vue' }
+    const paraHtml = async (app) => (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '') // o `html` daqui é a página
+    await paraHtml(appCom(cf.C, props, gf, extras))
+    await new Promise((r) => setTimeout(r, 0))
+    const hf = await paraHtml(appCom(cf.mesmo, props, gf, extras))
+    assert.match(hf, /data-consulta-pedido-plataforma><i data-simbolo="ml"><\/i><span class="font-mono">2000012345<\/span>/)
+    assert.ok(!/Bling/.test(texto(hf)), 'nada do Bling escrito no cadastro')
+  }
 
   // Correção: manda só o que mudou; CPF mascarado fica de fora.
   const DET = { ...LINHA, cpf: '***.982.247-**', cpf_completo: false, nf_chave: null, nf_emitente_cnpj: null, itens: [], entrega: PEDIDO.entrega, hardware: null, software: null, criado_por: null, atualizado_em: null, atualizado_por: null, atendimentos_lista: [], permissoes: { cadastrar: true, registrar_atendimento: false, ver_cpf: false, ver_log: false } }
@@ -872,6 +888,7 @@ async function testarFormulario() {
   })
   await e.montar()
   assert.equal(chamadasE.length, 0, 'na correção não busca o pedido ao abrir')
+  assert.equal(e.estado.form.pedido, '2000012345', 'Prévia 180 (M-1032): o campo abre no nº da plataforma')
   assert.equal(e.estado.form.cpf, '', 'sem a permissão, o CPF não vem para o campo')
   e.estado.form.cliente_nome = 'João da Silva'
   await e.estado.salvar()
@@ -941,7 +958,19 @@ async function testarDetalhe() {
   assert.match(texto(dados), /(\d+ dias restantes|1 dia restante|último dia hoje|terminou em 07\/10\/2027)/)
   assert.ok(!/hardware|software/i.test(texto(dados)), 'nada de hardware/software nos Detalhes')
   assert.match(texto(dados), /Produto A17 pro max/)
-  assert.match(texto(dados), /Status do pedido Atendido \(Bling\)/)
+  // Prévia 180 (M-1032): os textos da lib que a Garantia mostra, sem "Bling".
+  {
+    const textos = [
+      ...Object.values(L.FONTE_DO_CONTATO), L.ENTREGUE_SEM_DATA.rotulo, L.ENTREGUE_SEM_DATA.dica, L.AVISOS.entregue_sem_data, L.ERROS.pedido_nao_encontrado,
+      ...['plataforma', 'lendo', 'sem_cadastro'].map((v) => L.porqueSemContato({ vazio: v }, 'ml')),
+    ]
+    for (const t of textos) assert.ok(!/Bling/.test(t), t)
+    assert.equal(L.FONTE_DO_CONTATO.bling, 'pedido', 'o contato que veio do pedido: "(pedido)"')
+  }
+  // Prévia 180 (M-1032): sem "(Bling)"; o pedido é o símbolo + o nº da plataforma.
+  assert.match(texto(dados), /Status do pedido Atendido SAC do site/)
+  assert.doesNotMatch(texto(dados), /Bling|55001/, 'nada do Bling escrito nos Detalhes')
+  assert.match(dados, /data-detalhe-pedido-plataforma[^>]*><i data-simbolo="ml"><\/i><span[^>]*>2000012345<\/span>/)
   assert.match(texto(dados), /SAC do site US-26-0031 · 03\/11\/2026 — aguardando confirmar/)
   assert.match(dados, /id="garantia-detalhe-titulo"[^>]*>João Silva</, 'o nome sem o apelido no cabeçalho')
   assert.match(texto(dados), /Cadastrado por Ana/)
@@ -1115,6 +1144,14 @@ async function testarVincular() {
   const htmlOutra = await renderizar('../components/GarantiaVincular.vue', { conversa: CONVERSA, mensagens: MSGS, situacao: { ...SITUACAO, garantias: [OUTRA] } }, { user: REGISTRA, api: fakeApi }, { GarantiaStatus: '../components/GarantiaStatus.vue' })
   assert.match(htmlOutra, /data-outro-pedido/)
   assert.match(htmlOutra, /data-so-outros-pedidos/)
+  // Prévia 180 (M-1032): o pedido da conversa e o da garantia pelo nº da plataforma, com o símbolo.
+  assert.match(texto(htmlOutra), /Nenhuma é do pedido desta conversa \(251001ABC\)/)
+  assert.match(htmlOutra, /data-garantia-pedido><i data-simbolo="ml"><\/i>2000012345<\/span>/)
+  assert.ok(!/Bling|pedido 55001/.test(texto(htmlOutra)), 'nada do Bling escrito')
+  // Sem o nº da plataforma: o nº de hoje, sem a palavra Bling e sem símbolo.
+  const htmlSemMkt = await renderizar('../components/GarantiaVincular.vue', { conversa: CONVERSA, mensagens: MSGS, situacao: { ...SITUACAO, garantias: [{ ...OUTRA, pedido_marketplace: null }] } }, { user: REGISTRA, api: fakeApi }, { GarantiaStatus: '../components/GarantiaStatus.vue' })
+  assert.match(htmlSemMkt, /data-garantia-pedido>pedido \d+<\/span>/)
+  assert.doesNotMatch(htmlSemMkt, /data-garantia-pedido><i data-simbolo/)
   assert.ok(!/aria-checked="true"[^>]*>[\s\S]*?#9/.test(htmlOutra))
   // Duas do mesmo pedido (NF de produto e de embalagem): nenhuma vem marcada.
   const m4 = montar('../components/GarantiaVincular.vue', { conversa: CONVERSA, mensagens: MSGS, situacao: { ...SITUACAO, garantias: [LINHA, { ...LINHA, id: 8 }] } }, { user: REGISTRA, api: fakeApi })
@@ -1508,12 +1545,15 @@ async function testarSac() {
     await new Promise((r) => setTimeout(r, 0))
     assert.deepEqual(chamadas.at(-1), { url: '/api/garantias/busca', opts: { method: 'POST', body: { q: '2000099' } } }, 'a busca já vem com o pedido citado, no corpo')
     const antes = globalThis.window
+    const perguntas = []
     try {
-      globalThis.window = { confirm: () => true }
+      globalThis.window = { confirm: (q) => { perguntas.push(q); return true } }
       await m.estado.vincular(LISTA_SAC.itens[0], LINHA)
     } finally {
       globalThis.window = antes
     }
+    // Prévia 180 (M-1032): a pergunta diz o nº da plataforma; o POST segue com o id da garantia.
+    assert.match(perguntas[0], /^Ligar o SAC US-26-0041 à venda do pedido 2000012345 \(/)
     assert.deepEqual(chamadas.at(-1), { url: '/api/garantias/sac/41/vincular', opts: { method: 'POST', body: { garantia_id: 7 } } })
     assert.deepEqual(m.emitidos.at(-1), ['vinculado', 41])
     assert.equal(m.estado.itens.length, 0, 'o ligado sai da lista')
@@ -1546,6 +1586,12 @@ async function testarSac() {
     await new Promise((r) => setTimeout(r, 0))
     const h = await html(appCom(cs.mesmo, {}, gs))
     assert.match(texto(h), /US-26-0041 02\/11\/2026 Carla Dias procurar a venda Pedido citado 2000099 Nota fiscal — Modelo A17 Local da compra Mercado Livre · Uranyx/)
+    // Prévia 180 (M-1032): a venda achada na busca mostra o símbolo + o nº da plataforma.
+    cs.estado.abrirBusca(LISTA_SAC.itens[0])
+    await new Promise((r) => setTimeout(r, 0))
+    const hb = await html(appCom(cs.mesmo, {}, gs))
+    assert.match(hb, /data-sac-venda-pedido><i data-simbolo="ml"><\/i>2000012345 · Loja X · entrega /)
+    assert.ok(!/Bling|pedido 55001/.test(texto(hb)), 'nada do Bling escrito')
     assert.ok(!/\d{3}\.\d{3}\.\d{3}-\d{2}|\*\*\*\./.test(h) && !camposTs_SacSemPedido.includes('cpf'), 'sem CPF')
   }
   // O caso no cabeçalho da conversa (aba Atendimento): nome inteiro, pedido do Bling, tempo em aberto,
@@ -1572,7 +1618,10 @@ async function testarSac() {
     const h = await html(appCom(cx.mesmo, props, g))
     assert.match(h, /<h2[^>]*data-nome-caso[^>]*>Ana Maria de Albuquerque Cavalcanti Lima<\/h2>/)
     assert.ok(!/truncate/.test(h.match(/<h2[^>]*data-nome-caso[^>]*>/)[0]), 'o nome não corta')
-    assert.match(texto(h), /pedido 55001 \(2000012345\) · ML · Loja X · Atendido/)
+    // Prévia 180 (M-1032): o símbolo + o nº da plataforma; o do Bling não aparece escrito.
+    assert.match(texto(h), /pedido 2000012345 · Loja X · Atendido/)
+    assert.match(h, /data-pedido-plataforma[^>]*><i data-simbolo="ml"><\/i>/)
+    assert.doesNotMatch(texto((h.match(/<h2[^>]*data-nome-caso[\s\S]*?data-caso-sac/) || [''])[0]), /55001|Bling/)
     assert.match(texto((h.match(/<p[^>]*data-caso-sac[^>]*>([\s\S]*?)<\/p>/) || [])[1] || ''), /^Aberto há 12 dias · SAC US-26-0032 · enviado em 23\/10\/2026 · confirmado .* por Ana$/)
     assert.match(h, /data-encerrar-atendimento/)
     assert.match(texto(h), /Fim da garantia 07\/10\/27 \(12 meses\)/)

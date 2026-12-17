@@ -239,7 +239,7 @@ onKeyStroke('Escape', () => { if (!salvando.value) emit('fechar') })
           <p v-else-if="buscou && !resultados.length" class="text-xs text-muted-foreground">Nenhuma garantia encontrada.</p>
           <p v-else-if="!buscou && resultados.length" class="text-xs text-muted-foreground">Garantias do pedido/CPF desta conversa:</p>
           <p v-if="resultados.length && resultados.every(outroPedido)" class="text-xs text-amber-800 dark:text-amber-300" data-so-outros-pedidos>
-            Nenhuma é do pedido desta conversa ({{ pedidoDaConversa }}): vincule só se for o mesmo aparelho.
+            Nenhuma é do pedido desta conversa ({{ conversa.pedido_marketplace || pedidoDaConversa }}): vincule só se for o mesmo aparelho.
           </p>
           <ul v-if="resultados.length" class="max-h-56 space-y-1 overflow-y-auto" role="radiogroup" aria-label="garantias encontradas" data-resultados>
             <li v-for="r in resultados" :key="r.id">
@@ -261,7 +261,7 @@ onKeyStroke('Escape', () => { if (!salvando.value) emit('fechar') })
                   data-outro-pedido
                 >outro pedido</span>
                 <span class="w-full text-xs text-muted-foreground">
-                  #{{ r.id }} · NF {{ textoNf(r.nf_numero, r.nf_serie) }} · pedido {{ r.pedido_bling }} ·
+                  #{{ r.id }} · NF {{ textoNf(r.nf_numero, r.nf_serie) }} · <span class="inline-flex items-center gap-0.5 align-bottom" data-garantia-pedido><PlataformaSimbolo v-if="r.pedido_marketplace && r.plataforma" :plataforma="r.plataforma" :tamanho="13" /><template v-else>pedido </template>{{ r.pedido_marketplace || r.pedido_bling }}</span> ·
                   <template v-if="r.fim_garantia">garantia até {{ dataCurta(r.fim_garantia) }}</template><template v-else-if="r.garantia_meses === 0">sem garantia</template><template v-else-if="r.data_inicio && !r.garantia_meses">prazo não cadastrado</template><template v-else>garantia até —</template>
                 </span>
               </button>

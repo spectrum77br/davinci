@@ -119,8 +119,8 @@ async def _pedido_bling_da_conversa(
             if (pedidos or 0) > 1:
                 raise NfIndisponivel(
                     "nf_varios_pedidos",
-                    f"Este pacote tem {pedidos} pedidos no Bling (carrinho), cada um com a sua "
-                    "NF. Baixe as NFs no Bling e anexe pelo botão Anexar.",
+                    f"Este pacote tem {pedidos} pedidos (carrinho), cada um com a sua NF. "
+                    "Baixe as NFs e anexe pelo botão Anexar.",
                 )
         return numero
     return None
@@ -171,10 +171,12 @@ async def nf_da_conversa(session: AsyncSession, conversa: AtendimentoConversa) -
     if not pedido:
         raise NfIndisponivel(
             "nf_sem_pedido",
-            "A conversa não tem pedido ligado no Bling: não dá para achar a NF. "
-            "Baixe a DANFE no Bling e anexe pelo botão Anexar.",
+            "A conversa não tem pedido ligado: não dá para achar a NF. "
+            "Baixe a DANFE e anexe pelo botão Anexar.",
         )
-    return await nf_cheia_do_pedido(session, pedido)
+    return await nf_cheia_do_pedido(
+        session, pedido, rotulo=(conversa.pedido_marketplace or "").strip() or pedido
+    )
 
 
 async def nf_para_anexar(
@@ -220,14 +222,21 @@ async def nf_para_anexar(
             "nf_sem_cpf",
             "O formulário não tem CPF válido para conferir a NF. Anexe pelo botão Anexar.",
         )
-    return await nf_cheia_do_pedido(session, venda.pedido_bling, cpf=cpf)
+    return await nf_cheia_do_pedido(
+        session,
+        venda.pedido_bling,
+        cpf=cpf,
+        rotulo=(venda.pedido_marketplace or "").strip() or venda.pedido_bling,
+    )
 
 
 async def nf_cheia_do_pedido(
-    session: AsyncSession, pedido: str, *, cpf: str | None = None
+    session: AsyncSession, pedido: str, *, cpf: str | None = None, rotulo: str | None = None
 ) -> NfDoPedido:
     """A nota cheia autorizada do pedido do Bling; levanta `NfIndisponivel`. Com `cpf`, só a que
-    está nele (`destinatario_doc`)."""
+    está nele (`destinatario_doc`). `rotulo` é o nº que aparece no texto (M-1027, 17/12/2026: o
+    da plataforma; sem ele, o do Bling); a busca continua pelo nº do Bling (`pedido`)."""
+    rotulo = rotulo or pedido
     total, situacoes = (
         await session.execute(
             select(
@@ -240,8 +249,8 @@ async def nf_cheia_do_pedido(
         # nota pode estar cancelada na SEFAZ — quem confere é a pessoa, no Bling.
         raise NfIndisponivel(
             "nf_pedido_cancelado",
-            f"O pedido {pedido} está cancelado no Bling: confira no Bling se a NF não foi "
-            "cancelada antes de mandar (anexe pelo botão Anexar).",
+            f"O pedido {rotulo} está cancelado: confira se a NF não foi cancelada antes de "
+            "mandar (anexe pelo botão Anexar).",
         )
     notas = (
         await session.execute(
@@ -263,8 +272,8 @@ async def nf_cheia_do_pedido(
     if not notas:
         raise NfIndisponivel(
             "nf_nao_chegou",
-            f"O pedido {pedido} ainda não tem NF autorizada no DaVinci (o XML pode não ter "
-            "chegado). Baixe a DANFE no Bling e anexe pelo botão Anexar.",
+            f"O pedido {rotulo} ainda não tem NF autorizada no DaVinci (o XML pode não ter "
+            "chegado). Baixe a DANFE e anexe pelo botão Anexar.",
         )
     cheias = [
         n
@@ -274,17 +283,17 @@ async def nf_cheia_do_pedido(
     if not cheias:
         raise NfIndisponivel(
             "nf_so_embalagem",
-            f"Do pedido {pedido} o DaVinci só tem NF que não é a de venda do produto (a de "
-            "embalagem, uma devolução, ou sem valor para conferir). Baixe a NF do produto no "
-            "Bling e anexe pelo botão Anexar.",
+            f"Do pedido {rotulo} o DaVinci só tem NF que não é a de venda do produto (a de "
+            "embalagem, uma devolução, ou sem valor para conferir). Baixe a NF do produto e "
+            "anexe pelo botão Anexar.",
         )
     if cpf is not None:
         cheias = [n for n in cheias if n.destinatario_doc == cpf]
         if not cheias:
             raise NfIndisponivel(
                 "nf_outro_cpf",
-                f"A NF do pedido {pedido} não está no CPF do formulário. Confira no Bling e anexe "
-                "pelo botão Anexar.",
+                f"A NF do pedido {rotulo} não está no CPF do formulário. Confira e anexe pelo "
+                "botão Anexar.",
             )
     n = cheias[0]
     return NfDoPedido(
@@ -317,7 +326,7 @@ async def pdf_da_nf(session: AsyncSession, nf: NfDoPedido) -> bytes:
         logger.warning("atendimento_danfe_invalida", nf_id=nf.id, code=e.code)
         raise NfIndisponivel(
             "nf_xml_invalido",
-            "Não consegui montar a DANFE desta NF. Baixe no Bling e anexe pelo botão Anexar.",
+            "Não consegui montar a DANFE desta NF. Baixe a DANFE e anexe pelo botão Anexar.",
         ) from e
 
 

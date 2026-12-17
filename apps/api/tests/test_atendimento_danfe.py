@@ -317,7 +317,8 @@ async def test_sem_pedido_sem_nf_ou_so_embalagem_dizem_o_porque(db, make_user):
     await _pedido(db, "900102", "250925NF2", "100.00")
     with pytest.raises(danfe.NfIndisponivel) as e:
         await danfe.nf_da_conversa(db, sem_nf)
-    assert e.value.code == "nf_nao_chegou" and "Bling" in e.value.detail
+    assert e.value.code == "nf_nao_chegou" and "250925NF2" in e.value.detail
+    assert "Bling" not in e.value.detail and "900102" not in e.value.detail
 
     so_embalagem = await _conversa(db, make_user, pedido="250925NF3")
     await _pedido(db, "900103", "250925NF3", "100.00")

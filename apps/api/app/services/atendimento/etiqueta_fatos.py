@@ -991,7 +991,8 @@ def _montar_fatos(
         m = classificar(pedido, status_plataforma=status_na_plataforma(conversa.dados))
         if m is not None:
             motivo_ag = cortar(
-                f"pedido {pedido.numero} em Aguardando Cancelamento — {m.texto_interno}"
+                f"pedido {pedido.numeroloja or pedido.numero} em Aguardando Cancelamento — "
+                f"{m.texto_interno}"
             )
     devolucao_bling = pedido is not None and pedido.situacao == SITUACAO_AGUARDANDO_DEVOLUCAO_STR
 
@@ -1015,7 +1016,7 @@ def _montar_fatos(
     if devolucoes:
         motivo_devolucao = _motivo_reclamacao(devolucoes[0])
     elif devolucao_bling and pedido is not None:
-        motivo_devolucao = f"pedido {pedido.numero} em Aguardando Devolução no Bling"
+        motivo_devolucao = f"pedido {pedido.numeroloja or pedido.numero} em Aguardando Devolução"
 
     pior = avaliacoes[0] if avaliacoes else None
     return FatosEtiqueta(

@@ -143,6 +143,8 @@ async function montar(caso = COM_VENDA, props = {}) {
   })
   app.component('Button', BOTAO)
   app.component('AtendimentoIconePlataforma', { props: ['plataforma', 'tamanho', 'decorativo'], render() { return Vue.h('i', { 'data-plataforma': this.plataforma }) } })
+  // O símbolo da plataforma (Prévia 180, M-1032): só diz qual.
+  app.component('PlataformaSimbolo', { props: ['plataforma', 'tamanho', 'decorativo'], render() { return Vue.h('i', { 'data-simbolo': this.plataforma }) } })
   app.component('AtendimentoGarantiaResposta', { props: ['conversaId', 'versao', 'enviados', 'ultimoEnviado', 'rotulo', 'flags', 'canResponder', 'garantiaId'], emits: ['enviado'], render() { return Vue.h('div', { 'data-resposta': `${this.conversaId}|${this.versao}|${this.garantiaId}`, 'data-enviados': String(this.enviados), onClick: () => this.$emit('enviado') }) } })
   const avisos = []
   app.config.warnHandler = (m) => avisos.push(m)
@@ -257,6 +259,22 @@ async function montar(caso = COM_VENDA, props = {}) {
     await t.fim()
   }
 
+  // ══════════════════════════════════════════════ 3a. Prévia 180 (M-1032): o nº da plataforma
+  {
+    const VENDAS = [{ id: 591, cliente_nome: 'M••• M•••', nf_numero: '9591', pedido_bling: '314711', pedido_marketplace: '2612162AWPSD54', plataforma: 'shopee', conta: 'Loja Ligada' }]
+    const t = await montar(SEM_VENDA, { rotas: { 'POST /api/garantias/busca': VENDAS } })
+    await t.clicar('[data-acao="vincular"]')
+    const li = t.$('[data-vincular-aberto] li')
+    assert.equal(li.querySelector('[data-simbolo]').dataset.simbolo, 'shopee', 'o símbolo da plataforma antes do nº')
+    assert.match(texto(li), /^2612162AWPSD54 · NF 9591 · M••• M••• · Loja Ligada/, 'sem "Pedido" e sem o nº do Bling')
+    assert.doesNotMatch(texto(li), /314711|Bling/)
+    const confirmes = []
+    window.confirm = (x) => { confirmes.push(x); return false }
+    await t.clicar('[data-acao="vincular-esta"]')
+    assert.deepEqual(confirmes, ['Vincular o SAC US-26-9007 à venda do pedido 2612162AWPSD54 (NF 9591)?'])
+    await t.fim()
+  }
+
   // ══════════════════════════════════════════════ 3. sem venda: vincular
   {
     const VENDAS = [{ id: 590, cliente_nome: 'M••• M•••', nf_numero: '9590', pedido_bling: '90590', conta: 'Loja Ligada' }]
@@ -274,6 +292,7 @@ async function montar(caso = COM_VENDA, props = {}) {
     await t.clicar('[data-acao="vincular"]')
     assert.deepEqual(chamadas.slice(antes), ['POST /api/garantias/busca {"q":"9999"}'], 'já busca pela NF do cliente')
     assert.match(texto(t.$('[data-vincular-aberto] li')), /^Pedido 90590 · NF 9590 · M••• M••• · Loja Ligada/)
+    assert.equal(t.$('[data-vincular-aberto] li [data-simbolo]'), null, 'sem o nº da plataforma: sem símbolo')
     // duplo clique em Vincular: um pedido só
     const confirmes = []
     window.confirm = (x) => { confirmes.push(x); return false }

@@ -313,10 +313,10 @@ async def test_lote_le_nf_so_dos_83955(db, monkeypatch):
     # nova (só do pedido marcado): 4 consultas para o lote inteiro.
     assert len(_da_nf()) == 4
     assert fatos[um.id].motivo_ag_cancelamento == (
-        "pedido 300052 em Aguardando Cancelamento — falta de estoque: SKU-300052-0"
+        "pedido 2510NFA em Aguardando Cancelamento — falta de estoque: SKU-300052-0"
     )
     assert fatos[dois.id].motivo_ag_cancelamento == (
-        "pedido 300053 em Aguardando Cancelamento — motivo não registrado, movido à mão no Bling"
+        "pedido 2510NFB em Aguardando Cancelamento — motivo não registrado, movido à mão"
     )
 
 
@@ -397,8 +397,8 @@ async def test_rodada_grava_etiqueta_historico_e_respeita_a_troca_a_mao(db, make
         (
             "pos_venda",
             "ag_cancelamento",
-            "Pedido 300030 em Aguardando Cancelamento — motivo não registrado, movido à "
-            "mão no Bling (conferência periódica)",
+            "Pedido 2409R1 em Aguardando Cancelamento — motivo não registrado, movido à "
+            "mão (conferência periódica)",
         ),
     ]
     d = await _relida(db, d)

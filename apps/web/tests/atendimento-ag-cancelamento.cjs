@@ -131,7 +131,9 @@ const CODIGOS = [...CLASSIFICADOR, EM_ANALISE]
   // do "movido à mão" e do pedido do comprador, o conflito.
   assert.ok(classificador.includes('return "restrição de envio para a região"'), 'restrição sem detalhe')
   assert.ok(classificador.includes('f"restrição de envio: {erro}"'), 'restrição com detalhe')
-  assert.ok(classificador.includes('f"motivo não registrado, movido à mão no Bling ({detalhe})"'), 'o porquê do pós-NF entre parênteses')
+  // Prévia 180 (M-1027): sem "no Bling"; o parêntese do fim continua (a tela lê o detalhe dele).
+  assert.ok(classificador.includes('f"motivo não registrado, movido à mão ({detalhe})"'), 'o porquê do pós-NF entre parênteses')
+  assert.ok(!/movido à mão no Bling/.test(classificador), 'o texto interno sem "Bling"')
   assert.ok(classificador.includes('f"o comprador pediu o cancelamento na plataforma ({status})"'), 'o status entre parênteses')
   assert.ok(classificador.includes('f"pedido já cancelado na plataforma, sem dizer por quem ({status})"'), 'o status do cancelado entre parênteses')
   assert.ok(classificador.includes('"a NF também marcou falta de estoque"'), 'o conflito')
@@ -236,15 +238,15 @@ for (const c of CODIGOS) {
 }
 // pos_nf_manual / manual: "Motivo não registrado" + a observação do topo do Bling.
 {
-  const pos = L(ag('pos_nf_manual', { texto: 'motivo não registrado, movido à mão no Bling (NF já emitida)', observacao_topo: '02/10 - cliente pediu para cancelar pelo chat' }))
+  const pos = L(ag('pos_nf_manual', { texto: 'motivo não registrado, movido à mão (NF já emitida)', observacao_topo: '02/10 - cliente pediu para cancelar pelo chat' }))
   assert.equal(pos.tom, 'ambar')
   assert.match(pos.frase, /^Motivo não registrado/)
   assert.deepEqual(pos.detalhes, ['NF já emitida.'])
   assert.equal(pos.observacao, '02/10 - cliente pediu para cancelar pelo chat')
   assert.equal(pos.fala, G.FALA_NAO)
-  const velha = L(ag('pos_nf_manual', { texto: 'motivo não registrado, movido à mão no Bling (a marca de falta de estoque da NF é velha: o pedido mudou depois)' }))
+  const velha = L(ag('pos_nf_manual', { texto: 'motivo não registrado, movido à mão (a marca de falta de estoque da NF é velha: o pedido mudou depois)' }))
   assert.deepEqual(velha.detalhes, ['A marca de falta de estoque da NF é velha: o pedido mudou depois.'])
-  const manual = L(ag('manual', { texto: 'motivo não registrado, movido à mão no Bling', observacao_topo: '  ' }))
+  const manual = L(ag('manual', { texto: 'motivo não registrado, movido à mão', observacao_topo: '  ' }))
   assert.match(manual.frase, /^Motivo não registrado/)
   assert.deepEqual(manual.detalhes, [])
   assert.equal(manual.observacao, null, 'observação em branco não aparece')
@@ -359,9 +361,11 @@ async function testarCartao() {
   }
   // Movido à mão: "Motivo não registrado" e a observação do topo do Bling.
   {
-    const html = await html_(ag('manual', { titulo: 'Motivo não registrado', texto: 'motivo não registrado, movido à mão no Bling', observacao_topo: 'cliente pediu <b>cancelar</b>' }))
-    assert.ok(html.includes('Motivo não registrado: o pedido foi movido à mão no Bling.'))
-    assert.ok(html.includes('Observação do Bling:'))
+    const html = await html_(ag('manual', { titulo: 'Motivo não registrado', texto: 'motivo não registrado, movido à mão', observacao_topo: 'cliente pediu <b>cancelar</b>' }))
+    // Prévia 180 (M-1030): sem "no Bling" (a frase, o título do cartão e a observação).
+    assert.ok(html.includes('Motivo não registrado: o pedido foi movido à mão.'))
+    assert.ok(html.includes('Observação do pedido:'))
+    assert.ok(!/Bling/.test(html.replace(/<[^>]+>/g, ' ')), 'nenhum "Bling" escrito no cartão')
     assert.ok(html.includes('cliente pediu &lt;b&gt;cancelar&lt;/b&gt;'), 'a observação vai como texto, nunca HTML')
     assert.ok(html.includes(G.FALA_NAO))
   }

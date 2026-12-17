@@ -185,7 +185,7 @@ export function leituraAgCancelamento(ag: AgCancelamento): LeituraAgCancelamento
     frase = 'O pedido já está cancelado na plataforma (sem dizer por quem)'
     if (status) detalhes.push(`Status na plataforma: ${status}.`)
   } else if (codigo === 'pos_nf_manual' || codigo === 'manual') {
-    frase = 'Motivo não registrado: o pedido foi movido à mão no Bling'
+    frase = 'Motivo não registrado: o pedido foi movido à mão'
     const porque = codigo === 'pos_nf_manual' ? entreParenteses(ag.texto) : null
     if (porque) detalhes.push(ponto(maiuscula(porque)))
   } else if (codigo === 'desconhecido') {
@@ -249,14 +249,13 @@ const podeRetomar = computed(() => acesso.value.trocar && !!props.numero && !!tr
   <section class="space-y-1.5" data-painel-ag-cancelamento :data-codigo="ag.codigo">
     <div class="flex items-center gap-1.5 text-[13px] font-semibold">
       <component :is="icone" class="size-4 shrink-0" :class="cls.icone" /> Aguardando Cancelamento
-      <span class="text-[11px] font-normal text-muted-foreground">· no Bling</span>
       <span class="ml-auto truncate rounded px-1.5 py-px text-[10px] font-medium" :class="cls.selo" :title="ag.titulo">{{ leitura.titulo }}</span>
     </div>
     <div class="space-y-1 rounded-md border px-2.5 py-2 text-xs" :class="cls.cartao">
       <p class="font-medium" :class="cls.frase" :title="ag.texto">{{ leitura.frase }}</p>
       <p v-for="(d, i) in leitura.detalhes" :key="i" class="break-words text-muted-foreground">{{ d }}</p>
       <div v-if="leitura.observacao" class="whitespace-pre-wrap break-words rounded bg-muted/50 px-2 py-1">
-        <span class="text-muted-foreground">Observação do Bling:</span> {{ leitura.observacao }}
+        <span class="text-muted-foreground">Observação do pedido:</span> {{ leitura.observacao }}
       </div>
       <div v-if="leitura.fala || leitura.troca" class="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
         <span v-if="leitura.fala" :class="ag.fala_cancelamento ? 'text-muted-foreground' : 'font-medium text-amber-800 dark:text-amber-300'">{{ leitura.fala }}</span>

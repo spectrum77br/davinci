@@ -190,7 +190,7 @@ def _abertas(fatos: FatosEtiqueta) -> list[tuple[str, str]]:
         abertas.append(
             (
                 ETIQUETA_AG_CANCELAMENTO,
-                fatos.motivo_ag_cancelamento or "pedido em Aguardando Cancelamento no Bling",
+                fatos.motivo_ag_cancelamento or "pedido em Aguardando Cancelamento",
             )
         )
     if fatos.devolucao_aberta:

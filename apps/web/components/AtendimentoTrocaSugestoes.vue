@@ -107,7 +107,7 @@ export function horaLeitura(iso: string | null | undefined): string {
 // O rodapé: o estoque é o do DaVinci (diverge do ao vivo), e a troca confere.
 export function avisoEstoque(iso: string | null | undefined): string {
   const hora = horaLeitura(iso)
-  return `Estoque do DaVinci${hora ? `, lido às ${hora}` : ''}; a troca confere ao vivo no Bling.`
+  return `Estoque do DaVinci${hora ? `, lido às ${hora}` : ''}; a troca confere ao vivo.`
 }
 
 function maiuscula(s: string): string {
@@ -542,7 +542,7 @@ async function enviarOferta(it: ItemTroca, s: SugestaoTroca, confirmar = false) 
                 type="button"
                 class="inline-flex items-center gap-1 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
                 :disabled="!!semTroca"
-                :title="semTroca ? `Não dá para trocar: ${semTroca}.` : s.nivel === 0 ? 'Mesmo produto, outro lote: troca sem pedir aceite' : 'Abre a prévia da troca (conferida ao vivo no Bling)'"
+                :title="semTroca ? `Não dá para trocar: ${semTroca}.` : s.nivel === 0 ? 'Mesmo produto, outro lote: troca sem pedir aceite' : 'Abre a prévia da troca (conferida ao vivo)'"
                 data-trocar
                 :data-sku-novo="s.sku"
                 @click="trocar(it, s)"
