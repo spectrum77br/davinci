@@ -13,6 +13,7 @@ A migração 0684 sobe, desce e sobe. Nada de rede; só números de pedido inven
 from __future__ import annotations
 
 import importlib.util
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -22,8 +23,10 @@ import pytest_asyncio
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import delete, select, text
+from sqlalchemy.exc import DBAPIError
 from structlog.testing import capture_logs
 
+import app.db as _db
 from app.models import BlingOrder, Integration, IntegrationPlatform, PedidoSituacaoLocal
 from app.models.base import Base
 from app.models.pedido_situacao import PedidoSituacaoHistorico
@@ -161,6 +164,29 @@ async def test_mudar_grava_marca_espelho_e_historico_com_o_de_certo(db, make_use
     await db.commit()
     assert await situacao_local.ler(db, BID + 5) is None
     assert await situacao_local.ler(db, "x") is None
+
+
+async def test_mudar_espera_a_trava_do_pedido_no_maximo_2s_e_nao_grava(db):
+    """Outra transação com a trava do pedido (o histórico, o upsert): `mudar` desiste em ~2 s
+    (ESPERA_TRAVA) com erro, sem gravar nada; quem chama desfaz a transação."""
+    travado = BID + 4
+    await _pedido(db, situacao="6", bling_id=travado, numero="391105")
+    async with _db.SessionLocal() as outra:
+        await outra.execute(psh._TRAVA, {"k": f"pedido_situacao:{travado}"})
+        inicio = time.monotonic()
+        with pytest.raises(DBAPIError):
+            await situacao_local.mudar(db, travado, 83955, "Robô da Troca")
+        espera = time.monotonic() - inicio
+        await outra.rollback()
+    await db.rollback()
+    assert 1.5 <= espera < 8, espera
+    assert await situacao_local.ler(db, travado) is None
+    assert await _espelho(db, travado) == "6"
+    assert await _linhas(db, travado) == []
+    # Solta a trava: a mesma troca passa.
+    await situacao_local.mudar(db, travado, 83955, "Robô da Troca")
+    await db.commit()
+    assert await _marca(db, travado) == 83955
 
 
 async def test_mudar_com_datas_de_transicao_e_sem_commit(db):
