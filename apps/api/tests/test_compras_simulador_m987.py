@@ -388,6 +388,9 @@ async def test_calcular_com_o_proprio_do_produto(db, client, make_user, auth_as,
         {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"cambio": 1e-320}},
         {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"cambio": 5000}},
         {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"aliquota_ii": 2}},
+        # Correção da revisão da junção: true/false não viram 1/0.
+        {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"cambio": True}},
+        {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"aliquota_ii": False}},
     ):
         r = await client.post("/api/importacao/simulador/calcular", json=corpo)
         assert r.status_code == 422, corpo

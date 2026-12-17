@@ -69,6 +69,20 @@ def pasta_padrao(item: CotacaoItem) -> str:
     return f"{raiz}/{PASTA_COTACAO}/{nome_de_pasta(item.produto)}"
 
 
+class SemProdutoError(Exception):
+    """A linha não tem nome de produto: as fotos não têm pasta (seria uma "sem nome" de todos)."""
+
+
+MENSAGEM_SEM_PRODUTO = (
+    "Dê um nome ao produto antes de anexar fotos: elas ficam numa pasta com o nome dele."
+)
+
+# O PDF do "Usar fator" é pequeno: espera pouco pelo MEGA (o envio segura a trava da pasta e a
+# conexão do banco até o commit). As fotos da janela seguem com o tempo das Fotos do produto.
+TIMEOUT_PDF_S = 60.0
+TIMEOUT_FOTOS_S = 3600.0
+
+
 def pasta_do_item(item: CotacaoItem) -> str:
     """Onde estão (e vão ficar) os arquivos da linha: a gravada no 1º envio ou a padrão."""
     return item.pasta_mega or pasta_padrao(item)
@@ -132,10 +146,18 @@ class Envio:
 
 
 async def guardar(
-    session: AsyncSession, item: CotacaoItem, envios: list[Envio], user: User | None
+    session: AsyncSession,
+    item: CotacaoItem,
+    envios: list[Envio],
+    user: User | None,
+    *,
+    timeout: float = TIMEOUT_FOTOS_S,
 ) -> list[CotacaoArquivo]:
     """Sobe os arquivos para a pasta da linha (criada no 1º envio) e grava cada um (sem commit).
-    Erro do MEGA sobe como MegaError e nada é gravado."""
+    Erro do MEGA sobe como MegaError e nada é gravado. Linha sem pasta e sem nome de produto →
+    SemProdutoError (antes de tocar no MEGA)."""
+    if not item.pasta_mega and not (item.produto or "").strip():
+        raise SemProdutoError(MENSAGEM_SEM_PRODUTO)
     pasta = pasta_do_item(item)
     # Um envio por pasta de cada vez, até o commit (o duplo clique no "Usar fator", duas linhas
     # do mesmo produto): sem a trava, os dois escolheriam o mesmo nome livre.
@@ -150,7 +172,7 @@ async def guardar(
         files=[
             ("files", (f, e.conteudo, e.content_type)) for f, e in zip(finais, envios, strict=True)
         ],
-        timeout=3600.0,
+        timeout=timeout,
     )
     item.pasta_mega = pasta
     linhas = [
@@ -292,7 +314,10 @@ async def subir_pdf(
                 )
             ],
             user,
+            timeout=TIMEOUT_PDF_S,
         )
+    except SemProdutoError:
+        return None, "O fator foi gravado, mas o PDF não foi para as Fotos: dê um nome ao produto."
     except MegaError as exc:
         logger.warning("cotacao_pdf_nao_subiu", item_id=str(item.id), erro=exc.message[:300])
         return None, f"O fator foi gravado, mas o PDF não subiu para o MEGA: {exc.message[:200]}"

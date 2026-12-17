@@ -164,12 +164,23 @@ const ROTULO: Record<Campo, string> = {
 }
 const ESPERA_MS = 600
 const pendentes = new Map<string, { timer: ReturnType<typeof setTimeout>; enviar: () => void }>()
+// Os números: o valor de quando a pessoa entrou no campo e se algo dele já foi ao servidor. O que não é
+// número ("1,234.56") não grava o pedaço válido digitado antes ("1,23"): volta ao valor de antes.
+const aoEntrar = new Map<string, number | null>()
+const enviadosNoCampo = new Set<string>()
+function cancelarPendente(k: string) {
+  const p = pendentes.get(k)
+  if (!p) return
+  clearTimeout(p.timer)
+  pendentes.delete(k)
+}
 function agendar(id: string, campo: Campo, valor: unknown) {
   const k = `${id}:${campo}`
   const antes = pendentes.get(k)
   if (antes) clearTimeout(antes.timer)
   const enviar = () => {
     pendentes.delete(k)
+    enviadosNoCampo.add(k)
     void gravar(id, campo, valor)
   }
   pendentes.set(k, { timer: setTimeout(enviar, ESPERA_MS), enviar })
@@ -196,7 +207,12 @@ async function gravar(id: string, campo: Campo, valor: unknown) {
     // Só o campo que gravou (o seguinte pode estar esperando a vez dele), e só se ninguém digitou de novo nele.
     const i = itens.value.find((x) => x.id === id)
     if (i && novo && typeof novo === 'object' && !pendentes.has(`${id}:${campo}`)) {
-      ;(i as any)[campo] = novo[campo] ?? null
+      // Produto e Descrição: o servidor devolve o texto aparado. Se é o mesmo texto que está no campo, fica o
+      // digitado (o espaço ou a quebra de linha do fim não somem no meio da digitação); apara ao sair do campo.
+      const atual = (i as any)[campo]
+      const mesmoTexto = (campo === 'produto' || campo === 'descricao') && typeof atual === 'string'
+        && atual.trim() === String(novo[campo] ?? '').trim()
+      if (!mesmoTexto) (i as any)[campo] = novo[campo] ?? null
       if (novo.atualizado_em) i.atualizado_em = novo.atualizado_em
     }
   } catch (e: any) {
@@ -211,6 +227,9 @@ function digitarTexto(item: CotacaoItem, campo: 'produto' | 'descricao', ev: Eve
   agendar(item.id, campo, limpo || (campo === 'produto' ? '' : null))
 }
 function sairTexto(item: CotacaoItem, campo: 'produto' | 'descricao') {
+  // Ao sair do campo, o que se vê fica igual ao que foi gravado (sem os espaços das pontas).
+  const v = item[campo]
+  if (typeof v === 'string' && v !== v.trim()) item[campo] = v.trim() || (campo === 'produto' ? '' : null)
   gravarAgora(item.id, campo)
 }
 
@@ -231,17 +250,39 @@ function textoNumero(item: CotacaoItem, campo: CampoNumero): string {
   if (v == null) return ''
   return campo === 'moq' ? textoInteiro(v) : campo === 'valor_usd' ? textoUsd(v) : textoReais(v)
 }
+function entrarNumero(item: CotacaoItem, campo: CampoNumero) {
+  const k = `${item.id}:${campo}`
+  aoEntrar.set(k, item[campo])
+  enviadosNoCampo.delete(k)
+}
 function digitarNumero(item: CotacaoItem, campo: CampoNumero, ev: Event) {
   const n = lerCampo(campo, (ev.target as HTMLInputElement).value)
-  if (n != null && Number.isNaN(n)) return // no meio da digitação ("19,"): espera
+  if (n != null && Number.isNaN(n)) {
+    // No meio da digitação ("19,") ou errado ("1,234.56"): o pedaço válido de antes não grava sozinho.
+    cancelarPendente(`${item.id}:${campo}`)
+    return
+  }
   item[campo] = n
   agendar(item.id, campo, n)
 }
 function sairNumero(item: CotacaoItem, campo: CampoNumero, ev: Event) {
   const el = ev.target as HTMLInputElement
+  const k = `${item.id}:${campo}`
   const n = lerCampo(campo, el.value)
-  if (n != null && Number.isNaN(n)) aviso.value = ERRO_NUMERO[campo]
-  gravarAgora(item.id, campo)
+  if (n != null && Number.isNaN(n)) {
+    aviso.value = ERRO_NUMERO[campo]
+    cancelarPendente(k)
+    if (aoEntrar.has(k)) {
+      const antes = aoEntrar.get(k) ?? null
+      item[campo] = antes
+      // Um pedaço válido já tinha ido ao servidor (pausa no meio): grava de novo o valor de antes.
+      if (enviadosNoCampo.has(k)) void gravar(item.id, campo, antes)
+    }
+  } else {
+    gravarAgora(item.id, campo)
+  }
+  aoEntrar.delete(k)
+  enviadosNoCampo.delete(k)
   el.value = textoNumero(item, campo)
 }
 function enter(ev: KeyboardEvent) {
@@ -310,6 +351,8 @@ function abrirSimular(item: CotacaoItem) {
   simularId.value = item.id
 }
 function abrirFotos(item: CotacaoItem) {
+  // O nome do produto digitado há pouco grava antes (a pasta das fotos sai dele).
+  gravarAgora(item.id)
   fotosId.value = item.id
 }
 // "Usar fator": a linha volta como o servidor gravou (fator, MOQ, Valor USD, o que é só dela e as Fotos
@@ -678,6 +721,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, ler })
                     :disabled="!podeEditar"
                     aria-label="MOQ"
                     :data-campo-moq="item.id"
+                    @focus="entrarNumero(item, 'moq')"
                     @input="digitarNumero(item, 'moq', $event)"
                     @change="sairNumero(item, 'moq', $event)"
                     @keydown.enter="enter"
@@ -694,6 +738,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, ler })
                     :disabled="!podeEditar"
                     aria-label="Valor USD"
                     :data-campo-usd="item.id"
+                    @focus="entrarNumero(item, 'valor_usd')"
                     @input="digitarNumero(item, 'valor_usd', $event)"
                     @change="sairNumero(item, 'valor_usd', $event)"
                     @keydown.enter="enter"
@@ -724,6 +769,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, ler })
                     aria-label="Valor R$ (preço base)"
                     title="O preço base: o fator não mexe nele"
                     :data-campo-brl="item.id"
+                    @focus="entrarNumero(item, 'valor_brl')"
                     @input="digitarNumero(item, 'valor_brl', $event)"
                     @change="sairNumero(item, 'valor_brl', $event)"
                     @keydown.enter="enter"

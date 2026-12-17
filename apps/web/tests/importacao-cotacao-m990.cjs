@@ -590,6 +590,36 @@ const contagem = () => texto($('[data-contagem-cotacao]'))
     assert.equal(usd.value, 'US$ 19,50', 'volta ao de antes')
     await clicar(acao('fechar-aviso-cotacao'))
     assert.equal($('[data-aviso-cotacao]'), null)
+    // Correção da revisão: "1,234.56" (formato americano) não grava o pedaço válido digitado antes ("1,23").
+    usd.focus()
+    await tick()
+    chamadas.length = 0
+    await digitar(usd, '1,23')
+    await digitar(usd, '1,234.56')
+    await mudar(usd)
+    usd.blur()
+    await espera(650)
+    assert.deepEqual(gravacoes(), [], 'nada vai ao servidor')
+    assert.equal(texto($('[data-aviso-cotacao]')), 'Valor USD: digite um valor, como 19,30.')
+    assert.equal(usd.value, 'US$ 19,50', 'volta ao de antes')
+    await clicar(acao('fechar-aviso-cotacao'))
+    // Com pausa no meio, o pedaço já gravou: ao sair, grava de novo o valor de antes.
+    usd.focus()
+    await tick()
+    await digitar(usd, '1,23')
+    await espera(700)
+    assert.deepEqual(gravacoes(), ['PATCH /api/importacao/cotacao-itens/c-air {"valor_usd":1.23}'])
+    await digitar(usd, '1,234.56')
+    await mudar(usd)
+    usd.blur()
+    await espera(650)
+    assert.deepEqual(gravacoes(), [
+      'PATCH /api/importacao/cotacao-itens/c-air {"valor_usd":1.23}',
+      'PATCH /api/importacao/cotacao-itens/c-air {"valor_usd":19.5}',
+    ])
+    assert.equal(usd.value, 'US$ 19,50')
+    await clicar(acao('fechar-aviso-cotacao'))
+    chamadas.length = 0
     await digitar($('[data-campo-usd="c-fer"]'), '')
     await mudar($('[data-campo-usd="c-fer"]'))
     $('[data-campo-usd="c-fer"]').blur()
@@ -603,6 +633,34 @@ const contagem = () => texto($('[data-contagem-cotacao]'))
     $('[data-campo-produto="c-cha"]').blur()
     await tick()
     assert.deepEqual(gravacoes(), ['PATCH /api/importacao/cotacao-itens/c-cha {"produto":"chaleira inox 2L"}'])
+    assert.equal($('[data-campo-produto="c-cha"]').value, 'chaleira inox 2L', 'ao sair do campo, sem os espaços das pontas')
+    // Correção da revisão: a gravação no meio da digitação não come o espaço do fim nem a quebra de linha (o
+    // servidor devolve o texto aparado; o campo continua com o que se digitou até sair dele).
+    chamadas.length = 0
+    const prodCha = $('[data-campo-produto="c-cha"]')
+    await digitar(prodCha, 'chaleira inox ')
+    await espera(900)
+    assert.deepEqual(gravacoes(), ['PATCH /api/importacao/cotacao-itens/c-cha {"produto":"chaleira inox"}'])
+    assert.equal(prodCha.value, 'chaleira inox ', 'o espaço do fim fica enquanto se digita')
+    await digitar(prodCha, 'chaleira inox 3L')
+    await espera(900)
+    assert.equal(prodCha.value, 'chaleira inox 3L')
+    await clicar($('[data-setinha="c-cha"]'))
+    chamadas.length = 0
+    const descCha = $('[data-campo-descricao="c-cha"]')
+    await digitar(descCha, 'Inox 304\n')
+    await espera(900)
+    assert.deepEqual(gravacoes(), ['PATCH /api/importacao/cotacao-itens/c-cha {"descricao":"Inox 304"}'])
+    assert.equal(descCha.value, 'Inox 304\n', 'a quebra de linha do fim fica enquanto se digita')
+    await mudar(descCha)
+    descCha.blur()
+    await tick()
+    assert.equal(descCha.value, 'Inox 304', 'ao sair, aparado')
+    await clicar($('[data-setinha="c-cha"]'))
+    await mudar(prodCha)
+    prodCha.blur()
+    await tick()
+    chamadas.length = 0
     // A recusa do servidor vira aviso.
     chamadas.length = 0
     servidor.falhar.add('PATCH /api/importacao/cotacao-itens/c-cha')

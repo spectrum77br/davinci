@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # ── Config ─────────────────────────────────────────────────────────────
 
@@ -685,11 +685,21 @@ class SimuladorPatch(BaseModel):
     aliquota_intermediacao: Decimal | None = None
 
 
+def _sem_booleano(v: object) -> object:
+    """true/false no `proprio` não vira 1/0 (como no PATCH do Simulador): a tela mandou algo
+    errado."""
+    if isinstance(v, dict) and any(isinstance(x, bool) for x in v.values()):
+        raise ValueError("proprio: só números (true/false não valem)")
+    return v
+
+
 class SimuladorCalcularIn(BaseModel):
     valor_unitario_usd: Decimal = Field(gt=0, max_digits=14, decimal_places=4)
     quantidade: int = Field(gt=0, le=10_000_000)
     # Os itens que o produto mudou só para ele (as chaves dos campos e "cambio").
     proprio: dict[str, Decimal | float | int | None] | None = None
+
+    _proprio_sem_booleano = field_validator("proprio", mode="before")(_sem_booleano)
 
 
 class SimuladorLinhaOut(BaseModel):
@@ -761,6 +771,8 @@ class CotacaoUsarFatorIn(BaseModel):
     # Sem ele, o Valor USD da linha.
     valor_usd: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
     proprio: dict[str, Decimal | float | int | None] | None = None
+
+    _proprio_sem_booleano = field_validator("proprio", mode="before")(_sem_booleano)
 
 
 class CotacaoPdfOut(BaseModel):

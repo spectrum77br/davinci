@@ -399,6 +399,7 @@ const POR_CODIGO: Record<string, string> = {
   centro_nao_permitido: 'Este departamento não é de um centro de custo seu.',
   mega_sidecar: 'O MEGA não respondeu. Tente de novo daqui a pouco.',
   no_files: 'Escolha pelo menos uma foto.',
+  sem_produto: 'Dê um nome ao produto antes de anexar fotos: elas ficam numa pasta com o nome dele.',
   too_many_files: `Até ${MAX_POR_ENVIO} arquivos por vez.`,
 }
 /** O texto da recusa: o do servidor (message ou mensagem), o do código ou o `padrao`. */

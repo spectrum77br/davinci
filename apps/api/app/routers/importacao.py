@@ -2951,8 +2951,9 @@ async def enviar_arquivos_da_cotacao(
 ) -> CotacaoArquivosOut:
     """Sobe fotos e PDFs para a pasta da linha no MEGA (criada no 1º envio). Sem arquivo → 400
     `no_files`; mais de 60 → 400 `too_many_files`; o que não é imagem nem PDF → 400
-    `tipo_nao_aceito` com a lista (o lote inteiro é recusado); MEGA fora → 502/503
-    `mega_sidecar` e nada é gravado. Responde a lista nova (como o GET)."""
+    `tipo_nao_aceito` com a lista (o lote inteiro é recusado); linha sem Produto (e sem pasta) →
+    422 `sem_produto`; MEGA fora → 502/503 `mega_sidecar` e nada é gravado. Responde a lista nova
+    (como o GET)."""
     row = await cotacao_itens.da_lista(session, item_id)
     if not files:
         raise HTTPException(400, detail={"code": "no_files"})
@@ -2972,6 +2973,8 @@ async def enviar_arquivos_da_cotacao(
     ]
     try:
         await cotacao_fotos.guardar(session, row, envios, user)
+    except cotacao_fotos.SemProdutoError as exc:
+        raise HTTPException(422, detail={"code": "sem_produto", "message": str(exc)}) from exc
     except MegaError as exc:
         raise _sidecar_http_error(exc) from exc
     await session.commit()

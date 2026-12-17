@@ -347,6 +347,68 @@ async def test_usar_fator_sobe_o_pdf_da_simulacao(
     assert row.moq == 1000 and row.simulador_proprio == {"cambio": 5.5}
 
 
+async def test_sem_produto_nao_anexa_e_o_pdf_avisa(db, client, make_user, auth_as, mega):
+    """Correção da revisão da junção: a linha sem Produto não ganha a pasta "sem nome" (seria a
+    mesma de todas as linhas sem nome, e as fotos ficariam nela depois de dar nome ao produto)."""
+    a = await _item(db, produto="", valor_usd=Decimal("19.30"))
+    await _editor(db, make_user, auth_as)
+    r = await client.post(f"{URL}/{a.id}/arquivos", files=_arquivos("frente.jpg"))
+    assert r.status_code == 422
+    assert r.json()["detail"] == {
+        "code": "sem_produto",
+        "message": cotacao_fotos.MENSAGEM_SEM_PRODUTO,
+    }
+    assert mega.chamadas == []
+    assert (await db.get(CotacaoItem, a.id, populate_existing=True)).pasta_mega is None
+
+    # Usar fator sem Produto: o fator fica gravado; o PDF não vai, com o aviso.
+    corpo_fator = {"quantidade": 2270, "proprio": {"cambio": 5.70}}
+    r = await client.post(f"{URL}/{a.id}/usar-fator", json=corpo_fator)
+    assert r.status_code == 200, r.text
+    assert r.json()["pdf"] == {
+        "ok": False,
+        "nome": None,
+        "aviso": "O fator foi gravado, mas o PDF não foi para as Fotos: dê um nome ao produto.",
+    }
+    assert r.json()["item"]["fator"] == 2.0347 and r.json()["item"]["arquivos"] == 0
+    assert mega.chamadas == []
+    assert await db.scalar(select(func.count()).select_from(CotacaoArquivo)) == 0
+
+    # Com o nome, a pasta é a do produto.
+    r = await client.patch(f"{URL}/{a.id}", json={"produto": "airfryer vidro UAF001 M1 110/220v"})
+    assert r.status_code == 200, r.text
+    r = await client.post(f"{URL}/{a.id}/arquivos", files=_arquivos("frente.jpg"))
+    assert r.status_code == 200, r.text
+    assert r.json()["pasta"] == PASTA_AIRFRYER
+    assert (await db.get(CotacaoItem, a.id, populate_existing=True)).pasta_mega == PASTA_AIRFRYER
+
+    # true/false no `proprio` do Usar fator não viram 1/0 (correção da revisão da junção).
+    r = await client.post(
+        f"{URL}/{a.id}/usar-fator", json={"quantidade": 10, "proprio": {"cambio": True}}
+    )
+    assert r.status_code == 422
+
+
+async def test_pdf_espera_pouco_pelo_mega(db, client, make_user, auth_as, mega, monkeypatch):
+    """Correção da revisão da junção: o PDF do Usar fator não espera 1 h pelo MEGA (o envio segura
+    a trava da pasta e a conexão do banco); as fotos da janela seguem com o tempo das Fotos."""
+    tempos: list[float | None] = []
+
+    async def espiao(method: str, path: str, **kw: Any) -> dict:
+        if path == "/upload":
+            tempos.append(kw.get("timeout"))
+        return await mega.request(method, path, **kw)
+
+    monkeypatch.setattr("app.services.cotacao_fotos.sidecar_request", espiao)
+    a = await _item(db, valor_usd=Decimal("19.30"))
+    await _editor(db, make_user, auth_as)
+    r = await client.post(f"{URL}/{a.id}/arquivos", files=_arquivos("frente.jpg"))
+    assert r.status_code == 200, r.text
+    r = await client.post(f"{URL}/{a.id}/usar-fator", json={"quantidade": 2270})
+    assert r.status_code == 200 and r.json()["pdf"]["ok"], r.text
+    assert tempos == [cotacao_fotos.TIMEOUT_FOTOS_S, cotacao_fotos.TIMEOUT_PDF_S] == [3600.0, 60.0]
+
+
 async def test_nomes_de_pasta_e_de_arquivo():
     assert cotacao_fotos.nome_de_pasta("mala 20/24 PP") == "mala 20-24 PP"
     assert cotacao_fotos.nome_de_pasta('  a:b*c?"d<e>f|g  ') == "a-b-c--d-e-f-g"
