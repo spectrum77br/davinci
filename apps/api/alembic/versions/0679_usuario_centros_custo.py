@@ -11,8 +11,10 @@ usuário. Administrador sempre vê todos (a API recusa gravar nele). Sem chave e
 lista): o PATCH /api/users/{id} confere cada id no cadastro; um id que deixou de existir não abre
 nada (services/centro_custo_acesso).
 
-ORDEM: pode rodar logo depois da 0678, antes ou depois do código novo. Até ela rodar o código novo
-não sobe sem ela (o model lê a coluna); o código de antes não usa a coluna.
+ORDEM: roda ANTES da API nova (como a 0671), logo depois da 0678. O código novo não funciona sem
+ela: o model User lê a coluna em todo select(User), inclusive no login e no get_current_user, então
+API nova sem a 0679 = 500 em toda rota com sessão. O código de antes não usa a coluna e fica no ar
+com ela já criada. Pelo publicar_frente.sh, COM_MIGRACAO=1 (build → upgrade → up -d).
 
 `SET LOCAL lock_timeout`: só acrescenta uma coluna sem valor padrão (não reescreve a tabela);
 desiste em 5 s se algo estiver preso em `users`.

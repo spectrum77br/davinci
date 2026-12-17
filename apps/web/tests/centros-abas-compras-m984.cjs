@@ -197,5 +197,30 @@ const categoriasLidas = (chamadas) => [...new Set(chamadas.map((c) => /categoria
     assert.deepEqual(abas(doc).map(texto), ['Lote'])
   }
   console.log('PASS Compras: centro sem departamento (Insumos) só com o Lote')
+
+  // ── M-984 (correção da revisão, 16/12/2026): só Insumos (o /me manda centros_departamentos = []) ou um
+  // centro cuja raiz não é Celular/Eletro/Mala. Antes, sem ?cat= ou com ?cat= de fora, a tela caía no
+  // Celular: as sub-abas Compras | Resumo | Cotação | Frete e as leituras ?categoria=celular (403). Agora
+  // abre direto a aba Lote, como o ?cat=lote: nada de departamento é montado nem lido.
+  for (const [centros, query] of [
+    [[], {}], [[], { cat: 'celular' }], [[], { cat: 'mala' }], [[], { cat: 'gerente' }], [[], { cat: 'lote' }],
+    [['brinquedos'], { cat: 'eletro' }],
+  ]) {
+    const caso = `${JSON.stringify(centros)} ${JSON.stringify(query)}`
+    const { doc, estado, chamadasPagina } = await abrirPagina({ auth: comCentros(centros), query })
+    assert.deepEqual(abas(doc).map(texto), ['Lote'], caso)
+    assert.deepEqual(acesas(doc), ['Lote'], caso)
+    assert.equal(estado.abaLote, true, caso)
+    assert.equal(estado.abaGerente, false, caso)
+    assert.ok(doc.querySelector('[data-aba-lote]'), `${caso}: a aba Lote montada`)
+    assert.equal(fileiras(doc).length, 1, `${caso}: sem as sub-abas Compras | Resumo | Cotação | Frete`)
+    assert.equal(doc.querySelector('[data-gerente]'), null, caso)
+    // Só o contador dos departamentos (sem ?categoria=); nada de config, products, lotes, resumo, cotação, frete.
+    assert.deepEqual(categoriasLidas(chamadasPagina), [], `${caso}: ${chamadasPagina}`)
+    assert.deepEqual(chamadasPagina, ['GET /api/importacao/categoria-counts'], caso)
+    // A releitura de 60 s também: só o contador.
+    assert.deepEqual(Object.values(estado.leiturasDaAba()), ['/api/importacao/categoria-counts'], caso)
+  }
+  console.log('PASS Compras: sem departamento → a aba Lote direto, sem ler nenhum departamento')
   console.log('centros-abas-compras-m984: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

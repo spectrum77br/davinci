@@ -40,7 +40,8 @@ async def _ler_com_centro(
     nome: str, request: Request, session: AsyncSession, user: User, cerca: svc.Cerca | None = None
 ) -> JSONResponse:
     """M-982 (16/12/2026): a leitura `nome`, com os produtos só dos centros de custo da pessoa
-    (services/estoque_anuncios.cortar_por_centro). Sem cerca de centro, a de sempre."""
+    (services/estoque_anuncios.ler_com_centro). Sem cerca de centro, a de sempre: a mesma chamada
+    ao ERP e a mesma resposta."""
     centros = await centro_custo_acesso.da_pessoa(session, user)
     if centros is None:
         return await _ler(nome, request, cerca)
@@ -77,13 +78,14 @@ async def venda(request: Request, user: Ver, session: Sessao) -> JSONResponse:
 @router.get("/codigos")
 async def codigos(request: Request, user: Ver, session: Sessao) -> JSONResponse:
     """Os códigos do Filtrar de Código do anúncio / Código do produto. M-982: só os dos centros
-    de custo da pessoa."""
+    de custo da pessoa (a busca inteira; os 50 e o total, depois do corte)."""
     return await _ler_com_centro("codigos", request, session, user)
 
 
 @router.get("/produtos")
 async def produtos(request: Request, user: Ver, session: Sessao) -> JSONResponse:
-    """Os produtos que o menu Vincular oferece. M-982: só os dos centros de custo da pessoa."""
+    """Os produtos que o menu Vincular oferece. M-982: só os dos centros de custo da pessoa (a
+    busca inteira; os 50 e o total, depois do corte)."""
     return await _ler_com_centro("produtos", request, session, user)
 
 

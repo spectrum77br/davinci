@@ -1152,13 +1152,20 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         q: str | None = Query(None, max_length=search_max),
         chave_id: str = Query("", max_length=1000),
         exato: int = Query(0, ge=0, le=1),
+        todos: int = Query(0, ge=0, le=1),
     ):
         """The products the "Vincular" menu offers (M-163), with the suggestion when only the
         punctuation of the SKU differs. `exato=1` (M-269): only the product whose code is `q`,
-        or `motivo`. The link itself is DaVinci's route."""
+        or `motivo`. The link itself is DaVinci's route.
+        M-982 (16/12/2026): `todos=1`, every product that matches, not only the first 50: DaVinci's
+        API asks so for whoever sees only some cost centers and cuts to 50 after its own fence
+        (cut first, a person of Mala got the 50 first of Celular and an empty menu). The screen
+        never sends it: without it, the answer of before."""
         from app.erp_local import listings
 
-        return listings.produtos_para_vincular(erp, q=q, chave_id=chave_id, exato=bool(exato))
+        return listings.produtos_para_vincular(
+            erp, q=q, chave_id=chave_id, exato=bool(exato), limit=None if todos else 50
+        )
 
     @app.get("/api/erp-local/anuncios/codigos")
     def anuncios_codigos(
@@ -1167,10 +1174,14 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         limite: int = Query(50, ge=1, le=50),
         por_numero: int = Query(0, ge=0, le=1),
         tags_envio: str = Query("", max_length=tags_max),
+        todos: int = Query(0, ge=0, le=1),
     ):
         """The codes of the filter by Código do anúncio or Código do produto (M-269), from the
         rows of DaVinci's copy. Read only; the permission is the one of GET /anuncios.
-        M-359: `por_numero=1` with `tags_envio`, Código do produto lists the números."""
+        M-359: `por_numero=1` with `tags_envio`, Código do produto lists the números.
+        M-982 (16/12/2026): `todos=1`, every code with `q`, not only `limite` (DaVinci's API, for
+        whoever sees only some cost centers: it cuts after its own fence). The screen never sends
+        it: without it, the answer of before."""
         from app.erp_local import listings
 
         return listings.codigos(
@@ -1180,6 +1191,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             limite=limite,
             por_numero=bool(por_numero),
             tags_envio=tags_envio,
+            todos=bool(todos),
         )
 
     @app.post("/api/erp-local/anuncios/releitura", status_code=202)

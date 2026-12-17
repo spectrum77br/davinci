@@ -113,17 +113,77 @@ def require_permission_any(
     return dep
 
 
-def user_scope(model, user):
+def centros_marcados(user) -> bool:
+    """M-982 (16/12/2026): se a pessoa PODE ter a cerca dos centros de custo — não é administrador
+    e tem `users.centros_custo` gravado (NULL = todos os centros). Sem isso, nenhuma consulta a mais
+    e tudo como antes da M-982. Com a lista de todos os centros a cerca também não vale: o filtro
+    de `user_scope` sabe disso no próprio SQL (a mesma regra de centro_custo_acesso.da_pessoa)."""
+    return user.role != UserRole.ADMIN and getattr(user, "centros_custo", None) is not None
+
+
+def _linhas_dos_centros(user):
+    """M-982: o filtro das linhas da Vendas (`pricing_products`) de quem tem centros marcados — só
+    as das categorias de venda (folhas) cujas raízes são as dos centros dela, a MESMA régua do
+    GET /grid e /products (routers/pricing._folhas_da_cerca com centro_custo_acesso.da_pessoa): o
+    departamento de uma linha é o slug da raiz dela; um centro abre o slug da raiz dele
+    (`centros_custo.segment_id`, raiz sem pai); centro sem raiz (Insumos) ou que saiu do cadastro
+    não abre nada; linha do Catálogo (raiz sem centro) fica de fora. Com todos os centros que
+    existem marcados: sem cerca (true). Tudo em subconsultas, sem `await` (user_scope é
+    síncrona)."""
+    from sqlalchemy import and_, exists, or_, select
+    from sqlalchemy.orm import aliased
+
+    from app.models import CentroCusto, PricingProduct, Segment  # import tardio evita ciclo
+    from app.services.centro_custo_acesso import ids_gravados
+
+    ids = ids_gravados(user.centros_custo) or []
+    centro = aliased(CentroCusto)
+    raiz_do_centro = aliased(Segment)
+    departamentos = (
+        select(raiz_do_centro.slug)
+        .join(centro, centro.segment_id == raiz_do_centro.id)
+        .where(centro.id.in_(ids), raiz_do_centro.parent_id.is_(None))
+        .correlate(None)
+    )
+    folha = aliased(Segment)
+    raiz = aliased(Segment)
+    folhas = (
+        select(folha.id)
+        .join(raiz, folha.parent_id == raiz.id)
+        .where(raiz.parent_id.is_(None), raiz.slug.in_(departamentos))
+        .correlate(None)
+    )
+    qualquer = aliased(CentroCusto)
+    fora_da_lista = aliased(CentroCusto)
+    todos = and_(
+        exists(select(qualquer.id).correlate(None)),
+        ~exists(select(fora_da_lista.id).where(fora_da_lista.id.not_in(ids)).correlate(None)),
+    )
+    return or_(todos, PricingProduct.segment_id.in_(folhas))
+
+
+def user_scope(model, user, *, centros_de_custo: bool = True):
     """SQLAlchemy where-predicate.
 
     Fase 1 (escopo por equipe): admin e usuário sem equipe veem tudo.
     Usuário com equipe só enxerga lojas (store_info) cuja sales_team está
     entre user.sales_teams. Demais tabelas seguem sem filtro (Fase 2
     estende módulo a módulo).
+
+    M-982 (16/12/2026, "ele so conseguira ver os produtos do centro de custo que ele tiver
+    acesso"): nas linhas da Vendas (`PricingProduct`), quem tem centros marcados só enxerga as das
+    raízes dos centros dela (`_linhas_dos_centros`) — todas as rotas que leem ou gravam linha por
+    aqui (stock-map, sales-map, estoque-vendas, actual-prices, o PATCH/DELETE da linha, as células,
+    o envio de preço, as fotos do MEGA) ficam com a mesma cerca do /grid. Administrador e NULL:
+    como antes (true). `centros_de_custo=False` = sem essa cerca: só para quem lê a linha como
+    apoio de um produto que outra régua já cercou ou que não muda (a lista de regras que a lista
+    de Pedidos lê; as Fotos do Estoque › Produtos, que cerca pelo centro do PRODUTO e não pela raiz
+    da linha). As conferências da Vendas (routers/pricing_conferencia) não passam por aqui: cercam
+    pelo `department` (centro_custo_acesso.exigir_departamento).
     """
     from sqlalchemy import true
 
-    from app.models.pricing import StoreInfo  # import tardio evita ciclo
+    from app.models.pricing import PricingProduct, StoreInfo  # import tardio evita ciclo
 
     # Admin vê tudo.
     if user.role == UserRole.ADMIN:
@@ -134,6 +194,10 @@ def user_scope(model, user):
     # Escopo por equipe só na tabela de Lojas, por enquanto.
     if model is StoreInfo and teams:
         return StoreInfo.sales_team.in_(teams)
+
+    # M-982: as linhas da Vendas, pelos centros de custo da pessoa (NULL: sem cerca).
+    if model is PricingProduct and centros_de_custo and centros_marcados(user):
+        return _linhas_dos_centros(user)
 
     # Sem equipe, ou qualquer outra tabela: comportamento atual (vê tudo).
     return true()

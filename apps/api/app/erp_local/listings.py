@@ -1109,12 +1109,16 @@ def venda_da_linha(erp, *, produto_sku="", integration_id=""):
     return fields
 
 
-def codigos(erp, *, coluna="", q="", limite=CODES_SHOWN, por_numero=False, tags_envio=""):
+def codigos(
+    erp, *, coluna="", q="", limite=CODES_SHOWN, por_numero=False, tags_envio="", todos=False
+):
     """GET /api/erp-local/anuncios/codigos (M-269): the list of the filter by Código do anúncio or
     Código do produto. `total` counts the codes with `q` in them; `em_branco`, the rows em branco
     of the column (with or without `q`). The other filters of the tab do not count.
     M-359: `por_numero` with the tags (`tags_envio`), Código do produto lists the números
-    (dg054, not dg054.ci); without the tags, as before."""
+    (dg054, not dg054.ci); without the tags, as before.
+    M-982: `todos`, every code with `q` (not only `limite`), for DaVinci's API to cut by cost
+    center before the 50."""
     if coluna not in CODE_COLUMNS:
         raise ERPError("anuncios_codigos_coluna", "Coluna do código: anuncio ou produto.", 422)
     limite = max(1, min(CODES_SHOWN, int(limite or CODES_SHOWN)))
@@ -1126,7 +1130,8 @@ def codigos(erp, *, coluna="", q="", limite=CODES_SHOWN, por_numero=False, tags_
         index = cached["codigos"][coluna]
     needle = str(q or "").strip().casefold()
     found = [shown for code, shown in index["codigos"] if needle in code]
-    return {"itens": found[:limite], "total": len(found), "em_branco": index["em_branco"]}
+    itens = found if todos else found[:limite]
+    return {"itens": itens, "total": len(found), "em_branco": index["em_branco"]}
 
 
 def anuncios(
@@ -1317,7 +1322,8 @@ def _exact(cached, items, q):
 def produtos_para_vincular(erp, *, q=None, chave_id="", limit=50, exato=False):
     """GET /api/erp-local/anuncios/produtos: the menu "Vincular a um produto" (M-163). Without
     `q`, the search starts from `busca_inicial`. `exato` (M-269): at most the one product whose
-    code is `q`, with `motivo` when there is none (_exact)."""
+    code is `q`, with `motivo` when there is none (_exact). `limit=None` (M-982, `todos=1`):
+    every product that matches."""
     cached = view(erp)
     items, plain, search = _active_choices(cached)
     row = cached["built"]["by_key"].get(chave_id)

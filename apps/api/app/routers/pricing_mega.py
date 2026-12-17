@@ -36,13 +36,19 @@ import structlog
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from app.db import get_session
-from app.deps.auth import require_permission, require_permission_any, user_scope
-from app.models import PricingProduct, User, UserRole
+from app.deps.auth import (
+    centros_marcados,
+    require_permission,
+    require_permission_any,
+    user_scope,
+)
+from app.models import PricingProduct, ProdutoRegra, User, UserRole
+from app.services import centro_custo_acesso
 from app.services.marketing.anexos import _EXT_IMAGEM, MIMES_IMAGEM, disposicao_segura, mime_seguro
 from app.services.mega_fotos import (
     PASTA_EMBALAGEM_PADRAO,
@@ -72,7 +78,9 @@ router = APIRouter(prefix="/api/pricing/mega", tags=["pricing"])
 
 # Ver os arquivos de UMA linha (a janela de fotos): a Tabela de Preços ou, desde 05/12/2026, quem
 # consulta os produtos no Estoque (estoque_produtos). Enviar, recontar e trocar a pasta: só `edit`
-# da Tabela de Preços, como sempre.
+# da Tabela de Preços, como sempre. M-982: as 4 leituras com esta permissão acham a linha por
+# `_produto_para_ver` (a cerca da linha OU o centro do produto, a régua do Estoque); as gravações
+# continuam só com a cerca da linha (`_produto`).
 _VER_MIDIAS = require_permission_any(("tabela_precos_produtos", "estoque_produtos"), "view")
 
 
@@ -399,20 +407,93 @@ async def mega_scaffold(
 # ─────────────── mídias de UM produto: fotos, vídeos e embalagens ───────────────
 
 
-async def _produto(
-    session: AsyncSession, user: User, product_id: UUID
-) -> PricingProduct:
-    row = (
+async def _linha(
+    session: AsyncSession, user: User, product_id: UUID, *, centros_de_custo: bool = True
+) -> PricingProduct | None:
+    return (
         await session.execute(
             select(PricingProduct).where(
                 PricingProduct.id == product_id,
-                user_scope(PricingProduct, user),
+                user_scope(PricingProduct, user, centros_de_custo=centros_de_custo),
             )
         )
     ).scalar_one_or_none()
+
+
+async def _produto(
+    session: AsyncSession, user: User, product_id: UUID
+) -> PricingProduct:
+    """A linha com a cerca da Vendas (`user_scope`; M-982: a raiz da linha). Toda gravação passa
+    por aqui (enviar, recontar, trocar/desligar a pasta)."""
+    row = await _linha(session, user, product_id)
     if row is None:
         raise HTTPException(404, detail={"code": "not_found"})
     return row
+
+
+async def _produto_para_ver(
+    session: AsyncSession, user: User, product_id: UUID
+) -> tuple[PricingProduct, bool]:
+    """(linha, pela_linha) para as 4 leituras com `_VER_MIDIAS` (GET /products/{id}, /midias,
+    /midias/arquivo e /midias/video): `pela_linha` = passou pela cerca da linha (`_produto`);
+    False = só pelo centro do PRODUTO (`_de_um_centro_da_pessoa`).
+
+    M-982 (revisão, 16/12/2026): o Estoque › Produtos cerca pelo centro do PRODUTO (o escolhido;
+    vazio, o da linha; sem linha, o da categoria — services/centro_custo_acesso) e mostra o selo
+    "3 fotos" da linha do produto (estoque_consulta._fotos, sem a cerca da Vendas). A cerca da
+    linha (a raiz) dava 404 na janela para quem só tem Mala, no produto de centro escolhido Mala
+    com a linha numa raiz do Celular. Agora, com a linha fora da cerca e centros marcados, vale a
+    linha de um produto da pessoa pela régua do Estoque. Sem centro escolhido, a régua cai na
+    própria linha: a linha de outro centro continua 404. Administrador e NULL: como antes (a
+    cerca da linha já deixa tudo)."""
+    row = await _linha(session, user, product_id)
+    if row is not None:
+        return row, True
+    if centros_marcados(user):
+        row = await _linha(session, user, product_id, centros_de_custo=False)
+        if row is not None and await _de_um_centro_da_pessoa(session, user, row):
+            return row, False
+    raise HTTPException(404, detail={"code": "not_found"})
+
+
+async def _de_um_centro_da_pessoa(session: AsyncSession, user: User, row: PricingProduct) -> bool:
+    """Se algum produto desta linha é de um centro de `user` pela régua do Estoque
+    (`centro_custo_acesso.codigos_permitidos`; a leitura que falha vira 503, nunca "tudo").
+
+    Os produtos da linha são os códigos que caem nela pela regra do ERP
+    (`importacao_estoque.linha_do_codigo`, a mesma do selo do Estoque): os da própria linha
+    (dg900 → escolhido no dg900) e as variações com o centro escolhido num dos centros da pessoa
+    (`produto_regras.sku_base`: b005.20 numa linha b005; dg900.12 numa linha dg900). Só elas
+    podem dar a uma linha fora da cerca um centro da pessoa: sem escolhido, o centro é o da
+    própria linha, que a cerca já recusou."""
+    from app.services.importacao_estoque import ler_indice_de_linhas, linha_do_codigo
+
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    if cerca is None:
+        return True  # todos os centros (a lista gravada tem todos): a régua não cerca
+    codigos = sorted({c.strip().lower() for c in (row.sku or "").split(",") if c.strip()})
+    if not cerca.ids or not codigos:
+        return False
+    peca = func.split_part(ProdutoRegra.sku_base, "+", 1)
+    variacoes = (
+        await session.execute(
+            select(ProdutoRegra.sku_base).where(
+                ProdutoRegra.centro_custo_id.in_(sorted(cerca.ids, key=str)),
+                or_(
+                    ProdutoRegra.sku_base.in_(codigos),
+                    peca.in_(codigos),
+                    func.split_part(peca, ".", 1).in_(codigos),
+                ),
+            )
+        )
+    ).scalars().all()
+    indice = await ler_indice_de_linhas(session)
+    da_linha = sorted(
+        c for c in {*codigos, *variacoes} if linha_do_codigo(indice, c) == str(row.id)
+    )
+    return bool(
+        da_linha and await centro_custo_acesso.codigos_permitidos(session, cerca, da_linha)
+    )
 
 
 def _midias_out(row: PricingProduct) -> dict[str, Any]:
@@ -593,9 +674,10 @@ async def midias_do_produto(
     (MidiasProdutoDrawer) com estes dados. Só leitura; quem envia e troca a pasta continua
     sendo o resto desta rota, com a permissão de editar. `irmaos` = as linhas que dividem a
     pasta (a janela avisa que o envio aparece nelas também); `pode_editar` = a mesma regra
-    que a tela usa para mostrar "—" no lugar do "+ Adicionar".
+    que a tela usa para mostrar "—" no lugar do "+ Adicionar" (M-982: False na linha aberta só
+    pelo centro do produto — enviar e trocar a pasta continuam com a cerca da linha).
     """
-    row = await _produto(session, user, product_id)
+    row, pela_linha = await _produto_para_ver(session, user, product_id)
     irmaos: list[dict[str, str]] = []
     if row.fotos_path:
         outros = (
@@ -610,8 +692,9 @@ async def midias_do_produto(
             )
         ).all()
         irmaos = [{"id": str(i), "sku": sku, "name": name} for i, sku, name in outros]
-    edita = user.role == UserRole.ADMIN or bool(
-        ((user.permissions or {}).get("tabela_precos_produtos") or {}).get("edit")
+    edita = pela_linha and (
+        user.role == UserRole.ADMIN
+        or bool(((user.permissions or {}).get("tabela_precos_produtos") or {}).get("edit"))
     )
     return {
         "id": str(row.id),
@@ -664,7 +747,7 @@ async def listar_midias(
     diz se o navegador DESENHA o arquivo (jpg/png/webp/gif): heic, tiff e PDF
     viram ícone com download, não miniatura quebrada.
     """
-    row = await _produto(session, user, product_id)
+    row, _ = await _produto_para_ver(session, user, product_id)
     if not row.fotos_path:
         return {"pasta": None, "url": None, "arquivos": []}
     try:
@@ -749,7 +832,7 @@ async def baixar_midia(
     (EXT_COM_PREVIA) e a CAPA de vídeo — o arquivo em si continua só como
     download (ou, no vídeo, só no MEGA).
     """
-    row = await _produto(session, user, product_id)
+    row, _ = await _produto_para_ver(session, user, product_id)
     if _nome_invalido(nome):
         raise HTTPException(400, detail={"code": "nome_invalido"})
     pasta = row.fotos_path
@@ -878,7 +961,7 @@ async def ver_video(
     vídeo converte antes de responder (segundos; minuto e meio no maior) —
     o pré-aquecimento da madrugada faz isso antes de alguém abrir.
     """
-    row = await _produto(session, user, product_id)
+    row, _ = await _produto_para_ver(session, user, product_id)
     if _nome_invalido(nome) or extensao(nome) not in EXT_VIDEO:
         raise HTTPException(400, detail={"code": "nome_invalido"})
     if not row.fotos_path:

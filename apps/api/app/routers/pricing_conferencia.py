@@ -74,6 +74,12 @@ GET e a célula devolvem, em cópia e com os custos de agora (nada gravado), `en
 `variacoes_sem_vinculo`: as variações desses anúncios que estão na loja sem vínculo ("Vínculo em
 dúvida", sem preço) — fora da lista `anuncios`, para o cartão vermelho de hoje não mudar. Nas
 outras células as chaves nem aparecem. Nunca custo, comissão, margem ou frete.
+
+M-982 (revisão, 16/12/2026; "ele so conseguira ver os produtos do centro de custo que ele tiver
+acesso"): quem tem centros de custo marcados (`users.centros_custo`) só confere e só lê a
+conferência dos departamentos dos centros dela — o GET, o POST e a margem com `department` de fora,
+e a célula de uma linha de fora, dão 403 centro_nao_permitido (a mesma régua do /grid,
+`centro_custo_acesso.exigir_departamento`). Administrador e NULL: como antes.
 """
 
 from __future__ import annotations
@@ -110,6 +116,7 @@ from app.models import (
 from app.models.pricing_conferencia import MARGEM_PADRAO_PCT
 from app.routers.pricing import _contas_da_grade, _escopo_precos, _resolve_root_segment_id
 from app.schemas.products import JobCreatedOut
+from app.services import centro_custo_acesso
 from app.services.pricing import conferencia, preco_variacao
 
 logger = structlog.get_logger()
@@ -244,11 +251,13 @@ def _e_admin(user: User) -> bool:
     return user.role == UserRole.ADMIN
 
 
-async def _exigir_departamento(session: AsyncSession, department: str) -> UUID:
-    """O segmento-raiz da aba; departamento que não existe → 400."""
+async def _exigir_departamento(session: AsyncSession, user: User, department: str) -> UUID:
+    """O segmento-raiz da aba; departamento que não existe → 400. M-982: de fora dos centros de
+    custo da pessoa → 403 centro_nao_permitido, depois do 400 (como o /grid; sem cerca, nada)."""
     root_id = await _resolve_root_segment_id(session, department)
     if root_id is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail={"code": "invalid_department"})
+    await centro_custo_acesso.exigir_departamento(session, user, department)
     return root_id
 
 
@@ -373,7 +382,7 @@ async def iniciar_conferencia(
     user: Annotated[User, Depends(require_permission("tabela_precos", "view"))],
 ) -> JobCreatedOut:
     department = body.department
-    root_id = await _exigir_departamento(session, department)
+    root_id = await _exigir_departamento(session, user, department)
     contas = await _contas_escolhidas(session, user, root_id, body.contas)
     if not conferencia.conferencia_liberada():
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "so_no_servidor"})
@@ -423,7 +432,7 @@ async def ver_conferencia(
     # células, que pesam MBs na mala.
     celulas: Annotated[bool, Query()] = True,
 ) -> ConferenciaOut:
-    root_id = await _exigir_departamento(session, department)
+    root_id = await _exigir_departamento(session, user, department)
     admin = _e_admin(user)
     job = await conferencia.ultimo_job(session, department)
     if job is not None and await conferencia.baixar_se_nao_executou(session, job):
@@ -539,6 +548,8 @@ async def conferir_celula(
             status.HTTP_409_CONFLICT, detail={"code": "produto_sem_departamento"}
         )
     department, root_id = aba
+    # M-982: a célula de uma linha de outro centro de custo, 403 (como o GET com ?department=).
+    await centro_custo_acesso.exigir_departamento(session, user, department)
     # Só as colunas que esta pessoa vê na grade (a mesma régua do /grid).
     visiveis = {c.id for c in await _contas_da_grade(session, user, root_id)}
     if body.pricing_account_id not in visiveis:
@@ -597,7 +608,7 @@ async def gravar_margem(
 ) -> MargemOut:
     """A Geral do departamento e as duas caixas do menu "Margem ▾" (M-2,
     17/11/2026). Só o administrador (conferir é de todos desde o M-7)."""
-    root_id = await _exigir_departamento(session, body.department)
+    root_id = await _exigir_departamento(session, user, body.department)
     mudancas = {
         campo: valor
         for campo, valor in body.model_dump(exclude={"department"}).items()

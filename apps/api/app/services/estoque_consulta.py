@@ -43,11 +43,17 @@ def _produtos_do_erp(dados: dict) -> list[dict]:
 
 
 async def _fotos(session: AsyncSession, user: User) -> dict[str, tuple[int, int]]:
-    """{id da linha da Tabela de Preços: (fotos, vídeos)}, só das que têm algum."""
+    """{id da linha da Tabela de Preços: (fotos, vídeos)}, só das que têm algum.
+
+    M-982 (revisão, 16/12/2026): sem a cerca dos centros de custo nas linhas da Vendas
+    (`centros_de_custo=False`). O Estoque cerca pelo centro do PRODUTO (o escolhido; vazio, o da
+    linha; sem linha, o da categoria), e a Vendas, pela raiz da linha: o produto de centro
+    escolhido Mala com a linha no Celular ficaria com 0 fotos para quem só tem Mala. Nada vaza:
+    o dicionário só serve para achar a linha dos produtos que `lista` já cercou."""
     linhas = await session.execute(
         select(PricingProduct.id, PricingProduct.fotos_count, PricingProduct.videos_count).where(
             or_(PricingProduct.fotos_count > 0, PricingProduct.videos_count > 0),
-            user_scope(PricingProduct, user),
+            user_scope(PricingProduct, user, centros_de_custo=False),
         )
     )
     return {str(i): (int(f or 0), int(v or 0)) for i, f, v in linhas}

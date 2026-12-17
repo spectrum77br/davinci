@@ -175,15 +175,18 @@ logger = structlog.get_logger()
 # slug da categoria). Quem tem cerca (services/centro_custo_acesso) só alcança as categorias dos
 # centros dela: a de fora responde 403 centro_nao_permitido em TODAS as rotas — pelo ?categoria=
 # (sem ele, o padrão da rota), pelo id no endereço (produto, lote, item do lote, linha do Resumo,
-# fabricante e produto da Cotação) e pelo corpo (categoria, lote_id, fabricante_id e base_id). O
-# /categoria-counts e o /lotes/resumo só trazem as categorias dela. Administrador e quem vê todos
-# os centros: como antes.
+# fabricante e produto da Cotação, marca do Kit) e pelo corpo (categoria — a escrita ou, sem a
+# chave, o padrão do modelo do corpo —, lote_id, product_id, fabricante_id, produto_id, base_id e
+# variation_id). O /categoria-counts e o /lotes/resumo só trazem as categorias dela.
+# Administrador e quem vê todos os centros: como antes.
 
 # O id no endereço → a tabela de onde vem a categoria (a mais comprida primeiro).
 _CATEGORIA_PELO_ID: tuple[tuple[str, str, type], ...] = (
     ("/api/importacao/cotacao/fabricantes/{row_id}", "row_id", CotacaoFabricante),
     ("/api/importacao/cotacao/produtos/{row_id}", "row_id", CotacaoProduto),
     ("/api/importacao/cotacao/produto/{produto_id}", "produto_id", ImportProduct),
+    # M-982 (revisão de 16/12): o /resync e o /resync-pricing da marca do Kit ficavam sem cerca.
+    ("/api/importacao/kit/mark/{mark_id}", "mark_id", ImportKitMark),
     ("/api/importacao/lote_item/{item_id}", "item_id", ImportLoteItem),
     ("/api/importacao/products/{row_id}", "row_id", ImportProduct),
     ("/api/importacao/lotes/{lote_id}", "lote_id", ImportLote),
@@ -196,7 +199,37 @@ _CATEGORIA_PELO_CORPO: tuple[tuple[str, type], ...] = (
     ("fabricante_id", CotacaoFabricante),
     ("produto_id", CotacaoProduto),
     ("base_id", ImportKitBase),
+    # PUT /kit/mark: a variação também (a de outra categoria respondia o 422 do cruzamento).
+    ("variation_id", ImportKitVariation),
 )
+
+
+def _categoria_padrao_do_corpo(rota: object) -> str | None:
+    """M-982 (revisão de 16/12): o padrão do campo `categoria` do modelo do corpo da rota; None = o
+    corpo não tem o campo (ou ele é obrigatório).
+
+    Sem a chave no corpo, o POST /products, /lotes e /resumo gravam em 'mala' e o /lote_ajuste em
+    'celular': quem só tinha Mala gravava um ajuste de frete no Celular. A cerca confere esse
+    padrão como se viesse escrito (o modelo é o que o FastAPI já leu da assinatura da rota)."""
+    for campo in getattr(getattr(rota, "dependant", None), "body_params", None) or ():
+        modelo = getattr(getattr(campo, "field_info", None), "annotation", None)
+        definicao = (getattr(modelo, "model_fields", None) or {}).get("categoria")
+        if definicao is not None and isinstance(definicao.default, str):
+            return definicao.default
+    return None
+
+
+def _corpo_em_json(request: Request) -> bool:
+    """M-982 (revisão de 16/12): os mesmos casos em que o FastAPI lê o corpo como JSON —
+    application/json ou application/…+json em qualquer caixa (o `"json" in content-type` de antes
+    deixava passar 'Application/JSON' sem conferir o corpo) e sem Content-Type (fora do modo
+    estrito, o FastAPI lê JSON)."""
+    tipo = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if not tipo:
+        return True
+    if tipo == "application/json":
+        return True
+    return tipo.startswith("application/") and tipo.endswith("+json")
 
 
 async def _categoria_de(session: AsyncSession, modelo: type, valor: object) -> str | None:
@@ -240,16 +273,16 @@ async def _cerca_dos_centros(
         if caminho == prefixo or caminho.startswith(prefixo + "/"):
             categorias.append(await _categoria_de(session, modelo, request.path_params.get(nome)))
             break
-    if request.method in ("POST", "PUT", "PATCH") and "json" in request.headers.get(
-        "content-type", ""
-    ):
+    if request.method in ("POST", "PUT", "PATCH") and _corpo_em_json(request):
         try:
             corpo = await request.json()
         except ValueError:
-            corpo = None  # a rota responde o 422
+            corpo = None  # corpo vazio ou quebrado: a rota responde o 422
         if isinstance(corpo, dict):
-            if isinstance(corpo.get("categoria"), str):
-                categorias.append(corpo["categoria"].strip().lower())
+            # A categoria EFETIVA: a escrita ou, sem a chave, o padrão do modelo do corpo.
+            categoria = corpo.get("categoria", _categoria_padrao_do_corpo(rota))
+            if isinstance(categoria, str):
+                categorias.append(categoria.strip().lower())
             for chave, modelo in _CATEGORIA_PELO_CORPO:
                 if corpo.get(chave):
                     categorias.append(await _categoria_de(session, modelo, corpo[chave]))
