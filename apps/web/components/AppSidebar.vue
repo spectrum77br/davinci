@@ -343,7 +343,7 @@ const isOperator = computed(() => {
   if (!(auth.user?.stock_tags?.length ?? 0)) return false
   const perms = auth.user?.permissions ?? {}
   const hasOtherAccess = Object.entries(perms).some(
-    ([key, val]) => key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'estoque_gerente' && key !== 'tabela_precos_tarefas' && !/^atendimento_(caixa|metricas|redes|zap)$/.test(key) && (val as any)?.view === true,
+    ([key, val]) => key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'pedidos_manutencao' && key !== 'estoque_gerente' && key !== 'tabela_precos_tarefas' && !/^atendimento_(caixa|metricas|redes|zap)$/.test(key) && (val as any)?.view === true,
   )
   return !hasOtherAccess
 })
@@ -364,8 +364,9 @@ const naGestaoEstoque = hostAtual().toLowerCase().endsWith('gestaoestoque.com')
 const soMovimentacao = computed(() => auth.user?.erp !== true && (auth.user?.erp_movimentacao === true || auth.user?.erp_produtos === true || auth.user?.erp_anuncios === true)
   && (!naGestaoEstoque || auth.user?.permissions?.controle_estoque?.view === true))
 
-// M-959 (16/12/2026): ou só a subaba Devolução da Pedidos (a linha Devoluções dos grupos: erp_devolucao).
-const soPedidos = computed(() => !naGestaoEstoque && (auth.user?.erp_pedidos === true || auth.user?.erp_devolucao === true))
+// M-959 (16/12/2026): ou só a subaba Devolução da Pedidos (a linha Devoluções dos grupos: erp_devolucao). M-1015
+// (17/12/2026): ou só a subaba Manutenção (a linha Manutenção dos grupos: erp_manutencao).
+const soPedidos = computed(() => !naGestaoEstoque && (auth.user?.erp_pedidos === true || auth.user?.erp_devolucao === true || auth.user?.erp_manutencao === true))
 // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"): o pessoal de estoque que já vem
 // com erp_pedidos (não administrador, Controle de Estoque "ver" + tag) fica com Pedidos, em qualquer domínio
 // (middleware/auth.global.ts leva o endereço antigo para /erp-pedidos). 11/12/2026: o item Controle de Estoque

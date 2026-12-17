@@ -127,7 +127,9 @@ test('M-866: entra no Layout e no Excel (a data inteira ou a célula vazia); a o
 
 test('M-866: quem não é administrador não vê nada (nem a coluna, nem o botão, nem no Layout e no Excel), mesmo com a escolha guardada no navegador; no modo consulta também não',async()=>{
  const guardado={'erp.pedidos2.manutencao.colunas':JSON.stringify({financeiro:false}),'erp.pedidos2.manutencao.colunas_ordem':JSON.stringify(['financeiro','entrada'])};
- const eu={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+ // M-1015 (17/12/2026): quem tem a linha Pedidos dos grupos também tem a Manutenção (pedidos_manutencao; o /me:
+ // erp_manutencao), como os grupos depois da migração 0687.
+ const eu={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true},pedidos_manutencao:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,erp_manutencao:true,colunas:{}};
  const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>JSON.parse(JSON.stringify(data))});
  // A consulta: mesmo que a resposta trouxesse o pode_financeiro, a tela não mostra.
  const consulta={portao:true,podeEditar:false,rotas:({u})=>u.pathname==='/api/auth/me'?resposta(200,eu):u.pathname==='/api/pedidos-consulta/lista'?resposta(200,{items:[],total:0,offset:0,limit:50,situations:{},opcoes:{plataformas:[],contas:[],equipes:[]}}):null};

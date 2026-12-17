@@ -1,7 +1,8 @@
 # ruff: noqa: F811
 """17/12/2026 (Eduardo: "preciso que aquele negocio de incluir na manutenção, nao fique so para
 admin"): o POST /api/pedidos-venda/manutencao/do-estoque também pela caixinha do grupo — a
-linha Pedidos › Manutenção "editar" (`erp_pedidos`) com a aba Produtos do Estoque
+linha Pedidos › Manutenção "editar" (`pedidos_manutencao` desde a M-1015; antes, `erp_pedidos`)
+com a aba Produtos do Estoque
 (`estoque_produtos` ver e uma tag de estoque) —, só com um código das tags e dos centros de custo
 da pessoa. O /me diz à tela (`erp_manutencao_do_estoque`). O cenário é o do botão do
 administrador (16/12)."""
@@ -34,9 +35,13 @@ def _a_pagina_le_o_mesmo_erp(erp, monkeypatch):
 
 
 EDITA = {
-    "erp_pedidos": {"view": True, "edit": True, "delete": False},
+    "pedidos_manutencao": {"view": True, "edit": True, "delete": False},
     "estoque_produtos": {"view": True, "edit": False, "delete": False},
 }
+
+
+# M-1015: a linha Pedidos com Ver, Editar e Excluir e a Manutenção desmarcada.
+SO_PEDIDOS = {"erp_pedidos": {"view": True, "edit": True, "delete": True}}
 
 
 async def _pessoa(db, make_user, permissions, tags=("mala",)):
@@ -62,14 +67,22 @@ async def test_a_regra_e_a_caixinha_do_grupo(db, make_user, cena):
     exclui = await _pessoa(
         db,
         make_user,
-        {**EDITA, "erp_pedidos": {"view": True, "edit": False, "delete": True}},
+        {**EDITA, "pedidos_manutencao": {"view": True, "edit": False, "delete": True}},
     )
     assert erp_acesso.manda_do_estoque(exclui) is True
     for perms, tags in (
-        ({**EDITA, "erp_pedidos": {"view": True, "edit": False, "delete": False}}, ("mala",)),
-        ({**EDITA, "erp_pedidos": {"view": False, "edit": True, "delete": False}}, ("mala",)),
-        ({"erp_pedidos": EDITA["erp_pedidos"]}, ("mala",)),  # sem a aba Produtos
+        (
+            {**EDITA, "pedidos_manutencao": {"view": True, "edit": False, "delete": False}},
+            ("mala",),
+        ),
+        (
+            {**EDITA, "pedidos_manutencao": {"view": False, "edit": True, "delete": False}},
+            ("mala",),
+        ),
+        ({"pedidos_manutencao": EDITA["pedidos_manutencao"]}, ("mala",)),  # sem a aba Produtos
         (EDITA, ()),  # sem tag de estoque
+        # M-1015: só a linha Pedidos (`erp_pedidos`, com tudo), sem a Manutenção: sem o botão.
+        ({**SO_PEDIDOS, "estoque_produtos": EDITA["estoque_produtos"]}, ("mala",)),
     ):
         u = await _pessoa(db, make_user, perms, tags)
         assert erp_acesso.manda_do_estoque(u) is False, (perms, tags)
@@ -108,8 +121,9 @@ async def test_o_grupo_com_editar_manda_e_a_peca_entra_na_manutencao(
 async def test_sem_a_caixinha_403_e_nada_sai(client, db, cena, erp, auth_as, make_user):
     _mala_com_saldo(erp)
     for perms in (
-        {**EDITA, "erp_pedidos": {"view": True, "edit": False, "delete": False}},
-        {"erp_pedidos": EDITA["erp_pedidos"]},
+        {**EDITA, "pedidos_manutencao": {"view": True, "edit": False, "delete": False}},
+        {"pedidos_manutencao": EDITA["pedidos_manutencao"]},
+        {**SO_PEDIDOS, "estoque_produtos": EDITA["estoque_produtos"]},  # M-1015: só a Pedidos
     ):
         u = await _pessoa(db, make_user, perms)
         auth_as(u)

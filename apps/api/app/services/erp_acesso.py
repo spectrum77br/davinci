@@ -96,19 +96,25 @@ def produtos_edita(user: User) -> bool:
     return isinstance(p, Mapping) and (p.get("edit") is True or p.get("delete") is True)
 
 
+# A caixinha da linha Pedidos › Manutenção do cadastro dos grupos (M-1015; `ve_manutencao` abaixo).
+MANUTENCAO = "pedidos_manutencao"
+
+
 # 17/12/2026 (Eduardo: "preciso que aquele negocio de incluir na manutenção, nao fique so para
 # admin"): o botão "Manutenção" da página do produto no Estoque › Produtos dos grupos (a peça sai do
 # Estoque e entra em Pedidos › Manutenção, routers/pedido_manutencao.mandar_do_estoque). Vale a
-# caixinha do cadastro dos grupos: a linha Pedidos › Manutenção (`erp_pedidos`) com Ver e Editar
-# (Excluir liga os dois), para quem tem a aba Produtos do Estoque (`ve_produtos`: Ver e uma tag de
-# estoque). A rota ainda confere que o código está nas tags e nos centros de custo da pessoa
+# caixinha do cadastro dos grupos: a linha Pedidos › Manutenção com Ver e Editar (Excluir liga os
+# dois), para quem tem a aba Produtos do Estoque (`ve_produtos`: Ver e uma tag de estoque). A rota
+# ainda confere que o código está nas tags e nos centros de custo da pessoa
 # (services/estoque_consulta_produto.codigo_na_cerca). O Pedidos inteiro (`liberado`), sempre.
+# M-1015 (17/12/2026): a linha Pedidos › Manutenção tem a chave dela (`pedidos_manutencao`); antes
+# era a mesma `erp_pedidos` da linha Pedidos, e quem tem só a Pedidos não tem mais o botão.
 def manda_do_estoque(user: User) -> bool:
     if liberado(user):
         return True
     if not ve_produtos(user):
         return False
-    p = (user.permissions or {}).get("erp_pedidos")
+    p = (user.permissions or {}).get(MANUTENCAO)
     return (
         isinstance(p, Mapping)
         and p.get("view") is True
@@ -147,6 +153,25 @@ def ve_pedidos(user: User) -> bool:
         return True
     permissoes = user.permissions or {}
     if (permissoes.get("erp_pedidos") or {}).get("view") is not True:
+        return False
+    return _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
+
+
+# M-1015 (17/12/2026, dono: "quando desmarco a flag manutenção, desmarca de pedidos. corrigir."): a
+# subaba Pedidos › Manutenção tem a caixinha dela no cadastro dos grupos (`pedidos_manutencao`),
+# separada da linha Pedidos (`erp_pedidos`). Ver = lê a lista (custo e valor), com a cerca de antes,
+# a do Pedidos de consulta (as tags de estoque da pessoa, ou todas para o gerente de etiquetas, e
+# as lojas da equipe, routers/pedido_manutencao._na_cerca): sem tag e sem ser
+# gerente de etiquetas não há o que mostrar, então nem entra. Quem tem só ela (sem a Pedidos)
+# entra na tela Pedidos e vê só esta subaba, como a Devolução (`ve_devolucao`). O operador de
+# estoque sem a caixinha continua sem ela (antes de 10/12 também não lia). Gravar segue do Pedidos
+# inteiro.
+def ve_manutencao(user: User) -> bool:
+    if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return False
+    permissoes = user.permissions if isinstance(user.permissions, Mapping) else {}
+    p = permissoes.get(MANUTENCAO)
+    if not (isinstance(p, Mapping) and p.get("view") is True):
         return False
     return _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
 
@@ -274,7 +299,8 @@ def situacoes_do_armazem(user: User) -> tuple[int, ...] | None:
 def nivel(user: User) -> str | None:
     """ "completo" (o ERP inteiro), "movimentacao" (só o que é da pessoa: as abas Produtos, de
     consulta, e/ou Movimentação do Estoque, das tags dela, e/ou o Pedidos de consulta, e/ou as
-    abas Anúncios e Produto x Anúncio, e/ou a subaba Devolução da Pedidos) ou None."""
+    abas Anúncios e Produto x Anúncio, e/ou as subabas Devolução e Manutenção da Pedidos) ou
+    None."""
     if liberado(user):
         return "completo"
     if (
@@ -283,6 +309,7 @@ def nivel(user: User) -> str | None:
         or ve_pedidos(user)
         or ve_anuncios(user)
         or ve_devolucao(user)
+        or ve_manutencao(user)
     ):
         return "movimentacao"
     return None

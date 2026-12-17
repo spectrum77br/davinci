@@ -30,6 +30,8 @@ const ERP_ROTAS_PRODUTO=['/api/estoque/consulta/produto'];
 // marcadas (POST /api/estoque/pedidos/etiquetas, de quem tem o Controle de Estoque "ver"). Só para quem o tem.
 // M-694 (10/12/2026): e a lista da subaba Manutenção (GET /api/pedidos-venda/manutencao, na cerca da pessoa). Gravar
 // Técnico, Serviço ou Valor (/api/pedidos-venda/manutencao/<lançamento>) não sai daqui: a consulta é só leitura.
+// M-1015 (17/12/2026): a lista da Manutenção saiu desta lista e vale pela linha Manutenção dos grupos
+// (erpRotaDeManutencao, abaixo), com ou sem o Pedidos.
 // 10/12/2026 (o pessoal do Controle de Estoque passa a trabalhar aqui): e as colunas Status na plataforma e Envio
 // (POST /api/pedidos-venda/logistica) e Chamado (POST /api/pedidos-venda/chamados), as duas na cerca da pessoa.
 // M-817 (12/12/2026): e o filtro Corte da barra (GET /api/pedidos-venda/cortes, só leitura, na cerca da pessoa;
@@ -37,7 +39,7 @@ const ERP_ROTAS_PRODUTO=['/api/estoque/consulta/produto'];
 // 16/12/2026 (Eduardo: Localização e Monitorar nos grupos): e a coluna Monitorar (GET /api/pedidos-venda/logistica/
 // urgentes, só os grupos e só os pedidos da cerca da pessoa). A Nota (XML e DANFE) só com Notas fiscais "ver"
 // (erpRotaDeNota, abaixo).
-const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/manutencao','/api/pedidos-venda/logistica','/api/pedidos-venda/logistica/urgentes','/api/pedidos-venda/chamados','/api/pedidos-venda/cortes'];
+const ERP_ROTAS_PEDIDOS=['/api/pedidos-consulta/lista','/api/pedidos-venda/expedicao','/api/estoque/pedidos/etiquetas','/api/pedidos-venda/logistica','/api/pedidos-venda/logistica/urgentes','/api/pedidos-venda/chamados','/api/pedidos-venda/cortes'];
 const ERP_ROTA_NOTA_RE=/^\/api\/notas-fiscais\/pos-vendas\/nota\/[^/]{1,80}\/(?:xml|pdf)$/;
 const erpRotaDeNota=(c,metodo)=>erpPessoa?.pedidos===true&&erpPessoa?.notas===true&&(c==='/api/notas-fiscais/pos-vendas/notas-produto'&&String(metodo||'GET').toUpperCase()==='POST'||String(metodo||'GET').toUpperCase()==='GET'&&ERP_ROTA_NOTA_RE.test(c));
 // 11/12/2026 (Marco, depois da virada dos reembolsos: "ativa pedidos pra eles ver o reembolso", "quem usa hoje"): a
@@ -125,6 +127,11 @@ const erpRotaDaJanelaDevolucao=(c,metodo)=>{
  const m=String(metodo||'GET').toUpperCase();
  return ERP_ROTA_JANELA_DEVOLUCAO_RE.test(c)&&(m==='GET'||m==='POST')||c==='/api/produtos-incluir/opcoes'&&m==='GET';
 };
+// M-1015 (17/12/2026): a subaba Manutenção da Pedidos para quem tem a linha Manutenção dos grupos (o /me traz
+// erp_manutencao: true), com ou sem o Pedidos. Só a LISTA (GET), na cerca da pessoa: gravar e finalizar continuam só do
+// Pedidos inteiro e não saem daqui.
+const ERP_ROTA_MANUTENCAO='/api/pedidos-venda/manutencao';
+const erpRotaDeManutencao=(c,metodo)=>erpPessoa?.manutencao===true&&c===ERP_ROTA_MANUTENCAO&&String(metodo||'GET').toUpperCase()==='GET';
 // 17/12/2026: o envio do botão Manutenção da página do produto (só POST; o servidor confere a caixinha e a cerca).
 const ERP_ROTA_MANUTENCAO_DO_ESTOQUE='/api/pedidos-venda/manutencao/do-estoque';
 const erpRotaDaManutencaoDoEstoque=(c,metodo)=>erpPessoa?.manutencaoDoEstoque===true&&c===ERP_ROTA_MANUTENCAO_DO_ESTOQUE&&String(metodo||'GET').toUpperCase()==='POST';
@@ -150,7 +157,7 @@ const erpBarrados=[];
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
  const metodoDe=(url,options)=>options?.method||url?.method||'GET';
- const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo)||erpRotaDaJanelaDevolucao(c,metodo)||erpRotaDaManutencaoDoEstoque(c,metodo)||erpRotaDeNota(c,metodo));
+ const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo)||erpRotaDeManutencao(c,metodo)||erpRotaDaJanelaDevolucao(c,metodo)||erpRotaDaManutencaoDoEstoque(c,metodo)||erpRotaDeNota(c,metodo));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -198,11 +205,14 @@ function erpPessoaDe(me){
   // painel do pedido para o Alterar, o Incluir e o Tirar produto (erp_acesso.altera_produtos_do_pedido).
   pedidoProdutos:me?.erp_pedido_produtos===true,
   // M-959 (16/12/2026): a subaba Devolução da Pedidos (a linha Devoluções dos grupos, erp_acesso.ve_devolucao). Quem só
-  // tem ela (sem `pedidos`) entra na tela Pedidos e vê só esta subaba (pedidos2.js, pvSoDevolucao).
+  // tem ela (sem `pedidos`) entra na tela Pedidos e vê só esta subaba (pedidos2.js, pvSemPedidos).
   devolucao:me?.erp_devolucao===true,
   pedidos:me?.erp_pedidos===true,imprime:me?.permissions?.controle_estoque?.view===true,
   // 10/12/2026: a subaba Manutenção (custo e valor) só para quem tem o Pedidos dos grupos (erp_pedidos "ver").
-  manutencao:me?.permissions?.erp_pedidos?.view===true,
+  // M-1015 (17/12/2026): pela linha Manutenção dos grupos (pedidos_manutencao "ver", com tag de estoque: o servidor manda
+  // erp_manutencao, erp_acesso.ve_manutencao), com ou sem o Pedidos. Quem tem só ela entra na tela Pedidos e vê só esta
+  // subaba (pedidos2.js, pvSemPedidos).
+  manutencao:me?.erp_manutencao===true,
   // 11/12/2026: a subaba Reembolsos das equipes de venda (o Pedidos dos grupos + `reembolso` "ver"; "editar" inclui).
   // 16/12/2026: a coluna Nota da Pedidos de consulta (a rota das notas pede Notas fiscais "ver").
   notas:me?.role==='admin'||me?.permissions?.notas_fiscais?.view===true,

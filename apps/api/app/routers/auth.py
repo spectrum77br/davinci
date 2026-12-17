@@ -505,7 +505,8 @@ async def me(
     # 11/12/2026: e altera, na página do produto, os campos da lista combinada (o Editar do grupo).
     extra["erp_produtos_editar"] = erp_acesso.produtos_edita(user)
     # 17/12/2026: e manda a peça do Estoque para a Manutenção (o botão da página do produto; a linha
-    # Pedidos › Manutenção "editar" do grupo, erp_acesso.manda_do_estoque). Vem SEMPRE.
+    # Pedidos › Manutenção "editar" do grupo, `pedidos_manutencao` desde a M-1015,
+    # erp_acesso.manda_do_estoque). Vem SEMPRE.
     extra["erp_manutencao_do_estoque"] = erp_acesso.manda_do_estoque(user)
     extra["erp_pedidos_estoque"] = erp_acesso.ve_pedidos_estoque(user)
     extra["sales_teams"] = user.sales_teams or None
@@ -524,6 +525,9 @@ async def me(
     extra["erp_pedidos"] = erp_acesso.ve_pedidos(user)
     # M-959 (16/12/2026): Pedidos › Devolução pelos grupos (`devolucoes` Ver). Vem SEMPRE.
     extra["erp_devolucao"] = erp_acesso.ve_devolucao(user)
+    # M-1015 (17/12/2026): Pedidos › Manutenção pelos grupos (`pedidos_manutencao` Ver, com a cerca
+    # de tag). Quem só tem ela entra na tela Pedidos e vê só esta subaba. Vem SEMPRE.
+    extra["erp_manutencao"] = erp_acesso.ve_manutencao(user)
     # 11/12/2026: as abas Anúncios e Produto x Anúncio do Estoque (`produtos` ver). Vem SEMPRE.
     extra["erp_anuncios"] = erp_acesso.ve_anuncios(user)
     await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora

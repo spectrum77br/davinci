@@ -31,7 +31,9 @@ const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},s
 const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
 const ME_VER={...SO_PEDIDOS,id:'u-mv',name:'me ver',permissions:{erp_pedidos:{view:true},melhor_envio:{view:true}}};
 const ME_EDITA={...SO_PEDIDOS,id:'u-me',name:'me edita',permissions:{erp_pedidos:{view:true},melhor_envio:{view:true,edit:true}}};
-const ME_COMPRA={...SO_PEDIDOS,id:'u-mc',name:'me compra',permissions:{erp_pedidos:{view:true},melhor_envio:{view:true,edit:true},melhor_envio_comprar:{edit:true}}};
+// M-1015 (17/12/2026): com a linha Manutenção dos grupos (pedidos_manutencao; o /me: erp_manutencao), como a migração 0687
+// deixou quem tinha a Pedidos.
+const ME_COMPRA={...SO_PEDIDOS,id:'u-mc',name:'me compra',permissions:{erp_pedidos:{view:true},pedidos_manutencao:{view:true},melhor_envio:{view:true,edit:true},melhor_envio_comprar:{edit:true}},erp_manutencao:true};
 const ME_EXCLUI={...SO_PEDIDOS,id:'u-mx',name:'me exclui',permissions:{erp_pedidos:{view:true},melhor_envio:{view:true,delete:true}}};
 const podeDe=me=>{
  if(me.erp===true)return {ver:true,editar:true,excluir:true,comprar:true,autorizar_acima:true};

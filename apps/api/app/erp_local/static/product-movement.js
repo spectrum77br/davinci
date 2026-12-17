@@ -547,8 +547,8 @@ function movSoAbrir(){
  // Pedidos (pedidos2.js, pvConsultaAbrir; se o arquivo ainda não rodou, assim que rodar).
  // 11/12/2026: quem tem as abas de anúncios (erp_anuncios) também tem o Estoque.
  const estoque=!!(erpPessoa?.produtos||erpPessoa?.movimentacao||erpPessoa?.anuncios);
- // M-959 (16/12/2026): também quem só tem a subaba Devolução da Pedidos.
- if((erpPessoa?.pedidos||erpPessoa?.devolucao)&&(!estoque||location.hash.slice(1).split('/')[0]==='orders')){
+ // M-959 (16/12/2026): também quem só tem a subaba Devolução da Pedidos. M-1015 (17/12/2026): ou só a Manutenção.
+ if((erpPessoa?.pedidos||erpPessoa?.devolucao||erpPessoa?.manutencao)&&(!estoque||location.hash.slice(1).split('/')[0]==='orders')){
   if(typeof pvConsultaAbrir==='function')pvConsultaAbrir();else document.addEventListener('DOMContentLoaded',()=>pvConsultaAbrir(),{once:true});
   return;
  }

@@ -1061,17 +1061,21 @@ const celula = (linha, i) => linha[i]
     assert.equal(nomes.denuncia, 'Jurídico › Processos e Denúncia › Anúncios e denúncias, Casos, Robô')
     assert.equal(nomes.cadastro, 'Cadastros › Contas › Celular, E-mail, Servidor')
     assert.equal(nomes.reembolso, CAN.RESOURCE_LABELS.reembolso)
+    // M-1015: cada caixinha com o nome da linha dela.
+    assert.equal(nomes.pedidos_manutencao, 'Pedidos › Manutenção')
+    assert.equal(nomes.erp_pedidos, 'Pedidos › Pedidos')
   }
 
   // ═══════════════════════════════════════════════ (e2) as contas das caixinhas
   // As caixinhas dos grupos de produção, lidas sem gravar em 16/12/2026 (v = ver, e = editar, x = excluir).
-  const CAIRO = 'alertas:vex atendimento_sites:ve cadastro:vex cadastro_produtos:vex chamados:vex controle_estoque:vex devolucoes:ve email_padroes:vex emissao_servico:vex empresa:vex erp_pedidos:vex financeiro_suprimentos:v imobilizado:vex integracoes:vex logistica:ve lojas_info:vex marcas:vex marketing_criativos:ve nf_faturador:vex nf_faturamento:vex redes_sociais:vex segmentos:vex sincronizacoes:vex sync_logs:vex'
+  // M-1015 (17/12/2026): + pedidos_manutencao com o mesmo V/E/X do erp_pedidos, como a migração 0687 deixa.
+  const CAIRO = 'alertas:vex atendimento_sites:ve cadastro:vex cadastro_produtos:vex chamados:vex controle_estoque:vex devolucoes:ve email_padroes:vex emissao_servico:vex empresa:vex erp_pedidos:vex financeiro_suprimentos:v imobilizado:vex integracoes:vex logistica:ve lojas_info:vex marcas:vex marketing_criativos:ve nf_faturador:vex nf_faturamento:vex pedidos_manutencao:vex redes_sociais:vex segmentos:vex sincronizacoes:vex sync_logs:vex'
   const PRODUCAO = {
     Estoque: 'controle_estoque:vex',
-    Vendas: 'anuncios:ve cadastro_produtos:v chamados:ve controle_estoque:ve devolucoes:ve erp_pedidos:vex estoque_produtos:ve faturamento:v logistica:ve lojas_info:ve marketing_lives:ve produtos:ve reembolso:ve tabela_precos:ve tabela_precos_contas:v tabela_precos_produtos:ve tabela_precos_tarefas:v',
+    Vendas: 'anuncios:ve cadastro_produtos:v chamados:ve controle_estoque:ve devolucoes:ve erp_pedidos:vex estoque_produtos:ve faturamento:v logistica:ve lojas_info:ve marketing_lives:ve pedidos_manutencao:vex produtos:ve reembolso:ve tabela_precos:ve tabela_precos_contas:v tabela_precos_produtos:ve tabela_precos_tarefas:v',
     'Estoque produtos': 'estoque_produtos:v',
     'Chamados e devoluções': 'chamados:ve devolucoes:vex',
-    Churchill: 'cadastro_produtos:v chamados:vex controle_estoque:vex devolucoes:ve erp_pedidos:vex financeiro_suprimentos:v logistica:ve lojas_info:vex margem:ve tabela_precos:ve tabela_precos_tarefas:v',
+    Churchill: 'cadastro_produtos:v chamados:vex controle_estoque:vex devolucoes:ve erp_pedidos:vex financeiro_suprimentos:v logistica:ve lojas_info:vex margem:ve pedidos_manutencao:vex tabela_precos:ve tabela_precos_tarefas:v',
     'Cairo SA': CAIRO,
   }
   const lerCaixinhas = (t) => Object.fromEntries(t.split(' ').map((x) => x.split(':')).map(([k, c]) => [k, P(c.includes('v'), c.includes('e'), c.includes('x'))]))
@@ -1086,6 +1090,25 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(marcas('Estoque'), ['parte', 'parte', 'parte'])
     assert.deepEqual(marcas('Faturador'), ['sim', 'sim', 'sim'], 'as duas subabas marcadas')
     assert.deepEqual(marcas('Pedidos'), ['sim', 'sim', 'parte'], 'Devolução e Logística sem o Excluir; Gerente e Reembolsos não contam')
+    // M-1015 (17/12/2026): Manutenção e Pedidos são duas caixinhas. Desmarcar uma não desmarca a outra, e a aba Pedidos
+    // conta as duas separadas: com só uma delas fica o traço.
+    assert.deepEqual(marcas('Pedidos › Manutenção'), ['sim', 'sim', 'sim'])
+    assert.deepEqual(marcas('Pedidos › Pedidos'), ['sim', 'sim', 'sim'])
+    assert.deepEqual(G.aoMarcar(m, daLinha('Pedidos › Manutenção'), 'view', false), { pedidos_manutencao: P() }, 'a Pedidos fica')
+    assert.deepEqual(G.aoMarcar(m, daLinha('Pedidos › Pedidos'), 'view', false), { erp_pedidos: P() }, 'a Manutenção fica')
+    assert.deepEqual(G.aoMarcar(m, daLinha('Pedidos › Manutenção'), 'delete', false), { pedidos_manutencao: P(true, true) })
+    assert.deepEqual(G.aoMarcar({}, daLinha('Pedidos › Manutenção'), 'delete', true), { pedidos_manutencao: P(true, true, true) })
+    const semManutencao = { ...m, pedidos_manutencao: P() }
+    assert.deepEqual(marcas('Pedidos › Manutenção', semManutencao), ['nao', 'nao', 'nao'])
+    assert.deepEqual(marcas('Pedidos › Pedidos', semManutencao), ['sim', 'sim', 'sim'])
+    assert.deepEqual(marcas('Pedidos', semManutencao), ['parte', 'parte', 'parte'], 'só a Pedidos: traço')
+    const soManutencao = { ...m, erp_pedidos: P() }
+    assert.deepEqual(marcas('Pedidos › Manutenção', soManutencao), ['sim', 'sim', 'sim'])
+    assert.deepEqual(marcas('Pedidos › Pedidos', soManutencao), ['nao', 'nao', 'nao'])
+    assert.deepEqual(marcas('Pedidos', soManutencao), ['parte', 'parte', 'parte'], 'só a Manutenção: traço')
+    // Antes da migração 0687 (sem a chave), o grupo com a Pedidos aparece com a Manutenção vazia.
+    const antesDa0687 = Object.fromEntries(Object.entries(m).filter(([k]) => k !== 'pedidos_manutencao'))
+    assert.deepEqual(marcas('Pedidos › Manutenção', antesDa0687), ['nao', 'nao', 'nao'])
     assert.deepEqual(marcas('Vendas'), ['nao', 'nao', 'nao'])
     // Só do administrador: "—" nas três, na subaba e na aba inteira; o Histórico só tem o Ver.
     for (const id of ['Valuation', 'Estoque › Gerente', 'Estoque › Conferência', 'Cadastros › Usuários', 'Contas › Gerente']) assert.deepEqual(marcas(id), ['—', '—', '—'], id)
@@ -1252,6 +1275,34 @@ const celula = (linha, i) => linha[i]
       const g = banco.grupos.find((x) => x.nome === nome)
       assert.deepEqual(soma([g.permissoes]), { ...inicio, denuncia: P(true, true) }, `${nome}: gravado`)
       assert.equal(g.descricao, `descrição de ${nome}`)
+    }
+    // 5. M-1015 (17/12/2026, Eduardo: "quando desmarco a flag manutenção, desmarca de pedidos. corrigir."): no grupo
+    // Vendas (depois da 0687, com as duas), tirar o Ver da Manutenção deixa a Pedidos marcada, e o contrário também.
+    for (const [linha, outra, chave, nomeDaOutra] of [
+      ['Pedidos › Manutenção', 'Pedidos › Pedidos', 'pedidos_manutencao', 'erp_pedidos'],
+      ['Pedidos › Pedidos', 'Pedidos › Manutenção', 'erp_pedidos', 'pedidos_manutencao'],
+    ]) {
+      const g = banco.grupos.find((x) => x.nome === 'Vendas')
+      const inicio = soma([g.permissoes])
+      assert.deepEqual([inicio.erp_pedidos, inicio.pedidos_manutencao], [P(true, true, true), P(true, true, true)])
+      await w.abrirGrupo('Vendas')
+      assert.deepEqual(w.marcas('Pedidos'), [true, true, 'traço'])
+      assert.deepEqual(w.marcas(linha), [true, true, true])
+      await w.clicar('Ver', linha)
+      assert.deepEqual(w.marcas(linha), [false, false, false])
+      assert.deepEqual(w.marcas(outra), [true, true, true], `${outra} continua marcada`)
+      assert.deepEqual(w.marcas('Pedidos'), ['traço', 'traço', 'traço'], 'a aba com só uma das duas: traço')
+      await w.salvar()
+      assert.match(t.texto(w.j().querySelector('[data-grupo-conferido]')), new RegExp(`deixa de ter: ${linha} \\(ver, editar, excluir\\)$`))
+      await w.salvar()
+      assert.equal(w.j(), null)
+      const [, , corpo] = t.calls.findLast(([m, , , modo]) => m === 'PATCH' && modo !== 'so_conferir')
+      assert.deepEqual(corpo.permissoes, { ...inicio, [chave]: P() }, `só a ${chave} sai`)
+      assert.deepEqual(soma([g.permissoes])[nomeDaOutra], P(true, true, true), `gravado com a ${nomeDaOutra}`)
+      // De volta como o passo 4 deixou (com a Denúncia), o grupo e a pessoa, para a próxima volta.
+      g.permissoes = { ...lerCaixinhas(PRODUCAO.Vendas), denuncia: P(true, true) }
+      for (const u of banco.usuarios.filter((x) => g.membros.includes(x.id))) u.permissions = calcular(u.permissions, [g.permissoes])
+      await t.clicar('[data-acao="atualizar"]')
     }
     t.desmontar()
   }
@@ -1567,7 +1618,9 @@ const celula = (linha, i) => linha[i]
     await w.abrirOuFechar('Pedidos')
     const dica = (id) => w.tr(id).querySelector('td').title
     assert.match(dica('Estoque › Produtos'), /^Estoque — aba Produtos \(Ver: .*página do produto só para olhar, com o Custo · Editar: altera Descrição, Cor, Produto modelo, Garantia, EAN, medidas e peso · Excluir: nada a mais · só nas tags de estoque da pessoa\)$/)
-    assert.match(dica('Pedidos › Pedidos'), /^Pedidos \(Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar ou Excluir: com a aba Estoque › Produtos, o botão Manutenção da página do produto, que tira a peça do estoque \(só das tags de estoque e dos centros de custo da pessoa\) e a põe em Pedidos › Manutenção · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística\)$/)
+    // M-1015 (17/12/2026): o botão Manutenção da página do produto e a subaba seguem a linha Manutenção.
+    assert.match(dica('Pedidos › Pedidos'), /^Pedidos \(Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · a subaba Manutenção segue a linha Manutenção · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística\)$/)
+    assert.match(dica('Pedidos › Manutenção'), /^Pedidos › Manutenção \(Ver: a subaba, com o custo e o valor, só nas tags de estoque e nas lojas da equipe da pessoa; quem tem só ela entra na tela Pedidos e vê só esta subaba · Editar ou Excluir: com a aba Estoque › Produtos, o botão Manutenção da página do produto, que tira a peça do estoque \(só das tags de estoque e dos centros de custo da pessoa\) e a põe aqui · gravar Técnico, Serviço e Finalizar: só o administrador\)$/)
     assert.equal(t.texto(w.tr('Pedidos › Pedidos').querySelector('td')), 'Pedidos')
     // Só com a Movimentação, a Pedidos já abre (as colunas de trabalho do armazém): a linha avisa; com a própria, o aviso sai.
     await w.clicar('Ver', 'Estoque › Movimentação')

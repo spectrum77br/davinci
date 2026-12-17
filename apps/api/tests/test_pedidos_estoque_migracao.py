@@ -166,14 +166,19 @@ async def test_o_que_o_grupo_fecha_continua_fechado_para_o_estoque(
 
 async def test_a_manutencao_segue_so_do_pedidos_dos_grupos(client, db, harry, make_user, auth_as):
     # Revisão de 10/12: a subaba Manutenção mostra o custo do produto e o valor do serviço; o
-    # pessoal do estoque não a tinha e continua sem; quem tem o Pedidos dos grupos continua com ela.
+    # pessoal do estoque não a tinha e continua sem. M-1015 (17/12/2026): ela tem a caixinha dela
+    # nos grupos (`pedidos_manutencao`); só a Pedidos já não a dá (a migração 0687 copiou a
+    # Pedidos de cada um para a Manutenção, então ninguém perdeu no dia).
+    manutencao = {"pedidos_manutencao": {"view": True, "edit": False, "delete": False}}
     estoque = await make_user(role=UserRole.USER, permissions=ESTOQUE)
-    grupos = await make_user(role=UserRole.USER, permissions=VER)
-    os_dois = await make_user(role=UserRole.USER, permissions={**ESTOQUE, **VER})
-    for u in (estoque, grupos, os_dois):
+    so_pedidos = await make_user(role=UserRole.USER, permissions=VER)
+    grupos = await make_user(role=UserRole.USER, permissions={**VER, **manutencao})
+    os_dois = await make_user(role=UserRole.USER, permissions={**ESTOQUE, **manutencao})
+    for u in (estoque, so_pedidos, grupos, os_dois):
         u.stock_tags = ["pi"]
     await db.commit()
-    for quem, esperado in ((estoque, 403), (grupos, 200), (os_dois, 200), (harry, 200)):
+    casos = ((estoque, 403), (so_pedidos, 403), (grupos, 200), (os_dois, 200), (harry, 200))
+    for quem, esperado in casos:
         auth_as(quem)
         r = await client.get("/api/pedidos-venda/manutencao")
         assert r.status_code == esperado, (quem.email, r.text)

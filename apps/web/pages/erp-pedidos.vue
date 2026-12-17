@@ -12,7 +12,7 @@ import { computed } from 'vue'
 // operacional (PedidosEstoque) fica só para quem ainda vem com erp_pedidos_estoque SEM erp_pedidos (o servidor
 // antigo): publicar o site antes da API não deixa ninguém sem a tela de sempre.
 // M-959 (16/12/2026): quem tem só a linha Devoluções dos grupos (erp_devolucao) também entra, e vê só a subaba
-// Devolução da tela do ERP.
+// Devolução da tela do ERP. M-1015 (17/12/2026): e quem tem só a linha Manutenção (erp_manutencao), só a Manutenção.
 definePageMeta({ middleware: ['erp'] })
 const auth = useAuthStore()
 const host = useRequestURL().hostname.toLowerCase()

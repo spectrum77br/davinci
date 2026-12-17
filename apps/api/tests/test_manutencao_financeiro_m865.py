@@ -255,7 +255,9 @@ async def test_so_administrador(client, db, make_user, auth_as, fornecedor):
     auth_as(
         await make_user(
             role=UserRole.USER,
-            permissions=dict.fromkeys(("erp_pedidos", "faturas", "financeiro_consorcio"), tudo),
+            permissions=dict.fromkeys(
+                ("erp_pedidos", "pedidos_manutencao", "faturas", "financeiro_consorcio"), tudo
+            ),
         )
     )
     for r in (
@@ -782,7 +784,11 @@ async def test_a_lista_de_quem_nao_e_administrador_nao_leva_nada_do_financeiro(
         for n in (913401, 913402)
     )
     await client.post(ROTA, json=_corpo([lancada], fornecedor), headers=_chave())
-    pessoa = await make_user(role=UserRole.USER, permissions={"erp_pedidos": {"view": True}})
+    # M-1015: quem lê a lista é a linha Pedidos › Manutenção dos grupos.
+    pessoa = await make_user(
+        role=UserRole.USER,
+        permissions={"erp_pedidos": {"view": True}, "pedidos_manutencao": {"view": True}},
+    )
     pessoa.stock_tags = ["pi"]
     await db.commit()
     auth_as(pessoa)

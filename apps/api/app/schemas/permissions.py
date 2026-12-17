@@ -62,6 +62,16 @@ Resource = Literal[
     # equipe dela) e as colunas que o grupo deixa. Só o `view` vale. Lida em
     # services/erp_acesso.ve_pedidos e routers/pedidos_consulta.py; mesmo nome no useCan.ts.
     "erp_pedidos",
+    # Pedidos › Manutenção (M-1015, 17/12/2026; dono: "quando desmarco a flag manutenção, desmarca
+    # de pedidos. corrigir."): a subaba tem a caixinha dela; antes ia junto com `erp_pedidos`.
+    # view = lê a lista (custo e valor), com a cerca do Pedidos de consulta (as tags de estoque e
+    # as lojas da equipe; os centros de custo da pessoa não cortam a lista); quem tem só ela entra
+    # na tela Pedidos e vê só esta subaba. view + edit (ou delete) = o botão "Manutenção" da página
+    # do produto no Estoque › Produtos dos grupos (este, só nas tags e nos centros da pessoa).
+    # Gravar Técnico, Serviço e Finalizar segue só do Pedidos inteiro. Lida em
+    # services/erp_acesso.ve_manutencao e manda_do_estoque; mesmo nome no useCan.ts. A migração
+    # 0687 copiou o `erp_pedidos` de cada grupo e de cada pessoa para cá.
+    "pedidos_manutencao",
     # Melhor Envio (13/12/2026, Eduardo): a etiqueta do envio próprio, no painel do Envio da tela
     # Pedidos. `melhor_envio` view = vê o envio no painel; edit = preenche, cota, autoriza
     # (dentro do frete projetado), põe no carrinho, gera, imprime e busca o rastreio; delete =

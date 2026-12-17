@@ -119,8 +119,10 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
       adm(GERENTE), ...com('faturamento', 'Faturamento'),
       { nome: DEPARTAMENTOS, dentro: [{ nome: 'Ads', chave: 'marketing', inclui: 'Resumo, Horário, Conferência' }, ...com('tabela_precos', 'Contas', 'Vendas')] },
     ] },
+    // M-1015 (17/12/2026): a Manutenção tem a caixinha dela (`pedidos_manutencao`); até aqui era a `erp_pedidos` da
+    // Pedidos e as duas linhas mudavam juntas ("quando desmarco a flag manutenção, desmarca de pedidos. corrigir.").
     { nome: 'Pedidos', dentro: [
-      adm(GERENTE), adm('Reembolsos'), ...com('devolucoes', 'Devolução'), ...com('logistica', 'Logística'), ...com('erp_pedidos', 'Manutenção'),
+      adm(GERENTE), adm('Reembolsos'), ...com('devolucoes', 'Devolução'), ...com('logistica', 'Logística'), ...com('pedidos_manutencao', 'Manutenção'),
       { nome: 'Pedidos', chave: 'erp_pedidos', tabela: 'pedidos', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
     ] },
     // Caixa, Métricas e Redes: o servidor só lê o Ver (quem vê a Caixa responde), por isso o "—".

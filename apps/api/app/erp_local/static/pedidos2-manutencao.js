@@ -7,7 +7,8 @@
 // filtros, a ordem (data da venda ↓), as páginas de 50 e o Excel (xlsx.js, montado no navegador).
 // Técnico e Serviço gravam na peça (PATCH, só no Pedidos inteiro). M-838 (13/12/2026): o Serviço é de VÁRIOS, de
 // todo o cadastro Serviços (Cadastros › Pedidos), cada um com o valor (até o máximo do cadastro); o Valor é a soma,
-// não é digitado; gravar serviço não cria mais linha em Reembolsos. No modo consulta (erp_pedidos dos grupos) a lista é só leitura:
+// não é digitado; gravar serviço não cria mais linha em Reembolsos. No modo consulta (a linha Manutenção dos grupos,
+// pedidos_manutencao, M-1015; antes, o erp_pedidos) a lista é só leitura:
 // sem caixinha, sem Excel, sem menu e sem campo. O Finalizar (o botão na coluna Finalizado e a janela) é a M-695,
 // na seção "Finalizar" no fim deste arquivo. Os cadastros de Técnico e Serviço (P-683) ainda não existem: os menus
 // mostram o nome escrito no lançamento e o aviso de cadastro vazio (o DaVinci manda as listas, hoje vazias).
