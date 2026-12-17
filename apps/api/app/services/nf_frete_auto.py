@@ -138,7 +138,8 @@ _CADASTRO_FORA = "Cadastro de produtos sem resposta. Usando caixa padrão para t
 # lida no máximo a cada 10 min (a tentativa conta, mesmo sem resposta: não insiste no ERP fora).
 _COMPARAR_LIMITE_S = 3.0
 _COMPARAR_A_CADA_S = 600.0
-_cadastro_comparar: dict[str, Any] = {"lido_em": None, "produtos": None, "tags": None}
+# A lista lida para a comparação, já em índice (`_Cadastro`); None = sem resposta na última vez.
+_cadastro_comparar: dict[str, Any] = {"lido_em": None, "indice": None}
 # As comparações em andamento (o asyncio só guarda referência fraca da tarefa).
 _EM_SEGUNDO_PLANO: set[asyncio.Task] = set()
 
@@ -158,29 +159,46 @@ def _dims_do_cadastro(campos: Mapping[str, Any] | None) -> dict | None:
     return {k: _sem_zeros(d) for k, d in dims.items()}
 
 
-def _medidas_do_davinci(
-    produtos: Sequence[Mapping[str, Any]], tags: Sequence[str], skus: Sequence[str]
-) -> dict[str, dict]:
+@dataclass(frozen=True)
+class _Cadastro:
+    """A lista do cadastro do ERP em índice: pelo código (minúsculo) e pela chave sem a tag de
+    envio. Montado UMA vez por leitura, fora do laço da API (`asyncio.to_thread`)."""
+
+    tags: tuple[str, ...]
+    exatos: dict[str, Mapping[str, Any]]
+    por_base: dict[str, list[Mapping[str, Any]]]
+
+
+def _indexar(produtos: Sequence[Mapping[str, Any]], tags: Sequence[str]) -> _Cadastro:
+    exatos: dict[str, Mapping[str, Any]] = {}
+    por_base: dict[str, list[Mapping[str, Any]]] = {}
+    for p in produtos:
+        sku = p.get("sku") if isinstance(p, Mapping) else None
+        if not isinstance(sku, str):
+            continue
+        exatos[sku.strip().lower()] = p
+        if base := base_valida(sku, tags):
+            por_base.setdefault(base, []).append(p)
+    return _Cadastro(tuple(tags), exatos, por_base)
+
+
+def _medidas_do_davinci(cadastro: _Cadastro, skus: Sequence[str]) -> dict[str, dict]:
     """{código do pedido: caixa} pelo cadastro do ERP (uma leitura, `ler_cadastro_do_erp`): pelo
     código exato e, sem ele (ou com medida faltando), pela chave sem a tag de envio
-    (`base_valida`), com o valor que mais aparece em cada medida (`cadastro_por_base`). O kit
-    tem as medidas dele (M-660). O código sem as 4 medidas maiores que zero fica de fora."""
-    exatos = {
-        p["sku"].strip().lower(): p
-        for p in produtos
-        if isinstance(p, Mapping) and isinstance(p.get("sku"), str)
-    }
-    bases = {b for s in skus if (b := base_valida(s, tags))}
-    por_base = colunas_cadastro.cadastro_por_base(produtos, tags, bases) if bases else {}
+    (`base_valida`), com o valor que mais aparece em cada medida (`cadastro_por_base`, só com os
+    códigos daquela chave). O kit tem as medidas dele (M-660). O código sem as 4 medidas maiores
+    que zero fica de fora."""
     # cadastro_por_base devolve pelo nome da linha da grade (comprimento_cm…) → nome do ERP.
     para_erp = colunas_cadastro.MEDIDAS_ERP
     out: dict[str, dict] = {}
     for sku in skus:
-        dims = _dims_do_cadastro(exatos.get(sku.strip().lower()))
-        if dims is None and (base := base_valida(sku, tags)) in por_base:
-            dims = _dims_do_cadastro(
-                {para_erp[k]: v for k, v in por_base[base].items() if k in para_erp}
-            )
+        dims = _dims_do_cadastro(cadastro.exatos.get(sku.strip().lower()))
+        base = base_valida(sku, cadastro.tags) if dims is None else None
+        if base in cadastro.por_base:
+            campos = colunas_cadastro.cadastro_por_base(
+                cadastro.por_base[base], cadastro.tags, {base}
+            ).get(base, {})
+            dims = _dims_do_cadastro({para_erp[k]: v for k, v in campos.items() if k in para_erp})
         if dims is not None:
             out[sku] = dims
     return out
@@ -194,13 +212,15 @@ async def _comparar(itens: list[tuple[str, dict | None]], tags: list[str] | None
             agora = time.monotonic()
             lido_em = _cadastro_comparar["lido_em"]
             if tags is not None and (lido_em is None or agora - lido_em >= _COMPARAR_A_CADA_S):
-                _cadastro_comparar.update(lido_em=agora, produtos=None, tags=None)
+                _cadastro_comparar.update(lido_em=agora, indice=None)
                 produtos = await colunas_cadastro.ler_cadastro_do_erp()
-                _cadastro_comparar.update(produtos=produtos, tags=tags)
-        produtos, tags_lidas = _cadastro_comparar["produtos"], _cadastro_comparar["tags"]
-        if produtos is None or tags_lidas is None:
+                if produtos is not None:
+                    indice = await asyncio.to_thread(_indexar, produtos, tags)
+                    _cadastro_comparar.update(indice=indice)
+        cadastro = _cadastro_comparar["indice"]
+        if cadastro is None:
             return
-        davinci = _medidas_do_davinci(produtos, tags_lidas, [s for s, _ in itens])
+        davinci = _medidas_do_davinci(cadastro, [s for s, _ in itens])
         diferentes = [
             {"codigo": sku, "bling": _texto_caixa(bling), "davinci": _texto_caixa(davinci.get(sku))}
             for sku, bling in itens
@@ -407,7 +427,14 @@ async def _prefill_pelo_davinci(
     if produtos_erp is None:
         avisos.append(_CADASTRO_FORA)
     elif skus:
-        medidas = _medidas_do_davinci(produtos_erp, await tags_de_envio(session), skus)
+        tags: list[str] = []
+        try:
+            async with session.begin_nested():
+                tags = await tags_de_envio(session)
+        except Exception as e:  # noqa: BLE001 - sem as tags, vale só o código exato
+            logger.warning("nf_frete_tags_falharam", erro=type(e).__name__)
+        cadastro = await asyncio.to_thread(_indexar, produtos_erp, tags)
+        medidas = _medidas_do_davinci(cadastro, skus)
 
     produtos: list[ProdutoPrefill] = []
     faltou_dim: list[str] = []

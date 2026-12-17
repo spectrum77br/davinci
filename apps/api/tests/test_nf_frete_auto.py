@@ -68,9 +68,7 @@ async def _cadastro_sem_erp_m1010(monkeypatch):
     monkeypatch.setattr(
         colunas_cadastro, "_TRANSPORTE_ERP", httpx.MockTransport(lambda r: httpx.Response(503))
     )
-    monkeypatch.setattr(
-        nf_frete_auto, "_cadastro_comparar", {"lido_em": None, "produtos": None, "tags": None}
-    )
+    monkeypatch.setattr(nf_frete_auto, "_cadastro_comparar", {"lido_em": None, "indice": None})
     yield
     await esperar_segundo_plano()
 
@@ -641,18 +639,27 @@ async def test_m1010_hoje_iguais_nao_registram_e_a_lista_e_lida_a_cada_10_min(
         return await tags_de_verdade(session)
 
     monkeypatch.setattr(nf_frete_auto, "tags_de_envio", _tags)
+    indices: list[int] = []
+    indexar_de_verdade = nf_frete_auto._indexar
+
+    def _indexar(produtos, tags):
+        indices.append(1)
+        return indexar_de_verdade(produtos, tags)
+
+    monkeypatch.setattr(nf_frete_auto, "_indexar", _indexar)
 
     with capture_logs() as logs:
         for _ in range(3):
             r = await client.post(_ROTA, json={"pedido_bling": "990001"})
             assert r.status_code == 200 and _caixa(r.json()["produtos"][0]) == CAIXA_SKU1
             await esperar_segundo_plano()
-        assert (len(chamadas), len(leituras_tags)) == (1, 1)
+        # A lista, as tags e o índice: uma vez só nos 3 cliques.
+        assert (len(chamadas), len(leituras_tags), len(indices)) == (1, 1, 1)
         # Passados 10 min, a lista é lida de novo.
         nf_frete_auto._cadastro_comparar["lido_em"] -= 601
         await client.post(_ROTA, json={"pedido_bling": "990001"})
         await esperar_segundo_plano()
-    assert (len(chamadas), len(leituras_tags)) == (2, 2)
+    assert (len(chamadas), len(leituras_tags), len(indices)) == (2, 2, 2)
     assert not [e for e in logs if e["event"] == "nf_frete_medidas_divergem"]
     assert not [e for e in logs if e["event"] == "nf_frete_medidas_comparacao_falhou"]
 
@@ -709,10 +716,10 @@ async def test_m1010_hoje_erro_na_comparacao_vai_so_ao_log(
 
 @pytest.mark.asyncio
 async def test_m1010_hoje_tags_que_falham_nao_derrubam_o_modal(
-    client, admin, auth_as, pedido_setup, com_origem, monkeypatch
+    db, client, admin, auth_as, pedido_setup, com_origem, monkeypatch
 ):
-    """A leitura das tags (no savepoint, antes da resposta) quebra: a resposta é a de sempre e o
-    frete projetado (lido depois, na mesma session) continua saindo."""
+    """A leitura das tags (num savepoint, antes da resposta) quebra: a resposta é a de sempre, só
+    o log fica, e a session segue boa para o que a rota ainda lê depois."""
     auth_as(admin)
     _bling_com_caixa(monkeypatch)
 
@@ -732,3 +739,38 @@ async def test_m1010_hoje_tags_que_falham_nao_derrubam_o_modal(
     falhou = [e for e in logs if e["event"] == "nf_frete_medidas_comparacao_falhou"]
     assert [e["erro"] for e in falhou] == ["DBAPIError"]
     assert not nf_frete_auto._EM_SEGUNDO_PLANO
+    # A mesma coisa direto numa session: o savepoint desfaz o erro e a session segue lendo.
+    from sqlalchemy import text
+
+    await db.execute(text("SELECT 1"))
+    await nf_frete_auto._comparar_em_segundo_plano(db, [("sku-1", None)])
+    assert await db.scalar(text("SELECT 2")) == 2
+
+
+@pytest.mark.asyncio
+async def test_m1010_troca_ligada_tags_que_falham_valem_so_pelo_codigo(
+    db, client, admin, auth_as, pedido_setup, com_origem, erp, monkeypatch
+):
+    """Com a troca, as tags quebram: o modal não cai (só log), o código exato vale e o código
+    com tag (sem as tags não acha a chave) fica com a caixa padrão."""
+    await _pedido(db, "990040", ["sku-1", "dg052.sp"])
+    auth_as(admin)
+    monkeypatch.setattr(get_settings(), "bling_api_base", ERP_LIGADO)
+    _bling_nunca(monkeypatch)
+
+    async def _quebra(session):
+        from sqlalchemy import text
+
+        await session.execute(text("SELECT 1/0"))
+
+    monkeypatch.setattr(nf_frete_auto, "tags_de_envio", _quebra)
+    with capture_logs() as logs:
+        r = await client.post(_ROTA, json={"pedido_bling": "990040"})
+    assert r.status_code == 200
+    data = r.json()
+    assert [_caixa(p) for p in data["produtos"]] == [
+        CAIXA_SKU1,
+        {"width": "20", "height": "15", "length": "10", "weight": "0.3"},
+    ]
+    assert "Sem medidas no cadastro (caixa padrão): dg052.sp" in data["avisos"]
+    assert [e["erro"] for e in logs if e["event"] == "nf_frete_tags_falharam"] == ["DBAPIError"]
