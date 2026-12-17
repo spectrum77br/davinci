@@ -711,3 +711,66 @@ class SimuladorCalculoOut(BaseModel):
     valor_unidade_usd: float
     valor_unidade_brl: float
     fator: float
+
+
+# ── M-988 (Prévia 157, Parte B): a Cotação em lista ─────────────────
+
+
+class CotacaoItemOut(BaseModel):
+    id: UUID
+    categoria: str
+    produto: str
+    descricao: str | None = None
+    moq: int | None = None
+    valor_usd: float | None = None
+    # O preço base digitado (o fator não mexe nele).
+    valor_brl: float | None = None
+    fator: float | None = None
+    fornecedor_id: UUID | None = None
+    fornecedor_nome: str | None = None
+    # Só os itens do Simulador que este produto mudou ({} = tudo do Simulador).
+    simulador_proprio: dict[str, float] = Field(default_factory=dict)
+    # Quantos arquivos (fotos e PDFs) a linha tem: o número da coluna Fotos.
+    arquivos: int = 0
+    criado_por_nome: str | None = None
+    criado_em: datetime
+    atualizado_em: datetime
+
+
+class _CotacaoItemCampos(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    descricao: str | None = Field(default=None, max_length=5000)
+    moq: int | None = Field(default=None, ge=0, le=2_000_000_000)
+    valor_usd: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    valor_brl: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    fornecedor_id: UUID | None = None
+
+
+class CotacaoItemCreate(_CotacaoItemCampos):
+    categoria: Literal["mala", "eletro", "celular"]
+    produto: str = Field(default="", max_length=300)
+
+
+class CotacaoItemPatch(_CotacaoItemCampos):
+    produto: str | None = Field(default=None, max_length=300)
+
+
+class CotacaoUsarFatorIn(BaseModel):
+    quantidade: int = Field(gt=0, le=10_000_000)
+    # Sem ele, o Valor USD da linha.
+    valor_usd: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    proprio: dict[str, Decimal | float | int | None] | None = None
+
+
+class CotacaoPdfOut(BaseModel):
+    ok: bool
+    nome: str | None = None
+    aviso: str | None = None
+
+
+class CotacaoUsarFatorOut(BaseModel):
+    item: CotacaoItemOut
+    calculo: SimuladorCalculoOut
+    # O PDF da simulação nas Fotos (Parte C, M-989); None = não gerado.
+    pdf: CotacaoPdfOut | None = None

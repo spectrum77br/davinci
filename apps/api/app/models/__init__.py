@@ -180,6 +180,7 @@ from app.models.imobilizado import IMOBILIZADO_STATUS, Imobilizado, ImobilizadoH
 from app.models.importacao import (
     ComprasSimulador,
     CotacaoFabricante,
+    CotacaoItem,
     CotacaoProduto,
     CotacaoValor,
     ImportConfig,
@@ -524,6 +525,7 @@ __all__ = [
     "ConferenciaShopeeSaldo",
     "ComprasSimulador",
     "CotacaoFabricante",
+    "CotacaoItem",
     "CotacaoProduto",
     "CotacaoValor",
     "Department",

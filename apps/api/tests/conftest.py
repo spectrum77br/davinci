@@ -626,6 +626,8 @@ _CLEANUP_TABLES = (
     "import_cotacao_params",
     # 0680 (M-987): o Simulador de Compras (FK SET NULL → users), de volta aos valores de fábrica.
     "compras_simulador",
+    # 0681 (M-988): a Cotação em lista (FK SET NULL → financeiro_agentes e users).
+    "cotacao_itens",
     "alerta_leituras",  # 0505 (M-19): FK -> alerts/users
     "alerts",
     "listing_requests",

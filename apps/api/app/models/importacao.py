@@ -439,6 +439,56 @@ class CotacaoValor(Base, TimestampMixin):
     valor_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
 
 
+class CotacaoItem(Base, TimestampMixin):
+    """M-988 (Prévia 157, Parte B; 16/12/2026): a Cotação de Compras em LISTA, igual nos três
+    departamentos. Cada linha = um produto de um fornecedor (a matriz cotacao_produtos ×
+    cotacao_fabricantes × cotacao_valores do Eletro e da Mala foi copiada pela migration 0681 e
+    fica guardada; o Celular começa vazio).
+
+    - `valor_brl` = o PREÇO BASE digitado (o dono: "R$240 é o preço base da Air Fryer para entrar
+      no sistema"): nunca calculado, o fator não mexe nele.
+    - `fator` = custo que chega ÷ US$ de origem, gravado no "Usar fator" (vazio até lá).
+    - `simulador_proprio` = só os itens do Simulador (M-987) que este produto mudou para ele
+      (câmbio, frete, inspeção…); vazio = tudo do Simulador.
+    - `fornecedor_id` → Cadastros › Financeiro › Fornecedor (SET NULL: o cadastro que sai deixa a
+      linha sem fornecedor, não some com ela).
+    - Excluir = `excluido_em` (sai da lista; nada é apagado de vez)."""
+
+    __tablename__ = "cotacao_itens"
+    __table_args__ = (
+        CheckConstraint(
+            "categoria IN ('celular', 'eletro', 'mala')", name="categoria_valida"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    categoria: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    produto: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    moq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    valor_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    valor_brl: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    fator: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    fornecedor_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_agentes.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    simulador_proprio: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    ordem: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    criado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    excluido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    excluido_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 # ── Kit (aba Kit — matriz produto × variação) ────────────────────────
 
 

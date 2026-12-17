@@ -87,6 +87,7 @@ from app.deps.auth import get_current_user, require_permission
 from app.models import (
     ComprasSimulador,
     CotacaoFabricante,
+    CotacaoItem,
     CotacaoProduto,
     CotacaoValor,
     ImportConfig,
@@ -105,6 +106,11 @@ from app.models import (
 )
 from app.schemas.importacao import (
     CotacaoFabricanteOut,
+    CotacaoItemCreate,
+    CotacaoItemOut,
+    CotacaoItemPatch,
+    CotacaoUsarFatorIn,
+    CotacaoUsarFatorOut,
     CotacaoFabricantePatch,
     CotacaoGridOut,
     CotacaoProdutoOut,
@@ -154,6 +160,7 @@ from app.deps.erp import require_erp_pedidos
 from app.services import (
     centro_custo_acesso,
     compras_simulador,
+    cotacao_itens,
     disponivel_erp,
     importacao_estoque,
     importacao_fechar,
@@ -188,6 +195,8 @@ logger = structlog.get_logger()
 
 # O id no endereço → a tabela de onde vem a categoria (a mais comprida primeiro).
 _CATEGORIA_PELO_ID: tuple[tuple[str, str, type], ...] = (
+    # M-988: a linha da Cotação em lista (e, na Parte C, os arquivos dela).
+    ("/api/importacao/cotacao-itens/{item_id}", "item_id", CotacaoItem),
     ("/api/importacao/cotacao/fabricantes/{row_id}", "row_id", CotacaoFabricante),
     ("/api/importacao/cotacao/produtos/{row_id}", "row_id", CotacaoProduto),
     ("/api/importacao/cotacao/produto/{produto_id}", "produto_id", ImportProduct),
@@ -2712,7 +2721,9 @@ async def calcular_simulador(
     _u: Annotated[User, Depends(require_permission("importacao", "view"))],
 ) -> SimuladorCalculoOut:
     """A conta do Simulador (services/simulacao_pdf.calcular) para um valor unitário em US$ e uma
-    quantidade; `proprio` = o que o produto mudou só para ele, por cima do Simulador."""
+    quantidade; `proprio` = o que o produto mudou só para ele, por cima do Simulador. Como o GET,
+    busca o PTAX quando o guardado não é do dia (no máximo a cada 30 minutos)."""
+    await compras_simulador.atualizar_cambio(session)
     row = await compras_simulador.ler(session)
     try:
         proprio = compras_simulador.proprio_limpo(body.proprio)
@@ -2724,6 +2735,107 @@ async def calcular_simulador(
     except compras_simulador.ValorInvalidoError as exc:
         raise _recusa_do_simulador(exc) from exc
     return SimuladorCalculoOut.model_validate(conta)
+
+
+# ── M-988 (Prévia 157, Parte B): a Cotação em lista ─────────────────
+# Igual em Celular, Eletro e Mala (services/cotacao_itens). A cerca dos centros (M-982) confere a
+# categoria pelo ?categoria=, pelo corpo do POST e pelo id no endereço (_CATEGORIA_PELO_ID).
+
+
+@router.get("/cotacao-itens", response_model=list[CotacaoItemOut])
+async def listar_cotacao_itens(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "view"))],
+    categoria: _CategoriaQ = "mala",
+) -> list[CotacaoItemOut]:
+    """As linhas da Cotação do departamento, com o nome do fornecedor e quantos arquivos cada
+    uma tem (o número da coluna Fotos)."""
+    return [
+        CotacaoItemOut.model_validate(x) for x in await cotacao_itens.listar(session, categoria)
+    ]
+
+
+@router.post(
+    "/cotacao-itens", response_model=CotacaoItemOut, status_code=status.HTTP_201_CREATED
+)
+async def incluir_cotacao_item(
+    body: CotacaoItemCreate,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> CotacaoItemOut:
+    """Uma linha nova no fim da lista (o produto pode nascer vazio: a pessoa digita na linha)."""
+    await cotacao_itens.conferir_fornecedor(session, body.fornecedor_id)
+    row = CotacaoItem(
+        **body.model_dump(),
+        ordem=await cotacao_itens.proxima_ordem(session, body.categoria),
+        criado_por=user.id,
+    )
+    session.add(row)
+    await session.commit()
+    return CotacaoItemOut.model_validate(await cotacao_itens.uma(session, row.id))
+
+
+@router.patch("/cotacao-itens/{item_id}", response_model=CotacaoItemOut)
+async def mudar_cotacao_item(
+    item_id: UUID,
+    body: CotacaoItemPatch,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> CotacaoItemOut:
+    """Muda um ou mais campos da linha (null limpa; o produto vazio vira ""). O fator só muda no
+    Usar fator e o preço base (valor_brl) é o digitado."""
+    row = await cotacao_itens.da_lista(session, item_id)
+    campos = body.model_dump(exclude_unset=True)
+    if "fornecedor_id" in campos:
+        await cotacao_itens.conferir_fornecedor(session, campos["fornecedor_id"])
+    if "produto" in campos and campos["produto"] is None:
+        campos["produto"] = ""
+    for k, v in campos.items():
+        setattr(row, k, v)
+    await session.commit()
+    return CotacaoItemOut.model_validate(await cotacao_itens.uma(session, item_id))
+
+
+@router.delete("/cotacao-itens/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def excluir_cotacao_item(
+    item_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> None:
+    """Sai da lista (nada é apagado de vez; os arquivos no MEGA ficam)."""
+    row = await cotacao_itens.da_lista(session, item_id)
+    cotacao_itens.excluir(row, user)
+    await session.commit()
+
+
+@router.post("/cotacao-itens/{item_id}/usar-fator", response_model=CotacaoUsarFatorOut)
+async def usar_fator_da_cotacao(
+    item_id: UUID,
+    body: CotacaoUsarFatorIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> CotacaoUsarFatorOut:
+    """Refaz a conta pelo Simulador (POST /simulador/calcular) com o que o produto mudou por cima
+    e grava o fator, o simulador_proprio, o MOQ e o Valor USD usados. O preço base não muda."""
+    row = await cotacao_itens.da_lista(session, item_id)
+    await compras_simulador.atualizar_cambio(session)
+    try:
+        conta = await cotacao_itens.usar_fator(
+            session,
+            row,
+            quantidade=body.quantidade,
+            valor_usd=body.valor_usd,
+            proprio=body.proprio,
+        )
+    except compras_simulador.SemCambioError as exc:
+        raise _recusa_do_simulador(exc, "sem_cambio") from exc
+    except compras_simulador.ValorInvalidoError as exc:
+        raise _recusa_do_simulador(exc) from exc
+    await session.commit()
+    return CotacaoUsarFatorOut(
+        item=CotacaoItemOut.model_validate(await cotacao_itens.uma(session, item_id)),
+        calculo=SimuladorCalculoOut.model_validate(conta),
+    )
 
 
 # ── Cotação ────────────────────────────────────────────────────────
