@@ -33,7 +33,8 @@ import { useOrdemColunas } from '~/composables/useOrdemColunas'
 //  - aba: o que mostrar dela;
 //  - departamento: o aberto na Tabela de Preços (o slug do ?dept=);
 //  - centros: os botões de departamento dela, A–Z: os centros de custo do Layout
-//    (sem /api/segments, a lista fixa da página, sem o segmentId).
+//    (sem /api/segments, a lista fixa da página, sem o segmentId). Quem tem a cerca
+//    dos centros de custo (M-984) só tem os dela.
 type Centro = { slug: string; nome: string; segmentId: string }
 const props = defineProps<{
   plataforma: PlataformaResumo
@@ -69,22 +70,33 @@ const COLETA_TXT: Record<Plataforma, string> = {
 
 // ---------- Layout: os centros de custo marcados e o modo de exibição (M-427)
 // Valem para as 4 plataformas e as 3 abas; recarregar a página volta ao padrão.
-
-// O Resumo, o Horário e o Excel filtram pelo id: sem /api/segments não há filtro.
-const temIds = computed(() => props.centros.every((c) => c.segmentId))
+//
+// M-1001 (Prévia 179, 17/12/2026): o Resumo e o Excel recebem os centros pelo SLUG (o do botão do
+// departamento), que todo mundo tem; o Horário, os centros marcados (casa pelo id da raiz ou pelo
+// nome). Antes o filtro era pelo id do /api/segments, que pede a permissão Segmentos: sem ela não
+// havia filtro, e quem só tem o Eletro via todos os centros. Quem tem a cerca dos centros de custo
+// (o /me, `centros_departamentos`; null = administrador ou todos os centros) recebe a lista só com
+// os dela, toda marcada, e manda sempre os marcados (o servidor cerca também, M-1000). Sem cerca e
+// com todos marcados, vai sem filtro (todos), como antes. Só o administrador abre no departamento
+// aberto (M-427); quem não é (com cerca ou com todos os centros) abre com todos os seus marcados, como
+// via hoje (decisão da coordenadora da fila, 17/12/2026).
+const auth = useAuthStore()
+const comCerca = computed(() => auth.user?.centros_departamentos != null)
 const slugsMarcados = ref<string[]>([])
-const centrosMarcados = computed(() =>
-  props.centros.filter((c) => !temIds.value || slugsMarcados.value.includes(c.slug)))
+const centrosMarcados = computed(() => props.centros.filter((c) => slugsMarcados.value.includes(c.slug)))
 const filtroLigado = computed(() => centrosMarcados.value.length < props.centros.length)
-const idsMarcados = computed(() => (temIds.value ? centrosMarcados.value.map((c) => c.segmentId) : undefined))
+// O que o Resumo, o Horário e o Excel recebem: undefined = todos (sem a prop).
+const filtroCentros = computed(() => (comCerca.value || filtroLigado.value ? centrosMarcados.value : undefined))
+const slugsDoFiltro = computed(() => filtroCentros.value?.map((c) => c.slug))
 
 function marcarCentros(quais: Centro[]) {
   slugsMarcados.value = quais.map((c) => c.slug)
 }
-// Só o departamento aberto na Tabela de Preços; sem ele na lista, todos.
-watch(() => props.departamento, (slug) => {
+// O administrador: só o departamento aberto na Tabela de Preços (sem ele na lista, todos). Os outros:
+// todos os seus centros.
+watch([() => props.departamento, () => auth.isAdmin], ([slug, admin]) => {
   const dele = props.centros.filter((c) => c.slug === slug)
-  marcarCentros(dele.length ? dele : props.centros)
+  marcarCentros(dele.length && admin ? dele : props.centros)
 }, { immediate: true })
 // Só o link de uma conta (ou o F5 nela) abre a tela já no Horário: com todos os centros, senão a
 // conta do link podia ficar fora da lista e o mapa aberto seria o de outra.
@@ -304,7 +316,7 @@ async function baixarExcel() {
   baixando.value = true
   let nome = 'conferencia.xlsx'
   try {
-    const q = consultaDoResumo(props.plataforma, modo.value, idsMarcados.value)
+    const q = consultaDoResumo(props.plataforma, modo.value, slugsDoFiltro.value)
     const arquivo = await api<Blob>(`${BASE}/resumo.xlsx?${q}`, {
       responseType: 'blob',
       onResponse({ response }: { response: Response }) {
@@ -359,9 +371,10 @@ let nomeAberto = ''
 const versaoContas = ref(0)
 
 const comparar = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+// Com a cerca (M-1001), só as dos centros dela mesmo com todos marcados (o servidor já manda só elas).
 const contasVisiveis = computed(() => (contas.value ?? [])
-  .filter((c) => !filtroLigado.value
-    || c.centros_custo.some((nome) => centrosMarcados.value.some((m) => comparar(m.nome, nome) === 0))))
+  .filter((c) => !filtroCentros.value
+    || c.centros_custo.some((nome) => filtroCentros.value?.some((m) => comparar(m.nome, nome) === 0))))
 const contador = computed(() =>
   `${contasTxt(contasVisiveis.value.length)} · ${contasVisiveis.value.filter((c) => c.ativo).length} na conferência`)
 
@@ -489,7 +502,7 @@ function salvarNome(c: ContaConferencia) {
                 </template>
                 <template v-else>{{ col }}</template>
                 <button
-                  v-if="col === 'Centro de custo' && temIds" type="button"
+                  v-if="col === 'Centro de custo'" type="button"
                   class="text-[11px] text-primary hover:underline" :class="filtroLigado ? 'font-bold' : 'font-medium'"
                   :aria-expanded="linhaAberta === 'centros'"
                   @click="abrirLinha('centros')"
@@ -635,7 +648,7 @@ function salvarNome(c: ContaConferencia) {
       </section>
 
       <ConferenciaResumoTabela
-        ref="aberta" :plataforma="plataforma" :modo="modo" :centros="idsMarcados"
+        ref="aberta" :plataforma="plataforma" :modo="modo" :centros="slugsDoFiltro"
         @atualizado="atualizadoEm = $event"
       />
     </template>
@@ -643,7 +656,7 @@ function salvarNome(c: ContaConferencia) {
     <!-- HORÁRIO: as contas e o mapa dos anúncios de cada uma -->
     <MarketingHorarios
       v-else-if="aba === 'horario'"
-      ref="aberta" :plataforma="plataforma" :centros="idsMarcados"
+      ref="aberta" :plataforma="plataforma" :centros="filtroCentros"
       @contas="contasNoHorario = $event"
     />
 

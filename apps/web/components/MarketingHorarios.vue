@@ -27,8 +27,9 @@ import { apiErrMsg } from '~/lib/apiError'
 type PlataformaHorario = 'shopee' | 'ml' | 'amazon' | 'tiktok'
 const props = defineProps<{
   plataforma: PlataformaHorario
-  /** Ids dos centros marcados no Layout; [] = nenhum; sem a prop = todos. */
-  centros?: string[]
+  /** Os centros marcados no Layout; [] = nenhum; sem a prop = todos. M-1001: casa pelo id da raiz
+   *  quando a Tabela de Preços o tem (/api/segments) e, sem ele, pelo nome (como a aba Conferência). */
+  centros?: { nome: string; segmentId?: string }[]
 }>()
 // Quantas contas estão à vista (null = ainda lendo).
 const emit = defineEmits<{ contas: [total: number | null] }>()
@@ -74,8 +75,10 @@ const DIAS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
 
 const contas = ref<Conta[] | null>(null)
 const erroContas = ref<string | null>(null)
-const linhas = computed(() =>
-  (contas.value ?? []).filter((c) => !props.centros || c.centros.some((x) => props.centros?.includes(x.id))))
+const mesmoNome = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }) === 0
+const marcado = (x: { id: string; nome: string }) =>
+  props.centros?.some((m) => (m.segmentId ? m.segmentId === x.id : mesmoNome(m.nome, x.nome)))
+const linhas = computed(() => (contas.value ?? []).filter((c) => !props.centros || c.centros.some(marcado)))
 const total = computed(() => contas.value && linhas.value.length)
 watch(total, (n) => emit('contas', n), { immediate: true })
 

@@ -85,7 +85,11 @@ assert.match(tpl, /<p v-else-if="!canEdit"[^>]*>\s*Só quem edita o Marketing v�
     'contasAberto', 'Vale a partir', 'quem entra, em que grupo', 'Nome no relatório', 'Perfil AdsPower',
     'Conta no DaVinci', 'Integração no DaVinci', "'sim'",
   ]) assert.ok(!texto.includes(fora), `saiu da tela: ${fora}`)
-  assert.ok(!/CHAVE_THREEMA|recalcular|isAdmin|useAuthStore|avisosDoGrupo|tipoNovo|andamentoAberto|\bgerar\b/.test(script), 'nem sobrou no código')
+  // M-1001: o useAuthStore voltou só para a cerca dos centros de custo (o /me) e para o que abre marcado
+  // (o administrador, no departamento aberto); nada de "só administrador" na tela.
+  assert.ok(!/CHAVE_THREEMA|recalcular|\.role\b|avisosDoGrupo|tipoNovo|andamentoAberto|\bgerar\b/.test(script), 'nem sobrou no código')
+  assert.deepEqual(script.match(/auth\.[\w.?]+/g), ['auth.user?.centros_departamentos', 'auth.isAdmin'])
+  assert.deepEqual(script.match(/isAdmin/g), ['isAdmin'])
 }
 // Nada cita o Bling na tela (comentário não conta).
 {
@@ -320,7 +324,7 @@ const ICONES = ['Ban', 'ChevronDown', 'Download', 'Loader2', 'RefreshCw']
 const NOMES_L = Object.keys(L)
 const RETORNO = `return {
   rodada, andamento, coletas, concluidas, pctConcluidas, prazosTxt, detalheColeta, aberta, atualizadoEm, contasNoHorario,
-  temIds, slugsMarcados, centrosMarcados, idsMarcados, filtroLigado, marcarCentros, MODOS, modo, linhaAberta, abrirLinha,
+  comCerca, slugsMarcados, centrosMarcados, filtroCentros, slugsDoFiltro, filtroLigado, marcarCentros, MODOS, modo, linhaAberta, abrirLinha,
   OPCOES_ATUALIZAR, atualizar, atualizando, cancelar, cancelando, baixarExcel, baixando,
   COLUNAS, CLASSE_COLUNA, colunas, colunasNaTela, colunasOrdenadas, ordemOriginal, pegarColuna, classeDaColuna, estiloDaColuna, dicaDaAlca, cabecalhoDaColuna,
   contas, contasVisiveis, contador, contasErro, carregarContas, chaveConta,
@@ -330,7 +334,7 @@ const RETORNO = `return {
 const fabrica = new AsyncFunction(
   'defineProps',
   'computed', 'onBeforeUnmount', 'onMounted', 'ref', 'watch',
-  'useApi', 'useToasts', 'useCan', 'apiErrMsg', 'consultaDoResumo', 'useOrdemColunas',
+  'useApi', 'useToasts', 'useCan', 'useAuthStore', 'apiErrMsg', 'consultaDoResumo', 'useOrdemColunas',
   'window', 'document', 'URL', 'Blob',
   ...ICONES, ...NOMES_L,
   transpile(semImports(script), ts.ModuleKind.ESNext) + '\n' + RETORNO,
@@ -362,11 +366,14 @@ const noNavegador = []
 // `plataforma`, `aba`, `departamento`, `centros`: as props que o PrecosConferencia passa; `props` volta
 // reativo, para trocar a aba e a plataforma da tela montada. `arquivo`: a resposta do Excel.
 // `contas`: a lista de cada plataforma ({ shopee: [...] }), também array ou função.
+// `cerca`: os `centros_departamentos` do /me (M-1001; null = administrador ou todos os centros).
+// `admin`: o isAdmin do /me (sem cerca, o padrão é o administrador; com cerca, nunca é).
 async function montar({
   lista = LISTA, listas = {}, detalhes = {}, canEdit = true, confirmar = true,
   post, contas = {}, put, criar, arquivo,
-  plataforma = 'shopee', aba = 'resumo', departamento, centros = CENTROS,
+  plataforma = 'shopee', aba = 'resumo', departamento, centros = CENTROS, cerca = null, admin = cerca == null,
 } = {}) {
+  const auth = Vue.reactive({ user: { centros_departamentos: cerca }, isAdmin: admin })
   const props = Vue.reactive({ plataforma, aba, departamento, centros })
   const calls = []
   const toastLog = []
@@ -434,7 +441,7 @@ async function montar({
     () => props,
     Vue.computed, (fn) => desmontados.push(fn), (fn) => montados.push(fn), Vue.ref, Vue.watch,
     () => ({ api }), () => toasts,
-    (_r, acao) => Vue.ref(acao === 'view' ? true : canEdit),
+    (_r, acao) => Vue.ref(acao === 'view' ? true : canEdit), () => auth,
     apiError.apiErrMsg, R.consultaDoResumo, (...a) => (ordem = peca.useOrdemColunas(...a)),
     janela, documento, urlFalso, Blob,
     ...ICONES.map((n) => ({ name: n, render: () => null })), ...NOMES_L.map((n) => L[n]),
@@ -481,11 +488,16 @@ async function desenhar(t, { menus = false } = {}) {
   }
   app.component('PopoverContent', { setup: (_, { slots }) => () => (menus ? Vue.h('dialog', slots.default()) : Vue.h('i')) })
   app.component('PopoverClose', { setup: (_, { slots }) => () => Vue.h('button', slots.default()) })
-  // O que cada um recebe da tela: a plataforma, o modo e os centros (sem a prop = todos).
+  // O que cada um recebe da tela: a plataforma, o modo e os centros (sem a prop = todos). M-1001: o Resumo
+  // recebe os slugs e o Horário os centros marcados (aqui, o slug de cada um).
   for (const nome of ['ConferenciaResumoTabela', 'MarketingHorarios']) {
     app.component(nome, {
       props: ['plataforma', 'modo', 'centros'],
-      setup: (p) => () => Vue.h('i', `${nome}/${Object.values(p).filter(Boolean).join('/')}${p.centros ? '' : '/todos'}`),
+      setup: (p) => () => {
+        const partes = [p.plataforma, p.modo].filter(Boolean)
+        if (p.centros) partes.push(p.centros.map((c) => (typeof c === 'string' ? c : c.slug)).join())
+        return Vue.h('i', `${nome}/${partes.join('/')}${p.centros ? '' : '/todos'}`)
+      },
     })
   }
   return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
@@ -677,7 +689,11 @@ async function run() {
     t.s.marcarCentros([])
     await t.trocar('tiktok')
     await t.s.baixarExcel()
-    assert.deepEqual(pedidos(), ['plataforma=ml&modo=mensal&centros=s-Eletro%2Cs-Mala', 'plataforma=tiktok&modo=mensal&centros='])
+    assert.deepEqual(pedidos(), ['plataforma=ml&modo=mensal&centros=eletro%2Cmala', 'plataforma=tiktok&modo=mensal&centros='])
+    // Todos marcados, sem cerca: sem o parâmetro (todos, também um centro que a lista não tem), como antes.
+    t.s.marcarCentros(CENTROS)
+    await t.s.baixarExcel()
+    assert.equal(pedidos()[2], 'plataforma=tiktok&modo=mensal')
     assert.equal(t.s.baixando.value, false)
 
     // O erro vem como Blob (responseType blob): lê o JSON e mostra a frase.
@@ -702,6 +718,7 @@ async function run() {
   // ════════════════════ Mercado Livre e Amazon (07/10/2026) ════════════════════
   await plataformas()
   await layout()
+  await cercaDosCentros()
   await contas()
   await ordemDasColunas()
   assert.deepEqual(noNavegador, [], 'nada lido nem gravado no navegador')
@@ -721,7 +738,7 @@ async function layout() {
   const t = await montar({ departamento: 'celular' })
   assert.match(await botaoLayout(t), /bg-primary/, 'cheio na cor do tema')
   assert.match(textoDe(await menu(t)), /Centro de custo Filtro ligado/)
-  assert.equal(await recebe(t), 'ConferenciaResumoTabela/shopee/semanal/s-Celular')
+  assert.equal(await recebe(t), 'ConferenciaResumoTabela/shopee/semanal/celular')
   t.props.departamento = 'mala'
   await esperar()
   assert.deepEqual(marcados(t), ['Mala'])
@@ -729,10 +746,11 @@ async function layout() {
   // Aberta já no Horário (o link de uma conta, ou o F5 nela): todos, para a conta do link estar na lista.
   // Trocou o departamento, fica só o novo; clicar na aba Horário não mexe nos marcados.
   const link = await montar({ departamento: 'celular', aba: 'horario' })
-  assert.equal(await recebe(link), 'MarketingHorarios/shopee/s-Celular,s-Eletro,s-Mala')
+  assert.deepEqual(marcados(link), ['Celular', 'Eletro', 'Mala'])
+  assert.equal(await recebe(link), 'MarketingHorarios/shopee/todos', 'sem cerca e todos marcados: sem filtro')
   link.props.departamento = 'mala'
   await esperar()
-  assert.equal(await recebe(link), 'MarketingHorarios/shopee/s-Mala')
+  assert.equal(await recebe(link), 'MarketingHorarios/shopee/mala')
   link.props.aba = 'resumo'
   await esperar()
   link.props.aba = 'horario'
@@ -742,14 +760,16 @@ async function layout() {
   // Mais de um, A–Z, e o modo. O Horário recebe os mesmos centros.
   t.s.slugsMarcados.value = ['mala', 'eletro']
   t.s.modo.value = 'mensal'
-  assert.equal(await recebe(t), 'ConferenciaResumoTabela/shopee/mensal/s-Eletro,s-Mala')
+  assert.equal(await recebe(t), 'ConferenciaResumoTabela/shopee/mensal/eletro,mala')
   t.props.aba = 'horario'
-  assert.equal(await recebe(t), 'MarketingHorarios/shopee/s-Eletro,s-Mala')
+  assert.equal(await recebe(t), 'MarketingHorarios/shopee/eletro,mala')
+  // O Horário recebe os centros inteiros (casa pelo id ou pelo nome).
+  assert.deepEqual(t.s.filtroCentros.value.map((c) => [c.nome, c.segmentId]), [['Eletro', 's-Eletro'], ['Mala', 's-Mala']])
   t.s.marcarCentros(CENTROS)
   assert.doesNotMatch(await botaoLayout(t), /bg-primary/)
   assert.match(textoDe(await menu(t)), /Centro de custo Filtrar/)
   t.s.marcarCentros([])
-  assert.deepEqual(t.s.idsMarcados.value, [], 'Limpar: nenhum, e não todos')
+  assert.deepEqual(t.s.slugsDoFiltro.value, [], 'Limpar: nenhum, e não todos')
 
   // As linhas abrem uma por vez. Modo: Semanal no padrão, uma marcada só, sem Marcar todas · Limpar.
   t.props.aba = 'resumo'
@@ -770,8 +790,8 @@ async function layout() {
   // na Conferência, as colunas no Layout (na ordem da tabela, M-480) e o contador. A alça só nela.
   for (const plataforma of ['shopee', 'ml', 'amazon', 'tiktok']) {
     for (const [aba, antes, meio, fim] of [
-      ['resumo', '', ' Modo de exibição Semanal Excel', ` Atualizado em — ConferenciaResumoTabela/${plataforma}/semanal/s-Mala`],
-      ['horario', '', '', ` 1 conta MarketingHorarios/${plataforma}/s-Mala`],
+      ['resumo', '', ' Modo de exibição Semanal Excel', ` Atualizado em — ConferenciaResumoTabela/${plataforma}/semanal/mala`],
+      ['horario', '', '', ` 1 conta MarketingHorarios/${plataforma}/mala`],
       ['conferencia', ' Marcar todas · Limpar · Ordem original Conta', ' Conferência Perfil Observação', ' 0 contas · 0 na conferência Conta Centro de custo'],
     ]) {
       const x = await montar({ plataforma, lista: [], departamento: 'mala' })
@@ -792,11 +812,14 @@ async function layout() {
   const novo = await montar({ departamento: 'brinquedos', centros: [centro('Brinquedos'), ...CENTROS] })
   assert.deepEqual(marcados(novo), ['Brinquedos'])
 
-  // Sem /api/segments, a Tabela de Preços passa a lista fixa, sem os ids: nada filtrado, nem o que filtrar.
+  // Sem /api/segments, a Tabela de Preços passa a lista fixa, sem os ids. M-1001: filtra assim mesmo, pelo slug
+  // (antes ficava sem filtro e sem o "Filtrar": quem só vê o Eletro via todos os centros).
   const semIds = await montar({ departamento: 'celular', centros: CENTROS.map((c) => ({ ...c, segmentId: '' })) })
+  assert.equal(await recebe(semIds), 'ConferenciaResumoTabela/shopee/semanal/celular')
+  assert.equal(textoDe(await menu(semIds)), 'Centro de custo Filtro ligado Modo de exibição Semanal')
+  assert.match(await botaoLayout(semIds), /bg-primary/)
+  semIds.s.marcarCentros(CENTROS)
   assert.equal(await recebe(semIds), 'ConferenciaResumoTabela/shopee/semanal/todos')
-  assert.equal(textoDe(await menu(semIds)), 'Centro de custo Modo de exibição Semanal')
-  assert.doesNotMatch(await botaoLayout(semIds), /bg-primary/)
 
   // A escolha é da pessoa até trocar o departamento: mudar de plataforma e de aba não mexe nela.
   novo.s.marcarCentros(CENTROS)
@@ -804,6 +827,98 @@ async function layout() {
   await novo.trocar('ml')
   await esperar()
   assert.deepEqual(marcados(novo), ['Celular', 'Eletro', 'Mala'])
+}
+
+// M-1001 (Prévia 179): quem tem a cerca dos centros de custo (o /me, `centros_departamentos`) recebe da
+// Tabela de Preços só os centros dela: o Layout vem com todos eles marcados, sem "Filtro ligado", e o Resumo, o
+// Excel, o Horário e a Conferência ficam sempre com eles (pelo slug, sem precisar do /api/segments).
+async function cercaDosCentros() {
+  const marcados = (t) => t.s.centrosMarcados.value.map((c) => c.nome)
+  const menu = async (t) => /data-menu-layout>([\s\S]*?)<\/dialog>/.exec(await desenhar(t, { menus: true }))[1]
+  const botaoLayout = async (t) => /<button[^>]*data-acao="layout"[^>]*>/.exec(await desenhar(t))[0]
+  const recebe = async (t) => /<i>((?:Conf|Mark)[^<]*)<\/i>/.exec(await desenhar(t))[1]
+  const semId = (...nomes) => nomes.map((n) => ({ ...centro(n), segmentId: '' }))
+  const arquivo = (opts) => {
+    opts.onResponse({ response: { headers: { get: () => null } } })
+    return Promise.resolve(new Blob(['x']))
+  }
+
+  // O usuário "teste": só o Eletro, sem a permissão Segmentos (a lista fixa, sem o id).
+  const t = await montar({ departamento: 'eletro', centros: semId('Eletro'), cerca: ['eletro'], arquivo })
+  assert.equal(t.s.comCerca.value, true)
+  assert.deepEqual(marcados(t), ['Eletro'])
+  assert.equal(await recebe(t), 'ConferenciaResumoTabela/shopee/semanal/eletro', 'manda o dele mesmo com todos marcados')
+  assert.doesNotMatch(await botaoLayout(t), /bg-primary/, 'todos os dela marcados: não é "Filtro ligado"')
+  t.s.abrirLinha('centros')
+  const html = await menu(t)
+  assert.match(textoDe(html), /^Centro de custo Filtrar Marcar todas · Limpar Eletro Modo de exibição Semanal$/)
+  assert.equal((html.match(/<input[^>]* checked/g) || []).length, 1)
+  // O Excel e o Horário com o mesmo centro.
+  await t.s.baixarExcel()
+  assert.deepEqual(t.calls.filter((c) => c.url.includes('/resumo.xlsx')).map((c) => c.url.split('?')[1]),
+    ['plataforma=shopee&modo=semanal&centros=eletro'])
+  t.props.aba = 'horario'
+  await esperar()
+  assert.equal(await recebe(t), 'MarketingHorarios/shopee/eletro')
+  // Limpar: nenhum, e o Layout liga.
+  t.s.marcarCentros([])
+  assert.equal(await recebe(t), 'MarketingHorarios/shopee/')
+  assert.match(await botaoLayout(t), /bg-primary/)
+
+  // Conferência: só as contas do Eletro, mesmo com todos os dela marcados (o servidor já manda só elas).
+  const conta = (nome, centros) => ({
+    id: `id-${nome}`, plataforma: 'shopee', nome, ativo: true, centros_custo: centros, adspower_user_id: null,
+    observacao_coleta: null, store_info_id: null,
+  })
+  const lista = [conta('Vita', ['Celular', 'Eletro']), conta('Kia', ['Celular']), conta('Inova', ['Mala']), conta('Nova', ['Eletro'])]
+  const c = await montar({ aba: 'conferencia', lista: [], contas: { shopee: lista }, departamento: 'eletro', centros: semId('Eletro'), cerca: ['eletro'] })
+  await esperar()
+  assert.deepEqual(c.s.contasVisiveis.value.map((x) => x.nome), ['Nova', 'Vita'])
+  assert.match(textoDe(await desenhar(c)), /2 contas · 2 na conferência/)
+
+  // Dois centros (Celular e Eletro), aberta no Eletro: os dois marcados, sem "Filtro ligado"; trocar o departamento
+  // não desmarca o outro. O Geral vem do servidor (a tabela mostra com 2 ou mais).
+  const dois = await montar({ departamento: 'eletro', centros: CENTROS.slice(0, 2), cerca: ['celular', 'eletro'] })
+  assert.deepEqual(marcados(dois), ['Celular', 'Eletro'])
+  assert.equal(await recebe(dois), 'ConferenciaResumoTabela/shopee/semanal/celular,eletro')
+  assert.doesNotMatch(await botaoLayout(dois), /bg-primary/)
+  dois.props.departamento = 'celular'
+  await esperar()
+  assert.deepEqual(marcados(dois), ['Celular', 'Eletro'])
+  dois.s.slugsMarcados.value = ['celular']
+  assert.equal(await recebe(dois), 'ConferenciaResumoTabela/shopee/semanal/celular')
+  assert.match(await botaoLayout(dois), /bg-primary/)
+
+  // O administrador: como antes (M-427), só o departamento aberto, com o "Filtro ligado".
+  const adm = await montar({ departamento: 'eletro', cerca: null })
+  assert.deepEqual([adm.s.comCerca.value, marcados(adm)], [false, ['Eletro']])
+  assert.equal(await recebe(adm), 'ConferenciaResumoTabela/shopee/semanal/eletro')
+  assert.match(await botaoLayout(adm), /bg-primary/)
+
+  // Quem não é administrador e tem todos os centros (sem cerca), com ou sem a permissão Segmentos (com ou sem
+  // o id): abre com todos marcados, sem "Filtro ligado" e sem filtro (todos, o Geral), como vê hoje
+  // (decisão da coordenadora, 17/12). O filtro funciona pelo slug.
+  for (const centros of [CENTROS, semId('Celular', 'Eletro', 'Mala')]) {
+    const todos = await montar({ departamento: 'eletro', centros, cerca: null, admin: false, arquivo })
+    assert.deepEqual([todos.s.comCerca.value, marcados(todos)], [false, ['Celular', 'Eletro', 'Mala']])
+    assert.equal(await recebe(todos), 'ConferenciaResumoTabela/shopee/semanal/todos')
+    assert.doesNotMatch(await botaoLayout(todos), /bg-primary/)
+    todos.s.abrirLinha('centros')
+    assert.match(textoDe(await menu(todos)), /^Centro de custo Filtrar Marcar todas · Limpar Celular Eletro Mala /)
+    await todos.s.baixarExcel()
+    assert.deepEqual(todos.calls.filter((c) => c.url.includes('/resumo.xlsx')).map((c) => c.url.split('?')[1]),
+      ['plataforma=shopee&modo=semanal'])
+    // Trocar o departamento não desmarca os outros.
+    todos.props.departamento = 'mala'
+    await esperar()
+    assert.deepEqual(marcados(todos), ['Celular', 'Eletro', 'Mala'])
+    todos.s.slugsMarcados.value = ['mala']
+    assert.equal(await recebe(todos), 'ConferenciaResumoTabela/shopee/semanal/mala')
+    assert.match(await botaoLayout(todos), /bg-primary/)
+    todos.props.aba = 'horario'
+    await esperar()
+    assert.equal(await recebe(todos), 'MarketingHorarios/shopee/mala')
+  }
 }
 
 async function plataformas() {
