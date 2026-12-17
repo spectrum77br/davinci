@@ -492,11 +492,16 @@ test('Melhor Envio in the Envio panel: a reading that fails says so with "Tentar
  assert.doesNotMatch(x.painel().textContent,/Melhor Envio/);
 });
 
-test('Melhor Envio in the Envio panel, in the Pedidos of consulta: the "Envios Melhor Envio" line of the groups opens the Envio column and its panel (also without the Controle de Estoque); without the line it is as before; "ver" only reads (no buttons, fields locked); "editar" quotes and authorizes but does not buy without "comprar"; Cancelar only with "excluir"; the access fence lets out each route by METHOD',async()=>{
+test('Melhor Envio in the Envio panel, in the Pedidos of consulta: the "Envios Melhor Envio" line of the groups opens the panel of the Envio column (also without the Controle de Estoque); without the line the column is text only (17/12: the column follows only the box of the group); "ver" only reads (no buttons, fields locked); "editar" quotes and authorizes but does not buy without "comprar"; Cancelar only with "excluir"; the access fence lets out each route by METHOD',async()=>{
  const saida=(e,url,method='GET')=>e.w.fetch(url,{method,headers:{'Content-Type':'application/json'},body:method==='GET'?undefined:'{}'}).then(()=>'saiu',()=>'barrada');
- // Sem a linha e sem o Controle de Estoque: nem a coluna. Com o Controle de Estoque: a coluna só de texto, sem painel.
+ // Sem a linha: a coluna só de texto, sem painel, com ou sem o Controle de Estoque. 17/12/2026 (Eduardo: "se marcar que e
+ // para ver e para ver", "não pode ter uma trava"): antes, sem a linha e sem o Controle de Estoque, nem a coluna; agora a
+ // coluna Envio só depende da caixinha do grupo (a linha do Melhor Envio segue decidindo só o painel).
  const sem=await setup({me:SO_PEDIDOS});await sem.entrar();
- assert.equal(sem.w.__pme.pessoa().melhorEnvio,false);assert.ok(sem.linha('312500'));assert.equal(sem.celula('312500'),null);
+ assert.equal(sem.w.__pme.pessoa().melhorEnvio,false);assert.ok(sem.linha('312500'));
+ assert.equal(sem.celula('312500').textContent,'Envio próprio');assert.equal(sem.celula('312500').querySelector('button'),null);
+ sem.w.__pme.abrirPainel('envio','amazon|loja-kia|701-0952121-6741844');await settle();assert.equal(sem.painel(),null);
+ assert.deepEqual(sem.meCalls(),[]);
  assert.equal(await saida(sem,`${ROTA}/312500`),'barrada');
  const est=await setup({me:{...SO_PEDIDOS,id:'u-es',permissions:{erp_pedidos:{view:true},controle_estoque:{view:true}}}});await est.entrar();
  assert.equal(est.celula('312500').textContent,'Envio próprio');assert.equal(est.celula('312500').querySelector('button'),null);

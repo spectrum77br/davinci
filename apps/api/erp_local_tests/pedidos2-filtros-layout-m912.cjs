@@ -197,7 +197,8 @@ test('M-912: the two together with the other filters go to the list and to the E
 // apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): quem só consulta filtra o Total e a
 // Previsão de entrega como o administrador, pela rota do DaVinci (que filtra na cerca da pessoa e tira o filtro da
 // coluna que o grupo fecha: test_pedidos_consulta.py); a coluna que o grupo fecha não tem linha nem Filtrar.
-const FILTRA_NA_CONSULTA=['plataforma','total','produtos_categoria','previsao_entrega','logistica','tag_envio'];
+// 17/12/2026 (a mesma regra): + o Status na plataforma (os casos são postos pelo servidor: o teste dele, abaixo).
+const FILTRA_NA_CONSULTA=['plataforma','total','produtos_categoria','status','previsao_entrega','logistica','tag_envio'];
 test('17/12 consulta: who only consults filters Total and Previsão de entrega like the admin — the same body goes to the DaVinci route (never the ERP one), the note counts the filtered list, Limpar gives back the list of before; a column the group closes has no row and sends nothing',async()=>{
  const e=await setup({me:EU,quantos:b=>b.total?33:undefined}),{d}=e,corpo=e.corpo();
  const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);
@@ -420,13 +421,52 @@ test('M-913: what is saved with the box shut and the filter off also counts — 
  assert.equal(e.calls(NUMEROS).length,y+1);assert.deepEqual(e.corpo().sim_nao.devolucao.numeros,['310854']);assert.ok(y>=x);
 });
 
-test('M-913: who only consults has no Filtrar in the five columns, reads none of the whole-list numbers and sends nothing of them',async()=>{
+test('M-913: who only consults has no Filtrar in the four whole-list columns of DaVinci (Vídeo envio, Vídeo devolução, Devolução and Reembolso), reads none of the whole-list numbers and sends nothing of them',async()=>{
  const e=await setup({me:EU,reembolso:REEMBOLSOS});
  const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);
- assert.deepEqual(filtros,FILTRA_NA_CONSULTA); // 16/12/2026: + o Monitorar; 17/12/2026: + o Total e a Previsão de entrega
+ // 16/12/2026: + o Monitorar; 17/12/2026: + o Total, a Previsão de entrega e o Status (o teste dele, abaixo).
+ assert.deepEqual(filtros,FILTRA_NA_CONSULTA);
  for(const k of ['video_envio','video_devolucao','devolucao','reembolso'])assert.ok(e.layout().querySelector(`[data-pv-layout-row="${k}"]`),k);
  assert.equal(e.calls(NUMEROS).length+e.todos().length+e.calls(URGENTES).length,0);
  const b=e.corpo();assert.equal('sim_nao' in b||'status_plataforma' in b,false);
+});
+
+// 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e mesmo assim nao
+// apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): o Filtrar do Status na plataforma também para
+// quem só consulta, com a coluna aberta no grupo (com ou sem o Controle de Estoque). A tela não lê os casos da Logística
+// (são todos os pedidos, fora da cerca dela): manda `casos` vazio e só os textos desmarcados; o servidor do DaVinci põe os
+// casos e o ERP conta e filtra na cerca dela (test_pedidos_consulta.py). As opções são as da contagem da lista.
+const CONTAGENS_COM_STATUS={previsao:{vencida:0,hoje:2,amanha:2,depois:142,sem:1},status:{Enviado:3,'Pago | Pendente | Programado':2,sem:1}};
+test('17/12 consulta: the Status na plataforma Filtrar for who only consults — never reads the Logística cases (no urgentes call), sends empty `casos` and the unticked texts to the DaVinci route, the options and counts come from the list; the list never waits; a group that closes Status has no row and sends nothing',async()=>{
+ const e=await setup({me:EU,contagens:CONTAGENS_COM_STATUS}),corpo=e.corpo();
+ assert.equal('status_plataforma' in corpo,false,'com a caixa fechada e nada desmarcado, nada vai');
+ const n=e.listas().length;
+ await e.abrir('status');
+ assert.equal(e.calls(URGENTES).length,0,'nenhuma leitura dos casos');
+ assert.equal(e.listas().length,n+1,'abrir pede a contagem à lista');
+ assert.deepEqual(e.corpo(),{...corpo,status_plataforma:{casos:{},fora:[]}});
+ assert.deepEqual(e.opcoes('status'),[['Enviado','Enviado (3)',true],['Pago | Pendente | Programado','Pago | Pendente | Programado (2)',true],['sem','Sem status (1)',true]]);
+ assert.equal(e.notaDe('status'),'');assert.equal(e.botao(),false);
+ await e.marca('status','Enviado',false);
+ assert.deepEqual(e.corpo().status_plataforma,{casos:{},fora:['Enviado']});
+ assert.equal(e.link('status').textContent,'Filtro ligado');assert.equal(e.botao(),true);
+ // O Atualizar com o filtro ligado: a lista vem de novo na hora, sem esperar leitura nenhuma.
+ const m=e.listas().length;await e.atualizar();
+ assert.equal(e.listas().length,m+1);assert.equal(e.esmaecida(),false);assert.equal(e.erro(),'');
+ assert.deepEqual(e.corpo().status_plataforma,{casos:{},fora:['Enviado']});
+ assert.equal(e.calls(URGENTES).length+e.comStatus().length,0);
+ await e.abrir('status');await e.todas('status');assert.deepEqual(e.corpo().status_plataforma,{casos:{},fora:[]});assert.equal(e.botao(),false);
+ // Fechada a caixa e nada desmarcado: a lista de antes.
+ e.link('status').click();await settle();await e.atualizar();assert.deepEqual(e.corpo(),corpo);
+ // Sem a contagem ainda (a lista não chegou ou não a trouxe): "Carregando…", nunca "Não foi possível ler agora.".
+ const sem=await setup({me:EU});await sem.abrir('status');assert.equal(sem.notaDe('status'),'Carregando…');
+ // Sem o Controle de Estoque: o mesmo Filtrar (só a coluna do grupo decide).
+ const semEstoque=await setup({me:{...EU,permissions:{erp_pedidos:{view:true}}},contagens:CONTAGENS_COM_STATUS});
+ assert.ok(semEstoque.link('status'));
+ // O grupo que fecha o Status: sem a linha, sem o Filtrar e nada dele no corpo.
+ const fechada=await setup({me:{...EU,colunas:{pedidos:{ocultas:['status'],sem_layout:false}}},contagens:CONTAGENS_COM_STATUS});
+ assert.equal(fechada.layout().querySelector('[data-pv-layout-row="status"]'),null);
+ assert.equal('status_plataforma' in fechada.corpo(),false);
 });
 
 // 16/12/2026 (Eduardo, na tela do Churchill: "fica nessa", o Filtrar do Monitorar parado em "Carregando…"): o ramo da

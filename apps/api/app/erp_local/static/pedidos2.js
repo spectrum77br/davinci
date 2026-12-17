@@ -59,7 +59,10 @@ const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','stat
 // pode ter uma trava"): e o Total e a Previsão de entrega, que só pedem a resposta da lista (o valor digitado e
 // `contagens.previsao`). O servidor filtra dentro da cerca da pessoa e tira o filtro (e a contagem) da coluna que o grupo
 // dela fecha (services/pedidos_consulta.FILTROS_DAS_COLUNAS).
-const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','logistica','total','previsao_entrega']);
+// 17/12/2026 (a mesma regra): e o Status na plataforma (M-913). A tela não lê os casos da Logística (são todos os
+// pedidos): manda só os textos desmarcados (`fora`) e o servidor do DaVinci põe os casos (pedidos_consulta.lista); o ERP
+// conta e filtra dentro da cerca da pessoa. As opções são as da contagem da lista (`contagens.status`).
+const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','logistica','total','previsao_entrega','status']);
 // M-959 (16/12/2026): quem tem só a subaba Devolução (a linha Devoluções dos grupos, sem o Pedidos) também está na
 // consulta, e vê só ela: nem a lista nem outra subaba (pvSoDevolucao).
 const pvConsulta=()=>erpNivel==='movimentacao'&&(erpPessoa?.pedidos===true||erpPessoa?.devolucao===true);
@@ -77,10 +80,14 @@ const pvImprime=()=>!pvConsulta()||erpPessoa?.imprime===true;
 // deps.erp.require_pedidos_do_estoque). Quem tem só o erp_pedidos dos grupos segue como em 09/12. 14/12/2026: o Envio
 // também para quem tem a linha Envios Melhor Envio dos grupos (a etiqueta se faz no painel que abre nele).
 // 16/12/2026: a Localização é a mesma leitura do Status (POST /api/pedidos-venda/logistica), com a mesma regra.
-const PV_DO_ESTOQUE=new Set(['imprimir','status','localizacao','envio','chamado']);
+// 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e mesmo assim nao
+// apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): Status na plataforma, Localização e Envio
+// saíram daqui. Quem decide é só a caixinha do grupo (pvDoGrupo().ocultas), como no servidor (POST
+// /api/pedidos-venda/logistica, deps.erp.require_pedidos_ler). Ficam o Imprimir (a ação de imprimir) e o Chamado.
+const PV_DO_ESTOQUE=new Set(['imprimir','chamado']);
 // 14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também"): a coluna Reembolso (a soma e a
 // janela "Reembolsos do pedido") também na consulta, só para quem tem a subaba Reembolsos (erpPessoa.reembolsos).
-const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime()||key==='envio'&&erpPessoa?.melhorEnvio===true)&&(key!=='reembolso'||erpPessoa?.reembolsos===true)&&(key!=='nota'||erpPessoa?.notas===true);
+const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime())&&(key!=='reembolso'||erpPessoa?.reembolsos===true)&&(key!=='nota'||erpPessoa?.notas===true);
 // 02/12/2026: o Pedidos ganhou duas vistas, "Todos os pedidos" (a lista) e "Pedidos Flex" (flex-pedidos.js).
 // 03/12/2026 (pedido do dono: "tiraremos pedidos flex dali"): a aba SAIU da tela. O que importa do Flex abre
 // no painel do Envio (pedidos2-paineis.js) e no filtro Situação (pvFlexOpcoes). A vista continua no código,
@@ -456,7 +463,7 @@ function pvOptions(key){
  }
  // Logística: na ordem em que o DaVinci manda (o mais grave primeiro), com quantos pedidos há em cada.
  if(key==='logistica')return pvUrg.grupos.map(g=>[g.chave,`${g.nome} (${qty(g.pedidos)})`,g.dica]);
- // Envio: por enquanto só o Flex (os pedidos Flex que o DaVinci conhece, com quantos são).
+ // Envio: os modos que o DaVinci manda (Flex só para quem vê o Flex; na consulta, só os pedidos da cerca).
  if(key==='envio')return pvUrg.envio?pvUrg.envio.opcoes.map(o=>[o.chave,o.nome,o.dica]):[];
  return [];
 }
@@ -868,7 +875,8 @@ function pvTodosFalta(){
   if(pvTodos[tipo].state==='erro')return {key:`todos|${tipo}`,error:erro};
   if(pvTodos[tipo].state!=='ok')espera=true;
  }
- if(pvLayoutOn('status')){
+ // 17/12/2026: quem só consulta não lê os casos (o servidor do DaVinci os põe): a lista não espera nada.
+ if(pvLayoutOn('status')&&!pvConsulta()){
   pvUrgEnsure();
   if(pvUrg.lendo)espera=true;else if(!pvUrg.status)return {key:'status',error:PV_STATUS_ERRO};
  }
@@ -877,7 +885,7 @@ function pvTodosFalta(){
 // O Excel da lista filtrada: espera as leituras e devolve a frase da que falhou ('' = todas em dia).
 async function pvTodosProntos(){
  for(const [tipo,{colunas,erro}] of Object.entries(PV_TODOS))if(colunas.some(pvLayoutOn)&&!await pvTodosEnsure(tipo))return erro;
- if(pvLayoutOn('status')){pvUrgEnsure();while(pvUrg.lendo)await pvUrg.promise;if(!pvUrg.status)return PV_STATUS_ERRO;}
+ if(pvLayoutOn('status')&&!pvConsulta()){pvUrgEnsure();while(pvUrg.lendo)await pvUrg.promise;if(!pvUrg.status)return PV_STATUS_ERRO;}
  return '';
 }
 // No corpo da lista (o contrato da Prévia 163): o filtro ligado e, com a caixa aberta e nada desmarcado, só o pedido da
@@ -890,7 +898,8 @@ function pvTodosNoCorpo(b,contar){
   if(entra(key)&&(numeros||pvQuer(key)))simNao[key]={numeros:numeros||[],quer:pvQuer(key)};
  }
  if(Object.keys(simNao).length)b.sim_nao=simNao;
- if(entra('status')&&(pvUrg.status||pvOff.status.size))b.status_plataforma={casos:pvUrg.status||{},fora:[...pvOff.status].sort()};
+ // 17/12/2026: quem só consulta manda os casos vazios (o servidor do DaVinci põe os dele: pedidos_consulta.lista).
+ if(entra('status')&&(pvConsulta()||pvUrg.status||pvOff.status.size))b.status_plataforma={casos:pvConsulta()?{}:pvUrg.status||{},fora:[...pvOff.status].sort()};
 }
 // O mesmo corpo sem o que só conta: fechar a caixa não lê a lista de novo (os pedidos são os mesmos).
 function pvSemContar(body){
@@ -901,7 +910,7 @@ function pvSemContar(body){
 }
 // A nota da caixa enquanto a contagem não chega.
 function pvTodosNota(key){
- const erro=key==='status'?!pvUrg.lendo&&pvUrg.comStatus&&!pvUrg.status:pvTodos[pvTodosDe(key)].state==='erro';
+ const erro=key==='status'?!pvConsulta()&&!pvUrg.lendo&&pvUrg.comStatus&&!pvUrg.status:pvTodos[pvTodosDe(key)].state==='erro';
  if(erro)return 'Não foi possível ler agora.';
  const n=key==='status'?storeSales?.contagens?.status:storeSales?.contagens?.sim_nao?.[key];
  return n?'':pvLoad.error?'Não foi possível ler agora.':'Carregando…';
@@ -946,7 +955,8 @@ const pvStatusDe=d=>d.status&&typeof d.status==='object'&&!Array.isArray(d.statu
 const PV_ENVIO_FLEX_DICA='Pedidos que a plataforma mandou pelo Flex (Mercado Livre e Shopee Entrega Direta).';
 const PV_ENVIO_NOTA='Vale junto com a Situação e os outros filtros.';
 function pvUrgEnsure({force=false}={}){
- const comStatus=pvFiltroUsado('status');
+ // 17/12/2026: quem só consulta nunca pede os casos do Status (o servidor não os manda a ela: pvTodosNoCorpo).
+ const comStatus=!pvConsulta()&&pvFiltroUsado('status');
  // 16/12/2026: quem só consulta não tem o estado do ERP (stateAt fica vazio): a coluna Monitorar relê a cada minuto,
  // como a lista dela.
  const marca=pvConsulta()?`consulta:${Math.floor(Date.now()/60000)}`:stateAt;
@@ -1236,8 +1246,9 @@ let pvMenu='',pvContaBusca='',pvLayoutOpen=new Set(),pvExcelBusy=false;
 const pvBox=(attr,key,v,t,checked,dica='')=>`<label${dica?pvTip(dica):''}><input type="checkbox" ${attr}="${key}" value="${esc(v)}" ${checked?'checked':''}>${esc(t)}</label>`;
 function pvContaOptions(){const q=pvNorm(pvContaBusca.trim()),all=pvOptions('conta');return q?all.filter(([,nome])=>pvNorm(nome).includes(q)):all;}
 function pvFilterMenu(key){
- // Envio: só para quem recebe os pedidos Flex do DaVinci.
- if(key==='envio'&&!pvUrg.envio&&!pvEnvio.size)return '';
+ // Envio: só para quem recebe os pedidos Flex do DaVinci. 17/12/2026: quem só consulta (a coluna Envio aberta no grupo:
+ // pvBar) tem o botão sempre; os modos são lidos quando o menu abre (storeSalesPage) e chegam na cerca dela.
+ if(key==='envio'&&!pvConsulta()&&!pvUrg.envio&&!pvEnvio.size)return '';
  // Situação sem efeito enquanto a Logística está marcada: sem o destaque e sem a contagem.
  // Com um grupo do Flex marcado (03/12/2026) quem filtra é ele: o botão diz "Situação (Flex N)".
  const doFlex=key==='situacao'&&pvFlexGrupos.size>0;
@@ -1251,7 +1262,7 @@ function pvFilterMenu(key){
   if(!body)body=`<p class="catalog-bar-note">${pvContaBusca.trim()?'Nenhuma conta encontrada.':'Nenhuma conta.'}</p>`;
  }else if(open&&key==='envio'){
   body=pvOptions(key).map(([v,t,dica])=>`<label title="${esc(dica)}"><input type="checkbox" data-pv-option="envio" value="${esc(v)}" ${checked.has(v)?'checked':''}>${esc(t)}</label>`).join('');
-  if(!body)body='<p class="catalog-bar-note">Não foi possível ler agora.</p>';
+  if(!body)body=`<p class="catalog-bar-note">${pvUrg.state==='erro'||pvUrg.state==='ok'?'Não foi possível ler agora.':'Carregando…'}</p>`;
   nota=`<p class="catalog-bar-note pv-log-nota">${PV_ENVIO_NOTA}</p>`;
  }else if(open){
   body=pvOptions(key).map(([v,t])=>pvBox('data-pv-option',key,v,t,checked.has(v))).join('');
@@ -1368,11 +1379,14 @@ function pvCount(){
  return `${plural(Number(storeSales.total||0),'pedido','pedidos')} · ${plural(n,'selecionado','selecionados')}${n?'<button type="button" data-pv-picks-clear aria-label="Limpar seleção" title="Limpar seleção">×</button>':''}`;
 }
 function pvBar(){
- // Quem só consulta: sem o Envio (vem da Logística), sem o Excel e, com uma equipe só, sem o filtro Equipes.
+ // Quem só consulta: sem o Excel e, com uma equipe só, sem o filtro Equipes.
+ // 17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): o Envio também para quem só
+ // consulta, com a coluna Envio aberta no grupo dela (pvColunaAberta; para o administrador, sempre). Os pedidos de cada
+ // modo vêm do DaVinci já na cerca dela (pedido_logistica._para_a_consulta).
  // M-817 (12/12/2026): depois de Situação/Envio e antes de Data, os filtros rápidos Corte (pedidos2-corte.js) e Etiqueta,
  // cada um só para quem tem a coluna aberta (no lugar dos botões "Liberados"/"Em previsão" de 11/12, que saíram).
  const consulta=pvConsulta();
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${(consulta?['plataforma','conta',...pvOpcoes.equipes.length>1?['equipe']:[],'situacao']:['plataforma','conta','equipe','situacao','envio']).map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}${pvReembolsoNaBarra()?'<button type="button" class="catalog-bar-button" data-pv-reembolso-incluir title="Incluir um reembolso pelo número do pedido">+ Reembolso</button>':''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${['plataforma','conta',...!consulta||pvOpcoes.equipes.length>1?['equipe']:[],'situacao',...pvColunaAberta('envio')?['envio']:[]].map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}${pvReembolsoNaBarra()?'<button type="button" class="catalog-bar-button" data-pv-reembolso-incluir title="Incluir um reembolso pelo número do pedido">+ Reembolso</button>':''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -1618,8 +1632,9 @@ function storeSalesPage(){
   // Monitorar, a Localização nem a Nota que a consulta ganhou de manhã. O Monitorar é lido com a coluna à vista, com
   // o Filtrar dele aberto no Layout ou com um grupo marcado (a lista espera por ele: loadStoreSales).
   if(pvShown('status')||pvShown('envio')||pvShown('localizacao'))pvStatusEnsure();
-  // 17/12/2026: também com o Filtrar aberto no menu Filtros (sem Layout: pvCaixaAberta).
-  if(pvShown('logistica')||pvCaixaAberta('logistica')||pvLogistica.size)pvUrgEnsure();
+  // 17/12/2026: também com o Filtrar aberto no menu Filtros (sem Layout: pvCaixaAberta) e com o menu Envio da barra
+  // aberto ou algum modo marcado (a lista espera por ele, como pelo Monitorar).
+  if(pvShown('logistica')||pvCaixaAberta('logistica')||pvLogistica.size||pvMenu==='envio'||pvEnvio.size)pvUrgEnsure();
   if(pvShown('nota'))pvNfEnsure(); // M-808: só abre com a caixinha Notas fiscais (pvColunaAberta)
   if(pvShown('chamado'))pvChamadosConsultaEnsure();
   if(pvShown('reembolso'))pvReembolsoEnsure();
@@ -1643,8 +1658,8 @@ function storeSalesPage(){
  if(pvShown('reembolso'))pvReembolsoEnsure();
  if(pvShown('nota'))pvNfEnsure(); // M-808
  // Os casos do Flex só são lidos quando o menu Situação abre (ou com um grupo do Flex marcado, em loadStoreSales).
- // Na consulta, o Monitorar só é lido com a coluna à vista (o servidor passa os pedidos pela cerca da pessoa).
- if(!pvConsulta()||pvShown('logistica'))pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();
+ // Quem só consulta não chega aqui (o ramo dela, acima, lê o Monitorar e o Envio só quando a tela precisa).
+ pvUrgEnsure();pvFlexAcesso();if(pvMenu==='situacao')pvFlexEnsure();
  const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
  return `<section class="native-list pv-list${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}">${pvOwnTab()?salesTabs():''}${pvSubabas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
 }

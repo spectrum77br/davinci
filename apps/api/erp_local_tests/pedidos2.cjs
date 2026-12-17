@@ -2714,8 +2714,9 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.deepEqual(e.consultas().map(c=>[c.method,c.body,c.credentials]),[['POST',{situacoes:[6],offset:0,limit:50},'same-origin']]);
  assert.equal(e.consultas()[0].headers['X-ERP-Local'],undefined);
  assert.deepEqual(e.calls(EXP_ROTA).map(c=>c.body),[{numeros:['303455','310854','311214','311299']}]);
- // A barra: sem Envio e sem Excel; a contagem de sempre.
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
+ // A barra: sem Excel; a contagem de sempre. 17/12/2026: com o Envio (a coluna Envio aberta no grupo; os modos só são lidos
+ // quando o menu abre: o teste do Envio de quem consulta, abaixo).
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Corte','Etiqueta','Data','Layout','Atualizar']);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Devolução']);
  // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas que não pedem o cadastro do ERP.
@@ -2729,9 +2730,10 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),semReembolso.map(c=>c[0]));
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),semReembolso.map(c=>c[1]));
- // 16/12/2026: + o Monitorar (os grupos vêm do DaVinci, na cerca da pessoa). 17/12/2026: + o Total e a Previsão de entrega.
- assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','total','produtos_categoria','previsao_entrega','logistica','tag_envio']);
- assert.deepEqual(e.n.filtra().sort(),['logistica','plataforma','previsao_entrega','produtos_categoria','tag_envio','total']);
+ // 16/12/2026: + o Monitorar (os grupos vêm do DaVinci, na cerca da pessoa). 17/12/2026: + o Total, a Previsão de entrega e
+ // o Status na plataforma (pedidos2-filtros-layout-m912.cjs).
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','total','produtos_categoria','status','previsao_entrega','logistica','tag_envio']);
+ assert.deepEqual(e.n.filtra().sort(),['logistica','plataforma','previsao_entrega','produtos_categoria','status','tag_envio','total']);
  e.columns(['etiqueta']);await settle();
  // Número, cliente e situação são só texto; a etiqueta da conta não baixa; nada de "Ler na conta".
  const numero=e.row(ML).querySelector('.pv-numero .pv-num');
@@ -2807,8 +2809,8 @@ test('09/12 consulta: the columns the person\'s groups close leave the table and
  const s=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:true}}},{guardado});
  assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Vídeo devolução','Devolução','Chamado']);
  assert.equal(s.ultima().regras,true,'16/12/2026: as três do cadastro à vista, a lista vem com as regras');
- // 17/12/2026: sem o Layout, o Filtros (os Filtrar das colunas abertas; pedidos2-filtros-layout-m912.cjs).
- assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Filtros','Atualizar']);
+ // 17/12/2026: sem o Layout, o Filtros (os Filtrar das colunas abertas; pedidos2-filtros-layout-m912.cjs) e o Envio da barra.
+ assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Corte','Etiqueta','Data','Filtros','Atualizar']);
  assert.equal(s.d.querySelector('[data-pv-menu="layout"]'),null);
  assert.equal(s.d.querySelector('th[data-ordem-th]'),null);
  assert.equal(s.w.localStorage.getItem('erp.pedidos2.colunas'),guardado['erp.pedidos2.colunas'],'a escolha guardada fica como estava');
@@ -2821,16 +2823,20 @@ test('09/12 consulta: the columns the person\'s groups close leave the table and
 test('09/12 consulta: without Controle de Estoque "ver" there is nothing to print — no box to mark, no Imprimir column, no label read; with one team only the Equipes filter leaves; an error of the route says why and "Tentar de novo" reads again',async()=>{
  const semImprimir={...EU_PEDIDOS,permissions:{erp_pedidos:{view:true}}};
  const e=await setupConsulta(semImprimir,{prepara:f=>{f.opcoes={...CONSULTA_OPCOES,equipes:['1']};}}),d=e.d;
- assert.deepEqual(e.headers(),['Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Prev. entrega','Devolução']);
+ // 17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): Status, Localização e Envio não
+ // dependem mais do Controle de Estoque: o grupo dele não fecha, então Status e Envio vêm como na lista de fábrica.
+ assert.deepEqual(e.headers(),['Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Devolução']);
  assert.ok(d.querySelector('section.pv-consulta.pv-sem-pick'));
  assert.equal(d.querySelector('[data-pv-pick],[data-pv-pick-all],col.pv-col-pick,[data-pv-imprimir],[data-pv-etiquetas]'),null);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos');
  // M-836: a Devolução (ligada por padrão) lê a data da devolução salva pela mesma rota da expedição; nada da etiqueta.
- assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,'/api/pedidos-venda/expedicao'],'sem coluna que peça a leitura da etiqueta (o Corte só é lido com o menu aberto)');
- assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
+ assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,'/api/pedidos-venda/expedicao','/api/pedidos-venda/logistica'],'sem coluna que peça a leitura da etiqueta (o Corte só é lido com o menu aberto)');
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Envio','Corte','Etiqueta','Data','Layout','Atualizar']);
  d.querySelector('[data-pv-menu="layout"]').click();
- // 16/12/2026: + Monitorar (a Localização é do Controle de Estoque "ver", como o Status).
- assert.ok(!e.linhas().includes('imprimir'));assert.ok(!e.linhas().includes('localizacao'));assert.equal(e.linhas().length,23);
+ // 16/12/2026: + Monitorar. 17/12/2026: + Status, Localização e Envio (o Imprimir e o Chamado seguem do Controle de Estoque).
+ assert.ok(!e.linhas().includes('imprimir'));assert.ok(!e.linhas().includes('chamado'));
+ for(const k of ['status','localizacao','envio'])assert.ok(e.linhas().includes(k),k);
+ assert.equal(e.linhas().length,26);
  // O número encosta na borda (não há a caixinha de 34px antes dele).
  assert.equal(e.css(d.querySelector('td.pv-numero')).left,'0px');
  // Erros da rota: o motivo e o "Tentar de novo".
@@ -2872,14 +2878,14 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
 
 // 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo", "se marcar que e para ver e para ver", "não pode
 // ter uma trava"): a trava do estoque tira o Layout (arrumar as colunas), não o Filtrar das colunas de trabalho abertas.
-test('17/12 consulta: the locked stock staff (no Layout) get the "Filtros" button with the Filtrar of their open work columns — Plataforma, Previsão de entrega and Tag de envio, never Total (the lock closes it) — no box to show a column and no handle; Previsão filters through DaVinci\'s route and lights the button',async()=>{
+test('17/12 consulta: the locked stock staff (no Layout) get the "Filtros" button with the Filtrar of their open work columns — Plataforma, Status na plataforma, Previsão de entrega and Tag de envio, never Total (the lock closes it) — no box to show a column and no handle; Previsão filters through DaVinci\'s route and lights the button; the Envio of the bar too',async()=>{
  const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao','localizacao','logistica','nota','categoria_venda','produtos_condicoes','centro_custo'],sem_layout:true}};
  const so={...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava};
  const e=await setupConsulta(so),d=e.d;
  assert.equal(d.querySelector('[data-pv-menu="layout"]'),null,'sem o botão Layout');
- assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Filtros','Atualizar']);
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Corte','Etiqueta','Data','Filtros','Atualizar']);
  const box=e.menu('filtros');
- assert.deepEqual(e.linhas(),['plataforma','previsao_entrega','tag_envio']);
+ assert.deepEqual(e.linhas(),['plataforma','status','previsao_entrega','tag_envio']);
  assert.equal(box.querySelector('input,.ordem-alca,.ordem-original,[data-pv-column],[data-pv-grupo]'),null);
  assert.equal(d.querySelector('[data-pv-layout-row="total"]'),null,'o Total a trava fecha');
  d.querySelector('[data-pv-layout-filter="previsao_entrega"]').click();await settle();
@@ -2894,6 +2900,56 @@ test('17/12 consulta: the locked stock staff (no Layout) get the "Filtros" butto
  assert.deepEqual([e.ultima().plataformas,e.ultima().previsao.grupos],[['shopee'],['vencida','hoje','amanha','depois']]);
  assert.ok(e.caminhos().every(c=>[...SO_PEDIDOS,'/api/pedidos-venda/logistica'].includes(c)),JSON.stringify(e.caminhos()));
  assert.deepEqual(e.n.barrados(),[]);
+});
+
+// 17/12/2026 (Eduardo, com o churchill de todas as colunas marcadas: "isso tem que se basear na configuração de grupo /
+// porque eu marquei todos e mesmo assim nao apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): o
+// filtro Envio da barra também para quem só consulta, com a coluna Envio aberta no grupo (com ou sem o Controle de
+// Estoque). Os modos vêm do DaVinci já na cerca da pessoa (pedido_logistica._para_a_consulta, test_pedidos_estoque_migracao).
+const URGENTES_ROTA='/api/pedidos-venda/logistica/urgentes';
+test('17/12 consulta: the Envio filter of the bar for who only consults (the Envio column open in the group, with or without Controle de Estoque) — read only when the menu opens, "Carregando…" meanwhile; a marked mode goes in the body of the DaVinci route with Situação kept; Agência is "all but the others"; with Monitorar only the orders of both; a read that fails says so; a group that closes Envio has no button and reads nothing',async()=>{
+ const e=await setupConsulta(EU_PEDIDOS,{flex:true,hold:[URGENTES_ROTA],prepara:f=>{delete f.urgentes.flex;}}),d=e.d;
+ const botao=()=>d.querySelector('[data-pv-menu="envio"]'),caixa=v=>e.option('data-pv-option','envio',v);
+ const abre=()=>{if(!d.querySelector('[data-pv-menu-box="envio"]'))botao().click();return d.querySelector('[data-pv-menu-box="envio"]');};
+ const marca=async(v,on)=>{abre();e.change(caixa(v),on);await settle();};
+ const opcoes=box=>[...box.querySelectorAll('.catalog-bar-options label')].map(l=>[l.textContent,l.querySelector('input').checked]);
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Corte','Etiqueta','Data','Layout','Atualizar']);
+ assert.match(botao().title,/Flex, Agência, Envio próprio ou Correios/);
+ assert.equal(e.calls(URGENTES_ROTA).length,0,'com o menu fechado, nada é lido');
+ // Abrir lê uma vez; até a resposta chegar, "Carregando…".
+ abre();await settle();
+ assert.equal(e.calls(URGENTES_ROTA).length,1);
+ assert.equal(d.querySelector('[data-pv-menu-box="envio"] .catalog-bar-options').textContent,'Carregando…');
+ e.f.release(URGENTES_ROTA);await settle();
+ const box=d.querySelector('[data-pv-menu-box="envio"]');
+ assert.deepEqual(opcoes(box),[['Flex',false],['Agência',false],['Envio próprio',false],['Correios',false]]);
+ assert.equal(box.querySelector('.pv-log-nota').textContent,'Vale junto com a Situação e os outros filtros.');
+ // Um modo marcado: os números dele na rota do DaVinci, com a Situação de sempre.
+ await marca('flex',true);
+ assert.deepEqual(e.ultima(),{numeros:['310854','311214'],situacoes:[6],offset:0,limit:50});
+ assert.equal(botao().textContent.trim(),'Envio (1)');assert.ok(botao().classList.contains('is-filtered'));
+ // Só a Agência: todos menos os pedidos dos outros modos.
+ await marca('flex',false);await marca('agencia',true);
+ assert.deepEqual(e.ultima(),{numeros_fora:['310854','311214','311299'],situacoes:[6],offset:0,limit:50});
+ // Com o Monitorar marcado junto (em qualquer situação, como sempre com ele): só os pedidos dele que passam no Envio.
+ await marca('agencia',false);await marca('flex',true);
+ e.change(e.filter('logistica').querySelector('[data-pv-lvalue="logistica"][value="problemas"]'),true);await settle();
+ assert.deepEqual(e.ultima(),{numeros:['310854'],offset:0,limit:50});
+ assert.equal(e.calls(URGENTES_ROTA).length,1,'a mesma leitura serve ao Envio e ao Monitorar');
+ assert.ok(!e.calls(URGENTES_ROTA).some(c=>c.params?.status==='1'),'quem consulta nunca pede o status de todos');
+ assert.deepEqual(e.n.barrados(),[]);
+ // A leitura que falha: o menu diz que não deu (e não fica em "Carregando…").
+ const falha=await setupConsulta(EU_PEDIDOS,{flex:true,prepara:f=>{f.urgentesErro=true;}});
+ falha.d.querySelector('[data-pv-menu="envio"]').click();await settle();
+ assert.equal(falha.d.querySelector('[data-pv-menu-box="envio"] .catalog-bar-options').textContent,'Não foi possível ler agora.');
+ // Sem o Controle de Estoque: o mesmo botão (só a coluna do grupo decide).
+ const semEstoque=await setupConsulta({...EU_PEDIDOS,permissions:{erp_pedidos:{view:true}}},{flex:true});
+ assert.ok(semEstoque.bar().includes('Envio'));
+ // O grupo que fecha a coluna Envio: sem o botão e sem leitura, nem com o Atualizar.
+ const fechada=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['envio'],sem_layout:false}}},{flex:true});
+ assert.equal(fechada.d.querySelector('[data-pv-menu="envio"]'),null);
+ fechada.d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.equal(fechada.calls(URGENTES_ROTA).length,0);
 });
 
 test('11/12 consulta: the stock staff with the Layout released (israel, marrocos, londres) start on the same work columns, but have the Layout button with every consulta column to add; what they save in this browser wins',async()=>{

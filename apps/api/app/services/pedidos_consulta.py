@@ -97,8 +97,16 @@ ENVIO_PERIODO_GRANDE = "Dia do envio: escolha um período de até 180 dias."
 # quem consulta filtra o Total e a Previsão de entrega como a do administrador; a coluna que os
 # grupos da pessoa fecham não filtra nem conta (dava para descobrir pelo filtro o que ela não vê).
 # Por coluna: a chave do corpo da lista que filtra por ela e a de `contagens` que conta por ela.
-FILTROS_DAS_COLUNAS = {"total": "total", "previsao_entrega": "previsao"}
-CONTAGENS_DAS_COLUNAS = {"previsao_entrega": "previsao"}
+# 17/12/2026 (a mesma regra): e o Status na plataforma (M-913), com os casos postos aqui (`lista`).
+FILTROS_DAS_COLUNAS = {
+    "total": "total",
+    "previsao_entrega": "previsao",
+    "status": "status_plataforma",
+}
+CONTAGENS_DAS_COLUNAS = {"previsao_entrega": "previsao", "status": "status"}
+# 17/12/2026: os números que o Monitorar e o Envio de quem consulta passam pela cerca, em lotes (o
+# Postgres leva um parâmetro por número).
+LOTE_DA_CERCA = 5_000
 
 
 class ErpForaError(Exception):
@@ -127,6 +135,15 @@ def _equipes(user: User) -> list[str] | None:
         if n is not None:
             numeros.add(n)
     return sorted(str(n) for n in numeros)
+
+
+def coluna_aberta(user: User, chave: str) -> bool:
+    """17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo", "se marcar que e
+    para ver e para ver", "não pode ter uma trava"): a coluna da tabela Pedidos que a pessoa vê, e
+    por isso filtra: só o que os grupos dela fecham (e a trava do operador de estoque sem Layout,
+    acesso_colunas.da_pessoa) decide. Vale para a célula (POST /api/pedidos-venda/logistica), o
+    Envio dos urgentes e o Filtrar do Status na plataforma."""
+    return chave not in acesso_colunas.ocultas(user, TABELA)
 
 
 def situacoes_da_pessoa(user: User) -> list[str] | None:
@@ -380,6 +397,18 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     for coluna, chave in FILTROS_DAS_COLUNAS.items():
         if coluna in fechadas:
             pedido.pop(chave, None)
+    # 17/12/2026 (Eduardo: "se marcar que e para ver e para ver"): o Filtrar do Status na
+    # plataforma (M-913) de quem consulta. A tela manda só os textos que a pessoa desmarcou
+    # (`fora`); os casos (o texto de cada pedido de TODA a Logística) são sempre os daqui, nunca os
+    # do navegador, e não saem do servidor: o ERP conta (`contagens.status`) e filtra só os pedidos
+    # da cerca dela (store_sales_filtros.scoped_rows antes de _chosen). Fora do formato, o ERP
+    # recusa como antes.
+    status = pedido.get("status_plataforma")
+    if isinstance(status, dict):
+        pedido["status_plataforma"] = {
+            "casos": await _status_dos_casos(session),
+            "fora": status.get("fora"),
+        }
     if da_pessoa is not None:
         pedido["cerca"] = da_pessoa
     # 16/12/2026: as regras do produto só quando a tela pede e só das colunas que os grupos da
@@ -458,6 +487,35 @@ def situacoes_sem_tag(user: User) -> list[str]:
         return []
     sit = situacoes_da_pessoa(user)
     return [s for s in SITUACOES_DA_DEVOLUCAO if sit is None or s in sit]
+
+
+async def _status_dos_casos(session: AsyncSession) -> dict[str, list[str]]:
+    """{texto do Status na plataforma: [números do sistema]} de todos os casos da Logística (a
+    conta guardada dos urgentes, routers/pedido_logistica.urgentes_guardados)."""
+    from app.routers.pedido_logistica import urgentes_guardados  # o router importa este módulo
+
+    return (await urgentes_guardados(session)).get("status") or {}
+
+
+async def numeros_na_lista(session: AsyncSession, user: User, numeros: list[str]) -> list[str]:
+    """17/12/2026: dentre os números de pedido do sistema, os que a LISTA da pessoa pode mostrar
+    (o Monitorar e o Envio de quem consulta: routers/pedido_logistica._para_a_consulta): a cerca
+    (`numeros_na_cerca`: as tags e as lojas da equipe) e as situações dela
+    (`situacoes_da_pessoa`, a do pedido MAIS NOVO com o número). Sem as situações, o armazém
+    receberia o número (e o modo de envio) de um pedido Cancelado ou Entregue que a lista dele
+    nunca mostra. Em lotes de LOTE_DA_CERCA."""
+    dentro: list[str] = []
+    for i in range(0, len(numeros), LOTE_DA_CERCA):
+        dentro += await numeros_na_cerca(session, user, numeros[i : i + LOTE_DA_CERCA])
+    situacoes = situacoes_da_pessoa(user)
+    if situacoes is None or not dentro:
+        return dentro
+    nas: set[str] = set()
+    for i in range(0, len(dentro), LOTE_DA_CERCA):
+        nas |= await _da_equipe_nas_situacoes(
+            session, dentro[i : i + LOTE_DA_CERCA], situacoes, None
+        )
+    return [n for n in dentro if n in nas]
 
 
 async def numeros_na_cerca(

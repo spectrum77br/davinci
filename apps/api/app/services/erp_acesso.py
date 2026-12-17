@@ -145,8 +145,9 @@ def ve_devolucao(user: User) -> bool:
 
 # 14/12/2026 (a etiqueta do Melhor Envio passou para o painel do Envio da tela Pedidos): quem só
 # consulta os pedidos e tem a linha "Pedidos — Envios Melhor Envio" dos grupos (qualquer caixinha
-# dela). A mesma régua em routers/melhor_envio_envios.pode e na coluna Envio da lista, que é por onde
-# a pessoa chega ao painel (deps.erp.require_pedidos_do_envio).
+# dela). A mesma régua em routers/melhor_envio_envios.pode e no painel que abre na coluna Envio da
+# lista (pedidos2-melhor-envio.js). 17/12/2026: a coluna Envio em si não depende mais desta linha:
+# vale a caixinha do grupo (o POST /api/pedidos-venda/logistica é de deps.erp.require_pedidos_ler).
 def ve_melhor_envio(user: User) -> bool:
     caixinhas = (user.permissions or {}).get("melhor_envio") or {}
     return ve_pedidos(user) and any(

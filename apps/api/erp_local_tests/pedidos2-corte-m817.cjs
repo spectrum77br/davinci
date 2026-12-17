@@ -268,7 +268,8 @@ test('M-817: the Etiqueta filter of the bar keeps what is MARKED (nothing or bot
 test('M-817 consulta: the person (and the locked warehouse tab) gets Corte and Etiqueta in the bar; /cortes is in the screen routes (not barred); the list of the person gets the numbers and the situations together',async()=>{
  const c=await setup({me:EU}),d=c.d;
  assert.equal(c.w.__corte.nivel(),'movimentacao');
- assert.deepEqual(c.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
+ // 17/12/2026 (Eduardo: "se marcar que e para ver e para ver"): o Envio da barra também na consulta (pedidos2.cjs).
+ assert.deepEqual(c.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Corte','Etiqueta','Data','Layout','Atualizar']);
  await c.abrir('corte');
  assert.equal(c.cortes().length,1);assert.equal(c.estado(),'ok');assert.deepEqual(c.barrados(),[]);
  await c.marcar(HOJE);
@@ -279,7 +280,9 @@ test('M-817 consulta: the person (and the locked warehouse tab) gets Corte and E
  // A aba travada do armazém (só Em aberto, Em digitação e Em andamento; sem Layout): Corte e Etiqueta também.
  const a=await setup({me:{...EU,permissions:{controle_estoque:{view:true,edit:true}},colunas:TRAVA}});
  const barra=a.bar();
- assert.ok(barra.indexOf('Corte')===barra.findIndex(t=>t.startsWith('Situação'))+1,JSON.stringify(barra));
+ // 17/12/2026: depois da Situação, o Envio (a coluna Envio é das de trabalho do armazém); depois dele, o Corte.
+ assert.ok(barra.indexOf('Envio')===barra.findIndex(t=>t.startsWith('Situação'))+1,JSON.stringify(barra));
+ assert.ok(barra.indexOf('Corte')===barra.indexOf('Envio')+1,JSON.stringify(barra));
  assert.equal(barra[barra.indexOf('Corte')+1],'Etiqueta');assert.equal(barra[barra.indexOf('Etiqueta')+1],'Data');
  await a.abrir('corte');assert.equal(a.estado(),'ok');assert.deepEqual(a.barrados(),[]);
  await a.marcar('atrasados');
@@ -291,14 +294,14 @@ test('M-817 consulta: the person (and the locked warehouse tab) gets Corte and E
 test('M-817: a group without the Corte column (Cadastros › Usuários grupos) does not see the Corte filter nor reads it; without the Etiqueta column, no Etiqueta filter; the admin always has both',async()=>{
  const fechada={pedidos:{ocultas:['corte','etiqueta']}};
  const c=await setup({me:{...EU,colunas:fechada}});
- assert.deepEqual(c.bar(),['Plataforma','Contas','Equipes','Situação (1)','Data','Layout','Atualizar']);
+ assert.deepEqual(c.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Data','Layout','Atualizar']);
  assert.equal(c.d.querySelector('[data-pv-menu="corte"],[data-pv-menu="etiqueta"]'),null);
  await c.voltar();c.adiantar(120000);await c.voltar();
  assert.equal(c.cortes().length,0);
  assert.equal('etiqueta' in c.ultima(),false);
  const so={pedidos:{ocultas:['corte']}};
  const s=await setup({me:{...EU,colunas:so}});
- assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Etiqueta','Data','Layout','Atualizar']);
+ assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Envio','Etiqueta','Data','Layout','Atualizar']);
 });
 
 test('M-817: the API without the route yet (404) — the menu says it could not read, Marcar todas turns nothing on, the list works as before',async()=>{

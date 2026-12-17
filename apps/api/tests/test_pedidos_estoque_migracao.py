@@ -28,7 +28,7 @@ from sqlalchemy import update
 from app.erp_local import store_sales_filtros
 from app.models import BlingOrder, Chamado, Logistica, NfEtiquetaArquivo, UserRole
 from app.routers import pedido_logistica
-from app.services import acesso_colunas, erp_acesso
+from app.services import acesso_colunas, erp_acesso, flex_config
 from app.services import pedidos_consulta as svc
 from tests.test_pedidos_consulta import (  # noqa: F401
     MALAS,
@@ -273,29 +273,48 @@ async def test_status_e_chamado_so_dos_pedidos_da_cerca(client, db, harry, make_
     # O painel e os urgentes seguem só para o Pedidos inteiro.
     assert (await client.get("/api/pedidos-venda/313501/logistica")).status_code == 403
 
-    # Sem tag: nada. E quem só tem a permissão erp_pedidos (os grupos do Marco, 09/12) segue sem
-    # Status/Envio e Chamado: as colunas novas são do pessoal do estoque (Controle "ver").
+    # Sem tag: nada. E quem só tem a permissão erp_pedidos (os grupos do Marco, 09/12) segue sem o
+    # Chamado (do pessoal do estoque, Controle "ver"). 17/12/2026 (Eduardo: "se marcar que e para
+    # ver e para ver", "não pode ter uma trava"): o Status, a Localização e o Envio vão a ele como a
+    # todo mundo que lê os pedidos, só da cerca dele (o 313502 é .sp) e só com a coluna aberta.
     jinshi = await make_user(role=UserRole.USER, permissions=ESTOQUE)
     marco = await make_user(role=UserRole.USER, permissions=VER)
     marco.stock_tags = ["pi"]
     await db.commit()
-    for quem in (jinshi, marco):
+    for quem, rotas in (
+        (jinshi, ("/api/pedidos-venda/logistica", "/api/pedidos-venda/chamados")),
+        (marco, ("/api/pedidos-venda/chamados",)),
+    ):
         auth_as(quem)
-        for rota, corpo in (
-            ("/api/pedidos-venda/logistica", {"numeros": ["313501"]}),
-            ("/api/pedidos-venda/chamados", {"pedidos": [{"numero": "313501"}]}),
-        ):
+        for rota in rotas:
+            corpo = (
+                {"numeros": ["313501"]}
+                if rota.endswith("/logistica")
+                else {"pedidos": [{"numero": "313501"}]}
+            )
             r = await client.post(rota, json=corpo)
             assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}, rota
+    auth_as(marco)
+    r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501", "313502"]})
+    assert r.status_code == 200, r.text
+    assert set(r.json()["pedidos"]) == {"313501"}
+    assert set(r.json()["pedidos"]["313501"]) == {"status", "localizacao"}
+    marco.colunas_grupo = {"pedidos": {"ocultas": ["status", "localizacao"], "sem_layout": False}}
+    await db.commit()
+    r = await client.post("/api/pedidos-venda/logistica", json={"numeros": ["313501", "313502"]})
+    assert r.status_code == 200 and r.json()["pedidos"] == {}
 
 
-async def test_quem_tem_a_linha_do_melhor_envio_recebe_so_a_coluna_envio(
+async def test_quem_tem_a_linha_do_melhor_envio_recebe_as_colunas_abertas_no_grupo(
     client, db, harry, make_user, auth_as
 ):
     """14/12/2026 (dono: "precisamos fazer tudo na aba que abre em envio proprio"): sem a subaba, a
     pessoa chega à etiqueta do Melhor Envio pela coluna Envio da lista. Quem tem a linha "Pedidos —
-    Envios Melhor Envio" dos grupos sem o Controle de Estoque passa a receber o Envio dos pedidos da
-    cerca dela, e só ele: o Status, os chamados e o painel do Status continuam fechados."""
+    Envios Melhor Envio" dos grupos sem o Controle de Estoque recebe o Envio dos pedidos da cerca
+    dela; os chamados e o painel do Status continuam fechados.
+    17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): o Status
+    e a Localização também, como para todo mundo que lê os pedidos: cada coluna só aberta no grupo,
+    com ou sem o Controle de Estoque."""
     db.add_all([*_pedido(21, "313701", ["dg090.pi"]), *_pedido(22, "313702", ["dg091.sp"])])
     await db.commit()
     for numero in ("313701", "313702"):
@@ -331,19 +350,26 @@ async def test_quem_tem_a_linha_do_melhor_envio_recebe_so_a_coluna_envio(
         auth_as(ana)
         r = await client.post("/api/pedidos-venda/logistica", json=corpo)
         assert r.status_code == 200, r.text
-        assert r.json() == {"envios": {"313701": do_admin["envios"]["313701"]}, "pedidos": {}}
+        assert r.json() == {
+            "envios": {"313701": do_admin["envios"]["313701"]},
+            "pedidos": {"313701": do_admin["pedidos"]["313701"]},
+        }
         r = await client.post(
             "/api/pedidos-venda/chamados", json={"pedidos": [{"numero": "313701"}]}
         )
         assert r.status_code == 403
         assert (await client.get("/api/pedidos-venda/313701/logistica")).status_code == 403
 
-    # A coluna que o grupo fechou continua fechada; com o Controle de Estoque, o Status também vem.
+    # A coluna que o grupo fechou continua fechada; com o Controle de Estoque, o mesmo.
     ana.colunas_grupo = {"pedidos": {"ocultas": ["envio"], "sem_layout": False}}
     await db.commit()
     auth_as(ana)
     r = await client.post("/api/pedidos-venda/logistica", json=corpo)
-    assert r.json() == {"envios": {}, "pedidos": {}}
+    assert r.json() == {"envios": {}, "pedidos": {"313701": do_admin["pedidos"]["313701"]}}
+    ana.colunas_grupo = {"pedidos": {"ocultas": ["envio", "status"], "sem_layout": False}}
+    await db.commit()
+    r = await client.post("/api/pedidos-venda/logistica", json=corpo)
+    assert r.json() == {"envios": {}, "pedidos": {"313701": {"localizacao": None}}}
     ana.colunas_grupo = None
     ana.permissions = {**ana.permissions, **ESTOQUE}
     await db.commit()
@@ -952,8 +978,9 @@ async def test_o_monitorar_vai_a_quem_consulta_so_com_os_pedidos_da_cerca(
     r = await client.get("/api/pedidos-venda/logistica/urgentes", params={"status": 1})
     assert r.status_code == 200, r.text
     corpo = r.json()
-    # Só os grupos (sem Envio, Flex nem Status, que a consulta não filtra) e só a cerca dele.
-    assert set(corpo) == {"grupos", "lido_em"}
+    # Os grupos e só a cerca dele, sem o Flex e o Status de todos (o Status de quem consulta é posto
+    # na rota da lista). 17/12/2026: e o Envio da barra (test_o_envio_vai_a_quem_consulta_…).
+    assert set(corpo) == {"grupos", "envio", "lido_em"}
     problemas = {g["chave"]: g for g in corpo["grupos"]}["problemas"]
     assert problemas["numeros"] == ["313501"] and problemas["pedidos"] == 1
     assert [g["chave"] for g in corpo["grupos"]] == [g["chave"] for g in todos["grupos"]]
@@ -972,16 +999,91 @@ async def test_o_monitorar_vai_a_quem_consulta_so_com_os_pedidos_da_cerca(
     por = {g["chave"]: g["numeros"] for g in corpo["grupos"]}
     assert por["problemas_sem_chamado"] == ["313501"]
 
-    # O grupo que fecha o Monitorar: nada.
+    # O grupo que fecha o Monitorar: nenhum grupo (o Envio, com a coluna dele aberta, continua).
     marco.colunas_grupo = {"pedidos": {"ocultas": ["logistica"], "sem_layout": False}}
     await db.commit()
     fechado = (await client.get("/api/pedidos-venda/logistica/urgentes")).json()
-    assert fechado["grupos"] == []
+    assert fechado["grupos"] == [] and "envio" in fechado
 
     # Sem o Pedidos (nem inteiro nem dos grupos): continua 403.
     auth_as(await make_user(role=UserRole.USER, permissions=ESTOQUE))
     r = await client.get("/api/pedidos-venda/logistica/urgentes")
     assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
+
+
+async def test_o_envio_vai_a_quem_consulta_so_com_os_pedidos_da_cerca_e_das_situacoes(
+    client, db, harry, make_user, auth_as, monkeypatch
+):
+    """17/12/2026 (Eduardo, com o churchill de todas as colunas marcadas: "isso tem que se basear
+    na configuração de grupo / porque eu marquei todos e mesmo assim nao apareceu", "se marcar
+    que e para ver e para ver", "não pode ter uma trava"): o filtro Envio da barra também para
+    quem só consulta, com a coluna Envio aberta no grupo. Cada modo só com os pedidos que a lista
+    dela pode mostrar (a cerca e as situações); o Flex só para quem vê o Flex, e para quem não vê
+    os pedidos Flex nem vão em `fora`."""
+    await _casos_de_problemas(client, db)  # 313501 é .pi (na cerca); 313502 é .sp (fora)
+    envio = "/api/pedidos-venda/logistica/urgentes"
+
+    async def modos(tipo, flex):
+        await db.execute(update(Logistica).values(envio_tipo=tipo, envio_flex=flex))
+        await db.commit()
+        pedido_logistica.esquecer_urgentes()
+
+    def opcoes(corpo):
+        return {o["chave"]: o.get("numeros") for o in corpo["envio"]["opcoes"]}
+
+    await modos("90006 · Correios", False)
+    todos = (await client.get(envio)).json()
+    assert opcoes(todos)["correios"] == ["313501", "313502"]
+
+    marco = await make_user(role=UserRole.USER, permissions=VER)
+    marco.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(marco)
+    corpo = (await client.get(envio)).json()
+    assert set(corpo) == {"grupos", "envio", "lido_em"}
+    assert opcoes(corpo) == {"agencia": None, "proprio": [], "correios": ["313501"]}
+    assert corpo["envio"]["fora"] == []
+
+    # Os dois pela plataforma Flex: só quem vê o Flex tem a opção, e só com o pedido da cerca.
+    await modos("90022 · Entrega Direta", True)
+    monkeypatch.setattr(flex_config, "pode_ver", lambda _user: True)
+    corpo = (await client.get(envio)).json()
+    assert opcoes(corpo)["flex"] == ["313501"] and corpo["envio"]["fora"] == []
+    monkeypatch.setattr(flex_config, "pode_ver", lambda _user: False)
+    corpo = (await client.get(envio)).json()
+    assert "flex" not in opcoes(corpo) and "flex" not in corpo
+    # Nem em `fora`: diria quais pedidos dela são Flex (a célula não diz).
+    assert corpo["envio"]["fora"] == [] and "313501" not in str(corpo["envio"])
+
+    # A coluna Envio fechada no grupo: sem a chave, e o Monitorar segue; o Monitorar fechado: sem
+    # grupos, e o Envio segue.
+    marco.colunas_grupo = {"pedidos": {"ocultas": ["envio"], "sem_layout": False}}
+    await db.commit()
+    corpo = (await client.get(envio)).json()
+    assert "envio" not in corpo and {g["chave"]: g["numeros"] for g in corpo["grupos"]}[
+        "problemas"
+    ] == ["313501"]
+    marco.colunas_grupo = {"pedidos": {"ocultas": ["logistica"], "sem_layout": False}}
+    await db.commit()
+    corpo = (await client.get(envio)).json()
+    assert corpo["grupos"] == [] and corpo["envio"]["opcoes"]
+
+    # O operador de armazém travado (Em aberto, Em digitação e Em andamento): o pedido em outra
+    # situação (Atendido, 9) não vem, nem pelo número; de volta a Em digitação (21), vem.
+    await modos("90006 · Correios", False)
+    paris = await make_user(role=UserRole.USER, permissions=ESTOQUE)
+    paris.stock_tags = ["pi"]
+    await db.commit()
+    assert erp_acesso.situacoes_do_armazem(paris) == erp_acesso.SITUACOES_DO_ARMAZEM
+    auth_as(paris)
+    for situacao, esperado in (("9", []), ("21", ["313501"])):
+        await db.execute(
+            update(BlingOrder).where(BlingOrder.numero == "313501").values(situacao=situacao)
+        )
+        await db.commit()
+        corpo = (await client.get(envio)).json()
+        assert corpo["grupos"] == []  # a trava fecha o Monitorar
+        assert opcoes(corpo)["correios"] == esperado, situacao
 
 
 async def test_a_localizacao_vem_com_o_status_fechado_e_some_fechada(

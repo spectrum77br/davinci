@@ -26,6 +26,7 @@ from app.erp_local.api import create_app
 from app.models import (
     BlingOrder,
     CentroCusto,
+    Logistica,
     NfEtiquetaArquivo,
     PricingProduct,
     ProdutoCadastro,
@@ -36,7 +37,8 @@ from app.models import (
     UserRole,
 )
 from app.models.produto_cadastro import CHAVE_CONDICAO
-from app.services import erp_acesso
+from app.routers import pedido_logistica
+from app.services import erp_acesso, logistica_rules
 from app.services import pedidos_consulta as svc
 
 ROTA = "/api/pedidos-consulta/lista"
@@ -321,7 +323,10 @@ async def test_17_12_previsao_filtra_na_cerca_e_fechada_nao_filtra_nao_conta_nem
 async def test_m909_o_sim_nao_e_o_status_seguem_para_o_erp_e_so_contam_na_cerca(
     client, erp, pessoa_de, auth_as, para_o_erp
 ):
-    """As chaves seguem como a tela mandou; os números de fora da cerca não trazem nem contam nada."""
+    """O sim_nao segue como a tela mandou; os números de fora da cerca não trazem nem contam nada.
+    17/12/2026: os casos do Status na plataforma não são os do navegador, são os do servidor (aqui,
+    nenhum caso na Logística: test_17_12_o_status_na_plataforma_…)."""
+    pedido_logistica.esquecer_urgentes()
     corpo = {
         "sim_nao": {"reembolso": {"numeros": ["311299", "310854", V2], "quer": "sim"}},
         "status_plataforma": {"casos": {"Pago": ["311299"], "Enviado": ["310854"]}, "fora": []},
@@ -329,12 +334,80 @@ async def test_m909_o_sim_nao_e_o_status_seguem_para_o_erp_e_so_contam_na_cerca(
     auth_as(await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"]))
     r = await client.post(ROTA, json=corpo)
     assert numeros(r) == [PI]
-    assert {k: para_o_erp[-1][k] for k in corpo} == corpo
+    assert para_o_erp[-1]["sim_nao"] == corpo["sim_nao"]
+    assert para_o_erp[-1]["status_plataforma"] == {"casos": {}, "fora": []}
     assert r.json()["contagens"]["sim_nao"] == {"reembolso": {"sim": 1, "nao": 0}}
-    assert r.json()["contagens"]["status"] == {"Pago": 1}
+    assert "Pago" not in r.json()["contagens"]["status"]
+    assert sum(r.json()["contagens"]["status"].values()) == 1
     r = await client.post(ROTA, json={"sim_nao": {"outra": {"numeros": [], "quer": "sim"}}})
     assert r.status_code == 422
     assert r.json()["detail"]["message"] == "Filtro inválido: sim_nao."
+
+
+TIKTOK = {
+    "return_type": "REFUND",
+    "order_status": "DELIVERED",
+    "return_status": "RETURN_OR_REFUND_REQUEST_PENDING",
+}
+
+
+async def test_17_12_o_status_na_plataforma_usa_os_casos_do_servidor_e_so_conta_na_cerca(
+    client, erp, db, pessoa_de, auth_as, para_o_erp
+):
+    """17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo", "se marcar que e
+    para ver e para ver", "não pode ter uma trava"): o Filtrar do Status na plataforma de quem
+    consulta. A tela manda só os textos desmarcados (`fora`); os casos são os do servidor (os do
+    navegador vão fora) e o ERP só conta e filtra na cerca da pessoa: o texto do pedido de fora da
+    cerca não aparece. Com a coluna fechada no grupo: nem filtro nem contagem."""
+    pedido_logistica.esquecer_urgentes()
+    amazon = {"order_status": "Shipped"}
+    db.add_all(
+        [
+            Logistica(
+                pedido_bling="311299",
+                pedido_marketplace=PI,
+                plataforma="TikTok",
+                meli_status=TIKTOK,
+            ),
+            Logistica(
+                pedido_bling="310854",
+                pedido_marketplace=MALAS,
+                plataforma="Amazon",
+                meli_status=amazon,
+            ),
+        ]
+    )
+    await db.commit()
+    do_pi = logistica_rules.assinatura_para("TikTok", TIKTOK)
+    da_mala = logistica_rules.assinatura_para("Amazon", amazon)
+    assert do_pi and da_mala and do_pi != da_mala
+    pessoa = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(pessoa)
+    inventado = {"casos": {"Inventado": ["311299", "310854"]}, "fora": []}
+    r = await client.post(ROTA, json={"status_plataforma": inventado})
+    assert numeros(r) == [PI]
+    assert para_o_erp[-1]["status_plataforma"] == {
+        "casos": {do_pi: ["311299"], da_mala: ["310854"]},
+        "fora": [],
+    }
+    assert r.json()["contagens"]["status"] == {do_pi: 1}, "o da mala é de fora da cerca"
+    # Desmarcar o texto do pedido dela tira o pedido; o texto que ela não tem não tira nada.
+    r = await client.post(ROTA, json={"status_plataforma": {"casos": {}, "fora": [do_pi]}})
+    assert numeros(r) == [] and r.json()["contagens"]["status"] == {do_pi: 1}
+    r = await client.post(ROTA, json={"status_plataforma": {"casos": {}, "fora": [da_mala]}})
+    assert numeros(r) == [PI]
+    # Fora do formato, o ERP recusa como antes.
+    r = await client.post(ROTA, json={"status_plataforma": "torto"})
+    assert r.status_code == 422, r.text
+    # Fechada no grupo: o corpo vai ao ERP sem o filtro e a resposta vem sem a contagem.
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["status"], "sem_layout": False}}
+    await db.commit()
+    for corpo in ({"casos": {}, "fora": [do_pi]}, inventado, "torto"):
+        r = await client.post(ROTA, json={"status_plataforma": corpo})
+        assert numeros(r) == [PI], corpo
+        assert "status_plataforma" not in para_o_erp[-1]
+        assert "status" not in r.json()["contagens"]
+    pedido_logistica.esquecer_urgentes()
 
 
 async def test_filtro_invalido_e_erp_fora(client, erp, pessoa_de, auth_as, monkeypatch):

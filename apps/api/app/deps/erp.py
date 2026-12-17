@@ -56,23 +56,16 @@ async def require_pedidos_do_estoque(user: Annotated[User, Depends(require_activ
     Controle de Estoque (Status na plataforma, Envio e Chamado) só para o Pedidos inteiro
     (`liberado`) e para quem lê os pedidos de consulta COM o Controle de Estoque "ver" (o pessoal do
     estoque, o mesmo `imprime` da tela, static/nivel.js). Quem tem só a permissão `erp_pedidos` dos
-    grupos segue como em 09/12, sem elas. A resposta passa pela cerca da pessoa."""
+    grupos segue como em 09/12, sem elas. A resposta passa pela cerca da pessoa.
+    17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): o Status
+    na plataforma, a Localização e o Envio saíram desta régua (POST /api/pedidos-venda/logistica é
+    de `require_pedidos_ler`; cada coluna só aberta no grupo). Aqui fica o Chamado."""
     if erp_acesso.liberado(user):
         return user
     ver_estoque = ((user.permissions or {}).get("controle_estoque") or {}).get("view") is True
     if not (ver_estoque and erp_acesso.ve_pedidos(user)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return user
-
-
-async def require_pedidos_do_envio(user: Annotated[User, Depends(require_active_user)]) -> User:
-    """14/12/2026: a coluna Envio da lista de Pedidos também para quem tem a linha "Pedidos — Envios
-    Melhor Envio" dos grupos (`erp_acesso.ve_melhor_envio`) sem o Controle de Estoque: a etiqueta do
-    envio próprio se faz no painel que abre nela. A rota só entrega a essa pessoa o Envio; o Status
-    na plataforma segue de `require_pedidos_do_estoque`."""
-    if erp_acesso.ve_melhor_envio(user):
-        return user
-    return await require_pedidos_do_estoque(user)
 
 
 async def require_pedidos_ler_dos_grupos(

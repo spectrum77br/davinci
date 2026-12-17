@@ -48,13 +48,19 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
        coluna fechada, a resposta é a de antes.
 
 10/12/2026: o POST /logistica (as colunas Status na plataforma e Envio) abre também para o pessoal
-do estoque na tela Pedidos (`deps.erp.require_pedidos_do_estoque`: Pedidos de consulta + Controle de
-Estoque "ver"), só com os números da cerca da pessoa (services/pedidos_consulta.numeros_na_cerca);
-os outros saem da resposta como pedido sem caso. O painel e os urgentes seguem só para o Pedidos
-inteiro.
-14/12/2026: e para quem consulta os pedidos com a linha "Pedidos — Envios Melhor Envio" dos grupos
-(`deps.erp.require_pedidos_do_envio`), só com os `envios`: a etiqueta do envio próprio se faz no
-painel que abre na coluna Envio.
+do estoque na tela Pedidos (Pedidos de consulta + Controle de Estoque "ver"), só com os números da
+cerca da pessoa (services/pedidos_consulta.numeros_na_cerca); os outros saem da resposta como pedido
+sem caso. O painel segue só para o Pedidos inteiro.
+14/12/2026: e para quem consulta os pedidos com a linha "Pedidos — Envios Melhor Envio" dos grupos,
+só com os `envios`: a etiqueta do envio próprio se faz no painel que abre na coluna Envio.
+17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e
+mesmo assim nao apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): a trava
+de 10/12 e 14/12 saiu. O POST /logistica é de todo mundo que lê os pedidos
+(`deps.erp.require_pedidos_ler`) e cada coluna (Status na plataforma, Localização e Envio) vai só
+aberta no grupo da pessoa (`pedidos_consulta.coluna_aberta`), sempre na cerca dela. E quem só
+consulta ganha nos urgentes o filtro "Envio" da barra (`_para_a_consulta`) e, na rota da lista
+dela, o Filtrar do Status na plataforma (services/pedidos_consulta.lista, com os casos daqui:
+`urgentes_guardados`).
 Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
 chamada de fora. Atualizar status, atualizar localização, editar o caso e as ações da regra
 continuam na Logística. O número é o do pedido no sistema (`bling_orders.numero`, só dígitos).
@@ -77,7 +83,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.erp import (
     require_erp_pedidos,
-    require_pedidos_do_envio,
     require_pedidos_do_estoque,
     require_pedidos_ler,
 )
@@ -108,7 +113,6 @@ Sessao = Annotated[AsyncSession, Depends(get_session)]
 Quem = Annotated[User, Depends(require_erp_pedidos)]
 QuemLe = Annotated[User, Depends(require_pedidos_ler)]
 QuemDoEstoque = Annotated[User, Depends(require_pedidos_do_estoque)]
-QuemDoEnvio = Annotated[User, Depends(require_pedidos_do_envio)]
 Numero = Annotated[str, Path(pattern=r"^[0-9]{1,20}$")]
 MAX_NUMEROS = 200
 _NUMERO = re.compile(r"[0-9]{1,20}")
@@ -439,33 +443,68 @@ async def _para_a_consulta(
     session: AsyncSession, user: User, dados: dict[str, Any]
 ) -> dict[str, Any]:
     """16/12/2026 (Eduardo: o Monitorar também nos grupos): quem só consulta (o Pedidos dos
-    grupos) recebe só os grupos do Monitorar, cada um com os pedidos da cerca dela
-    (`pedidos_consulta.numeros_na_cerca`) e a conta refeita por eles. Envio, Flex e Status não vão:
-    a consulta não filtra por eles. Coluna Monitorar fechada pelo grupo: nada."""
-    lido_em = dados.get("lido_em")
-    if "logistica" in acesso_colunas.ocultas(user, "pedidos"):
-        return {"grupos": [], "lido_em": lido_em}
-    # 16/12/2026: as opções do Filtrar do Monitorar que o grupo desliga não vêm (nem na célula).
-    fora = acesso_colunas.opcoes_fechadas(user, "pedidos", "logistica")
-    abertos = [g for g in dados["grupos"] if g["chave"] not in fora]
-    todos = sorted({n for g in abertos for n in g["numeros"]})
-    dentro = set(await pedidos_consulta.numeros_na_cerca(session, user, todos)) if todos else set()
+    grupos) recebe os grupos do Monitorar, cada um só com os pedidos da cerca dela e a conta
+    refeita por eles. Coluna Monitorar fechada pelo grupo: nenhum grupo.
+
+    17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): e o
+    filtro "Envio" da barra (`envio`, o formato do administrador: `envio_modo.filtro_out`), com a
+    coluna Envio aberta no grupo dela; sem ela, a chave não vem. Os números de cada modo também só
+    da cerca. O Flex só para quem vê o Flex (`flex_config.pode_ver`); para quem não vê, os números
+    dele nem vão em `fora` (diriam quais pedidos dela são Flex, o que a célula não mostra:
+    `_envios`): para ela o pedido Flex fica na Agência, o resto. Monitorar e Envio passam por UMA
+    leitura da cerca, com as situações da pessoa (`pedidos_consulta.numeros_na_lista`: o armazém
+    não recebe o número de um pedido Cancelado ou Entregue que a lista dele nunca mostra). O
+    Status e o `flex` não vão: o Status de quem consulta é posto no servidor
+    (services/pedidos_consulta.lista)."""
+    abertos: list[dict[str, Any]] = []
+    if pedidos_consulta.coluna_aberta(user, "logistica"):
+        # 16/12/2026: as opções do Filtrar do Monitorar que o grupo desliga não vêm (nem na célula).
+        fora = acesso_colunas.opcoes_fechadas(user, "pedidos", "logistica")
+        abertos = [g for g in dados["grupos"] if g["chave"] not in fora]
+    ver_flex = flex_config.pode_ver(user)
+    modos: dict[str, list[str]] | None = None
+    if pedidos_consulta.coluna_aberta(user, "envio"):
+        modos = {
+            modo: numeros
+            for modo, numeros in (dados.get("envio_modos") or {}).items()
+            if ver_flex or modo != envio_modo.FLEX
+        }
+    todos = {n for g in abertos for n in g["numeros"]}
+    todos |= {n for numeros in (modos or {}).values() for n in numeros}
+    dentro = (
+        set(await pedidos_consulta.numeros_na_lista(session, user, sorted(todos)))
+        if todos
+        else set()
+    )
     grupos = []
     for g in abertos:
         numeros = [n for n in g["numeros"] if n in dentro]
         grupos.append({**g, "numeros": numeros, "pedidos": len(numeros)})
-    return {"grupos": grupos, "lido_em": lido_em}
+    saida: dict[str, Any] = {"grupos": grupos, "lido_em": dados.get("lido_em")}
+    if modos is not None:
+        saida["envio"] = envio_modo.filtro_out(
+            {modo: [n for n in numeros if n in dentro] for modo, numeros in modos.items()},
+            ver_flex=ver_flex,
+        )
+    return saida
+
+
+async def urgentes_guardados(session: AsyncSession) -> dict[str, Any]:
+    """A conta de todos os casos (`_urgentes_agora`), guardada por URGENTES_TTL segundos neste
+    processo. 17/12/2026: também a rota da lista de quem consulta lê daqui o `status` (o Filtrar
+    do Status na plataforma: services/pedidos_consulta.lista); os casos não saem do servidor."""
+    if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
+        async with _urgentes_trava:
+            if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
+                _urgentes.update(dados=await _urgentes_agora(session), em=time.monotonic())
+    return _urgentes["dados"]
 
 
 @router.get("/logistica/urgentes")
 async def urgentes(
     session: Sessao, user: QuemLe, com_status: Annotated[bool, Query(alias="status")] = False
 ) -> dict[str, Any]:
-    if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
-        async with _urgentes_trava:
-            if _urgentes["dados"] is None or time.monotonic() - _urgentes["em"] >= URGENTES_TTL:
-                _urgentes.update(dados=await _urgentes_agora(session), em=time.monotonic())
-    dados = _urgentes["dados"]
+    dados = await urgentes_guardados(session)
     # 16/12/2026: antes só o Pedidos inteiro (`require_erp_pedidos`) lia esta rota.
     if not erp_acesso.liberado(user):
         return await _para_a_consulta(session, user, dados)
@@ -511,16 +550,16 @@ async def _envios(
 
 
 @router.post("/logistica")
-async def status_dos_pedidos(body: StatusIn, session: Sessao, user: QuemDoEnvio) -> dict[str, Any]:
+async def status_dos_pedidos(body: StatusIn, session: Sessao, user: QuemLe) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
     numeros = await pedidos_consulta.numeros_na_cerca(session, user, numeros)
     # 10/12/2026 (revisão): a coluna que a trava do estoque ou o grupo fecha não sai do servidor.
-    fechadas = set(acesso_colunas.ocultas(user, "pedidos"))
-    ver_estoque = ((user.permissions or {}).get("controle_estoque") or {}).get("view") is True
-    if not (erp_acesso.liberado(user) or ver_estoque):
-        # 14/12/2026: quem entra pela linha do Melhor Envio, sem o Controle de Estoque, só o Envio.
-        # 16/12/2026: a Localização segue a mesma regra do Status.
-        fechadas |= {"status", "localizacao"}
+    # 17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): só o
+    # grupo decide (`pedidos_consulta.coluna_aberta`, a mesma régua dos filtros). Saiu a trava de
+    # 14/12 e 16/12 que fechava o Status e a Localização de quem não tinha o Controle de Estoque.
+    fechadas = {
+        c for c in ("status", "localizacao", "envio") if not pedidos_consulta.coluna_aberta(user, c)
+    }
     casos = await _casos(session, numeros)
 
     def _do_pedido(c: Logistica) -> dict[str, Any]:
