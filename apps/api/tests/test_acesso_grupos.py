@@ -738,7 +738,8 @@ def test_colunas_do_estoque_cada_tabela_na_tela_que_a_abre():
 
 def test_colunas_do_pedidos_de_consulta():
     """09/12/2026 (Marco): o Pedidos só para consultar (a tela erp_pedidos) também entra na janela
-    do grupo; Cliente, Total e CEP o servidor também deixa de mandar."""
+    do grupo; Cliente, Total, CEP e (17/12/2026) Previsão de entrega o servidor também deixa de
+    mandar."""
     t = acesso_colunas.POR_CHAVE["pedidos"]
     assert (t.tela, t.nome, t.layout) == ("erp_pedidos", "Pedidos", True)
     # 10/12/2026: + Status na plataforma, Envio e Chamado (as colunas que o Controle de Estoque tinha).
@@ -758,7 +759,14 @@ def test_colunas_do_pedidos_de_consulta():
     assert not {"numero", "rastreamento"} & set(t.chaves)
     assert t.chaves.index("plataforma") + 1 == t.chaves.index("conta")
     cortes = {c.chave: c.campos for c in t.colunas if c.campos}
-    assert cortes == {"cliente": ("buyer",), "total": ("total",), "cep": ("cep",)}
+    # 17/12/2026: + a Previsão de entrega (fechada, o filtro e a contagem dela também saem:
+    # services/pedidos_consulta.FILTROS_DAS_COLUNAS).
+    assert cortes == {
+        "cliente": ("buyer",),
+        "total": ("total",),
+        "cep": ("cep",),
+        "previsao_entrega": ("previsao_entrega",),
+    }
     pedido = {"pedidos": {"ocultas": ["cep", "cliente", "saldo"], "sem_layout": True}}
     # "saldo" não é coluna desta tabela: sai; sem a tela, a regra inteira sai.
     assert acesso_colunas.limpar(pedido, {"erp_pedidos": VER}) == {
@@ -766,7 +774,12 @@ def test_colunas_do_pedidos_de_consulta():
     }
     assert acesso_colunas.limpar(pedido, {"controle_estoque": VER}) == {}
     na_tela = {x["chave"]: x for x in acesso_colunas.para_a_tela()}["pedidos"]
-    assert [c["chave"] for c in na_tela["colunas"] if c["servidor"]] == ["cliente", "cep", "total"]
+    assert [c["chave"] for c in na_tela["colunas"] if c["servidor"]] == [
+        "cliente",
+        "cep",
+        "total",
+        "previsao_entrega",
+    ]
 
 
 async def test_colunas_do_grupo_gravar_recusar_e_recalcular_as_pessoas(

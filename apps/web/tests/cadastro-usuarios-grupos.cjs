@@ -1581,11 +1581,12 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual([...cons.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna), ['produto_modelo', 'cor', 'condicao', 'code', 'estoque', 'fotos'])
     assert.equal(cons.querySelector('[data-campo="layout"]'), null, 'colunas paradas: sem a caixinha do Layout')
     // O Pedidos: as 30 colunas do registro, com a caixinha do Layout; Cliente, Total e CEP o servidor também corta (cadeado).
+    // 17/12/2026: e a Previsão de entrega (fechada, nem o filtro nem a contagem dela seguem: services/pedidos_consulta.py).
     const ped = j().querySelector('[data-colunas-quadro="pedidos"] [data-tabela="pedidos"]')
     assert.match(t.texto(ped), /^PedidosMarcar todas·Limpartodas as 30 colunas à vista/)
     assert.deepEqual([...ped.querySelectorAll('input[data-coluna]')].map((c) => c.dataset.coluna).slice(0, 5), ['data', 'cliente', 'cep', 'plataforma', 'conta'])
     assert.ok(ped.querySelector('[data-campo="layout"]').checked)
-    assert.equal(ped.querySelectorAll('[data-icone="Lock"]').length, 3)
+    assert.equal(ped.querySelectorAll('[data-icone="Lock"]').length, 4)
     // 11/12/2026 (Eduardo: "tem que valer ali no cadastro onde eu tentei"): embaixo da caixinha da Pedidos, escrito, o
     // que ela decide — marcada e desmarcada; a mesma frase na dica do mouse.
     const legenda = () => ped.querySelector('[data-layout-legenda]')

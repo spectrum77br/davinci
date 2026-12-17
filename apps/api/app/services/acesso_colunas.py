@@ -201,7 +201,9 @@ _PEDIDOS = Tabela(
         # Localização e Monitorar, precisa ter todos"): Localização (a mesma leitura do Status, com
         # a mesma regra) e Monitorar (os grupos da Logística › Monitorar, só os pedidos da cerca).
         Coluna("localizacao", "Localização"),
-        Coluna("previsao_entrega", "Previsão de entrega"),
+        # 17/12/2026: a Previsão de entrega fechada também sai da resposta (o filtro e a contagem
+        # dela, services/pedidos_consulta.FILTROS_DAS_COLUNAS): o Filtrar dela é de quem a vê.
+        Coluna("previsao_entrega", "Previsão de entrega", campos=("previsao_entrega",)),
         # As opções são os grupos da Logística › Monitorar (routers/pedido_logistica.GRUPOS; o
         # teste confere): a opção desligada não vem na rota do Monitorar para a pessoa.
         Coluna("logistica", "Monitorar", opcoes=MONITORAR_OPCOES),

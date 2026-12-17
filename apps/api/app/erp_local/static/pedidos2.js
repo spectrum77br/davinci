@@ -55,7 +55,11 @@ const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','stat
 // saiu do Layout e virou o filtro Etiqueta da barra.
 // 16/12/2026 (Eduardo: o Filtrar do Monitorar também para quem só consulta): os grupos vêm do DaVinci já na cerca da
 // pessoa e sem as opções que o grupo dela desliga (pedido_logistica._para_a_consulta).
-const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','logistica']);
+// 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo", "se marcar que e para ver e para ver", "não
+// pode ter uma trava"): e o Total e a Previsão de entrega, que só pedem a resposta da lista (o valor digitado e
+// `contagens.previsao`). O servidor filtra dentro da cerca da pessoa e tira o filtro (e a contagem) da coluna que o grupo
+// dela fecha (services/pedidos_consulta.FILTROS_DAS_COLUNAS).
+const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','logistica','total','previsao_entrega']);
 // M-959 (16/12/2026): quem tem só a subaba Devolução (a linha Devoluções dos grupos, sem o Pedidos) também está na
 // consulta, e vê só ela: nem a lista nem outra subaba (pvSoDevolucao).
 const pvConsulta=()=>erpNivel==='movimentacao'&&(erpPessoa?.pedidos===true||erpPessoa?.devolucao===true);
@@ -839,7 +843,9 @@ const PV_TODOS={
 const PV_STATUS_ERRO='Não foi possível ler o status agora.';
 const pvTodosDe=key=>Object.keys(PV_TODOS).find(t=>PV_TODOS[t].colunas.includes(key));
 let pvTodos=Object.fromEntries(Object.keys(PV_TODOS).map(t=>[t,{from:null,state:'',numeros:null,seq:0,promise:null}]));
-const pvCaixaAberta=key=>pvMenu==='layout'&&pvLayoutOpen.has(key);
+// 17/12/2026: o menu Filtros (o de quem o grupo tirou o Layout: pvLayoutMenu) abre as mesmas caixas do Layout.
+const pvMenuDosFiltrar=()=>pvMenu==='layout'||pvMenu==='filtros';
+const pvCaixaAberta=key=>pvMenuDosFiltrar()&&pvLayoutOpen.has(key);
 const pvFiltroUsado=key=>pvLayoutOn(key)||pvCaixaAberta(key);
 function pvTodosEnsure(tipo,{force=false}={}){
  const t=pvTodos[tipo];
@@ -1326,24 +1332,34 @@ function pvLayoutBox(key){
  }
  return `<div class="p2-layout-filter" data-pv-layout-box="${key}" role="group" aria-label="Filtrar ${esc(label)}">${body}</div>`;
 }
+// 17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): o grupo que tira o Layout
+// tira o arrumar das colunas (mostrar, esconder, a ordem), nunca o Filtrar das colunas que ele deixa abertas. Sem o
+// Layout, no lugar do botão vem "Filtros": só as colunas abertas que filtram, nos mesmos grupos e com as mesmas caixas,
+// sem caixinha de mostrar, sem alça e sem Marcar todas/Limpar das colunas. Nenhuma coluna aberta filtra: nada.
+const pvFiltra=key=>PV_FILTERABLE.has(key)&&(!pvConsulta()||PV_CONSULTA_FILTRA.has(key));
 function pvLayoutMenu(){
- if(pvSemLayout())return ''; // o grupo da pessoa tirou o Layout desta tabela
- const open=pvMenu==='layout',consulta=pvConsulta();
+ const soFiltros=pvSemLayout(),qual=soFiltros?'filtros':'layout',open=pvMenu===qual;
+ if(soFiltros&&!pvLayoutColumns().some(c=>pvFiltra(c.key)))return '';
+ const dica=key=>key==='logistica'?pvTip(PV_LOGISTICA_DICA):key==='localizacao'?pvTip(PV_LOCALIZACAO_DICA):key==='reembolso'?pvTip(PV_REEMBOLSO_DICA):'';
  const row=c=>{
-  const filter=PV_FILTERABLE.has(c.key)&&(!consulta||PV_CONSULTA_FILTRA.has(c.key)),on=filter&&pvLayoutOn(c.key),expanded=filter&&pvLayoutOpen.has(c.key);
+  const filter=pvFiltra(c.key),on=filter&&pvLayoutOn(c.key),expanded=filter&&pvLayoutOpen.has(c.key);
   const link=filter?`<button type="button" class="p2-layout-link${on?' is-on':''}" data-pv-layout-filter="${c.key}" aria-expanded="${expanded}" aria-label="${on?'Filtro ligado':'Filtrar'}: ${esc(c.label)}">${on?'Filtro ligado':'Filtrar'}</button>`:'';
-  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${ordemAlca(PV_ORDEM,c.key)}<label class="p2-layout-sub"${c.key==='logistica'?pvTip(PV_LOGISTICA_DICA):c.key==='localizacao'?pvTip(PV_LOCALIZACAO_DICA):c.key==='reembolso'?pvTip(PV_REEMBOLSO_DICA):''}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>${link}</div>${expanded?pvLayoutBox(c.key):''}`;
+  const nome=soFiltros?`<span class="pv-filtros-nome p2-layout-sub"${dica(c.key)}>${esc(c.label)}</span>`:`${ordemAlca(PV_ORDEM,c.key)}<label class="p2-layout-sub"${dica(c.key)}><input type="checkbox" data-pv-column="${c.key}" ${pvShown(c.key)?'checked':''}>${esc(c.label)}</label>`;
+  return `<div class="p2-layout-row" data-pv-layout-row="${c.key}">${nome}${link}</div>${expanded?pvLayoutBox(c.key):''}`;
  };
  // M-786: um grupo por vez, igual ao Estoque: a linha-título com a caixinha que marca ou desmarca todas as colunas do
  // grupo (marcada quando todas estão), as colunas recuadas embaixo e um traço fino entre os grupos. Cada grupo tem a
  // sua lista: a alça só leva a coluna para outro lugar do mesmo grupo. Grupo sem coluna aberta para a pessoa não aparece.
- const colunas=open?pvLayoutColumns():[];
+ const colunas=open?pvLayoutColumns().filter(c=>!soFiltros||pvFiltra(c.key)):[];
  const grupos=PV_GRUPOS.map(g=>{
   const dele=colunas.filter(c=>c.grupo===g.id);if(!dele.length)return '';
-  return `<div class="pv-layout-grupo" data-pv-layout-grupo="${g.id}" role="group" aria-label="${esc(g.nome)}"><div class="p2-layout-row pv-layout-titulo"><label title="Marcar ou desmarcar todas as colunas de ${esc(g.nome)}"><input type="checkbox" data-pv-grupo="${g.id}" ${dele.every(c=>pvShown(c.key))?'checked':''}>${esc(g.nome)}</label></div>${dele.map(row).join('')}</div>`;
+  const titulo=soFiltros?`<span class="pv-filtros-nome">${esc(g.nome)}</span>`:`<label title="Marcar ou desmarcar todas as colunas de ${esc(g.nome)}"><input type="checkbox" data-pv-grupo="${g.id}" ${dele.every(c=>pvShown(c.key))?'checked':''}>${esc(g.nome)}</label>`;
+  return `<div class="pv-layout-grupo" data-pv-layout-grupo="${g.id}" role="group" aria-label="${esc(g.nome)}"><div class="p2-layout-row pv-layout-titulo">${titulo}</div>${dele.map(row).join('')}</div>`;
  }).join('');
- const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu" data-pv-menu-box="layout" role="group" aria-label="Layout"><div class="catalog-bar-menu-head"><button type="button" data-pv-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-layout-none>Limpar</button>${ordemOriginal(PV_ORDEM)}</div><div class="p2-layout-options pv-layout-grupos">${grupos}</div></div>`:'';
- return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${pvLayoutFiltered()?' is-filtered':''}" data-pv-menu="layout" aria-haspopup="true" aria-expanded="${open}" title="Escolher as colunas que a lista mostra">Layout${catalogBarIcons.down}</button>${menu}</div>`;
+ const cabeca=soFiltros?'':`<div class="catalog-bar-menu-head"><button type="button" data-pv-layout-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-layout-none>Limpar</button>${ordemOriginal(PV_ORDEM)}</div>`;
+ const nome=soFiltros?'Filtros':'Layout';
+ const menu=open?`<div class="catalog-bar-menu p2-layout-menu lst-menu pv-menu${soFiltros?' pv-so-filtros':''}" data-pv-menu-box="${qual}" role="group" aria-label="${nome}">${cabeca}<div class="p2-layout-options pv-layout-grupos">${grupos}</div></div>`:'';
+ return `<div class="catalog-bar-filter" data-pv-menu-wrap><button type="button" class="catalog-bar-button${pvLayoutFiltered()?' is-filtered':''}" data-pv-menu="${qual}" aria-haspopup="true" aria-expanded="${open}" title="${soFiltros?'Filtrar a lista pelas colunas liberadas':'Escolher as colunas que a lista mostra'}">${nome}${catalogBarIcons.down}</button>${menu}</div>`;
 }
 function pvCount(){
  if(!storeSales)return pvLoad.error?plural(0,'pedido','pedidos'):'Carregando…';
@@ -1602,7 +1618,8 @@ function storeSalesPage(){
   // Monitorar, a Localização nem a Nota que a consulta ganhou de manhã. O Monitorar é lido com a coluna à vista, com
   // o Filtrar dele aberto no Layout ou com um grupo marcado (a lista espera por ele: loadStoreSales).
   if(pvShown('status')||pvShown('envio')||pvShown('localizacao'))pvStatusEnsure();
-  if(pvShown('logistica')||pvMenu==='layout'&&pvLayoutOpen.has('logistica')||pvLogistica.size)pvUrgEnsure();
+  // 17/12/2026: também com o Filtrar aberto no menu Filtros (sem Layout: pvCaixaAberta).
+  if(pvShown('logistica')||pvCaixaAberta('logistica')||pvLogistica.size)pvUrgEnsure();
   if(pvShown('nota'))pvNfEnsure(); // M-808: só abre com a caixinha Notas fiscais (pvColunaAberta)
   if(pvShown('chamado'))pvChamadosConsultaEnsure();
   if(pvShown('reembolso'))pvReembolsoEnsure();
@@ -1617,7 +1634,7 @@ function storeSalesPage(){
  }
  loadStoreSales();
  // O DaVinci só é lido quando a tela precisa: a coluna à vista ou o filtro dela aberto no Layout.
- const need=key=>pvShown(key)||pvMenu==='layout'&&pvLayoutOpen.has(key);
+ const need=key=>pvShown(key)||pvCaixaAberta(key);
  if(PV_RULE_COLUMNS.some(need))pvRulesEnsure();
  if(need('chamado'))pvChamadosEnsure();
  for(const [tipo,{colunas}] of Object.entries(PV_TODOS))if(colunas.some(pvFiltroUsado))pvTodosEnsure(tipo); // M-913 (o Status: pvUrgEnsure)
@@ -1698,7 +1715,7 @@ function pvRender(){
  const a=document.activeElement,selector=pvFocusOf(a);let pos=null;
  if(selector&&a.dataset.pvFocus)try{pos=[a.selectionStart,a.selectionEnd];}catch(_){}
  const typed=selector&&a.matches?.(PV_QUERY_BOX)?a.value:null,y=window.scrollY;
- const rolagens=['[data-pv-menu-box="layout"]',...a?.matches?.('[data-pv-skuq]')?[]:[...pvLayoutOpen].map(k=>`[data-pv-layout-box="${k}"] .p2-layout-values`)].map(s=>[s,document.querySelector(s)?.scrollTop]);
+ const rolagens=['[data-pv-menu-box="layout"]','[data-pv-menu-box="filtros"]',...a?.matches?.('[data-pv-skuq]')?[]:[...pvLayoutOpen].map(k=>`[data-pv-layout-box="${k}"] .p2-layout-values`)].map(s=>[s,document.querySelector(s)?.scrollTop]);
  if(pvConsulta())pvConsultaDesenhar();else if(state)render();else pvSemEstado();
  for(const [s,top] of rolagens){const el=document.querySelector(s);if(el&&top)el.scrollTop=top;}
  if(window.scrollY!==y)try{window.scrollTo(0,y);}catch(_){}
@@ -1958,7 +1975,7 @@ document.addEventListener('click',e=>{
  const menu=e.target.closest('[data-pv-menu]');
  if(menu){
   const key=menu.dataset.pvMenu;
-  if(pvMenu===key)pvMenu='';else{pvMenu=key;if(key==='layout')pvLayoutOpen=new Set();if(key==='conta')pvContaBusca='';}
+  if(pvMenu===key)pvMenu='';else{pvMenu=key;if(key==='layout'||key==='filtros')pvLayoutOpen=new Set();if(key==='conta')pvContaBusca='';}
   pvRender();
   if(pvMenu==='conta')document.querySelector('[data-pv-contas-q]')?.focus();
   return;

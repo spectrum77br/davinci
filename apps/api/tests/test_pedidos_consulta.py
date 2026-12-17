@@ -239,6 +239,85 @@ async def test_m908_o_filtro_total_sai_do_corpo_de_quem_tem_o_total_fechado(
     assert numeros(await client.post(ROTA, json=corpo)) == []
 
 
+async def test_17_12_previsao_filtra_na_cerca_e_fechada_nao_filtra_nao_conta_nem_vem(
+    client, erp, db, pessoa_de, auth_as, para_o_erp
+):
+    """17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): quem
+    consulta filtra a Previsão de entrega como o administrador, dentro da cerca dela. Com a coluna
+    fechada no grupo, o filtro e a contagem dela não seguem e o dado não vem: pelo filtro daria para
+    descobrir, pedido a pedido, o que o grupo não deixa ver."""
+    previsto = "PEDIDO-PREVISTO-PI"
+    exemplo.sale(
+        erp,
+        "shopee",
+        exemplo.VORTAN,
+        previsto,
+        "READY_TO_SHIP",
+        [("a001.pi", 1)],
+        deliver_by="2099-01-10T18:00:00+00:00",
+    )
+    # Fora da cerca .pi (mala): nunca entra na lista nem na contagem dela.
+    exemplo.sale(
+        erp,
+        "shopee",
+        exemplo.VORTAN,
+        "PEDIDO-PREVISTO-MALA",
+        "READY_TO_SHIP",
+        [("b007.20", 1)],
+        deliver_by="2099-01-10T18:00:00+00:00",
+    )
+    store_sales_filtros.forget()
+    pessoa = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(pessoa)
+    depois, sem = {"previsao": {"grupos": ["depois"]}}, {"previsao": {"grupos": ["sem"]}}
+    r = await client.post(ROTA, json={})
+    assert sorted(numeros(r)) == sorted([PI, previsto])
+    assert r.json()["contagens"]["previsao"] == {
+        "vencida": 0,
+        "hoje": 0,
+        "amanha": 0,
+        "depois": 1,
+        "sem": 1,
+    }
+    assert {s["number"]: s["previsao_entrega"] for s in r.json()["items"]} == {
+        PI: "",
+        previsto: "10/01/2099",
+    }
+    assert numeros(await client.post(ROTA, json=depois)) == [previsto]
+    assert para_o_erp[-1]["previsao"] == depois["previsao"]
+    assert numeros(await client.post(ROTA, json=sem)) == [PI]
+    # Fechada no grupo: o corpo vai ao ERP sem o filtro; a lista é a mesma com qualquer escolha.
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["previsao_entrega"], "sem_layout": False}}
+    await db.commit()
+    for corpo in (
+        depois,
+        sem,
+        {"previsao": {"grupos": []}},
+        {"previsao": {"grupos": None, "de": "2099-01-10", "ate": "2099-01-10"}},
+        {"previsao": "torto"},  # nem a recusa do filtro torto conta nada
+    ):
+        r = await client.post(ROTA, json=corpo)
+        assert sorted(numeros(r)) == sorted([PI, previsto]), corpo
+        assert "previsao" not in para_o_erp[-1]
+        assert "previsao" not in r.json()["contagens"]
+        assert [s["previsao_entrega"] for s in r.json()["items"]] == [None, None]
+    # O Total aberto continua filtrando ao lado da Previsão fechada.
+    r = await client.post(ROTA, json={**depois, "total": {"op": "maior", "valor": "9999.00"}})
+    assert numeros(r) == [] and para_o_erp[-1]["total"] == {"op": "maior", "valor": "9999.00"}
+    # O operador de estoque travado (sem Layout): a Previsão é coluna de trabalho (aberta, filtra e
+    # conta); o Total a trava fecha (não filtra).
+    estoque = await pessoa_de(
+        role=UserRole.USER,
+        stock_tags=["pi"],
+        permissions={"controle_estoque": {"view": True, "edit": True, "delete": True}},
+    )
+    auth_as(estoque)
+    r = await client.post(ROTA, json={**depois, "total": {"op": "maior", "valor": "9999.00"}})
+    assert r.status_code == 200, r.text
+    assert para_o_erp[-1]["previsao"] == depois["previsao"] and "total" not in para_o_erp[-1]
+    assert "previsao" in r.json()["contagens"]
+
+
 async def test_m909_o_sim_nao_e_o_status_seguem_para_o_erp_e_so_contam_na_cerca(
     client, erp, pessoa_de, auth_as, para_o_erp
 ):

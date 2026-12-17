@@ -93,6 +93,12 @@ ENVIO_JANELA_DIAS = 180
 # Igual a erp_local/store_sales_filtros.MAX_ENVIADOS (o teto que o ERP aceita no filtro).
 ENVIADOS_MAX = 100_000
 ENVIO_PERIODO_GRANDE = "Dia do envio: escolha um período de até 180 dias."
+# 17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): a tela de
+# quem consulta filtra o Total e a Previsão de entrega como a do administrador; a coluna que os
+# grupos da pessoa fecham não filtra nem conta (dava para descobrir pelo filtro o que ela não vê).
+# Por coluna: a chave do corpo da lista que filtra por ela e a de `contagens` que conta por ela.
+FILTROS_DAS_COLUNAS = {"total": "total", "previsao_entrega": "previsao"}
+CONTAGENS_DAS_COLUNAS = {"previsao_entrega": "previsao"}
 
 
 class ErpForaError(Exception):
@@ -367,10 +373,13 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     cerca dela, sem os campos das colunas que os grupos dela fecham."""
     da_pessoa = await cerca(session, user)
     pedido = await filtros_da_tela(session, corpo)
+    fechadas = acesso_colunas.ocultas(user, TABELA)
     cortados = acesso_colunas.campos_cortados(user, TABELA)
-    if "total" in cortados:
-        # M-908: com o filtro "maior que" daria para descobrir o valor que o grupo dela não vê.
-        pedido.pop("total", None)
+    # M-908: com o filtro "maior que" daria para descobrir o valor que o grupo dela não vê.
+    # 17/12/2026: vale para toda coluna de FILTROS_DAS_COLUNAS (a Previsão de entrega também).
+    for coluna, chave in FILTROS_DAS_COLUNAS.items():
+        if coluna in fechadas:
+            pedido.pop(chave, None)
     if da_pessoa is not None:
         pedido["cerca"] = da_pessoa
     # 16/12/2026: as regras do produto só quando a tela pede e só das colunas que os grupos da
@@ -400,6 +409,11 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
         dados["regras"] = regras
     if da_pessoa is not None:
         dados["opcoes"] = _opcoes_da_equipe(dados.get("opcoes"), da_pessoa["equipes"])
+    contagens = dados.get("contagens")
+    if isinstance(contagens, dict):
+        for coluna, chave in CONTAGENS_DAS_COLUNAS.items():
+            if coluna in fechadas:
+                contagens.pop(chave, None)
     return dados
 
 

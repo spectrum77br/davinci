@@ -40,7 +40,8 @@ async function setup(opts={}){
   if(!consulta)return null;
   if(u.pathname==='/api/auth/me')return resposta(200,opts.me);
   if(u.pathname!==CONSULTA_ROTA)return null;
-  return resposta(200,{items:f.vendas,total:f.total,offset:body.offset,limit:body.limit,contagens:f.contagens,situations:{6:'Em aberto'},
+  // 17/12/2026: como a lista do ERP do dublê, o total da lista com aquele corpo (`quantos`) e o achado só pelo número.
+  return resposta(200,{items:f.vendas,total:f.quantos?.(body)??f.total,...(f.fora===undefined?{}:{fora_do_filtro:f.fora}),offset:body.offset,limit:body.limit,contagens:f.contagens,situations:{6:'Em aberto'},
    opcoes:{plataformas:[{id:'ml',nome:'Mercado Livre'}],contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'Mercado Livre',equipe:'2'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'}],equipes:['1','2'],situacoes:[{id:6,nome:'Em aberto'}],categorias:['Mala'],tags:['.pi']}});
  };
  const f=fake({...opts,rotas});f.total=147;opts.prepara?.(f);
@@ -55,7 +56,9 @@ async function setup(opts={}){
  e.calls=p=>f.calls.filter(c=>c.path===p);
  e.listas=()=>e.calls(consulta?CONSULTA_ROTA:LISTA);
  e.corpo=()=>{const {offset,limit,...b}=e.listas().at(-1).body;return b;};
- e.layout=()=>d.querySelector('[data-pv-menu-box="layout"]')||(d.querySelector('[data-pv-menu="layout"]').click(),d.querySelector('[data-pv-menu-box="layout"]'));
+ // O menu dos Filtrar: o Layout ou, sem ele (17/12/2026: o grupo tirou o Layout), o Filtros.
+ const MENU='[data-pv-menu="layout"],[data-pv-menu="filtros"]',CAIXA='[data-pv-menu-box="layout"],[data-pv-menu-box="filtros"]';
+ e.layout=()=>d.querySelector(CAIXA)||(d.querySelector(MENU).click(),d.querySelector(CAIXA));
  e.link=k=>e.layout().querySelector(`[data-pv-layout-filter="${k}"]`);
  e.caixa=k=>d.querySelector(`[data-pv-layout-box="${k}"]`);
  e.abrir=async k=>{e.layout();if(!e.caixa(k))e.link(k).click();await settle();return e.caixa(k);};
@@ -70,7 +73,7 @@ async function setup(opts={}){
  e.nota=()=>e.caixa('total').querySelector('[data-pv-total-nota]')?.textContent??'';
  e.op=v=>e.change(e.caixa('total').querySelector(`[data-pv-total-op="${v}"]`),true);
  e.data=async(k,v)=>{const i=e.caixa('previsao_entrega').querySelector(`[data-pv-previsao="${k}"]`);i.value=v;await e.change(i);assert.equal(d.activeElement.dataset.pvPrevisao,k,'o foco fica na data');};
- e.botao=()=>d.querySelector('[data-pv-menu="layout"]').classList.contains('is-filtered');
+ e.botao=()=>d.querySelector(MENU).classList.contains('is-filtered');
  e.excel=async()=>{d.querySelector('[data-pv-excel]').click();await settle(20);return e.calls(EXCEL).at(-1)?.body;};
  e.aviso=()=>d.getElementById('notice').textContent;
  e.nomes=k=>e.opcoes(k).map(o=>o[1]);
@@ -190,12 +193,66 @@ test('M-912: the two together with the other filters go to the list and to the E
  assert.doesNotMatch(JSON.stringify({...e.w.localStorage}),/1\.000|1000/);
 });
 
-test('M-912: who only consults has no Filtrar in Total nor in Previsão de entrega, and nothing of them goes in the body',async()=>{
- const e=await setup({me:EU});
+// 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e mesmo assim nao
+// apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): quem só consulta filtra o Total e a
+// Previsão de entrega como o administrador, pela rota do DaVinci (que filtra na cerca da pessoa e tira o filtro da
+// coluna que o grupo fecha: test_pedidos_consulta.py); a coluna que o grupo fecha não tem linha nem Filtrar.
+const FILTRA_NA_CONSULTA=['plataforma','total','produtos_categoria','previsao_entrega','logistica','tag_envio'];
+test('17/12 consulta: who only consults filters Total and Previsão de entrega like the admin — the same body goes to the DaVinci route (never the ERP one), the note counts the filtered list, Limpar gives back the list of before; a column the group closes has no row and sends nothing',async()=>{
+ const e=await setup({me:EU,quantos:b=>b.total?33:undefined}),{d}=e,corpo=e.corpo();
  const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);
- assert.deepEqual(filtros,['plataforma','produtos_categoria','logistica','tag_envio']); // 16/12/2026: + o Monitorar
- assert.ok(e.layout().querySelector('[data-pv-layout-row="total"]')&&e.layout().querySelector('[data-pv-layout-row="previsao_entrega"]'),'as colunas continuam');
- assert.equal('total' in e.corpo()||'previsao' in e.corpo(),false);
+ assert.deepEqual(filtros,FILTRA_NA_CONSULTA);
+ await e.abrir('total');await e.digita('1.000,00');
+ assert.deepEqual(e.corpo(),{...corpo,total:{op:'maior',valor:'1000.00'}});
+ assert.equal(e.nota(),'33 pedidos com Total maior que R$ 1.000,00.');assert.match(d.querySelector('[data-pv-count]').textContent,/^33 pedidos/);
+ assert.equal(e.link('total').textContent,'Filtro ligado');assert.equal(e.botao(),true);
+ await e.op('menor');assert.deepEqual(e.corpo().total,{op:'menor',valor:'1000.00'});
+ await e.limpar('total');assert.deepEqual(e.corpo(),corpo,'a lista de antes');assert.equal(e.link('total').textContent,'Filtrar');assert.equal(e.botao(),false);
+ const n=e.listas().length;await e.abrir('previsao_entrega');assert.equal(e.listas().length,n,'abrir não relê a lista');
+ assert.deepEqual(e.nomes('previsao_entrega'),['Vencida (0)','Hoje (2)','Amanhã (2)','Depois de amanhã em diante (142)','Sem previsão (1)']);
+ for(const v of ['vencida','depois','sem'])await e.marca('previsao_entrega',v,false);
+ assert.deepEqual(e.corpo(),{...corpo,previsao:{grupos:['hoje','amanha'],de:null,ate:null}});
+ await e.data('de','2026-12-16');assert.deepEqual(e.corpo().previsao,{grupos:['hoje','amanha'],de:'2026-12-16',ate:null});
+ assert.equal(e.link('previsao_entrega').textContent,'Filtro ligado');
+ await e.limpar('previsao_entrega');assert.deepEqual(e.corpo(),corpo);assert.equal(e.botao(),false);
+ assert.equal(e.calls(LISTA).length+e.calls(EXCEL).length,0,'nada da rota do ERP');
+ // A coluna que o grupo fecha: sem a linha e sem o Filtrar; nada dela vai no corpo.
+ const x=await setup({me:{...EU,colunas:{pedidos:{ocultas:['total','previsao_entrega'],sem_layout:false}}}});
+ assert.deepEqual([...x.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),FILTRA_NA_CONSULTA.filter(k=>k!=='total'&&k!=='previsao_entrega'));
+ assert.equal(x.layout().querySelector('[data-pv-layout-row="total"],[data-pv-layout-row="previsao_entrega"]'),null);
+ assert.equal('total' in x.corpo()||'previsao' in x.corpo(),false);
+});
+
+// 17/12/2026 (mesma regra do dono): o grupo que tira o Layout ("A pessoa usa o Layout nesta tabela" desmarcada) tira o
+// arrumar das colunas, não o Filtrar das que ficam abertas — no lugar do Layout, o botão Filtros.
+test('17/12 consulta without the Layout: the "Filtros" button lists only the open columns that filter, in their groups, with no box to show a column, no handle and no "Marcar todas"; Total and Previsão filter through it like through the Layout; Esc closes it',async()=>{
+ const me={...EU,colunas:{pedidos:{ocultas:['cliente','produtos_categoria'],sem_layout:true}}};
+ const e=await setup({me,quantos:b=>b.total?7:undefined}),{d}=e,corpo=e.corpo();
+ assert.equal(d.querySelector('[data-pv-menu="layout"]'),null,'sem o botão Layout');
+ const botao=d.querySelector('[data-pv-menu="filtros"]');assert.equal(botao.textContent.trim(),'Filtros');assert.equal(botao.getAttribute('aria-expanded'),'false');
+ const box=e.layout();assert.equal(box.dataset.pvMenuBox,'filtros');assert.equal(box.getAttribute('aria-label'),'Filtros');
+ assert.equal(d.querySelector('[data-pv-menu="filtros"]').getAttribute('aria-expanded'),'true');
+ const linhas=[...box.querySelectorAll('[data-pv-layout-row]')].map(r=>r.dataset.pvLayoutRow);
+ assert.deepEqual(linhas,FILTRA_NA_CONSULTA.filter(k=>k!=='produtos_categoria'),'só as abertas que filtram, na ordem de fábrica');
+ assert.deepEqual([...box.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),linhas);
+ assert.deepEqual([...box.querySelectorAll('[data-pv-layout-grupo]')].map(g=>[g.dataset.pvLayoutGrupo,g.querySelector('.pv-layout-titulo').textContent]),[['pedido','Pedido'],['logistica','Logística'],['envio','Envio']]);
+ assert.equal(box.querySelector('input,.ordem-alca,.ordem-original,[data-pv-layout-all],[data-pv-layout-none]'),null,'nada de mostrar, esconder ou arrumar colunas');
+ assert.equal(box.querySelector('[data-pv-layout-row="total"]').textContent,'Total (R$)Filtrar');
+ // O Total e a Previsão como pelo Layout.
+ await e.abrir('total');await e.digita('250');
+ assert.deepEqual(e.corpo(),{...corpo,total:{op:'maior',valor:'250.00'}});assert.equal(e.nota(),'7 pedidos com Total maior que R$ 250,00.');
+ assert.equal(e.botao(),true,'o Filtros diz que há filtro ligado');assert.equal(e.link('total').textContent,'Filtro ligado');
+ assert.equal(d.activeElement,e.valor(),'o foco fica no campo');
+ await e.abrir('previsao_entrega');await e.marca('previsao_entrega','sem',false);
+ assert.deepEqual(e.corpo().previsao,{grupos:['vencida','hoje','amanha','depois'],de:null,ate:null});assert.deepEqual(e.corpo().total,{op:'maior',valor:'250.00'});
+ assert.equal(e.calls(LISTA).length,0);
+ // Esc fecha; abrir de novo começa com as caixas fechadas, e os filtros continuam ligados.
+ d.querySelector('[data-pv-menu-box="filtros"] input').dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();
+ assert.equal(d.querySelector('[data-pv-menu-box]'),null);assert.equal(d.activeElement,d.querySelector('[data-pv-menu="filtros"]'));
+ assert.equal(e.layout().querySelector('[data-pv-layout-box]'),null);assert.equal(e.link('previsao_entrega').textContent,'Filtro ligado');
+ // Nenhuma coluna aberta filtra: nem o botão.
+ const nada=await setup({me:{...EU,colunas:{pedidos:{ocultas:FILTRA_NA_CONSULTA,sem_layout:true}}}});
+ assert.equal(nada.d.querySelector('[data-pv-menu="filtros"],[data-pv-menu="layout"]'),null);
 });
 
 test('M-912 Previsão de entrega: De and Até typed on the keyboard — the browser tells each digit (the year goes by 0002, 0020, 0202): nothing is read and the field is not redrawn until the date is whole and the typing stops; a half date is dropped on leaving; picked in the calendar it is at once',async()=>{
@@ -366,7 +423,7 @@ test('M-913: what is saved with the box shut and the filter off also counts — 
 test('M-913: who only consults has no Filtrar in the five columns, reads none of the whole-list numbers and sends nothing of them',async()=>{
  const e=await setup({me:EU,reembolso:REEMBOLSOS});
  const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);
- assert.deepEqual(filtros,['plataforma','produtos_categoria','logistica','tag_envio']); // 16/12/2026: + o Monitorar
+ assert.deepEqual(filtros,FILTRA_NA_CONSULTA); // 16/12/2026: + o Monitorar; 17/12/2026: + o Total e a Previsão de entrega
  for(const k of ['video_envio','video_devolucao','devolucao','reembolso'])assert.ok(e.layout().querySelector(`[data-pv-layout-row="${k}"]`),k);
  assert.equal(e.calls(NUMEROS).length+e.todos().length+e.calls(URGENTES).length,0);
  const b=e.corpo();assert.equal('sim_nao' in b||'status_plataforma' in b,false);

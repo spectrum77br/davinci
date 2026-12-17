@@ -649,6 +649,11 @@ html[data-tema] .p2-side .p2-moves:not(.p2-parts) .p2-col-qty{width:52px}
 .catalog-bar .p2-layout-menu .pv-layout-titulo>label{font-weight:600}
 .catalog-bar .p2-layout-menu label{display:flex;align-items:center;gap:8px;margin:0;padding:4px;border-radius:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,42);cursor:pointer}
 .catalog-bar .p2-layout-row>label{flex:1 1 auto;min-width:0}
+/* 17/12/2026: o menu Filtros (sem o Layout do grupo) — o nome da coluna e o do grupo sem caixinha, no mesmo lugar e letra. */
+.catalog-bar .p2-layout-menu .pv-filtros-nome{flex:1 1 auto;min-width:0;padding:4px;font-size:12px;line-height:16px;font-weight:400;color:rgb(15,23,42)}
+.catalog-bar .p2-layout-menu .pv-layout-titulo>.pv-filtros-nome{font-weight:600}
+.catalog-bar .p2-layout-menu .pv-filtros-nome.p2-layout-sub{padding-left:16px}
+.catalog-bar .pv-so-filtros>.p2-layout-options{border-top:0;padding-top:0}
 .catalog-bar .p2-layout-menu input[type=checkbox],.catalog-bar .p2-layout-menu input[type=radio]{width:16px;height:16px;min-height:16px;margin:0;padding:0;flex:none}
 .catalog-bar .p2-layout-link{flex:none;margin-right:4px;padding:0;border:0;border-radius:0;background:none;color:var(--tema-texto);font:inherit;font-size:11px;font-weight:500;line-height:14px;box-shadow:none}
 .catalog-bar .p2-layout-link:hover{text-decoration:underline;filter:none}

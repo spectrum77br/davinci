@@ -2674,7 +2674,8 @@ async function setupConsulta(me=EU_PEDIDOS,opts={}){
   if(f.consultaResp)return resposta(...f.consultaResp);
   const vazia=body.q==='nada';
   // 16/12/2026: as regras do produto só com `regras` no corpo (services/pedidos_consulta.regras_da_pagina).
-  return resposta(200,{items:vazia?[]:f.vendas,total:vazia?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes,plataformas_cadastro:f.plataformas,equipes_cadastro:f.equipes,...(body.regras===true&&f.regras!==undefined?{regras:f.regras}:{})});
+  // 17/12/2026: e as `contagens` (a da Previsão de entrega), que a lista do ERP manda sempre (M-908).
+  return resposta(200,{items:vazia?[]:f.vendas,total:vazia?0:f.total,offset:body.offset,limit:body.limit,situations:{6:'Em aberto',15:'Em andamento',21:'Em digitação'},opcoes:f.opcoes,plataformas_cadastro:f.plataformas,equipes_cadastro:f.equipes,...(f.contagens?{contagens:f.contagens}:{}),...(body.regras===true&&f.regras!==undefined?{regras:f.regras}:{})});
  };
  const e=await setup({portao:true,rotas,address:'http://127.0.0.1:8765/erp?embed=1#orders/store',...opts,
   prepara:f=>{f.me=me;f.opcoes=CONSULTA_OPCOES;opts.prepara?.(f);},
@@ -2717,7 +2718,7 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Devolução']);
- // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
+ // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas que não pedem o cadastro do ERP.
  const registro=pedidosDoServidor();
  // 16/12/2026: + Localização, Monitorar e Nota (27) e, depois, Categoria de venda, Produtos condições e Centro de custo (30).
  assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,30);
@@ -2728,9 +2729,9 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),semReembolso.map(c=>c[0]));
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),semReembolso.map(c=>c[1]));
- // 16/12/2026: + o Monitorar (os grupos vêm do DaVinci, na cerca da pessoa).
- assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','logistica','tag_envio']);
- assert.deepEqual(e.n.filtra().sort(),['logistica','plataforma','produtos_categoria','tag_envio']);
+ // 16/12/2026: + o Monitorar (os grupos vêm do DaVinci, na cerca da pessoa). 17/12/2026: + o Total e a Previsão de entrega.
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','total','produtos_categoria','previsao_entrega','logistica','tag_envio']);
+ assert.deepEqual(e.n.filtra().sort(),['logistica','plataforma','previsao_entrega','produtos_categoria','tag_envio','total']);
  e.columns(['etiqueta']);await settle();
  // Número, cliente e situação são só texto; a etiqueta da conta não baixa; nada de "Ler na conta".
  const numero=e.row(ML).querySelector('.pv-numero .pv-num');
@@ -2806,7 +2807,8 @@ test('09/12 consulta: the columns the person\'s groups close leave the table and
  const s=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['cliente','total','cep'],sem_layout:true}}},{guardado});
  assert.deepEqual(s.headers(),['','Pedido marketplace','Data','Plataforma','Conta','Situação','Descrição','Código','Qtd','Produtos categoria','Categoria de venda','Produtos condições','Centro de custo','Status','Localização','Prev. entrega','Monitorar','Envio','Corte','Imprimir','Etiqueta','Tag de envio','Vídeo envio','Impressão','Vídeo devolução','Devolução','Chamado']);
  assert.equal(s.ultima().regras,true,'16/12/2026: as três do cadastro à vista, a lista vem com as regras');
- assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Atualizar']);
+ // 17/12/2026: sem o Layout, o Filtros (os Filtrar das colunas abertas; pedidos2-filtros-layout-m912.cjs).
+ assert.deepEqual(s.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Filtros','Atualizar']);
  assert.equal(s.d.querySelector('[data-pv-menu="layout"]'),null);
  assert.equal(s.d.querySelector('th[data-ordem-th]'),null);
  assert.equal(s.w.localStorage.getItem('erp.pedidos2.colunas'),guardado['erp.pedidos2.colunas'],'a escolha guardada fica como estava');
@@ -2866,6 +2868,32 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
  // traz erp_pedidos_estoque (erp_acesso.ve_pedidos_estoque): sem o Gerente da Pedidos (M-724, até o Eduardo decidir).
  const g=await setupConsulta({...EU_PEDIDOS,erp_pedidos_estoque:true});
  assert.deepEqual([...g.d.querySelectorAll('[data-pv-subaba]')].map(b=>b.dataset.pvSubaba),['manutencao','pedidos']);
+});
+
+// 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo", "se marcar que e para ver e para ver", "não pode
+// ter uma trava"): a trava do estoque tira o Layout (arrumar as colunas), não o Filtrar das colunas de trabalho abertas.
+test('17/12 consulta: the locked stock staff (no Layout) get the "Filtros" button with the Filtrar of their open work columns — Plataforma, Previsão de entrega and Tag de envio, never Total (the lock closes it) — no box to show a column and no handle; Previsão filters through DaVinci\'s route and lights the button',async()=>{
+ const trava={pedidos:{ocultas:['cep','chamado','produtos_categoria','total','video_devolucao','video_envio','devolucao','localizacao','logistica','nota','categoria_venda','produtos_condicoes','centro_custo'],sem_layout:true}};
+ const so={...EU_PEDIDOS,permissions:{controle_estoque:{view:true,edit:true}},colunas:trava};
+ const e=await setupConsulta(so),d=e.d;
+ assert.equal(d.querySelector('[data-pv-menu="layout"]'),null,'sem o botão Layout');
+ assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Filtros','Atualizar']);
+ const box=e.menu('filtros');
+ assert.deepEqual(e.linhas(),['plataforma','previsao_entrega','tag_envio']);
+ assert.equal(box.querySelector('input,.ordem-alca,.ordem-original,[data-pv-column],[data-pv-grupo]'),null);
+ assert.equal(d.querySelector('[data-pv-layout-row="total"]'),null,'o Total a trava fecha');
+ d.querySelector('[data-pv-layout-filter="previsao_entrega"]').click();await settle();
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-box="previsao_entrega"] [data-pv-lvalue]')].map(i=>[i.value,i.checked]),[['vencida',true],['hoje',true],['amanha',true],['depois',true],['sem',true]]);
+ e.change(d.querySelector('[data-pv-layout-box="previsao_entrega"] [data-pv-lvalue][value="sem"]'),false);await settle();
+ assert.deepEqual(e.ultima().previsao,{grupos:['vencida','hoje','amanha','depois'],de:null,ate:null});
+ assert.ok(d.querySelector('[data-pv-menu="filtros"]').classList.contains('is-filtered'));
+ assert.equal(d.querySelector('[data-pv-layout-filter="previsao_entrega"]').textContent,'Filtro ligado');
+ // A Plataforma também, e as duas juntas na mesma leitura da rota do DaVinci.
+ d.querySelector('[data-pv-layout-filter="plataforma"]').click();await settle();
+ e.change(d.querySelector('[data-pv-layout-box="plataforma"] [data-pv-lvalue][value="ml"]'),false);await settle();
+ assert.deepEqual([e.ultima().plataformas,e.ultima().previsao.grupos],[['shopee'],['vencida','hoje','amanha','depois']]);
+ assert.ok(e.caminhos().every(c=>[...SO_PEDIDOS,'/api/pedidos-venda/logistica'].includes(c)),JSON.stringify(e.caminhos()));
+ assert.deepEqual(e.n.barrados(),[]);
 });
 
 test('11/12 consulta: the stock staff with the Layout released (israel, marrocos, londres) start on the same work columns, but have the Layout button with every consulta column to add; what they save in this browser wins',async()=>{
