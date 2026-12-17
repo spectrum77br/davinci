@@ -17,7 +17,10 @@ apagar nada:
 O que é só da pessoa vai junto (`LEVA_JUNTO`: grupos, preferências, trava da senha, acessos ao
 Histórico, conector do Claude, rascunhos e pastas do e-mail, Threema, alertas, aprovador de
 mudanças, prévias do Organizar, lojas do Atendimento e, desde a M-991 de 17/12/2026, as marcas de
-conferido da tela antiga Controle de Estoque); chave SET NULL vira NULL; o Histórico
+conferido que não contam na Conferência: as da tela antiga Controle de Estoque nas seções Pedidos e
+Envios e as desmarcadas). A marca de Conferido da seção Estoque (aba Operação › Estoque ›
+Movimentação e a tela antiga), que a Conferência por armazém e o Financeiro contam, continua
+segurando a pessoa (`SEGURA_SO`); chave SET NULL vira NULL; o Histórico
 continua com o `ator_nome`. Ela também sai dos leitores das caixas de e-mail (uma lista em JSON,
 sem chave). Depois de apagada, o nome fica livre. O id, as chaves (e-mail, open_id) e o nome vão
 para `usuarios_excluidos` (0678): o ERP e o DaVinci mostram o nome de quem lançou pela chave
@@ -28,8 +31,8 @@ linhas de quem saiu antes podem gastar o teto do gatilho (200 por pedido), e ela
 quando falta (revisão da junção, 16/12/2026).
 
 Diferença da 0670: lá `background_jobs`, `oauth_states` e `pricing_push_idempotency` iam junto; aqui
-SEGURAM, como pede o texto da M-976 (estão na lista do negócio). E `stock_checks` (M-991): lá
-segura, aqui vai junto.
+SEGURAM, como pede o texto da M-976 (estão na lista do negócio). E `stock_checks` (M-991): lá segura
+inteira; aqui só a marca que a Conferência conta.
 """
 
 # ruff: noqa: S608 — SQL montado só com nomes lidos do pg_constraint (entre aspas, quote_ident)
@@ -67,15 +70,20 @@ LEVA_JUNTO: frozenset[str] = frozenset(
         # Não está no texto do Harry: é a regra de auto-aprovação pedida pela pessoa (dela).
         "sistema_mudanca_auto_aprovacao",
         # M-991: a marca de conferido da tela antiga Controle de Estoque é da pessoa (dono,
-        # 17/12/2026: apagar junto). A aba Operação › Estoque › Movimentação grava na mesma tabela
-        # (seção "estoque"), e a Conferência e o Financeiro contam essas marcas
-        # (services/estoque_movimentacao): excluir a pessoa as leva junto.
+        # 17/12/2026: apagar junto). Só a que a Conferência conta segura (SEGURA_SO).
         "stock_checks",
         "threema_envio_destinatario",
         "threema_grupo_membro",
         "user_settings",
     }
 )
+
+
+# M-991: de uma tabela que vai junto, as linhas que ainda seguram a pessoa (condição SQL fixa, sem
+# nada vindo de fora). A marca de Conferido da seção Estoque é a que a Conferência por armazém e o
+# Financeiro contam (services/estoque_movimentacao._conferidos e conferencia_base): apagá-la mudaria
+# os pedidos conferidos e o "a pagar" dos dias passados.
+SEGURA_SO: dict[str, str] = {"stock_checks": "section = 'estoque' AND conferido"}
 
 
 @dataclass(frozen=True)
@@ -122,6 +130,10 @@ GRUPOS: dict[str, Grupo] = {
     "pricing_overrides": Grupo("{n}", "ajuste de preço", "ajustes de preço", negocio=True),
     "pricing_push_idempotency": Grupo("{n}", "envio de preço", "envios de preço", negocio=True),
     "segments": Grupo("{n}", "segmento", "segmentos", negocio=True),
+    # M-991: só as marcas de SEGURA_SO (as outras vão junto).
+    "stock_checks": Grupo(
+        "{n}", "conferência de estoque", "conferências de estoque", negocio=True
+    ),
     "auditoria": Grupo("{n}", "registro de auditoria", "registros de auditoria", negocio=True),
     "sync_logs": Grupo(
         "{n}", "registro de sincronização", "registros de sincronização", negocio=True
@@ -208,6 +220,8 @@ async def _contar_grupo(
     for nome, cs in tabelas.items():
         onde = cs[0].onde
         cond = " OR ".join(f"{c.col} = :id" for c in cs)
+        if nome in SEGURA_SO:
+            cond = f"({cond}) AND {SEGURA_SO[nome]}"
         if grupo.distinto and nome in grupo.distinto:
             partes.append(f'SELECT "{grupo.distinto[nome]}"::text AS x FROM {onde} WHERE {cond}')
         else:
@@ -222,7 +236,7 @@ async def o_que_segura(session: AsyncSession, user_id: UUID) -> str | None:
     None se nada segura. Só lê."""
     por_grupo: dict[str, dict[str, list[Chave]]] = {}
     for ch in await chaves(session):
-        if segura(ch):
+        if segura(ch) or ch.tabela in SEGURA_SO:
             g = GRUPO_DA_TABELA.get(ch.tabela, ch.tabela)
             por_grupo.setdefault(g, {}).setdefault(ch.tabela, []).append(ch)
     partes: list[str] = []
