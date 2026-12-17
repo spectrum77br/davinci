@@ -306,8 +306,8 @@ async def test_fornecedor_com_pix_e_com_transferencia(client, make_user, auth_as
     assert r.status_code == 422
     # A lista traz os 5 campos e a regra.
     lista = {a["nome"]: a for a in (await client.get(FORN)).json()}
-    assert lista["Com PIX"]["forma_pagamento"] == "transferencia"
-    assert lista["Sem dados"]["com_dados_de_pagamento"] is False
+    assert lista["com pix"]["forma_pagamento"] == "transferencia"
+    assert lista["sem dados"]["com_dados_de_pagamento"] is False
 
 
 @pytest.mark.asyncio

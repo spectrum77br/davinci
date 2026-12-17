@@ -649,8 +649,10 @@ async def test_fornecedor_novo_e_conta_apagada_em_contas(client, db, harry, base
     }
     r = await client.post(f"{ROTA}/{id_}/conta", json=corpo)
     assert r.status_code == 201, r.text
+    # M-985: o nome do fornecedor novo é gravado em minúsculas, e o aviso já diz assim.
+    assert r.json()["aviso"].startswith("R$ 130,00 em Contas › Pagar para técnico novo, ")
     novo = (await db.execute(select(FinanceiroAgente))).scalar_one()
-    assert (novo.papel, novo.nome, novo.banco) == ("fornecedor", "Técnico Novo", "Banco X")
+    assert (novo.papel, novo.nome, novo.banco) == ("fornecedor", "técnico novo", "Banco X")
     # O mesmo nome com outro CNPJ não entra; a mesma pessoa, com os mesmos dados, é reaproveitada.
     outro = (await client.post(ROTA, json=_corpo(base))).json()["id"]
     outra_pessoa = {**corpo, "pagamento": {**corpo["pagamento"], "documento": "11444777000161"}}
@@ -1126,7 +1128,7 @@ async def test_a_equipe_inclui_o_reembolso_ja_com_a_conta_a_pagar(
     j = r.json()
     dia = regras.hoje().strftime("%d/%m/%Y")
     assert j["aviso"] == (
-        f"Reembolso incluído: R$ 50,00 em Contas › Pagar para Cliente Exemplo, vencimento {dia}"
+        f"Reembolso incluído: R$ 50,00 em Contas › Pagar para cliente exemplo, vencimento {dia}"
     )
     assert (j["estado"], j["contas"], j["valor"]) == ("pagar", "A pagar", -50.0)
     assert j["observacoes"] == "veio quebrado"
@@ -1138,7 +1140,7 @@ async def test_a_equipe_inclui_o_reembolso_ja_com_a_conta_a_pagar(
     agente = await db.get(FinanceiroAgente, conta.agente_id)
     assert (agente.papel, agente.nome, agente.tipo_pessoa) == (
         "fornecedor",
-        "Cliente Exemplo",
+        "cliente exemplo",
         "PF",
     )
     assert (agente.documento, agente.chave_pix) == ("52998224725", "cliente@exemplo.com")
@@ -1283,9 +1285,9 @@ async def test_a_mesma_pessoa_pela_segunda_vez_reaproveita_o_cadastro(
     outra_vez = _conta(nome="cliente  exemplo da silva", documento="52998224725")
     outra_vez["pagamento"]["chave_pix"] = "+55 11 900000000"
     r = await client.post(ROTA, json=_corpo(base, observacoes="2ª", conta=outra_vez))
-    assert (r.status_code, r.json()["conta_de"]) == (201, "Cliente Exemplo")
+    assert (r.status_code, r.json()["conta_de"]) == (201, "cliente exemplo")
     assert await _contagens(db) == (2, 2, 1)
-    gravado = ("Cliente Exemplo", "52998224725", "pix", "(11) 90000-0000")
+    gravado = ("cliente exemplo", "52998224725", "pix", "(11) 90000-0000")
     assert await _cadastro(db) == gravado
 
     # Outra chave: recusa, nada muda e o que está gravado não aparece na resposta.

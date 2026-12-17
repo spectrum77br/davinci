@@ -378,7 +378,7 @@ async def test_reembolso_pago_nao_paga_de_novo(client, db, eu):
     i = await linha()
     dia = hoje().strftime("%d/%m/%Y")
     assert (i["estado"], i["contas"]) == ("pago", "Pago")
-    assert i["contas_dica"] == f"Cliente Exemplo · pago em {dia} (não estorna)"
+    assert i["contas_dica"] == f"cliente exemplo · pago em {dia} (não estorna)"
     assert i["valor"] is not None
 
     # Estornar a conta ou o reembolso, gerar outra conta e a lixeira: nada disso com a conta paga.

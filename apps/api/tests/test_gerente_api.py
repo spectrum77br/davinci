@@ -310,7 +310,7 @@ async def test_nao_le_pix_nem_conta_de_banco(client, db, make_user, gerentao):
     assert (await client.get(url, cookies=cookies)).json()[0]["chave_pix"] == "pix@fornecedor.com"
     client.cookies.clear()
     (visto,) = (await client.get(url, headers=_h())).json()
-    assert (visto["nome"], visto["chave_pix"]) == ("Fornecedor B", None)
+    assert (visto["nome"], visto["chave_pix"]) == ("fornecedor b", None)
     assert visto["com_dados_de_pagamento"] is True
 
     # a Contas a pagar mostra como pagar (15/12/2026): o dono vê o PIX, a IA não

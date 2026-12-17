@@ -8,6 +8,8 @@
   Inscrição que estava gravada (não sobra dado de PJ escondido); mandar Inscrição junto com PF é
   recusado.
 - Nome e CPF/CNPJ não se repetem dentro do mesmo cadastro (fornecedor ou cliente).
+- M-985 (16/12/2026): o nome é gravado sempre em letras minúsculas (pedido do dono: "Trave o
+  sistema"), aqui no `conferir`, no fornecedor novo do Reembolso e na carga do financeiro.
 - M-747 (Prévia 142, Parte B): o Fornecedor tem Forma de pagamento (PIX ou Transferência), Chave
   PIX, Banco, Agência e Conta. Opcionais; o campo que não vale na Forma escolhida é apagado. O
   Cliente não tem dados de pagamento (mandar algum é recusado).
@@ -83,6 +85,11 @@ def conferir(dados: dict[str, Any], mudou: set[str]) -> dict[str, Any]:
     """Confere e limpa os campos JÁ JUNTADOS (o gravado + o que mudou). Devolve os campos a gravar.
     `mudou` = os campos que vieram neste pedido (para saber se a Inscrição foi mandada agora)."""
     out = dict(dados)
+    # M-985 (16/12/2026): o nome do Fornecedor e do Cliente é gravado sempre em letras minúsculas
+    # ("Ç" → "ç" também). No PATCH o nome gravado passa por aqui junto: editar qualquer campo de um
+    # cadastro também deixa o nome em minúsculas.
+    if out.get("nome"):
+        out["nome"] = out["nome"].lower()
     tipo = out.get("tipo_pessoa")
 
     digitado = out.get("documento")
