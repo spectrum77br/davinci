@@ -1338,9 +1338,9 @@ async def salvar(
     chegou = _bool(corpo.get("chegou"))
     if chegou is None:
         raise _falta('"O pacote chegou?".')
+    # 17/12/2026 (Eduardo: "tire a obrigatoriedade do video devolução"): o vídeo é opcional; com
+    # link, ele continua tendo que ser um link (começa com http).
     video = _video(corpo.get("video"))
-    if chegou and not video:
-        raise _falta("o vídeo da devolução.")
     sem_chegar = None
     if not chegou:
         sem_chegar = _int(corpo.get("o_que_aconteceu"))

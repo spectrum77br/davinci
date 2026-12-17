@@ -149,7 +149,7 @@ test('M-836: Shopee 2612041TSXF7J8 — one row per piece without tag, Manutenç�
  await e.change(e.q('[data-pdv-chegou][value="sim"]'),true);
  assert.deepEqual(e.qa('tr[data-pdv-codigo]').map(t=>t.dataset.pdvCodigo),['dg060','a003','a004']);
  assert.ok(!/\b[a-z]+\d+\.(cd|ci|dv|pi|ra|sp)\b/.test(e.q('[data-pdv-tabela]').textContent),'código sem tag');
- assert.match(e.falta(),/Vídeo da devolução/);assert.match(e.falta(),/O que fazer \(dg060\)/);
+ assert.doesNotMatch(e.falta(),/Vídeo/,'o vídeo é opcional (17/12/2026)');assert.match(e.falta(),/O que fazer \(dg060\)/);
  // dg060: Manutenção, fábrica Não, os dois serviços (o máximo vale: 45 > 40 fica "Falta").
  await e.change(e.linha('dg060').querySelector(`[data-pdv-oque][value="${MANUTENCAO}"]`),true);
  await e.change(e.linha('dg060').querySelector('[data-pdv-fabrica][value="nao"]'),true);
@@ -173,7 +173,11 @@ test('M-836: Shopee 2612041TSXF7J8 — one row per piece without tag, Manutenç�
  assert.equal(e.texto('[data-pdv-ao-situacao]'),'Situação do pedido: Perdimento · a pior das peças');
  assert.equal(e.texto('[data-pdv-ao-chamado]'),'Um chamado só, na Shopee: Limpeza R$ 30,00 + Troca de película R$ 15,00 (dg060) + Perdimento Uranyx Relógio R$ 65,00 (a004, custo) = R$ 110,00');
  assert.equal(e.texto('[data-pdv-ao-reembolso]'),'Quando reembolsar, a linha entra sozinha em Pedidos › Reembolsos.');
- assert.equal(e.falta(),'Falta: Vídeo da devolução.');assert.ok(e.salvar().disabled);
+ // 17/12/2026 (Eduardo: "tire a obrigatoriedade do video devolução"): sem vídeo nada falta (o rótulo sem *); o que foi
+ // digitado e não é link trava; o link solta.
+ assert.equal(e.falta(),'');assert.ok(!e.salvar().disabled);assert.equal(e.texto('[data-pdv-video-rotulo]'),'Vídeo da devolução');
+ await e.type(e.q('[data-pdv-video]'),'video da cliente');
+ assert.equal(e.falta(),'Falta: Vídeo da devolução (link).');assert.ok(e.salvar().disabled);
  await e.type(e.q('[data-pdv-video]'),'https://drive.example/video-dg060');
  assert.equal(e.falta(),'');assert.ok(!e.salvar().disabled);
  // O Estoque em dúvida (503 com `retomar`): a janela fica aberta e o próximo Salvar manda o `retomar` de volta,

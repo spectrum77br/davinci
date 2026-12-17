@@ -6,7 +6,8 @@
 // troca.pode_escrever do POST da situação); com a devolução já salva, a data; nas outras, "—". Quem só consulta (o
 // Pedidos dos grupos) vê a data ou "—", sem botão.
 // A janela, no molde do Finalizar manutenção (pedidos2-manutencao.js): × no canto, o subtítulo (conta · cliente ·
-// compra · descrição · total), em cima Responsável* | O pacote chegou?* | Vídeo da devolução (obrigatório só com Sim);
+// compra · descrição · total), em cima Responsável* | O pacote chegou?* | Vídeo da devolução (opcional desde 17/12/2026,
+// Eduardo: "tire a obrigatoriedade do video devolução"; com link, só vale link http);
 // com Sim, uma linha por PEÇA (o kit aberto, por unidade, código sem tag): Peça | Código | Custo | O que fazer* |
 // Detalhe; com Não, "O que aconteceu?*" para o pedido todo. Embaixo, o quadro "Ao salvar", ao vivo (só prévia: quem
 // decide é o servidor). Salvar só liga sem nada faltando ("Falta: …") e manda UM envio para a rota da parte B
@@ -159,7 +160,7 @@ function pdvTopo(c){
  const chegou=`<div class="pm-fin-campo pdv-campo" role="group" aria-label="O pacote chegou?"><span>O pacote chegou? *</span><div class="pm-fin-caixas">${caixa('sim','Sim',c.chegou===true)}${caixa('nao','Não',c.chegou===false)}</div></div>`;
  const link=pdvVideoGravado(p);
  const video=link?`<div class="pm-fin-campo pdv-campo"><span>Vídeo da devolução</span><a class="lst-link pdv-video-link" data-pdv-video-link href="${esc(link)}" target="_blank" rel="noopener noreferrer">ver vídeo</a></div>`
-  :`<label class="pm-fin-campo pdv-campo"><span data-pdv-video-rotulo>Vídeo da devolução${c.chegou===true?' *':''}</span><input data-pdv-video value="${esc(c.video)}" maxlength="2000" placeholder="Cole o link do vídeo" autocomplete="off" ${t}></label>`;
+  :`<label class="pm-fin-campo pdv-campo"><span data-pdv-video-rotulo>Vídeo da devolução</span><input data-pdv-video value="${esc(c.video)}" maxlength="2000" placeholder="Cole o link do vídeo" autocomplete="off" ${t}></label>`;
  return `<div class="pdv-topo">${resp}${chegou}${video}</div>`;
 }
 function pdvOque(c,x,i){
@@ -288,7 +289,8 @@ function pdvFalta(c){
  if(c.modo==='devolucao'){
   if(!c.resp)f.push('Responsável');
   if(c.chegou===null)f.push('O pacote chegou?');
-  if(c.chegou===true&&!pdvVideoGravado(p)&&!pvLinkOk(c.video.trim()))f.push('Vídeo da devolução');
+  // 17/12/2026: o vídeo é opcional; o que foi digitado e não é link ainda trava (o servidor recusaria).
+  if(c.chegou===true&&!pdvVideoGravado(p)&&c.video.trim()&&!pvLinkOk(c.video.trim()))f.push('Vídeo da devolução (link)');
   if(c.chegou===false&&!c.aconteceu)f.push('O que aconteceu?');
  }
  if(c.modo==='peca'||c.chegou===true){
@@ -328,7 +330,7 @@ function pdvAtualizar(c){
   const ef=d.querySelector(`[data-pdv-efeito="${i}"]`);if(ef)ef.textContent=pdvEfeito(c,x);
  });
  const ao=d.querySelector('[data-pdv-ao-salvar]');if(ao)ao.outerHTML=pdvAoSalvar(c);
- const rot=d.querySelector('[data-pdv-video-rotulo]');if(rot)rot.textContent=`Vídeo da devolução${c.chegou===true?' *':''}`;
+ const rot=d.querySelector('[data-pdv-video-rotulo]');if(rot)rot.textContent='Vídeo da devolução';
  const falta=pdvFalta(c);
  d.querySelector('[data-pdv-falta]').textContent=c.previa&&falta.length?`Falta: ${falta.join(', ')}.`:'';
  const ir=d.querySelector('[data-pdv-salvar]');ir.disabled=!pdvPronto(c);ir.textContent=c.busy?'Salvando…':'Salvar';
