@@ -26,7 +26,10 @@ O que estes testes seguram:
   pedido;
 - SUGESTÕES DE TROCA (item 4, fase 4b, 05/10/2026): só na falta de
   estoque e com `atendimento_troca_sugestoes_ativa`; nenhuma chamada ao
-  Bling além das Observações; o % do custo só para quem vê a Margem.
+  Bling além das Observações; o % do custo só para quem vê a Margem;
+- NOTA DO PEDIDO (M-1012, 17/12/2026): as linhas da nota do DaVinci entram
+  no topo das Observações sem repetir; nota vazia = a resposta de hoje; a
+  leitura que falha não derruba o painel.
 """
 
 from __future__ import annotations
@@ -68,7 +71,7 @@ from app.models import (
 from app.routers import atendimento as rota
 from app.routers import atendimento_painel
 from app.security.cipher import encrypt_json
-from app.services import links_shopee
+from app.services import links_shopee, pedido_nota
 from app.services.atendimento import etiqueta_fatos, gravar, ia, painel, troca_sugestoes
 from app.services.atendimento.constantes import e_nota
 from tests.conftest import CategoriaDeVenda
@@ -1546,3 +1549,97 @@ async def test_sugestoes_falham_sozinhas(
         "falhou": True,
     }
     assert p["estoque"]["itens"][0]["sku"] == "dg053.sp"
+
+
+# ─────────────── a nota do pedido no DaVinci (M-1012) ───────────────
+
+
+def _obs(texto, **resto):
+    return {
+        "observacoes": texto,
+        "observacoes_internas": "interna",
+        "lido_em": "2026-12-17T10:00:00+00:00",
+        "do_cache": False,
+        "erro": None,
+        "codigo": None,
+        **resto,
+    }
+
+
+def test_observacoes_com_a_nota_no_topo_sem_repetir():
+    base = _obs("23/09 - restrição de envio\n20/09 - cliente pediu nota")
+    # Nota vazia (ou sem Observações): o MESMO dict, a resposta de hoje.
+    for nota in (None, "", "\n  \n"):
+        assert painel.observacoes_com_a_nota(base, nota) is base
+    assert painel.observacoes_com_a_nota(None, "17/12 - x") is None
+    # Toda repetida (espaços não contam): o mesmo dict.
+    assert painel.observacoes_com_a_nota(base, "23/09 -  restrição de envio ") is base
+    out = painel.observacoes_com_a_nota(
+        base,
+        "17/12 - Trocado o b115\n17/12 - Trocado o b115\n23/09 - restrição de envio\n16/12 - x",
+    )
+    assert out == {
+        **base,
+        "observacoes": "17/12 - Trocado o b115\n16/12 - x\n"
+        "23/09 - restrição de envio\n20/09 - cliente pediu nota",
+    }
+    assert base["observacoes"].startswith("23/09"), "não mexe no dict de entrada"
+    # O GET do Bling que falhou: só a nota, com o erro como veio.
+    falhou = _obs(None, erro="Bling demorou", codigo="bling_demorou")
+    assert painel.observacoes_com_a_nota(falhou, "17/12 - x") == {
+        **falhou,
+        "observacoes": "17/12 - x",
+    }
+
+
+async def test_painel_com_a_nota_do_pedido_no_topo(db, client, admin, make_user, bling):
+    dono = await make_user()
+    integ, canal = await _loja(db, dono)
+    conversa = await _conversa(db, integ, canal, pedido="250925ABC")
+    await _pedido_bling(db, numero="297840", numeroloja="250925ABC")
+    r = await client.get(f"{URL}/conversas/{conversa.id}/painel")
+    assert r.status_code == 200, r.text
+    antes = r.json()
+    assert antes["observacoes_bling"]["observacoes"] == "23/09 - restrição de envio", "vazia = hoje"
+
+    hoje = datetime(2026, 12, 17).date()
+    await pedido_nota.adicionar(
+        db, "250925ABC", "restrição de envio", "nf", hoje=hoje.replace(month=9, day=23)
+    )
+    await pedido_nota.adicionar(db, "250925ABC", "Cliente pediu a nota", "equipe", hoje=hoje)
+    await pedido_nota.adicionar(
+        db, "250925ABC", "Trocado o b115", "troca", integration_id=integ.id, hoje=hoje
+    )
+    await pedido_nota.adicionar(
+        db, "250925ABC", "De outra conta", "troca", integration_id=uuid4(), hoje=hoje
+    )
+    await pedido_nota.adicionar(db, "250925XYZ", "De outro pedido", "troca", hoje=hoje)
+    await db.commit()
+    r = await client.get(f"{URL}/conversas/{conversa.id}/painel")
+    assert r.status_code == 200, r.text
+    depois = r.json()
+    assert depois["observacoes_bling"]["observacoes"] == (
+        "17/12 - Trocado o b115\n17/12 - Cliente pediu a nota\n23/09 - restrição de envio"
+    )
+    assert bling.chamadas == [9001], "o GET do Bling segue igual (com a memória de 5 min)"
+    # O resto do painel não muda.
+    for chave in ("pedido", "estoque", "links", "ve_margem", "adspower"):
+        assert depois[chave] == antes[chave], chave
+
+
+async def test_painel_nota_que_falha_nao_derruba(db, client, admin, make_user, bling, monkeypatch):
+    dono = await make_user()
+    integ, canal = await _loja(db, dono)
+    conversa = await _conversa(db, integ, canal, pedido="250925ABC")
+    await _pedido_bling(db, numero="297840", numeroloja="250925ABC")
+
+    async def quebra(session, numeroloja, integration_id=None):
+        await session.execute(text("SELECT 1/0"))
+
+    monkeypatch.setattr(pedido_nota, "texto", quebra)
+    r = await client.get(f"{URL}/conversas/{conversa.id}/painel")
+    assert r.status_code == 200, r.text
+    p = r.json()
+    assert p["observacoes_bling"]["observacoes"] == "23/09 - restrição de envio"
+    assert p["pedido"]["numero_bling"] == "297840"
+    assert p["estoque"]["itens"][0]["sku"] == "dg053.ci", "os blocos depois da nota seguem"

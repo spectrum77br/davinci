@@ -1439,6 +1439,8 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-aba-painel[hidden]{display:none}
 #pv-aba-painel-cupom .pv-rotulo{white-space:nowrap}
 .pv-painel .pv-cupom-texto{margin:6px 0 0;padding:8px 10px;border-radius:4px;background:rgb(243,244,246);font-size:12px;line-height:16px;color:rgb(15,23,41);white-space:pre-wrap;overflow-wrap:anywhere}
+/* M-1012: a nota do pedido no DaVinci, uma linha por registro ("dd/mm - texto"), no texto do valor da ficha. */
+.pv-painel .pv-nota-pedido{margin:0;padding:3px 0;font-size:12px;line-height:16px;color:rgb(15,23,41);white-space:pre-line;overflow-wrap:anywhere}
 .pv-painel .pv-botao{display:inline-flex;align-items:center;justify-content:center;flex:none;height:28px;min-height:28px;margin:0;padding:0 10px;border:.75px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;box-shadow:none}
 .pv-painel .pv-botao:hover{background:rgb(243,244,246);filter:none}
 .pv-painel .pv-botao.is-primario{background:var(--tema);border-color:var(--tema);color:var(--tema-sobre)}

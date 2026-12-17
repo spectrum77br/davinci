@@ -182,7 +182,8 @@ EXCLUIDAS = re.compile(
     # shipment check a cada leitura que muda — máquina, e é dado do cliente.
     # A situação dona no DaVinci (0684, M-1011): a troca já vai para o histórico de situação
     # (origem DaVinci, quem, quando, de, para), na mesma transação da marca.
-    r"|pedido_(situacao_historico|alteracoes|cep_loja|situacao_local)$"
+    # A nota do pedido (0685, M-1012): só se acrescenta linha, e cada linha já diz quem, quando e o quê.
+    r"|pedido_(situacao_historico|alteracoes|cep_loja|situacao_local|nota_linha)$"
     # Agenda de envio do ML e o prazo que sai dela (0536, 30/11/2026): lidas e
     # recalculadas pela máquina (a agenda todo dia, o prazo a cada minuto).
     r"|ml_(agenda_envio|prazo_agenda)$"
