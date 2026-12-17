@@ -79,6 +79,8 @@ const valor = (v: unknown) => textoDecimal(v) || '—'
   font-weight: 700;
 }
 .conta-aliquota {
+  /* O espaço antes da alíquota ("II 18,00%"): o do template some na compilação (condense). */
+  margin-left: 0.35em;
   font-weight: 400;
   color: hsl(var(--muted-foreground));
 }
