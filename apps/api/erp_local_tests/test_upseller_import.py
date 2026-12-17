@@ -478,6 +478,22 @@ def test_m1013_a_temu_store_out_of_the_copy_takes_upsellers_cancellation(erp, mo
     assert head["data"]["status"] == "CANCELLED" and head["revision_conflict"] is False
 
 
+def test_m1013_a_temu_store_whose_copy_reading_ended_like_fioree_takes_upseller(erp, monkeypatch):
+    """M-1014 ends a store's copy reading by moving it to ENCERRADAS (copied() stays true for
+    what it kept): UpSeller becomes its source all the same."""
+    from app.erp_local import bling_copy_order_probe
+
+    service_loop.adopt_bling_copy_stores(erp)
+    copy_seen(erp, "2026-11-27T09:00:00+00:00")
+    monkeypatch.setitem(bling_copy_order_probe.ENCERRADAS, "205925390", ("temu", "Barbosa"))
+    monkeypatch.delitem(bling_copy_order_probe.STORES, "205925390")
+    assert bling_copy_order_probe.copied("temu", "205925390")
+    got = upseller_import.import_sheet(erp, sheet([sale(state="Cancelado")]), "temu")
+    assert (got["conferidos"], got["novos"], got["cancelados"]) == (0, 1, 1)
+    head = head_of(erp)
+    assert head["data"]["status"] == "CANCELLED" and head["revision_conflict"] is False
+
+
 def test_m1013_a_copy_dated_ahead_of_the_clock_is_still_followed_by_one_second(erp, monkeypatch):
     from datetime import UTC, datetime, timedelta
 

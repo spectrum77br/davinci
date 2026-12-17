@@ -253,6 +253,7 @@ def test_ml_fioree_is_no_longer_read_from_the_copy_but_its_kept_sales_stay_copie
     bling_copy_orders.validate(probe.envelope([refused], NOW))
     assert probe.copied("ml", FIOREE) and not probe.copied("temu", FIOREE)
     assert not probe.copied("ml", STORE) and not probe.copied("ml", "uuid-de-integracao")
+    assert not probe.still_read("ml", FIOREE) and probe.still_read("temu", STORE)
 
 
 def test_the_probe_answers_fioree_as_not_configured(monkeypatch):

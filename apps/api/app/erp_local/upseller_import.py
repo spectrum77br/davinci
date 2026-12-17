@@ -1093,10 +1093,11 @@ def import_sheet(erp, content, platform, filtro="", now=None):
             known = _known(db, platform, store, number)
             # M-1013 (Prévia 177): only while the store is still read from the copy of Bling is
             # UpSeller a second opinion; a store out of the copy (or the switch on) takes it as
-            # its source. The 4 Temu stores are in the copy today: same result as before.
+            # its source. The 4 Temu stores are in the copy today: same result as before. Not
+            # copied(): that one also names a store whose copy reading ended (ENCERRADAS, M-1014).
             if (
                 "bling_copy_v1_read" in known
-                and bling_copy_order_probe.copied(platform, store)
+                and bling_copy_order_probe.still_read(platform, store)
                 and not switched
             ):
                 summary["conferidos"] += 1

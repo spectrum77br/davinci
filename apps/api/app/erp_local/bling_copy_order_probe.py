@@ -59,6 +59,12 @@ def copied(channel, store):
     return (STORES.get(store) or ENCERRADAS.get(store) or (None, None))[0] == channel
 
 
+def still_read(channel, store):
+    """True while the ERP still reads this account from the copy (STORES only): a store whose
+    reading ended (ENCERRADAS) is copied() for what it kept, but no longer read here."""
+    return STORES.get(str(store), (None, None))[0] == channel
+
+
 def money(value):
     amount = Decimal(str(value or 0)).quantize(Decimal("0.01"), ROUND_HALF_UP)
     return {"amount": str(amount), "currency": "BRL"}
