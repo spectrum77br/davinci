@@ -47,6 +47,12 @@ o `troca.pode_escrever`). A DEVOLUÇÃO POR PEÇA continua só do administrador:
 peças vêm sem destinos, `pela_janela` vem falso, os destinos do pedido com peças (e as saídas de
 Aguardando Devolução que pedem a janela) vêm travados com a frase, e o POST com `peca`/`pecas`
 recusa com 403 `sem_permissao`.
+
+17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): quem faz a devolução pelos
+grupos (`pedidos_consulta.faz_devolucao`) abre o painel (GET) também no pedido fora da tag de
+estoque dela, só com a cerca da equipe; nele o Mudar situação vem fechado (`pode_mudar` falso, com
+a frase `_FORA_DA_TAG`) e o POST segue com a tag (404, como antes): a troca de situação pode mexer
+no estoque do armazém, e o estoque segue com a tag.
 """
 
 from __future__ import annotations
@@ -85,18 +91,47 @@ async def _quem_abre(
     user: Annotated[User, Depends(require_pedido_produtos)],
 ) -> User:
     """Quem abre o painel das Situações (14/12/2026): o administrador liberado e as três equipes
-    de venda; quem não é administrador, só nos pedidos da cerca dela."""
+    de venda; quem não é administrador, só nos pedidos da cerca dela.
+
+    17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): o painel (GET) só lê;
+    quem faz a devolução pelos grupos o abre também no pedido fora da tag do estoque
+    (`sem_tag_de_quem_devolve`), só com a cerca da equipe. Mudar a situação segue com a tag
+    (`_quem_muda`)."""
     numero = _numero_valido(numero)
     if user.role != UserRole.ADMIN and numero not in await pedidos_consulta.numeros_na_cerca(
-        session, user, [numero]
+        session, user, [numero], sem_tag_de_quem_devolve=True
     ):
+        raise _recusa(404, "pedido_nao_encontrado", manual.TEXTOS["pedido_nao_encontrado"])
+    return user
+
+
+async def _dentro_da_tag(session: AsyncSession, user: User, numero: str) -> bool:
+    """O pedido está na cerca de sempre da pessoa (as lojas da equipe E as tags de estoque)?"""
+    if user.role == UserRole.ADMIN:
+        return True
+    return numero in await pedidos_consulta.numeros_na_cerca(session, user, [numero])
+
+
+async def _quem_muda(
+    numero: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_pedido_produtos)],
+) -> User:
+    """Quem muda a situação do pedido (POST): a régua do `_quem_abre`, COM a tag do estoque para
+    todos. 17/12/2026: a troca de situação pode Lançar ou Estornar o estoque do armazém (o quadro
+    de Cadastros › Pedidos › Transições, pelo baixa_pedidos), e o estoque segue com a tag; quem
+    faz a devolução pelos grupos vê o pedido de outra tag, mas a devolução dele é pela janela
+    (o Iniciar), que tem a cerca dela. Fora da tag: 404, como antes."""
+    numero = _numero_valido(numero)
+    if not await _dentro_da_tag(session, user, numero):
         raise _recusa(404, "pedido_nao_encontrado", manual.TEXTOS["pedido_nao_encontrado"])
     return user
 
 
 def _pode_mudar(user: User) -> bool:
     """O administrador, pela régua de sempre (quem pode alterar o produto); a equipe de venda que
-    passou pelo `_quem_abre`, sempre."""
+    passou pelo `_quem_abre` (o GET) ou pelo `_quem_muda` (o POST), sempre (no GET, o pedido que
+    ela só vê sem a tag vem sem o Mudar: `_FORA_DA_TAG`)."""
     return troca.pode_escrever(user) if user.role == UserRole.ADMIN else True
 
 
@@ -112,7 +147,20 @@ async def situacoes_do_pedido(
     user: Annotated[User, Depends(_quem_abre)],
 ) -> dict:
     numero = _numero_valido(numero)
-    return await _montar(session, numero, pode=_pode_mudar(user), devolucao=_da_devolucao(user))
+    pode = _pode_mudar(user)
+    # 17/12/2026: o pedido que quem faz a devolução vê só sem a tag não muda de situação por ela
+    # (`_quem_muda`): o painel mostra a situação e o histórico, com a frase no lugar do botão.
+    fora_da_tag = (
+        pode
+        and pedidos_consulta.faz_devolucao(user)
+        and not await _dentro_da_tag(session, user, numero)
+    )
+    resposta = await _montar(
+        session, numero, pode=pode and not fora_da_tag, devolucao=_da_devolucao(user)
+    )
+    if fora_da_tag:
+        resposta["motivo"] = _FORA_DA_TAG
+    return resposta
 
 
 # M-837: as situações de uma peça (Entregue é só do pedido todo, pelo Iniciar).
@@ -137,6 +185,11 @@ _DAS_PECAS = (
 # 14/12/2026: a equipe de venda muda a situação do pedido; a devolução por peça, não.
 _DEVOLUCAO_DO_ADMINISTRADOR = (
     "A devolução deste pedido (peças, estoque e chamado) é feita pelo administrador."
+)
+# 17/12/2026: quem faz a devolução vê o pedido de outra tag de estoque, mas não muda a situação.
+_FORA_DA_TAG = (
+    "Este pedido é de uma tag de estoque que não é sua: a situação é mudada por quem tem a tag. "
+    "A devolução segue pelo Iniciar e o produto, pelo Alterar."
 )
 
 
@@ -463,7 +516,7 @@ async def mudar_situacao(
     numero: str,
     body: MudarSituacaoIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(_quem_abre)],
+    user: Annotated[User, Depends(_quem_muda)],
 ) -> dict:
     numero = _numero_valido(numero)
     if not _pode_mudar(user):

@@ -449,7 +449,16 @@ async def _para_a_consulta(
     fora = acesso_colunas.opcoes_fechadas(user, "pedidos", "logistica")
     abertos = [g for g in dados["grupos"] if g["chave"] not in fora]
     todos = sorted({n for g in abertos for n in g["numeros"]})
-    dentro = set(await pedidos_consulta.numeros_na_cerca(session, user, todos)) if todos else set()
+    # 17/12/2026: só lê (a coluna Monitorar): quem faz a devolução pelos grupos, sem a tag.
+    dentro = (
+        set(
+            await pedidos_consulta.numeros_na_cerca(
+                session, user, todos, sem_tag_de_quem_devolve=True
+            )
+        )
+        if todos
+        else set()
+    )
     grupos = []
     for g in abertos:
         numeros = [n for n in g["numeros"] if n in dentro]
@@ -513,7 +522,11 @@ async def _envios(
 @router.post("/logistica")
 async def status_dos_pedidos(body: StatusIn, session: Sessao, user: QuemDoEnvio) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
-    numeros = await pedidos_consulta.numeros_na_cerca(session, user, numeros)
+    # 17/12/2026: só lê (Status, Localização e Envio da lista): quem faz a devolução pelos grupos,
+    # sem a tag. A etiqueta do envio próprio (o painel do Melhor Envio) segue com a tag.
+    numeros = await pedidos_consulta.numeros_na_cerca(
+        session, user, numeros, sem_tag_de_quem_devolve=True
+    )
     # 10/12/2026 (revisão): a coluna que a trava do estoque ou o grupo fecha não sai do servidor.
     fechadas = set(acesso_colunas.ocultas(user, "pedidos"))
     ver_estoque = ((user.permissions or {}).get("controle_estoque") or {}).get("view") is True
@@ -576,7 +589,15 @@ async def chamados_dos_pedidos(
             and _MARKETPLACE.fullmatch(m := (p.marketplace or "").strip())
         }
     )
-    dentro = await pedidos_consulta.numeros_na_cerca(session, user, pedidos) if pedidos else []
+    # 17/12/2026: só lê (a coluna Chamado): quem faz a devolução pelos grupos, sem a tag, como os
+    # só com o nº da plataforma (`_marketplaces_na_cerca`).
+    dentro = (
+        await pedidos_consulta.numeros_na_cerca(
+            session, user, pedidos, sem_tag_de_quem_devolve=True
+        )
+        if pedidos
+        else []
+    )
     aceitos, do_sistema, livre = await _marketplaces_na_cerca(session, user, so_marketplace)
     if not dentro and not aceitos:
         return {"pedidos": {}}
@@ -618,8 +639,8 @@ async def _marketplaces_na_cerca(
         )
     ).all()
     # 17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): a coluna Chamado é dos
-    # PEDIDOS da página: a mesma cerca de `numeros_na_cerca` (quem faz a devolução pelos grupos,
-    # sem o corte da tag; `tags_dos_pedidos`).
+    # PEDIDOS da página e só lê: a mesma cerca de `numeros_na_cerca` com `sem_tag_de_quem_devolve`
+    # (quem faz a devolução pelos grupos, sem o corte da tag; `tags_dos_pedidos`).
     tags = pedidos_consulta.tags_dos_pedidos(user) if user.role != UserRole.ADMIN else None
     lojas = await _lojas_da_equipe(session, user) if user.role != UserRole.ADMIN else None
     if user.role == UserRole.ADMIN or (tags is None and lojas is None):

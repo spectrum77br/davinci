@@ -203,7 +203,10 @@ async def _na_cerca(
     from app.services.pedidos_consulta import numeros_na_cerca
 
     numeros = sorted({_txt(d.pedido_bling) for d in linhas if _txt(d.pedido_bling)})
-    dentro = set(await numeros_na_cerca(session, user, numeros))
+    # 17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): a lista só lê (o de
+    # consulta não grava aqui) e a Manutenção é um dos destinos da devolução: quem faz a devolução
+    # pelos grupos vê a peça do pedido de outra tag (`sem_tag_de_quem_devolve`), só com a equipe.
+    dentro = set(await numeros_na_cerca(session, user, numeros, sem_tag_de_quem_devolve=True))
     # 16/12/2026: a peça que saiu do Estoque não tem pedido nem conta; quem é do estoque (tem tag de
     # envio) a vê, as equipes de venda não.
     do_estoque = bool(tags_da_pessoa(user.stock_tags))

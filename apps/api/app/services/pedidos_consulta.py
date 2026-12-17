@@ -42,9 +42,11 @@ linhas também saem.
 
 17/12/2026 (Eduardo: "mas ela está fazendo devolução, ela tem que ver para poder fazer os
 processos"): para quem faz a devolução pelos grupos (`faz_devolucao`: Devoluções "editar" e lê os
-pedidos) a tag do estoque não corta os PEDIDOS (`tags_dos_pedidos`, na cerca da lista e em
-`numeros_na_cerca`); a equipe e as situações do armazém cortam como antes. O estoque segue com a
-tag.
+pedidos) a tag do estoque não corta os PEDIDOS (`tags_dos_pedidos`): a cerca da lista e, em
+`numeros_na_cerca`, as rotas que pedem (`sem_tag_de_quem_devolve`: as que só leem o pedido e o
+Alterar/Incluir/Tirar produto, o passo da devolução). A equipe e as situações do armazém cortam
+como antes. O estoque segue com a tag, e também as rotas que mexem no estoque ou na expedição do
+armazém (a situação do pedido, o Melhor Envio, o Imprimir da etiqueta).
 """
 
 from __future__ import annotations
@@ -461,10 +463,13 @@ def situacoes_sem_tag(user: User) -> list[str]:
 # thatcher (Devoluções "editar" e o Pedidos dos grupos, equipes 101/102/103) buscou o nome de um
 # cliente na Pedidos e não achou nada, nem pelo número: ela tem só a tag de estoque `dv` e os
 # pedidos do cliente são de mala (`cd`). Para quem FAZ a devolução pelos grupos (`faz_devolucao`)
-# a tag do estoque deixa de cortar os PEDIDOS: a lista, a busca, os painéis e as rotas que mexem no
-# pedido. A equipe de vendas (as lojas dela) e as situações do armazém continuam cortando como
-# antes. O ESTOQUE (o saldo, a Movimentação, a página do produto, a etiqueta que o armazém
-# imprime) segue com a tag: lá vale routers/estoque._tags_pedidos, sem esta exceção.
+# a tag do estoque deixa de cortar os PEDIDOS: a lista, a busca, os painéis que leem o pedido e o
+# Alterar/Incluir/Tirar produto (o passo da devolução, `numeros_na_cerca` com
+# `sem_tag_de_quem_devolve`). A equipe de vendas (as lojas dela) e as situações do armazém
+# continuam cortando como antes. O ESTOQUE (o saldo, a Movimentação, a página do produto, a
+# etiqueta que o armazém imprime) segue com a tag: lá vale routers/estoque._tags_pedidos, sem esta
+# exceção; e também as rotas do pedido que mexem no estoque ou na expedição do armazém (a situação
+# do pedido, o Melhor Envio), que chamam `numeros_na_cerca` sem a chave.
 def tags_dos_pedidos(user: User) -> list[str] | None:
     """As tags do estoque que cortam os PEDIDOS da pessoa; None = a tag não corta.
 
@@ -480,23 +485,35 @@ def tags_dos_pedidos(user: User) -> list[str] | None:
 
 
 async def numeros_na_cerca(
-    session: AsyncSession, user: User, numeros: list[str], *, para_devolucao: bool = False
+    session: AsyncSession,
+    user: User,
+    numeros: list[str],
+    *,
+    para_devolucao: bool = False,
+    sem_tag_de_quem_devolve: bool = False,
 ) -> list[str]:
     """Dentre os números de pedido do sistema, os que a pessoa vê (a mesma cerca, pelo espelho
     do pedido no DaVinci). Administrador: todos.
 
     `para_devolucao` (17/12/2026): só a leitura da coluna Devolução da lista (a expedição) solta
-    a tag para o Aguardando Devolução da equipe (`situacoes_sem_tag`), como a lista. As rotas que
-    mudam o pedido (situação, produtos, Melhor Envio, Manutenção, Logística) seguem com a tag.
+    a tag para o Aguardando Devolução da equipe (`situacoes_sem_tag`, quem tem Devoluções "ver"),
+    como a lista. As outras rotas não soltam a tag por esta chave.
 
-    17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): para quem faz a
-    devolução pelos grupos a tag não corta aqui (`tags_dos_pedidos`), em nenhuma rota: só a
-    equipe. Os outros seguem como acima."""
-    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca
+    `sem_tag_de_quem_devolve` (17/12/2026, Eduardo: "ela tem que ver para poder fazer os
+    processos"): para quem faz a devolução pelos grupos a tag não corta (`tags_dos_pedidos`), só a
+    equipe. Vai nas rotas que só LEEM o pedido (o painel, a ficha do Atendimento, as colunas da
+    lista, a Manutenção) e no Alterar/Incluir/Tirar produto (o passo da devolução: o produto
+    enviado errado se troca no pedido antes de salvar a devolução, e a troca devolve ao estoque o
+    que não saiu). Sem a chave (o padrão, o lado seguro para rota nova), a tag de sempre: é o caso
+    das rotas que mexem no estoque ou na expedição do armazém (a troca de situação do pedido, que
+    pode Lançar/Estornar o estoque pelo quadro de transições, e o Melhor Envio: a etiqueta com a
+    DANFE, a compra e o Imprimir), como o Imprimir da expedição (`pacotes_fora_da_cerca`)."""
+    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca, _tags_pedidos
 
     if user.role == UserRole.ADMIN:
         return numeros
-    tags = tags_dos_pedidos(user)
+    # 403 no_stock_tag (sem tag nenhuma nem gerente) nos dois caminhos, como sempre.
+    tags = tags_dos_pedidos(user) if sem_tag_de_quem_devolve else _tags_pedidos(user, None)
     lojas = await _lojas_da_equipe(session, user)
     if tags is None and lojas is None:
         return numeros
@@ -542,7 +559,10 @@ async def resumo(
     numero = str(dados.get("bling_number") or "")
     produtos = [p for p in dados.get("produtos") or [] if isinstance(p, dict)]
     if user.role != UserRole.ADMIN:
-        if not numero or numero not in await numeros_na_cerca(session, user, [numero]):
+        # 17/12/2026: só lê (o painel de quem altera): para quem faz a devolução, sem a tag.
+        if not numero or numero not in await numeros_na_cerca(
+            session, user, [numero], sem_tag_de_quem_devolve=True
+        ):
             raise PedidoForaError
         if "total" in acesso_colunas.campos_cortados(user, TABELA):
             produtos = [{**p, "valor_total": None} for p in produtos]

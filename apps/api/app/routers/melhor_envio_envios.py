@@ -149,6 +149,11 @@ def _exigir(user: User, chave: str) -> None:
 
 
 async def _na_cerca(session: AsyncSession, user: User, numero: str) -> None:
+    """17/12/2026: a cerca de sempre, COM a tag do estoque, também para quem faz a devolução pelos
+    grupos (que vê o pedido de outra tag na lista, `pedidos_consulta.tags_dos_pedidos`): a etiqueta
+    com a DANFE, a compra e o Imprimir (que leva o pedido a Em digitação) são da expedição do
+    armazém, como o Imprimir da lista (`estoque.pacotes_fora_da_cerca`). Por isso não vai a chave
+    `sem_tag_de_quem_devolve`; fora da tag, 404 (o painel diz "Pedido não encontrado.")."""
     if _inteiro(user):
         return
     if numero not in await pedidos_consulta.numeros_na_cerca(session, user, [numero]):
@@ -337,6 +342,7 @@ async def lista(
         por_pedido[e.pedido_bling] = e  # o vivo (ou o mais novo) fica
     todos = sorted(set(numeros) | set(por_pedido), key=lambda n: int(n), reverse=True)
     if not _inteiro(user):
+        # 17/12/2026: com a tag, como o `_na_cerca` (a lista dos envios é da expedição).
         todos = await pedidos_consulta.numeros_na_cerca(session, user, todos)
     resumos = await _resumos(session, todos)
     faltam_casos = [n for n in todos if n not in casos]

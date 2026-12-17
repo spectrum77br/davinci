@@ -313,8 +313,9 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
     # nos grupos (pedidos_consulta.faz_devolucao); os outros veem a data ou "—".
     pode_iniciar = pedidos_consulta.faz_devolucao(user)
     if numeros and not erp_acesso.liberado(user):
+        # 17/12/2026: só lê (as colunas da lista): quem faz a devolução pelos grupos, sem a tag.
         numeros = await pedidos_consulta.numeros_na_cerca(
-            session, user, numeros, para_devolucao=True
+            session, user, numeros, para_devolucao=True, sem_tag_de_quem_devolve=True
         )
     if not numeros:
         return {"pedidos": {}, "pode_iniciar": pode_iniciar}
