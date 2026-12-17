@@ -5,6 +5,9 @@ CEP/caixa/frete projetado (como o /auto) E cota no Melhor Envio (como o
 /conferir-frete) numa chamada só, devolvendo a decisão `libera` + o contexto.
 As camadas puras já são testadas (test_melhor_envio.py, test_nf_frete_auto.py);
 aqui cobre o wire ponta a ponta.
+
+M-1010 (17/12/2026): com a troca ligada a caixa cotada é a do cadastro do DaVinci (o ERP de
+mentira, por transporte); nenhuma rede.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import uuid
 from collections.abc import Callable
 from decimal import Decimal
 
+import httpx
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
@@ -31,6 +35,8 @@ from app.models import (
 )
 from app.services import nf_frete_auto
 from app.services.melhor_envio import Cotacao, MelhorEnvioClient
+from app.services.pricing import colunas_cadastro
+from tests.test_nf_frete_auto import _cadastro_sem_erp_m1010  # noqa: F401 - autouse (M-1010)
 
 _ROTA = "/api/nf-cadastro/faturamento/conferir-frete/pedido"
 
@@ -265,3 +271,65 @@ async def test_pedido_inexistente_404(
 async def test_pedido_exige_auth(client: AsyncClient):
     r = await client.post(_ROTA, json={"pedido_bling": "990001"})
     assert r.status_code in (401, 403)
+
+
+@pytest.mark.asyncio
+async def test_m1010_troca_ligada_cota_com_a_caixa_do_cadastro(
+    client: AsyncClient,
+    admin: User,
+    auth_as: Callable[[User | None], None],
+    pedido_setup: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A troca ligada: a caixa que vai ao Melhor Envio é a do cadastro do DaVinci, igual à que o
+    Bling dava (o mesmo sku-1), e o Bling não é procurado."""
+    auth_as(admin)
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "nf_origem_cep", "13400853", raising=False)
+    monkeypatch.setattr(
+        get_settings(), "bling_api_base", "http://erp:8765/api/erp-local/bling/v3"
+    )
+
+    async def _nao(session):
+        raise AssertionError("com a troca ligada o Bling não é chamado")
+
+    monkeypatch.setattr(nf_frete_auto.nf_emissao_gerar, "_bling_client_opt", _nao)
+    produto = {
+        "sku": "sku-1",
+        "length_cm": "15.000",
+        "width_cm": "20.000",
+        "height_cm": "10.000",
+        "gross_weight_kg": "1.200",
+    }
+    monkeypatch.setattr(
+        colunas_cadastro,
+        "_TRANSPORTE_ERP",
+        httpx.MockTransport(lambda r: httpx.Response(200, json={"produtos": [produto]})),
+    )
+    cotados: list = []
+
+    async def _fake(self, **kwargs):
+        cotados.append(kwargs["produtos"])
+        return _COTACOES
+
+    monkeypatch.setattr(MelhorEnvioClient, "calcular_frete", _fake)
+
+    r = await client.post(_ROTA, json={"pedido_bling": "990001"})
+    assert r.status_code == 200
+    data = r.json()
+    assert cotados == [
+        [
+            {
+                "id": "0",
+                "width": "20",
+                "height": "10",
+                "length": "15",
+                "weight": "1.2",
+                "insurance_value": "0",
+                "quantity": 2,
+            }
+        ]
+    ]
+    assert data["avisos"] == [] and data["prefill_ok"] is True
+    assert data["conferencia"]["libera"] is True

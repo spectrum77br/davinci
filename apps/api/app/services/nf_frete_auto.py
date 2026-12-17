@@ -4,6 +4,11 @@ Puxa do PEDIDO os campos que hoje o operador digita à mão no modal do confere-
 frete: CEP destino (`bling_orders.cep_destino`), a caixa (dimensões do produto no
 Bling) e o frete projetado (Tabela de Preços: conta da loja × slot do produto).
 
+M-1010 (Prévia 177): com a troca ligada (BLING_API_BASE, `bling_e_o_erp()`), ou sem integração
+Bling, a caixa vem do cadastro de produtos do DaVinci (o ERP, `colunas_cadastro.
+ler_cadastro_do_erp`), sem get_product. Hoje (desligada) a caixa segue do Bling, igual; o cadastro
+só é comparado em segundo plano, fora da resposta (registro "nf_frete_medidas_divergem").
+
 É best-effort e NUNCA chuta o frete projetado — quando o pedido não resolve com
 segurança (sem PricingProduct, sem conta, ou itens de faixas diferentes) devolve
 `frete_projetado=None` + um aviso; o operador informa no modal. O CEP de origem
@@ -12,9 +17,13 @@ vem do .env (`nf_origem_cep`), passado pelo chamador.
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import structlog
 from sqlalchemy import select, text
@@ -23,11 +32,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import PricingAccount, PricingProduct, Segment
 from app.services import nf_emissao_gerar
+from app.services.marketplaces.bling import bling_e_o_erp
+from app.services.pricing import colunas_cadastro
+from app.services.produto_regras import base_valida
+from app.services.sku_tag_envio import tags_de_envio
 
 logger = structlog.get_logger()
 _SCHEMA = get_settings().database_schema
 
-# Caixa neutra quando o produto não tem dimensões no Bling — o operador revê.
+# Caixa neutra quando o produto não tem dimensões (no Bling, ou no cadastro do DaVinci depois da
+# troca) — o operador revê.
 _FALLBACK = {
     "width": Decimal("20"),
     "height": Decimal("15"),
@@ -98,8 +112,8 @@ def _dec(v: object) -> Decimal | None:
 
 
 def _dims_from_raw(raw: dict) -> dict | None:
-    """Dimensões (cm) + peso (kg) do produto cru do Bling v3. None se faltar
-    qualquer medida — o chamador usa a caixa fallback."""
+    """Dimensões (cm) + peso (kg) do produto cru do Bling v3 (o caminho de hoje). None se faltar
+    qualquer medida — o chamador usa a caixa fallback. Com a troca, `_medidas_do_davinci`."""
     dim = raw.get("dimensoes") or {}
     w = _dec(dim.get("largura"))
     h = _dec(dim.get("altura"))
@@ -108,6 +122,123 @@ def _dims_from_raw(raw: dict) -> dict | None:
     if not (w and h and length and peso):
         return None
     return {"width": w, "height": h, "length": length, "weight": peso}
+
+
+# ── M-1010: as medidas pelo cadastro do DaVinci ─────────────────────────────────────────────
+# O que o cadastro do ERP chama cada medida (erp_local/vendas_cadastro.py) → a caixa do modal.
+_MEDIDAS_DO_CADASTRO = {
+    "width": "width_cm",
+    "height": "height_cm",
+    "length": "length_cm",
+    "weight": "gross_weight_kg",
+}
+_SEM_MEDIDAS = "Sem medidas no cadastro (caixa padrão): "
+_CADASTRO_FORA = "Cadastro de produtos sem resposta. Usando caixa padrão para todos os itens."
+# A comparação de hoje (Bling × DaVinci): fora da resposta, no máximo 3 s, e a lista do cadastro
+# lida no máximo a cada 10 min (a tentativa conta, mesmo sem resposta: não insiste no ERP fora).
+_COMPARAR_LIMITE_S = 3.0
+_COMPARAR_A_CADA_S = 600.0
+_cadastro_comparar: dict[str, Any] = {"lido_em": None, "produtos": None, "tags": None}
+# As comparações em andamento (o asyncio só guarda referência fraca da tarefa).
+_EM_SEGUNDO_PLANO: set[asyncio.Task] = set()
+
+
+def _sem_zeros(d: Decimal) -> Decimal:
+    """20.000 → 20; 0.500 → 0.5 (o cadastro guarda 3 casas; o Bling manda "20")."""
+    return d.quantize(Decimal(1)) if d == d.to_integral_value() else d.normalize()
+
+
+def _dims_do_cadastro(campos: Mapping[str, Any] | None) -> dict | None:
+    """A caixa de um produto do cadastro do ERP: só com as 4 medidas maiores que zero."""
+    if not campos:
+        return None
+    dims = {k: colunas_cadastro._medida(campos.get(v)) for k, v in _MEDIDAS_DO_CADASTRO.items()}
+    if not all(d is not None and d > 0 for d in dims.values()):
+        return None
+    return {k: _sem_zeros(d) for k, d in dims.items()}
+
+
+def _medidas_do_davinci(
+    produtos: Sequence[Mapping[str, Any]], tags: Sequence[str], skus: Sequence[str]
+) -> dict[str, dict]:
+    """{código do pedido: caixa} pelo cadastro do ERP (uma leitura, `ler_cadastro_do_erp`): pelo
+    código exato e, sem ele (ou com medida faltando), pela chave sem a tag de envio
+    (`base_valida`), com o valor que mais aparece em cada medida (`cadastro_por_base`). O kit
+    tem as medidas dele (M-660). O código sem as 4 medidas maiores que zero fica de fora."""
+    exatos = {
+        p["sku"].strip().lower(): p
+        for p in produtos
+        if isinstance(p, Mapping) and isinstance(p.get("sku"), str)
+    }
+    bases = {b for s in skus if (b := base_valida(s, tags))}
+    por_base = colunas_cadastro.cadastro_por_base(produtos, tags, bases) if bases else {}
+    # cadastro_por_base devolve pelo nome da linha da grade (comprimento_cm…) → nome do ERP.
+    para_erp = colunas_cadastro.MEDIDAS_ERP
+    out: dict[str, dict] = {}
+    for sku in skus:
+        dims = _dims_do_cadastro(exatos.get(sku.strip().lower()))
+        if dims is None and (base := base_valida(sku, tags)) in por_base:
+            dims = _dims_do_cadastro(
+                {para_erp[k]: v for k, v in por_base[base].items() if k in para_erp}
+            )
+        if dims is not None:
+            out[sku] = dims
+    return out
+
+
+async def _comparar(itens: list[tuple[str, dict | None]], tags: list[str] | None) -> None:
+    """Registro, só: a caixa que o Bling deu (None = caixa padrão) × a do cadastro do DaVinci, por
+    código. Nunca mexe na resposta; o erro e a demora só vão ao log."""
+    try:
+        async with asyncio.timeout(_COMPARAR_LIMITE_S):
+            agora = time.monotonic()
+            lido_em = _cadastro_comparar["lido_em"]
+            if tags is not None and (lido_em is None or agora - lido_em >= _COMPARAR_A_CADA_S):
+                _cadastro_comparar.update(lido_em=agora, produtos=None, tags=None)
+                produtos = await colunas_cadastro.ler_cadastro_do_erp()
+                _cadastro_comparar.update(produtos=produtos, tags=tags)
+        produtos, tags_lidas = _cadastro_comparar["produtos"], _cadastro_comparar["tags"]
+        if produtos is None or tags_lidas is None:
+            return
+        davinci = _medidas_do_davinci(produtos, tags_lidas, [s for s, _ in itens])
+        diferentes = [
+            {"codigo": sku, "bling": _texto_caixa(bling), "davinci": _texto_caixa(davinci.get(sku))}
+            for sku, bling in itens
+            if bling != davinci.get(sku)
+        ]
+        if diferentes:
+            logger.info("nf_frete_medidas_divergem", itens=diferentes)
+    except Exception as e:  # noqa: BLE001 - a comparação nunca chega à resposta
+        logger.warning("nf_frete_medidas_comparacao_falhou", erro=type(e).__name__)
+
+
+def _texto_caixa(dims: dict | None) -> str | None:
+    """A caixa em texto: largura x altura x comprimento (cm) e o peso (kg), como "20x15x10 cm 0.3
+    kg"; None = sem medida (caixa padrão)."""
+    if dims is None:
+        return None
+    return f"{dims['width']}x{dims['height']}x{dims['length']} cm {dims['weight']} kg"
+
+
+async def _comparar_em_segundo_plano(
+    session: AsyncSession, itens: list[tuple[str, dict | None]]
+) -> None:
+    """Põe a comparação para rodar depois da resposta (asyncio.create_task). As tags de envio são
+    lidas aqui, num savepoint, só quando a lista do cadastro vai ser lida de novo (a cada 10 min);
+    a tarefa não usa a session. Nada aqui atrasa ou derruba o modal."""
+    if not itens:
+        return
+    try:
+        lido_em = _cadastro_comparar["lido_em"]
+        tags = None
+        if lido_em is None or time.monotonic() - lido_em >= _COMPARAR_A_CADA_S:
+            async with session.begin_nested():
+                tags = await tags_de_envio(session)
+        tarefa = asyncio.get_running_loop().create_task(_comparar(itens, tags))
+        _EM_SEGUNDO_PLANO.add(tarefa)
+        tarefa.add_done_callback(_EM_SEGUNDO_PLANO.discard)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("nf_frete_medidas_comparacao_falhou", erro=type(e).__name__)
 
 
 async def _resolver_frete_projetado(
@@ -182,7 +313,11 @@ async def _resolver_frete_projetado(
 async def resolver_prefill(
     session: AsyncSession, pedido_bling: str
 ) -> ResultadoPrefill:
-    """Monta o prefill do modal de confere-frete a partir do pedido do Bling."""
+    """Monta o prefill do modal de confere-frete a partir do pedido do Bling.
+
+    A caixa (M-1010): hoje, do produto no Bling (get_product) e, faltando medida, a caixa padrão;
+    o cadastro do DaVinci só é comparado depois da resposta. Com a troca ligada (ou sem integração
+    Bling), do cadastro do DaVinci, sem get_product."""
     rows = (
         await session.execute(_PEDIDO_SQL, {"numero": pedido_bling})
     ).mappings().all()
@@ -195,14 +330,17 @@ async def resolver_prefill(
     if not to_cep:
         avisos.append("Pedido sem CEP de destino — informe manualmente.")
 
-    # Dimensões por produto (1 chamada Bling por produto distinto).
-    client = await nf_emissao_gerar._bling_client_opt(session)
-    dims_cache: dict[int, dict | None] = {}
+    # M-1010: com a troca ligada a caixa vem do cadastro do DaVinci (nem cria o cliente do Bling).
+    client = None if bling_e_o_erp() else await nf_emissao_gerar._bling_client_opt(session)
     if client is None:
-        avisos.append("Sem integração Bling — usando caixa padrão para todos os itens.")
+        return await _prefill_pelo_davinci(session, rows, head, to_cep, avisos)
+
+    # Dimensões por produto (1 chamada Bling por produto distinto).
+    dims_cache: dict[int, dict | None] = {}
 
     produtos: list[ProdutoPrefill] = []
     faltou_dim: list[str] = []
+    comparar: list[tuple[str, dict | None]] = []
     for r in rows:
         pid = r["item_produto_id"]
         dims: dict | None = None
@@ -215,6 +353,8 @@ async def resolver_prefill(
                     logger.warning("nf_frete_auto_get_product_falhou", pid=pid, err=str(exc))
                     dims_cache[pid] = None
             dims = dims_cache[pid]
+        if r["sku"]:
+            comparar.append((str(r["sku"]), dims))
         if dims is None:
             dims = _FALLBACK
             faltou_dim.append(str(r["sku"] or r["item_index"]))
@@ -241,6 +381,59 @@ async def resolver_prefill(
     if aviso_frete:
         avisos.append(aviso_frete)
 
+    # M-1010: o cadastro do DaVinci comparado com o Bling, depois da resposta (só registro).
+    await _comparar_em_segundo_plano(session, comparar)
+
+    return ResultadoPrefill(
+        to_cep=to_cep,
+        produtos=produtos,
+        frete_projetado=frete_projetado,
+        plataforma=head["plataforma"],
+        conta=head["conta"],
+        nome_destinatario=head["nome_destinatario"],
+        avisos=avisos,
+    )
+
+
+async def _prefill_pelo_davinci(
+    session: AsyncSession, rows: Sequence, head: Mapping, to_cep: str, avisos: list[str]
+) -> ResultadoPrefill:
+    """M-1010: o prefill com a caixa do cadastro do DaVinci (uma leitura da lista do ERP, nenhum
+    get_product). Sem medida: caixa padrão naquele item; cadastro sem resposta: em todos. Os
+    avisos não citam o Bling."""
+    skus = [str(r["sku"]) for r in rows if r["sku"]]
+    produtos_erp = await colunas_cadastro.ler_cadastro_do_erp()
+    medidas: dict[str, dict] = {}
+    if produtos_erp is None:
+        avisos.append(_CADASTRO_FORA)
+    elif skus:
+        medidas = _medidas_do_davinci(produtos_erp, await tags_de_envio(session), skus)
+
+    produtos: list[ProdutoPrefill] = []
+    faltou_dim: list[str] = []
+    for r in rows:
+        dims = medidas.get(str(r["sku"])) if r["sku"] else None
+        if dims is None:
+            dims = _FALLBACK
+            faltou_dim.append(str(r["sku"] or r["item_index"]))
+        produtos.append(
+            ProdutoPrefill(
+                id=str(r["item_index"]),
+                width=dims["width"],
+                height=dims["height"],
+                length=dims["length"],
+                weight=dims["weight"],
+                quantity=max(1, int(r["quantidade"] or 1)),
+            )
+        )
+    if faltou_dim and produtos_erp is not None:
+        avisos.append(_SEM_MEDIDAS + ", ".join(faltou_dim[:20]))
+
+    frete_projetado, aviso_frete = await _resolver_frete_projetado(
+        session, head["store_info_id"], skus
+    )
+    if aviso_frete:
+        avisos.append(aviso_frete)
     return ResultadoPrefill(
         to_cep=to_cep,
         produtos=produtos,

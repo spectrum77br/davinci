@@ -1127,10 +1127,10 @@ async def conferir_frete_auto(
     """Prefill do confere-frete a partir de um pedido do Bling.
 
     Resolve CEP destino (`bling_orders.cep_destino`), a caixa (dimensões do
-    produto no Bling) e o frete projetado (Tabela de Preços da loja) pra o
-    operador só revisar e cotar. Não cota nem decide `libera` — isso segue no
-    `/conferir-frete`. 400 se o CEP de origem (.env) não estiver configurado;
-    404 se o pedido não existir."""
+    produto no Bling; com a troca ligada, do cadastro do DaVinci — M-1010) e o
+    frete projetado (Tabela de Preços da loja) pra o operador só revisar e cotar.
+    Não cota nem decide `libera` — isso segue no `/conferir-frete`. 400 se o
+    CEP de origem (.env) não estiver configurado; 404 se o pedido não existir."""
     origem_cep = (get_settings().nf_origem_cep or "").strip()
     if not origem_cep:
         raise HTTPException(400, detail={"code": "nf_origem_cep_missing"})
