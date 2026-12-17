@@ -215,21 +215,32 @@ function transferTargets(origin){
 // numeração como está + a tag; a001.cd + .sp = a001.sp) e o produto da lista com esse código: o lote
 // que pode receber (o mesmo de transferTargets), o que existe mas não pode (inativo, kit, excluído) ou
 // nenhum. O servidor confere tudo de novo (M-232). Na tag do campo do código sem tag, vale ele (M-463).
+// M-1024 (17/12/2026): na tag do geral da mala, do eletro e do z (numeroGeral: a do campo, senão a .cd), vale o
+// código sem tag (no z2845.sp, a .cd é o z2845), que vai só como `destino` (nunca z2845.cd).
 function transferTagOptions(origin){
+ const code=String(origin.sku).trim(),geral=numeroGeral(produtosPorNumero().porCodigo.get(code.toLowerCase())),doGeral=!!geral&&geral.sku.toLowerCase()===code.toLowerCase();
  // M-742: a mala e o eletro sem tag no código moram no .cd (numeroLer, sem o campo): ele não é destino deles.
- const own=transferTag(origin.sku)||numeroLer(origin.sku,numeroCategoria(origin),numeroTags(),{}).tag,escrita=skuTag(origin.sku),code=String(origin.sku).trim(),stem=escrita?code.slice(0,-escrita.length):code,gravada=transferTagGravada(stem);
+ const own=transferTag(origin.sku)||(doGeral?geral.tag:numeroLer(origin.sku,numeroCategoria(origin),numeroTags(),{}).tag),escrita=skuTag(origin.sku),stem=escrita?code.slice(0,-escrita.length):code,gravada=transferTagGravada(stem);
  const sameCode=sku=>state.products.filter(p=>String(p.sku).trim().toLowerCase()===sku.toLowerCase());
  return catalogListOf('tags_envio').filter(t=>String(t).trim().toLowerCase()!==own).map(tag=>{
-  const fim=String(tag).trim().toLowerCase(),sku=stem+fim,same=sameCode(fim===gravada?stem:sku);
+  const fim=String(tag).trim().toLowerCase(),sku=stem+fim,same=sameCode(geral&&fim===geral.tag?geral.sku:fim===gravada?stem:sku);
   // M-742: o armazém que o número ainda não abriu é destino (o lançamento abre e recebe).
   return {tag,sku:same[0]?.sku||sku,target:same.find(transferReceives)||null,exists:same.length>0,abre:!same.length&&transferAbre(origin,fim)};
  });
 }
 // M-742 (10/12/2026): o Transferir abre o armazém de destino que o produto ainda não tem (numeroAbreArmazem: só o
-// Simples ativo, fora mala e eletro, com o Estoque fora da ponte do Bling).
+// Simples ativo, com o Estoque fora da ponte do Bling). M-1024 (17/12/2026): também a mala, o eletro e o z, menos
+// na tag do geral deles.
 function transferAbre(origin,tag){
  const grupo=produtosPorNumero().porCodigo.get(String(origin.sku).trim().toLowerCase());
- return !!grupo&&!!numeroAbreArmazem(grupo,tag);
+ return !!grupo&&!!numeroAbreArmazem(grupo,tag,{transferir:true});
+}
+// M-1024: a tag do lote para o par "cd --> sp": a do código (transferTag) ou, no código sem tag da mala, do eletro
+// e do z, a tag do geral (numeroGeral).
+function transferTagDe(sku){
+ const tag=transferTag(sku);if(tag)return tag;
+ const code=String(sku).trim().toLowerCase(),geral=numeroGeral(produtosPorNumero().porCodigo.get(code));
+ return geral&&geral.sku.toLowerCase()===code?geral.tag:'';
 }
 // O par de tags sem o ponto (".cd" e ".sp" → "cd --> sp") e a observação que o servidor grava com ele
 // (M-232): vazia = o par; já começa com o par = como veio; outro texto = "par · texto".
@@ -240,14 +251,15 @@ function transferNote(text,par){
  return !par?t:!t?par:t.toLowerCase().startsWith(par)?t:`${par} · ${t}`;
 }
 // M-254: Entrada (a janela do Incluir de antes) e Saída na cor do tema, depois o Transferir. No kit os
-// três ficam desligados, cada um com a sua dica.
+// três ficam desligados, cada um com a sua dica. M-1024: o Transferir liga com um lote que recebe ou um armazém que
+// abre (a mala, o eletro e o z também).
 function sideStockButtons(product){
  const kit=hasComposition(product),targets=kit?[]:transferTargets(product);
  // M-742: o Simples sem armazém no código (fora mala e eletro) não recebe Entrada no número: é no 0 do armazém.
  const semArmazem=!kit&&product.kind==='simple'&&estoqueProprio()&&!transferTag(product.sku)&&!numeroSemArmazem(product);
  const include=kit?'Kit não tem estoque próprio: inclua nas peças':semArmazem?'Escolha o armazém: lance no 0 dele.':'';
  const exit=kit?'Kit não tem estoque próprio: dê saída nas peças':'';
- const transfer=kit?'Kit não tem estoque próprio: transfira as peças':targets.length||transferTagOptions(product).some(o=>o.abre)?'':'Não há outro lote deste produto';
+ const transfer=kit?'Kit não tem estoque próprio: transfira as peças':targets.length||transferTagOptions(product).some(o=>o.target||o.abre)?'':'Não há outro lote deste produto';
  // A dica fica também no invólucro: botão desligado não mostra o balão em todo navegador.
  const button=(cls,attr,label,tip)=>`<span class="p2-side-tip"${tip?` title="${esc(tip)}"`:''}><button type="button" class="p2-side-button${cls}" ${attr} ${tip?`disabled title="${esc(tip)}"`:''}>${label}</button></span>`;
  return `<span class="p2-side-actions">${button(' is-primary','data-stock-include','Entrada',include)}${button(' is-primary','data-stock-saida','Saída',exit)}${button('','data-stock-transfer','Transferir',transfer)}${estoqueProprio()?button('','data-stock-manutencao','Manutenção',kit?'Kit não tem estoque próprio: mande as peças':''):''}</span>`;
@@ -518,7 +530,7 @@ const transferAvailable=form=>form.dataset.available===''?null:Number(form.datas
 // Trocou a tag: a observação vazia vira o par; a que começa com o par da tag anterior troca só o par;
 // outro texto fica como está (o servidor põe o par na frente). "Escolha a tag" não mexe em nada.
 function transferTagChanged(form){
- const chosen=transferChosen(form),par=chosen&&transferPar(transferTag(form.dataset.sku),chosen.tag);if(!par)return;
+ const chosen=transferChosen(form),par=chosen&&transferPar(transferTagDe(form.dataset.sku),chosen.tag);if(!par)return;
  const field=form.querySelector('[name=observacao]'),text=field.value,rest=text.trimStart(),old=form.dataset.par||'';
  if(!text.trim())field.value=par;
  else if(old&&rest.toLowerCase().startsWith(old))field.value=par+rest.slice(old.length);
@@ -531,7 +543,7 @@ function transferPreview(form){
  const box=form.querySelector('[data-transfer-preview]');if(!box)return;
  const chosen=transferChosen(form),[quantidade]=sideQuantity(form,transferAvailable(form));
  if(!chosen||!quantidade){box.hidden=true;box.innerHTML='';return;}
- const note=transferNote(form.querySelector('[name=observacao]').value,transferPar(transferTag(form.dataset.sku),chosen.tag));
+ const note=transferNote(form.querySelector('[name=observacao]').value,transferPar(transferTagDe(form.dataset.sku),chosen.tag));
  const row=(sku,what,before,sign)=>{
   const text=`${sku}: ${what} de ${qty(quantidade)}${note?` · ${note}`:''}`;
   return `<div class="p2-transfer-row"><span class="p2-transfer-what" title="${esc(text)}">${esc(sku)}: ${what} de <strong>${qty(quantidade)}</strong>${note?` · ${esc(note)}`:''}</span><span class="p2-transfer-balance">${qty(before)} → ${qty(before===null?null:before+sign*quantidade)}</span></div>`;
@@ -545,7 +557,7 @@ async function submitTransfer(form){
  if(sideStockBusy){sideStockWait(form);return;}
  const chosen=transferChosen(form);if(!chosen){sideDialogError(form,'Escolha a tag de destino.');return;}
  const [quantidade,problem]=sideQuantity(form,transferAvailable(form));if(problem){sideDialogError(form,problem);return;}
- const f=new FormData(form),text=String(f.get('observacao')||'').trim(),par=transferPar(transferTag(form.dataset.sku),chosen.tag);
+ const f=new FormData(form),text=String(f.get('observacao')||'').trim(),par=transferPar(transferTagDe(form.dataset.sku),chosen.tag);
  // O limite do servidor (500 letras, já com o par na frente): a mesma recusa, sem ir até ele.
  if([...transferNote(text,par)].length>500){sideDialogError(form,'A observação pode ter até 500 letras.');return;}
  // M-463: o servidor só lê a tag do fim do código. Para o código sem tag vai só o destino (com a tag, ele procuraria
