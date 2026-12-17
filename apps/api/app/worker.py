@@ -2949,6 +2949,17 @@ async def comissao_pendencias_diaria(ctx: dict) -> None:
     logger.info("comissao_pendencias_done", **summary)
 
 
+async def simulador_cambio_diario(ctx: dict) -> None:
+    """M-987 (16/12/2026): diário, 13:40 de Brasília (o PTAX sai ~13h) — busca o câmbio do dia
+    (PTAX de venda do Banco Central) do Simulador de Compras. Falhou: fica o último guardado (a
+    leitura da tela tenta de novo). Nunca mexe no câmbio de Compras (Taxa dos lotes)."""
+    from app.services import compras_simulador
+
+    async with session_scope() as s:
+        mudou = await compras_simulador.atualizar_cambio(s, forcar=True)
+    logger.info("simulador_cambio_diario_done", mudou=mudou)
+
+
 async def valuation_estoque_catchup(ctx: dict) -> None:
     """Toda hora (:20) + no startup do worker: repõe o snapshot de estoque do
     dia se o cron das 08:00 BRT foi perdido (worker reiniciado por deploy na
@@ -6861,6 +6872,8 @@ class WorkerSettings:
         # e atualiza valuation.estoque (total). A aba "Estoque Bling" da
         # página /financeiro/valuation lê dessa tabela.
         cron(valuation_estoque_snapshot, hour=11, minute=0, run_at_startup=False),
+        # M-987: o câmbio do dia (PTAX) do Simulador de Compras, 13:40 de Brasília.
+        cron(simulador_cambio_diario, hour=16, minute=40, run_at_startup=False),
         # Rede de segurança do snapshot acima: toda hora (:20) e a cada
         # restart do worker, refaz o crawl SÓ se o dia (SP) ainda não tem
         # linha e já passou das 08:00 BRT. Sem isso, um deploy na janela das

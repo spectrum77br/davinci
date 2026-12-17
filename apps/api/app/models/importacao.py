@@ -146,6 +146,51 @@ class ImportCotacaoParams(Base, TimestampMixin):
     )
 
 
+class ComprasSimulador(Base, TimestampMixin):
+    """M-987 (Prévia 157, Parte A; 16/12/2026): o Simulador de importação de Compras, UMA linha
+    só (id = 1), o MESMO para Celular, Eletro e Mala (decisão do dono). Os valores de fábrica
+    (migration 0680) são os da planilha de cotação 67why AF2 do dono.
+
+    Alíquotas em FRAÇÃO (0,18 = 18%). Frete nacional em R$ e inspeção em US$: para a conta
+    (services/simulacao_pdf.calcular) o frete vira US$ (÷ câmbio) e a inspeção vira R$ (× câmbio).
+
+    O câmbio do dia é o PTAX de venda do Banco Central (services/compras_simulador), buscado
+    sozinho e NUNCA misturado com o de Compras (a Taxa de cada lote e import_cotacao_params).
+    `cambio_buscado_em` = a última tentativa de busca (deu certo ou não), para não repetir a cada
+    leitura no fim de semana, quando o PTAX do dia não existe."""
+
+    __tablename__ = "compras_simulador"
+    __table_args__ = (CheckConstraint("id = 1", name="uma_linha"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    frete_seguro_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    frete_nacional_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    inspecao_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    aliquota_ii: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_ipi: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_pis: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_cofins: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_afrmm: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    armazenagem_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    corretagem_cambio_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    despachante_honorarios_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    despachante_sda_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    taxa_bl_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    taxa_siscomex_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    aliquota_icms: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_impostos_fed: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_taxas_gerais: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_intermediacao: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    cambio_dia: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    data_cambio: Mapped[date | None] = mapped_column(Date, nullable=True)
+    cambio_buscado_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    atualizado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class ImportLote(Base, TimestampMixin):
     __tablename__ = "import_lotes"
     __table_args__ = (

@@ -623,3 +623,91 @@ class PreviaExclusaoOut(BaseModel):
     # O código da linha na Compras (pode ser outra tag do mesmo número).
     codigo_compras: str
     resultado: str
+
+
+# ── M-987 (Prévia 157, Parte A): o Simulador de importação de Compras ──
+
+
+class SimuladorCampos(BaseModel):
+    """Os 18 campos do Simulador (alíquotas em fração: 0.18 = 18%)."""
+
+    frete_seguro_usd: float
+    frete_nacional_brl: float
+    inspecao_usd: float
+    aliquota_ii: float
+    aliquota_ipi: float
+    aliquota_pis: float
+    aliquota_cofins: float
+    aliquota_afrmm: float
+    armazenagem_brl: float
+    corretagem_cambio_brl: float
+    despachante_honorarios_brl: float
+    despachante_sda_brl: float
+    taxa_bl_brl: float
+    taxa_siscomex_brl: float
+    aliquota_icms: float
+    aliquota_impostos_fed: float
+    aliquota_taxas_gerais: float
+    aliquota_intermediacao: float
+
+
+class SimuladorOut(SimuladorCampos):
+    model_config = ConfigDict(from_attributes=True)
+
+    # O PTAX de venda e o dia dele; None = nunca buscado (o Banco Central não respondeu).
+    cambio_dia: float | None = None
+    data_cambio: date | None = None
+    pode_editar: bool = False
+
+
+class SimuladorPatch(BaseModel):
+    """Muda um ou mais campos; o câmbio não (é o do dia, automático)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    frete_seguro_usd: Decimal | None = None
+    frete_nacional_brl: Decimal | None = None
+    inspecao_usd: Decimal | None = None
+    aliquota_ii: Decimal | None = None
+    aliquota_ipi: Decimal | None = None
+    aliquota_pis: Decimal | None = None
+    aliquota_cofins: Decimal | None = None
+    aliquota_afrmm: Decimal | None = None
+    armazenagem_brl: Decimal | None = None
+    corretagem_cambio_brl: Decimal | None = None
+    despachante_honorarios_brl: Decimal | None = None
+    despachante_sda_brl: Decimal | None = None
+    taxa_bl_brl: Decimal | None = None
+    taxa_siscomex_brl: Decimal | None = None
+    aliquota_icms: Decimal | None = None
+    aliquota_impostos_fed: Decimal | None = None
+    aliquota_taxas_gerais: Decimal | None = None
+    aliquota_intermediacao: Decimal | None = None
+
+
+class SimuladorCalcularIn(BaseModel):
+    valor_unitario_usd: Decimal = Field(gt=0, max_digits=14, decimal_places=4)
+    quantidade: int = Field(gt=0, le=10_000_000)
+    # Os itens que o produto mudou só para ele (as chaves dos campos e "cambio").
+    proprio: dict[str, Decimal | float | int | None] | None = None
+
+
+class SimuladorLinhaOut(BaseModel):
+    label: str
+    usd: float
+    brl: float
+    aliquota: float | None = None
+    destaque: bool = False
+
+
+class SimuladorCalculoOut(BaseModel):
+    cambio: float
+    data_cambio: date | None = None
+    # True = o câmbio é o que o produto mudou só para ele (não o do dia).
+    cambio_proprio: bool = False
+    linhas: list[SimuladorLinhaOut]
+    total_processo_usd: float
+    total_processo_brl: float
+    valor_unidade_usd: float
+    valor_unidade_brl: float
+    fator: float

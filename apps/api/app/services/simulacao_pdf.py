@@ -9,6 +9,11 @@ spec `simulaçao`):
 - Taxa BL = campo fixo em BRL (não mais 9% do CIF);
 - as 7 taxas brasileiras (`*_brl`) entram no espaço USD como valor/câmbio.
 Se o front mudar o cálculo, mudar aqui junto.
+
+M-987 (Prévia 157, 16/12/2026): o Simulador de Compras (services/compras_simulador) usa esta
+mesma conta. O AFRMM passa a ler `aliquota_afrmm` quando o objeto tem (sem ele, os 8% de sempre:
+a Simulação do Financeiro não muda), e o PDF aceita outro cabeçalho e deixa de fora linhas que o
+Simulador não tem (`cabecalho`, `mercadoria`, `sem_linhas`).
 """
 
 from dataclasses import dataclass
@@ -61,7 +66,10 @@ def calcular(sim: object) -> dict:
     ipi = (cif + ii) * g("aliquota_ipi")
     pis = cif * g("aliquota_pis")
     cofins = cif * g("aliquota_cofins")
-    afrmm = frete * _AFRMM_PCT
+    # M-987: o AFRMM do Simulador de Compras é editável; sem o atributo, os 8% de sempre.
+    afrmm_lido = getattr(sim, "aliquota_afrmm", None)
+    afrmm_pct = _AFRMM_PCT if afrmm_lido is None else _f(afrmm_lido)
+    afrmm = frete * afrmm_pct
 
     # Taxas brasileiras fixas (BRL) → contribuição no espaço USD.
     def brl_to_usd(name: str) -> float:
@@ -110,7 +118,12 @@ def calcular(sim: object) -> dict:
             LinhaCusto("IPI", ipi, ipi * cambio, aliquota=g("aliquota_ipi")),
             LinhaCusto("PIS", pis, pis * cambio, aliquota=g("aliquota_pis")),
             LinhaCusto("COFINS", cofins, cofins * cambio, aliquota=g("aliquota_cofins")),
-            LinhaCusto("AFRMM (8% Frete+Seguro)", afrmm, afrmm * cambio, aliquota=_AFRMM_PCT),
+            LinhaCusto(
+                f"AFRMM ({_pct_curto(afrmm_pct)} Frete+Seguro)",
+                afrmm,
+                afrmm * cambio,
+                aliquota=afrmm_pct,
+            ),
             LinhaCusto("Taxa SISCOMEX", siscomex, g("taxa_siscomex_brl")),
             LinhaCusto("Taxa BL", taxa_bl, g("taxa_bl_brl")),
             LinhaCusto("Armazenagem Terminal", armaz, g("armazenagem_brl")),
@@ -130,6 +143,12 @@ def calcular(sim: object) -> dict:
             LinhaCusto("FATOR DE MULTIPLICAÇÃO", fator, fator, bold=True, raw=True),
         ],
     }
+
+
+def _pct_curto(v: float) -> str:
+    """0,08 → "8%"; 0,085 → "8,5%" (o rótulo da linha do AFRMM)."""
+    s = f"{v * 100:.4f}".rstrip("0").rstrip(".")
+    return f"{s.replace('.', ',')}%"
 
 
 def _num_br(v: float, casas: int = 2) -> str:
@@ -158,8 +177,20 @@ def _data_br(v: object) -> str:
         return str(v)
 
 
-def montar_pdf(sim: object, *, lote_nome: str | None = None) -> bytes:
-    """Gera o PDF A4 da simulação. `lote_nome` = nome do lote vinculado."""
+def montar_pdf(
+    sim: object,
+    *,
+    lote_nome: str | None = None,
+    titulo: str = "Simulação de Importação",
+    cabecalho: list[tuple[str, str]] | None = None,
+    mercadoria: list[tuple[str, str]] | None = None,
+    sem_linhas: frozenset[str] = frozenset(),
+) -> bytes:
+    """Gera o PDF A4 da simulação. `lote_nome` = nome do lote vinculado.
+
+    M-987: `cabecalho` e `mercadoria` trocam as linhas desses dois blocos (sem eles, os da
+    Simulação do Financeiro); `sem_linhas` = rótulos de custo que não entram (o Simulador de
+    Compras não tem "Outras Taxas")."""
     d = calcular(sim)
     g = lambda name: getattr(sim, name, None)  # noqa: E731
 
@@ -174,11 +205,11 @@ def montar_pdf(sim: object, *, lote_nome: str | None = None) -> bytes:
             fontname="helv" if not bold else "hebo",
         )
 
-    texto(x0, y, "Simulação de Importação", 16, bold=True)
+    texto(x0, y, titulo, 16, bold=True)
     y += 24
 
     # ── Cabeçalho ──────────────────────────────────────────────────────
-    cab = [
+    cab = cabecalho if cabecalho is not None else [
         ("Lote", lote_nome or ""),
         ("Cliente", str(g("cliente") or "")),
         ("Data", _data_br(g("data"))),
@@ -192,7 +223,7 @@ def montar_pdf(sim: object, *, lote_nome: str | None = None) -> bytes:
     # ── Mercadoria ─────────────────────────────────────────────────────
     texto(x0, y, "Mercadoria", 11, bold=True)
     y += 15
-    merc = [
+    merc = mercadoria if mercadoria is not None else [
         ("Descrição", str(g("descricao") or "")),
         ("Quantidade", str(int(_f(g("quantidade")))) if g("quantidade") else ""),
         ("NCM", str(g("ncm") or "")),
@@ -218,6 +249,8 @@ def montar_pdf(sim: object, *, lote_nome: str | None = None) -> bytes:
     y += 11
 
     for ln in d["linhas"]:
+        if ln.label in sem_linhas:
+            continue
         texto(x0, y, ln.label, 8.4, bold=ln.bold)
         texto(col_aliq, y, _fmt_pct(ln.aliquota), 8.4)
         if ln.raw:

@@ -85,6 +85,7 @@ from sqlalchemy.orm import defer
 from app.db import get_session
 from app.deps.auth import get_current_user, require_permission
 from app.models import (
+    ComprasSimulador,
     CotacaoFabricante,
     CotacaoProduto,
     CotacaoValor,
@@ -99,6 +100,7 @@ from app.models import (
     ImportResumo,
     Product,
     User,
+    UserRole,
     UserStatus,
 )
 from app.schemas.importacao import (
@@ -143,10 +145,15 @@ from app.schemas.importacao import (
     ImportResumoPatch,
     PreviaExclusaoIn,
     PreviaExclusaoOut,
+    SimuladorCalcularIn,
+    SimuladorCalculoOut,
+    SimuladorOut,
+    SimuladorPatch,
 )
 from app.deps.erp import require_erp_pedidos
 from app.services import (
     centro_custo_acesso,
+    compras_simulador,
     disponivel_erp,
     importacao_estoque,
     importacao_fechar,
@@ -2637,6 +2644,86 @@ async def create_lote_ajuste(
     await session.commit()
     await session.refresh(row)
     return ImportResumoOut.model_validate(row, from_attributes=True)
+
+
+# ── M-987 (Prévia 157, Parte A): o Simulador de importação ──────────
+# O MESMO para Celular, Eletro e Mala (uma linha só, services/compras_simulador); sem categoria,
+# então a cerca dos centros (M-982) não tem o que conferir aqui. O câmbio é o PTAX do dia, que
+# nunca se mistura com o de Compras (Taxa do lote, import_cotacao_params).
+
+
+def _pode_editar_compras(user: User) -> bool:
+    """A mesma regra do require_permission("importacao", "edit")."""
+    return user.role == UserRole.ADMIN or bool(
+        ((user.permissions or {}).get("importacao") or {}).get("edit")
+    )
+
+
+def _simulador_out(row: ComprasSimulador, user: User) -> SimuladorOut:
+    out = SimuladorOut.model_validate(row, from_attributes=True)
+    out.pode_editar = _pode_editar_compras(user)
+    return out
+
+
+def _recusa_do_simulador(exc: ValueError, code: str = "valor_invalido") -> HTTPException:
+    return HTTPException(422, detail={"code": code, "message": str(exc)})
+
+
+@router.get("/simulador", response_model=SimuladorOut)
+async def ler_simulador(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("importacao", "view"))],
+) -> SimuladorOut:
+    """Os campos do Simulador com o câmbio do dia (busca o PTAX se o guardado não é de hoje, no
+    máximo uma tentativa a cada 30 minutos; falhou, fica o último guardado com a data dele)."""
+    await compras_simulador.atualizar_cambio(session)
+    return _simulador_out(await compras_simulador.ler(session), user)
+
+
+@router.patch("/simulador", response_model=SimuladorOut)
+async def mudar_simulador(
+    body: SimuladorPatch,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> SimuladorOut:
+    """Muda os campos (o câmbio não: é o do dia). Alíquota de 0 a 1, valor 0 ou mais."""
+    row = await compras_simulador.ler(session)
+    try:
+        novos = {
+            k: compras_simulador.conferir_valor(k, v)
+            for k, v in body.model_dump(exclude_unset=True).items()
+            if v is not None
+        }
+    except compras_simulador.ValorInvalidoError as exc:
+        raise _recusa_do_simulador(exc) from exc
+    for k, v in novos.items():
+        setattr(row, k, v)
+    if novos:
+        row.atualizado_por = user.id
+    await session.commit()
+    await session.refresh(row)
+    return _simulador_out(row, user)
+
+
+@router.post("/simulador/calcular", response_model=SimuladorCalculoOut)
+async def calcular_simulador(
+    body: SimuladorCalcularIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "view"))],
+) -> SimuladorCalculoOut:
+    """A conta do Simulador (services/simulacao_pdf.calcular) para um valor unitário em US$ e uma
+    quantidade; `proprio` = o que o produto mudou só para ele, por cima do Simulador."""
+    row = await compras_simulador.ler(session)
+    try:
+        proprio = compras_simulador.proprio_limpo(body.proprio)
+        conta = compras_simulador.calculo(
+            row, body.valor_unitario_usd, Decimal(body.quantidade), proprio
+        )
+    except compras_simulador.SemCambioError as exc:
+        raise _recusa_do_simulador(exc, "sem_cambio") from exc
+    except compras_simulador.ValorInvalidoError as exc:
+        raise _recusa_do_simulador(exc) from exc
+    return SimuladorCalculoOut.model_validate(conta)
 
 
 # ── Cotação ────────────────────────────────────────────────────────
