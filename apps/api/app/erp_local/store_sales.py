@@ -25,7 +25,7 @@ REASONS = {
 }
 SETTLED = {"cursor": "9999-12-31T00:00:00+00:00"}
 # Stores the ERP does not read yet, shown from DaVinci's copy of Bling (hourly reference) while
-# Bling owns them: the stores of bling_copy_order_probe (Temu, ML Fioree) and any Temu number. At
+# Bling owns them: the stores of bling_copy_order_probe.STORES (Temu) and any Temu number. At
 # the switch each store's own app is authorized and its key stays on the ERP server (Bling's key
 # belongs to Bling's app and leaves with it).
 COPY_NOTE = "Pela cópia do Bling: o ERP ainda não lê esta conta direto"
@@ -132,8 +132,9 @@ def _copied(db, bling):
 
 
 def _one_each(sales):
-    """27/11/2026: ML Fioree is read straight since 25/11 and by the copy of Bling too; one sale.
-    Same for any store kept by its Bling code (UpSeller's export) and later read straight."""
+    """27/11/2026: ML Fioree was read straight since 25/11 and by the copy of Bling too (until
+    17/12/2026); one sale. Same for any store kept by its Bling code (UpSeller's export) and later
+    read straight."""
 
     def kept_copy(sale):
         return (

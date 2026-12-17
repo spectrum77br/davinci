@@ -1,11 +1,13 @@
 """Run on the API host: sales of the stores the ERP reads from DaVinci's copy of Bling.
 
-These stores have no app of our own yet: Temu needs each store's authorization, and Mercado Livre
-does not let the Fioree account create one ("No tenés permiso para crear aplicaciones", seen on
-23/11/2026). While Bling is on, their sales come from davinci.bling_orders, read only. The store
-key is Bling's store code. The buyer never leaves here: it is read apart, by order number
-(recipient_capture.bling_copy_reader). At the switch this reading stops with Bling and the store's
-own app takes over.
+These stores have no app of our own yet: Temu needs each store's authorization. While Bling is on,
+their sales come from davinci.bling_orders, read only. The store key is Bling's store code. The
+buyer never leaves here: it is read apart, by order number (recipient_capture.bling_copy_reader).
+At the switch this reading stops with Bling and the store's own app takes over.
+
+Mercado Livre Fioree was read here from 23/11/2026; since 25/11 it is read straight from Mercado
+Livre (the fiore account of the store register) and this reading was turned off on 17/12/2026
+(M-1014, ENCERRADAS). What it kept stays as it was kept.
 """
 
 import asyncio
@@ -24,7 +26,14 @@ STORES = {
     "206288651": ("temu", "JLAS"),
     "206288703": ("temu", "Atv"),
     "206288707": ("temu", "Eron"),
-    # Mercado Livre Fioree (FIORE ARMARINHO), selling since 14/11/2026, not in DaVinci: 23/11/2026.
+}
+# Stores this reading no longer takes (M-1014, 17/12/2026). Their sales read from here before stay
+# as kept: copied() still names them, so the ERP keeps showing and charging those sales the same
+# way; project() and read() refuse them, and the reception turns their account off
+# (service_loop.retire_bling_copy_stores).
+ENCERRADAS = {
+    # Mercado Livre Fioree (FIORE ARMARINHO), selling since 14/11/2026, read from here since
+    # 23/11/2026; straight from Mercado Livre (the fiore account) since 25/11/2026.
     "206368117": ("ml", "Fioree"),
 }
 # The sale number each channel sends to Bling: Temu's PO number; Mercado Livre's order or cart
@@ -44,8 +53,10 @@ SQL = (
 
 
 def copied(channel, store):
-    """True for an account the ERP reads from the copy of Bling instead of the store."""
-    return STORES.get(str(store), (None, None))[0] == channel
+    """True for an account the ERP reads (or read, ENCERRADAS) from the copy of Bling instead of
+    the store."""
+    store = str(store)
+    return (STORES.get(store) or ENCERRADAS.get(store) or (None, None))[0] == channel
 
 
 def money(value):

@@ -1,5 +1,5 @@
-"""Stores read from DaVinci's copy of Bling (Temu, ML Fioree): kept and compared like a store,
-never an own order."""
+"""Stores read from DaVinci's copy of Bling (Temu; ML Fioree until 17/12/2026, M-1014): kept and
+compared like a store, never an own order."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -96,8 +96,8 @@ def test_unknown_store_is_never_read_ok():
 
 
 def test_temu_stores_enter_once_and_come_back_after_the_register(erp):
+    # M-1014: ML Fioree is read straight from Mercado Livre; only Temu enters by the copy.
     assert sorted(service_loop.adopt_bling_copy_stores(erp)) == [
-        "ml:Fioree",
         "temu:Atv",
         "temu:Barbosa",
         "temu:Eron",
@@ -210,33 +210,77 @@ def ml_row(numero="320001", sale=ML_SALE, **changes):
     return {**row(numero, sale), "total": "61.90", "totalprodutos": "49.90", **changes}
 
 
-def read_fioree(erp, rows):
+def fioree_account(erp, *, enabled=True):
+    """ML Fioree's account as the reception left it before M-1014 (the copy adopted it)."""
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO store_policies VALUES ('ml',?,'identity_review',?,?)",
+            (FIOREE, json.dumps({"name": "ML Fioree", "copied_from_bling": True}), erp.now()),
+        )
+    erp.command(
+        f"adopt-bling-copy-v1:ml:{FIOREE}",
+        "ingest.account.set",
+        {"channel": "ml", "store": FIOREE, "enabled": enabled},
+        actor="cópia do Bling",
+    )
+
+
+def read_fioree(erp, rows, monkeypatch):
+    """A Fioree sale kept by the copy before M-1014: the reading as it was then (STORES)."""
+
     def provider(*, channel, store, date_from, date_to):
         return read_of(rows, store, date_from, date_to)
 
-    service_loop.adopt_bling_copy_stores(erp)
-    return native_ingest.run_account(erp, "ml", FIOREE, provider, now=NOW)
+    fioree_account(erp)
+    with monkeypatch.context() as then:
+        then.setitem(probe.STORES, FIOREE, probe.ENCERRADAS[FIOREE])
+        return native_ingest.run_account(erp, "ml", FIOREE, provider, now=NOW)
 
 
-def test_ml_fioree_is_read_from_the_copy_by_its_mercado_livre_number():
-    account = read_of([ml_row(), ml_row("1", SALE)], store=FIOREE)["accounts"][0]
+def test_ml_fioree_is_no_longer_read_from_the_copy_but_its_kept_sales_stay_copied(monkeypatch):
+    # M-1014: the copy's reading of Fioree ended; what it kept still counts as the copy's.
+    assert FIOREE not in probe.STORES and probe.ENCERRADAS[FIOREE] == ("ml", "Fioree")
+    with pytest.raises(KeyError):
+        read_of([ml_row()], store=FIOREE)
+    with monkeypatch.context() as then:
+        then.setitem(probe.STORES, FIOREE, probe.ENCERRADAS[FIOREE])
+        read = read_of([ml_row(), ml_row("1", SALE)], store=FIOREE)
+    account = read["accounts"][0]
     assert account["platform"] == "ml" and [o["id"] for o in account["orders"]] == [ML_SALE]
-    bling_copy_orders.validate(read_of([ml_row()], store=FIOREE))
-    # Each store keeps its own channel and number: a Temu number or channel never passes as ML.
-    for change in (
-        lambda read: read["accounts"][0].update(platform="temu"),
-        lambda read: read["accounts"][0]["orders"][0].update(id=SALE),
-    ):
-        read = read_of([ml_row()], store=FIOREE)
-        change(read)
-        with pytest.raises(ERPError):
-            bling_copy_orders.validate(read)
+    with pytest.raises(ERPError):
+        bling_copy_orders.validate(read)
+    refused = probe.refused(FIOREE, START, END, NOW, "configuration_missing")
+    bling_copy_orders.validate(probe.envelope([refused], NOW))
     assert probe.copied("ml", FIOREE) and not probe.copied("temu", FIOREE)
     assert not probe.copied("ml", STORE) and not probe.copied("ml", "uuid-de-integracao")
 
 
-def test_fioree_sale_keeps_blings_total_and_is_never_promoted(erp):
-    assert read_fioree(erp, [ml_row()])["added"] == 1
+def test_the_probe_answers_fioree_as_not_configured(monkeypatch):
+    """The reading on the API host refuses Fioree before touching the database."""
+    import asyncio
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    class Engine:
+        async def dispose(self):
+            return None
+
+    def session():
+        raise AssertionError("Fioree is not read any more")
+
+    db = ModuleType("app.db")
+    db.SessionLocal, db.engine = session, Engine()
+    monkeypatch.setitem(sys.modules, "app.db", db)
+    monkeypatch.setitem(sys.modules, "sqlalchemy", SimpleNamespace(text=str))
+    window = {"from": int(START.timestamp()), "to": int(END.timestamp())}
+    read = asyncio.run(probe.read({"window": window, "integration_ids": [FIOREE]}))
+    (account,) = read["accounts"]
+    assert account["state"] == "configuration_missing" and account["orders"] == []
+    bling_copy_orders.validate(read)
+
+
+def test_fioree_sale_keeps_blings_total_and_is_never_promoted(erp, monkeypatch):
+    assert read_fioree(erp, [ml_row()], monkeypatch)["added"] == 1
     with erp.connection() as db:
         plan = native_ingest.promotion_plan(db, "ml", FIOREE)
         (sale,) = store_sales.listing(db)["items"]
@@ -251,8 +295,8 @@ def test_fioree_sale_keeps_blings_total_and_is_never_promoted(erp):
     assert not native_ingest.charged("ml", FIOREE) and native_ingest.charged("ml", "outra")
 
 
-def test_fioree_buyer_comes_from_the_copy_and_other_ml_stores_never_ask_it(erp):
-    read_fioree(erp, [ml_row()])
+def test_fioree_buyer_comes_from_the_copy_and_other_ml_stores_never_ask_it(erp, monkeypatch):
+    read_fioree(erp, [ml_row()], monkeypatch)
 
     def read(_sql):
         return [
@@ -278,8 +322,8 @@ def test_fioree_buyer_comes_from_the_copy_and_other_ml_stores_never_ask_it(erp):
     assert found["ready"] and found["buyer"]["name"] == "Bruna Lima"
 
 
-def test_coverage_finds_fioree_sales_by_their_number(erp):
-    read_fioree(erp, [ml_row()])
+def test_coverage_finds_fioree_sales_by_their_number(erp, monkeypatch):
+    read_fioree(erp, [ml_row()], monkeypatch)
     bling = [
         {
             "number": "320001",
@@ -329,4 +373,101 @@ def test_the_round_reads_copied_stores_through_the_copy_reader(erp, monkeypatch)
         return read
 
     service_loop.once(erp, provider_for=provider_for, channels={"ml"})
-    assert asked == {("ml", FIOREE): "bling_copy", ("ml", "uuid-nativa"): "ml"}
+    # M-1014: Fioree is no longer adopted by the copy; only the store read straight is asked.
+    assert asked == {("ml", "uuid-nativa"): "ml"}
+
+
+def ingest(erp, channel, store):
+    with erp.connection() as db:
+        row = db.execute(
+            "SELECT enabled,authority FROM ingest_accounts WHERE channel=? AND store=?",
+            (channel, store),
+        ).fetchone()
+    return tuple(row) if row else None
+
+
+def test_m1014_the_copys_fioree_account_is_turned_off_once_and_stays_off(erp, monkeypatch):
+    fioree_account(erp)
+    service_loop.adopt_bling_copy_stores(erp)
+    assert service_loop.retire_bling_copy_stores(erp) == ["ml:Fioree"]
+    assert ingest(erp, "ml", FIOREE) == (0, "bling")
+    with erp.connection() as db:
+        policy = db.execute(
+            "SELECT status,data FROM store_policies WHERE channel='ml' AND store=?", (FIOREE,)
+        ).fetchone()
+    assert policy[0] == "identity_review" and json.loads(policy[1])["copied_from_bling"] is True
+    # The next round neither turns it on again nor adopts it, and the round never reads it.
+    assert service_loop.adopt_bling_copy_stores(erp) == []
+    assert service_loop.retire_bling_copy_stores(erp) == []
+    assert ingest(erp, "ml", FIOREE) == (0, "bling")
+    # A renewal of DaVinci's credentials never turns it on either (it has no integration there).
+    with erp.connection() as db:
+        db.execute(
+            "UPDATE ingest_accounts SET last_state='auth_denied',failures=3 WHERE store=?",
+            (FIOREE,),
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS reference_rows (kind TEXT, id TEXT, data TEXT, search TEXT)"
+        )
+        db.execute(
+            "INSERT INTO reference_rows VALUES ('integrations',?,?,'')",
+            (
+                "x",
+                json.dumps(
+                    {"id": "uuid-fiore", "status": "active", "updated_at": NOW.isoformat()}
+                ),
+            ),
+        )
+    assert service_loop.revive_renewed(erp) == []
+    assert ingest(erp, "ml", FIOREE)[0] == 0
+    # Temu goes on being read from the copy.
+    asked = {}
+
+    def provider_for(platform):
+        def read(*, channel, store, date_from, date_to):
+            asked[(channel, store)] = platform
+            account = {"integration_id": store, "state": "read_ok", "orders": [], "has_more": False}
+            return {"accounts": [account]}
+
+        return read
+
+    from app.erp_local import native_orders
+
+    monkeypatch.setattr(native_orders, "import_read", lambda _erp, read: {"observations_added": 0})
+    service_loop.once(erp, provider_for=provider_for)
+    assert ("ml", FIOREE) not in asked
+    assert {k for k, v in asked.items() if v == "bling_copy"} == {
+        ("temu", "205925390"),
+        ("temu", "206288651"),
+        ("temu", "206288703"),
+        ("temu", "206288707"),
+    }
+
+
+def test_m1014_without_the_copys_fioree_account_nothing_is_created(erp):
+    service_loop.adopt_bling_copy_stores(erp)
+    assert service_loop.retire_bling_copy_stores(erp) == []
+    assert ingest(erp, "ml", FIOREE) is None
+    with erp.connection() as db:
+        assert not db.execute(
+            "SELECT 1 FROM store_policies WHERE channel='ml' AND store=?", (FIOREE,)
+        ).fetchone()
+
+
+def test_m1014_an_account_already_off_is_left_alone_and_a_failure_never_stops_the_round(
+    erp, monkeypatch
+):
+    fioree_account(erp, enabled=False)
+    assert service_loop.retire_bling_copy_stores(erp) == []
+    with erp.connection() as db:
+        assert not db.execute(
+            "SELECT 1 FROM events WHERE operation_key=?", (f"retire-bling-copy-v1:ml:{FIOREE}",)
+        ).fetchone()
+        db.execute("UPDATE ingest_accounts SET enabled=1 WHERE store=?", (FIOREE,))
+
+    def broken(*_a, **_k):
+        raise ERPError("ingest_store", "falhou", 409)
+
+    monkeypatch.setattr(erp, "command", broken)
+    assert service_loop.retire_bling_copy_stores(erp) == []
+    assert ingest(erp, "ml", FIOREE)[0] == 1

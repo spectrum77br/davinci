@@ -50,8 +50,9 @@ def archived_stores(db):
     return out
 
 
-# Channels whose DaVinci integrations the reception adopts. Temu and ML Fioree have no integration
-# there and are read from the copy of Bling instead (adopt_bling_copy_stores).
+# Channels whose DaVinci integrations the reception adopts. Temu has no integration there and is
+# read from the copy of Bling instead (adopt_bling_copy_stores). ML Fioree was too, until it was
+# read straight from Mercado Livre (retire_bling_copy_stores, 17/12/2026).
 READABLE = {"ml", "shopee", "tiktok", "amazon", "magalu", "carrefour"}
 
 
@@ -118,9 +119,10 @@ COPY_LABELS = {"temu": "Temu", "ml": "ML"}
 
 
 def adopt_bling_copy_stores(erp):
-    """Stores read from DaVinci's copy of Bling (Temu, ML Fioree): they have no integration in
-    DaVinci, so they enter by their Bling store code. A policy the store register turned inactive
-    comes back, since the register only knows DaVinci's integrations."""
+    """Stores read from DaVinci's copy of Bling (Temu): they have no integration in DaVinci, so
+    they enter by their Bling store code. A policy the store register turned inactive comes back,
+    since the register only knows DaVinci's integrations. Only bling_copy_order_probe.STORES: a
+    store whose reading ended (ENCERRADAS) is never adopted again."""
     from app.erp_local import bling_copy_order_probe
 
     stores = bling_copy_order_probe.STORES
@@ -150,6 +152,39 @@ def adopt_bling_copy_stores(erp):
         )
         adopted.append(f"{channel}:{name}")
     return adopted
+
+
+def retire_bling_copy_stores(erp):
+    """M-1014 (17/12/2026): a store no longer read from the copy of Bling (ML Fioree, read straight
+    from Mercado Livre since 25/11) has its old reading turned off, once. Its policy stays (the
+    sales it kept are shown as they were); nothing is created for a store without an account. A
+    failure is logged and the round goes on."""
+    from app.erp_local import bling_copy_order_probe
+
+    retired = []
+    for store, (channel, name) in bling_copy_order_probe.ENCERRADAS.items():
+        try:
+            with erp.connection() as db:
+                account = db.execute(
+                    "SELECT enabled FROM ingest_accounts WHERE channel=? AND store=?",
+                    (channel, store),
+                ).fetchone()
+            if not account or not account["enabled"]:
+                continue
+            result = erp.command(
+                f"retire-bling-copy-v1:{channel}:{store}",
+                "ingest.account.set",
+                {"channel": channel, "store": store, "enabled": False},
+                actor="cópia do Bling",
+            )
+        except (ERPError, sqlite3.Error) as error:
+            log.warning(
+                "leitura antiga de %s:%s não desligada: %s", channel, store, type(error).__name__
+            )
+            continue
+        if not result.get("replayed"):
+            retired.append(f"{channel}:{name}")
+    return retired
 
 
 # Reading stopped for these by the store's answer, not by a person: new credentials can fix them.
@@ -1266,6 +1301,9 @@ def main():
         adopted = adopt_new_stores(erp) + adopt_bling_copy_stores(erp)
         if adopted:
             log.info("lojas novas do DaVinci passam a ser lidas %s", adopted)
+        retired = retire_bling_copy_stores(erp)
+        if retired:
+            log.info("leitura pela cópia do Bling desligada %s", retired)
         linked = link_reviewed_stores(erp)
         if linked:
             log.info("lojas ligadas à loja do Bling %s", linked)

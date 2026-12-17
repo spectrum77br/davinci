@@ -141,8 +141,11 @@ def validate(read):
                 if account["orders"] or account["has_more"] is not None:
                     raise ValueError
                 continue
+            # M-1014: only a store still read from the copy (probe.STORES); one whose reading
+            # ended (probe.ENCERRADAS, ML Fioree) brings nothing new.
             if (
                 not probe.copied(account["platform"], account["integration_id"])
+                or account["integration_id"] not in probe.STORES
                 or type(account["has_more"]) is not bool
                 or (end - start).total_seconds() > 86400
                 or len(account["orders"]) > probe.LIMIT
