@@ -30,3 +30,15 @@ def test_unknown_resource_filtered():
 
     with pytest.raises(ValidationError):
         Permissions.from_jsonb({"not_a_resource": {"view": True}})
+
+
+def test_cadastro_atendimento_e_uma_caixinha_que_nasce_desmarcada():
+    """Prévia 176 (M-994, 17/12/2026, dono: "Caixinha própria"): Cadastros › Atendimento › Contas
+    ganha a caixinha `cadastro_atendimento` (só o Ver vale), desmarcada em todos (sem migração)."""
+    assert "cadastro_atendimento" in RESOURCES
+    assert RESOURCES.index("cadastro_atendimento") == RESOURCES.index("cadastro_produtos") + 1
+    assert Permissions.from_jsonb({}).to_jsonb()["cadastro_atendimento"] == {
+        "view": False, "edit": False, "delete": False,
+    }  # fmt: skip
+    p = Permissions.from_jsonb({"cadastro_atendimento": {"view": True}}).to_jsonb()
+    assert p["cadastro_atendimento"] == {"view": True, "edit": False, "delete": False}

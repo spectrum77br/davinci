@@ -26,7 +26,9 @@
 // A LIXEIRA e o + INCLUIR ficam DESLIGADOS, com a explicação na dica: não há rota de apagar caixa
 // (apagar o canal leva junto a régua dele e a caixa volta sozinha na leitura seguinte) nem de incluir
 // (as caixas nascem sozinhas na primeira leitura de cada integração). Ficou como pergunta ao Eduardo.
-// Permissão: a de quem via "Contas e modo" (a chave `atendimento` do /me, middleware `atendimento`).
+// Permissão: a de quem via "Contas e modo" (a chave `atendimento` do /me, middleware `atendimento`) E, desde a
+// Prévia 176 (17/12/2026, dono: "Caixinha própria"), a caixinha Cadastros › Atendimento › Contas
+// (`cadastro_atendimento` "ver"; o administrador passa nela, middleware `permission`).
 import { computed, reactive, ref } from 'vue'
 import { AlertCircle, Download, Loader2, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import {
@@ -52,7 +54,8 @@ import { chaveNome, opcoesDeNomes, passaBusca, passaCaixas, type OpcaoFiltro } f
 
 definePageMeta({
   path: '/cadastros/atendimento-contas',
-  middleware: ['atendimento'],
+  middleware: ['atendimento', 'permission'],
+  permission: { resource: 'cadastro_atendimento', action: 'view' },
 })
 
 useAjuda({

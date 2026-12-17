@@ -127,9 +127,10 @@ const GRUPOS = [
     // M-919 (15/12/2026): as equipes de venda, só de administrador (adminOnly, sem resource).
     ['Equipe', '/cadastros/venda-equipe', undefined, 'Cadastros › Venda › Equipe'],
   ]],
-  // M-731: no fim, fora da A–Z; a trava é a chave `atendimento` do /me (soComChave), sem resource.
+  // M-731: no fim, fora da A–Z; a trava é a chave `atendimento` do /me (soComChave). Prévia 176 (M-994, 17/12/2026): a
+  // Contas pede também a caixinha própria `cadastro_atendimento`.
   ['Atendimento', [
-    ['Contas', '/cadastros/atendimento-contas', undefined, 'Cadastros › Atendimento › Contas'],
+    ['Contas', '/cadastros/atendimento-contas', 'cadastro_atendimento', 'Cadastros › Atendimento › Contas'],
     ['Zap', '/cadastros/atendimento-zap', undefined, 'Cadastros › Atendimento › Zap'],
     // M-755: a tela /email-padroes (era a aba E-mails da primeira fileira) foi a 3ª; M-857 (13/12/2026):
     // saiu (o que ela fazia está na janela do e-mail da Marcas x sites; /email-padroes leva para lá).
@@ -195,11 +196,16 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   assert.equal(aba(ADMIN_AT).to, '/cadastros/centro-custo', 'a entrada não muda')
   assert.equal(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN_AT).at(-1).to, '/cadastros/atendimento-contas', 'o clique em Atendimento: Contas')
   // Quem vê o Atendimento e não é administrador: só Contas (o Zap é só de administrador); se é a
-  // única tela de Cadastros que vê, o clique em Cadastros leva a ela.
-  const so = P({ role: 'user', atendimento: true, permissions: {} })
+  // única tela de Cadastros que vê, o clique em Cadastros leva a ela. Prévia 176 (M-994): só com a caixinha
+  // `cadastro_atendimento` (Ver); sem ela, nada do Atendimento.
+  const cx = { cadastro_atendimento: v }
+  const so = P({ role: 'user', atendimento: true, permissions: cx })
   assert.deepEqual(nomeCompleto(so), ['Atendimento › Contas'])
   assert.equal(aba(so).to, '/cadastros/atendimento-contas')
-  assert.deepEqual(nomeCompleto(P({ role: 'user', atendimento: true, permissions: { marcas: v } })), ['Marketing › Marcas x sites', 'Atendimento › Contas'])
+  assert.deepEqual(nomeCompleto(P({ role: 'user', atendimento: true, permissions: {} })), [], 'sem a caixinha: nada')
+  assert.equal(aba(P({ role: 'user', atendimento: true, permissions: {} })), undefined, 'sem a caixinha: sem a aba Cadastros')
+  assert.deepEqual(nomeCompleto(P({ role: 'user', atendimento: true, permissions: { ...cx, marcas: v } })), ['Marketing › Marcas x sites', 'Atendimento › Contas'])
+  assert.deepEqual(nomeCompleto(P({ role: 'user', atendimento: true, permissions: { marcas: v } })), ['Marketing › Marcas x sites'], 'sem a caixinha: sem a Contas')
   assert.deepEqual(nomeCompleto(P({ role: 'user', atendimento: false, permissions: { marcas: v } })), ['Marketing › Marcas x sites'], 'atendimento: false não vê')
   // O clique em cada grupo: a primeira aba dele que a pessoa vê.
   assert.deepEqual(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, ADMIN).map((g) => [g.label, g.to]), [

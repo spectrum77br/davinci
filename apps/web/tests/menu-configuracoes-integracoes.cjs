@@ -408,8 +408,9 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   can(exp, require, () => ({ user: null }))
   assert.equal(exp.RESOURCE_GROUPS.find((g) => g.label === 'Sistema'), undefined)
   const cadastros = exp.RESOURCE_GROUPS.find((g) => g.label === 'Cadastros').resources
-  // M-29: `cadastro_produtos` (a aba Produtos, depois de Integrações) fecha o grupo.
-  assert.deepEqual(cadastros.slice(-5), ['integracoes', 'sincronizacoes', 'alertas', 'sync_logs', 'cadastro_produtos'])
+  // M-29: `cadastro_produtos` (a aba Produtos, depois de Integrações). Prévia 176 (M-994, 17/12/2026):
+  // `cadastro_atendimento` (Cadastros › Atendimento › Contas) logo depois, fechando o grupo.
+  assert.deepEqual(cadastros.slice(-6), ['integracoes', 'sincronizacoes', 'alertas', 'sync_logs', 'cadastro_produtos', 'cadastro_atendimento'])
   assert.deepEqual(exp.RESOURCE_GROUPS.find((g) => g.label === 'Admin').resources, ['usuarios', 'usuarios_historico', 'permissoes', 'configuracoes'])
 
   const nomes = fs.readFileSync(path.resolve(__dirname, '../../api/app/historico/nomes.py'), 'utf8')

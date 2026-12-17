@@ -1102,7 +1102,11 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(Object.keys(G.aoMarcar({}, daLinha('Contas'), 'edit', true)).sort(), ['financeiro_consorcio', 'financeiro_pagar', 'financeiro_receber'])
     assert.deepEqual(marcas('Cadastros › Usuários › Histórico'), ['nao', '—', '—'])
     // O Histórico fica fora da conta de Cadastros: a aba aparece inteira (menos o Excluir dos Criativos) e marcá-la não o dá.
-    assert.deepEqual(marcas('Cadastros'), ['sim', 'sim', 'parte'])
+    // Prévia 176 (M-994): a caixinha nova de Cadastros › Atendimento (só Ver), que o Cairo SA não tem, deixa o Ver em parte.
+    assert.deepEqual(marcas('Cadastros'), ['parte', 'sim', 'parte'])
+    assert.deepEqual(marcas('Cadastros › Cadastros › Atendimento'), ['nao', '—', '—'])
+    assert.deepEqual(G.aoMarcar({}, daLinha('Cadastros › Cadastros › Atendimento'), 'view', true), { cadastro_atendimento: P(true) })
+    for (const acao of ['edit', 'delete']) assert.deepEqual(G.aoMarcar({}, daLinha('Cadastros › Cadastros › Atendimento'), acao, true), {}, acao)
     for (const acao of ACOES) assert.equal(G.aoMarcar({}, daLinha('Cadastros'), acao, true).usuarios_historico, undefined, acao)
     assert.deepEqual(G.aoMarcar({}, daLinha('Cadastros › Usuários › Histórico'), 'view', true), { usuarios_historico: P(true) })
     // A aba marca a mesma coluna em todas as subabas, com a cascata; o que a subaba já tinha a mais fica.
@@ -1133,7 +1137,8 @@ const celula = (linha, i) => linha[i]
     assert.equal(nota('Pedidos › Pedidos'), '', 'tem a própria')
     assert.equal(nota('Pedidos › Pedidos', { controle_estoque: P(true) }), 'abre com Estoque › Movimentação')
     assert.equal(nota('Pedidos › Pedidos', {}), '')
-    assert.equal(nota('Cadastros › Cadastros › Atendimento'), 'abre com o Atendimento')
+    // Prévia 176 (M-994): caixinha própria; sem o "abre com o Atendimento".
+    assert.equal(nota('Cadastros › Cadastros › Atendimento'), '')
 
     // As abas que cada grupo abre depois da virada: a lista do item 5 da M-959.
     const abas = (nome) => G.ARVORE.flatMap((s) => s.abas).filter((l) => G.marcaDa(GRUPOS_REAIS.find(([n]) => n === `${nome} (virada)`)[1], l, 'view') !== 'nao').map((l) => l.nome)

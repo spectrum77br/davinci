@@ -247,7 +247,9 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // assinatura) está na janela do e-mail da Marketing › Marcas x sites; /email-padroes leva para lá
   // (nuxt.config.ts). Ficam Contas | Zap.
   { to: '/cadastros/atendimento-contas', label: 'Atendimento', abas: [
-    { to: '/cadastros/atendimento-contas', label: 'Contas', soComChave: 'atendimento' },
+    // Prévia 176 (17/12/2026, dono: "Caixinha própria"): quem vê o Atendimento E tem a caixinha
+    // Cadastros › Atendimento › Contas (cadastro_atendimento "ver"; admin passa na caixinha).
+    { to: '/cadastros/atendimento-contas', label: 'Contas', soComChave: 'atendimento', resource: 'cadastro_atendimento' },
     { to: '/cadastros/atendimento-zap', label: 'Zap', soComChave: 'atendimento', adminOnly: true },
   ] },
 ]

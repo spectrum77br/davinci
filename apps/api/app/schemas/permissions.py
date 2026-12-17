@@ -214,6 +214,12 @@ Resource = Literal[
     # são só de administrador no servidor (routers/produto_cadastros.py).
     # Mesmo nome no useCan.ts.
     "cadastro_produtos",
+    # Cadastros › Atendimento › Contas (Prévia 176, 17/12/2026, dono: "Caixinha
+    # própria"): só `view` vale (abre a aba). Ligar o agente e os ajustes da
+    # caixa seguem só do administrador que mexe (routers/atendimento.py,
+    # _so_admin); GET /api/atendimento/canais segue do Atendimento. Nasce
+    # desmarcada em todos os grupos (sem migração). Mesmo nome no useCan.ts.
+    "cadastro_atendimento",
     # Ouvidoria › Robôs (21/09/2026): catálogo dos robôs (modo, última
     # rodada, quem avisa) + ocorrências que eles abriram. Grupo próprio no
     # menu, entre Cadastros e Admin — mesmo nome no useCan.ts.
