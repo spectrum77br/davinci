@@ -166,9 +166,7 @@ async def test_m831_a_copia_e_a_venda_presencial_alcancam_180_dias_e_nao_mais(db
                 )
             )
     await db.flush()
-    copia = (
-        await db.execute(text(bling_old_orders.SQL.replace("davinci.bling_orders", "bling_orders")))
-    ).scalar_one()
+    copia = (await db.execute(text(_local(bling_old_orders.SQL)))).scalar_one()
     assert sorted(v["store_number"] for v in copia if v["store_number"].startswith("M831-")) == [
         "M831-100",
         "M831-134",
@@ -185,12 +183,19 @@ async def test_m831_a_copia_e_a_venda_presencial_alcancam_180_dias_e_nao_mais(db
     assert bling_old_orders.DAYS == 180 and "current_date - 180" in bling_presencial.SQL
 
 
-async def test_o_pedido_que_a_lixeira_esvaziou_vai_ao_erp_como_sem_produto(db):
+@pytest.mark.parametrize(
+    ("consulta", "dias"),
+    [(bling_mirror.ORDERS_SQL, 0), (bling_old_orders.SQL, 40)],
+    ids=["30d", "180d"],
+)
+async def test_o_pedido_que_a_lixeira_esvaziou_vai_ao_erp_como_sem_produto(db, consulta, dias):
     """17/12/2026, o pedido fake: a lixeira do DaVinci tirou o único produto (a retirada sem quem
     receba) e o espelho guarda só a linha do pedido, com `itens` vazio. O ERP lê `sem_produto` e
     para de mostrar os itens da venda na loja. Sem a retirada (o pedido sem item por outro
-    motivo), ou com `itens` que não é lista, a marca é falsa — e a leitura nunca quebra."""
-    agora = datetime.now(UTC)
+    motivo), ou com `itens` que não é lista, a marca é falsa — e a leitura nunca quebra. Vale
+    também na leitura dos 180 dias (`bling_old_orders`): passados os 30 do espelho vivo, a venda
+    não volta a mostrar o produto da loja."""
+    agora = datetime.now(UTC) - timedelta(days=dias)
     for bling_id, loja, itens in (
         (970001, "FAKE-VAZIO", []),
         (970002, "SEM-ITEM-DA-CONTA", []),
@@ -214,7 +219,7 @@ async def test_o_pedido_que_a_lixeira_esvaziou_vai_ao_erp_como_sem_produto(db):
         db.add(PedidoAjusteLocal(bling_id=bling_id, tipo="tirar", codigo="x", codigo_recebe=""))
     db.add(PedidoAjusteLocal(bling_id=970002, tipo="tirar", codigo="y", codigo_recebe="z"))
     await db.flush()
-    vendas = (await db.execute(text(_local(bling_mirror.ORDERS_SQL)))).scalar_one()
+    vendas = (await db.execute(text(_local(consulta)))).scalar_one()
     marca = {v["store_number"]: v["sem_produto"] for v in vendas}
     assert {k: marca[k] for k in ("FAKE-VAZIO", "SEM-ITEM-DA-CONTA", "ITENS-ESTRANHOS")} == {
         "FAKE-VAZIO": True,

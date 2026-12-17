@@ -61,6 +61,7 @@ SQL = (
     " i->>'quantidade', 'price', i->>'valor')), '[]') FROM jsonb_array_elements(CASE WHEN"
     " jsonb_typeof(itens)='array' THEN itens ELSE '[]'::jsonb END) i) AS items"
     f", {bling_mirror.DISPLAY_ITEMS_SQL} AS display_items"
+    f", {bling_mirror.SEM_PRODUTO_SQL} AS sem_produto"
     " FROM davinci.bling_orders p WHERE data >= current_date - 180 AND numeroloja IS NOT NULL"
     " AND numeroloja <> '' AND numero IS NOT NULL AND situacao ~ '^[0-9]+$'"
     " ORDER BY numeroloja, numero DESC) t"
@@ -179,6 +180,12 @@ def run(erp, reader=None, now=None):
             lines = bling_mirror.display_lines(lines)
             if lines:
                 display.append((order[0], json.dumps(lines, separators=(",", ":"))))
+                continue
+        # 17/12/2026, the fake order DaVinci's bin emptied: recorded as [] (no item), as the live
+        # mirror does (bling_mirror.apply_orders). Past its 30 days the sale lives here, and
+        # without the empty list the list and the resumo would show the store's items again.
+        if record.get("sem_produto") is True:
+            display.append((order[0], "[]"))
     digest = hashlib.sha256(
         json.dumps([sorted(orders), sorted(display)], separators=(",", ":")).encode()
     ).hexdigest()

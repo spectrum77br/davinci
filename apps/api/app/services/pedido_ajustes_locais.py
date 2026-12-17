@@ -32,11 +32,11 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select, text, update
+from sqlalchemy import bindparam, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import BlingOrder, PedidoAjusteLocal
+from app.models import BlingOrder, MargemAudit, PedidoAjusteLocal
 from app.services import pedido_itens_locais
 from app.services.margem_audit import record_margem_audit
 
@@ -306,6 +306,88 @@ async def fixar_pino_sem_produto(
     except Exception as exc:  # noqa: BLE001 — só o tipo: nada do pedido no log
         logger.warning("pedido_ajuste_local_pino_falhou", bling_id=bling_id, err=type(exc).__name__)
         return False
+
+
+async def soltar_pino_sem_produto(
+    session: AsyncSession, bling_id: int, numero: str | None, posicoes: Sequence[int]
+) -> int:
+    """O pino de `fixar_pino_sem_produto` é do pedido SEM produto. Um produto volta a ocupar a
+    linha (a conta de origem ganhou outro produto depois da lixeira, o código do item mudou nela):
+    o `upsert_order` mantém o `status` da linha, e o produto de verdade ficaria `Aprovado` no nome
+    de quem usou a lixeira, sem ninguém decidir, fora do robô da Margem, com o retrato da Margem
+    congelado nos números do pedido vazio (linha decidida não é relida). Aqui a linha sai do pino.
+
+    Chamada por `bling_orders.upsert_order` depois de gravar as linhas COM item, com as posições
+    (`posicoes`) que antes eram a linha sem código decidida `Aprovado`. Só sai o pino (o último
+    `Aprovado` da trilha com a origem dele, no nome de quem ele traz): a decisão de outra pessoa
+    fica. O retrato da Margem dessas linhas sai junto, para a leitura seguinte trazer o produto
+    (sem isso o retrato seguiria com os números do pedido vazio e já sem decisão). A trilha diz
+    que o pino saiu. Num SAVEPOINT e sem nunca derrubar a gravação do espelho. Devolve quantas
+    linhas saíram do pino."""
+    if not posicoes:
+        return 0
+    from app.services import verificar_margem
+
+    try:
+        async with session.begin_nested():
+            pino = (
+                await session.execute(
+                    select(MargemAudit.mudado_por)
+                    .where(
+                        MargemAudit.bling_id == str(int(bling_id)),
+                        MargemAudit.acao == "status",
+                        MargemAudit.origem == ORIGEM_MARGEM_SEM_PRODUTO,
+                        MargemAudit.valor_novo == "Aprovado",
+                    )
+                    .order_by(MargemAudit.created_at.desc())
+                    .limit(1)
+                )
+            ).first()
+            if pino is None:
+                return 0
+            soltas = list(
+                (
+                    await session.execute(
+                        update(BlingOrder)
+                        .where(
+                            BlingOrder.bling_id == int(bling_id),
+                            BlingOrder.item_index.in_([int(p) for p in posicoes]),
+                            BlingOrder.status == "Aprovado",
+                            BlingOrder.aprovado_por.is_not_distinct_from(pino.mudado_por),
+                        )
+                        .values(status=None, aprovado_por=None, verificado=False)
+                        .returning(BlingOrder.id)
+                        .execution_options(synchronize_session=False)
+                    )
+                ).scalars()
+            )
+            if not soltas:
+                return 0
+            await session.execute(
+                text(
+                    f"DELETE FROM {verificar_margem.SNAPSHOT_TABLE} "  # noqa: S608 — constante
+                    "WHERE bling_order_item_id IN :ids"
+                ).bindparams(bindparam("ids", expanding=True)),
+                {"ids": soltas},
+            )
+            await record_margem_audit(
+                session,
+                acao="status",
+                pedido_bling=str(numero or ""),
+                bling_id=int(bling_id),
+                sku=None,
+                valor_antigo="Aprovado",
+                valor_novo=None,
+                origem=ORIGEM_MARGEM_SEM_PRODUTO,
+                mudado_por=None,
+            )
+            await session.flush()
+        return len(soltas)
+    except Exception as exc:  # noqa: BLE001 — só o tipo: nada do pedido no log
+        logger.warning(
+            "pedido_ajuste_local_soltar_pino_falhou", bling_id=bling_id, err=type(exc).__name__
+        )
+        return 0
 
 
 # A tabela existe? Entre o código novo subir e a migration rodar (o deploy sobe os containers e só

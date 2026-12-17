@@ -683,12 +683,17 @@ async def upsert_order(
     # carimba dia da confirmação; único caso de overwrite) de qualquer outra
     # volta pra 15 (oscilação Bling 15↔83953 etc. => preserva).
     # data_existente = ship-date já gravado.
+    # As três últimas (17/12/2026): a linha sem código decidida `Aprovado` (o pino do pedido que a
+    # lixeira deixou sem produto) que um produto volte a ocupar sai do pino, mais abaixo.
     prev_rows = (
         await session.execute(
             select(
                 BlingOrder.situacao,
                 BlingOrder.em_andamento_data,
                 BlingOrder.aguardando_devolucao_data,
+                BlingOrder.item_index,
+                BlingOrder.item_codigo,
+                BlingOrder.status,
             )
             .where(BlingOrder.bling_id == bling_id)
         )
@@ -946,6 +951,18 @@ async def upsert_order(
             BlingOrder.item_index.notin_(kept_item_index),
         )
     )
+
+    # 17/12/2026: o pino `Aprovado` do pedido sem produto não passa para o produto que volte a
+    # ocupar a linha (a conta ganhou outro produto, o código mudou nela): a linha fica sem decisão
+    # e a Margem a lê de novo. Antes dos pinos do item local, que valem para ele.
+    if itens:
+        vazias = [
+            r.item_index for r in prev_rows if r.item_codigo is None and r.status == "Aprovado"
+        ]
+        if vazias:
+            await pedido_ajustes_locais.soltar_pino_sem_produto(
+                session, bling_id, rows[0].get("numero"), vazias
+            )
 
     # A linha do item local nasce com a decisão da Margem que o item traz (o brinde: Aprovado).
     await pedido_itens_locais.aplicar_pinos(session, bling_id, itens, pinos_locais)

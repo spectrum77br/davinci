@@ -49,11 +49,12 @@ def _situation_id(value):
 def display_items(current, historical, bling_number):
     """Warehouse lines for this sale, independent of the channel's items and financials. None =
     none recorded (the sale's own items stand); [] = the mirror says the order has no item (the
-    fake order DaVinci's bin emptied, 17/12/2026)."""
+    fake order DaVinci's bin emptied, 17/12/2026), the live one (30 days) or the hourly copy of
+    180 days (bling_old_orders, which records [] only for that order)."""
     if current is not None:
         return current
     if historical and len(historical) > 6 and historical[0] == bling_number and historical[6]:
-        return json.loads(historical[6]) or None
+        return json.loads(historical[6])
     return None
 
 

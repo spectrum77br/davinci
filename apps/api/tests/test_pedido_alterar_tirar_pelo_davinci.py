@@ -46,6 +46,7 @@ from app.services import pedido_ajustes_locais as ajustes
 from app.services import pedido_alteracoes as svc
 from tests.test_pedido_alteracoes_incluir_tirar import (  # noqa: F401 — fixtures do arquivo irmão
     AZUL,
+    BLING_ID,
     ESPELHO_ANTES,
     FONE,
     ITEM_ID,
@@ -59,6 +60,7 @@ from tests.test_pedido_alteracoes_incluir_tirar import (  # noqa: F401 — fixtu
     _chave_do_upsert,
     _espelho,
     _incluir,
+    _item,
     _linhas,
     _tirar,
     harry,
@@ -600,6 +602,58 @@ async def test_a_decisao_de_alguem_fica_quando_o_pedido_fica_sem_produto(
     assert (await _tirar(client, AZUL, "")).status_code == 201
     assert [d[0] for d in await _decisao(db)] == ["Reprovado"]
     assert (await db.execute(text("SELECT 1 FROM margem_audit"))).all() == []
+
+
+@pytest.mark.parametrize("como", ["a conta ganhou outro produto", "o código mudou na conta"])
+async def test_o_pino_do_pedido_sem_produto_nao_passa_para_o_produto_que_volta(
+    client, db, harry, monkeypatch, como
+):
+    """O pino `Aprovado` é do pedido SEM produto. A conta de origem ganha outro produto depois da
+    lixeira (ou o código do item muda nela): o produto entra na mesma linha (a 0) e não leva o
+    pino, nem fica no nome de quem usou a lixeira. Sem decisão, a Margem e o robô o olham como
+    qualquer produto; o retrato da Margem do pedido vazio (decidido, que não é relido) sai, para a
+    leitura seguinte trazer os números do produto. A trilha diz que o pino saiu."""
+    conta = await _montar(db, monkeypatch, harry, itens=((AZUL, 1, 546.0),))
+    assert (await _tirar(client, AZUL, "")).status_code == 201
+    assert await _decisao(db) == [("Aprovado", harry.id, True)]
+    linha = await db.scalar(select(BlingOrder.id).where(BlingOrder.numero == NUMERO))
+    await db.execute(
+        text(
+            "INSERT INTO verificar_margem (bling_order_item_id, pedido_bling, bling_id, "
+            "situacao, bling_status_margem, aprovado_por) "
+            "VALUES (:id, :p, :b, '6', 'Aprovado', :por)"
+        ),
+        {"id": str(linha), "p": NUMERO, "b": BLING_ID, "por": str(harry.id)},
+    )
+    await db.commit()
+
+    if como == "a conta ganhou outro produto":
+        conta.order["itens"].append(_item(ROSA, 298.0))
+    else:
+        conta.order["itens"][0] = _item(ROSA, 546.0)
+    await _aviso_do_pedido(conta.order)
+
+    assert [(r[0], r[2], r[7]) for r in await _espelho(db)] == [(0, ROSA, None)]
+    assert await _decisao(db) == [(None, None, False)]
+    assert await db.scalar(select(BlingOrder.id).where(BlingOrder.numero == NUMERO)) == linha
+    retrato = await db.execute(
+        text("SELECT 1 FROM verificar_margem WHERE bling_order_item_id = :id"), {"id": str(linha)}
+    )
+    assert retrato.all() == []
+    trilha = await db.execute(
+        text(
+            "SELECT valor_antigo, valor_novo, origem, mudado_por FROM margem_audit "
+            "ORDER BY created_at, valor_antigo NULLS FIRST"
+        )
+    )
+    assert [tuple(t) for t in trilha] == [
+        (None, "Aprovado", "pedidos2_sem_produto", harry.id),
+        ("Aprovado", None, "pedidos2_sem_produto", None),
+    ]
+    # O aviso seguinte, com o mesmo produto: nada muda (o pino não volta, a trilha não cresce).
+    await _aviso_do_pedido(conta.order)
+    assert await _decisao(db) == [(None, None, False)]
+    assert len((await db.execute(text("SELECT 1 FROM margem_audit"))).all()) == 2
 
 
 # ── a conta das mudanças (PURA) ───────────────────────────────────────────
