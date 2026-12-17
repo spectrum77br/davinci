@@ -1224,7 +1224,7 @@ async def test_painel_movido_a_mao_mostra_a_observacao_do_topo(
     r = await client.get(f"{URL}/conversas/{conversa.id}/painel")
     ag = r.json()["ag_cancelamento"]
     assert ag["codigo"] == "pos_nf_manual"
-    assert ag["texto"] == "motivo não registrado, movido à mão no Bling (NF já emitida)"
+    assert ag["texto"] == "motivo não registrado, movido à mão (NF já emitida)"
     assert ag["observacao_topo"] == "02/10 - cliente pediu para cancelar pelo chat"
     # Uma leitura só das Observações: a segunda veio da memória de 5 min.
     assert bling.chamadas == [9001]

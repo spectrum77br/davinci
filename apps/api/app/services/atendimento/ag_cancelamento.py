@@ -288,7 +288,7 @@ def _texto_pos_nf(p: PedidoBling) -> str:
     else:
         marca = "falta de estoque" if status == NF_SEM_ESTOQUE else "restrição de envio"
         detalhe = f"a marca de {marca} da NF é velha: o pedido mudou depois"
-    return f"motivo não registrado, movido à mão no Bling ({detalhe})"
+    return f"motivo não registrado, movido à mão ({detalhe})"
 
 
 def classificar(p: PedidoBling | None, *, status_plataforma: str | None = None) -> Motivo | None:
@@ -412,6 +412,6 @@ def classificar(p: PedidoBling | None, *, status_plataforma: str | None = None) 
         etiqueta=True,
         fala_cancelamento=False,
         pode_sugerir_troca=False,
-        texto_interno="motivo não registrado, movido à mão no Bling",
+        texto_interno="motivo não registrado, movido à mão",
         texto_ia=TEXTO_IA_EM_VERIFICACAO,
     )

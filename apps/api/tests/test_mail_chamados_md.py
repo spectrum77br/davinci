@@ -1018,3 +1018,36 @@ async def test_pedido_sugerido_nao_sai_para_quem_tem_escopo_restrito(db, cena):
     c = await conversa(db, (await meta_de(db, mid)).conversa_id)
     assert (await chamados.pedido_sugerido(db, c, TeamScope(unrestricted=True)))["achado"] is True
     assert await chamados.pedido_sugerido(db, c, TeamScope(unrestricted=False)) is None
+
+
+async def test_m1027_pedido_sugerido_manda_a_plataforma_pela_loja(db, cena):
+    """Prévia 180, parte 2/7 (17/12/2026): cada pedido sugerido leva o código da plataforma da
+    loja dele (a tela desenha o símbolo antes do nº da plataforma). A loja pelo `store_id`; sem
+    ele, a de mesmo id no sistema de origem; loja desconhecida → None. A busca não muda."""
+    from app.deps.team_scope import TeamScope
+    from app.models import Company, Store
+    from app.models.company import Marketplace
+
+    mid = await _formulario(
+        db, cena, "US-26-0922", "Nome: Ana\nE-mail: ana@gmail.com\nPedido: 778900"
+    )
+    empresa = Company(razao_social="Loja Inventada LTDA", apelido="inventada1027")
+    db.add(empresa)
+    await db.flush()
+    shopee = Store(company_id=empresa.id, marketplace=Marketplace.SHOPEE, bling_store_id=204777001)
+    ml = Store(company_id=empresa.id, marketplace=Marketplace.ML)
+    db.add_all([shopee, ml])
+    await db.flush()
+    db.add_all(
+        [
+            BlingOrder(numero="66101", numeroloja="778900", item_index=0, loja="204777001"),
+            BlingOrder(numero="66102", numeroloja="778900", item_index=0, store_id=ml.id),
+            BlingOrder(numero="66103", numeroloja="778900", item_index=0, loja="999"),
+        ]
+    )
+    await db.commit()
+    await rodar(db)
+    c = await conversa(db, (await meta_de(db, mid)).conversa_id)
+    sug = await chamados.pedido_sugerido(db, c, TeamScope(unrestricted=True))
+    por_numero = {p["numero_bling"]: p["plataforma"] for p in sug["pedidos"]}
+    assert por_numero == {"66101": "shopee", "66102": "ml", "66103": None}

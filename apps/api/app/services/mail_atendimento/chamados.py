@@ -368,6 +368,8 @@ async def pedido_sugerido(
                 BlingOrder.numeroloja,
                 BlingOrder.data,
                 BlingOrder.nome_destinatario,
+                BlingOrder.store_id,
+                BlingOrder.loja,
             )
             .where(or_(BlingOrder.numero == numero, BlingOrder.numeroloja == numero))
             .order_by(BlingOrder.data.desc().nulls_last())
@@ -375,7 +377,8 @@ async def pedido_sugerido(
         )
     ).all()
     pedidos: dict[str, dict] = {}
-    for numero_bling, numero_loja, data, nome in linhas:
+    lojas: dict[str, tuple[UUID | None, str | None]] = {}
+    for numero_bling, numero_loja, data, nome, store_id, loja in linhas:
         chave = str(numero_bling or numero_loja or "")
         if not chave or chave in pedidos:
             continue
@@ -385,9 +388,37 @@ async def pedido_sugerido(
             "data": gravar._utc(data),
             "confere": enderecos.mesmo_nome(nome, conversa.comprador_nome),
         }
+        lojas[chave] = (store_id, loja)
         if len(pedidos) >= MAX_PEDIDOS_SUGERIDOS:
             break
+    plataformas = await _plataformas_das_lojas(session, lojas)
+    for chave, pedido in pedidos.items():
+        pedido["plataforma"] = plataformas.get(chave)
     return {"numero": numero, "achado": bool(pedidos), "pedidos": list(pedidos.values())}
+
+
+async def _plataformas_das_lojas(
+    session: AsyncSession, lojas: dict[str, tuple[UUID | None, str | None]]
+) -> dict[str, str | None]:
+    """{chave: código da plataforma} pela loja do pedido (M-1027, 17/12/2026: a tela desenha o
+    símbolo antes do nº da plataforma). A mesma leitura da Devolução (`lojas_dos_pedidos`): a
+    loja do pedido; sem ela, a de mesmo id no sistema de origem. Código do cadastro, em
+    minúsculas ("ml", "shopee"); loja desconhecida → None."""
+    if not lojas:
+        return {}
+    # Aqui dentro: a Devolução puxa o Financeiro, que não tem nada a ver com o e-mail.
+    from app.services.devolucao_financeiro import Pedido, lojas_dos_pedidos
+    from app.services.plataformas import codigo_da_plataforma
+
+    pedidos = [
+        Pedido(numero=chave, bling_id=0, situacao=0, store_id=store_id, loja=loja)
+        for chave, (store_id, loja) in lojas.items()
+    ]
+    achadas = await lojas_dos_pedidos(session, pedidos)
+    return {
+        p.numero: (codigo_da_plataforma(achadas.get(p.chave, (None, None))[0]) or None)
+        for p in pedidos
+    }
 
 
 async def agrupar(

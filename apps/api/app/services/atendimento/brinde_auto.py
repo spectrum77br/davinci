@@ -330,9 +330,9 @@ async def _deixar_para_a_pessoa(c: Candidato, code: str, detalhe: str) -> None:
     primeira = await _primeira_vez("fim", c, code)
     logger.warning("atendimento_brinde_auto_deixado", pedido=c.pedido, code=code)
     if primeira and code not in SEM_NOTA:
-        numero = c.numero or c.pedido
+        # O nº da plataforma (M-1027, 17/12/2026): a nota é lida na conversa, não no Bling.
         await _anotar(
-            c, f"Brinde: o sistema não conseguiu pôr sozinho no pedido {numero}. {detalhe}"
+            c, f"Brinde: o sistema não conseguiu pôr sozinho no pedido {c.pedido}. {detalhe}"
         )
 
 
@@ -381,16 +381,15 @@ async def _resolver(c: Candidato) -> tuple[str, str | None]:
         await _deixar_para_a_pessoa(
             c,
             "incerto_esgotado",
-            f"O Bling não confirmou a inclusão depois de {MAX_INCERTOS} tentativas: "
-            "confira o pedido no Bling e use o botão do brinde.",
+            f"O sistema de pedidos não confirmou a inclusão depois de {MAX_INCERTOS} "
+            "tentativas: confira o pedido e use o botão do brinde.",
         )
         return DEIXADOS, "incerto_esgotado"
     await _descansar(c, code)
     if code in AVISAM_UMA_VEZ and await _primeira_vez(f"aviso:{code}", c, code):
-        numero = c.numero or c.pedido
         await _anotar(
             c,
-            f"Brinde: {texto} O sistema tenta de novo de hora em hora no pedido {numero}, "
+            f"Brinde: {texto} O sistema tenta de novo de hora em hora no pedido {c.pedido}, "
             "até as 12 h dele.",
         )
     logger.info("atendimento_brinde_auto_espera", pedido=c.pedido, code=code)

@@ -627,7 +627,7 @@ async def test_o_que_nao_passa_fica_para_a_pessoa_com_uma_nota(
     assert "put" not in bling.chamadas and await _linha_de(db, integ_id) is None
     notas = await _notas(db, c_id)
     assert len(notas) == 1
-    assert notas[0].startswith(f"Brinde: o sistema não conseguiu pôr sozinho no pedido {NUMERO}.")
+    assert notas[0].startswith(f"Brinde: o sistema não conseguiu pôr sozinho no pedido {PEDIDO}.")
     assert brinde.TEXTOS["nf_emitida"] in notas[0]
     # As rodadas seguintes não tocam o pedido nem repetem a nota, mesmo com o tempo passando.
     bling.chamadas.clear()
@@ -700,7 +700,9 @@ async def test_sem_saldo_avisa_uma_vez_e_segue_tentando(db, make_user, monkeypat
         assert resumo["esperam"] == 1 and resumo["codigos"] == {"sem_saldo": 1}
         redis_falso.passar_o_tempo()
     notas = await _notas(db, c_id)
-    assert len(notas) == 1 and "Sem saldo do brinde" in notas[0] and NUMERO in notas[0]
+    # M-1027: a nota diz o nº da plataforma, nunca o do Bling.
+    assert len(notas) == 1 and "Sem saldo do brinde" in notas[0] and PEDIDO in notas[0]
+    assert NUMERO not in notas[0] and "Bling" not in notas[0]
     assert "put" not in bling.chamadas
     # Chegou o brinde: a rodada seguinte põe.
     bling.saldos["a019.cd"] = 5

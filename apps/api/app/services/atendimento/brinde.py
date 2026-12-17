@@ -206,7 +206,7 @@ TEXTOS = {
     "situacao_mudou": "O pedido não está Em aberto em Pedidos.",
     "margem_em_analise": "O pedido está em análise na Margem: decida lá primeiro.",
     "bling_indisponivel": (
-        "Pedidos não respondeu agora: tente de novo em instantes. Nada foi escrito."
+        "O sistema de pedidos não respondeu agora: tente de novo em instantes. Nada foi escrito."
     ),
     "sem_saldo": "Sem saldo do brinde no Estoque, em nenhum armazém.",
     "estoque_indisponivel": (
@@ -220,11 +220,12 @@ TEXTOS = {
         "espere 2 minutos e clique de novo."
     ),
     "incerto": (
-        "Pedidos não respondeu e não sei se o brinde entrou: clique de novo em instantes "
-        "(ele confere antes de qualquer coisa)."
+        "O sistema de pedidos não respondeu e não sei se o brinde entrou: clique de novo em "
+        "instantes (ele confere antes de qualquer coisa)."
     ),
     "espelho_atrasado": (
-        "Pedidos já tem o brinde, mas o DaVinci não atualizou o pedido: clique de novo."
+        "O sistema de pedidos já tem o brinde, mas o DaVinci não atualizou o pedido: clique de "
+        "novo."
     ),
     "incerto_nao_dispensa": (
         "O brinde pode já estar no pedido: clique em adicionar para conferir."
@@ -238,11 +239,16 @@ TEXTOS = {
 # O `incerto` que passa sozinho (o Bling não respondeu, o espelho atrasou): o automático
 # volta a ele. O outro `incerto` leva o aviso de valores (`divergencia_de_valores`: o total
 # ou as parcelas mudaram) e é da pessoa: repetir o clique aceita a diferença.
-# As duas últimas são as frases de antes da M-887 (15/12/2026), como ficaram em
-# `atendimento_brindes.erro`: o brinde parado com elas segue voltando sozinho.
+# As outras são as frases de antes, como ficaram em `atendimento_brindes.erro`: o brinde
+# parado com elas segue voltando sozinho. São só comparação, nunca escritas de novo: as da
+# M-887 (15/12/2026, "Pedidos …") e as de antes dela ("O Bling …"); a M-1027 (17/12) trocou
+# "Pedidos" por "O sistema de pedidos" no texto de tela.
 ERROS_QUE_PASSAM = (
     TEXTOS["incerto"],
     TEXTOS["espelho_atrasado"],
+    "Pedidos não respondeu e não sei se o brinde entrou: clique de novo em instantes "
+    "(ele confere antes de qualquer coisa).",
+    "Pedidos já tem o brinde, mas o DaVinci não atualizou o pedido: clique de novo.",
     "O Bling não respondeu e não sei se o brinde entrou: clique de novo em instantes "
     "(ele confere antes de qualquer coisa).",
     "O Bling já tem o brinde, mas o DaVinci não atualizou o pedido: clique de novo.",
@@ -1199,7 +1205,7 @@ async def _confirmar(
         erro=aviso,
     )
     if aviso:
-        mensagem = f"O brinde {sku} está no pedido {e.numero}. {aviso}"
+        mensagem = f"O brinde {sku} está no pedido {pedido}. {aviso}"
     else:
         await _nota(
             session,
@@ -1207,17 +1213,17 @@ async def _confirmar(
             pedido,
             conversa_id,
             (
-                f"Brinde adicionado ao pedido {e.numero}: {sku} (por {_nome(user)})."
+                f"Brinde adicionado ao pedido {pedido}: {sku} (por {_nome(user)})."
                 if user is not None
-                else f"Brinde adicionado ao pedido {e.numero}: {sku} "
+                else f"Brinde adicionado ao pedido {pedido}: {sku} "
                 "(automático: o pedido da oferta foi pago)."
             ),
             uid,
         )
         mensagem = (
-            f"O brinde {sku} já estava no pedido {e.numero}."
+            f"O brinde {sku} já estava no pedido {pedido}."
             if ja_estava
-            else f"Brinde {sku} adicionado ao pedido {e.numero}."
+            else f"Brinde {sku} adicionado ao pedido {pedido}."
         )
     # A resposta sai antes do que vem depois: um rollback lá expiraria a linha.
     saida = _saida(linha, ok=not aviso, mensagem=mensagem, numero=e.numero, ja_estava=ja_estava)

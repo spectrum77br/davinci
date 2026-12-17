@@ -173,9 +173,9 @@ def test_texto_da_linha_do_tempo():
     )
     # De uma urgente para outra: o que acabou e o que abriu.
     devolucao = calcular(_fatos(tem_pedido=True, devolucao_aberta=True,
-                                motivo_devolucao="pedido 7 em Aguardando Devolução no Bling"))
+                                motivo_devolucao="pedido 7 em Aguardando Devolução"))
     assert _texto_motivo(None, "reclamacao", devolucao) == (
-        "Reclamação encerrada · Pedido 7 em Aguardando Devolução no Bling"
+        "Reclamação encerrada · Pedido 7 em Aguardando Devolução"
     )
     # Saindo de troca à mão: nada "encerrou".
     assert _texto_motivo("cron", "reclamacao", voltou, era_manual=True) == (
@@ -390,7 +390,7 @@ async def test_caso_297840_reclamacao_do_ml_muda_a_etiqueta_e_volta(db):
         ("pos_venda", "reclamacao",
          f"Reclamação {RECLAMACAO_ML} aberta no ML (leitura das reclamações do ML)", None),
         ("reclamacao", "devolucao",
-         f"Reclamação encerrada · Pedido {PEDIDO_BLING} em Aguardando Devolução no Bling"
+         f"Reclamação encerrada · Pedido {PEDIDO_ML} em Aguardando Devolução"
          " (leitura das reclamações do ML)", None),
         ("devolucao", "pos_venda", "Devolução encerrada (webhook do Bling)", None),
     ]

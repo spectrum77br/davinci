@@ -1218,7 +1218,9 @@ async def test_alerta_de_cpf_sem_garantia_na_conversa(client, db, make_user, aut
     s = r.json()
     assert s["alerta_cpf_sem_garantia"] is True
     assert s["cpf_conhecido"] is True and s["produto_uranyx"] is True
-    assert s["busca_sugerida"] == "300001"  # ponto 4: a busca já vem preenchida
+    # ponto 4: a busca já vem preenchida; com o nº da plataforma desde a M-1027 (17/12/2026).
+    assert s["busca_sugerida"] == "251007ABCD1234"
+    assert s["pedido_bling"] == "300001" and s["pedido_marketplace"] == "251007ABCD1234"
     assert s["garantias"] == [] and s["vinculos"] == []
     assert CPF not in r.text and "982.247" not in r.text  # o CPF nunca sai daqui
 
@@ -1228,6 +1230,13 @@ async def test_alerta_de_cpf_sem_garantia_na_conversa(client, db, make_user, aut
     s = (await client.get(f"/api/garantias/conversa/{c.id}")).json()
     assert s["alerta_cpf_sem_garantia"] is False
     assert [x["id"] for x in s["garantias"]] == [g["id"]]
+    # A busca sugerida acha a garantia (o nº da plataforma), como o nº do Bling acha.
+    await _admin(make_user, auth_as)
+    for termo in (s["busca_sugerida"], "300001"):
+        r = await client.post("/api/garantias/busca", json={"q": termo})
+        assert r.status_code == 200, r.text
+        assert g["id"] in [x["id"] for x in r.json()], termo
+    auth_as(atendente)
 
     # Pedido sem produto Uranyx: sem alerta.
     c2, _ = await _conversa(db, pedido="251007NAOURANYX")
