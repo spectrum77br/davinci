@@ -1,13 +1,15 @@
 <script setup lang="ts">
-// Conferência › Resumo: a tabela (M-429). 10 métricas × os 4 últimos períodos do modo, cada um com
-// os centros marcados (e o Geral, com 2 ou mais), e a Variação do último sobre o anterior. Os
-// números vêm prontos do servidor; os textos, as cores e as larguras, do lib/conferenciaResumo.ts.
+// Conferência › Resumo: a tabela (M-429). As métricas × os 4 últimos períodos do modo, cada um com
+// os centros marcados (e o Geral, com 2 ou mais), e a Variação do último sobre o anterior. M-999: cada
+// centro com 2 colunas, Afiliados | Ads, e 6 linhas (as 10 do servidor em pares; % e Vendas no período
+// numa célula só). Os números vêm prontos do servidor; as linhas, os textos, as cores e as larguras,
+// do lib/conferenciaResumo.ts.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { AlertTriangle } from 'lucide-vue-next'
 import { apiErrMsg } from '~/lib/apiError'
 import {
-  colunasDoResumo, consultaDoResumo, corVariacao, medidasDoResumo, textoValor, textoVariacao,
+  METADES, colunasDoResumo, consultaDoResumo, corVariacao, linhasDaTela, medidasDoResumo, textoValor, textoVariacao,
   type ModoResumo, type PlataformaResumo, type RespostaResumo,
 } from '~/lib/conferenciaResumo'
 
@@ -67,6 +69,8 @@ onBeforeUnmount(() => { leitura++ })
 defineExpose({ ler })
 
 const colunas = computed(() => colunasDoResumo(dados.value?.centros ?? []))
+// M-999: 6 linhas com centro marcado; sem nenhum, as 10 de antes.
+const linhas = computed(() => (dados.value ? linhasDaTela(dados.value) : []))
 
 // M-915 (dono, 15/12/2026, opção A): os períodos alternam branco e cinza-claro para uma semana se separar da outra: o
 // 1º fica como era, o 2º cinza, o 3º como era… A Variação conta como o próximo da sequência. Exceção aprovada à regra de
@@ -113,7 +117,7 @@ watch(() => !!medidas.value && naTela.value, async (aberta) => {
   </div>
 
   <div v-else-if="!dados" class="space-y-2" aria-busy="true">
-    <div v-for="i in 11" :key="i" class="h-[34px] animate-pulse rounded-md bg-muted/40" />
+    <div v-for="i in 9" :key="i" class="h-[34px] animate-pulse rounded-md bg-muted/40" />
   </div>
 
   <div
@@ -134,11 +138,12 @@ watch(() => !!medidas.value && naTela.value, async (aberta) => {
       </colgroup>
       <thead class="sticky top-0 z-20">
         <tr class="h-6">
-          <th class="metrica" :rowspan="colunas.length ? 2 : 1" scope="col">Métrica</th>
+          <!-- 1 centro: o nome dele embaixo, na 2ª linha; 2 ou mais: centro e Afiliados | Ads em 2 linhas -->
+          <th class="metrica" :rowspan="colunas.length > 1 ? 3 : undefined" scope="col">Métrica</th>
           <template v-if="colunas.length">
             <th
               v-for="(rotulo, g) in [...dados.periodos.map((p) => p.rotulo), dados.variacao_rotulo]" :key="rotulo"
-              :colspan="colunas.length" class="inicio" :class="{ faixa: faixa(g) }" scope="colgroup"
+              :colspan="2 * colunas.length" class="inicio" :class="{ faixa: faixa(g) }" scope="colgroup"
             >
               <span class="periodo">{{ rotulo }}</span>
             </th>
@@ -146,26 +151,49 @@ watch(() => !!medidas.value && naTela.value, async (aberta) => {
           <!-- nenhum centro marcado: só a Métrica -->
           <th v-else />
         </tr>
-        <tr v-if="colunas.length" class="h-6">
+        <tr v-if="colunas.length > 1" class="h-6">
           <template v-for="g in dados.periodos.length + 1" :key="g">
-            <th v-for="(c, i) in colunas" :key="c.id" :class="{ inicio: !i, faixa: faixa(g - 1) }" scope="col">{{ c.nome }}</th>
+            <th
+              v-for="(c, i) in colunas" :key="c.id"
+              colspan="2" :class="{ inicio: !i, faixa: faixa(g - 1) }" scope="colgroup"
+            >
+              {{ c.nome }}
+            </th>
+          </template>
+        </tr>
+        <tr v-if="colunas.length" class="h-6">
+          <th v-if="colunas.length === 1" class="metrica" scope="col">{{ colunas[0].nome }}</th>
+          <template v-for="g in dados.periodos.length + 1" :key="g">
+            <template v-for="(c, i) in colunas" :key="c.id">
+              <th v-for="(m, k) in METADES" :key="m" :class="{ inicio: !i && !k, faixa: faixa(g - 1) }" scope="col">{{ m }}</th>
+            </template>
           </template>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="l in dados.linhas" :key="l.chave" class="h-[34px]">
+        <tr v-for="l in linhas" :key="l.chave" class="h-[34px]">
           <th class="metrica bg-white" scope="row">{{ l.rotulo }}</th>
-          <template v-for="(v, p) in l.valores" :key="p">
-            <td v-for="(c, i) in colunas" :key="c.id" :class="{ inicio: !i, faixa: faixa(p), 'font-bold': c.id === 'geral' }">
-              {{ textoValor(v[c.id], l.tipo) }}
+          <template v-for="(_, p) in dados.periodos" :key="p">
+            <template v-for="(c, i) in colunas" :key="c.id">
+              <td
+                v-for="(m, k) in l.metades" :key="m.chave" :colspan="l.metades.length === 1 ? 2 : undefined"
+                :class="{ inicio: !i && !k, faixa: faixa(p), 'font-bold': c.id === 'geral' }"
+              >
+                {{ textoValor(m.valores[p]?.[c.id], m.tipo) }}
+              </td>
+            </template>
+          </template>
+          <template v-for="(c, i) in colunas" :key="c.id">
+            <td
+              v-for="(m, k) in l.metades" :key="m.chave" :colspan="l.metades.length === 1 ? 2 : undefined"
+              :class="[
+                { inicio: !i && !k, faixa: faixa(dados.periodos.length), 'font-bold': c.id === 'geral' },
+                CORES[corVariacao(m.variacao.valores[c.id], m.variacao.unidade, m.bom)],
+              ]"
+            >
+              {{ textoVariacao(m.variacao.valores[c.id], m.variacao.unidade) }}
             </td>
           </template>
-          <td
-            v-for="(c, i) in colunas" :key="c.id"
-            :class="[{ inicio: !i, faixa: faixa(dados.periodos.length), 'font-bold': c.id === 'geral' }, CORES[corVariacao(l.variacao.valores[c.id], l.variacao.unidade, l.bom)]]"
-          >
-            {{ textoVariacao(l.variacao.valores[c.id], l.variacao.unidade) }}
-          </td>
           <td v-if="!colunas.length" />
         </tr>
       </tbody>
@@ -186,8 +214,8 @@ watch(() => !!medidas.value && naTela.value, async (aberta) => {
 .resumo .inicio { padding-left: var(--grupo); }
 /* M-915: o período cinza, no cabeçalho (no lugar da cor do tema) e no corpo. O mouse pinta por cima. */
 .resumo .faixa { background-color: rgb(247, 248, 250); }
-/* E o traço entre as 2 linhas do cabeçalho dele, que é da cor do cabeçalho (globals.css). */
-.resumo > thead > tr:first-child > .faixa { border-bottom-color: rgb(247, 248, 250); }
+/* E o traço entre as linhas do cabeçalho dele (2 ou 3, M-999), que é da cor do cabeçalho (globals.css). */
+.resumo > thead > tr:not(:last-child) > .faixa { border-bottom-color: rgb(247, 248, 250); }
 .resumo .metrica {
   position: sticky;
   left: 0;
