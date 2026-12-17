@@ -106,6 +106,8 @@ class Pedido:
     data: datetime | None = None
     store_id: UUID | None = None
     loja: str | None = None
+    # O nome do cliente (`nome_destinatario`, o Cliente da aba Pedidos): só para a busca da lista.
+    cliente: str | None = None
     pecas: list[Devolution] = field(default_factory=list)  # todas, da mais velha para a mais nova
     financeiro: DevolucaoPedidoFinanceiro | None = None
     chamado_concluido: bool = False
@@ -190,6 +192,11 @@ async def ler_pedidos(
             BlingOrder.data,
             BlingOrder.store_id,
             BlingOrder.loja,
+            # O nome do cliente de QUALQUER linha do pedido (a 1ª pode ter ficado sem ele), como na
+            # tela Devoluções (routers/devolutions: max(nome_destinatario)).
+            func.max(BlingOrder.nome_destinatario)
+            .over(partition_by=BlingOrder.bling_id)
+            .label("nome_destinatario"),
         )
         .where(BlingOrder.bling_id.in_(select(ligadas.c.bling_id)))
         .distinct(BlingOrder.bling_id)
@@ -222,6 +229,7 @@ async def ler_pedidos(
                 data=linha.data,
                 store_id=linha.store_id,
                 loja=linha.loja,
+                cliente=linha.nome_destinatario,
             )
         p.pecas.append(d)
     out = {k: p for k, p in out.items() if p.na_lista}

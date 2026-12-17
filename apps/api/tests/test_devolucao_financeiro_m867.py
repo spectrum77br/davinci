@@ -203,7 +203,7 @@ async def test_lista_uma_linha_por_peca_com_os_campos_do_contrato(client, db, ad
             pedido_marketplace=None,
         ),
     )
-    await _gravar(db, _pedido("300101"), celular, mala)
+    await _gravar(db, _pedido("300101", nome_destinatario="Cliente Falsa Ágata"), celular, mala)
 
     r = await client.get(ROTA)
 
@@ -216,6 +216,7 @@ async def test_lista_uma_linha_por_peca_com_os_campos_do_contrato(client, db, ad
         "pedido_bling": "300101",
         "bling_id": _bid("300101"),
         "pedido_marketplace": "2612300101",
+        "cliente": "Cliente Falsa Ágata",  # 17/12/2026: só para a busca da tela
         "plataforma": "Shopee",
         "plataforma_codigo": "shopee",
         "conta": "Shopee Falsa",

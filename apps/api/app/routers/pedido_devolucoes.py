@@ -11,6 +11,11 @@
 
 (A devolução de UM pedido, a janela da M-834, é outra rota: routers/pedido_devolucao.py.)
 
+A busca (17/12/2026): a tela procura na lista inteira da pessoa pelo número (do sistema e do
+marketplace), pelo nome do cliente (`cliente`, o `nome_destinatario` do pedido, só para a busca),
+pelo código e pela descrição; a cerca é esta mesma, nada muda aqui. Sem o nome para quem o grupo
+fecha a coluna Cliente da Pedidos.
+
 Quem lê (M-959, 16/12/2026): o Pedidos inteiro e quem tem a linha Devoluções dos grupos
 (`devolucoes` Ver, a mesma da tela Devoluções), este com a cerca da equipe; a tag de estoque não
 corta (17/12/2026, igual à tela Devoluções: regras.na_cerca). Esta lista só consulta: mover
@@ -37,8 +42,8 @@ from app.deps.auth import require_admin
 from app.deps.erp import require_pedidos_devolucao
 from app.models import User, UserRole
 from app.routers.pedido_manutencao import _codigo_plataforma, _dia, _txt
+from app.services import acesso_colunas, financeiro_lancar, pedidos_consulta
 from app.services import devolucao_financeiro as regras
-from app.services import financeiro_lancar
 from app.services import pedido_manutencao as pm
 from app.services.plataformas import nome_da_plataforma, plataformas_do_cadastro
 
@@ -66,6 +71,10 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
     tags = await tags_de_envio(session)
     lojas = await regras.lojas_dos_pedidos(session, pedidos.values())
     estados = {k: regras.estado(p) for k, p in pedidos.items()} if admin else {}
+    # O grupo que fecha a coluna Cliente da Pedidos também fecha o nome aqui (como o Total na janela
+    # da devolução, routers/pedido_devolucao._sem_o_cortado): a busca dela acha pelo número, pelo
+    # código e pela descrição, não pelo nome.
+    com_nome = "buyer" not in acesso_colunas.campos_cortados(user, pedidos_consulta.TABELA)
     itens = []
     for d, p in linhas:
         conta = _txt(d.conta)
@@ -82,6 +91,10 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 "pedido_bling": p.numero,
                 "bling_id": p.bling_id,
                 "pedido_marketplace": _txt(d.pedido_marketplace) or _txt(p.numeroloja) or None,
+                # 17/12/2026 (Eduardo: a thatcher "tem que achar pelo nome"): o nome do cliente do
+                # pedido, o mesmo do Cliente da aba Pedidos, SÓ para a caixa de busca da subaba. A
+                # tela não o mostra em coluna e o Excel não o leva. CPF, telefone e endereço: nunca.
+                "cliente": (_txt(p.cliente) or None) if com_nome else None,
                 "plataforma": nome_da_plataforma(plataforma, cadastro) if plataforma else None,
                 "plataforma_codigo": plataforma,
                 "conta": conta or _txt(apelido) or None,

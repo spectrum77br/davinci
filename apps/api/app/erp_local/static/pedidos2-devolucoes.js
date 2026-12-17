@@ -13,9 +13,16 @@
 // para administrador (`pode_financeiro` no alto da resposta); a janela é a do financeiro-lancar.js (finLancarAbrir, M-866): sem
 // aquele arquivo, nem botão nem caixinha.
 // Esta subaba não usa o estado do Pedidos (pvMenu, pvPicks…) nem o da Manutenção: os atributos dela são data-pdo-*.
+// A BUSCA (17/12/2026, Eduardo: a thatcher "tem que achar pelo nome", "e a devolução também"): a caixa da esquerda, no
+// molde da Pedidos, acha pelo número do sistema, pelo do marketplace, pelo nome do cliente (`cliente`, que o DaVinci manda
+// só para isto: não é coluna e não vai no Excel), pelo código e pela descrição, sem acento nem maiúscula e por pedaço.
+// Regra do dono: o que ela digitou tem que aparecer. Com texto, a busca olha a lista INTEIRA da pessoa (a cerca é a do
+// DaVinci) e ignora Plataforma, Contas e Data; os botões ligados ficam como estão e, se veio peça fora deles, a nota cinza
+// diz isso. Apagou o texto, os filtros voltam a valer.
 const PDO_ROTA='/api/pedidos-venda/devolucoes';
 const PDO_PAGE=50;
-const PDO_VAZIO='Nenhuma devolução com estes filtros.';
+const PDO_VAZIO='Nenhuma devolução com estes filtros.',PDO_VAZIO_BUSCA='Nenhuma devolução com esta busca.';
+const PDO_BUSCA_MAX=300,PDO_FORA='Busca em todas as devoluções, fora dos filtros.';
 const PDO_DICAS={
  finalizado:'Fechado sem conta a pagar: devoluções até 30/11/2026',
  espera_manutencao:'Paga depois de finalizar a manutenção',
@@ -36,6 +43,9 @@ const PDO_COL={descricao:'pdo-col-descricao',codigo:'pdo-col-codigo',custo:'pv-c
 let pdo={estado:'',itens:[],estoqueLido:true,admin:false,erro:'',seq:0};
 let pdoMenu='',pdoContaBusca='',pdoOffset=0,pdoFrameLeft=0,pdoExcelOcupado=false;
 let pdoPlat=new Set(),pdoContas=new Set(),pdoDataPor='devolucao',pdoDataDe='',pdoDataAte='',pdoDataAtalho='';
+// A busca: `pdoBusca` é a que vale (250 ms depois da última tecla, ou na hora com Enter); `pdoBuscaDigitada` é o que está
+// na caixa agora (um desenho no meio da digitação não o apaga).
+let pdoBusca='',pdoBuscaDigitada='',pdoBuscaEspera=0;
 // As duas marcas, separadas: pdoPicks = as peças do Excel (o id da linha); pdoMarcas = os PEDIDOS do Financeiro
 // (a chave → {numero, bling_id}, como vão no POST).
 let pdoPicks=new Set(),pdoMarcas=new Map();
@@ -53,11 +63,17 @@ function pdoBrasilia(iso){
  }
  return {dia:m[1],hora:m[2]||''};
 }
+// Como a busca compara: sem acento, em minúsculas e com os espaços seguidos (ou o espaço especial) virando um só ("JOÃO
+// BRANDÃO" com dois espaços é achado por "joão brandão").
+const pdoNormal=t=>pvNorm(t).replace(/\s+/g,' ');
 // O que a tela usa de cada linha, calculado uma vez na leitura (são milhares: filtrar não pode refazer data nenhuma).
-// `dia_devolucao` e `data_pedido` já vêm como o dia de Brasília (o contrato da M-867).
+// `dia_devolucao` e `data_pedido` já vêm como o dia de Brasília (o contrato da M-867). `_busca`: o texto onde a busca
+// procura, sem acento e em minúsculas, um campo separado do outro (o pedaço digitado não junta o fim de um com o começo
+// do outro).
 function pdoPreparar(i){
  const d=pdoBrasilia(i.data_devolucao);
- return {...i,_chave:`${i.pedido_bling??''}|${i.bling_id??''}`,_dia:String(i.dia_devolucao||d.dia).slice(0,10),_data:d.dia?`${pdoDia(d.dia)}${d.hora?` ${d.hora}`:''}`:'',_ordem:`${d.dia} ${d.hora}`,_pedidoDia:String(i.data_pedido||'').slice(0,10)};
+ const busca=[i.pedido_bling,i.pedido_marketplace,i.cliente,i.codigo,i.descricao].filter(v=>v!==null&&v!==undefined&&v!=='').map(v=>pdoNormal(String(v))).join('\x00');
+ return {...i,_chave:`${i.pedido_bling??''}|${i.bling_id??''}`,_dia:String(i.dia_devolucao||d.dia).slice(0,10),_data:d.dia?`${pdoDia(d.dia)}${d.hora?` ${d.hora}`:''}`:'',_ordem:`${d.dia} ${d.hora}`,_pedidoDia:String(i.data_pedido||'').slice(0,10),_busca:busca};
 }
 // A devolução mais nova primeiro (sem data no fim); no mesmo minuto, a ordem do DaVinci.
 const pdoOrdenar=itens=>itens.map((i,n)=>[i,n]).sort(([a,na],[b,nb])=>a._ordem<b._ordem?1:a._ordem>b._ordem?-1:na-nb).map(([i])=>i);
@@ -132,8 +148,16 @@ function pdoPassa(i){
  if(pdoDataDe||pdoDataAte){const d=pdoDataPor==='pedido'?i._pedidoDia:i._dia;if(!d||(pdoDataDe&&d<pdoDataDe)||(pdoDataAte&&d>pdoDataAte))return false;}
  return true;
 }
+// O texto da busca como ela procura ('' = sem busca: valem os filtros).
+const pdoTermo=()=>pdoNormal(pdoBusca.trim());
+// Com busca: a lista inteira da pessoa, sem os filtros da barra; `fora` = quantas das achadas os filtros ligados
+// deixariam de fora (a nota cinza).
 function pdoLista(){
- if(!pdoGuardada){const linhas=pdo.itens.filter(pdoPassa);pdoGuardada={linhas,pedidos:new Set(linhas.map(i=>i._chave)).size};}
+ if(!pdoGuardada){
+  const q=pdoTermo();
+  const linhas=q?pdo.itens.filter(i=>i._busca.includes(q)):pdo.itens.filter(pdoPassa);
+  pdoGuardada={linhas,pedidos:new Set(linhas.map(i=>i._chave)).size,fora:q?linhas.reduce((n,i)=>n+(pdoPassa(i)?0:1),0):0};
+ }
  return pdoGuardada;
 }
 const pdoFiltrados=()=>pdoLista().linhas;
@@ -190,9 +214,15 @@ function pdoBotaoFinanceiro(){
  const n=pdoMarcas.size;
  return `<button type="button" class="catalog-bar-button${n?' is-filtered':''}" data-pdo-financeiro ${n?'':'disabled'} title="${n?PDO_FIN_COM_MARCA:PDO_FIN_SEM_MARCA}">${n?`Financeiro (${qty(n)})`:'Financeiro'}</button>`;
 }
+// A caixa de busca, no molde da Pedidos (pvBar, pedidos2.js).
+function pdoBuscaCaixa(){
+ return `<label class="catalog-bar-search">${catalogBarIcons.search}<input data-pdo-busca data-pdo-focus="busca" value="${esc(pdoBuscaDigitada)}" maxlength="${PDO_BUSCA_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, código ou produto" autocomplete="off"></label>`;
+}
+// A nota cinza: a busca trouxe peça que os filtros ligados deixariam de fora.
+const pdoForaNota=()=>pdo.itens.length&&pdoLista().fora?`<p class="pv-fora-do-filtro" data-pdo-fora>${PDO_FORA}</p>`:'';
 function pdoBarra(){
  const excel=`<button type="button" class="catalog-bar-button" data-pdo-excel ${pdoExcelOcupado?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`;
- return `<div id="pdo-bar" class="catalog-bar pv-bar pdo-bar" role="search" data-pdo-bar>${pdoFiltroBarra('plataforma')}${pdoFiltroBarra('conta')}${pdoDataMenu()}${pdoLayoutMenu()}${excel}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pdo-atualizar title="Ler de novo as devoluções">${catalogBarIcons.refresh}Atualizar</button>${pdoBotaoFinanceiro()}<div class="catalog-bar-end"><span class="catalog-bar-count" data-pdo-contagem>${pdoContagem()}</span></div></div>`;
+ return `<div id="pdo-bar" class="catalog-bar pv-bar pdo-bar" role="search" data-pdo-bar>${pdoBuscaCaixa()}${pdoFiltroBarra('plataforma')}${pdoFiltroBarra('conta')}${pdoDataMenu()}${pdoLayoutMenu()}${excel}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pdo-atualizar title="Ler de novo as devoluções">${catalogBarIcons.refresh}Atualizar</button>${pdoBotaoFinanceiro()}<div class="catalog-bar-end"><span class="catalog-bar-count" data-pdo-contagem>${pdoContagem()}</span></div></div>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -233,7 +263,7 @@ function pdoTabela(){
  const cols=pdoVisiveis(),pagina=pdoPaginaAtual(),todos=pagina.length>0&&pagina.every(i=>pdoPicks.has(i.id));
  const classe={custo:'pv-right',financeiro:'pdo-financeiro'};
  const head=`<th class="pv-pick"><input type="checkbox" data-pdo-pick-todos ${todos?'checked':''} aria-label="Marcar para o Excel as peças desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${ordemTh(PDO_ORDEM,c.key)}${classe[c.key]?` class="${classe[c.key]}"`:''}>${esc(c.label)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
- const vazio=pdo.estado==='ok'||pdo.itens.length?PDO_VAZIO:pdo.estado==='erro'?'':'Carregando as devoluções…';
+ const vazio=pdo.estado==='ok'||pdo.itens.length?(pdoTermo()?PDO_VAZIO_BUSCA:PDO_VAZIO):pdo.estado==='erro'?'':'Carregando as devoluções…';
  const corpo=pagina.length?pagina.map(i=>pdoLinha(i,cols)).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+3}">${esc(vazio)}</td></tr>`;
  return `<div class="p2-frame p2-list-frame pv-frame pdo-frame" data-pdo-frame><table class="p2-grid pv-grid pdo-grid" data-pdo-grid><colgroup><col class="pv-col-pick"><col class="pv-col-pedido_marketplace">${cols.map(c=>`<col class="${PDO_COL[c.key]}" data-pdo-col="${c.key}">`).join('')}<col class="pv-col-resto"></colgroup><thead><tr>${head}</tr></thead><tbody>${corpo}</tbody></table></div>`;
 }
@@ -246,7 +276,7 @@ function pdoPagina(){
  const consulta=pvConsulta();
  const erro=pdo.estado==='erro'?`<p class="lst-erro" role="alert">${esc(pdo.erro)} <button type="button" class="lst-link" data-pdo-atualizar>Tentar de novo</button></p>`:'';
  const semEstoque=pdo.estado==='ok'&&!pdo.estoqueLido?'<p class="pv-fora-do-filtro" data-pdo-sem-estoque>Não foi possível ler o Estoque agora: o Custo fica "—" até o Atualizar.</p>':'';
- return `<section class="native-list pv-list pv-devolucoes${consulta?' pv-consulta':''}${pdo.estado==='lendo'&&pdo.itens.length?' is-loading':''}" data-pv-devolucoes>${!consulta&&pvOwnTab()?salesTabs():''}${pvSubabas()}${pdoBarra()}${erro}${semEstoque}<div class="pv-split"><div class="pv-split-list">${pdoTabela()}${pdoPaginador()}</div></div></section>`;
+ return `<section class="native-list pv-list pv-devolucoes${consulta?' pv-consulta':''}${pdo.estado==='lendo'&&pdo.itens.length?' is-loading':''}" data-pv-devolucoes>${!consulta&&pvOwnTab()?salesTabs():''}${pvSubabas()}${pdoBarra()}${erro}${semEstoque}${pdoForaNota()}<div class="pv-split"><div class="pv-split-list">${pdoTabela()}${pdoPaginador()}</div></div></section>`;
 }
 
 // ─── Desenho ─────────────────────────────────────────────────────────────────────────────────────
@@ -269,12 +299,14 @@ function pdoDesenhar(foco){
  const el=document.querySelector(seletor);if(!el||el.disabled)return;
  el.focus();if(pos&&pos[0]!==null&&pos[0]!==undefined)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}
 }
-// Só a lista, a contagem e o que a data muda na barra. É o desenho do De/Até: o campo manda um `change` a cada número
-// digitado, e recriar o menu no meio tiraria o cursor de dentro dele (não dava para digitar o ano).
+// Só a lista, a contagem, a nota da busca e o que a data muda na barra. É o desenho do De/Até e da busca: o campo manda
+// um `change` a cada número digitado (e a busca, a cada pausa), e recriar a barra no meio tiraria o cursor de dentro
+// dele (não dava para digitar o ano).
 function pdoDesenharLista(){
  const raiz=document.querySelector('[data-pv-devolucoes]'),lista=raiz?.querySelector('.pv-split-list');
  if(!lista){pdoDesenhar();return;}
  lista.innerHTML=pdoTabela()+pdoPaginador();raiz.querySelector('[data-pdo-contagem]').innerHTML=pdoContagem();
+ raiz.querySelector('[data-pdo-fora]')?.remove();const nota=pdoForaNota();if(nota)raiz.querySelector('.pv-split')?.insertAdjacentHTML('beforebegin',nota);
  raiz.querySelector('[data-pdo-menu="data"]').classList.toggle('is-filtered',!!(pdoDataDe||pdoDataAte));
  raiz.querySelectorAll('[data-pdo-data-atalho]').forEach(c=>{c.checked=c.dataset.pdoDataAtalho===pdoDataAtalho;});
  pdoDepois();
@@ -303,13 +335,14 @@ window.addEventListener('resize',()=>{if(pdoNaTela())pdoLarguras();});
 document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('[data-pdo-frame]'))pdoFrameLeft=t.scrollLeft;},true);
 
 // ─── Excel ───────────────────────────────────────────────────────────────────────────────────────
-// Os marcados na caixinha da esquerda ou, sem marcados, a lista filtrada (todas as páginas); Pedido marketplace e as
+// Os marcados na caixinha da esquerda ou, sem marcados, a lista à vista (a filtrada ou a da busca, todas as páginas);
+// nunca o nome do cliente (ele é só da busca). Pedido marketplace e as
 // colunas do Layout, na ordem da tela. Vazio é célula vazia (sem "—"); Custo é número; o Financeiro, a data do
 // lançamento, "Finalizado" ou vazio.
 function pdoExcel(){
  if(pdoExcelOcupado)return;
  const linhas=pdoPicks.size?pdo.itens.filter(i=>pdoPicks.has(i.id)):pdoFiltrados();
- if(!linhas.length){message('Nada para baixar: nenhuma devolução com estes filtros.',true);return;}
+ if(!linhas.length){message(`Nada para baixar: nenhuma devolução com ${pdoTermo()?'esta busca':'estes filtros'}.`,true);return;}
  const cols=pdoVisiveis(),num=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
  const fin=i=>i.financeiro==='lancado'?pdoDia(pdoBrasilia(i.financeiro_lancado_em).dia)||null:i.financeiro==='finalizado'?'Finalizado':null;
  const valor={descricao:i=>i.descricao||null,codigo:i=>i.codigo||null,custo:i=>num(i.custo),data:i=>i._data||null,financeiro:fin};
@@ -352,6 +385,14 @@ function pdoFinanceiro(){
  });
 }
 function pdoReler(){pdoMenu='';pdoCarregar(true);pdoDesenhar();}
+// A busca passa a valer: a lista volta para a página 1 (só ela é redesenhada; o cursor fica na caixa). Saiu da subaba
+// antes dos 250 ms: vale do mesmo jeito, e a lista aparece certa na volta.
+function pdoBuscaAplicar(valor){
+ clearTimeout(pdoBuscaEspera);pdoBuscaDigitada=valor;
+ const mudou=pdoNormal(valor.trim())!==pdoTermo();pdoBusca=valor;
+ if(!mudou)return;
+ pdoOffset=0;pdoMudou();if(pdoNaTela())pdoDesenharLista();
+}
 
 // ─── Cliques, caixinhas, campos e teclado ────────────────────────────────────────────────────────
 // O atalho marcado (Hoje…) é refeito a cada mudança: a aba aberta de um dia para o outro não fica no dia de ontem.
@@ -395,10 +436,13 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('input',e=>{
  if(!pdoNaTela())return;
- if(e.target.matches?.('[data-pdo-contas-q]')){pdoContaBusca=e.target.value;pdoDesenhar();}
+ if(e.target.matches?.('[data-pdo-contas-q]')){pdoContaBusca=e.target.value;pdoDesenhar();return;}
+ // Busca enquanto digita: 250 ms depois da última tecla, como na Pedidos.
+ if(e.target.matches?.('[data-pdo-busca]')){const valor=e.target.value;pdoBuscaDigitada=valor;clearTimeout(pdoBuscaEspera);pdoBuscaEspera=setTimeout(()=>pdoBuscaAplicar(valor),250);}
 });
 document.addEventListener('keydown',e=>{
  if(!pdoNaTela())return;
  if(e.key==='Escape'&&pdoMenu){const era=pdoMenu;pdoMenu='';pdoDesenhar(`[data-pdo-menu="${era}"]`);return;}
+ if(e.key==='Enter'&&e.target.matches?.('[data-pdo-busca]')){e.preventDefault();pdoBuscaAplicar(e.target.value);return;}
  if(e.key==='Enter'&&e.target.matches?.('[data-pdo-menu-box] input'))e.preventDefault();
 });
