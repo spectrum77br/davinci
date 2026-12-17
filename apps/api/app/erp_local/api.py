@@ -2211,6 +2211,21 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         # M-540: the reservation lines have a window of their own (the last 100), so a day of
         # orders coming and going never pushes the Entradas and Saídas out of the last 100.
         window = sorted(items[-100:] + booked[-100:], key=lambda m: m["id"])
+        # M-1019 (Prévia 178): the platform and the order's number on it, only for the orders
+        # this answer carries (never the whole history): {Bling number: {canal, plataforma,
+        # numero_loja}}. A failed read is {} and the screen keeps the "V".
+        from app.erp_local import pedido_plataforma
+
+        numeros = (
+            {o["number"] for m in window for o in m["orders"]}
+            | {m["pedido"] for m in window if m.get("pedido")}
+            | {h["number"] for h in held}
+        )
+        try:
+            with erp.connection() as db:
+                pedidos = pedido_plataforma.dos_pedidos(db, numeros)
+        except sqlite3.Error:
+            pedidos = {}
         return {
             "items": list(reversed(window)),
             "total": len(rows),
@@ -2220,6 +2235,7 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             "exits": str(exits),
             "sku": sku,
             "depot": depot,
+            "pedidos": pedidos,
         }
 
     # M-298 (02/12/2026): what changed in the stock after a mark, so the Estoque screen changes
