@@ -327,6 +327,9 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
     # Controle de Estoque (etiqueta_restrita).
     from app.routers.estoque import pacotes_fora_da_cerca, pedidos_que_nao_imprimem
 
+    # 17/12/2026: aqui a tag SEGUE valendo, também para quem faz a devolução pelos grupos (que vê o
+    # pedido sem o corte da tag, pedidos_consulta.tags_dos_pedidos): imprimir a etiqueta é do
+    # armazém (o estoque), e a rota da etiqueta no Controle de Estoque continua com a tag.
     restritos: set[str] = set()
     if not erp_acesso.liberado(user):
         restritos = set(await pacotes_fora_da_cerca(session, user, numeros))

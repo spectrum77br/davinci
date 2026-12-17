@@ -39,6 +39,12 @@ Alterar, o Incluir e o Tirar produto (routers/pedido_alteracoes). O painel delas
 aqui (`resumo`): o resumo do ERP (GET /api/erp-local/store-sales/resumo) SEM o cliente e SEM os
 totais, só de pedido da cerca da pessoa; com a coluna Total fechada pelo grupo, os valores das
 linhas também saem.
+
+17/12/2026 (Eduardo: "mas ela está fazendo devolução, ela tem que ver para poder fazer os
+processos"): para quem faz a devolução pelos grupos (`faz_devolucao`: Devoluções "editar" e lê os
+pedidos) a tag do estoque não corta os PEDIDOS (`tags_dos_pedidos`, na cerca da lista e em
+`numeros_na_cerca`); a equipe e as situações do armazém cortam como antes. O estoque segue com a
+tag.
 """
 
 from __future__ import annotations
@@ -204,10 +210,14 @@ async def filtros_da_tela(session: AsyncSession, corpo: dict[str, Any] | None) -
 
 
 async def cerca(session: AsyncSession, user: User) -> dict[str, Any] | None:
-    """A cerca da pessoa no formato do ERP; None = nenhuma (administrador)."""
-    from app.routers.estoque import _tags_pedidos
+    """A cerca da pessoa no formato do ERP; None = nenhuma (administrador).
 
-    tags = _tags_pedidos(user, None)  # 403 no_stock_tag para quem não tem tag nem é o gerente
+    17/12/2026: quem faz a devolução pelos grupos vai sem `tags` (`tags_dos_pedidos`): o ERP não
+    corta pela tag (store_sales_filtros._fence/within, `tags` None) e segue cortando pela equipe e
+    pelas situações do armazém. Sem a tag, não vão o `sem_tag_nas_situacoes` nem o `z_centro`
+    (os dois só valem junto com a tag)."""
+    # 403 no_stock_tag para quem não tem tag nem é o gerente
+    tags = tags_dos_pedidos(user)
     await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     equipes = _equipes(user)
     situacoes = situacoes_da_pessoa(user)
@@ -446,6 +456,29 @@ def situacoes_sem_tag(user: User) -> list[str]:
     return [s for s in SITUACOES_DA_DEVOLUCAO if sit is None or s in sit]
 
 
+# 17/12/2026 (Eduardo: "mas ela está fazendo devolução, ela tem que ver para poder fazer os
+# processos"; a regra de sempre: "se marcar que é para ver é para ver", "não pode ter uma trava"): a
+# thatcher (Devoluções "editar" e o Pedidos dos grupos, equipes 101/102/103) buscou o nome de um
+# cliente na Pedidos e não achou nada, nem pelo número: ela tem só a tag de estoque `dv` e os
+# pedidos do cliente são de mala (`cd`). Para quem FAZ a devolução pelos grupos (`faz_devolucao`)
+# a tag do estoque deixa de cortar os PEDIDOS: a lista, a busca, os painéis e as rotas que mexem no
+# pedido. A equipe de vendas (as lojas dela) e as situações do armazém continuam cortando como
+# antes. O ESTOQUE (o saldo, a Movimentação, a página do produto, a etiqueta que o armazém
+# imprime) segue com a tag: lá vale routers/estoque._tags_pedidos, sem esta exceção.
+def tags_dos_pedidos(user: User) -> list[str] | None:
+    """As tags do estoque que cortam os PEDIDOS da pessoa; None = a tag não corta.
+
+    Primeiro a régua de sempre (routers/estoque._tags_pedidos: o 403 no_stock_tag de quem não tem
+    tag nenhuma nem é o gerente de etiquetas continua igual); depois, quem não é administrador e
+    faz a devolução pelos grupos fica sem o corte da tag."""
+    from app.routers.estoque import _tags_pedidos
+
+    tags = _tags_pedidos(user, None)
+    if tags is not None and user.role != UserRole.ADMIN and faz_devolucao(user):
+        return None
+    return tags
+
+
 async def numeros_na_cerca(
     session: AsyncSession, user: User, numeros: list[str], *, para_devolucao: bool = False
 ) -> list[str]:
@@ -454,12 +487,16 @@ async def numeros_na_cerca(
 
     `para_devolucao` (17/12/2026): só a leitura da coluna Devolução da lista (a expedição) solta
     a tag para o Aguardando Devolução da equipe (`situacoes_sem_tag`), como a lista. As rotas que
-    mudam o pedido (situação, produtos, Melhor Envio, Manutenção, Logística) seguem com a tag."""
-    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca, _tags_pedidos
+    mudam o pedido (situação, produtos, Melhor Envio, Manutenção, Logística) seguem com a tag.
+
+    17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): para quem faz a
+    devolução pelos grupos a tag não corta aqui (`tags_dos_pedidos`), em nenhuma rota: só a
+    equipe. Os outros seguem como acima."""
+    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca
 
     if user.role == UserRole.ADMIN:
         return numeros
-    tags = _tags_pedidos(user, None)
+    tags = tags_dos_pedidos(user)
     lojas = await _lojas_da_equipe(session, user)
     if tags is None and lojas is None:
         return numeros

@@ -608,7 +608,7 @@ async def _marketplaces_na_cerca(
     números do sistema deles, livre)."""
     if not numeros:
         return [], set(), False
-    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca, _tags_pedidos
+    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca
 
     espelho = (
         await session.execute(
@@ -617,7 +617,10 @@ async def _marketplaces_na_cerca(
             )
         )
     ).all()
-    tags = _tags_pedidos(user, None) if user.role != UserRole.ADMIN else None
+    # 17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): a coluna Chamado é dos
+    # PEDIDOS da página: a mesma cerca de `numeros_na_cerca` (quem faz a devolução pelos grupos,
+    # sem o corte da tag; `tags_dos_pedidos`).
+    tags = pedidos_consulta.tags_dos_pedidos(user) if user.role != UserRole.ADMIN else None
     lojas = await _lojas_da_equipe(session, user) if user.role != UserRole.ADMIN else None
     if user.role == UserRole.ADMIN or (tags is None and lojas is None):
         return numeros, {n for n, _ in espelho if n}, True
