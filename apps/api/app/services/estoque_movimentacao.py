@@ -39,6 +39,9 @@ De onde vem cada coisa:
     armazém, services/conferencia_financeiro.py). A Conferência devolve, em cada dia, o dia do
     lançamento por armazém e o dia "lançado"; cada linha da Movimentação, o dia em que os pedidos
     conferidos do código foram pagos. Sem a tabela dos pagamentos no banco: tudo vazio.
+  * Plataforma do pedido (M-1017, Prévia 178, 17/12/2026): cada saída de venda leva o canal e o
+    número do pedido na plataforma (o `numeroloja` de bling_orders, o mesmo da coluna Número da
+    Pedidos), numa leitura em lote; "pedido" continua o nº do Bling (a chave do clique).
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import structlog
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -62,11 +66,13 @@ from app.erp_local.numero import numero as numero_do_codigo
 from app.erp_local.product_title import titulo_limpo as titulo_limpo
 from app.erp_local.product_title import titulo_norm as titulo_norm
 from app.models import (
+    BlingOrder,
     EstoqueTransferencia,
     Product,
     ProdutoCadastro,
     ProdutoRegra,
     ProdutoRegraCondicao,
+    Store,
     User,
     UserRole,
 )
@@ -864,11 +870,92 @@ async def _nomes_das_transferencias(session: AsyncSession, numeros: set[int]) ->
     }
 
 
+# M-1017 (Prévia 178, 17/12/2026): a plataforma e o número do pedido nela, nas Saídas. Os números
+# do Bling vão em pedaços deste tamanho (um produto com muitas vendas no período).
+PEDACO_PEDIDOS = 500
+
+
+def _txt_ou_none(valor: Any) -> str | None:
+    texto = str(valor).strip() if valor is not None else ""
+    return texto or None
+
+
+async def _plataformas_dos_pedidos(
+    session: AsyncSession, numeros: Iterable[str]
+) -> dict[str, tuple[str | None, str | None]]:
+    """M-1017: {nº do Bling: (canal, número do pedido na plataforma)}, uma leitura por pedaço de
+    números (nunca uma por linha). O número é o `numeroloja` do Bling, o mesmo que o espelho do ERP
+    copia como store_number (erp_local/bling_mirror.py) e que a coluna Número da Pedidos mostra; a
+    linha de maior bling_id de cada número (bling_orders tem uma linha por item), fora as
+    excluídas. A loja é a do pedido; sem ela, a de mesmo id no Bling (como
+    devolucao_financeiro.lojas_dos_pedidos). Sem loja e número "PO-…": Temu (a regra de
+    erp_local/store_sales._copy_channel). Número vazio ou igual ao do Bling: None. Número que não
+    está em bling_orders fica fora do mapa."""
+    pedidos = sorted({n for n in numeros if n})
+    if not pedidos:
+        return {}
+    linhas: dict[str, Any] = {}
+    for i in range(0, len(pedidos), PEDACO_PEDIDOS):
+        for r in (
+            await session.execute(
+                select(
+                    BlingOrder.numero,
+                    BlingOrder.numeroloja,
+                    BlingOrder.store_id,
+                    BlingOrder.loja,
+                    BlingOrder.bling_id,
+                ).where(
+                    BlingOrder.numero.in_(pedidos[i : i + PEDACO_PEDIDOS]),
+                    BlingOrder.situacao.is_distinct_from("excluido"),
+                )
+            )
+        ).all():
+            antes = linhas.get(r.numero)
+            if antes is None or (r.bling_id or -1) > (antes.bling_id or -1):
+                linhas[r.numero] = r
+    if not linhas:
+        return {}
+    lojas = (await session.execute(select(Store.id, Store.bling_store_id, Store.marketplace))).all()
+    por_id = {x.id: x.marketplace for x in lojas}
+    por_codigo: dict[str, Any] = {}
+    for x in lojas:
+        if x.bling_store_id is not None:
+            por_codigo.setdefault(str(x.bling_store_id), x.marketplace)
+    out: dict[str, tuple[str | None, str | None]] = {}
+    for numero, r in linhas.items():
+        numero_loja = _txt_ou_none(r.numeroloja)
+        if numero_loja == numero:
+            numero_loja = None
+        if r.store_id is not None and r.store_id in por_id:
+            marketplace = por_id[r.store_id]
+        else:
+            marketplace = por_codigo.get(_txt_ou_none(r.loja) or "")
+        canal = _txt_ou_none(getattr(marketplace, "value", marketplace))
+        if canal is None and numero_loja and numero_loja.startswith("PO-"):
+            canal = "temu"
+        out[numero] = (canal.lower() if canal else None, numero_loja)
+    return out
+
+
+async def _plataformas_ou_vazio(
+    session: AsyncSession, numeros: Iterable[str]
+) -> dict[str, tuple[str | None, str | None]]:
+    """_plataformas_dos_pedidos num savepoint: se a leitura falhar, {} (o quadro mostra o "V" de
+    hoje) e a sessão continua usável. O quadro nunca cai por isso."""
+    try:
+        async with session.begin_nested():
+            return await _plataformas_dos_pedidos(session, numeros)
+    except SQLAlchemyError as e:
+        logger.warning("estoque_movimentacao.plataformas_falhou", erro=type(e).__name__)
+        return {}
+
+
 async def lancamentos(
     session: AsyncSession, user: User, sku: str, de: date, ate: date, sinal: int
 ) -> list[dict]:
     """As entradas (sinal 1) ou as saídas (-1) de um produto no período, mais nova primeiro:
-    [{data_hora, quem, quantidade, observacao}] (+ pedido nas saídas). Levanta ForaDaListaError."""
+    [{data_hora, quem, quantidade, observacao}] (+ pedido, canal e numero_loja nas saídas; os dois
+    últimos só na saída de venda achada, M-1017). Levanta ForaDaListaError."""
     tags = tags_do_usuario(user)
     codigo = await _produto_da_lista(session, tags, sku)
     if not await _no_centro(session, user, [codigo], lambda c: c):
@@ -911,6 +998,13 @@ async def lancamentos(
                 )
                 venda["quantidade"] += qtd
                 venda["momento"] = max(venda["momento"], hora)
+                # M-1017: o pedido próprio do ERP, quando um dia trouxer a plataforma no vínculo
+                # (canal E número nela), vale por ela mesma; hoje não traz e os dois vêm de
+                # bling_orders. Só um deles: como se não tivesse (bling_orders completa).
+                canal_v, loja_v = _txt_ou_none(v.get("canal")), _txt_ou_none(v.get("numero_loja"))
+                if canal_v and loja_v and "numero_loja" not in venda:
+                    venda["canal"] = canal_v.lower()
+                    venda["numero_loja"] = loja_v
                 continue
             linha = {
                 "momento": hora,
@@ -937,7 +1031,20 @@ async def lancamentos(
     for linha in linhas:
         linha["quem"] = traduzir(linha["quem"], das_pessoas)
 
-    for venda in vendas.values():
+    # M-1017: a plataforma e o número nela, numa leitura só para as vendas do quadro.
+    plataformas = (
+        await _plataformas_ou_vazio(
+            session, (p for p, venda in vendas.items() if "numero_loja" not in venda)
+        )
+        if sinal < 0
+        else {}
+    )
+    for pedido, venda in vendas.items():
+        canal, numero_loja = (
+            (venda["canal"], venda["numero_loja"])
+            if "numero_loja" in venda
+            else plataformas.get(pedido, (None, None))
+        )
         linhas.append(
             {
                 "momento": venda["momento"],
@@ -945,6 +1052,8 @@ async def lancamentos(
                 "quantidade": venda["quantidade"],
                 "observacao": None,
                 "pedido": venda["pedido"] or None,
+                "canal": canal,
+                "numero_loja": numero_loja,
             }
         )
     linhas.sort(key=lambda linha: linha["momento"], reverse=True)
@@ -958,6 +1067,8 @@ async def lancamentos(
         }
         if sinal < 0:
             item["pedido"] = linha.get("pedido")
+            item["canal"] = linha.get("canal")
+            item["numero_loja"] = linha.get("numero_loja")
         out.append(item)
     return out
 

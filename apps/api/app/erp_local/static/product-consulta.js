@@ -83,13 +83,12 @@ function consCorpo(linhas){
  if(consOffset>=linhas.length)consOffset=0;
  const estoque=consVe('estoque'),fotos=consVe('fotos'),cols=consColunas();
  const tags=estoque?consTagsVistas():[],pagina=linhas.slice(consOffset,consOffset+CONS_PAGINA),n=linhas.length;
- // M-658 (08/12/2026): a Descrição inteira, sem "…": os 240px de sempre ou a largura do maior texto de todos
- // os produtos lidos (não só os da busca, dos filtros ou da página); descLargura, product-list.js.
- const min=descLargura('consulta',(consRows||[]).map(r=>r.descricao||r.nome),MOV_DESC_MIN)+cols.reduce((s,[,,w])=>s+w,0)+(estoque?tags.length*MOV_TAG_COL+64:0)+(fotos?88:0);
+ // M-1020: a largura mínima (M-658: a Descrição inteira) vai pelo CSSOM depois do desenho (consMinimo): o style="" no HTML
+ // a CSP style-src 'self' bloqueia, e a tabela ficava sem ela.
  const alto=estoque?' rowspan="2"':''; // sem o Estoque (fechado pelo grupo), o cabeçalho tem um andar só
- const col=c=>`<col class="mov-col-${c}">`,th=([k,t,w])=>`<th class="p2-num${movFina({width:w})}"${alto} data-column="${k}">${t}</th>`;
- return `<div class="p2-frame p2-list-frame mov-frame"><table class="p2-grid p2-list mov-grid cons-grid" style="min-width:${min}px"><colgroup>${col('desc')}${cols.map(([k])=>col(k)).join('')}${estoque?col('tag').repeat(tags.length)+col('estoque'):''}${fotos?'<col class="cons-col-fotos">':''}</colgroup>
- <thead><tr><th class="mov-desc"${alto}>Descrição</th>${cols.map(th).join('')}${estoque?`<th class="p2-num mov-fina" colspan="${tags.length+1}" data-column="estoque">Estoque</th>`:''}${fotos?`<th class="p2-num"${alto} data-column="fotos">Fotos</th>`:''}</tr>${estoque?`<tr>${[...tags,'Total'].map(t=>`<th class="p2-num mov-fina">${esc(t)}</th>`).join('')}</tr>`:''}</thead>
+ const col=c=>`<col class="mov-col-${c}">`,th=([k,t,w])=>`<th class="p2-num${movFina({width:w})}"${alto} data-column="${k}" title="${esc(t)}">${t}</th>`;
+ return `<div class="p2-frame p2-list-frame mov-frame"><table class="p2-grid p2-list mov-grid cons-grid"><colgroup>${col('desc')}${cols.map(([k])=>col(k)).join('')}${estoque?col('tag').repeat(tags.length)+col('estoque'):''}${fotos?'<col class="cons-col-fotos">':''}</colgroup>
+ <thead><tr><th class="mov-desc"${alto} title="Descrição">Descrição</th>${cols.map(th).join('')}${estoque?`<th class="p2-num mov-fina" colspan="${tags.length+1}" data-column="estoque" title="Estoque">Estoque</th>`:''}${fotos?`<th class="p2-num"${alto} data-column="fotos" title="Fotos">Fotos</th>`:''}</tr>${estoque?`<tr>${[...tags,'Total'].map(t=>`<th class="p2-num mov-fina" title="${esc(t)}">${esc(t)}</th>`).join('')}</tr>`:''}</thead>
  <tbody>${pagina.map(l=>consLinha(l,tags)).join('')||empty(cols.length+(estoque?tags.length+1:0)+(fotos?1:0)+1,consRows?'Nenhum produto corresponde à pesquisa.':'Carregando…')}</tbody></table></div>
  <div class="reference-pager p2-pager mov-pager"><span>${Math.min(consOffset+1,n)}–${Math.min(consOffset+CONS_PAGINA,n)} de ${n}</span><div><button type="button" class="action" data-cons-pagina="-1" ${consOffset?'':'disabled'}>Anterior</button><button type="button" class="action" data-cons-pagina="1" ${consOffset+CONS_PAGINA>=n?'disabled':''}>Próxima</button></div></div>`;
 }
@@ -123,7 +122,16 @@ function consBarra(){
 // A busca, as páginas e as caixinhas trocam só a lista: o cursor e a rolagem do menu ficam onde estão.
 function consLista(){
  const linhas=consFiltradas(),corpo=document.querySelector('[data-cons-corpo]');if(!corpo)return;
- corpo.innerHTML=consCorpo(linhas);document.querySelector('[data-cons-count]').textContent=consConta(linhas);
+ corpo.innerHTML=consCorpo(linhas);document.querySelector('[data-cons-count]').textContent=consConta(linhas);consMinimo();
+}
+// M-658 (08/12/2026): a Descrição inteira, sem "…": os 240px de sempre ou a largura do maior texto de todos os produtos lidos
+// (não só os da busca, dos filtros ou da página); descLargura, product-list.js. M-1020: pelo CSSOM, depois do desenho, com as
+// colunas pela letra real (movColunasPelaLetra, product-movement.js).
+function consMinimo(){
+ const table=document.querySelector('table.cons-grid');if(!table)return;
+ const estoque=consVe('estoque'),fotos=consVe('fotos'),tags=estoque?consTagsVistas():[];
+ const colunas=consColunas().map(([key,,width])=>({key,width}));
+ table.style.minWidth=`${descLargura('consulta',(consRows||[]).map(r=>r.descricao||r.nome),MOV_DESC_MIN)+movColunasPelaLetra(table,colunas)+(estoque?tags.length*MOV_TAG_COL+64:0)+(fotos?88:0)}px`;
 }
 // Ao entrar na aba: lê de novo (a lista de antes fica na tela até a nova chegar).
 function consAbrir(){productsView=CONS_VIEW;consMenu='';consProdutoFechar();consLer();render();}

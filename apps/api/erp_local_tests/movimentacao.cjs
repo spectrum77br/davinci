@@ -75,7 +75,8 @@ function fake(){
    // f.tags: a resposta de hoje ({data, periodo, tags_envio}, M-379); sem ela, a lista sem as tags de envio.
    r=f.listaStatus===200?reply(200,f.tags?{data:rows,periodo:{de:params.de,ate:params.ate},tags_envio:f.tags}:f.envelope?{produtos:rows}:rows):reply(f.listaStatus,{detail:{code:'erp_fora',message:'Não foi possível ler a movimentação.'}});
   }else if(u.pathname==='/api/estoque/movimentacao/entradas')r=f.quadroStatus===200?reply(200,ENTRADAS[params.sku]||[]):reply(f.quadroStatus,{});
-  else if(u.pathname==='/api/estoque/movimentacao/saidas')r=f.quadroStatus===200?reply(200,SAIDAS[params.sku]||[]):reply(f.quadroStatus,{});
+  // M-1018: f.saidas troca as Saídas de um código (as com canal e numero_loja da M-1017).
+  else if(u.pathname==='/api/estoque/movimentacao/saidas')r=f.quadroStatus===200?reply(200,f.saidas?.[params.sku]||SAIDAS[params.sku]||[]):reply(f.quadroStatus,{});
   // 12/12/2026: f.checkPor(params) → [status, code] de um código só (sem ele, ou null, valem checkStatus e checkCodigo).
   else if(u.pathname==='/api/estoque/check'&&method==='POST'){const [st,cod]=f.checkPor?.(params)||[f.checkStatus,f.checkCodigo];r=st===200?reply(200,{ok:true}):reply(st,{detail:st===403?{code:cod||'forbidden'}:st===401?{code:'unauthenticated'}:'erro'});}
   // 05/12/2026: a aba Produtos só para consultar.
@@ -1164,6 +1165,9 @@ test('M-468: Saldo solto depois do Código — menu, tabela, Excel e repintura j
  // A 2ª página, com um filtro, uma tag clicada e o quadro abertos.
  await e.marcar('saldo','Zerado');d.querySelector('[data-mov-pagina="1"]').click();await settle();
  await e.clicar('f110','.ci');await e.abrir('zabs-01','Saída');await e.filtrar('saldo');
+ // M-1020: a rolagem para o lado só volta com a tabela mais larga que a moldura (como no navegador; o jsdom não mede).
+ Object.defineProperty(w.HTMLElement.prototype,'scrollWidth',{configurable:true,get(){return this.matches?.('[data-mov-frame]')?2000:0;}});
+ Object.defineProperty(w.HTMLElement.prototype,'clientWidth',{configurable:true,get(){return this.matches?.('[data-mov-frame]')?1000:0;}});
  const frame=rola('[data-mov-frame]');frame.scrollLeft=70;frame.dispatchEvent(new w.Event('scroll'));rola('[data-mov-rola=layout]').scrollTop=9;
  const fica=()=>[d.querySelector('.mov-pager span').textContent,e.skus(),e.count(),e.cheios(),e.clicadas(),e.quadro().dataset.movQuadro,e.quadros().length,e.leituras().length,e.box('saldo').textContent,rola('[data-mov-frame]').scrollLeft,rola('[data-mov-rola=layout]').scrollTop,w.localStorage.getItem('erp.produtos2.movimentacao.colunas')];
  const antes=fica(),largura=d.querySelector('table.mov-grid').style.minWidth,caixas=d.querySelectorAll('[data-mov-coluna]:checked').length;
@@ -1779,6 +1783,70 @@ test('M-658: Consulta (aba Produtos só de consulta) — the same: the Descriç�
  assert.equal(parseInt(d.querySelector('table.cons-grid').style.minWidth,10),larguraBase-240+desc);
 });
 
+// ─── M-1020 (17/12/2026): títulos sem atropelo e Descrição sem corte, para todo usuário ───
+// O jsdom não tem canvas: a régua de mentira mede cada letra com `px`, como o navegador com a letra que ele usa de verdade.
+// Sem o CSS da tela, o recuo do <th> é o 1px de cada lado do próprio jsdom: a palavra + 2 + 4.
+const m1020Regua=(w,px)=>{w.OffscreenCanvas=class{getContext(){return {font:'',measureText:t=>({width:t.length*px})};}};};
+const m1020Cols=d=>Object.fromEntries([...d.querySelectorAll('table.mov-grid col')].filter(c=>c.style.width).map(c=>[c.className,c.style.width]));
+const m1020Css=e=>{const st=e.d.createElement('style');st.textContent=['style.css','bling-layout.css','product-movement.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');e.d.head.append(st);return el=>e.w.getComputedStyle(el);};
+test('M-1020: Movimentação — every title carries its whole name (title); with the normal letter nothing changes; with a bigger letter the column takes the longest word + 4px and the table grows by the same',async()=>{
+ const normal=await setup();m1020Regua(normal.w,6);await normal.entrar();
+ const ths=[...normal.d.querySelectorAll('table.mov-grid thead th')];
+ assert.deepEqual(ths.map(th=>th.title),ths.map(th=>th.textContent),'a dica é o nome inteiro, em todos (o Total também)');
+ assert.ok(ths.some(th=>th.title==='Total'));
+ assert.deepEqual(m1020Cols(normal.d),{},'na letra normal, as larguras de fábrica');assert.equal(normal.d.querySelector('table.mov-grid').style.minWidth,'1514px');
+ // 9px por letra: "conferidos" 96, "Conferido" 87 e "Financeiro" 96 passam dos 80, "Entrada" e "Reserva" 69 dos 68; o resto
+ // (Condição 78, "categoria" 87, "enviados" 78…) cabe na de fábrica.
+ const maior=await setup();m1020Regua(maior.w,9);await maior.entrar();
+ const LARGAS={'mov-col-entrada':'69px','mov-col-reserva':'69px','mov-col-pedidos_conferidos':'96px','mov-col-conferido':'87px','mov-col-financeiro':'96px'};
+ assert.deepEqual(m1020Cols(maior.d),LARGAS);
+ assert.equal(maior.d.querySelector('table.mov-grid').style.minWidth,`${1514+1+1+16+7+16}px`);
+ // O redesenho (a busca) mede de novo e chega no mesmo.
+ const q=maior.d.querySelector('[data-mov-q]');q.value='a001';q.form.dispatchEvent(new maior.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+ assert.deepEqual(m1020Cols(maior.d),LARGAS);assert.equal(maior.d.querySelector('table.mov-grid').style.minWidth,'1555px');
+});
+test('M-1020: the titles never spill into the next column (wrap, then break the word, then hide with "…"), with the theme or without; the Descrição stays whole with no "…" but hidden past its column; the phone does not enlarge the letter',async()=>{
+ for(const tema of [null,'azul']){
+  const e=await setup(),{d}=e;if(tema)d.documentElement.setAttribute('data-tema',tema);await e.entrar();const css=m1020Css(e);
+  for(const th of d.querySelectorAll('table.mov-grid thead th'))
+   assert.deepEqual([css(th).whiteSpace,css(th).overflow,css(th).textOverflow],['normal','hidden','ellipsis'],`${tema}: ${th.textContent}`);
+  const td=e.row('a001.ci').children[0];
+  assert.deepEqual([td.className,css(td).overflow,css(td).textOverflow,css(td).whiteSpace],['mov-desc desc-inteira','hidden','clip','nowrap'],`${tema}: a Descrição`);
+ }
+ const regra=fs.readFileSync(path.join(assets,'product-movement.css'),'utf8');
+ assert.match(regra,/:root \.mov-grid\.p2-grid\.p2-list>thead>tr>th\{white-space:normal;overflow:hidden;overflow-wrap:anywhere;text-overflow:ellipsis\}/);
+ assert.match(fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8'),/\nhtml\{-webkit-text-size-adjust:100%;text-size-adjust:100%\}/);
+});
+test('M-1020: the frame scroll comes back on a redraw only while the table is wider than the frame; it is forgotten when it fits and on entering the tab; the focus comes back without scrolling',async()=>{
+ const e=await setup(),{d,w}=e;await e.entrar();
+ let larga=true;const quadro=v=>({configurable:true,get(){return this.matches?.('[data-mov-frame]')?v():0;}});
+ Object.defineProperty(w.HTMLElement.prototype,'scrollWidth',quadro(()=>larga?2000:1000));Object.defineProperty(w.HTMLElement.prototype,'clientWidth',quadro(()=>1000));
+ const focos=[],foco=w.HTMLElement.prototype.focus;w.HTMLElement.prototype.focus=function(...a){focos.push([this.getAttribute('data-mov-q')!==null?'busca':this.tagName,...a]);return foco.apply(this,a);};
+ const frame=()=>d.querySelector('[data-mov-frame]'),rolar=px=>{frame().scrollLeft=px;frame().dispatchEvent(new w.Event('scroll'));};
+ const buscar=async v=>{const q=d.querySelector('[data-mov-q]');q.focus();q.value=v;q.form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle();};
+ rolar(300);const antes=frame();await buscar('a00');
+ assert.notEqual(frame(),antes,'redesenhou');assert.equal(frame().scrollLeft,300,'a tabela larga: a rolagem volta');
+ assert.equal(JSON.stringify(focos.filter(([q])=>q==='busca').at(-1)),'["busca",{"preventScroll":true}]','o foco volta sem rolar a moldura');
+ larga=false;await buscar('a001');assert.equal(frame().scrollLeft,0,'a tabela cabe: no começo');
+ larga=true;await buscar('a0');assert.equal(frame().scrollLeft,0,'esquecida: não volta quando a tabela alarga de novo');
+ rolar(250);await buscar('a');assert.equal(frame().scrollLeft,250);
+ d.querySelector('[data-products-view=products]').click();await settle();await e.entrar();
+ assert.equal(frame().scrollLeft,0,'ao entrar na aba, a Descrição à vista');
+});
+test('M-1020: Consulta (aba Produtos de quem não é admin) — the min-width goes by CSSOM, never style="" in the HTML (the CSP blocks it); titles with title; the column grows with the letter',async()=>{
+ const base=await comConsulta({}),{d,w}=base,tabela=()=>d.querySelector('table.cons-grid');
+ assert.doesNotMatch(w.eval('consCorpo(consFiltradas())'),/\sstyle=/,'o HTML da tabela sem style=""');
+ const larguraBase=parseInt(tabela().style.minWidth,10);assert.ok(larguraBase>240);
+ const ths=[...d.querySelectorAll('table.cons-grid thead th')];assert.deepEqual(ths.map(th=>th.title),ths.map(th=>th.textContent));
+ // A busca (consLista) redesenha e põe a largura de novo.
+ const q=d.querySelector('[data-cons-q]');q.value='fone';q.dispatchEvent(new w.Event('input',{bubbles:true}));
+ assert.equal(parseInt(tabela().style.minWidth,10),larguraBase);
+ // 14px por letra: "Condição" 118 passa dos 88; "Produto" 104 e "Código" 90 cabem nos 118 e 104.
+ const maior=await comConsulta({}),{d:d2,w:w2}=maior;
+ m1020Regua(w2,14);w2.eval('consLista()');
+ assert.deepEqual(m1020Cols(d2),{'mov-col-condicao':'118px'});assert.equal(parseInt(d2.querySelector('table.cons-grid').style.minWidth,10),larguraBase+30);
+});
+
 test('M-644/M-658: Movimentação search keeps model, maker and colour after shortening; width covers the unfiltered tab',async()=>{
  for(const shortened of [false,true]){
   const e=await setup(),rows=[
@@ -1958,4 +2026,61 @@ test('M-872: Financeiro depois de Conferido — a data dd/mm (a inteira na dica)
  pagos['a001.sp']=[...pagos['a001.sp'],'2026-12-07'];await veio(['a001.sp']);
  assert.deepEqual([fin('a001').textContent,fin('a001').title],['07/12','Pagamento gerado em 03/12/2026, 05/12/2026 e 07/12/2026']);
  assert.equal(d.querySelector('table.mov-grid'),tabela,'sem redesenhar');
+});
+
+// M-1018 (Prévia 178, 17/12/2026): as Saídas com o símbolo da plataforma + o número do pedido NA PLATAFORMA (canal e
+// numero_loja da M-1017). O clique continua pelo nº do Bling; sem o número, ou sem plataforma, o "V" + nº de hoje.
+const SAIDAS_PLATAFORMA=[
+ {data_hora:'2026-12-02T17:19:00Z',quem:null,quantidade:1,observacao:null,pedido:'314893',canal:'temu',numero_loja:'PO-029-00323067044470795'},
+ {data_hora:'2026-12-02T16:00:00Z',quem:null,quantidade:2,observacao:null,pedido:'314711',canal:'shopee',numero_loja:'2612162AWPSD54'},
+ {data_hora:'2026-12-02T15:30:00Z',quem:null,quantidade:1,observacao:null,pedido:'314700',canal:'loja_nova',numero_loja:'LN-1'},
+ {data_hora:'2026-12-02T15:00:00Z',quem:null,quantidade:1,observacao:null,pedido:'311900',canal:'ml',numero_loja:null},
+ {data_hora:'2026-12-02T14:30:00Z',quem:null,quantidade:1,observacao:null,pedido:'311800',canal:null,numero_loja:'X-1'},
+ {data_hora:'2026-12-02T14:00:00Z',quem:'harry potter',quantidade:2,observacao:'avaria',pedido:null,canal:null,numero_loja:null},
+ {data_hora:'2026-12-02T13:00:00Z',quem:null,quantidade:1,observacao:'Ajuste automático',pedido:null},
+];
+const comPlataforma=f=>{f.saidas={'a001.pi':SAIDAS_PLATAFORMA};};
+// O texto da célula sem a letra do desenho (o <text> do SVG da Temu e da Shopee, a inicial da bolinha).
+const semMarca=el=>{const c=el.cloneNode(true);c.querySelectorAll('.store-mark,.pv-plataforma-inicial').forEach(x=>x.remove());return c.textContent;};
+test('M-1018: Saídas com o símbolo da plataforma + o número nela; o clique pelo nº do Bling; o quadro das Saídas mais largo',async()=>{
+ const e=await setup(),{d,f}=e;comPlataforma(f);await e.entrar();
+ await e.abrir('a001.pi','Saída');
+ assert.deepEqual([...e.quadro().querySelectorAll('td.mov-pedido')].map(semMarca),['PO-029-00323067044470795','2612162AWPSD54','LN-1','V311900','V311800','—','Ajuste automático']);
+ const links=[...e.quadro().querySelectorAll('td.mov-pedido')].map(td=>td.querySelector('[data-open-order]'));
+ // Temu e Shopee: o símbolo do storeMarks (o da coluna Plataforma da Pedidos); plataforma sem símbolo: a bolinha com a inicial.
+ assert.equal(links[0].querySelector('.store-mark svg').getAttribute('aria-label'),'Temu');
+ assert.equal(links[1].querySelector('.store-mark svg').getAttribute('aria-label'),'Shopee');
+ assert.equal(links[2].querySelector('.pv-plataforma-inicial').textContent,'L');
+ for(const b of links.slice(0,3))assert.equal(b.querySelector('.v-badge'),null,'sem o "V"');
+ // O clique continua pelo nº do Bling; a dica e o nome acessível, pelo número na plataforma.
+ assert.deepEqual(links.slice(0,5).map(b=>b.dataset.openOrder),['314893','314711','314700','311900','311800']);
+ assert.equal(links[0].title,'Abrir o pedido PO-029-00323067044470795');assert.equal(links[0].getAttribute('aria-label'),'Pedido de venda PO-029-00323067044470795');
+ // Sem número na plataforma (ou sem plataforma): o "V" + nº do Bling, como hoje.
+ for(const b of links.slice(3,5)){assert.ok(b.querySelector('.v-badge'));assert.equal(b.querySelector('.store-mark,.pv-plataforma-inicial'),null);}
+ assert.equal(links[3].title,'Abrir o pedido 311900');
+ assert.deepEqual(links.slice(5),[null,null],'"—" e "Ajuste automático" como hoje');
+ // O quadro das Saídas com até 490px (classe no p2-split); as Entradas, os 400px de sempre.
+ assert.ok(d.querySelector('.p2-split.mov-split.mov-split-saidas'));
+ // Abrir pelo símbolo: o mesmo pedido de antes (314893), na Pedidos.
+ const antes=f.calls.length;links[0].click();await settle(12);
+ assert.ok(f.calls.slice(antes).some(c=>c.path==='/api/erp-local/store-sales'&&c.params.q==='314893'),JSON.stringify(f.calls.slice(antes).map(c=>[c.path,c.params])));
+});
+test('M-1018: as Entradas e a resposta sem os campos novos ficam como hoje',async()=>{
+ const e=await setup(),{d}=e;await e.entrar();
+ await e.abrir('a001.pi','Entrada');
+ assert.equal(d.querySelector('.mov-split-saidas'),null,'as Entradas não alargam');
+ assert.ok(d.querySelector('.p2-split.mov-split'));
+ await e.abrir('a001.pi','Saída');
+ assert.deepEqual(e.quadroLinhas()[0],['02/12/2026 12:00','V311900','—','1'],'sem canal e numero_loja: o "V" de hoje');
+ assert.ok(d.querySelector('.mov-split-saidas'));
+});
+test('M-1018 com a M-258: quem só tem a Movimentação vê o símbolo + o número, sem clique',async()=>{
+ const e=await setupPortao(EU,{prepara:comPlataforma}),{d}=e;
+ e.cell('a001.pi','Saída').querySelector('button').click();await settle();
+ const textos=[...d.querySelectorAll('[data-mov-quadro] td.mov-pedido')].map(td=>td.querySelector('.mov-pedido-texto'));
+ assert.deepEqual(textos.slice(0,5).map(semMarca),['PO-029-00323067044470795','2612162AWPSD54','LN-1','V311900','V311800']);
+ assert.ok(textos[0].querySelector('.store-mark svg'));assert.equal(textos[0].querySelector('.v-badge'),null);
+ assert.equal(textos[0].getAttribute('aria-label'),'Pedido de venda PO-029-00323067044470795');
+ assert.ok(textos.slice(0,5).every(t=>t.tagName==='SPAN'));
+ assert.equal(d.querySelector('[data-mov-quadro] [data-open-order]'),null,'não abre a venda');
 });

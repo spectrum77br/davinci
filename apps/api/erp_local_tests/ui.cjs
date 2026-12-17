@@ -8051,8 +8051,9 @@ test('M-540: the orders\' reservation lines show with the V and the units, Entra
  d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
  const side=d.querySelector('.p2-split > .p2-side'),table=side.querySelector('table.p2-moves');
  assert.deepEqual([...table.querySelectorAll('tbody tr')].map(cellsOf),[
-  ['07/12/2026 09:00','—','—','V312001 Reserva pedido 312001 saiu: Em aberto → Em andamento (−1)'],
-  ['07/12/2026 08:00','—','—','V312854 Reserva pedido 312854 (+1)'],
+  // M-1019: o número sai do texto (o botão do pedido, antes dele, já o mostra); o gravado não muda.
+  ['07/12/2026 09:00','—','—','V312001 Reserva saiu: Em aberto → Em andamento (−1)'],
+  ['07/12/2026 08:00','—','—','V312854 Reserva (+1)'],
   ['07/12/2026 07:00','—','—','M-540: tira o Reservado parado (era 3) (−3)'],
   // Como antes: a reserva do espelho (25/11, físico 0) não aparece; os totais seguem só o físico.
   ['24/11/2026 11:44','—','5','Ajuste automático'],
@@ -8061,7 +8062,7 @@ test('M-540: the orders\' reservation lines show with the V and the units, Entra
  const rows=[...table.querySelectorAll('tbody tr[data-reserva]')];
  assert.equal(rows.length,3);
  assert.deepEqual(rows.map(r=>[...r.querySelectorAll('[data-open-order]')].map(b=>b.dataset.openOrder)),[['312001'],['312854'],[]],'o "V" abre o pedido');
- assert.deepEqual(rows.map(r=>r.querySelector('.p2-obs').title),['Reserva pedido 312001 saiu: Em aberto → Em andamento (−1)','Reserva pedido 312854 (+1)','M-540: tira o Reservado parado (era 3) (−3)']);
+ assert.deepEqual(rows.map(r=>r.querySelector('.p2-obs').title),['Reserva saiu: Em aberto → Em andamento (−1)','Reserva (+1)','M-540: tira o Reservado parado (era 3) (−3)']);
  assert.deepEqual([...side.querySelectorAll('.p2-fact')].slice(1,3).map(td=>td.querySelector('strong').textContent),['220','122'],'Entradas e Saídas só do físico');
  const held=side.querySelector('.p2-held');
  assert.equal(held.querySelector('.p2-held-label').textContent,'Reservado em');
@@ -8069,6 +8070,54 @@ test('M-540: the orders\' reservation lines show with the V and the units, Entra
  // stockLines: a linha da reserva sai com o físico 0 e a marca dela; sem `reserva` (o espelho), fica fora.
  const {dom}=await setup({}),lines=dom.window.eval('stockLines')([moves.items[1],{...moves.items[1],reserva:undefined,pedido:undefined},p2Moves.items[0]]);
  assert.deepEqual(JSON.parse(JSON.stringify(lines.map(l=>[l.physical_delta,l.pedido,l.reservaLinha,l.order]))),[['0','312854',true,'']]);
+});
+
+// M-1019 (Prévia 178, 17/12/2026): com o `pedidos` da resposta (nº do Bling → canal, plataforma e número na plataforma),
+// o histórico (venda e linha da reserva) e o Reservado em mostram o símbolo da plataforma + o número nela; o clique continua
+// pelo nº do Bling. Fora do mapa (pedido antigo, sem número na plataforma), o "V" + nº de hoje. "Reserva (+2)".
+test('M-1019: the product stock shows the platform mark + the order number on it in the history and in Reservado em',async()=>{
+ const reserva=(id,created_at,delta,reason,pedido,kind='stock.reserva.pedido')=>({id,created_at,physical_delta:'0',reserved_delta:delta,reason,kind,depot:'geral',unit_cost:null,pedido,reserva:delta});
+ const venda={id:13,created_at:'2026-12-17T17:19:00Z',physical_delta:'-1',reserved_delta:'0',reason:'Espelho do Bling',kind:'stock.mirror',depot:'geral',unit_cost:null,orders:[{number:'314893',quantity:'1',shipped_at:'2026-12-17T17:19:00Z'}]};
+ const antiga={...venda,id:14,created_at:'2026-12-17T18:00:00Z',orders:[{number:'300001',quantity:'1',shipped_at:'2026-12-17T18:00:00Z'}]};
+ const moves={...p2Moves,bling:null,total:8,reserving:[{number:'314711',quantity:'2'},{number:'300002',quantity:'1'}],items:[
+  antiga,venda,
+  reserva(12,'2026-12-15T21:36:00Z','-2','Reserva pedido 314711 saiu: Em aberto → Aguardando Cancelamento','314711'),
+  reserva(11,'2026-12-15T21:34:00Z','2','Reserva pedido 314711','314711'),
+  reserva(10,'2026-12-07T10:00:00Z','-3','M-540: tira o Reservado parado (era 3)',null,'stock.reserva.ajuste'),
+  reserva(9,'2026-12-07T09:00:00Z','-1','Reserva solta: pedido 300003 não existe mais','300003'),
+  ...p2Moves.items],
+  pedidos:{
+   '314711':{canal:'shopee',plataforma:'Shopee',numero_loja:'2612162AWPSD54'},
+   '314893':{canal:'temu',plataforma:'Temu',numero_loja:'PO-029-00323067044470795'},
+  }};
+ const {document:d}=await p2Page({beforeOpen:tabelaEstoqueLigada,routes:{'/api/erp-local/stock-movements':(_,c)=>({body:{...moves,sku:new URL(c.url,'http://x').searchParams.get('sku')}})}});
+ d.querySelector('[data-stock-side="dg019.ra"]').click();await tick();
+ const side=d.querySelector('.p2-split > .p2-side'),table=side.querySelector('table.p2-moves');
+ // O texto da célula sem a letra do desenho (o <text> do SVG da Temu e da Shopee).
+ const semMarca=el=>{const c=el.cloneNode(true);c.querySelectorAll('.store-mark,.pv-plataforma-inicial').forEach(x=>x.remove());return c.textContent;};
+ const obs=[...table.querySelectorAll('tbody tr')].map(tr=>tr.querySelector('.p2-obs'));
+ assert.deepEqual(obs.map(semMarca),[
+  'V300001',  // fora do espelho: como hoje
+  'PO-029-00323067044470795',
+  '2612162AWPSD54 Reserva saiu: Em aberto → Aguardando Cancelamento (−2)',
+  '2612162AWPSD54 Reserva (+2)',
+  'M-540: tira o Reservado parado (era 3) (−3)',
+  'V300003 Reserva solta: pedido 300003 não existe mais (−1)',  // a solta fica como está
+  'Ajuste automático','saldo e reserva de abertura',
+ ]);
+ // O símbolo é o da coluna Plataforma da Pedidos; o clique, pelo nº do Bling; a dica e o nome acessível, pelo número nela.
+ assert.equal(obs[1].querySelector('.store-mark svg').getAttribute('aria-label'),'Temu');
+ assert.equal(obs[2].querySelector('.store-mark svg').getAttribute('aria-label'),'Shopee');
+ assert.deepEqual(obs.slice(0,4).map(o=>o.querySelector('[data-open-order]').dataset.openOrder),['300001','314893','314711','314711']);
+ assert.equal(obs[1].querySelector('[data-open-order]').title,'Abrir o pedido PO-029-00323067044470795');
+ assert.equal(obs[3].querySelector('[data-open-order]').getAttribute('aria-label'),'Pedido de venda 2612162AWPSD54');
+ assert.equal(obs[0].querySelector('.v-badge').textContent,'V');assert.equal(obs[1].querySelector('.v-badge'),null);
+ assert.equal(obs[3].title,'Reserva (+2)','a Observação inteira na dica, sem o número (o número fica na dica do botão)');
+ // Reservado em: o mesmo símbolo + número, com ×qtd; o pedido fora do mapa, o "V".
+ const held=side.querySelector('.p2-held');
+ assert.deepEqual([...held.querySelectorAll('.held-item')].map(semMarca),['2612162AWPSD54×2','V300002']);
+ assert.ok(held.querySelector('.held-item .store-mark svg'));
+ assert.deepEqual([...held.querySelectorAll('[data-open-order]')].map(b=>b.dataset.openOrder),['314711','300002']);
 });
 
 // Revisão da M-540 (06/12/2026): a página Estoque antiga (catalog.js, "Abrir Estoque") também usa o stockLines; as
@@ -8081,7 +8130,9 @@ test('M-540: the old Estoque page shows the orders\' reservation lines with the 
   reserva(4,'2026-12-07T11:00:00Z','1','Reserva pedido 312854','312854'),
   reserva(3,'2026-12-07T10:00:00Z','-3','M-540: tira o Reservado parado (era 3)',null,'stock.reserva.ajuste'),
   {id:2,created_at:'2026-11-25T10:00:00Z',physical_delta:'0',reserved_delta:'2',reason:'Espelho do Bling',kind:'stock.mirror',depot:'geral',unit_cost:null},
-  {id:1,created_at:'2026-11-05T12:00:00Z',physical_delta:'8',reserved_delta:'0',reason:'saldo de abertura',kind:'catalog.bootstrap',depot:'geral',unit_cost:null}]};
+  {id:1,created_at:'2026-11-05T12:00:00Z',physical_delta:'8',reserved_delta:'0',reason:'saldo de abertura',kind:'catalog.bootstrap',depot:'geral',unit_cost:null}],
+  // M-1019: a página antiga não usa o mapa: a Origem continua com o "V" + nº do Bling.
+  pedidos:{'312854':{canal:'shopee',plataforma:'Shopee',numero_loja:'2612162AWPSD54'}}};
  const antes=dom.window.fetch;
  dom.window.fetch=async(url,options)=>String(url).startsWith('/api/erp-local/stock-movements')?{ok:true,status:200,json:async()=>history}:antes(url,options);
  d.querySelector('nav [data-page=stock]').click();
@@ -8090,13 +8141,15 @@ test('M-540: the old Estoque page shows the orders\' reservation lines with the 
  for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r));
  const rows=[...d.querySelectorAll('section.native-list table tbody tr')],cells=r=>[...r.querySelectorAll('td')].map(c=>c.textContent.trim());
  assert.deepEqual(rows.map(r=>{const c=cells(r);return [c[1],c[2],c[6],c[7]];}),[
-  ['—','—','Reserva pedido 312854 (+1)','V312854'],
+  // M-1019: a Observação sem o número (o reserveNote é comum); a Origem continua com o "V" + nº.
+  ['—','—','Reserva (+1)','V312854'],
   ['—','—','M-540: tira o Reservado parado (era 3) (−3)','Reserva pelos pedidos'],
   // Como antes: a reserva do espelho (físico 0, sem `reserva`) fica fora; as Entradas e Saídas iguais.
   ['8','—','saldo de abertura','Abertura de estoque'],
  ]);
  assert.equal(d.querySelectorAll('section.native-list table tbody tr[data-reserva]').length,2);
  assert.deepEqual([...rows[0].querySelectorAll('[data-open-order]')].map(b=>b.dataset.openOrder),['312854'],'o "V" abre o pedido');
+ assert.equal(d.querySelector('section.native-list .store-mark'),null,'M-1019: sem o símbolo na página antiga');
  dom.window.close();
 });
 

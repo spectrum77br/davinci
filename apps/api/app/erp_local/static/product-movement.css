@@ -28,6 +28,14 @@
 .mov-grid>thead>tr:only-child{height:48px}
 /* M-386 (03/12/2026): "Pedidos enviados" e "Pedidos conferidos" em duas linhas. */
 .mov-grid>thead>tr>th[data-column^=pedidos]{white-space:normal}
+/* M-1020 (17/12/2026): nenhum título passa para a coluna vizinha, para todo usuário (com o tema ou sem ele: a regra ganha da
+   do cabeçalho do tema, bling-layout.css, que só quebra entre palavras e não corta). Quebra entre palavras e, se uma palavra
+   ainda não couber, dentro dela; o que sobrar fica escondido (o nome inteiro na dica, title). A largura de cada coluna
+   acompanha a letra de verdade (movColunasPelaLetra, product-movement.js). */
+:root .mov-grid.p2-grid.p2-list>thead>tr>th{white-space:normal;overflow:hidden;overflow-wrap:anywhere;text-overflow:ellipsis}
+/* M-1020: a Descrição continua inteira e sem "…" (M-658: a coluna tem a largura do maior texto), mas nunca invade a coluna do
+   lado quando a letra cresce depois da medida. */
+.mov-grid.p2-grid>tbody>tr>td.mov-desc.desc-inteira{overflow:hidden;text-overflow:clip}
 .mov-grid .mov-total .p2-stock{font-weight:700}
 /* M-385: a caixinha travada do total de vários códigos (aria-disabled) fica na cor do tema. */
 .mov-grid .mov-conferido input{vertical-align:middle;cursor:pointer}
@@ -63,6 +71,20 @@
 .mov-quadro-titulo>[data-mov-quadro-total]{flex:none}
 .mov-quadro>tbody>tr.mov-quadro-erro>td{white-space:normal}
 .mov-quadro .lst-erro{margin:0}
+/* M-1018 (Prévia 178, 17/12/2026): SÓ no quadro Saídas, o Pedido é o símbolo da plataforma + o número do pedido nela
+   (PO-029-00323067044470795 inteiro, sem "…"): Data e hora 118px, Pedido 228px, Qtd 50px e Quem lançou com o resto
+   (94px com o quadro de 490px; encolhe com "…" na tela menor). O quadro das Saídas tem até 490px (55% do que sobra
+   depois do vão; os 490px valem a partir de ~907px); abaixo de 900px um embaixo do outro, como sempre. As Entradas
+   e o quadro da aba Produtos ficam com os 400px e as colunas de cima. */
+.mov-side[data-mov-quadro=saidas] .mov-q-data{width:118px}
+.mov-side[data-mov-quadro=saidas] .mov-q-pedido{width:228px}
+.mov-side[data-mov-quadro=saidas] .mov-q-qtd{width:50px}
+.mov-side[data-mov-quadro=saidas] .mov-quadro>tbody>tr>td.mov-pedido{white-space:nowrap}
+.p2-split.mov-split-saidas{grid-template-columns:minmax(0,1fr) min(490px,calc((100% - 16px)*.55))}
+@media(max-width:900px){.p2-split.mov-split-saidas{grid-template-columns:minmax(0,1fr)}}
+/* O símbolo no link do pedido: o .order-link já tem 6px entre o símbolo e o número; o tamanho (18px) é o da coluna
+   Plataforma da Pedidos, alinhado ao texto. */
+.order-link .store-mark,.order-link .pv-plataforma-inicial{margin-right:0}
 
 /* M-386: no celular o contador quebra linha (senão a tela inteira rola para o lado). */
 .mov-list .catalog-bar-count{white-space:normal}

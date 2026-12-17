@@ -155,7 +155,16 @@ const manualNote=x=>[x.quem,x.observacao].map(v=>String(v??'').trim()).filter(Bo
 // com a quantidade, "Reserva pedido 312854 (+1)" ou "Reserva pedido 312854 saiu: Em aberto → Em andamento
 // (−1)"; a da correção que zera o Reservado parado vem sem pedido. A reserva do Espelho do Bling (sem
 // `reserva`) continua fora, como antes, e os totais Entradas e Saídas continuam só pelo Físico.
-const reserveNote=m=>{const r=Number(m.reserva);return `${String(m.reason||'').trim()} (${r>0?'+':'−'}${qty(Math.abs(r))})`;};
+// M-1019 (Prévia 178, 17/12/2026): com o pedido na linha, o número sai do texto na hora de mostrar (o botão do pedido, ao lado,
+// já o mostra, com o símbolo da plataforma): "Reserva pedido N" → "Reserva" e "Reserva pedido N saiu: …" → "Reserva saiu: …".
+// Nada é regravado; a reserva solta, a que zera, a que desfaz e os outros textos ficam como estão.
+function reserveMotivo(m){
+ const texto=String(m.reason||'').trim(),n=String(m.pedido??'').trim(),inicio=`Reserva pedido ${n}`;
+ if(!n)return texto;
+ if(texto===inicio)return 'Reserva';
+ return texto.startsWith(`${inicio} saiu:`)?`Reserva${texto.slice(inicio.length)}`:texto;
+}
+const reserveNote=m=>{const r=Number(m.reserva);return `${reserveMotivo(m)} (${r>0?'+':'−'}${qty(Math.abs(r))})`;};
 function stockLines(items){
  const out=[];
  for(const m of items||[]){
@@ -170,9 +179,25 @@ function stockLines(items){
  }
  return out.sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
 }
-function orderLink(n){return `<button type="button" class="order-link" data-open-order="${esc(n)}" title="Abrir o pedido ${esc(n)}" aria-label="Pedido de venda ${esc(n)}"><span class="v-badge" aria-hidden="true">V</span>${esc(n)}</button>`;}
-// As vendas que seguram o Reservado agora, ao lado dele (cada uma abre o pedido).
-function heldOrders(list){return (list||[]).map(o=>`<span class="held-item">${orderLink(o.number)}${Number(o.quantity)>1?`<small>×${qty(o.quantity)}</small>`:''}</span>`).join('');}
+// M-1018 (Prévia 178, 17/12/2026): o símbolo da plataforma (o da coluna Plataforma da Pedidos: pvPlataformaMarca, pedidos2.js;
+// sem símbolo próprio, a bolinha cinza com a inicial) + o número do pedido NA PLATAFORMA (info.numero_loja, o que o servidor
+// manda). Sem o número, sem a Pedidos carregada ou sem plataforma conhecida: '' e quem chama fica com o "V" + nº do Bling.
+function pedidoMarca(info){
+ const numero=String(info?.numero_loja??'').trim();
+ if(!numero||typeof pvPlataformaMarca!=='function')return '';
+ const marca=pvPlataformaMarca({channel:info.canal,plataforma:info.plataforma});
+ return marca?`${marca}${esc(numero)}`:'';
+}
+// O pedido que abre a venda. M-1018: com `info` (canal e numero_loja), o símbolo + o número na plataforma; o clique continua
+// pelo nº do Bling (data-open-order, openSaleByNumber). Sem `info`, ou sem número na plataforma, como sempre: "V" + nº.
+function orderLink(n,info){
+ const marca=pedidoMarca(info);
+ if(marca){const numero=String(info.numero_loja).trim();return `<button type="button" class="order-link" data-open-order="${esc(n)}" title="Abrir o pedido ${esc(numero)}" aria-label="Pedido de venda ${esc(numero)}">${marca}</button>`;}
+ return `<button type="button" class="order-link" data-open-order="${esc(n)}" title="Abrir o pedido ${esc(n)}" aria-label="Pedido de venda ${esc(n)}"><span class="v-badge" aria-hidden="true">V</span>${esc(n)}</button>`;
+}
+// As vendas que seguram o Reservado agora, ao lado dele (cada uma abre o pedido). M-1019: `mapa` = o `pedidos` da resposta
+// (nº do Bling → canal e número na plataforma): o símbolo + o número; fora dele, o "V" + nº.
+function heldOrders(list,mapa){return (list||[]).map(o=>`<span class="held-item">${orderLink(o.number,mapa?.[o.number])}${Number(o.quantity)>1?`<small>×${qty(o.quantity)}</small>`:''}</span>`).join('');}
 // Abre o pedido: dentro do DaVinci, em Pedidos 2 (o DaVinci troca de tela, components/ErpTelas.vue);
 // no ERP aberto sozinho, na tela Pedidos › Lidos das contas.
 async function openSaleByNumber(number){
@@ -280,11 +305,13 @@ function sideStockPanel(shown,sku=sideStockSku,fromKit=sideStockFromKit,kitTag=p
  const g=provGroup(product.sku),t=sideTotals(product),h=g?provHist(g,product.sku):sideHistOf(product.sku);
  // O número nunca é cortado: se o quadro ficar estreito, quem encurta (com reticências) é o rótulo.
  const facts=[['Entradas',t.entries],['Saídas',t.exits],['Saldo atual',t.physical],['Reservado',t.reserved],['Disponível',t.available]].map(([k,v])=>fact(k,h||!['Entradas','Saídas'].includes(k)?qty(v):'…')).join('');
- const held=h?.reserving?.length?`<tr class="p2-held-row"><td colspan="6" class="p2-held"><div class="held-list"><span class="p2-held-label">Reservado em</span>${heldOrders(h.reserving)}</div></td></tr>`:'';
+ const held=h?.reserving?.length?`<tr class="p2-held-row"><td colspan="6" class="p2-held"><div class="held-list"><span class="p2-held-label">Reservado em</span>${heldOrders(h.reserving,h.pedidos)}</div></td></tr>`:'';
  // A Observação numa linha só: o texto inteiro fica na dica (a venda tem a dela, no botão).
  const lines=[...(g?provLines(product.sku):[]),...(h?stockLines(h.items):[])];
- // M-540: a linha da reserva pelos pedidos leva o "V" do pedido antes do motivo (com a quantidade).
- const obs=(m,note)=>m.reservaLinha?`${m.pedido?`${orderLink(m.pedido)} `:''}${esc(note)}`:m.order?orderLink(m.order):esc(note);
+ // M-540: a linha da reserva pelos pedidos leva o "V" do pedido antes do motivo (com a quantidade). M-1019: com o pedido no
+ // `pedidos` da resposta, o símbolo da plataforma + o número nela (orderLink); fora dele, o "V" + nº.
+ const info=n=>h?.pedidos?.[n];
+ const obs=(m,note)=>m.reservaLinha?`${m.pedido?`${orderLink(m.pedido,info(m.pedido))} `:''}${esc(note)}`:m.order?orderLink(m.order,info(m.order)):esc(note);
  const moves=lines.map(m=>{const delta=Number(m.physical_delta),note=m.reservaLinha?reserveNote(m):m.order?'':m.transfer||m.manual||sideReason(m.reason);return `<tr${m.provisorio?' data-provisorio':''}${m.reservaLinha?' data-reserva':''}><td>${esc(when(m.created_at).replace(',',''))}</td><td class="p2-num">${delta>0?qty(delta):'—'}</td><td class="p2-num">${delta<0?qty(-delta):'—'}</td><td class="p2-obs"${note?` title="${esc(note)}"`:''}>${obs(m,note)}</td></tr>`;}).join('')||empty(4,h?'Nenhum lançamento para este produto.':'Carregando os lançamentos…');
  return `<aside class="p2-side" aria-label="Estoque do produto"><div class="p2-frame"><table class="p2-grid p2-facts">${cols}<tbody>${title}<tr class="p2-row">${tag}${facts}</tr>${held}</tbody></table><table class="p2-grid p2-moves"><colgroup><col class="p2-col-date"><col class="p2-col-qty"><col class="p2-col-qty"><col></colgroup><thead><tr><th>Data</th><th class="p2-num">Entrada</th><th class="p2-num">Saída</th><th>Observação</th></tr></thead><tbody>${moves}</tbody></table></div></aside>`;
 }
