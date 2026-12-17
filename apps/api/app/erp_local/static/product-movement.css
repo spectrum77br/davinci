@@ -28,6 +28,14 @@
 .mov-grid>thead>tr:only-child{height:48px}
 /* M-386 (03/12/2026): "Pedidos enviados" e "Pedidos conferidos" em duas linhas. */
 .mov-grid>thead>tr>th[data-column^=pedidos]{white-space:normal}
+/* M-1020 (17/12/2026): nenhum título passa para a coluna vizinha, para todo usuário (com o tema ou sem ele: a regra ganha da
+   do cabeçalho do tema, bling-layout.css, que só quebra entre palavras e não corta). Quebra entre palavras e, se uma palavra
+   ainda não couber, dentro dela; o que sobrar fica escondido (o nome inteiro na dica, title). A largura de cada coluna
+   acompanha a letra de verdade (movColunasPelaLetra, product-movement.js). */
+:root .mov-grid.p2-grid.p2-list>thead>tr>th{white-space:normal;overflow:hidden;overflow-wrap:anywhere;text-overflow:ellipsis}
+/* M-1020: a Descrição continua inteira e sem "…" (M-658: a coluna tem a largura do maior texto), mas nunca invade a coluna do
+   lado quando a letra cresce depois da medida. */
+.mov-grid.p2-grid>tbody>tr>td.mov-desc.desc-inteira{overflow:hidden;text-overflow:clip}
 .mov-grid .mov-total .p2-stock{font-weight:700}
 /* M-385: a caixinha travada do total de vários códigos (aria-disabled) fica na cor do tema. */
 .mov-grid .mov-conferido input{vertical-align:middle;cursor:pointer}

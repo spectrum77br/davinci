@@ -447,9 +447,10 @@ const movLinhaHtml=(l,cols)=>`<tr data-mov-row="${esc(l.chave)}"${movQuadro&&mov
 function movCabeca(cols){
  // Sem o Layout (tirado pelo grupo da pessoa), a coluna não muda de lugar pelo cabeçalho.
  const dois=cols.some(c=>c.key==='estoque'),alto=dois?' rowspan="2"':'',arrasta=!movDoGrupo().semLayout;
- const th=c=>`<th class="p2-num${movFina(c)}"${c.key==='estoque'?` colspan="${movTagsNa(c)+1}"`:alto} data-column="${c.key}"${arrasta?ordemTh(MOV_ORDEM,c.key):''}>${esc(c.head)}</th>`;
- const saldo=t=>`<th class="p2-num mov-fina" data-mov-saldo="${esc(t)}"${t==='Total'||!arrasta?'':ordemTh(MOV_ORDEM,t,'tags')}>${esc(t)}</th>`;
- return `<thead><tr><th class="mov-desc"${alto}>Descrição</th>${cols.map(th).join('')}</tr>${dois?`<tr>${[...movTagsVistas(),'Total'].map(saldo).join('')}</tr>`:''}</thead>`;
+ // M-1020: cada título com o nome inteiro na dica (o que não couber termina em "…", nunca passa para a vizinha).
+ const th=c=>`<th class="p2-num${movFina(c)}"${c.key==='estoque'?` colspan="${movTagsNa(c)+1}"`:alto} data-column="${c.key}" title="${esc(c.head)}"${arrasta?ordemTh(MOV_ORDEM,c.key):''}>${esc(c.head)}</th>`;
+ const saldo=t=>`<th class="p2-num mov-fina" data-mov-saldo="${esc(t)}" title="${esc(t)}"${t==='Total'||!arrasta?'':ordemTh(MOV_ORDEM,t,'tags')}>${esc(t)}</th>`;
+ return `<thead><tr><th class="mov-desc"${alto} title="Descrição">Descrição</th>${cols.map(th).join('')}</tr>${dois?`<tr>${[...movTagsVistas(),'Total'].map(saldo).join('')}</tr>`:''}</thead>`;
 }
 // M-628 (07/12/2026): a linha de Total, a última da tabela, em todas as páginas: a lista filtrada inteira (a do contador,
 // depois de busca, filtros e Data), sempre pelo total de cada linha (nunca a tag clicada, como o contador e o Excel).
@@ -526,7 +527,8 @@ function movBarra(filtradas){
 // A aba (app.js, products()). Ao entrar: lê de novo, sem menu nem quadro abertos.
 function movimentacaoPage(){
  movFoco=movFocoAgora();movRolagem=[...document.querySelectorAll('[data-mov-rola]')].map(el=>[el.dataset.movRola,el.scrollTop]);
- if(!movNaTelaAntes){movChave=null;movMenu='';movQuadroFechar();}
+ // M-1020: e a moldura volta para o começo (a Descrição à vista), sem a rolagem para o lado de antes.
+ if(!movNaTelaAntes){movChave=null;movMenu='';movQuadroFechar();movFrameLeft=0;}
  movEnsure();movTagConfere();
  const cols=movColunasVisiveis(),filtradas=movLista=movFiltradas();
  if(movOffset>=filtradas.length)movOffset=filtradas.length?Math.floor((filtradas.length-1)/MOV_PAGINA)*MOV_PAGINA:0;
@@ -586,7 +588,7 @@ function movSoRender(){
  const b=document.body;b.dataset.screen='products';b.dataset.productsTab=consulta?'products':vista;b.dataset.productEditor='false';b.dataset.ordersView='';
  document.getElementById('title').textContent='Estoque';document.getElementById('subtitle').textContent='';
  content.innerHTML=`${movSoAbas()}${gerente?gerentePage():anuncios==='listings'?listingsPage():anuncios?productAdsPage():consulta?consultaPage():movimentacaoPage()}`;
- movAfterRender();if(consulta)movMenuCabe();if(anuncios)anunciosAfterRender();
+ movAfterRender();if(consulta){consMinimo();movMenuCabe();}if(anuncios)anunciosAfterRender();
  if(typeof gerenteAfterRender==='function')gerenteAfterRender();
 }
 const MOV_SO_ANUNCIOS=['listings','product_ads'];
@@ -630,19 +632,58 @@ function movAfterRender(){
  const table=document.querySelector('table.mov-grid');
  // M-658 (08/12/2026): a Descrição inteira, sem "…": os 240px de sempre ou a largura do maior texto de todos
  // os produtos lidos (não só os da busca, dos filtros ou da página); descLargura, product-list.js.
- if(table)table.style.minWidth=`${descLargura('movimentacao',(movRows||[]).map(r=>r.descricao),MOV_DESC_MIN)+movColunasVisiveis().reduce((n,c)=>n+movLargura(c),0)}px`;
+ // M-1020: cada coluna com a largura de fábrica ou a da maior palavra do título na letra que o navegador usa (zoom, letra
+ // mínima), a maior das duas (movColunasPelaLetra).
+ if(table)table.style.minWidth=`${descLargura('movimentacao',(movRows||[]).map(r=>r.descricao),MOV_DESC_MIN)+movColunasPelaLetra(table,movColunasVisiveis().map(c=>({key:c.key,width:c.width,extra:movTagsNa(c)*MOV_TAG_COL})))}px`;
  // M-385: o traço do Conferido só existe como propriedade, não no HTML.
  for(const i of document.querySelectorAll('[data-mov-parcial]'))i.indeterminate=true;
- const frame=document.querySelector('[data-mov-frame]');if(frame&&movFrameLeft)frame.scrollLeft=movFrameLeft;
+ // M-1020: a rolagem para o lado volta só se a tabela ainda passa da moldura; senão, fica no começo (e é esquecida).
+ const frame=document.querySelector('[data-mov-frame]');if(frame){if(movFrameLeft&&frame.scrollWidth>frame.clientWidth)frame.scrollLeft=movFrameLeft;movFrameLeft=frame.scrollLeft;}
  movMenuCabe();
  const f=movFoco;movFoco=null;if(f)movFocoVolta(f);
  // M-387: o redesenho não volta ao topo o menu Layout nem as caixinhas de um "Filtrar".
  for(const el of document.querySelectorAll('[data-mov-rola]'))el.scrollTop=movRolagem.find(([k])=>k===el.dataset.movRola)?.[1]||0;
 }
+// M-1020 (17/12/2026): os títulos da .mov-grid (Movimentação e Produtos de consulta) nunca passam um por cima do outro. A
+// largura de fábrica de cada coluna é para a letra de 11px; com a letra maior (zoom, letra mínima do navegador) a maior
+// palavra do título, medida na letra que o <th> tem de verdade (canvas measureText, sem mexer no desenho), + os recuos + 4px
+// vale quando passa dela. A largura vai em cada <col class="mov-col-…"> pelo CSSOM (a CSP não deixa style="" no HTML) e a
+// soma volta para o min-width da tabela. Com a letra normal nada muda. Sem canvas (o jsdom dos testes), a de fábrica.
+const movMedidas=new Map();
+let movMedidor=null;
+function movMedir(fonte,texto){
+ const chave=`${fonte}\n${texto}`;
+ if(movMedidas.has(chave))return movMedidas.get(chave);
+ let px=0;
+ try{
+  if(!movMedidor){
+   if(typeof OffscreenCanvas==='function')movMedidor=new OffscreenCanvas(1,1).getContext('2d');
+   else if(typeof CanvasRenderingContext2D!=='undefined')movMedidor=document.createElement('canvas').getContext('2d');
+  }
+  if(movMedidor){movMedidor.font=fonte;px=Math.ceil(movMedidor.measureText(texto).width)||0;movMedidas.set(chave,px);}
+ }catch(_){px=0;}
+ return px;
+}
+function movPalavraPx(th){
+ const cs=getComputedStyle(th),fonte=cs.font||[cs.fontStyle,cs.fontWeight,cs.fontSize,cs.fontFamily].filter(Boolean).join(' ');
+ const maior=String(th.textContent||'').split(/\s+/).filter(Boolean).reduce((n,p)=>Math.max(n,movMedir(fonte,p)),0);
+ return maior?maior+(parseFloat(cs.paddingLeft)||0)+(parseFloat(cs.paddingRight)||0)+4:0;
+}
+// [{key, width (a de fábrica), extra (o que a coluna leva junto: as tags do Estoque)}] → a soma das larguras.
+function movColunasPelaLetra(table,colunas){
+ let soma=0;
+ for(const c of colunas){
+  const th=c.key==='estoque'?null:table.querySelector(`thead th[data-column="${c.key}"]`),col=table.querySelector(`col.mov-col-${c.key}`);
+  const w=th?Math.max(c.width,Math.ceil(movPalavraPx(th))):c.width;
+  if(col&&th)col.style.width=w>c.width?`${w}px`:'';
+  soma+=w+(c.extra||0);
+ }
+ return soma;
+}
 function movFocoVolta(f){
  const el=document.querySelector(f.sel);if(!el||el.disabled)return;
  if(f.texto!==null)el.value=f.texto;
- el.focus();if(f.pos&&f.pos[0]!==null&&f.pos[0]!==undefined)try{el.setSelectionRange(f.pos[0],f.pos[1]);}catch(_){}
+ el.focus({preventScroll:true});if(f.pos&&f.pos[0]!==null&&f.pos[0]!==undefined)try{el.setSelectionRange(f.pos[0],f.pos[1]);}catch(_){}
 }
 document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.matches('[data-mov-frame]'))movFrameLeft=t.scrollLeft;},true);
 

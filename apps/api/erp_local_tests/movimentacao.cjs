@@ -1165,6 +1165,9 @@ test('M-468: Saldo solto depois do Código — menu, tabela, Excel e repintura j
  // A 2ª página, com um filtro, uma tag clicada e o quadro abertos.
  await e.marcar('saldo','Zerado');d.querySelector('[data-mov-pagina="1"]').click();await settle();
  await e.clicar('f110','.ci');await e.abrir('zabs-01','Saída');await e.filtrar('saldo');
+ // M-1020: a rolagem para o lado só volta com a tabela mais larga que a moldura (como no navegador; o jsdom não mede).
+ Object.defineProperty(w.HTMLElement.prototype,'scrollWidth',{configurable:true,get(){return this.matches?.('[data-mov-frame]')?2000:0;}});
+ Object.defineProperty(w.HTMLElement.prototype,'clientWidth',{configurable:true,get(){return this.matches?.('[data-mov-frame]')?1000:0;}});
  const frame=rola('[data-mov-frame]');frame.scrollLeft=70;frame.dispatchEvent(new w.Event('scroll'));rola('[data-mov-rola=layout]').scrollTop=9;
  const fica=()=>[d.querySelector('.mov-pager span').textContent,e.skus(),e.count(),e.cheios(),e.clicadas(),e.quadro().dataset.movQuadro,e.quadros().length,e.leituras().length,e.box('saldo').textContent,rola('[data-mov-frame]').scrollLeft,rola('[data-mov-rola=layout]').scrollTop,w.localStorage.getItem('erp.produtos2.movimentacao.colunas')];
  const antes=fica(),largura=d.querySelector('table.mov-grid').style.minWidth,caixas=d.querySelectorAll('[data-mov-coluna]:checked').length;
@@ -1778,6 +1781,70 @@ test('M-658: Consulta (aba Produtos só de consulta) — the same: the Descriç�
  const q=d.querySelector('[data-cons-q]');q.value='b009';q.dispatchEvent(new e.w.Event('input',{bubbles:true}));
  assert.equal(d.querySelector('[data-cons-row="b010.pi"]'),null);
  assert.equal(parseInt(d.querySelector('table.cons-grid').style.minWidth,10),larguraBase-240+desc);
+});
+
+// ─── M-1020 (17/12/2026): títulos sem atropelo e Descrição sem corte, para todo usuário ───
+// O jsdom não tem canvas: a régua de mentira mede cada letra com `px`, como o navegador com a letra que ele usa de verdade.
+// Sem o CSS da tela, o recuo do <th> é o 1px de cada lado do próprio jsdom: a palavra + 2 + 4.
+const m1020Regua=(w,px)=>{w.OffscreenCanvas=class{getContext(){return {font:'',measureText:t=>({width:t.length*px})};}};};
+const m1020Cols=d=>Object.fromEntries([...d.querySelectorAll('table.mov-grid col')].filter(c=>c.style.width).map(c=>[c.className,c.style.width]));
+const m1020Css=e=>{const st=e.d.createElement('style');st.textContent=['style.css','bling-layout.css','product-movement.css'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join('\n');e.d.head.append(st);return el=>e.w.getComputedStyle(el);};
+test('M-1020: Movimentação — every title carries its whole name (title); with the normal letter nothing changes; with a bigger letter the column takes the longest word + 4px and the table grows by the same',async()=>{
+ const normal=await setup();m1020Regua(normal.w,6);await normal.entrar();
+ const ths=[...normal.d.querySelectorAll('table.mov-grid thead th')];
+ assert.deepEqual(ths.map(th=>th.title),ths.map(th=>th.textContent),'a dica é o nome inteiro, em todos (o Total também)');
+ assert.ok(ths.some(th=>th.title==='Total'));
+ assert.deepEqual(m1020Cols(normal.d),{},'na letra normal, as larguras de fábrica');assert.equal(normal.d.querySelector('table.mov-grid').style.minWidth,'1514px');
+ // 9px por letra: "conferidos" 96, "Conferido" 87 e "Financeiro" 96 passam dos 80, "Entrada" e "Reserva" 69 dos 68; o resto
+ // (Condição 78, "categoria" 87, "enviados" 78…) cabe na de fábrica.
+ const maior=await setup();m1020Regua(maior.w,9);await maior.entrar();
+ const LARGAS={'mov-col-entrada':'69px','mov-col-reserva':'69px','mov-col-pedidos_conferidos':'96px','mov-col-conferido':'87px','mov-col-financeiro':'96px'};
+ assert.deepEqual(m1020Cols(maior.d),LARGAS);
+ assert.equal(maior.d.querySelector('table.mov-grid').style.minWidth,`${1514+1+1+16+7+16}px`);
+ // O redesenho (a busca) mede de novo e chega no mesmo.
+ const q=maior.d.querySelector('[data-mov-q]');q.value='a001';q.form.dispatchEvent(new maior.w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+ assert.deepEqual(m1020Cols(maior.d),LARGAS);assert.equal(maior.d.querySelector('table.mov-grid').style.minWidth,'1555px');
+});
+test('M-1020: the titles never spill into the next column (wrap, then break the word, then hide with "…"), with the theme or without; the Descrição stays whole with no "…" but hidden past its column; the phone does not enlarge the letter',async()=>{
+ for(const tema of [null,'azul']){
+  const e=await setup(),{d}=e;if(tema)d.documentElement.setAttribute('data-tema',tema);await e.entrar();const css=m1020Css(e);
+  for(const th of d.querySelectorAll('table.mov-grid thead th'))
+   assert.deepEqual([css(th).whiteSpace,css(th).overflow,css(th).textOverflow],['normal','hidden','ellipsis'],`${tema}: ${th.textContent}`);
+  const td=e.row('a001.ci').children[0];
+  assert.deepEqual([td.className,css(td).overflow,css(td).textOverflow,css(td).whiteSpace],['mov-desc desc-inteira','hidden','clip','nowrap'],`${tema}: a Descrição`);
+ }
+ const regra=fs.readFileSync(path.join(assets,'product-movement.css'),'utf8');
+ assert.match(regra,/:root \.mov-grid\.p2-grid\.p2-list>thead>tr>th\{white-space:normal;overflow:hidden;overflow-wrap:anywhere;text-overflow:ellipsis\}/);
+ assert.match(fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8'),/\nhtml\{-webkit-text-size-adjust:100%;text-size-adjust:100%\}/);
+});
+test('M-1020: the frame scroll comes back on a redraw only while the table is wider than the frame; it is forgotten when it fits and on entering the tab; the focus comes back without scrolling',async()=>{
+ const e=await setup(),{d,w}=e;await e.entrar();
+ let larga=true;const quadro=v=>({configurable:true,get(){return this.matches?.('[data-mov-frame]')?v():0;}});
+ Object.defineProperty(w.HTMLElement.prototype,'scrollWidth',quadro(()=>larga?2000:1000));Object.defineProperty(w.HTMLElement.prototype,'clientWidth',quadro(()=>1000));
+ const focos=[],foco=w.HTMLElement.prototype.focus;w.HTMLElement.prototype.focus=function(...a){focos.push([this.getAttribute('data-mov-q')!==null?'busca':this.tagName,...a]);return foco.apply(this,a);};
+ const frame=()=>d.querySelector('[data-mov-frame]'),rolar=px=>{frame().scrollLeft=px;frame().dispatchEvent(new w.Event('scroll'));};
+ const buscar=async v=>{const q=d.querySelector('[data-mov-q]');q.focus();q.value=v;q.form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle();};
+ rolar(300);const antes=frame();await buscar('a00');
+ assert.notEqual(frame(),antes,'redesenhou');assert.equal(frame().scrollLeft,300,'a tabela larga: a rolagem volta');
+ assert.equal(JSON.stringify(focos.filter(([q])=>q==='busca').at(-1)),'["busca",{"preventScroll":true}]','o foco volta sem rolar a moldura');
+ larga=false;await buscar('a001');assert.equal(frame().scrollLeft,0,'a tabela cabe: no começo');
+ larga=true;await buscar('a0');assert.equal(frame().scrollLeft,0,'esquecida: não volta quando a tabela alarga de novo');
+ rolar(250);await buscar('a');assert.equal(frame().scrollLeft,250);
+ d.querySelector('[data-products-view=products]').click();await settle();await e.entrar();
+ assert.equal(frame().scrollLeft,0,'ao entrar na aba, a Descrição à vista');
+});
+test('M-1020: Consulta (aba Produtos de quem não é admin) — the min-width goes by CSSOM, never style="" in the HTML (the CSP blocks it); titles with title; the column grows with the letter',async()=>{
+ const base=await comConsulta({}),{d,w}=base,tabela=()=>d.querySelector('table.cons-grid');
+ assert.doesNotMatch(w.eval('consCorpo(consFiltradas())'),/\sstyle=/,'o HTML da tabela sem style=""');
+ const larguraBase=parseInt(tabela().style.minWidth,10);assert.ok(larguraBase>240);
+ const ths=[...d.querySelectorAll('table.cons-grid thead th')];assert.deepEqual(ths.map(th=>th.title),ths.map(th=>th.textContent));
+ // A busca (consLista) redesenha e põe a largura de novo.
+ const q=d.querySelector('[data-cons-q]');q.value='fone';q.dispatchEvent(new w.Event('input',{bubbles:true}));
+ assert.equal(parseInt(tabela().style.minWidth,10),larguraBase);
+ // 14px por letra: "Condição" 118 passa dos 88; "Produto" 104 e "Código" 90 cabem nos 118 e 104.
+ const maior=await comConsulta({}),{d:d2,w:w2}=maior;
+ m1020Regua(w2,14);w2.eval('consLista()');
+ assert.deepEqual(m1020Cols(d2),{'mov-col-condicao':'118px'});assert.equal(parseInt(d2.querySelector('table.cons-grid').style.minWidth,10),larguraBase+30);
 });
 
 test('M-644/M-658: Movimentação search keeps model, maker and colour after shortening; width covers the unfiltered tab',async()=>{
