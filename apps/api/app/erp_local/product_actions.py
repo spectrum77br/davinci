@@ -61,11 +61,19 @@ def require_not_plus_simple(sku, kind):
 def _selected(erp, db, raw, limit=BATCH_LIMIT):
     if not isinstance(raw, list) or not 1 <= len(raw) <= limit:
         raise ERPError("product_batch", f"Selecione de 1 a {limit} produtos.")
-    rows, seen, codes = [], set(), set()
+    rows, seen, codes, gerais = [], set(), set(), {}
     for item in raw:
         if not isinstance(item, dict) or set(item) != {"sku", "version"}:
             raise ERPError("product_batch", "Informe produto e versão de cada item.")
         sku = erp.product(db, item["sku"])["sku"]
+        # M-1023: o geral de mala, eletro e z (z2845) tem a Situação da ficha e cada armazém
+        # (z2845.sp) a dele; juntos na mesma seleção, a alteração ficaria só nos armazéns.
+        achado = armazem.local(db, item["sku"]) if armazem.nova(db) else None
+        geral = bool(achado) and achado[1] == armazem.GERAL
+        if gerais.setdefault(sku, geral) != geral:
+            raise ERPError(
+                "product_batch", f"Selecione o {sku} e os armazéns dele em vezes separadas."
+            )
         if sku in seen:
             if len(armazem.foco(sku)) > 1 and item["sku"] not in codes:
                 # Outro armazém do mesmo produto (dg019.sp e dg019.ci): o produto é um só, e a

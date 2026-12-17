@@ -11996,7 +11996,7 @@ test('M-742: the 0 of an armazém the Simples has not opened is the button of th
  assert.equal(ponte.document.querySelector('[data-stock-abrir]'),null);assert.deepEqual(ponte.saldos('dg200'),['0','0','0','0','0','0','0']);
 });
 
-test('M-742: Transferir — the armazém the number has not opened is a destination that opens on the transfer; the mala outside its .cd cannot receive; nothing says to copy the product',async()=>{
+test('M-742: Transferir — the armazém the number has not opened is a destination that opens on the transfer; the mala opens the others too (M-1024); nothing says to copy the product',async()=>{
  const ctx=await m363Page({consulta:novoSemPonte(),routes:{
   '/api/erp-local/estoque/transferencias/conferir':()=>({body:{linhas:[{erros:[]}]}}),
   '/api/erp-local/estoque/transferencias':()=>({body:{estado:'ok',numero:7,observacao:'sp --> pi',linhas:[{origem:'dg054.sp',destino:'dg054.pi',saida_status:'ok',entrada_status:'ok'}],abertos:['dg054.pi']}}),
@@ -12010,8 +12010,8 @@ test('M-742: Transferir — the armazém the number has not opened is a destinat
  const [envio]=ctx.called('/api/erp-local/estoque/transferencias');
  assert.deepEqual(envio.body.linhas,[{origem:'dg054.sp',destino:'dg054.pi',quantidade:2,tag_destino:'.pi'}]);
  assert.equal(d.getElementById('notice').textContent,'Transferência lançada.');assert.ok(estados()>antes,'a lista é relida inteira');
- // A mala fica no .cd: os outros armazéns não podem receber.
- assert.deepEqual(opcoes('b025.12').map(([texto,off])=>[texto.replace(/^(\.\w+) \(.*? /,'$1 '),off]),[['.ci não pode receber)',true],['.dv não pode receber)',true],['.pi não pode receber)',true],['.ra não pode receber)',true],['.sp não pode receber)',true]]);
+ // M-1024 (17/12/2026): a mala abre os outros armazéns ao transferir; o .cd (a tag do geral) é ela mesma.
+ assert.deepEqual(opcoes('b025.12'),['.ci','.dv','.pi','.ra','.sp'].map(t=>[`${t} (b025.12${t} · saldo 0 · abre ao transferir)`,false]));
  assert.doesNotMatch(d.body.textContent,/copie o produto/);
 });
 

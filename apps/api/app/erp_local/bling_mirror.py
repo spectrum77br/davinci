@@ -1354,10 +1354,12 @@ def changes(erp, db, desde=""):
                 origin = erp.origin(db, product["sku"])
                 saldos = erp.balances(db, product, deposits, origin)
                 do = armazem.do_produto(db, product["sku"]) if dos_armazens else {}
-                if not do:
+                # M-1023: a mala, o eletro e o z com armazéns continuam com o geral (o z2845).
+                if not do or armazem.fica_no_geral(db, product["sku"]):
                     items.append(
                         {"sku": product["sku"], "balances": saldos, "bling": copied(product["sku"])}
                     )
+                if not do:
                     continue
                 for depot, info in do.items():
                     codigo = armazem.codigo_de(product["sku"], depot)

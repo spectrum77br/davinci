@@ -1394,6 +1394,12 @@ class LocalERP:
                 if not do:
                     products.append(armazem.sem_face(product) if nova else product)
                     continue
+                # M-1023 (17/12/2026): a mala, o eletro e o z com armazéns continuam com o geral (o
+                # código sem tag, z2845) antes dos armazéns (z2845.sp).
+                if armazem.fica_no_geral(db, product["sku"]) and (
+                    pedidos is None or product["sku"] in pedidos
+                ):
+                    products.append(armazem.sem_face(product))
                 for depot, info in do.items():
                     codigo = armazem.codigo_de(product["sku"], depot)
                     if pedidos is not None and codigo not in pedidos:

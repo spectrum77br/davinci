@@ -397,6 +397,20 @@ def with_tag(sku, tag, tags):
     return (code[: -len(own)] if own else code) + tag
 
 
+def _tag_da_linha(db, sku, tags):
+    """A tag do lote para o par da observação: a do fim do código; o código sem tag de quem mora
+    no geral (M-1023: z2845) está na tag do geral (.cd, ou a do campo), para sair "cd --> sp"."""
+    tag = tag_of(sku, tags)
+    if tag or not armazem.nova(db):
+        return tag
+    stored = sku_taken(db, sku)
+    return (
+        produto_novo.tag_do_geral(db, stored)
+        if stored and produto_novo.fica_no_geral(db, stored)
+        else ""
+    )
+
+
 def _tag_name(tag):
     return str(tag or "").strip().lower().lstrip(".")
 
@@ -458,7 +472,7 @@ def _check_line(erp, db, line, tags, taken):
         # M-741: o armazém em que o produto ainda não está é destino: a conferência aceita sem
         # abrir, o lançamento abre e recebe.
         try:
-            opens = produto_novo.a_abrir(db, wanted)
+            opens = produto_novo.a_abrir(db, wanted, transferir=True)
             target = (
                 armazem.codigo_de(*opens) if opens else _physical_product(db, wanted, "transfira")
             )
@@ -525,7 +539,7 @@ def _transfer(erp, db, key, p):
     out, shown = [], ""
     for line in lines:
         origin, target, units = line["origem"], line["destino"], line["quantidade"]
-        text = _pair_note(note, tag_of(origin, tags), tag_of(target, tags))
+        text = _pair_note(note, _tag_da_linha(db, origin, tags), _tag_da_linha(db, target, tags))
         if len(text) > MAX_NOTE:
             raise _refuse("observacao", f"A observação pode ter até {MAX_NOTE} letras.")
         shown = shown or text

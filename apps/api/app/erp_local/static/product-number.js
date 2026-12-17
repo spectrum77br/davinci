@@ -62,16 +62,30 @@ const numeroZeraSemArmazem=grupo=>!!grupo&&!grupo.kit&&grupo.codigos.some(c=>c.p
 const NUMERO_SALDO_ZERO=Object.freeze({estoque:0,reservado:0,disponivel:0});
 // M-742 (10/12/2026): o armazém que o produto Simples ainda não abriu. O Estoque abre o armazém na 1ª Entrada
 // (ou no Transferir) nele: aqui sai o código desse lançamento (dg200 + .ci = dg200.ci) ou '' quando não há o que
-// abrir — a tag já tem código, composto ou serviço, nenhum código ativo, a mala e o eletro (ficam sem armazém,
-// no .cd, como o código z da Devolução) ou o Estoque ainda na ponte do Bling. O armazém excluído conta como não
+// abrir — a tag já tem código, composto ou serviço, nenhum código ativo, a mala e o eletro (moram no geral, no
+// .cd, como o código z da Devolução) ou o Estoque ainda na ponte do Bling. O armazém excluído conta como não
 // aberto (o código excluído não entra no grupo). O servidor confere tudo de novo (erp_local/produto_novo.py).
+// M-1024 (17/12/2026): com `transferir`, a mala, o eletro e o z também abrem (o Transferir: z2845 → z2845.sp),
+// menos na tag do geral (numeroGeral: ela é o próprio código sem tag). A Entrada segue sem a opção.
 const numeroSemArmazem=p=>/^(mala|eletro)/i.test(numeroCategoria(p))||/^z\d{4,}$/i.test(numeroDoCodigo(p.sku));
-function numeroAbreArmazem(grupo,tag){
+function numeroAbreArmazem(grupo,tag,{transferir=false}={}){
  if(!grupo||grupo.kit||!tag||grupo.tags[tag]||typeof estoqueProprio!=='function'||!estoqueProprio())return '';
  const simples=grupo.codigos.filter(c=>c.produto.kind==='simple'&&!hasComposition(c.produto));
  if(!simples.length||simples.length!==grupo.codigos.length||!simples.some(c=>c.ativo))return '';
- if(simples.some(c=>c.misto||c.fim||numeroSemArmazem(c.produto)))return '';
+ if(simples.some(c=>c.misto||c.fim||(!transferir&&numeroSemArmazem(c.produto))))return '';
+ if(transferir&&tag===numeroGeral(grupo)?.tag)return '';
  return numeroEscrito(simples[0].sku)+tag;
+}
+// M-1023/M-1024 (17/12/2026): o geral da mala, do eletro e do z — o código sem tag escrita (z2845), que mora no
+// "geral" mesmo depois de abrir outro armazém pelo Transferir — e a tag em que a tela o mostra (c.tag: a do campo
+// Tag de envio, senão a .cd; a mesma do servidor, produto_novo.tag_do_geral). null quando o número não tem esse
+// código, ou quando outro código traz a tag escrita (z0218.dv ganha do z0218, M-463).
+function numeroGeral(grupo){
+ if(!grupo||grupo.kit)return null;
+ const c=grupo.codigos.find(c=>!c.escrita&&!c.misto&&!c.fim&&c.produto.kind==='simple'&&!hasComposition(c.produto)&&numeroSemArmazem(c.produto));
+ if(!c)return null;
+ const tag=c.tag||NUMERO_TAG_PADRAO,dono=grupo.tags[tag];
+ return dono&&dono!==c?null:{sku:c.sku,tag};
 }
 let numeroGuardado=null,numeroGuardadoDe=[];
 function produtosPorNumero(){

@@ -178,7 +178,18 @@ def sem_face(product) -> dict:
 # tabela; depois, o código sai de (número, armazém) na hora de ler. Só para LER listas: quem grava
 # e quem lê um produto só usa a tabela, com armazem.numero().
 _CODIGO = "replace(a.sku,'+',a.depot||'+')||a.depot"
-_SEM = "NOT EXISTS (SELECT 1 FROM produto_armazens a WHERE a.sku={t}.sku)"
+# O código sem tag também aparece quando mora no geral (M-1023, 17/12/2026): a mala, o eletro e o
+# código z (produto_novo.fica_no_geral) continuam no z2845 depois de abrir o z2845.sp.
+_NO_GERAL = (
+    "(EXISTS (SELECT 1 FROM own_product_categories pc JOIN own_categories oc"
+    " ON oc.id=pc.category_id WHERE pc.sku={t}.sku"
+    " AND (trim(oc.name) LIKE 'mala%' OR trim(oc.name) LIKE 'eletro%'))"
+    " OR (lower(substr({t}.sku,1,1))='z' AND length({t}.sku)>=5"
+    " AND substr({t}.sku,2) NOT GLOB '*[^0-9]*'))"
+)
+_SEM = "(NOT EXISTS (SELECT 1 FROM produto_armazens a WHERE a.sku={t}.sku) OR {no_geral})".replace(
+    "{no_geral}", _NO_GERAL
+)
 
 
 def _pecas_sql(depot):
@@ -297,22 +308,34 @@ def codigos_em_foco(sku) -> list[str]:
     return [codigo_de(sku, depot) for depot in foco(sku)] or [sku]
 
 
+def fica_no_geral(db, sku) -> bool:
+    """Mala, eletro e o código z: o código sem tag mora no "geral" (produto_novo.fica_no_geral)."""
+    from app.erp_local.produto_novo import fica_no_geral as no_geral
+
+    return no_geral(db, sku)
+
+
 def situacao(db, sku) -> str | None:
     """A Situação do produto que tem armazéns: a dos armazéns em foco ou, sem foco, a de todos —
     ativo se algum está ativo, senão inativo, senão excluído. None = o produto não tem armazém
-    (vale a da ficha)."""
+    (vale a da ficha) e, sem foco, o que mora no geral (M-1023: o z2845 é o geral, com a Situação
+    da ficha; a do z2845.sp é a do armazém)."""
     do = do_produto(db, sku)
     if not do:
         return None
-    vistas = [do[d]["status"] for d in foco(sku) if d in do] or [v["status"] for v in do.values()]
+    focados = [do[d]["status"] for d in foco(sku) if d in do]
+    if not focados and fica_no_geral(db, sku):
+        return None
+    vistas = focados or [v["status"] for v in do.values()]
     return next((s for s in SITUACOES if s in vistas), vistas[0])
 
 
 def exigir_foco(db, sku) -> None:
-    """A Situação de um produto com armazéns só muda dizendo de qual armazém (dg019.sp)."""
+    """A Situação de um produto com armazéns só muda dizendo de qual armazém (dg019.sp). O que
+    mora no geral (M-1023) muda a do código sem tag, a da ficha, sem dizer."""
     from app.erp_local.core import ERPError
 
-    if not foco(sku) and do_produto(db, sku):
+    if not foco(sku) and do_produto(db, sku) and not fica_no_geral(db, sku):
         raise ERPError(
             "produto_armazem", f"Diga de qual armazém: {sku} tem a Situação por armazém.", 409
         )
@@ -413,7 +436,12 @@ def local(db, codigo) -> tuple[str, str | None] | None:
     if not nova(db):
         return (exato[0], GERAL) if exato else None
     if exato:
-        return exato[0], (None if do_produto(db, exato[0]) else GERAL)
+        # M-1023: o código exato de quem mora no geral (mala, eletro, z) é o geral mesmo com
+        # armazéns (z2845 → geral; z2845.sp → .sp). Entre o geral e os armazéns, no pedido, quem
+        # escolhe é a reserva (M-1025).
+        if not do_produto(db, exato[0]) or fica_no_geral(db, exato[0]):
+            return exato[0], GERAL
+        return exato[0], None
     numero, tag = ler(codigo, armazens(db))
     if not tag:
         return None
