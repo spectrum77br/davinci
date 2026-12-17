@@ -93,7 +93,7 @@ def janela(monkeypatch):
 
     async def _previa(session, numero, *, pode, eu=None):
         chamadas.append(("previa", numero, pode))
-        return {"numero": numero, "pode_salvar": pode}
+        return {"numero": numero, "pode_salvar": pode, "total": 358.0}
 
     async def _salvar(session, numero, corpo, *, chave, user, retomar=None):
         chamadas.append(("salvar", numero, chave))
@@ -153,6 +153,14 @@ async def test_a_janela_abre_e_salva_so_o_pedido_da_equipe(
                 data=datetime(2025, 3, 1, tzinfo=UTC),
             ),
             _pedido("400103", loja_102, bling_id=_bid("400103", 2)),
+            # O mais novo é da equipe, mas o de 2025 é de outra: a janela misturaria as peças.
+            _pedido(
+                "400104",
+                loja_102,
+                bling_id=_bid("400104", 1),
+                data=datetime(2025, 3, 1, tzinfo=UTC),
+            ),
+            _pedido("400104", loja_101, bling_id=_bid("400104", 2)),
         ]
     )
     await db.commit()
@@ -172,6 +180,10 @@ async def test_a_janela_abre_e_salva_so_o_pedido_da_equipe(
         r = await _salvar(client, numero)
         assert r.status_code == 404
         assert r.json()["detail"]["code"] == "pedido_nao_encontrado"
+    assert (await client.get(_url("400104"))).status_code == 409
+    r = await _salvar(client, "400104")
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "numero_de_outra_equipe"
     assert janela == []  # nada chegou ao serviço
 
     # Sem equipe: todas as lojas.
@@ -236,11 +248,19 @@ async def test_a_cerca_da_lista_nao_corta_pela_tag_o_aguardando_devolucao(db, ma
     cerca = await pedidos_consulta.cerca(db, thatcher)
     assert cerca["sem_tag_nas_situacoes"] == [AGUARDANDO]
     assert cerca["tags"] is not None and cerca["equipes"] is not None
-    assert await pedidos_consulta.numeros_na_cerca(db, thatcher, numeros) == ["400301", "400304"]
+    # Só a coluna Devolução (a expedição) solta a tag; as rotas que mudam o pedido seguem com ela.
+    assert await pedidos_consulta.numeros_na_cerca(db, thatcher, numeros) == ["400304"]
+    assert await pedidos_consulta.numeros_na_cerca(db, thatcher, numeros, para_devolucao=True) == [
+        "400301",
+        "400304",
+    ]
 
     outro = await _pessoa(db, make_user, None)
     assert "sem_tag_nas_situacoes" not in await pedidos_consulta.cerca(db, outro)
     assert await pedidos_consulta.numeros_na_cerca(db, outro, numeros) == ["400304"]
+    assert await pedidos_consulta.numeros_na_cerca(db, outro, numeros, para_devolucao=True) == [
+        "400304"
+    ]
 
 
 def test_o_erp_aplica_a_situacao_sem_tag(monkeypatch):
@@ -290,3 +310,26 @@ async def test_as_listas_do_produto_que_veio_para_quem_faz_a_devolucao(
     assert (await client.get("/api/produtos-incluir/opcoes")).status_code == 403
     auth_as(await make_user(role=UserRole.ADMIN))
     assert (await client.get("/api/produtos-incluir/opcoes")).status_code == 200
+
+
+async def test_o_total_que_o_grupo_fecha_nao_vem_na_previa(
+    client, db, make_user, auth_as, lojas, janela, monkeypatch
+):
+    loja_101, _ = lojas
+    db.add(_pedido("400401", loja_101))
+    await db.commit()
+    thatcher = await _pessoa(db, make_user, EDITAR)
+    auth_as(thatcher)
+    assert (await client.get(_url("400401"))).json()["total"] == 358.0
+
+    from app.services import acesso_colunas
+
+    real = acesso_colunas.campos_cortados
+
+    def _fecha_total(user, tabela):
+        return frozenset({"total"}) if tabela == "pedidos" else real(user, tabela)
+
+    monkeypatch.setattr(acesso_colunas, "campos_cortados", _fecha_total)
+    r = await client.get(_url("400401"))
+    assert r.status_code == 200, r.text
+    assert r.json()["total"] is None

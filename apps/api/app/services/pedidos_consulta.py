@@ -446,9 +446,15 @@ def situacoes_sem_tag(user: User) -> list[str]:
     return [s for s in SITUACOES_DA_DEVOLUCAO if sit is None or s in sit]
 
 
-async def numeros_na_cerca(session: AsyncSession, user: User, numeros: list[str]) -> list[str]:
+async def numeros_na_cerca(
+    session: AsyncSession, user: User, numeros: list[str], *, para_devolucao: bool = False
+) -> list[str]:
     """Dentre os números de pedido do sistema, os que a pessoa vê (a mesma cerca, pelo espelho
-    do pedido no DaVinci). Administrador: todos."""
+    do pedido no DaVinci). Administrador: todos.
+
+    `para_devolucao` (17/12/2026): só a leitura da coluna Devolução da lista (a expedição) solta
+    a tag para o Aguardando Devolução da equipe (`situacoes_sem_tag`), como a lista. As rotas que
+    mudam o pedido (situação, produtos, Melhor Envio, Manutenção, Logística) seguem com a tag."""
     from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca, _tags_pedidos
 
     if user.role == UserRole.ADMIN:
@@ -458,7 +464,7 @@ async def numeros_na_cerca(session: AsyncSession, user: User, numeros: list[str]
     if tags is None and lojas is None:
         return numeros
     dentro = await _pedidos_na_cerca(session, numeros, tags, lojas=lojas)
-    livres = situacoes_sem_tag(user) if tags is not None else []
+    livres = situacoes_sem_tag(user) if tags is not None and para_devolucao else []
     fora = [n for n in numeros if n not in dentro]
     if livres and fora:
         dentro = set(dentro) | await _da_equipe_nas_situacoes(session, fora, livres, lojas)

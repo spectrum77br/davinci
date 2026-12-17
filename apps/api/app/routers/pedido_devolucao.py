@@ -28,8 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.erp import require_pedidos_ler
 from app.models import BlingOrder, User
+from app.services import acesso_colunas, erp_acesso, pedidos_consulta
 from app.services import devolucao_pecas as dp
-from app.services import erp_acesso, pedidos_consulta
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -68,7 +68,10 @@ def _sem_acesso() -> HTTPException:
 
 async def _da_equipe(session: AsyncSession, user: User, numero: str) -> None:
     """Fora do Pedidos inteiro: o pedido (o mais novo com o número, como `dp._pedido`) tem que ser
-    de loja da equipe da pessoa; senão 404, a mesma resposta do pedido que não existe."""
+    de loja da equipe da pessoa; senão 404, a mesma resposta do pedido que não existe. O número se
+    repete entre anos e a janela lê as peças e as linhas salvas pelo número (`dp._pecas_vendidas`,
+    `dp.linhas_do_pedido`): com outro pedido do mesmo número em loja de fora da equipe, 409 (a
+    janela misturaria as peças dele); essa devolução fica com o administrador."""
     if erp_acesso.liberado(user):
         return
     from app.routers.estoque import _lojas_da_equipe
@@ -76,16 +79,35 @@ async def _da_equipe(session: AsyncSession, user: User, numero: str) -> None:
     lojas = await _lojas_da_equipe(session, user)
     if lojas is None:
         return
-    linha = (
+    linhas = (
         await session.execute(
             select(BlingOrder.loja)
             .where(BlingOrder.numero == numero, BlingOrder.bling_id.is_not(None))
             .order_by(BlingOrder.data.desc().nullslast())
-            .limit(1)
         )
-    ).first()
-    if linha is not None and str(linha.loja or "") not in lojas:
+    ).all()
+    if not linhas:
+        return  # o serviço responde 404
+    if str(linhas[0].loja or "") not in lojas:
         raise _http(dp.PecaRecusada(404, "pedido_nao_encontrado"))
+    if any(str(r.loja or "") not in lojas for r in linhas[1:]):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "numero_de_outra_equipe",
+                "message": "Este número de pedido também é de um pedido de outra equipe. "
+                "Peça ao administrador para fazer esta devolução.",
+            },
+        )
+
+
+def _sem_o_cortado(user: User, previa: dict[str, Any]) -> dict[str, Any]:
+    """O Total que o grupo da pessoa fecha na Pedidos não vem na prévia (como na lista)."""
+    if erp_acesso.liberado(user):
+        return previa
+    if "total" in acesso_colunas.campos_cortados(user, pedidos_consulta.TABELA):
+        return {**previa, "total": None}
+    return previa
 
 
 @router.get("/{numero}/devolucao")
@@ -99,7 +121,7 @@ async def previa(
         raise _sem_acesso()
     await _da_equipe(session, user, numero)
     try:
-        return await dp.previa(
+        previa_ = await dp.previa(
             session,
             numero,
             pode=pedidos_consulta.faz_devolucao(user),
@@ -107,6 +129,7 @@ async def previa(
         )
     except dp.PecaRecusada as e:
         raise _http(e) from e
+    return _sem_o_cortado(user, previa_)
 
 
 @router.post("/{numero}/devolucao")
