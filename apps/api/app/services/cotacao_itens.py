@@ -12,7 +12,8 @@ tela.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
@@ -23,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CotacaoItem, User
 from app.models.financeiro_contas import FinanceiroAgente
-from app.services import compras_simulador
+from app.services import compras_simulador, cotacao_fotos
 
 NOME_DO_DEPARTAMENTO = {"celular": "Celular", "eletro": "Eletro", "mala": "Mala"}
 
@@ -34,7 +35,7 @@ def recusa(code: str, message: str, status: int = 422) -> HTTPException:
 
 async def contagem_de_arquivos(session: AsyncSession, ids: list[UUID]) -> dict[UUID, int]:
     """Quantos arquivos (fotos e PDFs) cada linha tem: o número da coluna Fotos (Parte C)."""
-    return {}
+    return await cotacao_fotos.contagem(session, ids)
 
 
 def _out(
@@ -140,6 +141,19 @@ def fator_gravado(fator: float) -> Decimal:
     return Decimal(str(fator)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
 
+@dataclass
+class FatorUsado:
+    """O que o "Usar fator" usou: a conta (a resposta) e os números do PDF (Parte C)."""
+
+    conta: dict[str, Any]
+    valores: dict[str, Decimal]
+    cambio: Decimal
+    cambio_do_produto: bool
+    data_cambio: date | None
+    valor_usd: Decimal
+    quantidade: int
+
+
 async def usar_fator(
     session: AsyncSession,
     row: CotacaoItem,
@@ -147,19 +161,39 @@ async def usar_fator(
     quantidade: int,
     valor_usd: Decimal | None,
     proprio: dict[str, Any] | None,
-) -> dict[str, Any]:
+) -> FatorUsado:
     """Refaz a conta pelo Simulador (com o que o produto mudou por cima) e grava na linha: o
     fator, o `simulador_proprio` (só o que difere do Simulador), o MOQ (a quantidade da conta) e
-    o Valor USD usado. O preço base (`valor_brl`) não muda. Sem commit; devolve a conta.
+    o Valor USD usado. O preço base (`valor_brl`) não muda. Sem commit.
     Erros: ValorInvalidoError / SemCambioError (de compras_simulador) e 422 sem_valor_usd."""
     usd = valor_usd if valor_usd is not None else row.valor_usd
     if usd is None or Decimal(usd) <= 0:
         raise recusa("sem_valor_usd", "Digite o Valor USD do produto para simular.")
+    usd = Decimal(usd)
     limpo = compras_simulador.proprio_limpo(proprio)
     sim = await compras_simulador.ler(session)
-    conta = compras_simulador.calculo(sim, Decimal(usd), Decimal(quantidade), limpo)
+    valores, cambio, do_produto = compras_simulador.valores_que_valem(sim, limpo)
+    conta = compras_simulador.calculo(sim, usd, Decimal(quantidade), limpo)
     row.fator = fator_gravado(conta["fator"])
     row.simulador_proprio = compras_simulador.so_o_que_difere(sim, limpo)
     row.moq = quantidade
-    row.valor_usd = Decimal(usd)
-    return conta
+    row.valor_usd = usd
+    return FatorUsado(
+        conta=conta,
+        valores=valores,
+        cambio=cambio,
+        cambio_do_produto=do_produto,
+        data_cambio=sim.data_cambio,
+        valor_usd=usd,
+        quantidade=quantidade,
+    )
+
+
+async def nome_do_fornecedor(session: AsyncSession, row: CotacaoItem) -> str | None:
+    if row.fornecedor_id is None:
+        return None
+    return (
+        await session.execute(
+            select(FinanceiroAgente.nome).where(FinanceiroAgente.id == row.fornecedor_id)
+        )
+    ).scalar_one_or_none()

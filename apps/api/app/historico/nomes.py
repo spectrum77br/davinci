@@ -1111,6 +1111,7 @@ TABELAS: dict[str, str] = {
     # M-987/M-988/M-989 (16/12/2026): o Simulador e a Cotação em lista, com as fotos.
     "compras_simulador": "Simulador de importação (Compras)",
     "cotacao_itens": "Produto da cotação (Compras)",
+    "cotacao_arquivos": "Foto da cotação (Compras)",
     "import_resumo": "Resumo de Compras",
     "company_fiscal": "Dados fiscais da empresa (NFS-e)",
     "nfse_tomador": "Tomador de NFS-e",

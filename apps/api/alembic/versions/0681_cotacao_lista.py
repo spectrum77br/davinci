@@ -1,10 +1,12 @@
-"""A Cotação de Compras em lista, com a matriz antiga copiada (M-988, Prévia 157, Parte B)
+"""A Cotação de Compras em lista, com a matriz copiada e as Fotos (M-988 e M-989, Prévia 157)
 
 16/12/2026. O dono: a Cotação vira uma LISTA igual em Celular, Eletro e Mala, cada linha um
 produto de um fornecedor (Produto, Descrição, MOQ, Valor USD, Fator, Valor R$ = preço base,
 Fotos, Fornecedor).
 
-ESTRUTURA (só aditiva): a tabela `cotacao_itens` (models/importacao.CotacaoItem). Nada é apagado:
+ESTRUTURA (só aditiva): as tabelas `cotacao_itens` (models/importacao.CotacaoItem, Parte B) e
+`cotacao_arquivos` (as Fotos de cada linha, guardadas no MEGA: CotacaoArquivo, Parte C, M-989;
+a pasta da linha fica em `cotacao_itens.pasta_mega`). Nada é apagado:
 as tabelas da matriz (cotacao_produtos, cotacao_fabricantes, cotacao_valores) ficam guardadas, e a
 Cotação antiga do Celular (colunas de import_products e import_cotacao_params) não é tocada.
 
@@ -23,8 +25,8 @@ Rodar de novo (depois de um downgrade) acha os fornecedores pelo nome e não os 
 ORDEM: depois da 0680 (o Simulador). O código novo lê a tabela; o de antes não a usa.
 `SET LOCAL lock_timeout`: cria uma tabela nova e insere poucas linhas em financeiro_agentes.
 
-DOWNGRADE: apaga `cotacao_itens` (a matriz antiga continua lá). Os fornecedores cadastrados aqui
-ficam (podem já estar em contas).
+DOWNGRADE: apaga `cotacao_arquivos` e `cotacao_itens` (a matriz antiga continua lá; os arquivos
+continuam no MEGA). Os fornecedores cadastrados aqui ficam (podem já estar em contas).
 
 Revision ID: 0681_cotacao_lista
 Revises: 0680_compras_simulador
@@ -49,6 +51,7 @@ depends_on: str | Sequence[str] | None = None
 # Constante de módulo: o teste troca pelo schema de teste.
 SCHEMA = "davinci"
 TABELA = "cotacao_itens"
+ARQUIVOS = "cotacao_arquivos"
 DONO = "harry potter"
 ORIGEM = "cotacao_m988"
 CATEGORIAS = ("eletro", "mala")
@@ -98,6 +101,7 @@ def _criar_tabela() -> None:
         sa.Column("criado_por", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("excluido_em", sa.DateTime(timezone=True), nullable=True),
         sa.Column("excluido_por", postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column("pasta_mega", sa.Text(), nullable=True),
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
         ),
@@ -138,6 +142,49 @@ def _criar_tabela() -> None:
         ["fornecedor_id"],
         unique=False,
         schema=SCHEMA,
+    )
+
+
+def _criar_arquivos() -> None:
+    op.create_table(
+        ARQUIVOS,
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            server_default=sa.text("gen_random_uuid()"),
+            nullable=False,
+        ),
+        sa.Column("item_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("nome", sa.Text(), nullable=False),
+        sa.Column("tipo", sa.String(10), nullable=False),
+        sa.Column("caminho", sa.Text(), nullable=False),
+        sa.Column("tamanho", sa.BigInteger(), nullable=True),
+        sa.Column("enviado_por", postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column(
+            "enviado_em",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint("tipo IN ('foto', 'pdf')", name=op.f("ck_cotacao_arquivos_tipo_valido")),
+        sa.ForeignKeyConstraint(
+            ["item_id"],
+            [f"{SCHEMA}.{TABELA}.id"],
+            name=op.f("fk_cotacao_arquivos_item_id_cotacao_itens"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["enviado_por"],
+            [f"{SCHEMA}.users.id"],
+            name=op.f("fk_cotacao_arquivos_enviado_por_users"),
+            ondelete="SET NULL",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_cotacao_arquivos")),
+        sa.UniqueConstraint("caminho", name=op.f("uq_cotacao_arquivos_caminho")),
+        schema=SCHEMA,
+    )
+    op.create_index(
+        op.f("ix_cotacao_arquivos_item_id"), ARQUIVOS, ["item_id"], unique=False, schema=SCHEMA
     )
 
 
@@ -253,9 +300,11 @@ def _copiar_a_matriz() -> None:
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
     _criar_tabela()
+    _criar_arquivos()
     _copiar_a_matriz()
 
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
+    op.drop_table(ARQUIVOS, schema=SCHEMA)
     op.drop_table(TABELA, schema=SCHEMA)

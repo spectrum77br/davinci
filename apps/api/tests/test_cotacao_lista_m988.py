@@ -58,6 +58,21 @@ async def bcb(monkeypatch):
     return chamadas
 
 
+@pytest.fixture(autouse=True)
+def sem_mega(monkeypatch):
+    """O "Usar fator" sobe o PDF para o MEGA (Parte C, M-989): aqui, um MEGA de mentira que
+    só guarda o que recebeu (os testes das Fotos estão em test_cotacao_fotos_m989)."""
+    enviados: list[str] = []
+
+    async def falso(method, path, *, data=None, files=None, **_kw):
+        assert path == "/upload"
+        enviados.extend(f"{data['dest']}/{nome}" for _campo, (nome, _fh, _ct) in files)
+        return {"uploaded": len(files)}
+
+    monkeypatch.setattr("app.services.cotacao_fotos.sidecar_request", falso)
+    return enviados
+
+
 @pytest_asyncio.fixture
 async def matriz_limpa(db):
     """A matriz antiga não está na limpeza do conftest: este teste começa e termina sem ela."""
@@ -282,7 +297,7 @@ async def test_migration_0681_copia_a_matriz_e_cadastra_os_fornecedores(
     ) == 5
 
 
-def test_moq_so_os_digitos():
+async def test_moq_so_os_digitos():
     mod = _carregar(ARQUIVO_0681, "m0681b")
     assert mod.moq_da_capacidade("2270") == 2270
     assert mod.moq_da_capacidade("1.336 pcs") == 1336
@@ -402,6 +417,8 @@ async def test_usar_fator_grava_o_fator_e_nao_mexe_no_preco_base(db, client, mak
     assert item["simulador_proprio"] == {"cambio": 5.7}
     row = await db.get(CotacaoItem, a.id, populate_existing=True)
     assert row.fator == Decimal("2.0347") and row.valor_brl == Decimal("240.00")
+    # O PDF da simulação foi para as Fotos da linha (Parte C).
+    assert corpo["pdf"]["ok"] and item["arquivos"] == 1
 
     # Sem o câmbio próprio: o do dia (PTAX 5,7691); o câmbio igual ao do dia também não fica.
     r = await client.post(

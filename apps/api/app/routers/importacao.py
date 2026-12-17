@@ -86,6 +86,7 @@ from app.db import get_session
 from app.deps.auth import get_current_user, require_permission
 from app.models import (
     ComprasSimulador,
+    CotacaoArquivo,
     CotacaoFabricante,
     CotacaoItem,
     CotacaoProduto,
@@ -105,10 +106,14 @@ from app.models import (
     UserStatus,
 )
 from app.schemas.importacao import (
+    CotacaoArquivoOut,
+    CotacaoArquivosOut,
+    CotacaoArquivoTiradoOut,
     CotacaoFabricanteOut,
     CotacaoItemCreate,
     CotacaoItemOut,
     CotacaoItemPatch,
+    CotacaoPdfOut,
     CotacaoUsarFatorIn,
     CotacaoUsarFatorOut,
     CotacaoFabricantePatch,
@@ -157,9 +162,11 @@ from app.schemas.importacao import (
     SimuladorPatch,
 )
 from app.deps.erp import require_erp_pedidos
+from app.routers.pricing_mega import _nome_invalido, _sidecar_http_error, entregar_arquivo
 from app.services import (
     centro_custo_acesso,
     compras_simulador,
+    cotacao_fotos,
     cotacao_itens,
     disponivel_erp,
     importacao_estoque,
@@ -169,6 +176,7 @@ from app.services import (
     importacao_pagamento,
 )
 from app.services.importacao_naming import generate_product_name, parse_kit_variation
+from app.services.mega_fotos import MegaError
 from app.services.pricing.audit import build_match_indexes, match_one_sku_to_keys
 from app.services.pricing.estoque_linha import (
     IndiceEstoque,
@@ -2813,14 +2821,16 @@ async def usar_fator_da_cotacao(
     item_id: UUID,
     body: CotacaoUsarFatorIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(require_permission("importacao", "edit"))],
+    user: Annotated[User, Depends(require_permission("importacao", "edit"))],
 ) -> CotacaoUsarFatorOut:
     """Refaz a conta pelo Simulador (POST /simulador/calcular) com o que o produto mudou por cima
-    e grava o fator, o simulador_proprio, o MOQ e o Valor USD usados. O preço base não muda."""
+    e grava o fator, o simulador_proprio, o MOQ e o Valor USD usados. O preço base não muda.
+    M-989: o PDF da simulação sobe para as Fotos da linha; MEGA fora = o fator fica e `pdf.aviso`
+    diz que o PDF não subiu."""
     row = await cotacao_itens.da_lista(session, item_id)
     await compras_simulador.atualizar_cambio(session)
     try:
-        conta = await cotacao_itens.usar_fator(
+        usado = await cotacao_itens.usar_fator(
             session,
             row,
             quantidade=body.quantidade,
@@ -2831,12 +2841,143 @@ async def usar_fator_da_cotacao(
         raise _recusa_do_simulador(exc, "sem_cambio") from exc
     except compras_simulador.ValorInvalidoError as exc:
         raise _recusa_do_simulador(exc) from exc
+    await session.commit()  # o fator fica gravado mesmo que o MEGA falhe
+
+    # M-989: o PDF da simulação vai para as Fotos da linha (um PDF a mais a cada simulação).
+    dia = compras_simulador.hoje()
+    nome = cotacao_fotos.nome_do_pdf(usado.conta["fator"], usado.valor_usd, usado.quantidade, dia)
+    pdf = cotacao_fotos.pdf_da_simulacao(
+        row,
+        fornecedor_nome=await cotacao_itens.nome_do_fornecedor(session, row),
+        valores=usado.valores,
+        cambio=usado.cambio,
+        cambio_do_produto=usado.cambio_do_produto,
+        data_cambio=usado.data_cambio,
+        valor_usd=usado.valor_usd,
+        quantidade=usado.quantidade,
+        fator=usado.conta["fator"],
+        dia=dia,
+    )
+    arquivo, aviso = await cotacao_fotos.subir_pdf(session, row, nome, pdf, user)
     await session.commit()
     return CotacaoUsarFatorOut(
         item=CotacaoItemOut.model_validate(await cotacao_itens.uma(session, item_id)),
-        calculo=SimuladorCalculoOut.model_validate(conta),
+        calculo=SimuladorCalculoOut.model_validate(usado.conta),
+        pdf=CotacaoPdfOut(
+            ok=arquivo is not None, nome=arquivo.nome if arquivo else None, aviso=aviso
+        ),
     )
 
+
+
+# ── M-989 (Prévia 157, Parte C): as Fotos da linha da Cotação, no MEGA ──
+# services/cotacao_fotos. A cerca dos centros confere a categoria pelo {item_id} do endereço.
+
+
+async def _arquivo_da_linha(
+    session: AsyncSession, item_id: UUID, arq_id: UUID
+) -> tuple[CotacaoItem, CotacaoArquivo]:
+    """A linha (na lista) e o arquivo DELA; outro id → 404."""
+    row = await cotacao_itens.da_lista(session, item_id)
+    arquivo = await session.get(CotacaoArquivo, arq_id)
+    if arquivo is None or arquivo.item_id != row.id:
+        raise HTTPException(
+            404, detail={"code": "arquivo_nao_encontrado", "message": "Arquivo não encontrado."}
+        )
+    return row, arquivo
+
+
+async def _arquivos_out(session: AsyncSession, row: CotacaoItem, user: User) -> CotacaoArquivosOut:
+    return CotacaoArquivosOut(
+        pasta=cotacao_fotos.pasta_do_item(row),
+        arquivos=[
+            CotacaoArquivoOut.model_validate(a) for a in await cotacao_fotos.listar(session, row)
+        ],
+        pode_editar=_pode_editar_compras(user),
+    )
+
+
+@router.get("/cotacao-itens/{item_id}/arquivos", response_model=CotacaoArquivosOut)
+async def listar_arquivos_da_cotacao(
+    item_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("importacao", "view"))],
+) -> CotacaoArquivosOut:
+    """As fotos e os PDFs da linha (a lista sai do banco: abre sem esperar o MEGA)."""
+    row = await cotacao_itens.da_lista(session, item_id)
+    return await _arquivos_out(session, row, user)
+
+
+@router.post("/cotacao-itens/{item_id}/arquivos", response_model=CotacaoArquivosOut)
+async def enviar_arquivos_da_cotacao(
+    item_id: UUID,
+    files: Annotated[list[UploadFile], File(...)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> CotacaoArquivosOut:
+    """Sobe fotos e PDFs para a pasta da linha no MEGA (criada no 1º envio). Sem arquivo → 400
+    `no_files`; mais de 60 → 400 `too_many_files`; o que não é imagem nem PDF → 400
+    `tipo_nao_aceito` com a lista (o lote inteiro é recusado); MEGA fora → 502/503
+    `mega_sidecar` e nada é gravado. Responde a lista nova (como o GET)."""
+    row = await cotacao_itens.da_lista(session, item_id)
+    if not files:
+        raise HTTPException(400, detail={"code": "no_files"})
+    if len(files) > cotacao_fotos.ARQUIVOS_POR_ENVIO:
+        raise HTTPException(400, detail={"code": "too_many_files"})
+    recusados = [f.filename or "(sem nome)" for f in files if not cotacao_fotos.aceito(f.filename)]
+    if recusados:
+        raise HTTPException(400, detail={"code": "tipo_nao_aceito", "arquivos": recusados[:60]})
+    envios = [
+        cotacao_fotos.Envio(
+            nome=f.filename or "arquivo",
+            conteudo=f.file,
+            content_type=f.content_type or "application/octet-stream",
+            tamanho=f.size,
+        )
+        for f in files
+    ]
+    try:
+        await cotacao_fotos.guardar(session, row, envios, user)
+    except MegaError as exc:
+        raise _sidecar_http_error(exc) from exc
+    await session.commit()
+    return await _arquivos_out(session, row, user)
+
+
+@router.get("/cotacao-itens/{item_id}/arquivos/{arq_id}")
+async def abrir_arquivo_da_cotacao(
+    item_id: UUID,
+    arq_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "view"))],
+    baixar: bool = False,
+    miniatura: bool = False,
+    grande: bool = False,
+) -> Response:
+    """Os bytes de um arquivo da linha, com as regras das Fotos do produto
+    (routers/pricing_mega.entregar_arquivo): `miniatura` = JPEG de 320 px (a foto e a 1ª página
+    do PDF), com `grande` = 1600 px; `baixar` = download; o PDF inteiro sai como download."""
+    _row, arquivo = await _arquivo_da_linha(session, item_id, arq_id)
+    pasta, nome = arquivo.caminho.rsplit("/", 1)
+    if _nome_invalido(nome):
+        raise HTTPException(400, detail={"code": "nome_invalido"})
+    await session.close()  # o MEGA pode demorar: a conexão do banco volta antes
+    return await entregar_arquivo(pasta, nome, baixar=baixar, miniatura=miniatura, grande=grande)
+
+
+@router.delete("/cotacao-itens/{item_id}/arquivos/{arq_id}", response_model=CotacaoArquivoTiradoOut)
+async def tirar_arquivo_da_cotacao(
+    item_id: UUID,
+    arq_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "edit"))],
+) -> CotacaoArquivoTiradoOut:
+    """O ✕: tira da lista e manda o arquivo para a LIXEIRA do MEGA (recuperável). Se o MEGA
+    falhar, sai da lista do mesmo jeito e a resposta avisa (`mega: false`)."""
+    _row, arquivo = await _arquivo_da_linha(session, item_id, arq_id)
+    ok, aviso = await cotacao_fotos.tirar(session, arquivo)
+    await session.commit()
+    return CotacaoArquivoTiradoOut(ok=True, mega=ok, aviso=aviso)
 
 # ── Cotação ────────────────────────────────────────────────────────
 # Independente do resto do módulo — não puxa de import_products nem

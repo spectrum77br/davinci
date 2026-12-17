@@ -774,3 +774,29 @@ class CotacaoUsarFatorOut(BaseModel):
     calculo: SimuladorCalculoOut
     # O PDF da simulação nas Fotos (Parte C, M-989); None = não gerado.
     pdf: CotacaoPdfOut | None = None
+
+
+# ── M-989 (Prévia 157, Parte C): as Fotos da Cotação, no MEGA ──
+
+
+class CotacaoArquivoOut(BaseModel):
+    id: UUID
+    nome: str
+    tipo: Literal["foto", "pdf"]
+    tamanho: int | None = None
+    enviado_por_nome: str | None = None
+    enviado_em: datetime
+
+
+class CotacaoArquivosOut(BaseModel):
+    # Onde estão (ou vão ficar, no 1º envio) os arquivos da linha no MEGA.
+    pasta: str
+    arquivos: list[CotacaoArquivoOut]
+    pode_editar: bool
+
+
+class CotacaoArquivoTiradoOut(BaseModel):
+    ok: bool
+    # False = saiu da lista, mas o MEGA não levou o arquivo para a lixeira (ver `aviso`).
+    mega: bool
+    aviso: str | None = None

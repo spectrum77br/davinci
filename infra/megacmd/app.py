@@ -1069,3 +1069,42 @@ def lixeira(body: LixeiraIn, _: None = Depends(check_token)) -> dict:
         raise HTTPException(502, out[-400:] or "não moveu para a lixeira")
     return {"ok": True, "lixeira": destino}
 
+
+
+# ── lixeira de UM arquivo: o ✕ das Fotos da Cotação de Compras ──
+#
+# M-989 (Prévia 157, 16/12/2026): "o ✕ tira da lista e do MEGA". Como a
+# /lixeira de pasta: vai para a LIXEIRA do MEGA (//bin, recuperável pelo
+# site), nunca `mega-rm`. Só arquivo (a linha do `mega-ls -l` que não é
+# pasta), no mínimo no 3º nível (/raiz/pasta/arquivo), sem curinga nem "..".
+# O nome ganha o carimbo ANTES da extensão: "foto (excluído no DaVinci
+# 16-12-2026 21h00m00s UTC).jpg".
+_LS_ARQUIVO_RE = re.compile(r"^-\S*\s+\S+\s+\S+\s+\S+\s+\S+\s")
+
+
+@app.post("/lixeira_arquivo")
+def lixeira_arquivo(body: LixeiraIn, _: None = Depends(check_token)) -> dict:
+    path = "/" + body.path.strip().strip("/")
+    partes = [p for p in path.split("/") if p]
+    if (
+        len(partes) < 3
+        or any(c in path for c in "*?")
+        or any(p.strip() in (".", "..") for p in partes)
+        or any(ord(c) < 32 for c in path)
+    ):
+        raise HTTPException(400, "caminho inválido")
+    pai, nome = path.rsplit("/", 1)
+    rc, out = run(["mega-ls", "-l", pai], timeout=60)
+    e_arquivo = rc == 0 and any(
+        (m := _LS_ARQUIVO_RE.match(ln)) and ln[m.end():].rstrip() == nome.rstrip()
+        for ln in out.splitlines()
+    )
+    if not e_arquivo:
+        raise HTTPException(404, "arquivo não encontrado")
+    carimbo = time.strftime("%d-%m-%Y %Hh%Mm%Ss", time.gmtime())
+    base, ext = os.path.splitext(nome.strip())
+    destino = f"//bin/{base} (excluído no DaVinci {carimbo} UTC){ext}"
+    rc, out = run(["mega-mv", path, destino], timeout=180)
+    if rc != 0:
+        raise HTTPException(502, out[-400:] or "não moveu para a lixeira")
+    return {"ok": True, "lixeira": destino}

@@ -487,6 +487,44 @@ class CotacaoItem(Base, TimestampMixin):
     excluido_por: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # M-989: a pasta da linha no MEGA (<raiz do departamento>/Cotação/<produto>), gravada no
+    # primeiro envio; os envios seguintes vão para ela mesmo que o nome do produto mude.
+    pasta_mega: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class CotacaoArquivo(Base):
+    """M-989 (Prévia 157, Parte C; 16/12/2026): as Fotos de uma linha da Cotação, guardadas no
+    MEGA (na pasta da linha). `tipo` = "foto" ou "pdf" (o PDF da simulação, que o "Usar fator"
+    gera, e PDF anexado). `caminho` = o arquivo no MEGA (a pasta + o nome), único: o nome que
+    repete na pasta ganha " (2)". O ✕ apaga a linha daqui e manda o arquivo para a lixeira do
+    MEGA."""
+
+    __tablename__ = "cotacao_arquivos"
+    __table_args__ = (
+        CheckConstraint("tipo IN ('foto', 'pdf')", name="tipo_valido"),
+        UniqueConstraint("caminho", name="uq_cotacao_arquivos_caminho"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    item_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("cotacao_itens.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    nome: Mapped[str] = mapped_column(Text, nullable=False)
+    tipo: Mapped[str] = mapped_column(String(10), nullable=False)
+    caminho: Mapped[str] = mapped_column(Text, nullable=False)
+    tamanho: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    enviado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    enviado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
 
 
 # ── Kit (aba Kit — matriz produto × variação) ────────────────────────
