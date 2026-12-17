@@ -6,7 +6,8 @@
 - a linha nova nasce sem status (o pedido segue candidato).
 - o painel do Faturamento NF só traz o recado com a troca ligada (BLING_API_BASE); desligada, a
   linha é a de antes, com as mesmas chaves.
-- a migração 0686 sobe e desce sem tocar nas linhas.
+- a migração 0688 (nasceu 0686; vem depois da 0687 da Manutenção, que já está na produção) sobe
+  e desce sem tocar nas linhas, e o alembic fica com uma cabeça só.
 Os testes do sweep e do botão (recusa e aceite do 83955, restrições, chave desligada e falha do
 recado) estão em test_nf_auto_enfileirar.py e test_nf_command.py.
 """
@@ -21,8 +22,10 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from httpx import AsyncClient
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,7 +43,8 @@ from app.models import (
 from app.models.base import Base
 from app.services import nf_auto_enfileirar
 
-ARQUIVO_0686 = Path(__file__).parents[1] / "alembic/versions/0686_nf_faturamento_recado.py"
+RAIZ_API = Path(__file__).parents[1]
+ARQUIVO_0688 = RAIZ_API / "alembic/versions/0688_nf_faturamento_recado.py"
 ANTES = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 
 
@@ -258,7 +262,7 @@ async def test_painel_com_a_troca_traz_o_recado(
     assert linhas["910010"]["status_faturamento"] == "pendente"
 
 
-# ─────────────────────────────────────────────── a migração 0686
+# ─────────────────────────────────────────────── a migração 0688
 
 
 def _carregar(arquivo: Path, nome: str):
@@ -277,15 +281,30 @@ async def _rodar(db, mod, passo: str) -> None:
     await db.commit()
 
 
-@pytest.mark.asyncio
-async def test_migration_0686_sobe_e_desce(db: AsyncSession):
-    """A 0686 cria as 2 colunas (iguais ao model), depois da 0682; a linha de antes fica NULL nas
-    duas; o downgrade tira só elas (a marca continua) e o upgrade as põe de volta."""
-    mod = _carregar(ARQUIVO_0686, "m0686")
+def test_migration_0688_vem_depois_da_0687_e_fica_uma_cabeca_so():
+    """A 0687 (Pedidos › Manutenção, M-1015) já está no banco da produção: a do recado vem depois
+    dela. Se ficasse em cima da 0682 (como nasceu, 0686), seriam duas cabeças e o publicar_frente
+    parava; e pendurar a 0687 nela faria o banco, já na 0687, dar a 0686 como feita sem as
+    colunas."""
+    mod = _carregar(ARQUIVO_0688, "m0688")
     assert (mod.revision, mod.down_revision) == (
-        "0686_nf_faturamento_recado",
-        "0682_lives_mega_produtos",
+        "0688_nf_faturamento_recado",
+        "0687_pedidos_manutencao",
     )
+    cfg = Config(str(RAIZ_API / "alembic.ini"))
+    cfg.set_main_option("script_location", str(RAIZ_API / "alembic"))
+    roteiro = ScriptDirectory.from_config(cfg)
+    assert len(roteiro.get_heads()) == 1, roteiro.get_heads()
+    caminho = [r.revision for r in roteiro.iterate_revisions(roteiro.get_current_head(), "base")]
+    assert caminho.index("0688_nf_faturamento_recado") < caminho.index("0687_pedidos_manutencao")
+    assert not (RAIZ_API / "alembic/versions/0686_nf_faturamento_recado.py").exists()
+
+
+@pytest.mark.asyncio
+async def test_migration_0688_sobe_e_desce(db: AsyncSession):
+    """A 0688 cria as 2 colunas (iguais ao model); a linha de antes fica NULL nas duas; o downgrade
+    tira só elas (a marca continua) e o upgrade as põe de volta."""
+    mod = _carregar(ARQUIVO_0688, "m0688")
     mod.SCHEMA = Base.metadata.schema
     await _linha(db, "920001", status_faturamento="sem_estoque", erro_faturamento="x")
     colunas = text(

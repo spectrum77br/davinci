@@ -180,7 +180,7 @@ class NfFaturamento(Base, TimestampMixin):
     erro_etiqueta: Mapped[str | None] = mapped_column(Text, nullable=True)
     status_impressao: Mapped[str | None] = mapped_column(Text, nullable=True)
     erro_impressao: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # M-1009 (Prévia 177, migração 0686): o último recado da nota escrito no pedido ("Sem estoque
+    # M-1009 (Prévia 177, migração 0688): o último recado da nota escrito no pedido ("Sem estoque
     # — saldo negativo: …", "restrição"), o mesmo das Observações do Bling, e quando. Gravado por
     # `nf_auto_enfileirar.gravar_recado` sem mexer no `updated_at` nem nos status.
     recado: Mapped[str | None] = mapped_column(Text, nullable=True)
