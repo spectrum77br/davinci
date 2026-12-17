@@ -531,6 +531,32 @@ def test_display_changes_respect_group_scope_before_search_filters_and_excel(erp
     assert lista(erp, {**both, "q": "Kit misto"})["total"] == 1
 
 
+def test_the_fake_order_emptied_by_davinci_shows_no_item(erp):
+    """17/12/2026, the fake order: DaVinci's bin took the sale's only product out. The mirror
+    records an empty list (`sem_produto`): the list and the resumo stop showing the store's item
+    and the SKU filter no longer finds the order. Without the mark (an older mirror, or an order
+    without items for another reason) the store's items stand as always."""
+    account(erp, "shopee", VORTAN, "vortan")
+    sale(erp, "shopee", VORTAN, "V1", "READY_TO_SHIP", [("dg090.pi", 1)])
+    row = {"store_number": "V1", "number": "310000", "situation": "83953", "items": []}
+    por_sku = {"listas_skus": {"produtos": ["dg090.pi"]}}
+    bling_mirror.apply_orders(erp, [{**row, "display_items": None, "sem_produto": False}])
+    with erp.connection() as db:
+        assert bling_mirror.display_items(db, "V1") is None
+        resumo = store_sales_resumo.resumo(db, "shopee", VORTAN, "V1")
+        assert [p["sku"] for p in resumo["produtos"]] == ["dg090.pi"]
+    assert [i["sku"] for i in lista(erp)["items"][0]["itens"]] == ["dg090.pi"]
+    assert lista(erp, por_sku)["total"] == 1
+
+    bling_mirror.apply_orders(erp, [{**row, "display_items": None, "sem_produto": True}])
+    with erp.connection() as db:
+        assert bling_mirror.display_items(db, "V1") == []
+        assert store_sales_resumo.resumo(db, "shopee", VORTAN, "V1")["produtos"] == []
+    (venda,) = lista(erp)["items"]
+    assert venda["itens"] == [] and venda["bling_number"] == "310000"
+    assert lista(erp, por_sku)["total"] == 0
+
+
 def test_archived_lines_belong_to_the_same_marketplace_and_bling_order(erp):
     from datetime import timedelta
 

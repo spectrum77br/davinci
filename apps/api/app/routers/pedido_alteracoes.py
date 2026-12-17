@@ -24,8 +24,13 @@ Arquivo da frente ALT (o esqueleto e o registro em app/main.py vieram da BASE). 
        do pedido.
   POST /api/pedidos-venda/{numero}/incluir-produto   {"sku"}
   POST /api/pedidos-venda/{numero}/tirar-produto     {"sku", "sku_recebe"}
-       sem `sku_recebe` = tirar o ÚNICO produto (o pedido fake fica sem produto): só com os
-       pedidos no ERP próprio (`pode_tirar_o_unico` no GET).
+       sem `sku_recebe` = tirar o ÚNICO produto (o pedido fake fica sem produto), quando o GET
+       diz `pode_tirar_o_unico`: desde 17/12/2026 sempre que a lixeira grava só no DaVinci (o de
+       fábrica); com a chave de reserva (o PUT na conta), só com os pedidos no ERP próprio.
+       O GET e o 201 trazem `sem_produto` (o pedido ficou sem produto da venda pela lixeira;
+       continua assim com os produtos que o Incluir puser depois), `total_sem_produto` (o total
+       do espelho que ficou: o frete) e `produtos_sem_produto` (os Produtos do espelho: os
+       incluídos por aqui, 0 sem nenhum; o Desconto da tela é o mesmo valor).
        as mesmas regras do trocar-produto (Idempotency-Key, 201/409/404/422). Até 11/12/2026
        eram só do administrador (403 `so_administrador`); hoje, de quem altera (ver abaixo).
        O 201 traz `aviso` (texto, senão null) quando o pedido mudou mas o total ou as parcelas
@@ -130,6 +135,9 @@ async def _resposta(session: AsyncSession, numero: str, alteracao, user_flags) -
         "pode_tirar_o_unico": saida["pode_tirar_o_unico"],
         "incluidos": saida["incluidos"],
         "estoque": saida["estoque"],
+        "sem_produto": saida["sem_produto"],
+        "total_sem_produto": saida["total_sem_produto"],
+        "produtos_sem_produto": saida["produtos_sem_produto"],
         # Incluir/Tirar: o PUT valeu, mas o total ou as parcelas mudaram (a nota fica segura).
         "aviso": svc.aviso_da_alteracao(alteracao),
     }
@@ -146,7 +154,7 @@ class IncluirProdutoIn(BaseModel):
 
 class TirarProdutoIn(BaseModel):
     sku: str = Field(..., max_length=200)
-    # Vazio = tirar o ÚNICO produto (o pedido fake, só com os pedidos no ERP próprio).
+    # Vazio = tirar o ÚNICO produto (o pedido fake, quando o GET diz `pode_tirar_o_unico`).
     sku_recebe: str = Field("", max_length=200)
 
 

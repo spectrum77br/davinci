@@ -341,6 +341,41 @@ def test_the_live_mirror_and_the_hourly_reading_keep_the_copy_current(base):
 # ---------------------------------------------------------------- the summary
 
 
+def test_a_fake_order_emptied_by_davinci_stays_empty_after_the_30_days(base):
+    """17/12/2026, the fake order: DaVinci's bin took the sale's only product out. Past the live
+    mirror's 30 days the sale lives in this copy: the hourly reading keeps the empty list
+    (`sem_produto`), so the list, the resumo and the SKU filter do not bring the store's item
+    back. Without the mark (an order with no item for another reason) the store's items stand."""
+    sale(
+        base,
+        "shopee",
+        VORTAN,
+        "2608VELHO",
+        "COMPLETED",
+        [("dg090.pi", 1)],
+        created="2026-08-12T14:00:00+00:00",
+    )
+    por_sku = {"listas_skus": {"produtos": ["dg090.pi"]}}
+    vazio = {"items": [], "display_items": None}
+    read(base, [raw("2608VELHO", "290111", **vazio, sem_produto=True)])
+    with base.connection() as db:
+        assert store_sales_resumo.resumo(db, "shopee", VORTAN, "2608VELHO")["produtos"] == []
+    venda = by_number(lista(base))["2608VELHO"]
+    assert (venda["itens"], venda["bling_number"]) == ([], "290111")
+    assert "2608VELHO" not in by_number(lista(base, por_sku))
+
+    read(
+        base,
+        [raw("2608VELHO", "290111", **vazio, sem_produto=False)],
+        now=NOW + timedelta(hours=2),
+    )
+    with base.connection() as db:
+        resumo = store_sales_resumo.resumo(db, "shopee", VORTAN, "2608VELHO")
+    assert [p["sku"] for p in resumo["produtos"]] == ["dg090.pi"]
+    assert [i["sku"] for i in by_number(lista(base))["2608VELHO"]["itens"]] == ["dg090.pi"]
+    assert "2608VELHO" in by_number(lista(base, por_sku))
+
+
 def test_resumo_of_an_old_order_and_of_a_sale_read_long_ago(base):
     stores(base)
     sale(

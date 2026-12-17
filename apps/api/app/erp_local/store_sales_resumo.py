@@ -78,7 +78,7 @@ def _products(db, number, bling_number, original, historical):
     display = store_sales.display_items(
         bling_mirror.display_items(db, number), historical, bling_number
     )
-    if not display:
+    if display is None:
         return [_product(db, i["sku"], i["name"], i["quantity"], i["total"]) for i in original]
 
     # Reuse a sale price only when the SKU has a single known price and all its units match.

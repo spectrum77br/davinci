@@ -1045,7 +1045,7 @@ def _direct_row(src, recipients, channel, store, sale, before):
 def _finish_display(row, src, lines, display, sale=None):
     """Keep the commercial representation for groups outside the corrected items' stock tags."""
     original = _finish(row, src, lines, sale)
-    if not display:
+    if display is None:
         return original
     recorded = [{**item, "quantity": _decimal(item["quantity"])} for item in display]
     shown = _finish(dict(original), src, recorded, sale)

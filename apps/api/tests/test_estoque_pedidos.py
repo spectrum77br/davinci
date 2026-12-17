@@ -188,3 +188,29 @@ async def test_filtro_status_enviado_exclui_etiqueta(
     # 21 com data viraria VERDE).
     assert "910007" not in numeros
     assert all(p["status"] == "enviado" for p in data)
+
+
+@pytest.mark.asyncio
+async def test_pedido_sem_produto_aparece_com_zero_unidades(
+    client: AsyncClient, db: AsyncSession, admin_view: User,
+    auth_as: Callable[[User | None], None],
+):
+    """17/12/2026, o pedido fake: a lixeira deixou o pedido sem produto e o espelho guarda só a
+    linha do pedido, sem código. Na aba e no relatório de separação ele aparece com 0 unidades
+    (não 1: não há peça a separar) e não pede vídeo."""
+    from app.routers.estoque import _linhas_relatorio
+
+    db.add(BlingOrder(
+        bling_id=910010, numero="910010", item_codigo=None, item_quantidade=None,
+        item_index=0, situacao="83953", em_andamento_data=date(2026, 5, 28),
+    ))
+    await db.commit()
+    auth_as(admin_view)
+    r = await client.get(
+        "/api/estoque/pedidos?data_inicio=2026-05-28&data_fim=2026-05-28"
+    )
+    assert r.status_code == 200, r.text
+    (linha,) = [p for p in r.json()["data"] if p["pedido_bling"] == "910010"]
+    assert (linha["sku"], linha["quantidade"], linha["pede_video"]) == (None, 0, False)
+    (rel,) = await _linhas_relatorio(db, ["910010"], admin_view)
+    assert (rel["sku"], rel["quantidade"]) == ("", 0)

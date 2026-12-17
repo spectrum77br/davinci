@@ -285,6 +285,9 @@ TEXTOS: dict[str, str] = {
     "valores_mudaram": (
         "{acao}, mas {motivo}. A nota não sai sozinha: confira o pedido antes de emitir a nota."
     ),
+    # 17/12/2026, o pedido fake: a lixeira tirou o único produto (o total cai para o frete). No
+    # lugar do "confira o pedido": não há nota a emitir (a conta de origem ainda tem o produto).
+    "sem_produto": "Produto tirado: o pedido ficou sem produto{detalhe}. Não há nota a emitir.",
 }
 
 
@@ -547,11 +550,16 @@ async def consultar(
         and p is not None
         and (len(p.itens) >= 2 or await tem_tirar_pendente(session, numero))
     )
-    # O pedido fake (07/12/2026): no ERP próprio o único produto pode sair e o pedido fica sem
-    # produto. No sistema de pedidos de antes o pedido não fica sem item (levava o fake.fake).
+    # O pedido fake (07/12/2026): o único produto pode sair e o pedido fica sem produto, onde a
+    # lixeira grava (`tirar_o_unico_liberado`: no DaVinci desde 17/12/2026). No sistema de pedidos
+    # de antes o pedido não fica sem item (levava o fake.fake).
     pode_tirar_o_unico = (
         pode_incluir and p is not None and len(p.itens) == 1 and tirar_o_unico_liberado()
     )
+    alteracoes = await listar(session, numero)
+    # 17/12/2026: o pedido que a lixeira deixou sem produto da venda (o pedido fake). A tela não
+    # refaz a lista pela venda da loja e mostra os totais do espelho (`totais_sem_produto`).
+    sem = await totais_sem_produto(session, p, alteracoes)
     return {
         "numero": numero,
         "pode_alterar": pode_alterar,
@@ -563,7 +571,55 @@ async def consultar(
         # 11/12/2026: os códigos que o Incluir pôs pelo DaVinci (a lixeira deles não passa valor).
         "incluidos": await incluidos_no_pedido(session, p.bling_id) if pode_incluir and p else [],
         "estoque": estoque,
-        "alteracoes": [alteracao_out(a) for a in await listar(session, numero)],
+        "sem_produto": sem is not None,
+        "total_sem_produto": sem["total"] if sem else None,
+        "produtos_sem_produto": sem["produtos"] if sem else None,
+        "alteracoes": [alteracao_out(a) for a in alteracoes],
+    }
+
+
+async def totais_sem_produto(
+    session: AsyncSession, p: PedidoNoSistema | None, alteracoes: Sequence[PedidoAlteracao] = ()
+) -> dict[str, float | None] | None:
+    """17/12/2026, o pedido fake: o pedido que a lixeira deixou sem produto DA VENDA (a retirada
+    sem quem receba em `pedido_ajuste_local`, e no espelho só os itens que o DaVinci pôs, ou
+    nenhum). Devolve os totais do espelho — {"produtos", "desconto", "total"} —, os mesmos que o
+    Faturamento soma; None quando o pedido ainda tem produto da venda.
+
+    Sem item da venda no espelho, a lista e os totais da venda na loja não valem mais (o produto
+    voltou ao estoque): os Produtos são os incluídos por aqui (0,01 cada; nenhum = 0), o desconto
+    é o mesmo valor (o Incluir não muda o total) e o total é o que ficou (o frete). Também depois
+    de um Incluir no pedido vazio: a tela deixa de mostrar o total da venda na loja. A lixeira do
+    único pelo PUT na conta (os pedidos no ERP próprio) não guarda a retirada aqui: vale o espelho
+    sem item nenhum depois de um produto tirado."""
+    if p is None or p.bling_id is None:
+        return None
+    vazio_pela_conta = not p.itens and any(a.tipo == TIPO_PRODUTO_REMOVIDO for a in alteracoes)
+    if not vazio_pela_conta:
+        try:
+            async with session.begin_nested():
+                ajustes = await pedido_ajustes_locais.do_pedido(session, p.bling_id)
+                if pedido_ajustes_locais.esvaziou(ajustes) is None:
+                    return None
+                locais = await pedido_itens_locais.do_pedido(session, p.bling_id)
+        except Exception as e:  # noqa: BLE001 — a tabela ainda não existe (deploy antes da migration)
+            logger.info("pedido_alteracao_sem_produto_sem_leitura", err=type(e).__name__)
+            return None
+        daqui = {pedido_itens_locais.chave(x.item_codigo) for x in locais}
+        if any(_chave(i["sku"]) not in daqui for i in p.itens):
+            return None  # a venda ainda tem produto (a conta mudou depois)
+    produtos, total = (
+        await session.execute(
+            select(func.max(BlingOrder.totalprodutos), func.max(BlingOrder.total)).where(
+                BlingOrder.bling_id == int(p.bling_id)
+            )
+        )
+    ).one()
+    produtos = round(float(produtos), 2) if produtos is not None else 0.0
+    return {
+        "produtos": produtos,
+        "desconto": produtos,
+        "total": round(float(total), 2) if total is not None else None,
     }
 
 
@@ -1740,8 +1796,17 @@ def corpo_so_tira(
 
 
 def tirar_o_unico_liberado() -> bool:
-    """Tirar o ÚNICO produto do pedido (o pedido fake) só vale com os pedidos no ERP próprio."""
-    return bling_e_o_erp()
+    """Tirar o ÚNICO produto do pedido (o pedido fake): vale onde a lixeira grava e o pedido pode
+    ficar sem produto. Desde 11/12/2026 a lixeira grava só no DaVinci (`_incluir_pelo_bling()`
+    False, o de fábrica): o pedido fica sem produto aqui e a conta de origem só é lida. Com a
+    chave de reserva ligada (o PUT no pedido da conta), só com os pedidos no ERP próprio
+    (`bling_e_o_erp`): o sistema de pedidos de antes não guarda pedido sem item.
+
+    17/12/2026 (Eduardo: "quando fosse pedido fake, a gente deixava o codigo de dentro do pedido
+    sem nada ... ele sai e fica zerado no pedido porque e fake e volta para o estoque normal"):
+    antes dependia só do `bling_e_o_erp` (BLING_API_BASE), vazio em produção, e a lixeira do
+    último produto nunca aparecia."""
+    return not _incluir_pelo_bling() or bling_e_o_erp()
 
 
 def corpo_para_tirar_o_unico(
@@ -3130,7 +3195,13 @@ async def _tirar_pelo_davinci(
     """A lixeira do produto vendido sem escrever na conta de origem (já com as travas e os locks
     de `tirar_produto`): a retirada em `pedido_ajuste_local`, o espelho refeito do pedido lido
     (cada linha com a sua decisão da Margem) e a linha da alteração, num commit só. O valor do
-    que sai vai para o produto vendido que fica: o total da venda não muda."""
+    que sai vai para o produto vendido que fica: o total da venda não muda.
+
+    Sem `sku_recebe` (17/12/2026, o pedido fake): o ÚNICO produto do pedido COMO O DAVINCI O VÊ
+    (o pedido da conta com as mudanças já feitas aqui: 3 produtos na conta, 1 aqui) sai e
+    ninguém recebe o valor. O pedido fica sem produto, o total da venda cai para o frete
+    (`pedido_ajustes_locais.aplicar`), a reserva e a baixa do Estoque devolvem as peças pelo
+    espelho e a nota fica segura (`_concluir_retirada`)."""
     cliente = await _cliente_bling(session)
     if cliente is None:
         raise AlteracaoRecusada("indisponivel")
@@ -3142,11 +3213,16 @@ async def _tirar_pelo_davinci(
     if viva.get(pedido_itens_locais.MARCA):
         # O item que entrou por aqui e não é do Incluir (esse já saiu por `_tirar_o_incluido`).
         raise AlteracaoRecusada("brinde_da_oferta", _frase("brinde_da_oferta", sku))
-    recebe = _linha_viva(atual, sku_recebe)
-    if recebe is not None and recebe.get(pedido_itens_locais.MARCA):
-        raise AlteracaoRecusada("recebe_incluido", _frase("recebe_incluido", sku_recebe))
-    # As recusas e a conta são as de sempre (`corpo_para_tirar`); o corpo não vai a lugar nenhum.
-    _corpo, r = corpo_para_tirar(atual, sku=sku, sku_recebe=sku_recebe)
+    if sku_recebe:
+        recebe = _linha_viva(atual, sku_recebe)
+        if recebe is not None and recebe.get(pedido_itens_locais.MARCA):
+            raise AlteracaoRecusada("recebe_incluido", _frase("recebe_incluido", sku_recebe))
+        # As recusas e a conta são as de sempre (`corpo_para_tirar`); o corpo não vai a lugar
+        # nenhum.
+        _corpo, r = corpo_para_tirar(atual, sku=sku, sku_recebe=sku_recebe)
+    else:
+        # O único produto: outro produto no pedido = 422, como no caminho de antes.
+        _corpo, r = corpo_para_tirar_o_unico(atual, sku=sku)
     nome = await _nome_no_cadastro(session, r.codigo) or r.nome
     decisoes = await _decisoes_do_espelho(session, p)
     await pedido_ajustes_locais.tirar(
@@ -3319,8 +3395,14 @@ async def _concluir_retirada(
         )
     else:
         # O único produto saiu: a linha do pedido fica no espelho, sem item (o upsert do pedido
-        # sem itens), com a hora em que o pedido entrou. Nenhuma decisão a devolver.
+        # sem itens), com a hora em que o pedido entrou. Nenhuma decisão a devolver. A linha, sem
+        # código, nasce `Aprovado` na Margem (o upsert já o faz pela retirada guardada aqui; no
+        # caminho do PUT, só aqui): sem isso o robô a tomaria por "sem categoria" e seguraria o
+        # pedido na conta de origem.
         await _espelhar_do_pedido(session, p, depois, evento="tirar")
+        await pedido_ajustes_locais.fixar_pino_sem_produto(
+            session, int(p.bling_id), numero, usuario_id
+        )
     dados: dict[str, Any] = {
         "pedido": dict(pedido),
         "quantidade": r.quantidade,
@@ -3356,6 +3438,23 @@ async def _concluir_retirada(
     await _conferir_valores(
         session, alteracao, depois, antes, acao="Produto tirado", rotulo="Tirar", sku=r.codigo
     )
+    if not r.codigo_recebe:
+        # O pedido ficou sem produto (o pedido fake): a nota nunca sai, e o motivo que o faturador
+        # lê é este, por cima do "confira o pedido" do `_conferir_valores` (o total cai para o
+        # frete): a conta de origem ainda tem o produto, e a nota enfileirada à mão sairia com
+        # ele, que já voltou ao estoque.
+        motivo = valores_mudaram(depois, antes)
+        detalhe = f" ({motivo})" if motivo else ""
+        alteracao.dados = {
+            **(alteracao.dados or {}),
+            "aviso": TEXTOS["sem_produto"].format(detalhe=detalhe),
+        }
+        await _segurar_a_nota(
+            session,
+            numero,
+            f"Pedidos (Tirar {r.codigo}): o pedido ficou sem produto{detalhe}. Não há nota a "
+            "emitir: não enfileire a nota deste pedido.",
+        )
     if pendente is not None:
         await session.execute(
             delete(PedidoAlteracao)
@@ -3419,9 +3518,10 @@ async def tirar_produto(
         _repetida_pedido(existente, numero, pedido)
         return existente, False
     p, pendente = await _travas_tirar(session, numero, sku, sku_recebe)
-    # 11/12/2026: a lixeira do produto vendido grava só no DaVinci. Ficam no caminho de antes o
-    # único produto do pedido (o pedido fake) e o Tirar pendente de um PUT que ficou `incerto`.
-    if not unico and pendente is None and not _incluir_pelo_bling():
+    # 11/12/2026: a lixeira do produto vendido grava só no DaVinci. 17/12/2026: o único produto
+    # do pedido (o pedido fake) também — nunca um PUT na conta de origem, que recusa pedido sem
+    # item. Fica no caminho de antes só o Tirar pendente de um PUT que ficou `incerto`.
+    if pendente is None and not _incluir_pelo_bling():
         return await _tirar_pelo_davinci(
             session,
             p,

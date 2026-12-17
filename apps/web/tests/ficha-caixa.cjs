@@ -556,6 +556,23 @@ async function dosProdutos() {
     assert.ok(h.indexOf('data-ficha-caixa') < h.indexOf('CEL-01'), 'na primeira linha')
   }
 
+  // ─── o pedido fake (17/12/2026): a lixeira no único produto e o pedido que fica sem produto ───
+  const unico = { ...PODE, pode_tirar: false, produtos: [ficha().produtos[0]], totais: { ...ficha().totais, itens: 1, quantidades: 1, produtos: 1315.61, frete: 12, desconto: 0, total: 1327.61 } }
+  m = abrir(unico, async () => ({}))
+  h = await m.html()
+  assert.equal((h.match(/data-ficha-tirar/g) || []).length, 1, 'a lixeira no último produto')
+  m.s.abrir('tirar', ficha().produtos[0])
+  assert.match(texto(await m.html()), /Celular Inventado 128 GB \(CEL-01\) sai do pedido e o pedido fica sem produto: nada fica reservado nem sai do estoque por ele\. O total da venda deixa de ser 1\.327,61 e a nota não sai sozinha\. Cancelar Tirar/)
+  await m.s.gravar()
+  assert.deepEqual(m.chamadas.at(-1).body, { sku: 'CEL-01', sku_recebe: '' })
+  assert.deepEqual(m.emitidos, [['mudou']])
+  // A ficha relida (o servidor já manda o pedido sem produto e os totais do espelho).
+  const vazio = { ...unico, pode_tirar_o_unico: false, produtos: [], totais: { ...unico.totais, itens: 0, quantidades: 0, produtos: 0, desconto: 0, total: 12 } }
+  h = await abrir(vazio).html()
+  assert.ok(!h.includes('data-ficha-tirar') && !/data-ficha-produto[^s]/.test(h), 'sem produto e sem lixeira')
+  assert.match(texto(h), /Produto Qtd Valor total — Totais/)
+  for (const [r, v] of Object.entries({ 'Nº de itens': '0', 'Soma das quantidades': '0', 'Total dos itens': '0,00', 'Frete': '12,00', 'Desconto': '0,00', 'Total da venda': '12,00' })) assert.equal(valorDe(h, r), v, r)
+
   // ─── a busca vazia, sem achados e com erro ───
   let r = { itens: [], total: 0 }
   m = abrir(PODE, async () => { if (!r) throw new Error('x'); return r })

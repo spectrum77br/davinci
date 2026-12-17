@@ -424,7 +424,7 @@ function fake(opts={}){
     const item=(RESUMO['2000016301250687'].produtos||[]).find(x=>x.sku===body.sku);
     const valor=Number(item?.valor_total||0);
     return gravou({...REMOVIDO,sku_antes:body.sku,nome_antes:item?.nome||body.sku,valor,sku_recebe:body.sku_recebe,quantidade:1,
-     texto:`Produto tirado: ${item?.nome||body.sku} (${body.sku}) · Qtd 1 · ${valor.toFixed(2).replace('.',',')}; o valor passou para ${body.sku_recebe}`});
+     texto:`Produto tirado: ${item?.nome||body.sku} (${body.sku}) · Qtd 1 · ${valor.toFixed(2).replace('.',',')}; ${body.sku_recebe?`o valor passou para ${body.sku_recebe}`:'o pedido ficou sem produto'}`});
    }
   }
   return reply(404,{});

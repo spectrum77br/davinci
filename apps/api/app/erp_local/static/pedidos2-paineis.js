@@ -423,7 +423,7 @@ async function pvLerResumo(p){
  await Promise.all([resumo,detalhe,frete,alt,sit]);
 }
 // A resposta das ALTERAÇÕES (GET, ou a das rotas que gravam): a lista, quem pode o quê e o estoque.
-const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,aviso_nota:typeof d.aviso_nota==='string'&&d.aviso_nota.trim()?d.aviso_nota.trim():null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,pode_tirar_o_unico:d.pode_tirar_o_unico===true,incluidos:Array.isArray(d.incluidos)?d.incluidos.map(String):[],estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
+const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,aviso_nota:typeof d.aviso_nota==='string'&&d.aviso_nota.trim()?d.aviso_nota.trim():null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,pode_tirar_o_unico:d.pode_tirar_o_unico===true,sem_produto:d.sem_produto===true,total_sem_produto:pvNum(d.total_sem_produto),produtos_sem_produto:pvNum(d.produtos_sem_produto),incluidos:Array.isArray(d.incluidos)?d.incluidos.map(String):[],estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
 const pvCampo=(rotulo,valor)=>`<div class="pv-campo"><span class="pv-rotulo">${esc(rotulo)}</span><span class="pv-valor">${valor}</span></div>`;
 const pvTexto=t=>t===null||t===undefined||t===''?pvDash:esc(String(t));
 // Os produtos do cadastro (Produtos 2): nome e composição de cada código.
@@ -458,7 +458,9 @@ function pvJaNaLista(itens,alts){
  return ate;
 }
 function pvProdutos(p){
- const base=Array.isArray(p.resumo?.produtos)?p.resumo.produtos:pvItems(p.venda).map(i=>({sku:i.sku,nome:i.nome,quantidade:i.quantidade,valor_total:null,kit:!!i.kit,componentes:Array.isArray(i.componentes)?i.componentes:[]}));
+ // 17/12/2026, o pedido fake: sem produto da venda no espelho do DaVinci, a lista do Estoque volta à venda da loja;
+ // vale o espelho: da venda, nenhum produto — só os que o Incluir pôs depois (as alterações, por cima da lista vazia).
+ const base=p.alt?.sem_produto===true?[]:Array.isArray(p.resumo?.produtos)?p.resumo.produtos:pvItems(p.venda).map(i=>({sku:i.sku,nome:i.nome,quantidade:i.quantidade,valor_total:null,kit:!!i.kit,componentes:Array.isArray(i.componentes)?i.componentes:[]}));
  const itens=base.map(i=>({...i,componentes:Array.isArray(i.componentes)?i.componentes.filter(c=>c&&typeof c==='object'):[]}));
  const alts=(p.alt?.alteracoes||[]).slice().reverse();
  for(const a of alts.slice(pvJaNaLista(itens,alts))){
@@ -482,7 +484,11 @@ function pvProdutos(p){
 // TOTAIS: cada produto incluído soma o valor dele aos Produtos e ao Desconto; o total da venda não muda
 // (tirar só passa o valor de uma linha para outra). 14/12/2026: o incluído que depois saiu sem ninguém receber o
 // valor (tirado por aqui: `sku_recebe` vazio) deixa de somar; o que foi trocado segue somando com o código novo.
+// 17/12/2026, o pedido fake (`sem_produto`): a lixeira deixou o pedido sem produto da venda. Os totais são os do
+// espelho do DaVinci, o mesmo que o Faturamento soma: Produtos e Desconto = os incluídos por aqui depois (0 sem nenhum)
+// e o total que ficou (o frete). Também depois de um Incluir no pedido vazio: nunca mais os da venda na loja.
 function pvTotais(p){
+ if(p.alt?.sem_produto===true){const v=(p.alt.produtos_sem_produto??0).toFixed(2),t={...(p.resumo?.totais||{}),produtos:v,desconto:v};if(p.alt.total_sem_produto!==null)t.total=p.alt.total_sem_produto.toFixed(2);return t;}
  const t={...(p.resumo?.totais||{})},chave=s=>String(s??'').toLowerCase(),de=new Map();
  let extra=0;
  for(const a of (p.alt?.alteracoes||[]).slice().reverse()){
@@ -501,8 +507,10 @@ const pvPodeAlterar=p=>!!pvNumeroDe(p.venda)&&!pvCopia(p.venda)&&p.alt?.estado==
 const pvPodeIncluir=p=>pvPodeAlterar(p)&&p.alt.pode_incluir===true;
 // A lixeira só com o resumo da conta lido: a pergunta diz o valor da linha (sem ele, "—"), e a lista
 // que vem antes do resumo (a da tela) pode vir em outra ordem.
-// O pedido fake (07/12/2026): com os pedidos no ERP próprio (`pode_tirar_o_unico`) a lixeira vale também para o único
-// produto: ninguém recebe o valor e o pedido fica sem produto.
+// O pedido fake (07/12/2026): com `pode_tirar_o_unico` a lixeira vale também para o único produto: ninguém recebe o
+// valor e o pedido fica sem produto. 17/12/2026: a rota manda a chave sempre que a lixeira grava só no DaVinci (antes
+// só com os pedidos no ERP próprio, e a lixeira do último produto nunca aparecia); o único é o da lista de agora
+// (pvProdutos), com as alterações já feitas: o pedido de 3 produtos que ficou com 1 pelo DaVinci mostra a lixeira nele.
 const pvPodeTirar=(p,itens)=>pvPodeAlterar(p)&&p.resumoEstado==='ok'&&((p.alt.pode_tirar===true&&itens.length>=2)||(p.alt.pode_tirar_o_unico===true&&itens.length===1));
 // A linha da caixa aberta é achada pelo CÓDIGO guardado ao abrir (a lista muda quando o resumo chega).
 const pvIndiceDe=(itens,sku)=>sku===undefined||sku===null?-1:itens.findIndex(i=>pvMesmo(i.sku,sku));

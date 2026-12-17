@@ -1227,7 +1227,7 @@ async def itens_do_estoque(
             # O código com o armazém de onde o item sai (igual ao `sku` quando ele já traz).
             "sku_saida": pedido_armazem.codigo_de_saida(escolhas, o.bling_id, o.item_codigo),
             "produto": o.item_descricao,
-            "quantidade": o.item_quantidade or 1,
+            "quantidade": quantidade_da_linha(o),
             # Badge por situacao (não por em_andamento_data), via blocklist:
             #   - amarelo: 6 (Em aberto — previsão do dia) E SEM etiqueta
             #     no sistema. Se a etiqueta já chegou, o Bling está na
@@ -1271,7 +1271,7 @@ async def itens_do_estoque(
                 if o.numero in unidades_por_pedido
                 else 0
                 if eh_acessorio(o.item_codigo, o.item_descricao)
-                else o.item_quantidade or 1
+                else quantidade_da_linha(o)
             ),
             "video": video_por_pedido.get(o.numero) if o.numero else None,
             "etiqueta_em": (
@@ -1627,7 +1627,7 @@ async def _linhas_relatorio(
             "pedido_marketplace": o.numeroloja or "",
             "cliente": o.nome_destinatario or "",
             "sku": o.item_codigo or "",
-            "quantidade": o.item_quantidade or 1,
+            "quantidade": quantidade_da_linha(o),
             "produto": o.item_descricao or "",
         })
     return linhas
@@ -3404,7 +3404,7 @@ async def list_videos_pendentes(
             "sku": o.item_codigo or "",
             "sku_saida": saida[o.id] or "",
             "produto": o.item_descricao or "",
-            "quantidade": o.item_quantidade or 1,
+            "quantidade": quantidade_da_linha(o),
         })
         if numero not in cabecalho:
             try:
@@ -3529,8 +3529,17 @@ def eh_acessorio(sku: str | None, descricao: str | None = None) -> bool:
     return bool(re.match(_SKU_AVULSO, s)) and (descricao or "").strip().lower().startswith("fone")
 
 
+def quantidade_da_linha(o: Any) -> int:
+    """As unidades de uma linha do pedido (vazia = 1). A linha sem código é a do pedido sem item
+    (17/12/2026: o pedido fake que a lixeira deixou sem produto): 0, não há peça a separar."""
+    if not (o.item_codigo or "").strip():
+        return 0
+    return o.item_quantidade or 1
+
+
 def unidades_de_aparelho():
-    """SUM das unidades que contam para o vídeo (acessório = 0)."""
+    """SUM das unidades que contam para o vídeo (acessório = 0; a linha sem código, do pedido sem
+    item, também: `quantidade_da_linha`)."""
     sku = func.lower(func.trim(func.coalesce(BlingOrder.item_codigo, "")))
     acessorio = or_(
         sku.op("~")(_SKU_ACESSORIO),
@@ -3540,7 +3549,7 @@ def unidades_de_aparelho():
         ),
     )
     return func.sum(
-        case((acessorio, 0), else_=func.coalesce(BlingOrder.item_quantidade, 1))
+        case((sku == "", 0), (acessorio, 0), else_=func.coalesce(BlingOrder.item_quantidade, 1))
     )
 _VIDEOS_DIA_VAZIO: dict[str, Any] = {
     "necessarios": 0, "feitos": 0, "pendentes": [], "status": "nenhum",

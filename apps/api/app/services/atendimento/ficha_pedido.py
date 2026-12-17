@@ -514,8 +514,20 @@ async def _montar(
         session, numero, pode=pode, pode_incluir_tirar=pode, ler_estoque=False
     )
 
-    itens = await produtos_com_alteracoes(session, resumo.get("produtos") or [], alt["alteracoes"])
-    t = totais_com_alteracoes(resumo.get("totais") or {}, alt["alteracoes"])
+    if alt["sem_produto"]:
+        # 17/12/2026, o pedido fake: a lixeira deixou o pedido sem produto da venda. Sem item no
+        # espelho o ERP devolve a lista da venda na loja; vale o espelho: da venda, nenhum
+        # produto (só os que o Incluir pôs depois, pelas alterações) e os totais do espelho —
+        # Produtos e Desconto = os incluídos (0 sem nenhum) e o total que ficou (o frete), o
+        # mesmo da tela Pedidos (pvTotais) e do Faturamento.
+        itens = await produtos_com_alteracoes(session, [], alt["alteracoes"])
+        produtos = alt["produtos_sem_produto"] or 0.0
+        t = {"produtos": produtos, "desconto": produtos, "total": alt["total_sem_produto"]}
+    else:
+        itens = await produtos_com_alteracoes(
+            session, resumo.get("produtos") or [], alt["alteracoes"]
+        )
+        t = totais_com_alteracoes(resumo.get("totais") or {}, alt["alteracoes"])
     nomes = await nomes_por_chave(
         session, (_texto(x.get("actor")) for x in _correcoes(detalhe or {}))
     )

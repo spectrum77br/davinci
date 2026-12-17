@@ -1934,6 +1934,31 @@ def test_pedido_fake_trocado_por_fake_fake_solta_o_produto_de_verdade(erp, cena)
     assert reservas(erp, "a2")[-1] == (-1, "Reserva pedido 312901 saiu: a2 → item tirado do pedido")
 
 
+def test_pedido_fake_sem_produto_pelo_davinci_solta_a_reserva_em_6_e_21(erp, cena):
+    """17/12/2026: a lixeira do único produto grava só no DaVinci. O espelho fica com a linha do
+    pedido sem item (o código nulo) e a leitura traz `itens` nulo (o json_agg do FILTER sem
+    linha): a reserva sai inteira, em Em aberto e em Em digitação, e o Físico não mexe."""
+    dv = cena
+    dv.pedido(1095, "6", itens=(("a1", 2),), numero="900100")
+    dv.pedido(1096, "21", itens=(("a1", 1), ("a2", 1)), numero="900101")
+    rodar(erp, dv)
+    assert (reservado(erp, "a1"), reservado(erp, "a2")) == (3, 1)
+    for bid in (1095, 1096):
+        dv.itens(bid)
+        dv.pedidos[bid]["itens"] = None
+    assert rodar(erp, dv)["itens"] == 2
+    assert (reservado(erp, "a1"), reservado(erp, "a2")) == (0, 0)
+    assert pecas(erp, 1095) == {} and pecas(erp, 1096) == {}
+    saiu = "Reserva pedido 900101 saiu: a1, a2 → item tirado do pedido"
+    assert reservas(erp, "a2")[-1] == (-1, saiu)
+    assert (saldo(erp, "a1")[0], saldo(erp, "a2")[0]) == (5, 5)
+    # Nada a refazer na leitura seguinte; a saída do pedido sem produto não mexe em nada.
+    assert rodar(erp, dv)["itens"] == 0
+    dv.troca(1096, 21, 15)
+    rodar(erp, dv)
+    assert (reservado(erp, "a1"), reservado(erp, "a2")) == (0, 0)
+
+
 # --------------------------------------------------------------- soltar à mão (07/12/2026)
 
 

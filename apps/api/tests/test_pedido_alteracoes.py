@@ -465,6 +465,9 @@ async def test_troca_ok_grava_uma_linha_e_nao_muda_situacao_quantidade_valor(
         "pode_tirar_o_unico": False,
         "incluidos": [],
         "estoque": corpo["estoque"],
+        "sem_produto": False,
+        "total_sem_produto": None,
+        "produtos_sem_produto": None,
         "alteracoes": [a],
     }
     # O GET só lê o saldo (nada de pedido, produto ou PUT).
@@ -992,6 +995,9 @@ async def test_lista_mais_nova_primeiro_e_numero_sem_pedido(client, db, harry, m
         "pode_tirar_o_unico": False,
         "incluidos": [],
         "estoque": None,
+        "sem_produto": False,
+        "total_sem_produto": None,
+        "produtos_sem_produto": None,
         "alteracoes": [],
     }
 
