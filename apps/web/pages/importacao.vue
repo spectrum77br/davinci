@@ -191,9 +191,16 @@ const CATEGORIAS_DA_PESSOA = computed(() => {
   const meus = auth.user?.centros_departamentos
   return meus == null ? CATEGORIAS : CATEGORIAS.filter((c) => meus.includes(c.key))
 })
+// M-984 (correção da revisão, 16/12/2026): os centros da pessoa não abrem nenhuma aba (só Insumos, ou
+// um centro que saiu do cadastro: o /me manda `centros_departamentos` = []). Antes ela caía no Celular
+// (as sub-abas dele e as leituras ?categoria=celular em 403). Agora abre direto a aba Lote, como o
+// ?cat=lote (abaLote, abaixo), e nada de departamento é lido. null (todas) nunca entra aqui.
+const semDepartamento = computed(() => CATEGORIAS_DA_PESSOA.value.length === 0)
 function categoriaDeEntrada(pedida: unknown): Categoria {
   const minhas = CATEGORIAS_DA_PESSOA.value.map((c) => c.key)
   if (typeof pedida === 'string' && minhas.includes(pedida as Categoria)) return pedida as Categoria
+  // Sem departamento nenhum, o Celular fica só guardado: a aba Lote não fecha (não há outra aba para
+  // abrir) e nada é lido com ele.
   return minhas.includes('celular') ? 'celular' : (minhas[0] ?? 'celular')
 }
 const route = useRoute()
@@ -206,6 +213,8 @@ const categoria = ref<Categoria>(categoriaDeEntrada(route.query.cat))
 // dos departamentos (countByCategoria) aparecem mais nas abas; as leituras ficam: a
 // categoria-counts também cria as linhas novas (M-270).
 const abaLote = ref(route.query.cat === 'lote')
+// M-984 (correção): sem departamento nenhum, a aba Lote abre seja qual for o ?cat=.
+if (semDepartamento.value) abaLote.value = true
 // M-803: o Gerente da Compras. M-823 (Eduardo 12/12/2026): só o administrador vê (lib/gerentes.ts;
 // escrito aqui por extenso). Sem ?cat=, ele abre; com ?cat=gerente, também. Quem não é administrador
 // abre o departamento, mesmo com ?cat=gerente. A sub-aba (Tarefas | Resumo) no ?gerente= (a Compras

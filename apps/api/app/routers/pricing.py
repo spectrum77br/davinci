@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.auth import require_admin, require_permission, user_scope
+from app.deps.auth import centros_marcados, require_admin, require_permission, user_scope
 from app.deps.erp import require_erp_pedidos
 from app.deps.team_scope import (
     TeamScope,
@@ -316,6 +316,35 @@ def _folhas_da_cerca(
     """M-982: as folhas (tipos) das raízes dos centros de custo da pessoa: o filtro das linhas da
     Vendas sem `?department=` (linha sem segmento ou de outra raiz fica de fora)."""
     return [lid for lid, (rs, _pt) in leaves_by_id.items() if cerca.permite_departamento(rs)]
+
+
+async def _exigir_folha_da_cerca(session: AsyncSession, user: User, segment_id: UUID) -> None:
+    """M-982 (revisão, 16/12/2026): a linha que nasce, é importada ou muda de categoria só vai
+    para uma categoria de venda das raízes dos centros de custo da pessoa; fora, 403
+    centro_nao_permitido (a mesma régua do /grid). Sem cerca (administrador, NULL): nada muda."""
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    if cerca is None:
+        return
+    _, leaves_by_id, _ = await _segment_index(session)
+    if segment_id not in _folhas_da_cerca(leaves_by_id, cerca):
+        raise centro_custo_acesso.recusa()
+
+
+async def _linha_fora_da_cerca(session: AsyncSession, user: User, product_id: UUID) -> bool:
+    """M-982 (revisão): a linha `product_id` não existe para esta pessoa (é de outro centro de
+    custo, pela cerca do `user_scope`). As células (PricingOverride) não têm cerca própria: a
+    gravação numa célula que já existe confere a linha por aqui. Sem centros marcados: nunca
+    (nenhuma consulta a mais)."""
+    if not centros_marcados(user):
+        return False
+    achou = (
+        await session.execute(
+            select(PricingProduct.id).where(
+                PricingProduct.id == product_id, user_scope(PricingProduct, user)
+            )
+        )
+    ).scalar_one_or_none()
+    return achou is None
 
 
 async def _default_slot_segments(
@@ -1520,6 +1549,8 @@ async def create_product(
         data["segment_id"] = sid
     # M-153, etapa 1: a raiz de centro de custo novo e os filhos dela não vão para a linha.
     await centros_svc.recusar_fora_do_produto(session, data["segment_id"], linha=True)
+    # M-982: linha nova só num centro de custo da pessoa (de fora: 403).
+    await _exigir_folha_da_cerca(session, user, data["segment_id"])
     row = PricingProduct(user_id=user.id, **data)
     # O SKU já está num certificado que tem garantia (06/11/2026; pelo SKU
     # desde a M-69): o produto nasce com o prazo dele ("ele passa a mudar de
@@ -1670,6 +1701,9 @@ async def patch_product(
         # M-153, etapa 1: a raiz de centro de custo novo e os filhos dela não vão para a linha
         # (por qualquer caminho: segment_id explícito ou departamento + product_type).
         await centros_svc.recusar_fora_do_produto(session, data["segment_id"], linha=True)
+        # M-982: a linha (já da cerca: a de outro centro é 404 acima, pelo user_scope) também
+        # não muda para a categoria de outro centro de custo (403).
+        await _exigir_folha_da_cerca(session, user, data["segment_id"])
     # Garantia (meses) (06/11/2026) passa pelo certificado do produto: não é gravada direto na
     # linha (abaixo). A Validade também passava (M-529: recusada acima).
     pediu_meses = "garantia_meses" in data
@@ -1856,6 +1890,28 @@ async def import_products(
     if not body.items:
         return PricingProductImportResult(created=0, updated=0, skipped=0)
 
+    # M-982: quem tem cerca de centro de custo não importa por cima de linha de outro centro (o
+    # código que já está numa linha de fora ficaria duplicado ou mudaria de centro) nem para a
+    # categoria de outro centro (no laço): a importação inteira é recusada (403), sem gravar nada.
+    cerca = await centro_custo_acesso.da_pessoa(session, user)
+    folhas_dela: set[UUID] | None = None
+    if cerca is not None:
+        _, leaves_by_id, _ = await _segment_index(session)
+        folhas_dela = set(_folhas_da_cerca(leaves_by_id, cerca))
+        skus = sorted({item.sku for item in body.items if item.sku})
+        de_fora = (
+            await session.execute(
+                select(PricingProduct.id)
+                .where(
+                    PricingProduct.sku.in_(skus),
+                    PricingProduct.segment_id.not_in(list(folhas_dela)),
+                )
+                .limit(1)
+            )
+        ).first()
+        if de_fora is not None:
+            raise centro_custo_acesso.recusa()
+
     existing = (
         await session.execute(
             select(PricingProduct).where(user_scope(PricingProduct, user))
@@ -1888,6 +1944,8 @@ async def import_products(
         # M-153, etapa 1: nenhuma linha vai para a raiz de centro novo nem para um filho dela (a
         # importação inteira é recusada, sem gravar nada).
         await centros_svc.recusar_fora_do_produto(session, data["segment_id"], linha=True)
+        if folhas_dela is not None and data["segment_id"] not in folhas_dela:
+            raise centro_custo_acesso.recusa()  # M-982: categoria de outro centro de custo
         row = by_sku.get(item.sku)
         if row is None:
             session.add(PricingProduct(user_id=user.id, **data))
@@ -1920,10 +1978,22 @@ async def list_overrides(
         rid = root_id_by_slug.get(department)
         if rid is None:
             raise HTTPException(400, detail={"code": "invalid_department"})
+    # M-982: departamento de fora dos centros de custo da pessoa, 403; e só as células das linhas
+    # dos centros dela (a cerca das linhas é a do user_scope, a mesma do /grid).
+    cerca = await centro_custo_acesso.exigir_departamento(session, user, department or None)
+    if department:
         leaf_ids = [lid for lid, (rs, _pt) in leaves_by_id.items() if rs == department]
         stmt = stmt.join(
             PricingProduct, PricingProduct.id == PricingOverride.pricing_product_id
         ).where(PricingProduct.segment_id.in_(leaf_ids))
+    if cerca is not None:
+        stmt = stmt.where(
+            PricingOverride.pricing_product_id.in_(
+                select(PricingProduct.id)
+                .where(user_scope(PricingProduct, user))
+                .correlate(None)  # com ?department= a consulta de fora já tem pricing_products
+            )
+        )
     if not _e_admin(user):
         # Só as células das colunas da grade dela (cerca de equipe).
         contas = [a.id for a in await _contas_da_grade(session, user, rid)]
@@ -2026,6 +2096,10 @@ async def set_cell_status(
     ],
 ) -> PricingOverrideOut:
     cell_status = _coerce_cell_status(body.cell_status) or CellStatus.AUTO
+    # M-982: a célula de uma linha de outro centro de custo não existe para esta pessoa (também a
+    # que já tem linha gravada: a busca abaixo não confere a linha).
+    if await _linha_fora_da_cerca(session, user, body.pricing_product_id):
+        raise HTTPException(404, detail={"code": "override_target_not_found"})
 
     # Auto-create row when toggling cell status on a cell that has no override yet.
     row = (
@@ -2105,6 +2179,9 @@ async def set_cell_color(
             "code": "invalid_color",
             "allowed": sorted(_ALLOWED_CELL_COLORS),
         })
+    # M-982: como no cell-status — célula de linha de outro centro de custo, 404.
+    if await _linha_fora_da_cerca(session, user, body.pricing_product_id):
+        raise HTTPException(404, detail={"code": "override_target_not_found"})
 
     row = (
         await session.execute(
@@ -2164,6 +2241,9 @@ async def remove_override(
     pricing_product_id: Annotated[UUID, Query(...)],
     pricing_account_id: Annotated[UUID, Query(...)],
 ) -> None:
+    # M-982: a célula de uma linha de outro centro de custo não existe para esta pessoa.
+    if await _linha_fora_da_cerca(session, user, pricing_product_id):
+        raise HTTPException(404, detail={"code": "override_not_found"})
     res = await session.execute(
         delete(PricingOverride).where(
             and_(
@@ -2866,6 +2946,9 @@ async def get_stock_map(
     if department:
         if root_id_by_slug.get(department) is None:
             raise HTTPException(400, detail={"code": "invalid_department"})
+        # M-982: departamento de fora dos centros de custo da pessoa, 403 (como o /grid); sem
+        # ?department=, o user_scope acima já deixa só as linhas dos centros dela.
+        await centro_custo_acesso.exigir_departamento(session, user, department)
         leaf_ids = [lid for lid, (rs, _pt) in leaves_by_id.items() if rs == department]
         stmt = stmt.where(PricingProduct.segment_id.in_(leaf_ids))
     pricing_rows = (await session.execute(stmt)).scalars().all()
@@ -2935,6 +3018,9 @@ async def get_estoque_vendas(
     if department:
         if root_id_by_slug.get(department) is None:
             raise HTTPException(400, detail={"code": "invalid_department"})
+        # M-982: departamento de fora dos centros de custo da pessoa, 403 (como o /grid); sem
+        # ?department=, o user_scope acima já deixa só as linhas dos centros dela.
+        await centro_custo_acesso.exigir_departamento(session, user, department)
         leaf_ids = [lid for lid, (rs, _pt) in leaves_by_id.items() if rs == department]
         stmt = stmt.where(PricingProduct.segment_id.in_(leaf_ids))
     pricing_rows = (await session.execute(stmt)).scalars().all()
@@ -2995,6 +3081,9 @@ async def get_sales_map(
     if department:
         if root_id_by_slug.get(department) is None:
             raise HTTPException(400, detail={"code": "invalid_department"})
+        # M-982: departamento de fora dos centros de custo da pessoa, 403 (como o /grid); sem
+        # ?department=, o user_scope acima já deixa só as linhas dos centros dela.
+        await centro_custo_acesso.exigir_departamento(session, user, department)
         leaf_ids = [lid for lid, (rs, _pt) in leaves_by_id.items() if rs == department]
         pp_stmt = pp_stmt.where(PricingProduct.segment_id.in_(leaf_ids))
     pricing_rows = (await session.execute(pp_stmt)).scalars().all()
@@ -3070,6 +3159,8 @@ async def get_reposicao_config(
     from app.routers.importacao import prazos_da_categoria
 
     departamento = (department or "").strip().lower()
+    # M-982: os prazos da Compras de outro centro de custo, 403 (como o GET /api/importacao/config).
+    await centro_custo_acesso.exigir_departamento(session, user, departamento or None)
     prazos = await prazos_da_categoria(session, departamento)
     if prazos is None:
         return {
@@ -3136,6 +3227,8 @@ async def get_actual_prices(
         rid = root_id_by_slug.get(department)
         if rid is None:
             raise HTTPException(400, detail={"code": "invalid_department"})
+        # M-982: a linha já é da cerca (user_scope acima, 404); o departamento também (403).
+        await centro_custo_acesso.exigir_departamento(session, user, department)
     # As colunas da grade desta pessoa (cerca de equipe; catálogo só com a
     # base): conta de outra equipe não tem o preço vivo lido nem devolvido.
     accounts = await _contas_da_grade(session, user, rid)

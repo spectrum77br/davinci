@@ -51,6 +51,13 @@ definePageMeta({
       // Para onde vai quem não pode ver a aba pedida: a 1ª que ele vê.
       const outra = tem('tabela_precos') ? 'tabela' : tem('faturamento') ? 'faturamento' : 'conferencia'
       const tab = to.params.tab
+      // M-984 (correção da revisão, 16/12/2026): quem tem centros de custo que não abrem nenhum
+      // departamento (só Insumos, ou um centro que saiu do cadastro: o /me manda
+      // `centros_departamentos` = []) caía no Celular. Sem Vendas, Contas nem Ads, vai ao Faturamento,
+      // se o tem (o `tab` da página faz o mesmo; aqui o endereço acompanha); senão a página mostra a
+      // frase de vazio. null (todos os centros) não entra aqui.
+      const semDepartamento = u.centros_departamentos?.length === 0
+      if (semDepartamento && tab !== 'faturamento' && tab !== 'comissao' && tem('faturamento')) return ir('faturamento')
       if (tab === 'conferencia') return tem('marketing') ? undefined : ir(outra)
       // M-956 (15/12/2026): a Comissão é a outra subaba do Faturamento, com a mesma regra daqui (ela é só do
       // administrador: quem não é, e tem o Faturamento, vê o Faturamento — o `tab`, abaixo).
@@ -108,13 +115,19 @@ const verComissao = computed(() => podeFaturamento.value && auth.user?.role === 
 // via em Marketing › Conferência vê aqui, e quem vê a Tabela de Preços sem ela
 // não ganha a aba.
 const podeConferencia = useCan('marketing', 'view')
-const abasVisiveis = computed(() => TABS.filter((t) => (t.key === 'conferencia' ? podeConferencia.value : podePrecos.value)))
+// M-984 (correção da revisão, 16/12/2026): Vendas, Contas e Ads são do departamento. Quem tem centros de
+// custo que não abrem nenhum (só Insumos, ou um centro que saiu do cadastro: o /me manda
+// `centros_departamentos` = []) não tem nenhuma delas; null (todos os centros) não entra aqui.
+const abasVisiveis = computed(() => (auth.user?.centros_departamentos?.length === 0
+  ? []
+  : TABS.filter((t) => (t.key === 'conferencia' ? podeConferencia.value : podePrecos.value))))
 
 const route = useRoute()
 const router = useRouter()
 const { api } = useApi()
 
-const tab = computed<Tab>(() => {
+// null (M-984, correção): nenhuma aba — a pessoa sem departamento e sem o Faturamento (a frase de vazio).
+const tab = computed<Tab | null>(() => {
   const t = route.params.tab as string
   if (t === 'faturamento') return 'faturamento'
   // Quem não é administrador e abre o link da Comissão vê o Faturamento.
@@ -123,6 +136,11 @@ const tab = computed<Tab>(() => {
   if (t === 'tarefas' && verTarefas.value) return 'tarefas'
   if (t === 'resumo' && verResumo.value) return 'resumo'
   if (t === 'chamados' && verChamados.value) return 'chamados'
+  // M-984 (correção da revisão, 16/12/2026): sem departamento nenhum (o /me manda
+  // `centros_departamentos` = []), a pessoa caía no Celular: as contas e os Ads dele e a grade em 403.
+  // Agora o Faturamento, se ela o tem; senão nenhuma aba (null): nenhuma seção monta e nada com
+  // ?department= é lido. O middleware acima leva o endereço junto.
+  if (auth.user?.centros_departamentos?.length === 0) return podeFaturamento.value ? 'faturamento' : null
   // Aba que não existe (ou que a pessoa não vê): a 1ª que ela vê.
   return (abasVisiveis.value.find((x) => x.key === t)?.key ?? abasVisiveis.value[0]?.key ?? 'tabela') as Tab
 })
@@ -559,6 +577,9 @@ function comparePlatformLabels(a: string, b: string) {
 // M-984: quem não tem o Celular entre os centros abre o 1º departamento dela (a marrocos, a Mala).
 const department = computed<DeptKey>({
   get() {
+    // M-984 (correção da revisão, 16/12/2026): sem departamento nenhum na barra (os centros da pessoa não
+    // abrem nenhum), nenhum: '' e não o Celular — nem o ?dept= de fora abre um que ela não tem.
+    if (!DEPARTMENTS.value.length) return ''
     const q = route.query.dept
     const padrao = DEPARTMENTS.value.some((d) => d.value === 'celular') ? 'celular' : (DEPARTMENTS.value[0]?.value ?? 'celular')
     const v = typeof q === 'string' && q ? q : padrao
@@ -6530,6 +6551,9 @@ function carregarExtrasDaTabela() {
 watch(
   tab,
   async (t) => {
+    // M-984 (correção da revisão, 16/12/2026): sem departamento ('' — os centros da pessoa não abrem
+    // nenhum da barra), nem a grade (com os mapas) nem os Ads: sem ?department= eles leriam todos.
+    if (!department.value) return
     if (t === 'tabela') {
       carregarExtrasDaTabela()
       await loadGrid()
@@ -6630,6 +6654,12 @@ watch(department, async () => {
         </button>
       </template>
     </div>
+
+    <!-- M-984 (correção da revisão, 16/12/2026): sem departamento e sem o Faturamento (tab null), nenhuma
+         sub-aba (abasVisiveis vazia) nem seção embaixo; no lugar delas, esta frase. -->
+    <p v-if="tab === null" class="text-sm text-muted-foreground" data-vendas-sem-centro>
+      Nenhum centro de custo seu tem tabela na Vendas.
+    </p>
 
     <!-- ============================================ Sub-tabs -->
     <!-- São dos departamentos: somem enquanto o Faturamento, as Tarefas ou o

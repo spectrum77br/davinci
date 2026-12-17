@@ -170,6 +170,12 @@ async def ler(
 
 # A página da lista quando a tela não manda (a do ERP, erp_local/listings.PAGE e PAGE_MAX).
 PAGINA, PAGINA_MAX = 100, 500
+# Quantos o menu Vincular e o Filtrar mostram (erp_local/listings: o `limit=50` do
+# produtos_para_vincular e o CODES_SHOWN dos codigos).
+MOSTRADOS = 50
+# Quantos códigos vão de uma vez à leitura do centro de custo: a busca inteira do Vincular e do
+# Filtrar pode ter milhares, e cada código é um parâmetro da consulta (o Postgres aceita 32.767).
+LOTE_CODIGOS = 5000
 
 
 def _inteiro(params: list[tuple[str, str]], chave: str, padrao: int) -> int:
@@ -180,6 +186,39 @@ def _inteiro(params: list[tuple[str, str]], chave: str, padrao: int) -> int:
             except ValueError:
                 return padrao
     return padrao
+
+
+async def _permitidos(session: AsyncSession, centros: Any, codigos: list[str]) -> set[str]:
+    """`centro_custo_acesso.codigos_permitidos`, em lotes de LOTE_CODIGOS."""
+    from app.services import centro_custo_acesso as cca
+
+    meus: set[str] = set()
+    for i in range(0, len(codigos), LOTE_CODIGOS):
+        meus |= await cca.codigos_permitidos(session, centros, codigos[i : i + LOTE_CODIGOS])
+    return meus
+
+
+async def _com_centro(session: AsyncSession, codigos: list[str]) -> set[str]:
+    """Os códigos de `codigos` cujo produto tem centro de custo (o de outro centro, com certeza;
+    `centro_custo_acesso.centros_dos_codigos`), em lotes de LOTE_CODIGOS."""
+    from app.services import centro_custo_acesso as cca
+
+    out: set[str] = set()
+    for i in range(0, len(codigos), LOTE_CODIGOS):
+        lote = codigos[i : i + LOTE_CODIGOS]
+        centro = await cca.centros_dos_codigos(session, lote)
+        out |= {c for c in lote if centro.get(c.strip()) is not None}
+    return out
+
+
+def _total_cercado(total: int, recebidos: int, ficam: int) -> int:
+    """O `total` do menu Vincular e do Filtrar depois do corte por centro. A busca veio inteira
+    (`todos=1`; o total do ERP cabe no que veio): os que ficaram, nada de outro centro. Veio
+    cortada (o ERP de antes do `todos` ignora o parâmetro e manda só os 50): como antes, o total do
+    ERP menos os de fora desta página."""
+    if total <= recebidos:
+        return ficam
+    return max(ficam, total - (recebidos - ficam))
 
 
 async def ler_com_centro(
@@ -198,15 +237,25 @@ async def ler_com_centro(
       * produtos (o menu Vincular): só os produtos dos centros dela; a sugestão de fora some e, no
         `exato`, o produto de fora responde como não cadastrado.
       * codigos (o Filtrar): Código do produto, só os dos centros dela; Código do anúncio, sai o
-        que é com certeza de outro centro (o desconhecido fica, como a linha sem vínculo)."""
+        que é com certeza de outro centro (o desconhecido fica, como a linha sem vínculo).
+    Nos dois últimos o ERP corta a busca nos 50: aqui ela vem inteira (`todos=1`) e o corte nos
+    50 (no Filtrar, o `limite` que a tela mandou) e o total são feitos depois da cerca. Cortar
+    antes deixava o menu de quem é só da Mala vazio (os 50 primeiros de A a Z eram de outro
+    centro, e as malas que casam com a busca nunca chegavam) e o total contando os de outros
+    centros além dos 50 (achado da revisão da M-982). O `exato` é um produto só: vai como veio."""
     from app.services import centro_custo_acesso as cca
 
     todas = _inteiro(params, "todas", 0) == 1
     offset = max(0, _inteiro(params, "offset", 0))
     limite = max(1, min(PAGINA_MAX, _inteiro(params, "limit", PAGINA)))
+    exato = _inteiro(params, "exato", 0) == 1
+    # O Filtrar: quantos a tela pediu (o ERP aceita de 1 a 50; fora disso ele mesmo responde 422).
+    mostrar = max(1, min(MOSTRADOS, _inteiro(params, "limite", MOSTRADOS)))
     if nome == "lista":
         params = [(k, v) for k, v in params if k not in ("offset", "limit", "todas")]
         params = [*params, ("todas", "1")]
+    elif nome == "codigos" or (nome == "produtos" and not exato):
+        params = [*((k, v) for k, v in params if k != "todos"), ("todos", "1")]
     status, corpo = await ler(nome, params, cerca)
     if status != 200 or not isinstance(corpo, dict):
         return status, corpo
@@ -233,33 +282,33 @@ async def ler_com_centro(
     if nome == "produtos":
         itens = [i for i in corpo.get("itens") or [] if isinstance(i, dict)]
         sugestao = corpo.get("sugestao") if isinstance(corpo.get("sugestao"), dict) else None
-        todos = {str(i.get("sku") or "") for i in itens} | (
+        skus = {str(i.get("sku") or "") for i in itens} | (
             {str(sugestao.get("sku") or "")} if sugestao else set()
         )
-        meus = await cca.codigos_permitidos(session, centros, sorted(todos - {""}))
+        meus = await _permitidos(session, centros, sorted(skus - {""}))
         ficam = [i for i in itens if str(i.get("sku") or "") in meus]
-        corpo["itens"] = ficam
+        corpo["itens"] = ficam[:MOSTRADOS]
         if sugestao is not None and str(sugestao.get("sku") or "") not in meus:
             corpo["sugestao"] = None
         if "mostrando" in corpo:
-            corpo["mostrando"] = len(ficam)
+            corpo["mostrando"] = len(corpo["itens"])
         if isinstance(corpo.get("total"), int):
-            corpo["total"] = max(len(ficam), corpo["total"] - (len(itens) - len(ficam)))
-        if _inteiro(params, "exato", 0) == 1 and itens and not ficam:
+            corpo["total"] = _total_cercado(corpo["total"], len(itens), len(ficam))
+        if exato and itens and not ficam:
             corpo["motivo"] = "nao_cadastrado"
         return status, corpo
     if nome == "codigos":
         itens = [str(c) for c in corpo.get("itens") or [] if isinstance(c, str)]
         coluna = next((v for k, v in params if k == "coluna"), "")
-        meus = await cca.codigos_permitidos(session, centros, itens)
+        meus = await _permitidos(session, centros, itens)
         if coluna == "produto":
             ficam = [c for c in itens if c in meus]
         else:
-            conhecidos = await cca.centros_dos_codigos(session, [c for c in itens if c not in meus])
-            ficam = [c for c in itens if c in meus or conhecidos.get(c.strip()) is None]
-        corpo["itens"] = ficam
+            de_outro = await _com_centro(session, [c for c in itens if c not in meus])
+            ficam = [c for c in itens if c in meus or c not in de_outro]
+        corpo["itens"] = ficam[:mostrar]
         if isinstance(corpo.get("total"), int):
-            corpo["total"] = max(len(ficam), corpo["total"] - (len(itens) - len(ficam)))
+            corpo["total"] = _total_cercado(corpo["total"], len(itens), len(ficam))
         return status, corpo
     return status, corpo
 

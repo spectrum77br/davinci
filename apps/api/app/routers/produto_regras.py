@@ -1326,7 +1326,10 @@ async def lista(
         session,
         [svc.ItemLista(i.sku, i.linha, i.categoria) for i in corpo.produtos],
         _hoje(),
-        user_scope(PricingProduct, user),
+        # M-982: sem a cerca dos centros de custo nas linhas — a lista de Pedidos (que "não muda")
+        # lê daqui o Centro de custo e as condições dos produtos de todos os centros, e a linha
+        # só entra na conta da regra; quais produtos a pessoa vê, cerca o Estoque › Produtos.
+        user_scope(PricingProduct, user, centros_de_custo=False),
     )
     return {
         "produtos": produtos,

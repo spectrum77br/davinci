@@ -20,7 +20,8 @@ Marketing não tem dado por produto.
 
 Vê quem vê a aba Contas (`tabela_precos_contas` ver), só as contas que a aba
 mostra (a cerca de equipe da grade, `_contas_da_grade`; a coluna de catálogo
-não tem Ads próprio); grava quem edita Contas.
+não tem Ads próprio); grava quem edita Contas. M-982: quem tem centros de custo marcados só lê e
+grava o Ads dos departamentos dos centros dela (de fora: 403 centro_nao_permitido).
 
   GET /api/pricing/ads?department=celular
   PUT /api/pricing/ads/{account_id}                       {"ads_geral_ligada"?, "pode_gastar_pct"?,
@@ -91,6 +92,7 @@ from app.routers.pricing import (
     _resolve_root_segment_id,
 )
 from app.schemas.pricing import duas_casas
+from app.services import centro_custo_acesso
 from app.services.marketing.horarios_contas import chave_nome
 from app.services.pricing.anuncios import CANAL_CATALOGO
 from app.services.pricing.custo_total import caixas_ads, estado_ads, produtos_do_departamento
@@ -276,6 +278,9 @@ async def _conta_da_aba(
     raiz = await session.get(Segment, acc.segment_id)
     if acc.id not in visiveis or raiz is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail={"code": "account_not_found"})
+    # M-982: o Ads da conta (e dos produtos) de um departamento de fora dos centros de custo da
+    # pessoa, 403 — como o GET /ads.
+    await centro_custo_acesso.exigir_departamento(session, user, raiz.slug)
     return acc, raiz.slug
 
 
@@ -288,6 +293,9 @@ async def ver_ads(
     root_id = await _resolve_root_segment_id(session, department)
     if root_id is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail={"code": "invalid_department"})
+    # M-982 (revisão, 16/12/2026): o SKU e o nome dos produtos de outro centro de custo não saem
+    # daqui — departamento de fora dos centros da pessoa, 403 (como o /grid).
+    await centro_custo_acesso.exigir_departamento(session, user, department)
     contas = [
         c for c in await _contas_da_grade(session, user, root_id) if c.canal != CANAL_CATALOGO
     ]

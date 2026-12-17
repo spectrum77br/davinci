@@ -168,23 +168,34 @@ const esperar = async () => {
 }
 const TUDO = { view: true, edit: true, delete: true }
 
-async function montar({ admin = true, contas = TUDO, dept = 'celular', centros } = {}) {
+// M-984 (correção): `aba` = a sub-aba do endereço (/pricing/contas, /pricing/tabela…); `precos`,
+// `faturamento` e `marketing` = as permissões tabela_precos, faturamento e marketing (Ads) da pessoa.
+async function montar({ admin = true, contas = TUDO, dept = 'celular', centros, aba = 'contas', precos = true, faturamento = true, marketing = false } = {}) {
   const podeExcluir = admin || contas.delete === true
   const { api, banco, calls, falhaEm, rota } = dubleApi({ podeExcluir })
   const armazenado = new Map()
   const localStorage = { getItem: (k) => (armazenado.has(k) ? armazenado.get(k) : null), setItem: (k, v) => { armazenado.set(k, String(v)) }, removeItem: (k) => { armazenado.delete(k) } }
-  const user = { role: admin ? 'admin' : 'user', status: 'active', centros_departamentos: centros, permissions: { tabela_precos: { view: true }, tabela_precos_contas: contas, faturamento: { view: true } } }
+  const permissions = { tabela_precos_contas: contas }
+  if (precos) permissions.tabela_precos = { view: true }
+  if (faturamento) permissions.faturamento = { view: true }
+  if (marketing) permissions.marketing = { view: true }
+  const user = { role: admin ? 'admin' : 'user', status: 'active', centros_departamentos: centros, permissions }
   const auth = Vue.reactive({ user })
-  const route = Vue.reactive({ params: { tab: 'contas' }, query: dept ? { dept } : {}, path: '/pricing/contas', hash: '' })
+  const route = Vue.reactive({ params: { tab: aba }, query: dept ? { dept } : {}, path: `/pricing/${aba}`, hash: '' })
   const router = {
     push: async (r) => { Object.assign(route, { path: r.path, query: { ...(r.query ?? {}) }, params: { tab: r.path.split('/').pop() } }) },
     replace: async (r) => { Object.assign(route, { path: r.path ?? route.path, query: { ...(r.query ?? {}) } }) },
   }
   const ajuda = { fn: null }
   const toasts = []
+  // M-984 (correção): o definePageMeta guarda o meta da página (o middleware dela roda no teste) e o
+  // navigateTo devolve para onde iria.
+  const meta = { valor: null }
   const globals = {
     ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick, readonly: Vue.readonly,
-    onMounted: Vue.onMounted, onBeforeUnmount: Vue.onBeforeUnmount, definePageMeta: () => {}, navigateTo: () => {},
+    onMounted: Vue.onMounted, onBeforeUnmount: Vue.onBeforeUnmount,
+    definePageMeta: (m) => { meta.valor = m },
+    navigateTo: (destino, opcoes) => ({ navegou: destino, opcoes }),
     useAuthStore: () => auth,
     useCan: (recurso, acao) => Vue.computed(() => auth.user.role === 'admin' || auth.user.permissions?.[recurso]?.[acao] === true),
     useIsAdmin: () => Vue.computed(() => auth.user.role === 'admin'),
@@ -212,7 +223,10 @@ async function montar({ admin = true, contas = TUDO, dept = 'celular', centros }
   app.config.warnHandler = () => {}
   app.config.errorHandler = (e) => { throw e }
   const soSlot = { inheritAttrs: false, setup: (_p, { slots }) => () => Vue.h('div', slots.default?.()) }
-  for (const n of ['PageHeader', 'PrecosConferencia', 'PrecosResumo', 'PrecosTarefas', 'FaturamentoPainel']) app.component(n, soSlot)
+  for (const n of ['PageHeader', 'PrecosResumo', 'PrecosTarefas']) app.component(n, soSlot)
+  // M-984 (correção): o Faturamento e os Ads com uma marca, para saber se montaram.
+  app.component('FaturamentoPainel', { inheritAttrs: false, setup: () => () => Vue.h('div', { 'data-faturamento-painel': '' }) })
+  app.component('PrecosConferencia', { inheritAttrs: false, props: ['departamento', 'centros'], setup: (p) => () => Vue.h('div', { 'data-precos-conferencia': p.departamento }) })
   for (const [n, c] of Object.entries(PECA)) app.component(n, c)
   const info = console.info
   console.info = () => {} // o aviso de "experimental" do <Suspense>
@@ -254,6 +268,8 @@ async function montar({ admin = true, contas = TUDO, dept = 'celular', centros }
   return {
     el, $, $$, texto, clicar, digitar, janela, contador, barra, linhasTr, linhas, linhaDe, caixa, marcadas, lotes, resultado, departamento, menu,
     banco, calls, falhaEm, rota, ajuda, route, toasts, auth,
+    // O middleware principal da página (o último do definePageMeta), com a pessoa desta montagem.
+    middleware: (to) => meta.valor.middleware.filter((f) => typeof f === 'function').at(-1)(to),
     fechar: () => { app.unmount(); el.remove(); for (const j of document.querySelectorAll('[data-janela]')) j.remove() },
   }
 }
@@ -311,6 +327,94 @@ const pedidosDeDepartamento = (t) => t.calls.map(([, u]) => u).filter((u) => /de
     t.fechar()
   }
   console.log('PASS Vendas: centro sem departamento (Insumos) não abre botão')
+
+  // ── M-984 (correção da revisão, 16/12/2026): só Insumos (o /me manda centros_departamentos = []). Antes
+  // a tela caía no Celular: as sub-abas Vendas | Contas, as contas do Celular, o GET /api/pricing/ads?
+  // department=celular e a grade em 403. Agora nenhuma sub-aba do departamento monta e nada com
+  // ?department= é lido (só as leituras de entrada de hoje, sem departamento: Segmentos, contas, equipes).
+  const leituras = (t) => t.calls.map(([m, u]) => `${m} ${u}`)
+  const DO_DEPARTAMENTO = /department=|\/api\/pricing\/(grid|ads|conferencia|estoque-vendas|sales-map|reposicao-config|linhas|products)/
+  // Com o Faturamento: o middleware leva ao Faturamento, venha de onde vier (Vendas, Contas, Ads, Gerente;
+  // com ou sem ?dept=, que vai junto e não conta).
+  {
+    const t = await montar({ admin: false, centros: [], dept: 'celular' })
+    for (const [aba, query] of [['contas', { dept: 'celular' }], ['tabela', {}], ['conferencia', { dept: 'mala' }], ['tarefas', {}]]) {
+      const ida = t.middleware({ params: { tab: aba }, query })
+      assert.deepEqual(ida?.navegou, { path: '/pricing/faturamento', query }, aba)
+      assert.deepEqual(ida.opcoes, { replace: true }, aba)
+    }
+    // Já no Faturamento (ou na Comissão, que é dele): fica.
+    assert.equal(t.middleware({ params: { tab: 'faturamento' }, query: {} }), undefined)
+    assert.equal(t.middleware({ params: { tab: 'comissao' }, query: {} }), undefined)
+    t.fechar()
+  }
+  // Quem tem departamento (ou todos, null) não é desviado: como hoje.
+  for (const centros of [null, ['mala'], undefined]) {
+    const t = await montar({ admin: false, centros, dept: '' })
+    assert.equal(t.middleware({ params: { tab: 'contas' }, query: {} }), undefined, String(centros))
+    assert.equal(t.middleware({ params: { tab: 'tabela' }, query: { dept: 'celular' } }), undefined, String(centros))
+    t.fechar()
+  }
+  // A página: no /pricing/faturamento (o middleware) e também no /pricing/contas (o `tab` da página faz o
+  // mesmo), o Faturamento aceso e o painel dele; nenhuma sub-aba, nada de departamento lido.
+  for (const [aba, dept] of [['faturamento', 'celular'], ['faturamento', ''], ['contas', 'celular'], ['tabela', '']]) {
+    const caso = `/pricing/${aba}?dept=${dept}`
+    const t = await montar({ admin: false, centros: [], aba, dept })
+    assert.deepEqual(botoesDeCima(t), ['Faturamento'], caso)
+    assert.deepEqual(acesoDeCima(t), ['Faturamento'], caso)
+    assert.ok(t.$('[data-faturamento-painel]'), `${caso}: o Faturamento abre`)
+    assert.equal(t.$('[data-vendas-sem-centro]'), null, caso)
+    assert.equal(t.$$('.abas-padrao').length, 1, `${caso}: sem a fileira das sub-abas`)
+    assert.equal(t.barra(), null, caso)
+    assert.equal(t.$('[data-precos-conferencia]'), null, caso)
+    assert.deepEqual(leituras(t).filter((u) => DO_DEPARTAMENTO.test(u)), [], caso)
+    assert.deepEqual(leituras(t), ['GET /api/segments', 'GET /api/pricing/accounts', 'GET /api/equipes'], caso)
+    t.fechar()
+  }
+  console.log('PASS Vendas: só Insumos com o Faturamento → abre o Faturamento, nada do Celular é lido')
+
+  // Sem o Faturamento: a frase de vazio no lugar das sub-abas e nenhuma seção embaixo, nas três sub-abas
+  // e com qualquer ?dept= (o de fora não abre o Celular). Quem só vê os Ads (`marketing`) também.
+  for (const [aba, dept, extra] of [
+    ['contas', 'celular', {}], ['contas', '', {}], ['tabela', 'mala', {}], ['tabela', '', {}],
+    ['conferencia', 'celular', { marketing: true }], ['conferencia', '', { marketing: true, precos: false }],
+  ]) {
+    const t = await montar({ admin: false, centros: [], aba, dept, faturamento: false, ...extra })
+    const caso = `/pricing/${aba}?dept=${dept} ${JSON.stringify(extra)}`
+    assert.equal(t.middleware({ params: { tab: aba }, query: dept ? { dept } : {} }), undefined, caso)
+    assert.deepEqual(botoesDeCima(t), [], caso)
+    assert.equal(t.texto(t.$('[data-vendas-sem-centro]')), 'Nenhum centro de custo seu tem tabela na Vendas.', caso)
+    // A fileira das sub-abas fica vazia (nenhum botão Vendas | Contas | Ads).
+    assert.deepEqual(t.$$('.abas-padrao').slice(1).flatMap((f) => [...f.querySelectorAll('button')].map(t.texto)), [], caso)
+    assert.equal(t.$$('section').length, 0, `${caso}: nenhuma seção (Contas, Vendas, Ads)`)
+    assert.equal(t.barra(), null, `${caso}: sem a barra das Contas`)
+    assert.deepEqual(t.linhas(), [], `${caso}: nenhuma conta`)
+    assert.equal(t.$('[data-precos-conferencia]'), null, `${caso}: sem os Ads`)
+    assert.equal(t.$('[data-faturamento-painel]'), null, caso)
+    assert.deepEqual(leituras(t).filter((u) => DO_DEPARTAMENTO.test(u)), [], caso)
+    // Só as leituras de entrada de hoje, nenhuma com departamento (quem só vê os Ads: nenhuma).
+    const deEntrada = ['GET /api/segments', 'GET /api/pricing/accounts', 'GET /api/equipes', 'GET /api/integrations']
+    assert.deepEqual(leituras(t), extra.precos === false ? [] : deEntrada, caso)
+    assert.ok(t.ajuda.fn() === null, `${caso}: sem a ajuda da Vendas`)
+    t.fechar()
+  }
+  console.log('PASS Vendas: só Insumos sem o Faturamento → a frase de vazio, sem sub-abas e sem leituras do departamento')
+  // Um centro cuja raiz não está na barra lida (centro novo, e a pessoa sem a permissão de Segmentos: a
+  // lista é a de fábrica) não tem botão; o ?dept= de fora também não abre o Celular (o department fica '')
+  // e nada do departamento é lido (sem ?department= a grade, os mapas e os Ads leriam todos).
+  for (const aba of ['contas', 'tabela']) {
+    const t = await montar({ admin: false, centros: ['brinquedos'], aba, dept: 'celular', faturamento: false })
+    assert.deepEqual(botoesDeCima(t), [], aba)
+    assert.deepEqual(t.linhas(), [], `${aba}: nenhuma conta do Celular`)
+    assert.deepEqual(leituras(t).filter((u) => DO_DEPARTAMENTO.test(u)), [], aba)
+    t.fechar()
+  }
+  // Quem tem departamento continua sem a frase (o v-if dela é só o tab null).
+  {
+    const t = await montar({ admin: false, centros: ['mala'], dept: '' })
+    assert.equal(t.$('[data-vendas-sem-centro]'), null)
+    t.fechar()
+  }
 
   // ── a lista de todos fica guardada (DEPARTMENTS_TODOS) e os botões saem da filtrada
   assert.match(FONTE, /DEPARTMENTS_TODOS\.value = roots\.map\(/)
