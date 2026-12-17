@@ -41,6 +41,8 @@ type Decisao = {
   mensagem_id: string
   chamado_id: string
   pedido_bling: string | null
+  // M-1029 (Prévia 180): o nº do pedido na plataforma (o servidor manda desde a M-1026).
+  pedido_marketplace?: string | null
   plataforma: string | null
   conta: string | null
   quando: string
@@ -488,9 +490,11 @@ function resumoDe(texto: string) {
             <tr class="align-top" :class="d.avaliacao ? (d.avaliacao.certo ? 'bg-emerald-500/[0.04]' : 'bg-red-500/[0.04]') : ''">
               <td class="whitespace-nowrap px-3 py-2 text-muted-foreground tabular-nums">{{ fmtQuando(d.quando) }}</td>
               <td class="whitespace-nowrap px-2 py-2">
-                <!-- 24/09 (Vinicius): abre em OUTRA aba — a tela da IA fica onde está -->
-                <a v-if="d.pedido_bling" :href="linkDoPedido(d.pedido_bling)" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono underline decoration-dotted hover:text-primary" title="abrir o chamado em outra aba">
-                  {{ d.pedido_bling }} <ExternalLink class="size-3 opacity-60" />
+                <!-- 24/09 (Vinicius): abre em OUTRA aba — a tela da IA fica onde está. M-1029 (Prévia
+                     180): símbolo da plataforma + nº do pedido na plataforma; sem ele, o nº de hoje. -->
+                <a v-if="d.pedido_marketplace || d.pedido_bling" :href="linkDoPedido(d.pedido_marketplace || d.pedido_bling || '')" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono underline decoration-dotted hover:text-primary" title="abrir o chamado em outra aba" data-pedido-decisao>
+                  <PlataformaSimbolo v-if="d.pedido_marketplace && (plataformaDaRegra(d.plataforma) || d.plataforma)" :plataforma="plataformaDaRegra(d.plataforma) || d.plataforma" :tamanho="13" />
+                  {{ d.pedido_marketplace || d.pedido_bling }} <ExternalLink class="size-3 opacity-60" />
                 </a>
                 <div class="text-[11px] text-muted-foreground">{{ [nomePlataforma(d.plataforma), d.conta].filter(Boolean).join(' · ') }}</div>
               </td>

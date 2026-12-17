@@ -63,6 +63,8 @@ async function montar() {
   const app = Vue.createApp({ render: () => Vue.h(Casos) })
   app.config.warnHandler = (msg) => { throw new Error(`aviso do Vue: ${msg}`) }
   app.component('NuxtLink', { props: ['to'], setup: (pr, { slots }) => () => Vue.h('a', { 'data-para': JSON.stringify(pr.to) }, slots.default?.()) })
+  // M-1029: o símbolo da plataforma (o de verdade lê o cadastro): guarda o código e o tamanho
+  app.component('PlataformaSimbolo', { props: ['plataforma', 'tamanho'], setup: (pr) => () => Vue.h('i', { 'data-simbolo': pr.plataforma, 'data-tamanho': pr.tamanho }) })
   app.mount(el)
   await esperar()
   const $ = (s) => el.querySelector(s)

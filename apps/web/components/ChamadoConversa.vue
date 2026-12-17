@@ -18,6 +18,8 @@ type Linha = {
   id: string
   pedido_bling: string | null
   pedido_marketplace: string | null
+  // M-1029 (Prévia 180): o CÓDIGO da plataforma (o painel manda já normalizado), para o símbolo.
+  plataforma?: string | null
   chamado: string | null
   chamado_url: string | null
   canal: string
@@ -79,7 +81,10 @@ function anexoUrl(id: string) {
 <template>
   <div class="flex min-h-0 min-w-0 flex-col rounded-md border bg-card" data-conversa>
     <div class="relative flex items-center justify-center rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
-      <span>Conversa · {{ row.pedido_marketplace || row.pedido_bling || 'chamado' }}</span>
+      <!-- M-1029 (Prévia 180): símbolo da plataforma + nº do pedido na plataforma; sem ele, o nº de hoje. -->
+      <span class="inline-flex items-center gap-1" data-titulo-conversa>Conversa ·
+        <PlataformaSimbolo v-if="(row.pedido_marketplace || '').trim() && row.plataforma" :plataforma="row.plataforma" :tamanho="14" />
+        {{ row.pedido_marketplace || row.pedido_bling || 'chamado' }}</span>
       <button type="button" class="absolute right-3 text-[11px] font-normal text-white/80 hover:text-white" data-acao="fechar-conversa" @click="emit('fechar')">fechar</button>
     </div>
     <div class="space-y-2.5 px-3 py-2.5 text-xs">

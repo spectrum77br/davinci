@@ -605,6 +605,8 @@ async function copiarPedido(row: ChamadoRow) {
 
 // ----------------------------------------------------------------- a conversa (painel da direita)
 const conversaRow = computed(() => items.value.find((r) => r.id === conversaId.value) || null)
+// M-1029 (Prévia 180): a Conversa recebe a plataforma já pelo CÓDIGO (o símbolo no título).
+const conversaLinha = computed(() => (conversaRow.value ? { ...conversaRow.value, plataforma: nomePlataforma(conversaRow.value.plataforma) } : null))
 const conversa = reactive({ id: null as string | null, mensagens: [] as Mensagem[], carregando: false, erro: null as string | null })
 async function carregarConversa(id: string) {
   conversa.id = id
@@ -1959,9 +1961,10 @@ type LinhaExclusao = {
 const URL_EXCLUIR_VARIOS = '/api/chamados/excluir-varios'
 const MOTIVO_SEM_PREVIA = 'A prévia deste chamado não carregou.'
 
-// "pedido 294263 · chamado 478705311" — o mesmo nome que o servidor dá nas recusas.
+// "pedido Shopee 2612162AWPSD54 · chamado 2612090DEN4XHYN" — o mesmo nome que o servidor dá nas
+// recusas (M-1026/M-1029, Prévia 180: o nº da plataforma primeiro; sem ele, "pedido 294263 · …").
 function nomeDoChamado(r: ChamadoRow): string {
-  const pedido = (r.pedido_bling || '').trim() || (r.pedido_marketplace || '').trim()
+  const pedido = pedidoEmTexto(r)
   const protocolo = (r.chamado || '').trim()
   return `${pedido ? `pedido ${pedido}` : 'sem pedido'} · ${protocolo ? `chamado ${protocolo}` : 'chamado sem nº'}`
 }
@@ -2144,14 +2147,22 @@ watch(() => selecao.detalhes, (d) => {
 // As situações do topo: as de fechamento das origens marcadas primeiro, depois as outras.
 const fechamentoJanela = computed(() => [...new Set(linhasJanela.value.filter((l) => l.exigeSituacao).flatMap((l) => l.fechamento))])
 const algumaExigeSituacao = computed(() => linhasJanela.value.some((l) => l.exigeSituacao))
+// M-1029 (Prévia 180): o título da linha com o nº do pedido na plataforma vai como símbolo + nº
+// (`pedidoDaLinha` + `simboloDaLinha`, no template); sem ele, "Pedido 314711". O agrupamento segue
+// pelo nº do Bling.
+function pedidoDaLinha(l: LinhaExclusao): string {
+  return (l.chamados[0]?.pedido_marketplace || '').trim()
+}
+function simboloDaLinha(l: LinhaExclusao): string {
+  return nomePlataforma(l.plataforma || l.chamados[0]?.plataforma)
+}
 function tituloLinha(l: LinhaExclusao): string {
-  const c = l.chamados[0]
-  if (l.pedido) return `Pedido ${l.pedido}`
-  return (c.pedido_marketplace || '').trim() ? `Sem número do pedido · marketplace ${c.pedido_marketplace!.trim()}` : 'Sem pedido'
+  if (l.pedido) return pedidoDaLinha(l) ? '' : `Pedido ${l.pedido}`
+  return pedidoDaLinha(l) ? 'Sem pedido no sistema · ' : 'Sem pedido'
 }
 function subtituloLinha(l: LinhaExclusao): string {
   const c = l.chamados[0]
-  return [`${rotuloPlataforma(l.plataforma || c.plataforma).toUpperCase()} ${c.conta || ''}`.trim(), c.produto || ''].filter(Boolean).join(' · ')
+  return [c.conta || '', c.produto || ''].filter(Boolean).join(' · ')
 }
 
 // Nome da plataforma pro aviso ("na Shopee", não "na SHOPEE"). M-771: o Nome do cadastro, com o
@@ -2480,7 +2491,10 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
             </label>
             <div v-for="l in linhasJanela" :key="l.chave" class="space-y-1 rounded border px-2 py-1.5" :data-linha-exclusao="l.chave">
               <div class="flex flex-wrap items-baseline gap-x-1.5">
-                <b>{{ tituloLinha(l) }}</b>
+                <b class="inline-flex items-center gap-1" data-titulo-linha>
+                  <template v-if="tituloLinha(l)">{{ tituloLinha(l) }}</template>
+                  <template v-if="pedidoDaLinha(l)"><PlataformaSimbolo v-if="simboloDaLinha(l)" :plataforma="simboloDaLinha(l)" :tamanho="13" />{{ pedidoDaLinha(l) }}</template>
+                </b>
                 <span v-if="l.chamados.length > 1" class="font-semibold text-amber-700 dark:text-amber-300" data-aviso="mesmo-pedido">{{ l.chamados.length }} chamados deste pedido</span>
               </div>
               <div class="text-[11px] text-muted-foreground">{{ subtituloLinha(l) }}</div>
@@ -2509,7 +2523,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                   <option v-for="s in situacoes.filter((x) => !l.fechamento.includes(x))" :key="s" :value="s">{{ s }}</option>
                 </select>
               </div>
-              <div v-else class="text-[11px] text-muted-foreground" data-sem-situacao>{{ l.pedido ? 'Nada a trocar no pedido.' : 'Sem número do pedido: sem situação nem lançamentos.' }}</div>
+              <div v-else class="text-[11px] text-muted-foreground" data-sem-situacao>{{ l.pedido ? 'Nada a trocar no pedido.' : 'Sem pedido no sistema: sem situação nem lançamentos.' }}</div>
               <template v-if="l.pedido">
                 <div class="font-medium">
                   Lançamentos de devolução deste pedido
@@ -2742,8 +2756,8 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
 
       <!-- M-821: a conversa INTEIRA no lugar do Raio-X (só as falas, a mais nova em cima). -->
       <ChamadoConversa
-        v-if="conversaRow"
-        :row="conversaRow"
+        v-if="conversaRow && conversaLinha"
+        :row="conversaLinha"
         :can-edit="canEdit"
         :pode-encerrar="podeEncerrar"
         :busy="busy.has(conversaRow.id)"

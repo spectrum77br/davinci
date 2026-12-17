@@ -13,6 +13,9 @@ import { computed, onMounted, ref } from 'vue'
 type Proposta = {
   chamado_id: string
   pedido_bling: string | null
+  // M-1029 (Prévia 180): o nº do pedido na plataforma (o servidor manda desde a M-1026, e a
+  // plataforma pelo código).
+  pedido_marketplace?: string | null
   plataforma: string | null
   conta: string | null
   origem: string
@@ -174,14 +177,17 @@ const DETALHE: { campo: keyof Proposta; rotulo: string }[] = [
                 <ChevronRight v-else class="size-4" />
               </td>
               <td class="px-2 py-2 whitespace-nowrap font-medium">
+                <!-- M-1029 (Prévia 180): símbolo da plataforma + nº do pedido na plataforma; sem ele, o nº de hoje. -->
                 <NuxtLink
-                  v-if="p.pedido_bling"
-                  :to="{ path: '/chamados', query: { search: p.pedido_bling } }"
+                  v-if="p.pedido_marketplace || p.pedido_bling"
+                  :to="{ path: '/chamados', query: { search: p.pedido_marketplace || p.pedido_bling } }"
                   class="inline-flex items-center gap-1 hover:underline"
                   title="Abrir o chamado"
+                  data-pedido-caso
                   @click.stop
                 >
-                  {{ p.pedido_bling }} <ExternalLink class="size-3 text-muted-foreground" />
+                  <PlataformaSimbolo v-if="p.pedido_marketplace && p.plataforma" :plataforma="(p.plataforma || '').toLowerCase()" :tamanho="13" />
+                  {{ p.pedido_marketplace || p.pedido_bling }} <ExternalLink class="size-3 text-muted-foreground" />
                 </NuxtLink>
                 <span v-else class="text-muted-foreground">sem pedido</span>
               </td>

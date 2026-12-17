@@ -244,8 +244,9 @@ function funcoes() {
   assert.equal(f.quemFalou({ plataforma: 'ml' }, 'recebida', 'monitor'), 'plataforma · ML')
   assert.equal(f.quemFalou({ plataforma: null }, 'recebida', null), 'plataforma · PLATAFORMA')
   assert.equal(f.quemFalou({ plataforma: 'shopee' }, 'recebida', 'Ana (Shopee)'), 'plataforma · Ana (Shopee)', 'o autor de verdade continua')
-  assert.equal(f.subtituloLinha({ plataforma: 'mercado livre', chamados: [{ conta: 'Aguiar 2', produto: 'Mala' }] }), 'ML Aguiar 2 · Mala')
-  assert.equal(f.subtituloLinha({ plataforma: null, chamados: [{ plataforma: 'tiktok', conta: 'X', produto: '' }] }), 'TIKTOK X')
+  // M-1029 (Prévia 180): o subtítulo da linha da janela sem o nome da plataforma (o símbolo vai no título)
+  assert.equal(f.subtituloLinha({ plataforma: 'mercado livre', chamados: [{ conta: 'Aguiar 2', produto: 'Mala' }] }), 'Aguiar 2 · Mala')
+  assert.equal(f.subtituloLinha({ plataforma: null, chamados: [{ plataforma: 'tiktok', conta: 'X', produto: '' }] }), 'X')
   // (c) o aviso com o artigo
   assert.equal(f.plataformaNa('mercado livre'), 'no ML')
   assert.equal(f.plataformaNa('shopee'), 'na Shopee')
