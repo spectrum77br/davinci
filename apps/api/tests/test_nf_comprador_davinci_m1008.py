@@ -1,11 +1,13 @@
 """M-1008 (Prévia 177, Fase 1, item 4): a nota lê o comprador e o endereço que o DaVinci guarda
 (o ERP próprio, pela venda achada pelo número da plataforma) e, até a troca, só compara.
 
-- BLING_API_BASE vazio (hoje): a planilha sai IGUAL, byte a byte; a diferença vai ao log
-  "nf_destinatario_divergente" com o nome dos campos, sem valores.
+- BLING_API_BASE vazio (hoje): a planilha sai IGUAL, byte a byte, sem esperar o ERP; a comparação
+  roda depois, em segundo plano, e a diferença vai ao log "nf_destinatario_divergente" com o nome
+  dos campos, sem valores.
 - BLING_API_BASE preenchido (a troca): o DaVinci vem primeiro, em dois blocos inteiros (comprador;
   endereço). O bloco que o DaVinci não tem fica com o get_order e a bling_orders.
 - ERP fora, lento, recusando ou mandando lixo: a nota sai como hoje, sem atraso além de 5 s.
+- A venda só vale com a plataforma do pedido (o mesmo número em outra plataforma não entra).
 
 Nomes, documentos e endereços são inventados.
 """
@@ -84,6 +86,13 @@ async def _async(v: object) -> object:
     return v
 
 
+async def _comparacao_de_hoje() -> None:
+    """Espera a comparação que a montagem deixou rodando em segundo plano (chave desligada)."""
+    pendentes = list(g._EM_SEGUNDO_PLANO)
+    if pendentes:
+        await asyncio.gather(*pendentes)
+
+
 async def _pedido(db: AsyncSession, admin: User, numero: str, numeroloja: str) -> None:
     fat = NfFaturador(
         nome=f"bling {numero}", modo="bling", nf_cheia=True, sku_fonte="principal",
@@ -107,6 +116,8 @@ async def _pedido(db: AsyncSession, admin: User, numero: str, numeroloja: str) -
 def _venda(**trocas: object) -> dict:
     venda = {
         "state": "found",
+        "channel": "shopee",
+        "store": "loja-x",
         "ready": True,
         "manual": False,
         "missing": [],
@@ -135,7 +146,8 @@ def _erp_responde(vendas: dict, chamadas: list | None = None) -> httpx.MockTrans
         if chamadas is not None:
             chamadas.append(corpo["numbers"])
         return httpx.Response(
-            200, json={"sales": {n: vendas.get(n, {"state": "not_found"}) for n in corpo["numbers"]}}
+            200,
+            json={"sales": {n: vendas.get(n, {"state": "not_found"}) for n in corpo["numbers"]}},
         )
 
     return httpx.MockTransport(responder)
@@ -165,10 +177,12 @@ async def test_hoje_a_planilha_sai_igual_e_a_diferenca_so_vai_ao_log(db, admin, 
     assert not get_settings().bling_api_base
 
     sem_davinci = await _planilha(db, monkeypatch, _erp_responde({}))
+    await _comparacao_de_hoje()
     with capture_logs() as logs:
         com_davinci = await _planilha(
             db, monkeypatch, _erp_responde({"S7101": _venda(), "S7102": _venda()})
         )
+        await _comparacao_de_hoje()
     assert com_davinci == sem_davinci, "com a chave desligada a nota sai igual"
     linha = _linhas(com_davinci)[1]
     assert _col(linha, "Nome Comprador") == "Comprador Bling"
@@ -202,7 +216,9 @@ async def test_hoje_o_davinci_igual_ao_bling_nao_vira_divergencia(db, admin, mon
     )
     with capture_logs() as logs:
         await _planilha(db, monkeypatch, _erp_responde({"S7101": igual}))
+        await _comparacao_de_hoje()
     assert not [e for e in logs if e["event"] == "nf_destinatario_divergente"]
+    assert next(e for e in logs if e["event"] == "nf_comprador_davinci")["com_comprador"] == 1
 
 
 @pytest.mark.asyncio
@@ -239,29 +255,36 @@ async def test_com_a_troca_o_davinci_vem_primeiro_por_bloco(db, admin, monkeypat
 async def test_com_a_troca_o_tipo_de_pessoa_vem_do_documento(monkeypatch):
     monkeypatch.setattr(get_settings(), "bling_api_base", ERP_LIGADO)
     base = {"numero": "1", "data": None, "documento": DOC_BLING, "tipo_pessoa": "F"}
-    cnpj = g._blocos_do_davinci(_venda(buyer={"name": "Empresa", "document": "11.222.333/0001-81"}))
+    cnpj = g._blocos_do_davinci(
+        _venda(buyer={"name": "Empresa", "document": "11.222.333/0001-81"}), "shopee"
+    )
     info = await g._montar_info(None, dict(base), None, cnpj)
     assert (info.documento, info.tipo_pessoa) == ("11222333000181", "J")
-    cpf = g._blocos_do_davinci(_venda())
+    cpf = g._blocos_do_davinci(_venda(), "shopee")
     info = await g._montar_info(None, dict(base), None, cpf)
     assert (info.documento, info.tipo_pessoa) == (DOC_DV, "F")
 
 
 def test_o_que_nao_entra_da_leitura_do_davinci():
-    assert g._blocos_do_davinci(_venda(ready=False)) == {}
-    assert g._blocos_do_davinci({"state": "ambiguous", "accounts": 2}) == {}
-    assert g._blocos_do_davinci({"state": "not_found"}) == {}
-    assert g._blocos_do_davinci("lixo") == {}
-    assert g._blocos_do_davinci(_venda(buyer={"name": "Jo** Si***", "document": DOC_DV})).keys() == {
-        "endereco"
-    }
-    assert g._blocos_do_davinci(_venda(buyer={"name": "", "document": DOC_DV})).keys() == {
-        "endereco"
-    }
+    def blocos(venda, plataforma="shopee"):
+        return g._blocos_do_davinci(venda, plataforma)
+
+    assert blocos(_venda()).keys() == {"comprador", "endereco"}
+    assert blocos(_venda(), " Shopee ").keys() == {"comprador", "endereco"}
+    assert blocos(_venda(ready=False)) == {}
+    assert blocos({"state": "ambiguous", "accounts": 2}) == {}
+    assert blocos({"state": "not_found"}) == {}
+    assert blocos("lixo") == {}
+    # O mesmo número numa venda de outra plataforma (ou sem canal, ou pedido sem plataforma).
+    assert blocos(_venda(channel="ml")) == {}
+    assert blocos(_venda(channel=None)) == {}
+    assert blocos(_venda(), None) == {}
+    assert blocos(_venda(buyer={"name": "Jo** Si***", "document": DOC_DV})).keys() == {"endereco"}
+    assert blocos(_venda(buyer={"name": "", "document": DOC_DV})).keys() == {"endereco"}
     sem_cep = _venda(recipient={**_venda()["recipient"], "postal_code": ""})
-    assert g._blocos_do_davinci(sem_cep).keys() == {"comprador"}
+    assert blocos(sem_cep).keys() == {"comprador"}
     curto = _venda(recipient={**_venda()["recipient"], "district": "X", "postal_code": "18010-000"})
-    endereco = g._blocos_do_davinci(curto)["endereco"]
+    endereco = blocos(curto)["endereco"]
     assert endereco["bairro_destino"] == g.BAIRRO_SEM_NOME and endereco["cep_destino"] == "18010000"
 
 
@@ -302,11 +325,14 @@ async def test_mais_de_200_pedidos_vao_em_chamadas_de_200():
     chamadas: list[list[str]] = []
     from unittest.mock import patch
 
-    with patch.object(pedidos_consulta, "_TRANSPORTE_ERP", _erp_responde({"N7": _venda()}, chamadas)):
-        lidos = await comprador_davinci_de_verdade([f"N{n}" for n in range(450)] + ["N7", "", None])
+    pedidos = [(f"N{n}", "shopee") for n in range(450)] + [("N7", "SHOPEE"), ("", "x"), (None, "x")]
+    transporte = _erp_responde({"N7": _venda()}, chamadas)
+    with patch.object(pedidos_consulta, "_TRANSPORTE_ERP", transporte):
+        lidos = await comprador_davinci_de_verdade(pedidos)
     assert [len(c) for c in chamadas] == [200, 200, 50]
-    assert set(lidos) == {"N7"} and lidos["N7"].keys() == {"comprador", "endereco"}
-    assert await comprador_davinci_de_verdade(["", None]) == {}
+    assert set(lidos) == {("N7", "shopee")}
+    assert lidos[("N7", "shopee")].keys() == {"comprador", "endereco"}
+    assert await comprador_davinci_de_verdade([("", "shopee"), (None, None)]) == {}
 
 
 @pytest.mark.asyncio
@@ -359,3 +385,43 @@ async def test_com_a_troca_a_correcao_feita_no_erp_vale_de_ponta_a_ponta(
     assert _col(um, "CEP Entrega") == "01310100"
     assert _col(dois, "Nome Comprador") == "Comprador Bling"
     assert _col(dois, "Endereço Entrega") == "Rua do Bling"
+
+
+@pytest.mark.asyncio
+async def test_hoje_a_nota_nao_espera_o_erp(db, admin, monkeypatch):
+    """Chave desligada e ERP lento (3 s, dentro dos 5 s): a planilha sai na hora, igual; a
+    comparação termina depois, em segundo plano, e só então vai ao log."""
+    await _pedido(db, admin, "7101", "S7101")
+    await _pedido(db, admin, "7102", "S7102")
+    monkeypatch.setattr(g, "_bling_client_opt", lambda _s: _async(_BlingFalso()))
+    hoje = await _planilha(db, monkeypatch, _erp_responde({}))
+    await _comparacao_de_hoje()
+
+    async def lento(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(3)
+        return httpx.Response(200, json={"sales": {"S7101": _venda(), "S7102": _venda()}})
+
+    with capture_logs() as logs:
+        inicio = time.monotonic()
+        csv_bytes = await _planilha(db, monkeypatch, httpx.MockTransport(lento))
+        demorou = time.monotonic() - inicio
+        assert not [e for e in logs if e["event"] == "nf_destinatario_divergente"]
+        await _comparacao_de_hoje()
+    assert demorou < 1.5, "a nota não espera a comparação"
+    assert csv_bytes == hoje
+    assert len([e for e in logs if e["event"] == "nf_destinatario_divergente"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_com_a_troca_a_venda_de_outra_plataforma_nao_entra(db, admin, monkeypatch):
+    """O pedido é da Shopee e o ERP acha o mesmo número numa venda do Mercado Livre: a nota fica
+    com o Bling, como hoje."""
+    await _pedido(db, admin, "7101", "S7101")
+    await _pedido(db, admin, "7102", "S7102")
+    monkeypatch.setattr(g, "_bling_client_opt", lambda _s: _async(_BlingFalso()))
+    hoje = await _planilha(db, monkeypatch, _erp_responde({}))
+    await _comparacao_de_hoje()
+    monkeypatch.setattr(get_settings(), "bling_api_base", ERP_LIGADO)
+    do_ml = {"S7101": _venda(channel="ml"), "S7102": _venda(channel="ml")}
+    outra = await _planilha(db, monkeypatch, _erp_responde(do_ml))
+    assert outra == hoje
