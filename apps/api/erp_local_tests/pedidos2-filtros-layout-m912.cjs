@@ -27,6 +27,14 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const {FORPAPER,VORTAN,fake}=require('./pedidos2_dubles.cjs');
 const LISTA='/api/erp-local/store-sales/lista',EXCEL='/api/erp-local/store-sales/excel',URGENTES='/api/pedidos-venda/logistica/urgentes',NUMEROS='/api/pedidos-venda/expedicao/numeros',REEMBOLSO='/api/pedidos-venda/reembolso',CONSULTA_ROTA='/api/pedidos-consulta/lista';
 const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>JSON.parse(JSON.stringify(data)),blob:async()=>new Blob(['%PDF'])});
+// A lista de quem só consulta conta como o servidor (services/pedidos_consulta + o ERP): a previsão sempre; o Sim / Não só
+// das colunas que vieram no corpo e que o servidor não tirou (`f.tira`: as colunas que os grupos da pessoa fecham).
+function contagensDaConsulta(f,body){
+ if(!f.contagens)return undefined;
+ const out={previsao:f.contagens.previsao},pedidas=Object.keys(body.sim_nao||{}).filter(k=>!(f.tira||[]).includes(k));
+ if(pedidas.length)out.sim_nao=Object.fromEntries(pedidas.map(k=>[k,f.contagens.sim_nao?.[k]||{sim:0,nao:f.total}]));
+ return out;
+}
 // O Pedidos de consulta (erp_pedidos dos grupos, com o Controle de Estoque "ver" e a subaba Reembolsos).
 const EU={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true},reembolso:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
 
@@ -40,7 +48,7 @@ async function setup(opts={}){
   if(!consulta)return null;
   if(u.pathname==='/api/auth/me')return resposta(200,opts.me);
   if(u.pathname!==CONSULTA_ROTA)return null;
-  return resposta(200,{items:f.vendas,total:f.total,offset:body.offset,limit:body.limit,contagens:f.contagens,situations:{6:'Em aberto'},
+  return resposta(200,{items:f.vendas,total:f.total,offset:body.offset,limit:body.limit,contagens:contagensDaConsulta(f,body),situations:{6:'Em aberto'},
    opcoes:{plataformas:[{id:'ml',nome:'Mercado Livre'}],contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'Mercado Livre',equipe:'2'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'}],equipes:['1','2'],situacoes:[{id:6,nome:'Em aberto'}],categorias:['Mala'],tags:['.pi']}});
  };
  const f=fake({...opts,rotas});f.total=147;opts.prepara?.(f);
@@ -49,9 +57,11 @@ async function setup(opts={}){
  const st=d.createElement('style');st.textContent=realCss;d.head.append(st);
  w.fetch=(url,options)=>f.handle(url,options);
  for(const p of opts.hold||[])f.hold(p);
- w.eval(codeNaPedidos);
+ // 17/12/2026: o que a cerca do nivel.js barrou no navegador (nunca chega ao dublê: `f.calls` não o vê).
+ w.eval(codeNaPedidos+';window.__barrados=()=>erpBarrados.slice();');
  await settle();
  const e={w,d,f,downloads};
+ e.barrados=()=>JSON.parse(JSON.stringify(w.__barrados()));
  e.calls=p=>f.calls.filter(c=>c.path===p);
  e.listas=()=>e.calls(consulta?CONSULTA_ROTA:LISTA);
  e.corpo=()=>{const {offset,limit,...b}=e.listas().at(-1).body;return b;};
@@ -190,10 +200,13 @@ test('M-912: the two together with the other filters go to the list and to the E
  assert.doesNotMatch(JSON.stringify({...e.w.localStorage}),/1\.000|1000/);
 });
 
+// Os "Filtrar" de quem só consulta, na ordem do Layout (16/12/2026: + o Monitorar; 17/12/2026: + Vídeo envio, Vídeo devolução,
+// Devolução, Reembolso e Chamado).
+const FILTRA_NA_CONSULTA=['plataforma','produtos_categoria','logistica','tag_envio','video_envio','video_devolucao','devolucao','reembolso','chamado'];
 test('M-912: who only consults has no Filtrar in Total nor in Previsão de entrega, and nothing of them goes in the body',async()=>{
  const e=await setup({me:EU});
  const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);
- assert.deepEqual(filtros,['plataforma','produtos_categoria','logistica','tag_envio']); // 16/12/2026: + o Monitorar
+ assert.deepEqual(filtros,FILTRA_NA_CONSULTA);
  assert.ok(e.layout().querySelector('[data-pv-layout-row="total"]')&&e.layout().querySelector('[data-pv-layout-row="previsao_entrega"]'),'as colunas continuam');
  assert.equal('total' in e.corpo()||'previsao' in e.corpo(),false);
 });
@@ -363,13 +376,71 @@ test('M-913: what is saved with the box shut and the filter off also counts — 
  assert.equal(e.calls(NUMEROS).length,y+1);assert.deepEqual(e.corpo().sim_nao.devolucao.numeros,['310854']);assert.ok(y>=x);
 });
 
-test('M-913: who only consults has no Filtrar in the five columns, reads none of the whole-list numbers and sends nothing of them',async()=>{
- const e=await setup({me:EU,reembolso:REEMBOLSOS});
- const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);
- assert.deepEqual(filtros,['plataforma','produtos_categoria','logistica','tag_envio']); // 16/12/2026: + o Monitorar
- for(const k of ['video_envio','video_devolucao','devolucao','reembolso'])assert.ok(e.layout().querySelector(`[data-pv-layout-row="${k}"]`),k);
- assert.equal(e.calls(NUMEROS).length+e.todos().length+e.calls(URGENTES).length,0);
- const b=e.corpo();assert.equal('sim_nao' in b||'status_plataforma' in b,false);
+// 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e mesmo assim nao
+// apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): quem só consulta ganha o Filtrar das cinco
+// colunas. A tela manda só a escolha; os números da lista inteira são do servidor (services/pedidos_consulta, com os
+// testes em test_pedidos_consulta.py), que os manda ao ERP sem eles chegarem ao navegador.
+const SIM_NAO_CONSULTA=['video_envio','video_devolucao','devolucao','reembolso'];
+test('17/12 consulta: the Filtrar of Vídeo envio, Vídeo devolução, Devolução and Reembolso — each box asks the list to count with only the choice ({quer}, never numbers), one list read per change; ticking narrows; no whole-list reading, nothing barred, the list never stuck',async()=>{
+ const e=await setup({me:EU,reembolso:REEMBOLSOS,contagens:CONTAGENS});
+ assert.deepEqual([...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),FILTRA_NA_CONSULTA);
+ const corpo=e.corpo();assert.equal('sim_nao' in corpo,false);
+ let n=e.listas().length;
+ for(const k of SIM_NAO_CONSULTA){
+  await e.abrir(k);await settle();
+  assert.equal(e.listas().length,++n,`${k}: uma leitura da lista`);assert.deepEqual(e.corpo().sim_nao[k],{quer:null},k);
+  assert.equal(e.notaDe(k),'',`${k}: sem "Carregando…"`);assert.equal(e.link(k).textContent,'Filtrar',k);
+ }
+ assert.deepEqual(e.corpo(),{...corpo,sim_nao:{video_envio:{quer:null},video_devolucao:{quer:null},devolucao:{quer:null},reembolso:{quer:null}}});
+ assert.deepEqual(SIM_NAO_CONSULTA.map(e.nomes),[['Sim (0)','Não (147)'],['Sim (0)','Não (147)'],['Sim (0)','Não (147)'],['Sim (5)','Não (142)']]);
+ await e.marca('reembolso','nao',false);
+ assert.equal(e.listas().length,++n);assert.deepEqual(e.corpo().sim_nao.reembolso,{quer:'sim'});
+ assert.equal(e.link('reembolso').textContent,'Filtro ligado');assert.equal(e.botao(),true);
+ await e.marca('video_envio','sim',false);assert.equal(e.listas().length,++n);assert.deepEqual(e.corpo().sim_nao.video_envio,{quer:'nao'});
+ await e.limpar('devolucao');assert.equal(e.listas().length,++n);assert.deepEqual(e.corpo().sim_nao.devolucao,{quer:'nenhum'});
+ assert.ok(e.listas().every(c=>Object.values(c.body.sim_nao||{}).every(v=>!('numeros' in v))),'nenhum número sai do navegador');
+ // Nada da lista inteira foi lido nem barrado (a /reembolso com numeros null chegaria ao dublê: a pessoa pode lê-la).
+ assert.equal(e.calls(NUMEROS).length+e.todos().length+e.comStatus().length,0);assert.deepEqual(e.barrados(),[]);
+ assert.equal(e.erro(),'');assert.equal(e.esmaecida(),false);
+ // Com as caixas fechadas, só as ligadas seguem no corpo; o Atualizar lê a lista de novo, com elas.
+ for(const k of SIM_NAO_CONSULTA)if(e.caixa(k))e.link(k).click();await settle();
+ await e.atualizar();assert.equal(e.listas().length,n+1);
+ assert.deepEqual(e.corpo().sim_nao,{video_envio:{quer:'nao'},devolucao:{quer:'nenhum'},reembolso:{quer:'sim'}});
+ assert.deepEqual(e.barrados(),[]);
+});
+
+test('17/12 consulta: the Filtrar of Chamado sends only the ticked options ({marcados}); the server reads the claims — nothing of the whole list is read or barred, the box never says "Carregando…" and the list is read once per change',async()=>{
+ const e=await setup({me:EU});const corpo=e.corpo();let n=e.listas().length;
+ const box=await e.abrir('chamado');assert.equal(box.getAttribute('aria-label'),'Filtrar Chamado');
+ assert.deepEqual(e.opcoes('chamado'),[['aberto','Aberto',true],['resolvido','Encerrado',true],['sem','Sem chamado',true]]);
+ assert.equal(e.notaDe('chamado'),'');assert.equal(e.listas().length,n,'abrir a caixa não filtra nada');
+ await e.marca('chamado','resolvido',false);assert.equal(e.listas().length,++n);assert.deepEqual(e.corpo().chamado,{marcados:['aberto','sem']});
+ await e.marca('chamado','sem',false);assert.equal(e.listas().length,++n);assert.deepEqual(e.corpo(),{...corpo,chamado:{marcados:['aberto']}});
+ assert.equal(e.link('chamado').textContent,'Filtro ligado');assert.equal(e.notaDe('chamado'),'');
+ await e.limpar('chamado');assert.deepEqual(e.corpo().chamado,{marcados:[]});
+ await e.todas('chamado');assert.deepEqual(e.corpo(),corpo,'as três marcadas: sem filtro');
+ assert.equal(e.calls('/api/chamados/por-pedidos').length,0);assert.deepEqual(e.barrados(),[]);assert.equal(e.erro(),'');assert.equal(e.esmaecida(),false);
+ // A coluna à vista lê só os chamados da página (a rota da cerca); a leitura dela que falha não vira nota no Filtrar,
+ // que não depende dela.
+ await e.change(e.layout().querySelector('[data-pv-column="chamado"]'),true);await settle(20);
+ assert.ok(e.calls('/api/pedidos-venda/chamados').every(c=>Array.isArray(c.body.pedidos)&&c.body.pedidos.length<=50));
+ assert.ok(e.calls('/api/pedidos-venda/chamados').length>=1);
+ await e.abrir('chamado');await e.marca('chamado','aberto',false);assert.deepEqual(e.corpo().chamado,{marcados:['resolvido','sem']});
+ assert.equal(e.notaDe('chamado'),'');assert.equal(e.erro(),'');assert.deepEqual(e.barrados(),[]);
+});
+
+test('17/12 consulta: a refund put in or taken out in the window reads the list again when the filter is on (the server reads the numbers), and only then; a list that comes without the count (the server took the column out) does not stay in "Carregando…"',async()=>{
+ const e=await setup({me:EU,reembolso:REEMBOLSOS,contagens:CONTAGENS}),{w}=e;
+ let reler;w.prPedidoAbrirDeMentira=(nn,f)=>{reler=f;};w.eval('prPedidoAbrir=(n,f)=>window.prPedidoAbrirDeMentira(n,f)');
+ e.d.querySelector('[data-pv-reembolso-abrir]').click();await settle();
+ let n=e.listas().length;reler();await settle(20);assert.equal(e.listas().length,n,'sem o filtro em uso, a lista não é lida à toa');
+ await e.abrir('reembolso');await e.marca('reembolso','nao',false);e.link('reembolso').click();await settle();
+ n=e.listas().length;reler();await settle(20);
+ assert.equal(e.listas().length,n+1,'o mesmo corpo, lido de novo');assert.deepEqual(e.corpo().sim_nao,{reembolso:{quer:'sim'}});
+ assert.equal(e.todos().length,0);assert.deepEqual(e.barrados(),[]);
+ // O servidor tirou a coluna (o grupo a fechou com a aba aberta): sem contagem, a caixa não fica esperando.
+ e.f.tira=['video_envio'];await e.abrir('video_envio');await settle();
+ assert.deepEqual(e.nomes('video_envio'),['Sim','Não']);assert.equal(e.notaDe('video_envio'),'');
 });
 
 // 16/12/2026 (Eduardo, na tela do Churchill: "fica nessa", o Filtrar do Monitorar parado em "Carregando…"): o ramo da

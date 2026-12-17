@@ -56,7 +56,9 @@ async def require_pedidos_do_estoque(user: Annotated[User, Depends(require_activ
     Controle de Estoque (Status na plataforma, Envio e Chamado) só para o Pedidos inteiro
     (`liberado`) e para quem lê os pedidos de consulta COM o Controle de Estoque "ver" (o pessoal do
     estoque, o mesmo `imprime` da tela, static/nivel.js). Quem tem só a permissão `erp_pedidos` dos
-    grupos segue como em 09/12, sem elas. A resposta passa pela cerca da pessoa."""
+    grupos segue como em 09/12, sem elas. A resposta passa pela cerca da pessoa.
+    17/12/2026: o Chamado saiu daqui (POST /api/pedidos-venda/chamados é `require_pedidos_ler`; a
+    caixinha Chamado do grupo decide)."""
     if erp_acesso.liberado(user):
         return user
     ver_estoque = ((user.permissions or {}).get("controle_estoque") or {}).get("view") is True

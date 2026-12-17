@@ -78,7 +78,6 @@ from app.db import get_session
 from app.deps.erp import (
     require_erp_pedidos,
     require_pedidos_do_envio,
-    require_pedidos_do_estoque,
     require_pedidos_ler,
 )
 from app.models import (
@@ -107,7 +106,6 @@ router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 Quem = Annotated[User, Depends(require_erp_pedidos)]
 QuemLe = Annotated[User, Depends(require_pedidos_ler)]
-QuemDoEstoque = Annotated[User, Depends(require_pedidos_do_estoque)]
 QuemDoEnvio = Annotated[User, Depends(require_pedidos_do_envio)]
 Numero = Annotated[str, Path(pattern=r"^[0-9]{1,20}$")]
 MAX_NUMEROS = 200
@@ -554,14 +552,18 @@ class ChamadosIn(BaseModel):
 
 
 @router.post("/chamados")
-async def chamados_dos_pedidos(
-    body: ChamadosIn, session: Sessao, user: QuemDoEstoque
-) -> dict[str, Any]:
+async def chamados_dos_pedidos(body: ChamadosIn, session: Sessao, user: QuemLe) -> dict[str, Any]:
     """10/12/2026: a coluna Chamado da tela Pedidos para o pessoal do estoque (que não tem a
     permissão dos Chamados): o mesmo resultado de POST /api/chamados/por-pedidos (aberto vence, com
     a cerca da equipe de lá), só para os pedidos da página que estão na cerca da pessoa, pelo número
     do sistema e pelo da plataforma. O da plataforma vem do espelho do pedido (`numeroloja`), nunca
-    do corpo: um número de fora da cerca não entra por ali."""
+    do corpo: um número de fora da cerca não entra por ali.
+
+    17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo", "se marcar que e para
+    ver e para ver", "não pode ter uma trava"): para todo mundo que lê os pedidos
+    (`require_pedidos_ler`), não mais só para quem tem o Controle de Estoque "ver" (a decisão de
+    10/12, "só o pessoal do estoque", saiu): quem decide é a caixinha Chamado do grupo (`ocultas`,
+    abaixo)."""
     from app.routers.chamados import ChamadosPorPedidosIn, chamados_por_pedidos
 
     if "chamado" in acesso_colunas.ocultas(user, "pedidos"):

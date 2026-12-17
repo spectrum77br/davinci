@@ -2728,9 +2728,11 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  d.querySelector('[data-pv-menu="layout"]').click();
  assert.deepEqual(e.linhas(),semReembolso.map(c=>c[0]));
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),semReembolso.map(c=>c[1]));
- // 16/12/2026: + o Monitorar (os grupos vêm do DaVinci, na cerca da pessoa).
- assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','logistica','tag_envio']);
- assert.deepEqual(e.n.filtra().sort(),['logistica','plataforma','produtos_categoria','tag_envio']);
+ // 16/12/2026: + o Monitorar (os grupos vêm do DaVinci, na cerca da pessoa). 17/12/2026 ("se marcar que e para ver e para
+ // ver"): + Vídeo envio, Vídeo devolução, Devolução e Chamado, na ordem do Layout (o Reembolso também, mas a coluna só
+ // aparece a quem tem a subaba Reembolsos: aqui, não).
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','logistica','tag_envio','video_envio','video_devolucao','devolucao','chamado']);
+ assert.deepEqual(e.n.filtra().sort(),['chamado','devolucao','logistica','plataforma','produtos_categoria','reembolso','tag_envio','video_devolucao','video_envio']);
  e.columns(['etiqueta']);await settle();
  // Número, cliente e situação são só texto; a etiqueta da conta não baixa; nada de "Ler na conta".
  const numero=e.row(ML).querySelector('.pv-numero .pv-num');
@@ -2827,8 +2829,9 @@ test('09/12 consulta: without Controle de Estoque "ver" there is nothing to prin
  assert.deepEqual(e.caminhos(),['/api/auth/me',CONSULTA_ROTA,'/api/pedidos-venda/expedicao'],'sem coluna que peça a leitura da etiqueta (o Corte só é lido com o menu aberto)');
  assert.deepEqual(e.bar(),['Plataforma','Contas','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
  d.querySelector('[data-pv-menu="layout"]').click();
- // 16/12/2026: + Monitorar (a Localização é do Controle de Estoque "ver", como o Status).
- assert.ok(!e.linhas().includes('imprimir'));assert.ok(!e.linhas().includes('localizacao'));assert.equal(e.linhas().length,23);
+ // 16/12/2026: + Monitorar (a Localização é do Controle de Estoque "ver", como o Status). 17/12/2026 ("não pode ter uma
+ // trava"): o Chamado deixou de pedir o Controle de Estoque "ver": a caixinha do grupo decide.
+ assert.ok(!e.linhas().includes('imprimir'));assert.ok(!e.linhas().includes('localizacao'));assert.ok(e.linhas().includes('chamado'));assert.equal(e.linhas().length,24);
  // O número encosta na borda (não há a caixinha de 34px antes dele).
  assert.equal(e.css(d.querySelector('td.pv-numero')).left,'0px');
  // Erros da rota: o motivo e o "Tentar de novo".

@@ -13,12 +13,14 @@ mala) e V3 (kfa, um código sem tag). Nada sai daqui.
 from __future__ import annotations
 
 import importlib.util
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 import pytest
+from sqlalchemy import delete
 
 from app.config import get_settings
 from app.erp_local import bling_old_orders, store_sales_filtros
@@ -26,6 +28,9 @@ from app.erp_local.api import create_app
 from app.models import (
     BlingOrder,
     CentroCusto,
+    Chamado,
+    Devolution,
+    EstoquePedidoVideo,
     NfEtiquetaArquivo,
     PricingProduct,
     ProdutoCadastro,
@@ -36,12 +41,15 @@ from app.models import (
     UserRole,
 )
 from app.models.produto_cadastro import CHAVE_CONDICAO
-from app.services import erp_acesso
+from app.models.reembolso import Reembolso
+from app.services import erp_acesso, reembolsos
 from app.services import pedidos_consulta as svc
 
 ROTA = "/api/pedidos-consulta/lista"
 PI, MALAS, V2, V3 = "261130KQCTTCRB", "2000016301250687", "V2", "V3"
 VER = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+# 17/12/2026: e o Reembolso "ver" (a coluna Reembolso da lista, pedido_reembolsos._da_equipe).
+VER_REEMBOLSO = {**VER, "reembolso": {"view": True, "edit": False, "delete": False}}
 
 _spec = importlib.util.spec_from_file_location(
     "exemplo_da_lista_do_erp",
@@ -240,22 +248,262 @@ async def test_m908_o_filtro_total_sai_do_corpo_de_quem_tem_o_total_fechado(
 
 
 async def test_m909_o_sim_nao_e_o_status_seguem_para_o_erp_e_so_contam_na_cerca(
-    client, erp, pessoa_de, auth_as, para_o_erp
+    client, db, erp, pessoa_de, auth_as, para_o_erp
 ):
-    """As chaves seguem como a tela mandou; os números de fora da cerca não trazem nem contam nada."""
+    """O Status segue como a tela mandou; os números de fora da cerca não trazem nem contam nada.
+    17/12/2026: no Sim / Não a tela manda só a escolha; os números são os do servidor (os da tela
+    são jogados fora)."""
+    db.add(Reembolso(valor=Decimal("-10.00"), origem="tela", pedido_interno="311299"))
+    await db.commit()
     corpo = {
-        "sim_nao": {"reembolso": {"numeros": ["311299", "310854", V2], "quer": "sim"}},
+        "sim_nao": {"reembolso": {"numeros": ["310854", V2], "quer": "sim"}},
         "status_plataforma": {"casos": {"Pago": ["311299"], "Enviado": ["310854"]}, "fora": []},
     }
-    auth_as(await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"]))
+    auth_as(await pessoa_de(role=UserRole.USER, permissions=VER_REEMBOLSO, stock_tags=["pi"]))
     r = await client.post(ROTA, json=corpo)
     assert numeros(r) == [PI]
-    assert {k: para_o_erp[-1][k] for k in corpo} == corpo
+    assert para_o_erp[-1]["status_plataforma"] == corpo["status_plataforma"]
+    assert para_o_erp[-1]["sim_nao"] == {"reembolso": {"numeros": ["311299"], "quer": "sim"}}
     assert r.json()["contagens"]["sim_nao"] == {"reembolso": {"sim": 1, "nao": 0}}
     assert r.json()["contagens"]["status"] == {"Pago": 1}
     r = await client.post(ROTA, json={"sim_nao": {"outra": {"numeros": [], "quer": "sim"}}})
     assert r.status_code == 422
     assert r.json()["detail"]["message"] == "Filtro inválido: sim_nao."
+
+
+# ── 17/12/2026: o Filtrar do Sim / Não e do Chamado para quem só consulta ─────────────────────────
+# Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e mesmo assim
+# nao apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava". A tela manda só a
+# escolha; o servidor lê os números da lista inteira (as fontes das células) e o ERP cerca antes de
+# filtrar e de contar. No exemplo, a pessoa .pi vê só o PI (311299); o MALAS (310854) é de fora.
+LINK = "https://mega.nz/file/exemplo#chave-de-teste"
+
+
+@pytest.fixture
+async def sem_videos(db):
+    """O conftest não esvazia `estoque_pedido_video`, e o Filtrar lê a tabela inteira."""
+    await db.execute(delete(EstoquePedidoVideo))
+    await db.commit()
+
+
+def _com_o_dado(coluna: str, numero: str):
+    """Uma linha que dá ao pedido o dado da coluna, como a célula a lê (pedido_expedicao)."""
+    if coluna == "video_envio":
+        return EstoquePedidoVideo(pedido_bling=numero, link=LINK)
+    if coluna == "video_devolucao":
+        return Devolution(pedido_bling=numero, conta="Shopee Inova", link_abertura=LINK)
+    return Devolution(pedido_bling=numero, conta="Shopee Inova", peca_situacao_id=84677)
+
+
+async def test_as_constantes_do_sim_nao_sao_as_do_erp():
+    assert svc.SIM_NAO == store_sales_filtros.SIM_NAO
+    assert svc.QUER == store_sales_filtros.QUER
+
+
+@pytest.mark.parametrize("coluna", ["video_envio", "video_devolucao", "devolucao"])
+async def test_o_sim_nao_da_expedicao_le_os_numeros_no_servidor_e_conta_so_na_cerca(
+    coluna, client, db, erp, pessoa_de, auth_as, para_o_erp, sem_videos
+):
+    db.add_all([_com_o_dado(coluna, "311299"), _com_o_dado(coluna, "310854")])
+    await db.commit()
+    pessoa = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(pessoa)
+    # Os números que vierem do navegador não valem: os do servidor, sem cerca (o ERP cerca).
+    r = await client.post(ROTA, json={"sim_nao": {coluna: {"quer": "sim", "numeros": ["999"]}}})
+    assert numeros(r) == [PI]
+    assert para_o_erp[-1]["sim_nao"] == {coluna: {"numeros": ["310854", "311299"], "quer": "sim"}}
+    assert r.json()["contagens"]["sim_nao"] == {coluna: {"sim": 1, "nao": 0}}
+    assert "310854" not in r.text and MALAS not in r.text
+    # A caixa aberta só conta; "Não" e "nenhum" filtram dentro da cerca.
+    r = await client.post(ROTA, json={"sim_nao": {coluna: {"quer": None}}})
+    assert numeros(r) == [PI] and r.json()["contagens"]["sim_nao"] == {coluna: {"sim": 1, "nao": 0}}
+    for quer in ("nao", "nenhum"):
+        assert numeros(await client.post(ROTA, json={"sim_nao": {coluna: {"quer": quer}}})) == []
+    for torto in ({coluna: {"quer": "talvez"}}, {coluna: "sim"}, {"outra": {"quer": "sim"}}, []):
+        r = await client.post(ROTA, json={"sim_nao": torto})
+        assert r.status_code == 422 and r.json()["detail"]["message"] == "Filtro inválido: sim_nao."
+    # A coluna que o grupo fecha não filtra nem conta (o "Sim (n)" diria o que ela esconde).
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": [coluna], "sem_layout": False}}
+    await db.commit()
+    r = await client.post(ROTA, json={"sim_nao": {coluna: {"quer": "nao"}}})
+    assert numeros(r) == [PI] and "sim_nao" not in para_o_erp[-1]
+    assert "sim_nao" not in r.json()["contagens"]
+    # Fechar OUTRA coluna não tira esta.
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["cliente"], "sem_layout": False}}
+    await db.commit()
+    assert numeros(await client.post(ROTA, json={"sim_nao": {coluna: {"quer": "nao"}}})) == []
+    # O operador de estoque travado (o Layout dele não está liberado) não tem a coluna: nada vai.
+    travado = await pessoa_de(
+        role=UserRole.USER,
+        permissions={"controle_estoque": {"view": True, "edit": True, "delete": True}},
+        stock_tags=["pi"],
+    )
+    auth_as(travado)
+    r = await client.post(ROTA, json={"sim_nao": {coluna: {"quer": "nao"}}})
+    assert numeros(r) == [PI] and "sim_nao" not in para_o_erp[-1]
+
+
+async def test_o_sim_nao_do_reembolso_segue_a_regua_da_celula_e_nao_sincroniza_na_lista(
+    client, db, erp, pessoa_de, auth_as, para_o_erp, monkeypatch
+):
+    """O Reembolso: todo pedido com alguma linha (também com a soma zero), pelo número do
+    sistema e pelo do marketplace, na cerca da equipe; só para quem tem a coluna (Reembolso "ver"
+    nos grupos). A lista não chama o `em_dia` (que desfaz a transação quando a trava está
+    ocupada); a célula da página continua chamando."""
+    db.add_all(
+        [
+            Reembolso(valor=Decimal("0.00"), origem="tela", pedido_interno="311299"),
+            Reembolso(valor=Decimal("-5.00"), origem="tela", pedido=MALAS),
+        ]
+    )
+    await db.commit()
+    chamadas: list[str] = []
+
+    async def em_dia(_session, **_kw):
+        chamadas.append("em_dia")
+
+    monkeypatch.setattr(reembolsos, "em_dia", em_dia)
+    pessoa = await pessoa_de(role=UserRole.USER, permissions=VER_REEMBOLSO, stock_tags=["pi"])
+    auth_as(pessoa)
+    corpo = {"sim_nao": {"reembolso": {"quer": "sim"}}}
+    r = await client.post(ROTA, json=corpo)
+    assert numeros(r) == [PI]
+    assert para_o_erp[-1]["sim_nao"] == {"reembolso": {"numeros": [MALAS, "311299"], "quer": "sim"}}
+    assert r.json()["contagens"]["sim_nao"] == {"reembolso": {"sim": 1, "nao": 0}}
+    assert MALAS not in r.text and chamadas == []
+    r = await client.post("/api/pedidos-venda/reembolso", json={"numeros": ["311299"]})
+    assert r.status_code == 200 and chamadas == ["em_dia"], "a célula segue sincronizando"
+    # Sem o Reembolso "ver" (a coluna não existe para ela) ou com a coluna fechada: nada vai.
+    sem = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(sem)
+    r = await client.post(ROTA, json={"sim_nao": {"reembolso": {"quer": "nao"}}})
+    assert numeros(r) == [PI] and "sim_nao" not in para_o_erp[-1]
+    auth_as(pessoa)
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["reembolso"], "sem_layout": False}}
+    await db.commit()
+    r = await client.post(ROTA, json={"sim_nao": {"reembolso": {"quer": "nao"}}})
+    assert numeros(r) == [PI] and "sim_nao" not in para_o_erp[-1]
+    # Junto com outra coluna aberta: só a fechada sai.
+    r = await client.post(
+        ROTA, json={"sim_nao": {"reembolso": {"quer": "nao"}, "devolucao": {"quer": None}}}
+    )
+    assert list(para_o_erp[-1]["sim_nao"]) == ["devolucao"]
+    assert r.json()["contagens"]["sim_nao"] == {"devolucao": {"sim": 0, "nao": 1}}
+    assert chamadas == ["em_dia"]
+
+
+async def test_o_chamado_vai_ao_erp_com_os_numeros_do_servidor_e_so_com_a_coluna_aberta(
+    client, db, erp, pessoa_de, auth_as, para_o_erp
+):
+    """O Chamado (a régua da tela inteira, pvChamadoFiltro): sem "Sem chamado", só os pedidos do
+    estado marcado; com ele, todos menos os do estado desmarcado. Sem o Controle de Estoque "ver"
+    também (17/12/2026: "não pode ter uma trava"); a coluna fechada pelo grupo tira o filtro."""
+    dia = datetime(2026, 12, 9, tzinfo=UTC)
+    db.add_all(
+        [
+            Chamado(
+                pedido_bling="311299",
+                pedido_marketplace=PI,
+                plataforma="shopee",
+                conta="vortan",
+                origem="devolucao",
+                canal="manual",
+                data=dia.date(),
+            ),
+            Chamado(
+                pedido_bling="310854",
+                plataforma="ml",
+                conta="marquezini",
+                origem="devolucao",
+                canal="manual",
+                data=dia.date(),
+                resolvido=True,
+                resolvido_at=dia,
+            ),
+        ]
+    )
+    await db.commit()
+    pessoa = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(pessoa)
+
+    async def lista(marcados):
+        r = await client.post(ROTA, json={"chamado": {"marcados": marcados}})
+        return numeros(r), para_o_erp[-1].get("chamado"), r.text
+
+    itens, filtro, texto = await lista(["aberto"])
+    assert itens == [PI] and filtro == {"incluir": [PI, "311299"], "excluir": None}
+    itens, filtro, texto = await lista(["resolvido"])
+    assert itens == [] and filtro == {"incluir": ["310854"], "excluir": None}
+    assert "310854" not in texto, "o número de fora da cerca não sai do servidor"
+    itens, filtro, _ = await lista(["resolvido", "sem"])
+    assert itens == [] and filtro == {"incluir": None, "excluir": [PI, "311299"]}
+    itens, filtro, _ = await lista(["aberto", "sem"])
+    assert itens == [PI] and filtro == {"incluir": None, "excluir": ["310854"]}
+    itens, filtro, _ = await lista([])
+    assert itens == [] and filtro == {"incluir": [], "excluir": None}
+    itens, filtro, _ = await lista(["aberto", "resolvido", "sem"])
+    assert itens == [PI] and filtro is None, "as três marcadas: sem filtro"
+    for torto in (
+        {"incluir": ["311299"]},
+        {"marcados": ["aberto"], "excluir": []},
+        {"marcados": ["talvez"]},
+        {"marcados": "aberto"},
+        ["aberto"],
+    ):
+        r = await client.post(ROTA, json={"chamado": torto})
+        assert r.status_code == 422 and r.json()["detail"]["message"] == "Filtro inválido: chamado."
+    # A coluna fechada pelo grupo (e a trava do operador de estoque): o filtro não vai.
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["chamado"], "sem_layout": False}}
+    await db.commit()
+    itens, filtro, _ = await lista(["resolvido"])
+    assert itens == [PI] and filtro is None
+    travado = await pessoa_de(
+        role=UserRole.USER,
+        permissions={"controle_estoque": {"view": True, "edit": True, "delete": True}},
+        stock_tags=["pi"],
+    )
+    auth_as(travado)
+    itens, filtro, _ = await lista(["resolvido"])
+    assert itens == [PI] and filtro is None
+
+
+async def test_a_expedicao_nao_manda_o_dado_da_coluna_fechada_a_quem_so_consulta(
+    client, db, pessoa_de, auth_as, sem_videos
+):
+    """17/12/2026: a célula também segue a coluna que o grupo fecha; o pedido que só tinha o dado
+    dela nem vem."""
+    db.add_all(
+        [
+            BlingOrder(bling_id=91, numero="311299", item_codigo="dg090.pi", item_index=0),
+            _com_o_dado("video_envio", "311299"),
+            _com_o_dado("video_devolucao", "311299"),
+            _com_o_dado("devolucao", "311299"),
+        ]
+    )
+    await db.commit()
+    pessoa = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(pessoa)
+    rota = "/api/pedidos-venda/expedicao"
+
+    async def celula():
+        r = await client.post(rota, json={"numeros": ["311299"]})
+        assert r.status_code == 200, r.text
+        return r.json()["pedidos"].get("311299")
+
+    tudo = await celula()
+    assert tudo["video_envio"]["link"] == LINK and tudo["video_devolucao"] == {"link": LINK}
+    assert tudo["devolucao_em"]
+    pessoa.colunas_grupo = {"pedidos": {"ocultas": ["video_envio"], "sem_layout": False}}
+    await db.commit()
+    assert {k: v for k, v in (await celula()).items() if k != "video_envio"} == {
+        k: v for k, v in tudo.items() if k != "video_envio"
+    }
+    assert (await celula())["video_envio"] is None
+    pessoa.colunas_grupo = {
+        "pedidos": {"ocultas": ["video_envio", "video_devolucao", "devolucao"], "sem_layout": False}
+    }
+    await db.commit()
+    assert await celula() is None
 
 
 async def test_filtro_invalido_e_erp_fora(client, erp, pessoa_de, auth_as, monkeypatch):

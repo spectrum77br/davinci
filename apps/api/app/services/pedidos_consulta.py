@@ -180,17 +180,20 @@ async def numeros_enviados(session: AsyncSession, de: date, ate: date | None) ->
     return numeros
 
 
+# O que não segue para o ERP como a tela mandou (filtros_da_tela).
+_SO_DO_SERVIDOR = frozenset(
+    ("cerca", "data_por", "enviados", "regras", "regras_do_cadastro", "sim_nao", "chamado")
+)
+
+
 async def filtros_da_tela(session: AsyncSession, corpo: dict[str, Any] | None) -> dict[str, Any]:
     """O corpo que a tela mandou, pronto para o ERP (ainda sem a cerca): sem o que só o servidor
     põe (`cerca`, `enviados`) e com o período do dia do envio trocado pelos pedidos enviados."""
     corpo = corpo or {}
     # 16/12/2026: `regras` (a tela pede as três colunas do produto) e `regras_do_cadastro` (a marca
-    # que só o servidor manda ao ERP: `lista`) não seguem como vieram.
-    pedido = {
-        k: v
-        for k, v in corpo.items()
-        if k not in ("cerca", "data_por", "enviados", "regras", "regras_do_cadastro")
-    }
+    # que só o servidor manda ao ERP: `lista`) não seguem como vieram. 17/12/2026: nem `sim_nao` e
+    # `chamado` (a escolha da tela: `escolhas_da_tela`; os números, `filtros_da_lista_inteira`).
+    pedido = {k: v for k, v in corpo.items() if k not in _SO_DO_SERVIDOR}
     por = corpo.get("data_por")
     if por is not None and (not isinstance(por, str) or por not in DATAS_POR):
         raise FiltroInvalidoError("Filtro inválido: data_por.")
@@ -201,6 +204,135 @@ async def filtros_da_tela(session: AsyncSession, corpo: dict[str, Any] | None) -
         if de or ate:
             pedido["enviados"] = await numeros_enviados(session, *periodo_do_envio(de, ate))
     return pedido
+
+
+# 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e
+# mesmo assim nao apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): o
+# Filtrar do Vídeo envio, do Vídeo devolução, da Devolução, do Reembolso e do Chamado também para
+# quem só consulta, para toda coluna que os grupos da pessoa deixam abertas. A tela manda só a
+# escolha (`sim_nao`: {coluna: {"quer"}}; `chamado`: {"marcados"}); os números da lista inteira
+# são lidos AQUI e vão ao ERP no formato da tela inteira, sem nunca sair do servidor. Quem cerca é
+# o ERP (store_sales_filtros.lista: a cerca da pessoa antes dos filtros e das contagens), então um
+# número de fora da cerca só deixa de achar. A coluna que os grupos fecham não filtra nem conta (o
+# "Sim (n)" contaria o que a coluna esconde).
+SIM_NAO = ("reembolso", "video_envio", "video_devolucao", "devolucao")  # = store_sales_filtros
+QUER = ("sim", "nao", "nenhum", None)  # = store_sales_filtros.QUER
+CHAMADO_OPCOES = ("aberto", "resolvido", "sem")  # o menu do Chamado (pedidos2.js, pvOptions)
+
+
+def escolhas_da_tela(
+    corpo: dict[str, Any] | None,
+) -> tuple[dict[str, str | None], frozenset[str] | None]:
+    """O que a tela pediu: ({coluna do Sim / Não: o `quer`}, as opções marcadas do Chamado; None
+    = sem o filtro). O número que vier do navegador é jogado fora. A recusa tem a frase do ERP."""
+    corpo = corpo or {}
+    sim_nao: dict[str, str | None] = {}
+    valor = corpo.get("sim_nao")
+    if valor is not None:
+        if not isinstance(valor, dict) or not set(valor) <= set(SIM_NAO):
+            raise FiltroInvalidoError("Filtro inválido: sim_nao.")
+        for coluna, pede in valor.items():
+            if pede is None:
+                continue
+            if not isinstance(pede, dict) or pede.get("quer") not in QUER:
+                raise FiltroInvalidoError("Filtro inválido: sim_nao.")
+            sim_nao[coluna] = pede.get("quer")
+    chamado = corpo.get("chamado")
+    if chamado is None:
+        return sim_nao, None
+    marcados = chamado.get("marcados") if isinstance(chamado, dict) else None
+    if (
+        not isinstance(chamado, dict)
+        or set(chamado) != {"marcados"}
+        or not isinstance(marcados, list)
+        or not all(isinstance(m, str) and m in CHAMADO_OPCOES for m in marcados)
+    ):
+        raise FiltroInvalidoError("Filtro inválido: chamado.")
+    return sim_nao, frozenset(marcados)
+
+
+def _ve_reembolso(user: User) -> bool:
+    """A coluna Reembolso: o Pedidos inteiro ou o Reembolso "ver" nos grupos (a régua da célula,
+    routers/pedido_reembolsos.require_reembolsos_ler, e da tela: erpPessoa.reembolsos)."""
+    from app.routers.pedido_reembolsos import _da_equipe
+
+    return erp_acesso.liberado(user) or _da_equipe(user)
+
+
+def _numeros(*listas: Any) -> list[str]:
+    return sorted({str(n).strip() for lista in listas for n in lista if n} - {""})
+
+
+async def _numeros_do_sim_nao(
+    session: AsyncSession, user: User, colunas: set[str]
+) -> dict[str, list[str]]:
+    """Os números (do sistema e do marketplace) de TODOS os pedidos com o dado de cada coluna,
+    com as fontes das células (sem cerca: quem cerca é o ERP)."""
+    from app.routers.pedido_expedicao import numeros_de_todos
+    from app.routers.pedido_reembolso import somas_da_pessoa
+
+    numeros = await numeros_de_todos(session, colunas - {"reembolso"})
+    if "reembolso" in colunas:
+        # Todo pedido com alguma linha (também com a soma zero), na cerca da equipe, como a célula;
+        # sem o `em_dia` (somas_da_pessoa), que desfaz a transação desta leitura.
+        somas = await somas_da_pessoa(session, user, None, sincronizar=False)
+        numeros["reembolso"] = _numeros(
+            somas,
+            (p.get("pedido_bling") for p in somas.values()),
+            (p.get("pedido_marketplace") for p in somas.values()),
+        )
+    return numeros
+
+
+async def _filtro_do_chamado(
+    session: AsyncSession, user: User, marcados: frozenset[str]
+) -> dict[str, list[str] | None] | None:
+    """O filtro do Chamado no formato do ERP, com a régua da tela inteira (pvChamadoFiltro): com
+    "Sem chamado" marcado, tira os pedidos do estado desmarcado; sem ele, só os do estado marcado
+    (pelo número do sistema e pelo do marketplace). Os chamados são os da cerca da equipe da
+    pessoa (chamados.chamados_por_pedidos, aberto vence). As três marcadas = sem filtro (None)."""
+    if marcados >= set(CHAMADO_OPCOES):
+        return None
+    from app.routers.chamados import ChamadosPorPedidosIn, chamados_por_pedidos
+
+    lidos = await chamados_por_pedidos(ChamadosPorPedidosIn(numeros=None), session, user)
+    sem = "sem" in marcados
+    achados: list[Any] = []
+    for chave, c in (lidos.get("pedidos") or {}).items():
+        if not isinstance(c, dict):
+            continue
+        marcado = ("aberto" if c.get("estado") == "aberto" else "resolvido") in marcados
+        if marcado != sem:
+            achados += [chave, c.get("pedido_bling"), c.get("pedido_marketplace")]
+    numeros = _numeros(achados)
+    return {"incluir": None, "excluir": numeros} if sem else {"incluir": numeros, "excluir": None}
+
+
+async def filtros_da_lista_inteira(
+    session: AsyncSession,
+    user: User,
+    sim_nao: dict[str, str | None],
+    marcados: frozenset[str] | None,
+) -> dict[str, Any]:
+    """`sim_nao` e `chamado` prontos para o ERP, só das colunas abertas para a pessoa (a coluna
+    fechada pelos grupos, ou pela trava do operador de estoque, sai do corpo). As colunas são
+    lidas da pessoa ANTES de qualquer leitura no banco."""
+    fechadas = acesso_colunas.ocultas(user, TABELA)
+    abertas = {
+        c for c in sim_nao if c not in fechadas and (c != "reembolso" or _ve_reembolso(user))
+    }
+    chamado = None if "chamado" in fechadas else marcados
+    saida: dict[str, Any] = {}
+    if abertas:
+        numeros = await _numeros_do_sim_nao(session, user, abertas)
+        saida["sim_nao"] = {
+            c: {"numeros": numeros[c], "quer": sim_nao[c]} for c in SIM_NAO if c in abertas
+        }
+    if chamado is not None:
+        filtro = await _filtro_do_chamado(session, user, chamado)
+        if filtro is not None:
+            saida["chamado"] = filtro
+    return saida
 
 
 async def cerca(session: AsyncSession, user: User) -> dict[str, Any] | None:
@@ -367,6 +499,7 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     cerca dela, sem os campos das colunas que os grupos dela fecham."""
     da_pessoa = await cerca(session, user)
     pedido = await filtros_da_tela(session, corpo)
+    sim_nao, marcados = escolhas_da_tela(corpo)
     cortados = acesso_colunas.campos_cortados(user, TABELA)
     if "total" in cortados:
         # M-908: com o filtro "maior que" daria para descobrir o valor que o grupo dela não vê.
@@ -379,6 +512,8 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     abertas = colunas_das_regras(user) if pede else frozenset()
     if abertas:
         pedido["regras_do_cadastro"] = True
+    # 17/12/2026: o Filtrar do Sim / Não e do Chamado (os números da lista inteira, daqui).
+    pedido.update(await filtros_da_lista_inteira(session, user, sim_nao, marcados))
     dados = await _postar(ROTA_LISTA, pedido)
     itens = dados.get("items")
     if not isinstance(itens, list):

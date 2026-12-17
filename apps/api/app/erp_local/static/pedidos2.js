@@ -55,7 +55,12 @@ const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','stat
 // saiu do Layout e virou o filtro Etiqueta da barra.
 // 16/12/2026 (Eduardo: o Filtrar do Monitorar também para quem só consulta): os grupos vêm do DaVinci já na cerca da
 // pessoa e sem as opções que o grupo dela desliga (pedido_logistica._para_a_consulta).
-const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','logistica']);
+// 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e mesmo assim nao
+// apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): e o do Vídeo envio, do Vídeo devolução,
+// da Devolução, do Reembolso e do Chamado. A tela manda só a escolha; os números da lista inteira são do servidor
+// (services/pedidos_consulta.filtros_da_lista_inteira), que os manda ao ERP sem eles chegarem aqui (pvTodosNoCorpo e
+// pvBody).
+const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','logistica','video_envio','video_devolucao','devolucao','reembolso','chamado']);
 // M-959 (16/12/2026): quem tem só a subaba Devolução (a linha Devoluções dos grupos, sem o Pedidos) também está na
 // consulta, e vê só ela: nem a lista nem outra subaba (pvSoDevolucao).
 const pvConsulta=()=>erpNivel==='movimentacao'&&(erpPessoa?.pedidos===true||erpPessoa?.devolucao===true);
@@ -73,7 +78,9 @@ const pvImprime=()=>!pvConsulta()||erpPessoa?.imprime===true;
 // deps.erp.require_pedidos_do_estoque). Quem tem só o erp_pedidos dos grupos segue como em 09/12. 14/12/2026: o Envio
 // também para quem tem a linha Envios Melhor Envio dos grupos (a etiqueta se faz no painel que abre nele).
 // 16/12/2026: a Localização é a mesma leitura do Status (POST /api/pedidos-venda/logistica), com a mesma regra.
-const PV_DO_ESTOQUE=new Set(['imprimir','status','localizacao','envio','chamado']);
+// 17/12/2026 ("não pode ter uma trava"): o Chamado saiu daqui. A caixinha Chamado do grupo decide (o servidor:
+// require_pedidos_ler e as colunas que o grupo fecha).
+const PV_DO_ESTOQUE=new Set(['imprimir','status','localizacao','envio']);
 // 14/12/2026 (Marco: "a parte de reembolso tem que ser incluída pra eles também"): a coluna Reembolso (a soma e a
 // janela "Reembolsos do pedido") também na consulta, só para quem tem a subaba Reembolsos (erpPessoa.reembolsos).
 const pvColunaAberta=key=>!pvConsulta()||PV_CONSULTA.has(key)&&!pvDoGrupo().ocultas.has(key)&&(!PV_DO_ESTOQUE.has(key)||pvImprime()||key==='envio'&&erpPessoa?.melhorEnvio===true)&&(key!=='reembolso'||erpPessoa?.reembolsos===true)&&(key!=='nota'||erpPessoa?.notas===true);
@@ -852,11 +859,17 @@ function pvTodosEnsure(tipo,{force=false}={}){
 }
 // Algo foi salvo na tela (reembolso, devolução): os números lidos antes não valem mais. Com o filtro em uso, lê na hora;
 // senão, a próxima vez que a caixa abrir (ou o filtro ligar) lê de novo.
-function pvTodosVelho(tipo){pvTodos[tipo].from=null;pvTodos[tipo].promise=null;if(PV_TODOS[tipo].colunas.some(pvFiltroUsado))pvTodosEnsure(tipo,{force:true});}
+// 17/12/2026: quem só consulta não lê os números (o servidor lê a cada leitura da lista): com o filtro em uso, a lista é
+// lida de novo (o corpo é o mesmo, então a chave é zerada).
+function pvTodosVelho(tipo){
+ if(pvConsulta()){if(PV_TODOS[tipo].colunas.some(pvFiltroUsado)){pvLoad={...pvLoad,key:null,error:''};loadStoreSales();}return;}
+ pvTodos[tipo].from=null;pvTodos[tipo].promise=null;if(PV_TODOS[tipo].colunas.some(pvFiltroUsado))pvTodosEnsure(tipo,{force:true});
+}
 // O que falta para a lista com esses filtros ligados: null (nada), 'espera' ou {key, error} da leitura que falhou.
 function pvTodosFalta(){
  let espera=false;
- for(const [tipo,{colunas,erro}] of Object.entries(PV_TODOS)){
+ // 17/12/2026: na consulta os números são do servidor (nada a esperar aqui); o Status continua como era.
+ if(!pvConsulta())for(const [tipo,{colunas,erro}] of Object.entries(PV_TODOS)){
   if(!colunas.some(pvLayoutOn))continue;
   if(pvTodos[tipo].from!==stateAt)pvTodosEnsure(tipo);
   if(pvTodos[tipo].state==='erro')return {key:`todos|${tipo}`,error:erro};
@@ -877,9 +890,11 @@ async function pvTodosProntos(){
 // No corpo da lista (o contrato da Prévia 163): o filtro ligado e, com a caixa aberta e nada desmarcado, só o pedido da
 // contagem (`quer` null; `fora` vazio). `contar:false` (o Excel): só os ligados. As duas marcadas = sem filtro.
 const pvQuer=key=>{const sim=!pvOff[key].has('sim'),nao=!pvOff[key].has('nao');return sim&&nao?null:sim?'sim':nao?'nao':'nenhum';};
+// 17/12/2026: quem só consulta manda só a escolha ({quer}): os números são do servidor.
 function pvTodosNoCorpo(b,contar){
- const entra=key=>pvLayoutOn(key)||contar&&pvCaixaAberta(key),simNao={};
+ const entra=key=>pvLayoutOn(key)||contar&&pvCaixaAberta(key),simNao={},consulta=pvConsulta();
  for(const key of PV_SIM_NAO){
+  if(consulta){if(entra(key))simNao[key]={quer:pvQuer(key)};continue;}
   const numeros=pvTodos[pvTodosDe(key)].numeros?.[key];
   if(entra(key)&&(numeros||pvQuer(key)))simNao[key]={numeros:numeros||[],quer:pvQuer(key)};
  }
@@ -898,6 +913,9 @@ function pvTodosNota(key){
  const erro=key==='status'?!pvUrg.lendo&&pvUrg.comStatus&&!pvUrg.status:pvTodos[pvTodosDe(key)].state==='erro';
  if(erro)return 'Não foi possível ler agora.';
  const n=key==='status'?storeSales?.contagens?.status:storeSales?.contagens?.sim_nao?.[key];
+ // 17/12/2026: na consulta, a lista que chegou sem a contagem (o servidor tirou a coluna que o grupo fechou) não fica
+ // em "Carregando…".
+ if(!n&&key!=='status'&&pvConsulta()&&storeSales&&!pvLoad.loading&&!pvLoad.waiting&&!pvLoad.error)return '';
  return n?'':pvLoad.error?'Não foi possível ler agora.':'Carregando…';
 }
 // ─── Logística (DaVinci, GET /api/pedidos-venda/logistica/urgentes) ──────────────────────────────
@@ -1023,7 +1041,8 @@ const PV_LOGISTICA_NOTA='Os marcados aparecem em qualquer situação.';
 const PV_SITUACAO_SEM_EFEITO='Com o filtro Logística ligado (no Layout), a lista mostra esses pedidos em qualquer situação. Mexer aqui desliga o filtro Logística.';
 const PV_LOGISTICA_DICA='Pedidos que a Logística destaca: problemas, sem regra, divergência, Correios parados e monitorar';
 const pvNeedsRulesForList=()=>PV_RULE_COLUMNS.some(pvLayoutOn);
-const pvNeedsChamadosForList=()=>pvLayoutOn('chamado');
+// 17/12/2026: na consulta o filtro do Chamado vai só com as marcadas (pvBody) e o servidor lê os chamados.
+const pvNeedsChamadosForList=()=>!pvConsulta()&&pvLayoutOn('chamado');
 // Quando o que a tela precisa do DaVinci chega: a lista que esperava sai, e a tela mostra.
 function pvDepsArrived(){if(!pvOnList())return;loadStoreSales();pvRender();}
 
@@ -1100,7 +1119,7 @@ function pvBody({contar=true}={}){
  if(pvLayoutOn('centro_custo'))listas.centro_custo=pvSkusByRule('centro',new Set(pvLayoutChecked('centro_custo')));
  if(pvLayoutOn('produtos_condicoes'))listas.condicoes=pvSkusByRule('condicoes',new Set(pvLayoutChecked('produtos_condicoes')));
  if(Object.keys(listas).length)b.listas_skus=listas;
- if(pvLayoutOn('chamado'))b.chamado=pvChamadoFiltro();
+ if(pvLayoutOn('chamado'))b.chamado=pvConsulta()?{marcados:pvLayoutChecked('chamado')}:pvChamadoFiltro();
  // M-912: grupos null = todas marcadas (só De e Até filtram).
  if(pvLayoutOn('total'))b.total=pvTotalFiltro();
  if(pvLayoutOn('previsao_entrega'))b.previsao={grupos:pvOff.previsao_entrega.size?pvLayoutChecked('previsao_entrega'):null,de:pvPrevisao.de||null,ate:pvPrevisao.ate||null};
@@ -1321,7 +1340,7 @@ function pvLayoutBox(key){
   body=`<div class="catalog-bar-menu-head"><button type="button" data-pv-lnone="total">Limpar</button></div><div class="p2-layout-values" role="radiogroup" aria-label="Comparar o Total">${opts}</div><label class="pv-data-linha pv-total-valor"><span>R$</span><input type="text" inputmode="decimal" data-pv-total-valor data-pv-focus="total-valor" value="${esc(pvTotal.texto)}" maxlength="20" placeholder="1.000,00" aria-label="Valor do Total em reais" autocomplete="off"></label>${nota?`<p class="catalog-bar-note pv-log-nota" data-pv-total-nota>${esc(nota)}</p>`:''}`;
  }else{
   const off=pvOff[key],options=pvOptions(key);
-  const waiting=PV_RULE_COLUMNS.includes(key)?pvRules.state==='loading'&&!Object.keys(pvRules.produtos).length?'Carregando…':pvRules.state==='erro'?'Não foi possível ler agora.':'':key==='chamado'?pvChamados.state==='loading'?'Carregando…':pvChamados.state==='erro'?'Não foi possível ler agora.':'':key==='previsao_entrega'&&!storeSales?.contagens?.previsao?pvLoad.error?'Não foi possível ler agora.':'Carregando…':key==='status'||PV_SIM_NAO.includes(key)?pvTodosNota(key):'';
+  const waiting=PV_RULE_COLUMNS.includes(key)?pvRules.state==='loading'&&!Object.keys(pvRules.produtos).length?'Carregando…':pvRules.state==='erro'?'Não foi possível ler agora.':'':key==='chamado'?pvConsulta()?'':pvChamados.state==='loading'?'Carregando…':pvChamados.state==='erro'?'Não foi possível ler agora.':'':key==='previsao_entrega'&&!storeSales?.contagens?.previsao?pvLoad.error?'Não foi possível ler agora.':'Carregando…':key==='status'||PV_SIM_NAO.includes(key)?pvTodosNota(key):'';
   body=`<div class="catalog-bar-menu-head"><button type="button" data-pv-lall="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-lnone="${key}">Limpar</button></div><div class="p2-layout-values">${waiting?`<p class="catalog-bar-note">${waiting}</p>`:''}${options.map(([v,t,dica])=>pvBox('data-pv-lvalue',key,v,t,!off.has(v),dica)).join('')}</div>${key==='previsao_entrega'?pvPrevisaoDatas():''}`;
  }
  return `<div class="p2-layout-filter" data-pv-layout-box="${key}" role="group" aria-label="Filtrar ${esc(label)}">${body}</div>`;
