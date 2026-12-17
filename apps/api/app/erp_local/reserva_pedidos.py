@@ -1057,6 +1057,8 @@ def armazens_do_item(db, codigo) -> dict[str, str]:
             for tag, info in armazem.do_produto(db, achado[0]).items()
             if info["status"] == armazem.ATIVO
         }
+    if achado and achado[1] == armazem.GERAL and armazem.nova(db):
+        return _com_o_geral(db, achado[0])
     tags = tuple(t for t in tags_envio.lidas(db) if str(t).startswith("."))
     out = {}
     for tag in sorted(tags):
@@ -1067,6 +1069,47 @@ def armazens_do_item(db, codigo) -> dict[str, str]:
         if achado and _ativo(db, achado):
             out[tag] = achado
     return out
+
+
+def _com_o_geral(db, sku) -> dict[str, str]:
+    """M-1025 (17/12/2026): {armazém: código do registro} de quem mora no geral (mala, eletro, z;
+    produto_novo.fica_no_geral) e tem armazéns ativos abertos pelo Transferir (M-1023): os armazéns
+    e o geral, na tag em que a tela o mostra (produto_novo.tag_do_geral: a do campo Tag de envio,
+    senão .cd), com o próprio código sem tag (z2845). Sem armazém ativo: {} (segue só no geral, como
+    sempre). Se a tag do geral também for um armazém aberto (o campo mudou depois), o geral entra
+    como "geral"."""
+    from app.erp_local import produto_novo
+
+    ativos = {
+        tag: armazem.codigo_de(sku, tag)
+        for tag, info in armazem.do_produto(db, sku).items()
+        if info["status"] == armazem.ATIVO
+    }
+    if not ativos or not produto_novo.fica_no_geral(db, sku):
+        return {}
+    tag = produto_novo.tag_do_geral(db, sku)
+    return {**ativos, (armazem.GERAL if tag in ativos else tag): sku}
+
+
+def _ficha_ativa(db, sku) -> bool:
+    """A Situação da ficha do código sem tag (o geral de mala, eletro e z) está Ativo?"""
+    from app.erp_local import product_details
+
+    return product_details.details(db, sku)["status"] == "active"
+
+
+def _do_geral(registros, codigo) -> str | None:
+    """A tag em que `registros` (armazens_do_item) põe o geral do código, ou None."""
+    return next((t for t, c in registros.items() if c == codigo), None)
+
+
+def _abrir_registro(db, codigo, bruto, grafo) -> dict:
+    """O item lido no registro de um armazém (dg019.sp, z2845.sp) ou no geral de quem mora nele
+    (z2845): direto onde ele está, sem escolher o armazém de novo (o geral daria laço)."""
+    achado = armazem.local(db, codigo)
+    if achado and achado[1]:
+        return _no_lugar(db, codigo, bruto, achado, grafo)
+    return pecas_do_item(db, {"codigo": codigo, "quantidade": bruto}, grafo)
 
 
 def _folga(db, lido) -> Decimal:
@@ -1098,18 +1141,23 @@ def _sem_armazem(db, item, codigo, bruto, grafo) -> dict | None:
     grafo = grafo or _Grafo(db)
 
     def abrir(tag):
-        return pecas_do_item(db, {"codigo": registros[tag], "quantidade": bruto}, grafo)
+        return _abrir_registro(db, registros[tag], bruto, grafo)
 
     pedido = str((item or {}).get("armazem") or "").strip().lower()
     if pedido in registros:
         tag, regra = pedido, (item or {}).get("regra") or REGRA_PEDIDO
         lido = abrir(tag)
     else:
-        candidatos = sorted(registros)
+        candidatos, geral = sorted(registros), _do_geral(registros, codigo)
         # A categoria é do produto: do registro hoje, do número com a base sem o armazém no código.
         produtos = {(armazem.local(db, registros[t]) or (registros[t],))[0] for t in candidatos}
         if any(_celular(db, sku) for sku in produtos):
-            candidatos = [t for t in candidatos if t not in FORA_DO_CELULAR]
+            # M-1025: o geral do z celular (o z2831, na tag .dv do campo) sempre vendeu: só os
+            # armazéns .cd e .dv ficam de fora.
+            candidatos = [t for t in candidatos if t not in FORA_DO_CELULAR or t == geral]
+        # M-1025: os armazéns entram só ativos; o geral inativo (a ficha) sai se sobra outro.
+        if geral in candidatos and len(candidatos) > 1 and not _ficha_ativa(db, registros[geral]):
+            candidatos = [t for t in candidatos if t != geral]
         if not candidatos:
             return {
                 "resultado": "nao_encontrado",
@@ -1190,9 +1238,9 @@ def _no_principal(db, aberto, tag, grafo) -> dict | None:
     registros = armazens_do_item(db, codigo)
     if q is None or tag not in registros:
         return ficou
-    if tag in FORA_DO_CELULAR and _tem_celular(db, aberto):
+    if tag in FORA_DO_CELULAR and _tem_celular(db, aberto) and tag != _do_geral(registros, codigo):
         return ficou
-    lido = pecas_do_item(db, {"codigo": registros[tag], "quantidade": bruto}, grafo)
+    lido = _abrir_registro(db, registros[tag], bruto, grafo)
     if lido["resultado"] != "pecas" or _folga(db, lido) < q:
         return ficou
     nova = {
@@ -1290,7 +1338,32 @@ def saidas_do_livro(db, bling_id) -> dict[tuple[str, str], list[str]]:
         saida = item.get("saida")
         if isinstance(saida, dict) and saida.get("armazem"):
             out[_chave_item(item)].append(saida["armazem"])
+        elif tag := _no_geral_de_antes(db, item):
+            out[_chave_item(item)].append(tag)
     return out
+
+
+def _no_geral_de_antes(db, item) -> str | None:
+    """M-1025: o item que reservou no geral quando o produto (mala, eletro, z) ainda não tinha
+    armazém, sem `saida`: a tag do geral, para a baixa sair de onde a reserva ficou, mesmo que
+    depois um armazém dele tenha mais. Vale quando as peças da reserva são as que o geral daria
+    hoje (no kit de mala com peça presa a um armazém pela estrutura, bp1+a7 com a a7 do .ra, as
+    duas chaves). None para todo o resto."""
+    if not isinstance(item, dict) or item.get("resultado") != "pecas" or not item.get("pecas"):
+        return None
+    codigo = str(item.get("codigo") or "").strip()
+    achado = armazem.local(db, codigo)
+    if not achado or achado[1] != armazem.GERAL or not armazem.nova(db):
+        return None
+    tag = _do_geral(_com_o_geral(db, achado[0]), achado[0])
+    if tag is None:
+        return None
+    lido = _no_lugar(db, codigo, item.get("quantidade"), achado, None)
+
+    def chaves(aberto):
+        return sorted(str(p.get("sku")) for p in aberto.get("pecas") or [] if isinstance(p, dict))
+
+    return tag if lido.get("resultado") == "pecas" and chaves(lido) == chaves(item) else None
 
 
 ITEM_SQL = (
@@ -1328,13 +1401,33 @@ def pecas_do_item(db, item, grafo=None) -> dict:
     # o armazém no código, o número e o depósito do armazém. `depot` None = o produto tem armazéns
     # e o código não disse qual: escolhe, como o código que o Estoque não tem.
     achado = armazem.local(db, codigo)
-    if achado is None or achado[1] is None:
+    # M-1025 (17/12/2026): quem mora no geral (mala, eletro, z) e tem armazéns abertos pelo
+    # Transferir também escolhe, contando o geral na tag dele (armazens_do_item); sem armazém
+    # ativo, segue no geral como sempre.
+    do_geral = (
+        achado is not None
+        and achado[1] == armazem.GERAL
+        and armazem.nova(db)
+        and bool(armazem.do_produto(db, achado[0]))
+    )
+    if achado is None or achado[1] is None or do_geral:
         dica = (sku_taken(db, codigo) or armazem.parecido(db, codigo)) if achado is None else None
         if dica is None:
             escolhido = _sem_armazem(db, item, codigo, bruto, grafo)
             if escolhido is not None:
                 return {**out, **escolhido}
-        return {**out, "resultado": "nao_encontrado", "dica": dica if dica != codigo else None}
+        if not do_geral:
+            return {**out, "resultado": "nao_encontrado", "dica": dica if dica != codigo else None}
+    return _no_lugar(db, codigo, bruto, achado, grafo)
+
+
+def _no_lugar(db, codigo, bruto, achado, grafo) -> dict:
+    """O item lido onde ele mora (`achado` = (sku, depósito) de armazem.local): as peças Simples ×
+    quantidade, na chave daquele depósito (o kit pela estrutura de agora)."""
+    q = _quantidade(bruto)
+    out = {"codigo": codigo, "quantidade": _qtd(q) if q is not None else _bruto(bruto)}
+    if q is None:
+        return {**out, "resultado": "quantidade"}
     sku, depot = achado
     row = db.execute("SELECT sku,kind FROM products WHERE sku=?", (sku,)).fetchone()
     if row["kind"] == "service":
