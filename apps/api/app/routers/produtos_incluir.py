@@ -15,13 +15,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.deps.auth import require_admin
-from app.models import User
+from app.deps.auth import require_active_user, require_admin
+from app.models import User, UserRole
+from app.services import pedidos_consulta
 from app.services import produto_incluir as svc
 
 router = APIRouter(prefix="/api/produtos-incluir", tags=["products"])
@@ -45,8 +46,17 @@ def _erro(exc: svc.RecusaError) -> HTTPException:
     return HTTPException(exc.status, detail=exc.detail())
 
 
+async def _admin_ou_devolucao(user: Annotated[User, Depends(require_active_user)]) -> User:
+    """17/12/2026: as listas de Cadastros (cores, condições, centros) também para quem faz a
+    devolução pela tela Pedidos: o Perdimento cadastra o produto que veio na janela da devolução
+    (quem grava é o Salvar dela, routers/pedido_devolucao.py). Só lê."""
+    if user.role == UserRole.ADMIN or pedidos_consulta.faz_devolucao(user):
+        return user
+    raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "admin_only"})
+
+
 @router.get("/opcoes")
-async def opcoes(session: Sessao, _u: Admin) -> dict:
+async def opcoes(session: Sessao, _u: Annotated[User, Depends(_admin_ou_devolucao)]) -> dict:
     return await svc.opcoes(session)
 
 

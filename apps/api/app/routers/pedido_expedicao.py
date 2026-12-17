@@ -112,7 +112,6 @@ from app.services import (
     pedido_armazem,
     pedidos_consulta,
 )
-from app.services.atendimento import troca
 from app.services.bling_situacoes import SITUACAO_EM_ABERTO, SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.quem_fez import nome_ou_traco
 from app.services.sku_tags import classify_sku_tag, z_do_centro
@@ -309,9 +308,10 @@ async def _videos(
 @router.post("/expedicao")
 async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
-    # M-836: o "Iniciar" da coluna Devolução só para quem abre a janela (o Pedidos inteiro) e pode
-    # mudar a situação; quem só consulta vê a data ou "—".
-    pode_iniciar = bool(erp_acesso.liberado(user) and troca.pode_escrever(user))
+    # M-836: o "Iniciar" da coluna Devolução para quem salva a janela: o Pedidos inteiro que pode
+    # mudar a situação e, desde 17/12/2026 ("o grupo dela no caso"), quem tem Devoluções "editar"
+    # nos grupos (pedidos_consulta.faz_devolucao); os outros veem a data ou "—".
+    pode_iniciar = pedidos_consulta.faz_devolucao(user)
     if numeros and not erp_acesso.liberado(user):
         numeros = await pedidos_consulta.numeros_na_cerca(session, user, numeros)
     if not numeros:

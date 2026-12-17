@@ -253,13 +253,31 @@ test('M-836: Perdimento with "Chegou outro produto no lugar" asks to register it
  assert.equal(e.d.getElementById('pdv-produto'),null);assert.ok(e.janela(),'a janela da devolução segue aberta');
 });
 
-test('M-836: who only consults (the Pedidos of the groups) sees the date or "—", never the button, and nothing opens',async()=>{
+test('M-836: who only consults (the Pedidos of the groups) without Devoluções "editar" — the server says no pode_iniciar: the date or "—", never the button, and nothing opens',async()=>{
  const me={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
- const e=await setup({portao:true,me});
+ const e=await setup({portao:true,me,podeIniciar:false});
  assert.equal(e.d.querySelector('[data-pv-devolucao]'),null);
  assert.equal(e.cell('2612041TSXF7J8','Devolução').textContent,'—');
  assert.equal(e.cell('2612050SALVO01','Devolução').textContent,'13/12/2026');
  assert.equal(e.calls('/api/pedidos-venda/910001/devolucao').length,0);
+});
+
+test('17/12 (Eduardo: "a thatcher precisa ver o botão iniciar", "o grupo dela no caso"): the group with Devoluções "editar" reads the Pedidos of the groups — the server says pode_iniciar, the list shows "Iniciar", the window opens, saves like the administrator and the row shows the date',async()=>{
+ const me={id:'u-th',name:'thatcher',role:'user',status:'active',permissions:{erp_pedidos:{view:true},devolucoes:{view:true,edit:true}},stock_tags:['dv'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,erp_devolucao:true,colunas:{}};
+ const e=await setup({portao:true,me});
+ assert.ok(e.calls('/api/pedidos-consulta/lista','POST').length>=1,'a lista é a de consulta');
+ const b=e.cell('2000015873341921','Devolução').querySelector('button.pv-devolucao-iniciar');
+ assert.ok(b);assert.equal(b.textContent,'Iniciar');
+ await e.iniciar('2000015873341921');
+ assert.ok(e.janela(),'a janela abriu');
+ assert.equal(e.calls('/api/pedidos-venda/910004/devolucao').length,1);
+ await e.change(e.q('[data-pdv-chegou][value="nao"]'),true);
+ await e.change(e.q(`[data-pdv-aconteceu][value="${PROBLEMAS}"]`),true);
+ assert.equal(e.falta(),'');
+ e.salvar().click();await settle(10);
+ assert.deepEqual(e.calls('/api/pedidos-venda/910004/devolucao','POST')[0].body,{responsavel_id:'u-harry',chegou:false,video:null,o_que_aconteceu:PROBLEMAS,pecas:[]});
+ assert.equal(e.janela(),null);
+ assert.match(e.cell('2000015873341921','Devolução').textContent,/^\d{2}\/\d{2}\/\d{4}$/);
 });
 
 // ─── E: as peças no painel ───────────────────────────────────────────────────────────────────────

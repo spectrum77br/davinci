@@ -1616,7 +1616,11 @@ def _fence(cerca):
 
     11/12/2026 (Eduardo: "travar nas 3"): "situacoes": ["6", "21", "15"] | None, the situations of
     the order the person reads (the warehouse staff: Em aberto, Em digitação, Em andamento). A sale
-    in any other situation, or still without an order in the system, stays outside the fence."""
+    in any other situation, or still without an order in the system, stays outside the fence.
+
+    17/12/2026 (Eduardo: "a thatcher precisa ver o botão iniciar, ela que vai fazer a devolução"):
+    "sem_tag_nas_situacoes": ["83957"] | absent, the situations where the stock tag does not cut
+    (Aguardando Devolução, for whoever does the return). The team and "situacoes" still cut."""
     if cerca is None:
         return None
     if not isinstance(cerca, dict):
@@ -1625,6 +1629,9 @@ def _fence(cerca):
     situations = _list(cerca, "situacoes")
     if situations is not None and not all(s.isdigit() for s in situations):
         raise _fail("cerca")
+    untagged = _list(cerca, "sem_tag_nas_situacoes") or []
+    if not all(s.isdigit() for s in untagged):
+        raise _fail("cerca")
     centros = cerca.get("z_centro") or {}
     if not isinstance(centros, dict) or len(centros) > MAX_LIST:
         raise _fail("cerca")
@@ -1632,6 +1639,7 @@ def _fence(cerca):
         "tags": None if tags is None else {t.lower() for t in tags},
         "equipes": None if teams is None else set(teams),
         "situacoes": None if situations is None else {int(s) for s in situations},
+        "sem_tag": {int(s) for s in untagged},
         "centros": {str(k): str(v) for k, v in centros.items()},
         "memo": {},
     }
@@ -1648,7 +1656,7 @@ def within(row, cerca):
     situations = cerca.get("situacoes")
     if situations is not None and row["bling_situation"] not in situations:
         return False
-    if cerca["tags"] is None:
+    if cerca["tags"] is None or row["bling_situation"] in cerca.get("sem_tag", ()):
         return True
     if row["channel"] == bling_presencial.CHANNEL:
         return _display_within(row["itens"], cerca)
@@ -1686,6 +1694,7 @@ def scoped_rows(rows, cerca):
             continue
         if (
             cerca["tags"] is not None
+            and row["bling_situation"] not in cerca.get("sem_tag", ())
             and row.get("_original_items")
             and not _display_within(row["itens"], cerca)
         ):

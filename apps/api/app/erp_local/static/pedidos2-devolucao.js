@@ -77,14 +77,15 @@ function pvDevolucaoCell(s){
  if(pvExp.state==='erro')return pvExpVazio();
  const x=pvExpOf(s);
  if(String(s.bling_situation??'')===String(PDV_AGUARDANDO)){
-  if(!pvConsulta()&&pvExp.podeIniciar===true)return `<td class="pv-devolucao"><button type="button" class="pv-devolucao-iniciar" data-pv-devolucao="${esc(pvSaleKey(s))}" title="${esc(PDV_DICA_INICIAR)}">Iniciar</button></td>`;
+  // 17/12/2026 ("o grupo dela no caso"): quem tem Devoluções "editar" no grupo também inicia (o servidor diz em podeIniciar).
+  if(pvExp.podeIniciar===true)return `<td class="pv-devolucao"><button type="button" class="pv-devolucao-iniciar" data-pv-devolucao="${esc(pvSaleKey(s))}" title="${esc(PDV_DICA_INICIAR)}">Iniciar</button></td>`;
   return `<td${pvTip(PDV_SEM_PODER)} data-pv-devolucao-sem>${pvDash}</td>`;
  }
  const em=x?.devolucao_em,q=em?pvQuando(em):null;
  return q?`<td title="${esc(`Devolução salva em ${pvDiaAnoHora(em)}`)}" data-pv-devolucao-em>${esc(`${q.dia}/${q.ano}`)}</td>`:`<td>${pvDash}</td>`;
 }
 document.addEventListener('click',e=>{
- const b=e.target.closest?.('[data-pv-devolucao]');if(!b||!pvOnList()||pvConsulta())return;
+ const b=e.target.closest?.('[data-pv-devolucao]');if(!b||!pvOnList()||pvExp.podeIniciar!==true)return;
  e.preventDefault();const v=pvSaleOf(b.dataset.pvDevolucao);if(v)pdvAbrir(v,{origem:b});
 });
 

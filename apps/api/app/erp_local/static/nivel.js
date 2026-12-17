@@ -115,6 +115,16 @@ const erpRotaDeMelhorEnvio=(c,metodo)=>{
 // (…/devolucoes/financeiro) é só do administrador e não sai daqui.
 const ERP_ROTA_DEVOLUCAO='/api/pedidos-venda/devolucoes';
 const erpRotaDeDevolucao=(c,metodo)=>erpPessoa?.devolucao===true&&c===ERP_ROTA_DEVOLUCAO&&String(metodo||'GET').toUpperCase()==='GET';
+// 17/12/2026 (Eduardo: "a thatcher precisa ver o botão iniciar, ela que vai fazer a devolução", "o grupo dela no caso"):
+// a janela "Devolução do pedido N" (ler e salvar) e as listas de Cadastros do produto que veio no Perdimento, para quem
+// tem a linha Devoluções e o Pedidos dos grupos. Quem salva e de qual pedido o servidor decide (Devoluções "editar" e a
+// equipe do pedido: routers/pedido_devolucao.py).
+const ERP_ROTA_JANELA_DEVOLUCAO_RE=/^\/api\/pedidos-venda\/\d{1,20}\/devolucao$/;
+const erpRotaDaJanelaDevolucao=(c,metodo)=>{
+ if(erpPessoa?.devolucao!==true||erpPessoa?.pedidos!==true)return false;
+ const m=String(metodo||'GET').toUpperCase();
+ return ERP_ROTA_JANELA_DEVOLUCAO_RE.test(c)&&(m==='GET'||m==='POST')||c==='/api/produtos-incluir/opcoes'&&m==='GET';
+};
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';
@@ -137,7 +147,7 @@ const erpBarrados=[];
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
  const metodoDe=(url,options)=>options?.method||url?.method||'GET';
- const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo)||erpRotaDeNota(c,metodo));
+ const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo)||erpRotaDaJanelaDevolucao(c,metodo)||erpRotaDeNota(c,metodo));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);

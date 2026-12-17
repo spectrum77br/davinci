@@ -213,10 +213,14 @@ async def cerca(session: AsyncSession, user: User) -> dict[str, Any] | None:
     situacoes = situacoes_da_pessoa(user)
     if tags is None and equipes is None and situacoes is None:
         return None
+    livres = situacoes_sem_tag(user) if tags is not None else []
     return {
         "tags": tags,
         "equipes": equipes,
         "situacoes": situacoes,
+        # 17/12/2026: a situação em que a tag não corta (a devolução, `situacoes_sem_tag`). O ERP
+        # antigo ignora a chave: só corta mais, nunca menos.
+        **({"sem_tag_nas_situacoes": livres} if livres else {}),
         # O z sem tag com o Centro de custo Mala/Eletro é da mala/do eletro (M-464), como lá.
         "z_centro": await z_do_centro(session) if tags is not None else {},
     }
@@ -399,6 +403,49 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     return dados
 
 
+# 17/12/2026 (Eduardo: "a thatcher precisa ver o botão iniciar, ela que vai fazer a devolução", "o
+# grupo dela no caso"): a devolução pela tela Pedidos (o Iniciar e a janela da M-836) é de quem tem
+# a linha Devoluções no grupo, como a tela Devoluções era. Nela a tag do estoque não corta, só a
+# equipe (a decisão do mesmo dia para a subaba Devolução, devolucao_financeiro.na_cerca): o pedido
+# em Aguardando Devolução da equipe aparece na lista mesmo sem item das tags da pessoa.
+SITUACOES_DA_DEVOLUCAO = ("83957",)  # Aguardando Devolução (devolucao_pecas.AGUARDANDO)
+
+
+def _devolucoes(user: User, acao: str) -> bool:
+    return ((user.permissions or {}).get("devolucoes") or {}).get(acao) is True
+
+
+def faz_devolucao(user: User | None) -> bool:
+    """O Iniciar da coluna Devolução e o Salvar da janela "Devolução do pedido N": o Pedidos
+    inteiro com a régua da M-836 (`troca.pode_escrever`), como era, OU quem tem Devoluções
+    "editar" nos grupos e lê os pedidos. A rota ainda confere a equipe do pedido."""
+    if user is None:
+        return False
+    from app.services.atendimento import troca
+
+    if erp_acesso.liberado(user) and troca.pode_escrever(user):
+        return True
+    return _devolucoes(user, "edit") and (erp_acesso.liberado(user) or erp_acesso.ve_pedidos(user))
+
+
+def ve_devolucao(user: User | None) -> bool:
+    """A prévia da janela (só lê): o Pedidos inteiro, como era, ou Devoluções "ver" nos grupos."""
+    if user is None:
+        return False
+    if erp_acesso.liberado(user):
+        return True
+    return _devolucoes(user, "view") and erp_acesso.ve_pedidos(user)
+
+
+def situacoes_sem_tag(user: User) -> list[str]:
+    """As situações em que a tag do estoque não corta a lista da pessoa (a equipe e as situações
+    do armazém continuam cortando): Aguardando Devolução, para quem tem Devoluções "ver"."""
+    if user.role == UserRole.ADMIN or not _devolucoes(user, "view"):
+        return []
+    sit = situacoes_da_pessoa(user)
+    return [s for s in SITUACOES_DA_DEVOLUCAO if sit is None or s in sit]
+
+
 async def numeros_na_cerca(session: AsyncSession, user: User, numeros: list[str]) -> list[str]:
     """Dentre os números de pedido do sistema, os que a pessoa vê (a mesma cerca, pelo espelho
     do pedido no DaVinci). Administrador: todos."""
@@ -411,7 +458,33 @@ async def numeros_na_cerca(session: AsyncSession, user: User, numeros: list[str]
     if tags is None and lojas is None:
         return numeros
     dentro = await _pedidos_na_cerca(session, numeros, tags, lojas=lojas)
+    livres = situacoes_sem_tag(user) if tags is not None else []
+    fora = [n for n in numeros if n not in dentro]
+    if livres and fora:
+        dentro = set(dentro) | await _da_equipe_nas_situacoes(session, fora, livres, lojas)
     return [n for n in numeros if n in dentro]
+
+
+async def _da_equipe_nas_situacoes(
+    session: AsyncSession, numeros: list[str], situacoes: list[str], lojas: set[str] | None
+) -> set[str]:
+    """Dentre os números, os do pedido MAIS NOVO com o número (ele se repete entre anos) que está
+    numa das `situacoes` e é de loja da equipe (None = sem cerca de equipe)."""
+    linhas = (
+        await session.execute(
+            select(BlingOrder.numero, BlingOrder.situacao, BlingOrder.loja)
+            .where(BlingOrder.numero.in_(numeros), BlingOrder.bling_id.is_not(None))
+            .order_by(BlingOrder.numero, BlingOrder.data.desc().nullslast())
+        )
+    ).all()
+    mais_novo: dict[str, tuple[str, str]] = {}
+    for n, sit, loja in linhas:
+        mais_novo.setdefault(n, (str(sit or ""), str(loja or "")))
+    return {
+        n
+        for n, (sit, loja) in mais_novo.items()
+        if sit in situacoes and (lojas is None or loja in lojas)
+    }
 
 
 async def resumo(
