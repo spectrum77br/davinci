@@ -116,9 +116,9 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   assert.equal(G.textoDosGrupos({ role: 'user', grupos: [{ id: 1, nome: 'Estoque' }, { id: 2, nome: 'Vendas' }] }), 'Estoque, Vendas')
   // ── as colunas das tabelas (09/12/2026)
   assert.deepEqual(TABELAS.map((t) => [t.chave, t.tela]).find(([c]) => c === 'contas'), ['contas', 'lojas_info'])
-  // M-676: a coluna Exceções saiu de Contas (as regras ficam na janela da Restrição): 25 colunas.
-  assert.equal(CONTAS.colunas.length, 25)
-  assert.deepEqual(CONTAS.colunas.filter((c) => c.servidor).map((c) => c.rotulo), ['Responsável', 'Servidor', 'CNPJ', 'Banco', 'E-mail', 'Fone', 'Senha', 'End. Envio', 'End. Devolução', 'Obs', 'Bling ID'])
+  // M-676: a coluna Exceções saiu de Contas (as regras ficam na janela da Restrição). M-996 (17/12/2026): sem o Bling ID, 24 colunas.
+  assert.equal(CONTAS.colunas.length, 24)
+  assert.deepEqual(CONTAS.colunas.filter((c) => c.servidor).map((c) => c.rotulo), ['Responsável', 'Servidor', 'CNPJ', 'Banco', 'E-mail', 'Fone', 'Senha', 'End. Envio', 'End. Devolução', 'Obs'])
   // As mesmas chaves e os mesmos nomes do Layout da tela (pages/store-info.vue, COLUNAS), na ordem.
   {
     const pagina = ler('pages/store-info.vue')
@@ -133,9 +133,9 @@ const CONTAS = TABELAS.find((t) => t.chave === 'contas')
   const semSenha = G.comColuna(CONTAS, vazia, 'password', false)
   assert.deepEqual(G.comColuna(CONTAS, semSenha, 'email', false), { ocultas: ['email', 'password'], sem_layout: false })
   assert.deepEqual(G.comColuna(CONTAS, { ocultas: ['email', 'password'], sem_layout: true }, 'email', true), { ocultas: ['password'], sem_layout: true })
-  assert.equal(G.contagemDasColunas(CONTAS, vazia), 'todas as 25')
-  assert.equal(G.contagemDasColunas(CONTAS, { ocultas: ['email', 'password'], sem_layout: false }), '23 de 25')
-  assert.equal(G.resumoDaTabela(CONTAS, { ocultas: ['email', 'password'], sem_layout: true }), '23 de 25 colunas · sem Layout')
+  assert.equal(G.contagemDasColunas(CONTAS, vazia), 'todas as 24')
+  assert.equal(G.contagemDasColunas(CONTAS, { ocultas: ['email', 'password'], sem_layout: false }), '22 de 24')
+  assert.equal(G.resumoDaTabela(CONTAS, { ocultas: ['email', 'password'], sem_layout: true }), '22 de 24 colunas · sem Layout')
   // 11/12/2026: a caixinha do Layout. Na Pedidos ela é também a trava do pessoal do Controle de Estoque
   // (apps/api/app/services/erp_acesso.py, layout_liberado): a legenda diz as duas coisas, em português simples.
   const DICA = 'Com o Layout, a pessoa arruma a ordem, esconde e filtra as colunas liberadas. Sem ele, ela vê as liberadas como estão.'
@@ -1481,7 +1481,7 @@ const celula = (linha, i) => linha[i]
     await w.abrirOuFechar('Cadastros › Contas')
     await w.clicar('Ver', 'Cadastros › Contas › Contas')
     assert.deepEqual([marcas('Cadastros › Contas'), marcas('Cadastros › Contas › Plataforma'), marcas('Cadastros › Contas › Celular')], [['traço', false, false], [true, false, false], [false, false, false]], 'Celular, E-mail e Servidor são de outra chave')
-    assert.equal(t.texto(botaoColunas()), 'todas as 25 colunas')
+    assert.equal(t.texto(botaoColunas()), 'todas as 24 colunas')
     assert.equal(j().querySelector('[data-colunas-quadro]'), null, 'fechado até clicar')
     await t.clicar(botaoColunas())
     const quadro = () => j().querySelector('[data-colunas-quadro="contas"] [data-tabela="contas"]')
@@ -1490,8 +1490,8 @@ const celula = (linha, i) => linha[i]
     assert.deepEqual(caixas().map((c) => c.dataset.coluna), CONTAS.colunas.map((c) => c.chave))
     assert.ok(caixas().every((c) => c.checked && c.type === 'checkbox' && /\bsize-4\b.*\baccent-primary\b/.test(c.className)), 'caixinhas como as do Layout, todas marcadas')
     assert.deepEqual([...quadro().querySelectorAll('[data-acao]')].map((b) => [b.dataset.acao, t.texto(b)]), [['colunas-marcar-todas', 'Marcar todas'], ['colunas-limpar', 'Limpar']])
-    assert.equal(quadro().querySelectorAll('[data-icone="Lock"]').length, 11, 'o cadeado nas que o servidor corta')
-    assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), 'todas as 25 colunas à vista')
+    assert.equal(quadro().querySelectorAll('[data-icone="Lock"]').length, 10, 'o cadeado nas que o servidor corta')
+    assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), 'todas as 24 colunas à vista')
     const layout = () => quadro().querySelector('[data-campo="layout"]')
     assert.ok(layout().checked, 'o Layout da pessoa fica, até tirar')
     assert.equal(layout().closest('label').title, 'Com o Layout, a pessoa arruma a ordem, esconde e filtra as colunas liberadas. Sem ele, ela vê as liberadas como estão.')
@@ -1499,12 +1499,12 @@ const celula = (linha, i) => linha[i]
     await t.clicar(quadro().querySelector('[data-coluna="password"]'))
     await t.clicar(quadro().querySelector('[data-coluna="email"]'))
     await t.clicar(layout())
-    assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), '23 de 25 colunas à vista')
-    assert.equal(t.texto(botaoColunas()), '23 de 25 colunas · sem Layout')
+    assert.equal(t.texto(quadro().querySelector('[data-tabela-resumo]')), '22 de 24 colunas à vista')
+    assert.equal(t.texto(botaoColunas()), '22 de 24 colunas · sem Layout')
     // "Limpar" e "Marcar todas", como no Layout.
     await t.clicar(quadro().querySelector('[data-acao="colunas-limpar"]'))
     assert.ok(caixas().every((c) => !c.checked))
-    assert.equal(t.texto(botaoColunas()), '0 de 25 colunas · sem Layout')
+    assert.equal(t.texto(botaoColunas()), '0 de 24 colunas · sem Layout')
     await t.clicar(quadro().querySelector('[data-acao="colunas-marcar-todas"]'))
     assert.ok(caixas().every((c) => c.checked))
     await t.clicar(quadro().querySelector('[data-coluna="password"]'))
@@ -1520,7 +1520,7 @@ const celula = (linha, i) => linha[i]
     await w.abrirGrupo('Vendas')
     assert.deepEqual(w.abertas(), ['Vendas', 'Chamados', 'Cadastros'], 'os quadros das subabas começam fechados: o botão diz quantas')
     assert.equal(t.texto(j().querySelector('[data-subabas-de="Cadastros › Contas"]')), '2 de 5 subabas')
-    assert.equal(t.texto(botaoColunas()), '23 de 25 colunas · sem Layout')
+    assert.equal(t.texto(botaoColunas()), '22 de 24 colunas · sem Layout')
     await t.clicar(botaoColunas())
     assert.deepEqual(caixas().filter((c) => !c.checked).map((c) => c.dataset.coluna), ['email', 'password'], 'abre como foi gravado')
     assert.ok(!layout().checked)
@@ -1542,8 +1542,8 @@ const celula = (linha, i) => linha[i]
 
     // As tabelas do registro do servidor, cada uma na linha da subaba dela.
     assert.deepEqual(TABELAS.map((x) => [x.chave, x.tela, x.nome, x.layout, x.colunas.length]), [
-      // M-676: sem a coluna Exceções.
-      ['contas', 'lojas_info', 'Contas', true, 25],
+      // M-676: sem a coluna Exceções. M-996 (17/12/2026): sem o Bling ID.
+      ['contas', 'lojas_info', 'Contas', true, 24],
       // 14/12/2026 (M-872): +Financeiro, a última (o dia do pagamento gerado pela Conferência).
       ['estoque_movimentacao', 'controle_estoque', 'Estoque › Movimentação', true, 15],
       ['estoque_produtos', 'estoque_produtos', 'Estoque › Produtos', false, 6],

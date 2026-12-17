@@ -322,8 +322,8 @@ const VAZIO = 'Nenhum banco cadastrado para a empresa deste CNPJ'
     assert.ok(p.calls.every(([m, u]) => m === 'GET' && !u.startsWith('/api/bancos')))
   }
 
-  // ─────────────── 9) toda linha soma as colunas do cabeçalho (26 com todas — M-676: sem a Exceções), com a Nova conta
-  for (const [guardado, colunas] of [['', 26], ['banco', 25], ['banco,cnpj,email', 23]]) {
+  // ─────────────── 9) toda linha soma as colunas do cabeçalho (25 com todas — M-676: sem a Exceções; M-996: sem o Bling ID), com a Nova conta
+  for (const [guardado, colunas] of [['', 25], ['banco', 24], ['banco,cnpj,email', 22]]) {
     const p = await mount({ guardado })
     p.s.openAdd()
     const h = await p.html()

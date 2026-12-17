@@ -896,6 +896,96 @@ async def test_colunas_no_me_e_o_corte_em_contas(client, make_user, auth_as, db)
     assert r.status_code == 200 and r.json() == {"password": "segredo-de-teste"}
 
 
+async def test_colunas_bling_id_saiu_de_contas_e_o_guardado_nao_trava_m996(
+    client, make_user, auth_as, db
+):
+    """M-996 (17/12/2026, Prévia 176 Parte E): a coluna Bling ID saiu de Contas (tela e janela do
+    grupo). O dado fica no banco e no GET de Contas para todos; o "bling_store_id" guardado de antes
+    num grupo ou na pessoa é descartado, e o grupo continua gravando."""
+    contas = acesso_colunas.POR_CHAVE["contas"]
+    assert "bling_store_id" not in contas.todas and len(contas.chaves) == 24
+    assert sum(1 for c in contas.colunas if c.campos) == 10  # os cadeados da janela do grupo
+
+    admin = await _admin(make_user, auth_as)
+    bling = f"9{uuid.uuid4().int % 10**9}"
+    conta = StoreInfo(
+        user_id=admin.id, platform="shopee", account_name=f"conta-{uuid.uuid4().hex[:6]}",
+        email="loja@davinci-test.com", bling_store_id=bling,
+    )
+    db.add(conta)
+    await db.commit()
+    # O grupo e a pessoa como ficaram gravados antes da M-996 (com o Bling ID desligado).
+    grupo = await _grupo(client, _nome(), CONTAS_VER, colunas={"contas": {"ocultas": ["email"]}})
+    ana = await _pessoa(make_user)
+    r = await client.put(f"/api/users/{ana.id}/grupos", json={"grupo_ids": [grupo["id"]]})
+    assert r.status_code == 200, r.text
+    antigo = {"contas": {"ocultas": ["bling_store_id", "email"], "sem_layout": False}}
+    g = (
+        await db.execute(
+            select(AcessoGrupo)
+            .where(AcessoGrupo.id == grupo["id"])
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    g.colunas = antigo
+    pessoa = await _relida(db, ana)
+    pessoa.colunas_grupo = {"contas": {"ocultas": ["email", "bling_store_id"], "sem_layout": False}}
+    await db.commit()
+    so_email = {"contas": {"ocultas": ["email"], "sem_layout": False}}
+
+    # A janela do grupo: a tabela sem o Bling ID e o grupo sem ele.
+    lista = (await client.get(URL)).json()
+    (na_tela,) = [t for t in lista["tabelas"] if t["chave"] == "contas"]
+    assert "bling_store_id" not in [c["chave"] for c in na_tela["colunas"]]
+    assert len(na_tela["colunas"]) == 24
+    (o_grupo,) = [x for x in lista["grupos"] if x["id"] == grupo["id"]]
+    assert o_grupo["colunas"] == so_email
+
+    # A pessoa: o /me sem o Bling ID; o GET de Contas continua trazendo o código (não é cortado).
+    auth_as(await _relida(db, ana))
+    assert (await client.get("/api/auth/me")).json()["colunas"] == so_email
+    r = await client.get("/api/pricing/store-info")
+    assert r.status_code == 200, r.text
+    (vista,) = [c for c in r.json() if c["id"] == str(conta.id)]
+    assert vista["bling_store_id"] == bling and vista["email"] is None
+
+    # Gravar só as telas do grupo (sem "colunas"): 200, e o guardado sai limpo (grupo e pessoa).
+    auth_as(admin)
+    r = await client.patch(f"{URL}/{grupo['id']}", json={"permissoes": {"lojas_info": EDITAR}})
+    assert r.status_code == 200, r.text
+    assert r.json()["colunas"] == so_email
+    await db.refresh(g)
+    assert g.colunas == so_email
+    assert (await _relida(db, ana)).colunas_grupo == so_email
+    # Só o nome também grava.
+    r = await client.patch(f"{URL}/{grupo['id']}", json={"nome": _nome()})
+    assert r.status_code == 200, r.text
+
+    # Pedir o Bling ID de novo é recusado (a coluna não existe mais) e nada muda.
+    for corpo in (
+        {"colunas": {"contas": {"ocultas": ["bling_store_id"]}}},
+        {"permissoes": CONTAS_VER, "colunas": {"contas": {"ocultas": ["bling_store_id", "email"]}}},
+    ):
+        r = await client.patch(f"{URL}/{grupo['id']}", json=corpo)
+        assert r.status_code == 400 and r.json()["detail"]["code"] == "coluna_desconhecida", r.text
+        assert "contas.bling_store_id" in r.json()["detail"]["message"]
+    r = await client.post(
+        URL,
+        json={
+            "nome": _nome(), "permissoes": CONTAS_VER,
+            "colunas": {"contas": {"ocultas": ["bling_store_id"]}},
+        },
+    )
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "coluna_desconhecida"
+    await db.refresh(g)
+    assert g.colunas == so_email
+
+    # O administrador também segue vendo o código no GET de Contas.
+    r = await client.get("/api/pricing/store-info")
+    (vista,) = [c for c in r.json() if c["id"] == str(conta.id)]
+    assert vista["bling_store_id"] == bling
+
+
 def test_nomes_no_historico():
     assert nomes.tela_da_api("/api/acesso/grupos/3") == "Cadastros › Usuários › Grupos"
     assert nomes.tela_da_api("/api/users/abc/grupos") == "Cadastros › Usuários"
