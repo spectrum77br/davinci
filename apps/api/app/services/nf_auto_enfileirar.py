@@ -1624,6 +1624,11 @@ def observacao_sem_estoque(skus: list[str]) -> str:
     return "Sem estoque — saldo negativo: " + ", ".join(skus)
 
 
+# M-1009: quanto o recado espera a linha do pedido presa por outra transação (o botão manual, o
+# Enfileirar) antes de desistir (só log): o PUT das Observações e o 83955 não ficam esperando.
+_RECADO_ESPERA = "2s"
+
+
 async def gravar_recado(session, textos: dict[str, str]) -> None:
     """M-1009 (Prévia 177): o recado da nota de cada pedido (`textos[numero]`, o mesmo das
     Observações) gravado no DaVinci, em `nf_faturamento.recado` e `recado_em`.
@@ -1663,9 +1668,10 @@ async def escrever_observacoes(session, textos: dict[str, str], *, evento: str) 
     mesmo assim). Chamar ANTES do PATCH de situação — o PUT leva o body
     inteiro e um GET stale reverteria o 83955.
 
-    M-1009: antes do Bling, o mesmo recado vai ao DaVinci (`gravar_recado`, num savepoint; a
-    falha só loga e o PUT segue). Com NF_RECADO_NAS_OBSERVACOES desligada, fica só no DaVinci:
-    sem GET nem PUT (log `<evento>_so_davinci`). Nasce ligada: as Observações seguem de reserva.
+    M-1009: antes do Bling, o mesmo recado vai ao DaVinci (`gravar_recado`, num savepoint, com no
+    máximo 2 s de espera pela linha presa; a falha só loga e o PUT segue). Com
+    NF_RECADO_NAS_OBSERVACOES desligada, fica só no DaVinci: sem GET nem PUT (log
+    `<evento>_so_davinci`). Nasce ligada: as Observações seguem de reserva.
     """
     from app.services.logistica_bling import (
         build_observacoes_put_body,
@@ -1677,7 +1683,14 @@ async def escrever_observacoes(session, textos: dict[str, str], *, evento: str) 
         return
     try:
         async with session.begin_nested():
+            # Espera no máximo _RECADO_ESPERA pela linha presa; depois volta o limite de antes
+            # (set_config local: com erro, o savepoint desfaz a troca sozinho).
+            antes = await session.scalar(text("SELECT current_setting('lock_timeout')"))
+            await session.execute(
+                text("SELECT set_config('lock_timeout', :v, true)"), {"v": _RECADO_ESPERA}
+            )
             await gravar_recado(session, textos)
+            await session.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": antes})
     except Exception as exc:  # noqa: BLE001 - o recado no DaVinci nunca segura as Observações
         logger.warning(f"{evento}_recado_falhou", pedidos=numeros, erro=type(exc).__name__)
     if not get_settings().nf_recado_nas_observacoes:

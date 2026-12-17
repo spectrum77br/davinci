@@ -151,6 +151,54 @@ async def test_escrever_observacoes_grava_o_recado_antes_do_bling(db: AsyncSessi
     assert (await _ler(db, "900020")).recado == "restrição"
 
 
+@pytest.mark.asyncio
+async def test_linha_presa_o_recado_desiste_em_2s_e_a_session_segue(db: AsyncSession, monkeypatch):
+    """Outra transação segura a linha do pedido (o botão manual, o Enfileirar): o recado espera
+    no máximo 2 s, desiste só com log e o resto (Bling, 83955) segue; o limite de espera da
+    transação volta ao de antes."""
+    import time
+
+    from structlog.testing import capture_logs
+
+    from app.services import nf_emissao_gerar
+    from tests import conftest
+
+    async def _sem_bling(_s):
+        return None
+
+    monkeypatch.setattr(nf_emissao_gerar, "_bling_client_opt", _sem_bling)
+    await _linha(db, "900030", status_faturamento="processando")
+    antes = await db.scalar(text("SELECT current_setting('lock_timeout')"))
+    async with conftest._test_session() as outra:
+        await outra.execute(
+            select(NfFaturamento).where(NfFaturamento.pedido_bling == "900030").with_for_update()
+        )
+        inicio = time.monotonic()
+        with capture_logs() as logs:
+            await nf_auto_enfileirar.escrever_observacoes(
+                db, {"900030": "restrição"}, evento="nf_restricao_observacao"
+            )
+        demorou = time.monotonic() - inicio
+        await outra.rollback()
+    assert 1.5 < demorou < 4, demorou
+    assert [e["event"] for e in logs] == [
+        "nf_restricao_observacao_recado_falhou",
+        "nf_restricao_observacao_sem_bling",
+    ]
+    assert await db.scalar(text("SELECT current_setting('lock_timeout')")) == antes
+    await db.commit()
+    linha = await _ler(db, "900030")
+    assert (linha.recado, linha.status_faturamento) == (None, "processando")
+    assert linha.updated_at == ANTES
+    # Sem a linha presa, grava e o limite também volta ao de antes.
+    await nf_auto_enfileirar.escrever_observacoes(
+        db, {"900030": "restrição"}, evento="nf_restricao_observacao"
+    )
+    assert await db.scalar(text("SELECT current_setting('lock_timeout')")) == antes
+    await db.commit()
+    assert (await _ler(db, "900030")).recado == "restrição"
+
+
 # ─────────────────────────────────────────────── o painel do Faturamento NF
 
 
