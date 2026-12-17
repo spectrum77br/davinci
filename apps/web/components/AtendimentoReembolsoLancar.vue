@@ -108,16 +108,18 @@ const bloqueio = computed<string | null>(() => {
   if (!atual.value.pode_lancar) return atual.value.motivo_bloqueio || ERROS_REEMBOLSO.sem_permissao
   return problema.value
 })
-// "Pedido 2510… · Bling 123456 · Shopee ATV": de qual pedido é (o da conversa).
+// De qual pedido é (o da conversa). Prévia 180 (M-1031, 17/12/2026): o símbolo da plataforma (à
+// parte, no template) + "2612162AWPSD54 · Shopee oliveira"; sem o nº da plataforma,
+// "Pedido 314711 · conta". Nunca a palavra "Bling". O POST continua com o nº do Bling.
 const qualPedido = computed(() => {
   const p = pedido.value
   if (!p) return ''
   return [
-    p.marketplace ? `Pedido ${p.marketplace}` : '',
-    p.bling ? `Bling ${p.bling}` : '',
+    p.marketplace || (p.bling ? `Pedido ${p.bling}` : ''),
     p.conta || '',
   ].filter(Boolean).join(' · ')
 })
+const simboloDoPedido = computed(() => (pedido.value?.marketplace && pedido.value.plataforma) || null)
 
 // Ao sair do campo, o valor fica escrito do jeito certo ("1.234,50").
 function formatarValor() {
@@ -251,7 +253,9 @@ function clicarFundo(e: MouseEvent) {
         <HandCoins class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <div class="min-w-0 flex-1">
           <h2 class="text-sm font-semibold">Lançar reembolso ao cliente</h2>
-          <p v-if="qualPedido" class="break-words text-[11px] text-muted-foreground" data-reembolso-pedido>{{ qualPedido }}</p>
+          <p v-if="qualPedido" class="flex flex-wrap items-center gap-1 break-words text-[11px] text-muted-foreground" data-reembolso-pedido>
+            <PlataformaSimbolo v-if="simboloDoPedido" :plataforma="simboloDoPedido" :tamanho="13" /><span>{{ qualPedido }}</span>
+          </p>
         </div>
         <button type="button" class="rounded p-1 hover:bg-muted disabled:opacity-50" aria-label="fechar" :disabled="enviando" @click="fechar">
           <X class="size-4" />

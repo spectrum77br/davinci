@@ -1502,7 +1502,7 @@ export const ROTULO_HUMANO: Record<string, string> = {
   instrucao: 'Texto com cara de instrução',
   oferta_de_brinde: 'Oferta de brinde enviada',
   e_mail: 'E-mail: só pessoa',
-  pedido_nao_achado: 'Pedido não achado no Bling',
+  pedido_nao_achado: 'Pedido não achado no sistema',
   sem_dado: 'Falta dado (rastreio/NF)',
   acao_pessoa: 'Ação de pessoa',
   assunto: 'Assunto só de pessoa',

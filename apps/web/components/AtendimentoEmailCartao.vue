@@ -109,7 +109,8 @@ export type PedidoSugerido = {
   achado: boolean
   // `confere`: o destinatário tem o nome da cliente (true), outro nome (false:
   // pode ser o pedido de OUTRA pessoa — o nome dela nunca vem) ou não dá para saber.
-  pedidos: { numero_bling: string | null; numero_loja: string | null; data: string | null; confere: boolean | null }[]
+  // `plataforma` (Prévia 180, M-1027): o código da plataforma da loja do pedido (null = desconhecida).
+  pedidos: { numero_bling: string | null; numero_loja: string | null; plataforma?: string | null; data: string | null; confere: boolean | null }[]
 }
 export type Chamado = {
   conversa_id: string
@@ -330,7 +331,7 @@ const respondivel = computed(() => !!props.podeResponder && !!props.email.messag
         <span v-if="email.aviso_api" class="rounded bg-muted px-1.5 py-px text-[11px] text-muted-foreground" title="a plataforma tem API: o aviso por e-mail fica aqui, na conversa da API do pedido">aviso por e-mail</span>
         <span v-if="(email.protocolo || cartao?.protocolo) && !email.caso_id && !cartao?.caso_id" class="rounded bg-teal-500/15 px-1.5 py-px text-[11px] font-medium text-teal-800 dark:text-teal-300" title="protocolo do chamado do site">{{ email.protocolo || cartao?.protocolo }}</span>
         <span class="min-w-0 truncate text-[11px] text-muted-foreground" :title="`recebido por ${email.alias || cartao?.alias || '?'}`">para {{ destinoDaLoja(cartao?.alias ?? email.alias, cartao?.loja) }}</span>
-        <span v-if="cartao?.sem_integracao" class="rounded bg-muted px-1.5 py-px text-[11px] text-muted-foreground" title="a conta do cadastro não está ligada a uma integração: o pedido é procurado só no espelho do Bling (ligue em Cadastros › Contas)" data-email-sem-integracao>conta sem integração</span>
+        <span v-if="cartao?.sem_integracao" class="rounded bg-muted px-1.5 py-px text-[11px] text-muted-foreground" title="a conta do cadastro não está ligada a uma integração: o pedido é procurado só no sistema de pedidos (ligue em Cadastros › Contas)" data-email-sem-integracao>conta sem integração</span>
         <span v-if="email.fora_do_davinci" class="rounded bg-amber-500/15 px-1.5 py-px text-[11px] text-amber-800 dark:text-amber-300" title="alguém respondeu direto no Tuta, fora do DaVinci">respondido no Tuta</span>
         <span v-if="email.anexos" class="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground"><Paperclip class="size-3" />{{ email.anexos }}</span>
       </div>

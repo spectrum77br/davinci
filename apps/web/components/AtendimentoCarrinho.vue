@@ -460,7 +460,7 @@ function quando(iso: string | null | undefined): string {
           <div class="flex items-center gap-1.5 text-[13px] font-semibold">
             Itens
             <span class="text-[11px] font-normal text-muted-foreground">· {{ c.quantidade_total }} peça{{ c.quantidade_total === 1 ? '' : 's' }}<template v-if="c.valor_total !== null"> · {{ fmtDinheiro(c.valor_total) }}</template></span>
-            <span class="ml-auto text-[10px] font-normal text-muted-foreground" title="estoque do DaVinci (o disponível no Bling), lido agora — o mesmo número que o site mostra ao lojista logado">estoque lido agora</span>
+            <span class="ml-auto text-[10px] font-normal text-muted-foreground" title="estoque disponível do DaVinci, lido agora — o mesmo número que o site mostra ao lojista logado">estoque lido agora</span>
           </div>
           <ul :class="topo ? 'grid gap-1.5 lg:grid-cols-2' : 'space-y-1.5'">
             <li v-for="(i, n) in c.itens" :key="`${i.produto_id}-${i.cor}-${n}`" class="flex gap-2 rounded-md border px-2 py-1.5 text-xs" :class="semEstoque(i.estoque) ? 'border-red-500/40' : ''">

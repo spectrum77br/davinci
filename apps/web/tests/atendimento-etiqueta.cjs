@@ -133,6 +133,11 @@ assert.match(titulo, /desde \d\d\/\d\d/)
   assert.match(tpl, />Etiqueta<\/div>/, 'o menu separa os filtros de etiqueta')
   // Prévia 180 (M-1030): sem "nº do Bling" na busca (o servidor continua aceitando o nº).
   assert.match(tpl, /placeholder="buscar comprador, pedido, SKU…"/)
+  // Prévia 180 (M-1031): as dicas das etiquetas e o botão Ag. cancel. sem "Bling".
+  for (const f of L.FILTROS_MENU) assert.doesNotMatch(f.hint || '', /Bling/, f.value)
+  assert.equal(L.FILTROS_MENU.find((f) => f.value === 'ag_cancelamento').hint, 'pedido em Aguardando Cancelamento (fora a trava do robô da Margem)')
+  assert.equal(L.FILTROS_MENU.find((f) => f.value === 'devolucao').hint, 'devolução aberta na plataforma ou pedido em Aguardando Devolução')
+  assert.match(tpl, /title="Pedidos em Aguardando Cancelamento, com ou sem conversa: o motivo e as sugestões de troca"/)
   const menu = L.FILTROS_MENU.map((f) => f.value)
   assert.deepEqual(menu.filter((v) => L.FILTROS_ETIQUETA.has(v)), ordemApi, 'etiquetas juntas, na prioridade')
   assert.match(L.FILTROS_MENU.find((f) => f.value === 'pos_venda').hint, /sem nada aberto/)

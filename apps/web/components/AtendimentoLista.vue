@@ -70,8 +70,8 @@ export const FILTROS_MENU: OpcaoFiltro[] = [
   // passaram a ser a etiqueta: a conversa com reclamação aberta está em
   // Reclamação, não em Pós-venda.
   { value: 'reclamacao', label: 'Reclamação', hint: 'reclamação ou mediação aberta na plataforma' },
-  { value: 'ag_cancelamento', label: 'Ag. cancelamento', hint: 'pedido em Aguardando Cancelamento no Bling (fora a trava do robô da Margem)' },
-  { value: 'devolucao', label: 'Devolução', hint: 'devolução aberta na plataforma ou pedido em Aguardando Devolução no Bling' },
+  { value: 'ag_cancelamento', label: 'Ag. cancelamento', hint: 'pedido em Aguardando Cancelamento (fora a trava do robô da Margem)' },
+  { value: 'devolucao', label: 'Devolução', hint: 'devolução aberta na plataforma ou pedido em Aguardando Devolução' },
   // Avaliação de venda sem resposta da loja (RF8, 02/10/2026): Shopee sem
   // resposta passada a carência (1 h na nota 1–3, 24 h na 4–5); Mercado Livre
   // com nota 1–3 ainda não tratada. O selo da linha leva as estrelas.
@@ -692,7 +692,7 @@ function mover(delta: number) {
         <button
           type="button"
           class="mb-1 inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors hover:bg-muted"
-          title="Pedidos em Aguardando Cancelamento no Bling, com ou sem conversa: o motivo e as sugestões de troca"
+          title="Pedidos em Aguardando Cancelamento, com ou sem conversa: o motivo e as sugestões de troca"
           data-abrir-ag-cancelamento
           @click="agListaAberta = true"
         >

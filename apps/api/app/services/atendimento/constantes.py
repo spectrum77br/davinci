@@ -965,7 +965,7 @@ ROTULO_HUMANO: dict[str, str] = {
     HUMANO_ATENDENTE: "Pediu atendente",
     HUMANO_INSTRUCAO: "Texto com cara de instrução",
     HUMANO_EMAIL: "E-mail: só pessoa",
-    HUMANO_PEDIDO_NAO_ACHADO: "Pedido não achado no Bling",
+    HUMANO_PEDIDO_NAO_ACHADO: "Pedido não achado no sistema",
     HUMANO_SEM_DADO: "Falta dado (rastreio/NF)",
     HUMANO_ACAO_PESSOA: "Ação de pessoa",
     HUMANO_ASSUNTO: "Assunto só de pessoa",

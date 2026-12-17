@@ -162,8 +162,8 @@ const igual = (a, b, msg) => assert.deepEqual(a.slice().sort(), b.slice().sort()
   assert.equal(T.horaLeitura(null), '')
   assert.equal(T.horaLeitura('xx'), '')
   assert.equal(T.horaLeitura('2026-10-05T18:07:00Z'), '15:07', 'horário de Brasília')
-  assert.equal(T.avisoEstoque('2026-10-05T18:07:00Z'), 'Estoque do DaVinci, lido às 15:07; a troca confere ao vivo no Bling.')
-  assert.equal(T.avisoEstoque(null), 'Estoque do DaVinci; a troca confere ao vivo no Bling.')
+  assert.equal(T.avisoEstoque('2026-10-05T18:07:00Z'), 'Estoque do DaVinci, lido às 15:07; a troca confere ao vivo.')
+  assert.equal(T.avisoEstoque(null), 'Estoque do DaVinci; a troca confere ao vivo.')
   assert.equal(T.frase('o item em falta já não está no pedido: dg1.ci'), 'O item em falta já não está no pedido: dg1.ci.')
   assert.equal(T.frase(''), '')
 
@@ -350,7 +350,7 @@ async function testarBloco() {
   // Sem parecido: o porquê.
   assert.ok(html.includes('Nenhum parecido: nenhum produto parecido no catálogo.'))
   // O rodapé do estoque do DaVinci, com a hora.
-  assert.ok(html.includes('Estoque do DaVinci, lido às 15:07; a troca confere ao vivo no Bling.'))
+  assert.ok(html.includes('Estoque do DaVinci, lido às 15:07; a troca confere ao vivo.'))
   // Sem o pedido e a permissão (quem só lê): nada de Trocar nem de enviar oferta. Nunca v-html.
   assert.doesNotMatch(html, />\s*Trocar( lote)?\s*</)
   assert.doesNotMatch(html, /data-trocar|data-enviar-oferta|data-oferta-motivo/)
@@ -377,7 +377,7 @@ async function testarBloco() {
   // A montagem quebrou: diz, sem inventar sugestão.
   const r3 = await renderBloco({ itens: [], aviso: null, catalogo_lido_em: null, ve_custo: false, falhou: true })
   assert.ok(r3.html.includes(T.FALHOU))
-  assert.ok(r3.html.includes('Estoque do DaVinci; a troca confere ao vivo no Bling.'))
+  assert.ok(r3.html.includes('Estoque do DaVinci; a troca confere ao vivo.'))
   // Item com parecidos, mas nenhum com estoque.
   const r4 = await renderBloco({ ...SUGESTOES, aviso: null, itens: [{ ...SUGESTOES.itens[0], sugestoes: [], texto_oferta: null }] })
   assert.ok(r4.html.includes(T.SEM_ESTOQUE_AGORA))

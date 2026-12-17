@@ -920,10 +920,10 @@ async function principal() {
     assert.deepEqual(H.protocolosDoChamado({ protocolo: null, protocolos: [] }), [])
     // O pedido do formulário: só sugestão, nunca o nome da outra pessoa.
     assert.equal(H.frasePedidoSugerido({ pedido_citado: null, pedido_sugerido: null }), '')
-    assert.match(H.frasePedidoSugerido({ pedido_citado: '777', pedido_sugerido: { numero: '777', achado: false, pedidos: [] } }), /777 \(não achado no Bling\)/)
+    assert.match(H.frasePedidoSugerido({ pedido_citado: '777', pedido_sugerido: { numero: '777', achado: false, pedidos: [] } }), /777 \(não achado\)/)
     assert.match(
       H.frasePedidoSugerido({ pedido_citado: '777', pedido_sugerido: { numero: '777', achado: true, pedidos: [{ numero_bling: '55001', numero_loja: '777', data: null, confere: false }] } }),
-      /Bling 55001 \/ plataforma 777 \(OUTRO nome: confira antes de ligar\)[\s\S]*Só sugestão: nada foi ligado/,
+      /achado: 777 \(OUTRO nome: confira antes de ligar\)[\s\S]*Só sugestão: nada foi ligado/, // Prévia 180 (M-1031)
     )
     // Os campos novos do chamado vêm do servidor (resumo, sugestão e pedido).
     const chamadosPy = api('services/mail_atendimento/chamados.py')
@@ -1648,7 +1648,7 @@ async function principal() {
     assert.match(h, /data-email-protocolo[^>]*>US-26-0014<[\s\S]*data-email-protocolo[^>]*>US-26-0002</)
     assert.match(h, /data-email-chamado-status[^>]*>Aguardando cliente</)
     assert.match(h, /data-email-chamado-cliente[^>]*>\s*Cliente: Maria Souza · 11987654321/)
-    assert.match(h, /data-email-pedido-sugerido[^>]*>Pedido citado no formulário: 777 — no Bling: Bling 55001 \/ plataforma 777 \(o nome confere\)/)
+    assert.match(h.replace(/<[^>]+>/g, ''), /Pedido citado no formulário: 777 — achado: 777 \(o nome confere\)/) // Prévia 180 (M-1031)
     assert.match(h, /data-email-chamado-alerta[\s\S]*Protocolo repetido: outra cliente/)
     assert.match(h, /mesmo telefone, e-mail diferente[\s\S]*data-email-ver-chamado[\s\S]*data-email-agrupar[\s\S]*data-email-nao-agrupar/)
     assert.match(h, /data-email-outro-cliente[^>]*>· Maria S\.</, 'o nome da cliente do outro chamado aparece')

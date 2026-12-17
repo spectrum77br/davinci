@@ -44,7 +44,7 @@ export const ETIQUETAS_INFO: Record<string, EtiquetaInfo> = {
   ag_cancelamento: {
     value: 'ag_cancelamento',
     label: 'Ag. cancelamento',
-    hint: 'pedido em Aguardando Cancelamento no Bling (fora a trava do robô da Margem)',
+    hint: 'pedido em Aguardando Cancelamento (fora a trava do robô da Margem)',
     cls: 'bg-orange-500/15 text-orange-700 dark:text-orange-300',
     faixa: 'bg-orange-500',
     ponto: 'bg-orange-500',
@@ -53,7 +53,7 @@ export const ETIQUETAS_INFO: Record<string, EtiquetaInfo> = {
   devolucao: {
     value: 'devolucao',
     label: 'Devolução',
-    hint: 'devolução aberta na plataforma ou pedido em Aguardando Devolução no Bling',
+    hint: 'devolução aberta na plataforma ou pedido em Aguardando Devolução',
     cls: 'bg-purple-500/15 text-purple-700 dark:text-purple-300',
     faixa: 'bg-purple-500',
     ponto: 'bg-purple-500',
@@ -181,7 +181,7 @@ export function tituloDaEtiqueta(
     const d = new Date(desde)
     if (!Number.isNaN(d.getTime())) partes.push(`desde ${d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`)
   }
-  if (manual) partes.push('trocada à mão — volta ao automático no próximo acontecimento (reclamação, devolução, Bling)')
+  if (manual) partes.push('trocada à mão — volta ao automático no próximo acontecimento (reclamação, devolução, mudança no pedido)')
   const outras = secundariasDe(etiqueta, secundarias)
   if (outras.length) partes.push(`também aberta: ${outras.map((o) => o.label).join(', ')}`)
   return partes.join(' · ')
@@ -331,7 +331,7 @@ const linhaDoTempo = computed(() => (props.historico || []).slice().reverse())
     >
       <div class="font-medium">Trocar a etiqueta</div>
       <p class="text-[11px] text-muted-foreground">
-        Vale até o próximo acontecimento automático (reclamação, devolução, mudança no Bling). Fica na linha do tempo com o seu nome. Nada é enviado à plataforma.
+        Vale até o próximo acontecimento automático (reclamação, devolução, mudança no pedido). Fica na linha do tempo com o seu nome. Nada é enviado à plataforma.
       </p>
       <div class="flex flex-wrap gap-1" role="radiogroup" aria-label="etiqueta">
         <button
