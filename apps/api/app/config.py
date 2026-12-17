@@ -1147,6 +1147,12 @@ class Settings(BaseSettings):
     # NF_AUTO_ENFILEIRAR=true no .env.
     nf_auto_enfileirar: bool = False
 
+    # M-1009 (Prévia 177, 17/12/2026): o recado da nota ("Sem estoque — saldo negativo: …",
+    # "restrição") é gravado no DaVinci (nf_faturamento.recado) e, com esta chave ligada (o
+    # padrão), também nas Observações do pedido no Bling, como sempre. Desligada: só no DaVinci,
+    # sem GET nem PUT do pedido (o 83955 não muda). Ninguém desliga nesta fase.
+    nf_recado_nas_observacoes: bool = True
+
     # Libera ML/Amazon no sweep (dentro das janelas 10h/14h BRT). Desligado
     # por default — usuário quer testar supervisionado antes de ligar
     # ("nao e para ativar mercado livre ainda", 15/08). Ligar via

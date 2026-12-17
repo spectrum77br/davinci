@@ -54,6 +54,8 @@ type Row = {
   erro_etiqueta: string | null
   status_impressao: string
   erro_impressao: string | null
+  // M-1009: o recado da nota gravado no DaVinci; só vem com a troca ligada (BLING_API_BASE).
+  recado?: string | null
   bloqueio?: Bloqueio | null
   // M-807: do próprio pedido (vêm com `por`).
   sku?: string | null
@@ -129,7 +131,7 @@ function tituloFaturamento(r: Linha): string {
     const etapa = badgeLabel(r.status_faturamento)
     return `NF embalagem ${r.nf_embalagem?.numero || ''} já emitida (a etapa estava "${etapa}")${r.erro_faturamento ? ` · ${r.erro_faturamento}` : ''}`
   }
-  return r.erro_faturamento || ''
+  return r.erro_faturamento || r.recado || ''
 }
 function linkProduto(r: Linha): string | null {
   const sku = bloqueioDe(r)?.skus?.[0]
