@@ -872,8 +872,9 @@ async def buscar_pelo_numero(
 ) -> dict[str, Any]:
     """A busca do Incluir: UM resultado por produto, com o código sem o armazém (dg1016+a001) e o
     saldo do Estoque do DaVinci. Acha pelo nome, pelo número ou pelo código de qualquer armazém,
-    sem acento e sem maiúscula; só entra o que tem o Disponível pedido em algum armazém. A–Z pelo
-    nome; até `maximo` e o `total` achado. Estoque sem leitura = `indisponivel`."""
+    sem acento e sem maiúscula; só entra o que tem o Disponível pedido em algum armazém. Primeiro o
+    código igual ao digitado, depois os que começam por ele, depois A–Z pelo nome; até `maximo` e o
+    `total` achado. Estoque sem leitura = `indisponivel`."""
     alvo = _sem_acento(termo).strip()
     if not alvo:
         return {"itens": [], "total": 0}
@@ -904,8 +905,20 @@ async def buscar_pelo_numero(
         if not tem or melhor < minimo:
             continue
         achados.append({"sku": n, "nome": _nome_do_numero(registros) or n, "disponivel": soma})
-    achados.sort(key=lambda x: (_sem_acento(x["nome"]), x["sku"]))
+    # 17/12/2026 (Eduardo: "não está aparecendo o código da mochila sozinho, o bp003"): A–Z pelo
+    # nome punha os 145 kits com o bp003 ("Kit Malas…") antes da "Mochila" e ela caía fora dos 8.
+    # Primeiro o produto com o código igual ao digitado, depois os que começam por ele, depois o
+    # resto A–Z pelo nome.
+    achados.sort(key=lambda x: (_ordem_do_codigo(x["sku"], alvo), _sem_acento(x["nome"]), x["sku"]))
     return {"itens": achados[:maximo], "total": len(achados)}
+
+
+def _ordem_do_codigo(numero: str, alvo: str) -> int:
+    """0 = o código é o digitado; 1 = começa por ele; 2 = o resto (achado no nome ou no meio)."""
+    codigo = _sem_acento(numero).strip()
+    if codigo == alvo:
+        return 0
+    return 1 if codigo.startswith(alvo) else 2
 
 
 async def incluidos_no_pedido(session: AsyncSession, bling_id: int | None) -> list[str]:
