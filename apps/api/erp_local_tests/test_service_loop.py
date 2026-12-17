@@ -154,6 +154,58 @@ def test_daily_check_writes_counts_and_never_raises(erp, tmp_path, monkeypatch):
     assert not (tmp_path / "outra.json").exists()
 
 
+def own_account(erp):
+    with erp.connection() as db:
+        columns = [r[1] for r in db.execute("PRAGMA table_info(ingest_accounts)")]
+        values = {"channel": "ml", "store": "c", "enabled": 1, "authority": "own", "failures": 0}
+        db.execute(
+            f"INSERT INTO ingest_accounts({','.join(columns)}) "  # noqa: S608
+            f"VALUES ({','.join('?' * len(columns))})",
+            [values.get(c, "2026-12-17") for c in columns],
+        )
+
+
+def test_m1007_with_a_store_owned_by_the_erp_the_daily_checks_stop_on_their_own(
+    erp, tmp_path, monkeypatch
+):
+    from app.erp_local import parallel_check, stock_check
+
+    asked = []
+    monkeypatch.setattr(
+        parallel_check, "local_sales", lambda *a, **k: asked.append("vendas") or {}
+    )
+    monkeypatch.setattr(native_ingest, "run_on_host", lambda *a, **k: asked.append("bling") or {})
+    monkeypatch.setattr(stock_check, "outside_reader", lambda: None)
+    monkeypatch.setattr(stock_check, "report", lambda *a, **k: asked.append("estoque") or {})
+    # Before the switch both run as always.
+    service_loop.daily_check(erp, tmp_path / "antes.json")
+    service_loop.stock_daily(erp, tmp_path / "antes-estoque.json")
+    assert (tmp_path / "antes.json").exists() and (tmp_path / "antes-estoque.json").exists()
+    assert asked == ["vendas", "estoque"]
+    own_account(erp)
+    asked.clear()
+    service_loop.daily_check(erp, tmp_path / "conferencia.json")
+    service_loop.stock_daily(erp, tmp_path / "conferencia-estoque.json")
+    assert asked == []
+    assert not (tmp_path / "conferencia.json").exists()
+    assert not (tmp_path / "conferencia-estoque.json").exists()
+
+
+def test_m1007_a_broken_base_never_stops_the_loop(erp, tmp_path, monkeypatch):
+    import sqlite3
+
+    from app.erp_local import bling_mirror
+
+    def broken(_db):
+        raise sqlite3.OperationalError("no such table")
+
+    monkeypatch.setattr(bling_mirror, "switched", broken)
+    monkeypatch.setattr(bling_mirror, "stock_stopped", broken)
+    service_loop.daily_check(erp, tmp_path / "x.json")
+    service_loop.stock_daily(erp, tmp_path / "y.json")
+    assert not (tmp_path / "x.json").exists() and not (tmp_path / "y.json").exists()
+
+
 def test_an_account_stopped_for_its_token_reads_again_once_davinci_renews_it(erp):
     with erp.connection() as db:
         db.execute(

@@ -88,6 +88,41 @@ def test_requires_the_integration_token(erp, monkeypatch):
     assert http.post("/api/erp-local/commands", json={}).status_code == 403
 
 
+def test_m1007_a_401_with_the_fixed_token_is_not_renewed_and_without_it_renews_as_before(
+    bling, monkeypatch
+):
+    original = httpx.AsyncClient
+    sent = []
+
+    def refused(request):
+        sent.append(request.headers["Authorization"])
+        return httpx.Response(401, json={"error": {"type": "invalid_token"}})
+
+    def transport(**kwargs):
+        return original(transport=httpx.MockTransport(refused), **kwargs)
+
+    async def no_gate(*_args, **_kwargs):
+        return None
+
+    renewed = []
+
+    async def refresh(self):
+        renewed.append(1)
+
+    monkeypatch.setattr(bling.httpx, "AsyncClient", transport)
+    monkeypatch.setattr(bling, "_acquire_bling_rate_slot", no_gate)
+    monkeypatch.setattr(bling.BlingClient, "refresh", refresh)
+    creds = {"access_token": "do-bling", "refresh_token": "rt", "expires_at": 9999999999}
+    # The ERP's fixed token: the 401 goes back to the caller, no Bling OAuth is asked.
+    answer = go(bling.BlingClient(creds)._request("GET", "/produtos"))
+    assert answer.status_code == 401 and renewed == [] and sent == ["Bearer " + TOKEN]
+    # Today (no fixed token): renewed once and tried again, as always.
+    monkeypatch.setattr(bling.get_settings(), "bling_api_token", "")
+    sent.clear()
+    answer = go(bling.BlingClient(creds)._request("GET", "/produtos"))
+    assert answer.status_code == 401 and renewed == [1] and sent == ["Bearer do-bling"] * 2
+
+
 def test_catalog_reads_through_the_real_client(erp, client, bling):
     run(
         erp,

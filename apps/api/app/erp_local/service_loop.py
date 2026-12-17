@@ -275,9 +275,14 @@ def once(erp, *, provider_for=native_ingest.ssh_provider, reader=None, channels=
 
 def daily_check(erp, output):
     """Once a day, the sales read so far side by side with Bling, in counts only."""
-    from app.erp_local import parallel_check
+    from app.erp_local import bling_mirror, parallel_check
 
     try:
+        with erp.connection() as db:
+            # M-1007 (Prévia 177): with a store owned by the ERP there is no Bling to compare to.
+            if bling_mirror.switched(db):
+                log.info("conferência diária pulada: DaVinci é o dono")
+                return
         with erp.connection() as db:
             local = parallel_check.local_sales(
                 db, *parallel_check.robot_view(db), at=parallel_check.balance_at(db)
@@ -288,20 +293,26 @@ def daily_check(erp, output):
             bling.update(native_ingest.run_on_host(script, {"keys": keys[start : start + 500]}))
         output.write_text(dumps(parallel_check.compare(local, bling)) + "\n", "utf-8")
         log.info("conferência gravada em %s", output.name)
-    except (ERPError, OSError, ValueError) as error:
+    except (ERPError, OSError, ValueError, sqlite3.Error) as error:
         log.warning("conferência não concluída: %s", type(error).__name__)
 
 
 def stock_daily(erp, output):
     """Once a day, Bling's available balance change against what the sales read explain."""
-    from app.erp_local import stock_check
+    from app.erp_local import bling_mirror, stock_check
 
     try:
+        with erp.connection() as db:
+            # M-1007 (Prévia 177): Bling's balance no longer followed (a store is the ERP's, or
+            # the Estoque's bridge was cut): nothing to compare.
+            if bling_mirror.stock_stopped(db):
+                log.info("conferência de estoque diária pulada: o saldo já não segue o Bling")
+                return
         with erp.connection() as db:
             result = stock_check.report(db, outside=stock_check.outside_reader())
         output.write_text(dumps(result) + "\n", "utf-8")
         log.info("conferência de estoque gravada em %s", output.name)
-    except (ERPError, OSError, ValueError, StopIteration) as error:
+    except (ERPError, OSError, ValueError, StopIteration, sqlite3.Error) as error:
         log.warning("conferência de estoque não concluída: %s", type(error).__name__)
 
 
