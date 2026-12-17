@@ -25,6 +25,7 @@ taxa/frete_pct/adicional de lote.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
@@ -33,6 +34,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
+from sqlalchemy import or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ComprasSimulador
@@ -78,6 +80,13 @@ URL_PTAX = (
 )
 DIAS_PARA_TRAS = 10
 TIMEOUT_PTAX_S = 6.0
+# O prazo da busca inteira (o do httpx vale por etapa: conectar, ler…).
+TIMEOUT_TOTAL_PTAX_S = 10.0
+# Os limites do que se digita: o câmbio (um câmbio quase zero faria a conta dar infinito) e os
+# valores em R$/US$ (a coluna é Numeric(12,2)).
+CAMBIO_MIN = Decimal("0.01")
+CAMBIO_MAX = Decimal("1000")
+VALOR_MAX = Decimal("9999999999.99")
 # Na leitura, o câmbio velho não é buscado de novo antes disto (fim de semana, BCB fora).
 ESPERA_ENTRE_BUSCAS = timedelta(minutes=30)
 
@@ -106,10 +115,14 @@ def conferir_valor(campo: str, valor: Any) -> Decimal:
     if campo == CAMBIO:
         if d <= 0:
             raise ValorInvalidoError("O câmbio tem de ser maior que zero.")
+        if not CAMBIO_MIN <= d <= CAMBIO_MAX:
+            raise ValorInvalidoError("O câmbio tem de ficar entre 0,01 e 1.000.")
     elif d < 0:
         raise ValorInvalidoError(f"{campo}: não pode ser negativo.")
     elif eh_aliquota(campo) and d > 1:
         raise ValorInvalidoError(f"{campo}: a alíquota vai de 0% a 100%.")
+    elif d > VALOR_MAX:
+        raise ValorInvalidoError(f"{campo}: valor grande demais.")
     return d
 
 
@@ -160,8 +173,10 @@ async def baixar_ptax(dia: date) -> tuple[Decimal, date] | None:
 def ultimo_ptax(dados: Any) -> tuple[Decimal, date] | None:
     """O último dia da resposta do CotacaoDolarPeriodo: {"value": [{"cotacaoVenda": 5.7691,
     "dataHoraCotacao": "2026-12-16 13:04:25.555"}, ...]}."""
+    if not isinstance(dados, dict) or not isinstance(dados.get("value"), list):
+        return None  # resposta que não é a do BCB (proxy, página de erro com status 200…)
     melhor: tuple[Decimal, date] | None = None
-    for item in (dados or {}).get("value") or []:
+    for item in dados["value"]:
         try:
             valor = Decimal(str(item["cotacaoVenda"]))
             dia = date.fromisoformat(str(item["dataHoraCotacao"])[:10])
@@ -175,30 +190,59 @@ def ultimo_ptax(dados: Any) -> tuple[Decimal, date] | None:
 async def atualizar_cambio(session: AsyncSession, *, forcar: bool = False) -> bool:
     """Busca o PTAX se o guardado não é do dia (o robô passa `forcar`); grava e faz commit.
     Na leitura, no máximo uma tentativa a cada 30 minutos. Devolve se o câmbio mudou.
-    Falhou: fica o último guardado, com a data dele (e o erro vai para o log)."""
+    Falhou (BCB fora, lento ou com resposta estranha): fica o último guardado, com a data dele.
+
+    A tentativa é marcada ANTES de chamar o BCB (UPDATE condicional + commit): com o BCB lento,
+    só um pedido espera por ele; os outros seguem com o guardado. O câmbio novo só é gravado se a
+    data dele não for mais velha que a guardada naquela hora (o robô e uma leitura juntos)."""
     row = await ler(session)
     dia = hoje()
     agora = datetime.now(UTC)
+    if not forcar and row.data_cambio == dia:
+        return False
+    marca = update(ComprasSimulador).where(ComprasSimulador.id == 1)
     if not forcar:
-        if row.data_cambio == dia:
-            return False
-        if row.cambio_buscado_em is not None and agora - row.cambio_buscado_em < (
-            ESPERA_ENTRE_BUSCAS
-        ):
-            return False
-    row.cambio_buscado_em = agora
+        marca = marca.where(
+            or_(
+                ComprasSimulador.cambio_buscado_em.is_(None),
+                ComprasSimulador.cambio_buscado_em < agora - ESPERA_ENTRE_BUSCAS,
+            )
+        )
+    marcou = (
+        await session.execute(marca.values(cambio_buscado_em=agora).returning(ComprasSimulador.id))
+    ).first()
+    await session.commit()
+    if marcou is None:
+        return False  # outro pedido buscou (ou está buscando) há menos de 30 minutos
     try:
-        achado = await baixar_ptax(dia)
-    except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("simulador_ptax_falhou", erro=str(exc)[:300])
+        achado = await asyncio.wait_for(baixar_ptax(dia), timeout=TIMEOUT_TOTAL_PTAX_S)
+    except Exception as exc:  # noqa: BLE001 — o Banco Central nunca derruba a tela
+        logger.warning("simulador_ptax_falhou", erro=f"{type(exc).__name__}: {exc}"[:300])
         achado = None
     mudou = False
     if achado is not None:
         valor, data_cotacao = achado
-        if row.data_cambio is None or data_cotacao >= row.data_cambio:
-            mudou = (row.cambio_dia, row.data_cambio) != (valor, data_cotacao)
-            row.cambio_dia, row.data_cambio = valor, data_cotacao
-    await session.commit()
+        gravou = await session.execute(
+            update(ComprasSimulador)
+            .where(
+                ComprasSimulador.id == 1,
+                or_(
+                    ComprasSimulador.data_cambio.is_(None),
+                    ComprasSimulador.data_cambio <= data_cotacao,
+                ),
+                or_(
+                    ComprasSimulador.cambio_dia.is_(None),
+                    ComprasSimulador.data_cambio.is_(None),
+                    ComprasSimulador.cambio_dia != valor,
+                    ComprasSimulador.data_cambio != data_cotacao,
+                ),
+            )
+            .values(cambio_dia=valor, data_cambio=data_cotacao)
+            .returning(ComprasSimulador.id)
+        )
+        mudou = gravou.first() is not None
+        await session.commit()
+    await session.refresh(row)
     return mudou
 
 

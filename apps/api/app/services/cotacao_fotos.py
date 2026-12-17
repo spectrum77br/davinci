@@ -34,7 +34,7 @@ from typing import Any, BinaryIO
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CotacaoArquivo, CotacaoItem, User
@@ -137,6 +137,11 @@ async def guardar(
     """Sobe os arquivos para a pasta da linha (criada no 1º envio) e grava cada um (sem commit).
     Erro do MEGA sobe como MegaError e nada é gravado."""
     pasta = pasta_do_item(item)
+    # Um envio por pasta de cada vez, até o commit (o duplo clique no "Usar fator", duas linhas
+    # do mesmo produto): sem a trava, os dois escolheriam o mesmo nome livre.
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:chave))"), {"chave": f"cotacao:{pasta}"}
+    )
     finais = await nomes_livres(session, pasta, [nome_de_arquivo(e.nome) for e in envios])
     await sidecar_request(
         "POST",
@@ -248,13 +253,14 @@ def pdf_da_simulacao(
         origem = f"PTAX venda {data_cambio:%d/%m/%Y}"
     else:
         origem = "câmbio do dia"
-    preco = "—" if item.valor_brl is None else f"R$ {numero_br(item.valor_brl)}"
+    # "-" e não travessão: a fonte do PDF (helv) só tem o Latin-1.
+    preco = "-" if item.valor_brl is None else f"R$ {numero_br(item.valor_brl)}"
     return simulacao_pdf.montar_pdf(
         objeto_da_conta(valores, cambio, valor_usd, Decimal(quantidade)),
         titulo="Simulação de Importação · Cotação",
         cabecalho=[
-            ("Produto", (item.produto or "—")[:90]),
-            ("Fornecedor", (fornecedor_nome or "—")[:90]),
+            ("Produto", (item.produto or "-")[:90]),
+            ("Fornecedor", (fornecedor_nome or "-")[:90]),
             ("Depto.", NOME_DO_DEPARTAMENTO.get(item.categoria, item.categoria)),
             ("Data", f"{dia:%d/%m/%Y}"),
         ],

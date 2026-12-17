@@ -35,6 +35,7 @@ from tests.test_centros_custo_usuario_m982 import FORA, _ids, _pessoa, cena  # n
 from tests.test_cotacao_lista_m988 import (
     ARQUIVO_0681,
     EDITAR,
+    TUDO,
     URL,
     VER,
     _carregar,
@@ -99,9 +100,9 @@ def _arquivos(*nomes: str, conteudo: bytes = b"\xff\xd8foto") -> list[tuple[str,
     return [("files", (n, io.BytesIO(conteudo), "application/octet-stream")) for n in nomes]
 
 
-async def _editor(db, make_user, auth_as, perms=EDITAR):
+async def _editor(db, make_user, auth_as, perms=EDITAR, nome="harry potter"):
     u = await make_user(permissions=perms)
-    u.name = "harry potter"
+    u.name = nome
     await db.commit()
     auth_as(u)
     return u
@@ -226,7 +227,9 @@ async def test_x_manda_para_a_lixeira_do_mega(db, client, make_user, auth_as, me
     ((origem, destino),) = mega.lixeira
     assert origem == f"{PASTA_AIRFRYER}/frente.jpg"
     assert re.fullmatch(
-        r"//bin/frente \(excluído no DaVinci \d\d-\d\d-\d{4} \d\dh\d\dm\d\ds UTC\)\.jpg", destino
+        r"//bin/frente \(excluído no DaVinci \d\d-\d\d-\d{4} \d\dh\d\dm\d\ds UTC"
+        r" [0-9a-f]{6}\)\.jpg",
+        destino,
     )
     assert set(mega.arquivos) == {f"{PASTA_AIRFRYER}/lado.jpg"}
     r = await client.get(f"{URL}/{a.id}/arquivos")
@@ -242,9 +245,10 @@ async def test_x_manda_para_a_lixeira_do_mega(db, client, make_user, auth_as, me
         f"Tirado da lista, mas o arquivo ficou no MEGA ({PASTA_AIRFRYER}/"
     )
     assert (await client.get(URL, params={"categoria": "eletro"})).json()[0]["arquivos"] == 0
-    # Excluir a linha não mexe no MEGA.
+    # Excluir a linha (a caixinha Excluir) não mexe no MEGA.
     mega.fora_do_ar = False
     mega.chamadas.clear()
+    await _editor(db, make_user, auth_as, perms=TUDO, nome="quem exclui")
     assert (await client.delete(f"{URL}/{a.id}")).status_code == 204
     assert mega.chamadas == []
 

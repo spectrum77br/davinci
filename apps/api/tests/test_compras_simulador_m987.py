@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
+import time
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -28,6 +30,7 @@ from app.models import ComprasSimulador, ImportCotacaoParams, ImportLote, UserRo
 from app.models.base import Base
 from app.services import compras_simulador as cs
 from app.services import simulacao_pdf
+from tests.conftest import _test_session
 from tests.test_centros_custo_usuario_m982 import _ids, _pessoa, cena  # noqa: F401 (fixture)
 
 pytestmark = pytest.mark.asyncio
@@ -149,6 +152,9 @@ async def test_ultimo_dia_da_resposta_do_bcb():
     assert cs.ultimo_ptax(dados) == (Decimal("5.7691"), date(2026, 12, 16))
     assert cs.ultimo_ptax({"value": []}) is None
     assert cs.ultimo_ptax(None) is None
+    # Resposta que não é a do BCB (proxy, página de erro com status 200): nada, sem erro.
+    for estranha in ([1, 2], "<html>", {"value": "x"}, {"value": [1, "a", None]}):
+        assert cs.ultimo_ptax(estranha) is None, estranha
 
 
 async def test_url_do_ptax_de_venda_sem_chamar_o_bcb(monkeypatch):
@@ -230,6 +236,76 @@ async def test_bcb_com_dia_mais_velho_nao_volta_o_cambio(db, bcb):
     assert (row.cambio_dia, row.data_cambio) == (Decimal("5.7691"), HOJE)
 
 
+async def test_resposta_estranha_ou_lenta_do_bcb_nao_derruba_a_tela(
+    db, client, make_user, auth_as, bcb, monkeypatch
+):
+    await _com_cambio(db, "5.7012", date(2026, 12, 14))
+    auth_as(await make_user(permissions=COMPRAS_VER))
+    for erro in (AttributeError("'list' object has no attribute 'get'"), RuntimeError("x")):
+        await db.execute(text("UPDATE compras_simulador SET cambio_buscado_em = NULL"))
+        await db.commit()
+        bcb.erro = erro
+        r = await client.get("/api/importacao/simulador")
+        assert r.status_code == 200, r.text
+        assert (r.json()["cambio_dia"], r.json()["data_cambio"]) == (5.7012, "2026-12-14")
+
+    # Lento: o prazo é da busca inteira (o do httpx é por etapa).
+    async def lento(dia):
+        await asyncio.sleep(5)
+        return (Decimal("5.7691"), HOJE)
+
+    monkeypatch.setattr(cs, "baixar_ptax", lento)
+    monkeypatch.setattr(cs, "TIMEOUT_TOTAL_PTAX_S", 0.05)
+    await db.execute(text("UPDATE compras_simulador SET cambio_buscado_em = NULL"))
+    await db.commit()
+    inicio = time.monotonic()
+    r = await client.get("/api/importacao/simulador")
+    assert r.status_code == 200 and r.json()["cambio_dia"] == 5.7012
+    assert time.monotonic() - inicio < 3
+
+
+async def test_so_um_pedido_espera_o_bcb(db, bcb, monkeypatch):
+    """A tentativa é gravada ANTES de chamar o BCB: quem chega durante a espera não chama de
+    novo (segue com o guardado)."""
+    await _com_cambio(db, "5.7012", date(2026, 12, 14))
+    await db.execute(text("UPDATE compras_simulador SET cambio_buscado_em = NULL"))
+    await db.commit()
+    dos_outros: list[bool] = []
+
+    async def enquanto_espera(dia):
+        bcb.chamadas += 1
+        async with _test_session() as outra:
+            dos_outros.append(await cs.atualizar_cambio(outra))
+        return (Decimal("5.7691"), HOJE)
+
+    monkeypatch.setattr(cs, "baixar_ptax", enquanto_espera)
+    assert await cs.atualizar_cambio(db) is True
+    assert (bcb.chamadas, dos_outros) == (1, [False])
+
+
+async def test_cambio_velho_nao_passa_por_cima_do_novo_gravado_durante_a_espera(
+    db, bcb, monkeypatch
+):
+    """Uma leitura busca o PTAX de ontem enquanto o robô grava o de hoje: o de hoje fica."""
+    await _com_cambio(db, "5.7012", date(2026, 12, 14))
+    await db.execute(text("UPDATE compras_simulador SET cambio_buscado_em = NULL"))
+    await db.commit()
+
+    async def robo_grava_no_meio(dia):
+        async with _test_session() as outra:
+            await outra.execute(
+                text("UPDATE compras_simulador SET cambio_dia = 5.8000, data_cambio = :d"),
+                {"d": HOJE},
+            )
+            await outra.commit()
+        return (Decimal("5.7400"), date(2026, 12, 15))
+
+    monkeypatch.setattr(cs, "baixar_ptax", robo_grava_no_meio)
+    assert await cs.atualizar_cambio(db) is False
+    row = await cs.ler(db)
+    assert (row.cambio_dia, row.data_cambio) == (Decimal("5.8000"), HOJE)
+
+
 async def test_robo_do_dia_busca_mesmo_com_o_de_hoje(db, bcb):
     from app.worker import simulador_cambio_diario
 
@@ -265,6 +341,7 @@ async def test_patch_so_quem_edita_e_confere(db, client, make_user, auth_as, bcb
         {"taxa_bl_brl": -1},
         {"cambio_dia": 6},
         {"aliquota_ii": "x"},
+        {"taxa_bl_brl": 1e11},  # maior que a coluna (Numeric 12,2): 422, não 500
     ):
         r = await client.patch("/api/importacao/simulador", json=corpo)
         assert r.status_code == 422, corpo
@@ -308,6 +385,8 @@ async def test_calcular_com_o_proprio_do_produto(db, client, make_user, auth_as,
         {"valor_unitario_usd": 1, "quantidade": 0},
         {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"nao_existe": 1}},
         {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"cambio": 0}},
+        {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"cambio": 1e-320}},
+        {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"cambio": 5000}},
         {"valor_unitario_usd": 1, "quantidade": 10, "proprio": {"aliquota_ii": 2}},
     ):
         r = await client.post("/api/importacao/simulador/calcular", json=corpo)

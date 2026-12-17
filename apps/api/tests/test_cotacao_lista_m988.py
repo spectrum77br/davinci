@@ -41,6 +41,7 @@ pytestmark = pytest.mark.asyncio
 
 VER = {"importacao": {"view": True}}
 EDITAR = {"importacao": {"view": True, "edit": True}}
+TUDO = {"importacao": {"view": True, "edit": True, "delete": True}}
 URL = "/api/importacao/cotacao-itens"
 
 
@@ -301,9 +302,17 @@ async def test_moq_so_os_digitos():
     mod = _carregar(ARQUIVO_0681, "m0681b")
     assert mod.moq_da_capacidade("2270") == 2270
     assert mod.moq_da_capacidade("1.336 pcs") == 1336
+    assert mod.moq_da_capacidade("1,336 PCS") == 1336
+    assert mod.moq_da_capacidade("500 peças") == 500
     assert mod.moq_da_capacidade("tamanho M") is None
     assert mod.moq_da_capacidade(None) is None
     assert mod.moq_da_capacidade("9" * 20) is None
+    # Texto livre não vira número (antes: "20cm" → 20, "20-24 pol" → 2024): vai para a Descrição.
+    for texto in ("20cm", "20-24 pol", "1x40HQ 2.270", "8 peças grandes"):
+        assert mod.moq_da_capacidade(texto) is None, texto
+    assert mod.descricao_da_capacidade(" 20-24  pol ") == "Capacidade: 20-24 pol"
+    assert mod.descricao_da_capacidade("1.336 pcs") is None
+    assert mod.descricao_da_capacidade("") is None
     assert mod.chave_do_nome("  Ningbo  LÔNWE ") == "ningbo lonwe"
 
 
@@ -311,7 +320,7 @@ async def test_moq_so_os_digitos():
 
 
 async def test_lista_inclui_muda_e_exclui(db, client, make_user, auth_as):
-    u = await make_user(permissions=EDITAR)
+    u = await make_user(permissions=TUDO)
     u.name = "eduardo"
     await db.commit()
     anbo = await _fornecedor(db, "anbolife")
@@ -390,6 +399,10 @@ async def test_quem_so_ve_nao_muda(db, client, make_user, auth_as):
     assert (await client.delete(f"{URL}/{a.id}")).status_code == 403
     r = await client.post(f"{URL}/{a.id}/usar-fator", json={"quantidade": 10})
     assert r.status_code == 403
+    # Editar sem Excluir: muda a linha, mas a lixeira é da caixinha Excluir.
+    auth_as(await make_user(permissions=EDITAR))
+    assert (await client.patch(f"{URL}/{a.id}", json={"moq": 1})).status_code == 200
+    assert (await client.delete(f"{URL}/{a.id}")).status_code == 403
 
 
 async def test_usar_fator_grava_o_fator_e_nao_mexe_no_preco_base(db, client, make_user, auth_as):
@@ -440,6 +453,11 @@ async def test_usar_fator_grava_o_fator_e_nao_mexe_no_preco_base(db, client, mak
     assert r.status_code == 422
     r = await client.post(f"{URL}/{a.id}/usar-fator", json={"quantidade": 0})
     assert r.status_code == 422
+    # US$ 0,01 × 1: o fator passaria de 1 milhão (a coluna é Numeric 10,4) → 422, nada gravado.
+    r = await client.post(f"{URL}/{a.id}/usar-fator", json={"quantidade": 1, "valor_usd": 0.01})
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "fator_fora")
+    row = await db.get(CotacaoItem, a.id, populate_existing=True)
+    assert (row.valor_usd, row.moq) == (Decimal("20.00"), 2270)
 
 
 async def test_sem_cambio_do_dia_pede_o_cambio(db, client, make_user, auth_as, monkeypatch):

@@ -12,6 +12,7 @@ tela.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -26,7 +27,8 @@ from app.models import CotacaoItem, User
 from app.models.financeiro_contas import FinanceiroAgente
 from app.services import compras_simulador, cotacao_fotos
 
-NOME_DO_DEPARTAMENTO = {"celular": "Celular", "eletro": "Eletro", "mala": "Mala"}
+# A coluna do fator é Numeric(10,4).
+FATOR_MAX = 1_000_000
 
 
 def recusa(code: str, message: str, status: int = 422) -> HTTPException:
@@ -174,6 +176,11 @@ async def usar_fator(
     sim = await compras_simulador.ler(session)
     valores, cambio, do_produto = compras_simulador.valores_que_valem(sim, limpo)
     conta = compras_simulador.calculo(sim, usd, Decimal(quantidade), limpo)
+    if not math.isfinite(conta["fator"]) or not 0 <= conta["fator"] < FATOR_MAX:
+        raise recusa(
+            "fator_fora",
+            "A conta deu um fator fora do normal: confira o Valor USD e a quantidade.",
+        )
     row.fator = fator_gravado(conta["fator"])
     row.simulador_proprio = compras_simulador.so_o_que_difere(sim, limpo)
     row.moq = quantidade

@@ -2808,9 +2808,10 @@ async def mudar_cotacao_item(
 async def excluir_cotacao_item(
     item_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_permission("importacao", "edit"))],
+    user: Annotated[User, Depends(require_permission("importacao", "delete"))],
 ) -> None:
-    """Sai da lista (nada é apagado de vez; os arquivos no MEGA ficam)."""
+    """Sai da lista (nada é apagado de vez; os arquivos no MEGA ficam). A caixinha Excluir, como
+    os outros ✕ da Compras (a tela só mostra a lixeira para quem a tem)."""
     row = await cotacao_itens.da_lista(session, item_id)
     cotacao_itens.excluir(row, user)
     await session.commit()

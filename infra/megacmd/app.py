@@ -1102,7 +1102,11 @@ def lixeira_arquivo(body: LixeiraIn, _: None = Depends(check_token)) -> dict:
         raise HTTPException(404, "arquivo não encontrado")
     carimbo = time.strftime("%d-%m-%Y %Hh%Mm%Ss", time.gmtime())
     base, ext = os.path.splitext(nome.strip())
-    destino = f"//bin/{base} (excluído no DaVinci {carimbo} UTC){ext}"
+    # O sufixo aleatório: dois ✕ no mesmo segundo em arquivos de mesmo nome (pastas diferentes)
+    # dariam o mesmo destino, e o `mv` para um arquivo que existe troca um pelo outro.
+    destino = (
+        f"//bin/{base} (excluído no DaVinci {carimbo} UTC {secrets.token_hex(3)}){ext}"
+    )
     rc, out = run(["mega-mv", path, destino], timeout=180)
     if rc != 0:
         raise HTTPException(502, out[-400:] or "não moveu para a lixeira")

@@ -66,13 +66,30 @@ def chave_do_nome(nome: str | None) -> str:
     return " ".join(sem_acento.lower().split())
 
 
+# A capacidade que é um número de peças: "2270", "1.336", "1,336 pcs", "500 peças".
+_NUMERO_DE_PECAS = re.compile(
+    r"^(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:pcs?|p[çc]s|pe[çc]as?|un|unid|unidades)?\.?$",
+    re.IGNORECASE,
+)
+
+
 def moq_da_capacidade(capacidade: str | None) -> int | None:
-    """Só os dígitos da capacidade ("2270" → 2270, "1.336" → 1336); sem dígito = vazio."""
-    digitos = re.sub(r"\D", "", capacidade or "")
-    if not digitos:
+    """A capacidade como MOQ só quando ela é um número de peças ("2270" → 2270, "1.336 pcs" →
+    1336). Texto livre ("20cm", "20-24 pol", "tamanho M") não vira número: vai para a Descrição
+    (`descricao_da_capacidade`), para nada se perder."""
+    m = _NUMERO_DE_PECAS.match(" ".join((capacidade or "").split()))
+    if m is None:
         return None
-    n = int(digitos)
+    n = int(re.sub(r"\D", "", m.group(1)))
     return n if n <= _INT_MAX else None
+
+
+def descricao_da_capacidade(capacidade: str | None) -> str | None:
+    """A capacidade que não virou MOQ, para a Descrição da linha ("Capacidade: 20cm")."""
+    texto = " ".join((capacidade or "").split())
+    if not texto or moq_da_capacidade(texto) is not None:
+        return None
+    return f"Capacidade: {texto}"
 
 
 def _preenchida(capacidade: str | None, valor_real: object, valor_usd: object) -> bool:
@@ -255,9 +272,9 @@ def _copiar_a_matriz() -> None:
 
     inserir = sa.text(
         f'INSERT INTO "{s}".{TABELA}'  # noqa: S608
-        " (categoria, produto, moq, valor_usd, valor_brl, fornecedor_id, ordem, criado_por)"
-        " VALUES (:categoria, :produto, :moq, :valor_usd, :valor_brl, :fornecedor_id, :ordem,"
-        " :criado_por)"
+        " (categoria, produto, descricao, moq, valor_usd, valor_brl, fornecedor_id, ordem,"
+        " criado_por) VALUES (:categoria, :produto, :descricao, :moq, :valor_usd, :valor_brl,"
+        " :fornecedor_id, :ordem, :criado_por)"
     )
     ordem_por_cat: dict[str, int] = {}
     linhas = 0
@@ -282,6 +299,7 @@ def _copiar_a_matriz() -> None:
                 {
                     "categoria": categoria,
                     "produto": produto,
+                    "descricao": descricao_da_capacidade(capacidade),
                     "moq": moq_da_capacidade(capacidade),
                     "valor_usd": valor_usd,
                     "valor_brl": valor_real,
