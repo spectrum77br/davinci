@@ -289,7 +289,8 @@ READERS = {
 
 
 def project(channel, raw, store=None):
-    # A store read from the copy of Bling (ML Fioree) has its buyer as Bling keeps it.
+    # A store read from the copy of Bling (Temu; ML Fioree until 17/12) has its buyer as Bling
+    # keeps it.
     # Stores kept by their Bling store code (the copy of Bling, UpSeller's export) have their buyer
     # as the copy of Bling shapes it; the stores read straight are DaVinci integrations (uuid).
     if store is not None and (

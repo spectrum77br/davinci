@@ -220,6 +220,8 @@ async def test_lista_uma_linha_por_peca_com_os_campos_do_contrato(client, db, ad
         "plataforma": "Shopee",
         "plataforma_codigo": "shopee",
         "conta": "Shopee Falsa",
+        "equipe": None,  # M-1003: a loja do pedido sem equipe
+        "centro_custo": None,  # M-1003: o produto sem centro
         "descricao": "Celular Falso 8.256",  # a do Estoque
         "codigo": "dg053",  # sem a tag do armazém
         "custo": 860.0,  # o do Estoque, não o gravado

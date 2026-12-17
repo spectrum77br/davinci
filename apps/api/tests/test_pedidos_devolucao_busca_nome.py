@@ -36,6 +36,8 @@ CAMPOS = {
     "plataforma",
     "plataforma_codigo",
     "conta",
+    "equipe",
+    "centro_custo",
     "descricao",
     "codigo",
     "custo",

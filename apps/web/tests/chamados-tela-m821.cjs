@@ -385,7 +385,8 @@ const SEM_IA = { ...EQUIPE, permissions: { chamados: EQUIPE.permissions.chamados
     // (f) Encerrar: a janela sem obrigatórios
     await t.clicar(t.$('[data-conversa] [data-acao="encerrar"]'))
     const janela = t.$('[data-janela-encerrar]')
-    assert.match(texto(janela), /^Encerrar chamado · pedido 900001/)
+    // M-1028 (Prévia 180): o nº do pedido na plataforma, com o símbolo, no lugar do nº do Bling
+    assert.match(texto(janela), /^Encerrar chamado · 2512010001ABC/)
     assert.doesNotMatch(janela.innerHTML, /text-red-500">\*|ring-red-500/, 'sem asterisco e sem borda vermelha')
     assert.equal(janela.querySelector('[data-campo="situacao-encerrar"]').value, '', '"não alterar"')
     assert.equal(texto(janela.querySelector('[data-campo="situacao-encerrar"] option')), '— não alterar')
@@ -469,7 +470,7 @@ const SEM_IA = { ...EQUIPE, permissions: { chamados: EQUIPE.permissions.chamados
     assert.equal(t.$$('thead th').length, 11)
     // + Incluir com a origem da área já marcada e fixa
     await t.clicar('[data-acao="incluir"]')
-    await t.trocar(t.$('input[placeholder="nº do pedido ou do marketplace"]'), '900009', 'input')
+    await t.trocar(t.$('input[placeholder="nº do pedido na plataforma (ex.: 2612162AWPSD54)"]'), '900009', 'input')
     await t.clicar([...t.$$('[data-incluir] button')].find((b) => texto(b) === 'buscar'))
     const sel = t.$('[data-campo="origem-incluir"]')
     assert.equal(sel.value, 'estoque')
@@ -482,7 +483,7 @@ const SEM_IA = { ...EQUIPE, permissions: { chamados: EQUIPE.permissions.chamados
     assert.equal(t2.pedidosLista()[0].get('origens'), 'estoque,logistica')
     assert.ok(t2.$$('thead th').map(texto).includes('Origem'))
     await t2.clicar('[data-acao="incluir"]')
-    await t2.trocar(t2.$('input[placeholder="nº do pedido ou do marketplace"]'), '900009', 'input')
+    await t2.trocar(t2.$('input[placeholder="nº do pedido na plataforma (ex.: 2612162AWPSD54)"]'), '900009', 'input')
     await t2.clicar([...t2.$$('[data-incluir] button')].find((b) => texto(b) === 'buscar'))
     const sel2 = t2.$('[data-campo="origem-incluir"]')
     assert.equal(sel2.value, '')
@@ -494,7 +495,7 @@ const SEM_IA = { ...EQUIPE, permissions: { chamados: EQUIPE.permissions.chamados
     assert.ok(t3.$('[data-cabecalho-chamados]'))
     assert.match(texto(t3.$('[data-cabecalho-chamados]')), /IA de Chamado/)
     await t3.clicar('[data-acao="incluir"]')
-    await t3.trocar(t3.$('input[placeholder="nº do pedido ou do marketplace"]'), '900009', 'input')
+    await t3.trocar(t3.$('input[placeholder="nº do pedido na plataforma (ex.: 2612162AWPSD54)"]'), '900009', 'input')
     await t3.clicar([...t3.$$('[data-incluir] button')].find((b) => texto(b) === 'buscar'))
     assert.deepEqual([...t3.$('[data-campo="origem-incluir"]').options].map((o) => o.value),
       ['', 'margem', 'logistica', 'devolucao', 'vendas', 'atendimento', 'estoque', 'conciliacao', 'contas', 'marketing', 'juridico'])

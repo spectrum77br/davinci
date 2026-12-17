@@ -161,6 +161,28 @@ async def centros_dos_codigos(
     return {i.sku: centros.get(i.sku) for i in itens}
 
 
+# Quantos códigos vão de uma vez a `centros_dos_codigos`: cada código é um parâmetro da consulta
+# (o Postgres aceita 32.767) e uma lista inteira pode ter milhares (estoque_anuncios.LOTE_CODIGOS).
+LOTE_CODIGOS = 5000
+
+
+async def centros_em_lotes(
+    session: AsyncSession, skus: Iterable[str | None]
+) -> dict[str, CentroCusto | None]:
+    """`centros_dos_codigos` dos `skus` crus (com .strip(), sem repetir), em lotes de
+    LOTE_CODIGOS, uma vez para a lista toda. A chave é o código com .strip() e as maiúsculas como
+    vieram. Num savepoint: a falha não estraga a sessão de quem chamou e sobe para ele decidir
+    (quem tem cerca recebe 503, nunca "tudo")."""
+    codigos = sorted({s.strip() for s in skus if isinstance(s, str) and s.strip()})
+    out: dict[str, CentroCusto | None] = {}
+    if not codigos:
+        return out
+    async with session.begin_nested():
+        for i in range(0, len(codigos), LOTE_CODIGOS):
+            out.update(await centros_dos_codigos(session, codigos[i : i + LOTE_CODIGOS]))
+    return out
+
+
 # M-982, correção (16/12/2026; achado da revisão da cerca): o código que chega como NÚMERO, sem a
 # tag de envio — b777 em vez de b777.cd: a busca do Alterar/Incluir da Pedidos
 # (pedido_alteracoes.buscar_pelo_numero) e o que a tela grava no incluir-produto/trocar-produto, e

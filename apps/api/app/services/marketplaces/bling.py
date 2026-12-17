@@ -279,7 +279,9 @@ class BlingClient:
             await _acquire_bling_rate_slot()
             async with httpx.AsyncClient(timeout=30.0) as c:
                 r = await c.request(method, url, headers=headers, params=params, json=json)
-            if r.status_code == 401 and attempt == 0:
+            # M-1007 (Prévia 177): com o token fixo do ERP próprio não há OAuth do Bling para
+            # renovar; o 401 volta a quem chamou, como volta depois da 2ª tentativa.
+            if r.status_code == 401 and attempt == 0 and not get_settings().bling_api_token:
                 await self.refresh()
                 headers["Authorization"] = f"Bearer {self.access_token}"
                 continue

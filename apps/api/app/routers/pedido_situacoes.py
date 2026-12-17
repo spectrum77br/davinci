@@ -50,9 +50,9 @@ recusa com 403 `sem_permissao`.
 
 17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): quem faz a devolução pelos
 grupos (`pedidos_consulta.faz_devolucao`) abre o painel (GET) também no pedido fora da tag de
-estoque dela, só com a cerca da equipe; nele o Mudar situação vem fechado (`pode_mudar` falso, com
-a frase `_FORA_DA_TAG`) e o POST segue com a tag (404, como antes): a troca de situação pode mexer
-no estoque do armazém, e o estoque segue com a tag.
+estoque dela, fora das situações do envio, só com a cerca da equipe; nele o Mudar situação vem
+fechado (`pode_mudar` falso, com a frase `_FORA_DA_TAG`) e o POST segue com a tag (404, como
+antes): a troca de situação pode mexer no estoque do armazém, e o estoque segue com a tag.
 """
 
 from __future__ import annotations
@@ -94,9 +94,9 @@ async def _quem_abre(
     de venda; quem não é administrador, só nos pedidos da cerca dela.
 
     17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): o painel (GET) só lê;
-    quem faz a devolução pelos grupos o abre também no pedido fora da tag do estoque
-    (`sem_tag_de_quem_devolve`), só com a cerca da equipe. Mudar a situação segue com a tag
-    (`_quem_muda`)."""
+    quem faz a devolução pelos grupos o abre também no pedido fora da tag do estoque, fora das
+    situações do envio (`sem_tag_de_quem_devolve`), só com a cerca da equipe. Mudar a situação
+    segue com a tag (`_quem_muda`)."""
     numero = _numero_valido(numero)
     if user.role != UserRole.ADMIN and numero not in await pedidos_consulta.numeros_na_cerca(
         session, user, [numero], sem_tag_de_quem_devolve=True

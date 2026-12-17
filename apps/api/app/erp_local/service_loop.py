@@ -50,8 +50,9 @@ def archived_stores(db):
     return out
 
 
-# Channels whose DaVinci integrations the reception adopts. Temu and ML Fioree have no integration
-# there and are read from the copy of Bling instead (adopt_bling_copy_stores).
+# Channels whose DaVinci integrations the reception adopts. Temu has no integration there and is
+# read from the copy of Bling instead (adopt_bling_copy_stores). ML Fioree was too, until it was
+# read straight from Mercado Livre (retire_bling_copy_stores, 17/12/2026).
 READABLE = {"ml", "shopee", "tiktok", "amazon", "magalu", "carrefour"}
 
 
@@ -118,9 +119,10 @@ COPY_LABELS = {"temu": "Temu", "ml": "ML"}
 
 
 def adopt_bling_copy_stores(erp):
-    """Stores read from DaVinci's copy of Bling (Temu, ML Fioree): they have no integration in
-    DaVinci, so they enter by their Bling store code. A policy the store register turned inactive
-    comes back, since the register only knows DaVinci's integrations."""
+    """Stores read from DaVinci's copy of Bling (Temu): they have no integration in DaVinci, so
+    they enter by their Bling store code. A policy the store register turned inactive comes back,
+    since the register only knows DaVinci's integrations. Only bling_copy_order_probe.STORES: a
+    store whose reading ended (ENCERRADAS) is never adopted again."""
     from app.erp_local import bling_copy_order_probe
 
     stores = bling_copy_order_probe.STORES
@@ -150,6 +152,39 @@ def adopt_bling_copy_stores(erp):
         )
         adopted.append(f"{channel}:{name}")
     return adopted
+
+
+def retire_bling_copy_stores(erp):
+    """M-1014 (17/12/2026): a store no longer read from the copy of Bling (ML Fioree, read straight
+    from Mercado Livre since 25/11) has its old reading turned off, once. Its policy stays (the
+    sales it kept are shown as they were); nothing is created for a store without an account. A
+    failure is logged and the round goes on."""
+    from app.erp_local import bling_copy_order_probe
+
+    retired = []
+    for store, (channel, name) in bling_copy_order_probe.ENCERRADAS.items():
+        try:
+            with erp.connection() as db:
+                account = db.execute(
+                    "SELECT enabled FROM ingest_accounts WHERE channel=? AND store=?",
+                    (channel, store),
+                ).fetchone()
+            if not account or not account["enabled"]:
+                continue
+            result = erp.command(
+                f"retire-bling-copy-v1:{channel}:{store}",
+                "ingest.account.set",
+                {"channel": channel, "store": store, "enabled": False},
+                actor="cópia do Bling",
+            )
+        except (ERPError, sqlite3.Error) as error:
+            log.warning(
+                "leitura antiga de %s:%s não desligada: %s", channel, store, type(error).__name__
+            )
+            continue
+        if not result.get("replayed"):
+            retired.append(f"{channel}:{name}")
+    return retired
 
 
 # Reading stopped for these by the store's answer, not by a person: new credentials can fix them.
@@ -275,9 +310,14 @@ def once(erp, *, provider_for=native_ingest.ssh_provider, reader=None, channels=
 
 def daily_check(erp, output):
     """Once a day, the sales read so far side by side with Bling, in counts only."""
-    from app.erp_local import parallel_check
+    from app.erp_local import bling_mirror, parallel_check
 
     try:
+        with erp.connection() as db:
+            # M-1007 (Prévia 177): with a store owned by the ERP there is no Bling to compare to.
+            if bling_mirror.switched(db):
+                log.info("conferência diária pulada: DaVinci é o dono")
+                return
         with erp.connection() as db:
             local = parallel_check.local_sales(
                 db, *parallel_check.robot_view(db), at=parallel_check.balance_at(db)
@@ -288,20 +328,26 @@ def daily_check(erp, output):
             bling.update(native_ingest.run_on_host(script, {"keys": keys[start : start + 500]}))
         output.write_text(dumps(parallel_check.compare(local, bling)) + "\n", "utf-8")
         log.info("conferência gravada em %s", output.name)
-    except (ERPError, OSError, ValueError) as error:
+    except (ERPError, OSError, ValueError, sqlite3.Error) as error:
         log.warning("conferência não concluída: %s", type(error).__name__)
 
 
 def stock_daily(erp, output):
     """Once a day, Bling's available balance change against what the sales read explain."""
-    from app.erp_local import stock_check
+    from app.erp_local import bling_mirror, stock_check
 
     try:
+        with erp.connection() as db:
+            # M-1007 (Prévia 177): Bling's balance no longer followed (a store is the ERP's, or
+            # the Estoque's bridge was cut): nothing to compare.
+            if bling_mirror.stock_stopped(db):
+                log.info("conferência de estoque diária pulada: o saldo já não segue o Bling")
+                return
         with erp.connection() as db:
             result = stock_check.report(db, outside=stock_check.outside_reader())
         output.write_text(dumps(result) + "\n", "utf-8")
         log.info("conferência de estoque gravada em %s", output.name)
-    except (ERPError, OSError, ValueError, StopIteration) as error:
+    except (ERPError, OSError, ValueError, StopIteration, sqlite3.Error) as error:
         log.warning("conferência de estoque não concluída: %s", type(error).__name__)
 
 
@@ -1255,6 +1301,9 @@ def main():
         adopted = adopt_new_stores(erp) + adopt_bling_copy_stores(erp)
         if adopted:
             log.info("lojas novas do DaVinci passam a ser lidas %s", adopted)
+        retired = retire_bling_copy_stores(erp)
+        if retired:
+            log.info("leitura pela cópia do Bling desligada %s", retired)
         linked = link_reviewed_stores(erp)
         if linked:
             log.info("lojas ligadas à loja do Bling %s", linked)

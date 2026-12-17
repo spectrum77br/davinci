@@ -193,7 +193,7 @@ from app.services.excluir_varios import conferir_varios, id_uuid
 from app.services.excluir_varios import motivo_de as motivo_do_lote
 from app.services.mail_atendimento.enderecos import endereco_do_cadastro
 from app.services.quem_fez import nome_do_usuario
-from app.services.plataformas import plataformas_do_cadastro
+from app.services.plataformas import nome_da_plataforma, plataformas_do_cadastro
 from app.services.texto_html import limpar_html
 from app.worker_pool import get_arq_ui_pool
 
@@ -380,6 +380,10 @@ async def _to_out(session: AsyncSession, rows: list[Chamado]) -> list[ChamadoOut
         return chamados_lista.falas_da_conversa(candidatas)
 
     lista = await chamados_lista.dados_da_lista(session, [r.pedido_bling for r in rows])
+    # M-1026: a plataforma VAZIA vem da loja do pedido (só os sem plataforma; nada se grava).
+    plataformas_vazias = await chamados_lista.plataformas_pela_loja(
+        session, [r.pedido_bling for r in rows if not (r.plataforma or "").strip()]
+    )
     anexos_auto: dict[UUID, list[ChamadoAnexoOut]] = {}
     for a in (
         await session.execute(
@@ -428,6 +432,13 @@ async def _to_out(session: AsyncSession, rows: list[Chamado]) -> list[ChamadoOut
         # M-819: cliente, falas da conversa e a conta do cadastro.
         pedido = (r.pedido_bling or "").strip()
         o.cliente = lista.clientes.get(pedido) if pedido else None
+        # M-1026 (Prévia 180): o chamado grava o nº do pedido na plataforma só na criação; o que
+        # ficou vazio vem do espelho na leitura, e a plataforma vazia pela loja do pedido.
+        if pedido:
+            if not (o.pedido_marketplace or "").strip():
+                o.pedido_marketplace = lista.numerolojas.get(pedido)
+            if not (o.plataforma or "").strip():
+                o.plataforma = plataformas_vazias.get(pedido) or o.plataforma
         o.mensagens_conversa = len(falas_do_caso(r))
         o.conta_nome, o.conta_arquivada = chamados_lista.conta_do_cadastro(
             lista.cadastro,
@@ -1333,10 +1344,15 @@ async def list_chamados(
                 Chamado.observacao.ilike(q),
                 # M-819: também pelo cliente (destinatário do pedido no espelho).
                 # correlate(Chamado) como na cerca da equipe (`_clausula_equipe`).
+                # M-1026: e pelo nº do pedido na plataforma do espelho, que a lista mostra
+                # quando o chamado não o gravou (o link da IA de Chamado e da Gerente › Casos).
                 select(BlingOrder.id)
                 .where(
                     BlingOrder.numero == func.trim(Chamado.pedido_bling),
-                    BlingOrder.nome_destinatario.ilike(q),
+                    or_(
+                        BlingOrder.nome_destinatario.ilike(q),
+                        BlingOrder.numeroloja.ilike(q),
+                    ),
                 )
                 .correlate(Chamado)
                 .exists(),
@@ -2364,7 +2380,10 @@ def _frase_exclusao(e: HTTPException) -> str:
 
 
 async def _nomes_dos_chamados(session: AsyncSession, ids: list[str]) -> dict[str, str]:
-    """"pedido 294263 · chamado 478705311" — o nome do chamado nas recusas."""
+    """"pedido Shopee 2612162AWPSD54 · chamado 2612090DEN4XHYN" — o nome do chamado nas recusas.
+    M-1026 (Prévia 180): o nº do pedido NA PLATAFORMA vem primeiro, com o nome da plataforma (o
+    Nome do cadastro); sem ele, o nº de hoje ("pedido 294263 · chamado 478705311")."""
+
     uuids: list[UUID] = []
     for i in ids:
         try:
@@ -2374,12 +2393,23 @@ async def _nomes_dos_chamados(session: AsyncSession, ids: list[str]) -> dict[str
     if not uuids:
         return {}
     rows = await session.execute(
-        select(Chamado.id, Chamado.pedido_bling, Chamado.pedido_marketplace, Chamado.chamado)
-        .where(Chamado.id.in_(uuids))
+        select(
+            Chamado.id,
+            Chamado.pedido_bling,
+            Chamado.pedido_marketplace,
+            Chamado.chamado,
+            Chamado.plataforma,
+        ).where(Chamado.id.in_(uuids))
     )
     out: dict[str, str] = {}
-    for cid, bling, marketplace, protocolo in rows.all():
-        pedido = (bling or "").strip() or (marketplace or "").strip()
+    for cid, bling, marketplace, protocolo, plataforma in rows.all():
+        marketplace = (marketplace or "").strip()
+        if marketplace:
+            codigo = svc.plataforma_canonica(plataforma)
+            nome = nome_da_plataforma(codigo) if codigo else ""
+            pedido = f"{nome} {marketplace}".strip()
+        else:
+            pedido = (bling or "").strip()
         out[str(cid)] = (
             f"{f'pedido {pedido}' if pedido else 'sem pedido'} · "
             f"{f'chamado {protocolo}' if (protocolo or '').strip() else 'chamado sem nº'}"

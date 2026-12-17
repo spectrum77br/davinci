@@ -40,6 +40,8 @@ from app.models.marketing import (
     MarketingPattern,
     MarketingSchedule,
 )
+from app.services import centro_custo_acesso
+from app.services.conferencia_shopee import cerca as cerca_ads
 from app.services.marketing import horarios_contas as horarios_contas_svc
 from app.services.marketing.agent import (
     agent_decision_cycle,
@@ -427,11 +429,39 @@ async def metrics_timeseries(
 
 # ─── SCHEDULES ────────────────────────────────────────────────────────
 
+# M-1000 (Prévia 179, 17/12/2026): quem tem a cerca dos centros de custo
+# (centro_custo_acesso.da_pessoa) só vê e mexe no horário das contas com tabela
+# em Contas num centro dela (services/conferencia_shopee/cerca.py); administrador,
+# NULL e todos os centros: como antes.
+_PLATAFORMAS_HORARIO = ("shopee", "ml", "amazon", "tiktok")
+
+
+async def _contas_de_ads_dela(
+    session: AsyncSession, user: User, plataforma: str
+) -> frozenset[UUID] | None:
+    """As contas de Ads (horario_id) que a cerca deixa ver; None = sem cerca."""
+    dela = await centro_custo_acesso.da_pessoa(session, user)
+    if dela is None:
+        return None
+    raizes = await cerca_ads.raizes(session, dela)
+    return await horarios_contas_svc.contas_de_ads_dos_centros(session, plataforma, raizes)
+
+
+async def _exigir_conta_de_ads(session: AsyncSession, user: User, account_id: UUID) -> None:
+    """M-1000: o horário de uma conta de Ads de fora dos centros de custo da pessoa, 403."""
+    if await centro_custo_acesso.da_pessoa(session, user) is None:
+        return
+    acc = await session.get(MarketingAccount, account_id)
+    if acc is None or acc.platform not in _PLATAFORMAS_HORARIO:
+        raise centro_custo_acesso.recusa()
+    if account_id not in (await _contas_de_ads_dela(session, user, acc.platform) or ()):
+        raise centro_custo_acesso.recusa()
+
 
 @router.get("/horarios/contas")
 async def horarios_contas(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("marketing", "view"))],
+    user: Annotated[User, Depends(require_permission("marketing", "view"))],
     platform: Literal["shopee", "ml"] = Query(...),
 ) -> dict:
     """As contas de Ads de Conferência › Horários dos anúncios (13/10/2026):
@@ -439,29 +469,43 @@ async def horarios_contas(
     se vende eletro (a última rodada pronta da Conferência) e, só na Shopee, o
     último saldo de Ads lido pela Conferência (`saldo`, `saldo_em`; null =
     sem leitura). No ML não há saldo (cobra depois). Contas arquivadas ficam
-    fora, como em /accounts. Regras: services/marketing/horarios_contas.py."""
-    return await horarios_contas_svc.contas_dos_horarios(session, platform)
+    fora, como em /accounts. Regras: services/marketing/horarios_contas.py.
+    Com a cerca dos centros de custo (M-1000), só as contas dos centros da pessoa."""
+    corpo = await horarios_contas_svc.contas_dos_horarios(session, platform)
+    dela = await _contas_de_ads_dela(session, user, platform)
+    if dela is not None:
+        corpo["contas"] = [c for c in corpo["contas"] if c["id"] in dela]
+    return corpo
 
 
 @router.get("/horarios")
 async def horarios_da_plataforma(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("marketing", "view"))],
+    user: Annotated[User, Depends(require_permission("marketing", "view"))],
     platform: Literal["shopee", "ml", "amazon", "tiktok"] = Query(...),
 ) -> dict:
     """A aba Horário da Conferência (M-428, 04/12/2026): as contas com tabela na
     aba Contas da Tabela de Preços, com os centros de custo, o último saldo de
     Ads (só Shopee) e o `horario_id`, que é o `account_id` das rotas /schedules.
-    Sem horário = null."""
-    return await horarios_contas_svc.horarios_da_plataforma(session, platform)
+    Sem horário = null. Com a cerca dos centros de custo (M-1000), só as contas
+    com tabela num centro da pessoa."""
+    corpo = await horarios_contas_svc.horarios_da_plataforma(session, platform)
+    dela = await centro_custo_acesso.da_pessoa(session, user)
+    if dela is not None:
+        raizes = await cerca_ads.raizes(session, dela)
+        corpo["contas"] = [
+            c for c in corpo["contas"] if any(x["id"] in raizes for x in c["centros"])
+        ]
+    return corpo
 
 
 @router.get("/schedules/{account_id}")
 async def get_schedules(
     account_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("marketing", "view"))],
+    user: Annotated[User, Depends(require_permission("marketing", "view"))],
 ) -> list[ScheduleOut]:
+    await _exigir_conta_de_ads(session, user, account_id)
     rows = (
         await session.execute(
             select(MarketingSchedule)
@@ -483,8 +527,9 @@ async def replace_schedules(
     account_id: UUID,
     schedules: list[ScheduleIn],
     session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("marketing", "edit"))],
+    user: Annotated[User, Depends(require_permission("marketing", "edit"))],
 ) -> list[ScheduleOut]:
+    await _exigir_conta_de_ads(session, user, account_id)
     acc = await session.get(MarketingAccount, account_id)
     if acc is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail={"code": "account_not_found"})
@@ -515,13 +560,14 @@ async def replace_schedules(
 async def schedule_heatmap(
     account_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("marketing", "view"))],
+    user: Annotated[User, Depends(require_permission("marketing", "view"))],
     days: int = Query(30, ge=1, le=180),
 ) -> dict:
     """7×24 ACOS heatmap. Aggregates the last N days of MarketingMetric by
     (weekday, hour). Returns {acos_target, cells: {"<dow>-<hour>": {...}}}
     so the schedule UI can colour each cell by ACOS without re-aggregating
     on the client. Cells with no metrics in the window are simply absent."""
+    await _exigir_conta_de_ads(session, user, account_id)
     acc = await session.get(MarketingAccount, account_id)
     if acc is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail={"code": "account_not_found"})
@@ -566,8 +612,10 @@ async def copy_schedules(
     account_id: UUID,
     body: CopyScheduleIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("marketing", "edit"))],
+    user: Annotated[User, Depends(require_permission("marketing", "edit"))],
 ) -> list[ScheduleOut]:
+    await _exigir_conta_de_ads(session, user, account_id)
+    await _exigir_conta_de_ads(session, user, body.target_account_id)
     src = await session.get(MarketingAccount, account_id)
     tgt = await session.get(MarketingAccount, body.target_account_id)
     if src is None or tgt is None:

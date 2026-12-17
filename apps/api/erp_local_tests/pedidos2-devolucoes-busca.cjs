@@ -108,11 +108,11 @@ test('a caixa de busca fica à esquerda da barra, no molde da Pedidos, e o nome 
  assert.equal(caixa.getAttribute('aria-label'),'Buscar por número ou nome');
  assert.equal(caixa.getAttribute('maxlength'),'300');assert.equal(caixa.value,'');
  // Os botões de antes continuam, na mesma ordem, depois dela.
- assert.deepEqual([...barra.querySelectorAll('.catalog-bar-button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Data','Layout','Excel','Atualizar','Financeiro']);
+ assert.deepEqual([...barra.querySelectorAll('.catalog-bar-button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Data','Visualização: Expandida','Layout','Excel','Atualizar','Financeiro']);
  // A pv-bar põe a caixa na mesma largura da Pedidos (o CSS de verdade).
  const css=e.w.getComputedStyle(caixa.closest('label'));assert.equal(css.maxWidth,'384px');assert.equal(css.minWidth,'200px');
  // Sem coluna nova e sem o nome em parte nenhuma da tela (nem dica).
- assert.deepEqual([...d.querySelectorAll('table[data-pdo-grid] thead th:not(.pv-resto):not(.pv-pick)')].map(th=>th.textContent.trim()),['Pedido marketplace','Descrição','Código','Custo','Data','Financeiro']);
+ assert.deepEqual([...d.querySelectorAll('table[data-pdo-grid] thead th:not(.pv-resto):not(.pv-pick)')].map(th=>th.textContent.trim()),['Pedido marketplace','Plataforma','Descrição','Código','Equipe','Centro de custo','Custo','Data','Financeiro']);
  const tudo=d.querySelector('[data-pv-devolucoes]').outerHTML;
  for(const nome of ['Édna','Conceição','BRANDÃO','Edmundo','Cliente Lote'])assert.ok(!tudo.includes(nome),'o nome não aparece: '+nome);
  assert.equal(e.contagem(),'64 pedidos · 65 peças · 0 selecionados');assert.equal(e.pagina(),'1–50 de 65');
@@ -199,9 +199,9 @@ test('a página volta para a 1; a contagem, as marcas do Excel e o Excel seguem 
  assert.equal(e.blobs.length,1);
  const linhas=await planilha(e.blobs[0]);
  assert.deepEqual(linhas,[
-  ['Pedido marketplace','Descrição','Código','Custo','Data','Financeiro'],
-  ['2000011111114001','Celular Falso X1 8.256 - Preto','dg901',800,'16/12/2026 10:00'],
-  ['2000011111114001','Capa Falsa X1','a901',5,'16/12/2026 10:00'],
+  ['Pedido marketplace','Plataforma','Descrição','Código','Equipe','Centro de custo','Custo','Data','Financeiro'],
+  ['2000011111114001','ML','Celular Falso X1 8.256 - Preto','dg901',undefined,undefined,800,'16/12/2026 10:00'],
+  ['2000011111114001','ML','Capa Falsa X1','a901',undefined,undefined,5,'16/12/2026 10:00'],
  ]);
  assert.ok(!JSON.stringify(linhas).includes('Conceição'),'o nome do cliente não vai no Excel');
  // Nada achado: o Excel diz que é a busca.

@@ -66,9 +66,10 @@ OPEN_STATUS = {
     "carrefour": {"SHIPPING"},
 }
 CANCELLED = {"CANCELLED", "CANCELED"}
-# Read from DaVinci's copy of Bling, not from the store (Temu and Mercado Livre Fioree, until each
-# has an app of our own): kept and compared like any store, never turned into an own order, since
-# the copy ends with Bling. The accounts are bling_copy_order_probe.STORES, by Bling store code.
+# Read from DaVinci's copy of Bling, not from the store (Temu, until each store has an app of our
+# own): kept and compared like any store, never turned into an own order, since the copy ends with
+# Bling. The accounts are bling_copy_order_probe.STORES, by Bling store code; ML Fioree's sales
+# read that way until 17/12/2026 (ENCERRADAS) are still these sales.
 copied = bling_copy_order_probe.copied
 VERIFY_CANCELLATION = 83962
 SWITCH_ENV = "ERP_ALLOW_AUTHORITY_SWITCH"

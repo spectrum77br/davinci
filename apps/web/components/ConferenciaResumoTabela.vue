@@ -16,7 +16,8 @@ import {
 const props = defineProps<{
   plataforma: PlataformaResumo
   modo: ModoResumo
-  /** Ids dos centros marcados; [] = nenhum; sem a prop = todos. */
+  /** Os centros marcados (M-1001: o slug do departamento; o servidor também aceita o id da raiz);
+   *  [] = nenhum; sem a prop = todos. */
   centros?: string[]
 }>()
 // O "Atualizado em …" da barra acima da tabela.

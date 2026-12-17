@@ -27,7 +27,7 @@ Quando não há número (null, a tela mostra "—"):
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -45,6 +45,7 @@ from app.models import (
     Segment,
     StoreInfo,
 )
+from app.services import centro_custo_acesso
 from app.services.conferencia_shopee import ads_ml, calculo, historico, plataformas, vendas
 from app.services.conferencia_shopee.classificacao import sem_acento
 from app.services.conferencia_shopee.coletores import vendas_bling
@@ -495,9 +496,18 @@ def _arredondar(valor: Decimal | None, tipo: str) -> float | int | None:
 
 
 async def montar(
-    session: AsyncSession, plataforma: str, modo: str, centros: str | None, agora: datetime
+    session: AsyncSession,
+    plataforma: str,
+    modo: str,
+    centros: str | None,
+    agora: datetime,
+    departamentos: Collection[str] | None = None,
 ) -> dict[str, Any]:
-    """O Resumo pronto. `centros`: os ids pedidos, separados por vírgula (None = todos)."""
+    """O Resumo pronto. `centros`: os pedidos, separados por vírgula, pelo id da raiz ou pelo slug
+    do departamento (M-1000: a tela manda o slug, que todo mundo tem; None = todos; vazio, nenhum).
+    `departamentos` (M-1000): os slugs da cerca dos centros de custo da pessoa
+    (centro_custo_acesso.da_pessoa; None = sem cerca): só eles entram, também no Geral; o pedido de
+    fora é ignorado e, se de tudo o que foi pedido nada é dela, 403 centro_nao_permitido."""
     hoje = no_fuso(agora).date()
     periodos = periodos_fechados(modo, hoje)
     # Os centros da barra da Tabela de Preços: "Catálogo" não é um deles.
@@ -510,9 +520,16 @@ async def montar(
     ).all()
     marcados = None if centros is None else centros.split(",")
     pedidos = sorted(
-        (r for r in raizes if marcados is None or str(r.id) in marcados),
+        (
+            r
+            for r in raizes
+            if (marcados is None or str(r.id) in marcados or r.slug in marcados)
+            and (departamentos is None or r.slug in departamentos)
+        ),
         key=lambda r: sem_acento(r.name),
     )
+    if departamentos is not None and not pedidos and any(m.strip() for m in marcados or ()):
+        raise centro_custo_acesso.recusa()
     todos: Donos = frozenset(r.id for r in pedidos)
 
     contas = [

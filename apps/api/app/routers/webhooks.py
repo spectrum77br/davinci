@@ -56,6 +56,7 @@ from app.models.instagram_dm import (
 )
 from app.redis_client import redis
 from app.services import dm_alerta, saldo_lojas_erp
+from app.services.marketplaces.bling import bling_e_o_erp
 from app.services.produto_renomeio import aplicar_codigo_do_bling, resolver_produto
 from app.worker_pool import get_arq_pool, get_arq_sync_pool
 
@@ -142,6 +143,22 @@ async def _verify_bling_signature(
     }
     await _bump_sig_failure("bad_signature", snap)
     logger.warning("bling_webhook_sig_mismatch", **snap)
+
+
+def _assinatura_valida(body: bytes, header: str | None) -> bool:
+    """M-1006 (Prévia 177): a assinatura do aviso confere com o BLING_WEBHOOK_SECRET.
+
+    O mesmo cálculo do _verify_bling_signature (bytes, compare_digest, "sha256=" opcional), mas
+    sem segredo ou sem cabeçalho a resposta é "não": só vale depois da troca, quando o aviso
+    vem do ERP próprio, que assina sempre (erp_local/bling_compat.deliver_outbox)."""
+    secret = (get_settings().bling_webhook_secret or "").encode()
+    if not header or not secret:
+        return False
+    sig = header.strip()
+    if sig.startswith("sha256="):
+        sig = sig[len("sha256=") :]
+    expected = hmac.new(secret, body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected.encode(), sig.encode("latin-1", "ignore"))
 
 
 def _extract_payload(parsed: dict[str, Any]) -> tuple[str | None, int | None, int | None, int | None]:
@@ -367,11 +384,43 @@ async def receive_bling_webhook(
     x_bling_delivery: Annotated[str | None, Header(alias="X-Bling-Delivery")] = None,
 ) -> dict[str, Any]:
     body = await request.body()
-    await _verify_bling_signature(
-        body,
-        x_bling_signature_256 or x_bling_signature,
-        headers_seen=dict(request.headers),
-    )
+    if bling_e_o_erp():
+        # M-1006 (Prévia 177): depois da troca o "Bling" é o ERP próprio. Só o aviso dele
+        # ("erp-" + número, assinado) entra; o resto é ignorado sem gastar a vaga do dedupe.
+        assinatura = x_bling_signature_256 or x_bling_signature
+        if not (x_bling_delivery or "").startswith("erp-"):
+            logger.info(
+                "bling_webhook_ignorado_fora_do_erp",
+                delivery=(x_bling_delivery or "")[:80],
+                bling_event=(x_bling_event or "")[:80],
+            )
+            return {"ack": True, "ignored": "fora_do_erp"}
+        if not _assinatura_valida(body, assinatura):
+            secret_len = len(get_settings().bling_webhook_secret or "")
+            snap = {
+                "delivery": x_bling_delivery[:80],
+                "body_len": len(body),
+                "body_sha256_prefix": hashlib.sha256(body).hexdigest()[:12],
+                "secret_len": secret_len,
+                "received_prefix": (assinatura or "").strip()[:15],
+                "bling_headers": {
+                    k: v[:80]
+                    for k, v in request.headers.items()
+                    if k.lower().startswith("x-bling") and "signature" not in k.lower()
+                },
+            }
+            await _bump_sig_failure("erp_assinatura_invalida", snap)
+            logger.warning("bling_webhook_erp_assinatura_invalida", **snap)
+            # O ERP tenta de novo (bling_compat.deliver_outbox) até o aviso fazer 1 h.
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="assinatura inválida"
+            )
+    else:
+        await _verify_bling_signature(
+            body,
+            x_bling_signature_256 or x_bling_signature,
+            headers_seen=dict(request.headers),
+        )
 
     delivery_key = x_bling_delivery or hashlib.sha256(body).hexdigest()
     if not await _claim_delivery(delivery_key):

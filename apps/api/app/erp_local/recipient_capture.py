@@ -187,7 +187,7 @@ def due(db, channel, store):
     from app.erp_local.native_ingest import OPEN_STATUS
 
     # Stores only show the buyer while the sale is released for shipping; unpaid shows nothing.
-    # The copy of Bling has it for any sale Bling keeps (Temu, ML Fioree).
+    # The copy of Bling has it for any sale Bling keeps (Temu; ML Fioree's sales read until 17/12).
     allowed = None if bling_copy_order_probe.copied(channel, store) else OPEN_STATUS.get(channel)
     result = {}
     for external, status in sorted(latest.items()):
@@ -403,8 +403,8 @@ def order_recipient(captured):
 
 # Channels whose buyer comes from DaVinci's copy of Bling while Bling is on (no own access yet).
 # Amazon: buyer and address need restricted roles; at the switch they come from our own app.
-# Temu: the whole sale comes from the copy until the store authorizes our own app. So do the
-# other stores read from the copy (bling_copy_order_probe.STORES: ML Fioree).
+# Temu: the whole sale comes from the copy until the store authorizes our own app. So did ML
+# Fioree's, until 17/12/2026 (bling_copy_order_probe.ENCERRADAS): read straight since then.
 FROM_BLING = {"amazon", "temu"}
 AMAZON_ID = re.compile(r"\d{3}-\d{7}-\d{7}")
 SALE_NUMBERS = {"amazon": AMAZON_ID, **bling_copy_order_probe.NUMBERS}

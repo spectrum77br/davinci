@@ -11,6 +11,13 @@
 
 (A devolução de UM pedido, a janela da M-834, é outra rota: routers/pedido_devolucao.py.)
 
+Equipe e Centro de custo (M-1003, Prévia 179 parte A, 17/12/2026): cada peça leva `equipe` (o
+Nome, no cadastro Venda › Equipe, da equipe da loja do pedido; null sem) e `centro_custo` (o Centro
+de custo do PRODUTO da peça; null sem), e a lista vem cortada pela cerca de centro de custo da
+pessoa (services/centro_custo_acesso: quem tem só Mala recebe só as peças de Mala; peça sem centro,
+só quem vê todos). As duas cercas valem juntas; o pedido sem nenhuma peça liberada some. Agrupar
+por pedido é só da tela.
+
 A busca (17/12/2026): a tela procura na lista inteira da pessoa pelo número (do sistema e do
 marketplace), pelo nome do cliente (`cliente`, o `nome_destinatario` do pedido, só para a busca),
 pelo código e pela descrição; a cerca é esta mesma, nada muda aqui. Sem o nome para quem o grupo
@@ -33,21 +40,29 @@ from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, status
+import structlog
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_admin
 from app.deps.erp import require_pedidos_devolucao
-from app.models import User, UserRole
+from app.models import CentroCusto, Devolution, User, UserRole
 from app.routers.pedido_manutencao import _codigo_plataforma, _dia, _txt
-from app.services import acesso_colunas, financeiro_lancar, pedidos_consulta
+from app.services import (
+    acesso_colunas,
+    centro_custo_acesso,
+    equipes,
+    financeiro_lancar,
+    pedidos_consulta,
+)
 from app.services import devolucao_financeiro as regras
 from app.services import pedido_manutencao as pm
 from app.services.plataformas import nome_da_plataforma, plataformas_do_cadastro
 
 router = APIRouter(prefix="/api/pedidos-venda/devolucoes", tags=["pedidos"])
+logger = structlog.get_logger()
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 Le = Annotated[User, Depends(require_pedidos_devolucao)]
@@ -67,6 +82,16 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
         ((d, p) for p in pedidos.values() if p.chave in dentro for d in p.na_lista),
         key=lambda x: (-x[0].created_at.timestamp(), str(x[0].id)),
     )
+    # M-1003: o centro do produto de cada peça (o mesmo mapa serve para a coluna e para a cerca de
+    # centro) e a equipe da loja de cada pedido. Sem peça, nada disso é lido.
+    centros: dict[str, CentroCusto | None] = {}
+    if linhas:
+        cerca = await centro_custo_acesso.da_pessoa(session, user)
+        centros = await _centros_das_pecas(session, [d for d, _p in linhas], cerca)
+        if cerca is not None:
+            # Só as peças do centro liberado: sem código ou sem centro, só quem vê todos.
+            linhas = [(d, p) for d, p in linhas if cerca.permite(centros.get(_txt(d.sku)))]
+    nomes_equipes = await equipes.nomes_das_lojas(session, (p.loja for _d, p in linhas))
     estoque = await pm.ler_estoque() if linhas else {}
     tags = await tags_de_envio(session)
     lojas = await regras.lojas_dos_pedidos(session, pedidos.values())
@@ -84,6 +109,7 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
         estado = estados.get(p.chave)
         lancado = p.financeiro.lancado_em if estado == regras.LANCADO and p.financeiro else None
         quando = regras.em_brasilia(d.created_at)
+        centro = centros.get(_txt(d.sku))
         itens.append(
             {
                 "id": str(d.id),
@@ -98,6 +124,9 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
                 "plataforma": nome_da_plataforma(plataforma, cadastro) if plataforma else None,
                 "plataforma_codigo": plataforma,
                 "conta": conta or _txt(apelido) or None,
+                # M-1003: os nomes de agora (null sem). A tela agrupa e mostra; não corta nada.
+                "equipe": nomes_equipes.get(p.loja) if p.loja else None,
+                "centro_custo": centro.nome if centro is not None else None,
                 "descricao": pm.descricao_do_estoque(d.sku, estoque, tags)
                 or _txt(d.produtos)
                 or None,
@@ -115,6 +144,31 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
             }
         )
     return {"pode_financeiro": admin, "estoque_lido": estoque is not None, "itens": itens}
+
+
+async def _centros_das_pecas(
+    session: AsyncSession,
+    pecas: list[Devolution],
+    cerca: centro_custo_acesso.CercaCentros | None,
+) -> dict[str, CentroCusto | None]:
+    """{código da peça (.strip(), maiúsculas como vieram): o centro do produto}, uma leitura para a
+    lista toda (em lotes). Falhou: com cerca, 503 (nunca "tudo"); sem cerca, a lista segue com o
+    centro vazio e o aviso fica no log."""
+    try:
+        return await centro_custo_acesso.centros_em_lotes(session, (d.sku for d in pecas))
+    except Exception as e:  # noqa: BLE001 — sem o centro, quem tem cerca não vê nada
+        logger.warning(
+            "pedido_devolucoes.centro_sem_leitura", erro=type(e).__name__, cercado=cerca is not None
+        )
+        if cerca is not None:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "code": centro_custo_acesso.CODE_SEM_LEITURA,
+                    "message": centro_custo_acesso.MSG_SEM_LEITURA,
+                },
+            ) from None
+        return {}
 
 
 class PedidoIn(BaseModel):

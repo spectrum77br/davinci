@@ -116,6 +116,39 @@ def nome_da_equipe(codigo: int, padrao: str | None = None) -> str:
     return padrao if padrao is not None else f"Equipe {codigo}"
 
 
+async def nomes_das_lojas(session, lojas: Iterable[str | None]) -> dict[str, str]:
+    """{loja do pedido (`BlingOrder.loja`, o texto como vem, sem mexer): o Nome da equipe dela}
+    com a régua da cerca de equipe (deps/team_scope.escopo_das_equipes e routers/estoque._na_equipe:
+    a `StoreInfo` cujo `bling_store_id` é a loja, o código em `sales_team`). Só vale o código de
+    equipe do cadastro (201, 10001: fora); loja com duas equipes: os nomes A–Z, sem repetir, com
+    " · ". Loja sem equipe fica de fora do mapa. Lê o cadastro antes (os nomes de agora) e as lojas
+    numa consulta só (M-1003, Pedidos › Devolução, 17/12/2026)."""
+    from sqlalchemy import select
+
+    from app.models import StoreInfo  # tardio: o ERP importa este módulo
+
+    alvo = sorted({loja for loja in lojas if loja})
+    if not alvo:
+        return {}
+    await equipes_do_cadastro(session)
+    linhas = (
+        await session.execute(
+            select(StoreInfo.bling_store_id, StoreInfo.sales_team).where(
+                StoreInfo.bling_store_id.in_(alvo), StoreInfo.sales_team.is_not(None)
+            )
+        )
+    ).all()
+    nomes: dict[str, set[str]] = {}
+    for loja, codigo in linhas:
+        if numero_da_equipe(codigo) is None:
+            continue
+        nomes.setdefault(loja, set()).add(nome_da_equipe(codigo))
+    return {
+        loja: " · ".join(sorted(n, key=lambda x: (chave_da_equipe(x), x)))
+        for loja, n in nomes.items()
+    }
+
+
 def equipe_de_vendas(numero: int | None) -> int | None:
     """O número da equipe (1, 2, 3…) → o código dela (101, 102, 103…). None = sem equipe ou fora
     do cadastro."""

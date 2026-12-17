@@ -101,6 +101,8 @@ const STUBS = {
   NuxtLink: { props: ['to'], setup: (_p, { slots, attrs }) => () => Vue.h('a', attrs, slots.default?.()) },
   ChamadoServidor: nada, ChamadosIa: nada, InformarThreemaModal: nada, ObservacaoPopover: nada, AtendimentoIconePlataforma: nada,
   LayoutColunasMenu: nada, ChamadoConversa: Conversa, SelecaoLoteBarra: Barra, SelecaoLoteCaixa: Caixa, SelecaoLoteResultado: Resultado,
+  // M-1029: o símbolo da plataforma (o de verdade lê o cadastro): guarda o código
+  PlataformaSimbolo: { props: ['plataforma', 'tamanho'], setup: (p) => () => Vue.h('i', { 'data-simbolo': p.plataforma }) },
 }
 
 // ---------------------------------------------------------------- o servidor dublê
@@ -196,7 +198,9 @@ function mundo({ user, falhar = null, quebrar = null } = {}) {
       }
       const numero = (chs[0].pedido_bling || '').trim()
       if (w.quebrar && w.quebrar === (numero || b.ids[0])) throw new Error('rede')
-      const nome = (c) => `${c.pedido_bling ? `pedido ${c.pedido_bling}` : c.pedido_marketplace ? `pedido ${c.pedido_marketplace}` : 'sem pedido'} · ${c.chamado ? `chamado ${c.chamado}` : 'chamado sem nº'}`
+      // M-1026: o servidor prefere o nº do pedido na plataforma, com o Nome da plataforma
+      const rotulo = { shopee: 'Shopee', 'mercado livre': 'ML' }
+      const nome = (c) => `${c.pedido_marketplace ? `pedido ${[rotulo[c.plataforma], c.pedido_marketplace].filter(Boolean).join(' ')}` : c.pedido_bling ? `pedido ${c.pedido_bling}` : 'sem pedido'} · ${c.chamado ? `chamado ${c.chamado}` : 'chamado sem nº'}`
       const passos = []
       if (numero && b.situacao) {
         ;(w.situacao[numero] ||= []).push(b.situacao)
@@ -326,9 +330,9 @@ const SEM_EXCLUIR = {
     assert.equal(texto(incluir), 'Incluir')
     assert.ok(incluir.querySelector('[data-icone="Plus"]'), '"+ Incluir"')
     assert.equal(texto(incluir.previousElementSibling), 'Atualizar', 'logo depois do Atualizar')
-    assert.equal(t.$('input[placeholder="nº do pedido ou do marketplace"]'), null)
+    assert.equal(t.$('input[placeholder="nº do pedido na plataforma (ex.: 2612162AWPSD54)"]'), null)
     await t.clicar(incluir)
-    assert.ok(t.$('input[placeholder="nº do pedido ou do marketplace"]'), 'abre a busca pelo pedido de hoje')
+    assert.ok(t.$('input[placeholder="nº do pedido na plataforma (ex.: 2612162AWPSD54)"]'), 'abre a busca pelo pedido de hoje')
     t.fechar()
   }
 
@@ -378,11 +382,19 @@ const SEM_EXCLUIR = {
     assert.deepEqual(linhas.map((l) => l.dataset.linhaExclusao), ['pedido:900001', 'pedido:900002', 'chamado:c4', 'chamado:c5'])
     assert.equal(texto(linhas[0].querySelector('[data-aviso="mesmo-pedido"]')), '2 chamados deste pedido')
     assert.equal(linhas.filter((l) => l.querySelector('[data-aviso="mesmo-pedido"]')).length, 1)
-    assert.match(texto(linhas[0]), /Pedido 900001/)
+    // M-1029 (Prévia 180): o título com símbolo + nº do pedido na plataforma (sai o do Bling) e o
+    // subtítulo sem a plataforma em maiúsculas
+    assert.equal(texto(linhas[0].querySelector('[data-titulo-linha]')), 'MKT1')
+    assert.equal(linhas[0].querySelector('[data-titulo-linha] [data-simbolo]').dataset.simbolo, 'shopee')
+    assert.doesNotMatch(texto(linhas[0]), /900001|SHOPEE/)
+    assert.match(texto(linhas[0]), /Teste A · produto de teste/)
     assert.match(texto(linhas[0]), /Chamados: P1, P2/)
     assert.match(texto(linhas[0]), /Situação do pedido:\s*Problemas\s*→/)
     assert.equal(linhas.filter((l) => l.querySelector('[data-sem-situacao]')).length, 2, '2 sem situação')
-    assert.match(texto(linhas[2]), /Sem número do pedido · marketplace MKT4/)
+    assert.equal(texto(linhas[2].querySelector('[data-titulo-linha]')), 'Sem pedido no sistema · MKT4')
+    assert.equal(linhas[2].querySelector('[data-titulo-linha] [data-simbolo]').dataset.simbolo, 'shopee')
+    assert.match(texto(linhas[2]), /Sem pedido no sistema: sem situação nem lançamentos\./)
+    assert.equal(texto(linhas[3].querySelector('[data-titulo-linha]')), 'Sem pedido')
     assert.doesNotMatch(texto(janela()), /Bling/, 'a janela fala "pedido", não "Bling" (M-821)')
     assert.equal(linhas[2].querySelector('[data-lancamento]'), null, 'sem pedido: sem lançamentos')
     assert.equal(linhas[3].querySelector('select'), null, 'sem pedido: sem situação')
@@ -424,7 +436,7 @@ const SEM_EXCLUIR = {
     await esperar()
     assert.equal(janela(), null)
     assert.equal(texto(t.$('[data-texto="resultado"]')), '5 excluídos.')
-    assert.match(texto(t.$('[data-lista-notas]')), /pedido 900001 · chamado P1: situação do pedido → Resolvido · 1 lançamento removido/)
+    assert.match(texto(t.$('[data-lista-notas]')), /pedido Shopee MKT1 · chamado P1: situação do pedido → Resolvido · 1 lançamento removido/)
     // uma chamada por linha; a situação uma vez por pedido; cada lançamento uma vez
     assert.deepEqual(w.linhas.map((b) => b.ids), [['c1', 'c2'], ['c3'], ['c4'], ['c5']])
     assert.deepEqual(w.linhas.map((b) => b.situacao), ['Resolvido', 'Perdimento', null, null])
@@ -452,7 +464,7 @@ const SEM_EXCLUIR = {
     assert.equal(texto(t.$('[data-texto="resultado"]')), '1 excluído; 2 recusados:')
     const recusados = t.$$('[data-lista-recusados] li').map(texto)
     assert.equal(recusados.length, 2)
-    const motivos = new Set(recusados.map((r) => r.replace(/^pedido 900001 · chamado P[12]: /, '')))
+    const motivos = new Set(recusados.map((r) => r.replace(/^pedido Shopee MKT1 · chamado P[12]: /, '')))
     assert.equal(motivos.size, 1, 'o mesmo motivo nos 2')
     assert.match([...motivos][0], /NÃO foi excluído · situação do pedido já trocada para Resolvido; o chamado ficou$/)
     assert.deepEqual(t.marcados(), ['c1', 'c2'], 'os 2 do pedido seguem marcados')
@@ -468,7 +480,7 @@ const SEM_EXCLUIR = {
     await t.escolher('[data-situacao-topo]', 'Resolvido')
     await t.clicar(naJanela('[data-acao="confirmar-selecao"]'))
     assert.equal(texto(t.$('[data-texto="resultado"]')), '1 excluído; 1 recusado:')
-    assert.equal(texto(t.$('[data-lista-recusados] li')), `pedido 900002 · chamado P3: ${sel.MOTIVO_FALHA_LOTE}`)
+    assert.equal(texto(t.$('[data-lista-recusados] li')), `pedido Shopee MKT2 · chamado P3: ${sel.MOTIVO_FALHA_LOTE}`)
     assert.deepEqual(t.marcados(), ['c3'])
     assert.deepEqual(w.linhas.map((b) => b.ids), [['c3'], ['c5']])
     t.fechar()
@@ -540,7 +552,7 @@ const SEM_EXCLUIR = {
     w.chamados = w.chamados.filter((c) => c.id !== 'c2') // saiu por outro caminho
     await t.clicar('[data-acao="excluir-selecionados"]')
     const l1 = janela().querySelector('[data-linha-exclusao="pedido:900001"]')
-    assert.match(texto(l1.querySelector('[data-aviso="previa-falhou"]')), /^pedido 900001 · chamado P2: Chamado não encontrado \(já tinha saído\)\.$/)
+    assert.match(texto(l1.querySelector('[data-aviso="previa-falhou"]')), /^pedido Shopee MKT1 · chamado P2: Chamado não encontrado \(já tinha saído\)\.$/)
     assert.match(texto(l1), /sem a prévia, os lançamentos ficam/)
     assert.equal(l1.querySelector('[data-lancamento="dA"] input').disabled, true)
     await t.escolher('[data-situacao-topo]', 'Resolvido')

@@ -19,17 +19,22 @@ leitura: nada aqui grava nem fala com plataforma.
 
 São DUAS consultas por chamada da lista (bling_orders agrupado por número e a
 store_info inteira), nenhuma por linha.
+
+M-1026 (Prévia 180, 17/12/2026): o nº do pedido NA PLATAFORMA. O chamado grava o
+`pedido_marketplace` só na criação; o que ficou vazio é preenchido NA LEITURA pelo
+`bling_orders.numeroloja` do pedido (vazio ou igual ao nº Bling = nenhum), e a
+plataforma vazia pela loja do pedido (`plataformas_pela_loja`). Nada se grava.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import BlingOrder, ChamadoMensagem, StoreInfo
+from app.models import BlingOrder, ChamadoMensagem, Store, StoreInfo
 from app.services import chamados as svc
 
 # ------------------------------------------------------------------ conversa
@@ -250,6 +255,79 @@ class DadosDaLista:
     lojas: dict[str, str]
     cadastro: Cadastro
     cadastro_plataformas: list[tuple[str, str]]
+    # M-1026: nº Bling → nº do pedido na plataforma (o `numeroloja` do espelho).
+    numerolojas: dict[str, str] = field(default_factory=dict)
+
+
+def _numeros(pedidos: Iterable[str | None]) -> list[str]:
+    return sorted({(p or "").strip() for p in pedidos if (p or "").strip()})
+
+
+def numeroloja_valido(numero: str, numeroloja: object) -> str | None:
+    """O nº do pedido na plataforma que vale mostrar: vazio ou igual ao nº Bling = nenhum."""
+    n = str(numeroloja or "").strip()
+    return n if n and n != (numero or "").strip() else None
+
+
+async def numerolojas_dos_pedidos(
+    session: AsyncSession, pedidos: Iterable[str | None]
+) -> dict[str, str]:
+    """M-1026: {nº Bling: nº do pedido na plataforma} pelo espelho, para os chamados que não
+    gravaram o `pedido_marketplace`. Uma consulta para a lista toda; sem pedido, nenhuma."""
+    numeros = _numeros(pedidos)
+    if not numeros:
+        return {}
+    out: dict[str, str] = {}
+    for numero, numeroloja in (
+        await session.execute(
+            select(BlingOrder.numero, func.max(BlingOrder.numeroloja))
+            .where(BlingOrder.numero.in_(numeros))
+            .group_by(BlingOrder.numero)
+        )
+    ).all():
+        valido = numeroloja_valido(str(numero or ""), numeroloja)
+        if numero and valido:
+            out[str(numero)] = valido
+    return out
+
+
+async def plataformas_pela_loja(
+    session: AsyncSession, pedidos: Iterable[str | None]
+) -> dict[str, str]:
+    """M-1026: {nº Bling: código da plataforma} pela loja do pedido no espelho — o `store_id`;
+    sem ele, a loja de mesmo código do Bling (`Store.bling_store_id` = `bling_orders.loja`), como
+    `devolucao_financeiro.lojas_dos_pedidos`. Só para a plataforma VAZIA na leitura (o código é o
+    `Store.marketplace` em minúsculas). Duas consultas para a lista toda; sem pedido, nenhuma."""
+    from app.services.plataformas import codigo_da_plataforma
+
+    numeros = _numeros(pedidos)
+    if not numeros:
+        return {}
+    pedidos_lojas = (
+        await session.execute(
+            select(BlingOrder.numero, BlingOrder.store_id, BlingOrder.loja).where(
+                BlingOrder.numero.in_(numeros)
+            )
+        )
+    ).all()
+    if not pedidos_lojas:
+        return {}
+    lojas = (await session.execute(select(Store.id, Store.bling_store_id, Store.marketplace))).all()
+    por_id = {x.id: x.marketplace for x in lojas}
+    por_codigo: dict[str, object] = {}
+    for x in lojas:
+        if x.bling_store_id is not None:
+            por_codigo.setdefault(str(x.bling_store_id), x.id)
+    out: dict[str, str] = {}
+    for numero, store_id, loja in pedidos_lojas:
+        if not numero or str(numero) in out:
+            continue
+        codigo = codigo_da_plataforma(
+            por_id.get(store_id or por_codigo.get(str(loja or "").strip()))
+        )
+        if codigo:
+            out[str(numero)] = codigo
+    return out
 
 
 def _cadastro_plataformas_em_memoria() -> list[tuple[str, str]]:
@@ -260,19 +338,54 @@ def _cadastro_plataformas_em_memoria() -> list[tuple[str, str]]:
     return [(c, nome_da_plataforma(c)) for c in codigos_das_plataformas()]
 
 
+@dataclass
+class VaziosDaLeitura:
+    """M-1026: o nº do pedido na plataforma e a plataforma que o chamado não gravou, lidos do
+    espelho (nº Bling → valor). Nada se grava; o que o chamado gravou vale sempre."""
+
+    numerolojas: dict[str, str]
+    plataformas: dict[str, str]
+
+    def pedido_marketplace(self, ch) -> str | None:
+        if (ch.pedido_marketplace or "").strip():
+            return ch.pedido_marketplace
+        return self.numerolojas.get((ch.pedido_bling or "").strip())
+
+    def plataforma(self, ch) -> str | None:
+        if (ch.plataforma or "").strip():
+            return ch.plataforma
+        return self.plataformas.get((ch.pedido_bling or "").strip()) or ch.plataforma
+
+
+async def vazios_da_leitura(session: AsyncSession, chamados: Iterable) -> VaziosDaLeitura:
+    """Os vazios de uma lista de chamados (IA de Chamado, Gerente › Casos), em lote: uma consulta
+    para os sem nº na plataforma e duas para os sem plataforma; nenhuma quando nada falta."""
+    chamados = list(chamados)
+    return VaziosDaLeitura(
+        numerolojas=await numerolojas_dos_pedidos(
+            session, [c.pedido_bling for c in chamados if not (c.pedido_marketplace or "").strip()]
+        ),
+        plataformas=await plataformas_pela_loja(
+            session, [c.pedido_bling for c in chamados if not (c.plataforma or "").strip()]
+        ),
+    )
+
+
 async def dados_da_lista(session: AsyncSession, pedidos: Iterable[str | None]) -> DadosDaLista:
     """Cliente e loja de cada pedido (1 consulta, agrupada por número) e as contas
     do cadastro (1 consulta)."""
-    numeros = sorted({(p or "").strip() for p in pedidos if (p or "").strip()})
+    numeros = _numeros(pedidos)
     clientes: dict[str, str] = {}
     lojas: dict[str, str] = {}
+    numerolojas: dict[str, str] = {}
     if numeros:
-        for numero, cliente, loja in (
+        for numero, cliente, loja, numeroloja in (
             await session.execute(
                 select(
                     BlingOrder.numero,
                     func.max(func.nullif(func.trim(BlingOrder.nome_destinatario), "")),
                     func.max(BlingOrder.loja),
+                    func.max(BlingOrder.numeroloja),
                 )
                 .where(BlingOrder.numero.in_(numeros))
                 .group_by(BlingOrder.numero)
@@ -284,6 +397,9 @@ async def dados_da_lista(session: AsyncSession, pedidos: Iterable[str | None]) -
                 clientes[str(numero)] = cliente
             if (loja or "").strip():
                 lojas[str(numero)] = str(loja).strip()
+            valido = numeroloja_valido(str(numero), numeroloja)
+            if valido:
+                numerolojas[str(numero)] = valido
     contas = (
         await session.execute(
             select(
@@ -300,4 +416,5 @@ async def dados_da_lista(session: AsyncSession, pedidos: Iterable[str | None]) -
         lojas=lojas,
         cadastro=montar_cadastro(contas, plataformas),
         cadastro_plataformas=plataformas,
+        numerolojas=numerolojas,
     )

@@ -52,7 +52,8 @@ for (const trecho of [
 ]) assert.ok(script.includes(trecho), `endpoint: ${trecho}`)
 assert.match(script, /const canEdit = useCan\('marketing', 'edit'\)/, 'clique atrás de marketing:edit (o PUT pede edit)')
 // O que a M-427 usa: os centros marcados (a mesma prop da tabela do Resumo), a contagem e o reler.
-assert.match(script, /  centros\?: string\[\]\n\}>\(\)/)
+// M-1001: os centros marcados (o nome e, com o /api/segments, o id da raiz), não mais só os ids.
+assert.match(script, /  centros\?: \{ nome: string; segmentId\?: string \}\[\]\n\}>\(\)/)
 assert.match(script, /defineEmits<\{ contas: \[total: number \| null\] \}>\(\)/)
 assert.match(script, /defineExpose\(\{ ler \}\)/)
 assert.ok(!/localStorage|sessionStorage|document\.cookie/.test(script + tpl), 'sem armazenamento do navegador')
@@ -128,6 +129,8 @@ function segurada() {
 const CELULAR = { id: 'c-celular', nome: 'Celular' }
 const ELETRO = { id: 'c-eletro', nome: 'Eletro' }
 const MALA = { id: 'c-mala', nome: 'Mala' }
+// Os centros marcados no Layout, como o MarketingConferencia manda (M-1001): o nome e o id da raiz.
+const marcados = (...cs) => cs.map((c) => ({ nome: c.nome, segmentId: c.id }))
 const CONTAS = {
   shopee: [
     { horario_id: 'aguiar', nome: 'Aguiar', centros: [CELULAR, ELETRO], saldo: 4192.51 },
@@ -402,16 +405,32 @@ async function run() {
     const { s, props } = t
     const nomes = () => s.linhas.value.map((c) => c.nome)
     abrir(t, 'Fiore')
-    props.centros = ['c-mala']
+    props.centros = marcados(MALA)
     await esperarTudo()
     assert.deepEqual([nomes(), s.conta.value.nome], [['KFA'], 'KFA'])
     // O link vai junto: o F5 abre a conta que está na tela, não a escondida.
     assert.equal(t.route.query.horario, 'kfa')
     assert.deepEqual(urls(t.calls).slice(-2), ['GET /api/marketing/schedules/kfa', 'GET /api/marketing/schedules/kfa/heatmap'])
     assert.ok(linhas(await renderizar(t))[0].startsWith('KFA | Mala'))
-    props.centros = ['c-eletro', 'c-mala']
+    props.centros = marcados(ELETRO, MALA)
     await esperarTudo()
     assert.deepEqual([s.conta.value.nome, t.route.query.horario], ['Fiore', 'fiore'])
+    // M-1001: sem o id (quem não lê o /api/segments), pelo nome, sem olhar maiúsculas e acentos; com o
+    // id, vale o id (o nome do botão pode ser outro).
+    props.centros = [{ nome: 'MALA', segmentId: '' }]
+    await esperarTudo()
+    assert.deepEqual(nomes(), ['KFA'])
+    props.centros = [{ nome: 'eletro' }]
+    await esperarTudo()
+    assert.deepEqual(nomes(), ['Aguiar', 'Atlas', 'Eron', 'Fiore', 'Victor'])
+    props.centros = [{ nome: 'Malas e bolsas', segmentId: 'c-mala' }]
+    await esperarTudo()
+    assert.deepEqual(nomes(), ['KFA'])
+    props.centros = [{ nome: 'Mala', segmentId: 'c-outro' }]
+    await esperarTudo()
+    assert.deepEqual(nomes(), [])
+    props.centros = marcados(ELETRO, MALA)
+    await esperarTudo()
     props.centros = []
     await esperarTudo()
     const html = await renderizar(t)
@@ -419,13 +438,13 @@ async function run() {
     props.centros = undefined
     await esperarTudo()
     assert.equal(nomes().length, 6, 'sem a prop: todos os centros')
-    assert.deepEqual(t.totais, [null, 6, 1, 6, 0, 6])
+    assert.deepEqual(t.totais, [null, 6, 1, 6, 1, 5, 1, 0, 6, 0, 6])
     // Voltar ao Horário com a escolhida escondida: o link também é o da conta à vista.
-    const volta = await montar({ centros: ['c-mala'], nuxt: t.nuxt })
+    const volta = await montar({ centros: marcados(MALA), nuxt: t.nuxt })
     assert.deepEqual([volta.s.conta.value.nome, volta.route.query.horario], ['KFA', 'kfa'])
     // Sem conta escolhida, o Layout não escreve no link.
     const sem = await montar()
-    sem.props.centros = ['c-mala']
+    sem.props.centros = marcados(MALA)
     await esperarTudo()
     assert.deepEqual(sem.routerCalls, [])
   }

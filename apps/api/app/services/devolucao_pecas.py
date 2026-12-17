@@ -12,6 +12,8 @@ NADA VAI AO BLING. O que muda no estoque muda no Estoque do DaVinci (o ERP):
     na Entrada). Celular nunca .cd/.dv; mala e eletro ficam no .cd (o saldo deles mora no próprio
     código). Código sem tag inativo ou excluído: volta ativo (reabilitar_no_erp) e Vendas = Sim.
     REGRA SEM TAG: só o código sem tag é reabilitado; registro com tag é recusado com aviso.
+    Quem confere é o registro que RECEBE a Entrada (destino_da_entrada; 17/12/2026, o a003 que só
+    mora nos registros com tag, a003.pi…, era recusado como "sem cadastro").
   * Perdimento com o produto que veio no lugar: nasce pelo Novo produto (Ativo, Vendas = Sim), com
     o código seguinte da série, sem tag; Entrada de 1 como no Resolvido.
   * Manutenção, Entregue, Problemas, Perdimento sem produto: nada no estoque.
@@ -502,6 +504,64 @@ def registro_com_tag_parado(
     return None
 
 
+def _ativo_em_algum_armazem(
+    codigo: str, estoque: Mapping[str, pm.NoEstoque], tags: Sequence[str]
+) -> bool:
+    """PURA. Algum registro COM tag do número (um por armazém da lista) está ativo."""
+    return any(
+        p.ativo
+        for t in armazens_da_lista(tags)
+        if (p := estoque.get(pm.registro_do_armazem(codigo, t).lower())) is not None
+    )
+
+
+def estado_do_numero(
+    codigo: str,
+    centro: str | None,
+    estoque: Mapping[str, pm.NoEstoque] | None,
+    tags: Sequence[str],
+) -> str | None:
+    """PURA. O estado do número para a janela: ativo | inativo | excluido | sem_cadastro (None
+    sem a leitura). O do código sem tag; sem ele, o número que ainda mora nos registros com tag
+    (um por armazém, REGRA SEM TAG: o celular e o acessório antes da conversão) é "ativo" se
+    algum armazém dele está ativo. Mala, eletro e z: só o próprio código (a Entrada vai nele)."""
+    estado = estado_no_estoque(codigo, estoque)
+    if estado != "sem_cadastro" or estoque is None or _fica_no_geral(codigo, centro):
+        return estado
+    return "ativo" if _ativo_em_algum_armazem(codigo, estoque, tags) else estado
+
+
+def destino_da_entrada(
+    codigo: str,
+    armazem: str,
+    centro: str | None,
+    estoque: Mapping[str, pm.NoEstoque],
+    tags: Sequence[str],
+) -> tuple[str, str, str | None]:
+    """PURA. O Resolvido de `codigo` no `armazem`: (o código que RECEBE a Entrada, como, o
+    registro parado que recusa). `como`: "entra" | "reabilita" (o código sem tag inativo ou
+    excluído volta ativo antes) | "parado" (recusa: registro com tag parado, nunca reabilitado) |
+    "sem_cadastro". Quem decide é o registro que recebe a Entrada (codigo_da_entrada), como o ERP
+    faz (erp_local/produto_novo.a_abrir):
+      * ele existe: ativo entra; parado recusa, só neste armazém (os outros do número seguem);
+      * ele não existe (o armazém ainda não foi aberto): vale o código sem tag (ativo entra; parado
+        volta ativo); sem ele, o número ativo em algum armazém basta (o ERP abre o armazém na
+        Entrada); todo parado recusa pelo registro parado; nada no Estoque: sem cadastro;
+      * mala, eletro e z (a Entrada no próprio código): só o código sem tag, como sempre."""
+    entrada = codigo_da_entrada(codigo, armazem, centro)
+    if entrada.lower() != codigo.lower():
+        p = estoque.get(entrada.lower())
+        if p is not None:
+            return (entrada, "entra", None) if p.ativo else (entrada, "parado", p.sku or entrada)
+    estado = estado_do_numero(codigo, centro, estoque, tags)
+    if estado == "ativo":
+        return entrada, "entra", None
+    if estado in ("inativo", "excluido"):
+        return entrada, "reabilita", None
+    tag = registro_com_tag_parado(codigo, estoque, tags)
+    return (entrada, "parado", tag) if tag else (entrada, "sem_cadastro", None)
+
+
 def proximo_da_serie(codigo: str, existentes: Iterable[str], *, manter_tamanho: bool) -> str | None:
     """PURA. O código seguinte da série do código da peça: as letras do começo + o maior número já
     usado nelas + 1, com os mesmos dígitos (a003 → a031 se a030 é o maior). Mala/eletro guardam o
@@ -595,8 +655,14 @@ async def _disponiveis(entradas: Sequence[str]) -> dict[str, int | None]:
 
 
 def _aviso_do_estoque(
-    codigo: str, estado: str, estoque: Mapping[str, pm.NoEstoque], tags: Sequence[str]
+    codigo: str,
+    estado: str | None,
+    centro: str | None,
+    estoque: Mapping[str, pm.NoEstoque] | None,
+    tags: Sequence[str],
 ) -> str | None:
+    if estoque is None or estado is None:
+        return None
     if estado in ("inativo", "excluido"):
         palavra = "excluído" if estado == "excluido" else "inativo"
         return (
@@ -604,7 +670,23 @@ def _aviso_do_estoque(
         )
     if estado == "sem_cadastro" and (tag := registro_com_tag_parado(codigo, estoque, tags)):
         return f"{tag} está parado no Estoque e tem tag no código: não volta pelo Resolvido."
-    return None
+    # O número entra, mas não em todo armazém da janela: o registro com tag parado recusa nele.
+    destinos = [
+        destino_da_entrada(codigo, a, centro, estoque, tags)
+        for a in armazens_da_peca(codigo, centro, tags)
+    ]
+    parados = list(dict.fromkeys(r for _e, como, r in destinos if como == "parado" and r))
+    if not parados:
+        return None
+    if len(parados) == 1:
+        return (
+            f"{parados[0]} está parado no Estoque e tem tag no código: o Resolvido não entra "
+            "nesse armazém"
+        )
+    return (
+        f"{', '.join(parados[:-1])} e {parados[-1]} estão parados no Estoque e têm tag no código: "
+        "o Resolvido não entra nesses armazéns"
+    )
 
 
 async def previa(
@@ -645,8 +727,8 @@ async def previa(
         codigo = codigo_sem_tag(sku, tags)
         centro = centros.get(sku)
         cc = pm.codigo_e_custo(sku, 1, v.get("custo_produto"), estoque, tags)
-        estado = estado_no_estoque(codigo, estoque)
-        aviso = _aviso_do_estoque(codigo, estado, estoque, tags)
+        estado = estado_do_numero(codigo, centro, estoque, tags)
+        aviso = _aviso_do_estoque(codigo, estado, centro, estoque, tags)
         arms = armazens_da_peca(codigo, centro, tags)
         destinos = [(a, codigo_da_entrada(codigo, a, centro)) for a in arms]
         entradas += [e for _a, e in destinos]
@@ -685,7 +767,7 @@ async def previa(
         for r in salvas:
             codigo = codigo_da_linha(r, tags)
             centro = cs.get((r.sku or "").strip())
-            estado = estado_no_estoque(codigo, estoque) if estoque is not None else None
+            estado = estado_do_numero(codigo, centro, estoque, tags)
             destinos = [
                 (a, codigo_da_entrada(codigo, a, centro))
                 for a in armazens_da_peca(codigo, centro, tags)
@@ -695,11 +777,7 @@ async def previa(
                 **peca_out(r, tags),
                 "celular": (centro or "Celular") == "Celular",
                 "estoque": estado,
-                "aviso": (
-                    _aviso_do_estoque(codigo, estado, estoque, tags)
-                    if estoque is not None and estado
-                    else None
-                ),
+                "aviso": _aviso_do_estoque(codigo, estado, centro, estoque, tags),
                 "armazens": [],
                 "codigo_sugerido": proximo_da_serie(
                     codigo, existentes, manter_tamanho=(centro or "") in ("Mala", "Eletro")
@@ -1202,21 +1280,27 @@ def _plano_da_peca(
         plano.servicos = _servicos_validos(pedido.get("servicos"), cadastro, codigo)
     if sit == RESOLVIDO:
         plano.armazem = _armazem_valido(pedido.get("armazem"), codigo, centro, tags)
-        estado = estado_no_estoque(codigo, estoque)
-        if estado == "sem_cadastro":
-            tag = registro_com_tag_parado(codigo, estoque, tags)
-            if tag:
-                raise PecaRecusada(
-                    409,
-                    "codigo_com_tag",
-                    f"O {tag} está parado no Estoque e tem tag no código: não dá para "
-                    "reabilitar. Ajuste no Estoque antes de salvar. Nada foi gravado.",
-                )
+        # 17/12/2026: confere o registro que RECEBE a Entrada (o a003.pi), não o número sozinho.
+        entrada, como, parado = destino_da_entrada(codigo, plano.armazem, centro, estoque, tags)
+        if como == "parado":
+            outro = any(
+                destino_da_entrada(codigo, a, centro, estoque, tags)[1] in ("entra", "reabilita")
+                for a in armazens_da_peca(codigo, centro, tags)
+                if a != plano.armazem
+            )
+            raise PecaRecusada(
+                409,
+                "codigo_com_tag",
+                f"O {parado} está parado no Estoque e tem tag no código: não dá para reabilitar. "
+                f"{'Escolha outro armazém ou ajuste' if outro else 'Ajuste'} no Estoque antes de "
+                "salvar. Nada foi gravado.",
+            )
+        if como == "sem_cadastro":
             raise PecaRecusada(
                 409, "sem_cadastro", f"O {codigo} não tem cadastro no Estoque. Nada foi gravado."
             )
-        plano.reabilitar = estado in ("inativo", "excluido")
-        plano.entrada_sku = codigo_da_entrada(codigo, plano.armazem, centro)
+        plano.reabilitar = como == "reabilita"
+        plano.entrada_sku = entrada
     if sit == PERDIMENTO and chegou and isinstance(pedido.get("produto_veio"), dict):
         corpo = dict(pedido["produto_veio"])
         plano.armazem = _armazem_valido(corpo.pop("armazem", None), codigo, centro, tags)

@@ -810,18 +810,7 @@ def montar_relatorio(
                 "total": _total(ordenadas, len(semanas_exec)),
             }
         )
-    geral_semanas = []
-    for i in range(len(semanas_exec)):
-        valores = {
-            c: soma(_num(g["total"]["semanas"][i].get(c)) for g in grupos) for c in SOMAVEIS
-        }
-        semana = _com_pct({c: _arred(c, v) for c, v in valores.items()})
-        # Conversão do Geral: os pares de TODAS as linhas (os totais de grupo
-        # já perderam quais linhas tinham os dois números).
-        semana.update(
-            _conversoes_pareadas(lin["semanas"][i] for g in grupos for lin in g["linhas"])
-        )
-        geral_semanas.append(semana)
+    geral_semanas = semanas_do_geral(grupos, len(semanas_exec))
 
     # As derivadas (% e conversões) com estado também ficam sem número.
     _limpar_estados(
@@ -862,6 +851,34 @@ def montar_relatorio(
             nao_atribuido, key=lambda d: classificacao.sem_acento(d["conta"])
         ),
     }
+
+
+def semanas_do_geral(grupos: Sequence[Mapping], n_semanas: int) -> list[dict[str, Any]]:
+    """As semanas do Geral: a soma dos totais dos `grupos` (sem limpar os estados). Também refaz o
+    Geral do relatório cortado pela cerca dos centros de custo (cerca.relatorio_da_cerca)."""
+    geral_semanas = []
+    for i in range(n_semanas):
+        valores = {
+            c: soma(_num(g["total"]["semanas"][i].get(c)) for g in grupos) for c in SOMAVEIS
+        }
+        semana = _com_pct({c: _arred(c, v) for c, v in valores.items()})
+        # Conversão do Geral: os pares de TODAS as linhas (os totais de grupo
+        # já perderam quais linhas tinham os dois números).
+        semana.update(
+            _conversoes_pareadas(lin["semanas"][i] for g in grupos for lin in g["linhas"])
+        )
+        geral_semanas.append(semana)
+    return geral_semanas
+
+
+def total_do_grupo(linhas: Sequence[Mapping], n_semanas: int) -> dict[str, Any]:
+    """O total de um grupo (contas, sem dados e as semanas somadas), sem limpar os estados."""
+    return _total(linhas, n_semanas)
+
+
+def limpar_estados(listas: Iterable[Sequence[dict]], estados: Mapping[str, str]) -> None:
+    """As métricas com estado (e as derivadas delas) sem número."""
+    _limpar_estados(listas, estados)
 
 
 def _limpar_estados(listas: Iterable[Sequence[dict]], estados: Mapping[str, str]) -> None:
