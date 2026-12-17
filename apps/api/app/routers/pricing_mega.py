@@ -55,6 +55,7 @@ from app.services.mega_fotos import (
     MegaError,
     eh_de_embalagens,
     match_products_to_folders,
+    norm_name,
     sidecar_bytes,
     sidecar_request,
     sidecar_stream,
@@ -1040,11 +1041,22 @@ def _dentro_das_raizes(path: str) -> bool:
     return any(path.startswith(f"{r}/") for r in _RAIZES_DE_PRODUTO)
 
 
+# M-989: as fotos da Cotação de Compras ficam em <raiz>/Cotação/<produto cotado>
+# (services/cotacao_fotos.PASTA_COTACAO), nas mesmas raízes. A listagem de 2
+# níveis a partir de "/" vê a "Cotação" como folha; ela (e o que está dentro)
+# nunca é pasta de produto da Tabela de Preços.
+_PASTA_COTACAO = norm_name("Cotação")
+
+
+def _da_cotacao(path: str) -> bool:
+    return any(norm_name(seg) == _PASTA_COTACAO for seg in path.split("/") if seg)
+
+
 def _pastas_folha(listing: dict[str, Any]) -> list[dict[str, str]]:
     """As pastas que podem ser pasta de produto: as mesmas folhas que a
     sincronização casa por nome (container de marca fica fora), só dentro de
     /Celular, /Malas e /uranyx. Uma pasta "Embalagens" nunca é pasta de
-    produto — é subpasta de uma."""
+    produto — é subpasta de uma. Nem a "Cotação" das fotos da Cotação (M-989)."""
     pastas = [
         {"path": str(f["path"]), "name": str(f["name"])}
         for f in listing.get("items", [])
@@ -1052,6 +1064,7 @@ def _pastas_folha(listing: dict[str, Any]) -> list[dict[str, str]]:
         and not f.get("has_children")
         and not eh_de_embalagens(str(f.get("name") or ""))
         and _dentro_das_raizes(str(f.get("path") or ""))
+        and not _da_cotacao(str(f.get("path") or ""))
     ]
     pastas.sort(key=lambda p: p["path"].casefold())
     return pastas

@@ -409,6 +409,27 @@ async def test_pdf_espera_pouco_pelo_mega(db, client, make_user, auth_as, mega, 
     assert tempos == [cotacao_fotos.TIMEOUT_FOTOS_S, cotacao_fotos.TIMEOUT_PDF_S] == [3600.0, 60.0]
 
 
+async def test_pasta_cotacao_nao_vira_pasta_de_produto(db, client, make_user, auth_as, mega):
+    """Correção da revisão da junção: depois do 1º envio, /uranyx/Cotação, /Celular/Cotação e
+    /Malas/Cotação não aparecem em Tabela de Preços › ligar pasta (a listagem de 2 níveis a partir
+    de "/" via a "Cotação" como folha), como a "Embalagens"."""
+    from app.routers.pricing_mega import _pastas_folha
+
+    mega.arquivo("/uranyx/airfryer vidro UAF001/frente.jpg")  # a pasta de produto de verdade
+    await _editor(db, make_user, auth_as, perms=EDITAR)
+    for categoria in ("eletro", "mala", "celular"):
+        a = await _item(db, categoria=categoria, produto=f"produto {categoria}")
+        r = await client.post(f"{URL}/{a.id}/arquivos", files=_arquivos("frente.jpg"))
+        assert r.status_code == 200, r.text
+    assert {k.rsplit("/", 2)[0] for k in mega.arquivos if "Cota" in k} == {
+        "/uranyx/Cotação",
+        "/Malas/Cotação",
+        "/Celular/Cotação",
+    }
+    pastas = [p["path"] for p in _pastas_folha(SIDECAR.folders("/", 2, 0, None))]
+    assert pastas == ["/uranyx/airfryer vidro UAF001"], pastas
+
+
 async def test_nomes_de_pasta_e_de_arquivo():
     assert cotacao_fotos.nome_de_pasta("mala 20/24 PP") == "mala 20-24 PP"
     assert cotacao_fotos.nome_de_pasta('  a:b*c?"d<e>f|g  ') == "a-b-c--d-e-f-g"
