@@ -72,7 +72,7 @@ const VENDAS = {
   permissions: Object.fromEntries(['produtos', 'anuncios', 'chamados', 'controle_estoque', 'devolucoes', 'erp_pedidos', 'logistica', 'reembolso', 'tabela_precos', 'lojas_info', 'cadastro_produtos'].map((c) => [c, v])),
 }
 // Todas as permissões e até as chaves do /me, sem ser administrador: nem assim vê Retirar.
-const TUDO = { ...VENDAS, id: 't', app_uranyx: true, mudancas: true, celulares: true, email: 'spectrum77@tuta.com', permissions: { ...VENDAS.permissions, configuracoes: v, ouvidoria: v, denuncia: v, importacao: v, conciliacao: v, financeiro_consorcio: v } }
+const TUDO = { ...VENDAS, id: 't', app_uranyx: true, mudancas: true, celulares: true, email: 'spectrum77@tuta.com', permissions: { ...VENDAS.permissions, configuracoes: v, ouvidoria: v, denuncia: v, importacao: v, conciliacao: v, financeiro_consorcio: v, nf_faturador: v } }
 
 const RETIRAR = ['App Uranyx', 'Auditoria de pedidos', 'Configurações', 'Controle de Estoque', 'Devoluções', 'Logística', 'Mudanças', 'Produtos', 'Reembolso', 'Robôs']
 const ROTAS_RETIRAR = ['/app-uranyx/catalogo', '/margem-audit', '/configuracoes', '/controle-estoque', '/devolucoes', '/logistica', '/mudancas', '/produtos', '/reembolso', '/ouvidoria/robos']

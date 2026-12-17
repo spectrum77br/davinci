@@ -16,8 +16,12 @@ export type RouteTab = {
   adminOnly?: boolean
   /** Só quem vem com esta chave `true` no /me — vale até para admin (o
    *  Histórico só abre para quem o Eduardo liberou; M-731: Cadastros › Atendimento, só quem vê o
-   *  Atendimento, a mesma régua do middleware `atendimento`). */
+   *  Atendimento, a mesma régua do middleware `atendimento`; desde a Prévia 176, 17/12/2026, a aba
+   *  Contas pede também a caixinha própria `cadastro_atendimento` — as duas juntas). */
   soComChave?: 'historico' | 'historico_threema' | 'atendimento'
+  /** Com `resource`: a aba também aparece para quem vem com esta chave `true` no /me — a caixinha OU
+   *  a chave (Prévia 176, 17/12/2026: o Imobilizado, para quem responde por algum bem). */
+  ouComChave?: 'imobilizado_responsavel'
   /** Aba que é um grupo de outras abas (17/11/2026: Integrações dentro de
    *  Cadastros; 28/11/2026, M-148: a aba
    *  Cadastros, com as 12 sub-abas desde a M-172 e 14 desde a M-208; desde a M-692, 10/12/2026, os
@@ -41,6 +45,7 @@ type UserLike = {
   historico_threema?: boolean | null
   atendimento?: boolean | null
   atendimento_abas?: readonly string[] | null
+  imobilizado_responsavel?: boolean | null
 } | null | undefined
 
 /** Abas que ESTE usuário pode ver (mesma regra do useCan: admin vê tudo). */
@@ -51,7 +56,10 @@ export function allowedTabs(tabs: RouteTab[], user: UserLike): RouteTab[] {
   for (const t of tabs) {
     if (t.soComChave && user[t.soComChave] !== true) continue
     if (t.adminOnly && !isAdmin) continue
-    if (t.resource && !isAdmin && ![t.resource, ...(t.tambemCom ?? [])].some((r) => user.permissions?.[r]?.view === true)) continue
+    if (
+      t.resource && !isAdmin && !(t.ouComChave && user[t.ouComChave] === true)
+      && ![t.resource, ...(t.tambemCom ?? [])].some((r) => user.permissions?.[r]?.view === true)
+    ) continue
     if (t.abas) {
       const dentro = allowedTabs(t.abas, user)
       if (!dentro.length) continue
@@ -247,7 +255,9 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // assinatura) está na janela do e-mail da Marketing › Marcas x sites; /email-padroes leva para lá
   // (nuxt.config.ts). Ficam Contas | Zap.
   { to: '/cadastros/atendimento-contas', label: 'Atendimento', abas: [
-    { to: '/cadastros/atendimento-contas', label: 'Contas', soComChave: 'atendimento' },
+    // Prévia 176 (17/12/2026, dono: "Caixinha própria"): quem vê o Atendimento E tem a caixinha
+    // Cadastros › Atendimento › Contas (cadastro_atendimento "ver"; admin passa na caixinha).
+    { to: '/cadastros/atendimento-contas', label: 'Contas', soComChave: 'atendimento', resource: 'cadastro_atendimento' },
     { to: '/cadastros/atendimento-zap', label: 'Zap', soComChave: 'atendimento', adminOnly: true },
   ] },
 ]
@@ -326,10 +336,11 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // Criativos. A permissão é a da tela dos criativos (`marketing_criativos`),
   // que é quem manda no robô de postagem.
   { to: '/legendas', label: 'Legendas', resource: 'marketing_criativos' },
-  // Imobilizado (06/10/2026): bens da empresa e quem responde por cada um.
-  // Sem `resource` de propósito: quem não tem a permissão vê só os itens de
-  // que é responsável (a tela e a API filtram). Admin/Gestor veem todos.
-  { to: '/imobilizado', label: 'Imobilizado' },
+  // Imobilizado (06/10/2026): bens da empresa e quem responde por cada um. Admin/Gestor veem todos.
+  // Prévia 176 (17/12/2026, dono: "Caixinha ou responsável"): a aba é de quem tem a caixinha
+  // (`imobilizado` ver) ou responde por algum bem (`imobilizado_responsavel` do /me); este vê só os
+  // itens dele (a tela e a API filtram). Quem não tem nenhum dos dois não vê a aba (middleware/imobilizado.ts).
+  { to: '/imobilizado', label: 'Imobilizado', resource: 'imobilizado', ouComChave: 'imobilizado_responsavel' },
   // Envios Threema (tarefa 16, 19/11/2026): cada aviso do Threema — quem
   // recebe, se está ligado, como foi o último envio. Só admin. M-968: Threema · Envios. Rota fora de
   // /cadastros/ de propósito: a aba Cadastros acende nas rotas /cadastros/* das sub-abas.
@@ -345,7 +356,10 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/usuarios', label: 'Usuários', abas: TABS_USUARIOS },
 ])
 
+// Prévia 176 (17/12/2026, dono: "Não tem acesso ao faturador, porém aparece o faturador no usuário"): o Faturador,
+// inclusive o Upload NF, é só de quem tem a caixinha Faturador (nf_faturador). O Estoque › Movimentação
+// (controle_estoque) não o abre mais; o Upload NF pede as duas (pages/nf-cadastros.vue).
 export const TABS_NF: RouteTab[] = [
-  { to: '/nf-cadastros', label: 'Faturador', resource: 'nf_faturador', tambemCom: ['controle_estoque'] },
+  { to: '/nf-cadastros', label: 'Faturador', resource: 'nf_faturador' },
   { to: '/nf-faturamento', label: 'Faturamento NF', resource: 'nf_faturamento' },
 ]

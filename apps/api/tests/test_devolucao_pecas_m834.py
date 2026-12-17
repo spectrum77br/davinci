@@ -614,8 +614,9 @@ async def test_recusas_nada_gravado(cena, client, db):
     corpo["pecas"][0]["servicos"] = [{"nome": "Pintura", "valor": 10}]
     r = await _salvar(client, cena.harry, numero, corpo)
     assert r.status_code == 422
-    # Sem vídeo com chegou = Sim; sem fábrica; peça faltando; sem chave; sem permissão.
-    r = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id, video=""))
+    # Vídeo que não é link (17/12/2026: sem vídeo pode); sem fábrica; peça faltando; sem chave;
+    # sem permissão.
+    r = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id, video="v1"))
     assert r.status_code == 422 and "vídeo" in r.json()["detail"]["message"]
     corpo = _corpo_shopee(chaves, cena.ana_id)
     del corpo["pecas"][2]["fabrica"]
@@ -643,6 +644,21 @@ async def test_recusas_nada_gravado(cena, client, db):
     assert await _linhas(db, numero) == []
     assert await _situacao(db, numero) == "83957"
     assert await _historico(db, numero) == []
+
+
+async def test_chegou_sem_video_salva(cena, client, db):
+    """17/12/2026 (Eduardo: "tire a obrigatoriedade do video devolução"): com o pacote chegou e
+    sem vídeo, a devolução salva igual, sem link nas peças."""
+    numero = SHOPEE[0]
+    chaves = _chaves((await _get(client, cena.harry, numero)).json())
+    # A tela manda null sem vídeo ("" vale o mesmo: services/devolucao_pecas._video).
+    r = await _salvar(client, cena.harry, numero, _corpo_shopee(chaves, cena.ana_id, video=None))
+    assert r.status_code == 200, r.text
+    assert r.json()["situacao"] == {"id": dp.PERDIMENTO, "nome": "Perdimento"}
+    linhas = await _linhas(db, numero)
+    assert len(linhas) == 3
+    assert all(x.link_abertura is None and x.peca_chegou is True for x in linhas)
+    assert cena.erp.entradas == [("a003.pi", 1, f"Devolução pedido {numero}")]
 
 
 async def test_so_em_aguardando_e_nao_mistura_com_a_tela_antiga(cena, client, db):

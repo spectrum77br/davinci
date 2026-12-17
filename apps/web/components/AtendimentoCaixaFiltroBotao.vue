@@ -9,7 +9,8 @@ import { ChevronDown } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { caixasLigado, nomeEscondido, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 
-const props = defineProps<{ rotulo: string; opcoes: readonly OpcaoFiltro[]; desmarcados: readonly string[]; acao: string; dica?: string }>()
+// `baixo` (M-998): o botão na altura h-7 das barras de tabela (Marketing › Lives); sem ele, h-8 como antes.
+const props = defineProps<{ rotulo: string; opcoes: readonly OpcaoFiltro[]; desmarcados: readonly string[]; acao: string; dica?: string; baixo?: boolean }>()
 const emit = defineEmits<{ (e: 'update:desmarcados', v: string[]): void }>()
 
 const ligado = computed(() => caixasLigado(props.desmarcados as string[], props.opcoes))
@@ -29,8 +30,8 @@ function marcarTodas(sim: boolean) {
     <PopoverTrigger as-child>
       <button
         type="button"
-        class="inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs"
-        :class="ligado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary' : 'text-muted-foreground hover:bg-muted'"
+        class="inline-flex items-center gap-1 rounded-md border px-2 text-xs"
+        :class="[baixo ? 'h-7' : 'h-8', ligado ? 'border-primary bg-primary text-primary-foreground hover:bg-primary' : 'text-muted-foreground hover:bg-muted']"
         :data-acao="acao"
         :title="dica || (ligado ? `${rotulo}: há filtro ligado (vale só para o bloco Contas)` : `${rotulo}: marcar quais aparecem no bloco Contas`)"
       >
@@ -77,7 +78,8 @@ function marcarTodas(sim: boolean) {
               :checked="!desmarcados.includes(o.valor)"
               @change="marcar(o.valor, ($event.target as HTMLInputElement).checked)"
             />
-            <span class="truncate">{{ o.rotulo }}</span>
+            <!-- M-998: quem usa pode pôr algo ao lado do nome (Marketing › Lives: o símbolo da plataforma). -->
+            <slot name="opcao" :opcao="o"><span class="truncate">{{ o.rotulo }}</span></slot>
           </label>
         </div>
       </PopoverContent>

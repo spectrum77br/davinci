@@ -304,7 +304,7 @@ async function unlinkIntegration(row: StoreInfo) {
   }
 }
 
-// Generic single-field PATCH used by the new Bling ID / UpseSeller / UF cells.
+// Generic single-field PATCH used by the UpseSeller / UF cells.
 async function updateField(row: StoreInfo, field: keyof StoreInfo, value: unknown) {
   if (!canEdit.value) return
   try {
@@ -543,7 +543,9 @@ const COLUNAS: ColunaLayout[] = [
   { chave: 'departments', rotulo: 'Centro de custo', th: 'min-w-[110px] text-center' },
   { chave: 'has_pricing', rotulo: 'Vendas', th: 'w-20 text-center' },
   { chave: 'has_integration', rotulo: 'Integração', th: 'w-20 text-center' },
-  { chave: 'bling_store_id', rotulo: 'Bling ID', th: 'min-w-[110px] text-center' },
+  // M-996 (17/12/2026): a coluna Bling ID saiu da tela (o dado fica no banco e na API; os robôs
+  // seguem lendo e gravando). Layout guardado com 'bling_store_id' é ignorado (lerColunasOcultas e
+  // lerOrdem só aceitam as chaves daqui).
   { chave: 'upseseller', rotulo: 'Upseller', th: 'w-20 text-center' },
   // M-676: a coluna Exceções saiu; as regras ficam na janela da Restrição.
   { chave: 'uf_restrictions', rotulo: 'Restrição', th: 'min-w-[140px] text-center' },
@@ -1619,7 +1621,6 @@ await load()
                 <div v-if="vis('flex_tag')"><dt>Flex</dt><dd>{{ flexLabel(row) }}</dd></div>
                 <div v-if="vis('observation')"><dt>Observação</dt><dd class="whitespace-pre-wrap">{{ row.observation || '—' }}</dd></div>
                 <div v-if="vis('has_integration')"><dt>Integração vinculada</dt><dd>{{ integrationFor(row)?.name || (row.integration_id ? 'Vinculada' : 'Nenhuma') }}</dd></div>
-                <div v-if="vis('bling_store_id')"><dt>Bling ID</dt><dd>{{ row.bling_store_id || '—' }}</dd></div>
                 <div v-if="vis('upseseller')"><dt>Upseller</dt><dd>{{ labelTriBool(row.upseseller) }}</dd></div>
                 <!-- M-676: a Restrição com o texto da célula e, embaixo, as exceções (a coluna Exceções saiu). -->
                 <div v-if="vis('uf_restrictions')"><dt>Restrição</dt><dd>{{ textoRestricao(row) }}</dd><dd v-for="(regra, idx) in row.excecoes || []" :key="idx">Exceção: {{ excecaoLabel(regra) }}</dd></div>
@@ -2295,33 +2296,6 @@ await load()
               >
                 {{ row.has_integration ? 'Sim' : '✕ Não' }}
               </span>
-            </td>
-            <!-- Bling ID — click anywhere in the cell to edit (matches the
-                 platform cell pattern). Empty cells get a "—" placeholder
-                 but the whole <td> is the click target so a row with no
-                 value is still trivially editable. -->
-            <td
-              v-else-if="c.chave === 'bling_store_id'"
-              class="px-2 py-1.5 text-center"
-              :class="{
-                'cursor-pointer': canEdit, 'select-text': !canEdit,
-                'ring-2 ring-blue-500 ring-inset bg-background': isEditing(row.id, 'bling_store_id'),
-                'bg-emerald-50 dark:bg-emerald-900/20': isFlashed(row.id, 'bling_store_id'),
-              }"
-              @click="!isEditing(row.id, 'bling_store_id') && canEdit && startEdit(row, 'bling_store_id')"
-            >
-              <input
-                v-if="isEditing(row.id, 'bling_store_id')"
-                :ref="setEditInputRef"
-                v-model="editValue" type="text"
-                class="w-full text-xs bg-transparent outline-none"
-                @click.stop
-                @blur="commitEdit" @keydown.enter.prevent="commitEdit" @keydown.escape.prevent="cancelEdit"
-              />
-              <span
-                v-else
-                :class="{ 'text-muted-foreground': textoOuTraco(row.bling_store_id) === '—' }"
-              >{{ textoOuTraco(row.bling_store_id) }}</span>
             </td>
             <!-- UpseSeller — matches Tab.Preço/Integração badge style. Click cycles
                  null → Sim → Não → null. -->

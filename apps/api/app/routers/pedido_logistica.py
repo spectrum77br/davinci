@@ -550,7 +550,11 @@ async def _envios(
 @router.post("/logistica")
 async def status_dos_pedidos(body: StatusIn, session: Sessao, user: QuemLe) -> dict[str, Any]:
     numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
-    numeros = await pedidos_consulta.numeros_na_cerca(session, user, numeros)
+    # 17/12/2026: só lê (Status, Localização e Envio da lista): quem faz a devolução pelos grupos,
+    # sem a tag. A etiqueta do envio próprio (o painel do Melhor Envio) segue com a tag.
+    numeros = await pedidos_consulta.numeros_na_cerca(
+        session, user, numeros, sem_tag_de_quem_devolve=True
+    )
     # 10/12/2026 (revisão): a coluna que a trava do estoque ou o grupo fecha não sai do servidor.
     # 17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): só o
     # grupo decide (`pedidos_consulta.coluna_aberta`, a mesma régua dos filtros). Saiu a trava de
@@ -617,7 +621,15 @@ async def chamados_dos_pedidos(body: ChamadosIn, session: Sessao, user: QuemLe) 
             and _MARKETPLACE.fullmatch(m := (p.marketplace or "").strip())
         }
     )
-    dentro = await pedidos_consulta.numeros_na_cerca(session, user, pedidos) if pedidos else []
+    # 17/12/2026: só lê (a coluna Chamado): quem faz a devolução pelos grupos, sem a tag, como os
+    # só com o nº da plataforma (`_marketplaces_na_cerca`).
+    dentro = (
+        await pedidos_consulta.numeros_na_cerca(
+            session, user, pedidos, sem_tag_de_quem_devolve=True
+        )
+        if pedidos
+        else []
+    )
     aceitos, do_sistema, livre = await _marketplaces_na_cerca(session, user, so_marketplace)
     if not dentro and not aceitos:
         return {"pedidos": {}}
@@ -649,7 +661,7 @@ async def _marketplaces_na_cerca(
     números do sistema deles, livre)."""
     if not numeros:
         return [], set(), False
-    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca, _tags_pedidos
+    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca
 
     espelho = (
         await session.execute(
@@ -658,7 +670,10 @@ async def _marketplaces_na_cerca(
             )
         )
     ).all()
-    tags = _tags_pedidos(user, None) if user.role != UserRole.ADMIN else None
+    # 17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): a coluna Chamado é dos
+    # PEDIDOS da página e só lê: a mesma cerca de `numeros_na_cerca` com `sem_tag_de_quem_devolve`
+    # (quem faz a devolução pelos grupos, sem o corte da tag; `tags_dos_pedidos`).
+    tags = pedidos_consulta.tags_dos_pedidos(user) if user.role != UserRole.ADMIN else None
     lojas = await _lojas_da_equipe(session, user) if user.role != UserRole.ADMIN else None
     if user.role == UserRole.ADMIN or (tags is None and lojas is None):
         return numeros, {n for n, _ in espelho if n}, True

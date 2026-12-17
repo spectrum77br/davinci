@@ -219,6 +219,9 @@ const props = defineProps<{
   meuId: string | null
   // '' = a Caixa; 'humano' = a Caixa Humano (09/10/2026).
   caixa?: string
+  // O link "ver em Cadastros › Atendimento › Contas" (Prévia 176, 17/12/2026): só para quem tem a caixinha
+  // cadastro_atendimento "ver" (a página passa; sem ela a tela de lá manda para o 403). Sem o valor, sem o link.
+  linkContas?: boolean
 }>()
 const filtros = defineModel<FiltrosLista>('filtros', { required: true })
 const emHumano = computed(() => props.caixa === 'humano')
@@ -775,7 +778,7 @@ function mover(delta: number) {
       <div v-else-if="!itens.length && !erro" class="px-4 py-10 text-center text-sm text-muted-foreground">
         <component :is="emHumano ? UserRound : Inbox" class="mx-auto mb-2 size-6 opacity-60" />
         {{ emHumano ? textoVazioHumano : textoVazio }}
-        <div v-if="emHumano && foraDosModos" class="mt-2">
+        <div v-if="emHumano && foraDosModos && linkContas" class="mt-2">
           <button type="button" class="text-xs underline" data-abrir-lojas @click="emit('abrirAba', 'lojas')">ver em Cadastros › Atendimento › Contas</button>
         </div>
         <div v-if="!emHumano && comentariosForaDoFalta" class="mt-2">

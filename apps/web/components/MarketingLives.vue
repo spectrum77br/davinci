@@ -3,40 +3,71 @@
  * Marketing › Lives (Eduardo, 03/11/2026).
  *
  * "gravar as lives que pessoas reais vão fazer, para medir o padrão de uma boa
- * live" — e, mais tarde, virar persona de IA. Aqui só se CADASTRA: quem vai
+ * live" — e, mais tarde, virar persona de IA. Aqui se CADASTRA: quem vai
  * apresentar cola o link de compartilhar da live (Shopee ou TikTok). O robô
  * do Mac mini (~/Desktop/lives-gravador) pega as que estão aguardando, grava
- * o stream inteiro com ffmpeg e devolve o caminho do vídeo e os números
- * (espectadores, curtidas...) — o vídeo fica no Mac, não no servidor.
+ * o stream inteiro e devolve o caminho do vídeo, os números (espectadores,
+ * curtidas...) e o link do vídeo no MEGA — o vídeo fica no Mac.
  *
  * Só o robô muda o status. A tela recarrega sozinha a cada 30 s enquanto
- * houver live aguardando ou gravando, e avisa quando o robô some.
+ * houver live aguardando ou gravando.
  *
  * M-562 (Harry 06/12/2026, pedido do dono; regra 18 do PADRAO-ESTETICO):
  * incluir e excluir como Estoque › Produtos, com a peça comum da M-550
- * (composables/useSelecaoLote.ts, components/SelecaoLote*.vue). Na barra,
- * recarregar | + Incluir (branco, no lugar do "+ Nova live": abre a mesma
- * janela de cadastro) e, à direita, Selecionar todos | lixeira | "7 lives · 0
- * selecionadas" ×. Cada cartão ganhou a caixinha no canto de cima à esquerda
- * e perdeu o Editar e a lixeira: clicar no cartão abre a edição (a caixinha,
- * o link e os botões do cartão não abrem). A lixeira abre "Excluir
- * selecionadas" com cada live marcada (status · plataforma · título · conta ·
- * início; gravada e gravando com "não sai"), o aviso do pagamento e a pergunta
- * de antes. O servidor (POST /api/marketing/lives/excluir-varios) faz em cada
- * uma a exclusão do DELETE de uma só: só aguardando ou erro saem; gravada e
- * gravando voltam recusadas com o motivo e continuam marcadas. Quem marca,
- * inclui, edita e exclui: quem edita Lives ou Criativos (a permissão de
- * hoje). O "recarregar" limpa a seleção; a recarga sozinha de 30 s não.
+ * (composables/useSelecaoLote.ts, components/SelecaoLote*.vue). A lixeira abre
+ * "Excluir selecionadas" com cada live marcada (gravada e gravando com "não
+ * sai") e o aviso do pagamento; o servidor (POST …/excluir-varios) faz em cada
+ * uma a exclusão do DELETE de uma só.
+ *
+ * M-998 (Prévia 177, 17/12/2026, aprovada pelo dono): de cartões para TABELA, no
+ * padrão das tabelas novas (molde Financeiro › Contas):
+ *  - Título "Lives", sem símbolo e sem a frase; sai a linha "0 gravando · …".
+ *  - Barra: Buscar live… | Plataforma ▾ | Conta ▾ | Usuário ▾ (as caixinhas
+ *    A–Z, "Marcar todas · Limpar"; o mesmo filtro do "Filtrar" do Layout) |
+ *    Layout ▾ (colunas, Filtrar e ordem) | Excel (só as linhas e colunas à
+ *    vista) | Atualizar (limpa a seleção e relê) | + Incluir e, à direita, a
+ *    seleção da M-562.
+ *  - Tabela: a caixinha na 1ª coluna; clicar na linha abre o Editar. Início mais
+ *    novo primeiro. As colunas e o texto de cada uma: utils/lives.ts.
+ *  - Janela Incluir/Editar: Link da live*, Conta*, Quem apresenta, Descrição (os
+ *    produtos Simples do Estoque, buscando pela Descrição ou pelo código), Live
+ *    (o link do MEGA: vem do gravador; enquanto não veio, dá para colar),
+ *    NÚMEROS DA LIVE (Início, Fim, espectadores, seguidores e o Tempo calculado;
+ *    o que veio da plataforma fica travado) e Observação. Na live com erro, o
+ *    "Tentar de novo" fica dentro da janela. O servidor (M-997) confere tudo.
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import {
-  AlertTriangle, Copy, ExternalLink, Loader2, Plus, Radio, RefreshCw, RotateCcw, X,
-} from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { AlertCircle, Download, Loader2, Plus, RefreshCw, RotateCcw, Search, X } from 'lucide-vue-next'
 import { apiErrMsg } from '~/lib/apiError'
+import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
+import { caixasLigado, opcoesDeNomes, passaBusca, type OpcaoFiltro } from '~/lib/importacaoFiltros'
+import { erroLinkMega } from '~/lib/linkMega'
+import { gerarXlsx, TIPO_XLSX } from '~/lib/planilhaXlsx'
 import {
-  ERROS_LIVES, duracaoTxt, minutosSemSinal, numTxt, plataformaDoLink, sparkline, tamanhoTxt,
-  type Live, type LojaLive,
+  COLUNAS_LIVES,
+  ERROS_LIVES,
+  FILTROS_LIVES,
+  ROTULO_PLATAFORMA_LIVE,
+  ROTULO_STATUS_LIVE,
+  VAZIO_LIVE,
+  campoDataHoraSP,
+  dataHoraSP,
+  lerColunasOcultasLives,
+  linhasExcelLives,
+  minutosDaLive,
+  minutosEntre,
+  minutosSemSinal,
+  nomeArquivoExcelLives,
+  numeroDaJanela,
+  ordenarLives,
+  plataformaDoLink,
+  textoDaColuna,
+  valorDoFiltroLive,
+  type ChaveColunaLive,
+  type Live,
+  type LojaLive,
+  type ProdutoLive,
 } from '~/utils/lives'
 
 const { api } = useApi()
@@ -45,6 +76,7 @@ const toasts = useToasts()
 const canEditCriativos = useCan('marketing_criativos', 'edit')
 const canEditLives = useCan('marketing_lives', 'edit')
 const canEdit = computed(() => canEditCriativos.value || canEditLives.value)
+const SEM_PERMISSAO = 'Sem permissão'
 
 const lives = ref<Live[]>([])
 const lojas = ref<LojaLive[]>([])
@@ -58,7 +90,7 @@ const errMsg = (e: any) => apiErrMsg(e, ERROS_LIVES)
 async function carregar() {
   carregando.value = true
   try {
-    lives.value = await api<Live[]>('/api/marketing/lives')
+    lives.value = ordenarLives(await api<Live[]>('/api/marketing/lives'))
     erro.value = null
   } catch (e: any) {
     erro.value = errMsg(e)
@@ -90,146 +122,102 @@ onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
 })
 
-// ---- formulário (novo e editar) -------------------------------------------
-type Form = { link: string; apresentador: string; integration_id: string; produtos: string; observacao: string }
-const vazio = (): Form => ({ link: '', apresentador: '', integration_id: '', produtos: '', observacao: '' })
-const form = reactive<Form>(vazio())
-const editando = ref<Live | null>(null)
-const modalAberto = ref(false)
-const salvando = ref(false)
-
-const plataformaForm = computed(() => plataformaDoLink(form.link))
-const lojasDoForm = computed(() =>
-  plataformaForm.value ? lojas.value.filter((l) => l.plataforma === plataformaForm.value) : lojas.value,
-)
-const linkTravado = computed(() => !!editando.value && editando.value.status !== 'aguardando')
-
-function abrirNova() {
-  Object.assign(form, vazio())
-  editando.value = null
-  modalAberto.value = true
-}
-
-function abrirEditar(l: Live) {
-  Object.assign(form, {
-    link: l.link,
-    apresentador: l.apresentador || '',
-    integration_id: l.integration_id || '',
-    produtos: l.produtos || '',
-    observacao: l.observacao || '',
+// ── Layout ▾: colunas à vista, ordem e Filtrar ──────────────────────────────────
+const ordem = useOrdemColunas(COLUNAS_LIVES, { chave: 'marketing.lives.colunas' })
+const colunasOrdenadas = ordem.lista
+// As escondidas ficam neste navegador (guarda as ESCONDIDAS); a 1ª vez, as de fábrica.
+const CHAVE_OCULTAS = 'marketing.lives.colunasOcultas'
+const colunasOcultas = ref<string[]>(lerColunasOcultasLives(null))
+onMounted(() => {
+  try {
+    colunasOcultas.value = lerColunasOcultasLives(localStorage.getItem(CHAVE_OCULTAS))
+  } catch { /* sem armazenamento: as de fábrica */ }
+  watch(colunasOcultas, (v) => {
+    try { localStorage.setItem(CHAVE_OCULTAS, v.join(',')) } catch { /* só nesta visita */ }
   })
-  editando.value = l
-  modalAberto.value = true
+})
+const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
+
+// O filtro de cada coluna guarda as caixas DESMARCADAS (tudo marcado = sem filtro). Plataforma, Conta
+// e Usuário da barra mexem no mesmo filtro do "Filtrar" da coluna no Layout.
+const filtros = reactive<Record<string, string[]>>({})
+function opcoesDaColuna(chave: ChaveColunaLive): OpcaoFiltro[] {
+  if (chave === 'plataforma') {
+    return [...new Set(lives.value.map((l) => l.plataforma))]
+      .map((p) => ({ valor: p, rotulo: ROTULO_PLATAFORMA_LIVE[p] || p }))
+      .sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR'))
+  }
+  return opcoesDeNomes(lives.value.map((l) => valorDoFiltroLive(l, chave)))
+}
+const opcoes = computed(() => Object.fromEntries(FILTROS_LIVES.map((c) => [c, opcoesDaColuna(c)])) as Record<string, OpcaoFiltro[]>)
+function filtrar(coluna: string, desmarcados: string[]) {
+  filtros[coluna] = [...new Set(desmarcados)]
+}
+const ligado = (coluna: string) => caixasLigado(filtros[coluna], opcoes.value[coluna] ?? [])
+const busca = ref('')
+const naTela = computed(() => lives.value.filter((l) =>
+  passaBusca(COLUNAS_LIVES.map((c) => textoDaColuna(l, c.chave, agora.value)), busca.value)
+  && FILTROS_LIVES.every((c) => !ligado(c) || !(filtros[c] ?? []).includes(valorDoFiltroLive(l, c)))))
+const algumFiltro = computed(() => !!busca.value.trim() || FILTROS_LIVES.some(ligado))
+
+// ── Excel: só as linhas e as colunas à vista ────────────────────────────────────
+function hojeIso(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+function exportarExcel() {
+  if (!naTela.value.length) return
+  const bytes = gerarXlsx(linhasExcelLives(naTela.value, colunasVisiveis.value, agora.value), 'Lives')
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: TIPO_XLSX }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nomeArquivoExcelLives(hojeIso())
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
-function fechar() {
-  if (!salvando.value) modalAberto.value = false
-}
-
-async function salvar() {
-  if (!plataformaForm.value) {
-    toasts.error('Link inválido', ERROS_LIVES.link_invalido)
-    return
-  }
-  // Loja de outra plataforma (trocou o link depois de escolher): limpa.
-  if (form.integration_id && !lojasDoForm.value.some((l) => l.id === form.integration_id)) {
-    form.integration_id = ''
-  }
-  const corpo = {
-    link: form.link.trim(),
-    apresentador: form.apresentador,
-    integration_id: form.integration_id || null,
-    produtos: form.produtos,
-    observacao: form.observacao,
-  }
-  salvando.value = true
-  try {
-    if (editando.value) {
-      const r = await api<Live>(`/api/marketing/lives/${editando.value.id}`, { method: 'PATCH', body: corpo })
-      lives.value = lives.value.map((x) => (x.id === r.id ? { ...r, created_by_nome: x.created_by_nome } : x))
-      toasts.success('Live atualizada')
-    } else {
-      const r = await api<Live>('/api/marketing/lives', { method: 'POST', body: corpo })
-      lives.value = [r, ...lives.value]
-      toasts.success('Live cadastrada', 'O robô do Mac vai gravar quando ela estiver no ar.')
-    }
-    modalAberto.value = false
-  } catch (e: any) {
-    toasts.error('Erro ao salvar', errMsg(e))
-  } finally {
-    salvando.value = false
-  }
-}
-
-async function regravar(l: Live) {
-  try {
-    const r = await api<Live>(`/api/marketing/lives/${l.id}/regravar`, { method: 'POST' })
-    lives.value = lives.value.map((x) => (x.id === r.id ? { ...r, created_by_nome: x.created_by_nome } : x))
-  } catch (e: any) {
-    toasts.error('Erro', errMsg(e))
-  }
-}
-
-async function copiar(texto: string) {
-  try {
-    await navigator.clipboard.writeText(texto)
-    toasts.success('Caminho copiado')
-  } catch {
-    toasts.error('Não deu pra copiar', texto)
-  }
-}
-
-// ---- apresentação -----------------------------------------------------------
-const STATUS: Record<Live['status'], { rotulo: string; cls: string }> = {
-  aguardando: { rotulo: 'Aguardando', cls: 'bg-muted text-muted-foreground' },
-  gravando: { rotulo: 'Gravando', cls: 'bg-red-600 text-white' },
-  gravada: { rotulo: 'Gravada', cls: 'bg-emerald-600 text-white' },
-  erro: { rotulo: 'Erro', cls: 'bg-destructive/15 text-destructive' },
-}
-const ROTULO_PLATAFORMA = { shopee: 'Shopee', tiktok: 'TikTok' } as const
-
-const dataHora = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'
-
+// ── A linha ─────────────────────────────────────────────────────────────────────
 /** Gravando e o robô sem dar sinal há mais de 3 min: algo parou no Mac. */
 function roboSumiu(l: Live): number | null {
   if (l.status !== 'gravando') return null
   const m = minutosSemSinal(l.robo_visto_em, agora.value)
   return m != null && m >= 3 ? m : null
 }
-
-/** Minutos gravados até agora (gravando) ou duração final (gravada). */
-function duracao(l: Live): string {
-  if (l.duracao_s != null) return duracaoTxt(l.duracao_s)
-  if (l.status === 'gravando' && l.inicio_em) {
-    return duracaoTxt(Math.max(0, Math.round((agora.value - new Date(l.inicio_em).getTime()) / 1000)))
-  }
-  return '—'
+// O aviso da linha (passando o mouse): o erro da live ou o robô parado.
+function dicaDaLinha(l: Live): string | undefined {
+  if (l.status === 'erro' && l.erro) return l.erro
+  const m = roboSumiu(l)
+  if (m != null) return `O robô do Mac não dá sinal há ${m} min. Confira se o gravador está ligado no Mac mini.`
+  return undefined
+}
+// Clicar na linha abre o Editar; a caixinha e os links ("Abrir") não.
+function abrirDaLinha(l: Live, e?: Event) {
+  if (!canEdit.value) return
+  const alvo = e?.target as HTMLElement | null
+  if (alvo?.closest?.('a, button, input, label, select, textarea, [data-caixa-selecao]')) return
+  if (e && window.getSelection?.()?.toString()) return
+  abrirEditar(l)
 }
 
-const contagem = computed(() => {
-  const c = { aguardando: 0, gravando: 0, gravada: 0, erro: 0 }
-  for (const l of lives.value) c[l.status]++
-  return c
-})
-
-// ---- M-562: incluir e excluir várias (a peça da M-550) --------------------
-// Cada live como a janela mostra: "Gravada · TikTok · Live das malas · Barbosa · 03/11, 20:00".
+// ── M-562: incluir e excluir várias (a peça da M-550) ───────────────────────────
+// Cada live como a janela mostra: "Gravada · TikTok · Live das malas · Barbosa · 03/11/2026 20:00".
 const tituloDaLive = (l: Live) => l.titulo || l.canal || 'Live sem título ainda'
 const linhaDaLive = (l: Live) =>
-  [STATUS[l.status].rotulo, ROTULO_PLATAFORMA[l.plataforma], tituloDaLive(l), l.loja || '—', dataHora(l.inicio_em)].join(' · ')
+  [ROTULO_STATUS_LIVE[l.status], ROTULO_PLATAFORMA_LIVE[l.plataforma], tituloDaLive(l), l.loja || VAZIO_LIVE, dataHoraSP(l.inicio_em)].join(' · ')
 // Gravando: o robô ainda está nela. Gravada: a base do pagamento. O servidor recusa as duas.
 const naoSai = (l: Live) => l.status === 'gravando' || l.status === 'gravada'
 // Na janela aberta, cada live como está agora (a recarga de 30 s pode ter mudado o status).
 const agoraDa = (l: Live) => lives.value.find((x) => x.id === l.id) ?? l
 const rotaLote = rotaDeLote<Live>({ api, url: '/api/marketing/lives/excluir-varios', idDe: (l) => l.id })
 const selecao = useSelecaoLote<Live>({
-  itens: lives,
+  itens: naTela,
   idDe: (l) => l.id,
   nomeDe: linhaDaLive,
   singular: 'live',
   plural: 'lives',
   genero: 'a',
+  // Trocar a busca ou um filtro limpa a seleção (o Atualizar também; a recarga de 30 s, não).
+  limparAo: [() => busca.value, () => JSON.stringify(filtros)],
   excluir: {
     pode: canEdit, // a permissão de hoje (Lives ou Criativos), não "só administrador"
     frase: () => 'Apagar esta live da lista?', // a pergunta de antes
@@ -238,50 +226,345 @@ const selecao = useSelecaoLote<Live>({
   },
   aoTerminar: () => carregar(),
 })
-// O "recarregar" limpa a seleção e relê; a recarga sozinha de 30 s e a releitura depois do
-// Excluir não limpam (a marcada que sumiu sai da seleção sozinha).
 function atualizar() {
   selecao.limpar()
   return carregar()
 }
-// Clicar no cartão abre a edição; a caixinha, o link e os botões do cartão não (nem o clique que
-// termina de selecionar um texto do cartão para copiar).
-function abrirDoCartao(l: Live, e?: Event) {
+
+// ── Janela Incluir / Editar ─────────────────────────────────────────────────────
+type Form = {
+  link: string
+  integration_id: string
+  apresentador: string
+  produtos: ProdutoLive[]
+  link_mega: string
+  inicio_em: string // aaaa-mm-ddThh:mm (São Paulo)
+  fim_em: string
+  espectadores_media: string
+  total_espectadores: string
+  seguidores_ganhos: string
+  observacao: string
+}
+const vazio = (): Form => ({
+  link: '', integration_id: '', apresentador: '', produtos: [], link_mega: '', inicio_em: '', fim_em: '',
+  espectadores_media: '', total_espectadores: '', seguidores_ganhos: '', observacao: '',
+})
+const HORARIOS = ['inicio_em', 'fim_em'] as const
+const NUMEROS = ['espectadores_media', 'total_espectadores', 'seguidores_ganhos'] as const
+type CampoNumero = (typeof NUMEROS)[number]
+const ROTULO_NUMERO: Record<CampoNumero, string> = {
+  espectadores_media: 'Espectadores média',
+  total_espectadores: 'Espectadores total',
+  seguidores_ganhos: 'Seguidores',
+}
+const form = reactive<Form>(vazio())
+// O formulário como abriu (o PATCH leva só o que mudou).
+const antes = shallowRef<Form>(vazio())
+const editando = ref<Live | null>(null)
+const modalAberto = ref(false)
+const salvando = ref(false)
+const erroJanela = ref<string | null>(null)
+
+const plataformaForm = computed(() => plataformaDoLink(form.link))
+const lojasDoForm = computed(() =>
+  plataformaForm.value ? lojas.value.filter((l) => l.plataforma === plataformaForm.value) : lojas.value,
+)
+const linkTravado = computed(() => !!editando.value && editando.value.status !== 'aguardando')
+// O que veio da plataforma (ou o link do MEGA que veio do gravador): travado na janela.
+const travado = (campo: string) => !!editando.value?.da_plataforma?.includes(campo)
+const textoAntigo = computed(() => (editando.value?.produtos || '').trim())
+
+function formDe(l: Live): Form {
+  const n = (k: CampoNumero) => {
+    const v = (l.metricas as Record<string, unknown> | null)?.[k]
+    return typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v)) : ''
+  }
+  return {
+    link: l.link,
+    integration_id: l.integration_id || '',
+    apresentador: l.apresentador || '',
+    produtos: (l.produtos_lista || []).map((p) => ({ ...p })),
+    link_mega: l.link_mega || '',
+    inicio_em: campoDataHoraSP(l.inicio_em),
+    fim_em: campoDataHoraSP(l.fim_em),
+    espectadores_media: n('espectadores_media'),
+    total_espectadores: n('total_espectadores'),
+    seguidores_ganhos: n('seguidores_ganhos'),
+    observacao: l.observacao || '',
+  }
+}
+function abrirJanela(l: Live | null) {
   if (!canEdit.value) return
-  const alvo = e?.target as HTMLElement | null
-  if (alvo?.closest?.('a, button, input, label, select, textarea, [data-caixa-selecao]')) return
-  if (e && window.getSelection?.()?.toString()) return
-  abrirEditar(l)
+  editando.value = l
+  Object.assign(form, l ? formDe(l) : vazio())
+  antes.value = { ...form, produtos: [...form.produtos] }
+  erroJanela.value = null
+  esquecerBuscaProduto()
+  modalAberto.value = true
+}
+const abrirNova = () => abrirJanela(null)
+const abrirEditar = (l: Live) => abrirJanela(l)
+function fechar() {
+  if (salvando.value) return
+  modalAberto.value = false
+  esquecerBuscaProduto()
+}
+
+// O que ainda não deixa salvar (a mensagem embaixo do campo; o servidor confere de novo).
+const erroLinkMegaForm = computed(() => (!travado('link_mega') && form.link_mega.trim() ? erroLinkMega(form.link_mega) : null))
+const erroNumero = (k: CampoNumero) => (Number.isNaN(numeroDaJanela(form[k])) ? 'Só número inteiro (ex.: 1.500)' : null)
+const fimAntes = computed(() => !!form.inicio_em && !!form.fim_em && form.fim_em < form.inicio_em)
+// Conta*: na live antiga cuja conta saiu da lista (arquivada ou apagada), fica a de antes.
+const contaDeAntes = computed(() => !!editando.value?.loja && form.integration_id === antes.value.integration_id)
+const contaForaDaLista = computed(() => !!editando.value && !!antes.value.integration_id
+  && !lojas.value.some((o) => o.id === antes.value.integration_id))
+const faltaConta = computed(() => !form.integration_id && !contaDeAntes.value)
+const camposOk = computed(() => !erroLinkMegaForm.value && !fimAntes.value && NUMEROS.every((k) => !erroNumero(k)))
+// Tempo (min), só leitura: a duração que o robô deu; senão, do Início ao Fim da janela; gravando, até agora.
+const tempoJanela = computed(() => {
+  const l = editando.value
+  if (l && travado('duracao_s')) return minutosDaLive(l, agora.value)
+  const m = minutosEntre(form.inicio_em, form.fim_em)
+  if (m != null) return m
+  return l && !form.fim_em && l.status === 'gravando' ? minutosDaLive({ ...l, duracao_s: null }, agora.value) : null
+})
+
+// O corpo do POST (tudo que tem valor) ou do PATCH (só o que mudou; o travado nunca vai).
+function corpoDaJanela(): Record<string, unknown> {
+  const novo = !editando.value
+  const corpo: Record<string, unknown> = {}
+  const mudou = (k: keyof Form) => novo || JSON.stringify(form[k]) !== JSON.stringify(antes.value[k])
+  const texto = (k: 'apresentador' | 'observacao') => form[k]
+  if (novo || form.link.trim() !== antes.value.link.trim()) corpo.link = form.link.trim()
+  if (mudou('integration_id')) corpo.integration_id = form.integration_id || null
+  if (mudou('apresentador')) corpo.apresentador = texto('apresentador')
+  if (mudou('observacao')) corpo.observacao = texto('observacao')
+  if (mudou('produtos') && (!novo || form.produtos.length)) corpo.produtos_codigos = form.produtos.map((p) => p.codigo)
+  if (!travado('link_mega') && mudou('link_mega') && (!novo || form.link_mega.trim())) corpo.link_mega = form.link_mega.trim() || null
+  for (const k of HORARIOS) {
+    if (!travado(k) && mudou(k) && (!novo || form[k])) corpo[k] = form[k] ? `${form[k]}:00` : null
+  }
+  for (const k of NUMEROS) {
+    if (!travado(k) && mudou(k) && (!novo || form[k].trim())) corpo[k] = numeroDaJanela(form[k])
+  }
+  return corpo
+}
+
+async function salvar() {
+  if (salvando.value) return
+  if (!plataformaForm.value) {
+    erroJanela.value = ERROS_LIVES.link_invalido
+    return
+  }
+  if (faltaConta.value) {
+    erroJanela.value = 'Escolha a conta da live.'
+    return
+  }
+  if (!camposOk.value) {
+    erroJanela.value = 'Confira os campos em vermelho.'
+    return
+  }
+  // Conta de outra plataforma (trocou o link depois de escolher): limpa.
+  if (form.integration_id && !lojasDoForm.value.some((l) => l.id === form.integration_id) && !contaDeAntes.value) {
+    form.integration_id = ''
+    erroJanela.value = 'A conta escolhida é de outra plataforma. Escolha de novo.'
+    return
+  }
+  const corpo = corpoDaJanela()
+  salvando.value = true
+  erroJanela.value = null
+  try {
+    if (editando.value) {
+      const atual = editando.value
+      const r = Object.keys(corpo).length
+        ? await api<Live>(`/api/marketing/lives/${atual.id}`, { method: 'PATCH', body: corpo })
+        : atual
+      lives.value = ordenarLives(lives.value.map((x) => (x.id === r.id ? { ...r, created_by_nome: x.created_by_nome } : x)))
+      toasts.success('Live atualizada')
+    } else {
+      const r = await api<Live>('/api/marketing/lives', { method: 'POST', body: corpo })
+      lives.value = ordenarLives([r, ...lives.value])
+      toasts.success('Live cadastrada', 'O robô do Mac vai gravar quando ela estiver no ar.')
+    }
+    salvando.value = false
+    fechar()
+  } catch (e: any) {
+    erroJanela.value = errMsg(e)
+  } finally {
+    salvando.value = false
+  }
+}
+
+// Live com erro: "Tentar de novo" (de dentro da janela) põe de volta na fila do robô.
+const regravando = ref(false)
+async function regravar() {
+  const l = editando.value
+  if (!l || regravando.value) return
+  regravando.value = true
+  erroJanela.value = null
+  try {
+    const r = await api<Live>(`/api/marketing/lives/${l.id}/regravar`, { method: 'POST' })
+    const nova = { ...r, created_by_nome: l.created_by_nome }
+    lives.value = ordenarLives(lives.value.map((x) => (x.id === r.id ? nova : x)))
+    editando.value = nova
+    toasts.success('Live de volta na fila', 'O robô do Mac tenta gravar de novo.')
+  } catch (e: any) {
+    erroJanela.value = errMsg(e)
+  } finally {
+    regravando.value = false
+  }
+}
+
+// ── Descrição: escolher produtos do Estoque ─────────────────────────────────────
+const buscaProduto = ref('')
+const sugestoes = ref<ProdutoLive[]>([])
+const sugestaoAtiva = ref(0)
+const listaAberta = ref(false)
+const buscandoProduto = ref(false)
+const erroProduto = ref<string | null>(null)
+let relogioProduto: ReturnType<typeof setTimeout> | undefined
+let pedidoProduto = 0
+function esquecerBuscaProduto() {
+  clearTimeout(relogioProduto)
+  pedidoProduto++
+  buscaProduto.value = ''
+  sugestoes.value = []
+  listaAberta.value = false
+  buscandoProduto.value = false
+  erroProduto.value = null
+}
+watch(buscaProduto, (q) => {
+  clearTimeout(relogioProduto)
+  if (!q.trim()) {
+    pedidoProduto++
+    sugestoes.value = []
+    listaAberta.value = false
+    buscandoProduto.value = false
+    return
+  }
+  relogioProduto = setTimeout(() => { void buscarProdutos(q) }, 250)
+})
+async function buscarProdutos(q: string) {
+  const n = ++pedidoProduto
+  buscandoProduto.value = true
+  try {
+    const r = await api<ProdutoLive[]>('/api/marketing/lives/produtos', { query: { q: q.trim() } })
+    if (n !== pedidoProduto) return
+    sugestoes.value = (r || []).filter((p) => !form.produtos.some((x) => x.codigo === p.codigo))
+    sugestaoAtiva.value = 0
+    listaAberta.value = true
+    erroProduto.value = null
+  } catch (e: any) {
+    if (n !== pedidoProduto) return
+    sugestoes.value = []
+    listaAberta.value = false
+    erroProduto.value = errMsg(e)
+  } finally {
+    if (n === pedidoProduto) buscandoProduto.value = false
+  }
+}
+function escolherProduto(p: ProdutoLive) {
+  if (!form.produtos.some((x) => x.codigo === p.codigo)) form.produtos = [...form.produtos, { ...p }]
+  esquecerBuscaProduto()
+}
+function tirarProduto(codigo: string) {
+  form.produtos = form.produtos.filter((p) => p.codigo !== codigo)
+}
+function teclaProduto(e: KeyboardEvent) {
+  if (!listaAberta.value) return
+  // Esc fecha só a lista (mesmo a de "Nenhum produto…"), não a janela.
+  if (e.key === 'Escape') {
+    e.stopPropagation()
+    listaAberta.value = false
+    return
+  }
+  if (!sugestoes.value.length) return
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    sugestaoAtiva.value = (sugestaoAtiva.value + 1) % sugestoes.value.length
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    sugestaoAtiva.value = (sugestaoAtiva.value - 1 + sugestoes.value.length) % sugestoes.value.length
+  } else if (e.key === 'Enter') {
+    e.preventDefault()
+    escolherProduto(sugestoes.value[sugestaoAtiva.value])
+  }
 }
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h2 class="text-lg font-semibold flex items-center gap-2"><Radio class="size-5" /> Lives</h2>
-        <p class="text-sm text-muted-foreground max-w-2xl">
-          Cole o link de compartilhar da live (Shopee ou TikTok). O robô do Mac mini grava a live inteira
-          quando ela estiver no ar e guarda os números (espectadores, curtidas) para medir o padrão de uma boa live.
-        </p>
-      </div>
-    </div>
+  <div class="space-y-3">
+    <h2 class="text-lg font-semibold">Lives</h2>
 
-    <!-- M-562: a barra. recarregar | + Incluir (branco: abre a janela do "+ Nova live", que saiu)
-         e, à direita, a peça comum: Selecionar todos | lixeira | "7 lives · 0 selecionadas" ×. -->
+    <!-- M-998: Buscar | Plataforma | Conta | Usuário | Layout | Excel | Atualizar | + Incluir … seleção (M-562). -->
     <div class="flex flex-wrap items-center gap-2" data-barra="lives">
-      <Button size="sm" variant="ghost" :disabled="carregando" data-acao="recarregar" @click="atualizar">
-        <RefreshCw class="size-4 mr-1" :class="{ 'animate-spin': carregando }" /> recarregar
-      </Button>
+      <div class="relative min-w-[200px] max-w-sm flex-1">
+        <Search class="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        <input
+          v-model="busca"
+          type="text"
+          autocomplete="off"
+          placeholder="Buscar live…"
+          aria-label="Buscar live"
+          class="h-7 w-full rounded border border-input bg-background py-0 pl-7 pr-2 text-sm"
+          data-campo="busca-lives"
+        />
+      </div>
+      <AtendimentoCaixaFiltroBotao
+        baixo
+        rotulo="Plataforma"
+        acao="lives-plataforma"
+        dica="Marcar quais plataformas aparecem"
+        :opcoes="opcoes.plataforma"
+        :desmarcados="filtros.plataforma ?? []"
+        @update:desmarcados="(v: string[]) => filtrar('plataforma', v)"
+      >
+        <template #opcao="{ opcao }">
+          <PlataformaSimbolo :plataforma="opcao.valor" :tamanho="16" decorativo />
+          <span class="truncate">{{ opcao.rotulo }}</span>
+        </template>
+      </AtendimentoCaixaFiltroBotao>
+      <AtendimentoCaixaFiltroBotao
+        baixo
+        rotulo="Conta"
+        acao="lives-conta"
+        dica="Marcar quais contas aparecem"
+        :opcoes="opcoes.conta"
+        :desmarcados="filtros.conta ?? []"
+        @update:desmarcados="(v: string[]) => filtrar('conta', v)"
+      />
+      <AtendimentoCaixaFiltroBotao
+        baixo
+        rotulo="Usuário"
+        acao="lives-usuario"
+        dica="Marcar de quais usuários (quem cadastrou) as lives aparecem"
+        :opcoes="opcoes.usuario"
+        :desmarcados="filtros.usuario ?? []"
+        @update:desmarcados="(v: string[]) => filtrar('usuario', v)"
+      />
+      <LayoutColunasMenu
+        v-model:ocultas="colunasOcultas"
+        :colunas="colunasOrdenadas"
+        :filtros="filtros"
+        :opcoes="opcoes"
+        :ordem="ordem"
+        @filtrar="filtrar"
+      />
+      <button type="button" class="btn btn-sm h-7 py-0" :disabled="!naTela.length" title="Baixar as linhas e as colunas que estão na tela" data-acao="excel" @click="exportarExcel">
+        <Download class="mr-1 h-4 w-4" /> Excel
+      </button>
+      <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="carregando" data-acao="atualizar" @click="atualizar">
+        <RefreshCw class="mr-1 size-4" :class="{ 'animate-spin': carregando }" /> Atualizar
+      </button>
       <button
         type="button"
         class="btn btn-sm h-7 py-0"
         :disabled="!canEdit"
-        :title="canEdit ? undefined : 'Sem permissão'"
+        :title="canEdit ? undefined : SEM_PERMISSAO"
         data-acao="incluir"
         @click="abrirNova"
       >
-        <Plus class="size-4 mr-1" /> Incluir
+        <Plus class="mr-1 size-4" /> Incluir
       </button>
       <SelecaoLoteBarra :selecao="selecao">
         <template #janela="{ itens }">
@@ -299,171 +582,269 @@ function abrirDoCartao(l: Live, e?: Event) {
     </div>
     <SelecaoLoteResultado :selecao="selecao" />
 
-    <p v-if="erro" role="alert" class="text-sm text-destructive flex items-center gap-2">
-      <AlertTriangle class="size-4 shrink-0" /> {{ erro }}
-    </p>
-
-    <p v-if="lives.length" class="text-xs text-muted-foreground">
-      {{ contagem.gravando }} gravando · {{ contagem.aguardando }} aguardando ·
-      {{ contagem.gravada }} gravada(s) · {{ contagem.erro }} com erro
-    </p>
-
-    <div v-if="carregando && !carregou" class="rounded-lg border p-8 text-center text-sm text-muted-foreground">
-      Carregando lives…
+    <div v-if="erro" role="alert" class="flex items-center gap-2 rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      <AlertCircle class="h-4 w-4 shrink-0" /> {{ erro }}
     </div>
-    <EmptyState
-      v-else-if="carregou && !lives.length && !erro"
-      :icon="Radio"
-      title="Nenhuma live cadastrada"
-      description="Quando alguém for fazer uma live, cadastre aqui o link. Pode cadastrar antes de começar: o robô espera até 12 h a live entrar no ar."
-    />
 
-    <ul v-else class="space-y-3">
-      <!-- M-562: a caixinha no canto de cima à esquerda só marca; clicar no resto do cartão abre a
-           edição (o link e os botões não). Saíram o Editar e a lixeira do cartão. -->
-      <li
-        v-for="l in lives"
-        :key="l.id"
-        class="relative rounded-lg border p-4 pl-9 space-y-3"
-        :class="canEdit ? 'cursor-pointer hover:border-primary/50' : ''"
-        :tabindex="canEdit ? 0 : undefined"
-        :data-live="l.id"
-        @click="abrirDoCartao(l, $event)"
-        @keydown.enter.self="abrirDoCartao(l)"
-      >
-        <SelecaoLoteCaixa :selecao="selecao" :item="l" canto />
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="min-w-0 space-y-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="rounded px-2 py-0.5 text-xs font-medium inline-flex items-center gap-1" :class="STATUS[l.status].cls">
-                <span v-if="l.status === 'gravando'" class="size-1.5 rounded-full bg-white animate-pulse" />
-                {{ STATUS[l.status].rotulo }}
+    <!-- A tabela no padrão do tema, uma moldura só; a partir de 1024px rola por dentro com o cabeçalho preso. -->
+    <div class="overflow-x-auto scroll-pt-10 rounded border-[0.75px] lg:max-h-[max(240px,calc(100vh-260px))] lg:overflow-auto">
+      <table class="tabela-padrao w-full border-collapse" data-tabela="lives">
+        <thead class="sticky top-0 z-10">
+          <tr>
+            <th class="h-[34px] w-8 px-2 py-[5px]" aria-label="Seleção" data-coluna="selecao"></th>
+            <th
+              v-for="c in colunasVisiveis"
+              :key="c.chave"
+              class="h-[34px] whitespace-nowrap px-2 py-[5px]"
+              :class="c.esquerda ? 'text-left' : 'text-center'"
+              v-bind="ordem.cabecalho(c.chave)"
+            >{{ c.rotulo }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="!naTela.length">
+            <td :colspan="colunasVisiveis.length + 1" class="py-6 text-center text-muted-foreground" data-vazio>
+              {{ carregando && !carregou ? 'Carregando lives…' : algumFiltro ? 'Nenhuma live com este filtro.' : 'Nenhuma live cadastrada.' }}
+            </td>
+          </tr>
+          <tr
+            v-for="l in naTela"
+            :key="l.id"
+            :class="{ 'cursor-pointer': canEdit }"
+            :tabindex="canEdit ? 0 : undefined"
+            :title="dicaDaLinha(l)"
+            :data-live="l.id"
+            :data-status="l.status"
+            @click="abrirDaLinha(l, $event)"
+            @keydown.enter.self="abrirDaLinha(l)"
+          >
+            <td class="h-[34px] w-8 px-2 py-0 text-center" data-coluna="selecao" @click.stop>
+              <SelecaoLoteCaixa :selecao="selecao" :item="l" />
+            </td>
+            <td
+              v-for="c in colunasVisiveis"
+              :key="c.chave"
+              class="h-[34px] px-2 py-1"
+              :class="c.esquerda ? 'min-w-[12rem] max-w-[28rem] text-left' : 'whitespace-nowrap text-center'"
+              :data-celula="c.chave"
+            >
+              <span v-if="c.chave === 'plataforma'" class="inline-flex align-middle" :title="ROTULO_PLATAFORMA_LIVE[l.plataforma] || l.plataforma">
+                <PlataformaSimbolo :plataforma="l.plataforma" :tamanho="16" decorativo />
               </span>
-              <span class="rounded border px-2 py-0.5 text-xs">{{ ROTULO_PLATAFORMA[l.plataforma] }}</span>
-              <span class="font-medium truncate">{{ l.titulo || l.canal || 'Live sem título ainda' }}</span>
-              <span v-if="l.canal && l.titulo" class="text-sm text-muted-foreground">· {{ l.canal }}</span>
-            </div>
-            <p class="text-sm text-muted-foreground">
-              <span>Apresenta: <b class="text-foreground font-medium">{{ l.apresentador || '—' }}</b></span>
-              <span> · Conta: {{ l.loja || '—' }}</span>
-              <span> · cadastrada {{ dataHora(l.created_at) }}<template v-if="l.created_by_nome"> por {{ l.created_by_nome }}</template></span>
-            </p>
-            <a :href="l.link" target="_blank" rel="noopener noreferrer"
-               class="text-xs text-primary inline-flex items-center gap-1 break-all hover:underline">
-              {{ l.link }} <ExternalLink class="size-3 shrink-0" />
-            </a>
-          </div>
-          <div v-if="canEdit && l.status === 'erro'" class="flex items-center gap-1">
-            <Button size="sm" variant="outline" @click="regravar(l)">
-              <RotateCcw class="size-4 mr-1" /> tentar de novo
-            </Button>
-          </div>
-        </div>
+              <a
+                v-else-if="(c.chave === 'live' && l.link_mega) || (c.chave === 'link' && l.link)"
+                :href="(c.chave === 'live' ? l.link_mega : l.link) || undefined"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-primary hover:underline"
+                :data-abrir="c.chave"
+              >Abrir</a>
+              <span v-else-if="c.esquerda" class="whitespace-pre-line">{{ textoDaColuna(l, c.chave, agora) }}</span>
+              <template v-else>{{ textoDaColuna(l, c.chave, agora) }}</template>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
 
-        <p v-if="l.produtos" class="text-sm"><span class="text-muted-foreground">Produtos:</span> {{ l.produtos }}</p>
-        <p v-if="l.observacao" class="text-sm text-muted-foreground">{{ l.observacao }}</p>
-        <p v-if="l.erro" class="text-sm text-destructive flex items-start gap-2">
-          <AlertTriangle class="size-4 shrink-0 mt-0.5" /> {{ l.erro }}
-        </p>
-        <p v-if="roboSumiu(l) != null" class="text-sm text-amber-600 flex items-start gap-2">
-          <AlertTriangle class="size-4 shrink-0 mt-0.5" />
-          O robô do Mac não dá sinal há {{ roboSumiu(l) }} min. Confira se o gravador está ligado no Mac mini.
-        </p>
-
-        <div v-if="l.inicio_em" class="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <p class="text-xs text-muted-foreground">Início → fim</p>
-            <p>{{ dataHora(l.inicio_em) }} → {{ l.fim_em ? dataHora(l.fim_em) : (l.status === 'gravando' ? 'no ar' : '—') }}</p>
-            <p class="text-xs text-muted-foreground">{{ duracao(l) }} · {{ tamanhoTxt(l.tamanho_bytes) }}</p>
-          </div>
-          <div>
-            <p class="text-xs text-muted-foreground">Espectadores (pico · média)</p>
-            <p>{{ numTxt(l.metricas?.espectadores_pico) }} · {{ numTxt(l.metricas?.espectadores_media) }}</p>
-            <p class="text-xs text-muted-foreground">total que passou: {{ numTxt(l.metricas?.total_espectadores) }}</p>
-          </div>
-          <div>
-            <p class="text-xs text-muted-foreground">Curtidas · comentários</p>
-            <p>{{ numTxt(l.metricas?.curtidas) }} · {{ numTxt(l.metricas?.comentarios) }}</p>
-            <p class="text-xs text-muted-foreground">seguidores ganhos: {{ numTxt(l.metricas?.seguidores_ganhos) }}</p>
-          </div>
-          <div>
-            <p class="text-xs text-muted-foreground">Audiência ao longo da live</p>
-            <svg v-if="sparkline(l.metricas?.serie)" viewBox="0 0 160 32" class="mt-1 block h-8 w-40 text-primary" aria-hidden="true">
-              <polyline :points="sparkline(l.metricas?.serie)" fill="none" stroke="currentColor" stroke-width="1.5" />
-            </svg>
-            <p v-else class="text-xs text-muted-foreground">—</p>
-          </div>
-        </div>
-
-        <div v-if="l.arquivo" class="flex items-center gap-2 text-xs">
-          <span class="text-muted-foreground shrink-0">Arquivo no Mac mini:</span>
-          <code class="truncate rounded bg-muted px-1.5 py-0.5">{{ l.arquivo }}</code>
-          <Button size="sm" variant="ghost" class="h-6 px-1" aria-label="Copiar caminho" @click="copiar(l.arquivo)">
-            <Copy class="size-3.5" />
-          </Button>
-        </div>
-      </li>
-    </ul>
-
-    <!-- ============================================== modal novo / editar -->
+    <!-- ============================================== janela Incluir / Editar -->
     <div
       v-if="modalAberto"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      class="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      data-janela="live"
       @click.self="fechar"
       @keydown.esc="fechar"
     >
-      <section role="dialog" aria-modal="true" aria-labelledby="live-titulo"
-               class="w-full max-w-lg max-h-[90vh] overflow-auto rounded-lg border bg-background p-5 space-y-4">
-        <div class="flex items-start justify-between gap-3">
-          <h2 id="live-titulo" class="text-lg font-semibold">{{ editando ? 'Editar live' : 'Nova live' }}</h2>
-          <Button variant="ghost" size="sm" :disabled="salvando" aria-label="Fechar" @click="fechar">
-            <X class="size-4" />
-          </Button>
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="live-titulo"
+        class="w-full max-w-lg max-h-[calc(100vh-32px)] overflow-y-auto rounded-lg border border-border bg-background p-4 shadow-xl space-y-3"
+      >
+        <div class="flex items-center justify-between">
+          <h3 id="live-titulo" class="text-sm font-semibold">{{ editando ? 'Editar live' : 'Incluir live' }}</h3>
+          <button type="button" class="rounded p-1 hover:bg-muted" title="Fechar" aria-label="Fechar" :disabled="salvando" data-acao="fechar" @click="fechar">
+            <X class="h-4 w-4" />
+          </button>
         </div>
-        <div class="space-y-3">
-          <div>
-            <label for="live-link" class="text-sm font-medium">Link de compartilhar da live</label>
-            <Input id="live-link" v-model="form.link" class="mt-1" :disabled="linkTravado || salvando"
-                   placeholder="https://live.shopee.com.br/share?from=live&session=… ou https://www.tiktok.com/@conta/live" />
-            <p v-if="form.link && plataformaForm" class="mt-1 text-xs text-muted-foreground">
-              Plataforma: {{ ROTULO_PLATAFORMA[plataformaForm] }}
-            </p>
-            <p v-else-if="form.link" class="mt-1 text-xs text-destructive">{{ ERROS_LIVES.link_invalido }}</p>
-            <p v-if="linkTravado" class="mt-1 text-xs text-muted-foreground">A gravação já começou: o link não muda mais.</p>
-          </div>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label for="live-apresentador" class="text-sm font-medium">Quem apresenta</label>
-              <Input id="live-apresentador" v-model="form.apresentador" class="mt-1" :disabled="salvando" />
-            </div>
-            <div>
-              <label for="live-loja" class="text-sm font-medium">Conta</label>
-              <select id="live-loja" v-model="form.integration_id" :disabled="salvando"
-                      class="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm">
-                <option value="">—</option>
-                <option v-for="o in lojasDoForm" :key="o.id" :value="o.id">{{ o.nome }}</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label for="live-produtos" class="text-sm font-medium">Produtos da live</label>
-            <textarea id="live-produtos" v-model="form.produtos" rows="3" :disabled="salvando"
-                      class="mt-1 w-full rounded-md border bg-background p-2 text-sm"
-                      placeholder="Ex.: Mala ABS 28, kit 3 malas, nécessaire" />
-          </div>
-          <div>
-            <label for="live-obs" class="text-sm font-medium">Observação</label>
-            <textarea id="live-obs" v-model="form.observacao" rows="2" :disabled="salvando"
-                      class="mt-1 w-full rounded-md border bg-background p-2 text-sm"
-                      placeholder="Ex.: começa às 20h, cupom LIVE10" />
-          </div>
+        <div v-if="erroJanela" class="flex items-center gap-2 rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert" data-erro-janela>
+          <AlertCircle class="h-3.5 w-3.5 shrink-0" /> {{ erroJanela }}
         </div>
-        <div class="flex justify-end gap-2">
-          <Button variant="ghost" :disabled="salvando" @click="fechar">Cancelar</Button>
-          <Button :disabled="salvando || !plataformaForm" @click="salvar">
-            <Loader2 v-if="salvando" class="size-4 mr-1 animate-spin" />
+        <!-- Live com erro: o motivo e o "Tentar de novo" (antes, no cartão). -->
+        <div v-if="editando?.status === 'erro'" class="flex items-start gap-2 rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive" data-erro-live>
+          <span class="flex-1">{{ editando.erro || 'A gravação deu erro.' }}</span>
+          <button type="button" class="btn btn-sm h-6 shrink-0 py-0 text-xs text-foreground" :disabled="regravando || salvando" data-acao="regravar" @click="regravar">
+            <RotateCcw class="mr-1 h-3.5 w-3.5" /> Tentar de novo
+          </button>
+        </div>
+
+        <label class="block text-xs text-muted-foreground">
+          Link da live *
+          <input
+            id="live-link"
+            v-model="form.link"
+            type="text"
+            autocomplete="off"
+            class="mt-1 h-8 w-full rounded border bg-background px-2 text-sm text-foreground disabled:bg-muted"
+            :disabled="linkTravado || salvando"
+            placeholder="https://live.shopee.com.br/share?… ou https://www.tiktok.com/@conta/live"
+            data-campo="link"
+          />
+        </label>
+        <p v-if="form.link && plataformaForm" class="-mt-2 flex items-center gap-1 text-xs text-muted-foreground" data-plataforma-form>
+          <PlataformaSimbolo :plataforma="plataformaForm" :tamanho="16" decorativo /> {{ ROTULO_PLATAFORMA_LIVE[plataformaForm] }}
+        </p>
+        <p v-else-if="form.link" class="-mt-2 text-xs text-destructive">{{ ERROS_LIVES.link_invalido }}</p>
+        <p v-if="linkTravado" class="-mt-2 text-xs text-muted-foreground">A gravação já começou: o link não muda mais.</p>
+
+        <div class="grid grid-cols-2 gap-2">
+          <label class="block text-xs text-muted-foreground">
+            Conta *
+            <select id="live-loja" v-model="form.integration_id" :disabled="salvando" class="mt-1 h-8 w-full rounded border bg-background px-2 text-sm text-foreground" data-campo="conta">
+              <option value="">{{ !antes.integration_id && contaDeAntes && editando?.loja ? editando.loja : '—' }}</option>
+              <option v-if="contaForaDaLista" :value="antes.integration_id">{{ editando?.loja || 'Conta arquivada' }}</option>
+              <option v-for="o in lojasDoForm" :key="o.id" :value="o.id">{{ o.nome }}</option>
+            </select>
+          </label>
+          <label class="block text-xs text-muted-foreground">
+            Quem apresenta
+            <input id="live-apresentador" v-model="form.apresentador" type="text" :disabled="salvando" class="mt-1 h-8 w-full rounded border bg-background px-2 text-sm text-foreground" data-campo="apresentador" />
+          </label>
+        </div>
+
+        <!-- Descrição: os produtos Simples do Estoque (digita o código ou a descrição e escolhe; vários). -->
+        <div class="text-xs text-muted-foreground" data-campo="produtos">
+          <label for="live-produto">Descrição</label>
+          <div v-if="form.produtos.length" class="mt-1 flex flex-wrap gap-1" data-produtos-escolhidos>
+            <span
+              v-for="p in form.produtos"
+              :key="p.codigo"
+              class="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-foreground"
+              :title="p.codigo"
+              :data-produto="p.codigo"
+            >
+              {{ p.descricao }}
+              <button type="button" class="rounded hover:bg-background" :aria-label="`Tirar ${p.descricao}`" :disabled="salvando" data-acao="tirar-produto" @click="tirarProduto(p.codigo)">
+                <X class="h-3 w-3" />
+              </button>
+            </span>
+          </div>
+          <div class="relative mt-1">
+            <input
+              id="live-produto"
+              v-model="buscaProduto"
+              type="text"
+              autocomplete="off"
+              placeholder="Digite o código ou a descrição"
+              class="h-8 w-full rounded border bg-background px-2 text-sm text-foreground"
+              :disabled="salvando"
+              role="combobox"
+              :aria-expanded="listaAberta"
+              data-campo="busca-produto"
+              @keydown="teclaProduto"
+              @blur="listaAberta = false"
+              @focus="listaAberta = !!buscaProduto.trim() && sugestoes.length > 0"
+            />
+            <Loader2 v-if="buscandoProduto" class="absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin" />
+            <ul
+              v-if="listaAberta"
+              class="absolute left-0 right-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-md border bg-background py-1 text-xs text-foreground shadow-lg"
+              role="listbox"
+              data-lista-produtos
+              @mousedown.prevent
+            >
+              <li v-if="!sugestoes.length" class="px-2 py-1 text-muted-foreground">Nenhum produto Simples com esse texto.</li>
+              <li
+                v-for="(p, i) in sugestoes"
+                :key="p.codigo"
+                role="option"
+                :aria-selected="i === sugestaoAtiva"
+                class="flex cursor-pointer items-center justify-between gap-3 px-2 py-1"
+                :class="i === sugestaoAtiva ? '' : 'hover:bg-muted/50'"
+                :style="i === sugestaoAtiva ? { backgroundColor: 'hsl(var(--tema-cabecalho))', color: 'hsl(var(--tema-cabecalho-texto))' } : undefined"
+                :data-sugestao="p.codigo"
+                @mousedown.prevent="escolherProduto(p)"
+                @mouseenter="sugestaoAtiva = i"
+              >
+                <span class="min-w-0 truncate">{{ p.descricao }}</span>
+                <span class="shrink-0 text-muted-foreground">{{ p.codigo }}</span>
+              </li>
+            </ul>
+          </div>
+          <p v-if="erroProduto" class="mt-1 text-destructive" data-erro-produto>{{ erroProduto }}</p>
+          <p class="mt-1">Só produtos de composição Simples do Estoque › Produtos; pode escolher vários.</p>
+          <p v-if="textoAntigo" class="mt-0.5" data-texto-antigo>Escrito antes: {{ textoAntigo }}</p>
+        </div>
+
+        <label class="block text-xs text-muted-foreground">
+          Live (link do MEGA)
+          <input
+            v-model="form.link_mega"
+            type="text"
+            autocomplete="off"
+            class="mt-1 h-8 w-full rounded border bg-background px-2 text-sm text-foreground disabled:bg-muted"
+            :disabled="travado('link_mega') || salvando"
+            placeholder="Vem sozinho do gravador; enquanto não veio, dá para colar"
+            data-campo="link_mega"
+          />
+        </label>
+        <p v-if="travado('link_mega')" class="-mt-2 text-xs text-muted-foreground" data-veio="link_mega">veio do gravador</p>
+        <p v-else-if="erroLinkMegaForm" class="-mt-2 text-xs text-destructive" data-erro-campo="link_mega">{{ erroLinkMegaForm }}</p>
+
+        <fieldset class="space-y-2 border-t pt-2" data-grupo="numeros">
+          <legend class="pr-2 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Números da live</legend>
+          <div class="grid grid-cols-2 gap-2">
+            <label v-for="k in HORARIOS" :key="k" class="block text-xs text-muted-foreground">
+              {{ k === 'inicio_em' ? 'Início' : 'Fim' }}
+              <input
+                v-model="form[k]"
+                type="datetime-local"
+                class="mt-1 h-8 w-full rounded border bg-background px-2 text-sm text-foreground disabled:bg-muted"
+                :disabled="travado(k) || salvando"
+                :data-campo="k"
+              />
+              <span v-if="travado(k)" class="mt-0.5 block" :data-veio="k">veio da plataforma</span>
+            </label>
+            <label v-for="k in NUMEROS" :key="k" class="block text-xs text-muted-foreground">
+              {{ ROTULO_NUMERO[k] }}
+              <input
+                v-model="form[k]"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                class="mt-1 h-8 w-full rounded border bg-background px-2 text-sm text-foreground disabled:bg-muted"
+                :disabled="travado(k) || salvando"
+                :data-campo="k"
+              />
+              <span v-if="travado(k)" class="mt-0.5 block" :data-veio="k">veio da plataforma</span>
+              <span v-else-if="erroNumero(k)" class="mt-0.5 block text-destructive" :data-erro-campo="k">{{ erroNumero(k) }}</span>
+            </label>
+            <label class="block text-xs text-muted-foreground">
+              Tempo (min)
+              <input
+                :value="tempoJanela == null ? '' : tempoJanela.toLocaleString('pt-BR')"
+                type="text"
+                readonly
+                tabindex="-1"
+                class="mt-1 h-8 w-full rounded border bg-muted px-2 text-sm text-foreground"
+                data-campo="tempo"
+              />
+            </label>
+          </div>
+          <p v-if="fimAntes" class="text-xs text-destructive" data-erro-campo="fim_em">{{ ERROS_LIVES.fim_antes_do_inicio }}</p>
+        </fieldset>
+
+        <label class="block text-xs text-muted-foreground">
+          Observação
+          <textarea id="live-obs" v-model="form.observacao" rows="2" :disabled="salvando" class="mt-1 w-full resize-y rounded border bg-background px-2 py-1 text-sm text-foreground" placeholder="Ex.: começa às 20h, cupom LIVE10" data-campo="observacao" />
+        </label>
+
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" class="btn btn-sm h-7 py-0" :disabled="salvando" data-acao="cancelar" @click="fechar">Cancelar</button>
+          <button type="button" class="btn btn-sm btn-primary h-7 py-0" :disabled="salvando || !plataformaForm" data-acao="salvar" @click="salvar">
+            <Loader2 v-if="salvando" class="mr-1 h-3.5 w-3.5 animate-spin" />
             {{ editando ? 'Salvar' : 'Cadastrar' }}
-          </Button>
+          </button>
         </div>
       </section>
     </div>

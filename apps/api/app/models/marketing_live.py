@@ -13,6 +13,20 @@ produtos fixados) e, depois, o que sair da transcrição.
 
 Ciclo: aguardando → gravando → gravada | erro. Só o robô muda o status; a tela
 só cria, edita os campos de cadastro e apaga o que ainda não começou.
+
+M-997 (Prévia 177, 17/12/2026; migração 0682):
+- `link_mega`: o vídeo da live no MEGA. O gravador do Mac mini manda sozinho (também
+  depois de "gravada"); a tela só grava enquanto o gravador não mandou.
+- `metricas_manual`: o que a pessoa preencheu à mão na janela (espectadores_media,
+  total_espectadores, seguidores_ganhos, inicio_em, fim_em, duracao_s e link_mega). O
+  número vai também para `metricas`, na mesma chave; quando o robô manda `metricas`, a
+  chave que ele manda com valor vence e a que ele não manda (ou manda vazia) fica a
+  manual. É por ela que se sabe o que "veio da plataforma" (o valor de hoje é outro que o
+  manual) e o que a pessoa ainda pode mudar.
+- `produtos_codigos`: os produtos Simples do Estoque escolhidos, pelo código SEM a tag
+  (["dg082", "dg017"]); `produtos_descricoes` guarda a Descrição de cada um no dia em que
+  foi escolhido ({"dg082": "…"}), para mostrar mesmo se o produto mudar ou for excluído.
+  O texto antigo `produtos` fica guardado (as lives de antes mostram ele).
 """
 
 from datetime import datetime
@@ -64,6 +78,11 @@ class MarketingLive(Base, TimestampMixin):
     tamanho_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     metricas: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     erro: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-997: o vídeo no MEGA, o que foi preenchido à mão e os produtos do Estoque.
+    link_mega: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metricas_manual: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    produtos_codigos: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    produtos_descricoes: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # Último sinal do robô sobre esta live (a tela mostra "parado há X min").
     robo_visto_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[UUID | None] = mapped_column(

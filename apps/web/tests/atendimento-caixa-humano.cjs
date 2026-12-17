@@ -555,24 +555,30 @@ async function lista() {
   assert.doesNotMatch(html, /data-abrir-lojas/)
   // Vazia porque NENHUMA loja está no Automático: diz isso e aponta Cadastros › Atendimento › Contas (M-731).
   const semAuto = { ...resumoAuto, humano: 0, canais: canaisAuto.map((c) => ({ ...c, modo: 'observar' })) }
-  html = await renderizarLista({ itens: [], resumo: semAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando' }) })
+  html = await renderizarLista({ itens: [], resumo: semAuto, caixa: 'humano', linkContas: true, filtros: filtros({ filtro: 'aguardando' }) })
   assert.match(html, /Nenhuma conta está no Automático — a Caixa Humano só mostra as contas no Automático\./)
   assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Cadastros › Atendimento › Contas<\/button>/)
   // … e manda a página abrir (o mesmo `abrirAba` da conversa; M-731: leva a Cadastros › Atendimento › Contas).
   assert.match(listaSfc.descriptor.template.content, /data-abrir-lojas @click="emit\('abrirAba', 'lojas'\)"/)
+  // Prévia 176 (M-994, 17/12/2026): sem a caixinha Cadastros › Atendimento › Contas (a página passa linkContas pelo
+  // useCan('cadastro_atendimento', 'view')), o motivo fica e o link some.
+  html = await renderizarLista({ itens: [], resumo: semAuto, caixa: 'humano', linkContas: false, filtros: filtros({ filtro: 'aguardando' }) })
+  assert.match(html, /Nenhuma conta está no Automático — a Caixa Humano só mostra as contas no Automático\./)
+  assert.doesNotMatch(html, /data-abrir-lojas|ver em Cadastros › Atendimento › Contas/)
+  assert.match(listaSfc.descriptor.template.content, /<div v-if="emHumano && foraDosModos && linkContas" class="mt-2">/)
   // Nem com um filtro do menu o motivo some (o "tirar o filtro" fica junto).
-  html = await renderizarLista({ itens: [], resumo: semAuto, caixa: 'humano', filtros: filtros({ filtro: 'vencidas' }) })
+  html = await renderizarLista({ itens: [], resumo: semAuto, caixa: 'humano', linkContas: true, filtros: filtros({ filtro: 'vencidas' }) })
   assert.match(html, /Nenhuma conta está no Automático/)
   assert.match(html, />ver em Cadastros › Atendimento › Contas</)
   assert.match(html, />tirar o filtro</)
   // A loja escolhida na barra fora do Automático: diz que é ela.
-  html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'ml', integration_id: 'i-ml' }) })
+  html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', linkContas: true, filtros: filtros({ filtro: 'aguardando', plataforma: 'ml', integration_id: 'i-ml' }) })
   assert.match(html, /Esta conta não está no Automático — a Caixa Humano só mostra as contas no Automático\./)
   assert.match(html, />ver em Cadastros › Atendimento › Contas</)
   // A PLATAFORMA escolhida (no topo) sem loja no Automático: diz que é ela —
   // não "Nada esperando uma pessoa" (o revisor, 14/10/2026: ML, TikTok,
   // Magalu e Amazon em Observar).
-  html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', filtros: filtros({ filtro: 'aguardando', plataforma: 'ml', plataforma_topo: 'ml' }) })
+  html = await renderizarLista({ itens: [], resumo: resumoAuto, caixa: 'humano', linkContas: true, filtros: filtros({ filtro: 'aguardando', plataforma: 'ml', plataforma_topo: 'ml' }) })
   assert.match(html, /Nenhuma conta do ML está no Automático — a Caixa Humano só mostra as contas no Automático\./)
   assert.doesNotMatch(html, /Nada esperando uma pessoa/)
   assert.match(html, /<button[^>]*data-abrir-lojas[^>]*>ver em Cadastros › Atendimento › Contas<\/button>/)

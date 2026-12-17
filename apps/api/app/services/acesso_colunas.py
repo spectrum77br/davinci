@@ -100,7 +100,9 @@ _CONTAS = Tabela(
         Coluna("departments", "Centro de custo"),
         Coluna("has_pricing", "Vendas"),
         Coluna("has_integration", "Integração"),
-        Coluna("bling_store_id", "Bling ID", campos=("bling_store_id",)),
+        # M-996 (17/12/2026): a coluna Bling ID saiu da tela e daqui. O dado fica no banco e no GET
+        # de Contas para todos (os robôs e o escopo usam); "bling_store_id" guardado num grupo ou em
+        # users.colunas_grupo é descartado por _uma, sem travar o grupo (routers/acesso_grupos).
         Coluna("upseseller", "Upseller"),
         # M-676: as Exceções ficam na janela da Restrição (saiu a coluna Exceções).
         Coluna("uf_restrictions", "Restrição"),

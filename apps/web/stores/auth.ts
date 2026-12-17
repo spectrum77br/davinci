@@ -58,6 +58,9 @@ export type AuthUser = {
   // M-975 (16/12/2026): vê a LISTA dos celulares (quem abre ou a caixinha `celulares` Ver do grupo). O menu e a
   // página leem esta; os botões Abrir, Cadastrar, Editar e Encerrar, a `celulares`. Vem sempre, true ou false.
   celulares_ver?: boolean
+  // Prévia 176 (17/12/2026): responde por algum bem do Imobilizado (de qualquer status). A aba Cadastros › Imobilizado
+  // é de quem tem a caixinha `imobilizado` ou esta chave (middleware/imobilizado.ts). Vem sempre, true ou false.
+  imobilizado_responsavel?: boolean
   // DaVinci ERP (18/11/2026): true só para quem o portão do /erp deixa entrar
   // (ERP_USUARIOS, ou a lista do App Uranyx enquanto vazia: thorfinn e heisenberg).
   erp?: boolean

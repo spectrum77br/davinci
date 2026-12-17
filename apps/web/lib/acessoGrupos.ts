@@ -155,7 +155,8 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
     { nome: 'Cadastros', dentro: [
       adm('Banco'), adm('Threema'),
       { nome: 'Cadastros', dentro: [
-        { nome: 'Atendimento', inclui: 'Contas', abreCom: { nota: 'abre com o Atendimento' } }, { nome: 'Financeiro', soAdmin: true, inclui: 'Cliente, Cliente modelo, Fornecedor, Fornecedor modelo' },
+        // Prévia 176 (17/12/2026): caixinha própria, só Ver (Editar e Excluir com "—": na tela, só o administrador grava).
+        { nome: 'Atendimento', chave: 'cadastro_atendimento', soVer: true, inclui: 'Contas' }, { nome: 'Financeiro', soAdmin: true, inclui: 'Cliente, Cliente modelo, Fornecedor, Fornecedor modelo' },
         { nome: 'Conciliação', chave: 'cadastro_produtos', inclui: 'Centro de custo' },
         { nome: 'Estoque', chave: 'cadastro_produtos', inclui: 'Categoria, Composição, Condições, Cor, Modelo, Tag de envio' },
         { nome: 'Pedidos', chave: 'cadastro_produtos', inclui: 'Serviços, Situação, Transições' },
@@ -171,7 +172,8 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
       { nome: 'Usuários', soAdmin: true, dentro: [adm('Grupos'), adm('Tarefas'), adm('Usuários'), { nome: 'Histórico', chave: 'usuarios_historico', soVer: true, aParte: true }] },
     ] },
     { nome: 'Faturador', dentro: [
-      { nome: 'Faturador', chave: 'nf_faturador', inclui: 'Faturador, Etiqueta, Impressão', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
+      // Prévia 176 (17/12/2026): o Estoque › Movimentação não abre mais o Faturador (nem o Upload NF): só a caixinha.
+      { nome: 'Faturador', chave: 'nf_faturador', inclui: 'Faturador, Etiqueta, Impressão' },
       ...com('nf_faturamento', 'Faturamento NF'),
     ] },
   ]],

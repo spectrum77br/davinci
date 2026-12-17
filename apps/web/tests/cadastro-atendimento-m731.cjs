@@ -62,7 +62,8 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     assert.deepEqual(grupos, ['Conciliação', 'Estoque', 'Financeiro', 'Marketing', 'Pedidos', 'Venda', 'Atendimento'], 'no fim, depois de Venda (o texto do pedido; M-726: Financeiro na A–Z; M-755: o grupo Contas subiu para a aba Contas)')
     const atend = nav.TABS_CADASTROS_GRUPO.at(-1)
     assert.deepEqual(atend.abas.map((t) => [t.label, t.to, t.soComChave, !!t.adminOnly, t.resource]), [
-      ['Contas', '/cadastros/atendimento-contas', 'atendimento', false, undefined],
+      // Prévia 176 (M-994, 17/12/2026, dono: "Caixinha própria"): a Contas pede também `cadastro_atendimento`.
+      ['Contas', '/cadastros/atendimento-contas', 'atendimento', false, 'cadastro_atendimento'],
       ['Zap', '/cadastros/atendimento-zap', 'atendimento', true, undefined],
       // M-755 (11/12/2026): a tela /email-padroes (era a aba E-mails da primeira fileira) foi a 3ª.
       // M-857 (13/12/2026): saiu; o que ela fazia está na janela do e-mail da Marcas x sites.
@@ -74,20 +75,28 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     const ve = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).find((g) => g.label === 'Atendimento')
     const abas = (u) => nav.allowedTabs(ve(u)?.abas || [], u).map((t) => t.label)
     const ADMIN = { role: 'admin', status: 'active', atendimento: true }
-    const COMUM = { role: 'user', status: 'active', atendimento: true, permissions: {} }
+    // Prévia 176 (M-994): quem não é admin vê a Contas só com a caixinha Cadastros › Atendimento › Contas (Ver).
+    const CAIXINHA = { cadastro_atendimento: { view: true } }
+    const COMUM = { role: 'user', status: 'active', atendimento: true, permissions: CAIXINHA }
+    const SEM_CAIXINHA = { ...COMUM, permissions: {} }
     assert.deepEqual(abas(ADMIN), ['Contas', 'Zap'], 'M-857: sem E-mails')
     assert.equal(ve(ADMIN).to, '/cadastros/atendimento-contas')
     assert.deepEqual(abas(COMUM), ['Contas'], 'quem não é admin: só Contas')
     // M-857: `email_padroes` não abre mais aba no Atendimento (a E-mails saiu).
-    assert.deepEqual(abas({ ...COMUM, permissions: { email_padroes: { view: true } } }), ['Contas'])
+    assert.deepEqual(abas({ ...COMUM, permissions: { ...CAIXINHA, email_padroes: { view: true } } }), ['Contas'])
+    // Com o Atendimento e sem a caixinha: sem o grupo (nem com Editar sem Ver).
+    assert.equal(ve(SEM_CAIXINHA), undefined, 'Prévia 176: sem a caixinha, sem o grupo')
+    assert.equal(ve({ ...COMUM, permissions: { cadastro_atendimento: { view: false, edit: true } } }), undefined)
     assert.equal(ve({ ...COMUM, atendimento: false, permissions: { email_padroes: { view: true } } }), undefined, 'M-857: só com email_padroes, sem o grupo')
     assert.equal(ve({ ...COMUM, atendimento: false }), undefined, 'sem o Atendimento (o operador de estoque), sem o grupo')
     // A chave vale até para admin (o /me manda `atendimento`); sem ela, o admin via só E-mails (M-755);
     // M-857: sem a E-mails, o admin sem a chave não vê o grupo.
     assert.equal(ve({ role: 'admin', status: 'active' }), undefined)
-    // Quem só vê o Atendimento passa a ver Cadastros (só com este grupo); o clique leva às Contas.
+    // Quem só vê o Atendimento e tem a caixinha passa a ver Cadastros (só com este grupo); o clique leva às Contas.
     const cad = nav.allowedTabs(nav.TABS_CADASTROS, COMUM).find((t) => t.label === 'Cadastros')
     assert.equal(cad.to, '/cadastros/atendimento-contas')
+    // Prévia 176: sem a caixinha, não vê Cadastros por causa do Atendimento.
+    assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, SEM_CAIXINHA).find((t) => t.label === 'Cadastros'), undefined)
     // Quem já via outras abas continua entrando na de entrada (Centro de custo).
     assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS_GRUPO, ADMIN), '/cadastros/centro-custo')
     // O grupo fica marcado nas duas abas dele.
@@ -193,7 +202,20 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     const setupSrc = descriptor.scriptSetup.content
     const tpl = descriptor.template.content
     const tplSem = semComentarios(tpl)
-    assert.match(setupSrc, /definePageMeta\(\{\s*path: '\/cadastros\/atendimento-contas',\s*middleware: \['atendimento'\],\s*\}\)/, 'a permissão de quem via "Contas e modo"')
+    // Prévia 176 (M-994): a permissão de quem via "Contas e modo" E a caixinha própria (o administrador passa nela).
+    assert.match(setupSrc, /definePageMeta\(\{\s*path: '\/cadastros\/atendimento-contas',\s*middleware: \['atendimento', 'permission'\],\s*permission: \{ resource: 'cadastro_atendimento', action: 'view' \},\s*\}\)/, 'a permissão de quem via "Contas e modo" e a caixinha')
+    // Os dois middlewares de verdade, na ordem da página: sem o Atendimento ou sem a caixinha, 403.
+    {
+      const meta = { permission: { resource: 'cadastro_atendimento', action: 'view' } }
+      const rodar = (arq, u) => new Function('defineNuxtRouteMiddleware', 'useAuthStore', 'navigateTo', 'exports', transpile(ler(arq)).replace('exports.default =', 'return'))(
+        (f) => f, () => ({ user: u }), (p) => p, {})({ meta })
+      const entra = (u) => rodar('middleware/atendimento.ts', u) ?? rodar('middleware/permission.ts', u)
+      const caixa = { cadastro_atendimento: { view: true } }
+      assert.equal(entra({ role: 'user', atendimento: true, permissions: caixa }), undefined, 'com o Atendimento e a caixinha: entra')
+      assert.equal(entra({ role: 'user', atendimento: true, permissions: {} }), '/403', 'sem a caixinha: 403')
+      assert.equal(entra({ role: 'user', atendimento: false, permissions: caixa }), '/403', 'sem o Atendimento: 403')
+      assert.equal(entra({ role: 'admin', atendimento: true, permissions: {} }), undefined, 'o administrador passa na caixinha')
+    }
     // O MODO saiu da tela (nem coluna, nem escolha); nada de mudar o modo.
     const codigo = setupSrc.replace(/^\s*\/\/.*$/gm, '') + tplSem
     assert.doesNotMatch(codigo, /\bmodo:|MODOS|mudarModo|opcoesModo|>Modo<|'Modo'/, 'sem o Modo')
@@ -437,7 +459,10 @@ const haHoras = (h) => new Date(AGORA - h * HORA).toISOString()
     assert.match(pagina, /const CONTAS_DO_ATENDIMENTO = '\/cadastros\/atendimento-contas'/)
     assert.match(pagina, /if \(abaQuery === 'lojas'\) void navigateTo\(\{ path: CONTAS_DO_ATENDIMENTO \}, \{ replace: true \}\)/, '?tab=lojas leva para Cadastros')
     assert.match(pagina, /function abrirAba\(a: string\) \{\n\s+if \(a === 'lojas'\) return void navigateTo\(CONTAS_DO_ATENDIMENTO\)/, 'os links que abriam a aba também')
-    assert.match(pagina, /<AtendimentoLeituraParada\s+v-if="naCaixa"\s+:itens="semLer"\s+:agora="agora"\s+@abrir-lojas="abrirAba\('lojas'\)"/)
+    // Prévia 176 (M-994): os dois links ("ver em Cadastros › Atendimento › Contas") só para quem tem a caixinha.
+    assert.match(pagina, /const podeVerContas = useCan\('cadastro_atendimento', 'view'\)/)
+    assert.match(pagina, /<AtendimentoLeituraParada\s+v-if="naCaixa"\s+:itens="semLer"\s+:agora="agora"\s+:link="podeVerContas"\s+@abrir-lojas="abrirAba\('lojas'\)"/)
+    assert.match(pagina, /:caixa="emHumano \? 'humano' : ''"\s+:link-contas="podeVerContas"/)
     const faixa = ler('components/AtendimentoLeituraParada.vue')
     assert.match(faixa, /data-leitura-parada-link\n\s+@click="emit\('abrir-lojas'\)"\n\s+>ver em Cadastros › Atendimento › Contas<\/button>/)
     // O componente da aba de antes fica no código (como o Manual e as Automáticas da M-729).

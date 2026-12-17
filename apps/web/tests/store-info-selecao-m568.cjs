@@ -254,18 +254,18 @@ async function montar({ admin = true } = {}) {
     assert.equal(t.texto(ths[1]), 'Plataforma')
     // M-676: a coluna Exceções saiu (as regras ficam na janela da Restrição); a última é a Restrição.
     assert.equal(t.texto(ths.at(-1)), 'Restrição', 'a última é a Restrição (saiu a dos botões)')
-    assert.equal(ths.length, 26, '25 colunas + a da caixinha')
+    assert.equal(ths.length, 25, '24 colunas + a da caixinha (M-996: sem o Bling ID)')
     // A caixinha só nas contas: a linha de grupo não tem (e ocupa a tabela toda).
     const grupos = t.$$('tbody tr.bg-muted\\/60')
     assert.equal(grupos.length, 3)
     for (const g of grupos) {
       assert.equal(g.querySelector('input'), null, 'grupo sem caixinha')
-      assert.equal(g.querySelector('td').getAttribute('colspan'), '26')
+      assert.equal(g.querySelector('td').getAttribute('colspan'), '25')
     }
     assert.deepEqual(t.linhas(), ['am-a', 'am-b', 'ml-a', 'ml-b', 'ml-c', 'sh-a', 'sh-b'])
     for (const id of t.linhas()) {
       const tr = t.$(`#store-row-${id}`)
-      assert.equal(tr.querySelectorAll('td').length, 26, 'uma célula por coluna + a da caixinha')
+      assert.equal(tr.querySelectorAll('td').length, 25, 'uma célula por coluna + a da caixinha')
       assert.equal(tr.querySelector('td').getAttribute('data-coluna'), 'selecao', 'a caixinha é a 1ª')
       assert.equal(tr.querySelectorAll('[data-icone="Archive"], [data-icone="ArchiveRestore"], [data-icone="Trash2"]').length, 0, 'sem botões na linha')
     }
@@ -341,7 +341,7 @@ async function montar({ admin = true } = {}) {
       assert.equal(nova.querySelector('td').getAttribute('data-coluna'), 'selecao', 'a linha nova sem caixinha')
       assert.equal(nova.querySelector('td').children.length, 0)
       assert.equal(nova.querySelectorAll('td').length, 5)
-      assert.equal(nova.querySelector('[data-nova-conta-larga]').getAttribute('colspan'), '22', 'a larga ocupa o resto (26 − 4; M-676)')
+      assert.equal(nova.querySelector('[data-nova-conta-larga]').getAttribute('colspan'), '21', 'a larga ocupa o resto (25 − 4; M-996)')
       const sel = nova.querySelector('select')
       sel.value = plataforma
       sel.dispatchEvent(new window.Event('change'))

@@ -318,3 +318,91 @@ async def test_desativar_sem_transferir_quando_pedido(client, make_user, auth_as
     assert r.status_code == 200
     r = await client.delete(f"/api/users/{ana.id}")
     assert (r.status_code, r.json()["detail"]["code"]) == (409, "tem_dados")
+
+
+# Prévia 176 (M-995, 17/12/2026, dono: "Caixinha ou responsável"): o /me diz se a pessoa responde
+# por algum bem (`imobilizado_responsavel`), de qualquer status; a aba Cadastros › Imobilizado é de
+# quem tem a caixinha ou esta chave. Vem SEMPRE, true ou false.
+async def test_me_diz_se_a_pessoa_responde_por_algum_bem(client, make_user, auth_as):
+    patrimonio, ana, bia = await _pessoas(make_user)
+
+    auth_as(ana)
+    me = (await client.get("/api/auth/me")).json()
+    assert me["imobilizado_responsavel"] is False, "sem bem: false (e a chave vem)"
+
+    auth_as(patrimonio)
+    item = (await client.post("/api/imobilizado", json=_novo(ana))).json()
+    me = (await client.get("/api/auth/me")).json()
+    assert me["imobilizado_responsavel"] is False, "quem cadastra não vira responsável"
+
+    auth_as(ana)
+    assert (await client.get("/api/auth/me")).json()["imobilizado_responsavel"] is True
+    auth_as(bia)
+    assert (await client.get("/api/auth/me")).json()["imobilizado_responsavel"] is False
+
+    # A baixa mantém o responsável: a tela mostra os baixados a ele, então a chave continua true.
+    auth_as(patrimonio)
+    r = await client.post(
+        f"/api/imobilizado/{item['id']}/baixa",
+        json={"baixa_data": "2026-10-05", "baixa_motivo": "Equipamento danificado sem conserto"},
+    )
+    assert r.status_code == 200, r.text
+    auth_as(ana)
+    assert (await client.get("/api/auth/me")).json()["imobilizado_responsavel"] is True
+    # E o responsável continua vendo só o dele, baixado.
+    baixados = (await client.get("/api/imobilizado?status=todos")).json()
+    assert [i["numero"] for i in baixados["itens"]] == ["IMB-000124"]
+
+
+@pytest.mark.parametrize("onde", ["antes_do_banco", "no_banco"])
+async def test_me_sem_a_consulta_do_imobilizado_nao_tranca_o_login(
+    client, make_user, auth_as, monkeypatch, onde
+):
+    """Falha na consulta nunca tranca o /me: a chave vem false. "no_banco": o Postgres recusa a
+    consulta (tabela que não existe) dentro do savepoint, e o resto do /me segue."""
+    import sys
+    from types import SimpleNamespace
+
+    from sqlalchemy import Column, MetaData, Table
+
+    from app.routers import auth as rota_auth
+
+    ana = await make_user(email="ana@davinci-test.com")
+    auth_as(ana)
+    avisos: list[tuple[str, str]] = []
+    aviso_de_antes = rota_auth.logger.warning
+
+    def gravar(evento, *a, **k):
+        if evento == "imobilizado_me_falhou":
+            avisos.append((evento, getattr(sys.exc_info()[0], "__name__", "")))
+        return aviso_de_antes(evento, *a, **k)
+
+    monkeypatch.setattr(rota_auth.logger, "warning", gravar)
+
+    if onde == "antes_do_banco":
+
+        class Quebrado:
+            def __getattr__(self, nome):
+                raise RuntimeError("imobilizado fora do ar")
+
+        monkeypatch.setattr(rota_auth, "Imobilizado", Quebrado())
+    else:
+        fantasma = Table(
+            "imobilizado_que_nao_existe_p176",
+            MetaData(),
+            Column("id", User.__table__.c.id.type),
+            Column("responsavel_id", User.__table__.c.id.type),
+        )
+        monkeypatch.setattr(
+            rota_auth,
+            "Imobilizado",
+            SimpleNamespace(id=fantasma.c.id, responsavel_id=fantasma.c.responsavel_id),
+        )
+    r = await client.get("/api/auth/me")
+    assert r.status_code == 200, r.text
+    assert r.json()["imobilizado_responsavel"] is False
+    # O aviso saiu uma vez; no_banco, o erro veio do Postgres (a tabela não existe), dentro do
+    # savepoint.
+    assert len(avisos) == 1, avisos
+    if onde == "no_banco":
+        assert avisos[0][1] == "ProgrammingError", avisos

@@ -74,8 +74,9 @@ async function navegar(u, caminho, host, daPagina) {
 }
 // O que a página /nf-cadastros pede (definePageMeta), lido do arquivo dela.
 const fonteFaturador = ler('../pages/nf-cadastros.vue')
-assert.match(fonteFaturador, /definePageMeta\(\{\s*middleware: \['permission'\],\s*permissionAny: \[\s*\{ resource: 'nf_faturador', action: 'view' \},\s*\{ resource: 'controle_estoque', action: 'view' \},\s*\],\s*\}\)/)
-const PAGINA_FATURADOR = { rel: PERMISSAO, meta: { permissionAny: [{ resource: 'nf_faturador', action: 'view' }, { resource: 'controle_estoque', action: 'view' }] } }
+// Prévia 176 (M-993, 17/12/2026): só a caixinha Faturador abre a página (o Estoque › Movimentação não abre mais).
+assert.match(fonteFaturador, /definePageMeta\(\{\s*middleware: \['permission'\],\s*permission: \{ resource: 'nf_faturador', action: 'view' \},\s*\}\)/)
+const PAGINA_FATURADOR = { rel: PERMISSAO, meta: { permission: { resource: 'nf_faturador', action: 'view' } } }
 const PAGINA_ESTOQUE = { rel: ERP }
 assert.match(ler('../pages/erp-produtos.vue'), /definePageMeta\(\{ middleware: \['erp'\] \}\)/)
 
@@ -239,10 +240,26 @@ function menu(user, host) {
     assert.equal(await navegar(u, '/erp-produtos', APP, PAGINA_ESTOQUE), undefined)
     assert.equal(moldura('/erp-produtos', u, APP).atual.value, '/erp-produtos')
   }
-  // Quem não é operador e tem o Controle de Estoque continua com o Faturador (a aba Upload NF) no app, como estava.
-  assert.equal(menu(THATCHER, APP).item('/nf-cadastros')?.label, 'Faturador')
-  assert.equal(await navegar(THATCHER, '/nf-cadastros', APP, PAGINA_FATURADOR), undefined)
-  assert.deepEqual(nav.TABS_NF[0], { to: '/nf-cadastros', label: 'Faturador', resource: 'nf_faturador', tambemCom: ['controle_estoque'] })
+  // Prévia 176 (M-993, 17/12/2026, dono: "Não tem acesso ao faturador, porém aparece o faturador no usuário"): quem
+  // tem o Controle de Estoque e não tem a caixinha Faturador perde o Faturador (e o Upload NF) também no app.
+  assert.equal(menu(THATCHER, APP).item('/nf-cadastros'), undefined)
+  assert.equal(await navegar(THATCHER, '/nf-cadastros', APP, PAGINA_FATURADOR), '/403')
+  assert.deepEqual(nav.TABS_NF[0], { to: '/nf-cadastros', label: 'Faturador', resource: 'nf_faturador' })
+  // O grupo Vendas no ar (17/12/2026: israel, londres, marrocos, teste; tem o Controle de Estoque, não o Faturador):
+  // sem o item Faturador e /nf-cadastros vai para o 403.
+  {
+    const ve = { view: true, edit: true }, so = { view: true }
+    const VENDAS = P({
+      name: 'israel', stock_tags: ['ci', 'pi'], atendimento: true, erp: false, erp_movimentacao: true, erp_produtos: true, erp_pedidos: true, erp_pedidos_estoque: true,
+      permissions: {
+        anuncios: ve, atendimento_caixa: so, atendimento_metricas: so, atendimento_zap: ve, chamados: ve, controle_estoque: ve, devolucoes: so,
+        erp_pedidos: ve, estoque_produtos: ve, faturamento: so, logistica: so, lojas_info: so, marketing: so, marketing_lives: ve, produtos: ve,
+        reembolso: ve, tabela_precos: so, tabela_precos_contas: so, tabela_precos_produtos: ve, tabela_precos_tarefas: so,
+      },
+    })
+    assert.equal(menu(VENDAS, APP).item('/nf-cadastros'), undefined, 'grupo Vendas no app: sem o Faturador')
+    assert.equal(await navegar(VENDAS, '/nf-cadastros', APP, PAGINA_FATURADOR), '/403', 'grupo Vendas no app: /nf-cadastros vai para o 403')
+  }
   // O administrador: o grupo Faturador (com o Faturamento NF), o Estoque e o Pedidos do ERP completo, o Controle.
   const adm = menu(ADMIN, APP)
   assert.equal(adm.item('/nf-cadastros')?.label, 'Faturador')

@@ -382,3 +382,32 @@ async def test_saldo_do_numero_puro():
 
     assert svc.saldo_do_numero(desligado, KIT, [_Reg(4), _Reg(9, "I"), _Reg(1)]) == (True, 4, 5)
     assert svc.saldo_do_numero(desligado, KIT, [_Reg(9, "I")]) == (False, 0, 0)
+
+
+async def test_a_busca_poe_o_codigo_digitado_primeiro(client, db, harry, monkeypatch):
+    """17/12/2026 (Eduardo: o "bp003" sozinho não aparecia no Incluir): os 9 kits que levam o
+    produto vêm antes dele no A–Z do nome e ele caía fora dos 8. O código igual ao digitado vem
+    primeiro, depois os que começam por ele, depois o resto A–Z."""
+    await _montar(db, monkeypatch, harry)
+    saldos = dict(SALDOS)
+    sozinho, prefixo = "zz777.pi", "zz7770.pi"
+    db.add(Product(user_id=harry.id, sku=sozinho, name="Mochila - Bege", stock=5, situacao="A"))
+    db.add(Product(user_id=harry.id, sku=prefixo, name="Zebra Teste", stock=5, situacao="A"))
+    saldos[sozinho] = saldos[prefixo] = 5
+    for i in range(9):
+        sku = f"aa10{i}.pi+zz777.pi"
+        db.add(Product(user_id=harry.id, sku=sku, name=f"Kit Malas {i}", stock=5, situacao="A"))
+        saldos[sku] = 5
+    await db.commit()
+    _estoque(monkeypatch, _leitura(saldos))
+
+    d = (
+        await client.get(f"{URL}/produtos-com-estoque", params={"q": "ZZ777", "incluir": "1"})
+    ).json()
+    assert d["total"] == 11
+    assert len(d["itens"]) == svc.BUSCA_MAXIMO
+    assert [x["sku"] for x in d["itens"][:3]] == ["zz777", "zz7770", "aa100+zz777"]
+    assert d["itens"][0] == {"sku": "zz777", "nome": "Mochila - Bege", "disponivel": 5}
+    # O resto continua A–Z pelo nome.
+    nomes = [x["nome"] for x in d["itens"][2:]]
+    assert nomes == sorted(nomes)

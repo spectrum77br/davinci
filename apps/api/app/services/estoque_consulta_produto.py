@@ -292,6 +292,25 @@ async def _produto_na_cerca(session: AsyncSession, user: User, sku: Any):
     return produto, codigos, tags, centros
 
 
+async def codigo_na_cerca(session: AsyncSession, user: User, sku: Any) -> str:
+    """17/12/2026: o código que a pessoa manda para a Manutenção (o botão da página do produto)
+    está nas tags de estoque e nos centros de custo dela? A mesma conferência da página
+    (`_produto_na_cerca`: lê o ERP e confere o código que ELE devolve, ativo) e o código tem que ser
+    um dos que a página dela lista, escrito igual (sem espaço no meio: "dg019 .pi" o ERP acharia
+    como dg019.pi, mas a cerca de centro leria outra base). Fora: NaoEncontradoError, o mesmo 404
+    da página; o ERP fora: mov.ErpForaError. Devolve o código como o ERP o escreve."""
+    codigo = _codigo(sku)
+    if any(ch.isspace() for ch in codigo):
+        raise NaoEncontradoError
+    produto, codigos, _tags, _centros = await _produto_na_cerca(session, user, codigo)
+    da_pagina = {c["sku"].lower(): c["sku"] for c in codigos}
+    da_pagina.setdefault(produto["sku"].lower(), produto["sku"])
+    canonico = da_pagina.get(codigo.lower())
+    if canonico is None:
+        raise NaoEncontradoError
+    return canonico
+
+
 async def ler(session: AsyncSession, user: User, sku: Any) -> dict[str, Any]:
     produto, codigos, tags, centros = await _produto_na_cerca(session, user, sku)
     d = await _regras(session, user, produto["sku"], produto.get("categoria"))

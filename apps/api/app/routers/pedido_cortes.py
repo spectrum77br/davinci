@@ -55,10 +55,14 @@ async def _cerca(
     para quem não tem o que ver (sem tag de estoque): vazio, nunca o 403 das outras telas."""
     if erp_acesso.liberado(user):
         return None, None
-    from app.routers.estoque import _lojas_da_equipe, _tags_pedidos
+    from app.routers.estoque import _lojas_da_equipe
+    from app.services.pedidos_consulta import tags_dos_pedidos
 
     try:
-        tags = _tags_pedidos(user, None)
+        # 17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): o Corte conta os
+        # PEDIDOS da lista; quem faz a devolução pelos grupos vê a lista sem o corte da tag, então
+        # o Corte também (`tags_dos_pedidos`), para o número bater com o que aparece.
+        tags = tags_dos_pedidos(user)
     except HTTPException:
         return None
     return tags, await _lojas_da_equipe(session, user)

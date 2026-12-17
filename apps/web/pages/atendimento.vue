@@ -140,6 +140,9 @@ const veCaixa = computed(() => veDoGrupo('caixa'))
 // O aviso de "só leitura" some para quem responde (28/10/2026).
 const soLeitura = computed(() => veCaixa.value && !mexe.value && auth.user?.atendimento_responde !== true)
 const podeEditar = useCan('atendimento', 'edit')
+// Prévia 176 (17/12/2026): os links "ver em Cadastros › Atendimento › Contas" (a faixa das lojas sem ler e o vazio da
+// Caixa Humano) só para quem abre aquela tela: a caixinha cadastro_atendimento "ver" (o administrador passa).
+const podeVerContas = useCan('cadastro_atendimento', 'view')
 const ehAdmin = useIsAdmin()
 const canEdit = computed(() => mexe.value && podeEditar.value)
 // Responder e cuidar da CONVERSA (28/10/2026, o Eduardo: "ative resposta pra
@@ -1185,6 +1188,7 @@ watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [
       v-if="naCaixa"
       :itens="semLer"
       :agora="agora"
+      :link="podeVerContas"
       @abrir-lojas="abrirAba('lojas')"
     />
     <!-- A plataforma (08/10/2026: "ver só Mercado Livre, só Shopee"): um botão que abre o menu com a logo e o número de cada uma (14/10/2026: o do Duoke, mensagens não lidas esperando resposta), acima da Caixa; escolher corta a barra de lojas (09/10/2026). Na Caixa Humano, os números dela. -->
@@ -1316,6 +1320,7 @@ watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [
           :agora="agora"
           :meu-id="auth.user?.id || null"
           :caixa="emHumano ? 'humano' : ''"
+          :link-contas="podeVerContas"
           @selecionar="selecionar"
           @carregar-mais="carregarMais"
           @recarregar="carregarLista"

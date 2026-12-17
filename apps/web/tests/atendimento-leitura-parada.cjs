@@ -204,7 +204,10 @@ async function principal() {
   assert.match(faixa, /v-if="naCaixa"/)
   assert.match(pagina, /const naCaixa = computed\(\(\) => aba\.value === 'caixa' \|\| aba\.value === 'humano'\)/)
   assert.match(faixa, /:itens="semLer"/)
-  assert.doesNotMatch(faixa, /:link=/, 'o link sempre (o padrão do componente)')
+  // Prévia 176 (M-994, 17/12/2026): o link só para quem abre Cadastros › Atendimento › Contas (a caixinha
+  // cadastro_atendimento "ver"; o administrador passa). Sem ela, a faixa fica, sem o link.
+  assert.match(faixa, /:link="podeVerContas"/)
+  assert.match(pagina, /const podeVerContas = useCan\('cadastro_atendimento', 'view'\)/)
   assert.match(faixa, /@abrir-lojas="abrirAba\('lojas'\)"/)
   assert.match(pagina, /function abrirAba\(a: string\) \{\n {2}if \(a === 'lojas'\) return void navigateTo\(CONTAS_DO_ATENDIMENTO\)/)
   assert.match(pagina, /const CONTAS_DO_ATENDIMENTO = '\/cadastros\/atendimento-contas'/)

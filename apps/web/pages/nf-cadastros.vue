@@ -23,18 +23,20 @@ import { ChevronDown, Plus, RefreshCw, X, Lock, Eye, EyeOff } from 'lucide-vue-n
 import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import { codigoDaPlataforma, usePlataformas } from '~/composables/usePlataformas'
 
+// Prévia 176 (17/12/2026, dono: "Não tem acesso ao faturador, porém aparece o faturador no usuário"): a tela, inclusive
+// o Upload NF, é só de quem tem a caixinha Faturador (nf_faturador). O Estoque › Movimentação não a abre mais.
 definePageMeta({
   middleware: ['permission'],
-  permissionAny: [
-    { resource: 'nf_faturador', action: 'view' },
-    { resource: 'controle_estoque', action: 'view' },
-  ],
+  permission: { resource: 'nf_faturador', action: 'view' },
 })
 
 const { api } = useApi()
 const portalEstoque = useRequestURL().hostname.toLowerCase().endsWith('gestaoestoque.com')
 const canViewCadastros = useCan('nf_faturador', 'view')
-const canViewUpload = useCan('controle_estoque', 'view')
+// Upload NF (Prévia 176): a caixinha Faturador E o Estoque › Movimentação — o servidor do Upload NF pede o
+// controle_estoque (routers/nf_upload.py). O administrador passa nas duas (useCan).
+const canViewUploadEstoque = useCan('controle_estoque', 'view')
+const canViewUpload = computed(() => canViewCadastros.value && canViewUploadEstoque.value)
 const canEdit = useCan('nf_faturador', 'edit')
 const canDelete = useCan('nf_faturador', 'delete')
 

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 // Cadastros › Imobilizado (06/10/2026): o que a empresa tem, quanto vale e
 // quem responde por cada item. Projeto "Cadastro de Imobilizado" v0.1.
-// Sem middleware de permissão de propósito: quem não tem `imobilizado:view`
-// entra e vê só os itens de que é responsável (a API já filtra).
+// Quem não tem `imobilizado:view` e responde por algum bem entra e vê só os
+// itens de que é responsável (a API já filtra). Prévia 176 (17/12/2026, dono:
+// "Caixinha ou responsável"): quem não tem nenhum dos dois vai para o 403
+// (middleware/imobilizado.ts).
 // edit = cadastrar/editar; delete = dar baixa. Item nunca é excluído.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { isoToday } from '~/lib/date'
@@ -11,6 +13,8 @@ import {
   type ImobilizadoHistorico, type ImobilizadoItem, type ImobilizadoLista, type Pessoa,
 } from '~/lib/imobilizado'
 import { AlertCircle, Archive, Check, Loader2, Pencil, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
+
+definePageMeta({ middleware: 'imobilizado' })
 
 const { api } = useApi()
 const veTudo = useCan('imobilizado', 'view')

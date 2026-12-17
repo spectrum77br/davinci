@@ -232,7 +232,13 @@ async def alterar(
         return {"mudancas": []}
     if "permissoes" in dados or "colunas" in dados:
         # As colunas seguem as telas: a tabela de uma tela que o grupo deixou de abrir sai junto.
-        colunas = _colunas(dados["colunas"] if "colunas" in dados else g.colunas, g.permissoes)
+        # M-996 (17/12/2026): sem "colunas" no pedido, as GUARDADAS só passam pelo limpar (que
+        # descarta a coluna que não existe mais, como a "bling_store_id" de Contas), sem a recusa
+        # de coluna desconhecida: o que ficou guardado de antes não pode travar o grupo.
+        if "colunas" in dados:
+            colunas = _colunas(dados["colunas"], g.permissoes)
+        else:
+            colunas = acesso_colunas.limpar(g.colunas, g.permissoes)
         await svc.regravar_colunas_do_grupo(session, g, g.permissoes, colunas)
         g.colunas = colunas
     if "nome" in dados:

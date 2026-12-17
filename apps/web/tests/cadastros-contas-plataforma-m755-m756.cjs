@@ -373,7 +373,9 @@ const nomes = (h) => [...tabela(h).split('<tbody>')[1].matchAll(/<td [^>]*data-c
     const n = t.chamadas.length
     await t.p.mover(t.p.naOrdem[1], 'subir')
     assert.equal(t.chamadas.length, n, 'mover nem chama o servidor')
-    assert.deepEqual(fileiras(h)[1], ['Contas', '*Plataforma'], 'quem só vê Contas: Contas | Plataforma')
+    // Prévia 176 (M-995, 17/12/2026): sem a caixinha e sem bem, o Imobilizado sai; Contas é a única aba de Cadastros
+    // dela e a 1ª fileira, de uma aba só, não aparece. Fica a das abas de Contas.
+    assert.deepEqual(fileiras(h), [['Contas', '*Plataforma']], 'quem só vê Contas: Contas | Plataforma')
     // A recusa do servidor aparece no aviso da tela.
     const e = await montar({ estado: { ...ESTADO(), recusar: recusa(500, 'erro no servidor') } })
     assert.match(await e.html(), /role="alert"[^>]*>[\s\S]*erro no servidor/)

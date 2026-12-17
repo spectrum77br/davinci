@@ -152,8 +152,8 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
     assert.equal(s.iconeGrupo(' mercadolivre '), 'ml', 'espaço em volta não tira o logo')
     // O contador da barra continua com o número das contas à vista.
     assert.match(limpa(h), /\b11 contas\b/, 'o contador da barra continua contando')
-    // M-676: 26 colunas (a caixinha + 25; saiu a Exceções).
-    const classe = /<tr class="bg-muted\/60"><td colspan="26" class="([^"]*)"/.exec(h)[1]
+    // M-676: saiu a Exceções; M-996: saiu o Bling ID. 25 colunas (a caixinha + 24).
+    const classe = /<tr class="bg-muted\/60"><td colspan="25" class="([^"]*)"/.exec(h)[1]
     // Recuo 12px × 6px, à esquerda, 11px, 700, 0,55px, cinza.
     assert.equal(classe, 'px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border')
 
@@ -212,7 +212,7 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
   {
     assert.equal(texto(h, 'ml-b', 'commercial_team'), '—')
     assert.equal(texto(h, 'ml-a', 'commercial_team'), 'Equipe 1')
-    for (const chave of ['cnpj', 'bling_store_id', 'observation', 'cpf_name', 'server', 'email', 'phone']) assert.equal(texto(h, 'ml-b', chave), '—', chave)
+    for (const chave of ['cnpj', 'observation', 'cpf_name', 'server', 'email', 'phone']) assert.equal(texto(h, 'ml-b', chave), '—', chave)
     assert.equal(texto(h, 'pr-a', 'observation'), 'Balcão')
     assert.deepEqual(s.opcoes.commercial_team.map((o) => o.rotulo), ['Equipe 1', '(em branco)'])
     assert.deepEqual(s.opcoes.cnpj.map((o) => o.rotulo), ['(em branco)'])
@@ -296,7 +296,7 @@ const celulas = (h, id) => h.match(new RegExp(`<tr id="store-row-${id}"[\\s\\S]*
 
   // ─────────────── 5) o "—" é só da tela: o campo abre com o valor gravado; sair sem digitar não grava
   {
-    for (const [id, chave, gravado] of [['ml-b', 'observation', ''], ['ml-b', 'cnpj', '-'], ['ml-b', 'bling_store_id', '-'], ['ml-c', 'cpf_name', '']]) {
+    for (const [id, chave, gravado] of [['ml-b', 'observation', ''], ['ml-b', 'cnpj', '-'], ['ml-c', 'cpf_name', '']]) {
       ;(await p.celula(id, chave)).td.props.onClick({ detail: 1 })
       await tick()
       const { dentro } = await p.celula(id, chave)
