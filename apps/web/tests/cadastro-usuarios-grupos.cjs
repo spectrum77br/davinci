@@ -1015,7 +1015,7 @@ const celula = (linha, i) => linha[i]
     for (const n of ['Pendentes (30d)', 'Buscar pedido']) assert.ok(ler('components/MargemPainel.vue').includes(n), n)
     incluem('Cadastros › Integrações › Integrações', ['Integrações', 'Automações'])
     assert.ok(ler('pages/integrations.vue').includes("tab === 'automacoes'"))
-    // O Upload NF, a outra aba do Faturador, abre com Estoque › Movimentação (a nota da linha), não com esta chave.
+    // O Upload NF, a outra aba do Faturador, pede esta caixinha e também Estoque › Movimentação (Prévia 176, 17/12/2026).
     incluem('Faturador › Faturador', todos(entre('pages/nf-cadastros.vue', 'const TABS:', '\n]'), /label: '([^']+)'/g).filter((n) => n !== 'Upload NF'))
 
     // Cadastros, Contas e Faturador: os nomes e as chaves são os de lib/navGroups (o que a tela usa para mostrar a aba).

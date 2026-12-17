@@ -345,7 +345,10 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   { to: '/usuarios', label: 'Usuários', abas: TABS_USUARIOS },
 ])
 
+// Prévia 176 (17/12/2026, dono: "Não tem acesso ao faturador, porém aparece o faturador no usuário"): o Faturador,
+// inclusive o Upload NF, é só de quem tem a caixinha Faturador (nf_faturador). O Estoque › Movimentação
+// (controle_estoque) não o abre mais; o Upload NF pede as duas (pages/nf-cadastros.vue).
 export const TABS_NF: RouteTab[] = [
-  { to: '/nf-cadastros', label: 'Faturador', resource: 'nf_faturador', tambemCom: ['controle_estoque'] },
+  { to: '/nf-cadastros', label: 'Faturador', resource: 'nf_faturador' },
   { to: '/nf-faturamento', label: 'Faturamento NF', resource: 'nf_faturamento' },
 ]

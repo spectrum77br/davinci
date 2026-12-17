@@ -178,7 +178,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   }
   // Cadastros agrupa Integrações e Usuários, incluindo Tarefas.
   const adm = montarMenu(ADMIN)
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, OPERADOR)), ['Faturador'])
+  // Prévia 176 (M-993, 17/12/2026): o Controle de Estoque não abre mais o Faturador; só a caixinha nf_faturador.
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, OPERADOR)), [])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, COMUM)), [])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_NF, P({ role: 'user', permissions: { nf_faturamento: v } }))), ['Faturamento NF'])
   assert.equal(secao(adm, 'Cadastro').items.find((i) => i.to === '/nf-cadastros')?.label, 'Faturador')

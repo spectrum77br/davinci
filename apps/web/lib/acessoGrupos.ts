@@ -171,7 +171,8 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
       { nome: 'Usuários', soAdmin: true, dentro: [adm('Grupos'), adm('Tarefas'), adm('Usuários'), { nome: 'Histórico', chave: 'usuarios_historico', soVer: true, aParte: true }] },
     ] },
     { nome: 'Faturador', dentro: [
-      { nome: 'Faturador', chave: 'nf_faturador', inclui: 'Faturador, Etiqueta, Impressão', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
+      // Prévia 176 (17/12/2026): o Estoque › Movimentação não abre mais o Faturador (nem o Upload NF): só a caixinha.
+      { nome: 'Faturador', chave: 'nf_faturador', inclui: 'Faturador, Etiqueta, Impressão' },
       ...com('nf_faturamento', 'Faturamento NF'),
     ] },
   ]],

@@ -298,9 +298,20 @@ const EDITA = { id: 'u-edita', role: 'user', email: 'edita@teste', permissions: 
 const EXCLUI = { id: 'u-exclui', role: 'user', email: 'exclui@teste', permissions: { nf_faturador: { view: true, edit: true, delete: true } } }
 
 ;(async () => {
-  // O upload conserva o acesso do estoque. Só o Faturador vê as tabelas de cadastro.
+  // Prévia 176 (M-993, 17/12/2026, dono: "Fechar tudo"): o Upload NF pede a caixinha Faturador E o Estoque ›
+  // Movimentação (o servidor do Upload NF pede o controle_estoque). Só com o Controle de Estoque não vê aba nenhuma
+  // (e a página manda para o 403); com as duas, no portal só o Upload NF e no app as quatro abas.
   const soEstoque = { role: 'user', permissions: { controle_estoque: { view: true } } }
-  for (const [user, site] of [[soEstoque, 'https://sistema.invalid'], [ADMIN, 'https://gestaoestoque.com']]) {
+  {
+    const w = mundo({ user: soEstoque })
+    w.site = 'https://sistema.invalid'
+    const t = await montar(w)
+    assert.deepEqual(t.$$('.abas-padrao button').map(texto), [])
+    assert.ok(!w.chamadas.some(([, url]) => url.startsWith('/api/nf-cadastro/')))
+    t.fechar()
+  }
+  const fatEstoque = { id: 'u-fe', role: 'user', email: 'fe@teste', permissions: { nf_faturador: { view: true }, controle_estoque: { view: true } } }
+  for (const [user, site] of [[fatEstoque, 'https://gestaoestoque.com'], [ADMIN, 'https://gestaoestoque.com']]) {
     const w = mundo({ user })
     w.site = site
     const t = await montar(w)
@@ -308,6 +319,13 @@ const EXCLUI = { id: 'u-exclui', role: 'user', email: 'exclui@teste', permission
     assert.equal(t.$('[data-acao="layout"]'), null)
     assert.equal(t.$('[data-acao="incluir"]'), null)
     assert.ok(!w.chamadas.some(([, url]) => url.startsWith('/api/nf-cadastro/')))
+    t.fechar()
+  }
+  {
+    const w = mundo({ user: fatEstoque })
+    w.site = 'https://sistema.invalid'
+    const t = await montar(w)
+    assert.deepEqual(t.$$('.abas-padrao button').map(texto), ['Faturador', 'Etiqueta', 'Impressão', 'Upload NF'])
     t.fechar()
   }
   {
