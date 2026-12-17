@@ -47,6 +47,13 @@ pedidos) a tag do estoque não corta os PEDIDOS (`tags_dos_pedidos`): a cerca da
 Alterar/Incluir/Tirar produto, o passo da devolução). A equipe e as situações do armazém cortam
 como antes. O estoque segue com a tag, e também as rotas que mexem no estoque ou na expedição do
 armazém (a situação do pedido, o Melhor Envio, o Imprimir da etiqueta).
+
+17/12/2026, à tarde (Eduardo: "ela faz envio mas hoje quando ela clica em digitação aparece o de
+todos, tem que aparecer dai so o do estoque dela, mas quando ela vai fazer devolução fica igual ta
+agora aparecendo todos"): para ela a tag VOLTA a cortar nas situações do envio
+(`SITUACOES_DO_ENVIO`: Em aberto e Em digitação, com o 83965 antigo; o trabalho do armazém antes
+de o pedido sair) e segue sem cortar nas outras (`situacoes_fora_do_envio`). Vai ao ERP na chave
+`sem_tag_nas_situacoes`, que ele já conhece; situação que o DaVinci não conhece corta pela tag.
 """
 
 from __future__ import annotations
@@ -62,9 +69,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.deps.team_scope import numero_da_equipe
-from app.models import BlingOrder, User, UserRole
+from app.models import BlingOrder, SituacaoBling, User, UserRole
+from app.models.pedido_situacao import SITUACOES_DA_CARGA
 from app.services import acesso_colunas, erp_acesso
 from app.services import produto_regras as pregras
+from app.services.bling_situacoes import SITUACOES_DEPOIS_DO_ENVIO_STR
 from app.services.equipes import equipes_do_cadastro
 from app.services.sku_tags import z_do_centro
 
@@ -214,24 +223,26 @@ async def filtros_da_tela(session: AsyncSession, corpo: dict[str, Any] | None) -
 async def cerca(session: AsyncSession, user: User) -> dict[str, Any] | None:
     """A cerca da pessoa no formato do ERP; None = nenhuma (administrador).
 
-    17/12/2026: quem faz a devolução pelos grupos vai sem `tags` (`tags_dos_pedidos`): o ERP não
-    corta pela tag (store_sales_filtros._fence/within, `tags` None) e segue cortando pela equipe e
-    pelas situações do armazém. Sem a tag, não vão o `sem_tag_nas_situacoes` nem o `z_centro`
-    (os dois só valem junto com a tag)."""
+    17/12/2026: as situações em que a tag do estoque não corta vão em `sem_tag_nas_situacoes`
+    (store_sales_filtros._fence/within): o Aguardando Devolução de quem tem Devoluções "ver"
+    (`situacoes_sem_tag`) e, para quem faz a devolução pelos grupos, todas menos as do envio
+    (`tags_dos_pedidos`). A equipe e as situações do armazém cortam em todas. Sem a tag (o gerente
+    de etiquetas), não vão o `sem_tag_nas_situacoes` nem o `z_centro` (os dois só valem junto com
+    a tag)."""
     # 403 no_stock_tag para quem não tem tag nem é o gerente
-    tags = tags_dos_pedidos(user)
+    tags, fora_do_envio = await tags_dos_pedidos(session, user)
     await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
     equipes = _equipes(user)
     situacoes = situacoes_da_pessoa(user)
     if tags is None and equipes is None and situacoes is None:
         return None
-    livres = situacoes_sem_tag(user) if tags is not None else []
+    livres = sorted({*situacoes_sem_tag(user), *fora_do_envio}) if tags is not None else []
     return {
         "tags": tags,
         "equipes": equipes,
         "situacoes": situacoes,
-        # 17/12/2026: a situação em que a tag não corta (a devolução, `situacoes_sem_tag`). O ERP
-        # antigo ignora a chave: só corta mais, nunca menos.
+        # 17/12/2026: as situações em que a tag não corta. O ERP antigo ignora a chave: só corta
+        # mais, nunca menos.
         **({"sem_tag_nas_situacoes": livres} if livres else {}),
         # O z sem tag com o Centro de custo Mala/Eletro é da mala/do eletro (M-464), como lá.
         "z_centro": await z_do_centro(session) if tags is not None else {},
@@ -470,18 +481,77 @@ def situacoes_sem_tag(user: User) -> list[str]:
 # etiqueta que o armazém imprime) segue com a tag: lá vale routers/estoque._tags_pedidos, sem esta
 # exceção; e também as rotas do pedido que mexem no estoque ou na expedição do armazém (a situação
 # do pedido, o Melhor Envio), que chamam `numeros_na_cerca` sem a chave.
-def tags_dos_pedidos(user: User) -> list[str] | None:
-    """As tags do estoque que cortam os PEDIDOS da pessoa; None = a tag não corta.
+#
+# 17/12/2026, à tarde (Eduardo: "ela faz envio mas hoje quando ela clica em digitação aparece o de
+# todos, tem que aparecer dai so o do estoque dela, mas quando ela vai fazer devolução fica igual
+# ta agora aparecendo todos"): ela também faz o ENVIO. Nas situações do envio (o trabalho do
+# armazém antes de o pedido sair) a tag VOLTA a cortar os pedidos dela; nas outras (Em andamento em
+# diante: o pedido já saiu, e é dali que nasce a devolução) segue sem cortar. Mudou a regra, muda
+# só esta lista: Em aberto, Em digitação e o 83965 ("Enviado Etiqueta", o Em digitação antigo,
+# bling_situacoes.SITUACOES_ENVIADO_ETIQUETA; o mesmo "ainda não saiu" do Corte, pedido_cortes).
+SITUACOES_DO_ENVIO: tuple[str, ...] = ("6", "21", "83965")
 
-    Primeiro a régua de sempre (routers/estoque._tags_pedidos: o 403 no_stock_tag de quem não tem
-    tag nenhuma nem é o gerente de etiquetas continua igual); depois, quem não é administrador e
-    faz a devolução pelos grupos fica sem o corte da tag."""
+
+async def _situacoes_conhecidas(session: AsyncSession) -> set[str]:
+    """Todas as situações de pedido que o DaVinci conhece, no formato do ERP: o catálogo do Bling
+    (`situacao_bling`, também as desligadas: a sincronização nunca apaga) e as que o código já usa
+    (a carga das transições e as de depois do envio)."""
+    ids = (await session.execute(select(SituacaoBling.id))).scalars().all()
+    return (
+        {str(i) for i in ids}
+        | {str(i) for i in SITUACOES_DA_CARGA}
+        | set(SITUACOES_DEPOIS_DO_ENVIO_STR)
+    )
+
+
+async def situacoes_fora_do_envio(session: AsyncSession, user: User) -> list[str]:
+    """Para quem não é administrador e faz a devolução pelos grupos: as situações em que a tag do
+    estoque NÃO corta os pedidos dela, todas as conhecidas menos as do envio (`SITUACOES_DO_ENVIO`)
+    e só as que ela lê (as situações do armazém, `situacoes_da_pessoa`). A lista é das que se
+    conhecem, não "tudo menos o envio": uma situação nova no Bling (ainda fora do catálogo), ou o
+    pedido ainda sem situação, fica com a tag (o lado seguro). Os demais: []."""
+    if user.role == UserRole.ADMIN or not faz_devolucao(user):
+        return []
+    sit = situacoes_da_pessoa(user)
+    return sorted(
+        s
+        for s in await _situacoes_conhecidas(session)
+        if s not in SITUACOES_DO_ENVIO and (sit is None or s in sit)
+    )
+
+
+async def tags_dos_pedidos(session: AsyncSession, user: User) -> tuple[list[str] | None, list[str]]:
+    """A tag do estoque nos PEDIDOS da pessoa: (as tags, None = a tag não corta; as situações em
+    que ela não corta, `situacoes_fora_do_envio`).
+
+    A régua de sempre (routers/estoque._tags_pedidos: o 403 no_stock_tag de quem não tem tag
+    nenhuma nem é o gerente de etiquetas continua igual); para quem não é administrador e faz a
+    devolução pelos grupos, a tag só corta nas situações do envio."""
     from app.routers.estoque import _tags_pedidos
 
     tags = _tags_pedidos(user, None)
-    if tags is not None and user.role != UserRole.ADMIN and faz_devolucao(user):
-        return None
-    return tags
+    if tags is None:
+        return None, []
+    return tags, await situacoes_fora_do_envio(session, user)
+
+
+async def dentro_da_cerca(
+    session: AsyncSession,
+    numeros: list[str],
+    tags: list[str] | None,
+    lojas: set[str] | None,
+    livres: list[str],
+) -> set[str]:
+    """Dentre os números, os da cerca: algum item das `tags` (None = a tag não corta) e de loja da
+    equipe (`lojas`, None = sem cerca de equipe); ou, fora da tag, o pedido mais novo com o número
+    numa das situações `livres` e de loja da equipe."""
+    from app.routers.estoque import _pedidos_na_cerca
+
+    dentro = await _pedidos_na_cerca(session, numeros, tags, lojas=lojas)
+    fora = [n for n in numeros if n not in dentro]
+    if tags is not None and livres and fora:
+        dentro = set(dentro) | await _da_equipe_nas_situacoes(session, fora, livres, lojas)
+    return set(dentro)
 
 
 async def numeros_na_cerca(
@@ -500,28 +570,29 @@ async def numeros_na_cerca(
     como a lista. As outras rotas não soltam a tag por esta chave.
 
     `sem_tag_de_quem_devolve` (17/12/2026, Eduardo: "ela tem que ver para poder fazer os
-    processos"): para quem faz a devolução pelos grupos a tag não corta (`tags_dos_pedidos`), só a
-    equipe. Vai nas rotas que só LEEM o pedido (o painel, a ficha do Atendimento, as colunas da
-    lista, a Manutenção) e no Alterar/Incluir/Tirar produto (o passo da devolução: o produto
-    enviado errado se troca no pedido antes de salvar a devolução, e a troca devolve ao estoque o
-    que não saiu). Sem a chave (o padrão, o lado seguro para rota nova), a tag de sempre: é o caso
-    das rotas que mexem no estoque ou na expedição do armazém (a troca de situação do pedido, que
-    pode Lançar/Estornar o estoque pelo quadro de transições, e o Melhor Envio: a etiqueta com a
-    DANFE, a compra e o Imprimir), como o Imprimir da expedição (`pacotes_fora_da_cerca`)."""
-    from app.routers.estoque import _lojas_da_equipe, _pedidos_na_cerca, _tags_pedidos
+    processos"): para quem faz a devolução pelos grupos a tag só corta nas situações do envio
+    (`tags_dos_pedidos`), como na lista; fora delas, só a equipe. Vai nas rotas que só LEEM o
+    pedido (o painel, a ficha do Atendimento, as colunas da lista, a Manutenção) e no
+    Alterar/Incluir/Tirar produto (o passo da devolução: o produto enviado errado se troca no
+    pedido antes de salvar a devolução, e a troca devolve ao estoque o que não saiu). Sem a chave
+    (o padrão, o lado seguro para rota nova), a tag de sempre: é o caso das rotas que mexem no
+    estoque ou na expedição do armazém (a troca de situação do pedido, que pode Lançar/Estornar o
+    estoque pelo quadro de transições, e o Melhor Envio: a etiqueta com a DANFE, a compra e o
+    Imprimir), como o Imprimir da expedição (`pacotes_fora_da_cerca`)."""
+    from app.routers.estoque import _lojas_da_equipe, _tags_pedidos
 
     if user.role == UserRole.ADMIN:
         return numeros
     # 403 no_stock_tag (sem tag nenhuma nem gerente) nos dois caminhos, como sempre.
-    tags = tags_dos_pedidos(user) if sem_tag_de_quem_devolve else _tags_pedidos(user, None)
+    if sem_tag_de_quem_devolve:
+        tags, fora_do_envio = await tags_dos_pedidos(session, user)
+    else:
+        tags, fora_do_envio = _tags_pedidos(user, None), []
     lojas = await _lojas_da_equipe(session, user)
     if tags is None and lojas is None:
         return numeros
-    dentro = await _pedidos_na_cerca(session, numeros, tags, lojas=lojas)
-    livres = situacoes_sem_tag(user) if tags is not None and para_devolucao else []
-    fora = [n for n in numeros if n not in dentro]
-    if livres and fora:
-        dentro = set(dentro) | await _da_equipe_nas_situacoes(session, fora, livres, lojas)
+    livres = {*fora_do_envio, *(situacoes_sem_tag(user) if para_devolucao else ())}
+    dentro = await dentro_da_cerca(session, numeros, tags, lojas, sorted(livres))
     return [n for n in numeros if n in dentro]
 
 

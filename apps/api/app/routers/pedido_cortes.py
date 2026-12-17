@@ -50,22 +50,23 @@ COLUNA = "corte"
 
 async def _cerca(
     session: AsyncSession, user: User
-) -> tuple[list[str] | None, set[str] | None] | None:
-    """(tags, lojas) da pessoa; (None, None) = sem cerca (o administrador liberado). Devolve None
-    para quem não tem o que ver (sem tag de estoque): vazio, nunca o 403 das outras telas."""
+) -> tuple[list[str] | None, set[str] | None, frozenset[str]] | None:
+    """(tags, lojas, as situações em que a tag não corta) da pessoa; (None, None, vazio) = sem
+    cerca (o administrador liberado). Devolve None para quem não tem o que ver (sem tag de
+    estoque): vazio, nunca o 403 das outras telas."""
     if erp_acesso.liberado(user):
-        return None, None
+        return None, None, frozenset()
     from app.routers.estoque import _lojas_da_equipe
     from app.services.pedidos_consulta import tags_dos_pedidos
 
     try:
-        # 17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): o Corte conta os
-        # PEDIDOS da lista; quem faz a devolução pelos grupos vê a lista sem o corte da tag, então
-        # o Corte também (`tags_dos_pedidos`), para o número bater com o que aparece.
-        tags = tags_dos_pedidos(user)
+        # 17/12/2026: o Corte conta os PEDIDOS da lista, com a mesma tag (`tags_dos_pedidos`), para
+        # o número bater com o que aparece. Para quem faz a devolução pelos grupos a tag só corta
+        # nas situações do envio (pedidos_consulta.SITUACOES_DO_ENVIO), que são as do Corte.
+        tags, livres = await tags_dos_pedidos(session, user)
     except HTTPException:
         return None
-    return tags, await _lojas_da_equipe(session, user)
+    return tags, await _lojas_da_equipe(session, user), frozenset(livres)
 
 
 def _situacoes(user: User) -> set[str] | None:
@@ -81,5 +82,7 @@ async def cortes_dos_pedidos(session: Sessao, user: Quem) -> dict[str, Any]:
     da_pessoa = await _cerca(session, user)
     if da_pessoa is None:
         return svc.vazio(svc._agora())
-    tags, lojas = da_pessoa
-    return svc.para_a_pessoa(await svc.do_momento(session), tags, lojas, _situacoes(user))
+    tags, lojas, livres = da_pessoa
+    return svc.para_a_pessoa(
+        await svc.do_momento(session), tags, lojas, _situacoes(user), sem_tag=livres
+    )

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import time as _relogio
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -194,10 +195,13 @@ def para_a_pessoa(
     tags: list[str] | None,
     lojas: set[str] | None,
     situacoes: set[str] | None = None,
+    *,
+    sem_tag: Collection[str] = (),
 ) -> dict[str, Any]:
     """A resposta da rota para UMA pessoa: só os pedidos da cerca dela (`tags` e `lojas` None =
-    sem cerca) e, para o pessoal de armazém travado, só os das situações que a lista dele mostra
-    (`situacoes`; None = todas as a enviar). Montada do zero a cada chamada: nada daqui é guardado.
+    sem cerca; nas situações `sem_tag`, só as lojas, como a lista: pedidos_consulta.cerca) e, para
+    o pessoal de armazém travado, só os das situações que a lista dele mostra (`situacoes`; None =
+    todas as a enviar). Montada do zero a cada chamada: nada daqui é guardado.
 
     `dias` em ordem, cada um com os números do sistema em ordem; os dias antes de `hoje` são os
     atrasados (a tela os junta)."""
@@ -206,7 +210,7 @@ def para_a_pessoa(
     for p in leitura.pedidos:
         if situacoes is not None and p.situacao not in situacoes:
             continue
-        if not p.na_cerca(tags, lojas):
+        if not p.na_cerca(None if p.situacao in sem_tag else tags, lojas):
             continue
         if p.dia is None:
             sem_corte.append(p.numero)

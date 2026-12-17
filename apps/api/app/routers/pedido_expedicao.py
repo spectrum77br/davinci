@@ -313,7 +313,8 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
     # nos grupos (pedidos_consulta.faz_devolucao); os outros veem a data ou "—".
     pode_iniciar = pedidos_consulta.faz_devolucao(user)
     if numeros and not erp_acesso.liberado(user):
-        # 17/12/2026: só lê (as colunas da lista): quem faz a devolução pelos grupos, sem a tag.
+        # 17/12/2026: só lê (as colunas da lista): quem faz a devolução pelos grupos, com a tag só
+        # nas situações do envio (como a lista).
         numeros = await pedidos_consulta.numeros_na_cerca(
             session, user, numeros, para_devolucao=True, sem_tag_de_quem_devolve=True
         )
@@ -329,8 +330,8 @@ async def expedicao_dos_pedidos(body: ExpedicaoIn, session: Sessao, user: Quem) 
     from app.routers.estoque import pacotes_fora_da_cerca, pedidos_que_nao_imprimem
 
     # 17/12/2026: aqui a tag SEGUE valendo, também para quem faz a devolução pelos grupos (que vê o
-    # pedido sem o corte da tag, pedidos_consulta.tags_dos_pedidos): imprimir a etiqueta é do
-    # armazém (o estoque), e a rota da etiqueta no Controle de Estoque continua com a tag.
+    # pedido de outra tag fora do envio, pedidos_consulta.tags_dos_pedidos): imprimir a etiqueta é
+    # do armazém (o estoque), e a rota da etiqueta no Controle de Estoque continua com a tag.
     restritos: set[str] = set()
     if not erp_acesso.liberado(user):
         restritos = set(await pacotes_fora_da_cerca(session, user, numeros))

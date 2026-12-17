@@ -41,8 +41,9 @@ Arquivo da frente ALT (o esqueleto e o registro em app/main.py vieram da BASE). 
   não existe.
 
   17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): para quem faz a devolução
-  pelos grupos (`pedidos_consulta.faz_devolucao`) a tag do estoque não corta estas rotas, só a
-  equipe (`_quem_altera`): o Alterar é o passo da devolução do produto enviado errado.
+  pelos grupos (`pedidos_consulta.faz_devolucao`) a tag do estoque não corta estas rotas fora
+  das situações do envio, só a equipe (`_quem_altera`): o Alterar é o passo da devolução do
+  produto enviado errado. Em aberto e Em digitação (pedidos_consulta.SITUACOES_DO_ENVIO): a tag.
 
   15/12/2026 (M-888): a aba Cupom da ficha do pedido.
   GET  /api/pedidos-venda/{numero}/cupom?loja=<id da conta>
@@ -86,11 +87,12 @@ async def _quem_altera(
     de venda) e, para quem não é administrador, só nos pedidos da cerca dela.
 
     17/12/2026 (Eduardo: "ela tem que ver para poder fazer os processos"): para quem faz a
-    devolução pelos grupos a tag do estoque não corta aqui (`sem_tag_de_quem_devolve`), só a
-    equipe. O Alterar é um passo da devolução: o produto enviado errado (vendida uma peça,
-    enviada outra) se troca no pedido ANTES de salvar a devolução, e a troca devolve ao estoque o
-    que não saiu e baixa o que saiu, também no armazém de outra tag. A troca de situação do
-    pedido e o Melhor Envio seguem com a tag (routers/pedido_situacoes, melhor_envio_envios)."""
+    devolução pelos grupos a tag do estoque só corta aqui nas situações do envio, como na lista
+    (`sem_tag_de_quem_devolve`); nas outras, só a equipe. O Alterar é um passo da devolução: o
+    produto enviado errado (vendida uma peça, enviada outra) se troca no pedido ANTES de salvar a
+    devolução, e a troca devolve ao estoque o que não saiu e baixa o que saiu, também no armazém
+    de outra tag. A troca de situação do pedido e o Melhor Envio seguem com a tag
+    (routers/pedido_situacoes, melhor_envio_envios)."""
     if user.role != UserRole.ADMIN and numero not in await pedidos_consulta.numeros_na_cerca(
         session, user, [numero], sem_tag_de_quem_devolve=True
     ):

@@ -407,7 +407,8 @@ async def _pode_nos_produtos(session: AsyncSession, user: User, numero: str) -> 
     if user.role == UserRole.ADMIN:
         return True
     try:
-        # 17/12/2026: a mesma cerca do Alterar (quem faz a devolução pelos grupos, sem a tag).
+        # 17/12/2026: a mesma cerca do Alterar (quem faz a devolução pelos grupos: a tag só no
+        # envio).
         return numero in await pedidos_consulta.numeros_na_cerca(
             session, user, [numero], sem_tag_de_quem_devolve=True
         )
