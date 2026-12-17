@@ -23,7 +23,10 @@ O armazém abre no lançamento (`a_abrir` / `abrir`, chamados pelo estoque_propr
 dg200.ci, ou o destino dg200.ci de um Transferir, de um produto que ainda não está no .ci (ou está
 excluído lá) abre o .ci como Ativo e lança, na mesma gravação; abrem junto no .ci os kits ativos
 desse produto com todas as peças abertas lá. Saída, origem de Transferir e baixa de pedido nunca
-abrem. Mala, eletro e o código z da Devolução continuam sem armazém (o saldo no "geral").
+abrem. Mala, eletro e o código z da Devolução moram no "geral" (o código sem tag); desde 17/12/2026
+(M-1023) também abrem outro armazém pelo Transferir (z2845 → z2845.sp; a Entrada não abre), e o
+geral continua sendo o código sem tag, na tag em que a tela o mostra (`tag_do_geral`: a do campo
+Tag de envio, senão .cd), que nunca vira linha de `produto_armazens`.
 
 O código excluído volta pelo Novo produto com o cadastro novo, ativo e sem armazém (os armazéns
 excluídos dele saem e vão no resultado do comando, `armazens_antigos`), se não sobrou saldo.
@@ -84,8 +87,21 @@ def categoria(db, sku):
 
 
 def fica_no_geral(db, sku):
-    """Mala, eletro e o código z da Devolução: sem armazém, o saldo no "geral"."""
+    """Mala, eletro e o código z da Devolução: o código sem tag mora no "geral". Desde 17/12/2026
+    (M-1023) podem ter outros armazéns também (z2845.sp), abertos pelo Transferir."""
     return bool(_SEM_ARMAZEM.match(categoria(db, sku)) or _Z.fullmatch(str(sku)))
+
+
+def tag_do_geral(db, sku):
+    """A tag em que a tela mostra o código sem tag de quem fica no geral (M-1023): a do campo Tag
+    de envio do cadastro (M-463: z0218 → .dv; store_sales_filtros.tag_do_codigo), se está em
+    Cadastros › Tag de envio; senão a .cd. É a "tag do geral": o Transferir não abre armazém nela
+    e a reserva conta o geral nela (reserva_pedidos.armazens_do_item)."""
+    from app.erp_local import store_sales_filtros
+
+    codigo = str(sku or "").strip().lower()
+    campo = "" if "+" in codigo else store_sales_filtros._tags_produto(db).get(codigo, "")
+    return campo if campo and campo in armazem.armazens(db) else store_sales_filtros.TAG_PADRAO
 
 
 def custo(db, sku):
@@ -109,10 +125,10 @@ def _aberto(db, sku, tag):
     return info is not None and info["status"] != "deleted"
 
 
-def a_abrir(db, codigo):
-    """O (produto, armazém) que a Entrada ou o destino do Transferir vai abrir, None quando não há
-    o que abrir (o código já é um produto daqui, ou não existe: quem chama responde como sempre),
-    ou a recusa. Só lê."""
+def a_abrir(db, codigo, *, transferir=False):
+    """O (produto, armazém) que a Entrada ou o destino do Transferir (`transferir`) vai abrir, None
+    quando não há o que abrir (o código já é um produto daqui, ou não existe: quem chama responde
+    como sempre), ou a recusa. Só lê."""
     if not armazem.nova(db):
         return None
     code = str(codigo or "").strip()
@@ -124,8 +140,9 @@ def a_abrir(db, codigo):
         return None
     kit = _produto(db, stored)["kind"] != "simple"
     if not tag:
-        # O número sozinho: só quem vive sem armazém recebe assim.
-        if kit or (not armazem.do_produto(db, stored) and fica_no_geral(db, stored)):
+        # O número sozinho: só quem mora no geral recebe assim (M-1023: também depois de abrir
+        # outro armazém, z2845 com o z2845.sp; Devolução, Manutenção e Compras lançam nele).
+        if kit or fica_no_geral(db, stored):
             return None
         raise _recusa("armazem", ESCOLHA_O_ARMAZEM)
     if _aberto(db, stored, tag):
@@ -133,10 +150,16 @@ def a_abrir(db, codigo):
     if kit:
         raise _recusa("kit", KIT_SEM_ESTOQUE)
     if fica_no_geral(db, stored):
-        raise _recusa(
-            "armazem",
-            SO_NO_CD if tag != ".cd" else f"Mala e eletro não levam o armazém: lance no {stored}.",
-        )
+        lance = f"Mala e eletro não levam o armazém: lance no {stored}."
+        # M-1023 (17/12/2026), o dono: "O produto pode ser transferido para qualquer estoque,
+        # independente de sua condição, centro de custo." Pelo Transferir, mala, eletro e z abrem
+        # os outros armazéns; a tag do geral (.cd, ou a do campo) é o próprio código sem tag, nunca
+        # um armazém. A Entrada (a tela e o lote da Compras) segue como era: só no código sem tag
+        # ou num armazém que o Transferir já abriu.
+        if not transferir:
+            raise _recusa("armazem", SO_NO_CD if tag != ".cd" else lance)
+        if tag == tag_do_geral(db, stored):
+            raise _recusa("armazem", lance)
     estado = situacao(db, stored)
     if estado == "inactive":
         raise _recusa("inativo", f"O {stored} está inativo: ative no cadastro.", 409)
@@ -162,12 +185,18 @@ def abrir(db, sku, tag):
     ter todas as peças abertas lá. Devolve os códigos abertos, como as telas os leem."""
     _abrir_um(db, sku, tag)
     abertos = [armazem.codigo_de(sku, tag)]
+    do_geral = fica_no_geral(db, sku)
     for row in db.execute("SELECT sku,components FROM products WHERE kind='kit'").fetchall():
         pecas = [p for p in json.loads(row["components"] or "[]") if isinstance(p, dict)]
         if not any(p.get("sku") == sku and not p.get("depot") for p in pecas):
             continue
         kit = row["sku"]
         if tag in armazem.do_produto(db, kit) or situacao(db, kit) != "active":
+            continue
+        # M-1023: o kit com peça de mala, eletro ou z que não mora no geral (a categoria não é Mala
+        # nem Eletro) não abre: senão o código sem tag dele sumiria das listas e o geral dele junto.
+        # Segue como hoje, sem armazém, lendo a peça no geral.
+        if do_geral and not fica_no_geral(db, kit):
             continue
         if all(p.get("depot") or _aberto(db, p.get("sku"), tag) for p in pecas):
             armazem.abrir(db, kit, tag)

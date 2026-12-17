@@ -334,24 +334,31 @@ def store(erp, db, key, sku, current, data, *, keep_removed=True):
     kept = {k: v for k, v in json.loads(row[0]).items() if k in REMOVED_FIELDS} if row else {}
     if keep_removed:
         data = {**data, **kept}
+    from app.erp_local import armazem
+
+    status = data.get("status")
+    ficha, previous = data, {**{k: v for k, v in current.items() if k != "version"}, **kept}
+    if armazem.foco(sku) and armazem.do_produto(db, sku) and armazem.fica_no_geral(db, sku):
+        # M-1023: o comando no armazém (z2845.sp) de quem mora no geral muda a Situação daquele
+        # armazém; a da ficha é a do geral (o z2845) e fica como estava.
+        with armazem.comando():
+            do_geral = details(db, sku)["status"]
+        ficha, previous = {**data, "status": do_geral}, {**previous, "status": do_geral}
     db.execute(
         "INSERT INTO product_details VALUES (?,?,?,?) ON CONFLICT(sku) DO UPDATE SET "
         "version=excluded.version,data=excluded.data,updated_at=excluded.updated_at",
-        (sku, current["version"] + 1, dumps(data), erp.now()),
+        (sku, current["version"] + 1, dumps(ficha), erp.now()),
     )
     if current["version"]:
-        previous = {**{k: v for k, v in current.items() if k != "version"}, **kept}
         db.execute(
             "INSERT OR IGNORE INTO product_details_history VALUES (?,?,?,?,?)",
             (sku, current["version"], dumps(previous), "anterior", erp.now()),
         )
     db.execute(
         "INSERT INTO product_details_history VALUES (?,?,?,?,?)",
-        (sku, current["version"] + 1, dumps(data), key, erp.now()),
+        (sku, current["version"] + 1, dumps(ficha), key, erp.now()),
     )
-    from app.erp_local import armazem
-
-    armazem.gravar_situacao(db, sku, data.get("status"))
+    armazem.gravar_situacao(db, sku, status)
 
 
 def _todas_as_tags(erp, db, key, sku, raw, fields):
@@ -372,7 +379,8 @@ def _todas_as_tags(erp, db, key, sku, raw, fields):
         # Base sem o armazém no código: o cadastro já é um só; só a Situação é de cada armazém, e
         # vai para os outros que não estão excluídos (como outros_codigos).
         if "status" in data:
-            gravada = armazem.situacao(db, sku)
+            # M-1023: sem foco, quem mora no geral não tem Situação de armazém: vale a da ficha.
+            gravada = armazem.situacao(db, sku) or details(db, sku)["status"]
             db.execute(
                 f"UPDATE {armazem.TABELA} SET status=? WHERE sku=? AND status<>'deleted'",  # noqa: S608
                 (gravada, sku),

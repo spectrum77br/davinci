@@ -227,6 +227,7 @@ def test_o_que_nao_abre(erp, base):
     assert erro.value.status == 404 and armazens_de(erp, "dg200") == {}
     # kit, mala e eletro
     assert recusa(entrada, erp, "dg9.ci+a7.ci", 1) == pn.KIT_SEM_ESTOQUE
+    # pela Entrada a mala segue só no geral; o Transferir abre os outros armazéns (M-1023)
     assert recusa(entrada, erp, "z1.ci", 1) == pn.SO_NO_CD
     assert recusa(entrada, erp, "z1.cd", 1) == "Mala e eletro não levam o armazém: lance no z1."
     assert entrada(erp, "z1", 1)["sku"] == "z1" and saldo(erp, "z1", "geral") == (6, 0)
@@ -265,9 +266,14 @@ def test_o_transferir_abre_o_destino(erp, base):
     )
     assert feito["abertos"] == ["dg9.pi"] and feito["observacao"] == "ra --> pi"
     assert saldo(erp, "dg9", ".pi") == (2, 0) and saldo(erp, "dg9", ".ra") == (1, 0)
-    # a mala não abre armazém; outro produto não é destino
+    # a mala abre armazém (M-1023), menos na tag do geral; outro produto não é destino
     mala = {"origem": "z1", "destino": None, "quantidade": 1, "tag_destino": ".ci"}
-    assert ep.transfer_check(erp, {"linhas": [mala]})["linhas"][0]["erros"] == [pn.SO_NO_CD]
+    conferido = ep.transfer_check(erp, {"linhas": [mala]})["linhas"][0]
+    assert (conferido["erros"], conferido["destino"], conferido["abre"]) == ([], "z1.ci", True)
+    mala = {"origem": "z1", "destino": None, "quantidade": 1, "tag_destino": ".cd"}
+    assert ep.transfer_check(erp, {"linhas": [mala]})["linhas"][0]["erros"] == [
+        "Mala e eletro não levam o armazém: lance no z1."
+    ]
     outro = {"origem": "dg9.ra", "destino": "a7.pi", "quantidade": 1, "tag_destino": None}
     assert ep.transfer_check(erp, {"linhas": [outro]})["linhas"][0]["erros"] == [
         "Só dá para transferir entre lotes do mesmo produto."
