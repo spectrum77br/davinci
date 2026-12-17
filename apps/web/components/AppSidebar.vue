@@ -164,6 +164,7 @@ type Item = {
   // Some do menu de quem não tem `view` no `resource` (admin sempre vê). Os
   // itens antigos com `resource` aparecem para todos e a página manda para o
   // 403; o de Garantias (07/10/2026) já nasce escondido de quem não consulta.
+  // Prévia 176 (17/12/2026): Compras, Jurídico e Denúncia também ficam escondidos de quem não tem a caixinha.
   soComPermissao?: boolean
   // Com soComPermissao: também aparece pra quem tem `view` num destes recursos.
   tambemCom?: string[]
@@ -267,7 +268,7 @@ const sections = computed<Section[]>(() => [
       // daqui"): fica só como aba de Compras. A rota
       // /financeiro/suprimentos continua abrindo para links antigos.
       // M-517 (05/12/2026): Importação virou "Compras" (só o nome; a rota fica).
-      { to: '/importacao', label: 'Compras', icon: Ship, resource: 'importacao' },
+      { to: '/importacao', label: 'Compras', icon: Ship, resource: 'importacao', soComPermissao: true },
       // Simulação e DNP saíram em 05/11/2026 (Eduardo: "pode excluir"); as
       // tabelas financeiro_simulacao/dnp_* e a API continuam no banco.
     ],
@@ -291,11 +292,11 @@ const sections = computed<Section[]>(() => [
     items: [
       // Jurídico (11/11/2026): os processos judiciais num lugar só — os casos da Denúncia que
       // foram ao advogado, os chamados encaminhados ao jurídico e os incluídos à mão.
-      { to: '/ouvidoria/juridico', label: 'Jurídico', icon: Gavel, resource: 'denuncia' },
+      { to: '/ouvidoria/juridico', label: 'Jurídico', icon: Gavel, resource: 'denuncia', soComPermissao: true },
       // Denúncia (30/09/2026): fiscalização da marca (cópia que o Mac mini da
       // Makisa manda) + o Jurídico que saiu de Chamados. Vinicius: um item só,
       // com abas (Anúncios · Denúncias · Casos · Jurídico), dentro da Ouvidoria.
-      { to: '/denuncia', label: 'Denúncia', icon: Flag, resource: 'denuncia' },
+      { to: '/denuncia', label: 'Denúncia', icon: Flag, resource: 'denuncia', soComPermissao: true },
     ],
   },
   {
