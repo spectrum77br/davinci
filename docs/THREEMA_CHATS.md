@@ -156,7 +156,8 @@ coisas separadas:
   Cadastro.
 
 Os robôs do Mac (`~/robo-chamados`, `~/nf-executor`) ainda usam o `.env` deles
-até a etapa do Mac; o alerta do Hermes (abaixo) tem destinatários próprios.
+até a etapa do Mac. O alerta do Hermes de estoque negativo, que tinha destinatários
+próprios, foi excluído na M-1022 (abaixo).
 
 ### Configuração antiga (reserva de emergência)
 
@@ -242,57 +243,28 @@ legado, modo separado, agrupamentos explícitos, contexto desativado, JSON de am
 e falhas de configuração.
 Não enviam mensagens ao Threema.
 
-## Alerta externo de estoque negativo (Hermes)
+## Alerta externo de estoque negativo (Hermes): excluído
 
-O agendamento `Bling estoque virtual negativo <=3` roda fora da API. Seu script
-versionado é `scripts/hermes/bling_negative_stock_watch.py`; ele mantém consulta,
-mensagem, destinatários e comparação com o estado anterior. Usa explicitamente
-o perfil `estoque` do helper Hermes, com o par de Estoque do DaVinci. O remetente
-global Hermes (`*DVCLOG1`) e os agendamentos antigos não são alterados.
+M-1022 (17/12/2026): o dono não quer mais o aviso "⚠️ Bling: N produto(s) com
+estoque virtual negativo" no grupo de Estoque e Importação. Desde 03/12 o estoque
+vive no DaVinci, então o virtual do Bling não importa. O script do watchdog
+(`scripts/hermes/bling_negative_stock_watch.py`), o instalador
+(`scripts/hermes/install_stock_threema.py`), os testes deles e o envio informativo
+"Estoque virtual negativo (Hermes)" de Cadastros › Envios Threema saíram do
+repositório.
 
-O arquivo privado `/root/.hermes/threema-estoque.env` dentro do contêiner contém
-somente `THREEMA_ESTOQUE_GATEWAY_ID` e `THREEMA_ESTOQUE_GATEWAY_SECRET`, com valores
-entre aspas JSON. Sem esse par completo, o alerta falha antes do envio. O perfil
-é Basic: não herda a chave E2E do remetente global.
-
-### Instalação após publicar pelo Git
-
-Editar, testar, atualizar a branch com `git pull --ff-only origin main`, commitar
-os arquivos explícitos e publicar em `origin/main` pelo Mac. No servidor, seguir
-o fluxo de fetch/reset e rebuild com os dois arquivos Compose, incluindo API,
-web e todos os workers. Isso publica o código do DaVinci; o Hermes requer a
-instalação adicional abaixo, a partir da mesma versão já publicada:
+O agendamento roda no Hermes, fora da API: publicar o DaVinci não o para. Tirar só
+esse job (os outros do Hermes ficam como estão):
 
 ```sh
-cd /opt/davinci
-python3 scripts/hermes/install_stock_threema.py --check
-python3 scripts/hermes/install_stock_threema.py --apply
+docker exec hermes hermes cron remove 105d07c19ef9   # "Bling estoque virtual negativo <=3"
 ```
 
-`--check` é o padrão e não grava arquivos. `--apply` copia apenas o par de Estoque
-do `.env` do DaVinci para `/opt/hermes/data/threema-estoque.env` (0600) e instala
-o script no caminho que o agendamento já usa. Não é necessário reiniciar o Hermes.
-O instalador verifica o ID aprovado `*DVESTIM` e o hash da versão anterior antes
-de qualquer alteração. Se o script remoto tiver sido modificado, recusa a troca.
+Os arquivos que ele usava no servidor ficam onde estão até alguém decidir apagar:
+`/opt/hermes/data/scripts/bling_negative_stock_watch.py`, o estado em
+`/opt/hermes/data/state/bling_negative_stock_watch.json`, o perfil
+`/opt/hermes/data/threema-estoque.env` e os backups em
+`/opt/hermes/data/.threema-estoque-backups`.
 
-As versões anteriores ficam em `/opt/hermes/data/.threema-estoque-backups`
-(diretório 0700, arquivos 0600). O perfil é instalado antes do script, ambos
-por substituição atômica. Repetir a instalação já concluída não muda arquivos.
-Para reverter, recuperar o script anterior do backup; o estado dos alertas e o
-agendamento não são modificados pelo instalador.
-
-O watchdog só salva o novo estado depois do envio bem-sucedido. Falta de perfil,
-destinatários vazios ou falha de envio permitem nova tentativa. Em uma falha
-parcial, destinatários que já receberam podem receber novamente na próxima
-tentativa; não há deduplicação individual. O modo `--dry-run` não envia nem
-altera o estado. A troca de perfil não força reenvio de estoque inalterado.
-
-Os testes isolados do watchdog e instalador usam credenciais fictícias e arquivos
-temporários:
-
-```sh
-PYTHONPATH=. python -m pytest --confcutdir=tests/unit tests/unit/test_hermes_stock_threema.py tests/unit/test_hermes_stock_install.py
-```
-
-Os testes com banco de `tests/test_chamados_pendencias.py` também interceptam todo
+Os testes com banco de `tests/test_chamados_pendencias.py` interceptam todo
 o HTTP Threema; devem usar Postgres exclusivo de testes.

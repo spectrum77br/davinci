@@ -22,7 +22,9 @@ Depois do levantamento: a cobrança da Tabela de Preços › Tarefas (M-220,
 01/12/2026), a Conferência do TikTok (M-435, 04/12/2026) e o pedido Flex sem peça
 no local (07/12/2026), do servidor, que já nascem lendo o Cadastro (63 envios).
 M-1021 (17/12/2026): saiu o do "Vigia de Importação Pedidos Bling", com o robô
-(62 envios). Chave que sai do código ganha `descontinuado_em` em threema_envio.
+(62 envios). M-1022 (17/12/2026): saiu o externo, o job do Hermes do estoque
+virtual negativo do Bling (61 envios; o "externo" fica para quem vier). Chave
+que sai do código ganha `descontinuado_em` em threema_envio.
 
 As chaves são CONSTANTES (`K.LOGISTICA_VIGIA_AUTOMACAO`): um erro de digitação
 vira erro no import (AttributeError), nunca um KeyError engolido num aviso.
@@ -133,7 +135,6 @@ class K:
     MARKETING_CONFERENCIA_AMAZON = "marketing.conferencia_amazon"
     MARKETING_CONFERENCIA_TIKTOK = "marketing.conferencia_tiktok"
     PEDIDOS_CORRECAO_DIA_ENVIO = "pedidos.correcao_dia_envio"
-    CONTROLE_ESTOQUE_HERMES_ESTOQUE_NEGATIVO = "controle_estoque.hermes_estoque_negativo"
     # Tabela de Preços (M-220, 01/12/2026)
     TABELA_PRECOS_TAREFA = "tabela_precos.tarefa"
     # Mac do escritório
@@ -672,14 +673,8 @@ def _demais() -> list[EnvioDef]:
             "evento", "sem consumidor", "servidor", None, L(), interruptor="fixo",
             ao_desligar="—", gerenciado=False,
         ),
-        E(
-            K.CONTROLE_ESTOQUE_HERMES_ESTOQUE_NEGATIVO, "Controle de Estoque", None,
-            "Estoque virtual negativo (Hermes)",
-            "Job do Hermes 'Bling estoque virtual negativo <=3', com os IDs fixos no "
-            "próprio Hermes. Fica fora do DaVinci.",
-            "horario", "a cada 30 min", "externo", None, L(), interruptor="fixo",
-            ao_desligar="—", gerenciado=False,
-        ),
+        # M-1022 (17/12/2026): saiu o 49, "Estoque virtual negativo (Hermes)" — o
+        # aviso do Bling não importa mais (o estoque vive no DaVinci desde 03/12).
     ]
 
 
