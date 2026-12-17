@@ -23,8 +23,9 @@
 //    Layout ▾ — Falta, Sem dado, Sobra — no lugar do "reposição:"); filtro
 //    sem resultado diz "Nenhum produto com esse filtro." com "Limpar
 //    filtro" (limpa a busca e os filtros; a mensagem de criar produto só com
-//    a lista vazia de verdade) e a Cotação do Celular lista todos, sem o
-//    filtro da aba Importação (o resto da barra nova: importacao-m281.cjs);
+//    a lista vazia de verdade) e a Cotação não leva o filtro da aba Importação
+//    (M-990: é a lista dela, components/ImportacaoCotacao.vue; o resto da barra
+//    nova: importacao-m281.cjs);
 //  - prazo: o PATCH leva só o tempo_reposicao (não regrava o tempo_estoque
 //    da row) e a tela fica com a resposta inteira;
 //  - M-279 (02/12/2026): colunas Descrição | Produto modelo | Produto modelo
@@ -148,10 +149,16 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   // M-517 (05/12/2026): o título virou "Compras".
   assert.match(tpl, /^\s*<div ref="raiz" class="space-y-4 lg:-mb-\[3px\]">\s*<PageHeader title="Compras" \/>\s*<div class="abas-padrao">/, 'o título em cima das abas')
   assert.doesNotMatch(tpl, /<h1\b/, 'um título só')
-  // As 5 tabelas de dados (Importação, Resumo, Cotação Eletro/Mala, Cotação
-  // Celular, Frete) com a .tabela-padrao e uma moldura só (0,75px, raio 4px).
-  assert.equal((tpl.match(/<table class="tabela-padrao /g) || []).length, 5, '5 tabelas no padrão')
-  assert.equal((tpl.match(/<div class="(moldura-aba (moldura-frete )?)?border-\[0\.75px\] rounded overflow-auto"/g) || []).length, 5, 'uma moldura só, a de fora')
+  // As 3 tabelas de dados da página (Importação, Resumo, Frete) com a .tabela-padrao e uma
+  // moldura só (0,75px, raio 4px). M-990 (16/12/2026): eram 5; a Cotação (Eletro/Mala e a do
+  // Celular) virou a lista de components/ImportacaoCotacao.vue, com a mesma tabela e moldura.
+  assert.equal((tpl.match(/<table class="tabela-padrao /g) || []).length, 3, '3 tabelas no padrão')
+  assert.equal((tpl.match(/<div class="(moldura-aba (moldura-frete )?)?border-\[0\.75px\] rounded overflow-auto"/g) || []).length, 3, 'uma moldura só, a de fora')
+  {
+    const cot = semComentario(parse(ler('../components/ImportacaoCotacao.vue')).descriptor.template.content)
+    assert.equal((cot.match(/<table class="tabela-padrao /g) || []).length, 1, 'a Cotação: a tabela no padrão')
+    assert.equal((cot.match(/<div class="moldura-cotacao border-\[0\.75px\] rounded overflow-auto"/g) || []).length, 1, 'a Cotação: uma moldura só')
+  }
   assert.doesNotMatch(tpl, /class="border rounded-md overflow/, 'sem a moldura antiga')
   // Na origem: sem listra, hover âmbar, cabeçalho verde, border-l, cor de lote.
   assert.doesNotMatch(tpl, /even:bg-muted|hover:bg-amber-50|bg-emerald-800|uppercase tracking-wide">/, 'sem listra, hover âmbar e cabeçalho verde')
@@ -185,7 +192,8 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   assert.match(estilo, /\.lote-link \{[^}]*\}/)
   assert.doesNotMatch(estilo.match(/\.lote-link \{[^}]*\}/)[0], /background|color/)
   assert.match(estilo, /\.texto-corte \{\s*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/)
-  assert.match(estilo, /\.cot-table th\.fab-inicio,\s*\.cot-table td\.fab-inicio \{\s*padding-left: 16px;/)
+  // M-990: a matriz da Cotação (os fabricantes começando com 16px) saiu.
+  assert.doesNotMatch(estilo, /\.cot-table|\.fab-inicio|\.cot-input/, 'sem as regras da matriz da Cotação')
   assert.doesNotMatch(estilo, /\.lote-label|\.lote-value|lote-quant-cell-cel/, 'sem as regras do cabeçalho de 10 a 14 linhas')
   assert.doesNotMatch(estilo, /overflow-wrap: anywhere|width: 50px/, 'o rótulo não quebra no meio')
   // M-279: Saldo, Fechar, Anexar (DI), a lixeira e o selo do lote saíram do
@@ -203,10 +211,16 @@ assert.ok(!corposDe('.dark').some((c) => c.includes('box-shadow')), 'nenhuma som
   // Sem edição (só ver): a letra é a preta da célula, sem o cinza de 70%; só o
   // cursor muda. Campos do lote herdam a cor da célula.
   assert.match(estilo, /\.cell-input:disabled \{\s*cursor: not-allowed;\s*opacity: 1;/)
-  assert.match(estilo, /\.cot-input:disabled \{\s*cursor: not-allowed;\s*opacity: 1;/)
+  // M-990: os campos da Cotação (components/ImportacaoCotacao.vue), a mesma regra.
+  {
+    const cot = semComentario(parse(ler('../components/ImportacaoCotacao.vue')).descriptor.styles.map((x) => x.content).join('\n'))
+    assert.match(cot, /\.cot-campo:disabled \{\s*cursor: not-allowed;\s*opacity: 1;/)
+    assert.doesNotMatch(cot, /opacity: 0\.7/, 'a Cotação: campo sem edição sem o cinza de 70%')
+  }
   assert.doesNotMatch(estilo, /opacity: 0\.7/, 'campo sem edição sem o cinza de 70%')
-  // Cabeçalhos com só a 1ª letra maiúscula também na Cotação do Celular e no Frete.
-  assert.match(tpl, /<th style="width: 130px">Tipo frete<\/th>/)
+  // Cabeçalhos com só a 1ª letra maiúscula também no Frete (M-990: a Cotação do Celular, com o
+  // "Tipo frete", saiu).
+  assert.doesNotMatch(tpl, /Tipo frete/)
   assert.match(tpl, /<th>Valor unit\. \(US\$\)<\/th>/)
   assert.doesNotMatch(tpl, /Tipo Frete|Valor Unit\./)
   // Sem grade, fundo, maiúsculas e traço escuro locais.
@@ -317,6 +331,11 @@ function apiFalsa(cat, produtos, lotes, chamadas, salvo) {
 const ADMIN = { isAdmin: true, user: { role: 'admin', permissions: {} } }
 const LEITOR = { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true } } } }
 
+// M-990 (16/12/2026): os dublês da Cotação e do Simulador (com o departamento que a página manda).
+const DUBLES_M990 = {
+  ImportacaoCotacao: { props: ['categoria', 'podeEditar', 'podeExcluir', 'admin', 'api'], render() { return Vue.h('div', { 'data-cotacao': this.categoria }) } },
+  ImportacaoSimulador: { props: ['api'], render: () => Vue.h('div', { 'data-simulador': '' }) },
+}
 async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   const chamadas = []
   const avisos = []
@@ -344,6 +363,9 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   app.component('ImportacaoLotePainel', vazio)
   // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
   app.component('ImportacaoLotes', vazio)
+  // M-990: a Cotação e o Simulador são componentes (tests/importacao-cotacao-m990.cjs); aqui só os dublês,
+  // com o departamento que a página manda.
+  for (const [n, d] of Object.entries(DUBLES_M990)) app.component(n, d)
   // M-803 (11/12/2026): o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
   app.component('GerenteArea', vazio)
   app.config.warnHandler = (msg) => avisos.push(msg)
@@ -358,6 +380,7 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
     app2.component('ImportacaoCaixas', { render: () => null })
     app2.component('ImportacaoLotePainel', { render: () => null })
     app2.component('ImportacaoLotes', { render: () => Vue.h('div', { 'data-aba-lote': '' }) })
+    for (const [n, d] of Object.entries(DUBLES_M990)) app2.component(n, d)
     app2.component('GerenteArea', { render: () => null })
     return new JSDOM(await renderToString(app2)).window.document
   }
@@ -396,12 +419,6 @@ function linhaVazia(doc) {
 const MSG_FILTRO = 'Nenhum produto com esse filtro. Limpar filtro'
 // M-279: as linhas vêm do Estoque; sem "Criar produto".
 const MSG_VAZIA = { celular: 'Nenhum produto.', mala: 'Nenhum produto.', eletro: 'Nenhum produto.' }
-// Sub-aba Cotação do Celular: a tabela com Tipo frete (M-240: só a 1ª maiúscula).
-function cotacaoCelular(doc) {
-  const tabela = [...doc.querySelectorAll('table')].find((t) => texto(t.querySelector('thead')).includes('Tipo frete'))
-  assert.ok(tabela, 'tabela da Cotação do Celular')
-  return { linhas: [...tabela.querySelectorAll('tbody > tr')], texto: texto(tabela.querySelector('tbody')) }
-}
 // M-240 (02/12/2026): só a 1ª letra maiúscula; siglas inteiras. M-279
 // (02/12/2026): as colunas que vêm do Estoque no lugar de Produto e SKU. M-520
 // (06/12/2026): DUIMP e NCM saíram (o 1º lote vem logo depois da Reposição).
@@ -560,13 +577,16 @@ const VERMELHO = '!text-red-700'
     estado.definirDesmarcadas('reposicao', [])
     estado.search = 'nao-existe'
     assert.equal(texto(linhaVazia(await deNovo())), MSG_FILTRO)
-    // A Cotação do Celular lista todos: a busca e a reposição são da aba
-    // Importação e não aparecem lá.
+    // M-990 (16/12/2026): a Cotação é a lista dela (components/ImportacaoCotacao.vue, com a busca
+    // dela): a busca e a reposição da aba Compras não vão para lá, e a grade não aparece.
     reposicao('sem_dado')
     estado.tab = 'cotacao'
-    const cot = cotacaoCelular(await deNovo())
-    assert.ok(!cot.texto.includes('Nenhum produto'), 'Cotação sem a linha vazia')
-    assert.deepEqual(cot.linhas.map((tr) => texto(tr.children[1])), CELULAR.map((p) => p.sku), 'Cotação sem o filtro da Importação (nem a ordem da Descrição)')
+    {
+      const d = await deNovo()
+      assert.equal(d.querySelector('[data-cotacao]')?.getAttribute('data-cotacao'), 'celular', 'a Cotação do departamento')
+      assert.ok(!d.querySelector('.estoque-grid'), 'sem a grade da Compras')
+      assert.ok(!texto(d.body).includes('Nenhum produto'), 'sem a linha vazia da Compras')
+    }
     estado.tab = 'mala'
     // "Limpar filtro" zera a busca e os filtros (M-281: limpa tudo).
     estado.limparFiltro()
@@ -685,8 +705,9 @@ const VERMELHO = '!text-red-700'
     estado.definirDesmarcadas('reposicao', ['sobra', 'sem_dado'])
     assert.equal(texto(linhaVazia(await deNovo())), MSG_VAZIA[cat], `${cat}: sem produto nenhum, com filtro`)
     if (cat === 'celular') {
+      // M-990: o "Nenhum produto na cotação" é da lista (tests/importacao-cotacao-m990.cjs).
       estado.tab = 'cotacao'
-      assert.equal(cotacaoCelular(await deNovo()).texto, 'Nenhum produto na categoria celular.')
+      assert.equal((await deNovo()).querySelector('[data-cotacao]')?.getAttribute('data-cotacao'), 'celular')
       estado.tab = 'mala'
     }
     // M-279: sem "Criar produto" (nem a janela dele).
@@ -714,12 +735,19 @@ const VERMELHO = '!text-red-700'
     assert.deepEqual(cats, ['Celular', 'Eletro', 'Mala'], 'M-23: ordem alfabética')
     assert.ok(!chamadas.some((c) => c.url.startsWith('/api/importacao/kit')), 'nada da aba Kit é carregado')
     // M-517 (05/12/2026): a sub-aba "Importação" virou "Compras" (mesmo lugar, mesma ordem).
-    const abas = (d) => botoes(d).filter((b) => ['Compras', 'Importação', 'Resumo', 'Cotação', 'Certificações', 'Frete', 'Kit'].includes(b))
-    assert.deepEqual(abas(doc), ['Compras', 'Resumo', 'Cotação', 'Certificações', 'Frete'])
+    // M-990 (16/12/2026): + o Simulador, a última nos três departamentos.
+    const abas = (d) => botoes(d).filter((b) => ['Compras', 'Importação', 'Resumo', 'Cotação', 'Certificações', 'Frete', 'Kit', 'Simulador'].includes(b))
+    assert.deepEqual(abas(doc), ['Compras', 'Resumo', 'Cotação', 'Certificações', 'Frete', 'Simulador'])
     // M-279: o Recarregar saiu de todas as sub-abas (a tela se relê sozinha).
-    for (const aba of ['mala', 'resumo', 'cotacao', 'frete']) {
+    for (const aba of ['mala', 'resumo', 'cotacao', 'frete', 'simulador']) {
       estado.tab = aba
       assert.ok(!botoes(await deNovo()).includes('Recarregar'), `${aba}: sem Recarregar`)
+    }
+    estado.tab = 'simulador'
+    {
+      const d = await deNovo()
+      assert.ok(d.querySelector('[data-simulador]'), 'aba Simulador mostra o Simulador')
+      assert.ok(!d.querySelector('[data-cotacao]') && !d.querySelector('.estoque-grid'), 'só o Simulador')
     }
     estado.tab = 'certificacoes'
     const d2 = await deNovo()
@@ -727,14 +755,14 @@ const VERMELHO = '!text-red-700'
     assert.ok(!botoes(d2).includes('Recarregar'), 'o Recarregar da Importação some (a tela tem o dela)')
     for (const cat of ['mala', 'eletro']) {
       const { doc: d } = await abrir({ cat, produtos: [], lotes: [] })
-      assert.deepEqual(abas(d), ['Compras', 'Resumo', 'Cotação', 'Certificações'], `${cat}: abas`)
+      assert.deepEqual(abas(d), ['Compras', 'Resumo', 'Cotação', 'Certificações', 'Simulador'], `${cat}: abas`)
     }
     // Quem vê Compras mas não vê Certificações não ganha a aba.
     const { doc: d3 } = await abrir({ cat: 'mala', produtos: [], lotes: [], auth: LEITOR })
-    assert.deepEqual(abas(d3), ['Compras', 'Resumo', 'Cotação'])
+    assert.deepEqual(abas(d3), ['Compras', 'Resumo', 'Cotação', 'Simulador'])
     const comCert = { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true }, financeiro_suprimentos: { view: true } } } }
     const { doc: d4 } = await abrir({ cat: 'mala', produtos: [], lotes: [], auth: comCert })
-    assert.deepEqual(abas(d4), ['Compras', 'Resumo', 'Cotação', 'Certificações'])
+    assert.deepEqual(abas(d4), ['Compras', 'Resumo', 'Cotação', 'Certificações', 'Simulador'])
     // M-280 (02/12/2026): a aba "Lote" à direita de Mala, igual às outras. M-409 (03/12/2026): sem
     // contagem nenhuma; o resumo dos lotes continua lido (o rodapé do painel usa). M-803 (11/12/2026):
     // o Gerente na frente e os departamentos + Lote em A–Z.

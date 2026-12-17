@@ -131,6 +131,8 @@ async function abrirPagina({ query = {}, auth = ADMIN } = {}) {
     app.component('ImportacaoCaixas', { render: () => null })
     app.component('ImportacaoLotePainel', { render: () => null })
     app.component('ImportacaoLotes', { emits: ['total'], render: () => Vue.h('div', { 'data-aba-lote': '' }) })
+    // M-990: a Cotação e o Simulador são componentes (tests/importacao-cotacao-m990.cjs); aqui só os dublês.
+    for (const n of ['ImportacaoCotacao', 'ImportacaoSimulador']) app.component(n, { render: () => null })
     app.component('GerenteArea', {
       props: ['area', 'aba'],
       emits: ['update:aba'],

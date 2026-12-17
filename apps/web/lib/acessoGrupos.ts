@@ -143,8 +143,10 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
   ['Suprimentos', [
     { nome: 'Compras', dentro: [
       adm(GERENTE), ...com('importacao', 'Lote'),
+      // M-990 (16/12/2026): o Simulador (a última sub-aba, o mesmo para os três), na caixinha da Compras: Ver
+      // abre, Editar grava (o servidor responde pode_editar pela mesma chave).
       { nome: DEPARTAMENTOS, dentro: [
-        ...com('importacao', 'Compras', 'Cotação', 'Frete', 'Resumo'), { nome: 'Certificações', chave: 'financeiro_suprimentos', precisa: 'importacao' },
+        ...com('importacao', 'Compras', 'Cotação', 'Frete', 'Resumo', 'Simulador'), { nome: 'Certificações', chave: 'financeiro_suprimentos', precisa: 'importacao' },
       ] },
     ] },
   ]],

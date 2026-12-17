@@ -214,6 +214,8 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
   app.component('ImportacaoLotePainel', { render: () => null })
   // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
   app.component('ImportacaoLotes', { render: () => null })
+  // M-990: a Cotação e o Simulador são componentes (tests/importacao-cotacao-m990.cjs); aqui só os dublês.
+  for (const n of ['ImportacaoCotacao', 'ImportacaoSimulador']) app.component(n, { render: () => null })
   // M-803 (11/12/2026): o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
   app.component('GerenteArea', { render: () => null })
   app.config.warnHandler = (msg) => avisos.push(msg)
@@ -227,6 +229,8 @@ async function abrir({ cat, produtos, lotes, auth = ADMIN }) {
     app2.component('ImportacaoCaixas', { render: () => null })
     app2.component('ImportacaoLotePainel', { props: ['lote'], render() { return Vue.h('aside', { 'data-painel-lote': this.lote.id }) } })
     app2.component('ImportacaoLotes', { render: () => null })
+    // M-990: a Cotação e o Simulador são componentes (tests/importacao-cotacao-m990.cjs); aqui só os dublês.
+    for (const n of ['ImportacaoCotacao', 'ImportacaoSimulador']) app2.component(n, { render: () => null })
     app2.component('GerenteArea', { render: () => null })
     return new JSDOM(await renderToString(app2), { pretendToBeVisual: true }).window.document
   }
@@ -492,7 +496,9 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
       for (const [aba, esperado] of [
         // M-280: o número da aba Lote (GET /lotes/resumo) vem com os contadores, em todas.
         ['resumo', ['GET /api/importacao/categoria-counts', 'GET /api/importacao/lotes/resumo', 'GET /api/importacao/resumo?categoria=celular']],
-        ['cotacao', ['GET /api/importacao/categoria-counts', 'GET /api/importacao/cotacao/params?categoria=celular', 'GET /api/importacao/lotes/resumo', 'GET /api/importacao/products?categoria=celular']],
+        // M-990 (16/12/2026): a Cotação e o Simulador se releem sozinhos (os componentes deles): aqui, só os contadores.
+        ['cotacao', ['GET /api/importacao/categoria-counts', 'GET /api/importacao/lotes/resumo']],
+        ['simulador', ['GET /api/importacao/categoria-counts', 'GET /api/importacao/lotes/resumo']],
         ['frete', ['GET /api/importacao/categoria-counts', 'GET /api/importacao/frete?categoria=celular&pago=false', 'GET /api/importacao/lotes/resumo']],
       ]) {
         estado.tab = aba
@@ -567,7 +573,6 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
       const linha = estado.products.find((p) => p.id === 'p1')
       const limpaTimers = () => {
         for (const k of Object.keys(estado.saveTimers)) { clearTimeout(estado.saveTimers[k]); delete estado.saveTimers[k] }
-        for (const k of Object.keys(estado._cotacaoSaveTimers)) { clearTimeout(estado._cotacaoSaveTimers[k]); delete estado._cotacaoSaveTimers[k] }
         estado.celulasPendentes.clear()
       }
       estado.scheduleLoteItemValor(linha, 'ag299', '90,00')
@@ -585,16 +590,16 @@ const ROTULOS = ['Descrição', 'Produto modelo', 'Produto modelo fabricante', '
       servidor.segurar['PATCH /api/importacao/lotes/ag299'].soltar()
       await gravandoLote
       servidor.segurar = {}
-      estado.scheduleSaveCotacaoProduto(linha, 'valor_usd', '91')
-      await pula('gravando', 'Cotação (produto)')
-      limpaTimers()
-      estado.scheduleCotCell('cp1', 'cf1', 'valor_real', '10')
-      await pula('gravando', 'Cotação (célula)')
-      limpaTimers()
-      // Timer da Cotação que já disparou não segura mais (a chave sai).
-      estado.scheduleSaveCotacaoProduto(linha, 'valor_usd', '91')
-      await espera(650)
-      assert.deepEqual(Object.keys(estado._cotacaoSaveTimers), [])
+      // M-990 (16/12/2026): a Cotação (components/ImportacaoCotacao.vue) grava com o `api` da página:
+      // a gravação dela no ar segura a releitura daqui também (a espera dela: tests/importacao-cotacao-m990.cjs).
+      servidor.segurar = { 'PATCH /api/importacao/cotacao-itens/c1': segura() }
+      const gravandoCotacao = estado.api('/api/importacao/cotacao-itens/c1', { method: 'PATCH', body: { valor_usd: 91 } })
+      await espera(5)
+      await pula('gravando', 'Cotação (gravação no ar)')
+      servidor.segurar['PATCH /api/importacao/cotacao-itens/c1'].soltar()
+      await gravandoCotacao
+      servidor.segurar = {}
+      assert.equal('_cotacaoSaveTimers' in estado, false, 'a espera da Cotação de antes saiu da página')
       // Gravação no ar (o PUT da Quant ainda não voltou; M-520: era o PATCH do NCM).
       servidor.segurar = { 'PUT /api/importacao/lotes/ag299/items': segura() }
       const gravando = estado.persistLoteItem(linha, 'ag299', 93)

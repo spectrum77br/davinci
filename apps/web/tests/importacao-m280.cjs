@@ -1336,6 +1336,8 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
           emits: ['total'],
           setup(_, { emit }) { aba.emitir = emit; aba.montagens++; return () => Vue.h('div', { 'data-aba-lote': '' }) },
         })
+        // M-990: a Cotação e o Simulador são componentes (tests/importacao-cotacao-m990.cjs); aqui só os dublês.
+        for (const n of ['ImportacaoCotacao', 'ImportacaoSimulador']) app.component(n, { render: () => null })
         app.config.warnHandler = (m) => vueAvisos.push(m)
       }
       const app = Vue.createSSRApp({ ...C, async setup(p, ctx) { const s = await C.setup(p, ctx); caixaEstado.estado = Vue.proxyRefs(s); return s } })

@@ -237,6 +237,8 @@ async function abrir({ guardado = {}, manter = false } = {}) {
   app.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
   app.component('CertificacoesPainel', { render: () => null })
   app.component('ImportacaoLotes', { emits: ['total'], render: () => null })
+  // M-990: a Cotação e o Simulador são componentes (tests/importacao-cotacao-m990.cjs); aqui só os dublês.
+  for (const n of ['ImportacaoCotacao', 'ImportacaoSimulador']) app.component(n, { render: () => null })
   // M-803: o Gerente da Compras (a aba de cima); aqui só o dublê.
   app.component('GerenteArea', { props: ['area', 'aba'], emits: ['update:aba'], render: () => null })
   app.component('ImportacaoLotePainel', { props: ['lote', 'produtos', 'pecas'], render() { return Vue.h('aside', { 'data-painel': this.lote.id }, [`${this.produtos} produtos ${this.pecas} peças`, Vue.h('input', { 'data-lote': this.lote.id })]) } })

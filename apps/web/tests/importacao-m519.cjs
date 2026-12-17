@@ -6,8 +6,10 @@
 //  - a linha de Compras desligado que fica pelo lote aberto (dica_compras) tem o ícone âmbar antes da
 //    Descrição e a dica "Compras desligado; fica até o lote fechar" (com o nome inteiro em cima); as
 //    outras, sem ícone, com a dica de antes (só o nome; sem nome, sem dica);
-//  - a contagem da barra, o Excel da lista e a Cotação do Celular saem das linhas que o servidor
-//    manda: com a linha desligada fora da resposta (lote fechado), ela sai das três na releitura;
+//  - a contagem da barra e o Excel da lista saem das linhas que o servidor manda: com a linha
+//    desligada fora da resposta (lote fechado), ela sai das duas na releitura (M-990, 16/12/2026: a
+//    Cotação do Celular, que listava as linhas da Compras, virou a lista da Cotação, produto +
+//    fornecedor, components/ImportacaoCotacao.vue; não sai mais destas linhas);
 //  - Mala e Eletro iguais (a dica e a contagem); nada é apagado pela tela (nenhum DELETE).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -117,7 +119,7 @@ function app(C, setup) {
   const a = Vue.createSSRApp({ ...C, ...(setup ? { setup } : {}) })
   a.component('PageHeader', { props: ['title'], render() { return Vue.h('h1', this.title) } })
   // M-803 (11/12/2026): + o Gerente da Compras (a 1ª aba de cima), só o dublê.
-  for (const nome of ['CertificacoesPainel', 'ImportacaoCaixas', 'ImportacaoLotePainel', 'ImportacaoLotes', 'GerenteArea']) {
+  for (const nome of ['CertificacoesPainel', 'ImportacaoCaixas', 'ImportacaoLotePainel', 'ImportacaoLotes', 'GerenteArea', 'ImportacaoCotacao', 'ImportacaoSimulador']) {
     a.component(nome, { render: () => null })
   }
   return a
@@ -159,7 +161,7 @@ function excelPorCodigo(estado) {
 }
 
 ;(async () => {
-  // ══════════════════════════════ Celular: a dica, a contagem, o Excel e a Cotação
+  // ══════════════════════════════ Celular: a dica, a contagem e o Excel
   {
     const ag299 = lote('ag299', 'AG299')
     const produtos = [
@@ -191,26 +193,16 @@ function excelPorCodigo(estado) {
     assert.equal(grade['dg053.ci'].children[0].title, 'Uranyx A17 Pro Max 12.128 - Laranja', 'a dica de antes')
     assert.doesNotMatch(texto(doc.querySelector('table.estoque-grid')), /Bling|Tabela de Preços/)
 
-    // Contagem da barra, Excel da lista e Cotação do Celular: as 4 linhas que o servidor mandou.
+    // Contagem da barra e Excel da lista: as 4 linhas que o servidor mandou.
     assert.equal(texto(doc.querySelector('[data-contagem]')), '4 produtos · 1 lote')
     assert.deepEqual(excelPorCodigo(estado).sort(), ['dg053.ci', 'dg057.ci', 'dg060.ci', 'dg061.ci'])
-    estado.tab = 'cotacao'
-    await Vue.nextTick()
-    doc = await desenhar()
-    const skusCotacao = () => [...doc.querySelectorAll('table.tabela-padrao tbody > tr')].map((tr) => texto(tr.children[1]))
-    assert.deepEqual(skusCotacao().sort(), ['dg053.ci', 'dg057.ci', 'dg060.ci', 'dg061.ci'])
 
-    // O AG299 fecha: o servidor não manda mais as desligadas — saem da contagem, do Excel e da Cotação.
+    // O AG299 fecha: o servidor não manda mais as desligadas — saem da contagem e do Excel.
     servidor.produtos = servidor.produtos.filter((p) => !p.dica_compras)
     servidor.lotes = [lote('ag299', 'AG299', { fechamento: '2026-12-06', is_aberto: false })]
     servidor.contagem.celular = 2
     // A releitura olha o documento (aba à vista, cursor, janela aberta): o da tela desenhada.
     globalThis.document = doc
-    assert.equal(await estado.releituraAutomatica(), 'relida', 'Cotação relê')
-    doc = await desenhar()
-    assert.deepEqual(skusCotacao().sort(), ['dg053.ci', 'dg060.ci'])
-    estado.tab = 'mala'
-    await Vue.nextTick()
     assert.equal(await estado.releituraAutomatica(), 'relida', 'Compras relê')
     delete globalThis.document
     doc = await desenhar()
