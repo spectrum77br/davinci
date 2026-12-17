@@ -11,6 +11,10 @@ reescrito a cada leitura dela: a mudança feita aqui sumiria na leitura seguinte
     `trocar` = o item passa a ter o código novo (o número do produto, sem o armazém);
     `tirar` = o item sai e o valor dele vai para o que fica (a mesma conta de
     `pedido_alteracoes.corpo_para_tirar`: o total da venda não muda).
+    `tirar` SEM quem receba (o pedido fake, 17/12/2026) = o item sai e o valor dele sai do
+    pedido: sem produto nenhum, os Produtos ficam 0, o desconto 0 e o total da venda cai para o
+    frete (a mesma conta de `pedido_alteracoes.corpo_para_tirar_o_unico`). Refeita a cada
+    gravação do espelho, como as outras: o aviso do pedido não traz o total da conta de volta.
 
 Pelo espelho a mudança vale em todo lugar: o Estoque reserva e dá baixa pelos itens do espelho, a
 planilha da NF e a separação leem as linhas dele. Nada aqui escreve na conta de origem.
@@ -96,12 +100,14 @@ def _tirar(itens: list[Any], ajuste: Any) -> list[Any]:
     unitário = (valor total dela + valor tirado) ÷ quantidade dela. A divisão que não fecha no
     centavo (Qtd > 1) vira uma linha nova do mesmo produto, no fim, com as unidades que levam
     1 centavo a mais (`pedido_alteracoes.corpo_para_tirar`). Sem ter como fazer a conta, nada
-    muda."""
+    muda. Sem quem receba (o pedido fake): as linhas saem e o valor sai junto (`_sem_o_valor`)."""
     sai, recebe = chave(ajuste.codigo), chave(ajuste.codigo_recebe)
     saem = [i for i in itens if _da_conta(i, sai)]
     if not sai or not saem:
         return itens
     ficam = [i for i in itens if not _da_conta(i, sai)]
+    if not recebe:
+        return ficam
     da_conta = [i for i in ficam if isinstance(i, Mapping) and not i.get(pedido_itens_locais.MARCA)]
     # Quem recebe saiu do pedido na conta: o valor vai para o primeiro que fica.
     alvo = next((i for i in da_conta if _da_conta(i, recebe)), None) or next(iter(da_conta), None)
@@ -130,12 +136,61 @@ def _tirar(itens: list[Any], ajuste: Any) -> list[Any]:
     return [*saida, *([extra] if extra else [])]
 
 
+def _soma(itens: Sequence[Any]) -> Decimal | None:
+    """Quantidade × valor das linhas; None se alguma não dá para ler."""
+    soma = Decimal(0)
+    for item in itens:
+        if not isinstance(item, Mapping):
+            continue
+        q, v = _dec(item.get("quantidade")), _dec(item.get("valor"))
+        if q is None or v is None:
+            return None
+        soma += q * v
+    return soma
+
+
+def _reais(valor: Decimal) -> float:
+    return float(valor.quantize(Decimal("0.01")))
+
+
+def _sem_o_valor(saida: dict[str, Any], saem: Sequence[Any], itens: Sequence[Any]) -> None:
+    """O valor das linhas que saíram sem ninguém receber (o pedido fake) sai dos totais do pedido.
+
+    Sem produto da conta no pedido (o caso da lixeira: o único produto saiu), como o corpo do
+    `pedido_alteracoes.corpo_para_tirar_o_unico`: os Produtos são os itens que ficaram (os que o
+    DaVinci pôs, normalmente nenhum), o desconto 0 e o total da venda = frete + outras despesas.
+    É este total que o Faturamento soma (`bling_orders.total`). Com produto da conta ainda no
+    pedido (a conta mudou depois), só o valor que saiu deixa os Produtos e o total."""
+    produtos = "totalprodutos" if "totalprodutos" in saida else "totalProdutos"
+    sobra = [i for i in itens if isinstance(i, Mapping) and not i.get(pedido_itens_locais.MARCA)]
+    if not sobra:
+        transporte = saida.get("transporte")
+        frete = _dec(transporte.get("frete")) if isinstance(transporte, Mapping) else None
+        outras = _dec(saida.get("outrasDespesas"))
+        saida[produtos] = _reais(_soma(itens) or Decimal(0))
+        if isinstance(saida.get("desconto"), Mapping):
+            saida["desconto"] = {"valor": 0, "unidade": "REAL"}
+        elif "desconto" in saida:
+            saida["desconto"] = 0
+        saida["total"] = _reais((frete or Decimal(0)) + (outras or Decimal(0)))
+        return
+    tirado = _soma(saem)
+    if tirado is None:
+        logger.warning("pedido_ajuste_local_valor_sem_conta", bling_id=saida.get("id"))
+        return
+    for campo in (produtos, "total"):
+        atual = _dec(saida.get(campo))
+        if atual is not None:
+            saida[campo] = _reais(atual - tirado)
+
+
 def aplicar(raw_order: Mapping[str, Any], ajustes: Sequence[Any]) -> dict[str, Any]:
     """O pedido lido da conta com as mudanças refeitas, na ordem. PURA: devolve outro dicionário.
 
     A mudança que o pedido já leva (o id dela na `MARCA`) não é feita de novo. A que não acha o
     item (a conta já não o tem) não faz nada. Erro numa mudança nunca derruba a gravação do
-    espelho: ela fica de fora e o log avisa.
+    espelho: ela fica de fora e o log avisa. O `tirar` sem quem receba leva o valor junto: os
+    totais do pedido mudam (`_sem_o_valor`); nas outras mudanças eles ficam como vieram.
     """
     saida = dict(raw_order)
     itens = raw_order.get("itens")
@@ -144,12 +199,17 @@ def aplicar(raw_order: Mapping[str, Any], ajustes: Sequence[Any]) -> dict[str, A
     feitos = [str(x) for x in (raw_order.get(MARCA) or [])]
     atuais = list(itens)
     mudou = False
+    sem_valor: list[Any] = []  # as linhas que saíram sem ninguém receber o valor
     for ajuste in ajustes:
         if str(ajuste.id) in feitos:
             continue
         try:
             if ajuste.tipo == TROCAR:
                 atuais = _trocar(atuais, ajuste)
+            elif ajuste.tipo == TIRAR and not chave(ajuste.codigo_recebe):
+                saem = [i for i in atuais if _da_conta(i, chave(ajuste.codigo))]
+                atuais = _tirar(atuais, ajuste)
+                sem_valor.extend(saem)
             elif ajuste.tipo == TIRAR:
                 atuais = _tirar(atuais, ajuste)
         except Exception as e:  # noqa: BLE001
@@ -165,6 +225,8 @@ def aplicar(raw_order: Mapping[str, Any], ajustes: Sequence[Any]) -> dict[str, A
     if mudou:
         saida["itens"] = atuais
         saida[MARCA] = feitos
+        if sem_valor:
+            _sem_o_valor(saida, sem_valor, atuais)
     return saida
 
 

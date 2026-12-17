@@ -357,6 +357,29 @@ async def test_a_copia_nao_tem_cliente_nem_botao(db, client, erp, caixa, liberad
     assert f["totais"]["total"] == 47.93 and len(f["alteracoes"]) == 1
 
 
+async def test_o_pedido_fake_sem_produto_mostra_o_espelho_zerado(db, client, erp, caixa, liberado):
+    """17/12/2026, o pedido fake: a lixeira tirou o único produto pelo DaVinci. O espelho fica
+    com a linha do pedido sem item, Produtos 0 e o total que ficou (o frete); o ERP ainda tem a
+    venda da loja com o produto. A ficha mostra o pedido sem produto e os totais do espelho, sem
+    lixeira."""
+    c = await caixa.conversa(IntegrationPlatform.SHOPEE, SHOPEE)
+    db.add(BlingOrder(
+        bling_id=9001, item_index=0, numero=N_SHOPEE, numeroloja=SHOPEE, situacao="6",
+        item_codigo=None, totalprodutos=0, total=12.5, data=AGORA,
+    ))
+    await db.commit()
+    await alteracao(
+        db, N_SHOPEE, "produto_removido", valor=3095.0, sku_antes="dg090.pi+a001.pi"
+    )
+    f = await ler(client, c)
+    assert f["estado"] == "ficha" and f["produtos"] == []
+    t = f["totais"]
+    assert (t["itens"], t["quantidades"]) == (0, 0)
+    assert (t["produtos"], t["desconto"], t["total"]) == (0.0, 0.0, 12.5)
+    assert f["pode_tirar"] is False and f["pode_tirar_o_unico"] is False
+    assert [a["texto"] for a in f["alteracoes"]] == ["produto_removido 0"]
+
+
 # ── Os botões ─────────────────────────────────────────────────────────────
 
 

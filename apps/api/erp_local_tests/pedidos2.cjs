@@ -1587,8 +1587,18 @@ test('Pedido fake (07/12): with the orders in the own ERP (pode_tirar_o_unico) t
  const aviso=e.panel().querySelector('tr.pv-tirar .pv-trocar-aviso').textContent;
  assert.match(aviso,/\(b115\.16\.20\.24\) sai do pedido e o pedido fica sem produto: nada fica reservado nem sai do estoque por ele\. O total da venda deixa de ser .+ e a nota não sai sozinha\.$/);
  assert.doesNotMatch(aviso,/passa para/);
+ // 17/12/2026: a resposta diz que o pedido ficou sem produto (`sem_produto`) e o total que ficou no espelho (o frete).
+ e.f.depois['310854']={pode_tirar_o_unico:false,sem_produto:true,total_sem_produto:12};
  e.panel().querySelector('[data-pv-tirar-confirmar]').click();await settle();
  assert.deepEqual(e.calls('/api/pedidos-venda/310854/tirar-produto').map(c=>c.body),[{sku:'b115.16.20.24',sku_recebe:''}]);
+ // O pedido sem produto: nenhuma linha (só o "—"), nenhuma lixeira, os totais do espelho.
+ assert.deepEqual(linhasDosProdutos(e),[['','—']]);assert.equal(lixeiras().length,0);
+ assert.equal(e.panelRows().find(r=>r[2]&&r[2].startsWith('Produto tirado'))[2],'Produto tirado: Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Preto (b115.16.20.24) · Qtd 1 · 678,88; o pedido ficou sem produto');
+ assert.deepEqual(['Nº de itens','Soma das quantidades','Total dos itens','Desconto','Total da venda'].map(r=>campoDe(e,r)),['0','0','0,00','0,00','12,00']);
+ // Reaberto (o GET traz o mesmo): igual, mesmo com a lista da loja ainda com o produto.
+ e.key(e.d.body,'Escape');open('2000016301250687');await settle();
+ assert.deepEqual(linhasDosProdutos(e),[['','—']]);assert.equal(campoDe(e,'Total da venda'),'12,00');
+ delete e.f.depois['310854'];
  // Com 2 produtos a marca não muda nada: a lixeira segue pela regra de sempre (pode_tirar).
  e.f.resumoResp=null;e.f.alt['310854']=[];e.f.altExtra['310854']={...PODE_TUDO,pode_tirar:false,pode_tirar_o_unico:true};e.key(e.d.body,'Escape');open('2000016301250687');await settle();
  assert.equal(lixeiras().length,0);

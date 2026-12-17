@@ -1972,12 +1972,15 @@ async def test_tirar_incerto_com_a_linha_do_robo_no_meio_registra(
 
 
 # ── O pedido fake: tirar o ÚNICO produto, só com os pedidos no ERP próprio (07/12/2026) ──
+#
+# Este arquivo segura a chave de reserva (o PUT na conta, `_incluir_pelo_bling`). De fábrica a
+# lixeira do único grava só no DaVinci (17/12/2026): test_pedido_alterar_tirar_pelo_davinci.py.
 
 
 @pytest.fixture
 def no_erp(monkeypatch):
     """O dia da troca: o cliente de pedidos fala com o ERP próprio (`bling_e_o_erp`)."""
-    monkeypatch.setattr(svc, "tirar_o_unico_liberado", lambda: True)
+    monkeypatch.setattr(svc, "bling_e_o_erp", lambda: True)
 
 
 async def test_tirar_o_unico_com_o_sistema_de_antes_segue_recusado(client, db, harry, monkeypatch):
@@ -2020,7 +2023,9 @@ async def test_tirar_o_unico_no_erp_deixa_o_pedido_sem_produto(
     fat = (await db.execute(select(NfFaturamento))).scalar_one()
     assert fat.status_faturamento == "erro" and f"Tirar {AZUL}" in fat.erro_faturamento
     # O espelho: a linha do pedido fica, sem item, com o total novo.
-    assert await _espelho(db) == [(0, None, None, None, None, None, Decimal("0.00"), None)]
+    assert await _espelho(db) == [
+        (0, None, None, None, None, Decimal("0.00"), Decimal("0.00"), None)
+    ]
     assert [k["pedido_bling"] for k in _ambiente] == [NUMERO]  # o retrato da Margem refeito
     # O mesmo clique de novo não manda outro PUT; outro clique já não acha o produto.
     assert len(await _linhas(db)) == 1

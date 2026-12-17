@@ -818,6 +818,54 @@ def test_alteracao_antes_da_saida_ou_em_pedido_que_nao_esta_baixado_nao_acerta(e
     assert rodar(erp, dv)["acertos"] == 0 and fisico(erp, "dg1.ci") == 9
 
 
+def test_pedido_fake_sem_produto_depois_da_saida_devolve_todas_as_pecas(erp, cena):
+    """17/12/2026 (Eduardo: "quando clicamos em excluir, ele sai e fica zerado no pedido porque e
+    fake e volta para o estoque normal"): a lixeira do único produto depois da saída, com o pedido
+    já Entregue (o acerto não olha a situação). O espelho do DaVinci fica com a linha do pedido
+    sem item e a leitura traz `itens` nulo (o json_agg do FILTER sem linha): tudo o que o pedido
+    baixou volta ao Físico como estorno, com o motivo do acerto, e o livro fica sem peça."""
+    dv = cena
+    ligar(erp, dv)
+    dv.pedido(1, 710, ("dg1.ci+a3.ci+a19.ci", 1), ("dg1.ci", 2))
+    dv.troca(1, 21, 15)
+    assert rodar(erp, dv)["baixas"] == 1
+    assert [fisico(erp, s) for s in ("dg1.ci", "a3.ci", "a19.ci")] == [7, 9, 9]
+    dv.troca(1, 15, 83953)  # Em andamento → Entregue: nenhuma caixinha de estoque
+    rodar(erp, dv)
+    assert livro(erp, 1)["estado"] == "baixada"
+    # A conta do acerto com o pedido sem item: nenhuma peça fica fora do Físico.
+    with erp.connection() as db:
+        assert bp.planejar_acerto(db, bp._livro(db, 1), [], 1) == {}
+        assert bp.planejar_acerto(db, bp._livro(db, 1), None, 1) == {}
+    quando = dv.relogio + timedelta(hours=2)
+    dv.altera(1, quando=quando)
+    dv.pedidos[1]["itens"] = None
+    resumo = rodar(erp, dv)
+    assert (resumo["acertos"], resumo["acertos_segurados"]) == (1, [])
+    assert [fisico(erp, s) for s in ("dg1.ci", "a3.ci", "a19.ci")] == [10, 10, 10]
+    assert fisico(erp, "dg1.cd") == 50
+    assert vinculos(erp, "dg1.ci") == [
+        ("710", "3", "envio", Decimal(-3)),
+        ("710", "3", "estorno", Decimal(3)),
+    ]
+    assert vinculos(erp, "a19.ci")[-1] == ("710", "1", "estorno", Decimal(1))
+    guardado = livro(erp, 1)
+    assert (guardado["estado"], guardado["pecas"], guardado["itens"]) == ("baixada", "{}", "[]")
+    with erp.connection() as db:
+        motivos = {
+            row["reason"]
+            for row in db.execute(
+                "SELECT reason FROM movements WHERE reason LIKE ?", ("%produto alterado",)
+            )
+        }
+    assert motivos == {"Pedido 710: produto alterado"}
+    # A rodada seguinte não devolve de novo; um estorno depois não tem o que devolver.
+    assert rodar(erp, dv)["acertos"] == 0
+    dv.troca(1, 83953, 21)
+    rodar(erp, dv)
+    assert [fisico(erp, s) for s in ("dg1.ci", "a3.ci", "a19.ci")] == [10, 10, 10]
+
+
 def test_leitura_dos_alterados_que_falha_nao_para_a_rodada_das_trocas(erp, cena):
     dv = cena
     ligar(erp, dv)

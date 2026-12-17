@@ -316,7 +316,13 @@ def _row_from_item(
             if raw_order.get("numeroPedidoCompra") else None
         ),
         "data": _to_dt(raw_order.get("data")),
-        "totalprodutos": _num(raw_order.get("totalProdutos") or raw_order.get("totalprodutos")),
+        # 17/12/2026: o 0 é valor (o pedido fake, sem produto, tem Produtos 0); só sem a chave
+        # vale a outra grafia.
+        "totalprodutos": _num(
+            raw_order["totalProdutos"]
+            if raw_order.get("totalProdutos") is not None
+            else raw_order.get("totalprodutos")
+        ),
         "total": total_val,
         "situacao": situacao_id,
         "em_andamento_data": em_andamento_data,
