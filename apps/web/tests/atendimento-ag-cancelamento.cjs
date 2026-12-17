@@ -362,8 +362,10 @@ async function testarCartao() {
   // Movido à mão: "Motivo não registrado" e a observação do topo do Bling.
   {
     const html = await html_(ag('manual', { titulo: 'Motivo não registrado', texto: 'motivo não registrado, movido à mão', observacao_topo: 'cliente pediu <b>cancelar</b>' }))
-    assert.ok(html.includes('Motivo não registrado: o pedido foi movido à mão no Bling.'))
-    assert.ok(html.includes('Observação do Bling:'))
+    // Prévia 180 (M-1030): sem "no Bling" (a frase, o título do cartão e a observação).
+    assert.ok(html.includes('Motivo não registrado: o pedido foi movido à mão.'))
+    assert.ok(html.includes('Observação do pedido:'))
+    assert.ok(!/Bling/.test(html.replace(/<[^>]+>/g, ' ')), 'nenhum "Bling" escrito no cartão')
     assert.ok(html.includes('cliente pediu &lt;b&gt;cancelar&lt;/b&gt;'), 'a observação vai como texto, nunca HTML')
     assert.ok(html.includes(G.FALA_NAO))
   }

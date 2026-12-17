@@ -621,7 +621,7 @@ function mover(delta: number) {
         <input
           v-model="busca"
           class="h-8 w-full rounded-md border bg-background pl-8 pr-7 text-sm"
-          placeholder="buscar comprador, pedido, nº do Bling, SKU…"
+          placeholder="buscar comprador, pedido, SKU…"
           aria-label="buscar conversas"
         />
         <button v-if="busca" type="button" class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted" title="limpar busca" @click="busca = ''">

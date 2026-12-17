@@ -872,6 +872,8 @@ async function htmlDaLista(estado) {
   for (const [n, c] of Object.entries(icones)) app.component(n, c)
   app.component('AtendimentoPlataforma', { props: ['codigo'], render() { return Vue.h('span', { 'data-plataforma': this.codigo }) } })
   app.component('AtendimentoIconePlataforma', { props: ['plataforma', 'tamanho', 'decorativo'], render() { return Vue.h('i', { 'data-icone-plataforma': this.plataforma }) } })
+  // O símbolo da plataforma (Prévia 180): só diz qual.
+  app.component('PlataformaSimbolo', { props: ['plataforma', 'tamanho', 'decorativo'], render() { return Vue.h('i', { 'data-simbolo': this.plataforma }) } })
   app.component('AtendimentoTrocaSugestoes', {
     props: ['sugestoes', 'numero', 'conversaId', 'podeTrocar', 'podeOfertar', 'trocaAberta', 'ofertaEnvio', 'trocaEnvio'],
     render() {
@@ -886,8 +888,9 @@ async function htmlDaLista(estado) {
     },
   })
   app.component('AtendimentoTroca', {
-    props: ['numero', 'escolha', 'conversaId', 'trocaAberta', 'aberto'],
-    render() { return Vue.h('div', { 'data-stub-dialogo-troca': this.numero, 'data-stub-escolha': this.escolha?.sku_novo || '', 'data-stub-aberta': this.trocaAberta?.id || '' }) },
+    // numeroLoja/plataforma: só o título do diálogo (Prévia 180, M-1030); as rotas seguem no `numero`.
+    props: ['numero', 'numeroLoja', 'plataforma', 'escolha', 'conversaId', 'trocaAberta', 'aberto'],
+    render() { return Vue.h('div', { 'data-stub-titulo': `${this.plataforma || ''}:${this.numeroLoja || ''}`, 'data-stub-dialogo-troca': this.numero, 'data-stub-escolha': this.escolha?.sku_novo || '', 'data-stub-aberta': this.trocaAberta?.id || '' }) },
   })
   return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
 }
@@ -900,7 +903,7 @@ async function testarLista() {
   const html = await htmlDaLista(estado)
   assert.match(html, /data-lista-ag-cancelamento/)
   assert.match(html, /role="dialog"/)
-  assert.ok(html.includes('Aguardando Cancelamento no Bling'))
+  assert.match(html, /<h2[^>]*>Aguardando Cancelamento<\/h2>/)
   assert.ok(html.includes('com ou sem conversa'))
   // Os filtros com os contadores do backend.
   assert.ok(html.includes('Todos (2)') && html.includes('Falta de estoque (1)') && html.includes('Trava da Margem (1)'))
@@ -910,7 +913,9 @@ async function testarLista() {
   assert.ok(p1.includes('Falta de estoque: dg053.sp.'))
   assert.ok(p1.includes('envio vence em 5 h'))
   assert.ok(p1.includes('dg053.sp'))
-  assert.match(p1, /data-plataforma="shopee"/)
+  // Prévia 180 (M-1030): o símbolo + o nº da plataforma no lugar de "Pedido 300101".
+  assert.match(p1, /data-pedido-plataforma><i data-simbolo="shopee"><\/i><span class="font-mono font-semibold">SHP1<\/span>/)
+  assert.doesNotMatch(p1, /Pedido 300101/)
   assert.match(p1, /data-stub-troca/)
   assert.match(p1, /data-abrir-conversa/)
   // A trava da Margem: sem conversa, sem sugestões, sem falar em cancelamento.
@@ -920,7 +925,7 @@ async function testarLista() {
   assert.ok(p2.includes(G.TEXTO_TRAVA_MARGEM))
   // Quem só lê: "Só leitura", as sugestões sem a permissão, nada de Trocar nem
   // de diálogo da troca. Nunca v-html.
-  assert.ok(html.includes('Só leitura: nada muda no Bling por aqui.'))
+  assert.ok(html.includes('Só leitura: nada muda no pedido por aqui.'))
   assert.match(p1, /data-stub-pode-trocar="false"/)
   assert.match(p1, /data-stub-numero="300101" data-stub-conversa="conv-1"/, 'as sugestões recebem o pedido e a conversa')
   assert.match(p1, /data-stub-oferta="sem"/, 'sem `oferta_envio` (API antiga): o bloco recebe null')
@@ -991,7 +996,7 @@ async function testarListaComTroca() {
   estado.lista.value.pedidos[0].motivo.troca_aberta = aberta
   estado.lista.value.pedidos[0].motivo.oferta_envio = { disponivel: false, motivo: 'envio_desligado', texto_motivo: null }
   let html = await htmlDaLista(estado)
-  assert.ok(html.includes('O &quot;Trocar&quot; confere ao vivo no Bling'))
+  assert.ok(html.includes('O &quot;Trocar&quot; confere ao vivo e mostra a prévia antes de mudar o pedido.'))
   assert.doesNotMatch(html, /Só leitura: nada muda/)
   const p1 = html.slice(html.indexOf('data-numero="300101"'), html.indexOf('data-numero="300102"'))
   assert.match(p1, /data-stub-pode-trocar="true"/)
@@ -1006,7 +1011,7 @@ async function testarListaComTroca() {
   estado.abrirTroca(estado.lista.value.pedidos[0], escolha)
   assert.equal(estado.trocaVisivel.value, true)
   html = await htmlDaLista(estado)
-  assert.match(html, /data-stub-dialogo-troca="300101" data-stub-escolha="dg056.sp" data-stub-aberta>/)
+  assert.match(html, /data-stub-titulo="shopee:SHP1" data-stub-dialogo-troca="300101" data-stub-escolha="dg056.sp" data-stub-aberta>/)
   // Com o diálogo da troca por cima, o Esc/clique fora não fecham a lista.
   estado.fechar()
   assert.equal(aberto.value, true, 'a lista fica')
@@ -1055,6 +1060,19 @@ async function testarTrocasParadas() {
   assert.equal(so.estado.trocaVisivel.value, false, 'quem só lê não retoma nem pelo código')
   // A da 300101 (ainda em 83955) fica no cartão do pedido, não na seção.
   assert.equal((html.match(/data-troca-parada /g) || []).length, 1)
+  assert.ok(parada.includes('Pedido 300777'), 'sem o nº da plataforma: o nº de hoje, sem a palavra Bling')
+  // Prévia 180 (M-1030): com o nº da plataforma, o símbolo + ele (o data-numero segue no do Bling).
+  {
+    const comLoja = { itens: [TROCAS_ABERTAS.itens[0], { ...TROCAS_ABERTAS.itens[1], numeroloja: '2610302ML777', plataforma: 'ml' }] }
+    const x = montarLista(false, comLoja)
+    await new Promise((r) => setTimeout(r, 0))
+    const h = await htmlDaLista(x.estado)
+    const pa = h.slice(h.indexOf('data-troca-parada'), h.indexOf('</section>', h.indexOf('data-troca-parada')))
+    assert.match(pa, /data-numero="300777" data-estado="em_atendido"/)
+    assert.match(pa, /data-pedido-plataforma><i data-simbolo="ml"><\/i><span class="font-mono font-semibold">2610302ML777<\/span><\/span> · /)
+    assert.doesNotMatch(pa, /Pedido 300777/)
+    assert.ok(h.includes('O pedido já saiu de Aguardando Cancelamento, mas a troca não terminou'), 'o texto sem "no Bling"')
+  }
 
   // Quem mexe: o Retomar abre o diálogo na troca parada (pedido e conversa dela).
   const mexe = montarLista(true, TROCAS_ABERTAS)

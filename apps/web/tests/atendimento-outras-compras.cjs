@@ -129,7 +129,9 @@ function montar(rel, props, { respostas = {}, filhos = {} } = {}) {
 
 const abrirFalso = { props: ['href', 'perfil', 'conversaId', 'titulo'], setup: (p, { slots }) => () => Vue.h('a', { href: p.href, 'data-abrir-plataforma': '' }, slots.default?.()) }
 const iconeFalso = { props: ['plataforma', 'tamanho', 'decorativo'], setup: () => () => Vue.h('i', { 'data-icone-plataforma': '' }) }
-const filhos = { AtendimentoAbrirPlataforma: abrirFalso, AtendimentoIconePlataforma: iconeFalso }
+// O símbolo da plataforma (PlataformaSimbolo.vue, Prévia 180): só diz qual.
+const simboloFalso = { props: ['plataforma', 'tamanho', 'decorativo'], setup: (p) => () => Vue.h('i', { 'data-simbolo': p.plataforma }) }
+const filhos = { AtendimentoAbrirPlataforma: abrirFalso, AtendimentoIconePlataforma: iconeFalso, PlataformaSimbolo: simboloFalso }
 
 const REL = '../components/AtendimentoOutrasCompras.vue'
 const REL_PEDIDO = '../components/AtendimentoPedido.vue'
@@ -207,13 +209,16 @@ async function principal() {
     assert.match(t, /Motivo do cancelamento Out of Stock/)
     assert.match(t, /Provedor de transporte Shopee Xpress/)
     assert.match(t, /Estado da logística Coletado/)
-    assert.match(t, /Bling 306788/)
+    // Prévia 180 (M-1030): o símbolo antes do nº da plataforma; no rodapé, só a situação (sai o nº
+    // do Bling, o copiar dele e o "Abrir no Bling").
+    assert.match(h, /<i data-simbolo="shopee"><\/i><span[^>]*>2610301X726956<\/span>/)
+    assert.ok(!/Bling|306788/.test(t), 'nada do Bling escrito')
+    assert.ok(!h.includes('copiar nº do Bling') && !h.includes('bling.com.br'), 'sem o copiar e o link do Bling')
+    assert.match(h, /title="situação do pedido: Aguardando Cancelamento" data-bling-da-compra/)
     assert.match(h, /data-compra-ag-cancelamento[^>]*>Aguardando Cancelamento</, 'o selo em destaque')
-    assert.match(h, /href="https:\/\/www\.bling\.com\.br\/vendas\.php#edit\/27271814523"/)
-    assert.match(t, /Abrir no Bling/)
     assert.match(h, /data-abrir-plataforma[^>]*>[\s\S]*Abrir na Shopee/)
     assert.ok(!h.includes('data-resumo-do-indice'), 'com produtos, sem o resumo')
-    const ordem = ['Cancelado', '2610301X726956', 'UTC-03:00', 'Mala de Bordo ABS', 'Valor pago', 'Método', 'Motivo', 'Provedor', 'Estado da logística', 'Bling 306788'].map((x) => t.indexOf(x))
+    const ordem = ['Cancelado', '2610301X726956', 'UTC-03:00', 'Mala de Bordo ABS', 'Valor pago', 'Método', 'Motivo', 'Provedor', 'Estado da logística', 'Aguardando Cancelamento'].map((x) => t.indexOf(x))
     assert.ok(ordem.every((p) => p >= 0), 'todas as linhas')
     assert.deepEqual(ordem, ordem.slice().sort((a, b) => a - b), 'na ordem do Duoke')
     // Sem ação: nada de trocar, oferta, NF.
@@ -232,8 +237,8 @@ async function principal() {
     const h = await m.html()
     assert.ok(!h.includes('data-compra-ag-cancelamento'), 'o selo é só de 83955')
     assert.match(h, /data-bling-da-compra/)
-    assert.match(texto(h), /Bling 306797 Cancelado/)
-    assert.ok(!texto(h).includes('Abrir no Bling'), 'sem id, sem link')
+    assert.match(h, /title="situação do pedido: Cancelado" data-bling-da-compra><span[^>]*>Cancelado<\/span>/, 'só a situação')
+    assert.ok(!/Bling|306797/.test(texto(h)), 'sem o nº do Bling')
   }
 
   // ------------------------------------------------ sem retrato: o que há no índice

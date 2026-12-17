@@ -330,6 +330,7 @@ import {
   fmtDataHora,
   fmtDataPlataforma,
   fmtDinheiro,
+  PLATAFORMAS_EXTERNAS,
   plataformaInfo,
   retratoDe,
   statusPedidoCls,
@@ -605,6 +606,12 @@ async function copiarTexto(t: string | number | null | undefined, rotulo: string
 }
 
 const numeroMarketplace = computed(() => props.conversa.pedido_marketplace || pm.value?.pedido || props.contexto?.pedido?.numeroloja || null)
+// O símbolo do título da troca (Prévia 180, M-1030): a plataforma da conversa, só quando ela é a
+// do pedido (WhatsApp, Instagram, Facebook e o site são canais: aí o símbolo vem da prévia).
+const plataformaDoTitulo = computed(() => {
+  const p = props.conversa.plataforma
+  return p && !PLATAFORMAS_EXTERNAS.includes(p) ? p : null
+})
 
 // Por que não há retrato — em linguagem de gente.
 const semRetrato = computed(() => {
@@ -961,6 +968,8 @@ defineExpose({ mostrarDevolucao })
       v-if="trocaDialogo && trocaNumero"
       v-model:aberto="trocaDialogo"
       :numero="trocaNumero"
+      :numero-loja="pnl?.pedido?.numeroloja ?? numeroMarketplace"
+      :plataforma="plataformaDoTitulo"
       :escolha="trocaEscolha"
       :conversa-id="conversa.id"
       :troca-aberta="trocaAbertaDoDialogo"

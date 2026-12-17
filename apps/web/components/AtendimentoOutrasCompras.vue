@@ -387,6 +387,7 @@ async function atualizar(pedido: string) {
             </button>
           </div>
           <div class="flex items-center gap-1 font-medium">
+            <PlataformaSimbolo :plataforma="plataforma" :tamanho="14" />
             <span class="min-w-0 truncate font-mono text-[13px]" :title="c.item.pedido">{{ c.item.pedido }}</span>
             <button type="button" class="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" title="copiar nº do pedido" aria-label="copiar nº do pedido" @click="copiarTexto(c.item.pedido, 'Nº do pedido')"><Copy class="size-3.5" /></button>
           </div>
@@ -454,12 +455,10 @@ async function atualizar(pedido: string) {
           </template>
         </dl>
 
-        <!-- a linha do Bling, quando o pedido existe lá, e os links; o da plataforma, em todo cartão que tiver -->
+        <!-- a situação do pedido no sistema, quando ele existe lá, e o link da plataforma, em todo
+             cartão que tiver. Prévia 180 (M-1030): sem o nº do Bling nem o "Abrir no Bling". -->
         <div v-if="c.item.bling || c.item.link_plataforma" class="flex flex-wrap items-center gap-1.5 border-t pt-2 text-xs">
-          <span v-if="c.item.bling" class="inline-flex min-w-0 flex-wrap items-center gap-1" :title="c.item.bling.situacao ? `situação no Bling: ${c.item.bling.situacao}` : ''" data-bling-da-compra>
-            <span class="text-muted-foreground">Bling</span>
-            <span class="font-mono">{{ c.item.bling.numero }}</span>
-            <button type="button" class="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" title="copiar nº do Bling" aria-label="copiar nº do Bling" @click="copiarTexto(c.item.bling!.numero, 'Nº do Bling')"><Copy class="size-3" /></button>
+          <span v-if="c.item.bling" class="inline-flex min-w-0 flex-wrap items-center gap-1" :title="c.item.bling.situacao ? `situação do pedido: ${c.item.bling.situacao}` : ''" data-bling-da-compra>
             <span
               v-if="emAgCancelamento(c.item.bling)"
               class="truncate rounded border border-orange-500/60 bg-orange-500/15 px-1.5 py-px text-[11px] font-semibold text-orange-700 dark:text-orange-300"
@@ -468,14 +467,6 @@ async function atualizar(pedido: string) {
             <span v-else-if="c.item.bling.situacao" class="truncate rounded bg-muted px-1.5 py-px text-[11px]">{{ c.item.bling.situacao }}</span>
           </span>
           <span class="ml-auto flex flex-wrap items-center gap-1">
-            <a
-              v-if="c.item.bling?.link"
-              :href="c.item.bling.link"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 hover:bg-muted"
-              title="abrir o pedido no Bling (outra aba) — aqui é só leitura"
-            >Abrir no Bling<ExternalLink class="size-3" /></a>
             <AtendimentoAbrirPlataforma
               v-if="c.item.link_plataforma"
               :href="c.item.link_plataforma.url"

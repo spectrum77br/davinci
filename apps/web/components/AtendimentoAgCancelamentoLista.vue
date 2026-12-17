@@ -253,17 +253,26 @@ watch(aberto, (v) => {
 // A troca de produto (fase 4c): quem mexe na caixa troca e retoma daqui.
 const acesso = useAcessoDaTroca()
 const trocaVisivel = ref(false)
-const troca = ref<{ numero: string; conversaId: string | null; escolha: EscolhaTroca | null; aberta: TrocaAberta | null } | null>(null)
+// `numeroLoja`/`plataforma` só para o título do diálogo (Prévia 180, M-1030): as rotas seguem
+// pelo `numero` (o do Bling).
+const troca = ref<{
+  numero: string
+  numeroLoja: string | null
+  plataforma: string | null
+  conversaId: string | null
+  escolha: EscolhaTroca | null
+  aberta: TrocaAberta | null
+} | null>(null)
 function abrirTroca(p: PedidoAgCancelamento, escolha: EscolhaTroca | null) {
   const aberta = escolha ? null : p.motivo.troca_aberta
   if (!acesso.value.trocar || (!escolha && !aberta)) return
-  troca.value = { numero: p.numero, conversaId: p.conversa_id, escolha, aberta }
+  troca.value = { numero: p.numero, numeroLoja: p.numeroloja, plataforma: p.plataforma, conversaId: p.conversa_id, escolha, aberta }
   trocaVisivel.value = true
 }
 // A troca parada fora de 83955: o Retomar abre o diálogo nela.
 function retomarParada(t: Troca) {
   if (!acesso.value.trocar || !t.pode_retomar) return
-  troca.value = { numero: t.pedido_bling, conversaId: t.conversa_id, escolha: null, aberta: t }
+  troca.value = { numero: t.pedido_bling, numeroLoja: t.numeroloja, plataforma: t.plataforma, conversaId: t.conversa_id, escolha: null, aberta: t }
   trocaVisivel.value = true
 }
 
@@ -299,10 +308,10 @@ function abrir(p: PedidoAgCancelamento) {
       <header class="flex shrink-0 items-start gap-2 border-b px-4 py-3">
         <PackageX class="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" />
         <div class="min-w-0 flex-1">
-          <h2 class="text-sm font-semibold">Aguardando Cancelamento no Bling</h2>
+          <h2 class="text-sm font-semibold">Aguardando Cancelamento</h2>
           <p class="text-[11px] text-muted-foreground">
             Pedidos dos últimos 60 dias, com ou sem conversa.
-            {{ acesso.trocar ? 'O "Trocar" confere ao vivo no Bling e mostra a prévia antes de mudar o pedido.' : 'Só leitura: nada muda no Bling por aqui.' }}
+            {{ acesso.trocar ? 'O "Trocar" confere ao vivo e mostra a prévia antes de mudar o pedido.' : 'Só leitura: nada muda no pedido por aqui.' }}
           </p>
           <p v-if="lista && !lista.sugestoes_ativas" class="text-[11px] text-muted-foreground">
             Sugestões de troca desligadas (chave ATENDIMENTO_TROCA_SUGESTOES_ATIVA).
@@ -412,7 +421,7 @@ function abrir(p: PedidoAgCancelamento) {
           data-trocas-paradas
         >
           <p class="font-semibold">Trocas paradas no meio ({{ trocasParadas.length }})</p>
-          <p class="text-[11px] text-muted-foreground">O pedido já saiu de Aguardando Cancelamento no Bling, mas a troca não terminou (ex.: ficou em Atendido): retome para ele voltar a Em aberto e a NF à fila.</p>
+          <p class="text-[11px] text-muted-foreground">O pedido já saiu de Aguardando Cancelamento, mas a troca não terminou (ex.: ficou em Atendido): retome para ele voltar a Em aberto e a NF à fila.</p>
           <div
             v-for="t in trocasParadas"
             :key="t.id"
@@ -423,7 +432,13 @@ function abrir(p: PedidoAgCancelamento) {
           >
             <Shuffle class="mt-px size-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
             <div class="min-w-0 flex-1 break-words">
-              <p><span class="font-semibold tabular-nums">Pedido {{ t.pedido_bling }}</span> · {{ rotuloEstado(t.estado) }}</p>
+              <p>
+                <span v-if="t.numeroloja" class="inline-flex items-center gap-1 align-middle" data-pedido-plataforma>
+                  <PlataformaSimbolo v-if="t.plataforma" :plataforma="t.plataforma" :tamanho="13" />
+                  <span class="font-mono font-semibold">{{ t.numeroloja }}</span>
+                </span>
+                <span v-else class="font-semibold tabular-nums">Pedido {{ t.pedido_bling }}</span> · {{ rotuloEstado(t.estado) }}
+              </p>
               <p class="text-muted-foreground">
                 <span class="font-mono">{{ t.sku_antigo }}</span> → <span class="font-mono">{{ t.sku_novo }}</span> · {{ quemTroca(t) }}
               </p>
@@ -454,9 +469,15 @@ function abrir(p: PedidoAgCancelamento) {
           :data-codigo="p.motivo.codigo"
         >
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span class="font-semibold tabular-nums">Pedido {{ p.numero }}</span>
-            <span v-if="p.numeroloja" class="font-mono text-[11px] text-muted-foreground">{{ p.numeroloja }}</span>
-            <AtendimentoPlataforma v-if="p.plataforma" :codigo="p.plataforma" />
+            <!-- Prévia 180 (M-1030): com o nº da plataforma, o símbolo + ele; sem, como antes. -->
+            <span v-if="p.numeroloja" class="inline-flex items-center gap-1" data-pedido-plataforma>
+              <PlataformaSimbolo v-if="p.plataforma" :plataforma="p.plataforma" :tamanho="14" />
+              <span class="font-mono font-semibold">{{ p.numeroloja }}</span>
+            </span>
+            <template v-else>
+              <span class="font-semibold tabular-nums">Pedido {{ p.numero }}</span>
+              <AtendimentoPlataforma v-if="p.plataforma" :codigo="p.plataforma" />
+            </template>
             <span v-if="p.conta" class="text-[11px] text-muted-foreground">{{ p.conta }}</span>
             <span
               v-if="prazo"
@@ -469,7 +490,7 @@ function abrir(p: PedidoAgCancelamento) {
             <p class="min-w-0 flex-1 font-medium" :class="cls.frase" :title="p.motivo.texto">{{ leitura.frase }}</p>
           </div>
           <p v-for="(d, i) in leitura.detalhes" :key="i" class="text-muted-foreground">{{ d }}</p>
-          <p v-if="leitura.observacao" class="break-words text-muted-foreground">Observação do Bling: {{ leitura.observacao }}</p>
+          <p v-if="leitura.observacao" class="break-words text-muted-foreground">Observação do pedido: {{ leitura.observacao }}</p>
           <p v-if="p.itens.length" class="break-words text-[11px] text-muted-foreground">Itens: <span class="font-mono">{{ itensEmLinha(p.itens) }}</span></p>
           <p v-if="leitura.fala" class="text-[11px] text-muted-foreground">{{ leitura.fala }}</p>
 
@@ -545,6 +566,8 @@ function abrir(p: PedidoAgCancelamento) {
       v-if="trocaVisivel && troca"
       v-model:aberto="trocaVisivel"
       :numero="troca.numero"
+      :numero-loja="troca.numeroLoja"
+      :plataforma="troca.plataforma"
       :escolha="troca.escolha"
       :conversa-id="troca.conversaId"
       :troca-aberta="troca.aberta"

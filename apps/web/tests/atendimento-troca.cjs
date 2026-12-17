@@ -265,7 +265,7 @@ const igual = (a, b, msg) => assert.deepEqual(a.slice().sort(), b.slice().sort()
   // O botão do clique: a prévia, a recusa, as travas, a CAIXINHA e a prova.
   const previa = (extra = {}) => ({ pode: true, travas: [], previa_hash: 'abcdef012345', exige_aceite: true, aceites_possiveis: [{ id: 'm-1' }], aceite_max_dias: 7, ...extra })
   const E = (extra = {}) => ({ previa: previa(), carregando: false, precisaNovaPrevia: false, confirmar: false, prova: 'nenhuma', mensagemId: null, duokeTexto: '', duokeEm: '', agora, ...extra })
-  assert.equal(TR.motivoSemClique(E({ carregando: true })), 'Conferindo a troca no Bling…')
+  assert.equal(TR.motivoSemClique(E({ carregando: true })), 'Conferindo a troca ao vivo…')
   assert.equal(TR.motivoSemClique(E({ previa: null })), 'Sem a prévia da troca: confira de novo.')
   assert.equal(TR.motivoSemClique(E({ precisaNovaPrevia: true, confirmar: true })), 'Confira a prévia de novo antes de trocar.')
   assert.equal(TR.motivoSemClique(E({ previa: previa({ pode: false, travas: [{ code: 'rastreio', ok: true, texto: 'ok' }, { code: 'nf_emitida', ok: false, texto: 'O pedido já tem NF.' }] }) })), 'O pedido já tem NF.', 'a 1ª trava que falhou')
@@ -364,12 +364,12 @@ const TROCA = {
   criado_por_nome: 'Thorfinn', created_at: '2026-10-08T13:01:00Z', concluida_em: '2026-10-08T13:02:00Z',
 }
 const ICONES = ['ArrowRight', 'Check', 'CheckCircle2', 'Loader2', 'RotateCcw', 'Shuffle', 'TriangleAlert', 'X', 'XCircle']
-const RETORNO = ['aberto', 'previa', 'carregando', 'erroPrevia', 'precisaNovaPrevia', 'confirmar', 'prova', 'mensagemId', 'duokeTexto', 'duokeEm', 'agora', 'idemKey', 'enviando', 'retomando', 'troca', 'erroTroca', 'nivel', 'titulo', 'semClique', 'travasFalhas', 'custo', 'maxEm', 'ocupado', 'lerPrevia', 'lerTroca', 'trocar', 'retomar', 'caixa', 'fechar']
+const RETORNO = ['aberto', 'previa', 'carregando', 'erroPrevia', 'precisaNovaPrevia', 'confirmar', 'prova', 'mensagemId', 'duokeTexto', 'duokeEm', 'agora', 'idemKey', 'enviando', 'retomando', 'troca', 'erroTroca', 'nivel', 'numeroDoTitulo', 'plataformaDoTitulo', 'titulo', 'semClique', 'travasFalhas', 'custo', 'maxEm', 'ocupado', 'lerPrevia', 'lerTroca', 'trocar', 'retomar', 'caixa', 'fechar']
 // As rotas que o diálogo pode chamar: a prévia, o clique, o retomar e a lista das trocas.
 const ROTAS_DA_TROCA = /^\/api\/atendimento\/(pedidos\/[^/]+\/troca(\/previa)?|trocas(\/[^/]+\/retomar)?)$/
 
-function montar({ escolha = ESCOLHA, trocaAberta = null, responde }) {
-  const props = Vue.reactive({ numero: '300101', escolha, conversaId: 'conv-1', trocaAberta })
+function montar({ escolha = ESCOLHA, trocaAberta = null, responde, numeroLoja = null, plataforma = null }) {
+  const props = Vue.reactive({ numero: '300101', numeroLoja, plataforma, escolha, conversaId: 'conv-1', trocaAberta })
   const aberto = Vue.ref(true)
   const chamadas = []
   const emitidos = []
@@ -399,8 +399,11 @@ function montar({ escolha = ESCOLHA, trocaAberta = null, responde }) {
 async function html(m) {
   const app = Vue.createSSRApp({ setup: () => ({ ...TR, escolha: m.props.escolha, numero: m.props.numero, ...m.estado }), render: renderDe(dialogo) })
   for (const n of ICONES) app.component(n, icone(n))
+  app.component('PlataformaSimbolo', SIMBOLO)
   return semComentarios(await renderToString(app))
 }
+// O símbolo da plataforma (PlataformaSimbolo.vue), falso: só diz qual.
+const SIMBOLO = { props: ['plataforma', 'tamanho', 'decorativo'], setup: (p) => () => Vue.h('i', { 'data-simbolo': p.plataforma }) }
 const botao = (h, dado) => (h.match(new RegExp(`<button[^>]*${dado}[^>]*>`)) || [])[0] || ''
 const desligado = (tag) => /\sdisabled(?=[\s>])/.test(tag)
 const respostas = (mapa) => async (url, opts, n) => {
@@ -433,11 +436,13 @@ async function testarNivel1() {
   let h = await html(m)
   assert.match(h, /data-dialogo-troca/)
   assert.match(h, /role="dialog"/)
-  assert.ok(h.includes('Trocar produto do pedido 300101'))
+  // A prévia traz o nº da plataforma (Prévia 180, M-1030): o título é por ele, com o símbolo.
+  assert.ok(h.includes('aria-label="Trocar produto do pedido SHP1"'))
+  assert.match(h, /<i data-simbolo="shopee"><\/i><span class="font-mono">SHP1<\/span>/)
   // O antes e o depois (texto, nunca HTML), o valor mantido, o custo (quem vê a Margem).
   assert.match(h, /data-antes/)
   assert.ok(h.includes('A17 - Branco &lt;b&gt;'))
-  assert.ok(h.includes('saldo no Bling agora: 14'))
+  assert.ok(h.includes('saldo agora: 14'))
   assert.ok(h.includes('1.234,50') && h.includes('o cliente paga o mesmo'))
   assert.ok(h.includes('Nosso custo: custo +1,5%.'))
   assert.ok(h.includes('512,30') && h.includes('520,10'))
@@ -509,7 +514,7 @@ async function testarNivel1() {
   assert.match(h, /data-resultado-troca data-estado="concluida"/)
   assert.ok(h.includes('>Concluída<'))
   assert.equal((h.match(/data-passo /g) || []).length, 8)
-  assert.ok(h.includes('Item e observação no Bling') && h.includes('Ag. Cancelamento → Atendido (9)') && h.includes('NF de volta à fila'))
+  assert.ok(h.includes('Item e observação no pedido') && h.includes('Ag. Cancelamento → Atendido (9)') && h.includes('NF de volta à fila'))
   assert.ok(h.includes('Aceite declarado por Thorfinn'))
   assert.doesNotMatch(h, /data-botao-retomar|data-botao-trocar|data-previa/)
   // Fechar depois de escrever: o pai relê (o painel, a lista).
@@ -555,7 +560,7 @@ async function testarNivel0() {
   const m = montar({ escolha: { ...ESCOLHA, sku_novo: 'dg057.sp', nivel: 0, mesmo_produto: true }, responde: respostas((url) => (url.endsWith('/previa') ? previa0 : { ...TROCA, nivel: 0, aceite_fonte: null })) })
   await esperar()
   const h = await html(m)
-  assert.ok(h.includes('Trocar lote do pedido 300101'))
+  assert.ok(h.includes('aria-label="Trocar lote do pedido SHP1"'), 'o nº da plataforma que a prévia trouxe')
   assert.ok(h.includes('Trocar lote e voltar para Em aberto'))
   assert.ok(h.includes('Mesmo produto, outro lote: a troca não pede o aceite do cliente.'))
   assert.doesNotMatch(h, /data-caixinha-aceite|data-prova|data-aceite /, 'nível 0: sem aceite')
@@ -678,7 +683,47 @@ async function testarFecharNoMeio() {
   assert.match(dialogo.descriptor.template.content, /@keydown\.esc\.stop="fechar"/)
 }
 
+// ------------------------------------------------ Prévia 180 (M-1030): o título com o nº da plataforma
+async function testarTituloDaPlataforma() {
+  // Sem o nº da plataforma (quem abre não tem): o nº de hoje, sem símbolo.
+  const sem = montar({ responde: respostas((url) => (url.endsWith('/previa') ? { ...PREVIA, numeroloja: null, plataforma: null } : TROCA)) })
+  await esperar()
+  let h = await html(sem)
+  assert.match(h, /data-titulo-troca[^>]*>\s*Trocar produto do pedido\s*<span[^>]*>300101<\/span>/)
+  assert.doesNotMatch(h, /data-simbolo/)
+  assert.equal(sem.estado.titulo.value, 'Trocar produto do pedido 300101')
+  // Quem abre manda o nº da plataforma e o código: o símbolo + o nº; as rotas seguem pelo do Bling.
+  const com = montar({ numeroLoja: '2612162AWPSD54', plataforma: 'shopee', responde: respostas((url) => (url.endsWith('/previa') ? { ...PREVIA, numeroloja: null, plataforma: null } : TROCA)) })
+  await esperar()
+  h = await html(com)
+  assert.match(h, /data-titulo-troca[^>]*>\s*Trocar produto do pedido\s*<i data-simbolo="shopee"><\/i><span class="font-mono">2612162AWPSD54<\/span>/)
+  assert.ok(h.includes('aria-label="Trocar produto do pedido 2612162AWPSD54"'), 'o aria-label em texto puro')
+  assert.equal(com.chamadas[0].url, '/api/atendimento/pedidos/300101/troca/previa', 'a rota pelo nº do Bling')
+  // A prévia que chega manda mais que quem abriu.
+  const previa = montar({ numeroLoja: '111', plataforma: 'ml', responde: respostas((url) => (url.endsWith('/previa') ? { ...PREVIA, numeroloja: '2612162AWPSD54', plataforma: 'shopee' } : TROCA)) })
+  await esperar()
+  h = await html(previa)
+  assert.match(h, /<i data-simbolo="shopee"><\/i><span class="font-mono">2612162AWPSD54<\/span>/)
+  // Nenhum "Bling" nos textos da própria janela (o cabeçalho e as frases fixas); as travas e os
+  // passos que vêm do servidor da troca ficam como estão (fora da Prévia 180).
+  const cabecalho = (h.match(/<header[\s\S]*?<\/header>/) || [''])[0]
+  assert.ok(cabecalho.includes('conferido ao vivo antes de mudar o pedido'))
+  assert.doesNotMatch(cabecalho.replace(/<[^>]+>/g, ' '), /Bling/)
+  const tpl = dialogo.descriptor.template.content.replace(/<!--[\s\S]*?-->/g, '')
+  assert.doesNotMatch(tpl, /Bling/, 'o template da janela não escreve "Bling"')
+  for (const t of [...Object.values(TR.ESTADO_TROCA), ...Object.values(TR.ROTULO_PASSO)]) assert.doesNotMatch(t, /Bling/, t)
+  // Quem abre passa os dois: a conversa (AtendimentoPedido) e a lista do Ag. cancelamento.
+  const pedidoTpl = sfc('../components/AtendimentoPedido.vue').descriptor.template.content
+  assert.match(pedidoTpl, /<AtendimentoTroca[\s\S]*?:numero="trocaNumero"\s+:numero-loja="pnl\?\.pedido\?\.numeroloja \?\? numeroMarketplace"\s+:plataforma="plataformaDoTitulo"/)
+  // A plataforma do título é a da conversa só quando é a do pedido (canal externo → a da prévia).
+  const pedidoSrc = sfc('../components/AtendimentoPedido.vue').descriptor.scriptSetup.content
+  assert.match(pedidoSrc, /const plataformaDoTitulo = computed\(\(\) => \{\s+const p = props\.conversa\.plataforma\s+return p && !PLATAFORMAS_EXTERNAS\.includes\(p\) \? p : null/)
+  const listaTpl = sfc('../components/AtendimentoAgCancelamentoLista.vue').descriptor.template.content
+  assert.match(listaTpl, /<AtendimentoTroca[\s\S]*?:numero="troca\.numero"\s+:numero-loja="troca\.numeroLoja"\s+:plataforma="troca\.plataforma"/)
+}
+
 testarNivel1()
+  .then(testarTituloDaPlataforma)
   .then(testarDuoke)
   .then(testarNivel0)
   .then(testarTravasERecusas)
