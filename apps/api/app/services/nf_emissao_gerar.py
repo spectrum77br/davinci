@@ -10,7 +10,9 @@ chamador (endpoint) decide o que reportar.
 
 from __future__ import annotations
 
+import asyncio
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -31,7 +33,7 @@ from app.services import (
     nf_relatorio,
     nf_upseller,
 )
-from app.services.marketplaces.bling import BlingClient
+from app.services.marketplaces.bling import BlingClient, bling_e_o_erp
 from app.services.nf_emissao import ItemPedido
 from app.services.nf_relatorio import PedidoInfo
 from app.services.produto_regras import algum_produto_com_duimp, duimp_padrao_dos_produtos
@@ -198,11 +200,116 @@ def _extrair_destinatario(order: dict) -> dict:
     }
 
 
+# M-1008 (Prévia 177, Fase 1, item 4): o comprador e o endereço que o DaVinci guarda (o ERP
+# próprio, pela venda achada pelo número da plataforma, a `numeroloja`). Até a troca (BLING_API_BASE
+# vazio, `bling_e_o_erp()` falso) a nota sai IGUAL à de hoje: o DaVinci só é comparado e a diferença
+# vai ao log, sem valores. Depois da troca, o DaVinci vem primeiro, em dois blocos inteiros.
+_ROTA_COMPRADOR = "/api/erp-local/store-sales/comprador-por-numero"
+_TEMPO_COMPRADOR = 5.0  # segundos: a leitura nunca segura a nota mais que isso
+_LOTE_COMPRADOR = 200  # o ERP lê até 200 vendas por chamada (store_sales_docs.MAX_NUMBERS)
+
+
+def _blocos_do_davinci(venda: object) -> dict[str, dict[str, str | None]]:
+    """A leitura do ERP de uma venda nos campos do PedidoInfo, em dois blocos que só valem
+    inteiros: "comprador" (documento, nome e tipo de pessoa) e "endereco". Leitura incompleta
+    (ready falso), venda em mais de uma conta ou valor escondido pela loja ("*") não entram."""
+    if not isinstance(venda, dict) or venda.get("state") != "found" or not venda.get("ready"):
+        return {}
+    comprador = venda.get("buyer") if isinstance(venda.get("buyer"), dict) else {}
+    entrega = venda.get("recipient") if isinstance(venda.get("recipient"), dict) else {}
+    blocos: dict[str, dict[str, str | None]] = {}
+    documento = re.sub(r"\D", "", str(comprador.get("document") or ""))
+    nome = _clean(comprador.get("name"))
+    if (
+        len(documento) in (11, 14)
+        and nome
+        and not any("*" in str(comprador.get(k) or "") for k in ("document", "name"))
+    ):
+        blocos["comprador"] = {
+            "documento": documento,
+            "nome_destinatario": nome,
+            "tipo_pessoa": "F" if len(documento) == 11 else "J",
+        }
+    endereco = {
+        "endereco_destino": _clean(entrega.get("street")),
+        "numero_destino": _clean(entrega.get("number")),
+        "complemento_destino": _clean(entrega.get("complement")),
+        "bairro_destino": _bairro_sefaz(entrega.get("district")),
+        "cidade_destino": _clean(entrega.get("city")),
+        "uf_destino": _clean(entrega.get("state")),
+        "cep_destino": re.sub(r"\D", "", str(entrega.get("postal_code") or "")) or None,
+    }
+    campos_entrega = ("street", "number", "complement", "district", "city", "state", "postal_code")
+    obrigatorios = ("endereco_destino", "cidade_destino", "uf_destino", "cep_destino")
+    if all(endereco[k] for k in obrigatorios) and not any(
+        "*" in str(entrega.get(k) or "") for k in campos_entrega
+    ):
+        blocos["endereco"] = endereco
+    return blocos
+
+
+async def _comprador_davinci(numerolojas: Iterable[object]) -> dict[str, dict]:
+    """Uma leitura por lote do comprador e do endereço que o DaVinci guarda, pelo número da
+    plataforma: `numeroloja` → blocos (`_blocos_do_davinci`). No máximo `_TEMPO_COMPRADOR`
+    segundos. ERP fora, erro, recusa ou demora = dicionário vazio (a nota segue como hoje). O log
+    leva só contagens, nunca CPF, nome ou endereço."""
+    numeros = sorted({n for n in (_clean(x) for x in numerolojas) if n})
+    if not numeros:
+        return {}
+    try:
+        from app.services import pedidos_consulta
+
+        vendas: dict = {}
+        async with asyncio.timeout(_TEMPO_COMPRADOR):
+            for i in range(0, len(numeros), _LOTE_COMPRADOR):
+                resposta = await pedidos_consulta._postar(
+                    _ROTA_COMPRADOR,
+                    {"numbers": numeros[i : i + _LOTE_COMPRADOR]},
+                    timeout=_TEMPO_COMPRADOR,
+                )
+                parte = resposta.get("sales")
+                if isinstance(parte, dict):
+                    vendas.update(parte)
+        lidos = {str(n): b for n, v in vendas.items() if (b := _blocos_do_davinci(v))}
+    except Exception as e:  # noqa: BLE001 - a comparação nunca derruba a nota
+        logger.warning("nf_comprador_davinci_fora", pedidos=len(numeros), erro=type(e).__name__)
+        return {}
+    logger.info(
+        "nf_comprador_davinci",
+        pedidos=len(numeros),
+        com_comprador=sum("comprador" in b for b in lidos.values()),
+        com_endereco=sum("endereco" in b for b in lidos.values()),
+    )
+    return lidos
+
+
+def _igual(campo: str, a: object, b: object) -> bool:
+    """Mesmo valor para a comparação: CPF/CNPJ e CEP só pelos números; o resto sem acento, sem
+    caixa e sem espaço repetido."""
+    if campo in ("documento", "cep_destino"):
+        return re.sub(r"\D", "", str(a or "")) == re.sub(r"\D", "", str(b or ""))
+
+    def norm(v: object) -> str:
+        t = unicodedata.normalize("NFKD", str(v or ""))
+        return " ".join("".join(c for c in t if not unicodedata.combining(c)).casefold().split())
+
+    return norm(a) == norm(b)
+
+
 async def _montar_info(
-    client: BlingClient | None, base: dict, bling_id: object
+    client: BlingClient | None,
+    base: dict,
+    bling_id: object,
+    davinci: dict[str, dict[str, str | None]] | None = None,
 ) -> PedidoInfo:
     """Monta o PedidoInfo do cabeçalho e, quando há cliente Bling + bling_id,
-    ENRIQUECE o destinatário (só preenche campos vazios, nunca apaga)."""
+    ENRIQUECE o destinatário (só preenche campos vazios, nunca apaga).
+
+    M-1008: `davinci` são os blocos do comprador e do endereço que o DaVinci guarda
+    (`_comprador_davinci`). Com `bling_e_o_erp()` falso (hoje) a nota sai igual: o DaVinci só é
+    comparado e a diferença vai ao log "nf_destinatario_divergente" com o nome dos campos, sem
+    valores. Verdadeiro (depois da troca): cada bloco que o DaVinci tem vem por cima, inteiro; o
+    bloco que falta fica com o get_order e a bling_orders."""
     campos = dict(base)
     if client is not None and bling_id is not None:
         try:
@@ -212,6 +319,24 @@ async def _montar_info(
                     campos[k] = v
         except Exception as e:  # noqa: BLE001
             logger.warning("nf_enriquecer_falhou", bling_id=bling_id, err=str(e))
+    if davinci:
+        try:
+            if bling_e_o_erp():
+                for bloco in ("comprador", "endereco"):
+                    campos.update(davinci.get(bloco) or {})
+            else:
+                diferentes = [
+                    k
+                    for bloco in davinci.values()
+                    for k, v in bloco.items()
+                    if not _igual(k, campos.get(k), v)
+                ]
+                if diferentes:
+                    logger.info(
+                        "nf_destinatario_divergente", numero=campos.get("numero"), campos=diferentes
+                    )
+        except Exception as e:  # noqa: BLE001 - a comparação nunca derruba a nota
+            logger.warning("nf_destinatario_davinci_falhou", erro=type(e).__name__)
     return PedidoInfo(**campos)
 
 
@@ -1425,6 +1550,8 @@ async def _montar_pedidos(
     # tipo de pessoa) que a bling_orders não persiste — obrigatório pra NF-e no
     # Upseller. None se não houver integração: segue com o que já tem.
     client = await _bling_client_opt(session)
+    # M-1008: o comprador e o endereço do DaVinci, uma leitura por lote (até 5 s; vazio se falhar).
+    davinci_por_numero = await _comprador_davinci(r["numeroloja"] for r in rows)
 
     # M-278: o NCM do produto do Estoque (services/nf_ncm), em lote, só se algum faturador
     # dos pedidos ligou "NCM do produto"; sem nenhum, nem consulta e a nota sai como hoje.
@@ -1502,7 +1629,9 @@ async def _montar_pedidos(
             "loja": _clean(cab["conta"]),
             "observacao": observacao,
         }
-        info = await _montar_info(client, base, cab["bling_id"])
+        info = await _montar_info(
+            client, base, cab["bling_id"], davinci_por_numero.get(_clean(cab["numeroloja"]) or "")
+        )
         montados.append(
             _PedidoMontado(
                 numero,

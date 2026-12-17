@@ -31,6 +31,8 @@ READ_POSTS = (
     # Pedidos 2 (M-175): the list with its filters and its Excel only read what the ERP has.
     "/api/erp-local/store-sales/lista",
     "/api/erp-local/store-sales/excel",
+    # M-1008 (Prévia 177): the buyer and the address of the sales, read by DaVinci's invoice.
+    "/api/erp-local/store-sales/comprador-por-numero",
     "/api/erp-local/reference-refresh",
     # Produtos 2 › Anúncios › Atualizar (M-161 item 6): asks the worker to read DaVinci's copy
     # again; the screen only records the request in the ERP's own base.

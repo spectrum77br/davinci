@@ -1150,6 +1150,20 @@ def _copia_sem_excluidos_do_erp_m618(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _nota_sem_comprador_do_erp_m1008(monkeypatch):
+    """17/12/2026 (M-1008): a nota lê o comprador e o endereço que o DaVinci guarda (o ERP, rede
+    interna, `nf_emissao_gerar._comprador_davinci`) para comparar com o Bling. Nos testes não há
+    ERP: a leitura responde vazia e a nota sai como antes (test_nf_command, test_nf_auto_enfileirar,
+    test_simulacao_lote_di e os outros que geram planilha). Os testes da M-1008 usam a de verdade."""
+    from app.services import nf_emissao_gerar
+
+    async def _vazio(numerolojas) -> dict:
+        return {}
+
+    monkeypatch.setattr(nf_emissao_gerar, "_comprador_davinci", _vazio)
+
+
+@pytest.fixture(autouse=True)
 def _sem_espera_pela_chegada(request, monkeypatch):
     """A espera de silêncio também conta pela CHEGADA ao banco (`ia.ESPERA_CHEGADA`,
     03/11/2026). Nos testes de antes a mensagem nasce agora (`created_at` do servidor) e

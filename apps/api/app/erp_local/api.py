@@ -1475,6 +1475,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             sale = store_sales_docs.as_json(store_sales_docs.detail(db, channel, store, number))
         return {**sale, "changed": done["changed"]}
 
+    @app.post("/api/erp-local/store-sales/comprador-por-numero")
+    def store_sale_buyers_by_number(body: dict = Body(...)):
+        """M-1008: the buyer and the delivery address of up to 200 sales, by the number the store
+        sells under, for DaVinci's invoice (services/nf_emissao_gerar). Read only: accepted with
+        consulta on (consulta.READ_POSTS)."""
+        from app.erp_local import store_sales_docs
+
+        with erp.connection() as db:
+            return store_sales_docs.buyers_by_number(db, body.get("numbers"))
+
     @app.post("/api/erp-local/store-sales/papers/{kind}")
     def store_sale_papers(kind: str, body: dict = Body(...)):
         from app.erp_local import store_sales_docs
