@@ -180,9 +180,21 @@ async def numeros_enviados(session: AsyncSession, de: date, ate: date | None) ->
     return numeros
 
 
-# O que não segue para o ERP como a tela mandou (filtros_da_tela).
+# O que não segue para o ERP como a tela mandou (filtros_da_tela). 17/12/2026: nem
+# `produtos_da_cerca` (a marca do catálogo dos filtros, que só o servidor manda:
+# produtos_dos_filtros; vinda do navegador, a resposta traria a linha da Tabela de Preços de cada
+# produto).
 _SO_DO_SERVIDOR = frozenset(
-    ("cerca", "data_por", "enviados", "regras", "regras_do_cadastro", "sim_nao", "chamado")
+    (
+        "cerca",
+        "data_por",
+        "enviados",
+        "regras",
+        "regras_do_cadastro",
+        "sim_nao",
+        "chamado",
+        "produtos_da_cerca",
+    )
 )
 
 
@@ -478,20 +490,104 @@ async def regras_da_pagina(
     saida: dict[str, dict[str, Any]] = {}
     for sku, codigo in por_codigo.items():
         d = dados.get(codigo)
-        if not isinstance(d, dict):
-            continue
-        uma: dict[str, Any] = {}
-        if "categoria_venda" in abertas:
-            uma["categoria_venda"] = d.get("categoria_venda")
-        if "produtos_condicoes" in abertas:
-            uma["condicao_nomes"] = list(d.get("condicao_nomes") or [])
-        if "centro_custo" in abertas:
-            # pvCentro da tela inteira: o escolhido ?? o herdado (o mesmo texto, sem cinza).
-            escolhido = d.get("centro_custo")
-            herdado = d.get("centro_custo_herdado")
-            uma["centro_custo"] = escolhido if escolhido is not None else herdado
-        saida[sku] = uma
+        if isinstance(d, dict):
+            saida[sku] = _valores_abertos(d, abertas)
     return saida
+
+
+def _valores_abertos(d: dict[str, Any], abertas: frozenset[str]) -> dict[str, Any]:
+    """Do que produto_regras.lista devolve de um produto, só os valores das colunas abertas."""
+    uma: dict[str, Any] = {}
+    if "categoria_venda" in abertas:
+        uma["categoria_venda"] = d.get("categoria_venda")
+    if "produtos_condicoes" in abertas:
+        uma["condicao_nomes"] = list(d.get("condicao_nomes") or [])
+    if "centro_custo" in abertas:
+        # pvCentro da tela inteira: o escolhido ?? o herdado (o mesmo texto, sem cinza).
+        escolhido = d.get("centro_custo")
+        herdado = d.get("centro_custo_herdado")
+        uma["centro_custo"] = escolhido if escolhido is not None else herdado
+    return uma
+
+
+# 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e
+# mesmo assim nao apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): o
+# Filtrar da Descrição, do Código e das três colunas do produto também para quem só consulta. A
+# tela inteira busca e monta as listas de códigos sobre o cadastro inteiro do ERP; aqui o catálogo
+# é o dos produtos que aparecem nos pedidos da cerca da pessoa (o ERP o monta: store_sales_filtros
+# .produtos_da_cerca), com os mesmos valores (a mesma conta de regras_da_pagina). Um código de fora
+# da cerca daria zero pedidos: o filtro dá o mesmo que na tela inteira, dentro da cerca.
+# `listas_skus` do corpo da lista: a chave da tela -> a coluna dos grupos que a abre. Lista FECHADA:
+# o ERP aceita qualquer nome de chave e junta todas com E; a de fora ou a de coluna fechada sai.
+LISTAS_SKUS = {
+    "produtos": "produtos",
+    "sku": "sku",
+    "categoria_venda": "categoria_venda",
+    "centro_custo": "centro_custo",
+    "condicoes": "produtos_condicoes",
+}
+COLUNAS_DO_CATALOGO = frozenset(("produtos", "sku", *COLUNAS_DAS_REGRAS))
+
+
+class ColunaFechadaError(Exception):
+    """Os grupos da pessoa fecham todas as colunas que usam o catálogo dos filtros."""
+
+
+def listas_abertas(listas: Any, fechadas: frozenset[str]) -> Any:
+    """`listas_skus` só com as chaves conhecidas cuja coluna a pessoa vê. Vazio = None (sem filtro);
+    o que não é dicionário segue como veio (o ERP recusa: 422)."""
+    if not isinstance(listas, dict):
+        return listas
+    dentro = {
+        k: v for k, v in listas.items() if k in LISTAS_SKUS and LISTAS_SKUS[k] not in fechadas
+    }
+    return dentro or None
+
+
+async def produtos_dos_filtros(session: AsyncSession, user: User) -> dict[str, Any]:
+    """O catálogo dos filtros da pessoa: {produtos: [{sku, name}], regras: {sku: os valores das
+    colunas abertas} | None}. `name` vazio com a Descrição fechada; `regras` None = a conta falhou
+    (a tela avisa no Filtrar das três, como a tela inteira sem a leitura). A linha da Tabela de
+    Preços nunca sai daqui."""
+    fechadas = acesso_colunas.ocultas(user, TABELA)
+    if not COLUNAS_DO_CATALOGO - fechadas:
+        raise ColunaFechadaError
+    abertas = frozenset(COLUNAS_DAS_REGRAS) - fechadas
+    da_pessoa = await cerca(session, user)
+    corpo: dict[str, Any] = {"produtos_da_cerca": True, "limit": 1}
+    if da_pessoa is not None:
+        corpo["cerca"] = da_pessoa
+    lidos = (await _postar(ROTA_LISTA, corpo)).get("produtos_da_cerca")
+    if not isinstance(lidos, list):
+        raise ErpForaError  # o ERP antigo (sem a marca) ou a leitura que falhou lá
+    com_nome = "produtos" not in fechadas
+    produtos: list[dict[str, str]] = []
+    entradas: dict[str, pregras.ItemLista] = {}
+    for p in lidos:
+        sku = p.get("sku") if isinstance(p, dict) else None
+        if not (isinstance(sku, str) and sku):
+            continue
+        produtos.append({"sku": sku, "name": str(p.get("nome") or "") if com_nome else ""})
+        regra = p.get("regra")
+        if abertas and isinstance(regra, dict) and regra.get("codigo") == sku:
+            entradas[sku] = pregras.ItemLista(
+                sku, _texto(regra.get("linha")), _texto(regra.get("categoria"))
+            )
+    regras: dict[str, dict[str, Any]] | None = {}
+    if entradas:
+        try:
+            async with session.begin_nested():
+                dados, _ignorados = await pregras.lista(session, list(entradas.values()), _hoje())
+        except Exception as e:  # noqa: BLE001 — o catálogo sai assim mesmo (a Descrição e o Código)
+            logger.warning("pedidos_consulta.regras_do_catalogo_falhou", erro=type(e).__name__)
+            regras = None
+        else:
+            regras = {
+                sku: _valores_abertos(d, abertas)
+                for sku, d in dados.items()
+                if sku in entradas and isinstance(d, dict)
+            }
+    return {"produtos": produtos, "regras": regras}
 
 
 async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None) -> dict[str, Any]:
@@ -504,6 +600,11 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     if "total" in cortados:
         # M-908: com o filtro "maior que" daria para descobrir o valor que o grupo dela não vê.
         pedido.pop("total", None)
+    if "listas_skus" in pedido:
+        # 17/12/2026: só as listas de códigos das colunas que a pessoa vê (LISTAS_SKUS).
+        listas = listas_abertas(pedido.pop("listas_skus"), acesso_colunas.ocultas(user, TABELA))
+        if listas is not None:
+            pedido["listas_skus"] = listas
     if da_pessoa is not None:
         pedido["cerca"] = da_pessoa
     # 16/12/2026: as regras do produto só quando a tela pede e só das colunas que os grupos da
@@ -515,6 +616,7 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     # 17/12/2026: o Filtrar do Sim / Não e do Chamado (os números da lista inteira, daqui).
     pedido.update(await filtros_da_lista_inteira(session, user, sim_nao, marcados))
     dados = await _postar(ROTA_LISTA, pedido)
+    dados.pop("produtos_da_cerca", None)  # a linha da Tabela de Preços nunca vai ao navegador
     itens = dados.get("items")
     if not isinstance(itens, list):
         raise ErpForaError

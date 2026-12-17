@@ -2021,3 +2021,74 @@ def test_regras_entre_grafias_antigas_vence_a_da_tela_inteira(base):
     assert [r["codigo"] for r in regras] == ["dg115.ci", "DG115.CI", "dg115.ci"]
     assert [r["categoria"] for r in regras] == [nomes["c1"], nomes["c0"], nomes["c1"]]
 
+
+def test_produtos_da_cerca_so_com_a_marca_e_so_dos_pedidos_da_cerca(base, monkeypatch):
+    """17/12/2026 (Eduardo: "se marcar que e para ver e para ver", "não pode ter uma trava"): o
+    catálogo do Filtrar de quem só consulta (services/pedidos_consulta.produtos_dos_filtros). Só com
+    a marca; só os produtos do cadastro cujo código aparece (item, peças do kit) nos pedidos da
+    cerca, nunca pelos filtros; sem o excluído; com o mesmo par linha/categoria da tela inteira."""
+    linha = "0b3f2c1e-0000-4000-8000-000000000112"
+    reference(base, "pricing", [{"id": linha, "sku": "b112", "is_active": True}])
+    store_sales_filtros.forget()
+    for body in ({}, {"produtos_da_cerca": "sim"}, {"produtos_da_cerca": 1}):
+        assert "produtos_da_cerca" not in lista(base, body)
+
+    def catalogo(**body):
+        reply = lista(base, {"produtos_da_cerca": True, "limit": 1, **body})
+        assert reply["total"] >= len(reply["items"])  # a lista sai como sempre
+        return {p["sku"]: p for p in reply["produtos_da_cerca"]}
+
+    pi = catalogo(cerca={"tags": ["pi"]})
+    assert set(pi) == {"dg090.pi+a001.pi", "dg090.pi", "a001.pi"}  # as peças do kit entram
+    assert pi["a001.pi"]["nome"] == "Fone Bluetooth A001"
+    mala = catalogo(cerca={"tags": ["mala"]})
+    assert set(mala) == {"b112.16.20.24", "b112.16", "b112.20", "b112.24", "b007.20"}
+    # Sem cerca: todos os do cadastro que aparecem em algum pedido; b115.16.20.24 e café-especial
+    # não estão no cadastro. Os filtros da tela não mudam o catálogo (só a cerca).
+    inteiro = catalogo()
+    assert set(inteiro) == set(pi) | set(mala)
+    assert catalogo(situacoes=[9], q="310854") == inteiro
+    # A regra é a mesma que a página manda com `regras_do_cadastro` (p2RulesItems).
+    with base.connection() as db:
+        pedidos = [{"itens": [{"sku": sku} for sku in inteiro]}]
+        store_sales_filtros.stock_consult.regras_dos_pedidos(db, pedidos)
+    assert {i["sku"]: i["regra"] for i in pedidos[0]["itens"]} == {
+        sku: p["regra"] for sku, p in inteiro.items()
+    }
+    assert inteiro["b112.16.20.24"]["regra"] == {
+        "codigo": "b112.16.20.24",
+        "linha": linha,
+        "categoria": "Mala Kit",
+    }
+    # Excluído no ERP: a tela inteira não o tem no catálogo (pvCatalog), aqui também não.
+    real = store_sales_filtros.stock_consult.product_details.details
+    monkeypatch.setattr(
+        store_sales_filtros.stock_consult.product_details,
+        "details",
+        lambda db, sku: {"status": "deleted"} if sku == "b007.20" else real(db, sku),
+    )
+    assert "b007.20" not in catalogo()
+
+    # Uma falha não derruba a lista: o catálogo sai None (o DaVinci responde "fora do ar").
+    def quebra(db, vivos):
+        raise RuntimeError("quebrou")
+
+    monkeypatch.setattr(store_sales_filtros.stock_consult, "regras_dos_codigos", quebra)
+    reply = lista(base, {"produtos_da_cerca": True})
+    assert reply["produtos_da_cerca"] is None and reply["items"]
+
+
+def test_produtos_da_cerca_casa_o_codigo_como_o_filtro_sem_acento_nem_maiuscula(base):
+    """O filtro casa os códigos sem acento e sem maiúscula (`fold`): o produto "Café-Especial" do
+    cadastro é o do item "café-especial" da venda V3; a lista com ele acha o pedido."""
+    with base.connection() as db:
+        db.execute("PRAGMA foreign_keys=OFF")
+        db.execute(
+            "INSERT OR REPLACE INTO products VALUES (?,?,?,?)",
+            ("Café-Especial", "Café especial 250 g", "simple", "[]"),
+        )
+    store_sales_filtros.forget()
+    reply = lista(base, {"produtos_da_cerca": True})
+    achados = {p["sku"]: p["nome"] for p in reply["produtos_da_cerca"]}
+    assert achados["Café-Especial"] == "Café especial 250 g"
+    assert numbers(lista(base, {"listas_skus": {"produtos": ["Café-Especial"]}})) == ["V3"]

@@ -201,8 +201,8 @@ test('M-912: the two together with the other filters go to the list and to the E
 });
 
 // Os "Filtrar" de quem só consulta, na ordem do Layout (16/12/2026: + o Monitorar; 17/12/2026: + Vídeo envio, Vídeo devolução,
-// Devolução, Reembolso e Chamado).
-const FILTRA_NA_CONSULTA=['plataforma','produtos_categoria','logistica','tag_envio','video_envio','video_devolucao','devolucao','reembolso','chamado'];
+// Devolução, Reembolso e Chamado e, depois, Descrição, Código, Categoria de venda, Produtos condições e Centro de custo).
+const FILTRA_NA_CONSULTA=['plataforma','produtos','sku','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','logistica','tag_envio','video_envio','video_devolucao','devolucao','reembolso','chamado'];
 test('M-912: who only consults has no Filtrar in Total nor in Previsão de entrega, and nothing of them goes in the body',async()=>{
  const e=await setup({me:EU});
  const filtros=[...e.layout().querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter);

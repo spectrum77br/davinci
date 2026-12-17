@@ -2656,6 +2656,13 @@ const CONSULTA_ROTA='/api/pedidos-consulta/lista',LOTE_ROTA='/api/estoque/pedido
 // 11/12/2026: o pedido para o painel das equipes de venda (sem o cliente e sem os totais, na cerca da pessoa).
 const RESUMO_ROTA='/api/pedidos-consulta/resumo';
 const EU_PEDIDOS={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+// 17/12/2026: o catálogo do Filtrar de quem só consulta, como o servidor o manda: só os produtos do cadastro que
+// aparecem nos pedidos da cerca (aqui, os .pi e o kit de malas b112 com as peças; nunca o a076 "Fone A076", que não está
+// na cerca) e os valores das colunas que o grupo abre (services/pedidos_consulta.produtos_dos_filtros).
+const CATALOGO_ROTA='/api/pedidos-consulta/produtos';
+const CATALOGO_CONSULTA=[['a001.pi','Carregador A001'],['b112.16','Mala Onda 16 Rosa'],['b112.16.20.24','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa'],['b112.20','Mala Onda 20 Rosa'],['b112.24','Mala Onda 24 Rosa'],['dg090.pi','Celular DG090'],['dg090.pi+a001.pi','Kit DG090 + A001']].map(([sku,name])=>({sku,name}));
+const REGRAS_CONSULTA={'b112.16.20.24':{categoria_venda:'Viagem',condicao_nomes:['Avulso','Novo'],centro_custo:'Mala'},'dg090.pi+a001.pi':{categoria_venda:null,condicao_nomes:['Salvado'],centro_custo:'Celular'},
+ 'dg090.pi':{categoria_venda:null,condicao_nomes:[],centro_custo:'Celular'},'a001.pi':{categoria_venda:null,condicao_nomes:[],centro_custo:null}};
 const CONSULTA_OPCOES={plataformas:[{id:'ml',nome:'ML'},{id:'shopee',nome:'Shopee'}],contas:[{channel:'ml',store_id:FORPAPER,nome:'forpaper',plataforma:'ML',equipe:'2'},{channel:'shopee',store_id:VORTAN,nome:'vortan',plataforma:'Shopee',equipe:'1'}],
  equipes:['1','2'],situacoes:[{id:6,nome:'Em aberto'},{id:21,nome:'Em digitação'}],categorias:['Mala','Celular'],tags:['.ci','.pi','.sp']};
 async function setupConsulta(me=EU_PEDIDOS,opts={}){
@@ -2670,6 +2677,11 @@ async function setupConsulta(me=EU_PEDIDOS,opts={}){
   }
   // M-835: a coluna Chamado de quem consulta (POST /api/pedidos-venda/chamados), quando o teste dá a resposta.
   if(u.pathname==='/api/pedidos-venda/chamados'&&f.chamadosConsulta)return resposta(200,{pedidos:f.chamadosConsulta(body)});
+  // 17/12/2026: o catálogo do Filtrar (GET /api/pedidos-consulta/produtos): `catalogoResp` = outra resposta ([status, corpo]).
+  if(u.pathname===CATALOGO_ROTA){
+   if(f.catalogoResp)return resposta(...f.catalogoResp);
+   return resposta(200,{produtos:f.catalogo??CATALOGO_CONSULTA,regras:f.catalogoRegras===undefined?REGRAS_CONSULTA:f.catalogoRegras});
+  }
   if(u.pathname!==CONSULTA_ROTA)return null;
   if(f.consultaResp)return resposta(...f.consultaResp);
   const vazia=body.q==='nada';
@@ -2717,7 +2729,7 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Atualizar']);
  assert.equal(d.querySelector('[data-pv-count]').textContent,'197 pedidos · 0 selecionados');
  assert.deepEqual(e.headers(),['','Pedido marketplace','Data','Cliente','Plataforma','Conta','Situação','Total (R$)','Status','Prev. entrega','Envio','Imprimir','Devolução']);
- // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" só nas quatro que não pedem o cadastro do ERP.
+ // O Layout: as colunas do registro do servidor, na ordem, com o mesmo nome; "Filtrar" nas que o grupo deixa abertas.
  const registro=pedidosDoServidor();
  // 16/12/2026: + Localização, Monitorar e Nota (27) e, depois, Categoria de venda, Produtos condições e Centro de custo (30).
  assert.equal(registro.tela,'erp_pedidos');assert.equal(registro.colunas.length,30);
@@ -2730,9 +2742,11 @@ test('09/12 consulta: with erp_pedidos the screen opens only the list, read from
  assert.deepEqual([...d.querySelectorAll('[data-pv-layout-row] label')].map(l=>l.textContent),semReembolso.map(c=>c[1]));
  // 16/12/2026: + o Monitorar (os grupos vêm do DaVinci, na cerca da pessoa). 17/12/2026 ("se marcar que e para ver e para
  // ver"): + Vídeo envio, Vídeo devolução, Devolução e Chamado, na ordem do Layout (o Reembolso também, mas a coluna só
- // aparece a quem tem a subaba Reembolsos: aqui, não).
- assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos_categoria','logistica','tag_envio','video_envio','video_devolucao','devolucao','chamado']);
- assert.deepEqual(e.n.filtra().sort(),['chamado','devolucao','logistica','plataforma','produtos_categoria','reembolso','tag_envio','video_devolucao','video_envio']);
+ // aparece a quem tem a subaba Reembolsos: aqui, não) e, depois, Descrição, Código, Categoria de venda, Produtos condições e
+ // Centro de custo (o catálogo dos pedidos da cerca; nada é lido sem o Filtrar aberto).
+ assert.deepEqual([...d.querySelectorAll('[data-pv-layout-filter]')].map(b=>b.dataset.pvLayoutFilter),['plataforma','produtos','sku','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','logistica','tag_envio','video_envio','video_devolucao','devolucao','chamado']);
+ assert.deepEqual(e.n.filtra().sort(),['categoria_venda','centro_custo','chamado','devolucao','logistica','plataforma','produtos','produtos_categoria','produtos_condicoes','reembolso','sku','tag_envio','video_devolucao','video_envio']);
+ assert.equal(e.calls(CATALOGO_ROTA).length,0,'o catálogo só com o Filtrar aberto');
  e.columns(['etiqueta']);await settle();
  // Número, cliente e situação são só texto; a etiqueta da conta não baixa; nada de "Ler na conta".
  const numero=e.row(ML).querySelector('.pv-numero .pv-num');
@@ -3555,14 +3569,15 @@ test('M-888 › Cupom: the ranges, no gift, the situations and the empty ones; a
  e.f.hold(rota);await m888Abrir(e,M888_SHOPEE);e.aba('cupom').click();await m888Abrir(e,M888_KIT);const html=e.panel().innerHTML,corpo=e.panel().querySelector('.pv-painel-corpo');e.f.release(rota);await settle();assert.equal(e.panel().innerHTML,html);assert.equal(e.panel().querySelector('.pv-painel-corpo'),corpo,'nem redesenha');
 });
 
-test('16/12 consulta (Eduardo: "precisa ter todos corretamente"): Categoria de venda, Produtos condições e Centro de custo — the values come with the list (`regras`, asked only with one of the three on screen), the same text as the whole screen, never the ERP rules route; no Filtrar for them; a column the group closes leaves; an answer without them shows "—"',async()=>{
+test('16/12 consulta (Eduardo: "precisa ter todos corretamente"): Categoria de venda, Produtos condições e Centro de custo — the values come with the list (`regras`, asked only with one of the three on screen), the same text as the whole screen, never the ERP rules route; the Filtrar shows (17/12) but nothing is read for the cells; a column the group closes leaves; an answer without them shows "—"',async()=>{
  const KIT='2000016301250687';
  const regras={'b112.16.20.24':{categoria_venda:'Viagem',condicao_nomes:['Avulso','Novo'],centro_custo:'Mala'}};
  const e=await setupConsulta(EU_PEDIDOS,{prepara:f=>{f.regras=regras;}}),d=e.d;
  assert.ok(e.consultas().every(c=>!('regras' in c.body)),'sem as colunas à vista, nada de pedir as regras');
  d.querySelector('[data-pv-menu="layout"]').click();
  for(const k of ['categoria_venda','produtos_condicoes','centro_custo'])assert.ok(e.linhas().includes(k),k);
- assert.equal(d.querySelector('[data-pv-layout-filter="categoria_venda"],[data-pv-layout-filter="produtos_condicoes"],[data-pv-layout-filter="centro_custo"]'),null,'sem o Filtrar delas (ele precisa do cadastro inteiro)');
+ // 17/12/2026 ("se marcar que e para ver e para ver"): o Filtrar delas aparece (o teste dele vem abaixo); as células não o leem.
+ for(const k of ['categoria_venda','produtos_condicoes','centro_custo'])assert.ok(d.querySelector(`[data-pv-layout-filter="${k}"]`),k);
  const antes=e.consultas().length;
  e.columns(['categoria_venda','produtos_condicoes','centro_custo']);await settle();
  assert.equal(e.consultas().length,antes+1,'ligar a coluna lê a lista de novo, uma vez, com as regras');
@@ -3573,6 +3588,7 @@ test('16/12 consulta (Eduardo: "precisa ter todos corretamente"): Categoria de v
  assert.deepEqual(linhas('Produtos condições'),['—','Avulso, Novo']);
  assert.deepEqual(linhas('Centro de custo'),['—','Mala']);
  assert.ok(!e.caminhos().includes('/api/produto-regras/lista'),'nunca a rota do cadastro inteiro do ERP');
+ assert.equal(e.calls(CATALOGO_ROTA).length,0,'as células vêm com a lista: o catálogo do Filtrar não é lido');
  // O Atualizar pede de novo com as regras; a conta que falhou no servidor (`regras: null`) deixa "—".
  e.f.regras=null;d.querySelector('[data-pv-refresh]').click();await settle();
  assert.equal(e.ultima().regras,true);
@@ -3584,4 +3600,96 @@ test('16/12 consulta (Eduardo: "precisa ter todos corretamente"): Categoria de v
  const g=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['centro_custo'],sem_layout:false}}});
  g.d.querySelector('[data-pv-menu="layout"]').click();
  assert.ok(!g.linhas().includes('centro_custo'));assert.ok(g.linhas().includes('categoria_venda')&&g.linhas().includes('produtos_condicoes'));
+});
+
+// 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e mesmo assim nao
+// apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): quem só consulta ganha o Filtrar da
+// Descrição, do Código, da Categoria de venda, das Produtos condições e do Centro de custo. A busca e as opções saem do
+// catálogo dos produtos que aparecem nos pedidos da cerca (GET /api/pedidos-consulta/produtos, lido uma vez com o Filtrar
+// aberto), e o corpo é o mesmo da tela inteira (listas_skus); nada do ERP, nada barrado, a lista nunca fica esperando.
+test('17/12 consulta: the Filtrar of Descrição, Código, Categoria de venda, Produtos condições and Centro de custo search and count over the catalog of the fence (one GET), send the same listas_skus as the whole screen, never read the ERP and never get stuck',async()=>{
+ const e=await setupConsulta(EU_PEDIDOS),d=e.d;
+ const textos=k=>[...d.querySelectorAll(`[data-pv-layout-box="${k}"] label`)].map(l=>l.textContent);
+ const skus=k=>[...d.querySelectorAll(`[data-pv-layout-box="${k}"] .pv-sku-opcao`)].map(l=>l.textContent);
+ const nota=k=>d.querySelector(`[data-pv-layout-box="${k}"] .catalog-bar-note`)?.textContent||'';
+ const preso=()=>d.querySelector('section.pv-consulta').classList.contains('is-loading');
+ // Centro de custo: as opções do catálogo; desmarcar Mala manda os códigos do catálogo sem Mala (o "sem" também vai).
+ e.filter('centro_custo');await settle();
+ assert.equal(e.calls(CATALOGO_ROTA).length,1);assert.deepEqual(e.calls(CATALOGO_ROTA).map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
+ assert.deepEqual(textos('centro_custo'),['Celular','Mala','Sem centro de custo']);
+ e.change(e.option('data-pv-lvalue','centro_custo','Mala'),false);await settle();
+ assert.deepEqual(e.ultima().listas_skus,{centro_custo:['a001.pi','b112.16','b112.20','b112.24','dg090.pi','dg090.pi+a001.pi']});
+ assert.ok(!preso(),'a lista não fica esperando');assert.equal(d.querySelector('[data-pv-layout-filter="centro_custo"]').textContent,'Filtro ligado');
+ d.querySelector('[data-pv-lall="centro_custo"]').click();await settle();assert.equal('listas_skus' in e.ultima(),false);
+ // Categoria de venda: só o kit de malas tem; desmarcar "Sem" deixa só ele.
+ e.filter('categoria_venda');await settle();
+ assert.deepEqual(textos('categoria_venda'),['Viagem','Sem categoria de venda']);
+ e.change(e.option('data-pv-lvalue','categoria_venda','sem'),false);await settle();
+ assert.deepEqual(e.ultima().listas_skus,{categoria_venda:['b112.16.20.24']});
+ d.querySelector('[data-pv-lall="categoria_venda"]').click();await settle();
+ // Produtos condições: Limpar e marcar uma.
+ e.filter('produtos_condicoes');await settle();
+ assert.deepEqual(textos('produtos_condicoes'),['Avulso','Novo','Salvado','Sem condição']);
+ d.querySelector('[data-pv-lnone="produtos_condicoes"]').click();await settle();
+ e.change(e.option('data-pv-lvalue','produtos_condicoes','Salvado'),true);await settle();
+ assert.deepEqual(e.ultima().listas_skus,{condicoes:['dg090.pi+a001.pi']});
+ d.querySelector('[data-pv-lall="produtos_condicoes"]').click();await settle();
+ // Descrição: busca por nome ou código no catálogo da cerca; o Fone A076 (fora da cerca) não aparece.
+ const q=e.filter('produtos').querySelector('[data-pv-skuq="produtos"]');
+ e.type(q,'carregador');assert.deepEqual(skus('produtos'),['Carregador A001a001.pi']);
+ e.change(e.option('data-pv-skuopt','produtos','a001.pi'),true);await settle();
+ assert.deepEqual(e.ultima().listas_skus,{produtos:['a001.pi']});
+ e.type(d.querySelector('[data-pv-skuq="produtos"]'),'fone');assert.deepEqual(skus('produtos'),[]);assert.equal(nota('produtos'),'Nada encontrado.');
+ e.type(d.querySelector('[data-pv-skuq="produtos"]'),'');assert.deepEqual(skus('produtos'),['Carregador A001a001.pi'],'sem busca, as marcadas com o nome');
+ d.querySelector('[data-pv-lnone="produtos"]').click();await settle();assert.equal('listas_skus' in e.ultima(),false);
+ // Código: na ordem do código; Marcar todas.
+ e.type(e.filter('sku').querySelector('[data-pv-skuq="sku"]'),'dg090');
+ assert.deepEqual(skus('sku'),['dg090.piCelular DG090','dg090.pi+a001.piKit DG090 + A001']);
+ d.querySelector('[data-pv-lall="sku"]').click();await settle();
+ assert.deepEqual(e.ultima().listas_skus,{sku:['dg090.pi','dg090.pi+a001.pi']});
+ // Uma leitura só do catálogo para os cinco; nada da rota do cadastro inteiro nem do ERP; nada barrado.
+ assert.equal(e.calls(CATALOGO_ROTA).length,1);
+ assert.ok(e.caminhos().every(c=>!c.startsWith('/api/erp-local/')&&c!=='/api/produto-regras/lista'),JSON.stringify(e.caminhos()));
+ assert.deepEqual(e.n.barrados(),[]);
+ // O Atualizar com um filtro ligado lê o catálogo de novo (pedidos novos, produtos novos).
+ d.querySelector('[data-pv-lnone="sku"]').click();await settle();
+ e.filter('centro_custo');e.change(e.option('data-pv-lvalue','centro_custo','Celular'),false);await settle();
+ d.querySelector('[data-pv-refresh]').click();await settle();
+ assert.equal(e.calls(CATALOGO_ROTA).length,2);assert.deepEqual(e.ultima().listas_skus.centro_custo,['a001.pi','b112.16','b112.16.20.24','b112.20','b112.24']);
+});
+
+test('17/12 consulta: the catalog of the Filtrar out of the air — the boxes say so (never "Carregando…" forever), a rule filter on shows the error with Tentar de novo, which reads it again; the rules that failed on the server leave Descrição and Código working; a column the group closes has no Filtrar and the Descrição box neither shows nor searches the closed code',async()=>{
+ const e=await setupConsulta(EU_PEDIDOS,{prepara:f=>{f.catalogoResp=[503,{detail:{code:'pedidos_indisponiveis'}}];}}),d=e.d;
+ const nota=k=>d.querySelector(`[data-pv-layout-box="${k}"] .catalog-bar-note`)?.textContent||'';
+ e.filter('centro_custo');await settle();
+ assert.equal(nota('centro_custo'),'Não foi possível ler agora.');
+ e.type(e.filter('produtos').querySelector('[data-pv-skuq="produtos"]'),'carregador');assert.equal(nota('produtos'),'Não foi possível ler agora.');
+ // O filtro ligado sem o catálogo: a lista avisa (não fica em "Carregando…") e o Tentar de novo relê.
+ d.querySelector('[data-pv-lnone="centro_custo"]').click();await settle();
+ const erro=d.querySelector('.lst-erro');assert.ok(erro,'o aviso com o Tentar de novo');assert.match(erro.textContent,/Não foi possível ler o centro de custo e as condições agora\./);
+ const antes=e.consultas().length;e.f.catalogoResp=null;
+ d.querySelector('[data-pv-retry]').click();await settle();
+ assert.equal(e.calls(CATALOGO_ROTA).length,2);assert.equal(d.querySelector('.lst-erro'),null);
+ assert.equal(e.consultas().length,antes+1);assert.deepEqual(e.ultima().listas_skus,{centro_custo:['b112.16.20.24','dg090.pi','dg090.pi+a001.pi']},'o Limpar sem o catálogo desmarcou só o "Sem" (como na tela inteira sem a leitura)');
+ assert.deepEqual(e.n.barrados(),[]);
+ // A conta das regras que falhou no servidor (`regras: null`): as três avisam; a Descrição e o Código funcionam.
+ const r=await setupConsulta(EU_PEDIDOS,{prepara:f=>{f.catalogoRegras=null;}});
+ r.filter('categoria_venda');await settle();
+ assert.equal(r.d.querySelector('[data-pv-layout-box="categoria_venda"] .catalog-bar-note')?.textContent,'Não foi possível ler agora.');
+ r.type(r.filter('sku').querySelector('[data-pv-skuq="sku"]'),'a001');
+ assert.deepEqual([...r.d.querySelectorAll('[data-pv-layout-box="sku"] .pv-sku-opcao')].map(l=>l.textContent),['a001.piCarregador A001','dg090.pi+a001.piKit DG090 + A001']);
+ assert.equal(r.calls(CATALOGO_ROTA).length,1);
+ // O grupo fecha o Código: sem o Filtrar dele; na Descrição, só o nome (a busca pelo código não acha).
+ const g=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['sku'],sem_layout:false}}}),gd=g.d;
+ gd.querySelector('[data-pv-menu="layout"]').click();
+ assert.equal(gd.querySelector('[data-pv-layout-filter="sku"]'),null);
+ const gq=g.filter('produtos').querySelector('[data-pv-skuq="produtos"]');g.type(gq,'carregador');await settle();
+ assert.deepEqual([...gd.querySelectorAll('[data-pv-layout-box="produtos"] .pv-sku-opcao')].map(l=>l.textContent),['Carregador A001']);
+ assert.equal(gd.querySelector('[data-pv-layout-box="produtos"] .pv-sku-opcao .pv-mono'),null);
+ g.type(gd.querySelector('[data-pv-skuq="produtos"]'),'a001.pi');assert.equal(gd.querySelectorAll('[data-pv-layout-box="produtos"] .pv-sku-opcao').length,0);
+ // As cinco fechadas: nenhum Filtrar delas, nada lido.
+ const t=await setupConsulta({...EU_PEDIDOS,colunas:{pedidos:{ocultas:['produtos','sku','categoria_venda','produtos_condicoes','centro_custo'],sem_layout:false}}});
+ t.d.querySelector('[data-pv-menu="layout"]').click();
+ for(const k of ['produtos','sku','categoria_venda','produtos_condicoes','centro_custo'])assert.equal(t.d.querySelector(`[data-pv-layout-filter="${k}"]`),null,k);
+ assert.equal(t.calls(CATALOGO_ROTA).length,0);
 });

@@ -1157,3 +1157,229 @@ async def test_regras_nem_para_o_operador_travado_e_falha_vira_traco(
     r = await client.post(ROTA, json={"regras": True})
     assert r.status_code == 200 and r.json()["regras"] is None and numeros(r)
     assert all("regra" not in i for s in r.json()["items"] for i in s["itens"])
+
+
+# 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e
+# mesmo assim nao apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): o
+# Filtrar da Descrição, do Código e das três colunas do produto para quem só consulta, sobre o
+# catálogo dos produtos que aparecem nos pedidos da cerca (GET /api/pedidos-consulta/produtos).
+PRODUTOS = "/api/pedidos-consulta/produtos"
+CATALOGO_PI = {"dg090.pi+a001.pi", "dg090.pi", "a001.pi"}
+CATALOGO_MALA = {"b112.16.20.24", "b112.16", "b112.20", "b112.24", "b007.20"}
+CINCO = ["produtos", "sku", *svc.COLUNAS_DAS_REGRAS]
+
+
+def _por_regra(regras: dict, catalogo, chave: str, marcadas: set[str]) -> list[str]:
+    """pvSkusByRule da tela (pedidos2.js): os códigos do catálogo que passam no filtro (sem valor
+    = "sem")."""
+    saida = []
+    for sku in catalogo:
+        v = (regras.get(sku) or {}).get(chave)
+        valores = [x for x in v if x] if isinstance(v, list) else [v] if v else []
+        if any(x in marcadas for x in valores) if valores else "sem" in marcadas:
+            saida.append(sku)
+    return saida
+
+
+async def _trios_e_regras_da_tela_inteira(client, erp, auth_as, dono, codigos) -> dict:
+    """O que a tela inteira recebe de POST /api/produto-regras/lista para os códigos (com o par
+    linha/categoria do ERP, o mesmo de p2RulesItems)."""
+    from app.erp_local import stock_consult
+
+    with erp.connection() as conn:
+        trios = stock_consult.regras_dos_codigos(conn, sorted(codigos))
+    auth_as(dono)
+    produtos = [
+        {
+            k: v
+            for k, v in (("sku", t["codigo"]), ("linha", t["linha"]), ("categoria", t["categoria"]))
+            if v
+        }
+        for t in trios.values()
+    ]
+    inteira = (await client.post("/api/produto-regras/lista", json={"produtos": produtos})).json()
+    return {
+        sku: {
+            "categoria_venda": d["categoria_venda"],
+            "condicao_nomes": d["condicao_nomes"],
+            "centro_custo": d["centro_custo"]
+            if d["centro_custo"] is not None
+            else d["centro_custo_herdado"],
+        }
+        for sku, d in inteira["produtos"].items()
+    }
+
+
+async def test_o_catalogo_dos_filtros_e_so_dos_pedidos_da_cerca_e_das_colunas_abertas(
+    client, erp, pessoa_de, auth_as, db, make_user, monkeypatch
+):
+    dono, linha = await _cadastro_davinci(db, make_user)
+    exemplo.reference(erp, "pricing", [{"id": str(linha.id), "sku": "b112", "is_active": True}])
+    store_sales_filtros.forget()
+    pi = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(pi)
+    r = await client.get(PRODUTOS)
+    assert r.status_code == 200, r.text
+    assert {p["sku"]: p["name"] for p in r.json()["produtos"]} == {
+        "a001.pi": "Fone Bluetooth A001",
+        "dg090.pi": "Celular Doogee 90 128GB",
+        "dg090.pi+a001.pi": "Kit Celular Doogee 90 com fone",
+    }
+    mala = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["mala", "eletro"])
+    auth_as(mala)
+    r = await client.get(PRODUTOS)
+    d = r.json()
+    assert {p["sku"] for p in d["produtos"]} == CATALOGO_MALA  # nunca um .pi
+    assert all(set(p) == {"sku", "name"} for p in d["produtos"])
+    assert str(linha.id) not in r.text and "linha" not in r.text  # a Tabela de Preços não sai
+    assert d["regras"]["b112.16.20.24"] == {
+        "categoria_venda": "Viagem",
+        "condicao_nomes": ["Avulso", "Novo"],
+        "centro_custo": "Mala",
+    }
+    # Os mesmos valores da tela inteira, código a código.
+    assert d["regras"] == await _trios_e_regras_da_tela_inteira(
+        client, erp, auth_as, dono, CATALOGO_MALA
+    )
+    # Colunas fechadas pelo grupo: o nome vazio sem a Descrição; sem o valor da coluna fechada.
+    auth_as(mala)
+    mala.colunas_grupo = {"pedidos": {"ocultas": ["centro_custo", "produtos"], "sem_layout": False}}
+    await db.commit()
+    d = (await client.get(PRODUTOS)).json()
+    assert {p["sku"] for p in d["produtos"]} == CATALOGO_MALA
+    assert {p["name"] for p in d["produtos"]} == {""}
+    assert d["regras"] and all(
+        set(v) == {"categoria_venda", "condicao_nomes"} for v in d["regras"].values()
+    )
+
+    # Só a Descrição e o Código abertos: as regras nem são contadas.
+    async def quebra(*a, **k):
+        raise AssertionError("não devia contar as regras")
+
+    monkeypatch.setattr(svc.pregras, "lista", quebra)
+    mala.colunas_grupo = {"pedidos": {"ocultas": list(svc.COLUNAS_DAS_REGRAS), "sem_layout": False}}
+    await db.commit()
+    d = (await client.get(PRODUTOS)).json()
+    assert d["regras"] == {} and {p["sku"] for p in d["produtos"]} == CATALOGO_MALA
+    # As cinco fechadas: recusa, sem perguntar ao ERP.
+    mala.colunas_grupo = {"pedidos": {"ocultas": CINCO, "sem_layout": False}}
+    await db.commit()
+    corpos = []
+
+    async def espia(rota, corpo):
+        corpos.append(corpo)
+        raise AssertionError("não devia ler o ERP")
+
+    monkeypatch.setattr(svc, "_postar", espia)
+    r = await client.get(PRODUTOS)
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "coluna_fechada" and not corpos
+
+
+async def test_o_catalogo_sem_tag_falha_das_regras_e_erp_fora(
+    client, erp, pessoa_de, auth_as, monkeypatch
+):
+    # Sem tag de estoque (e sem ser o gerente de etiquetas) ou sem ler os pedidos: não entra.
+    for pessoa in (
+        await pessoa_de(role=UserRole.USER, permissions=VER),
+        await pessoa_de(role=UserRole.USER, permissions={}, stock_tags=["pi"]),
+    ):
+        auth_as(pessoa)
+        r = await client.get(PRODUTOS)
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "erp_sem_acesso"
+    pi = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["pi"])
+    auth_as(pi)
+
+    async def quebra(*a, **k):
+        raise RuntimeError
+
+    monkeypatch.setattr(svc.pregras, "lista", quebra)
+    r = await client.get(PRODUTOS)
+    assert r.status_code == 200 and r.json()["regras"] is None
+    assert {p["sku"] for p in r.json()["produtos"]} == CATALOGO_PI  # a Descrição e o Código seguem
+    # O ERP fora, o ERP antigo (sem a marca) e o catálogo que falhou lá: 503, nunca vazio.
+    for transporte in (
+        httpx.MockTransport(lambda _r: (_ for _ in ()).throw(httpx.ConnectError("sem rede"))),
+        httpx.MockTransport(lambda _r: httpx.Response(200, json={"items": [], "total": 0})),
+        httpx.MockTransport(
+            lambda _r: httpx.Response(200, json={"items": [], "produtos_da_cerca": None})
+        ),
+    ):
+        monkeypatch.setattr(svc, "_TRANSPORTE_ERP", transporte)
+        r = await client.get(PRODUTOS)
+        assert r.status_code == 503, r.text
+        assert r.json()["detail"] == {"code": "pedidos_indisponiveis", "message": svc.ERP_FORA}
+
+
+async def test_a_lista_so_leva_ao_erp_as_listas_de_codigos_das_colunas_abertas(
+    client, erp, db, pessoa_de, auth_as, para_o_erp
+):
+    mala = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["mala"])
+    auth_as(mala)
+    # A marca do catálogo vinda do navegador não chega ao ERP nem volta (traria a linha do produto).
+    r = await client.post(ROTA, json={"produtos_da_cerca": True})
+    assert numeros(r) == [V2, MALAS] and "produtos_da_cerca" not in r.json()
+    assert "produtos_da_cerca" not in para_o_erp[-1]
+    listas = {
+        "produtos": ["b007.20"],
+        "sku": ["b007.20", "b112.16.20.24"],
+        "categoria_venda": ["b007.20"],
+        "centro_custo": ["b007.20"],
+        "condicoes": ["b007.20"],
+        "qualquer": ["b112.16.20.24"],  # o ERP juntaria com E: chave de fora sai
+    }
+    r = await client.post(ROTA, json={"listas_skus": listas})
+    assert numeros(r) == [V2]
+    assert para_o_erp[-1]["listas_skus"] == {k: v for k, v in listas.items() if k != "qualquer"}
+    # Coluna fechada: a lista dela sai do corpo (e o filtro com ela).
+    mala.colunas_grupo = {
+        "pedidos": {
+            "ocultas": ["categoria_venda", "sku", "produtos_condicoes"],
+            "sem_layout": False,
+        }
+    }
+    await db.commit()
+    r = await client.post(ROTA, json={"listas_skus": listas})
+    assert para_o_erp[-1]["listas_skus"] == {"produtos": ["b007.20"], "centro_custo": ["b007.20"]}
+    mala.colunas_grupo = {"pedidos": {"ocultas": ["produtos", "centro_custo"], "sem_layout": False}}
+    await db.commit()
+    r = await client.post(ROTA, json={"listas_skus": {"produtos": ["nada"], "centro_custo": []}})
+    assert numeros(r) == [V2, MALAS] and "listas_skus" not in para_o_erp[-1]
+    # O que não é lista de listas segue para o ERP recusar, como sempre.
+    r = await client.post(ROTA, json={"listas_skus": ["b007.20"]})
+    assert r.status_code == 422 and r.json()["detail"]["message"] == "Filtro inválido: listas_skus."
+
+
+async def test_o_filtro_pelo_catalogo_da_cerca_da_o_mesmo_que_a_tela_inteira(
+    client, erp, pessoa_de, auth_as, db, make_user
+):
+    """As listas que a tela monta (pvSkusByRule) sobre o catálogo da cerca trazem os mesmos pedidos
+    que as da tela inteira, montadas sobre o cadastro inteiro, dentro da mesma cerca."""
+    dono, linha = await _cadastro_davinci(db, make_user)
+    exemplo.reference(erp, "pricing", [{"id": str(linha.id), "sku": "b112", "is_active": True}])
+    store_sales_filtros.forget()
+    mala = await pessoa_de(role=UserRole.USER, permissions=VER, stock_tags=["mala", "pi"])
+    auth_as(mala)
+    d = (await client.get(PRODUTOS)).json()
+    catalogo = [p["sku"] for p in d["produtos"]]
+    assert set(catalogo) == CATALOGO_MALA | CATALOGO_PI
+    inteiro = list(exemplo.CATALOG)
+    regras_inteiras = await _trios_e_regras_da_tela_inteira(client, erp, auth_as, dono, inteiro)
+    da_cerca = await svc.cerca(db, mala)
+    escolhas = [
+        ("categoria_venda", "categoria_venda", {"sem"}),
+        ("categoria_venda", "categoria_venda", {"Viagem"}),
+        ("condicoes", "condicao_nomes", {"Novo"}),
+        ("condicoes", "condicao_nomes", {"sem"}),
+        ("centro_custo", "centro_custo", {"Mala"}),
+        ("centro_custo", "centro_custo", {"sem"}),
+    ]
+    for chave, campo, marcadas in escolhas:
+        auth_as(mala)
+        consulta = _por_regra(d["regras"], catalogo, campo, marcadas)
+        r = await client.post(ROTA, json={"listas_skus": {chave: consulta}})
+        tela_inteira = _por_regra(regras_inteiras, inteiro, campo, marcadas)
+        with erp.connection() as conn:
+            esperado = store_sales_filtros.lista(
+                conn, {"cerca": da_cerca, "listas_skus": {chave: tela_inteira}}
+            )
+        assert numeros(r) == [s["number"] for s in esperado["items"]], (chave, marcadas)

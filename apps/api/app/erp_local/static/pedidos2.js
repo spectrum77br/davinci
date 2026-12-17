@@ -35,8 +35,8 @@ const pvOwnTab=()=>!state?.consulta?.active&&!document.body.classList.contains('
 //   - as colunas são as de PV_CONSULTA (as do registro apps/api/app/services/acesso_colunas.py, tabela "pedidos")
 //     menos as que os grupos dela fecham (erpColunasDoGrupo); o grupo pode tirar o Layout (valem as abertas, na
 //     ordem de fábrica). 16/12/2026: entraram a Localização, o Monitorar e a Nota e, depois, a Categoria de venda, as
-//     Produtos condições e o Centro de custo (os valores vêm prontos com a lista, `regras`: pvRuleOf), sem o Filtrar
-//     delas (ele precisa do cadastro inteiro do ERP);
+//     Produtos condições e o Centro de custo (os valores vêm prontos com a lista, `regras`: pvRuleOf); 17/12/2026: com
+//     o Filtrar delas, sobre o catálogo dos pedidos da cerca (GET /api/pedidos-consulta/produtos: pvCatalogoEnsure);
 //   - nada de painel do pedido, ficha da venda, Excel, etiqueta lida na conta nem "Ler na conta": número, cliente
 //     e situação são só texto. A etiqueta guardada no sistema imprime como no Controle de Estoque (o botão e as
 //     marcadas), para quem tem o Controle de Estoque "ver" (as rotas são as de lá);
@@ -59,8 +59,10 @@ const PV_CONSULTA=new Set(['data','cliente','total','reembolso','situacao','stat
 // apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): e o do Vídeo envio, do Vídeo devolução,
 // da Devolução, do Reembolso e do Chamado. A tela manda só a escolha; os números da lista inteira são do servidor
 // (services/pedidos_consulta.filtros_da_lista_inteira), que os manda ao ERP sem eles chegarem aqui (pvTodosNoCorpo e
-// pvBody).
-const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos_categoria','tag_envio','logistica','video_envio','video_devolucao','devolucao','reembolso','chamado']);
+// pvBody). E o da Descrição, do Código, da Categoria de venda, das Produtos condições e do Centro de custo: a busca e as
+// opções saem do catálogo dos produtos que aparecem nos pedidos da cerca da pessoa (pvCatalogoEnsure), com os mesmos
+// valores da tela inteira; um código de fora da cerca daria zero pedidos, então o filtro dá o mesmo.
+const PV_CONSULTA_FILTRA=new Set(['plataforma','produtos','sku','produtos_categoria','categoria_venda','produtos_condicoes','centro_custo','tag_envio','logistica','video_envio','video_devolucao','devolucao','reembolso','chamado']);
 // M-959 (16/12/2026): quem tem só a subaba Devolução (a linha Devoluções dos grupos, sem o Pedidos) também está na
 // consulta, e vê só ela: nem a lista nem outra subaba (pvSoDevolucao).
 const pvConsulta=()=>erpNivel==='movimentacao'&&(erpPessoa?.pedidos===true||erpPessoa?.devolucao===true);
@@ -503,9 +505,11 @@ const pvLayoutFiltered=()=>[...PV_FILTERABLE].some(pvLayoutOn);
 // P2_RULES_MAX), com todos os produtos do cadastro: as células e os filtros saem daqui. Lido só quando
 // a tela precisa (coluna à vista, filtro aberto ou ligado, Excel com a coluna) e de novo quando o state
 // muda e a lista de produtos mudou. Sem resposta: células "—" e o filtro avisa.
-// Quem só consulta não lê esta rota (nem tem o state): pvBody pede `regras` com a lista e pvRuleOf lê de lá.
-let pvRules={from:null,key:null,state:'',produtos:{},lower:null,seq:0,promise:null};
+// Quem só consulta não lê esta rota (nem tem o state): pvBody pede `regras` com a lista e pvRuleOf lê de lá; o Filtrar
+// lê o catálogo dela (pvCatalogoEnsure).
+let pvRules={from:null,key:null,state:'',produtos:{},lower:null,seq:0,promise:null,catalogo:null,catalogoErro:false};
 function pvRulesEnsure({force=false}={}){
+ if(pvConsulta())return pvCatalogoEnsure({force});
  if(!state||typeof p2RulesItems!=='function')return Promise.resolve(false);
  if(!force&&pvRules.from===state&&pvRules.promise)return pvRules.promise;
  pvRules.from=state;
@@ -522,10 +526,30 @@ function pvRulesEnsure({force=false}={}){
   .finally(()=>{if(seq===pvRules.seq)pvDepsArrived();});
  return pvRules.promise;
 }
+// 17/12/2026 (Eduardo: "isso tem que se basear na configuração de grupo / porque eu marquei todos e mesmo assim nao
+// apareceu", "se marcar que e para ver e para ver", "não pode ter uma trava"): o catálogo do Filtrar de quem só consulta
+// (Descrição, Código e as três do produto), GET /api/pedidos-consulta/produtos: os produtos do cadastro que aparecem nos
+// pedidos da cerca da pessoa ({sku, name}; o nome vazio com a Descrição fechada) e os valores das colunas que o grupo
+// abre (`regras`, null quando a conta falhou no servidor). Lido só com um desses Filtrar aberto ou ligado, uma vez até
+// o Atualizar (e a releitura de cada minuto, que não roda com menu aberto). Enquanto relê, o de antes continua.
+const PV_CATALOGO_ROTA='/api/pedidos-consulta/produtos';
+function pvCatalogoEnsure({force=false}={}){
+ if(!force&&pvRules.from==='consulta'&&pvRules.promise)return pvRules.promise;
+ pvRules.from='consulta';const seq=++pvRules.seq;pvRules.state='loading';
+ pvRules.promise=fetch(PV_CATALOGO_ROTA,{credentials:'same-origin',headers:{Accept:'application/json'}}).then(async r=>{
+  const d=r.ok?await r.json().catch(()=>null):null;if(!d||!Array.isArray(d.produtos))throw new Error(String(r.status));
+  const regras=d.regras&&typeof d.regras==='object'?d.regras:null;
+  if(seq===pvRules.seq)pvRules={...pvRules,state:regras?'ok':'erro',produtos:regras||{},catalogo:d.produtos.filter(p=>p&&typeof p.sku==='string'&&p.sku),catalogoErro:false,lower:null,values:null};
+  return seq===pvRules.seq&&!!regras;
+ }).catch(()=>{if(seq===pvRules.seq)pvRules={...pvRules,state:'erro',catalogoErro:true,lower:null,values:null};return false;})
+  .finally(()=>{if(seq===pvRules.seq)pvDepsArrived();});
+ return pvRules.promise;
+}
 function pvRuleOf(sku){
  // 16/12/2026: quem só consulta recebe as regras prontas com a lista (POST /api/pedidos-consulta/lista com `regras`),
- // por código do item, só das colunas que o grupo dela abre (services/pedidos_consulta.regras_da_pagina).
- if(pvConsulta()){const r=storeSales?.regras;return r&&typeof r==='object'&&Object.prototype.hasOwnProperty.call(r,sku)?r[sku]:null;}
+ // por código do item, só das colunas que o grupo dela abre (services/pedidos_consulta.regras_da_pagina). 17/12/2026:
+ // sem ela, as do catálogo do Filtrar (pvCatalogoEnsure: pelo código exato do cadastro).
+ if(pvConsulta()){const tem=(o,k)=>!!o&&typeof o==='object'&&Object.prototype.hasOwnProperty.call(o,k),r=storeSales?.regras,c=pvRules.produtos;return tem(r,sku)?r[sku]:tem(c,sku)?c[sku]:null;}
  const p=pvRules.produtos||{};if(p[sku])return p[sku];
  if(!pvRules.lower)pvRules.lower=new Map(Object.entries(p).map(([k,v])=>[String(k).toLowerCase(),v]));
  return pvRules.lower.get(String(sku).toLowerCase())||null;
@@ -538,7 +562,8 @@ function pvRuleLabels(kind,sku){
  const value=kind==='centro'?pvCentro(sku):pvCategoriaVenda(sku);
  return value?[value]:[];
 }
-const pvCatalog=()=>(state?.products||[]).filter(p=>productStatusOf(p)!=='deleted');
+// 17/12/2026: quem só consulta, o catálogo dos pedidos da cerca (o servidor já tirou o excluído).
+const pvCatalog=()=>pvConsulta()?pvRules.catalogo||[]:(state?.products||[]).filter(p=>productStatusOf(p)!=='deleted');
 function pvRuleValues(kind){
  pvRules.values??={};
  if(pvRules.values[kind])return pvRules.values[kind];
@@ -1161,7 +1186,7 @@ async function loadStoreSales(){
  // Os filtros que dependem do DaVinci esperam a leitura dele (a de agora: o state mudou, ela é refeita;
  // a lista de produtos igual não pede as regras de novo).
  if(pvNeedsRulesForList()){
-  if(pvRules.from!==state)pvRulesEnsure();
+  if(pvRules.from!==(pvConsulta()?'consulta':state))pvRulesEnsure();
   if(pvRules.state==='erro'){pvLoad={...pvLoad,waiting:false,error:'Não foi possível ler o centro de custo e as condições agora.',key:'regras'};return;}
   if(pvRules.state!=='ok'){pvLoad.waiting=true;return;}
  }
@@ -1232,7 +1257,7 @@ function pvConsultaErro(r,d){
 }
 // Lê de novo a lista e o que o DaVinci guarda dos pedidos da página (o Atualizar e a releitura de cada minuto).
 // 10/12/2026 (revisão): o Atualizar também lê de novo o Status/Envio e o Chamado da página; 15/12/2026, o Reembolso.
-function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvReemb={...pvReemb,key:''};pvChamados={...pvChamados,from:''};if(typeof pvCorteReler==='function')pvCorteReler();loadStoreSales();if(desenhar)pvRender();}
+function pvConsultaReler(desenhar=false){pvLoad={...pvLoad,key:null,error:''};pvRules={...pvRules,from:null};pvExp={...pvExp,key:''};pvStatus={...pvStatus,key:''};pvReemb={...pvReemb,key:''};pvChamados={...pvChamados,from:''};if(typeof pvCorteReler==='function')pvCorteReler();loadStoreSales();if(desenhar)pvRender();}
 function pvRetry(){
  if(pvLoad.key==='regras')pvRulesEnsure({force:true});
  if(pvLoad.key==='chamados')pvChamadosEnsure({force:true});
@@ -1299,10 +1324,14 @@ function pvDataAtalhoRefaz(){
 }
 // Produtos e SKU (M-177 item 5): busca no cadastro por nome ou código; até 150 caixinhas; sem busca,
 // só as marcadas.
+// 17/12/2026: quem só consulta busca no catálogo dos pedidos da cerca (pvCatalog) e, com o Código fechado pelo grupo,
+// só pelo nome (o código não aparece na caixa); com a Descrição fechada o nome já vem vazio do servidor.
+const pvSkuPorCodigo=()=>pvColunaAberta('sku');
 function pvSkuOptions(key){
  const q=pvNorm(pvSkuQuery[key].trim()),picked=pvSkuPick[key];
- if(!q){const out=[...picked].map(sku=>({sku,name:(state?.products||[]).find(p=>p.sku===sku)?.name||''}));return {items:out.sort((a,b)=>pvAZ(a.sku,b.sku)),total:out.length};}
- const hits=pvCatalog().filter(p=>pvNorm(p.sku).includes(q)||pvNorm(p.name).includes(q)).map(p=>({sku:String(p.sku),name:String(p.name||'')}));
+ if(!q){const out=[...picked].map(sku=>({sku,name:(pvConsulta()?pvCatalog():state?.products||[]).find(p=>p.sku===sku)?.name||''}));return {items:out.sort((a,b)=>pvAZ(a.sku,b.sku)),total:out.length};}
+ const porCodigo=pvSkuPorCodigo();
+ const hits=pvCatalog().filter(p=>porCodigo&&pvNorm(p.sku).includes(q)||pvNorm(p.name).includes(q)).map(p=>({sku:String(p.sku),name:String(p.name||'')}));
  hits.sort((a,b)=>key==='sku'?pvAZ(a.sku,b.sku):pvAZ(a.name||a.sku,b.name||b.sku));
  return {items:hits.slice(0,PV_SKU_MAX),total:hits.length};
 }
@@ -1323,9 +1352,11 @@ function pvLayoutBox(key){
  const label=pvColumns.find(c=>c.key===key).label;
  let body;
  if(PV_LAYOUT_SKUS.includes(key)){
-  const {items,total}=pvSkuOptions(key),q=pvSkuQuery[key].trim(),picked=pvSkuPick[key];
-  const opts=items.map(i=>`<label class="pv-sku-opcao"><input type="checkbox" data-pv-skuopt="${key}" value="${esc(i.sku)}" ${picked.has(i.sku)?'checked':''}><span class="pv-sku-textos">${key==='sku'?`<span class="pv-mono">${esc(i.sku)}</span><small>${esc(i.name||pvDash)}</small>`:`<span>${esc(i.name||i.sku)}</span><small class="pv-mono">${esc(i.sku)}</small>`}</span></label>`).join('');
-  const note=!items.length?(q?'Nada encontrado.':'Digite para buscar.'):total>items.length?`Mostrando ${qty(items.length)} de ${qty(total)}; continue digitando.`:'';
+  const {items,total}=pvSkuOptions(key),q=pvSkuQuery[key].trim(),picked=pvSkuPick[key],codigo=pvSkuPorCodigo();
+  const opts=items.map(i=>`<label class="pv-sku-opcao"><input type="checkbox" data-pv-skuopt="${key}" value="${esc(i.sku)}" ${picked.has(i.sku)?'checked':''}><span class="pv-sku-textos">${key==='sku'?`<span class="pv-mono">${esc(i.sku)}</span><small>${esc(i.name||pvDash)}</small>`:codigo?`<span>${esc(i.name||i.sku)}</span><small class="pv-mono">${esc(i.sku)}</small>`:`<span>${esc(i.name||pvDash)}</span>`}</span></label>`).join('');
+  // 17/12/2026: quem só consulta espera o catálogo (pvCatalogoEnsure); sem ele, a caixa avisa e não diz "Nada encontrado".
+  const semCatalogo=pvConsulta()&&!pvRules.catalogo?pvRules.catalogoErro?'Não foi possível ler agora.':q?'Carregando…':'':'';
+  const note=semCatalogo||(!items.length?(q?'Nada encontrado.':'Digite para buscar.'):total>items.length?`Mostrando ${qty(items.length)} de ${qty(total)}; continue digitando.`:'');
   body=`<label class="lst-menu-search pv-sku-busca">${catalogBarIcons.search}<input data-pv-skuq="${key}" data-pv-focus="skuq-${key}" value="${esc(pvSkuQuery[key])}" placeholder="${key==='sku'?'Código ou nome do produto...':'Nome ou código do produto...'}" aria-label="${key==='sku'?'Código ou nome do produto':'Nome ou código do produto'}" autocomplete="off"></label><div class="catalog-bar-menu-head"><button type="button" data-pv-lall="${key}">Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-pv-lnone="${key}">Limpar</button></div><div class="p2-layout-values">${opts}${note?`<p class="catalog-bar-note">${esc(note)}</p>`:''}</div>`;
  }else if(key==='logistica'){
   // 03/12/2026: as mesmas caixinhas do filtro que ficava na barra: um grupo por linha com quantos pedidos
@@ -1625,6 +1656,9 @@ function storeSalesPage(){
   if(pvShown('nota'))pvNfEnsure(); // M-808: só abre com a caixinha Notas fiscais (pvColunaAberta)
   if(pvShown('chamado'))pvChamadosConsultaEnsure();
   if(pvShown('reembolso'))pvReembolsoEnsure();
+  // 17/12/2026: o catálogo do Filtrar (pvCatalogoEnsure) só com um desses Filtrar aberto ou ligado; nunca só por a coluna
+  // estar à vista (as células vêm com a lista).
+  if(PV_RULE_COLUMNS.some(k=>pvCaixaAberta(k)||pvLayoutOn(k))||PV_LAYOUT_SKUS.some(pvCaixaAberta))pvRulesEnsure();
   const erro=pvLoad.error?`<p class="lst-erro" role="alert">${esc(pvLoad.error)} <button type="button" class="lst-link" data-pv-retry>Tentar de novo</button></p>`:'';
   return `<section class="native-list pv-list pv-consulta${pvImprime()?'':' pv-sem-pick'}${(pvLoad.loading||pvLoad.waiting)&&storeSales?' is-loading':''}" data-pv-consulta>${pvSubabas()}${pvBar()}${erro}${pvForaDoFiltro()}<div class="pv-split"><div class="pv-split-list">${pvTable()}${pvPager()}</div></div></section>`;
  }

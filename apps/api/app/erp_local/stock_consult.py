@@ -112,9 +112,37 @@ def dos_pedidos(db, pedidos):
 REGRA_SKU_MAX, REGRA_LINHA_MAX, REGRA_CATEGORIA_MAX = 120, 64, 120
 
 
-def regras_dos_pedidos(db, pedidos):
+def regras_dos_codigos(db, vivos):
+    """{código do cadastro: {codigo, linha, categoria}} — o que p2RulesItems manda de cada um.
+    `vivos` = códigos do cadastro já sem o excluído e sem o longo (quem chama escolhe)."""
     from app.erp_local import price_table
 
+    regras = {}
+    if not vivos:
+        return regras
+    categorias = {
+        r[0]: r[1]
+        for r in db.execute(
+            "SELECT pc.sku, c.name FROM r_own_product_categories pc "
+            "JOIN own_categories c ON c.id=pc.category_id "
+            "WHERE pc.sku IN (SELECT value FROM json_each(?))",
+            (json.dumps(vivos),),
+        )
+    }
+    # A mesma cópia que o state usa (core.py), só as linhas: o pricing_id não depende do resto.
+    lines = price_table.index(db, so_linhas=True)
+    for sku in vivos:
+        linha = str((price_table.for_sku(lines, sku) or {}).get("pricing_id") or "")
+        categoria = str(categorias.get(sku) or "")
+        regras[sku] = {
+            "codigo": sku,
+            "linha": linha if 0 < len(linha) <= REGRA_LINHA_MAX else None,
+            "categoria": categoria if 0 < len(categoria) <= REGRA_CATEGORIA_MAX else None,
+        }
+    return regras
+
+
+def regras_dos_pedidos(db, pedidos):
     codigos = {
         i["sku"] for p in pedidos for i in p["itens"] if isinstance(i.get("sku"), str) and i["sku"]
     }
@@ -137,27 +165,7 @@ def regras_dos_pedidos(db, pedidos):
     # sku) e, entre grafias antigas que só mudam em maiúsculas (antes da M-130), a ÚLTIMA vence.
     for sku in sorted(vivos):
         por_minuscula[sku.lower()] = sku
-    regras = {}
-    if vivos:
-        categorias = {
-            r[0]: r[1]
-            for r in db.execute(
-                "SELECT pc.sku, c.name FROM r_own_product_categories pc "
-                "JOIN own_categories c ON c.id=pc.category_id "
-                "WHERE pc.sku IN (SELECT value FROM json_each(?))",
-                (json.dumps(vivos),),
-            )
-        }
-        # A mesma cópia que o state usa (core.py), só as linhas: o pricing_id não depende do resto.
-        lines = price_table.index(db, so_linhas=True)
-        for sku in vivos:
-            linha = str((price_table.for_sku(lines, sku) or {}).get("pricing_id") or "")
-            categoria = str(categorias.get(sku) or "")
-            regras[sku] = {
-                "codigo": sku,
-                "linha": linha if 0 < len(linha) <= REGRA_LINHA_MAX else None,
-                "categoria": categoria if 0 < len(categoria) <= REGRA_CATEGORIA_MAX else None,
-            }
+    regras = regras_dos_codigos(db, vivos)
     for p in pedidos:
         for i in p["itens"]:
             sku = i.get("sku")
