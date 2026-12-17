@@ -33,7 +33,9 @@ const ROTA='/api/pedidos-venda/manutencao';
 const MAIOR='Mala Lisa M2 tamanho 20 - Cinza Escuro (DT - DTLG014 - DT14)';
 // O maior nome medido como no navegador de 09/12 (≈ 366px de texto + 16 de recuo + 2 de folga = 384px de coluna).
 const MAIOR_PX=366;
-const EU_PEDIDOS={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+// M-1015 (17/12/2026): quem tem a linha Pedidos dos grupos também tem a Manutenção (pedidos_manutencao; o /me:
+// erp_manutencao), como os grupos depois da migração 0687.
+const EU_PEDIDOS={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true},pedidos_manutencao:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,erp_manutencao:true,colunas:{}};
 
 async function setup(opts={}){
  const address=opts.address||'http://127.0.0.1:8765/erp?embed=1#orders/store';

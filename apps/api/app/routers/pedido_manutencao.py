@@ -29,10 +29,11 @@ lançamentos (09/12/2026): a lista vem inteira e a tela faz os filtros, a ordem 
 de 50 e o Excel (xlsx.js, como Produtos e Anúncios).
 
 Quem pode:
-  - ler: quem lê os pedidos (`deps.erp.require_pedidos_ler`): o Pedidos inteiro (`liberado`) e o de
-    consulta dos grupos (`erp_pedidos`), este com a cerca dele (as tags de estoque e as lojas da
-    equipe, services/pedidos_consulta.numeros_na_cerca, pelo número do pedido: lançamento sem número
-    fica fora da cerca);
+  - ler: o Pedidos inteiro (`liberado`) e, desde a M-1015 (17/12/2026), quem tem a linha Pedidos ›
+    Manutenção dos grupos (`pedidos_manutencao` "ver", `deps.erp.require_pedidos_manutencao`; antes
+    era a `erp_pedidos` da linha Pedidos), com ou sem a Pedidos, com a cerca de sempre (as tags de
+    estoque e as lojas da equipe, services/pedidos_consulta.numeros_na_cerca, pelo número do
+    pedido: lançamento sem número fica fora da cerca; os centros de custo da pessoa não cortam);
   - gravar: só o Pedidos inteiro (`deps.erp.require_erp_pedidos`); o de consulta é só leitura (403).
     17/12/2026: menos o POST /manutencao/do-estoque, que vale também pela caixinha do grupo
     (`erp_acesso.manda_do_estoque`, a linha Pedidos › Manutenção "editar"), dentro das tags de
@@ -81,7 +82,7 @@ from sqlalchemy.orm import aliased
 
 from app.db import get_session
 from app.deps.auth import require_active_user
-from app.deps.erp import require_erp_pedidos, require_pedidos_ler_dos_grupos
+from app.deps.erp import require_erp_pedidos, require_pedidos_manutencao
 from app.models import BlingOrder, Devolution, Store, User, UserRole
 from app.services import erp_acesso
 from app.services import estoque_consulta_produto as consulta_produto
@@ -99,8 +100,9 @@ from app.services.sku_tags import tags_da_pessoa
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
-# 10/12/2026: o operador de estoque sem erp_pedidos não lê a Manutenção (custo e valor).
-Le = Annotated[User, Depends(require_pedidos_ler_dos_grupos)]
+# 10/12/2026: o operador de estoque sem a caixinha não lê a Manutenção (custo e valor). M-1015: a
+# caixinha é a da linha Pedidos › Manutenção (`pedidos_manutencao`), não mais a da Pedidos.
+Le = Annotated[User, Depends(require_pedidos_manutencao)]
 Grava = Annotated[User, Depends(require_erp_pedidos)]
 
 _BRT = ZoneInfo("America/Sao_Paulo")

@@ -28,11 +28,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const hasOtherGrant = Object.entries(perms).some(
     ([key, val]) =>
       // estoque_produtos (05/12/2026) é só mais uma aba do Estoque: não vira supervisor.
-      // erp_pedidos (09/12/2026), o Pedidos de consulta do pessoal de estoque, também não.
+      // erp_pedidos (09/12/2026), o Pedidos de consulta do pessoal de estoque, também não. Nem a Manutenção dele, que
+      // tinha a mesma chave até a M-1015 (17/12/2026: pedidos_manutencao).
       // estoque_gerente (Eduardo 12/12/2026), a aba Gerente do Estoque, também não.
       // tabela_precos_tarefas (M-823, 13/12/2026): saiu do cadastro de grupos e não abre mais nada
       // (o Gerente é só do administrador); gravada e escondida, não pode tirar ninguém do operador.
-      key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'estoque_gerente'
+      key !== 'controle_estoque' && key !== 'estoque_produtos' && key !== 'erp_pedidos' && key !== 'pedidos_manutencao' && key !== 'estoque_gerente'
       && key !== 'tabela_precos_tarefas'
       // M-959 e M-962: as subabas do Atendimento pelo grupo, também não.
       && !/^atendimento_(caixa|metricas|redes|zap)$/.test(key)
@@ -44,8 +45,8 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const host = typeof useRequestURL === 'function' ? useRequestURL().hostname : ''
   const portalEstoque = /^(?:www\.)?gestaoestoque\.com$/i.test(host)
   // M-724: o Pedidos de consulta (erp_pedidos) abre a tela Pedidos (o Gerente dela é só do administrador desde a M-823).
-  // M-959: ou só a subaba Devolução dela (erp_devolucao).
-  const temPedidosConsulta = !portalEstoque && (auth.user?.erp_pedidos === true || auth.user?.erp_devolucao === true)
+  // M-959: ou só a subaba Devolução dela (erp_devolucao). M-1015: ou só a subaba Manutenção (erp_manutencao).
+  const temPedidosConsulta = !portalEstoque && (auth.user?.erp_pedidos === true || auth.user?.erp_devolucao === true || auth.user?.erp_manutencao === true)
   const temPedidos = temOperacao || temPedidosConsulta
   // 10/12/2026 (Eduardo: "controle de estoque vamos tirar, vai ficar so pedidos"; "para amanha ja trabalharem no
   // sistema novo"): o pessoal de estoque que já vem com erp_pedidos (não administrador, Controle de Estoque "ver" +

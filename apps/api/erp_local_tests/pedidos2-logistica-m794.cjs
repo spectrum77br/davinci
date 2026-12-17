@@ -25,9 +25,11 @@ const plain=v=>JSON.parse(JSON.stringify(v));
 const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>plain(data),blob:async()=>new Blob([])});
 const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},stock_tags:[],erp:true,erp_movimentacao:false};
 // O Pedidos de consulta (o Pedidos dos grupos), sem a Logística; com a Logística "ver"; com "ver" e "editar".
-const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
-const LOG_VER={...SO_PEDIDOS,id:'u-lv',name:'logistica ver',permissions:{erp_pedidos:{view:true},logistica:{view:true}}};
-const LOG_EDITA={...SO_PEDIDOS,id:'u-le',name:'logistica edita',permissions:{erp_pedidos:{view:true},logistica:{view:true,edit:true}}};
+// M-1015 (17/12/2026): quem tem a linha Pedidos dos grupos também tem a Manutenção (pedidos_manutencao; o /me:
+// erp_manutencao), como os grupos depois da migração 0687.
+const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true},pedidos_manutencao:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,erp_manutencao:true,colunas:{}};
+const LOG_VER={...SO_PEDIDOS,id:'u-lv',name:'logistica ver',permissions:{erp_pedidos:{view:true},pedidos_manutencao:{view:true},logistica:{view:true}}};
+const LOG_EDITA={...SO_PEDIDOS,id:'u-le',name:'logistica edita',permissions:{erp_pedidos:{view:true},pedidos_manutencao:{view:true},logistica:{view:true,edit:true}}};
 const SITUACOES=['Aguardando Cancelamento','Atendido','Em aberto','Em digitação','Pronto para envio'];
 const id=n=>`00000000-0000-4000-8000-0000000007${String(n).padStart(2,'0')}`;
 const regra=(n,o)=>({id:id(n),plataforma:null,status_plataforma:null,status_atual:null,localizacao_contem:null,alterar_status_bling:null,monitoramento:false,abrir_chamado:false,abrir_reembolso:false,
@@ -337,7 +339,7 @@ test('M-794 (review): the open text cell is saved by the click that leaves it �
 });
 
 test('M-794 (review): in the Pedidos of consulta the Flex read of the subaba goes with its own mark; the general Flex read (flex-tab.js) stays out of the fence (the Envio panel and the Situação menu of the list do not turn on the Flex)',async()=>{
- const LOG_EDITA_FLEX={id:'u-lef',name:'logistica edita',role:'user',status:'active',permissions:{erp_pedidos:{view:true},logistica:{view:true,edit:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+ const LOG_EDITA_FLEX={id:'u-lef',name:'logistica edita',role:'user',status:'active',permissions:{erp_pedidos:{view:true},pedidos_manutencao:{view:true},logistica:{view:true,edit:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,erp_manutencao:true,colunas:{}};
  const e=await setup({me:LOG_EDITA_FLEX,flex:true});await e.entrar();await settle(20);
  const lidas=e.calls('/api/flex/acesso');
  assert.equal(lidas.length,1);assert.equal(lidas[0].headers['X-DaVinci-Logistica-Plataformas'],'1');

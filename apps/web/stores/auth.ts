@@ -79,6 +79,10 @@ export type AuthUser = {
   // M-959 (16/12/2026): a subaba Pedidos › Devolução pelos grupos (a linha Devoluções, `devolucoes` "ver"), com ou
   // sem o Pedidos acima: quem só tem ela entra na tela Pedidos e vê só esta subaba. Nunca vem para administrador.
   erp_devolucao?: boolean
+  // M-1015 (17/12/2026): a subaba Pedidos › Manutenção pelos grupos (a linha Manutenção, `pedidos_manutencao` "ver", com
+  // tag de estoque), com ou sem o Pedidos: quem só tem ela entra na tela Pedidos e vê só esta subaba. Nunca vem para
+  // administrador.
+  erp_manutencao?: boolean
   // 09/12/2026: as colunas das tabelas que os grupos da pessoa fecham (Cadastros › Usuários
   // grupos): por tabela, as desligadas e se o Layout saiu. Vem sempre; vazio para administrador
   // e para quem não tem nada fechado. Quem lê: lib/acessoGrupos (colunasDaPessoa) e a tela da tabela.

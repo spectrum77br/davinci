@@ -28,7 +28,9 @@ const settle=async(n=10)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate
 const {fake,MANUTENCAO_M695}=require('./pedidos2_dubles.cjs');
 const ROTA='/api/pedidos-venda/manutencao';
 const SEM_RESPOSTA='Pode ter sido gravado: repita o MESMO envio para conferir (nada é lançado duas vezes).';
-const EU_PEDIDOS={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+// M-1015 (17/12/2026): quem tem a linha Pedidos dos grupos também tem a Manutenção (pedidos_manutencao; o /me:
+// erp_manutencao), como os grupos depois da migração 0687.
+const EU_PEDIDOS={id:'u-pi',name:'operador pi',role:'user',status:'active',permissions:{controle_estoque:{view:true,edit:true},erp_pedidos:{view:true},pedidos_manutencao:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,erp_manutencao:true,colunas:{}};
 
 
 // A prévia do DaVinci (GET …/manutencao/{id}/finalizar, M-838): m1 dg010 celular (os armazéns sem cd e dv; o pi

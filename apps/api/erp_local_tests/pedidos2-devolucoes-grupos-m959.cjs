@@ -24,7 +24,9 @@ const ROTA='/api/pedidos-venda/devolucoes';
 const v={view:true,edit:false,delete:false};
 const pessoa=(permissions,resto)=>({id:'u-1',name:'pessoa',role:'user',status:'active',permissions,stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:false,erp_devolucao:false,colunas:{},...resto});
 // Quem é quem nos grupos (16/12/2026): Vendas, Churchill e Cairo SA; o thatcher; só Devoluções; o operador.
-const VENDAS=pessoa({controle_estoque:v,erp_pedidos:v,devolucoes:v,logistica:v},{erp_pedidos:true,erp_devolucao:true});
+// M-1015 (17/12/2026): Vendas com a linha Manutenção (pedidos_manutencao; o /me: erp_manutencao), como depois da
+// migração 0687.
+const VENDAS=pessoa({controle_estoque:v,erp_pedidos:v,pedidos_manutencao:v,devolucoes:v,logistica:v},{erp_pedidos:true,erp_manutencao:true,erp_devolucao:true});
 const THATCHER=pessoa({controle_estoque:v,devolucoes:v,chamados:v},{erp_movimentacao:true,erp_pedidos:true,erp_devolucao:true});
 const SO_DEVOLUCAO=pessoa({devolucoes:v},{erp_devolucao:true});
 const OPERADOR=pessoa({controle_estoque:v},{erp_movimentacao:true,erp_pedidos:true});
@@ -96,7 +98,7 @@ test('M-959: o operador de estoque e quem tem o Pedidos sem Devoluções ficam c
  const op=await setup(OPERADOR);
  assert.deepEqual(op.abas(),[],'só a Pedidos: sem a fileira');assert.equal(op.m.subaba(),'pedidos');assert.equal(op.calls(ROTA).length,0);
  assert.equal(await op.m.pedir(ROTA),'Fora do acesso desta tela.');
- const sem=await setup({...VENDAS,permissions:{controle_estoque:v,erp_pedidos:v},erp_devolucao:false});
+ const sem=await setup({...VENDAS,permissions:{controle_estoque:v,erp_pedidos:v,pedidos_manutencao:v},erp_devolucao:false});
  assert.deepEqual(sem.abas(),['Manutenção*','Pedidos']);assert.equal(await sem.m.pedir(ROTA),'Fora do acesso desta tela.');
 });
 

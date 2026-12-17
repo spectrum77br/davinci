@@ -60,7 +60,8 @@ from app.services.plataformas import RESERVA_PLATAFORMAS
 from app.services.pricing import linhas_do_cadastro_leitura as leitura
 
 ROTA = "/api/pedidos-venda/manutencao"
-VER = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+# M-1015 (17/12/2026): quem lê a Manutenção pelos grupos é a linha Pedidos › Manutenção.
+VER = {"pedidos_manutencao": {"view": True, "edit": False, "delete": False}}
 TAGS = (".ci", ".pi", ".ra", ".sp")
 CSV = "\n".join(
     [
@@ -527,8 +528,14 @@ async def test_quem_so_consulta_le_so_a_cerca_e_nao_grava(client, db, make_user,
     assert r.status_code == 403 and r.json()["detail"] == {"code": "erp_sem_acesso"}
     await db.refresh(pi_lanc)
     assert pi_lanc.custo_manutencao is None
-    # Sem a permissão do Pedidos, nem a lista.
+    # Sem a caixinha da Manutenção, nem a lista. M-1015: nem com a Pedidos inteira marcada.
     auth_as(await make_user(role=UserRole.USER, permissions={}))
+    assert (await client.get(ROTA)).status_code == 403
+    tudo = {"view": True, "edit": True, "delete": True}
+    so_pedidos = await make_user(role=UserRole.USER, permissions={"erp_pedidos": tudo})
+    so_pedidos.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(so_pedidos)
     assert (await client.get(ROTA)).status_code == 403
 
 

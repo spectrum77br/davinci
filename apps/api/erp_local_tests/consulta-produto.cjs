@@ -239,7 +239,7 @@ test('nivel.js: a rota nova só sai para quem tem a aba Produtos; as rotas do ad
 // O botão Manutenção de cada código da página do produto: só com a caixinha do grupo (o /me traz
 // erp_manutencao_do_estoque, a linha Pedidos › Manutenção "editar"); manda o código, a quantidade e o defeito com a chave
 // da janela; sem resposta, repete com a MESMA chave; recusa troca a chave; o Disponível relê.
-const EU_MAN={...EU,erp_manutencao_do_estoque:true,permissions:{estoque_produtos:{view:true},erp_pedidos:{view:true,edit:true}}};
+const EU_MAN={...EU,erp_manutencao_do_estoque:true,permissions:{estoque_produtos:{view:true},pedidos_manutencao:{view:true,edit:true}}};
 const MAN='/api/pedidos-venda/manutencao/do-estoque';
 const manDialogo=e=>e.d.getElementById('cons-manutencao-dialog');
 async function manMandar(e,{qtd='1',defeito=''}={}){

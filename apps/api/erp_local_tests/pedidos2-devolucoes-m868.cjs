@@ -28,7 +28,9 @@ afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
 const settle=async(n=10)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
 const {fake,DEVOLUCOES,devolvida,plain}=require('./pedidos2_dubles.cjs');
 const ROTA='/api/pedidos-venda/devolucoes';
-const CONSULTA={id:'u-eq',name:'equipe',role:'user',status:'active',permissions:{controle_estoque:{view:true},erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+// M-1015 (17/12/2026): quem tem a linha Pedidos dos grupos também tem a Manutenção (pedidos_manutencao; o /me:
+// erp_manutencao), como os grupos depois da migração 0687.
+const CONSULTA={id:'u-eq',name:'equipe',role:'user',status:'active',permissions:{controle_estoque:{view:true},erp_pedidos:{view:true},pedidos_manutencao:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,erp_manutencao:true,colunas:{}};
 
 async function setup(opts={}){
  const dom=new JSDOM(opts.me?html.replace('<body>','<body data-erp-portao="1" class="embedded">'):html,{url:'http://127.0.0.1:8765/erp?embed=1#orders/store',runScripts:'outside-only'});doms.add(dom);

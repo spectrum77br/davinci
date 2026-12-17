@@ -65,7 +65,12 @@ from app.services.pricing import linhas_do_cadastro_leitura as leitura
 pytestmark = pytest.mark.asyncio
 
 ROTA = "/api/pedidos-venda/manutencao"
-VER = {"erp_pedidos": {"view": True, "edit": False, "delete": False}}
+# M-1015 (17/12/2026): o Pedidos dos grupos e a linha Pedidos › Manutenção (o grupo Vendas depois da
+# migração 0687): lê a lista, não finaliza.
+VER = {
+    "erp_pedidos": {"view": True, "edit": False, "delete": False},
+    "pedidos_manutencao": {"view": True, "edit": True, "delete": True},
+}
 CHAVE = {"Idempotency-Key": "tela-m838-0001"}
 TAGS = (".cd", ".ci", ".dv", ".pi", ".ra", ".sp")
 # Os códigos que já existem no Bling (e em products), com o id de lá.

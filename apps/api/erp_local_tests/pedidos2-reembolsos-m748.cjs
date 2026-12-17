@@ -24,11 +24,13 @@ const ORIGEM='http://127.0.0.1:8765',ROTA='/api/pedidos-venda/reembolsos';
 const plain=v=>JSON.parse(JSON.stringify(v));
 const resposta=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>plain(data),blob:async()=>new Blob([])});
 const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},stock_tags:[],erp:true,erp_movimentacao:false};
-const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+// M-1015 (17/12/2026): quem tem a linha Pedidos dos grupos também tem a Manutenção (pedidos_manutencao; o /me:
+// erp_manutencao), como os grupos depois da migração 0687.
+const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true},pedidos_manutencao:{view:true}},stock_tags:['pi'],erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,erp_manutencao:true,colunas:{}};
 // 11/12/2026: uma pessoa de equipe de venda (o Pedidos dos grupos com a permissão Reembolso "ver" e "editar").
 // O portão da tela (nivel.js) só deixa sair o DELETE de um reembolso pelo id (uuid), como os do DaVinci.
 const NOVO_ID=n=>`00000000-0000-4000-8000-00000000000${n}`;
-const EQUIPE={...SO_PEDIDOS,id:'u-eq',name:'londres',permissions:{erp_pedidos:{view:true},reembolso:{view:true,edit:true}},sales_teams:[101]};
+const EQUIPE={...SO_PEDIDOS,id:'u-eq',name:'londres',permissions:{erp_pedidos:{view:true},pedidos_manutencao:{view:true},reembolso:{view:true,edit:true}},sales_teams:[101]};
 // M-833: a Situação no lugar do Tipo (as 5 do DaVinci, em A–Z; a tela acrescenta "— (sem situação)").
 const SITUACOES=[{id:83953,nome:'Entregue'},{id:84677,nome:'Manutenção'},{id:83956,nome:'Perdimento'},{id:83960,nome:'Problemas'},{id:545902,nome:'Resolvido'}];
 const item=(id,o)=>({id,centro_id:null,centro:null,pedido:null,pedido_interno:null,conta:null,plataforma:null,situacao_id:null,situacao:null,valor:null,observacoes:null,chamado:null,data:'2026-12-11',antigo:false,estado:'gerar',contas:'Gerar conta',contas_dica:'',conta_de:null,conta_vencimento:null,...o});
@@ -821,7 +823,7 @@ test('11/12 + 15/12: the sales teams (Pedidos de consulta + Reembolso) do it all
 });
 
 test('11/12 + 15/12: the team with Reembolso only "ver" reads the window of the order and includes nothing; the whole Pedidos also opens it by the number of the subtab',async()=>{
- const ver={...EQUIPE,permissions:{erp_pedidos:{view:true},reembolso:{view:true}}};
+ const ver={...EQUIPE,permissions:{erp_pedidos:{view:true},pedidos_manutencao:{view:true},reembolso:{view:true}}};
  const e=await setup({me:ver,pode:{pode_editar:false,pode_conta:false}});
  const j=await e.pelaLista('2000016301250687');
  assert.equal(j.querySelector('[data-pr-sub]').textContent,'1 reembolso');

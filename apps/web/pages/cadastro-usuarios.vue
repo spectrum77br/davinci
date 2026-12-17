@@ -8,8 +8,8 @@
 //   Atualizar | + Incluir e, à direita, a peça de seleção (M-550): Selecionar todos | lixeira
 //   (APAGA os marcados do banco, M-976; até 16/12 desabilitava, M-574) | "17 usuários · 0
 //   selecionados" ×.
-//   Tabela (.tabela-padrao): Nome | Grupos | Tags de envio | UpSeller | AdsPower | Threema | Status |
-//   Último login. Clicar na linha abre a janela da pessoa (components/UsuarioEditar.vue): os grupos,
+//   Tabela (.tabela-padrao): Nome | Grupos | Tags de envio | Centro de custo | UpSeller | AdsPower |
+//   Threema | Status | Último login. Clicar na linha abre a janela da pessoa (components/UsuarioEditar.vue): os grupos,
 //   os dados, as contas, o estoque, o marketing e a senha numa janela só.
 //   M-952 (15/12/2026, Prévia 167): saíram da tabela (do Layout e do Excel junto) o E-mail, o Bling e
 //   o botão Editar, como em 09/12 saíram Papel, Duoke, Tuta e Equipe: continuam no banco, e Tuta
@@ -19,6 +19,9 @@
 //   Threema na janela da lixeira.
 //   M-976 (16/12/2026, Prévia 172): a lista traz também os desabilitados de antes (Status "Inativo",
 //   em cinza), para poder excluí-los; desativar continua pelo Status, na janela da pessoa.
+//   M-1016 (17/12/2026): a coluna Centro de custo, logo depois das Tags de envio, só para ver: os
+//   centros de Cadastros › Centro de custo que a pessoa enxerga (`centros_custo`, M-983). Troca na
+//   janela da pessoa.
 // Endereços de antes: /users vem para cá e /users/<id> abre aqui a janela da pessoa (?editar=<id>).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Download, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
@@ -30,6 +33,7 @@ import { STATUS, csvDoExcel, erroDaApi, nomesDasTags, textoDosGrupos } from '~/l
 import { isoToday } from '~/lib/date'
 import { CAMPO_DA_SENHA_NOVA, DICA_DA_SENHA, FRASE_DA_SENHA, SENHA_LETRAS_E_NUMEROS, faltaNaSenha } from '~/lib/senha'
 import { TABS_USUARIOS } from '~/lib/navGroups'
+import { compararNomes } from '~/lib/equipes'
 import { TAGS_DE_ENVIO } from '~/lib/tagsDeEnvio'
 
 definePageMeta({
@@ -46,6 +50,8 @@ type UserRow = {
   adspower: string | null
   threema: string | null
   stock_tags: string[] | null
+  // M-982: os id dos centros de custo que a pessoa vê; null = todos (também os criados depois).
+  centros_custo?: string[] | null
   grupos: { id: number, nome: string }[]
   last_login_at: string | null
   disabled_at?: string | null
@@ -66,6 +72,7 @@ useAjuda({
         { termo: 'Grupos', texto: 'o que a pessoa abre no DaVinci vem dos grupos em que ela está (a soma deles). As telas de cada grupo ficam na aba ao lado, Grupos. Quem ainda não entrou em nenhum (—) continua abrindo o que já abria.' },
         { termo: 'Administrador', texto: 'abre tudo e não entra em grupo.' },
         { termo: 'Tags de envio', texto: 'o que a pessoa vê do estoque: as tags de Cadastros › Estoque › Tag de envio.' },
+        { termo: 'Centro de custo', texto: 'os produtos que a pessoa enxerga (Cadastros › Centro de custo). Troca na janela da pessoa.' },
         { termo: 'Clicar na linha', texto: 'abre a janela da pessoa: grupos, dados, contas (as equipes), tags de envio, marketing e senha. A caixinha só marca.' },
       ],
     },
@@ -73,7 +80,7 @@ useAjuda({
       titulo: 'Barra de botões',
       itens: [
         { termo: 'Buscar', texto: 'procura em todas as colunas.' },
-        { termo: 'Layout', texto: 'escolhe as colunas e, em "Filtrar", filtra por Grupos, Tags e Status. Arraste a linha (ou o cabeçalho da tabela) para mudar a ordem.' },
+        { termo: 'Layout', texto: 'escolhe as colunas e, em "Filtrar", filtra por Grupos, Tags, Centro de custo e Status. Arraste a linha (ou o cabeçalho da tabela) para mudar a ordem.' },
         { termo: 'Excel', texto: 'baixa todos os usuários.' },
         { termo: '+ Incluir', texto: 'cadastra a pessoa com o nome e a senha e abre a janela dela, para marcar os grupos.' },
         { termo: 'Lixeira', texto: 'APAGA do DaVinci os usuários marcados (não voltam). Quem ainda responde por tarefa, garantia, Imobilizado ou cadastro em nome dele não sai: a janela mostra o motivo antes do Excluir. Para só desativar, troque o Status na janela da pessoa.' },
@@ -96,12 +103,20 @@ async function carregarTags() {
   const r = await api<{ tags_envio?: string[] }>('/api/produto-cadastros/listas').catch(() => null)
   if (r?.tags_envio?.length) tagsDoCadastro.value = r.tags_envio.map((t) => t.replace(/^\./, '').toLowerCase())
 }
+// M-1016 (17/12/2026): os centros de custo de Cadastros › Centro de custo, para dar nome aos id da
+// pessoa. Sem resposta (null), a coluna só sabe dizer "Todos os centros" de quem vê todos.
+type Centro = { id: string, nome: string }
+const centrosDoCadastro = ref<Centro[] | null>(null)
+async function carregarCentros() {
+  const r = await api<Centro[]>('/api/centros-custo').catch(() => null)
+  if (r) centrosDoCadastro.value = r
+}
 async function carregar() {
   carregando.value = true
   erro.value = null
   try {
     // M-976: com os desabilitados de antes (Inativo), para poder excluí-los.
-    const [r] = await Promise.all([api<UserList>('/api/users?per_page=200&include_disabled=true'), carregarTags()])
+    const [r] = await Promise.all([api<UserList>('/api/users?per_page=200&include_disabled=true'), carregarTags(), carregarCentros()])
     usuarios.value = [...r.items].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'))
     lido.value = true
   } catch (e) {
@@ -117,6 +132,7 @@ const COLUNAS = [
   { chave: 'nome', rotulo: 'Nome' },
   { chave: 'grupos', rotulo: 'Grupos' },
   { chave: 'tags', rotulo: 'Tags de envio' },
+  { chave: 'centro_custo', rotulo: 'Centro de custo' },
   { chave: 'upseller', rotulo: 'UpSeller' },
   { chave: 'adspower', rotulo: 'AdsPower' },
   { chave: 'threema', rotulo: 'Threema' },
@@ -134,12 +150,28 @@ function fmtData(s: string | null): string {
 }
 // As tags que a pessoa vê: as dela; o administrador, todas.
 const tagsDe = (u: UserRow): readonly string[] => (u.role === 'admin' ? tagsDoCadastro.value : u.stock_tags ?? [])
+// M-1016: os centros que a pessoa vê, pelo nome em A–Z; null = "Todos os centros" (o administrador,
+// quem não tem lista e quem tem todos os do cadastro marcados); [] = nenhum ("—"). Sem a lista do
+// cadastro, os nomes não aparecem: quem tem lista fica com "—".
+const TODOS_OS_CENTROS = 'Todos os centros'
+function centrosDe(u: UserRow): string[] | null {
+  const dela = u.centros_custo
+  if (u.role === 'admin' || dela == null) return null
+  const cadastro = centrosDoCadastro.value
+  if (!dela.length || !cadastro) return []
+  if (cadastro.length && cadastro.every((c) => dela.includes(c.id))) return null
+  return cadastro.filter((c) => dela.includes(c.id)).map((c) => c.nome).sort(compararNomes)
+}
 // O texto de cada célula (a busca, o Excel e a tela).
 function texto(u: UserRow, c: Campo): string {
   switch (c) {
     case 'nome': return u.name || ''
     case 'grupos': return textoDosGrupos(u)
     case 'tags': return tagsDe(u).length && tagsDoCadastro.value.every((t) => tagsDe(u).includes(t)) ? 'Todas as tags' : nomesDasTags(u.stock_tags)
+    case 'centro_custo': {
+      const nomes = centrosDe(u)
+      return nomes === null ? TODOS_OS_CENTROS : nomes.join(', ')
+    }
     case 'upseller': return u.upseller || ''
     case 'adspower': return u.adspower || ''
     case 'threema': return u.threema || ''
@@ -170,11 +202,15 @@ onMounted(() => {
 // ── Busca e filtros ───────────────────────────────────────────────────
 const busca = ref('')
 // O "Filtrar" guarda as desmarcadas (tudo marcado = sem filtro). Só nas colunas de poucos valores;
-// Grupos e Tags têm vários por pessoa: a linha passa se ALGUM deles está marcado.
-const FILTRAVEIS: Campo[] = ['grupos', 'tags', 'status']
+// Grupos, Tags e Centro de custo têm vários por pessoa: a linha passa se ALGUM deles está marcado.
+const FILTRAVEIS: Campo[] = ['grupos', 'tags', 'centro_custo', 'status']
 function valores(u: UserRow, c: Campo): string[] {
   if (c === 'grupos') return u.role === 'admin' || !u.grupos?.length ? [textoDosGrupos(u)] : u.grupos.map((g) => g.nome)
   if (c === 'tags') return tagsDe(u).length ? tagsDe(u).map((t) => nomesDasTags([t])) : ['']
+  if (c === 'centro_custo') {
+    const nomes = centrosDe(u)
+    return nomes === null ? [TODOS_OS_CENTROS] : nomes.length ? nomes : ['']
+  }
   return [texto(u, c)]
 }
 const filtros = reactive<Record<string, string[]>>({})

@@ -28,8 +28,10 @@ const VAZIA={items:[],total:0,offset:0,limit:50,situations:{},opcoes:{plataforma
 // O administrador liberado (o ERP inteiro).
 const ADMIN={id:'u-adm',name:'adm',role:'admin',status:'active',permissions:{},stock_tags:[],erp:true,erp_movimentacao:false};
 // Quem só consulta a Pedidos (a permissão erp_pedidos, o nível restrito), sem nada da Vendas.
-const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true}},stock_tags:['pi'],
- erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,colunas:{}};
+// M-1015 (17/12/2026): com a linha Manutenção dos grupos (pedidos_manutencao; o /me: erp_manutencao), como os grupos
+// que tinham a Pedidos depois da migração 0687.
+const SO_PEDIDOS={id:'u-ped',name:'so pedidos',role:'user',status:'active',permissions:{erp_pedidos:{view:true},pedidos_manutencao:{view:true}},stock_tags:['pi'],
+ erp:false,erp_movimentacao:false,erp_produtos:false,erp_pedidos:true,erp_manutencao:true,colunas:{}};
 // O pessoal do estoque (coordenadora, 10/12): Controle de Estoque "ver" e a tag pi, sem a permissão erp_pedidos, com
 // a Pedidos travada (services/acesso_colunas.da_pessoa: as colunas de trabalho, sem Layout e, desde 11/12, as três
 // situações do armazém). O /me como a API o monta desde a migração do estoque para a tela Pedidos
@@ -41,8 +43,8 @@ const ESTOQUE_PI={id:'u-est',name:'estoque pi',role:'user',status:'active',permi
 // a API monta para ele é o do Layout liberado (a caixinha "A pessoa usa o Layout nesta tabela" do grupo nasce marcada:
 // erp_acesso.layout_liberado) — nada fechado, com o Layout, e `padrao` = as colunas de trabalho para começar...
 const TRABALHO=['data','cliente','situacao','status','envio','previsao_entrega','conta','corte','numero','produtos','sku','qtd','tag_envio','imprimir','etiqueta','impressao','rastreamento'];
-const ESTOQUE_PI_COM_GRUPO={...ESTOQUE_PI,id:'u-est2',name:'estoque pi + grupo',permissions:{controle_estoque:{view:true},erp_pedidos:{view:true}},
- colunas:{pedidos:{ocultas:[],sem_layout:false,padrao:TRABALHO}}};
+const ESTOQUE_PI_COM_GRUPO={...ESTOQUE_PI,id:'u-est2',name:'estoque pi + grupo',permissions:{controle_estoque:{view:true},erp_pedidos:{view:true},pedidos_manutencao:{view:true}},
+ erp_manutencao:true,colunas:{pedidos:{ocultas:[],sem_layout:false,padrao:TRABALHO}}};
 // ... e, com a caixinha do grupo desmarcada, o travado de sempre (só ganha a Manutenção).
 const ESTOQUE_PI_COM_GRUPO_SEM_LAYOUT={...ESTOQUE_PI_COM_GRUPO,id:'u-est3',name:'estoque pi + grupo sem Layout',colunas:{pedidos:TRAVADA}};
 // O operador do Estoque (a Movimentação), que não vê a Pedidos. Eduardo 12/12/2026: o Gerente do Estoque, no nível

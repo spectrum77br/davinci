@@ -2890,7 +2890,9 @@ test('10/12 consulta: the stock staff (Controle de Estoque "ver", no erp_pedidos
  assert.ok(!e.caminhos().includes('/api/pedidos-venda/chamados'),'sem a coluna Chamado, nada de ler chamados');
  // Com o Pedidos dos grupos (erp_pedidos "ver"), as subabas continuam. O /me de verdade dele (Controle "ver" + tag)
  // traz erp_pedidos_estoque (erp_acesso.ve_pedidos_estoque): sem o Gerente da Pedidos (M-724, até o Eduardo decidir).
- const g=await setupConsulta({...EU_PEDIDOS,erp_pedidos_estoque:true});
+ // M-1015 (17/12/2026): a Manutenção pela linha dela (pedidos_manutencao; o /me: erp_manutencao), que a migração 0687
+ // deu a quem tinha a Pedidos.
+ const g=await setupConsulta({...EU_PEDIDOS,permissions:{...EU_PEDIDOS.permissions,pedidos_manutencao:{view:true}},erp_manutencao:true,erp_pedidos_estoque:true});
  assert.deepEqual([...g.d.querySelectorAll('[data-pv-subaba]')].map(b=>b.dataset.pvSubaba),['manutencao','pedidos']);
 });
 
