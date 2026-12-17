@@ -95,11 +95,11 @@ test('M-868 itens 1 a 4: a subaba Devolução logo depois do Gerente, nunca a de
  e.f.devolucoes.reverse();
  await e.entrar();
  assert.deepEqual(e.f.calls.filter(c=>c.path.startsWith(ROTA)).map(c=>[c.method,c.path]),[['GET',ROTA]],'uma leitura só');
- assert.deepEqual(e.headers(),['Pedido marketplace','Descrição','Código','Custo','Data','Financeiro']);
+ assert.deepEqual(e.headers(),['Pedido marketplace','Plataforma','Descrição','Código','Equipe','Centro de custo','Custo','Data','Financeiro']);
  const doPedido=new Map(DEVOLUCOES.map(i=>[i.id,i.bling_id]));
  assert.deepEqual([...new Set(e.linhas().map(id=>doPedido.get(id)))],[...new Set(ORDEM.map(id=>doPedido.get(id)))]);assert.equal(e.linhas().length,14);
  assert.equal(e.contagem(),'7 pedidos · 14 peças · 0 selecionados');assert.equal(e.pagina(),'1–14 de 14');
- assert.deepEqual([...d.querySelectorAll('#pdo-bar .catalog-bar-button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Data','Layout','Excel','Atualizar','Financeiro']);
+ assert.deepEqual([...d.querySelectorAll('#pdo-bar .catalog-bar-button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Data','Visualização: Expandida','Layout','Excel','Atualizar','Financeiro']);
  const pedido=e.row('d802').querySelector('td.pv-numero');
  assert.equal(pedido.querySelector('.pv-num').textContent,'2000010000000802');assert.equal(pedido.querySelector('[data-copy]').dataset.copy,'2000010000000802');
  assert.equal(pedido.querySelector('.pv-num').title,'No sistema: 313802');
@@ -113,9 +113,9 @@ test('M-868 itens 1 a 4: a subaba Devolução logo depois do Gerente, nunca a de
  assert.deepEqual(['codigo','custo','data','financeiro'].map(k=>e.css(col(k)).width),['120px','96px','128px','96px']);
  assert.equal(e.css(e.cell('d802','Financeiro')).textAlign,'center');
  // A Descrição leva o resto da lista.
- e.tela.lista=1200;e.w.dispatchEvent(new e.w.Event('resize'));await settle(2);
- assert.equal(col('descricao').style.width,`${1200-34-214-120-96-128-96}px`);
- assert.equal(e.d.querySelector('[data-pdo-grid]').style.minWidth,'1200px');
+ e.tela.lista=1400;e.w.dispatchEvent(new e.w.Event('resize'));await settle(2);
+ assert.equal(col('descricao').style.width,`${1400-34-214-84-120-120-130-96-128-96}px`);
+ assert.equal(e.d.querySelector('[data-pdo-grid]').style.minWidth,'1400px');
  // Voltar a ela lê de novo.
  d.querySelector('[data-pv-subaba="pedidos"]').click();await settle();await e.entrar();
  assert.equal(e.calls(ROTA).length,2);
@@ -341,9 +341,9 @@ test('M-868: o Atualizar tira a marca do pedido que saiu da lista ou voltou a es
 
 test('M-868 item 6: quem não é administrador não vê a coluna nem o botão, nem no Layout nem no Excel',async()=>{
  const e=await setup({administrador:false});await e.entrar();
- assert.deepEqual(e.headers(),['Pedido marketplace','Descrição','Código','Custo','Data']);assert.equal(e.botao(),null);assert.equal(e.d.querySelector('[data-pdo-fin]'),null);assert.equal(e.linhas().length,14);
- assert.deepEqual([...e.menu('layout').querySelectorAll('.p2-layout-row')].map(r=>r.textContent.trim()),['Descrição','Código','Custo','Data']);
- e.d.querySelector('[data-pdo-excel]').click();assert.deepEqual((await planilha(e.blobs[0]))[0],['Pedido marketplace','Descrição','Código','Custo','Data']);
+ assert.deepEqual(e.headers(),['Pedido marketplace','Plataforma','Descrição','Código','Equipe','Centro de custo','Custo','Data']);assert.equal(e.botao(),null);assert.equal(e.d.querySelector('[data-pdo-fin]'),null);assert.equal(e.linhas().length,14);
+ assert.deepEqual([...e.menu('layout').querySelectorAll('.p2-layout-row')].map(r=>r.textContent.trim()),['Plataforma','Descrição','Código','Equipe','Centro de custo','Custo','Data']);
+ e.d.querySelector('[data-pdo-excel]').click();assert.deepEqual((await planilha(e.blobs[0]))[0],['Pedido marketplace','Plataforma','Descrição','Código','Equipe','Centro de custo','Custo','Data']);
  assert.doesNotMatch(e.d.querySelector('[data-pv-devolucoes]').textContent,/Financeiro/);
 });
 
@@ -357,22 +357,24 @@ test('M-868 itens 3, 4 e 6: o Excel (os marcados ou a lista filtrada, as colunas
  const e=await setup();await e.entrar();
  e.d.querySelector('[data-pdo-excel]').click();
  let linhas=await planilha(e.blobs[0]);assert.match(e.downloads[0],/^devolucoes-\d{4}-\d{2}-\d{2}\.xlsx$/);
- assert.deepEqual(linhas[0],['Pedido marketplace','Descrição','Código','Custo','Data','Financeiro']);assert.equal(linhas.length,15);
- assert.deepEqual(linhas[1],['2000010000000802','Uranyx F105 12.64 - Preto','dg010',1720,'14/12/2026 09:05']);
+ assert.deepEqual(linhas[0],['Pedido marketplace','Plataforma','Descrição','Código','Equipe','Centro de custo','Custo','Data','Financeiro']);assert.equal(linhas.length,15);
+ assert.deepEqual(linhas[1],['2000010000000802','ML','Uranyx F105 12.64 - Preto','dg010','Equipe 1','Celular',1720,'14/12/2026 09:05']);
  const por=n=>linhas[1+e.linhas().indexOf(n)];
- assert.equal(por('d804')[5],'14/12/2026');assert.equal(por('d806')[5],'Finalizado');assert.equal(por('d806')[0],undefined);assert.equal(por('d805')[5],undefined);
+ assert.equal(por('d804')[8],'14/12/2026');assert.equal(por('d806')[8],'Finalizado');assert.equal(por('d806')[0],undefined);assert.equal(por('d805')[8],undefined);
+ assert.deepEqual([1,4,5].map(n=>por('d806')[n]),[undefined,undefined,undefined],'sem plataforma, equipe e centro: célula vazia');assert.equal(por('d805')[5],'Eletro');
  // Marcados: só eles, mesmo fora do filtro; a marca do Financeiro não conta.
  e.change(e.fin('d8031'),true);e.change(e.row('d804').querySelector('[data-pdo-pick]'),true);
  e.change(e.menu('plataforma').querySelector('[value="Shopee"]'),true);e.d.querySelector('[data-pdo-excel]').click();
  linhas=await planilha(e.blobs[1]);assert.deepEqual(linhas.slice(1).map(l=>l[0]),['587000000000804']);
  // Layout: esconder uma coluna e mudar a ordem valem na tabela e no Excel, com as chaves desta subaba.
- const box=e.menu('layout');assert.deepEqual([...box.querySelectorAll('.p2-layout-row')].map(r=>r.textContent.trim()),['Descrição','Código','Custo','Data','Financeiro']);
+ const box=e.menu('layout');assert.deepEqual([...box.querySelectorAll('.p2-layout-row')].map(r=>r.textContent.trim()),['Plataforma','Descrição','Código','Equipe','Centro de custo','Custo','Data','Financeiro']);
  e.change(box.querySelector('[data-pdo-coluna="custo"]'),false);
- assert.deepEqual(e.headers(),['Pedido marketplace','Descrição','Código','Data','Financeiro']);assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.devolucoes.colunas')).custo,false);
+ assert.deepEqual(e.headers(),['Pedido marketplace','Plataforma','Descrição','Código','Equipe','Centro de custo','Data','Financeiro']);assert.equal(JSON.parse(e.w.localStorage.getItem('erp.pedidos2.devolucoes.colunas')).custo,false);
  assert.equal(e.w.localStorage.getItem('erp.pedidos2.manutencao.colunas'),null);assert.ok(e.d.querySelector('[data-pdo-menu="layout"]').classList.contains('is-filtered'));
- e.d.querySelector('[data-pdo-layout-nenhuma]').click();assert.deepEqual(e.headers(),['Pedido marketplace']);e.d.querySelector('[data-pdo-layout-todas]').click();assert.equal(e.headers().length,6);
+ e.d.querySelector('[data-pdo-layout-nenhuma]').click();assert.deepEqual(e.headers(),['Pedido marketplace']);e.d.querySelector('[data-pdo-layout-todas]').click();assert.equal(e.headers().length,9);
  const g=await setup({guardado:{'erp.pedidos2.devolucoes.colunas_ordem':JSON.stringify(['data','descricao','codigo','custo','financeiro'])}});await g.entrar();
- assert.deepEqual(g.headers(),['Pedido marketplace','Data','Descrição','Código','Custo','Financeiro']);
+ // M-1004: a ordem guardada antes das colunas novas as recebe no lugar (depois da que vem antes delas na fábrica).
+ assert.deepEqual(g.headers(),['Pedido marketplace','Plataforma','Data','Descrição','Código','Equipe','Centro de custo','Custo','Financeiro']);
 });
 
 test('M-868: carregando, erro com "Tentar de novo", o Estoque fora do ar e a lista vazia',async()=>{
@@ -398,7 +400,7 @@ test('M-868: nenhum texto da subaba cita o Bling e nada sai com style="" (o cabe
  const fonte=ler('pedidos2-devolucoes.js').split('\n').filter(l=>!/^\s*\/\//.test(l)).join('\n');
  for(const [,t] of fonte.matchAll(/(['`][^'`]*[Bb]ling[^'`]*['`])/g))assert.match(t,/bling_id|pedido_bling/,t);
  assert.doesNotMatch(fonte,/style="/);assert.doesNotMatch(fonte,/data-pm-|data-pv-pick|pvMenu|pmMenu/,'estado próprio');
- const e=await setup();await e.entrar();for(const k of ['plataforma','conta','data','layout']){e.menu(k);assert.doesNotMatch(e.d.querySelector('[data-pv-devolucoes]').outerHTML,/Bling/);e.menu(k);}
+ const e=await setup();await e.entrar();for(const k of ['plataforma','conta','data','visao','layout']){e.menu(k);assert.doesNotMatch(e.d.querySelector('[data-pv-devolucoes]').outerHTML,/Bling/);e.menu(k);}
  // A linha do index.html: depois da Manutenção e do financeiro-lancar.js (quando ele existir).
  const aqui=scripts.indexOf('pedidos2-devolucoes.js');assert.ok(aqui>scripts.indexOf('pedidos2-manutencao.js'));assert.ok(aqui>scripts.indexOf('financeiro-lancar.js'));
 });

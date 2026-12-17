@@ -1279,6 +1279,18 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pdo-grid .pdo-data{font-variant-numeric:tabular-nums}
 .pdo-grid .pdo-financeiro input{width:16px;height:16px;min-height:16px;margin:0;vertical-align:middle;accent-color:var(--tema-caixa)}
 .pdo-grid .pdo-financeiro input:disabled{cursor:not-allowed}
+/* M-1004 (17/12/2026): Plataforma (84, centralizada) e Centro de custo (130) usam as colunas da Pedidos (.pv-col-plataforma,
+   .pv-col-centro_custo); a Equipe é de 120. No "Só o pedido principal" o chip cinza ("+2 peças" na Descrição, "+2" no
+   Código) fica ao lado do texto, que encolhe com "…" quando o Código não cabe (a dica tem todos). No menu Visualização,
+   a explicação cinza ao lado de cada bolinha. */
+.pdo-grid .pdo-col-equipe{width:120px}
+.pdo-grid .pdo-com-mais{display:flex;align-items:center;gap:6px;min-width:0}
+.pdo-grid .pdo-com-mais>.pv-linha,.pdo-grid .pdo-com-mais>.pv-mono{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdo-grid .pdo-descricao.desc-inteira .pdo-com-mais>.pv-linha{overflow:visible;text-overflow:clip}
+.pdo-grid .pdo-mais{flex:none;padding:0 6px;border-radius:9999px;background:rgb(243,244,246);color:rgb(75,85,99);font-family:ui-sans-serif,system-ui,sans-serif;font-size:11px;font-weight:500;line-height:16px;white-space:nowrap}
+.catalog-bar .pdo-menu-visao{width:300px}
+.catalog-bar .pdo-menu-visao .catalog-bar-options label{white-space:nowrap}
+.catalog-bar .pdo-menu-visao .pdo-visao-dica{margin-left:auto;color:rgb(107,114,128)}
 /* M-748, M-750 e M-751 (11/12/2026): Pedidos › Reembolsos. O Valor com sinal (negativo vermelho, positivo verde), a
    coluna Contas como texto que age no clique e as janelas (o visual da "Finalizar manutenção"). */
 .pr-valor{font-variant-numeric:tabular-nums}

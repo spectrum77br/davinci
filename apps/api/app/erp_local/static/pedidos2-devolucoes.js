@@ -19,6 +19,10 @@
 // Regra do dono: o que ela digitou tem que aparecer. Com texto, a busca olha a lista INTEIRA da pessoa (a cerca é a do
 // DaVinci) e ignora Plataforma, Contas e Data; os botões ligados ficam como estão e, se veio peça fora deles, a nota cinza
 // diz isso. Apagou o texto, os filtros voltam a valer.
+// M-1004 (Prévia 179 parte B, 17/12/2026): as colunas Plataforma (o símbolo da Pedidos), Equipe e Centro de custo (os
+// nomes que o DaVinci manda por peça, M-1003; a lista já vem na cerca de centro da pessoa: a tela não corta nada) e o
+// botão Visualização: Expandida (uma linha por peça, de fábrica) ou Só o pedido principal (uma linha por pedido:
+// pdoAgrupar). A escolha fica guardada neste navegador.
 const PDO_ROTA='/api/pedidos-venda/devolucoes';
 const PDO_PAGE=50;
 const PDO_VAZIO='Nenhuma devolução com estes filtros.',PDO_VAZIO_BUSCA='Nenhuma devolução com esta busca.';
@@ -30,14 +34,16 @@ const PDO_DICAS={
 };
 const PDO_FIN_SEM_MARCA='Marque os pedidos na coluna Financeiro',PDO_FIN_COM_MARCA='Lançar uma conta a pagar com os pedidos marcados';
 // As colunas do Layout (a caixinha e o Pedido marketplace ficam paradas, fora dele), na ordem da prévia. A Financeiro é
-// a última e só existe para administrador (pdoColunas).
-const PDO_COLUNAS=[['descricao','Descrição'],['codigo','Código'],['custo','Custo'],['data','Data'],['financeiro','Financeiro']].map(([key,label])=>({key,label}));
-// Larguras: caixinha 34; Pedido marketplace 214; Código 120; Custo 96 (a .pv-col-total); Data 128 ("12/12/2026 19:16");
-// Financeiro 96. A Descrição leva o resto da lista, nunca menos que a maior da página, inteira, numa linha só
+// a última e só existe para administrador (pdoColunas). As três da M-1004 começam marcadas, e a ordem guardada antes
+// delas as recebe no lugar (ordemLista, app.js: depois da que vem antes na fábrica).
+const PDO_COLUNAS=[['plataforma','Plataforma'],['descricao','Descrição'],['codigo','Código'],['equipe','Equipe'],['centro_custo','Centro de custo'],['custo','Custo'],['data','Data'],['financeiro','Financeiro']].map(([key,label])=>({key,label}));
+// Larguras: caixinha 34; Pedido marketplace 214; Plataforma 84 (a .pv-col-plataforma da Pedidos); Código 120; Equipe 120;
+// Centro de custo 130 (a .pv-col-centro_custo); Custo 96 (a .pv-col-total); Data 128 ("12/12/2026 19:16"); Financeiro
+// 96. A Descrição leva o resto da lista, nunca menos que a maior da página (com o "+N peças"), inteira, numa linha só
 // (descLargura): não cabendo, a tabela rola para o lado.
 const PDO_PICK=34,PDO_PEDIDO=214,PDO_DESCRICAO_MIN=130;
-const PDO_FIXAS={codigo:120,custo:96,data:128,financeiro:96};
-const PDO_COL={descricao:'pdo-col-descricao',codigo:'pdo-col-codigo',custo:'pv-col-total',data:'pdo-col-data',financeiro:'pdo-col-financeiro'};
+const PDO_FIXAS={plataforma:84,codigo:120,equipe:120,centro_custo:130,custo:96,data:128,financeiro:96};
+const PDO_COL={plataforma:'pv-col-plataforma',descricao:'pdo-col-descricao',codigo:'pdo-col-codigo',equipe:'pdo-col-equipe',centro_custo:'pv-col-centro_custo',custo:'pv-col-total',data:'pdo-col-data',financeiro:'pdo-col-financeiro'};
 
 // ─── Estado ──────────────────────────────────────────────────────────────────────────────────────
 let pdo={estado:'',itens:[],estoqueLido:true,admin:false,erro:'',seq:0};
@@ -100,6 +106,45 @@ function pdoColunaMarca(keys,on){
 const pdoNaOrdem=()=>{const pode=new Set(pdoColunas().map(c=>c.key));return ordemLista(PDO_ORDEM).filter(c=>pode.has(c.key));};
 const pdoVisiveis=()=>pdoNaOrdem().filter(c=>pdoEscolhida(c.key));
 
+// ─── Visualização (M-1004) ───────────────────────────────────────────────────────────────────────
+// 'pecas' = Expandida (de fábrica); 'pedido' = Só o pedido principal. Guardada neste navegador; outro valor = Expandida.
+const PDO_VISAO_KEY='erp.pedidos2.devolucoes.visao';
+const PDO_VISOES=[['pecas','Expandida','uma linha por peça'],['pedido','Só o pedido principal','uma linha por pedido']];
+let pdoVisao='pecas';
+try{if(localStorage.getItem(PDO_VISAO_KEY)==='pedido')pdoVisao='pedido';}catch(_){}
+const pdoPorPedido=()=>pdoVisao==='pedido';
+function pdoVisaoMuda(v){pdoVisao=v==='pedido'?'pedido':'pecas';try{localStorage.setItem(PDO_VISAO_KEY,pdoVisao);}catch(_){}}
+// O custo que conta (vazio, texto ou NaN = sem custo; 0 é custo).
+const pdoCustoDe=i=>i.custo===null||i.custo===undefined||i.custo===''||!Number.isFinite(Number(i.custo))?null:Number(i.custo);
+// Só o pedido principal: as peças de cada pedido (a chave numero + bling_id: o mesmo número com outro bling_id é outro
+// pedido), na ordem da lista (o pedido fica onde está a devolução mais nova dele). A linha é a da peça principal, a de
+// MAIOR custo (sem custo = a menor; no empate, a que vem antes na lista, a devolução mais nova); Plataforma, Equipe e
+// Financeiro são do pedido (iguais em todas as peças); o Custo é a soma das que têm custo (nenhuma: "—"); o Centro de
+// custo, os das peças sem repetir (A–Z, com " · "); a Data, a mais nova. A mesma função para a tela e o Excel; a tela a
+// chama uma vez por filtro, leitura ou troca (pdoLista guarda), nunca a cada desenho.
+function pdoAgrupar(linhas){
+ const por=new Map();
+ for(const i of linhas){const g=por.get(i._chave);if(g)g.push(i);else por.set(i._chave,[i]);}
+ return [...por.values()].map(pecas=>{
+  let principal=pecas[0];
+  for(const p of pecas){const a=pdoCustoDe(p),b=pdoCustoDe(principal);if(a!==null&&(b===null||a>b))principal=p;}
+  const custos=pecas.map(pdoCustoDe).filter(v=>v!==null),nova=pecas.reduce((m,p)=>p._ordem>m._ordem?p:m,pecas[0]);
+  const centros=[...new Set(pecas.map(p=>p.centro_custo).filter(Boolean))].sort(pvAZ);
+  return {...principal,_pecas:pecas,_mais:pecas.length-1,_codigos:[principal,...pecas.filter(p=>p!==principal)].map(p=>p.codigo||pvDash),
+   custo:custos.length?Math.round(custos.reduce((n,v)=>n+v,0)*100)/100:null,custo_dica:pdoDicaSoma(pecas.length,custos.length,principal),
+   centro_custo:centros.join(' · ')||null,_data:nova._data};
+ });
+}
+// A dica do Custo da linha do pedido: diz quantas peças entraram na soma (nenhuma com custo: a dica da principal).
+function pdoDicaSoma(n,comCusto,principal){
+ if(n<2||!comCusto)return principal.custo_dica;
+ return comCusto===n?`Soma do custo das ${n} peças`:`Soma do custo de ${comCusto} das ${n} peças (${n-comCusto===1?'a outra está':'as outras estão'} sem custo)`;
+}
+// As peças de uma linha da tela (a do pedido: todas as dele que passaram no filtro).
+const pdoIdsDe=i=>i._pecas?i._pecas.map(p=>p.id):[i.id];
+// "+1 peça", "+3 peças" (Descrição) e "+3" (Código): só com 2 peças ou mais.
+const pdoMaisTexto=(i,curto)=>i._mais?`+${qty(i._mais)}${curto?'':i._mais===1?' peça':' peças'}`:'';
+
 // ─── Leitura ─────────────────────────────────────────────────────────────────────────────────────
 async function pdoPedir(url){
  let r;
@@ -156,11 +201,13 @@ function pdoLista(){
  if(!pdoGuardada){
   const q=pdoTermo();
   const linhas=q?pdo.itens.filter(i=>i._busca.includes(q)):pdo.itens.filter(pdoPassa);
-  pdoGuardada={linhas,pedidos:new Set(linhas.map(i=>i._chave)).size,fora:q?linhas.reduce((n,i)=>n+(pdoPassa(i)?0:1),0):0};
+  pdoGuardada={linhas,pedidos:new Set(linhas.map(i=>i._chave)).size,fora:q?linhas.reduce((n,i)=>n+(pdoPassa(i)?0:1),0):0,grupos:pdoPorPedido()?pdoAgrupar(linhas):null};
  }
  return pdoGuardada;
 }
+// As peças que passaram (a contagem e o Excel); as linhas da tela (as peças ou, no pedido principal, os pedidos).
 const pdoFiltrados=()=>pdoLista().linhas;
+const pdoVistas=()=>{const l=pdoLista();return l.grupos||l.linhas;};
 // As opções são as da lista; uma marcada que saiu dela (a releitura não trouxe mais a conta) continua no menu, para poder
 // ser desmarcada. Com a busca de Contas, só as achadas, e o Marcar todas e o Limpar valem só para elas (como na Pedidos).
 function pdoOpcoesBarra(key){
@@ -195,6 +242,13 @@ function pdoDataMenu(){
  const menu=aberto?`<div class="catalog-bar-menu lst-menu pv-menu pv-menu-data" data-pdo-menu-box="data" role="group" aria-label="Data">${dias}<div class="catalog-bar-menu-head"><button type="button" data-pdo-data-limpar>Limpar</button></div><div class="catalog-bar-options pv-data-atalhos">${periodoCaixinhas('data-pdo-data-atalho',pdoDataAtalho)}</div><div class="pv-data">${linha('de','De',pdoDataDe)}${linha('ate','Até',pdoDataAte)}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-pdo-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-pdo-menu="data" aria-haspopup="true" aria-expanded="${aberto}" title="${pedido?'Dia do pedido':'Dia da devolução'}">${pedido?'Data do pedido':'Data'}${catalogBarIcons.down}</button>${menu}</div>`;
 }
+// Visualização: o botão diz a de agora (sem o realce de filtro: não tira nada da lista); o menu, as duas bolinhas.
+function pdoVisaoMenu(){
+ const aberto=pdoMenu==='visao';
+ const op=([k,label,dica])=>`<label><input type="radio" name="pdo-visao" data-pdo-visao="${k}"${pdoVisao===k?' checked':''}><span>${label}</span><span class="pdo-visao-dica">${dica}</span></label>`;
+ const menu=aberto?`<div class="catalog-bar-menu lst-menu pv-menu pdo-menu-visao" data-pdo-menu-box="visao" role="group" aria-label="Visualização"><div class="catalog-bar-menu-title">Visualização</div><div class="catalog-bar-options" role="radiogroup" aria-label="Visualização">${PDO_VISOES.map(op).join('')}</div></div>`:'';
+ return `<div class="catalog-bar-filter" data-pdo-menu-wrap><button type="button" class="catalog-bar-button" data-pdo-menu="visao" aria-haspopup="true" aria-expanded="${aberto}" title="Uma linha por peça ou uma linha por pedido">Visualização: ${pdoPorPedido()?'Pedido principal':'Expandida'}${catalogBarIcons.down}</button>${menu}</div>`;
+}
 const pdoLayoutCheio=()=>pdoColunas().some(c=>!pdoEscolhida(c.key));
 function pdoLayoutMenu(){
  const aberto=pdoMenu==='layout';
@@ -222,7 +276,7 @@ function pdoBuscaCaixa(){
 const pdoForaNota=()=>pdo.itens.length&&pdoLista().fora?`<p class="pv-fora-do-filtro" data-pdo-fora>${PDO_FORA}</p>`:'';
 function pdoBarra(){
  const excel=`<button type="button" class="catalog-bar-button" data-pdo-excel ${pdoExcelOcupado?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`;
- return `<div id="pdo-bar" class="catalog-bar pv-bar pdo-bar" role="search" data-pdo-bar>${pdoBuscaCaixa()}${pdoFiltroBarra('plataforma')}${pdoFiltroBarra('conta')}${pdoDataMenu()}${pdoLayoutMenu()}${excel}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pdo-atualizar title="Ler de novo as devoluções">${catalogBarIcons.refresh}Atualizar</button>${pdoBotaoFinanceiro()}<div class="catalog-bar-end"><span class="catalog-bar-count" data-pdo-contagem>${pdoContagem()}</span></div></div>`;
+ return `<div id="pdo-bar" class="catalog-bar pv-bar pdo-bar" role="search" data-pdo-bar>${pdoBuscaCaixa()}${pdoFiltroBarra('plataforma')}${pdoFiltroBarra('conta')}${pdoDataMenu()}${pdoVisaoMenu()}${pdoLayoutMenu()}${excel}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pdo-atualizar title="Ler de novo as devoluções">${catalogBarIcons.refresh}Atualizar</button>${pdoBotaoFinanceiro()}<div class="catalog-bar-end"><span class="catalog-bar-count" data-pdo-contagem>${pdoContagem()}</span></div></div>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -239,36 +293,43 @@ function pdoFinanceiroCelula(i){
  if(PDO_DICAS[i.financeiro])return td(PDO_DICAS[i.financeiro],`<input type="checkbox" disabled title="${esc(PDO_DICAS[i.financeiro])}" aria-label="${rotulo}">`);
  return td('',pvDash);
 }
+// O chip cinza do pedido principal, ao lado do texto (nunca na célula do número).
+const pdoComMais=(texto,mais)=>mais?`<span class="pdo-com-mais">${texto}<span class="pdo-mais">${esc(mais)}</span></span>`:texto;
 function pdoCelula(k,i){
- if(k==='descricao')return `<td class="pdo-descricao desc-inteira"><span class="pv-linha">${esc(i.descricao||pvDash)}</span></td>`;
- if(k==='codigo')return `<td class="pdo-codigo"><span class="pv-mono">${esc(i.codigo||pvDash)}</span></td>`;
+ if(k==='plataforma')return i.plataforma?`<td class="pv-plataforma"${pvTip(i.plataforma)}>${pvPlataformaMarca({plataforma:i.plataforma,channel:i.plataforma_codigo})}</td>`:`<td class="pv-plataforma">${pvDash}</td>`;
+ if(k==='descricao')return `<td class="pdo-descricao desc-inteira">${pdoComMais(`<span class="pv-linha">${esc(i.descricao||pvDash)}</span>`,pdoMaisTexto(i))}</td>`;
+ if(k==='codigo')return `<td class="pdo-codigo"${i._mais?pvTip(i._codigos.join(', ')):''}>${pdoComMais(`<span class="pv-mono">${esc(i.codigo||pvDash)}</span>`,pdoMaisTexto(i,true))}</td>`;
+ if(k==='equipe')return `<td class="pdo-equipe"${pvTip(i.equipe)}>${esc(i.equipe||pvDash)}</td>`;
+ if(k==='centro_custo')return `<td class="pdo-centro"${pvTip(i.centro_custo)}>${esc(i.centro_custo||pvDash)}</td>`;
  if(k==='custo')return `<td class="pv-right pdo-custo"${pvTip(i.custo_dica)}>${pvMoney(i.custo)}</td>`;
  if(k==='data')return `<td class="pdo-data">${esc(i._data||pvDash)}</td>`;
  return pdoFinanceiroCelula(i);
 }
 function pdoLinha(i,cols){
  const numero=i.pedido_marketplace||'';
- const pick=`<td class="pv-pick"><input type="checkbox" data-pdo-pick="${esc(i.id)}" ${pdoPicks.has(i.id)?'checked':''} aria-label="Marcar para o Excel a peça do pedido ${esc(pdoNumero(i))}"></td>`;
+ // No pedido principal a caixinha é do pedido: marcada com todas as peças dele marcadas; clicar marca ou desmarca todas.
+ const pick=i._pecas?`<td class="pv-pick"><input type="checkbox" data-pdo-pick-pedido="${esc(i._chave)}" ${pdoIdsDe(i).every(id=>pdoPicks.has(id))?'checked':''} aria-label="Marcar para o Excel as peças do pedido ${esc(pdoNumero(i))}"></td>`
+  :`<td class="pv-pick"><input type="checkbox" data-pdo-pick="${esc(i.id)}" ${pdoPicks.has(i.id)?'checked':''} aria-label="Marcar para o Excel a peça do pedido ${esc(pdoNumero(i))}"></td>`;
  const copia=numero?`<button type="button" class="pv-copiar" data-copy="${esc(numero)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(numero)}">${icon('copy')}</button>`:'';
  const pedido=`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(i.pedido_bling?`No sistema: ${i.pedido_bling}`:'')}>${esc(numero||pvDash)}</span>${copia}</span></td>`;
  return `<tr data-pdo-linha="${esc(i.id)}">${pick}${pedido}${cols.map(c=>pdoCelula(c.key,i)).join('')}<td class="pv-resto" aria-hidden="true"></td></tr>`;
 }
-// A página à vista (acertada quando o filtro ou a leitura encurta a lista).
+// A página à vista (acertada quando o filtro ou a leitura encurta a lista). No pedido principal, 50 pedidos.
 function pdoPaginaAtual(){
- const lista=pdoFiltrados();
+ const lista=pdoVistas();
  if(pdoOffset>=lista.length)pdoOffset=Math.max(0,Math.floor((lista.length-1)/PDO_PAGE)*PDO_PAGE);
  return lista.slice(pdoOffset,pdoOffset+PDO_PAGE);
 }
 function pdoTabela(){
- const cols=pdoVisiveis(),pagina=pdoPaginaAtual(),todos=pagina.length>0&&pagina.every(i=>pdoPicks.has(i.id));
+ const cols=pdoVisiveis(),pagina=pdoPaginaAtual(),todos=pagina.length>0&&pagina.every(i=>pdoIdsDe(i).every(id=>pdoPicks.has(id)));
  const classe={custo:'pv-right',financeiro:'pdo-financeiro'};
- const head=`<th class="pv-pick"><input type="checkbox" data-pdo-pick-todos ${todos?'checked':''} aria-label="Marcar para o Excel as peças desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${ordemTh(PDO_ORDEM,c.key)}${classe[c.key]?` class="${classe[c.key]}"`:''}>${esc(c.label)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
+ const head=`<th class="pv-pick"><input type="checkbox" data-pdo-pick-todos ${todos?'checked':''} aria-label="Marcar para o Excel as peças ${pdoPorPedido()?'dos pedidos ':''}desta página"></th><th class="pv-numero">Pedido marketplace</th>${cols.map(c=>`<th data-column="${c.key}"${ordemTh(PDO_ORDEM,c.key)}${classe[c.key]?` class="${classe[c.key]}"`:''}>${esc(c.label)}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th>`;
  const vazio=pdo.estado==='ok'||pdo.itens.length?(pdoTermo()?PDO_VAZIO_BUSCA:PDO_VAZIO):pdo.estado==='erro'?'':'Carregando as devoluções…';
  const corpo=pagina.length?pagina.map(i=>pdoLinha(i,cols)).join(''):`<tr class="pv-vazio"><td colspan="${cols.length+3}">${esc(vazio)}</td></tr>`;
  return `<div class="p2-frame p2-list-frame pv-frame pdo-frame" data-pdo-frame><table class="p2-grid pv-grid pdo-grid" data-pdo-grid><colgroup><col class="pv-col-pick"><col class="pv-col-pedido_marketplace">${cols.map(c=>`<col class="${PDO_COL[c.key]}" data-pdo-col="${c.key}">`).join('')}<col class="pv-col-resto"></colgroup><thead><tr>${head}</tr></thead><tbody>${corpo}</tbody></table></div>`;
 }
 function pdoPaginador(){
- const total=pdoFiltrados().length,de=total?pdoOffset+1:0,ate=Math.min(pdoOffset+PDO_PAGE,total);
+ const total=pdoVistas().length,de=total?pdoOffset+1:0,ate=Math.min(pdoOffset+PDO_PAGE,total);
  return `<div class="lst-pager pv-pager"><span>${qty(de)}–${qty(ate)} de ${qty(total)}</span><div><button type="button" class="lst-page" data-pdo-pagina="-1" ${pdoOffset<=0?'disabled':''}>Anterior</button><button type="button" class="lst-page" data-pdo-pagina="1" ${pdoOffset+PDO_PAGE>=total?'disabled':''}>Próxima</button></div></div>`;
 }
 function pdoPagina(){
@@ -281,7 +342,7 @@ function pdoPagina(){
 
 // ─── Desenho ─────────────────────────────────────────────────────────────────────────────────────
 // Redesenha pela tela de sempre (pvRender), devolvendo o foco, o cursor e a rolagem da página, do Layout e da moldura.
-const PDO_FOCO_ATTRS=['data-pdo-focus','data-pdo-opcao','data-pdo-coluna','data-pdo-todas','data-pdo-nenhuma','data-pdo-menu','data-pdo-pagina','data-pdo-pick','data-pdo-pick-todos','data-pdo-fin','data-pdo-financeiro','data-pdo-layout-todas','data-pdo-layout-nenhuma','data-pdo-ordem-original','data-pdo-excel','data-pdo-atualizar','data-pdo-data-limpar','data-pdo-data-atalho','data-pdo-data-por'];
+const PDO_FOCO_ATTRS=['data-pdo-focus','data-pdo-opcao','data-pdo-coluna','data-pdo-todas','data-pdo-nenhuma','data-pdo-menu','data-pdo-pagina','data-pdo-pick','data-pdo-pick-todos','data-pdo-fin','data-pdo-financeiro','data-pdo-layout-todas','data-pdo-layout-nenhuma','data-pdo-ordem-original','data-pdo-excel','data-pdo-atualizar','data-pdo-data-limpar','data-pdo-data-atalho','data-pdo-data-por','data-pdo-visao','data-pdo-pick-pedido'];
 function pdoFocoDe(el){
  if(!el||el===document.body||!el.getAttribute||!el.closest?.('#content'))return '';
  const attr=PDO_FOCO_ATTRS.find(a=>el.hasAttribute(a));if(!attr)return '';
@@ -325,7 +386,9 @@ function pdoLarguras(){
  const fixas=PDO_PICK+PDO_PEDIDO+vis.reduce((n,k)=>n+(PDO_FIXAS[k]||0),0);
  let descricao=0;
  if(vis.includes('descricao')){
-  descricao=Math.max(descLargura('pedidos-devolucoes',[...table.querySelectorAll('td.pdo-descricao>.pv-linha')].map(e=>e.textContent),PDO_DESCRICAO_MIN),lista-fixas);
+  // Com o chip "+N peças": o texto + dois espaços largos (o vão e as bordas do chip) + o chip.
+  const textos=[...table.querySelectorAll('td.pdo-descricao')].map(td=>{const t=td.querySelector('.pv-linha')?.textContent||'',m=td.querySelector('.pdo-mais')?.textContent||'';return m?`${t}\u2003\u2003${m}`:t;});
+  descricao=Math.max(descLargura('pedidos-devolucoes',textos,PDO_DESCRICAO_MIN),lista-fixas);
   const col=table.querySelector('col[data-pdo-col=descricao]');if(col)col.style.width=`${descricao}px`;
  }
  table.style.minWidth=`${fixas+descricao}px`;table.style.width='100%';
@@ -338,15 +401,18 @@ document.addEventListener('scroll',e=>{const t=e.target;if(t&&t.nodeType===1&&t.
 // Os marcados na caixinha da esquerda ou, sem marcados, a lista à vista (a filtrada ou a da busca, todas as páginas);
 // nunca o nome do cliente (ele é só da busca). Pedido marketplace e as
 // colunas do Layout, na ordem da tela. Vazio é célula vazia (sem "—"); Custo é número; o Financeiro, a data do
-// lançamento, "Finalizado" ou vazio.
+// lançamento, "Finalizado" ou vazio; a Plataforma, o nome. No pedido principal, as mesmas peças pelo pdoAgrupar: uma
+// linha por pedido, como a tela (com o "+N peças" e o "+N").
 function pdoExcel(){
  if(pdoExcelOcupado)return;
- const linhas=pdoPicks.size?pdo.itens.filter(i=>pdoPicks.has(i.id)):pdoFiltrados();
- if(!linhas.length){message(`Nada para baixar: nenhuma devolução com ${pdoTermo()?'esta busca':'estes filtros'}.`,true);return;}
+ const pecas=pdoPicks.size?pdo.itens.filter(i=>pdoPicks.has(i.id)):pdoFiltrados();
+ if(!pecas.length){message(`Nada para baixar: nenhuma devolução com ${pdoTermo()?'esta busca':'estes filtros'}.`,true);return;}
+ const linhas=pdoPorPedido()?(pdoPicks.size?pdoAgrupar(pecas):pdoVistas()):pecas;
  const cols=pdoVisiveis(),num=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
  const fin=i=>i.financeiro==='lancado'?pdoDia(pdoBrasilia(i.financeiro_lancado_em).dia)||null:i.financeiro==='finalizado'?'Finalizado':null;
- const valor={descricao:i=>i.descricao||null,codigo:i=>i.codigo||null,custo:i=>num(i.custo),data:i=>i._data||null,financeiro:fin};
- const larguras={descricao:60,codigo:14,custo:12,data:18,financeiro:14};
+ const comMais=(texto,mais)=>[texto,mais].filter(Boolean).join(' ')||null;
+ const valor={plataforma:i=>i.plataforma||null,descricao:i=>comMais(i.descricao,pdoMaisTexto(i)),codigo:i=>comMais(i.codigo,pdoMaisTexto(i,true)),equipe:i=>i.equipe||null,centro_custo:i=>i.centro_custo||null,custo:i=>num(i.custo),data:i=>i._data||null,financeiro:fin};
+ const larguras={plataforma:14,descricao:60,codigo:14,equipe:18,centro_custo:18,custo:12,data:18,financeiro:14};
  const cabeca=['Pedido marketplace',...cols.map(c=>c.label)],corpo=linhas.map(i=>[i.pedido_marketplace||null,...cols.map(c=>valor[c.key](i))]);
  pdoExcelOcupado=true;
  try{
@@ -379,7 +445,8 @@ function pdoFinanceiro(){
    const feitos=new Set(chaves);
    for(const k of chaves)pdoMarcas.delete(k);
    if(r?.lancado_em)for(const i of pdo.itens)if(feitos.has(i._chave))Object.assign(i,{financeiro:'lancado',financeiro_lancado_em:r.lancado_em,pode_financeiro:false});
-   pdoReler();
+   // A linha do Pedido principal é uma cópia da peça (pdoAgrupar): refazer o agrupamento para a data aparecer já.
+   pdoMudou();pdoReler();
   },
   aoRecusar(){pdoReler();}
  });
@@ -431,7 +498,9 @@ document.addEventListener('change',e=>{
  if(t.matches?.('[data-pdo-data-atalho]')){pdoDataAtalho=t.checked?t.dataset.pdoDataAtalho:'';pdoDataDe='';pdoDataAte='';pdoMudouFiltro();return;}
  if(t.matches?.('[data-pdo-data]')){if(t.dataset.pdoData==='de')pdoDataDe=t.value;else pdoDataAte=t.value;pdoDataAtalho='';pdoMudouFiltro(pdoDesenharLista);return;}
  if(t.matches?.('[data-pdo-pick]')){if(t.checked)pdoPicks.add(t.dataset.pdoPick);else pdoPicks.delete(t.dataset.pdoPick);pdoDesenhar();return;}
- if(t.matches?.('[data-pdo-pick-todos]')){for(const i of pdoPaginaAtual()){if(t.checked)pdoPicks.add(i.id);else pdoPicks.delete(i.id);}pdoDesenhar();return;}
+ if(t.matches?.('[data-pdo-pick-pedido]')){const g=pdoVistas().find(i=>i._chave===t.dataset.pdoPickPedido);for(const id of g?pdoIdsDe(g):[]){if(t.checked)pdoPicks.add(id);else pdoPicks.delete(id);}pdoDesenhar();return;}
+ if(t.matches?.('[data-pdo-pick-todos]')){for(const i of pdoPaginaAtual())for(const id of pdoIdsDe(i)){if(t.checked)pdoPicks.add(id);else pdoPicks.delete(id);}pdoDesenhar();return;}
+ if(t.matches?.('[data-pdo-visao]')){pdoVisaoMuda(t.dataset.pdoVisao);pdoMudouFiltro();return;}
  if(t.matches?.('[data-pdo-fin]')&&pdoComJanela()){pdoMarcar(t.dataset.pdoFin,t.checked);pdoDesenhar();}
 });
 document.addEventListener('input',e=>{
