@@ -412,6 +412,112 @@ def test_an_order_the_copy_of_bling_brought_is_compared_not_kept_twice(erp):
     assert same["divergencias"] == [] and same["conferidos"] == 1
 
 
+def copy_seen(erp, updated_at, *, status="BLING_COPY", digest="dcopy"):
+    """An observation of the copy of Bling for PO at Temu Barbosa, shaped as the probe projects."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.erp_local import bling_copy_order_probe
+
+    when = datetime.fromisoformat(updated_at)
+    row = {
+        "numero": "309312",
+        "numeroloja": PO,
+        "situacao": "12" if status == "CANCELLED" else "15",
+        "data": datetime(2026, 11, 27, 2, 36, tzinfo=UTC),
+        "total": "42.79",
+        "totalprodutos": "42.79",
+        "updated_at": when,
+        "item_index": 0,
+        "item_codigo": "a076",
+        "item_quantidade": 1,
+        "itemvalor": "42.79",
+        "item_desconto": 0,
+    }
+    window = (when - timedelta(hours=1), when + timedelta(hours=1))
+    with pytest.MonkeyPatch.context() as then:  # the store as the copy read it
+        then.setitem(bling_copy_order_probe.STORES, "205925390", ("temu", "Barbosa"))
+        (order,) = bling_copy_order_probe.project([row], "205925390", *window, when)["orders"]
+    with erp.connection() as db:
+        db.execute(
+            "INSERT INTO native_order_reads VALUES (?,'bling_copy_v1_read',?,'{\"accounts\": []}')",
+            (digest, order["updated_at"]),
+        )
+        db.execute(
+            "INSERT INTO native_order_observations VALUES (?,?,'temu','205925390',?,?,?,?)",
+            (digest, digest, PO, order["updated_at"], order["updated_at"], dumps(order)),
+        )
+        db.commit()
+    return order
+
+
+def head_of(erp):
+    from app.erp_local import native_orders
+
+    with erp.connection() as db:
+        (order,) = native_orders.snapshot(db, "temu", "205925390")["orders"]
+    return order
+
+
+def test_m1013_a_temu_store_out_of_the_copy_takes_upsellers_cancellation(erp, monkeypatch):
+    from app.erp_local import bling_copy_order_probe
+
+    service_loop.adopt_bling_copy_stores(erp)
+    copy = copy_seen(erp, "2026-11-27T09:00:00+00:00")
+    # In the copy (today): only compared, nothing kept.
+    compared = upseller_import.import_sheet(erp, sheet([sale(state="Cancelado")]), "temu")
+    assert (compared["conferidos"], compared["novos"]) == (1, 0)
+    assert [s for s, _, _ in observations(erp)] == ["bling_copy_v1_read"]
+    # The store leaves the copy: UpSeller is its source, its reading dated after the copy's.
+    monkeypatch.delitem(bling_copy_order_probe.STORES, "205925390")
+    got = upseller_import.import_sheet(erp, sheet([sale(state="Cancelado")]), "temu")
+    assert (got["conferidos"], got["novos"], got["cancelados"]) == (0, 1, 1)
+    (_, copy_at, _), (source, at, order) = observations(erp)
+    assert source == upseller_import.SOURCE and order["status"] == "CANCELLED"
+    assert at == order["updated_at"] == "2026-11-27T09:00:01+00:00" and copy_at == copy["updated_at"]
+    head = head_of(erp)
+    assert head["data"]["status"] == "CANCELLED" and head["revision_conflict"] is False
+
+
+def test_m1013_a_copy_dated_ahead_of_the_clock_is_still_followed_by_one_second(erp, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.erp_local import bling_copy_order_probe
+
+    service_loop.adopt_bling_copy_stores(erp)
+    ahead = (datetime.now(UTC) + timedelta(days=2)).replace(microsecond=0)
+    copy_seen(erp, ahead.isoformat())
+    monkeypatch.delitem(bling_copy_order_probe.STORES, "205925390")
+    got = upseller_import.import_sheet(erp, sheet([sale()]), "temu")
+    assert got["novos"] == 1
+    upseller = [o for s, _, o in observations(erp) if s == upseller_import.SOURCE]
+    assert [datetime.fromisoformat(o["updated_at"]) for o in upseller] == [
+        ahead + timedelta(seconds=1)
+    ]
+    assert head_of(erp)["data"]["status"] == "UPSELLER_COPY"
+
+
+def test_m1013_the_same_upseller_reading_is_kept_again_when_the_copy_is_newer(erp, monkeypatch):
+    from app.erp_local import bling_copy_order_probe
+
+    service_loop.adopt_bling_copy_stores(erp)
+    monkeypatch.delitem(bling_copy_order_probe.STORES, "205925390")
+    first = upseller_import.import_sheet(erp, sheet([sale()]), "temu")
+    assert first["novos"] == 1
+    ((_, kept_at, _),) = observations(erp)
+    assert kept_at == "2026-11-27T02:36:00+00:00"
+    copy_seen(erp, "2026-11-27T05:00:00+00:00")
+    assert head_of(erp)["data"]["status"] == "BLING_COPY"
+    again = upseller_import.import_sheet(erp, sheet([sale()]), "temu")
+    assert (again["iguais"], again["atualizados"]) == (0, 1)
+    newest = max(observations(erp), key=lambda o: o[1])
+    assert newest[0] == upseller_import.SOURCE and newest[1] == "2026-11-27T05:00:01+00:00"
+    head = head_of(erp)
+    assert head["data"]["status"] == "UPSELLER_COPY" and head["revision_conflict"] is False
+    # Now UpSeller's is the newest: the same sheet is "the same" again.
+    third = upseller_import.import_sheet(erp, sheet([sale()]), "temu")
+    assert (third["iguais"], third["atualizados"]) == (1, 0)
+
+
 def test_the_amazon_buyer_is_always_kept_and_one_from_bling_is_compared_never_replaced(erp):
     store = "0b18f356-234c-42f2-8641-ffe254a6b69c"
     known = "701-0000002-0000002"

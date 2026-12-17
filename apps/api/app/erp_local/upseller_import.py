@@ -786,6 +786,12 @@ def _order_read(number, rows, now=None):
     }
 
 
+def _aware(value):
+    """An observation's updated_at as a moment; one without a zone is taken as UTC."""
+    moment = datetime.fromisoformat(str(value))
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
 def _known(db, platform, store, number):
     """What the ERP has of this order: by source, with its newest observation."""
     try:
@@ -1085,7 +1091,14 @@ def import_sheet(erp, content, platform, filtro="", now=None):
             read = _order_read(number, order["rows"], moment)
             summary["cancelados"] += read["status"] == "CANCELLED"
             known = _known(db, platform, store, number)
-            if "bling_copy_v1_read" in known and not switched:
+            # M-1013 (Prévia 177): only while the store is still read from the copy of Bling is
+            # UpSeller a second opinion; a store out of the copy (or the switch on) takes it as
+            # its source. The 4 Temu stores are in the copy today: same result as before.
+            if (
+                "bling_copy_v1_read" in known
+                and bling_copy_order_probe.copied(platform, store)
+                and not switched
+            ):
                 summary["conferidos"] += 1
                 theirs = known["bling_copy_v1_read"][1]
                 fields = _same_order(read, theirs)
@@ -1100,18 +1113,33 @@ def import_sheet(erp, content, platform, filtro="", now=None):
                     )
                 continue
             previous = known.get(SOURCE)
+            # M-1013: the newest observation of any OTHER source (today only the copy of Bling).
+            # The ERP shows the observation with the highest updated_at (native_orders.snapshot),
+            # so UpSeller's goes 1 s after it, or the copy's would keep the order (a cancellation
+            # never showing). As moments, never as text.
+            others = [_aware(v[0]) for k, v in known.items() if k != SOURCE]
+            newest_other = max(others) if others else None
             if previous:
                 old = {k: v for k, v in previous[1].items() if k != "updated_at"}
-                if old == {k: v for k, v in read.items() if k != "updated_at"}:
+                last = datetime.fromisoformat(previous[0])
+                if old == {k: v for k, v in read.items() if k != "updated_at"} and (
+                    newest_other is None or newest_other < last
+                ):
                     summary["iguais"] += 1
                     continue
-                last = datetime.fromisoformat(previous[0])
                 changed = datetime.fromisoformat(read["updated_at"])
                 # After the previous one even when that was dated ahead (the ship-by time taken
                 # for a change until 30/11/2026); the reading itself stays dated now (validate).
-                read["updated_at"] = max(changed, last + timedelta(seconds=1)).isoformat()
+                after = max(last, newest_other) if newest_other is not None else last
+                read["updated_at"] = (
+                    max(changed, after + timedelta(seconds=1)).astimezone(UTC).isoformat()
+                )
                 summary["atualizados"] += 1
             else:
+                if newest_other is not None:
+                    changed = datetime.fromisoformat(read["updated_at"])
+                    after = newest_other + timedelta(seconds=1)
+                    read["updated_at"] = max(changed, after).astimezone(UTC).isoformat()
                 summary["novos"] += 1
             accounts.setdefault((platform, store), []).append(read)
         db.commit()
