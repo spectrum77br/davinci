@@ -1562,7 +1562,7 @@ const celula = (linha, i) => linha[i]
     await w.abrirOuFechar('Pedidos')
     const dica = (id) => w.tr(id).querySelector('td').title
     assert.match(dica('Estoque › Produtos'), /^Estoque — aba Produtos \(Ver: .*página do produto só para olhar, com o Custo · Editar: altera Descrição, Cor, Produto modelo, Garantia, EAN, medidas e peso · Excluir: nada a mais · só nas tags de estoque da pessoa\)$/)
-    assert.match(dica('Pedidos › Pedidos'), /^Pedidos \(Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar e Excluir: nada a mais · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística\)$/)
+    assert.match(dica('Pedidos › Pedidos'), /^Pedidos \(Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar ou Excluir: com a aba Estoque › Produtos, o botão Manutenção da página do produto, que tira a peça do estoque \(só das tags de estoque e dos centros de custo da pessoa\) e a põe em Pedidos › Manutenção · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística\)$/)
     assert.equal(t.texto(w.tr('Pedidos › Pedidos').querySelector('td')), 'Pedidos')
     // Só com a Movimentação, a Pedidos já abre (as colunas de trabalho do armazém): a linha avisa; com a própria, o aviso sai.
     await w.clicar('Ver', 'Estoque › Movimentação')

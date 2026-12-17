@@ -125,6 +125,9 @@ const erpRotaDaJanelaDevolucao=(c,metodo)=>{
  const m=String(metodo||'GET').toUpperCase();
  return ERP_ROTA_JANELA_DEVOLUCAO_RE.test(c)&&(m==='GET'||m==='POST')||c==='/api/produtos-incluir/opcoes'&&m==='GET';
 };
+// 17/12/2026: o envio do botão Manutenção da página do produto (só POST; o servidor confere a caixinha e a cerca).
+const ERP_ROTA_MANUTENCAO_DO_ESTOQUE='/api/pedidos-venda/manutencao/do-estoque';
+const erpRotaDaManutencaoDoEstoque=(c,metodo)=>erpPessoa?.manutencaoDoEstoque===true&&c===ERP_ROTA_MANUTENCAO_DO_ESTOQUE&&String(metodo||'GET').toUpperCase()==='POST';
 const erpAtrasDoPortao=()=>document.body?.dataset?.erpPortao==='1';
 // null = ainda lendo o /me; 'completo' | 'movimentacao' | 'nenhum'.
 let erpNivel=erpAtrasDoPortao()?null:'completo';
@@ -147,7 +150,7 @@ const erpBarrados=[];
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
  const metodoDe=(url,options)=>options?.method||url?.method||'GET';
- const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo)||erpRotaDaJanelaDevolucao(c,metodo)||erpRotaDeNota(c,metodo));
+ const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo)||erpRotaDaJanelaDevolucao(c,metodo)||erpRotaDaManutencaoDoEstoque(c,metodo)||erpRotaDeNota(c,metodo));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
@@ -184,6 +187,10 @@ function erpPessoaDe(me){
   // 11/12/2026: o Editar da tela "Estoque — aba Produtos" (a página do produto ganha o Salvar; o servidor diz, em cada
   // produto, quais campos a pessoa altera). Sem a aba Produtos não vale.
   produtosEditar:me?.erp_produtos===true&&me?.erp_produtos_editar===true,
+  // 17/12/2026 (Eduardo: "nao fique so para admin"): o botão Manutenção da página do produto (a peça sai do Estoque e
+  // entra em Pedidos › Manutenção): a linha Pedidos › Manutenção "editar" do grupo (erp_acesso.manda_do_estoque). Sem a
+  // aba Produtos não vale.
+  manutencaoDoEstoque:me?.erp_produtos===true&&me?.erp_manutencao_do_estoque===true,
   // 09/12/2026: o Pedidos de consulta; `imprime` = Controle de Estoque "ver" (as rotas da etiqueta são as de lá).
   // 11/12/2026: as abas Anúncios e Produto x Anúncio (a permissão `produtos`).
   anuncios:me?.erp_anuncios===true,

@@ -237,12 +237,14 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   estoque_gerente: 'Estoque — aba Gerente (saiu em 13/12/2026: o Gerente é só do administrador; não abre mais nada)',
   // 11/12/2026 (dono: "acesso tem que valer no cadastro de grupos"; e, na alteração de produto do pedido, "a do
   // Marco"): o texto diz o que o servidor faz com cada caixinha. Ver abre a tela (services/erp_acesso.ve_pedidos);
-  // Editar e Excluir ninguém lê; alterar, incluir e tirar produto do pedido é da EQUIPE, não da caixinha
+  // Editar e Excluir: só o botão Manutenção (17/12/2026, abaixo); alterar, incluir e tirar produto do pedido é da EQUIPE, não da caixinha
   // (erp_acesso.altera_produtos_do_pedido: o administrador e as três equipes de venda); o reembolso é da linha
   // Reembolso (routers/pedido_reembolsos.py). M-794: a subaba Logística segue a linha Logística (ver lê as regras de
   // status, editar grava; nivel.js, erpPessoa.logistica / logisticaEdita).
+  // 17/12/2026 (Eduardo: "preciso que aquele negocio de incluir na manutenção, nao fique so para admin"): Editar (ou
+  // Excluir) com a aba Produtos do Estoque manda a peça do estoque para a Manutenção (erp_acesso.manda_do_estoque).
   erp_pedidos:
-    'Pedidos (Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar e Excluir: nada a mais · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística)',
+    'Pedidos (Ver: a tela Pedidos, só nas tags de estoque e nas lojas da equipe da pessoa · Editar ou Excluir: com a aba Estoque › Produtos, o botão Manutenção da página do produto, que tira a peça do estoque (só das tags de estoque e dos centros de custo da pessoa) e a põe em Pedidos › Manutenção · alterar, incluir e tirar produto do pedido: só o administrador e as três equipes de venda, pela equipe e não por esta caixinha · o reembolso segue a linha Reembolso · a subaba Logística segue a linha Logística)',
   // 13/12/2026 (Eduardo): o texto diz o que o servidor faz com cada caixinha (routers/melhor_envio_envios.py).
   melhor_envio:
     'Pedidos — Envios Melhor Envio (Ver: a etiqueta do Melhor Envio no painel do Envio próprio, na tela Pedidos · Editar: preenche, cota, autoriza dentro do frete projetado, põe no carrinho, gera, imprime e busca o rastreio · Excluir: cancela o envio · autorizar acima do projetado: só o administrador)',

@@ -34,6 +34,9 @@ Quem pode:
     equipe, services/pedidos_consulta.numeros_na_cerca, pelo número do pedido: lançamento sem número
     fica fora da cerca);
   - gravar: só o Pedidos inteiro (`deps.erp.require_erp_pedidos`); o de consulta é só leitura (403).
+    17/12/2026: menos o POST /manutencao/do-estoque, que vale também pela caixinha do grupo
+    (`erp_acesso.manda_do_estoque`, a linha Pedidos › Manutenção "editar"), dentro das tags de
+    estoque e dos centros de custo da pessoa.
 
 A GRAVAÇÃO muda SÓ `tecnico`, `servico` e `custo_manutencao` do lançamento (os mesmos campos da
 Devolução): nada no débito da tela Reembolso, no estoque ou no Bling, por decisão da coordenação
@@ -70,16 +73,18 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import Text, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.db import get_session
+from app.deps.auth import require_active_user
 from app.deps.erp import require_erp_pedidos, require_pedidos_ler_dos_grupos
 from app.models import BlingOrder, Devolution, Store, User, UserRole
 from app.services import erp_acesso
+from app.services import estoque_consulta_produto as consulta_produto
 from app.services import manutencao_do_estoque as mde
 from app.services import manutencao_finalizar as mf
 from app.services import manutencao_financeiro as financeiro
@@ -501,18 +506,39 @@ class DoEstoqueIn(BaseModel):
 async def mandar_do_estoque(
     corpo: DoEstoqueIn,
     session: Sessao,
-    user: Grava,
+    user: Annotated[User, Depends(require_active_user)],
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     """O botão "Manutenção" do quadro do Estoque: a peça sai do Estoque e entra na lista, sem
-    pedido (services/manutencao_do_estoque)."""
+    pedido (services/manutencao_do_estoque).
+
+    17/12/2026 (Eduardo: "nao fique so para admin"): também o botão da página do produto no
+    Estoque › Produtos dos grupos, pela caixinha do grupo (erp_acesso.manda_do_estoque: a linha
+    Pedidos › Manutenção "editar" e a aba Produtos do Estoque), só com um código das tags de estoque
+    e dos centros de custo da pessoa (fora: o mesmo 404 da página do produto)."""
+    if not erp_acesso.manda_do_estoque(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     chave = _chave_da_tela(idempotency_key)
+    sku = corpo.sku
+    if not erp_acesso.liberado(user):
+        try:
+            sku = await consulta_produto.codigo_na_cerca(session, user, corpo.sku)
+        except consulta_produto.NaoEncontradoError:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail={"code": "produto_nao_encontrado", "message": "Produto não encontrado."},
+            ) from None
+        except consulta_produto.mov.ErpForaError:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"code": "estoque_fora", "message": mde.MSG_SEM_RESPOSTA},
+            ) from None
     try:
         return await mde.mandar(
             session,
             user,
             chave=chave,
-            sku=corpo.sku,
+            sku=sku,
             quantidade=corpo.quantidade,
             observacao=corpo.observacao,
         )

@@ -53,6 +53,14 @@ async function abrirTela(me,{pagina=PAGINA}={}){
   let r;
   if(u.pathname==='/api/auth/me')r=reply(200,me);
   else if(u.pathname==='/api/estoque/consulta')r=reply(200,{data:f.lista,tags_envio:['.ci','.pi']});
+  // 17/12/2026: o botão Manutenção (POST /api/pedidos-venda/manutencao/do-estoque); f.man = [status, resposta] em fila.
+  else if(u.pathname==='/api/pedidos-venda/manutencao/do-estoque'&&method==='POST'){
+   f.manChaves=(f.manChaves||[]).concat(options.headers?.['Idempotency-Key']);
+   const [st,data]=(f.man||[]).shift()||[200,{id:'m1',sku:body.sku,quantidade:body.quantidade,estado:'ok',texto:`${body.sku} saiu do estoque e está em Pedidos › Manutenção.`}];
+   if(st===0)throw new TypeError('rede');
+   if(st===200){const c=f.pagina.codigos.find(x=>x.sku===body.sku);if(c&&typeof c.disponivel==='number'){c.disponivel-=body.quantidade;f.pagina.total-=body.quantidade;}}
+   r=reply(st,data);
+  }
   else if(u.pathname==='/api/estoque/consulta/produto'&&method==='GET'){
    r=f.getStatus===200?reply(200,{...f.pagina,sku:params.sku}):reply(f.getStatus,{detail:{code:'x',message:'do servidor'}});
   }else if(u.pathname==='/api/estoque/consulta/produto'&&method==='PUT'){
@@ -225,4 +233,96 @@ test('nivel.js: a rota nova só sai para quem tem a aba Produtos; as rotas do ad
  assert.equal((await e.w.fetch('/api/estoque/consulta/produto?sku=a001.ci')).status,200);
  for(const rota of ['/api/produto-regras/a001.ci','/api/erp-local/commands','/api/erp-local/state','/api/estoque/consulta/produto/a001.ci','/api/estoque/consulta/produtos'])await assert.rejects(e.w.fetch(rota,{method:'PUT',body:'{}'}),/Fora do acesso/,rota);
  assert.equal(e.n.barrados().length,5);
+});
+
+// ─── 17/12/2026 (Eduardo: "preciso que aquele negocio de incluir na manutenção, nao fique so para admin") ─────────────
+// O botão Manutenção de cada código da página do produto: só com a caixinha do grupo (o /me traz
+// erp_manutencao_do_estoque, a linha Pedidos › Manutenção "editar"); manda o código, a quantidade e o defeito com a chave
+// da janela; sem resposta, repete com a MESMA chave; recusa troca a chave; o Disponível relê.
+const EU_MAN={...EU,erp_manutencao_do_estoque:true,permissions:{estoque_produtos:{view:true},erp_pedidos:{view:true,edit:true}}};
+const MAN='/api/pedidos-venda/manutencao/do-estoque';
+const manDialogo=e=>e.d.getElementById('cons-manutencao-dialog');
+async function manMandar(e,{qtd='1',defeito=''}={}){
+ const form=e.d.getElementById('cons-manutencao-form');form.elements.quantidade.value=qtd;form.elements.observacao.value=defeito;
+ form.dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle(16);
+}
+
+test('Manutenção: sem a caixinha do grupo não há botão e a rota fica barrada; kit também não tem botão',async()=>{
+ const e=await abrirTela(EU),{d}=e;
+ assert.equal(e.n.pessoa().manutencaoDoEstoque,false);
+ await e.abrir('a001.ci');
+ assert.equal(d.querySelector('[data-cons-manutencao]'),null);
+ assert.deepEqual([...d.querySelectorAll('table.cons-envio thead th')].map(th=>th.textContent),['Tag de envio','Código','Disponível']);
+ await assert.rejects(e.w.fetch(MAN,{method:'POST',body:'{}'}));assert.equal(JSON.stringify(e.n.barrados()),JSON.stringify([MAN]));
+ // A caixinha sem a aba Produtos não vale.
+ const s=await abrirTela({...EU_MAN,erp_produtos:false,erp_movimentacao:true});assert.equal(s.n.pessoa()?.manutencaoDoEstoque,false);
+ // Kit: sem botão, mesmo com a caixinha.
+ const k=await abrirTela(EU_MAN,{pagina:{...PAGINA,kit:true}});await k.abrir('a001.ci');
+ assert.equal(k.d.querySelector('[data-cons-manutencao]'),null);
+});
+
+test('Manutenção: com a caixinha, cada código tem o botão; a janela manda código, quantidade e defeito; o Disponível relê',async()=>{
+ const e=await abrirTela(EU_MAN),{d,f}=e;
+ assert.equal(e.n.pessoa().manutencaoDoEstoque,true);
+ await e.abrir('a001.ci');
+ assert.deepEqual([...d.querySelectorAll('table.cons-envio thead th')].map(th=>th.textContent),['Tag de envio','Código','Disponível','Manutenção']);
+ assert.deepEqual([...d.querySelectorAll('[data-cons-manutencao]')].map(b=>[b.dataset.consManutencao,b.textContent]),[['a001.ci','Manutenção'],['a001.pi','Manutenção']]);
+ d.querySelector('[data-cons-manutencao="a001.pi"]').click();await settle();
+ const dlg=manDialogo(e);assert.ok(dlg);assert.match(dlg.textContent,/a001\.pi/);assert.match(dlg.textContent,/Pedidos › Manutenção/);
+ // Quantidade errada: nada sai.
+ await manMandar(e,{qtd:'0'});assert.equal(f.calls.filter(c=>c.path===MAN).length,0);
+ assert.equal(dlg.querySelector('[data-cons-man-erro]').textContent,'Quantidade precisa ser um número inteiro de 1 a 100.');
+ await manMandar(e,{qtd:'2',defeito:'  rodinha quebrada '});
+ const envios=f.calls.filter(c=>c.path===MAN);assert.equal(envios.length,1);
+ assert.deepEqual([envios[0].body,envios[0].credentials],[{sku:'a001.pi',quantidade:2,observacao:'rodinha quebrada'},'same-origin']);
+ assert.ok(f.manChaves[0]&&f.manChaves[0].length>=8);
+ assert.equal(manDialogo(e),null,'a janela fechou');
+ // A página relida mostra o Disponível novo e o aviso do servidor.
+ assert.deepEqual([...d.querySelectorAll('table.cons-envio tbody tr')].map(tr=>[...tr.children].slice(0,3).map(td=>td.textContent)),[['.ci','a001.ci','422'],['.pi','a001.pi','3']]);
+ assert.equal(e.aviso(),'a001.pi saiu do estoque e está em Pedidos › Manutenção.');
+ assert.equal(JSON.stringify(e.n.barrados()),'[]');
+});
+
+test('Manutenção: sem resposta repete com a mesma chave; recusa mostra a frase do servidor e troca a chave',async()=>{
+ const e=await abrirTela(EU_MAN),{d,f}=e;
+ await e.abrir('a001.ci');
+ d.querySelector('[data-cons-manutencao="a001.ci"]').click();await settle();
+ f.man=[[0,null],[503,{detail:{code:'estoque_fora',message:'Sem resposta do Estoque. Tente de novo sem mudar nada: a peça não sai duas vezes.'}}],[422,{detail:{code:'estoque_recusou',message:'Saldo insuficiente: disponível 1.'}}],[404,{detail:{code:'produto_nao_encontrado',message:'Produto não encontrado.'}}]];
+ await manMandar(e);const erro=()=>manDialogo(e).querySelector('[data-cons-man-erro]').textContent;
+ assert.equal(erro(),'Sem resposta do Estoque. Tente de novo sem mudar nada: a peça não sai duas vezes.');
+ await manMandar(e);assert.match(erro(),/não sai duas vezes/);
+ assert.equal(f.manChaves[0],f.manChaves[1],'sem resposta: a mesma chave');
+ await manMandar(e);assert.equal(erro(),'Saldo insuficiente: disponível 1.');
+ assert.equal(f.manChaves[2],f.manChaves[1],'a recusa veio com a chave de antes');
+ await manMandar(e);assert.equal(erro(),'Produto não encontrado.');
+ assert.notEqual(f.manChaves[3],f.manChaves[2],'depois da recusa, chave nova');
+ assert.ok(manDialogo(e),'a janela continua aberta');
+ assert.deepEqual(e.n.produto().dados.codigos.map(c=>c.disponivel),[422,5],'nada saiu');
+});
+
+test('Manutenção (revisão): a releitura que falha deixa a página de antes com o aviso; dois Mandar = um envio; a janela fechada no meio manda o resultado para o topo',async()=>{
+ const e=await abrirTela(EU_MAN),{d,f}=e;
+ await e.abrir('a001.ci');
+ // 1) 200 e a releitura da página falha: a página continua, com o aviso do servidor.
+ d.querySelector('[data-cons-manutencao="a001.pi"]').click();await settle();
+ f.getStatus=503;await manMandar(e);
+ assert.equal(manDialogo(e),null);assert.ok(d.querySelector('.cons-produto table.cons-envio'),'a página de antes ficou');
+ assert.equal(e.aviso(),'a001.pi saiu do estoque e está em Pedidos › Manutenção.');
+ f.getStatus=200;
+ // 2) Dois Mandar seguidos com o envio parado: um só POST.
+ d.querySelector('[data-cons-manutencao="a001.pi"]').click();await settle();
+ const antes=f.calls.filter(c=>c.path===MAN).length;
+ f.hold=(p,m)=>p===MAN&&m==='POST';
+ // A resposta do dublê sai na hora do pedido (só a entrega fica parada): "sem resposta".
+ f.man=[[503,{detail:{code:'estoque_fora',message:'x'}}]];
+ const form=d.getElementById('cons-manutencao-form');
+ form.dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle(4);
+ form.dispatchEvent(new e.w.Event('submit',{bubbles:true,cancelable:true}));await settle(4);
+ assert.equal(f.calls.filter(c=>c.path===MAN).length,antes+1);
+ // 3) A janela some no meio (o 2º ESC do Chrome) e a resposta é "sem resposta": vai para o topo da página.
+ manDialogo(e).remove();
+ f.hold=null;for(const solta of f.pending.splice(0))solta();await settle(16);
+ assert.equal(manDialogo(e),null);
+ assert.equal(e.aviso(),'a001.pi: sem resposta do Estoque. Antes de mandar de novo, confira em Pedidos › Manutenção se a peça entrou.');
+ assert.ok(d.querySelector('[data-cons-aviso]').classList.contains('error'));
 });

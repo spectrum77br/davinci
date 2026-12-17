@@ -96,6 +96,26 @@ def produtos_edita(user: User) -> bool:
     return isinstance(p, Mapping) and (p.get("edit") is True or p.get("delete") is True)
 
 
+# 17/12/2026 (Eduardo: "preciso que aquele negocio de incluir na manutenção, nao fique so para
+# admin"): o botão "Manutenção" da página do produto no Estoque › Produtos dos grupos (a peça sai do
+# Estoque e entra em Pedidos › Manutenção, routers/pedido_manutencao.mandar_do_estoque). Vale a
+# caixinha do cadastro dos grupos: a linha Pedidos › Manutenção (`erp_pedidos`) com Ver e Editar
+# (Excluir liga os dois), para quem tem a aba Produtos do Estoque (`ve_produtos`: Ver e uma tag de
+# estoque). A rota ainda confere que o código está nas tags e nos centros de custo da pessoa
+# (services/estoque_consulta_produto.codigo_na_cerca). O Pedidos inteiro (`liberado`), sempre.
+def manda_do_estoque(user: User) -> bool:
+    if liberado(user):
+        return True
+    if not ve_produtos(user):
+        return False
+    p = (user.permissions or {}).get("erp_pedidos")
+    return (
+        isinstance(p, Mapping)
+        and p.get("view") is True
+        and (p.get("edit") is True or p.get("delete") is True)
+    )
+
+
 def ve_pedidos_estoque(user: User) -> bool:
     """Consulta operacional em Pedidos. Não libera o ERP nem suas rotas de dados."""
     if user.role != UserRole.USER or getattr(user, "status", None) != UserStatus.ACTIVE:

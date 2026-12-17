@@ -504,6 +504,9 @@ async def me(
     extra["erp_produtos"] = erp_acesso.ve_produtos(user)
     # 11/12/2026: e altera, na página do produto, os campos da lista combinada (o Editar do grupo).
     extra["erp_produtos_editar"] = erp_acesso.produtos_edita(user)
+    # 17/12/2026: e manda a peça do Estoque para a Manutenção (o botão da página do produto; a linha
+    # Pedidos › Manutenção "editar" do grupo, erp_acesso.manda_do_estoque). Vem SEMPRE.
+    extra["erp_manutencao_do_estoque"] = erp_acesso.manda_do_estoque(user)
     extra["erp_pedidos_estoque"] = erp_acesso.ve_pedidos_estoque(user)
     extra["sales_teams"] = user.sales_teams or None
     # M-982 (16/12/2026): os centros de custo da pessoa (`centros_custo`, os id) e os departamentos

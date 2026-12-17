@@ -243,9 +243,77 @@ function consProdutoCelulas(d){
 // As tags de envio da pessoa: o código e o Disponível de cada uma e o Total só delas (com o Estoque fechado pelo grupo,
 // só os códigos).
 function consProdutoEnvio(d){
- const estoque='total' in d,codigos=Array.isArray(d.codigos)?d.codigos:[];
- return `<div class="p2-envio-moldura"><table class="p2-envio cons-envio"><thead><tr><th scope="col">Tag de envio</th><th scope="col">Código</th>${estoque?'<th scope="col">Disponível</th>':''}</tr></thead><tbody>${codigos.map(c=>`<tr data-cons-codigo="${esc(c.sku)}"><td>${esc(c.tag_envio||MOV_TRACO)}</td><td>${esc(c.sku)}</td>${estoque?`<td>${qty(c.disponivel)}</td>`:''}</tr>`).join('')}</tbody>${estoque?`<tfoot><tr><td>Total</td><td></td><td data-cons-total>${qty(d.total)}</td></tr></tfoot>`:''}</table></div>`;
+ const estoque='total' in d,codigos=Array.isArray(d.codigos)?d.codigos:[],manda=consMandaManutencao(d);
+ const botao=c=>manda?`<td><button type="button" class="lst-link" data-cons-manutencao="${esc(c.sku)}" title="A peça sai do estoque e vai para Pedidos › Manutenção">Manutenção</button></td>`:'';
+ return `<div class="p2-envio-moldura"><table class="p2-envio cons-envio"><thead><tr><th scope="col">Tag de envio</th><th scope="col">Código</th>${estoque?'<th scope="col">Disponível</th>':''}${manda?'<th scope="col">Manutenção</th>':''}</tr></thead><tbody>${codigos.map(c=>`<tr data-cons-codigo="${esc(c.sku)}"><td>${esc(c.tag_envio||MOV_TRACO)}</td><td>${esc(c.sku)}</td>${estoque?`<td>${qty(c.disponivel)}</td>`:''}${botao(c)}</tr>`).join('')}</tbody>${estoque?`<tfoot><tr><td>Total</td><td></td><td data-cons-total>${qty(d.total)}</td>${manda?'<td></td>':''}</tr></tfoot>`:''}</table></div>`;
 }
+// ─── 17/12/2026: o botão Manutenção (Eduardo: "preciso que aquele negocio de incluir na manutenção, nao fique so
+// para admin") ─────────────────────────────────────────────────────────────────────────────────────────────────
+// O mesmo do quadro do administrador (product-stock.js, openManutencaoDialog): a peça sai do Estoque e entra em
+// Pedidos › Manutenção sem pedido, num envio só (POST /api/pedidos-venda/manutencao/do-estoque). Vale a caixinha do
+// grupo: a linha Pedidos › Manutenção "editar" (o /me traz erp_manutencao_do_estoque); kit não tem estoque próprio.
+// O servidor confere a caixinha e que o código está nas tags e nos centros de custo da pessoa. A chave do envio é a
+// da janela: sem resposta, o mesmo envio repetido leva a mesma chave e a peça não sai duas vezes; depois de uma
+// recusa (nada gravado) a janela troca de chave.
+const CONS_MAN_ROTA='/api/pedidos-venda/manutencao/do-estoque',CONS_MAN_OK='A peça está em Pedidos › Manutenção.';
+const CONS_MAN_SEM_RESPOSTA='Sem resposta do Estoque. Tente de novo sem mudar nada: a peça não sai duas vezes.';
+const CONS_MAN_QTD='Quantidade precisa ser um número inteiro de 1 a 100.';
+const consMandaManutencao=d=>typeof erpPessoa!=='undefined'&&erpPessoa?.manutencaoDoEstoque===true&&!!d&&!d.kit;
+const consManChave=()=>globalThis.crypto?.randomUUID?.()||`cons-man-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+function consManutencaoAbrir(sku){
+ const dialog=openProductDialog('cons-manutencao-dialog','Mandar para a manutenção',`<form id="cons-manutencao-form" class="p2-dialog-form" data-sku="${esc(sku)}" novalidate><p class="p2-dialog-info">${esc(sku)}</p><label>Quantidade<input name="quantidade" type="number" min="1" max="100" step="1" inputmode="numeric" value="1" required></label><label>Defeito<input name="observacao" maxlength="300" placeholder="ex.: rodinha quebrada"></label><p>A peça sai do estoque e aparece em Pedidos › Manutenção. Quando voltar do conserto, finalize por lá.</p><p class="p2-dialog-error" role="alert" hidden data-cons-man-erro></p><div class="form-footer"><button type="button" class="secondary" data-dialog-close>Cancelar</button><button data-cons-man-enviar>Mandar</button></div></form>`);
+ dialog.dataset.consManChave=consManChave();
+ dialog.querySelector('[name=observacao]')?.focus();
+}
+// Um envio por vez (também com a janela fechada no meio: o Chrome fecha o modal no 2º ESC mesmo com o cancel barrado).
+let consManEnviando=false;
+// O aviso no topo da página (a janela pode já ter fechado).
+function consManAvisar(texto,erro){if(!consProduto)return;consProduto.aviso=texto;consProduto.avisoErro=erro;consProdutoAviso();}
+// Relê a página para o Disponível, sem trocar a página: falhou, fica a de antes com o aviso; alteração não salva nas
+// caixas, não relê (não se perde o digitado).
+async function consManReler(){
+ const p=consProduto;if(!p?.dados||Object.keys(consProdutoMudou()).length)return;
+ const seq=consProdutoSeq;let dados=null;
+ try{const r=await fetch(`${CONS_PRODUTO_ROTA}?sku=${encodeURIComponent(p.sku)}`,{credentials:'same-origin',headers:{Accept:'application/json'}});if(r.ok)dados=await r.json();}catch(_){dados=null;}
+ if(seq!==consProdutoSeq||consProduto!==p||!dados||typeof dados.sku!=='string'||Object.keys(consProdutoMudou()).length)return;
+ p.dados=dados;if(consNaTela())render();
+}
+async function consManutencaoEnviar(form){
+ const dialog=form.closest('dialog');if(!dialog||dialog.dataset.busy==='1')return;
+ const erro=form.querySelector('[data-cons-man-erro]'),botao=form.querySelector('[data-cons-man-enviar]');
+ const mostra=t=>{if(erro){erro.textContent=t;erro.hidden=!t;}};
+ if(consManEnviando){mostra('Aguarde: o envio anterior ainda não respondeu.');return;}
+ const texto=String(form.elements.quantidade?.value??'').trim(),quantidade=Number(texto);
+ if(!/^\d+$/.test(texto)||!Number.isInteger(quantidade)||quantidade<1||quantidade>100){mostra(CONS_MAN_QTD);return;}
+ const observacao=String(form.elements.observacao?.value||'').trim()||null,sku=form.dataset.sku;
+ consManEnviando=true;dialog.dataset.busy='1';if(botao){botao.disabled=true;botao.textContent='Mandando…';}mostra('');
+ let status=0,resposta=null;
+ try{
+  const r=await fetch(CONS_MAN_ROTA,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json','Idempotency-Key':dialog.dataset.consManChave},body:JSON.stringify({sku,quantidade,observacao})});
+  status=r.status;resposta=await r.json().catch(()=>null);
+ }catch(_){status=0;}
+ finally{consManEnviando=false;}
+ const aberta=dialog.isConnected;
+ dialog.dataset.busy='';if(botao){botao.disabled=false;botao.textContent='Mandar';}
+ if(status===200){
+  if(aberta){if(typeof dialog.close==='function'&&dialog.open)dialog.close();dialog.remove();}
+  consManAvisar(typeof resposta?.texto==='string'&&resposta.texto?resposta.texto:CONS_MAN_OK,false);
+  consLer(); // o Disponível da lista atrás da página
+  await consManReler();
+  return;
+ }
+ const frase=typeof resposta?.detail?.message==='string'?resposta.detail.message:'';
+ const duvida=status===0||status>=500;
+ // Sem resposta (ou o Estoque fora): a mesma chave no próximo Mandar. Recusa: nada foi gravado, chave nova (menos o
+ // 409 da chave já usada, que pede fechar a janela).
+ if(!duvida&&status!==409)dialog.dataset.consManChave=consManChave();
+ const aviso=frase||(duvida?CONS_MAN_SEM_RESPOSTA:status===404?CONS_NAO_ACHOU:movSemAcessoStatus(status)?'Seu grupo não pode mandar peças para a manutenção.':'Não foi possível mandar. Nada foi gravado.');
+ if(aberta){mostra(aviso);return;}
+ // A janela fechou no meio do envio: a resposta vai para o topo da página. Na dúvida, a janela nova terá outra chave:
+ // conferir antes de mandar de novo.
+ consManAvisar(duvida?`${sku}: sem resposta do Estoque. Antes de mandar de novo, confira em Pedidos › Manutenção se a peça entrou.`:`${sku}: ${aviso}`,true);
+}
+
 function consProdutoPage(){
  const p=consProduto,d=p.dados,voltar='<button type="button" class="action" data-cons-voltar>Voltar</button>';
  if(!d)return `<section class="panel cons-produto" data-cons-produto="${esc(p.sku)}"><div class="cons-produto-topo">${voltar}<h2>Produto · ${esc(p.sku)}</h2></div>${p.erro?`<p class="lst-erro" role="alert" data-cons-produto-erro>${esc(p.erro)}${p.erro===CONS_PRODUTO_ERRO?' <button type="button" class="lst-link" data-cons-reler>Tentar de novo</button>':''}</p>`:'<p class="source-line">Abrindo…</p>'}</section>`;
@@ -272,6 +340,8 @@ document.addEventListener('click',e=>{
    consProdutoFechar();render();return;
   }
   if(t.closest('[data-cons-salvar]')){consProdutoSalvar();return;}
+  const manutencao=t.closest('[data-cons-manutencao]');
+  if(manutencao){if(consMandaManutencao(consProduto.dados))consManutencaoAbrir(manutencao.dataset.consManutencao);return;}
   if(t.closest('[data-cons-reler]')){consProdutoLer(consProduto.sku);return;}
   return;
  }
@@ -305,5 +375,8 @@ document.addEventListener('input',e=>{
  const campo=e.target?.closest?.('[data-cons-campo]');
  if(campo&&consProduto?.dados&&!campo.disabled){consProduto.digitado[campo.dataset.consCampo]=campo.value;consProduto.sair=false;if(consProduto.aviso&&!consProduto.salvando){consProduto.aviso='';consProduto.avisoErro=false;consProdutoAviso();}}
 });
-document.addEventListener('submit',e=>{if(e.target?.matches?.('[data-cons-bar],[data-cons-form]'))e.preventDefault();});
+document.addEventListener('submit',e=>{
+ if(e.target?.matches?.('[data-cons-bar],[data-cons-form]'))e.preventDefault();
+ else if(e.target?.id==='cons-manutencao-form'){e.preventDefault();consManutencaoEnviar(e.target);}
+});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&consMenu&&consNaTela()){const k=consMenu;consMenu='';consBarra();document.querySelector(`[data-cons-menu="${k}"]`)?.focus();}});
