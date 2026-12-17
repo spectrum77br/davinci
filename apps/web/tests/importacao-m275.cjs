@@ -1209,7 +1209,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.match(TPL, /<template v-if="isCelular">[\s\S]*?custoBRL\(row, lote\)[\s\S]*?<td v-else class="whitespace-nowrap">\{\{ fmtMoney\(loteTotal\(row, lote\.id\)\) \}\}<\/td>/)
     assert.equal((TPL.match(/custoBRL\(/g) || []).length, 1, 'custoBRL só na coluna Custo do Celular')
     assert.match(SCRIPT, /async function reloadFrete\(\) \{\s*if \(categoria\.value !== 'celular'\) return/)
-    assert.match(SCRIPT, /celular: \['mala', 'resumo', 'cotacao', 'certificacoes', 'frete'\]/)
+    // M-990 (16/12/2026): + o Simulador, o último nos três (tests/importacao-cotacao-m990.cjs).
+    assert.match(SCRIPT, /celular: \['mala', 'resumo', 'cotacao', 'certificacoes', 'frete', 'simulador'\]/)
     assert.doesNotMatch(SCRIPT, /mala: \[[^\]]*'frete'|eletro: \[[^\]]*'frete'/, 'Eletro e Mala sem a aba Frete')
     const contas = fs.readFileSync(path.resolve(__dirname, '../../api/app/services/importacao_lote_contas.py'), 'utf8')
     assert.match(contas, /if categoria == "celular":\n[\s\S]*?if lote\.taxa is not None and lote\.frete_pct is not None:/, 'servidor: taxa e frete só no Celular')
@@ -1280,6 +1281,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       app.component('ImportacaoCaixas', { render: () => null })
       // M-280: a aba Lote (testada em tests/importacao-m280.cjs).
       app.component('ImportacaoLotes', { render: () => null })
+      // M-990: a Cotação e o Simulador são componentes (tests/importacao-cotacao-m990.cjs); aqui só os dublês.
+      for (const n of ['ImportacaoCotacao', 'ImportacaoSimulador']) app.component(n, { render: () => null })
       // M-803 (11/12/2026): o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
       app.component('GerenteArea', { render: () => null })
       app.component('ImportacaoLotePainel', {

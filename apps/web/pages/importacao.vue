@@ -86,6 +86,15 @@
 // null (o servidor não leu): só nele vale o de antes (nome_estoque, codigo_estoque, cor). O
 // código com a tag continua por dentro (lotes, Cotação, Frete, o Excel de um lote, a dica do
 // Estoque e a busca).
+//
+// M-990 (Prévia 157, 16/12/2026; o dono aprovou as fotos): a sub-aba Cotação é IGUAL em Celular, Eletro e
+// Mala, uma lista (produto + fornecedor) em components/ImportacaoCotacao.vue, com as janelas Simular fator
+// e Fotos. Saíram a matriz do Eletro/Mala, a tela do Celular (a lista com Previsto) e a barra Taxa
+// USD→BRL/Adicional/Fretes: os números dela ficam guardados (import_cotacao_params) e a página ainda os lê
+// no Celular, só para o custo do lote antigo sem Taxa/Frete/Adicional (custoBRL); o lote novo do Celular
+// continua vindo preenchido pelo servidor. Sub-aba nova "Simulador", a última da fileira nos três
+// departamentos (components/ImportacaoSimulador.vue; o mesmo Simulador para os três). As duas se leem e se
+// releem sozinhas (a releitura desta página, com elas abertas, só lê os contadores).
 import { computed, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import {
   Pencil, Plus, Trash2, Search, Download, X, AlertCircle, ChevronDown,
@@ -150,7 +159,7 @@ const canDelete = computed(() => {
 // Sub-tab interno: 'mala' é a aba principal "Compras" (mantido o key
 // histórico pra não renomear toda a página; o label mostra "Compras" — M-517,
 // 05/12/2026: antes "Importação"; endereço, API e permissão ficam `importacao`).
-type Tab = 'mala' | 'resumo' | 'cotacao' | 'certificacoes' | 'frete'
+type Tab = 'mala' | 'resumo' | 'cotacao' | 'certificacoes' | 'frete' | 'simulador'
 const tab = ref<Tab>('mala')
 
 // ── Categoria (selector top-level, espelha /pricing/tabela) ───────────
@@ -169,10 +178,11 @@ const CATEGORIAS = ordenarCategorias([
 // Suprimentos › Certificações) entrou no lugar dela, nas três categorias.
 // Aba Frete é específica do Celular (etapa 4) — operacional de
 // transportadora, saldo a pagar, ajustes manuais.
+// M-990 (16/12/2026): o Simulador, a última nos três (o mesmo Simulador para os três).
 const SUBTABS_BY_CATEGORIA: Record<Categoria, readonly Tab[]> = {
-  mala: ['mala', 'resumo', 'cotacao', 'certificacoes'],
-  eletro: ['mala', 'resumo', 'cotacao', 'certificacoes'],
-  celular: ['mala', 'resumo', 'cotacao', 'certificacoes', 'frete'],
+  mala: ['mala', 'resumo', 'cotacao', 'certificacoes', 'simulador'],
+  eletro: ['mala', 'resumo', 'cotacao', 'certificacoes', 'simulador'],
+  celular: ['mala', 'resumo', 'cotacao', 'certificacoes', 'frete', 'simulador'],
 }
 // M-984 (Prévia 173, 16/12/2026): só as abas dos centros de custo da pessoa (o /me manda os
 // departamentos; null = todas: administrador e quem tem todos os centros). O servidor recusa as outras
@@ -319,6 +329,7 @@ function subtabLabel(t: Tab): string {
   return t === 'mala' ? 'Compras'
     : t === 'resumo' ? 'Resumo'
     : t === 'cotacao' ? 'Cotação'
+    : t === 'simulador' ? 'Simulador'
     : t === 'frete' ? 'Frete' : 'Certificações'
 }
 function catQs(): string {
@@ -356,10 +367,11 @@ type Product = {
   bling_sync_attempted_at: string | null
   bling_sync_done_at: string | null
   lote_quantidades: Record<string, number>
-  // Cotação (aba Cotação do Celular, etapa 3).
-  valor_usd: string | number | null
-  valor_brl_realizado: string | number | null
-  frete_type: 'regular' | 'swap' | 'acessorios' | null
+  // A Cotação do Celular de antes (etapa 3). M-990: a tela não lê nem grava mais (a Cotação virou a
+  // lista de components/ImportacaoCotacao.vue); o servidor ainda manda.
+  valor_usd?: string | number | null
+  valor_brl_realizado?: string | number | null
+  frete_type?: 'regular' | 'swap' | 'acessorios' | null
   // Paralelo a lote_quantidades — valor_usd por lote (Celular).
   lote_valores_usd: Record<string, string | number | null>
   // Paralelo — custo BRL manual por lote (Celular, lotes sem
@@ -467,40 +479,15 @@ type ResumoRow = {
   obs: string | null
 }
 
-type CotFabricante = {
-  id: string
-  nome: string
-  obs1: string | null
-  obs2: string | null
-  obs3: string | null
-  obs4: string | null
-  ordem: number
-}
-type CotProduto = { id: string; nome: string; ordem: number }
-type CotValor = {
-  id: string
-  fabricante_id: string
-  produto_id: string
-  capacidade: string | null
-  valor_real: string | number | null
-  valor_usd: string | number | null
-}
-type CotacaoGrid = {
-  fabricantes: CotFabricante[]
-  produtos: CotProduto[]
-  valores: CotValor[]
-}
-
 // ── State ─────────────────────────────────────────────────────────
 const products = ref<Product[]>([])
 const lotes = ref<Lote[]>([])
 const resumo = ref<{ items: ResumoRow[]; total: string | number }>({ items: [], total: 0 })
 const config = ref<Config>({ categoria: 'mala', tempo_reposicao: 150, tempo_estoque: 60 })
-const cotacao = ref<CotacaoGrid>({ fabricantes: [], produtos: [], valores: [] })
 
-// Cotação Celular (etapa 3) — params globais + recálculo reativo do
-// previsto BRL por produto. params é singleton-por-categoria, mas
-// guardamos só o da categoria atual aqui (recarrega ao trocar).
+// Os parâmetros da Cotação do Celular de antes (Taxa USD→BRL, Fretes, Adicional). M-990: a barra saiu
+// (ficam guardados no servidor, sem tela); a página ainda os lê no Celular só para o custo do lote
+// antigo que não tem Taxa/Frete/Adicional próprios (custoBRL).
 const cotacaoParams = ref<CotacaoParams>({
   categoria: 'celular',
   taxa_cambio: 5.10,
@@ -645,31 +632,6 @@ async function salvarFreteAjuste() {
     await reloadFrete()
   } catch (e: any) {
     errorText.value = e?.data?.detail?.code || 'erro_ajuste'
-  }
-}
-
-// Cells map: cellKey(produto_id, fabricante_id) → { capacidade, valor_real, valor_usd }
-// as strings (inputs bind to strings; we coerce numbers on persist). Rebuilt
-// from cotacao.valores on every load and topped-up on the fly when the user
-// types into an empty cell (the row only gets POSTed if at least one field
-// has a value — empty cells stay client-side until they get content).
-const cotCells = reactive<Record<string, { capacidade: string; valor_real: string; valor_usd: string }>>({})
-function cotCellKey(prodId: string, fabId: string): string {
-  return `${prodId}::${fabId}`
-}
-function getCotCell(prodId: string, fabId: string) {
-  const k = cotCellKey(prodId, fabId)
-  if (!cotCells[k]) cotCells[k] = { capacidade: '', valor_real: '', valor_usd: '' }
-  return cotCells[k]
-}
-function rebuildCotCells(valores: CotValor[]) {
-  for (const k of Object.keys(cotCells)) delete cotCells[k]
-  for (const v of valores) {
-    cotCells[cotCellKey(v.produto_id, v.fabricante_id)] = {
-      capacidade: v.capacidade ?? '',
-      valor_real: v.valor_real == null ? '' : String(v.valor_real),
-      valor_usd: v.valor_usd == null ? '' : String(v.valor_usd),
-    }
   }
 }
 
@@ -1250,26 +1212,9 @@ function limparFiltro() {
   situacoesLoteOcultas.value = []
 }
 
-// ── Cotação Celular: cálculo do previsto + autosave ──────────────
-// Fórmula validada pelo operador 2026-06-02:
-//   previsto = valor_usd * (1 + frete_pct) * taxa_cambio + adicional
-// Sempre calculado em tempo real — NÃO persistir o previsto.
-function calcularPrevisto(prod: Product): number | null {
-  const usdRaw = prod.valor_usd
-  const usd = usdRaw == null || usdRaw === '' ? null : Number(usdRaw)
-  if (usd == null || !Number.isFinite(usd) || usd <= 0) return null
-  const frete = (prod.frete_type ?? 'regular') as 'regular' | 'swap' | 'acessorios'
-  const pctRaw = cotacaoParams.value[`frete_${frete}_pct` as const]
-  const pct = Number(pctRaw)
-  const cambio = Number(cotacaoParams.value.taxa_cambio)
-  const adic = Number(cotacaoParams.value.adicional)
-  if (!Number.isFinite(pct) || !Number.isFinite(cambio) || !Number.isFinite(adic)) return null
-  return usd * (1 + pct) * cambio + adic
-}
-
 // Custo BRL pras sub-cells dinâmicas por lote da aba Importação Celular.
-// Diferença vs calcularPrevisto: usa params do PRÓPRIO LOTE (taxa,
-// frete_pct, adicional), não os globais da Cotação. Cada remessa pode
+// Usa params do PRÓPRIO LOTE (taxa, frete_pct, adicional), não os globais
+// da Cotação de antes (M-990: a barra deles saiu). Cada remessa pode
 // ter câmbio/frete diferentes. Fallback pra cotacaoParams quando os
 // campos do lote ainda estão null (lote criado antes da migration 0122).
 //
@@ -1290,10 +1235,6 @@ function custoBRL(prod: Product, lote: Lote): number | null {
   return usd * cambio * (1 + frete) + adic
 }
 
-// A chave sai quando o timer dispara (M-279, 02/12/2026): sobrou chave =
-// gravação da Cotação pendente, e a releitura automática espera.
-const _cotacaoSaveTimers: Record<string, ReturnType<typeof setTimeout>> = {}
-
 // M-411 (03/12/2026): o valor dos campos que gravam ao sair (na grade, Valor e Custo do
 // lote; M-409). A resposta do campo de antes redesenha a tela, e o :value comum apagava
 // o que se digitava no seguinte.
@@ -1306,56 +1247,6 @@ const vValor = {
     if (document.activeElement === el && el.value !== String(oldValue ?? '')) return
     if (el.value !== String(value ?? '')) el.value = String(value ?? '')
   },
-}
-
-function scheduleSaveCotacaoParam<K extends keyof CotacaoParams>(field: K, value: string) {
-  // Aceita inputs em formato BR (vírgula) ou decimal puro.
-  const normalized = String(value).replace(',', '.').trim()
-  const n = normalized === '' ? null : Number(normalized)
-  if (n == null || !Number.isFinite(n)) return
-  ;(cotacaoParams.value as any)[field] = n
-  const key = `param_${String(field)}`
-  const qs = catQs() // M-411: o departamento de quando se digitou, não o de quando grava
-  if (_cotacaoSaveTimers[key]) clearTimeout(_cotacaoSaveTimers[key])
-  _cotacaoSaveTimers[key] = setTimeout(async () => {
-    delete _cotacaoSaveTimers[key]
-    try {
-      const out = await api<CotacaoParams>(
-        `/api/importacao/cotacao/params?${qs}`,
-        { method: 'PATCH', body: { [field]: n } },
-      )
-      // M-411: só o campo que gravou (o seguinte pode estar esperando a vez dele).
-      cotacaoParams.value = { ...cotacaoParams.value, [field]: out[field] }
-    } catch (e: any) {
-      errorText.value = `Falha ao salvar ${String(field)}: ${e?.data?.detail?.code || 'erro'}`
-    }
-  }, 600)
-}
-
-function scheduleSaveCotacaoProduto(
-  prod: Product,
-  field: 'valor_usd' | 'valor_brl_realizado' | 'frete_type',
-  value: any,
-) {
-  let normalized: any = value
-  if (field !== 'frete_type') {
-    const s = String(value).replace(',', '.').trim()
-    normalized = s === '' ? null : Number(s)
-    if (normalized != null && !Number.isFinite(normalized)) return
-  }
-  ;(prod as any)[field] = normalized
-  const key = `prod_${prod.id}_${field}`
-  if (_cotacaoSaveTimers[key]) clearTimeout(_cotacaoSaveTimers[key])
-  _cotacaoSaveTimers[key] = setTimeout(async () => {
-    delete _cotacaoSaveTimers[key]
-    try {
-      await api(`/api/importacao/cotacao/produto/${prod.id}`, {
-        method: 'PATCH', body: { [field]: normalized },
-      })
-    } catch (e: any) {
-      errorText.value = `Falha ao salvar ${String(field)}: ${e?.data?.detail?.code || 'erro'}`
-    }
-  }, 600)
 }
 
 // ── Loaders ───────────────────────────────────────────────────────
@@ -1420,12 +1311,12 @@ async function loadAll() {
   errorText.value = null
   const qs = catQs()
   try {
-    const [cfg, ps, ls, rs, ct, counts, resumoLotes] = await Promise.all([
+    // M-990: a Cotação (a lista) e o Simulador se leem sozinhos (ImportacaoCotacao e ImportacaoSimulador).
+    const [cfg, ps, ls, rs, counts, resumoLotes] = await Promise.all([
       api<Config>(`/api/importacao/config?${qs}`),
       api<Product[]>(`/api/importacao/products?${qs}`),
       api<Lote[]>(`/api/importacao/lotes?${qs}`),
       api<{ items: ResumoRow[]; total: string | number }>(`/api/importacao/resumo?${qs}`),
-      api<CotacaoGrid>(`/api/importacao/cotacao?${qs}`),
       api<Record<string, number>>('/api/importacao/categoria-counts'),
       lerResumoLotes(),
     ])
@@ -1435,12 +1326,10 @@ async function loadAll() {
     products.value = ps
     lotes.value = ls
     resumo.value = rs
-    cotacao.value = ct
-    rebuildCotCells(ct.valores)
     countByCategoria.value = counts
-    // Cotação params — só relevante pra celular nesta etapa. Endpoint
-    // auto-cria a row na 1ª chamada com defaults, então é seguro chamar
-    // sempre (operador acaba inicializando ao abrir a aba pela 1ª vez).
+    // Os parâmetros da Cotação de antes — só no Celular, para o custo do lote antigo sem
+    // Taxa/Frete/Adicional (custoBRL; M-990: a barra saiu). Endpoint auto-cria a row na 1ª
+    // chamada com defaults, então é seguro chamar sempre.
     if (categoria.value === 'celular') {
       try {
         cotacaoParams.value = await api<CotacaoParams>(`/api/importacao/cotacao/params?${qs}`)
@@ -1998,137 +1887,13 @@ function loteTotal(prod: Product, loteId: string): number {
 // bege/cinza pela paridade do número). Os lotes ficam sem cor; o começo de
 // cada lote é marcado por 16px de espaço (.lote-inicio), sem linha.
 
-// ── Cotação: handlers ─────────────────────────────────────────────
-// Autosave pattern mirrors the Mala tab: 500ms debounce per (row, field).
-// Fabricante and produto edits go to PATCH; cell edits go to PUT (upsert).
-
-function scheduleCotFab(fab: CotFabricante, field: keyof CotFabricante, value: any) {
-  ;(fab as any)[field] = value
-  const key = `cot_fab_${fab.id}_${String(field)}`
-  if (saveTimers[key]) clearTimeout(saveTimers[key])
-  saveTimers[key] = setTimeout(() => { void persistCotFab(fab, field) }, 500)
-}
-async function persistCotFab(fab: CotFabricante, field: keyof CotFabricante) {
-  delete saveTimers[`cot_fab_${fab.id}_${String(field)}`]
-  try {
-    await api(`/api/importacao/cotacao/fabricantes/${fab.id}`, {
-      method: 'PATCH',
-      body: { [field]: (fab as any)[field] },
-    })
-  } catch (e: any) {
-    errorText.value = `Falha ao salvar fabricante: ${e?.data?.detail?.code || 'erro'}`
-  }
-}
-
-function scheduleCotProduto(p: CotProduto, value: string) {
-  p.nome = value
-  const key = `cot_prod_${p.id}`
-  if (saveTimers[key]) clearTimeout(saveTimers[key])
-  saveTimers[key] = setTimeout(() => { void persistCotProduto(p) }, 500)
-}
-async function persistCotProduto(p: CotProduto) {
-  delete saveTimers[`cot_prod_${p.id}`]
-  try {
-    await api(`/api/importacao/cotacao/produtos/${p.id}`, {
-      method: 'PATCH',
-      body: { nome: p.nome },
-    })
-  } catch (e: any) {
-    errorText.value = `Falha ao salvar produto: ${e?.data?.detail?.code || 'erro'}`
-  }
-}
-
-function scheduleCotCell(
-  prodId: string,
-  fabId: string,
-  field: 'capacidade' | 'valor_real' | 'valor_usd',
-  value: string,
-) {
-  const cell = getCotCell(prodId, fabId)
-  cell[field] = value
-  const key = `cot_cell_${prodId}_${fabId}`
-  if (saveTimers[key]) clearTimeout(saveTimers[key])
-  saveTimers[key] = setTimeout(() => { void persistCotCell(prodId, fabId) }, 400)
-}
-async function persistCotCell(prodId: string, fabId: string) {
-  delete saveTimers[`cot_cell_${prodId}_${fabId}`]
-  const cell = getCotCell(prodId, fabId)
-  try {
-    await api('/api/importacao/cotacao/valores', {
-      method: 'PUT',
-      body: {
-        fabricante_id: fabId,
-        produto_id: prodId,
-        capacidade: cell.capacidade.trim() === '' ? null : cell.capacidade,
-        valor_real: cell.valor_real === '' ? null : Number(cell.valor_real),
-        valor_usd: cell.valor_usd === '' ? null : Number(cell.valor_usd),
-      },
-    })
-  } catch (e: any) {
-    errorText.value = `Falha ao salvar célula: ${e?.data?.detail?.code || 'erro'}`
-  }
-}
-
-const addingCotFab = ref(false)
-async function addCotFabricante() {
-  if (addingCotFab.value) return
-  addingCotFab.value = true
-  try {
-    const fab = await api<CotFabricante>(`/api/importacao/cotacao/fabricantes?${catQs()}`, { method: 'POST' })
-    cotacao.value.fabricantes = [...cotacao.value.fabricantes, fab]
-  } catch (e: any) {
-    errorText.value = `Falha ao criar fabricante: ${e?.data?.detail?.code || 'erro'}`
-  } finally {
-    addingCotFab.value = false
-  }
-}
-async function removeCotFabricante(fab: CotFabricante) {
-  if (!confirm(`Excluir fabricante "${fab.nome || '(sem nome)'}"? Isso apaga TODAS as cotações dele.`)) return
-  try {
-    await api(`/api/importacao/cotacao/fabricantes/${fab.id}`, { method: 'DELETE' })
-    cotacao.value.fabricantes = cotacao.value.fabricantes.filter((f) => f.id !== fab.id)
-    // Clean stale cell entries for this fabricante.
-    for (const k of Object.keys(cotCells)) {
-      if (k.endsWith(`::${fab.id}`)) delete cotCells[k]
-    }
-  } catch (e: any) {
-    errorText.value = `Falha ao excluir fabricante: ${e?.data?.detail?.code || 'erro'}`
-  }
-}
-
-const addingCotProd = ref(false)
-async function addCotProduto() {
-  if (addingCotProd.value) return
-  addingCotProd.value = true
-  try {
-    const prod = await api<CotProduto>(`/api/importacao/cotacao/produtos?${catQs()}`, { method: 'POST' })
-    cotacao.value.produtos = [...cotacao.value.produtos, prod]
-  } catch (e: any) {
-    errorText.value = `Falha ao incluir produto: ${e?.data?.detail?.code || 'erro'}`
-  } finally {
-    addingCotProd.value = false
-  }
-}
-async function removeCotProduto(prod: CotProduto) {
-  if (!confirm(`Excluir produto "${prod.nome || '(sem nome)'}"?`)) return
-  try {
-    await api(`/api/importacao/cotacao/produtos/${prod.id}`, { method: 'DELETE' })
-    cotacao.value.produtos = cotacao.value.produtos.filter((p) => p.id !== prod.id)
-    for (const k of Object.keys(cotCells)) {
-      if (k.startsWith(`${prod.id}::`)) delete cotCells[k]
-    }
-  } catch (e: any) {
-    errorText.value = `Falha ao excluir produto: ${e?.data?.detail?.code || 'erro'}`
-  }
-}
-
 // ── Releitura automática (M-279, 02/12/2026) ──────────────────────
 // O Recarregar saiu: a tela se relê sozinha a cada 60 s, com as leituras que
 // ele fazia, só as da sub-aba à vista (Certificações tem as dela e fica de
 // fora). Moldes: controle-estoque.vue e logistica.vue. Pula a vez com a aba
 // do navegador escondida, com leitura em andamento, com menu, painel do lote
-// ou janela aberta, com o cursor num campo ou com gravação pendente (célula,
-// lote ou Cotação: o timer que ainda não disparou ou a gravação no ar). Se
+// ou janela aberta, com o cursor num campo ou com gravação pendente (célula
+// ou lote: o timer que ainda não disparou ou a gravação no ar). Se
 // alguém começou a digitar enquanto lia, a resposta é jogada fora. Não liga o
 // `loading` (nada pisca), não mexe em rolagem, filtro, busca nem no que foi
 // digitado, e erro fica calado (a próxima vez tenta de novo). A de 10 s (dos
@@ -2145,9 +1910,10 @@ let digitacoes = 0
 function notarDigitacao() {
   digitacoes++
 }
+// M-990: a Cotação (components/ImportacaoCotacao.vue) tem a espera e a releitura dela; as gravações
+// dela passam pelo `api` daqui (contam em gravacoesEmVoo).
 function gravacaoPendente(): boolean {
   return Object.keys(saveTimers).length > 0
-    || Object.keys(_cotacaoSaveTimers).length > 0
     || gravacoesEmVoo > 0
 }
 // Painel do lote, a janela desta tela (ajuste de frete) e, pelo DOM, um menu
@@ -2184,6 +1950,7 @@ function motivoParaPular(): string | null {
 // aberta, só o contador dos departamentos: os lotes (e o número dela) o
 // componente da aba relê (ImportacaoLotes.vue), e nada do departamento é lido.
 // M-803: com o Gerente aberto, o mesmo (o GerenteArea lê as tarefas dele).
+// M-990: na Cotação e no Simulador, também só os contadores (os componentes delas se releem).
 function leiturasDaAba(): Record<string, string> {
   const qs = catQs()
   const urls: Record<string, string> = { counts: '/api/importacao/categoria-counts' }
@@ -2195,13 +1962,6 @@ function leiturasDaAba(): Record<string, string> {
     urls.lotes = `/api/importacao/lotes?${qs}`
   } else if (tab.value === 'resumo') {
     urls.resumo = `/api/importacao/resumo?${qs}`
-  } else if (tab.value === 'cotacao') {
-    if (isCelular.value) {
-      urls.products = `/api/importacao/products?${qs}`
-      urls.cotacaoParams = `/api/importacao/cotacao/params?${qs}`
-    } else {
-      urls.cotacao = `/api/importacao/cotacao?${qs}`
-    }
   } else if (tab.value === 'frete' && isCelular.value) {
     urls.frete = freteUrl()
   }
@@ -2238,11 +1998,6 @@ async function releituraAutomatica(): Promise<string> {
     if (r.products) products.value = r.products
     if (r.lotes) lotes.value = r.lotes
     if (r.resumo) resumo.value = r.resumo
-    if (r.cotacao) {
-      cotacao.value = r.cotacao
-      rebuildCotCells(r.cotacao.valores)
-    }
-    if (r.cotacaoParams) cotacaoParams.value = r.cotacaoParams
     if (r.frete) frete.value = r.frete
     if (r.counts) countByCategoria.value = r.counts
     // Falhou: fica o número de antes (erro calado, sem piscar a aba).
@@ -2979,274 +2734,20 @@ watch(tab, () => fecharPainelLote())
     </div>
 
     <!-- ─── TAB COTAÇÃO ──────────────────────────────────────────
-         Tabela INDEPENDENTE — não puxa de import_products, sem fórmulas.
-         Cabeçalho com 6 linhas por fabricante:
-           1) nome do fabricante (colspan=3 + botão excluir)
-           2..5) obs1..obs4 (colspan=3 cada, editáveis)
-           6) sub-cabeçalho capacidade | R$ | USD
-         Coluna fixa de produto à esquerda (rowspan=6). Per-célula upsert
-         direto (PUT /cotacao/valores) — célula vazia em todos os 3 campos
-         é deletada server-side. -->
-    <div v-if="tab === 'cotacao' && categoria !== 'celular'" class="space-y-[13px]">
-      <div class="flex min-h-[28px] flex-wrap items-center gap-2" data-barra="cotacao">
-        <button
-          v-if="canEdit"
-          type="button"
-          class="btn btn-sm btn-primary h-7 py-0"
-          :disabled="addingCotProd"
-          @click="addCotProduto"
-        >
-          <Plus class="h-4 w-4 mr-1" /> Incluir Produto
-        </button>
-        <button
-          v-if="canEdit"
-          type="button"
-          class="btn btn-sm h-7 py-0"
-          :disabled="addingCotFab"
-          @click="addCotFabricante"
-        >
-          <Plus class="h-4 w-4 mr-1" /> Criar Fabricante
-        </button>
-        <span class="text-xs text-muted-foreground">
-          {{ cotacao.produtos.length }} produto(s) · {{ cotacao.fabricantes.length }} fabricante(s)
-        </span>
-      </div>
-
-      <!-- M-240 (02/12/2026): .tabela-padrao e uma moldura só; sem border-l
-           por fabricante (o começo de cada um é marcado por 16px de espaço,
-           .fab-inicio); nome do fabricante sem maiúsculas forçadas. -->
-      <div class="moldura-aba border-[0.75px] rounded overflow-auto">
-        <table class="tabela-padrao cot-table text-xs border-collapse">
-          <thead class="thead-sticky">
-            <!-- Row 1: nome do fabricante -->
-            <tr>
-              <th rowspan="6" class="cot-prod-head">Produto</th>
-              <template v-for="fab in cotacao.fabricantes" :key="`fab-head-${fab.id}`">
-                <th colspan="3" class="cot-fab-name fab-inicio">
-                  <div class="flex items-center gap-1">
-                    <input
-                      class="cot-input text-center flex-1"
-                      :value="fab.nome"
-                      :disabled="!canEdit"
-                      placeholder="nome do fabricante"
-                      @input="(e) => scheduleCotFab(fab, 'nome', (e.target as HTMLInputElement).value)"
-                    />
-                    <button
-                      v-if="canDelete"
-                      class="text-muted-foreground hover:text-destructive shrink-0"
-                      :title="`Excluir fabricante ${fab.nome}`"
-                      @click="removeCotFabricante(fab)"
-                    >
-                      <Trash2 class="size-3" />
-                    </button>
-                  </div>
-                </th>
-              </template>
-              <th v-if="canDelete" rowspan="6" class="w-8"></th>
-            </tr>
-            <!-- Rows 2..5: obs1..obs4 -->
-            <tr v-for="i in 4" :key="`obs-row-${i}`">
-              <template v-for="fab in cotacao.fabricantes" :key="`fab-obs${i}-${fab.id}`">
-                <td colspan="3" class="cot-fab-obs fab-inicio">
-                  <input
-                    class="cot-input"
-                    :value="(fab as any)[`obs${i}`] ?? ''"
-                    :disabled="!canEdit"
-                    :placeholder="`obs ${i}`"
-                    @input="(e) => scheduleCotFab(fab, (`obs${i}` as keyof CotFabricante), (e.target as HTMLInputElement).value)"
-                  />
-                </td>
-              </template>
-            </tr>
-            <!-- Row 6: sub-headers -->
-            <tr>
-              <template v-for="fab in cotacao.fabricantes" :key="`fab-subh-${fab.id}`">
-                <th class="cot-sub-head fab-inicio">Capacidade</th>
-                <th class="cot-sub-head">R$</th>
-                <th class="cot-sub-head">USD</th>
-              </template>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="!loading && cotacao.produtos.length === 0">
-              <td :colspan="1 + cotacao.fabricantes.length * 3 + (canDelete ? 1 : 0)" class="py-6 text-center text-muted-foreground">
-                Nenhum produto. Clique em "Incluir Produto" para começar.
-              </td>
-            </tr>
-            <tr v-for="prod in cotacao.produtos" :key="prod.id">
-              <td class="cot-prod-cell">
-                <input
-                  class="cot-input"
-                  :value="prod.nome"
-                  :disabled="!canEdit"
-                  placeholder="nome do produto"
-                  @input="(e) => scheduleCotProduto(prod, (e.target as HTMLInputElement).value)"
-                />
-              </td>
-              <template v-for="fab in cotacao.fabricantes" :key="`cell-${prod.id}-${fab.id}`">
-                <td class="fab-inicio">
-                  <input
-                    class="cot-input"
-                    :value="getCotCell(prod.id, fab.id).capacidade"
-                    :disabled="!canEdit"
-                    @input="(e) => scheduleCotCell(prod.id, fab.id, 'capacidade', (e.target as HTMLInputElement).value)"
-                  />
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    step="0.01"
-                    class="cot-input"
-                    :value="getCotCell(prod.id, fab.id).valor_real"
-                    :disabled="!canEdit"
-                    @input="(e) => scheduleCotCell(prod.id, fab.id, 'valor_real', (e.target as HTMLInputElement).value)"
-                  />
-                </td>
-                <td>
-                  <input
-                    type="number"
-                    step="0.01"
-                    class="cot-input"
-                    :value="getCotCell(prod.id, fab.id).valor_usd"
-                    :disabled="!canEdit"
-                    @input="(e) => scheduleCotCell(prod.id, fab.id, 'valor_usd', (e.target as HTMLInputElement).value)"
-                  />
-                </td>
-              </template>
-              <td v-if="canDelete">
-                <button class="text-muted-foreground hover:text-destructive" @click="removeCotProduto(prod)" :title="`Excluir ${prod.nome || 'produto'}`">
-                  <Trash2 class="size-3" />
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- ─── TAB COTAÇÃO (Celular) ────────────────────────────────
-         UI distinta da Cotação de Mala (matriz fabricantes×produtos).
-         Pra celular, calcula previsto = usd*(1+frete)*câmbio + adic
-         em tempo real, sem persistir. Params globais editáveis no
-         topo + tabela 115 produtos com 3 inputs por linha. -->
-    <div v-if="tab === 'cotacao' && categoria === 'celular'" class="space-y-[13px]">
-      <div
-        class="flex min-h-[28px] flex-wrap items-center gap-2"
-        data-barra="cotacao"
-        title="Parâmetros da fórmula (salvam ao sair do campo)"
-      >
-        <label class="inline-flex items-center gap-1 text-xs">
-          <span class="text-muted-foreground">Taxa USD→BRL</span>
-          <input
-            v-valor="cotacaoParams.taxa_cambio"
-            type="number" step="0.0001" min="0"
-            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
-            :disabled="!canEdit"
-            @change="(e) => scheduleSaveCotacaoParam('taxa_cambio', (e.target as HTMLInputElement).value)"
-          />
-        </label>
-        <label class="inline-flex items-center gap-1 text-xs">
-          <span class="text-muted-foreground">Adicional (R$)</span>
-          <input
-            v-valor="cotacaoParams.adicional"
-            type="number" step="0.01" min="0"
-            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
-            :disabled="!canEdit"
-            @change="(e) => scheduleSaveCotacaoParam('adicional', (e.target as HTMLInputElement).value)"
-          />
-        </label>
-        <label class="inline-flex items-center gap-1 text-xs">
-          <span class="text-muted-foreground">Frete regular (0–1)</span>
-          <input
-            v-valor="cotacaoParams.frete_regular_pct"
-            type="number" step="0.0001" min="0" max="1"
-            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
-            :disabled="!canEdit"
-            @change="(e) => scheduleSaveCotacaoParam('frete_regular_pct', (e.target as HTMLInputElement).value)"
-          />
-        </label>
-        <label class="inline-flex items-center gap-1 text-xs">
-          <span class="text-muted-foreground">Frete swap (0–1)</span>
-          <input
-            v-valor="cotacaoParams.frete_swap_pct"
-            type="number" step="0.0001" min="0" max="1"
-            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
-            :disabled="!canEdit"
-            @change="(e) => scheduleSaveCotacaoParam('frete_swap_pct', (e.target as HTMLInputElement).value)"
-          />
-        </label>
-        <label class="inline-flex items-center gap-1 text-xs">
-          <span class="text-muted-foreground">Frete acessórios (0–1)</span>
-          <input
-            v-valor="cotacaoParams.frete_acessorios_pct"
-            type="number" step="0.0001" min="0" max="1"
-            class="campo-barra h-7 w-[72px] border rounded px-2 text-center bg-background"
-            :disabled="!canEdit"
-            @change="(e) => scheduleSaveCotacaoParam('frete_acessorios_pct', (e.target as HTMLInputElement).value)"
-          />
-        </label>
-      </div>
-
-      <!-- M-240 (02/12/2026): .tabela-padrao e uma moldura só; tudo no centro,
-           menos o Produto (1ª coluna); campos como texto. -->
-      <div class="moldura-aba border-[0.75px] rounded overflow-auto">
-        <table class="tabela-padrao grid-table w-full text-xs border-collapse">
-          <thead class="thead-sticky">
-            <tr>
-              <th>Produto</th>
-              <th style="width: 130px">SKU</th>
-              <th style="width: 120px">Valor (R$)</th>
-              <th style="width: 100px">USD</th>
-              <th style="width: 130px">Tipo frete</th>
-              <th style="width: 130px">Previsto (R$)</th>
-            </tr>
-          </thead>
-          <tbody>
-            <!-- Todos os produtos da categoria: a busca e o filtro de
-                 reposição são da aba Importação e não aparecem aqui.
-                 M-519: só os que o servidor manda (Compras = Sim, ou com
-                 quantidade em lote aberto). -->
-            <tr v-if="!loading && products.length === 0">
-              <td colspan="6" class="py-6 text-center text-muted-foreground">
-                Nenhum produto na categoria celular.
-              </td>
-            </tr>
-            <tr v-for="prod in products" :key="prod.id">
-              <td>{{ prod.modelo_bling || '—' }}</td>
-              <td>{{ prod.sku || '—' }}</td>
-              <td>
-                <input
-                  v-valor="prod.valor_brl_realizado"
-                  type="number" step="0.01" class="cell-input" :disabled="!canEdit"
-                  @change="(e) => scheduleSaveCotacaoProduto(prod, 'valor_brl_realizado', (e.target as HTMLInputElement).value)"
-                />
-              </td>
-              <td>
-                <input
-                  v-valor="prod.valor_usd"
-                  type="number" step="0.01" class="cell-input" :disabled="!canEdit"
-                  @change="(e) => scheduleSaveCotacaoProduto(prod, 'valor_usd', (e.target as HTMLInputElement).value)"
-                />
-              </td>
-              <td>
-                <select
-                  class="cell-input"
-                  :value="prod.frete_type ?? 'regular'" :disabled="!canEdit"
-                  @change="(e) => scheduleSaveCotacaoProduto(prod, 'frete_type', (e.target as HTMLSelectElement).value)"
-                >
-                  <option value="regular">Regular</option>
-                  <option value="swap">Swap</option>
-                  <option value="acessorios">Acessórios</option>
-                </select>
-              </td>
-              <td class="whitespace-nowrap">
-                {{ fmtMoney(calcularPrevisto(prod)) }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+         M-990 (Prévia 157, 16/12/2026): IGUAL em Celular, Eletro e Mala — a lista (produto +
+         fornecedor) com a barra, as colunas editáveis e as janelas Simular fator e Fotos, em
+         components/ImportacaoCotacao.vue (lê, grava e se relê sozinha). Saíram a matriz do
+         Eletro/Mala, a tela do Celular e a barra Taxa/Adicional/Fretes. Um por departamento
+         (:key): trocar de departamento começa a lista de novo, e o que esperava a vez grava. A lixeira: canDelete, como antes. -->
+    <ImportacaoCotacao
+      v-if="tab === 'cotacao'"
+      :key="`cotacao-${categoria}`"
+      :categoria="categoria"
+      :pode-editar="canEdit"
+      :pode-excluir="canDelete"
+      :admin="auth.isAdmin"
+      :api="api"
+    />
 
     <!-- ─── TAB CERTIFICAÇÕES ─────────────────────────────────────
          A mesma tela do menu Suprimentos › Certificações (05/11/2026,
@@ -3455,6 +2956,11 @@ watch(tab, () => fecharPainelLote())
       </div>
     </div>
 
+    <!-- ─── TAB SIMULADOR ──────────────────────────────────────────
+         M-990 (Prévia 157, 16/12/2026): a última sub-aba nos três departamentos, o MESMO
+         Simulador para Celular, Eletro e Mala (components/ImportacaoSimulador.vue). -->
+    <ImportacaoSimulador v-if="tab === 'simulador'" :api="api" />
+
     <!-- M-275 (02/12/2026): a janela do pagamento da DUIMP saiu daqui: é do
          painel do lote (ImportacaoLotePagamento.vue). -->
     </template>
@@ -3474,7 +2980,7 @@ watch(tab, () => fecharPainelLote())
   /* width:auto + min-width keeps horizontal scroll natural when there
    * are many columns. Sem isso (w-full sozinho), as colunas dos lotes
    * comprimem pro min-content e o scroll trava antes do último lote.
-   * Mesmo padrão de .cot-table / .kit-table. min-width:100% preenche
+   * Mesmo padrão da .kit-table. min-width:100% preenche
    * o container quando há poucos lotes (Mala). */
   width: auto;
   min-width: 100%;
@@ -3521,8 +3027,9 @@ watch(tab, () => fecharPainelLote())
     max-height: var(--altura-grade);
   }
 }
-/* M-411 (03/12/2026): a moldura da tabela do Resumo, da Cotação e do Frete (esta embaixo
- * dos dois quadros) rola por dentro, como a grade acima; linha de 34px. */
+/* M-411 (03/12/2026): a moldura da tabela do Resumo e do Frete (esta embaixo dos dois
+ * quadros) rola por dentro, como a grade acima; linha de 34px. M-990: a da Cotação é do
+ * components/ImportacaoCotacao.vue. */
 @media (min-width: 1024px) {
   .moldura-aba {
     max-height: max(240px, calc(100vh - 290px));
@@ -3540,10 +3047,8 @@ watch(tab, () => fecharPainelLote())
   padding: 2px 3px;
   vertical-align: middle;
 }
-/* M-411: a 1ª coluna, à esquerda, com 8px (menos a linha de aviso, de uma célula só; na
- * Cotação de Eletro e Mala, o campo já dá os 8px). */
-.moldura-aba > .grid-table > * > tr > :first-child:not(:only-child),
-.cot-table th.cot-prod-head {
+/* M-411: a 1ª coluna, à esquerda, com 8px (menos a linha de aviso, de uma célula só). */
+.moldura-aba > .grid-table > * > tr > :first-child:not(:only-child) {
   padding-left: 8px;
 }
 /* Começo de cada lote (rótulos, Quant do sub-cabeçalho e Quant do corpo):
@@ -3597,20 +3102,17 @@ select.cell-input {
   opacity: 1;
   background: transparent;
 }
-/* Sem as setinhas dos campos de número (tabela, Cotação e, na barra, o prazo da Reposição
- * e os parâmetros da Cotação, M-409 e M-411: com elas o número saía do centro). M-279: os campos do lote saíram do
- * cabeçalho (estão no painel do lote). */
+/* Sem as setinhas dos campos de número (tabela e, na barra, o prazo da Reposição, M-409 e
+ * M-411: com elas o número saía do centro). M-279: os campos do lote saíram do cabeçalho
+ * (estão no painel do lote). M-990: a Cotação de antes (e os parâmetros dela) saiu. */
 .cell-input::-webkit-outer-spin-button,
 .cell-input::-webkit-inner-spin-button,
-.cot-input::-webkit-outer-spin-button,
-.cot-input::-webkit-inner-spin-button,
 .campo-barra::-webkit-outer-spin-button,
 .campo-barra::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
 .cell-input[type='number'],
-.cot-input[type='number'],
 .campo-barra {
   -moz-appearance: textfield;
   appearance: textfield;
@@ -3705,85 +3207,5 @@ select.cell-input {
 .quant-cell-wrap > .cell-input {
   width: 100%;
   box-sizing: border-box;
-}
-
-/* ── Cotação table ─────────────────────────────────────────────── */
-/* M-240 (02/12/2026): cabeçalho, letra, traço e hover da .tabela-padrao; sem
- * border-l por fabricante (16px de espaço no começo de cada um, .fab-inicio)
- * e sem fundo próprio (nome, obs, sub-cabeçalho e Produto). */
-.cot-table {
-  /* width:auto + min-width keeps horizontal scroll natural when there
-   * are many fabricantes; the parent .overflow-x-auto handles the
-   * scrollbar. Fixed widths per col so the layout stays predictable. */
-  width: auto;
-  min-width: 100%;
-  border-collapse: collapse;
-}
-.cot-table th,
-.cot-table td {
-  padding: 2px 4px;
-  vertical-align: middle;
-}
-.cot-table th.fab-inicio,
-.cot-table td.fab-inicio {
-  padding-left: 16px;
-}
-/* M-411: as 6 linhas do cabeçalho ficam paradas, e o traço (da cor delas) entre uma e outra
- * não acompanhava a rolagem: apareciam riscos brancos. */
-.cot-table > thead > tr:not(:last-child) > :not([rowspan]) {
-  border-bottom: 0;
-}
-.cot-prod-head {
-  width: 200px;
-  min-width: 200px;
-  text-align: left; /* M-411 */
-  /* Sticky left so the produto column stays visible when scrolling
-   * horizontally through many fabricantes. Fundo opaco: o do cabeçalho
-   * da .tabela-padrao. */
-  position: sticky;
-  left: 0;
-  z-index: 2;
-}
-.cot-prod-cell {
-  /* fixa: fundo branco opaco (a linha com o mouse pinta por cima) */
-  background: hsl(var(--background));
-  width: 200px;
-  min-width: 200px;
-  position: sticky;
-  left: 0;
-  z-index: 1;
-}
-.cot-fab-name {
-  min-width: 240px;
-}
-/* obs do fabricante: dado (400), sem fundo. */
-.cot-fab-obs {
-  font-weight: 400;
-}
-.cot-sub-head {
-  text-align: center;
-  min-width: 80px;
-}
-.cot-input {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  padding: 2px 4px;
-  font-size: inherit;
-  color: inherit;
-  text-align: inherit;
-}
-.cot-input:focus {
-  outline: 1px solid hsl(var(--primary));
-  background: hsl(var(--background));
-}
-/* Sem edição: letra preta da célula (M-240, 02/12/2026: sem o cinza de 70%). */
-.cot-input:disabled {
-  cursor: not-allowed;
-  opacity: 1;
-}
-.cot-input::placeholder {
-  color: hsl(var(--muted-foreground));
-  font-style: italic;
 }
 </style>

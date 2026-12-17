@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # ── Config ─────────────────────────────────────────────────────────────
 
@@ -623,3 +623,192 @@ class PreviaExclusaoOut(BaseModel):
     # O código da linha na Compras (pode ser outra tag do mesmo número).
     codigo_compras: str
     resultado: str
+
+
+# ── M-987 (Prévia 157, Parte A): o Simulador de importação de Compras ──
+
+
+class SimuladorCampos(BaseModel):
+    """Os 18 campos do Simulador (alíquotas em fração: 0.18 = 18%)."""
+
+    frete_seguro_usd: float
+    frete_nacional_brl: float
+    inspecao_usd: float
+    aliquota_ii: float
+    aliquota_ipi: float
+    aliquota_pis: float
+    aliquota_cofins: float
+    aliquota_afrmm: float
+    armazenagem_brl: float
+    corretagem_cambio_brl: float
+    despachante_honorarios_brl: float
+    despachante_sda_brl: float
+    taxa_bl_brl: float
+    taxa_siscomex_brl: float
+    aliquota_icms: float
+    aliquota_impostos_fed: float
+    aliquota_taxas_gerais: float
+    aliquota_intermediacao: float
+
+
+class SimuladorOut(SimuladorCampos):
+    model_config = ConfigDict(from_attributes=True)
+
+    # O PTAX de venda e o dia dele; None = nunca buscado (o Banco Central não respondeu).
+    cambio_dia: float | None = None
+    data_cambio: date | None = None
+    pode_editar: bool = False
+
+
+class SimuladorPatch(BaseModel):
+    """Muda um ou mais campos; o câmbio não (é o do dia, automático)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    frete_seguro_usd: Decimal | None = None
+    frete_nacional_brl: Decimal | None = None
+    inspecao_usd: Decimal | None = None
+    aliquota_ii: Decimal | None = None
+    aliquota_ipi: Decimal | None = None
+    aliquota_pis: Decimal | None = None
+    aliquota_cofins: Decimal | None = None
+    aliquota_afrmm: Decimal | None = None
+    armazenagem_brl: Decimal | None = None
+    corretagem_cambio_brl: Decimal | None = None
+    despachante_honorarios_brl: Decimal | None = None
+    despachante_sda_brl: Decimal | None = None
+    taxa_bl_brl: Decimal | None = None
+    taxa_siscomex_brl: Decimal | None = None
+    aliquota_icms: Decimal | None = None
+    aliquota_impostos_fed: Decimal | None = None
+    aliquota_taxas_gerais: Decimal | None = None
+    aliquota_intermediacao: Decimal | None = None
+
+
+def _sem_booleano(v: object) -> object:
+    """true/false no `proprio` não vira 1/0 (como no PATCH do Simulador): a tela mandou algo
+    errado."""
+    if isinstance(v, dict) and any(isinstance(x, bool) for x in v.values()):
+        raise ValueError("proprio: só números (true/false não valem)")
+    return v
+
+
+class SimuladorCalcularIn(BaseModel):
+    valor_unitario_usd: Decimal = Field(gt=0, max_digits=14, decimal_places=4)
+    quantidade: int = Field(gt=0, le=10_000_000)
+    # Os itens que o produto mudou só para ele (as chaves dos campos e "cambio").
+    proprio: dict[str, Decimal | float | int | None] | None = None
+
+    _proprio_sem_booleano = field_validator("proprio", mode="before")(_sem_booleano)
+
+
+class SimuladorLinhaOut(BaseModel):
+    label: str
+    usd: float
+    brl: float
+    aliquota: float | None = None
+    destaque: bool = False
+
+
+class SimuladorCalculoOut(BaseModel):
+    cambio: float
+    data_cambio: date | None = None
+    # True = o câmbio é o que o produto mudou só para ele (não o do dia).
+    cambio_proprio: bool = False
+    linhas: list[SimuladorLinhaOut]
+    total_processo_usd: float
+    total_processo_brl: float
+    valor_unidade_usd: float
+    valor_unidade_brl: float
+    fator: float
+
+
+# ── M-988 (Prévia 157, Parte B): a Cotação em lista ─────────────────
+
+
+class CotacaoItemOut(BaseModel):
+    id: UUID
+    categoria: str
+    produto: str
+    descricao: str | None = None
+    moq: int | None = None
+    valor_usd: float | None = None
+    # O preço base digitado (o fator não mexe nele).
+    valor_brl: float | None = None
+    fator: float | None = None
+    fornecedor_id: UUID | None = None
+    fornecedor_nome: str | None = None
+    # Só os itens do Simulador que este produto mudou ({} = tudo do Simulador).
+    simulador_proprio: dict[str, float] = Field(default_factory=dict)
+    # Quantos arquivos (fotos e PDFs) a linha tem: o número da coluna Fotos.
+    arquivos: int = 0
+    criado_por_nome: str | None = None
+    criado_em: datetime
+    atualizado_em: datetime
+
+
+class _CotacaoItemCampos(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    descricao: str | None = Field(default=None, max_length=5000)
+    moq: int | None = Field(default=None, ge=0, le=2_000_000_000)
+    valor_usd: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    valor_brl: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    fornecedor_id: UUID | None = None
+
+
+class CotacaoItemCreate(_CotacaoItemCampos):
+    categoria: Literal["mala", "eletro", "celular"]
+    produto: str = Field(default="", max_length=300)
+
+
+class CotacaoItemPatch(_CotacaoItemCampos):
+    produto: str | None = Field(default=None, max_length=300)
+
+
+class CotacaoUsarFatorIn(BaseModel):
+    quantidade: int = Field(gt=0, le=10_000_000)
+    # Sem ele, o Valor USD da linha.
+    valor_usd: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    proprio: dict[str, Decimal | float | int | None] | None = None
+
+    _proprio_sem_booleano = field_validator("proprio", mode="before")(_sem_booleano)
+
+
+class CotacaoPdfOut(BaseModel):
+    ok: bool
+    nome: str | None = None
+    aviso: str | None = None
+
+
+class CotacaoUsarFatorOut(BaseModel):
+    item: CotacaoItemOut
+    calculo: SimuladorCalculoOut
+    # O PDF da simulação nas Fotos (Parte C, M-989); None = não gerado.
+    pdf: CotacaoPdfOut | None = None
+
+
+# ── M-989 (Prévia 157, Parte C): as Fotos da Cotação, no MEGA ──
+
+
+class CotacaoArquivoOut(BaseModel):
+    id: UUID
+    nome: str
+    tipo: Literal["foto", "pdf"]
+    tamanho: int | None = None
+    enviado_por_nome: str | None = None
+    enviado_em: datetime
+
+
+class CotacaoArquivosOut(BaseModel):
+    # Onde estão (ou vão ficar, no 1º envio) os arquivos da linha no MEGA.
+    pasta: str
+    arquivos: list[CotacaoArquivoOut]
+    pode_editar: bool
+
+
+class CotacaoArquivoTiradoOut(BaseModel):
+    ok: bool
+    # False = saiu da lista, mas o MEGA não levou o arquivo para a lixeira (ver `aviso`).
+    mega: bool
+    aviso: str | None = None

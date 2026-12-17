@@ -178,7 +178,10 @@ from app.models.gerente_agente import GerenteAgente
 from app.models.imagem_publica import ImagemPublica
 from app.models.imobilizado import IMOBILIZADO_STATUS, Imobilizado, ImobilizadoHistorico
 from app.models.importacao import (
+    ComprasSimulador,
+    CotacaoArquivo,
     CotacaoFabricante,
+    CotacaoItem,
     CotacaoProduto,
     CotacaoValor,
     ImportConfig,
@@ -521,7 +524,10 @@ __all__ = [
     "ConferenciaShopeeConta",
     "ConferenciaShopeeExecucao",
     "ConferenciaShopeeSaldo",
+    "ComprasSimulador",
+    "CotacaoArquivo",
     "CotacaoFabricante",
+    "CotacaoItem",
     "CotacaoProduto",
     "CotacaoValor",
     "Department",

@@ -2,11 +2,12 @@
 // M-411 (03/12/2026) — Importação: Resumo, Cotação e Frete com a barra e a tabela no lugar e no padrão da
 // Tabela de Preços. O estilo, e a página montada DE VERDADE no jsdom (API falsa, fuso de Brasília):
 //  - datas em dd/mm/aaaa (o 1º dia do mês e do ano também); a gravada é a de hoje (aaaa-mm-dd);
-//  - os 5 parâmetros da Cotação do Celular: gravam ao sair do campo, no departamento em que foram digitados;
-//    a resposta de um não apaga o que se digita no outro nem na tabela; a releitura de 60 s pula;
 //  - Frete: "oculta pagos", Transportadora, 16,0%, Pendente;
-//  - Cotação de Eletro e Mala editando;
 //  - só quem vê: a barra fica no lugar, sem os botões.
+// M-990 (16/12/2026): a Cotação (os 5 parâmetros do Celular e a matriz de Eletro e Mala) virou a lista de
+// components/ImportacaoCotacao.vue, igual nos três (tests/importacao-cotacao-m990.cjs). Aqui fica o que a
+// página faz: monta a lista do departamento com o `api` dela e as permissões, não lê a matriz de antes e
+// ainda lê os parâmetros do Celular (o custo do lote antigo, custoBRL); o Simulador, a última sub-aba.
 process.env.TZ = 'America/Sao_Paulo'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -67,12 +68,12 @@ const CODIGO = transpile(script.content).replace(/import\.meta\.client/g, 'true'
   assert.match(estilo, alturas)
   assert.doesNotMatch(estilo.replace(alturas, ''), /\.moldura-(aba|frete)[^{]*\{[^}]*max-height/)
   assert.match(estilo, /\.moldura-aba > table > :is\(tbody, tfoot\) > tr\[data-v-x\] \{ height: 34px; \}/)
-  assert.match(estilo, /\.moldura-aba > \.grid-table > \* > tr\[data-v-x\] > :first-child:not\(:only-child\), \.cot-table th\.cot-prod-head\[data-v-x\] \{ padding-left: 8px; \}/)
-  // Cabeçalho de 6 linhas (Eletro e Mala) parado: sem o traço entre elas, que não acompanhava a rolagem.
-  assert.match(estilo, /\.cot-table > thead > tr\[data-v-x\]:not\(:last-child\) > :not\(\[rowspan\]\) \{ border-bottom: 0; \}/)
+  assert.match(estilo, /\.moldura-aba > \.grid-table > \* > tr\[data-v-x\] > :first-child:not\(:only-child\) \{ padding-left: 8px; \}/)
+  // M-990: a matriz de Eletro e Mala (cabeçalho de 6 linhas) saiu, com as regras dela.
+  assert.doesNotMatch(estilo, /\.cot-table|\.cot-prod-head|\.cot-input/)
   const T = descriptor.template.content.replace(/<!--[\s\S]*?-->/g, '')
-  assert.equal((T.match(/<div class="moldura-aba (moldura-frete )?border-\[0\.75px\] rounded overflow-auto">\s*<table class="tabela-padrao (grid|cot)-table [^"]*">\s*<thead class="thead-sticky">/g) || []).length, 4, 'as 4 tabelas, uma moldura só, cabeçalho parado')
-  assert.doesNotMatch(T, /Parâmetros da fórmula[^"]*</, 'a frase é a dica da barra')
+  assert.equal((T.match(/<div class="moldura-aba (moldura-frete )?border-\[0\.75px\] rounded overflow-auto">\s*<table class="tabela-padrao grid-table [^"]*">\s*<thead class="thead-sticky">/g) || []).length, 2, 'Resumo e Frete, uma moldura só, cabeçalho parado (M-990: as 2 da Cotação saíram)')
+  assert.doesNotMatch(T, /Parâmetros da fórmula|cot-table|Tipo frete|Previsto \(R\$\)/, 'nada da Cotação de antes')
 }
 
 // ═══════════════════════════════════════════ o servidor de mentira
@@ -99,11 +100,6 @@ async function abrir({ cat = 'celular', auth = { isAdmin: true, user: { role: 'a
         .map(([data, lote_nome, saldo, obs], i) => ({ id: `r${i}`, data, lote_id: null, lote_nome, saldo, obs })),
       total: '392959.34',
     },
-    cotacao: {
-      fabricantes: [{ id: 'f1', nome: 'Huasheng', obs1: null, obs2: null, obs3: null, obs4: null, ordem: 1 }],
-      produtos: [{ id: 'p1', nome: 'Airfryer', ordem: 1 }, { id: 'p2', nome: 'Panela', ordem: 2 }],
-      valores: [{ id: 'v1', fabricante_id: 'f1', produto_id: 'p1', capacidade: '12L', valor_real: '210.00', valor_usd: '35.50' }],
-    },
     frete: [frete('a'), frete('b', { transportadora: 'fedex', fechamento: '2026-12-01', saldo: '72.00' }), frete('c', { pago: true }),
       frete('d', { kind: 'ajuste', lote_nome: null, abertura: '2027-01-01', frete_pct: null, saldo: '-12.50', modelo_bling: null, obs: 'desconto' })],
   }
@@ -115,11 +111,6 @@ async function abrir({ cat = 'celular', auth = { isAdmin: true, user: { role: 'a
     const q = Object.fromEntries(new URLSearchParams(qs))
     if (metodo !== 'GET') {
       gravacoes.push(`${metodo} ${url} ${JSON.stringify(opts.body)}`)
-      if (rota === '/api/importacao/cotacao/params') {
-        const p = servidor.params[q.categoria] ??= { ...servidor.params.celular, categoria: q.categoria }
-        for (const [k, v] of Object.entries(opts.body)) p[k] = Number(v).toFixed(k === 'adicional' ? 2 : 4)
-        return copia(p)
-      }
       return {}
     }
     lidas.push(url)
@@ -127,7 +118,7 @@ async function abrir({ cat = 'celular', auth = { isAdmin: true, user: { role: 'a
     if (rota === '/api/importacao/products') return copia(q.categoria === 'celular' ? servidor.produtos : [])
     if (rota === '/api/importacao/lotes') return []
     if (rota === '/api/importacao/resumo') return copia(servidor.resumo)
-    if (rota === '/api/importacao/cotacao') return copia(servidor.cotacao)
+    // M-990: a matriz de antes (GET /api/importacao/cotacao) não é mais lida: cai no "rota inesperada".
     if (rota === '/api/importacao/categoria-counts') return { celular: 68, eletro: 19, mala: 371 }
     if (rota === '/api/importacao/lotes/resumo') return { items: [], totais: { lotes: 15 } }
     if (rota === '/api/importacao/cotacao/params') return copia(servidor.params[q.categoria])
@@ -159,12 +150,22 @@ async function abrir({ cat = 'celular', auth = { isAdmin: true, user: { role: 'a
   document.body.appendChild(raiz)
   const app = Vue.createApp({ render: () => Vue.h(Vue.Suspense, null, { default: () => Vue.h(Pagina) }) })
   for (const n of ['PageHeader', 'CertificacoesPainel', 'ImportacaoCaixas', 'ImportacaoLotePainel', 'ImportacaoLotes', 'GerenteArea']) app.component(n, { render: () => null }) // M-803: + GerenteArea
+  // M-990: os dublês da Cotação e do Simulador guardam o que a página manda.
+  const montou = []
+  app.component('ImportacaoCotacao', {
+    props: ['categoria', 'podeEditar', 'podeExcluir', 'admin', 'api'],
+    setup(p) { montou.push({ aba: 'cotacao', ...p }); return () => Vue.h('div', { 'data-cotacao': p.categoria }) },
+  })
+  app.component('ImportacaoSimulador', {
+    props: ['api'],
+    setup(p) { montou.push({ aba: 'simulador', ...p }); return () => Vue.h('div', { 'data-simulador': '' }) },
+  })
   const avisos = []
   app.config.warnHandler = (m) => avisos.push(m)
   app.mount(raiz)
   montadas.push(app)
   await tick()
-  return { estado, servidor, gravacoes, lidas, avisos }
+  return { estado, servidor, gravacoes, lidas, avisos, montou }
 }
 
 // ─── o que está na tela ───────────────────────────────────────────────────────
@@ -203,74 +204,30 @@ const escolher = async (el, v) => { el.value = v; el.dispatchEvent(new window.Ev
     assert.deepEqual(avisos, [])
   }
 
-  // ── Cotação do Celular: os 5 parâmetros na barra ──
-  {
-    const { estado, servidor, gravacoes, avisos } = await abrir()
+  // ── Cotação (M-990): a lista do departamento, com o `api` da página e as permissões ──
+  for (const cat of ['celular', 'eletro', 'mala']) {
+    const { estado, lidas, gravacoes, avisos, montou } = await abrir({ cat })
+    // A página não lê a matriz de antes; no Celular, ainda os parâmetros (o custo do lote antigo).
+    assert.ok(!lidas.some((u) => u.startsWith('/api/importacao/cotacao?')), `${cat}: sem a matriz de antes`)
+    assert.equal(lidas.some((u) => u === `/api/importacao/cotacao/params?categoria=${cat}`), cat === 'celular', `${cat}: os parâmetros só no Celular`)
     await aba(1, 'Cotação')
-    assert.equal(barra().title, 'Parâmetros da fórmula (salvam ao sair do campo)')
-    assert.deepEqual([...barra().children].map((l) => `${texto(l)}: ${l.querySelector('input').value}`),
-      ['Taxa USD→BRL: 5.7000', 'Adicional (R$): 12.00', 'Frete regular (0–1): 0.1600', 'Frete swap (0–1): 0.0600', 'Frete acessórios (0–1): 0.2000'])
-    const [taxa, adicional] = barra().querySelectorAll('input')
-    assert.ok(taxa.classList.contains('w-[72px]') && taxa.classList.contains('h-7'))
-    assert.deepEqual(cabecalho(), ['Produto', 'SKU', 'Valor (R$)', 'USD', 'Tipo frete', 'Previsto (R$)'])
-    const campo = (l, c) => $$('tbody tr')[l].querySelectorAll('input')[c]
-    assert.deepEqual([campo(0, 0).value, campo(0, 1).value, texto($$('tbody tr')[0].lastElementChild)], ['540.00', '91.00', 'R$ 613,69'])
-    assert.deepEqual([campo(1, 0).value, campo(1, 1).value, texto($$('tbody tr')[1].lastElementChild)], ['', '', '—'], 'campo vazio em branco; o que não se edita, "—"')
-
-    // Só grava ao sair do campo; o que se digita no seguinte fica (antes, a resposta o apagava), e o foco.
-    digitar(taxa, '5.8')
-    assert.equal(await estado.releituraAutomatica(), 'campo')
-    await espera(700)
-    assert.deepEqual(gravacoes, [], 'digitando, ainda não grava')
-    await sair(taxa, adicional)
-    digitar(adicional, '13')
-    await espera(700)
-    await tick()
-    assert.deepEqual(gravacoes, ['PATCH /api/importacao/cotacao/params?categoria=celular {"taxa_cambio":5.8}'])
-    assert.deepEqual([taxa.value, adicional.value, document.activeElement === adicional], ['5.8000', '13', true], 'a resposta não apaga o que se digita no campo seguinte')
-    // Do parâmetro para uma célula da tabela, e daí para fora.
-    await sair(adicional, campo(0, 1))
-    digitar(campo(0, 1), '92')
-    await espera(700)
-    await tick()
-    assert.deepEqual([adicional.value, campo(0, 1).value], ['13.00', '92'])
-    await sair(campo(0, 1))
-    assert.equal(await estado.releituraAutomatica(), 'gravando', 'com gravação pendente, a releitura pula')
-    await espera(700)
-    assert.deepEqual(gravacoes.slice(1), ['PATCH /api/importacao/cotacao/params?categoria=celular {"adicional":13}', 'PATCH /api/importacao/cotacao/produto/dg054 {"valor_usd":92}'])
-    assert.equal(texto($$('tbody tr')[0].lastElementChild), 'R$ 631,98', '92 × 1,16 × 5,8 + 13')
-    // Dois parâmetros seguidos: a resposta do 1º não volta o 2º, que ainda vai gravar.
-    digitar(taxa, '5.7')
-    await sair(taxa, adicional)
-    await espera(300)
-    digitar(adicional, '14')
-    await sair(adicional)
-    await espera(400)
-    await tick()
-    assert.deepEqual([taxa.value, adicional.value], ['5.7000', '14'])
-    await espera(400)
-    await tick()
-    assert.deepEqual([adicional.value, servidor.params.celular.adicional], ['14.00', '14.00'])
-    // A leitura nova entra no campo, também no que está com o cursor sem nada digitado.
-    servidor.params.celular.taxa_cambio = '6.0000'
-    servidor.produtos[0].valor_usd = '92.00'
+    assert.equal($$('[data-cotacao]').length, 1, cat)
+    assert.equal($$('[data-cotacao]')[0].getAttribute('data-cotacao'), cat)
+    assert.equal(barra(), undefined, `${cat}: sem a barra de antes (a lista tem a dela)`)
+    assert.equal($$('table').length, 0, `${cat}: nenhuma tabela da página`)
+    const m = montou.filter((x) => x.aba === 'cotacao').at(-1)
+    assert.deepEqual([m.categoria, m.podeEditar, m.podeExcluir, m.admin, m.api === estado.api], [cat, true, true, true, true], `${cat}: o que a lista recebe`)
+    // Cotação aberta: a releitura da página só lê os contadores (a lista se relê sozinha).
+    const antes = lidas.length
     assert.equal(await estado.releituraAutomatica(), 'relida')
-    await tick()
-    assert.deepEqual([taxa.value, campo(0, 1).value], ['6.0000', '92.00'])
-    taxa.focus()
-    estado.cotacaoParams = { ...estado.cotacaoParams, taxa_cambio: '6.1000' }
-    await tick()
-    assert.equal(taxa.value, '6.1000')
-
-    // Sair do campo e trocar de departamento antes de gravar: grava no Celular.
-    gravacoes.length = 0
-    digitar(taxa, '5.9')
-    await sair(taxa)
-    await aba(0, 'Eletro')
-    await espera(700)
-    assert.deepEqual(gravacoes, ['PATCH /api/importacao/cotacao/params?categoria=celular {"taxa_cambio":5.9}'])
-    await aba(0, 'Celular')
-    assert.equal(barra().querySelector('input').value, '5.9000')
+    assert.deepEqual(lidas.slice(antes).sort(), ['/api/importacao/categoria-counts', '/api/importacao/lotes/resumo'], cat)
+    // A sub-aba Simulador, a última: o MESMO Simulador nos três.
+    assert.equal(texto([...$$('.abas-padrao')[1].children].at(-1)), 'Simulador', `${cat}: o Simulador, a última`)
+    await aba(1, 'Simulador')
+    assert.equal($$('[data-simulador]').length, 1)
+    assert.equal($$('[data-cotacao]').length, 0)
+    assert.equal(montou.filter((x) => x.aba === 'simulador').at(-1).api, estado.api)
+    assert.deepEqual(gravacoes, [], `${cat}: nada gravado`)
     assert.deepEqual(avisos, [])
   }
 
@@ -303,42 +260,18 @@ const escolher = async (el, v) => { el.value = v; el.dispatchEvent(new window.Ev
     assert.deepEqual(avisos, [])
   }
 
-  // ── Cotação de Eletro e Mala: a barra e a edição de hoje ──
-  for (const cat of ['eletro', 'mala']) {
-    const { gravacoes, avisos } = await abrir({ cat })
-    await aba(1, 'Cotação')
-    assert.equal(texto(barra()), 'Incluir Produto Criar Fabricante 2 produto(s) · 1 fabricante(s)', cat)
-    const campo = (l, c) => $$('tbody tr')[l].querySelectorAll('input')[c]
-    assert.deepEqual([0, 1, 2, 3].map((c) => campo(0, c).value), ['Airfryer', '12L', '210.00', '35.50'])
-    const [capacidade, real] = [campo(1, 1), campo(1, 2)]
-    digitar(capacidade, '6L')
-    await tick()
-    await sair(capacidade, real)
-    digitar(real, '99.9')
-    await espera(600)
-    await tick()
-    assert.deepEqual([capacidade.value, real.value, document.activeElement === real], ['6L', '99.9', true])
-    digitar($$('thead input')[0], 'Huasheng 2')
-    digitar(campo(1, 0), 'Panela 5L')
-    await espera(700)
-    assert.deepEqual(gravacoes, [
-      'PUT /api/importacao/cotacao/valores {"fabricante_id":"f1","produto_id":"p2","capacidade":"6L","valor_real":99.9,"valor_usd":null}',
-      'PATCH /api/importacao/cotacao/fabricantes/f1 {"nome":"Huasheng 2"}',
-      'PATCH /api/importacao/cotacao/produtos/p2 {"nome":"Panela 5L"}',
-    ], cat)
-    assert.deepEqual(avisos, [])
-  }
-
   // ── Só quem vê: sem botões, a barra continua com 28px; os campos não editam ──
   {
-    await abrir({ auth: { isAdmin: false, user: { permissions: { importacao: { view: true } } } } })
+    const { montou } = await abrir({ auth: { isAdmin: false, user: { permissions: { importacao: { view: true } } } } })
     await aba(1, 'Resumo')
     assert.equal(texto(barra()), '3 lançamento(s)')
     assert.ok(barra().classList.contains('min-h-[28px]'))
+    // M-990: a lista recebe "só vê" (sem incluir, digitar, a lixeira e o Incluir fornecedor).
     await aba(1, 'Cotação')
-    assert.ok([...barra().querySelectorAll('input')].every((i) => i.disabled))
+    const m = montou.filter((x) => x.aba === 'cotacao').at(-1)
+    assert.deepEqual([m.podeEditar, m.podeExcluir, m.admin], [false, false, false])
   }
-  console.log('importacao-m411: Resumo, Cotação e Frete: barra, tabela, datas, parâmetros, filtros e edição ok')
+  console.log('importacao-m411: Resumo, Cotação (a lista, M-990), Simulador e Frete: barra, tabela, datas, filtros e edição ok')
   process.exit(0)
 })().catch((e) => {
   console.error(e)

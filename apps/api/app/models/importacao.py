@@ -146,6 +146,51 @@ class ImportCotacaoParams(Base, TimestampMixin):
     )
 
 
+class ComprasSimulador(Base, TimestampMixin):
+    """M-987 (Prévia 157, Parte A; 16/12/2026): o Simulador de importação de Compras, UMA linha
+    só (id = 1), o MESMO para Celular, Eletro e Mala (decisão do dono). Os valores de fábrica
+    (migration 0680) são os da planilha de cotação 67why AF2 do dono.
+
+    Alíquotas em FRAÇÃO (0,18 = 18%). Frete nacional em R$ e inspeção em US$: para a conta
+    (services/simulacao_pdf.calcular) o frete vira US$ (÷ câmbio) e a inspeção vira R$ (× câmbio).
+
+    O câmbio do dia é o PTAX de venda do Banco Central (services/compras_simulador), buscado
+    sozinho e NUNCA misturado com o de Compras (a Taxa de cada lote e import_cotacao_params).
+    `cambio_buscado_em` = a última tentativa de busca (deu certo ou não), para não repetir a cada
+    leitura no fim de semana, quando o PTAX do dia não existe."""
+
+    __tablename__ = "compras_simulador"
+    __table_args__ = (CheckConstraint("id = 1", name="uma_linha"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    frete_seguro_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    frete_nacional_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    inspecao_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    aliquota_ii: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_ipi: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_pis: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_cofins: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_afrmm: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    armazenagem_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    corretagem_cambio_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    despachante_honorarios_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    despachante_sda_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    taxa_bl_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    taxa_siscomex_brl: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    aliquota_icms: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_impostos_fed: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_taxas_gerais: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    aliquota_intermediacao: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    cambio_dia: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    data_cambio: Mapped[date | None] = mapped_column(Date, nullable=True)
+    cambio_buscado_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    atualizado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class ImportLote(Base, TimestampMixin):
     __tablename__ = "import_lotes"
     __table_args__ = (
@@ -392,6 +437,94 @@ class CotacaoValor(Base, TimestampMixin):
     capacidade: Mapped[str | None] = mapped_column(String(50), nullable=True)
     valor_real: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     valor_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+
+
+class CotacaoItem(Base, TimestampMixin):
+    """M-988 (Prévia 157, Parte B; 16/12/2026): a Cotação de Compras em LISTA, igual nos três
+    departamentos. Cada linha = um produto de um fornecedor (a matriz cotacao_produtos ×
+    cotacao_fabricantes × cotacao_valores do Eletro e da Mala foi copiada pela migration 0681 e
+    fica guardada; o Celular começa vazio).
+
+    - `valor_brl` = o PREÇO BASE digitado (o dono: "R$240 é o preço base da Air Fryer para entrar
+      no sistema"): nunca calculado, o fator não mexe nele.
+    - `fator` = custo que chega ÷ US$ de origem, gravado no "Usar fator" (vazio até lá).
+    - `simulador_proprio` = só os itens do Simulador (M-987) que este produto mudou para ele
+      (câmbio, frete, inspeção…); vazio = tudo do Simulador.
+    - `fornecedor_id` → Cadastros › Financeiro › Fornecedor (SET NULL: o cadastro que sai deixa a
+      linha sem fornecedor, não some com ela).
+    - Excluir = `excluido_em` (sai da lista; nada é apagado de vez)."""
+
+    __tablename__ = "cotacao_itens"
+    __table_args__ = (
+        CheckConstraint(
+            "categoria IN ('celular', 'eletro', 'mala')", name="categoria_valida"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    categoria: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    produto: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    moq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    valor_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    valor_brl: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    fator: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    fornecedor_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_agentes.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    simulador_proprio: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    ordem: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    criado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    excluido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    excluido_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # M-989: a pasta da linha no MEGA (<raiz do departamento>/Cotação/<produto>), gravada no
+    # primeiro envio; os envios seguintes vão para ela mesmo que o nome do produto mude.
+    pasta_mega: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class CotacaoArquivo(Base):
+    """M-989 (Prévia 157, Parte C; 16/12/2026): as Fotos de uma linha da Cotação, guardadas no
+    MEGA (na pasta da linha). `tipo` = "foto" ou "pdf" (o PDF da simulação, que o "Usar fator"
+    gera, e PDF anexado). `caminho` = o arquivo no MEGA (a pasta + o nome), único: o nome que
+    repete na pasta ganha " (2)". O ✕ apaga a linha daqui e manda o arquivo para a lixeira do
+    MEGA."""
+
+    __tablename__ = "cotacao_arquivos"
+    __table_args__ = (
+        CheckConstraint("tipo IN ('foto', 'pdf')", name="tipo_valido"),
+        UniqueConstraint("caminho", name="uq_cotacao_arquivos_caminho"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    item_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("cotacao_itens.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    nome: Mapped[str] = mapped_column(Text, nullable=False)
+    tipo: Mapped[str] = mapped_column(String(10), nullable=False)
+    caminho: Mapped[str] = mapped_column(Text, nullable=False)
+    tamanho: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    enviado_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    enviado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
 
 
 # ── Kit (aba Kit — matriz produto × variação) ────────────────────────
