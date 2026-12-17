@@ -38,13 +38,14 @@ TEMU_ERON, ERON2 = "206288707", "206356887"
 SEM_CONTA = "205018889"  # "Shopee KFA.", que não está no Cadastros
 
 
-def conta(cid, platform, name, *, code=None, integration=None, archived=False):
+def conta(cid, platform, name, *, code=None, integration=None, archived=False, vinculo=None):
     return {
         "id": cid,
         "platform": platform,
         "name": name,
         "integration_id": integration,
         "bling_store_id": code,
+        "codigo_vinculo": vinculo,  # M-1005: o número próprio da conta (só o pedido do ERP lê)
         "archived": archived,
     }
 
@@ -116,6 +117,7 @@ def test_a_copia_traz_o_codigo_da_loja_de_todas_as_contas():
     sql = (Path(erp_reference.__file__).parent / "reference.sql").read_text("utf-8")
     bloco = sql.split("'contas_cadastro',", 1)[1].split("'priorities',", 1)[0]
     assert "i.bling_store_id::text" in bloco
+    assert "i.codigo_vinculo::text" in bloco, "M-1005: o número próprio de cada conta"
     assert "FROM davinci.store_info i ORDER BY i.id" in bloco, "todas: com e sem equipe, arquivadas"
 
 

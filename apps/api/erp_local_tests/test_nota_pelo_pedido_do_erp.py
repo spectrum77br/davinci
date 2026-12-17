@@ -290,6 +290,126 @@ def test_o_pedido_leva_o_codigo_da_loja_mesmo_sem_ele_no_registro_da_conta(ml_ac
         assert store_code(db, "ml", "duas") == 0  # dois códigos para a mesma integração: nenhum
 
 
+def contas_do_cadastro(erp, *contas):
+    """A cópia do Cadastros › Contas lida pelo ERP (reference.py, "contas_cadastro")."""
+    with erp.connection() as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS reference_rows (kind TEXT, id TEXT, data TEXT NOT NULL, "
+            "search TEXT NOT NULL, PRIMARY KEY(kind,id))"
+        )
+        db.execute("DELETE FROM reference_rows WHERE kind='contas_cadastro'")
+        for n, conta in enumerate(contas):
+            row = {
+                "id": f"c{n}",
+                "platform": "ml",
+                "name": "",
+                "integration_id": None,
+                "bling_store_id": None,
+                "archived": False,
+                **conta,
+            }
+            db.execute(
+                "INSERT INTO reference_rows VALUES ('contas_cadastro',?,?,'')",
+                (row["id"], json.dumps(row)),
+            )
+
+
+def test_m1005_a_conta_sem_codigo_e_achada_pelo_cadastro_e_pelo_numero_proprio(ml_account):
+    """M-1005 (17/12/2026): depois dos 5 casos de antes, a chave numérica da conta adotada do
+    UpSeller; a conta do Cadastros › Contas pela integração e, sem ela, pela plataforma + nome; e só
+    no fim o número próprio (codigo_vinculo) da conta achada. O código de verdade sempre ganha;
+    dois valores diferentes = 0. Nada é gravado (bling_store_id fica como está)."""
+    from app.erp_local.bling_compat import store_code
+
+    erp = ml_account
+    vinculo, outro = "800000000000007", "800000000000008"
+    # Conta UpSeller com chave numérica (Shein KFA): a chave é o código.
+    politica(erp, "shein", "204808793", adopted_from_upseller=True, name="Shein KFA")
+    # UpSeller com chave que não é número: segue para as outras fontes.
+    politica(erp, "temu", "temu-loja", adopted_from_upseller=True, name="Temu Barbosa")
+    politica(erp, "ml", "integ-1", adopted_from_davinci=True, name="atlas")
+    politica(erp, "ml", "integ-2", adopted_from_davinci=True, name="ML Fiore")
+    politica(erp, "ml", "integ-3", adopted_from_davinci=True, name="duas")
+    politica(erp, "ml", "integ-4", adopted_from_davinci=True, name="vr")
+    lista_de_lojas_do_davinci(erp, ("integ-sem", None))
+    with erp.connection() as db:
+        assert store_code(db, "shein", "204808793") == 204808793
+        assert store_code(db, "temu", "temu-loja") == 0  # sem cópia do cadastro: como antes
+        assert store_code(db, "ml", "integ-1") == 0
+    contas_do_cadastro(
+        erp,
+        # Pela integração, com o código da loja.
+        {
+            "integration_id": "integ-1",
+            "name": "atlas",
+            "bling_store_id": "206365164",
+            "codigo_vinculo": vinculo,
+        },
+        # Pelo nome ("ML Fiore" = a Conta "fiore" do ml), sem código: o número próprio.
+        {"name": "fiore", "codigo_vinculo": outro},
+        # Dois números para o mesmo nome: nenhum.
+        {"name": "duas", "codigo_vinculo": "800000000000010"},
+        {"name": "duas", "codigo_vinculo": "800000000000011"},
+        # A arquivada só vale sem a ativa.
+        {"name": "vr", "codigo_vinculo": "800000000000012"},
+        {"name": "vr", "codigo_vinculo": "800000000000013", "archived": True},
+        # Temu pelo nome (a chave da UpSeller não é número), com código de verdade.
+        {
+            "platform": "temu",
+            "name": "barbosa",
+            "bling_store_id": "205925390",
+            "codigo_vinculo": "800000000000014",
+        },
+    )
+    with erp.connection() as db:
+        # Conta achada pela cópia (integração): o código de verdade ganha do número próprio.
+        assert store_code(db, "ml", "integ-1") == 206365164
+        # Conta achada pelo nome, sem código: o número próprio.
+        assert store_code(db, "ml", "integ-2") == int(outro)
+        assert store_code(db, "temu", "temu-loja") == 205925390
+        assert store_code(db, "ml", "integ-3") == 0
+        assert store_code(db, "ml", "integ-4") == 800000000000012
+        # Os 5 de antes seguem.
+        assert store_code(db, "shein", "204808793") == 204808793
+        assert store_code(db, "bling", "manual") == 0
+        assert store_code(db, "ml", "sem-politica") == 0
+    # Conta ligada pela integração sem código e, com o mesmo nome, outra com código: o de verdade.
+    politica(erp, "ml", "integ-5", adopted_from_davinci=True, name="eron")
+    contas_do_cadastro(
+        erp,
+        {"integration_id": "integ-5", "name": "eron", "codigo_vinculo": vinculo},
+        {"name": "eron", "bling_store_id": "206288707", "codigo_vinculo": outro, "archived": True},
+    )
+    with erp.connection() as db:
+        assert store_code(db, "ml", "integ-5") == 206288707
+    # Só a ligada, sem código: o número dela. Dois códigos na mesma integração: nenhum.
+    contas_do_cadastro(erp, {"integration_id": "integ-5", "codigo_vinculo": vinculo})
+    with erp.connection() as db:
+        assert store_code(db, "ml", "integ-5") == int(vinculo)
+    contas_do_cadastro(
+        erp,
+        {"integration_id": "integ-5", "bling_store_id": "1", "codigo_vinculo": vinculo},
+        {"integration_id": "integ-5", "bling_store_id": "2", "codigo_vinculo": outro},
+    )
+    with erp.connection() as db:
+        assert store_code(db, "ml", "integ-5") == 0
+    # A lista de lojas do DaVinci (o código de verdade) vem antes da cópia do cadastro.
+    lista_de_lojas_do_davinci(erp, ("integ-5", "205857216"))
+    with erp.connection() as db:
+        assert store_code(db, "ml", "integ-5") == 205857216
+    # A cópia de antes da M-1005 (sem codigo_vinculo): 0, como antes.
+    contas_do_cadastro(erp, {"integration_id": "integ-6"})
+    politica(erp, "ml", "integ-6", adopted_from_davinci=True, name="nova")
+    with erp.connection() as db:
+        assert store_code(db, "ml", "integ-6") == 0
+        assert (
+            db.execute(
+                "SELECT count(*) FROM store_policies WHERE data LIKE '%8000000000000%'"
+            ).fetchone()[0]
+            == 0
+        ), "nada gravado"
+
+
 def test_a_copia_do_dia_da_troca_guarda_o_pedido_na_conta_da_loja(ml_account, client):
     """A conta sem o código no registro também é achada pelo código que o pedido do Bling traz; a
     loja lida duas vezes (pela conta e pela cópia do Bling) fica com a conta."""
