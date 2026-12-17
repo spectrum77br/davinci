@@ -292,8 +292,9 @@ function movQuadroAbrir(tipo,sku){
  movQuadro={tipo,sku,de:movLido.de,ate:movLido.ate,linhas:null,erro:''};
  movQuadroLer();movRender();
 }
+// M-1018: e a plataforma e o número do pedido nela (canal, numero_loja: M-1017), só nas saídas de venda achadas.
 function movLancamento(l){
- return {data_hora:movTexto(l?.data_hora),quem:movTexto(l?.quem),quantidade:Math.abs(movNum(l?.quantidade)),observacao:movTexto(l?.observacao),pedido:movTexto(l?.pedido)};
+ return {data_hora:movTexto(l?.data_hora),quem:movTexto(l?.quem),quantidade:Math.abs(movNum(l?.quantidade)),observacao:movTexto(l?.observacao),pedido:movTexto(l?.pedido),canal:movTexto(l?.canal),numero_loja:movTexto(l?.numero_loja)};
 }
 async function movQuadroLer(){
  const q=movQuadro;if(!q)return;
@@ -329,9 +330,14 @@ function movEntradaLinha(l){
 // Saídas: o pedido com o "V" e o link do painel de hoje; sem pedido, "—" e o nome; sem nome também,
 // "Ajuste automático" no Pedido.
 // M-258: quem só tem a Movimentação vê o número, mas ele não abre a venda.
-const movPedidoTexto=n=>`<span class="order-link mov-pedido-texto" aria-label="Pedido de venda ${esc(n)}"><span class="v-badge" aria-hidden="true">V</span>${esc(n)}</span>`;
+// M-1018 (Prévia 178): com o número na plataforma, o símbolo dela + o número (pedidoMarca, product-stock.js), no texto e no
+// link; sem ele, o "V" + nº do Bling de hoje. O clique continua pelo nº do Bling.
+function movPedidoTexto(l){
+ const marca=pedidoMarca(l),numero=marca?l.numero_loja:l.pedido;
+ return `<span class="order-link mov-pedido-texto" aria-label="Pedido de venda ${esc(numero)}">${marca||`<span class="v-badge" aria-hidden="true">V</span>${esc(l.pedido)}`}</span>`;
+}
 function movSaidaLinha(l){
- const pedido=l.pedido?(movSo()?movPedidoTexto(l.pedido):orderLink(l.pedido)):l.quem?MOV_TRACO:'Ajuste automático';
+ const pedido=l.pedido?(movSo()?movPedidoTexto(l):orderLink(l.pedido,l)):l.quem?MOV_TRACO:'Ajuste automático';
  return `<tr><td>${esc(movHora(l.data_hora))}</td><td class="mov-pedido">${pedido}</td>${movCelulaTexto(l.quem)}<td class="p2-num">${qty(l.quantidade)}</td></tr>`;
 }
 function movQuadroHtml(){
@@ -531,7 +537,8 @@ function movimentacaoPage(){
  else if(movErro===MOV_SEM_ACESSO)lista=`<p class="lst-erro" role="alert" data-mov-sem-acesso>${esc(movErro)}</p>`;
  else if(movErro)lista=`<p class="lst-erro" role="alert" data-mov-erro>${esc(movErro)} <button type="button" class="lst-link" data-mov-retry>Tentar de novo</button></p>`;
  else lista=movTabela(pagina,cols,filtradas)+movPaginas(filtradas.length);
- const corpo=movQuadro?`<div class="p2-split mov-split"><div class="p2-split-list">${lista}</div>${movQuadroHtml()}</div>`:lista;
+ // M-1018: o quadro das Saídas com até 490px (mov-split-saidas, product-movement.css); o das Entradas, os 400px de sempre.
+ const corpo=movQuadro?`<div class="p2-split mov-split${movQuadro.tipo==='saidas'?' mov-split-saidas':''}"><div class="p2-split-list">${lista}</div>${movQuadroHtml()}</div>`:lista;
  return `<section class="native-list mov-list" data-mov-tela>${movBarra(filtradas)}${corpo}</section>`;
 }
 function movRender(){if(movNaTela()&&(movSo()||typeof state!=='undefined'&&state))render();}

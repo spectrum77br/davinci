@@ -63,6 +63,20 @@
 .mov-quadro-titulo>[data-mov-quadro-total]{flex:none}
 .mov-quadro>tbody>tr.mov-quadro-erro>td{white-space:normal}
 .mov-quadro .lst-erro{margin:0}
+/* M-1018 (Prévia 178, 17/12/2026): SÓ no quadro Saídas, o Pedido é o símbolo da plataforma + o número do pedido nela
+   (PO-029-00323067044470795 inteiro, sem "…"): Data e hora 118px, Pedido 228px, Qtd 50px e Quem lançou com o resto
+   (94px com o quadro de 490px; encolhe com "…" na tela menor). O quadro das Saídas tem até 490px (55% do que sobra
+   depois do vão; os 490px valem a partir de ~907px); abaixo de 900px um embaixo do outro, como sempre. As Entradas
+   e o quadro da aba Produtos ficam com os 400px e as colunas de cima. */
+.mov-side[data-mov-quadro=saidas] .mov-q-data{width:118px}
+.mov-side[data-mov-quadro=saidas] .mov-q-pedido{width:228px}
+.mov-side[data-mov-quadro=saidas] .mov-q-qtd{width:50px}
+.mov-side[data-mov-quadro=saidas] .mov-quadro>tbody>tr>td.mov-pedido{white-space:nowrap}
+.p2-split.mov-split-saidas{grid-template-columns:minmax(0,1fr) min(490px,calc((100% - 16px)*.55))}
+@media(max-width:900px){.p2-split.mov-split-saidas{grid-template-columns:minmax(0,1fr)}}
+/* O símbolo no link do pedido: o .order-link já tem 6px entre o símbolo e o número; o tamanho (18px) é o da coluna
+   Plataforma da Pedidos, alinhado ao texto. */
+.order-link .store-mark,.order-link .pv-plataforma-inicial{margin-right:0}
 
 /* M-386: no celular o contador quebra linha (senão a tela inteira rola para o lado). */
 .mov-list .catalog-bar-count{white-space:normal}

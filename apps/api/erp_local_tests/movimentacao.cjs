@@ -75,7 +75,8 @@ function fake(){
    // f.tags: a resposta de hoje ({data, periodo, tags_envio}, M-379); sem ela, a lista sem as tags de envio.
    r=f.listaStatus===200?reply(200,f.tags?{data:rows,periodo:{de:params.de,ate:params.ate},tags_envio:f.tags}:f.envelope?{produtos:rows}:rows):reply(f.listaStatus,{detail:{code:'erp_fora',message:'Não foi possível ler a movimentação.'}});
   }else if(u.pathname==='/api/estoque/movimentacao/entradas')r=f.quadroStatus===200?reply(200,ENTRADAS[params.sku]||[]):reply(f.quadroStatus,{});
-  else if(u.pathname==='/api/estoque/movimentacao/saidas')r=f.quadroStatus===200?reply(200,SAIDAS[params.sku]||[]):reply(f.quadroStatus,{});
+  // M-1018: f.saidas troca as Saídas de um código (as com canal e numero_loja da M-1017).
+  else if(u.pathname==='/api/estoque/movimentacao/saidas')r=f.quadroStatus===200?reply(200,f.saidas?.[params.sku]||SAIDAS[params.sku]||[]):reply(f.quadroStatus,{});
   // 12/12/2026: f.checkPor(params) → [status, code] de um código só (sem ele, ou null, valem checkStatus e checkCodigo).
   else if(u.pathname==='/api/estoque/check'&&method==='POST'){const [st,cod]=f.checkPor?.(params)||[f.checkStatus,f.checkCodigo];r=st===200?reply(200,{ok:true}):reply(st,{detail:st===403?{code:cod||'forbidden'}:st===401?{code:'unauthenticated'}:'erro'});}
   // 05/12/2026: a aba Produtos só para consultar.
@@ -1958,4 +1959,61 @@ test('M-872: Financeiro depois de Conferido — a data dd/mm (a inteira na dica)
  pagos['a001.sp']=[...pagos['a001.sp'],'2026-12-07'];await veio(['a001.sp']);
  assert.deepEqual([fin('a001').textContent,fin('a001').title],['07/12','Pagamento gerado em 03/12/2026, 05/12/2026 e 07/12/2026']);
  assert.equal(d.querySelector('table.mov-grid'),tabela,'sem redesenhar');
+});
+
+// M-1018 (Prévia 178, 17/12/2026): as Saídas com o símbolo da plataforma + o número do pedido NA PLATAFORMA (canal e
+// numero_loja da M-1017). O clique continua pelo nº do Bling; sem o número, ou sem plataforma, o "V" + nº de hoje.
+const SAIDAS_PLATAFORMA=[
+ {data_hora:'2026-12-02T17:19:00Z',quem:null,quantidade:1,observacao:null,pedido:'314893',canal:'temu',numero_loja:'PO-029-00323067044470795'},
+ {data_hora:'2026-12-02T16:00:00Z',quem:null,quantidade:2,observacao:null,pedido:'314711',canal:'shopee',numero_loja:'2612162AWPSD54'},
+ {data_hora:'2026-12-02T15:30:00Z',quem:null,quantidade:1,observacao:null,pedido:'314700',canal:'loja_nova',numero_loja:'LN-1'},
+ {data_hora:'2026-12-02T15:00:00Z',quem:null,quantidade:1,observacao:null,pedido:'311900',canal:'ml',numero_loja:null},
+ {data_hora:'2026-12-02T14:30:00Z',quem:null,quantidade:1,observacao:null,pedido:'311800',canal:null,numero_loja:'X-1'},
+ {data_hora:'2026-12-02T14:00:00Z',quem:'harry potter',quantidade:2,observacao:'avaria',pedido:null,canal:null,numero_loja:null},
+ {data_hora:'2026-12-02T13:00:00Z',quem:null,quantidade:1,observacao:'Ajuste automático',pedido:null},
+];
+const comPlataforma=f=>{f.saidas={'a001.pi':SAIDAS_PLATAFORMA};};
+// O texto da célula sem a letra do desenho (o <text> do SVG da Temu e da Shopee, a inicial da bolinha).
+const semMarca=el=>{const c=el.cloneNode(true);c.querySelectorAll('.store-mark,.pv-plataforma-inicial').forEach(x=>x.remove());return c.textContent;};
+test('M-1018: Saídas com o símbolo da plataforma + o número nela; o clique pelo nº do Bling; o quadro das Saídas mais largo',async()=>{
+ const e=await setup(),{d,f}=e;comPlataforma(f);await e.entrar();
+ await e.abrir('a001.pi','Saída');
+ assert.deepEqual([...e.quadro().querySelectorAll('td.mov-pedido')].map(semMarca),['PO-029-00323067044470795','2612162AWPSD54','LN-1','V311900','V311800','—','Ajuste automático']);
+ const links=[...e.quadro().querySelectorAll('td.mov-pedido')].map(td=>td.querySelector('[data-open-order]'));
+ // Temu e Shopee: o símbolo do storeMarks (o da coluna Plataforma da Pedidos); plataforma sem símbolo: a bolinha com a inicial.
+ assert.equal(links[0].querySelector('.store-mark svg').getAttribute('aria-label'),'Temu');
+ assert.equal(links[1].querySelector('.store-mark svg').getAttribute('aria-label'),'Shopee');
+ assert.equal(links[2].querySelector('.pv-plataforma-inicial').textContent,'L');
+ for(const b of links.slice(0,3))assert.equal(b.querySelector('.v-badge'),null,'sem o "V"');
+ // O clique continua pelo nº do Bling; a dica e o nome acessível, pelo número na plataforma.
+ assert.deepEqual(links.slice(0,5).map(b=>b.dataset.openOrder),['314893','314711','314700','311900','311800']);
+ assert.equal(links[0].title,'Abrir o pedido PO-029-00323067044470795');assert.equal(links[0].getAttribute('aria-label'),'Pedido de venda PO-029-00323067044470795');
+ // Sem número na plataforma (ou sem plataforma): o "V" + nº do Bling, como hoje.
+ for(const b of links.slice(3,5)){assert.ok(b.querySelector('.v-badge'));assert.equal(b.querySelector('.store-mark,.pv-plataforma-inicial'),null);}
+ assert.equal(links[3].title,'Abrir o pedido 311900');
+ assert.deepEqual(links.slice(5),[null,null],'"—" e "Ajuste automático" como hoje');
+ // O quadro das Saídas com até 490px (classe no p2-split); as Entradas, os 400px de sempre.
+ assert.ok(d.querySelector('.p2-split.mov-split.mov-split-saidas'));
+ // Abrir pelo símbolo: o mesmo pedido de antes (314893), na Pedidos.
+ const antes=f.calls.length;links[0].click();await settle(12);
+ assert.ok(f.calls.slice(antes).some(c=>c.path==='/api/erp-local/store-sales'&&c.params.q==='314893'),JSON.stringify(f.calls.slice(antes).map(c=>[c.path,c.params])));
+});
+test('M-1018: as Entradas e a resposta sem os campos novos ficam como hoje',async()=>{
+ const e=await setup(),{d}=e;await e.entrar();
+ await e.abrir('a001.pi','Entrada');
+ assert.equal(d.querySelector('.mov-split-saidas'),null,'as Entradas não alargam');
+ assert.ok(d.querySelector('.p2-split.mov-split'));
+ await e.abrir('a001.pi','Saída');
+ assert.deepEqual(e.quadroLinhas()[0],['02/12/2026 12:00','V311900','—','1'],'sem canal e numero_loja: o "V" de hoje');
+ assert.ok(d.querySelector('.mov-split-saidas'));
+});
+test('M-1018 com a M-258: quem só tem a Movimentação vê o símbolo + o número, sem clique',async()=>{
+ const e=await setupPortao(EU,{prepara:comPlataforma}),{d}=e;
+ e.cell('a001.pi','Saída').querySelector('button').click();await settle();
+ const textos=[...d.querySelectorAll('[data-mov-quadro] td.mov-pedido')].map(td=>td.querySelector('.mov-pedido-texto'));
+ assert.deepEqual(textos.slice(0,5).map(semMarca),['PO-029-00323067044470795','2612162AWPSD54','LN-1','V311900','V311800']);
+ assert.ok(textos[0].querySelector('.store-mark svg'));assert.equal(textos[0].querySelector('.v-badge'),null);
+ assert.equal(textos[0].getAttribute('aria-label'),'Pedido de venda PO-029-00323067044470795');
+ assert.ok(textos.slice(0,5).every(t=>t.tagName==='SPAN'));
+ assert.equal(d.querySelector('[data-mov-quadro] [data-open-order]'),null,'não abre a venda');
 });

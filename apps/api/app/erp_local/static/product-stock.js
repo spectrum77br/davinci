@@ -170,7 +170,22 @@ function stockLines(items){
  }
  return out.sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
 }
-function orderLink(n){return `<button type="button" class="order-link" data-open-order="${esc(n)}" title="Abrir o pedido ${esc(n)}" aria-label="Pedido de venda ${esc(n)}"><span class="v-badge" aria-hidden="true">V</span>${esc(n)}</button>`;}
+// M-1018 (Prévia 178, 17/12/2026): o símbolo da plataforma (o da coluna Plataforma da Pedidos: pvPlataformaMarca, pedidos2.js;
+// sem símbolo próprio, a bolinha cinza com a inicial) + o número do pedido NA PLATAFORMA (info.numero_loja, o que o servidor
+// manda). Sem o número, sem a Pedidos carregada ou sem plataforma conhecida: '' e quem chama fica com o "V" + nº do Bling.
+function pedidoMarca(info){
+ const numero=String(info?.numero_loja??'').trim();
+ if(!numero||typeof pvPlataformaMarca!=='function')return '';
+ const marca=pvPlataformaMarca({channel:info.canal,plataforma:info.plataforma});
+ return marca?`${marca}${esc(numero)}`:'';
+}
+// O pedido que abre a venda. M-1018: com `info` (canal e numero_loja), o símbolo + o número na plataforma; o clique continua
+// pelo nº do Bling (data-open-order, openSaleByNumber). Sem `info`, ou sem número na plataforma, como sempre: "V" + nº.
+function orderLink(n,info){
+ const marca=pedidoMarca(info);
+ if(marca){const numero=String(info.numero_loja).trim();return `<button type="button" class="order-link" data-open-order="${esc(n)}" title="Abrir o pedido ${esc(numero)}" aria-label="Pedido de venda ${esc(numero)}">${marca}</button>`;}
+ return `<button type="button" class="order-link" data-open-order="${esc(n)}" title="Abrir o pedido ${esc(n)}" aria-label="Pedido de venda ${esc(n)}"><span class="v-badge" aria-hidden="true">V</span>${esc(n)}</button>`;
+}
 // As vendas que seguram o Reservado agora, ao lado dele (cada uma abre o pedido).
 function heldOrders(list){return (list||[]).map(o=>`<span class="held-item">${orderLink(o.number)}${Number(o.quantity)>1?`<small>×${qty(o.quantity)}</small>`:''}</span>`).join('');}
 // Abre o pedido: dentro do DaVinci, em Pedidos 2 (o DaVinci troca de tela, components/ErpTelas.vue);
