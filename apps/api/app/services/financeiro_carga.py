@@ -216,7 +216,8 @@ async def gravar_agentes(session: AsyncSession, plano: PlanoAgentes) -> int:
     for n in plano.criar:
         r = await session.execute(
             insert(FinanceiroAgente)
-            .values(papel=n.papel, nome=n.nome, origem=ORIGEM_CARGA)
+            # M-985: grava em minúsculas; o plano continua mostrando a grafia lida.
+            .values(papel=n.papel, nome=n.nome.lower(), origem=ORIGEM_CARGA)
             .on_conflict_do_nothing(
                 index_elements=[FinanceiroAgente.papel, func.lower(FinanceiroAgente.nome)]
             )

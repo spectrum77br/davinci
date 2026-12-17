@@ -878,7 +878,9 @@ async def _fornecedor(
     lá."""
     mandou = {k: (_txt(v) or None) for k, v in (dados or {}).items() if k in CAMPOS_DO_FORNECEDOR}
     if agente_id is None:
-        nome = " ".join(_txt(novo_nome).split())
+        # M-985: em minúsculas AQUI (e não só no conferir), porque é esta variável que o
+        # _quem_recebe grava e põe no aviso "R$ … em Contas › Pagar para {nome}".
+        nome = " ".join(_txt(novo_nome).split()).lower()
         if not nome:
             raise recusa("fornecedor_obrigatorio", "Escolha o Fornecedor.")
         campos = cadastro.conferir({**mandou, "nome": nome}, set(mandou))

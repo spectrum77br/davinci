@@ -25,6 +25,9 @@
 //   depois do Nome) e, na janela, o campo do modelo abaixo do Nome: a lista com "—" (sem modelo, grava
 //   null) e os modelos do cadastro em A–Z, lidos ao abrir a página (e no Atualizar). Vai no POST e,
 //   no PATCH, só se mudou. Os modelos se cadastram na subaba ao lado (cadastro-financeiro-modelo.vue).
+// - M-986 (16/12/2026, pedido do dono: "Todos os fornecedores e clientes devem ser criados com letras
+//   minúsculas"): o Nome da janela vira minúscula enquanto se digita (o cursor fica no lugar), com a
+//   dica "Fica em letras minúsculas."; o servidor também grava assim (M-985).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { caixasLigado, chaveNome, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
@@ -193,6 +196,15 @@ function digitarDocumento(e: Event) {
   form.value.documento = mascaraDocumento(alvo.value, form.value.tipo_pessoa)
   alvo.value = form.value.documento
 }
+// M-986: o Nome vira minúscula enquanto se digita, com o cursor no mesmo lugar.
+function digitarNome(e: Event) {
+  const alvo = e.target as HTMLInputElement
+  const ini = alvo.selectionStart
+  const fim = alvo.selectionEnd
+  form.value.nome = alvo.value.toLowerCase()
+  alvo.value = form.value.nome
+  if (ini !== null && fim !== null) alvo.setSelectionRange(ini, fim)
+}
 
 async function salvar() {
   if (salvando.value) return
@@ -326,7 +338,8 @@ await Promise.all([carregar(), carregarModelos()])
         </div>
         <label class="block text-xs text-muted-foreground">
           Nome *
-          <input v-model="form.nome" type="text" maxlength="120" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="nome" />
+          <input :value="form.nome.toLowerCase()" type="text" maxlength="120" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="nome" @input="digitarNome" />
+          <span class="mt-1 block text-[11px] text-muted-foreground" data-nota-nome>Fica em letras minúsculas.</span>
         </label>
         <!-- M-972: o modelo, logo abaixo do Nome. "—" = sem modelo. -->
         <label class="block text-xs text-muted-foreground">

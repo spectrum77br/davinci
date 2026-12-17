@@ -33,14 +33,14 @@ async def test_incluir_editar_e_regras(client, make_user, auth_as):
     )
     assert r.status_code == 201, r.text
     f = r.json()
-    assert f["nome"] == "Company Hero" and f["papel"] == "fornecedor"
+    assert f["nome"] == "company hero" and f["papel"] == "fornecedor"
     assert f["documento"] == "11222333000181" and f["inscricao_estadual"] == "isento"
 
     # Nome e CNPJ não se repetem no mesmo cadastro (sem diferença de caixa)…
     r = await client.post(FORN, json={"nome": "company hero"})
     assert r.status_code == 409 and "Já existe um fornecedor" in r.json()["detail"]["mensagem"]
     r = await client.post(FORN, json={"nome": "Outro", "tipo_pessoa": "PJ", "documento": CNPJ})
-    assert r.status_code == 409 and "Company Hero" in r.json()["detail"]["mensagem"]
+    assert r.status_code == 409 and "company hero" in r.json()["detail"]["mensagem"]
     # …mas o Cliente é outro cadastro.
     assert (await client.post(CLI, json={"nome": "Company Hero"})).status_code == 201
 
@@ -97,7 +97,7 @@ async def test_incluir_editar_e_regras(client, make_user, auth_as):
     assert (await client.patch(f"{CLI}/{f['id']}", json={"nome": "Y"})).status_code == 404
 
     nomes = [a["nome"] for a in (await client.get(FORN)).json()]
-    assert "Company Hero" in nomes
+    assert "company hero" in nomes
 
 
 async def test_corrida_no_nome_repetido_vira_409(client, make_user, auth_as, monkeypatch):
@@ -262,7 +262,7 @@ async def test_carga_grava_uma_vez_e_desfaz(db, make_user):
     ).all()
     assert linhas == [
         ("fornecedor", "Canva", None),
-        ("cliente", "Cliente A", carga.ORIGEM_CARGA),
+        ("cliente", "cliente a", carga.ORIGEM_CARGA),
         ("fornecedor", "company hero", carga.ORIGEM_CARGA),
     ]
     # O desfazer só apaga o que a equipe não mexeu: "company hero" ganhou o e-mail pela tela (outra
@@ -273,7 +273,7 @@ async def test_carga_grava_uma_vez_e_desfaz(db, make_user):
     hero.email = "fiscal@companyhero.com"
     await db.commit()
     plano_d = await carga.planejar_desfazer(db)
-    assert plano_d.sair == [("cliente", "Cliente A")]
+    assert plano_d.sair == [("cliente", "cliente a")]
     assert plano_d.ficam == [("fornecedor", "company hero", "editado pela equipe")]
     # M-727: o desfazer apaga primeiro as contas copiadas (nenhuma aqui) e devolve as duas contas.
     assert await carga.desfazer(db, plano_d) == (0, 1)

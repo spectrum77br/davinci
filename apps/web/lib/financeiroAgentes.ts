@@ -242,7 +242,8 @@ export function temDadosDePagamento(c: Pick<Campos, 'documento' | 'forma_pagamen
 export function camposDo(f: Formulario, papel?: Papel): Campos {
   const t = (v: string) => v.trim() || null
   return {
-    nome: f.nome.trim(),
+    // M-986: o nome vai sempre em letras minúsculas (o servidor também grava assim, M-985).
+    nome: f.nome.trim().toLowerCase(),
     modelo_id: f.modelo_id || null,
     tipo_pessoa: f.tipo_pessoa,
     documento: f.tipo_pessoa ? (limparDocumento(f.documento) || null) : null,

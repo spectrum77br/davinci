@@ -39,7 +39,7 @@ new Function('exports', 'require', transpile(ler('lib/importacaoFiltros.ts')))(f
   assert.equal(lib.documentoNaTabela({ documento: '11144477735' }), '111.444.777-35')
   assert.equal(lib.documentoNaTabela({ documento: null }), '')
   const f = { ...lib.formularioVazio(), nome: ' Ana ', tipo_pessoa: 'PF', documento: '111.444.777-35', inscricao_estadual: '123', email: ' ' }
-  assert.deepEqual(lib.camposDo(f), { nome: 'Ana', modelo_id: null, tipo_pessoa: 'PF', documento: '11144477735', inscricao_estadual: null, endereco: null, email: null, telefone: null, contato: null })
+  assert.deepEqual(lib.camposDo(f), { nome: 'ana', modelo_id: null, tipo_pessoa: 'PF', documento: '11144477735', inscricao_estadual: null, endereco: null, email: null, telefone: null, contato: null })
   assert.equal(lib.camposDo({ ...f, tipo_pessoa: null }).documento, null, 'sem Tipo, sem documento')
   assert.equal(lib.camposDo({ ...f, tipo_pessoa: 'PJ', documento: '11.222.333/0001-81' }).inscricao_estadual, '123')
   assert.deepEqual(lib.mudancas(lib.camposDo(f), { ...lib.camposDo(f), telefone: '11 9' }), { telefone: '11 9' })
@@ -190,7 +190,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     Object.assign(p.form, { nome: ' Ana ', tipo_pessoa: 'PF', documento: '111.444.777-35', inscricao_estadual: 'esquecida', email: 'ana@x.com' })
     await p.salvar()
     assert.deepEqual(chamadas.find((c) => c[0] === 'POST'), ['POST', '/api/financeiro/agentes/fornecedor', {
-      nome: 'Ana', modelo_id: null, tipo_pessoa: 'PF', documento: '11144477735', inscricao_estadual: null, endereco: null, email: 'ana@x.com', telefone: null, contato: null,
+      nome: 'ana', modelo_id: null, tipo_pessoa: 'PF', documento: '11144477735', inscricao_estadual: null, endereco: null, email: 'ana@x.com', telefone: null, contato: null,
       forma_pagamento: null, chave_pix: null, banco: null, agencia: null, conta: null,
     }])
     assert.equal(p.janela, false)
@@ -307,7 +307,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     assert.doesNotMatch(h, /data-bloco="pagamento"|Dados de pagamento/)
     p.form.nome = 'Amazon'
     await p.salvar()
-    assert.deepEqual(chamadas.find((c) => c[0] === 'POST')[2], { nome: 'Amazon', modelo_id: null, tipo_pessoa: null, documento: null, inscricao_estadual: null, endereco: null, email: null, telefone: null, contato: null })
+    assert.deepEqual(chamadas.find((c) => c[0] === 'POST')[2], { nome: 'amazon', modelo_id: null, tipo_pessoa: null, documento: null, inscricao_estadual: null, endereco: null, email: null, telefone: null, contato: null })
   }
   // ─────────────── M-972 (Prévia 171, 16/12/2026): o modelo do Fornecedor / Cliente
   {
@@ -416,6 +416,42 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     assert.match(texto(campo), /^Cliente modelo — Varejo$/)
     assert.match(campo, /<option value="mc">Varejo<\/option>/)
     assert.equal(p.form.modelo_id, 'mc')
+  }
+  // ─────────────── M-986 (16/12/2026): o Nome vira minúscula enquanto se digita
+  {
+    // A lib: o nome vai sem os espaços das pontas e em minúsculas (com acento também).
+    const f = lib.formularioVazio()
+    assert.equal(lib.camposDo({ ...f, nome: ' Magazine Luiza ' }).nome, 'magazine luiza')
+    assert.equal(lib.camposDo({ ...f, nome: 'AÇÚCAR ÉLITE' }, 'fornecedor').nome, 'açúcar élite')
+  }
+  {
+    // A janela: a dica cinza logo depois do campo, dentro do rótulo do Nome.
+    const { html, chamadas, p } = await pagina()
+    p.abrir(null)
+    let h = await html()
+    const janela = h.slice(h.indexOf('data-janela="agente"'))
+    const iNome = janela.indexOf('data-campo="nome"')
+    const rotulo = janela.slice(janela.lastIndexOf('<label', iNome), janela.indexOf('</label>', iNome))
+    assert.match(rotulo, /data-campo="nome"[^>]*><span class="mt-1 block text-\[11px\] text-muted-foreground" data-nota-nome>Fica em letras minúsculas\.<\/span>$/)
+    assert.equal(texto(rotulo), 'Nome * Fica em letras minúsculas.')
+    // O que se digita vira minúscula e o cursor (ou o trecho marcado) fica onde estava.
+    const campo = { value: 'Magazine LUiza', selectionStart: 3, selectionEnd: 5, faixa: null, setSelectionRange(a, b) { this.faixa = [a, b] } }
+    p.digitarNome({ target: campo })
+    assert.equal(p.form.nome, 'magazine luiza')
+    assert.equal(campo.value, 'magazine luiza')
+    assert.deepEqual(campo.faixa, [3, 5], 'o cursor fica no lugar')
+    h = await html()
+    assert.match(h, /<input value="magazine luiza"[^>]*data-campo="nome"/)
+    await p.salvar()
+    assert.equal(chamadas.find((c) => c[0] === 'POST')[2].nome, 'magazine luiza')
+    // Cadastro antigo com maiúscula: ao abrir, o campo já mostra em minúsculas; mudar só o telefone
+    // não manda o nome (o servidor baixa o nome ao gravar qualquer campo).
+    p.abrir({ ...AGENTES()[1], nome: 'Company Hero' })
+    h = await html()
+    assert.match(h, /<input value="company hero"[^>]*data-campo="nome"/)
+    p.form.telefone = '11 5000'
+    await p.salvar()
+    assert.deepEqual(chamadas.find((c) => c[0] === 'PATCH'), ['PATCH', '/api/financeiro/agentes/fornecedor/a2', { telefone: '11 5000' }])
   }
   console.log('cadastro-financeiro-m726: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

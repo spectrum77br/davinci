@@ -500,7 +500,7 @@ async def test_carga_copia_as_contas_e_desfaz(db, make_user):
     assert contas[i3].valor == Decimal("-14.10"), "crédito passa como está"
     assert contas[i4].tipo == "receber" and contas[i4].observacao == "Consultoria dez"
     nomes = dict((await db.execute(select(FinanceiroAgente.id, FinanceiroAgente.nome))).all())
-    assert nomes[hero.agente_id] == "company hero" and nomes[contas[i4].agente_id] == "Loja X"
+    assert nomes[hero.agente_id] == "company hero" and nomes[contas[i4].agente_id] == "loja x"
     # As tabelas de antes ficam (reserva).
     assert await db.scalar(select(func.count()).select_from(Fatura)) == 3
 
