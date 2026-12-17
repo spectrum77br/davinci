@@ -40,6 +40,12 @@ coleta da Shopee.
 
 As rotas /agent/* vêm antes de qualquer rota com {id}. Montado no main.py só
 com `enable_marketing`, como o resto do Marketing.
+
+M-1000 (Prévia 179, 17/12/2026): a tela olha a cerca dos centros de custo da pessoa
+(centro_custo_acesso.da_pessoa; administrador, NULL e todos os centros = sem cerca): o Resumo só
+com os centros dela; as contas, o placar, as coletas e o relatório das rodadas só com as contas
+cuja tabela em Contas é de um centro dela; gravar conta de fora, 403 (services/conferencia_shopee/
+cerca.py). O link do Excel do Threema (sem login) continua inteiro.
 """
 
 import json
@@ -68,9 +74,11 @@ from app.models import (
     StoreInfo,
     User,
 )
+from app.services import centro_custo_acesso
 from app.services.conferencia_shopee import (
     atualizar,
     calculo,
+    cerca,
     classificacao,
     fila,
     periodos,
@@ -362,7 +370,29 @@ async def _execucao(session: AsyncSession, execucao_id: UUID) -> ConferenciaShop
     return ex
 
 
-async def _detalhe(session: AsyncSession, ex: ConferenciaShopeeExecucao) -> dict[str, Any]:
+async def _da_cerca(
+    session: AsyncSession, user: User, plataforma: str
+) -> tuple[frozenset[UUID], tuple[str, ...]] | None:
+    """M-1000: as contas (id do cadastro daqui) e os departamentos que a pessoa vê na plataforma;
+    None = sem cerca (vê todas)."""
+    dela = await centro_custo_acesso.da_pessoa(session, user)
+    if dela is None:
+        return None
+    return await cerca.contas_dela(session, plataforma, dela) or frozenset(), dela.departamentos
+
+
+def _relatorio_dela(rel: dict, cortes: tuple[frozenset[UUID], tuple[str, ...]] | None) -> dict:
+    """O relatório só com as contas e os grupos da pessoa (M-1000); sem cerca, inteiro."""
+    if cortes is None:
+        return rel
+    contas, departamentos = cortes
+    return cerca.relatorio_da_cerca(rel, {str(c) for c in contas}, departamentos)
+
+
+async def _detalhe(
+    session: AsyncSession, ex: ConferenciaShopeeExecucao, user: User
+) -> dict[str, Any]:
+    """A rodada, as coletas e o relatório; com cerca (M-1000), só as contas da pessoa."""
     coletas = (
         await session.execute(
             select(ConferenciaShopeeColeta)
@@ -371,36 +401,48 @@ async def _detalhe(session: AsyncSession, ex: ConferenciaShopeeExecucao) -> dict
             .execution_options(populate_existing=True)
         )
     ).scalars().all()
+    execucao = _execucao_out(ex)
+    # Enquanto coleta, a tela mostra o andamento (relatório ainda não há).
+    relatorio = ex.relatorio if ex.status != "coletando" else None
+    cortes = await _da_cerca(session, user, ex.plataforma)
+    if cortes is not None:
+        coletas = [c for c in coletas if c.conta_id in cortes[0]]
     return {
-        "execucao": _execucao_out(ex),
+        "execucao": execucao,
         "coletas": [_coleta_out(c) for c in coletas],
-        # Enquanto coleta, a tela mostra o andamento (relatório ainda não há).
-        "relatorio": ex.relatorio if ex.status != "coletando" else None,
+        "relatorio": _relatorio_dela(relatorio, cortes) if relatorio else relatorio,
     }
 
 
 @router.get("/resumo")
 async def ver_resumo(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_ver)],
+    user: Annotated[User, Depends(_ver)],
     plataforma: Plataforma = "shopee",
     modo: Literal["diario", "semanal", "quinzenal", "mensal"] = "semanal",
     centros: str | None = None,
 ) -> dict[str, Any]:
-    """O Resumo (M-426). `centros`: ids separados por vírgula; sem o parâmetro,
-    todos; vazio, nenhum."""
-    return await resumo.montar(session, plataforma, modo, centros, _agora())
+    """O Resumo (M-426). `centros`: ids (ou, M-1000, os slugs) separados por
+    vírgula; sem o parâmetro, todos; vazio, nenhum. Com a cerca dos centros de
+    custo (M-1000), só os da pessoa; pedido só de fora, 403."""
+    dela = await centro_custo_acesso.da_pessoa(session, user)
+    departamentos = None if dela is None else dela.departamentos
+    return await resumo.montar(
+        session, plataforma, modo, centros, _agora(), departamentos=departamentos
+    )
 
 
 @router.get("/execucoes")
 async def listar_execucoes(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_ver)],
+    user: Annotated[User, Depends(_ver)],
     limite: Annotated[int, Query(ge=1, le=200)] = 30,
     plataforma: Plataforma = "shopee",
 ) -> list[dict]:
     """As últimas rodadas da plataforma, mais nova primeiro, com o placar das
-    lojas (`ok` = com números, ok ou parcial; `sem_dados` = encerradas sem)."""
+    lojas (`ok` = com números, ok ou parcial; `sem_dados` = encerradas sem).
+    Com cerca (M-1000), o placar só conta as lojas da pessoa."""
+    cortes = await _da_cerca(session, user, plataforma)
     execucoes = (
         await session.execute(
             select(ConferenciaShopeeExecucao)
@@ -423,7 +465,10 @@ async def listar_execucoes(
                         c.status.not_in((*fila.NA_FILA, *calculo.STATUS_COM_DADOS))
                     ),
                 )
-                .where(c.execucao_id.in_(ids))
+                .where(
+                    c.execucao_id.in_(ids),
+                    *(() if cortes is None else (c.conta_id.in_(cortes[0]),)),
+                )
                 .group_by(c.execucao_id)
             )
         ).all()
@@ -474,7 +519,7 @@ async def criar_execucao(
     await session.commit()
     if plataformas.do_servidor(plataforma):
         await servidor.enfileirar(ex.id, agora)
-    return await _detalhe(session, ex)
+    return await _detalhe(session, ex, user)
 
 
 class AtualizarIn(BaseModel):
@@ -505,16 +550,16 @@ async def situacao_atualizar(
 async def detalhe_execucao(
     execucao_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_ver)],
+    user: Annotated[User, Depends(_ver)],
 ) -> dict:
-    return await _detalhe(session, await _execucao(session, execucao_id))
+    return await _detalhe(session, await _execucao(session, execucao_id), user)
 
 
 @router.post("/execucoes/{execucao_id}/recalcular")
 async def recalcular_execucao(
     execucao_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_editar)],
+    user: Annotated[User, Depends(_editar)],
 ) -> dict:
     """Refaz o relatório com os números guardados (vínculo novo no DaVinci,
     loja mudada de grupo não conta: o grupo é a foto da rodada)."""
@@ -524,14 +569,14 @@ async def recalcular_execucao(
     except fila.FilaError as e:
         raise _http(e) from e
     await session.commit()
-    return await _detalhe(session, ex)
+    return await _detalhe(session, ex, user)
 
 
 @router.post("/execucoes/{execucao_id}/cancelar")
 async def cancelar_execucao(
     execucao_id: UUID,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_editar)],
+    user: Annotated[User, Depends(_editar)],
 ) -> dict:
     ex = await _execucao(session, execucao_id)
     try:
@@ -539,7 +584,7 @@ async def cancelar_execucao(
     except fila.FilaError as e:
         raise _http(e) from e
     await session.commit()
-    return await _detalhe(session, ex)
+    return await _detalhe(session, ex, user)
 
 
 def _arquivo(rel: dict, fmt: str, grupo: str | None = None) -> Response:
@@ -582,13 +627,27 @@ async def arquivo_execucao(
     execucao_id: UUID,
     fmt: Literal["xlsx", "csv", "md", "json", "html"],
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_ver)],
+    user: Annotated[User, Depends(_ver)],
     grupo: Literal["celular", "eletro", "mala"] | None = Query(None),
 ) -> Response:
     """O relatório congelado em arquivo (o HTML é uma página só, tema claro).
     `?grupo=` (04/12/2026, só no Excel): a planilha de um departamento da Tabela
-    de Preços — só a coluna dele, como a tela mostra."""
-    return _arquivo(await _relatorio(session, execucao_id), fmt, grupo)
+    de Preços — só a coluna dele, como a tela mostra.
+
+    M-1000: com a cerca dos centros de custo, só as linhas das contas da pessoa e
+    os grupos dela, com os totais e o Geral refeitos; `?grupo=` de fora, 403; com
+    um grupo só, o Excel sai só com a coluna dele (sem o Geral), como o `?grupo=`."""
+    rel = await _relatorio(session, execucao_id)
+    plataforma = (await _execucao(session, execucao_id)).plataforma
+    cortes = await _da_cerca(session, user, plataforma)
+    if cortes is not None:
+        rel = _relatorio_dela(rel, cortes)
+        if grupo is not None and grupo not in cortes[1]:
+            raise centro_custo_acesso.recusa()
+        dela = [g for g, _ in saida.GRUPOS_PLANILHA if g != "geral" and g in cortes[1]]
+        if grupo is None and len(dela) == 1:
+            grupo = dela[0]
+    return _arquivo(rel, fmt, grupo)
 
 
 @router.get("/execucoes/{execucao_id}/excel/link")
@@ -663,15 +722,20 @@ async def _ligacoes_de_contas(session: AsyncSession, tabela: ContaTabela | None)
 @router.get("/contas")
 async def listar_contas(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_ver)],
+    user: Annotated[User, Depends(_ver)],
     plataforma: Plataforma = "shopee",
     sem_cadastro: bool = False,
 ) -> list[dict]:
     """As contas com tabela na aba Contas. Com `?sem_cadastro=true` vêm também,
     no fim, as que ainda não têm cadastro aqui: `id` null (marcar = POST
     /contas). A tela de hoje não pede, porque guarda cada linha pelo id; a nova
-    (M-431) tem de pedir."""
+    (M-431) tem de pedir. Com cerca (M-1000), só as que têm tabela num centro
+    de custo da pessoa (a da Shopee sem tabela, não)."""
     tabelas = await contas_com_tabela(session, plataforma)
+    dela = await centro_custo_acesso.da_pessoa(session, user)
+    if dela is not None:
+        raizes = await cerca.raizes(session, dela)
+        tabelas = [t for t in tabelas if cerca.tabela_dela(t, raizes)]
     por_conta = {t.conta.id: t for t in tabelas if t.conta is not None}
     linhas = (
         await session.execute(
@@ -685,7 +749,7 @@ async def listar_contas(
     return [
         _conta_out(c, i, por_conta.get(c.id), situacoes.get(c.id))
         for c, i in linhas
-        if plataforma == "shopee" or c.id in por_conta
+        if (plataforma == "shopee" and dela is None) or c.id in por_conta
     ] + [
         _conta_out(_conta_nova(t), None, t, None)
         for t in tabelas
@@ -693,19 +757,46 @@ async def listar_contas(
     ]
 
 
+async def _ligacoes_dela(
+    session: AsyncSession, plataforma: str, raizes: frozenset[UUID]
+) -> tuple[set[UUID], set[str]]:
+    """M-1000: as integrações e as lojas do Bling das contas da pessoa (as da tabela em Contas e as
+    já ligadas ao cadastro daqui). Com cerca, só essas aparecem e só essas se ligam a uma conta:
+    outra daria a ela o Ads e as vendas de um centro de fora."""
+    integracoes: set[UUID] = set()
+    lojas: set[str] = set()
+    for t in await contas_com_tabela(session, plataforma):
+        if not cerca.tabela_dela(t, raizes):
+            continue
+        ligacoes = await _ligacoes_de_contas(session, t)
+        integracoes |= {i for i in (t.integration_id, t.conta and t.conta.integration_id) if i}
+        lojas |= {
+            loja
+            for loja in (ligacoes.get("bling_loja_id"), t.conta and t.conta.bling_loja_id)
+            if loja
+        }
+    return integracoes, lojas
+
+
 @router.get("/contas/integracoes")
 async def listar_integracoes(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_ver)],
+    user: Annotated[User, Depends(_ver)],
     plataforma: Literal["ml", "amazon", "tiktok"] = "ml",
 ) -> list[dict]:
     """As integrações do DaVinci da plataforma, para ligar uma conta do
-    ML/Amazon (`integration_id` no PUT). Arquivadas vêm marcadas, no fim."""
+    ML/Amazon (`integration_id` no PUT). Arquivadas vêm marcadas, no fim. Com
+    cerca (M-1000), só as das contas da pessoa: a da tabela em Contas e a ligada
+    ao cadastro daqui."""
     integracoes = (
         await session.execute(
             select(Integration).where(Integration.platform == plataforma)
         )
     ).scalars().all()
+    dela = await centro_custo_acesso.da_pessoa(session, user)
+    if dela is not None:
+        suas, _lojas = await _ligacoes_dela(session, plataforma, await cerca.raizes(session, dela))
+        integracoes = [i for i in integracoes if i.id in suas]
     integracoes = sorted(
         integracoes,
         key=lambda i: (i.archived_at is not None, classificacao.sem_acento(i.name)),
@@ -772,6 +863,7 @@ async def criar_conta(
     tabela = next((t for t in tabelas if t.store_info_id == body.store_info_id), None)
     if tabela is None:
         raise HTTPException(404, detail={"code": "conta_nao_encontrada"})
+    await _exigir_tabela_dela(session, u, tabela)
     if tabela.conta is not None:
         return await editar_conta(tabela.conta.id, ContaIn(ativo=True), session, u)
     conta = _conta_nova(tabela)
@@ -805,12 +897,23 @@ async def _gravar_conta(
     return _conta_out(conta, integracao, tabela, situacoes.get(conta.id))
 
 
+async def _exigir_tabela_dela(
+    session: AsyncSession, user: User, tabela: ContaTabela | None
+) -> None:
+    """M-1000: conta de fora dos centros de custo da pessoa (ou sem tabela em Contas), 403."""
+    dela = await centro_custo_acesso.da_pessoa(session, user)
+    if dela is not None and (
+        tabela is None or not cerca.tabela_dela(tabela, await cerca.raizes(session, dela))
+    ):
+        raise centro_custo_acesso.recusa()
+
+
 @router.put("/contas/{conta_id}")
 async def editar_conta(
     conta_id: UUID,
     body: ContaIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_editar)],
+    user: Annotated[User, Depends(_editar)],
 ) -> dict:
     """Muda nome/grupo/ativo/ordem/observação (e, no ML/Amazon, a integração e
     a loja do Bling). Vale da PRÓXIMA rodada em diante: a rodada guarda a foto
@@ -833,7 +936,17 @@ async def editar_conta(
         raise HTTPException(422, detail={"code": "campo_so_ml_amazon"})
     # Antes de mexer na conta: o autoflush destas consultas gravaria metade.
     tabela = await _tabela_da_conta(session, conta)
+    await _exigir_tabela_dela(session, user, tabela)
     ligacoes = await _ligacoes_de_contas(session, tabela)
+    dela = await centro_custo_acesso.da_pessoa(session, user)
+    if dela is not None and campos & {"integration_id", "bling_loja_id"}:
+        # M-1000: só a integração e a loja do Bling das contas dela (o que a lista mostra).
+        raizes = await cerca.raizes(session, dela)
+        suas, lojas = await _ligacoes_dela(session, conta.plataforma, raizes)
+        if ("integration_id" in campos and body.integration_id not in (None, *suas)) or (
+            "bling_loja_id" in campos and body.bling_loja_id and body.bling_loja_id not in lojas
+        ):
+            raise centro_custo_acesso.recusa()
     if "integration_id" in campos and body.integration_id is not None:
         integracao = await session.get(Integration, body.integration_id)
         if integracao is None or str(integracao.platform) != conta.plataforma:

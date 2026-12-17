@@ -472,3 +472,19 @@ async def horarios_da_plataforma(session: AsyncSession, plataforma: str) -> dict
         )
     saida.sort(key=lambda c: (sem_acento(c["nome"]), c["nome"]))
     return {"plataforma": plataforma, "contas": saida}
+
+
+async def contas_de_ads_dos_centros(
+    session: AsyncSession, plataforma: str, raizes: Iterable[UUID]
+) -> frozenset[UUID]:
+    """M-1000 (Prévia 179): as contas de Ads (o `horario_id` da aba Horário) das contas com tabela
+    em Contas num dos centros de custo `raizes` (o `segment_id` das contas) — a cerca de quem só
+    vê alguns centros, pelo mesmo casamento da lista (`casar_horarios`)."""
+    dela = frozenset(raizes)
+    tabelas = await contas_com_tabela(session, plataforma)
+    ads, vinculos = await _ads_e_vinculos(session, plataforma)
+    return frozenset(
+        ads_id
+        for i, ads_id in casar_horarios(tabelas, ads, vinculos, plataforma).items()
+        if any(c.id in dela for c in tabelas[i].centros)
+    )

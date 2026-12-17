@@ -167,8 +167,8 @@ def pedidos(monkeypatch):
         app.include_router(rota.router)
     feitos: list[tuple] = []
 
-    async def montar(session, plataforma, modo, centros, agora):
-        feitos.append((plataforma, modo, centros, agora))
+    async def montar(session, plataforma, modo, centros, agora, departamentos=None):
+        feitos.append((plataforma, modo, centros, agora, departamentos))
         return {**EXEMPLO, "plataforma": plataforma, "modo": modo}
 
     monkeypatch.setattr(rota.resumo, "montar", montar)
@@ -192,6 +192,8 @@ async def test_rota_passa_o_layout_e_baixa_o_arquivo(client, make_user, auth_as,
     assert [p[:3] for p in pedidos] == [
         ("tiktok", "mensal", "a,b"), ("shopee", "semanal", ""), ("shopee", "semanal", None)
     ]
+    # M-1000: sem cerca (centros_custo NULL), o Resumo sai sem corte de centros.
+    assert [p[4] for p in pedidos] == [None, None, None]
     assert (await client.get(URL, params={"modo": "anual"})).status_code == 422
 
 

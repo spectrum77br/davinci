@@ -4,6 +4,7 @@
 
 Só leitura, com os parâmetros e os números da rota do Resumo (M-426). O Excel
 do relatório gravado e o do Threema continuam em marketing_conferencia.py.
+M-1000: a mesma cerca dos centros de custo do Resumo (só os centros da pessoa).
 """
 
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.auth import require_permission
 from app.models import User
+from app.services import centro_custo_acesso
 from app.services.conferencia_shopee import resumo, resumo_excel
 from app.services.conferencia_shopee.periodos import FUSO
 
@@ -29,14 +31,19 @@ def _agora() -> datetime:
 @router.get("/resumo.xlsx")
 async def resumo_xlsx(
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(_ver)],
+    user: Annotated[User, Depends(_ver)],
     plataforma: Literal["shopee", "ml", "amazon", "tiktok"] = "shopee",
     modo: Literal["diario", "semanal", "quinzenal", "mensal"] = "semanal",
     centros: str | None = None,
 ) -> Response:
-    """Sem `centros` = todos; vazio = nenhum (só a coluna Métrica)."""
+    """Sem `centros` = todos; vazio = nenhum (só a coluna Métrica). Com a cerca
+    dos centros de custo (M-1000), só os da pessoa, como no Resumo."""
     agora = _agora()
-    dados = await resumo.montar(session, plataforma, modo, centros, agora)
+    dela = await centro_custo_acesso.da_pessoa(session, user)
+    departamentos = None if dela is None else dela.departamentos
+    dados = await resumo.montar(
+        session, plataforma, modo, centros, agora, departamentos=departamentos
+    )
     nome = resumo_excel.nome_arquivo(dados, agora.astimezone(FUSO).date())
     return Response(
         content=resumo_excel.excel(dados),
