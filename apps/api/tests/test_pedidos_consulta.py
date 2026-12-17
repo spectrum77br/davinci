@@ -374,6 +374,9 @@ async def test_17_12_o_status_na_plataforma_usa_os_casos_do_servidor_e_so_conta_
     amazon = {"order_status": "Shipped"}
     db.add_all(
         [
+            # O espelho dos dois no DaVinci: a cerca da célula Status (numeros_na_cerca) os lê.
+            BlingOrder(bling_id=51, numero="311299", item_codigo="dg090.pi", item_index=0),
+            BlingOrder(bling_id=52, numero="310854", item_codigo="b112.16.20.24", item_index=0),
             Logistica(
                 pedido_bling="311299",
                 pedido_marketplace=PI,
@@ -397,10 +400,9 @@ async def test_17_12_o_status_na_plataforma_usa_os_casos_do_servidor_e_so_conta_
     inventado = {"casos": {"Inventado": ["311299", "310854"]}, "fora": []}
     r = await client.post(ROTA, json={"status_plataforma": inventado})
     assert numeros(r) == [PI]
-    assert para_o_erp[-1]["status_plataforma"] == {
-        "casos": {do_pi: ["311299"], da_mala: ["310854"]},
-        "fora": [],
-    }
+    # 17/12/2026 (revisão): e só os casos que a célula Status dela mostra (o da mala é de fora da
+    # cerca dela): test_revisao_o_status_de_quem_consulta_segue_a_cerca_da_celula.
+    assert para_o_erp[-1]["status_plataforma"] == {"casos": {do_pi: ["311299"]}, "fora": []}
     assert r.json()["contagens"]["status"] == {do_pi: 1}, "o da mala é de fora da cerca"
     # Desmarcar o texto do pedido dela tira o pedido; o texto que ela não tem não tira nada.
     r = await client.post(ROTA, json={"status_plataforma": {"casos": {}, "fora": [do_pi]}})
@@ -551,6 +553,14 @@ async def test_o_chamado_vai_ao_erp_com_os_numeros_do_servidor_e_so_com_a_coluna
     dia = datetime(2026, 12, 9, tzinfo=UTC)
     db.add_all(
         [
+            # O espelho no DaVinci: a cerca da célula Chamado (chamados_dos_pedidos) o lê.
+            BlingOrder(
+                bling_id=51, numero="311299", numeroloja=PI, item_codigo="dg090.pi", item_index=0
+            ),
+            BlingOrder(
+                bling_id=52, numero="310854", numeroloja=MALAS, item_codigo="b112.16.20.24",
+                item_index=0,
+            ),
             Chamado(
                 pedido_bling="311299",
                 pedido_marketplace=PI,
@@ -582,13 +592,15 @@ async def test_o_chamado_vai_ao_erp_com_os_numeros_do_servidor_e_so_com_a_coluna
 
     itens, filtro, texto = await lista(["aberto"])
     assert itens == [PI] and filtro == {"incluir": [PI, "311299"], "excluir": None}
+    # 17/12/2026 (revisão): o chamado do pedido de fora da cerca nem vai ao ERP (a célula não o
+    # mostra a ela): test_revisao_o_chamado_de_quem_consulta_e_o_da_celula.
     itens, filtro, texto = await lista(["resolvido"])
-    assert itens == [] and filtro == {"incluir": ["310854"], "excluir": None}
+    assert itens == [] and filtro == {"incluir": [], "excluir": None}
     assert "310854" not in texto, "o número de fora da cerca não sai do servidor"
     itens, filtro, _ = await lista(["resolvido", "sem"])
     assert itens == [] and filtro == {"incluir": None, "excluir": [PI, "311299"]}
     itens, filtro, _ = await lista(["aberto", "sem"])
-    assert itens == [PI] and filtro == {"incluir": None, "excluir": ["310854"]}
+    assert itens == [PI] and filtro == {"incluir": None, "excluir": []}
     itens, filtro, _ = await lista([])
     assert itens == [] and filtro == {"incluir": [], "excluir": None}
     itens, filtro, _ = await lista(["aberto", "resolvido", "sem"])
@@ -615,6 +627,154 @@ async def test_o_chamado_vai_ao_erp_com_os_numeros_do_servidor_e_so_com_a_coluna
     auth_as(travado)
     itens, filtro, _ = await lista(["resolvido"])
     assert itens == [PI] and filtro is None
+
+
+# ── 17/12/2026 (revisão): o Filtrar do Status e do Chamado de quem consulta = a célula ──────────
+# A regra do Eduardo (17/12/2026: "se marcar que é para ver é para ver", "não pode ter uma trava")
+# e a cerca: o filtro só revela o que a célula do pedido mostraria à pessoa. A lista solta a tag no
+# Aguardando Devolução para quem tem Devoluções "ver" (`sem_tag_nas_situacoes`), mas as células
+# Status e Chamado leem a cerca com a tag (numeros_na_cerca sem `para_devolucao`): esse pedido
+# aparece sem o caso e sem o chamado, e o filtro e a contagem também. Quem FAZ a devolução
+# (Devoluções "editar") lê as colunas sem a tag (0427f0407): para ela vale o caso e o chamado.
+AGUARDANDO = "83957"
+
+
+@pytest.fixture
+async def mala_aguardando_devolucao(erp, db):
+    """O 310854 (malas, sem item .pi) em Aguardando Devolução no ERP e no espelho do DaVinci, com
+    caso na Logística e chamado aberto; o 311299 (.pi) com caso; e o 313999, outro pedido (de
+    mala) com o MESMO nº da plataforma do 311299 (pedido em dobro), com um chamado resolvido."""
+    exemplo.mirror(erp, MALAS, "310854", AGUARDANDO)
+    store_sales_filtros.forget()
+    amazon = {"order_status": "Shipped"}
+    dia = datetime(2026, 12, 9, tzinfo=UTC)
+    db.add_all(
+        [
+            BlingOrder(
+                bling_id=61, numero="311299", numeroloja=PI, item_codigo="dg090.pi",
+                item_index=0, situacao="6",
+            ),
+            BlingOrder(
+                bling_id=62, numero="310854", numeroloja=MALAS, item_codigo="b112.16.20.24",
+                item_index=0, situacao=AGUARDANDO,
+            ),
+            BlingOrder(
+                bling_id=63, numero="313999", numeroloja=PI, item_codigo="b007.20",
+                item_index=0, situacao="12",
+            ),
+            Logistica(
+                pedido_bling="311299", pedido_marketplace=PI, plataforma="TikTok",
+                meli_status=TIKTOK,
+            ),
+            Logistica(
+                pedido_bling="310854", pedido_marketplace=MALAS, plataforma="Amazon",
+                meli_status=amazon,
+            ),
+            Chamado(
+                pedido_bling="310854", plataforma="ml", conta="marquezini",
+                origem="devolucao", canal="manual", data=dia.date(),
+            ),
+            Chamado(
+                pedido_bling="313999", pedido_marketplace=PI, plataforma="shopee",
+                conta="vortan", origem="devolucao", canal="manual", data=dia.date(),
+                resolvido=True, resolvido_at=dia,
+            ),
+        ]
+    )
+    await db.commit()
+    pedido_logistica.esquecer_urgentes()
+    yield logistica_rules.assinatura_para("TikTok", TIKTOK), logistica_rules.assinatura_para(
+        "Amazon", amazon
+    )
+    pedido_logistica.esquecer_urgentes()
+
+
+VER_DEVOLUCAO = {**VER, "devolucoes": {"view": True, "edit": False, "delete": False}}
+FAZ_DEVOLUCAO = {**VER, "devolucoes": {"view": True, "edit": True, "delete": False}}
+NUMEROS_DO_EXEMPLO = {"numeros": ["311299", "310854"]}
+PARES_DO_EXEMPLO = {
+    "pedidos": [{"numero": "311299", "marketplace": PI}, {"numero": "310854", "marketplace": MALAS}]
+}
+
+
+async def _ve_a_devolucao(client, pessoa_de, auth_as):
+    """A pessoa .pi com Devoluções "ver": a lista mostra a mala (a tag não corta o Aguardando
+    Devolução); as células não dão a ela o caso nem o chamado da mala, nem o chamado do outro
+    pedido com o mesmo nº da plataforma."""
+    pessoa = await pessoa_de(role=UserRole.USER, permissions=VER_DEVOLUCAO, stock_tags=["pi"])
+    auth_as(pessoa)
+    assert svc.situacoes_sem_tag(pessoa) == [AGUARDANDO] and not svc.faz_devolucao(pessoa)
+    assert numeros(await client.post(ROTA, json={})) == [PI, MALAS]
+    status = await client.post("/api/pedidos-venda/logistica", json=NUMEROS_DO_EXEMPLO)
+    assert set(status.json()["pedidos"]) == {"311299"}
+    chamados = await client.post("/api/pedidos-venda/chamados", json=PARES_DO_EXEMPLO)
+    assert chamados.json()["pedidos"] == {}
+
+
+async def _faz_a_devolucao(client, pessoa_de, auth_as):
+    """Quem FAZ a devolução (Devoluções "editar") lê as colunas sem a tag: a célula dá a ela o
+    caso e o chamado da mala."""
+    thatcher = await pessoa_de(role=UserRole.USER, permissions=FAZ_DEVOLUCAO, stock_tags=["pi"])
+    auth_as(thatcher)
+    assert svc.faz_devolucao(thatcher)
+    status = await client.post("/api/pedidos-venda/logistica", json=NUMEROS_DO_EXEMPLO)
+    assert set(status.json()["pedidos"]) == {"311299", "310854"}
+    chamados = await client.post("/api/pedidos-venda/chamados", json=PARES_DO_EXEMPLO)
+    assert chamados.json()["pedidos"]["310854"]["estado"] == "aberto"
+
+
+async def test_revisao_o_status_de_quem_consulta_segue_a_cerca_da_celula(
+    client, db, erp, pessoa_de, auth_as, para_o_erp, mala_aguardando_devolucao
+):
+    do_pi, da_mala = mala_aguardando_devolucao
+
+    async def lista(corpo):
+        r = await client.post(ROTA, json=corpo)
+        return numeros(r), r.json()
+
+    await _ve_a_devolucao(client, pessoa_de, auth_as)
+    # O caso da mala não vai ao ERP; a mala conta (e filtra) pelo texto que a célula dela mostra
+    # (o da conta), nunca pelo do caso.
+    itens, corpo = await lista({"status_plataforma": {"casos": {}, "fora": []}})
+    assert itens == [PI, MALAS]
+    assert para_o_erp[-1]["status_plataforma"]["casos"] == {do_pi: ["311299"]}
+    assert corpo["contagens"]["status"][do_pi] == 1 and da_mala not in corpo["contagens"]["status"]
+    assert sum(corpo["contagens"]["status"].values()) == 2
+    itens, _ = await lista({"status_plataforma": {"casos": {}, "fora": [da_mala]}})
+    assert itens == [PI, MALAS], "desmarcar o texto que a célula não mostra não tira a mala"
+
+    await _faz_a_devolucao(client, pessoa_de, auth_as)
+    itens, corpo = await lista({"status_plataforma": {"casos": {}, "fora": [da_mala]}})
+    assert MALAS not in itens and PI in itens
+    assert corpo["contagens"]["status"][da_mala] == 1
+
+
+async def test_revisao_o_chamado_de_quem_consulta_e_o_da_celula(
+    client, db, erp, pessoa_de, auth_as, para_o_erp, mala_aguardando_devolucao
+):
+    """Nem o chamado aberto da mala (a célula não o mostra a quem só vê a devolução) nem o
+    resolvido do pedido em dobro (o chamado é de um pedido de outra tag; a célula o tira mesmo com
+    o nº da plataforma igual ao do 311299): para a célula os dois pedidos estão sem chamado."""
+
+    async def lista(corpo):
+        r = await client.post(ROTA, json=corpo)
+        return numeros(r), r.json()
+
+    await _ve_a_devolucao(client, pessoa_de, auth_as)
+    for marcados, esperado in (
+        (["aberto"], []),
+        (["resolvido"], []),
+        (["sem"], [PI, MALAS]),
+        (["aberto", "sem"], [PI, MALAS]),
+    ):
+        itens, _ = await lista({"chamado": {"marcados": marcados}})
+        assert itens == esperado, marcados
+    filtro = para_o_erp[-1]["chamado"]
+    assert not {"310854", "313999", MALAS, PI} & set(filtro["excluir"] or [])
+
+    await _faz_a_devolucao(client, pessoa_de, auth_as)
+    itens, _ = await lista({"chamado": {"marcados": ["aberto"]}})
+    assert itens == [MALAS]
 
 
 async def test_a_expedicao_nao_manda_o_dado_da_coluna_fechada_a_quem_so_consulta(

@@ -458,12 +458,12 @@ async def test_os_casos_do_status_de_quem_consulta_sao_os_da_conta_guardada(clie
     guardada = await pedido_logistica.urgentes_guardados(db)
     assert guardada is await pedido_logistica.urgentes_guardados(db)
     assert guardada["status"] == com
-    assert await pedidos_consulta._status_dos_casos(db) == com
+    assert await pedidos_consulta._status_dos_casos(db, harry) == com
     # Dentro do minuto, a conta guardada; esquecida, o caso novo entra.
     await _caso(client, "311433")
-    assert await pedidos_consulta._status_dos_casos(db) == com
+    assert await pedidos_consulta._status_dos_casos(db, harry) == com
     pedido_logistica.esquecer_urgentes()
-    assert (await pedidos_consulta._status_dos_casos(db))["Reembolso solicitado"] == [
+    assert (await pedidos_consulta._status_dos_casos(db, harry))["Reembolso solicitado"] == [
         "311431",
         "311433",
     ]

@@ -51,6 +51,7 @@ armazém (a situação do pedido, o Melhor Envio, o Imprimir da etiqueta).
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -306,6 +307,11 @@ def _numeros(*listas: Any) -> list[str]:
     return sorted({str(n).strip() for lista in listas for n in lista if n} - {""})
 
 
+def _limpo(valor: Any) -> str:
+    """O número como texto, sem espaços ("" = sem número)."""
+    return str(valor or "").strip()
+
+
 async def _numeros_do_sim_nao(
     session: AsyncSession, user: User, colunas: set[str]
 ) -> dict[str, list[str]]:
@@ -333,22 +339,75 @@ async def _filtro_do_chamado(
     """O filtro do Chamado no formato do ERP, com a régua da tela inteira (pvChamadoFiltro): com
     "Sem chamado" marcado, tira os pedidos do estado desmarcado; sem ele, só os do estado marcado
     (pelo número do sistema e pelo do marketplace). Os chamados são os da cerca da equipe da
-    pessoa (chamados.chamados_por_pedidos, aberto vence). As três marcadas = sem filtro (None)."""
+    pessoa (chamados.chamados_por_pedidos, aberto vence). As três marcadas = sem filtro (None).
+
+    17/12/2026 (revisão): só os chamados que a célula mostraria à pessoa
+    (routers/pedido_logistica.chamados_dos_pedidos: `_chamados_da_celula`), e só pelos números que
+    não acham pedido de fora da cerca dela. O pedido da lista de fora da cerca da célula (o
+    Aguardando Devolução que a tag não corta para quem só vê a devolução) fica "Sem chamado",
+    como a célula dele."""
     if marcados >= set(CHAMADO_OPCOES):
         return None
+    sem = "sem" in marcados
+    achados: list[str] = []
+    for c, numeros in await _chamados_da_celula(session, user):
+        marcado = ("aberto" if c.get("estado") == "aberto" else "resolvido") in marcados
+        if marcado != sem:
+            achados += numeros
+    numeros = _numeros(achados)
+    return {"incluir": None, "excluir": numeros} if sem else {"incluir": numeros, "excluir": None}
+
+
+async def _chamados_da_celula(
+    session: AsyncSession, user: User
+) -> list[tuple[dict[str, Any], list[str]]]:
+    """Os chamados da equipe da pessoa (chamados.chamados_por_pedidos, `numeros: null`) que a
+    coluna Chamado mostraria a ela, cada um com os números pelos quais o filtro o acha na lista.
+
+    A célula (routers/pedido_logistica.chamados_dos_pedidos) lê a cerca das colunas da lista
+    (`numeros_na_cerca` com `sem_tag_de_quem_devolve`, sem `para_devolucao`), acha o chamado pelo
+    número do sistema do pedido e pelo da plataforma dele (o espelho, `numeroloja`) e tira o
+    chamado de um pedido do sistema de fora da cerca, mesmo com o nº da plataforma igual. Aqui, o
+    mesmo para a lista inteira: fica o chamado sem pedido do sistema ou com ele na cerca; vai o
+    número do sistema (na cerca), os do sistema dos pedidos da cerca com o nº da plataforma dele
+    e o próprio nº da plataforma só quando todo pedido com ele é da cerca (pelo nº da plataforma
+    o ERP acharia também o pedido de fora). Sem cerca (administrador, ou sem tag que corte e sem
+    equipe), todos, como antes (a célula também: `_marketplaces_na_cerca`, `livre`)."""
     from app.routers.chamados import ChamadosPorPedidosIn, chamados_por_pedidos
 
     lidos = await chamados_por_pedidos(ChamadosPorPedidosIn(numeros=None), session, user)
-    sem = "sem" in marcados
-    achados: list[Any] = []
-    for chave, c in (lidos.get("pedidos") or {}).items():
-        if not isinstance(c, dict):
-            continue
-        marcado = ("aberto" if c.get("estado") == "aberto" else "resolvido") in marcados
-        if marcado != sem:
-            achados += [chave, c.get("pedido_bling"), c.get("pedido_marketplace")]
-    numeros = _numeros(achados)
-    return {"incluir": None, "excluir": numeros} if sem else {"incluir": numeros, "excluir": None}
+    chamados = [
+        (str(chave), c) for chave, c in (lidos.get("pedidos") or {}).items() if isinstance(c, dict)
+    ]
+    if await _cerca_das_colunas(session, user) is None:
+        return [
+            (c, _numeros([chave, c.get("pedido_bling"), c.get("pedido_marketplace")]))
+            for chave, c in chamados
+        ]
+    do_sistema = {_limpo(c.get("pedido_bling")) for _, c in chamados} - {""}
+    plataforma = {_limpo(c.get("pedido_marketplace")) for _, c in chamados} - {""}
+    espelho = await _espelho(session, plataforma)
+    pedir = sorted(do_sistema | {n for ns in espelho.values() for n in ns})
+    dentro: set[str] = set()
+    for i in range(0, len(pedir), LOTE_DA_CERCA):
+        dentro.update(
+            await numeros_na_cerca(
+                session, user, pedir[i : i + LOTE_DA_CERCA], sem_tag_de_quem_devolve=True
+            )
+        )
+    saida: list[tuple[dict[str, Any], list[str]]] = []
+    for _, c in chamados:
+        bling, mk = _limpo(c.get("pedido_bling")), _limpo(c.get("pedido_marketplace"))
+        if bling and bling not in dentro:
+            continue  # o chamado de um pedido de fora da cerca: a célula o tira
+        numeros = [bling] if bling else []
+        if mk:
+            pedidos = espelho.get(mk, frozenset())
+            numeros += sorted(pedidos & dentro)
+            if pedidos and pedidos <= dentro:
+                numeros.append(mk)
+        saida.append((c, numeros))
+    return saida
 
 
 async def filtros_da_lista_inteira(
@@ -647,7 +706,7 @@ async def lista(session: AsyncSession, user: User, corpo: dict[str, Any] | None)
     status = pedido.get("status_plataforma")
     if isinstance(status, dict):
         pedido["status_plataforma"] = {
-            "casos": await _status_dos_casos(session),
+            "casos": await _status_dos_casos(session, user),
             "fora": status.get("fora"),
         }
     if "listas_skus" in pedido:
@@ -764,36 +823,203 @@ def tags_dos_pedidos(user: User) -> list[str] | None:
     return tags
 
 
-async def _status_dos_casos(session: AsyncSession) -> dict[str, list[str]]:
-    """{texto do Status na plataforma: [números do sistema]} de todos os casos da Logística (a
-    conta guardada dos urgentes, routers/pedido_logistica.urgentes_guardados)."""
+# 17/12/2026 (revisão do Filtrar de quem consulta): os números da conta guardada dos urgentes
+# (routers/pedido_logistica.urgentes_guardados: o Monitorar, o Envio e o Status de TODOS os casos da
+# Logística, refeita a cada URGENTES_TTL) passam pela cerca de quem consulta UMA vez por conta e por
+# cerca (as tags e as lojas da equipe): o resultado de cada número fica em `_MEMO_DA_CERCA` até a
+# conta mudar. Antes, cada leitura dos urgentes (por pessoa, a cada minuto) e cada página da lista
+# com o Filtrar do Status passariam a história inteira dos casos pela cerca, crescendo sem fim. O
+# armazém (as situações da pessoa) nem passa a história: só os números com pedido nas situações
+# dela, lidos de novo a cada leitura (a situação vale na hora; só a tag e a loja de um pedido podem
+# ficar até um minuto atrás, como a própria conta). Medida: tests/test_pedidos_estoque_migracao
+# (test_revisao_a_cerca_dos_urgentes_…) e a nota do commit.
+_MEMO_DA_CERCA: dict[str, Any] = {"dados": None, "numeros": None, "do_status": None, "cercas": {}}
+MEMO_CERCAS_MAX = 256
+
+
+def esquecer_a_cerca_da_conta() -> None:
+    """Joga fora o memo (routers/pedido_logistica.esquecer_urgentes)."""
+    _MEMO_DA_CERCA.update(dados=None, numeros=None, do_status=None, cercas={})
+
+
+def _memo_da_conta(dados: dict[str, Any]) -> dict[str, Any]:
+    """O memo da conta guardada `dados` (outra conta: começa vazio)."""
+    if _MEMO_DA_CERCA["dados"] is not dados:
+        _MEMO_DA_CERCA.update(dados=dados, numeros=None, do_status=None, cercas={})
+    return _MEMO_DA_CERCA
+
+
+def _numeros_da_conta(dados: dict[str, Any]) -> tuple[frozenset[str], frozenset[str]]:
+    """(os números do sistema, os só da plataforma) de toda a conta guardada: os casos sem o número
+    do sistema entram nos urgentes pelo da plataforma (`so_marketplace`)."""
+    memo = _memo_da_conta(dados)
+    if memo["numeros"] is None:
+        todos: set[str] = set()
+        for g in dados.get("grupos") or ():
+            todos.update(g.get("numeros") or ())
+        for listas in (
+            (dados.get("envio_modos") or {}).values(),
+            (dados.get("status") or {}).values(),
+        ):
+            for numeros in listas:
+                todos.update(numeros)
+        plataforma = frozenset(set(dados.get("so_marketplace") or ()) & todos)
+        memo["numeros"] = (frozenset(todos - plataforma), plataforma)
+    return memo["numeros"]
+
+
+async def _cerca_das_colunas(
+    session: AsyncSession, user: User
+) -> tuple[list[str] | None, set[str] | None] | None:
+    """(tags, lojas) da cerca que as colunas da lista leem (`numeros_na_cerca` com
+    `sem_tag_de_quem_devolve`: quem faz a devolução pelos grupos vai sem a tag); None = sem cerca
+    (o administrador, e quem não tem tag que corte nem equipe). O 403 no_stock_tag de quem não tem
+    tag nenhuma nem é o gerente, como lá."""
+    from app.routers.estoque import _lojas_da_equipe
+
+    if user.role == UserRole.ADMIN:
+        return None
+    tags = tags_dos_pedidos(user)
+    lojas = await _lojas_da_equipe(session, user)
+    if tags is None and lojas is None:
+        return None
+    return tags, lojas
+
+
+async def _na_cerca_pela_conta(
+    session: AsyncSession,
+    dados: dict[str, Any],
+    cerca_das_colunas: tuple[list[str] | None, set[str] | None],
+    numeros: set[str],
+) -> set[str]:
+    """Dentre `numeros` (do sistema), os da cerca (a régua de `numeros_na_cerca`:
+    routers/estoque._pedidos_na_cerca), cada um lido uma vez por conta guardada e por cerca."""
+    from app.routers.estoque import _pedidos_na_cerca
+
+    tags, lojas = cerca_das_colunas
+    chave = (
+        None if tags is None else tuple(sorted(tags)),
+        None if lojas is None else frozenset(lojas),
+    )
+    cercas = _memo_da_conta(dados)["cercas"]
+    # (os da cerca, os de fora, a trava) já lidos nesta conta, nesta cerca. A trava: duas leituras
+    # juntas da mesma cerca (a virada do minuto) não leem a história duas vezes.
+    vistos: tuple[set[str], set[str], asyncio.Lock] | None = cercas.get(chave)
+    if vistos is None:
+        vistos = (set(), set(), asyncio.Lock())
+        if len(cercas) < MEMO_CERCAS_MAX:
+            cercas[chave] = vistos
+    dentro, fora, trava = vistos
+    async with trava:
+        faltam = sorted(numeros - dentro - fora)
+        for i in range(0, len(faltam), LOTE_DA_CERCA):
+            lote = faltam[i : i + LOTE_DA_CERCA]
+            achados = await _pedidos_na_cerca(session, lote, tags, lojas=lojas)
+            dentro.update(n for n in lote if n in achados)
+            fora.update(n for n in lote if n not in achados)
+    return numeros & dentro
+
+
+async def _espelho(session: AsyncSession, plataforma: set[str]) -> dict[str, frozenset[str]]:
+    """Nº da plataforma -> os números do sistema dos pedidos com ele (o espelho, `numeroloja`)."""
+    achados: dict[str, set[str]] = {m: set() for m in plataforma}
+    pedir = sorted(plataforma)
+    for i in range(0, len(pedir), LOTE_DA_CERCA):
+        linhas = await session.execute(
+            select(BlingOrder.numero, BlingOrder.numeroloja).where(
+                BlingOrder.numeroloja.in_(pedir[i : i + LOTE_DA_CERCA])
+            )
+        )
+        for numero, da_plataforma in linhas:
+            if (n := _limpo(numero)) and da_plataforma in achados:
+                achados[da_plataforma].add(n)
+    return {m: frozenset(ns) for m, ns in achados.items()}
+
+
+async def _com_pedido_nas_situacoes(session: AsyncSession, situacoes: list[str]) -> set[str]:
+    """Os números com algum pedido numa das `situacoes` (o que a lista do armazém pode mostrar:
+    poucos, os de trabalho; o índice ix_bling_orders_situacao)."""
+    linhas = await session.execute(
+        select(BlingOrder.numero)
+        .where(BlingOrder.situacao.in_(situacoes), BlingOrder.bling_id.is_not(None))
+        .distinct()
+    )
+    return {n for (n,) in linhas if n}
+
+
+async def _da_conta_na_cerca(
+    session: AsyncSession, user: User, dados: dict[str, Any], numeros: set[str]
+) -> tuple[set[str], dict[str, frozenset[str]]]:
+    """Dentre `numeros` da conta guardada `dados`: (os do sistema na cerca das colunas da lista,
+    os só da plataforma com os pedidos do espelho deles que estão na cerca). O nº da plataforma só
+    fica com pedido no espelho e TODOS na cerca (pelo nº da plataforma o ERP e a célula achariam
+    também o pedido de fora); sem cerca, todos ficam, como para o administrador. Para o armazém (as
+    situações da pessoa), os do sistema sem pedido nas situações dela nem passam pela cerca: a
+    lista dela não os mostra."""
+    do_sistema, so_plataforma = _numeros_da_conta(dados)
+    sistema = numeros & do_sistema
+    plataforma = numeros & so_plataforma
+    situacoes = situacoes_da_pessoa(user)
+    if situacoes is not None and sistema:
+        sistema &= await _com_pedido_nas_situacoes(session, situacoes)
+    espelho = await _espelho(session, plataforma) if plataforma else {}
+    cerca_das_colunas = await _cerca_das_colunas(session, user)
+    if cerca_das_colunas is None:
+        return sistema, {m: espelho.get(m, frozenset()) for m in plataforma}
+    pedir = sistema | {n for ns in espelho.values() for n in ns}
+    dentro = await _na_cerca_pela_conta(session, dados, cerca_das_colunas, pedir)
+    return sistema & dentro, {m: ns for m, ns in espelho.items() if ns and ns <= dentro}
+
+
+async def _status_dos_casos(session: AsyncSession, user: User) -> dict[str, list[str]]:
+    """{texto do Status na plataforma: [números do sistema]} dos casos da Logística (a conta
+    guardada dos urgentes, routers/pedido_logistica.urgentes_guardados) que a célula Status da
+    pessoa mostra: 17/12/2026 (revisão), só os da cerca das colunas da lista (a célula: POST
+    /api/pedidos-venda/logistica, `numeros_na_cerca` com `sem_tag_de_quem_devolve`). O ERP aplica
+    os casos a todo pedido da cerca da lista, que solta a tag no Aguardando Devolução para quem só
+    vê a devolução (`situacoes_sem_tag`): sem este corte, o filtro e a contagem diriam o texto do
+    caso que a célula desse pedido não mostra. O pedido sem o caso conta pelo texto da conta, como
+    a célula dele. Para o armazém, só os pedidos nas situações dele (os outros a lista não
+    mostra)."""
     from app.routers.pedido_logistica import urgentes_guardados  # o router importa este módulo
 
-    return (await urgentes_guardados(session)).get("status") or {}
+    dados = await urgentes_guardados(session)
+    casos = dados.get("status") or {}
+    if not casos:
+        return {}
+    memo = _memo_da_conta(dados)
+    if memo.get("do_status") is None:
+        memo["do_status"] = frozenset(n for numeros in casos.values() for n in numeros)
+    todos = memo["do_status"]
+    dentro, _ = await _da_conta_na_cerca(session, user, dados, todos)
+    if dentro == todos:
+        return casos
+    saida = {texto: [n for n in numeros if n in dentro] for texto, numeros in casos.items()}
+    return {texto: numeros for texto, numeros in saida.items() if numeros}
 
 
-async def numeros_na_lista(session: AsyncSession, user: User, numeros: list[str]) -> list[str]:
-    """17/12/2026: dentre os números de pedido do sistema, os que a LISTA da pessoa pode mostrar
-    (o Monitorar e o Envio de quem consulta: routers/pedido_logistica._para_a_consulta): a cerca
-    (`numeros_na_cerca`: as tags e as lojas da equipe) e as situações dela
-    (`situacoes_da_pessoa`, a do pedido MAIS NOVO com o número). Sem as situações, o armazém
-    receberia o número (e o modo de envio) de um pedido Cancelado ou Entregue que a lista dele
-    nunca mostra. Em lotes de LOTE_DA_CERCA. Só lê (as colunas da lista): quem faz a devolução
-    pelos grupos vai sem a tag (`sem_tag_de_quem_devolve`, como a cerca da lista dela)."""
-    dentro: list[str] = []
-    for i in range(0, len(numeros), LOTE_DA_CERCA):
-        dentro += await numeros_na_cerca(
-            session, user, numeros[i : i + LOTE_DA_CERCA], sem_tag_de_quem_devolve=True
-        )
+async def numeros_na_lista(
+    session: AsyncSession, user: User, dados: dict[str, Any], numeros: set[str]
+) -> set[str]:
+    """17/12/2026: dentre os números da conta guardada `dados`, os que a LISTA da pessoa pode
+    mostrar (o Monitorar e o Envio de quem consulta: routers/pedido_logistica._para_a_consulta): a
+    cerca das colunas da lista (`_da_conta_na_cerca`: as tags e as lojas da equipe; quem faz a
+    devolução pelos grupos, sem a tag) e as situações dela (`situacoes_da_pessoa`, a do pedido MAIS
+    NOVO com o número, lida na hora). Sem as situações, o armazém receberia o número (e o modo de
+    envio) de um pedido Cancelado ou Entregue que a lista dele nunca mostra. 17/12/2026 (revisão):
+    o caso só com o nº da plataforma vale pelos pedidos dele (o espelho): o nº fica quando a cerca
+    tem todos e as situações, algum."""
+    sistema, plataforma = await _da_conta_na_cerca(session, user, dados, numeros)
     situacoes = situacoes_da_pessoa(user)
-    if situacoes is None or not dentro:
-        return dentro
+    if situacoes is None:
+        return sistema | set(plataforma)
+    pedir = sorted(sistema | {n for ns in plataforma.values() for n in ns})
     nas: set[str] = set()
-    for i in range(0, len(dentro), LOTE_DA_CERCA):
+    for i in range(0, len(pedir), LOTE_DA_CERCA):
         nas |= await _da_equipe_nas_situacoes(
-            session, dentro[i : i + LOTE_DA_CERCA], situacoes, None
+            session, pedir[i : i + LOTE_DA_CERCA], situacoes, None
         )
-    return [n for n in dentro if n in nas]
+    return (sistema & nas) | {m for m, ns in plataforma.items() if ns & nas}
 
 
 async def numeros_na_cerca(

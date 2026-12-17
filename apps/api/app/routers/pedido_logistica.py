@@ -291,8 +291,10 @@ async def _casos(session: AsyncSession, numeros: list[str]) -> dict[str, Logisti
 
 
 def esquecer_urgentes() -> None:
-    """Joga fora a conta guardada (os testes, e quem precisar reler já)."""
+    """Joga fora a conta guardada (os testes, e quem precisar reler já), e com ela a cerca que
+    quem consulta leu dela (pedidos_consulta._MEMO_DA_CERCA)."""
     _urgentes.update(em=0.0, dados=None)
+    pedidos_consulta.esquecer_a_cerca_da_conta()
 
 
 def _fuso(valor: datetime) -> datetime:
@@ -342,6 +344,11 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
     por_modo: dict[str, set[str]] = {}
     # O texto da coluna Status na plataforma de cada pedido do sistema ("" = o caso não diz).
     status_do_pedido: dict[str, str] = {}
+    # 17/12/2026 (revisão): os números que entram pelo da plataforma (o caso sem o do sistema).
+    # Só o servidor os usa (pedidos_consulta.numeros_na_lista: quem consulta os recebe pelos
+    # pedidos do espelho na cerca dela); não saem na resposta.
+    do_sistema_vistos: set[str] = set()
+    so_plataforma: set[str] = set()
 
     def entra(chave: str, c: Any, numero: str) -> None:
         grupos[chave]["numeros"].add(numero)
@@ -351,6 +358,10 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
         numero = (c.pedido_bling or "").strip() or (c.pedido_marketplace or "").strip()
         if not numero:
             continue
+        if (c.pedido_bling or "").strip():
+            do_sistema_vistos.add(numero)
+        else:
+            so_plataforma.add(numero)
         if c.envio_flex is True:
             flex["numeros"].add(numero)
             flex["pedidos"].add((c.pedido_marketplace or "").strip() or numero)
@@ -418,6 +429,7 @@ async def _urgentes_agora(session: AsyncSession) -> dict[str, Any]:
         "flex": {"pedidos": len(flex["pedidos"]), "numeros": sorted(flex["numeros"])},
         "envio_modos": {modo: sorted(numeros) for modo, numeros in por_modo.items()},
         "status": por_status,
+        "so_marketplace": sorted(so_plataforma - do_sistema_vistos),
         "lido_em": datetime.now(UTC).replace(microsecond=0).isoformat(),
     }
 
@@ -428,7 +440,11 @@ def _para(user: User, dados: dict[str, Any], *, com_status: bool = False) -> dic
     de antes, que só conhecia essa opção. `status` (M-910) só vai com o pedido (a tela lê isto a
     cada minuto e ele leva todos os casos) e nunca a quem tem a coluna fechada."""
     ver_flex = flex_config.pode_ver(user)
-    saida = {k: v for k, v in dados.items() if k not in ("flex", "envio_modos", "status")}
+    saida = {
+        k: v
+        for k, v in dados.items()
+        if k not in ("flex", "envio_modos", "status", "so_marketplace")
+    }
     if com_status and "status" not in acesso_colunas.ocultas(user, "pedidos"):
         saida["status"] = dados["status"]
     saida["envio"] = envio_modo.filtro_out(dados.get("envio_modos") or {}, ver_flex=ver_flex)
@@ -453,7 +469,9 @@ async def _para_a_consulta(
     leitura da cerca, com as situações da pessoa (`pedidos_consulta.numeros_na_lista`: o armazém
     não recebe o número de um pedido Cancelado ou Entregue que a lista dele nunca mostra). O
     Status e o `flex` não vão: o Status de quem consulta é posto no servidor
-    (services/pedidos_consulta.lista)."""
+    (services/pedidos_consulta.lista). 17/12/2026 (revisão): a cerca de cada número é lida uma
+    vez por conta guardada e por cerca, e o caso só com o nº da plataforma entra pelos pedidos dele
+    (o espelho) na cerca dela."""
     abertos: list[dict[str, Any]] = []
     if pedidos_consulta.coluna_aberta(user, "logistica"):
         # 16/12/2026: as opções do Filtrar do Monitorar que o grupo desliga não vêm (nem na célula).
@@ -469,10 +487,11 @@ async def _para_a_consulta(
         }
     todos = {n for g in abertos for n in g["numeros"]}
     todos |= {n for numeros in (modos or {}).values() for n in numeros}
+    # 17/12/2026 (revisão): a cerca de cada número uma vez por conta guardada (não a cada leitura),
+    # o armazém só com os pedidos nas situações dele, e o caso só com o nº da plataforma pelos
+    # pedidos dele na cerca (pedidos_consulta.numeros_na_lista).
     dentro = (
-        set(await pedidos_consulta.numeros_na_lista(session, user, sorted(todos)))
-        if todos
-        else set()
+        await pedidos_consulta.numeros_na_lista(session, user, dados, todos) if todos else set()
     )
     grupos = []
     for g in abertos:

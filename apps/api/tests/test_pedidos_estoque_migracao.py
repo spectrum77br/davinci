@@ -1090,6 +1090,152 @@ async def test_o_envio_vai_a_quem_consulta_so_com_os_pedidos_da_cerca_e_das_situ
         assert opcoes(corpo)["correios"] == esperado, situacao
 
 
+# ── 17/12/2026 (revisão): o Monitorar e o Envio de quem consulta ─────────────────────────────────
+URGENTES = "/api/pedidos-venda/logistica/urgentes"
+
+
+def _correios(corpo):
+    return {o["chave"]: o.get("numeros") for o in corpo["envio"]["opcoes"]}.get("correios")
+
+
+async def test_revisao_o_caso_so_com_o_numero_da_plataforma_vale_pelo_pedido_da_cerca(
+    client, db, harry, make_user, auth_as
+):
+    """O caso da Logística sem o número do sistema entra nos urgentes pelo da plataforma (o
+    administrador o recebe; a lista do ERP acha a venda pelos dois). Para quem consulta, ele vale
+    pelo pedido com esse nº da plataforma (o espelho, `numeroloja`), sem alargar a cerca: só com
+    pedido dela e nenhum de fora (o pedido em dobro com um de outra tag fica fora, e o sem
+    espelho também); nas situações do armazém basta um dos pedidos (o outro cancelado)."""
+
+    def pedido(bling_id, numero, codigo, da_plataforma, situacao="21"):
+        return BlingOrder(
+            bling_id=bling_id,
+            numero=numero,
+            numeroloja=da_plataforma,
+            item_codigo=codigo,
+            item_index=0,
+            situacao=situacao,
+        )
+
+    db.add_all(
+        [
+            pedido(71, "313601", "dg090.pi", "MK-DENTRO"),
+            pedido(72, "313602", "dg091.sp", "MK-FORA"),
+            pedido(73, "313603", "dg090.pi", "MK-DOBRO"),
+            pedido(74, "313604", "dg091.sp", "MK-DOBRO"),
+            pedido(75, "313605", "dg090.pi", "MK-JUNTO"),
+            pedido(76, "313606", "dg090.pi", "MK-JUNTO", situacao="12"),
+        ]
+    )
+    todos = ["MK-DENTRO", "MK-DOBRO", "MK-FORA", "MK-JUNTO", "MK-SEM-ESPELHO"]
+    for mk in todos:
+        db.add(
+            Logistica(
+                pedido_marketplace=mk,
+                plataforma="Shopee",
+                conta="kfa",
+                status_bling="Problemas",
+                envio_tipo="90006 · Correios",
+                envio_flex=False,
+            )
+        )
+    await db.commit()
+    corpo = (await client.get(URGENTES)).json()
+    assert _correios(corpo) == todos and "so_marketplace" not in corpo
+    assert {g["chave"]: g["numeros"] for g in corpo["grupos"]}["problemas"] == todos
+
+    marco = await make_user(role=UserRole.USER, permissions=VER)
+    marco.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(marco)
+    corpo = (await client.get(URGENTES)).json()
+    assert set(corpo) == {"grupos", "envio", "lido_em"}
+    assert _correios(corpo) == ["MK-DENTRO", "MK-JUNTO"]
+    assert {g["chave"]: g["numeros"] for g in corpo["grupos"]}["problemas"] == [
+        "MK-DENTRO",
+        "MK-JUNTO",
+    ]
+
+    paris = await make_user(role=UserRole.USER, permissions=ESTOQUE)
+    paris.stock_tags = ["pi"]
+    await db.commit()
+    auth_as(paris)
+    assert _correios((await client.get(URGENTES)).json()) == ["MK-DENTRO", "MK-JUNTO"]
+    await db.execute(
+        update(BlingOrder).where(BlingOrder.numero == "313601").values(situacao="9")
+    )
+    await db.commit()
+    assert _correios((await client.get(URGENTES)).json()) == ["MK-JUNTO"]
+
+
+async def test_revisao_a_cerca_dos_urgentes_de_quem_consulta_nao_rele_a_historia(
+    db, make_user, monkeypatch
+):
+    """Os números do Envio, do Monitorar e do Status de quem consulta passam pela cerca uma vez
+    por conta guardada (o minuto dos urgentes) e por cerca, não a cada leitura; o armazém (as três
+    situações) só passa os pedidos que estão nelas, não a história inteira. O Status da lista
+    dela (services/pedidos_consulta.lista) usa a mesma conta."""
+    from app.routers import estoque
+
+    historia = [str(400000 + i) for i in range(3000)]
+    db.add_all(
+        [
+            BlingOrder(
+                bling_id=80000 + i, numero=n, item_codigo="dg090.pi", item_index=0, situacao="9"
+            )
+            for i, n in enumerate(historia)
+        ]
+    )
+    db.add(
+        BlingOrder(
+            bling_id=79999, numero="313701", item_codigo="dg090.pi", item_index=0, situacao="21"
+        )
+    )
+    await db.commit()
+    problemas = {"chave": "problemas", "nome": "Problemas", "dica": "", "grave": False}
+    dados = {
+        "grupos": [{**problemas, "pedidos": 1, "numeros": ["313701"]}],
+        "envio_modos": {"correios": [*historia, "313701"]},
+        "status": {"Entregue": historia, "A caminho": ["313701"]},
+        "lido_em": "2026-12-17T10:00:00+00:00",
+    }
+    cercados: list[int] = []
+    de_verdade = estoque._pedidos_na_cerca
+
+    async def espia(session, pedidos, tags, *, lojas=None):
+        cercados.append(len(pedidos))
+        return await de_verdade(session, pedidos, tags, lojas=lojas)
+
+    monkeypatch.setattr(estoque, "_pedidos_na_cerca", espia)
+
+    paris = await make_user(role=UserRole.USER, permissions=ESTOQUE)
+    paris.stock_tags = ["pi"]
+    await db.commit()
+    for _ in range(2):
+        saida = await pedido_logistica._para_a_consulta(db, paris, dados)
+        assert _correios(saida) == ["313701"]
+    assert sum(cercados) <= 1, "o armazém só passa o pedido aberto, e uma vez"
+
+    cercados.clear()
+    marco = await make_user(role=UserRole.USER, permissions=VER)
+    marco.stock_tags = ["pi"]
+    await db.commit()
+    for _ in range(3):
+        saida = await pedido_logistica._para_a_consulta(db, marco, dados)
+        assert len(_correios(saida)) == 3001
+    # A mesma cerca do paris (as tags .pi, sem equipe): o 313701 ele já passou.
+    assert sum(cercados) == 3000, "a história passa uma vez por conta guardada e por cerca"
+
+    async def guardada(_session):
+        return dados
+
+    monkeypatch.setattr(pedido_logistica, "urgentes_guardados", guardada)
+    assert await svc._status_dos_casos(db, marco) == dados["status"]
+    assert sum(cercados) == 3000, "o Status da lista usa a mesma conta"
+    await pedido_logistica._para_a_consulta(db, marco, {**dados})
+    assert sum(cercados) == 3000 + 3001, "a conta do minuto seguinte relê"
+
+
 async def test_a_localizacao_vem_com_o_status_fechado_e_some_fechada(
     client, db, harry, make_user, auth_as
 ):
