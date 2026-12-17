@@ -389,11 +389,12 @@ export type ContatoGarantia = {
   completo: boolean
   vazio: 'plataforma' | 'lendo' | 'sem_cadastro' | null
 }
-export const FONTE_DO_CONTATO: Record<string, string> = { sac: 'SAC do site', bling: 'Bling' }
+// Prévia 180 (M-1032, 17/12/2026): a fonte `bling` (o contato veio do pedido) aparece como "pedido".
+export const FONTE_DO_CONTATO: Record<string, string> = { sac: 'SAC do site', bling: 'pedido' }
 export function porqueSemContato(c: ContatoGarantia, plataforma: string | null): string {
   if (c.vazio === 'plataforma') return `${nomePlataforma(plataforma)} não informa o e-mail nem o telefone do comprador.`
-  if (c.vazio === 'lendo') return 'Buscando no Bling — aparece em até 10 minutos.'
-  return 'O Bling não tem e-mail nem telefone deste comprador.'
+  if (c.vazio === 'lendo') return 'Buscando no sistema de pedidos — aparece em até 10 minutos.'
+  return 'O pedido não tem e-mail nem telefone deste comprador.'
 }
 
 export type LogLinha = {
@@ -525,7 +526,7 @@ export const STATUS: Record<StatusGarantia, { rotulo: string; dica: string }> = 
 // o produto ainda não chegou.
 export const ENTREGUE_SEM_DATA = {
   rotulo: 'Entregue — sem data no DaVinci',
-  dica: 'o Bling já marca o pedido como entregue, mas nenhuma fonte do DaVinci tem a data de entrega — sem ela não há prazo (a data inicial não se digita)',
+  dica: 'o sistema de pedidos já marca o pedido como entregue, mas nenhuma fonte do DaVinci tem a data de entrega — sem ela não há prazo (a data inicial não se digita)',
 }
 export function statusInfo(s: string | null | undefined, entregueSemData = false) {
   if (s === 'aguardando_entrega' && entregueSemData) return ENTREGUE_SEM_DATA
@@ -569,7 +570,7 @@ export function rotuloDoTipo(t: string | null | undefined): string {
 export const AVISOS: Record<string, string> = {
   pedido_sem_produto_uranyx: 'O pedido não tem produto Uranyx (SKU u…, dg… ou a0…). Confira se é o pedido certo.',
   aguardando_entrega: 'O pedido ainda não tem data de entrega: a garantia fica "Aguardando entrega" e o prazo entra sozinho quando a entrega aparecer.',
-  entregue_sem_data: 'O Bling já dá o pedido como entregue, mas o DaVinci não tem a data de entrega (a Logística só guarda a data desde 15/07/2026). A garantia fica sem prazo até a data aparecer — a data inicial não se digita.',
+  entregue_sem_data: 'O sistema de pedidos já dá o pedido como entregue, mas o DaVinci não tem a data de entrega (a Logística só guarda a data desde 15/07/2026). A garantia fica sem prazo até a data aparecer — a data inicial não se digita.',
   pedido_ja_tem_garantia: 'Este pedido já tem garantia cadastrada (em outra NF) — confira se não é o mesmo aparelho.',
   cpf_diferente_do_pedido: 'O CPF informado é diferente do CPF que está no pedido.',
   nf_nao_e_do_pedido: 'A NF informada não está entre as notas deste pedido.',
@@ -655,7 +656,7 @@ export const ERROS: Record<string, string> = {
   nf_invalida: 'NF inválida — use só números (até 9 dígitos).',
   nf_serie_invalida: 'Série inválida — até 3 números.',
   nome_invalido: 'Informe o nome do cliente (mínimo 3 letras).',
-  pedido_nao_encontrado: 'Pedido não encontrado no DaVinci — confira o número (do Bling ou da plataforma).',
+  pedido_nao_encontrado: 'Pedido não encontrado no DaVinci — confira o número.',
   pedido_sem_entrega: 'O pedido ainda não tem data de entrega — cadastre a garantia depois da entrega.',
   garantia_duplicada: 'Já existe garantia para este CPF nesta NF.',
   garantia_nao_encontrada: 'Garantia não encontrada (ou é de uma conta fora da sua equipe).',

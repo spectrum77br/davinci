@@ -71,7 +71,7 @@ const semGarantia = computed(() => {
             <span
               v-if="s.pedido_bling && g.pedido_bling !== s.pedido_bling"
               class="rounded border border-amber-400/60 bg-amber-50 px-1 text-[10px] font-medium text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300"
-              :title="`garantia do pedido ${g.pedido_bling}, não do pedido desta conversa`"
+              :title="`garantia do pedido ${g.pedido_marketplace || g.pedido_bling}, não do pedido desta conversa`"
               data-outro-pedido
             >outro pedido</span>
           </div>

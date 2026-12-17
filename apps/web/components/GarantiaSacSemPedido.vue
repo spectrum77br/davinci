@@ -15,7 +15,6 @@ import {
   dataHoraBR,
   errosDaApi,
   nomeDaLinha,
-  nomePlataforma,
   type GarantiaLinha,
   type SacSemPedido,
   type SacSemPedidoLista,
@@ -85,11 +84,11 @@ async function buscar() {
 const ligando = ref<number | null>(null)
 async function vincular(s: SacSemPedido, g: GarantiaLinha) {
   if (ligando.value !== null) return
-  if (!window.confirm(`Ligar o SAC ${s.protocolo} à venda do pedido ${g.pedido_bling} (${nomeDaLinha(g)})?`)) return
+  if (!window.confirm(`Ligar o SAC ${s.protocolo} à venda do pedido ${g.pedido_marketplace || g.pedido_bling} (${nomeDaLinha(g)})?`)) return
   ligando.value = g.id
   try {
     await api(`/api/garantias/sac/${s.id}/vincular`, { method: 'POST', body: { garantia_id: g.id } })
-    toasts.success(`SAC ${s.protocolo} ligado ao pedido ${g.pedido_bling}`, 'O caso aparece na linha da venda, com o botão Confirmar.')
+    toasts.success(`SAC ${s.protocolo} ligado ao pedido ${g.pedido_marketplace || g.pedido_bling}`, 'O caso aparece na linha da venda, com o botão Confirmar.')
     itens.value = itens.value.filter((x) => x.id !== s.id)
     total.value = Math.max(0, total.value - 1)
     aberto.value = null
@@ -145,7 +144,7 @@ const vazio = (v: string | null | undefined) => (v && v.trim() ? v : '—')
           <ul v-if="resultados.length" class="max-h-56 space-y-1 overflow-y-auto">
             <li v-for="r in resultados" :key="r.id" class="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border bg-background px-2.5 py-1.5 text-xs">
               <span class="font-medium">{{ nomeDaLinha(r) }}</span>
-              <span class="text-muted-foreground">pedido {{ r.pedido_bling }}<template v-if="r.plataforma"> · {{ nomePlataforma(r.plataforma) }}</template><template v-if="r.conta"> · {{ r.conta }}</template> · entrega {{ dataCurta(r.data_inicio) }}</span>
+              <span class="inline-flex flex-wrap items-center gap-x-1 text-muted-foreground" data-sac-venda-pedido><PlataformaSimbolo v-if="r.pedido_marketplace && r.plataforma" :plataforma="r.plataforma" :tamanho="13" /><template v-else>pedido </template>{{ r.pedido_marketplace || r.pedido_bling }}<template v-if="r.conta"> · {{ r.conta }}</template> · entrega {{ dataCurta(r.data_inicio) }}</span>
               <span v-if="r.produto_nome" class="text-muted-foreground">· {{ r.produto_nome }}</span>
               <Button size="sm" class="ml-auto h-7" :disabled="ligando !== null" :data-ligar-garantia="r.id" @click="vincular(s, r)">
                 <Loader2 v-if="ligando === r.id" class="mr-1 size-3.5 animate-spin" /><Link2 v-else class="mr-1 size-3.5" /> ligar

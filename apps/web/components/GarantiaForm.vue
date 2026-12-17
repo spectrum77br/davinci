@@ -18,7 +18,6 @@ import {
   dataBR,
   errosDaApi,
   formatarCpf,
-  nomePlataforma,
   rotuloNota,
   textoAviso,
   validarFormulario,
@@ -47,7 +46,8 @@ const { api } = useApi()
 const edicao = computed(() => !!props.garantia)
 
 const form = reactive<FormGarantia>({
-  pedido: props.garantia?.pedido_bling || props.pedidoInicial || '',
+  // Prévia 180 (M-1032): o nº da plataforma primeiro (a busca e a correção aceitam os dois).
+  pedido: props.garantia?.pedido_marketplace || props.garantia?.pedido_bling || props.pedidoInicial || '',
   nf_numero: props.garantia?.nf_numero || '',
   nf_serie: props.garantia?.nf_serie || '',
   cliente_nome: props.garantia?.cliente_nome || '',
@@ -203,7 +203,7 @@ onKeyStroke('Escape', () => { if (!salvando.value) emit('fechar') })
               autocomplete="off"
               spellcheck="false"
               class="font-mono"
-              placeholder="nº do Bling ou da plataforma"
+              placeholder="nº do pedido"
               @keydown.enter.prevent="buscarPedido"
               @blur="form.pedido.trim() && buscarPedido()"
             />
@@ -218,8 +218,9 @@ onKeyStroke('Escape', () => { if (!salvando.value) emit('fechar') })
         <!-- o pedido encontrado -->
         <section v-if="consulta" class="space-y-2 rounded-lg border bg-muted/30 p-3 text-sm" data-pedido-encontrado>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span><span class="text-muted-foreground">Bling</span> <span class="font-mono">{{ consulta.pedido_bling }}</span></span>
-            <span v-if="consulta.pedido_marketplace"><span class="text-muted-foreground">{{ nomePlataforma(consulta.plataforma) || 'Plataforma' }}</span> <span class="font-mono">{{ consulta.pedido_marketplace }}</span></span>
+            <!-- Prévia 180 (M-1032): com o nº da plataforma, o símbolo + ele; sem, só o nº de hoje. -->
+            <span v-if="consulta.pedido_marketplace" class="inline-flex items-center gap-1" data-consulta-pedido-plataforma><PlataformaSimbolo v-if="consulta.plataforma" :plataforma="consulta.plataforma" :tamanho="14" /><span class="font-mono">{{ consulta.pedido_marketplace }}</span></span>
+            <span v-else class="font-mono">{{ consulta.pedido_bling }}</span>
             <span v-if="consulta.conta" class="text-muted-foreground">{{ consulta.conta }}</span>
             <span v-if="consulta.situacao" class="rounded bg-muted px-1.5 py-px text-xs">{{ consulta.situacao }}</span>
           </div>
