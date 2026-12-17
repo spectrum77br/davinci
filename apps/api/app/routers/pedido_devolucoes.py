@@ -12,7 +12,8 @@
 (A devolução de UM pedido, a janela da M-834, é outra rota: routers/pedido_devolucao.py.)
 
 Quem lê (M-959, 16/12/2026): o Pedidos inteiro e quem tem a linha Devoluções dos grupos
-(`devolucoes` Ver, a mesma da tela Devoluções), este com a cerca dele. Esta lista só consulta: mover
+(`devolucoes` Ver, a mesma da tela Devoluções), este com a cerca da equipe; a tag de estoque não
+corta (17/12/2026, igual à tela Devoluções: regras.na_cerca). Esta lista só consulta: mover
 (`devolucoes_mover`) e resolver (`devolucoes_resolver`) são de /api/devolutions e de
 /api/devolucoes-painel. O Financeiro é só do administrador: as duas rotas dele recusam os outros
 (403) e a lista manda `financeiro` vazio para quem não é. As regras (qual pedido é o da peça, quem

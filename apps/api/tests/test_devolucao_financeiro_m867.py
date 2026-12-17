@@ -37,6 +37,7 @@ from app.models import (
     HistoricoEvento,
     ProdutoCadastro,
     ProdutoCadastroTipo,
+    StoreInfo,
     UserRole,
 )
 from app.models.devolucao_financeiro import MOTIVO_ATE_30_11, DevolucaoPedidoFinanceiro
@@ -333,7 +334,9 @@ async def test_estoque_fora_do_ar_nao_derruba_a_lista(client, db, admin, estoque
     assert (corpo["itens"][0]["descricao"], corpo["itens"][0]["custo"]) == ("Celular escrito", None)
 
 
-async def test_quem_so_consulta_ve_a_cerca_e_nada_do_financeiro(client, db, make_user, auth_as):
+async def test_quem_so_consulta_le_sem_o_financeiro(client, db, make_user, auth_as):
+    """A tag de estoque não corta a lista (17/12/2026): quem tem a linha Devoluções e nenhuma equipe
+    lê todas as peças, como na tela Devoluções. O Financeiro continua só do administrador."""
     ver = {"devolucoes": {"view": True, "edit": False, "delete": False}}
     await _gravar(
         db,
@@ -350,13 +353,13 @@ async def test_quem_so_consulta_ve_a_cerca_e_nada_do_financeiro(client, db, make
     corpo = (await client.get(ROTA)).json()
 
     assert corpo["pode_financeiro"] is False
-    assert [i["pedido_bling"] for i in corpo["itens"]] == ["300601"]
-    item = corpo["itens"][0]
-    assert (item["financeiro"], item["financeiro_lancado_em"], item["pode_financeiro"]) == (
-        None,
-        None,
-        False,
-    )
+    assert sorted(i["pedido_bling"] for i in corpo["itens"]) == ["300601", "300602"]
+    for item in corpo["itens"]:
+        assert (item["financeiro"], item["financeiro_lancado_em"], item["pode_financeiro"]) == (
+            None,
+            None,
+            False,
+        )
     # As rotas do Financeiro são só do administrador.
     corpo = {
         "pedidos": [_ref("300601")],
@@ -376,28 +379,68 @@ async def test_quem_so_consulta_ve_a_cerca_e_nada_do_financeiro(client, db, make
         assert (await client.get(ROTA)).status_code == 403
 
 
-async def test_a_cerca_e_do_pedido_nao_do_numero(client, db, make_user, auth_as):
-    """O número se repete entre anos: o pedido de 2025 dentro da cerca não abre o de 2026, nem pela
-    tag do item nem pela loja da equipe; e o item de qualquer linha do pedido vale."""
+async def test_a_tag_do_estoque_nao_corta_so_a_equipe(client, db, make_user, auth_as):
+    """17/12/2026 (Eduardo: "tem que ser igual de antigamente. ela precisa ver todos para fazer as
+    devoluções corretamente"). A thatcher tem só a tag `dv` (a do estoque dela) e as equipes dela:
+    ela lê as peças de QUALQUER produto das lojas das equipes dela (a mala, o celular .sp), e não as
+    de loja de outra equipe, nem com o produto da tag dela. Sem equipe (o churchill), lê todas. O
+    pedido de um ano não abre o de outro: a loja que vale é a do pedido da peça (o de 2026)."""
     ver = {"devolucoes": {"view": True, "edit": False, "delete": False}}
+    sufixo = uuid4().hex[:8]
+    loja_101, loja_102 = f"91{sufixo}", f"92{sufixo}"
+    dono = await make_user(role=UserRole.USER, permissions={})
+    db.add_all(
+        [
+            StoreInfo(
+                user_id=dono.id,
+                platform="shopee",
+                account_name=f"loja-a-{sufixo}",
+                sales_team=101,
+                bling_store_id=loja_101,
+            ),
+            StoreInfo(
+                user_id=dono.id,
+                platform="shopee",
+                account_name=f"loja-b-{sufixo}",
+                sales_team=102,
+                bling_store_id=loja_102,
+            ),
+        ]
+    )
     ano_passado = datetime(2025, 5, 1, tzinfo=UTC)
     await _gravar(
         db,
-        _pedido("300611", bling_id=61, data=ano_passado, item_codigo="dg053.pi"),
-        _pedido("300611", bling_id=62, item_codigo="b030.18"),
+        _pedido("300611", loja=loja_101, item_codigo="b030.18"),
         _peca("300611", sku="b030.18"),
-        _pedido("300612", item_codigo="b030.18"),
-        _pedido("300612", item_index=1, item_codigo="dg053.pi"),
-        _peca("300612", sku="b030.18"),
+        _pedido("300612", loja=loja_101, item_codigo="dg053.sp"),
+        _peca("300612", sku="dg053.sp"),
+        _pedido("300613", loja=loja_102, item_codigo="dg053.dv"),
+        _peca("300613", sku="dg053.dv"),
+        _pedido("300614", bling_id=65, data=ano_passado, loja=loja_101, item_codigo="dg053.dv"),
+        _pedido("300614", bling_id=66, loja=loja_102, item_codigo="dg053.dv"),
+        _peca("300614", sku="dg053.dv"),
     )
-    pi = await make_user(role=UserRole.USER, permissions=ver)
-    pi.stock_tags = ["pi"]
+    thatcher = await make_user(role=UserRole.USER, permissions=ver)
+    thatcher.stock_tags = ["dv"]
+    thatcher.sales_teams = [101]
     await db.commit()
-    auth_as(pi)
+    auth_as(thatcher)
 
-    itens = (await client.get(ROTA)).json()["itens"]
+    async def _ve() -> list[tuple[str, int]]:
+        r = await client.get(ROTA)
+        assert r.status_code == 200, r.text
+        return sorted({(i["pedido_bling"], i["bling_id"]) for i in r.json()["itens"]})
 
-    assert [(i["pedido_bling"], i["bling_id"]) for i in itens] == [("300612", _bid("300612"))]
+    assert await _ve() == [("300611", _bid("300611")), ("300612", _bid("300612"))]
+
+    thatcher.sales_teams = None  # sem equipe: todas, a tag não tira nenhuma
+    await db.commit()
+    assert await _ve() == [
+        ("300611", _bid("300611")),
+        ("300612", _bid("300612")),
+        ("300613", _bid("300613")),
+        ("300614", 66),
+    ]
 
 
 async def test_a_cerca_da_equipe_e_a_loja_do_pedido(client, db, make_user, auth_as, monkeypatch):
@@ -423,7 +466,6 @@ async def test_a_cerca_da_equipe_e_a_loja_do_pedido(client, db, make_user, auth_
         return lojas["valor"]
 
     monkeypatch.setattr(estoque_router, "_lojas_da_equipe", _lojas)
-    monkeypatch.setattr(estoque_router, "_tags_pedidos", lambda *_a: None)
 
     async def _ve() -> list[str]:
         return [i["pedido_bling"] for i in (await client.get(ROTA)).json()["itens"]]

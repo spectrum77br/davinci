@@ -231,36 +231,36 @@ async def ler_pedidos(
 
 
 async def na_cerca(session: AsyncSession, user: User, pedidos: dict[Chave, Pedido]) -> set[Chave]:
-    """Os pedidos que a pessoa vê. É a cerca dos grupos no Pedidos de consulta (as tags dos itens e
-    as lojas da equipe: pedidos_consulta.numeros_na_cerca), mas pelo `bling_id`: o número se repete
-    entre anos, e o pedido de um ano não abre o de outro.
+    """Os pedidos que a pessoa vê: os das lojas da equipe dela (`BlingOrder.loja`), pelo `bling_id`:
+    o número se repete entre anos, e o pedido de um ano não abre o de outro. Sem equipe, todos;
+    equipe sem loja cadastrada, nenhum (nunca "tudo").
 
-    M-959 (16/12/2026): quem tem a linha Devoluções e nenhuma tag de estoque fica só com a cerca da
-    equipe, o mesmo que ele já lê na tela Devoluções."""
-    from app.routers.estoque import _lojas_da_equipe, _na_equipe, _tags_pedidos
-    from app.services import pedido_armazem
-    from app.services.sku_tags import na_cerca, tags_da_pessoa, z_do_centro
+    17/12/2026 (Eduardo: "tem que ser igual de antigamente. ela precisa ver todos para fazer as
+    devoluções corretamente"): a tag de estoque não corta esta lista. A cerca é só a da equipe, como
+    na tela Devoluções (routers/devolutions._clausula_equipe: o pedido é da equipe pela loja), mas
+    aqui pelo `bling_id` do pedido da peça (lá vale o número em qualquer ano, e a conta escrita na
+    linha quando o pedido não está no espelho). Na M-959 a tag cortava: a thatcher, com só `dv` (a
+    tag do estoque dela), via 45 das ~3.640 peças das equipes dela, e só 16 das que ela mesma
+    lançou."""
+    from app.routers.estoque import _lojas_da_equipe, _na_equipe
 
     if user.role == UserRole.ADMIN or erp_acesso.liberado(user) or not pedidos:
         return set(pedidos)
-    tags = _tags_pedidos(user, None) if tags_da_pessoa(user.stock_tags) else None
     lojas = await _lojas_da_equipe(session, user)
-    if tags is None and lojas is None:
+    if lojas is None:
         return set(pedidos)
-    onde = [BlingOrder.bling_id.in_({b for _n, b in pedidos})]
-    da_equipe = _na_equipe(BlingOrder.loja, lojas)
-    if da_equipe is not None:
-        onde.append(da_equipe)
-    if tags is None:
-        dentro = set((await session.scalars(select(BlingOrder.bling_id).where(*onde))).all())
-    else:
-        itens = await session.execute(
-            select(BlingOrder.bling_id, pedido_armazem.codigo_de_saida_sql())
-            .where(*onde)
-            .distinct()
-        )
-        centros = await z_do_centro(session)
-        dentro = {b for b, sku in itens.all() if na_cerca(sku, tags, centros)}
+    dentro = set(
+        (
+            await session.scalars(
+                select(BlingOrder.bling_id)
+                .where(
+                    BlingOrder.bling_id.in_({b for _n, b in pedidos}),
+                    _na_equipe(BlingOrder.loja, lojas),
+                )
+                .distinct()
+            )
+        ).all()
+    )
     return {chave for chave in pedidos if chave[1] in dentro}
 
 
