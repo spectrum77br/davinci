@@ -27,6 +27,39 @@ from app.models import BlingOrder
 logger = structlog.get_logger()
 
 
+def valores_da_troca(linhas, nova: int | str, agora: datetime) -> dict:
+    """O que a troca para `nova` grava no espelho: a situação e as datas de transição, com as
+    regras do sync. `linhas` = (situacao, em_andamento_data, aguardando_devolucao_data) de cada
+    item do pedido, lidas ANTES da troca. PURA: usada aqui e por `situacao_local.mudar` (M-1011),
+    que grava no espelho sem savepoint (lá o erro sobe)."""
+    # Import tardio: bling_orders puxa o worker/integrações.
+    from app.services.bling_orders import (
+        _next_aguardando_devolucao_data,
+        _next_em_andamento_data,
+    )
+
+    nova = str(nova)
+    antiga = linhas[0][0]
+    valores: dict = {"situacao": nova}
+    em_andamento = _next_em_andamento_data(
+        nova_situacao=nova,
+        situacao_antiga=antiga,
+        data_existente=next((r[1] for r in linhas if r[1] is not None), None),
+        agora=agora,
+    )
+    if em_andamento is not None:
+        valores["em_andamento_data"] = em_andamento
+    devolucao = _next_aguardando_devolucao_data(
+        nova_situacao=nova,
+        situacao_antiga=antiga,
+        data_existente=next((r[2] for r in linhas if r[2] is not None), None),
+        agora=agora,
+    )
+    if devolucao is not None:
+        valores["aguardando_devolucao_data"] = devolucao
+    return valores
+
+
 async def adiantar_situacao(
     session: AsyncSession, bling_id: int | str | None, nova: int | str
 ) -> bool:
@@ -34,12 +67,6 @@ async def adiantar_situacao(
     que o sync gravaria. Devolve True quando gravou."""
     if bling_id is None:
         return False
-    # Import tardio: bling_orders puxa o worker/integrações.
-    from app.services.bling_orders import (
-        _next_aguardando_devolucao_data,
-        _next_em_andamento_data,
-    )
-
     nova = str(nova)
     try:
         async with session.begin_nested():
@@ -54,25 +81,7 @@ async def adiantar_situacao(
             ).all()
             if not linhas:
                 return False
-            antiga = linhas[0][0]
-            agora = datetime.now(UTC)
-            valores: dict = {"situacao": nova}
-            em_andamento = _next_em_andamento_data(
-                nova_situacao=nova,
-                situacao_antiga=antiga,
-                data_existente=next((r[1] for r in linhas if r[1] is not None), None),
-                agora=agora,
-            )
-            if em_andamento is not None:
-                valores["em_andamento_data"] = em_andamento
-            devolucao = _next_aguardando_devolucao_data(
-                nova_situacao=nova,
-                situacao_antiga=antiga,
-                data_existente=next((r[2] for r in linhas if r[2] is not None), None),
-                agora=agora,
-            )
-            if devolucao is not None:
-                valores["aguardando_devolucao_data"] = devolucao
+            valores = valores_da_troca(linhas, nova, datetime.now(UTC))
             await session.execute(
                 update(BlingOrder).where(BlingOrder.bling_id == int(bling_id)).values(**valores)
             )

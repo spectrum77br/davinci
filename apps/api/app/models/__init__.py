@@ -376,7 +376,12 @@ from app.models.pedido_cep_loja import PedidoCepLoja
 from app.models.pedido_item_armazem import PedidoItemArmazem, PedidoItemArmazemLeitura
 from app.models.pedido_ajuste_local import PedidoAjusteLocal
 from app.models.pedido_item_local import PedidoItemLocal
-from app.models.pedido_situacao import PedidoAlteracao, PedidoSituacaoHistorico, PedidoTransicao
+from app.models.pedido_situacao import (
+    PedidoAlteracao,
+    PedidoSituacaoHistorico,
+    PedidoSituacaoLocal,
+    PedidoTransicao,
+)
 from app.models.produto_cadastro import (
     ProdutoCadastro,
     ProdutoCadastroTipo,
@@ -695,6 +700,7 @@ __all__ = [
     "PedidoItemArmazemLeitura",
     "PedidoItemLocal",
     "PedidoSituacaoHistorico",
+    "PedidoSituacaoLocal",
     "PedidoTransicao",
     "ProdutoCadastro",
     "ProdutoCadastroTipo",
