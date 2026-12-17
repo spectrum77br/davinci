@@ -28,18 +28,28 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
 from app.erp_local import store_sales_filtros as filtros
-from app.models import BlingOrder, SituacaoBling, StoreInfo, UserRole
+from app.models import BlingOrder, Logistica, SituacaoBling, StoreInfo, UserRole
 from app.routers import chamados as chamados_router
 from app.routers import estoque, pedido_cortes, pedido_logistica, pedido_situacoes
 from app.services import erp_acesso, pedidos_consulta
 from app.services import pedido_alteracoes as alteracoes_svc
 from app.services import pedido_cortes as cortes_svc
 from app.services import pedido_situacao_manual as manual
-from tests.test_pedidos_consulta import MALAS, PI, V2, V3, erp, exemplo, numeros  # noqa: F401
+from tests.test_pedidos_consulta import (  # noqa: F401
+    MALAS,
+    PI,
+    V2,
+    V3,
+    erp,
+    exemplo,
+    numeros,
+    para_o_erp,
+)
 
 AGUARDANDO, EM_ABERTO, EM_DIGITACAO = "83957", "6", "21"
 EM_ANDAMENTO, ENTREGUE = "15", "83953"
@@ -358,6 +368,14 @@ async def test_as_leituras_do_pedido_soltam_a_tag(
     monkeypatch.setattr(pedido_logistica, "_casos", _casos)
     monkeypatch.setattr(pedidos_consulta, "_ler", _ler)
     linhas = [Devolution(pedido_bling=n) for n in pedidos]
+    perguntou_ao_erp: list[str] = []
+
+    async def _lista_do_erp(session, user, numeros):
+        # A lista no ERP de acordo com o DaVinci (deixa todos): quem corta é a cerca da célula.
+        perguntou_ao_erp.append(user.email)
+        return set(numeros)
+
+    monkeypatch.setattr(pedidos_consulta, "numeros_da_lista_do_erp", _lista_do_erp)
 
     for devolucoes, esperado in ((EDITAR, DELA), (VER, SO_A_TAG)):
         quem = await _pessoa(db, make_user, devolucoes, extra={"controle_estoque": ESTOQUE})
@@ -380,10 +398,14 @@ async def test_as_leituras_do_pedido_soltam_a_tag(
             assert await ficha_pedido._pode_nos_produtos(db, quem, numero) is (numero in esperado)
         dentro = await pedido_manutencao._na_cerca(db, quem, linhas)
         assert [d.pedido_bling for d in dentro] == esperado, devolucoes
-        # A coluna Monitorar (os urgentes, só leitura).
+        # A coluna Monitorar (os urgentes, só leitura). 17/12/2026 (revisão da junção): a cerca de
+        # quem devolve depende da situação, e a situação é a da lista dela (no ERP); quem só vê
+        # não pergunta ao ERP.
         monitorar = {"grupos": [{"chave": "teste", "numeros": pedidos, "pedidos": 8}]}
+        perguntou_ao_erp.clear()
         grupos = (await pedido_logistica._para_a_consulta(db, quem, monitorar))["grupos"]
         assert grupos[0]["numeros"] == esperado and grupos[0]["pedidos"] == len(esperado)
+        assert perguntou_ao_erp == ([quem.email] if devolucoes is EDITAR else [])
 
 
 async def test_o_alterar_grava_na_mala_e_a_situacao_segue_com_a_tag(
@@ -710,3 +732,74 @@ async def test_a_busca_pelo_nome_acha_o_pedido_fora_da_tag(client, db, make_user
     auth_as(await _pessoa(db, make_user, VER, equipes=(101, 102)))
     assert numeros(await client.post(LISTA, json={})) == []
     assert numeros(await client.post(LISTA, json={"q": "Comprador Inventado"})) == []
+
+
+URGENTES = "/api/pedidos-venda/logistica/urgentes"
+
+
+def _correios(corpo: dict) -> list[str]:
+    return {o["chave"]: o.get("numeros") for o in corpo["envio"]["opcoes"]}.get("correios") or []
+
+
+async def test_os_urgentes_de_quem_devolve_seguem_a_situacao_da_lista_do_erp(
+    client, db, make_user, auth_as, erp, lojas, para_o_erp, monkeypatch
+):
+    """17/12/2026 (revisão da junção com o 61774f063): para quem faz a devolução pelos grupos a
+    cerca depende da situação (a tag corta só no envio), como a do armazém. O Monitorar e o Envio
+    dela (os números vão ao navegador) seguem, então, a situação da LISTA dela (o espelho do ERP),
+    não a de `bling_orders.situacao` do DaVinci: o 310854 (mala, equipe 1) Em digitação no ERP e
+    já Em andamento no DaVinci não está na lista dela, e o número não vai ao navegador nem conta.
+    Com os espelhos de acordo (Em andamento no ERP), vai. O ERP fora do ar: 503, nunca os números
+    sem a cerca; quem só vê a devolução (a tag corta em todas) segue sem perguntar ao ERP."""
+    loja_101, _ = lojas
+    exemplo.mirror(erp, MALAS, "310854", EM_DIGITACAO)
+    filtros.forget()
+    db.add_all(
+        [
+            _pedido("310854", loja_101, EM_ANDAMENTO, numeroloja=MALAS),
+            Logistica(
+                pedido_bling="310854",
+                pedido_marketplace=MALAS,
+                plataforma="Shopee",
+                conta="kfa",
+                status_bling="Problemas",
+                envio_tipo="90006 · Correios",
+                envio_flex=False,
+                meli_status={"order_status": "SHIPPED"},
+            ),
+        ]
+    )
+    await db.commit()
+    pedido_logistica.esquecer_urgentes()
+
+    thatcher = await _pessoa(db, make_user, EDITAR, equipes=(101,), tags=("dv", "us"))
+    assert (await pedidos_consulta.tags_dos_pedidos(db, thatcher))[1]
+    auth_as(thatcher)
+    assert numeros(await client.post(LISTA, json={})) == []  # a lista dela não o mostra
+    r = await client.get(URGENTES)
+    assert r.status_code == 200, r.text
+    assert "310854" not in _correios(r.json())
+    assert all("310854" not in g["numeros"] for g in r.json()["grupos"])
+    perguntas = [c for c in para_o_erp if "numeros_da_cerca" in c]
+    assert perguntas and perguntas[-1]["numeros_da_cerca"] == ["310854"]
+
+    # Os espelhos de acordo: a lista mostra a venda e o número vai.
+    exemplo.mirror(erp, MALAS, "310854", EM_ANDAMENTO)
+    filtros.forget()
+    assert numeros(await client.post(LISTA, json={})) == [MALAS]
+    assert _correios((await client.get(URGENTES)).json()) == ["310854"]
+
+    # O ERP fora do ar: ela não recebe os números (503, como a lista e o armazém).
+    def fora(_request):
+        raise httpx.ConnectError("sem rede")
+
+    monkeypatch.setattr(pedidos_consulta, "_TRANSPORTE_ERP", httpx.MockTransport(fora))
+    r = await client.get(URGENTES)
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "pedidos_indisponiveis"
+    # Só "ver" a devolução: a tag corta em todas as situações, a cerca é a da célula, sem o ERP.
+    so_ve = await _pessoa(db, make_user, VER, equipes=(101,), tags=("dv", "us"))
+    assert (await pedidos_consulta.tags_dos_pedidos(db, so_ve))[1] == []
+    auth_as(so_ve)
+    r = await client.get(URGENTES)
+    assert r.status_code == 200, r.text
+    assert _correios(r.json()) == []

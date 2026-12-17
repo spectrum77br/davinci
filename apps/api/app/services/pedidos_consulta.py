@@ -910,7 +910,8 @@ async def dentro_da_cerca(
 # dela era filtrado pelo texto da conta, diferente da célula. Agora o Monitorar e o Envio do
 # armazém passam antes pela cerca da lista no ERP (`numeros_da_lista_do_erp`); o Status não passa
 # pela situação (o ERP só aplica o caso aos pedidos da cerca da lista, e a célula Status não olha
-# a situação).
+# a situação). Depois do 61774f063 (a tag de quem faz a devolução pelos grupos só corta no envio),
+# a cerca dela também depende da situação: o Monitorar e o Envio dela passam pelo ERP também.
 
 
 async def _cerca_das_colunas(
@@ -1025,14 +1026,21 @@ async def numeros_na_lista(
     mostrar com o dado da célula (o Monitorar e o Envio de quem consulta:
     routers/pedido_logistica._para_a_consulta), lidos na hora: a cerca das colunas da lista
     (`_na_cerca_da_celula`: as tags e as lojas da equipe; quem faz a devolução pelos grupos, sem a
-    tag) e, para o armazém (`situacoes_da_pessoa`), a cerca da lista no ERP
-    (`numeros_da_lista_do_erp`: as situações pelo espelho do ERP, o mesmo da lista). Sem as
-    situações, o armazém receberia o número (e o modo de envio) de um pedido Cancelado ou Entregue
-    que a lista dele nunca mostra; pelo espelho do DaVinci, a linha que a lista mostra perderia o
-    Monitorar quando os dois espelhos divergem. O caso só com o nº da plataforma (`so_marketplace`
-    da conta) vale pelos pedidos dele (o espelho): o nº fica quando a cerca tem todos."""
+    tag) e, para quem tem a cerca pela situação, a cerca da lista no ERP
+    (`numeros_da_lista_do_erp`: as situações pelo espelho do ERP, o mesmo da lista). Têm a cerca
+    pela situação o armazém (`situacoes_da_pessoa`) e quem faz a devolução pelos grupos (a tag só
+    corta no envio: a 2ª parte de `tags_dos_pedidos`). Sem as situações, o armazém receberia o
+    número (e o modo de envio) de um pedido Cancelado ou Entregue que a lista dele nunca mostra;
+    pelo espelho do DaVinci, a linha que a lista mostra perderia o Monitorar quando os dois
+    espelhos divergem, e a de quem devolve, já Em andamento no DaVinci e ainda Em digitação no ERP
+    (fora da lista dela pela tag), iria ao navegador. O caso só com o nº da plataforma
+    (`so_marketplace` da conta) vale pelos pedidos dele (o espelho): o nº fica quando a cerca tem
+    todos."""
     plataforma = numeros & set(dados.get("so_marketplace") or ())
-    if situacoes_da_pessoa(user) is not None:
+    # 17/12/2026 (revisão da junção com o 61774f063): a cerca de quem devolve também depende da
+    # situação; ela também passa pela lista no ERP (o ERP fora do ar: ErpForaError, como o armazém).
+    _, fora_do_envio = await tags_dos_pedidos(session, user)
+    if situacoes_da_pessoa(user) is not None or fora_do_envio:
         numeros = await numeros_da_lista_do_erp(session, user, numeros)
     sistema, da_plataforma = await _na_cerca_da_celula(
         session, user, numeros - plataforma, numeros & plataforma
