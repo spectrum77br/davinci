@@ -343,7 +343,7 @@ async def test_agente_com_modelo(client, db, make_user, auth_as):
     assert r.status_code == 201 and (r.json()["modelo_id"], r.json()["modelo_nome"]) == (None, None)
     amazon = r.json()["id"]
     lista = {a["nome"]: (a["modelo_id"], a["modelo_nome"]) for a in (await client.get(CLI)).json()}
-    assert lista == {"Amazon": (None, None), "Shopee": (varejo, "Varejo")}
+    assert lista == {"amazon": (None, None), "shopee": (varejo, "Varejo")}
 
     # Modelo do outro papel ou que não existe: 422 "Modelo não encontrado." (nada gravado).
     for modelo in (do_forn, str(uuid4())):
@@ -358,7 +358,7 @@ async def test_agente_com_modelo(client, db, make_user, auth_as):
     r = await client.post(FORN, json={"nome": "Hero", "modelo_id": varejo})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "modelo_nao_encontrado"
     assert (await client.post(FORN, json={"nome": "Hero", "modelo_id": do_forn})).status_code == 201
-    assert "Magalu" not in {a["nome"] for a in (await client.get(CLI)).json()}
+    assert "magalu" not in {a["nome"] for a in (await client.get(CLI)).json()}
 
     # PATCH: troca o modelo; sem modelo_id no corpo não mexe nele; null (ou "") tira.
     r = await client.patch(f"{CLI}/{shopee}", json={"modelo_id": atacado})
@@ -381,7 +381,7 @@ async def test_agente_com_modelo(client, db, make_user, auth_as):
     await client.patch(f"{CLI}/{shopee}", json={"modelo_id": varejo})
     await client.patch(f"{MOD_CLI}/{varejo}", json={"nome": "Varejo online"})
     lista = {a["nome"]: a["modelo_nome"] for a in (await client.get(CLI)).json()}
-    assert lista == {"Amazon": None, "Shopee": "Varejo online"}
+    assert lista == {"amazon": None, "shopee": "Varejo online"}
 
 
 async def test_excluir_um_e_a_lixeira(client, make_user, auth_as):
