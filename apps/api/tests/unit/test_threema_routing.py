@@ -581,7 +581,6 @@ async def test_every_ouvidoria_robot_delivers_from_its_profile(settings, monkeyp
     ):
         configure_channel(settings, channel, sender, f"{channel}-test-secret")
     expected_senders = {
-        "vigia_importacao": "*ESTOQ01",
         "vigia_credenciais": "*GLOBAL1",
         "vigia_ingest_bling": "*ESTOQ01",
         "vigia_correios": "*GLOBAL1",

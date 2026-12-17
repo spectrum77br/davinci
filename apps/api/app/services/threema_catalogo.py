@@ -21,6 +21,8 @@ São 60 envios (levantamento de 17–18/11/2026, `docs` da tarefa 16):
 Depois do levantamento: a cobrança da Tabela de Preços › Tarefas (M-220,
 01/12/2026), a Conferência do TikTok (M-435, 04/12/2026) e o pedido Flex sem peça
 no local (07/12/2026), do servidor, que já nascem lendo o Cadastro (63 envios).
+M-1021 (17/12/2026): saiu o do "Vigia de Importação Pedidos Bling", com o robô
+(62 envios). Chave que sai do código ganha `descontinuado_em` em threema_envio.
 
 As chaves são CONSTANTES (`K.LOGISTICA_VIGIA_AUTOMACAO`): um erro de digitação
 vira erro no import (AttributeError), nunca um KeyError engolido num aviso.
@@ -110,7 +112,6 @@ class K:
     MARGEM_MARGEM_ALTA = "margem.margem_alta"
     MARGEM_INFORMAR = "margem.informar"
     # Ouvidoria (uma por robô de `ROBOS`, menos o Relatório da Denúncia)
-    OUVIDORIA_VIGIA_IMPORTACAO = "ouvidoria.vigia_importacao"
     OUVIDORIA_VIGIA_CREDENCIAIS = "ouvidoria.vigia_credenciais"
     OUVIDORIA_VIGIA_INGEST_BLING = "ouvidoria.vigia_ingest_bling"
     OUVIDORIA_VIGIA_CORREIOS = "ouvidoria.vigia_correios"

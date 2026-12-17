@@ -992,7 +992,7 @@ async def observacoes_bling(
 _RE_NUMERO_URL = re.compile(r"^[A-Za-z0-9-]{3,64}$")
 # A tela do pedido no Bling (o id interno do pedido, `bling_orders.bling_id`).
 URL_PEDIDO_BLING = "https://www.bling.com.br/vendas.php#edit/{}"
-# As mesmas páginas da Logística (`vigia_importacao.Pedido.link`). A Shopee
+# As mesmas páginas da Logística. A Shopee
 # não está aqui: a página do pedido só abre com o order_id INTERNO, que vem
 # de `links_shopee` (sem ele, a busca pelo order_sn).
 URL_PEDIDO_PLATAFORMA = {

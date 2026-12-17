@@ -3,16 +3,16 @@
 Vinicius, 21/09/2026: uma seção só pra enxergar o que os robôs da casa estão
 fazendo e o que eles encontraram e ninguém tratou. Este módulo é o contrato
 que TODO robô usa; a lógica de cada robô (o que ele procura) fica no serviço
-dele (ex.: `vigia_importacao.py`), que só faz:
+dele (ex.: `vigia_correios.py`), que só faz:
 
-    async with Rodada(session, "vigia_importacao") as r:
+    async with Rodada(session, "vigia_correios") as r:
         ...
         r.contadores["pedidos"] += 1
-        await r.registrar(chave="tiktok:586…", titulo="Pago 14:08 e não caiu no Bling", …)
+        await r.registrar(chave="rastreio:AB123…", titulo="Apreensão nos Correios", …)
         ...
-        await r.fechar_nao_vistas(excluir_contas={"TikTok injox"})
-        r.resumo = "230 pedidos conferidos · 1 nova · 1 conta falhou"
-    await avisar_pendentes(session, "vigia_importacao")
+        await r.fechar_nao_vistas()
+        r.resumo = "230 pedidos conferidos · 1 nova"
+    await avisar_pendentes(session, "vigia_correios")
 
 ## As três regras que importam
 
@@ -148,35 +148,15 @@ class RoboDef:
 # robôs como "Vigia …"). Quem manda no código é a `chave`, que não muda nunca —
 # renomear aqui basta: o `sincronizar_catalogo` reescreve o nome na próxima
 # leitura da tela, e o aviso do Threema sai com o nome novo. Comentário de
-# código que cite "Vigia de importação"/"Vigia de credenciais" está falando do
-# módulo (`vigia_importacao`, `vigia_credenciais`), não do rótulo da tela.
+# código que cite "Vigia de credenciais" está falando do módulo
+# (`vigia_credenciais`), não do rótulo da tela.
+#
+# Robô EXCLUÍDO sai daqui, da agenda do worker e do "Rodar agora"; a linha dele
+# em ouvidoria_robos fica só para o histórico das ocorrências ter nome (a tela
+# e o Gerentão só mostram os robôs deste catálogo). M-1021 (17/12/2026): saiu o
+# "Vigia de Importação Pedidos Bling" (`vigia_importacao`) — o Bling deixou de
+# ser a base dos pedidos.
 ROBOS: dict[str, RoboDef] = {
-    "vigia_importacao": RoboDef(
-        chave="vigia_importacao",
-        nome="Vigia de Importação Pedidos Bling",
-        descricao=(
-            "Pedido pago no marketplace que não caiu no Bling. Confere no Bling ao "
-            "vivo antes de abrir ocorrência; conta cuja API falhou fica de fora da "
-            "rodada (quem cobra a credencial é o Vigia de API x Contas)."
-        ),
-        area="pedidos",
-        cadencia_texto="a cada 1 h (:09)",
-        plataformas=("ml", "shopee", "tiktok", "amazon"),
-        config_padrao={
-            "tolerancia_min": 90,
-            "janela_horas": 72,
-            "cadencia_min": 60,
-            "amazon_a_cada_rodadas": 3,
-        },
-        env_threema_recipients="vigia_importacao_threema_recipients",
-        contexto="importacao",
-        parametros={
-            "tolerancia_min": Parametro("Tolerância", 5, 24 * 60, "min"),
-            "janela_horas": Parametro("Janela", 1, 7 * 24, "h"),
-            "cadencia_min": Parametro("Cadência esperada", 1, 24 * 60, "min"),
-            "amazon_a_cada_rodadas": Parametro("Amazon a cada N rodadas", 1, 48),
-        },
-    ),
     # ── Os 6 robôs aprovados em 22/09/2026 ────────────────────────────────
     # Todos nascem `silencioso`: registram no painel e não mandam Threema até
     # o Vinicius ligar cada um (o aviso de um robô novo costuma chegar em

@@ -88,9 +88,8 @@ def _ambiente(monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "threema_cadastro_ativo", True)
     monkeypatch.setattr(s, "threema_registro_ativo", True)
-    # a configuração antiga sem reserva: o .env do robô e o OUVIDORIA geral vazios
+    # a configuração antiga sem reserva: o OUVIDORIA geral vazio
     monkeypatch.setattr(s, "ouvidoria_threema_recipients", "")
-    monkeypatch.setattr(s, "vigia_importacao_threema_recipients", "")
     monkeypatch.setattr(threema, "ThreemaClient", _FakeCanal)
     yield
     threema_envios.limpar_cache()
@@ -155,7 +154,7 @@ def _perms(*, edit: bool = False) -> dict:
 
 
 def test_as_chaves_da_c10a_estao_migradas_com_o_remetente_do_robo():
-    assert len(MINHAS) == 13
+    assert len(MINHAS) == 12  # 13 até a M-1021 (saiu o vigia de importação)
     for chave in MINHAS:
         d = CATALOGO[chave]
         robo = ouvidoria.ROBOS[_robo_de(chave)]
@@ -218,11 +217,11 @@ async def test_sem_semente_segue_a_lista_antiga_exata(db, monkeypatch):
     """Publicado antes de semear: a chave migrada sem semente usa o legado
     exato (a lista do robô, depois o .env do robô, depois o geral)."""
     await _pessoas(db)
-    await _robo(db, "vigia_importacao", lista=None)
-    monkeypatch.setattr(get_settings(), "vigia_importacao_threema_recipients", ID["harry"])
-    await _pendencia(db, "vigia_importacao")
-    assert (await ouvidoria.avisar_pendentes(db, "vigia_importacao"))["avisadas"] == 1
-    assert _envios() == [(K.OUVIDORIA_VIGIA_IMPORTACAO, "legado", "importacao", [ID["harry"]])]
+    await _robo(db, "vigia_ingest_bling", lista=None)
+    monkeypatch.setattr(get_settings(), "ouvidoria_threema_recipients", ID["harry"])
+    await _pendencia(db, "vigia_ingest_bling")
+    assert (await ouvidoria.avisar_pendentes(db, "vigia_ingest_bling"))["avisadas"] == 1
+    assert _envios() == [(K.OUVIDORIA_VIGIA_INGEST_BLING, "legado", "importacao", [ID["harry"]])]
 
 
 # ─────────────────────────────────────────────── (b) desligado: acumula
@@ -462,7 +461,7 @@ async def test_patch_dos_robos_ignora_a_lista_e_o_reaviso_com_aviso(
     junto com o resto: grava o resto, sem aviso. Mudar a lista ou o
     re-aviso é ignorado (não 422) com aviso — também para o admin, que muda
     no Cadastro. O modo, a config e a lixeira seguem pela tela dos robôs."""
-    robo = "vigia_importacao"
+    robo = "vigia_etiquetas"
     await _robo(db, robo, lista=ID["harry"], reaviso_horas=24)
     auth_as(await make_user(permissions=_perms(edit=True)))
     r = await client.patch(
@@ -470,23 +469,23 @@ async def test_patch_dos_robos_ignora_a_lista_e_o_reaviso_com_aviso(
         json={
             "reaviso_horas": 24,
             "threema_recipients": ID["harry"].lower(),
-            "config": {"tolerancia_min": 120},
+            "config": {"prazo_min": 120},
         },
     )
     assert r.status_code == 200, r.text
-    assert r.json()["avisos"] == [] and r.json()["config"]["tolerancia_min"] == 120
+    assert r.json()["avisos"] == [] and r.json()["config"]["prazo_min"] == 120
     r = await client.patch(
         f"/api/ouvidoria/robos/{robo}",
         json={
             "modo": "silencioso",
             "reaviso_horas": 2,
             "threema_recipients": "",
-            "config": {"tolerancia_min": 90},
+            "config": {"prazo_min": 90},
         },
     )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["modo"] == "silencioso" and body["config"]["tolerancia_min"] == 90
+    assert body["modo"] == "silencioso" and body["config"]["prazo_min"] == 90
     assert body["reaviso_horas"] == 24 and body["threema_recipients"] == ID["harry"]
     assert len(body["avisos"]) == 2
     assert all("Cadastros › Threema (só admin)" in a for a in body["avisos"])
@@ -551,8 +550,8 @@ async def test_a_tela_dos_robos_mostra_quem_recebe_pelo_cadastro(
     # o robô cujo aviso não migrou: o 34 (até a C10b), com a caixinha do 27
     desmigrar(monkeypatch, MARGEM, K.MARGEM_MARGEM_ALTA)
     _admin, joana, sumido = await _pessoas(db)
-    await _robo(db, "vigia_importacao", lista=ID["harry"])
-    await semeado(db, K.OUVIDORIA_VIGIA_IMPORTACAO, joana, sumido)
+    await _robo(db, "vigia_etiquetas", lista=ID["harry"])
+    await semeado(db, K.OUVIDORIA_VIGIA_ETIQUETAS, joana, sumido)
     await _robo(db, "vigia_correios", lista=ID["harry"])
     await semeado(db, K.OUVIDORIA_VIGIA_CORREIOS, joana, ativo=False)
     await _robo(db, "vigia_flex", lista=ID["harry"])  # sem semente: a lista antiga
@@ -561,9 +560,9 @@ async def test_a_tela_dos_robos_mostra_quem_recebe_pelo_cadastro(
     r = await client.get("/api/ouvidoria/robos")
     assert r.status_code == 200, r.text
     por = {b["chave"]: b for b in r.json()}
-    imp = por["vigia_importacao"]
+    imp = por["vigia_etiquetas"]
     assert (imp["threema_envio"], imp["threema_migrado"], imp["threema_via"]) == (
-        K.OUVIDORIA_VIGIA_IMPORTACAO,
+        K.OUVIDORIA_VIGIA_ETIQUETAS,
         True,
         "cadastro",
     )
@@ -589,7 +588,7 @@ async def test_a_tela_dos_robos_mostra_quem_recebe_pelo_cadastro(
     assert all(b["config_no_cadastro"] == {} and b["avisos"] == [] for b in r.json())
     # o ID de quem recebe pelo Cadastro não aparece
     assert "TSTJ0006" not in r.text
-    det = (await client.get("/api/ouvidoria/robos/vigia_importacao")).json()
+    det = (await client.get("/api/ouvidoria/robos/vigia_etiquetas")).json()
     assert det["threema_destinatarios"] == imp["threema_destinatarios"]
 
 
@@ -714,7 +713,6 @@ async def test_semente_confere_e_cada_robo_manda_para_quem_o_legado_mandaria(
     # esvaziar não muda quem recebe
     s = get_settings()
     monkeypatch.setattr(s, "ouvidoria_threema_recipients", "")
-    monkeypatch.setattr(s, "vigia_importacao_threema_recipients", "")
     for c in MINHAS:
         # o modo é o "depende de": ligado aqui para o Cadastro decidir
         await _robo(db, _robo_de(c), lista=None)
@@ -740,8 +738,8 @@ async def test_semente_confere_e_cada_robo_manda_para_quem_o_legado_mandaria(
         assert esperado[K.OUVIDORIA_CHAMADO_FRETE_ML] == [ID["cairo_sa"]]
         assert esperado[K.OUVIDORIA_VIGIA_CORREIOS][-1] == ID["roma"]
     if variante == "reservas":
-        # sem lista na tela: o .env do robô; sem .env, ninguém (geral vazio)
-        assert esperado[K.OUVIDORIA_VIGIA_IMPORTACAO] == [ID["londres"], ID["harry"]]
+        # sem lista na tela e sem .env do robô (o único com .env era o vigia de
+        # importação, excluído na M-1021): ninguém (geral vazio)
         assert esperado[K.OUVIDORIA_VIGIA_FLEX] == []
     if variante == "vazias":
         assert not any(esperado.values())

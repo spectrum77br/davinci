@@ -30,7 +30,13 @@ Admin". O que este arquivo trava:
 - config com limites (`Parametro`): PATCH recusa com 422 e frase pra tela,
   a leitura aperta valor absurdo pra dentro e a Saúde não cai com texto;
 - "Rodar agora" recusa (409) rodada em andamento (lock do cron ou deste
-  processo) e rodada há menos de 1 min; o aviso do Threema leva o link.
+  processo) e rodada há menos de 1 min; o aviso do Threema leva o link;
+- robô EXCLUÍDO do código (M-1021, o Vigia de Importação Pedidos Bling): sai
+  da lista, da agenda e do "Rodar agora", e a linha dele fica só pelo
+  histórico das ocorrências.
+
+O robô de exemplo dos testes do núcleo é o Vigia de Etiquetas (era o vigia
+de importação até a M-1021).
 
 As tabelas da Ouvidoria não estão no `_CLEANUP_TABLES` do conftest (arquivo
 de outro dono); a fixture `_limpa_ouvidoria` abaixo faz o papel.
@@ -39,6 +45,7 @@ de outro dono); a fixture `_limpa_ouvidoria` abaixo faz o papel.
 from __future__ import annotations
 
 import importlib.util
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -58,7 +65,7 @@ from tests.test_threema_resolver import desmigrar
 pytestmark = pytest.mark.asyncio
 
 SCHEMA = "davinci_test"
-ROBO = "vigia_importacao"
+ROBO = "vigia_etiquetas"
 
 _caminho = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0300_ouvidoria.py"
 _spec = importlib.util.spec_from_file_location("m0300", _caminho)
@@ -164,21 +171,21 @@ async def test_sincronizar_catalogo_cria_e_nao_mexe_no_que_a_pessoa_salvou(db):
     await svc.sincronizar_catalogo(db)
     await db.commit()
     robo = await db.get(OuvidoriaRobo, ROBO)
-    assert robo.modo == "ligado"
+    assert robo.modo == "silencioso"  # o `modo_padrao` do catálogo
     assert robo.nome == svc.ROBOS[ROBO].nome  # o catálogo é quem nomeia
-    assert robo.config["tolerancia_min"] == 90
-    assert robo.plataformas == ["ml", "shopee", "tiktok", "amazon"]
+    assert robo.config["prazo_min"] == 90
+    assert robo.plataformas == list(svc.ROBOS[ROBO].plataformas)
 
-    # A pessoa desligou e mudou a tolerância; uma chave nova apareceu no código.
+    # A pessoa desligou e mudou o prazo; uma chave nova apareceu no código.
     robo.modo = "desligado"
-    robo.config = {"tolerancia_min": 120}
+    robo.config = {"prazo_min": 120}
     await db.commit()
     await svc.sincronizar_catalogo(db)
     await db.commit()
     await db.refresh(robo)
     assert robo.modo == "desligado"
-    assert robo.config["tolerancia_min"] == 120
-    assert robo.config["janela_horas"] == 72  # completou a chave que faltava
+    assert robo.config["prazo_min"] == 120
+    assert robo.config["janela_dias"] == 7  # completou a chave que faltava
     assert await svc.modo(db, ROBO) == "desligado"
     assert await svc.modo(db, "robo_que_nao_existe") == "ligado"
 
@@ -228,10 +235,9 @@ SEIS_ROBOS = {
 
 async def test_catalogo_dos_seis_robos_novos_nasce_silencioso(db):
     """Robô novo NÃO pode começar mandando Threema: nasce `silencioso`
-    (registra no painel e cala) e o Vinicius liga um a um na tela. O vigia de
-    importação, que já era da casa, continua `ligado` — e o Robô da Margem
-    também (25/09: virou o robô que segura/reprova, e nascer calado cortaria
-    o aviso com o link de aprovar pelo celular)."""
+    (registra no painel e cala) e o Vinicius liga um a um na tela. O Robô da
+    Margem nasce `ligado` (25/09: virou o robô que segura/reprova, e nascer
+    calado cortaria o aviso com o link de aprovar pelo celular)."""
     await svc.sincronizar_catalogo(db)
     await db.commit()
     for chave, (area, plataformas, config) in SEIS_ROBOS.items():
@@ -241,7 +247,6 @@ async def test_catalogo_dos_seis_robos_novos_nasce_silencioso(db):
         assert robo.area == area and robo.plataformas == plataformas
         assert robo.config == config
         assert robo.cadencia_texto and robo.descricao
-    assert (await db.get(OuvidoriaRobo, ROBO)).modo == "ligado"
 
     # A pessoa ligou um deles: a sincronização seguinte NÃO desliga de volta.
     correios = await db.get(OuvidoriaRobo, "vigia_correios")
@@ -288,7 +293,7 @@ async def test_rotulos_config_traz_rotulo_com_unidade():
         "avisar_margem_alta": "Avisar margem fora do normal (acima de 60%)",
     }
     # Parâmetro sem unidade sai só com o rótulo; robô fora do catálogo, vazio.
-    assert svc.rotulos_config(ROBO)["amazon_a_cada_rodadas"] == "Amazon a cada N rodadas"
+    assert svc.rotulos_config("chamado_frete_ml")["por_rodada"] == "Chamados novos por rodada"
     # Caixinha (não é número): o rótulo vem de `rotulos_extras`.
     assert (
         svc.rotulos_config("vigia_correios")["olhar_apreensao"]
@@ -500,11 +505,11 @@ async def test_saude():
     assert svc.saude(robo) == "ok"
     robo.ultima_rodada_ok = False
     assert svc.saude(robo) == "falhando"
-    # cadencia_min = 60 no catálogo → parado depois de 180 min sem rodar.
+    # cadencia_min = 10 no catálogo → parado depois de 30 min sem rodar.
     robo.ultima_rodada_ok = True
-    robo.ultima_rodada_em = _t(minutes=100)
+    robo.ultima_rodada_em = _t(minutes=25)
     assert svc.saude(robo) == "ok"
-    robo.ultima_rodada_em = _t(minutes=190)
+    robo.ultima_rodada_em = _t(minutes=35)
     assert svc.saude(robo) == "parado"
     robo.modo = "desligado"
     assert svc.saude(robo) == "desligado"
@@ -651,9 +656,16 @@ async def test_avisar_pendentes_sem_destinatario_nem_manda(db, monkeypatch):
     await _robo(db, threema_recipients=None)
 
     class _S:
-        vigia_importacao_threema_recipients = ""
+        robo_teste_threema_recipients = ""
         ouvidoria_threema_recipients = ""
 
+    # Nenhum robô do catálogo tem env próprio desde a M-1021 (era só o vigia de
+    # importação); o caminho continua valendo para quem declarar um.
+    monkeypatch.setitem(
+        svc.ROBOS,
+        ROBO,
+        replace(svc.ROBOS[ROBO], env_threema_recipients="robo_teste_threema_recipients"),
+    )
     monkeypatch.setattr(svc, "get_settings", lambda: _S())
     await _reg(db, "tiktok:1")
     assert (await svc.avisar_pendentes(db, ROBO))["motivo"] == "sem_destinatarios"
@@ -662,7 +674,7 @@ async def test_avisar_pendentes_sem_destinatario_nem_manda(db, monkeypatch):
     # Sem override na tela, cai no env do robô; sem esse, no geral da Ouvidoria.
     _S.ouvidoria_threema_recipients = "GERAL001"
     assert svc.destinatarios(await db.get(OuvidoriaRobo, ROBO), ROBO) == (["GERAL001"], "geral")
-    _S.vigia_importacao_threema_recipients = "VIGIA001"
+    _S.robo_teste_threema_recipients = "VIGIA001"
     assert svc.destinatarios(await db.get(OuvidoriaRobo, ROBO), ROBO) == (["VIGIA001"], "env")
 
 
@@ -699,20 +711,21 @@ async def test_texto_aviso_corta_em_15_linhas_e_no_limite_de_bytes():
 
 
 async def test_validar_config_recusa_fora_dos_limites_com_frase_pra_tela():
-    ok = svc.validar_config(ROBO, {"tolerancia_min": "120", "janela_horas": 48, "livre": "x"})
-    assert ok == {"tolerancia_min": 120, "janela_horas": 48, "livre": "x"}
+    ok = svc.validar_config(ROBO, {"prazo_min": "120", "janela_dias": 3, "livre": "x"})
+    assert ok == {"prazo_min": 120, "janela_dias": 3, "livre": "x"}
     with pytest.raises(svc.OuvidoriaError) as e:
-        svc.validar_config(ROBO, {"tolerancia_min": 100000})
+        svc.validar_config(ROBO, {"prazo_min": 100000})
     assert e.value.code == "config_invalida"
-    assert e.value.message == "Tolerância precisa ser entre 5 e 1440 min"
-    with pytest.raises(svc.OuvidoriaError, match="Janela precisa ser entre 1 e 168 h"):
-        svc.validar_config(ROBO, {"janela_horas": -1})
+    assert e.value.message == "Prazo depois do horário (ou de cair) precisa ser entre 15 e 1440 min"
+    with pytest.raises(svc.OuvidoriaError, match="Olhar pedidos dos últimos precisa ser entre"):
+        svc.validar_config(ROBO, {"janela_dias": -1})
     with pytest.raises(svc.OuvidoriaError, match="Cadência esperada precisa ser um número"):
         svc.validar_config(ROBO, {"cadencia_min": "trinta"})
-    with pytest.raises(svc.OuvidoriaError, match="Amazon a cada N rodadas precisa ser entre"):
-        svc.validar_config(ROBO, {"amazon_a_cada_rodadas": 0})
+    with pytest.raises(svc.OuvidoriaError) as e:
+        svc.validar_config(ROBO, {"prazo_min": 10})
+    assert e.value.message.endswith("precisa ser entre 15 e 1440 min")
     with pytest.raises(svc.OuvidoriaError, match="número inteiro"):
-        svc.validar_config(ROBO, {"tolerancia_min": 12.5})
+        svc.validar_config(ROBO, {"prazo_min": 12.5})
     # Robô fora do catálogo: nada a validar.
     assert svc.validar_config("outro", {"x": "y"}) == {"x": "y"}
 
@@ -721,13 +734,12 @@ async def test_config_do_robo_le_tolerante_e_a_saude_nao_cai():
     # Gravado por fora (ou por uma tela antiga): texto e valor absurdo.
     robo = OuvidoriaRobo(
         chave=ROBO, nome="Vigia", modo="ligado",
-        config={"cadencia_min": "trinta", "tolerancia_min": 100000, "janela_horas": 0},
+        config={"cadencia_min": "trinta", "prazo_min": 100000, "janela_dias": 0},
         ultima_rodada_em=_t(minutes=5), ultima_rodada_ok=True,
     )
     cfg = svc.config_do_robo(robo, ROBO)
-    assert cfg["cadencia_min"] == 60  # não converteu → padrão do catálogo
-    assert cfg["tolerancia_min"] == 1440 and cfg["janela_horas"] == 1  # apertados
-    assert cfg["amazon_a_cada_rodadas"] == 3
+    assert cfg["cadencia_min"] == 10  # não converteu → padrão do catálogo
+    assert cfg["prazo_min"] == 1440 and cfg["janela_dias"] == 1  # apertados
     assert svc.saude(robo) == "ok"
 
 
@@ -937,7 +949,8 @@ async def test_migration_0300_copia_o_vigia_antigo(db):
         await db.execute(sentenca)
     await db.commit()
 
-    robo = await db.get(OuvidoriaRobo, ROBO)
+    # A 0300 cria a linha do vigia de importação (robô excluído do código na M-1021).
+    robo = await db.get(OuvidoriaRobo, "vigia_importacao")
     assert robo is not None and robo.modo == "ligado"
     assert robo.config["tolerancia_min"] == 90 and robo.cadencia_texto
     por_chave = {o.chave: o for o in (await db.execute(select(OuvidoriaOcorrencia))).scalars()}
@@ -1000,7 +1013,7 @@ async def test_router_robos_lista_e_patch(client, make_user, auth_as, db, monkey
     # O PATCH da lista e do re-aviso de um robô cujo aviso ainda não lê o
     # Cadastro (o vigia antes da F3/C10a; o migrado tem a bateria dele em
     # test_threema_pontos_ouvidoria).
-    desmigrar(monkeypatch, K.OUVIDORIA_VIGIA_IMPORTACAO)
+    desmigrar(monkeypatch, K.OUVIDORIA_VIGIA_ETIQUETAS)
     await _robo(db, threema_recipients="ABCDEFGH")
     async with svc.Rodada(db, ROBO) as r:
         r.resumo = "10 pedidos conferidos · 1 nova · 0 conta falhou"
@@ -1035,7 +1048,7 @@ async def test_router_robos_lista_e_patch(client, make_user, auth_as, db, monkey
         {"id": "ABCDEFGH", "nome": "ABCDEFGH", "origem": None}
     ]
     assert robo["threema_origem"] == "robo"
-    assert robo["config"]["cadencia_min"] == 60
+    assert robo["config"]["cadencia_min"] == 10
 
     r = await client.patch(
         f"/api/ouvidoria/robos/{ROBO}",
@@ -1057,20 +1070,19 @@ async def test_router_robos_lista_e_patch(client, make_user, auth_as, db, monkey
     # (o modo do mesmo body não muda); dentro, mescla por cima do salvo.
     r = await client.patch(
         f"/api/ouvidoria/robos/{ROBO}",
-        json={"modo": "ligado", "config": {"tolerancia_min": 100000, "janela_horas": 72}},
+        json={"modo": "ligado", "config": {"prazo_min": 100000, "janela_dias": 7}},
     )
     assert r.status_code == 422, r.text
     assert r.json()["detail"] == {
-        "code": "config_invalida", "message": "Tolerância precisa ser entre 5 e 1440 min",
+        "code": "config_invalida",
+        "message": "Prazo depois do horário (ou de cair) precisa ser entre 15 e 1440 min",
     }
     assert (await client.get(f"/api/ouvidoria/robos/{ROBO}")).json()["modo"] == "silencioso"
     r = await client.patch(
-        f"/api/ouvidoria/robos/{ROBO}", json={"config": {"tolerancia_min": "120"}}
+        f"/api/ouvidoria/robos/{ROBO}", json={"config": {"prazo_min": "120"}}
     )
     assert r.status_code == 200, r.text
-    assert r.json()["config"] == {
-        "tolerancia_min": 120, "janela_horas": 72, "cadencia_min": 60, "amazon_a_cada_rodadas": 3,
-    }
+    assert r.json()["config"] == {"prazo_min": 120, "janela_dias": 7, "cadencia_min": 10}
     r = await client.patch(f"/api/ouvidoria/robos/{ROBO}", json={"threema_recipients": "ABC"})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "destinatarios_invalidos"
     r = await client.patch(
@@ -1094,7 +1106,7 @@ async def test_contato_externo_entra_no_seletor_e_no_campo_do_robo(
     seletor desta tela e dá pra escolher pelo NOME no campo do robô que ainda
     não lê o Cadastro. As rotas antigas daqui (cadastrar e remover contato
     avulso) respondem 410 e não mudam nada."""
-    desmigrar(monkeypatch, K.OUVIDORIA_VIGIA_IMPORTACAO)
+    desmigrar(monkeypatch, K.OUVIDORIA_VIGIA_ETIQUETAS)
     await _robo(db)
     db.add(ThreemaContato(threema_id="VBS64V3S", nome="roma", ativo=True, origem="tela"))
     await db.commit()
@@ -1211,7 +1223,7 @@ async def test_router_rodar_agora_recusa_em_andamento_e_cooldown(
     que a tela traduz."""
     from app.db import session_scope
     from app.services.advisory_lock import SYNC_NAMESPACE
-    from app.services.vigia_importacao import _SWEEP_LOCK_KEY
+    from app.services.vigia_etiquetas import _SWEEP_LOCK_KEY
 
     robo = await _robo(db)
     chamadas: list[str] = []
@@ -1283,7 +1295,7 @@ async def test_router_ocorrencias_resumo_por_robo_e_botoes(client, make_user, au
     assert body["itens"][0]["robo_nome"] == svc.ROBOS[ROBO].nome
     assert body["resumo"]["abertas"] == 2 and body["resumo"]["sumiram_7d"] == 1
     # Os chips da tela trazem TODOS os robôs (inclusive os que não acharam
-    # nada), em ordem de nome; as abertas são as do vigia.
+    # nada), em ordem de nome; as abertas são as do robô de exemplo.
     por_robo = {p["chave"]: p for p in body["por_robo"]}
     assert set(por_robo) == set(svc.ROBOS)
     assert por_robo[ROBO] == {"chave": ROBO, "nome": svc.ROBOS[ROBO].nome, "abertas": 2}
@@ -1324,3 +1336,75 @@ async def test_pendentes_de_aviso_tem_folga_pro_reaviso_diario(db):
     a.avisada_em = _t(hours=24) + timedelta(minutes=30)  # 23 h 30 min atrás: ainda não
     await db.commit()
     assert await svc.pendentes_de_aviso(db, robo) == []
+
+
+# ─── M-1021: robô excluído do código ───────────────────────────────────────
+
+EXCLUIDO = "vigia_importacao"
+
+
+async def test_vigia_de_importacao_excluido_sem_agenda_runner_nem_envio():
+    """M-1021 (17/12/2026): o Vigia de Importação Pedidos Bling não roda mais —
+    sem catálogo, sem tick e cron no worker, sem "Rodar agora", sem envio no
+    Cadastro do Threema e fora do Gerentão."""
+    from app import worker
+    from app.services import gerente_porta
+    from app.services.threema_catalogo import CATALOGO, chave_ouvidoria
+
+    assert EXCLUIDO not in svc.ROBOS
+    assert not hasattr(worker, f"{EXCLUIDO}_tick")
+    assert all("importacao" not in c.coroutine.__name__ for c in worker.WorkerSettings.cron_jobs)
+    assert EXCLUIDO not in router_mod.RUNNERS and EXCLUIDO not in router_mod.LOCKS
+    assert chave_ouvidoria(EXCLUIDO) is None and f"ouvidoria.{EXCLUIDO}" not in CATALOGO
+    assert EXCLUIDO not in gerente_porta.AREA_DO_ROBO
+    assert importlib.util.find_spec(f"app.services.{EXCLUIDO}") is None
+
+
+async def test_robo_excluido_sai_da_lista_e_o_historico_fica(client, make_user, auth_as, db):
+    """A linha do robô excluído fica no banco (as ocorrências têm FK para ela e o
+    dono deixou o histórico): não aparece em Robôs, não abre, não muda e não roda
+    (404). As ocorrências dele seguem na aba Ocorrências com o nome; o chip do
+    robô só aparece enquanto houver ocorrência aberta, para alguém fechar."""
+    db.add(
+        OuvidoriaRobo(
+            chave=EXCLUIDO, nome="Vigia de Importação Pedidos Bling", modo="ligado", config={}
+        )
+    )
+    await db.commit()
+    aberta = await svc.registrar(
+        db, EXCLUIDO, "shopee:2612065DDMB1DH", titulo="Pago 05/12 13:10 e não caiu no Bling",
+        plataforma="shopee", conta="Shopee kia", pedido="2612065DDMB1DH",
+    )
+    velha = await svc.registrar(
+        db, EXCLUIDO, "ml:2000018488660892", titulo="Pago e não caiu no Bling",
+        plataforma="ml", conta="Mercado Livre marquezini", pedido="2000018488660892",
+    )
+    await svc.tratar(db, velha.id, usuario="Eduardo", fechamento="tratada")
+    await db.commit()
+    editor = await make_user(permissions=_perms(edit=True))
+    auth_as(editor)
+
+    lista = (await client.get("/api/ouvidoria/robos")).json()
+    assert {b["chave"] for b in lista} == set(svc.ROBOS)
+    assert (await db.get(OuvidoriaRobo, EXCLUIDO)) is not None  # a lista não apaga a linha
+    assert (await client.get(f"/api/ouvidoria/robos/{EXCLUIDO}")).status_code == 404
+    r = await client.patch(f"/api/ouvidoria/robos/{EXCLUIDO}", json={"modo": "ligado"})
+    assert r.status_code == 404
+    assert (await client.post(f"/api/ouvidoria/robos/{EXCLUIDO}/rodar")).status_code == 404
+
+    body = (await client.get("/api/ouvidoria/ocorrencias")).json()
+    assert [(i["chave"], i["robo_nome"]) for i in body["itens"]] == [
+        ("shopee:2612065DDMB1DH", "Vigia de Importação Pedidos Bling")
+    ]
+    por_robo = {p["chave"]: p["abertas"] for p in body["por_robo"]}
+    assert por_robo[EXCLUIDO] == 1 and set(por_robo) == set(svc.ROBOS) | {EXCLUIDO}
+
+    # Fechada a última aberta, o chip sai; o histórico continua na tabela.
+    r = await client.post(f"/api/ouvidoria/ocorrencias/{aberta.id}/ignorar")
+    assert r.status_code == 200, r.text
+    body = (await client.get("/api/ouvidoria/ocorrencias", params={"status": "todas"})).json()
+    assert {p["chave"] for p in body["por_robo"]} == set(svc.ROBOS)
+    assert {(i["chave"], i["robo_nome"]) for i in body["itens"]} == {
+        ("shopee:2612065DDMB1DH", "Vigia de Importação Pedidos Bling"),
+        ("ml:2000018488660892", "Vigia de Importação Pedidos Bling"),
+    }

@@ -18,7 +18,7 @@ Referência: https://gateway.threema.ch/en/developer/api
 | Estoque | `THREEMA_ESTOQUE` | Informar do Controle de Estoque e aviso de falta de estoque |
 | Devoluções | `THREEMA_DEVOLUCOES` | Informar e prazo de contestação |
 | Jurídico | `THREEMA_JURIDICO` | Encaminhamento de chamados |
-| Importação | `THREEMA_IMPORTACAO` | Vigia de pedidos que não chegaram ao Bling |
+| Importação | `THREEMA_IMPORTACAO` | Vigia de Importação Pedido DaVinci (o de pedidos que não chegaram ao Bling saiu na M-1021) |
 | Flex | `THREEMA_FLEX` | Configuração reservada; nenhum emissor Flex foi localizado neste repositório |
 
 Cada prefixo tem os campos `_GATEWAY_ID` e `_GATEWAY_SECRET`. Exemplo de nomes:
@@ -104,7 +104,7 @@ Todos os robôs da Ouvidoria declaram seu assunto no catálogo:
 
 | Robô | Perfil |
 | --- | --- |
-| Importação Pedidos Bling e Importação Pedido DaVinci | Estoque e Importação |
+| Importação Pedido DaVinci | Estoque e Importação |
 | API x Contas e Comandos de Ads não aplicados | Chamados |
 | Ocorrências Correio e Robô Melhor Envio | Chamados (Logística) |
 | Robô da Margem | Margem |
