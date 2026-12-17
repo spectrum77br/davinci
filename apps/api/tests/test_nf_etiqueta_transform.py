@@ -242,6 +242,22 @@ def test_remove_logo_preserva_qr():
     assert (79, 22) not in imgs
 
 
+def test_logo_colado_no_codigo_de_triagem_nao_leva_a_letra():
+    """17/12 (pedido 313325): etiqueta Temu/Anjun — o logo da Temu (51x36, fora da
+    faixa "quadrada") fica colado no "SC-88"; o logo sai e o código fica inteiro."""
+    doc = fitz.open()
+    page = doc.new_page(width=283, height=435)
+    logo = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 51, 36), False)
+    logo.set_rect(logo.irect, (255, 120, 0))
+    page.insert_image(fitz.Rect(72, 2, 123, 38), pixmap=logo)
+    page.insert_text((121.0, 30), "SC-88", fontsize=24, fontname="hebo")
+    page.insert_text((20, 120), "DESTINATÁRIO", fontsize=7, fontname="helv")
+    page.insert_text((20, 132), "Valdineia Maria Siqueira", fontsize=8, fontname="helv")
+    out = transformar_etiqueta(doc.tobytes())
+    assert "SC-88" in _texto(out)
+    assert (51, 36) not in _imagens_renderizadas(out)
+
+
 def test_remove_rodape_picking():
     out = transformar_etiqueta(_etiqueta_sintetica())
     txt = _texto(out)

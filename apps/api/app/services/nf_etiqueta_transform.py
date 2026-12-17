@@ -356,7 +356,37 @@ def _remover_logo_marketplace(page: fitz.Page) -> None:
             no_topo = r.y0 < 32
             pequena = (r.width * r.height) < 2500
             if no_topo and pequena and not quadrada and not barra:
-                _redigir(page, r, pad=0.5)
+                faixa = _faixa_sem_texto_vizinho(page, r)
+                if not faixa.is_empty:
+                    _redigir(page, faixa, pad=0)
+
+
+def _faixa_sem_texto_vizinho(page: fitz.Page, img: fitz.Rect, pad: float = 0.5) -> fitz.Rect:
+    """Faixa branca do logo, encolhida até não encostar em palavra de fora dele.
+
+    17/12 (Eduardo, pedido 313325): na etiqueta Temu/Anjun o código de triagem
+    "SC-88" fica colado no logo da Temu; a faixa (com a folga de 0,5) encostava
+    no "S" e a redação levava a letra junto ("C-88"). A palavra cujo centro está
+    dentro do logo é do próprio logo e não conta.
+    """
+    r = fitz.Rect(img.x0 - pad, img.y0 - pad, img.x1 + pad, img.y1 + pad)
+    for w in page.get_text("words"):
+        p = fitz.Rect(w[:4])
+        cx, cy = (p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2
+        if not r.intersects(p) or img.contains(fitz.Point(cx, cy)):
+            continue
+        dx = cx - (img.x0 + img.x1) / 2
+        dy = cy - (img.y0 + img.y1) / 2
+        if abs(dx) / max(img.width, 0.1) >= abs(dy) / max(img.height, 0.1):
+            if dx > 0:
+                r.x1 = min(r.x1, p.x0 - 0.5)
+            else:
+                r.x0 = max(r.x0, p.x1 + 0.5)
+        elif dy > 0:
+            r.y1 = min(r.y1, p.y0 - 0.5)
+        else:
+            r.y0 = max(r.y0, p.y1 + 0.5)
+    return r
 
 
 def _remover_picking(page: fitz.Page) -> None:
