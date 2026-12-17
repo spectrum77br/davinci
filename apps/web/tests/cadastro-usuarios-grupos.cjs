@@ -1023,7 +1023,7 @@ const celula = (linha, i) => linha[i]
       assert.deepEqual([...filhas(id)].sort(), abas.map((t) => t.label).sort(), id)
       for (const t of abas.filter((x) => !x.abas)) {
         const l = daLinha(`${id} › ${t.label}`)
-        assert.deepEqual([l.chave, !!l.soAdmin], [t.resource ?? (t.label === 'Imobilizado' ? 'imobilizado' : undefined), !!t.adminOnly], l.id)
+        assert.deepEqual([l.chave, !!l.soAdmin], [t.resource, !!t.adminOnly], l.id)
       }
     }
     conferir('Contas', nav.TABS_CONTAS)

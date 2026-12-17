@@ -115,8 +115,9 @@ function fileiras(h) {
   // grupo) e barra, nessa ordem (M-692)
   {
     // M-755: o exemplo era o grupo Contas (subiu para a aba Contas); agora, o Marketing de quem só
-    // vê as redes sociais.
-    usuario = { role: 'user', status: 'active', permissions: { redes_sociais: { view: true } } }
+    // vê as redes sociais. Prévia 176 (M-995, 17/12/2026): e responde por um bem do Imobilizado, para ter a 1ª
+    // fileira (Cadastros | Imobilizado); sem o bem, ver o caso logo abaixo.
+    usuario = { role: 'user', status: 'active', permissions: { redes_sociais: { view: true } }, imobilizado_responsavel: true }
     rota = '/cadastros/redes-sociais-cadastro'
     const h = await html({
       default: () => Vue.h(CadastrosSubAbas),
@@ -133,6 +134,13 @@ function fileiras(h) {
     assert.ok(i.every((x, k) => x > 0 && (k === 0 || x > i[k - 1])), 'título | 1ª fileira | 2ª fileira | 3ª fileira | barra')
     // As três no mesmo desenho (o RouteTabs normal, com o padrão do tema).
     for (const x of f) assert.match(x.attrs, /class="abas-padrao max-w-full flex-nowrap overflow-x-auto sm:flex-wrap"/)
+    // Prévia 176 (M-995): sem a caixinha e sem bem, o Imobilizado sai; Cadastros é a única aba dela e a 1ª fileira,
+    // de uma aba só, não aparece (o RouteTabs esconde a fileira de uma aba). Ficam a 2ª e a 3ª.
+    usuario = { role: 'user', status: 'active', permissions: { redes_sociais: { view: true } } }
+    const semBem = await html({ default: () => Vue.h(CadastrosSubAbas) })
+    assert.equal(fileiras(semBem).length, 2)
+    assert.doesNotMatch(semBem, /aria-label="Seções desta área"/)
+    assert.match(fileiras(semBem)[0].attrs, /aria-label="Sub-abas de Cadastros"/)
     // O administrador: os grupos e, no grupo aberto, as abas dele; uma aba só também aparece. M-755:
     // sem Contas; o Atendimento aparece pela aba E-mails (sem a chave `atendimento`, só ela).
     usuario = { role: 'admin', status: 'active' }

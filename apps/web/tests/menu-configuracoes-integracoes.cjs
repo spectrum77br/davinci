@@ -75,7 +75,10 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // M-755: E-mails virou Cadastros › Atendimento › E-mails; Celular/E-mail/Servidor (cadastro) subiram para a aba Contas.
   // M-857 (13/12/2026): a E-mails saiu (está na janela do e-mail da Marcas x sites): só `email_padroes`
   // não abre mais a aba Cadastros.
-  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Contas', 'Empresas', 'Imobilizado'])
+  // Prévia 176 (M-995, 17/12/2026, dono: "Caixinha ou responsável"): o Imobilizado é de quem tem a caixinha ou
+  // responde por algum bem (`imobilizado_responsavel` do /me).
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Contas', 'Empresas'])
+  assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, { ...parcial, imobilizado_responsavel: true })), ['Contas', 'Empresas', 'Imobilizado'])
   // M-148: a aba Cadastros leva à primeira sub-aba que a pessoa vê (admin: Centro de custo).
   assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 3), ['/bancos', '/cadastros/centro-custo', '/emissao-servico'])
   assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS, ADMIN), '/cadastros/centro-custo', 'admin: começa em Cadastros')
@@ -170,7 +173,9 @@ const itens = (m, label) => (secao(m, label)?.items ?? []).map((i) => i.label)
 const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i.to))
 {
   for (const u of [ADMIN, ADMIN_SEM_HISTORICO, GESTOR, SO_ALERTAS, COMUM]) {
-    const m = montarMenu(u)
+    // Prévia 176 (M-995): com o Imobilizado (o responsável por um bem), como todos tinham antes: Cadastros com mais de
+    // uma aba. Sem ele, quem só vê Integrações fica com uma aba só e o item leva o nome dela (abaixo).
+    const m = montarMenu(u.role === 'admin' ? u : { ...u, imobilizado_responsavel: true })
     for (const r of ['/integrations', '/sincronizacoes', '/alertas', '/usuarios-historico', '/threema-envios', '/users', '/faturas', '/permissoes', '/usuarios', '/usuarios-grupos', '/cadastros/usuarios', '/cadastros/usuarios-grupos']) {
       assert.ok(!rotas(m).includes(r), `${r} não é mais item do menu`)
     }
@@ -260,7 +265,11 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   assert.deepEqual(ativo({ ...GESTOR, historico: true }, '/usuarios-historico'), ['Cadastros'])
   assert.deepEqual(ativo({ ...GESTOR, historico: true }, '/tarefas'), ['Tarefas'])
   assert.deepEqual(ativo(GESTOR, '/tarefas'), ['Tarefas'], 'quem não é admin: só o item Tarefas, nem Configurações nem Cadastros')
-  assert.deepEqual(ativo(GESTOR, '/alertas'), ['Cadastros'])
+  // Prévia 176 (M-995): sem o Imobilizado, Integrações é a única aba de Cadastros do GESTOR e dá o nome ao item (a
+  // regra do groupItem: uma aba só, o nome da página); respondendo por um bem, volta a ser Cadastros.
+  assert.deepEqual(ativo(GESTOR, '/alertas'), ['Integrações'])
+  assert.equal(secao(montarMenu(GESTOR), 'Cadastro').items.find((i) => i.label === 'Integrações').to, '/integrations')
+  assert.deepEqual(ativo({ ...GESTOR, imobilizado_responsavel: true }, '/alertas'), ['Cadastros'])
 
   // Quem não é admin: Tarefas no fim, sem título (M-960: Configurações é só do administrador).
   const com = montarMenu(COMUM)
@@ -268,7 +277,10 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     assert.deepEqual(m.visibleSections.value.at(-1).items.map((i) => i.label), ['Tarefas'])
     assert.ok(!rotas(m).includes('/configuracoes'))
   }
-  assert.deepEqual(itens(com, 'Cadastro'), ['Imobilizado'], 'sem Integrações, o Cadastros dele não muda')
+  // Prévia 176 (M-995): sem a caixinha e sem bem, nem o Imobilizado; a seção Cadastro, vazia, some. Respondendo por
+  // um bem, o item é o Imobilizado.
+  assert.equal(secao(com, 'Cadastro'), undefined, 'sem nenhuma aba de Cadastros, sem a seção')
+  assert.deepEqual(itens(montarMenu({ ...COMUM, imobilizado_responsavel: true }), 'Cadastro'), ['Imobilizado'], 'o responsável: só o Imobilizado')
   // 11/12/2026: o item Controle de Estoque saiu do menu de todos e o Faturador (Upload NF) saiu do menu do operador de
   // estoque (tests/pagina-inicial-tarefas.cjs): sobra o Pedidos.
   assert.deepEqual(montarMenu(OPERADOR).visibleSections.value.flatMap((s) => s.items.map((i) => i.to)), ['/erp-pedidos'])

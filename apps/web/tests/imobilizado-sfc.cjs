@@ -70,23 +70,48 @@ new Function('exports', 'require', transpile(fs.readFileSync(path.join(__dirname
   assert.match(can, /'email_padroes',(?:(?!\n    \],)[\s\S])*?'imobilizado',/, 'no grupo Cadastros da tela de Permissões')
   const py = fs.readFileSync(path.join(__dirname, '../../api/app/schemas/permissions.py'), 'utf8')
   assert.match(py, /^ {4}"imobilizado",$/m, 'mesmo recurso no backend')
-  // Aba de Cadastros (Eduardo, 06/10/2026), sem item próprio no menu e sem
-  // `resource`: colaborador sem a permissão também chega nos itens dele.
+  // Aba de Cadastros (Eduardo, 06/10/2026), sem item próprio no menu. Prévia 176 (M-995, 17/12/2026, dono: "Caixinha
+  // ou responsável"): a aba é de quem tem a caixinha ou responde por algum bem (`imobilizado_responsavel` do /me); este
+  // segue chegando só nos itens dele.
   const nav = fs.readFileSync(path.join(__dirname, '../lib/navGroups.ts'), 'utf8')
-  assert.match(nav, /\{ to: '\/imobilizado', label: 'Imobilizado' \},/)
+  assert.match(nav, /\{ to: '\/imobilizado', label: 'Imobilizado', resource: 'imobilizado', ouComChave: 'imobilizado_responsavel' \},/)
   const menu = fs.readFileSync(path.join(__dirname, '../components/AppSidebar.vue'), 'utf8')
   assert.doesNotMatch(menu, /imobilizado/)
+
+  // Os 4 casos, na aba (allowedTabs de verdade) e no middleware da página (o arquivo de verdade).
+  const N = {}
+  new Function('exports', 'require', transpile(nav))(N, () => ({}))
+  const MW = new Function('defineNuxtRouteMiddleware', 'useAuthStore', 'navigateTo', 'exports',
+    transpile(fs.readFileSync(path.join(__dirname, '../middleware/imobilizado.ts'), 'utf8')).replace('exports.default =', 'return'))
+  const entra = (u) => MW((f) => f, () => ({ user: u }), (para) => para, {})()
+  const temAba = (u) => N.allowedTabs(N.TABS_CADASTROS, u).some((t) => t.to === '/imobilizado')
+  const P = (o) => ({ role: 'user', status: 'active', permissions: {}, ...o })
+  const casos = [
+    ['sem caixinha e sem bem', P({ imobilizado_responsavel: false }), false],
+    ['sem caixinha e responsável por um bem', P({ imobilizado_responsavel: true }), true],
+    ['com a caixinha', P({ permissions: { imobilizado: { view: true } }, imobilizado_responsavel: false }), true],
+    ['administrador', P({ role: 'admin', imobilizado_responsavel: false }), true],
+  ]
+  for (const [nome, u, ve] of casos) {
+    assert.equal(temAba(u), ve, `aba: ${nome}`)
+    assert.equal(entra(u), ve ? undefined : '/403', `página: ${nome}`)
+  }
+  // Editar sem Ver não é a caixinha; a chave do /me que não veio (API antiga) conta como false.
+  assert.equal(temAba(P({ permissions: { imobilizado: { view: false, edit: true } } })), false)
+  assert.equal(entra(P({ permissions: { imobilizado: { view: false, edit: true } } })), '/403')
+  assert.equal(entra(null), '/login', 'sem usuário: o login')
 }
 
 // ---------------------------------------------------------------- página
 const pagina = sfc('../pages/imobilizado.vue')
-// Sem middleware de permissão: quem não tem view vê os próprios itens.
-assert.doesNotMatch(pagina.scriptSetup.content, /definePageMeta/)
+// Prévia 176 (M-995): o middleware `imobilizado` (caixinha ou responsável); quem não tem view e responde por um bem vê
+// os próprios itens.
+assert.match(pagina.scriptSetup.content, /definePageMeta\(\{ middleware: 'imobilizado' \}\)/)
 assert.match(pagina.template.content, /:disabled="!!form\.id"/, 'número travado na edição')
 
 const script = pagina.scriptSetup.content.replace(/^import[\s\S]*?from '[^']+'\n/gm, '')
 const factory = new Function(
-  'TABS_CADASTROS', 'computed', 'onMounted', 'reactive', 'ref', 'watch', 'useApi', 'useCan', 'isoToday',
+  'TABS_CADASTROS', 'definePageMeta', 'computed', 'onMounted', 'reactive', 'ref', 'watch', 'useApi', 'useCan', 'isoToday',
   'CAMPO_LABELS', 'STATUS_LABELS', 'errosDaApi', 'filtrarPessoas', 'formatBRL', 'lerValor', 'textoHistorico', 'valorParaCampo',
   transpile(script, ts.ModuleKind.ESNext) +
     '\nreturn {filtros,lista,erro,aviso,carregar,carregarPessoas,pessoas,pessoasAtivas,form,errosCampo,erroForm,novo,editar,escolherResponsavel,digitouResponsavel,salvar,sugestoes,detalhe,abrir,abrirBaixa,confirmarBaixa,formatarValor,dataBR};',
@@ -112,7 +137,7 @@ function montar({ perms = { view: true, edit: true, delete: true }, falha = null
     if (url.endsWith('/baixa')) return { ...ITEM, status: 'baixado', ...opts.body }
     throw new Error(`chamada inesperada ${opts.method || 'GET'} ${url}`)
   }
-  const p = factory([], Vue.computed, () => {}, Vue.reactive, Vue.ref, () => {}, () => ({ api }),
+  const p = factory([], () => {}, Vue.computed, () => {}, Vue.reactive, Vue.ref, () => {}, () => ({ api }),
     (_r, a) => Vue.ref(!!perms[a]), () => '2026-10-06',
     L.CAMPO_LABELS, L.STATUS_LABELS, L.errosDaApi, L.filtrarPessoas, L.formatBRL, L.lerValor, L.textoHistorico, L.valorParaCampo)
   return { p, chamadas }

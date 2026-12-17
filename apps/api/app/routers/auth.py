@@ -15,7 +15,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import get_current_user, require_active_user
 from app.historico import acesso as historico_acesso
-from app.models import AuthCode, HistoricoAcesso, User, UserRole, UserStatus
+from app.models import AuthCode, HistoricoAcesso, Imobilizado, User, UserRole, UserStatus
 from app.security.jwt import issue_session_token
 from app.security.otp import (
     generate_code,
@@ -538,4 +538,18 @@ async def me(
                 extra["mudancas"] = True
     except Exception:  # noqa: BLE001
         logger.warning("mudancas_me_falhou")
+    # Prévia 176 (17/12/2026, dono: "Caixinha ou responsável"): a aba Cadastros › Imobilizado é de
+    # quem tem a caixinha ou responde por algum bem, de qualquer status (a tela mostra os baixados
+    # ao responsável). Vem SEMPRE, true ou false; falha aqui nunca tranca o login (fica false).
+    extra["imobilizado_responsavel"] = False
+    try:
+        async with session.begin_nested():
+            extra["imobilizado_responsavel"] = (
+                await session.scalar(
+                    select(Imobilizado.id).where(Imobilizado.responsavel_id == user.id).limit(1)
+                )
+            ) is not None
+    except Exception:  # noqa: BLE001
+        logger.warning("imobilizado_me_falhou")
+        extra["imobilizado_responsavel"] = False
     return JSONResponse({**out.model_dump(mode="json"), **extra})
