@@ -1070,7 +1070,6 @@ def lixeira(body: LixeiraIn, _: None = Depends(check_token)) -> dict:
     return {"ok": True, "lixeira": destino}
 
 
-
 # ── lixeira de UM arquivo: o ✕ das Fotos da Cotação de Compras ──
 #
 # M-989 (Prévia 157, 16/12/2026): "o ✕ tira da lista e do MEGA". Como a
@@ -1078,8 +1077,8 @@ def lixeira(body: LixeiraIn, _: None = Depends(check_token)) -> dict:
 # site), nunca `mega-rm`. Só arquivo (a linha do `mega-ls -l` que não é
 # pasta), no mínimo no 3º nível (/raiz/pasta/arquivo), sem curinga nem "..".
 # O nome ganha o carimbo ANTES da extensão: "foto (excluído no DaVinci
-# 16-12-2026 21h00m00s UTC).jpg".
-_LS_ARQUIVO_RE = re.compile(r"^-\S*\s+\S+\s+\S+\s+\S+\s+\S+\s")
+# 16-12-2026 21h00m00s UTC).jpg". A linha de arquivo é conferida com o
+# mesmo _LS_ARQUIVO_RE do _identidade (lá em cima).
 
 
 @app.post("/lixeira_arquivo")
