@@ -24,15 +24,19 @@ from app.erp_local import bling_mirror
 from app.erp_local import movement_report as relatorio
 from app.erp_local.api import create_app
 from app.models import (
+    BlingOrder,
     CentroCusto,
+    Company,
     EstoqueTransferencia,
     Product,
     ProdutoCadastro,
     ProdutoCadastroTipo,
     ProdutoRegra,
     ProdutoRegraCondicao,
+    Store,
     UserRole,
 )
+from app.models.enums import Marketplace, StoreStatus
 from app.models.produto_cadastro import (
     CHAVE_CONDICAO,
     CHAVE_COR,
@@ -689,6 +693,8 @@ async def test_saidas_menos_3_sao_2_manuais_e_1_venda_e_a_sem_pedido_e_ajuste(
             "quantidade": 10,
             "observacao": "ci --> pi",
             "pedido": None,
+            "canal": None,
+            "numero_loja": None,
         },
         {
             "data_hora": "2026-12-01T15:59:00-03:00",
@@ -696,6 +702,8 @@ async def test_saidas_menos_3_sao_2_manuais_e_1_venda_e_a_sem_pedido_e_ajuste(
             "quantidade": 3,
             "observacao": None,
             "pedido": "330200",
+            "canal": None,  # M-1017: fora de bling_orders
+            "numero_loja": None,
         },
         {
             "data_hora": "2026-12-01T15:00:00-03:00",
@@ -703,6 +711,8 @@ async def test_saidas_menos_3_sao_2_manuais_e_1_venda_e_a_sem_pedido_e_ajuste(
             "quantidade": 4,
             "observacao": "Ajuste automático",
             "pedido": None,
+            "canal": None,
+            "numero_loja": None,
         },
         {
             "data_hora": "2026-12-01T09:59:00-03:00",
@@ -710,6 +720,8 @@ async def test_saidas_menos_3_sao_2_manuais_e_1_venda_e_a_sem_pedido_e_ajuste(
             "quantidade": 2,
             "observacao": "avaria",
             "pedido": None,
+            "canal": None,
+            "numero_loja": None,
         },
         {
             "data_hora": "2026-12-01T09:58:00-03:00",
@@ -717,6 +729,8 @@ async def test_saidas_menos_3_sao_2_manuais_e_1_venda_e_a_sem_pedido_e_ajuste(
             "quantidade": 1,
             "observacao": None,
             "pedido": "330100",
+            "canal": None,
+            "numero_loja": None,
         },
     ]
     lista = (await _pegar(client, "", de=DIA, ate=DIA)).json()["data"]
@@ -732,6 +746,214 @@ async def test_saidas_menos_3_sao_2_manuais_e_1_venda_e_a_sem_pedido_e_ajuste(
         "330200",
     ]
     assert (await _pegar(client, "/entradas", sku="a001.ci", de=DIA, ate=DIA)).json() == []
+
+
+async def _loja(db, marketplace, bling_store_id=None) -> Store:
+    empresa = Company(
+        razao_social="Empresa de teste",
+        cnpj=uuid.uuid4().hex[:14],
+        apelido=f"e-{uuid.uuid4().hex[:6]}",
+    )
+    db.add(empresa)
+    await db.flush()
+    loja = Store(
+        company_id=empresa.id,
+        marketplace=marketplace,
+        status=StoreStatus.ACTIVE,
+        bling_store_id=bling_store_id,
+    )
+    db.add(loja)
+    await db.flush()
+    return loja
+
+
+def _bling(numero, numeroloja, bling_id, store=None, loja=None, situacao="9", item=0):
+    return BlingOrder(
+        numero=numero,
+        numeroloja=numeroloja,
+        bling_id=bling_id,
+        store_id=store.id if store else None,
+        loja=loja,
+        situacao=situacao,
+        item_index=item,
+    )
+
+
+@pytest.mark.asyncio
+async def test_m1017_saidas_com_a_plataforma_e_o_numero_nela(db, client, auth_as, erp, cena):
+    """Prévia 178, parte 1: cada saída de venda leva o canal e o número do pedido na plataforma
+    (o `numeroloja` do Bling, o mesmo da coluna Número da Pedidos); "pedido" continua o nº do Bling.
+    Os casos de 17/12 (314893 Temu "PO-…", 314711 Shopee) e as bordas."""
+    temu = await _loja(db, Marketplace.TEMU)
+    shopee = await _loja(db, Marketplace.SHOPEE, bling_store_id=206081896)
+    ml = await _loja(db, Marketplace.ML)
+    db.add_all(
+        [
+            # Uma linha por item: vale a de maior bling_id, fora as excluídas.
+            _bling("314893", "PO-029-00323067044470795", 27745568540, store=temu),
+            _bling("314893", "PO-029-00323067044470795", 27745568540, store=temu, item=1),
+            # Sem store_id: a loja de mesmo id no Bling.
+            _bling("314711", "2612162AWPSD54", 27734019833, loja="206081896"),
+            # O ML de carrinho: o Bling grava o pack em numeroloja (como a Pedidos mostra).
+            _bling("309407", "2000016107271005", 27000000001, store=ml),
+            _bling("309407", "2000099999999999", 27000000002, store=ml, situacao="excluido"),
+            # Sem loja e "PO-": Temu (store_sales._copy_channel).
+            _bling("330300", "PO-211-0001", 27000000003),
+            # Número igual ao do Bling, vazio, e loja que não se acha.
+            _bling("330400", "330400", 27000000004, store=shopee),
+            _bling("330500", "", 27000000005, store=shopee),
+            _bling("330600", "ABC-1", 27000000006, loja="999"),
+        ]
+    )
+    await db.commit()
+    numeros = ["314893", "314711", "309407", "330300", "330400", "330500", "330600", "330700"]
+    for i, numero in enumerate(numeros):
+        mov = lancar(erp, "a001.ci", -1, brasilia(DIA, 10, i))
+        ligar(erp, mov, numero, 1, "envio", brasilia(DIA, 10, i))
+    manual = lancar(erp, "a001.ci", -1, brasilia(DIA, 11))
+    ligar(erp, manual, "S9", 1, "saida", brasilia(DIA, 11), "avaria", "joana")
+    entrada = lancar(erp, "a001.ci", 2, brasilia(DIA, 12))
+    ligar(erp, entrada, "E9", 2, "entrada", brasilia(DIA, 12), "compra", "joana")
+    auth_as(cena.admin)
+    r = await _pegar(client, "/saidas", sku="a001.ci", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    por_pedido = {x["pedido"]: (x["canal"], x["numero_loja"]) for x in r.json()}
+    assert por_pedido == {
+        "314893": ("temu", "PO-029-00323067044470795"),
+        "314711": ("shopee", "2612162AWPSD54"),
+        "309407": ("ml", "2000016107271005"),
+        "330300": ("temu", "PO-211-0001"),
+        "330400": ("shopee", None),
+        "330500": ("shopee", None),
+        "330600": (None, "ABC-1"),
+        "330700": (None, None),  # fora de bling_orders
+        None: (None, None),  # a saída manual
+    }
+    # A ordem e os campos de hoje não mudam; as Entradas não ganham nada.
+    assert [x["pedido"] for x in r.json()] == [None, *reversed(numeros)]
+    entradas = (await _pegar(client, "/entradas", sku="a001.ci", de=DIA, ate=DIA)).json()
+    assert entradas and all(
+        set(x) == {"data_hora", "quem", "quantidade", "observacao"} for x in entradas
+    )
+
+
+@pytest.mark.asyncio
+async def test_m1017_uma_leitura_por_pedaco_e_erro_nao_derruba(
+    db, client, auth_as, erp, cena, monkeypatch
+):
+    """Uma leitura de bling_orders por pedaço de números (nunca uma por linha); a leitura que
+    falha deixa o quadro como hoje (canal e numero_loja vazios), com a sessão usável; o vínculo
+    que um dia trouxer a plataforma vale por ele mesmo."""
+    from sqlalchemy import text
+
+    loja = await _loja(db, Marketplace.SHOPEE)
+    db.add_all(_bling(str(330000 + i), f"S{i}", 1000 + i, store=loja) for i in range(5))
+    await db.commit()
+    for i in range(5):
+        mov = lancar(erp, "a001.ci", -1, brasilia(DIA, 9, i))
+        ligar(erp, mov, str(330000 + i), 1, "envio", brasilia(DIA, 9, i))
+    from sqlalchemy import event
+
+    from tests.conftest import _test_engine
+
+    monkeypatch.setattr(svc, "PEDACO_PEDIDOS", 2)
+    consultas: list[str] = []
+
+    def anotar(_conn, _cursor, comando, *_resto):
+        if "bling_orders" in comando:
+            consultas.append(comando)
+
+    auth_as(cena.admin)
+    event.listen(_test_engine.sync_engine, "before_cursor_execute", anotar)
+    try:
+        r = await _pegar(client, "/saidas", sku="a001.ci", de=DIA, ate=DIA)
+    finally:
+        event.remove(_test_engine.sync_engine, "before_cursor_execute", anotar)
+    assert r.status_code == 200, r.text
+    assert len(consultas) == 3  # 5 números em pedaços de 2, nunca um por linha
+    assert [x["numero_loja"] for x in r.json()] == ["S4", "S3", "S2", "S1", "S0"]
+    # As Entradas nem leem bling_orders.
+    consultas.clear()
+    event.listen(_test_engine.sync_engine, "before_cursor_execute", anotar)
+    try:
+        assert (await _pegar(client, "/entradas", sku="a001.ci", de=DIA, ate=DIA)).json() == []
+    finally:
+        event.remove(_test_engine.sync_engine, "before_cursor_execute", anotar)
+    assert consultas == []
+
+    async def quebra(session, numeros):
+        await session.execute(text("SELECT * FROM tabela_que_nao_existe"))
+        raise AssertionError("não chega aqui")
+
+    monkeypatch.setattr(svc, "_plataformas_dos_pedidos", quebra)
+    r = await _pegar(client, "/saidas", sku="a001.ci", de=DIA, ate=DIA)
+    assert r.status_code == 200, r.text
+    assert [(x["pedido"], x["canal"], x["numero_loja"]) for x in r.json()][0] == (
+        "330004",
+        None,
+        None,
+    )
+    # A sessão segue usável depois do savepoint.
+    assert (await db.execute(text("SELECT 1"))).scalar_one() == 1
+
+
+@pytest.mark.asyncio
+async def test_m1017_vinculo_com_a_plataforma_vale_por_ele(db, monkeypatch, cena):
+    """Quando a rota do ERP trouxer canal/numero_loja no vínculo VENDA, valem esses e bling_orders
+    nem é lido para aquele pedido."""
+    lidos: list[list[str]] = []
+
+    async def ler(session, numeros):
+        lidos.append(sorted(numeros))
+        return {"2": ("ml", "2000-ML"), "3": ("shopee", "SHP-3")}
+
+    async def erp_falso(rota, params):
+        hora = brasilia(DIA, 10).isoformat()
+        return {
+            "lancamentos": [
+                {
+                    "fisico": "-2",
+                    "criado_em": hora,
+                    "vinculos": [
+                        {
+                            "origem": "envio",
+                            "numero": "1",
+                            "quantidade": "1",
+                            "hora": hora,
+                            "canal": "Site",
+                            "numero_loja": "SITE-1",
+                        },
+                        {"origem": "envio", "numero": "2", "quantidade": "1", "hora": hora},
+                        # Só o número, sem o canal: como se não tivesse; bling_orders completa.
+                        {
+                            "origem": "envio",
+                            "numero": "3",
+                            "quantidade": "1",
+                            "hora": hora,
+                            "numero_loja": "SHP-3",
+                        },
+                    ],
+                }
+            ]
+        }
+
+    async def no_centro(*_a, **_k):
+        return True
+
+    async def produto(*_a, **_k):
+        return "a001.ci"
+
+    monkeypatch.setattr(svc, "_plataformas_dos_pedidos", ler)
+    monkeypatch.setattr(svc, "ler_erp", erp_falso)
+    monkeypatch.setattr(svc, "_no_centro", no_centro)
+    monkeypatch.setattr(svc, "_produto_da_lista", produto)
+    out = await svc.lancamentos(db, cena.admin, "a001.ci", date(2026, 12, 1), date(2026, 12, 1), -1)
+    assert {x["pedido"]: (x["canal"], x["numero_loja"]) for x in out} == {
+        "1": ("site", "SITE-1"),
+        "2": ("ml", "2000-ML"),
+        "3": ("shopee", "SHP-3"),
+    }
+    assert lidos == [["2", "3"]]  # o 1 vale pelo vínculo; o 3 (sem canal) vai a bling_orders
 
 
 @pytest.mark.asyncio
