@@ -151,6 +151,16 @@ function rotuloPlataforma(p: string | null | undefined): string {
   if (!k) return k
   return cadastroPlataformas.nome(k, FORA_DO_CADASTRO[k] ?? k)
 }
+// M-1028 (Prévia 180, 17/12/2026): o Bling está saindo — o pedido aparece pelo nº NA PLATAFORMA,
+// com o símbolo da plataforma na tela. Em texto puro (confirm, aviso), o Nome do cadastro no lugar
+// do símbolo: "Shopee 2612162AWPSD54". Sem o nº da plataforma, o nº de hoje ("314711"), sem a
+// palavra Bling. As chaves (rotas, POST, comparações, agrupamentos) seguem pelo nº do Bling.
+type PedidoDoChamado = { pedido_bling: string | null; pedido_marketplace: string | null; plataforma: string | null }
+function pedidoEmTexto(r: PedidoDoChamado): string {
+  const mkt = (r.pedido_marketplace || '').trim()
+  if (mkt) return [rotuloPlataforma(r.plataforma), mkt].filter(Boolean).join(' ')
+  return (r.pedido_bling || '').trim()
+}
 // Quem falou por último, pra coluna Última ação: "nós · robô" / "plataforma · Shopee".
 function quemRespondeu(row: ChamadoRow): string {
   return quemFalou(row, row.ultima_resposta_direcao, row.ultima_resposta_autor)
@@ -1044,9 +1054,11 @@ async function lookupOrder() {
     draft.value = { ...res, origem: origemFixaDoIncluir.value, canal: 'manual', chamado: '', chamado_url: '', observacao: '' }
   } catch (e: any) {
     if (e?.status === 404 || e?.statusCode === 404) {
-      // Não está no espelho: deixa criar na mão com o número digitado.
+      // Não está no espelho: deixa criar na mão com o número digitado. M-1028: o nº do Bling é só
+      // dígitos; com letra (ex.: 2612162AWPSD54), é o nº do pedido na plataforma.
+      const soDigitos = /^\d+$/.test(pedido)
       draft.value = {
-        data: null, pedido_bling: pedido, pedido_marketplace: null, plataforma: null, conta: null,
+        data: null, pedido_bling: soDigitos ? pedido : null, pedido_marketplace: soDigitos ? null : pedido, plataforma: null, conta: null,
         produto: null, sku: null, status_bling: null, origem: origemFixaDoIncluir.value, canal: 'manual', chamado: '', chamado_url: '', observacao: '',
       }
       lookupError.value = 'pedido não encontrado no DaVinci — preencha os dados à mão'
@@ -1089,7 +1101,7 @@ async function createChamado() {
     if (page.value === 1) items.value = [created, ...items.value].slice(0, PAGE_SIZE)
     total.value += 1
     closeAdd()
-    toasts.success('Chamado registrado', `Pedido ${created.pedido_bling || created.pedido_marketplace}`)
+    toasts.success('Chamado registrado', `Pedido ${pedidoEmTexto(created)}`)
   } catch (e: any) {
     lookupError.value = apiError(e)
   } finally {
@@ -1899,7 +1911,7 @@ async function confirmarResolver() {
 }
 
 async function reabrir(row: ChamadoRow) {
-  if (!confirm(`Reabrir o chamado do pedido ${row.pedido_bling || row.pedido_marketplace}?`)) return
+  if (!confirm(`Reabrir o chamado do pedido ${pedidoEmTexto(row)}?`)) return
   setBusy(row.id, true)
   try {
     const updated = await api<ChamadoRow>(`/api/chamados/${row.id}/resolver`, { method: 'POST', body: { resolvido: false } })
@@ -2549,7 +2561,7 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
             <input
               v-model="lookupPedido"
               class="h-9 w-full sm:w-72 rounded-md border bg-background pl-8 pr-3 text-sm"
-              placeholder="nº do pedido ou do marketplace"
+              placeholder="nº do pedido na plataforma (ex.: 2612162AWPSD54)"
               @keydown.enter.prevent="lookupOrder"
             />
           </div>
@@ -2570,15 +2582,13 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
         <table class="min-w-[1500px] w-full text-xs border-collapse">
           <thead class="bg-background">
             <tr>
-              <th class="px-2 py-1 text-left text-[11px] font-semibold border-b" colspan="8">Identificação (do DaVinci)</th>
+              <th class="px-2 py-1 text-left text-[11px] font-semibold border-b" colspan="6">Identificação (do DaVinci)</th>
               <th class="px-2 py-1 text-center text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600 bg-amber-50 dark:bg-amber-900/20" colspan="4">Chamado</th>
               <th class="px-2 py-1 text-right text-[11px] font-semibold border-b border-l-[3px] border-gray-400 dark:border-gray-600" colspan="1">Ação</th>
             </tr>
             <tr>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Data</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Pedido</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Pedido Marketplace</th>
-              <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Plataforma</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[220px]">Produto</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">SKU</th>
               <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap">Conta</th>
@@ -2593,9 +2603,13 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
           <tbody>
             <tr class="border-t">
               <td class="px-2 py-1 whitespace-nowrap text-muted-foreground">{{ fmtDate(draft.data) }}</td>
-              <td class="px-2 py-1 font-mono">{{ draft.pedido_bling || '—' }}</td>
-              <td class="px-2 py-1 font-mono text-muted-foreground">{{ draft.pedido_marketplace || '—' }}</td>
-              <td class="px-2 py-1 uppercase">{{ rotuloPlataforma(draft.plataforma) || '—' }}</td>
+              <!-- M-1028: símbolo da plataforma + nº do pedido na plataforma; sem ele, o nº de hoje. -->
+              <td class="px-2 py-1 font-mono whitespace-nowrap" data-incluir-pedido>
+                <span v-if="(draft.pedido_marketplace || '').trim()" class="inline-flex items-center gap-1">
+                  <PlataformaSimbolo v-if="nomePlataforma(draft.plataforma)" :plataforma="nomePlataforma(draft.plataforma)" :tamanho="14" />{{ draft.pedido_marketplace }}
+                </span>
+                <template v-else>{{ draft.pedido_bling || '—' }}</template>
+              </td>
               <td class="px-2 py-1 max-w-[320px] truncate" :title="draft.produto || ''">{{ draft.produto || '—' }}</td>
               <td class="px-2 py-1 font-mono">{{ draft.sku || '—' }}</td>
               <td class="px-2 py-1">{{ draft.conta || '—' }}</td>
@@ -2772,10 +2786,15 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
       <div class="chamado-dialog flex h-[94vh] w-[96vw] max-w-[1800px] flex-col rounded-lg border bg-background shadow-xl">
         <div class="shrink-0 flex items-start justify-between gap-3 border-b px-4 py-3">
           <div>
-            <!-- 21/09 (Vinicius): o pedido do marketplace junto do Bling — é o número
-                 que a pessoa procura na plataforma. -->
-            <div class="text-sm font-semibold">
-              Chamado {{ hist.row.chamado || '(sem nº)' }} · pedido {{ hist.row.pedido_bling || hist.row.pedido_marketplace }}<template v-if="hist.row.pedido_bling && hist.row.pedido_marketplace"> · {{ (rotuloPlataforma(hist.row.plataforma) || 'marketplace').toUpperCase() }} {{ hist.row.pedido_marketplace }}</template>
+            <!-- 21/09 (Vinicius): o pedido do marketplace — é o número que a pessoa procura na
+                 plataforma. M-1028 (Prévia 180): só ele, com o símbolo da plataforma (sai o nº do
+                 Bling); sem ele, o nº de hoje. -->
+            <div class="text-sm font-semibold" data-titulo-historico>
+              Chamado {{ hist.row.chamado || '(sem nº)' }} ·
+              <span v-if="(hist.row.pedido_marketplace || '').trim()" class="inline-flex items-center gap-1 align-middle">
+                <PlataformaSimbolo v-if="nomePlataforma(hist.row.plataforma)" :plataforma="nomePlataforma(hist.row.plataforma)" :tamanho="14" />{{ hist.row.pedido_marketplace }}
+              </span>
+              <template v-else>pedido {{ hist.row.pedido_bling }}</template>
             </div>
             <div class="text-xs text-muted-foreground">
               {{ origemLabel(hist.row.origem) }} · {{ rotuloPlataforma(hist.row.plataforma).toUpperCase() }} {{ hist.row.conta || '' }} · canal {{ hist.row.canal }}
@@ -3049,7 +3068,8 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                   :model-value="hist.row.observacao"
                   :disabled="!canEdit"
                   placeholder="clique pra escrever"
-                  :titulo="`Observação · ${hist.row.pedido_bling || hist.row.pedido_marketplace || 'chamado'}`"
+                  :titulo="`Observação · ${hist.row.pedido_marketplace || hist.row.pedido_bling || 'chamado'}`"
+                  :plataforma="hist.row.pedido_marketplace ? nomePlataforma(hist.row.plataforma) : ''"
                   @update:model-value="(v) => { if (hist.row) setRowText(hist.row, 'observacao', v) }"
                   @save="salvarObservacaoHist"
                 />
@@ -3145,7 +3165,8 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
                   :model-value="hist.row.observacao"
                   :disabled="!canEdit"
                   placeholder="clique pra escrever"
-                  :titulo="`Observação · ${hist.row.pedido_bling || hist.row.pedido_marketplace || 'chamado'}`"
+                  :titulo="`Observação · ${hist.row.pedido_marketplace || hist.row.pedido_bling || 'chamado'}`"
+                  :plataforma="hist.row.pedido_marketplace ? nomePlataforma(hist.row.plataforma) : ''"
                   @update:model-value="(v) => { if (hist.row) setRowText(hist.row, 'observacao', v) }"
                   @save="salvarObservacaoHist"
                 />
@@ -3225,7 +3246,14 @@ function estoqueTexto(l: ExclusaoLancamento): { texto: string; alerta: boolean }
       <div class="chamado-dialog w-full max-w-md rounded-lg border bg-background shadow-xl">
         <div class="flex items-start justify-between gap-3 border-b px-4 py-3">
           <div>
-            <div class="text-sm font-semibold">Encerrar chamado · pedido {{ resolver.row.pedido_bling || resolver.row.pedido_marketplace }}</div>
+            <!-- M-1028 (Prévia 180): símbolo + nº do pedido na plataforma; sem ele, o nº de hoje. -->
+            <div class="text-sm font-semibold" data-titulo-encerrar>
+              Encerrar chamado ·
+              <span v-if="(resolver.row.pedido_marketplace || '').trim()" class="inline-flex items-center gap-1 align-middle">
+                <PlataformaSimbolo v-if="nomePlataforma(resolver.row.plataforma)" :plataforma="nomePlataforma(resolver.row.plataforma)" :tamanho="14" />{{ resolver.row.pedido_marketplace }}
+              </span>
+              <template v-else>pedido {{ resolver.row.pedido_bling }}</template>
+            </div>
             <!-- 19/09: a plataforma já encerrou (ganhamos/perdemos/sem decisão) — a pessoa só confirma o resultado.
                  07/10: ou alguém tirou o motivo na Devoluções — aí o motivo diz quem. -->
             <div v-if="resolver.row.status_aba === 'encerrado'" class="text-xs text-amber-700 dark:text-amber-300">

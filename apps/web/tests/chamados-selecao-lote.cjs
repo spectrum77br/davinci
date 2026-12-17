@@ -326,9 +326,9 @@ const SEM_EXCLUIR = {
     assert.equal(texto(incluir), 'Incluir')
     assert.ok(incluir.querySelector('[data-icone="Plus"]'), '"+ Incluir"')
     assert.equal(texto(incluir.previousElementSibling), 'Atualizar', 'logo depois do Atualizar')
-    assert.equal(t.$('input[placeholder="nº do pedido ou do marketplace"]'), null)
+    assert.equal(t.$('input[placeholder="nº do pedido na plataforma (ex.: 2612162AWPSD54)"]'), null)
     await t.clicar(incluir)
-    assert.ok(t.$('input[placeholder="nº do pedido ou do marketplace"]'), 'abre a busca pelo pedido de hoje')
+    assert.ok(t.$('input[placeholder="nº do pedido na plataforma (ex.: 2612162AWPSD54)"]'), 'abre a busca pelo pedido de hoje')
     t.fechar()
   }
 

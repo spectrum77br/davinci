@@ -18,7 +18,11 @@ const props = withDefaults(defineProps<{
   // 02/10 (aba Casos da Denúncia): texto centralizado na célula / número (pedido, processo) em fonte mono
   centro?: boolean
   mono?: boolean
-}>(), { disabled: false, placeholder: '', titulo: 'Observação', dica: '', centro: false, mono: false })
+  // M-1028 (Prévia 180, 17/12/2026): o CÓDIGO da plataforma do pedido do título (ml, shopee…). Com
+  // ele, o símbolo da plataforma vai antes do nº — o que vem depois do último " · " do título:
+  // "Observação · [S] 2612162AWPSD54". Sem ele, o título como sempre.
+  plataforma?: string
+}>(), { disabled: false, placeholder: '', titulo: 'Observação', dica: '', centro: false, mono: false, plataforma: '' })
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
@@ -26,6 +30,11 @@ const emit = defineEmits<{
 }>()
 
 const open = ref(false)
+const tituloComSimbolo = computed(() => {
+  if (!props.plataforma) return null
+  const i = props.titulo.lastIndexOf(' · ')
+  return i < 0 ? { antes: '', numero: props.titulo } : { antes: props.titulo.slice(0, i + 2), numero: props.titulo.slice(i + 3) }
+})
 const textoAoAbrir = ref('')
 const caixa = ref<HTMLTextAreaElement | null>(null)
 
@@ -68,7 +77,12 @@ function focarCaixa(e: Event) {
         class="z-[70] w-[380px] max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
         @open-auto-focus="focarCaixa"
       >
-        <div class="mb-1 text-[11px] font-medium text-muted-foreground">{{ titulo }}</div>
+        <div v-if="tituloComSimbolo" class="mb-1 flex items-center gap-1 text-[11px] font-medium text-muted-foreground" data-titulo-observacao>
+          <span v-if="tituloComSimbolo.antes">{{ tituloComSimbolo.antes }}</span>
+          <PlataformaSimbolo :plataforma="plataforma" :tamanho="13" />
+          <span>{{ tituloComSimbolo.numero }}</span>
+        </div>
+        <div v-else class="mb-1 text-[11px] font-medium text-muted-foreground">{{ titulo }}</div>
         <div v-if="dica" class="mb-1 text-[11px] text-muted-foreground">{{ dica }}</div>
         <textarea
           ref="caixa"
