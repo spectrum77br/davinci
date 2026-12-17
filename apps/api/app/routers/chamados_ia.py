@@ -53,6 +53,7 @@ from app.schemas.chamados import (
     PropostasOut,
 )
 from app.services import chamados as svc
+from app.services import chamados_lista
 from app.services.excluir_varios import (
     MOTIVO_NAO_ENCONTRADO,
     LoteIn,
@@ -148,12 +149,16 @@ async def _decisoes_out(
         await session.execute(q.order_by(ChamadoMensagem.created_at.desc()).limit(_DECISOES))
     ).all()
     nomes = await _nomes(session, {av.updated_by for _m, _c, av in rows if av is not None})
+    # M-1026 (Prévia 180): o nº do pedido na plataforma (e a plataforma) que o chamado não gravou
+    # vem do espelho, em lote.
+    vazios = await chamados_lista.vazios_da_leitura(session, (ch for _m, ch, _av in rows))
     return [
         IaDecisaoOut(
             mensagem_id=m.id,
             chamado_id=ch.id,
             pedido_bling=ch.pedido_bling,
-            plataforma=ch.plataforma,
+            pedido_marketplace=vazios.pedido_marketplace(ch),
+            plataforma=vazios.plataforma(ch),
             conta=ch.conta,
             quando=m.created_at,
             texto=m.texto,
@@ -246,12 +251,17 @@ async def propostas(
             .where(Chamado.resolvido.is_(False))
         )
     ).scalar_one()
+    # M-1026 (Prévia 180): o nº do pedido na plataforma vai junto e a plataforma vai pelo código
+    # (o valor gravado é livre: 'mercado livre', 'tiktok shop', 'meli'); o que o chamado não
+    # gravou vem do espelho, em lote.
+    vazios = await chamados_lista.vazios_da_leitura(session, (ch for _p, ch in linhas))
     return PropostasOut(
         propostas=[
             PropostaOut(
                 chamado_id=ch.id,
                 pedido_bling=ch.pedido_bling,
-                plataforma=ch.plataforma,
+                pedido_marketplace=vazios.pedido_marketplace(ch),
+                plataforma=svc.plataforma_canonica(vazios.plataforma(ch)) or None,
                 conta=ch.conta,
                 origem=ch.origem,
                 resolvido=ch.resolvido,

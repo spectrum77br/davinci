@@ -1217,6 +1217,9 @@ class PropostaOut(BaseModel):
 
     chamado_id: UUID
     pedido_bling: str | None
+    # M-1026 (Prévia 180): o nº do pedido na plataforma (gravado ou, vazio, o do espelho).
+    pedido_marketplace: str | None = None
+    # M-1026: o CÓDIGO da plataforma (ml, shopee, tiktok…), não o texto gravado.
     plataforma: str | None
     conta: str | None
     origem: str
@@ -1427,6 +1430,8 @@ class IaDecisaoOut(BaseModel):
     mensagem_id: UUID
     chamado_id: UUID
     pedido_bling: str | None = None
+    # M-1026 (Prévia 180): o nº do pedido na plataforma (gravado ou, vazio, o do espelho).
+    pedido_marketplace: str | None = None
     plataforma: str | None = None
     conta: str | None = None
     quando: datetime
