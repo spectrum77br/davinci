@@ -515,11 +515,14 @@ async def _montar(
     )
 
     if alt["sem_produto"]:
-        # 17/12/2026, o pedido fake: a lixeira deixou o pedido sem produto. Sem item no espelho o
-        # ERP devolve a lista da venda na loja; vale o espelho: nenhum produto, Produtos e
-        # Desconto 0 e o total que ficou (o frete), o mesmo da tela Pedidos (pvTotais).
-        itens: list[dict] = []
-        t = {"produtos": 0.0, "desconto": 0.0, "total": alt["total_sem_produto"]}
+        # 17/12/2026, o pedido fake: a lixeira deixou o pedido sem produto da venda. Sem item no
+        # espelho o ERP devolve a lista da venda na loja; vale o espelho: da venda, nenhum
+        # produto (só os que o Incluir pôs depois, pelas alterações) e os totais do espelho —
+        # Produtos e Desconto = os incluídos (0 sem nenhum) e o total que ficou (o frete), o
+        # mesmo da tela Pedidos (pvTotais) e do Faturamento.
+        itens = await produtos_com_alteracoes(session, [], alt["alteracoes"])
+        produtos = alt["produtos_sem_produto"] or 0.0
+        t = {"produtos": produtos, "desconto": produtos, "total": alt["total_sem_produto"]}
     else:
         itens = await produtos_com_alteracoes(
             session, resumo.get("produtos") or [], alt["alteracoes"]

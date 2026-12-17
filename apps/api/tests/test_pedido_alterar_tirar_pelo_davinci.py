@@ -18,7 +18,10 @@ O que estes testes seguram (`services/pedido_alteracoes._trocar_pelo_davinci` e
 - 17/12/2026, o pedido fake: o ÚNICO produto (o pedido como o DaVinci o vê, com o que já saiu
   por aqui) sai pela lixeira, sem PUT; o pedido fica sem produto, os Produtos 0, o total da
   venda cai para o frete (é ele que o Faturamento soma) mesmo depois do aviso do pedido, e a nota
-  fica segura.
+  fica segura dizendo que não há nota a emitir. A revisão: a linha do pedido sem produto nasce
+  `Aprovado` na Margem (sem isso o robô o seguraria na conta como "sem categoria"), a base da
+  comissão sai (a Rentabilidade não conta o produto que voltou) e, depois de um Incluir no pedido
+  vazio, a tela segue os totais do espelho.
 """
 
 # ruff: noqa: F811 — `harry` e `_ambiente` são fixtures importadas do arquivo irmão
@@ -319,15 +322,54 @@ async def test_alterar_e_depois_tirar_o_produto_novo(client, db, harry, monkeypa
 # normal". A lixeira do último produto só aparecia com BLING_API_BASE (vazio em produção) e mandava
 # o pedido sem item à conta de origem, que recusa.
 
+# O aviso da tela e o motivo da nota segura: no lugar do "confira o pedido antes de emitir a nota"
+# (o faturador que conferisse emitiria pela conta, que ainda tem o produto), "não há nota".
 AVISO_FAKE = (
-    "Produto tirado, mas o total da venda mudou de {antes} para {depois}. A nota não sai "
-    "sozinha: confira o pedido antes de emitir a nota."
+    "Produto tirado: o pedido ficou sem produto (o total da venda mudou de {antes} para "
+    "{depois}). Não há nota a emitir."
 )
+NOTA_FAKE = (
+    "Pedidos (Tirar {sku}): o pedido ficou sem produto (o total da venda mudou de {antes} para "
+    "{depois}). Não há nota a emitir: não enfileire a nota deste pedido."
+)
+# A conta da plataforma: a base da comissão (o valor da venda), a comissão e o frete cobrados.
+TAXAS = {"valorBase": 546.0, "taxaComissao": 65.52, "custoFrete": 21.9}
 
 
 def _sem_produto(total="0.00"):
-    """O espelho do pedido sem produto: a linha do pedido, sem item, Produtos 0 e o total novo."""
-    return [(0, None, None, None, None, D("0.00"), D(total), None)]
+    """O espelho do pedido sem produto: a linha do pedido, sem item, Produtos 0, o total novo e
+    `Aprovado` na Margem (sem produto não há o que a Margem decidir)."""
+    return [(0, None, None, None, None, D("0.00"), D(total), "Aprovado")]
+
+
+async def _taxas(db) -> list[tuple]:
+    """A base, a comissão e o frete do espelho (a Margem e a Rentabilidade leem daqui)."""
+    return [
+        tuple(r)
+        for r in (
+            await db.execute(
+                select(
+                    func.round(BlingOrder.valorbase, 2),
+                    func.round(BlingOrder.taxacomissao, 2),
+                    func.round(BlingOrder.custofrete, 2),
+                ).where(BlingOrder.numero == NUMERO)
+            )
+        ).all()
+    ]
+
+
+async def _decisao(db) -> list[tuple]:
+    """A decisão da Margem nas linhas do pedido."""
+    return [
+        tuple(r)
+        for r in (
+            await db.execute(
+                select(BlingOrder.status, BlingOrder.aprovado_por, BlingOrder.verificado)
+                .where(BlingOrder.numero == NUMERO)
+                .order_by(BlingOrder.item_index)
+            )
+        ).all()
+    ]
 
 
 async def _get(client):
@@ -365,6 +407,7 @@ async def test_tirar_o_unico_pelo_davinci_deixa_o_pedido_sem_produto(
 ):
     conta = await _montar(db, monkeypatch, harry, itens=((AZUL, 1, 546.0),))
     conta.order["data"] = _ontem()
+    conta.order["taxas"] = dict(TAXAS)
     g = await _get(client)
     assert (g["pode_tirar"], g["pode_tirar_o_unico"], g["sem_produto"]) == (False, True, False)
 
@@ -390,16 +433,30 @@ async def test_tirar_o_unico_pelo_davinci_deixa_o_pedido_sem_produto(
     # ele), Produtos 0 e o total da venda 0; o Faturamento não conta mais a venda.
     assert await _espelho(db) == _sem_produto()
     assert await _faturado(db) == D("0")
-    # A nota fica segura: o robô da NF pula o pedido.
+    # A nota fica segura: o robô da NF pula o pedido, e o faturador lê que não há nota a emitir
+    # (não o "confira o pedido", que o levaria a emitir pela conta, ainda com o produto).
     fat = (await db.execute(select(NfFaturamento))).scalar_one()
-    assert fat.status_faturamento == "erro" and f"Tirar {AZUL}" in fat.erro_faturamento
+    assert fat.status_faturamento == "erro"
+    assert fat.erro_faturamento == NOTA_FAKE.format(sku=AZUL, antes="543,00", depois="0,00")
+    # A Margem: a linha do pedido, sem código, nasce `Aprovado` no nome de quem usou a lixeira (sem
+    # isso o robô a tomaria por "sem categoria" e seguraria o pedido na conta) e a trilha diz.
+    assert await _decisao(db) == [("Aprovado", harry.id, True)]
+    trilha = (
+        await db.execute(text("SELECT acao, valor_novo, origem, mudado_por FROM margem_audit"))
+    ).all()
+    assert [tuple(t) for t in trilha] == [("status", "Aprovado", "pedidos2_sem_produto", harry.id)]
+    # A base da venda sai (a Rentabilidade e a Margem não contam o produto que voltou): cai para o
+    # total que ficou; a comissão e o frete cobrados pela plataforma ficam (custo do fake).
+    assert await _taxas(db) == [(D("0.00"), D("65.52"), D("21.90"))]
     # O retrato da Margem foi refeito.
     assert _ambiente == [{"pedido_bling": NUMERO, "forcar": True}]
     # O aviso do pedido traz a venda como a conta a tem (com o produto e o total de antes): o
-    # pedido segue sem produto e com o total novo.
+    # pedido segue sem produto, com o total novo, a base zerada e a decisão.
     await _aviso_do_pedido(conta.order)
     assert await _espelho(db) == _sem_produto()
     assert await _faturado(db) == D("0")
+    assert await _taxas(db) == [(D("0.00"), D("65.52"), D("21.90"))]
+    assert len((await db.execute(text("SELECT 1 FROM margem_audit"))).all()) == 1
     # O GET de depois: sem lixeira e o pedido sem produto.
     g = await _get(client)
     assert (g["pode_tirar"], g["pode_tirar_o_unico"]) == (False, False)
@@ -485,7 +542,9 @@ async def test_o_mesmo_clique_nao_tira_o_unico_duas_vezes(client, db, harry, mon
 
 
 async def test_o_pedido_sem_produto_pode_receber_produto_de_novo(client, db, harry, monkeypatch):
-    """Tirado o único, o Incluir põe outro produto (a 0,01): o total da venda fica no frete."""
+    """Tirado o único, o Incluir põe outro produto (a 0,01): o total da venda fica no frete. A
+    venda continua sem produto DELA: a tela segue com os totais do espelho (Produtos e Desconto
+    0,01, total 0,00), nunca mais os da venda na loja (546,01 / 3,01 / 543,00)."""
     conta = await _montar(db, monkeypatch, harry, itens=((AZUL, 1, 546.0),))
     assert (await _tirar(client, AZUL, "")).status_code == 201
     r = await _incluir(client, KIT)
@@ -494,9 +553,53 @@ async def test_o_pedido_sem_produto_pode_receber_produto_de_novo(client, db, har
         (KIT, D("0.01"), D("0.01"), D("0.00"))
     ]
     g = await _get(client)
-    assert (g["sem_produto"], g["pode_tirar_o_unico"]) == (False, True)
+    assert (g["sem_produto"], g["pode_tirar_o_unico"]) == (True, True)
+    assert (g["produtos_sem_produto"], g["total_sem_produto"]) == (0.01, 0.0)
     await _aviso_do_pedido(conta.order)
     assert [(x[2], x[6]) for x in await _espelho(db)] == [(KIT, D("0.00"))]
+    # Tirado também o incluído, o pedido volta a ficar vazio, com os Produtos 0.
+    assert (await _tirar(client, KIT, "")).status_code == 201
+    g = await _get(client)
+    assert (g["sem_produto"], g["produtos_sem_produto"], g["total_sem_produto"]) == (True, 0.0, 0.0)
+
+
+async def test_o_pino_da_margem_no_pedido_sem_produto(client, db, harry, monkeypatch):
+    """A linha do pedido sem produto nasce `Aprovado` também quando o aviso do pedido a grava de
+    novo (a linha refeita, sem decisão); a decisão de alguém na linha fica como está."""
+    conta = await _montar(db, monkeypatch, harry, itens=((AZUL, 1, 546.0),))
+    assert (await _tirar(client, AZUL, "")).status_code == 201
+    assert await _decisao(db) == [("Aprovado", harry.id, True)]
+    # A linha sumiu do espelho (outra gravação por cima): o aviso do pedido a refaz com o pino.
+    await db.execute(BlingOrder.__table__.delete().where(BlingOrder.numero == NUMERO))
+    await db.commit()
+    await _aviso_do_pedido(conta.order)
+    assert await _decisao(db) == [("Aprovado", harry.id, True)]
+    # Alguém reprovou na Margem: o aviso seguinte não põe o pino por cima.
+    await db.execute(
+        BlingOrder.__table__.update()
+        .where(BlingOrder.numero == NUMERO)
+        .values(status="Reprovado", verificado=False)
+    )
+    await db.commit()
+    await _aviso_do_pedido(conta.order)
+    assert await _decisao(db) == [("Reprovado", harry.id, False)]
+
+
+async def test_a_decisao_de_alguem_fica_quando_o_pedido_fica_sem_produto(
+    client, db, harry, monkeypatch
+):
+    """A linha que vira a do pedido sem produto já tinha a decisão de alguém (Reprovado na
+    Margem): a lixeira não a troca pelo pino."""
+    await _montar(db, monkeypatch, harry, itens=((AZUL, 1, 546.0),))
+    await db.execute(
+        BlingOrder.__table__.update()
+        .where(BlingOrder.numero == NUMERO)
+        .values(status="Reprovado", aprovado_por=harry.id)
+    )
+    await db.commit()
+    assert (await _tirar(client, AZUL, "")).status_code == 201
+    assert [d[0] for d in await _decisao(db)] == ["Reprovado"]
+    assert (await db.execute(text("SELECT 1 FROM margem_audit"))).all() == []
 
 
 # ── a conta das mudanças (PURA) ───────────────────────────────────────────
@@ -598,11 +701,14 @@ def _vendido(*itens, frete=0.0, desconto=3.0, outras=None):
 
 def test_aplicar_tira_o_unico_e_o_total_cai_para_o_frete():
     order = _vendido(("a", 2, 50.0), frete=12.5, outras=1.5)
+    order["taxas"] = {"valorBase": 100.0, "taxaComissao": 12.0, "custoFrete": 9.0}
     unico = _ajuste(1, "tirar", "A", recebe="")
     saida = ajustes.aplicar(order, [unico])
     assert saida["itens"] == []
     assert (saida["totalProdutos"], saida["total"]) == (0.0, 14.0)
     assert saida["desconto"] == {"valor": 0, "unidade": "REAL"}
+    # A base da comissão sai (o espelho cai para o total); a comissão e o frete ficam.
+    assert saida["taxas"] == {"valorBase": 0, "taxaComissao": 12.0, "custoFrete": 9.0}
     assert order["total"] == 111.0 and len(order["itens"]) == 1  # o pedido lido não muda
     # De novo sobre o pedido já mudado: nada muda; e sobre o pedido da conta, o mesmo resultado.
     assert ajustes.aplicar(saida, [unico]) == saida

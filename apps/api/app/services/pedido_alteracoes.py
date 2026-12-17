@@ -285,6 +285,9 @@ TEXTOS: dict[str, str] = {
     "valores_mudaram": (
         "{acao}, mas {motivo}. A nota não sai sozinha: confira o pedido antes de emitir a nota."
     ),
+    # 17/12/2026, o pedido fake: a lixeira tirou o único produto (o total cai para o frete). No
+    # lugar do "confira o pedido": não há nota a emitir (a conta de origem ainda tem o produto).
+    "sem_produto": "Produto tirado: o pedido ficou sem produto{detalhe}. Não há nota a emitir.",
 }
 
 
@@ -554,21 +557,9 @@ async def consultar(
         pode_incluir and p is not None and len(p.itens) == 1 and tirar_o_unico_liberado()
     )
     alteracoes = await listar(session, numero)
-    # 17/12/2026: o pedido que a lixeira deixou sem produto (o pedido fake). A tela não refaz a
-    # lista pela venda da loja (o espelho sem item não dá a lista do Estoque) e mostra os totais do
-    # espelho: Produtos 0 e o total que ficou (o frete), o mesmo que o Faturamento soma.
-    sem_produto = (
-        p is not None
-        and p.bling_id is not None
-        and not p.itens
-        and any(a.tipo == TIPO_PRODUTO_REMOVIDO for a in alteracoes)
-    )
-    total_sem_produto = None
-    if sem_produto:
-        total = await session.scalar(
-            select(func.max(BlingOrder.total)).where(BlingOrder.bling_id == p.bling_id)
-        )
-        total_sem_produto = float(total) if total is not None else None
+    # 17/12/2026: o pedido que a lixeira deixou sem produto da venda (o pedido fake). A tela não
+    # refaz a lista pela venda da loja e mostra os totais do espelho (`totais_sem_produto`).
+    sem = await totais_sem_produto(session, p, alteracoes)
     return {
         "numero": numero,
         "pode_alterar": pode_alterar,
@@ -580,9 +571,55 @@ async def consultar(
         # 11/12/2026: os códigos que o Incluir pôs pelo DaVinci (a lixeira deles não passa valor).
         "incluidos": await incluidos_no_pedido(session, p.bling_id) if pode_incluir and p else [],
         "estoque": estoque,
-        "sem_produto": sem_produto,
-        "total_sem_produto": total_sem_produto,
+        "sem_produto": sem is not None,
+        "total_sem_produto": sem["total"] if sem else None,
+        "produtos_sem_produto": sem["produtos"] if sem else None,
         "alteracoes": [alteracao_out(a) for a in alteracoes],
+    }
+
+
+async def totais_sem_produto(
+    session: AsyncSession, p: PedidoNoSistema | None, alteracoes: Sequence[PedidoAlteracao] = ()
+) -> dict[str, float | None] | None:
+    """17/12/2026, o pedido fake: o pedido que a lixeira deixou sem produto DA VENDA (a retirada
+    sem quem receba em `pedido_ajuste_local`, e no espelho só os itens que o DaVinci pôs, ou
+    nenhum). Devolve os totais do espelho — {"produtos", "desconto", "total"} —, os mesmos que o
+    Faturamento soma; None quando o pedido ainda tem produto da venda.
+
+    Sem item da venda no espelho, a lista e os totais da venda na loja não valem mais (o produto
+    voltou ao estoque): os Produtos são os incluídos por aqui (0,01 cada; nenhum = 0), o desconto
+    é o mesmo valor (o Incluir não muda o total) e o total é o que ficou (o frete). Também depois
+    de um Incluir no pedido vazio: a tela deixa de mostrar o total da venda na loja. A lixeira do
+    único pelo PUT na conta (os pedidos no ERP próprio) não guarda a retirada aqui: vale o espelho
+    sem item nenhum depois de um produto tirado."""
+    if p is None or p.bling_id is None:
+        return None
+    vazio_pela_conta = not p.itens and any(a.tipo == TIPO_PRODUTO_REMOVIDO for a in alteracoes)
+    if not vazio_pela_conta:
+        try:
+            async with session.begin_nested():
+                ajustes = await pedido_ajustes_locais.do_pedido(session, p.bling_id)
+                if pedido_ajustes_locais.esvaziou(ajustes) is None:
+                    return None
+                locais = await pedido_itens_locais.do_pedido(session, p.bling_id)
+        except Exception as e:  # noqa: BLE001 — a tabela ainda não existe (deploy antes da migration)
+            logger.info("pedido_alteracao_sem_produto_sem_leitura", err=type(e).__name__)
+            return None
+        daqui = {pedido_itens_locais.chave(x.item_codigo) for x in locais}
+        if any(_chave(i["sku"]) not in daqui for i in p.itens):
+            return None  # a venda ainda tem produto (a conta mudou depois)
+    produtos, total = (
+        await session.execute(
+            select(func.max(BlingOrder.totalprodutos), func.max(BlingOrder.total)).where(
+                BlingOrder.bling_id == int(p.bling_id)
+            )
+        )
+    ).one()
+    produtos = round(float(produtos), 2) if produtos is not None else 0.0
+    return {
+        "produtos": produtos,
+        "desconto": produtos,
+        "total": round(float(total), 2) if total is not None else None,
     }
 
 
@@ -3358,8 +3395,14 @@ async def _concluir_retirada(
         )
     else:
         # O único produto saiu: a linha do pedido fica no espelho, sem item (o upsert do pedido
-        # sem itens), com a hora em que o pedido entrou. Nenhuma decisão a devolver.
+        # sem itens), com a hora em que o pedido entrou. Nenhuma decisão a devolver. A linha, sem
+        # código, nasce `Aprovado` na Margem (o upsert já o faz pela retirada guardada aqui; no
+        # caminho do PUT, só aqui): sem isso o robô a tomaria por "sem categoria" e seguraria o
+        # pedido na conta de origem.
         await _espelhar_do_pedido(session, p, depois, evento="tirar")
+        await pedido_ajustes_locais.fixar_pino_sem_produto(
+            session, int(p.bling_id), numero, usuario_id
+        )
     dados: dict[str, Any] = {
         "pedido": dict(pedido),
         "quantidade": r.quantidade,
@@ -3395,14 +3438,22 @@ async def _concluir_retirada(
     await _conferir_valores(
         session, alteracao, depois, antes, acao="Produto tirado", rotulo="Tirar", sku=r.codigo
     )
-    if not r.codigo_recebe and aviso_da_alteracao(alteracao) is None:
-        # O pedido ficou sem produto (o pedido fake): a nota nunca sai sozinha, mesmo quando o
-        # total lido não deixa comparar (o `_conferir_valores` acima já segura quando o total
-        # caiu).
+    if not r.codigo_recebe:
+        # O pedido ficou sem produto (o pedido fake): a nota nunca sai, e o motivo que o faturador
+        # lê é este, por cima do "confira o pedido" do `_conferir_valores` (o total cai para o
+        # frete): a conta de origem ainda tem o produto, e a nota enfileirada à mão sairia com
+        # ele, que já voltou ao estoque.
+        motivo = valores_mudaram(depois, antes)
+        detalhe = f" ({motivo})" if motivo else ""
+        alteracao.dados = {
+            **(alteracao.dados or {}),
+            "aviso": TEXTOS["sem_produto"].format(detalhe=detalhe),
+        }
         await _segurar_a_nota(
             session,
             numero,
-            f"Pedidos (Tirar {r.codigo}): o pedido ficou sem produto. Não há nota a emitir.",
+            f"Pedidos (Tirar {r.codigo}): o pedido ficou sem produto{detalhe}. Não há nota a "
+            "emitir: não enfileire a nota deste pedido.",
         )
     if pendente is not None:
         await session.execute(

@@ -44,6 +44,8 @@ from app.models import (
     ConciliacaoPedido,
     Integration,
     IntegrationPlatform,
+    PedidoAjusteLocal,
+    PedidoItemLocal,
     Product,
     StoreInfo,
     UserRole,
@@ -365,7 +367,10 @@ async def test_o_pedido_fake_sem_produto_mostra_o_espelho_zerado(db, client, erp
     c = await caixa.conversa(IntegrationPlatform.SHOPEE, SHOPEE)
     db.add(BlingOrder(
         bling_id=9001, item_index=0, numero=N_SHOPEE, numeroloja=SHOPEE, situacao="6",
-        item_codigo=None, totalprodutos=0, total=12.5, data=AGORA,
+        item_codigo=None, totalprodutos=0, total=12.5, data=AGORA, itens=[],
+    ))
+    db.add(PedidoAjusteLocal(
+        bling_id=9001, numero=N_SHOPEE, tipo="tirar", codigo="dg090.pi+a001.pi", codigo_recebe="",
     ))
     await db.commit()
     await alteracao(
@@ -378,6 +383,28 @@ async def test_o_pedido_fake_sem_produto_mostra_o_espelho_zerado(db, client, erp
     assert (t["produtos"], t["desconto"], t["total"]) == (0.0, 0.0, 12.5)
     assert f["pode_tirar"] is False and f["pode_tirar_o_unico"] is False
     assert [a["texto"] for a in f["alteracoes"]] == ["produto_removido 0"]
+
+    # Depois, o Incluir põe um produto a 0,01 no pedido vazio. A venda continua sem produto
+    # DELA: a ficha mostra o incluído e os totais do espelho (Produtos e Desconto 0,01, o total
+    # que ficou), nunca os da venda na loja com o 0,01 por cima (3.095,01 / … / 3.020,95).
+    db.add(PedidoItemLocal(
+        bling_id=9001, numero=N_SHOPEE, item_codigo="b112.16", descricao="Mala P", valor=0.01,
+        origem=pedido_alteracoes.ORIGEM_LOCAL_INCLUIR,
+    ))
+    await db.execute(
+        BlingOrder.__table__.update()
+        .where(BlingOrder.numero == N_SHOPEE)
+        .values(item_codigo="b112.16", item_quantidade=1, itemvalor=0.01, totalprodutos=0.01)
+    )
+    await db.commit()
+    await alteracao(
+        db, N_SHOPEE, "produto_incluido", minutos=1, valor=0.01, sku_depois="b112.16"
+    )
+    f = await ler(client, c)
+    assert [(p["sku"], p["valor_total"]) for p in f["produtos"]] == [("b112.16", 0.01)]
+    t = f["totais"]
+    assert (t["produtos"], t["desconto"], t["total"]) == (0.01, 0.01, 12.5)
+    assert f["pode_tirar_o_unico"] is True
 
 
 # ── Os botões ─────────────────────────────────────────────────────────────

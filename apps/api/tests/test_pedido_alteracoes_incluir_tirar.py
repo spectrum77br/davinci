@@ -2009,22 +2009,28 @@ async def test_tirar_o_unico_no_erp_deixa_o_pedido_sem_produto(
     assert body["itens"] == [] and body["desconto"] == {"valor": 0, "unidade": "REAL"}
     assert body["observacoes"] == "obs do pedido" and body["situacao"] == {"id": 6}
     assert body["parcelas"] == PARCELAS
-    # A alteração e o aviso: o total mudou, a nota não sai sozinha.
+    # A alteração e o aviso: o pedido ficou sem produto, não há nota a emitir (17/12/2026: no
+    # lugar do "confira o pedido antes de emitir a nota").
     alteracao = saida["alteracao"]
     assert alteracao["texto"] == (
         f"Produto tirado: {NOME[AZUL]} ({AZUL}) · Qtd 1 · 546,00; o pedido ficou sem produto"
     )
     assert (alteracao["sku_antes"], alteracao["sku_recebe"]) == (AZUL, None)
     assert saida["aviso"] == (
-        "Produto tirado, mas o total da venda mudou de 543,00 para 0,00. A nota não sai "
-        "sozinha: confira o pedido antes de emitir a nota."
+        "Produto tirado: o pedido ficou sem produto (o total da venda mudou de 543,00 para "
+        "0,00). Não há nota a emitir."
     )
     assert (saida["pode_tirar"], saida["pode_tirar_o_unico"]) == (False, False)
+    # A tela: sem a lista da venda na loja e com os totais do espelho (a retirada pelo PUT na conta
+    # não fica em `pedido_ajuste_local`; vale o espelho sem item depois de um produto tirado).
+    sem = (saida["sem_produto"], saida["produtos_sem_produto"], saida["total_sem_produto"])
+    assert sem == (True, 0.0, 0.0)
     fat = (await db.execute(select(NfFaturamento))).scalar_one()
     assert fat.status_faturamento == "erro" and f"Tirar {AZUL}" in fat.erro_faturamento
-    # O espelho: a linha do pedido fica, sem item, com o total novo.
+    assert "Não há nota a emitir" in fat.erro_faturamento
+    # O espelho: a linha do pedido fica, sem item, com o total novo e `Aprovado` na Margem.
     assert await _espelho(db) == [
-        (0, None, None, None, None, Decimal("0.00"), Decimal("0.00"), None)
+        (0, None, None, None, None, Decimal("0.00"), Decimal("0.00"), "Aprovado")
     ]
     assert [k["pedido_bling"] for k in _ambiente] == [NUMERO]  # o retrato da Margem refeito
     # O mesmo clique de novo não manda outro PUT; outro clique já não acha o produto.

@@ -55,6 +55,16 @@ DISPLAY_ITEMS_SQL = """(
     AND line.situacao IS DISTINCT FROM 'excluido'
     AND line.item_index IS NOT NULL AND NULLIF(trim(line.item_codigo), '') IS NOT NULL
 )"""
+# 17/12/2026, the fake order: DaVinci's bin took the sale's only product out (a removal nobody
+# receives the value of, in pedido_ajuste_local) and the order has no item left. The warehouse
+# lines are then an empty list, not "none recorded": the list and the panel stop showing the
+# store's items.
+SEM_PRODUTO_SQL = """(CASE WHEN jsonb_typeof(p.itens) = 'array' AND jsonb_array_length(
+        CASE WHEN jsonb_typeof(p.itens) = 'array' THEN p.itens ELSE '[0]'::jsonb END) = 0
+    THEN EXISTS (SELECT 1 FROM davinci.pedido_ajuste_local a
+        WHERE a.bling_id = p.bling_id AND a.tipo = 'tirar' AND a.desfeito_em IS NULL
+        AND coalesce(a.codigo_recebe, '') = '')
+    ELSE FALSE END)"""
 ORDERS_SQL = (
     "SELECT coalesce(json_agg(t),'[]') FROM (SELECT DISTINCT ON (numeroloja)"  # noqa: S608 - static SQL
     " numeroloja::text AS store_number, numero::text AS number, situacao::text AS situation,"
@@ -62,6 +72,7 @@ ORDERS_SQL = (
     " i->>'quantidade')), '[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(itens)='array'"
     " THEN itens ELSE '[]'::jsonb END) i) AS items"
     f", {DISPLAY_ITEMS_SQL} AS display_items"
+    f", {SEM_PRODUTO_SQL} AS sem_produto"
     " FROM davinci.bling_orders p WHERE data >= current_date - 30 AND numeroloja IS NOT NULL"
     " ORDER BY numeroloja, numero DESC) t"
 )
@@ -452,7 +463,11 @@ def apply_orders(erp, rows):
             [
                 (str(r["store_number"]), json.dumps(lines))
                 for r in rows
-                if r.get("store_number") and (lines := display_lines(r.get("display_items")))
+                if r.get("store_number")
+                and (
+                    (lines := display_lines(r.get("display_items")))
+                    or r.get("sem_produto") is True  # the fake order: no item, recorded as []
+                )
             ],
         )
         db.commit()
@@ -502,13 +517,15 @@ def display_lines(raw):
 
 
 def display_items(db, store_number):
+    """The warehouse lines the mirror recorded for the sale; None = none recorded ([] = the order
+    has no item: the fake order DaVinci's bin emptied)."""
     try:
         row = db.execute(
             "SELECT items FROM bling_mirror_order_display WHERE store_number=?", (store_number,)
         ).fetchone()
     except sqlite3.OperationalError:
-        return []
-    return json.loads(row[0]) if row else []
+        return None
+    return json.loads(row[0]) if row else None
 
 
 def family(sku):

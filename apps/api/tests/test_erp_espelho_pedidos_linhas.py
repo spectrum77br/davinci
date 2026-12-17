@@ -6,7 +6,14 @@ import pytest
 from sqlalchemy import text
 
 from app.erp_local import bling_mirror, bling_old_orders
-from app.models import BlingOrder
+from app.models import BlingOrder, PedidoAjusteLocal
+
+
+def _local(consulta: str) -> str:
+    """O search_path da conexão de teste aponta para as tabelas descartáveis da suíte."""
+    return consulta.replace("davinci.bling_orders", "bling_orders").replace(
+        "davinci.pedido_ajuste_local", "pedido_ajuste_local"
+    )
 
 
 @pytest.mark.parametrize(
@@ -49,9 +56,7 @@ async def test_espelho_le_linhas_da_versao_viva_ordenadas_por_item_index(db, con
     await db.flush()
 
     # O search_path da conexão de teste aponta para as tabelas descartáveis da suíte.
-    vendas = (
-        await db.execute(text(consulta.replace("davinci.bling_orders", "bling_orders")))
-    ).scalar_one()
+    vendas = (await db.execute(text(_local(consulta)))).scalar_one()
     venda = next(v for v in vendas if v["store_number"] == "TESTE-LINHAS-ERP")
     assert [(i["sku"], i["quantity"]) for i in venda["items"]] == [("SKU-do-canal", "2")]
     assert [(i["sku"], i["name"], i["quantity"]) for i in venda["display_items"]] == [
@@ -178,3 +183,44 @@ async def test_m831_a_copia_e_a_venda_presencial_alcancam_180_dias_e_nao_mais(db
     presencial = (await db.execute(text(sql))).scalar_one()
     assert sorted(r["number"] for r in presencial) == ["832000", "832001", "832002", "832003"]
     assert bling_old_orders.DAYS == 180 and "current_date - 180" in bling_presencial.SQL
+
+
+async def test_o_pedido_que_a_lixeira_esvaziou_vai_ao_erp_como_sem_produto(db):
+    """17/12/2026, o pedido fake: a lixeira do DaVinci tirou o único produto (a retirada sem quem
+    receba) e o espelho guarda só a linha do pedido, com `itens` vazio. O ERP lê `sem_produto` e
+    para de mostrar os itens da venda na loja. Sem a retirada (o pedido sem item por outro
+    motivo), ou com `itens` que não é lista, a marca é falsa — e a leitura nunca quebra."""
+    agora = datetime.now(UTC)
+    for bling_id, loja, itens in (
+        (970001, "FAKE-VAZIO", []),
+        (970002, "SEM-ITEM-DA-CONTA", []),
+        (970003, "ITENS-ESTRANHOS", {"codigo": "x"}),
+        (970004, "COM-PRODUTO", [{"codigo": "dg090.pi", "quantidade": "1"}]),
+    ):
+        db.add(
+            BlingOrder(
+                bling_id=bling_id,
+                numero=str(bling_id),
+                numeroloja=loja,
+                situacao="83953",
+                data=agora,
+                total=12,
+                item_index=0,
+                item_codigo="dg090.pi" if loja == "COM-PRODUTO" else None,
+                itens=itens,
+            )
+        )
+    for bling_id in (970001, 970004):
+        db.add(PedidoAjusteLocal(bling_id=bling_id, tipo="tirar", codigo="x", codigo_recebe=""))
+    db.add(PedidoAjusteLocal(bling_id=970002, tipo="tirar", codigo="y", codigo_recebe="z"))
+    await db.flush()
+    vendas = (await db.execute(text(_local(bling_mirror.ORDERS_SQL)))).scalar_one()
+    marca = {v["store_number"]: v["sem_produto"] for v in vendas}
+    assert {k: marca[k] for k in ("FAKE-VAZIO", "SEM-ITEM-DA-CONTA", "ITENS-ESTRANHOS")} == {
+        "FAKE-VAZIO": True,
+        "SEM-ITEM-DA-CONTA": False,
+        "ITENS-ESTRANHOS": False,
+    }
+    assert marca["COM-PRODUTO"] is False
+    vazio = next(v for v in vendas if v["store_number"] == "FAKE-VAZIO")
+    assert (vazio["items"], vazio["display_items"]) == ([], None)

@@ -949,6 +949,12 @@ async def upsert_order(
 
     # A linha do item local nasce com a decisão da Margem que o item traz (o brinde: Aprovado).
     await pedido_itens_locais.aplicar_pinos(session, bling_id, itens, pinos_locais)
+    # 17/12/2026: o pedido que a lixeira deixou sem produto (o pedido fake): a linha do pedido,
+    # sem código, não vai para a Margem como "sem categoria" (o robô o seguraria na conta).
+    if not itens and ajustes:
+        await pedido_ajustes_locais.aplicar_pino_sem_produto(
+            session, bling_id, rows[0].get("numero"), ajustes
+        )
 
     # Re-aplica o reembolso dos refunds CONFERIDOS deste pedido. A coluna
     # `reembolso` não vem do Bling (não está em _row_from_item), então o upsert

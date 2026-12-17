@@ -32,12 +32,13 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import PedidoAjusteLocal
+from app.models import BlingOrder, PedidoAjusteLocal
 from app.services import pedido_itens_locais
+from app.services.margem_audit import record_margem_audit
 
 logger = structlog.get_logger()
 
@@ -160,7 +161,12 @@ def _sem_o_valor(saida: dict[str, Any], saem: Sequence[Any], itens: Sequence[Any
     `pedido_alteracoes.corpo_para_tirar_o_unico`: os Produtos são os itens que ficaram (os que o
     DaVinci pôs, normalmente nenhum), o desconto 0 e o total da venda = frete + outras despesas.
     É este total que o Faturamento soma (`bling_orders.total`). Com produto da conta ainda no
-    pedido (a conta mudou depois), só o valor que saiu deixa os Produtos e o total."""
+    pedido (a conta mudou depois), só o valor que saiu deixa os Produtos e o total.
+
+    Sem produto, a base da comissão (`taxas.valorBase`, a "Base" da Margem e da Rentabilidade)
+    vai a 0: o espelho cai para o total (`bling_orders._row_from_item`), e o pedido fake aparece
+    com a comissão e o frete que a plataforma cobrou (custo de verdade) e sem a venda do produto
+    que voltou ao estoque. A comissão e o frete ficam como vieram."""
     produtos = "totalprodutos" if "totalprodutos" in saida else "totalProdutos"
     sobra = [i for i in itens if isinstance(i, Mapping) and not i.get(pedido_itens_locais.MARCA)]
     if not sobra:
@@ -173,6 +179,8 @@ def _sem_o_valor(saida: dict[str, Any], saem: Sequence[Any], itens: Sequence[Any
         elif "desconto" in saida:
             saida["desconto"] = 0
         saida["total"] = _reais((frete or Decimal(0)) + (outras or Decimal(0)))
+        taxas = saida.get("taxas")
+        saida["taxas"] = {**(taxas if isinstance(taxas, Mapping) else {}), "valorBase": 0}
         return
     tirado = _soma(saem)
     if tirado is None:
@@ -228,6 +236,76 @@ def aplicar(raw_order: Mapping[str, Any], ajustes: Sequence[Any]) -> dict[str, A
         if sem_valor:
             _sem_o_valor(saida, sem_valor, atuais)
     return saida
+
+
+def esvaziou(ajustes: Sequence[Any]) -> Any | None:
+    """A retirada sem quem receba mais nova do pedido (a lixeira do pedido fake), ou None. PURA."""
+    return next(
+        (a for a in reversed(ajustes) if a.tipo == TIRAR and not chave(a.codigo_recebe)), None
+    )
+
+
+# Origem do pino `Aprovado` na linha do pedido que a lixeira deixou sem produto (a trilha da
+# Margem, `margem_audit.origem`).
+ORIGEM_MARGEM_SEM_PRODUTO = "pedidos2_sem_produto"
+
+
+async def aplicar_pino_sem_produto(
+    session: AsyncSession, bling_id: int, numero: str | None, ajustes: Sequence[Any]
+) -> bool:
+    """O pedido que a lixeira deixou sem produto (o pedido fake) fica no espelho só com a linha do
+    pedido, sem código nem categoria. Sem decisão, a Margem a toma por "sem categoria de venda"
+    (margem baixa com qualquer margem, M-506): o robô seguraria o pedido em Em aberto (o PUT das
+    Observações e a situação 83955 na conta de origem, a pergunta no Threema) e a linha cairia em
+    Margem › Pendentes. Não há produto para a Margem decidir: a linha nasce `Aprovado`, no nome de
+    quem usou a lixeira, como a linha de 0,01 do Incluir. Só onde ainda não há decisão (a de
+    alguém fica). Chamada por `bling_orders.upsert_order` a cada gravação do pedido sem item: vale
+    também quando o aviso do pedido ou a sincronização regravam a linha. Num SAVEPOINT e sem
+    nunca derrubar a gravação do espelho. Devolve se gravou o pino."""
+    ajuste = esvaziou(ajustes)
+    if ajuste is None:
+        return False
+    return await fixar_pino_sem_produto(
+        session, bling_id, numero or ajuste.numero, ajuste.criado_por
+    )
+
+
+async def fixar_pino_sem_produto(
+    session: AsyncSession, bling_id: int, numero: str | None, por: UUID | None
+) -> bool:
+    """O pino de `aplicar_pino_sem_produto` na linha sem código do pedido, no nome de `por` (e a
+    trilha da Margem), onde ainda não há decisão. Também para a lixeira que tirou o único produto
+    pelo PUT na conta (os pedidos no ERP próprio), que não guarda a retirada aqui."""
+    try:
+        async with session.begin_nested():
+            r = await session.execute(
+                update(BlingOrder)
+                .where(
+                    BlingOrder.bling_id == int(bling_id),
+                    BlingOrder.item_codigo.is_(None),
+                    BlingOrder.status.is_(None),
+                )
+                .values(status="Aprovado", aprovado_por=por, verificado=True)
+                .execution_options(synchronize_session=False)
+            )
+            if not r.rowcount:
+                return False
+            await record_margem_audit(
+                session,
+                acao="status",
+                pedido_bling=str(numero or ""),
+                bling_id=int(bling_id),
+                sku=None,
+                valor_antigo=None,
+                valor_novo="Aprovado",
+                origem=ORIGEM_MARGEM_SEM_PRODUTO,
+                mudado_por=por,
+            )
+            await session.flush()
+        return True
+    except Exception as exc:  # noqa: BLE001 — só o tipo: nada do pedido no log
+        logger.warning("pedido_ajuste_local_pino_falhou", bling_id=bling_id, err=type(exc).__name__)
+        return False
 
 
 # A tabela existe? Entre o código novo subir e a migration rodar (o deploy sobe os containers e só
