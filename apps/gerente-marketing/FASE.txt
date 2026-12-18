@@ -1,0 +1,4 @@
+# O que o Gerente de Marketing e os subagentes dele podem: planejar | gerar | publicar
+# (regra em ferramentas/fase.py). Só o Marco ou o Eduardo mudam a linha de baixo.
+# 16/12/2026 (criação): planejar. Lê, pensa e escreve roteiro e prompt. Não gasta crédito e não entrega vídeo.
+planejar

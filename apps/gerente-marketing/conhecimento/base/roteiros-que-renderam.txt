@@ -1,0 +1,618 @@
+SET
+SET
+Output format is unaligned.
+
+
+================ [charlots] #1 · 8222932 visualizações somadas · saiu 01/11
+TÍTULO: O Balão Não Espera
+TIPO: historia · SKU: b098.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: -
+TEXTO:
+IDEIA 4/20 · CHARLOTS · série Viajantes · personagem fixo: Josi Viajante
+TÍTULO: O Balão Não Espera
+ORIGEM: ideia nova do editor em 20/10, no lugar de "A Casa Mais Pequena", que repetia "O Atalho Mais Estreito" (13/10: a Josi espremida de lado num vão onde a mala passa) e tinha física pouco crível.
+FORMATO: recurso fixo da Josi (a seta) somado à alça lateral. Não é formato viral.
+RECURSO DA MALA QUE DECIDE A CENA (ficha do produto em charlots.com.br, conferida em 20/10/2026): a alça lateral e as medidas de bordo (53 × 34 × 22 cm): com o cesto do balão a ponto de sair do chão, ela troca de alça, ergue a mala de lado pela alça lateral, passa por cima da borda do cesto e a acomoda em pé no canto, junto aos pés. É a alça lateral que põe a mala no balão a tempo.
+FICHA DA MALA (só isto pode ser dito): Seta P5 20 = cor da "Mala de bordo 20 polegadas em polipropileno" do site: polipropileno; 53 × 34 × 22 cm; 2,53 kg vazia; até 10 kg; "sobe no bagageiro e dispensa a esteira"; rodas 360° em silicone gel; puxador telescópico com trava; alça retrátil de mão superior e lateral. O anúncio ML MLB6293618914 confirma 4 rodas. NÃO citar o tipo de cadeado (o site e o ML divergem).
+LOGLINE: Amanhecer na Capadócia, dezenas de balões subindo, e a Josi chega correndo pelo platô de terra, mala erguida pela alça de cima. A seta aponta para o balão da direita, o último ainda no chão, com a chama rugindo. O piloto segura o cesto; ela troca de alça, ergue a mala de lado pela alça lateral, passa por cima da borda e escorrega para dentro atrás dela. O balão sobe. Ela espia pela borda: no balão vizinho, a excursão inteira acena para ela. Entrou no balão errado, mas está voando.
+PERSONAGEM: Josi Viajante (ficha do elenco Charlots), sozinha como protagonista; figurantes só de apoio. Mulher brasileira fictícia criada por IA, 31 anos, de Recife, parda, rosto redondo, sobrancelhas grossas, sorriso largo, 1,60 m; cachos castanho-escuros volumosos em rabo alto com xuxinha mostarda e dois cachos soltos na testa; corta-vento mostarda liso, camiseta branca lisa, jeans azul-médio reto, tênis branco liso, bolsinha transversal caramelo. Sem óculos, sem brinco grande, sem logo. Mala sempre na mão direita. Na enrascada, sopra o cacho da testa; quando dá certo, olha de canto para a câmera. Bordões: "Atrasada de novo!" e "Oxe... deu certo." (não em todo episódio).
+LOCAL: o platô de decolagem dos balões perto de Göreme, na Capadócia (Turquia), amanhecer dourado, as chaminés de fada ao fundo e dezenas de balões coloridos subindo. Fora da Europa (destino famoso do mundo, liberado na rotina, como o Wadi Rum do Téo). DATA-ALVO: sem data.
+A MALA: Mala Seta P5 tamanho 20 - Azul Claro · SKU b098.20 · @Image1 = foto oficial (MEGA "P5 seta/b098 P5 seta azul claro/b098.20.jpg", conferida): casco azul-acinzentado claro com riscas finas, duas nervuras formando um ">" que aponta para a direita da tela vista de frente, puxador prateado com pegador azul, alça de cima, 4 rodas duplas pretas, nenhum texto. Checagem de espelho: se a seta apontar para a esquerda, refazer o plano. No platô de terra vai SEMPRE erguida pela alça de cima, na mão direita; na borda do cesto, erguida de lado pela alça lateral, na mão dela, e acomodada em pé no canto do piso do cesto, de frente para a câmera, seta para a direita da tela. Nunca toca a terra e nunca é jogada. CLOSE final em pé no canto do cesto, nítida, os balões desfocados no céu atrás.
+QUADRO 0 (capa): o céu da Capadócia cheio de balões ao amanhecer, o balão da direita com a chama acesa e o cesto quase saindo do chão, e a Josi correndo pela terra na direção dele, mala erguida pela alça.
+CAPA (texto de edição, opcional, nunca no prompt): "Quando o balão sai às 5h e você acorda às 5h"
+PLANOS (15 s · 9:16 · 720p ou 480p · um corte a cada ~3 s, ação em todo plano):
+0-3s: o quadro 0 em movimento: ela corre e olha a seta, que aponta para o balão da direita. ÁUDIO: rugido da chama + Josi: "Espera, moço!"
+3-6s: o piloto segura o cesto; ela troca de alça, ergue a mala de lado pela alça lateral e a passa por cima da borda, acomodando-a em pé no canto. ÁUDIO: piloto: "Quick, quick!" + Josi bufando
+6-9s: ela sobe pelo apoio de pé do cesto, desajeitada, e escorrega para dentro, cachos na cara. ÁUDIO: Josi: "Entrei!" + chama rugindo
+9-12s: o balão sobe; ela espia pela borda: no balão vizinho, a excursão inteira acena. ÁUDIO: excursão, ao longe: "Josiii! A gente tá aqui!"
+12-15s: ela acena de volta, sopra o cacho e olha de canto para a câmera; corta para CLOSE nítido da mala b098.20 em pé no canto do cesto, seta para a direita, balões desfocados. ÁUDIO: Josi: "Oxe... deu certo."
+CARTELA DE EDIÇÃO (opcional, no fim, nunca gerada pela IA): "Seta P5 · alça retrátil superior e lateral · 53 × 34 × 22 cm" (fonte: ficha do site, 20/10/2026).
+ISCA DE COMENTÁRIO (só na legenda da postagem, nunca no vídeo; nunca pede compra nem cita preço): "você acorda no primeiro alarme ou no quinto?"
+REGRAS: um protagonista e uma mala por vídeo; a mesma mala, no mesmo modelo e na mesma cor, em todos os planos; ela só rola em piso liso, vai pela alça de cima em degrau, pedra irregular, cascalho, grama, areia ou terra, é conduzida pelo personagem e ninguém a maltrata; nunca se mexe nem abre sozinha. Recurso da mala: só o que está na ficha do site ou no anúncio, dito como fato (material, medida, peso, carga, roda, puxador, alça); nada de "não quebra", "inquebrável", "aguenta tombo", "à prova d'água", "mais resistente que" nem comparação com outra mala ou marca; a resistência aparece pela piada, nunca por impacto gerado. Sem quadro preto no início ou no fim. Sem texto, placa, letreiro ou número legível gerado pela IA (legenda de trend, contador e cartela entram só na edição). Sem espelho, vitrine, vidro ou água perto da mala. Sem celular com tela visível. Sem personagem, nome, logo, áudio ou música de terceiros (paródia de gênero e estrutura de trend podem; áudio da trend, não); música só de biblioteca comercial liberada; voz de ferramenta com licença co
+
+
+================ [charlots] #2 · 2110556 visualizações somadas · saiu 16/11
+TÍTULO: O Balão Não Espera 4: A Carona
+TIPO: historia · SKU: b098.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: -
+TEXTO:
+CHARLOTS · série Viajantes · personagem fixo: Josi Viajante · parte 4 de "O Balão Não Espera"
+TÍTULO: O Balão Não Espera 4: A Carona
+ORIGEM: pedido do Eduardo em 16/11/2026. A excursão vai embora de van, e a Josi, sem tempo de alcançar, pega carona num balão; no alto, ela vê a van lá embaixo e fica na dúvida se vai chegar a tempo. Termina em suspense, sem mostrar a chegada. Gerado pelo Claude no Higgsfield (Wan 3.0, 15 s, 720p, 9:16), com as mesmas referências das partes 2 e 3.
+RECURSO DA MALA QUE DECIDE A CENA (ficha conferida em 20/10/2026): alça lateral (ela ergue a mala de lado e a passa por cima da borda do cesto) e alça de cima (na beira da estrada de terra, a mala vai erguida).
+FICHA DA MALA (só isto pode ser dito): Seta P5 20, polipropileno, 53 × 34 × 22 cm, 2,53 kg vazia, até 10 kg, rodas 360° em silicone gel, puxador telescópico com trava, alça retrátil de mão superior e lateral.
+LOGLINE: A van da excursão sai e o grupo grita "Tchau, Josi!" pela janela. Ela vê um balão decolando ao lado: "Moço! Me dá uma carona?". Passa a mala pela alça lateral para dentro do cesto, sobe, e o balão decola. Lá do alto: "Olha eles lá embaixo!", a van pequenininha na estrada. No fim, preocupada: "Será que vai dar tempo?".
+PERSONAGEM: Josi Viajante (ficha do elenco Charlots), mesmo rosto e figurino das partes 1 a 3.
+LOCAL: estradas sinuosas entre as chaminés de fada da Capadócia, amanhecer dourado, dezenas de balões.
+A MALA: Mala Seta P5 tamanho 20 - Azul Claro · SKU b098.20. Na terra, erguida pela alça de cima; no cesto, em pé no canto; nunca cai, nunca é jogada, nunca se move sozinha. CLOSE final em pé no canto do cesto, seta para a direita, balões desfocados.
+PLANOS (15 s · 9:16 · 720p · um corte a cada ~3 s):
+0-3s: a van branca (sem texto nem placa) vai embora pela estrada; o grupo acena pela janela. ÁUDIO: grupo: "Tchau, Josi!" + Josi: "Gente, me espera!"
+3-6s: ela vê o balão decolando ao lado e tem a ideia. ÁUDIO: Josi: "Moço! Me dá uma carona?"
+6-9s: passa a mala pela alça lateral para dentro do cesto, sobe desajeitada, o balão sai do chão. ÁUDIO: piloto: "Hold on!"
+9-12s: plano aberto do balão sobre o vale; lá embaixo, a van pequenininha na estrada. ÁUDIO: Josi: "Olha eles lá embaixo!"
+12-15s: close da Josi preocupada, mordendo o lábio. ÁUDIO: Josi: "Será que vai dar tempo?" CLOSE da b098.20 em pé no canto do cesto.
+CARTELA DE EDIÇÃO (opcional, nunca gerada pela IA): "Continua..."
+ISCA DE COMENTÁRIO (só na legenda, nunca no vídeo): "vai dar tempo ou não vai? palpite aqui"
+REGRAS: as mesmas das partes anteriores: sem texto/placa/logo/bandeira gerados pela IA, sem preço, sem "compre", sem selo de IA no vídeo, sem vidro/espelho/água perto da mala, sem tela de celular, ninguém maltrata a mala, nome Charlots só em cartela de edição.
+
+
+================ [charlots] #3 · 1708134 visualizações somadas · saiu 17/11
+TÍTULO: O Balão Não Espera 5: Cheguei Primeiro
+TIPO: historia · SKU: b098.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: -
+TEXTO:
+CHARLOTS · série Viajantes · personagem fixo: Josi Viajante · parte 5 de "O Balão Não Espera"
+TÍTULO: O Balão Não Espera 5: Cheguei Primeiro
+ORIGEM: pedido do Eduardo em 17/11/2026: a parte 5 a partir de como a 4 terminou (a Josi no balão, vendo a van lá embaixo: "Será que vai dar tempo?"). É o desfecho: pela primeira vez na série, a Josi chega ANTES da turma. Gerado pelo Claude no Higgsfield (Wan 3.0, 15 s, 720p, 9:16), com as mesmas referências das partes 2 a 4.
+RECURSO DA MALA QUE DECIDE A CENA (ficha conferida em 20/10/2026): alça lateral (tira a mala do cesto por cima da borda) e puxador telescópico com trava + rodas 360° (atravessa a entrada do hotel em segundos e ainda posa esperando).
+FICHA DA MALA (só isto pode ser dito): Seta P5 20, polipropileno, 53 × 34 × 22 cm, 2,53 kg vazia, até 10 kg, rodas 360° em silicone gel, puxador telescópico com trava, alça retrátil de mão superior e lateral.
+LOGLINE: Do alto, a Josi vê a van indo para o hotel-caverna e pede ao piloto para descer ao lado. Pousa, tira a mala pela alça lateral, atravessa a entrada puxando a mala e fica posando na porta, de braços cruzados, como se esperasse há horas. A van chega e a turma, de queixo caído: "Josi?! Como você chegou antes?!". Ela: "Atrasada? Eu?" e, de canto para a câmera: "Oxe... deu certo."
+PERSONAGEM: Josi Viajante (ficha do elenco Charlots), mesmo rosto e figurino das partes 1 a 4.
+LOCAL: Capadócia, hotel-caverna de pedra clara, manhã dourada, chaminés de fada, balões no céu. Porta de madeira, sem vidro perto da mala.
+A MALA: Mala Seta P5 tamanho 20 - Azul Claro · SKU b098.20. No cesto, em pé; rola só no piso liso de pedra; nunca cai, nunca é jogada, nunca se move sozinha. CLOSE final em pé na entrada do hotel, seta para a direita, balões desfocados.
+PLANOS (15 s · 9:16 · 720p · um corte a cada ~3 s):
+0-3s: no alto, ela aponta o campo ao lado do hotel; lá embaixo, a van pequenininha na estrada. ÁUDIO: Josi: "Moço, desce ali do lado do hotel!"
+3-6s: o cesto pousa; ela tira a mala pela alça lateral e desce; o piloto faz joinha. ÁUDIO: Josi: "Valeu, moço!"
+6-9s: no piso de pedra, puxador estendido, a mala desliza nas 4 rodas; ela para na porta e posa de braços cruzados, a mala em pé ao lado.
+9-12s: a van chega, a porta corre e a turma aponta, de queixo caído. ÁUDIO: turma: "Josi?! Como você chegou antes?!"
+12-15s: close da Josi convencida. ÁUDIO: Josi: "Atrasada? Eu?" e, de canto para a câmera, "Oxe... deu certo." CLOSE da b098.20 em pé na entrada.
+ISCA DE COMENTÁRIO (só na legenda, nunca no vídeo): "e você, é a Josi das partes 1 a 4 ou a da parte 5?"
+REGRAS: as mesmas das partes anteriores: sem texto/placa/logo/bandeira gerados pela IA, sem preço, sem "compre", sem selo de IA no vídeo, sem vidro/espelho/água perto da mala, sem tela de celular, ninguém maltrata a mala, nome Charlots só em cartela de edição.
+
+
+================ [charlots] #4 · 1609660 visualizações somadas · saiu 22/10
+TÍTULO: Dá Pra Fritar um Ovo
+TIPO: historia · SKU: b055.24
+ELENCO: Téo Leva-Tudo
+REFERÊNCIAS: -
+TEXTO:
+IDEIA 18/20 · CHARLOTS · série Viajantes · personagem fixo: Téo Leva-Tudo
+TÍTULO: Dá Pra Fritar um Ovo
+ORIGEM: ideia nova do editor em 20/10, no lugar de "Calor de Derreter o Chapéu", que repetia "Téo no Forno de Sevilha" (30/09: o sol do meio-dia derrete a turma e da mala sai o alívio). É o único "abre a mala e tira algo" do Téo no dia.
+FORMATO: recurso fixo do Téo (deita a mala, abre a tampa virada para a câmera e tira o que a cena pede). Não é formato viral.
+RECURSO DA MALA QUE DECIDE A CENA (ficha do produto em charlots.com.br, conferida em 20/10/2026): o zíper com tratamento térmico, "que resiste ao calor" (ficha do site da mala de despacho 24 de ABS), e o espaço do 24 (64 × 41 × 26 cm): ao meio-dia no deserto, ele abre o zíper macio, de uma vez, e tira uma frigideirinha e um ovo. O calor não é problema: é ingrediente.
+FICHA DA MALA (só isto pode ser dito): Sorriso M6 24 = cor da "Mala de despacho 24 polegadas em ABS" do site: casco de ABS em chapa dupla; 64 × 41 × 26 cm; 2,97 kg vazia; até 23 kg; rodas 360° de silicone gel; zíper com tratamento térmico, "que resiste ao calor"; puxador telescópico com trava de altura; alças retráteis no topo e na lateral. O anúncio ML confirma ABS rígida e 4 rodas. NÃO citar o tipo de cadeado (o site diz segredo numérico, o ML diz TSA).
+LOGLINE: Meio-dia no deserto vermelho de Wadi Rum, e um casal de turistas, derretendo, jura que dá para fritar um ovo naquela pedra. O Téo ouve, sorri, leva a mala pela alça até o tapete da tenda beduína, deita, abre o zíper de uma vez e tira uma frigideirinha e um ovo. Põe a frigideira na laje de arenito em pleno sol e quebra o ovo: tsss. O casal assiste, incrédulo, ao ovo fritar. Ele entrega um garfinho para cada.
+PERSONAGEM: Téo Leva-Tudo (ficha do elenco Charlots), sozinho como protagonista; figurantes só de apoio. Homem brasileiro fictício criado por IA, 30 anos, carioca, 1,88 m, magro e desengonçado, braços compridos, pele morena clara, barba rala de três dias, sorriso largo, cabelo castanho-escuro ondulado saindo do chapéu; bucket verde-oliva liso, camiseta terracota lisa, bermuda cargo cáqui, meia branca alta, tênis bege liso, travesseiro de pescoço cinza sempre no pescoço. Sem óculos, sem logo. Mala sempre na mão esquerda. Tranquilo enquanto todos se desesperam; ajeita o chapéu e aponta com os dois indicadores. Bordões: "Relaxa, cabe." e "Vai que, né." (não em todo episódio).
+LOCAL: o deserto de Wadi Rum (Jordânia), areia vermelha e paredões de arenito, meio-dia de sol a pino, uma tenda beduína aberta com tapete grosso no chão e uma laje lisa de arenito ao sol, a alguns passos. Fora da Europa (destino famoso do mundo, liberado na rotina). DATA-ALVO: sem data.
+A MALA: Mala Sorriso M6 tamanho 24 - Branco · SKU b055.24 · @Image1 = foto oficial (MEGA "M6 sorriso/b055 M6 sorriso branca/B055.24.jpg" e anúncio ML MLB6526850814, AINDA NÃO conferida: ver antes de gerar). Branco limpo exatamente como na @Image1, sempre contra fundo mais escuro. Na areia, SEMPRE erguida pela alça de cima, mão esquerda; deitada só sobre o tapete grosso da tenda, a tampa aberta virada para a câmera: vemos o casco de frente igual à @Image1 e as mãos dele, nunca o interior nem o forro. A frigideira e o ovo são claramente menores que a mala. Branca contra o arenito escuro e a sombra da tenda. CLOSE final em pé sobre o tapete, nítida, paredão desfocado atrás.
+QUADRO 0 (capa): o deserto vermelho sob sol branco, o casal murcho numa faixa estreita de sombra, abanando-se, e o Téo chegando tranquilo com a mala branca erguida pela alça, o travesseiro de pescoço no pescoço.
+CAPA (texto de edição, opcional, nunca no prompt): "Dá pra fritar um ovo nessa pedra?"
+PLANOS (15 s · 9:16 · 720p ou 480p · um corte a cada ~3 s, ação em todo plano):
+0-3s: o quadro 0 em movimento: o casal se abana; o rapaz aponta a laje de pedra ao sol. ÁUDIO: vento quente + rapaz: "Dá pra fritar um ovo nessa pedra!"
+3-6s: o Téo, sereno, deita a mala no tapete da tenda e abre o zíper de uma vez, macio, tampa virada para a câmera. ÁUDIO: zíper correndo liso + Téo: "Dá, é?"
+6-9s: ele tira uma frigideirinha e um ovo, põe a frigideira na laje de arenito em pleno sol, longe da mala, e quebra o ovo. ÁUDIO: "tsss" do ovo fritando
+9-12s: o casal, incrédulo, se aproxima do ovo fritando; ele entrega um garfinho para cada um. ÁUDIO: casal: "Não acredito..." + "tsss"
+12-15s: o Téo ajeita o bucket e aponta com os dois indicadores para a câmera; corta para CLOSE nítido da mala b055.24 em pé no tapete, paredão desfocado. ÁUDIO: Téo: "Vai que, né."
+CARTELA DE EDIÇÃO (opcional, no fim, nunca gerada pela IA): "Sorriso M6 · zíper com tratamento térmico · 24 polegadas" (fonte: ficha do site, 20/10/2026).
+ISCA DE COMENTÁRIO (só na legenda da postagem, nunca no vídeo; nunca pede compra nem cita preço): "qual é a coisa mais inútil (e mais genial) que você já levou de viagem?"
+REGRAS: um protagonista e uma mala por vídeo; a mesma mala, no mesmo modelo e na mesma cor, em todos os planos; ela só rola em piso liso, vai pela alça de cima em degrau, pedra irregular, cascalho, grama, areia ou terra, é conduzida pelo personagem e ninguém a maltrata; nunca se mexe nem abre sozinha. Recurso da mala: só o que está na ficha do site ou no anúncio, dito como fato (material, medida, peso, carga, roda, puxador, alça); nada de "não quebra", "inquebrável", "aguenta tombo", "à prova d'água", "mais resistente que" nem comparação com outra mala ou marca; a resistência aparece pela piada, nunca por impacto gerado. Sem quadro preto no início ou no fim. Sem texto, placa, letreiro ou número legível gerado pela IA (legenda de trend, contador e cartela entram só na edição). Sem espelho, vitrine, vidro ou água perto da mala. Sem celular com tela visível. Sem personagem, nome, logo, áudio ou música de terceiros (paródia de gênero e estrutura de trend podem; áudio da trend, não); música só de biblioteca comercial liberada; voz de ferramenta com licença comercial, sem clonar ninguém. Sem preço, sem "compre", sem selo de IA no víde
+
+
+================ [charlots] #5 · 1190079 visualizações somadas · saiu 03/12
+TÍTULO: O Balão Não Espera — Egito 1: Dessa Vez Esperou
+TIPO: historia · SKU: b098.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: -
+TEXTO:
+CHARLOTS · série Viajantes · personagem fixo: Josi Viajante · NOVA SÉRIE: "O Balão Não Espera — Egito", ep. 1
+TÍTULO: O Balão Não Espera — Egito 1: Dessa Vez Esperou
+ORIGEM: pedido do Eduardo em 03/12/2026 ("uma nova série dos balões da personagem que dá mais view"). Segunda temporada da série que viralizou na Capadócia (partes 1 a 7): agora a Josi está em Luxor, no Egito. Gerado pelo Claude no Higgsfield (Wan 3.0, 15 s, 720p, 9:16), com as mesmas referências de rosto e mala das partes 2 a 7.
+RECURSO DA MALA QUE DECIDE A CENA: alça lateral (ela passa a mala pro cesto que já está subindo) e rodas 360° com puxador (corrida no asfalto).
+FICHA DA MALA (só isto pode ser dito): Seta P5 20, polipropileno, 53 × 34 × 22 cm, 2,53 kg vazia, até 10 kg, rodas 360° em silicone gel, puxador telescópico com trava, alça retrátil de mão superior e lateral.
+LOGLINE: Amanhecer em Luxor, dezenas de balões subindo sobre os templos. A Josi chega correndo pela estrada puxando a mala: "Atrasada de novo!". O último cesto já está saindo do chão; o piloto: "O balão não espera, moça!". Ela passa a mala pela alça lateral pros turistas, que puxam ela pra dentro. Lá em cima, sobre o templo: "Oxe... dessa vez o balão esperou."
+PLANOS (15 s · 9:16 · 720p):
+0-3s: corrida no asfalto, balões subindo atrás. ÁUDIO: Josi: "Atrasada de novo!"
+3-7s: o último cesto subindo um metro do chão. ÁUDIO: piloto: "O balão não espera, moça!"
+7-11s: ela ergue a mala pela alça lateral e passa pros turistas; eles puxam ela pra dentro.
+11-15s: no alto, sobre o templo ao nascer do sol. ÁUDIO: Josi: "Oxe... dessa vez o balão esperou." CLOSE da b098.20 em pé no cesto.
+ISCA DE COMENTÁRIO (só na legenda): "qual destino a Josi atrasa no próximo episódio?"
+REGRAS: as mesmas das partes anteriores (sem texto/logo/bandeira gerados pela IA, sem preço, sem "compre", sem selo de IA, ninguém maltrata a mala, nome Charlots só em cartela de edição).
+
+
+================ [charlots] #6 · 957764 visualizações somadas · saiu 15/10
+TÍTULO: Téo de Bermuda nos Alpes
+TIPO: historia · SKU: b055.24
+ELENCO: Téo Leva-Tudo
+REFERÊNCIAS: -
+TEXTO:
+IDEIA 16/20 · CHARLOT'S PARK · série Viajantes · personagem fixo: Téo Leva-Tudo
+TÍTULO: Téo de Bermuda nos Alpes
+LOGLINE: Uma rajada de neve pega a excursão num mirante diante do Matterhorn, na Suíça, e todo mundo treme de casaco fino, menos o Téo, de bermuda e travesseiro de pescoço. Ele deita a mala Sorriso de 24, abre a tampa virada para a câmera e tira manta, gorros e uma garrafa térmica para a turma toda.
+CONCEITO: Uma rajada de neve pega a excursão num mirante diante do Matterhorn, na Suíça, e todo mundo treme de casaco fino. O único tranquilo é o Téo, de bermuda e travesseiro de pescoço. Ele deita a mala Sorriso branca de 24 no deck de madeira, abre a tampa virada para a câmera e tira manta, gorros e garrafa térmica para a turma toda. Termina com "Relaxa, cabe." e close nítido da mala branca contra a madeira escura.
+PERSONAGEM: Téo Leva-Tudo (ficha do elenco Charlots), sozinho como protagonista; a turma é figurante. Homem brasileiro fictício criado por IA, 30 anos, carioca, 1,88 m, magro e desengonçado, braços compridos, pele morena clara, barba rala de três dias, sorriso largo, cabelo castanho-escuro ondulado saindo do chapéu; bucket verde-oliva liso, camiseta terracota lisa, bermuda cargo cáqui, meia branca alta, tênis bege liso, travesseiro de pescoço cinza sempre no pescoço. Sem óculos, sem logo. Mala sempre na mão esquerda. Tranquilo enquanto todos se desesperam; ajeita o chapéu e aponta com os dois indicadores.
+LOCAL: mirante com deck de madeira escura diante do Matterhorn (Zermatt, Suíça), de dia, neve voando de lado.
+GÊNERO: paródia de filme de sobrevivência na neve: o único vestido para a praia é o único preparado.
+SITUAÇÃO: a turma inteira batendo os dentes de casaco fino, e o carioca de bermuda achando o frio gostoso.
+A MALA: Mala Sorriso M6 tamanho 24 - Branco · SKU b055.24 · @Image1 = foto oficial (MEGA "M6 sorriso/b055 M6 sorriso branca/B055.24.jpg" e anúncio ML MLB6526850814, AINDA NÃO conferida: ver antes de gerar). O anúncio confirma ABS rígida e 4 rodas; o tamanho 24 é a média de despacho. Branco limpo exatamente como na @Image1, sempre contra fundo mais escuro. Mala aberta: deitada, câmera do lado da tampa; aparecem o casco da frente e as mãos dele, nunca o interior nem o zíper em close. Rola no deck liso e é deitada para abrir. DECIDE pelo tamanho 24, que leva o kit de frio da turma: 1 manta de fleece dobrada, 5 gorros, 1 garrafa térmica e copinhos, tudo claramente menor que a mala. Quem abre e fecha é o Téo.
+QUADRO 0 (capa): neve voando de lado, o pico do Matterhorn enorme ao fundo, uma fila de turistas abraçando o próprio corpo, e o Téo entrando de bermuda, puxando a mala branca pelo deck de madeira escura, sorriso largo.
+CAPA (texto de edição, opcional, nunca no prompt): "De bermuda nos Alpes, e o único preparado"
+PLANOS (15 s · 9:16 · 720p ou 480p · um corte a cada 2-3 s, ação em todo plano):
+0-3s: o quadro 0 em movimento. ÁUDIO: vento uivando + dentes batendo; Téo: "Friozinho gostoso, né?"
+3-6s: a turma encara a bermuda dele, incrédula; uma senhora aponta. ÁUDIO: turista: "Moço, cê tá de bermuda!" + Téo: "Relaxa."
+6-9s: ele deita a mala no deck, câmera do lado da tampa, abre e puxa a manta dobrada de trás da tampa. ÁUDIO: Téo: "Vai que, né." + vento.
+9-11s: cortes rápidos: ele distribui os gorros um a um e serve bebida quente da garrafa térmica nos copinhos. ÁUDIO: "Ahhh" de alívio + vento.
+11-13s: a turma toda enrolada na manta e de gorro; o Téo, ainda de bermuda, fecha a tampa e aponta com os dois indicadores para a câmera. ÁUDIO: Téo: "Relaxa, cabe."
+13-15s: CLOSE nítido da mala b055.24 fechada, em pé no deck de madeira escura, branca igual à @Image1, flocos passando e a montanha desfocada. ÁUDIO: vento baixando + risada da turma.
+REGRAS: um protagonista e uma mala por vídeo; a mesma mala, no mesmo modelo e na mesma cor, em todos os planos; ela só rola em piso liso, vai pela alça de cima em degrau, pedra irregular ou terra, é conduzida pelo personagem e ninguém a maltrata; nunca se mexe nem abre sozinha. Sem quadro preto no início ou no fim. Sem texto, placa, letreiro ou número legível gerado pela IA. Sem espelho, vitrine, vidro ou água perto da mala. Ninguém de celular na mão. Sem personagem, nome, logo ou música de terceiros (paródia de gênero pode); música só de biblioteca comercial liberada; voz de ferramenta com licença comercial, sem clonar ninguém. Sem preço, sem "compre", sem selo de IA. Dramatização, nunca depoimento: ninguém opina sobre a mala. O nome da marca só em cartela de edição, nunca gerado pela IA. Produção só por IA. Nesta ideia: na neve a mala fica sempre contra a madeira escura, nunca some no branco; nome da montanha nunca escrito na tela.
+NOTA DE GERAÇÃO (EN):
+Board + clip: @Image1 = official photo of SKU b055.24, NOT yet checked: check it first (upload in both), @Image2 = Téo face sheet (keep prompt + seed).
+Téo in every shot, same face as @Image2: fictional Brazilian man, about 30, light-brown skin, three-day stubble, wide grin, very tall and lanky with long arms, wavy messy dark-brown hair under the hat; plain olive-green bucket hat, plain terracotta-orange T-shirt, khaki cargo shorts, white crew socks pulled high, plain beige sneakers, grey travel neck pillow always around his neck; no glasses, no logos. He pulls the suitcase with his LEFT hand.
+Suitcase = exactly @Image1, one only, identical in every shot, front or three-quarter view: clean white exactly like @Image1, same shell design, 4 spinner wheels, kept against darker backgrounds so the white never blows out. When open it lies flat with the camera on the lid side: only the raised lid (outer shell as in @Image1) and his hands show, never the interior, never the zipper in close-up. Everything that comes out or goes in is clearly smaller than the suitcase. It never opens or moves on its own. Only one folded fleece blanket, five beanies, one thermos and small cups come out.
+Snowy Alpine viewing deck of dark wood facing the Matterhorn, sideways snow, shivering tour group in t
+
+
+================ [charlots] #7 · 815279 visualizações somadas · saiu 19/11
+TÍTULO: O Balão Não Espera 7: O Troco
+TIPO: historia · SKU: b098.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: -
+TEXTO:
+CHARLOTS · série Viajantes · personagem fixo: Josi Viajante · parte 7 de "O Balão Não Espera"
+TÍTULO: O Balão Não Espera 7: O Troco
+ORIGEM: pedido do Eduardo em 19/11/2026 ("faz a parte 7"). Continua a parte 6 (a Josi decolou e deixou a turma correndo no campo). Agora é a turma que dá o troco: o balão pousa longe, num vale vazio, a van da excursão passa, a Josi vem toda feliz puxando a mala… e a turma acena "Tchau, Josi!" e vai embora, o mesmo começo da parte 4, com os papéis trocados. Gerado pelo Claude no Higgsfield (Wan 3.0, 15 s, 720p, 9:16), com as mesmas referências das partes 2 a 6.
+RECURSO DA MALA QUE DECIDE A CENA (ficha conferida em 20/10/2026): alça lateral (tira a mala do cesto por cima da borda) e puxador telescópico com trava + rodas 360° (ela vai rápido pelo acostamento asfaltado até a van).
+FICHA DA MALA (só isto pode ser dito): Seta P5 20, polipropileno, 53 × 34 × 22 cm, 2,53 kg vazia, até 10 kg, rodas 360° em silicone gel, puxador telescópico com trava, alça retrátil de mão superior e lateral.
+LOGLINE: O balão pousa num vale vazio entre as chaminés de fada. A Josi tira a mala pela alça lateral: "Agora é só esperar a van!". A van da excursão aparece na estrada; lá dentro, a turma se olha com cara de travessura. Ela puxa a mala pelo acostamento, acenando: "Gente! Aqui!". A van diminui… e a turma, pela janela: "Tchau, Josi!", e acelera. Ela, de queixo caído, de canto pra câmera: "Oxe… a van também não espera."
+PERSONAGEM: Josi Viajante (ficha do elenco Charlots), mesmo rosto e figurino das partes 1 a 6.
+LOCAL: Capadócia, vale de chaminés de fada no meio da manhã, estrada de asfalto vazia com acostamento liso, balões ao longe no céu.
+A MALA: Mala Seta P5 tamanho 20 - Azul Claro · SKU b098.20. Erguida pela alça lateral ao sair do cesto; rola só no asfalto liso; nunca cai, nunca é jogada, nunca se move sozinha. CLOSE final em pé no acostamento, seta para a direita, a van pequenininha sumindo ao fundo.
+PLANOS (15 s · 9:16 · 720p · um corte a cada ~3 s):
+0-3s: o cesto pousa num vale vazio; a Josi passa a mala pela alça lateral por cima da borda e desce. ÁUDIO: Josi: "Agora é só esperar a van!"
+3-6s: a van branca (sem texto nem placa) vem pela estrada; pela janela, a turma vê a Josi e troca olhares de travessura.
+6-9s: no acostamento de asfalto, puxador estendido, a mala desliza nas 4 rodas; ela acena feliz. ÁUDIO: Josi: "Gente! Aqui!"
+9-12s: a van diminui ao lado dela, a turma acena pela janela e acelera. ÁUDIO: turma: "Tchau, Josi!"
+12-15s: close da Josi de queixo caído, olhando a van sumir; de canto pra câmera. ÁUDIO: Josi: "Oxe… a van também não espera." CLOSE da b098.20 em pé no acostamento, a van pequena ao fundo.
+CARTELA DE EDIÇÃO (opcional, nunca gerada pela IA): "Continua..."
+ISCA DE COMENTÁRIO (só na legenda, nunca no vídeo): "a turma tava certa ou pegou pesado com a Josi?"
+REGRAS: as mesmas das partes anteriores: sem texto/placa/logo/bandeira gerados pela IA, sem preço, sem "compre", sem selo de IA no vídeo, sem vidro/espelho/água perto da mala, sem tela de celular, ninguém maltrata a mala, nome Charlots só em cartela de edição.
+
+
+================ [charlots] #8 · 744675 visualizações somadas · saiu 22/11
+TÍTULO: Pergunte ao Arbusto
+TIPO: historia · SKU: b098.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: -
+TEXTO:
+IDEIA 3/20 · CHARLOTS · série Viajantes · personagem fixo: Josi Viajante
+TÍTULO: Pergunte ao Arbusto
+ORIGEM: premissa J24 da rodada de 22/10/2026 (nota do editor 6), com a seta entrando mais cedo, como pediu o editor.
+FORMATO: recurso fixo, a seta, numa gag sem som: pedir informação a quem não responde. Não é formato viral.
+RECURSO DA MALA NA CENA (ficha do produto em charlots.com.br, conferida em 20/10/2026): o desenho de seta do casco: envergonhada, ela olha a seta da mala, que aponta para a saída à direita, onde a excursão ri. A seta decide a saída.
+FICHA DA MALA (só isto pode ser dito): Seta P5 20 = cor da "Mala de bordo 20 polegadas em polipropileno" do site: polipropileno; 53 × 34 × 22 cm; 2,53 kg vazia; até 10 kg; rodas 360° em silicone gel; puxador telescópico com trava; alça retrátil de mão superior e lateral. O anúncio ML MLB6293618914 confirma 4 rodas. NÃO citar o tipo de cadeado (o site e o ML divergem).
+LOGLINE: Atrasada, a Josi entra num parque de esculturas de buxo em Durbuy e pede informação, com mímica caprichada, a um senhor de chapéu que não responde. Ela insiste. Plano aberto: é um arbusto podado em forma de senhor. Ela olha a seta da mala, que aponta para a saída, onde a excursão ri dela, e se despede do arbusto com educação.
+PERSONAGEM: Josi Viajante (ficha do elenco Charlots), sozinha como protagonista; figurantes só de apoio. Mulher brasileira fictícia criada por IA, 31 anos, de Recife, parda, rosto redondo, sobrancelhas grossas, sorriso largo, 1,60 m; cachos castanho-escuros volumosos em rabo alto com xuxinha mostarda e dois cachos soltos na testa; corta-vento mostarda liso, camiseta branca lisa, jeans azul-médio reto, tênis branco liso, bolsinha transversal caramelo. Sem óculos, sem brinco grande, sem logo. Mala sempre na mão direita. Na enrascada, sopra o cacho da testa; quando dá certo, olha de canto para a câmera. Bordões: "Atrasada de novo!" e "Oxe... deu certo." (não em todo episódio).
+LOCAL: um jardim de esculturas de buxo em Durbuy (Bélgica), com a cidadezinha de pedra e o morro de floresta atrás, manhã de sol. Sem dizer o nome do parque; esculturas genéricas. Caminho de saibro: a mala vai erguida pela alça; no fim, laje lisa da saída. DATA-ALVO: sem data.
+A MALA: Mala Seta P5 tamanho 20 - Azul Claro · SKU b098.20 · @Image1 = foto oficial (MEGA "P5 seta/b098 P5 seta azul claro/b098.20.jpg", conferida): casco azul-acinzentado claro com riscas finas, duas nervuras formando um ">" que aponta para a direita da tela vista de frente, puxador prateado com pegador azul, alça de cima, 4 rodas duplas pretas, nenhum texto. Checagem de espelho: se a seta apontar para a esquerda, refazer o plano. No saibro, SEMPRE erguida pela alça de cima, mão direita, de frente ou em 3/4, seta para a direita da tela. Em pé só na laje lisa da saída. CLOSE final em pé na laje, nítida, as esculturas verdes desfocadas atrás.
+QUADRO 0 (capa): a Josi gesticulando, educadíssima, para um "senhor" verde imóvel de chapéu, de costas para nós, com outras esculturas de buxo em volta e as casas de pedra atrás.
+CAPA (texto de edição, opcional, nunca no prompt): "Pedindo informação em outro país"
+PLANOS (15 s · 9:16 · 720p ou 480p · um corte a cada ~3 s, ação em todo plano):
+0-3s: o quadro 0 em movimento: ela faz mímica de ônibus, volante imaginário, para o "senhor" de costas. ÁUDIO: Josi: "Moço? Moço? O ônibus da excursão?"
+3-6s: ela dá a volta para ficar de frente, sorri, insiste com a mímica de bandeirinha de guia... nada. ÁUDIO: Josi: "Brasileiros? Ônibus? Vrum?"
+6-9s: plano aberto: o "senhor" é um arbusto podado em forma de homem de chapéu. Ela congela no meio da mímica. ÁUDIO: passarinho + silêncio constrangido
+9-12s: ela olha em volta, sopra o cacho e só então olha a seta da mala: aponta para a saída à direita, onde a excursão, encostada no portão, ri apontando para ela. ÁUDIO: risadas ao longe
+12-15s: ela ajeita o "chapéu" do arbusto com dignidade, sai pela direita e olha de canto para a câmera; corta para CLOSE nítido da mala b098.20 em pé na laje, seta para a direita. ÁUDIO: Josi: "Obrigada pela atenção, viu?"
+CARTELA DE EDIÇÃO (opcional, no fim, nunca gerada pela IA): "Seta P5 · alça de mão superior e lateral" (fonte: ficha do site charlots.com.br, conferida em 20/10/2026; sem número na cartela, porque a ficha não foi reconferida hoje).
+ISCA DE COMENTÁRIO (só na legenda da postagem, nunca no vídeo; nunca pede compra nem cita preço): "você percebeu antes dela?"
+REGRAS: um protagonista e uma mala por vídeo; a mesma mala, no mesmo modelo e na mesma cor, em todos os planos; ela só rola em piso liso, vai pela alça de cima em degrau, pedra irregular, cascalho, grama, areia, terra ou tábua, é conduzida pelo personagem e ninguém a maltrata; nunca se mexe nem abre sozinha. Recurso da mala: só o que está na ficha do site ou no anúncio, dito como fato (material, medida, peso, carga, roda, puxador, alça); nada de "não quebra", "inquebrável", "aguenta tombo", "à prova d'água", "mais resistente que" nem comparação com outra mala ou marca; a resistência aparece pela piada, nunca por impacto gerado. Sem quadro preto no início ou no fim. Sem texto, placa, letreiro ou número legível gerado pela IA (legenda de trend, contador e cartela entram só na edição). Sem espelho, vitrine, vidro ou água perto da mala. Sem celular com tela visível. Sem personagem, nome, logo, áudio ou música de terceiros (paródia de gênero e estrutura de trend podem; áudio da trend, não); música só de biblioteca comercial liberada para as 4 redes (a biblioteca comercial do TikTok não vale para IG, YT nem FB); voz de ferramenta com licença comercial, sem clonar nem lembrar ninguém. Sem preço, sem "compre", sem selo de IA no vídeo (o rótulo de IA da plataforma fica ligado na postagem). Dramatização, nunca depoimento: ninguém opina sobre a mala. O nome da marca (Charlots) só na voz ou em cartela de edição, nunca gerado pela IA. Produção só por IA. O 1º segundo é humano: nada de abrir com plano aéreo do monumento. Até 26/10, às 17h (2º tu
+
+
+================ [charlots] #9 · 561776 visualizações somadas · saiu 27/10
+TÍTULO: A Porta Verde
+TIPO: historia · SKU: b086.24
+ELENCO: Valdir Aposentado
+REFERÊNCIAS: -
+TEXTO:
+IDEIA 10/20 · CHARLOTS · série Viajantes · personagem fixo: Valdir Aposentado
+TÍTULO: A Porta Verde
+ORIGEM: reescrita pelo editor-chefe em 25/10: 'Alinhado com o Rejunte' era a quarta mania de precisão do Valdir ('Nivelado', 'Transmissão de Golfe', 'Na Verdade Ele Estava…') e não é formato do nicho.
+FORMATO: achar a hospedagem a pé numa rua de casas iguais (o perrengue de quem chega com mala ao endereço certo), resolvido com a cor da própria mala.
+QUALIDADE DA MALA (a piada — pedido do Marco, 22/10/2026): o verde-garrafa: a anfitriã só disse "é a porta verde", e na rua de Dublin há várias portas verdes de tons diferentes. O Valdir para a mala ao lado de cada uma, como quem compara amostra de tinta, até achar a porta exatamente do verde-garrafa da mala. Com uma mala de outra cor, ele bateria em todas.
+FICHA DA MALA (site charlots.com.br, conferida em 20/10/2026; só isto pode ser dito ou mostrado): Escudo P4 24 = cor da "Mala de despacho 24 polegadas em polipropileno": 64 × 40 × 26 cm; 3,055 kg vazia; até 23 kg; rodas 360° de silicone gel; puxador telescópico com trava de altura; alça retrátil superior e lateral; casco rígido. NÃO citar TSA, tipo de cadeado nem número de rodas em fala; nada de frase de resistência.
+LOGLINE: Numa rua de casas georgianas de tijolo em Dublin, na Irlanda, cada porta pintada de uma cor, o Valdir procura a pousada, e o único recado da anfitriã foi: "é a porta verde". Há quatro portas verdes na rua. Ele não bate em nenhuma: para a mala em pé ao lado da primeira, verde-limão, olha uma, olha a outra, e nega com a cabeça. A segunda, verde-musgo: não. A terceira, verde-claro: não. A quarta é exatamente do verde-garrafa da mala. Ele assente, ajeita o chapéu e toca a campainha. A anfitriã, brasileira que mora em Dublin, abre a porta, olha a mala e a porta lado a lado e ri.
+PERSONAGEM: Valdir Aposentado (ficha do elenco Charlots), sozinho como protagonista; figurantes só de apoio (até 6, contados). Homem brasileiro fictício criado por IA, 61 anos, de Juiz de Fora (MG), pele morena clara, cabelo grisalho curto penteado de lado, bigode grisalho grosso sem barba, sobrancelhas grisalhas grossas, leve barriga, 1,72 m; terno de linho bege-claro, camisa azul-clara abotoada até em cima sem gravata, cinto e sapato marrons de amarrar, chapéu de palha creme com fita marrom lisa. Sem óculos, sem logo. Mala sempre na mão direita. Formal, calmo, fala pouco e devagar; ajeita a aba do chapéu com dois dedos. A mala é tão certinha quanto ele. NÃO é confundido com autoridade e o clique do puxador NÃO é deixa para ninguém (decisão de 22/10). Bordões raros.
+LOCAL: calçada lisa de uma rua de casas georgianas de tijolo em Dublin, Irlanda, portas de madeira de cores diferentes (vermelha, azul e quatro tons de verde; nenhuma porta amarela), sem número, placa ou nome legível, as bandeiras de vidro das portas lá no alto e fora de quadro; manhã de sol. DATA-ALVO: sem data.
+A MALA: Mala Escudo P4 tamanho 24 - Verde Escuro · SKU b086.24 · @Image1 = foto oficial (MEGA "P4 escudo/b086 P4 escudo Verde escuro/24b086.jpg", conferida): casco verde-garrafa muito escuro, nervuras em V descendo até um sulco central, emblema pequeno no topo, puxador preto com hastes prateadas, 4 rodas duplas pretas, nenhum texto. Verde-garrafa, nunca preta: luz clara/quente em todos os planos; se sair preta, refazer. Rola na calçada lisa pela mão direita; em cada porta, ele a para em pé, de 3/4, ao lado do batente, sem encostar, para comparar a cor; luz de sol em todos os planos para o verde-garrafa ficar fiel à @Image1. CLOSE final em pé ao lado da porta verde-garrafa, nítida, brasão de frente.
+QUADRO 0 (capa): a rua de casas georgianas de tijolo em perspectiva, portas de cores diferentes ao sol, e o Valdir parado na calçada, de chapéu, a mala verde-garrafa em pé ao lado, olhando a fileira de portas com a mão no queixo.
+PLANOS (15 s · 9:16 · 720p ou 480p · um corte a cada ~3 s, ação em todo plano):
+0-3s: o quadro 0 em movimento: o Valdir olha a fileira de portas, uma de cada cor. ÁUDIO: recado da anfitriã em off: "É a porta verde, seu Valdir."; Valdir: "Verde..."
+3-6s: ele para a mala em pé ao lado da primeira porta, verde-limão; olha a porta, olha a mala, e nega com a cabeça. ÁUDIO: rodinhas macias; Valdir: "Não."
+6-9s: segunda porta, verde-musgo: compara, nega; terceira, verde-claro: compara, nega, ajeitando a aba do chapéu. ÁUDIO: Valdir: "Não. Também não."; trilha de suspense leve de biblioteca.
+9-12s: quarta porta: exatamente o verde-garrafa da mala; ele olha uma, olha a outra, e assente devagar. ÁUDIO: Valdir: "Esta."; "plim" de acerto.
+12-15s: ele toca a campainha; a anfitriã abre, olha a mala e a porta lado a lado, iguais, e ri; CLOSE nítido da mala b086.24 em pé ao lado da porta, verde-garrafa, brasão de frente. ÁUDIO: anfitriã: "Combinou, hein?"; Valdir: "Conferido."
+CARTELA DE EDIÇÃO (opcional, no fim, nunca gerada pela IA): Escudo P4 24 · verde-garrafa (ficha do site).
+ISCA DE COMENTÁRIO (só na legenda da postagem, nunca no vídeo; nunca pede compra nem cita preço): "já bateu na porta errada procurando a hospedagem?"
+REGRAS: um protagonista e uma mala por vídeo; a mesma mala, no mesmo modelo e cor, em todos os planos; ela só rola em piso liso, vai pela alça em degrau, pedra irregular, grama ou terra, é conduzida pelo personagem e ninguém a maltrata; nunca se mexe nem abre sozinha. A MALA É A PIADA (pedido do Marco, 22/10/2026): a qualidade indicada acima tem de ficar clara sem som — se trocar a mala por qualquer objeto e a piada continuar, o roteiro está errado. Recurso da mala só o que está na ficha, dito como fato; nada de "não quebra", "inquebrável", "aguenta tombo", "à prova d'água", "mais resistente que" nem comparação com outra marca. Sem quadro preto no início ou no fim. Sem texto, placa, letreiro ou número legível gerado pela IA (cartela e número entram só na edição). Sem espelho, vitrine, vidro ou água perto da mala. Sem celular com tela visível. Aeroporto, companhia aérea, trem e ônibus SEM nome, logo ou
+
+
+================ [charlots] #10 · 440585 visualizações somadas · saiu 27/11
+TÍTULO: O Motorista Pontual
+TIPO: historia · SKU: b098.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: -
+TEXTO:
+IDEIA 6/20 · CHARLOTS · série Viajantes · personagem fixo: Josi Viajante
+TÍTULO: O Motorista Pontual
+ORIGEM: reescrita pelo editor-chefe em 25/10: 'Aula de Atrasada' repetia a demonstração de recursos de 'Tripulação, Portas em Modo Atraso' (21/10) e soava como lista de anúncio.
+FORMATO: o porão do ônibus da excursão que fecha na hora marcada (o motorista pontual que todo grupo já conheceu), com a atrasada que não precisa de porão.
+QUALIDADE DA MALA (a piada — pedido do Marco, 22/10/2026): "sobe no bagageiro e dispensa a esteira", 2,53 kg vazia e a alça de cima: o motorista fecha o porão às sete em ponto e cruza os braços, esperando a atrasada aprender a lição. A Josi nem para: ergue a mala de bordo pela alça de cima, sobe no ônibus e a põe no bagageiro de cima, sobre a poltrona dela. Com uma mala de despacho, ela ficaria no estacionamento.
+FICHA DA MALA (site charlots.com.br, conferida em 22/10/2026; só isto pode ser dito ou mostrado): Seta P5 20 = cor da "Mala de bordo 20 polegadas em polipropileno": 53 × 34 × 22 cm, tamanho de cabine; 2,53 kg vazia; até 10 kg; "sobe no bagageiro e dispensa a esteira"; rodas 360° em silicone gel; puxador telescópico com trava; alça retrátil de mão superior e lateral. NÃO citar tipo de cadeado; nada de frase de resistência; interior nunca mostrado (sem decisão do Eduardo).
+LOGLINE: No estacionamento ao pé da abadia barroca de Melk, na Áustria, o motorista da excursão é o homem mais pontual do mundo: às sete em ponto fecha o porão do ônibus e cruza os braços, com um meio sorriso, vendo a Josi vir correndo lá do fundo. Dessa vez ela vai aprender. A Josi passa por ele sem parar, recolhe o puxador, ergue a mala pela alça de cima, sobe os degraus e põe a mala no bagageiro de cima, sobre a poltrona dela; senta e acena para ele do corredor. O sorriso dele desmancha. Um minuto depois chega correndo o guia da excursão, com uma mala enorme, e o motorista tem de reabrir o porão, bufando.
+PERSONAGEM: Josi Viajante (ficha do elenco Charlots), sozinha como protagonista; figurantes só de apoio (até 6, contados). Mulher brasileira fictícia criada por IA, 31 anos, de Recife, parda, rosto redondo, sobrancelhas grossas, sorriso largo, 1,60 m; cachos castanho-escuros volumosos em rabo alto com xuxinha mostarda e dois cachos soltos na testa; corta-vento mostarda liso, camiseta branca lisa, jeans azul-médio reto, tênis branco liso, bolsinha transversal caramelo. Sem óculos, sem brinco grande, sem logo. Mala sempre na mão direita. Vive atrasada e nunca admite; na enrascada, sopra o cacho da testa; quando dá certo, olha de canto para a câmera. Bordões ("Atrasada de novo!" / "Oxe... deu certo.") são raros: só quando indicado.
+LOCAL: estacionamento asfaltado e liso ao pé da abadia barroca amarela de Melk, no alto do rochedo, Áustria; ônibus de turismo genérico (sem marca, nome ou letreiro); o corredor do ônibus filmado no eixo, janelas fora de quadro; depois a esplanada lisa diante da abadia; luz de dia. DATA-ALVO: sem data.
+A MALA: Mala Seta P5 tamanho 20 - Azul Claro · SKU b098.20 · @Image1 = foto oficial (MEGA "P5 seta/b098 P5 seta azul claro/b098.20.jpg", conferida): casco azul-acinzentado claro com riscas finas, duas nervuras formando um ">" que aponta para a direita da tela vista de frente, puxador prateado com pegador azul, alça de cima, 4 rodas duplas pretas, nenhum texto. Checagem de espelho: se a seta apontar para a esquerda, refazer o plano. Rola no asfalto liso do estacionamento pela mão direita; ela recolhe o puxador e a ergue pela alça de cima, sobe os degraus do ônibus e a põe deitada no bagageiro de cima, sem jogar, com a câmera no eixo do corredor e as janelas fora de quadro; nunca vai ao porão. CLOSE final em pé na esplanada lisa diante da abadia, nítida, seta para a direita, a abadia desfocada atrás.
+QUADRO 0 (capa): o estacionamento com a abadia amarela no alto do rochedo, o motorista fechando o porão do ônibus com um tranco e olhando o relógio de pulso, e ao fundo a Josi vindo correndo, a mala rolando ao lado, na mão direita.
+PLANOS (15 s · 9:16 · 720p ou 480p · um corte a cada ~3 s, ação em todo plano):
+0-3s: o quadro 0 em movimento: o motorista fecha o porão, confere o relógio de pulso (sem número) e cruza os braços, satisfeito. ÁUDIO: porão fechando; motorista: "Sieben Uhr. Sete em ponto."
+3-6s: a Josi chega ofegante e nem para: recolhe o puxador num clique e ergue a mala pela alça de cima, passando por ele com um sorriso. ÁUDIO: clique; Josi: "Bom dia, seu motorista!"
+6-9s: dentro do ônibus, câmera no eixo do corredor: ela põe a mala deitada no bagageiro de cima, sobre a poltrona dela, sem esforço, e se acomoda. ÁUDIO: "tum" macio; murmúrio da excursão.
+9-12s: lá fora, o guia chega correndo com uma mala enorme; o motorista, bufando, tem de reabrir o porão; a Josi acena para ele do corredor. ÁUDIO: guia: "Espera! Espera!"; motorista suspira.
+12-15s: corte: na esplanada diante da abadia, a Josi desce primeiro, põe a mala em pé e olha de canto para a câmera; CLOSE nítido da mala b098.20 em pé, seta para a direita, a abadia desfocada atrás. ÁUDIO: Josi: "Porão é pra quem chega cedo."
+CARTELA DE EDIÇÃO (opcional, no fim, nunca gerada pela IA): Seta P5 20 · "sobe no bagageiro e dispensa a esteira" (ficha do site).
+ISCA DE COMENTÁRIO (só na legenda da postagem, nunca no vídeo; nunca pede compra nem cita preço): "na sua excursão, quem é o motorista pontual e quem é a atrasada?"
+REGRAS: um protagonista e uma mala por vídeo; a mesma mala, no mesmo modelo e cor, em todos os planos; ela só rola em piso liso, vai pela alça em degrau, pedra irregular, grama ou terra, é conduzida pelo personagem e ninguém a maltrata; nunca se mexe nem abre sozinha. A MALA É A PIADA (pedido do Marco, 22/10/2026): a qualidade indicada acima tem de ficar clara sem som — se trocar a mala por qualquer objeto e a piada continuar, o roteiro está errado. Recurso da mala só o que está na ficha, dito como fato; nada de "não quebra", "inquebrável", "aguenta tombo", "à prova d'água", "mais resisten
+
+
+================ [charlots] #11 · 439057 visualizações somadas · saiu 15/11
+TÍTULO: A Mímica do Travesseiro
+TIPO: historia · SKU: b055.24
+ELENCO: Téo Leva-Tudo
+REFERÊNCIAS: -
+TEXTO:
+IDEIA 20/20 · CHARLOTS · série Viajantes · personagem fixo: Téo Leva-Tudo
+TÍTULO: A Mímica do Travesseiro
+ORIGEM: premissa T13 da fila de 15/10/2026 (nota 7). Tom do personagem (puxa conversa por mímica), com plateia e sem abrir a mala. Não é "abre a mala" nem fecho de aplauso. Seul já teve episódio no Bukchon; este é outro lugar.
+FORMATO: tom do personagem: a mímica que escala e contagia a plateia (sem formato viral). A mala fica ambientada.
+LOGLINE: No mercado de Gwangjang, em Seul, o Téo tenta comprar um travesseiro de pescoço novo por mímica. A vendedora não entende, a vizinha tenta ajudar e, em três cortes, a fileira inteira de barracas está fazendo mímica de "dormir sentado". Ele ganha o travesseiro de presente, e a vendedora deita a cabeça nele para mostrar como se usa.
+PERSONAGEM: Téo Leva-Tudo (ficha do elenco Charlots), sozinho como protagonista; figurantes só de apoio. Homem brasileiro fictício criado por IA, 30 anos, carioca, 1,88 m, magro e desengonçado, braços compridos, pele morena clara, barba rala de três dias, sorriso largo, cabelo castanho-escuro ondulado saindo do chapéu; bucket verde-oliva liso, camiseta terracota lisa, bermuda cargo cáqui, meia branca alta, tênis bege liso, travesseiro de pescoço cinza sempre no pescoço. Sem óculos, sem logo. Mala sempre na mão esquerda. Tranquilo enquanto todos se desesperam; ajeita o chapéu e aponta com os dois indicadores. Bordões: "Relaxa, cabe." e "Vai que, né." (não em todo episódio).
+LOCAL: o corredor principal do mercado de Gwangjang, em Seul (Coreia do Sul), de dia: fileiras de barracas de comida com vapor subindo, bancos compridos, panquecas fritando, uma barraca de almofadas e tecidos coloridos, piso liso. Letreiros sem nenhum texto legível. DATA-ALVO: sem data.
+A MALA: Mala Sorriso M6 tamanho 24 - Branco · SKU b055.24 · @Image1 = foto oficial (MEGA "M6 sorriso/b055 M6 sorriso branca/B055.24.jpg" e anúncio ML MLB6526850814, AINDA NÃO conferida: ver antes de gerar). O anúncio confirma ABS rígida e 4 rodas. Branco limpo exatamente como na @Image1, sempre contra fundo mais escuro. Em pé ao lado dele no piso liso, encostada no balcão de madeira escura da barraca de almofadas, longe das chapas, panelas e do vapor; puxada pela mão esquerda na chegada; no fim, nítida, de frente, branca igual à @Image1, contra a madeira escura. Ambientada: nada entra nem sai da mala.
+QUADRO 0 (capa): o corredor do mercado com vapor subindo das barracas e lâmpadas penduradas, e o Téo de bucket verde-oliva e travesseiro de pescoço com as mãos juntas encostadas no rosto, fazendo mímica de dormir para uma vendedora de almofadas confusa, a mala branca em pé ao lado dele.
+CAPA (texto de edição, opcional, nunca no prompt): "Explica travesseiro sem falar"
+PLANOS (15 s · 9:16 · 720p ou 480p · um corte a cada ~3 s, ação em todo plano):
+0-3s: o quadro 0 em movimento: ele aponta para o próprio travesseiro, junta as mãos no rosto e tomba a cabeça; a vendedora inclina a cabeça, sem entender. ÁUDIO: Téo: "Travesseiro? Pra dormir? Sentado?" + chiado de frigideira
+3-6s: a vendedora oferece uma almofada enorme; ele faz que não; a vizinha da barraca de panquecas vem ajudar e faz mímica de comer. ÁUDIO: risos + as duas conversando em coreano
+6-9s: em cortes rápidos, a fileira inteira de barracas faz a mímica de "dormir sentado", cabeças tombando de lado em sincronia, de barraca em barraca. ÁUDIO: coro de "ahhh" + trilha alegre de biblioteca
+9-12s: a vendedora entende, se ilumina e tira da prateleira um travesseiro de pescoço novo, liso, e entrega a ele de presente. ÁUDIO: Téo: "Isso! Isso! Travesseiro!"
+12-15s: satisfeita, ela deita a cabeça no travesseiro para mostrar como se usa, e a fileira inteira tomba a cabeça junto; ele ri, ajeita o chapéu e aponta com os dois indicadores; corta para CLOSE nítido da mala b055.24 em pé contra o balcão de madeira escura, branca igual à @Image1, fundo desfocado (o vapor e as lâmpadas). ÁUDIO: Téo: "Agora eu tenho dois." + risadas
+ISCA DE COMENTÁRIO (só na legenda da postagem, nunca no vídeo; nunca pede compra nem cita preço): "qual palavra você já explicou por mímica viajando?"
+REGRAS: um protagonista e uma mala por vídeo; a mesma mala, no mesmo modelo e na mesma cor, em todos os planos; ela só rola em piso liso, vai pela alça de cima em degrau, pedra irregular, cascalho, grama ou terra, é conduzida pelo personagem e ninguém a maltrata; nunca se mexe nem abre sozinha. Sem quadro preto no início ou no fim. Sem texto, placa, letreiro ou número legível gerado pela IA (legenda de trend e contador entram só na edição). Sem espelho, vitrine, vidro ou água perto da mala. Sem celular com tela visível. Sem personagem, nome, logo, áudio ou música de terceiros (paródia de gênero e estrutura de trend podem; áudio da trend, não); música só de biblioteca comercial liberada; voz de ferramenta com licença comercial, sem clonar ninguém. Sem preço, sem "compre", sem selo de IA no vídeo (o rótulo de IA da plataforma fica ligado na postagem). Dramatização, nunca depoimento: ninguém opina sobre a mala. O nome da marca (Charlots) só na voz ou em cartela de edição, nunca gerado pela IA. Produção só por IA. Até 26/10 (2º turno no Brasil em 25/10): nada de verde-amarelo, faixa, palanque, discurso, urna ou bandeira em cena, e nenhuma fala em formato de pronunciamento. Nesta ideia: letreiros, cardápios e embalagens sem texto legível; vendedoras genéricas, sem caricatura nem sotaque forçado; a mala longe das chapas, do fogo, das panelas e do vapor; o travesseiro novo liso, sem marca; ninguém aplaude (o fecho é a fileira tombando a cabeça); diferente de "Você Deve Achar Que Eu Me Perco" (conversa por mímica com um pescador) e de "Festa Pra Um Desconhecido": aqui a mímica contagia o mercado inteiro.
+NOTA DE GERAÇÃO (EN):
+Board + clip: @Image1 = official photo of SKU b055.24, NOT yet checked: check it first (upload in both), @Image2 = Téo face sheet (keep prompt + seed).
+Téo in every shot, same face as @Image2: fictional Brazilian man, about 30, light-brown s
+
+
+================ [charlots] #12 · 418790 visualizações somadas · saiu 13/11
+TÍTULO: O Balão Não Espera 2: O Pouso
+TIPO: historia · SKU: b098.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: -
+TEXTO:
+CHARLOTS · série Viajantes · personagem fixo: Josi Viajante · continuação de "O Balão Não Espera"
+TÍTULO: O Balão Não Espera 2: O Pouso
+ORIGEM: pedido do Eduardo em 13/11/2026. "O Balão Não Espera" (postado em 01/11 no YouTube CharlotsMalas) passou de milhões de views. Esta é a continuação, na mesma pegada: Capadócia ao amanhecer, balões, Josi atrasada, tombo cômico, a excursão acenando no fim. Gerado pelo Claude no Higgsfield (Wan 3.0, 15 s, 720p, 9:16), com referências do quadro da Josi no vídeo original e da foto oficial da b098.20.
+RECURSO DA MALA QUE DECIDE A CENA (ficha conferida em 20/10/2026 no roteiro original): alça lateral (ela tira a mala do cesto por cima da borda) e puxador telescópico com trava e rodas 360° (ela corre no asfalto puxando a mala).
+FICHA DA MALA (só isto pode ser dito): Seta P5 20, polipropileno, 53 × 34 × 22 cm, 2,53 kg vazia, até 10 kg, rodas 360° em silicone gel, puxador telescópico com trava, alça retrátil de mão superior e lateral.
+LOGLINE: A Josi, no balão errado do episódio 1, combina com a excursão no balão vizinho: "Me esperem lá embaixo!". O balão dela pousa com um tranco e ela cai de pernas pro ar no cesto. Tira a mala pela alça lateral, vê uma van indo embora e dispara puxando a mala pelo asfalto: "Espera, moço!". Atrás dela, o balão da excursão pousa: "Josiii! A gente tá aqui!". Ela sopra o cacho: "Oxe...".
+PERSONAGEM: Josi Viajante (ficha do elenco Charlots), mesmo rosto e figurino do episódio 1.
+LOCAL: campo de pouso perto de Göreme, Capadócia, amanhecer dourado, chaminés de fada, dezenas de balões no céu.
+A MALA: Mala Seta P5 tamanho 20 - Azul Claro · SKU b098.20. Na terra, erguida pela alça; rola só no asfalto liso; nunca cai, nunca é jogada, nunca se move sozinha. CLOSE final em pé no asfalto, seta para a direita, balões desfocados.
+PLANOS (15 s · 9:16 · 720p · um corte a cada ~3 s):
+0-3s: no alto, dentro do cesto, a Josi acena para a excursão no balão vizinho. ÁUDIO: chama + Josi: "Me esperem lá embaixo!"
+3-6s: o cesto pousa com um tranco no campo; ela cai de costas, pernas pro ar, a mala em pé no canto. ÁUDIO: Josi: "Ai!"
+6-9s: ela tira a mala pela alça lateral por cima da borda e sai desajeitada; ao longe, uma van branca (sem texto) vai embora. ÁUDIO: Josi: "Atrasada de novo!"
+9-12s: no asfalto, puxador estendido, ela corre atrás da van, a mala deslizando nas 4 rodas. ÁUDIO: Josi: "Espera, moço!"
+12-15s: atrás dela, o balão da excursão pousa; todos gritam. ÁUDIO: excursão: "Josiii! A gente tá aqui!" Josi sopra o cacho e olha de canto para a câmera: "Oxe..." CLOSE da b098.20 em pé no asfalto.
+ISCA DE COMENTÁRIO (só na legenda, nunca no vídeo): "quem aí já correu atrás do ônibus errado?"
+REGRAS: as mesmas do episódio 1: sem texto/placa/logo gerados pela IA, sem preço, sem "compre", sem selo de IA no vídeo, sem vidro/espelho/água perto da mala, sem celular com tela, ninguém maltrata a mala, nome Charlots só em cartela de edição.
+
+
+================ [charlots] #13 · 417688 visualizações somadas · saiu 18/11
+TÍTULO: O Balão Não Espera 6: A Revanche
+TIPO: historia · SKU: b098.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: -
+TEXTO:
+CHARLOTS · série Viajantes · personagem fixo: Josi Viajante · parte 6 de "O Balão Não Espera"
+TÍTULO: O Balão Não Espera 6: A Revanche
+ORIGEM: pedido do Eduardo em 18/11/2026 ("faz outro desse do balão, está dando muitas views"). Continua a parte 5 (a Josi chegou antes da turma no hotel-caverna). Aqui o jogo vira de vez: a turma sai de madrugada escondida pra Josi não chegar antes, mas ela já está dentro do cesto do balão, e quem fica pra trás é a turma. Fecha com o nome da série na boca dela. Gerado pelo Claude no Higgsfield (Wan 3.0, 15 s, 720p, 9:16), com as mesmas referências das partes 2 a 5.
+RECURSO DA MALA QUE DECIDE A CENA (ficha conferida em 20/10/2026): a mala em pé no canto do cesto, firme na decolagem (4 rodas + alça lateral pra ela ter passado a mala pra dentro antes de todos chegarem).
+FICHA DA MALA (só isto pode ser dito): Seta P5 20, polipropileno, 53 × 34 × 22 cm, 2,53 kg vazia, até 10 kg, rodas 360° em silicone gel, puxador telescópico com trava, alça retrátil de mão superior e lateral.
+LOGLINE: Madrugada no hotel-caverna: a turma passa na ponta dos pés pela porta da Josi: "Shhh… hoje a Josi não chega antes!". No campo de decolagem, o balão já está enchendo e a turma congela: a Josi está dentro do cesto, mala em pé ao lado: "Bom dia, gente! Atrasados?". O queimador ruge, o cesto sobe, e a turma corre atrás com as mochilas: "Josi, espera!". Lá de cima, ela pisca pra câmera: "Oxe… o balão não espera."
+PERSONAGEM: Josi Viajante (ficha do elenco Charlots), mesmo rosto e figurino das partes 1 a 5.
+LOCAL: Capadócia, hotel-caverna de pedra clara na hora azul antes do amanhecer; campo de decolagem ao nascer do sol, chaminés de fada, balões enchendo e subindo.
+A MALA: Mala Seta P5 tamanho 20 - Azul Claro · SKU b098.20. Em pé no canto do cesto; nunca cai, nunca é jogada, nunca se move sozinha. CLOSE final em pé no canto do cesto subindo, seta para a direita, balões desfocados.
+PLANOS (15 s · 9:16 · 720p · um corte a cada ~3 s):
+0-3s: hora azul, pátio de pedra do hotel; a turma, de mochila, passa na ponta dos pés pela porta de madeira; um deles, dedo na boca. ÁUDIO: turma (cochichando alto): "Shhh… hoje a Josi não chega antes!"
+3-6s: nascer do sol no campo; o balão colorido enchendo, chama do queimador; a turma chega correndo e congela.
+6-9s: revelação: a Josi já dentro do cesto, mala em pé ao lado, acenando. ÁUDIO: Josi: "Bom dia, gente! Atrasados?"
+9-12s: o queimador ruge e o cesto sai do chão; a turma corre pelo campo com as mochilas, braços pra cima. ÁUDIO: turma: "Josi, espera!"
+12-15s: close da Josi no cesto subindo, apoiada na borda, piscadinha pra câmera. ÁUDIO: Josi: "Oxe… o balão não espera." CLOSE da b098.20 em pé no canto do cesto.
+ISCA DE COMENTÁRIO (só na legenda, nunca no vídeo): "quem merecia ficar no chão: a Josi ou a turma?"
+REGRAS: as mesmas das partes anteriores: sem texto/placa/logo/bandeira gerados pela IA, sem preço, sem "compre", sem selo de IA no vídeo, sem vidro/espelho/água perto da mala, sem tela de celular, ninguém maltrata a mala, nome Charlots só em cartela de edição.
+
+
+================ [charlots] #14 · 363063 visualizações somadas · saiu 24/10
+TÍTULO: O Passeio da Mala
+TIPO: historia · SKU: b055.24
+ELENCO: Téo Leva-Tudo
+REFERÊNCIAS: -
+TEXTO:
+IDEIA 20/20 · CHARLOTS · série Viajantes · personagem fixo: Téo Leva-Tudo
+TÍTULO: O Passeio da Mala
+ORIGEM: ideia nova (pedido do Marco em 20/10).
+FORMATO: viral W13, "me mostra ___" e o oposto total: pedem um passeio com o cachorro e o que se vê é o Téo passeando a mala, que se comporta melhor que todos os cachorros da orla. É o único W13 do dia.
+RECURSO DA MALA QUE DECIDE A CENA (ficha do produto em charlots.com.br, conferida em 20/10/2026): as 4 rodas 360° (anúncio ML) em silicone gel (site): a mala fica colada no pé dele e gira junto quando ele gira, sem sair do lado; e "fica" exatamente onde ele deixa, porque nunca se mexe sozinha.
+FICHA DA MALA (só isto pode ser dito): Sorriso M6 24 = cor da "Mala de despacho 24 polegadas em ABS" do site: casco de ABS em chapa dupla; 64 × 41 × 26 cm; 2,97 kg vazia; até 23 kg; rodas 360° de silicone gel; zíper com tratamento térmico, "que resiste ao calor"; puxador telescópico com trava de altura; alças retráteis no topo e na lateral. O anúncio ML confirma ABS rígida e 4 rodas. NÃO citar o tipo de cadeado (o site diz segredo numérico, o ML diz TSA).
+LOGLINE: Legenda: "me mostra seu passeio com o cachorro". Na Promenade des Anglais, em Nice, os passeadores são arrastados pelos cachorros: guias enroladas, um senhor puxado a toda. O Téo "passeia" a mala: ela fica colada no pé dele e gira junto quando ele gira, nas rodas 360°. Ele diz "fica" e vai comprar um sorvete; volta, e ela está exatamente ali. Um cachorro para e encara a mala, confuso.
+PERSONAGEM: Téo Leva-Tudo (ficha do elenco Charlots), sozinho como protagonista; figurantes só de apoio. Homem brasileiro fictício criado por IA, 30 anos, carioca, 1,88 m, magro e desengonçado, braços compridos, pele morena clara, barba rala de três dias, sorriso largo, cabelo castanho-escuro ondulado saindo do chapéu; bucket verde-oliva liso, camiseta terracota lisa, bermuda cargo cáqui, meia branca alta, tênis bege liso, travesseiro de pescoço cinza sempre no pescoço. Sem óculos, sem logo. Mala sempre na mão esquerda. Tranquilo enquanto todos se desesperam; ajeita o chapéu e aponta com os dois indicadores. Bordões: "Relaxa, cabe." e "Vai que, né." (não em todo episódio).
+LOCAL: a Promenade des Anglais, em Nice (França), calçadão liso com as cadeiras azuis e as palmeiras, manhã de sol; o mar só ao fundo, desfocado, do outro lado das cadeiras, longe da mala. DATA-ALVO: sem data.
+A MALA: Mala Sorriso M6 tamanho 24 - Branco · SKU b055.24 · @Image1 = foto oficial (MEGA "M6 sorriso/b055 M6 sorriso branca/B055.24.jpg" e anúncio ML MLB6526850814, AINDA NÃO conferida: ver antes de gerar). Branco limpo exatamente como na @Image1, sempre contra fundo mais escuro. Rola de lado no calçadão liso, conduzida pela mão esquerda, de frente ou em 3/4, branca igual à @Image1, com a rua e as fachadas mais escuras atrás (o mar nunca colado nela). Parada em pé no calçadão quando ele diz "fica". CLOSE final em pé no calçadão, nítida, palmeiras desfocadas.
+QUADRO 0 (capa): o calçadão de Nice com as cadeiras azuis, um senhor sendo arrastado por três cachorros pela guia, e o Téo ao lado, sereno, com a mala branca rolando de lado colada na perna.
+CAPA (texto de edição, opcional, nunca no prompt): "Me mostra seu passeio com o cachorro"
+PLANOS (15 s · 9:16 · 720p ou 480p · um corte a cada ~3 s, ação em todo plano):
+0-3s: o quadro 0 em movimento (legenda de edição): o senhor passa arrastado; o Téo cumprimenta com o chapéu. ÁUDIO: latidos + senhor: "Doucement! Doucement!"
+3-6s: o Téo para de repente, gira no próprio eixo para cumprimentar alguém e a mala gira junto, colada no pé dele, sem sair do lado, feito cachorro no "junto". ÁUDIO: rodinhas macias no calçadão + Téo assobiando
+6-9s: ele para, ergue o indicador para a mala: "fica"; vai até um carrinho de sorvete a poucos metros. ÁUDIO: Téo: "Fica."
+9-12s: volta com o sorvete: a mala está exatamente onde ficou; um cachorro solto para na frente dela e inclina a cabeça, confuso. ÁUDIO: um latido curto e confuso
+12-15s: ele retoma o puxador e sai rolando; o cachorro vai atrás dele; corta para CLOSE nítido da mala b055.24 em pé no calçadão, palmeiras desfocadas. ÁUDIO: Téo: "Boa garota."
+CARTELA DE EDIÇÃO (opcional, no fim, nunca gerada pela IA): "Sorriso M6 · rodas 360° de silicone gel" (fonte: ficha do site, 20/10/2026).
+ISCA DE COMENTÁRIO (só na legenda da postagem, nunca no vídeo; nunca pede compra nem cita preço): "seu cachorro passeia você ou você passeia ele?"
+REGRAS: um protagonista e uma mala por vídeo; a mesma mala, no mesmo modelo e na mesma cor, em todos os planos; ela só rola em piso liso, vai pela alça de cima em degrau, pedra irregular, cascalho, grama, areia ou terra, é conduzida pelo personagem e ninguém a maltrata; nunca se mexe nem abre sozinha. Recurso da mala: só o que está na ficha do site ou no anúncio, dito como fato (material, medida, peso, carga, roda, puxador, alça); nada de "não quebra", "inquebrável", "aguenta tombo", "à prova d'água", "mais resistente que" nem comparação com outra mala ou marca; a resistência aparece pela piada, nunca por impacto gerado. Sem quadro preto no início ou no fim. Sem texto, placa, letreiro ou número legível gerado pela IA (legenda de trend, contador e cartela entram só na edição). Sem espelho, vitrine, vidro ou água perto da mala. Sem celular com tela visível. Sem personagem, nome, logo, áudio ou música de terceiros (paródia de gênero e estrutura de trend podem; áudio da trend, não); música só de biblioteca comercial liberada; voz de ferramenta com licença comercial, sem clonar ninguém. Sem preço, sem "compre", sem selo de IA no vídeo (o rótulo de IA da plataforma fica ligado na postagem). Dramatização, nunca depoimento: ninguém opina sobre a mala. O nome da marca (Charlots) só na voz ou em cartela de edição, nunca gerado pela IA. Produção só por IA. Até 26/10 (2º turno no Brasil em 25/10): sem multidão (figurantes contados), nada de verde-amarelo, faixa, palanque, discurso, urna ou bandeira em cena, e nenhuma fala em formato de pronunciame
+
+
+================ [uranyx] #1 · 162470 visualizações somadas · saiu 26/10
+TÍTULO: Microdrama "O Lacre" — Ep. 1/6: Caixa Lacrada (Roberval × Uranyx F109)
+TIPO: historia · SKU: dg018
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: -
+TEXTO:
+**Microdrama em 6 episódios de 30 s, 9:16, fotorrealista (Wan 3.0).** Merchandising: o Uranyx F109 guarda a prova que inocenta o Roberval, e em cada episódio ele aguenta um tranco diferente (chuva, enxurrada, madrugada inteira, queda no asfalto, entulho).
+
+**Logline da série:** numa noite de chuva, o motoboy Roberval leva uma caixa lacrada de relógios para o Seu Aurélio, e ela chega vazia. O dono da base, Nando, acusa o Roberval e toma a moto dele. A única prova da inocência está no F109.
+
+**Ep. 1 — Caixa Lacrada (30 s):**
+- Base de entregas, noite, chuva. A Kelly entrega a caixa de lacre vermelho. Nando: "Relógio do Seu Aurélio. Atrasou, perdeu a moto."
+- Na porta, debaixo da chuva, o Roberval fotografa o lacre com o F109 (IP68), e o flash dispara. Ao fundo, sem ninguém perceber, o Nando põe uma caixa igual na van. Kelly: "Tu e essa mania de foto." / Roberval: "Foto do lacre, sempre."
+- Relojoaria: o Seu Aurélio corta o lacre e abre. Dentro só tem jornal. "Cadê meus relógios, rapaz?" / "Saiu lacrada, Seu Aurélio!" Nando no viva-voz: "Tá demitido. E a moto fica comigo."
+- Gancho: o farol da van vira a esquina. Fecha com "Continua..." na tela.
+
+Produto: só a traseira do F109 aparece (módulo redondo com relógio, FOSSIBOT legível).
+
+
+================ [uranyx] #2 · 117412 visualizações somadas · saiu 03/12
+TÍTULO: O pestinha da piscina — o filhote joga o F105 na água e a Marcela mergulha atrás
+TIPO: historia · SKU: dg019
+ELENCO: Marcela Guia de Turismo
+REFERÊNCIAS: -
+TEXTO:
+Meme do filhote na piscina refeito no Genjutsu Lite com a Marcela (maiô vinho) e o Uranyx F105.
+0–8 s: Marcela relaxa no colchão inflável na borda da piscina; o filhote de golden morde a válvula, o colchão murcha e ela cai na água. O F105 está no chão, de traseira para cima.
+8–15 s: ela se apoia na borda e o filhote pega o F105 com a boca e joga na piscina. Falas: "Ei, seu pestinha! Não, não, não! Meu celular!"
+15–26 s: debaixo d'água ela mergulha e pega o F105 no fundo; sobe, liga o aparelho ("Ufa, ligadinho!") e fecha com o CTA: "Uranyx F105, à prova d'água, IP sessenta e oito. Garante o seu no link!" Sem texto na tela.
+
+
+================ [uranyx] #3 · 54635 visualizações somadas · saiu 26/10
+TÍTULO: Microdrama "O Lacre" — Ep. 2/6: Enxurrada (Roberval × Uranyx F109)
+TIPO: historia · SKU: dg018
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: -
+TEXTO:
+**Microdrama "O Lacre", episódio 2 de 6 (30 s, 9:16, Wan 3.0).** Série com o Roberval, em que o Uranyx F109 guarda a prova que inocenta o motoboy.
+
+**Ep. 2 — Enxurrada:**
+- Mesma rua, chuva forte. A van para e o Nando desce de guarda-chuva: "A chave da moto, Roberval." O Roberval levanta o F109: "Eu tenho foto do lacre." O Nando arranca o celular da mão dele ("Que foto?") e joga na enxurrada da sarjeta.
+- O Roberval corre pela sarjeta, se joga de joelhos e pega o F109 a um palmo da boca de lobo.
+- O aparelho continua funcionando (IP68/IP69K): "Tá vivo." Ele dá zoom na foto do lacre e, no fundo, aparece o Nando colocando a caixa igual na van.
+- Close: "Duas caixas… Foi tu, Nando." Fecha com "Continua..." na tela.
+
+Produto: só a traseira do F109 aparece, e ele cai na água de costas. O zoom na foto foi feito na pós com um quadro real do ep. 1.
+
+
+================ [uranyx] #4 · 39721 visualizações somadas · saiu 28/10
+TÍTULO: Microdrama "O Lacre" — Ep. 5/6: Entulho (Roberval × Uranyx F109)
+TIPO: historia · SKU: dg018
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: -
+TEXTO:
+**Microdrama "O Lacre", episódio 5 de 6 (30 s, 9:16, Wan 3.0).** Série com o Roberval, em que o Uranyx F109 guarda a prova que inocenta o motoboy.
+
+**Ep. 5 — Entulho:**
+- Amanhecer na obra. O Roberval passou a noite cavando na caçamba, coberto de pó. A Kelly chega com café: "Tu passou a noite aqui?" / "O vídeo tá nele. Liga pra mim."
+- Ela liga. No meio do entulho, a tela traseira redonda do F109 acende e vibra através da poeira (IP68). Ele puxa o aparelho empoeirado.
+- Ele limpa a tela e o vídeo do galpão roda inteiro: o lacre cortado e o relógio saindo da caixa. Kelly: "Roberval… é o Nando."
+- Chega um áudio do Nando: "Oito horas na base. O Seu Aurélio vai estar lá… com a polícia." Roberval: "Ele quer me entregar… eu vou entregar ele." Fecha com "Continua..." na tela.
+
+Produto: só a traseira do F109 aparece. O vídeo na tela foi montado na pós com o trecho real do ep. 3.
+
+
+================ [uranyx] #5 · 37487 visualizações somadas · saiu 24/10
+TÍTULO: Ilha do Canteiro ep. 2 — a prova da betoneira com o Uranyx Marine 1
+TIPO: historia · SKU: dg093.ra
+ELENCO: -
+REFERÊNCIAS: -
+TEXTO:
+Episódio 2 do microdrama "Ilha do Canteiro" (continuação do ep. 1, reality dos objetos da obra). 9:16, cerca de 33 s, objetos animados em 3D fotorrealista com rostinho e voz; o Uranyx Marine 1 aparece como o aparelho real, sem rosto e sem fala.
+
+CENA 1: plano geral da betoneira laranja girando no canteiro ao entardecer, com os objetos no banco olhando. Narrador: "Ilha do Canteiro, episódio dois: a prova da betoneira!"
+CENA 2: close do capacete, apavorado e vaidoso: "Eu? Entrar aí? Com esse rostinho?"
+CENA 3: o radinho se oferece, dramático: "Pela audiência!" Ele pula na boca da betoneira, que gira com barulho de pedrinha. A betoneira despeja areia no carrinho de mão e o radinho sai junto, empoeirado, com olhos em espiral, só chiando. Narrador: "E o radinho... saiu do ar!"
+CENA 4: o Marine 1 desce reto para dentro da betoneira; o tambor gira; a betoneira inclina e o Marine 1 sai deslizando e fica de pé na areia do carrinho, empoeirado e com a tela acesa. Silêncio.
+CENA 5: capacete, com ciúme: "Tá... agora eu fiquei com ciúme." Fecho com o Marine 1 empoeirado de costas, logo legível, os objetos pasmos ao fundo. Narrador: "Uranyx Marine 1. Próximo episódio: a prova do martelo."
+
+Cuidados: o Marine 1 nunca gira nem ganha rosto; areia e brita secas; sem super no final, o CTA é falado pelo narrador.
+
+
+================ [uranyx] #6 · 30708 visualizações somadas · saiu 28/10
+TÍTULO: Microdrama "O Lacre" — Ep. 6/6: Entrega Final (Roberval × Uranyx F109)
+TIPO: historia · SKU: dg018
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: -
+TEXTO:
+**Microdrama "O Lacre", episódio 6 de 6, final (31 s, 9:16, Wan 3.0).** Série com o Roberval, em que o Uranyx F109 guarda a prova que inocenta o motoboy.
+
+**Ep. 6 — Entrega Final:**
+- 8 da manhã, na base. O Nando, ao lado do Seu Aurélio, vê o Roberval entrar com a Kelly: "Olha aí o ladrão."
+- O Roberval levanta o F109 na frente do Aurélio: "Antes, olha isso, Seu Aurélio." Na tela, o relógio saindo da caixa e o envelope passando para o Nando.
+- Aurélio: "Meus relógios, Nando." O Nando larga as chaves no balcão e empurra a da moto de volta para o Roberval, enquanto uma sirene toca ao longe.
+- O relojoeiro olha o relógio redondo da traseira do F109: "Esse relógio aguentou mais que os meus."
+- CTA: o Roberval sai de moto com o F109 no suporte e fala olhando para a lente: "Chuva, tombo, entulho… e guardou a verdade. Uranyx F109. Toca no link e garante o teu." CTA só na fala, sem texto na tela.
+
+
+================ [uranyx] #7 · 27012 visualizações somadas · saiu 27/10
+TÍTULO: Microdrama "O Lacre" — Ep. 3/6: A Noite Inteira (Roberval × Uranyx F109)
+TIPO: historia · SKU: dg018
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: -
+TEXTO:
+**Microdrama "O Lacre", episódio 3 de 6 (30 s, 9:16, Wan 3.0).** Série com o Roberval, em que o Uranyx F109 guarda a prova que inocenta o motoboy.
+
+**Ep. 3 — A Noite Inteira:**
+- Sem a moto, o Roberval vai de carona com o André do Uber. De madrugada, no carro de faróis apagados, ele filma a base com o F109: "Vai onde com a caixa, Nando?" A van sai e eles seguem.
+- Na avenida vazia, André: "Fica tranquilo, Roberval. Van eu não perco nem na Marginal."
+- 4 da manhã, debaixo do viaduto: o André dorme e o Roberval fala com o celular, que segue gravando (bateria de 10.600 mAh): "Quatro da manhã e tu ainda tá aqui comigo."
+- No galpão, o receptador corta o lacre, tira um relógio dourado de dentro da caixa e paga o Nando com um envelope. Escondido atrás do contêiner, o Roberval filma tudo, com a tela virada para ele.
+- Uma lanterna acerta o rosto dele: "Ô! Quem tá aí?" Fecha com "Continua..." na tela.
+
+Produto: só a traseira do F109 aparece, com as lentes viradas para a câmera.
+
+
+================ [uranyx] #8 · 23394 visualizações somadas · saiu 22/11
+TÍTULO: Vai Molhar (Rodrigo × Fabrício, F109)
+TIPO: historia · SKU: dg018
+ELENCO: Rodrigo Matos - Trabalhador Rural
+REFERÊNCIAS: -
+TEXTO:
+Microfilme de 30 s, 9:16. Contraste entre um homem bruto e um homem fresco; o bruto tem o Uranyx F109.
+
+Estrada de terra no interior, chuva de verão no fim de tarde. A caminhonete atolou.
+1. Rodrigo (trabalhador rural, enlameado até o joelho) enfia uma tábua embaixo da roda, não adianta, e grita: "Fabrício! Liga pro guincho!"
+2. Fabrício (camisa de linho branca, mocassim), de guarda-chuva em cima de uma pedra, com o celular lacrado num saquinho zip: "Na chuva? Vai molhar."
+3. O F109 do Rodrigo cai na poça de barro. Ele lava o celular com a água do galão e liga: "Tião? Atolei no Barreiro. Traz o trator."
+4. Fabrício olha o saquinho, pede baixinho "Me empresta? Vou avisar a Carol." e desce da pedra para o barro.
+5. Rodrigo entrega o F109 molhado; Fabrício pega só com a ponta dos dedos, longe da camisa. CTA do Rodrigo: "É o F109 da Uranyx. Aguenta barro, chuva e tombo. Compra o seu e larga esse saquinho."
+
+Função do produto: é o único celular que entra na vida real da cena (chuva, lama, queda) e faz a ligação que tira os dois do atoleiro.
+
+
+================ [uranyx] #9 · 22756 visualizações somadas · saiu 03/12
+TÍTULO: Quem tava filmando? — Salsicha com o A18 Pro Max S5 laranja
+TIPO: historia · SKU: dg088
+ELENCO: -
+REFERÊNCIAS: -
+TEXTO:
+# Salsicha + Uranyx A18 Pro Max S5 laranja — "Quem tava filmando?"
+
+Original: ref/original_gato_cafe.mp4 (14,18 s, 720x1280, 24 fps). Plano único, sem cortes, sem fala, só uma música em espanhol. Câmera baixa, na altura da bancada. Gato branco de olhos de cores diferentes, em pé, faz café: derruba o pó na bancada, o dobermann serve a chaleira e o leite vira na bancada. Em 11,75–12,0 s o gato encara a lente.
+
+Piada: o vídeo todo foi filmado por alguém na altura da bancada. O gato encara a lente, e o corte mostra quem estava gravando: um salsicha com o A18 laranja.
+
+| Tempo | Original | Recriação (pós-hook) | Fala |
+|---|---|---|---|
+| 0–12,2 s | Café, pó derramado, chaleira, leite na bancada; o gato encara a lente | **Fica intacto** (vídeo e som originais; fade de 0,2 s na música) | — |
+| 12,2–13,2 s | (o gato vira para o dobermann) | Contraplano na altura da bancada, na mesma cozinha (armários de madeira, granito bege). Poça de leite e pó de café em primeiro plano. Na ponta da bancada, um salsicha caramelo de pelo curto, sentado, segura o A18 em pé com as patas da frente. A **traseira laranja está para a câmera**: 3 lentes no alto, URANYX embaixo. Só os olhos e as orelhas aparecem por cima do aparelho. Ele congela, pego no flagra. | — |
+| 13,2–17,2 s | — | Ele baixa o celular só um pouco (sem girar) e o focinho aparece. Fala cochichando para a lente. O celular fica parado e de traseira até o fim. | "Tô gravando tudo no Uranyx A18 Pro Max. Toca no carrinho!" |
+
+Duração: ~17,2 s (hook de 12,2 s + 5 s). Palavras faladas: 12, cerca de 4,8 s. CTA só na fala, sem texto na tela.
+
+Benefício: a câmera, mostrada pelo próprio hook ("gravando tudo"). Sem número de megapixel, porque a ficha do S5 Edition não está na pasta.
+
+## Produção (após aprovação)
+- Asset novo: salsicha caramelo de pelo curto, sem coleira, no GPT Image 2.5 em 1k.
+- Pós-hook: Wan 3.0, 5 s, 720p, 9:16. Sem video_reference. Refs: salsicha, traseira do A18 recortada da folha e um quadro real da cozinha a ~12 s, só para o ambiente.
+- Voz: não há MP3 de cachorro, então o Wan cria a voz (cochicho).
+- Celular nunca gira. A traseira fica para a câmera o tempo todo, com URANYX legível. Nada de over-the-shoulder do gato, porque duplica o personagem.
+- Montagem: original 0–12,2 s, corte seco para o clipe do salsicha. Áudio: a música com fade de 0,2 s, depois o ambiente e a voz do clipe. Loudnorm −16 LUFS.
+- Portal: SKU dg088 (A18 Pro Max S5 Edition laranja).
+
+
+================ [uranyx] #10 · 16985 visualizações somadas · saiu 27/10
+TÍTULO: Microdrama "O Lacre" — Ep. 4/6: A Lombada (Roberval × Uranyx F109)
+TIPO: historia · SKU: dg018
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: -
+TEXTO:
+**Microdrama "O Lacre", episódio 4 de 6 (30 s, 9:16, Wan 3.0).** Série com o Roberval, em que o Uranyx F109 guarda a prova que inocenta o motoboy.
+
+**Ep. 4 — A Lombada:**
+- Com o capanga e a lanterna atrás dele, o Roberval corre até o carro: "André, liga o carro!" O André acorda num susto e eles arrancam.
+- A van persegue o carro de farol alto. Debruçado na janela, o Roberval filma a van com o F109. Na lombada o carro quica, o celular escapa da mão, gira no ar, bate no asfalto e desliza. Para inteiro, de costas para cima, com o relógio aceso (MIL-STD-810H, exagero de ficção).
+- "Para, André! Meu celular!" A van para ao lado do aparelho. O capanga pega o celular, vê que ainda está gravando e sorri.
+- Ele arremessa o F109 por cima do tapume de uma obra, para dentro da caçamba de entulho. O Roberval chega correndo ao tapume: "Não…" Fecha com "Continua..." na tela.
+
+
+================ [uranyx] #11 · 14980 visualizações somadas · saiu 19/11
+TÍTULO: Roberval × F109 — Tô te ligando
+TIPO: produto · SKU: dg018
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: -
+TEXTO:
+Esquete de mal-entendido (adaptação do formato "entregador que parece namorado ciumento"), ~44 s, vertical 9:16.
+
+Roberval do Grau, sem bag e de mãos vazias, chega de moto e bate na porta de uma casa de bairro. Quando a Camila abre, ele cobra como namorado ciumento: "Aonde cê tava? Tô te ligando desde cedo e cê não atende!" O namorado dela, Diego, aparece: "Amor, quem é esse cara?" — "Não faço ideia." — "Como assim não faz ideia?" Roberval: "E esse aí, quem é?" Camila: "Meu namorado. E você, quem é?"
+
+Virada: Roberval abre o sorriso e tira do bolso uma caixa: "Sou o motoboy. Entrega pra Camila." Camila mostra o celular antigo com a tela estilhaçada: "Ah... meu celular caiu. Por isso não atendia." Roberval entrega a caixa: "Então trocou certo." e mostra o F109 dele, de traseira: "É igual o meu: F109 da Uranyx. Já caiu da garupa, tomou chuva e tá aqui. Pede o seu no link."
+
+Produto: Uranyx F109 5G preto (dg018). CTA só falado, sem texto na tela.
+
+
+================ [uranyx] #12 · 9918 visualizações somadas · saiu 29/10
+TÍTULO: A Graúna — Ep. 1/6: Largada
+TIPO: historia · SKU: dg087
+ELENCO: Isaque - Mecanico
+REFERÊNCIAS: -
+TEXTO:
+Microdrama em 6 episódios de 30 s (9:16), série de carros preparados. Isaque, mecânico preparador, e a Graúna, o hatch preto anos 80 que o pai dele montou.
+
+Ep. 1 — Racha de madrugada na zona industrial. Antes da largada, Isaque prende o Uranyx Hyper 7S com fita no santantônio para gravar a corrida: "Grava tudo. Na curva do galpão, ele vai tentar te fechar." Dani pilota. A Graúna lidera, mas o Ferrugem, capanga do Marreta, despeja óleo escondido no escuro de um portão. A Graúna escorrega, roda e para; o celular se solta e cai no banco. O branco do Marreta passa devagar pela mancha e vence. Pela regra da rua, o Marreta fica com a chave: "Regra é regra, mecânico. Perdeu, a chave é minha." O Ferrugem leva a Graúna. Isaque olha o mapa no celular da Dani: "Meu celular ficou dentro dela… e tá ligado." Continua...
+
+Hyper 7S: robustez (pancada na cabine), GPS ligado. Sem logos de montadora nem referências de franquia.
+
+
+================ [uranyx] #13 · 9436 visualizações somadas · saiu 09/12
+TÍTULO: A Última Carga – Ep. 2: Pedágio
+TIPO: historia · SKU: dg090, dg091, dg092
+ELENCO: Seu Antonio Boleia
+REFERÊNCIAS: -
+TEXTO:
+Microdrama "Antônio Boleia: A Última Carga" (6 eps × 30 s, 9:16), homenagem ao gênero pós-apocalipse no interior do Brasil. Produto: Uranyx WP60 Cinza.
+
+Ep. 2 – Pedágio. Na barricada, o Cobra exige: "O caminhão fica. Tu volta a pé." O Antônio responde: "Essa carga é água pra um morro inteiro, rapaz." O Cobra ri: "Então reza." O Antônio põe o WP60 no painel ("Segura firme aí, parceiro"), afunda o chinelo no acelerador e fura a barricada: carros girando e uma bola de fogo. No tranco, o WP60 voa pela janela e para inteiro no asfalto. Caído, o Cobra vê o celular genérico dele tocando alto e foge; o toque chama os Tomados lá da cidade-fantasma. No retrovisor, o Antônio: "Ih… o parceiro ficou." Continua...
+
+Merchandising: queda com o caminhão andando, perto do fogo.
+
+
+================ [uranyx] #14 · 8026 visualizações somadas · saiu 05/11
+TÍTULO: Ela Não Pode Saber · Ep. 1: Sábado, Oito Horas
+TIPO: historia · SKU: dg096
+ELENCO: Marcia - Dona de Casa
+REFERÊNCIAS: -
+TEXTO:
+Microdrama "Ela Não Pode Saber" (6 eps × 30 s, 9:16), Márcia × Uranyx Flat 3C Laranja. Episódio 1 de 6.
+
+Quinta, 9h. No quintal, a Márcia estende lençóis no varal e, pela fresta entre eles, ouve o marido Jorge cochichar ao telefone no portão: "Cris, ela não pode saber de nada." Ela pega o Flat 3C e grava o Jorge escondida entre os lençóis: "Sábado, oito horas. Entra pelos fundos... ela vai cair pra trás." O Jorge entra em casa coçando a nuca. Atrás do lençol, ela revê o vídeo e solta, entre dentes: "Cris?" — Continua...
+
+Flat 3C: a câmera que grava a frase (traseira laranja para a câmera, URANYX legível). Fecha com "Continua..." na tela.

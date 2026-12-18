@@ -179,13 +179,30 @@ _IA_CREDITOS_TETO = Decimal("100000000")
 _CONTROLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
+# A entrada com DIGITAL (Marco, 18/12/2026): `sha256=<hex>:equipe`. A senha nasce no computador de
+# quem chama (o gerente de marketing do OpenBot: apps/gerente-marketing/ferramentas/criar_senha.py)
+# e o `.env` do servidor só guarda o sha256 dela. Quem lê o `.env` não entra: o cabeçalho leva a
+# SENHA, e a digital enviada no lugar dela não abre nada.
+PREFIXO_DIGITAL = "sha256="
+_DIGITAL = re.compile(r"[0-9a-f]{64}")
+
+
 def _mapa_tokens() -> dict[str, str]:
-    """`"tok:equipe,tok:equipe"` → {token: equipe}. Linha torta é ignorada."""
+    """`"tok:equipe,sha256=<hex>:equipe"` → {token ou digital: equipe}. Linha torta é ignorada.
+
+    A chave da entrada com digital fica `sha256=<hex minúsculo>`. O que começa com `sha256=` e
+    não tem os 64 dígitos é linha torta: não vira senha em claro.
+    """
     bruto = get_settings().portal_tokens or ""
     mapa: dict[str, str] = {}
     for parte in bruto.split(","):
         token, _, equipe = parte.partition(":")
         token, equipe = token.strip(), equipe.strip()
+        if token[: len(PREFIXO_DIGITAL)].lower() == PREFIXO_DIGITAL:
+            hexa = token[len(PREFIXO_DIGITAL) :].lower()
+            if not _DIGITAL.fullmatch(hexa):
+                continue
+            token = PREFIXO_DIGITAL + hexa
         if token and equipe:
             mapa[token] = equipe
     return mapa
@@ -221,8 +238,12 @@ async def equipe_do_token(
     # disso — um token com acento derrubava a porta em 500 em vez de 401, e
     # 500 numa rota de autenticação é informação de graça pra quem sonda.
     enviado = x_portal_token.encode("utf-8", "surrogatepass")
+    # A entrada com digital compara o sha256 do que chegou; a de sempre, o próprio texto. Mandar a
+    # digital no cabeçalho não casa com nenhuma das duas.
+    digital = (PREFIXO_DIGITAL + sha256(enviado).hexdigest()).encode()
     for token, equipe in mapa.items():
-        if secrets.compare_digest(enviado, token.encode("utf-8", "surrogatepass")):
+        chegou = digital if token.startswith(PREFIXO_DIGITAL) else enviado
+        if secrets.compare_digest(chegou, token.encode("utf-8", "surrogatepass")):
             return equipe
     raise HTTPException(
         status.HTTP_401_UNAUTHORIZED, detail={"code": "portal_nao_autorizado"}

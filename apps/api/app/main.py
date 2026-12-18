@@ -607,6 +607,7 @@ if settings.enable_marketing:
     from app.routers import marketing_lives as marketing_lives_router
     from app.routers import marketing_metricas as marketing_metricas_router
     from app.routers import marketing_personagens as marketing_personagens_router
+    from app.routers import marketing_plantao as marketing_plantao_router
     from app.routers import marketing_postagens as marketing_postagens_router
     from app.routers import marketing_roteiros as marketing_roteiros_router
     from app.routers import marketing_youtube_produtos as marketing_youtube_produtos_router
@@ -616,6 +617,9 @@ if settings.enable_marketing:
     # Porta estreita pro site das agências. Fecha sozinha se PORTAL_TOKENS
     # estiver vazio — não depende de ninguém lembrar de configurar.
     app.include_router(portal_criativos_router.router)
+    # Plantão de aprovação (18/12/2026): o gerente de marketing do OpenBot, com a senha da porta
+    # dos gerentes e a área Marketing. Só aprova quem está em MARKETING_PLANTAO_GERENTES.
+    app.include_router(marketing_plantao_router.router)
     # O link assinado do vídeo vai no PATH; fora do access log.
     marketing_creatives_router.mascarar_link_no_access_log()
     app.include_router(marketing_postagens_router.router)

@@ -1,0 +1,546 @@
+SET
+SET
+Output format is unaligned.
+
+
+================ [charlots · historia] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • A samambaia não esperou o regador
+SKU: b004.20
+ELENCO: Nilo — robô Charlots original + Neide Vó Viajante
+REFERÊNCIAS: https://commons.wikimedia.org/wiki/File:Largo_das_Forras_%2C_principal_pra%C3%A7a_de_Tiradentes_-_MG.jpg ; PESSOA-Neide.jpg ; MALA-b004.20.jpg ; PESSOA-Nilo-original.png ; ADERECO-Vaso-raizes-15.png ; TR-cenario-amplo.jpg
+TEXTO:
+Ficção vertical 9:16, 27 segundos. Fantasia de feira de mudas numa mesa portátil do Largo das Forras. O vaso de terracota com samambaia possui duas raízes cênicas que se movem como pés. Nenhum rosto é acrescentado à planta. O regador azul-claro é um adereço comum. Só a planta apresenta movimento fantástico.
+
+@Image1 (PESSOA-Neide.jpg) fixa a identidade de Neide. Usar poncho de tricô turquesa com franja, blusa branca, saia midi azul-marinho e sapatilha preta,  cabelo prateado curto e batom coral. @Audio1 (VOZ-Neide.mp3) pertence exclusivamente a Neide.
+@Image2 (PESSOA-Nilo-original.png) fixa a identidade de Nilo. Usar cabeça turquesa,olhos circulares âmbar,grade de boca fixa,torso creme,juntas cobre,duas pinças de DOIS dedos,pés largos sem rodas, corpo e proporções da referência,sem roupas/telas/logos. @Audio2 (VOZ-Nilo-original.mp3) pertence exclusivamente a Nilo.
+@Image3 (MALA-b004.20.jpg) fixa a mala Charlots. Copiar o exterior, a cor e as proporções desta unidade.
+@Image4 (TR-cenario-amplo.jpg) fixa o espaço de Área de pedestres do Largo das Forras, em Tiradentes, MG. Preservar o ponto de vista, o piso e os elementos geográficos. Somente o elenco indicado em cena.
+Nilo é o robô cênico da foto. A grade da boca permanece imóvel. Cabeça e pinças de dois dedos marcam a fala.
+@Image5 (ADERECO-Vaso-raizes-15.png) fixa o vaso de samambaia com duas pontas de raízes cênicas e o pequeno regador azul-claro. Copiar a planta, o vaso e as raízes. Usar a mesa apenas como apoio portátil na praça da foto de locação.
+
+0–6s. Neide põe o regador na mesa e vai buscar o pano junto à mala azul-escura. A ponta de uma raiz sai de baixo do vaso e toca a madeira. Nilo percebe. Outra raiz se apoia, e o vaso dá um passinho em direção ao regador.
+6–13s. Nilo afasta o regador da borda com uma pinça. O vaso o segue. Ele muda o regador para a outra ponta da mesa, e a samambaia dá dois passos mais rápidos. Neide volta e encontra Nilo segurando o regador no alto, sem entender por que as folhas continuam avançando.
+13–20s. Neide pega o regador e derrama um fio de água diretamente na terra. As duas raízes param de andar e se recolhem um pouco sob a borda. Nilo relaxa os braços. Neide tira o regador do alcance das folhas e vai guardá-lo.
+20–27s. O vaso torna a segui-la pela mesa. Neide precisa voltar e rega mais um pouquinho. Nilo estende as duas pinças para carregar o vaso. Neide lhe entrega o regador. Nilo fica imóvel fazendo um fio mínimo de água, enquanto Neide recolhe o pano e a mala para sair. Ele olha para a planta, depois para a rua. O vaso dá uma batidinha impaciente com uma raiz. Corte nessa cobrança. Sem falas.
+
+Som local em primeiro plano. Nas cenas faladas, português brasileiro, um falante por vez e sincronia de voz e gesto. Usar de cada amostra vocal apenas a referência de voz. Tela limpa, sem legenda, título, cartela, logotipo adicional ou chamada para ação. Cortar no gesto final.
+
+
+================ [charlots · historia] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • O pintor teve que remar de volta
+SKU: b006.20
+ELENCO: Téo Leva-Tudo + Josi Viajante
+REFERÊNCIAS: PESSOA-Josi.jpg ; PESSOA-Teo.jpg ; ADERECO-Quadro-barco-15.png ; MALA-b006.20.jpg ; PY-cenario.jpg ; https://commons.wikimedia.org/wiki/File:Igreja_de_Santa_Rita,_no_centro_hist%C3%B3rico_de_Paraty.jpg
+TEXTO:
+Ficção vertical 9:16, 28 segundos. Fantasia de pintor de viagem no Largo de Santa Rita. A igreja da foto permanece ao fundo. O quadro é uma paisagem inventada de lago, com um barco azul e um remo branco. O lago fantástico existe só dentro da tela. O corpo de Téo conserva o mesmo rosto e roupa quando muda de escala.
+
+@Image1 (PESSOA-Teo.jpg) fixa a identidade de Téo. Usar bucket verde-oliva, camiseta terracota, bermuda cáqui, meias brancas altas, tênis bege e travesseiro de pescoço cinza. @Audio1 (VOZ-Teo.mp3) pertence exclusivamente a Téo.
+@Image2 (PESSOA-Josi.jpg) fixa a identidade de Josi. Usar corta-vento mostarda, camiseta branca, jeans azul, tênis branco, bolsa transversal caramelo,  cabelo cacheado no rabo alto com xuxinha mostarda. @Audio2 (VOZ-Josi.mp3) pertence exclusivamente a Josi.
+@Image3 (MALA-b006.20.jpg) fixa a mala Charlots. Copiar o exterior, a cor e as proporções desta unidade.
+@Image4 (PY-cenario.jpg) fixa o espaço de Largo de Santa Rita, diante da igreja, em Paraty, RJ. Preservar o ponto de vista, o piso e os elementos geográficos. Somente o elenco indicado em cena.
+@Image5 (ADERECO-Quadro-barco-15.png) fixa o quadro original em cavalete, com barco azul, remo branco e lago pintado. Copiar apenas o adereço e sua pintura. O fundo neutro da foto não entra na locação real.
+
+0–6s. Josi segura um copo de água limpa para os pincéis. Téo termina um retoque no barco azul do quadro. Uma gota do copo cai sobre a água pintada e produz uma onda de verdade dentro da tela. O pincel escorrega da mão de Téo, atravessa a superfície e cai no barco, agora balançando.
+6–14s. Téo vê o pincel atravessado dentro do pequeno barco e tenta buscá-lo com a ponta dos dedos. Ao tocar a água da pintura, ele encolhe e cai sentado dentro da embarcação, do tamanho adequado à paisagem. Josi dá um passo para trás. A mala verde-clara continua em pé ao lado do cavalete.
+14–22s. Corte para dentro da pintura, com a mesma roupa de Téo e pincel grande diante do colo. Ele recolhe o pincel, apanha o remo branco e faz duas remadas em direção à borda de madeira do cavalete. A paleta e a mão gigantes de Josi aparecem fora da tela. Ela aproxima a paleta como um cais inclinado.
+22–28s. Téo encosta o barco à paleta, põe um pé fora da água pintada e volta ao tamanho humano quando pisa no chão do largo. Entrega o pincel molhado a Josi. Ela lhe oferece o copo. Ele recua e seca primeiro as duas mãos no pano do cavalete. Corte no barco da pintura dando um último balanço. Sem fala, água suave e pincel na madeira.
+
+Som local em primeiro plano. Nas cenas faladas, português brasileiro, um falante por vez e sincronia de voz e gesto. Usar de cada amostra vocal apenas a referência de voz. Tela limpa, sem legenda, título, cartela, logotipo adicional ou chamada para ação. Cortar no gesto final.
+
+
+================ [charlots · historia] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • O restaurante invisível deixou louça
+SKU: b003.20
+ELENCO: Téo Leva-Tudo + Neide Vó Viajante
+REFERÊNCIAS: PESSOA-Neide.jpg ; PESSOA-Teo.jpg ; MALA-b003.20.jpg ; APA-14.jpg ; https://commons.wikimedia.org/wiki/File:Passarela_da_F%C3%A9_-_Aparecida_2014.jpg
+TEXTO:
+Ficção vertical 9:16, 24 segundos. Apresentação de mímica com uma mesinha portátil junto à lateral larga da passarela, longe do fluxo de pedestres. O restaurante existe só na atuação, mas pratos e talheres são reais. Mala prata fechada ao lado da toalha dobrada, no piso.
+
+@Image1 (PESSOA-Neide.jpg) fixa a identidade de Neide. Usar poncho de tricô turquesa com franja, blusa branca, saia midi azul-marinho e sapatilha preta,  cabelo prateado curto e batom coral. @Audio1 (VOZ-Neide.mp3) pertence exclusivamente a Neide.
+@Image2 (PESSOA-Teo.jpg) fixa a identidade de Téo. Usar bucket verde-oliva, camiseta terracota, bermuda cáqui, meias brancas altas, tênis bege e travesseiro de pescoço cinza. @Audio2 (VOZ-Teo.mp3) pertence exclusivamente a Téo.
+@Image3 (MALA-b003.20.jpg) fixa a mala Charlots. Copiar o exterior, a cor e as proporções desta unidade.
+@Image4 (APA-14.jpg) fixa o espaço de Trecho de pedestres da Passarela da Fé, em Aparecida, SP. Preservar o ponto de vista, o piso e os elementos geográficos. Somente o elenco indicado em cena.
+
+0–6s. Neide serve a Téo um prato vazio com a solenidade de um restaurante caro. Ele cheira o ar, faz o gesto de espetar uma porção invisível e começa a mastigar com exagero. Ela acompanha a colher imaginária dos olhos e estende a palma para cobrar.
+6–12s. Téo tira do bolso uma carteira vazia, pinça uma moeda inexistente e a deposita na mão de Neide com reverência. A vendedora pesa o nada na palma. Olha para o prato real e para a boca muito ocupada dele. Pausa sem diálogo.
+12–18s. Neide recolhe o prato e o empilha com os outros dois que estavam na mesa, realmente sujos de molho. Põe ao lado uma pequena bacia com água, esponja e pano. Téo ainda pinça o ar, oferecendo mais uma moeda invisível.
+18–24s. Neide coloca a esponja de verdade na mão que ele ofereceu e passa o avental pela cabeça dele. Téo mergulha a esponja, que encharca e pesa na palma. A mão baixa com a realidade do serviço. Neide deixa mais uma colher suja ao lado da bacia. Corte na gota real que cai da esponja. Som de louça e água. Sem fala.
+
+Som local em primeiro plano. Nas cenas faladas, português brasileiro, um falante por vez e sincronia de voz e gesto. Usar de cada amostra vocal apenas a referência de voz. Tela limpa, sem legenda, título, cartela, logotipo adicional ou chamada para ação. Cortar no gesto final.
+
+
+================ [charlots · historia] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • O dado pediu uma mesa maior
+SKU: b019.20
+ELENCO: Téo Leva-Tudo + Nilo — robô Charlots original
+REFERÊNCIAS: PESSOA-Teo.jpg ; PESSOA-Nilo-original.png ; MALA-b019.20.jpg ; CU-cenario.jpg ; https://commons.wikimedia.org/wiki/File:Palacio_da_Instrucao_(Cuiaba).jpg
+TEXTO:
+Ficção vertical 9:16, 27 segundos. Um jogo de percurso sem palavras, sobre mesa portátil no passeio diante do Palácio da Instrução. Dado de espuma branco com pontos pretos, tabuleiro de casas coloridas sem letras e dois peões simples. O mesmo dado cresce a cada lançamento. Apenas este adereço muda de escala.
+
+@Image1 (PESSOA-Teo.jpg) fixa a identidade de Téo. Usar bucket verde-oliva, camiseta terracota, bermuda cáqui, meias brancas altas, tênis bege e travesseiro de pescoço cinza. @Audio1 (VOZ-Teo.mp3) pertence exclusivamente a Téo.
+@Image2 (PESSOA-Nilo-original.png) fixa a identidade de Nilo. Usar cabeça turquesa,olhos circulares âmbar,grade de boca fixa,torso creme,juntas cobre,duas pinças de DOIS dedos,pés largos sem rodas, corpo e proporções da referência,sem roupas/telas/logos. @Audio2 (VOZ-Nilo-original.mp3) pertence exclusivamente a Nilo.
+@Image3 (MALA-b019.20.jpg) fixa a mala Charlots. Copiar o exterior, a cor e as proporções desta unidade.
+@Image4 (CU-cenario.jpg) fixa o espaço de Passeio diante do Palácio da Instrução, em Cuiabá, MT. Preservar o ponto de vista, o piso e os elementos geográficos. Somente o elenco indicado em cena.
+Nilo é o robô cênico da foto. A grade da boca permanece imóvel. Cabeça e pinças de dois dedos marcam a fala.
+
+0–6s. Téo lança o dado pequeno. Cai um ponto. Ele olha para Nilo, que já avançava com o peão, e tenta esconder o resultado com a palma. Nilo afasta a mão com sua pinça de dois dedos. Téo recolhe o dado e insiste em outro lançamento.
+6–13s. No ar, o dado aumenta até o tamanho de uma bola. Cai com um baque de espuma, faz os peões pularem e mostra dois pontos. Téo prepara uma terceira tentativa com os dois braços. Nilo segura os peões para impedir que caiam. A mala tiffany aparece em pé atrás dele.
+13–20s. O novo lançamento produz um cubo de espuma quase da altura da mesa. O cubo pousa no chão com três pontos na face superior. A mesa de jogo fica espremida contra o corpo de Téo. Nilo a ergue e os dois precisam sair de trás dela.
+20–27s. Nilo põe o tabuleiro na face de cima do cubo gigante e entrega a Téo seu peão. O viajante tenta apanhar o dado outra vez, mas seus braços nem dão a volta nele. Nilo bate dois dedos na face de três pontos. Téo aceita mover exatamente três casas e recolhe a mão. Corte no peão alcançando a terceira casa. Sem falas, baques fofos e madeira.
+
+Som local em primeiro plano. Nas cenas faladas, português brasileiro, um falante por vez e sincronia de voz e gesto. Usar de cada amostra vocal apenas a referência de voz. Tela limpa, sem legenda, título, cartela, logotipo adicional ou chamada para ação. Cortar no gesto final.
+
+
+================ [charlots · historia] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • Um casaco com inverno no forro
+SKU: b017.20
+ELENCO: Josi Viajante + Neide Vó Viajante
+REFERÊNCIAS: PESSOA-Josi.jpg ; PESSOA-Neide.jpg ; MALA-b017.20.png ; VT-cenario.jpg ; https://commons.wikimedia.org/wiki/File:Palácio_Anchieta_Vitória_Espírito_Santo_2019-2893.jpg
+TEXTO:
+Ficção vertical 9:16, 27 segundos. Fantasia de viagem diante da porta verde do Palácio Anchieta. Um segundo casaco grande de lã cinza está sobre o braço de Josi, além de seu figurino da ficha. O pequeno inverno existe dentro do forro deste adereço. O ambiente real permanece ensolarado.
+
+@Image1 (PESSOA-Josi.jpg) fixa a identidade de Josi. Usar corta-vento mostarda, camiseta branca, jeans azul, tênis branco, bolsa transversal caramelo,  cabelo cacheado no rabo alto com xuxinha mostarda. @Audio1 (VOZ-Josi.mp3) pertence exclusivamente a Josi.
+@Image2 (PESSOA-Neide.jpg) fixa a identidade de Neide. Usar poncho de tricô turquesa com franja, blusa branca, saia midi azul-marinho e sapatilha preta,  cabelo prateado curto e batom coral. @Audio2 (VOZ-Neide.mp3) pertence exclusivamente a Neide.
+@Image3 (MALA-b017.20.png) fixa a mala Charlots. Copiar o exterior, a cor e as proporções desta unidade.
+@Image4 (VT-cenario.jpg) fixa o espaço de Passeio diante da porta verde do Palácio Anchieta, em Vitória, ES. Preservar o ponto de vista, o piso e os elementos geográficos. Somente o elenco indicado em cena.
+
+0–6s. Josi, mala rosa ao lado, sacode um casaco de lã para dobrar. Do forro aberto sai uma rajada de flocos brancos que cola no rosto dela. Ela fecha imediatamente a peça e a nevasca para. Neide tira um floco do cabelo de Josi e olha para o céu azul.
+6–14s. Neide abre apenas um canto do forro. A mesma rajada empurra sua franja e bate na parede, limitada àquela abertura. Josi tenta fechar os botões, mas o tecido estufado deixa sempre uma fresta soprando na direção do seu nariz. As duas trocam de lado e a fresta as acompanha com o casaco.
+14–21s. Neide ergue a peça pelas costuras dos ombros, vira o forro para dentro e faz duas dobras grandes. A nevasca se reduz a uma nuvem do tamanho de um punho que escapa pelo último vão. Josi aprisiona essa nuvem no par de mangas dobradas.
+21–27s. Neide lhe entrega um pregador simples. Josi prende a última dobra. O casaco finalmente fica pequeno no braço. Quando ela tenta pô-lo sob o outro braço, um único floco sobe pelo colarinho de Josi. Ela para e estende o casaco longe do corpo, como quem leva uma sopa quente. Neide já caminha à frente, com os ombros sacudindo de uma risada contida e sem som de fala. Corte no floco preso ao nariz.
+
+Som local em primeiro plano. Nas cenas faladas, português brasileiro, um falante por vez e sincronia de voz e gesto. Usar de cada amostra vocal apenas a referência de voz. Tela limpa, sem legenda, título, cartela, logotipo adicional ou chamada para ação. Cortar no gesto final.
+
+
+================ [charlots · historia] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • A gaita devolveu as moedas
+SKU: b024.20
+ELENCO: Raphinha — ficção IA + Ayrton Senna — ficção IA
+REFERÊNCIAS: PESSOA-Ayrton-Senna.jpg ; PESSOA-Raphinha.jpg ; MALA-b024.20.jpg ; PA-cenario.jpg ; https://www.estado.rs.gov.br/upload/recortes/202509/23193031_2215091_GDO.jpg
+TEXTO:
+Ficção vertical 9:16, 25 segundos. Fantasia de músico de rua na Travessa dos Cataventos. Gaita pequena sem marca, chapéu de coleta no piso e mala mostarda em pé junto ao músico. A mágica atua somente nas moedas diante da gaita, que nunca entram na boca.
+
+@Image1 (PESSOA-Ayrton-Senna.jpg) fixa a identidade de Ayrton Senna. Usar polo branca lisa, calça azul-marinho e tênis branco,  idade e cabelo do retrato histórico. @Audio1 (VOZ-senna.mp3) pertence exclusivamente a Ayrton Senna.
+@Image2 (PESSOA-Raphinha.jpg) fixa a identidade de Raphinha. Usar camiseta verde-escura lisa, calça bege e tênis escuro. @Audio2 (VOZ-raphinha.mp3) pertence exclusivamente a Raphinha.
+@Image3 (MALA-b024.20.jpg) fixa a mala Charlots. Copiar o exterior, a cor e as proporções desta unidade.
+@Image4 (PA-cenario.jpg) fixa o espaço de Travessa dos Cataventos, Casa de Cultura Mario Quintana, em Porto Alegre, RS. Preservar o ponto de vista, o piso e os elementos geográficos. Somente o elenco indicado em cena.
+
+0–6s. Senna sopra três notas na gaita. A cada nota, uma moeda aparece à frente do instrumento e cai no chapéu. Raphinha, que ia apenas passar, para no meio do passo. Senna olha o próprio chapéu com a mesma surpresa.
+6–13s. Raphinha aproxima o chapéu do instrumento para colher melhor o refrão. Senna faz outra sequência. As moedas formam uma pequena pilha. Raphinha troca o chapéu por um prato de metal que estava apoiado atrás do chapéu, ouvindo o tilintar aumentar.
+13–19s. Senna precisa puxar o ar e muda da expiração para a inspiração da gaita. Todas as moedas do prato se erguem em fila e somem na frente do instrumento. Raphinha corre com o prato tentando apanhar uma delas. A última moeda gira na borda, hesita e voa também.
+19–25s. Antes da próxima inspiração, Raphinha vira o prato sobre a gaita como uma tampa. O refrão fica abafado embaixo do metal. Senna continua tocando, olhos fixos no colega. Agora a pilha de moedas cresce entre o instrumento e o prato e levanta lentamente a mão gananciosa. Cortar no primeiro dedo que perde o contato com a borda. Sem fala. Cada direção do sopro tem som próprio.
+
+Som local em primeiro plano. Nas cenas faladas, português brasileiro, um falante por vez e sincronia de voz e gesto. Usar de cada amostra vocal apenas a referência de voz. Tela limpa, sem legenda, título, cartela, logotipo adicional ou chamada para ação. Cortar no gesto final.
+
+
+================ [charlots · historia] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • A barra queria subir sozinha
+SKU: b045.20
+ELENCO: Renato Cariani — ficção IA + Ronaldo Fenomeno — ficção IA
+REFERÊNCIAS: PESSOA-Renato-Cariani.webp ; PESSOA-Ronaldo-Fenomeno.jpg ; MALA-b045.20.jpg ; VCON-15.jpg ; https://www.pmvc.ba.gov.br/no-coracao-da-cidade-praca-tancredo-neves-se-destaca-pelo-contraste-entre-a-natureza-e-o-cenario-urbano/
+TEXTO:
+Ficção vertical 9:16, 26 segundos. Número circense na praça. A barra de levantamento é um adereço, haste leve e duas bolas enormes metalizadas cheias de gás. É claramente um brinquedo de espetáculo. Os corpos apenas interpretam a suspensão, a poucos centímetros do chão. Mala preta fora da área do número, junto ao material cênico.
+
+@Image1 (PESSOA-Renato-Cariani.webp) fixa a identidade de Renato Cariani. Usar camiseta cinza lisa ajustada, calça esportiva preta e tênis branco. @Audio1 (VOZ-cariani.mp3) pertence exclusivamente a Renato Cariani.
+@Image2 (PESSOA-Ronaldo-Fenomeno.jpg) fixa a identidade de Ronaldo Fenômeno. Usar camisa azul-clara de linho, calça bege e tênis branco. @Audio2 (VOZ-ronaldo.mp3) pertence exclusivamente a Ronaldo Fenômeno.
+@Image3 (MALA-b045.20.jpg) fixa a mala Charlots. Copiar o exterior, a cor e as proporções desta unidade.
+@Image4 (VCON-15.jpg) fixa o espaço de Caminho junto ao espelho de água da Praça Tancredo Neves, em Vitória da Conquista, BA. Preservar o ponto de vista, o piso e os elementos geográficos. Somente o elenco indicado em cena.
+
+0–6s. Close de Renato preparando as mãos para levantar a grande barra. Ronaldo fica atrás, atento para ajudar. Abre o plano quando Renato segura a haste. As bolas prateadas sobem antes de qualquer esforço. Renato se agarra com surpresa e seus calcanhares saem um palmo do chão.
+6–13s. Ronaldo, sério como um auxiliar de ginásio, tenta empurrar a barra para baixo. Ao se apoiar nela com as duas mãos, também fica na ponta dos pés. Os dois olham juntos para as bolas que esticam para cima. Um pequeno laço num dos bicos deixa clara a natureza de balão.
+13–20s. Renato abandona a pose de levantar e passa a tentar abaixar a barra, flexionando os joelhos no ar. Ronaldo agarra a cintura dele e puxa para baixo. Conseguem voltar ao piso. Quando Ronaldo solta uma mão, a barra torna a arrancar um pé de Renato do chão.
+20–26s. Ronaldo enfia o braço debaixo da haste, prende-a junto à própria cintura e faz sinal para Renato assumir o outro lado. Os dois passam a carregar o brinquedo suspenso entre os antebraços, obrigados a andar agachados para que não os levante. Corte quando tentam se endireitar ao mesmo tempo e imediatamente abaixam de novo. Sem diálogo, borracha rangendo e passos no piso.
+
+Som local em primeiro plano. Nas cenas faladas, português brasileiro, um falante por vez e sincronia de voz e gesto. Usar de cada amostra vocal apenas a referência de voz. Tela limpa, sem legenda, título, cartela, logotipo adicional ou chamada para ação. Cortar no gesto final.
+
+
+================ [charlots · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • Produto — BP002 preta — encontre a pega antes de erguer
+SKU: bp002
+ELENCO: Téo Leva-Tudo
+REFERÊNCIAS: PESSOA-Teo.jpg ; AND-passarela.jpg ; Mochpre15-1-1.jpg ; https://produto.mercadolivre.com.br/MLB-7985182530-mochila-de-viagem-escolar-grande-notebook-impermeavel-preto-liso-_JM ; https://commons.wikimedia.org/wiki/File:A_passarela.jpg
+TEXTO:
+Vídeo vertical 9:16, 18 segundos. Demonstração ilustrativa de produto.
+@Image1 (PESSOA-Teo.jpg) fixa a identidade de Téo. Usar bucket verde-oliva, camiseta terracota, bermuda cáqui, meias brancas altas, tênis bege e travesseiro de pescoço cinza. @Audio1 (VOZ-Teo.mp3) pertence exclusivamente a Téo.
+@Image2 (Mochpre15-1-1.jpg) orienta a mochila preta BP002 de frente, incluindo a pequena pega superior cinza.
+@Image3 (AND-passarela.jpg) orienta uma área plana da passarela de Paranapiacaba, com a mochila apoiada no piso.
+
+0–5s. Téo para junto à mochila preta que acabou de apoiar no piso. Sua mão vai na direção de um cursor de zíper, mas ele interrompe o gesto antes de puxar. O corpo da mochila permanece inteiramente apoiado. O outro indicador procura visualmente a pega superior cinza, já visível acima do compartimento da frente.
+5–12s. Close de três quartos pela frente, sem mostrar costas ou bolsos de outra cor. Téo passa quatro dedos por dentro da pega cinza, fecha o polegar do lado de fora e só então levanta a mochila. O cursor de zíper fica livre e a mochila conserva o contorno da foto.
+12–18s. Plano na altura da cintura. A mochila pende naturalmente pela pega fixa, com a frente preta voltada para a câmera. Téo dá dois passos na área plana levando-a ao lado do corpo. Encerrar quando ele a apoia numa bancada portátil de recepção. Sem fala ou música, som de tecido e passos. Não exibir peso, teste de carga ou conteúdo interno.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação. Fala natural em português do Brasil, sincronizada ao rosto, com voz própria do personagem. O áudio de referência não toca na cena.
+
+
+================ [charlots · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • Produto — P1 bege — uma marca para achar a sua
+SKU: b058.20
+ELENCO: Neide Vó Viajante
+REFERÊNCIAS: PESSOA-Neide.jpg ; P1bege15-1-1.jpg ; CENARIO-Hall-pousada-13.png ; https://produto.mercadolivre.com.br/MLB-5012538187-mala-viagem-com-rodinhas-10kg-20-polegadas-de-bordo-polipropileno-p1-bege-brilho-listrada-_JM
+TEXTO:
+Vídeo vertical 9:16, 22 segundos. Demonstração ilustrativa de produto.
+@Image1 (PESSOA-Neide.jpg) fixa a identidade de Neide. Usar poncho de tricô turquesa com franja, blusa branca, saia midi azul-marinho e sapatilha preta,  cabelo prateado curto e batom coral. @Audio1 (VOZ-Neide.mp3) pertence exclusivamente a Neide.
+@Image2 (P1bege15-1-1.jpg) orienta a mala P1 bege, com os componentes e proporções da unidade anunciada.
+@Image3 (CENARIO-Hall-pousada-13.png) orienta o hall fictício de pousada com duas malas P1 bege iguais sobre piso plano.
+
+0–6s. Duas malas P1 bege iguais estão lado a lado. Neide se aproxima para pegar uma, olha a outra e para. Põe em uma delas uma pequena fita de tecido coral que traz na mão. O enquadramento mostra as duas malas inteiras, puxadores recolhidos.
+6–14s. Plano mais próximo da alça fixa de cima. Neide passa a fita pela alça e dá um laço curto, com pontas que ficam junto à alça, longe de rodas, zíper e hastes. Diz: “Essa fita é a minha marca.” Preservar a alça real da referência. Não furar ou colar nada no casco.
+14–22s. No mesmo eixo do começo, as malas voltam a ficar lado a lado. A fita coral identifica uma delas. Neide aponta a pequena etiqueta pessoal fechada, sem dados legíveis: “E a identificação vai junto.” Então estende apenas o puxador da mala com fita e a leva sobre as rodas, deixando a outra no lugar. Som de tecido, puxador e rodas. Final na escolha.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação. Fala natural em português do Brasil, sincronizada ao rosto, com voz própria do personagem. O áudio de referência não toca na cena.
+
+
+================ [charlots · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 14/12 • Produto — BP001 bege — o papel da próxima parada
+SKU: bp001
+ELENCO: -
+REFERÊNCIAS: Mochbege14-3.jpg ; Mochbege14-4.jpg ; Mochbege14-1.webp ; CAMP-11.jpg ; https://produto.mercadolivre.com.br/MLB-7985182528-mochila-para-notebook-charlots-park-mochila-executiva-notebook-bege-liso-_JM ; https://commons.wikimedia.org/wiki/File:Plataforma_da_Esta%C3%A7ao_Cultura_-_Foto_Classica_2007_-_panoramio.jpg
+TEXTO:
+Vídeo vertical 9:16, 20 segundos. Demonstração ilustrativa de produto.
+Só aparecem mãos adultas. A narrativa é visual, sem fala nem narração.
+@Image1 (Mochbege14-1.webp) orienta a mochila BP001 bege inteira.
+@Image2 (Mochbege14-3.jpg) orienta o bolso inclinado da frente e sua abertura real.
+@Image3 (Mochbege14-4.jpg) orienta o acesso principal, separado do bolso inclinado.
+@Image4 (CAMP-11.jpg) orienta a plataforma coberta da Estação Cultura de Campinas, com a mochila sobre uma pequena bancada portátil junto à parede.
+
+0–5s. Vista de três quartos sobre a bancada. A mochila bege tem o compartimento principal fechado. Uma mão aproxima um pequeno papel dobrado ao zíper principal, para, gira o papel para o lado e o leva ao bolso inclinado da frente. Papel sem dados, números ou desenho legível.
+5–12s. Close das mãos abrindo somente o zíper inclinado documentado na foto. O papel entra com a dobra voltada para cima. Fechar esse bolso. O zíper principal continua fechado no mesmo plano, claramente separado. Manter costuras, puxadores e recortes da variante bege.
+12–20s. Plano mais aberto. As mãos pegam a mochila para sair, uma delas volta ao bolso inclinado e retira só o papel que vai usar primeiro. A outra sustenta o corpo da mochila. Corte com o papel entre os dedos e a mochila ainda fechada no acesso principal. Som direto de tecido, papel e zíper, ambiente discreto de plataforma, sem fala.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação.
+
+
+================ [charlots · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 14/12 • Produto — ME1 verde — o perfil muda com o fole
+SKU: b091.20
+ELENCO: Josi Viajante
+REFERÊNCIAS: PESSOA-Josi.jpg ; ME1verde14-1.jpg ; ME1verde14-9.jpg ; ME1verde14-8.jpg ; CENARIO-Hall-pousada-13.png ; https://produto.mercadolivre.com.br/MLB-7980329920-mala-viagem-abs-tsa-expansor-10kg-executiva-20-bordo-verde-_JM
+TEXTO:
+Vídeo vertical 9:16, 23 segundos. Demonstração ilustrativa de produto.
+@Image1 (PESSOA-Josi.jpg) fixa a identidade de Josi. Usar corta-vento mostarda, camiseta branca, jeans azul, tênis branco, bolsa transversal caramelo,  cabelo cacheado no rabo alto com xuxinha mostarda. @Audio1 (VOZ-Josi.mp3) pertence exclusivamente a Josi.
+@Image2 (ME1verde14-1.jpg) orienta a ME1 verde inteira, com puxador, quatro rodas e painel frontal.
+@Image3 (ME1verde14-9.jpg) orienta o perfil com o fole recolhido.
+@Image4 (ME1verde14-8.jpg) orienta o mesmo perfil com a faixa preta do fole exposta.
+@Image5 (CENARIO-Hall-pousada-13.png) orienta um hall de pousada fictício, com piso plano e espaço para o perfil da mala.
+
+0–6s. Josi já gira a ME1 verde até o perfil da foto de fole recolhido. Puxador recolhido, mala em pé sobre as rodas, corpo principal fechado. A câmera baixa mantém o contorno completo, do chão ao alto. Josi passa a palma aberta ao lado da junção: “Quer ver o que muda quando o fole abre?”
+6–14s. Corte no mesmo eixo para o perfil documentado com o fole aberto. A mala conserva posição, escala e carga de cena. A faixa de tecido preto fica visível entre as duas partes da carcaça. Josi segue essa faixa com o dedo sem abrir os compartimentos: “É esta faixa que aparece na lateral.”
+14–23s. Os dois perfis se alternam uma vez pelo mesmo corte, em tamanho igual e câmera fixa. Na última posição, com o fole aberto, Josi afasta o corpo para deixar o contorno inteiro livre e diz: “Na hora de medir a sua, confira o perfil que você vai levar.” Ela se agacha e alinha a mão com a lateral. Encerrar nesse gesto. Som do giro das rodas e da roupa, sem trilha de teste.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação. Fala natural em português do Brasil, sincronizada ao rosto, com voz própria do personagem. O áudio de referência não toca na cena.
+
+
+================ [charlots · produto] criado 13/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 13/12 • Produto — A altura da P5 começa no chão
+SKU: b098.20
+ELENCO: Neide Vó Viajante
+REFERÊNCIAS: PESSOA-Neide.jpg ; https://produto.mercadolivre.com.br/MLB-8016890392-mala-de-viagem-bordo-20-pol-10kg-polipropileno-rodas-360-tsa-azul-claro-p5-_JM ; https://produto.mercadolivre.com.br/MLB-5012538189-charlots-park-polipropileno-azul-claro-seta-_JM ; https://www.latamairlines.com/br/pt/experiencia/prepare-sua-viagem/bagagem ; CharlotsP5a13-1.jpg ; CharlotsP5b13-2.jpg ; CENARIO-Hall-pousada-13.png
+TEXTO:
+Vídeo vertical 9:16, 22 segundos. Demonstração ilustrativa de produto.
+@Image1 (PESSOA-Neide.jpg) fixa a identidade de Neide. Usar poncho de tricô turquesa com franja, blusa branca, saia midi azul-marinho e sapatilha preta,  cabelo prateado curto e batom coral. @Audio1 (VOZ-Neide.mp3) pertence exclusivamente a Neide.
+@Image2 (CharlotsP5a13-1.jpg) orienta a mala Charlot’s Park P5 azul-clara de 20 polegadas. Conservar a superfície, o relevo diagonal, rodas e proporções.
+@Image3 (CharlotsP5b13-2.jpg) orienta somente a direção da medida de altura no desenho técnico do vendedor. Manter toda a escrita e a tabela fora da cena.
+@Image4 (CENARIO-Hall-pousada-13.png) orienta o piso plano de terracota, o rodapé e a parede livre do hall fictício da pousada.
+
+0–6s. Plano de perfil, câmera na altura das rodas. Mala fechada, na posição de transporte com puxador telescópico recolhido e as rodas apoiadas no piso plano. Neide põe o início de uma fita de medir na quina inferior do casco. Vê o vão entre a quina e o chão, olha para a câmera e diz: “Se eu começar no casco, cadê as rodinhas?”
+6–15s. Ela leva o zero da fita até o piso e a mantém vertical junto à mala. Apoia um livro fino e reto, horizontal, sobre o ponto mais alto da mala recolhida, incluindo a alça fixa. A borda do livro encontra a fita. Um plano aberto deixa as duas extremidades visíveis ao mesmo tempo.
+15–22s. “Do chão até aqui. Depois eu comparo com a regra do meu voo.” A ponta do dedo marca o encontro do livro com a fita. Neide tira o livro, recolhe a fita e ergue o puxador só agora, para sair. Som das rodas no ladrilho. Marcas da fita pequenas, sem gerar uma medida numérica nem uma cena de aprovação de embarque.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação. Fala natural em português do Brasil, sincronizada ao rosto, com voz própria do personagem. O áudio de referência não toca na cena.
+
+
+================ [charlots · produto] criado 13/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 13/12 • Produto — Kit de viagem cinza — qual peça acompanha a mochila?
+SKU: bp003+a019+a020
+ELENCO: -
+REFERÊNCIAS: KITsmart13-1.jpg ; KITsmart13-2.jpg ; CAMP-11.jpg ; https://produto.mercadolivre.com.br/MLB-8016750588-kit-oculos-inteligente-cmera-ia-mochila-e-tag-rastreador-cinza-_JM ; https://produto.mercadolivre.com.br/MLB-5578434823-kit-oculos-inteligente-cmera-ia-mochila-e-tag-rastreador-cinza-_JM ; https://commons.wikimedia.org/wiki/File:Plataforma_da_Esta%C3%A7ao_Cultura_-_Foto_Classica_2007_-_panoramio.jpg
+TEXTO:
+Vídeo vertical 9:16, 18 segundos. Demonstração ilustrativa de produto.
+Só aparecem mãos adultas. A narrativa é visual, sem fala nem narração.
+@Image1 (KITsmart13-1.jpg) orienta a mochila cinza exata e o pequeno localizador preto suspenso no puxador frontal, com os óculos do kit ao lado.
+@Image2 (KITsmart13-2.jpg) orienta somente a forma do disco preto, de seu cordão e dos óculos separados na parte direita da foto. A mochila em cena é a cinza da primeira imagem.
+@Image3 (CAMP-11.jpg) orienta a plataforma coberta da Estação Cultura em Campinas. Um balcão portátil de preparação fica no trecho pedonal da imagem.
+
+0–5s. Vista de cima do balcão de viagem. Três objetos distintos: a mochila cinza, os óculos fechados e a tag redonda. As mãos deixam um molho de chaves num pequeno prato, junto à área de objetos que ficarão no balcão. A tag fica inicialmente ao lado das chaves.
+5–12s. Uma mão começa a apanhar a mochila para partir. A outra detém o gesto, recolhe a tag e passa o laço pelo puxador frontal. Close somente do ponto de fixação e do disco pendente, na posição da foto. Em seguida, as mãos pegam os óculos pelas hastes e os recolhem para a viagem.
+12–18s. Plano lateral estável: as chaves ficaram na mesma posição sobre o prato. A mochila sai na mão da pessoa e a pequena tag balança junto dela. Som do cordão roçando e das chaves quietando na madeira. Cortar quando a bolsa cruza a borda do balcão. A demonstração é física, sem mapa de localização, interface ou notificação.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação.
+
+
+================ [charlots · produto] criado 12/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 12/12 • Produto — Balança A015 — qual é a unidade do visor?
+SKU: a015
+ELENCO: Neide Vó Viajante
+REFERÊNCIAS: https://produto.mercadolivre.com.br/MLB-5546310547-balanca-digital-portatil-de-gancho-charlots-park-50-kg-visor-lcd-funco-tara-preto-_JM ; Escala-Ch12-1.jpg ; Escala-Ch12-7.jpg ; PESSOA-Neide.jpg ; CENARIO-Atelie-nicho.png ; https://produto.mercadolivre.com.br/MLB-8016737558-balanca-digital-portatil-50kg-para-mala-de-viagem-com-gancho-preto-_JM
+TEXTO:
+Vídeo vertical 9:16, 20 segundos. Demonstração ilustrativa de produto.
+@Image1 (PESSOA-Neide.jpg) fixa a identidade de Neide. Usar poncho de tricô turquesa com franja, blusa branca, saia midi azul-marinho e sapatilha preta,  cabelo prateado curto e batom coral. @Audio1 (VOZ-Neide.mp3) pertence exclusivamente a Neide.
+@Image2 (Escala-Ch12-1.jpg) orienta a balança preta A015, a argola superior, o gancho e o visor LCD.
+@Image3 (Escala-Ch12-7.jpg) orienta o manuseio com um embrulho preso por alça, visto de frente.
+@Image4 (CENARIO-Atelie-nicho.png) orienta a bancada de madeira onde se encontra um embrulho leve com alça firme.
+
+0–5s. Neide põe um embrulho com alça na mesa e traz a balança vazia para perto dos olhos. O polegar aponta à margem do visor. “Antes do peso, olha a unidade.” A câmera vê a posição do visor, mantendo as inscrições pequenas na escala natural do objeto.
+5–12s. Ela vira o corpo para o embrulho. “Pra anotar em quilos, confere se está em kg. Se estiver em libras, é outra unidade.” Com a leitura já ajustada para quilos, segura a argola superior, prende o gancho na alça firme e ergue o pacote só o suficiente para deixar de tocar a mesa.
+12–20s. A câmera desce até o vão sob o embrulho e volta ao olhar de Neide no visor. Ela pousa o pacote antes de soltar o gancho. Sons de papel e metal. A balança desce ao lado da encomenda. Sem números de pesagem, animação de tela ou alegação de precisão.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação. Fala natural em português do Brasil, sincronizada ao rosto, com voz própria do personagem. O áudio de referência não toca na cena.
+
+
+================ [uranyx · historia] criado 16/12 por ?
+TÍTULO: Sinal Fechado — o herói chega e o Uranyx A18 Pro Max S5 laranja toca a música
+SKU: dg088
+ELENCO: -
+REFERÊNCIAS: -
+TEXTO:
+Conceito: adaptação de um reel viral de animação 3D estilo HQ, noite de chuva e néon. Léo, entregador cansado, e Pipoca, a vira-lata caramelo falante, ficam encurralados num beco por três SUVs e uma gangue com tacos. O herói original de capa (terno cinza-escuro, raio azul no peito, visor) chega, derruba a gangue e o chefão com um soco. O Uranyx A18 Pro Max S5 Edition laranja é só product placement: no suporte do painel do carro mostra o mapa e a ligação para HERÓI, e no fim toca a música. Fecha com close de 4 s estilo Apple no A18 laranja, logo URANYX legível.
+
+Formato: 9:16, 720p, ~49 s (45 s de filme em HappyWan + 4 s de close). Falas em PT-BR: "Isso não é o atalho." / "Faz alguma coisa!" / "Onde você estava?" "Estacionando." Tom: comédia seca, sem armas de fogo, sem sangue.
+
+
+================ [uranyx · historia] criado 14/12 por ?
+TÍTULO: Jornada POV Futebol — Da Bolsa de Treino à Taça (Uranyx A18 Pro Max S5 Laranja)
+SKU: dg088
+ELENCO: -
+REFERÊNCIAS: -
+TEXTO:
+Microfilme POV (ponto de vista em primeira pessoa) de 90 segundos em estilo gráfico 3D cel-shaded (9:16, 720p), acompanhando a ascensão de um jovem meio-campista da chegada discreta ao vestiário até o gol decisivo e a taça europeia, com o Uranyx A18 Pro Max S5 Edition Laranja (dg088) presente nos marcos da jornada.
+
+ESTRUTURA EM 2 PARTES (90s):
+
+PARTE 1 (00:00–00:45):
+1. Chegada ao vestiário (00:00–00:06): POV abrindo a bolsa azul de treino; chuteiras laranja à esquerda e o Uranyx A18 Pro Max S5 Edition Laranja (traseira com 3 lentes e URANYX visível) no compartimento direito.
+2. Treino sob sol (00:06–00:15): Drible entre cones, carrinho do zagueiro e queda na grama. O Capitão estende a mão para levantar o protagonista: "Não desliga, garoto!"
+3. Entrega da camisa (00:15–00:21): Roupeiro entrega a camisa titular dobrada: "Essa é a sua, craque!"
+4. Estreia e assistência (00:21–00:29): Saída do túnel para o estádio lotado e assistência precisa para o gol.
+5. Estacionamento (00:29–00:35): Contraste entre o carro antigo do protagonista e o conversível vermelho do colega, que brinca: "E aí, irmão! Pra quando um carro novo?"
+6. Sala do Presidente — Hero Shot (00:35–00:40): O Presidente desliza a bolsa branca de couro sobre a mesa; ao abrir o zíper dourado, o Uranyx A18 Pro Max S5 Edition Laranja aparece em destaque sobre o uniforme novo (traseira em primeiro plano).
+7. Esportivo ao pôr do sol (00:40–00:45): POV ao volante ligando o botão Start, com o Uranyx A18 Pro Max S5 Edition fixado no suporte magnético do painel exibindo a frente limpa com rota GPS.
+
+PARTE 2 (00:45–01:30):
+8. Clássico tenso e cartão (00:45–00:53): Dividida dura no clássico noturno, encarada com adversário, Capitão protege o protagonista e árbitro aplica cartão amarelo.
+9. Vestiário pós-jogo (00:53–01:01): Protagonista cabisbaixo com o Uranyx A18 Pro Max S5 Edition Laranja na mão, recebe apoio de um companheiro e guarda o aparelho na bolsa branca de couro.
+10. Superação na academia noturna (01:01–01:10): Treino pesado sob holofote (magnésio, supino com grito "Vamos, vamos!", esteira e corda naval).
+11. Final europeia e gol decisivo (01:10–01:23): Saída do túnel noturno, cruzamento do companheiro #9 de camisa branca pela direita, voleio certeiro no ângulo vencendo o goleiro azul e explosão da torcida.
+12. Clímax da taça — Hero Shot (01:23–01:30): Sob chuva de papel picado, o Capitão entrega a taça prateada; o protagonista ergue a taça com a mão esquerda e levanta o Uranyx A18 Pro Max S5 Edition Laranja com a mão direita para registrar a conquista.
+
+
+================ [uranyx · historia] criado 10/12 por ?
+TÍTULO: A gata, o cachorro e o Uranyx F125 na lama (adaptação do reel da scooter)
+SKU: dg111
+ELENCO: -
+REFERÊNCIAS: -
+TEXTO:
+Vídeo vertical 9:16, 39,5 segundos, humor de bichinhos com aparência de filmagem de celular, ilustrativo por IA. Cena fictícia, não é captação real nem teste do aparelho.
+
+Referência de formato: reel do @karreiros (um cachorro dirige uma scooter amarela por uma estrada de terra enquanto uma gata branca de olhos azuis faz selfie). Adaptação fiel, só com o Uranyx F125 preto no lugar do celular da gata e dois takes novos no final.
+
+Conceito: o cachorro pilota, a gata filma a si mesma com o Uranyx F125 na pata. A scooter salta sobre uma poça de lama, os dois voam e o aparelho voa junto, segurado na pata da gata. Todo mundo cai na lama. Depois do estouro de lama, o F125 cai sozinho na margem, e a gata, toda suja, vai buscá-lo, tira o aparelho da lama e o mostra inteiro para a câmera.
+
+Cenas:
+1. (0 a 12,8 s) Selfie em movimento numa estrada de terra no campo. A gata faz sinal de paz, o cachorro sorri na direção e a poça de lama se aproxima. Áudio original da referência.
+2. (12,8 a 13,4 s) Inserto baixo da roda da scooter na beira da poça.
+3. (13,4 a 18 s) Plano lateral em câmera lenta: a scooter salta, o cachorro e a gata saem voando e a gata segura o Uranyx F125 (única alteração visual em relação à referência).
+4. (18 a 26,1 s) Selfie da gata no ar, do susto ao sorriso, até a lama escurecer o quadro.
+5. (26,1 a 29,2 s) Estouro de lama, o cachorro sentado na poça e a gata suja de barro em close, até escurecer.
+6. (29,2 a 34,2 s) Take novo: o Uranyx F125 cai na margem de lama, leva um respingo grosso e fica deitado, com a traseira para cima, sujo de barro. Câmera alta, sol forte, sem texto.
+7. (34,2 a 39,2 s) Take novo: a gata, ainda suja, tira o F125 da lama e o segura de pé, com a traseira para a câmera, inteiro, sem trinca, sem arranhão. Encara a lente.
+8. (39,2 a 39,5 s) Tela preta.
+
+Tom: leve, absurdo e de humor visual, sem fala. O aparelho aparece no salto e no final. Sem CTA, sem texto na tela e sem alegação de resistência a água ou lama: a queda e a lama são encenação.
+
+Produto: Uranyx F125 preto (dg111), traseira com módulo circular grande, selo vertical e frisos prateados. Nos takes novos, a traseira aparece sem letras.
+
+Gerado com: Wan 3.0 (takes novos, no Higgsfield) e edição local do plano do salto; áudio original da referência nos primeiros 29 s.
+
+
+================ [uranyx · historia] criado 09/12 por ?
+TÍTULO: Ronco, fita azul e a pancada do Uranyx F125
+SKU: dg111
+ELENCO: -
+REFERÊNCIAS: -
+TEXTO:
+Vídeo vertical 9:16, 14 segundos. Humor de bichinhos filmado em celular, ilustrativo por IA. Referência de formato: reel do @soxbolt (cachorro ronca, o outro cola fita azul no focinho dele, some embaixo do edredom e volta para dar a pancada), adaptado para o Uranyx F125.
+
+PREMISSA: um galgo italiano caramelo dorme de barriga para cima, roncando de boca aberta. O galgo preto de peito branco, ao lado, perde a paciência e cola uma fita azul no focinho dele. Silêncio. Depois some embaixo do edredom.
+
+CENAS
+1) 0–5 s. Plano único de celular na altura da cama, luz quente de abajur. O caramelo ronca; o preto estica a pata, cola a fita azul no focinho e alisa a fita. Ronco cortado, só o barulhinho da fita.
+2) 5–7 s. O preto se esconde sob o edredom. No criado-mudo, ao lado do abajur, fica deitado o Uranyx F125 preto, com a traseira de fibra de carbono e o módulo redondo da câmera para cima.
+3) 7–10 s. O preto reaparece, olha o caramelo, pega o F125, ergue com as patas e bate de leve na cara dele. O caramelo acorda de susto, de pé na cama, com a fita no focinho. O celular segue inteiro, sem nenhum arranhão.
+4) 10–14 s. Corte com fade para o close do aparelho: macro do módulo da câmera "AI CAMERA", fibra de carbono, fundo escuro, e a câmera recua até mostrar o Uranyx F125 inteiro, só a traseira, sem texto na tela.
+
+PRODUTO: Uranyx F125 preto (dg111). Mostrar só a traseira. O aparelho é apresentado como o celular rugged que aguenta a pancada (sem prometer nada além do que o produto faz).
+
+SOM: o áudio do vídeo de referência (ronco, fita, pancada) e uma ambiência curta no close. Sem fala e sem CTA falado. Sem música comercial.
+
+OBSERVAÇÕES
+- Cachorros e cenário recriados a partir do reel de referência por edição de vídeo (Seedance 2.5 video_edit); a frigideira foi trocada pelo F125 nos dois momentos em que aparece.
+- A pancada é leve e cômica, como no original; nenhum cachorro se machuca.
+- O logo FOSSiBOT da traseira aparece nítido no close.
+
+
+================ [uranyx · historia] criado 09/12 por ?
+TÍTULO: Roberval do Grau e o F125 — anime: o celular que derruba o atirador
+SKU: dg111
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: -
+TEXTO:
+Vídeo horizontal 16:9, 30 segundos, anime 2D feito por IA. Roberval do Grau (jaqueta preta de motoboy, barba, sacola de compras) anda calmo por uma rua de bairro japonês ao pôr do sol, enquanto um atirador de moicano vermelho o mira de uma janela. Sem pressa, joga o Uranyx F125 preto por cima do ombro e bloqueia a bala, e o aparelho volta para a mão dele. Um lutador de agasalho rosa com aura magenta o ataca; Roberval desvia sem esforço e o derrota com o F125. Depois arremessa o F125 na janela do atirador, que cai derrotado, e o celular volta como um bumerangue. Roberval segue embora com o F125 na mão. Sem falas, com trilha de ação e efeitos; sem texto na tela. Produto: Uranyx F125 preto (robustez).
+
+
+================ [uranyx · historia] criado 09/12 por ?
+TÍTULO: Selfie de mascara - Gata com o Uranyx A18 Pro Max S5 laranja (copia Hipsun)
+SKU: dg088
+ELENCO: -
+REFERÊNCIAS: -
+TEXTO:
+Recriacao do formato de um reel viral de pets (Instagram @hipsun): uma gata tricolor de laco rosa e um husky de gravata azul numa cozinha clara. A gata abre uma pastilha de mascara facial, coloca a mascara com estampa de rosto de gata e o husky ri de lingua de fora. Novo final: ofendida com a risada, a gata ergue o Uranyx A18 Pro Max S5 Edition laranja com as duas patas e tira uma selfie de mascara, com a traseira (3 lentes e URANYX) para a camera. Ela baixa o celular, olha para a lente e diz: "Ficou perfeita no Uranyx A18 Pro Max S5 Edition. Toca no carrinho!" 31,5 s, 9:16, Wan 3.0 720p, sem musica e sem texto na tela.
+
+
+================ [uranyx · historia] criado 07/12 por ?
+TÍTULO: Escorregador Pré-Histórico — Marcela com o Uranyx A18 Pro Max S5 laranja
+SKU: dg088
+ELENCO: Marcela Guia de Turismo
+REFERÊNCIAS: -
+TEXTO:
+Recriação do formato visual de um reel viral (POV de escorregador de vidro que desce de cima das nuvens até um mundo pré-histórico), com a Marcela Guia de Turismo e o Uranyx A18 Pro Max S5 Edition laranja. 30 s, 9:16, Wan 3.0 720p, trilha orquestral de aventura. Sem texto na tela.
+
+POV em primeira pessoa: só aparecem as pernas e os pés descalços e a mão direita da Marcela, que filma a descida com o celular. A pista é de vidro seco (sem água perto do aparelho).
+
+C1 (5 s) – Acima das nuvens, mergulho na névoa e entrada por um túnel de rocha com luz dourada.
+C2 (5 s) – Saída da caverna para o vale dourado: brachiossauro ao longe, triceratops ao lado da pista e pterossauro passando por cima.
+C3 (6 s) – Raptor na mata, caverna de cristais turquesa e túnel com luz no fim.
+C4 (6 s) – Vulcão e rio no pôr do sol, palmeiras em alta velocidade e T-rex rugindo para a câmera.
+C5 (8 s) – Final em terceira pessoa: a Marcela de maiô no pouso da pista, olha para a lente e mostra o A18 (traseira laranja, câmera tripla, URANYX legível) enquanto um T-rex surge ao fundo. Fala (voz da Marcela): "Três câmeras pra cada viagem. Uranyx A18 Pro Max."
+
+Observação: o A18 S5 é celular de entrada, sem IP68; o vídeo não mostra água sobre o aparelho, queda, pisão ou lama. Nas cenas de descida o celular aparece como aparelho genérico filmando; o A18 fiel aparece na C5.
+
+
+================ [uranyx · produto] criado 16/12 por ?
+TÍTULO: Uranyx F125 — revelação por matéria simbionte
+SKU: dg111
+ELENCO: -
+REFERÊNCIAS: -
+TEXTO:
+Vídeo vertical de 10 segundos, gerado com IA. Uma matéria preta viscosa e orgânica envolve um pequeno elemento e se expande em filamentos, revelando o Uranyx F125 preto. O aparelho aparece de costas, com destaque para o módulo circular de câmeras. Sem falas; efeitos sonoros e música cinematográfica. Referência criativa: reel aprovado e movimentos inspirados no simbionte Venom.
+
+
+================ [uranyx · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • Produto — Salmão com brócolis — eles entram em etapas diferentes
+SKU: uaf002m1.220
+ELENCO: Marcia - Dona de Casa
+REFERÊNCIAS: BBQ-cesto-fonte14.jpg ; https://produto.mercadolivre.com.br/MLB-7991193876-air-fryer-churrasqueira-barbecue-uranyx-8l-grill-eletrico-220v-_JM ; PESSOA-Marcia.png ; SALMAO15-1.webp ; CENARIO-Cozinha-Uranyx.webp ; https://panelinha.com.br/receita/salmao-com-brocolis-airfryer ; BBQ14-1.jpg
+TEXTO:
+Vídeo vertical 9:16, 29 segundos. Demonstração ilustrativa de produto.
+@Image1 (PESSOA-Marcia.png) fixa a identidade de Márcia. Usar camiseta branca básica, jeans claro e avental azul-marinho de cozinha, cabelo castanho preso em coque. @Audio1 (VOZ-Marcia-ptBR-08s9.mp3) pertence exclusivamente a Márcia.
+@Image2 (BBQ14-1.jpg) orienta a Barbecue UAF002-M1 preta da variante 220 V com tampa articulada.
+@Image3 (BBQ-cesto-fonte14.jpg) orienta o cesto perfurado real da Barbecue.
+@Image4 (SALMAO15-1.webp) orienta a montagem culinária de salmão com pele e brócolis da receita.
+@Image5 (CENARIO-Cozinha-Uranyx.webp) orienta a bancada de cozinha doméstica Uranyx com utensílios limpos e somente Márcia como apresentadora.
+
+0–7s. A Barbecue está inteira ao fundo. Márcia tira uma tranche de salmão com pele de uma pequena tigela de marinada de shoyu, mel e vinagre de arroz. A ação começa depois do período de marinada. Com um utensílio reservado ao peixe cru, leva a tranche para o centro do cesto levemente untado. Diz: “O peixe começa sozinho.”
+7–14s. Fecha a tampa articulada. Corte de passagem de etapa para a tábua de legumes limpa. Márcia seca cinco ramos de brócolis com um pano limpo e os mistura em uma tigela com azeite, sal e pimenta. O peixe está assando enquanto essa preparação aparece. Utensílio de peixe cru fica separado.
+14–22s. Em outra etapa do assamento, a tampa está aberta. A tranche permanece no centro do cesto. Márcia distribui os ramos de brócolis ao redor sem cobrir o peixe, usando uma pinça de legumes. “O brócolis entra depois, com o assamento já em andamento.” Ela fecha a tampa pela alça.
+22–29s. Elipse clara para o prato de servir. Com utensílio limpo de serviço, Márcia põe no prato o peixe pronto e os ramos de brócolis. Enquadrar o prato e a Barbecue reconhecível ao fundo. Terminar quando ela recolhe a pinça. Som de louça e tampa, sem temperatura, contador ou afirmação de teste real.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação. Fala natural em português do Brasil, sincronizada ao rosto, com voz própria do personagem. O áudio de referência não toca na cena.
+
+
+================ [uranyx · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • Produto — Slush 220 V — termine de servir antes de tirar o copo
+SKU: usl001m1.220
+ELENCO: -
+REFERÊNCIAS: SLUSH15-1.jpg ; SLUSH15-4.jpg ; CENARIO-Cozinha-Uranyx.webp ; https://uranyx.com/produto/maquina-de-slush
+TEXTO:
+Vídeo vertical 9:16, 20 segundos. Demonstração ilustrativa de produto.
+Só aparecem mãos adultas. A narrativa é visual, sem fala nem narração.
+@Image1 (SLUSH15-4.jpg) orienta a unidade preta Slush com reservatório transparente, alavanca frontal e bandeja de gotejamento.
+@Image2 (SLUSH15-1.jpg) orienta o formato frontal do aparelho inteiro.
+@Image3 (CENARIO-Cozinha-Uranyx.webp) orienta uma bancada doméstica livre, com o aparelho exato e um copo transparente pessoal.
+
+0–5s. A Slush preta já contém uma bebida vermelha de consistência ilustrativa pronta para servir. Uma mão aproxima o copo vazio por baixo do bico de saída e o mantém centralizado sobre a bandeja de gotejamento. O painel é visto de lado, sem regulagem ou números legíveis.
+5–12s. O dedo da outra mão abaixa a alavanca frontal documentada. Um pequeno fluxo cai dentro do copo. Câmera fixa enquadra alavanca, bico, borda do copo e bandeja no mesmo plano. Nenhum corte altera o volume durante essa ação.
+12–20s. A mão libera a alavanca, que volta à posição inicial. O copo continua sob o bico até a última gota do fluxo cair. Só depois é afastado e pousado ao lado. Terminar na bandeja livre e no copo servido. Som da alavanca, do líquido e da base do copo. Sem fala. O preparo da bebida aconteceu antes da cena e não é cronometrado.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação.
+
+
+================ [uranyx · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 15/12 • Produto — Óculos Uranyx — os ouvidos ficam livres
+SKU: a020.ci
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: OCULOS15-1.webp ; OCULOS15-3.webp ; https://www.tiktok.com/view/product/1737773832305018118 ; https://uranyx.com/produto/oculos-inteligentes ; PA-cenario.jpg ; PESSOA-Roberval.png
+TEXTO:
+Vídeo vertical 9:16, 23 segundos. Demonstração ilustrativa de produto.
+@Image1 (PESSOA-Roberval.png) fixa a identidade de Roberval. Usar jaqueta preta de motoboy com faixas refletivas cinza sobre camiseta preta, calça cargo preta e botas pretas, seu capacete preto ao lado da bolsa,  preservar porte pesado, rosto redondo e barba curta da ficha. @Audio1 (VOZ-Roberval-ptBR-06s8.mp3) pertence exclusivamente a Roberval.
+@Image2 (OCULOS15-1.webp) orienta os óculos inteligentes pretos da linha Uranyx, com a armação e hastes exatas.
+@Image3 (OCULOS15-3.webp) orienta a estrutura da armação e as hastes em vista de três quartos.
+@Image4 (PA-cenario.jpg) orienta a Travessa dos Cataventos em Porto Alegre, com Roberval junto a uma parede lateral e espaço para um perfil.
+
+0–6s. Roberval segura os óculos pretos abertos, prontos para vestir, com ambas as hastes visíveis. Diz: “O áudio desses óculos vem pelas hastes.” A câmera acompanha o produto até o rosto. Nenhum outro fone aparece.
+6–15s. Roberval veste a armação em um movimento. Plano de perfil com foco na posição da haste sobre a orelha e no ouvido livre. Sem desmontagem ou transparência artificial da peça. Ele aponta de leve para a haste, sem cobrir a orelha: “Os alto-falantes são direcionais. Não vai uma peça dentro do ouvido.”
+15–23s. Voltar ao plano de três quartos. Roberval retira a armação, segurando-a pela frente e por uma haste, e a pousa aberta sobre um pano liso numa pequena bancada de apoio. Encerra no objeto apoiado, mantendo a orelha ainda visível em segundo plano. Som do ambiente e da armação no pano. A câmera dos óculos permanece inativa. Sem simular gravação, qualidade de som, isolamento ou vazamento medido.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação. Fala natural em português do Brasil, sincronizada ao rosto, com voz própria do personagem. O áudio de referência não toca na cena.
+
+
+================ [uranyx · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 14/12 • Produto — Repolho na Barbecue — corte pelo talo
+SKU: uaf002m1.220
+ELENCO: Marcia - Dona de Casa
+REFERÊNCIAS: BBQ-cesto-fonte14.jpg ; PESSOA-Marcia.png ; BBQ14-1.jpg ; REPOLHO-Panelinha-14.webp ; CENARIO-Cozinha-Uranyx.webp ; https://produto.mercadolivre.com.br/MLB-7991193876-air-fryer-churrasqueira-barbecue-uranyx-8l-grill-eletrico-220v-_JM ; https://panelinha.com.br/receita/repolho-assado-na-air-fryer ; https://cvf.shopee.com.br/file/api/v4/11110106/mms/sg-11110106-6vlnf-mv35z6tftb0hce.16000081793706390.mp4
+TEXTO:
+Vídeo vertical 9:16, 29 segundos. Demonstração ilustrativa de produto.
+@Image1 (PESSOA-Marcia.png) fixa a identidade de Márcia. Usar camiseta branca básica, jeans claro e avental azul-marinho de cozinha, cabelo castanho preso em coque. @Audio1 (VOZ-Marcia-ptBR-08s9.mp3) pertence exclusivamente a Márcia.
+@Image2 (BBQ14-1.jpg) orienta a Barbecue UAF002-M1 preta da variante 220 V, com tampa articulada.
+@Image3 (BBQ-cesto-fonte14.jpg) orienta o cesto perfurado documentado no vídeo da unidade completa.
+@Image4 (REPOLHO-Panelinha-14.webp) orienta o corte em gomos e o acabamento culinário da receita.
+@Image5 (CENARIO-Cozinha-Uranyx.webp) orienta uma bancada doméstica da Uranyx, com os utensílios da receita e só Márcia em cena.
+
+0–7s. A Barbecue preta está inteira ao fundo, na bancada. Márcia termina de dividir meio repolho em quatro gomos, sempre passando a faca pelo talo central. Faz o último corte devagar, na tábua firme, com a mão de apoio recolhida. Diz: “Corta pelo talo. Ele segura as folhas juntas.”
+7–14s. Corte de etapa para os gomos já lavados e secos. Márcia espalha nas faces cortadas uma mistura de manteiga em ponto de pomada, alho amassado com sal e cominho, páprica e pimenta. Mostrar a colher espalhando a pasta, sem quantidades ou regulagem na tela.
+14–21s. A tampa articulada da Barbecue está aberta. Com a pinça culinária, Márcia dispõe os gomos lado a lado no cesto da referência, com uma face cortada para baixo. Nenhuma gaveta surge no aparelho. Ela fecha a tampa pela alça.
+21–29s. Elipse clara para outra etapa do preparo. Tampa aberta, gomos dourados. Márcia usa a pinça para levar um gomo inteiro ao prato de servir. “Pra retirar, a pinça ajuda a manter o gomo inteiro.” A câmera acompanha as folhas ainda unidas pelo centro e termina quando a pinça se afasta do prato. Som de corte, colher e louça, sem cronômetro, fala de teste ou salto apresentado como preparo instantâneo.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação. Fala natural em português do Brasil, sincronizada ao rosto, com voz própria do personagem. O áudio de referência não toca na cena.
+
+
+================ [uranyx · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 14/12 • Produto — UFB10 branco — diminuir a luz do estojo
+SKU: a003.pi
+ELENCO: -
+REFERÊNCIAS: https://uranyx.com/produto/fone ; UFBbran14-1.jpg ; UFBbran14-5.jpg ; UFBbran14-6.jpg ; CENARIO-Atelie-nicho.png ; https://produto.mercadolivre.com.br/MLB-8015465688-fone-bluetooth-uranyx-ufb10-display-touch-branco-_JM
+TEXTO:
+Vídeo vertical 9:16, 18 segundos. Demonstração ilustrativa de produto.
+Só aparecem mãos adultas. A narrativa é visual, sem fala nem narração.
+@Image1 (UFBbran14-1.jpg) orienta o estojo e os dois fones brancos do UFB10.
+@Image2 (UFBbran14-5.jpg) orienta o estojo fechado na mão, em escala real de manuseio.
+@Image3 (UFBbran14-6.jpg) orienta a página de brilho da tela na segunda linha, terceira coluna, com barra azul e setas laterais.
+@Image4 (CENARIO-Atelie-nicho.png) orienta uma mesa do ateliê fictício em luz baixa, mantendo os objetos de fundo estáveis.
+
+0–5s. Duas mãos repousam o estojo branco fechado sobre a mesa. A tela já mostra a página de brilho documentada na foto, vista de leve por cima. O enquadramento inclui os fones brancos apoiados ao lado. A exposição da câmera permanece fixa durante toda a cena.
+5–12s. A mão sustenta a borda do estojo sem cobrir a tela. O outro indicador encosta uma vez na seta esquerda da página de brilho. O desenho da interface é o da referência, em tamanho de aparelho, sem números acrescidos. A tela reduz sua luminosidade, enquanto mesa e mãos conservam a mesma luz.
+12–18s. A mão solta o estojo e volta ao trabalho com um lápis sobre uma folha lisa. A tela fica mais discreta na borda do quadro. Um trecho instrumental original acompanha a edição com o mesmo volume do começo ao fim. Som de lápis e toque da unha. Final na retomada do trabalho, sem narração.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação.
+
+
+================ [uranyx · produto] criado 15/12 por 2b5647b0-3c4d-447a-bf3d-fb67fc5cf057
+TÍTULO: PRIORIDADE • 14/12 • Produto — F109 cinza — uma tecla para abrir a câmera
+SKU: dg018.pi
+ELENCO: Roberval do Grau - Motoboy
+REFERÊNCIAS: PESSOA-Roberval.png ; F109cin14-1.jpg ; F109cin14-7.webp ; F109-botao-fabricante14.jpg ; CAR-12.jpg ; https://produto.mercadolivre.com.br/MLB-5551741173-fossibot-f109-celular-robusto-5g-24-gb256-gb-tela-6745-hd-cmera-16mp-50mp-5mp-bateria-10600mah-nfc-android-14-ip68ip69k-cinza-_JM ; https://www.fossibot.com/products/fossibot-f109
+TEXTO:
+Vídeo vertical 9:16, 23 segundos. Demonstração ilustrativa de produto.
+@Image1 (PESSOA-Roberval.png) fixa a identidade de Roberval. Usar jaqueta preta de motoboy com faixas refletivas cinza sobre camiseta preta, calça cargo preta e botas pretas, seu capacete preto ao lado da bolsa,  preservar porte pesado, rosto redondo e barba curta da ficha. @Audio1 (VOZ-Roberval-ptBR-06s8.mp3) pertence exclusivamente a Roberval.
+@Image2 (F109cin14-1.jpg) orienta a identidade do FOSSiBOT F109 cinza vendido pela Uranyx.
+@Image3 (F109cin14-7.webp) orienta o perfil do F109 e a posição dos botões.
+@Image4 (F109-botao-fabricante14.jpg) orienta a tecla lateral vermelha configurável, abaixo da bandeja SIM/TF.
+@Image5 (CAR-12.jpg) orienta uma bancada de trabalho na Feira de Caruaru, sem outras pessoas em primeiro plano.
+
+0–6s. Roberval coloca uma caixa lisa fechada na bancada e segura o F109 cinza com a tela voltada para si. A câmera vê o perfil da tecla vermelha. Ele diz: “Dá pra escolher o que este botão vai abrir.”
+6–14s. A tecla já está configurada nesta cena para abrir a câmera com um toque curto. Sem mostrar menu de ajuste, Roberval pressiona uma vez a tecla vermelha correta com a polpa do indicador, mantendo a mão afastada dos demais botões. Diz: “Aqui, eu deixei a câmera.”
+14–23s. Ele vira o telefone em direção à caixa, enquadrando um canto da embalagem. O espectador acompanha o gesto por cima do ombro. A tela é vista obliquamente, sem números nem texto legível e sem comparação de qualidade ou velocidade. Roberval ajusta a própria posição até caberem as duas faces da caixa. Encerrar com o aparelho pronto para a foto. Som do ambiente e do apoio da caixa.
+
+Manter o produto fiel às fotos em todos os cortes. Sem títulos, textos sobrepostos, cartelas, legenda, marca extra ou CTA. Terminar na ação. Fala natural em português do Brasil, sincronizada ao rosto, com voz própria do personagem. O áudio de referência não toca na cena.

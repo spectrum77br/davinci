@@ -1,0 +1,625 @@
+SET
+Output format is unaligned.
+
+
+================ André do Uber (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:exec-54c54ab7-675d-46ee-a91a-2b4866d0eae2.png
+
+
+================ Ayrton Senna — ficção IA (ativo=true)
+DESCRIÇÃO:
+Referência de Ayrton Senna para ficção IA da Charlots. Foto e amostra real de fala anexadas para estudo de identidade, timbre e cadência. Fonte do áudio: https://www.youtube.com/watch?v=gpPUsXyqh3s; canal Roda Viva; trecho 236.6–244.75s; idioma pt-BR. Recorte curto, sem transformar fala original em diálogo da peça. Este arquivo de referência não comprova autorização comercial, endosso ou permissão de clonagem. Seguir as condições do gerador para uso de voz real. Roupa e falas finais seguem o briefing.
+Foto de identidade: https://commons.wikimedia.org/wiki/File:Ayrton_Senna_Pesawat_RC_Cropped.jpg. Crédito: Instituto Ayrton Senna; recorte F1fans / Wikimedia Commons, CC BY 2.0.
+REFERÊNCIA (etiqueta):
+Ayrton Senna / imagem + voz
+ARQUIVOS: imagem:PESSOA-Ayrton-Senna.jpg, voz:VOZ-senna.mp3
+
+
+================ Claudio Maquinas Pesadas (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:Colado 2026-09-18 às 14.56.33.png, voz:voz leonardo.MP3
+
+
+================ Elias Pedreiro (ativo=true)
+DESCRIÇÃO:
+Nome: Elias “Mão Firme” dos Santos
+Perfil: pedreiro autônomo brasileiro, 38 anos, negro, magro e resistente. Especialista em alvenaria, reboco e acabamento. Calmo, direto, observador e bem-humorado, com postura humilde e orgulho do próprio ofício.
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:exec-8a44219f-0ab5-4a86-a75b-e6dd00be7bb5.png, voz:Elias-Pedreiro.mp3
+
+
+================ Isaque - Mecanico (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:hf_20260922_185746_441d2c61-dd3f-4831-a1b3-4a517a433bd4.png
+
+
+================ Josi Viajante (ativo=true)
+DESCRIÇÃO:
+**Perfil:** Persona da marca Charlots (malas). Nunca aparece em vídeo da Uranyx.
+- Mulher brasileira fictícia, criada por IA, de 31 anos, de Recife. Está na primeira viagem pela Europa.
+- Parda, de rosto redondo, sobrancelhas grossas e naturais e sorriso largo. Mede 1,60 m e tem corpo médio.
+- O cabelo é cacheado, castanho-escuro e volumoso, sempre no mesmo rabo alto com xuxinha mostarda e dois cachos soltos na testa.
+- O figurino é fixo em todos os episódios:
+  - corta-vento mostarda liso;
+  - camiseta branca lisa;
+  - jeans azul-médio reto;
+  - tênis branco liso;
+  - bolsinha transversal caramelo lisa.
+- Não usa óculos, brinco grande nem tatuagem, e a roupa não tem logo nem texto.
+- O visual é de turista comum e passa energia e identificação.
+
+**Personalidade e tom:**
+- É acelerada, otimista e cara de pau. Vive atrasada e nunca admite que se perdeu.
+- Não é influenciadora nem vendedora: é a amiga atrapalhada que o público reconhece.
+- A graça nasce da reação dela ao caos. Quando percebe a enrascada, sopra o cacho da testa. Quando dá certo, olha de canto para a câmera.
+- Abre com "Atrasada de novo!" e fecha com "Oxe... deu certo.".
+
+**Aplicação em vendas de mala:** Dramatização, nunca depoimento.
+- **A fórmula fixa da série:**
+  - Josi chega atrasada e entra correndo no lugar errado, bem no meio de um espetáculo: desfile, labirinto, festa, cerimônia.
+  - Na dúvida, ela segue a seta em relevo do casco da mala. A seta aponta para a direita da tela, e a saída certa está sempre ali.
+  - Quem decide é a Josi, olhando a seta; a mala não se mexe sozinha.
+- Ela não fala preço, não diz "compre" e não dá opinião sobre a mala.
+- **Situações que funcionam:**
+  - desfile montado no saguão de uma estação de trem, onde os fotógrafos só miram a mala;
+  - labirinto gigante de cerca-viva nos jardins de Versalhes;
+  - multidão diante do relógio astronômico de Praga;
+  - plataforma de trem nos Alpes, com a última porta aberta à direita.
+
+**Expressões disponíveis (pelas variações de rosto):**
+- espanto, quando percebe onde entrou;
+- sorriso amarelo, quando todo mundo olha para ela;
+- triunfo de queixo erguido com olhada de canto para a câmera, no fechamento.
+
+**Mala da personagem:** b098.20, Mala Seta P5 tamanho 20, Azul Claro. O código de cor do fornecedor é "Grey Blue".
+- **Estoque hoje:** 87 (101 físico).
+- **Foto oficial:** sim, e conferida. Está no MEGA em "P5 seta/b098 P5 seta azul claro/b098.20.jpg", no anúncio ML MLB6293618914 e em cópia no scratchpad, `charlotes_fotos/seta_b098_azulclaro.jpg`.
+- **O que a foto mostra:**
+  - casco azul-acinzentado claro com riscas horizontais finas;
+  - duas nervuras em diagonal que formam um ">" apontando para a direita;
+  - puxador telescópico prateado com pegador azul-claro da mesma cor do casco;
+  - alça de cima;
+  - 4 rodas duplas pretas;
+  - emblema pequeno na lateral direita;
+  - nenhum texto.
+- **O que o anúncio ML confirma:** fechadura TSA, 4 rodas e correias internas.
+- É a mesma mala em todos os episódios. Se o estoque cair abaixo de uns 30, abrir uma nova temporada com a b097.20 (Seta Preto, estoque 106). Nunca trocar de mala no meio de um episódio.
+
+**Visual para a IA:**
+- **Referências:** @Image1 é a foto oficial da b098.20. @Image2 é a folha de rosto da Josi, gerada do zero por IA; guardar prompt e seed como prova de origem.
+- **Travas em todos os planos:**
+  - o mesmo rosto;
+  - o mesmo rabo alto com xuxinha mostarda;
+  - o mesmo corta-vento mostarda;
+  - ela puxa a mala sempre com a mão direita;
+  - a mala aparece de frente ou em 3/4, com a seta visível.
+- **Checagem de espelhamento:** vista de frente, a seta aponta sempre para a DIREITA da tela. Se apontar para a esquerda, o plano saiu espelhado e tem de ser refeito.
+- **Cor:** "pale grey-blue, the exact tone of @Image1". Nunca azul-bebê e nunca prata.
+- **Prompt da folha de rosto:** `Character reference sheet, photorealistic, front / three-quarter / profile, plain light-grey background, soft daylight. Fictional Brazilian woman, about 31, light-brown skin, dark-brown voluminous curly hair in a high ponytail with a mustard-yellow scrunchie, two loose curls on the forehead, thick natural eyebrows, round face, big open smile, 1.60 m, average build. Fixed outfit: plain mustard-yellow windbreaker, plain white T-shirt, medium-blue straight jeans, plain white sneakers, small plain caramel crossbody bag. No glasses, no large earrings, no tattoos, no logos, no text. Must not resemble any real or famous person.`
+- **Voz:** feminina pt-BR com leve sotaque pernambucano, criada do zero em ferramenta com licença comercial, sem clonar ninguém.
+
+---
+
+Regras que valem para toda a turma da Charlots:
+
+**Formato:**
+- 9:16, 15 s, em 480p ou 720p.
+- Um corte a cada ~3 s, com ação em todos os planos.
+- O frame 0 é a capa: cenário espetacular já em ação, com personagem e mala em quadro.
+- Os 12-15 s finais são o bordão e um close nítido da mala, igual à @Image1.
+
+**Mala e personagem:**
+- Um personagem e uma mala por vídeo, e a mesma mala em todos os planos.
+- A mala só rola em piso liso. Ela é puxada pelo puxador, erguida pela alça ou, só no Téo, deitada para abrir.
+
+**Cenário e imagem:**
+- Sem quadro preto no início ou no fim.
+- Sem texto, placa ou letreiro legível, sem celular com tela visível e sem espelho, vitrine, janela de vidro ou água perto da mala.
+- Nenhum personagem, nome, logo ou música de terceiros. Paródia de gênero pode.
+- Torre Eiffel só de dia, e nada da pirâmide do Louvre nem da Acrópole.
+
+**Áudio:**
+- Voz alta e limpa desde o primeiro frame, perto de -14 LUFS, com som ambiente do lugar.
+- Música só de biblioteca comercial liberada.
+
+**Marca:**
+- Sem preço e sem selo de IA.
+- O nome da marca vai só na voz ou numa cartela de edição, nunca gerado pela IA.
+
+REFERÊNCIAS DE CONTINUIDADE — 31/10/2026
+Foto: PESSOA-Josi.jpg; áudio: VOZ-Josi.mp3. Origem: Josi no Fim do Caminho, entrega aprovada 9e6f0d1d-728f-4c9b-9e73-124ea4733b86; rosto t=12s; voz 1,30–2,55s, 4,40–5,90s, 8,30–9,25s e 11,00–12,95s. Fotograma e voz sintética do personagem fictício na própria entrega IA aprovada da Charlots; não são foto/voz de pessoa real. Recortes compostos quando mais de um intervalo. Uso como referência de rosto, timbre e continuidade; não repetir as palavras da amostra. A nova direção substitui fórmulas/bordões fixos descritos historicamente acima; roteiro e figurino da cena atual prevalecem.
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:mala-josi-seta-b098-20.jpg, imagem:PESSOA-Josi.jpg, voz:VOZ-Josi.mp3
+
+
+================ Leo Marceneiro (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:hf_20260922_161540_36a452ea-e625-48f2-9d13-1cda8f511818.png
+
+
+================ Livia Estudante (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:Persona.png, voz:Voz Maisa.MP3
+
+
+================ Marcão Segurança (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:hf_20260918_155536_bcfce214-adc3-4587-bdec-12a7a2e40d95.png, voz:Voz Marcao.MP3
+
+
+================ Marcela Guia de Turismo (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:hf_20260922_181736_a04ebeee-86e6-4930-835e-e5c82a5d2201.png
+
+
+================ Marcia - Dona de Casa (ativo=true)
+DESCRIÇÃO:
+Perfil: Mulher de meia-idade (40 e poucos anos), aparência natural e realista, cabelo castanho escuro preso em coque, sem maquiagem pesada. Veste uma camiseta branca básica e calça jeans clara — visual despojado, do dia a dia, que passa autenticidade e proximidade.
+
+Personalidade e tom: Passa a imagem de uma pessoa comum, confiável e experiente — o tipo de vizinha ou "tia" que entende de economia doméstica e sabe reconhecer um bom negócio. Não é uma vendedora "profissional" ou influenciadora, e sim alguém que fala de igual para igual, o que gera identificação com o público.
+
+Aplicação em vendas de celular: Essa persona funciona bem em anúncios que usam a fórmula "descoberta genuína" — como se ela tivesse achado uma promoção incrível e quisesse avisar as amigas. Frases como "não vou mentir, fiquei surpresa com o preço" ou "testei por uma semana e virei fã" combinam com essa imagem de autenticidade e confiança.
+
+Expressões disponíveis (pelas variações de rosto): neutra/séria (para depoimentos "sinceros"), sorridente (para satisfação com o produto) e falando/explicando (para tutoriais ou demonstrações do celular).
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:hf_20260918_153805_060fd1b6-9293-404d-9c1a-caff398ed3d0.png, voz:dona nene.MP3, voz:VOZ-Marcia-ptBR-08s9.mp3
+
+
+================ Neide Vó Viajante (ativo=true)
+DESCRIÇÃO:
+**Perfil:** Persona da marca Charlots (malas). Nunca aparece em vídeo da Uranyx.
+- Mulher brasileira fictícia, criada por IA, de 68 anos, de Caxias do Sul (RS). É costureira aposentada.
+- Pele clara, bochechas rosadas e linhas de expressão de quem ri muito. Cabelo prateado curto em chanel e batom rosa-coral.
+- É miúda: mede 1,55 m.
+- O figurino é fixo:
+  - ponchinho de tricô turquesa liso com franja;
+  - blusa branca lisa;
+  - saia midi azul-marinho;
+  - sapatilha preta;
+  - brinco pequeno de pérola.
+- Não usa óculos e a roupa não tem logo.
+
+**Personalidade e tom:**
+- É a vó que nunca está perdida: quem se perde é a excursão.
+- É sociável e mandona com carinho. Fala português com todo mundo como se todos entendessem, e nada no mundo a impressiona.
+- Bate duas palmas rápidas para chamar a turma.
+- Abre com "Cadê meu povo?" e fecha com "Bah... lá em Caxias tem maior.". Variações do fechamento: "lá em Caxias a festa é maior", "lá em Caxias a fila é maior".
+
+**Aplicação em vendas de mala:** Dramatização, nunca depoimento.
+- **A fórmula fixa da série:**
+  - Neide perde a excursão no meio de uma multidão, num lugar famoso.
+  - Ela para a mala em pé, estende o puxador e bate duas palmas.
+  - As listras rosa são vistas de longe e viram "bandeira de guia". Turistas perdidos se juntam achando que ela é a guia, e a excursão dela a encontra pela mala.
+  - Quem age é a Neide; a mala não se mexe sozinha.
+- Ela não fala preço, não diz "compre" e não dá opinião sobre a mala.
+- **Situações que funcionam:**
+  - revoada de pombos numa praça lotada de Lisboa;
+  - terraço branco de Santorini na hora do aplauso ao pôr do sol, em que ela agradece como se fosse para ela. Ninguém com celular na mão;
+  - roda de flamenco na Praça de Espanha, em Sevilha, em que as palmas dela entram no ritmo. Os azulejos não podem ter nome legível, e o violão é de biblioteca comercial.
+
+**Expressões disponíveis (pelas variações de rosto):**
+- indignação carinhosa, no "cadê meu povo?";
+- desdém orgulhoso, porque nada a impressiona;
+- alegria de reencontro.
+
+**Mala da personagem:** b017.20, Mala Listrada M1 tamanho 20, Rosa.
+- **Estoque hoje:** 420 (450 físico), o maior da Charlots.
+- **Foto oficial:** sim, no MEGA, em "M1 listrada/b017 M1 listrada Rosa/b017.20.png". Ainda não a conferi: antes do primeiro episódio é preciso ver o número de rodas e o desenho das listras.
+- A M1 é ABS e não tem anúncio com atributos. Não citar TSA nem número de rodas.
+- Não usar a b017.24, que está com o saldo físico vazio no banco.
+
+**Visual para a IA:**
+- **Referências:** @Image1 é a foto oficial da b017.20. @Image2 é a folha de rosto da Neide.
+- **Travas em todos os planos:**
+  - chanel prateado, ponchinho turquesa e batom coral;
+  - puxa a mala sempre com a mão esquerda;
+  - a mala aparece de frente ou em 3/4, com as listras visíveis.
+- **Cor e forma:** "the exact pink and stripe pattern of @Image1". Descrever a mala só pela foto, sem inventar detalhe.
+- **Rodas:** se a @Image1 mostrar só duas rodas, não gerar a mala rodando de frente. Essa regra é do MOLDE.
+- **Prompt da folha de rosto:** `Character reference sheet, photorealistic, front / three-quarter / profile, plain light-grey background, soft daylight. Fictional Brazilian woman, about 68, fair skin, rosy cheeks, laugh lines, short silver bob, coral-pink lipstick, petite 1.55 m. Fixed outfit: plain turquoise knitted poncho with fringe, plain white blouse, navy midi skirt, flat black shoes, small pearl stud earrings. No glasses, no logos, no text. Must not resemble any real or famous person.`
+- **Voz:** feminina pt-BR, animada, com leve sotaque gaúcho. Licença comercial, sem clonar ninguém.
+
+---
+
+Regras que valem para toda a turma da Charlots:
+
+**Formato:**
+- 9:16, 15 s, em 480p ou 720p.
+- Um corte a cada ~3 s, com ação em todos os planos.
+- O frame 0 é a capa: cenário espetacular já em ação, com personagem e mala em quadro.
+- Os 12-15 s finais são o bordão e um close nítido da mala, igual à @Image1.
+
+**Mala e personagem:**
+- Um personagem e uma mala por vídeo, e a mesma mala em todos os planos.
+- A mala só rola em piso liso. Ela é puxada pelo puxador, erguida pela alça ou, só no Téo, deitada para abrir.
+
+**Cenário e imagem:**
+- Sem quadro preto no início ou no fim.
+- Sem texto, placa ou letreiro legível, sem celular com tela visível e sem espelho, vitrine, janela de vidro ou água perto da mala.
+- Nenhum personagem, nome, logo ou música de terceiros. Paródia de gênero pode.
+- Torre Eiffel só de dia, e nada da pirâmide do Louvre nem da Acrópole.
+
+**Áudio:**
+- Voz alta e limpa desde o primeiro frame, perto de -14 LUFS, com som ambiente do lugar.
+- Música só de biblioteca comercial liberada.
+
+**Marca:**
+- Sem preço e sem selo de IA.
+- O nome da marca vai só na voz ou numa cartela de edição, nunca gerado pela IA.
+
+REFERÊNCIAS DE CONTINUIDADE — 31/10/2026
+Foto: PESSOA-Neide.jpg; áudio: VOZ-Neide.mp3. Origem: Neide, Professora de Ginástica, entrega aprovada 6c58019b-fc40-4495-80b2-af37870afb00; rosto t=3,2s; voz 0–1,95s e 12–14,95s. Fotograma e voz sintética do personagem fictício na própria entrega IA aprovada da Charlots; não são foto/voz de pessoa real. Recortes compostos quando mais de um intervalo. Uso como referência de rosto, timbre e continuidade; não repetir as palavras da amostra. A nova direção substitui fórmulas/bordões fixos descritos historicamente acima; roteiro e figurino da cena atual prevalecem.
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:mala-neide-listrada-b017-20.png, imagem:PESSOA-Neide.jpg, voz:VOZ-Neide.mp3
+
+
+================ Neymar — ficção IA (ativo=true)
+DESCRIÇÃO:
+Referência de Neymar para ficção IA da Charlots. Foto e amostra real de fala anexadas para estudo de identidade, timbre e cadência. Fonte do áudio: https://www.youtube.com/watch?v=lHM7mLU02O4; canal TNT Sports Brasil; trecho 49.3–58.3s; idioma pt. Recorte curto, sem transformar fala original em diálogo da peça. Este arquivo de referência não comprova autorização comercial, endosso ou permissão de clonagem. Seguir as condições do gerador para uso de voz real. Roupa e falas finais seguem o briefing.
+Foto de identidade: https://commons.wikimedia.org/wiki/File:Neymar_Junior_Brazil_V_Morocco_13_June_2026-40.jpg. Crédito: Bryan Berlin / Wikimedia Commons, CC BY-SA 4.0.
+REFERÊNCIA (etiqueta):
+Neymar / @Image1
+ARQUIVOS: imagem:PESSOA-Neymar.jpg, voz:VOZ-neymar.mp3
+
+
+================ Nilo — robô Charlots original (ativo=true)
+DESCRIÇÃO:
+Persona FICTÍCIA ORIGINAL exclusiva da linha Charlots. Robô cenográfico de viagem, curioso e orgulhoso, que deseja participar de jogos e situações humanas; não fixar uma fórmula de comportamento. Cabeça retangular arredondada turquesa, dois olhos circulares âmbar, grade escura no lugar de boca, torso creme, articulações cobre, duas pinças de DOIS dedos, dois braços, duas pernas curtas e pés largos sem rodas. Preservar estes elementos, sem rosto humano, celebridade ou franquia. Voz própria SINTÉTICA por formantes, português brasileiro, robótica clara; eSpeak NG1.52.0, voz pt-br, rate145,pitch32,range22,wordgap2; texto original gravado em08/12/2026. Não é clone ou recorte de fala de pessoa real, nem narrador/dublagem. Fonte do motor:https://github.com/espeak-ng/espeak-ng ; GPL-3.0-or-later. Loader0.2.4:https://github.com/thewh1teagle/espeakng-loader ; MIT. Só áudio gerado de texto original é distribuído, não o motor. Imagem original criada com image_gen nativo em08/12/2026, sem pessoa real ou modelo de produto. Amostra12,34s: Olá.Eu sou Nilo.Gosto de aprender com as pessoas.Se uma ideia der errado,podemos tentar de outro jeito.Vamos fazer uma coisa de cada vez. Amostra serve só de referência,as falas finais seguem cada roteiro. Respeitar condições do gerador; não prometer transferência idêntica. Não representa produto real,teste técnico ou endosso. Sem telas/letras/logos/capacidades tecnológicas novas por hábito. Ações de fantasia devem estar deliberadamente descritas na cena. Não vincular a Uranyx.
+REFERÊNCIA (etiqueta):
+Charlots — Nilo original, imagem + voz sintética
+ARQUIVOS: imagem:PESSOA-Nilo-original.png, voz:VOZ-Nilo-original.mp3
+
+
+================ Raphinha — ficção IA (ativo=true)
+DESCRIÇÃO:
+Referência de Raphinha para ficção IA da Charlots. Foto e amostra real de fala anexadas para estudo de identidade, timbre e cadência. Fonte do áudio: https://www.youtube.com/watch?v=7rtK6KHuOEE; canal Confederação Brasileira de Futebol; trecho 15.12–24.7s; idioma pt-BR. Recorte curto, sem transformar fala original em diálogo da peça. Este arquivo de referência não comprova autorização comercial, endosso ou permissão de clonagem. Seguir as condições do gerador para uso de voz real. Roupa e falas finais seguem o briefing.
+Foto de identidade: https://commons.wikimedia.org/wiki/File:Raphinha_Brazil_V_Morocco_13_June_2026-133_(cropped).jpg. Crédito: Bryan Berlin / Wikimedia Commons, CC BY-SA 4.0.
+REFERÊNCIA (etiqueta):
+Raphinha / imagem + voz
+ARQUIVOS: imagem:PESSOA-Raphinha.jpg, voz:VOZ-raphinha.mp3
+
+
+================ Renata Executiva (ativo=true)
+DESCRIÇÃO:
+**Perfil:** Persona da marca Charlots (malas). Nunca aparece em vídeo da Uranyx.
+- Mulher brasileira fictícia, criada por IA, de 36 anos, de São Paulo. Diretora comercial que vive entre aeroporto, táxi e reunião.
+- Pele morena clara, rosto anguloso, sobrancelhas marcadas e meio-sorriso confiante. Mede 1,68 m e é magra.
+- O cabelo é castanho-escuro, liso e sempre puxado num coque baixo e bem rente (efeito molhado).
+- O figurino é fixo em todos os episódios:
+  - terno cinza-chumbo (blazer de um botão e calça reta);
+  - camisa branca de colarinho, punho dobrado por cima da manga;
+  - sapatilha preta de bico fino;
+  - brinco de argola dourada pequena;
+  - relógio inteligente preto liso.
+- Não usa óculos nem bolsa (tudo vai na mala), e a roupa não tem logo nem texto.
+- O visual é de executiva real, elegante e prática, e passa competência com humor seco.
+
+**Personalidade e tom:**
+- É rápida, calma no caos e nunca se apavora. Vive no limite do horário e sempre chega exatamente a tempo.
+- Não é influenciadora nem vendedora: é a chefe que todo mundo queria ter (ou a colega que irrita de tão pontual).
+- A graça nasce do contraste: o mundo desmorona em volta e ela resolve com um gesto na mala, sem perder a pose.
+- Bordão: fecha com "Última não. Pontual." (ou variação: "Atrasada não. Pontual.").
+
+**Aplicação em vendas de mala:** Dramatização, nunca depoimento.
+- **A fórmula fixa da série "A Executiva Não Atrasa":**
+  - Renata está no limite do horário (embarque, reunião, apresentação) e com as mãos cheias.
+  - Um recurso da mala resolve a crise na hora: porta-copo lateral que abre, porta USB no topo pra carregar o celular, bolso frontal do notebook que abre sem deitar a mala, trava TSA de segredo.
+  - Quem resolve é a Renata usando a mala; a mala não se mexe sozinha.
+- Ela não fala preço, não diz "compre" e não dá opinião sobre a mala.
+- **Situações que funcionam:**
+  - última chamada do embarque, portão fechando;
+  - reunião por vídeo começando dentro do táxi, celular com 1%;
+  - apresentação para a diretoria e o notebook preso dentro da mala;
+  - concorrente pontual no mesmo voo (rival recorrente da série).
+
+**Expressões disponíveis:**
+- sobrancelha erguida, quando percebe a enrascada;
+- meio-sorriso de canto, quando resolve;
+- gole de café calmo olhando a câmera, no fechamento.
+
+**Mala da personagem:** b120.20, Mala dt Executivo ME2 tamanho 20, Cinza (fornecedor: LAP-DT2588 - Dark Grey - Trava Tripla).
+- **Estoque hoje (01/12):** 120. Anúncio ML Poofy MLB7957262482 (catálogo, Premium), usado na marcação de produto do YouTube.
+- **Referência:** filme de estúdio da ME2 cinza (criativo 3991f355, aprovado), quadros salvos em output/executiva/frames.
+- **O que a mala tem:** casco cinza-chumbo com nervuras verticais, moldura de alumínio, painel frontal (notebook) com duas travas pretas, porta USB-A + USB-C no topo, trava TSA de segredo, porta-copo preto dobrável na lateral, 4 rodas pretas, cavalinho dourado pequeno no topo do painel.
+- É a mesma mala em todos os episódios. Nunca trocar de mala no meio de um episódio.
+
+**Visual para a IA:**
+- **Referências:** @Image1 é a foto da Renata (gerada do zero por IA, Higgsfield Soul 2.0, job d73fe33c). @Image2 é a ME2 cinza de frente. @Image3 é o porta-copo lateral aberto.
+- **Travas em todos os planos:** o mesmo rosto; o mesmo coque baixo; o mesmo terno cinza-chumbo; a mala cinza-chumbo de nervuras verticais (nunca prata, nunca azul).
+- **Prompt da personagem:** `Full-body photo of an original fictional Brazilian businesswoman, about 36 years old, warm light-brown skin, dark brown hair in a sleek low bun, small gold hoop earrings, confident half-smile, sharp tailored charcoal-grey pantsuit with a crisp white shirt, black pointed flats, a slim black smartwatch, standing in a bright modern airport terminal concourse. No logos, no text. Must not resemble any real or famous person.`
+- **Voz:** feminina pt-BR, sotaque paulistano neutro, firme e seca, criada do zero, sem clonar ninguém.
+REFERÊNCIA (etiqueta):
+Renata / @Image1 (Soul 2.0 d73fe33c)
+ARQUIVOS: imagem:PESSOA-Renata.png, imagem:MALA-ME2-cinza-b120.20.png
+
+
+================ Renato Cariani — ficção IA (ativo=true)
+DESCRIÇÃO:
+Referência de Renato Cariani para ficção IA da Charlots. Foto e amostra real de fala anexadas para estudo de identidade, timbre e cadência. Fonte do áudio: https://www.youtube.com/watch?v=D8smrUEStkc; canal Flow Podcast; trecho 2540–2550s; idioma pt-BR. Recorte curto, sem transformar fala original em diálogo da peça. Este arquivo de referência não comprova autorização comercial, endosso ou permissão de clonagem. Seguir as condições do gerador para uso de voz real. Roupa e falas finais seguem o briefing.
+Foto de identidade: https://cariani.com.br/secabarriga-b/. Crédito: Site de Renato Cariani; retrato de divulgação.
+REFERÊNCIA (etiqueta):
+Renato Cariani / imagem + voz
+ARQUIVOS: imagem:PESSOA-Renato-Cariani.webp, voz:VOZ-cariani.mp3
+
+
+================ Roberto Beto Almeida - Corretor (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:hf_20260921_155042_d484509b-1ed8-4571-a21b-04661fc89c13.png, voz:Tcar.MP3
+
+
+================ Roberval do Grau - Motoboy (ativo=true)
+DESCRIÇÃO:
+Persona motoboy da marca Uranyx. Homem brasileiro, 33 anos, pele parda, cabelo preto curto com low fade, barba curta aparada, porte pesado (sobrepeso, rosto redondo, papada, barriga). Jaqueta de motociclista preta com faixas refletivas cinza, calca cargo preta, botas pretas, capacete preto na mao. Sem bag de entrega e sem alcas vermelhas.
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:ChatGPT Image 10 de ago. de 2026, 10_44_41.png, imagem:ChatGPT Image 10 de ago. de 2026, 11_10_53.png, imagem:ChatGPT Image 11 de ago. de 2026, 10_40_53.png, imagem:ChatGPT Image 5 de ago. de 2026, 15_40_32.png, voz:Roberval-do-Grau.mp3, voz:VOZ-Roberval-ptBR-06s8.mp3
+
+
+================ Rodrigo Matos - Trabalhador Rural (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:hf_20260918_195032_ab43cf7b-3445-459e-a8b3-4e58d4e91632.png, voz:Rodrigo Matos.MP3
+
+
+================ Ronaldinho — ficção IA (ativo=true)
+DESCRIÇÃO:
+Referência de Ronaldinho para ficção IA da Charlots. Foto e amostra real de fala anexadas para estudo de identidade, timbre e cadência. Fonte do áudio: https://www.youtube.com/watch?v=hx3seF73wEU; canal Rede Ronaldo; trecho 180.0–186.65s; idioma pt. Recorte curto, sem transformar fala original em diálogo da peça. Este arquivo de referência não comprova autorização comercial, endosso ou permissão de clonagem. Seguir as condições do gerador para uso de voz real. Roupa e falas finais seguem o briefing.
+Foto de identidade: https://commons.wikimedia.org/wiki/File:Ronaldinho_in_2019.jpg. Crédito: Marcos Corrêa/PR / Wikimedia Commons, CC BY 2.0.
+REFERÊNCIA (etiqueta):
+Ronaldinho / imagem + voz
+ARQUIVOS: imagem:PESSOA-Ronaldinho.jpg, voz:VOZ-ronaldinho.mp3
+
+
+================ Ronaldo Fenomeno — ficção IA (ativo=true)
+DESCRIÇÃO:
+Referência de Ronaldo Fenomeno para ficção IA da Charlots. Foto e amostra real de fala anexadas para estudo de identidade, timbre e cadência. Fonte do áudio: https://www.youtube.com/watch?v=qj0N8sb3_XQ; canal Flow Podcast; trecho 336.98–343.15s; idioma pt. Recorte curto, sem transformar fala original em diálogo da peça. Este arquivo de referência não comprova autorização comercial, endosso ou permissão de clonagem. Seguir as condições do gerador para uso de voz real. Roupa e falas finais seguem o briefing.
+Foto de identidade: https://commons.wikimedia.org/wiki/File:12.12.2025_%E2%80%93_Cerim%C3%B4nia_de_lan%C3%A7amento_do_SBT_News_-_54980664160_(cropped2).jpg. Crédito: Lula Oficial / Wikimedia Commons, CC BY-SA 4.0.
+REFERÊNCIA (etiqueta):
+Ronaldo Fenomeno / imagem + voz
+ARQUIVOS: imagem:PESSOA-Ronaldo-Fenomeno.jpg, voz:VOZ-ronaldo.mp3
+
+
+================ Seu Antonio Boleia (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:hf_20260921_195236_75c32de2-c81a-4550-b0ff-67d44400abe5.png
+
+
+================ Seu Sergio (ativo=true)
+DESCRIÇÃO:
+(vazia)
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:hf_20260922_164921_9e47965c-0580-437e-86d3-af9d67f127ca.png
+
+
+================ Sylvester Stallone — ficção IA (ativo=true)
+DESCRIÇÃO:
+Referência de Sylvester Stallone para ficção IA da Charlots. Foto e amostra real de fala anexadas para estudo de identidade, timbre e cadência. Fonte do áudio: https://www.youtube.com/watch?v=CDHR9tpgTT0; canal The Tonight Show Starring Jimmy Fallon; trecho 35.05–40.05s; idioma en. Recorte curto, sem transformar fala original em diálogo da peça. Este arquivo de referência não comprova autorização comercial, endosso ou permissão de clonagem. Seguir as condições do gerador para uso de voz real. Roupa e falas finais seguem o briefing.
+Foto de identidade: https://commons.wikimedia.org/wiki/File:Sylvester_Stallone_Cannes_2019.jpg. Crédito: Georges Biard / Wikimedia Commons, CC BY-SA 3.0.
+REFERÊNCIA (etiqueta):
+Sylvester Stallone / imagem + voz
+ARQUIVOS: imagem:PESSOA-Sylvester-Stallone.jpg, voz:VOZ-stallone.mp3
+
+
+================ Téo Leva-Tudo (ativo=true)
+DESCRIÇÃO:
+**Perfil:** Persona da marca Charlots (malas). Nunca aparece em vídeo da Uranyx.
+- Homem brasileiro fictício, criado por IA, de 30 anos, carioca.
+- Alto (1,88 m), magro e desengonçado, de braços compridos. Pele morena clara, barba rala de três dias e sorriso largo.
+- O cabelo é castanho-escuro, ondulado e bagunçado, aparecendo por baixo do chapéu.
+- O figurino é fixo:
+  - chapéu bucket verde-oliva liso;
+  - camiseta laranja-terracota lisa;
+  - bermuda cargo cáqui;
+  - meia branca alta;
+  - tênis bege liso;
+  - travesseiro de pescoço cinza, sempre pendurado no pescoço, até no calor. É a marca registrada dele.
+- Não usa óculos e a roupa não tem logo.
+
+**Personalidade e tom:**
+- É otimista e puxa conversa com qualquer um por mímica.
+- Compra tudo o que vê e leva tudo "vai que". Nunca se aperta.
+- A graça é a tranquilidade dele enquanto todo mundo em volta se desespera.
+- O tique é ajeitar o chapéu e apontar com os dois indicadores.
+- Os bordões são "Relaxa, cabe." e "Vai que, né.".
+
+**Aplicação em vendas de mala:** Dramatização, nunca depoimento.
+- **A fórmula fixa da série:**
+  - No meio de um cenário espetacular aparece um problema, ou uma compra inesperada.
+  - Téo deita a mala Sorriso de 24 e abre a tampa. Dali ele tira o que a cena precisa, ou guarda a compra da viagem.
+  - Exemplos: cobertor, gorros e garrafa térmica num mirante gelado dos Alpes; capas de chuva para a turma toda na troca da guarda em Londres; um queijo redondo do mercado de Alkmaar, na Holanda.
+- O que entra ou sai da mala tem de ser claramente menor que ela e caber de verdade numa mala média. Objeto que desafia o tamanho real vira propaganda enganosa.
+- Quem abre e fecha é o Téo; a mala não se mexe nem abre sozinha.
+- Ele não fala preço, não diz "compre" e não dá opinião sobre a mala.
+
+**Expressões disponíveis (pelas variações de rosto):**
+- despreocupação, com o sorriso largo;
+- "eu avisei", apontando com os dois indicadores;
+- orgulho, ao fechar a tampa.
+
+**Mala da personagem:** b055.24, Mala Sorriso M6 tamanho 24, Branco.
+- **Estoque hoje:** 55 (64 físico).
+- **Foto oficial:** sim, no MEGA, em "M6 sorriso/b055 M6 sorriso branca/B055.24.jpg", e no anúncio ML MLB6526850814. Ainda não a conferi.
+- **O que o anúncio ML confirma:** ABS, rígida, 4 rodas e fechadura TSA. Correias internas: não tem.
+- O nome da linha, "Sorriso", combina com ele.
+
+**Visual para a IA:**
+- **Referências:** @Image1 é a foto oficial da b055.24. @Image2 é a folha de rosto do Téo.
+- **Travas em todos os planos:**
+  - travesseiro de pescoço cinza, bucket verde-oliva e camiseta terracota;
+  - puxa a mala sempre com a mão esquerda;
+  - a mala aparece de frente ou em 3/4.
+- **Mala aberta:** deitada, com a câmera do lado da tampa. Vemos o casco da frente igual à @Image1 e as mãos dele, nunca o interior nem o forro.
+- **Cor:** "clean white exactly like @Image1". Em cenário com neve, a mala fica sempre contra o deck de madeira ou um fundo escuro, para não sumir na neve.
+- **Prompt da folha de rosto:** `Character reference sheet, photorealistic, front / three-quarter / profile, plain light-grey background, soft daylight. Fictional Brazilian man, about 30, light-brown skin, three-day stubble, wide grin, very tall and lanky 1.88 m, long arms, wavy messy dark-brown hair showing under the hat. Fixed outfit: plain olive-green bucket hat, plain terracotta-orange T-shirt, khaki cargo shorts, white crew socks pulled high, plain beige sneakers, grey travel neck pillow always around his neck. No glasses, no logos, no text. Must not resemble any real or famous person.`
+- **Voz:** masculina pt-BR, descontraída, com leve sotaque carioca. Licença comercial, sem clonar ninguém.
+
+---
+
+Regras que valem para toda a turma da Charlots:
+
+**Formato:**
+- 9:16, 15 s, em 480p ou 720p.
+- Um corte a cada ~3 s, com ação em todos os planos.
+- O frame 0 é a capa: cenário espetacular já em ação, com personagem e mala em quadro.
+- Os 12-15 s finais são o bordão e um close nítido da mala, igual à @Image1.
+
+**Mala e personagem:**
+- Um personagem e uma mala por vídeo, e a mesma mala em todos os planos.
+- A mala só rola em piso liso. Ela é puxada pelo puxador, erguida pela alça ou, só no Téo, deitada para abrir.
+
+**Cenário e imagem:**
+- Sem quadro preto no início ou no fim.
+- Sem texto, placa ou letreiro legível, sem celular com tela visível e sem espelho, vitrine, janela de vidro ou água perto da mala.
+- Nenhum personagem, nome, logo ou música de terceiros. Paródia de gênero pode.
+- Torre Eiffel só de dia, e nada da pirâmide do Louvre nem da Acrópole.
+
+**Áudio:**
+- Voz alta e limpa desde o primeiro frame, perto de -14 LUFS, com som ambiente do lugar.
+- Música só de biblioteca comercial liberada.
+
+**Marca:**
+- Sem preço e sem selo de IA.
+- O nome da marca vai só na voz ou numa cartela de edição, nunca gerado pela IA.
+
+REFERÊNCIAS DE CONTINUIDADE — 31/10/2026
+Foto: PESSOA-Teo.jpg; áudio: VOZ-Teo.mp3. Origem: Téo de Bermuda nos Alpes, entrega aprovada 97871b72-1c3a-4497-9b4e-8f415c570b37; rosto t=3,1s; voz 0,10–3,30s. Fotograma e voz sintética do personagem fictício na própria entrega IA aprovada da Charlots; não são foto/voz de pessoa real. Recortes compostos quando mais de um intervalo. Uso como referência de rosto, timbre e continuidade; não repetir as palavras da amostra. A nova direção substitui fórmulas/bordões fixos descritos historicamente acima; roteiro e figurino da cena atual prevalecem.
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:mala-teo-sorriso-b055-24.jpg, imagem:PESSOA-Teo.jpg, voz:VOZ-Teo.mp3
+
+
+================ Valdir Aposentado (ativo=true)
+DESCRIÇÃO:
+**Perfil:** Persona da marca Charlots (malas). Nunca aparece em vídeo da Uranyx.
+- Homem brasileiro fictício, criado por IA, de 61 anos, de Juiz de Fora (MG). Foi funcionário de cartório e continua formal até de férias.
+- Pele morena clara, cabelo grisalho curto e penteado de lado, bigode grisalho grosso sem barba e sobrancelhas grisalhas grossas.
+- Tem olhar calmo e uma leve barriga. Mede 1,72 m.
+- O figurino é fixo:
+  - terno de linho bege-claro;
+  - camisa azul-clara abotoada até o último botão, sem gravata;
+  - cinto marrom e sapato marrom de amarrar;
+  - chapéu de palha creme com fita marrom lisa.
+- Não usa óculos e a roupa não tem logo.
+
+**Personalidade e tom:**
+- É calmo e educado, e fala pouco e devagar.
+- Todo mundo acha que ele é uma autoridade (maestro, embaixador, guarda de trânsito), mas ele só estava procurando o ônibus da excursão.
+- A graça é a serenidade dele diante de uma multidão que obedece.
+- Quando fica sem graça, ajeita a aba do chapéu com dois dedos.
+- Abre com "Só tô procurando o ônibus..." e fecha com "Uai... é comigo?".
+
+**Aplicação em vendas de mala:** Dramatização, nunca depoimento.
+- **A fórmula fixa da série:**
+  - Valdir entra perdido num evento enorme.
+  - O visual da mala Escudo parece um brasão, e todos acham que ele é alguém importante. São as nervuras em V que convergem para um sulco central, com o emblema no topo.
+  - Quando ele sobe o puxador, o clique vira a deixa e a multidão reage: a orquestra começa, a guarda abre alas, a onda de bicicletas para em linha.
+  - Quem age é o Valdir, com o gesto no puxador; a mala não se mexe sozinha.
+- Ele não fala preço, não diz "compre" e não dá opinião sobre a mala.
+- **Situações que funcionam:**
+  - concerto ao ar livre diante de um palácio barroco em Viena, onde o contrarregra o leva ao pódio. A música é de compositor em domínio público, em gravação de biblioteca comercial;
+  - cerimônia de tapete vermelho na Praça do Comércio, em Lisboa, que termina no ônibus do grupo, sem letreiro;
+  - ponte de canal em Amsterdã na hora do rush das bicicletas, com o canal só ao fundo e desfocado.
+
+**Expressões disponíveis (pelas variações de rosto):**
+- serenidade, com o olhar calmo;
+- constrangimento educado, ajeitando o chapéu;
+- surpresa contida, no fechamento "é comigo?".
+
+**Mala da personagem:** b086.24, Mala Escudo P4 tamanho 24, Verde Escuro.
+- **Estoque hoje:** 49 (54 físico).
+- **Foto oficial:** sim, e conferida. Está no MEGA em "P4 escudo/b086 P4 escudo Verde escuro/24b086.jpg" e em cópia no scratchpad, `charlotes_fotos/escudo_b086_24.jpg`.
+- **O que a foto mostra:**
+  - casco verde-garrafa muito escuro;
+  - nervuras em V que descem até um sulco central, em desenho de escudo;
+  - emblema pequeno no topo;
+  - puxador preto com hastes prateadas;
+  - 4 rodas duplas pretas;
+  - nenhum texto.
+- A P4 não tem anúncio com atributos. Não citar TSA nem número de rodas em fala ou texto.
+- **Reserva, se o verde não segurar na IA:** b084.24, Escudo Azul Petróleo, estoque 30. A foto 24b084.jpg está no MEGA, mas não a conferi.
+
+**Visual para a IA:**
+- **Referências:** @Image1 é a foto oficial da b086.24. @Image2 é a folha de rosto do Valdir.
+- **Travas em todos os planos:**
+  - terno de linho bege, chapéu de palha creme e bigode grisalho;
+  - puxa a mala sempre com a mão direita;
+  - a mala aparece de frente ou em 3/4, com as nervuras em V e o emblema do topo visíveis.
+- **Cor:** "deep bottle green, NOT black, exact color of @Image1".
+- **Luz:** sempre luz de dia, de preferência quente. Em cena escura ou em 480p, o verde vira preto; se a mala sair preta, refazer.
+- **Prompt da folha de rosto:** `Character reference sheet, photorealistic, front / three-quarter / profile, plain light-grey background, soft daylight. Fictional Brazilian man, about 61, light-tan skin, short neat side-parted grey hair, thick grey moustache, no beard, bushy grey eyebrows, calm heavy-lidded eyes, slight belly, 1.72 m. Fixed outfit: light-beige linen suit, pale-blue shirt buttoned to the top, no tie, brown belt and brown lace-up shoes, cream straw hat with plain brown band. No glasses, no logos, no text. Must not resemble any real or famous person.`
+- **Voz:** masculina pt-BR, grave e pausada, com leve sotaque mineiro. Licença comercial, sem clonar ninguém.
+
+---
+
+Regras que valem para toda a turma da Charlots:
+
+**Formato:**
+- 9:16, 15 s, em 480p ou 720p.
+- Um corte a cada ~3 s, com ação em todos os planos.
+- O frame 0 é a capa: cenário espetacular já em ação, com personagem e mala em quadro.
+- Os 12-15 s finais são o bordão e um close nítido da mala, igual à @Image1.
+
+**Mala e personagem:**
+- Um personagem e uma mala por vídeo, e a mesma mala em todos os planos.
+- A mala só rola em piso liso. Ela é puxada pelo puxador, erguida pela alça ou, só no Téo, deitada para abrir.
+
+**Cenário e imagem:**
+- Sem quadro preto no início ou no fim.
+- Sem texto, placa ou letreiro legível, sem celular com tela visível e sem espelho, vitrine, janela de vidro ou água perto da mala.
+- Nenhum personagem, nome, logo ou música de terceiros. Paródia de gênero pode.
+- Torre Eiffel só de dia, e nada da pirâmide do Louvre nem da Acrópole.
+
+**Áudio:**
+- Voz alta e limpa desde o primeiro frame, perto de -14 LUFS, com som ambiente do lugar.
+- Música só de biblioteca comercial liberada.
+
+**Marca:**
+- Sem preço e sem selo de IA.
+- O nome da marca vai só na voz ou numa cartela de edição, nunca gerado pela IA.
+REFERÊNCIA (etiqueta):
+(vazia)
+ARQUIVOS: imagem:mala-valdir-escudo-b086-24.jpg
+
+
+================ Vinicius Junior — ficção IA (ativo=true)
+DESCRIÇÃO:
+Referência de Vinicius Junior para ficção IA da Charlots. Foto e amostra real de fala anexadas para estudo de identidade, timbre e cadência. Fonte do áudio: https://cbf.media/p/entrevistas-vinicius-jr-retorna-a-india-onde-foi-campeao-pela-selecao-sub-17-em-2016-01102026; canal CBF Media; trecho 14–21s; idioma pt-BR. Recorte curto, sem transformar fala original em diálogo da peça. Este arquivo de referência não comprova autorização comercial, endosso ou permissão de clonagem. Seguir as condições do gerador para uso de voz real. Roupa e falas finais seguem o briefing.
+Foto de identidade: https://commons.wikimedia.org/wiki/File:Vin%C3%ADcius_J%C3%BAnior_Brazil_V_Morocco_13_June_2026-207_(cropped).jpg. Crédito: Bryan Berlin / Wikimedia Commons, CC BY-SA 4.0.
+REFERÊNCIA (etiqueta):
+Vinicius Junior / imagem + voz
+ARQUIVOS: imagem:PESSOA-Vinicius-Junior.jpg, voz:VOZ-vini.mp3

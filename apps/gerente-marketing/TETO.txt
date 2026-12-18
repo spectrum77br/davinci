@@ -1,0 +1,5 @@
+# Teto de créditos do Higgsfield por dia, somando imagem e vídeo (regra em ferramentas/creditos.py).
+# Só o Marco ou o Eduardo mudam a linha de baixo. Só vale na fase gerar.
+# 16/12/2026 (criação): 400. É o número de partida proposto pelo Claude do MacBook do Marco, não uma ordem:
+# dá uns 6 vídeos de 66 créditos (a média do Wan nas entregas das agências), o bastante para 3 por dia em 2 marcas.
+400
