@@ -1,0 +1,1072 @@
+SET
+SET
+##### TITULOS DE TODOS OS ROTEIROS ATIVOS (marca | tipo | criado | personagens | feitos/aprovados | titulo)
+charlots | historia | 30/09 | Josi Viajante | 1/0 | Josi na Marcha Errada
+charlots | historia | 30/09 | Valdir Aposentado | 1/0 | Valdir, Embaixador por Engano
+charlots | historia | 30/09 | Neide Vó Viajante | 1/0 | Neide Reúne a Tropa
+charlots | historia | 30/09 | Téo Leva-Tudo | 1/1 | Téo no Forno de Sevilha
+charlots | historia | 30/09 | Josi Viajante | 1/1 | Josi e os Mímicos de Paris
+charlots | historia | 30/09 | Valdir Aposentado | 1/0 | Valdir, o Duque de Bruxelas
+charlots | historia | 30/09 | Neide Vó Viajante | 1/0 | Neide no Mar Laranja
+charlots | historia | 30/09 | Téo Leva-Tudo | 1/0 | Téo no Mercado de Queijo
+charlots | historia | 30/09 | Josi Viajante | 1/0 | Josi no Labirinto Branco
+charlots | historia | 30/09 | Valdir Aposentado | 2/0 | Valdir Dá a Largada
+charlots | historia | 30/09 | Neide Vó Viajante | 1/0 | Neide e a Chaleira da Islândia
+charlots | historia | 30/09 | Téo Leva-Tudo | 1/1 | Téo Leva a Praia pro Mirante
+charlots | historia | 30/09 | Josi Viajante | 1/1 | Josi no Fim do Caminho
+charlots | historia | 30/09 | Téo Leva-Tudo | 1/1 | Téo de Bermuda nos Alpes
+charlots | historia | 30/09 | Téo Leva-Tudo | 1/0 | Téo Serve o Chá em Londres
+charlots | historia | 01/10 | Téo Leva-Tudo | 1/0 | Travesseiro com Travesseiro
+charlots | historia | 01/10 | Téo Leva-Tudo | 1/1 | O Padrinho Prevenido
+charlots | historia | 01/10 | Téo Leva-Tudo | 1/1 | Téo e o Tênis Reserva
+charlots | historia | 01/10 | Téo Leva-Tudo | 1/1 | Castanholas de Reserva
+charlots | historia | 01/10 | Téo Leva-Tudo | 1/0 | A Paella Honesta
+charlots | historia | 02/10 | Josi Viajante | 1/0 | Josi, a Noiva Atrasada
+charlots | historia | 02/10 | Valdir Aposentado | 1/0 | Valdir, Senhor do Tempo
+charlots | historia | 02/10 | Neide Vó Viajante | 1/0 | A Meia-Lua da Vó
+charlots | historia | 02/10 | Téo Leva-Tudo | 1/0 | O Guia Sem Voz
+charlots | historia | 02/10 | Téo Leva-Tudo | 1/1 | Coceira de Estátua
+charlots | historia | 02/10 | Téo Leva-Tudo | 1/1 | Penteado Para a Vaca
+charlots | historia | 02/10 | Téo Leva-Tudo | 1/1 | Truco na Fila da Torre
+charlots | historia | 02/10 | Téo Leva-Tudo | 1/0 | Vista de Reserva
+charlots | historia | 03/10 | Neide Vó Viajante | 1/1 | Neide, Professora de Ginástica
+charlots | historia | 03/10 | Téo Leva-Tudo | 2/1 | A Tesoura da Inauguração
+charlots | historia | 03/10 | Téo Leva-Tudo | 1/0 | Festa Pra Um Desconhecido
+charlots | historia | 03/10 | Téo Leva-Tudo | 1/1 | Chinelo de Reserva
+charlots | historia | 03/10 | Téo Leva-Tudo | 1/1 | Bolha de Reserva
+charlots | historia | 05/10 | Josi Viajante | 1/0 | O Mirante da Cabra
+charlots | historia | 05/10 | Valdir Aposentado | 1/0 | O Dono do Dragão
+charlots | historia | 05/10 | Valdir Aposentado | 1/0 | Valdir, o Vilão do Fantoche
+charlots | historia | 05/10 | Neide Vó Viajante | 1/0 | Não Conheço Essa Gente
+charlots | historia | 05/10 | Téo Leva-Tudo | 1/1 | O Fole de Reserva
+charlots | historia | 05/10 | Téo Leva-Tudo | 1/0 | Beca de Reserva
+charlots | historia | 05/10 | Téo Leva-Tudo | 1/0 | Monstro de Reserva
+charlots | historia | 05/10 | Téo Leva-Tudo | 2/1 | Bigode de Leite
+charlots | historia | 05/10 | Téo Leva-Tudo | 1/0 | Sombrinha de Reserva
+charlots | historia | 07/10 | Neide Vó Viajante | 1/0 | O Ônibus Igualzinho
+charlots | historia | 07/10 | Téo Leva-Tudo | 1/1 | Grama de Reserva
+charlots | historia | 07/10 | Téo Leva-Tudo | 1/0 | Churros de Reserva
+charlots | historia | 07/10 | Téo Leva-Tudo | 2/1 | O Arbusto de Reserva
+charlots | historia | 07/10 | Téo Leva-Tudo | 1/1 | Trenó de Reserva
+charlots | historia | 07/10 | Téo Leva-Tudo | 1/0 | Feijão de Reserva
+charlots | historia | 08/10 | Neide Vó Viajante | 1/0 | Você Conta Duas Vezes
+charlots | historia | 08/10 | Neide Vó Viajante | 1/0 | Palminha Lenta da Vó
+charlots | historia | 08/10 | Neide Vó Viajante | 1/0 | Alguém Tem Que Ser a Adulta
+charlots | historia | 08/10 | Téo Leva-Tudo | 1/1 | Téo Cabendo na Foto: 100%
+charlots | historia | 08/10 | Téo Leva-Tudo | 1/0 | O Sétimo Ganso
+charlots | historia | 08/10 | Téo Leva-Tudo | 1/1 | A Ovelha de Lã
+charlots | historia | 09/10 | Valdir Aposentado | 1/1 | Em Casa em Guimarães
+charlots | historia | 09/10 | Valdir Aposentado | 1/1 | Uma Lembrancinha
+charlots | historia | 09/10 | Valdir Aposentado | 1/0 | A Manobra Que Não Era Aqui
+charlots | historia | 09/10 | Neide Vó Viajante | 1/0 | Neide, o Perfume
+charlots | historia | 09/10 | Neide Vó Viajante | 1/1 | Larga, Que a Mala É da Vó
+charlots | historia | 09/10 | Neide Vó Viajante | 1/1 | Já Pedi Chocolate Pra Todos
+charlots | historia | 13/10 | Josi Viajante | 1/0 | Multa Por Atraso
+charlots | historia | 13/10 | Josi Viajante | 1/0 | Cadê Você? Na Excursão.
+charlots | historia | 13/10 | Josi Viajante | 1/0 | Josi Debaixo da Torre Humana
+charlots | historia | 13/10 | Josi Viajante | 2/1 | A Desculpa Era Verdade
+charlots | historia | 13/10 | Valdir Aposentado | 1/0 | A Toalha do Garçom
+charlots | historia | 13/10 | Valdir Aposentado | 1/0 | Até Que Foi Rápido
+charlots | historia | 13/10 | Valdir Aposentado | 1/0 | A Festa Que Ninguém Ouve
+charlots | historia | 13/10 | Valdir Aposentado | 1/0 | Fila em Ordem Alfabética
+charlots | historia | 13/10 | Valdir Aposentado | 1/0 | Mineiro Contra a Bise
+charlots | historia | 13/10 | Neide Vó Viajante | 1/0 | O Morro Que Se Acha
+charlots | historia | 13/10 | Neide Vó Viajante | 1/0 | Só Uma Foto do Neto
+charlots | historia | 13/10 | Neide Vó Viajante | 1/0 | Dez Guias e Uma Vó
+charlots | historia | 13/10 | Neide Vó Viajante | 1/0 | A Casamenteira de Riquewihr
+charlots | historia | 13/10 | Neide Vó Viajante | 2/1 | A Vó Tradutora
+charlots | historia | 13/10 | Téo Leva-Tudo | 1/1 | O Elmo de Escorredor
+charlots | historia | 13/10 | Téo Leva-Tudo | 1/1 | Toda Esquina Uma Lembrancinha
+charlots | historia | 13/10 | Téo Leva-Tudo | 2/1 | O Travesseiro Virou Ninho
+charlots | historia | 14/10 | Josi Viajante | 1/0 | O Plano Perfeito (Quase)
+charlots | historia | 14/10 | Josi Viajante | 1/0 | Josi Contra a Neblina
+charlots | historia | 14/10 | Josi Viajante | 1/0 | Olha. Uma Maçaneta.
+charlots | historia | 14/10 | Josi Viajante | 1/0 | Josi Fura a Fila (Sem Querer)
+charlots | historia | 14/10 | Valdir Aposentado | 1/0 | Com ou Sem Cebola
+charlots | historia | 14/10 | Valdir Aposentado | 1/0 | A Excursão Que Se Escondia
+charlots | historia | 14/10 | Valdir Aposentado | 1/0 | Só Um Lanchinho
+charlots | historia | 14/10 | Valdir Aposentado | 1/0 | O Inspetor de Espreguiçadeiras
+charlots | historia | 14/10 | Valdir Aposentado | 1/0 | O Tango Mais Sério do Mundo
+charlots | historia | 14/10 | Valdir Aposentado | 1/0 | Devagar, Moço
+charlots | historia | 14/10 | Neide Vó Viajante | 1/0 | A Vó Desembrulhada
+charlots | historia | 14/10 | Neide Vó Viajante | 1/0 | O Nome do Guia: 100%
+charlots | historia | 14/10 | Neide Vó Viajante | 1/0 | Vó É Vó em Qualquer Lugar
+charlots | historia | 14/10 | Neide Vó Viajante | 1/0 | O Cocheiro Sorriu
+charlots | historia | 14/10 | Neide Vó Viajante | 1/0 | A Flautista de Caxias
+charlots | historia | 14/10 | Neide Vó Viajante | 1/0 | O Buquê Caiu na Vó
+charlots | historia | 14/10 | Téo Leva-Tudo | 1/1 | A Caixa Invisível
+charlots | historia | 14/10 | Téo Leva-Tudo | 1/0 | Os Aplausos Eram Pra Mim
+charlots | historia | 15/10 | Josi Viajante | 1/0 | O Combinado da Ponte
+charlots | historia | 15/10 | Josi Viajante | 1/0 | Não Sou Perfeita
+charlots | historia | 15/10 | Josi Viajante | 1/0 | Visto de Cima
+charlots | historia | 15/10 | Valdir Aposentado | 1/0 | O Chefe da Estação
+charlots | historia | 15/10 | Valdir Aposentado | 2/0 | O Duelo dos Chapéus
+charlots | historia | 15/10 | Valdir Aposentado | 1/0 | O Drama da Aba Torta
+charlots | historia | 15/10 | Valdir Aposentado | 1/0 | O Som da Rodinha
+charlots | historia | 15/10 | Valdir Aposentado | 1/1 | Uma Cama Por Pá
+charlots | historia | 15/10 | Valdir Aposentado | 1/0 | Sempre Alguém Cumprimenta
+charlots | historia | 15/10 | Neide Vó Viajante | 2/0 | Guris Que Eu Adotei Hoje
+charlots | historia | 15/10 | Neide Vó Viajante | 1/0 | Vó Fera, Vó Fofa
+charlots | historia | 15/10 | Neide Vó Viajante | 2/0 | Vó Feliz, Excursão em Pânico
+charlots | historia | 15/10 | Téo Leva-Tudo | 1/1 | Não Vou Comprar Mais Nada
+charlots | historia | 15/10 | Téo Leva-Tudo | 1/1 | A Mímica do Travesseiro
+charlots | historia | 16/10 | Josi Viajante | 1/0 | Vezes Que Achei Que Era Aqui
+charlots | historia | 16/10 | Josi Viajante | 1/0 | Ninguém Tá Vendo
+charlots | historia | 16/10 | Josi Viajante | 1/0 | Quatro Sopros
+charlots | historia | 16/10 | Josi Viajante | 1/0 | O Trem da Esquerda
+charlots | historia | 16/10 | Josi Viajante | 2/1 | Entrei no Pulo
+charlots | historia | 16/10 | Josi Viajante | 2/0 | O Tour dos Meus Atrasos
+charlots | historia | 16/10 | Valdir Aposentado | 1/0 | Assim Que Se Posa
+charlots | historia | 16/10 | Valdir Aposentado | 1/0 | O Cartão-Postal da Excursão
+charlots | historia | 16/10 | Valdir Aposentado | 1/1 | Uma Florzinha Discreta
+charlots | historia | 16/10 | Valdir Aposentado | 1/0 | Bom Dia, Valdir
+charlots | historia | 16/10 | Valdir Aposentado | 2/0 | Previsão do Tempo
+charlots | historia | 16/10 | Valdir Aposentado | 2/0 | O Macho Aposentado
+charlots | historia | 16/10 | Neide Vó Viajante | 1/0 | Não Vou Discutir
+charlots | historia | 16/10 | Neide Vó Viajante | 1/0 | Cuca Contra Cuca
+charlots | historia | 16/10 | Neide Vó Viajante | 1/1 | A Parrilla do Inimigo
+charlots | historia | 16/10 | Neide Vó Viajante | 2/0 | A Água Fervendo
+charlots | historia | 16/10 | Neide Vó Viajante | 2/0 | Sai o Guia, Entra a Vó
+charlots | historia | 16/10 | Téo Leva-Tudo | 2/0 | A Fila de Duas Horas
+charlots | historia | 16/10 | Téo Leva-Tudo | 2/1 | As Castanhas da Fila
+charlots | historia | 16/10 | Téo Leva-Tudo | 2/1 | O Giro de Halloween
+charlots | historia | 20/10 | Josi Viajante | 1/0 | O Pesadelo da Esteira
+charlots | historia | 20/10 | Josi Viajante | 1/1 | O Balão Não Espera
+charlots | historia | 20/10 | Josi Viajante | 1/0 | Vestida de Cebola
+charlots | historia | 20/10 | Valdir Aposentado | 1/0 | A Altura Exata
+charlots | historia | 20/10 | Valdir Aposentado | 1/1 | Xeque-Mate de Rodinha
+charlots | historia | 20/10 | Valdir Aposentado | 1/0 | O Forasteiro
+charlots | historia | 20/10 | Valdir Aposentado | 1/0 | Certifico e Dou Fé
+charlots | historia | 20/10 | Neide Vó Viajante | 1/0 | Missão: Voltar Sem Ninguém Ver
+charlots | historia | 20/10 | Neide Vó Viajante | 1/0 | Costureira Mede Antes
+charlots | historia | 20/10 | Neide Vó Viajante | 1/0 | Deixa Que Eu Levo, Vó
+charlots | historia | 20/10 | Téo Leva-Tudo | 1/1 | Dá Pra Fritar um Ovo
+charlots | historia | 20/10 | Téo Leva-Tudo | 1/0 | Desisto, Não Cabe
+charlots | historia | 20/10 | Téo Leva-Tudo | 1/1 | O Passeio da Mala
+charlots | historia | 21/10 | Josi Viajante | 1/0 | Sou Adulta
+charlots | historia | 21/10 | Josi Viajante | 1/0 | Sai Pela Direita
+charlots | historia | 21/10 | Josi Viajante | 1/0 | Tripulação, Portas em Modo Atraso
+charlots | historia | 21/10 | Valdir Aposentado | 1/0 | O Senhor da Neblina
+charlots | historia | 21/10 | Valdir Aposentado | 1/0 | Me Mostra Seu Look de Trilha
+charlots | historia | 21/10 | Neide Vó Viajante | 1/0 | Tour Pela Minha Excursão
+charlots | historia | 21/10 | Neide Vó Viajante | 1/0 | A Jurada de Caxias
+charlots | historia | 21/10 | Téo Leva-Tudo | 1/0 | O Degrau
+charlots | historia | 21/10 | Téo Leva-Tudo | 1/0 | Metade Cada
+charlots | historia | 21/10 | Téo Leva-Tudo | 2/1 | Não Tô Com Frio
+charlots | historia | 22/10 | Josi Viajante | 1/0 | Campeã de Careta
+charlots | historia | 22/10 | Josi Viajante | 1/1 | Bússola Contra Seta
+charlots | historia | 22/10 | Josi Viajante | 1/1 | Pergunte ao Arbusto
+charlots | historia | 22/10 | Josi Viajante | 1/0 | Tão Distraída
+charlots | historia | 22/10 | Josi Viajante | 1/0 | Quando Não Foi Culpa Minha
+charlots | historia | 22/10 | Josi Viajante | 1/0 | O Espantalho Também Quer Foto
+charlots | historia | 22/10 | Valdir Aposentado | 1/0 | O Que Pergunta o Caminho
+charlots | historia | 22/10 | Valdir Aposentado | 1/0 | Ouvido de Cartório
+charlots | historia | 22/10 | Valdir Aposentado | 1/0 | O Primeiro da Linhagem
+charlots | historia | 22/10 | Valdir Aposentado | 1/0 | Transmissão de Golfe
+charlots | historia | 22/10 | Valdir Aposentado | 1/0 | Na Verdade Ele Estava…
+charlots | historia | 22/10 | Neide Vó Viajante | 1/0 | O Lençol de Elástico
+charlots | historia | 22/10 | Neide Vó Viajante | 1/0 | O Anão da Praça
+charlots | historia | 22/10 | Neide Vó Viajante | 1/0 | Nem Todo Anjo
+charlots | historia | 22/10 | Neide Vó Viajante | 1/0 | Um Pastel de Nata às 16h
+charlots | historia | 22/10 | Neide Vó Viajante | 1/0 | A Chave do Segundo 2
+charlots | historia | 22/10 | Neide Vó Viajante | 1/0 | Aqui Tem Maior
+charlots | historia | 22/10 | Téo Leva-Tudo | 1/1 | Pantufa de Reserva
+charlots | historia | 22/10 | Téo Leva-Tudo | 1/0 | Acho Que Não Dá Tempo
+charlots | historia | 22/10 | Téo Leva-Tudo | 1/0 | Capítulo 2: O Tapete
+charlots | historia | 22/10 | Josi Viajante | 1/1 | Cabe de Primeira
+charlots | historia | 22/10 | Josi Viajante | 1/0 | A Fila Que Anda
+charlots | historia | 22/10 | Josi Viajante | 1/0 | Só a de Bordo
+charlots | historia | 22/10 | Josi Viajante | 1/0 | Slalom de Rodinha
+charlots | historia | 22/10 | Josi Viajante | 1/0 | POV: Sou a Mala da Josi
+charlots | historia | 22/10 | Josi Viajante | 2/0 | Baliza de Primeira
+charlots | historia | 22/10 | Josi Viajante | 2/0 | O Hack É a Mala
+charlots | historia | 22/10 | Valdir Aposentado | 1/0 | Verde-Garrafa
+charlots | historia | 22/10 | Valdir Aposentado | 1/0 | Tetris do Porão
+charlots | historia | 22/10 | Valdir Aposentado | 1/0 | Postura
+charlots | historia | 22/10 | Valdir Aposentado | 2/2 | Conferido em Casa
+charlots | historia | 22/10 | Valdir Aposentado | 2/0 | Valsa de Rodinha
+charlots | historia | 22/10 | Neide Vó Viajante | 1/0 | Cinco da Manhã
+charlots | historia | 22/10 | Neide Vó Viajante | 1/0 | Ponto de Encontro
+charlots | historia | 22/10 | Neide Vó Viajante | 1/1 | Come Mais Feijão
+charlots | historia | 22/10 | Neide Vó Viajante | 2/0 | Airport Walk: Expectativa x Realidade
+charlots | historia | 22/10 | Neide Vó Viajante | 2/0 | As Encomendas
+charlots | historia | 22/10 | Téo Leva-Tudo | 1/0 | A Régua de Tomada
+charlots | historia | 22/10 | Téo Leva-Tudo | 2/1 | A Van das Sacolas
+charlots | historia | 22/10 | Téo Leva-Tudo | 2/0 | Um Dedo Só
+charlots | historia | 23/10 | Josi Viajante | 1/0 | No Passo da Tripulação
+charlots | historia | 23/10 | Josi Viajante | 1/1 | A Escadaria da Estação
+charlots | historia | 23/10 | Josi Viajante | 1/1 | A Pilha do Estacionamento
+charlots | historia | 23/10 | Josi Viajante | 1/0 | O Puxador Que Desce
+charlots | historia | 23/10 | Josi Viajante | 1/0 | O Nó do Jipe
+charlots | historia | 23/10 | Valdir Aposentado | 1/0 | Não É Pau de Selfie
+charlots | historia | 23/10 | Valdir Aposentado | 1/0 | O Carrinho Teimoso
+charlots | historia | 23/10 | Valdir Aposentado | 1/0 | Cada Piso, Seu Protocolo
+charlots | historia | 23/10 | Valdir Aposentado | 1/0 | Último a Entrar, Primeiro a Sair
+charlots | historia | 23/10 | Valdir Aposentado | 1/0 | Peça do Castelo
+charlots | historia | 23/10 | Valdir Aposentado | 1/0 | Nivelado
+charlots | historia | 23/10 | Neide Vó Viajante | 1/0 | A Fuga da Vó
+charlots | historia | 23/10 | Neide Vó Viajante | 1/0 | Tipos de Vó no Aeroporto
+charlots | historia | 23/10 | Neide Vó Viajante | 1/0 | O Bebê Dormiu
+charlots | historia | 23/10 | Neide Vó Viajante | 1/0 | O País Mais Alto do Mundo
+charlots | historia | 23/10 | Neide Vó Viajante | 1/1 | Vó Desinfluencer
+charlots | historia | 23/10 | Neide Vó Viajante | 1/0 | É Pra Volta
+charlots | historia | 23/10 | Téo Leva-Tudo | 1/1 | Luz de Reserva
+charlots | historia | 23/10 | Téo Leva-Tudo | 1/0 | Dois Cabides
+charlots | historia | 23/10 | Téo Leva-Tudo | 1/1 | A Cinta da Esteira
+charlots | historia | 24/10 | Josi Viajante | 1/0 | Olé na Ciclovia
+charlots | historia | 24/10 | Josi Viajante | 1/0 | Beliche de Cima
+charlots | historia | 24/10 | Josi Viajante | 1/0 | Uma Mão Só
+charlots | historia | 24/10 | Josi Viajante | 1/0 | Meia-Volta
+charlots | historia | 24/10 | Josi Viajante | 1/0 | 2019 × Hoje
+charlots | historia | 24/10 | Josi Viajante | 1/0 | A Catraca do Metrô
+charlots | historia | 24/10 | Valdir Aposentado | 1/0 | Gaveta de Arquivo
+charlots | historia | 24/10 | Valdir Aposentado | 1/0 | A Máquina Aprovou
+charlots | historia | 24/10 | Valdir Aposentado | 1/0 | O Chapéu Não Cai
+charlots | historia | 24/10 | Valdir Aposentado | 1/0 | Depois do Senhor
+charlots | historia | 24/10 | Valdir Aposentado | 1/0 | A Loja de Cerâmica
+charlots | historia | 24/10 | Neide Vó Viajante | 1/0 | A Quadrilha da Fila
+charlots | historia | 24/10 | Neide Vó Viajante | 1/0 | O Carrinho Dourado
+charlots | historia | 24/10 | Neide Vó Viajante | 1/0 | O Desenho do Motorista
+charlots | historia | 24/10 | Neide Vó Viajante | 1/0 | A Vó do Bagageiro
+charlots | historia | 24/10 | Neide Vó Viajante | 1/0 | Um Minuto de Parada
+charlots | historia | 24/10 | Neide Vó Viajante | 1/0 | Na Altura da Vó
+charlots | historia | 24/10 | Téo Leva-Tudo | 1/1 | Pernoite no Saguão
+charlots | historia | 24/10 | Téo Leva-Tudo | 1/1 | Fantasia Obrigatória
+charlots | historia | 24/10 | Téo Leva-Tudo | 1/0 | A Escadinha
+charlots | historia | 25/10 | Josi Viajante | 1/0 | De Lado Ela Passa
+charlots | historia | 25/10 | Josi Viajante | 1/1 | É de Bordo, Mainha
+charlots | historia | 25/10 | Josi Viajante | 1/0 | Checagem da Seta
+charlots | historia | 25/10 | Josi Viajante | 1/0 | Erros de Gravação
+charlots | historia | 25/10 | Josi Viajante | 2/1 | Duelo na Puszta
+charlots | historia | 25/10 | Josi Viajante | 2/1 | O Motorista Pontual
+charlots | historia | 25/10 | Valdir Aposentado | 1/0 | Old Money Sem Querer
+charlots | historia | 25/10 | Valdir Aposentado | 1/0 | Duas Alças
+charlots | historia | 25/10 | Valdir Aposentado | 1/0 | Tipos de Aposentado no Hotel
+charlots | historia | 25/10 | Valdir Aposentado | 2/1 | A Porta Verde
+charlots | historia | 25/10 | Valdir Aposentado | 2/0 | O Carregador
+charlots | historia | 25/10 | Valdir Aposentado | 2/0 | O POV Mais Calmo da Internet
+charlots | historia | 25/10 | Neide Vó Viajante | 1/0 | A Régua da Vó
+charlots | historia | 25/10 | Neide Vó Viajante | 1/0 | Eu Vou a Pé, Guri
+charlots | historia | 25/10 | Neide Vó Viajante | 1/0 | Uma Viagem Só
+charlots | historia | 25/10 | Neide Vó Viajante | 2/0 | A Vó do Fundo da Foto
+charlots | historia | 25/10 | Neide Vó Viajante | 2/0 | Comercial de Carro
+charlots | historia | 25/10 | Téo Leva-Tudo | 2/0 | Sobrou Espaço
+charlots | historia | 25/10 | Téo Leva-Tudo | 2/0 | O Tripé
+charlots | historia | 25/10 | Téo Leva-Tudo | 2/1 | Sem Capacete, Sem Bicicleta
+charlots | historia | 26/10 | Josi Viajante | 2/1 | Conheci Alguém
+charlots | historia | 26/10 | Neide Vó Viajante | 2/1 | Alguém Se Opõe?
+charlots | historia | 26/10 | Josi Viajante | 2/0 | Primeira Viagem: a Apresentação
+charlots | historia | 26/10 | Valdir Aposentado | 2/0 | Uma Palavra
+charlots | historia | 26/10 | Neide Vó Viajante | 2/0 | Passo Um: Chama a Tua Mãe
+charlots | historia | 26/10 | Neide Vó Viajante | 2/0 | Quanto Tempo a Vó Fica?
+charlots | historia | 26/10 | Téo Leva-Tudo | 1/0 | Leva-Tudo Anônimos
+charlots | historia | 27/10 | Valdir Aposentado | 1/0 | Vou Indo
+charlots | historia | 27/10 | Josi Viajante | 1/0 | Boa Tarde
+charlots | historia | 27/10 | Valdir Aposentado | 1/0 | Esse Trem
+charlots | historia | 28/10 | Josi Viajante | 2/1 | Disponibilidade Imediata
+charlots | historia | 28/10 | Valdir Aposentado | 2/0 | Algo a Declarar
+charlots | historia | 30/10 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • Avulso — Ronaldo: Museu dos Melhores Momentos
+charlots | historia | 30/10 | Neymar — ficção IA | 0/0 | PRIORIDADE • Avulso — Neymar: A Janela de Transferência
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA | 0/0 | PRIORIDADE • Avulso — Stallone: A Missão Era Uma Foto
+charlots | historia | 30/10 | Renato Cariani — ficção IA | 0/0 | PRIORIDADE • Avulso — Cariani: O Dia do Lixo
+charlots | historia | 30/10 | Ronaldinho — ficção IA | 0/0 | PRIORIDADE • Avulso — Ronaldinho: Marcação Individual
+charlots | historia | 30/10 | Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • Avulso — Senna: Pit Stop de Hotel
+charlots | historia | 30/10 | Vinicius Junior — ficção IA+Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • Concentração em BC — Ep. 2/2: Quem Manda no Passeio
+charlots | historia | 30/10 | Vinicius Junior — ficção IA+Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • Concentração em BC — Ep. 1/2: A Escalação
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • Férias Sem Treino — Ep. 2/2: Só Mais Uma
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • Férias Sem Treino — Ep. 1/2: O Pacto
+charlots | historia | 30/10 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • Avulso — Hoje Eu Sou Uma Pessoa Normal
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • Avulso — Operação Pernilongo
+charlots | historia | 30/10 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • Avulso — O Passeio Não Era Guiado
+charlots | historia | 30/10 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • Avulso — O Copiloto Respeitoso Demais
+charlots | historia | 30/10 | Vinicius Junior — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • Avulso — O Disfarce Mais Óbvio de Balneário
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • Avulso — A Porta Já Estava Aberta
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • Avulso — O Segurança Era Para Ele
+charlots | historia | 30/10 | Vinicius Junior — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • Avulso — Reunião de Emergência Para Sair
+charlots | historia | 30/10 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • Avulso — A Vista Era Para Todo Mundo
+charlots | historia | 30/10 | Ronaldo Fenomeno — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • Avulso — O Fã Era do Fã
+charlots | historia | 30/10 | Renato Cariani — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • Avulso — O Descanso Tem Intervalo
+charlots | historia | 30/10 | Neymar — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • Avulso — O Guia Turístico Não Leu Até o Fim
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • Avulso — O Agente Secreto Marcou Para Amanhã
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • Avulso — O Tradutor Não Veio
+charlots | historia | 30/10 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 1/1 | PRIORIDADE • Avulso — A Última Coisa Que Faltava
+charlots | historia | 30/10 | Vinicius Junior — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • Avulso — Dois Minutinhos em Horário de Futebol
+charlots | historia | 30/10 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • Avulso — Capitão Até a Primeira Conta
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • Avulso — O Herói Não Pode Estragar a Foto
+charlots | historia | 30/10 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • Avulso — O Vilão Era o Próprio Casaco
+charlots | historia | 30/10 | Ronaldinho — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • Avulso — A Largada Era No Andar Errado
+charlots | historia | 31/10 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 31/10 • Avulso — A Caminhada Virou Contemplação
+charlots | historia | 31/10 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 31/10 • Avulso — A Coletiva do Almoço
+charlots | historia | 31/10 | Sylvester Stallone — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 31/10 • Avulso — Um Pedido Sem Ameaça
+charlots | historia | 31/10 | Ronaldinho — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 31/10 • Avulso — Engenharia da Cadeira de Praia
+charlots | historia | 31/10 | Vinicius Junior — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 31/10 • Avulso — A Dona do Calçadão
+charlots | historia | 31/10 | Neide Vó Viajante | 1/0 | PRIORIDADE • 31/10 • Avulso — O Túnel Com Vista Para o Mar
+charlots | historia | 31/10 | Téo Leva-Tudo | 1/1 | PRIORIDADE • 31/10 • Avulso — Paz Interior em Volume Máximo
+charlots | historia | 31/10 | Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 31/10 • A Conta Antiga — Ep. 1/2: Com Você
+charlots | historia | 31/10 | Josi Viajante+Neide Vó Viajante | 1/1 | PRIORIDADE • 31/10 • A Conta Antiga — Ep. 2/2: A Promessa
+charlots | historia | 31/10 | Josi Viajante | 1/0 | PRIORIDADE • 31/10 • Avulso — O Look Não Aceita Devolução
+charlots | historia | 01/11 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 1/0 | PRIORIDADE • 01/11 • Avulso — O Interrogatório do Último Biscoito
+charlots | historia | 01/11 | Neymar — ficção IA+Renato Cariani — ficção IA | 1/1 | PRIORIDADE • 01/11 • Avulso — O Cumprimento Não Encaixou
+charlots | historia | 01/11 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 1/0 | PRIORIDADE • 01/11 • Avulso — Quinze Segundos de Folga
+charlots | historia | 01/11 | Vinicius Junior — ficção IA+Sylvester Stallone — ficção IA | 1/0 | PRIORIDADE • 01/11 • Avulso — A Autoridade do Herói
+charlots | historia | 01/11 | Ronaldinho — ficção IA+Neide Vó Viajante | 1/0 | PRIORIDADE • 01/11 • Avulso — A Primeira Aula do Bruxo
+charlots | historia | 01/11 | Téo Leva-Tudo+Josi Viajante | 1/0 | PRIORIDADE • 01/11 • Avulso — O Guru Precisou Esperar
+charlots | historia | 01/11 | Téo Leva-Tudo+Neide Vó Viajante | 1/0 | PRIORIDADE • 01/11 • Avulso — Reserva Com Vista Para o Mar
+charlots | historia | 01/11 | Josi Viajante | 1/0 | PRIORIDADE • 01/11 • Avulso — Ela Não Precisou Atender
+charlots | historia | 01/11 | Neide Vó Viajante | 1/0 | PRIORIDADE • 01/11 • Avulso — O Mapinha de Bolso
+charlots | historia | 01/11 | Téo Leva-Tudo | 1/0 | PRIORIDADE • 01/11 • Avulso — Entrevista Para Descansar
+charlots | historia | 02/11 | Sylvester Stallone — ficção IA+Ronaldo Fenomeno — ficção IA | 1/0 | PRIORIDADE • 02/11 • Avulso — A Despedida Mais Difícil
+charlots | historia | 02/11 | Téo Leva-Tudo+Renato Cariani — ficção IA | 1/0 | PRIORIDADE • 02/11 • Avulso — Quem Piscar Perde
+charlots | historia | 02/11 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 02/11 • Avulso — Documentário do Turista
+charlots | historia | 02/11 | Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 02/11 • Avulso — A Sombra Entrou de Férias
+charlots | historia | 02/11 | Vinicius Junior — ficção IA+Raphinha — ficção IA | 1/1 | PRIORIDADE • 02/11 • Avulso — O Protetor Venceu os Dois
+charlots | historia | 02/11 | Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 02/11 • Fuga da Excursão — Ep. 1/2: Flagrada
+charlots | historia | 02/11 | Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 02/11 • Fuga da Excursão — Ep. 2/2: O Álibi
+charlots | historia | 02/11 | Téo Leva-Tudo | 1/0 | PRIORIDADE • 02/11 • Avulso — O Sorteio Muito Democrático
+charlots | historia | 02/11 | Téo Leva-Tudo+Neide Vó Viajante | 1/0 | PRIORIDADE • 02/11 • Avulso — Não Sou Fácil de Convencer
+charlots | historia | 02/11 | Téo Leva-Tudo+Josi Viajante | 1/0 | PRIORIDADE • 02/11 • Avulso — Papel Não Dá Zoom
+charlots | historia | 04/11 | Neymar — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 04/11 • Avulso — O Segundo que Sobrou
+charlots | historia | 04/11 | Neymar — ficção IA | 0/0 | PRIORIDADE • 04/11 • Avulso — O Disfarce Perfeito Demais
+charlots | historia | 04/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA+Ronaldinho — ficção IA | 1/1 | PRIORIDADE • 04/11 • Avulso — O Sósia Profissional
+charlots | historia | 04/11 | Sylvester Stallone — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 04/11 • Avulso — A Última Vaga no Filme
+charlots | historia | 04/11 | Vinicius Junior — ficção IA+Raphinha — ficção IA | 1/0 | PRIORIDADE • 04/11 • Avulso — Reserva em Miniatura
+charlots | historia | 04/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 04/11 • Avulso — Embarque para a Cozinha
+charlots | historia | 04/11 | Téo Leva-Tudo+Neide Vó Viajante | 1/0 | PRIORIDADE • 04/11 • Avulso — Téo Veio no Vento
+charlots | historia | 04/11 | Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 04/11 • Avulso — Invisível, Menos a Bagagem
+charlots | historia | 04/11 | Téo Leva-Tudo+Neide Vó Viajante | 1/0 | PRIORIDADE • 04/11 • Avulso — Gramado Cabe no Enquadramento
+charlots | historia | 04/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 04/11 • Avulso — O Atalho Deu a Volta
+charlots | historia | 05/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 05/11 • Operação Chave — Ep. 1/2: O Corredor Vermelho
+charlots | historia | 05/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 05/11 • Operação Chave — Ep. 2/2: A Saída Era Dele
+charlots | historia | 05/11 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 05/11 • Avulso — Duelo pela Última Tomada
+charlots | historia | 05/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 05/11 • Avulso — O Gigante Pediu um Laço
+charlots | historia | 05/11 | Neymar — ficção IA+Ronaldo Fenomeno — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 05/11 • Avulso — Falta Técnica no Xadrez
+charlots | historia | 05/11 | Téo Leva-Tudo+Josi Viajante | 1/0 | PRIORIDADE • 05/11 • Avulso — A Praia Veio no Tênis
+charlots | historia | 05/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 1/1 | PRIORIDADE • 05/11 • Lembrança Viva — Ep. 1/2: O Globo Trouxe o Téo
+charlots | historia | 05/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 1/1 | PRIORIDADE • 05/11 • Lembrança Viva — Ep. 2/2: Garantia da Lembrança
+charlots | historia | 05/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 05/11 • Avulso — A Fila Vendeu o Passeio
+charlots | historia | 05/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 05/11 • Avulso — Assombração com Serviço de Quarto
+charlots | historia | 13/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 13/11 • A torcida do espirro
+charlots | historia | 13/11 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 13/11 • Expedição Meio-Fio
+charlots | historia | 13/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 13/11 • Som de durão
+charlots | historia | 13/11 | Ronaldinho — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 13/11 • Tapete de aluguel — Ep. 1/2: A decolagem vazia
+charlots | historia | 13/11 | Ronaldinho — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 13/11 • Tapete de aluguel — Ep. 2/2: Pouso particular
+charlots | historia | 13/11 | Vinicius Junior — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 13/11 • A aula de desfilar
+charlots | historia | 13/11 | Ronaldinho — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 13/11 • O maestro da obra
+charlots | historia | 13/11 | Neymar — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 13/11 • O muro de ar
+charlots | historia | 13/11 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 13/11 • A corrida do copo cheio
+charlots | historia | 13/11 | Sylvester Stallone — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 13/11 • O sussurro de estádio
+charlots | historia | 13/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 13/11 • O guarda-chuva voltou do avesso
+charlots | historia | 13/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 13/11 • O aluguel da estátua
+charlots | historia | 13/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 13/11 • A ilha do tapete de banho
+charlots | historia | 13/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 13/11 • A encomenda era o sino — Ep. 1/2: A caixa desafinada
+charlots | historia | 13/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 13/11 • A encomenda era o sino — Ep. 2/2: O ensaio saiu andando
+charlots | historia | 13/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 13/11 • O assento do pôster
+charlots | historia | 13/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 13/11 • A porta do camarim
+charlots | historia | 13/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 13/11 • O mapa que precisava de dois
+charlots | historia | 13/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 13/11 • Recital para uma planta
+charlots | historia | 13/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 13/11 • O balé da mesa bamba
+charlots | historia | 14/11 | Ronaldo Fenomeno — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 14/11 • O retrato sem campeão
+charlots | historia | 14/11 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 14/11 • O banco dos reservas de verdade
+charlots | historia | 14/11 | Sylvester Stallone — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 14/11 • A porta que exigiu ensaio
+charlots | historia | 14/11 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 14/11 • O mar devolveu a última palavra
+charlots | historia | 14/11 | Renato Cariani — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 14/11 • A demonstração em miniatura
+charlots | historia | 14/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 14/11 • A cortina que virou figurino
+charlots | historia | 14/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 14/11 • A receita de vento
+charlots | historia | 14/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 14/11 • O carimbo sem tinta
+charlots | historia | 14/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 14/11 • O aviso chegou adiantado
+charlots | historia | 14/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 14/11 • A volta do envelope vazio
+charlots | historia | 15/11 | Neymar — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 15/11 • A volta de reconhecimento
+charlots | historia | 15/11 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 15/11 • O bruxo do papel
+charlots | historia | 15/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 15/11 • Silêncio de inauguração
+charlots | historia | 15/11 | Vinicius Junior — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 15/11 • O passe com testemunha
+charlots | historia | 15/11 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 15/11 • A mala no lugar marcado
+charlots | historia | 15/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 15/11 • A empreiteira de biscoito
+charlots | historia | 15/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 15/11 • A aposentadoria do carrinho
+charlots | historia | 15/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 15/11 • O varal das gravidades
+charlots | historia | 15/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 15/11 • O ensaio do ponto final
+charlots | historia | 15/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 15/11 • O endereço do eco
+charlots | historia | 16/11 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 16/11 • O réu é o vento
+charlots | historia | 16/11 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 16/11 • Devolução em tempo real
+charlots | historia | 16/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 16/11 • O aviso em câmera lenta
+charlots | historia | 16/11 | Vinicius Junior — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 16/11 • Uma volta em torno da bola
+charlots | historia | 16/11 | Renato Cariani — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 16/11 • A cadeira do treinador
+charlots | historia | 16/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 16/11 • A maquete pediu sombra
+charlots | historia | 16/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 16/11 • A balança da feira virou gangorra
+charlots | historia | 16/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 16/11 • Desfile de pregadores
+charlots | historia | 16/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 16/11 • O ensaio da ponteira
+charlots | historia | 16/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 16/11 • O porteiro de papel
+charlots | historia | 17/11 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 17/11 • Audição de vitral
+charlots | historia | 17/11 | Neymar — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 17/11 • O relógio tem um jurado
+charlots | historia | 17/11 | Sylvester Stallone — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 17/11 • A dobra do casarão
+charlots | historia | 17/11 | Vinicius Junior — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 17/11 • A concorrente era a fita
+charlots | historia | 17/11 | Ronaldo Fenomeno — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 17/11 • O hóspede que coube na colher
+charlots | historia | 17/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 17/11 • A prova do embrulho
+charlots | historia | 17/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 17/11 • A partida que perdeu o apito
+charlots | historia | 17/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 17/11 • O nó da sombra
+charlots | historia | 17/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 17/11 • Roda de quatro tempos
+charlots | historia | 17/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 17/11 • A neve caiu na direção errada
+charlots | historia | 18/11 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 18/11 • A bateria chegou de férias
+charlots | historia | 18/11 | Renato Cariani — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 18/11 • O boneco só queria sentar
+charlots | historia | 18/11 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 18/11 • O homem que perdeu o norte
+charlots | historia | 18/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 18/11 • O atacante da última azeitona
+charlots | historia | 18/11 | Ronaldo Fenomeno — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 18/11 • O rei que alugou um degrau
+charlots | historia | 18/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 18/11 • A excursão do guarda-roupa
+charlots | historia | 18/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 18/11 • Vó ganhou altura — sem plataforma
+charlots | historia | 18/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 18/11 • A locomotiva do cochicho
+charlots | historia | 18/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 18/11 • Fiscal de colher nenhuma
+charlots | historia | 18/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 18/11 • O turista saiu do quadro
+charlots | historia | 19/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 19/11 • O invasor só veio buscar o casaco
+charlots | historia | 19/11 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 19/11 • O ator perdeu para a sinopse
+charlots | historia | 19/11 | Ronaldinho — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 19/11 • O quiosque de achados impossíveis
+charlots | historia | 19/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 19/11 • Marcação sem adversário
+charlots | historia | 19/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 19/11 • A cerimônia do cafezinho
+charlots | historia | 19/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 19/11 • A assembleia dos passos
+charlots | historia | 19/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 19/11 • O cabide ganhou o palco
+charlots | historia | 19/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 19/11 • A entrevista do sanduíche
+charlots | historia | 19/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 19/11 • O frevo da tampa
+charlots | historia | 19/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 19/11 • A crítica aplaudiu o silêncio
+charlots | historia | 20/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 20/11 • Operação pernilongo
+charlots | historia | 20/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 20/11 • O túnel não é para você
+charlots | historia | 20/11 | Ronaldo Fenomeno — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 20/11 • O controle de voltar dois passos
+charlots | historia | 20/11 | Ronaldinho — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 20/11 • A vaga era para a sombra
+charlots | historia | 20/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 20/11 • O treino secreto do campeão
+charlots | historia | 20/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 20/11 • A excursão perdeu a guia
+charlots | historia | 20/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 20/11 • O dragão saiu pelo lado errado
+charlots | historia | 20/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 20/11 • O vento contratou um guarda-costas
+charlots | historia | 20/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 20/11 • O ensaio do susto deu trabalho
+charlots | historia | 20/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 20/11 • A morte perdeu a paciência
+charlots | historia | 21/11 | Sylvester Stallone — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 21/11 • O disfarce esqueceu os sapatos
+charlots | historia | 21/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 21/11 • O pedido veio com interrogatório
+charlots | historia | 21/11 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 21/11 • O adversário trouxe o regulamento
+charlots | historia | 21/11 | Vinicius Junior — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 21/11 • O atalho encurtou o guia
+charlots | historia | 21/11 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 21/11 • A mala estava pronta, o herói não
+charlots | historia | 21/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 21/11 • O casaco tinha reserva
+charlots | historia | 21/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 21/11 • A excursão entrou no volume errado
+charlots | historia | 21/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 21/11 • A praça correu primeiro — Ep. 1/2: Ninguém chega
+charlots | historia | 21/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 21/11 • A praça correu primeiro — Ep. 2/2: A saída era do lado
+charlots | historia | 21/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 21/11 • A despedida pegou o passageiro errado
+charlots | historia | 22/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 22/11 • O guarda-costas perdeu o protegido
+charlots | historia | 22/11 | Vinicius Junior — ficção IA+Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 22/11 • Pedra, papel e um tamanho desnecessário
+charlots | historia | 22/11 | Neymar — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 22/11 • O narrador não deixou ir — Ep. 1/2: Até a saída tem comentário
+charlots | historia | 22/11 | Neymar — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 22/11 • O narrador não deixou ir — Ep. 2/2: Quem conta perde o passeio
+charlots | historia | 22/11 | Ronaldo Fenomeno — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 22/11 • O planeta estava preso no pulso
+charlots | historia | 22/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 22/11 • A praça escutava a ansiedade
+charlots | historia | 22/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 22/11 • Pode passar — os dois foram junto
+charlots | historia | 22/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 22/11 • O filme mudo perdeu para o lanche
+charlots | historia | 22/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 22/11 • Duas malas, uma acusação — Ep. 1/2: A sua é essa?
+charlots | historia | 22/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 22/11 • Duas malas, uma acusação — Ep. 2/2: A prova estava do lado de fora
+charlots | historia | 23/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 23/11 • A queda de braço perdeu o horário
+charlots | historia | 23/11 | Ronaldinho — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 23/11 • O truque cresceu demais — Ep. 1/2: A bola não cabe na mentira
+charlots | historia | 23/11 | Ronaldinho — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 23/11 • O truque cresceu demais — Ep. 2/2: O espetáculo vai ter que ficar
+charlots | historia | 23/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 23/11 • O gol não estava no enquadramento — Ep. 1/2: Ensaiaram tudo menos a bola
+charlots | historia | 23/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 23/11 • O gol não estava no enquadramento — Ep. 2/2: A comemoração ficou pronta primeiro
+charlots | historia | 23/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 23/11 • O leilão devolveu o peixe
+charlots | historia | 23/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 23/11 • A meia ficou com o papel principal
+charlots | historia | 23/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 23/11 • O buquê não conseguiu sair da mesa
+charlots | historia | 23/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 23/11 • O cofre era um novelo
+charlots | historia | 23/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 23/11 • A inauguração não podia ter vento
+charlots | historia | 24/11 | Ronaldo Fenomeno — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 24/11 • Dobrou o céu — Ep. 1/2: O mapa não era tão pequeno
+charlots | historia | 24/11 | Ronaldo Fenomeno — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 24/11 • Dobrou o céu — Ep. 2/2: A mão que não pode ir ao bolso
+charlots | historia | 24/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 24/11 • O substituto ficou com a melhor parte
+charlots | historia | 24/11 | Sylvester Stallone — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 24/11 • A entrada triunfal precisa de fôlego
+charlots | historia | 24/11 | Renato Cariani — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 24/11 • O retrato precisava que ele saísse
+charlots | historia | 24/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 24/11 • A nuvem ganhou serviço
+charlots | historia | 24/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 24/11 • O chão virou lava só até alguém perder
+charlots | historia | 24/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 24/11 • A surpresa escapou por dentro
+charlots | historia | 24/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 24/11 • Os passos entregaram o discreto
+charlots | historia | 24/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 24/11 • O maestro precisa parar o vento
+charlots | historia | 24/11 | Téo Leva-Tudo | 2/1 | Téo em: O dilema da mala quebrada — Capítulo 3
+charlots | historia | 24/11 | Téo Leva-Tudo | 2/1 | Téo em: O dilema da mala quebrada — Capítulo 1
+charlots | historia | 24/11 | Téo Leva-Tudo | 2/1 | Téo em: O dilema da mala quebrada — Capítulo 2
+charlots | historia | 25/11 | Renato Cariani — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 25/11 • O discurso saiu em confete
+charlots | historia | 25/11 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 25/11 • O duelo era faxina — Ep. 1/2: A primeira investida
+charlots | historia | 25/11 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 25/11 • O duelo era faxina — Ep. 2/2: O contra-ataque tem duas bordas
+charlots | historia | 25/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 25/11 • O abismo tinha a espessura de uma corda
+charlots | historia | 25/11 | Sylvester Stallone — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 25/11 • A obra-prima era para refrescar
+charlots | historia | 25/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 25/11 • A melhor aluna nem estava na aula
+charlots | historia | 25/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 25/11 • O tapete tem vertigem — Ep. 1/2: Voo de rodapé
+charlots | historia | 25/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 25/11 • O tapete tem vertigem — Ep. 2/2: Os passageiros viraram transporte
+charlots | historia | 25/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 25/11 • O jornal não queria ficar fechado
+charlots | historia | 25/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 25/11 • A máquina de chamar perdeu para o dedo
+charlots | historia | 26/11 | Renato Cariani — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 26/11 • O rei ganhou a pedra inteira
+charlots | historia | 26/11 | Sylvester Stallone — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 26/11 • O cumprimento ainda não chegou
+charlots | historia | 26/11 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 26/11 • Uma assinatura e o verso inteiro
+charlots | historia | 26/11 | Ronaldinho — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 26/11 • O retrato levou a cara junto
+charlots | historia | 26/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 26/11 • O duelo terminou na cebola
+charlots | historia | 26/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 26/11 • A estátua pediu intervalo
+charlots | historia | 26/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 26/11 • A regata saiu de serviço
+charlots | historia | 26/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 26/11 • O tribunal tinha farelo na toga
+charlots | historia | 26/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 26/11 • A orelha não estava ouvindo
+charlots | historia | 26/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 26/11 • A armadura chegou primeiro no abraço
+charlots | historia | 27/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 27/11 • O assalto saiu no prejuízo
+charlots | historia | 27/11 | Ronaldinho — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 27/11 • O tamanho do peixe depende da história
+charlots | historia | 27/11 | Renato Cariani — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 27/11 • O rei só podia dar um passo
+charlots | historia | 27/11 | Ronaldinho — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 27/11 • O concerto era só do bigode
+charlots | historia | 27/11 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 27/11 • O ensaio de desculpas deu certo demais
+charlots | historia | 27/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 27/11 • A aula de etiqueta ganhou um babador gigante
+charlots | historia | 27/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 27/11 • Quem precisava da venda era o cacto
+charlots | historia | 27/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 27/11 • O mistério morava na lupa — Ep. 1/2: O suspeito acompanha o detetive
+charlots | historia | 27/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 27/11 • O mistério morava na lupa — Ep. 2/2: A prova veio com o detetive
+charlots | historia | 27/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 27/11 • O presente estava por fora
+charlots | historia | 28/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 28/11 • Sociedade do copo — Ep. 1/2: Ele bebeu do meu sem encostar
+charlots | historia | 28/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 28/11 • Sociedade do copo — Ep. 2/2: A independência ficou sem água
+charlots | historia | 28/11 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 28/11 • Crédito no tempo — Ep. 1/2: Meu eu de amanhã chegou sem ficha
+charlots | historia | 28/11 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 28/11 • Crédito no tempo — Ep. 2/2: O devedor precisa voltar antes de ir
+charlots | historia | 28/11 | Vinicius Junior — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 28/11 • O tradutor do passarinho passou do limite
+charlots | historia | 28/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 28/11 • A sabotadora não conseguiu deixar bagunçado
+charlots | historia | 28/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 28/11 • O verdadeiro terror era abrir o saquinho
+charlots | historia | 28/11 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 28/11 • A ampulheta só andava sem fiscalização
+charlots | historia | 28/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 28/11 • Reunião a portas de guardanapo fechadas
+charlots | historia | 28/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 28/11 • A crítica era do verso do quadro
+charlots | historia | 29/11 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 29/11 • A sombra pediu o lugar do valentão
+charlots | historia | 29/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 29/11 • O atalho sempre saía atrás
+charlots | historia | 29/11 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 29/11 • O perseguidor só queria devolver a carteira
+charlots | historia | 29/11 | Renato Cariani — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 29/11 • A chuva escolheu o guarda-chuva
+charlots | historia | 29/11 | Ronaldo Fenomeno — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 29/11 • O hipnotizador se esqueceu de não olhar
+charlots | historia | 29/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 29/11 • O buquê devolvia a responsabilidade
+charlots | historia | 29/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 29/11 • A bolha não aceitou provocação
+charlots | historia | 29/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 29/11 • A mão presa era só o punhado
+charlots | historia | 29/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 29/11 • A mala já estava pronta; o chapéu não
+charlots | historia | 29/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 29/11 • O guia não conseguia sustentar o nariz
+charlots | historia | 30/11 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 30/11 • A guerra pelo último granulado
+charlots | historia | 30/11 | Sylvester Stallone — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 30/11 • O brinde cruzou os braços
+charlots | historia | 30/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 30/11 • O sorvete pediu transferência — episódio1
+charlots | historia | 30/11 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 30/11 • O sorvete pediu transferência — episódio2
+charlots | historia | 30/11 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 30/11 • O cumprimento tinha outro chapéu embaixo
+charlots | historia | 30/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 30/11 • A aula de dizer não chegou na hora errada
+charlots | historia | 30/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 30/11 • A dobradura aprendeu a voar — episódio1
+charlots | historia | 30/11 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 30/11 • A dobradura aprendeu a voar — episódio2
+charlots | historia | 30/11 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 30/11 • O quique estava na mão da sonoplasta
+charlots | historia | 30/11 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 30/11 • O elogio veio com laço de presente
+charlots | historia | 01/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 01/12 • O sopro era da vela
+charlots | historia | 01/12 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 01/12 • A toalha tinha um segundo dono
+charlots | historia | 01/12 | Ronaldo Fenomeno — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 01/12 • O VIP ficou guardando o lugar vazio
+charlots | historia | 01/12 | Renato Cariani — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 01/12 • O dinheiro do truque tinha dono
+charlots | historia | 01/12 | Ronaldinho — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 01/12 • O pacote silencioso tinha sininhos
+charlots | historia | 01/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 01/12 • Colete para uma travessia de vinte centímetros
+charlots | historia | 01/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 01/12 • O mágico fez sumir a plateia
+charlots | historia | 01/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 01/12 • O carrinho levou o piloto
+charlots | historia | 01/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 01/12 • O invisível virou cabide
+charlots | historia | 01/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 01/12 • O desenho não queria ser apagado
+charlots | historia | 02/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 02/12 • O monstro precisava de um ajudante
+charlots | historia | 02/12 | Vinicius Junior — ficção IA+Neymar — ficção IA | 0/0 | PRIORIDADE • 02/12 • A comemoração chegou antes da bola
+charlots | historia | 02/12 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 02/12 • O eco não aceitou a rendição
+charlots | historia | 02/12 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 02/12 • O espaguete virou um cabo de guerra
+charlots | historia | 02/12 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 02/12 • O retrato contratou o modelo como cavalete
+charlots | historia | 02/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 02/12 • O discurso ficou alto demais
+charlots | historia | 02/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 02/12 • O espirro trocou o guia de lugar
+charlots | historia | 02/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 02/12 • O reflexo quis folga
+charlots | historia | 02/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 02/12 • O fantoche entregou o próprio dono
+charlots | historia | 02/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 02/12 • A sobremesa trouxe inverno para a mesa
+charlots | historia | 03/12 | Sylvester Stallone — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 03/12 • O assalto do mímico — 1: O refém entendeu outra cena
+charlots | historia | 03/12 | Sylvester Stallone — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 03/12 • O assalto do mímico — 2: A primeira palavra foi um pedido
+charlots | historia | 03/12 | Renato Cariani — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 03/12 • O peso de uma pena
+charlots | historia | 03/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 03/12 • O truque perdeu o copo opaco
+charlots | historia | 03/12 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 03/12 • A reverência chegou ao avesso
+charlots | historia | 03/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 03/12 • Um fio de cerimônia — 1: A onda que não podia continuar
+charlots | historia | 03/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 03/12 • Um fio de cerimônia — 2: A rainha teve de enrolar o manto
+charlots | historia | 03/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 03/12 • O solo do triângulo ocupou a música inteira
+charlots | historia | 03/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 03/12 • A mão firme não era a do pintor
+charlots | historia | 03/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 03/12 • O guarda-chuva estava aberto para a pessoa errada
+charlots | historia | 05/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 05/12 • O duelo acabou antes de a fome passar
+charlots | historia | 05/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 05/12 • O leiloeiro deu o lance sem querer
+charlots | historia | 05/12 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 05/12 • Mesa para dois — 1: O jantar ficou sem espaço
+charlots | historia | 05/12 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 05/12 • Mesa para dois — 2: Passa o sal lá do outro lado
+charlots | historia | 05/12 | Renato Cariani — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 05/12 • O valentão precisou de uma âncora
+charlots | historia | 05/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 05/12 • O dublê ouviu o golpe errado — 1: Corta antes de bater
+charlots | historia | 05/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 05/12 • O dublê ouviu o golpe errado — 2: Aplauso virou trabalho
+charlots | historia | 05/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 05/12 • A pipa pescou o céu — 1: Veio coisa demais na linha
+charlots | historia | 05/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 05/12 • A pipa pescou o céu — 2: A pescaria ganhou regador
+charlots | historia | 05/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 05/12 • A faixa de chegada embrulhou o vencedor
+charlots | historia | 06/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 06/12 • O cumprimento prendeu a luta — 1: Dois passos para ninguém bater
+charlots | historia | 06/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 06/12 • O cumprimento prendeu a luta — 2: O vencedor ficou com as quatro luvas
+charlots | historia | 06/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 06/12 • O truque saiu com a mão inteira
+charlots | historia | 06/12 | Ronaldinho — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 06/12 • O detetive seguiu o culpado até o próprio pé
+charlots | historia | 06/12 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 06/12 • Virar o tabuleiro não virou a vantagem
+charlots | historia | 06/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 06/12 • O binóculo aproximou a discussão — 1: Perto demais para fingir que não ouviu
+charlots | historia | 06/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 06/12 • O binóculo aproximou a discussão — 2: O acordo ficou no meio do caminho
+charlots | historia | 06/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 06/12 • O fiscal ficou fora do próprio cordão
+charlots | historia | 06/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 06/12 • A campeã saiu pelo avesso do labirinto
+charlots | historia | 06/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 06/12 • A tragédia deixou água para a equipe inteira
+charlots | historia | 07/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 07/12 • O desarme acabou com a festa
+charlots | historia | 07/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 07/12 • Cupido acertou o próprio ego
+charlots | historia | 07/12 | Ronaldinho — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 07/12 • A mancha ficou elegante demais
+charlots | historia | 07/12 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 07/12 • O espantalho teve de escolher o que proteger
+charlots | historia | 07/12 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 07/12 • O mergulhador fez a entrada pelo lado errado
+charlots | historia | 07/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 07/12 • A cópia também queria o aplauso — 1: O assistente entrou na frente
+charlots | historia | 07/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 07/12 • A cópia também queria o aplauso — 2: Dois mágicos debaixo de um pano
+charlots | historia | 07/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 07/12 • A pegadinha recebeu parabéns antes do susto
+charlots | historia | 07/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 07/12 • O casaco trocou de passageira
+charlots | historia | 07/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 07/12 • O castelo não precisava de campainha
+charlots | historia | 08/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 08/12 • O vampiro recebeu uma sombra de bolso
+charlots | historia | 08/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 08/12 • A estrela do xerife pegou serviço demais
+charlots | historia | 08/12 | Ronaldinho — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 08/12 • O boliche organizou uma fuga — 1: Os pinos tinham outro plano
+charlots | historia | 08/12 | Ronaldinho — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 08/12 • O boliche organizou uma fuga — 2: O jogador virou goleiro
+charlots | historia | 08/12 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 08/12 • O goleiro defendeu o gol que trouxe de casa
+charlots | historia | 08/12 | Nilo — robô Charlots original+Josi Viajante | 0/0 | PRIORIDADE • 08/12 • Nilo não tinha uma mão de papel
+charlots | historia | 08/12 | Téo Leva-Tudo+Nilo — robô Charlots original+Neide Vó Viajante | 0/0 | PRIORIDADE • 08/12 • O assobio de Nilo chamou um trem de gente
+charlots | historia | 08/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 08/12 • A espiã precisou sair do próprio jornal
+charlots | historia | 08/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 08/12 • A raquete que não devolvia a bola virou cesta
+charlots | historia | 08/12 | Nilo — robô Charlots original+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 08/12 • O tribunal foi julgado pelo próprio barulho
+charlots | historia | 09/12 | Vinicius Junior — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 09/12 • O maior pedaço do último bolinho
+charlots | historia | 09/12 | Ronaldo Fenomeno — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 09/12 • Uma ponte inteira de despedida
+charlots | historia | 09/12 | Sylvester Stallone — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 09/12 • O retrato de uma orelha
+charlots | historia | 09/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 09/12 • O atalho de papel
+charlots | historia | 09/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 09/12 • A escultura ganhou um banquinho
+charlots | historia | 09/12 | Renato Cariani — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 09/12 • O náufrago de sapato branco
+charlots | historia | 09/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 09/12 • O soluço tinha solo
+charlots | historia | 09/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 09/12 • O eclipse do biscoito
+charlots | historia | 09/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 09/12 • Aluga-se até a porta abrir
+charlots | historia | 09/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 09/12 • Quem ficou com a chuva?
+charlots | historia | 10/12 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 10/12 • A estreia de quem estende o tapete
+charlots | historia | 10/12 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 10/12 • Uma empada por mão
+charlots | historia | 10/12 | Vinicius Junior — ficção IA+Raphinha — ficção IA | 1/0 | PRIORIDADE • 10/12 • Sai pelo verso
+charlots | historia | 10/12 | Renato Cariani — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 10/12 • O sorvete não entrou na câmera lenta
+charlots | historia | 10/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 10/12 • O preço da prata
+charlots | historia | 10/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 10/12 • A aniversariante da central
+charlots | historia | 10/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 10/12 • A barra do fantasma
+charlots | historia | 10/12 | Nilo — robô Charlots original+Neide Vó Viajante | 0/0 | PRIORIDADE • 10/12 • A peça que faltou no café
+charlots | historia | 10/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 10/12 • O primeiro troco do porquinho
+charlots | historia | 10/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 10/12 • O bolso invisível ficou na mesa
+charlots | historia | 11/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 11/12 • Guarda esse espirro
+charlots | historia | 11/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 11/12 • Um solo de triângulo nas Cataratas
+charlots | historia | 11/12 | Sylvester Stallone — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 11/12 • Sobrou um pires
+charlots | historia | 11/12 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 11/12 • O passo que veio no sapato
+charlots | historia | 11/12 | Vinicius Junior — ficção IA+Ayrton Senna — ficção IA | 1/0 | PRIORIDADE • 11/12 • Resgate em escala reduzida
+charlots | historia | 11/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 11/12 • Achados antes de perdidos
+charlots | historia | 11/12 | Nilo — robô Charlots original+Neide Vó Viajante | 0/0 | PRIORIDADE • 11/12 • O terceiro círculo
+charlots | historia | 11/12 | Téo Leva-Tudo+Nilo — robô Charlots original | 0/0 | PRIORIDADE • 11/12 • A pegada com um dedo a mais
+charlots | historia | 11/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 11/12 • A estátua cobra por movimento
+charlots | historia | 11/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 11/12 • Uma palavrinha de agradecimento
+charlots | historia | 12/12 | Ronaldinho — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 12/12 • Pista móvel
+charlots | historia | 12/12 | Sylvester Stallone — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 12/12 • Cai o pano. Ainda tem um dedo.
+charlots | historia | 12/12 | Vinicius Junior — ficção IA+Neymar — ficção IA | 1/0 | PRIORIDADE • 12/12 • Papel de presente
+charlots | historia | 12/12 | Ronaldo Fenomeno — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 12/12 • O quadro muda de dono
+charlots | historia | 12/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 12/12 • O intervalo do mímico
+charlots | historia | 12/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 12/12 • Medalha para o embrulho de alumínio
+charlots | historia | 12/12 | Nilo — robô Charlots original+Josi Viajante | 0/0 | PRIORIDADE • 12/12 • O quarto azulejo
+charlots | historia | 12/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 12/12 • Leva a vitrine inteira
+charlots | historia | 12/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 12/12 • O tamanho da pescaria
+charlots | historia | 12/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 12/12 • Uma arara de quatro patas
+charlots | historia | 13/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA | 0/0 | PRIORIDADE • 13/12 • O monstro também cansa
+charlots | historia | 13/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 13/12 • A final de três pernas
+charlots | historia | 13/12 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 13/12 • Favor devolver a tempestade
+charlots | historia | 13/12 | Vinicius Junior — ficção IA+Ayrton Senna — ficção IA | 1/0 | PRIORIDADE • 13/12 • Dou-lhe uma abanada
+charlots | historia | 13/12 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 13/12 • Cada um paga o seu almoço de novo
+charlots | historia | 13/12 | Nilo — robô Charlots original+Neide Vó Viajante | 0/0 | PRIORIDADE • 13/12 • A vela mudou de aniversariante
+charlots | historia | 13/12 | Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 13/12 • O quarteto veio inteiro
+charlots | historia | 13/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 1/1 | PRIORIDADE • 13/12 • Ligação a cobrar
+charlots | historia | 13/12 | Téo Leva-Tudo+Josi Viajante | 1/0 | PRIORIDADE • 13/12 • Terceira estação da mesma árvore
+charlots | historia | 13/12 | Josi Viajante+Neide Vó Viajante | 1/0 | PRIORIDADE • 13/12 • A cabeça vai na frente
+charlots | historia | 15/12 | Sylvester Stallone — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 14/12 • Entrega de mão dupla
+charlots | historia | 15/12 | Ronaldo Fenomeno — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 14/12 • O prêmio de fôlego
+charlots | historia | 15/12 | Vinicius Junior — ficção IA+Renato Cariani — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 14/12 • O bigode escolhe o elenco
+charlots | historia | 15/12 | Neymar — ficção IA+Raphinha — ficção IA | 0/0 | PRIORIDADE • 14/12 • Um país de dois passos
+charlots | historia | 15/12 | Vinicius Junior — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 14/12 • A voz ficou no palco
+charlots | historia | 15/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 14/12 • O fermento veio à despedida
+charlots | historia | 15/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 14/12 • De onde vem a maré da sopa
+charlots | historia | 15/12 | Téo Leva-Tudo+Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 14/12 • Quem pediu o replay também volta
+charlots | historia | 15/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 14/12 • A concha entrega o final
+charlots | historia | 15/12 | Nilo — robô Charlots original+Neide Vó Viajante | 0/0 | PRIORIDADE • 14/12 • A costureira apagou o céu
+charlots | historia | 15/12 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 15/12 • O ladrão de sombra — 1. Duas sombras, uma fuga
+charlots | historia | 15/12 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 15/12 • O ladrão de sombra — 2. Devolução com assinatura
+charlots | historia | 15/12 | Sylvester Stallone — ficção IA+Renato Cariani — ficção IA+Ronaldinho — ficção IA | 0/0 | PRIORIDADE • 15/12 • O cavalo veio empurrando o café
+charlots | historia | 15/12 | Renato Cariani — ficção IA+Ronaldo Fenomeno — ficção IA | 0/0 | PRIORIDADE • 15/12 • A barra queria subir sozinha
+charlots | historia | 15/12 | Raphinha — ficção IA+Ayrton Senna — ficção IA | 0/0 | PRIORIDADE • 15/12 • A gaita devolveu as moedas
+charlots | historia | 15/12 | Josi Viajante+Neide Vó Viajante | 0/0 | PRIORIDADE • 15/12 • Um casaco com inverno no forro
+charlots | historia | 15/12 | Téo Leva-Tudo+Nilo — robô Charlots original | 0/0 | PRIORIDADE • 15/12 • O dado pediu uma mesa maior
+charlots | historia | 15/12 | Téo Leva-Tudo+Neide Vó Viajante | 0/0 | PRIORIDADE • 15/12 • O restaurante invisível deixou louça
+charlots | historia | 15/12 | Téo Leva-Tudo+Josi Viajante | 0/0 | PRIORIDADE • 15/12 • O pintor teve que remar de volta
+charlots | historia | 15/12 | Nilo — robô Charlots original+Neide Vó Viajante | 0/0 | PRIORIDADE • 15/12 • A samambaia não esperou o regador
+charlots | produto | 03/11 | Josi Viajante | 1/0 | PRIORIDADE • 03/11 • Produto — P5 de bordo — puxar atrás ou levar ao lado?
+charlots | produto | 03/11 | - | 1/0 | PRIORIDADE • 03/11 • Produto — ME1 executiva — alça para erguer, puxador para conduzir
+charlots | produto | 04/11 | Neide Vó Viajante | 1/0 | PRIORIDADE • 04/11 • Produto — M1 — na medida entram as rodinhas
+charlots | produto | 04/11 | Josi Viajante | 1/0 | PRIORIDADE • 04/11 • Produto — ME1 e M1 — o que muda na frente?
+charlots | produto | 04/11 | Téo Leva-Tudo+Josi Viajante | 1/0 | PRIORIDADE • 04/11 • Extra PP — Era para comparar, não para sair no soco
+charlots | produto | 04/11 | - | 1/0 | PRIORIDADE • 04/11 • Extra PP — Casco flexível, plano contínuo
+charlots | produto | 04/11 | Josi Viajante | 1/0 | PRIORIDADE • 04/11 • Extra PP — Esse desenho não está só pintado
+charlots | produto | 04/11 | Téo Leva-Tudo+Neide Vó Viajante | 1/0 | PRIORIDADE • 04/11 • Extra PP — A vistoria da viagem
+charlots | produto | 04/11 | Téo Leva-Tudo+Josi Viajante | 1/0 | PRIORIDADE • 04/11 • Extra PP — Quem precisa da armadura?
+charlots | produto | 05/11 | Neide Vó Viajante | 2/0 | PRIORIDADE • 05/11 • Produto — Balança de gancho — a mala precisa sair do chão
+charlots | produto | 05/11 | Josi Viajante | 1/0 | PRIORIDADE • 05/11 • Produto — P5 e M1 — rígida não quer dizer mesmo material
+charlots | produto | 13/11 | - | 2/0 | PRIORIDADE • 13/11 • Produto — Balança — o visor à altura dos olhos
+charlots | produto | 13/11 | - | 1/0 | PRIORIDADE • 13/11 • Produto — ME1 — de frente no corredor
+charlots | produto | 13/11 | Josi Viajante | 1/0 | PRIORIDADE • 13/11 • Produto — P5 — procure o desenho na esteira
+charlots | produto | 13/11 | - | 1/0 | PRIORIDADE • 13/11 • Produto — M2 prata — combine a posição na saída
+charlots | produto | 13/11 | Neide Vó Viajante | 1/0 | PRIORIDADE • 13/11 • Produto — M1 rosa — identifique a sua sem colar no casco
+charlots | produto | 13/11 | Josi Viajante | 1/0 | PRIORIDADE • 13/11 • Produto — M2 azul — evite forçar o puxador na soleira
+charlots | produto | 14/11 | Josi Viajante | 0/0 | PRIORIDADE • 14/11 • Produto — P5 — da mão para o chão com controle
+charlots | produto | 14/11 | - | 1/0 | PRIORIDADE • 14/11 • Produto — Balança de gancho — guarde o conjunto sem deixar o gancho livre
+charlots | produto | 14/11 | - | 0/0 | PRIORIDADE • 14/11 • Produto — M5 tiffany — o contorno sob luz lateral
+charlots | produto | 15/11 | - | 0/0 | PRIORIDADE • 15/11 • Produto — P5 Seta — contorne um corredor curto
+charlots | produto | 15/11 | Neide Vó Viajante | 0/0 | PRIORIDADE • 15/11 • Produto — M1 verde — recolha o puxador antes de deitar
+charlots | produto | 15/11 | - | 0/0 | PRIORIDADE • 15/11 • Produto — ME1 — identifique o painel sem abrir a mala
+charlots | produto | 16/11 | - | 0/0 | PRIORIDADE • 16/11 • Produto — ME1 — alças e painel em vistas separadas
+charlots | produto | 16/11 | - | 0/0 | PRIORIDADE • 16/11 • Produto — M2 preta — encontre sua bagagem em pouca luz
+charlots | produto | 16/11 | - | 0/0 | PRIORIDADE • 16/11 • Produto — P5 — confira o casco antes de guardar
+charlots | produto | 17/11 | - | 0/0 | PRIORIDADE • 17/11 • Produto — M1 rosa — evite cruzar a tira de identificação com o puxador
+charlots | produto | 17/11 | - | 0/0 | PRIORIDADE • 17/11 • Produto — P5 azul — deixe os cursores alcançáveis
+charlots | produto | 17/11 | - | 0/0 | PRIORIDADE • 17/11 • Produto — ME1 — separe o ponto de apoio do painel frontal
+charlots | produto | 17/11 | - | 0/0 | PRIORIDADE • 17/11 • Produto — M2 prata — confira as rodas antes de viajar
+charlots | produto | 18/11 | - | 0/0 | PRIORIDADE • 18/11 • Produto — M2 azul — uma referência para o puxador na altura da mão
+charlots | produto | 18/11 | - | 0/0 | PRIORIDADE • 18/11 • Produto — M5 preta — separe alça de mão e puxador
+charlots | produto | 18/11 | - | 0/0 | PRIORIDADE • 18/11 • Produto — P5 — uma faixa livre ao redor da mala
+charlots | produto | 19/11 | - | 0/0 | PRIORIDADE • 19/11 • Produto — P5 — material confirmado antes da aparência
+charlots | produto | 19/11 | - | 0/0 | PRIORIDADE • 19/11 • Produto — M2 prata — base limpa antes de pôr sobre uma superfície
+charlots | produto | 19/11 | - | 1/0 | PRIORIDADE • 19/11 • Produto — Balança de mala — mantenha o gancho longe do tecido
+charlots | produto | 20/11 | - | 0/0 | PRIORIDADE • 20/11 • Produto — ME1 — abrir o acesso externo mantendo a mala fechada
+charlots | produto | 20/11 | Josi Viajante | 0/0 | PRIORIDADE • 20/11 • Produto — P5 — o casco não precisa virar um teste de pancada
+charlots | produto | 21/11 | - | 0/0 | PRIORIDADE • 21/11 • Produto — Balança de mala — erguer sem embalar a bagagem
+charlots | produto | 21/11 | - | 0/0 | PRIORIDADE • 21/11 • Produto — M2 — o lenço fica fora do caminho do zíper
+charlots | produto | 22/11 | Neide Vó Viajante | 0/0 | PRIORIDADE • 22/11 • Produto — Frasqueira P1 preta — apoios não são rodinhas
+charlots | produto | 22/11 | Josi Viajante | 0/0 | PRIORIDADE • 22/11 • Produto — M1 rosa — medir por fora antes de pensar no embarque
+charlots | produto | 24/11 | Josi Viajante | 0/0 | PRIORIDADE • 24/11 • Produto — M2 — coral ou azul, veja o mesmo desenho nas duas cores
+charlots | produto | 24/11 | - | 0/0 | PRIORIDADE • 24/11 • Produto — P5 — um giro para conhecer o casco
+charlots | produto | 25/11 | Téo Leva-Tudo | 0/0 | PRIORIDADE • 25/11 • Produto — M2 prata — o desnível pede outra pega
+charlots | produto | 25/11 | Neide Vó Viajante | 0/0 | PRIORIDADE • 25/11 • Produto — M1 tiffany — uma marca externa sem abrir a mala
+charlots | produto | 26/11 | Neide Vó Viajante | 0/0 | PRIORIDADE • 26/11 • Produto — Balança — a unidade vem antes da comparação
+charlots | produto | 26/11 | Josi Viajante | 0/0 | PRIORIDADE • 26/11 • Produto — M2 coral — o tecido precisa sair do caminho do zíper
+charlots | produto | 27/11 | Neide Vó Viajante | 0/0 | PRIORIDADE • 27/11 • Produto — Balança — tara desconta o recipiente
+charlots | produto | 27/11 | Josi Viajante | 0/0 | PRIORIDADE • 27/11 • Produto — M5 — a mala acompanha a curva do corpo
+charlots | produto | 27/11 | - | 1/0 | Produto — Executiva ME2 cinza (b120.20) — recebidos: USB, dois cadeados e interior
+charlots | produto | 27/11 | - | 1/1 | Produto — Executiva ME2 cinza (b120.20) — filme de estúdio: USB, abertura e interior
+charlots | produto | 28/11 | Téo Leva-Tudo | 0/0 | PRIORIDADE • 28/11 • Produto — P5 em polipropileno — identifique o casco do modelo
+charlots | produto | 28/11 | Neide Vó Viajante | 0/0 | PRIORIDADE • 28/11 • Produto — ME1 — acesso frontal e contorno principal
+charlots | produto | 28/11 | - | 0/0 | PRIORIDADE • 28/11 • Produto — M1 tiffany — tire a fita solta do caminho
+charlots | produto | 29/11 | Neide Vó Viajante | 0/0 | PRIORIDADE • 29/11 • Produto — Balança de 50 kg — capacidade não é franquia de voo
+charlots | produto | 30/11 | - | 0/0 | PRIORIDADE • 30/11 • Produto — Balança de gancho — um volume leve, uma pegada vertical
+charlots | produto | 30/11 | Josi Viajante | 0/0 | PRIORIDADE • 30/11 • Produto — P5 — poeira superficial sai do casco, sem abrasivo
+charlots | produto | 01/12 | - | 0/0 | PRIORIDADE • 01/12 • Produto — P1 de mão — pegar e devolver à base
+charlots | produto | 02/12 | Josi Viajante | 0/0 | PRIORIDADE • 02/12 • Produto — P5 — o nome de bordo não substitui a regra da companhia
+charlots | produto | 03/12 | Josi Viajante | 0/0 | PRIORIDADE • 03/12 • Produto — M2 azul-marinho — identificação externa sem dados pessoais no quadro
+charlots | produto | 03/12 | - | 0/0 | PRIORIDADE • 03/12 • Produto — Balança de gancho — a argola segura, o gancho recebe
+charlots | produto | 05/12 | Josi Viajante | 0/0 | PRIORIDADE • 05/12 • Produto — P5 azul-claro — giro externo sem apoiar na alça
+charlots | produto | 07/12 | Josi Viajante | 0/0 | PRIORIDADE • 07/12 • Produto — M1 rosa e M2 prata — veja o desenho do casco
+charlots | produto | 08/12 | - | 0/0 | PRIORIDADE • 08/12 • Produto — Balança — o gancho vai na alça, não na etiqueta
+charlots | produto | 08/12 | - | 0/0 | PRIORIDADE • 08/12 • Produto — M2 azul-marinho — escova seca na roda visível
+charlots | produto | 09/12 | - | 0/0 | PRIORIDADE • 09/12 • Produto — Mochila bege — água à mão sem abrir a mochila
+charlots | produto | 09/12 | Neide Vó Viajante | 0/0 | PRIORIDADE • 09/12 • Produto — Frasqueira preta — a profundidade do seu nicho
+charlots | produto | 10/12 | - | 0/0 | PRIORIDADE • 10/12 • Produto — Três peças do kit cinza sobre a bancada
+charlots | produto | 10/12 | Neide Vó Viajante | 0/0 | PRIORIDADE • 10/12 • Produto — Balança de gancho — tire o peso da sacolinha
+charlots | produto | 11/12 | Josi Viajante | 0/0 | PRIORIDADE • 11/12 • Produto — ME1 verde — a pasta sai pela frente
+charlots | produto | 11/12 | - | 0/0 | PRIORIDADE • 11/12 • Produto — Mochila BP001 — duas fivelas em lugares diferentes
+charlots | produto | 12/12 | - | 0/0 | PRIORIDADE • 12/12 • Produto — Frasqueira P1 — por onde passa o puxador
+charlots | produto | 12/12 | Neide Vó Viajante | 0/0 | PRIORIDADE • 12/12 • Produto — Balança A015 — qual é a unidade do visor?
+charlots | produto | 13/12 | - | 0/0 | PRIORIDADE • 13/12 • Produto — Kit de viagem cinza — qual peça acompanha a mochila?
+charlots | produto | 13/12 | Neide Vó Viajante | 1/0 | PRIORIDADE • 13/12 • Produto — A altura da P5 começa no chão
+charlots | produto | 15/12 | Josi Viajante | 0/0 | PRIORIDADE • 14/12 • Produto — ME1 verde — o perfil muda com o fole
+charlots | produto | 15/12 | - | 0/0 | PRIORIDADE • 14/12 • Produto — BP001 bege — o papel da próxima parada
+charlots | produto | 15/12 | Neide Vó Viajante | 0/0 | PRIORIDADE • 15/12 • Produto — P1 bege — uma marca para achar a sua
+charlots | produto | 15/12 | Téo Leva-Tudo | 0/0 | PRIORIDADE • 15/12 • Produto — BP002 preta — encontre a pega antes de erguer
+charlots-park | historia | 28/10 | Téo Leva-Tudo | 1/1 | Relaxa, Cabe • Ep. 1/6: Sete Quilos
+charlots-park | historia | 28/10 | Téo Leva-Tudo | 1/1 | Relaxa, Cabe • Ep. 2/6: Um Quarto
+charlots-park | historia | 28/10 | Téo Leva-Tudo | 1/1 | Relaxa, Cabe • Ep. 3/6: Sempre Alguém Precisa
+charlots-park | historia | 28/10 | Téo Leva-Tudo | 1/1 | Relaxa, Cabe • Ep. 4/6: O Pescador
+charlots-park | historia | 28/10 | Téo Leva-Tudo | 1/1 | Relaxa, Cabe • Ep. 5/6: A Escada
+charlots-park | historia | 28/10 | Téo Leva-Tudo | 1/1 | Relaxa, Cabe • Ep. 6/6: Agora Cabe
+charlots-park | historia | 29/10 | Neide Vó Viajante | 1/1 | Quem Se Perde É a Excursão · Ep. 1/6 · Cadê Meu Povo?
+charlots-park | historia | 29/10 | Neide Vó Viajante | 1/1 | Quem Se Perde É a Excursão · Ep. 2/6 · Duas Bandeiras
+charlots-park | historia | 29/10 | Neide Vó Viajante | 1/0 | Quem Se Perde É a Excursão · Ep. 3/6 · O Homem Que Se Perde
+charlots-park | historia | 29/10 | Neide Vó Viajante | 1/0 | Quem Se Perde É a Excursão · Ep. 4/6 · A Torre
+charlots-park | historia | 29/10 | Neide Vó Viajante | 1/0 | Quem Se Perde É a Excursão · Ep. 5/6 · Mil Pontes
+charlots-park | historia | 29/10 | Neide Vó Viajante | 1/0 | Quem Se Perde É a Excursão · Ep. 6/6 · Lá em Caxias Tem Maior
+poofy | historia | 22/09 | - | 1/1 | video 30s
+uranyx | historia | 22/09 | - | 1/1 | video 30s
+uranyx | historia | 24/09 | - | 1/0 | video 15s
+uranyx | historia | 25/09 | - | 0/0 | O Carregador Fica na Cozinha
+uranyx | historia | 25/09 | - | 0/0 | Seu Chefe Mora no Guidão
+uranyx | historia | 25/09 | - | 0/0 | Três Endereços na Obra
+uranyx | historia | 25/09 | - | 0/0 | O Escritório É a Porteira
+uranyx | historia | 25/09 | - | 0/0 | Quatro e Meia no Painel
+uranyx | historia | 08/10 | - | 1/0 | Quase atropelado
+uranyx | historia | 15/10 | André do Uber | 1/0 | Cem por Cento — André do Uber volta para o futuro (Uranyx C68 Plus Preto)
+uranyx | historia | 15/10 | - | 1/0 | Bolsista Rebelde — Renata e o Uranyx A18 Pro Max S5 Edition laranja
+uranyx | historia | 15/10 | Roberval do Grau - Motoboy | 1/0 | Tijolão Não Aguentou — Roberval volta para o futuro (Uranyx F109)
+uranyx | historia | 15/10 | Livia Estudante | 1/0 | Bolsista Rebelde — Livia e o Uranyx A18 Pro Max S5 Edition laranja
+uranyx | historia | 15/10 | Rodrigo Matos - Trabalhador Rural | 1/0 | Debaixo do Domo — Rodrigo e o Uranyx Marine 1
+uranyx | historia | 15/10 | Rodrigo Matos - Trabalhador Rural | 1/1 | O que o olho não vê — Rodrigo e o Uranyx Marine 1
+uranyx | historia | 15/10 | Seu Antonio Boleia | 1/1 | Entrega na Boleia
+uranyx | historia | 15/10 | Seu Antonio Boleia | 1/1 | Blindado de Fábrica — o caminhão do Antonio feito à imagem do WP60
+uranyx | historia | 15/10 | Marcela Guia de Turismo | 1/0 | Câmera Reserva — Marcela no set do fim do mundo (Uranyx F105)
+uranyx | historia | 16/10 | Roberval do Grau - Motoboy | 1/1 | Motoboy Não Para — Roberval abre caminho no soco (Uranyx F109)
+uranyx | historia | 16/10 | Claudio Maquinas Pesadas | 1/1 | Debaixo do Domo ep. 2 — Meio-Dia Sem Sol (Claudio e o Uranyx WP53)
+uranyx | historia | 16/10 | Livia Estudante | 1/1 | Fita no Carro — Livia filma a própria corrida (Uranyx A18 Pro Max S5 laranja)
+uranyx | historia | 16/10 | André do Uber | 1/1 | Vou por Cima — André voa sobre o engarrafamento (Uranyx F109)
+uranyx | historia | 16/10 | Seu Antonio Boleia | 1/1 | Imagem Dessas
+uranyx | historia | 16/10 | André do Uber | 1/1 | Voar é tranquilo — André pilota o carro voador (Uranyx C68 Plus)
+uranyx | historia | 19/10 | Roberval do Grau - Motoboy | 1/1 | Grau no Reino dos Dragões — Roberval entrega montado num dragão (Uranyx F109)
+uranyx | historia | 19/10 | Marcela Guia de Turismo | 1/1 | O Astro de Borracha — Marcela e o dragão no set medieval (Uranyx F105)
+uranyx | historia | 19/10 | Marcão Segurança | 1/1 | Cadastro de Visitante — Marcão fotografa o dragão na portaria do set (Uranyx F117)
+uranyx | historia | 20/10 | Elias Pedreiro | 1/0 | Caiu da Laje — Elias e o Uranyx F117
+uranyx | historia | 20/10 | Elias Pedreiro | 1/1 | Debaixo do Domo ep. 3 — A Planta da Menina (Elias e o Uranyx F117)
+uranyx | historia | 20/10 | Elias Pedreiro | 1/1 | Daisy me rollin' — Elias no carrinho de mão com o F110L
+uranyx | historia | 20/10 | Claudio Maquinas Pesadas | 1/1 | Toma Paredão — Claudio e o Uranyx WP53
+uranyx | historia | 21/10 | Livia Estudante | 1/0 | Teste de Reação — Livia faz a conta mental e revela o A18
+uranyx | historia | 21/10 | Marcia - Dona de Casa | 1/0 | Pode Deixar com a Bia — Márcia e o Uranyx WP53
+uranyx | historia | 22/10 | Isaque - Mecanico | 1/1 | Teste de jato — Isaque mecânico usa o Hyper 7S para achar o bico com defeito do carro voador
+uranyx | historia | 22/10 | Livia Estudante | 0/0 | Amassa Tudo — Livia testa o filtro de esmagar no Uranyx G1
+uranyx | historia | 22/10 | Elias Pedreiro | 1/0 | Chuva na Laje — loop ASMR com o Elias e o Uranyx F110 Pro
+uranyx | historia | 22/10 | Claudio Maquinas Pesadas | 1/0 | Pé na Estrada, Parceiro — Claudio na caminhonete e o Uranyx F109S
+uranyx | historia | 22/10 | Seu Antonio Boleia | 1/0 | E se o celular quicasse? — Seu Antonio na boleia e o Uranyx F109 5G
+uranyx | historia | 22/10 | - | 1/1 | Ilha do Canteiro ep. 1 — reality dos objetos da obra e o Uranyx Marine 1
+uranyx | historia | 22/10 | Roberval do Grau - Motoboy | 1/0 | Responde em Uma Palavra — Roberval e os motoboys com o Uranyx F105
+uranyx | historia | 22/10 | Marcia - Dona de Casa | 1/0 | Pulo na Piscina — Márcia pula de roupa e tudo com o Uranyx Marine 1
+uranyx | historia | 22/10 | Livia Estudante | 1/0 | Amassa Tudo — Livia testa o filtro de esmagar no Uranyx A18 Pro Max S5
+uranyx | historia | 22/10 | - | 1/1 | Disque o seu: teclado de discagem com 10 robustos Uranyx
+uranyx | historia | 23/10 | - | 1/0 | Chegou a hora: meme da bandeja x 10 robustos Uranyx
+uranyx | historia | 23/10 | - | 1/0 | Ritmo do mochi: meme do pilão x 4 robustos Uranyx
+uranyx | historia | 23/10 | Roberto Beto Almeida - Corretor | 1/1 | Como Editar — Roberto pega a câmera do chão e revela o A18
+uranyx | historia | 23/10 | - | 1/1 | Ilha do Canteiro ep. 2 — a prova da betoneira com o Uranyx Marine 1
+uranyx | historia | 23/10 | - | 1/0 | Home run: rebatida de softball x tour da casa com os Uranyx femininos
+uranyx | historia | 23/10 | - | 1/0 | Ilha do Canteiro ep. 3 — a prova do martelo com o Uranyx Marine 1
+uranyx | historia | 23/10 | Rodrigo Matos - Trabalhador Rural | 1/1 | Homem só quer uma coisa — a moça manda a real e o Rodrigo responde com o F105
+uranyx | historia | 23/10 | Elias Pedreiro | 1/0 | Galo no Cimento — Elias filma a obra e o galo pisa na calçada fresca
+uranyx | historia | 23/10 | - | 1/0 | Fed up: canhão de irrigação x 7 robustos Uranyx
+uranyx | historia | 26/10 | Roberval do Grau - Motoboy | 1/1 | Microdrama "O Lacre" — Ep. 1/6: Caixa Lacrada (Roberval × Uranyx F109)
+uranyx | historia | 26/10 | Roberval do Grau - Motoboy | 1/1 | Microdrama "O Lacre" — Ep. 2/6: Enxurrada (Roberval × Uranyx F109)
+uranyx | historia | 26/10 | Roberval do Grau - Motoboy | 1/1 | Microdrama "O Lacre" — Ep. 3/6: A Noite Inteira (Roberval × Uranyx F109)
+uranyx | historia | 26/10 | Roberval do Grau - Motoboy | 1/1 | Microdrama "O Lacre" — Ep. 4/6: A Lombada (Roberval × Uranyx F109)
+uranyx | historia | 26/10 | Roberval do Grau - Motoboy | 1/1 | Microdrama "O Lacre" — Ep. 5/6: Entulho (Roberval × Uranyx F109)
+uranyx | historia | 26/10 | Roberval do Grau - Motoboy | 1/1 | Microdrama "O Lacre" — Ep. 6/6: Entrega Final (Roberval × Uranyx F109)
+uranyx | historia | 26/10 | Roberval do Grau - Motoboy | 1/0 | O maior perigo da bike numa BR — Roberval chuta a carreta (Uranyx F109)
+uranyx | historia | 26/10 | - | 1/0 | Smart Glass: o cachorro que filma a estrada + demonstrativo
+uranyx | historia | 26/10 | Elias Pedreiro | 1/0 | Mestre Caramelo — o caramelo kung fu corta o lenço, mas não quebra o F117
+uranyx | historia | 26/10 | Rodrigo Matos - Trabalhador Rural | 1/0 | Busca! — Rodrigo joga o celular no açude e o Tição traz de volta (Uranyx Marine 1)
+uranyx | historia | 26/10 | Rodrigo Matos - Trabalhador Rural | 1/0 | Microdrama "A Divisa" — Ep. 1/6: A Cerca Andou (Rodrigo × Uranyx F105)
+uranyx | historia | 26/10 | Rodrigo Matos - Trabalhador Rural | 1/0 | Microdrama "A Divisa" — Ep. 2/6: O Açude (Rodrigo × Uranyx F105)
+uranyx | historia | 26/10 | Rodrigo Matos - Trabalhador Rural | 1/0 | Microdrama "A Divisa" — Ep. 3/6: O Curral (Rodrigo × Uranyx F105)
+uranyx | historia | 26/10 | Rodrigo Matos - Trabalhador Rural | 1/0 | Microdrama "A Divisa" — Ep. 4/6: Estrada de Terra (Rodrigo × Uranyx F105)
+uranyx | historia | 26/10 | Rodrigo Matos - Trabalhador Rural | 1/0 | Microdrama "A Divisa" — Ep. 5/6: A Noite no Morro (Rodrigo × Uranyx F105)
+uranyx | historia | 26/10 | Rodrigo Matos - Trabalhador Rural | 1/0 | Microdrama "A Divisa" — Ep. 6/6: Sábado (Rodrigo × Uranyx F105)
+uranyx | historia | 26/10 | Seu Antonio Boleia | 1/0 | Copiloto — o pastor-alemão de óculos que guia a boleia do Antonio com o WP60
+uranyx | historia | 26/10 | Leo Marceneiro | 1/0 | Quem foi? — Leo Marceneiro × Uranyx F112 Pro verde (meme cachorro culpado)
+uranyx | historia | 27/10 | Seu Sergio | 1/0 | Finge Jogar — Seu Sérgio esconde o A18 do cachorro
+uranyx | historia | 27/10 | Seu Antonio Boleia | 1/1 | A Última Carga – Ep. 1: Sem Água
+uranyx | historia | 27/10 | Seu Antonio Boleia | 1/1 | A Última Carga – Ep. 2: Pedágio
+uranyx | historia | 27/10 | Seu Antonio Boleia | 1/1 | A Última Carga – Ep. 3: A Noite Toda
+uranyx | historia | 27/10 | Seu Antonio Boleia | 1/1 | A Última Carga – Ep. 4: O Vau
+uranyx | historia | 27/10 | Seu Antonio Boleia | 1/0 | A Última Carga – Ep. 5: Debaixo da Bota
+uranyx | historia | 27/10 | Seu Antonio Boleia | 1/0 | A Última Carga – Ep. 6: Água no Morro
+uranyx | historia | 27/10 | Leo Marceneiro | 1/0 | O Marceneiro de Westeros — Ep. 1/6: A Tempestade
+uranyx | historia | 27/10 | Leo Marceneiro | 1/0 | O Marceneiro de Westeros — Ep. 2/6: Cupim
+uranyx | historia | 27/10 | Leo Marceneiro | 1/0 | O Marceneiro de Westeros — Ep. 3/6: Carpinteiro do Norte
+uranyx | historia | 27/10 | Leo Marceneiro | 1/0 | O Marceneiro de Westeros — Ep. 4/6: A Sela
+uranyx | historia | 27/10 | Leo Marceneiro | 1/0 | O Marceneiro de Westeros — Ep. 5/6: O Cerco
+uranyx | historia | 27/10 | Leo Marceneiro | 1/0 | O Marceneiro de Westeros — Ep. 6/6: O Trono
+uranyx | historia | 27/10 | Claudio Maquinas Pesadas | 1/1 | Debaixo do Domo: Terra Adentro — Ep. 1 "Última Gota" (Claudio × WP53)
+uranyx | historia | 27/10 | Claudio Maquinas Pesadas | 1/1 | Debaixo do Domo: Terra Adentro — Ep. 2 "Debaixo da Terra" (Claudio × WP53)
+uranyx | historia | 27/10 | Claudio Maquinas Pesadas | 1/0 | Debaixo do Domo: Terra Adentro — Ep. 3 "O Outro Tanque" (Claudio × WP53)
+uranyx | historia | 27/10 | Claudio Maquinas Pesadas | 1/0 | Debaixo do Domo: Terra Adentro — Ep. 4 "Dentro da Poeira" (Claudio × WP53)
+uranyx | historia | 27/10 | Claudio Maquinas Pesadas | 1/0 | Debaixo do Domo: Terra Adentro — Ep. 5 "Mais Fundo" (Claudio × WP53)
+uranyx | historia | 27/10 | Claudio Maquinas Pesadas | 1/0 | Debaixo do Domo: Terra Adentro — Ep. 6 "Água" (Claudio × WP53)
+uranyx | historia | 28/10 | Isaque - Mecanico | 1/1 | A Graúna — Ep. 1/6: Largada
+uranyx | historia | 28/10 | Isaque - Mecanico | 1/1 | A Graúna — Ep. 2/6: O Ponto no Mapa
+uranyx | historia | 28/10 | Isaque - Mecanico | 1/1 | A Graúna — Ep. 3/6: O Tambor
+uranyx | historia | 28/10 | Isaque - Mecanico | 1/1 | A Graúna — Ep. 4/6: Dois Dias
+uranyx | historia | 28/10 | Isaque - Mecanico | 1/1 | A Graúna — Ep. 5/6: A Serra
+uranyx | historia | 28/10 | Isaque - Mecanico | 1/1 | A Graúna — Ep. 6/6: Linha de Chegada
+uranyx | historia | 28/10 | - | 1/1 | Quem tava filmando? — Salsicha com o A18 Pro Max S5 laranja
+uranyx | historia | 28/10 | Marcela Guia de Turismo | 1/1 | O pestinha da piscina — o filhote joga o F105 na água e a Marcela mergulha atrás
+uranyx | historia | 28/10 | - | 1/0 | Briga no jardim — Salsicha com o A18 Pro Max S5 laranja
+uranyx | historia | 29/10 | Marcão Segurança | 0/0 | O Último Plantão — Ep. 1/6: Meia-Noite
+uranyx | historia | 29/10 | Marcão Segurança | 0/0 | O Último Plantão — Ep. 2/6: Sua Ligação É Importante
+uranyx | historia | 29/10 | Marcão Segurança | 0/0 | O Último Plantão — Ep. 3/6: Doze Andares
+uranyx | historia | 29/10 | Marcão Segurança | 0/0 | O Último Plantão — Ep. 4/6: A Mãe da Síndica
+uranyx | historia | 29/10 | Marcão Segurança | 0/0 | O Último Plantão — Ep. 5/6: O Contato de 2019
+uranyx | historia | 29/10 | Marcão Segurança | 0/0 | O Último Plantão — Ep. 6/6: Tudo Normal
+uranyx | historia | 29/10 | Marcão Segurança | 1/1 | Marcão: A Ronda, Ep. 1 – Três da Manhã
+uranyx | historia | 29/10 | Marcão Segurança | 1/0 | Marcão: A Ronda, Ep. 2 – O Assobio
+uranyx | historia | 29/10 | Marcão Segurança | 1/0 | Marcão: A Ronda, Ep. 3 – A Armadilha
+uranyx | historia | 29/10 | Marcão Segurança | 1/0 | Marcão: A Ronda, Ep. 4 – A Vala
+uranyx | historia | 29/10 | Marcão Segurança | 1/0 | Marcão: A Ronda, Ep. 5 – A Betoneira
+uranyx | historia | 29/10 | Marcão Segurança | 1/0 | Marcão: A Ronda, Ep. 6 – Fim de Turno
+uranyx | historia | 30/10 | Marcela Guia de Turismo | 1/1 | Roteiro Pré-Histórico · Ep. 1 – Ninguém desce do jipe
+uranyx | historia | 30/10 | Marcela Guia de Turismo | 1/0 | Roteiro Pré-Histórico · Ep. 2 – Até o cílio
+uranyx | historia | 30/10 | Marcela Guia de Turismo | 1/0 | Roteiro Pré-Histórico · Ep. 3 – O riacho
+uranyx | historia | 30/10 | Marcela Guia de Turismo | 1/0 | Roteiro Pré-Histórico · Ep. 4 – O portão de malha
+uranyx | historia | 30/10 | Marcela Guia de Turismo | 1/0 | Roteiro Pré-Histórico · Ep. 5 – A chuva
+uranyx | historia | 30/10 | Marcela Guia de Turismo | 1/0 | Roteiro Pré-Histórico · Ep. 6 – Fim da trilha
+uranyx | historia | 04/11 | Marcia - Dona de Casa | 1/1 | Ela Não Pode Saber · Ep. 1: Sábado, Oito Horas
+uranyx | historia | 04/11 | Marcia - Dona de Casa | 1/1 | Ela Não Pode Saber · Ep. 2: Purpurina
+uranyx | historia | 04/11 | Marcia - Dona de Casa | 1/1 | Ela Não Pode Saber · Ep. 3: A Vitrine
+uranyx | historia | 04/11 | Marcia - Dona de Casa | 1/0 | Ela Não Pode Saber · Ep. 4: A Caixa
+uranyx | historia | 04/11 | Marcia - Dona de Casa | 1/0 | Ela Não Pode Saber · Ep. 5: Oito Horas
+uranyx | historia | 04/11 | Marcia - Dona de Casa | 1/0 | Ela Não Pode Saber · Ep. 6: Surpresa (final)
+uranyx | historia | 05/11 | André do Uber | 1/1 | Microdrama André: A Entrega · Ep. 1 — A Entrega
+uranyx | historia | 05/11 | André do Uber | 1/1 | Microdrama André: A Entrega · Ep. 2 — Histórico de Corridas
+uranyx | historia | 05/11 | André do Uber | 1/0 | Microdrama André: A Entrega · Ep. 3 — Lava-Jato
+uranyx | historia | 05/11 | André do Uber | 1/0 | Microdrama André: A Entrega · Ep. 4 — Madrugada
+uranyx | historia | 05/11 | André do Uber | 1/0 | Microdrama André: A Entrega · Ep. 5 — A Queda
+uranyx | historia | 05/11 | André do Uber | 1/0 | Microdrama André: A Entrega · Ep. 6 — Corrida Aceita (final)
+uranyx | historia | 10/11 | - | 1/1 | Prazo Final: Seu Madruga × Seu Barriga × F109
+uranyx | historia | 11/11 | - | 1/1 | Agora É Com Vocês (Franklin × Lucia e Jason × F109)
+uranyx | historia | 11/11 | - | 1/1 | Fase Bônus (encanador × F109, fase de videogame em live-action)
+uranyx | historia | 11/11 | - | 1/1 | Tufão: o Máskara × Uranyx F109
+uranyx | historia | 12/11 | - | 1/1 | Sinal no Esgoto: os irmãos tatu-bola e o F109
+uranyx | historia | 12/11 | - | 1/1 | Herói de Brinquedo (Chapolin-Stallone × F109)
+uranyx | historia | 13/11 | - | 1/1 | Gravou Tudo (Chapolin-Stallone × F109, found footage)
+uranyx | historia | 13/11 | - | 1/0 | Os Lendários do 27º DP — Uranyx F109
+uranyx | historia | 13/11 | - | 1/1 | Os Guardiões do Esgoto: Código Tartaruga
+uranyx | historia | 14/11 | - | 1/1 | A Última Luz
+uranyx | historia | 16/11 | Elias Pedreiro | 1/1 | Elias × F109 — Siga o dardo
+uranyx | historia | 16/11 | Rodrigo Matos - Trabalhador Rural | 1/1 | Vai Molhar (Rodrigo × Fabrício, F109)
+uranyx | historia | 16/11 | Seu Sergio | 1/1 | Seu Sérgio × A17 Pro Max: As Eras do Sofá
+uranyx | historia | 16/11 | Roberval do Grau - Motoboy | 1/0 | Longe da Água (Roberval × Fabrício, F109)
+uranyx | historia | 16/11 | Seu Sergio | 1/1 | Seu Sérgio × A17 Pro Max: Até Logo, Vice City
+uranyx | historia | 16/11 | Roberval do Grau - Motoboy | 1/0 | E se o 007 fosse motoboy — Roberval × F109
+uranyx | historia | 17/11 | Roberval do Grau - Motoboy | 1/0 | 007 Motoboy: Operação Açaí — Roberval × F109
+uranyx | historia | 18/11 | Roberval do Grau - Motoboy | 1/1 | Corrida Maluca do Roberval (F109)
+uranyx | historia | 23/11 | André do Uber | 1/0 | Tudo Que Vai, Volta (André × F109)
+uranyx | historia | 23/11 | Seu Sergio | 1/1 | Fora da Rota • EP 1 · A saída de Los Santos
+uranyx | historia | 23/11 | Seu Sergio | 1/1 | Fora da Rota • EP 2 · Onde a rua acaba
+uranyx | historia | 23/11 | Roberval do Grau - Motoboy | 1/1 | Entrega Fantasma • EP 1 · Entrega fora do mapa
+uranyx | historia | 23/11 | Roberval do Grau - Motoboy | 1/0 | Entrega Fantasma • EP 2 · A última parada
+uranyx | historia | 24/11 | - | 1/1 | Turma Caça-Susto: O Lobisomem do Engenho — Ep. 1: O Uivo
+uranyx | historia | 24/11 | - | 1/1 | Turma Caça-Susto: O Lobisomem do Engenho — Ep. 2: Pegadas na Lama
+uranyx | historia | 24/11 | - | 1/1 | Turma Caça-Susto: O Lobisomem do Engenho — Ep. 3: A Cisterna
+uranyx | historia | 24/11 | - | 1/0 | Turma Caça-Susto: O Lobisomem do Engenho — Ep. 4: A Armadilha
+uranyx | historia | 25/11 | - | 1/0 | Terceira Noite — Ep. 1: O ônibus caiu pra cima
+uranyx | historia | 25/11 | - | 1/0 | Terceira Noite — Ep. 2: Solta o skate
+uranyx | historia | 25/11 | - | 1/0 | Terceira Noite — Ep. 3: Ainda tô aqui
+uranyx | historia | 25/11 | - | 1/0 | Terceira Noite — Ep. 4: A última chamada
+uranyx | historia | 25/11 | - | 1/1 | Turma Caça-Susto: A Carranca do Cais — Ep. 1: A Carranca
+uranyx | historia | 25/11 | - | 1/1 | Turma Caça-Susto: A Carranca do Cais — Ep. 2: O Cachorro Fujão
+uranyx | historia | 25/11 | - | 1/1 | Turma Caça-Susto: A Carranca do Cais — Ep. 3: Quem Quer o Celular
+uranyx | historia | 25/11 | - | 1/0 | Turma Caça-Susto: A Carranca do Cais — Ep. 4: A Máscara Cai
+uranyx | historia | 28/11 | - | 1/1 | Chapolin × Vilão: Quem Poderá Te Defender? (merchan Uranyx F125)
+uranyx | historia | 01/12 | Roberval do Grau - Motoboy | 1/1 | A habilitação do celular de rolê (Roberval + Uranyx F125)
+uranyx | historia | 02/12 | Roberval do Grau - Motoboy | 1/0 | Roberval chega no racha: Uranyx F125 (adaptação de reel)
+uranyx | historia | 04/12 | Elias Pedreiro | 1/1 | Uranyx Fighter: briga de rua no canteiro (Elias x 3 capangas)
+uranyx | historia | 04/12 | - | 1/1 | Montagem ASMR do Uranyx F125: do componente à prova d'água
+uranyx | historia | 07/12 | - | 1/0 | Ovelhinhas de Natal apresentam o Uranyx F125
+uranyx | historia | 07/12 | Marcela Guia de Turismo | 1/1 | Escorregador Pré-Histórico — Marcela com o Uranyx A18 Pro Max S5 laranja
+uranyx | historia | 09/12 | - | 1/1 | Selfie de mascara - Gata com o Uranyx A18 Pro Max S5 laranja (copia Hipsun)
+uranyx | historia | 09/12 | Roberval do Grau - Motoboy | 1/0 | Roberval do Grau e o F125 — anime: o celular que derruba o atirador
+uranyx | historia | 09/12 | - | 1/1 | Ronco, fita azul e a pancada do Uranyx F125
+uranyx | historia | 10/12 | - | 1/1 | A gata, o cachorro e o Uranyx F125 na lama (adaptação do reel da scooter)
+uranyx | historia | 14/12 | - | 1/1 | Jornada POV Futebol — Da Bolsa de Treino à Taça (Uranyx A18 Pro Max S5 Laranja)
+uranyx | historia | 16/12 | - | 1/0 | Sinal Fechado — o herói chega e o Uranyx A18 Pro Max S5 laranja toca a música
+uranyx | produto | 03/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 03/11 • Produto — Airfryer de vidro — pão de queijo sem amontoar
+uranyx | produto | 03/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 03/11 • Produto — F109 5G — olha o outro lado
+uranyx | produto | 03/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 03/11 • Produto — UFB10 — tire da caixa e veja o estojo de perto
+uranyx | produto | 03/11 | - | 1/0 | Dona Helena e a máquina de slush Uranyx
+uranyx | produto | 03/11 | - | 1/1 | Airfryer BBQ 8L: churrasco de picanha em casa, sem fumaça
+uranyx | produto | 04/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 04/11 • Produto — Cesto 4 L — peça avulsa não é a fritadeira completa
+uranyx | produto | 04/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 04/11 • Produto — F109 — a lente também entra na preparação
+uranyx | produto | 04/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 04/11 • Produto — Airfryer de vidro — maçã, mel e canela
+uranyx | produto | 04/11 | Marcia - Dona de Casa | 1/0 | Márcia testa a Uranyx Slushy em casa (UGC)
+uranyx | produto | 05/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 05/11 • Produto — Airfryer — mesma aparência, tensão para conferir
+uranyx | produto | 05/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 05/11 • Produto — F109 — antes do suporte, veja o tamanho
+uranyx | produto | 05/11 | - | 1/0 | PRIORIDADE • 05/11 • Produto — USW10 — o visual começa na pulseira
+uranyx | produto | 06/11 | - | 1/1 | Peixe e cutelo: o susto filmado pela telinha de trás
+uranyx | produto | 13/11 | - | 1/0 | PRIORIDADE • 13/11 • Produto — F109 — onde fica a segunda tela
+uranyx | produto | 13/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 13/11 • Produto — F109 — 256 GB de quê?
+uranyx | produto | 13/11 | - | 1/0 | PRIORIDADE • 13/11 • Produto — UFB10 — confira a cor antes de abrir
+uranyx | produto | 13/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 13/11 • Produto — Cuba avulsa — qual peça você está olhando?
+uranyx | produto | 14/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 14/11 • Produto — F109 — confira a cobertura antes da viagem
+uranyx | produto | 14/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 14/11 • Produto — F109 — NFC e carteira digital
+uranyx | produto | 15/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 15/11 • Produto — F109 — o que muda entre câmera frontal e macro
+uranyx | produto | 15/11 | - | 1/0 | PRIORIDADE • 15/11 • Produto — F109 — cartão de memória e armazenamento interno
+uranyx | produto | 16/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 16/11 • Produto — F109 — o peso entra na escolha
+uranyx | produto | 16/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 16/11 • Produto — F109 — 18 watts sem chute de tempo
+uranyx | produto | 17/11 | - | 1/0 | PRIORIDADE • 17/11 • Produto — F109 — posição da câmera frontal no enquadramento
+uranyx | produto | 17/11 | Roberval do Grau - Motoboy | 1/1 | Roberval × F109 — Tô te ligando
+uranyx | produto | 18/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 18/11 • Produto — F109 — tela grande e pegada em duas mãos
+uranyx | produto | 18/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 18/11 • Produto — F109 — 10.600 mAh não é promessa de dias
+uranyx | produto | 19/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 19/11 • Produto — Airfryer — preparo de banana com canela
+uranyx | produto | 19/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 19/11 • Produto — F109 — megapixel e enquadramento são escolhas diferentes
+uranyx | produto | 20/11 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 20/11 • Produto — Airfryer — a escolha de tensão vem antes da tomada
+uranyx | produto | 20/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 20/11 • Produto — F109 — qual câmera entra na chamada
+uranyx | produto | 20/11 | - | 0/0 | PRIORIDADE • 20/11 • Produto — UFB10 — um lugar certo para o estojo
+uranyx | produto | 21/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 21/11 • Produto — Barbecue — grelha e chapa são peças diferentes
+uranyx | produto | 21/11 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 21/11 • Produto — F109 — armazenamento não é memória RAM
+uranyx | produto | 21/11 | - | 0/0 | PRIORIDADE • 21/11 • Produto — USW10 — recolher a sobra da pulseira
+uranyx | produto | 22/11 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 22/11 • Produto — F110 Pro e F109 — dois círculos, duas funções
+uranyx | produto | 22/11 | - | 0/0 | PRIORIDADE • 22/11 • Produto — UFF001 — guarde o cabo sem puxar pelos fones
+uranyx | produto | 22/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 22/11 • Produto — Barbecue — ciabatta com manteiga de alho
+uranyx | produto | 23/11 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 23/11 • Produto — F117 — a rede móvel é 4G
+uranyx | produto | 23/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 23/11 • Produto — Barbecue — maçã com canela, preparo sem adivinhar tempo
+uranyx | produto | 23/11 | - | 1/0 | PRIORIDADE • 23/11 • Produto — Sonda da Barbecue — a ponta vai no alimento
+uranyx | produto | 23/11 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 23/11 • Produto — UFF001 — veja o conector antes de tentar encaixar
+uranyx | produto | 23/11 | - | 0/0 | PRIORIDADE • 23/11 • Produto — UFB10 — primeiro contato com a embalagem
+uranyx | produto | 24/11 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 24/11 • Produto — F117 — macro não é só aproximar pelo zoom
+uranyx | produto | 24/11 | - | 0/0 | PRIORIDADE • 24/11 • Produto — USW10 — sete pulseiras, um relógio
+uranyx | produto | 24/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 24/11 • Produto — Barbecue — empanado começa na bancada
+uranyx | produto | 25/11 | - | 0/0 | PRIORIDADE • 25/11 • Produto — Slush — escolha o copo pelo espaço do bico
+uranyx | produto | 25/11 | - | 0/0 | PRIORIDADE • 25/11 • Produto — UFF001 — guarde sem usar o fio como pega
+uranyx | produto | 25/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 25/11 • Produto — Barbecue — salada morna começa com grãos bem escorridos
+uranyx | produto | 26/11 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 26/11 • Produto — F117 — duas telas, dois lados do aparelho
+uranyx | produto | 26/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 26/11 • Produto — Barbecue — o rolinho começa na fatia fina
+uranyx | produto | 26/11 | - | 0/0 | PRIORIDADE • 26/11 • Produto — USW10 — identifique a base e o verso antes da recarga
+uranyx | produto | 27/11 | - | 0/0 | PRIORIDADE • 27/11 • Produto — UFB10 — cada cápsula acompanha o recorte do estojo
+uranyx | produto | 27/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 27/11 • Produto — Barbecue — fruta seca entra depois e o pote espera esfriar
+uranyx | produto | 27/11 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 27/11 • Produto — F117 — luz na frente antes de enquadrar
+uranyx | produto | 28/11 | - | 1/1 | A Última Entrega — Uranyx F125
+uranyx | produto | 28/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 28/11 • Produto — Barbecue — pão de queijo de tapioca começa hidratado
+uranyx | produto | 28/11 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 28/11 • Produto — F112 Pro — 120 hertz é uma característica da tela
+uranyx | produto | 29/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 29/11 • Produto — F112 Pro — o que compõe os 24 GB anunciados
+uranyx | produto | 29/11 | - | 0/0 | PRIORIDADE • 29/11 • Produto — Barbecue — banana preparada na própria casca
+uranyx | produto | 29/11 | - | 0/0 | PRIORIDADE • 29/11 • Produto — USW10 — veja o ajuste antes de prender a pulseira
+uranyx | produto | 29/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 29/11 • Produto — Barbecue220V — confira a versão antes de ligar
+uranyx | produto | 30/11 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 30/11 • Produto — Barbecue — croutons começam com cubos bem envolvidos
+uranyx | produto | 30/11 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 30/11 • Produto — F117 — dez mil miliampères-hora não são horas prometidas
+uranyx | produto | 30/11 | - | 1/0 | PRIORIDADE • 30/11 • Produto — UFF001 — o fio continua do plugue até os fones
+uranyx | produto | 01/12 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 01/12 • Produto — Barbecue — a borda do pastel fecha antes de assar
+uranyx | produto | 01/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 01/12 • Produto — Barbecue — watts e volts contam coisas diferentes
+uranyx | produto | 01/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 01/12 • Produto — F105 — memória interna não vira o dobro pelo cartão
+uranyx | produto | 01/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 01/12 • Produto — F117 — deixe livre a região das câmeras traseiras
+uranyx | produto | 02/12 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 02/12 • Produto — Barbecue — rúcula entra depois de assar
+uranyx | produto | 02/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 02/12 • Produto — USW10 — sete pulseiras não são sete relógios
+uranyx | produto | 02/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 02/12 • Produto — UFF001 — confira a entrada antes da compra
+uranyx | produto | 02/12 | - | 1/0 | PRIORIDADE • 02/12 • Produto — Barbecue — confira qual acessório está na bancada
+uranyx | produto | 03/12 | - | 0/0 | PRIORIDADE • 03/12 • Produto — Barbecue — grão inteiro e arroz batido têm tarefas diferentes
+uranyx | produto | 03/12 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 03/12 • Produto — F117 — câmera principal e macro são funções diferentes
+uranyx | produto | 03/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 03/12 • Produto — UFB10 — retire a cápsula pela haste do estojo já aberto
+uranyx | produto | 04/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 04/12 • Produto — Barbecue — a jarra ajuda a distribuir os ovos batidos
+uranyx | produto | 04/12 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 04/12 • Produto — A17 Pro Max — o nome do modelo não define o sistema
+uranyx | produto | 04/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 04/12 • Produto — F109S — o S faz parte do modelo, confira a rede
+uranyx | produto | 04/12 | - | 0/0 | PRIORIDADE • 04/12 • Produto — UFF001 e UFB10 — o que vai junto quando você guarda
+uranyx | produto | 04/12 | - | 0/0 | PRIORIDADE • 04/12 • Produto — USW10 — a ponta solta passa pelo passador
+uranyx | produto | 05/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 05/12 • Produto — Barbecue — berinjela bem seca antes do azeite
+uranyx | produto | 05/12 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 05/12 • Produto — Slush — a mistura entra líquida, o gelo fica fora
+uranyx | produto | 05/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 05/12 • Produto — F109S — o círculo traseiro também é uma tela
+uranyx | produto | 05/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 05/12 • Produto — UFB10 — display do estojo não é tela de celular
+uranyx | produto | 05/12 | - | 1/0 | Uranyx F125 — estilo GTA animado: o protagonista e o aparelho
+uranyx | produto | 06/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 06/12 • Produto — Barbecue — a colher retira o miolo da maçã
+uranyx | produto | 06/12 | - | 0/0 | PRIORIDADE • 06/12 • Produto — Slush — coar vem antes de levar a jarra à máquina
+uranyx | produto | 06/12 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 06/12 • Produto — Slush — o copo recebe a saída, não a bandeja
+uranyx | produto | 06/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 06/12 • Produto — F112 Pro — caixa Slim não inclui fonte de parede
+uranyx | produto | 06/12 | - | 0/0 | PRIORIDADE • 06/12 • Produto — UFB10 — conecte pelo corpo da ponta USB-C
+uranyx | produto | 07/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 07/12 • Produto — Barbecue — o pilão prepara a pasta antes dos floretes
+uranyx | produto | 07/12 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 07/12 • Produto — Slush — bebida zero não substitui a receita com açúcar
+uranyx | produto | 07/12 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 07/12 • Produto — F112 Pro — NFC é aproximação, o serviço precisa ser compatível
+uranyx | produto | 07/12 | - | 0/0 | PRIORIDADE • 07/12 • Produto — Cesto de vidro4L — confira o conjunto avulso
+uranyx | produto | 07/12 | Roberval do Grau - Motoboy | 1/0 | Passeio no Templo — cena fictícia
+uranyx | produto | 08/12 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 08/12 • Produto — Barbecue — batata ao murro começa já cozida
+uranyx | produto | 08/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 08/12 • Produto — Cesto4L — confira o modelo antes de escolher o recipiente
+uranyx | produto | 08/12 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 08/12 • Produto — UFB10 — ANC não significa silêncio absoluto
+uranyx | produto | 09/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 09/12 • Produto — F112 Pro — de onde vêm os 24 GB
+uranyx | produto | 09/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 09/12 • Produto — Barbecue — a hora do açúcar na rabanada
+uranyx | produto | 09/12 | - | 0/0 | PRIORIDADE • 09/12 • Produto — UFF001 — a borda da cápsula em detalhe
+uranyx | produto | 10/12 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 10/12 • Produto — F117 — duas linhas na bolsa de trabalho
+uranyx | produto | 10/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 10/12 • Produto — Barbecue — feche o pastel de goiabada sem prender ar
+uranyx | produto | 10/12 | - | 0/0 | PRIORIDADE • 10/12 • Produto — Slush — dois acabamentos para uma base
+uranyx | produto | 11/12 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 11/12 • Produto — F117 — o cartão pequeno dentro do adaptador
+uranyx | produto | 11/12 | - | 0/0 | PRIORIDADE • 11/12 • Produto — UFF001 — ouvir a edição e gravar a fala
+uranyx | produto | 11/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 11/12 • Produto — Bolinho de banana — espere a tapioca dar liga
+uranyx | produto | 12/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 12/12 • Produto — F105 — onde começar uma panorâmica
+uranyx | produto | 12/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 12/12 • Produto — Slush — a quarta jarra fica para depois
+uranyx | produto | 12/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 12/12 • Produto — Tomate pelado — primeiro a pinça, depois as mãos
+uranyx | produto | 13/12 | Roberval do Grau - Motoboy | 1/0 | PRIORIDADE • 13/12 • Produto — F109S — o círculo atrás também mostra as horas
+uranyx | produto | 13/12 | - | 1/0 | PRIORIDADE • 13/12 • Produto — USW10 — onde encosta o disco branco
+uranyx | produto | 13/12 | Marcia - Dona de Casa | 1/0 | PRIORIDADE • 13/12 • Produto — Abóbora na Barbecue — quando entra o tomilho
+uranyx | produto | 14/12 | Roberval do Grau - Motoboy | 1/0 | Roberval: transformação com o F125
+uranyx | produto | 14/12 | Livia Estudante | 1/0 | Cupido brasileiro flecha o A18 Pro Max cinza
+uranyx | produto | 15/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 14/12 • Produto — F109 cinza — uma tecla para abrir a câmera
+uranyx | produto | 15/12 | - | 0/0 | PRIORIDADE • 14/12 • Produto — UFB10 branco — diminuir a luz do estojo
+uranyx | produto | 15/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 14/12 • Produto — Repolho na Barbecue — corte pelo talo
+uranyx | produto | 15/12 | Roberval do Grau - Motoboy | 0/0 | PRIORIDADE • 15/12 • Produto — Óculos Uranyx — os ouvidos ficam livres
+uranyx | produto | 15/12 | - | 0/0 | PRIORIDADE • 15/12 • Produto — Slush 220 V — termine de servir antes de tirar o copo
+uranyx | produto | 15/12 | Marcia - Dona de Casa | 0/0 | PRIORIDADE • 15/12 • Produto — Salmão com brócolis — eles entram em etapas diferentes
+uranyx | produto | 16/12 | - | 2/0 | Uranyx F125 — revelação por matéria simbionte
+ | historia | 01/12 | - | 1/0 | PRIORIDADE • 01/12 • Produto — Barbecue — watts e volts contam coisas diferentes
