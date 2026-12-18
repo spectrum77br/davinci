@@ -1005,9 +1005,30 @@ def _em_conferencia(db, peca) -> bool:
 # outros itens saem do mesmo armazém, quando têm registro ativo ali e a quantidade cabe no
 # Disponível dali; sem caber, ficam no de maior Disponível, como antes. O pedido Flex não muda (o
 # armazém é o da conta, para todos os itens), nem o item que já chega com o armazém no código.
+#
+# 18/12/2026 (Eduardo, o dono, no chat): à pergunta "Acessório só sai do CD quando nenhum outro
+# armazém tiver a peça?", respondeu "Sim, faça a mudança". O .cd passa a ser o ÚLTIMO RECURSO de
+# todo produto que não é celular: sai da escolha sempre que algum outro armazém ativo do produto
+# tem Disponível que cubra a quantidade do item (entre os outros vale o de maior Disponível, como
+# antes); só quando nenhum outro cobre fica o .cd, gravado com a regra "cd_ultimo_recurso" na
+# `saida` (para se ver no livro). Quando nem o .cd cobre, vale a frase do dono: o .cd sai se outro
+# armazém tem a peça (Disponível > 0); só ele com a peça, o .cd; ninguém com a peça, o maior de
+# antes. Gatilho: o pedido 314459 (o fone a003 sozinho) reservado no .cd pelo "maior", embora o
+# .cd fique fora do número dos anúncios desde 10/12 (estoque_venda). Isto muda, para o .cd, o
+# item 2 da M-1025 ("A exclusão FORA_DO_CELULAR continua só para celular"); o .dv não muda (o
+# dono só aprovou o CD). Ficam como estavam: o celular (nunca .cd nem .dv); quem mora no geral —
+# mala, eletro e código z, M-1023 a M-1025 — sai do geral (na tag dele, .cd) ou dos armazéns
+# dele pela regra de antes; o Flex (o armazém da conta); o item que segue o celular do pedido
+# (vai para onde o celular foi); a reserva já feita (fica onde nasceu). No pedido sem celular, o
+# item que segue o produto principal não vai para o .cd por causa do principal: só pela escolha
+# dele mesmo, quando nenhum outro armazém o cobre.
 FORA_DO_CELULAR = frozenset({".cd", ".dv"})
+CD = ".cd"
 REGRA_MAIOR, REGRA_PEDIDO, REGRA_RESERVA = "maior", "pedido", "reserva"
 REGRA_PRINCIPAL = "principal"
+REGRA_CD = "cd_ultimo_recurso"
+# As regras da escolha geral (sem o pedido dizer o armazém): as que seguem o produto principal.
+REGRAS_DA_ESCOLHA = (REGRA_MAIOR, REGRA_CD, REGRA_PRINCIPAL)
 
 
 def _ativo(db, sku) -> bool:
@@ -1129,12 +1150,30 @@ def _folga(db, lido) -> Decimal:
     return menor if menor is not None else Decimal(0)
 
 
+def _nivel(folga, lido) -> int:
+    """Para o .cd como último recurso (18/12/2026): 2 = o Disponível (`folga`, de _folga) cobre a
+    quantidade do item; 1 = tem a peça, sem cobrir; 0 = não tem."""
+    return 2 if folga >= Decimal(lido["quantidade"]) else int(folga > 0)
+
+
+def _sem_o_cd(folgas, lidos) -> bool:
+    """O .cd sai da escolha (18/12/2026, o dono): outro armazém tem a peça e está pelo menos tão
+    bem quanto o .cd — cobre a quantidade; ou, quando nem o .cd cobre, tem alguma. `folgas` =
+    {armazém: _folga} dos candidatos que reservam."""
+    outros = [_nivel(f, lidos[t]) for t, f in folgas.items() if t != CD]
+    melhor = max(outros, default=0)
+    return CD in folgas and melhor > 0 and melhor >= _nivel(folgas[CD], lidos[CD])
+
+
 def _sem_armazem(db, item, codigo, bruto, grafo) -> dict | None:
     """O item cujo código não tem o armazém, aberto no registro de um armazém do número: o que o
     pedido diz (`armazem` no item: o Flex da conta, ou o que a reserva já tinha escolhido, para a
     baixa); sem isso, o de maior Disponível para o item (empate: o primeiro em ordem alfabética),
-    fora .cd e .dv no celular. Devolve o item lido nesse registro com `saida` = {armazem, codigo,
-    regra, pedido}; None quando o número não tem registro por armazém."""
+    fora .cd e .dv no celular e, fora do celular, o .cd só quando nenhum outro armazém cobre a
+    quantidade nem, se o .cd também não cobre, tem a peça (18/12/2026, `_sem_o_cd`: regra
+    "cd_ultimo_recurso"; quem mora no geral segue como antes).
+    Devolve o item lido nesse registro com `saida` = {armazem, codigo, regra, pedido}; None quando
+    o número não tem registro por armazém."""
     registros = armazens_do_item(db, codigo)
     if not registros:
         return None
@@ -1151,10 +1190,14 @@ def _sem_armazem(db, item, codigo, bruto, grafo) -> dict | None:
         candidatos, geral = sorted(registros), _do_geral(registros, codigo)
         # A categoria é do produto: do registro hoje, do número com a base sem o armazém no código.
         produtos = {(armazem.local(db, registros[t]) or (registros[t],))[0] for t in candidatos}
-        if any(_celular(db, sku) for sku in produtos):
+        celular = any(_celular(db, sku) for sku in produtos)
+        if celular:
             # M-1025: o geral do z celular (o z2831, na tag .dv do campo) sempre vendeu: só os
             # armazéns .cd e .dv ficam de fora.
             candidatos = [t for t in candidatos if t not in FORA_DO_CELULAR or t == geral]
+        # 18/12/2026 (o dono): fora do celular, o .cd é o último recurso; quem mora no geral
+        # (mala, eletro, z: `geral` não é None) segue como antes.
+        cd_por_ultimo = not celular and geral is None
         # M-1025: os armazéns entram só ativos; o geral inativo (a ficha) sai se sobra outro.
         if geral in candidatos and len(candidatos) > 1 and not _ficha_ativa(db, registros[geral]):
             candidatos = [t for t in candidatos if t != geral]
@@ -1165,9 +1208,13 @@ def _sem_armazem(db, item, codigo, bruto, grafo) -> dict | None:
                 "motivo": "só há registro no .cd ou no .dv, que não recebem pedido de celular",
             }
         lidos = {t: abrir(t) for t in candidatos}
-        bons = [t for t in candidatos if lidos[t]["resultado"] == "pecas"]
-        tag = max(bons, key=lambda t: _folga(db, lidos[t])) if bons else candidatos[0]
-        regra, lido = REGRA_MAIOR, lidos[tag]
+        # Na ordem dos candidatos: no empate, o primeiro em ordem alfabética.
+        folgas = {t: _folga(db, lidos[t]) for t in candidatos if lidos[t]["resultado"] == "pecas"}
+        if cd_por_ultimo and _sem_o_cd(folgas, lidos):
+            del folgas[CD]
+        tag = max(folgas, key=folgas.get) if folgas else candidatos[0]
+        regra = REGRA_CD if cd_por_ultimo and tag == CD else REGRA_MAIOR
+        lido = lidos[tag]
     saida = {"armazem": tag, "codigo": registros[tag], "regra": regra, "pedido": pedido}
     return {k: v for k, v in lido.items() if k not in ("codigo", "quantidade")} | {"saida": saida}
 
@@ -1214,20 +1261,22 @@ def _principal(db, abertos) -> tuple[int, str] | None:
     return com[0] if com else None
 
 
-def _no_principal(db, aberto, tag, grafo) -> dict | None:
-    """O item que a regra geral abriu sem o armazém no código ("maior"; ou "principal", de um
-    principal que mudou), conferido com o armazém `tag` do produto principal. Devolve o item no
-    armazém do principal (regra "principal") quando o número tem registro ativo ali e a quantidade
-    cabe no Disponível dali; sem isso (ou celular no .cd e no .dv), o item onde está, só com a
-    marca `principal` na `saida`: foi conferido e não é de novo enquanto o principal for esse (a
-    reserva fica onde nasceu, mesmo se a peça chegar depois ao armazém do principal). None = nada
-    a fazer: o pedido disse o armazém (Flex), a baixa repete o da reserva, o item já está no
-    armazém do principal ou já foi conferido com ele."""
+def _no_principal(db, aberto, tag, grafo, celular=False) -> dict | None:
+    """O item que a regra geral abriu sem o armazém no código ("maior" ou "cd_ultimo_recurso"; ou
+    "principal", de um principal que mudou), conferido com o armazém `tag` do produto principal
+    (`celular`: o principal é celular). Devolve o item no armazém do principal (regra "principal")
+    quando o número tem registro ativo ali e a quantidade cabe no Disponível dali; sem isso (ou
+    celular no .cd e no .dv, ou, desde 18/12/2026, o principal sem celular no .cd e o item fora do
+    geral: o .cd é o último recurso, que só a escolha do próprio item alcança), o item onde está,
+    só com a marca `principal` na `saida`: foi conferido e não é de novo enquanto o principal for
+    esse (a reserva fica onde nasceu, mesmo se a peça chegar depois ao armazém do principal).
+    None = nada a fazer: o pedido disse o armazém (Flex), a baixa repete o da reserva, o item já
+    está no armazém do principal ou já foi conferido com ele."""
     saida = aberto.get("saida")
     if (
         aberto.get("resultado") != "pecas"
         or not isinstance(saida, dict)
-        or saida.get("regra") not in (REGRA_MAIOR, REGRA_PRINCIPAL)
+        or saida.get("regra") not in REGRAS_DA_ESCOLHA
         or saida.get("armazem") == tag
         or saida.get("principal") == tag
     ):
@@ -1238,7 +1287,14 @@ def _no_principal(db, aberto, tag, grafo) -> dict | None:
     registros = armazens_do_item(db, codigo)
     if q is None or tag not in registros:
         return ficou
-    if tag in FORA_DO_CELULAR and _tem_celular(db, aberto) and tag != _do_geral(registros, codigo):
+    geral = _do_geral(registros, codigo)
+    if tag in FORA_DO_CELULAR and _tem_celular(db, aberto) and tag != geral:
+        return ficou
+    # 18/12/2026 (o dono): o .cd é o último recurso de quem não mora no geral. Se nenhum outro
+    # armazém cobrisse o item, a escolha dele já o teria posto no .cd ("cd_ultimo_recurso"); o
+    # principal sem celular no .cd não o leva para lá (nem a reserva já feita em outro armazém).
+    # O item que segue o celular vai para onde o celular foi, como antes.
+    if tag == CD and geral is None and not celular:
         return ficou
     lido = _abrir_registro(db, registros[tag], bruto, grafo)
     if lido["resultado"] != "pecas" or _folga(db, lido) < q:
@@ -1268,9 +1324,10 @@ def seguir_principal(db, abertos, grafo=None) -> tuple[list[dict], list[int]]:
         return abertos, []
     grafo = grafo or _Grafo(db)
     posicao, tag = achado
+    celular = _tem_celular(db, abertos[posicao])
     mexidos = []
     for i, aberto in enumerate(abertos):
-        novo = None if i == posicao else _no_principal(db, aberto, tag, grafo)
+        novo = None if i == posicao else _no_principal(db, aberto, tag, grafo, celular)
         if novo is not None:
             abertos[i] = novo
             mexidos.append(i)
@@ -1282,7 +1339,7 @@ def segue_agora(db, livro_itens, grafo=None) -> bool:
     viva que nasceu antes da regra (11/12/2026). Uma vez só por item e principal."""
     itens = [i for i in livro_itens or [] if isinstance(i, dict)]
     regras = {i["saida"].get("regra") for i in itens if isinstance(i.get("saida"), dict)}
-    if len(itens) < 2 or not regras & {REGRA_MAIOR, REGRA_PRINCIPAL}:
+    if len(itens) < 2 or not regras & set(REGRAS_DA_ESCOLHA):
         return False
     return bool(seguir_principal(db, itens, grafo)[1])
 

@@ -437,19 +437,21 @@ def test_a_baixa_pelos_pedidos_tira_o_fisico_do_armazem(erp, monkeypatch):
     tb.ligar(erp, dv)
     dv.pedido(1, 500, ("dg1.ci", 2))
     dv.pedido(2, 501, ("dg1.ci+a3.ci", 1))
-    dv.pedido(3, 502, ("dg1", 1))  # sem o armazém: o de maior Disponível (.cd, 50)
+    # Sem o armazém: o de maior Disponível; o dg1 daqui não é celular e, desde 18/12/2026, o .cd é
+    # o último recurso de quem não é celular: o .ci (7), que cobre.
+    dv.pedido(3, 502, ("dg1", 1))
     for bid in (1, 2, 3):
         dv.troca(bid, 21, 15, quando=tb.CORTE + tb.timedelta(days=1, hours=bid))
     resumo = tb.rodar(erp, dv)
     assert (resumo["baixas"], resumo["segurados"]) == (3, 0)
-    assert saldo(erp, "dg1", ".ci") == (7, 0) and saldo(erp, "a3", ".ci") == (9, 0)
-    assert saldo(erp, "dg1", ".cd") == (49, 0)
+    assert saldo(erp, "dg1", ".ci") == (6, 0) and saldo(erp, "a3", ".ci") == (9, 0)
+    assert saldo(erp, "dg1", ".cd") == (50, 0)
     assert json.loads(tb.livro(erp, 2)["pecas"]) == {"a3@.ci": "1", "dg1@.ci": "1"}
     # O estorno devolve ao mesmo armazém (Atendido → Em aberto: Estornar estoque).
     dv.troca(1, 15, 9, quando=tb.CORTE + tb.timedelta(days=2))
     dv.troca(1, 9, 6, quando=tb.CORTE + tb.timedelta(days=2, hours=1))
     assert tb.rodar(erp, dv)["voltas"] == 1
-    assert saldo(erp, "dg1", ".ci") == (9, 0)
+    assert saldo(erp, "dg1", ".ci") == (8, 0)
 
 
 # ------------------------------------------------- a tela de estoque (estoque_proprio) na base nova

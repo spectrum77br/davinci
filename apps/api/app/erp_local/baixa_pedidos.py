@@ -19,7 +19,8 @@ estoque e Lançar estoque continuam cadastro, para o estoque físico em outro pe
   código, peça a peça (kit Composto pela estrutura de agora), nunca no número do produto nem em
   outra tag. O item que chega sem o armazém (10/12/2026: dg019+a001, que o Estoque não tem) sai do
   registro do armazém em que a reserva do pedido ficou; sem reserva, do de maior Disponível, com o
-  Flex da conta e o celular fora de .cd e .dv (reserva_pedidos._sem_armazem).
+  Flex da conta, o celular fora de .cd e .dv e, desde 18/12/2026, o .cd só como último recurso de
+  quem não é celular (reserva_pedidos._sem_armazem).
 - O livro (`baixa_pedidos`) guarda o que cada pedido baixou; a volta devolve exatamente isso.
   Pedido que já tinha saído antes do corte (`desde`) não tem linha: o Físico copiado do Bling já
   veio sem ele; se for estornado depois, devolve as peças dos itens de agora.
@@ -205,10 +206,11 @@ def _pecas(db, itens, bling_id=None) -> dict[str, Decimal]:
     """As peças Simples dos itens, somadas, no código que o pedido traz (com a Tag de envio); o
     item que veio sem o armazém sai do armazém em que a reserva do pedido ficou (`bling_id`,
     reserva_pedidos.saidas_do_livro) e, sem reserva, do que a mesma regra escolhe agora (o de
-    maior Disponível, e os outros itens no armazém do produto principal). Item
-    com quantidade negativa (pedido de troca) fica negativo: entra em vez de sair; quantidade zero
-    não conta. Item que não dá para baixar segura o pedido inteiro (ERPError), salvo serviço, que
-    não tem estoque. O código que só muda nas maiúsculas é o do ERP (como movement_report.code)."""
+    maior Disponível, o .cd só como último recurso fora do celular, e os outros itens no armazém do
+    produto principal). Item com quantidade negativa (pedido de troca) fica negativo: entra em vez
+    de sair; quantidade zero não conta. Item que não dá para baixar segura o pedido inteiro
+    (ERPError), salvo serviço, que não tem estoque. O código que só muda nas maiúsculas é o do ERP
+    (como movement_report.code)."""
     from app.erp_local import reserva_pedidos
 
     reservadas = reserva_pedidos.saidas_do_livro(db, bling_id) if bling_id is not None else {}
