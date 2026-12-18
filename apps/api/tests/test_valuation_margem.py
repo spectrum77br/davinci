@@ -171,29 +171,39 @@ async def test_margem_categoria_funde_usado_no_normal(
 
 
 @pytest.mark.asyncio
-async def test_margem_categoria_giro(
+async def test_margem_categoria_pct_vendido(
     db: AsyncSession, client: AsyncClient,
-    auth_as: Callable[[User | None], None],
+    auth_as: Callable[[User | None], None], monkeypatch,
 ):
-    # Giro por categoria: giro % = (custo dos produtos vendidos da categoria ÷
-    # estoque Bling do bucket no fim do mês) × 100. O denominador vem do
-    # snapshot valuation_estoque_bling_diario: bucket Celular = soma dos 7
-    # armazéns (PI/SA/SP/RA/CD/CI/US). Kit compartilha o estoque da base
-    # (Celular Kit → Celular).
+    # M-1065 (no lugar do Giro): % vendido = custo dos produtos vendidos da categoria ÷ (esse
+    # vendido + o estoque que sobrou no bucket da categoria no fim do mês) × 100. De 12/2026 em
+    # diante o estoque é o do Estoque do DaVinci, separado pelo centro de custo do produto (aqui
+    # dublê); a foto do Bling do mês não vale mais. Kit compartilha o estoque da base (Celular Kit
+    # → Celular). Os casos do Meses p/ vender: tests/test_valuation_pct_vendido_m1065.py.
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from app.services import centro_custo_acesso, valuation_estoque_erp
+
+    async def valores(_ate):
+        return {"dg1": Decimal(1200), "dg2": Decimal(800)}
+
+    async def centros(_session, skus):
+        return {s: SimpleNamespace(nome="Celular") for s in skus}
+
+    monkeypatch.setattr(valuation_estoque_erp, "valores_do_estoque", valores)
+    monkeypatch.setattr(centro_custo_acesso, "centros_em_lotes", centros)
     admin = await _admin(db)
-    # Estoque Bling: Celular = SP 1200 + CI 800 = 2000 (soma dos armazéns).
+    # A foto do Bling de hoje (12/2026) não entra mais.
     await _estoque_snapshot(db, por_local={
-        "SP": {"qtd": 12, "valor": 1200},
-        "CI": {"qtd": 8, "valor": 800},
+        "SP": {"qtd": 12, "valor": 99999},
     })
-    # Venda Celular (83953=Entregue, está no giro E na margem):
-    #   fat=1000, custo=600, lucro=400, margem=40; custo vendido=600
-    #   giro=600/2000*100=30.
+    # Venda Celular (83953=Entregue, está no vendido E na margem):
+    #   fat=1000, custo=600, lucro=400, margem=40; vendido=600 → 600/(600+2000) = 23,08%.
     await _pedido(db, bling_id=6301, situacao="83953", categoria="Celular",
                   total=1000, preco_custo=100, qtd=6)
     # Venda Celular Kit (usa o estoque de Celular=2000):
-    #   fat=500, custo=100, lucro=400, margem=80; custo vendido=100
-    #   giro=100/2000*100=5.
+    #   fat=500, custo=100, lucro=400, margem=80; vendido=100 → 100/2100 = 4,76%.
     await _pedido(db, bling_id=6302, situacao="83953", categoria="Celular Kit",
                   total=500, preco_custo=50, qtd=2)
     auth_as(admin)
@@ -201,10 +211,11 @@ async def test_margem_categoria_giro(
     assert r.status_code == 200, r.text
     body = r.json()
     cel = _cat_linha(body, "Celular")
-    assert cel["giro"] == 30.0
+    assert cel["pct_vendido"] == 23.08
     assert cel["margem"] == 40.0
+    assert "giro" not in cel
     assert "giro_valor" not in cel
     assert "rentabilidade_final" not in cel
     kit = _cat_linha(body, "Celular Kit")
-    assert kit["giro"] == 5.0          # estoque-base = Celular (2000)
+    assert kit["pct_vendido"] == 4.76          # estoque-base = Celular (2000)
     assert kit["margem"] == 80.0

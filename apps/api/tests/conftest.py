@@ -1215,3 +1215,19 @@ def _custo_do_estoque_fora(monkeypatch):
     custo_do_estoque.limpar_cache()
     yield
     custo_do_estoque.limpar_cache()
+
+
+@pytest.fixture(autouse=True)
+def _estoque_da_valuation_fora(monkeypatch):
+    """M-1062/M-1065 (17/12/2026): o estoque que sobrou da Valuation (Dashboard e o % vendido do
+    Resumo) é o do Estoque do DaVinci, lido do serviço erp pela rede
+    (`services/valuation_estoque_erp.valores_do_estoque`). Nos testes não há rede: o ERP "não
+    respondeu" (None, a tela mostra "—") na hora, sem esperar o tempo da rede. O teste que quer o
+    estoque põe o dele (no serviço ou em `valuation_dashboard.valores_do_estoque`)."""
+    from app.services import valuation_dashboard, valuation_estoque_erp
+
+    async def _fora(_ate):
+        return None
+
+    monkeypatch.setattr(valuation_estoque_erp, "valores_do_estoque", _fora)
+    monkeypatch.setattr(valuation_dashboard, "valores_do_estoque", _fora)

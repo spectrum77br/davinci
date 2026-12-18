@@ -455,12 +455,16 @@ class FaturamentoGrpLinhaOut(BaseModel):
     custo: float
     rentabilidade: float
     margem: float | None = None  # rentabilidade / custo (%)
-    # Giro (só preenchido no bloco por CATEGORIA; None por plataforma):
-    #   giro = (custo dos produtos vendidos da categoria ÷ estoque Bling da
-    #   categoria no fim do mês) × 100. Kit compartilha o estoque da
-    #   categoria-base (Celular Kit → Celular, Mala Kit → Mala); Acessórios
-    #   Celular e Insumos caem no estoque de Celular.
-    giro: float | None = None
+    # M-1065 (no lugar do Giro, que passava de 100%; só no bloco por CATEGORIA, None por
+    # plataforma):
+    #   pct_vendido = custo dos produtos vendidos da categoria ÷ (esse vendido + o estoque que
+    #   sobrou no fim do mês) × 100, até 100%;
+    #   meses_vender = estoque que sobrou ÷ vendido do mês (no mês em andamento, projetado).
+    # O estoque: de 12/2026 em diante, o do Estoque do DaVinci pelo centro de custo; antes, a foto
+    # do Bling. Kit compartilha o estoque da categoria-base (Celular Kit → Celular, Mala Kit →
+    # Mala); Acessórios Celular e Insumos caem no estoque de Celular.
+    pct_vendido: float | None = None
+    meses_vender: float | None = None
 
 
 class FaturamentoMesSecaoOut(BaseModel):
@@ -470,7 +474,8 @@ class FaturamentoMesSecaoOut(BaseModel):
     total_custo: float
     total_rentabilidade: float
     total_margem: float | None = None
-    total_giro: float | None = None
+    total_pct_vendido: float | None = None
+    total_meses_vender: float | None = None
 
 
 class ValuationReportOut(BaseModel):

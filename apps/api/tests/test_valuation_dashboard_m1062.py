@@ -23,6 +23,7 @@ from app.models import BlingOrder, Company, Store, User, UserRole, UserStatus
 from app.models.enums import Marketplace
 from app.routers.financeiro import _make_valuation_token
 from app.services import centro_custo_acesso, custo_do_estoque, valuation_dashboard
+from app.services.valuation_estoque_erp import valores_do_estoque as valores_de_verdade
 
 SP = ZoneInfo("America/Sao_Paulo")
 CELULAR = uuid.UUID("00000000-0000-0000-0000-0000000000c1")
@@ -442,6 +443,8 @@ async def test_valores_do_estoque_le_a_rota_do_erp(tmp_path, monkeypatch):
         db.execute("INSERT INTO product_pricing VALUES ('dg77',NULL,'12.5')")
         db.execute("INSERT INTO balances VALUES ('dg77','geral','4','0')")
     monkeypatch.setattr(pedidos_consulta, "_TRANSPORTE_ERP", httpx.ASGITransport(app=app))
+    # O conftest troca o serviço por "ERP fora" (sem rede); aqui vale o de verdade.
+    monkeypatch.setattr(valuation_estoque_erp, "valores_do_estoque", valores_de_verdade)
     lidos = await valuation_estoque_erp.valores_do_estoque(datetime(2026, 12, 17).date())
     assert lidos["dg77"] == Decimal("50.00")
 
