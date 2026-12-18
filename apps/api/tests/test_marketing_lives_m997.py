@@ -139,7 +139,14 @@ async def test_migration_0682_sobe_e_desce(db, make_user, auth_as, client):
     assert (mod.revision, mod.down_revision) == ("0682_lives_mega_produtos", "0681_cotacao_lista")
     mod.SCHEMA = Base.metadata.schema
     await _admin(make_user, auth_as)
-    live = await _criar(client, apresentador="Antes", produtos="Mala ABS 28")
+    live = await _criar(client, produtos="Mala ABS 28")
+    # M-1033: o apresentador saiu da API; a coluna ficou no banco (o downgrade não mexe nela).
+    tabela = f'"{Base.metadata.schema}".marketing_lives'
+    await db.execute(
+        text(f"UPDATE {tabela} SET apresentador = 'Antes' WHERE id = :i"),  # noqa: S608
+        {"i": live["id"]},
+    )
+    await db.commit()
     colunas = text(
         "SELECT column_name, data_type, is_nullable, column_default"
         " FROM information_schema.columns WHERE table_schema = :s"
@@ -154,7 +161,6 @@ async def test_migration_0682_sobe_e_desce(db, make_user, auth_as, client):
         ("produtos_codigos", "jsonb", "YES", None),
         ("produtos_descricoes", "jsonb", "YES", None),
     ]
-    tabela = f'"{Base.metadata.schema}".marketing_lives'
     await _rodar(db, mod, "downgrade")
     try:
         assert (await db.execute(colunas, args)).all() == []
