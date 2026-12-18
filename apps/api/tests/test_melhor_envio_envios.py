@@ -22,9 +22,8 @@ import httpx
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from structlog.testing import capture_logs
 
 from app.config import get_settings
 from app.models import (
@@ -99,8 +98,6 @@ class MelhorEnvioFalso:
     def __init__(self) -> None:
         self.chamadas: list[tuple[str, str, dict, dict]] = []
         self.respostas: dict[str, tuple[int, object]] = {}
-        # As páginas da lista de envios da conta (GET /api/v2/me/orders?page=N).
-        self.paginas: list[list[dict]] = []
 
     def caminhos(self) -> list[str]:
         return [c[1] for c in self.chamadas]
@@ -125,10 +122,6 @@ class MelhorEnvioFalso:
         if caminho == f"/api/v2/me/imprimir/pdf/{ME_ID}":
             # A doc: a resposta é o link do arquivo, como texto JSON.
             return httpx.Response(200, json=f"{ARQUIVO}/etiqueta.pdf")
-        if caminho == "/api/v2/me/orders":
-            n = int(request.url.params["page"])
-            dados = self.paginas[n - 1] if n <= len(self.paginas) else []
-            return httpx.Response(200, json={"current_page": n, "data": dados})
         if caminho == "/api/v2/me/shipment/calculate":
             return httpx.Response(
                 200,
@@ -892,7 +885,9 @@ async def test_o_bling_recusa_e_a_etiqueta_fica_guardada(
     r = await client.post(f"{ROTA}/{NUM}/imprimir")
     d = r.json()
     assert r.status_code == 200 and d["etiqueta_davinci"]["guardada"] is True
-    assert d["pessoal"]["mudou"] is False and "não aceitou" in d["pessoal"]["aviso"]
+    aviso = d["pessoal"]["aviso"]
+    assert d["pessoal"]["mudou"] is False and "não mudou para Em digitação" in aviso
+    assert "Bling" not in aviso
     assert await _situacao(db) == "6"
     bling.falha = None
     d = (await client.post(f"{ROTA}/{NUM}/imprimir")).json()
@@ -1728,131 +1723,24 @@ async def test_put_remetente(client, pedidos):
     assert "Remetente: CEP com 8 números" in faltas and "Remetente: Endereço" in faltas
 
 
-# ─── "Usar o mesmo do Bling": o remetente do último envio que o Bling criou (14/12/2026) ─────────
-DO_BLING = {
-    "name": "Coworking de Teste",
-    "phone": "551100000000",
-    "email": "envios@teste.com",
-    "document": "11144477735",
-    "company_document": None,
-    "state_register": None,
-    "postal_code": "1310100",
-    "address": "Av Paulista",
-    "location_number": "555",
-    "complement": "Sala 1",
-    "district": "Bela Vista",
-    "city": {"id": 1, "city": "São Paulo", "state": {"state_abbr": "SP"}},
-    "country_id": "BR",
-}
-
-
-def _do_me(numero: str, criado: str, de: dict, link: str | None, *, trocado=False, **mais) -> dict:
-    """Um envio na lista do Melhor Envio. O par da etiqueta vem nos dois sentidos."""
-    tags = [{"tag": "mi:reference_code", "url": numero}]
-    if link:
-        par = {"tag": "mi:reference_link", "url": link}
-        tags.append({"tag": par["url"], "url": par["tag"]} if trocado else par)
-    return {"id": numero, "status": "posted", "created_at": criado, "from": de, "tags": tags} | mais
-
-
-BLING = "https://www.bling.com.br/vendas.php#edit/1"
-OUTRO = {**DO_BLING, "name": "Outra loja", "document": "12345678909"}
-
-
-async def test_remetente_do_bling_no_meio_de_outros(client, db, pedidos, me_falso):
-    me_falso.paginas = [
-        [
-            _do_me("900", "2026-12-14 09:00:00", OUTRO, None),  # feito no site
-            _do_me("901", "2026-12-14 08:00:00", OUTRO, "https://outraloja.com.br/pedido/1"),
-            # Um endereço que só parece o do Bling, e um do Bling que foi cancelado.
-            _do_me("902", "2026-12-14 07:00:00", OUTRO, "https://bling.com.br.golpe.com/1"),
-            _do_me("903", "2026-12-14 06:00:00", OUTRO, BLING, status="canceled"),
-        ],
-        [
-            _do_me("313960", "2026-12-12 09:20:00", DO_BLING, BLING, trocado=True),
-            _do_me("312101", "2026-12-03 09:20:00", OUTRO, BLING),
-        ],
-        [_do_me("311479", "2026-12-01 09:20:00", OUTRO, BLING)],
-    ]
-    with capture_logs() as logs:
-        r = await client.get(f"{ROTA}/remetente/bling")
-    assert r.status_code == 200, r.text
-    d = r.json()
-    assert d["dados"] == {
-        "name": "Coworking de Teste",
-        "document": "11144477735",
-        "company_document": "",
-        "state_register": "",
-        "phone": "1100000000",
-        "email": "envios@teste.com",
-        "postal_code": "01310100",
-        "address": "Av Paulista",
-        "number": "555",
-        "complement": "Sala 1",
-        "district": "Bela Vista",
-        "city": "São Paulo",
-        "state_abbr": "SP",
-    }
-    assert d["faltas"] == [] and d["pedido"] == "313960" and d["criado_em"] == "2026-12-12 09:20:00"
-    # Parou na página em que achou, só com GET, e nada foi gravado nem foi para o registro.
-    assert [c[:2] for c in me_falso.chamadas] == [("GET", "/api/v2/me/orders")] * 2
-    row = await db.get(MelhorEnvioRemetente, "padrao")
-    await db.refresh(row)
-    assert row.dados == REMETENTE
-    assert "11144477735" not in json.dumps(logs, default=str)
-    # O que veio passa no carrinho como está (é só gravar).
-    assert fx.faltas_endereco(d["dados"], quem="Remetente") == []
-
-
-async def test_remetente_do_bling_cidade_em_texto():
-    envio = {"from": {**DO_BLING, "city": "Piracicaba", "state_abbr": "sp", "phone": "1934000000"}}
-    d = fx.remetente_do_envio(envio)
-    assert (d["city"], d["state_abbr"], d["phone"]) == ("Piracicaba", "SP", "1934000000")
-    assert not any(fx.remetente_do_envio({}).values())
-
-
-async def test_remetente_do_bling_sem_nenhum_do_bling(client, pedidos, me_falso):
-    for paginas in ([], [[_do_me("900", "2026-12-14 09:00:00", OUTRO, None)]]):
-        me_falso.paginas = paginas
-        r = await client.get(f"{ROTA}/remetente/bling")
-        assert r.status_code == 404
-        assert r.json()["detail"]["code"] == "remetente_do_bling_nao_achado"
-        assert "nenhum envio recente criado pelo Bling" in r.json()["detail"]["message"]
-    # A conta com muitos envios de outras lojas: para de procurar, não lê a vida inteira.
-    me_falso.chamadas.clear()
-    me_falso.paginas = [[_do_me("900", "2026-12-14 09:00:00", OUTRO, None)]] * 50
-    assert (await client.get(f"{ROTA}/remetente/bling")).status_code == 404
-    assert len(me_falso.chamadas) == fx.PAGINAS_DO_BLING
-
-
-async def test_remetente_do_bling_com_o_melhor_envio_fora_do_ar(
-    client, pedidos, me_falso, monkeypatch
-):
-    for status, corpo, frase in (
-        (200, httpx.ReadTimeout("demorou"), "não respondeu a tempo"),
-        (503, {"message": "Service Unavailable"}, "recusou (503)"),
-        (200, ["outra coisa"], "não devolveu a lista dos envios"),
-    ):
-        me_falso.respostas["/api/v2/me/orders"] = (status, corpo)
-        r = await client.get(f"{ROTA}/remetente/bling")
-        assert r.status_code == 502 and frase in r.json()["detail"]["message"], r.text
-    monkeypatch.setattr(get_settings(), "melhor_envio_token", "")
+# ─── Sem "Usar o mesmo do Bling" (M-1043, 17/12/2026) ─────────────────────────────────────────────
+async def test_a_rota_do_remetente_do_bling_saiu(client, pedidos, me_falso):
+    """O remetente padrão é preenchido à mão: a leitura do remetente do Bling no Melhor Envio
+    saiu, e o pedido não chega ao Melhor Envio."""
     r = await client.get(f"{ROTA}/remetente/bling")
-    assert r.status_code == 400 and r.json()["detail"]["code"] == "melhor_envio_token_missing"
+    assert r.status_code != 200, r.text
+    assert me_falso.chamadas == []
 
 
-async def test_remetente_do_bling_pede_a_permissao_editar(client, pedidos, pessoa, me_falso):
-    me_falso.paginas = [[_do_me("313960", "2026-12-12 09:20:00", DO_BLING, BLING)]]
-    for caixas, espera in (
-        ({}, 403),
-        ({"melhor_envio": "view"}, 403),
-        ({"melhor_envio": "view", "melhor_envio_comprar": "view edit"}, 403),
-        ({"melhor_envio": "view edit"}, 200),
-    ):
-        await pessoa(**caixas)
-        r = await client.get(f"{ROTA}/remetente/bling")
-        assert r.status_code == espera, (caixas, r.text)
-    assert len(me_falso.chamadas) == 1  # sem a permissão, nem pergunta
+async def test_sem_remetente_o_aviso_manda_preencher_sem_bling(client, db, pedidos):
+    await db.execute(delete(MelhorEnvioRemetente))
+    await db.commit()
+    avisos = (await client.get(f"{ROTA}/{NUM}")).json()["sugestao"]["avisos"]
+    assert (
+        "Sem remetente cadastrado: preencha em “Ver ou mudar o remetente padrão” (ou aqui; fica "
+        "guardado como padrão)."
+    ) in avisos
+    assert not any("Bling" in a for a in avisos), avisos
 
 
 # ─── O PDF do envio não comercial com a página da declaração ─────────────────────────────────────
