@@ -129,6 +129,46 @@ async def test_threema_sem_config_nao_derruba_a_decisao(client, db, cid, monkeyp
     assert r.json()["aviso"] == "aviso não saiu: o envio no Threema falhou"
 
 
+async def test_parado_em_captcha_vira_verificacao_mesmo_sem_a_palavra(client, db, cid, threema_fake):
+    """18/12/2026 (Marco: "o gerente tem q saber a captcha agr vira ai o verificacao"):
+    `parado: "captcha"` basta para o caso ir para Verificação; `login` segue Humano."""
+
+    async def _linha() -> dict:
+        itens = (await client.get("/api/chamados")).json()["items"]
+        return next(i for i in itens if i["id"] == cid)
+
+    async def _ultima() -> str:
+        return (
+            await db.execute(
+                select(ChamadoMensagem.texto)
+                .where(ChamadoMensagem.tipo == "analise")
+                .order_by(ChamadoMensagem.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one()
+
+    sem_palavra = "A loja pediu para arrastar a peça antes de enviar; deixei o perfil 131 aberto."
+    r = await client.post(
+        "/api/chamados/agent/analise", headers=IA, json=_decisao(cid, resumo=sem_palavra, parado="captcha")
+    )
+    assert r.status_code == 200, r.text
+    assert (await _ultima()).endswith("aberto. (parou no captcha da loja) → precisa de humano")
+    linha = await _linha()
+    assert linha["status_aba"] == "verificacao"
+    assert "perfil 131" in linha["status_aba_motivo"]
+    # o resumo já diz: não repete
+    r = await client.post("/api/chamados/agent/analise", headers=IA, json=_decisao(cid, parado="captcha"))
+    assert r.status_code == 200, r.text
+    assert "(parou no captcha da loja)" not in await _ultima()
+    assert (await _linha())["status_aba"] == "verificacao"
+    # parado no login é senha: Humano (a etiqueta da classe também conta como sinal)
+    login = _decisao(cid, classe="ml_login_caiu", resumo="Caiu no login.", parado="login")
+    r = await client.post("/api/chamados/agent/analise", headers=IA, json=login)
+    assert r.status_code == 200, r.text
+    linha = await _linha()
+    assert (linha["status_aba"], linha["status_aba_motivo"]) == ("analise_humano", "o robô pediu revisão humana")
+
+
 async def test_sem_parado_nao_avisa(client, db, cid, threema_fake):
     db.add(ThreemaInformarConfig(contexto="chamados_ia", recipients="CAIRO123"))
     await db.commit()

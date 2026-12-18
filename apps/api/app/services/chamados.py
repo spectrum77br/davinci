@@ -434,7 +434,9 @@ def pede_verificacao(texto: str | None) -> bool:
 def _aba_de_gente(erro: str) -> str:
     """Envio que pede gente: Verificação quando o que falta é o captcha."""
     e = (erro or "").strip()
-    return ABA_VERIFICACAO if e in ERROS_DE_VERIFICACAO or pede_verificacao(e) else ABA_ANALISE_HUMANO
+    if e in ERROS_DE_VERIFICACAO or pede_verificacao(e):
+        return ABA_VERIFICACAO
+    return ABA_ANALISE_HUMANO
 
 
 def _motivo_verificacao(texto: str | None) -> str:

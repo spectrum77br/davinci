@@ -71,9 +71,18 @@ Uma loja por vez. Login caído na Temu, Shopee, TikTok Shop e Mercado Livre: `en
 | `esperar` | A plataforma está analisando ou deu prazo. | A data até quando esperar e o que acontece nela. Nunca "aguardar" sem data. |
 | `responder` | A plataforma pediu algo, ou cabe a subida de nível do playbook. | A frase que está sendo respondida, o texto novo e a prova anexada. |
 | `resolver` | Dinheiro entrou (ganho), a escada do playbook acabou (perdido) ou não há mais o que fazer (encerrado). | Valor e onde foi visto (extrato, mensagem, número da operação). |
-| `humano` | Senha, código, captcha que não passa, perfil incerto, canal bloqueado, proposta acima do seu limite, caso sem jogada. | O que a pessoa precisa fazer, em uma linha, e o que você fará depois. **Uma vez por motivo.** |
+| `humano` | Senha, código, captcha que não passa (vira **Verificação**, ver abaixo), perfil incerto, canal bloqueado, proposta acima do seu limite, caso sem jogada. | O que a pessoa precisa fazer, em uma linha, e o que você fará depois. **Uma vez por motivo.** |
 
 `esperar` sem data e `humano` sem tarefa clara são os dois jeitos de um caso apodrecer. Em 14/12/2026 havia casos com 87 análises para 10 mensagens: a rodada reanalisava em vez de marcar retorno.
+
+**Captcha é Verificação, não Humano** (Marco, 18/12/2026: "o gerente tem q saber a captcha agr vira ai o verificacao"). A aba Chamados tem o status **Verificação**, com filtro próprio, para o caso que só espera uma pessoa passar o desafio da loja. Para o caso cair lá:
+
+- A ação continua `humano`. No resumo, escreva a palavra **captcha** ou **quebra-cabeça** e o perfil: "Não saiu: quebra-cabeça na página inicial do TikTok Barbosa (perfil 131)". É por essa palavra que o DaVinci separa; vale também "código de verificação" e "verificação de segurança".
+- `"parado": "captcha"` continua só quando o perfil ficou aberto no desafio, esperando a pessoa. Com ele o caso vai para Verificação mesmo sem a palavra no resumo.
+- Não escreva "captcha" quando ele não apareceu. "Sem captcha" e "não apareceu o quebra-cabeça" não contam, mas em dúvida deixe a palavra fora.
+- "Em verificação" do Mercado Livre é a análise dele, não é captcha: segue como Humano ou Plataforma, conforme o caso.
+- Login caído e senha não são Verificação: seguem em Humano.
+- O DaVinci não sabe quando a pessoa passou o desafio. Confira na sua abertura de perfil daquela loja (uma por dia, sem tentar passar): passou, siga o caso; continua lá, não escreva de novo, porque o caso já está em Verificação.
 
 ## 5. Escrever para a plataforma
 

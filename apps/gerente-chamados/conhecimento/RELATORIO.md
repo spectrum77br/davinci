@@ -88,6 +88,7 @@ Chamados, 14/12, noite
 - Abertos: 43 (ontem 45). Andaram hoje: 6. Fechados: 3 ganhos, 1 perdido.
 - Entrou: R$ 1.984,26 (3 casos). Perdido: R$ 320,00 (1 caso).
 - Esperando prazo da plataforma: 13. Parados por repetição: 5.
+- Verificação (captcha ou quebra-cabeça na loja): 1. TikTok Barbosa, perfil 131, pedido 310252.
 - Mais urgente
   1. Shopee Atv, pedido 286122: R$ 724,73 em débito, 18 protocolos. Só resolve por formulário.
   2. TikTok Inova, pedido 303842: R$ 864,48 prometidos em 19/11 e não pagos. Cobrança única feita no ticket em dd/mm.
@@ -96,7 +97,7 @@ Chamados, 14/12, noite
 - Lojas que não abriram: Temu Barbosa (login), Amazon KFA (perfil da lista "não mexer").
 ```
 
-Regras: não abrir pergunta com opções A, B, C; em dúvida, o caminho seguro e a dúvida no "Preciso do seu OK". Avisar na hora só se houver dinheiro ou conta em risco agora (canal bloqueado, prazo de recurso vencendo hoje).
+Regras: o que só espera captcha vai na linha Verificação (loja, perfil e pedidos), separado do resto que precisa de pessoa; não abrir pergunta com opções A, B, C; em dúvida, o caminho seguro e a dúvida no "Preciso do seu OK". Avisar na hora só se houver dinheiro ou conta em risco agora (canal bloqueado, prazo de recurso vencendo hoje).
 
 ## Fim da rodada
 

@@ -4631,13 +4631,18 @@ async def agent_analise(
                 "(visto na tela da plataforma)",
             )
         )
+    resumo = body.resumo
+    if body.parado == "captcha" and not svc.pede_verificacao(resumo):
+        # 18/12/2026: a coluna Status lê o captcha no texto da análise
+        # (`svc.pede_verificacao`); com `parado` ele vale mesmo sem estar no resumo.
+        resumo = f"{resumo} (parou no captcha da loja)"
     analise = svc.nova_mensagem(
         ch,
         texto=(
             f"Análise da {cerebro.nome} [{body.classe}]: " if cerebro.nome
             else f"Análise do robô [{body.classe}]: "
         )
-        + f"{body.resumo} → {_ACAO_TXT[body.acao]}",
+        + f"{resumo} → {_ACAO_TXT[body.acao]}",
         tipo="analise",
         direcao="sistema",
         # 24/09: a IA de Chamado assina com o nome (a aba lista "o que ela decidiu"

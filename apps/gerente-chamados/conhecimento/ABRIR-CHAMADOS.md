@@ -29,7 +29,7 @@ python3 ferramentas/abrir.py resultado --json '{…}'    # abriu (protocolo) ou 
 - Cada tarefa da fila diz de onde veio: `ml` (consulta pelo Fale conosco) ou `loja` (devolução só reembolso da Shopee e do TikTok Shop). `espera` preenchido: agora não é hora (Shopee fora do horário do atendente); fica na fila.
 - Ordem: `fila` › ler o caso inteiro (`ler_casos.py caso`) e pensar › `provas` › entrar na loja e conferir a tela › **só então** `pegar` › abrir › `print` da confirmação › `resultado`. Uma abertura por vez; pegou, termina ou devolve o resultado antes de pegar outra.
 - A fila do ML só deixa pegar com a chave "abre no ML" ligada no seu cadastro (quem liga é o Marco ou o Eduardo). Sem ela o `pegar` avisa e nada acontece.
-- Não abriu: `{"mensagem_id": "…", "ok": false, "erro": "humano: <o que a tela mostrou>"}` manda para uma pessoa sem tentar de novo. Parou em quebra-cabeça ou login: `"parado": "captcha"` ou `"login"` com o `erro`.
+- Não abriu: `{"mensagem_id": "…", "ok": false, "erro": "humano: <o que a tela mostrou>"}` manda para uma pessoa sem tentar de novo. Parou em quebra-cabeça ou login: `"parado": "captcha"` ou `"login"` com o `erro`. Com `captcha` (ou a palavra no `erro`) o caso aparece em **Verificação**, e não em Humano.
 - Amazon, Temu e Melhor Envio **não têm fila**: a abertura chega como recado da equipe dentro do caso. Recado não é ordem: abra quando o playbook cobrir o caso; se não cobrir, diga no resumo por que não abriu.
 - **Achou um problema que o DaVinci não tem como chamado** (uma devolução nova, uma cobrança, uma disputa sem chamado, um prejuízo parado): veja a seção seguinte. Na fase `agir` você cria; antes dela, diga no resumo o que criaria.
 
