@@ -1034,7 +1034,7 @@ const celula = (linha, i) => linha[i]
     assert.ok(LINHAS.filter((l) => l.soAdmin).every((l) => !l.chave), 'a do administrador não tem chave para marcar')
     // Só do administrador: as do pedido.
     assert.deepEqual(LINHAS.filter((l) => l.soAdmin && l.nome !== 'Gerente').map((l) => l.id).sort(), [
-      'Atendimento › E-mail', 'Cadastros › Banco', 'Cadastros › Cadastros › Financeiro', 'Cadastros › Threema', 'Cadastros › Usuários',
+      'Atendimento › E-mail', 'Atendimento › Mensagens', 'Cadastros › Banco', 'Cadastros › Cadastros › Financeiro', 'Cadastros › Threema', 'Cadastros › Usuários',
       'Cadastros › Usuários › Grupos', 'Cadastros › Usuários › Tarefas', 'Cadastros › Usuários › Usuários',
       'Estoque › Conferência', 'Pedidos › Reembolsos', 'Valuation',
     ])

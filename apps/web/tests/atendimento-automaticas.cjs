@@ -1425,7 +1425,8 @@ async function principal() {
   // Cadastros › Atendimento).
   const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => [m[1], m[2]])
   // M-737 (Prévia 140): a aba Garantia. M-798: o Gerente primeiro, as demais em A–Z.
-  assert.deepEqual(abas.map((a) => a[0]), ['gerente', 'caixa', 'mail', 'garantia', 'metricas'], 'sem a aba Automáticas')
+  // M-1060 (Prévia 186): a aba Mensagens entre Garantia e Métricas.
+  assert.deepEqual(abas.map((a) => a[0]), ['gerente', 'caixa', 'mail', 'garantia', 'mensagens', 'metricas'], 'sem a aba Automáticas')
   assert.doesNotMatch(pagina, /LazyAtendimentoAutomaticas/, 'a aba não monta mais o componente')
   assert.ok(fs.existsSync(path.resolve(__dirname, '../components/AtendimentoAutomaticas.vue')), 'o componente fica no código')
   // `?tab=automaticas` (link antigo) abre a Caixa: a regra geral só aceita as abas à mostra

@@ -126,8 +126,9 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
       { nome: 'Pedidos', chave: 'erp_pedidos', tabela: 'pedidos', abreCom: { por: 'controle_estoque', nota: 'abre com Estoque › Movimentação' } },
     ] },
     // Caixa, Métricas e Redes: o servidor só lê o Ver (quem vê a Caixa responde), por isso o "—".
+    // M-1060 (Prévia 186, 17/12/2026): a aba Mensagens é só do administrador, como o E-mail.
     { nome: 'Atendimento', dentro: [
-      adm(GERENTE), adm('E-mail'), { nome: 'Caixa', chave: 'atendimento_caixa', soVer: true }, ...com('garantias', 'Garantia'), { nome: 'Métricas', chave: 'atendimento_metricas', soVer: true },
+      adm(GERENTE), adm('E-mail'), { nome: 'Caixa', chave: 'atendimento_caixa', soVer: true }, ...com('garantias', 'Garantia'), adm('Mensagens'), { nome: 'Métricas', chave: 'atendimento_metricas', soVer: true },
       { nome: 'Redes sociais', chave: 'atendimento_redes', soVer: true }, ...com('atendimento_sites', 'Sites'), ...com('atendimento_zap', 'Zap'),
     ] },
     { nome: 'Chamados', dentro: [adm(GERENTE), ...com('chamados', 'Chamados'), { nome: 'IA de Chamado', chave: 'chamados_ia', precisa: 'chamados' }] },

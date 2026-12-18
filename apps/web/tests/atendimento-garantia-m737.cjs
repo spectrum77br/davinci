@@ -76,7 +76,8 @@ const G = requerer('~/components/AtendimentoAbaGarantia.vue')
 {
   const pagina = fs.readFileSync(path.resolve(__dirname, '../pages/atendimento.vue'), 'utf8')
   const abas = [...(pagina.match(/const ABAS[\s\S]*?\n\]/) || [''])[0].matchAll(/value: '([a-z]+)', label: '([^']+)'/g)].map((m) => m[2])
-  assert.deepEqual(abas, ['Gerente', 'Caixa', 'E-mail', 'Garantia', 'Métricas'])
+  // M-1060 (Prévia 186): a aba Mensagens entre Garantia e Métricas.
+  assert.deepEqual(abas, ['Gerente', 'Caixa', 'E-mail', 'Garantia', 'Mensagens', 'Métricas'])
   // M-907: a aba recebe quem responde e as flags do /resumo, para a caixa de resposta.
   assert.match(pagina, /<LazyAtendimentoAbaGarantia v-if="aba === 'garantia'" :can-responder="canResponder" :flags="resumo\?\.flags \|\| null" \/>/)
   // O bloco de garantia da conversa (outro componente) continua.

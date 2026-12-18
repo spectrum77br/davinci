@@ -965,7 +965,11 @@ async function principal() {
       assert.deepEqual(idas, [], 'só o ?tab=lojas sai da página')
       assert.equal(montarAbas(false, 'lojas').aba.value, 'caixa')
       assert.deepEqual(idas, [[{ path: '/cadastros/atendimento-contas' }, { replace: true }]], '?tab=lojas → Cadastros › Atendimento › Contas')
-      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['gerente', 'caixa', 'mail', 'garantia', 'metricas'])
+      // M-1060 (Prévia 186, 17/12/2026): a aba Mensagens, só o administrador, entre Garantia e Métricas.
+      assert.deepEqual(admin.abasVisiveis.value.map((a) => a.value), ['gerente', 'caixa', 'mail', 'garantia', 'mensagens', 'metricas'])
+      assert.equal(montarAbas(true, 'mensagens').aba.value, 'mensagens', '?tab=mensagens do admin abre a aba')
+      assert.equal(montarAbas(false, 'mensagens').aba.value, 'caixa', '?tab=mensagens de quem não é admin cai na Caixa')
+      assert.ok(!montarAbas(false, 'mensagens', true).abasVisiveis.value.some((a) => a.value === 'mensagens'), 'quem vê o E-mail sem ser admin não vê as Mensagens')
       // M-798 (11/12/2026): sem ?tab= nem ?conversa=, abre na 1ª aba que a pessoa vê. M-823 (Eduardo 12/12/2026): o
       // Gerente é só do administrador — o admin entra no Gerente; quem não é, na Caixa (até aqui, também no Gerente).
       assert.equal(montarAbas(true, undefined).aba.value, 'gerente', 'admin entra no Gerente')
@@ -1011,7 +1015,7 @@ async function principal() {
         assert.deepEqual(doGrupoDe(minhas, tab, conversa), [visiveis, abre], JSON.stringify([minhas, tab, conversa]))
       }
       const adm = montarAbas(true, undefined, true, undefined, ['caixa', 'garantia', 'metricas'])
-      assert.deepEqual(adm.abasVisiveis.value.map((a) => a.value), ['gerente', 'caixa', 'mail', 'garantia', 'metricas'])
+      assert.deepEqual(adm.abasVisiveis.value.map((a) => a.value), ['gerente', 'caixa', 'mail', 'garantia', 'mensagens', 'metricas'])
       // O grupo mudou com a tela aberta e a aba saiu: a 1ª que sobra; a que continua não se mexe.
       for (const [estava, minhas, fica] of [['caixa', ['metricas'], 'metricas'], ['metricas', ['caixa', 'garantia'], 'caixa'], ['garantia', ['caixa', 'garantia'], 'garantia'], ['gerente', ['metricas'], 'gerente']]) {
         const auth = Vue.reactive({ user: { atendimento_abas: ['caixa', 'garantia', 'metricas'] } })

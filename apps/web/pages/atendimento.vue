@@ -86,7 +86,7 @@ definePageMeta({ middleware: ['atendimento'] })
 //   chega à aba E-mail (um link de dentro da conversa) vai para a Caixa, e a
 //   de e-mail que chega à Caixa pelo id (`?conversa=`) vem para a aba E-mail.
 
-type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'automaticas' | 'metricas' | 'garantia' | 'banco' | 'gerente'
+type Aba = 'caixa' | 'humano' | 'mail' | 'lojas' | 'manual' | 'modelos' | 'automaticas' | 'metricas' | 'garantia' | 'banco' | 'gerente' | 'mensagens'
 // M-729 (Prévia 138, 10/12/2026), pedido do dono: as abas no padrão da Vendas (.abas-padrao, a
 // ativa na cor do tema), só o nome — sem símbolo e sem os contadores (56, 99+, 7).
 // M-798 (11/12/2026), regra do dono para toda tela com Gerente: o Gerente é a 1ª aba e é ela que
@@ -118,6 +118,9 @@ const ABAS: { value: Aba; label: string }[] = [
   // M-737 (Prévia 140, 10/12/2026): os formulários do SAC do site
   // (components/AtendimentoAbaGarantia.vue).
   { value: 'garantia', label: 'Garantia' },
+  // M-1060 (Prévia 186, 17/12/2026): as mensagens automáticas de evento (Amazon por e-mail, Shopee e
+  // TikTok por chat) numa lista só (components/AtendimentoMensagens.vue). Só o administrador.
+  { value: 'mensagens', label: 'Mensagens' },
   { value: 'metricas', label: 'Métricas' },
 ]
 
@@ -162,8 +165,9 @@ const agora = useRelogio()
 const veAbaEmail = computed(() => ehAdmin.value)
 // M-823: a aba Gerente, só o administrador.
 const veAbaGerente = computed(() => ABA_GERENTE_NA_TELA && ehAdmin.value)
+// M-1060: a aba Mensagens, só o administrador (como o E-mail e o Gerente).
 function abasDe(veEmail: boolean, veGerente: boolean) {
-  return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'gerente' || veGerente) && veDoGrupo(a.value))
+  return ABAS.filter((a) => (a.value !== 'mail' || veEmail) && (a.value !== 'gerente' || veGerente) && (a.value !== 'mensagens' || ehAdmin.value) && veDoGrupo(a.value))
 }
 const abasVisiveis = computed(() => abasDe(veAbaEmail.value, veAbaGerente.value))
 // A aba que abre ao entrar (M-798, 11/12/2026): a pedida no ?tab= (se a pessoa a vê); um ?tab=
@@ -1439,6 +1443,8 @@ watch([foraDaColuna, colunaNaTela, plataformaDeTodas], ([fora, coluna, todas], [
     </template>
     <!-- M-729: o Manual do agente, as Automáticas e o Banco de respostas saíram só da tela -->
     <LazyAtendimentoMetricas v-if="aba === 'metricas'" />
+    <!-- M-1060: Atendimento › Mensagens (as automáticas de evento, só o administrador) -->
+    <LazyAtendimentoMensagens v-if="aba === 'mensagens'" />
     <LazyAtendimentoAbaGarantia v-if="aba === 'garantia'" :can-responder="canResponder" :flags="resumo?.flags || null" />
     <!-- M-730: Atendimento › Gerente (Tarefas e Resumo, a lista própria do Atendimento) -->
     <GerenteArea v-if="aba === 'gerente' && veAbaGerente" v-model:aba="gerenteAba" area="atendimento" />
