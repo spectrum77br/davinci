@@ -36,7 +36,7 @@ DOWNGRADE: apaga as tabelas e as colunas novas e volta o CHECK (recusa se houver
 `flex_log` com 'tag_flex': o CHECK antigo não aceitaria — nada é apagado da trilha sozinho).
 
 Revision ID: 0710_flex_varredura_tags
-Revises: 0688_nf_faturamento_recado
+Revises: 0704_financeiro_contas_origem_id
 Create Date: 2026-12-18
 """
 
@@ -48,7 +48,7 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from alembic import op
 
 revision: str = "0710_flex_varredura_tags"
-down_revision: str | None = "0688_nf_faturamento_recado"
+down_revision: str | None = "0704_financeiro_contas_origem_id"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

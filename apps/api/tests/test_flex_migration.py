@@ -177,7 +177,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     varredura = _carregar(_MIGRATION_VARREDURA)
     assert (varredura.revision, varredura.down_revision) == (
         "0710_flex_varredura_tags",
-        "0688_nf_faturamento_recado",
+        "0704_financeiro_contas_origem_id",
     )
 
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
