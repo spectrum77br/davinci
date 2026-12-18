@@ -1432,7 +1432,6 @@ function ordenarPor(key: PedidoSortKey) {
 // a partir daqui — as células continuam escritas à mão, na mesma ordem).
 const PEDIDO_COLS: { key: PedidoSortKey; label: string; cls: string }[] = [
   { key: 'data', label: 'Data Envio', cls: 'text-left' },
-  { key: 'pedido_bling', label: 'Pedido Bling', cls: 'text-left' },
   { key: 'pedido_marketplace', label: 'Marketplace', cls: 'text-left' },
   { key: 'loja', label: 'Conta', cls: 'text-left' },
   { key: 'cliente', label: 'Cliente', cls: 'text-left' },
@@ -1459,7 +1458,8 @@ function sortValue(r: PedidoRow): string | number {
       return r.ship_deadline && r.status !== 'enviado' ? new Date(r.ship_deadline).getTime() : ''
     case 'loja': return r.loja || ''
     case 'pedido_bling': return Number(r.pedido_bling) || 0
-    case 'pedido_marketplace': return r.pedido_marketplace || ''
+    // Ordena pelo que a célula mostra: o nº da plataforma ou, sem ele, o nº que a venda já tem.
+    case 'pedido_marketplace': return r.pedido_marketplace || r.pedido_bling || ''
     case 'cliente': return r.cliente || ''
     case 'sku': return r.sku || ''
     case 'produto': return r.produto || ''
@@ -1921,9 +1921,8 @@ async function executarLote(pedidos: string[], comRelatorio: boolean) {
 }
 
 // ── Relatório imprimível dos pedidos selecionados ────────────────────
-// Espelha as colunas da tela (Data Envio | Loja + corte | Pedido Bling |
-// Marketplace | Cliente | SKU | Qtd | Produto), ordenado pelo nome do
-// comprador. Um pedido com N itens rende N linhas (cada uma com seu
+// Espelha as colunas da tela (Data Envio | Loja + corte | Marketplace |
+// Cliente | SKU | Qtd | Produto), ordenado pelo nome do comprador. Um pedido com N itens rende N linhas (cada uma com seu
 // SKU/qtd). Abre numa aba nova já com o diálogo de impressão —
 // window.open síncrono no clique, então o popup não é bloqueado.
 function imprimirRelatorio() {
@@ -1951,8 +1950,7 @@ function imprimirRelatorio() {
   const linhas = sorted.map(r => `<tr>
       <td>${esc(r.data_envio ? r.data_envio.slice(0, 10) : '')}</td>
       <td class="loja">${esc(r.loja)}${corteHtml(r)}</td>
-      <td>${esc(r.pedido_bling)}</td>
-      <td class="mono">${esc(r.pedido_marketplace)}</td>
+      <td class="mono">${esc(r.pedido_marketplace || r.pedido_bling)}</td>
       <td class="nome">${esc(r.cliente)}</td>
       <td class="mono">${esc(r.sku)}</td>
       <td>${r.quantidade}</td>
@@ -1982,7 +1980,7 @@ function imprimirRelatorio() {
 <h1>Relatório de pedidos ${esc(diaLabel)} — ${sel.size} pedido(s), ${sorted.length} linha(s)</h1>
 <table>
   <thead><tr>
-    <th>Data Envio</th><th>Nome da Conta</th><th>Pedido Bling</th>
+    <th>Data Envio</th><th>Nome da Conta</th>
     <th>Pedido Marketplace</th><th>Cliente</th><th>Código (SKU)</th>
     <th>Qtd</th><th>Descrição</th>
   </tr></thead>
@@ -2609,7 +2607,6 @@ async function conferirTodos() {
         <thead>
           <tr class="bg-muted/30 text-[11px] font-bold">
             <th class="text-left">Solicitado</th>
-            <th class="text-left">Pedido Bling</th>
             <th class="text-left">Marketplace</th>
             <th class="text-left">Conta</th>
             <th class="text-left">Cliente</th>
@@ -2641,8 +2638,7 @@ async function conferirTodos() {
                   </div>
                 </template>
               </td>
-              <td data-label="Pedido Bling" class="font-mono text-[11px] whitespace-nowrap align-top">{{ i === 0 ? p.pedido_bling : '' }}</td>
-              <td data-label="Marketplace" class="font-mono text-[11px] whitespace-nowrap align-top">{{ i === 0 ? (p.pedido_marketplace || '—') : '' }}</td>
+              <td data-label="Marketplace" class="font-mono text-[11px] whitespace-nowrap align-top">{{ i === 0 ? (p.pedido_marketplace || p.pedido_bling || '—') : '' }}</td>
               <td data-label="Conta" class="whitespace-nowrap align-top">{{ i === 0 ? (p.loja || '—') : '' }}</td>
               <td data-label="Cliente" class="truncate max-w-[160px] align-top" :title="p.cliente || ''">{{ i === 0 ? (p.cliente || '—') : '' }}</td>
               <td data-label="SKU" class="text-xs whitespace-nowrap align-top">{{ it.sku || '—' }}</td>
@@ -2862,8 +2858,7 @@ async function conferirTodos() {
           </span>
         </div>
         <p class="mt-3 text-[11px] text-muted-foreground">Pedido no marketplace</p>
-        <h2 class="font-mono text-sm font-semibold">{{ group.row.pedido_marketplace || '—' }}</h2>
-        <p class="mt-1 text-xs text-muted-foreground">Pedido Bling: <span class="font-mono text-foreground">{{ group.row.pedido_bling || '—' }}</span></p>
+        <h2 class="font-mono text-sm font-semibold">{{ group.row.pedido_marketplace || group.row.pedido_bling || '—' }}</h2>
         <p class="mt-2 text-xs"><span class="text-muted-foreground">Cliente: </span>{{ group.row.cliente || 'Não informado' }}</p>
         <p v-if="corteInfo(group.row)" class="mt-2 text-xs" :class="corteInfo(group.row)!.cls" :title="corteInfo(group.row)!.title">{{ corteInfo(group.row)!.label }}</p>
         <ul class="mt-3 space-y-3 border-t pt-3">
@@ -2954,7 +2949,7 @@ async function conferirTodos() {
         </thead>
         <tbody>
           <tr v-if="pedidosFiltered.length === 0">
-            <td colspan="16" class="py-6 text-center text-muted-foreground">
+            <td colspan="15" class="py-6 text-center text-muted-foreground">
               Nenhum pedido nesse período.
             </td>
           </tr>
@@ -2986,10 +2981,7 @@ async function conferirTodos() {
             <td class="whitespace-nowrap">
               {{ row._isFirstOfGroup ? (row.data_envio ? row.data_envio.slice(0, 10) : '—') : '' }}
             </td>
-            <td class="font-mono text-[11px] whitespace-nowrap" :class="{ 'text-muted-foreground/40': !row._isFirstOfGroup }">
-              {{ row._isFirstOfGroup ? (row.pedido_bling || '—') : '' }}
-            </td>
-            <td class="font-mono text-[11px] whitespace-nowrap">{{ row.pedido_marketplace || '—' }}</td>
+            <td class="font-mono text-[11px] whitespace-nowrap">{{ row.pedido_marketplace || row.pedido_bling || '—' }}</td>
             <td class="whitespace-nowrap">
               {{ row.loja || '—' }}
               <span
@@ -3698,7 +3690,7 @@ async function conferirTodos() {
   .controle-estoque:not(.stock-as-table) .stock-pending-videos a {
     min-height: 2.75rem;
   }
-  .controle-estoque:not(.stock-as-table) .stock-pending-videos .stock-video-continuation td:nth-child(-n+5),
+  .controle-estoque:not(.stock-as-table) .stock-pending-videos .stock-video-continuation td:nth-child(-n+4),
   .controle-estoque:not(.stock-as-table) .stock-pending-videos .stock-video-continuation td:nth-last-child(-n+2) {
     display: none;
   }
