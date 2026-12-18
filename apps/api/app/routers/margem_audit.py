@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_owner
-from app.models import MargemAudit, User
+from app.models import BlingOrder, MargemAudit, StoreInfo, User
 from app.schemas.margem_audit import MargemAuditOut, MargemAuditPage
 from app.services.quem_fez import nome_do_usuario
 
@@ -39,7 +39,24 @@ async def list_margem_audit(
 ) -> MargemAuditPage:
     where = []
     if pedido_bling:
-        where.append(MargemAudit.pedido_bling == pedido_bling)
+        # Aceita os dois números: o de hoje (chave da auditoria) ou o nº do
+        # pedido NA PLATAFORMA (bling_orders.numeroloja, com índice). Os nº de
+        # hoje com esse nº da plataforma vêm antes, numa consulta só, para o
+        # filtro ser um IN simples (usa o índice de margem_audit.pedido_bling).
+        pela_plataforma = (
+            (
+                await session.execute(
+                    select(BlingOrder.numero)
+                    .where(BlingOrder.numeroloja == pedido_bling, BlingOrder.numero.is_not(None))
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        where.append(
+            MargemAudit.pedido_bling.in_(sorted({pedido_bling, *map(str, pela_plataforma)}))
+        )
     if acao:
         where.append(MargemAudit.acao == acao)
     if origem:
@@ -57,9 +74,32 @@ async def list_margem_audit(
         )
     ).scalar_one()
 
+    # Nº na plataforma e código da loja do pedido, por subconsultas ESCALARES
+    # (uma linha do pedido por item no espelho: escalar não duplica a linha
+    # nem muda o total). Junta por `numero`, não por bling_id (tipos diferentes).
+    pedido_plataforma = (
+        select(func.max(BlingOrder.numeroloja))
+        .where(BlingOrder.numero == MargemAudit.pedido_bling)
+        .correlate(MargemAudit)
+        .scalar_subquery()
+    )
+    plataforma = (
+        select(func.max(func.lower(StoreInfo.platform)))
+        .select_from(BlingOrder)
+        .join(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
+        .where(BlingOrder.numero == MargemAudit.pedido_bling)
+        .correlate(MargemAudit)
+        .scalar_subquery()
+    )
+
     rows = (
         await session.execute(
-            select(MargemAudit, User)
+            select(
+                MargemAudit,
+                User,
+                pedido_plataforma.label("pedido_plataforma"),
+                plataforma.label("plataforma"),
+            )
             .outerjoin(User, User.id == MargemAudit.mudado_por)
             .where(and_(*where))
             .order_by(MargemAudit.created_at.desc())
@@ -74,6 +114,8 @@ async def list_margem_audit(
             created_at=r.created_at,
             acao=r.acao,
             pedido_bling=r.pedido_bling,
+            pedido_plataforma=numero_plataforma or None,
+            plataforma=loja or None,
             bling_id=r.bling_id,
             sku=r.sku,
             valor_antigo=r.valor_antigo,
@@ -82,6 +124,6 @@ async def list_margem_audit(
             mudado_por=r.mudado_por,
             mudado_por_nome=nome_do_usuario(quem) if quem is not None else None,
         )
-        for r, quem in rows
+        for r, quem, numero_plataforma, loja in rows
     ]
     return MargemAuditPage(items=items, total=int(total), limit=limit, offset=offset)
