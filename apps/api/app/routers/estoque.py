@@ -2638,7 +2638,13 @@ async def toggle_estoque_check(
                     or_(*[_sql_clause_for_tag(Product.sku, t) for t in tags]),
                 ).limit(1)
             )
-            if dentro is None:
+            # 18/12/2026: o código que só o ERP tem (dg053.pi das devoluções de 17/12) não está na
+            # cópia, e a Movimentação o mostra em qualquer período. Fora da cópia, o ✓ de outro dia
+            # aceita o que a lista mostra (`na_lista`, a régua do ✓ de hoje); o saldo congelado
+            # fica vazio (abaixo: não há linha na cópia), nunca 0. O que a cópia tem: como antes.
+            if dentro is None and reference_id not in await estoque_movimentacao.na_lista(
+                session, user, [reference_id]
+            ):
                 raise HTTPException(403, detail={"code": "tag_not_allowed"})
 
     if section == "pedido" and user.role != UserRole.ADMIN:

@@ -135,6 +135,11 @@ const movTagsVistas=()=>(movDoGrupo().semLayout?movTags:ordemLista(MOV_ORDEM,'ta
 // ─── As linhas ───────────────────────────────────────────────────────────────────────────────────
 const movTexto=v=>v===null||v===undefined?'':String(v).trim();
 const movNum=v=>{const n=Number(v);return Number.isFinite(n)?n:0;};
+// 18/12/2026: o Saldo e a Reserva que o servidor não sabe (null: o código que só o ERP tem, sem saldo no ERP) ficam
+// null, nunca 0 (Number(null) é 0): a célula mostra "—" com a dica e a soma que o leva também fica null (movSomar).
+const movNumOuNull=v=>v===null||v===undefined?null:movNum(v);
+const movSomar=ns=>ns.some(n=>n===null)?null:ns.reduce((soma,n)=>soma+n,0);
+const MOV_DESCONHECIDO='Saldo desconhecido: o ERP não sabe o saldo deste código.',MOV_DESCONHECIDO_SOMA='Algum produto da lista tem o saldo desconhecido.';
 // A resposta: a lista, ou um objeto com ela (o servidor é de outro pedido; aceita os dois jeitos).
 function movListaDe(d,...nomes){
  if(Array.isArray(d))return d;
@@ -154,7 +159,7 @@ function movLinha(r){
  return {sku,numero:movTexto(r?.numero)||sku,tag_envio:movTexto(r?.tag_envio),condicao:movTexto(r?.condicao),
   nome:movTexto(r?.nome),descricao:movTexto(r?.descricao)||movTexto(r?.nome),titulo_limpo:movTexto(r?.titulo_limpo)||movTexto(r?.descricao)||movTexto(r?.nome),produto_modelo:movTexto(r?.produto_modelo),
   produto_modelo_fabricante:movTexto(r?.produto_modelo_fabricante),cor:movTexto(r?.cor),categoria:movTexto(r?.categoria),centro_custo:movTexto(r?.centro_custo),situacao:movTexto(r?.situacao),
-  entrada:Math.abs(movNum(r?.entrada)),saida:Math.abs(movNum(r?.saida)),saldo:movNum(r?.saldo),reserva:movNum(r?.reserva),
+  entrada:Math.abs(movNum(r?.entrada)),saida:Math.abs(movNum(r?.saida)),saldo:movNumOuNull(r?.saldo),reserva:movNumOuNull(r?.reserva),
   pedidos_enviados:movPedidos(r?.pedidos_enviados),pedidos_conferidos:movPedidos(r?.pedidos_conferidos),conferido:r?.conferido===true,financeiro:movFinanceiro(r)};
 }
 // Por Código, com o número na ordem (b001.8 antes de b001.12).
@@ -171,7 +176,8 @@ function movProduto(chave,codigos){
  const l={chave,codigos,nome,descricao,produto_modelo:primeiro('produto_modelo'),cor:primeiro('cor'),condicao,conferido:n===codigos.length,parcial:n>0&&n<codigos.length};
  // M-627: o Centro de custo e a categoria dos códigos da linha, sem repetir (A–Z), como a Condição.
  for(const k of ['centro_custo','categoria'])l[k]=juntos(codigos.map(r=>r[k]));
- for(const k of MOV_NUMEROS)l[k]=codigos.reduce((soma,r)=>soma+r[k],0);
+ // 18/12/2026: um código com o saldo desconhecido deixa o da linha desconhecido (null), como o Total da lista Produtos.
+ for(const k of MOV_NUMEROS)l[k]=movSomar(codigos.map(r=>r[k]));
  // M-386: o pedido que saiu por duas tags do produto está uma vez só.
  for(const k of MOV_PEDIDOS)l[k]=codigos.every(r=>r[k])?[...new Set(codigos.flatMap(r=>r[k]))]:null;
  // M-872: os dias de pagamento dos códigos da linha, sem repetir.
@@ -209,6 +215,7 @@ function movOpcoes(key){
  for(const r of MOV_POR_CODIGO.includes(key)?movRows||[]:[...movJuntar(movRows||[]),...movJuntar(movCodigosFiltrados())]){const v=r[key];if(v)vistos.add(v);else vazio=true;}
  return [...[...vistos].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(v=>[v,v]),...(vazio?[[MOV_SEM,'(em branco)']]:[])];
 }
+// 18/12/2026: o saldo desconhecido (null) cai no Zerado, como nas listas Produtos ("Zerado" segue com o desconhecido).
 function movFatia(r,key){
  if(key==='conferido')return r.conferido?'S':'N';
  const n=r[MOV_SINAL[key]];return n===undefined?r[key]||MOV_SEM:n<0?'N':n>0?'P':'Z';
@@ -408,7 +415,8 @@ function movConferidoCelula(l,cls){
 }
 // M-383: o Disponível (Saldo − Reserva) do código de cada tag ("—" sem código) e a soma de todos os códigos
 // da linha, também os fora das tags. M-384: o clique na tag mostra só ela na linha; no Total, volta.
-const movDisponivel=r=>r.saldo-r.reserva;
+// 18/12/2026: com o Saldo ou a Reserva desconhecidos, o Disponível também (null, "—"), nunca 0.
+const movDisponivel=r=>r.saldo===null||r.reserva===null?null:r.saldo-r.reserva;
 function movEstoqueCelulas(l){
  const clicado=movClicado(l);
  const tag=t=>{
@@ -425,8 +433,8 @@ function movCelula(c,l){
   case 'code':return movCelulaTexto(clicado?clicado.sku:movNumeroTexto(l),cls);
   case 'estoque':return movEstoqueCelulas(l);
   case 'entrada':case 'saida':return movAbrirCelula(l,c.key,cls);
-  // Vazio e zero "—", menos o Saldo.
-  case 'saldo':return `<td class="${cls}">${qty(r.saldo)}</td>`;
+  // Vazio e zero "—", menos o Saldo (18/12/2026: no Saldo, o "—" é o desconhecido, com a dica).
+  case 'saldo':return `<td class="${cls}"${r.saldo===null?` title="${MOV_DESCONHECIDO}"`:''}>${qty(r.saldo)}</td>`;
   case 'reserva':return `<td class="${cls}">${r.reserva?qty(r.reserva):MOV_TRACO}</td>`;
   case 'pedidos_enviados':case 'pedidos_conferidos':return `<td class="${cls}">${r[c.key]?r[c.key].length?qty(r[c.key].length):MOV_TRACO:''}</td>`;
   case 'conferido':return movConferidoCelula(l,cls);
@@ -462,8 +470,14 @@ const MOV_SOMAS=['entrada','saida','saldo','reserva','pedidos_enviados','pedidos
 function movSoma(linhas,cols){
  const i=cols.findIndex(c=>MOV_SOMAS.includes(c.key));if(!movRows||i<0)return '';
  const celulas=c=>1+movTagsNa(c),antes=cols.slice(0,i).reduce((n,c)=>n+celulas(c),1);
- const total=k=>!MOV_PEDIDOS.includes(k)?linhas.reduce((n,l)=>n+l[k],0):linhas.every(l=>l[k])?new Set(linhas.flatMap(l=>l[k])).size:null;
- const td=c=>{if(!MOV_SOMAS.includes(c.key))return '<td></td>'.repeat(celulas(c));const n=total(c.key);return `<td data-mov-soma="${c.key}">${n===null?'':n?qty(n):MOV_TRACO}</td>`;};
+ const total=k=>!MOV_PEDIDOS.includes(k)?movSomar(linhas.map(l=>l[k])):linhas.every(l=>l[k])?new Set(linhas.flatMap(l=>l[k])).size:null;
+ // 18/12/2026: Saldo ou Reserva com algum desconhecido na lista: "—" com a dica (nunca a soma dos outros como se fosse 0).
+ const td=c=>{
+  if(!MOV_SOMAS.includes(c.key))return '<td></td>'.repeat(celulas(c));
+  const n=total(c.key);
+  if(n===null&&!MOV_PEDIDOS.includes(c.key))return `<td data-mov-soma="${c.key}" title="${MOV_DESCONHECIDO_SOMA}">${MOV_TRACO}</td>`;
+  return `<td data-mov-soma="${c.key}">${n===null?'':n?qty(n):MOV_TRACO}</td>`;
+ };
  const texto=linhas.length===1?'Total de 1 produto':`Total dos ${qty(linhas.length)} produtos`;
  return `<tfoot data-mov-somas><tr><td class="mov-soma-texto" colspan="${antes}" data-mov-soma-texto>${texto}</td>${cols.slice(i).map(td).join('')}</tr></tfoot>`;
 }
@@ -498,7 +512,8 @@ function movDataMenu(){
 // o quadro do filtro, como no Layout da lista Produtos; a coluna escondida não desliga o filtro dela.
 // M-388: embaixo de Estoque, as tags de envio: a caixinha (só mostra ou esconde a coluna dela) e o saldo, a soma da
 // coluna na lista inteira, sem busca nem filtro.
-const movTagSaldo=t=>movRows?qty(movRows.reduce((n,r)=>r.tag_envio===t?n+movDisponivel(r):n,0)):'';
+// 18/12/2026: um código da tag com o saldo desconhecido deixa o dela "—"; a tag sem código, 0.
+const movTagSaldo=t=>movRows?qty(movSomar(movRows.filter(r=>r.tag_envio===t).map(movDisponivel))):'';
 const movLayoutTags=()=>ordemLista(MOV_ORDEM,'tags').map(t=>`<div class="p2-layout-row p2-layout-tag">${ordemAlca(MOV_ORDEM,t,'tags')}<label><input type="checkbox" data-mov-coluna-tag="${esc(t)}" ${movTagsEscondidas().has(t)?'':'checked'}>${esc(t)}</label><span data-mov-tag-saldo="${esc(t)}">${movTagSaldo(t)}</span></div>`).join('');
 function movLayoutMenu(){
  if(movDoGrupo().semLayout)return ''; // o grupo da pessoa tirou o Layout desta tabela

@@ -31,7 +31,7 @@ from app.models import (
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.services import conferencia_financeiro as cfin
 from tests.test_estoque_conferencia_m633 import DIA3, _cena_m633
-from tests.test_estoque_movimentacao import DIA, DIA2, VER
+from tests.test_estoque_movimentacao import DIA, DIA2, SO_NO_ERP, VER
 from tests.test_estoque_movimentacao import cena, erp  # noqa: F401 (fixtures)
 
 pytestmark = pytest.mark.asyncio
@@ -318,6 +318,7 @@ async def test_lancar_uma_conta_por_armazem_e_os_dias_recebem_a_data(
         "a002.pi": (hoje, [hoje], 1),
         "b009.pi": (None, [], 0),
         "z2825": (None, [], 0),  # conferido, mas sem armazém: a Conferência não paga
+        **dict.fromkeys(SO_NO_ERP, (None, [], 0)),  # 17/12/2026: só no ERP, sem pedido
     }
 
     # De novo: nada a pagar (ninguém paga duas vezes), nenhuma conta a mais.
@@ -390,6 +391,7 @@ async def test_excluir_a_conta_libera_os_pedidos(client, auth_as, db, pronto, ce
         "a002.pi": None,
         "b009.pi": None,
         "z2825": None,
+        **dict.fromkeys(SO_NO_ERP),  # 17/12/2026: só no ERP, sem pedido
     }
     # Lançar de novo paga só a .pi (a .ci continua paga), aproveitando as linhas liberadas.
     r = await client.post(f"{FIN}/lancar", json=corpo)
