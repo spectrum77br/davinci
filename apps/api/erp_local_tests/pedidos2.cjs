@@ -3273,6 +3273,8 @@ test('14/12 consulta: with the Reembolsos subtab (Pedidos + Reembolso of the gro
  assert.equal(soma.length,1);assert.equal(soma[0].method,'POST');assert.ok(soma[0].body.numeros.includes('310854'));
  const celula=e.row(KIT).querySelector('[data-pv-reembolso-abrir]');
  assert.equal(celula.tagName,'BUTTON');assert.equal(celula.dataset.pvReembolsoAbrir,KIT);assert.equal(celula.textContent,'-70,00');
+ // M-1050: o aria-label com o nome da plataforma que a venda traz ("ML" no dublê) + o nº; a chave acima não muda.
+ assert.equal(celula.getAttribute('aria-label'),'Reembolsos do pedido ML 2000016301250687');
  assert.deepEqual(e.n.barrados(),[]);
  // Sem o Reembolso dos grupos: nem a coluna (no Layout também não) nem a rota.
  const sem=await setupConsulta(EU_VENDAS);

@@ -50,6 +50,10 @@ const prNum=v=>Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximum
 const prTem=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
 // 1.234,56 com sinal: negativo vermelho, positivo verde; sem valor, "—".
 const prValorHtml=v=>prTem(v)?`<span class="pr-valor ${Number(v)<0?'is-neg':'is-pos'}">${esc(prNum(v))}</span>`:pvDash;
+// M-1050 (Prévia 185): a linha traz o NOME da plataforma (o do cadastro: "Mercado Livre", "TikTok Shop"), sem o código. O
+// código vem do cadastro Plataforma (chrome.js); fora dele, o apelido de sempre ("mercadolivre" → ml, "tiktokshop" → tiktok).
+const prCanal=nome=>{const n=pvNorm(nome);if(!n)return '';const p=plataformasDoCadastro().find(x=>pvNorm(x.nome)===n);if(p)return p.codigo;const c=erpPlataformaCodigo(nome);return c==='tiktokshop'?'tiktok':c;};
+const prMarca=nome=>nome?pvPlataformaMarca({channel:prCanal(nome),plataforma:nome}):'';
 const prObs=i=>[i.chamado?`Chamado ${i.chamado}`:'',i.observacoes||''].filter(Boolean).join(' · ');
 const prHoje=()=>localDay();
 
@@ -149,12 +153,13 @@ function prBarra(){
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
 // Pedido: o número do marketplace; a dica diz a conta e a data, e o clique abre "Reembolsos do pedido" (11/12/2026: é
-// lá que se inclui, estorna e gera a conta). Pedido interno (sem marketplace): "—" com o motivo.
+// lá que se inclui, estorna e gera a conta). Pedido interno (sem marketplace): "—" com o motivo. M-1050: o símbolo da
+// plataforma antes do nº (a subaba não tem a coluna Plataforma); o interno, sem.
 function prPedidoCelula(i){
  const dia=prDia(i.data);
  if(!i.pedido)return `<td class="pv-numero"${pvTip(`Pedido interno (conta ${i.conta||pvDash}): o número antigo não tem pedido do marketplace${dia?` · ${dia}`:''}`)}>${pvDash}</td>`;
  const copia=`<button type="button" class="pv-copiar" data-copy="${esc(i.pedido)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(i.pedido)}">${icon('copy')}</button>`;
- return `<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pr-pedido="${esc(i.pedido)}"${pvTip([i.conta,dia,'clique para abrir os reembolsos do pedido'].filter(Boolean).join(' · '))}>${esc(i.pedido)}</button>${copia}</span></td>`;
+ return `<td class="pv-numero"><span class="pv-pedido">${prMarca(i.plataforma)}<button type="button" class="pv-link pv-num pv-mono" data-pr-pedido="${esc(i.pedido)}"${pvTip([i.conta,dia,'clique para abrir os reembolsos do pedido'].filter(Boolean).join(' · '))}>${esc(i.pedido)}</button>${copia}</span></td>`;
 }
 // Contas: "Gerar conta" e "A pagar"/"A receber" abrem a janela do pedido já na etapa (pv-link): a conta é gerada e
 // estornada só lá, no lugar em que o reembolso é incluído (Marco, 11/12/2026). O resto é só texto.
@@ -615,7 +620,13 @@ function prPedidoAbrir(numero,aoMudar,abrir=null,dados=null){
    try{c.d=lido||await prLerPedido(c.numero);c.erro='';}
    catch(err){c.d=null;c.erro=err?.message||'';}
    c.lendo=false;prPreencher(c);
-   const titulo=c.dialog.querySelector('h2');if(titulo&&c.d)titulo.textContent=`Reembolsos do pedido ${c.d.pedido?.pedido||c.d.pedido?.numero||c.numero}`;
+   // M-1050 (Prévia 185): o título com o símbolo + o nº da plataforma; o aria-label com o nome + o nº. O interno (sem
+   // plataforma) fica "Reembolsos do pedido 305555", sem símbolo. A chave da leitura segue o c.numero.
+   const titulo=c.dialog.querySelector('h2');
+   if(titulo&&c.d){
+    const pe=c.d.pedido||{},s={channel:prCanal(pe.plataforma),plataforma:pe.plataforma||'',number:pe.pedido||'',bling_number:pe.numero||c.numero};
+    titulo.innerHTML=`Reembolsos do pedido ${pvPedidoHtml(s)}`;c.dialog.setAttribute('aria-label',`Reembolsos do pedido ${pvPedidoTexto(s)}`);
+   }
    if(c.d&&c.pode().conta&&c.pode().editar)prLerFornecedores(c).then(()=>{
     // Só a lista: quem já está digitando não perde o lugar. Os campos de baixo mudam só se o escolhido mudou (ganhou os
     // dados de pagamento na etapa "Gerar conta", ou saiu do cadastro).
