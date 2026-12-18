@@ -427,15 +427,18 @@ def _abertura() -> None:
         assert erro and pedaco in erro, (ruim, erro)
     achados = {"reembolso_total": 43, "reembolso_prejuizo": 772.32, "reembolso": [{"refund_id": "r1"}],
                "aberturas_paradas": [{"chamado_id": "c1"}, {"chamado_id": "c2"}], "ouvidoria": [],
-               "avaliacoes": [{"avaliacao_id": "a1"}, {"avaliacao_id": "a2"}]}
+               "avaliacoes": [{"avaliacao_id": "a1"}, {"avaliacao_id": "a2"}],
+               "cobrancas": [{"chamado_id": "c2"}], "cobrancas_total": 9, "cobrancas_valor": 2070.0}
     assert abrir.resumo_achados(achados) == {
         "reembolso_sem_chamado": 43, "prejuizo_sem_chamado": 772.32, "aberturas_paradas": 2, "ouvidoria_abertas": 0,
-        "avaliacoes_baixas": 2}
+        "avaliacoes_baixas": 2, "cobrancas_sem_envio": 9, "valor_a_cobrar": 2070.0}
     # 20-21: o que já tem conclusão anotada sai da lista (não se pensa o mesmo achado toda rodada);
     # `visto` e `achados` valem em qualquer fase, porque só mexem na pasta do gerente
     limpo, fora = abrir.tirar_vistos(achados, {"a1": {"nota": "culpa nossa, sem o que contestar"}, "c2": {}})
     assert fora == 2 and limpo["avaliacoes"] == [{"avaliacao_id": "a2"}]
     assert limpo["aberturas_paradas"] == [{"chamado_id": "c1"}] and limpo["reembolso"] == [{"refund_id": "r1"}]
+    # a cobrança da devolução por peça não sai com `visto`: só quando é gravada ou decidida
+    assert limpo["cobrancas"] == [{"chamado_id": "c2"}]
     assert achados["avaliacoes"] == [{"avaliacao_id": "a1"}, {"avaliacao_id": "a2"}]  # o original não muda
     for fase in ("ler", "olhar", "agir"):
         assert abrir.fora_da_fase(fase, "visto") is None

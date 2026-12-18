@@ -407,3 +407,161 @@ async def test_achados_traz_a_avaliacao_baixa_sem_chamado(client, db, cenario, m
         achadas[0]["texto"] == "o kit de perfume veio errado" and achadas[0]["respondida"] is False
     )
     assert "comprador_x" not in r.text
+
+
+async def test_achados_traz_a_cobranca_da_devolucao_por_peca_sem_fala(client, db, cenario):
+    """18/12/2026 (Marco: "cheque por que o gerente de chamados ta deixando tantos casos no
+    precisa de humano [...] faca ele conseguir oq da"). O chamado que a devolução por peça
+    criou para cobrar a plataforma, com a chave de envio desligada, nunca falou com ela e
+    nenhuma fila o trazia. Entra na busca com o prazo da loja, o vídeo da abertura de cada
+    peça, os anexos e a última decisão; o que já falou, tem protocolo, está decidido ou não
+    é da devolução por peça fica de fora."""
+    from app.models import ChamadoAnexo, DevolucaoRastreio, Devolution
+    from app.services.chamados_cobranca import OBS_ABERTURA
+
+    agora = cenario["agora"]
+
+    def peca(pedido: str, link: str | None) -> Devolution:
+        return Devolution(pedido_bling=pedido, conta="minas", sku="dg060", link_abertura=link)
+
+    pecas = {
+        n: peca(n, f"https://mega.nz/file/{n}" if n != "600003" else None)
+        for n in ("600001", "600002", "600003", "600004", "600005", "600006", "600007")
+    }
+    extra = peca("600001", "https://mega.nz/file/600001b")
+    db.add_all([*pecas.values(), extra])
+    await db.flush()
+
+    def cobra(pedido: str, valor: float, *ids, **kw) -> Chamado:
+        dados = {
+            "pedido_bling": pedido,
+            "plataforma": "Shopee",
+            "conta": "minas",
+            "origem": "devolucao",
+            "canal": "manual",
+            "observacao": f"{OBS_ABERTURA}R$ {valor:.2f} da plataforma",
+            "valor_cobrado": valor,
+            "cobranca": [
+                {
+                    "peca": str(i),
+                    "codigo": "dg060",
+                    "nome": "Relógio",
+                    "situacao": "Perdimento",
+                    "valor": f"{valor:.2f}",
+                    "pede": "danificado",
+                }
+                for i in (ids or (pecas[pedido].id,))
+            ],
+        }
+        dados.update(kw)
+        return Chamado(**dados)
+
+    vence_hoje = cobra("600001", 170.0, pecas["600001"].id, extra.id)
+    vencido = cobra("600002", 650.0)
+    sem_prazo = cobra("600003", 90.0)
+    ja_falou = cobra("600004", 200.0)
+    com_protocolo = cobra("600005", 4.5, chamado="PROT12345")
+    decidido = cobra("600006", 81.0, resolvido=True)
+    encerrado = cobra("600007", 700.0, status_plataforma="encerrado")
+    da_tela_antiga = Chamado(
+        pedido_bling="600008",
+        plataforma="Shopee",
+        conta="minas",
+        origem="devolucao",
+        canal="robo",
+        valor_cobrado=55,
+    )
+    db.add_all(
+        [
+            vence_hoje,
+            vencido,
+            sem_prazo,
+            ja_falou,
+            com_protocolo,
+            decidido,
+            encerrado,
+            da_tela_antiga,
+        ]
+    )
+    db.add_all(
+        [
+            DevolucaoRastreio(
+                pedido_bling="600001",
+                acao_auto="Upload Evidence",
+                prazo_acao_auto=agora + timedelta(hours=3),
+            ),
+            DevolucaoRastreio(
+                pedido_bling="600002",
+                acao_auto="Responder a devolução",
+                prazo_acao_auto=agora - timedelta(hours=5),
+            ),
+        ]
+    )
+    await db.flush()
+    db.add_all(
+        [
+            ChamadoMensagem(
+                chamado_id=ja_falou.id,
+                direcao="enviada",
+                tipo="replica",
+                texto="Contestamos a devolução com o vídeo.",
+                canal="robo",
+                status="enviada",
+            ),
+            ChamadoMensagem(
+                chamado_id=vence_hoje.id,
+                direcao="sistema",
+                tipo="analise",
+                texto="Análise do Gerente de Chamados [devolucao]: falta a foto → pedir humano",
+                canal="robo",
+                status="registrada",
+            ),
+            ChamadoAnexo(
+                chamado_id=sem_prazo.id,
+                filename="peca.jpg",
+                content_type="image/jpeg",
+                size_bytes=3,
+                blob=b"abc",
+            ),
+        ]
+    )
+    await db.commit()
+    antes = (await db.execute(select(Chamado.id))).scalars().all()
+
+    r = await client.post("/api/chamados/agent/achados", headers=_G, json={})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    cob = out["cobrancas"]
+    # ordem: o que vence primeiro; depois sem prazo; vencido por último
+    assert [(c["pedido_bling"], c["vencido"]) for c in cob] == [
+        ("600001", False),
+        ("600003", False),
+        ("600002", True),
+    ]
+    assert out["cobrancas_total"] == 3 and out["cobrancas_valor"] == 910.0
+    primeiro = cob[0]
+    assert primeiro["acao_da_loja"] == "Upload Evidence" and primeiro["prazo"]
+    assert primeiro["videos"] == ["https://mega.nz/file/600001", "https://mega.nz/file/600001b"]
+    assert primeiro["valor_cobrado"] == 170.0 and primeiro["anexos"] == 0
+    assert (
+        primeiro["pecas"]
+        == [
+            {
+                "codigo": "dg060",
+                "nome": "Relógio",
+                "situacao": "Perdimento",
+                "valor": "170.00",
+                "pede": "danificado",
+            }
+        ]
+        * 2
+    )
+    assert primeiro["ultima_analise"].endswith("→ pedir humano")
+    assert cob[1]["videos"] == [] and cob[1]["anexos"] == 1 and cob[1]["prazo"] is None
+    assert cob[2]["acao_da_loja"] == "Responder a devolução"
+    # o limite corta depois da ordem
+    r = await client.post("/api/chamados/agent/achados", headers=_G, json={"limite": 1})
+    assert [c["pedido_bling"] for c in r.json()["cobrancas"]] == ["600001"]
+    assert r.json()["cobrancas_total"] == 3
+    # só leu: nenhum chamado novo, nada mudou
+    assert (await db.execute(select(Chamado.id))).scalars().all() == antes

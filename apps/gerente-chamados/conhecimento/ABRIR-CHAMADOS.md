@@ -66,11 +66,28 @@ O pedido de criação (`--json`, uma linha):
 ```
 
 - **Origem**: `margem` = cobraram a mais (frete, tarifa); `logistica` = extravio, atraso ou avaria no transporte; `devolucao` = o que voltou errado ou não voltou; `vendas` = o resto sobre a venda.
-- **Devolução**: o caminho normal é a pessoa marcar o motivo em Pedidos › Devolução, porque isso prende as fotos da devolução ao chamado e, no Mercado Livre, manda a revisão pela API. Crie você só quando a devolução não está nessa tela ou quando o Marco ou o Eduardo mandarem; nos outros casos, peça no resumo que marquem o motivo.
+- **Devolução**: desde 17/12/2026 a janela nova de Pedidos › Devolução cria o chamado sozinha, com o valor a cobrar (veja "Devolução por peça", logo abaixo). Crie você só quando a devolução não está nessa tela ou quando o Marco ou o Eduardo mandarem.
 - **Antes de criar, sempre**: as seis perguntas do `COMO-PENSAR.md` e os itens 1 a 3 de "Antes de qualquer abertura". Chamado sem jogada e sem prova só gasta a paciência da plataforma.
 - **O DaVinci recusa** e nada é criado quando: o pedido não existe nele (404); já há chamado aberto do mesmo pedido e origem, ou um criado nos últimos 30 dias (409, com o `chamado_id` do que existe: siga nele); você não está com a guarda ou está desligado (403); passou de 6 criados em uma hora (429: o resto fica para a próxima rodada). Recusou: não insista nem troque a origem para passar.
 - **Depois de criar**: a resposta diz `"fila": "ml"` (já está na fila do Mercado Livre: `abrir.py fila` e o passo a passo do ML) ou `"fila": "tela"` (abra na tela da loja pelo passo a passo da plataforma e grave com `trabalho.py decidir`: resumo começando por "Feito na tela (loja): …", o `protocolo`, a `conversa`, e o print com `trabalho.py guardar-print`). Criou e não conseguiu abrir: o chamado fica sem protocolo e volta em `aberturas_paradas`; diga no resumo.
 - **Fora da fase `agir`**: rode `achados`, pense, e use `novo --ensaio` para conferir o pedido de criação. No resumo da rodada, uma linha por candidato bom: "Criaria: pedido X, origem, motivo, valor". `novo` sem `--ensaio` recusa com "FORA DA FASE". Nunca crie "para ver como é": chamado criado aparece para a equipe.
+
+## Devolução por peça (a janela nova de Pedidos › Devolução, desde 17/12/2026)
+
+Marco, 18/12/2026: "cheque por que o gerente de chamados ta deixando tantos casos no precisa de humano [...] faca ele conseguir oq da". Conferido pelo validador no banco e no código, em 18/12.
+
+- **O que é.** A equipe da devolução lança cada peça que voltou (Manutenção ou Perdimento) na janela nova de Pedidos › Devolução. O DaVinci cria sozinho o chamado: origem `devolucao`, observação começando por "Aberto pela devolução por peça — cobra R$ …", com o valor a cobrar da plataforma. O link do vídeo da abertura do pacote (MEGA) fica na linha da devolução, não no chamado.
+- **Por que aparecem como "Humano".** O envio do chamado com valor à plataforma está desligado no DaVinci (chave `CHAMADOS_COBRANCA_PLATAFORMA_ATIVA`); o histórico de cada um diz "Não enviado à plataforma". Sem fala nem protocolo, a tela mostra "Humano — registrado à mão". Nada foi pedido à loja: **o caso é seu**. O robô antigo pula os pedidos lançados nessa janela; ninguém mais vai abrir por você.
+- **Como achar.** `abrir.py achados` traz esses casos no grupo `cobrancas`: o que vence primeiro, depois os sem prazo, e os vencidos por último. Cada um vem com o valor e as peças, o que a loja espera e até quando (`acao_da_loja`, `prazo`, `vencido`), o link do vídeo da abertura de cada peça (`videos`), os arquivos já presos ao chamado (`anexos`) e a sua última decisão no caso. O resumo mostra `cobrancas_sem_envio` e `valor_a_cobrar`. O grupo não sai com `visto`: o caso só sai quando a cobrança é gravada (com a conversa) ou decidida. Se a resposta vier sem `cobrancas`, o DaVinci ainda não foi atualizado: use a lista que o validador mandou no chat. Leia cada caso com `trabalho.py caso --pedido N`: é essa leitura que libera o `decidir` por 2 horas.
+- **Ordem.** Pelo prazo da loja: primeiro o que vence hoje. Vencido não é perdido: vai pelo caminho de depois do prazo do playbook.
+- **O que fazer, por loja.**
+  - Shopee: contestar a devolução na tela, com o valor e o vídeo da abertura; o Upload Evidence aceita vídeo como arquivo (`evidencia.py`). Depois do prazo: atendimento › "Disputa de Reembolso e Devolução" (`PLAYBOOK-SHOPEE.md`).
+  - Mercado Livre: revisão da devolução; avaria pede foto, orçamento e nota (`PLAYBOOK-MERCADO-LIVRE.md`).
+  - TikTok: recusar o pacote recebido dentro do prazo; avaria pede foto. Depois: devolução ou arbitragem, "Recorrer" e ticket (`PLAYBOOK-TIKTOK.md`). Vídeo só em .mp4, até uns 15 MB (`PROVAS.md`).
+  - Amazon: SAFE-T pelo Seller Central, pelas regras de perfil.
+- **Prova.** O link do vídeo da abertura vai no texto da contestação, como o DaVinci faria. Anexe o arquivo só se a tela pedir e você conseguir baixar. Se a loja exigir foto e não houver: `humano` **uma vez**, pedindo a foto da peça (`PROVAS.md`), e siga com os outros casos.
+- **Registrar.** O que fizer na tela, grave com `trabalho.py decidir`: resumo começando por "Feito na tela (loja): …", o `protocolo`, a `conversa` e o print (`trabalho.py guardar-print`). Com isso o caso sai de "Humano" e passa para "Plataforma".
+- **Não crie outro chamado** para o mesmo pedido: `abrir.py novo` responde 409 com o que já existe. Siga nele.
 
 ## Avaliação que não é culpa da loja (contestar)
 

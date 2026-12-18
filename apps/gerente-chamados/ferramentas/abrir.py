@@ -188,7 +188,11 @@ def resumo_achados(a: dict) -> dict:
             "prejuizo_sem_chamado": a.get("reembolso_prejuizo", 0),
             "aberturas_paradas": len(a.get("aberturas_paradas") or []),
             "ouvidoria_abertas": len(a.get("ouvidoria") or []),
-            "avaliacoes_baixas": len(a.get("avaliacoes") or [])}
+            "avaliacoes_baixas": len(a.get("avaliacoes") or []),
+            # 18/12/2026: a cobrança da devolução por peça que nunca foi à plataforma. Não sai
+            # com `visto`: sai quando a cobrança é gravada no caso (com a conversa) ou decidida.
+            "cobrancas_sem_envio": a.get("cobrancas_total", 0),
+            "valor_a_cobrar": a.get("cobrancas_valor", 0)}
 
 
 def tirar_vistos(achados: dict, vistos: dict) -> tuple[dict, int]:

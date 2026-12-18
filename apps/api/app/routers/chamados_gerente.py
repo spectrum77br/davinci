@@ -15,6 +15,10 @@ rotas, as duas só para cérebro cadastrado:
   com texto, dos últimos 30 dias, de pedido sem chamado de `vendas` (Marco, 15/12/2026, o
   caso da avaliação que falava de um perfume que a loja nem vende: "outro chamado q ele pode
   abrir"). Não julga: entrega os candidatos, e quem pensa é o gerente.
+  Quinta fonte (`cobrancas`, 18/12/2026): o chamado que a devolução por peça (M-835) criou
+  para cobrar a plataforma e que nunca falou com ela. Marco: "cheque por que o gerente de
+  chamados ta deixando tantos casos no precisa de humano [...] faca ele conseguir oq da".
+  Com a chave de envio desligada nada sai sozinho, e nenhuma fila trazia esses casos.
 - `POST /agent/novo`: cria a linha do chamado de um pedido que existe no DaVinci, com o
   texto da abertura. Só o cérebro que está com a guarda E ligado (antes da troca de guarda
   responde 403, então nada muda enquanto a IA de Chamado trabalha). Mercado Livre nasce
@@ -41,7 +45,10 @@ from app.db import get_session
 from app.models import (
     AtendimentoAvaliacaoLoja,
     Chamado,
+    ChamadoAnexo,
     ChamadoMensagem,
+    DevolucaoRastreio,
+    Devolution,
     Integration,
     OuvidoriaOcorrencia,
     OuvidoriaRobo,
@@ -56,6 +63,7 @@ from app.routers.chamados import (
 )
 from app.schemas.chamados import Origem
 from app.services import chamados as svc
+from app.services import chamados_cobranca as cobranca
 
 logger = structlog.get_logger(__name__)
 
@@ -67,6 +75,7 @@ _RECENTE = timedelta(days=30)
 _AVALIACAO_DIAS = 30  # depois disso o comprador já não edita e a plataforma já não revê
 _TETO_HORA = 6
 _TEXTO_MAX = 400
+_COBRANCAS_LIDAS = 500  # a ordem (prazo) é feita aqui: lê todas e devolve as `limite` primeiras
 
 
 class AgentAchadosIn(BaseModel):
@@ -132,6 +141,34 @@ class AchadoAvaliacao(BaseModel):
     editavel: str | None
 
 
+class AchadoCobranca(BaseModel):
+    """Chamado da devolução por peça (M-835) que cobra a plataforma e ainda não falou com ela
+    (18/12/2026). Com a chave `CHAMADOS_COBRANCA_PLATAFORMA_ATIVA` desligada nada sai sozinho:
+    sem fala, a aba mostra "Humano — registrado à mão" e nenhuma outra fila traz o caso. O
+    gerente cobra na tela da loja e grava pela decisão do caso, com a conversa; com a fala
+    gravada o caso sai daqui. Ordem: o que vence primeiro; depois sem prazo; vencido por último
+    (do maior valor ao menor)."""
+
+    chamado_id: UUID
+    pedido_bling: str | None
+    pedido_marketplace: str | None
+    plataforma: str | None
+    conta: str | None
+    valor_cobrado: float
+    # O que cada peça cobra: código, nome, situação, valor e o que pedir (`pede`).
+    pecas: list[dict] = []
+    criado_em: datetime | None
+    # O que a plataforma espera da loja e até quando (rastreio da devolução). Passado o prazo
+    # ela decide sozinha; vencido segue pelo caminho de depois do prazo do playbook.
+    acao_da_loja: str | None
+    prazo: datetime | None
+    vencido: bool
+    videos: list[str] = []  # link do vídeo da abertura do pacote, de cada peça (MEGA)
+    anexos: int  # arquivos já presos ao chamado (fotos da peça)
+    ultima_analise: str | None  # a última decisão gravada no caso, se houver
+    ultima_analise_em: datetime | None
+
+
 class AgentAchadosOut(BaseModel):
     reembolso: list[AchadoReembolso]
     reembolso_total: int
@@ -139,6 +176,9 @@ class AgentAchadosOut(BaseModel):
     aberturas_paradas: list[AchadoAbertura]
     ouvidoria: list[AchadoOuvidoria]
     avaliacoes: list[AchadoAvaliacao] = []
+    cobrancas: list[AchadoCobranca] = []
+    cobrancas_total: int = 0
+    cobrancas_valor: float = 0.0
 
 
 def _vazio(col):
@@ -176,6 +216,136 @@ def _corta(texto: str | None) -> str | None:
     return texto[:_TEXTO_MAX] or None
 
 
+def _cobranca_sem_fala() -> list:
+    """Chamado aberto pela devolução por peça, ainda vivo, sem protocolo e sem nenhuma fala
+    (nossa ou da plataforma): o que ninguém mandou à plataforma."""
+    fala = exists().where(
+        ChamadoMensagem.chamado_id == Chamado.id,
+        ChamadoMensagem.direcao.in_(("enviada", "recebida")),
+        ChamadoMensagem.excluida_at.is_(None),
+    )
+    return [
+        Chamado.origem == "devolucao",
+        Chamado.observacao.startswith(cobranca.OBS_ABERTURA, autoescape=True),
+        Chamado.valor_cobrado > 0,
+        Chamado.resolvido.is_(False),
+        svc.NAO_ENCERRADO_SQL,
+        _SEM_PROTOCOLO,
+        ~fala,
+    ]
+
+
+def _pecas_cobradas(registro: object) -> list[dict]:
+    return [
+        {k: r.get(k) for k in ("codigo", "nome", "situacao", "valor", "pede")}
+        for r in (registro if isinstance(registro, list) else [])
+        if isinstance(r, dict)
+    ]
+
+
+async def _cobrancas(
+    session: AsyncSession, agora: datetime, limite: int
+) -> tuple[list[AchadoCobranca], int, float]:
+    conds = _cobranca_sem_fala()
+    total, valor = (
+        await session.execute(
+            select(func.count(), func.coalesce(func.sum(Chamado.valor_cobrado), 0)).where(*conds)
+        )
+    ).one()
+    linhas = (
+        await session.execute(
+            select(Chamado, DevolucaoRastreio.acao_auto, DevolucaoRastreio.prazo_acao_auto)
+            .outerjoin(DevolucaoRastreio, DevolucaoRastreio.pedido_bling == Chamado.pedido_bling)
+            .where(*conds)
+            .order_by(Chamado.created_at.desc(), Chamado.id)
+            .limit(_COBRANCAS_LIDAS)
+        )
+    ).all()
+    if not linhas:
+        return [], int(total), round(float(valor or 0), 2)
+    ids = [ch.id for ch, _a, _p in linhas]
+
+    # O vídeo da abertura de cada peça cobrada (a C guarda as peças em `cobranca`).
+    pecas_do_chamado = {
+        ch.id: [str(r.get("peca")) for r in (ch.cobranca or []) if isinstance(r, dict)]
+        for ch, _a, _p in linhas
+    }
+    pecas_ids: set[UUID] = set()
+    for lista in pecas_do_chamado.values():
+        for p in lista:
+            try:
+                pecas_ids.add(UUID(p))
+            except ValueError:
+                continue
+    link_da_peca: dict[str, str] = {}
+    if pecas_ids:
+        for pid, link in (
+            await session.execute(
+                select(Devolution.id, Devolution.link_abertura).where(
+                    Devolution.id.in_(sorted(pecas_ids)), ~_vazio(Devolution.link_abertura)
+                )
+            )
+        ).all():
+            link_da_peca[str(pid)] = link.strip()
+
+    anexos = dict(
+        (
+            await session.execute(
+                select(ChamadoAnexo.chamado_id, func.count())
+                .where(ChamadoAnexo.chamado_id.in_(ids))
+                .group_by(ChamadoAnexo.chamado_id)
+            )
+        ).all()
+    )
+    analises: dict[UUID, ChamadoMensagem] = {}
+    for m in (
+        await session.execute(
+            select(ChamadoMensagem)
+            .where(ChamadoMensagem.chamado_id.in_(ids), ChamadoMensagem.tipo == "analise")
+            .order_by(ChamadoMensagem.created_at.desc())
+        )
+    ).scalars():
+        analises.setdefault(m.chamado_id, m)
+
+    out: list[AchadoCobranca] = []
+    for ch, acao, prazo in linhas:
+        videos: list[str] = []
+        for p in pecas_do_chamado.get(ch.id, []):
+            link = link_da_peca.get(p)
+            if link and link not in videos:
+                videos.append(link)
+        ultima = analises.get(ch.id)
+        out.append(
+            AchadoCobranca(
+                chamado_id=ch.id,
+                pedido_bling=ch.pedido_bling,
+                pedido_marketplace=ch.pedido_marketplace,
+                plataforma=ch.plataforma,
+                conta=ch.conta,
+                valor_cobrado=float(ch.valor_cobrado or 0),
+                pecas=_pecas_cobradas(ch.cobranca),
+                criado_em=ch.created_at,
+                acao_da_loja=acao,
+                prazo=prazo,
+                vencido=prazo is not None and prazo < agora,
+                videos=videos,
+                anexos=int(anexos.get(ch.id, 0)),
+                ultima_analise=_corta(ultima.texto) if ultima else None,
+                ultima_analise_em=ultima.created_at if ultima else None,
+            )
+        )
+
+    def ordem(a: AchadoCobranca) -> tuple:
+        if a.prazo is not None and not a.vencido:
+            return (0, a.prazo.timestamp(), 0.0)
+        if a.prazo is None:
+            return (1, (a.criado_em or agora).timestamp(), 0.0)
+        return (2, 0.0, -a.valor_cobrado)
+
+    out.sort(key=ordem)
+    return out[:limite], int(total), round(float(valor or 0), 2)
+
+
 @router.post("/achados", response_model=AgentAchadosOut)
 async def agent_achados(
     body: AgentAchadosIn,
@@ -203,6 +373,7 @@ async def agent_achados(
         .scalars()
         .all()
     )
+    cobrancas, cobrancas_total, cobrancas_valor = await _cobrancas(session, agora, body.limite)
 
     paradas: dict[UUID, AchadoAbertura] = {}
     for msg, ch in (
@@ -314,6 +485,9 @@ async def agent_achados(
             )
             for o, nome in ocorrencias
         ],
+        cobrancas=cobrancas,
+        cobrancas_total=cobrancas_total,
+        cobrancas_valor=cobrancas_valor,
     )
 
 
