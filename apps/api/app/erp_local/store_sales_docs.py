@@ -57,11 +57,7 @@ def detail(db, channel, store, number):
         raise ERPError("store_sale_not_found", "Venda da conta não encontrada.", 404)
     orders = list(unit.values())
     names = store_sales._names(db)
-    captured = None
-    for external in unit:
-        reading = recipient_capture.for_order(db, channel, store, external)
-        if reading and (captured is None or reading["ready"]):
-            captured = reading
+    captured = recipient_capture.for_sale(db, channel, store, unit)
     items = []
     for order in orders:
         for raw in order.get("items") or []:
@@ -132,6 +128,72 @@ def detail(db, channel, store, number):
         "manual": bool((captured or {}).get("manual")),
         "edits": recipient_capture.edits(db, channel, store, number),
     }
+
+
+# M-1008 (Prévia 177): the invoice reads the buyer and the delivery address kept here, by the
+# number the store sells under (Bling's numeroloja). Until the switch it only compares them with
+# Bling's; after it, they come first. Read only, no detail: the observations and the readings.
+MAX_NUMBERS = 200
+BY_NUMBER_SQL = (
+    "SELECT channel,store,external_id,data FROM native_order_observations"  # noqa: S608 - marks only
+    " WHERE (channel,store,external_id) IN (SELECT channel,store,external_id"
+    " FROM native_order_observations WHERE external_id IN ({marks})"
+    " OR CAST(json_extract(data,'$.pack_id') AS TEXT) IN ({marks})"
+    " OR CAST(json_extract(data,'$.cart_id') AS TEXT) IN ({marks}))"
+    " ORDER BY updated_at"
+)
+
+
+def buyers_by_number(db, numbers):
+    """The buyer and the delivery address of each sale asked by its number, as the sale's window
+    shows them (recipient_capture.for_sale: a person's correction included). A number found in
+    more than one account is "ambiguous" and brings no data; one not found says so. Nothing is
+    written and no store is read."""
+    if not isinstance(numbers, list) or len(numbers) > MAX_NUMBERS:
+        raise ERPError("numbers_invalid", f"Mande de 1 a {MAX_NUMBERS} números de venda.", 422)
+    wanted = []
+    for value in numbers:
+        number = str(value).strip() if isinstance(value, str | int) else ""
+        if not number or len(number) > 120:
+            raise ERPError("numbers_invalid", "Número de venda inválido.", 422)
+        wanted.append(number)
+    wanted = list(dict.fromkeys(wanted))
+    if not wanted:
+        raise ERPError("numbers_invalid", f"Mande de 1 a {MAX_NUMBERS} números de venda.", 422)
+    latest = {}
+    marks = ",".join("?" * len(wanted))
+    for row in db.execute(BY_NUMBER_SQL.format(marks=marks), wanted * 3):
+        latest[(row["channel"], row["store"], row["external_id"])] = json.loads(row["data"])
+    sales = {}
+    for (channel, store, external), order in latest.items():
+        number = native_ingest.sale_number(external, order)
+        if number in wanted:
+            sales.setdefault(number, {}).setdefault((channel, store), []).append(external)
+    reply = {}
+    for number in wanted:
+        accounts = sales.get(number) or {}
+        if not accounts:
+            reply[number] = {"state": "not_found"}
+            continue
+        if len(accounts) > 1:
+            reply[number] = {"state": "ambiguous", "accounts": len(accounts)}
+            continue
+        ((channel, store), externals), = accounts.items()
+        # In the order the sale's window takes them (native_ingest._units), so it shows the same.
+        reading = recipient_capture.for_sale(db, channel, store, externals)
+        reply[number] = {
+            "state": "found",
+            "channel": channel,
+            "store": store,
+            "orders": sorted(externals),
+            "buyer": (reading or {}).get("buyer") or {},
+            "recipient": (reading or {}).get("recipient") or {},
+            "ready": bool((reading or {}).get("ready")),
+            "missing": (reading or {}).get("missing")
+            or ([] if reading else ["comprador não guardado"]),
+            "manual": bool((reading or {}).get("manual")),
+        }
+    return {"sales": reply}
 
 
 def as_json(sale):

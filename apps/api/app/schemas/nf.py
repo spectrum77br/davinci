@@ -282,6 +282,10 @@ class NfFaturamentoRowOut(BaseModel):
     erro_etiqueta: str | None = None
     status_impressao: str = "pendente"
     erro_impressao: str | None = None
+    # M-1009 (Prévia 177): o último recado da nota gravado no DaVinci (nf_faturamento.recado). Só
+    # vem com a troca ligada (BLING_API_BASE); desligada, a linha não traz o campo (a rota usa
+    # `response_model_exclude_unset`).
+    recado: str | None = None
     # M-302, item 6: a falta de DUIMP ou de NCM no produto do pedido (Em aberto, sem nota e
     # pendente), calculada na leitura: null ou {modo: "ativo" | "observar", texto: "Falta o NCM:
     # dg1021.pi", skus: ["dg1021.pi"]}. Só vem com alguma chave (NF_EXIGIR_DUIMP / NF_EXIGIR_NCM)

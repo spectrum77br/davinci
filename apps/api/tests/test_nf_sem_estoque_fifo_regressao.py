@@ -326,8 +326,13 @@ async def test_r5_bling_recusa_83955_cinco_vezes_sai_do_sweep_com_aviso(
         assert s["sem_estoque_pendente"] == 1, passada
         assert "sem_estoque_recusado" not in s
         fila, fats = await _estado(db)
-        assert fila == [] and fats == {}
+        # M-1009: a linha do pedido nasce só com o recado, SEM status (sem marca: tenta de novo).
+        assert fila == [] and fats == {"830001": None}
     assert _FakeThreema.enviados == []
+    recado = (
+        await db.execute(select(NfFaturamento.recado).where(NfFaturamento.pedido_bling == "830001"))
+    ).scalar_one()
+    assert recado.startswith("Sem estoque — saldo negativo: ") and "b1" in recado
 
     s5 = await run_auto_enfileirar_nf()
     assert s5["sem_estoque_recusado"] == 1

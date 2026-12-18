@@ -372,6 +372,12 @@ def run_due(erp, providers, *, now=None):
     return results
 
 
+def sale_number(external, order):
+    """The number the store sells under: a Mercado Livre cart (pack_id), a cart_id, else the order's
+    own. It is the number Bling keeps as numeroloja."""
+    return str(order.get("pack_id") or order.get("cart_id") or external)
+
+
 def _units(db, channel, store):
     """Orders as the store sells them: a Mercado Livre cart is one sale, under its own number."""
     latest = {}
@@ -383,9 +389,7 @@ def _units(db, channel, store):
         latest[row["external_id"]] = json.loads(row["data"])
     units = {}
     for external, order in latest.items():
-        units.setdefault(str(order.get("pack_id") or order.get("cart_id") or external), {})[
-            external
-        ] = order
+        units.setdefault(sale_number(external, order), {})[external] = order
     return units
 
 

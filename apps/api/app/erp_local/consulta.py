@@ -33,6 +33,8 @@ READ_POSTS = (
     "/api/erp-local/store-sales/excel",
     # M-1063 (17/12/2026): a soma por hora da Valuation do DaVinci, só lida.
     "/api/erp-local/store-sales/por-hora",
+    # M-1008 (Prévia 177): the buyer and the address of the sales, read by DaVinci's invoice.
+    "/api/erp-local/store-sales/comprador-por-numero",
     "/api/erp-local/reference-refresh",
     # Produtos 2 › Anúncios › Atualizar (M-161 item 6): asks the worker to read DaVinci's copy
     # again; the screen only records the request in the ERP's own base.
