@@ -36,7 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import PAPEL_DO_TIPO, FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.reembolso import Reembolso
 from app.models.user import User
 from app.schemas.financeiro_contas import PagamentoOut, Repeticao, VistoIn
@@ -187,18 +187,22 @@ def rotulo_da_conta(c: FinanceiroConta) -> str:
 _TRAVA_LEVE = {"read": True, "key_share": True}
 
 
-async def conferir_agente(session: AsyncSession, tipo: str, agente_id: UUID) -> None:
-    """O Fornecedor (Pagar) ou o Cliente (Receber) existe no cadastro Financeiro e é do papel
-    certo. A linha fica travada (FOR KEY SHARE) até o fim da gravação: a exclusão do cadastro ao
-    mesmo tempo espera e depois vê a conta (409 "em uso"), ou vem antes e aqui dá a recusa — nunca
-    o erro 500 da chave."""
-    papel = PAPEL_DO_TIPO[tipo]
+MSG_AGENTE_INVALIDO = "Escolha um parceiro de Cadastros › Financeiro › Parceiro."
+
+
+async def conferir_agente(
+    session: AsyncSession, tipo: str, agente_id: UUID, *, exigir_ativo: bool = False
+) -> None:
+    """O Parceiro existe no cadastro Financeiro (M-1099: qualquer um, sem olhar o papel; `tipo`
+    fica para quem chama). A linha fica travada (FOR KEY SHARE) até o fim da gravação: a exclusão
+    do cadastro ao mesmo tempo espera e depois vê a conta (409 "em uso"), ou vem antes e aqui dá a
+    recusa — nunca o erro 500 da chave.
+
+    `exigir_ativo`: só no incluir/editar À MÃO em Contas › Pagar/Receber (a escolha da janela); as
+    junções (financeiro_lancar, Compras) aceitam o inativo, que só precisa existir."""
     agente = await session.get(FinanceiroAgente, agente_id, with_for_update=_TRAVA_LEVE)
-    if agente is None or agente.papel != papel:
-        raise recusa(
-            "agente_invalido",
-            f"Escolha um {papel} de Cadastros › Financeiro › {papel.capitalize()}.",
-        )
+    if agente is None or (exigir_ativo and not agente.ativo):
+        raise recusa("agente_invalido", MSG_AGENTE_INVALIDO)
 
 
 async def conferir_centro(session: AsyncSession, centro_id: UUID | None) -> None:

@@ -115,6 +115,11 @@ PAGINAS: dict[str, str] = {
     "/cadastros/financeiro-conta-financeira": "Cadastros › Financeiro › Conta financeira",
     # M-1094 (Financeiro fase 2, 17/12/2026): a aba Categoria (a categoria financeira).
     "/cadastros/financeiro-categoria": "Cadastros › Financeiro › Categoria",
+    # M-1103 (Financeiro passo 3, 18/12/2026): Fornecedor e Cliente viraram o Parceiro, e os modelos
+    # o Parceiro modelo (as abas de cima ficam para os registros antigos; o casamento é por trecho
+    # inteiro: o Parceiro não pega o Parceiro modelo).
+    "/cadastros/financeiro-parceiro": "Cadastros › Financeiro › Parceiro",
+    "/cadastros/financeiro-parceiro-modelo": "Cadastros › Financeiro › Parceiro modelo",
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
     "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
     "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
@@ -320,6 +325,10 @@ API: dict[str, str] = {
     "/api/financeiro/agente-modelos/cliente": "Cadastros › Financeiro › Cliente modelo",
     # M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria.
     "/api/financeiro/categorias": "Cadastros › Financeiro › Categoria",
+    # M-1099/M-1100 (18/12/2026): o Parceiro e o Parceiro modelo (as rotas de cima ficam, com os
+    # nomes de antes, para os eventos antigos).
+    "/api/financeiro/parceiros": "Cadastros › Financeiro › Parceiro",
+    "/api/financeiro/parceiro-modelos": "Cadastros › Financeiro › Parceiro modelo",
     "/api/historico": "Cadastros › Usuários › Histórico",
 }
 
@@ -1076,10 +1085,11 @@ TABELAS: dict[str, str] = {
     "financeiro_contas_a_receber": "Conta a receber",
     # M-727: Financeiro › Contas (o tipo diz se é a pagar ou a receber).
     "financeiro_contas": "Conta (Financeiro › Contas)",
-    # M-726: Cadastros › Financeiro (o papel diz se é fornecedor ou cliente).
-    "financeiro_agentes": "Fornecedor / Cliente (Cadastros › Financeiro)",
-    # M-971 (migration 0675): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo.
-    "financeiro_agente_modelos": "Cliente / Fornecedor modelo (Cadastros › Financeiro)",
+    # M-726: Cadastros › Financeiro. M-1099 (18/12/2026): Fornecedor e Cliente viraram o Parceiro.
+    "financeiro_agentes": "Parceiro (Cadastros › Financeiro)",
+    # M-971 (migration 0675): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo. M-1100: o
+    # Parceiro modelo.
+    "financeiro_agente_modelos": "Parceiro modelo (Cadastros › Financeiro)",
     # M-1093 (migration 0699): Cadastros › Financeiro › Categoria.
     "financeiro_categorias": "Categoria financeira (Cadastros › Financeiro)",
     # M-746: Cadastros › Pedidos › Reembolso (os tipos de reembolso).
@@ -1392,6 +1402,12 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     # M-971 (16/12/2026, migration 0675): o Cliente modelo / Fornecedor modelo do cadastro (a FK
     # mostra o nome do modelo).
     ("financeiro_agentes", "modelo_id"): "Modelo",
+    # M-1099 (18/12/2026, migration 0700): a Empresa do grupo e o Ativo do Parceiro.
+    ("financeiro_agentes", "company_id"): "Empresa do grupo",
+    ("financeiro_agentes", "ativo"): "Ativo",
+    # M-1100 (18/12/2026, migration 0701): a Categoria sugerida do Parceiro modelo (a FK mostra o
+    # nome).
+    ("financeiro_agente_modelos", "categoria_id"): "Categoria sugerida",
     # M-1093 (17/12/2026, migration 0699): o Grupo da categoria financeira (a FK mostra o nome).
     ("financeiro_categorias", "parent_id"): "Grupo",
     # M-832 (13/12/2026): a coluna da tela Cadastros › Pedidos › Serviços.

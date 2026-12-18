@@ -111,11 +111,11 @@ async def _remover(session: AsyncSession, categoria_id: UUID) -> None:
     try:
         await session.flush()
     except IntegrityError as e:
-        # Alguém pôs uma categoria dentro dela entre a conferência e o apagar: a FK (RESTRICT)
-        # segura.
+        # Alguém pôs uma categoria dentro dela (ou a escolheu num Parceiro modelo, M-1100) entre a
+        # conferência e o apagar: a FK (RESTRICT) segura.
         await session.rollback()
         n = await regras.uso(session, categoria_id)
-        raise regras.recusa("categoria_em_uso", regras.frase_em_uso(max(n, 1)), 409) from e
+        raise regras.recusa("categoria_em_uso", regras.frase_em_uso(n), 409) from e
     logger.info("financeiro_categoria_excluida", id=str(categoria_id))
 
 

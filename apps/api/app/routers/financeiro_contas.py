@@ -178,7 +178,8 @@ async def listar(tipo: TipoConta, session: Sessao, _user: Ve, ve_pix: VePix) -> 
 
 
 async def _conferir(session: AsyncSession, tipo: str, body: ContaIn) -> list[regras.Lancamento]:
-    await regras.conferir_agente(session, tipo, body.agente_id)
+    # M-1099: a conta incluída à mão pede o parceiro ATIVO (a prévia é a mesma conferência).
+    await regras.conferir_agente(session, tipo, body.agente_id, exigir_ativo=True)
     await regras.conferir_centro(session, body.centro_custo_id)
     regras.conferir_valor(tipo, body.valor)
     return regras.lancamentos(body.vencimento, body.valor, body.repeticao)
@@ -241,8 +242,9 @@ async def editar(
     conta = await _buscar(session, tipo, id_)
     regras.conferir_aberta(conta)
     mudou = body.model_dump(exclude_unset=True)
-    if "agente_id" in mudou:
-        await regras.conferir_agente(session, tipo, mudou["agente_id"])
+    if "agente_id" in mudou and mudou["agente_id"] != conta.agente_id:
+        # M-1099: trocar o parceiro pede um ATIVO; o que já está na conta continua (mesmo inativo).
+        await regras.conferir_agente(session, tipo, mudou["agente_id"], exigir_ativo=True)
     if "centro_custo_id" in mudou:
         await regras.conferir_centro(session, mudou["centro_custo_id"])
     if "valor" in mudou:

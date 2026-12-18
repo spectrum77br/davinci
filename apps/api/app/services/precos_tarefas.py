@@ -161,11 +161,7 @@ FRASE_COBRANCA_DA_CONTAS = "Na Contas, a cobrança é Nenhuma ou um usuário."
 FRASE_COBRANCA_DA_AREA = "Nesta área, a cobrança é Nenhuma ou um usuário."
 FRASE_CENTRO_CUSTO_INVALIDO = "Centro de custo não encontrado. Atualize e escolha de novo."
 FRASE_AGENTE_TIPO_INVALIDO = "Tipo de agente inválido."
-FRASE_AGENTE_INVALIDO = "Agente não encontrado. Atualize e escolha de novo."
-FRASE_AGENTE_DE_OUTRO_TIPO: dict[str, str] = {
-    AGENTE_FORNECEDOR: "Só fornecedores: marque só nomes de Cadastros › Financeiro › Fornecedor.",
-    AGENTE_CLIENTE: "Só clientes: marque só nomes de Cadastros › Financeiro › Cliente.",
-}
+FRASE_AGENTE_INVALIDO = "Parceiro não encontrado. Atualize e escolha de novo."
 # O texto da coluna Agente sem nenhum nome marcado (vale para todos os agentes do tipo) e o de
 # cada marcado que saiu do cadastro (nunca vira "Todos": `rotulo_do_agente`).
 ROTULO_DO_TIPO_DE_AGENTE: dict[str, str] = {
@@ -885,6 +881,10 @@ async def _aplicar_centros_e_agentes(
     conta uma vez; [] = todos os do tipo). A edição que troca o tipo sem mandar os agentes tira os
     que não cabem no tipo novo. Na edição, só o que veio.
 
+    M-1099 (18/12/2026): o Parceiro, sem papel. O tipo que vier ("todos", "fornecedor" ou
+    "cliente", a tela antiga) é aceito e o gravado é sempre "todos"; qualquer parceiro pode ser
+    marcado (basta existir, mesmo inativo: o já marcado continua).
+
     Os centros e os agentes escolhidos ficam travados (FOR KEY SHARE) até o fim da gravação, como
     em Financeiro › Contas: a exclusão do cadastro ao mesmo tempo espera e depois vê a tarefa (409
     "em uso"), ou vem antes e aqui dá a recusa."""
@@ -908,41 +908,29 @@ async def _aplicar_centros_e_agentes(
                 raise TarefaInvalidaError(FRASE_CENTRO_CUSTO_INVALIDO)
         tarefa.centro_custo_ids = pedidos
 
-    tipo_antes = tarefa.agente_tipo or AGENTE_TODOS
+    # M-1099 (18/12/2026): Fornecedor e Cliente viraram o Parceiro. O tipo ainda é aceito (a tela
+    # antiga manda "fornecedor"/"cliente"), mas o gravado é SEMPRE "todos" (o CHECK da migration
+    # 0700) e os parceiros marcados podem ser quaisquer (sem papel).
     if dados.get("agente_tipo") is not None:
         if dados["agente_tipo"] not in TIPOS_AGENTE:
             raise TarefaInvalidaError(FRASE_AGENTE_TIPO_INVALIDO)
-        tarefa.agente_tipo = dados["agente_tipo"]
-    tipo = tarefa.agente_tipo or AGENTE_TODOS
+    tarefa.agente_tipo = AGENTE_TODOS
 
     if "agente_ids" in dados:
         pedidos = list(dict.fromkeys(dados.get("agente_ids") or ()))
         if pedidos:
-            papeis = {
-                r.id: r.papel
-                for r in await session.execute(
-                    select(FinanceiroAgente.id, FinanceiroAgente.papel)
-                    .where(FinanceiroAgente.id.in_(pedidos))
-                    .with_for_update(**_TRAVA_LEVE)
-                )
-            }
-            if len(papeis) != len(pedidos):
-                raise TarefaInvalidaError(FRASE_AGENTE_INVALIDO)
-            if tipo != AGENTE_TODOS and any(papeis[a] != tipo for a in pedidos):
-                raise TarefaInvalidaError(FRASE_AGENTE_DE_OUTRO_TIPO[tipo])
-        tarefa.agente_ids = pedidos
-    elif tipo != tipo_antes and tipo != AGENTE_TODOS and tarefa.agente_ids:
-        # Trocou o tipo sem mandar os agentes: ficam só os do papel novo (o que nem existe mais
-        # sai junto).
-        papeis = {
-            r.id: r.papel
-            for r in await session.execute(
-                select(FinanceiroAgente.id, FinanceiroAgente.papel).where(
-                    FinanceiroAgente.id.in_(list(tarefa.agente_ids))
-                )
+            existem = set(
+                (
+                    await session.execute(
+                        select(FinanceiroAgente.id)
+                        .where(FinanceiroAgente.id.in_(pedidos))
+                        .with_for_update(**_TRAVA_LEVE)
+                    )
+                ).scalars()
             )
-        }
-        tarefa.agente_ids = [a for a in tarefa.agente_ids if papeis.get(a) == tipo]
+            if len(existem) != len(pedidos):
+                raise TarefaInvalidaError(FRASE_AGENTE_INVALIDO)
+        tarefa.agente_ids = pedidos
 
 
 def rotulo_do_agente(tipo: str | None, ids: Iterable[UUID] | None, nomes: dict[UUID, str]) -> str:
@@ -963,7 +951,8 @@ def rotulo_do_agente(tipo: str | None, ids: Iterable[UUID] | None, nomes: dict[U
 async def agentes_por_id(
     session: AsyncSession, ids: Iterable[UUID]
 ) -> dict[UUID, AgenteDaTarefaOut]:
-    """M-728: agente → (nome e papel de hoje), de Cadastros › Financeiro. O excluído não volta."""
+    """M-728: agente → (nome e papel de hoje), de Cadastros › Financeiro. O excluído não volta.
+    M-1099: o papel é só informação (pode vir vazio); o inativo marcado continua aparecendo."""
     lista = list(dict.fromkeys(ids))
     if not lista:
         return {}
@@ -1167,12 +1156,13 @@ async def opcoes_sem_centro(
     agentes: list[AgenteDaTarefaOut] = []
     if area == AREA_CONTAS:
         centros = await centros_do_cadastro(session)
+        # M-1099: os parceiros ATIVOS, A–Z (o marcado que ficou inativo vem na própria tarefa).
         agentes = [
             AgenteDaTarefaOut(id=r.id, nome=r.nome or "", papel=r.papel)
             for r in await session.execute(
-                select(FinanceiroAgente.id, FinanceiroAgente.nome, FinanceiroAgente.papel).order_by(
-                    func.lower(FinanceiroAgente.nome), FinanceiroAgente.papel, FinanceiroAgente.id
-                )
+                select(FinanceiroAgente.id, FinanceiroAgente.nome, FinanceiroAgente.papel)
+                .where(FinanceiroAgente.ativo.is_(True))
+                .order_by(func.lower(FinanceiroAgente.nome), FinanceiroAgente.id)
             )
         ]
     if area == AREA_MARKETING:

@@ -110,16 +110,17 @@ async def da_lista(session: AsyncSession, item_id: UUID) -> CotacaoItem:
 
 
 async def conferir_fornecedor(session: AsyncSession, fornecedor_id: UUID | None) -> None:
-    """O fornecedor tem de ser um cadastro de Cadastros › Financeiro › Fornecedor."""
+    """O fornecedor tem de ser um cadastro de Cadastros › Financeiro › Parceiro (M-1099: qualquer
+    parceiro, sem papel; basta existir)."""
     if fornecedor_id is None:
         return
-    papel = (
+    existe = (
         await session.execute(
-            select(FinanceiroAgente.papel).where(FinanceiroAgente.id == fornecedor_id)
+            select(FinanceiroAgente.id).where(FinanceiroAgente.id == fornecedor_id)
         )
     ).scalar_one_or_none()
-    if papel != "fornecedor":
-        raise recusa("fornecedor_invalido", "Escolha um fornecedor do cadastro.")
+    if existe is None:
+        raise recusa("fornecedor_invalido", "Escolha um parceiro do cadastro.")
 
 
 async def proxima_ordem(session: AsyncSession, categoria: str) -> int:

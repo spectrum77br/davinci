@@ -535,7 +535,8 @@ async def test_recusas_sem_gravar_nada(client, admin, db, fornecedor):
         _peca("P2", _brt(12, 12), None),
         _peca("P3", _brt(12, 12), condicao_produto="Novo"),
     )
-    cliente = FinanceiroAgente(papel="cliente", nome="cliente teste")
+    # M-1099 (18/12/2026): o Cliente virou Parceiro e vale aqui mesmo INATIVO (basta existir).
+    cliente = FinanceiroAgente(papel="cliente", nome="cliente teste", ativo=False)
     db.add(cliente)
     await db.commit()
 
@@ -549,7 +550,9 @@ async def test_recusas_sem_gravar_nada(client, admin, db, fornecedor):
     _recusa(await lancar([boa, resolvida]), 409, "fora_da_manutencao")
     _recusa(await lancar([boa, str(uuid4())]), 404, "peca_nao_encontrada")
     _recusa(await lancar([]), 422, "sem_peca")
-    assert "fornecedor" in _recusa(await lancar([boa], cliente), 422, "agente_invalido")
+    assert _recusa(await lancar([boa], SimpleNamespace(id=uuid4())), 422, "agente_invalido") == (
+        "Escolha um parceiro de Cadastros › Financeiro › Parceiro."
+    )
     _recusa(await lancar([boa], vencimento="0026-12-20"), 422, "vencimento")
     _recusa(await lancar([boa], total=20), 409, "total_mudou")
     assert (await lancar([boa], vencimento="")).status_code == 422
@@ -557,6 +560,7 @@ async def test_recusas_sem_gravar_nada(client, admin, db, fornecedor):
     assert await _contas(db) == []
     assert set((await _ligadas(db)).values()) == {None}
     assert await _datas(db) == {None}
+    assert (await lancar([boa], cliente)).status_code == 201
 
 
 async def test_regra_mudou_com_a_janela_aberta_nao_lanca_o_que_ninguem_viu(

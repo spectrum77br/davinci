@@ -259,13 +259,11 @@ async def do_pedido(
 @router.get("/reembolsos/fornecedores")
 async def fornecedores(session: Sessao, _user: Quem) -> dict[str, Any]:
     """Só o que a janela precisa: o nome e se já tem os dados de pagamento (e o Tipo e o CPF/CNPJ
-    do cadastro, para completar). A chave PIX e a conta do banco não saem daqui."""
+    do cadastro, para completar). A chave PIX e a conta do banco não saem daqui. M-1099
+    (18/12/2026): os PARCEIROS ativos (sem papel); o já escolhido que ficou inativo a janela mantém
+    (a recusa, se houver, é a do servidor ao gravar)."""
     linhas = (
-        (
-            await session.execute(
-                select(FinanceiroAgente).where(FinanceiroAgente.papel == "fornecedor")
-            )
-        )
+        (await session.execute(select(FinanceiroAgente).where(FinanceiroAgente.ativo.is_(True))))
         .scalars()
         .all()
     )
@@ -344,7 +342,7 @@ async def incluir(
     else:
         aviso = (
             "Reembolso incluído sem conta a receber: a plataforma deste pedido não está em"
-            " Cadastros › Financeiro › Cliente."
+            " Cadastros › Financeiro › Parceiro."
         )
     if antes is not None:
         anotar_itens([])  # o envio repetido não mudou nada: sem um 2º evento no Histórico

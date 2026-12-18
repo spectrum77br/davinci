@@ -13,6 +13,11 @@ Cobre:
 - só administrador em tudo (403);
 - o Histórico (os nomes e o evento) e as regras do Gerentão (as rotas que apagam).
 
+M-1100 (18/12/2026): o modelo virou o Parceiro modelo, SEM papel (migration 0701). As rotas antigas
+ficam e respondem como as novas: o mesmo nome no outro papel é repetido, qualquer parceiro usa
+qualquer modelo e o uso conta todos ("em uso em 3 parceiros"). O resto está em
+tests/test_financeiro_parceiro_modelos_m1100.py.
+
 A tabela nova não está no `_wipe` do conftest (arquivo de outros): a fixture daqui limpa (antes,
 tira o modelo dos cadastros, que o `_wipe` apaga depois). Só dados FALSOS.
 """
@@ -138,6 +143,15 @@ async def _catalogo(db: AsyncSession, schema: str, tabela: str) -> dict:
     }
 
 
+def _sem(catalogo: dict, colunas: set[str], nomes: set[str]) -> dict:
+    """O catálogo sem as colunas e sem as constraints/índices pelo nome."""
+    return {
+        "colunas": [c for c in catalogo["colunas"] if c[0] not in colunas],
+        "constraints": [c for c in catalogo["constraints"] if c[0] not in nomes],
+        "indices": [i for i in catalogo["indices"] if i[0] not in nomes],
+    }
+
+
 async def test_0675_igual_ao_model_vazia_e_desce(db: AsyncSession):
     mod = _carregar()
     modelo = Base.metadata.schema
@@ -175,7 +189,25 @@ async def test_0675_igual_ao_model_vazia_e_desce(db: AsyncSession):
         await db.commit()
         feito = await _catalogo(db, rascunho, "financeiro_agente_modelos")
         assert feito["colunas"], "a migration não criou a tabela"
-        assert feito == await _catalogo(db, modelo, "financeiro_agente_modelos")
+        # M-1100: o model de hoje é o da 0701 (sem o papel, com a Categoria sugerida); tirando
+        # isso dos dois lados, a 0675 cria igual.
+        assert ("papel", "text", "NO", None) in feito["colunas"]
+        assert _sem(
+            feito,
+            {"papel"},
+            {
+                "ck_financeiro_agente_modelos_papel_valido",
+                "uq_financeiro_agente_modelos_papel_nome",
+            },
+        ) == _sem(
+            await _catalogo(db, modelo, "financeiro_agente_modelos"),
+            {"categoria_id"},
+            {
+                "fk_financeiro_agente_modelos_categoria_id_financeiro_categorias",
+                "uq_financeiro_agente_modelos_nome",
+                "ix_financeiro_agente_modelos_categoria_id",
+            },
+        )
         gatilho = (
             await db.execute(
                 text(
@@ -280,7 +312,8 @@ async def test_modelos_incluir_renomear_az_e_repetido(client, make_user, auth_as
     for nome in ("  Varejo ", "atacado", "Marketplace"):
         r = await client.post(MOD_CLI, json={"nome": nome})
         assert r.status_code == 201, r.text
-        assert (r.json()["papel"], r.json()["usos"]) == ("cliente", 0)
+        # M-1100: sem papel.
+        assert "papel" not in r.json() and r.json()["usos"] == 0
         ids[r.json()["nome"]] = r.json()["id"]
     assert set(ids) == {"Varejo", "atacado", "Marketplace"}  # sem espaços nas pontas
 
@@ -294,9 +327,11 @@ async def test_modelos_incluir_renomear_az_e_repetido(client, make_user, auth_as
         assert r.json()["detail"]["mensagem"] == "Já existe um modelo com este nome."
     r = await client.patch(f"{MOD_CLI}/{ids['atacado']}", json={"nome": "varejo"})
     assert r.status_code == 409
-    # O mesmo nome no outro papel pode; e a lista de um não mostra o do outro.
-    assert (await client.post(MOD_FORN, json={"nome": "Varejo"})).status_code == 201
-    assert [m["nome"] for m in (await client.get(MOD_FORN)).json()] == ["Varejo"]
+    # M-1100: o mesmo nome pelo outro papel também é repetido (um cadastro só), e as duas listas
+    # são a mesma.
+    r = await client.post(MOD_FORN, json={"nome": "Varejo"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "modelo_repetido"
+    assert (await client.get(MOD_FORN)).json() == (await client.get(MOD_CLI)).json()
 
     # Renomear (a caixa também conta como mudança).
     r = await client.patch(f"{MOD_CLI}/{ids['atacado']}", json={"nome": "Atacado"})
@@ -305,10 +340,11 @@ async def test_modelos_incluir_renomear_az_e_repetido(client, make_user, auth_as
     for corpo in ({"nome": "   "}, {"nome": "x" * 61}, {"nome": "X", "papel": "fornecedor"}, {}):
         assert (await client.post(MOD_CLI, json=corpo)).status_code == 422, corpo
     assert (await client.post(MOD_CLI, json={"nome": "y" * 60})).status_code == 201
-    # O modelo do outro papel não se edita por este caminho.
-    forn = (await client.get(MOD_FORN)).json()[0]["id"]
-    assert (await client.patch(f"{MOD_CLI}/{forn}", json={"nome": "Z"})).status_code == 404
-    assert (await client.delete(f"{MOD_CLI}/{forn}")).status_code == 404
+    # M-1100: o papel do caminho não filtra mais (o modelo se edita por qualquer um).
+    forn = (await client.post(MOD_FORN, json={"nome": "Serviço"})).json()["id"]
+    r = await client.patch(f"{MOD_CLI}/{forn}", json={"nome": "Serviços"})
+    assert r.status_code == 200 and r.json()["nome"] == "Serviços"
+    assert (await client.delete(f"{MOD_CLI}/{forn}")).status_code == 204
     assert (await client.patch(f"{MOD_CLI}/{uuid4()}", json={"nome": "Z"})).status_code == 404
 
 
@@ -345,8 +381,9 @@ async def test_agente_com_modelo(client, db, make_user, auth_as):
     lista = {a["nome"]: (a["modelo_id"], a["modelo_nome"]) for a in (await client.get(CLI)).json()}
     assert lista == {"amazon": (None, None), "shopee": (varejo, "Varejo")}
 
-    # Modelo do outro papel ou que não existe: 422 "Modelo não encontrado." (nada gravado).
-    for modelo in (do_forn, str(uuid4())):
+    # Modelo que não existe: 422 "Modelo não encontrado." (nada gravado). M-1100: o do "outro
+    # papel" vale (o modelo não tem papel).
+    for modelo in (str(uuid4()),):
         r = await client.post(CLI, json={"nome": "Magalu", "modelo_id": modelo})
         assert r.status_code == 422, r.text
         assert r.json()["detail"] == {
@@ -356,9 +393,13 @@ async def test_agente_com_modelo(client, db, make_user, auth_as):
         r = await client.patch(f"{CLI}/{amazon}", json={"modelo_id": modelo})
         assert r.status_code == 422 and r.json()["detail"]["code"] == "modelo_nao_encontrado"
     r = await client.post(FORN, json={"nome": "Hero", "modelo_id": varejo})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "modelo_nao_encontrado"
-    assert (await client.post(FORN, json={"nome": "Hero", "modelo_id": do_forn})).status_code == 201
-    assert "magalu" not in {a["nome"] for a in (await client.get(CLI)).json()}
+    assert r.status_code == 201 and r.json()["modelo_nome"] == "Varejo", r.text
+    hero = r.json()["id"]
+    r = await client.post(CLI, json={"nome": "Magalu", "modelo_id": do_forn})
+    assert r.status_code == 201 and r.json()["modelo_nome"] == "Serviço", r.text
+    assert (await client.delete(f"{CLI}/{r.json()['id']}")).status_code == 204
+    assert (await client.delete(f"{FORN}/{hero}")).status_code == 204
+    assert {a["nome"] for a in (await client.get(CLI)).json()} == {"amazon", "shopee"}
 
     # PATCH: troca o modelo; sem modelo_id no corpo não mexe nele; null (ou "") tira.
     r = await client.patch(f"{CLI}/{shopee}", json={"modelo_id": atacado})
@@ -395,14 +436,15 @@ async def test_excluir_um_e_a_lixeira(client, make_user, auth_as):
     await client.post(FORN, json={"nome": "Hero", "modelo_id": forn_usado})
 
     lista = {m["nome"]: m["usos"] for m in (await client.get(MOD_CLI)).json()}
-    assert lista == {"Atacado": 0, "Outro": 0, "Varejo": 3}
+    # M-1100: a lista é uma só (o "Serviço" do fornecedor aparece também).
+    assert lista == {"Atacado": 0, "Outro": 0, "Serviço": 1, "Varejo": 3}
 
-    # Um: o usado é recusado com o motivo; o livre sai de vez.
+    # Um: o usado é recusado com o motivo; o livre sai de vez. M-1100: conta os parceiros.
     r = await client.delete(f"{MOD_CLI}/{usado}")
     assert r.status_code == 409
-    assert r.json()["detail"] == {"code": "modelo_em_uso", "mensagem": "Em uso em 3 clientes."}
+    assert r.json()["detail"] == {"code": "modelo_em_uso", "mensagem": "Em uso em 3 parceiros."}
     r = await client.delete(f"{MOD_FORN}/{forn_usado}")
-    assert r.status_code == 409 and r.json()["detail"]["mensagem"] == "Em uso em 1 fornecedor."
+    assert r.status_code == 409 and r.json()["detail"]["mensagem"] == "Em uso em 1 parceiro."
     assert (await client.delete(f"{MOD_CLI}/{sobra}")).status_code == 204
     assert (await client.delete(f"{MOD_CLI}/{sobra}")).status_code == 404
 
@@ -411,8 +453,8 @@ async def test_excluir_um_e_a_lixeira(client, make_user, auth_as):
         f"{MOD_CLI}/excluir-varios", json={"ids": [usado, livre], "so_conferir": True}
     )
     assert r.status_code == 200, r.text
-    assert r.json()["detalhes"] == {usado: "em uso em 3 clientes", livre: "sem uso"}
-    assert len((await client.get(MOD_CLI)).json()) == 2
+    assert r.json()["detalhes"] == {usado: "em uso em 3 parceiros", livre: "sem uso"}
+    assert len((await client.get(MOD_CLI)).json()) == 3
 
     # A lixeira: um em uso e um livre = 1 excluído e 1 recusado com o motivo.
     r = await client.post(f"{MOD_CLI}/excluir-varios", json={"ids": [usado, livre]})
@@ -420,12 +462,14 @@ async def test_excluir_um_e_a_lixeira(client, make_user, auth_as):
     corpo = r.json()
     assert corpo["excluidos"] == [livre]
     assert corpo["recusados"] == [
-        {"id": usado, "nome": "Varejo", "motivo": "Em uso em 3 clientes."}
+        {"id": usado, "nome": "Varejo", "motivo": "Em uso em 3 parceiros."}
     ]
-    assert [m["nome"] for m in (await client.get(MOD_CLI)).json()] == ["Varejo"]
-    # O modelo de outro papel não sai pela lixeira deste.
+    assert [m["nome"] for m in (await client.get(MOD_CLI)).json()] == ["Serviço", "Varejo"]
+    # O modelo usado (de qualquer papel) não sai pela lixeira.
     r = await client.post(f"{MOD_CLI}/excluir-varios", json={"ids": [forn_usado]})
-    assert r.json()["excluidos"] == [] and len(r.json()["recusados"]) == 1
+    assert r.json()["excluidos"] == [] and r.json()["recusados"][0]["motivo"] == (
+        "Em uso em 1 parceiro."
+    )
 
 
 async def test_so_administrador(client, make_user, auth_as):
@@ -472,8 +516,9 @@ async def test_historico_e_gerentao(client, db, make_user):
     assert nomes.tela_da_pagina("/cadastros/financeiro-cliente") == (
         "Cadastros › Financeiro › Cliente"
     )
+    # M-1100: a tabela virou o Parceiro modelo.
     assert nomes.TABELAS["financeiro_agente_modelos"] == (
-        "Cliente / Fornecedor modelo (Cadastros › Financeiro)"
+        "Parceiro modelo (Cadastros › Financeiro)"
     )
     assert nomes.nome_campo("modelo_id", "financeiro_agentes") == "Modelo"
     assert not historico_sql.EXCLUIDAS.search("financeiro_agente_modelos")

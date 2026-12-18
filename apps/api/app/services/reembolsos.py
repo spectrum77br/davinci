@@ -753,17 +753,19 @@ async def excluir(session: AsyncSession, id_: UUID, *, so_novo: bool = False) ->
 
 
 CAMPOS_DO_FORNECEDOR = ("tipo_pessoa", "documento", *cadastro.CAMPOS_PAGAMENTO)
+# M-1099 (18/12/2026): Fornecedor e Cliente viraram o Parceiro (as recusas dizem "parceiro"; o
+# parceiro novo do reembolso nasce sem papel).
 SEM_DADOS = (
-    "Só chega em Contas › Pagar fornecedor com dados de pagamento: complete o CPF/CNPJ e a forma"
+    "Só chega em Contas › Pagar parceiro com dados de pagamento: complete o CPF/CNPJ e a forma"
     " de pagamento."
 )
 DADOS_DIFERENTES = (
     "Este CPF / CNPJ já está cadastrado com outros dados de pagamento (ou sem eles). Confira o que"
     " você digitou; se está certo, um administrador atualiza em Cadastros › Financeiro ›"
-    " Fornecedor."
+    " Parceiro."
 )
 PREENCHIDO_AGORA = (
-    "Os dados de pagamento deste fornecedor foram preenchidos enquanto a janela estava aberta, e"
+    "Os dados de pagamento deste parceiro foram preenchidos enquanto a janela estava aberta, e"
     " são outros. Feche a janela e abra de novo para conferir."
 )
 
@@ -818,16 +820,14 @@ async def _quem_recebe(
     administrador, escolhendo o fornecedor na lista. Sem o CPF/CNPJ lá, entra um fornecedor
     novo. `inteiro`: quem abre o Pedidos inteiro (tem a lista) fica sabendo de quem é o CPF/CNPJ."""
     if not FinanceiroAgente(
-        papel="fornecedor", **{k: campos.get(k) for k in CAMPOS_DO_FORNECEDOR}
+        **{k: campos.get(k) for k in CAMPOS_DO_FORNECEDOR}
     ).com_dados_de_pagamento:
         raise recusa("fornecedor_sem_dados", SEM_DADOS)
+    # M-1099: o CPF/CNPJ e o nome valem na tabela inteira (o papel não separa mais).
     agente = (
         await session.execute(
             select(FinanceiroAgente)
-            .where(
-                FinanceiroAgente.papel == "fornecedor",
-                FinanceiroAgente.documento == campos["documento"],
-            )
+            .where(FinanceiroAgente.documento == campos["documento"])
             .limit(1)
             .with_for_update()
         )
@@ -835,25 +835,24 @@ async def _quem_recebe(
     if agente is not None:
         if not (agente.com_dados_de_pagamento and mesmo_pagamento(agente, campos)):
             de_quem = (
-                f"Este CPF / CNPJ já está no fornecedor “{agente.nome}”, com outros dados de"
-                " pagamento (ou sem eles): escolha esse fornecedor na lista."
+                f"Este CPF / CNPJ já está no parceiro “{agente.nome}”, com outros dados de"
+                " pagamento (ou sem eles): escolha esse parceiro na lista."
             )
             raise recusa("dados_diferentes", de_quem if inteiro else DADOS_DIFERENTES, 409)
         return agente
     repetido = recusa(
         "nome_repetido",
-        f"Já existe um fornecedor com o nome “{nome}” e outro CPF / CNPJ (ou sem nenhum). Confira"
+        f"Já existe um parceiro com o nome “{nome}” e outro CPF / CNPJ (ou sem nenhum). Confira"
         " o CPF / CNPJ ou escreva o nome completo.",
         409,
     )
     mesmo_nome = select(FinanceiroAgente.id).where(
-        FinanceiroAgente.papel == "fornecedor", func.lower(FinanceiroAgente.nome) == nome.lower()
+        func.lower(FinanceiroAgente.nome) == nome.lower()
     )
     if (await session.execute(mesmo_nome.limit(1))).scalar_one_or_none() is not None:
         raise repetido
-    agente = FinanceiroAgente(
-        papel="fornecedor", nome=nome, **{k: campos.get(k) for k in CAMPOS_DO_FORNECEDOR}
-    )
+    # O parceiro novo nasce sem papel (como o da tela Parceiro) e ativo.
+    agente = FinanceiroAgente(nome=nome, **{k: campos.get(k) for k in CAMPOS_DO_FORNECEDOR})
     try:
         # Duas pessoas incluindo a mesma ao mesmo tempo: o índice único do banco recusa a 2ª.
         async with session.begin_nested():
@@ -882,12 +881,12 @@ async def _fornecedor(
         # _quem_recebe grava e põe no aviso "R$ … em Contas › Pagar para {nome}".
         nome = " ".join(_txt(novo_nome).split()).lower()
         if not nome:
-            raise recusa("fornecedor_obrigatorio", "Escolha o Fornecedor.")
+            raise recusa("fornecedor_obrigatorio", "Escolha o Parceiro.")
         campos = cadastro.conferir({**mandou, "nome": nome}, set(mandou))
         return await _quem_recebe(session, nome, campos, inteiro=inteiro)
     agente = await session.get(FinanceiroAgente, agente_id, with_for_update=True)
-    if agente is None or agente.papel != "fornecedor":
-        raise recusa("agente_invalido", "Fornecedor não encontrado: atualize e escolha de novo.")
+    if agente is None:
+        raise recusa("agente_invalido", "Parceiro não encontrado: atualize e escolha de novo.")
     if mandou:
         juntos = {k: getattr(agente, k) for k in ("nome", *CAMPOS_DO_FORNECEDOR)} | mandou
         campos = cadastro.conferir(juntos, set(mandou))
@@ -896,9 +895,7 @@ async def _fornecedor(
         ):
             # A tela só manda os dados de quem está sem eles: outra pessoa acabou de completar.
             raise recusa("dados_diferentes", PREENCHIDO_AGORA, 409)
-        await cadastro.conferir_repetidos(
-            session, "fornecedor", agente.nome, campos.get("documento"), agente.id
-        )
+        await cadastro.conferir_repetidos(session, agente.nome, campos.get("documento"), agente.id)
         for k in CAMPOS_DO_FORNECEDOR:
             if getattr(agente, k) != campos.get(k):
                 setattr(agente, k, campos.get(k))
@@ -909,18 +906,16 @@ async def _fornecedor(
 async def cliente_da_plataforma(
     session: AsyncSession, plataforma: str | None
 ) -> FinanceiroAgente | None:
-    """De quem é a conta a RECEBER: o Cliente da plataforma do pedido (Cadastros › Financeiro ›
-    Cliente). None: a plataforma não tem um (Temu, Magalu…) e a conta não é gerada."""
+    """De quem é a conta a RECEBER: o parceiro da plataforma do pedido (Cadastros › Financeiro ›
+    Parceiro; M-1099: só pelo nome, sem papel). None: a plataforma não tem um (Temu, Magalu…) e a
+    conta não é gerada."""
     nome = CLIENTE_DA_PLATAFORMA.get(chave(plataforma))
     if not nome:
         return None
     return (
         await session.execute(
             select(FinanceiroAgente)
-            .where(
-                FinanceiroAgente.papel == "cliente",
-                func.lower(FinanceiroAgente.nome) == nome.lower(),
-            )
+            .where(func.lower(FinanceiroAgente.nome) == nome.lower())
             .limit(1)
         )
     ).scalar_one_or_none()
@@ -965,7 +960,7 @@ async def gerar_conta(
             raise recusa(
                 "sem_plataforma",
                 "O pedido não tem plataforma (Amazon, Mercado Livre, Shopee ou TikTok Shop) em"
-                " Cadastros › Financeiro › Cliente: não gera conta a receber.",
+                " Cadastros › Financeiro › Parceiro: não gera conta a receber.",
             )
     conta = FinanceiroConta(
         tipo=tipo_conta,

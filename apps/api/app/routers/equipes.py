@@ -196,8 +196,8 @@ async def _conferir_nome(session: AsyncSession, bruto: str | None, menos: int | 
 
 
 async def _conferir_fornecedor(session: AsyncSession, fornecedor_id: UUID | None) -> UUID | None:
-    """M-946: só fornecedor de Cadastros › Financeiro › Fornecedor (o cliente, que mora na mesma
-    tabela, não: a chave do banco não vê o papel). Fica travado até gravar."""
+    """M-946: um cadastro de Cadastros › Financeiro. M-1099 (18/12/2026): qualquer Parceiro (o
+    papel não separa mais), basta existir. Fica travado até gravar."""
     if fornecedor_id is not None and not await tag_fornecedor.existe(session, fornecedor_id):
         raise _recusa("fornecedor_invalido", tag_fornecedor.FORNECEDOR_INVALIDO, 422)
     return fornecedor_id

@@ -809,6 +809,11 @@ _CLEANUP_TABLES = (
 async def _wipe(db: AsyncSession) -> None:
     # Só nesta transação: libera o DELETE nas tabelas "só inserção" da garantia.
     await db.execute(text("SELECT set_config('davinci.garantia_expurgo', 'sim', true)"))
+    # 0700 (M-1099): o Parceiro aponta para a Empresa do grupo (RESTRICT), e as empresas saem
+    # antes dele (a equipe aponta para o Parceiro e sai depois das pessoas): solta antes.
+    await db.execute(
+        text("UPDATE financeiro_agentes SET company_id = NULL WHERE company_id IS NOT NULL")
+    )
     for tbl in _CLEANUP_TABLES:
         await db.execute(text(f"DELETE FROM {tbl}"))  # noqa: S608
     # As 3 equipes de hoje, como a 0658 deixa a produção: a próxima é a 104/4.

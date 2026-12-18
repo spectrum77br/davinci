@@ -108,7 +108,7 @@ def test_0699_na_corrente_e_so_cria():
     )
     assert "SET LOCAL lock_timeout = '5s'" in subida
     assert subida.count("CREATE TRIGGER historico_captura") == 1
-    # Uma cabeça só, e é esta.
+    # Uma corrente só: depois desta vem só a 0700 do Parceiro (M-1099, 18/12/2026).
     versoes = _MIGRATION.parent
     apontam = [
         p.name
@@ -117,7 +117,7 @@ def test_0699_na_corrente_e_so_cria():
         and "down_revision" in p.read_text(encoding="utf-8")
         and p != _MIGRATION
     ]
-    assert apontam == []
+    assert apontam == ["0700_financeiro_parceiros.py"]
 
 
 async def _catalogo(db: AsyncSession, schema: str, tabela: str) -> dict:

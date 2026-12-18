@@ -3,6 +3,8 @@
 O dono: "o fornecedor vai estar cadastrado no armazém". Armazém = tag de envio. O botão Financeiro
 da Conferência (M-870) lê daqui o fornecedor de cada armazém, para gerar a conta a pagar dele.
 Só os fornecedores de Cadastros › Financeiro › Fornecedor (`financeiro_agentes`, papel fornecedor).
+M-1099 (18/12/2026): qualquer Parceiro de Cadastros › Financeiro › Parceiro (sem papel); a lista de
+escolha traz só os ativos.
 
 A tabela vem da migration 0646, no molde da Cidade (M-361, services/tag_cidade): as rotas conferem
 `tabela_existe` antes de chamar as outras funções e, sem ela, trabalham como antes, sem fornecedor.
@@ -26,7 +28,8 @@ from app.models.produto_cadastro import (
 )
 
 PAPEL = "fornecedor"
-FORNECEDOR_INVALIDO = "Escolha um fornecedor de Cadastros › Financeiro › Fornecedor."
+# M-1099 (18/12/2026): Fornecedor e Cliente viraram o Parceiro — qualquer parceiro vale (sem papel).
+FORNECEDOR_INVALIDO = "Escolha um parceiro de Cadastros › Financeiro › Parceiro."
 
 
 async def tabela_existe(session: AsyncSession) -> bool:
@@ -60,12 +63,13 @@ async def nome_de(session: AsyncSession, fornecedor_id: UUID | None) -> str | No
 
 
 async def existe(session: AsyncSession, fornecedor_id: UUID) -> bool:
-    """É um fornecedor do cadastro Financeiro? A linha fica travada (FOR KEY SHARE) até o fim da
-    gravação, como na Contas: a exclusão do cadastro ao mesmo tempo espera."""
+    """É um parceiro do cadastro Financeiro (M-1099: qualquer um, mesmo inativo)? A linha fica
+    travada (FOR KEY SHARE) até o fim da gravação, como na Contas: a exclusão do cadastro ao mesmo
+    tempo espera."""
     agente = await session.get(
         FinanceiroAgente, fornecedor_id, with_for_update={"read": True, "key_share": True}
     )
-    return agente is not None and agente.papel == PAPEL
+    return agente is not None
 
 
 async def gravar(session: AsyncSession, cadastro_id: UUID, fornecedor_id: UUID | None) -> None:
@@ -88,10 +92,11 @@ async def gravar(session: AsyncSession, cadastro_id: UUID, fornecedor_id: UUID |
 
 
 async def opcoes(session: AsyncSession) -> list[tuple[UUID, str]]:
-    """Os fornecedores do cadastro Financeiro, de A a Z (a lista do campo da tela)."""
+    """Os parceiros ATIVOS do cadastro Financeiro, de A a Z (a lista do campo da tela; o da tag que
+    ficou inativo continua na tag, a tela o mostra pelo nome)."""
     q = (
         select(FinanceiroAgente.id, FinanceiroAgente.nome)
-        .where(FinanceiroAgente.papel == PAPEL)
+        .where(FinanceiroAgente.ativo.is_(True))
         .order_by(func.lower(FinanceiroAgente.nome), FinanceiroAgente.id)
     )
     return [(i, n) for i, n in (await session.execute(q)).tuples().all()]

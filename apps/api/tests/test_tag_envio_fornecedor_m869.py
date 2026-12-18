@@ -122,10 +122,16 @@ async def test_lista_e_opcoes(client, make_user, auth_as, base, db):
     corpo = await _lista(client)
     assert corpo["tag_com_fornecedor"] is True
     assert all(c["fornecedor_id"] is None for c in corpo["cadastros"])
-    # A lista do campo: só fornecedores (o cliente fica de fora), de A a Z sem olhar maiúscula.
+    # A lista do campo: os parceiros ATIVOS (M-1099, 18/12/2026: o Cliente também; o inativo
+    # não), de A a Z sem olhar maiúscula.
+    zeta = await db.get(FinanceiroAgente, cd_id(base, "zeta"))
+    zeta.ativo = False
+    await db.commit()
     r = await client.get(f"{CADS}/fornecedores")
     assert r.status_code == 200, r.text
-    assert [f["nome"] for f in r.json()] == ["Armazém Sul", "mega", "zeta"]
+    assert [f["nome"] for f in r.json()] == ["Armazém Sul", "mega", "Shopee"]
+    zeta.ativo = True
+    await db.commit()
     assert set(r.json()[0]) == {"id", "nome"}
     cd = await _linha(client, ".cd")
     r = await client.patch(f"{CADS}/{cd['id']}", json={"fornecedor_id": base["mega"]})
@@ -163,14 +169,18 @@ async def test_criar_trocar_tirar_e_recusas(client, make_user, auth_as, base, db
     r = await client.patch(f"{CADS}/{ra}", json={"fornecedor_id": None})
     assert r.status_code == 200 and r.json()["fornecedor_id"] is None
     assert await _no_banco(db) == {}
-    # cliente e id que não existe: 422, nada grava (nem a tag nova)
-    for ruim in (base["Shopee"], str(uuid4())):
+    # id que não existe: 422, nada grava (nem a tag nova). M-1099: o Cliente virou Parceiro (vale).
+    for ruim in (str(uuid4()),):
         r = await client.patch(f"{CADS}/{ra}", json={"fornecedor_id": ruim})
         assert r.status_code == 422 and r.json()["detail"]["code"] == "fornecedor_invalido"
         r = await client.post(CADS, json={"tipo_id": tag, "nome": ".zz", "fornecedor_id": ruim})
         assert r.status_code == 422, r.text
     assert await _no_banco(db) == {}
     assert ".zz" not in {c["nome"] for c in (await _lista(client))["cadastros"]}
+    r = await client.patch(f"{CADS}/{ra}", json={"fornecedor_id": base["Shopee"]})
+    assert (r.status_code, r.json()["fornecedor_nome"]) == (200, "Shopee"), r.text
+    r = await client.patch(f"{CADS}/{ra}", json={"fornecedor_id": None})
+    assert await _no_banco(db) == {}
     # nos outros tipos o fornecedor é ignorado
     r = await client.post(
         CADS,

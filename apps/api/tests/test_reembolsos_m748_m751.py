@@ -652,7 +652,8 @@ async def test_fornecedor_novo_e_conta_apagada_em_contas(client, db, harry, base
     # M-985: o nome do fornecedor novo é gravado em minúsculas, e o aviso já diz assim.
     assert r.json()["aviso"].startswith("R$ 130,00 em Contas › Pagar para técnico novo, ")
     novo = (await db.execute(select(FinanceiroAgente))).scalar_one()
-    assert (novo.papel, novo.nome, novo.banco) == ("fornecedor", "técnico novo", "Banco X")
+    # M-1099 (18/12/2026): o parceiro novo nasce sem papel (o papel virou só informação).
+    assert (novo.papel, novo.nome, novo.banco) == (None, "técnico novo", "Banco X")
     # O mesmo nome com outro CNPJ não entra; a mesma pessoa, com os mesmos dados, é reaproveitada.
     outro = (await client.post(ROTA, json=_corpo(base))).json()["id"]
     outra_pessoa = {**corpo, "pagamento": {**corpo["pagamento"], "documento": "11444777000161"}}
@@ -1054,9 +1055,9 @@ async def test_m838_o_lancamento_da_manutencao_nao_cria_mais_linha(client, db, h
 
 
 async def _contagens(db) -> tuple[int, int, int]:
-    """(reembolsos, contas, fornecedores) GRAVADOS: o `db` do teste é outra sessão, só vê o que o
-    pedido confirmou (commit)."""
-    fornecedores = select(func.count()).where(FinanceiroAgente.papel == "fornecedor")
+    """(reembolsos, contas, parceiros) GRAVADOS: o `db` do teste é outra sessão, só vê o que o
+    pedido confirmou (commit). M-1099 (18/12/2026): o parceiro novo nasce sem papel, conta todos."""
+    fornecedores = select(func.count()).select_from(FinanceiroAgente)
     return (
         await db.scalar(select(func.count()).select_from(Reembolso)),
         await db.scalar(select(func.count()).select_from(FinanceiroConta)),
@@ -1065,14 +1066,14 @@ async def _contagens(db) -> tuple[int, int, int]:
 
 
 async def _cadastro(db) -> tuple:
-    """(nome, documento, forma, chave PIX) do único fornecedor, lidos do banco."""
+    """(nome, documento, forma, chave PIX) do único parceiro, lidos do banco (M-1099: sem papel)."""
     colunas = (
         FinanceiroAgente.nome,
         FinanceiroAgente.documento,
         FinanceiroAgente.forma_pagamento,
         FinanceiroAgente.chave_pix,
     )
-    q = select(*colunas).where(FinanceiroAgente.papel == "fornecedor")
+    q = select(*colunas)
     return tuple((await db.execute(q)).one())
 
 
@@ -1101,7 +1102,7 @@ async def test_a_equipe_inclui_o_reembolso_ja_com_a_conta_a_pagar(
     assert (str(conta.reembolso_id), conta.created_by) == (j["id"], pessoa.id)
     agente = await db.get(FinanceiroAgente, conta.agente_id)
     assert (agente.papel, agente.nome, agente.tipo_pessoa) == (
-        "fornecedor",
+        None,  # M-1099: o parceiro novo nasce sem papel
         "cliente exemplo",
         "PF",
     )

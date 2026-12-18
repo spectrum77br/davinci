@@ -14,6 +14,7 @@ import importlib.util
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -865,19 +866,24 @@ async def test_situacao_mudou_com_a_janela_aberta_recusa(client, db, admin, forn
 
 
 async def test_o_total_que_mudou_e_o_fornecedor_errado_nao_gravam(client, db, admin, fornecedor):
-    cliente = FinanceiroAgente(papel="cliente", nome=f"Cliente {uuid4().hex[:6]}")
+    # M-1099 (18/12/2026): o Cliente virou Parceiro, e o parceiro INATIVO vale na junção (basta
+    # existir); o errado é o que não existe.
+    cliente = FinanceiroAgente(papel="cliente", nome=f"Cliente {uuid4().hex[:6]}", ativo=False)
     await _gravar(db, cliente, _pedido("301801"), _peca("301801"))
     await financeiro_regras.gravar(db, "devolucao", {"valor_pedido": 15}, admin)
     await db.commit()
 
     mudou = await _lancar(client, _corpo(fornecedor, "301801", total=12))
-    errado = await _lancar(client, _corpo(cliente, "301801", total=15))
+    errado = await _lancar(client, _corpo(SimpleNamespace(id=uuid4()), "301801", total=15))
 
     assert (mudou.status_code, mudou.json()["detail"]["code"]) == (409, "total_mudou")
     assert (errado.status_code, errado.json()["detail"]["code"]) == (422, "agente_invalido")
-    assert errado.json()["detail"]["message"]  # a frase que a janela mostra
+    # a frase que a janela mostra
+    assert errado.json()["detail"]["message"] == (
+        "Escolha um parceiro de Cadastros › Financeiro › Parceiro."
+    )
     assert await _nada_gravado(db)
-    assert (await _lancar(client, _corpo(fornecedor, "301801", total=15))).status_code == 201
+    assert (await _lancar(client, _corpo(cliente, "301801", total=15))).status_code == 201
 
 
 async def test_excluir_a_conta_solta_os_pedidos(client, db, admin, fornecedor):

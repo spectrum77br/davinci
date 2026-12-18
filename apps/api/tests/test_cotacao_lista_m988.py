@@ -349,8 +349,16 @@ async def test_lista_inclui_muda_e_exclui(db, client, make_user, auth_as):
         "eduardo",
         None,
     )
-    r = await client.post(URL, json={"categoria": "eletro", "fornecedor_id": str(cliente.id)})
-    assert (r.status_code, r.json()["detail"]["code"]) == (422, "fornecedor_invalido")
+    # M-1099 (18/12/2026): o Cliente virou Parceiro (vale); o que não existe é recusado.
+    r = await client.post(
+        URL, json={"categoria": "eletro", "fornecedor_id": "00000000-0000-4000-8000-000000000999"}
+    )
+    assert r.json()["detail"] == {
+        "code": "fornecedor_invalido",
+        "message": "Escolha um parceiro do cadastro.",
+    }
+    assert r.status_code == 422
+    assert (await db.get(FinanceiroAgente, cliente.id)).papel == "cliente"
 
     # Mudar na linha.
     r = await client.patch(

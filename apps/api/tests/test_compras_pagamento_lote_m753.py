@@ -471,7 +471,7 @@ async def test_contas_pagar_continua_pedindo_o_fornecedor(client, auth_as, cena,
         r = await _fechar(client, lote, pagamento)
         assert (r.status_code, r.json()["detail"]) == (
             400,
-            {"code": "fornecedor", "message": "Escolha o fornecedor do lote."},
+            {"code": "fornecedor", "message": "Escolha o parceiro do lote."},
         ), pagamento
     await _nada_gravado(db, ag299)
     await _nada_gravado(db, sem_frete)
@@ -526,8 +526,8 @@ async def test_recusas_do_pagamento_nada_gravado(client, auth_as, cena, db):
     prazo = {"parcelas": 2, "vencimento": "2027-01-10"}
     auth_as(cena.compras)
     casos = (
-        (lote, ..., "fornecedor", "Escolha o fornecedor do lote."),
-        (lote, None, "fornecedor", "Escolha o fornecedor do lote."),
+        (lote, ..., "fornecedor", "Escolha o parceiro do lote."),
+        (lote, None, "fornecedor", "Escolha o parceiro do lote."),
         # M-875: em 'frete' o Fornecedor é opcional; preenchido errado continua recusado. Sem
         # Fornecedor e sem destino, a 1ª pergunta é o destino.
         (lote, {}, "destino",
@@ -535,9 +535,10 @@ async def test_recusas_do_pagamento_nada_gravado(client, auth_as, cena, db):
         (sem_frete, {"destino": "frete"}, "destino",
          "O lote não tem Frete %: o pagamento vai para Contas › Pagar."),
         (lote, {"fornecedor_id": "x", "destino": "frete"}, "fornecedor",
-         "Escolha o fornecedor do lote."),
-        (lote, {"fornecedor_id": str(cena.cliente.id), "destino": "frete"}, "fornecedor",
-         "Escolha um fornecedor de Cadastros › Financeiro › Fornecedor."),
+         "Escolha o parceiro do lote."),
+        # M-1099 (18/12/2026): o Cliente virou Parceiro e é aceito; o que não existe, não.
+        (lote, {"fornecedor_id": "00000000-0000-4000-8000-000000000999", "destino": "frete"},
+         "fornecedor", "Escolha um parceiro de Cadastros › Financeiro › Parceiro."),
         (lote, {"fornecedor_id": king}, "destino",
          "O lote tem Frete %: escolha Planilha de frete ou Contas › Pagar."),
         (lote, {"fornecedor_id": king, "destino": "outro"}, "destino",
@@ -595,14 +596,17 @@ async def test_recusas_do_pagamento_nada_gravado(client, auth_as, cena, db):
 async def test_fornecedor_no_painel_patch_lista_e_permissoes(client, auth_as, cena, db):
     lote = await cena.ag299()
     url = f"{API}/lotes/{lote.id}"
-    # A lista do campo: os Fornecedores (não os Clientes), A–Z, só id e nome — também para quem
-    # não é administrador (a rota do cadastro Financeiro é só do administrador).
+    # A lista do campo: os Parceiros ATIVOS (M-1099, 18/12/2026: o Cliente também; o inativo
+    # não), A–Z, só id e nome — também para quem não é administrador (a rota do cadastro
+    # Financeiro é só do administrador).
+    cena.alfa.ativo = False
+    await db.commit()
     auth_as(cena.so_ve)
     r = await client.get(f"{API}/fornecedores")
     assert r.status_code == 200
     assert r.json() == [
-        {"id": str(cena.alfa.id), "nome": "Alfa Malas"},
         {"id": str(cena.king.id), "nome": "King Trading"},
+        {"id": str(cena.cliente.id), "nome": "Shopee"},
         {"id": str(cena.zeta.id), "nome": "zeta importados"},
     ]
     assert (await client.get("/api/financeiro/agentes/fornecedor")).status_code == 403
@@ -621,10 +625,16 @@ async def test_fornecedor_no_painel_patch_lista_e_permissoes(client, auth_as, ce
     )
     # A transportadora é outro campo e não muda.
     assert r.json()["transportadora"] == "king"
-    # Cliente não é fornecedor: recusa e nada muda.
-    r = await client.patch(url, json={"fornecedor_id": str(cena.cliente.id)})
+    # M-1099: o que não existe é recusado e nada muda; o Cliente virou Parceiro e o inativo
+    # escolhido antes continua valendo (basta existir).
+    r = await client.patch(url, json={"fornecedor_id": "00000000-0000-4000-8000-000000000999"})
     assert (r.status_code, r.json()["detail"]["code"]) == (400, "fornecedor")
     assert (await _lote(db, lote)).fornecedor_id == cena.king.id
+    for outro in (cena.cliente, cena.alfa):
+        r = await client.patch(url, json={"fornecedor_id": str(outro.id)})
+        assert (r.status_code, r.json()["fornecedor"]) == (200, outro.nome), r.text
+    r = await client.patch(url, json={"fornecedor_id": str(cena.king.id)})
+    assert r.status_code == 200
     # Outros campos não mexem no Fornecedor.
     r = await client.patch(url, json={"obs": "x"})
     assert r.json()["fornecedor"] == "King Trading"
@@ -682,7 +692,7 @@ async def test_fornecedor_nao_muda_depois_das_contas_lancadas(client, auth_as, c
             {
                 "code": "fornecedor_lancado",
                 "message": "As contas deste lote já foram lançadas na Contas › Pagar: o "
-                "Fornecedor não muda mais.",
+                "Parceiro não muda mais.",
             },
         )
     assert (await _lote(db, lote)).fornecedor_id == cena.king.id

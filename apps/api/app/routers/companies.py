@@ -342,6 +342,8 @@ _PRESA_POR = {
     "fk_bancos_company_id_companies": "Tem banco cadastrado.",
     "fk_nfse_emissao_company_id_companies": "Tem nota de serviço emitida.",
     "fk_compra_pedido_company_id_companies": "Tem compra lançada.",
+    # M-1099 (18/12/2026): a Empresa do grupo do Parceiro (Cadastros › Financeiro › Parceiro).
+    "fk_financeiro_agentes_company_id_companies": "É Empresa do grupo de um parceiro.",
 }
 MOTIVO_PRESA = "Está ligada a outro cadastro."
 

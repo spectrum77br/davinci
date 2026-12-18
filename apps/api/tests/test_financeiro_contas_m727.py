@@ -88,10 +88,20 @@ async def test_incluir_listar_editar_excluir(client, db, make_user, auth_as):
     )
     assert r.json()["detail"]["code"] == "valor_obrigatorio", "a prévia diz o mesmo"
 
-    # Fornecedor na Receber (ou Cliente na Pagar) não passa; centro que não existe também não.
-    r = await client.post(RECEBER, json={"agente_id": b["forn"], "vencimento": "2027-01-01"})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "agente_invalido"
-    assert "Cadastros › Financeiro › Cliente" in r.json()["detail"]["mensagem"]
+    # M-1099 (18/12/2026): qualquer Parceiro vale nas duas abas, mas o incluído à mão tem de estar
+    # ATIVO; o que não existe também não passa. Centro que não existe também não.
+    inativo = FinanceiroAgente(nome="parceiro inativo m727", ativo=False)
+    db.add(inativo)
+    await db.commit()
+    for agente in (str(inativo.id), str(uuid4())):
+        for rota in (RECEBER, f"{RECEBER}/previa", PAGAR):
+            r = await client.post(
+                rota, json={"agente_id": agente, "vencimento": "2027-01-01", "valor": "10"}
+            )
+            assert r.status_code == 422 and r.json()["detail"] == {
+                "code": "agente_invalido",
+                "mensagem": "Escolha um parceiro de Cadastros › Financeiro › Parceiro.",
+            }, (rota, r.text)
     r = await client.post(
         PAGAR,
         json={"agente_id": b["forn"], "vencimento": "2027-01-01", "centro_custo_id": str(uuid4())},
@@ -130,8 +140,21 @@ async def test_incluir_listar_editar_excluir(client, db, make_user, auth_as):
     assert r.json()["observacao"] == "nova" and r.json()["emissao"] == "2026-12-01"
     assert r.json()["valor"] == "59.90"
     assert (await client.patch(f"{RECEBER}/{c['id']}", json={"observacao": "x"})).status_code == 404
-    r = await client.patch(f"{PAGAR}/{c['id']}", json={"agente_id": b["cli"]})
+    # M-1099: trocar para o inativo não passa; o "Cliente" (outro parceiro) passa; e o que já está
+    # na conta continua mesmo depois de ficar inativo (mandar o mesmo não confere de novo).
+    r = await client.patch(f"{PAGAR}/{c['id']}", json={"agente_id": str(inativo.id)})
     assert r.json()["detail"]["code"] == "agente_invalido"
+    r = await client.patch(f"{PAGAR}/{c['id']}", json={"agente_id": b["cli"]})
+    assert r.status_code == 200 and r.json()["agente_id"] == b["cli"], r.text
+    cli = await db.get(FinanceiroAgente, UUID(b["cli"]))
+    cli.ativo = False
+    await db.commit()
+    r = await client.patch(f"{PAGAR}/{c['id']}", json={"agente_id": b["cli"], "observacao": "y"})
+    assert r.status_code == 200, r.text
+    cli.ativo = True
+    await db.commit()
+    r = await client.patch(f"{PAGAR}/{c['id']}", json={"agente_id": b["forn"]})
+    assert r.status_code == 200, r.text
     r = await client.patch(f"{RECEBER}/{receber_id}", json={"valor": "0"})
     assert r.json()["detail"]["code"] == "valor_positivo"
     r = await client.patch(f"{RECEBER}/{receber_id}", json={"valor": None})

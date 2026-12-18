@@ -9,17 +9,20 @@
 - Excluir só quando nada usa a categoria. Hoje a conta a pagar/receber ainda não tem categoria (a
   ligação é a fase 3): o que segura é o grupo com categorias dentro. O recusado vem com o motivo,
   e a tela oferece desativar.
+- M-1100 (Financeiro passo 3, 18/12/2026): a Categoria sugerida de um Parceiro modelo também
+  segura (a FK é RESTRICT): conta como "em uso" (só desativar).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.financeiro_contas import FinanceiroCategoria
+from app.models.financeiro_contas import FinanceiroAgenteModelo, FinanceiroCategoria
 from app.schemas.financeiro_categorias import CategoriaOut
 from app.services.pedido_transicoes import chave_az
 
@@ -104,20 +107,62 @@ async def ja_existe(
     return (await session.execute(q.limit(1))).scalar_one_or_none() is not None
 
 
-async def uso(session: AsyncSession, categoria_id: UUID) -> int:
-    """O que segura a categoria (0 = pode sair). Hoje: as categorias dentro dela (o grupo). A fase 3
-    (a categoria na conta a pagar/receber) soma aqui as contas que a usam."""
-    return await filhas_de(session, categoria_id)
+@dataclass(frozen=True)
+class Uso:
+    """O que segura a categoria: as categorias dentro dela (o grupo) e os Parceiros modelo que a têm
+    como Categoria sugerida (M-1100). Falso = pode sair."""
+
+    filhas: int = 0
+    modelos: int = 0
+
+    def __bool__(self) -> bool:
+        return bool(self.filhas or self.modelos)
 
 
-def frase_em_uso(n: int) -> str:
+def _modelos(n: int) -> str:
+    return f"{n} parceiro{'' if n == 1 else 's'} modelo"
+
+
+async def modelos_de(session: AsyncSession, categoria_id: UUID) -> int:
+    return int(
+        await session.scalar(
+            select(func.count())
+            .select_from(FinanceiroAgenteModelo)
+            .where(FinanceiroAgenteModelo.categoria_id == categoria_id)
+        )
+        or 0
+    )
+
+
+async def uso(session: AsyncSession, categoria_id: UUID) -> Uso:
+    """O que segura a categoria (falso = pode sair): as categorias dentro dela (o grupo) e, desde a
+    M-1100, os Parceiros modelo com ela de Categoria sugerida. A fase 3 (a categoria na conta a
+    pagar/receber) soma aqui as contas que a usam."""
+    return Uso(await filhas_de(session, categoria_id), await modelos_de(session, categoria_id))
+
+
+def frase_em_uso(u: Uso) -> str:
     """A recusa do Excluir (a tela mostra e oferece desativar)."""
-    return f"É grupo de {_categorias(n)}; tire-as do grupo antes ou desative."
+    if not u.modelos:
+        return f"É grupo de {_categorias(max(u.filhas, 1))}; tire-as do grupo antes ou desative."
+    sugerida = f"Categoria sugerida de {_modelos(u.modelos)}"
+    if not u.filhas:
+        return f"É a {sugerida}; troque a categoria do modelo antes ou desative."
+    return (
+        f"É grupo de {_categorias(u.filhas)} e {sugerida}; tire-as do grupo e troque a categoria"
+        " do modelo antes, ou desative."
+    )
 
 
-def texto_de_uso(n: int) -> str:
-    """O detalhe da janela da lixeira ("só conferir"): "grupo de 4 categorias" ou "sem uso"."""
-    return f"grupo de {_categorias(n)}" if n else "sem uso"
+def texto_de_uso(u: Uso) -> str:
+    """O detalhe da janela da lixeira ("só conferir"): "grupo de 4 categorias", "categoria sugerida
+    de 1 parceiro modelo" (os dois juntos com " · ") ou "sem uso"."""
+    partes = []
+    if u.filhas:
+        partes.append(f"grupo de {_categorias(u.filhas)}")
+    if u.modelos:
+        partes.append(f"categoria sugerida de {_modelos(u.modelos)}")
+    return " · ".join(partes) or "sem uso"
 
 
 async def listar(session: AsyncSession) -> list[CategoriaOut]:

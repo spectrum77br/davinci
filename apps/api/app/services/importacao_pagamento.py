@@ -55,13 +55,14 @@ CENTAVO = Decimal("0.01")
 ZERO = Decimal("0")
 
 MSG_SEM_REALIZADO = "Preencha o Valor realizado do lote antes de fechar."
-MSG_FORNECEDOR = "Escolha o fornecedor do lote."
+# M-1099: Fornecedor e Cliente viraram o Parceiro (as recusas dizem "parceiro").
+MSG_FORNECEDOR = "Escolha o parceiro do lote."
 MSG_DESTINO = "O lote tem Frete %: escolha Planilha de frete ou Contas › Pagar."
 MSG_SO_CONTAS = "O lote não tem Frete %: o pagamento vai para Contas › Pagar."
 MSG_PARCELAS = f"Parcelas: de 1 a {PARCELAS_MAX}."
 MSG_VENCIMENTO = "Informe o vencimento."
 MSG_FORNECEDOR_LANCADO = (
-    "As contas deste lote já foram lançadas na Contas › Pagar: o Fornecedor não muda mais."
+    "As contas deste lote já foram lançadas na Contas › Pagar: o Parceiro não muda mais."
 )
 ROTULO_DEPARTAMENTO = {"celular": "Celular", "eletro": "Eletro", "mala": "Mala"}
 
@@ -185,8 +186,9 @@ def lancamentos(realizado: Decimal, prazo: Prazo) -> list[contas.Lancamento]:
 
 
 async def conferir_fornecedor(session: AsyncSession, fornecedor_id: UUID) -> None:
-    """O Fornecedor existe no cadastro Financeiro (papel fornecedor), travado até gravar (a regra
-    da Contas, conferir_agente). Senão, a recusa do Fechar (400, nada gravado)."""
+    """O Parceiro existe no cadastro Financeiro (M-1099: qualquer um, mesmo inativo — basta
+    existir), travado até gravar (a regra da Contas, conferir_agente). Senão, a recusa do Fechar
+    (400, nada gravado)."""
     try:
         await contas.conferir_agente(session, "pagar", fornecedor_id)
     except HTTPException as exc:
@@ -215,11 +217,12 @@ async def nomes_dos_fornecedores(session: AsyncSession, ids: set[UUID]) -> dict[
 
 
 async def fornecedores(session: AsyncSession) -> list[dict[str, str]]:
-    """Cadastros › Financeiro › Fornecedor, A–Z: só o id e o nome (a lista do lote). Os documentos e
-    os dados de pagamento ficam no Financeiro."""
+    """Cadastros › Financeiro › Parceiro, A–Z: só o id e o nome (a lista do lote). Os documentos e
+    os dados de pagamento ficam no Financeiro. M-1099: sem papel e só os ATIVOS (o do lote que ficou
+    inativo continua no lote: a tela o mostra pelo nome)."""
     linhas = await session.execute(
         select(FinanceiroAgente.id, FinanceiroAgente.nome)
-        .where(FinanceiroAgente.papel == "fornecedor")
+        .where(FinanceiroAgente.ativo.is_(True))
         .order_by(func.lower(FinanceiroAgente.nome), FinanceiroAgente.id)
     )
     return [{"id": str(i), "nome": n} for i, n in linhas.all()]

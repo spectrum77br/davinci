@@ -165,9 +165,13 @@ async def test_cadastro_e_centros_so_a_lista(client, db, make_user, auth_as):
     await _como(make_user, auth_as, financeiro_pagar=TUDO)
     r = await client.get("/api/financeiro/agentes/fornecedor")
     assert r.status_code == 200, r.text
-    assert [(x["nome"], x["chave_pix"]) for x in r.json()] == [("Fornecedor M973", "pix@teste")]
-    # O Cliente é da Receber.
-    assert (await client.get("/api/financeiro/agentes/cliente")).status_code == 403
+    # M-1099 (18/12/2026): Fornecedor e Cliente viraram o Parceiro: a lista (as rotas antigas e a
+    # nova) traz todos, para quem vê a Pagar OU a Receber; o PIX, só para quem vê a Pagar.
+    todos = [("Cliente M973", None), ("Fornecedor M973", "pix@teste")]
+    assert [(x["nome"], x["chave_pix"]) for x in r.json()] == todos
+    for rota in ("/api/financeiro/agentes/cliente", "/api/financeiro/parceiros"):
+        r = await client.get(rota)
+        assert r.status_code == 200 and [(x["nome"], x["chave_pix"]) for x in r.json()] == todos
     centros = await client.get("/api/centros-custo")
     assert centros.status_code == 200 and any(c["id"] == b["centro"] for c in centros.json())
     # Mexer no cadastro e nos centros continua só do administrador.
@@ -183,12 +187,21 @@ async def test_cadastro_e_centros_so_a_lista(client, db, make_user, auth_as):
         assert r.status_code == 403, (metodo, url, r.status_code)
 
     await _como(make_user, auth_as, financeiro_receber=VER)
-    assert (await client.get("/api/financeiro/agentes/cliente")).status_code == 200
-    assert (await client.get("/api/financeiro/agentes/fornecedor")).status_code == 403
+    for rota in (
+        "/api/financeiro/agentes/cliente",
+        "/api/financeiro/agentes/fornecedor",
+        "/api/financeiro/parceiros",
+    ):
+        r = await client.get(rota)
+        assert r.status_code == 200, rota
+        # Sem a Pagar: o PIX e a conta do banco vêm vazios (a Forma e o "com dados" ficam).
+        forn = next(x for x in r.json() if x["nome"] == "Fornecedor M973")
+        assert (forn["chave_pix"], forn["forma_pagamento"]) == (None, "pix"), rota
     assert (await client.get("/api/centros-custo")).status_code == 200
 
     await _como(make_user, auth_as)
-    assert (await client.get("/api/financeiro/agentes/fornecedor")).status_code == 403
+    for rota in ("/api/financeiro/agentes/fornecedor", "/api/financeiro/parceiros"):
+        assert (await client.get(rota)).status_code == 403
     assert (await client.get("/api/centros-custo")).status_code == 403
 
 
