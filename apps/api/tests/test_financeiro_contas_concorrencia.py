@@ -4,12 +4,13 @@ M-727 (10/12/2026): Financeiro › Contas (Pagar e Receber numa tabela só, fina
 lugar de /api/faturas e /api/financeiro/contas-a-receber."""
 
 import asyncio
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, select, text
 
-from app.models import UserRole
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models import Company, UserRole
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 
 
 async def esperar_fila(db, quantidade):
@@ -37,12 +38,24 @@ async def esperar_fila(db, quantidade):
 async def test_editar_excluir_e_repetir_exclusao(db, client, auth_as, make_user, tipo, papel):
     await db.execute(delete(FinanceiroConta))
     await db.execute(delete(FinanceiroAgente))
+    await db.execute(
+        delete(FinanceiroCategoria).where(FinanceiroCategoria.nome == "Teste concorrência")
+    )
     agente = FinanceiroAgente(papel=papel, nome="Agente teste")
-    db.add(agente)
+    # M-1102: a conta incluída à mão pede Empresa e Categoria.
+    empresa = Company(razao_social="EMPRESA TESTE LTDA", apelido=f"conc-{uuid4().hex[:6]}")
+    categoria = FinanceiroCategoria(nome="Teste concorrência", tipo="fora_resultado")
+    db.add_all([agente, empresa, categoria])
     await db.commit()
     rota = f"/api/financeiro/contas/{tipo}"
     modelo = FinanceiroConta
-    dados = {"agente_id": str(agente.id), "vencimento": "2030-01-01", "valor": "2.09"}
+    dados = {
+        "agente_id": str(agente.id),
+        "company_id": str(empresa.id),
+        "categoria_id": str(categoria.id),
+        "vencimento": "2030-01-01",
+        "valor": "2.09",
+    }
     edicao = {"observacao": "Observação atualizada"}
     lote = "excluir-varios"
     admin = await make_user(role=UserRole.ADMIN)

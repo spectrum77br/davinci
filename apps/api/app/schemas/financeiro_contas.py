@@ -21,7 +21,11 @@ Frequencia = Literal["semanal", "quinzenal", "mensal", "semestral", "anual"]
 # fica em services/financeiro_contas.conferir_valor.
 Valor = Annotated[Decimal, Field(max_digits=14, decimal_places=2)]
 Observacao = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+# M-1101: o Nº do documento (texto livre, até 60; o mesmo limite do CHECK da migration 0702).
+NumeroDocumento = Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)]
 PARCELAS_MAX = 120
+# M-1101 (6): a Situação da conta, calculada no servidor com o dia de Brasília.
+Situacao = Literal["em_aberto", "vencendo_hoje", "vencida", "paga"]
 
 
 class Parcelamento(BaseModel):
@@ -51,17 +55,32 @@ class Repeticao(BaseModel):
 
 
 class _Campos(BaseModel):
+    """M-1101 (Financeiro passo 3, 18/12/2026): + Empresa, Categoria, Nº do documento, Mês de
+    referência e Conta financeira prevista, todos OPCIONAIS aqui (a conta antiga segue editável sem
+    eles). A M-1102 exige Empresa e Categoria só no Incluir (routers/financeiro_contas.incluir)."""
+
     model_config = ConfigDict(extra="forbid")
 
     centro_custo_id: UUID | None = None
     emissao: date | None = None
     observacao: Observacao | None = None
     valor: Valor | None = None
+    company_id: UUID | None = None
+    categoria_id: UUID | None = None
+    numero_documento: NumeroDocumento | None = None
+    # O Mês de referência: qualquer dia do mês vale e é gravado como o dia 1.
+    competencia: date | None = None
+    banco_id: UUID | None = None
 
-    @field_validator("observacao")
+    @field_validator("observacao", "numero_documento")
     @classmethod
     def vazio_e_nada(cls, v: str | None) -> str | None:
         return v or None
+
+    @field_validator("competencia")
+    @classmethod
+    def dia_1(cls, v: date | None) -> date | None:
+        return v.replace(day=1) if v else None
 
 
 class ContaIn(_Campos):
@@ -142,6 +161,21 @@ class ContaOut(BaseModel):
     frequencia: str | None = None
     grupo_id: UUID | None = None
     origem: str | None = None
+    # M-1101: os campos novos com os nomes (empresa = apelido; categoria = "Grupo › Nome"; a conta
+    # financeira pelo nome), a Situação e o rótulo da origem ("Compras · EL06", "Reembolso"…; vazio
+    # na conta à mão e nas copiadas das telas antigas). `origem_id` da conta de lote antiga
+    # ('importacao_lote:<id>') = o id do lote.
+    company_id: UUID | None = None
+    empresa: str | None = None
+    categoria_id: UUID | None = None
+    categoria: str | None = None
+    numero_documento: str | None = None
+    competencia: date | None = None
+    banco_id: UUID | None = None
+    conta_financeira: str | None = None
+    origem_id: UUID | None = None
+    origem_rotulo: str | None = None
+    situacao: Situacao
     # 15/12/2026, só na Pagar: como pagar, o motivo escrito no reembolso e a baixa.
     pagamento: PagamentoOut | None = None
     motivo: str | None = None
@@ -149,3 +183,45 @@ class ContaOut(BaseModel):
     pago_por: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+# ──────── M-1101 (9): GET /api/financeiro/contas/opcoes — as listas da janela da conta ────────
+
+
+class OpcaoEmpresa(BaseModel):
+    id: UUID
+    nome: str  # o apelido
+
+
+class OpcaoCategoria(BaseModel):
+    """Só as ATIVAS. `nome` = "Grupo › Nome" (sem grupo, só o nome)."""
+
+    id: UUID
+    nome: str
+    grupo_id: UUID | None = None
+    tipo: Literal["despesa", "receita", "fora_resultado"]
+
+
+class OpcaoContaFinanceira(BaseModel):
+    """Só as ativas do tipo banco (as que a conta aceita), com a empresa."""
+
+    id: UUID
+    nome: str
+    company_id: UUID | None = None
+    empresa: str | None = None
+
+
+class OpcaoParceiro(BaseModel):
+    """Só os ATIVOS, sem PIX nem conta de banco; `modelo_categoria_id` = a Categoria sugerida do
+    Parceiro modelo dele (M-1100)."""
+
+    id: UUID
+    nome: str
+    modelo_categoria_id: UUID | None = None
+
+
+class OpcoesOut(BaseModel):
+    empresas: list[OpcaoEmpresa]
+    categorias: list[OpcaoCategoria]
+    contas_financeiras: list[OpcaoContaFinanceira]
+    parceiros: list[OpcaoParceiro]

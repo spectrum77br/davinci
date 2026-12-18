@@ -11,6 +11,10 @@ só mudam com a senha extra (`senha`, a mesma de Empresas e do Valuation) e a mu
 Histórico (o evento da ação diz "saldo inicial"/"data do saldo" com o antes e o depois). A carteira
 lida pela Conciliação (com conta de marketplace) não tem saldo inicial digitado. As listas de
 escolha das Contas e do Consórcio seguem só com o que tem banco (as carteiras novas não entram).
+
+M-1101 (Financeiro passo 3, 18/12/2026): a conta a pagar/receber aponta para a Conta financeira
+prevista (`financeiro_contas.banco_id`, RESTRICT): a usada não sai, não muda de empresa nem deixa de
+ser banco, e o motivo diz "N contas a pagar/receber".
 """
 
 from __future__ import annotations
@@ -31,7 +35,7 @@ from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from app.db import is_unique_violation
 from app.historico.contexto import anotar_itens
-from app.models import Banco, Company, FinanceiroConsorcio, StoreInfo
+from app.models import Banco, Company, FinanceiroConsorcio, FinanceiroConta, StoreInfo
 from app.models.banco import TIPOS_CONTA_FINANCEIRA
 from app.security import senha_extra
 from app.services.pedido_transicoes import chave_az
@@ -385,7 +389,14 @@ async def gravar(
         raise HTTPException(400, MSG_CONCILIACAO_SEM_SALDO)
 
     if not novo and empresa_id != banco.company_id:
-        contas = await _em_uso(session, StoreInfo.banco_id, banco.id, "conta")
+        # M-1101: também a conta a pagar/receber que a tem de Conta financeira prevista (a conta e
+        # a conta financeira são da mesma empresa).
+        contas = _juntar(
+            [
+                await _em_uso(session, StoreInfo.banco_id, banco.id, "conta"),
+                await _contas_a_pagar_receber(session, banco.id),
+            ]
+        )
         if contas:
             raise HTTPException(409, f"Banco em uso em {contas}; a empresa não pode mudar")
     if not novo and banco.tipo == "banco" and tipo != "banco":
@@ -444,13 +455,34 @@ async def gravar(
     return apelido
 
 
+def _juntar(partes: list[str]) -> str:
+    """ "a", "a e b", "a, b e c" (as vazias saem)."""
+    cheias = [p for p in partes if p]
+    if len(cheias) <= 1:
+        return "".join(cheias)
+    return f"{', '.join(cheias[:-1])} e {cheias[-1]}"
+
+
+async def _contas_a_pagar_receber(session: AsyncSession, banco_id: UUID) -> str:
+    """M-1101: "1 conta a pagar/receber", "3 contas a pagar/receber" (a Conta financeira prevista
+    da conta); "" quando nenhuma."""
+    contas = await _em_uso(session, FinanceiroConta.banco_id, banco_id, "conta")
+    return f"{contas} a pagar/receber" if contas else ""
+
+
 async def _onde_em_uso(session: AsyncSession, banco_id: UUID) -> str:
     """Onde o banco está em uso, como o 409 da exclusão conta: "2 contas e 1 cota do Consórcio"
-    (as contas arquivadas também; a parte com zero sai); "" quando ninguém usa."""
+    (as contas arquivadas também; a parte com zero sai); "" quando ninguém usa. M-1101: + "N
+    contas a pagar/receber" ("2 contas, 1 cota do Consórcio e 3 contas a pagar/receber")."""
     contas = await _em_uso(session, StoreInfo.banco_id, banco_id, "conta")
     cotas = await _em_uso(session, FinanceiroConsorcio.banco_id, banco_id, "cota")
-    partes = [contas, f"{cotas} do Consórcio" if cotas else ""]
-    return " e ".join(p for p in partes if p)
+    return _juntar(
+        [
+            contas,
+            f"{cotas} do Consórcio" if cotas else "",
+            await _contas_a_pagar_receber(session, banco_id),
+        ]
+    )
 
 
 async def excluir(session: AsyncSession, banco_id: UUID) -> None:

@@ -47,7 +47,7 @@ from app.historico import nomes
 from app.historico import sql as historico_sql
 from app.models import Base, ContaAReceber, Fatura, GerenteAgente, UserRole
 from app.models.company import Company
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.routers import companies as companies_router
 from app.services import erp_acesso, gerente_api, gerente_regras, gerente_rotas
 
@@ -70,6 +70,7 @@ def _carregar():
 async def _limpar(db: AsyncSession) -> None:
     for modelo in (FinanceiroConta, ContaAReceber, Fatura, FinanceiroAgente, Company):
         await db.execute(delete(modelo))
+    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.nome == "Teste M1099"))
     await db.commit()
 
 
@@ -735,8 +736,17 @@ async def test_inativo_some_das_listas_e_a_conta_a_mao_recusa(
     assert r.status_code == 200, r.text
     nomes_ = [x["nome"] for x in r.json()["fornecedores"]]
     assert "Beto" not in nomes_ and {"Alfa", "zeca"} <= set(nomes_)
-    # A conta incluída à mão: o inativo não; o ativo (de qualquer papel) sim.
-    corpo = {"vencimento": "2027-01-01", "valor": "1"}
+    # A conta incluída à mão: o inativo não; o ativo (de qualquer papel) sim. M-1102: com Empresa e
+    # Categoria.
+    categoria = FinanceiroCategoria(nome="Teste M1099", tipo="fora_resultado")
+    db.add(categoria)
+    await db.commit()
+    corpo = {
+        "vencimento": "2027-01-01",
+        "valor": "1",
+        "company_id": str(c["empresa"].id),
+        "categoria_id": str(categoria.id),
+    }
     r = await client.post(
         "/api/financeiro/contas/pagar", json={**corpo, "agente_id": str(c["beto"].id)}
     )

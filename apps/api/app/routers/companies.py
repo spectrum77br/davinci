@@ -344,6 +344,8 @@ _PRESA_POR = {
     "fk_compra_pedido_company_id_companies": "Tem compra lançada.",
     # M-1099 (18/12/2026): a Empresa do grupo do Parceiro (Cadastros › Financeiro › Parceiro).
     "fk_financeiro_agentes_company_id_companies": "É Empresa do grupo de um parceiro.",
+    # M-1101 (18/12/2026): a Empresa da conta (Financeiro › Contas › Pagar e Receber).
+    "fk_financeiro_contas_company_id_companies": "Tem conta a pagar ou a receber.",
 }
 MOTIVO_PRESA = "Está ligada a outro cadastro."
 

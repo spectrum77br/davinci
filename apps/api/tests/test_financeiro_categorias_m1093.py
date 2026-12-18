@@ -15,7 +15,7 @@ Cobre o texto do pedido:
    pode);
 4. a permissão dos outros cadastros de Cadastros › Financeiro (só administrador); o Histórico por
    ação; a IA do Gerente lê e inclui com aviso, mas não altera nem exclui (BLOQUEADAS);
-5. a categoria NÃO entra na conta a pagar/receber (fase 3).
+5. desde a M-1101 (fase 3), a categoria entra na conta a pagar/receber (em uso: só desativar).
 
 A tabela nova não está no `_wipe` do conftest (arquivo de outros): a fixture daqui limpa. Só dados
 FALSOS.
@@ -578,9 +578,14 @@ async def test_excluir_um_e_a_lixeira(client, make_user, auth_as):
     assert r.json()["excluidos"] == [] and len(r.json()["recusados"]) == 2
 
 
-async def test_a_categoria_ainda_nao_entra_na_conta():
-    # Fase 3: a conta a pagar/receber ainda não tem categoria.
-    assert not [c for c in FinanceiroConta.__table__.c if "categoria" in c.name]
+async def test_a_categoria_entra_na_conta_na_fase_3():
+    # M-1101 (fase 3, migration 0702): a conta a pagar/receber ganhou a categoria (RESTRICT). O
+    # excluir da categoria usada numa conta está em test_financeiro_contas_m1101.py.
+    assert [c.name for c in FinanceiroConta.__table__.c if "categoria" in c.name] == [
+        "categoria_id"
+    ]
+    (fk,) = FinanceiroConta.__table__.c.categoria_id.foreign_keys
+    assert (fk.column.table.name, fk.ondelete) == ("financeiro_categorias", "RESTRICT")
 
 
 # ============================================================== 4. permissão, Histórico e Gerente

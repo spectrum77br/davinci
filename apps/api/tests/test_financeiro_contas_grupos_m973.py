@@ -16,9 +16,9 @@ from uuid import uuid4
 
 from sqlalchemy import delete, select
 
-from app.models import Alert, ContaAReceber, Fatura, UserRole, UserStatus
+from app.models import Alert, Company, ContaAReceber, Fatura, UserRole, UserStatus
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.services import contas_acesso
 
 PAGAR = "/api/financeiro/contas/pagar"
@@ -32,18 +32,30 @@ TUDO = {"view": True, "edit": True, "delete": True}
 async def _base(db) -> dict:
     for modelo in (FinanceiroConta, FinanceiroAgente, ContaAReceber, Fatura):
         await db.execute(delete(modelo))
+    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.nome == "Teste M973"))
     forn = FinanceiroAgente(
         papel="fornecedor", nome="Fornecedor M973", forma_pagamento="pix", chave_pix="pix@teste"
     )
     cli = FinanceiroAgente(papel="cliente", nome="Cliente M973")
     centro = CentroCusto(nome=f"Centro M973 {uuid4().hex[:6]}")
-    db.add_all([forn, cli, centro])
+    # M-1102: a conta incluída à mão pede Empresa e Categoria ("fora do resultado": as duas abas).
+    empresa = Company(razao_social="EMPRESA TESTE M973 LTDA", apelido=f"m973-{uuid4().hex[:6]}")
+    categoria = FinanceiroCategoria(nome="Teste M973", tipo="fora_resultado")
+    db.add_all([forn, cli, centro, empresa, categoria])
     await db.commit()
-    return {"forn": str(forn.id), "cli": str(cli.id), "centro": str(centro.id)}
+    return {
+        "forn": str(forn.id),
+        "cli": str(cli.id),
+        "centro": str(centro.id),
+        "empresa": str(empresa.id),
+        "categoria": str(categoria.id),
+    }
 
 
 def _conta(b: dict, papel: str = "forn", **extra) -> dict:
     return {
+        "company_id": b["empresa"],
+        "categoria_id": b["categoria"],
         "agente_id": b[papel],
         "centro_custo_id": b["centro"],
         "vencimento": "2027-01-10",

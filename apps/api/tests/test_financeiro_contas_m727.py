@@ -11,32 +11,44 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import delete, func, select
 
-from app.models import Alert, ContaAReceber, Fatura, HistoricoEvento, UserRole
+from app.models import Alert, Company, ContaAReceber, Fatura, HistoricoEvento, UserRole
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.schemas.financeiro_contas import Repeticao
 from app.services import financeiro_carga as carga
 from app.services.financeiro_contas import lancamentos, rotulo_parcela
 
 PAGAR = "/api/financeiro/contas/pagar"
 RECEBER = "/api/financeiro/contas/receber"
+# M-1102 (18/12/2026): a conta incluída à mão pede Empresa e Categoria (a de teste é "fora do
+# resultado": vale nas duas abas).
+CATEGORIA_TESTE = "Categoria teste M727"
 
 
 async def _limpar(db) -> None:
     for modelo in (FinanceiroConta, FinanceiroAgente, ContaAReceber, Fatura):
         await db.execute(delete(modelo))
+    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.nome == CATEGORIA_TESTE))
     await db.commit()
 
 
 async def _base(db) -> dict:
-    """Um fornecedor, um cliente e um centro de custo de teste."""
+    """Um fornecedor, um cliente e um centro de custo de teste; `o` = a Empresa e a Categoria que a
+    conta incluída à mão pede (M-1102)."""
     await _limpar(db)
     forn = FinanceiroAgente(papel="fornecedor", nome="hostinguer")
     cli = FinanceiroAgente(papel="cliente", nome="Loja Teste")
     centro = CentroCusto(nome="Centro Teste M727")
-    db.add_all([forn, cli, centro])
+    empresa = Company(razao_social="EMPRESA TESTE M727 LTDA", apelido=f"teste-{uuid4().hex[:6]}")
+    categoria = FinanceiroCategoria(nome=CATEGORIA_TESTE, tipo="fora_resultado")
+    db.add_all([forn, cli, centro, empresa, categoria])
     await db.commit()
-    return {"forn": str(forn.id), "cli": str(cli.id), "centro": str(centro.id)}
+    return {
+        "forn": str(forn.id),
+        "cli": str(cli.id),
+        "centro": str(centro.id),
+        "o": {"company_id": str(empresa.id), "categoria_id": str(categoria.id)},
+    }
 
 
 async def _admin(client, make_user, auth_as):
@@ -51,6 +63,7 @@ async def test_incluir_listar_editar_excluir(client, db, make_user, auth_as):
     r = await client.post(
         PAGAR,
         json={
+            **b["o"],
             "agente_id": b["forn"],
             "centro_custo_id": b["centro"],
             "vencimento": "2026-12-18",
@@ -68,23 +81,25 @@ async def test_incluir_listar_editar_excluir(client, db, make_user, auth_as):
     # A Pagar aceita zero e negativo (crédito), como a Contas a pagar de antes; sem valor também.
     for valor in ("0", "-14.10", None):
         r = await client.post(
-            PAGAR, json={"agente_id": b["forn"], "vencimento": "2027-01-01", "valor": valor}
+            PAGAR,
+            json={**b["o"], "agente_id": b["forn"], "vencimento": "2027-01-01", "valor": valor},
         )
         assert r.status_code == 201, (valor, r.text)
     # A Receber pede o valor, maior que zero (como a Contas a receber de antes, "Valor (R$) *").
     for valor in ("0", "-1"):
         r = await client.post(
-            RECEBER, json={"agente_id": b["cli"], "vencimento": "2027-01-01", "valor": valor}
+            RECEBER,
+            json={**b["o"], "agente_id": b["cli"], "vencimento": "2027-01-01", "valor": valor},
         )
         assert r.status_code == 422 and r.json()["detail"]["code"] == "valor_positivo", r.text
     for corpo in ({}, {"valor": None}, {"repeticao": {"frequencia": "mensal"}}):
         r = await client.post(
-            RECEBER, json={"agente_id": b["cli"], "vencimento": "2027-01-01", **corpo}
+            RECEBER, json={**b["o"], "agente_id": b["cli"], "vencimento": "2027-01-01", **corpo}
         )
         assert r.status_code == 422, (corpo, r.text)
         assert r.json()["detail"] == {"code": "valor_obrigatorio", "mensagem": "Digite o valor."}
     r = await client.post(
-        f"{RECEBER}/previa", json={"agente_id": b["cli"], "vencimento": "2027-01-01"}
+        f"{RECEBER}/previa", json={**b["o"], "agente_id": b["cli"], "vencimento": "2027-01-01"}
     )
     assert r.json()["detail"]["code"] == "valor_obrigatorio", "a prévia diz o mesmo"
 
@@ -96,7 +111,8 @@ async def test_incluir_listar_editar_excluir(client, db, make_user, auth_as):
     for agente in (str(inativo.id), str(uuid4())):
         for rota in (RECEBER, f"{RECEBER}/previa", PAGAR):
             r = await client.post(
-                rota, json={"agente_id": agente, "vencimento": "2027-01-01", "valor": "10"}
+                rota,
+                json={**b["o"], "agente_id": agente, "vencimento": "2027-01-01", "valor": "10"},
             )
             assert r.status_code == 422 and r.json()["detail"] == {
                 "code": "agente_invalido",
@@ -104,19 +120,24 @@ async def test_incluir_listar_editar_excluir(client, db, make_user, auth_as):
             }, (rota, r.text)
     r = await client.post(
         PAGAR,
-        json={"agente_id": b["forn"], "vencimento": "2027-01-01", "centro_custo_id": str(uuid4())},
+        json={
+            **b["o"],
+            "agente_id": b["forn"],
+            "vencimento": "2027-01-01",
+            "centro_custo_id": str(uuid4()),
+        },
     )
     assert r.status_code == 422 and r.json()["detail"]["code"] == "centro_invalido"
     # Sem Fornecedor ou sem vencimento: recusado; campo a mais também.
     assert (await client.post(PAGAR, json={"vencimento": "2027-01-01"})).status_code == 422
-    assert (await client.post(PAGAR, json={"agente_id": b["forn"]})).status_code == 422
+    assert (await client.post(PAGAR, json={**b["o"], "agente_id": b["forn"]})).status_code == 422
     r = await client.post(
-        PAGAR, json={"agente_id": b["forn"], "vencimento": "2027-01-01", "status": "pago"}
+        PAGAR, json={**b["o"], "agente_id": b["forn"], "vencimento": "2027-01-01", "status": "pago"}
     )
     assert r.status_code == 422
 
     r = await client.post(
-        RECEBER, json={"agente_id": b["cli"], "vencimento": "2026-12-20", "valor": "10"}
+        RECEBER, json={**b["o"], "agente_id": b["cli"], "vencimento": "2026-12-20", "valor": "10"}
     )
     assert r.status_code == 201
     receber_id = r.json()[0]["id"]
@@ -175,7 +196,7 @@ async def test_incluir_listar_editar_excluir(client, db, make_user, auth_as):
 async def test_previa_e_lancamento_com_repeticao(client, db, make_user, auth_as):
     b = await _base(db)
     await _admin(client, make_user, auth_as)
-    corpo = {"agente_id": b["forn"], "vencimento": "2027-01-31", "valor": "100.00"}
+    corpo = {**b["o"], "agente_id": b["forn"], "vencimento": "2027-01-31", "valor": "100.00"}
 
     # Parcelamento: Total dividido (os centavos que sobram na última), dia ajustado ao mês curto.
     parc = {"parcelamento": {"parcelas": 3, "intervalo": "mensal", "valor_e": "total"}}
@@ -233,6 +254,7 @@ async def test_previa_e_lancamento_com_repeticao(client, db, make_user, auth_as)
         f"{RECEBER}/previa",
         json={
             **corpo,
+            **b["o"],
             "agente_id": b["cli"],
             "vencimento": "2026-12-01",
             "repeticao": {"frequencia": "quinzenal"},
@@ -309,7 +331,7 @@ async def test_so_administrador_sem_senha_extra(client, db, make_user, auth_as):
     tudo = {"view": True, "edit": True, "delete": True}
     auth_as(await make_user(role=UserRole.USER, permissions={"valuation": tudo, "faturas": tudo}))
     client.headers["X-Valuation-Token"] = fazer_token("valuation")[0]
-    corpo = {"agente_id": b["forn"], "vencimento": "2027-01-01"}
+    corpo = {**b["o"], "agente_id": b["forn"], "vencimento": "2027-01-01"}
     for metodo, url, json in (
         ("GET", PAGAR, None),
         ("GET", RECEBER, None),
@@ -391,11 +413,17 @@ async def test_excluir_varios(client, db, make_user, auth_as, monkeypatch):
     parc = {"parcelamento": {"parcelas": 2, "intervalo": "mensal", "valor_e": "total"}}
     r = await client.post(
         PAGAR,
-        json={"agente_id": b["forn"], "vencimento": "2026-12-18", "valor": "10", "repeticao": parc},
+        json={
+            **b["o"],
+            "agente_id": b["forn"],
+            "vencimento": "2026-12-18",
+            "valor": "10",
+            "repeticao": parc,
+        },
     )
     p1, p2 = (x["id"] for x in r.json())
     r = await client.post(
-        RECEBER, json={"agente_id": b["cli"], "vencimento": "2026-12-18", "valor": "10"}
+        RECEBER, json={**b["o"], "agente_id": b["cli"], "vencimento": "2026-12-18", "valor": "10"}
     )
     outra_aba = r.json()[0]["id"]
 
@@ -465,7 +493,12 @@ async def test_cadastro_e_centro_com_conta_nao_saem(client, db, make_user, auth_
     await _admin(client, make_user, auth_as)
     r = await client.post(
         PAGAR,
-        json={"agente_id": b["forn"], "centro_custo_id": b["centro"], "vencimento": "2027-01-01"},
+        json={
+            **b["o"],
+            "agente_id": b["forn"],
+            "centro_custo_id": b["centro"],
+            "vencimento": "2027-01-01",
+        },
     )
     assert r.status_code == 201
     r = await client.delete(f"/api/financeiro/agentes/fornecedor/{b['forn']}")

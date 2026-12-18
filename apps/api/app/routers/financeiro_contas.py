@@ -5,7 +5,10 @@ as telas Contas a pagar (/api/faturas) e Contas a receber (/api/financeiro/conta
 linhas de lá são copiadas pelo roteiro scripts/financeiro_carga.py, com o OK do Eduardo.
 
 - GET    /api/financeiro/contas/vencendo-count  → a bolinha do menu Contas (só a Pagar);
-- GET    /api/financeiro/contas/{tipo}           → as contas, mais perto do vencimento primeiro;
+- GET    /api/financeiro/contas/opcoes           → as listas da janela (M-1101: empresas,
+  categorias ativas, contas financeiras ativas e parceiros ativos sem PIX);
+- GET    /api/financeiro/contas/{tipo}           → as contas, mais perto do vencimento primeiro
+  (M-1101: filtros opcionais de Empresa, Categoria, Centro de custo, Situação e estado);
 - POST   /api/financeiro/contas/{tipo}/previa    → a lista que o Incluir vai lançar (não grava);
 - POST   /api/financeiro/contas/{tipo}           → lança (uma ou várias, numa transação só);
 - PATCH  /api/financeiro/contas/{tipo}/{id}      → edita UMA conta;
@@ -24,25 +27,40 @@ Pago; Excluir = excluir uma ou várias. A bolinha conta para quem vê a Pagar. A
 sem PIX e com o Pago e o desfazer bloqueados (services/gerente_rotas).
 Sem a senha extra das telas de antes (valuation_locked): decisão do Eduardo, 10/12/2026 — o
 Valuation e as Empresas continuam com a delas.
+
+M-1101 (Financeiro passo 3, 18/12/2026): a conta ganha Empresa, Categoria, Nº do documento, Mês de
+referência, Conta financeira prevista e o id da origem, a Situação e o rótulo da origem (regras em
+services/financeiro_contas.py). Aqui todos são opcionais; a M-1102 exige Empresa e Categoria só na
+conta incluída à mão (o POST /{tipo}); a prévia, o editar e as junções não exigem.
 """
 
 from datetime import date, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import structlog
-from fastapi import APIRouter, Depends, status
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_active_user
-from app.models import User
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models import Banco, Company, User
+from app.models.financeiro_contas import (
+    FinanceiroAgente,
+    FinanceiroAgenteModelo,
+    FinanceiroCategoria,
+    FinanceiroConta,
+)
 from app.schemas.financeiro_contas import (
     ContaIn,
     ContaOut,
     ContaPatch,
+    OpcaoCategoria,
+    OpcaoContaFinanceira,
+    OpcaoEmpresa,
+    OpcaoParceiro,
+    OpcoesOut,
     PagoIn,
     PreviaItem,
     TipoConta,
@@ -50,7 +68,9 @@ from app.schemas.financeiro_contas import (
 from app.services import contas_acesso as acesso
 from app.services import financeiro_contas as regras
 from app.services import manutencao_financeiro
+from app.services.bancos import COM_BANCO
 from app.services.excluir_varios import LoteIn, responder_lote
+from app.services.pedido_transicoes import chave_az
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/financeiro/contas", tags=["financeiro"])
@@ -73,6 +93,11 @@ async def _pode_excluir(tipo: TipoConta, user: Pessoa) -> User:
 
 async def _ve_a_pagar(user: Pessoa) -> User:
     return acesso.exigir(user, acesso.PAGAR, "view")
+
+
+async def _ve_pagar_ou_receber(user: Pessoa) -> User:
+    """M-1101: as listas da janela (/opcoes): quem vê a Pagar OU a Receber."""
+    return acesso.exigir_alguma(user, acesso.CHAVES, "view")
 
 
 async def _pago_na_pagar(user: Pessoa) -> User:
@@ -102,41 +127,63 @@ def _nao_encontrada():
     return regras.recusa("conta_nao_encontrada", MSG_NAO_ENCONTRADA, 404)
 
 
+def _saida_de(
+    c: FinanceiroConta,
+    nomes: regras.Nomes,
+    pagamentos: dict,
+    motivos: dict,
+    pagou: dict,
+    hoje: date,
+) -> ContaOut:
+    origem, origem_id = regras.origem_e_id(c)
+    lote = nomes.lotes.get(origem_id) if origem in regras.ORIGEM_LOTES and origem_id else None
+    return ContaOut(
+        id=c.id,
+        tipo=c.tipo,  # type: ignore[arg-type]
+        centro_custo_id=c.centro_custo_id,
+        centro_custo=nomes.centros.get(c.centro_custo_id) if c.centro_custo_id else None,
+        agente_id=c.agente_id,
+        agente=nomes.agentes.get(c.agente_id) if c.agente_id else None,
+        observacao=c.observacao,
+        emissao=c.emissao,
+        vencimento=c.vencimento,
+        valor=c.valor,
+        parcela=regras.rotulo_da_conta(c),
+        parcela_tipo=c.parcela_tipo,
+        parcela_numero=c.parcela_numero,
+        parcela_total=c.parcela_total,
+        frequencia=c.frequencia,
+        grupo_id=c.grupo_id,
+        origem=c.origem,
+        company_id=c.company_id,
+        empresa=nomes.empresas.get(c.company_id) if c.company_id else None,
+        categoria_id=c.categoria_id,
+        categoria=nomes.categorias.get(c.categoria_id) if c.categoria_id else None,
+        numero_documento=c.numero_documento,
+        competencia=c.competencia,
+        banco_id=c.banco_id,
+        conta_financeira=nomes.bancos.get(c.banco_id) if c.banco_id else None,
+        origem_id=origem_id,
+        origem_rotulo=regras.rotulo_da_origem(origem, lote),
+        situacao=regras.situacao(c, hoje),  # type: ignore[arg-type]
+        pagamento=pagamentos.get(c.agente_id) if c.tipo == "pagar" and c.agente_id else None,
+        motivo=motivos.get(c.id) if c.tipo == "pagar" else None,
+        pago_em=c.pago_em,
+        pago_por=pagou.get(c.pago_por) if c.pago_por else None,
+        created_at=c.created_at,
+        updated_at=c.updated_at,
+    )
+
+
 async def _saida(
     session: AsyncSession, contas: list[FinanceiroConta], ve_pix: bool
 ) -> list[ContaOut]:
-    centros, agentes = await regras.nomes_dos_cadastros(session, contas)
+    nomes = await regras.nomes_dos_cadastros(session, contas)
     pagamentos = await regras.como_pagar(session, contas) if ve_pix else {}
     motivos = await regras.motivos_dos_reembolsos(session, contas)
     pagou = await regras.quem_pagou(session, contas)
-    return [
-        ContaOut(
-            id=c.id,
-            tipo=c.tipo,  # type: ignore[arg-type]
-            centro_custo_id=c.centro_custo_id,
-            centro_custo=centros.get(c.centro_custo_id) if c.centro_custo_id else None,
-            agente_id=c.agente_id,
-            agente=agentes.get(c.agente_id) if c.agente_id else None,
-            observacao=c.observacao,
-            emissao=c.emissao,
-            vencimento=c.vencimento,
-            valor=c.valor,
-            parcela=regras.rotulo_da_conta(c),
-            parcela_tipo=c.parcela_tipo,
-            parcela_numero=c.parcela_numero,
-            parcela_total=c.parcela_total,
-            frequencia=c.frequencia,
-            grupo_id=c.grupo_id,
-            origem=c.origem,
-            pagamento=pagamentos.get(c.agente_id) if c.tipo == "pagar" and c.agente_id else None,
-            motivo=motivos.get(c.id) if c.tipo == "pagar" else None,
-            pago_em=c.pago_em,
-            pago_por=pagou.get(c.pago_por) if c.pago_por else None,
-            created_at=c.created_at,
-            updated_at=c.updated_at,
-        )
-        for c in contas
-    ]
+    hoje = regras.hoje()
+    return [_saida_de(c, nomes, pagamentos, motivos, pagou, hoje) for c in contas]
 
 
 @router.get("/vencendo-count")
@@ -145,8 +192,9 @@ async def vencendo_count(
 ) -> dict[str, int]:
     """Contas a PAGAR vencidas ou vencendo (vencimento até amanhã): a bolinha do item Contas do
     menu (antes, do item Contas a pagar). Continua contando a vencida até ela ser paga, sair ou
-    mudar de data. M-973: o administrador e quem vê a Pagar."""
-    limite = date.today() + timedelta(days=1)
+    mudar de data. M-973: o administrador e quem vê a Pagar. M-1101: o dia é o de Brasília (o
+    mesmo da Situação)."""
+    limite = regras.hoje() + timedelta(days=1)
     n = (
         await session.execute(
             select(func.count())
@@ -161,12 +209,156 @@ async def vencendo_count(
     return {"count": int(n or 0)}
 
 
+@router.get("/opcoes", response_model=OpcoesOut)
+async def opcoes(
+    session: Sessao, _user: Annotated[User, Depends(_ve_pagar_ou_receber)]
+) -> OpcoesOut:
+    """M-1101 (9): as listas da janela Incluir/Editar da conta, A–Z: as empresas (pelo apelido),
+    as categorias ATIVAS ("Grupo › Nome", com o tipo: a tela mostra as da aba), as contas
+    financeiras ATIVAS do tipo banco com a empresa delas e os parceiros ATIVOS (sem PIX nem conta de
+    banco) com a Categoria sugerida do Parceiro modelo. Quem vê a Pagar OU a Receber."""
+    empresas = [
+        OpcaoEmpresa(id=i, nome=a)
+        for i, a in (await session.execute(select(Company.id, Company.apelido))).all()
+    ]
+    empresas.sort(key=lambda e: (chave_az(e.nome), str(e.id)))
+    grupo = FinanceiroCategoria.__table__.alias("grupo")
+    categorias = [
+        OpcaoCategoria(id=i, nome=f"{g} › {n}" if g else n, grupo_id=p, tipo=t)
+        for i, n, p, t, g in (
+            await session.execute(
+                select(
+                    FinanceiroCategoria.id,
+                    FinanceiroCategoria.nome,
+                    FinanceiroCategoria.parent_id,
+                    FinanceiroCategoria.tipo,
+                    grupo.c.nome,
+                )
+                .outerjoin(grupo, grupo.c.id == FinanceiroCategoria.parent_id)
+                .where(FinanceiroCategoria.ativa.is_(True))
+            )
+        ).all()
+    ]
+    categorias.sort(key=lambda c: (chave_az(c.nome), str(c.id)))
+    contas_fin = [
+        OpcaoContaFinanceira(id=i, nome=n, company_id=e, empresa=a)
+        for i, n, e, a in (
+            await session.execute(
+                select(Banco.id, Banco.nome, Banco.company_id, Company.apelido)
+                .outerjoin(Company, Company.id == Banco.company_id)
+                .where(COM_BANCO, Banco.ativa.is_(True))
+            )
+        ).all()
+    ]
+    contas_fin.sort(key=lambda b: (chave_az(b.empresa), chave_az(b.nome), str(b.id)))
+    parceiros = [
+        OpcaoParceiro(id=i, nome=n, modelo_categoria_id=c)
+        for i, n, c in (
+            await session.execute(
+                select(
+                    FinanceiroAgente.id, FinanceiroAgente.nome, FinanceiroAgenteModelo.categoria_id
+                )
+                .outerjoin(
+                    FinanceiroAgenteModelo, FinanceiroAgenteModelo.id == FinanceiroAgente.modelo_id
+                )
+                .where(FinanceiroAgente.ativo.is_(True))
+            )
+        ).all()
+    ]
+    parceiros.sort(key=lambda x: (chave_az(x.nome), str(x.id)))
+    return OpcoesOut(
+        empresas=empresas, categorias=categorias, contas_financeiras=contas_fin, parceiros=parceiros
+    )
+
+
+# M-1101 (8): os filtros da lista. Cada um aceita vários (repetindo o parâmetro ou separados por
+# vírgula); "sem" = a conta sem aquele campo.
+SEM = "sem"
+Ids = Annotated[list[str] | None, Query()]
+
+
+def _filtro_de_ids(coluna, valores: list[str] | None, nome: str) -> ColumnElement[bool] | None:
+    if not valores:
+        return None
+    ids: list[UUID] = []
+    sem = False
+    for bruto in valores:
+        for v in str(bruto).split(","):
+            v = v.strip()
+            if not v:
+                continue
+            if v == SEM:
+                sem = True
+                continue
+            try:
+                ids.append(UUID(v))
+            except ValueError as e:
+                raise regras.recusa(
+                    "filtro_invalido", f"Filtro {nome}: use o id ou “sem”.", 422
+                ) from e
+    partes = ([coluna.in_(ids)] if ids else []) + ([coluna.is_(None)] if sem else [])
+    return or_(*partes) if partes else None
+
+
+def _filtro_de_situacao(valores: list[str] | None, dia: date) -> ColumnElement[bool] | None:
+    if not valores:
+        return None
+    pedidas: set[str] = set()
+    for bruto in valores:
+        for v in str(bruto).split(","):
+            v = v.strip()
+            if not v:
+                continue
+            if v not in regras.SITUACOES:
+                raise regras.recusa(
+                    "filtro_invalido",
+                    "Filtro situação: em_aberto, vencendo_hoje, vencida ou paga.",
+                    422,
+                )
+            pedidas.add(v)
+    aberta = FinanceiroConta.pago_em.is_(None)
+    por = {
+        "paga": FinanceiroConta.pago_em.is_not(None),
+        "vencida": and_(aberta, FinanceiroConta.vencimento < dia),
+        "vencendo_hoje": and_(aberta, FinanceiroConta.vencimento == dia),
+        "em_aberto": and_(aberta, FinanceiroConta.vencimento > dia),
+    }
+    return or_(*(por[v] for v in sorted(pedidas))) if pedidas else None
+
+
 @router.get("/{tipo}", response_model=list[ContaOut])
-async def listar(tipo: TipoConta, session: Sessao, _user: Ve, ve_pix: VePix) -> list[ContaOut]:
+async def listar(
+    tipo: TipoConta,
+    session: Sessao,
+    _user: Ve,
+    ve_pix: VePix,
+    company_id: Ids = None,
+    categoria_id: Ids = None,
+    centro_custo_id: Ids = None,
+    situacao: Annotated[list[str] | None, Query()] = None,
+    estado: Literal["abertas", "pagas", "todas"] = "todas",
+) -> list[ContaOut]:
+    """M-1101 (8): sem filtro, todas. Empresa, Categoria e Centro de custo pelo id (vários; "sem" =
+    a conta sem ele), Situação (vários) e o estado: abertas (sem o Pago), pagas ou todas — também na
+    Receber (lá "pagas" fica vazio até o passo 4)."""
+    filtros = [
+        f
+        for f in (
+            _filtro_de_ids(FinanceiroConta.company_id, company_id, "empresa"),
+            _filtro_de_ids(FinanceiroConta.categoria_id, categoria_id, "categoria"),
+            _filtro_de_ids(FinanceiroConta.centro_custo_id, centro_custo_id, "centro de custo"),
+            _filtro_de_situacao(situacao, regras.hoje()),
+        )
+        if f is not None
+    ]
+    if estado == "abertas":
+        filtros.append(FinanceiroConta.pago_em.is_(None))
+    elif estado == "pagas":
+        filtros.append(FinanceiroConta.pago_em.is_not(None))
     q = (
         select(FinanceiroConta)
         .outerjoin(FinanceiroAgente, FinanceiroAgente.id == FinanceiroConta.agente_id)
-        .where(FinanceiroConta.tipo == tipo)
+        .where(FinanceiroConta.tipo == tipo, *filtros)
         .order_by(
             FinanceiroConta.vencimento,
             func.lower(FinanceiroAgente.nome),
@@ -181,8 +373,14 @@ async def _conferir(session: AsyncSession, tipo: str, body: ContaIn) -> list[reg
     # M-1099: a conta incluída à mão pede o parceiro ATIVO (a prévia é a mesma conferência).
     await regras.conferir_agente(session, tipo, body.agente_id, exigir_ativo=True)
     await regras.conferir_centro(session, body.centro_custo_id)
+    # M-1101 (4): Empresa, Categoria (ativa e do tipo da aba) e Conta financeira (ativa, da mesma
+    # empresa), quando vêm.
+    await regras.conferir_empresa(session, body.company_id)
+    await regras.conferir_categoria(session, tipo, body.categoria_id, exigir_ativa=True)
+    await regras.conferir_banco(session, body.banco_id, body.company_id, exigir_ativa=True)
     regras.conferir_valor(tipo, body.valor)
-    return regras.lancamentos(body.vencimento, body.valor, body.repeticao)
+    competencia = regras.competencia_padrao(body.competencia, body.emissao, body.vencimento)
+    return regras.lancamentos(body.vencimento, body.valor, body.repeticao, competencia)
 
 
 @router.post("/{tipo}/previa", response_model=list[PreviaItem])
@@ -198,6 +396,12 @@ async def previa(tipo: TipoConta, body: ContaIn, session: Sessao, _user: Ve) -> 
 async def incluir(
     tipo: TipoConta, body: ContaIn, session: Sessao, user: Edita, ve_pix: VePix
 ) -> list[ContaOut]:
+    # M-1102 (6): só a conta incluída à mão pede Empresa e Categoria (a prévia, o editar e as
+    # junções não pedem).
+    if body.company_id is None:
+        raise regras.recusa("empresa_obrigatoria", regras.MSG_EMPRESA_OBRIGATORIA)
+    if body.categoria_id is None:
+        raise regras.recusa("categoria_obrigatoria", regras.MSG_CATEGORIA_OBRIGATORIA)
     lista = await _conferir(session, tipo, body)
     grupo = uuid4() if len(lista) > 1 else None
     contas = [
@@ -207,6 +411,11 @@ async def incluir(
             agente_id=body.agente_id,
             observacao=body.observacao,
             emissao=body.emissao,
+            company_id=body.company_id,
+            categoria_id=body.categoria_id,
+            numero_documento=body.numero_documento,
+            competencia=x.competencia,
+            banco_id=body.banco_id,
             vencimento=x.vencimento,
             valor=x.valor,
             parcela_tipo=x.parcela_tipo,
@@ -249,6 +458,23 @@ async def editar(
         await regras.conferir_centro(session, mudou["centro_custo_id"])
     if "valor" in mudou:
         regras.conferir_valor(tipo, mudou["valor"])
+    # M-1101 (4): a Empresa e a Categoria quando vêm (a categoria inativa é aceita no editar); a
+    # Conta financeira, quando ela ou a empresa mudam: o par que fica tem que bater.
+    if "company_id" in mudou:
+        await regras.conferir_empresa(session, mudou["company_id"])
+    if "categoria_id" in mudou:
+        await regras.conferir_categoria(session, tipo, mudou["categoria_id"], exigir_ativa=False)
+    empresa_final = mudou.get("company_id", conta.company_id)
+    banco_final = mudou.get("banco_id", conta.banco_id)
+    trocou_banco = "banco_id" in mudou and mudou["banco_id"] != conta.banco_id
+    if trocou_banco or empresa_final != conta.company_id:
+        await regras.conferir_banco(session, banco_final, empresa_final, exigir_ativa=trocou_banco)
+    # M-1101 (5): o Mês de referência apagado volta ao padrão (o mês da emissão, senão o do
+    # vencimento que ficam).
+    if "competencia" in mudou and mudou["competencia"] is None:
+        mudou["competencia"] = regras.competencia_padrao(
+            None, mudou.get("emissao", conta.emissao), mudou.get("vencimento", conta.vencimento)
+        )
     for campo, valor in mudou.items():
         if getattr(conta, campo) != valor:
             setattr(conta, campo, valor)
@@ -330,7 +556,7 @@ async def _nomes(session: AsyncSession, tipo: str, ids: list[str]) -> dict[str, 
             )
         ).all()
     )
-    _centros, agentes = await regras.nomes_dos_cadastros(session, contas)
+    agentes = (await regras.nomes_dos_cadastros(session, contas)).agentes
     return {
         uids[c.id]: regras.nome_da_conta(
             agentes.get(c.agente_id) if c.agente_id else None,

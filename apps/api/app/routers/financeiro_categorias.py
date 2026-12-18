@@ -6,17 +6,17 @@
 - POST {nome, parent_id?, tipo, ativa?}; PATCH /{id} (só o que veio); DELETE /{id};
   POST /excluir-varios (a lixeira, a peça da M-550, com o "só conferir").
 - Grupo = categoria sem grupo (um nível só); nome único dentro do mesmo grupo (409).
-- Excluir só quando nada usa a categoria; o que não pode sair (hoje, o grupo com categorias dentro;
-  na fase 3, também a usada numa conta) é recusado com o motivo, e a tela oferece desativar. Sem
-  uso, APAGA de vez. Na lixeira, as de dentro saem antes do grupo (marcar o grupo e as dele tira
-  tudo).
+- Excluir só quando nada usa a categoria; o que não pode sair (o grupo com categorias dentro, a
+  Categoria sugerida de um Parceiro modelo e, desde a M-1101, a usada numa conta a pagar/receber)
+  é recusado com o motivo, e a tela oferece desativar. Sem uso, APAGA de vez. Na lixeira, as de
+  dentro saem antes do grupo (marcar o grupo e as dele tira tudo).
 
 Quem vê e mexe: só administrador (require_admin), a mesma permissão dos outros cadastros de
 Cadastros › Financeiro (Cliente, Fornecedor). A IA do Gerente lê, inclui com aviso e NÃO altera nem
 exclui (services/gerente_rotas.py, BLOQUEADAS). O Histórico grava pelo gatilho da migration 0699 e
 a frase de cada ação (historico/nomes.py, "Cadastros › Financeiro › Categoria").
 
-Ainda NÃO liga a categoria na conta a pagar/receber (fase 3).
+M-1101 (fase 3, 18/12/2026): a conta a pagar/receber tem a categoria (migration 0702).
 """
 
 from __future__ import annotations

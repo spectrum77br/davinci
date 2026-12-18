@@ -1410,6 +1410,14 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("financeiro_agente_modelos", "categoria_id"): "Categoria sugerida",
     # M-1093 (17/12/2026, migration 0699): o Grupo da categoria financeira (a FK mostra o nome).
     ("financeiro_categorias", "parent_id"): "Grupo",
+    # M-1101 (18/12/2026, migration 0702): os campos novos da conta a pagar/receber (as FKs mostram
+    # o nome da empresa, da categoria e da conta financeira).
+    ("financeiro_contas", "company_id"): "Empresa",
+    ("financeiro_contas", "categoria_id"): "Categoria",
+    ("financeiro_contas", "numero_documento"): "Nº do documento",
+    ("financeiro_contas", "competencia"): "Mês de referência",
+    ("financeiro_contas", "banco_id"): "Conta financeira prevista",
+    ("financeiro_contas", "origem_id"): "Id da origem",
     # M-832 (13/12/2026): a coluna da tela Cadastros › Pedidos › Serviços.
     ("pedido_servicos", "valor_maximo"): "Valor máximo",
     # M-833 (13/12/2026, migration 0634): a Situação de Pedidos › Reembolsos (no lugar do Tipo).

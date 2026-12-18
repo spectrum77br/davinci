@@ -91,7 +91,7 @@ def test_0701_na_corrente_e_regras_puras():
     assert "SET LOCAL lock_timeout = '5s'" in texto
     # Junção e carga ficam no log, não no Histórico (não marca a pessoa da transação).
     assert "set_config('davinci.ator'" not in texto
-    # A cabeça é esta.
+    # Uma corrente só: depois desta vem só a 0702 (os campos novos da conta, M-1101).
     apontam = [
         p.name
         for p in _MIGRATION.parent.glob("*.py")
@@ -99,7 +99,7 @@ def test_0701_na_corrente_e_regras_puras():
         and "down_revision" in p.read_text(encoding="utf-8")
         and p != _MIGRATION
     ]
-    assert apontam == []
+    assert apontam == ["0702_financeiro_contas_campos.py"]
     m = [
         {"id": "a", "papel": "cliente", "nome": "Fabricante", "created_at": 1},
         {"id": "b", "papel": "fornecedor", "nome": "fabricante", "created_at": 2},

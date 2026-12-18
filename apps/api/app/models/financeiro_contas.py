@@ -32,7 +32,8 @@ pelo `tipo`. Cada linha é UMA conta; o Parcelamento e a Frequência lançam vá
   é preciso desfazer o Pago.
 
 M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria (`financeiro_categorias`,
-a classe FinanceiroCategoria no fim deste arquivo). Ainda NÃO ligada à conta (é a fase 3).
+a classe FinanceiroCategoria no fim deste arquivo). M-1101 (passo 3, migration 0702): ligada à
+conta.
 
 M-1099 (Financeiro passo 3, 18/12/2026, migration 0700): Fornecedor e Cliente viraram um cadastro
 só,
@@ -40,6 +41,11 @@ o PARCEIRO (Cadastros › Financeiro › Parceiro). O `papel` não separa mais n
 informação (vazio no que a tela nova grava); nome e CPF/CNPJ não se repetem na tabela inteira; o
 parceiro ganha `ativo` e `company_id` ("Empresa do grupo"). M-1100 (migration 0701): o Parceiro
 modelo também sem papel, com a Categoria sugerida (`categoria_id`).
+
+M-1101 (Financeiro passo 3, 18/12/2026, migration 0702): a conta ganha Empresa (`company_id`),
+Categoria (`categoria_id`), Nº do documento (`numero_documento`, até 60), Mês de referência
+(`competencia`, sempre o dia 1) e Conta financeira prevista (`banco_id`), todos opcionais no banco
+(a conta antiga fica sem), e `origem_id` (o id do que gerou a conta, par com `origem`; sem FK).
 """
 
 from datetime import date
@@ -186,6 +192,8 @@ PARCELA_TIPOS = ("so_conta", "parcelamento", "frequencia")
 FREQUENCIAS = ("semanal", "quinzenal", "mensal", "semestral", "anual")
 # O papel do cadastro de cada aba. M-1099: só informação (a conta aceita qualquer parceiro).
 PAPEL_DO_TIPO = {"pagar": "fornecedor", "receber": "cliente"}
+# M-1101: o Nº do documento (texto livre, até 60).
+NUMERO_DOCUMENTO_MAX = 60
 
 
 class FinanceiroConta(Base, TimestampMixin):
@@ -205,6 +213,14 @@ class FinanceiroConta(Base, TimestampMixin):
             name="parcela_coerente",
         ),
         CheckConstraint("pago_em IS NULL OR tipo = 'pagar'", name="pago_so_a_pagar"),
+        # M-1101 (migration 0702): o Mês de referência é sempre o dia 1 do mês.
+        CheckConstraint(
+            "competencia IS NULL OR extract(day FROM competencia) = 1", name="competencia_dia_1"
+        ),
+        CheckConstraint(
+            f"numero_documento IS NULL OR length(numero_documento) <= {NUMERO_DOCUMENTO_MAX}",
+            name="numero_documento_tamanho",
+        ),
         Index(
             "uq_financeiro_contas_reembolso_id",
             "reembolso_id",
@@ -253,6 +269,25 @@ class FinanceiroConta(Base, TimestampMixin):
     # do corpo: o 2º clique devolve esta conta, e a mesma chave com outro corpo é recusada.
     lancar_chave: Mapped[str | None] = mapped_column(Text)
     lancar_assinatura: Mapped[str | None] = mapped_column(Text)
+    # M-1101 (Financeiro passo 3, 18/12/2026, migration 0702). As três chaves são RESTRICT: a
+    # empresa, a categoria e a conta financeira usadas numa conta não saem.
+    company_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("companies.id", ondelete="RESTRICT"), index=True
+    )
+    categoria_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_categorias.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    numero_documento: Mapped[str | None] = mapped_column(Text)
+    competencia: Mapped[date | None] = mapped_column(Date)
+    # A Conta financeira prevista (Cadastros › Banco, M-1067): de onde se espera pagar/receber.
+    banco_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("bancos.id", ondelete="RESTRICT"), index=True
+    )
+    # O id do que gerou a conta (o lote, o reembolso…), par com `origem`. Sem FK: cada origem é de
+    # uma tabela. As junções gravam (pedido próprio); a conta à mão fica sem.
+    origem_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
 
 
 # M-1093 (Financeiro fase 2, 17/12/2026): os tipos da categoria financeira. 'fora_resultado' = não
@@ -277,8 +312,8 @@ class FinanceiroCategoria(Base, TimestampMixin):
     - `bling_id`: o código da categoria no Bling (as 64 da carga única,
       scripts/financeiro_categorias_carga.py); opcional e único. A tela não mostra nem grava.
 
-    Ainda NÃO é ligada à conta a pagar/receber (fase 3). O Histórico grava pelo gatilho (migration
-    0699)."""
+    M-1101 (fase 3, migration 0702): a conta a pagar/receber aponta para ela (`categoria_id`,
+    RESTRICT: a categoria em uso se desativa). O Histórico grava pelo gatilho (migration 0699)."""
 
     __tablename__ = "financeiro_categorias"
     __table_args__ = (

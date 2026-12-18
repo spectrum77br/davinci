@@ -315,7 +315,24 @@ async def test_nao_le_pix_nem_conta_de_banco(client, db, make_user, gerentao):
 
     # a Contas a pagar mostra como pagar (15/12/2026): o dono vê o PIX, a IA não
     pagar = "/api/financeiro/contas/pagar"
-    conta = {"observacao": "Peça", "vencimento": "2026-12-20", "valor": "10.00"}
+    # M-1102: a conta incluída à mão pede Empresa e Categoria.
+    from sqlalchemy import delete
+
+    from app.models import Company
+    from app.models.financeiro_contas import FinanceiroCategoria
+
+    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.nome == "Teste IA"))
+    empresa = Company(razao_social="EMPRESA TESTE LTDA", apelido=f"ia-{uuid4().hex[:6]}")
+    categoria = FinanceiroCategoria(nome="Teste IA", tipo="despesa")
+    db.add_all([empresa, categoria])
+    await db.commit()
+    conta = {
+        "observacao": "Peça",
+        "vencimento": "2026-12-20",
+        "valor": "10.00",
+        "company_id": str(empresa.id),
+        "categoria_id": str(categoria.id),
+    }
     r = await client.post(pagar, json={**conta, "agente_id": visto["id"]}, cookies=cookies)
     assert r.status_code == 201, r.text
     assert (await client.get(pagar, cookies=cookies)).json()[0]["pagamento"]["chave_pix"]
@@ -541,7 +558,9 @@ async def test_cadastrar_com_api_toda_cria_o_usuario_e_revogar_suspende(
     )
     assert r.status_code == 201, r.text
     client.cookies.clear()
-    assert (await client.get("/api/users", headers=_h(**{"X-Gerente-Token": nova}))).status_code == 200
+    assert (
+        await client.get("/api/users", headers=_h(**{"X-Gerente-Token": nova}))
+    ).status_code == 200
     assert (await client.get("/api/users", headers=_h())).status_code == 401  # a cortada não volta
     await db.refresh(u)
     assert (u.status, u.disabled_at) == (UserStatus.ACTIVE, None)
