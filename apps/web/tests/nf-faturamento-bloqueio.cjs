@@ -51,7 +51,8 @@ const pecas = {
 window.HTMLAnchorElement.prototype.click = function () {}
 URL.createObjectURL = () => 'blob:teste'
 URL.revokeObjectURL = () => {}
-globalThis.confirm = () => true
+let confirmacoes = []
+globalThis.confirm = (msg) => { confirmacoes.push(msg); return true }
 
 const ARQUIVO = path.resolve(__dirname, '../pages/nf-faturamento.vue')
 const TRAVA = 'const ABRIR_PRODUTO_NA_TELA = true'
@@ -64,6 +65,7 @@ let resposta = []
 let notasResp = []
 let enfileirarResp = null
 let planilhaResp = null
+let conferirResp = null
 let chamadas = []
 let toasts = []
 const auth = Vue.reactive({ user: { role: 'admin', erp: true } })
@@ -85,6 +87,11 @@ function carregar(ligada) {
         chamadas.push({ url, method: opts.method || 'GET', body: opts.body })
         if (url.startsWith('/api/nf-cadastro/faturamento?')) return structuredClone(resposta)
         if (url.startsWith('/api/notas-fiscais/pos-vendas?')) return { items: structuredClone(notasResp), total: notasResp.length }
+        if (url.startsWith('/api/nf-cadastro/faturamento/conferir-frete/')) {
+          const r = conferirResp
+          if (r.erro) throw r.erro
+          return structuredClone(r)
+        }
         if (url === '/api/nf-cadastro/faturamento/enfileirar') {
           const r = enfileirarResp
           if (r.erro) throw r.erro
@@ -150,7 +157,8 @@ async function montar(ligada) {
   app.component('RouteTabs', { props: ['tabs'], render: () => null })
   const avisos = []; app.config.warnHandler = (m) => avisos.push(m)
   app.mount(el); await tick()
-  const linhaDe = (numero) => [...el.querySelectorAll('tbody tr')].find((tr) => tr.querySelectorAll('td')[2]?.textContent.trim() === numero)
+  // M-1084: a coluna Pedido saiu; a linha continua marcada pelo nº de hoje (data-pedido)
+  const linhaDe = (numero) => el.querySelector(`tbody tr[data-pedido="${numero}"]`)
   const celula = (numero) => linhaDe(numero).querySelector('[data-celula-faturamento]')
   const selo = (numero) => celula(numero).querySelector('[data-selo-faturamento]')
   const texto = (numero) => celula(numero).querySelector('[data-bloqueio]')
@@ -252,8 +260,11 @@ async function ativoObservar() {
   // M-807: as colunas de Etiqueta (Emissão, Impressão, Imprimir) saíram
   const titulos = [...t.el.querySelectorAll('thead th')].map((th) => th.textContent.trim())
   assert.ok(!titulos.includes('Etiqueta') && !titulos.includes('Impressão') && !titulos.includes('Imprimir'), titulos.join('|'))
-  assert.deepEqual([...t.el.querySelectorAll('tbody tr')].map((tr) => tr.querySelectorAll('td')[2].textContent.trim()),
+  assert.deepEqual([...t.el.querySelectorAll('tbody tr')].map((tr) => tr.dataset.pedido),
     resposta.map((r) => r.pedido_bling), 'a ordem das linhas é a do servidor')
+  // M-1084: a célula mostra o nº da plataforma (a coluna Pedido saiu)
+  assert.deepEqual([...t.el.querySelectorAll('tbody tr')].map((tr) => tr.querySelectorAll('td')[2].textContent.trim()),
+    resposta.map((r) => r.pedido_marketplace))
   // contador: 8 ativos e 1 observar, sobre todas as linhas, também filtrado
   assert.equal(t.contador(), '11 pedidos · 0 selecionados · 8 bloqueados · 1 sem DUIMP ou NCM')
   const busca = t.el.querySelector('input[placeholder="Buscar por número ou nome..."]')
@@ -339,8 +350,8 @@ async function faixa() {
     comandos: 1, pedidos_ok: 1,
     pulados: [{ numero: '311870', motivo: 'falta o NCM do produto dg1021.pi', bloqueado: true }, { numero: '311999', motivo: 'sem estoque' }],
   })
-  assert.equal(t.faixaTexto(), `1 pedido não entrou na fila. 311870: falta o NCM do produto dg1021.pi. ${FIM}`)
-  assert.deepEqual([...t.faixa().querySelectorAll('strong')].map((s) => s.textContent), ['311870'], 'número em negrito')
+  assert.equal(t.faixaTexto(), `1 pedido não entrou na fila. ML MLB311870: falta o NCM do produto dg1021.pi. ${FIM}`)
+  assert.deepEqual([...t.faixa().querySelectorAll('strong')].map((s) => s.textContent), ['ML MLB311870'], 'M-1084: o nº da plataforma em negrito')
   assert.ok(temClasses(t.faixa(), ['text-[13px]', 'leading-[18px]', 'text-[rgb(153,27,27)]', 'bg-[rgb(254,242,242)]', 'border',
     'border-[rgb(254,202,202)]', 'rounded-lg', 'px-3', 'py-2']), 'o visual da faixa')
   const fechar = t.faixa().querySelector('[data-faixa-fechar]')
@@ -351,7 +362,7 @@ async function faixa() {
   assert.ok(t.el.querySelector('[data-contador]').compareDocumentPosition(t.faixa()) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'depois dos filtros')
   const amarelo = toasts.find((x) => x.kind === 'warning')
   assert.deepEqual(amarelo, { kind: 'warning', title: '1 comando(s) · 1 pedido(s) · 2 pulado(s)',
-    lines: ['311870: falta o NCM do produto dg1021.pi', '311999: sem estoque'] }, 'o aviso amarelo continua igual')
+    lines: ['ML MLB311870: falta o NCM do produto dg1021.pi', '311999: sem estoque'] }, 'M-1084: o aviso amarelo com o nº da plataforma; fora das linhas, o nº como veio')
 
   // Recarregar, Janela e busca não a tiram (o Enfileirar já releu a lista)
   await t.recarregar()
@@ -393,13 +404,13 @@ async function faixa() {
   toasts = []
   const so = { data: { detail: { code: 'nf_nenhum_pedido_gerado', pulados: [{ numero: '311870', motivo: 'falta o NCM do produto dg1021.pi', bloqueado: true }] } } }
   await t.enfileirar('311870', { erro: so })
-  assert.equal(t.faixaTexto(), `1 pedido não entrou na fila. 311870: falta o NCM do produto dg1021.pi. ${FIM}`)
+  assert.equal(t.faixaTexto(), `1 pedido não entrou na fila. ML MLB311870: falta o NCM do produto dg1021.pi. ${FIM}`)
   assert.deepEqual(toasts.filter((x) => x.kind === 'error'), [], '422 só com bloqueados: sem o aviso do código')
   // 422 misto: a faixa com o bloqueado e o aviso com o código
   const misto = { data: { detail: { code: 'nf_nenhum_pedido_gerado', pulados: [
     { numero: '311870', motivo: 'falta o NCM do produto dg1021.pi', bloqueado: true }, { numero: '311871', motivo: 'sem estoque' }] } } }
   await t.enfileirar('311870', { erro: misto })
-  assert.equal(t.faixaTexto(), `1 pedido não entrou na fila. 311870: falta o NCM do produto dg1021.pi. ${FIM}`)
+  assert.equal(t.faixaTexto(), `1 pedido não entrou na fila. ML MLB311870: falta o NCM do produto dg1021.pi. ${FIM}`)
   assert.deepEqual(toasts.filter((x) => x.kind === 'error'), [{ kind: 'error', title: 'Não foi possível enfileirar', lines: 'nf_nenhum_pedido_gerado' }])
   // outro erro (sem pulados): o aviso de antes e a faixa some
   toasts = []
@@ -411,9 +422,9 @@ async function faixa() {
   toasts = []
   const p1 = [{ numero: '311870', motivo: 'falta o NCM do produto dg1021.pi', bloqueado: true }]
   await t.planilha('311871', { status: 200, headers: { 'X-Pedidos-Ok': '1', 'X-Pedidos-Pulados': '1', 'X-Pedidos-Pulados-Detalhe': b64(p1) } })
-  assert.equal(t.faixaTexto(), `1 pedido não entrou na planilha. 311870: falta o NCM do produto dg1021.pi. ${FIM}`)
+  assert.equal(t.faixaTexto(), `1 pedido não entrou na planilha. ML MLB311870: falta o NCM do produto dg1021.pi. ${FIM}`)
   assert.deepEqual(toasts.find((x) => x.kind === 'warning'), { kind: 'warning', title: '1 pedido(s) na planilha · 1 pulado(s)',
-    lines: ['311870: falta o NCM do produto dg1021.pi'] }, 'o aviso amarelo continua igual')
+    lines: ['ML MLB311870: falta o NCM do produto dg1021.pi'] }, 'M-1084: o aviso amarelo com o nº da plataforma')
   // planilha sem bloqueado: some
   await t.planilha('311871', { status: 200, headers: { 'X-Pedidos-Ok': '1', 'X-Pedidos-Pulados': '0' } })
   assert.equal(t.faixa(), null)
@@ -425,12 +436,12 @@ async function faixa() {
   assert.deepEqual(toasts.filter((x) => x.kind === 'error'), [])
   // 422 misto: faixa e o aviso com o código
   await t.planilha('311870', { status: 422, json: { detail: { code: 'nf_nenhum_pedido_gerado', pulados: [...p1, { numero: '9', motivo: 'sem faturador' }] } } })
-  assert.equal(t.faixaTexto(), `1 pedido não entrou na planilha. 311870: falta o NCM do produto dg1021.pi. ${FIM}`)
+  assert.equal(t.faixaTexto(), `1 pedido não entrou na planilha. ML MLB311870: falta o NCM do produto dg1021.pi. ${FIM}`)
   assert.deepEqual(toasts.filter((x) => x.kind === 'error'), [{ kind: 'error', title: 'Não foi possível gerar a planilha', lines: 'nf_nenhum_pedido_gerado' }])
   // 422 com os pulados no cabeçalho (como o arquivo): também lê
   toasts = []
   await t.planilha('311870', { status: 422, json: { detail: { code: 'nf_nenhum_pedido_gerado' } }, headers: { 'X-Pedidos-Pulados-Detalhe': b64(p1) } })
-  assert.equal(t.faixaTexto(), `1 pedido não entrou na planilha. 311870: falta o NCM do produto dg1021.pi. ${FIM}`)
+  assert.equal(t.faixaTexto(), `1 pedido não entrou na planilha. ML MLB311870: falta o NCM do produto dg1021.pi. ${FIM}`)
   assert.deepEqual(toasts.filter((x) => x.kind === 'error'), [])
   // e o Enfileirar troca pela dele
   await t.enfileirar('311870', { comandos: 1, pedidos_ok: 1, pulados: tres })
@@ -523,8 +534,8 @@ async function enfileirarEstoqueDeVenda() {
     ],
   })
   assert.deepEqual(toasts, [{ kind: 'warning', title: '1 comando(s) · 1 pedido(s) · 2 pulado(s)', lines: [
-    '830003: sem estoque (dg054.ci) — Aguardando Cancelamento',
-    '830001: Estoque de venda: o Estoque ainda não reservou este pedido — o pedido espera a próxima volta',
+    'ML MLB830003: sem estoque (dg054.ci) — Aguardando Cancelamento',
+    'ML MLB830001: Estoque de venda: o Estoque ainda não reservou este pedido — o pedido espera a próxima volta',
   ] }], 'o aviso amarelo com o motivo inteiro; avisos vazio: sem o segundo aviso')
   assert.equal(t.faixa(), null, 'Estoque de venda não é bloqueio: sem a faixa vermelha')
   assert.equal(t.selo('830001').getAttribute('title'), NAO_RESERVOU, 'a lista relida traz o motivo no title')
@@ -555,7 +566,7 @@ async function enfileirarEstoqueDeVenda() {
     ['warning', '1 aviso(s) — o pedido saiu'],
   ])
   assert.deepEqual(toasts[1], { kind: 'warning', title: '1 aviso(s) — o pedido saiu',
-    lines: ['830001: Observar · pelo Estoque iria para Aguardando Cancelamento (dg056: Disponível −1)'] })
+    lines: ['ML MLB830001: Observar · pelo Estoque iria para Aguardando Cancelamento (dg056: Disponível −1)'] })
   assert.equal(t.faixa(), null)
   assert.equal(t.selo('830001').getAttribute('title'), OBSERVAR_PROCESSANDO)
 
@@ -570,11 +581,51 @@ async function enfileirarEstoqueDeVenda() {
   await t.marcar('830001')
   await t.enfileirar('830002', { comandos: 1, pedidos_ok: 2, pulados: [], avisos: doisAvisos })
   assert.deepEqual(toasts.find((x) => x.kind === 'warning'), { kind: 'warning', title: '2 aviso(s) — o pedido saiu', lines: [
-    '830001: Observar · pelo Estoque iria para Aguardando Cancelamento (dg054.ci: Disponível −1; dg056: Disponível −2)',
-    '830002: Observar · pelo Estoque iria para Aguardando Cancelamento (b1: Disponível −1)',
+    'ML MLB830001: Observar · pelo Estoque iria para Aguardando Cancelamento (dg054.ci: Disponível −1; dg056: Disponível −2)',
+    'ML MLB830002: Observar · pelo Estoque iria para Aguardando Cancelamento (b1: Disponível −1)',
   ] })
   assert.equal(toasts.filter((x) => x.kind === 'warning').length, 1, 'um aviso só, com as duas linhas')
   assert.deepEqual(chamadas.filter((c) => c.method === 'POST').at(-1).body, { numeros: ['830001', '830002'] })
+  t.fim()
+}
+
+// ── 7) M-1084 (17/12/2026): faixa e avisos com o nº da plataforma (nome + nº), o nº cru fora das
+// linhas carregadas; o corpo do Enfileirar segue pelo nº de hoje; Puxar e confirmação sem Bling.
+async function m1084() {
+  resposta = [
+    linha(311870, { bloqueio: NCM }),
+    linha(311871, { pedido_marketplace: null }), // balcão: sem nº da plataforma
+    linha(311872, { plataforma: null }), // sem o nome da plataforma: só o nº
+  ]
+  auth.user = { role: 'admin', erp: true }
+  const t = await montar(false)
+  confirmacoes = []
+  toasts = []
+  const p = (numero) => ({ numero, motivo: 'falta o NCM do produto dg1021.pi', bloqueado: true })
+  await t.enfileirar('311870', { comandos: 1, pedidos_ok: 1, pulados: [p('311870'), p('311871'), p('311872'), p('999001')] })
+  assert.deepEqual(confirmacoes, ['Enfileirar a importação de 1 pedido(s)? A marionete vai importar no sistema de destino de cada faturador.'])
+  assert.deepEqual([...t.faixa().querySelectorAll('strong')].map((s) => s.textContent), ['ML MLB311870', '311871', 'MLB311872', '999001'],
+    'nome + nº da plataforma; sem ele (ou fora das linhas carregadas), o número como veio')
+  assert.deepEqual(toasts.find((x) => x.kind === 'warning').lines, [
+    'ML MLB311870: falta o NCM do produto dg1021.pi', '311871: falta o NCM do produto dg1021.pi',
+    'MLB311872: falta o NCM do produto dg1021.pi', '999001: falta o NCM do produto dg1021.pi',
+  ])
+  assert.deepEqual(chamadas.filter((c) => c.method === 'POST').at(-1).body, { numeros: ['311870'] }, 'o corpo segue pelo nº de hoje')
+  assert.ok(!/bling/i.test(t.el.textContent), 'nunca "Bling" na tela')
+
+  // Puxar do pedido: pelo nº da plataforma; o corpo continua {pedido_bling}; erro sem Bling
+  await click(t.el.querySelector('[data-acao="conferir-frete"]'))
+  const campo = t.el.querySelector('input[placeholder="Nº do pedido na plataforma"]')
+  assert.ok(campo, 'placeholder "Nº do pedido na plataforma"')
+  campo.value = '2612162AWPSD54'; campo.dispatchEvent(new window.Event('input', { bubbles: true })); await tick()
+  conferirResp = { erro: { data: { detail: { code: 'nf_pedido_nao_encontrado' } } } }
+  await click(botao(t.el, /^Puxar$/))
+  assert.deepEqual(chamadas.at(-1), { url: '/api/nf-cadastro/faturamento/conferir-frete/auto', method: 'POST', body: { pedido_bling: '2612162AWPSD54' } })
+  assert.ok(limpo(t.el.textContent).includes('Pedido não encontrado'))
+  await click([...t.el.querySelectorAll('button')].filter((b) => /^Cotar$/.test(b.textContent.trim()))[0])
+  assert.deepEqual(chamadas.at(-1), { url: '/api/nf-cadastro/faturamento/conferir-frete/pedido', method: 'POST', body: { pedido_bling: '2612162AWPSD54' } })
+  assert.ok(limpo(t.el.textContent).includes('Pedido não encontrado'))
+  assert.ok(!/bling/i.test(t.el.textContent), 'nem no Conferir frete')
   t.fim()
 }
 
@@ -595,6 +646,8 @@ async function run() {
   await seloEstoqueDeVenda()
   await enfileirarEstoqueDeVenda()
   await bloqueioComANota()
+  await m1084()
+  console.log('ok — nf-faturamento (M-1084): faixa e avisos com nome + nº da plataforma (cru fora das linhas), corpo pelo nº de hoje, Puxar pelo nº da plataforma, textos sem Bling')
   console.log('ok — nf-faturamento (M-303 × M-807): pendente + bloqueio + NF embalagem emitida → OK, sem texto, fora do contador')
   console.log('ok — nf-faturamento (M-303): selo "Bloqueado"/texto embaixo, "Abrir produto" (constante ligada), contador, faixa vermelha (fila e planilha, 422, Fechar)')
   console.log('ok — nf-faturamento (M-708): title do selo com o motivo do Estoque de venda (pendente, sem_estoque, erro), aviso amarelo dos pulados e aviso dos avisos (Observar)')
