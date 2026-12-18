@@ -918,6 +918,104 @@ def _nome_do_numero(cadastro: Sequence[Any]) -> str | None:
     return next(((r.name or "").strip() for r in cadastro if (r.name or "").strip()), None)
 
 
+# 17/12/2026: o código que só o Estoque do DaVinci tem. O ERP abre um registro novo do produto num
+# armazém (dg053.pi, dg054.pi, dg087.pi das devoluções de 17/12; os kits dg053.pi+a001.pi…) ou um
+# número inteiro (uwp001m1.110/.220/.pct/.ro) sem ganhar linha em `products` (a cópia do Bling).
+# A busca montava os produtos só pela cópia: digitar "dg053.pi" não achava nada, o número que só o
+# ERP tem nunca aparecia e o número com todos os registros inativos na cópia sumia mesmo com saldo
+# no ERP. Agora os códigos ATIVOS da leitura do Estoque que a cópia (ativa) não tem entram no
+# número deles (`CodigoVenda.numero`): a busca casa o texto também com eles. O saldo já era o do
+# Estoque (`saldo_do_numero`). Nada é gravado na cópia nem na conta de origem. Os números da cópia
+# saem como antes (o mesmo código, nome e saldo); Estoque de venda Desligado = nenhum código do
+# ERP (a busca de sempre).
+
+
+def grupos_da_busca(
+    linhas: Sequence[Any], leitura: saldo_lojas_erp.Leitura, fora: set[str]
+) -> tuple[dict[str, list[Any]], dict[str, list[str]]]:
+    """(os registros ATIVOS da cópia por número, como sempre; os códigos ATIVOS do Estoque que a
+    cópia ativa não tem, por número, em ordem). Os números de `fora` (os do pedido) não entram.
+    PURA."""
+    tags = leitura.tags
+    grupos: dict[str, list[Any]] = {}
+    na_copia: set[str] = set()
+    for r in linhas:
+        na_copia.add(_chave(r.sku))
+        n = saldo_lojas_erp.numero_do_codigo(r.sku, tags)
+        if n and n not in fora:
+            grupos.setdefault(n, []).append(r)
+    so_no_estoque: dict[str, list[str]] = {}
+    for c in leitura.codigos.values():  # vazio com o Estoque de venda Desligado
+        codigo, n = _chave(c.sku), _chave(c.numero)
+        if c.ativo and codigo and n and codigo not in na_copia and n not in fora:
+            so_no_estoque.setdefault(n, []).append(codigo)
+    for codigos in so_no_estoque.values():
+        codigos.sort()
+    return grupos, so_no_estoque
+
+
+async def _nomes_no_estoque(codigos: Sequence[str]) -> dict[str, dict]:
+    """O nome dos códigos no Estoque (`pedidos_estoque_catalogo.por_sku`). À parte para os
+    testes."""
+    from app.services import pedidos_estoque_catalogo  # import tardio: puxa o Estoque inteiro
+
+    return await pedidos_estoque_catalogo.por_sku(codigos)
+
+
+async def _nomes_sem_registro_ativo(
+    session: AsyncSession, codigos: Mapping[str, Sequence[str]], tags: tuple[str, ...]
+) -> dict[str, str]:
+    """{número: nome} dos números sem registro ativo na cópia: o da cópia do número (inativo ou
+    excluído; a mesma ordem de `_cadastro_do_numero`), senão o do Estoque. Uma consulta à cópia e
+    uma leitura do Estoque (só dos que ainda não têm nome); o Estoque fora deixa o número sem nome
+    (quem chama mostra o código), sem erro."""
+    primeiras = sorted({n.split("+")[0] for n in codigos if n.split("+")[0]})
+    chave_sql = func.lower(func.btrim(Product.sku))
+    linhas: Sequence[Any] = ()
+    if primeiras:
+        linhas = (
+            await session.execute(
+                select(Product.sku, Product.name, Product.situacao).where(
+                    or_(*(chave_sql.startswith(p, autoescape=True) for p in primeiras))
+                )
+            )
+        ).all()
+    da_copia: dict[str, list[Any]] = {}
+    for r in linhas:
+        n = saldo_lojas_erp.numero_do_codigo(r.sku, tags)
+        if n in codigos:
+            da_copia.setdefault(n, []).append(r)
+    nomes: dict[str, str] = {}
+    for n, registros in da_copia.items():
+        registros.sort(key=lambda r: (not _ativo(r.situacao), _chave(r.sku)))
+        if nome := _nome_do_numero(registros):
+            nomes[n] = nome
+    faltam = sorted({c for n, cs in codigos.items() if n not in nomes for c in cs})
+    if not faltam:
+        return nomes
+    try:
+        lidos = await _nomes_no_estoque(faltam)
+    except Exception as e:  # noqa: BLE001 — o Estoque não respondeu: o código no lugar do nome
+        logger.info("pedido_alteracao_busca_nome_sem_leitura", err=type(e).__name__)
+        return nomes
+    for n, cs in codigos.items():
+        if n in nomes:
+            continue
+        nome = next(
+            (
+                p["nome"].strip()
+                for c in cs
+                if isinstance((p := lidos.get(c)), dict)
+                and isinstance(p.get("nome"), str)
+                and p["nome"].strip()
+            ),
+            None,
+        )
+        if nome:
+            nomes[n] = nome
+    return nomes
+
+
 async def buscar_pelo_numero(
     session: AsyncSession,
     termo: str,
@@ -930,7 +1028,10 @@ async def buscar_pelo_numero(
     saldo do Estoque do DaVinci. Acha pelo nome, pelo número ou pelo código de qualquer armazém,
     sem acento e sem maiúscula; só entra o que tem o Disponível pedido em algum armazém. Primeiro o
     código igual ao digitado, depois os que começam por ele, depois A–Z pelo nome; até `maximo` e o
-    `total` achado. Estoque sem leitura = `indisponivel`."""
+    `total` achado. Estoque sem leitura = `indisponivel`.
+
+    17/12/2026: também os códigos ativos que só o Estoque tem (`grupos_da_busca`): acham pelo
+    código; o nome é o da cópia do número, senão o do Estoque, senão o próprio código."""
     alvo = _sem_acento(termo).strip()
     if not alvo:
         return {"itens": [], "total": 0}
@@ -944,37 +1045,56 @@ async def buscar_pelo_numero(
             )
         )
     ).all()
-    grupos: dict[str, list[Any]] = {}
-    for r in linhas:
-        n = saldo_lojas_erp.numero_do_codigo(r.sku, tags)
-        if n and n not in fora:
-            grupos.setdefault(n, []).append(r)
+    grupos, so_no_estoque = grupos_da_busca(linhas, leitura, fora)
     minimo = max(1, int(quantidade))
     achados: list[dict[str, Any]] = []
-    for n, registros in grupos.items():
-        if alvo not in _sem_acento(n) and not any(
-            alvo in _sem_acento(r.name) or alvo in _sem_acento(r.sku) for r in registros
+    sem_nome: dict[str, list[str]] = {}
+    for n in [*grupos, *(x for x in so_no_estoque if x not in grupos)]:
+        registros = grupos.get(n, [])
+        codigos = so_no_estoque.get(n, [])
+        if (
+            alvo not in _sem_acento(n)
+            and not any(
+                alvo in _sem_acento(r.name) or alvo in _sem_acento(r.sku) for r in registros
+            )
+            and not any(alvo in _sem_acento(c) for c in codigos)
         ):
             continue
         registros.sort(key=lambda r: _chave(r.sku))
         tem, melhor, soma = saldo_do_numero(leitura, n, registros)
         if not tem or melhor < minimo:
             continue
+        if not registros:
+            sem_nome[n] = codigos
         achados.append({"sku": n, "nome": _nome_do_numero(registros) or n, "disponivel": soma})
+    if sem_nome:
+        nomes = await _nomes_sem_registro_ativo(session, sem_nome, tags)
+        for x in achados:
+            if x["sku"] in nomes:
+                x["nome"] = nomes[x["sku"]]
     # 17/12/2026 (Eduardo: "não está aparecendo o código da mochila sozinho, o bp003"): A–Z pelo
     # nome punha os 145 kits com o bp003 ("Kit Malas…") antes da "Mochila" e ela caía fora dos 8.
     # Primeiro o produto com o código igual ao digitado, depois os que começam por ele, depois o
-    # resto A–Z pelo nome.
-    achados.sort(key=lambda x: (_ordem_do_codigo(x["sku"], alvo), _sem_acento(x["nome"]), x["sku"]))
+    # resto A–Z pelo nome. O código digitado com o armazém (bp003.pi, dg053.pi) vale pelo número.
+    numero_do_alvo = saldo_lojas_erp.numero_do_codigo(alvo, tags)
+    achados.sort(
+        key=lambda x: (
+            _ordem_do_codigo(x["sku"], alvo, numero_do_alvo),
+            _sem_acento(x["nome"]),
+            x["sku"],
+        )
+    )
     return {"itens": achados[:maximo], "total": len(achados)}
 
 
-def _ordem_do_codigo(numero: str, alvo: str) -> int:
-    """0 = o código é o digitado; 1 = começa por ele; 2 = o resto (achado no nome ou no meio)."""
+def _ordem_do_codigo(numero: str, alvo: str, numero_do_alvo: str = "") -> int:
+    """0 = o código é o digitado (ou o número dele, sem o armazém); 1 = começa por ele; 2 = o resto
+    (achado no nome ou no meio)."""
     codigo = _sem_acento(numero).strip()
-    if codigo == alvo:
+    base = numero_do_alvo or alvo
+    if codigo in (alvo, base):
         return 0
-    return 1 if codigo.startswith(alvo) else 2
+    return 1 if codigo.startswith(alvo) or codigo.startswith(base) else 2
 
 
 async def incluidos_no_pedido(session: AsyncSession, bling_id: int | None) -> list[str]:
