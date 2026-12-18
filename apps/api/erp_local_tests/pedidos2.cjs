@@ -1179,6 +1179,17 @@ test('08/12: the sale window corrects the client and the delivery address by han
  assert.ok(d.getElementById('store-sale-edit'));
 });
 
+test('M-1054: a ficha "Pedido de venda - N" sem o selo "lote do Bling" na coluna Código (o servidor segue mandando lot_from_bling)',async()=>{
+ const e=await setup(),d=e.d;
+ e.f.comprador={items:[{name:'Uranyx F105 12.64 - Preto',seller_sku:'dg017.sp',sku:'dg017.sp',linked:true,quantity:'1',unit_price:'100',total:'100',lot_from_bling:true}],item_count:1,quantity_sum:1};
+ e.abrirFicha();await settle();
+ const ficha=d.querySelector('.sale-detail');assert.ok(ficha,'a ficha abriu');
+ const linha=[...ficha.querySelectorAll('tr')].find(tr=>/Uranyx F105/.test(tr.textContent));assert.ok(linha,'a linha do item');
+ assert.ok([...linha.cells].some(td=>td.textContent==='dg017.sp'),'o código sozinho');
+ assert.doesNotMatch(linha.textContent,/lote|Bling/i);assert.equal(ficha.querySelector('[title="Lote que está no Bling"]'),null);
+ assert.doesNotMatch(ficha.textContent,/lote do Bling/);
+});
+
 test('30/11: Situações do pedido joins the occurrences the reader brought with the changes DaVinci recorded, each change once',async()=>{
  const e=await setup(),d=e.d;
  const oc=(id,data,hora,sid,nome,usuario='HEISENBERG',texto='Situação alterada via API v3')=>({id:String(id),data,hora,situacao:{id:String(sid),nome},usuario,texto});
