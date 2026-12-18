@@ -30,13 +30,26 @@ pelo `tipo`. Cada linha é UMA conta; o Parcelamento e a Frequência lançam vá
 - `pago_em` e `pago_por` (15/12/2026, migration 0656): a BAIXA da conta a pagar (o botão Pago da
   aba Pagar). Vazio = em aberto. A conta paga não se edita, não se exclui e não se estorna: antes
   é preciso desfazer o Pago.
+
+M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria (`financeiro_categorias`,
+a classe FinanceiroCategoria no fim deste arquivo). Ainda NÃO ligada à conta (é a fase 3).
 """
 
 from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Integer, Numeric, Text, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    Text,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -210,3 +223,68 @@ class FinanceiroConta(Base, TimestampMixin):
     # do corpo: o 2º clique devolve esta conta, e a mesma chave com outro corpo é recusada.
     lancar_chave: Mapped[str | None] = mapped_column(Text)
     lancar_assinatura: Mapped[str | None] = mapped_column(Text)
+
+
+# M-1093 (Financeiro fase 2, 17/12/2026): os tipos da categoria financeira. 'fora_resultado' = não
+# entra no resultado (compra de mercadoria, consórcio, financiamento, investimento, retirada…).
+TIPOS_CATEGORIA = ("despesa", "receita", "fora_resultado")
+CATEGORIA_NOME_MAX = 100
+# A "falta de grupo" no índice único do nome: as categorias sem grupo disputam o nome entre si.
+SEM_GRUPO = "00000000-0000-0000-0000-000000000000"
+
+
+class FinanceiroCategoria(Base, TimestampMixin):
+    """M-1093 (Financeiro fase 2, prévia 188 aprovada pelo dono em 17/12/2026): Cadastros ›
+    Financeiro › Categoria, a categoria financeira (o plano de contas).
+
+    - `nome`: obrigatório, até 100; único dentro do mesmo grupo sem diferenciar maiúscula ("Frete"
+      sem grupo e "FRETE" dentro de Transporte podem; dois "Frete" sem grupo, não).
+    - `parent_id`: o grupo = outra categoria SEM grupo (um nível só; a rota confere e trava as duas
+      linhas). RESTRICT: o grupo com categorias dentro não sai.
+    - `tipo`: 'despesa' | 'receita' | 'fora_resultado' (obrigatório; a filha não precisa ter o tipo
+      do grupo: IMOBILIZADO (ATIVO), dentro de Material, é fora do resultado).
+    - `ativa`: padrão sim. A categoria que não pode sair (em uso) se desativa.
+    - `bling_id`: o código da categoria no Bling (as 64 da carga única,
+      scripts/financeiro_categorias_carga.py); opcional e único. A tela não mostra nem grava.
+
+    Ainda NÃO é ligada à conta a pagar/receber (fase 3). O Histórico grava pelo gatilho (migration
+    0699)."""
+
+    __tablename__ = "financeiro_categorias"
+    __table_args__ = (
+        CheckConstraint("tipo IN ('despesa', 'receita', 'fora_resultado')", name="tipo_valido"),
+        CheckConstraint("length(btrim(nome)) > 0", name="nome_preenchido"),
+        CheckConstraint(f"length(nome) <= {CATEGORIA_NOME_MAX}", name="nome_tamanho"),
+        CheckConstraint("parent_id IS NULL OR parent_id <> id", name="grupo_outra"),
+        Index(
+            "uq_financeiro_categorias_grupo_nome",
+            text(f"coalesce(parent_id, '{SEM_GRUPO}'::uuid)"),
+            text("lower(nome)"),
+            unique=True,
+        ),
+        Index(
+            "uq_financeiro_categorias_bling_id",
+            "bling_id",
+            unique=True,
+            postgresql_where=text("bling_id IS NOT NULL"),
+        ),
+        Index("ix_financeiro_categorias_parent_id", "parent_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    nome: Mapped[str] = mapped_column(Text, nullable=False)
+    parent_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_categorias.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    tipo: Mapped[str] = mapped_column(Text, nullable=False)
+    ativa: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    bling_id: Mapped[str | None] = mapped_column(Text, nullable=True)

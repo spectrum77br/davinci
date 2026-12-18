@@ -18,6 +18,9 @@ BLOQUEADAS: dict[str, str] = {
     "DELETE /api/claude-conector/{conector_id}": "acesso",
     "DELETE /api/companies/{company_id}/certificates/{cert_id}": "senha",
     "DELETE /api/conciliacao/melhor-envio/token": "senha",
+    # M-1093 (17/12/2026): a IA do Gerente não exclui nem altera categoria financeira (Cadastros ›
+    # Financeiro › Categoria); ler e incluir (com aviso, em CUIDADOS) pode.
+    "DELETE /api/financeiro/categorias/{categoria_id}": "dinheiro",
     "DELETE /api/financeiro/contas/pagar/{id_}/pago": "dinheiro",
     "DELETE /api/gerentes-openbot/{gerente_id}": "acesso",
     "DELETE /api/redes-sociais/{rede_id}/conectar": "senha",
@@ -40,6 +43,7 @@ BLOQUEADAS: dict[str, str] = {
     "PATCH /api/bancos/{banco_id}": "dinheiro",
     "PATCH /api/celulares/{celular_id}": "senha",
     "PATCH /api/companies/{company_id}/certificates/{cert_id}": "senha",
+    "PATCH /api/financeiro/categorias/{categoria_id}": "dinheiro",
     "PATCH /api/gerentes-openbot/{gerente_id}": "acesso",
     "PATCH /api/mail/mailboxes/{mailbox_id}/settings": "acesso",
     "PATCH /api/marketing/accounts/{account_id}/schedule": "dinheiro",
@@ -67,6 +71,7 @@ BLOQUEADAS: dict[str, str] = {
     "POST /api/companies/{company_id}/certificates/{cert_id}/download": "senha",
     "POST /api/conciliacao/amazon/upload/chave": "senha",
     "POST /api/equipes/excluir-varios": "acesso",
+    "POST /api/financeiro/categorias/excluir-varios": "dinheiro",
     "POST /api/financeiro/contas/pagar/{id_}/pago": "dinheiro",
     "POST /api/financeiro/valuation/unlock": "senha",
     "POST /api/gerentes-openbot": "acesso",
@@ -1304,6 +1309,11 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "POST /api/financeiro/agentes/{papel}/excluir-varios": (
         "apaga",
         "Apaga vários cadastros com dados bancários de uma vez e não tem volta; mostre a lista antes.",
+    ),
+    # M-1093: incluir categoria financeira pode, com aviso (alterar e excluir estão em BLOQUEADAS).
+    "POST /api/financeiro/categorias": (
+        "financeiro",
+        "Cria categoria financeira; confira na lista se ela já não existe com outro nome ou em outro grupo.",
     ),
     "POST /api/financeiro/consorcio/excluir-varios": (
         "apaga",
