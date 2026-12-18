@@ -71,6 +71,8 @@ function fake(){
   if(p==='/api/estoque-anuncios/releitura'&&method==='POST')return reply(202,{pedido_id:1,captured_at:f.captured});
   if(p==='/api/estoque-anuncios/copia')return reply(200,{snapshot:{captured_at:f.captured}});
   if(p==='/api/estoque-anuncios/venda')return reply(200,{estoque_produto:3,sem_registro_estoque:false,armazem_flex:null,estoque_flex:null,flex:null});
+  // M-1113: o botão Flex (f.flexTags: o que GET /api/flex/tags responde; sem ele, 404 como para quem não vê o Flex).
+  if(p==='/api/flex/tags'&&method==='GET')return f.flexTags?reply(200,f.flexTags):reply(404,{detail:'Not Found'});
   if(p==='/api/vinculos/manual'&&method==='POST')return reply(200,{acao:'criado',vinculo:{id:'22222222-2222-4333-8444-555555555555',product_id:body.product_id,integration_id:body.integration_id,external_id:body.external_id,variation_id:body.variation_id,stock:3,last_sync_status:'ok',last_sync_at:'2026-12-11T13:00:00Z',origem:'manual',produto_sku:'dg088.ci+a001.ci',produto_nome:'Kit DG088 + A001',produto_situacao:'A',situacao:'Vinculado',external_sku:'dg088+a001',estoque_virtual_ligado:false,estoque_virtual:null,updated_at:'2026-12-11T13:00:00Z'},situacao:'Vinculado',desfeito_a_mao:false,envio:{status:'ok',enviado:3},estoque_no_anuncio:3,aviso:null,avisos:[]});
   return reply(404,{});
  };
@@ -233,4 +235,28 @@ test('M-813: quem vende vê as caixinhas e a lixeira apagadas, sem o botão Lixe
  for(const c of ['/api/anuncios-lixeira/excluir-varios','/api/anuncios-lixeira','/api/anuncios-lixeira/restaurar-varios'])assert.ok(!e.t.pode(c),c);
  assert.equal(await e.t.pedir('/api/anuncios-lixeira/excluir-varios'),'barrado');
  assert.ok(!e.caminhos().some(c=>c.startsWith('/api/anuncios-lixeira')),'nada da lixeira saiu');
+});
+
+// M-1113 (18/12/2026): o botão "Flex" da aba Anúncios para quem vê o Flex e entra na consulta (israel, marrocos, londres,
+// churchill, cairo): a leitura das tags (GET /api/flex/tags) passa pelo nivel.js e o botão aparece pela resposta; a
+// janela abre com os interruptores travados (pode_mudar falso). Ligar e desligar (PUT) não sai daqui: é do administrador.
+test('M-1113: quem vê o Flex na consulta lê as tags, vê o botão depois do Atualizar e a janela com o interruptor travado; o PUT fica barrado; quem não vê o Flex não tem o botão',async()=>{
+ const TAG='33333333-3333-4333-8333-333333333333';
+ const tags={pode_mudar:false,tags:[{tag_id:TAG,tag:'.sp',ligado:true,desligada_em:null,desligada_por:null,contas_por_plataforma:[{plataforma:'Mercado Livre',contas:['atlas']}],contas:[{store_id:TAG,plataforma:'Mercado Livre',conta:'atlas',controla:true,porque:null}],ligados:2,desligados_com_saldo:0,nao_autorizados:0,nao_autorizados_plataformas:[],religados_30d:0,andamento:null}]};
+ const e=await setup(null,f=>{f.flexTags=tags;}),{d}=e;await e.aba('listings');
+ assert.equal(e.t.nivel(),'movimentacao');
+ assert.equal(e.f.calls.filter(c=>c.path==='/api/flex/tags'&&c.method==='GET').length,1,'a leitura saiu');
+ assert.equal(e.t.barrados().length,0);
+ const b=d.querySelector('#anuncios-bar [data-anu-flex]');assert.ok(b,'o botão');assert.equal(b.textContent,'Flex');
+ b.click();await settle(14);
+ const ch=d.querySelector(`#anu-flex [data-anu-flex-tag="${TAG}"]`);assert.ok(ch);assert.equal(ch.disabled,true,'travado');
+ assert.equal(await e.t.pedir('/api/flex/tags'),'saiu','só a leitura das tags');
+ assert.equal(await e.t.pedir(`/api/flex/tags/${TAG}`),'barrado');
+ const put=await e.w.eval(`fetch('/api/flex/tags/${TAG}',{method:'PUT',body:'{"ligado":false}'}).then(()=>'saiu',()=>'barrado')`);
+ assert.equal(put,'barrado');
+ assert.ok(!e.f.calls.some(c=>c.method==='PUT'),'nenhum PUT chegou ao DaVinci');
+ assert.equal(await e.t.pedir('/api/flex/acesso'),'barrado','o /api/flex/acesso segue barrado na consulta');
+ // Quem não vê o Flex: o DaVinci responde 404 e o botão não aparece.
+ const sem=await setup();await sem.aba('listings');
+ assert.equal(sem.d.querySelector('[data-anu-flex]'),null);
 });

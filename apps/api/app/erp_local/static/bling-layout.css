@@ -1980,3 +1980,25 @@ body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 /* M-1020 (17/12/2026): o celular e o tablet não aumentam a letra por conta própria (os títulos e as colunas são medidos na letra
    que a tela pede; o zoom de quem usa continua valendo). */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+/* M-1113 (18/12/2026): a janela "Flex" da aba Anúncios (listings-tab.js, anuFlexAbrir): a tabela das tags no molde
+   das janelas do Estoque (pm-fin-tabela: 12px nas células, cabeçalho 11px em negrito, sem linha vertical), o
+   interruptor do cadastro (product-switch) e as cores do Flex (laranja = desligados com saldo, vermelho = não
+   autorizados, cinza = o que é nota). O botão de desligar da confirmação é o vermelho claro das outras janelas. */
+.product-supplier-dialog.anu-flex-dialog{width:min(860px,calc(100vw - 48px))}
+.anu-flex-dialog .anu-flex-topo{margin:0 36px 12px 0;font-size:12px;line-height:16px;color:rgb(55,65,81)}
+.anu-flex-dialog .anu-flex-rodape{margin:10px 0 0;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.anu-flex-dialog .anu-flex-tabela td{font-variant-numeric:tabular-nums}
+.anu-flex-dialog .anu-flex-tabela td>div+div{margin-top:4px}
+.anu-flex-dialog .anu-flex-tabela small{display:block;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.anu-flex-dialog .anu-flex-tag{font-weight:600;white-space:nowrap}
+.anu-flex-dialog .anu-flex-laranja{color:rgb(194,65,12)}
+.anu-flex-dialog .anu-flex-vermelho{color:rgb(185,28,28)}
+.anu-flex-dialog .anu-flex-cinza{color:rgb(107,114,128)}
+.anu-flex-dialog .anu-flex-anda{margin-top:4px;font-size:11px;line-height:14px;color:rgb(55,65,81)}
+.anu-flex-dialog .anu-flex-chave{margin:0;font-size:12px;font-weight:400}
+.anu-flex-dialog .anu-flex-chave>span{min-height:20px}
+.anu-flex-dialog .product-switch input[type=checkbox]{width:1px;height:1px;min-height:1px}
+.anu-flex-confirma p{margin:0 0 8px;font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.anu-flex-confirma .anu-flex-contas{margin:0 0 8px;padding-left:18px;font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.anu-flex-confirma button.danger{background:#fff;border:.75px solid rgb(252,165,165);color:rgb(185,28,28)}
+.anu-flex-confirma button.danger:hover{background:rgb(254,242,242);filter:none}

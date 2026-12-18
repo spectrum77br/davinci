@@ -190,6 +190,11 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
   if(u.pathname==='/api/erp-local/anuncios/venda')return f.vendaFalha?reply(503,{}):reply(200,f.venda(u.searchParams));
   // M-710: quem vê o Flex (f.flexAcesso); sem ele, 404 (como hoje nos outros testes: sem as duas colunas).
   if(u.pathname==='/api/flex/acesso')return f.flexAcesso?reply(200,{ok:true,cidade:'São Bernardo do Campo',lote:'sp',pode_agir:true}):reply(404,{});
+  // M-1113: o botão Flex (GET /api/flex/tags: f.flexTags, sem ele 404 como para quem não vê o Flex; PUT …/<tag>:
+  // f.flexPut(id, corpo) → [status, resposta]).
+  if(u.pathname==='/api/flex/tags'&&method==='GET'){if(f.holdFlexTags)await f.holdFlexTags;return f.flexTags?reply(200,f.flexTags):reply(404,{detail:'Not Found'});}
+  const tagFlex=u.pathname.match(/^\/api\/flex\/tags\/([^/]+)$/);
+  if(tagFlex&&method==='PUT'){const [st,resp]=f.flexPut?f.flexPut(decodeURIComponent(tagFlex[1]),body):[404,{detail:'Not Found'}];if(st<400)f.flexTags=resp;return reply(st,resp);}
   if(u.pathname==='/api/erp-local/anuncios/codigos'){
    const hold=f.holdCodigos;f.holdCodigos=null;const resp=f.codigosFalha?[500,{message:f.codigosFalha}]:[200,f.codigos(u.searchParams)];
    if(hold)await hold;return reply(...resp);
@@ -247,8 +252,9 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
  return f;
 }
 const setup=(opts={})=>setupCom(fake(opts));
-// prazo (M-359): encurta a espera pelas tags (3 s na tela).
-async function setupCom(f,{prazo=0}={}){
+// prazo (M-359): encurta a espera pelas tags (3 s na tela). codigo (M-1113): as telas com alguma troca (o tempo da
+// releitura da janela Flex).
+async function setupCom(f,{prazo=0,codigo=code}={}){
  const dom=new JSDOM(html,{url:'http://127.0.0.1:8765/',runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document;
  if(prazo){const st=w.setTimeout.bind(w);w.setTimeout=(fn,ms,...a)=>st(fn,ms===3000?prazo:ms,...a);}
@@ -256,7 +262,7 @@ async function setupCom(f,{prazo=0}={}){
  w.fetch=(url,options)=>f.handle(url,options);
  // Um eval só: o const/let do alto dos arquivos não é visto de um segundo eval. A ponte (só do teste)
  // encurta os prazos do Atualizar e manda reler a lista.
- w.eval(code+'\n;window.__anuTeste={description:anuProdutoNome,excelValue:anuExcelValue,tempos:atualizarTempos,reler(){anuKey=null;anuRender();},aoVivo:itens=>stockChangesApply(itens),estado:()=>refresh(),marcar:ids=>{anuMarcar(ids,true);anuRender();}};');
+ w.eval(codigo+'\n;window.__anuTeste={description:anuProdutoNome,excelValue:anuExcelValue,tempos:atualizarTempos,reler(){anuKey=null;anuRender();},aoVivo:itens=>stockChangesApply(itens),estado:()=>refresh(),marcar:ids=>{anuMarcar(ids,true);anuRender();}};');
  await settle();
  d.querySelector('nav [data-page=products]').click();
  const e={dom,w,d,f};
@@ -2449,4 +2455,172 @@ test('M-813: a Lixeira mostra os excluídos e Restaurar devolve o anúncio à li
  assert.ok(dlg().querySelector('[data-lst-lixeira-vazia]'),'a lixeira ficou vazia');
  await settle(12);
  assert.ok(e.anuncios().includes('333'),'a linha voltou à lista');
+});
+
+// ─── M-1113 (18/12/2026): o botão "Flex" depois do Atualizar e a janela que liga e desliga o Flex por tag ────────────
+// O que GET /api/flex/tags responde (M-1112): .sp com 2 contas do ML e 8 lojas da Shopee, .cd com as 4 de mala do ML
+// (esperando liberação). Só números, códigos e contagens.
+const TAG_SP='11111111-1111-4111-8111-111111111111',TAG_CD='22222222-2222-4222-8222-222222222222';
+const conta=(plataforma,nome,controla=true,porque=null)=>({store_id:randomUUID(),plataforma,conta:nome,controla,porque});
+function flexTags({pode=true,sp={},cd={}}={}){
+ const shopee=['atv','barbosa','fiore','jlas','mega','mini','victor mei','vita'];
+ return {pode_mudar:pode,tags:[
+  // Fora de ordem de propósito: a janela mostra em A–Z.
+  {tag_id:TAG_SP,tag:'.sp',ligado:true,desligada_em:null,desligada_por:null,
+   contas_por_plataforma:[{plataforma:'Mercado Livre',contas:['atlas','fiore']},{plataforma:'Shopee',contas:shopee}],
+   contas:[conta('Mercado Livre','atlas'),conta('Mercado Livre','fiore'),...shopee.map(n=>conta('Shopee',n))],
+   ligados:118,desligados_com_saldo:169,nao_autorizados:10,nao_autorizados_plataformas:['Mercado Livre'],religados_30d:3,andamento:null,...sp},
+  {tag_id:TAG_CD,tag:'.cd',ligado:true,desligada_em:null,desligada_por:null,
+   contas_por_plataforma:[{plataforma:'Mercado Livre',contas:['forpaper','kfa','marquezini','poofy']}],
+   contas:['forpaper','kfa','marquezini','poofy'].map(n=>conta('Mercado Livre',n,false,'Espera liberação')),
+   ligados:6756,desligados_com_saldo:0,nao_autorizados:0,nao_autorizados_plataformas:[],religados_30d:0,andamento:null,...cd},
+ ]};
+}
+const codeFlexRapido=code.replace('const ANU_FLEX_RELER_MS=10000;','const ANU_FLEX_RELER_MS=25;');
+async function setupFlex(opts={}){
+ const f=fake(opts);f.flexTags=opts.flexTags===undefined?flexTags():opts.flexTags;
+ const e=await setupCom(f,{codigo:codeFlexRapido});await e.listings();
+ e.janela=()=>e.d.getElementById('anu-flex');
+ e.confirma=()=>e.d.getElementById('anu-flex-confirma');
+ e.botaoFlex=()=>e.d.querySelector('#anuncios-bar [data-anu-flex]');
+ e.linhas=()=>[...e.janela().querySelectorAll('tbody tr[data-anu-flex-linha]')].map(tr=>[...tr.children].map(td=>td.textContent.replace(/\s+/g,' ').trim()));
+ e.chave=tag=>e.janela().querySelector(`[data-anu-flex-tag="${tag}"]`);
+ e.gets=()=>f.calls.filter(c=>c.path==='/api/flex/tags'&&c.method==='GET');
+ e.puts=()=>f.calls.filter(c=>c.path.startsWith('/api/flex/tags/')&&c.method==='PUT');
+ return e;
+}
+
+test('M-1113: the "Flex" button comes right after Atualizar for whoever sees the Flex (GET /api/flex/tags), plain while every tag is on; nobody else sees it; Produto x Anúncio has no Flex button',async()=>{
+ const sem=await setup();await sem.listings();
+ assert.deepEqual(barraBotoes(sem.d),['Plataforma','Contas','Equipes','Layout','Excel','Atualizar'],'404 (não vê o Flex): sem o botão');
+ assert.equal(sem.f.calls.filter(c=>c.path==='/api/flex/tags').length,1,'uma leitura só');
+ const e=await setupFlex(),d=e.d;
+ assert.deepEqual(barraBotoes(d),['Plataforma','Contas','Equipes','Layout','Excel','Atualizar','Flex']);
+ const b=e.botaoFlex();
+ assert.equal(b.previousElementSibling.querySelector?.('[data-atualizar-menu]')?.textContent.trim()??b.previousElementSibling.textContent.trim(),'Atualizar','logo depois do Atualizar');
+ assert.ok(b.classList.contains('catalog-bar-button'));assert.equal(b.classList.contains('is-filtered'),false,'tudo ligado: botão claro');
+ assert.equal(b.textContent,'Flex','sem contagem');
+ assert.deepEqual(e.gets().map(c=>c.credentials),['same-origin']);
+ // A Produto x Anúncio usa a mesma barra e não tem o botão.
+ d.querySelector('[data-products-view=product_ads]').click();await settle();
+ assert.equal(d.querySelector('[data-anu-flex]'),null);
+ // De volta: o botão segue lá, sem ler de novo a cada desenho.
+ d.querySelector('[data-products-view=listings]').click();await settle();
+ assert.ok(e.botaoFlex());assert.equal(e.gets().length,1);
+ // Com alguma tag desligada, cheio da cor do tema.
+ const off=await setupFlex({flexTags:flexTags({cd:{ligado:false,desligada_em:'2026-12-18T23:30:00Z',desligada_por:'joana'}})});
+ assert.ok(off.botaoFlex().classList.contains('is-filtered'));assert.equal(off.botaoFlex().textContent,'Flex');
+});
+
+test('M-1113: the Flex window — text on top, one row per tag in A–Z (Tag, Contas by platform, Na loja agora, Flex), lines with 0 hidden, thousands with a dot, the orange note for accounts the robot does not control, the footer, × and Fechar',async()=>{
+ const e=await setupFlex(),d=e.d;
+ e.botaoFlex().click();await settle();
+ const j=e.janela();assert.ok(j,'a janela abriu');
+ assert.equal(j.querySelector('h2').textContent,'Flex');
+ assert.ok(j.classList.contains('pm-fin-dialog'),'o molde das janelas do Estoque');
+ assert.equal(j.querySelector('.anu-flex-topo').textContent,'O Flex fica ligado em todo anúncio com saldo no armazém da conta. A cada 1 hora o sistema confere as lojas e liga de novo o que estiver desligado. Só desliga com saldo 0 ou quando a tag é desligada aqui.');
+ assert.deepEqual([...j.querySelectorAll('thead th')].map(th=>th.textContent),['Tag','Contas','Na loja agora','Flex']);
+ // Cada linha da célula é um bloco: o texto junta os blocos.
+ assert.deepEqual(e.linhas(),[
+  ['.cd','Mercado Livre: forpaper, kfa, marquezini, poofy','6.756 ligadosO sistema ainda não liga nem desliga pelo saldo nestas contas.','Ligado'],
+  ['.sp','Mercado Livre: atlas, fioreShopee: atv, barbosa, fiore, jlas, mega, mini, victor mei, vita','118 ligados169 desligados com saldoligam na próxima varredura10 não autorizadoso Mercado Livre recusa ligar3 religados em 30 dias','Ligado'],
+ ]);
+ assert.deepEqual([...j.querySelector(`[data-anu-flex-linha="${TAG_SP}"]`).children[2].children].map(x=>x.firstChild.textContent),['118 ligados','169 desligados com saldo','10 não autorizados','3 religados em 30 dias']);
+ const sp=j.querySelector(`[data-anu-flex-linha="${TAG_SP}"]`),cd=j.querySelector(`[data-anu-flex-linha="${TAG_CD}"]`);
+ assert.deepEqual([...sp.children[1].children].map(x=>x.textContent),['Mercado Livre: atlas, fiore','Shopee: atv, barbosa, fiore, jlas, mega, mini, victor mei, vita'],'uma linha por plataforma');
+ assert.ok(sp.querySelector('[data-anu-flex-com-saldo]').classList.contains('anu-flex-laranja'));
+ assert.equal(sp.querySelector('[data-anu-flex-com-saldo] small').textContent,'ligam na próxima varredura');
+ assert.ok(sp.querySelector('[data-anu-flex-nao-autorizados]').classList.contains('anu-flex-vermelho'));
+ assert.ok(sp.querySelector('[data-anu-flex-religados]').classList.contains('anu-flex-cinza'));
+ assert.equal(cd.querySelector('[data-anu-flex-com-saldo]'),null,'linha com 0 não aparece');assert.equal(cd.querySelector('[data-anu-flex-religados]'),null);
+ assert.ok(cd.querySelector('[data-anu-flex-nao-controla]').classList.contains('anu-flex-laranja'));
+ // As cores (o CSS de verdade não está no jsdom: as regras existem no bling-layout.css).
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
+ for(const regra of ['.anu-flex-dialog .anu-flex-laranja{color:','.anu-flex-dialog .anu-flex-vermelho{color:','.anu-flex-dialog .anu-flex-cinza{color:','.anu-flex-confirma button.danger{'])assert.ok(css.includes(regra),regra);
+ // Interruptor: o do cadastro (product-switch), ligado nas duas, solto para o administrador.
+ assert.ok(e.chave(TAG_SP).closest('.product-switch'));assert.equal(e.chave(TAG_SP).checked,true);assert.equal(e.chave(TAG_SP).disabled,false);
+ assert.equal(j.querySelector('.anu-flex-rodape').textContent,'As tags e contas vêm de Cadastros › Contas, coluna Flex. Só administrador liga ou desliga.');
+ // Fecha pelo ×; abre de novo e fecha pelo "Fechar".
+ j.querySelector('.pm-fin-x').click();await settle();assert.equal(e.janela(),null);
+ e.botaoFlex().click();await settle();
+ const fechar=[...e.janela().querySelectorAll('.form-footer button')].find(b=>b.textContent==='Fechar');assert.ok(fechar);fechar.click();await settle();assert.equal(e.janela(),null);
+ // Sem trabalho rodando, não relê sozinha.
+ const n=e.gets().length;await wait(80);assert.equal(e.gets().length,n);
+});
+
+test('M-1113: turning a tag off asks first (Voltar keeps it on and sends nothing), then the switch flips, the row shows "Desligando… N de M" re-read every 10 s while the window is open, "por FULANO em dd/mm às hh:mm", and the button fills with the theme color',async()=>{
+ const e=await setupFlex(),d=e.d;
+ let leituras=0;
+ e.f.flexPut=(id,corpo)=>{
+  assert.equal(id,TAG_SP);
+  const t=flexTags({sp:{ligado:corpo.ligado,desligada_em:corpo.ligado?null:'2026-12-18T23:30:00Z',desligada_por:corpo.ligado?null:'joana',andamento:{id:7,acao:corpo.ligado?'ligar':'desligar',feitos:0,total:118}}});
+  return [200,t];
+ };
+ e.botaoFlex().click();await settle();
+ e.chave(TAG_SP).click();await settle();
+ let c=e.confirma();assert.ok(c,'pergunta antes');
+ assert.equal(c.querySelector('h2').textContent,'Desligar o Flex da tag .sp?');
+ assert.deepEqual([...c.querySelectorAll('p')].map(p=>p.textContent),['O sistema desliga o Flex de 118 anúncios ligados nas contas:','Enquanto estiver desligado aqui, o sistema não liga de novo, e desliga outra vez se alguém ligar na conta.']);
+ assert.deepEqual([...c.querySelectorAll('.anu-flex-contas li')].map(li=>li.textContent),['Mercado Livre: atlas, fiore','Shopee: atv, barbosa, fiore, jlas, mega, mini, victor mei, vita']);
+ assert.deepEqual([...c.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.classList.contains('danger')]),[['Voltar',false],['Desligar o Flex da .sp',true]]);
+ c.querySelector('[data-anu-flex-nao]').click();await settle();
+ assert.equal(e.confirma(),null);assert.equal(e.chave(TAG_SP).checked,true,'Voltar: o interruptor volta');assert.equal(e.puts().length,0);
+ // Agora confirma.
+ e.chave(TAG_SP).click();await settle();e.confirma().querySelector('[data-anu-flex-sim]').click();await settle(12);
+ assert.deepEqual(e.puts().map(c=>[c.path,c.body,c.credentials]),[[`/api/flex/tags/${TAG_SP}`,{ligado:false},'same-origin']]);
+ assert.equal(e.chave(TAG_SP).checked,false);
+ const linha=()=>e.janela().querySelector(`[data-anu-flex-linha="${TAG_SP}"]`);
+ assert.equal(linha().querySelector('[data-anu-flex-andamento]').textContent,'Desligando… 0 de 118');
+ assert.equal(linha().querySelector('[data-anu-flex-quem]').textContent,'por joana em 18/12 às 20:30');
+ assert.equal(linha().querySelector('.product-switch small').textContent,'Desligado');
+ assert.equal(linha().querySelector('[data-anu-flex-com-saldo] small').textContent,'ligam quando a tag for ligada');
+ assert.ok(e.botaoFlex().classList.contains('is-filtered'),'o botão fica cheio da cor do tema');
+ // Relê enquanto o trabalho roda (10 s na tela; aqui 25 ms) e para quando acaba.
+ const antes=e.gets().length;
+ e.f.flexTags=flexTags({sp:{ligado:false,desligada_em:'2026-12-18T23:30:00Z',desligada_por:'joana',andamento:{id:7,acao:'desligar',feitos:60,total:118}}});
+ await wait(60);await settle();
+ assert.ok(e.gets().length>antes,'releu');
+ assert.equal(linha().querySelector('[data-anu-flex-andamento]').textContent,'Desligando… 60 de 118');
+ e.f.flexTags=flexTags({sp:{ligado:false,desligada_em:'2026-12-18T23:30:00Z',desligada_por:'joana'}});
+ await wait(60);await settle();
+ assert.equal(linha().querySelector('[data-anu-flex-andamento]'),null,'acabou');
+ leituras=e.gets().length;await wait(80);assert.equal(e.gets().length,leituras,'sem trabalho, para de reler');
+ // Fechada a janela, nada mais é lido.
+ e.janela().querySelector('.pm-fin-x').click();await settle();
+ e.f.flexTags=flexTags({sp:{ligado:false,andamento:{id:8,acao:'desligar',feitos:1,total:2}}});
+ leituras=e.gets().length;await wait(80);assert.equal(e.gets().length,leituras);
+});
+
+test('M-1113: turning a tag back on asks with its own text; a server error shows in the window and the switch goes back',async()=>{
+ const e=await setupFlex({flexTags:flexTags({cd:{ligado:false,desligada_em:'2026-12-18T23:30:00Z',desligada_por:'joana',ligados:0}})}),d=e.d;
+ e.f.flexPut=()=>[503,{detail:{code:'fila_indisponivel',detalhe:'o Flex da tag mudou, mas o trabalho na loja não começou; tente de novo em instantes'}}];
+ e.botaoFlex().click();await settle();
+ assert.equal(e.chave(TAG_CD).checked,false);
+ e.chave(TAG_CD).click();await settle();
+ const c=e.confirma();
+ assert.equal(c.querySelector('h2').textContent,'Ligar o Flex da tag .cd?');
+ assert.deepEqual([...c.querySelectorAll('p')].map(p=>p.textContent),['O sistema liga de novo o Flex dos anúncios com saldo no .cd.']);
+ assert.deepEqual([...c.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.classList.contains('danger')]),[['Voltar',false],['Ligar o Flex da .cd',false]]);
+ c.querySelector('[data-anu-flex-sim]').click();await settle(12);
+ assert.deepEqual(e.puts().map(x=>x.body),[{ligado:true}]);
+ const erro=e.janela().querySelector('[data-anu-flex-erro]');
+ assert.equal(erro.hidden,false);assert.equal(erro.textContent,'o Flex da tag mudou, mas o trabalho na loja não começou; tente de novo em instantes');
+ assert.equal(e.chave(TAG_CD).checked,false,'o interruptor volta');
+ assert.ok(e.botaoFlex().classList.contains('is-filtered'));
+ // 403 (não é administrador): a frase da tela.
+ e.f.flexPut=()=>[403,{detail:{code:'so_admin',detalhe:'só um administrador liga ou desliga o Flex'}}];
+ e.chave(TAG_CD).click();await settle();e.confirma().querySelector('[data-anu-flex-sim]').click();await settle(12);
+ assert.equal(e.janela().querySelector('[data-anu-flex-erro]').textContent,'Só administrador liga ou desliga o Flex.');
+});
+
+test('M-1113: whoever is not an administrator sees the window with the switches locked and sends nothing',async()=>{
+ const e=await setupFlex({flexTags:flexTags({pode:false})}),d=e.d;
+ e.botaoFlex().click();await settle();
+ for(const tag of [TAG_SP,TAG_CD]){
+  const ch=e.chave(tag);assert.equal(ch.disabled,true);
+  assert.equal(ch.closest('.product-switch').title,'Só administrador liga ou desliga');
+  ch.click();await settle();
+ }
+ assert.equal(e.confirma(),null);assert.equal(e.puts().length,0);
+ assert.match(e.janela().textContent,/Só administrador liga ou desliga\./);
 });

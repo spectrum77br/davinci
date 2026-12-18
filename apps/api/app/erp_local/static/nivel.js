@@ -86,6 +86,10 @@ const erpRotaDeLogistica=(c,metodo,url,options)=>{
 const ERP_ROTAS_ANUNCIOS=['/api/vinculos/manual','/api/vinculos/manual/desfazer','/api/anuncios/atualizar-contas','/api/anuncios/atualizar-contas/contas','/api/anuncios/atualizar-um','/api/anuncios/vincular-ao-abrir','/api/produto-cadastros/listas'];
 const ERP_ROTAS_ANUNCIOS_RE=/^\/api\/(estoque-anuncios\/[a-z-]+|jobs\/[0-9a-f-]{36}|product-links\/[0-9a-f-]{36}\/estoque-virtual)$/i;
 const erpRotaDeAnuncios=c=>ERP_ROTAS_ANUNCIOS.includes(c)||ERP_ROTAS_ANUNCIOS_RE.test(c);
+// M-1113 (18/12/2026): o botão "Flex" da aba Anúncios (listings-tab.js) aparece pela resposta de GET /api/flex/tags — a
+// leitura das tags, de quem vê o Flex (o DaVinci responde 404 aos outros). Só a LEITURA sai daqui: ligar e desligar a
+// tag (PUT /api/flex/tags/<tag>) é só do administrador, que abre o ERP inteiro. O /api/flex/acesso segue barrado.
+const erpRotaDoBotaoFlex=(c,metodo)=>c==='/api/flex/tags'&&String(metodo||'GET').toUpperCase()==='GET';
 // 11/12/2026 (Marco: "só admin e as equipes podem alterar ... as 3 de vendas"): o painel do pedido das três equipes de
 // venda (erpPessoa.pedidoProdutos): o pedido lido do DaVinci na cerca dela e as rotas do Alterar, do Incluir e do
 // Tirar produto (routers/pedido_alteracoes). Nada do ERP.
@@ -161,7 +165,7 @@ const erpBarrados=[];
  const real=window.fetch.bind(window);
  const caminho=url=>{try{return new URL(String(url?.url??url),location.href).pathname;}catch(_){return '';}};
  const metodoDe=(url,options)=>options?.method||url?.method||'GET';
- const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&erpRotaDeAnuncios(c)||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo)||erpRotaDeManutencao(c,metodo)||erpRotaDaJanelaDevolucao(c,metodo)||erpRotaDaManutencaoDoEstoque(c,metodo)||erpRotaDeNota(c,metodo));
+ const pode=(nivel,c,metodo,url,options)=>nivel==='completo'||nivel==='movimentacao'&&(ERP_ROTAS_MOVIMENTACAO.includes(c)||erpPessoa?.produtos===true&&ERP_ROTAS_PRODUTO.includes(c)||erpPessoa?.pedidos===true&&ERP_ROTAS_PEDIDOS.includes(c)||erpPessoa?.anuncios===true&&(erpRotaDeAnuncios(c)||erpRotaDoBotaoFlex(c,metodo))||erpPessoa?.pedidoProdutos===true&&erpRotaDePedidoProdutos(c)||erpPessoa?.reembolsos===true&&erpRotaDeReembolsos(c)||erpRotaDeLogistica(c,metodo,url,options)||erpRotaDeMelhorEnvio(c,metodo)||erpRotaDeDevolucao(c,metodo)||erpRotaDeManutencao(c,metodo)||erpRotaDaJanelaDevolucao(c,metodo)||erpRotaDaManutencaoDoEstoque(c,metodo)||erpRotaDeNota(c,metodo));
  const barrar=c=>{erpBarrados.push(c);return Promise.reject(new TypeError('Fora do acesso desta tela.'));};
  window.fetch=function(url,options){
   const c=caminho(url);
