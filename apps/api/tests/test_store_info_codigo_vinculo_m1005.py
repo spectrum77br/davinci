@@ -89,7 +89,7 @@ async def test_migration_0683_da_numero_a_todas_as_contas_sobe_desce_e_sobe(db, 
     mod = _carregar(ARQUIVO_0683, "m0683")
     assert (mod.revision, mod.down_revision) == (
         "0683_store_info_codigo_vinculo",
-        "0682_lives_mega_produtos",
+        "0697_devolucao_sem_troca_sku",
     )
     assert (mod.PRIMEIRO, mod.ULTIMO) == (CODIGO_VINCULO_PRIMEIRO, CODIGO_VINCULO_ULTIMO)
     mod.SCHEMA = Base.metadata.schema

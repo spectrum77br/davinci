@@ -12,7 +12,8 @@ velha do Atendimento seguem lendo a mesma hora.
 
 ORDEM: roda ANTES da API nova, logo depois da 0687 (Pedidos › Manutenção, M-1015), que já está
 no banco da produção desde 17/12/2026 à tarde; por isso esta, que nasceu como 0686 em cima da 0682,
-virou a 0688 (uma cabeça só). O model lê as colunas em todo select(NfFaturamento): API nova sem a
+virou a 0688 (uma cabeça só). Em 18/12/2026 a fila M-1033..M-1092 publicou 0687 → 0698 → 0693 → …
+→ 0697; esta passa a vir no fim da cadeia da Prévia 177: 0697 → 0683 → 0684 → 0685 → 0688. O model lê as colunas em todo select(NfFaturamento): API nova sem a
 0688 = 500 no Faturamento NF e no sweep da nota. O código de antes não usa as colunas e fica no ar
 com elas criadas. Pelo publicar_frente.sh, COM_MIGRACAO=1.
 
@@ -22,7 +23,7 @@ em 5 s se algo estiver preso em `nf_faturamento` (o sweep e o robô gravam nela 
 DOWNGRADE: apaga as duas colunas (os recados gravados se perdem; as Observações no Bling ficam).
 
 Revision ID: 0688_nf_faturamento_recado
-Revises: 0687_pedidos_manutencao
+Revises: 0685_pedido_nota_linha
 Create Date: 2026-12-17
 """
 
@@ -33,7 +34,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0688_nf_faturamento_recado"
-down_revision: str | None = "0687_pedidos_manutencao"
+down_revision: str | None = "0685_pedido_nota_linha"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

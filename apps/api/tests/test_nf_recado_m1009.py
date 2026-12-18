@@ -285,18 +285,21 @@ def test_migration_0688_vem_depois_da_0687_e_fica_uma_cabeca_so():
     """A 0687 (Pedidos › Manutenção, M-1015) já está no banco da produção: a do recado vem depois
     dela. Se ficasse em cima da 0682 (como nasceu, 0686), seriam duas cabeças e o publicar_frente
     parava; e pendurar a 0687 nela faria o banco, já na 0687, dar a 0686 como feita sem as
-    colunas."""
+    colunas. 18/12/2026: a produção já está na 0697 (fila M-1033..M-1092); a cadeia da Prévia 177
+    vem depois dela (0697 → 0683 → 0684 → 0685 → 0688), e a 0688 é a cabeça."""
     mod = _carregar(ARQUIVO_0688, "m0688")
     assert (mod.revision, mod.down_revision) == (
         "0688_nf_faturamento_recado",
-        "0687_pedidos_manutencao",
+        "0685_pedido_nota_linha",
     )
     cfg = Config(str(RAIZ_API / "alembic.ini"))
     cfg.set_main_option("script_location", str(RAIZ_API / "alembic"))
     roteiro = ScriptDirectory.from_config(cfg)
     assert len(roteiro.get_heads()) == 1, roteiro.get_heads()
     caminho = [r.revision for r in roteiro.iterate_revisions(roteiro.get_current_head(), "base")]
-    assert caminho.index("0688_nf_faturamento_recado") < caminho.index("0687_pedidos_manutencao")
+    assert roteiro.get_current_head() == "0688_nf_faturamento_recado"
+    assert caminho.index("0688_nf_faturamento_recado") < caminho.index("0697_devolucao_sem_troca_sku")
+    assert caminho.index("0697_devolucao_sem_troca_sku") < caminho.index("0687_pedidos_manutencao")
     assert not (RAIZ_API / "alembic/versions/0686_nf_faturamento_recado.py").exists()
 
 

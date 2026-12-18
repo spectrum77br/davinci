@@ -23,6 +23,10 @@ inserção de conta da API velha ganha o número pelo padrão). O ERP que lê a 
 (reference.sql com `codigo_vinculo`) antes da 0683 só falha a leitura e guarda a cópia anterior.
 Pelo publicar_frente.sh, COM_MIGRACAO=1.
 
+CADEIA (18/12/2026): nasceu em cima da 0682; a fila M-1033..M-1092 publicou 0687 → 0698 → 0693 →
+… → 0697 antes. Agora vem logo depois da 0697 (0697 → 0683 → 0684 → 0685 → 0688), uma cabeça só.
+O número fica (não repete nenhum dos que estão no banco).
+
 `SET LOCAL lock_timeout`: a `ADD COLUMN` com padrão volátil reescreve `store_info` (~70 linhas,
 milissegundos) com a trava exclusiva; desiste em 5 s se algo estiver preso na tabela.
 
@@ -30,7 +34,7 @@ DOWNGRADE: apaga a restrição e a coluna; a SEQUÊNCIA FICA, de propósito: sub
 onde parou, e nenhum número volta a ser dado (a subida usa `CREATE SEQUENCE IF NOT EXISTS`).
 
 Revision ID: 0683_store_info_codigo_vinculo
-Revises: 0682_lives_mega_produtos
+Revises: 0697_devolucao_sem_troca_sku
 Create Date: 2026-12-17
 """
 
@@ -41,7 +45,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0683_store_info_codigo_vinculo"
-down_revision: str | None = "0682_lives_mega_produtos"
+down_revision: str | None = "0697_devolucao_sem_troca_sku"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -22,7 +22,7 @@ pytestmark = pytest.mark.asyncio
 
 VERSOES = Path(__file__).parents[1] / "alembic/versions"
 CADEIA = (
-    ("0683_store_info_codigo_vinculo", "0682_lives_mega_produtos"),
+    ("0683_store_info_codigo_vinculo", "0697_devolucao_sem_troca_sku"),
     ("0684_pedido_situacao_local", "0683_store_info_codigo_vinculo"),
     ("0685_pedido_nota_linha", "0684_pedido_situacao_local"),
 )
