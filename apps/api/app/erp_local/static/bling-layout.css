@@ -1967,8 +1967,6 @@ body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 .pme-historico li strong{font-weight:600}
 .pme-historico li small{grid-column:2/-1;color:rgb(107,114,128)}
 .pme-dialog .pme-rem-campos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.pme-dialog .pme-rem-bling{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 0 8px}
-.pme-dialog .pme-rem-bling .pme-nota{flex:1 1 200px;margin:0}
 /* M-1020 (17/12/2026): o celular e o tablet não aumentam a letra por conta própria (os títulos e as colunas são medidos na letra
    que a tela pede; o zoom de quem usa continua valendo). */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}

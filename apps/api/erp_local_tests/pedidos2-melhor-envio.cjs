@@ -61,8 +61,8 @@ const CHAVE='35261212345678000199550010000123451000123456';
 const DEST={name:'Fulana de Tal',document:'12345678909',company_document:'',phone:'11999990000',email:'',postal_code:'01310100',address:'Avenida Paulista',number:'1000',complement:'ap 1',district:'Bela Vista',city:'São Paulo',state_abbr:'SP'};
 // O remetente como no Bling: um CPF (de mentira), sem CNPJ nem inscrição estadual.
 const REM={name:'Coworking',document:'11144477735',company_document:'',phone:'1133334444',email:'',postal_code:'09750000',address:'Rua A',number:'10',complement:'',district:'Centro',city:'São Bernardo do Campo',state_abbr:'SP'};
-// O que o Bling usa, lido pelo DaVinci no Melhor Envio (GET …/remetente/bling).
-const BLING={name:'Coworking de Teste',document:'52998224725',company_document:'',phone:'1100000000',email:'',postal_code:'13400853',address:'Avenida de Teste',number:'555',complement:'Sala 1',district:'Paulista',city:'Piracicaba',state_abbr:'SP'};
+// M-1053: o remetente que a pessoa digita na janela do remetente padrão (o "Usar o mesmo do Bling" saiu).
+const OUTRO_REM={name:'Coworking de Teste',document:'52998224725',company_document:'',phone:'1100000000',email:'',postal_code:'13400853',address:'Avenida de Teste',number:'555',complement:'Sala 1',district:'Paulista',city:'Piracicaba',state_abbr:'SP'};
 const PEDIDOS=[
  {numero:'312500',pedido_marketplace:'701-0952121-6741844',data:'2026-12-12T10:00:00-03:00',cliente:'Fulana de Tal',conta:'kia',plataforma:'Amazon',situacao:'Em aberto',total:'199.90'},
  {numero:'312400',pedido_marketplace:'702-1752389-4434656',data:'2026-12-11T09:00:00-03:00',cliente:'Beltrano Silva',conta:'kia',plataforma:'Amazon',situacao:'Em aberto',total:'89.90'},
@@ -107,11 +107,6 @@ async function setup(opts={}){
   if(p===ROTA)return resposta(500,{detail:'a tela não usa mais a lista'});
   if(r.fora)return resposta(r.fora,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Envios Melhor Envio no DaVinci.'}});
   if(p===`${ROTA}/saldo`){if(!podeDe(me).comprar)return resposta(403,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Comprar.'}});return r.saldo===null?recusa(502,'melhor_envio_erro','O Melhor Envio não respondeu a tempo.'):resposta(200,{saldo:r.saldo,ambiente:r.ambiente});}
-  if(p===`${ROTA}/remetente/bling`){
-   if(!podeDe(me).editar)return resposta(403,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Editar de Envios Melhor Envio.'}});
-   if(r.falhaBling){const [s,c,t]=r.falhaBling;r.falhaBling=null;return recusa(s,c,t);}
-   return resposta(200,{dados:{...BLING,state_register:''},faltas:r.faltasBling||[],pedido:'313960',criado_em:'2026-12-12 09:20:00'});
-  }
   if(p===`${ROTA}/remetente`){
    if(method==='PUT'){r.remetente={...r.remetente,dados:plain(body?.dados||{}),atualizado_por:me.name};}
    return resposta(200,r.remetente);
@@ -168,7 +163,7 @@ async function setup(opts={}){
  w.fetch=(url,options)=>f.handle(url,options);
  if(opts.guardado)w.localStorage.setItem(...opts.guardado);
  if(opts.historico)w.history.replaceState(opts.historico,'');
- w.eval(code+';window.__pme={barrados:()=>erpBarrados,subaba:()=>pvSubaba,porSubaba:v=>{pvSubaba=v;pvRender();},abrirSubaba:v=>{pvAbrirSubaba(v);},pessoa:()=>erpPessoa,painel:()=>pvPainel,envio:()=>pmeAtual(),pendente:()=>pmePendente(),mexido:()=>pmeMexido(pmeAtual()),redesenhar:()=>{pvPainelDesenhar();},abrirPainel:(t,c)=>{pvPainelAbrir(t,c);},fecharPainel:()=>{pvPainelFechar();}};');
+ w.eval(code+';window.__pme={barrados:()=>erpBarrados,subaba:()=>pvSubaba,porSubaba:v=>{pvSubaba=v;pvRender();},abrirSubaba:v=>{pvAbrirSubaba(v);},pessoa:()=>erpPessoa,painel:()=>pvPainel,envio:()=>pmeAtual(),pendente:()=>pmePendente(),mexido:()=>pmeMexido(pmeAtual()),redesenhar:()=>{pvPainelDesenhar();},abrirPainel:(t,c)=>{pvPainelAbrir(t,c);},fecharPainel:()=>{pvPainelFechar();},pedido:(numero,venda,pedido)=>{const m=pmeNovo(numero,venda);if(pedido!==undefined)m.dados={pedido};return {texto:pmePedido(m),html:pmePedidoHtml(m),url:pmeUrl(m,"cotar")};}};');
  await settle(20);
  const e={dom,w,d,f,r,abertas};
  e.calls=(p,m)=>f.calls.filter(c=>c.path===p&&(!m||c.method===m));
@@ -257,7 +252,7 @@ test('Melhor Envio in the Envio panel: one click on "Envio próprio" in the list
 
 test('Melhor Envio in the Envio panel: an envio already saved (the 314361 of the owner, step Preenchido, saved before this screen) opens as it is — its own numbers, the step, the two warnings, Salvar, Cotar frete and Cancelar envio — and a canceled one shows who canceled',async()=>{
  const rascunho={status:'rascunho',ambiente:'producao',servico_id:2,servico_nome:'SEDEX',altura:20,largura:16,comprimento:17,peso:'0.700',valor_declarado:'1000.00',destinatario:{...DEST,number:'45'},remetente:{},produtos:[{name:'Mala',quantity:2,unitary_value:'99.95'}],nf_chave:CHAVE,historico:[{etapa:'formulário salvo',quando:'2026-12-14T11:12:00-03:00',quem:'adm'}]};
- const e=await setup({gravados:{'312500':rascunho},ambiente:'producao',projetado:null,semRemetente:true,avisos:['O pedido está sem frete lançado: não há frete projetado para comparar.','Sem remetente cadastrado: em “Ver ou mudar o remetente padrão”, use o mesmo do Bling (ou preencha aqui; fica guardado como padrão).']}),{d}=e;
+ const e=await setup({gravados:{'312500':rascunho},ambiente:'producao',projetado:null,semRemetente:true,avisos:['O pedido está sem frete lançado: não há frete projetado para comparar.','Sem remetente cadastrado: preencha em “Ver ou mudar o remetente padrão” (ou aqui; fica guardado como padrão).']}),{d}=e;
  await e.entrar();await e.abrir('312500');
  assert.equal(e.atual(),'rascunho');assert.deepEqual(e.botoes(),['Salvar','Cotar frete','Cancelar envio']);
  assert.deepEqual(['altura','largura','comprimento','peso','destinatario.number','remetente.name'].map(k=>e.campo(k).value),['20','16','17','0,700','45','']);
@@ -316,7 +311,7 @@ test('Melhor Envio in the Envio panel: the default sender (there is no list anym
  const v=await setup({me:ME_VER});await v.entrar();await v.abrir('312500');
  const b=v.d.querySelector('[data-pme-remetente]');assert.equal(b.textContent,'Ver o remetente padrão');b.click();await settle(20);
  assert.equal(v.janela().querySelector('[data-pme-ir]'),null);assert.ok(v.janela().querySelector('[data-pme-rem="name"]').disabled);
- assert.equal(v.janela().querySelector('[data-pme-rem-bling]'),null,'quem só vê não lê o remetente do Bling');
+ assert.equal(v.janela().querySelector('[data-pme-rem-bling]'),null,'o botão do remetente de outro sistema saiu (M-1053)');
 });
 
 test('Melhor Envio in the Envio panel (owner, 14/12/2026, "com base igual a do bling"): there is one sender for all — the envio saved with a blank sender (the 314361) opens with the default one, without counting as a change, and Cotar saves it; the one who has another sender keeps it; a sender of before with a CNPJ shows it in the only document field',async()=>{
@@ -338,35 +333,19 @@ test('Melhor Envio in the Envio panel (owner, 14/12/2026, "com base igual a do b
  await sem.clicar('Cotar frete');await sem.clicar('Autorizar');assert.equal(sem.atual(),'no_carrinho');assert.ok(sem.botao('Comprar etiqueta'));
 });
 
-test('Melhor Envio in the Envio panel (owner, 14/12/2026, "usa esse mesmo ai"): "Usar o mesmo do Bling" fills the window of the default sender with what the Bling uses, says where it came from and saves nothing by itself — the person checks and clicks Gravar; a refusal or the Melhor Envio off shows in the window and keeps what was typed; closing while it reads does nothing',async()=>{
+test('M-1053 (17/12/2026, Prévia 185): the window of the default sender has no "Usar o mesmo do Bling" and reads nothing from another system — the person types and Gravar saves by the PUT, as before',async()=>{
  const e=await setup({semRemetente:true}),{d}=e;
  await e.entrar();await e.abrir('312500');
- const abrirJanela=async()=>{d.querySelector('[data-pme-remetente]').click();await settle(20);return e.janela();};
- const campos=j=>Object.fromEntries([...j.querySelectorAll('[data-pme-rem]')].map(i=>[i.dataset.pmeRem,i.value]));
- const {company_document:_,...esperado}=BLING;
- let j=await abrirJanela();
- // Fora do ar, ou nenhum do Bling: a frase na janela, o digitado fica e dá para tentar de novo.
- j.querySelector('[data-pme-rem="name"]').value='digitado à mão';
- e.r.falhaBling=[502,'melhor_envio_erro','O Melhor Envio não respondeu a tempo. Tente de novo ou preencha à mão.'];
- await e.naJanela('[data-pme-rem-bling]');
- assert.match(j.querySelector('.p2-dialog-error').textContent,/não respondeu a tempo/);assert.equal(j.querySelector('.p2-dialog-error').hidden,false);
- assert.equal(campos(j).name,'digitado à mão');assert.ok([...j.querySelectorAll('input,button')].every(x=>!x.disabled));
- await e.naJanela('[data-pme-rem-bling]');
- assert.equal(j.querySelector('.p2-dialog-error').hidden,true);
- assert.deepEqual(campos(j),esperado);
- assert.equal(j.querySelector('[data-pme-rem-faltas]').textContent,'','a falta de antes some');
- assert.equal(j.querySelector('[data-pme-rem-origem]').textContent,'Veio do envio do pedido 313960, de 12/12/2026. Confira e clique em Gravar.');
- assert.equal(j.querySelector('[data-pme-rem-bling]').textContent,'Usar o mesmo do Bling');
- assert.equal(e.calls(`${ROTA}/remetente`,'PUT').length,0,'nada gravado sozinho');assert.equal(e.campo('remetente.name').value,'');
+ d.querySelector('[data-pme-remetente]').click();await settle(20);
+ const j=e.janela();
+ assert.equal(j.querySelector('[data-pme-rem-bling]'),null);assert.equal(j.querySelector('[data-pme-rem-origem]'),null);
+ assert.doesNotMatch(j.textContent,/Bling/);
+ assert.equal(e.calls(`${ROTA}/remetente/bling`).length,0);
+ for(const [k,v] of Object.entries(OUTRO_REM)){const i=j.querySelector(`[data-pme-rem="${k}"]`);if(i)i.value=v;}
  await e.naJanela('[data-pme-ir]');
- assert.deepEqual(e.calls(`${ROTA}/remetente`,'PUT').map(c=>c.body.dados),[BLING]);
- assert.equal(e.campo('remetente.document').value,BLING.document);assert.match(e.notice(),/Falta salvar o envio/);
- // Fechou a janela enquanto lia: a resposta atrasada não grava, não abre nada, não dá erro.
- j=await abrirJanela();
- j.querySelector('[data-pme-rem-bling]').click();
- assert.equal(j.querySelector('[data-pme-rem-bling]').textContent,'Lendo…');assert.ok(j.querySelector('[data-pme-ir]').disabled);
- j.querySelector('[data-pme-fechar]').click();assert.equal(e.janela(),null);await settle(30);
- assert.equal(e.janela(),null);assert.equal(e.calls(`${ROTA}/remetente`,'PUT').length,1);
+ assert.deepEqual(e.calls(`${ROTA}/remetente`,'PUT').map(c=>c.body.dados),[OUTRO_REM]);
+ assert.equal(e.campo('remetente.document').value,OUTRO_REM.document);assert.match(e.notice(),/Falta salvar o envio/);
+ assert.equal(e.calls(`${ROTA}/remetente/bling`).length,0);
 });
 
 test('Melhor Envio in the Envio panel: what is being typed is never lost — a redraw, the refresh of the list, the Status that arrives late and a refusal keep the text, the focus and the cursor; the note "mudanças não salvas" comes and goes; changing the box and clicking a button right after works in the first click',async()=>{
@@ -406,7 +385,8 @@ test('Melhor Envio in the Envio panel: leaving with something typed and not save
  await e.abrir('312500');await e.digitar('destinatario.complement','casa 9');
  // × → Voltar: continua tudo.
  d.querySelector('[data-pv-painel-fechar]').click();await settle();
- assert.match(e.janela().textContent,/O que você mudou no envio do pedido 701-0952121-6741844 \(312500\) ainda não foi salvo/);
+ assert.match(e.janela().textContent,/O que você mudou no envio do pedido .*701-0952121-6741844 ainda não foi salvo/);
+ assert.doesNotMatch(e.janela().textContent,/312500/);assert.ok(e.janela().querySelector('.pr-pergunta .store-mark'),'o símbolo da Amazon');
  assert.deepEqual([...e.janela().querySelectorAll('.form-footer button')].map(b=>b.textContent),['Voltar','Sair sem salvar','Salvar e sair']);
  await e.naJanela('.form-footer [data-pme-fechar]');
  assert.ok(e.painel());assert.equal(e.campo('destinatario.complement').value,'casa 9');
@@ -480,7 +460,7 @@ test('Melhor Envio in the Envio panel: a late answer of one order never shows �
  assert.equal(e.calls(`${ROTA}/312500/carrinho`).length,0);assert.equal(d.querySelector('[data-pme]').dataset.pme,'312400');
  await e.abrir('312500');assert.equal(e.atual(),'autorizado');assert.ok(e.botao('Pôr no carrinho'));
  // A janela do Comprar é a do pedido dela, e a resposta atrasada da compra não toca no painel do outro.
- await e.clicar('Pôr no carrinho');await e.clicar('Comprar etiqueta');assert.match(e.janela().textContent.replace(/ /g,' '),/do pedido 701-0952121-6741844 \(312500\) por R\$ 20,00\?/);
+ await e.clicar('Pôr no carrinho');await e.clicar('Comprar etiqueta');assert.match(e.janela().textContent.replace(/ /g,' '),/do pedido .*701-0952121-6741844 por R\$ 20,00\?/);assert.doesNotMatch(e.janela().textContent,/312500/);
  e.f.hold(`${ROTA}/312500/comprar`);e.janela().querySelector('[data-pme-ir]').click();await settle();
  w.__pme.abrirPainel('envio','amazon|loja-kia|702-1752389-4434656');await settle(30);
  e.f.release(`${ROTA}/312500/comprar`);await settle(30);
@@ -536,8 +516,8 @@ test('Melhor Envio in the Envio panel, in the Pedidos of consulta: the "Envios M
  assert.equal(await saida(ed,`${ROTA}/312500/comprar`,'POST'),'barrada');assert.equal(await saida(ed,`${ROTA}/312500/cancelar`,'POST'),'barrada');
  assert.equal(await saida(ed,`${ROTA}/312500/rastreio`,'POST'),'saiu','POST rastreio');assert.equal(await saida(ed,`${ROTA}/remetente`,'PUT'),'saiu','PUT remetente');
  assert.equal(await saida(ed,`${ROTA}/312500/avisar-amazon`,'POST'),'saiu','POST avisar-amazon');
- assert.equal(await saida(ed,`${ROTA}/remetente/bling`,'GET'),'saiu','GET remetente/bling');
- assert.deepEqual([...ed.w.__pme.barrados()].filter(c=>!c.endsWith('/comprar')&&!c.endsWith('/cancelar')),[]);
+ assert.equal(await saida(ed,`${ROTA}/remetente/bling`,'GET'),'barrada','GET remetente/bling (saiu na M-1053)');
+ assert.deepEqual([...ed.w.__pme.barrados()].filter(c=>!c.endsWith('/comprar')&&!c.endsWith('/cancelar')&&!c.endsWith('/remetente/bling')),[]);
  // "editar" e "comprar": compra (com a janela).
  const c=await setup({me:ME_COMPRA});await c.entrar();await c.abrir('312500');await c.clicar('Cotar frete');await c.clicar('Autorizar');
  await c.clicar('Comprar etiqueta');await c.naJanela('[data-pme-ir]');
@@ -688,7 +668,7 @@ test('Melhor Envio in the Envio panel: a pedido Cancelado or in Aguardando cance
  const e=await setup();await e.entrar();await e.abrir('312500');
  await e.clicar('Cotar frete');await e.clicar('Autorizar');await e.clicar('Comprar etiqueta');e.janela().querySelector('[data-pme-ir]').click();await settle(30);
  await e.clicar('Imprimir etiqueta');assert.ok(e.d.querySelector('[data-pme-pdf]'));
- e.r.preso='O pedido 312500 está em “Aguardando cancelamento”: não dá para comprar nem imprimir a etiqueta.';
+ e.r.preso='Este pedido está em “Aguardando cancelamento”: não dá para comprar nem imprimir a etiqueta.';
  e.r.falha.imprimir=[409,'pedido_aguardando_cancelamento',e.r.preso];
  await e.clicar('Imprimir de novo');await settle(30);
  assert.match(e.erro(),/Aguardando cancelamento/);
@@ -744,7 +724,7 @@ test('Melhor Envio in the Envio panel after the label (owner, 14/12/2026: "1, 3 
  assert.deepEqual(a.abertas,[`${ROTA}/312500/etiqueta`]);
  const fa=a.d.querySelector('[data-pme-cartao="frete"]').textContent;
  assert.equal(a.d.querySelector('[data-pme-pdf]').textContent,'Abrir etiqueta + DANFE');
- assert.match(fa,/Sai junto com a DANFE simplificada do Bling 104\./);
+ assert.match(fa,/Sai junto com a DANFE simplificada\./);assert.doesNotMatch(fa,/Bling/);
  assert.match(fa,/Amazonavisada em 13\/12\/2026,? 23:13/);
  assert.match(fa,/Amazon avisada: Correios, SEDEX, AA123456789BR\./);
  assert.equal(a.d.querySelector('[data-pme-amazon]'),null);
@@ -791,7 +771,7 @@ const situacaoNaLista=e=>e.linha('312500').querySelector('[data-pv-situacoes]').
 test('Melhor Envio in the Envio panel: printing sends the pedido to Em digitação — the panel and the list say it without a reload, and the message tells the staff can print; when the DaVinci did not change it, the reason appears and the situation stays; a pedido already there says nothing',async()=>{
  const a=await ateImprimir({ambiente:'producao',pessoal:{mudou:true,aviso:null}});
  assert.equal(situacaoNaLista(a),'Em digitação');
- assert.match(a.notice(),/passou para Em digitação: a etiqueta já aparece para o pessoal imprimir/);
+ assert.match(a.notice(),/^Pedido Amazon 701-0952121-6741844 passou para Em digitação: a etiqueta já aparece para o pessoal imprimir/);
  assert.match(a.painel().textContent,/Em digitação/);
  assert.deepEqual(a.abertas,[`${ROTA}/312500/etiqueta`]);
  // Só o Imprimir muda: nada de outro pedido de mudança de situação saindo da tela.
@@ -914,4 +894,28 @@ test('M-1035: pendente, falhou (with "Tentar de novo") and no "pode" show as the
  assert.equal(await saidaDe(le,'/api/pedidos-venda/312500/suspender-entrega','POST'),'saiu');
  assert.equal(await saidaDe(le,'/api/pedidos-venda/312500/suspender-entrega','GET'),'barrada');
  assert.equal(await saidaDe(le,'/api/pedidos-venda/3125x/suspender-entrega','POST'),'barrada');
+});
+
+test('M-1053: the windows say the pedido by the platform number with the symbol (HTML) or the name (text), never the number of today beside it; without the platform number, the number the sale has; the balcão only its number, with no symbol',async()=>{
+ const e=await setup();
+ const de=(numero,venda,pedido)=>{const {texto,html}=e.w.__pme.pedido(numero,venda,pedido);return {texto,html};};
+ let r=de('312500',{channel:'amazon',number:'701-0952121-6741844',plataforma:'Amazon'});
+ assert.equal(r.texto,'Amazon 701-0952121-6741844');assert.match(r.html,/class="store-mark/);assert.match(r.html,/<span class="pv-mono">701-0952121-6741844<\/span>$/);
+ r=de('313900',{channel:'shopee',number:'2612162AWPSD54',plataforma:'Shopee'});
+ assert.equal(r.texto,'Shopee 2612162AWPSD54');assert.match(r.html,/store-mark/);
+ // O nº que o DaVinci devolve (o do pedido) vale mais que o da lista.
+ r=de('312500',{channel:'amazon',number:'',plataforma:'Amazon'},{pedido_marketplace:'702-1550178-4351412'});
+ assert.equal(r.texto,'Amazon 702-1550178-4351412');
+ // Sem o nº da plataforma (ou igual ao de hoje): o número que a venda tem, sem palavra nem símbolo.
+ r=de('312600',{channel:'amazon',number:'',plataforma:'Amazon'},{pedido_marketplace:null});
+ assert.deepEqual(r,{texto:'312600',html:'312600'});
+ r=de('312600',{channel:'amazon',number:'312600',plataforma:'Amazon'});
+ assert.deepEqual(r,{texto:'312600',html:'312600'});
+ // Balcão: o número da venda é o de hoje: só ele.
+ r=de('313800',{channel:'presencial',number:'313800',plataforma:'Balcão'},{pedido_marketplace:'313800'});
+ assert.deepEqual(r,{texto:'313800',html:'313800'});
+ r=de('313800',{channel:'presencial',number:'X-1',plataforma:'Balcão'},{pedido_marketplace:'X-1'});
+ assert.deepEqual(r,{texto:'313800',html:'313800'});
+ // O que a tela guarda e pede continua pelo nº de hoje.
+ assert.equal(e.w.__pme.pedido('312500',{channel:'amazon',number:'701-0952121-6741844'}).url,`${ROTA}/312500/cotar`);
 });

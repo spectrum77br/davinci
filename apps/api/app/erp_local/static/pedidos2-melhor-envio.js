@@ -39,7 +39,9 @@ const pmeServe=(venda,envio)=>envio?.modo==='proprio'&&/^\d{1,20}$/.test(pvNumer
 // `form` = o que está na tela (digitar não se perde num redesenho); `base` = o formulário como o DaVinci o tem;
 // `ocupado` = a ação em curso (os campos e os botões esperam); `padrao` = "Guardar como remetente padrão"; `saldo` = o da
 // conta do Melhor Envio ({estado: 'lendo'|'ok'|'erro', valor}), lido à parte: o painel não espera por ele.
-const pmeNovo=numero=>({numero:String(numero),estado:'',dados:null,erro:'',form:null,base:'',ocupado:'',padrao:false,pdf:'',voltou:false,saldo:null});
+// M-1053 (17/12/2026, Prévia 185): o envio guarda também a plataforma da venda (canal e nome) e o nº NA PLATAFORMA (mk;
+// no balcão, vazio: o número da venda é o de hoje), para as janelas e os avisos dizerem o pedido como a pessoa o conhece.
+const pmeNovo=(numero,venda=null)=>({numero:String(numero),canal:String(venda?.channel||''),plataforma:venda?pvPlataformaNome(venda):'',mk:venda&&!pvPresencial(venda)?String(venda.number||''):'',estado:'',dados:null,erro:'',form:null,base:'',ocupado:'',padrao:false,pdf:'',voltou:false,saldo:null});
 const pmeAtual=()=>pvPainel?.tipo==='envio'?pvPainel.me||null:null;
 const pmeNaTela=m=>!!m&&pmeAtual()===m;
 const pmeDesenhar=m=>{if(pmeNaTela(m))pvPainelDesenhar();};
@@ -48,8 +50,12 @@ const pmePode=m=>m.dados?.pode||{};
 const pmeAcoes=m=>Array.isArray(m.dados?.acoes)?m.dados.acoes:[];
 const pmeEdita=m=>pmeAcoes(m).includes('salvar')&&pmePode(m).editar===true;
 const pmeTravado=m=>!!m.ocupado||!pmeEdita(m);
-// O pedido nas janelas: o número do marketplace, que é o título do painel, e o do sistema.
-const pmePedido=m=>{const mk=String(m.dados?.pedido?.pedido_marketplace||'');return mk&&mk!==m.numero?`${mk} (${m.numero})`:m.numero;};
+// O pedido nas janelas (M-1053, 17/12/2026, Prévia 185): o nº NA PLATAFORMA, que é o título do painel, com o símbolo dela
+// (no HTML) ou o nome (no texto puro: "Pedido Amazon 701-…"); sem ele, o número que a venda tem, sem palavra nenhuma.
+// pmeUrl, pmeServe, data-pme e os guardados continuam pelo nº de hoje (m.numero).
+const pmeMk=m=>{const mk=m.canal==='presencial'?'':String(m.dados?.pedido?.pedido_marketplace||m.mk||'');return mk&&mk!==m.numero?mk:'';};
+const pmePedido=m=>{const mk=pmeMk(m);return mk?[m.plataforma,mk].filter(Boolean).join(' '):m.numero;};
+const pmePedidoHtml=m=>{const mk=pmeMk(m);return mk?`${m.canal||m.plataforma?pvPlataformaMarca({channel:m.canal,plataforma:m.plataforma}):''}<span class="pv-mono">${esc(mk)}</span>`:esc(m.numero);};
 
 // ─── Leitura e gravação ──────────────────────────────────────────────────────────────────────────
 async function pmePedir(method,url,body){
@@ -153,7 +159,7 @@ function pmeSair(seguir){
  if(m?.ocupado){message('Aguarde: o DaVinci ainda está respondendo sobre este envio.');return;}
  if(!pmeMexido(m)){seguir();return;}
  if(document.getElementById('pme-sair'))return;
- pmeJanela('pme-sair','Sair sem salvar?',`<p class="pr-pergunta">O que você mudou no envio do pedido ${esc(pmePedido(m))} ainda não foi salvo.</p>`,'Salvar e sair','',async()=>{
+ pmeJanela('pme-sair','Sair sem salvar?',`<p class="pr-pergunta">O que você mudou no envio do pedido ${pmePedidoHtml(m)} ainda não foi salvo.</p>`,'Salvar e sair','',async()=>{
   const falha=await pmeFazer(m,'salvar',null,{salvar:true});if(falha)throw falha;
   return seguir;
  },{texto:'Sair sem salvar',ir:()=>{pmeZerar(m);seguir();}});
@@ -269,8 +275,8 @@ function pmeFrete(m){
   pmeAmazonLinhas(m),
  ].join(''));
 }
-// 14/12/2026: a etiqueta guardada no DaVinci sai junto com a DANFE simplificada do Bling 104 (a mesma junção do
-// Controle de Estoque); sem ela guardada, o link do Melhor Envio.
+// 14/12/2026: a etiqueta guardada no DaVinci sai junto com a DANFE simplificada (a mesma junção do Controle de Estoque);
+// sem ela guardada, o link do Melhor Envio.
 const pmeEtiquetaDaVinci=m=>m.dados?.etiqueta_davinci?.guardada?pmeUrl(m,'etiqueta'):'';
 function pmeEtiquetaLinhas(m){
  const e=m.dados?.envio;
@@ -278,7 +284,7 @@ function pmeEtiquetaLinhas(m){
  if(m.dados?.pedido?.preso)return e?.impresso_em||e?.gerado_em?pvCampo('Etiqueta','não pode ser impressa'):'';
  const g=m.dados?.etiqueta_davinci||{},nossa=pmeEtiquetaDaVinci(m);
  const abrir=(url,texto)=>pvCampo('Etiqueta',`<a href="${esc(url)}" target="_blank" rel="noopener" data-pme-pdf>${texto}</a>`);
- if(nossa)return abrir(nossa,g.danfe?'Abrir etiqueta + DANFE':'Abrir etiqueta')+(g.danfe?'<p class="pme-nota">Sai junto com a DANFE simplificada do Bling 104.</p>':pmeAviso('A DANFE simplificada ainda não chegou ao DaVinci: por enquanto sai só a etiqueta.'));
+ if(nossa)return abrir(nossa,g.danfe?'Abrir etiqueta + DANFE':'Abrir etiqueta')+(g.danfe?'<p class="pme-nota">Sai junto com a DANFE simplificada.</p>':pmeAviso('A DANFE simplificada ainda não chegou ao DaVinci: por enquanto sai só a etiqueta.'));
  const url=m.pdf||e?.etiqueta_url;
  if(!url)return '';
  return abrir(url,'Abrir o PDF')+(e?.impresso_em?pmeAviso('A etiqueta não ficou guardada no DaVinci: abra pelo Melhor Envio e imprima a DANFE simplificada à parte.'):'');
@@ -389,7 +395,7 @@ function pmeComprarAbrir(m){
  const saldo=tem==null?'':falta?pmeAviso(`O saldo é ${esc(pmeReais(tem))}: faltam ${esc(pmeReais(falta))}. Ponha saldo na conta do Melhor Envio antes de comprar.`,'is-erro','role="alert" data-pme-sem-saldo'):`<p class="pme-nota" data-pme-saldo-compra>Saldo agora: ${esc(pmeReais(tem))}. Depois da compra: ${esc(pmeReais(Number(tem)-Number(valor)))}.</p>`;
  // O DaVinci confere de novo na hora de pagar: sem o aviso acima, ele recusa e diz o porquê; o clique seguinte é de quem leu.
  let avisado=!!dobro;
- const corpo=`<p class="pr-pergunta">Comprar a etiqueta ${esc(e.servico_nome||'SEDEX')} do pedido ${esc(pmePedido(m))} por <strong>${esc(pmeReais(valor))}</strong>?</p>${dobro}<p class="pme-nota">${teste?'Ambiente de TESTE (sandbox): o saldo é de mentira, nada é cobrado.':'Isto GASTA o saldo do Melhor Envio. Cancelar depois só devolve o dinheiro se for feito em até 12 horas e antes da postagem.'}</p>${saldo}<p class="pme-nota">Para: ${esc(e.destinatario?.name||'')} · ${esc([e.destinatario?.city,e.destinatario?.state_abbr].filter(Boolean).join(' / '))}</p>`;
+ const corpo=`<p class="pr-pergunta">Comprar a etiqueta ${esc(e.servico_nome||'SEDEX')} do pedido ${pmePedidoHtml(m)} por <strong>${esc(pmeReais(valor))}</strong>?</p>${dobro}<p class="pme-nota">${teste?'Ambiente de TESTE (sandbox): o saldo é de mentira, nada é cobrado.':'Isto GASTA o saldo do Melhor Envio. Cancelar depois só devolve o dinheiro se for feito em até 12 horas e antes da postagem.'}</p>${saldo}<p class="pme-nota">Para: ${esc(e.destinatario?.name||'')} · ${esc([e.destinatario?.city,e.destinatario?.state_abbr].filter(Boolean).join(' / '))}</p>`;
  pmeJanela('pme-comprar','Comprar etiqueta',corpo,`Comprar por ${pmeReais(valor)}`,'',async()=>{
   try{await pmeFazerJanela(m,'comprar',avisado?{valor,mesmo_assim:true}:{valor});}
   catch(err){if(err?.code==='ja_tem_etiqueta')avisado=true;throw err;}
@@ -411,12 +417,12 @@ function pmeCancelarAbrir(m){
  const pago=['comprado','etiqueta_gerada','impressa','postado'].includes(e.status);
  // A Amazon já soube deste rastreio: a etiqueta nova não troca sozinha o que ela mostra ao cliente.
  const amazon=m.dados?.amazon?.avisado_em?pmeAviso('A Amazon já foi avisada com este rastreio: se fizer outra etiqueta, troque o rastreio na Seller Central.'):'';
- const corpo=`<p class="pr-pergunta">Cancelar o envio do pedido ${esc(pmePedido(m))}?</p><p class="pme-nota">${pago?'A etiqueta já foi comprada: o Melhor Envio só devolve o valor se o cancelamento for em até 12 horas e antes da postagem.':e.status==='no_carrinho'?(e.erro_etapa==='comprar'?'A última tentativa de comprar deu erro: o DaVinci pergunta antes ao Melhor Envio se ela foi paga e só cancela se não foi.':'O envio sai do carrinho do Melhor Envio (nada foi pago).'):'Nada foi enviado ao Melhor Envio ainda.'}</p>${amazon}<label class="pr-campo"><span>Motivo</span><input data-pme-motivo maxlength="200" autocomplete="off" placeholder="ex.: cliente cancelou"></label>`;
+ const corpo=`<p class="pr-pergunta">Cancelar o envio do pedido ${pmePedidoHtml(m)}?</p><p class="pme-nota">${pago?'A etiqueta já foi comprada: o Melhor Envio só devolve o valor se o cancelamento for em até 12 horas e antes da postagem.':e.status==='no_carrinho'?(e.erro_etapa==='comprar'?'A última tentativa de comprar deu erro: o DaVinci pergunta antes ao Melhor Envio se ela foi paga e só cancela se não foi.':'O envio sai do carrinho do Melhor Envio (nada foi pago).'):'Nada foi enviado ao Melhor Envio ainda.'}</p>${amazon}<label class="pr-campo"><span>Motivo</span><input data-pme-motivo maxlength="200" autocomplete="off" placeholder="ex.: cliente cancelou"></label>`;
  pmeJanela('pme-cancelar','Cancelar envio',corpo,'Cancelar o envio','danger',d=>pmeFazerJanela(m,'cancelar',{motivo:String(d.querySelector('[data-pme-motivo]')?.value||'').trim()}));
 }
 // O remetente padrão (o que entra nos envios novos de todas as contas): ver e, com "editar", mudar. Gravado, entra
-// também neste envio se o Remetente dele está em branco (falta salvar, como qualquer campo). "Usar o mesmo do Bling"
-// preenche a janela com o remetente do último envio que o Bling criou no Melhor Envio: quem confere e grava é a pessoa.
+// também neste envio se o Remetente dele está em branco (falta salvar, como qualquer campo). M-1053 (17/12/2026): sem o
+// botão que lia o remetente de outro sistema; preenche-se à mão.
 async function pmeRemetenteAbrir(m){
  let atual;
  try{atual=await pmePedir('GET',`${PME_ROTA}/remetente`);}catch(err){message(err?.message||'Não foi possível ler o remetente.',true);return;}
@@ -424,9 +430,8 @@ async function pmeRemetenteAbrir(m){
  const dados=pmeRemDe(atual?.dados),edita=pmePode(m).editar===true;
  const campos=PME_REMETENTE.map(([k,r])=>`<label class="pr-campo"><span>${esc(r)}</span><input data-pme-rem="${k}" value="${esc(dados[k]||'')}" maxlength="${k==='state_abbr'?2:150}" autocomplete="off"${edita?'':' disabled'}></label>`).join('');
  const faltas=lista=>(lista||[]).length?pmeAviso(`Falta: ${esc(lista.map(t=>String(t).replace(/^Remetente: /,'')).join(', '))}`):'';
- const bling=edita?'<p class="pme-rem-bling"><button type="button" class="secondary" data-pme-rem-bling title="Preenche com o remetente do último envio que o Bling criou no Melhor Envio">Usar o mesmo do Bling</button><span class="pme-nota" data-pme-rem-origem role="status"></span></p>':'';
  const quem=atual?.atualizado_por?`<p class="pme-nota">Gravado por ${esc(atual.atualizado_por)} em ${esc(pmeData(atual.atualizado_em,true))}.</p>`:'';
- const d=pmeJanela('pme-remetente','Remetente padrão',`${bling}<div data-pme-rem-faltas>${faltas(atual?.faltas)}</div><div class="pme-rem-campos">${campos}</div>${quem}`,'Gravar','',async d2=>{
+ const d=pmeJanela('pme-remetente','Remetente padrão',`<div data-pme-rem-faltas>${faltas(atual?.faltas)}</div><div class="pme-rem-campos">${campos}</div>${quem}`,'Gravar','',async d2=>{
   const novo=Object.fromEntries(PME_ENDERECO.map(([k])=>[k,String(d2.querySelector(`[data-pme-rem="${k}"]`)?.value||'').trim()]));
   const r=await pmePedir('PUT',`${PME_ROTA}/remetente`,{dados:novo});
   const gravado=pmeRemDe(r?.dados||novo),entra=!pmeTravado(m)&&pmeEndVazio(m.form.remetente)&&!pmeEndVazio(gravado);
@@ -437,20 +442,7 @@ async function pmeRemetenteAbrir(m){
   pmeDesenhar(m);
   message(entra?'Remetente padrão gravado e posto neste envio. Falta salvar o envio.':'Remetente padrão gravado.');
  });
- if(!edita){d.querySelector('[data-pme-ir]')?.remove();return;}
- d.querySelector('[data-pme-rem-bling]').addEventListener('click',async e=>{
-  const b=e.currentTarget,origem=d.querySelector('[data-pme-rem-origem]'),erro=d.querySelector('.p2-dialog-error');
-  // Enquanto lê, nada de digitar nem gravar; fechar, sim (a resposta que chega depois não faz nada).
-  const espera=v=>{d.querySelectorAll('input,[data-pme-ir],[data-pme-rem-bling]').forEach(x=>{x.disabled=v;});b.textContent=v?'Lendo…':'Usar o mesmo do Bling';};
-  erro.hidden=true;origem.textContent='';espera(true);
-  try{
-   const r=await pmePedir('GET',`${PME_ROTA}/remetente/bling`),rem=pmeRemDe(r?.dados);
-   for(const [k] of PME_REMETENTE)d.querySelector(`[data-pme-rem="${k}"]`).value=rem[k];
-   d.querySelector('[data-pme-rem-faltas]').innerHTML=faltas(r?.faltas);
-   origem.textContent=`Veio do envio${r?.pedido?` do pedido ${r.pedido}`:''}${r?.criado_em?`, de ${pmeData(r.criado_em)}`:''}. Confira e clique em Gravar.`;
-  }catch(err){erro.textContent=err?.message||'Não foi possível ler o remetente do Bling agora.';erro.hidden=false;}
-  espera(false);
- });
+ if(!edita)d.querySelector('[data-pme-ir]')?.remove();
 }
 
 // Depois do Imprimir: o DaVinci guardou a etiqueta e passou o pedido para Em digitação, e ele já aparece para o pessoal

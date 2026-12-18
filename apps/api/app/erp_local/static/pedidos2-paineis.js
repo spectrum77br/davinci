@@ -51,7 +51,7 @@ function pvPainelAbrir(tipo,chave,origem=null){
  if(typeof pmeFechou==='function')pmeFechou(pvPainel);
  const p={tipo,chave,venda,seq:++pvPainelSeq,doCliente:!!origem?.classList?.contains('pv-cliente'),origem};
  // O envio é guardado como estava no clique: a lista pode ser relida com o painel aberto.
- if(tipo==='envio'){p.envio=envio;p.flex=envio.modo==='flex';p.me=me?pmeNovo(pvNumeroDe(venda)):null;}
+ if(tipo==='envio'){p.envio=envio;p.flex=envio.modo==='flex';p.me=me?pmeNovo(pvNumeroDe(venda),venda):null;}
  if(tipo==='situacoes'||tipo==='status'||tipo==='envio')p.estado='carregando';
  else{p.aba='pedido';p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;p.detalheEstado=pvConsulta()?'sem':'carregando';}
  pvPainel=p;pvPainelDesenhar({topo:true});pvMarcarLinha();
