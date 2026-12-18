@@ -17,6 +17,10 @@ type MargemAudit = {
   created_at: string
   acao: string
   pedido_bling: string
+  // M-1091 (17/12/2026): o nº do pedido NA PLATAFORMA e o código da loja (M-1076, no servidor);
+  // null no balcão/interno e no pedido fora do espelho (a célula mostra o pedido_bling).
+  pedido_plataforma: string | null
+  plataforma: string | null
   bling_id: string | null
   sku: string | null
   valor_antigo: string | null
@@ -144,7 +148,7 @@ onMounted(() => {
     </div>
 
     <div class="flex flex-wrap gap-2 items-center">
-      <Input v-model="filtroPedido" placeholder="nº do pedido…" class="w-48" @keyup.enter="refreshAll" />
+      <Input v-model="filtroPedido" placeholder="nº do pedido na plataforma…" class="w-56" @keyup.enter="refreshAll" />
       <select v-model="filtroAcao" class="h-9 rounded-md border bg-background px-2 text-sm" @change="refreshAll">
         <option value="">todas ações</option>
         <option value="situacao">Situação</option>
@@ -184,7 +188,12 @@ onMounted(() => {
           </tr>
           <tr v-for="row in items" :key="row.id" class="hover:bg-muted/40">
             <td class="text-xs text-muted-foreground tabular-nums">{{ fmtDate(row.created_at) }}</td>
-            <td class="font-mono text-xs">{{ row.pedido_bling }}</td>
+            <!-- M-1091: símbolo + nº da plataforma (a tabela não tem coluna Plataforma); sem ele, o nº
+                 que o pedido já tem, sem símbolo. A busca acha pelos dois (o servidor, M-1076). -->
+            <td class="font-mono text-xs" data-col="pedido">
+              <span v-if="row.pedido_plataforma" class="inline-flex items-center gap-1 whitespace-nowrap"><PlataformaSimbolo v-if="row.plataforma" :plataforma="row.plataforma" :tamanho="14" />{{ row.pedido_plataforma }}</span>
+              <template v-else>{{ row.pedido_bling }}</template>
+            </td>
             <td class="text-xs">{{ row.sku || '—' }}</td>
             <td><span :class="acaoPill(row.acao)">{{ acaoLabel(row.acao) }}</span></td>
             <td class="text-xs tabular-nums whitespace-nowrap">
