@@ -47,6 +47,8 @@ _MIGRATION_PEDIDO_TAG = _VERSOES / "0560_flex_pedido_tag.py"
 _MIGRATION_PEDIDO_ANUNCIOS = _VERSOES / "0588_flex_pedido_anuncios.py"
 # 0595 (09/12/2026): os anúncios em que o robô não mexe (pedido do dono).
 _MIGRATION_NAO_MEXE = _VERSOES / "0595_flex_robo_nao_mexe.py"
+# 0710 (18/12/2026, M-1111 a M-1114): o Não autorizado, a religada e o botão Flex por tag.
+_MIGRATION_VARREDURA = _VERSOES / "0710_flex_varredura_tags.py"
 TABELAS = [
     "flex_ajuste",  # 0474: os ajustes da tela (editados por pessoas)
     "flex_anuncio_estado",
@@ -170,6 +172,11 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     assert pedido_anuncios.revision == "0588_flex_pedido_anuncios"
     nao_mexe = _carregar(_MIGRATION_NAO_MEXE)
     assert nao_mexe.revision == "0595_flex_robo_nao_mexe"
+    varredura = _carregar(_MIGRATION_VARREDURA)
+    assert (varredura.revision, varredura.down_revision) == (
+        "0710_flex_varredura_tags",
+        "0688_nf_faturamento_recado",
+    )
 
     await db.execute(text(f'DROP SCHEMA IF EXISTS "{rascunho}" CASCADE'))
     await db.execute(text(f'CREATE SCHEMA "{rascunho}"'))
@@ -200,6 +207,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
                 pedido_tag,
                 pedido_anuncios,
                 nao_mexe,
+                varredura,
             ]
             for m in ordem if passo == "upgrade" else list(reversed(ordem)):
                 getattr(m, passo)()
@@ -215,6 +223,7 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     pedido_tag.SCHEMA = rascunho
     pedido_anuncios.SCHEMA = rascunho
     nao_mexe.SCHEMA = rascunho
+    varredura.SCHEMA = rascunho
     try:
         conn = await db.connection()
         await conn.run_sync(_rodar, "upgrade")

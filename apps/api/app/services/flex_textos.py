@@ -334,6 +334,15 @@ _REGRAS: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
         ),
     ),
     (
+        # M-1111 (18/12/2026): a recusa que não é passageira, com a varredura de 1 hora.
+        re.compile(r"^Não autorizado: (?P<x>.+)$"),
+        lambda m: (
+            f"Não autorizado: a loja recusa ligar o Flex ({m['x']}). O sistema tenta 1 vez por "
+            "dia por 7 dias e depois para; volta sozinho se o Flex aparecer ligado na loja ou "
+            "se o anúncio voltar a ativo."
+        ),
+    ),
+    (
         re.compile(r"^a plataforma recusou ligar: (?P<x>.+)$"),
         lambda m: (
             f"A plataforma não aceitou ligar o Flex ({m['x']}). Só tenta de novo se uma "

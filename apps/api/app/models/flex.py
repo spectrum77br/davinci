@@ -221,6 +221,25 @@ class FlexAnuncioEstado(Base):
     # com este motivo até uma pessoa aprovar outra vez (aprovar limpa). Só
     # trava o LIGAR: desligar segue valendo (é o lado seguro).
     recusa: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-1111 (18/12/2026, 0710), com a chave FLEX_PELO_ESTOQUE: "Não autorizado". A recusa que não
+    # é passageira (tudo menos 429, 5xx e rede) ao LIGAR conta em `recusas` (seguidas; o texto
+    # fica em `ultimo_erro`), desde `recusa_desde`; na 3ª com 24 h ou mais desde a 1ª, o anúncio
+    # vira Não autorizado (`nao_autorizado_em`): 1 tentativa por dia por 7 dias e depois para
+    # (`recusa` com o texto: a regra o põe em `inelegivel`). Sai sozinho com uma leitura que
+    # mostra o Flex ligado, com o anúncio passando de pausado a ativo ou ligando.
+    recusas: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    recusa_desde: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    nao_autorizado_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # M-1111: lido desligado com a regra querendo ligado e sem o DaVinci ter desligado — alguém
+    # desligou na conta. A religada dele vai para a trilha com "religado: desligado fora do
+    # DaVinci" (a janela Flex conta as dos últimos 30 dias). Some quando liga ou a regra muda.
+    desligado_fora_em: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # Menor saldo Flex entre as famílias do anúncio e quais famílias são
     # (texto, "dg053,dg054") — o que a tela mostra ao lado da decisão.
     saldo_sp: Mapped[int | None] = mapped_column(Integer, nullable=True)
