@@ -24,6 +24,13 @@ que vem depois) ou endereço errado (404 sem JSON): 503 `app_uranyx_indisponivel
 com a mensagem em português (`services/app_uranyx/repasse.py`). TODA resposta da
 rota, inclusive 401/403/404/413/415/503, leva `X-Content-Type-Options: nosniff`.
 
+FILA DO SAC (M-1077, 17/12/2026): no GET de `fila` (só ele: `fila/<id>/reenviar`
+não), com 200 em JSON e uma LISTA no corpo, cada item ganha `pedido_plataforma`
+(o nº do pedido NA PLATAFORMA, `bling_orders.numeroloja`) e `plataforma` (o
+código da loja), lidos numa consulta só pelo `pedido_bling` do item; null quando
+não acha. O corpo é montado de novo (sem o ETag da API do app, que era do corpo
+de lá). Qualquer falha nessa leitura devolve a resposta como veio.
+
 REGISTRO: o único registro é o log `app_uranyx_acao`: toda ação que não é GET,
 com o e-mail de quem fez, o método, o caminho (com o id), o status e, na
 criação, o id novo. Nunca o corpo nem o token. O Histórico do DaVinci NÃO marca
@@ -40,9 +47,12 @@ from urllib.parse import quote
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.routing import APIRoute
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import get_session
 from app.deps.auth import require_active_user
-from app.models import User
+from app.models import BlingOrder, StoreInfo, User
 from app.services.app_uranyx import acesso, repasse
 
 logger = structlog.get_logger()
@@ -167,10 +177,66 @@ def _id_criado(resp: repasse.Resposta) -> str | None:
     return str(valor) if isinstance(valor, str | int) else None
 
 
+# O GET da Fila do SAC: a resposta é uma lista de itens com `pedido_bling`.
+CAMINHO_FILA = "fila"
+
+
+def _pedido_do_item(item: dict) -> str:
+    """O `pedido_bling` do item como texto ("" quando não tem)."""
+    valor = item.get("pedido_bling")
+    if isinstance(valor, bool) or not isinstance(valor, str | int):
+        return ""
+    return str(valor).strip()
+
+
+async def _fila_com_plataforma(session: AsyncSession, resp: repasse.Resposta) -> repasse.Resposta:
+    """M-1077: põe `pedido_plataforma` e `plataforma` em cada item da Fila do SAC.
+
+    Só mexe na resposta 200 em JSON cujo corpo é uma lista de objetos; qualquer
+    outra coisa (ou falha na leitura do banco) volta como veio — a fila nunca
+    quebra por isso. O ETag da API do app não volta: o corpo mudou."""
+    if resp.status != 200 or not repasse.e_json(resp.cabecalhos.get("content-type")):
+        return resp
+    try:
+        itens = json.loads(resp.conteudo)
+        if not isinstance(itens, list) or not itens:
+            return resp
+        if not all(isinstance(i, dict) for i in itens):
+            return resp
+        numeros = {n for n in map(_pedido_do_item, itens) if n}
+        achados: dict[str, tuple[str | None, str | None]] = {}
+        if numeros:
+            linhas = await session.execute(
+                select(
+                    BlingOrder.numero,
+                    func.max(BlingOrder.numeroloja),
+                    func.max(func.lower(StoreInfo.platform)),
+                )
+                .outerjoin(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
+                .where(BlingOrder.numero.in_(numeros))
+                .group_by(BlingOrder.numero)
+            )
+            achados = {n: (na_loja or None, loja or None) for n, na_loja, loja in linhas}
+        for item in itens:
+            achado = achados.get(_pedido_do_item(item), (None, None))
+            item["pedido_plataforma"], item["plataforma"] = achado
+        conteudo = json.dumps(itens, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except Exception as e:  # noqa: BLE001 — qualquer falha: a resposta original
+        logger.warning("app_uranyx_fila_sem_plataforma", erro=type(e).__name__)
+        try:
+            await session.rollback()
+        except Exception:  # noqa: BLE001, S110 — a sessão já não importa aqui
+            pass
+        return resp
+    cabecalhos = {k: v for k, v in resp.cabecalhos.items() if k != "etag"}
+    return repasse.Resposta(status=resp.status, conteudo=conteudo, cabecalhos=cabecalhos)
+
+
 async def repassar(
     resto: str,
     request: Request,
     user: Annotated[User, Depends(_so_liberado)],
+    session: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
     """Repassa para `{APP_URANYX_API_URL}/admin/<resto>` (só as rotas do contrato)."""
     caminho = _caminho_cru(request, resto)
@@ -192,6 +258,8 @@ async def repassar(
         situacao = resp.status
         if metodo == "POST":
             id_criado = _id_criado(resp)
+        if metodo == "GET" and caminho == CAMINHO_FILA:
+            resp = await _fila_com_plataforma(session, resp)
         return Response(content=resp.conteudo, status_code=resp.status, headers=resp.cabecalhos)
     except repasse.Indisponivel as e:
         situacao = status.HTTP_503_SERVICE_UNAVAILABLE

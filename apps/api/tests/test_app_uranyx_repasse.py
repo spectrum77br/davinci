@@ -936,3 +936,125 @@ async def test_503_tambem_registra(client, thorfinn, app_falso, log, configurado
     assert [(a["metodo"], a["caminho"], a["status"]) for a in acoes] == [
         ("DELETE", "/receitas/r1", 503)
     ]
+
+
+# ─── Fila do SAC com o nº da plataforma (M-1077) ───────────────────────────────
+
+
+async def _pedido_shopee(db, dono) -> None:
+    from app.models import BlingOrder, StoreInfo
+
+    db.add(
+        StoreInfo(
+            user_id=dono.id, platform="Shopee", account_name="loja teste", bling_store_id="7001"
+        )
+    )
+    for item in (0, 1):  # dois itens = duas linhas no espelho
+        db.add(
+            BlingOrder(
+                numero="314711",
+                numeroloja="2612162AWPSD54",
+                loja="7001",
+                item_index=item,
+                situacao="6",
+            )
+        )
+    db.add(BlingOrder(numero="313800", numeroloja=None, loja=None, situacao="6"))  # balcão
+    await db.commit()
+
+
+async def test_get_fila_acrescenta_o_numero_da_plataforma(client, db, thorfinn, app_falso):
+    await _pedido_shopee(db, thorfinn)
+    fila = [
+        {"id": "f1", "categoria": "Celular", "pedido_bling": "314711", "protocolo": "P1"},
+        {"id": "f2", "categoria": "Celular", "pedido_bling": None, "protocolo": "P2"},
+        {"id": "f3", "categoria": "Celular", "protocolo": "P3"},
+        {"id": "f4", "categoria": "Celular", "pedido_bling": "313800", "protocolo": "P4"},
+        {"id": "f5", "categoria": "Celular", "pedido_bling": "999999", "protocolo": "P5"},
+    ]
+    app_falso.responder = lambda _r: httpx.Response(
+        200, json=fila, headers={"ETag": '"v1"', "Cache-Control": "no-store"}
+    )
+    r = await client.get("/api/app-uranyx/fila?situacao=pendente")
+    assert r.status_code == 200, r.text
+    assert str(app_falso.ultimo.url) == f"{BASE}/admin/fila?situacao=pendente"
+    itens = r.json()
+    assert [i["id"] for i in itens] == ["f1", "f2", "f3", "f4", "f5"]
+    assert itens[0] == {
+        **fila[0],
+        "pedido_plataforma": "2612162AWPSD54",
+        "plataforma": "shopee",
+    }
+    for i in itens[1:]:  # sem pedido, balcão sem nº da plataforma, pedido fora do espelho
+        assert i["pedido_plataforma"] is None and i["plataforma"] is None
+    assert itens[3]["pedido_bling"] == "313800"
+    assert "etag" not in r.headers  # o corpo mudou
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["content-type"].startswith("application/json")
+    assert int(r.headers["content-length"]) == len(r.content)
+    _nosniff(r)
+
+
+@pytest.mark.parametrize(
+    "resposta",
+    [
+        httpx.Response(200, json=[], headers={"ETag": '"v0"'}),
+        httpx.Response(200, json={"itens": [{"pedido_bling": "314711"}]}, headers={"ETag": '"v"'}),
+        httpx.Response(200, json=["314711"], headers={"ETag": '"v"'}),
+        httpx.Response(200, content=b"[nao e json", headers={"Content-Type": "application/json"}),
+        httpx.Response(200, content=b"pedido 314711", headers={"Content-Type": "text/plain"}),
+        httpx.Response(
+            422, json={"erro": "validacao", "mensagem": "x", "campos": {}}, headers={"ETag": '"e"'}
+        ),
+        httpx.Response(500, json={"erro": "erro_servidor", "mensagem": "x", "campos": {}}),
+    ],
+)
+async def test_get_fila_em_outro_formato_ou_erro_passa_igual(
+    client, db, thorfinn, app_falso, resposta
+):
+    await _pedido_shopee(db, thorfinn)
+    app_falso.responder = lambda _r: resposta
+    r = await client.get("/api/app-uranyx/fila")
+    assert r.status_code == resposta.status_code
+    assert r.content == resposta.content  # byte a byte
+    if "etag" in resposta.headers:
+        assert r.headers["etag"] == resposta.headers["etag"]
+
+
+async def test_so_o_get_da_fila_muda(client, db, thorfinn, app_falso):
+    await _pedido_shopee(db, thorfinn)
+    item = {"id": "f1", "pedido_bling": "314711", "produto": "Celular"}
+    app_falso.responder = lambda _r: httpx.Response(
+        200, json=item if _r.method == "POST" else [item], headers={"ETag": '"v1"'}
+    )
+    reenviar = await client.post("/api/app-uranyx/fila/f1/reenviar")
+    assert reenviar.status_code == 200
+    assert reenviar.json() == item  # o POST não ganha os campos
+    assert reenviar.headers["etag"] == '"v1"'
+    outro = await client.get("/api/app-uranyx/fila/f1")  # outro caminho da fila: igual
+    assert outro.json() == [item]
+    assert outro.headers["etag"] == '"v1"'
+    contas = await client.get("/api/app-uranyx/contas")
+    assert contas.json() == [item]
+
+
+async def test_get_fila_com_o_banco_fora_devolve_como_veio(
+    client, db, thorfinn, app_falso, monkeypatch
+):
+    fila = [{"id": "f1", "pedido_bling": "314711"}]
+    app_falso.responder = lambda _r: httpx.Response(200, json=fila, headers={"ETag": '"v1"'})
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    original = AsyncSession.execute
+
+    async def caiu(self, consulta, *a, **kw):
+        if "bling_orders" in str(consulta):  # só a leitura da fila cai
+            raise OSError("banco fora")
+        return await original(self, consulta, *a, **kw)
+
+    monkeypatch.setattr(AsyncSession, "execute", caiu)
+    r = await client.get("/api/app-uranyx/fila")
+    assert r.status_code == 200
+    assert r.json() == fila
+    assert r.headers["etag"] == '"v1"'
