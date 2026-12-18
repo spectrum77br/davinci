@@ -682,10 +682,12 @@ async function carregar() {
 function abrirPedidoDoLink() {
   const pedido = pedidoDoLink.value
   pedidoDoLink.value = ''
-  const p = itens.value.find((i) => i.pedido_bling === pedido)
+  // 17/12 (M-1080): o link traz a chave (?pedido=, o nº de hoje) ou só o nº na plataforma
+  // (?q=); o link antigo com o nº de hoje no q (o da Chamados) continua abrindo
+  const p = itens.value.find((i) => i.pedido_bling === pedido || i.numeroloja === pedido)
   if (!p) {
     const desde = inicioDaAba.value ? ` Ela só tem pedidos desde ${fmtDia(`${inicioDaAba.value}T12:00:00`)}.` : ''
-    avisoPedido.value = `O pedido ${pedido} não está na Conciliação.${desde}`
+    avisoPedido.value = `O pedido ${q.value || pedido} não está na Conciliação.${desde}`
     return
   }
   irParaLoja(contaDoPedido(p))
@@ -973,7 +975,9 @@ if (typeof q0.loja === 'string') {
 if (typeof q0.situacao === 'string') situacao.value = q0.situacao
 if (typeof q0.q === 'string' && q0.q.trim()) {
   q.value = q0.q.trim()
-  pedidoDoLink.value = q.value
+  // 17/12 (M-1080): ?pedido= é a chave (nº de hoje) e abre o pedido certo; o campo de
+  // busca fica com o q (o nº na plataforma)
+  pedidoDoLink.value = typeof q0.pedido === 'string' && q0.pedido.trim() ? q0.pedido.trim() : q.value
 }
 if (typeof q0.etapa === 'string') etapa.value = q0.etapa
 if (q0.visao === 'extrato') {
@@ -1118,7 +1122,7 @@ await carregar()
       </label>
       <label class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
         <Search class="size-3.5 text-muted-foreground" />
-        <input v-model="q" placeholder="pedido Bling ou nº na plataforma" class="w-44 bg-transparent outline-none" @keyup.enter="page = 1; carregar()" />
+        <input v-model="q" placeholder="nº do pedido na plataforma" class="w-44 bg-transparent outline-none" @keyup.enter="page = 1; carregar()" />
       </label>
       <button type="button" class="text-muted-foreground underline" @click="limpar()">limpar</button>
       <span class="text-muted-foreground">{{ itens.length }} de {{ total }} pedidos</span>
@@ -1156,23 +1160,22 @@ await carregar()
            de grupo): o selo da Conciliação cabe inteiro na largura de hoje. -->
       <div class="flex min-h-0 min-w-0 flex-col rounded border-[0.75px] bg-card">
         <div class="nome-tabela flex items-center justify-between rounded-t px-3 py-1.5">
-          <span>Pedidos — uma linha por pedido do Bling</span>
+          <span>Pedidos — uma linha por pedido</span>
           <span class="text-[11px] font-normal">o que a conta deveria receber × o que entrou de fato × quanto sobrou</span>
         </div>
         <div class="max-h-[64vh] overflow-auto">
           <table class="tabela-padrao w-full border-collapse">
             <thead class="sticky top-0 z-10">
               <tr>
-                <th colspan="4" class="px-1 py-1">Identificação</th>
+                <th colspan="3" class="px-1 py-1">Identificação</th>
                 <th colspan="5" class="pl-[9px] pr-1 py-1">{{ nomeVenda }}</th>
                 <th colspan="2" class="pl-[9px] pr-1 py-1">Extrato (entrou de fato)</th>
                 <th class="pl-[9px] pr-1 py-1">Conc.</th>
                 <th colspan="4" class="pl-[9px] pr-1 py-1">Resultado de verdade</th>
-                <th colspan="4" class="pl-[9px] pr-1 py-1">Situação</th>
+                <th colspan="3" class="pl-[9px] pr-1 py-1">Situação</th>
               </tr>
               <tr>
                 <th class="px-1 py-1">Data</th>
-                <th class="px-1 py-1">Pedido</th>
                 <th class="px-1 py-1">Nº na plataforma</th>
                 <th class="px-1 py-1">Conta</th>
                 <th class="pl-[9px] pr-1 py-1">Valor</th>
@@ -1189,19 +1192,18 @@ await carregar()
                 <th class="px-1 py-1">Margem</th>
                 <th class="pl-[9px] pr-1 py-1">Conciliação</th>
                 <th class="px-1 py-1">Motivo</th>
-                <th class="px-1 py-1" title="situação do pedido no Bling">Status Bling</th>
                 <th class="px-1 py-1">Etapa</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="loading && !itens.length">
-                <td colspan="20" class="py-8 text-center text-muted-foreground"><Loader2 class="mr-1 inline size-4 animate-spin" /> carregando…</td>
+                <td colspan="18" class="py-8 text-center text-muted-foreground"><Loader2 class="mr-1 inline size-4 animate-spin" /> carregando…</td>
               </tr>
               <tr v-else-if="erro">
-                <td colspan="20" class="py-8 text-center text-red-600">{{ erro }}</td>
+                <td colspan="18" class="py-8 text-center text-red-600">{{ erro }}</td>
               </tr>
               <tr v-else-if="!itens.length">
-                <td colspan="20" class="py-8 text-center text-muted-foreground">nenhum pedido com esse filtro</td>
+                <td colspan="18" class="py-8 text-center text-muted-foreground">nenhum pedido com esse filtro</td>
               </tr>
               <tr
                 v-for="p in itens"
@@ -1215,7 +1217,6 @@ await carregar()
                 @click="abrir(p)"
               >
                 <td class="whitespace-nowrap px-1 py-1 text-center">{{ fmtDia(p.data_pedido) }}</td>
-                <td class="whitespace-nowrap px-1 py-1">{{ p.pedido_bling }}</td>
                 <td class="whitespace-nowrap px-1 py-1">{{ p.numeroloja }}<span v-if="p.pack_id" class="ml-1 text-muted-foreground">pack</span></td>
                 <td class="whitespace-nowrap px-1 py-1">{{ nomeDoPedido(p) }}</td>
                 <td class="whitespace-nowrap pl-[9px] pr-1 py-1 tabular-nums">{{ fmtMoney(p.venda_valor) }}</td>
@@ -1249,7 +1250,6 @@ await carregar()
                 <td class="whitespace-nowrap px-1 py-1 tabular-nums" >{{ fmtPct(p.margem) }}</td>
                 <td class="whitespace-nowrap pl-[9px] pr-1 py-1"><span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :class="sitCls(p.situacao)">● {{ p.situacao_label }}</span></td>
                 <td class="max-w-[220px] truncate px-1 py-1 text-left" :title="p.motivo || ''">{{ p.motivo }}</td>
-                <td class="whitespace-nowrap px-1 py-1">{{ p.situacao_bling || '—' }}</td>
                 <td class="whitespace-nowrap px-1 py-1">
                   <span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :class="etapaCls(p.etapa)">{{ p.etapa === 'finalizado' ? '■' : p.etapa === 'reaberto' ? '↺' : '●' }} {{ p.etapa_label }}</span>
                   <span v-if="p.conferido" class="ml-1 text-emerald-700" :title="`conferido por ${p.conferido_por} em ${fmtDiaHora(p.conferido_em)}${p.conferido_motivo ? ': ' + p.conferido_motivo : ''}`">✓</span>
@@ -1272,18 +1272,16 @@ await carregar()
       <!-- 02/12/2026 (M-239): barra azul-marinho → .nome-tabela (branco, preto, à esquerda) -->
       <div class="flex min-h-0 min-w-0 flex-col rounded border-[0.75px] bg-card">
         <div class="nome-tabela flex items-center justify-between rounded-t px-3 py-1.5">
-          <span>Raio-X {{ selecionado ? 'do pedido ' + selecionado.pedido_bling : '' }}</span>
+          <span>Raio-X<template v-if="selecionado"> do pedido <PlataformaSimbolo v-if="selecionado.numeroloja" :plataforma="tab" :tamanho="14" decorativo /> {{ selecionado.numeroloja || selecionado.pedido_bling }}</template></span>
           <span class="text-[11px] font-normal">o que a venda prometeu × o que entrou de fato</span>
         </div>
         <div v-if="!selecionado" class="p-6 text-center text-xs text-muted-foreground">clique num pedido pra ver as quatro versões do dinheiro e cada movimento dele</div>
         <div v-else-if="raioxLoading" class="p-6 text-center text-xs text-muted-foreground"><Loader2 class="mr-1 inline size-4 animate-spin" /> carregando…</div>
         <div v-else-if="raiox" class="space-y-2 p-2.5 text-[11px]">
           <div class="grid grid-cols-2 gap-x-3 gap-y-1 rounded border bg-muted/40 px-2 py-1.5">
-            <span>Pedido Bling <b>{{ raiox.pedido.pedido_bling }}</b></span>
             <span>{{ nomeVenda }} <b>{{ raiox.pedido.numeroloja }}</b><span v-if="raiox.pedido.pack_id"> · pack {{ raiox.pedido.pack_id }}</span></span>
             <span>Conta <b>{{ nomeDoPedido(raiox.pedido) }}</b> · vendido {{ fmtDia(raiox.pedido.data_pedido) }}</span>
             <span>Liberado {{ fmtDia(raiox.pedido.liberado_em) }}<span v-if="raiox.pedido.previsao_liberacao && !raiox.pedido.liberado_em && raiox.pedido.situacao !== 'cancelado'"> (prev. {{ fmtDia(raiox.pedido.previsao_liberacao) }})</span></span>
-            <span>Bling: {{ raiox.pedido.situacao_bling || '—' }}</span>
             <span><span class="rounded px-1.5 py-0.5 font-bold" :class="sitCls(raiox.pedido.situacao)">● {{ raiox.pedido.situacao_label }}</span> <span class="rounded px-1.5 py-0.5 font-bold" :class="etapaCls(raiox.pedido.etapa)">{{ raiox.pedido.etapa_label }}</span></span>
           </div>
           <div v-if="raiox.troca" class="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 dark:border-amber-800 dark:bg-amber-950/30">
@@ -1291,7 +1289,7 @@ await carregar()
             <template v-if="raiox.troca.outro">
               <div>
                 {{ raiox.troca.papel === 'antigo' ? 'Este é o pedido do produto que voltou. O produto novo está no pedido' : 'Este é o pedido do produto novo. O produto que voltou está no pedido' }}
-                <button type="button" class="font-bold underline" @click="abrir(raiox.troca.outro)">{{ raiox.troca.outro.pedido_bling }}</button>.
+                <button type="button" class="font-bold underline" @click="abrir(raiox.troca.outro)">{{ raiox.troca.outro.numeroloja || raiox.troca.outro.pedido_bling }}</button>.
                 A tela do ML mostra só o pagamento novo.
               </div>
               <div class="font-bold">Venda inteira: {{ fmtMoney(raiox.troca.venda_inteira) }}<span v-if="raiox.troca.falta_liberar" class="font-normal text-muted-foreground"> (conta o previsto do que ainda não liberou)</span></div>

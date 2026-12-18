@@ -1149,7 +1149,7 @@ const RAIOX = (pedido = PEDIDO(), extra = {}) => ({
   rateios: [{ rateio_id: 'r1', valor: 25.5, base: 100, descricao: 'Ads ML 09 a 15/11', criado_por: 'fulana', criado_em: '2026-11-16T12:00:00Z', criterio: 'proporcional', valor_total: 51, n_pedidos: 2, n_linhas: 1, origens: [{ tipo: 'fatura_publicidade', tipo_label: 'Product Ads (fatura do ML)', data: '2026-11-10T03:00:00Z', valor: 51 }], tem_pedido_cancelado: true, pedidos_cancelados: ['300005'], este_cancelado: false, orfao: false }],
   ...extra,
 })
-async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()] } = {}) {
+async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()], query = {} } = {}) {
   const falsa = apiFalsa({
     'GET /api/conciliacao/lojas': () => ({ lojas: [{ conta: 'Loja A', integration_id: 'int-a', platform: 'ml', inicio: '2026-10-24', ultimo_extrato_em: null, ultimo_fatura_em: null, ultimo_recalculo_em: null, ultimo_erro: null }] }),
     'GET /api/conciliacao/pedidos': () => ({ itens, total: itens.length, resumo: { pedidos: itens.length, vendido: 0, tarifas_frete: 0, previsto: 0, recebido: 0, diferenca: 0, custo: 0, reembolso: 0, sobrou: 0, margem: null, liberados: 0, rateio: itens.reduce((x, i) => x + (i.rateio || 0), 0), com_rateio: itens.filter((i) => i.rateio).length, por_situacao: {}, por_etapa: {} } }),
@@ -1170,7 +1170,7 @@ async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()] } =
     podeVerGerente: GERENTES.podeVerGerente, usePlataformas: PLAT.usePlataformas,
     useAuthStore: () => ({ user: { role: 'user', permissions: { conciliacao: { view: true } } } }),
     useRouter: () => ({ replace: async () => {}, resolve: () => ({ href: '' }) }),
-    useRoute: () => ({ query: {} }),
+    useRoute: () => ({ query }),
     confirm: () => true,
   })
   estado.visao.value = 'pedidos'
@@ -1179,14 +1179,15 @@ async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()] } =
 }
 
 async function testarPagina() {
-  // O cabeçalho tem 20 colunas: as linhas vazias (carregando, erro, nenhum) também.
+  // O cabeçalho tem 18 colunas (17/12, M-1080: saíram "Pedido" e "Status Bling"): as
+  // linhas vazias (carregando, erro, nenhum) também.
   {
     const tpl = paginaSfc.descriptor.template.content
-    const tabela = tpl.slice(tpl.indexOf('Pedidos — uma linha por pedido do Bling'), tpl.indexOf('v-for="p in itens"'))
+    const tabela = tpl.slice(tpl.indexOf('Pedidos — uma linha por pedido<'), tpl.indexOf('v-for="p in itens"'))
     const linhasDoCabecalho = tabela.split('<thead')[1].split('</thead>')[0].split('<tr').slice(1)
     const grupos = [...linhasDoCabecalho[0].matchAll(/colspan="(\d+)"/g)].map((x) => Number(x[1])).reduce((a, b) => a + b, 0) + (linhasDoCabecalho[0].match(/<th(?![^>]*colspan)/g) || []).length
     const colunas = (linhasDoCabecalho[1].match(/<th[\s>]/g) || []).length
-    assert.equal(colunas, 20, 'o cabeçalho tem 20 colunas')
+    assert.equal(colunas, 18, 'o cabeçalho tem 18 colunas')
     assert.equal(grupos, colunas, 'os grupos de cima somam as colunas')
     const vazias = [...tabela.split('</thead>')[1].matchAll(/colspan="(\d+)"/g)].map((x) => Number(x[1]))
     assert.deepEqual(vazias, [colunas, colunas, colunas], 'carregando, erro e "nenhum pedido" com o colspan do cabeçalho')
@@ -1194,6 +1195,59 @@ async function testarPagina() {
     assert.match(tpl, /<template v-if="raiox\.pedido\.rateio"> − rateio \{\{ fmtMoney\(raiox\.pedido\.rateio\) \}\}<\/template> = \{\{ fmtMoney\(raiox\.pedido\.sobrou\) \}\}/, 'o termo na conta do Raio-X')
     assert.match(tpl, /<b v-if="raiox\.pedido\.sobrou != null">Sobrou: \{\{ fmtMoney\(raiox\.pedido\.recebido \?\? 0\) \}\} − custo/, 'a conta aparece sempre que há Sobrou (o cancelado sem dinheiro também)')
     assert.match(tpl, /despesa rateada entre pedidos, como Ads e ajustes \(marcado RAT\)/, 'o rodapé explica a marca')
+  }
+
+  // 17/12 (M-1080): sem "Pedido Bling", "Status Bling" nem "Bling:" na aba Pedidos e no
+  // Raio-X; o título do Raio-X usa o nº na plataforma (com o símbolo) e, sem ele, o nº
+  // que o pedido já tem (sem símbolo).
+  {
+    const tpl = paginaSfc.descriptor.template.content
+    for (const sai of ['Status Bling', 'Pedido Bling', 'Bling:', 'pedido Bling']) assert.ok(!tpl.includes(sai), `sem "${sai}" na página`)
+    const comNumero = PEDIDO({ numeroloja: '2612162AWPSD54' })
+    const m = await montarPagina({ itens: [comNumero], rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [] }) } })
+    await m.estado.abrir(m.estado.itens.value[0])
+    let h = await m.html()
+    let t = texto(h)
+    assert.match(t, /Raio-X do pedido 2612162AWPSD54/)
+    assert.doesNotMatch(t, /300001/, 'o nº de hoje não aparece')
+    assert.doesNotMatch(t, /Bling/, 'nem a palavra Bling')
+    assert.match(h, /<span>Raio-X do pedido <i data-icone="PlataformaSimbolo" plataforma="ml" tamanho="14" decorativo><\/i> 2612162AWPSD54<\/span>/, 'o símbolo da plataforma da aba antes do nº')
+    const balcao = PEDIDO({ numeroloja: null })
+    const b = await montarPagina({ itens: [balcao], rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(balcao, { rateios: [] }) } })
+    await b.estado.abrir(b.estado.itens.value[0])
+    h = await b.html()
+    t = texto(h)
+    assert.match(t, /Raio-X do pedido 300001/, 'sem nº na plataforma: o nº que o pedido já tem')
+    assert.doesNotMatch(h, /<span>Raio-X do pedido <i data-icone="PlataformaSimbolo"/, 'e sem símbolo')
+    // a troca no ML: o botão do outro pedido mostra o nº na plataforma
+    const troca = await montarPagina({ itens: [comNumero], rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [], troca: { papel: 'antigo', outro: PEDIDO({ pedido_bling: '300009', numeroloja: '2612169TROCA01' }), venda_inteira: 150, falta_liberar: false } }) } })
+    await troca.estado.abrir(troca.estado.itens.value[0])
+    assert.match(texto(await troca.html()), /O produto novo está no pedido 2612169TROCA01 \./)
+  }
+  // 17/12 (M-1080): o link ?q=<nº na plataforma>&pedido=<nº de hoje> abre o Raio-X da
+  // chave e deixa o nº na plataforma no campo; ?q= de um pedido que não está avisa com o q.
+  {
+    const comNumero = PEDIDO({ numeroloja: '2612162AWPSD54' })
+    const m = await montarPagina({ itens: [comNumero], query: { visao: 'pedidos', q: '2612162AWPSD54', pedido: '300001' }, rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [] }) } })
+    await m.estado.carregar()
+    await assentar()
+    assert.equal(m.estado.q.value, '2612162AWPSD54', 'o campo fica com o nº na plataforma')
+    assert.equal(m.estado.selecionado.value?.pedido_bling, '300001', 'abriu o pedido da chave')
+    assert.match(texto(await m.html()), /Raio-X do pedido 2612162AWPSD54/)
+    // link antigo (só o nº de hoje no q, como o da Chamados) continua abrindo
+    const antigo = await montarPagina({ itens: [comNumero], query: { visao: 'pedidos', q: '300001' }, rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [] }) } })
+    await antigo.estado.carregar()
+    await assentar()
+    assert.equal(antigo.estado.selecionado.value?.pedido_bling, '300001')
+    // só o nº na plataforma no q: acha pelo numeroloja
+    const soQ = await montarPagina({ itens: [comNumero], query: { visao: 'pedidos', q: '2612162AWPSD54' }, rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [] }) } })
+    await soQ.estado.carregar()
+    await assentar()
+    assert.equal(soQ.estado.selecionado.value?.pedido_bling, '300001')
+    const fora = await montarPagina({ itens: [], query: { visao: 'pedidos', q: '999' } })
+    await fora.estado.carregar()
+    await assentar()
+    assert.match(fora.estado.avisoPedido.value, /^O pedido 999 não está na Conciliação\./)
   }
 
   // A lista: a marca RAT; vazia, o colspan renderizado bate com o cabeçalho.
@@ -1205,7 +1259,7 @@ async function testarPagina() {
     assert.match(texto(h), /1 com rateio \(RAT\) · 25,50/, 'a soma do rateio no resumo da lista')
     const vazia = await montarPagina({ itens: [] })
     h = await vazia.html()
-    assert.match(h, /colspan="20"[^>]*>nenhum pedido com esse filtro</)
+    assert.match(h, /colspan="18"[^>]*>nenhum pedido com esse filtro</)
   }
 
   // O Raio-X: a conta com "− rateio", o bloco "Rateios recebidos", o aviso de pedido
@@ -1327,7 +1381,7 @@ async function testarPagina() {
     assert.equal(m.estado.diaBrt('2026-10-31'), '2026-10-31', 'o dia puro passa como está')
     assert.equal(m.estado.diaBrt(null), '')
   }
-  console.log('PASS página: colspan = cabeçalho (20), marca RAT, "− rateio" no Raio-X, Rateios recebidos com aviso, Desfazer e Refazer')
+  console.log('PASS página: colspan = cabeçalho (18), sem Bling, Raio-X pelo nº na plataforma, link ?q=&pedido=, marca RAT, "− rateio" no Raio-X, Rateios recebidos com aviso, Desfazer e Refazer')
 }
 
 async function principal() {

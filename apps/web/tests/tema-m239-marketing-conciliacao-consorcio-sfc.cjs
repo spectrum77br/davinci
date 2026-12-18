@@ -138,7 +138,7 @@ for (const rel of ['pages/conciliacao.vue', 'components/ContasConsorcio.vue', 'c
   assert.ok(!t.includes('font-normal text-slate-300'), 'texto da direita preto')
   assert.equal(conta(t, /<table class="tabela-padrao w-full border-collapse">/g), 3, 'Pedidos, comparativo e movimentos')
   // Pedidos: sem hover, sem âmbar; a vermelha e a escolhida ficam
-  const ped = t.slice(t.indexOf('<span>Pedidos — uma linha por pedido do Bling</span>'), t.indexOf('<span>Raio-X'))
+  const ped = t.slice(t.indexOf('<span>Pedidos — uma linha por pedido</span>'), t.indexOf('<span>Raio-X'))
   assert.ok(!ped.includes('hover:bg-muted/60') && !ped.includes('bg-amber-50/60'), 'sem hover próprio e sem linha âmbar')
   assert.match(ped, /'bg-red-50 dark:bg-red-950\/20'/, 'a vermelha fica')
   assert.match(ped, /:aria-selected="selecionado\?\.pedido_bling === p\.pedido_bling"/, 'a escolhida não pinta com o mouse')
