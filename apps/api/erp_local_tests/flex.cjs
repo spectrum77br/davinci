@@ -131,22 +131,30 @@ test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos
   [['A acompanhar','5',true],['Sem regra (decidir)','1',false],['Monitorar','3',false],['Problemas','1',false],['Com chamado','1',false]]);
  assert.deepEqual([...d.querySelectorAll('[data-fp-situacao]')].map(b=>b.textContent.trim()),['2 Em andamento','1 Em digitação','1 Aguardando Devolução','1 Problemas']);
  // Lista: as doze colunas; o entregue e resolvido (308001) fica escondido em "A acompanhar"; o Problemas sem chamado aparece.
- assert.deepEqual([...d.querySelectorAll('table.fp-grid thead th:not(.pv-resto)')].map(th=>th.textContent),['Data','Pedido','Nº na plataforma','Conta','Cliente','SKU','Produto','Status','Situação','Transportadora','Chamado','Regra']);
+ assert.deepEqual([...d.querySelectorAll('table.fp-grid thead th:not(.pv-resto)')].map(th=>th.textContent),['Data','Pedido','Conta','Cliente','SKU','Produto','Status','Situação','Transportadora','Chamado','Regra']);
+ // M-1052: uma coluna "Pedido" só = o símbolo da loja + o nº na plataforma (com copiar); a dica diz que é o da plataforma.
+ assert.equal(d.querySelector('table.fp-grid thead th:nth-child(2)').title,'Número do pedido na plataforma');assert.equal(d.querySelectorAll('table.fp-grid col').length,12);
  assert.deepEqual([...d.querySelectorAll('tr[data-fp-row]')].map(tr=>tr.dataset.fpRow),['l-1','l-2','l-3','l-4','l-6']);
  let c=cel('l-1');
- assert.deepEqual([c[1],c[2],c[3],c[4],c[5],c[6],c[8]],['311698','2000019919593776','fioresem peça em São Bernardo do Campo','Cliente Um','dg017.sp','Uranyx F109S 24.256 - Preto','Em digitação']);
- assert.match(c[7],/^Pago \| Pronto p\/ envio \| Etiqueta impressadesde ~\d\d\/\d\d \d\d:\d\d · há 13 min$/);assert.equal(c[9],'ainda não está na transportadoraQLKHD123456');assert.equal(c[11],'sem regra Flex');
+ assert.deepEqual([c[1],c[2],c[3],c[4],c[5],c[7]],['2000019919593776','fioresem peça em São Bernardo do Campo','Cliente Um','dg017.sp','Uranyx F109S 24.256 - Preto','Em digitação']);
+ assert.equal(linha('l-1').children[1].title,'Mercado Livre 2000019919593776');assert.ok(linha('l-1').querySelector('.fp-plataforma-numero .store-mark:not(.generic) image'),'o símbolo do ML na coluna Pedido');assert.doesNotMatch(linha('l-1').textContent,/311698/);
+ assert.equal(semMarca(linha('l-3').children[1]).trim(),'261129H3YNSY25');assert.equal(linha('l-3').querySelector('.fp-plataforma-numero .store-mark').title,'Shopee');
+ assert.match(c[6],/^Pago \| Pronto p\/ envio \| Etiqueta impressadesde ~\d\d\/\d\d \d\d:\d\d · há 13 min$/);assert.equal(c[8],'ainda não está na transportadoraQLKHD123456');assert.equal(c[10],'sem regra Flex');
  assert.ok(linha('l-1').classList.contains('is-atencao'),'sem regra: a linha em vermelho');assert.match(linha('l-1').querySelector('.fp-sem-peca').title,/Sem peça no \.sp/);
  assert.deepEqual([...linha('l-1').querySelectorAll('[data-copy]')].map(b=>b.dataset.copy),['2000019919593776','Pago | Pronto p/ envio | Etiqueta impressa','QLKHD123456']);
- c=cel('l-3');assert.equal(c[6],'Uranyx WP53S 16.128 - Preto ×2');assert.equal(c[10],'AbertoNão entregou');assert.equal(c[11],'monitorar');
- assert.match(c[9],/^EM ROTA DE ENTREGAEM ROTA DE ENTREGA · .*2 tentativa\(s\)CEP do pedido diferente do da entrega \(pedido 02730-000 · entrega 02731-010\)BR261129XPTO$/);
+ c=cel('l-3');assert.equal(c[5],'Uranyx WP53S 16.128 - Preto ×2');assert.equal(c[9],'AbertoNão entregou');assert.equal(c[10],'monitorar');
+ assert.match(c[8],/^EM ROTA DE ENTREGAEM ROTA DE ENTREGA · .*2 tentativa\(s\)CEP do pedido diferente do da entrega \(pedido 02730-000 · entrega 02731-010\)BR261129XPTO$/);
  assert.match(linha('l-3').querySelector('[data-fp-cep]').title,/A NF automática do DaVinci segura este pedido/);assert.match(linha('l-3').querySelector('[data-fp-tracken]').title,/^Remessa R-2 · EM ROTA DE ENTREGA\n.* · COLETADO\n.*\(2ª tentativa\)/);
- assert.match(cel('l-4')[9],/DEVOLVIDO.*Devolução: Objeto não localizado no fluxo postal$/);assert.equal(cel('l-6')[10],'sem chamado abertoNão entregou');assert.equal(cel('l-6')[8],'Problemas');
+ assert.match(cel('l-4')[8],/DEVOLVIDO.*Devolução: Objeto não localizado no fluxo postal$/);assert.equal(cel('l-6')[9],'sem chamado abertoNão entregou');assert.equal(cel('l-6')[7],'Problemas');
  assert.doesNotMatch(d.querySelector('.flex-list').textContent,/Bling|undefined|NaN/);
  // Onde agir hoje: o grave primeiro; "Abrir" leva ao Raio-X, "Ver" filtra.
- assert.deepEqual([...d.querySelectorAll('[data-fp-agir]')].map(a=>[a.dataset.fpAgir,a.querySelector('strong').textContent,a.querySelector('.fx-ver').textContent]),
-  [['problemas_sem_chamado','Problemas sem chamado · 1','Ver'],['grave-l-4','309220 · Objeto não localizado no fluxo postal','Abrir'],['flex-l-1','311698 · Flex sem peça em São Bernardo do Campo','Abrir'],['sem_regra','Sem regra · 1','Ver'],['divergencia','Divergência · 1','Ver'],['monitorar','Monitorar · 3','Ver']]);
+ // M-1052: o item de um pedido leva o símbolo + o nº da plataforma no <strong>; a dica e a lista do grupo, o nome + nº.
+ assert.deepEqual([...d.querySelectorAll('[data-fp-agir]')].map(a=>[a.dataset.fpAgir,semMarca(a.querySelector('strong')),a.querySelector('.fx-ver').textContent]),
+  [['problemas_sem_chamado','Problemas sem chamado · 1','Ver'],['grave-l-4','261116DM18QFVX · Objeto não localizado no fluxo postal','Abrir'],['flex-l-1','2000019919593776 · Flex sem peça em São Bernardo do Campo','Abrir'],['sem_regra','Sem regra · 1','Ver'],['divergencia','Divergência · 1','Ver'],['monitorar','Monitorar · 3','Ver']]);
  assert.ok(d.querySelector('[data-fp-agir="problemas_sem_chamado"]').classList.contains('is-grave'));
+ const grave=d.querySelector('[data-fp-agir="grave-l-4"] strong');assert.equal(grave.title,'Shopee 261116DM18QFVX · Objeto não localizado no fluxo postal');assert.equal(grave.querySelector('.store-mark').title,'Shopee');
+ assert.equal(d.querySelector('[data-fp-agir="flex-l-1"] strong').title,'Mercado Livre 2000019919593776 · Flex sem peça em São Bernardo do Campo');assert.ok(d.querySelector('[data-fp-agir="flex-l-1"] strong .store-mark image'));
+ assert.equal(d.querySelector('[data-fp-agir="problemas_sem_chamado"] .fx-agir-texto span').textContent,'ninguém olhando · Mercado Livre 2000019900000002');
  // Raio-X: de fábrica a dica; o clique na linha abre (e marca a linha); clicar de novo ou Esc fecha.
  assert.match(d.querySelector('[data-fp-raio]').textContent,/^Raio-XClique num pedido para ver o Raio-X/);
  linha('l-3').children[4].click();await settle();
@@ -161,10 +169,12 @@ test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos
  d.querySelector('[data-fp-agir="grave-l-4"] .fx-ver').click();await settle();assert.match(d.querySelector('[data-fp-raio] .fx-caixa-titulo').textContent,/261116DM18QFVX/);assert.match(d.querySelector('[data-fp-raio]').textContent,/Devolução: BR261116VOLTA — Objeto não localizado no fluxo postal/);
  // Quadro "sem peça" embaixo da lista: o que falta em cada um; o número leva o pedido para a busca.
  const quadro=d.querySelector('[data-fp-sem-peca-quadro]');assert.equal(quadro.querySelector('.fx-caixa-titulo').textContent,'Pedidos Flex sem peça em São Bernardo do Campo · 2');
- assert.deepEqual([...quadro.querySelectorAll('thead th')].map(th=>th.textContent),['Pedido','Pedido na plataforma','Conta','SKU','Despachar até','O que falta','Ação']);
+ assert.deepEqual([...quadro.querySelectorAll('thead th')].map(th=>th.textContent),['Pedido','Conta','SKU','Despachar até','O que falta','Ação']);
  const s1=[...quadro.querySelectorAll('tbody tr')[0].children].map(td=>td.textContent.replace(/\s+/g,' ').trim()),s2=[...quadro.querySelectorAll('tbody tr')[1].children].map(td=>td.textContent.replace(/\s+/g,' ').trim());
- assert.match(s1[0],/^311698visto há 30 min$/);assert.match(s1[4],/prazo vencido$/);assert.equal(s1[5],'Sem peça no .sp: dg017 tem 0 livres.');assert.equal(s1[6],'—');
- assert.equal(s2[5],'Já saiu sem passar pelo .sp — acerte o estoque (transferência para o .sp).');assert.equal(s2[6],'Estoque acertado');
+ assert.equal(s1[0],'2000019919593776visto há 30 min');assert.match(s1[3],/prazo vencido$/);assert.equal(s1[4],'Sem peça no .sp: dg017 tem 0 livres.');assert.equal(s1[5],'—');
+ assert.ok(quadro.querySelector('tbody tr:first-child .store-mark image'),'o símbolo do ML');assert.equal(quadro.querySelector('tbody tr:nth-child(2) .store-mark').title,'Shopee');assert.match(s2[0],/^S261128ABCDEFvisto /);
+ assert.doesNotMatch(quadro.textContent,/311698|311000|9001|9002/,'nem o nº de hoje (com o da plataforma) nem o bling_id');
+ assert.equal(s2[4],'Já saiu sem passar pelo .sp — acerte o estoque (transferência para o .sp).');assert.equal(s2[5],'Estoque acertado');
 });
 
 test('03/12: no Pedidos, clicar no Envio "Flex" abre no painel do lado o Raio-X do caso (status, envio, chamado) com as ações de quem pode agir; os casos do Flex só são lidos nessa hora; quem só vê não age; os outros envios mostram o caso da Logística',async()=>{
@@ -277,7 +287,7 @@ test('Pedidos Flex filters on the screen as Logística does (Mostrar, Plataforma
  e.type(d.querySelector('[data-fp-busca]'),'wp53s');await wait(300);await settle();assert.deepEqual(ids(),['l-3']);assert.equal(d.activeElement,d.querySelector('[data-fp-busca]'));
  e.type(d.querySelector('[data-fp-busca]'),'BR261116VOLTA');await wait(300);await settle();assert.deepEqual(ids(),['l-4']);
  // O número do quadro "sem peça" leva o pedido para a busca (em Tudo, para achar mesmo o já resolvido).
- d.querySelector('[data-fp-buscar="311698"]').click();await settle();assert.deepEqual(ids(),['l-1']);assert.equal(d.querySelector('[data-fp-busca]').value,'311698');assert.equal(d.querySelector('[data-fp-menu="mostrar"]').textContent.trim(),'Mostrar: tudo');
+ d.querySelector('[data-fp-buscar="2000019919593776"]').click();await settle();assert.deepEqual(ids(),['l-1']);assert.equal(d.querySelector('[data-fp-busca]').value,'2000019919593776');assert.equal(d.querySelector('[data-fp-menu="mostrar"]').textContent.trim(),'Mostrar: tudo');
  d.querySelector('[data-fp-limpar]').click();await settle();
  // Atualizar status de UM pedido: a rota da Logística da plataforma dele; a linha troca e o que a transportadora disse fica.
  e.fx.novoStatus='Pago | Enviado';
@@ -294,9 +304,9 @@ test('Pedidos Flex filters on the screen as Logística does (Mostrar, Plataforma
  // Estoque acertado: pede confirmação; Cancelar não chama; confirmar marca e relê os avisos.
  const posts=()=>e.f.calls.filter(c=>c.method==='POST'&&c.path.startsWith('/api/flex/')).map(c=>c.path);
  d.querySelector('[data-fp-acertado="9002"]').click();await settle();
- assert.equal(e.dialogo().querySelector('h2').textContent,'Pedido 311000: o estoque já foi acertado?');await e.confirmar(false);assert.deepEqual(posts(),[]);
+ assert.equal(e.dialogo().querySelector('h2').textContent,'Pedido Shopee 261128ABCDEF: o estoque já foi acertado?');await e.confirmar(false);assert.deepEqual(posts(),[]);
  d.querySelector('[data-fp-acertado="9002"]').click();await settle();await e.confirmar();await settle();
- assert.deepEqual(posts(),['/api/flex/pedidos/9002/acertado']);assert.equal(e.notice(),'Estoque acertado · Pedido 311000.');
+ assert.deepEqual(posts(),['/api/flex/pedidos/9002/acertado']);assert.equal(e.notice(),'Estoque acertado · Pedido Shopee 261128ABCDEF.');
  assert.equal(d.querySelector('[data-fp-sem-peca-quadro] .fx-caixa-titulo').textContent,'Pedidos Flex sem peça em São Bernardo do Campo · 1');assert.equal(d.querySelector('[data-fp-ir-sem-peca]').textContent,'1 pedido(s) Flex sem peça em São Bernardo do Campo');
  // Quem só vê: sem atualizar status e sem "Estoque acertado"; a leitura é a mesma.
  const ve=await setup({aba:'pedidos',podeAgir:false});
@@ -490,10 +500,10 @@ test('Pedidos Flex · "Atualizar" runs Logística\'s engine after a confirmation
  assert.match(d.querySelector('[data-fp-excel]').title,/^Baixa em Excel os 5 pedidos que estão aparecendo/);
  d.querySelector('[data-fp-cartao="monitorar"]').click();await settle();d.querySelector('[data-fp-excel]').click();await settle(20);e.w.HTMLAnchorElement.prototype.click=clique;
  const x=e.calls('/api/logistica/export.xlsx','POST')[0].body;assert.equal(x.aba,'Flex');
- assert.deepEqual(x.colunas.map(c=>c.titulo),['Data','Pedido Bling','Pedido Marketplace','Plataforma','Produto','SKU','Conta','Cliente','Status Plataforma','Status desde','Rastreio','Devolução (volta)','Divergência','Status Bling','Chamado']);
- assert.deepEqual(x.colunas.map(c=>c.tipo),['data',...Array(14).fill('texto')]);assert.deepEqual(x.linhas.map(l=>l[1]),['311439','311099','309220']);
- const l3=x.linhas[1];assert.equal(l3[3],'Shopee · Flex');assert.equal(l3[4],'Uranyx WP53S 16.128 - Preto ×2');assert.equal(l3[5],'dg105.sp');assert.equal(l3[7],'Cliente Três');assert.equal(l3[8],'Aguardando confirmação');assert.match(l3[9],/^\d\d\/\d\d\/\d{4},? \d\d:\d\d/);assert.equal(l3[14],'CH-77 (aba Chamados)');
- assert.match(x.linhas[2][11],/^BR261116VOLTA — Objeto não localizado no fluxo postal \(/);assert.equal(x.linhas[0][12],'A plataforma diz devolução e a transportadora ainda não coletou');
+ assert.deepEqual(x.colunas.map(c=>c.titulo),['Data','Pedido Marketplace','Plataforma','Produto','SKU','Conta','Cliente','Status Plataforma','Status desde','Rastreio','Devolução (volta)','Divergência','Situação','Chamado']);
+ assert.deepEqual(x.colunas.map(c=>c.tipo),['data',...Array(13).fill('texto')]);assert.deepEqual(x.linhas.map(l=>l[1]),['261130NSKXS0YW','261129H3YNSY25','261116DM18QFVX']);
+ const l3=x.linhas[1];assert.equal(l3[2],'Shopee · Flex');assert.equal(l3[3],'Uranyx WP53S 16.128 - Preto ×2');assert.equal(l3[4],'dg105.sp');assert.equal(l3[6],'Cliente Três');assert.equal(l3[7],'Aguardando confirmação');assert.match(l3[8],/^\d\d\/\d\d\/\d{4},? \d\d:\d\d/);assert.equal(l3[12],'Em andamento');assert.equal(l3[13],'CH-77 (aba Chamados)');
+ assert.match(x.linhas[2][10],/^BR261116VOLTA — Objeto não localizado no fluxo postal \(/);assert.equal(x.linhas[0][11],'A plataforma diz devolução e a transportadora ainda não coletou');assert.ok(x.linhas.every(l=>l.length===14));
  assert.match(baixado,/^logistica_flex_\d{4}-\d\d-\d\d\.xlsx$/);
  e.fx.excelResp=[500,{}];d.querySelector('[data-fp-excel]').click();await settle(20);assert.equal(e.notice(),'Não foi possível gerar o Excel · erro 500');e.fx.excelResp=null;
  d.querySelector('[data-fp-cartao="monitorar"]').click();await settle();
@@ -592,16 +602,16 @@ test('M-267: inside DaVinci the Pedidos Flex header and the whole hovered row ta
  for(const th of fora.d.querySelectorAll('table.fx-grid thead th'))assert.deepEqual([fora.css(th).backgroundColor,fora.css(th).fontWeight],['rgb(243, 244, 246)','600'],th.textContent);
  assert.ok([...fora.d.querySelectorAll('table.fx-grid tbody td')].every(td=>!td.matches(m267Mouse)),'sem o tema a linha não muda com o mouse');
  assert.ok([...linha(fora,'l-1').children].every(td=>td.matches('.fp-grid>tbody>tr[data-fp-row]>td')));
- // Cabeçalho da lista (Data, Pedido, Nº na plataforma… e a sobra) e o do aviso de pedidos sem peça, nas 6 cores.
- assert.deepEqual([...d.querySelectorAll('table.fp-grid thead th')].map(th=>th.textContent).slice(0,3),['Data','Pedido','Nº na plataforma']);
+ // Cabeçalho da lista (Data, Pedido, Conta… e a sobra; M-1052: o Pedido já é o nº na plataforma) e o do aviso de pedidos sem peça, nas 6 cores.
+ assert.deepEqual([...d.querySelectorAll('table.fp-grid thead th')].map(th=>th.textContent).slice(0,3),['Data','Pedido','Conta']);
  await m267Cabecalho(e,'table.fp-grid thead th');
  await m267Cabecalho(e,'table.fp-sem-peca-grid thead th');
  e.pai.setAttribute('data-tema','amarelo');await settle();
  // A linha com o mouse: a do 311698 (01/12) inteira, as outras também, e as do aviso sem peça; sem o mouse,
  // brancas. A barra vermelha da sem regra (is-atencao), a letra e o alinhamento ficam.
- assert.equal(linha(e,'l-1').children[1].textContent,'311698');
+ assert.equal(linha(e,'l-1').children[1].textContent,'2000019919593776','M-1052: a coluna Pedido é o nº na plataforma');
  for(const id of ['l-1','l-2','l-3','l-4','l-6']){
-  const tds=[...linha(e,id).children];assert.equal(tds.length,13);assert.ok(tds.every(td=>td.matches(m267Mouse)),id);assert.ok(tds.every(td=>e.css(td).backgroundColor==='rgb(255, 255, 255)'),id);
+  const tds=[...linha(e,id).children];assert.equal(tds.length,12);assert.ok(tds.every(td=>td.matches(m267Mouse)),id);assert.ok(tds.every(td=>e.css(td).backgroundColor==='rgb(255, 255, 255)'),id);
   assert.deepEqual(tds.map(td=>m267Celula(e,td)),[...linha(fora,id).children].map(td=>m267Celula(fora,td)),id);
  }
  assert.match(e.css(linha(e,'l-1').children[0]).boxShadow,/^inset 3px 0 0 rgb\(225, ?29, ?72\)$/);

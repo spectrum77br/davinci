@@ -379,12 +379,13 @@ function fpBarraAcoes(total){
 }
 
 // ─── Excel: as colunas e o nome do arquivo da aba Flex da Logística ──────────────────────────────
+// M-1052: uma coluna de pedido só, a do nº na plataforma (sem ele, o nº de hoje); "Status Bling" é a Situação.
 const fpEmLinhas=(...p)=>p.filter(Boolean).join('\n');
 function fpExcelColunas(){
- return [['Data',c=>c.data,'data'],['Pedido Bling',c=>c.pedido_bling],['Pedido Marketplace',c=>c.pedido_marketplace],['Plataforma',c=>`${c.plataforma||''}${c.envio_flex?' · Flex':''}`],
+ return [['Data',c=>c.data,'data'],['Pedido Marketplace',c=>c.pedido_marketplace||c.pedido_bling],['Plataforma',c=>`${c.plataforma||''}${c.envio_flex?' · Flex':''}`],
   ['Produto',c=>fpEmLinhas(...(c.produtos||[]).map(p=>`${p.nome||'—'}${p.quantidade&&p.quantidade>1?` ×${p.quantidade}`:''}`))],['SKU',c=>fpEmLinhas(...(c.produtos||[]).map(p=>p.sku||'—'))],['Conta',c=>c.conta],['Cliente',c=>c.cliente_nome],['Status Plataforma',c=>fpChave(c)],
   ['Status desde',c=>{const linhas=(c.status_detalhe||[]).filter(l=>l.em&&fxData(l.em));if(!linhas.length)return '';const top=linhas.reduce((a,b)=>fxData(b.em).getTime()>fxData(a.em).getTime()?b:a);return `${top.fonte&&top.fonte!=='plataforma'?'~':''}${fxDataHora(top.em)}`;}],
-  ['Rastreio',c=>c.rastreio],['Devolução (volta)',c=>c.volta_localizacao||c.volta_rastreio?fpVoltaTitulo(c):''],['Divergência',c=>c.divergencia],['Status Bling',c=>c.status_bling],['Chamado',c=>fpEmLinhas(fpChamadoAbaTexto(c)||c.chamado,fpChamadoAutoAviso(c))]];
+  ['Rastreio',c=>c.rastreio],['Devolução (volta)',c=>c.volta_localizacao||c.volta_rastreio?fpVoltaTitulo(c):''],['Divergência',c=>c.divergencia],['Situação',c=>c.status_bling],['Chamado',c=>fpEmLinhas(fpChamadoAbaTexto(c)||c.chamado,fpChamadoAutoAviso(c))]];
 }
 async function fpBaixarExcel(){
  const linhas=fpFiltradas();if(fpExcelando||!linhas.length)return;
