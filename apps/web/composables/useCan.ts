@@ -72,6 +72,7 @@ export type Resource =
   | 'usuarios_historico'
   | 'permissoes'
   | 'configuracoes'
+  | 'sistema_mudancas'
 
 export type Action = 'view' | 'edit' | 'delete'
 
@@ -222,6 +223,15 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
     label: 'Admin',
     resources: ['usuarios', 'usuarios_historico', 'permissoes', 'configuracoes'],
   },
+  {
+    // Sistema › Mudanças só para ver (18/12/2026, Eduardo: "em mudanças libere para o usuario harry conseguir ver
+    // tbm"). No menu, a Mudanças fica na seção Retirar (a do administrador) e, para quem não é administrador e tem a
+    // caixinha, no fim. A tela NÃO lê esta caixinha pelo useCan (que deixa todo administrador passar): lê o
+    // `mudancas_ver` do /me, que o servidor calcula também para o administrador. Mesmo nome em
+    // apps/api/app/schemas/permissions.py.
+    label: 'Retirar',
+    resources: ['sistema_mudancas'],
+  },
 ]
 
 export const RESOURCES: Resource[] = RESOURCE_GROUPS.flatMap((g) => g.resources)
@@ -340,6 +350,7 @@ export const RESOURCE_LABELS: Record<Resource, string> = {
   denuncia: 'Denúncia (Anúncios, Denúncias, Casos)',
   usuarios: 'Usuários',
   usuarios_historico: 'Usuários — Histórico',
+  sistema_mudancas: 'Mudanças (Ver: a lista e o detalhe dos pedidos de mudança do sistema, só para olhar · aprovar, recusar e cancelar a aprovação: só os aprovadores)',
   permissoes: 'Permissões',
   configuracoes: 'Configurações',
 }

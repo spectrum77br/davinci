@@ -174,6 +174,9 @@ type Item = {
   match?: string[]
   // Item que só aparece pra NÃO-admin (Tarefas: o admin chega pela aba de Cadastros › Usuários).
   hideForAdmin?: boolean
+  // /mudancas (18/12/2026): só quem vem com `mudancas_ver: true` no /me (os aprovadores e quem tem a caixinha
+  // Mudanças do grupo). O administrador tem o item na seção Retirar, como antes.
+  mudancasOnly?: boolean
 }
 
 // adminOnly (M-960): a seção inteira é só do administrador e diz isso embaixo do título.
@@ -321,7 +324,10 @@ const sections = computed<Section[]>(() => [
   {
     // Sem título, no fim: o item próprio de quem não é administrador (só as tarefas dele).
     // O administrador chega pela aba Tarefas de Cadastros › Usuários.
+    // 18/12/2026: e a Mudanças de quem não é administrador e tem a caixinha Mudanças (Ver) do grupo: a seção
+    // Retirar, onde o administrador a tem, é só dele.
     items: [
+      { to: '/mudancas', label: 'Mudanças', icon: GitPullRequest, hideForAdmin: true, mudancasOnly: true },
       { to: '/tarefas', label: 'Tarefas', icon: ClipboardList, hideForAdmin: true },
     ],
   },
@@ -396,6 +402,7 @@ const visibleSections = computed(() => {
         if (it.hideForAdmin && auth.isAdmin) return false
         if (it.atendimentoOnly && auth.user?.atendimento !== true) return false
         if (it.celularesOnly && auth.user?.celulares_ver !== true) return false
+        if (it.mudancasOnly && auth.user?.mudancas_ver !== true) return false
         if (it.pedidos && !temPedidos.value) return false
         if (it.erpOnly && !(it.erpMovimentacao && soMovimentacao.value) && (naGestaoEstoque || auth.user?.erp !== true)) return false
         if (

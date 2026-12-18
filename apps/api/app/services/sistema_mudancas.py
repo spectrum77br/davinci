@@ -36,6 +36,8 @@ login/permissão ou no Histórico (`arquivos_sensiveis`) espera o clique mesmo
 assim. Os aprovadores recebem o aviso com o link (dá para "Cancelar
 aprovação" até o robô começar a publicar).
 Quem pede: admin ativo, pelo conector (`claude_tarefas.pedir_mudanca`).
+Quem só vê (18/12/2026): a caixinha "Mudanças" (Ver, `sistema_mudancas`) do cadastro — a lista e
+o detalhe, sem aprovar (`so_ve`, `pode_ver`).
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -200,6 +202,35 @@ async def pode_aprovar(session: AsyncSession, user: User | None) -> bool:
     if user is None or user.status != UserStatus.ACTIVE or user.disabled_at is not None:
         return False
     return await session.get(SistemaMudancaAprovador, user.id) is not None
+
+
+# Quem só VÊ a tela (18/12/2026, Eduardo: "em mudanças libere para o usuario harry conseguir ver
+# tbm"): a caixinha "Mudanças" (Ver) do cadastro. Lida à mão, também para administrador: ser
+# administrador não basta (a tela segue invisível para quem não aprova nem tem a caixinha). Quem
+# só vê lê a lista e o detalhe; Aprovar, Recusar, Cancelar e o resto seguem só do aprovador, e os
+# avisos de "pronta" continuam indo só para os aprovadores (`aprovadores`).
+CHAVE_VER = "sistema_mudancas"
+SO_VER = {"view": True, "edit": False, "delete": False}
+NAO_VE = {"view": False, "edit": False, "delete": False}
+
+
+def tem_a_caixinha(user: User | None) -> bool:
+    """A caixinha Mudanças (Ver) no `users.permissions` da pessoa (o grupo, para quem não é
+    administrador; a janela da pessoa, para o administrador)."""
+    permissoes = user.permissions if user is not None else None
+    p = permissoes.get(CHAVE_VER) if isinstance(permissoes, Mapping) else None
+    return isinstance(p, Mapping) and p.get("view") is True
+
+
+def so_ve(user: User | None) -> bool:
+    """Pessoa ativa com a caixinha (sem conferir se também aprova)."""
+    if user is None or user.status != UserStatus.ACTIVE or user.disabled_at is not None:
+        return False
+    return tem_a_caixinha(user)
+
+
+async def pode_ver(session: AsyncSession, user: User | None) -> bool:
+    return await pode_aprovar(session, user) or so_ve(user)
 
 
 def pode_pedir(user: User) -> bool:

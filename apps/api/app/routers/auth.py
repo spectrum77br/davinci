@@ -536,10 +536,16 @@ async def me(
     extra["erp_pedido_produtos"] = erp_acesso.altera_produtos_do_pedido(user)
     # Sistema › Mudanças (17/11/2026): como o Histórico, a chave só aparece
     # para quem aprova; falha aqui nunca tranca o login.
+    # 18/12/2026: `mudancas_ver` = abre a tela (a lista e o detalhe): quem aprova e quem tem a
+    # caixinha Mudanças (Ver) do cadastro. `mudancas` continua só de quem aprova (os botões).
+    # Para os outros, as duas nem existem.
     try:
         async with session.begin_nested():
             if await sistema_mudancas.pode_aprovar(session, user):
                 extra["mudancas"] = True
+                extra["mudancas_ver"] = True
+            elif sistema_mudancas.so_ve(user):
+                extra["mudancas_ver"] = True
     except Exception:  # noqa: BLE001
         logger.warning("mudancas_me_falhou")
     # Prévia 176 (17/12/2026, dono: "Caixinha ou responsável"): a aba Cadastros › Imobilizado é de

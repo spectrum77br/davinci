@@ -84,6 +84,8 @@ export type Linha = {
   tabela?: string
   /** As abas da última fileira desta subaba, que abrem todas com a mesma caixinha: em cinza, ao lado do nome. */
   inclui?: string
+  /** O aviso cinza fixo ao lado do nome (Mudanças: "só ver; aprovar é dos aprovadores"). */
+  nota?: string
   dentro?: Linha[]
 }
 type Sem<T> = Omit<T, 'id' | 'dentro'> & { dentro?: Sem<Linha>[] }
@@ -101,7 +103,7 @@ function linha(l: Sem<Linha>, pai = ''): Linha {
 const adm = (nome: string): Sem<Linha> => ({ nome, soAdmin: true })
 const com = (chave: Resource, ...nomes: string[]): Sem<Linha>[] => nomes.map((nome) => ({ nome, chave }))
 
-/** As seções e as abas na ordem do menu (M-960; a seção Retirar, só do administrador, não entra). */
+/** As seções e as abas na ordem do menu (M-960; da seção Retirar, só do administrador, entra só a Mudanças). */
 export const ARVORE: { secao: string, abas: Linha[] }[] = ([
   ['Operação', [
     { nome: 'Estoque', dentro: [
@@ -185,6 +187,13 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
     { nome: 'Jurídico', dentro: [adm(GERENTE), ...com('denuncia', 'Processos')] },
     { nome: 'Denúncia', dentro: com('denuncia', 'Anúncios e denúncias', 'Casos', 'Robô') },
   ]],
+  // 18/12/2026 (Eduardo: "em mudanças libere para o usuario harry conseguir ver tbm"): a Mudanças só para VER (a lista
+  // e o detalhe; Aprovar, Recusar e Cancelar seguem só dos aprovadores). Quem não é administrador e tem esta caixinha
+  // pelo grupo vê o item Mudanças no fim do menu. O administrador não entra em grupo: a caixinha dele fica na janela
+  // dele em Cadastros › Usuários, e só os aprovadores a mudam.
+  ['Retirar', [
+    { nome: 'Mudanças', chave: 'sistema_mudancas', soVer: true, nota: 'só ver; aprovar é dos aprovadores' },
+  ]],
 ] as [string, Sem<Linha>[]][]).map(([secao, abas]) => ({ secao, abas: abas.map((a) => linha(a)) }))
 
 /** Todas as linhas, de cima para baixo (a aba, as subabas dela…). */
@@ -241,6 +250,7 @@ export function resumoDasSubabas(matriz: MatrizLida, l: Linha): string {
 /** O aviso cinza ao lado do nome: "só administrador" ou a outra caixinha que já abre esta subaba ('' = nenhum). */
 export function notaDa(matriz: MatrizLida, l: Linha): string {
   if (l.soAdmin) return 'só administrador'
+  if (l.nota) return l.nota
   if (!l.abreCom || (l.chave && matriz[l.chave]?.view)) return ''
   return !l.abreCom.por || matriz[l.abreCom.por]?.view ? l.abreCom.nota : ''
 }

@@ -13,6 +13,9 @@
 //   Estoque   as tags de envio.
 //   Marketing as equipes de marketing.
 //   Senha     definir ou trocar (o botão dela; o Salvar também grava a digitada).
+//   Mudanças  (18/12/2026) a caixinha Ver da tela Mudanças do ADMINISTRADOR, que não entra em grupo. Só aparece para
+//             os aprovadores das Mudanças (`mudancas` no /me), que são os únicos que a mudam (o servidor recusa os
+//             outros com 404). Quem não é administrador ganha a Mudanças pelo grupo.
 // O administrador abre e vê tudo: esses campos ficam travados. O e-mail e o login do Bling não
 // aparecem, não vão no Salvar e continuam no banco. Os avisos do Salvar continuam: o do Threema (quem
 // recebe envios) e o do Imobilizado (RN08: desativar quem responde por bens ativos).
@@ -63,6 +66,22 @@ let descartado = false
 
 const isAdminUser = computed(() => user.value?.role === 'admin')
 const isSelf = computed(() => user.value?.id === auth.user?.id)
+
+// ── Mudanças (18/12/2026, Eduardo: "em mudanças libere para o usuario harry conseguir ver tbm") ──
+// A caixinha do administrador: Ver = a lista e o detalhe da tela Mudanças, sem aprovar. `antes` = como está gravada.
+type QuemVe = { ver: boolean, aprova: boolean, administrador: boolean }
+const souAprovador = computed(() => auth.user?.mudancas === true)
+const mudancas = reactive({ carregada: false, ver: false, antes: false, aprova: false })
+const mostraMudancas = computed(() => souAprovador.value && isAdminUser.value && mudancas.carregada)
+const mudancasMudou = computed(() => mostraMudancas.value && !mudancas.aprova && mudancas.ver !== mudancas.antes)
+async function carregarMudancas() {
+  if (!souAprovador.value || !isAdminUser.value) return
+  try {
+    const r = await api<QuemVe>(`/api/sistema-mudancas/quem-ve/${props.userId}`)
+    if (descartado) return
+    Object.assign(mudancas, { carregada: true, ver: r.ver === true, antes: r.ver === true, aprova: r.aprova === true })
+  } catch { /* sem a resposta, a seção não aparece e o Salvar não mexe nela */ }
+}
 
 // ── O formulário ──────────────────────────────────────────────────────
 const form = reactive({
@@ -295,6 +314,11 @@ async function salvar(ignorarImobilizado = false, jaConfirmado = false) {
       user.value = r.usuario
       emit('mudou')
     }
+    if (mudancasMudou.value) {
+      const r = await api<QuemVe>(`/api/sistema-mudancas/quem-ve/${props.userId}`, { method: 'PUT', body: { ver: mudancas.ver } })
+      Object.assign(mudancas, { ver: r.ver === true, antes: r.ver === true })
+      emit('mudou')
+    }
     emit('fechar')
   } catch (e: any) {
     if (String(e?.data?.detail?.code).startsWith('nome_')) recusarNome(erroDaApi(e))
@@ -330,6 +354,7 @@ onMounted(async () => {
     grupos.value = lista.grupos
     centros.value = Array.isArray(listaCentros) ? listaCentros.map((c) => ({ id: String(c.id), nome: String(c.nome) })) : null
     resetForm()
+    await carregarMudancas()
   } catch (e) {
     if (!descartado) erro.value = erroDaApi(e, 'Não consegui abrir esta pessoa.')
   } finally {
@@ -410,6 +435,16 @@ const LOGINS = [['tuta', 'Tuta'], ['upseller', 'UpSeller'], ['adspower', 'AdsPow
           <div class="text-xs">Equipes de marketing
             <UsuarioCaixas v-model="form.marketing_teams" chave="marketing" rotulo="Equipes de marketing" :opcoes="opcoesMarketing" :todas="marketingUsadas ? 'Todas as equipes' : undefined" :travado="isAdminUser ? 'Todas as equipes' : undefined" :adicionar-ate="64" @adicionar="adicionarMarketing" />
           </div>
+        </section>
+
+        <!-- 18/12/2026: a caixinha da tela Mudanças do administrador (só os aprovadores veem e mudam). -->
+        <section v-if="mostraMudancas" class="space-y-1" data-secao="mudancas">
+          <h3 :class="SECAO">Mudanças</h3>
+          <label class="inline-flex items-center gap-2 text-xs" :title="mudancas.aprova ? 'Aprova as mudanças: já vê a tela' : undefined">
+            <input v-model="mudancas.ver" type="checkbox" class="size-4 accent-primary" :disabled="mudancas.aprova || salvando" data-campo="mudancas-ver" />
+            Ver
+          </label>
+          <p class="text-xs text-muted-foreground" data-dica="mudancas">{{ mudancas.aprova ? 'Aprova as mudanças: já vê a tela.' : 'Só ver a lista e o detalhe; aprovar, recusar e cancelar a aprovação continuam só dos aprovadores.' }}</p>
         </section>
 
         <!-- A de outro administrador só ele troca (o servidor recusa): sem a seção. -->

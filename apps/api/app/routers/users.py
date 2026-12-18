@@ -31,6 +31,7 @@ from app.security.password import hash_password
 from app.services import acesso_grupos, apagar_usuario, nome_usuario, senha_trava, threema
 from app.services import centros_custo as centros_custo_svc
 from app.services import imobilizado as imobilizado_svc
+from app.services import sistema_mudancas as mudancas_svc
 from app.services.equipes import conferir_equipes
 from app.services.excluir_varios import LIMITE as LIMITE_LOTE
 from app.services.excluir_varios import MOTIVO_LIMITE, LoteIn, id_uuid, motivo_de, responder_lote
@@ -309,6 +310,9 @@ async def create_user(
             raise HTTPException(409, detail={"code": "email_exists"})
 
     perms = (body.permissions or Permissions.from_jsonb({})).to_jsonb()
+    # A caixinha Mudanças (18/12/2026) não vem por aqui: quem não é administrador a ganha pelo
+    # grupo; o administrador, pela janela dele (só os aprovadores mudam).
+    perms[mudancas_svc.CHAVE_VER] = dict(mudancas_svc.NAO_VE)
 
     password_hash = None
     if body.password is not None:
@@ -469,7 +473,13 @@ async def patch_permissions(
     # As chaves que não são tela (`controle_estoque_see_all`…) ficam como estavam: antes desta
     # data o salvar das caixinhas as apagava sem ninguém ver.
     novo = dict(u.permissions or {})
-    novo.update(body.permissions.to_jsonb())
+    recebidas = body.permissions.to_jsonb()
+    # A caixinha Mudanças (18/12/2026) fica como estava: só muda pelo grupo ou, no administrador,
+    # pela janela dele com um aprovador (PUT /api/sistema-mudancas/quem-ve). Senão o próprio
+    # administrador se daria a tela por aqui.
+    chave = mudancas_svc.CHAVE_VER
+    recebidas[chave] = novo.get(chave) or dict(mudancas_svc.NAO_VE)
+    novo.update(recebidas)
     u.permissions = novo
     # JSONB columns can fail to mark dirty when the new dict compares equal
     # by identity to the previous value — force SQLAlchemy to emit the UPDATE.

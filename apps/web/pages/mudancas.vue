@@ -4,6 +4,9 @@
 // aprovadores (heisenberg e thorfinn) veem o pedido, o que o robô mudou, e
 // aprovam (vai para o ar) ou recusam (com motivo). Para todos os outros esta
 // página responde igual a uma página que não existe — como o Histórico.
+// 18/12/2026 (Eduardo: "em mudanças libere para o usuario harry conseguir ver tbm"): quem tem a
+// caixinha Mudanças (Ver) do cadastro (`mudancas_ver` no /me, sem `mudancas`) só VÊ: a lista e a
+// gaveta, sem Aprovar, Recusar nem Cancelar aprovação (o servidor também recusa, com 404).
 // Link direto para uma mudança: /mudancas?id=<id> abre a gaveta dela.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Check, GitPullRequest, RefreshCw, X } from 'lucide-vue-next'
@@ -13,7 +16,7 @@ definePageMeta({
   middleware: [
     (to) => {
       const auth = useAuthStore()
-      if (auth.user?.mudancas !== true) {
+      if (auth.user?.mudancas !== true && auth.user?.mudancas_ver !== true) {
         // Mesma mensagem do Nuxt para rota inexistente.
         return abortNavigation(
           createError({ statusCode: 404, statusMessage: `Page not found: ${to.fullPath}`, fatal: true }),
@@ -66,6 +69,11 @@ type Detalhe = ItemLista & {
 const { api } = useApi()
 const toast = useToasts()
 const route = useRoute()
+const auth = useAuthStore()
+// Só vê (a caixinha Mudanças): nada de botões. Quem aprova é quem vem com `mudancas: true`.
+const soVe = computed(() => auth.user?.mudancas !== true)
+const DESCRICAO = 'Pedidos de mudança feitos pelo Claude. O robô prepara e testa; só vai para o ar depois que você aprova — ou sozinho, nos pedidos de quem tem aprovação automática (dá para cancelar antes de publicar).'
+const DESCRICAO_SO_VE = 'Pedidos de mudança feitos pelo Claude. O robô prepara e testa; só vai para o ar depois que um aprovador aprova — ou sozinho, nos pedidos de quem tem aprovação automática. Você só vê esta tela: aprovar e recusar são dos aprovadores.'
 
 // ── Situações ──────────────────────────────────────────────────────────────
 const PILL: Record<string, string> = {
@@ -249,8 +257,9 @@ function fecharDetalhe() {
   recusaAberta.value = false
 }
 
-const podeDecidir = computed(() => detalhe.value?.status === 'pronta' && detalhe.value?.pode_aprovar === true)
-const podeCancelar = computed(() => detalhe.value?.status === 'aprovada' && detalhe.value?.pode_cancelar === true)
+// Quem só vê nunca tem os botões (o servidor também manda pode_aprovar/pode_cancelar false e recusa).
+const podeDecidir = computed(() => !soVe.value && detalhe.value?.status === 'pronta' && detalhe.value?.pode_aprovar === true)
+const podeCancelar = computed(() => !soVe.value && detalhe.value?.status === 'aprovada' && detalhe.value?.pode_cancelar === true)
 const parou = computed(() => detalhe.value?.status === 'falhou' || detalhe.value?.status === 'precisa_equipe')
 // Quando parou sem `erro`, o resumo vai para a faixa vermelha (e não repete embaixo).
 const textoParou = computed(() => (parou.value ? detalhe.value?.erro || detalhe.value?.resumo || null : null))
@@ -387,7 +396,7 @@ async function recusar() {
   <div>
     <PageHeader
       title="Mudanças do sistema"
-      description="Pedidos de mudança feitos pelo Claude. O robô prepara e testa; só vai para o ar depois que você aprova — ou sozinho, nos pedidos de quem tem aprovação automática (dá para cancelar antes de publicar)."
+      :description="soVe ? DESCRICAO_SO_VE : DESCRICAO"
     >
       <template #actions>
         <button
@@ -519,9 +528,10 @@ async function recusar() {
                 <p v-if="textoParou" class="mt-1 whitespace-pre-wrap break-words">{{ textoParou }}</p>
               </div>
               <div v-else-if="detalhe.status === 'pedida' || detalhe.status === 'fazendo'" class="mb-4 rounded-md border border-primary/30 bg-primary/10 px-3 py-2 text-sm">
-                O robô ainda está trabalhando nesta mudança. Quando ela estiver pronta, aparecem os botões de aprovar — se for de quem tem aprovação automática, ela já vai direto para a fila de publicar.
+                <template v-if="soVe">O robô ainda está trabalhando nesta mudança. Quando ela estiver pronta, espera a aprovação de um aprovador — se for de quem tem aprovação automática, ela já vai direto para a fila de publicar.</template>
+                <template v-else>O robô ainda está trabalhando nesta mudança. Quando ela estiver pronta, aparecem os botões de aprovar — se for de quem tem aprovação automática, ela já vai direto para a fila de publicar.</template>
               </div>
-              <div v-else-if="detalhe.status === 'pronta' && !detalhe.pode_aprovar" class="mb-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+              <div v-else-if="detalhe.status === 'pronta' && !detalhe.pode_aprovar && !soVe" class="mb-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
                 Esta mudança está esperando aprovação, mas a aprovação não está liberada para você.
               </div>
 
@@ -630,6 +640,13 @@ async function recusar() {
               <X class="size-4" /> Cancelar aprovação
             </button>
             <span class="ml-auto text-xs text-muted-foreground">Aprovada, esperando para publicar. Cancelar impede o robô de publicar.</span>
+          </div>
+          <!-- Quem só vê (a caixinha Mudanças): no lugar dos botões, o porquê. -->
+          <div v-else-if="detalhe && soVe && (detalhe.status === 'pronta' || detalhe.status === 'aprovada')" class="flex flex-wrap items-center gap-2 border-t bg-muted/30 px-5 py-3" data-so-ve>
+            <span class="text-xs text-muted-foreground">
+              {{ detalhe.status === 'pronta' ? 'Esperando a aprovação.' : 'Aprovada, esperando para publicar.' }}
+              Você só vê esta tela: aprovar, recusar e cancelar a aprovação são só dos aprovadores.
+            </span>
           </div>
         </div>
       </div>

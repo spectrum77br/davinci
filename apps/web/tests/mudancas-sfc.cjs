@@ -11,6 +11,8 @@
 //    e nao_esta_pronta viram frase de gente e recarregam; recusar exige motivo (3+ letras);
 //  - erro de rede vira aviso (toast/faixa), nunca tela branca; a atualização automática não
 //    empilha toast.
+//  - 18/12/2026: quem tem a caixinha Mudanças (Ver) do cadastro (`mudancas_ver` no /me, sem
+//    `mudancas`) entra só para ver: a lista e a gaveta, sem Aprovar, Recusar nem Cancelar.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -69,6 +71,10 @@ const sidebar = sfc('components/AppSidebar.vue')
   assert.match(pagina.scriptSetup.content, /auth\.user\?\.mudancas !== true/, 'a regra da página')
 }
 assert.match(ler('stores/auth.ts'), /\n\s+mudancas\?: boolean\n/, 'AuthUser.mudancas')
+assert.match(ler('stores/auth.ts'), /\n\s+mudancas_ver\?: boolean\n/, 'AuthUser.mudancas_ver')
+// 18/12/2026: quem não é administrador e tem a caixinha pelo grupo tem o item no fim do menu (não na Retirar).
+assert.match(sidebar.scriptSetup.content, /\{ to: '\/mudancas', label: 'Mudanças', icon: GitPullRequest, hideForAdmin: true, mudancasOnly: true \}/)
+assert.match(sidebar.scriptSetup.content, /if \(it\.mudancasOnly && auth\.user\?\.mudancas_ver !== true\) return false/)
 
 // ---------------------------------------------------------------- dados falsos
 const DIFF = [
@@ -185,7 +191,7 @@ const PageHeader = {
   setup: (p, { slots }) => () => Vue.h('header', [Vue.h('h1', p.title), Vue.h('p', p.description), slots.actions?.()]),
 }
 
-async function renderizar({ lista = LISTA, detalhe = null, abrirId = null, listaErro = null } = {}) {
+async function renderizar({ lista = LISTA, detalhe = null, abrirId = null, listaErro = null, auth = { user: { mudancas: true, mudancas_ver: true } } } = {}) {
   const toasts = fakeToasts()
   const { api, chamadas } = fakeApi({
     'GET /api/sistema-mudancas': listaErro || { itens: lista },
@@ -196,7 +202,7 @@ async function renderizar({ lista = LISTA, detalhe = null, abrirId = null, lista
     inline: true,
     // SSR não roda onMounted: aqui ele vira serverPrefetch, que o render espera.
     vueExtra: { onMounted: (fn) => Vue.onServerPrefetch(async () => { fn(); await espera() }), onUnmounted: () => {} },
-    api, toasts, timers, auth: { user: { mudancas: true } },
+    api, toasts, timers, auth,
     route: { query: abrirId ? { id: abrirId } : {} },
   })
   const app = Vue.createSSRApp(comp)
@@ -228,6 +234,43 @@ function linhasDoDiff(h) {
     assert.equal(mw({ fullPath: '/mudancas' })?.abortado?.statusCode, 404, 'sem login → 404')
     auth.user = { mudancas: true }
     assert.equal(mw({ fullPath: '/mudancas' }), undefined, 'aprovador entra')
+    // 18/12/2026: quem tem a caixinha Mudanças (Ver) entra só para ver; o administrador sem ela, não.
+    auth.user = { role: 'admin', mudancas_ver: true }
+    assert.equal(mw({ fullPath: '/mudancas' }), undefined, 'quem só vê entra')
+    auth.user = { role: 'user', mudancas_ver: true }
+    assert.equal(mw({ fullPath: '/mudancas' }), undefined, 'quem só vê pelo grupo entra')
+    for (const u of [{ role: 'admin', mudancas_ver: false }, { role: 'admin', mudancas: 'ver' }, { role: 'admin', permissions: { sistema_mudancas: { view: true } } }]) {
+      auth.user = u
+      assert.equal(mw({ fullPath: '/mudancas' })?.abortado?.statusCode, 404, `${JSON.stringify(u)} → 404 (quem decide é o /me)`)
+    }
+  }
+
+  // ------------------------------------------------------------ quem só vê (18/12/2026)
+  {
+    const SO_VE = { user: { role: 'admin', mudancas_ver: true } }
+    const pronta = await renderizar({ detalhe: detalheDe({ pode_aprovar: false }), abrirId: 'a1', auth: SO_VE })
+    assert.ok(pronta.html.includes('M-12') && pronta.html.includes('Botão de exportar na tela de Pedidos'), 'vê a lista')
+    assert.ok(pronta.html.includes('Você só vê esta tela: aprovar e recusar são dos aprovadores.'), 'a descrição diz que só vê')
+    assert.ok(!pronta.html.includes('só vai para o ar depois que você aprova'), 'sem o "você aprova"')
+    assert.ok(pronta.gaveta.includes('Quero um botão\npara exportar os pedidos.') && pronta.gaveta.includes('Coloquei o botão Exportar'), 'vê o detalhe')
+    assert.ok(pronta.gaveta.includes('&lt;button&gt;Exportar planilha&lt;/button&gt;'), 'vê o diff')
+    for (const b of ['Aprovar e publicar', '> Recusar', 'Cancelar aprovação']) assert.ok(!pronta.gaveta.includes(b), `sem ${b}`)
+    assert.ok(pronta.gaveta.includes('data-so-ve'), 'no lugar dos botões, o porquê')
+    assert.ok(pronta.gaveta.includes('Você só vê esta tela: aprovar, recusar e cancelar a aprovação são só dos aprovadores.'))
+    assert.ok(!pronta.gaveta.includes('a aprovação não está liberada para você'), 'sem a faixa amarela repetida')
+    // Mesmo que o servidor mandasse pode_aprovar (não manda), quem só vê não ganha botão.
+    const forcado = await renderizar({ detalhe: detalheDe({ pode_aprovar: true }), abrirId: 'a1', auth: SO_VE })
+    assert.ok(!forcado.gaveta.includes('Aprovar e publicar'), 'sem botão nem com pode_aprovar')
+    const aprovada = await renderizar({ detalhe: detalheDe({ status: 'aprovada', status_texto: 'Aprovada — vai para o ar', pode_aprovar: false, pode_cancelar: true, aprovado_por_nome: 'Eduardo Teste' }), abrirId: 'a1', auth: SO_VE })
+    assert.ok(!aprovada.gaveta.includes('Cancelar aprovação'), 'aprovada: sem cancelar')
+    assert.ok(aprovada.gaveta.includes('Aprovada, esperando para publicar.') && aprovada.gaveta.includes('data-so-ve'))
+    const fazendo = await renderizar({ detalhe: detalheDe({ status: 'fazendo', status_texto: 'Robô fazendo', diff: null, pode_aprovar: false }), abrirId: 'a1', auth: SO_VE })
+    assert.ok(fazendo.gaveta.includes('espera a aprovação de um aprovador') && !fazendo.gaveta.includes('aparecem os botões'), 'fazendo: texto de quem só vê')
+    assert.ok(!fazendo.gaveta.includes('data-so-ve'), 'fazendo: sem rodapé')
+    // O aprovador continua igual: botões e o texto de sempre.
+    const aprovador = await renderizar({ detalhe: detalheDe(), abrirId: 'a1' })
+    assert.ok(aprovador.gaveta.includes('Aprovar e publicar') && !aprovador.gaveta.includes('data-so-ve'))
+    assert.ok(aprovador.html.includes('só vai para o ar depois que você aprova'))
   }
 
   // ------------------------------------------------------------ lista + gaveta "pronta"

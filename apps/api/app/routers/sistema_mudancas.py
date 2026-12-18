@@ -5,6 +5,15 @@
     `sistema_mudanca_aprovador` (Eduardo, 17/11/2026: "somente eu e o
     thorfinn"): para os outros, inclusive admin, toda rota daqui responde o
     404 de rota que não existe, com qualquer método — igual ao Histórico.
+    18/12/2026 (Eduardo: "em mudanças libere para o usuario harry conseguir
+    ver tbm"): quem tem a caixinha "Mudanças" (Ver) do cadastro também lê a
+    lista e o detalhe (GET), sem `pode_aprovar`; todo o resto (Aprovar,
+    Recusar, Cancelar, quem vê) segue só do aprovador, e para quem só vê
+    continua o 404.
+  • /api/sistema-mudancas/quem-ve/{user_id} — a caixinha do ADMINISTRADOR
+    (que não entra em grupo), na janela dele em Cadastros › Usuários: GET
+    diz como está, PUT {"ver": true|false} muda. Só o aprovador. Quem não é
+    administrador ganha a caixinha pelo grupo (Cadastros › Usuários grupos).
   • /api/sistema-mudancas-robo — o robô do Mac (apps/mudancas-robo), com
     cabeçalho X-Mudancas-Token = `mudancas_agent_token` (próprio: não é o
     token compartilhado do executor). Vazio no servidor = fechado (401).
@@ -17,18 +26,21 @@ import secrets
 from typing import Annotated, Any
 from uuid import UUID
 
+import structlog
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.config import get_settings
 from app.db import get_session
 from app.deps.auth import get_current_user
-from app.models import SistemaMudanca, User
+from app.models import SistemaMudanca, User, UserRole
 from app.services import sistema_mudancas as svc
 
 router = APIRouter(prefix="/api/sistema-mudancas", include_in_schema=False)
 robo_router = APIRouter(prefix="/api/sistema-mudancas-robo", include_in_schema=False)
+logger = structlog.get_logger(__name__)
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 
@@ -50,6 +62,20 @@ async def _aprovador(
 
 
 Aprovador = Annotated[User, Depends(_aprovador)]
+
+
+async def _leitor(user: Annotated[User | None, Depends(get_current_user)], session: Sessao) -> bool:
+    """Quem lê a lista e o detalhe: True = aprova; False = só vê (a caixinha Mudanças). Sem
+    nenhum dos dois, o mesmo 404 de sempre."""
+    if await svc.pode_aprovar(session, user):
+        return True
+    if svc.so_ve(user):
+        return False
+    raise _nao_existe()
+
+
+# True = aprova; False = só vê.
+Leitor = Annotated[bool, Depends(_leitor)]
 
 
 def _erro(exc: svc.MudancaError) -> HTTPException:
@@ -79,9 +105,11 @@ async def _mudanca(
     return m
 
 
-async def _detalhe(session: AsyncSession, m: SistemaMudanca) -> dict[str, Any]:
+async def _detalhe(
+    session: AsyncSession, m: SistemaMudanca, *, aprova: bool = True
+) -> dict[str, Any]:
     nomes = await svc.nomes(session, [m.pedido_por, m.aprovado_por, m.recusado_por])
-    return svc.detalhe_dict(m, nomes, pode_aprovar_=True)
+    return svc.detalhe_dict(m, nomes, pode_aprovar_=aprova)
 
 
 # ── a tela ────────────────────────────────────────────────────────────────
@@ -89,7 +117,7 @@ async def _detalhe(session: AsyncSession, m: SistemaMudanca) -> dict[str, Any]:
 
 @router.get("")
 async def listar(
-    _user: Aprovador,
+    _aprova: Leitor,
     session: Sessao,
     status_: Annotated[str | None, Query(alias="status")] = None,
     limite: Annotated[int, Query(ge=1, le=500)] = 100,
@@ -107,9 +135,71 @@ async def listar(
     }
 
 
+# ── a caixinha do administrador (18/12/2026) ──────────────────────────────
+
+
+async def _alvo(session: AsyncSession, user_id: str) -> User:
+    try:
+        uid = UUID(user_id)
+    except ValueError:
+        raise _nao_existe() from None
+    alvo = await session.get(User, uid)
+    if alvo is None:
+        raise _nao_existe()
+    return alvo
+
+
+async def _quem_ve_dict(session: AsyncSession, alvo: User) -> dict[str, Any]:
+    return {
+        "ver": svc.tem_a_caixinha(alvo),
+        "aprova": await svc.pode_aprovar(session, alvo),
+        "administrador": alvo.role == UserRole.ADMIN,
+    }
+
+
+@router.get("/quem-ve/{user_id}")
+async def ver_caixinha(user_id: str, _user: Aprovador, session: Sessao) -> dict[str, Any]:
+    return await _quem_ve_dict(session, await _alvo(session, user_id))
+
+
+@router.put("/quem-ve/{user_id}")
+async def mudar_caixinha(
+    user_id: str, request: Request, eu: Aprovador, session: Sessao
+) -> dict[str, Any]:
+    """Liga ou desliga a caixinha Mudanças (Ver) de um ADMINISTRADOR. Quem não é administrador
+    ganha pelo grupo: a soma dos grupos regravaria a caixinha por pessoa
+    (services/acesso_grupos)."""
+    dados = await _corpo_da_tela(request)
+    alvo = await _alvo(session, user_id)
+    ver = dados.get("ver")
+    if not isinstance(ver, bool):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "ver_invalido", "detalhe": "Mande ver: true ou false."},
+        )
+    if alvo.role != UserRole.ADMIN:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={
+                "code": "pelo_grupo",
+                "detalhe": "Quem não é administrador ganha a Mudanças pelo grupo "
+                "(Cadastros › Usuários grupos).",
+            },
+        )
+    permissoes = dict(alvo.permissions or {})
+    permissoes[svc.CHAVE_VER] = dict(svc.SO_VER if ver else svc.NAO_VE)
+    alvo.permissions = permissoes
+    # JSONB: sem isto o SQLAlchemy pode não ver a troca (ver routers/users.patch_permissions).
+    flag_modified(alvo, "permissions")
+    await session.commit()
+    await session.refresh(alvo)
+    logger.info("mudancas_quem_ve", alvo=str(alvo.id), ver=ver, por=str(eu.id))
+    return await _quem_ve_dict(session, alvo)
+
+
 @router.get("/{mudanca_id}")
-async def detalhe(mudanca_id: str, _user: Aprovador, session: Sessao) -> dict[str, Any]:
-    return await _detalhe(session, await _mudanca(session, mudanca_id))
+async def detalhe(mudanca_id: str, aprova: Leitor, session: Sessao) -> dict[str, Any]:
+    return await _detalhe(session, await _mudanca(session, mudanca_id), aprova=aprova)
 
 
 async def _corpo_da_tela(request: Request) -> dict[str, Any]:

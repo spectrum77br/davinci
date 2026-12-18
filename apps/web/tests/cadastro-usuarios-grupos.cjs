@@ -1015,14 +1015,21 @@ const celula = (linha, i) => linha[i]
   const daLinha = (id) => LINHAS.find((l) => l.id === id)
   const filhas = (id) => daLinha(id).dentro.map((l) => l.nome)
   {
-    // As seções e as abas na ordem do menu pedido pelo dono (M-960), sem a Retirar.
+    // As seções e as abas na ordem do menu pedido pelo dono (M-960); da Retirar, só a Mudanças (18/12/2026).
     assert.deepEqual(G.ARVORE.map((s) => [s.secao, s.abas.map((a) => a.nome)]), [
       ['Operação', ['Estoque', 'Marketing', 'Vendas', 'Pedidos', 'Atendimento', 'Chamados']],
       ['Financeiro', ['Valuation', 'Contas', 'Conciliação', 'Celulares']],
       ['Suprimentos', ['Compras']],
       ['Cadastro', ['Cadastros', 'Faturador']],
       ['Ouvidoria', ['Jurídico', 'Denúncia']],
+      ['Retirar', ['Mudanças']],
     ])
+    // 18/12/2026 (Eduardo: "em mudanças libere para o usuario harry conseguir ver tbm"): a Mudanças só com o Ver, o
+    // aviso cinza e o "—" no Editar e no Excluir.
+    assert.deepEqual([daLinha('Mudanças').chave, !!daLinha('Mudanças').soVer, !!daLinha('Mudanças').soAdmin], ['sistema_mudancas', true, false])
+    assert.deepEqual(G.ACOES.map((a) => G.caixinhasDe(daLinha('Mudanças'), a).length), [1, 0, 0])
+    assert.equal(G.notaDa({}, daLinha('Mudanças')), 'só ver; aprovar é dos aprovadores')
+    assert.deepEqual(G.aoMarcar({}, daLinha('Mudanças'), 'view', true), { sistema_mudancas: P(true) })
     assert.equal(new Set(LINHAS.map((l) => l.id)).size, LINHAS.length, 'o caminho de cada linha é único')
     // Em toda fileira: o Gerente na frente (só do administrador) e o resto em A–Z.
     for (const l of LINHAS.filter((x) => x.dentro)) {
@@ -1415,7 +1422,7 @@ const celula = (linha, i) => linha[i]
     assert.equal(j().querySelector('[data-campo="busca-tela"]').placeholder, 'buscar tela...')
     assert.doesNotMatch(t.texto(j()), /Descrição|Ligadas|todas · nenhuma/)
     assert.deepEqual([...j().querySelectorAll('[data-grupo-telas] thead th')].map(t.texto), ['Tela', 'Ver', 'Editar', 'Excluir', 'Subabas e colunas'])
-    assert.deepEqual([...j().querySelectorAll('[data-secao]')].map(t.texto), ['Operação', 'Financeiro', 'Suprimentos', 'Cadastro', 'Ouvidoria'])
+    assert.deepEqual([...j().querySelectorAll('[data-secao]')].map(t.texto), ['Operação', 'Financeiro', 'Suprimentos', 'Cadastro', 'Ouvidoria', 'Retirar'])
     assert.deepEqual(w.linhas(), G.ARVORE.flatMap((s) => s.abas.map((a) => a.nome)), 'só as abas: todas fechadas')
     assert.deepEqual(w.abertas(), [])
     // A Valuation inteira é só do administrador: sem setinha e sem caixinha.
@@ -1424,6 +1431,13 @@ const celula = (linha, i) => linha[i]
       assert.equal(t.texto(w.tr(id).querySelector('td')), `${id}só administrador`)
       assert.equal(w.tr(id).querySelector('[data-acao="abrir-linha"]'), null)
     }
+    // 18/12/2026: a Mudanças, na Retirar, só com o Ver e o aviso de que aprovar é dos aprovadores; marca e desmarca.
+    assert.deepEqual(marcas('Mudanças'), [false, '—', '—'])
+    assert.equal(t.texto(w.tr('Mudanças').querySelector('td')), 'Mudançassó ver; aprovar é dos aprovadores')
+    await w.clicar('Ver', 'Mudanças')
+    assert.deepEqual(marcas('Mudanças'), [true, '—', '—'])
+    await w.clicar('Ver', 'Mudanças')
+    assert.deepEqual(marcas('Mudanças'), [false, '—', '—'])
     // M-975 (16/12/2026): o Celulares tem só a caixinha Ver (Editar e Excluir com "—"), sem "só administrador".
     assert.deepEqual(marcas('Celulares'), [false, '—', '—'])
     assert.equal(t.texto(w.tr('Celulares').querySelector('td')), 'Celulares')

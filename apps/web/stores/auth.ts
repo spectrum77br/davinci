@@ -36,6 +36,10 @@ export type AuthUser = {
   // mudanças pedidas pelo Claude (heisenberg e thorfinn). Para os outros a
   // chave nem existe.
   mudancas?: boolean
+  // 18/12/2026: abre a tela Mudanças (a lista e o detalhe). Vem (true) para os aprovadores e para
+  // quem tem a caixinha Mudanças (Ver) do cadastro — esses só veem, sem Aprovar/Recusar/Cancelar.
+  // Para os outros a chave nem existe.
+  mudancas_ver?: boolean
   // /atendimento, fase de observação (07/10/2026): `atendimento` = ENTRA no Atendimento
   // (M-959: quem vê alguma subaba pelos grupos, abaixo); `atendimento_mexe` =
   // responde e muda a caixa (ATENDIMENTO_USUARIOS no .env da api: hoje

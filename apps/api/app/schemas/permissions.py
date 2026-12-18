@@ -241,6 +241,15 @@ Resource = Literal[
     "usuarios",
     # Cadastros › Usuários › Histórico (M-966): só `view` vale. Mesmo nome no useCan.ts.
     "usuarios_historico",
+    # Sistema › Mudanças só para VER (18/12/2026, Eduardo: "em mudanças libere para o usuario
+    # harry conseguir ver tbm"): só o `view` vale — a lista e o detalhe dos pedidos, sem Aprovar,
+    # Recusar nem Cancelar (esses seguem só dos aprovadores, `sistema_mudanca_aprovador`). Lida
+    # À MÃO, também para administrador (services/sistema_mudancas.so_ve; nunca require_permission,
+    # que deixa todo administrador passar). Quem não é administrador ganha pelo grupo; o
+    # administrador, pela janela dele em Cadastros › Usuários, que só os aprovadores mudam
+    # (PUT /api/sistema-mudancas/quem-ve/{id}). Nasce desmarcada para todos (sem migração).
+    # Mesmo nome no useCan.ts.
+    "sistema_mudancas",
     "permissoes",
     "configuracoes",
 ]

@@ -156,6 +156,22 @@ const DONO = [
     for (const arquivo of ['middleware/erp.ts', 'components/ErpTelas.vue']) assert.match(ler(arquivo), /erp_anuncios === true/, arquivo)
   }
 
+  // 18/12/2026 (Eduardo: "em mudanças libere para o usuario harry conseguir ver tbm"): quem não é administrador e tem a
+  // caixinha Mudanças pelo grupo (`mudancas_ver` no /me) ganha o item no fim, junto das Tarefas (a Retirar segue só do
+  // administrador). O administrador que só vê continua com o item na Retirar, uma vez só.
+  {
+    const m = await montar({ ...VENDAS, id: 'mv', mudancas_ver: true })
+    assert.ok(!m.el.textContent.includes('Retirar'))
+    assert.deepEqual([m.blocos().at(-1).titulo, m.blocos().at(-1).itens], [null, ['Mudanças', 'Tarefas']])
+    assert.deepEqual(m.blocos().at(-1).links.map((a) => a.getAttribute('href')), ['/mudancas', '/tarefas'])
+    m.fechar()
+    const so = await montar({ ...ADMIN_FORA, mudancas_ver: true })
+    const hrefs = so.blocos().flatMap((b) => b.links.map((a) => a.getAttribute('href')))
+    assert.equal(hrefs.filter((h) => h === '/mudancas').length, 1, 'uma vez só')
+    assert.deepEqual(so.blocos().at(-1).titulo, 'Retirar')
+    so.fechar()
+  }
+
   // 4) O operador de estoque continua com o menu dele: Pedidos e Estoque, sem título.
   for (const host of ['app.hadken.com', 'gestaoestoque.com']) {
     const m = await montar(OPERADOR, { host })

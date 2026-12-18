@@ -95,6 +95,8 @@ BLOQUEADAS: dict[str, str] = {
     "PUT /api/conciliacao/melhor-envio/token": "senha",
     "PUT /api/historico/acesso/{user_id}": "acesso",
     "PUT /api/mail/mailboxes/{mailbox_id}/leitores": "acesso",
+    # 18/12/2026: a caixinha Mudanças (Ver) do administrador; já é só dos aprovadores.
+    "PUT /api/sistema-mudancas/quem-ve/{user_id}": "acesso",
     "PUT /api/marketing/schedules/{account_id}": "dinheiro",
     "PUT /api/users/{user_id}/grupos": "acesso",
 }

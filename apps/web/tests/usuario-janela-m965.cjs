@@ -21,7 +21,7 @@ const pessoa = (o = {}) => ({
 const GRUPOS = [{ id: 2, nome: 'Vendas' }, { id: 3, nome: 'Ética' }, { id: 1, nome: 'Estoque' }]
 const CENTROS = [{ id: 'c-cel', nome: 'Celular' }, { id: 'c-ele', nome: 'Eletro' }, { id: 'c-mal', nome: 'Mala' }, { id: 'c-ins', nome: 'Insumos' }]
 
-async function abrir(alvo, { marketing = ['Vídeo', 'bill gates'], salvar = () => alvo, props = {}, confirmar = true } = {}) {
+async function abrir(alvo, { marketing = ['Vídeo', 'bill gates'], salvar = () => alvo, props = {}, confirmar = true, eu = { id: 'adm', role: 'admin' }, quemVe = null } = {}) {
   const gravados = []
   const perguntas = []
   const fechou = []
@@ -35,11 +35,16 @@ async function abrir(alvo, { marketing = ['Vídeo', 'bill gates'], salvar = () =
     if (url === '/api/centros-custo') return structuredClone(CENTROS)
     if (url.endsWith('/grupos')) return o.query?.so_conferir ? { ganha: [], perde: [{ tela: 'chamados', acao: 'view' }] } : { usuario: alvo }
     if (url === `/api/users/${alvo.id}`) return structuredClone(metodo === 'PATCH' ? salvar(o.body) : alvo)
+    // 18/12/2026: a caixinha Mudanças do administrador (só o aprovador chega aqui).
+    if (url === `/api/sistema-mudancas/quem-ve/${alvo.id}` && quemVe) {
+      if (metodo === 'PUT') quemVe = { ...quemVe, ver: o.body.ver }
+      return structuredClone(quemVe)
+    }
     throw new Error(`rota inesperada: ${metodo} ${url}`)
   }
   const tela = await montar('components/UsuarioEditar.vue', {
     props: { userId: alvo.id, onFechar: () => fechou.push(1), ...props },
-    globais: { useApi: () => ({ api }), useAuthStore: () => Vue.reactive({ user: { id: 'adm', role: 'admin' } }), confirm: (t) => { perguntas.push(t); return confirmar } },
+    globais: { useApi: () => ({ api }), useAuthStore: () => Vue.reactive({ user: eu }), confirm: (t) => { perguntas.push(t); return confirmar } },
     pecas: { UsuarioCaixas: 'components/UsuarioCaixas.vue' },
   })
   const campo = (c) => tela.um(`[data-caixas=${c}]`)
@@ -218,6 +223,46 @@ async function principal() {
     assert.match(j.tela.texto(), /é responsável por 1 item ativo/)
     assert.doesNotMatch(document.body.innerHTML, /@/, 'o e-mail não aparece em lugar nenhum')
     j.tela.desmontar()
+  }
+  // ── 18/12/2026 (Eduardo: "em mudanças libere para o usuario harry conseguir ver tbm"): a caixinha Mudanças do
+  // administrador. Só o aprovador a vê e muda; o Salvar a grava (PUT quem-ve) só quando mudou.
+  {
+    const APROVADOR = { id: 'heis', role: 'admin', mudancas: true, mudancas_ver: true }
+    const harry = pessoa({ id: 'h1', name: 'harry potter', role: 'admin', grupos: [], sales_teams: null, stock_tags: null, permissions: { margem: { view: true, edit: true, delete: true } } })
+    const j = await abrir(harry, { eu: APROVADOR, quemVe: { ver: false, aprova: false, administrador: true } })
+    const secao = j.tela.um('[data-secao=mudancas]')
+    assert.deepEqual(textos(secao), ['Mudanças', 'Ver', 'Só ver a lista e o detalhe; aprovar, recusar e cancelar a aprovação continuam só dos aprovadores.'])
+    const caixa = j.tela.um('[data-campo=mudancas-ver]')
+    assert.deepEqual([caixa.checked, caixa.disabled], [false, false], 'nasce desmarcada, mesmo com o JSON antigo todo marcado')
+    await j.tela.clicar(caixa)
+    await j.salvar()
+    assert.deepEqual(j.gravados.map(([r, b]) => (r.startsWith('PUT /api/sistema-mudancas') ? [r, b] : r)), [
+      'PATCH /api/users/h1', ['PUT /api/sistema-mudancas/quem-ve/h1', { ver: true }],
+    ])
+    assert.equal(j.fechou.length, 1)
+    j.tela.desmontar()
+
+    // Sem mexer na caixinha, o Salvar não a manda.
+    const k = await abrir(harry, { eu: APROVADOR, quemVe: { ver: true, aprova: false, administrador: true } })
+    assert.equal(k.tela.um('[data-campo=mudancas-ver]').checked, true)
+    await k.salvar()
+    assert.deepEqual(k.gravados.map(([r]) => r), ['PATCH /api/users/h1'])
+    k.tela.desmontar()
+
+    // Quem aprova já vê: a caixinha fica marcada e travada.
+    const a = await abrir(harry, { eu: APROVADOR, quemVe: { ver: false, aprova: true, administrador: true } })
+    assert.equal(a.tela.um('[data-campo=mudancas-ver]').disabled, true)
+    assert.equal(a.tela.um('[data-dica=mudancas]').textContent.trim(), 'Aprova as mudanças: já vê a tela.')
+    a.tela.desmontar()
+
+    // O administrador que não aprova não vê a seção nem pergunta ao servidor (a rota nem existe para ele).
+    const n = await abrir(harry, { eu: { id: 'adm', role: 'admin', mudancas_ver: true } })
+    assert.equal(n.tela.tem('[data-secao=mudancas]'), false)
+    n.tela.desmontar()
+    // Quem não é administrador ganha a Mudanças pelo grupo: sem a seção.
+    const c = await abrir(pessoa(), { eu: APROVADOR })
+    assert.equal(c.tela.tem('[data-secao=mudancas]'), false)
+    c.tela.desmontar()
   }
   console.log('usuario-janela-m965: ok')
 }
