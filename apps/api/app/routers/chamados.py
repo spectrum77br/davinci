@@ -3614,11 +3614,11 @@ async def _ligar_protocolo(
             lrow.chamado_auto_erro = None
     # 17/11/2026: chamado de frete que o robô criou a partir do Reembolso
     # (services/chamado_frete_ml): o nº da consulta volta pra linha de lá,
-    # como o robô do Eduardo fazia.
-    refund = await chamado_frete_ml.refund_do_chamado(session, ch)
-    if refund is not None and not (refund.chamado or "").strip():
-        refund.chamado = numero
-        refund.chamado_url = ch.chamado_url or refund.chamado_url
+    # como o robô do Eduardo fazia. 18/12/2026: de cada venda do chamado.
+    for refund in await chamado_frete_ml.refunds_do_chamado(session, ch):
+        if not (refund.chamado or "").strip():
+            refund.chamado = numero
+            refund.chamado_url = ch.chamado_url or refund.chamado_url
 
 
 # ── Abrir na TELA da Shopee/TikTok (17/11/2026) ──────────────────────────────

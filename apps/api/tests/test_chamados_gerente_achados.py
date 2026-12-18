@@ -17,6 +17,7 @@ from app.models import (
     Chamado,
     ChamadoCerebro,
     ChamadoMensagem,
+    ChamadoPedido,
     Integration,
     OuvidoriaOcorrencia,
     OuvidoriaRobo,
@@ -327,6 +328,55 @@ async def test_novo_do_mercado_livre_cai_na_fila_de_abertura(client, db, cenario
     # e a linha do Reembolso sai dos achados (o pedido agora tem chamado)
     achados = (await client.post("/api/chamados/agent/achados", headers=_G, json={})).json()
     assert [x["pedido_bling"] for x in achados["reembolso"]] == ["500200"]
+
+
+async def test_venda_que_entrou_no_chamado_de_frete_de_outra(client, db, cenario):
+    """18/12/2026: o robô junta num chamado as vendas com a mesma causa
+    (services/chamado_frete_ml). A venda não volta como achado nem ganha o dela."""
+    await _passa_a_guarda(db, cenario)
+    frete = Chamado(pedido_bling="500300", origem="margem", canal="robo", plataforma="ml")
+    atraso = Chamado(pedido_bling="500400", origem="logistica", canal="api", plataforma="ml")
+    db.add_all([frete, atraso])
+    await db.flush()
+    db.add_all(
+        [
+            ChamadoPedido(chamado_id=frete.id, pedido_bling="500100", motivo="frete MLB5001"),
+            # lote de atraso não fala da perda: o pedido segue nos achados, como antes
+            ChamadoPedido(chamado_id=atraso.id, pedido_bling="500200", motivo="fila"),
+        ]
+    )
+    for numero, conta, tipo in (
+        ("500100", "forpaper", "Logistica"),
+        ("500200", "minas", "Extraviado"),
+    ):
+        db.add(
+            Refund(
+                pedido_bling=numero,
+                conta=conta,
+                tipo=tipo,
+                prejuizo=9.45,
+                data=cenario["agora"] - timedelta(days=2),
+            )
+        )
+    await db.commit()
+
+    achados = (await client.post("/api/chamados/agent/achados", headers=_G, json={})).json()
+    assert [x["pedido_bling"] for x in achados["reembolso"]] == ["500200"]
+
+    corpo = {"motivo": "frete cobrado a mais", "texto": TEXTO}
+    r = await client.post(
+        "/api/chamados/agent/novo",
+        headers=_G,
+        json={**corpo, "pedido": "500100", "origem": "margem"},
+    )
+    assert r.status_code == 409
+    assert r.json()["detail"]["chamado_id"] == str(frete.id)
+    r = await client.post(
+        "/api/chamados/agent/novo",
+        headers=_G,
+        json={**corpo, "pedido": "500200", "origem": "logistica"},
+    )
+    assert r.status_code == 200, r.text
 
 
 async def test_novo_tem_teto_por_hora(client, db, cenario):

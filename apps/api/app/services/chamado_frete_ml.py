@@ -29,6 +29,16 @@ Este robô roda de hora em hora e faz duas coisas:
    linha cujo frete, relido agora na conciliação, já não passa de R$ 5 (a linha do
    Reembolso nunca é atualizada depois de lançada — o chamado não pode cobrar o que o
    próprio DaVinci já não vê).
+   18/12/2026 (36 aberturas paradas, 35 sem nada a cobrar):
+   - **confere a cobrança antes** (`frete_ml_conferencia`): a que bate com a tabela do ML e
+     o desconto da conta no dia da venda não vira chamado. A linha do Reembolso fica com
+     "Chamado resolvido" e o porquê na observação, e não volta na rodada seguinte;
+   - **um chamado por causa** (regra 9 do gerente): a diferença que sobra costuma ser da
+     medida do anúncio — um chamado por anúncio — ou, se o ML cobrou a conta inteira acima da
+     cotação, um por conta. As outras vendas entram no chamado aberto (`chamado_pedidos`,
+     motivo `frete MLB…` ou `frete conta …`): no texto, se a abertura ainda não saiu e couber;
+     senão no histórico. Não gastam a cota de `por_rodada`. O nº da consulta volta pra linha
+     de cada venda.
 2. **Vigia**: linha de frete do ML ainda no prazo cuja consulta não abriu — a IA desistiu
    (`falhou`) ou o chamado está parado há mais de `horas_parado` sem nº de consulta —
    vira ocorrência na Ouvidoria (Threema no modo ligado). Fecha sozinha quando a
@@ -38,7 +48,7 @@ Modos: `desligado` não cria nada (nem pelo "Rodar agora": aí só vigia); `sile
 e registra, sem Threema; `ligado` cria, registra e avisa. Nasce `silencioso`.
 
 Pra uma linha NÃO ganhar chamado: Conferido ou Chamado resolvido no Reembolso. Apagar o
-chamado criado por este robô (aba Chamados) marca "Chamado resolvido" na linha
+chamado criado por este robô (aba Chamados) marca "Chamado resolvido" nas linhas dele
 (`ao_apagar_chamado`) — senão a rodada seguinte criaria outro.
 """
 
@@ -47,6 +57,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -59,14 +70,21 @@ from sqlalchemy import Text, and_, cast, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
-from app.models import BlingOrder, Chamado, ChamadoMensagem, OuvidoriaRobo, Refund
+from app.models import (
+    BlingOrder,
+    Chamado,
+    ChamadoMensagem,
+    ChamadoPedido,
+    OuvidoriaRobo,
+    Refund,
+)
 from app.models.enums import IntegrationPlatform
 from app.models.marketplace_financial import (
     MarketplaceOrderFinancial,
     MarketplaceOrderFreightReconciliation,
 )
 from app.services import chamados as chamados_svc
-from app.services import ouvidoria
+from app.services import frete_ml_conferencia, ouvidoria
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.logistica_meli import _ML_PLATAFORMAS
 from app.services.pedido_texto import pedido_rotulo
@@ -98,6 +116,7 @@ PULA_CANCELADO = "cancelado"
 PULA_SEM_VENDA = "sem_venda"
 PULA_VENDA_BAIXA = "venda_abaixo_79"
 PULA_SEM_DIFERENCA = "sem_diferenca"
+PULA_COBRANCA_CERTA = "cobranca_certa"
 PULA_REPETIDO = "repetido"
 _PULOS = (
     PULA_CONTA_FORA,
@@ -105,13 +124,24 @@ _PULOS = (
     PULA_SEM_VENDA,
     PULA_VENDA_BAIXA,
     PULA_SEM_DIFERENCA,
+    PULA_COBRANCA_CERTA,
     PULA_REPETIDO,
 )
+# O que mais pode acontecer com a linha que tem o que cobrar e não ganha chamado novo.
+JUNTADO = "juntados"  # entrou no chamado aberto da mesma causa
+NA_FILA = "na_fila"  # a cota da rodada acabou
+# O gerente e a IA de Chamado leem (e mandam) a abertura até aqui.
+_TEXTO_MAX = 4000
 
 LINK_ANUNCIO = "https://produto.mercadolivre.com.br/{}"
 OBSERVACAO = "Aberto automaticamente: diferença de frete do ML (painel Reembolso)"
+OBS_OUTRAS_VENDAS = "Outras vendas neste chamado: "
 CABECALHO = (
     "Solicito revisão e reembolso da diferença de frete do pedido abaixo. "
+    "O frete cobrado foi maior que a cotação do anúncio."
+)
+CABECALHO_VARIOS = (
+    "Solicito revisão e reembolso da diferença de frete dos pedidos abaixo. "
     "O frete cobrado foi maior que a cotação do anúncio."
 )
 
@@ -163,69 +193,74 @@ def _medidas(fr: MarketplaceOrderFreightReconciliation) -> str | None:
 
 
 @dataclass
-class Abertura:
-    """O que a IA vai mandar. `texto` None = o frete relido não passa mais do mínimo
-    (não cobrar). `diferenca` None = sem conciliação de frete: vale a do Reembolso."""
+class EnvioCobrado:
+    """Um ENVIO do pedido: o frete cobrado é do envio (`MAX` por envio, como a view da
+    Margem), o do anúncio é a soma dos itens."""
 
-    texto: str | None
-    diferenca: Decimal | None
+    itens: list[MarketplaceOrderFreightReconciliation]
+    anuncio: Decimal
+    cobrado: Decimal
+
+    @property
+    def diferenca(self) -> Decimal:
+        return self.cobrado - self.anuncio
 
 
-def texto_abertura(
-    refund: Refund, fretes: list[MarketplaceOrderFreightReconciliation], venda: str
-) -> Abertura:
-    """O texto que a IA cola no formulário do Fale conosco — o mesmo formato do robô
-    do Eduardo (297991). Um item por ENVIO: o frete cobrado é do envio (`MAX` por
-    envio, como a view da Margem), o do anúncio é a soma dos itens."""
+def envios_com_frete(
+    fretes: list[MarketplaceOrderFreightReconciliation],
+) -> list[EnvioCobrado]:
+    """Os envios com os dois valores lidos (cobrado e anúncio)."""
     envios: OrderedDict[str, list[MarketplaceOrderFreightReconciliation]] = OrderedDict()
     for fr in fretes:
         envios.setdefault(fr.shipping_id or fr.external_order_id, []).append(fr)
-    linhas: list[str] = []
-    total = Decimal("0")
-    tem_frete = False
+    out: list[EnvioCobrado] = []
     for itens in envios.values():
         anuncio = [
             i.freight_promised_amount for i in itens if i.freight_promised_amount is not None
         ]
         cobrado = [i.freight_actual_amount for i in itens if i.freight_actual_amount is not None]
-        if not anuncio or not cobrado:
-            continue
-        tem_frete = True
-        v_anuncio = sum(anuncio, Decimal("0"))
-        v_cobrado = max(cobrado)
-        if v_cobrado <= v_anuncio:
-            continue
-        total += v_cobrado - v_anuncio
-        pedidos = list(OrderedDict.fromkeys(i.external_order_id for i in itens))
-        rotulo = (
-            f"Pedido {pedidos[0]}"
-            if len(pedidos) == 1
-            else f"Pedidos {', '.join(pedidos)} (mesmo envio)"
-        )
-        linha = (
-            f"- {rotulo}: frete anúncio {_moeda(v_anuncio)}; frete cobrado {_moeda(v_cobrado)}; "
-            f"diferença {_moeda(v_cobrado - v_anuncio)}"
-        )
-        vistos: set[str] = set()
-        for i in itens:
-            link = link_anuncio(i.marketplace_item_id)
-            if link is None or link in vistos:
-                continue
-            vistos.add(link)
-            medidas = _medidas(i)
-            linha += f"\n  link anúncio {link}" + (f", dimensões {medidas}" if medidas else "")
-        linhas.append(linha)
-    if tem_frete:
-        if total < _MINIMO:
-            return Abertura(texto=None, diferenca=total)
-        return Abertura(texto=CABECALHO + "\n\n" + "\n".join(linhas), diferenca=total)
-    return Abertura(
-        texto=(
-            f"{CABECALHO}\n\n- Pedido {venda}: o frete cobrado foi {_moeda(refund.prejuizo)} "
-            "maior que o frete do anúncio"
-        ),
-        diferenca=None,
+        if anuncio and cobrado:
+            out.append(EnvioCobrado(itens, sum(anuncio, Decimal("0")), max(cobrado)))
+    return out
+
+
+def _total(envios: Iterable[EnvioCobrado]) -> Decimal:
+    return sum((e.diferenca for e in envios), Decimal("0"))
+
+
+def linha_do_envio(e: EnvioCobrado) -> str:
+    """O item do envio no texto que a IA cola no formulário do Fale conosco — o mesmo
+    formato do robô do Eduardo (297991)."""
+    pedidos = list(OrderedDict.fromkeys(i.external_order_id for i in e.itens))
+    rotulo = (
+        f"Pedido {pedidos[0]}"
+        if len(pedidos) == 1
+        else f"Pedidos {', '.join(pedidos)} (mesmo envio)"
     )
+    linha = (
+        f"- {rotulo}: frete anúncio {_moeda(e.anuncio)}; frete cobrado {_moeda(e.cobrado)}; "
+        f"diferença {_moeda(e.diferenca)}"
+    )
+    vistos: set[str] = set()
+    for i in e.itens:
+        link = link_anuncio(i.marketplace_item_id)
+        if link is None or link in vistos:
+            continue
+        vistos.add(link)
+        medidas = _medidas(i)
+        linha += f"\n  link anúncio {link}" + (f", dimensões {medidas}" if medidas else "")
+    return linha
+
+
+def com_mais_uma_venda(texto: str, linhas: list[str]) -> str:
+    """Outra venda na abertura que ainda não saiu. O link e as medidas só entram de novo
+    quando o anúncio muda."""
+    texto = texto.replace(CABECALHO, CABECALHO_VARIOS, 1)
+    for linha in linhas:
+        venda, _, anuncio = linha.partition("\n")
+        ultimo = texto[texto.rfind("\n  link anúncio") :]
+        texto += "\n" + (venda if anuncio and anuncio in ultimo else linha)
+    return texto
 
 
 async def fretes_do_pedido(
@@ -273,17 +308,21 @@ def _ml_sql():
     return func.lower(func.trim(func.coalesce(Refund.plataforma, ""))).in_(sorted(_ML_PLATAFORMAS))
 
 
+def _vendas_desde(agora: datetime, janela_dias: int) -> datetime:
+    return max(agora - timedelta(days=janela_dias), INICIO)
+
+
 def _no_prazo_sql(agora: datetime, janela_dias: int):
     """Pela data da VENDA: o ML conta os 30 dias da venda. Linha lançada tarde (o ML
     fechou a cobrança semanas depois; o backfill de 90 dias acha) com venda velha fica
     de fora — o ML negaria. E nunca venda de antes de `INICIO`."""
-    desde = max(agora - timedelta(days=janela_dias), INICIO)
-    return func.coalesce(Refund.data, Refund.created_at) >= desde
+    return func.coalesce(Refund.data, Refund.created_at) >= _vendas_desde(agora, janela_dias)
 
 
 def _chamado_do_refund_sql():
-    """Chamado de frete (origem margem) já existente pra linha — o deste robô (pelo id)
-    ou um do robô antigo / aberto à mão (pelo pedido Bling ou pelo nº da venda)."""
+    """Chamado de frete (origem margem) já existente pra linha — o deste robô (pelo id),
+    um do robô antigo / aberto à mão (pelo pedido Bling ou pelo nº da venda) ou o de outra
+    venda em que esta entrou (`chamado_pedidos`)."""
     return and_(
         Chamado.origem == ORIGEM,
         or_(
@@ -294,6 +333,12 @@ def _chamado_do_refund_sql():
                 func.trim(Refund.pedido_marketplace) != "",
                 Chamado.pedido_marketplace == Refund.pedido_marketplace,
             ),
+            exists()
+            .where(
+                ChamadoPedido.chamado_id == Chamado.id,
+                ChamadoPedido.pedido_bling == Refund.pedido_bling,
+            )
+            .correlate(Chamado, Refund),
         ),
     )
 
@@ -347,9 +392,77 @@ def contas_fora(cfg: dict) -> set[str]:
 # ─── criar ─────────────────────────────────────────────────────────────────
 
 
-async def abrir_chamado_frete(session: AsyncSession, refund: Refund) -> Chamado | str:
-    """Registra o chamado (canal robô) com a abertura `pendente` na fila da IA, ou devolve
-    o motivo de pular (`PULA_*`). Não commita."""
+def _anotar(refund: Refund, nota: str) -> None:
+    antes = (refund.observacao or "").strip()
+    refund.observacao = f"{antes}\n{nota}" if antes else nota
+
+
+def _causa(cobrar: list[tuple[EnvioCobrado, frete_ml_conferencia.Conferencia]]) -> str | None:
+    """O que junta as vendas num chamado só: a conta, se ela inteira foi cobrada assim, ou o
+    anúncio. None = venda sem dado do frete ou de mais de um anúncio: chamado próprio."""
+    itens = [i for e, _ in cobrar for i in e.itens]
+    if cobrar and all(c.conta_inteira for _, c in cobrar) and itens[0].seller_id:
+        return f"frete conta {itens[0].seller_id}"
+    anuncios = {i.marketplace_item_id for i in itens}
+    return f"frete {anuncios.pop()}" if len(anuncios) == 1 and all(anuncios) else None
+
+
+async def _chamado_da_causa(session: AsyncSession, causa: str) -> Chamado | None:
+    """O chamado ainda vivo das vendas com esta causa."""
+    return (
+        await session.execute(
+            select(Chamado)
+            .join(ChamadoPedido, ChamadoPedido.chamado_id == Chamado.id)
+            .where(
+                ChamadoPedido.motivo == causa,
+                Chamado.origem == ORIGEM,
+                Chamado.resolvido.is_(False),
+                chamados_svc.NAO_ENCERRADO_SQL,
+            )
+            .order_by(Chamado.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def _juntar(
+    session: AsyncSession, ch: Chamado, refund: Refund, pedido: ChamadoPedido, linhas: list[str]
+) -> str:
+    """Mais uma venda no chamado da mesma causa. Devolve onde ela entrou, pro histórico."""
+    onde = "Falta cobrar esta na mesma consulta:\n" + "\n".join(linhas)
+    abertura = await chamados_svc.abertura_do_chamado(session, ch)
+    if abertura is not None:
+        # a IA pode estar pegando esta abertura agora (`abrir-ml/pegar` trava a mensagem)
+        await session.refresh(abertura, with_for_update=True)
+        texto = com_mais_uma_venda(abertura.texto, linhas)
+        if abertura.status in ("pendente", "falhou") and len(texto) <= _TEXTO_MAX:
+            abertura.texto = texto
+            onde = "Entrou no texto da abertura."
+    pedido.chamado_id = ch.id
+    session.add(pedido)
+    obs = (ch.observacao or OBSERVACAO).split("\n")
+    if obs[-1].startswith(OBS_OUTRAS_VENDAS):
+        obs[-1] += f", {pedido.pedido_bling}"
+    else:
+        obs.append(f"{OBS_OUTRAS_VENDAS}{pedido.pedido_bling}")
+    ch.observacao = "\n".join(obs)
+    if (ch.chamado or "").strip():
+        refund.chamado = ch.chamado
+        refund.chamado_url = ch.chamado_url or refund.chamado_url
+    return onde
+
+
+async def abrir_chamado_frete(
+    session: AsyncSession,
+    refund: Refund,
+    conferidor: frete_ml_conferencia.Conferidor,
+    *,
+    com_cota: bool = True,
+) -> Chamado | str:
+    """Registra o chamado (canal robô) com a abertura `pendente` na fila da IA e o devolve.
+    Sem chamado novo, devolve o contador da rodada: o motivo de pular (`PULA_*`), `JUNTADO`
+    (entrou no chamado aberto da mesma causa) ou `NA_FILA` (tem o que cobrar, mas a rodada
+    está sem cota). Não commita."""
     ch = Chamado(
         data=datetime.now(chamados_svc.SAO_PAULO).date(),
         pedido_bling=(refund.pedido_bling or "").strip() or None,
@@ -370,22 +483,70 @@ async def abrir_chamado_frete(session: AsyncSession, refund: Refund) -> Chamado 
     bruto = await bruto_da_venda(session, ch.pedido_bling or "")
     if bruto is not None and bruto < _VENDA_MINIMA:
         return PULA_VENDA_BAIXA
-    ab = texto_abertura(refund, await fretes_do_pedido(session, ch.pedido_bling or ""), venda)
-    if ab.texto is None:
+
+    envios = envios_com_frete(await fretes_do_pedido(session, ch.pedido_bling or ""))
+    acima = [e for e in envios if e.diferenca > 0]
+    if envios and _total(acima) < _MINIMO:
         return PULA_SEM_DIFERENCA
+    conferidos = [(e, conferidor.conferir(e.itens[0].shipping_id)) for e in acima]
+    cobrar = [(e, c) for e, c in conferidos if not c.bate]
+    valor = _total(e for e, _ in cobrar)
+    if envios and valor < _MINIMO:
+        porques = dict.fromkeys(c.porque for _, c in conferidos if c.bate)
+        refund.chamado_resolvido = True
+        hoje = datetime.now(SP).strftime("%d/%m/%Y")
+        _anotar(refund, f"Frete conferido em {hoje}, sem valor a pedir ao ML: {'; '.join(porques)}")
+        return PULA_COBRANCA_CERTA
+
+    if cobrar:
+        linhas = [linha_do_envio(e) for e, _ in cobrar]
+        conferencia = f". Conferência: {'; '.join(dict.fromkeys(c.porque for _, c in cobrar))}"
+    else:  # sem conciliação de frete: vale a diferença do Reembolso
+        valor = refund.prejuizo
+        linhas = [
+            f"- Pedido {venda}: o frete cobrado foi {_moeda(valor)} maior que o frete do anúncio"
+        ]
+        conferencia = ""
+    causa = _causa(cobrar)
+    pedido = ChamadoPedido(pedido_bling=ch.pedido_bling, pedido_marketplace=venda, motivo=causa)
+    aberto = await _chamado_da_causa(session, causa) if causa else None
+    if aberto is not None:
+        onde = await _juntar(session, aberto, refund, pedido, linhas)
+        session.add(
+            chamados_svc.registrar_sistema(
+                aberto,
+                f"Mais uma venda com a mesma diferença de frete: pedido {venda} "
+                f"({_moeda(valor)}){conferencia}. {onde}",
+            )
+        )
+        await session.flush()
+        logger.info(
+            "chamado_frete_ml_juntado",
+            chamado_id=str(aberto.id),
+            refund_id=str(refund.id),
+            pedido_bling=ch.pedido_bling,
+            diferenca=str(valor),
+        )
+        return JUNTADO
+    if not com_cota:
+        return NA_FILA
+
     session.add(ch)
     await session.flush()
-    valor = ab.diferenca if ab.diferenca is not None else refund.prejuizo
+    if causa:
+        pedido.chamado_id = ch.id
+        session.add(pedido)
     session.add(
         chamados_svc.registrar_sistema(
             ch,
             f"Diferença de frete do ML de {_moeda(valor)} lançada no Reembolso — "
-            "chamado encaminhado à IA de Chamado pra abrir a consulta no Fale conosco",
+            "chamado encaminhado à IA de Chamado pra abrir a consulta no Fale conosco"
+            f"{conferencia}",
         )
     )
     abertura = chamados_svc.nova_mensagem(
         ch,
-        texto=ab.texto,
+        texto=CABECALHO + "\n\n" + "\n".join(linhas),
         tipo="abertura",
         direcao="enviada",
         autor_nome=chamados_svc.AUTOR_SISTEMA,
@@ -411,7 +572,8 @@ async def _parados(
     session: AsyncSession, *, agora: datetime, janela_dias: int, horas_parado: int
 ) -> list[tuple[Refund, Chamado, ChamadoMensagem | None]]:
     """Linhas no prazo com chamado de frete aberto e SEM nº de consulta: a abertura
-    falhou, ou está na fila há mais de `horas_parado`."""
+    falhou, ou está na fila há mais de `horas_parado`. Das vendas de um chamado só, a mais
+    velha."""
     rows = (
         await session.execute(
             select(Refund, Chamado)
@@ -428,9 +590,9 @@ async def _parados(
     out: list[tuple[Refund, Chamado, ChamadoMensagem | None]] = []
     vistos: set[UUID] = set()
     for refund, ch in rows:
-        if refund.id in vistos:
+        if refund.id in vistos or ch.id in vistos:
             continue
-        vistos.add(refund.id)
+        vistos |= {refund.id, ch.id}
         out.append((refund, ch, await chamados_svc.abertura_do_chamado(session, ch)))
     return out
 
@@ -448,7 +610,7 @@ def _por_que(ch: Chamado, abertura: ChamadoMensagem | None, agora: datetime) -> 
 async def chamado_frete_ml_run(session: AsyncSession, *, agora: datetime | None = None) -> dict:
     agora = agora or datetime.now(UTC)
     async with ouvidoria.Rodada(session, ROBO) as r:
-        for k in ("criados", "erros", "na_fila", "parados", "novas", "persistem", *_PULOS):
+        for k in ("criados", JUNTADO, "erros", NA_FILA, "parados", "novas", "persistem", *_PULOS):
             r.contadores[k] = 0
         robo = await session.get(OuvidoriaRobo, ROBO)
         cfg = ouvidoria.config_do_robo(robo, ROBO)
@@ -461,6 +623,7 @@ async def chamado_frete_ml_run(session: AsyncSession, *, agora: datetime | None 
 
         # 1) criar os chamados que faltam (das vendas mais velhas pras mais novas)
         vistos: set[str] = set()
+        conferidor: frete_ml_conferencia.Conferidor | None = None  # só lê se houver linha
         for refund in await linhas_sem_chamado(session, agora=agora, janela_dias=janela):
             pedido = (refund.pedido_bling or "").strip()
             if pedido in vistos:
@@ -471,12 +634,21 @@ async def chamado_frete_ml_run(session: AsyncSession, *, agora: datetime | None 
             if _norm_conta(refund.conta) in fora:
                 r.contadores[PULA_CONTA_FORA] += 1
                 continue
-            if not pode_criar or r.contadores["criados"] >= por_rodada:
-                r.contadores["na_fila"] += 1
+            if not pode_criar:
+                r.contadores[NA_FILA] += 1
                 continue
+            if conferidor is None:
+                conferidor = await frete_ml_conferencia.carregar(
+                    session, vendas_desde=_vendas_desde(agora, janela)
+                )
+            # Sem cota, a linha ainda é conferida: a cobrança certa sai da fila e a venda com
+            # chamado aberto da mesma causa entra nele.
+            com_cota = r.contadores["criados"] < por_rodada
             try:
                 async with session.begin_nested():
-                    feito = await abrir_chamado_frete(session, refund)
+                    feito = await abrir_chamado_frete(
+                        session, refund, conferidor, com_cota=com_cota
+                    )
             except Exception:  # noqa: BLE001 — uma linha ruim não segura as outras
                 logger.exception("chamado_frete_ml_falhou", refund_id=str(refund.id))
                 r.contadores["erros"] += 1
@@ -535,8 +707,12 @@ async def chamado_frete_ml_run(session: AsyncSession, *, agora: datetime | None 
         partes = [
             f"{c['criados']} chamado(s) criado(s)" if pode_criar else "desligado: não cria"
         ]
-        if c["na_fila"]:
-            partes.append(f"{c['na_fila']} esperando a próxima rodada")
+        if c[JUNTADO]:
+            partes.append(f"{c[JUNTADO]} venda(s) em chamado já aberto pela mesma causa")
+        if c[PULA_COBRANCA_CERTA]:
+            partes.append(f"{c[PULA_COBRANCA_CERTA]} com a cobrança do ML certa, sem chamado")
+        if c[NA_FILA]:
+            partes.append(f"{c[NA_FILA]} esperando a próxima rodada")
         if c[PULA_CONTA_FORA]:
             partes.append(f"{c[PULA_CONTA_FORA]} de conta fora")
         if c[PULA_CANCELADO]:
@@ -575,26 +751,35 @@ async def chamado_frete_ml_sweep() -> dict[str, Any]:
 # ─── ganchos da aba Chamados ───────────────────────────────────────────────
 
 
-async def refund_do_chamado(session: AsyncSession, ch: Chamado) -> Refund | None:
-    """Linha do Reembolso que originou o chamado de frete (origem margem + id)."""
-    if ch.origem != ORIGEM or not (ch.origem_ref or "").strip():
-        return None
+async def refunds_do_chamado(session: AsyncSession, ch: Chamado) -> list[Refund]:
+    """Linhas do Reembolso que o chamado de frete cobra: a que o originou (origem margem +
+    id) e as das outras vendas que entraram nele (`chamado_pedidos`)."""
+    if ch.origem != ORIGEM:
+        return []
+    pedidos = select(ChamadoPedido.pedido_bling).where(ChamadoPedido.chamado_id == ch.id)
+    dele = [
+        and_(
+            Refund.tipo == TIPO_REFUND,
+            Refund.created_by.is_(None),
+            _ml_sql(),
+            Refund.pedido_bling.in_(pedidos),
+        )
+    ]
     try:
-        rid = UUID(str(ch.origem_ref).strip())
+        dele.append(Refund.id == UUID(str(ch.origem_ref or "").strip()))
     except ValueError:
-        return None
-    return await session.get(Refund, rid)
+        pass
+    q = select(Refund).where(or_(*dele)).order_by(Refund.data.asc().nulls_last(), Refund.id)
+    return list((await session.execute(q)).scalars().all())
 
 
 async def ao_apagar_chamado(session: AsyncSession, ch: Chamado, autor: str) -> None:
     """Chamado de frete apagado na aba Chamados (lixeira ou Excluir): marca "Chamado
-    resolvido" na linha do Reembolso e anota quem apagou — senão a rodada seguinte do
-    robô criaria outro chamado pra mesma linha. Não commita."""
-    refund = await refund_do_chamado(session, ch)
-    if refund is None or (refund.chamado or "").strip() or refund.chamado_resolvido:
-        return
-    refund.chamado_resolvido = True
+    resolvido" nas linhas do Reembolso dele e anota quem apagou — senão a rodada seguinte
+    do robô criaria outro chamado pra mesma linha. Não commita."""
     quando = datetime.now(chamados_svc.SAO_PAULO).strftime("%d/%m/%Y")
-    nota = f"Chamado de frete apagado na aba Chamados por {autor} em {quando}"
-    antes = (refund.observacao or "").strip()
-    refund.observacao = f"{antes}\n{nota}" if antes else nota
+    for refund in await refunds_do_chamado(session, ch):
+        if (refund.chamado or "").strip() or refund.chamado_resolvido:
+            continue
+        refund.chamado_resolvido = True
+        _anotar(refund, f"Chamado de frete apagado na aba Chamados por {autor} em {quando}")

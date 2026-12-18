@@ -79,6 +79,9 @@ MOTIVO_LABEL = {
     MOTIVO_ETIQUETA: "problema na emissão da etiqueta",
     MOTIVO_OUTRO: "outro motivo",
 }
+# `chamado_pedidos` guarda também as vendas do chamado de frete do ML (motivo `frete MLB…`,
+# services/chamado_frete_ml): elas não são chamado de atraso.
+_PEDIDO_DE_ATRASO = ChamadoPedido.motivo.in_(MOTIVOS)
 # Situações que a regra conclui e que entram DESMARCADAS (a pessoa decide).
 SITUACAO_LABEL = {
     "no_prazo": "postado dentro do prazo",
@@ -348,7 +351,11 @@ async def _com_chamado_aberto(session: AsyncSession, numeros: list[str]) -> dict
         await session.execute(
             select(ChamadoPedido.pedido_bling, Chamado.chamado, Chamado.id)
             .join(Chamado, Chamado.id == ChamadoPedido.chamado_id)
-            .where(ChamadoPedido.pedido_bling.in_(numeros), Chamado.resolvido.is_(False))
+            .where(
+                ChamadoPedido.pedido_bling.in_(numeros),
+                _PEDIDO_DE_ATRASO,
+                Chamado.resolvido.is_(False),
+            )
         )
     ).all()
     return {r.pedido_bling: (r.chamado or str(r.id)[:8]) for r in rows}
@@ -707,7 +714,7 @@ async def chamados_por_pedido(session: AsyncSession, numeros: list[str]) -> dict
         await session.execute(
             select(ChamadoPedido, Chamado)
             .join(Chamado, Chamado.id == ChamadoPedido.chamado_id)
-            .where(ChamadoPedido.pedido_bling.in_(limpos))
+            .where(ChamadoPedido.pedido_bling.in_(limpos), _PEDIDO_DE_ATRASO)
             .order_by(Chamado.resolvido.asc(), Chamado.created_at.desc())
         )
     ).all()

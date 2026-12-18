@@ -347,7 +347,11 @@ class ChamadoPedido(Base, TimestampMixin):
     todos, com o motivo do atraso de cada um (`fila` = poucos minutos depois
     do corte, `energia` = horas depois, no mesmo dia), pra aba Pedidos do
     Controle de Estoque mostrar o chamado em cada linha e não abrir duas vezes.
-    Ver migration 0276 e services/chamados_atraso."""
+    Ver migration 0276 e services/chamados_atraso.
+
+    18/12/2026: também as vendas do chamado de frete do ML, uma linha cada, com
+    a causa que as junta no motivo (`frete MLB…` ou `frete conta …`). Ver
+    services/chamado_frete_ml."""
 
     __tablename__ = "chamado_pedidos"
     __table_args__ = (

@@ -47,6 +47,7 @@ from app.models import (
     Chamado,
     ChamadoAnexo,
     ChamadoMensagem,
+    ChamadoPedido,
     DevolucaoRastreio,
     Devolution,
     Integration,
@@ -64,6 +65,7 @@ from app.routers.chamados import (
 from app.schemas.chamados import Origem
 from app.services import chamados as svc
 from app.services import chamados_cobranca as cobranca
+from app.services.chamado_frete_ml import ORIGEM as ORIGEM_FRETE
 
 logger = structlog.get_logger(__name__)
 
@@ -208,6 +210,12 @@ def _reembolso_sem_chamado(desde: datetime) -> list:
         ~_vazio(Refund.pedido_bling),
         func.coalesce(Refund.data, Refund.created_at) >= desde,
         ~exists().where(_chamado_do_pedido_sql()),
+        # a venda que entrou no chamado de frete de outra (services/chamado_frete_ml)
+        ~exists().where(
+            ChamadoPedido.pedido_bling == Refund.pedido_bling,
+            ChamadoPedido.chamado_id == Chamado.id,
+            Chamado.origem == ORIGEM_FRETE,
+        ),
     ]
 
 
@@ -557,7 +565,16 @@ async def agent_novo(
         await session.execute(
             select(Chamado)
             .where(
-                Chamado.pedido_bling == pedido_bling,
+                or_(
+                    Chamado.pedido_bling == pedido_bling,
+                    and_(  # a venda que entrou no chamado de frete de outra
+                        Chamado.origem == ORIGEM_FRETE,
+                        exists().where(
+                            ChamadoPedido.chamado_id == Chamado.id,
+                            ChamadoPedido.pedido_bling == pedido_bling,
+                        ),
+                    ),
+                ),
                 Chamado.origem == body.origem,
                 or_(Chamado.resolvido.is_(False), Chamado.created_at >= agora - _RECENTE),
             )

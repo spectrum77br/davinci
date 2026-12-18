@@ -536,9 +536,12 @@ ROBOS: dict[str, RoboDef] = {
         nome="Chamado de frete do ML",
         descricao=(
             "Pega a diferença de frete do Mercado Livre lançada no Reembolso (frete cobrado "
-            "maior que o do anúncio, a partir de R$ 5) sem chamado e cria o chamado com o "
-            "texto pronto (frete do anúncio, frete cobrado, link, medidas e peso); a IA de "
-            "Chamado abre a consulta no Fale conosco e o nº volta pro Reembolso. Só venda dos "
+            "maior que o do anúncio, a partir de R$ 5) sem chamado, confere a cobrança e "
+            "cria o chamado com o texto pronto (frete do anúncio, frete cobrado, link, medidas "
+            "e peso), um por anúncio ou, se a causa é da conta inteira, um por conta; a IA de "
+            "Chamado abre a consulta no Fale conosco e o nº volta pro Reembolso. Cobrança que "
+            "bate com a tabela e o desconto do dia da venda não vira chamado: o porquê fica na "
+            "observação do Reembolso. Só venda dos "
             "últimos 30 dias (depois disso o ML nega) e de 17/11/2026 em diante; pula as "
             "contas de fora, pedido cancelado e frete que, relido, já não dá diferença. Avisa "
             "quando a consulta não abre. Pra uma linha não ganhar chamado: Conferido ou "

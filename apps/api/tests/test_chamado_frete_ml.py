@@ -4,6 +4,7 @@ consulta que não abre vira ocorrência. Ver services/chamado_frete_ml."""
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -15,6 +16,7 @@ from app.models import (
     BlingOrder,
     Chamado,
     ChamadoMensagem,
+    ChamadoPedido,
     OuvidoriaOcorrencia,
     OuvidoriaRobo,
     Refund,
@@ -25,7 +27,7 @@ from app.models.marketplace_financial import (
     MarketplaceOrderFreightReconciliation,
 )
 from app.services import chamado_frete_ml as cf
-from app.services import ouvidoria
+from app.services import chamados_atraso, ouvidoria
 
 pytestmark = pytest.mark.asyncio
 
@@ -493,3 +495,393 @@ async def test_vigia_sem_o_numero_da_venda_usa_o_de_hoje(db, monkeypatch):
     assert oc.chave == f"refund:{ref.id}"
     assert oc.titulo.startswith("Frete do ML sem consulta aberta: pedido 297991 (ML Velasco")
     assert "no pedido 297991: " in (oc.detalhe or "") and "(venda" not in (oc.detalhe or "")
+
+
+# ─── 18/12/2026: confere a cobrança antes, e um chamado por causa ───────────
+# A conferência em si está em test_frete_ml_conferencia; aqui é o que o robô faz com ela.
+
+MALA, OUTRA = "MLB5001", "MLB5002"
+
+
+async def _venda(
+    db,
+    pedido,
+    *,
+    anuncio=MALA,
+    dias=5,
+    conta="ML Marquezini",
+    seller="1593540211",
+    tabela=101.5,
+    cotada=88.9,
+    peso_hoje=8979,
+    desconto=0.25,
+    reembolso=True,
+) -> Refund | None:
+    """Uma mala de 8,979 kg vendida por R$ 518 há `dias`, cobrada pela `tabela` e cotada hoje
+    por `cotada`. `reembolso` False = venda sem diferença, que só serve de vizinha."""
+    n = int(pedido)
+    venda, medidas = f"v{pedido}", {"length": 52, "width": 37, "height": 28, "weight": 4140}
+    cobrado, hoje = round(tabela * (1 - desconto), 2), round(cotada * (1 - desconto), 2)
+    db.add(BlingOrder(bling_id=n, numero=pedido, numeroloja=venda, item_index=0))
+    vendida = AGORA - timedelta(days=dias)
+    fin = MarketplaceOrderFinancial(
+        platform=IntegrationPlatform.ML,
+        external_order_id=venda,
+        bling_id=n,
+        gross_amount=Decimal(518),
+        raw={"order": {"date_created": vendida.isoformat(), "order_items": [{"unit_price": 518}]}},
+    )
+    db.add(fin)
+    await db.flush()
+    db.add(
+        MarketplaceOrderFreightReconciliation(
+            order_financial_id=fin.id,
+            platform=IntegrationPlatform.ML,
+            bling_id=n,
+            external_order_id=venda,
+            item_index=0,
+            seller_id=seller,
+            shipping_id=f"e{pedido}",
+            marketplace_item_id=anuncio,
+            freight_promised_amount=Decimal(str(hoje)),
+            freight_actual_amount=Decimal(str(cobrado)),
+            dimension_length=Decimal(52),
+            dimension_width=Decimal(37),
+            dimension_height=Decimal(28),
+            dimension_weight=Decimal(4140),
+            fetched_at=AGORA,
+            raw={
+                "shipment_costs": {
+                    "senders": [{"cost": cobrado, "save": round(tabela - cobrado, 2)}]
+                },
+                "shipment_items": [{"item_id": anuncio, "quantity": 1, "dimensions": medidas}],
+                "shipping_options_free": {
+                    "coverage": {
+                        "all_country": {
+                            "list_cost": hoje,
+                            "billable_weight": peso_hoje,
+                            "discount": {"rate": desconto, "promoted_amount": cotada},
+                        }
+                    }
+                },
+            },
+        )
+    )
+    await db.commit()
+    if not reembolso:
+        return None
+    return await _refund(
+        db, pedido=pedido, venda=venda, conta=conta, dias=dias, prejuizo=round(cobrado - hoje, 2)
+    )
+
+
+async def _medida_errada(db, pedido, **kw) -> Refund:
+    """Cobrado como 8,979 kg num anúncio de 7 kg: há o que pedir ao ML."""
+    return await _venda(db, pedido, **{"peso_hoje": 7000, **kw})
+
+
+async def _rodada(db, **kw) -> dict:
+    return await cf.chamado_frete_ml_run(db, agora=kw.get("agora", AGORA))
+
+
+async def _historico(db, ch: Chamado) -> list[str]:
+    return list(
+        (
+            await db.execute(
+                select(ChamadoMensagem.texto)
+                .where(ChamadoMensagem.chamado_id == ch.id, ChamadoMensagem.tipo == "sistema")
+                .order_by(ChamadoMensagem.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def test_cobranca_que_bate_com_a_tabela_do_ml_nao_vira_chamado(db):
+    ref = await _venda(db, "600")
+    await _venda(db, "601", anuncio=OUTRA, dias=6, cotada=101.5, reembolso=False)
+
+    out = await _rodada(db)
+
+    assert out["criados"] == 0
+    assert out[cf.PULA_COBRANCA_CERTA] == 1
+    assert "1 com a cobrança do ML certa, sem chamado" in out["resumo"]
+    assert await _chamados(db) == []
+    # a linha fica dada por resolvida, com o porquê: a releitura apagaria a prova
+    await db.refresh(ref)
+    assert ref.chamado_resolvido is True
+    assert ref.observacao.startswith("Frete conferido em ")
+    assert "sem valor a pedir ao ML" in ref.observacao
+    assert "a tabela do ML para esse pacote era R$ 101,50" in ref.observacao
+    # e não volta na rodada seguinte
+    assert (await _rodada(db))[cf.PULA_COBRANCA_CERTA] == 0
+
+
+async def test_o_porque_entra_depois_do_que_a_pessoa_ja_tinha_anotado(db):
+    ref = await _venda(db, "600")
+    ref.observacao = "ver com o Eduardo"
+    await _venda(db, "601", anuncio=OUTRA, dias=6, cotada=101.5, reembolso=False)
+
+    await _rodada(db)
+
+    await db.refresh(ref)
+    assert ref.observacao.startswith("ver com o Eduardo\nFrete conferido em ")
+
+
+async def test_pedido_com_dois_envios_so_cobra_o_que_nao_bate(db):
+    await _venda(db, "600")
+    await _venda(db, "601", anuncio=OUTRA, dias=6, cotada=101.5, reembolso=False)
+    fin = (
+        await db.execute(
+            select(MarketplaceOrderFinancial).where(MarketplaceOrderFinancial.bling_id == 600)
+        )
+    ).scalar_one()
+    db.add(
+        MarketplaceOrderFreightReconciliation(
+            order_financial_id=fin.id,
+            platform=IntegrationPlatform.ML,
+            bling_id=600,
+            external_order_id="v600",
+            item_index=1,
+            shipping_id="outro-envio",
+            marketplace_item_id=OUTRA,
+            freight_promised_amount=Decimal("61.27"),
+            freight_actual_amount=Decimal("122.55"),
+        )
+    )
+    await db.commit()
+
+    out = await _rodada(db)
+
+    assert out["criados"] == 1
+    (ch,) = await _chamados(db)
+    texto = (await _abertura(db, ch)).texto
+    assert texto.count("- Pedido") == 1
+    assert "frete anúncio R$ 61,27; frete cobrado R$ 122,55; diferença R$ 61,28" in texto
+    assert "lançada no Reembolso" in (await _historico(db, ch))[0]
+    assert "de R$ 61,28 " in (await _historico(db, ch))[0]
+
+
+async def test_um_chamado_por_anuncio(db):
+    """Regra 9 do gerente: "vinte vendas com o mesmo frete errado são um problema do
+    anúncio: um caso, com a tabela das vendas"."""
+    await _medida_errada(db, "700", dias=7)
+    await _medida_errada(db, "701", dias=6)
+    await _medida_errada(db, "702", dias=5)
+    await _medida_errada(db, "703", dias=4, anuncio=OUTRA)
+
+    out = await _rodada(db)
+
+    assert out["criados"] == 2
+    assert out[cf.JUNTADO] == 2
+    assert "2 venda(s) em chamado já aberto pela mesma causa" in out["resumo"]
+    ch, outro = await _chamados(db)
+    assert (ch.pedido_bling, outro.pedido_bling) == ("700", "703")
+    texto = (await _abertura(db, ch)).texto
+    assert texto.startswith(cf.CABECALHO_VARIOS + "\n\n- Pedido v700: frete anúncio R$ 66,68; ")
+    assert [p for p in ("v700", "v701", "v702", "v703") if p in texto] == ["v700", "v701", "v702"]
+    assert texto.count("link anúncio") == 1  # mesmo anúncio, mesmas medidas: uma vez só
+    # a busca da aba Chamados acha as outras vendas
+    assert ch.observacao == f"{cf.OBSERVACAO}\n{cf.OBS_OUTRAS_VENDAS}701, 702"
+    # a conferência fica no histórico, para quem confere; não vai no texto ao ML
+    criado, *juntados = await _historico(db, ch)
+    assert "(pacote de 8,979 kg) e a cotação do anúncio usa R$ 88,90 (7 kg)" in criado
+    assert len(juntados) == 2
+    assert all("Entrou no texto da abertura." in t for t in juntados)
+    assert "Conferência" not in texto
+
+    out = await _rodada(db)
+    assert (out["criados"], out[cf.JUNTADO], out["na_fila"]) == (0, 0, 0)
+
+
+async def test_venda_nova_entra_no_chamado_que_ja_saiu_e_herda_a_consulta(db):
+    await _medida_errada(db, "700", dias=7)
+    await _rodada(db)
+    (ch,) = await _chamados(db)
+    ab = await _abertura(db, ch)
+    ab.status, texto = "enviada", ab.texto
+    ch.chamado, ch.chamado_url = "485038658", "https://www.mercadolivre.com.br/cases/485038658"
+    await db.commit()
+
+    ref = await _medida_errada(db, "701", dias=2)
+    out = await _rodada(db)
+
+    assert (out["criados"], out[cf.JUNTADO]) == (0, 1)
+    await db.refresh(ab)
+    assert ab.texto == texto  # o que já foi ao ML não muda
+    nota = (await _historico(db, ch))[-1]
+    assert "Falta cobrar esta na mesma consulta:\n- Pedido v701: frete anúncio" in nota
+    await db.refresh(ref)
+    assert (ref.chamado, ref.chamado_url) == (ch.chamado, ch.chamado_url)
+
+
+@pytest.mark.parametrize("fim", [{"resolvido": True}, {"status_plataforma": "perdemos"}])
+async def test_chamado_que_acabou_nao_recebe_venda_nova(db, fim):
+    await _medida_errada(db, "700", dias=7)
+    await _rodada(db)
+    (ch,) = await _chamados(db)
+    for campo, valor in fim.items():
+        setattr(ch, campo, valor)
+    await db.commit()
+
+    await _medida_errada(db, "701", dias=2)
+    out = await _rodada(db)
+
+    assert (out["criados"], out[cf.JUNTADO]) == (1, 0)
+    assert len(await _chamados(db)) == 2
+
+
+async def test_texto_cheio_a_venda_vai_para_o_historico(db, monkeypatch):
+    monkeypatch.setattr(cf, "_TEXTO_MAX", 450)
+    for i in range(4):
+        await _medida_errada(db, str(700 + i), dias=9 - i)
+
+    out = await _rodada(db)
+
+    assert (out["criados"], out[cf.JUNTADO]) == (1, 3)
+    (ch,) = await _chamados(db)
+    texto = (await _abertura(db, ch)).texto
+    assert len(texto) <= 450
+    assert "v701" in texto and "v703" not in texto
+    assert "Falta cobrar esta na mesma consulta:\n- Pedido v703" in (await _historico(db, ch))[-1]
+
+
+async def test_conta_inteira_cobrada_acima_da_cotacao_vira_um_chamado_da_conta(db):
+    """O ML segue cobrando a tabela antiga de todo mundo, sem cotação que a sustente."""
+    await _venda(db, "800", dias=5)
+    await _venda(db, "801", dias=4, anuncio=OUTRA)
+    await _venda(db, "802", dias=3)
+    # outra conta, outro chamado: a consulta é de cada uma
+    await _venda(db, "803", dias=2, anuncio="MLB5004", conta="ML KFA", seller="673811950")
+
+    out = await _rodada(db)
+
+    assert (out["criados"], out[cf.JUNTADO]) == (2, 2)
+    ch, kfa = await _chamados(db)
+    assert (ch.conta, kfa.conta) == ("ML Marquezini", "ML KFA")
+    texto = (await _abertura(db, ch)).texto
+    # cada venda com o seu anúncio: o link volta quando ele muda
+    assert [x.split(":")[0] for x in texto.splitlines() if x.startswith("- ")] == [
+        "- Pedido v800",
+        "- Pedido v801",
+        "- Pedido v802",
+    ]
+    assert re.findall(r"/MLB-(\d+)", texto) == ["5001", "5002", "5001"]
+
+
+async def test_sem_cota_ainda_confere_e_junta(db):
+    """A cota é de consulta nova: a linha que não precisa de uma não espera a vez."""
+    await _config(db, por_rodada=1)
+    await _medida_errada(db, "700", dias=9)
+    await _medida_errada(db, "703", dias=8, anuncio=OUTRA)  # precisa de chamado novo: espera
+    await _medida_errada(db, "701", dias=7)
+    await _venda(db, "600", dias=3, anuncio="MLB5003")
+    await _venda(db, "601", dias=2, anuncio="MLB5004", cotada=101.5, reembolso=False)
+
+    out = await _rodada(db)
+
+    assert (out["criados"], out[cf.JUNTADO], out[cf.PULA_COBRANCA_CERTA], out["na_fila"]) == (
+        1,
+        1,
+        1,
+        1,
+    )
+    assert (await _rodada(db))["criados"] == 1
+
+
+async def test_desligado_nem_confere(db):
+    await _config(db)
+    robo = await db.get(OuvidoriaRobo, cf.ROBO)
+    robo.modo = "desligado"
+    await db.commit()
+    ref = await _venda(db, "600")
+    await _venda(db, "601", anuncio=OUTRA, dias=6, cotada=101.5, reembolso=False)
+
+    out = await _rodada(db)
+
+    assert (out["na_fila"], out[cf.PULA_COBRANCA_CERTA]) == (1, 0)
+    await db.refresh(ref)
+    assert ref.chamado_resolvido is False
+    assert ref.observacao is None
+
+
+async def test_numero_da_consulta_volta_para_cada_venda(client, db, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setenv("NF_AGENT_TOKEN", "tok-frete-teste")
+    get_settings.cache_clear()
+    ids = [(await _medida_errada(db, p, dias=d)).id for p, d in (("700", 7), ("701", 6))]
+    # o mesmo pedido, lançado à mão por outro motivo, não é deste chamado
+    avulsa = await _refund(db, pedido="701", venda="v701", conta="ML Marquezini")
+    avulsa.tipo = "Cliente"
+    await db.commit()
+    avulsa_id = avulsa.id
+    await _rodada(db)
+    (ch,) = await _chamados(db)
+    ab = await _abertura(db, ch)
+
+    r = await client.post(
+        "/api/chamados/agent/resultado",
+        headers={"X-Agent-Token": "tok-frete-teste"},
+        json={"mensagem_id": str(ab.id), "ok": True, "chamado": "485038658"},
+    )
+    get_settings.cache_clear()
+    assert r.status_code == 200, r.text
+
+    db.expire_all()
+    assert [(await db.get(Refund, i)).chamado for i in ids] == ["485038658"] * 2
+    assert (await db.get(Refund, avulsa_id)).chamado is None
+
+
+async def test_apagar_o_chamado_resolve_todas_as_vendas_dele(client, db, make_user, auth_as):
+    auth_as(await make_user(role=UserRole.ADMIN))
+    ids = [(await _medida_errada(db, p, dias=d)).id for p, d in (("700", 7), ("701", 6))]
+    await _rodada(db)
+    (ch,) = await _chamados(db)
+
+    r = await client.delete(f"/api/chamados/{ch.id}")
+    assert r.status_code == 204, r.text
+
+    db.expire_all()
+    for i in ids:
+        ref = await db.get(Refund, i)
+        assert ref.chamado_resolvido is True
+        assert "Chamado de frete apagado na aba Chamados" in ref.observacao
+    out = await _rodada(db)
+    assert out["criados"] == 0
+    assert await _chamados(db) == []
+
+
+async def test_vigia_conta_o_chamado_uma_vez(db):
+    await _config(db, horas_parado=24)
+    ref = await _medida_errada(db, "700", dias=7)
+    await _medida_errada(db, "701", dias=6)
+    await _rodada(db)
+
+    out = await _rodada(db, agora=AGORA + timedelta(hours=30))
+
+    assert out["parados"] == 1
+    oc = (
+        await db.execute(
+            select(OuvidoriaOcorrencia).where(OuvidoriaOcorrencia.robo_chave == cf.ROBO)
+        )
+    ).scalar_one()
+    assert oc.chave == f"refund:{ref.id}"
+
+
+async def test_venda_do_chamado_de_frete_nao_e_chamado_de_atraso(db):
+    """`chamado_pedidos` também guarda os lotes de atraso (services/chamados_atraso)."""
+    await _medida_errada(db, "700", dias=7)
+    await _rodada(db)
+    (ch,) = await _chamados(db)
+    atraso = Chamado(pedido_bling="701", origem="logistica", canal="api", plataforma="ml")
+    db.add(atraso)
+    await db.flush()
+    db.add(ChamadoPedido(chamado_id=atraso.id, pedido_bling="701", motivo="fila"))
+    await db.commit()
+
+    do_frete = select(ChamadoPedido.pedido_bling).where(ChamadoPedido.chamado_id == ch.id)
+    assert (await db.execute(do_frete)).scalars().all() == ["700"]
+    assert set(await chamados_atraso.chamados_por_pedido(db, ["700", "701"])) == {"701"}
+    assert set(await chamados_atraso._com_chamado_aberto(db, ["700", "701"])) == {"701"}
