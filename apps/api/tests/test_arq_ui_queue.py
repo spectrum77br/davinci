@@ -100,9 +100,14 @@ def test_worker_default_ainda_tem_os_2_jobs():
 def test_worker_marketplace_tem_check_shipped_e_o_motor_da_logistica():
     """Worker marketplace roda o check de envio E o motor rápido da Logística
     (movido pra cá em 15/09/2026 pra não disputar slot com os webhooks da fila
-    default). Nada além disso — sync/cron pesado fica no default."""
+    default). M-1095 (18/12/2026): e o Atualizar da barra da Pedidos, que lê as
+    mesmas plataformas. Nada além disso — sync/cron pesado fica no default."""
     nomes = _nomes(WorkerSettingsMarketplace.functions)
-    assert nomes == {check_marketplace_shipped_orders.__name__, "logistica_recarregar"}
+    assert nomes == {
+        check_marketplace_shipped_orders.__name__,
+        "logistica_recarregar",
+        "pedidos_atualizar_status",
+    }
 
 
 def test_worker_marketplace_queue_correta():

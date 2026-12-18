@@ -49,6 +49,7 @@ from app.services import (
     flex_motor,
     flex_tag_conta,
     flex_venda,
+    pedido_atualizar_status,
     threema_envios,
     threema_registro,
 )
@@ -3571,6 +3572,29 @@ async def logistica_recarregar(ctx: dict) -> dict[str, int]:
         await _marcar_ok(redis, "recarregar")
         logger.info("logistica_recarregar_done", **summary)
         return summary
+
+
+async def pedidos_atualizar_status(
+    ctx: dict, alvo: dict[str, list[str]], temu: int = 0
+) -> dict[str, int]:
+    """M-1095 (18/12/2026): o Atualizar da barra da Pedidos. Consulta as plataformas dos pedidos
+    da página (`alvo` = os ids dos casos por plataforma, que a rota já passou pela cerca de quem
+    pediu) e espelha a situação de cada um (services/pedido_atualizar_status.atualizar_lote).
+    Não é o motor acima: só `enrich_recent` com os ids dados e o `sync_status_bling_row`, sem a
+    passada Amazon × Bling, sem a Temu e sem as ações da aba Status. Trava própria no redis (não
+    a do robô), com a mesma renovação; ocupada = `pulado_ja_rodando`, como o motor. Devolve o
+    resumo que o GET /api/pedidos-venda/atualizar-status/{job_id} entrega à tela."""
+    redis = ctx.get("redis")
+    async with _trava_com_heartbeat(
+        redis, pedido_atualizar_status.LOCK_KEY, nome="pedidos_atualizar_status"
+    ) as livre:
+        if not livre:
+            logger.info("pedidos_atualizar_status_pulado", reason="ja_em_andamento")
+            return {"pulado_ja_rodando": 1}
+        async with session_scope() as s:
+            resumo = await pedido_atualizar_status.atualizar_lote(s, alvo, temu=temu)
+        logger.info("pedidos_atualizar_status_done", **resumo)
+        return resumo
 
 
 _LOGISTICA_SWEEPS_LOCK_KEY = "davinci:lock:logistica_sweeps"
@@ -7740,6 +7764,9 @@ class WorkerSettingsMarketplace:
         # atualizava quando alguém clicava. 15 min de timeout por função (o
         # global de 120s é curto pra 100 linhas × 4 marketplaces).
         func(logistica_recarregar, timeout=900),
+        # M-1095 (18/12/2026): o Atualizar da barra da Pedidos (os pedidos da página). Sem
+        # retentativa: a pessoa clica de novo se quiser; uma 2ª rodada sozinha só gastaria as APIs.
+        func(pedidos_atualizar_status, timeout=900, max_tries=1),
     ]
     cron_jobs = [
         # `run_at_startup=True`: o worker é recriado a cada deploy (~25×/dia) e

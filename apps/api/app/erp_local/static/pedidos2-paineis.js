@@ -292,7 +292,9 @@ function pvSituacoesHtml(p){
 // O que o Raio-X da Logística mostra do pedido, agora também aqui (a Logística segue igual, por enquanto
 // as duas mostram): o status na plataforma aberto campo a campo, o envio (a localização virou coluna do
 // Layout em 09/12/2026), a regra da aba Status e o chamado. Vem de GET /api/pedidos-venda/{numero}/logistica, que monta com o mesmo código
-// da Logística. SÓ LEITURA: atualizar status e localização, editar o caso e as ações da regra continuam lá.
+// da Logística. O painel Status só lê. No painel Envio, o "Atualizar status" (M-1096, 18/12/2026) consulta a plataforma
+// do pedido agora, e o Suspender entrega (M-1035) pede a suspensão; atualizar a localização, editar o caso e as ações
+// da regra continuam na Logística.
 // Pedido sem caso na Logística (cancelado, cópia antiga, venda ainda sem número): só o que o ERP leu.
 async function pvLerStatus(p){
  const n=pvNumeroDe(p.venda);
@@ -325,7 +327,7 @@ function pvStatusHtml(p){
  // Status na plataforma: a linha do tempo, a chave (a mesma da aba Status da Logística) e quando foi lido.
  const temLinhas=Array.isArray(c.status_linhas)&&c.status_linhas.some(l=>l&&typeof l==='object');
  const chave=c.status&&temLinhas?pvCampo('Chave',`<span>${esc(c.status)}</span>${pvCopiarBotao(c.status,'a chave do status')}`):'';
- const status=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Status na plataforma</h3>${pvStatusLinhasHtml(c)}${chave}${c.status_lido_em?pvCampo('Lido em',esc(c.status_lido_em)):''}</section>`;
+ const status=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Status na plataforma</h3>${pvStatusLinhasHtml(c)}${chave}${c.status_lido_em?pvCampo('Lido em',esc(c.status_lido_em)):''}${pvAtualizarStatusHtml(p,c)}</section>`;
  // Envio: a devolução (se houver pacote voltando), o rastreio e quando os Correios foram lidos. A
  // localização saiu daqui em 09/12/2026 (Marco): é a coluna Localização do Layout (pedidos2.js).
  const volta=c.volta&&typeof c.volta==='object'?c.volta:null,ida=volta?' (ida)':'';
@@ -352,6 +354,50 @@ function pvStatusHtml(p){
  const ch=c.chamado&&typeof c.chamado==='object'?c.chamado:null;
  const chamado=ch?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Chamado</h3>${pvCampo('Protocolo',ch.protocolo?`<span class="pv-mono">${esc(ch.protocolo)}</span>${pvCopiarBotao(ch.protocolo,'o protocolo')}`:pvDash)}${ch.resolvido===null||ch.resolvido===undefined?'':pvCampo('Estado',ch.resolvido?'Encerrado':'Aberto')}${ch.origem?pvCampo('Origem',esc(ch.origem)):''}</section>`:'';
  return status+envio+situacao+chamado;
+}
+
+// ─── Atualizar status (M-1096, 18/12/2026) ───────────────────────────────────────────────────────
+// Aprovado pelo dono com as fotos da Logística ("Os demais botões estão aprovados para barra e painel"): o botão
+// "Atualizar status" no fim do grupo Status na plataforma do painel "Envio do pedido", só para quem tem o Pedidos
+// inteiro e com o caso de uma das 5 plataformas que a Logística consulta (a régua dela: Mercado Livre, Shopee, TikTok,
+// Amazon e Temu). Não aparece no painel Status, sem caso, na consulta nem no Raio-X do Flex. Consulta a plataforma
+// agora (POST /api/pedidos-venda/<pedido>/atualizar-status, M-1095); a cerca da equipe é do servidor. Deu certo: o
+// painel fica com o caso relido, a coluna Status da lista se relê e o aviso diz se o status mudou.
+const PV_ATUALIZAR_PLATAFORMAS=new Set(['mercado livre','mercadolivre','ml','shopee','tiktok','tik tok','tiktok shop','amazon','temu']);
+const PV_ATUALIZAR_SEM_CONSULTA='A plataforma deste pedido não tem consulta de status.';
+const PV_ATUALIZAR_RECUSA={logistica_sem_pedido:'O pedido não tem o número da plataforma.',logistica_sem_integracao:'Não achei a conta deste pedido nas integrações.',
+ logistica_nao_ml:PV_ATUALIZAR_SEM_CONSULTA,logistica_nao_shopee:PV_ATUALIZAR_SEM_CONSULTA,logistica_nao_tiktok:PV_ATUALIZAR_SEM_CONSULTA,logistica_nao_amazon:PV_ATUALIZAR_SEM_CONSULTA,
+ logistica_nao_temu:PV_ATUALIZAR_SEM_CONSULTA,plataforma_sem_atualizar:PV_ATUALIZAR_SEM_CONSULTA};
+const pvAtualizarStatusPode=(p,c)=>p?.tipo==='envio'&&!pvConsulta()&&!!c&&typeof c==='object'&&PV_ATUALIZAR_PLATAFORMAS.has(String(c.plataforma||'').trim().toLowerCase())&&!!pvNumeroDe(p.venda);
+function pvAtualizarStatusHtml(p,c){
+ if(!pvAtualizarStatusPode(p,c))return '';
+ return `<div class="pv-status-atualizar"><button type="button" class="pv-botao" data-pv-atualizar-status ${p.atualizando?'disabled':''}>${p.atualizando?'Consultando…':'Atualizar status'}</button></div>`;
+}
+function pvAtualizarStatusErro(r,d){
+ const code=d?.detail?.code||'';
+ if(PV_ATUALIZAR_RECUSA[code])return PV_ATUALIZAR_RECUSA[code];
+ if(r?.status===401)return 'Sua sessão terminou. Entre de novo no DaVinci.';
+ if(r?.status===403)return 'Sem permissão para atualizar este pedido.';
+ if(r?.status===404)return 'A Logística não acompanha este pedido.';
+ return 'Não foi possível consultar a plataforma agora. Tente de novo.';
+}
+async function pvAtualizarStatus(){
+ const p=pvPainel,c=p?.caso;if(!pvAtualizarStatusPode(p,c)||p.atualizando)return;
+ p.atualizando=true;pvPainelDesenhar();
+ let r=null,d=null;
+ try{r=await fetch(`/api/pedidos-venda/${encodeURIComponent(pvNumeroDe(p.venda))}/atualizar-status`,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'}});d=await r.json().catch(()=>null);}
+ catch(_){r=null;d=null;}
+ p.atualizando=false;
+ if(!r?.ok||!d||typeof d!=='object'||!d.caso||typeof d.caso!=='object'){
+  if(pvPainel===p)pvPainelDesenhar();
+  message(pvAtualizarStatusErro(r,d),true);return;
+ }
+ p.caso=d.caso;
+ if(pvPainel===p)pvPainelDesenhar();
+ // A coluna Status da lista se relê (pedidos2.js: pvStatusEnsure).
+ pvStatus={...pvStatus,key:''};if(pvOnList())pvRender();
+ const antes=String(d.antes||''),depois=String(d.caso.status||'');
+ message(antes!==depois?`Status atualizado: ${antes||pvDash} → ${depois||pvDash}`:`Status conferido agora: continua ${depois||pvDash}`);
 }
 
 // ─── Suspender entrega (M-1035, 17/12/2026) ──────────────────────────────────────────────────────
@@ -403,7 +449,8 @@ function pvSuspenderAbrir(){
 // pelas mesmas rotas do DaVinci e pedem a mesma confirmação (flex-pedidos-acoes.js); enquanto ele está
 // aberto os casos são relidos de 30 em 30 s e a transportadora do Flex é consultada, como na vista. Nos
 // outros envios, no Flex sem caso e para quem não vê o Flex: o que a Logística guarda do pedido (status,
-// rastreio, situação e chamado), o mesmo do painel Status, só leitura.
+// rastreio, situação e chamado), o mesmo do painel Status, com o "Atualizar status" (M-1096) e o Suspender entrega
+// (M-1035).
 function pvFlexNoPainel(){const p=pvPainel;return !!p&&p.tipo==='envio'&&p.flex===true&&pvOnList()&&typeof flexAcesso!=='undefined'&&flexAcesso.ok===true&&typeof fpRaioCorpo==='function';}
 function pvFlexCaso(p){
  const n=pvNumeroDe(p.venda),m=String(p.venda.number||'');
@@ -896,6 +943,7 @@ document.addEventListener('click',e=>{
  if(!pvPainel||!e.target.closest('#pv-painel'))return;
  if(e.target.closest('[data-pv-painel-fechar]')){pvPainelFechar({focus:true});return;}
  if(e.target.closest('[data-pv-suspender]')){pvSuspenderAbrir();return;}
+ if(e.target.closest('[data-pv-atualizar-status]')){pvAtualizarStatus();return;}
  const aba=e.target.closest('[data-pv-aba]');if(aba){pvAbaTrocar(aba.dataset.pvAba);return;}
  if(e.target.closest('[data-pv-comprador]')){pvCompradorAbrir();return;}
  if(e.target.closest('[data-pv-comprador-cancelar]')){if(pvPainel.editar&&!pvPainel.editar.enviando){pvPainel.editar=null;pvPainelDesenhar();}return;}
