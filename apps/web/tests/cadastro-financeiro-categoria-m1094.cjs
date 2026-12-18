@@ -14,7 +14,8 @@
 //   4. a barra: busca (nome, grupo) | Layout | Atualizar | + Incluir; à direita a peça da M-550 com
 //      "N categorias · N selecionadas"; o Excluir que não pode mostra o motivo e oferece desativar;
 //   5. o Incluir: Nome *, Grupo (as sem pai, opcional), Tipo *, Ativa (marcada), Salvar e Cancelar;
-//      editar na célula da linha;
+//      editar na célula da linha; o grupo inativo não é oferecido (só fica, marcado, para quem já
+//      está nele);
 //   6. o padrão estético (12px/11px do .tabela-padrao, sem linha vertical, "—" no vazio, sem cor fixa
 //      nem fundo nas células, sem seta dentro da célula); a tela não cita o Bling.
 const assert = require('node:assert/strict')
@@ -385,6 +386,35 @@ const LISTA = [
     assert.match(celula('t1', 'ativa'), /Não/)
     // A tela relê a ordem só no Atualizar ou ao mudar a busca: editar não faz a linha sumir.
     assert.ok(p.visiveis.some((c) => c.id === 'fr'))
+  }
+
+  // ─────────────── 5c. o grupo inativo não é oferecido; quem já está nele o vê marcado
+  {
+    const t = await pagina(CATEGORIAS().map((c) => (c.id === 'tr' ? { ...c, ativa: false } : c)))
+    const { p, row, gravacoes } = t
+    const nomesDoMenu = (h) => [...h.split('data-menu-grupo')[1].split('</div></div>')[0].matchAll(/<span[^>]*>([^<]*)<\/span>/g)].map((m) => m[1])
+    // A linha nova: Transporte (inativa) fica fora.
+    p.abrirNovo()
+    p.abrirMenu('grupo', p.novo, true)
+    assert.deepEqual(nomesDoMenu(await t.html()), ['Sem grupo', 'Compras', 'Contas Consumo', 'Frete', 'Retirada', 'Vendas em marketplace'])
+    p.cancelarNovo()
+    // A célula de quem não está nela: também fora.
+    assert.deepEqual(p.gruposPara(row('fr')).map((c) => c.nome), ['Compras', 'Contas Consumo', 'Retirada', 'Vendas em marketplace'])
+    // A célula de quem já está nela (FRETE em Transporte): continua no menu, marcada; a coluna segue com o nome.
+    p.abrirMenu('grupo', row('fe'), true)
+    const h = await t.html()
+    assert.deepEqual(nomesDoMenu(h), ['Sem grupo', 'Compras', 'Contas Consumo', 'Frete', 'Retirada', 'Transporte', 'Vendas em marketplace'])
+    assert.match(h.split('data-menu-grupo')[1], /<input type="checkbox" class="size-4 shrink-0 accent-primary" checked><span class="truncate">Transporte<\/span>/)
+    assert.match(tabela(h).split('data-linha="fe"')[1].split('</tr>')[0].split('data-celula="grupo"')[1].split('</td>')[0], /Transporte/)
+    // Tirar do grupo inativo grava; depois disso ele some do menu dela também.
+    p.escolherGrupo(row('fe'), null)
+    await t.assentar()
+    assert.deepEqual(gravacoes(), [['PATCH', '/api/financeiro/categorias/fe', { parent_id: null }]])
+    assert.ok(!p.gruposPara(row('fe')).some((c) => c.id === 'tr'))
+    // Reativada, volta a ser oferecida.
+    p.escolherAtiva(row('tr'), true)
+    await t.assentar()
+    assert.ok(p.gruposPara(row('fr')).some((c) => c.id === 'tr'))
   }
 
   // ─────────────── 4b. o Excluir: o motivo do que não pode e o Desativar

@@ -13,9 +13,9 @@
 //   - Barra: buscar (nome, grupo) | Layout | Atualizar | + Incluir; à direita, a peça da M-550:
 //     Selecionar todos | lixeira | "N categorias · N selecionadas". Excluir o que não pode (hoje, o
 //     grupo com categorias dentro) mostra o motivo e oferece desativar.
-//   - Incluir: a linha do alto, como nas outras abas: Nome *, Grupo (as categorias sem grupo,
-//     opcional), Tipo *, Ativa (marcada), Salvar e Cancelar. Editar clicando na célula (Nome digitado;
-//     Grupo, Tipo e Ativa pelo menu).
+//   - Incluir: a linha do alto, como nas outras abas: Nome *, Grupo (as categorias sem grupo e
+//     ativas, opcional), Tipo *, Ativa (marcada), Salvar e Cancelar. Editar clicando na célula (Nome
+//     digitado; Grupo, Tipo e Ativa pelo menu).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -166,10 +166,12 @@ function abrirMenu(campo: string, row: Categoria, abrir: boolean) {
   buscaGrupo.value = ''
 }
 const menuDe = (campo: string, row: Categoria) => menuAberto.value === `${campo}:${row.id}`
-// O grupo só pode ser uma categoria sem grupo (um nível só), nunca ela mesma; em A–Z.
+// O grupo só pode ser uma categoria sem grupo (um nível só), nunca ela mesma; em A–Z. A inativa
+// não é oferecida (desativar é o que se faz com o grupo que não pode sair); só continua no menu de
+// quem já está nela, marcada.
 const azNome = (a: Categoria, b: Categoria) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })
 function gruposPara(row: Categoria): Categoria[] {
-  return categorias.value.filter((c) => !c.parent_id && c.id !== row.id).sort(azNome)
+  return categorias.value.filter((c) => !c.parent_id && c.id !== row.id && (c.ativa || c.id === row.parent_id)).sort(azNome)
 }
 function escolherGrupo(row: Categoria, grupoId: string | null) {
   if (!row.id) row.parent_id = grupoId
