@@ -400,6 +400,24 @@ def _foto_na_cerca(foto: dict, tags: list[str] | None, centros: dict[str, str]) 
     return tags is None or foto["tag"] in tags or na_cerca(foto["sku"], tags, centros)
 
 
+async def _so_do_erp_na_cerca(session: AsyncSession, sku: str, tags: list[str]) -> bool:
+    """18/12/2026: o ✓ de um dia passado (sem fotografia anterior) num código que a cópia do Bling
+    (`products`) não tem e o ERP tem — o armazém que o ERP abre para um produto (dg053.pi de uma
+    devolução, o kit dg0xx.pi+a00x.pi). Entra pela régua da observação (`na_cerca`, as tags da
+    pessoa) e só se o ERP tem este código, exato. O que a cópia tem segue a régua de sempre (a
+    consulta de quem chama); ERP fora ou que não dá para ler = como antes (recusa), sem erro novo.
+    Só lê: nada se grava no ERP, na cópia nem no Bling."""
+    if not na_cerca(sku, tags, await z_do_centro(session)):
+        return False
+    if await session.scalar(select(Product.id).where(Product.sku == sku).limit(1)) is not None:
+        return False
+    try:
+        achado = (await pedidos_estoque_catalogo.por_sku([sku])).get(sku)
+    except estoque_movimentacao.ErpForaError:
+        return False
+    return achado is not None and achado["sku"] == sku
+
+
 def _item_na_operacao(
     sku: str | None, loja: str | None, tags: list[str] | None,
     lojas: set[str] | None, centros: dict[str, str],
@@ -2638,11 +2656,18 @@ async def toggle_estoque_check(
                     or_(*[_sql_clause_for_tag(Product.sku, t) for t in tags]),
                 ).limit(1)
             )
-            # 18/12/2026: o código que só o ERP tem (dg053.pi das devoluções de 17/12) não está na
-            # cópia, e a Movimentação o mostra em qualquer período. Fora da cópia, o ✓ de outro dia
-            # aceita o que a lista mostra (`na_lista`, a régua do ✓ de hoje); o saldo congelado
-            # fica vazio (abaixo: não há linha na cópia), nunca 0. O que a cópia tem: como antes.
-            if dentro is None and reference_id not in await estoque_movimentacao.na_lista(
+            # 18/12/2026: o código que só o ERP tem (o armazém novo que ele abriu; dg053.pi das
+            # devoluções de 17/12) não está na cópia. No dia passado ele se confere por uma das
+            # duas réguas, e só é recusado quando nenhuma aceita:
+            # * a da observação (`na_cerca`, as tags da pessoa), para quem usa o catálogo do ERP,
+            #   com o ERP tendo aquele código exato — inclusive o kit dg0xx.pi+a00x.pi;
+            # * a da lista da Movimentação (`na_lista`, a régua do ✓ de hoje), que a mostra em
+            #   qualquer período: código simples, dentro das tags e dos centros de custo.
+            # O saldo congelado fica vazio (abaixo: não há linha na cópia), nunca 0. O que a
+            # cópia tem: como antes.
+            if dentro is None and not (
+                migrado and await _so_do_erp_na_cerca(session, reference_id, tags)
+            ) and reference_id not in await estoque_movimentacao.na_lista(
                 session, user, [reference_id]
             ):
                 raise HTTPException(403, detail={"code": "tag_not_allowed"})
