@@ -210,11 +210,14 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // (pages/cadastro-financeiro.vue) e os modelos o Parceiro modelo (pages/cadastro-financeiro-modelo.vue);
   // os endereços de antes levam para lá (middleware/financeiro-parceiro.global.ts). Só administrador,
   // A–Z: Categoria | Conta financeira | Parceiro | Parceiro modelo; o grupo abre no Parceiro.
+  // M-1106 (Financeiro passo 4, 18/12/2026): a aba Regra de lançamento (pages/cadastro-financeiro-regra-lancamento.vue),
+  // as 7 junções que lançam contas (M-1105). Só administrador, como as outras; entra no A–Z.
   { to: '/cadastros/financeiro-parceiro', label: 'Financeiro', abas: abasEmOrdemAZ([
     { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true },
     { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', adminOnly: true },
     { to: '/cadastros/financeiro-parceiro', label: 'Parceiro', adminOnly: true, entrada: true },
     { to: '/cadastros/financeiro-parceiro-modelo', label: 'Parceiro modelo', adminOnly: true },
+    { to: '/cadastros/financeiro-regra-lancamento', label: 'Regra de lançamento', adminOnly: true },
   ]) },
   // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da operação (INPI, domínio) e
   // das contas por plataforma — que depois recebem o envio automático de vídeos.

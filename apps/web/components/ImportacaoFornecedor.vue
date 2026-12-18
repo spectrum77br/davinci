@@ -15,6 +15,10 @@
 // M-1103 (Financeiro passo 3, 18/12/2026): os textos dizem "Parceiro" (Fornecedor e Cliente viraram o
 // Parceiro); a lista (o servidor, M-1099) traz os parceiros ATIVOS em A–Z e o escolhido, mesmo
 // inativo, segue no botão. Nomes internos (data-fornecedor-*, fornecedor_id) não mudam.
+// M-1106 (Financeiro passo 3, 18/12/2026): com `empresa`, a mesma peça escolhe a Empresa compradora do lote (no
+// painel, acima do Parceiro): a lista é a de GET /api/importacao/empresas (id e apelido, A–Z; quem edita o lote
+// tem a permissão da Compras, não a de Empresas), os textos dizem "empresa" e as marcas são data-empresa-* (as do
+// Parceiro não se repetem na tela).
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 import {
@@ -34,6 +38,8 @@ const props = defineProps<{
   compacto?: boolean
   /** M-876: a caixa alinhada pela esquerda do campo (na janela Fechar lote). */
   pelaEsquerda?: boolean
+  /** M-1106: escolhe a Empresa compradora (GET /api/importacao/empresas), não o Parceiro. */
+  empresa?: boolean
 }>()
 const emit = defineEmits<{ escolher: [fornecedor: Fornecedor] }>()
 
@@ -55,19 +61,31 @@ const LARGURA = 220
 const ALTURA = 280
 const FOLGA = 8
 
+// M-1106: os textos e a rota de cada uso (Parceiro, o de sempre; Empresa compradora).
+const T = computed(() => props.empresa
+  ? {
+      rota: '/api/importacao/empresas', vazio: 'Escolher empresa', rotulo: 'Empresa compradora', buscar: 'Buscar empresa',
+      erro: 'Não foi possível ler as empresas. Tente de novo.', nenhum: 'Nenhuma empresa cadastrada. Cadastre em Cadastros › Empresas.',
+      semBusca: 'Nenhuma empresa com', acao: 'abrir-empresas', marca: 'data-empresa-lista', marcaNome: 'data-empresa-nome',
+    }
+  : {
+      rota: '/api/importacao/fornecedores', vazio: VAZIO_FORNECEDOR, rotulo: 'Parceiro', buscar: 'Buscar parceiro',
+      erro: 'Não foi possível ler os parceiros. Tente de novo.', nenhum: 'Nenhum parceiro ativo. Cadastre em Cadastros › Financeiro › Parceiro.',
+      semBusca: 'Nenhum parceiro com', acao: 'abrir-fornecedores', marca: 'data-fornecedor-lista', marcaNome: 'data-fornecedor-nome',
+    })
 const visiveis = computed(() => filtrarFornecedores(lista.value ?? [], busca.value))
-const texto = computed(() => (props.valor ? props.nome || '—' : VAZIO_FORNECEDOR))
+const texto = computed(() => (props.valor ? props.nome || '—' : T.value.vazio))
 
 async function carregar() {
   if (carregando.value) return
   carregando.value = true
   erro.value = ''
   try {
-    const r = (await chamar('/api/importacao/fornecedores')) as Fornecedor[]
-    lista.value = Array.isArray(r) ? r.map((f) => ({ id: String(f.id), nome: String(f.nome ?? '') })) : []
+    const r = (await chamar(T.value.rota)) as (Fornecedor & { apelido?: string | null })[]
+    lista.value = Array.isArray(r) ? r.map((f) => ({ id: String(f.id), nome: String(f.nome ?? f.apelido ?? '') })) : []
   } catch (e: any) {
     lista.value = null
-    erro.value = mensagemDoServidor(e, 'Não foi possível ler os parceiros. Tente de novo.')
+    erro.value = mensagemDoServidor(e, T.value.erro)
   } finally {
     carregando.value = false
   }
@@ -134,7 +152,7 @@ onBeforeUnmount(() => escutar(false))
 </script>
 
 <template>
-  <div ref="raiz" class="forn-raiz" data-fornecedor-lista>
+  <div ref="raiz" class="forn-raiz" v-bind="{ [T.marca]: '' }">
     <button
       ref="botao"
       type="button"
@@ -142,11 +160,11 @@ onBeforeUnmount(() => escutar(false))
       :class="[compacto ? 'forn-compacto' : 'h-8', valor ? '' : 'text-muted-foreground']"
       :disabled="desligado"
       :aria-expanded="aberto"
-      :aria-label="rotulo || 'Parceiro'"
-      data-acao="abrir-fornecedores"
+      :aria-label="rotulo || T.rotulo"
+      :data-acao="T.acao"
       @click="abrir"
     >
-      <span class="forn-nome" data-fornecedor-nome>{{ texto }}</span>
+      <span class="forn-nome" v-bind="{ [T.marcaNome]: '' }">{{ texto }}</span>
       <ChevronDown class="size-3.5 shrink-0 opacity-60" />
     </button>
     <div
@@ -163,17 +181,17 @@ onBeforeUnmount(() => escutar(false))
         v-model="busca"
         type="text"
         class="forn-busca h-8 rounded border"
-        placeholder="Buscar parceiro…"
+        :placeholder="`${T.buscar}…`"
         autocomplete="off"
-        aria-label="Buscar parceiro"
+        :aria-label="T.buscar"
         data-campo="busca-fornecedor"
       />
       <div v-if="carregando" class="forn-aviso" data-fornecedor-carregando>Carregando…</div>
       <div v-else-if="erro" class="forn-aviso forn-erro" role="alert" data-fornecedor-erro>{{ erro }}</div>
       <div v-else-if="lista && !lista.length" class="forn-aviso" data-fornecedor-vazio>
-        Nenhum parceiro ativo. Cadastre em Cadastros › Financeiro › Parceiro.
+        {{ T.nenhum }}
       </div>
-      <div v-else-if="!visiveis.length" class="forn-aviso" data-fornecedor-nenhum>Nenhum parceiro com "{{ busca.trim() }}".</div>
+      <div v-else-if="!visiveis.length" class="forn-aviso" data-fornecedor-nenhum>{{ T.semBusca }} "{{ busca.trim() }}".</div>
       <ul v-else class="forn-opcoes">
         <li v-for="f in visiveis" :key="f.id">
           <button

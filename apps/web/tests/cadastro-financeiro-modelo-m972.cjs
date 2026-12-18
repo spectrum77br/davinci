@@ -168,6 +168,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined], // M-1068
     ['Parceiro', '/cadastros/financeiro-parceiro', true, undefined],
     ['Parceiro modelo', '/cadastros/financeiro-parceiro-modelo', true, undefined],
+    ['Regra de lançamento', '/cadastros/financeiro-regra-lancamento', true, undefined], // M-1106
   ], 'A–Z, todas só administrador')
   assert.equal(nav.destinoDoGrupo(g.abas, { role: 'admin' }), '/cadastros/financeiro-parceiro', 'M-1103: o grupo abre no Parceiro')
   assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/financeiro-parceiro-modelo').label, 'Financeiro')
@@ -227,7 +228,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[1].includes('*Financeiro'), f[1].join())
-    assert.deepEqual(f[2], ['Categoria', 'Conta financeira', 'Parceiro', '*Parceiro modelo'])
+    assert.deepEqual(f[2], ['Categoria', 'Conta financeira', 'Parceiro', '*Parceiro modelo', 'Regra de lançamento'])
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)),
       ['layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])

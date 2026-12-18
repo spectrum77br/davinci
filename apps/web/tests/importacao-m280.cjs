@@ -86,6 +86,7 @@ const loteBase = (o) => ({
   saldo: '0.00', prazo: null, transportadora: null, obs: null, taxa: null, frete_pct: null, adicional: null,
   bling_stock_total: 0, bling_stock_sent: 0, bling_stock_skipped: 0, bling_stock_errors: 0, di_numero: null,
   tem_simulacao_pdf: false, tem_di_pdf: false, di_pagamento: null, centros_custo: [], produtos: 0, quantidade: 0,
+  company_id: null, empresa: null, // M-1106: a Empresa compradora (o apelido)
   ...o, is_aberto: !o.fechamento,
 })
 const LOTES = () => [
@@ -93,7 +94,7 @@ const LOTES = () => [
   // AG299: saldo 18.086,40; king; 5,6; 18; 12,00.
   loteBase({ id: 'ag299', nome: 'ag299', previsto: '390480.00', realizado: '372393.60', saldo: '18086.40', centros_custo: ['Celular'], produtos: 7, quantidade: 636, transportadora: 'king', taxa: '5.6000', frete_pct: '0.1800', adicional: '12.00', tem_simulacao_pdf: true }),
   // Taxa 5,64; Frete % 14 (guardado 0,14); Adicional 12,00.
-  loteBase({ id: 'ag300', nome: 'AG300', previsto: '489036.00', realizado: '480000.00', saldo: '9036.00', centros_custo: ['Celular'], produtos: 4, quantidade: 2000, transportadora: 'fedex', taxa: '5.6400', frete_pct: '0.1400', adicional: '12.0000' }),
+  loteBase({ id: 'ag300', nome: 'AG300', previsto: '489036.00', realizado: '480000.00', saldo: '9036.00', centros_custo: ['Celular'], produtos: 4, quantidade: 2000, transportadora: 'fedex', taxa: '5.6400', frete_pct: '0.1400', adicional: '12.0000', company_id: 'c-1', empresa: 'alfa-inventada' }),
   // Dois centros: "Celular, Mala".
   loteBase({ id: 'ag250', nome: 'AG250', fechamento: '2026-10-01', prazo: 143, previsto: '800000.00', realizado: '760000.00', saldo: '40000.00', centros_custo: ['Celular', 'Mala'], produtos: 6, quantidade: 3500 }),
   loteBase({ id: 'el01', categoria: 'eletro', nome: 'el01', fechamento: '2026-08-01', prazo: 82, previsto: '300000.00', realizado: '270000.00', saldo: '30000.00', centros_custo: ['Eletro'], produtos: 3, quantidade: 1200 }),
@@ -113,7 +114,8 @@ const LOTES = () => [
 ]
 const ORDEM = ['ag232', 'ag299', 'ag300', 'ag250', 'el01', 'el02', 'el04', 'el05', 'ml25', 'ml26', 'ml27', 'ml28', 'i48', 'ml29']
 const FECHADOS = ['ag232', 'ag250', 'el01', 'el02', 'ml25', 'ml26', 'ml27', 'i48']
-const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechamento', 'Prazo', 'Valor previsto', 'Valor realizado', 'Saldo', 'Produtos', 'Quantidade', 'Transportadora', 'Taxa', 'Frete %', 'Adicional', 'DUIMP', 'Simulação']
+// M-1106: a Empresa compradora depois do Centro de custo.
+const ROTULOS = ['Lote', 'Centro de custo', 'Empresa compradora', 'Situação', 'Abertura', 'Fechamento', 'Prazo', 'Valor previsto', 'Valor realizado', 'Saldo', 'Produtos', 'Quantidade', 'Transportadora', 'Taxa', 'Frete %', 'Adicional', 'DUIMP', 'Simulação']
 
 ;(async () => {
   // ═══════════════════════════════════════════════════════════════ 1. as regras soltas
@@ -194,11 +196,15 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.equal(A.nomeArquivoLotes('2026-12-02'), 'lotes-2026-12-02.xlsx')
     const linhas = A.linhasExcelLotes([por('el02'), por('ag300'), por('ml25')], A.COLUNAS_LOTE)
     assert.deepEqual(linhas[0], ROTULOS)
-    assert.deepEqual(linhas[1], ['EL02', 'Eletro', 'Fechado', { data: '2026-04-22' }, { data: '2026-11-02' }, 194, 392000, 384286.53, 7713.47, 2, 800, '', '', '', '', '26BR0002129910-3', ''])
-    assert.deepEqual(linhas[2], ['AG300', 'Celular', 'Aberto', { data: '2026-05-11' }, '', '', 489036, 480000, 9036, 4, 2000, 'fedex', 5.64, 14, 12, '', ''])
-    assert.deepEqual(linhas[3].slice(6, 9), [442500, 0, 0], 'ML25: realizado e saldo 0')
-    assert.equal(linhas[3][16], 'PDF', 'Simulação "PDF"')
-    assert.deepEqual(linhas[4], ['Total', '', '', '', '', '', 1323536, 864286.53, 16749.47, '', 13080, '', '', '', '', '', ''], 'o Total no fim (Produtos sem total)')
+    // M-1106: a Empresa compradora depois do Centro de custo (sem empresa, em branco).
+    assert.deepEqual(linhas[1], ['EL02', 'Eletro', '', 'Fechado', { data: '2026-04-22' }, { data: '2026-11-02' }, 194, 392000, 384286.53, 7713.47, 2, 800, '', '', '', '', '26BR0002129910-3', ''])
+    assert.deepEqual(linhas[2], ['AG300', 'Celular', 'alfa-inventada', 'Aberto', { data: '2026-05-11' }, '', '', 489036, 480000, 9036, 4, 2000, 'fedex', 5.64, 14, 12, '', ''])
+    assert.deepEqual(linhas[3].slice(7, 10), [442500, 0, 0], 'ML25: realizado e saldo 0')
+    assert.equal(linhas[3][17], 'PDF', 'Simulação "PDF"')
+    assert.deepEqual(linhas[4], ['Total', '', '', '', '', '', '', 1323536, 864286.53, 16749.47, '', 13080, '', '', '', '', '', ''], 'o Total no fim (Produtos sem total)')
+    assert.equal(A.textoEmpresaLote({ empresa: 'alfa-inventada' }), 'alfa-inventada')
+    assert.equal(A.textoEmpresaLote({ empresa: null }), '—', 'vazia: "—"')
+    assert.equal(A.textoEmpresaLote({}), '—')
     assert.equal(linhas.length, 5)
     const poucas = A.linhasExcelLotes([por('el02')], A.COLUNAS_LOTE.filter((c) => ['lote', 'saldo', 'simulacao'].includes(c.chave)))
     assert.deepEqual(poucas, [['Lote', 'Saldo', 'Simulação'], ['EL02', 7713.47, ''], ['Total', 7713.47, '']], 'só as colunas à vista')
@@ -449,30 +455,33 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.deepEqual(ids(), ORDEM, 'na ordem da rota')
     // EL02 | Eletro | Fechado | 22/04/2026 | 02/11/2026 | 194 | 392.000,00 | 384.286,53 | 7.713,47 | 2 | 800 | — | — | — | — | 26BR0002129910-3 + "PDF" | "+ PDF".
     const el02 = linhaDe('el02')
-    assert.deepEqual(celulas(el02).slice(0, 15), ['EL02', 'Eletro', 'Fechado', '22/04/2026', '02/11/2026', '194', '392.000,00', '384.286,53', '7.713,47', '2', '800', '—', '—', '—', '—'])
+    // M-1106: a Empresa compradora logo depois do Centro de custo ("—" vazia).
+    assert.deepEqual(celulas(el02).slice(0, 16), ['EL02', 'Eletro', '—', 'Fechado', '22/04/2026', '02/11/2026', '194', '392.000,00', '384.286,53', '7.713,47', '2', '800', '—', '—', '—', '—'])
     assert.equal(texto(el02.querySelector('[data-duimp-numero]')), '26BR0002129910-3')
     assert.equal(texto(el02.querySelector('[data-pdf="duimp"]')), 'PDF')
     assert.ok(el02.querySelector('[data-pdf="duimp"]').classList.contains('selo-pdf'))
     assert.equal(texto(el02.querySelector('[data-pdf="simulacao"]')), '+ PDF')
     assert.ok(el02.querySelector('[data-pdf="simulacao"]').classList.contains('selo-pdf-vazio'))
     // EL04: 0,00 e 0,00 (sem realizado); DUIMP "—" e "+ PDF".
-    assert.deepEqual(celulas(linhaDe('el04')).slice(6, 9), ['1.034.000,00', '0,00', '0,00'])
+    assert.deepEqual(celulas(linhaDe('el04')).slice(7, 10), ['1.034.000,00', '0,00', '0,00'])
     assert.equal(texto(linhaDe('el04').querySelector('[data-duimp-numero]')), '—')
     // AG299: maiúsculas, aberto, sem fechamento e prazo; king; 5,6; 18; 12,00; Simulação "PDF".
     const ag299 = celulas(linhaDe('ag299'))
-    assert.deepEqual(ag299.slice(0, 15), ['AG299', 'Celular', 'Aberto', '11/05/2026', '—', '—', '390.480,00', '372.393,60', '18.086,40', '7', '636', 'king', '5,6', '18', '12,00'])
-    assert.equal(ag299[16], 'PDF')
-    assert.deepEqual(celulas(linhaDe('ag300')).slice(12, 15), ['5,64', '14', '12,00'], 'Taxa 5,64; Frete % 14; Adicional 12,00')
+    assert.deepEqual(ag299.slice(0, 16), ['AG299', 'Celular', '—', 'Aberto', '11/05/2026', '—', '—', '390.480,00', '372.393,60', '18.086,40', '7', '636', 'king', '5,6', '18', '12,00'])
+    assert.equal(ag299[17], 'PDF')
+    assert.deepEqual(celulas(linhaDe('ag300')).slice(13, 16), ['5,64', '14', '12,00'], 'Taxa 5,64; Frete % 14; Adicional 12,00')
+    assert.equal(celulas(linhaDe('ag300'))[2], 'alfa-inventada', 'M-1106: o apelido da Empresa compradora')
+    assert.equal(linhaDe('ag300').querySelector('[data-empresa-lote]').title, 'alfa-inventada')
     assert.equal(celulas(linhaDe('ag250'))[1], 'Celular, Mala')
     assert.equal(celulas(linhaDe('i48'))[1], '—')
-    assert.deepEqual(celulas(linhaDe('ml25')).slice(6, 11), ['442.500,00', '0,00', '0,00', '22', '10.280'], 'ML25: saldo 0,00')
+    assert.deepEqual(celulas(linhaDe('ml25')).slice(7, 12), ['442.500,00', '0,00', '0,00', '22', '10.280'], 'ML25: saldo 0,00')
     // Lote: maiúsculas, link sublinhado, à esquerda (1ª coluna).
     const link = linhaDe('ag232').querySelector('button.lote-link')
     assert.ok(link.classList.contains('uppercase') && link.classList.contains('underline'))
     assert.equal(texto(link), 'AG232')
     assert.equal(link.getAttribute('aria-expanded'), 'false')
     // Total: Valor previsto, Valor realizado, Saldo (soma dos saldos) e Quantidade; Produtos sem total.
-    assert.deepEqual(celulas(total()), ['Total', '', '', '', '', '', '7.363.816,00', '4.695.900,65', '275.615,35', '', '39.344', '', '', '', '', '', ''])
+    assert.deepEqual(celulas(total()), ['Total', '', '', '', '', '', '', '7.363.816,00', '4.695.900,65', '275.615,35', '', '39.344', '', '', '', '', '', ''])
     assert.ok(total().closest('tfoot'), 'a última linha (tfoot)')
     // Nada se edita na tabela.
     assert.equal(tabela().querySelectorAll('input, select, textarea').length, 0)
@@ -496,7 +505,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     await tick()
     assert.deepEqual(ids(), FECHADOS)
     assert.equal(contagem(), '8 lotes', 'os que estão na tela')
-    assert.equal(celulas(total())[8], '242.787,18', 'Total com filtro')
+    assert.equal(celulas(total())[9], '242.787,18', 'Total com filtro')
     assert.ok(cheio(acao('situacao')), 'Situação ligada: botão cheio')
     assert.ok(!cheio(acao('centro-custo')))
     assert.ok(!cheio(acao('layout-lotes')))
@@ -512,7 +521,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     }
     assert.deepEqual(ids(), ['ag232', 'ag250'])
     assert.ok(cheio(acao('centro-custo')))
-    assert.equal(celulas(total())[8], '90.000,00')
+    assert.equal(celulas(total())[9], '90.000,00')
     // Nada marcado = nenhuma linha: o aviso, sem Total; "Limpar filtro" limpa busca e filtros.
     clicar(acao('centro_custo-limpar', menuCentro))
     await tick()
@@ -528,7 +537,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.deepEqual(ids(), ORDEM)
     assert.equal(busca.value, '')
     assert.ok(!cheio(acao('situacao')) && !cheio(acao('centro-custo')), 'filtros desligados')
-    assert.equal(celulas(total())[8], '275.615,35')
+    assert.equal(celulas(total())[9], '275.615,35')
     // Busca: parte do nome, sem maiúscula nem acento; com filtro, juntos.
     digitar(busca, 'ÉL0')
     await tick()
@@ -536,7 +545,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     caixa('situacao', 'fechado').click()
     await tick()
     assert.deepEqual(ids(), ['el04', 'el05'], 'busca e Situação juntas')
-    assert.deepEqual(celulas(total()).slice(6, 11), ['1.549.800,00', '0,00', '0,00', '', '2.428'])
+    assert.deepEqual(celulas(total()).slice(7, 12), ['1.549.800,00', '0,00', '0,00', '', '2.428'])
     clicar(acao('situacao-marcar-todas'))
     digitar(busca, '')
     await tick()
@@ -555,8 +564,8 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     document.querySelector('[data-campo="layout-lotes-saldo"]').click()
     await tick()
     assert.deepEqual(cabecalho(), ROTULOS.filter((r) => r !== 'Centro de custo' && r !== 'Saldo'))
-    assert.equal(linhaDe('el02').children.length, 15)
-    assert.deepEqual(celulas(total()).slice(0, 8), ['Total', '', '', '', '', '7.363.816,00', '4.695.900,65', ''], 'o Total acompanha as colunas')
+    assert.equal(linhaDe('el02').children.length, 16)
+    assert.deepEqual(celulas(total()).slice(0, 9), ['Total', '', '', '', '', '', '7.363.816,00', '4.695.900,65', ''], 'o Total acompanha as colunas')
     assert.equal(localStorage.getItem('importacao.lotes.colunasOcultas'), 'centro_custo,saldo', 'fica neste navegador')
     // Busca e filtros não ficam guardados; o Layout fica.
     digitar(document.querySelector('[data-campo="busca-lote"]'), 'ml')
@@ -679,7 +688,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     montar()
     await tick()
     deFabrica = retrato()
-    assert.equal(Object.keys(deFabrica).length, 17)
+    assert.equal(Object.keys(deFabrica).length, 18)
     confere(FABRICA)
     assert.equal(guardada(), null, 'abrir não grava')
 
@@ -715,7 +724,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     const NOVA = antesDe('saldo', 'centro_custo')
     assert.deepEqual([noMenu(), guardada(), localStorage.getItem(OCULTAS)], [NOVA, JSON.stringify(NOVA), null])
     assert.deepEqual(cabecalho(), ['Lote', 'Saldo', ...ROTULOS.slice(1).filter((r) => r !== 'Saldo')])
-    assert.deepEqual(celulas(linhaDe('el02')).slice(0, 4), ['EL02', '7.713,47', 'Eletro', 'Fechado'])
+    assert.deepEqual(celulas(linhaDe('el02')).slice(0, 5), ['EL02', '7.713,47', 'Eletro', '—', 'Fechado'])
     assert.deepEqual(celulas(total()).slice(0, 3), ['Total', '127.713,47', ''], 'a soma vai junto')
     const planilha = excel()
     assert.deepEqual([planilha[0], planilha.at(-1).slice(0, 3)], [cabecalho(), ['Total', 127713.47, '']], 'Excel igual')
@@ -867,14 +876,14 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     trocar(painel().querySelector('[data-campo="realizado"]'), '1.000,00')
     await tick()
     assert.deepEqual(chamadas.slice(n).map((c) => [c.metodo, c.url, c.corpo]), [['PATCH', '/api/importacao/lotes/el04', { realizado: 1000 }]])
-    assert.deepEqual(celulas(linhaDe('el04')).slice(0, 11), ['EL04', 'Eletro', 'Aberto', '11/05/2026', '—', '—', '1.034.000,00', '1.000,00', '1.033.000,00', '3', '1.000'])
-    assert.deepEqual(celulas(total()).slice(6, 9), ['7.363.816,00', '4.696.900,65', '1.308.615,35'], 'o Total muda')
+    assert.deepEqual(celulas(linhaDe('el04')).slice(0, 12), ['EL04', 'Eletro', '—', 'Aberto', '11/05/2026', '—', '—', '1.034.000,00', '1.000,00', '1.033.000,00', '3', '1.000'])
+    assert.deepEqual(celulas(total()).slice(7, 10), ['7.363.816,00', '4.696.900,65', '1.308.615,35'], 'o Total muda')
     assert.equal(texto(painel().querySelector('[data-saldo]')), 'R$ 1.033.000,00')
     // Transportadora, Taxa e Frete % (os 3 departamentos) → a linha.
     trocar(painel().querySelector('[data-campo="transportadora"]'), 'king')
     trocar(painel().querySelector('[data-campo="frete_pct"]'), '14')
     await tick()
-    assert.deepEqual(celulas(linhaDe('el04')).slice(11, 14), ['king', '—', '14'])
+    assert.deepEqual(celulas(linhaDe('el04')).slice(12, 15), ['king', '—', '14'])
     assert.equal(servidor.lotes.find((l) => l.id === 'el04').frete_pct, 0.14, 'guarda 0,14')
     // Erro de gravação: o aviso acima da tabela.
     servidor.falhar['PATCH /api/importacao/lotes/el04'] = 'erro_teste'
@@ -912,8 +921,8 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     await janelas.at(-1).fechar()
     await tick()
     assert.deepEqual(chamadas.at(-1), { url: '/api/importacao/lotes/ag300/fechar', metodo: 'POST', corpo: { fechamento: HOJE, divisao: [] } })
-    assert.equal(celulas(linhaDe('ag300'))[2], 'Fechado')
-    assert.equal(celulas(linhaDe('ag300'))[4], L.textoData(HOJE))
+    assert.equal(celulas(linhaDe('ag300'))[3], 'Fechado')
+    assert.equal(celulas(linhaDe('ag300'))[5], L.textoData(HOJE))
     let nVigia = chamadas.length
     await aberta.aba.value.passoVigia()
     await tick()
@@ -1131,7 +1140,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     document.activeElement?.blur?.()
     assert.equal(await aba.releituraAutomatica(), 'relida')
     await tick()
-    assert.equal(celulas(linhaDe('ag232'))[11], 'dhl', 'leu de novo')
+    assert.equal(celulas(linhaDe('ag232'))[12], 'dhl', 'leu de novo')
     assert.equal(linhaDe('ag232'), antes, 'a mesma linha (sem perder a rolagem)')
     assert.equal(ids().at(-1), 'ml30')
     assert.equal(aberta.totais.at(-1), 15)
@@ -1162,7 +1171,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     servidor.segurar['PATCH /api/importacao/lotes/ag299'].soltar()
     delete servidor.segurar['PATCH /api/importacao/lotes/ag299']
     await tick()
-    assert.equal(celulas(linhaDe('ag299'))[11], 'ups')
+    assert.equal(celulas(linhaDe('ag299'))[12], 'ups')
     // Alguém digitou enquanto lia: a resposta vai fora.
     servidor.segurar['GET /api/importacao/lotes/resumo'] = segura()
     servidor.lotes.find((l) => l.id === 'ag232').transportadora = 'tnt'
@@ -1174,7 +1183,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     delete servidor.segurar['GET /api/importacao/lotes/resumo']
     assert.equal(await lendo, 'descartada')
     await tick()
-    assert.equal(celulas(linhaDe('ag232'))[11], 'dhl', 'nada mudou')
+    assert.equal(celulas(linhaDe('ag232'))[12], 'dhl', 'nada mudou')
     assert.equal(busca.value, 'ag', 'o digitado fica')
     digitar(busca, '')
     busca.blur()
@@ -1220,7 +1229,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     await tick()
     clicar(acao('fechar-painel'))
     await tick()
-    assert.equal(celulas(linhaDe('el04'))[2], 'Fechado')
+    assert.equal(celulas(linhaDe('el04'))[3], 'Fechado')
     const fechamentoGravado = el04.fechamento
     Object.assign(el04, { fechamento: null, is_aberto: true })
     servidor.segurar['GET /api/importacao/lotes/resumo'].soltar()
@@ -1228,10 +1237,10 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Situação', 'Abertura', 'Fechament
     assert.equal(await lendoAntesDeFechar, 'descartada')
     Object.assign(el04, { fechamento: fechamentoGravado, is_aberto: false })
     await tick()
-    assert.equal(celulas(linhaDe('el04'))[2], 'Fechado', 'a linha fica "Fechado"')
+    assert.equal(celulas(linhaDe('el04'))[3], 'Fechado', 'a linha fica "Fechado"')
     assert.equal(await aba.releituraAutomatica(), 'relida', 'a vez seguinte lê')
     await tick()
-    assert.equal(celulas(linhaDe('el04'))[2], 'Fechado')
+    assert.equal(celulas(linhaDe('el04'))[3], 'Fechado')
     // Erro calado.
     servidor.falhar['GET /api/importacao/lotes/resumo'] = 'erro_teste'
     assert.equal(await aba.releituraAutomatica(), 'erro')

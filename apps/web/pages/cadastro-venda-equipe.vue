@@ -13,6 +13,9 @@
 // M-1103 (Financeiro passo 3, 18/12/2026): o campo, a coluna e o Excel dizem "Parceiro" (Fornecedor e
 // Cliente viraram o Parceiro); a lista traz os parceiros ATIVOS em A–Z (GET /api/financeiro/parceiros
 // ?ativos=1) e o da linha, mesmo inativo, segue no campo. Nomes internos (fornecedor_id) não mudam.
+// M-1106 (Financeiro passo 3, 18/12/2026): "Empresa pagadora" (a empresa que paga a comissão da equipe, M-1105)
+// depois do Parceiro: na tabela, no Layout, no Excel e na ajuda; na janela, um campo opcional embaixo do
+// Parceiro com as empresas de GET /api/companies (A–Z, pelo apelido) e o "—". O PATCH só a leva se mudar.
 // Quem vê e mexe: só administrador (a aba `adminOnly`, a página com o middleware `admin` e o servidor).
 // Os botões ainda conferem o isAdmin (desligados com a dica) para quem deixa de ser administrador com a
 // tela aberta.
@@ -41,6 +44,7 @@ useAjuda({
       itens: [
         { termo: 'Nome', texto: 'o nome da equipe nas outras telas (Contas, Usuários, Vendas, Alertas…). Mudar o nome não mexe nas contas nem nas pessoas.' },
         { termo: 'Parceiro', texto: 'de Cadastros › Financeiro › Parceiro. Opcional.' },
+        { termo: 'Empresa pagadora', texto: 'a empresa que paga a comissão da equipe (Cadastros › Empresas). Opcional.' },
         { termo: 'Comissão', texto: 'a porcentagem da equipe, de 0 a 100. Opcional.' },
         { termo: 'Contas', texto: 'quantas contas ativas são da equipe; passe o mouse para ver quais. A equipe da conta se troca em Cadastros › Contas.' },
         { termo: 'Usuários', texto: 'as pessoas da equipe, sem suspensos nem administradores. A equipe da pessoa se troca na janela do usuário.' },
@@ -62,17 +66,20 @@ useAjuda({
 
 const ROTA = '/api/equipes'
 const ROTA_FORNECEDORES = '/api/financeiro/parceiros?ativos=1'
+const ROTA_EMPRESAS = '/api/companies'
 const SO_ADMIN = 'Só administrador'
 const NOME_MAX = 120
 const VAZIO = '—'
 const ERRO_COMISSAO = 'Comissão inválida: use de 0 a 100, com até 2 casas.'
 
 type Fornecedor = { id: string; nome: string }
+type Empresa = { id: string; nome: string } // o nome é o apelido
 type Linha = {
   id: number
   numero: number
   nome: string
   fornecedor?: Fornecedor | null
+  empresa?: Empresa | null
   comissao?: number | null
   contas: { conta: string; plataforma: string }[]
   usuarios: string[]
@@ -111,11 +118,12 @@ function comissaoNaTela(n: number | null | undefined): string {
 function nomesDasContas(e: Linha): string {
   return (e.contas ?? []).map((c) => `${c.conta} (${c.plataforma})`).sort(compararNomes).join(' · ')
 }
-type Coluna = 'nome' | 'fornecedor' | 'comissao' | 'contas' | 'usuarios'
+type Coluna = 'nome' | 'fornecedor' | 'empresa' | 'comissao' | 'contas' | 'usuarios'
 function celula(e: Linha, coluna: Coluna): string {
   switch (coluna) {
     case 'nome': return e.nome
     case 'fornecedor': return e.fornecedor?.nome || VAZIO
+    case 'empresa': return e.empresa?.nome || VAZIO
     case 'comissao': return e.comissao == null ? VAZIO : `${comissaoNaTela(e.comissao)}%`
     case 'contas': return e.contas?.length ? numeroLote(e.contas.length) : VAZIO
     case 'usuarios': return [...(e.usuarios ?? [])].sort(compararNomes).join(', ') || VAZIO
@@ -127,11 +135,12 @@ function celula(e: Linha, coluna: Coluna): string {
 const FILTROS: { coluna: Coluna; titulo: string; largura: string }[] = [
   { coluna: 'nome', titulo: 'Nome', largura: 'sm:w-[170px]' },
   { coluna: 'fornecedor', titulo: 'Parceiro', largura: 'sm:w-[170px]' },
+  { coluna: 'empresa', titulo: 'Empresa pagadora', largura: 'sm:w-[170px]' },
   { coluna: 'comissao', titulo: 'Comissão', largura: 'sm:w-[150px]' },
   { coluna: 'contas', titulo: 'Contas', largura: 'sm:w-[150px]' },
   { coluna: 'usuarios', titulo: 'Usuários', largura: 'sm:w-[200px]' },
 ]
-const desmarcadas = ref<Record<Coluna, string[]>>({ nome: [], fornecedor: [], comissao: [], contas: [], usuarios: [] })
+const desmarcadas = ref<Record<Coluna, string[]>>({ nome: [], fornecedor: [], empresa: [], comissao: [], contas: [], usuarios: [] })
 // Os valores de todas as equipes, sem repetir, em A–Z com o número pelo valor (a Comissão e as Contas
 // ficam na ordem do número) e o "—" no fim.
 const opcoesFiltro = computed(() =>
@@ -198,10 +207,11 @@ function atualizar() {
 function baixarExcel() {
   if (!equipes.value.length) return
   const linhas = [
-    ['Nome', 'Parceiro', 'Comissão (%)', 'Contas', 'Usuários'],
+    ['Nome', 'Parceiro', 'Empresa pagadora', 'Comissão (%)', 'Contas', 'Usuários'],
     ...equipes.value.map((e) => [
       e.nome,
       celula(e, 'fornecedor'),
+      celula(e, 'empresa'),
       comissaoNaTela(e.comissao),
       nomesDasContas(e) || VAZIO,
       celula(e, 'usuarios'),
@@ -220,6 +230,7 @@ const cadAberto = ref(false)
 const cadEditando = ref<Linha | null>(null)
 const cadNome = ref('')
 const cadFornecedor = ref('') // o id; '' = sem fornecedor
+const cadEmpresa = ref('') // M-1106: o id da Empresa pagadora; '' = sem empresa
 const cadComissao = ref('')
 const cadErro = ref<string | null>(null)
 const cadSalvando = ref(false)
@@ -244,6 +255,26 @@ async function lerFornecedores() {
   }
 }
 
+// M-1106: a lista do campo Empresa pagadora (GET /api/companies, A–Z pelo apelido), lida a cada abertura. A da
+// linha sempre aparece, mesmo que a leitura falhe.
+const empresas = ref<Empresa[]>([])
+const empresasErro = ref<string | null>(null)
+const empresasDoCampo = computed(() => {
+  const lista = [...empresas.value]
+  const atual = cadEditando.value?.empresa
+  if (atual && !lista.some((x) => x.id === atual.id)) lista.push(atual)
+  return lista.sort((a, b) => compararNomes(a.nome, b.nome))
+})
+async function lerEmpresas() {
+  empresasErro.value = null
+  try {
+    const r = await api<{ id: string; apelido?: string | null }[]>(ROTA_EMPRESAS)
+    empresas.value = (Array.isArray(r) ? r : []).map((c) => ({ id: String(c.id), nome: String(c.apelido ?? '') }))
+  } catch (e: any) {
+    empresasErro.value = `Não foi possível ler as empresas: ${erroLote(e)}`
+  }
+}
+
 // "0,4", "0.40" ou "7": de 0 a 100, até 2 casas (a mesma leitura do Imposto de Contas › Consórcio).
 // Vazio = null (sem comissão); o resto (texto, negativo, 3 casas) = undefined.
 function lerPercentual(texto: string): number | null | undefined {
@@ -260,9 +291,11 @@ function abrirCadastro(e: Linha | null = null) {
   cadEditando.value = e
   cadNome.value = e?.nome ?? ''
   cadFornecedor.value = e?.fornecedor?.id ?? ''
+  cadEmpresa.value = e?.empresa?.id ?? ''
   cadComissao.value = comissaoNaTela(e?.comissao)
   cadErro.value = null
   void lerFornecedores()
+  void lerEmpresas()
 }
 function fecharCadastro() {
   if (cadSalvando.value) return
@@ -289,6 +322,8 @@ async function salvarCadastro() {
   const body: Record<string, unknown> = {}
   if (!antes || nome !== antes.nome) body.nome = nome
   if (fornecedor !== (antes?.fornecedor?.id ?? null)) body.fornecedor_id = fornecedor
+  const empresa = cadEmpresa.value || null
+  if (empresa !== (antes?.empresa?.id ?? null)) body.company_id = empresa
   if (comissao !== (antes?.comissao == null ? null : Number(antes.comissao))) body.comissao = comissao
   cadSalvando.value = true
   cadErro.value = null
@@ -418,6 +453,7 @@ await carregar()
             <th class="h-6 w-8 px-2 py-0 align-middle" aria-label="Seleção" data-coluna="selecao"></th>
             <th class="h-6 px-2 py-0 align-middle whitespace-nowrap text-left" data-coluna="nome">Nome</th>
             <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="fornecedor">Parceiro</th>
+            <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="empresa">Empresa pagadora</th>
             <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="comissao">Comissão</th>
             <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="contas">Contas</th>
             <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="usuarios">Usuários</th>
@@ -425,7 +461,7 @@ await carregar()
         </thead>
         <tbody>
           <tr v-if="!visiveis.length">
-            <td colspan="6" class="py-6 text-center text-xs text-muted-foreground" data-vazio>
+            <td colspan="7" class="py-6 text-center text-xs text-muted-foreground" data-vazio>
               <Loader2 v-if="carregando" class="inline h-4 w-4 animate-spin" />
               {{ carregando ? 'Carregando…' : lido && !equipes.length ? 'Nenhuma equipe.' : lido ? 'Nenhuma equipe com esses filtros.' : 'Nenhuma linha.' }}
             </td>
@@ -445,6 +481,7 @@ await carregar()
             </td>
             <td class="px-2 py-1 text-left" data-celula="nome">{{ e.nome }}</td>
             <td class="px-2 py-1" data-celula="fornecedor">{{ celula(e, 'fornecedor') }}</td>
+            <td class="px-2 py-1" data-celula="empresa">{{ celula(e, 'empresa') }}</td>
             <td class="px-2 py-1 whitespace-nowrap" data-celula="comissao">{{ celula(e, 'comissao') }}</td>
             <td class="px-2 py-1 whitespace-nowrap" data-celula="contas">
               <span v-if="e.contas?.length" class="underline decoration-dotted underline-offset-2" :title="nomesDasContas(e)">{{ celula(e, 'contas') }}</span>
@@ -456,7 +493,7 @@ await carregar()
       </table>
     </div>
 
-    <!-- + Incluir e editar: Nome, Parceiro e Comissão; no editar, as Contas e os Usuários só aparecem. -->
+    <!-- + Incluir e editar: Nome, Parceiro, Empresa pagadora e Comissão; no editar, as Contas e os Usuários só aparecem. -->
     <div
       v-if="cadAberto"
       class="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-black/40 p-4"
@@ -497,6 +534,21 @@ await carregar()
           </label>
           <p v-if="fornecedoresErro" class="text-[11px] text-destructive" role="alert" data-aviso="fornecedores-erro">{{ fornecedoresErro }}</p>
           <p class="text-[11px] text-muted-foreground">Da lista de Cadastros › Financeiro › Parceiro. Opcional.</p>
+        </div>
+        <div class="space-y-1">
+          <label class="block text-xs text-muted-foreground">
+            Empresa pagadora
+            <select
+              v-model="cadEmpresa"
+              class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground"
+              data-campo="cadastro-empresa"
+            >
+              <option value="">—</option>
+              <option v-for="c in empresasDoCampo" :key="c.id" :value="c.id">{{ c.nome }}</option>
+            </select>
+          </label>
+          <p v-if="empresasErro" class="text-[11px] text-destructive" role="alert" data-aviso="empresas-erro">{{ empresasErro }}</p>
+          <p class="text-[11px] text-muted-foreground">A empresa que paga a comissão da equipe. Opcional.</p>
         </div>
         <div class="space-y-1">
           <label class="block text-xs text-muted-foreground">

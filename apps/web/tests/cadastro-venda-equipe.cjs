@@ -8,6 +8,8 @@
 //  - Incluir e Editar: o que vai no POST e no PATCH (só o que mudou), a Comissão inválida e a recusa do
 //    servidor na janela;
 //  - a lixeira: sem uso; em uso só com o destino ("Passar para"); todas marcadas não sai.
+// M-1106 (18/12/2026): a "Empresa pagadora" depois do Parceiro (tabela, Layout, Excel, ajuda) e, na janela,
+// embaixo do Parceiro (GET /api/companies, A–Z pelo apelido, com o "—"); o PATCH só a leva se mudar.
 // Só dados inventados; nenhuma rede.
 const assert = require('node:assert/strict')
 const { JSDOM, VirtualConsole } = require('jsdom')
@@ -58,12 +60,14 @@ function componente(arq) {
 // ═══════════════════════════════════════════════ o servidor falso (routers/equipes.py)
 const recusa = (status, code, mensagem) => Object.assign(new Error(`[API] ${status}`), { data: { detail: { code, mensagem } } })
 const FORNECEDORES = [{ id: 'f-z', nome: 'Zeta Inventada', papel: 'fornecedor' }, { id: 'f-a', nome: 'Alfa Inventada', papel: 'fornecedor' }]
+// M-1106: as empresas (Cadastros › Empresas), fora de ordem; a tela mostra o apelido.
+const EMPRESAS = [{ id: 'c-z', apelido: 'zinco-inventada', razao_social: 'EMPRESA INVENTADA Z' }, { id: 'c-a', apelido: 'alfa-inventada', razao_social: 'EMPRESA INVENTADA A' }]
 const EQUIPES = () => [
-  { id: 110, numero: 10, nome: 'Equipe 10', fornecedor: null, comissao: null, contas: [], usuarios: [] },
-  { id: 102, numero: 2, nome: 'Equipe 2', fornecedor: { id: 'f-a', nome: 'Alfa Inventada' }, comissao: 0.4, contas: [{ conta: 'loja-b', plataforma: 'Shopee' }], usuarios: ['bia'] },
-  { id: 101, numero: 1, nome: 'Equipe 1', fornecedor: null, comissao: 12.5, usuarios: ['zeca', 'Ana'],
+  { id: 110, numero: 10, nome: 'Equipe 10', fornecedor: null, empresa: null, comissao: null, contas: [], usuarios: [] },
+  { id: 102, numero: 2, nome: 'Equipe 2', fornecedor: { id: 'f-a', nome: 'Alfa Inventada' }, empresa: { id: 'c-a', nome: 'alfa-inventada' }, comissao: 0.4, contas: [{ conta: 'loja-b', plataforma: 'Shopee' }], usuarios: ['bia'] },
+  { id: 101, numero: 1, nome: 'Equipe 1', fornecedor: null, empresa: null, comissao: 12.5, usuarios: ['zeca', 'Ana'],
     contas: [{ conta: 'loja 10', plataforma: 'ML' }, { conta: 'loja 2', plataforma: 'ML' }, { conta: 'Amora', plataforma: 'Amazon' }] },
-  { id: 104, numero: 4, nome: 'Vendas Norte', fornecedor: { id: 'f-x', nome: 'Fora da Lista' }, comissao: 0, contas: [], usuarios: [] },
+  { id: 104, numero: 4, nome: 'Vendas Norte', fornecedor: { id: 'f-x', nome: 'Fora da Lista' }, empresa: { id: 'c-x', nome: 'outra-inventada' }, comissao: 0, contas: [], usuarios: [] },
 ]
 const usoDe = (e) => {
   const partes = [[e.contas.length, 'conta', 'contas'], [e.usuarios.length, 'usuário', 'usuários']].filter(([n]) => n).map(([n, um, varios]) => `${n} ${n === 1 ? um : varios}`)
@@ -74,10 +78,12 @@ function servidorDe(dados) {
     if (dados.erro?.[`${method} ${url}`]) throw dados.erro[`${method} ${url}`]
     if (url === '/api/equipes/cadastro') return dados.equipes
     if (url === '/api/financeiro/parceiros?ativos=1') return FORNECEDORES
+    if (url === '/api/companies') return EMPRESAS
     const fornecedor = () => FORNECEDORES.find((f) => f.id === body.fornecedor_id) ?? null
+    const empresa = () => EMPRESAS.filter((c) => c.id === body.company_id).map((c) => ({ id: c.id, nome: c.apelido }))[0] ?? null
     if (method === 'POST' && url === '/api/equipes') {
       if (dados.equipes.some((e) => e.nome.toLowerCase() === body.nome.toLowerCase())) throw recusa(409, 'equipe_repetida', `Já existe a equipe ${body.nome}.`)
-      dados.equipes.push({ id: 111, numero: 11, nome: body.nome, fornecedor: fornecedor(), comissao: body.comissao ?? null, contas: [], usuarios: [] })
+      dados.equipes.push({ id: 111, numero: 11, nome: body.nome, fornecedor: fornecedor(), empresa: empresa(), comissao: body.comissao ?? null, contas: [], usuarios: [] })
       return { id: 111, numero: 11, nome: body.nome }
     }
     const m = /^\/api\/equipes\/(\d+)$/.exec(url)
@@ -85,6 +91,7 @@ function servidorDe(dados) {
       const e = dados.equipes.find((x) => x.id === Number(m[1]))
       if ('nome' in body) e.nome = body.nome
       if ('fornecedor_id' in body) e.fornecedor = fornecedor()
+      if ('company_id' in body) e.empresa = empresa()
       if ('comissao' in body) e.comissao = body.comissao
       return { id: e.id, numero: e.numero, nome: e.nome }
     }
@@ -141,6 +148,7 @@ const ROTA = '/api/equipes'
 const LOTE = `${ROTA}/excluir-varios`
 const CADASTRO = ['GET', `${ROTA}/cadastro`]
 const LER_FORNECEDORES = ['GET', '/api/financeiro/parceiros?ativos=1']
+const LER_EMPRESAS = ['GET', '/api/companies']
 const JANELA = '[data-janela="cadastro"]'
 const EXCLUIR = '[data-janela="selecao-lote"]'
 const botaoExcluir = (t) => t.todos(`${EXCLUIR} button`).find((b) => texto(b) === 'Excluir')
@@ -166,12 +174,13 @@ const E = (t) => t.linhas().map((l) => l[0])
     const t = await montar()
     assert.deepEqual(t.chamadas(), [CADASTRO], 'lê só o cadastro (os fornecedores, só ao abrir a janela)')
     // M-1103: a coluna, o campo e o Excel dizem "Parceiro"; a lista, os parceiros ATIVOS (?ativos=1).
-    assert.deepEqual(t.todos('thead th').map(texto), ['', 'Nome', 'Parceiro', 'Comissão', 'Contas', 'Usuários'])
+    // M-1106: "Empresa pagadora" depois do Parceiro.
+    assert.deepEqual(t.todos('thead th').map(texto), ['', 'Nome', 'Parceiro', 'Empresa pagadora', 'Comissão', 'Contas', 'Usuários'])
     assert.deepEqual(t.linhas(), [
-      ['Equipe 1', '—', '12,50%', '3', 'Ana, zeca'],
-      ['Equipe 2', 'Alfa Inventada', '0,40%', '1', 'bia'],
-      ['Equipe 10', '—', '—', '—', '—'],
-      ['Vendas Norte', 'Fora da Lista', '0,00%', '—', '—'],
+      ['Equipe 1', '—', '—', '12,50%', '3', 'Ana, zeca'],
+      ['Equipe 2', 'Alfa Inventada', 'alfa-inventada', '0,40%', '1', 'bia'],
+      ['Equipe 10', '—', '—', '—', '—', '—'],
+      ['Vendas Norte', 'Fora da Lista', 'outra-inventada', '0,00%', '—', '—'],
     ], 'A–Z com o número pelo valor; o 0% não é vazio')
     const contas = t.linha('Equipe 1').querySelector('[data-celula="contas"] span')
     assert.equal(contas.title, 'Amora (Amazon) · loja 2 (ML) · loja 10 (ML)')
@@ -184,13 +193,19 @@ const E = (t) => t.linhas().map((l) => l[0])
     assert.ok(abas[1].includes('*Venda'))
     assert.deepEqual(abas[2], ['Categoria', '*Equipe'])
     assert.equal(mundo.ajuda.titulo, 'Cadastros')
+    // A ajuda: a Empresa pagadora logo depois do Parceiro.
+    const termos = mundo.ajuda.conteudo[0].itens.map((i) => i.termo)
+    assert.deepEqual(termos.slice(0, 3), ['Nome', 'Parceiro', 'Empresa pagadora'])
+    assert.match(mundo.ajuda.conteudo[0].itens[2].texto, /Cadastros › Empresas\)\. Opcional\./)
     assert.deepEqual(t.quebras, [])
   }
 
   // ─────────────── 3) Layout ▾: um filtro por coluna, pelo texto da célula
   {
     const t = await montar()
-    assert.deepEqual(t.todos('[data-filtro]').map((f) => f.dataset.filtro), ['nome', 'fornecedor', 'comissao', 'contas', 'usuarios'])
+    assert.deepEqual(t.todos('[data-filtro]').map((f) => f.dataset.filtro), ['nome', 'fornecedor', 'empresa', 'comissao', 'contas', 'usuarios'])
+    assert.equal(texto(t.um('[data-filtro="empresa"] div')), 'Empresa pagadora')
+    assert.deepEqual(t.valores('empresa'), ['alfa-inventada', 'outra-inventada', '—'])
     assert.deepEqual(t.valores('nome'), ['Equipe 1', 'Equipe 2', 'Equipe 10', 'Vendas Norte'])
     assert.deepEqual(t.valores('fornecedor'), ['Alfa Inventada', 'Fora da Lista', '—'])
     assert.deepEqual(t.valores('comissao'), ['0,00%', '0,40%', '12,50%', '—'], 'na ordem do número, "—" no fim')
@@ -232,11 +247,11 @@ const E = (t) => t.linhas().map((l) => l[0])
     const bytes = Buffer.from(await baixados[0].arrayBuffer())
     assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'o BOM')
     assert.deepEqual(bytes.subarray(3).toString('utf8').split('\n'), [
-      '"Nome","Parceiro","Comissão (%)","Contas","Usuários"',
-      '"Equipe 1","—","12,50","Amora (Amazon) · loja 2 (ML) · loja 10 (ML)","Ana, zeca"',
-      '"Equipe 2","Alfa Inventada","0,40","loja-b (Shopee)","bia"',
-      '"Equipe 10","—","","—","—"',
-      '"Vendas Norte","Fora da Lista","0,00","—","—"',
+      '"Nome","Parceiro","Empresa pagadora","Comissão (%)","Contas","Usuários"',
+      '"Equipe 1","—","—","12,50","Amora (Amazon) · loja 2 (ML) · loja 10 (ML)","Ana, zeca"',
+      '"Equipe 2","Alfa Inventada","alfa-inventada","0,40","loja-b (Shopee)","bia"',
+      '"Equipe 10","—","—","","—","—"',
+      '"Vendas Norte","Fora da Lista","outra-inventada","0,00","—","—"',
     ])
     await t.marcar('Equipe 2')
     t.chamadas()
@@ -252,9 +267,14 @@ const E = (t) => t.linhas().map((l) => l[0])
     const t = await montar()
     t.chamadas()
     await t.clicar('[data-acao="incluir"]')
-    assert.deepEqual(t.chamadas(), [LER_FORNECEDORES], 'a lista dos fornecedores a cada abertura')
-    assert.match(texto(t.um(JANELA)), /^Incluir equipe Nome \* Parceiro — Alfa Inventada Zeta Inventada Da lista de Cadastros › Financeiro › Parceiro\. Opcional\. Comissão % Porcentagem, de 0 a 100, com até 2 casas\. Opcional\. Cancelar Salvar$/)
+    assert.deepEqual(t.chamadas(), [LER_FORNECEDORES, LER_EMPRESAS], 'as listas dos fornecedores e das empresas a cada abertura')
+    assert.match(texto(t.um(JANELA)), /^Incluir equipe Nome \* Parceiro — Alfa Inventada Zeta Inventada Da lista de Cadastros › Financeiro › Parceiro\. Opcional\. Empresa pagadora — alfa-inventada zinco-inventada A empresa que paga a comissão da equipe\. Opcional\. Comissão % Porcentagem, de 0 a 100, com até 2 casas\. Opcional\. Cancelar Salvar$/)
     assert.deepEqual(t.opcoes('[data-campo="cadastro-fornecedor"]'), ['—', 'Alfa Inventada', 'Zeta Inventada'])
+    // M-1106: a Empresa pagadora embaixo do Parceiro, A–Z pelo apelido, com o "—".
+    assert.deepEqual(t.opcoes('[data-campo="cadastro-empresa"]'), ['—', 'alfa-inventada', 'zinco-inventada'])
+    assert.equal(t.um('[data-campo="cadastro-empresa"]').value, '')
+    const campos = t.todos(`${JANELA} [data-campo]`).map((c) => c.dataset.campo)
+    assert.equal(campos.indexOf('cadastro-empresa'), campos.indexOf('cadastro-fornecedor') + 1, 'logo abaixo do Parceiro')
     assert.equal(t.um('[data-campo="cadastro-nome"]').maxLength, 120)
     assert.equal(t.um('[data-campo="cadastro-comissao"]').getAttribute('inputmode'), 'decimal')
     assert.equal(t.um('[data-so-leitura]'), null, 'sem Contas nem Usuários no Incluir')
@@ -280,13 +300,15 @@ const E = (t) => t.linhas().map((l) => l[0])
     assert.equal(t.um('[data-campo="cadastro-nome"]').value, '', 'a janela abre limpa')
     await t.digitar('[data-campo="cadastro-nome"]', 'Sul')
     await t.digitar('[data-campo="cadastro-fornecedor"]', 'f-z')
+    await t.digitar('[data-campo="cadastro-empresa"]', 'c-z')
     await t.digitar('[data-campo="cadastro-comissao"]', '0')
     t.chamadas()
     const campo = t.um('[data-campo="cadastro-comissao"]')
     const enter = () => campo.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     enter(); enter()
     await esperar()
-    assert.deepEqual(t.chamadas(), [['POST', ROTA, { nome: 'Sul', fornecedor_id: 'f-z', comissao: 0 }], CADASTRO], 'Enter duas vezes manda uma')
+    assert.deepEqual(t.chamadas(), [['POST', ROTA, { nome: 'Sul', fornecedor_id: 'f-z', company_id: 'c-z', comissao: 0 }], CADASTRO], 'Enter duas vezes manda uma')
+    assert.deepEqual(t.linhas().find((l) => l[0] === 'Sul').slice(1, 3), ['Zeta Inventada', 'zinco-inventada'])
 
     // A recusa do servidor: na janela, que continua aberta com o que foi digitado.
     await t.clicar('[data-acao="incluir"]')
@@ -324,17 +346,32 @@ const E = (t) => t.linhas().map((l) => l[0])
     assert.deepEqual(t.chamadas(), [['PATCH', `${ROTA}/101`, { fornecedor_id: 'f-z' }], CADASTRO])
     // Tirar os dois: null.
     await abrir('Equipe 2')
+    assert.equal(t.um('[data-campo="cadastro-empresa"]').value, 'c-a', 'a Empresa pagadora da linha')
     await t.digitar('[data-campo="cadastro-fornecedor"]', '')
     await t.digitar('[data-campo="cadastro-comissao"]', '')
     t.chamadas()
     await t.clicar(salvar)
-    assert.deepEqual(t.chamadas(), [['PATCH', `${ROTA}/102`, { fornecedor_id: null, comissao: null }], CADASTRO])
-    assert.deepEqual(t.linhas().find((l) => l[0] === 'Equipe 2').slice(1, 3), ['—', '—'])
+    assert.deepEqual(t.chamadas(), [['PATCH', `${ROTA}/102`, { fornecedor_id: null, comissao: null }], CADASTRO], 'a empresa, sem mudar, não vai')
+    assert.deepEqual(t.linhas().find((l) => l[0] === 'Equipe 2').slice(1, 5), ['—', 'alfa-inventada', '—', '1'])
+    // M-1106: só a Empresa pagadora (trocar e tirar).
+    await abrir('Equipe 2')
+    await t.digitar('[data-campo="cadastro-empresa"]', 'c-z')
+    t.chamadas()
+    await t.clicar(salvar)
+    assert.deepEqual(t.chamadas(), [['PATCH', `${ROTA}/102`, { company_id: 'c-z' }], CADASTRO])
+    await abrir('Equipe 2')
+    await t.digitar('[data-campo="cadastro-empresa"]', '')
+    t.chamadas()
+    await t.clicar(salvar)
+    assert.deepEqual(t.chamadas(), [['PATCH', `${ROTA}/102`, { company_id: null }], CADASTRO])
+    assert.equal(t.linhas().find((l) => l[0] === 'Equipe 2')[2], '—')
     // O 0,00 é um valor: tirar manda null; vazio → 1 manda o número.
     await abrir('Vendas Norte')
     assert.equal(t.um('[data-campo="cadastro-comissao"]').value, '0,00')
     assert.deepEqual(t.opcoes('[data-campo="cadastro-fornecedor"]'), ['—', 'Alfa Inventada', 'Fora da Lista', 'Zeta Inventada'], 'o da linha aparece mesmo fora da lista (M-1103: o inativo)')
     assert.equal(t.um('[data-campo="cadastro-fornecedor"]').value, 'f-x')
+    assert.deepEqual(t.opcoes('[data-campo="cadastro-empresa"]'), ['—', 'alfa-inventada', 'outra-inventada', 'zinco-inventada'], 'a empresa da linha aparece mesmo fora da lista')
+    assert.equal(t.um('[data-campo="cadastro-empresa"]').value, 'c-x')
     await t.digitar('[data-campo="cadastro-comissao"]', '1')
     t.chamadas()
     await t.clicar(salvar)
@@ -358,6 +395,19 @@ const E = (t) => t.linhas().map((l) => l[0])
     f.chamadas()
     await f.clicar(salvar)
     assert.deepEqual(f.chamadas()[0], ['PATCH', `${ROTA}/102`, { nome: 'Dois' }])
+
+    // M-1106: as empresas não vieram: a janela diz, e a da linha continua no campo (nada muda nela).
+    const g = await montar({ erro: { 'GET /api/companies': recusa(500, 'x', 'Fora do ar.') } })
+    await g.clicar(g.linha('Equipe 2'))
+    assert.equal(texto(g.um('[data-aviso="empresas-erro"]')), 'Não foi possível ler as empresas: Fora do ar.')
+    assert.deepEqual(g.opcoes('[data-campo="cadastro-empresa"]'), ['—', 'alfa-inventada'])
+    await g.digitar('[data-campo="cadastro-nome"]', 'Dois')
+    g.chamadas()
+    await g.clicar(salvar)
+    assert.deepEqual(g.chamadas()[0], ['PATCH', `${ROTA}/102`, { nome: 'Dois' }])
+    // O vazio da tabela ocupa as 7 colunas.
+    const v = await montar({ equipes: [] })
+    assert.equal(v.um('[data-vazio]').getAttribute('colspan'), '7')
   }
 
   // ─────────────── 7) a lixeira: sem uso

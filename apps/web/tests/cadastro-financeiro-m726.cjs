@@ -71,6 +71,8 @@ const fonte = ler(ARQUIVO)
     ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined, undefined],
     ['Parceiro', '/cadastros/financeiro-parceiro', true, undefined, true],
     ['Parceiro modelo', '/cadastros/financeiro-parceiro-modelo', true, undefined, undefined],
+    // M-1106: a aba Regra de lançamento.
+    ['Regra de lançamento', '/cadastros/financeiro-regra-lancamento', true, undefined, undefined],
   ])
   assert.equal(g.to, '/cadastros/financeiro-parceiro')
   const labels = nav.TABS_CADASTROS_GRUPO.map((t) => t.label)
@@ -196,7 +198,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[1].includes('*Financeiro'), f[1].join())
-    assert.deepEqual(f[2], ['Categoria', 'Conta financeira', '*Parceiro', 'Parceiro modelo'])
+    assert.deepEqual(f[2], ['Categoria', 'Conta financeira', '*Parceiro', 'Parceiro modelo', 'Regra de lançamento'])
     // M-747 (11/12/2026): as 5 do pagamento depois das de hoje (vazio = "—"). M-972: o modelo logo
     // depois do Nome. M-1103: as 18 para todos, + Empresa do grupo ("Não" sem), A pagar, A receber
     // ("—" sem conta) e Ativo (Sim/Não).
@@ -581,7 +583,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
       assert.equal(ir({ path: fica }), undefined, fica)
     }
     // O acesso dos grupos (Cadastros › Usuários › Grupos) lista as abas de agora.
-    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Categoria, Conta financeira, Parceiro, Parceiro modelo' \}/)
+    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Categoria, Conta financeira, Parceiro, Parceiro modelo, Regra de lançamento' \}/)
   }
   console.log('cadastro-financeiro-m726: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

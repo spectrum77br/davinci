@@ -42,6 +42,9 @@ export type LoteImportacao = {
   // pagamento ao fechar ('frete' | 'contas'; vazio nos lotes de antes).
   fornecedor_id?: string | null
   fornecedor?: string | null
+  // M-1106 (M-1105, migration 0703): a Empresa compradora (id e apelido; null sem empresa).
+  company_id?: string | null
+  empresa?: string | null
   pagamento_destino?: string | null
 }
 

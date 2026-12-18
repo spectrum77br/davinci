@@ -11,6 +11,9 @@
 //     (o primeiro dela), e a Planilha de frete fecha sem ele;
 //  4. o painel DE VERDADE: a linha Fornecedor acima da DUIMP, escolher grava pelo PATCH, a recusa,
 //     quem só vê;
+//  5. M-1106 (18/12/2026): a linha "Empresa compradora" logo acima do Parceiro — a mesma peça da lista
+//     (`empresa`: GET /api/importacao/empresas, id e apelido), grava company_id pelo PATCH do lote, a
+//     recusa como a do Parceiro, quem só vê e o lote com as contas lançadas (travada);
 //  e as fontes: sem "Bling" em texto de tela.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -173,7 +176,9 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
   const FORN = componenteDe('../components/ImportacaoFornecedor.vue')
   const JANELA = componenteDe('../components/ImportacaoFecharLote.vue')
   const PAINEL = componenteDe('../components/ImportacaoLotePainel.vue')
-  const servidor = { fornecedores: FORNECEDORES, erroLista: null, previa: {}, lotes: {}, recusa: null, recusaPatch: null, contasRecusa: null }
+  // M-1106: as empresas do lote (Cadastros › Empresas), só id e apelido, A–Z (como a rota manda).
+  const EMPRESAS = [{ id: 'c-alfa', apelido: 'alfa-inventada' }, { id: 'c-beta', apelido: 'beta-inventada' }]
+  const servidor = { fornecedores: FORNECEDORES, empresas: EMPRESAS, erroLista: null, previa: {}, lotes: {}, recusa: null, recusaPatch: null, contasRecusa: null }
   const chamadas = []
   const parcelasDe = (valor, parcelas, venc) => {
     const total = Math.round(Number(valor) * 100)
@@ -194,6 +199,7 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
       if (servidor.erroLista) throw servidor.erroLista
       return copia(servidor.fornecedores)
     }
+    if (url === '/api/importacao/empresas' && metodo === 'GET') return copia(servidor.empresas)
     const m = /^\/api\/importacao\/lotes\/([^/]+)(?:\/(.+))?$/.exec(url)
     assert.ok(m, `rota inesperada: ${metodo} ${url}`)
     const [, id, resto] = m
@@ -214,6 +220,7 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
       const l = servidor.lotes[id]
       Object.assign(l, corpo)
       if ('fornecedor_id' in corpo) l.fornecedor = servidor.fornecedores.find((f) => f.id === corpo.fornecedor_id)?.nome ?? null
+      if ('company_id' in corpo) l.empresa = servidor.empresas.find((c) => c.id === corpo.company_id)?.apelido ?? null
       return copia(l)
     }
     throw new Error(`rota inesperada: ${metodo} ${url}`)
@@ -734,7 +741,7 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     const sem = { ...AG299, fornecedor_id: null, fornecedor: null }
     const p = await abrirPainel(sem, { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true, edit: true } } } })
     const rotulos = [...p.raiz.querySelectorAll('.painel-linha .painel-rotulo')].map(texto)
-    assert.deepEqual(rotulos.slice(0, 2), ['Parceiro', 'DUIMP'], 'logo acima da DUIMP (M-1103: Parceiro)')
+    assert.deepEqual(rotulos.slice(0, 3), ['Empresa compradora', 'Parceiro', 'DUIMP'], 'logo acima da DUIMP (M-1103: Parceiro; M-1106: a Empresa compradora em cima)')
     const linha = p.raiz.querySelector('[data-linha="fornecedor"]')
     assert.equal(texto(linha.querySelector('[data-fornecedor-nome]')), 'Escolher parceiro')
     assert.ok(acao('abrir-fornecedores', linha).classList.contains('forn-compacto'), 'da altura dos campos do painel')
@@ -779,6 +786,67 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     f.desmontar()
   }
 
+  // ═══════════════════════════════════════════════════════════════ 5. M-1106: a Empresa compradora
+  {
+    const quemEdita = { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true, edit: true } } } }
+    const p = await abrirPainel({ ...AG299, company_id: null, empresa: null }, quemEdita)
+    const linha = () => p.raiz.querySelector('[data-linha="empresa"]')
+    assert.equal(texto(linha().querySelector('.painel-rotulo')), 'Empresa compradora')
+    assert.equal(texto(linha().querySelector('[data-empresa-nome]')), 'Escolher empresa')
+    assert.equal(linha().querySelector('[data-fornecedor-lista], [data-fornecedor-nome]'), null, 'as marcas do Parceiro não se repetem')
+    assert.equal(p.raiz.querySelectorAll('[data-fornecedor-lista]').length, 1, 'a lista do Parceiro, uma só')
+    assert.equal(acao('abrir-empresas', linha()).getAttribute('aria-label'), 'Empresa compradora do lote')
+    assert.ok(acao('abrir-empresas', linha()).classList.contains('forn-compacto'), 'da altura dos campos do painel')
+    assert.deepEqual(chamadas, [], 'a lista só é lida ao abrir')
+    clicar(acao('abrir-empresas', linha()))
+    await tick()
+    assert.deepEqual(chamadas.map((c) => `${c.metodo} ${c.url}`), ['GET /api/importacao/empresas'])
+    assert.equal(linha().querySelector('[data-campo="busca-fornecedor"]').getAttribute('placeholder'), 'Buscar empresa…')
+    assert.deepEqual([...linha().querySelectorAll('[data-fornecedor]')].map(texto), ['alfa-inventada', 'beta-inventada'])
+    clicar(linha().querySelector('[data-fornecedor="c-beta"]'))
+    await tick()
+    assert.deepEqual(chamadas.filter((c) => c.metodo === 'PATCH').map((c) => [c.url, c.corpo]), [['/api/importacao/lotes/ag299', { company_id: 'c-beta' }]])
+    assert.equal(texto(linha().querySelector('[data-empresa-nome]')), 'beta-inventada')
+    assert.equal(p.registro.atualizados.at(-1).empresa, 'beta-inventada')
+    // A recusa do servidor (as contas já lançadas): o aviso, como o do Parceiro, e a de antes volta.
+    servidor.recusaPatch = { status: 400, data: { detail: { code: 'empresa_lancada', message: 'As contas deste lote já foram lançadas na Contas › Pagar: a Empresa compradora não muda mais.' } } }
+    clicar(acao('abrir-empresas', linha()))
+    await tick()
+    clicar(linha().querySelector('[data-fornecedor="c-alfa"]'))
+    await tick()
+    assert.deepEqual(p.registro.erros, ['Empresa compradora: As contas deste lote já foram lançadas na Contas › Pagar: a Empresa compradora não muda mais.'])
+    assert.equal(texto(linha().querySelector('[data-empresa-nome]')), 'beta-inventada')
+    // Sem mensagem: o código.
+    servidor.recusaPatch = { status: 400, data: { detail: { code: 'empresa' } } }
+    clicar(acao('abrir-empresas', linha()))
+    await tick()
+    clicar(linha().querySelector('[data-fornecedor="c-alfa"]'))
+    await tick()
+    assert.equal(p.registro.erros.at(-1), 'Falha ao salvar a empresa compradora: empresa')
+    assert.deepEqual(p.avisos, [])
+    p.desmontar()
+    // Quem só vê: o apelido, sem a lista; vazio "—".
+    const v = await abrirPainel({ ...AG299, company_id: 'c-alfa', empresa: 'alfa-inventada' }, { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true } } } })
+    assert.equal(texto(v.raiz.querySelector('[data-linha="empresa"] [data-empresa-texto]')), 'alfa-inventada')
+    assert.equal(v.raiz.querySelector('[data-empresa-lista]'), null)
+    v.desmontar()
+    const v2 = await abrirPainel({ ...AG299, company_id: null, empresa: null }, { isAdmin: false, user: { role: 'user', permissions: { importacao: { view: true } } } })
+    assert.equal(texto(v2.raiz.querySelector('[data-linha="empresa"] [data-empresa-texto]')), '—')
+    v2.desmontar()
+    // Travada como o Parceiro: as contas já lançadas, quem edita só vê.
+    const t = await abrirPainel({ ...AG299, company_id: 'c-alfa', empresa: 'alfa-inventada', pagamento_destino: 'contas' }, quemEdita)
+    assert.equal(texto(t.raiz.querySelector('[data-linha="empresa"] [data-empresa-texto]')), 'alfa-inventada')
+    assert.equal(t.raiz.querySelector('[data-empresa-lista]'), null)
+    t.desmontar()
+    // O administrador também (mesma trava).
+    const a = await abrirPainel({ ...AG299, company_id: null, empresa: null }, { isAdmin: true, user: { role: 'admin', permissions: {} } })
+    assert.ok(a.raiz.querySelector('[data-linha="empresa"] [data-empresa-lista]'))
+    a.desmontar()
+    // A rota é a da Compras (quem edita o lote não precisa da permissão de Empresas).
+    assert.match(FORN.fonte, /\/api\/importacao\/empresas/)
+    assert.doesNotMatch(FORN.fonte, /\/api\/companies/)
+  }
+
   // ═══════════════════════════════════════════════════════════════ as fontes
   {
     for (const c of [FORN, JANELA, PAINEL]) {
@@ -792,5 +860,5 @@ const ESTADO = (o) => ({ fornecedor: KING, destino: null, modo: 'avista', vencim
     assert.match(PAINEL.fonte, /data-acao="lancar-pagamento"/)
   }
 
-  console.log('importacao-m754: regras (AG299, EL06, o que falta, envio, prévia); a lista do Fornecedor (abrir, buscar, escolher, Esc, Enter, fora, Enter na opção, presa à tela, rolar, para cima, reposiciona, erro, vazia); a janela (Planilha de frete, Contas à vista e 3x, sem fornecedor, sem Frete %, EL06 sem realizado, recusa, prévia recusada segura o botão, já lançadas); o painel (acima da DUIMP, grava, recusa, só ver, travado com as contas lançadas); fontes ok')
+  console.log('importacao-m754: regras (AG299, EL06, o que falta, envio, prévia); a lista do Fornecedor (abrir, buscar, escolher, Esc, Enter, fora, Enter na opção, presa à tela, rolar, para cima, reposiciona, erro, vazia); a janela (Planilha de frete, Contas à vista e 3x, sem fornecedor, sem Frete %, EL06 sem realizado, recusa, prévia recusada segura o botão, já lançadas); o painel (acima da DUIMP, grava, recusa, só ver, travado com as contas lançadas); M-1106 Empresa compradora (acima do Parceiro, lista da Compras, grava, recusa, só ver, travada); fontes ok')
 })().catch((e) => { console.error(e); process.exit(1) })
