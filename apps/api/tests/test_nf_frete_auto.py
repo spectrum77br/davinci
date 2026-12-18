@@ -753,7 +753,7 @@ async def test_m1010_hoje_sem_medida_no_bling_ou_no_cadastro_tambem_registra(
         {"width": "20", "height": "15", "length": "10", "weight": "0.3"},
         CAIXA_SKU1,
     ]
-    assert "Sem dimensões no Bling (caixa padrão): sku-1" in data["avisos"]  # como hoje
+    assert "Sem dimensões no produto (caixa padrão): sku-1" in data["avisos"]  # como hoje (M-1072)
     (divergem,) = [e for e in logs if e["event"] == "nf_frete_medidas_divergem"]
     assert divergem["itens"] == [
         {"codigo": "sku-1", "bling": None, "davinci": "20x10x15 cm 1.2 kg"},
