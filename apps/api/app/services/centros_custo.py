@@ -50,6 +50,7 @@ from app.models import (
     User,
 )
 from app.models.centro_custo import NOME_MAX
+from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.models.pricing_tarefa import AREA_CONTAS
 from app.models.produto_cadastro import CHAVE_COMPOSICAO, CHAVE_MODELO
 from app.schemas.segments import _slugify
@@ -218,6 +219,8 @@ class UsoCentro:
     contas_financeiro: int = 0
     # M-728: tarefas da Contas › Gerente que marcam o centro (`pricing_tarefas.centro_custo_ids`).
     tarefas_contas: int = 0
+    # M-1105: Regras de lançamento (Cadastros › Financeiro) com este centro.
+    juncoes_financeiro: int = 0
 
     @property
     def produtos(self) -> int:
@@ -235,6 +238,7 @@ class UsoCentro:
             + self.produtos
             + self.contas_financeiro
             + self.tarefas_contas
+            + self.juncoes_financeiro
         )
 
     def texto(self) -> str:
@@ -269,6 +273,14 @@ class UsoCentro:
                     self.tarefas_contas,
                     "tarefa da Contas › Gerente",
                     "tarefas da Contas › Gerente",
+                )
+            )
+        if self.juncoes_financeiro:
+            partes.append(
+                _qtd(
+                    self.juncoes_financeiro,
+                    "regra de lançamento do Financeiro",
+                    "regras de lançamento do Financeiro",
                 )
             )
         if self.produtos_tabela:
@@ -310,6 +322,18 @@ async def _arvore(session: AsyncSession, raiz_id: UUID) -> tuple[set[UUID], set[
         todos.add(sid)
         fila.extend(filhos.get(sid, ()))
     return set(filhos.get(raiz_id, ())), todos
+
+
+async def _juncoes_do_centro(session: AsyncSession, centro_id: UUID) -> int:
+    from app.services.financeiro_juncoes import tabela_existe
+
+    if not await tabela_existe(session):
+        return 0
+    q = select(func.count()).select_from(FinanceiroJuncao)
+    return int(
+        (await session.execute(q.where(FinanceiroJuncao.centro_custo_id == centro_id))).scalar_one()
+        or 0
+    )
 
 
 async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) -> UsoCentro:
@@ -365,6 +389,8 @@ async def uso_do_centro(session: AsyncSession, centro: CentroCusto, quem: User) 
                 PricingTarefa.centro_custo_ids.any(centro.id),
             )
         ),
+        # M-1105: as Regras de lançamento com o centro (sem a tabela no banco, nenhuma).
+        "juncoes_financeiro": await _juncoes_do_centro(session, centro.id),
     }
     if centro.segment_id is None:
         return UsoCentro(0, 0, 0, 0, 0, produtos_centro, **cadastros)

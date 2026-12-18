@@ -73,6 +73,7 @@ from app.routers import financeiro_agentes as financeiro_agentes_router
 from app.routers import financeiro_parceiros as financeiro_parceiros_router
 from app.routers import financeiro_contas as financeiro_contas_router
 from app.routers import financeiro_regras as financeiro_regras_router
+from app.routers import financeiro_juncoes as financeiro_juncoes_router
 from app.routers import historico as historico_router
 from app.routers import financeiro as financeiro_router
 from app.routers import flex as flex_router
@@ -469,6 +470,8 @@ app.include_router(financeiro_agente_modelos_router.router_parceiro)
 # M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria.
 app.include_router(financeiro_categorias_router.router)
 app.include_router(financeiro_contas_router.router)
+# M-1105 (18/12/2026): Cadastros › Financeiro › Regra de lançamento (as 7 junções).
+app.include_router(financeiro_juncoes_router.router)
 app.include_router(financeiro_regras_router.router)
 app.include_router(automacoes_router.router)
 app.include_router(logistica_router.router)

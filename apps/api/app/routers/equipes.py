@@ -5,9 +5,10 @@
 - GET: [{id, numero, nome}] em A–Z, para quem está ativo (as opções das outras telas);
 - GET /cadastro: a tabela da aba, com as contas ativas e as pessoas de cada equipe;
 - POST e PATCH /{id}: incluir e editar o nome, o Fornecedor (M-946, de Cadastros › Financeiro ›
-  Fornecedor; opcional) e a Comissão (M-947, em %, de 0 a 100; opcional; só cadastro, nada é
-  calculado com ela aqui). O número vem da sequência (não reaproveita o de uma excluída) e o código
-  é sempre o número + 100: nenhum dos dois muda depois;
+  Fornecedor; opcional), a Comissão (M-947, em %, de 0 a 100; opcional; só cadastro, nada é
+  calculado com ela aqui) e a Empresa pagadora (M-1105, `company_id`, de Cadastros › Empresas;
+  opcional; null tira; a que não existe é recusada). O número vem da sequência (não reaproveita o
+  de uma excluída) e o código é sempre o número + 100: nenhum dos dois muda depois;
 - POST /excluir-varios: a lixeira (a peça da M-550) com UM destino para as em uso: contas (também as
   arquivadas), pessoas, respostas prontas e avisos sem integração passam juntos, no mesmo item. O
   Fornecedor e a Comissão da excluída não passam. Com comissão lançada (M-955), a equipe não sai.
@@ -41,6 +42,7 @@ from app.models import (
     Alert,
     AtendimentoModelo,
     AtendimentoModeloDesativado,
+    Company,
     Equipe,
     User,
     UserRole,
@@ -50,7 +52,7 @@ from app.models.comissao import ComissaoPagamento
 from app.models.equipe import NOME_MAX, numero_seq
 from app.models.financeiro_contas import FinanceiroAgente
 from app.models.pricing import StoreInfo
-from app.services import tag_fornecedor
+from app.services import financeiro_contas, tag_fornecedor
 from app.services.comissao import mes_curto
 from app.services.equipes import chave_da_equipe, equipes_do_cadastro
 from app.services.excluir_varios import LoteIn, id_inteiro, ids_sem_repetir, responder_lote
@@ -111,6 +113,8 @@ class EquipeIn(BaseModel):
     fornecedor_id: UUID | None = None
     # Any: o true/false chega como está e é recusado, em vez de virar 1 (quem confere: _comissao).
     comissao: Any = None
+    # M-1105: a Empresa pagadora (Cadastros › Empresas); null tira.
+    company_id: UUID | None = None
 
 
 class LoteEquipesIn(LoteIn):
@@ -130,13 +134,13 @@ async def listar(_user: Ativo, session: Sessao) -> list[dict[str, Any]]:
 
 @router.get("/cadastro")
 async def cadastro(_admin: Admin, session: Sessao) -> list[dict[str, Any]]:
-    """A tabela da aba: o Fornecedor, a Comissão, as contas ATIVAS e as pessoas, sem suspensos nem
-    administradores, em A–Z."""
+    """A tabela da aba: o Fornecedor, a Comissão, a Empresa pagadora (M-1105), as contas ATIVAS e as
+    pessoas, sem suspensos nem administradores, em A–Z."""
     equipes = (
         await session.execute(
-            select(Equipe, FinanceiroAgente.nome).outerjoin(
-                FinanceiroAgente, FinanceiroAgente.id == Equipe.fornecedor_id
-            )
+            select(Equipe, FinanceiroAgente.nome, Company.apelido)
+            .outerjoin(FinanceiroAgente, FinanceiroAgente.id == Equipe.fornecedor_id)
+            .outerjoin(Company, Company.id == Equipe.company_id)
         )
     ).all()
     plataformas = await plataformas_do_cadastro(session)
@@ -171,13 +175,16 @@ async def cadastro(_admin: Admin, session: Sessao) -> list[dict[str, Any]]:
             if e.fornecedor_id
             else None,
             "comissao": float(e.comissao_pct) if e.comissao_pct is not None else None,
+            "empresa": {"id": str(e.company_id), "nome": empresa} if e.company_id else None,
             "contas": sorted(
                 contas.get(e.id, []),
                 key=lambda c: (chave_da_equipe(c["conta"]), chave_da_equipe(c["plataforma"])),
             ),
             "usuarios": sorted(usuarios.get(e.id, []), key=chave_da_equipe),
         }
-        for e, fornecedor in sorted(equipes, key=lambda x: (chave_da_equipe(x[0].nome), x[0].id))
+        for e, fornecedor, empresa in sorted(
+            equipes, key=lambda x: (chave_da_equipe(x[0].nome), x[0].id)
+        )
     ]
 
 
@@ -201,6 +208,13 @@ async def _conferir_fornecedor(session: AsyncSession, fornecedor_id: UUID | None
     if fornecedor_id is not None and not await tag_fornecedor.existe(session, fornecedor_id):
         raise _recusa("fornecedor_invalido", tag_fornecedor.FORNECEDOR_INVALIDO, 422)
     return fornecedor_id
+
+
+async def _conferir_empresa(session: AsyncSession, company_id: UUID | None) -> UUID | None:
+    """M-1105: a Empresa pagadora existe em Cadastros › Empresas (travada até gravar, como na
+    Contas: a exclusão da empresa ao mesmo tempo espera). Senão, 422 empresa_invalida."""
+    await financeiro_contas.conferir_empresa(session, company_id)
+    return company_id
 
 
 async def _gravar(session: AsyncSession, nome: str) -> None:
@@ -236,6 +250,7 @@ async def incluir(body: EquipeIn, admin: Admin, session: Sessao) -> dict[str, An
     nome = await _conferir_nome(session, body.nome)
     comissao_pct = _comissao(body.comissao)
     fornecedor_id = await _conferir_fornecedor(session, body.fornecedor_id)
+    company_id = await _conferir_empresa(session, body.company_id)
     soltos = await _codigos_soltos(session)
     while (numero := await session.scalar(select(numero_seq.next_value()))) + 100 in soltos:
         pass
@@ -245,6 +260,7 @@ async def incluir(body: EquipeIn, admin: Admin, session: Sessao) -> dict[str, An
         nome=nome,
         fornecedor_id=fornecedor_id,
         comissao_pct=comissao_pct,
+        company_id=company_id,
         criado_por=admin.id,
     )
     saida = _saida(equipe)
@@ -257,9 +273,9 @@ async def incluir(body: EquipeIn, admin: Admin, session: Sessao) -> dict[str, An
 
 @router.patch("/{equipe_id}")
 async def editar(equipe_id: int, body: EquipeIn, _admin: Admin, session: Sessao) -> dict[str, Any]:
-    """Só o que veio no corpo muda: campo ausente fica como está e `null` tira o Fornecedor e
-    a Comissão (o Nome vazio é recusado). Tudo é conferido antes de mudar qualquer um, e o valor
-    igual não grava."""
+    """Só o que veio no corpo muda: campo ausente fica como está e `null` tira o Fornecedor, a
+    Comissão e a Empresa pagadora (o Nome vazio é recusado). Tudo é conferido antes de mudar
+    qualquer um, e o valor igual não grava."""
     equipe = await _travada(session, equipe_id)
     novo: dict[str, Any] = {}
     if "nome" in body.model_fields_set:
@@ -268,6 +284,8 @@ async def editar(equipe_id: int, body: EquipeIn, _admin: Admin, session: Sessao)
         novo["fornecedor_id"] = await _conferir_fornecedor(session, body.fornecedor_id)
     if "comissao" in body.model_fields_set:
         novo["comissao_pct"] = _comissao(body.comissao)
+    if "company_id" in body.model_fields_set and body.company_id != equipe.company_id:
+        novo["company_id"] = await _conferir_empresa(session, body.company_id)
     for campo, valor in novo.items():
         if getattr(equipe, campo) != valor:
             setattr(equipe, campo, valor)

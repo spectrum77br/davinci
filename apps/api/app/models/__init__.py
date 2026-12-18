@@ -137,6 +137,7 @@ from app.models.enums import (
 from app.models.estoque_pedido_video import EstoquePedidoVideo
 from app.models.fatura import Fatura
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_juncoes import FinanceiroJuncao  # M-1105
 from app.models.financeiro import (
     ContaAReceber,
     CertificacoesSyncHistorico,
@@ -780,6 +781,7 @@ __all__ = [
     "Fatura",
     "FinanceiroAgente",
     "FinanceiroConta",
+    "FinanceiroJuncao",
     "Tarefa",
     "GARANTIA_COBERTURAS",
     "GARANTIA_LOG_ACOES",

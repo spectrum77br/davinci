@@ -245,6 +245,14 @@ class ImportLote(Base, TimestampMixin):
         index=True,
     )
     pagamento_destino: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-1105 (18/12/2026, migration 0703): a "Empresa compradora" do lote (a empresa das contas da
+    # Compras e da DUIMP, na Regra de lançamento); opcional. RESTRICT: a empresa usada aqui não sai.
+    company_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
 
 class ImportLoteItem(Base, TimestampMixin):

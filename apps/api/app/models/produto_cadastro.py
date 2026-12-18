@@ -159,6 +159,15 @@ class ProdutoTagFornecedor(TimestampMixin, Base):
         ForeignKey("financeiro_agentes.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # M-1105 (18/12/2026, migration 0703): a "Empresa pagadora" da tag (a empresa da conta da
+    # Conferência, na Regra de lançamento); opcional. RESTRICT: a empresa usada aqui não sai. A
+    # linha só sai com os dois vazios (services/tag_fornecedor.gravar).
+    company_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
 
 class ProdutoComposicaoTexto(TimestampMixin, Base):

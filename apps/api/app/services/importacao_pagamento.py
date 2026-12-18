@@ -26,6 +26,11 @@ tratado; pedir agora lançaria em dobro ou, sem Valor realizado, deixaria o lote
 continua na aba Frete como estava.
 
 `conferir` é PURA: um problema = `RecusaError` 400 e nada é gravado (a rota chama antes de gravar).
+
+M-1105 (Financeiro fase 3, 18/12/2026): o lote ganha a "Empresa compradora" (`company_id`, de
+Cadastros › Empresas; opcional), gravada pelo PATCH do lote e travada como o Fornecedor: com as
+contas do lote lançadas, não muda mais. A lista do campo (`empresas`) vem com a permissão da
+Compras.
 """
 
 from __future__ import annotations
@@ -40,7 +45,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ImportLote, ImportLoteItem
+from app.models import Company, ImportLote, ImportLoteItem
 from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.schemas.financeiro_contas import PARCELAS_MAX, Parcelamento, Repeticao
@@ -214,6 +219,38 @@ async def nomes_dos_fornecedores(session: AsyncSession, ids: set[UUID]) -> dict[
         select(FinanceiroAgente.id, FinanceiroAgente.nome).where(FinanceiroAgente.id.in_(ids))
     )
     return dict(linhas.all())
+
+
+MSG_EMPRESA_LANCADA = (
+    "As contas deste lote já foram lançadas na Contas › Pagar: a Empresa compradora não muda mais."
+)
+
+
+async def conferir_empresa(session: AsyncSession, company_id: UUID) -> None:
+    """M-1105: a Empresa compradora existe em Cadastros › Empresas, travada até gravar (a regra da
+    Contas, conferir_empresa). Senão, a recusa do lote (400, nada gravado)."""
+    try:
+        await contas.conferir_empresa(session, company_id)
+    except HTTPException as exc:
+        detalhe = exc.detail if isinstance(exc.detail, dict) else {}
+        raise RecusaError("empresa", str(detalhe.get("mensagem"))) from None
+
+
+async def nomes_das_empresas(session: AsyncSession, ids: set[UUID]) -> dict[UUID, str]:
+    """M-1105: o apelido de várias empresas de uma vez (nenhuma leitura sem ids)."""
+    if not ids:
+        return {}
+    linhas = await session.execute(select(Company.id, Company.apelido).where(Company.id.in_(ids)))
+    return dict(linhas.all())
+
+
+async def empresas(session: AsyncSession) -> list[dict[str, str]]:
+    """M-1105: Cadastros › Empresas, A–Z pelo apelido: só o id e o apelido (a lista do lote). Os
+    dados da empresa continuam com a permissão `empresa`; quem edita o lote tem importacao."""
+    linhas = await session.execute(
+        select(Company.id, Company.apelido).order_by(func.lower(Company.apelido), Company.id)
+    )
+    return [{"id": str(i), "apelido": a} for i, a in linhas.all()]
 
 
 async def fornecedores(session: AsyncSession) -> list[dict[str, str]]:

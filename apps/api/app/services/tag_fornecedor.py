@@ -9,6 +9,9 @@ escolha traz só os ativos.
 A tabela vem da migration 0646, no molde da Cidade (M-361, services/tag_cidade): as rotas conferem
 `tabela_existe` antes de chamar as outras funções e, sem ela, trabalham como antes, sem fornecedor.
 O fornecedor excluído do cadastro deixa a tag sem fornecedor (FK ON DELETE SET NULL).
+
+M-1105 (Financeiro fase 3, 18/12/2026): a mesma linha guarda a "Empresa pagadora" da tag
+(`company_id`, de Cadastros › Empresas; RESTRICT). A linha só sai com o parceiro E a empresa vazios.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import Company
 from app.models.financeiro_contas import FinanceiroAgente
 from app.models.produto_cadastro import (
     CHAVE_TAG_ENVIO,
@@ -49,10 +53,31 @@ async def fornecedores(session: AsyncSession) -> dict[UUID, tuple[UUID, str]]:
     return {tag: (fid, nome) for tag, fid, nome in (await session.execute(q)).tuples().all()}
 
 
+async def empresas(session: AsyncSession) -> dict[UUID, tuple[UUID, str]]:
+    """M-1105: {id da tag: (id da Empresa pagadora, apelido)}, só das tags com empresa."""
+    q = select(ProdutoTagFornecedor.produto_cadastro_id, Company.id, Company.apelido).join(
+        Company, Company.id == ProdutoTagFornecedor.company_id
+    )
+    return {tag: (cid, nome) for tag, cid, nome in (await session.execute(q)).tuples().all()}
+
+
 async def fornecedor_de(session: AsyncSession, cadastro_id: UUID) -> UUID | None:
     """O fornecedor de uma tag (None sem fornecedor)."""
     linha = await session.get(ProdutoTagFornecedor, cadastro_id)
     return linha.fornecedor_id if linha is not None else None
+
+
+async def empresa_de(session: AsyncSession, cadastro_id: UUID) -> UUID | None:
+    """M-1105: a Empresa pagadora de uma tag (None sem empresa)."""
+    linha = await session.get(ProdutoTagFornecedor, cadastro_id)
+    return linha.company_id if linha is not None else None
+
+
+async def nome_da_empresa(session: AsyncSession, company_id: UUID | None) -> str | None:
+    if company_id is None:
+        return None
+    empresa = await session.get(Company, company_id)
+    return empresa.apelido if empresa is not None else None
 
 
 async def nome_de(session: AsyncSession, fornecedor_id: UUID | None) -> str | None:
@@ -72,9 +97,16 @@ async def existe(session: AsyncSession, fornecedor_id: UUID) -> bool:
     return agente is not None
 
 
-async def gravar(session: AsyncSession, cadastro_id: UUID, fornecedor_id: UUID | None) -> None:
-    """Põe, troca ou (None) tira o fornecedor da tag, na transação de quem chama (sem commit)."""
-    if fornecedor_id is None:
+async def gravar(
+    session: AsyncSession,
+    cadastro_id: UUID,
+    fornecedor_id: UUID | None,
+    company_id: UUID | None = None,
+) -> None:
+    """Põe, troca ou (None) tira o fornecedor e (M-1105) a Empresa pagadora da tag, na transação de
+    quem chama (sem commit). Grava os DOIS como vierem (quem chama manda o que fica); a linha só sai
+    com os dois vazios."""
+    if fornecedor_id is None and company_id is None:
         await session.execute(
             delete(ProdutoTagFornecedor).where(
                 ProdutoTagFornecedor.produto_cadastro_id == cadastro_id
@@ -83,10 +115,14 @@ async def gravar(session: AsyncSession, cadastro_id: UUID, fornecedor_id: UUID |
         return
     await session.execute(
         insert(ProdutoTagFornecedor)
-        .values(produto_cadastro_id=cadastro_id, fornecedor_id=fornecedor_id)
+        .values(produto_cadastro_id=cadastro_id, fornecedor_id=fornecedor_id, company_id=company_id)
         .on_conflict_do_update(
             index_elements=[ProdutoTagFornecedor.produto_cadastro_id],
-            set_={"fornecedor_id": fornecedor_id, "updated_at": func.now()},
+            set_={
+                "fornecedor_id": fornecedor_id,
+                "company_id": company_id,
+                "updated_at": func.now(),
+            },
         )
     )
 

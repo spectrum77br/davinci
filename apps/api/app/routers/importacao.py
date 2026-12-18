@@ -1269,6 +1269,7 @@ async def _enrich_lote(
     *,
     tem_pdfs: tuple[bool, bool] | None = None,
     fornecedor: str | None = None,
+    empresa: str | None = None,
 ) -> ImportLoteOut:
     """Enrichment do lote pra resposta da UI. Convenções por categoria:
 
@@ -1304,7 +1305,8 @@ async def _enrich_lote(
     de um lote só, que gravam) e os PDFs são olhados nele.
 
     M-753 (11/12/2026): `fornecedor` = o nome do Fornecedor do lote, se quem chama já leu (a
-    lista lê todos de uma vez); sem ele, lido aqui (só quando o lote tem Fornecedor).
+    lista lê todos de uma vez); sem ele, lido aqui (só quando o lote tem Fornecedor). M-1105: a
+    `empresa` (o apelido da Empresa compradora), do mesmo jeito.
     """
     itens = (await importacao_lote_contas.ler_itens_dos_lotes(session, [lote.id])).get(
         lote.id, []
@@ -1320,12 +1322,17 @@ async def _enrich_lote(
         tem_pdfs = (lote.simulacao_pdf is not None, lote.di_pdf is not None)
     if fornecedor is None:
         fornecedor = await importacao_pagamento.nome_do_fornecedor(session, lote.fornecedor_id)
+    if empresa is None and lote.company_id is not None:
+        empresa = (
+            await importacao_pagamento.nomes_das_empresas(session, {lote.company_id})
+        ).get(lote.company_id)
     return _lote_out(
         lote,
         contas,
         tem_simulacao_pdf=tem_pdfs[0],
         tem_di_pdf=tem_pdfs[1],
         fornecedor=fornecedor,
+        empresa=empresa,
     )
 
 
@@ -1352,6 +1359,7 @@ def _lote_out(
     tem_simulacao_pdf: bool,
     tem_di_pdf: bool,
     fornecedor: str | None = None,
+    empresa: str | None = None,
 ) -> ImportLoteOut:
     """A resposta do lote (GET /lotes e as outras rotas do lote; M-272: também
     cada item do GET /lotes/resumo, com os mesmos campos e formatos). Os PDFs
@@ -1378,6 +1386,8 @@ def _lote_out(
         fornecedor_id=lote.fornecedor_id,
         fornecedor=fornecedor if lote.fornecedor_id else None,
         pagamento_destino=lote.pagamento_destino,
+        company_id=lote.company_id,
+        empresa=empresa if lote.company_id else None,
     )
 
 
@@ -1435,12 +1445,17 @@ async def list_lotes(
     nomes = await importacao_pagamento.nomes_dos_fornecedores(
         session, {lt.fornecedor_id for lt, _s, _d in lotes if lt.fornecedor_id}
     )
+    # M-1105: os apelidos das Empresas compradoras numa leitura só (nenhuma sem empresa).
+    empresas = await importacao_pagamento.nomes_das_empresas(
+        session, {lt.company_id for lt, _s, _d in lotes if lt.company_id}
+    )
     return [
         await _enrich_lote(
             session,
             lt,
             tem_pdfs=(bool(tem_sim), bool(tem_di)),
             fornecedor=nomes.get(lt.fornecedor_id) if lt.fornecedor_id else None,
+            empresa=empresas.get(lt.company_id) if lt.company_id else None,
         )
         for lt, tem_sim, tem_di in lotes
     ]
@@ -1455,6 +1470,17 @@ async def fornecedores_do_lote(
     Financeiro › Fornecedor, A–Z, só id e nome. O cadastro inteiro (documento, dados de pagamento)
     continua só do administrador (/api/financeiro/agentes); quem fecha o lote tem importacao."""
     return await importacao_pagamento.fornecedores(session)
+
+
+@router.get("/empresas")
+async def empresas_do_lote(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "view"))],
+) -> list[dict[str, str]]:
+    """M-1105: a lista do campo Empresa compradora do lote (o painel) — Cadastros › Empresas, A–Z,
+    só id e apelido. O resto da empresa continua com a permissão `empresa` (/api/companies); quem
+    edita o lote tem importacao."""
+    return await importacao_pagamento.empresas(session)
 
 
 # M-272 (02/12/2026): declarada ANTES de qualquer rota /lotes/{lote_id}, para
@@ -1497,6 +1523,10 @@ async def resumo_dos_lotes(
     fornecedores = await importacao_pagamento.nomes_dos_fornecedores(
         session, {lt.fornecedor_id for lt, _s, _d in lotes if lt.fornecedor_id}
     )
+    # M-1105: as Empresas compradoras, também numa leitura só (nenhuma sem empresa).
+    empresas = await importacao_pagamento.nomes_das_empresas(
+        session, {lt.company_id for lt, _s, _d in lotes if lt.company_id}
+    )
     itens = await importacao_lote_contas.ler_itens_dos_lotes(session)
     partes = await importacao_lote_contas.ler_partes_dos_lotes(session)
     adicional_padrao = await importacao_lote_contas.adicional_padrao_celular(session)
@@ -1531,6 +1561,7 @@ async def resumo_dos_lotes(
             lote, contas,
             tem_simulacao_pdf=bool(tem_simulacao_pdf), tem_di_pdf=bool(tem_di_pdf),
             fornecedor=fornecedores.get(lote.fornecedor_id) if lote.fornecedor_id else None,
+            empresa=empresas.get(lote.company_id) if lote.company_id else None,
         )
         com_qtd = importacao_lote_contas.com_quantidade(do_lote)
         saida.append(ImportLoteResumoItemOut(
@@ -2010,6 +2041,21 @@ async def patch_lote(
             await importacao_pagamento.conferir_fornecedor(session, data["fornecedor_id"])
         except importacao_fechar.RecusaError as exc:
             raise _recusa_do_fechar(exc) from None
+    # M-1105: a Empresa compradora, travada como o Fornecedor (contas lançadas: não muda mais).
+    if "company_id" in data and data["company_id"] != row.company_id:
+        if await importacao_pagamento.conta_lancada(session, row.id):
+            raise HTTPException(
+                400,
+                detail={
+                    "code": "empresa_lancada",
+                    "message": importacao_pagamento.MSG_EMPRESA_LANCADA,
+                },
+            )
+        if data["company_id"] is not None:
+            try:
+                await importacao_pagamento.conferir_empresa(session, data["company_id"])
+            except importacao_fechar.RecusaError as exc:
+                raise _recusa_do_fechar(exc) from None
     for k, v in data.items():
         setattr(row, k, v)
     # M-753: reabrindo um lote fechado antes do pagamento no fechamento, ele fecha de novo sem

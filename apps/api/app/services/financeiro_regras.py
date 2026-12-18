@@ -12,6 +12,11 @@ Guardado em `configuracoes_seguras` (como o % do imposto do Consórcio, M-804): 
 guardar o número exato), nada cifrado. Sem a linha vale o padrão daqui; ler não grava. O Histórico é
 o do gatilho da tabela. A rota (routers/financeiro_regras.py) é só do administrador e faz o
 commit.
+
+M-1105 (Financeiro fase 3, 18/12/2026): a regra mora na Regra de lançamento (`financeiro_juncoes`,
+coluna `regra` da junção com a mesma chave; services/financeiro_juncoes). As rotas de antes
+respondem igual. Sem a tabela no banco (o código sobe antes da migration 0703), lê e grava em
+`configuracoes_seguras`, como antes.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ConfiguracaoSegura, User
+from app.services import financeiro_juncoes as juncoes
 from app.services.financeiro_lancar import recusa
 from app.services.quem_fez import nome_do_usuario
 
@@ -96,6 +102,11 @@ def _para_json(v: Any) -> Any:
     return v
 
 
+def para_guardar(regra: Mapping[str, Any]) -> dict[str, Any]:
+    """M-1105: a regra como fica gravada (o dinheiro em texto, "10.00")."""
+    return _para_json(regra)
+
+
 def para_tela(v: Any) -> Any:
     """A regra como vai no JSON da resposta: o dinheiro como número (10.0)."""
     if isinstance(v, Decimal):
@@ -105,20 +116,28 @@ def para_tela(v: Any) -> Any:
     return v
 
 
-async def ler(session: AsyncSession, tabela: str) -> dict[str, Any]:
-    """A regra que vale agora: a gravada, campo a campo; o que faltar, o padrão."""
-    campos = _campos(tabela)
-    row = await session.get(ConfiguracaoSegura, CHAVE + tabela, populate_existing=True)
-    guardada = (row.detalhe or {}) if row is not None else {}
+def de_guardada(tabela: str, guardada: Mapping[str, Any]) -> dict[str, Any]:
+    """A regra que vale a partir da guardada: campo a campo; o que faltar, o padrão."""
     return {
         k: c.conferir(guardada[k], c.rotulo) if k in guardada else c.padrao
-        for k, c in campos.items()
+        for k, c in _campos(tabela).items()
     }
 
 
-async def gravar(session: AsyncSession, tabela: str, corpo: Any, quem: User) -> dict[str, Any]:
-    """Confere todos os campos e grava a regra inteira. SEM commit (a rota fecha). Duas pessoas ao
-    mesmo tempo, a primeira vez da tabela: uma espera a outra e vale a última (ON CONFLICT)."""
+async def ler(session: AsyncSession, tabela: str) -> dict[str, Any]:
+    """A regra que vale agora: a gravada, campo a campo; o que faltar, o padrão. M-1105: a da
+    Regra de lançamento (sem a tabela no banco, a de `configuracoes_seguras`)."""
+    _campos(tabela)
+    guardada = await juncoes.regra_guardada(session, tabela)
+    if guardada is None:
+        row = await session.get(ConfiguracaoSegura, CHAVE + tabela, populate_existing=True)
+        guardada = (row.detalhe or {}) if row is not None else {}
+    return de_guardada(tabela, guardada)
+
+
+def conferir(tabela: str, corpo: Any) -> dict[str, Any]:
+    """A regra inteira conferida (todos os campos, nenhum a mais). M-1105: também o PATCH da Regra
+    de lançamento."""
     campos = _campos(tabela)
     if not isinstance(corpo, Mapping):
         raise recusa("regra_invalida", "Mande os campos da regra.", 422)
@@ -126,7 +145,17 @@ async def gravar(session: AsyncSession, tabela: str, corpo: Any, quem: User) -> 
         raise recusa("regra_invalida", f"Campo que não é desta regra: {', '.join(sobra)}.", 422)
     if faltam := [c.rotulo for k, c in campos.items() if corpo.get(k) is None]:
         raise recusa("regra_invalida", f"Preencha: {', '.join(faltam)}.", 422)
-    regra = {k: c.conferir(corpo[k], c.rotulo) for k, c in campos.items()}
+    return {k: c.conferir(corpo[k], c.rotulo) for k, c in campos.items()}
+
+
+async def gravar(session: AsyncSession, tabela: str, corpo: Any, quem: User) -> dict[str, Any]:
+    """Confere todos os campos e grava a regra inteira. SEM commit (a rota fecha). Duas pessoas ao
+    mesmo tempo, a primeira vez da tabela: uma espera a outra e vale a última (ON CONFLICT).
+    M-1105: na Regra de lançamento (sem a tabela no banco, em `configuracoes_seguras`)."""
+    regra = conferir(tabela, corpo)
+    if await juncoes.tabela_existe(session):
+        await juncoes.gravar_regra(session, tabela, _para_json(regra), nome_do_usuario(quem))
+        return regra
     novo = {"detalhe": _para_json(regra), "atualizado_por": nome_do_usuario(quem)}
     await session.execute(
         insert(ConfiguracaoSegura)

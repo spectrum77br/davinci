@@ -244,16 +244,31 @@ async def equipes_do_agente(session: AsyncSession, agente_id: UUID) -> int:
     return int((await session.execute(q)).scalar_one() or 0)
 
 
-async def usos_por_tipo(session: AsyncSession, agente_id: UUID) -> tuple[int, int, int]:
-    """(contas, tarefas, equipes): em quantas contas (Financeiro › Contas, M-727) o cadastro é o
-    Fornecedor ou o Cliente, em quantas tarefas da Contas › Gerente (M-728) ele está marcado e em
-    quantas equipes de venda (M-946) ele é o Fornecedor."""
+async def juncoes_do_agente(session: AsyncSession, agente_id: UUID) -> int:
+    """M-1105: em quantas Regras de lançamento (só a DUIMP tem parceiro) o cadastro é o Parceiro
+    (FK RESTRICT). Sem a tabela no banco, nenhuma."""
+    from app.models.financeiro_juncoes import FinanceiroJuncao
+    from app.services.financeiro_juncoes import tabela_existe
+
+    if not await tabela_existe(session):
+        return 0
+    q = select(func.count()).select_from(FinanceiroJuncao)
+    q = q.where(FinanceiroJuncao.parceiro_id == agente_id)
+    return int((await session.execute(q)).scalar_one() or 0)
+
+
+async def usos_por_tipo(session: AsyncSession, agente_id: UUID) -> tuple[int, int, int, int]:
+    """(contas, tarefas, equipes, junções): em quantas contas (Financeiro › Contas, M-727) o
+    cadastro é o Fornecedor ou o Cliente, em quantas tarefas da Contas › Gerente (M-728) ele está
+    marcado, em quantas equipes de venda (M-946) ele é o Fornecedor e (M-1105) em quantas Regras de
+    lançamento ele é o Parceiro."""
     from app.services.financeiro_contas import contas_do_agente
 
     return (
         await contas_do_agente(session, agente_id),
         await tarefas_do_agente(session, agente_id),
         await equipes_do_agente(session, agente_id),
+        await juncoes_do_agente(session, agente_id),
     )
 
 
@@ -265,10 +280,11 @@ async def usos(session: AsyncSession, agente_id: UUID) -> int:
     return sum(await usos_por_tipo(session, agente_id))
 
 
-def texto_dos_usos(n: int, tarefas: int = 0, equipes: int = 0) -> str:
+def texto_dos_usos(n: int, tarefas: int = 0, equipes: int = 0, juncoes: int = 0) -> str:
     """O texto do uso: "sem uso" ou "em uso em " + o que houver de "N conta(s)", "N tarefa(s) da
-    Contas › Gerente" (`tarefas`, M-728) e "N equipe(s) (Cadastros › Venda › Equipe)" (`equipes`,
-    M-946), juntos como "a, b e c" (`n` = as contas)."""
+    Contas › Gerente" (`tarefas`, M-728), "N equipe(s) (Cadastros › Venda › Equipe)" (`equipes`,
+    M-946) e "N regra(s) de lançamento (Cadastros › Financeiro)" (`juncoes`, M-1105), juntos como
+    "a, b e c" (`n` = as contas)."""
     partes = []
     if n:
         partes.append(f"{n} conta" + ("" if n == 1 else "s"))
@@ -278,14 +294,20 @@ def texto_dos_usos(n: int, tarefas: int = 0, equipes: int = 0) -> str:
         partes.append(
             f"{equipes} equipe" + ("" if equipes == 1 else "s") + " (Cadastros › Venda › Equipe)"
         )
+    if juncoes:
+        partes.append(
+            f"{juncoes} regra"
+            + ("" if juncoes == 1 else "s")
+            + " de lançamento (Cadastros › Financeiro)"
+        )
     if not partes:
         return "sem uso"
     return "em uso em " + " e ".join(x for x in (", ".join(partes[:-1]), partes[-1]) if x)
 
 
-def frase_dos_usos(contas: int, tarefas: int = 0, equipes: int = 0) -> str:
+def frase_dos_usos(contas: int, tarefas: int = 0, equipes: int = 0, juncoes: int = 0) -> str:
     """O motivo do 409 "em uso" (a 1ª letra maiúscula, o resto como está: "Contas › Gerente")."""
-    texto = texto_dos_usos(contas, tarefas, equipes)
+    texto = texto_dos_usos(contas, tarefas, equipes, juncoes)
     return texto[:1].upper() + texto[1:] + "."
 
 

@@ -286,7 +286,14 @@ async def test_0646_igual_ao_modelo_e_desce(db):
             await db.commit()
             novo = await _catalogo(db, rascunho)
             assert novo["colunas"]
-            assert novo == await _catalogo(db, do_modelo)
+            # M-1105 (migration 0703): a Empresa pagadora entrou depois, na mesma tabela.
+            modelo = await _catalogo(db, do_modelo)
+            depois = {
+                "colunas": [c for c in modelo["colunas"] if c[0] != "company_id"],
+                "constraints": [c for c in modelo["constraints"] if "company_id" not in c[0]],
+            }
+            assert len(depois["colunas"]) == len(modelo["colunas"]) - 1
+            assert novo == depois
             await (await db.connection()).run_sync(_rodar, "downgrade")
             await db.commit()
             assert (await _catalogo(db, rascunho))["colunas"] == []

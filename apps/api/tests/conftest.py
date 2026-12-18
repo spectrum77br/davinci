@@ -679,6 +679,9 @@ _CLEANUP_TABLES = (
     "comissao_pagamentos",
     "comissao_pendencias",
     "financeiro_contas",
+    # 0703 (M-1105): a Regra de lançamento aponta (RESTRICT) para empresa, categoria, centro e
+    # parceiro: sai antes deles. Vazia no começo (a carga é da migration): quem grava cria a linha.
+    "financeiro_juncoes",
     # 0614 (M-746): os tipos de reembolso (Cadastros › Pedidos › Reembolso); o teste põe os dele.
     "reembolso_tipos",
     # 0617 (M-756): o cadastro de Plataforma (cada teste põe o dele; vazio = a reserva).
@@ -814,6 +817,8 @@ async def _wipe(db: AsyncSession) -> None:
     await db.execute(
         text("UPDATE financeiro_agentes SET company_id = NULL WHERE company_id IS NOT NULL")
     )
+    # 0703 (M-1105): a Empresa pagadora da equipe (RESTRICT), pelo mesmo motivo.
+    await db.execute(text("UPDATE equipes SET company_id = NULL WHERE company_id IS NOT NULL"))
     for tbl in _CLEANUP_TABLES:
         await db.execute(text(f"DELETE FROM {tbl}"))  # noqa: S608
     # As 3 equipes de hoje, como a 0658 deixa a produção: a próxima é a 104/4.

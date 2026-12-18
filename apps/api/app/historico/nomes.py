@@ -120,6 +120,8 @@ PAGINAS: dict[str, str] = {
     # inteiro: o Parceiro não pega o Parceiro modelo).
     "/cadastros/financeiro-parceiro": "Cadastros › Financeiro › Parceiro",
     "/cadastros/financeiro-parceiro-modelo": "Cadastros › Financeiro › Parceiro modelo",
+    # M-1106 (Financeiro fase 3, 18/12/2026): a aba Regra de lançamento (as 7 junções).
+    "/cadastros/financeiro-regra-lancamento": "Cadastros › Financeiro › Regra de lançamento",
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
     "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
     "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
@@ -329,6 +331,8 @@ API: dict[str, str] = {
     # nomes de antes, para os eventos antigos).
     "/api/financeiro/parceiros": "Cadastros › Financeiro › Parceiro",
     "/api/financeiro/parceiro-modelos": "Cadastros › Financeiro › Parceiro modelo",
+    # M-1105 (18/12/2026): Cadastros › Financeiro › Regra de lançamento.
+    "/api/financeiro/juncoes": "Cadastros › Financeiro › Regra de lançamento",
     "/api/historico": "Cadastros › Usuários › Histórico",
 }
 
@@ -851,6 +855,12 @@ FRASES: dict[tuple[str, str], str] = {
         "POST",
         "/api/financeiro/categorias/excluir-varios",
     ): "excluiu categorias financeiras (várias de uma vez)",
+    # M-1105 (18/12/2026): a Regra de lançamento. Só a frase: o antes e o depois vêm do gatilho
+    # (migration 0703, linhas de `financeiro_juncoes`); o PATCH que não muda nada não fica.
+    (
+        "PATCH",
+        "/api/financeiro/juncoes/{chave}",
+    ): "alterou uma regra de lançamento (Cadastros › Financeiro)",
 }
 
 # Ver uma senha ou baixar um certificado: não muda nada, mas precisa ficar.
@@ -1092,6 +1102,8 @@ TABELAS: dict[str, str] = {
     "financeiro_agente_modelos": "Parceiro modelo (Cadastros › Financeiro)",
     # M-1093 (migration 0699): Cadastros › Financeiro › Categoria.
     "financeiro_categorias": "Categoria financeira (Cadastros › Financeiro)",
+    # M-1105 (migration 0703): Cadastros › Financeiro › Regra de lançamento.
+    "financeiro_juncoes": "Regra de lançamento (Cadastros › Financeiro)",
     # M-746: Cadastros › Pedidos › Reembolso (os tipos de reembolso).
     "reembolso_tipos": "Tipo de reembolso (Cadastros › Pedidos)",
     # M-748: os reembolsos da tabela nova (Pedidos › Reembolsos) e a marca da virada.
@@ -1418,6 +1430,19 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("financeiro_contas", "competencia"): "Mês de referência",
     ("financeiro_contas", "banco_id"): "Conta financeira prevista",
     ("financeiro_contas", "origem_id"): "Id da origem",
+    # M-1105 (18/12/2026, migration 0703): a Regra de lançamento (as FKs mostram o nome da empresa,
+    # da categoria, do centro e do parceiro) e a empresa da Equipe, da Tag de envio e do lote.
+    ("financeiro_juncoes", "nome"): "Junção",
+    ("financeiro_juncoes", "regra"): "Regra do valor",
+    ("financeiro_juncoes", "empresa_origem"): "De onde vem a empresa",
+    ("financeiro_juncoes", "empresa_padrao_id"): "Empresa",
+    ("financeiro_juncoes", "categoria_id"): "Categoria",
+    ("financeiro_juncoes", "categoria_receber_id"): "Categoria (receber)",
+    ("financeiro_juncoes", "parceiro_id"): "Parceiro",
+    ("financeiro_juncoes", "atualizado_por"): "Atualizado por",
+    ("equipes", "company_id"): "Empresa pagadora",
+    ("produto_tag_fornecedores", "company_id"): "Empresa pagadora",
+    ("import_lotes", "company_id"): "Empresa compradora",
     # M-832 (13/12/2026): a coluna da tela Cadastros › Pedidos › Serviços.
     ("pedido_servicos", "valor_maximo"): "Valor máximo",
     # M-833 (13/12/2026, migration 0634): a Situação de Pedidos › Reembolsos (no lugar do Tipo).

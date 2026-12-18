@@ -240,6 +240,8 @@ class ImportLotePatch(BaseModel):
     di_numero: str | None = None
     # M-753 (migration 0623): o Fornecedor do lote (Cadastros › Financeiro › Fornecedor). null tira.
     fornecedor_id: UUID | None = None
+    # M-1105 (migration 0703): a Empresa compradora (Cadastros › Empresas). null tira.
+    company_id: UUID | None = None
 
 
 class ImportLoteOut(BaseModel):
@@ -286,6 +288,9 @@ class ImportLoteOut(BaseModel):
     fornecedor_id: UUID | None = None
     fornecedor: str | None = None
     pagamento_destino: str | None = None
+    # M-1105 (migration 0703): a Empresa compradora (id e apelido).
+    company_id: UUID | None = None
+    empresa: str | None = None
 
 
 class ImportLoteFechadoOut(ImportLoteOut):

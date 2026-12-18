@@ -29,6 +29,7 @@ from app.models import (
     UserRole,
 )
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.services import conferencia_financeiro as cfin
 from tests.test_estoque_conferencia_m633 import DIA3, _cena_m633
 from tests.test_estoque_movimentacao import DIA, DIA2, SO_NO_ERP, VER
@@ -110,9 +111,13 @@ async def test_regra_grava_por_cima_tira_e_recusa(client, auth_as, db, pronto, c
     assert await _regra(client, {".cd": 7}) == {".cd": 7.0, ".ci": 3.2, ".pi": 4.5}
     assert await _regra(client, {".ci": None, ".cd": ""}) == {".pi": 4.5}
     assert (await client.get(f"{FIN}/regra")).json() == {"valores_envio": {".pi": 4.5}}
-    row = await db.get(ConfiguracaoSegura, cfin.CHAVE_REGRA)
+    # M-1105: a regra mora na Regra de lançamento (a junção "conferencia"); a linha de antes em
+    # `configuracoes_seguras` não é mais escrita.
+    row = await db.get(FinanceiroJuncao, "conferencia", populate_existing=True)
+    assert (row.regra, row.atualizado_por) == ({".pi": 4.5}, "harry potter")
+    assert (row.nome, row.empresa_origem) == ("Conferência", "tag")
+    assert await db.get(ConfiguracaoSegura, cfin.CHAVE_REGRA) is None
     assert cfin.CHAVE_REGRA == "financeiro_regras:conferencia"
-    assert (row.detalhe, row.valor, row.atualizado_por) == ({".pi": 4.5}, b"", "harry potter")
     for ruim in (0, -1, 1.234, "abc", True, 100000):
         r = await client.put(f"{FIN}/regra", json={"valores_envio": {".pi": ruim}})
         assert r.status_code == 422 and r.json()["detail"]["code"] == "valor_envio", ruim
