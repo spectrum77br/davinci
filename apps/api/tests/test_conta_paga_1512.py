@@ -22,8 +22,9 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.models import Alert, Base, BlingOrder, User, UserRole
+from app.models import Alert, Base, BlingOrder, Company, Store, User, UserRole
 from app.models.centro_custo import CentroCusto
+from app.models.enums import Marketplace
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.reembolso import Reembolso
 from app.services import erp_acesso, insumos_da_pagar
@@ -80,6 +81,13 @@ async def _lista(client, rota=PAGAR):
 
 async def _reembolso_com_conta(client, db, obs="cliente devolveu o frete"):
     """Um reembolso do jeito que a equipe lança: com o motivo e o PIX, gerando a conta junto."""
+    # M-1107: a conta do reembolso leva a empresa da loja do pedido (sem loja, recusa).
+    empresa = Company(razao_social="EMPRESA EXEMPLO M1107 LTDA", apelido="exemplo-m1107")
+    db.add(empresa)
+    await db.flush()
+    loja = Store(company_id=empresa.id, marketplace=Marketplace.SITE)
+    db.add(loja)
+    await db.flush()
     db.add_all(
         [
             CentroCusto(nome="Celular"),
@@ -90,6 +98,7 @@ async def _reembolso_com_conta(client, db, obs="cliente devolveu o frete"):
                 data=datetime(2026, 12, 1, 15, tzinfo=UTC),
                 item_codigo="dg010.pi",
                 item_index=0,
+                store_id=loja.id,
             ),
         ]
     )

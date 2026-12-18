@@ -19,16 +19,18 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 import pytest_asyncio
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     Base,
+    Company,
     ImportLote,
     ImportLoteDivisao,
     ImportLoteItem,
@@ -39,9 +41,10 @@ from app.models import (
     UserRole,
 )
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.models.produto_cadastro import CHAVE_TAG_ENVIO
-from app.services import importacao_estoque, importacao_fechar
+from app.services import financeiro_lancar, importacao_estoque, importacao_fechar
 from app.services import importacao_pagamento as svc
 
 pytestmark = pytest.mark.asyncio
@@ -299,14 +302,16 @@ async def test_ag299_contas_em_3x_sai_da_aba_frete(client, auth_as, cena, db):
         "King Trading",
     )
     contas = await _contas(db)
+    # M-1107: origem 'compras' + o id do lote (antes, 'importacao_lote:<id>').
     assert [
         (c.tipo, c.agente_id, c.valor, c.vencimento, c.parcela_tipo, c.parcela_numero,
-         c.parcela_total, c.centro_custo_id, c.observacao, c.emissao, c.origem, c.created_by)
+         c.parcela_total, c.centro_custo_id, c.observacao, c.emissao, c.origem, str(c.origem_id),
+         c.created_by)
         for c in contas
     ] == [
         ("pagar", cena.king.id, Decimal("19786.64"), date(2027, m, 10), "parcelamento", n, 3,
          cena.centros["Celular"].id, "Lote AG299", date(2026, 12, 11),
-         f"importacao_lote:{lote.id}", cena.compras.id)
+         "compras", str(lote.id), cena.compras.id)
         for n, m in ((1, 1), (2, 2), (3, 3))
     ]
     assert len({c.grupo_id for c in contas}) == 1 and contas[0].grupo_id is not None
@@ -471,7 +476,7 @@ async def test_contas_pagar_continua_pedindo_o_fornecedor(client, auth_as, cena,
         r = await _fechar(client, lote, pagamento)
         assert (r.status_code, r.json()["detail"]) == (
             400,
-            {"code": "fornecedor", "message": "Escolha o fornecedor do lote."},
+            {"code": "fornecedor", "message": "Escolha o parceiro do lote."},
         ), pagamento
     await _nada_gravado(db, ag299)
     await _nada_gravado(db, sem_frete)
@@ -526,8 +531,8 @@ async def test_recusas_do_pagamento_nada_gravado(client, auth_as, cena, db):
     prazo = {"parcelas": 2, "vencimento": "2027-01-10"}
     auth_as(cena.compras)
     casos = (
-        (lote, ..., "fornecedor", "Escolha o fornecedor do lote."),
-        (lote, None, "fornecedor", "Escolha o fornecedor do lote."),
+        (lote, ..., "fornecedor", "Escolha o parceiro do lote."),
+        (lote, None, "fornecedor", "Escolha o parceiro do lote."),
         # M-875: em 'frete' o Fornecedor é opcional; preenchido errado continua recusado. Sem
         # Fornecedor e sem destino, a 1ª pergunta é o destino.
         (lote, {}, "destino",
@@ -535,9 +540,10 @@ async def test_recusas_do_pagamento_nada_gravado(client, auth_as, cena, db):
         (sem_frete, {"destino": "frete"}, "destino",
          "O lote não tem Frete %: o pagamento vai para Contas › Pagar."),
         (lote, {"fornecedor_id": "x", "destino": "frete"}, "fornecedor",
-         "Escolha o fornecedor do lote."),
-        (lote, {"fornecedor_id": str(cena.cliente.id), "destino": "frete"}, "fornecedor",
-         "Escolha um fornecedor de Cadastros › Financeiro › Fornecedor."),
+         "Escolha o parceiro do lote."),
+        # M-1099 (18/12/2026): o Cliente virou Parceiro e é aceito; o que não existe, não.
+        (lote, {"fornecedor_id": "00000000-0000-4000-8000-000000000999", "destino": "frete"},
+         "fornecedor", "Escolha um parceiro de Cadastros › Financeiro › Parceiro."),
         (lote, {"fornecedor_id": king}, "destino",
          "O lote tem Frete %: escolha Planilha de frete ou Contas › Pagar."),
         (lote, {"fornecedor_id": king, "destino": "outro"}, "destino",
@@ -595,14 +601,17 @@ async def test_recusas_do_pagamento_nada_gravado(client, auth_as, cena, db):
 async def test_fornecedor_no_painel_patch_lista_e_permissoes(client, auth_as, cena, db):
     lote = await cena.ag299()
     url = f"{API}/lotes/{lote.id}"
-    # A lista do campo: os Fornecedores (não os Clientes), A–Z, só id e nome — também para quem
-    # não é administrador (a rota do cadastro Financeiro é só do administrador).
+    # A lista do campo: os Parceiros ATIVOS (M-1099, 18/12/2026: o Cliente também; o inativo
+    # não), A–Z, só id e nome — também para quem não é administrador (a rota do cadastro
+    # Financeiro é só do administrador).
+    cena.alfa.ativo = False
+    await db.commit()
     auth_as(cena.so_ve)
     r = await client.get(f"{API}/fornecedores")
     assert r.status_code == 200
     assert r.json() == [
-        {"id": str(cena.alfa.id), "nome": "Alfa Malas"},
         {"id": str(cena.king.id), "nome": "King Trading"},
+        {"id": str(cena.cliente.id), "nome": "Shopee"},
         {"id": str(cena.zeta.id), "nome": "zeta importados"},
     ]
     assert (await client.get("/api/financeiro/agentes/fornecedor")).status_code == 403
@@ -621,10 +630,16 @@ async def test_fornecedor_no_painel_patch_lista_e_permissoes(client, auth_as, ce
     )
     # A transportadora é outro campo e não muda.
     assert r.json()["transportadora"] == "king"
-    # Cliente não é fornecedor: recusa e nada muda.
-    r = await client.patch(url, json={"fornecedor_id": str(cena.cliente.id)})
+    # M-1099: o que não existe é recusado e nada muda; o Cliente virou Parceiro e o inativo
+    # escolhido antes continua valendo (basta existir).
+    r = await client.patch(url, json={"fornecedor_id": "00000000-0000-4000-8000-000000000999"})
     assert (r.status_code, r.json()["detail"]["code"]) == (400, "fornecedor")
     assert (await _lote(db, lote)).fornecedor_id == cena.king.id
+    for outro in (cena.cliente, cena.alfa):
+        r = await client.patch(url, json={"fornecedor_id": str(outro.id)})
+        assert (r.status_code, r.json()["fornecedor"]) == (200, outro.nome), r.text
+    r = await client.patch(url, json={"fornecedor_id": str(cena.king.id)})
+    assert r.status_code == 200
     # Outros campos não mexem no Fornecedor.
     r = await client.patch(url, json={"obs": "x"})
     assert r.json()["fornecedor"] == "King Trading"
@@ -682,7 +697,7 @@ async def test_fornecedor_nao_muda_depois_das_contas_lancadas(client, auth_as, c
             {
                 "code": "fornecedor_lancado",
                 "message": "As contas deste lote já foram lançadas na Contas › Pagar: o "
-                "Fornecedor não muda mais.",
+                "Parceiro não muda mais.",
             },
         )
     assert (await _lote(db, lote)).fornecedor_id == cena.king.id
@@ -699,6 +714,92 @@ async def test_fornecedor_nao_muda_depois_das_contas_lancadas(client, auth_as, c
     assert r.status_code == 200, r.text
     r = await client.patch(f"{API}/lotes/{frete.id}", json={"fornecedor_id": str(cena.zeta.id)})
     assert (r.status_code, r.json()["fornecedor"]) == (200, "zeta importados")
+
+
+async def test_m1107_pela_porta_e_cada_parcela_sai_sozinha(client, auth_as, cena, db):
+    """M-1107: as contas do Fechar lote saem pela porta única — a Empresa compradora do lote, a
+    categoria da Regra de lançamento, o centro do lote, o Mês de referência = o da emissão
+    (o fechamento) e a origem 'compras' + o id do lote. Excluir em Financeiro › Contas: cada
+    parcela sai sozinha; com uma ainda lá, o lote segue lançado (o Fornecedor não muda); sem
+    nenhuma, o Fornecedor volta a mudar. O 2º lançamento do mesmo lote é recusado pela porta."""
+    empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-compras")
+    categoria = FinanceiroCategoria(nome="m1107 compras", tipo="despesa")
+    db.add_all([empresa, categoria])
+    await db.flush()
+    emp, cat = empresa.id, categoria.id
+    db.add(
+        FinanceiroJuncao(
+            chave="compras", nome="Compras", regra={}, empresa_origem="lote", categoria_id=cat
+        )
+    )
+    await db.commit()
+    try:
+        lote = await cena.ag299()
+        lote_id = UUID(lote.id)
+        await db.execute(update(ImportLote).where(ImportLote.id == lote_id).values(company_id=emp))
+        await db.commit()
+        auth_as(cena.compras)
+        r = await _fechar(
+            client,
+            lote,
+            {
+                "fornecedor_id": str(cena.king.id),
+                "destino": "contas",
+                "prazo": {"parcelas": 2, "vencimento": "2027-01-10"},
+            },
+        )
+        assert r.status_code == 200, r.text
+        contas = await _contas(db)
+        assert [
+            (
+                c.company_id,
+                c.categoria_id,
+                c.centro_custo_id,
+                c.emissao,
+                c.competencia,
+                c.origem,
+                c.origem_id,
+                c.parcela_numero,
+            )
+            for c in contas
+        ] == [
+            (
+                emp,
+                cat,
+                cena.centros["Celular"].id,
+                date(2026, 12, 11),
+                date(2026, 12, 1),
+                "compras",
+                lote_id,
+                n,
+            )
+            for n in (1, 2)
+        ]
+        assert await svc.conta_lancada(db, lote_id)
+        ids, zeta = [c.id for c in contas], cena.zeta.id
+        # A porta não lança o mesmo lote de novo (o par origem + id; o teste da porta é o M-1107).
+        assert await financeiro_lancar.ja_lancado(db, "compras", lote_id)
+
+        auth_as(cena.admin)
+        url = f"{API}/lotes/{lote.id}"
+        r = await client.delete(f"/api/financeiro/contas/pagar/{ids[0]}")
+        assert r.status_code == 204, r.text
+        assert [c.parcela_numero for c in await _contas(db)] == [2]
+        r = await client.patch(url, json={"fornecedor_id": str(zeta)})
+        assert (r.status_code, r.json()["detail"]["code"]) == (400, "fornecedor_lancado")
+        r = await client.delete(f"/api/financeiro/contas/pagar/{ids[1]}")
+        assert r.status_code == 204, r.text
+        assert await _contas(db) == []
+        assert not await svc.conta_lancada(db, lote_id)
+        r = await client.patch(url, json={"fornecedor_id": str(zeta)})
+        assert (r.status_code, r.json()["fornecedor"]) == (200, "zeta importados")
+    finally:
+        await db.rollback()
+        await db.execute(text("DELETE FROM financeiro_juncoes"))
+        await db.execute(text("DELETE FROM financeiro_contas"))
+        await db.execute(text("UPDATE import_lotes SET company_id = NULL"))
+        await db.execute(text("DELETE FROM financeiro_categorias WHERE id = :i"), {"i": cat})
+        await db.commit()
 
 
 async def test_lote_fechado_antes_e_reaberto_fecha_como_antes(client, auth_as, cena, db):

@@ -16,9 +16,9 @@ from uuid import uuid4
 
 from sqlalchemy import delete, select
 
-from app.models import Alert, ContaAReceber, Fatura, UserRole, UserStatus
+from app.models import Alert, Company, ContaAReceber, Fatura, UserRole, UserStatus
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.services import contas_acesso
 
 PAGAR = "/api/financeiro/contas/pagar"
@@ -32,18 +32,30 @@ TUDO = {"view": True, "edit": True, "delete": True}
 async def _base(db) -> dict:
     for modelo in (FinanceiroConta, FinanceiroAgente, ContaAReceber, Fatura):
         await db.execute(delete(modelo))
+    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.nome == "Teste M973"))
     forn = FinanceiroAgente(
         papel="fornecedor", nome="Fornecedor M973", forma_pagamento="pix", chave_pix="pix@teste"
     )
     cli = FinanceiroAgente(papel="cliente", nome="Cliente M973")
     centro = CentroCusto(nome=f"Centro M973 {uuid4().hex[:6]}")
-    db.add_all([forn, cli, centro])
+    # M-1102: a conta incluída à mão pede Empresa e Categoria ("fora do resultado": as duas abas).
+    empresa = Company(razao_social="EMPRESA TESTE M973 LTDA", apelido=f"m973-{uuid4().hex[:6]}")
+    categoria = FinanceiroCategoria(nome="Teste M973", tipo="fora_resultado")
+    db.add_all([forn, cli, centro, empresa, categoria])
     await db.commit()
-    return {"forn": str(forn.id), "cli": str(cli.id), "centro": str(centro.id)}
+    return {
+        "forn": str(forn.id),
+        "cli": str(cli.id),
+        "centro": str(centro.id),
+        "empresa": str(empresa.id),
+        "categoria": str(categoria.id),
+    }
 
 
 def _conta(b: dict, papel: str = "forn", **extra) -> dict:
     return {
+        "company_id": b["empresa"],
+        "categoria_id": b["categoria"],
         "agente_id": b[papel],
         "centro_custo_id": b["centro"],
         "vencimento": "2027-01-10",
@@ -165,9 +177,13 @@ async def test_cadastro_e_centros_so_a_lista(client, db, make_user, auth_as):
     await _como(make_user, auth_as, financeiro_pagar=TUDO)
     r = await client.get("/api/financeiro/agentes/fornecedor")
     assert r.status_code == 200, r.text
-    assert [(x["nome"], x["chave_pix"]) for x in r.json()] == [("Fornecedor M973", "pix@teste")]
-    # O Cliente é da Receber.
-    assert (await client.get("/api/financeiro/agentes/cliente")).status_code == 403
+    # M-1099 (18/12/2026): Fornecedor e Cliente viraram o Parceiro: a lista (as rotas antigas e a
+    # nova) traz todos, para quem vê a Pagar OU a Receber; o PIX, só para quem vê a Pagar.
+    todos = [("Cliente M973", None), ("Fornecedor M973", "pix@teste")]
+    assert [(x["nome"], x["chave_pix"]) for x in r.json()] == todos
+    for rota in ("/api/financeiro/agentes/cliente", "/api/financeiro/parceiros"):
+        r = await client.get(rota)
+        assert r.status_code == 200 and [(x["nome"], x["chave_pix"]) for x in r.json()] == todos
     centros = await client.get("/api/centros-custo")
     assert centros.status_code == 200 and any(c["id"] == b["centro"] for c in centros.json())
     # Mexer no cadastro e nos centros continua só do administrador.
@@ -183,12 +199,21 @@ async def test_cadastro_e_centros_so_a_lista(client, db, make_user, auth_as):
         assert r.status_code == 403, (metodo, url, r.status_code)
 
     await _como(make_user, auth_as, financeiro_receber=VER)
-    assert (await client.get("/api/financeiro/agentes/cliente")).status_code == 200
-    assert (await client.get("/api/financeiro/agentes/fornecedor")).status_code == 403
+    for rota in (
+        "/api/financeiro/agentes/cliente",
+        "/api/financeiro/agentes/fornecedor",
+        "/api/financeiro/parceiros",
+    ):
+        r = await client.get(rota)
+        assert r.status_code == 200, rota
+        # Sem a Pagar: o PIX e a conta do banco vêm vazios (a Forma e o "com dados" ficam).
+        forn = next(x for x in r.json() if x["nome"] == "Fornecedor M973")
+        assert (forn["chave_pix"], forn["forma_pagamento"]) == (None, "pix"), rota
     assert (await client.get("/api/centros-custo")).status_code == 200
 
     await _como(make_user, auth_as)
-    assert (await client.get("/api/financeiro/agentes/fornecedor")).status_code == 403
+    for rota in ("/api/financeiro/agentes/fornecedor", "/api/financeiro/parceiros"):
+        assert (await client.get(rota)).status_code == 403
     assert (await client.get("/api/centros-custo")).status_code == 403
 
 

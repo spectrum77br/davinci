@@ -9,6 +9,7 @@ import importlib.util
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from uuid import UUID as UUID_
 
 import pytest
 from alembic.config import Config
@@ -16,13 +17,14 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 
 from app.config import get_settings
 from app.models import BlingOrder, Company, Devolution, Refund, Store, StoreInfo, UserRole
 from app.models.centro_custo import CentroCusto
 from app.models.enums import Marketplace
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.models.reembolso import Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.services import erp_acesso
 from app.services import reembolsos as regras
@@ -78,8 +80,24 @@ async def base(db):
             BlingOrder(bling_id=4, numero="313502", numeroloja="260808RXSGH0JK", item_index=0),
         ]
     )
+    await db.flush()
+    # M-1107: a conta do reembolso leva a empresa da loja do pedido (sem loja, recusa): os pedidos
+    # ficam em lojas da mesma empresa, da plataforma que a conta antiga já dizia (313500 Shopee,
+    # 313501 ML); o 313502 numa loja do Site.
+    empresa = Company(razao_social="EMPRESA EXEMPLO M1107 LTDA", apelido="exemplo-m1107")
+    db.add(empresa)
+    await db.flush()
+    lojas = {
+        "313500": Store(company_id=empresa.id, marketplace=Marketplace.SHOPEE),
+        "313501": Store(company_id=empresa.id, marketplace=Marketplace.ML),
+        "313502": Store(company_id=empresa.id, marketplace=Marketplace.SITE),
+    }
+    db.add_all(lojas.values())
+    await db.flush()
+    for linha in (await db.execute(select(BlingOrder))).scalars():
+        linha.store_id = lojas[linha.numero].id
     await db.commit()
-    return {"tipos": tipos, "centros": centros}
+    return {"tipos": tipos, "centros": centros, "empresa": empresa.id, "lojas": lojas}
 
 
 def _corpo(base, pedido="261024E8WWBNPK", valor="-50,00", situacao=84677, **mais):
@@ -652,7 +670,8 @@ async def test_fornecedor_novo_e_conta_apagada_em_contas(client, db, harry, base
     # M-985: o nome do fornecedor novo é gravado em minúsculas, e o aviso já diz assim.
     assert r.json()["aviso"].startswith("R$ 130,00 em Contas › Pagar para técnico novo, ")
     novo = (await db.execute(select(FinanceiroAgente))).scalar_one()
-    assert (novo.papel, novo.nome, novo.banco) == ("fornecedor", "técnico novo", "Banco X")
+    # M-1099 (18/12/2026): o parceiro novo nasce sem papel (o papel virou só informação).
+    assert (novo.papel, novo.nome, novo.banco) == (None, "técnico novo", "Banco X")
     # O mesmo nome com outro CNPJ não entra; a mesma pessoa, com os mesmos dados, é reaproveitada.
     outro = (await client.post(ROTA, json=_corpo(base))).json()["id"]
     outra_pessoa = {**corpo, "pagamento": {**corpo["pagamento"], "documento": "11444777000161"}}
@@ -667,11 +686,139 @@ async def test_fornecedor_novo_e_conta_apagada_em_contas(client, db, harry, base
     assert itens[id_]["estado"] == "gerar"
 
 
+async def test_m1107_empresa_da_loja_categoria_da_regra_e_origem(client, db, harry, base):
+    """M-1107: a conta do reembolso sai pela porta única — a empresa da loja do pedido (lojas de
+    empresas diferentes no mesmo pedido: vazia), a categoria da Regra de lançamento (pagar: a de
+    pagar; receber: a de receber), o centro do reembolso e a origem = o reembolso. Estornar solta
+    a origem: gera de novo."""
+    pagar = FinanceiroCategoria(nome="m1107 reembolso cliente", tipo="despesa")
+    receber = FinanceiroCategoria(nome="m1107 vendas em marketplace", tipo="receita")
+    outra = Company(razao_social="EMPRESA FALSA DOIS M1107 LTDA", apelido="m1107-dois")
+    db.add_all([pagar, receber, outra])
+    await db.flush()
+    cat_p, cat_r, emp2 = pagar.id, receber.id, outra.id
+    db.add(
+        FinanceiroJuncao(
+            chave="reembolsos",
+            nome="Reembolsos",
+            regra={},
+            empresa_origem="loja_do_pedido",
+            categoria_id=cat_p,
+            categoria_receber_id=cat_r,
+        )
+    )
+    # O 313501: um item numa loja de outra empresa.
+    loja2 = Store(company_id=emp2, marketplace=Marketplace.ML)
+    db.add(loja2)
+    await db.flush()
+    await db.execute(update(BlingOrder).where(BlingOrder.bling_id == 3).values(store_id=loja2.id))
+    db.add(FinanceiroAgente(papel="cliente", nome="Shopee"))
+    await db.commit()
+    hoje = regras.hoje()
+    venc = hoje.isoformat()
+
+    async def conta_de(id_) -> FinanceiroConta:
+        return (
+            await db.execute(
+                select(FinanceiroConta)
+                .where(FinanceiroConta.reembolso_id == UUID_(id_))
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+
+    try:
+        id1 = (await client.post(ROTA, json=_corpo(base, valor="-50,00"))).json()["id"]
+        novo = {
+            "vencimento": venc,
+            "fornecedor_novo": "Oficina M1107",
+            "pagamento": {
+                "tipo_pessoa": "PJ",
+                "documento": CNPJ,
+                "forma_pagamento": "pix",
+                "chave_pix": "oficina@exemplo.com",
+            },
+        }
+        r = await client.post(f"{ROTA}/{id1}/conta", json=novo)
+        assert r.status_code == 201, r.text
+        c1 = await conta_de(id1)
+        assert (c1.company_id, c1.categoria_id, c1.centro_custo_id) == (
+            base["empresa"],
+            cat_p,
+            base["centros"]["Celular"].id,
+        )
+        assert (c1.emissao, c1.competencia, c1.origem, str(c1.origem_id)) == (
+            hoje,
+            hoje.replace(day=1),
+            "reembolso",
+            id1,
+        )
+        oficina = await db.scalar(
+            select(FinanceiroAgente.id).where(FinanceiroAgente.nome == "oficina m1107")
+        )
+        # Estornar solta a origem: gera de novo (outra conta, o mesmo reembolso).
+        assert (await client.delete(f"{ROTA}/{id1}/conta")).status_code == 200
+        r = await client.post(
+            f"{ROTA}/{id1}/conta", json={"vencimento": venc, "agente_id": str(oficina)}
+        )
+        assert r.status_code == 201, r.text
+        assert (await conta_de(id1)).id != c1.id
+
+        # Duas empresas no mesmo pedido: a empresa fica vazia (sem recusa).
+        mala = str(base["centros"]["Mala"].id)
+        corpo = _corpo(base, pedido="2000019926924118", valor="-20,00", centro_custo_id=mala)
+        r = await client.post(ROTA, json=corpo)
+        assert r.status_code == 201, r.text
+        id2 = r.json()["id"]
+        r = await client.post(
+            f"{ROTA}/{id2}/conta", json={"vencimento": venc, "agente_id": str(oficina)}
+        )
+        assert r.status_code == 201, r.text
+        c2 = await conta_de(id2)
+        assert (c2.company_id, c2.categoria_id) == (None, cat_p)
+
+        # A receber: a categoria de receber da regra.
+        positivo = Reembolso(
+            valor=Decimal("30.00"),
+            plataforma="Shopee",
+            origem="tela",
+            pedido="261024E8WWBNPK",
+            pedido_interno="313500",
+        )
+        db.add(positivo)
+        await db.commit()
+        id3 = str(positivo.id)
+        r = await client.post(f"{ROTA}/{id3}/conta", json={"vencimento": venc})
+        assert r.status_code == 201, r.text
+        c3 = await conta_de(id3)
+        assert (c3.tipo, c3.company_id, c3.categoria_id, str(c3.origem_id)) == (
+            "receber",
+            base["empresa"],
+            cat_r,
+            id3,
+        )
+    finally:
+        await db.rollback()
+        await db.execute(text("DELETE FROM financeiro_juncoes"))
+        await db.execute(text("UPDATE reembolsos SET conta_id = NULL"))
+        await db.execute(text("DELETE FROM financeiro_contas"))
+        await db.execute(
+            text("DELETE FROM financeiro_categorias WHERE id IN (:a, :b)"), {"a": cat_p, "b": cat_r}
+        )
+        await db.commit()
+
+
 async def test_gerar_conta_a_receber_com_a_plataforma(client, db, harry, base):
     db.add(FinanceiroAgente(papel="cliente", nome="Shopee", origem="carga_m747"))
     db.add_all(
         [
-            Reembolso(valor=Decimal("1281.35"), plataforma="Shopee", origem="tela", pedido="A1"),
+            # M-1107: a conta leva a empresa da loja do pedido do sistema (313500, loja Shopee).
+            Reembolso(
+                valor=Decimal("1281.35"),
+                plataforma="Shopee",
+                origem="tela",
+                pedido="A1",
+                pedido_interno="313500",
+            ),
             Reembolso(valor=Decimal("10.00"), plataforma=None, origem="tela", pedido="A2"),
             Reembolso(valor=Decimal("10.00"), plataforma="Temu", origem="tela", pedido="A3"),
         ]
@@ -685,6 +832,18 @@ async def test_gerar_conta_a_receber_com_a_plataforma(client, db, harry, base):
     assert r.json()["aviso"].startswith("R$ 1.281,35 em Contas › Receber para Shopee, vencimento")
     conta = (await db.execute(select(FinanceiroConta))).scalar_one()
     assert (conta.tipo, conta.valor) == ("receber", Decimal("1281.35"))
+    assert (conta.company_id, conta.origem, conta.origem_id) == (
+        base["empresa"],
+        "reembolso",
+        conta.reembolso_id,
+    )
+    # Sem pedido do sistema: não dá para saber a empresa.
+    sem_pedido = Reembolso(valor=Decimal("5.00"), plataforma="Shopee", origem="tela", pedido="A4")
+    db.add(sem_pedido)
+    await db.commit()
+    r = await client.post(f"{ROTA}/{sem_pedido.id}/conta", json={"vencimento": venc})
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "sem_loja")
+    assert r.json()["detail"]["message"] == regras.MSG_SEM_LOJA
     for sem in ("A2", "A3"):
         r = await client.post(f"{ROTA}/{ids[sem]}/conta", json={"vencimento": venc})
         assert (r.status_code, r.json()["detail"]["code"]) == (422, "sem_plataforma")
@@ -1054,9 +1213,9 @@ async def test_m838_o_lancamento_da_manutencao_nao_cria_mais_linha(client, db, h
 
 
 async def _contagens(db) -> tuple[int, int, int]:
-    """(reembolsos, contas, fornecedores) GRAVADOS: o `db` do teste é outra sessão, só vê o que o
-    pedido confirmou (commit)."""
-    fornecedores = select(func.count()).where(FinanceiroAgente.papel == "fornecedor")
+    """(reembolsos, contas, parceiros) GRAVADOS: o `db` do teste é outra sessão, só vê o que o
+    pedido confirmou (commit). M-1099 (18/12/2026): o parceiro novo nasce sem papel, conta todos."""
+    fornecedores = select(func.count()).select_from(FinanceiroAgente)
     return (
         await db.scalar(select(func.count()).select_from(Reembolso)),
         await db.scalar(select(func.count()).select_from(FinanceiroConta)),
@@ -1065,14 +1224,14 @@ async def _contagens(db) -> tuple[int, int, int]:
 
 
 async def _cadastro(db) -> tuple:
-    """(nome, documento, forma, chave PIX) do único fornecedor, lidos do banco."""
+    """(nome, documento, forma, chave PIX) do único parceiro, lidos do banco (M-1099: sem papel)."""
     colunas = (
         FinanceiroAgente.nome,
         FinanceiroAgente.documento,
         FinanceiroAgente.forma_pagamento,
         FinanceiroAgente.chave_pix,
     )
-    q = select(*colunas).where(FinanceiroAgente.papel == "fornecedor")
+    q = select(*colunas)
     return tuple((await db.execute(q)).one())
 
 
@@ -1101,7 +1260,7 @@ async def test_a_equipe_inclui_o_reembolso_ja_com_a_conta_a_pagar(
     assert (str(conta.reembolso_id), conta.created_by) == (j["id"], pessoa.id)
     agente = await db.get(FinanceiroAgente, conta.agente_id)
     assert (agente.papel, agente.nome, agente.tipo_pessoa) == (
-        "fornecedor",
+        None,  # M-1099: o parceiro novo nasce sem papel
         "cliente exemplo",
         "PF",
     )

@@ -311,15 +311,22 @@ async def test_fornecedor_com_pix_e_com_transferencia(client, make_user, auth_as
 
 
 @pytest.mark.asyncio
-async def test_cliente_nao_tem_dados_de_pagamento(client, make_user, auth_as):
+async def test_cliente_tambem_tem_dados_de_pagamento(client, make_user, auth_as):
+    """M-1099 (18/12/2026): Fornecedor e Cliente viraram o Parceiro: todos aceitam os dados de
+    pagamento (até 18/12 o Cliente recusava com `pagamento_so_fornecedor`)."""
     auth_as(await make_user(role=UserRole.ADMIN))
     r = await client.post(
-        CLI, json={"nome": "Shopee", "forma_pagamento": "pix", "chave_pix": "x@y.com"}
+        CLI,
+        json={
+            "nome": "Shopee",
+            "tipo_pessoa": "PJ",
+            "documento": "11222333000181",
+            "forma_pagamento": "pix",
+            "chave_pix": "x@y.com",
+        },
     )
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "pagamento_so_fornecedor"
-    r = await client.post(CLI, json={"nome": "Shopee"})
     assert r.status_code == 201, r.text
     cli = r.json()
-    assert cli["forma_pagamento"] is None and cli["com_dados_de_pagamento"] is False
-    r = await client.patch(f"{CLI}/{cli['id']}", json={"banco": "Itaú"})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "pagamento_so_fornecedor"
+    assert (cli["forma_pagamento"], cli["com_dados_de_pagamento"]) == ("pix", True)
+    r = await client.patch(f"{CLI}/{cli['id']}", json={"chave_pix": "z@y.com"})
+    assert r.status_code == 200 and r.json()["chave_pix"] == "z@y.com", r.text

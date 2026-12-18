@@ -18,11 +18,18 @@
   virar "Todos", então o marcado não sai (409 "em uso").
 - M-971 (Prévia 171, 16/12/2026): o cliente/fornecedor tem um modelo (Cliente modelo / Fornecedor
   modelo, opcional) do MESMO papel. O modelo usado por alguém não sai ("em uso em 3 clientes").
+- M-1099 (Financeiro passo 3, 18/12/2026): Fornecedor e Cliente viraram um cadastro só, o PARCEIRO.
+  O papel não separa mais nada: nome e CPF/CNPJ não se repetem na tabela inteira, todos aceitam os
+  dados de pagamento e as recusas dizem "parceiro". O parceiro tem `ativo` (as listas de escolha
+  trazem só os ativos) e a Empresa do grupo (`company_id`). A lista traz A pagar e A receber.
+- M-1100 (18/12/2026): o Parceiro modelo também sem papel (qualquer parceiro usa qualquer modelo),
+  com a Categoria sugerida; o uso conta todos os parceiros ("em uso em 3 parceiros").
 """
 
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -30,12 +37,22 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.company import Company
 from app.models.equipe import Equipe
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroAgenteModelo
+from app.models.financeiro_contas import (
+    FinanceiroAgente,
+    FinanceiroAgenteModelo,
+    FinanceiroCategoria,
+    FinanceiroConta,
+)
 from app.models.pricing_tarefa import AREA_CONTAS, PricingTarefa
 from app.services.nfse.texto import cnpj_valido, documento_valido, normalizar_documento
 
 NOME_DO_PAPEL = {"fornecedor": "fornecedor", "cliente": "cliente"}
+# M-1099: a palavra das recusas e das listas (Fornecedor e Cliente viraram o Parceiro).
+PARCEIRO = "parceiro"
+PARCEIROS = "parceiros"
+MSG_NAO_ENCONTRADO = "Parceiro não encontrado."
 ISENTO = "isento"
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _IE = re.compile(r"^\d{2,14}$")
@@ -143,26 +160,65 @@ def pagamento_limpo(dados: dict[str, Any]) -> dict[str, Any]:
 
 
 async def conferir_repetidos(
-    session: AsyncSession, papel: str, nome: str, documento: str | None, ignorar: UUID | None
+    session: AsyncSession, nome: str, documento: str | None, ignorar: UUID | None
 ) -> None:
-    """Nome (sem diferença de maiúscula) e CPF/CNPJ não se repetem no mesmo cadastro."""
-    quem = NOME_DO_PAPEL[papel]
-    q = select(FinanceiroAgente.nome).where(
-        FinanceiroAgente.papel == papel, func.lower(FinanceiroAgente.nome) == nome.lower()
-    )
+    """Nome (sem diferença de maiúscula) e CPF/CNPJ não se repetem. M-1099: na tabela inteira (o
+    papel não separa mais: Fornecedor e Cliente são o mesmo Parceiro)."""
+    q = select(FinanceiroAgente.nome).where(func.lower(FinanceiroAgente.nome) == nome.lower())
     if ignorar is not None:
         q = q.where(FinanceiroAgente.id != ignorar)
     if (await session.execute(q.limit(1))).scalar_one_or_none() is not None:
-        raise recusa("nome_repetido", f"Já existe um {quem} com o nome “{nome}”.", 409)
+        raise recusa("nome_repetido", f"Já existe um {PARCEIRO} com o nome “{nome}”.", 409)
     if documento:
-        q = select(FinanceiroAgente.nome).where(
-            FinanceiroAgente.papel == papel, FinanceiroAgente.documento == documento
-        )
+        q = select(FinanceiroAgente.nome).where(FinanceiroAgente.documento == documento)
         if ignorar is not None:
             q = q.where(FinanceiroAgente.id != ignorar)
         outro = (await session.execute(q.limit(1))).scalar_one_or_none()
         if outro is not None:
-            raise recusa("documento_repetido", f"Este CPF / CNPJ já está no {quem} “{outro}”.", 409)
+            raise recusa(
+                "documento_repetido", f"Este CPF / CNPJ já está no {PARCEIRO} “{outro}”.", 409
+            )
+
+
+async def conferir_empresa(session: AsyncSession, company_id: UUID | None) -> None:
+    """M-1099: a Empresa do grupo existe em Cadastros › Empresas (travada como o modelo: a exclusão
+    da empresa ao mesmo tempo espera)."""
+    if company_id is None:
+        return
+    q = select(Company.id).where(Company.id == company_id).with_for_update(read=True)
+    if (await session.execute(q)).scalar_one_or_none() is None:
+        raise recusa("empresa_nao_encontrada", "Empresa não encontrada.")
+
+
+async def somas_em_aberto(
+    session: AsyncSession, ids: list[UUID] | None = None
+) -> dict[UUID, tuple[Decimal | None, Decimal | None]]:
+    """M-1099: {parceiro: (A pagar, A receber)} — a soma das contas a pagar sem Pago e das contas a
+    receber (todas, até o passo 4 trazer a baixa da Receber). None = nenhuma conta ("—")."""
+    a_pagar = func.sum(FinanceiroConta.valor).filter(
+        FinanceiroConta.tipo == "pagar", FinanceiroConta.pago_em.is_(None)
+    )
+    n_pagar = func.count().filter(
+        FinanceiroConta.tipo == "pagar", FinanceiroConta.pago_em.is_(None)
+    )
+    a_receber = func.sum(FinanceiroConta.valor).filter(FinanceiroConta.tipo == "receber")
+    n_receber = func.count().filter(FinanceiroConta.tipo == "receber")
+    q = (
+        select(FinanceiroConta.agente_id, a_pagar, n_pagar, a_receber, n_receber)
+        .where(FinanceiroConta.agente_id.is_not(None))
+        .group_by(FinanceiroConta.agente_id)
+    )
+    if ids is not None:
+        if not ids:
+            return {}
+        q = q.where(FinanceiroConta.agente_id.in_(ids))
+    saida: dict[UUID, tuple[Decimal | None, Decimal | None]] = {}
+    for agente_id, pagar, np, receber, nr in (await session.execute(q)).all():
+        saida[agente_id] = (
+            (pagar or Decimal("0")) if np else None,
+            (receber or Decimal("0")) if nr else None,
+        )
+    return saida
 
 
 async def tarefas_do_agente(session: AsyncSession, agente_id: UUID) -> int:
@@ -188,16 +244,31 @@ async def equipes_do_agente(session: AsyncSession, agente_id: UUID) -> int:
     return int((await session.execute(q)).scalar_one() or 0)
 
 
-async def usos_por_tipo(session: AsyncSession, agente_id: UUID) -> tuple[int, int, int]:
-    """(contas, tarefas, equipes): em quantas contas (Financeiro › Contas, M-727) o cadastro é o
-    Fornecedor ou o Cliente, em quantas tarefas da Contas › Gerente (M-728) ele está marcado e em
-    quantas equipes de venda (M-946) ele é o Fornecedor."""
+async def juncoes_do_agente(session: AsyncSession, agente_id: UUID) -> int:
+    """M-1105: em quantas Regras de lançamento (só a DUIMP tem parceiro) o cadastro é o Parceiro
+    (FK RESTRICT). Sem a tabela no banco, nenhuma."""
+    from app.models.financeiro_juncoes import FinanceiroJuncao
+    from app.services.financeiro_juncoes import tabela_existe
+
+    if not await tabela_existe(session):
+        return 0
+    q = select(func.count()).select_from(FinanceiroJuncao)
+    q = q.where(FinanceiroJuncao.parceiro_id == agente_id)
+    return int((await session.execute(q)).scalar_one() or 0)
+
+
+async def usos_por_tipo(session: AsyncSession, agente_id: UUID) -> tuple[int, int, int, int]:
+    """(contas, tarefas, equipes, junções): em quantas contas (Financeiro › Contas, M-727) o
+    cadastro é o Fornecedor ou o Cliente, em quantas tarefas da Contas › Gerente (M-728) ele está
+    marcado, em quantas equipes de venda (M-946) ele é o Fornecedor e (M-1105) em quantas Regras de
+    lançamento ele é o Parceiro."""
     from app.services.financeiro_contas import contas_do_agente
 
     return (
         await contas_do_agente(session, agente_id),
         await tarefas_do_agente(session, agente_id),
         await equipes_do_agente(session, agente_id),
+        await juncoes_do_agente(session, agente_id),
     )
 
 
@@ -209,10 +280,11 @@ async def usos(session: AsyncSession, agente_id: UUID) -> int:
     return sum(await usos_por_tipo(session, agente_id))
 
 
-def texto_dos_usos(n: int, tarefas: int = 0, equipes: int = 0) -> str:
+def texto_dos_usos(n: int, tarefas: int = 0, equipes: int = 0, juncoes: int = 0) -> str:
     """O texto do uso: "sem uso" ou "em uso em " + o que houver de "N conta(s)", "N tarefa(s) da
-    Contas › Gerente" (`tarefas`, M-728) e "N equipe(s) (Cadastros › Venda › Equipe)" (`equipes`,
-    M-946), juntos como "a, b e c" (`n` = as contas)."""
+    Contas › Gerente" (`tarefas`, M-728), "N equipe(s) (Cadastros › Venda › Equipe)" (`equipes`,
+    M-946) e "N regra(s) de lançamento (Cadastros › Financeiro)" (`juncoes`, M-1105), juntos como
+    "a, b e c" (`n` = as contas)."""
     partes = []
     if n:
         partes.append(f"{n} conta" + ("" if n == 1 else "s"))
@@ -222,36 +294,58 @@ def texto_dos_usos(n: int, tarefas: int = 0, equipes: int = 0) -> str:
         partes.append(
             f"{equipes} equipe" + ("" if equipes == 1 else "s") + " (Cadastros › Venda › Equipe)"
         )
+    if juncoes:
+        partes.append(
+            f"{juncoes} regra"
+            + ("" if juncoes == 1 else "s")
+            + " de lançamento (Cadastros › Financeiro)"
+        )
     if not partes:
         return "sem uso"
     return "em uso em " + " e ".join(x for x in (", ".join(partes[:-1]), partes[-1]) if x)
 
 
-def frase_dos_usos(contas: int, tarefas: int = 0, equipes: int = 0) -> str:
+def frase_dos_usos(contas: int, tarefas: int = 0, equipes: int = 0, juncoes: int = 0) -> str:
     """O motivo do 409 "em uso" (a 1ª letra maiúscula, o resto como está: "Contas › Gerente")."""
-    texto = texto_dos_usos(contas, tarefas, equipes)
+    texto = texto_dos_usos(contas, tarefas, equipes, juncoes)
     return texto[:1].upper() + texto[1:] + "."
 
 
 # ───────────── M-971 (Prévia 171, 16/12/2026): Cliente modelo e Fornecedor modelo ─────────────
+# M-1100 (18/12/2026): um cadastro só, o Parceiro modelo (sem papel), com a Categoria sugerida.
 NOME_DO_PAPEL_PLURAL = {"fornecedor": "fornecedores", "cliente": "clientes"}
 MSG_MODELO_NAO_ENCONTRADO = "Modelo não encontrado."
 MSG_MODELO_REPETIDO = "Já existe um modelo com este nome."
+MSG_CATEGORIA_NAO_ENCONTRADA = "Categoria não encontrada."
 
 
-async def conferir_modelo(session: AsyncSession, papel: str, modelo_id: UUID | None) -> None:
-    """O modelo escolhido no cliente/fornecedor existe e é do MESMO papel (senão 422 "Modelo não
-    encontrado."). Trava a linha do modelo para leitura até o fim da transação: a lixeira do modelo
-    (que trava para escrever) espera, e não apaga entre a conferência e o gravar."""
+async def conferir_modelo(session: AsyncSession, modelo_id: UUID | None) -> None:
+    """O modelo escolhido no parceiro existe (senão 422 "Modelo não encontrado."). M-1100: qualquer
+    modelo (sem papel). Trava a linha do modelo para leitura até o fim da transação: a lixeira do
+    modelo (que trava para escrever) espera, e não apaga entre a conferência e o gravar."""
     if modelo_id is None:
         return
     q = (
         select(FinanceiroAgenteModelo.id)
-        .where(FinanceiroAgenteModelo.id == modelo_id, FinanceiroAgenteModelo.papel == papel)
+        .where(FinanceiroAgenteModelo.id == modelo_id)
         .with_for_update(read=True)
     )
     if (await session.execute(q)).scalar_one_or_none() is None:
         raise recusa("modelo_nao_encontrado", MSG_MODELO_NAO_ENCONTRADO)
+
+
+async def conferir_categoria(session: AsyncSession, categoria_id: UUID | None) -> None:
+    """M-1100: a Categoria sugerida escolhida existe e está ATIVA (senão 422 "Categoria não
+    encontrada."). Travada para leitura: a exclusão da categoria ao mesmo tempo espera."""
+    if categoria_id is None:
+        return
+    q = (
+        select(FinanceiroCategoria.ativa)
+        .where(FinanceiroCategoria.id == categoria_id)
+        .with_for_update(read=True)
+    )
+    if (await session.execute(q)).scalar_one_or_none() is not True:
+        raise recusa("categoria_nao_encontrada", MSG_CATEGORIA_NAO_ENCONTRADA)
 
 
 async def nome_do_modelo(session: AsyncSession, modelo_id: UUID | None) -> str | None:
@@ -262,8 +356,21 @@ async def nome_do_modelo(session: AsyncSession, modelo_id: UUID | None) -> str |
     )
 
 
+async def categorias_com_grupo(session: AsyncSession, ids: set[UUID]) -> dict[UUID, str]:
+    """M-1100: {categoria: "Compras › IMPORTADO"} (sem grupo, só o nome), uma leitura só."""
+    if not ids:
+        return {}
+    grupo = FinanceiroCategoria.__table__.alias("grupo")
+    linhas = await session.execute(
+        select(FinanceiroCategoria.id, FinanceiroCategoria.nome, grupo.c.nome)
+        .outerjoin(grupo, grupo.c.id == FinanceiroCategoria.parent_id)
+        .where(FinanceiroCategoria.id.in_(ids))
+    )
+    return {i: f"{g} › {n}" if g else n for i, n, g in linhas.all()}
+
+
 async def usos_do_modelo(session: AsyncSession, modelo_id: UUID) -> int:
-    """Quantos clientes/fornecedores usam o modelo."""
+    """Quantos parceiros usam o modelo."""
     q = (
         select(func.count())
         .select_from(FinanceiroAgente)
@@ -272,25 +379,24 @@ async def usos_do_modelo(session: AsyncSession, modelo_id: UUID) -> int:
     return int((await session.execute(q)).scalar_one() or 0)
 
 
-async def usos_por_modelo(session: AsyncSession, papel: str) -> dict[UUID, int]:
-    """{modelo_id: quantos usam} dos clientes/fornecedores do papel (uma consulta só)."""
+async def usos_por_modelo(session: AsyncSession) -> dict[UUID, int]:
+    """{modelo_id: quantos parceiros usam} (uma consulta só). M-1100: todos os parceiros."""
     q = (
         select(FinanceiroAgente.modelo_id, func.count())
-        .where(FinanceiroAgente.papel == papel, FinanceiroAgente.modelo_id.is_not(None))
+        .where(FinanceiroAgente.modelo_id.is_not(None))
         .group_by(FinanceiroAgente.modelo_id)
     )
     return {modelo_id: int(n) for modelo_id, n in (await session.execute(q)).all()}
 
 
-def texto_uso_do_modelo(papel: str, n: int) -> str:
-    """'sem uso' / 'em uso em 1 cliente' / 'em uso em 3 fornecedores'."""
+def texto_uso_do_modelo(n: int) -> str:
+    """'sem uso' / 'em uso em 1 parceiro' / 'em uso em 3 parceiros'."""
     if not n:
         return "sem uso"
-    quem = NOME_DO_PAPEL[papel] if n == 1 else NOME_DO_PAPEL_PLURAL[papel]
-    return f"em uso em {n} {quem}"
+    return f"em uso em {n} {PARCEIRO if n == 1 else PARCEIROS}"
 
 
-def frase_uso_do_modelo(papel: str, n: int) -> str:
+def frase_uso_do_modelo(n: int) -> str:
     """O motivo do 409 (a 1ª letra maiúscula, como o "Em uso em 3 contas." do cadastro)."""
-    texto = texto_uso_do_modelo(papel, n)
+    texto = texto_uso_do_modelo(n)
     return texto[:1].upper() + texto[1:] + "."

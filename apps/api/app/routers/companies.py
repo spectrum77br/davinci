@@ -342,6 +342,16 @@ _PRESA_POR = {
     "fk_bancos_company_id_companies": "Tem banco cadastrado.",
     "fk_nfse_emissao_company_id_companies": "Tem nota de serviço emitida.",
     "fk_compra_pedido_company_id_companies": "Tem compra lançada.",
+    # M-1099 (18/12/2026): a Empresa do grupo do Parceiro (Cadastros › Financeiro › Parceiro).
+    "fk_financeiro_agentes_company_id_companies": "É Empresa do grupo de um parceiro.",
+    # M-1101 (18/12/2026): a Empresa da conta (Financeiro › Contas › Pagar e Receber).
+    "fk_financeiro_contas_company_id_companies": "Tem conta a pagar ou a receber.",
+    # M-1105 (18/12/2026): a empresa da Regra de lançamento (Devolução e Manutenção), a Empresa
+    # pagadora da Equipe e da Tag de envio e a Empresa compradora do lote.
+    "fk_financeiro_juncoes_empresa_padrao_id_companies": "É a empresa de uma regra de lançamento.",
+    "fk_equipes_company_id_companies": "É a Empresa pagadora de uma equipe.",
+    "fk_produto_tag_fornecedores_company_id_companies": "É a Empresa pagadora de uma tag de envio.",
+    "fk_import_lotes_company_id_companies": "É a Empresa compradora de um lote.",
 }
 MOTIVO_PRESA = "Está ligada a outro cadastro."
 

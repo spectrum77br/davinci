@@ -17,6 +17,7 @@
 //    Produtos | Quantidade | Transportadora | Taxa | Frete % | Adicional | DUIMP | Simulação, na ordem
 //    da rota (GET /api/importacao/lotes/resumo, M-272: centro A–Z e nome em ordem numérica), e a linha
 //    "Total" (as linhas da tela). Nada se edita na tabela. As regras estão em lib/importacaoAbaLote.ts.
+//    M-1106 (18/12/2026): Empresa compradora depois do Centro de custo ("—" vazia).
 //  - O nome do lote abre o painel do lote (o da grade, ImportacaoLotePainel.vue, M-275, pelo
 //    departamento DO LOTE, com as mesmas permissões e efeitos; rodapé com produtos e quantidade da
 //    rota); de novo, fecha; outro, troca. A linha aberta fica em --tema-cabecalho e a tabela encolhe.
@@ -35,7 +36,7 @@ import { caixasLigado } from '~/lib/importacaoFiltros'
 import {
   COLUNAS_LAYOUT_LOTE, COLUNAS_LOTE, CHAVE_COLUNAS_OCULTAS_LOTE, OPCOES_SITUACAO,
   avisoFimDaEntrada, filtrarLotes, lerColunasOcultasLote, linhasExcelLotes, nomeArquivoLotes, opcoesCentros,
-  textoAdicionalLote, textoCentros, textoContagemLotes, textoDataLote, textoDuimp, textoFreteLote, textoInteiro,
+  textoAdicionalLote, textoCentros, textoContagemLotes, textoEmpresaLote, textoDataLote, textoDuimp, textoFreteLote, textoInteiro,
   textoPrazoLote, textoRealizadoLote, textoSaldoLote, textoSituacao, textoTaxaLote, textoTransportadora,
   totalDaTela, type ChaveColunaLote, type ChaveLayoutLote, type LoteDoResumo, type RespostaResumo,
 } from '~/lib/importacaoAbaLote'
@@ -103,7 +104,6 @@ async function ler(): Promise<boolean> {
     carregando.value = false
   }
 }
-const recarregar = () => { void ler() }
 
 // ── Busca e filtros (não ficam guardados) ───────────────────────────────────────
 // Guardam as DESMARCADAS (tudo marcado = sem filtro; nada = nenhuma linha; centro novo entra marcado).
@@ -653,6 +653,8 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
                   >{{ nomeDoLote(l) }}</button>
                 </td>
                 <td v-else-if="c.chave === 'centro_custo'" class="whitespace-nowrap" :title="textoCentros(l) === '—' ? undefined : textoCentros(l)">{{ textoCentros(l) }}</td>
+                <!-- M-1106: a Empresa compradora (o apelido; "—" vazia). -->
+                <td v-else-if="c.chave === 'empresa'" class="whitespace-nowrap" :title="l.empresa || undefined" data-empresa-lote>{{ textoEmpresaLote(l) }}</td>
                 <td v-else-if="c.chave === 'situacao'">{{ textoSituacao(l) }}</td>
                 <td v-else-if="c.chave === 'abertura'" class="whitespace-nowrap">{{ textoDataLote(l.abertura) }}</td>
                 <td v-else-if="c.chave === 'fechamento'" class="whitespace-nowrap">{{ textoDataLote(l.fechamento) }}</td>
@@ -732,7 +734,6 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
         @fechamento="aoFechamento"
         @excluido="aoExcluido"
         @erro="aoErro"
-        @recarregar="recarregar"
         @fechar="fecharPainel"
       />
     </div>
@@ -752,7 +753,6 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
       :lote="loteDoPagamento"
       :api="chamar"
       @atualizado="atualizar"
-      @recarregar="recarregar"
       @fechar="pagamentoId = null"
     />
   </div>

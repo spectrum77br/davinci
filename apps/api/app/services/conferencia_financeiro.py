@@ -14,6 +14,13 @@ VALOR DE ENVIO, e o botão Financeiro gera UMA conta a pagar por armazém, do fo
   → o 1º dia do período em que o pedido valeu ali; services/estoque_movimentacao.conferencia_base).
 
 Sem a tabela no banco (o código sobe antes da migration 0647): nada pago, e o lançamento recusa.
+
+M-1105 (Financeiro fase 3, 18/12/2026): a regra mora na Regra de lançamento (`financeiro_juncoes`,
+a coluna `regra` da junção "conferencia"; services/financeiro_juncoes). As rotas de antes respondem
+igual. Sem a tabela no banco (o código sobe antes da migration 0703), como antes.
+
+M-1107 (18/12/2026): as contas saem pela porta única (services/financeiro_lancar.criar_conta) com a
+Empresa pagadora da Tag de envio do armazém e a categoria e o centro da Regra de lançamento.
 """
 
 from __future__ import annotations
@@ -35,7 +42,7 @@ from sqlalchemy.types import Text
 
 from app.models import ConferenciaPagamento, ConfiguracaoSegura, User
 from app.models.financeiro_contas import FinanceiroConta
-from app.services import tag_fornecedor
+from app.services import financeiro_juncoes, financeiro_lancar, tag_fornecedor
 from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger(__name__)
@@ -160,11 +167,10 @@ def valor_de_envio(v: Any) -> Decimal | None:
     return d.quantize(CENTAVO)
 
 
-async def regra(session: AsyncSession) -> dict[str, Decimal]:
-    """{armazém: valor de envio} da regra da Conferência ({} sem a linha)."""
-    row = await session.get(ConfiguracaoSegura, CHAVE_REGRA)
+def valores_da_regra(guardada: Mapping[str, Any]) -> dict[str, Decimal]:
+    """{armazém: valor de envio} da regra guardada (o valor torto fica de fora)."""
     out: dict[str, Decimal] = {}
-    for tag, v in ((row.detalhe or {}) if row is not None else {}).items():
+    for tag, v in guardada.items():
         try:
             d = valor_de_envio(v)
         except ValueError:
@@ -174,11 +180,35 @@ async def regra(session: AsyncSession) -> dict[str, Decimal]:
     return out
 
 
+async def regra(session: AsyncSession) -> dict[str, Decimal]:
+    """{armazém: valor de envio} da regra da Conferência ({} sem a linha). M-1105: a da Regra de
+    lançamento (sem a tabela no banco, a de `configuracoes_seguras`)."""
+    guardada = await financeiro_juncoes.regra_guardada(session, ORIGEM)
+    if guardada is None:
+        row = await session.get(ConfiguracaoSegura, CHAVE_REGRA)
+        guardada = (row.detalhe or {}) if row is not None else {}
+    return valores_da_regra(guardada)
+
+
 async def gravar_regra(
     session: AsyncSession, user: User, valores: Mapping[str, Decimal | None]
 ) -> dict[str, Decimal]:
     """Grava os valores de envio mandados por cima dos que já existem (None tira o do armazém; os
     armazéns não mandados ficam como estão) e devolve a regra inteira."""
+
+    if await financeiro_juncoes.tabela_existe(session):
+        # M-1105: na Regra de lançamento, com a linha travada (duas gravações: uma espera a outra).
+        linha = await financeiro_juncoes.travar(session, ORIGEM)
+        atual = valores_da_regra(linha.regra or {})
+        for tag, v in valores.items():
+            if v is None:
+                atual.pop(tag, None)
+            else:
+                atual[tag] = v
+        linha.regra = {t: float(v) for t, v in sorted(atual.items())}
+        linha.atualizado_por = nome_do_usuario(user)
+        await session.commit()
+        return atual
 
     async def gravar() -> dict[str, Decimal]:
         row = await session.get(ConfiguracaoSegura, CHAVE_REGRA)
@@ -330,21 +360,25 @@ async def lancar(
         raise Recusa("sem_valor_envio", f"Falta o valor de envio de {_lista(sem_valor)}.")
 
     agora = datetime.now(UTC)
+    # M-1107: pela porta única, com a Empresa pagadora da Tag de envio e a categoria e o centro da
+    # Regra de lançamento (a origem segue pela `conferencia_pagamentos`, sem origem_id).
+    empresas = await tag_fornecedor.empresas_por_tag(session)
+    regra_da_juncao = await financeiro_juncoes.da_juncao(session, ORIGEM)
     contas: dict[str, FinanceiroConta] = {}
     for tag, pedidos in por_tag.items():
-        contas[tag] = FinanceiroConta(
-            id=uuid4(),
+        (contas[tag],) = await financeiro_lancar.criar_conta(
+            session,
             tipo="pagar",
             agente_id=fornecedores[tag][0],
+            parcelas=[(vencimento, (valores[tag] * len(pedidos)).quantize(CENTAVO))],
             observacao=observacao(marcados, tag, len(pedidos)),
-            emissao=hoje(),
-            vencimento=vencimento,
-            valor=(valores[tag] * len(pedidos)).quantize(CENTAVO),
-            created_by=user.id,
             origem=ORIGEM,
+            emissao=hoje(),
+            company_id=empresas.get(tag),
+            categoria_id=regra_da_juncao.categoria_id,
+            centro_custo_id=regra_da_juncao.centro_custo_id,
+            user_id=user.id,
         )
-    session.add_all(contas.values())
-    await session.flush()
 
     linhas = [
         {

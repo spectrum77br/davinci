@@ -36,7 +36,7 @@ function servidor(s={}){
  const r=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>JSON.parse(JSON.stringify(data))});
  s.rotas=async({u,body,f})=>{
   const p=u.pathname;
-  if(p==='/api/financeiro/agentes/fornecedor')return r(200,[{id:'f-a',nome:'Oficina Exemplo'}]);
+  if(p==='/api/financeiro/parceiros')return r(200,[{id:'f-a',nome:'Oficina Exemplo'}]); // M-1104: a lista dos parceiros ativos
   if(p===PREVIA){s.chamadas.push(['previa',body]);return r(200,{linhas:body.ids.map(id=>{const i=f.manutencao.find(x=>x.id===id);return {id,pedido:i.pedido_marketplace,descricao:i.produto,tecnico:i.tecnico,entrada:i.entrada,finalizado:i.finalizado,dias:1,situacao:'No prazo',valor:10};}),total:body.ids.length*10,centro_custo:'Celular',regra:s.regra});}
   if(p===LANCAR){
    s.chamadas.push(['lancar',body]);

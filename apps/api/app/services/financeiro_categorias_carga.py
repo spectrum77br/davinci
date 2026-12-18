@@ -17,7 +17,7 @@ tabela travada contra outra gravação no meio. Sem pessoa no pedido, o gatilho 
 grava: o relatório que esta função devolve é o registro da carga.
 
 Não mexe em app/erp_local/bling_categories.py (só lê) e não liga a categoria a conta nenhuma
-(fase 3).
+(a conta escolhe a categoria na tela, M-1101/M-1102).
 """
 
 from __future__ import annotations

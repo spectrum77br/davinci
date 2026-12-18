@@ -37,12 +37,14 @@ from app.models import (
     BlingOrder,
     CentroCusto,
     Chamado,
+    Company,
     ConfiguracaoSegura,
     Devolution,
     HistoricoAlteracao,
     UserRole,
 )
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.routers.devolutions import _trava_do_remover
 from app.security.jwt import issue_session_token
 from app.services import erp_acesso, financeiro_lancar, financeiro_regras
@@ -195,6 +197,8 @@ async def test_regra_padrao_sem_gravar(client, admin, db):
         select(func.count()).where(ConfiguracaoSegura.chave.like("financeiro_regras:%"))
     )
     assert n == 0, "ler não grava o padrão"
+    # M-1105: nem cria a linha da Regra de lançamento.
+    assert await db.scalar(select(func.count()).select_from(FinanceiroJuncao)) == 0
     assert await financeiro_regras.ler(db, "manutencao") == {
         "prazo_dias": 30, "no_prazo": Decimal("10.00"), "fora_prazo": Decimal("10.00"),
     }
@@ -206,9 +210,15 @@ async def test_regra_grava_o_numero_exato_e_cada_tabela_tem_a_sua(client, admin,
     assert (r.status_code, r.json()) == (200, {"tabela": "manutencao", "regra": nova})
     assert (await client.get(f"{REGRAS}/manutencao")).json()["regra"] == nova
     assert (await client.get(f"{REGRAS}/devolucao")).json()["regra"] == {"valor_pedido": 12}
-    row = await db.get(ConfiguracaoSegura, "financeiro_regras:manutencao")
-    assert row.detalhe == {"prazo_dias": 15, "no_prazo": "12.50", "fora_prazo": "0.00"}
-    assert (row.valor, row.atualizado_por) == (b"", admin.nome)
+    # M-1105: a regra mora na Regra de lançamento (a junção "manutencao").
+    row = await db.get(FinanceiroJuncao, "manutencao", populate_existing=True)
+    assert row.regra == {"prazo_dias": 15, "no_prazo": "12.50", "fora_prazo": "0.00"}
+    assert (row.atualizado_por, row.nome, row.empresa_origem) == (
+        admin.nome,
+        "Manutenção",
+        "escolher",
+    )
+    assert await db.get(ConfiguracaoSegura, "financeiro_regras:manutencao") is None
     # A 2ª gravação escreve por cima (uma linha só).
     r = await client.put(f"{REGRAS}/manutencao", json=PADRAO)
     assert r.json()["regra"] == PADRAO
@@ -231,6 +241,7 @@ async def test_regra_recusa_e_nao_grava(client, admin, db, corpo):
     r = await client.put(f"{REGRAS}/manutencao", json=corpo)
     _recusa(r, 422, "regra_invalida")
     assert await db.get(ConfiguracaoSegura, "financeiro_regras:manutencao") is None
+    assert await db.get(FinanceiroJuncao, "manutencao") is None
 
 
 async def test_regra_de_tabela_desconhecida(client, admin):
@@ -244,9 +255,12 @@ async def test_regra_duas_pessoas_ao_mesmo_tempo_na_primeira_vez(client, admin, 
     )
     assert [r.status_code for r in rs] == [200] * 4
     n = await db.scalar(
-        select(func.count()).where(ConfiguracaoSegura.chave == "financeiro_regras:devolucao")
+        select(func.count()).where(FinanceiroJuncao.chave == "devolucao")
     )
     assert n == 1
+    assert (await db.get(FinanceiroJuncao, "devolucao")).regra["valor_pedido"] in {
+        "11.00", "12.00", "13.00", "14.00"
+    }
 
 
 async def test_so_administrador(client, db, make_user, auth_as, fornecedor):
@@ -413,6 +427,51 @@ async def test_lanca_uma_conta_e_liga_as_pecas(client, admin, db, fornecedor):
     )
 
 
+async def test_m1107_pela_porta_com_a_empresa_e_a_categoria_da_regra(client, admin, db, fornecedor):
+    """M-1107: a conta sai pela porta única — a Empresa e a categoria da Regra de lançamento, o
+    centro o das peças (não o da regra), a emissão de hoje e o Mês de referência dela; sem
+    origem_id (segue pela devolutions)."""
+    empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-manut")
+    categoria = FinanceiroCategoria(nome="m1107 manutenção", tipo="despesa")
+    outro = CentroCusto(nome="Centro M1107 da regra")
+    db.add_all([empresa, categoria, outro])
+    await db.flush()
+    emp, cat = empresa.id, categoria.id
+    db.add(
+        FinanceiroJuncao(
+            chave="manutencao",
+            nome="Manutenção",
+            regra={},
+            empresa_origem="escolher",
+            empresa_padrao_id=emp,
+            categoria_id=cat,
+            centro_custo_id=outro.id,
+        )
+    )
+    await db.commit()
+    try:
+        ids = await _exemplo(db)
+        r = await client.post(ROTA, json=_corpo(ids, fornecedor, total=10), headers=_chave())
+        assert r.status_code == 201, r.text
+        (conta,) = await _contas(db)
+        hoje = datetime.now(BRT).date()
+        centro = await db.get(CentroCusto, conta.centro_custo_id)
+        assert (conta.company_id, conta.categoria_id, centro.nome) == (emp, cat, "Celular")
+        assert (conta.emissao, conta.competencia, conta.origem, conta.origem_id) == (
+            hoje,
+            hoje.replace(day=1),
+            "manutencao",
+            None,
+        )
+    finally:
+        await db.rollback()
+        await db.execute(delete(FinanceiroJuncao))
+        await db.execute(update(Devolution).values(financeiro_conta_id=None))
+        await db.execute(delete(FinanceiroConta))
+        await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.id == cat))
+        await db.commit()
+
+
 async def test_lancar_de_novo_e_recusado(client, admin, db, fornecedor):
     ids = await _exemplo(db)
     assert (
@@ -535,7 +594,8 @@ async def test_recusas_sem_gravar_nada(client, admin, db, fornecedor):
         _peca("P2", _brt(12, 12), None),
         _peca("P3", _brt(12, 12), condicao_produto="Novo"),
     )
-    cliente = FinanceiroAgente(papel="cliente", nome="cliente teste")
+    # M-1099 (18/12/2026): o Cliente virou Parceiro e vale aqui mesmo INATIVO (basta existir).
+    cliente = FinanceiroAgente(papel="cliente", nome="cliente teste", ativo=False)
     db.add(cliente)
     await db.commit()
 
@@ -549,7 +609,9 @@ async def test_recusas_sem_gravar_nada(client, admin, db, fornecedor):
     _recusa(await lancar([boa, resolvida]), 409, "fora_da_manutencao")
     _recusa(await lancar([boa, str(uuid4())]), 404, "peca_nao_encontrada")
     _recusa(await lancar([]), 422, "sem_peca")
-    assert "fornecedor" in _recusa(await lancar([boa], cliente), 422, "agente_invalido")
+    assert _recusa(await lancar([boa], SimpleNamespace(id=uuid4())), 422, "agente_invalido") == (
+        "Escolha um parceiro de Cadastros › Financeiro › Parceiro."
+    )
     _recusa(await lancar([boa], vencimento="0026-12-20"), 422, "vencimento")
     _recusa(await lancar([boa], total=20), 409, "total_mudou")
     assert (await lancar([boa], vencimento="")).status_code == 422
@@ -557,6 +619,7 @@ async def test_recusas_sem_gravar_nada(client, admin, db, fornecedor):
     assert await _contas(db) == []
     assert set((await _ligadas(db)).values()) == {None}
     assert await _datas(db) == {None}
+    assert (await lancar([boa], cliente)).status_code == 201
 
 
 async def test_regra_mudou_com_a_janela_aberta_nao_lanca_o_que_ninguem_viu(
@@ -814,14 +877,15 @@ async def test_historico_da_conta_das_pecas_e_da_regra(client, db, make_user, fo
             select(HistoricoAlteracao.tabela, func.count())
             .where(
                 HistoricoAlteracao.tabela.in_(
-                    ("devolutions", "financeiro_contas", "configuracoes_seguras")
+                    ("devolutions", "financeiro_contas", "financeiro_juncoes")
                 )
             )
             .group_by(HistoricoAlteracao.tabela)
         )
     ).all()
     achadas = dict(linhas)
-    assert achadas["configuracoes_seguras"] == 1
+    # M-1105: a regra mora na Regra de lançamento.
+    assert achadas["financeiro_juncoes"] == 1
     assert achadas["financeiro_contas"] == 2, "criou e excluiu"
     assert achadas["devolutions"] >= 2, "ligou e soltou"
 

@@ -138,10 +138,15 @@ AREAS_COMO_CONTAS: tuple[str, ...] = (AREA_CONTAS, AREA_VALUATION, AREA_COMPRAS,
 # M-728 (10/12/2026, migration 0612): o Agente da tarefa da Contas — o tipo ("Todos (fornecedores
 # e clientes)", "Só fornecedores", "Só clientes") e, se marcados, só alguns nomes de Cadastros ›
 # Financeiro › Fornecedor / Cliente (`agente_ids`; vazio = todos os agentes do tipo).
+# M-1099 (18/12/2026, migration 0700): Fornecedor e Cliente viraram o Parceiro: o tipo gravado é
+# SEMPRE "todos" (o CHECK só aceita ele) e a lista de parceiros marcados é o que vale (vazia =
+# todos).
+# A rota ainda aceita "fornecedor"/"cliente" (a tela antiga) e grava "todos".
 AGENTE_TODOS = "todos"
 AGENTE_FORNECEDOR = "fornecedor"
 AGENTE_CLIENTE = "cliente"
 TIPOS_AGENTE: tuple[str, ...] = (AGENTE_TODOS, AGENTE_FORNECEDOR, AGENTE_CLIENTE)
+TIPOS_AGENTE_GRAVADOS: tuple[str, ...] = (AGENTE_TODOS,)
 # A Observação da Contas (M-728): a cobrança é Nenhuma ou um usuário, e o Informativo, Nenhum ou um
 # usuário (sem "Direto na plataforma" e sem equipes: a cobrança da Contas nunca vai à equipe de
 # vendas). O CHECK `contas_observacao` defende o banco.
@@ -198,7 +203,8 @@ class PricingTarefa(Base):
         Index("ix_pricing_tarefas_segment_id", "segment_id"),
         # M-728 (migration 0612): o Agente da Contas; centro do cadastro e Agente só na Contas; e a
         # Observação da Contas (cobrança Nenhuma/Usuário, informativo Nenhum/Usuário).
-        CheckConstraint(_in("agente_tipo", TIPOS_AGENTE), name="agente_tipo"),
+        # M-1099 (migration 0700): só "todos".
+        CheckConstraint("agente_tipo = 'todos'", name="agente_tipo"),
         CheckConstraint(SO_NA_CONTAS, name="so_na_contas"),
         CheckConstraint(CONTAS_OBSERVACAO, name="contas_observacao"),
     )

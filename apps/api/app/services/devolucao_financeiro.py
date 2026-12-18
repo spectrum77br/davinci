@@ -50,7 +50,13 @@ from app.db import is_unique_violation
 from app.models import BlingOrder, Chamado, Devolution, Store, User, UserRole
 from app.models.devolucao_financeiro import DevolucaoPedidoFinanceiro
 from app.models.financeiro_contas import FinanceiroConta
-from app.services import devolucao_pecas, erp_acesso, financeiro_lancar, financeiro_regras
+from app.services import (
+    devolucao_pecas,
+    erp_acesso,
+    financeiro_juncoes,
+    financeiro_lancar,
+    financeiro_regras,
+)
 from app.services import pedido_manutencao as pm
 from app.services.manutencao_financeiro import finalizado_em
 
@@ -520,13 +526,18 @@ async def lancar(
     valor: Decimal = (await financeiro_regras.ler(session, TABELA))["valor_pedido"]
     soma = valor * len(prontos)
     financeiro_lancar.conferir_total(total, soma)
-    conta = await financeiro_lancar.criar_conta_pagar(
+    # M-1107: pela porta única, com a empresa, a categoria e o centro da Regra de lançamento.
+    regra = await financeiro_juncoes.da_juncao(session, TABELA)
+    (conta,) = await financeiro_lancar.criar_conta(
         session,
+        tipo="pagar",
         agente_id=agente_id,
-        vencimento=vencimento,
-        valor=soma,
+        parcelas=[(vencimento, soma)],
         observacao=observacao_da_conta(prontos),
         origem=TABELA,
+        company_id=regra.empresa_padrao_id,
+        categoria_id=regra.categoria_id,
+        centro_custo_id=regra.centro_custo_id,
         user_id=user_id,
         chave=chave,
         assinatura=assinatura,

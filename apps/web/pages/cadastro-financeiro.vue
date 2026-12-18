@@ -28,37 +28,45 @@
 // - M-986 (16/12/2026, pedido do dono: "Todos os fornecedores e clientes devem ser criados com letras
 //   minúsculas"): o Nome da janela vira minúscula enquanto se digita (o cursor fica no lugar), com a
 //   dica "Fica em letras minúsculas."; o servidor também grava assim (M-985).
+// - M-1103 (Financeiro passo 3, 18/12/2026, prévias 189/190): Fornecedor e Cliente viraram UM cadastro,
+//   o Parceiro (/cadastros/financeiro-parceiro; os endereços de antes redirecionam, middleware
+//   financeiro-parceiro.global.ts), lido de GET /api/financeiro/parceiros (M-1099, sem papel). 18
+//   colunas para todos: Nome | Parceiro modelo | Tipo | CPF / CNPJ | Inscrição estadual | Endereço |
+//   E-mail | Telefone | Contato | Forma de pagamento | Chave PIX | Banco | Agência | Conta | Empresa do
+//   grupo ("Não" sem) | A pagar | A receber (a soma das contas em aberto, só leitura, 0.000,00; "—" sem
+//   conta) | Ativo (Sim/Não). Contador "16 parceiros · 0 selecionados". Janela: Nome *, Parceiro
+//   modelo, Tipo, CNPJ + IE ou CPF, Endereço, E-mail, Telefone, Contato, Empresa do grupo (lista de
+//   Cadastros › Empresas, "—" = nenhuma), Ativo (caixinha, marcada ao incluir) e os Dados de pagamento
+//   para TODOS ("Sem estes dados o parceiro não recebe conta a pagar"). A empresa ou o modelo que o
+//   parceiro aberto já tem e não veio na lista continua no campo.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { caixasLigado, chaveNome, opcoesDeNomes, passaCaixas, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
 import { rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import {
-  FORMAS, NOTA_PAGAMENTO, PALAVRAS, TIPOS, VAZIO, camposDo, colunasDo, formularioDe, formularioVazio, mascaraDocumento,
-  mudancas, ordenarModelos, rotuloModelo, textoDaColuna,
-  type Agente, type ChaveColuna, type Formulario, type Modelo, type Papel,
+  FORMAS, NOTA_PAGAMENTO, PARCEIRO, ROTULO_MODELO, TIPOS, VAZIO, camposDo, colunasDoParceiro, formularioDe, formularioVazio,
+  mascaraDocumento, mudancas, ordenarEmpresas, ordenarModelos, textoDaColuna,
+  type Agente, type ChaveColuna, type Empresa, type Formulario, type Modelo,
 } from '~/lib/financeiroAgentes'
 
 definePageMeta({
-  path: '/cadastros/:aba(financeiro-fornecedor|financeiro-cliente)',
-  // Fornecedor ↔ Cliente monta a tela de novo (lista, filtros e seleção de cada um).
-  key: (r) => r.path,
+  path: '/cadastros/financeiro-parceiro',
   middleware: ['admin'],
 })
 
-const route = useRoute()
 const { api } = useApi()
 const isAdmin = useIsAdmin()
 
-const papel: Papel = String(route.params.aba) === 'financeiro-cliente' ? 'cliente' : 'fornecedor'
-const palavras = PALAVRAS[papel]
-const rota = `/api/financeiro/agentes/${papel}`
-// As colunas deste cadastro (M-747: o Fornecedor tem as 5 do pagamento depois das de sempre).
-const COLUNAS = colunasDo(papel)
-const ehFornecedor = papel === 'fornecedor'
-// M-972: "Cliente modelo" / "Fornecedor modelo" (o campo da janela).
-const rotuloDoModelo = rotuloModelo(papel)
-const rotaModelos = `/api/financeiro/agente-modelos/${papel}`
+const palavras = PARCEIRO
+const rota = '/api/financeiro/parceiros'
+// As 18 colunas do Parceiro (M-1103: as mesmas para todos).
+const COLUNAS = colunasDoParceiro()
+// M-972/M-1103: "Parceiro modelo" (o campo da janela) e a lista dos modelos.
+const rotuloDoModelo = ROTULO_MODELO
+const rotaModelos = '/api/financeiro/parceiro-modelos'
+// As colunas de valor (à direita, como a Contas).
+const NUMERICAS: ReadonlyArray<ChaveColuna> = ['a_pagar', 'a_receber']
 
 const agentes = ref<Agente[]>([])
 const carregando = ref(false)
@@ -80,6 +88,16 @@ async function carregarModelos() {
   try {
     const r = await api<Modelo[]>(rotaModelos)
     modelos.value = ordenarModelos(Array.isArray(r) ? r : [])
+  } catch { /* a lista fica como estava */ }
+}
+
+// M-1103: a Empresa do grupo (Cadastros › Empresas, A–Z pelo apelido). Se a leitura falhar, a lista
+// fica só com "—" e a empresa que o parceiro aberto já tem (opcoesEmpresa): a tabela continua.
+const empresas = ref<Empresa[]>([])
+async function carregarEmpresas() {
+  try {
+    const r = await api<Empresa[]>('/api/companies')
+    empresas.value = ordenarEmpresas((Array.isArray(r) ? r : []).map((e) => ({ id: e.id, apelido: e.apelido })))
   } catch { /* a lista fica como estava */ }
 }
 
@@ -151,6 +169,7 @@ const selecao = useSelecaoLote<Agente>({
 function atualizar() {
   selecao.limpar()
   carregarModelos()
+  carregarEmpresas()
   return carregar()
 }
 
@@ -168,6 +187,14 @@ const opcoesModelo = computed<Modelo[]>(() => {
     return ordenarModelos([...modelos.value, { id: a.modelo_id, nome: a.modelo_nome || a.modelo_id }])
   }
   return modelos.value
+})
+// O mesmo para a Empresa do grupo.
+const opcoesEmpresa = computed<Empresa[]>(() => {
+  const a = editando.value
+  if (a?.company_id && !empresas.value.some((e) => e.id === a.company_id)) {
+    return ordenarEmpresas([...empresas.value, { id: a.company_id, apelido: a.empresa_nome || a.company_id }])
+  }
+  return empresas.value
 })
 
 function abrir(a: Agente | null) {
@@ -208,7 +235,7 @@ function digitarNome(e: Event) {
 
 async function salvar() {
   if (salvando.value) return
-  const campos = camposDo(form.value, papel)
+  const campos = camposDo(form.value)
   if (!campos.nome) {
     erroJanela.value = 'Digite o nome.'
     return
@@ -217,7 +244,7 @@ async function salvar() {
   erroJanela.value = null
   try {
     if (editando.value) {
-      const mudou = mudancas(camposDo(formularioDe(editando.value), papel), campos)
+      const mudou = mudancas(camposDo(formularioDe(editando.value)), campos)
       if (Object.keys(mudou).length) await api(`${rota}/${editando.value.id}`, { method: 'PATCH', body: mudou })
     } else {
       await api(rota, { method: 'POST', body: campos })
@@ -231,7 +258,7 @@ async function salvar() {
   }
 }
 
-await Promise.all([carregar(), carregarModelos()])
+await Promise.all([carregar(), carregarModelos(), carregarEmpresas()])
 </script>
 
 <template>
@@ -272,7 +299,7 @@ await Promise.all([carregar(), carregarModelos()])
 
     <!-- Moldura de três fileiras (CadastrosTopo): rola por dentro a partir de 1024px. -->
     <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
-      <table class="tabela-padrao w-full text-sm border-collapse" :class="ehFornecedor ? 'min-w-[1420px]' : 'min-w-[1020px]'" :data-tabela-financeiro="papel">
+      <table class="tabela-padrao w-full text-sm border-collapse min-w-[1840px]" data-tabela-financeiro="parceiro">
         <thead class="sticky top-0 z-10">
           <tr>
             <th class="w-8 px-2 py-2" aria-label="Seleção" data-coluna="selecao"></th>
@@ -280,7 +307,7 @@ await Promise.all([carregar(), carregarModelos()])
               v-for="c in colunasVisiveis"
               :key="c.chave"
               class="px-2 py-2 whitespace-nowrap"
-              :class="{ 'text-left': c.chave === 'nome' || c.chave === 'endereco' }"
+              :class="{ 'text-left': c.chave === 'nome' || c.chave === 'endereco', 'text-right': NUMERICAS.includes(c.chave) }"
               v-bind="ordem.cabecalho(c.chave)"
             >{{ c.rotulo }}</th>
           </tr>
@@ -313,7 +340,7 @@ await Promise.all([carregar(), carregarModelos()])
               v-for="c in colunasVisiveis"
               :key="c.chave"
               class="px-2 py-1"
-              :class="c.chave === 'nome' || c.chave === 'endereco' ? 'text-left' : 'whitespace-nowrap'"
+              :class="c.chave === 'nome' || c.chave === 'endereco' ? 'text-left' : NUMERICAS.includes(c.chave) ? 'whitespace-nowrap text-right tabular-nums' : 'whitespace-nowrap'"
               :data-coluna="c.chave"
             >{{ celula(a, c.chave) }}</td>
           </tr>
@@ -398,9 +425,24 @@ await Promise.all([carregar(), carregarModelos()])
           Contato
           <input v-model="form.contato" type="text" maxlength="120" placeholder="nome de quem atende" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="contato" />
         </label>
-        <!-- M-747: os dados de pagamento, só do Fornecedor. Opcionais aqui; o asterisco = "obrigatório
+        <!-- M-1103: a Empresa do grupo ("—" = nenhuma) e o Ativo (marcado ao incluir; o inativo some das
+             listas de escolha das outras telas, e o que já aponta para ele continua). -->
+        <div class="grid grid-cols-2 gap-2 items-end">
+          <label class="block text-xs text-muted-foreground">
+            Empresa do grupo
+            <select v-model="form.company_id" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="company_id">
+              <option value="">{{ VAZIO }}</option>
+              <option v-for="e in opcoesEmpresa" :key="e.id" :value="e.id">{{ e.apelido }}</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-1.5 pb-1 text-sm text-foreground cursor-pointer">
+            <input v-model="form.ativo" type="checkbox" class="size-4 accent-primary" data-campo="ativo" />
+            Ativo
+          </label>
+        </div>
+        <!-- M-747: os dados de pagamento (M-1103: para TODOS). Opcionais aqui; o asterisco = "obrigatório
              para receber conta a pagar". O campo que não vale na Forma escolhida fica desligado. -->
-        <fieldset v-if="ehFornecedor" class="rounded border border-border p-2 space-y-2" data-bloco="pagamento">
+        <fieldset class="rounded border border-border p-2 space-y-2" data-bloco="pagamento">
           <legend class="px-1 text-xs font-semibold text-foreground">Dados de pagamento</legend>
           <label class="block text-xs text-muted-foreground">
             Forma de pagamento *

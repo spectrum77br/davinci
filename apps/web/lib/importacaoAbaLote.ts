@@ -18,6 +18,8 @@
 //  - Total: Valor previsto, Valor realizado, Saldo (soma dos saldos) e Quantidade das linhas da tela;
 //  - Excel: a lista da tela com o Total, números e datas de verdade; DUIMP só o número; Simulação "PDF"
 //    ou vazio; "lotes-2026-12-02.xlsx".
+// M-1106 (Financeiro passo 3, 18/12/2026): a coluna "Empresa compradora" (a empresa que compra o lote, M-1105)
+// depois do Centro de custo, na tabela, no Layout e no Excel; vazia, "—" (no Excel, em branco).
 // Textos sem "Bling" nem "DI".
 import {
   nomeDoLote, saldoDoLote, temRealizado, textoAdicional, textoData, textoFretePct, textoPrazo, textoTaxa,
@@ -43,12 +45,13 @@ export type RespostaResumo = { items: LoteDoResumo[]; totais: TotaisDoResumo }
 
 // As colunas da tabela, na ordem de fábrica (M-474: muda pelo Layout ▾, menos a do Lote).
 export type ChaveColunaLote =
-  | 'lote' | 'centro_custo' | 'situacao' | 'abertura' | 'fechamento' | 'prazo' | 'previsto' | 'realizado'
+  | 'lote' | 'centro_custo' | 'empresa' | 'situacao' | 'abertura' | 'fechamento' | 'prazo' | 'previsto' | 'realizado'
   | 'saldo' | 'produtos' | 'quantidade' | 'transportadora' | 'taxa' | 'frete_pct' | 'adicional' | 'duimp'
   | 'simulacao'
 export const COLUNAS_LOTE: ReadonlyArray<{ chave: ChaveColunaLote; rotulo: string; largura: number }> = [
   { chave: 'lote', rotulo: 'Lote', largura: 84 },
   { chave: 'centro_custo', rotulo: 'Centro de custo', largura: 120 },
+  { chave: 'empresa', rotulo: 'Empresa compradora', largura: 136 },
   { chave: 'situacao', rotulo: 'Situação', largura: 72 },
   { chave: 'abertura', rotulo: 'Abertura', largura: 80 },
   { chave: 'fechamento', rotulo: 'Fechamento', largura: 84 },
@@ -161,6 +164,9 @@ export function textoCentros(lote: Pick<LoteDoResumo, 'centros_custo'>): string 
   const cs = centrosDoLote(lote)
   return cs.length ? cs.join(', ') : '—'
 }
+
+/** M-1106: a Empresa compradora (o apelido); vazia "—". */
+export const textoEmpresaLote = (lote: Pick<LoteDoResumo, 'empresa'>): string => String(lote.empresa ?? '').trim() || '—'
 
 /** "Aberto" ou "Fechado". */
 export function textoSituacao(lote: Pick<LoteDoResumo, 'fechamento'>): string {
@@ -296,6 +302,7 @@ export function celulaExcelLote(lote: LoteDoResumo, chave: ChaveColunaLote): Cel
   switch (chave) {
     case 'lote': return nomeDoLote(lote)
     case 'centro_custo': return centrosDoLote(lote).join(', ')
+    case 'empresa': return String(lote.empresa ?? '').trim()
     case 'situacao': return textoSituacao(lote)
     case 'abertura': return dataOuVazio(lote.abertura)
     case 'fechamento': return dataOuVazio(lote.fechamento)

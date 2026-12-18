@@ -74,7 +74,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.historico.sistema import NOME_SISTEMA, VIA_SISTEMA
 from app.models import ContaAReceber, Fatura, HistoricoEvento
 from app.models.equipe import Equipe
-from app.models.financeiro_contas import PAPEL_DO_TIPO, FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.pricing_tarefa import AREA_CONTAS, PricingTarefa
 from app.services import financeiro_agentes
 
@@ -202,11 +202,10 @@ async def ler_plano_agentes(session: AsyncSession, *, ja_rodou: bool) -> PlanoAg
             await session.execute(select(ContaAReceber.pagador, ContaAReceber.descricao))
         ).all()
     ]
-    existentes: dict[str, set[str]] = {}
-    for papel, nome in (
-        await session.execute(select(FinanceiroAgente.papel, FinanceiroAgente.nome))
-    ).all():
-        existentes.setdefault(papel, set()).add(nome.lower())
+    # M-1099 (18/12/2026): o nome não se repete na tabela inteira (o Parceiro, sem papel): o nome
+    # que já existe vale para os dois papéis do plano.
+    todos = {nome.lower() for nome in (await session.scalars(select(FinanceiroAgente.nome))).all()}
+    existentes: dict[str, set[str]] = {"fornecedor": todos, "cliente": todos}
     return planejar_agentes(servicos, receber, existentes, ja_rodou)
 
 
@@ -216,11 +215,10 @@ async def gravar_agentes(session: AsyncSession, plano: PlanoAgentes) -> int:
     for n in plano.criar:
         r = await session.execute(
             insert(FinanceiroAgente)
-            # M-985: grava em minúsculas; o plano continua mostrando a grafia lida.
+            # M-985: grava em minúsculas; o plano continua mostrando a grafia lida. M-1099: o papel
+            # fica só como informação; o nome é único na tabela inteira (lower(nome)).
             .values(papel=n.papel, nome=n.nome.lower(), origem=ORIGEM_CARGA)
-            .on_conflict_do_nothing(
-                index_elements=[FinanceiroAgente.papel, func.lower(FinanceiroAgente.nome)]
-            )
+            .on_conflict_do_nothing(index_elements=[func.lower(FinanceiroAgente.nome)])
             .returning(FinanceiroAgente.id)
         )
         if r.scalar_one_or_none() is not None:
@@ -371,12 +369,11 @@ async def ler_plano_contas(session: AsyncSession, *, ja_rodou: bool) -> list[Cop
 async def gravar_contas(session: AsyncSession, copias: list[Copia]) -> int:
     """Copia as contas que faltam (depois do passo 1: o Fornecedor/Cliente já existe). Devolve
     quantas copiou de fato. Cadastro que não existe = erro (nada é gravado)."""
+    # M-1099: o cadastro pelo nome só (o Parceiro, sem papel).
     ids = {
-        (papel, nome.lower()): id_
-        for id_, papel, nome in (
-            await session.execute(
-                select(FinanceiroAgente.id, FinanceiroAgente.papel, FinanceiroAgente.nome)
-            )
+        nome.lower(): id_
+        for id_, nome in (
+            await session.execute(select(FinanceiroAgente.id, FinanceiroAgente.nome))
         ).all()
     }
     copiadas = 0
@@ -385,7 +382,7 @@ async def gravar_contas(session: AsyncSession, copias: list[Copia]) -> int:
             continue
         agente_id = None
         if c.agente:
-            agente_id = ids.get((PAPEL_DO_TIPO[c.tipo], c.agente.lower()))
+            agente_id = ids.get(c.agente.lower())
             if agente_id is None:
                 raise RuntimeError(
                     f"Cadastro não encontrado para a conta {c.id}: {c.agente!r} (apagado ou"

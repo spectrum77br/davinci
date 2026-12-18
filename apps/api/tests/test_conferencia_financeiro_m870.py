@@ -22,13 +22,16 @@ from sqlalchemy import delete, func, select, text
 from app.historico import sql as hsql
 from app.models import (
     Base,
+    Company,
     ConferenciaPagamento,
     ConfiguracaoSegura,
     ProdutoCadastro,
     ProdutoTagFornecedor,
     UserRole,
 )
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.centro_custo import CentroCusto
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.services import conferencia_financeiro as cfin
 from tests.test_estoque_conferencia_m633 import DIA3, _cena_m633
 from tests.test_estoque_movimentacao import DIA, DIA2, SO_NO_ERP, VER
@@ -110,9 +113,13 @@ async def test_regra_grava_por_cima_tira_e_recusa(client, auth_as, db, pronto, c
     assert await _regra(client, {".cd": 7}) == {".cd": 7.0, ".ci": 3.2, ".pi": 4.5}
     assert await _regra(client, {".ci": None, ".cd": ""}) == {".pi": 4.5}
     assert (await client.get(f"{FIN}/regra")).json() == {"valores_envio": {".pi": 4.5}}
-    row = await db.get(ConfiguracaoSegura, cfin.CHAVE_REGRA)
+    # M-1105: a regra mora na Regra de lançamento (a junção "conferencia"); a linha de antes em
+    # `configuracoes_seguras` não é mais escrita.
+    row = await db.get(FinanceiroJuncao, "conferencia", populate_existing=True)
+    assert (row.regra, row.atualizado_por) == ({".pi": 4.5}, "harry potter")
+    assert (row.nome, row.empresa_origem) == ("Conferência", "tag")
+    assert await db.get(ConfiguracaoSegura, cfin.CHAVE_REGRA) is None
     assert cfin.CHAVE_REGRA == "financeiro_regras:conferencia"
-    assert (row.detalhe, row.valor, row.atualizado_por) == ({".pi": 4.5}, b"", "harry potter")
     for ruim in (0, -1, 1.234, "abc", True, 100000):
         r = await client.put(f"{FIN}/regra", json={"valores_envio": {".pi": ruim}})
         assert r.status_code == 422 and r.json()["detail"]["code"] == "valor_envio", ruim
@@ -368,6 +375,57 @@ async def test_lancar_um_dia_so_e_o_periodo_seguinte_nao_paga_de_novo(
     (dia2,) = (await client.get(CONF, params=so2)).json()["dias"]
     assert dia2["lancado"] == hoje
     assert len(await _contas(db)) == 3
+
+
+async def test_m1107_pela_porta_com_a_empresa_da_tag_e_a_regra(client, auth_as, db, pronto, cena):
+    """M-1107: a conta de cada armazém sai pela porta única — a Empresa pagadora da Tag de envio
+    (a tag sem empresa grava vazia), a categoria e o centro da Regra de lançamento, a emissão de
+    hoje e o Mês de referência dela; sem origem_id (segue pela conferencia_pagamentos)."""
+    auth_as(cena.admin)
+    await _regra(client, {".pi": 4.5, ".ci": 3})
+    empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-conf")
+    categoria = FinanceiroCategoria(nome="m1107 conferência", tipo="despesa")
+    centro = CentroCusto(nome="Centro M1107 conf")
+    db.add_all([empresa, categoria, centro])
+    await db.flush()
+    emp, cat, cc = empresa.id, categoria.id, centro.id
+    linha = await db.get(FinanceiroJuncao, "conferencia")
+    linha.categoria_id, linha.centro_custo_id = cat, cc
+    pi = await db.scalar(select(ProdutoCadastro.id).where(ProdutoCadastro.nome == ".pi"))
+    tag = await db.get(ProdutoTagFornecedor, pi)
+    tag.company_id = emp
+    await db.commit()
+    try:
+        r = await client.post(
+            f"{FIN}/lancar", json={**PERIODO, "dias": [DIA, DIA2], "vencimento": "2026-12-20"}
+        )
+        assert r.status_code == 200, r.text
+        hoje = cfin.hoje()
+        contas = await _contas(db)
+        assert [
+            (
+                c.observacao.split(" · ")[1],
+                c.company_id,
+                c.categoria_id,
+                c.centro_custo_id,
+                c.emissao,
+                c.competencia,
+                c.origem,
+                c.origem_id,
+            )
+            for c in contas
+        ] == [
+            (".ci", None, cat, cc, hoje, hoje.replace(day=1), "conferencia", None),
+            (".pi", emp, cat, cc, hoje, hoje.replace(day=1), "conferencia", None),
+        ]
+    finally:
+        await db.rollback()
+        await db.execute(text("UPDATE produto_tag_fornecedores SET company_id = NULL"))
+        await db.execute(text("DELETE FROM conferencia_pagamentos"))
+        await db.execute(text("DELETE FROM financeiro_contas"))
+        await db.execute(text("DELETE FROM financeiro_juncoes"))
+        await db.execute(text("DELETE FROM financeiro_categorias WHERE id = :i"), {"i": cat})
+        await db.commit()
 
 
 async def test_excluir_a_conta_libera_os_pedidos(client, auth_as, db, pronto, cena):

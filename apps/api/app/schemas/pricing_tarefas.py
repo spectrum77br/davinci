@@ -70,14 +70,15 @@ class CentroDaTarefaOut(BaseModel):
 
 class AgenteDaTarefaOut(BaseModel):
     """M-728: um agente de Cadastros › Financeiro › Fornecedor / Cliente (`papel`: "fornecedor"
-    ou "cliente")."""
+    ou "cliente"). M-1099: um Parceiro; o `papel` é só informação (vazio no parceiro novo)."""
 
     id: UUID
     nome: str
-    papel: str
+    papel: str | None = None
 
 
-# M-728: o tipo do Agente da Contas (o serviço também confere, com a frase dele).
+# M-728: o tipo do Agente da Contas (o serviço também confere, com a frase dele). M-1099: os três
+# ainda entram (a tela antiga), mas o gravado é sempre "todos".
 TipoAgenteIn = Literal["todos", "fornecedor", "cliente"]
 
 

@@ -2658,7 +2658,6 @@ watch(tab, () => fecharPainelLote())
         @fechamento="aoMudarFechamento"
         @excluido="aoExcluirLote"
         @erro="aoErroLote"
-        @recarregar="loadLotesOnly"
         @fechar="fecharPainelLote"
       />
       </div>

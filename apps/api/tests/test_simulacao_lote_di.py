@@ -1,4 +1,4 @@
-"""Simulação de importação: PDF + anexar ao lote + DI + pagamento Bling.
+"""Simulação de importação: PDF + anexar ao lote + DI + pagamento da DUIMP.
 
 Cobre a spec `simulaçao` (migration 0214):
 - cálculo puro (`simulacao_pdf.calcular`): AFRMM 8% do Frete+Seguro,
@@ -7,7 +7,8 @@ Cobre a spec `simulaçao` (migration 0214):
 - GET /api/financeiro/simulacao/{id}/pdf + POST anexar-lote;
 - GET /api/importacao/lotes/{id}/simulacao-pdf;
 - POST /api/importacao/lotes/{id}/di (upload) + GET di-pdf;
-- POST /api/importacao/lotes/{id}/di-pagamento (parcelas no Bling).
+- POST /api/importacao/lotes/{id}/di-pagamento: só a recusa sem o nº da DI (desde a M-1108/M-1109
+  as parcelas vão para Contas › Pagar; o resto em test_duimp_m1108_m1109.py).
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -28,6 +30,7 @@ from app.models import (
     UserRole,
     UserStatus,
 )
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.services.simulacao_pdf import calcular, montar_pdf
 
 PERM = {
@@ -279,186 +282,24 @@ async def test_di_pdf_404_sem_anexo(
     assert r.json()["detail"]["code"] == "di_pdf_nao_encontrado"
 
 
-# ── DI: pagamento no Bling ─────────────────────────────────────────────
-
-
-class _FakeBling:
-    def __init__(self, falhar_na: int | None = None) -> None:
-        self.contas: list[dict] = []
-        self._falhar_na = falhar_na
-
-    async def create_conta_pagar(self, **kw: object) -> dict:
-        if self._falhar_na is not None and len(self.contas) + 1 == self._falhar_na:
-            raise RuntimeError("bling caiu")
-        self.contas.append(kw)
-        return {"id": 9000 + len(self.contas)}
-
-
-@pytest.mark.asyncio
-async def test_di_pagamento_parcelas_mensais(
-    db: AsyncSession, client: AsyncClient,
-    auth_as: Callable[[User | None], None], admin_view: User,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    auth_as(admin_view)
-    lt = await _seed_lote(db, di_numero="26/1234567-8")
-    fake = _FakeBling()
-
-    async def _fake_client(_session):
-        return fake
-
-    import app.services.nf_emissao_gerar as gerar
-
-    monkeypatch.setattr(gerar, "_bling_client_opt", _fake_client)
-    r = await client.post(
-        f"/api/importacao/lotes/{lt.id}/di-pagamento",
-        json={
-            "valor_total": "1000.01",
-            "parcelas": 3,
-            "periodo": "mensal",
-            "primeiro_vencimento": "2026-08-31",
-        },
-    )
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["di_pagamento"]["status"] == "ok"
-    assert body["di_pagamento"]["bling_ids"] == [9001, 9002, 9003]
-    assert len(fake.contas) == 3
-    # divisão: 333.34 + 333.34 + última ajustada 333.33 = 1000.01
-    valores = [c["valor"] for c in fake.contas]
-    assert valores[0] == pytest.approx(333.34)
-    assert valores[1] == pytest.approx(333.34)
-    assert valores[2] == pytest.approx(333.33)
-    assert sum(valores) == pytest.approx(1000.01)
-    # vencimentos mensais com clamp de fim de mês (31/08 → 30/09 → 31/10)
-    vencs = [c["vencimento"] for c in fake.contas]
-    assert vencs == ["2026-08-31", "2026-09-30", "2026-10-31"]
-    # contato fixo isatrading (id real da API) + histórico com nº da DI
-    assert all(c["contato_id"] == 17052389798 for c in fake.contas)
-    assert "26/1234567-8" in fake.contas[0]["historico"]
-    assert "parcela 1/3" in fake.contas[0]["historico"]
-    # categoria "importado" + nº do documento = nome do lote/parcela
-    assert all(c["categoria_id"] == 14693438796 for c in fake.contas)
-    docs = [c["numero_documento"] for c in fake.contas]
-    assert docs == ["ML30/1", "ML30/2", "ML30/3"]
-
-
-@pytest.mark.asyncio
-async def test_di_pagamento_semanal_e_dedupe(
-    db: AsyncSession, client: AsyncClient,
-    auth_as: Callable[[User | None], None], admin_view: User,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    auth_as(admin_view)
-    lt = await _seed_lote(db, di_numero="26/1234567-8")
-    fake = _FakeBling()
-
-    async def _fake_client(_session):
-        return fake
-
-    import app.services.nf_emissao_gerar as gerar
-
-    monkeypatch.setattr(gerar, "_bling_client_opt", _fake_client)
-    payload = {
-        "valor_total": "200",
-        "parcelas": 2,
-        "periodo": "semanal",
-        "primeiro_vencimento": "2026-08-10",
-    }
-    r = await client.post(f"/api/importacao/lotes/{lt.id}/di-pagamento", json=payload)
-    assert r.status_code == 200, r.text
-    vencs = [c["vencimento"] for c in fake.contas]
-    assert vencs == ["2026-08-10", "2026-08-17"]
-    # 2ª chamada: já lançado → 422 e NÃO cria mais contas
-    r2 = await client.post(f"/api/importacao/lotes/{lt.id}/di-pagamento", json=payload)
-    assert r2.status_code == 422
-    assert r2.json()["detail"]["code"] == "di_pagamento_ja_lancado"
-    assert len(fake.contas) == 2
-
-
-@pytest.mark.asyncio
-async def test_di_pagamento_falha_parcial_persiste_erro(
-    db: AsyncSession, client: AsyncClient,
-    auth_as: Callable[[User | None], None], admin_view: User,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    auth_as(admin_view)
-    lt = await _seed_lote(db, di_numero="26/1234567-8")
-    fake = _FakeBling(falhar_na=2)  # 1ª ok, 2ª explode
-
-    async def _fake_client(_session):
-        return fake
-
-    import app.services.nf_emissao_gerar as gerar
-
-    monkeypatch.setattr(gerar, "_bling_client_opt", _fake_client)
-    r = await client.post(
-        f"/api/importacao/lotes/{lt.id}/di-pagamento",
-        json={
-            "valor_total": "300",
-            "parcelas": 3,
-            "periodo": "mensal",
-            "primeiro_vencimento": "2026-08-10",
-        },
-    )
-    assert r.status_code == 502
-    det = r.json()["detail"]
-    assert det["code"] == "di_pagamento_parcial"
-    assert det["lancadas"] == 1
-    # estado persistido com erro (permite re-tentar: guard só bloqueia "ok")
-    await db.refresh(lt)
-    assert lt.di_pagamento["status"] == "erro"
-    assert lt.di_pagamento["bling_ids"] == [9001]
-
-
-@pytest.mark.asyncio
-async def test_di_pagamento_sem_integracao_422(
-    db: AsyncSession, client: AsyncClient,
-    auth_as: Callable[[User | None], None], admin_view: User,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    auth_as(admin_view)
-    lt = await _seed_lote(db, di_numero="26/1234567-8")
-
-    async def _sem_client(_session):
-        return None
-
-    import app.services.nf_emissao_gerar as gerar
-
-    monkeypatch.setattr(gerar, "_bling_client_opt", _sem_client)
-    r = await client.post(
-        f"/api/importacao/lotes/{lt.id}/di-pagamento",
-        json={
-            "valor_total": "100",
-            "parcelas": 1,
-            "periodo": "mensal",
-            "primeiro_vencimento": "2026-08-10",
-        },
-    )
-    assert r.status_code == 422
-    assert r.json()["detail"]["code"] == "bling_sem_integracao"
+# ── DI: pagamento (M-1108/M-1109: em Contas › Pagar; o resto em test_duimp_m1108_m1109.py) ──
 
 
 @pytest.mark.asyncio
 async def test_di_pagamento_sem_numero_422(
     db: AsyncSession, client: AsyncClient,
     auth_as: Callable[[User | None], None], admin_view: User,
-    monkeypatch: pytest.MonkeyPatch,
 ):
-    """Sem o nº da DI o histórico sai sem referência → bloqueia antes do Bling."""
+    """Sem o nº da DI a observação sai sem referência → recusa antes de lançar."""
     auth_as(admin_view)
     lt = await _seed_lote(db, di_numero="   ")
-    fake = _FakeBling()
-
-    async def _fake_client(_session):
-        return fake
-
-    import app.services.nf_emissao_gerar as gerar
-
-    monkeypatch.setattr(gerar, "_bling_client_opt", _fake_client)
+    parceiro = FinanceiroAgente(nome="parceiro m1109")
+    db.add(parceiro)
+    await db.commit()
     r = await client.post(
         f"/api/importacao/lotes/{lt.id}/di-pagamento",
         json={
+            "parceiro_id": str(parceiro.id),
             "valor_total": "100",
             "parcelas": 1,
             "periodo": "mensal",
@@ -467,7 +308,7 @@ async def test_di_pagamento_sem_numero_422(
     )
     assert r.status_code == 422
     assert r.json()["detail"]["code"] == "di_sem_numero"
-    assert fake.contas == []
+    assert (await db.scalar(select(func.count()).select_from(FinanceiroConta))) == 0
     await db.refresh(lt)
     assert lt.di_pagamento is None
 

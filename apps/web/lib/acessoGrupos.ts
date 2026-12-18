@@ -162,7 +162,7 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
       adm('Threema'),
       { nome: 'Cadastros', dentro: [
         // Prévia 176 (17/12/2026): caixinha própria, só Ver (Editar e Excluir com "—": na tela, só o administrador grava).
-        { nome: 'Atendimento', chave: 'cadastro_atendimento', soVer: true, inclui: 'Contas' }, { nome: 'Financeiro', soAdmin: true, inclui: 'Categoria, Cliente, Cliente modelo, Conta financeira, Fornecedor, Fornecedor modelo' },
+        { nome: 'Atendimento', chave: 'cadastro_atendimento', soVer: true, inclui: 'Contas' }, { nome: 'Financeiro', soAdmin: true, inclui: 'Categoria, Conta financeira, Parceiro, Parceiro modelo, Regra de lançamento' },
         { nome: 'Conciliação', chave: 'cadastro_produtos', inclui: 'Centro de custo' },
         { nome: 'Estoque', chave: 'cadastro_produtos', inclui: 'Categoria, Composição, Condições, Cor, Modelo, Tag de envio' },
         { nome: 'Pedidos', chave: 'cadastro_produtos', inclui: 'Serviços, Situação, Transições' },

@@ -13,8 +13,9 @@ O administrador passa como sempre. A IA do Gerentão (administrador) continua se
 banco (routers/financeiro_contas._ve_pix) e com o Pago e o desfazer BLOQUEADOS
 (services/gerente_rotas.BLOQUEADAS, "dinheiro"): nada disso muda aqui.
 
-Lidas em routers/financeiro_contas.py (a guarda de cada rota), routers/financeiro_agentes.py (só o
-GET da lista), routers/centros_custo.py (só o GET da lista) e no aviso de vencimento do worker
+Lidas em routers/financeiro_contas.py (a guarda de cada rota), routers/financeiro_parceiros.py e
+financeiro_agentes.py (só o GET da lista, M-1099: Pagar OU Receber), routers/centros_custo.py (só o
+GET da lista) e no aviso de vencimento do worker
 (`faturas_vencimento_scan`, que avisa também quem tem a Pagar). Mesmos nomes no useCan.ts da tela.
 """
 
@@ -38,6 +39,9 @@ RECEBER = "financeiro_receber"
 CHAVES: tuple[str, ...] = (PAGAR, RECEBER)
 # A aba da rota (/api/financeiro/contas/{tipo}) e o cadastro que a janela dela lê
 # (/api/financeiro/agentes/{papel}: a Pagar lança para Fornecedor; a Receber, para Cliente).
+# M-1099 (18/12/2026): o Fornecedor e o Cliente viraram o Parceiro (/api/financeiro/parceiros): lê
+# quem vê a Pagar OU a Receber (`exigir_alguma`); o PIX e a conta do banco, só quem vê a Pagar
+# (`ve_dados_bancarios`). CHAVE_DO_PAPEL fica para quem ainda importa.
 CHAVE_DO_TIPO: dict[str, str] = {"pagar": PAGAR, "receber": RECEBER}
 CHAVE_DO_PAPEL: dict[str, str] = {"fornecedor": PAGAR, "cliente": RECEBER}
 
@@ -60,6 +64,24 @@ def exigir(user: User, chave: str, acao: Acao) -> User:
             detail={"code": "forbidden", "resource": chave, "action": acao},
         )
     return user
+
+
+def exigir_alguma(user: User, chaves: tuple[str, ...], acao: Acao) -> User:
+    """M-1099: basta UMA das caixinhas (ler o Parceiro: quem vê a Pagar OU a Receber). 403 com o
+    corpo de sempre, citando a primeira."""
+    if any(tem(user, c, acao) for c in chaves):
+        return user
+    raise HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        detail={"code": "forbidden", "resource": chaves[0], "action": acao},
+    )
+
+
+def ve_dados_bancarios(user: User) -> bool:
+    """M-1099: a Chave PIX, o Banco, a Agência e a Conta do parceiro: o administrador e quem vê a
+    Pagar (quem paga), nunca a IA do Gerentão (o usuário dela é administrador). Os demais recebem
+    esses campos vazios."""
+    return tem(user, PAGAR, "view") and not user.e_gerente_openbot
 
 
 def pessoas_com_a_pagar() -> ColumnElement[bool]:

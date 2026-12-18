@@ -65,6 +65,11 @@ CAMPOS_DE_PAGAMENTO = frozenset("chave_pix agencia dados_pagamento".split())
 _BANCO = "Pix e conta bancária dizem para onde o dinheiro vai: só o Eduardo."
 CAMPOS_DA_ROTA: dict[str, tuple[frozenset[str], str]] = {
     "/api/financeiro/agentes/": (frozenset({"banco", "conta", "forma_pagamento"}), _BANCO),
+    # M-1099 (18/12/2026): o Parceiro. SEM a barra final: o POST (incluir) é na raiz e escaparia.
+    "/api/financeiro/parceiros": (
+        frozenset({"banco", "agencia", "conta", "chave_pix", "forma_pagamento"}),
+        _BANCO,
+    ),
     "/api/pedidos-venda/reembolsos/": (frozenset({"banco", "conta", "forma_pagamento"}), _BANCO),
     "/api/pedidos-venda/reembolsos": (frozenset({"pagamento"}), _BANCO),
     "PATCH /api/financeiro/contas/": (

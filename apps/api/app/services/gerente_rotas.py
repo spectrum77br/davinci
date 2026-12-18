@@ -192,6 +192,15 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "apaga",
         "Apaga o cadastro com a chave PIX e a conta dele, sem lixeira; confirme o nome antes.",
     ),
+    # M-1099/M-1100 (18/12/2026): o Parceiro e o Parceiro modelo (as chaves antigas acima ficam).
+    "DELETE /api/financeiro/parceiro-modelos/{modelo_id}": (
+        "apaga",
+        "Apaga o modelo sem volta (só sai se nenhum parceiro usar).",
+    ),
+    "DELETE /api/financeiro/parceiros/{id_}": (
+        "apaga",
+        "Apaga o parceiro com a chave PIX e a conta dele, sem lixeira; confirme o nome antes.",
+    ),
     "DELETE /api/financeiro/consorcio/{row_id}": (
         "apaga",
         "Apaga o consórcio de vez, sem lixeira: confira qual é antes.",
@@ -573,6 +582,16 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "PATCH /api/financeiro/agentes/{papel}/{id_}": (
         "financeiro",
         "Muda o cadastro de quem recebe ou paga; confira se é a pessoa certa.",
+    ),
+    # M-1105 (18/12/2026): a Regra de lançamento (Cadastros › Financeiro), o mesmo cuidado das rotas
+    # de regra de antes (PUT /api/financeiro/regras e a da Conferência).
+    "PATCH /api/financeiro/juncoes/{chave}": (
+        "financeiro",
+        "Muda como as próximas contas de uma junção são lançadas: o valor (Devolução, Manutenção, Conferência), a empresa, a categoria, o centro de custo ou o parceiro da DUIMP. Leia a junção antes (GET /api/financeiro/juncoes) e anote como estava.",
+    ),
+    "PATCH /api/financeiro/parceiros/{id_}": (
+        "financeiro",
+        "Muda o cadastro do parceiro (quem recebe ou paga); confira se é a pessoa certa. Pix e conta bancária só o Eduardo.",
     ),
     "PATCH /api/financeiro/contas/{tipo}/{id_}": (
         "financeiro",
@@ -1310,6 +1329,18 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "apaga",
         "Apaga vários cadastros com dados bancários de uma vez e não tem volta; mostre a lista antes.",
     ),
+    "POST /api/financeiro/parceiro-modelos/excluir-varios": (
+        "apaga",
+        "Apaga vários modelos sem volta (só sai o que nenhum parceiro usar); rode antes com so_conferir.",
+    ),
+    "POST /api/financeiro/parceiros": (
+        "financeiro",
+        "Cria parceiro do financeiro; confira se ele já não existe com outro nome. Pix e conta bancária só o Eduardo.",
+    ),
+    "POST /api/financeiro/parceiros/excluir-varios": (
+        "apaga",
+        "Apaga vários parceiros com dados bancários de uma vez e não tem volta; rode antes com so_conferir e mostre a lista.",
+    ),
     # M-1093: incluir categoria financeira pode, com aviso (alterar e excluir estão em BLOQUEADAS).
     "POST /api/financeiro/categorias": (
         "financeiro",
@@ -1423,9 +1454,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "apaga",
         "O PDF novo entra no lugar do que já estava no lote, e o antigo some; baixe uma cópia antes e confira se é o lote certo.",
     ),
+    # M-1108/M-1109 (18/12/2026): a DUIMP lança em Contas › Pagar (não vai mais ao Bling).
     "POST /api/importacao/lotes/{lote_id}/di-pagamento": (
-        "loja",
-        "Lança contas a pagar no Bling; se der erro no meio, não repita sem ver o que já entrou, senão duplica.",
+        "financeiro",
+        "Lança as contas a pagar da DUIMP em Contas › Pagar, no nome do parceiro escolhido, e o lote fica lançado (não lança de novo); confira o parceiro, o valor total, as parcelas e o 1º vencimento com o pedido.",
     ),
     "POST /api/importacao/lotes/{lote_id}/fechar": (
         "estoque",
@@ -2497,6 +2529,9 @@ CONFERIDAS: frozenset[str] = frozenset(
         "GET /api/historico/acesso",
         # Só leitura, e o Gerentão não vê o Histórico (não está na lista nem em grupo): 404 para ele.
         "GET /api/historico/excel",
+        # M-1109 (18/12/2026): só a prévia da janela "Pagamento da DUIMP" (parceiro sugerido, empresa,
+        # categoria, centro, nº e origem; sem PIX nem conta) — leitura liberada; lançar é o POST (CUIDADOS).
+        "GET /api/importacao/lotes/{lote_id}/di-pagamento",
         "GET /api/ouvidoria/robos/{chave}",
         "GET /api/threema/envios/{chave}",
         "GET /api/threema/envios/{chave}/quem-recebe",

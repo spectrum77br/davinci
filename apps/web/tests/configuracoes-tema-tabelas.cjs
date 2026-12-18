@@ -97,7 +97,8 @@ for (const [rel, marca] of Object.entries(TELAS)) {
   const lib = ler('../lib/financeiroContas.ts')
   assert.match(src, /aria-label="Seleção" data-coluna="selecao"><\/th>/)
   assert.match(lib, /\{ chave: 'agente', rotulo: ABAS\[tipo\]\.agente, esquerda: true \}/)
-  assert.match(lib, /\{ chave: 'observacao', rotulo: 'Observação', esquerda: true \}/)
+  // M-1102 (18/12/2026): a Observação virou "Histórico" (a chave fica), também à esquerda.
+  assert.match(lib, /\{ chave: 'observacao', rotulo: 'Histórico', esquerda: true \}/)
   assert.match(lib, /\{ chave: 'valor', rotulo: 'Valor' \}/)
   assert.match(src, /v-for="coluna in colunasVisiveis"/)
   assert.match(src, /<template v-if="coluna\.chave === 'observacao'">\s*<span class="whitespace-pre-line">/)

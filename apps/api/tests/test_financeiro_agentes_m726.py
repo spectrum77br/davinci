@@ -36,13 +36,16 @@ async def test_incluir_editar_e_regras(client, make_user, auth_as):
     assert f["nome"] == "company hero" and f["papel"] == "fornecedor"
     assert f["documento"] == "11222333000181" and f["inscricao_estadual"] == "isento"
 
-    # Nome e CNPJ não se repetem no mesmo cadastro (sem diferença de caixa)…
+    # Nome e CNPJ não se repetem (sem diferença de caixa)…
     r = await client.post(FORN, json={"nome": "company hero"})
-    assert r.status_code == 409 and "Já existe um fornecedor" in r.json()["detail"]["mensagem"]
+    assert r.status_code == 409 and "Já existe um parceiro" in r.json()["detail"]["mensagem"]
     r = await client.post(FORN, json={"nome": "Outro", "tipo_pessoa": "PJ", "documento": CNPJ})
     assert r.status_code == 409 and "company hero" in r.json()["detail"]["mensagem"]
-    # …mas o Cliente é outro cadastro.
-    assert (await client.post(CLI, json={"nome": "Company Hero"})).status_code == 201
+    # …e, desde a M-1099 (18/12/2026), o Cliente é o MESMO cadastro (o Parceiro): também recusa.
+    r = await client.post(CLI, json={"nome": "Company Hero"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "nome_repetido", r.text
+    r = await client.post(CLI, json={"nome": "Outro", "tipo_pessoa": "PJ", "documento": CNPJ})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "documento_repetido", r.text
 
     # Dígitos errados, documento sem Tipo, IE em pessoa física, IE com letras, e-mail.
     for corpo, codigo in (
@@ -93,11 +96,17 @@ async def test_incluir_editar_e_regras(client, make_user, auth_as):
     assert r.json()["documento"] == "11144477735" and r.json()["inscricao_estadual"] is None
     assert r.json()["email"] == "a@b.com.br", "o que não veio fica"
     assert (await client.patch(destino, json={"nome": None})).status_code == 422
-    # Papel errado no caminho = não existe.
-    assert (await client.patch(f"{CLI}/{f['id']}", json={"nome": "Y"})).status_code == 404
+    # M-1099: a rota antiga não filtra mais o papel (o do caminho não importa) e o papel gravado
+    # fica como informação.
+    r = await client.patch(f"{CLI}/{f['id']}", json={"contato": "Ana"})
+    assert r.status_code == 200 and r.json()["papel"] == "fornecedor", r.text
 
     nomes = [a["nome"] for a in (await client.get(FORN)).json()]
     assert "company hero" in nomes
+    # M-1099: a lista antiga traz todos os parceiros, sem filtrar o papel (as duas iguais).
+    assert [a["id"] for a in (await client.get(CLI)).json()] == [
+        a["id"] for a in (await client.get(FORN)).json()
+    ]
 
 
 async def test_corrida_no_nome_repetido_vira_409(client, make_user, auth_as, monkeypatch):

@@ -20,6 +20,11 @@ As datas (a partir do 1º vencimento):
   16/01…; 20/12 e 05/01, 20/01 e 05/02…), sem passar da quinzena (no mês curto, o último dia).
 
 O texto da Parcela sai SEMPRE do vencimento da linha (editar o vencimento muda o texto junto).
+
+M-1101 (Financeiro passo 3, 18/12/2026): a conta ganha Empresa, Categoria, Nº do documento, Mês de
+referência (`competencia`), Conta financeira prevista (`banco_id`) e o id da origem; a Situação e o
+rótulo da origem saem daqui. As conferências da Empresa, da Categoria e da Conta financeira travam
+a linha escolhida como a do Parceiro (FOR KEY SHARE: a exclusão ao mesmo tempo espera).
 """
 
 from __future__ import annotations
@@ -35,8 +40,9 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import Banco, Company, ImportLote
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import PAPEL_DO_TIPO, FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.models.reembolso import Reembolso
 from app.models.user import User
 from app.schemas.financeiro_contas import PagamentoOut, Repeticao, VistoIn
@@ -51,6 +57,11 @@ BRT = ZoneInfo("America/Sao_Paulo")
 
 def recusa(codigo: str, mensagem: str, status: int = 422) -> HTTPException:
     return HTTPException(status, detail={"code": codigo, "mensagem": mensagem})
+
+
+def hoje() -> date:
+    """O dia de hoje em Brasília (M-1101: a Situação, a bolinha e o dia do Pago usam este)."""
+    return datetime.now(BRT).date()
 
 
 def somar_meses(d: date, meses: int) -> date:
@@ -96,6 +107,9 @@ class Lancamento:
     numero: int | None = None
     total: int | None = None
     frequencia: str | None = None
+    # M-1101: o Mês de referência da linha (dia 1). Parcelamento: o mesmo em todas; Frequência: o
+    # mês do vencimento de cada linha.
+    competencia: date | None = None
 
     def rotulo(self, tipo: str) -> str:
         return rotulo_parcela(
@@ -132,16 +146,32 @@ def _dividir(total: Decimal, n: int) -> list[Decimal]:
     return [cada] * (n - 1) + [total - cada * (n - 1)]
 
 
+def mes_de(d: date) -> date:
+    """O Mês de referência de um dia: o dia 1 do mês dele."""
+    return d.replace(day=1)
+
+
+def competencia_padrao(competencia: date | None, emissao: date | None, vencimento: date) -> date:
+    """M-1101 (5): o Mês de referência digitado; vazio = o mês da emissão, sem ela o do
+    vencimento. Sempre o dia 1."""
+    return mes_de(competencia or emissao or vencimento)
+
+
 def lancamentos(
-    vencimento: date, valor: Decimal | None, repeticao: Repeticao | None
+    vencimento: date,
+    valor: Decimal | None,
+    repeticao: Repeticao | None,
+    competencia: date | None = None,
 ) -> list[Lancamento]:
-    """As contas que o Incluir lança (a prévia da janela é esta mesma lista)."""
+    """As contas que o Incluir lança (a prévia da janela é esta mesma lista). `competencia` = o
+    Mês de referência (já com o padrão, `competencia_padrao`): a Só conta e o Parcelamento levam
+    ele; a Frequência, o mês do vencimento de cada linha."""
     if repeticao is None or (repeticao.frequencia is None and repeticao.parcelamento is None):
-        return [Lancamento(vencimento, valor)]
+        return [Lancamento(vencimento, valor, competencia=competencia)]
     if repeticao.frequencia:
         datas = _datas_da_frequencia(repeticao.frequencia, vencimento)
         return [
-            Lancamento(d, valor, "frequencia", i + 1, len(datas), repeticao.frequencia)
+            Lancamento(d, valor, "frequencia", i + 1, len(datas), repeticao.frequencia, mes_de(d))
             for i, d in enumerate(datas)
         ]
     p = repeticao.parcelamento
@@ -157,7 +187,9 @@ def lancamentos(
             "valor_pequeno", f"O valor não dá para dividir em {n} parcelas (menos de 1 centavo)."
         )
     return [
-        Lancamento(somar_meses(vencimento, i), valores[i], "parcelamento", i + 1, n)
+        Lancamento(
+            somar_meses(vencimento, i), valores[i], "parcelamento", i + 1, n, None, competencia
+        )
         for i in range(n)
     ]
 
@@ -180,6 +212,59 @@ def rotulo_da_conta(c: FinanceiroConta) -> str:
     )
 
 
+# ---------------------------------------------------------------- M-1101: Situação e origem
+
+SITUACOES = ("em_aberto", "vencendo_hoje", "vencida", "paga")
+
+
+def situacao(c: FinanceiroConta, dia: date) -> str:
+    """M-1101 (6): 'paga' (com o Pago), 'vencida' (vencimento antes de `dia`), 'vencendo_hoje' (no
+    dia) ou 'em_aberto'. A Receber nunca é 'paga' até o passo 4 (o banco não deixa Pago nela)."""
+    if c.pago_em is not None:
+        return "paga"
+    if c.vencimento < dia:
+        return "vencida"
+    if c.vencimento == dia:
+        return "vencendo_hoje"
+    return "em_aberto"
+
+
+# A origem gravada pelas junções → o texto da coluna Origem. Compras e DUIMP levam o nome do lote.
+ORIGEM_ROTULO = {
+    "reembolso": "Reembolso",
+    "comissao": "Comissão",
+    "conferencia": "Conferência",
+    "devolucao": "Devolução",
+    "manutencao": "Manutenção",
+    "compras": "Compras",
+    "duimp": "DUIMP",
+}
+ORIGEM_LOTES = ("compras", "duimp")
+# A conta de lote lançada antes da M-1101 (M-753): origem 'importacao_lote:<id do lote>' = Compras.
+ORIGEM_LOTE_ANTIGA = "importacao_lote:"
+
+
+def origem_e_id(c: FinanceiroConta) -> tuple[str | None, UUID | None]:
+    """(a origem como a M-1101 grava, o id dela): a antiga 'importacao_lote:<id>' vira
+    ('compras', id do lote); o resto fica como está."""
+    origem = c.origem
+    if origem and origem.startswith(ORIGEM_LOTE_ANTIGA):
+        try:
+            return "compras", UUID(origem[len(ORIGEM_LOTE_ANTIGA) :])
+        except ValueError:
+            return "compras", None
+    return origem, c.origem_id
+
+
+def rotulo_da_origem(origem: str | None, nome_do_lote: str | None) -> str | None:
+    """M-1101 (7): "Compras · EL06", "DUIMP · EL06", "Reembolso", "Comissão"…; a conta à mão e as
+    copiadas das telas antigas (fatura, conta_a_receber) ficam sem (None)."""
+    rotulo = ORIGEM_ROTULO.get(origem or "")
+    if rotulo and origem in ORIGEM_LOTES and nome_do_lote:
+        return f"{rotulo} · {nome_do_lote}"
+    return rotulo
+
+
 # ---------------------------------------------------------------- os cadastros da conta
 
 
@@ -187,18 +272,22 @@ def rotulo_da_conta(c: FinanceiroConta) -> str:
 _TRAVA_LEVE = {"read": True, "key_share": True}
 
 
-async def conferir_agente(session: AsyncSession, tipo: str, agente_id: UUID) -> None:
-    """O Fornecedor (Pagar) ou o Cliente (Receber) existe no cadastro Financeiro e é do papel
-    certo. A linha fica travada (FOR KEY SHARE) até o fim da gravação: a exclusão do cadastro ao
-    mesmo tempo espera e depois vê a conta (409 "em uso"), ou vem antes e aqui dá a recusa — nunca
-    o erro 500 da chave."""
-    papel = PAPEL_DO_TIPO[tipo]
+MSG_AGENTE_INVALIDO = "Escolha um parceiro de Cadastros › Financeiro › Parceiro."
+
+
+async def conferir_agente(
+    session: AsyncSession, tipo: str, agente_id: UUID, *, exigir_ativo: bool = False
+) -> None:
+    """O Parceiro existe no cadastro Financeiro (M-1099: qualquer um, sem olhar o papel; `tipo`
+    fica para quem chama). A linha fica travada (FOR KEY SHARE) até o fim da gravação: a exclusão
+    do cadastro ao mesmo tempo espera e depois vê a conta (409 "em uso"), ou vem antes e aqui dá a
+    recusa — nunca o erro 500 da chave.
+
+    `exigir_ativo`: só no incluir/editar À MÃO em Contas › Pagar/Receber (a escolha da janela); as
+    junções (financeiro_lancar, Compras) aceitam o inativo, que só precisa existir."""
     agente = await session.get(FinanceiroAgente, agente_id, with_for_update=_TRAVA_LEVE)
-    if agente is None or agente.papel != papel:
-        raise recusa(
-            "agente_invalido",
-            f"Escolha um {papel} de Cadastros › Financeiro › {papel.capitalize()}.",
-        )
+    if agente is None or (exigir_ativo and not agente.ativo):
+        raise recusa("agente_invalido", MSG_AGENTE_INVALIDO)
 
 
 async def conferir_centro(session: AsyncSession, centro_id: UUID | None) -> None:
@@ -212,37 +301,121 @@ async def conferir_centro(session: AsyncSession, centro_id: UUID | None) -> None
         )
 
 
-async def nomes_dos_cadastros(
-    session: AsyncSession, contas: list[FinanceiroConta]
-) -> tuple[dict[UUID, str], dict[UUID, str]]:
-    """(centro → nome, agente → nome) das contas (uma leitura de cada)."""
-    centros_ids = {c.centro_custo_id for c in contas if c.centro_custo_id}
-    agentes_ids = {c.agente_id for c in contas if c.agente_id}
-    centros = (
-        dict(
-            (
-                await session.execute(
-                    select(CentroCusto.id, CentroCusto.nome).where(CentroCusto.id.in_(centros_ids))
-                )
-            ).all()
-        )
-        if centros_ids
-        else {}
+# M-1101 (4): as conferências dos campos novos, só quando o campo vem preenchido.
+MSG_EMPRESA_INVALIDA = "Empresa não encontrada. Atualize e escolha de novo."
+MSG_CATEGORIA_INVALIDA = "Categoria não encontrada. Atualize e escolha de novo."
+MSG_CATEGORIA_INATIVA = "Esta categoria está inativa: escolha outra."
+MSG_CATEGORIA_DO_TIPO = {
+    "pagar": "Na conta a pagar, escolha uma categoria de despesa ou fora do resultado.",
+    "receber": "Na conta a receber, escolha uma categoria de receita ou fora do resultado.",
+}
+TIPOS_DA_CATEGORIA = {
+    "pagar": ("despesa", "fora_resultado"),
+    "receber": ("receita", "fora_resultado"),
+}
+MSG_BANCO_INVALIDO = "Conta financeira não encontrada. Atualize e escolha de novo."
+MSG_BANCO_INATIVO = "Esta conta financeira está inativa: escolha outra."
+MSG_BANCO_OUTRA_EMPRESA = "A conta financeira prevista tem que ser da empresa da conta."
+# M-1102 (6): a conta incluída à mão pede Empresa e Categoria.
+MSG_EMPRESA_OBRIGATORIA = "Escolha a empresa."
+MSG_CATEGORIA_OBRIGATORIA = "Escolha a categoria."
+
+
+async def conferir_empresa(session: AsyncSession, company_id: UUID | None) -> None:
+    """A Empresa (Cadastros › Empresas) existe; travada como o cadastro (ver conferir_agente)."""
+    if (
+        company_id is not None
+        and await session.get(Company, company_id, with_for_update=_TRAVA_LEVE) is None
+    ):
+        raise recusa("empresa_invalida", MSG_EMPRESA_INVALIDA)
+
+
+async def conferir_categoria(
+    session: AsyncSession, tipo: str, categoria_id: UUID | None, *, exigir_ativa: bool
+) -> None:
+    """A Categoria (Cadastros › Financeiro › Categoria) existe e é do tipo da aba: a Pagar aceita
+    despesa ou fora do resultado; a Receber, receita ou fora do resultado. A inativa só é recusada
+    quando `exigir_ativa` (o Incluir e a prévia dele); o editar aceita. Travada como o cadastro."""
+    if categoria_id is None:
+        return
+    cat = await session.get(FinanceiroCategoria, categoria_id, with_for_update=_TRAVA_LEVE)
+    if cat is None:
+        raise recusa("categoria_invalida", MSG_CATEGORIA_INVALIDA)
+    if cat.tipo not in TIPOS_DA_CATEGORIA[tipo]:
+        raise recusa("categoria_outro_tipo", MSG_CATEGORIA_DO_TIPO[tipo])
+    if exigir_ativa and not cat.ativa:
+        raise recusa("categoria_inativa", MSG_CATEGORIA_INATIVA)
+
+
+async def conferir_banco(
+    session: AsyncSession, banco_id: UUID | None, company_id: UUID | None, *, exigir_ativa: bool
+) -> None:
+    """A Conta financeira prevista (Cadastros › Banco): do tipo banco (como as listas de escolha,
+    services/bancos.COM_BANCO), ativa (`exigir_ativa`: quando ela é escolhida agora) e da MESMA
+    empresa da conta (sem empresa na conta, nenhuma serve). Travada como o cadastro."""
+    if banco_id is None:
+        return
+    banco = await session.get(Banco, banco_id, with_for_update=_TRAVA_LEVE)
+    if banco is None or banco.tipo != "banco" or banco.banco is None:
+        raise recusa("banco_invalido", MSG_BANCO_INVALIDO)
+    if exigir_ativa and not banco.ativa:
+        raise recusa("banco_inativo", MSG_BANCO_INATIVO)
+    if banco.company_id is None or banco.company_id != company_id:
+        raise recusa("banco_outra_empresa", MSG_BANCO_OUTRA_EMPRESA)
+
+
+@dataclass
+class Nomes:
+    """Os nomes dos cadastros de uma lista de contas (uma leitura de cada)."""
+
+    centros: dict[UUID, str]
+    agentes: dict[UUID, str]
+    empresas: dict[UUID, str]
+    categorias: dict[UUID, str]
+    bancos: dict[UUID, str]
+    lotes: dict[UUID, str]
+
+
+async def _nomes_de(session: AsyncSession, id_col, nome_col, ids: set) -> dict:
+    ids = {i for i in ids if i is not None}
+    if not ids:
+        return {}
+    return dict((await session.execute(select(id_col, nome_col).where(id_col.in_(ids)))).all())
+
+
+async def categorias_com_grupo(session: AsyncSession, ids: set[UUID]) -> dict[UUID, str]:
+    """{categoria: "Grupo › Nome"} (sem grupo, só o nome), uma leitura só."""
+    if not ids:
+        return {}
+    grupo = FinanceiroCategoria.__table__.alias("grupo")
+    linhas = await session.execute(
+        select(FinanceiroCategoria.id, FinanceiroCategoria.nome, grupo.c.nome)
+        .outerjoin(grupo, grupo.c.id == FinanceiroCategoria.parent_id)
+        .where(FinanceiroCategoria.id.in_(ids))
     )
-    agentes = (
-        dict(
-            (
-                await session.execute(
-                    select(FinanceiroAgente.id, FinanceiroAgente.nome).where(
-                        FinanceiroAgente.id.in_(agentes_ids)
-                    )
-                )
-            ).all()
-        )
-        if agentes_ids
-        else {}
+    return {i: f"{g} › {n}" if g else n for i, n, g in linhas.all()}
+
+
+async def nomes_dos_cadastros(session: AsyncSession, contas: list[FinanceiroConta]) -> Nomes:
+    """Os nomes do centro, do parceiro e (M-1101) da empresa (apelido), da categoria ("Grupo ›
+    Nome"), da conta financeira e do lote de Compras/DUIMP de cada conta."""
+    lotes = {i for c in contas if (o := origem_e_id(c))[0] in ORIGEM_LOTES and (i := o[1])}
+    return Nomes(
+        centros=await _nomes_de(
+            session, CentroCusto.id, CentroCusto.nome, {c.centro_custo_id for c in contas}
+        ),
+        agentes=await _nomes_de(
+            session, FinanceiroAgente.id, FinanceiroAgente.nome, {c.agente_id for c in contas}
+        ),
+        empresas=await _nomes_de(
+            session, Company.id, Company.apelido, {c.company_id for c in contas}
+        ),
+        categorias=await categorias_com_grupo(
+            session, {c.categoria_id for c in contas if c.categoria_id}
+        ),
+        bancos=await _nomes_de(session, Banco.id, Banco.nome, {c.banco_id for c in contas}),
+        lotes=await _nomes_de(session, ImportLote.id, ImportLote.nome, lotes),
     )
-    return centros, agentes
 
 
 # ------------------------------------------------------------- pagar: como, por quê e a baixa
@@ -334,10 +507,10 @@ async def conferir_visto(session: AsyncSession, conta: FinanceiroConta, visto: V
 
 def dia_do_pagamento(dia: date | None) -> date:
     """O dia da baixa: hoje quando não veio; nunca no futuro."""
-    hoje = datetime.now(BRT).date()
+    agora = hoje()
     if dia is None:
-        return hoje
-    if not 2000 <= dia.year <= hoje.year or dia > hoje:
+        return agora
+    if not 2000 <= dia.year <= agora.year or dia > agora:
         raise recusa("pago_em_invalido", "O dia do pagamento não pode ser depois de hoje.")
     return dia
 
@@ -372,6 +545,21 @@ async def contas_do_centro(session: AsyncSession, centro_id: UUID) -> int:
                 select(func.count())
                 .select_from(FinanceiroConta)
                 .where(FinanceiroConta.centro_custo_id == centro_id)
+            )
+        ).scalar_one()
+        or 0
+    )
+
+
+async def contas_da_categoria(session: AsyncSession, categoria_id: UUID) -> int:
+    """M-1101 (11): em quantas contas a pagar/receber a categoria está (o excluir da categoria,
+    M-1093, recusa a usada)."""
+    return int(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(FinanceiroConta)
+                .where(FinanceiroConta.categoria_id == categoria_id)
             )
         ).scalar_one()
         or 0

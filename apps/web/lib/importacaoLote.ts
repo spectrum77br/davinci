@@ -42,6 +42,9 @@ export type LoteImportacao = {
   // pagamento ao fechar ('frete' | 'contas'; vazio nos lotes de antes).
   fornecedor_id?: string | null
   fornecedor?: string | null
+  // M-1106 (M-1105, migration 0703): a Empresa compradora (id e apelido; null sem empresa).
+  company_id?: string | null
+  empresa?: string | null
   pagamento_destino?: string | null
 }
 
@@ -235,9 +238,54 @@ export function perguntaApagarPdf(lote: Pick<LoteImportacao, 'nome'>, tipo: Tipo
   return `Apagar o PDF da ${NOME_PDF[tipo]} do lote ${nomeDoLote(lote)}?`
 }
 
-/** Inserida a DUIMP, a oferta do pagamento (a de antes, sem "Bling" nem "DI"). */
+/** Inserida a DUIMP, a oferta do pagamento (a de antes, sem "Bling" nem "DI"). M-1109: sem o contato
+ *  fixo de antes: o parceiro se escolhe na janela. */
 export function perguntaPagamento(lote: Pick<LoteImportacao, 'nome'>): string {
-  return `Inserir o pagamento da DUIMP (isatrading) para o lote ${nomeDoLote(lote)}?`
+  return `Inserir o pagamento da DUIMP para o lote ${nomeDoLote(lote)}?`
+}
+
+// ── M-1109 (18/12/2026): a janela "Pagamento da DUIMP" lança em Contas › Pagar ───────────────────
+
+/** GET /api/importacao/lotes/{id}/di-pagamento: o parceiro sugerido (a linha DUIMP da Regra de lançamento) e
+ *  o que a janela mostra só para ler. */
+export type PreviaDuimp = {
+  parceiro_id: string | null
+  parceiro: string | null
+  empresa: string | null
+  categoria: string | null
+  centro_custo: string | null
+  numero_documento: string
+  origem: string
+  lancado?: boolean
+}
+
+export const TEXTO_DUIMP =
+  'Lança as contas a pagar em Contas › Pagar, no nome do parceiro escolhido, dividindo o valor total nas parcelas escolhidas.'
+export const ROTULO_PARCEIRO_DUIMP = 'Parceiro *'
+export const MSG_ESCOLHA_PARCEIRO = 'Escolha o parceiro.'
+
+/** O Nº do documento das contas: "EL06" numa só; "EL06/1, EL06/2" em 2; "EL06/1, EL06/2…" em mais. */
+export function documentosDaDuimp(numero: string, parcelas: number): string {
+  const n = Number.isInteger(parcelas) && parcelas > 0 ? parcelas : 1
+  if (n === 1) return numero
+  return `${numero}/1, ${numero}/2${n > 2 ? '…' : ''}`
+}
+
+/** "Nº do documento: EL06/1, EL06/2… · Centro de custo: Mala · Origem: DUIMP · EL06" ("—" sem centro). */
+export function linhaDaDuimp(
+  previa: Pick<PreviaDuimp, 'numero_documento' | 'centro_custo' | 'origem'>,
+  parcelas: number,
+): string {
+  return [
+    `Nº do documento: ${documentosDaDuimp(previa.numero_documento, parcelas)}`,
+    `Centro de custo: ${previa.centro_custo || '—'}`,
+    `Origem: ${previa.origem}`,
+  ].join(' · ')
+}
+
+/** O aviso de sucesso: "3x (mensal) em nome de <parceiro>." (o título é "Pagamento lançado"). */
+export function avisoDuimpLancada(parcelas: number, periodo: string, parceiro: string): string {
+  return `${parcelas}x (${periodo}) em nome de ${parceiro}.`
 }
 
 // ── Janela do PDF ─────────────────────────────────────────────────────────────

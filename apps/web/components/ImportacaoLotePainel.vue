@@ -25,7 +25,7 @@
 //
 // Pelo departamento DO LOTE (lote.categoria), não o aberto na tela: a aba Lote (outro pedido) usa o
 // mesmo painel. As respostas vão para quem abriu por funções (`onAtualizado`, `onFechamento`,
-// `onExcluido`, `onErro`, `onRecarregar`), não eventos: a gravação que termina depois de o painel
+// `onExcluido`, `onErro`), não eventos: a gravação que termina depois de o painel
 // fechar (fechar grava o pendente) ainda chega à lista. Textos sem "Bling" nem "DI".
 //
 // M-754 (Prévia 143, 11/12/2026): linha "Fornecedor" logo acima da DUIMP — a lista de Cadastros ›
@@ -34,6 +34,12 @@
 // nome; e o lote que já lançou as contas na Contas › Pagar (pagamento_destino 'contas') também só
 // mostra o nome: as contas são daquele Fornecedor (o servidor recusa a troca, fornecedor_lancado).
 // A Transportadora continua como está (são campos diferentes).
+// M-1103 (Financeiro passo 3, 18/12/2026): a linha e os textos dizem "Parceiro" (Cadastros › Financeiro ›
+// Parceiro; vazio "Escolher parceiro").
+// M-1106 (Financeiro passo 3, 18/12/2026): linha "Empresa compradora" logo acima do Parceiro — a mesma peça da
+// lista (ImportacaoFornecedor com `empresa`: GET /api/importacao/empresas, id e apelido, A–Z); vazio, "Escolher
+// empresa". Grava company_id pelo PATCH do lote, na mesma fila; travada como o Parceiro (as contas já lançadas
+// na Contas › Pagar: o servidor recusa, empresa_lancada) e a recusa avisa como a dele.
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
@@ -61,7 +67,6 @@ const props = defineProps<{
   onFechamento?: (lote: LoteImportacao) => void
   onExcluido?: (lote: LoteImportacao) => void
   onErro?: (mensagem: string) => void
-  onRecarregar?: () => void
 }>()
 const emit = defineEmits<{ fechar: [] }>()
 
@@ -149,9 +154,31 @@ async function gravarFornecedor(f: { id: string; nome: string }) {
     })
   } catch (e: any) {
     const m = e?.data?.detail?.message
-    props.onErro?.(typeof m === 'string' && m.trim() ? `Fornecedor: ${m}` : `Falha ao salvar o fornecedor: ${e?.data?.detail?.code || 'erro'}`)
+    props.onErro?.(typeof m === 'string' && m.trim() ? `Parceiro: ${m}` : `Falha ao salvar o parceiro: ${e?.data?.detail?.code || 'erro'}`)
   } finally {
     if (fornecedorGravando[lote.id]?.id === f.id) delete fornecedorGravando[lote.id]
+  }
+}
+
+// ── Empresa compradora (M-1106) ──────────────────────────────────────────────
+// Como o Parceiro: a escolhida aparece já (enquanto grava); a recusa volta à de antes e avisa.
+const empresaGravando = reactive<Record<string, { id: string; nome: string }>>({})
+const empresaId = computed(() => empresaGravando[props.lote.id]?.id ?? props.lote.company_id ?? null)
+const empresaNome = computed(() => empresaGravando[props.lote.id]?.nome ?? props.lote.empresa ?? null)
+async function gravarEmpresa(c: { id: string; nome: string }) {
+  const lote = props.lote
+  if (!podeEditar.value || fornecedorTravado.value || c.id === lote.company_id) return
+  empresaGravando[lote.id] = c
+  try {
+    await enfileirar(async () => {
+      const novo = await chamar(`/api/importacao/lotes/${lote.id}`, { method: 'PATCH', body: { company_id: c.id } })
+      props.onAtualizado?.(novo)
+    })
+  } catch (e: any) {
+    const m = e?.data?.detail?.message
+    props.onErro?.(typeof m === 'string' && m.trim() ? `Empresa compradora: ${m}` : `Falha ao salvar a empresa compradora: ${e?.data?.detail?.code || 'erro'}`)
+  } finally {
+    if (empresaGravando[lote.id]?.id === c.id) delete empresaGravando[lote.id]
   }
 }
 
@@ -393,9 +420,8 @@ function aoPdf(tipo: TipoPdf, novo: LoteImportacao, info: { inserido: boolean })
 }
 const aoPdfDuimp = (novo: LoteImportacao, info: { inserido: boolean }) => aoPdf('duimp', novo, info)
 const aoPdfSimulacao = (novo: LoteImportacao, info: { inserido: boolean }) => aoPdf('simulacao', novo, info)
-// A janela do pagamento: o lote lançado vai para a lista; o parcial relê os lotes.
+// A janela do pagamento: o lote lançado vai para a lista (M-1109: tudo ou nada, sem o "parcial").
 const aoPagamento = (novo: LoteImportacao) => props.onAtualizado?.(novo)
-const aoRecarregar = () => props.onRecarregar?.()
 // Inserida a DUIMP, a oferta do pagamento (como antes): já lançado, nada; sem o número, o aviso;
 // senão, a pergunta e a janela do pagamento — as duas com o lote do envio (`novo`), mesmo que o
 // painel já esteja em outro.
@@ -451,16 +477,34 @@ defineExpose({ gravarPendente })
     </div>
 
     <div :key="lote.id" class="painel-corpo">
-      <!-- M-754: o Fornecedor (Cadastros › Financeiro › Fornecedor), logo acima da DUIMP. -->
+      <!-- M-1106: a Empresa compradora (Cadastros › Empresas), logo acima do Parceiro; travada como ele. -->
+      <div class="painel-linha" data-linha="empresa">
+        <span class="painel-rotulo">Empresa compradora</span>
+        <div class="painel-valor">
+          <ImportacaoFornecedor
+            v-if="podeEditar && !fornecedorTravado"
+            empresa
+            :valor="empresaId"
+            :nome="empresaNome"
+            :api="api"
+            rotulo="Empresa compradora do lote"
+            compacto
+            @escolher="gravarEmpresa"
+          />
+          <span v-else class="painel-texto" :title="lote.empresa || undefined" data-empresa-texto>{{ lote.empresa || '—' }}</span>
+        </div>
+      </div>
+
+      <!-- M-754: o Parceiro (Cadastros › Financeiro › Parceiro, M-1103), logo acima da DUIMP. -->
       <div class="painel-linha" data-linha="fornecedor">
-        <span class="painel-rotulo">Fornecedor</span>
+        <span class="painel-rotulo">Parceiro</span>
         <div class="painel-valor">
           <ImportacaoFornecedor
             v-if="podeEditar && !fornecedorTravado"
             :valor="fornecedorId"
             :nome="fornecedorNome"
             :api="api"
-            rotulo="Fornecedor do lote"
+            rotulo="Parceiro do lote"
             compacto
             @escolher="gravarFornecedor"
           />
@@ -786,7 +830,6 @@ defineExpose({ gravarPendente })
       :lote="lotePagamento"
       :api="api"
       @atualizado="aoPagamento"
-      @recarregar="aoRecarregar"
       @fechar="pagamentoDe = null"
     />
   </aside>

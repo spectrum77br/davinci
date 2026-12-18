@@ -24,6 +24,8 @@
 //  (i) sem ser administrador, nada liga (a página: tests/financeiro-contas-m727.cjs);
 //  mais: a recusada segue marcada com o motivo; "N sem valor"; com 1, "Remover esta conta?";
 //  a rota inteira recusada (403); 1.001 marcadas; nenhum DELETE de uma nem confirm().
+// M-1102 (18/12/2026): as colunas da conta completa e a janela com Empresa e Categoria (obrigatórias no Incluir),
+// com as listas da GET /api/financeiro/contas/opcoes.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -115,7 +117,7 @@ const STUBS = {
   NuxtLink: { props: ['to'], setup: (p, { slots }) => () => Vue.h('a', { href: p.to }, slots.default?.()) },
 }
 
-const AVISO = 'Atenção: contas envolvem dinheiro. Confira fornecedor, valor e vencimento antes de excluir.'
+const AVISO = 'Atenção: contas envolvem dinheiro. Confira parceiro, valor e vencimento antes de excluir.'
 const SUMIU = 'Conta não encontrada.'
 
 // ---------------------------------------------------------------- o servidor dublê
@@ -174,8 +176,13 @@ function mundo({ user, recusar = [], rotaRecusa = null, n = 24 } = {}) {
     }
     if (!admin) throw recusa(403, { code: 'admin_only' })
     if (url === '/api/centros-custo' && metodo === 'GET') return []
-    if (url === '/api/financeiro/agentes/fornecedor' && metodo === 'GET') {
-      return ['hostinguer', ...TESTES].map((nome) => ({ id: `ag-${nome}`, nome }))
+    if (url === '/api/financeiro/contas/opcoes' && metodo === 'GET') {
+      return {
+        empresas: [{ id: 'emp-1', nome: 'empresa falsa' }],
+        categorias: [{ id: 'cat-1', nome: 'Despesa falsa', grupo_id: null, tipo: 'despesa' }],
+        contas_financeiras: [],
+        parceiros: ['hostinguer', ...TESTES].map((nome) => ({ id: `ag-${nome}`, nome, modelo_categoria_id: null })),
+      }
     }
     if (url === `${base}/previa` && metodo === 'POST') return [{ parcela: '—', vencimento: opts.body.vencimento, valor: opts.body.valor }]
     if (url === base && metodo === 'GET') return w.dados.map((x) => ({ ...x }))
@@ -250,7 +257,9 @@ async function montar(w) {
     await clicar('[data-acao="incluir"]')
     const m = modal('Incluir conta a pagar')
     assert.ok(m, 'a janela "Incluir conta a pagar" abriu')
+    await digitar(m.querySelector('[data-campo="company_id"]'), 'emp-1')
     await digitar(m.querySelector('[data-campo="agente_id"]'), `ag-${agente}`)
+    await digitar(m.querySelector('[data-campo="categoria_id"]'), 'cat-1')
     if (valor != null) await digitar(m.querySelector('[data-campo="valor"]'), valor)
     await digitar(m.querySelector('[data-campo="vencimento"]'), venc)
     // O Lançar espera a lista que será lançada (300 ms depois da última tecla): antes dela, o
@@ -311,8 +320,8 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     const ths = t.$$('table.tabela-padrao thead th')
     assert.equal(ths[0].getAttribute('aria-label'), 'Seleção')
     assert.equal(texto(ths[0]), '', 'cabeçalho vazio')
-    assert.deepEqual(ths.slice(1).map(texto), ['Centro de custo', 'Fornecedor', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
-    assert.match(ths[2].className, /\btext-left\b/, 'o Fornecedor à esquerda')
+    assert.deepEqual(ths.slice(1).map(texto), ['Empresa', 'Categoria', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Histórico', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento', 'Valor', 'Parcela', 'Situação', 'Origem', 'Pago'])
+    assert.match(ths[4].className, /\btext-left\b/, 'o Parceiro à esquerda')
     assert.ok(t.linhas().every((tr) => tr.children[0].querySelector('input[data-selecionar]')), 'uma caixinha por linha')
     // "—" sem valor; 12 de 24 sem valor.
     assert.equal(t.linhas().filter((tr) => texto(tr.querySelector('[data-coluna="valor"]')) === '—').length, 12)
@@ -340,10 +349,13 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
   {
     const t = await montar(mundo({ user: ADMIN, n: 1 }))
     const ths = t.$$('table.tabela-padrao thead th')
-    assert.deepEqual(ths.map(texto), ['', 'Valor', 'Fornecedor', 'PIX / conta', 'Vencimento', 'Parcela', 'Pago'])
-    assert.deepEqual(ths.slice(1).map((th) => th.dataset.ordemTh), ['valor', 'agente', 'pagamento', 'vencimento', 'parcela', 'pago'])
-    assert.equal(texto(t.linhas()[0].children[1]), '10,00')
-    assert.deepEqual([...t.cartoes()[0].querySelectorAll('[data-campo]')].map((el) => el.dataset.campo), ['valor', 'agente', 'pagamento', 'vencimento', 'parcela', 'pago'])
+    // M-1102: as colunas novas entram no lugar da fábrica (Empresa e Categoria no começo; Nº do documento depois do
+    // Histórico; Mês de referência depois da Emissão; Situação e Origem depois da Parcela).
+    assert.deepEqual(ths.map(texto), ['', 'Empresa', 'Categoria', 'Valor', 'Parceiro', 'PIX / conta', 'Nº do documento', 'Mês de referência', 'Vencimento', 'Parcela', 'Situação', 'Origem', 'Pago'])
+    const visiveis = ['empresa', 'categoria', 'valor', 'agente', 'pagamento', 'documento', 'competencia', 'vencimento', 'parcela', 'situacao', 'origem', 'pago']
+    assert.deepEqual(ths.slice(1).map((th) => th.dataset.ordemTh), visiveis)
+    assert.equal(texto(t.linhas()[0].children[3]), '10,00')
+    assert.deepEqual([...t.cartoes()[0].querySelectorAll('[data-campo]')].map((el) => el.dataset.campo), visiveis)
     t.fechar()
   }
   localStorage.clear()
@@ -401,7 +413,7 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     const botoes = [...ed.querySelectorAll('button')].map(texto)
     assert.ok(!botoes.some((b) => /remover|excluir/i.test(b)), `sem o "remover": ${botoes}`)
     assert.ok(botoes.includes('Salvar') && botoes.includes('Cancelar'), 'Salvar e Cancelar')
-    assert.equal(ed.querySelectorAll('input, textarea, select').length, 6, 'Centro de custo, Fornecedor, Emissão, Vencimento, Observação e Valor')
+    assert.equal(ed.querySelectorAll('input, textarea, select').length, 11, 'Empresa, Parceiro, Categoria, Centro de custo, Valor, Nº do documento, Emissão, Mês de referência, Vencimento, Conta financeira prevista e Histórico')
     assert.equal(ed.querySelector('[data-repeticao]'), null, 'editar não mexe na Repetição')
     await t.digitar(ed.querySelector('[data-campo="observacao"]'), 'nota')
     await t.clicar(ed.querySelector('[data-acao="salvar"]'))
@@ -452,7 +464,7 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     assert.equal(texto(naJanela('[data-texto="titulo"]')), 'Excluir selecionadas')
     assert.equal(texto(naJanela('[data-texto="frase"]')), 'Remover as 2 contas selecionadas?')
     assert.equal(naJanela('[data-lista-selecao]'), null, 'a lista da peça dá lugar à tabela da tela')
-    assert.deepEqual([...janela().querySelectorAll('[data-contas-janela] thead th')].map(texto), ['Fornecedor', 'Parcela', 'Valor', 'Vencimento'])
+    assert.deepEqual([...janela().querySelectorAll('[data-contas-janela] thead th')].map(texto), ['Parceiro', 'Parcela', 'Valor', 'Vencimento'])
     assert.deepEqual(linhasDaJanela(), [['TESTE conta A', '—', '1,00', '31/12/2030'], ['TESTE conta B', '—', '2,00', '31/12/2030']])
     assert.equal(texto(naJanela('[data-texto="total"]')), 'Total: R$ 3,00')
     assert.equal(texto(naJanela('[data-aviso="dinheiro"]')), AVISO)

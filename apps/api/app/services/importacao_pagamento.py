@@ -11,14 +11,15 @@ e continua texto livre). Ao fechar, o pagamento vai para:
   entrega). Pede o Fornecedor e o Valor realizado > 0 e lança, NA MESMA gravação do fechamento, a
   conta do Valor realizado: Fornecedor, centro de custo com o nome do departamento (Celular,
   Eletro, Mala), observação "Lote AG299", emissão = a data do fechamento e origem
-  'importacao_lote:<id do lote>'.
+  'importacao_lote:<id do lote>' (M-1107: origem 'compras' + origem_id = o id do lote).
   À vista: uma conta (Parcela "—"); parcelado: a regra da Contas (services/financeiro_contas
   .lancamentos, mensal, o Total dividido, os centavos na última). O lote sai da aba Frete
   (`pagamento_destino` = 'contas': não é cobrado duas vezes).
 
 Não duplica: o lote que já tem conta (reaberto e fechado de novo) não lança outra e não muda o
-destino; e o Fornecedor dele não muda mais (as contas são dele). Nada sai do DaVinci (o pagamento
-da DUIMP, di-pagamento, é outro e não muda).
+destino; e o Fornecedor dele não muda mais (as contas são dele). Nada sai do DaVinci. O pagamento
+da DUIMP (di-pagamento) é outro: até a M-1109 ia para o Bling; desde ela lança em Contas › Pagar
+pela mesma porta, com a origem 'duimp' (`parcelas_da_duimp`, `previa_da_duimp`).
 
 Lote fechado ANTES da M-753 (`pagamento_destino` vazio) e reaberto: ao reabrir ganha 'antes' e fecha
 de novo como sempre fechou, sem pedir o pagamento e sem lançar conta (o pagamento dele já foi
@@ -26,42 +27,61 @@ tratado; pedir agora lançaria em dobro ou, sem Valor realizado, deixaria o lote
 continua na aba Frete como estava.
 
 `conferir` é PURA: um problema = `RecusaError` 400 e nada é gravado (a rota chama antes de gravar).
+
+M-1105 (Financeiro fase 3, 18/12/2026): o lote ganha a "Empresa compradora" (`company_id`, de
+Cadastros › Empresas; opcional), gravada pelo PATCH do lote e travada como o Fornecedor: com as
+contas do lote lançadas, não muda mais. A lista do campo (`empresas`) vem com a permissão da
+Compras.
+
+M-1107 (Financeiro passo 3, 18/12/2026): as contas do Fechar lote saem pela porta única
+(services/financeiro_lancar.criar_conta) com a Empresa compradora do lote, a categoria da Regra de
+lançamento e a origem 'compras' + o id do lote; `conta_lancada` procura pelo par. Cada parcela se
+exclui sozinha em Financeiro › Contas; sem nenhuma, o lote volta a lançar e o Parceiro a mudar.
+
+M-1108/M-1109 (18/12/2026): o pagamento da DUIMP (janela "Pagamento da DUIMP") lança SEMPRE em
+Contas › Pagar pela mesma porta, no nome do parceiro escolhido na janela (a linha DUIMP da Regra de
+lançamento só sugere): `parcelas_da_duimp` monta as parcelas, `previa_da_duimp` o que a janela
+mostra e `lancar_duimp` lança (origem 'duimp' + o id do lote).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ImportLote, ImportLoteItem
+from app.models import Company, ImportLote, ImportLoteItem
 from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.schemas.financeiro_contas import PARCELAS_MAX, Parcelamento, Repeticao
 from app.services import financeiro_contas as contas
+from app.services import financeiro_juncoes, financeiro_lancar
 from app.services.importacao_fechar import RecusaError
 
 FRETE, CONTAS = "frete", "contas"
 # O lote fechado antes da M-753 e reaberto (marcado ao reabrir): fecha sem pedir o pagamento.
 ANTES = "antes"
-ORIGEM = "importacao_lote:"
+# M-1107: as contas do lote saem com a origem 'compras' + origem_id = o id do lote.
+ORIGEM = "compras"
+ORIGEM_ANTIGA = "importacao_lote:"
 CENTAVO = Decimal("0.01")
 ZERO = Decimal("0")
 
 MSG_SEM_REALIZADO = "Preencha o Valor realizado do lote antes de fechar."
-MSG_FORNECEDOR = "Escolha o fornecedor do lote."
+# M-1099: Fornecedor e Cliente viraram o Parceiro (as recusas dizem "parceiro").
+MSG_FORNECEDOR = "Escolha o parceiro do lote."
 MSG_DESTINO = "O lote tem Frete %: escolha Planilha de frete ou Contas › Pagar."
 MSG_SO_CONTAS = "O lote não tem Frete %: o pagamento vai para Contas › Pagar."
 MSG_PARCELAS = f"Parcelas: de 1 a {PARCELAS_MAX}."
 MSG_VENCIMENTO = "Informe o vencimento."
 MSG_FORNECEDOR_LANCADO = (
-    "As contas deste lote já foram lançadas na Contas › Pagar: o Fornecedor não muda mais."
+    "As contas deste lote já foram lançadas na Contas › Pagar: o Parceiro não muda mais."
 )
 ROTULO_DEPARTAMENTO = {"celular": "Celular", "eletro": "Eletro", "mala": "Mala"}
 
@@ -82,8 +102,9 @@ class Pagamento:
 
 
 def origem_do_lote(lote_id: UUID | str) -> str:
-    """'importacao_lote:<id>': marca as contas lançadas pelo lote (e impede a 2ª vez)."""
-    return f"{ORIGEM}{lote_id}"
+    """'importacao_lote:<id>': a marca das contas do lote ANTES da M-1107 (a migration 0704 troca
+    por origem 'compras' + origem_id = o lote)."""
+    return f"{ORIGEM_ANTIGA}{lote_id}"
 
 
 def tem_frete(frete_pct: Any) -> bool:
@@ -185,8 +206,9 @@ def lancamentos(realizado: Decimal, prazo: Prazo) -> list[contas.Lancamento]:
 
 
 async def conferir_fornecedor(session: AsyncSession, fornecedor_id: UUID) -> None:
-    """O Fornecedor existe no cadastro Financeiro (papel fornecedor), travado até gravar (a regra
-    da Contas, conferir_agente). Senão, a recusa do Fechar (400, nada gravado)."""
+    """O Parceiro existe no cadastro Financeiro (M-1099: qualquer um, mesmo inativo — basta
+    existir), travado até gravar (a regra da Contas, conferir_agente). Senão, a recusa do Fechar
+    (400, nada gravado)."""
     try:
         await contas.conferir_agente(session, "pagar", fornecedor_id)
     except HTTPException as exc:
@@ -214,12 +236,45 @@ async def nomes_dos_fornecedores(session: AsyncSession, ids: set[UUID]) -> dict[
     return dict(linhas.all())
 
 
+MSG_EMPRESA_LANCADA = (
+    "As contas deste lote já foram lançadas na Contas › Pagar: a Empresa compradora não muda mais."
+)
+
+
+async def conferir_empresa(session: AsyncSession, company_id: UUID) -> None:
+    """M-1105: a Empresa compradora existe em Cadastros › Empresas, travada até gravar (a regra da
+    Contas, conferir_empresa). Senão, a recusa do lote (400, nada gravado)."""
+    try:
+        await contas.conferir_empresa(session, company_id)
+    except HTTPException as exc:
+        detalhe = exc.detail if isinstance(exc.detail, dict) else {}
+        raise RecusaError("empresa", str(detalhe.get("mensagem"))) from None
+
+
+async def nomes_das_empresas(session: AsyncSession, ids: set[UUID]) -> dict[UUID, str]:
+    """M-1105: o apelido de várias empresas de uma vez (nenhuma leitura sem ids)."""
+    if not ids:
+        return {}
+    linhas = await session.execute(select(Company.id, Company.apelido).where(Company.id.in_(ids)))
+    return dict(linhas.all())
+
+
+async def empresas(session: AsyncSession) -> list[dict[str, str]]:
+    """M-1105: Cadastros › Empresas, A–Z pelo apelido: só o id e o apelido (a lista do lote). Os
+    dados da empresa continuam com a permissão `empresa`; quem edita o lote tem importacao."""
+    linhas = await session.execute(
+        select(Company.id, Company.apelido).order_by(func.lower(Company.apelido), Company.id)
+    )
+    return [{"id": str(i), "apelido": a} for i, a in linhas.all()]
+
+
 async def fornecedores(session: AsyncSession) -> list[dict[str, str]]:
-    """Cadastros › Financeiro › Fornecedor, A–Z: só o id e o nome (a lista do lote). Os documentos e
-    os dados de pagamento ficam no Financeiro."""
+    """Cadastros › Financeiro › Parceiro, A–Z: só o id e o nome (a lista do lote). Os documentos e
+    os dados de pagamento ficam no Financeiro. M-1099: sem papel e só os ATIVOS (o do lote que ficou
+    inativo continua no lote: a tela o mostra pelo nome)."""
     linhas = await session.execute(
         select(FinanceiroAgente.id, FinanceiroAgente.nome)
-        .where(FinanceiroAgente.papel == "fornecedor")
+        .where(FinanceiroAgente.ativo.is_(True))
         .order_by(func.lower(FinanceiroAgente.nome), FinanceiroAgente.id)
     )
     return [{"id": str(i), "nome": n} for i, n in linhas.all()]
@@ -237,13 +292,21 @@ def marcar_ao_reabrir(lote: ImportLote) -> None:
 
 
 async def conta_lancada(session: AsyncSession, lote_id: UUID) -> bool:
-    """O lote já lançou as contas dele (fechado antes, reaberto)."""
+    """O lote já lançou as contas dele (fechado antes, reaberto). M-1107: pelo par origem 'compras'
+    + origem_id = o lote (e, até a migration 0704 rodar, a origem antiga em texto)."""
     return bool(
         (
             await session.execute(
                 select(func.count())
                 .select_from(FinanceiroConta)
-                .where(FinanceiroConta.origem == origem_do_lote(lote_id))
+                .where(
+                    or_(
+                        and_(
+                            FinanceiroConta.origem == ORIGEM, FinanceiroConta.origem_id == lote_id
+                        ),
+                        FinanceiroConta.origem == origem_do_lote(lote_id),
+                    )
+                )
             )
         ).scalar_one()
     )
@@ -345,34 +408,130 @@ async def preparar(
     return Plano(pagamento, tuple(lista), centro.id)
 
 
-def gravar(
+async def gravar(
     session: AsyncSession, lote: ImportLote, plano: Plano, fechamento: date, user_id: UUID | None
 ) -> list[FinanceiroConta]:
     """O destino e, quando veio um, o Fornecedor no lote (M-875: sem um, o do lote fica como está)
     e, em 'contas', as contas a pagar (sem commit: a rota grava junto com o fechamento, numa
-    transação só)."""
-    grupo = uuid4() if len(plano.lista) > 1 else None
-    novas = [
-        FinanceiroConta(
-            tipo="pagar",
-            centro_custo_id=plano.centro_id,
-            agente_id=plano.pagamento.fornecedor_id,
-            observacao=observacao_do_lote(lote),
-            emissao=fechamento,
-            vencimento=x.vencimento,
-            valor=x.valor,
-            parcela_tipo=x.parcela_tipo,
-            parcela_numero=x.numero,
-            parcela_total=x.total,
-            frequencia=x.frequencia,
-            grupo_id=grupo,
-            created_by=user_id,
-            origem=origem_do_lote(lote.id),
-        )
-        for x in plano.lista
-    ]
-    session.add_all(novas)
+    transação só).
+
+    M-1107: as contas saem pela porta única (financeiro_lancar.criar_conta) com a Empresa
+    compradora do lote, a categoria da Regra de lançamento, o centro do lote, a emissão = o dia do
+    fechamento e a origem 'compras' + o id do lote. Uma recusa da porta vira a do Fechar (400)."""
+    novas: list[FinanceiroConta] = []
+    if plano.lista:
+        assert plano.pagamento.fornecedor_id is not None
+        regra = await financeiro_juncoes.da_juncao(session, ORIGEM)
+        try:
+            novas = await financeiro_lancar.criar_conta(
+                session,
+                tipo="pagar",
+                agente_id=plano.pagamento.fornecedor_id,
+                parcelas=[(x.vencimento, x.valor) for x in plano.lista],
+                parcela_tipo=plano.lista[0].parcela_tipo,
+                observacao=observacao_do_lote(lote),
+                origem=ORIGEM,
+                origem_id=lote.id,
+                emissao=fechamento,
+                company_id=lote.company_id,
+                categoria_id=regra.categoria_id,
+                centro_custo_id=plano.centro_id,
+                user_id=user_id,
+            )
+        except HTTPException as exc:
+            detalhe = exc.detail if isinstance(exc.detail, dict) else {}
+            raise RecusaError(
+                str(detalhe.get("code") or "contas"),
+                str(detalhe.get("message") or "Não foi possível lançar as contas."),
+            ) from None
     if plano.pagamento.fornecedor_id is not None:
         lote.fornecedor_id = plano.pagamento.fornecedor_id
     lote.pagamento_destino = plano.pagamento.destino
     return novas
+
+
+# --------------------------------------------------------------- M-1108/M-1109: a DUIMP
+
+ORIGEM_DUIMP = "duimp"
+
+
+def parcelas_da_duimp(
+    valor_total: Decimal, n: int, periodo: str, primeiro: date
+) -> list[tuple[date, Decimal]]:
+    """[(vencimento, valor)] do pagamento da DUIMP: o total dividido como na Contas
+    (financeiro_contas._dividir: em centavos, o que sobra na última); mensal = o mesmo dia mês a mês
+    (no mês sem o dia, o último); semanal = o 1º vencimento + 7 dias por parcela."""
+    valores = contas._dividir(Decimal(valor_total).quantize(CENTAVO), n)
+    if periodo == "semanal":
+        datas = [primeiro + timedelta(days=7 * i) for i in range(n)]
+    else:
+        datas = [contas.somar_meses(primeiro, i) for i in range(n)]
+    return list(zip(datas, valores, strict=True))
+
+
+def origem_da_duimp(lote: ImportLote) -> str:
+    """O texto da coluna Origem das contas da DUIMP: "DUIMP · EL06"."""
+    return f"{contas.ORIGEM_ROTULO[ORIGEM_DUIMP]} · {lote.nome}"
+
+
+async def duimp_lancada(session: AsyncSession, lote_id: UUID) -> bool:
+    """Já há conta da DUIMP deste lote (origem 'duimp' + origem_id = o lote)?"""
+    return await financeiro_lancar.ja_lancado(session, ORIGEM_DUIMP, lote_id)
+
+
+async def previa_da_duimp(session: AsyncSession, lote: ImportLote) -> dict[str, Any]:
+    """O que a janela "Pagamento da DUIMP" mostra (M-1109): o parceiro sugerido (o da linha DUIMP
+    da Regra de lançamento; vazio sem ele), a Empresa compradora do lote, a categoria da linha
+    DUIMP, o centro do lote, o Nº do documento (o nome do lote) e a Origem. Só lê."""
+    regra = await financeiro_juncoes.da_juncao(session, ORIGEM_DUIMP)
+    centro = await centro_do_lote(session, lote.categoria)
+    categorias = await contas.categorias_com_grupo(
+        session, {regra.categoria_id} if regra.categoria_id else set()
+    )
+    empresas = await nomes_das_empresas(session, {lote.company_id} if lote.company_id else set())
+    return {
+        "parceiro_id": str(regra.parceiro_id) if regra.parceiro_id else None,
+        "parceiro": await nome_do_fornecedor(session, regra.parceiro_id),
+        "empresa": empresas.get(lote.company_id) if lote.company_id else None,
+        "categoria": categorias.get(regra.categoria_id) if regra.categoria_id else None,
+        "centro_custo": centro.nome if centro is not None else None,
+        "numero_documento": lote.nome,
+        "origem": origem_da_duimp(lote),
+        "lancado": (lote.di_pagamento or {}).get("status") == "ok"
+        or await duimp_lancada(session, lote.id),
+    }
+
+
+async def lancar_duimp(
+    session: AsyncSession,
+    lote: ImportLote,
+    *,
+    parceiro_id: UUID,
+    valor_total: Decimal,
+    parcelas: int,
+    periodo: str,
+    primeiro_vencimento: date,
+    user_id: UUID | None,
+) -> list[FinanceiroConta]:
+    """As contas da DUIMP em Contas › Pagar, pela porta única (sem commit; o lote já vem travado
+    e conferido pela rota): o parceiro escolhido (existe; inativo aceito), a Empresa compradora do
+    lote (vazia sem ela), a categoria da linha DUIMP da Regra de lançamento, o centro do lote (vazio
+    se não achar), o Nº do documento como no Bling ("EL06" numa só; "EL06/1", "EL06/2"…
+    parcelado), a observação "DUIMP <nº> · lote <nome>", a emissão de hoje (Brasília), o Mês de
+    referência = o mês da emissão e a origem 'duimp' + o id do lote."""
+    regra = await financeiro_juncoes.da_juncao(session, ORIGEM_DUIMP)
+    centro = await centro_do_lote(session, lote.categoria)
+    return await financeiro_lancar.criar_conta(
+        session,
+        tipo="pagar",
+        agente_id=parceiro_id,
+        parcelas=parcelas_da_duimp(valor_total, parcelas, periodo, primeiro_vencimento),
+        observacao=f"DUIMP {(lote.di_numero or '').strip()} · lote {lote.nome}",
+        origem=ORIGEM_DUIMP,
+        origem_id=lote.id,
+        company_id=lote.company_id,
+        categoria_id=regra.categoria_id,
+        centro_custo_id=centro.id if centro is not None else None,
+        numero_documento=lote.nome,
+        user_id=user_id,
+    )

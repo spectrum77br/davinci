@@ -228,7 +228,8 @@ class ImportLote(Base, TimestampMixin):
     frete_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
     adicional: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     # Simulação + DI (migration 0214): PDF da simulação anexada ao lote,
-    # nº/PDF da DI anexados manualmente e o estado do pagamento no Bling.
+    # nº/PDF da DI anexados manualmente e o estado do pagamento (no Bling até a
+    # M-1109; desde ela, em Contas › Pagar: destino "contas" e conta_ids).
     simulacao_pdf: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     di_numero: Mapped[str | None] = mapped_column(Text, nullable=True)
     di_pdf: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
@@ -245,6 +246,14 @@ class ImportLote(Base, TimestampMixin):
         index=True,
     )
     pagamento_destino: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-1105 (18/12/2026, migration 0703): a "Empresa compradora" do lote (a empresa das contas da
+    # Compras e da DUIMP, na Regra de lançamento); opcional. RESTRICT: a empresa usada aqui não sai.
+    company_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
 
 class ImportLoteItem(Base, TimestampMixin):

@@ -8,6 +8,8 @@
 //    a conta sai de Em aberto, com o aviso e o Desfazer; a paga não abre a edição;
 //  - outra pessoa pagou antes, a resposta se perdeu ou a leitura chegou atrasada: a tela mostra o que está gravado;
 //  - quem não é administrador não dá baixa; a janela de excluir avisa que a paga não sai.
+// M-1102 (18/12/2026): a Observação virou "Histórico"; o Em aberto | Pagas | Todas é o Estado (data-estado) e vale
+// também na Receber (Em aberto | Recebidas | Todas, sem o Pago).
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const { JSDOM } = require('jsdom')
@@ -60,7 +62,7 @@ const CONTAS = () => [
   const ex = lib.linhasExcel([r1, p1], lib.colunasDa('pagar'))
   const col = (nome) => ex[0].indexOf(nome)
   assert.equal(ex[1][col('PIX / conta')], 'cliente@exemplo.com')
-  assert.equal(ex[1][col('Observação')], 'Reembolso Manutenção · pedido 261024E8WWBNPK\ncliente devolveu o frete\ncombinado por mensagem')
+  assert.equal(ex[1][col('Histórico')], 'Reembolso Manutenção · pedido 261024E8WWBNPK\ncliente devolveu o frete\ncombinado por mensagem')
   assert.equal(ex[1][col('Pago')], null)
   assert.deepEqual(ex[2][col('Pago')], { data: '2026-12-01' })
   assert.deepEqual(lib.opcoesDaColuna(CONTAS(), 'pago').map((o) => o.rotulo), ['01/12/2026', '(em branco)'])
@@ -145,8 +147,8 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     const { banco, $, ids, cel, txt, clicar, enviar, pagos } = t
     // Abre em Em aberto, com as contagens.
     assert.deepEqual(ids(), ['r1', 'b1', 's1'])
-    assert.equal(txt($('[data-situacao]')), 'Em aberto3 Pagas1 Todas'.replace(/ /g, '').replace('Em', 'Em '), 'as três opções')
-    assert.equal($('[data-situacao-opcao="abertas"]').getAttribute('aria-pressed'), 'true')
+    assert.equal(txt($('[data-estado]')), 'Em aberto3 Pagas1 Todas'.replace(/ /g, '').replace('Em', 'Em '), 'as três opções')
+    assert.equal($('[data-estado-opcao="abertas"]').getAttribute('aria-pressed'), 'true')
     // O PIX e o motivo na linha.
     assert.equal(txt(cel('r1', 'pagamento')), 'PIXcliente@exemplo.com')
     assert.equal(txt(cel('b1', 'pagamento')), 'TransferênciaBanco X · Ag. 0001 · Conta 12345-6')
@@ -210,10 +212,10 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     assert.equal($('[data-janela="pago"]'), null)
     assert.deepEqual(ids(), ['b1', 's1'], 'sai de Em aberto')
     assert.match(txt($('[data-feito]')), /^Cliente Exemplo · R\$ 91,20: paga em 10\/12\/2026\./)
-    assert.match(txt($('[data-situacao]')), /Em aberto2Pagas2/)
+    assert.match(txt($('[data-estado]')), /Em aberto2Pagas2/)
 
     // Em Pagas: a data, e o clique na linha abre o Pago (nunca a edição), com o Desfazer.
-    await clicar($('[data-situacao-opcao="pagas"]'))
+    await clicar($('[data-estado-opcao="pagas"]'))
     assert.deepEqual(ids().sort(), ['p1', 'r1'])
     assert.equal(txt(cel('r1', 'pago')), '10/12/2026')
     assert.equal(cel('p1', 'pago').querySelector('span').title, 'Baixa de Harry Teste')
@@ -229,7 +231,7 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     assert.match(txt($('[data-feito]')), /voltou para Em aberto/)
     assert.deepEqual(ids(), ['p1'])
     // Todas: tudo junto; e a aberta segue abrindo a edição.
-    await clicar($('[data-situacao-opcao="todas"]'))
+    await clicar($('[data-estado-opcao="todas"]'))
     assert.equal(ids().length, 4)
     await clicar($('tr[data-conta="b1"]'))
     assert.ok($('[data-janela="conta"]'))
@@ -253,7 +255,7 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     assert.equal(banco.contas.find((c) => c.id === 'b1').pago_em, '2026-12-14')
     // Aberta de propósito depois, aí sim tem o Desfazer.
     await clicar([...$('[data-janela="pago"]').querySelectorAll('button')].find((b) => txt(b) === 'Fechar'))
-    await clicar($('[data-situacao-opcao="pagas"]'))
+    await clicar($('[data-estado-opcao="pagas"]'))
     await clicar($('tr[data-conta="b1"]'))
     assert.ok($('[data-acao="desfazer-pago"]'))
     // E o contrário: outra pessoa já desfez; o botão não vira "Marcar como paga".
@@ -378,7 +380,7 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     // Sem dados de pagamento: a janela leva ao cadastro. Sem a caixinha Editar da Pagar: o botão apagado.
     const t = await tela()
     await t.clicar(t.cel('s1', 'pago').querySelector('[data-acao="pago"]'))
-    assert.equal(t.$('[data-janela="pago"] [data-dado="pagamento"] a').getAttribute('href'), '/cadastros/financeiro-fornecedor')
+    assert.equal(t.$('[data-janela="pago"] [data-dado="pagamento"] a').getAttribute('href'), '/cadastros/financeiro-parceiro')
     t.fim()
     const n = await tela({ admin: false })
     const b = n.cel('r1', 'pago').querySelector('[data-acao="pago"]')
@@ -399,13 +401,14 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     await g2.clicar(g2.cel('s1', 'pago').querySelector('[data-acao="pago"]'))
     const dado = g2.$('[data-janela="pago"] [data-dado="pagamento"]')
     assert.equal(dado.querySelector('a'), null, 'sem o link do cadastro')
-    assert.match(g2.txt(dado), /Cadastros › Financeiro › Fornecedor \(só o administrador\)\./)
+    assert.match(g2.txt(dado), /Cadastros › Financeiro › Parceiro \(só o administrador\)\./)
     g2.fim()
   }
   {
-    // A Receber fica como era: sem PIX, sem Pago e sem o Em aberto | Pagas.
+    // A Receber: sem PIX e sem Pago; M-1102 (4): Em aberto | Recebidas | Todas, abre em Em aberto.
     const t = await tela({ tipo: 'receber', contas: [conta('c1', { tipo: 'receber', agente: 'Loja' })] })
-    assert.equal(t.$('[data-situacao]'), null)
+    assert.equal(t.txt(t.$('[data-estado]')), 'Em aberto1Recebidas0Todas')
+    assert.equal(t.$('[data-estado-opcao="abertas"]').getAttribute('aria-pressed'), 'true')
     assert.equal(t.$('[data-acao="pago"]'), null)
     assert.equal(t.$('td[data-coluna="pagamento"]'), null)
     assert.deepEqual(t.ids(), ['c1'])

@@ -262,11 +262,13 @@ function fileiras(h) {
     // (cadastro-financeiro-m726.cjs). M-789: Marketing › Insumos e Tipos também
     // (cadastro-marketing-insumos-m789.cjs). M-919: Venda › Equipe também (cadastro-venda-equipe.cjs).
     // M-972: Financeiro › Cliente modelo e Fornecedor modelo também (cadastro-financeiro-modelo-m972.cjs).
+    // M-1103: viraram Parceiro e Parceiro modelo (as mesmas duas páginas e os mesmos dois testes).
     // M-1068: Financeiro › Conta financeira também (bancos-sfc.cjs, a página que era a aba Banco).
     // M-1094: Financeiro › Categoria também (cadastro-financeiro-categoria-m1094.cjs); pelo caminho, porque
     // Estoque › Categoria e Venda › Categoria ficam.
+    // M-1106: Financeiro › Regra de lançamento também (cadastro-financeiro-regra-lancamento-m1106.cjs).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Serviços', 'Fornecedor', 'Cliente', 'Cliente modelo', 'Fornecedor modelo', 'Conta financeira', 'Insumos', 'Tipos', 'Equipe'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes' && t.to !== '/cadastros/financeiro-categoria').map((t) => t.to)
+      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Serviços', 'Parceiro', 'Parceiro modelo', 'Conta financeira', 'Regra de lançamento', 'Insumos', 'Tipos', 'Equipe'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes' && t.to !== '/cadastros/financeiro-categoria').map((t) => t.to)
     assert.equal(subabas.length, 9, '9 sub-abas (M-755: Celular, E-mail e Servidor subiram para a aba Contas)')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

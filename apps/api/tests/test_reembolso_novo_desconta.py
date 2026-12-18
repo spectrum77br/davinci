@@ -24,15 +24,17 @@ from app import db as app_db
 from app.config import get_settings
 from app.models import (
     BlingOrder,
+    Company,
     ConciliacaoLoja,
     ConciliacaoMovimento,
     ConciliacaoPedido,
     Integration,
     Refund,
+    Store,
     StoreInfo,
     UserRole,
 )
-from app.models.enums import IntegrationPlatform
+from app.models.enums import IntegrationPlatform, Marketplace
 from app.models.reembolso import Reembolso
 from app.security.cipher import encrypt_json
 from app.services import erp_acesso, verificar_margem
@@ -123,6 +125,17 @@ async def casos(db, make_user):
     db.add(
         StoreInfo(
             user_id=dono.id, platform="shopee", account_name="Jlas", bling_store_id=LOJA_BLING
+        )
+    )
+    # M-1107: a conta do reembolso leva a empresa da loja do pedido (pelo nº da loja no Bling).
+    empresa = Company(razao_social="EMPRESA EXEMPLO M1107 LTDA", apelido="exemplo-m1107")
+    db.add(empresa)
+    await db.flush()
+    db.add(
+        Store(
+            company_id=empresa.id,
+            marketplace=Marketplace.SHOPEE,
+            bling_store_id=int(LOJA_BLING),
         )
     )
     loja = ConciliacaoLoja(

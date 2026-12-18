@@ -13,6 +13,7 @@ O cadastro único das equipes de venda. Quem monta nome, opção ou conversão d
   Fornecedor; opcional. RESTRICT: fornecedor usado em equipe não sai do cadastro.
 - `comissao_pct` (M-947, migration 0662): a Comissão da equipe, em % (0.40 = 0,40%); opcional. Só
   cadastro: nada é calculado com ela aqui.
+- `company_id` (M-1105, migration 0703): a Empresa pagadora (Cadastros › Empresas); opcional.
 
 Os códigos 201 e 10001 de `users.sales_teams` são soltos: não são equipe e não entram aqui.
 """
@@ -69,6 +70,14 @@ class Equipe(Base):
         index=True,
     )
     comissao_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    # M-1105 (18/12/2026, migration 0703): a "Empresa pagadora" da equipe (a empresa da conta da
+    # Comissão, na Regra de lançamento); opcional. RESTRICT: a empresa usada aqui não sai.
+    company_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     criado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

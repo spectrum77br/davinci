@@ -115,6 +115,13 @@ PAGINAS: dict[str, str] = {
     "/cadastros/financeiro-conta-financeira": "Cadastros › Financeiro › Conta financeira",
     # M-1094 (Financeiro fase 2, 17/12/2026): a aba Categoria (a categoria financeira).
     "/cadastros/financeiro-categoria": "Cadastros › Financeiro › Categoria",
+    # M-1103 (Financeiro passo 3, 18/12/2026): Fornecedor e Cliente viraram o Parceiro, e os modelos
+    # o Parceiro modelo (as abas de cima ficam para os registros antigos; o casamento é por trecho
+    # inteiro: o Parceiro não pega o Parceiro modelo).
+    "/cadastros/financeiro-parceiro": "Cadastros › Financeiro › Parceiro",
+    "/cadastros/financeiro-parceiro-modelo": "Cadastros › Financeiro › Parceiro modelo",
+    # M-1106 (Financeiro fase 3, 18/12/2026): a aba Regra de lançamento (as 7 junções).
+    "/cadastros/financeiro-regra-lancamento": "Cadastros › Financeiro › Regra de lançamento",
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
     "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
     "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
@@ -320,6 +327,12 @@ API: dict[str, str] = {
     "/api/financeiro/agente-modelos/cliente": "Cadastros › Financeiro › Cliente modelo",
     # M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria.
     "/api/financeiro/categorias": "Cadastros › Financeiro › Categoria",
+    # M-1099/M-1100 (18/12/2026): o Parceiro e o Parceiro modelo (as rotas de cima ficam, com os
+    # nomes de antes, para os eventos antigos).
+    "/api/financeiro/parceiros": "Cadastros › Financeiro › Parceiro",
+    "/api/financeiro/parceiro-modelos": "Cadastros › Financeiro › Parceiro modelo",
+    # M-1105 (18/12/2026): Cadastros › Financeiro › Regra de lançamento.
+    "/api/financeiro/juncoes": "Cadastros › Financeiro › Regra de lançamento",
     "/api/historico": "Cadastros › Usuários › Histórico",
 }
 
@@ -793,6 +806,12 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/comissao/financeiro/lancar",
     ): "lançou a comissão das equipes no Financeiro (Vendas › Faturamento › Comissão)",
+    # M-1108/M-1109 (18/12/2026): o pagamento da DUIMP vai para Contas › Pagar (antes, o Bling).
+    # As contas e o lote vêm do gatilho, nas linhas de `financeiro_contas` e de `import_lotes`.
+    (
+        "POST",
+        "/api/importacao/lotes/{lote_id}/di-pagamento",
+    ): "lançou o pagamento da DUIMP em Contas › Pagar (Compras)",
     # M-532 (06/12/2026): Cadastros › Origem fiscal.
     ("POST", "/api/origens-fiscais"): "cadastrou uma origem fiscal",
     ("PATCH", "/api/origens-fiscais/{codigo}"): "alterou uma origem fiscal",
@@ -842,6 +861,12 @@ FRASES: dict[tuple[str, str], str] = {
         "POST",
         "/api/financeiro/categorias/excluir-varios",
     ): "excluiu categorias financeiras (várias de uma vez)",
+    # M-1105 (18/12/2026): a Regra de lançamento. Só a frase: o antes e o depois vêm do gatilho
+    # (migration 0703, linhas de `financeiro_juncoes`); o PATCH que não muda nada não fica.
+    (
+        "PATCH",
+        "/api/financeiro/juncoes/{chave}",
+    ): "alterou uma regra de lançamento (Cadastros › Financeiro)",
 }
 
 # Ver uma senha ou baixar um certificado: não muda nada, mas precisa ficar.
@@ -1076,12 +1101,15 @@ TABELAS: dict[str, str] = {
     "financeiro_contas_a_receber": "Conta a receber",
     # M-727: Financeiro › Contas (o tipo diz se é a pagar ou a receber).
     "financeiro_contas": "Conta (Financeiro › Contas)",
-    # M-726: Cadastros › Financeiro (o papel diz se é fornecedor ou cliente).
-    "financeiro_agentes": "Fornecedor / Cliente (Cadastros › Financeiro)",
-    # M-971 (migration 0675): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo.
-    "financeiro_agente_modelos": "Cliente / Fornecedor modelo (Cadastros › Financeiro)",
+    # M-726: Cadastros › Financeiro. M-1099 (18/12/2026): Fornecedor e Cliente viraram o Parceiro.
+    "financeiro_agentes": "Parceiro (Cadastros › Financeiro)",
+    # M-971 (migration 0675): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo. M-1100: o
+    # Parceiro modelo.
+    "financeiro_agente_modelos": "Parceiro modelo (Cadastros › Financeiro)",
     # M-1093 (migration 0699): Cadastros › Financeiro › Categoria.
     "financeiro_categorias": "Categoria financeira (Cadastros › Financeiro)",
+    # M-1105 (migration 0703): Cadastros › Financeiro › Regra de lançamento.
+    "financeiro_juncoes": "Regra de lançamento (Cadastros › Financeiro)",
     # M-746: Cadastros › Pedidos › Reembolso (os tipos de reembolso).
     "reembolso_tipos": "Tipo de reembolso (Cadastros › Pedidos)",
     # M-748: os reembolsos da tabela nova (Pedidos › Reembolsos) e a marca da virada.
@@ -1392,8 +1420,35 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     # M-971 (16/12/2026, migration 0675): o Cliente modelo / Fornecedor modelo do cadastro (a FK
     # mostra o nome do modelo).
     ("financeiro_agentes", "modelo_id"): "Modelo",
+    # M-1099 (18/12/2026, migration 0700): a Empresa do grupo e o Ativo do Parceiro.
+    ("financeiro_agentes", "company_id"): "Empresa do grupo",
+    ("financeiro_agentes", "ativo"): "Ativo",
+    # M-1100 (18/12/2026, migration 0701): a Categoria sugerida do Parceiro modelo (a FK mostra o
+    # nome).
+    ("financeiro_agente_modelos", "categoria_id"): "Categoria sugerida",
     # M-1093 (17/12/2026, migration 0699): o Grupo da categoria financeira (a FK mostra o nome).
     ("financeiro_categorias", "parent_id"): "Grupo",
+    # M-1101 (18/12/2026, migration 0702): os campos novos da conta a pagar/receber (as FKs mostram
+    # o nome da empresa, da categoria e da conta financeira).
+    ("financeiro_contas", "company_id"): "Empresa",
+    ("financeiro_contas", "categoria_id"): "Categoria",
+    ("financeiro_contas", "numero_documento"): "Nº do documento",
+    ("financeiro_contas", "competencia"): "Mês de referência",
+    ("financeiro_contas", "banco_id"): "Conta financeira prevista",
+    ("financeiro_contas", "origem_id"): "Id da origem",
+    # M-1105 (18/12/2026, migration 0703): a Regra de lançamento (as FKs mostram o nome da empresa,
+    # da categoria, do centro e do parceiro) e a empresa da Equipe, da Tag de envio e do lote.
+    ("financeiro_juncoes", "nome"): "Junção",
+    ("financeiro_juncoes", "regra"): "Regra do valor",
+    ("financeiro_juncoes", "empresa_origem"): "De onde vem a empresa",
+    ("financeiro_juncoes", "empresa_padrao_id"): "Empresa",
+    ("financeiro_juncoes", "categoria_id"): "Categoria",
+    ("financeiro_juncoes", "categoria_receber_id"): "Categoria (receber)",
+    ("financeiro_juncoes", "parceiro_id"): "Parceiro",
+    ("financeiro_juncoes", "atualizado_por"): "Atualizado por",
+    ("equipes", "company_id"): "Empresa pagadora",
+    ("produto_tag_fornecedores", "company_id"): "Empresa pagadora",
+    ("import_lotes", "company_id"): "Empresa compradora",
     # M-832 (13/12/2026): a coluna da tela Cadastros › Pedidos › Serviços.
     ("pedido_servicos", "valor_maximo"): "Valor máximo",
     # M-833 (13/12/2026, migration 0634): a Situação de Pedidos › Reembolsos (no lugar do Tipo).

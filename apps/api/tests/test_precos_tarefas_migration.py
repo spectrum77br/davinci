@@ -148,6 +148,20 @@ def test_0542_e_a_unica_ponta_depois_da_0541():
     assert TIPOS_COBRANCA == (*mod.TIPOS_COBRANCA, "nenhuma")
 
 
+async def _agente_so_todos(db: AsyncSession, schema: str) -> None:
+    """M-1099 (18/12/2026): a 0700 (que precisa do cadastro Financeiro, fora deste rascunho) troca o
+    CHECK do Agente da tarefa para só "todos"; aqui, só essa troca, igual à dela."""
+    tabela = f'"{schema}".pricing_tarefas'
+    await db.execute(text(f"ALTER TABLE {tabela} DROP CONSTRAINT ck_pricing_tarefas_agente_tipo"))
+    await db.execute(
+        text(
+            f"ALTER TABLE {tabela} ADD CONSTRAINT ck_pricing_tarefas_agente_tipo"
+            " CHECK (agente_tipo = 'todos')"
+        )
+    )
+    await db.commit()
+
+
 @pytest.mark.asyncio
 async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
     mod = _carregar()
@@ -232,6 +246,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
             ),
         )
         await db.commit()
+        await _agente_so_todos(db, rascunho)
 
         da_migration = await _catalogo(db, rascunho)
         assert da_migration["colunas"], "a migration não criou as tabelas"
@@ -313,6 +328,7 @@ async def test_0542_cria_igual_ao_model_libera_a_aba_e_desce(db: AsyncSession):
             ),
         )
         await db.commit()
+        await _agente_so_todos(db, rascunho)
         assert await _catalogo(db, rascunho) == await _catalogo(db, modelo)
     finally:
         await db.rollback()

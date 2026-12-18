@@ -456,8 +456,9 @@ async def test_incluir_e_editar_na_contas(
     assert (t["cobranca_tipo"], t["informativo_tipo"]) == ("nenhuma", "nenhum")
     assert (t["marcas"], t["redes"]) == ([], [])
 
-    # Vários centros (o repetido conta uma vez; o novo "Insumos" também), só fornecedores, dois
-    # marcados, cobrança e informativo a um usuário.
+    # Vários centros (o repetido conta uma vez; o novo "Insumos" também), dois marcados, cobrança e
+    # informativo a um usuário. M-1099 (18/12/2026): o tipo que vier ("fornecedor", da tela antiga)
+    # é aceito e gravado "todos" (o papel não separa mais os parceiros).
     celular, eletro = _ids(b, "centros", "Celular", "Eletro")
     forn = _ids(b, "agentes", "hostinguer", "Alibaba")
     r = await client.post(
@@ -477,7 +478,7 @@ async def test_incluir_e_editar_na_contas(
     assert t["centro_custo_ids"] == [insumos, celular]
     # Os centros na ordem do cadastro (Celular antes do Insumos); os agentes A–Z.
     assert [x["nome"] for x in t["centros_custo"]] == ["Celular", "Insumos"]
-    assert t["agente_tipo"] == "fornecedor"
+    assert t["agente_tipo"] == "todos"
     assert t["agente_ids"] == forn
     assert [(x["nome"], x["papel"]) for x in t["agentes"]] == [
         ("Alibaba", "fornecedor"),
@@ -492,19 +493,19 @@ async def test_incluir_e_editar_na_contas(
         assert r.status_code == 200, (corpo, r.text)
         return r.json()
 
-    # Trocar o tipo sem mandar os agentes tira os que não cabem; "todos" fica com todos.
+    # M-1099: qualquer parceiro junto (o papel não separa); mandar o tipo (a tela antiga) não tira
+    # ninguém e o gravado segue "todos".
     loja = str(b["agentes"]["Loja Teste"])
     x = await _patch({"agente_tipo": "todos", "agente_ids": [forn[0], loja]})
     assert [a["nome"] for a in x["agentes"]] == ["hostinguer", "Loja Teste"]
-    x = await _patch({"agente_tipo": "fornecedor"})
-    assert (x["agente_tipo"], x["agente_ids"]) == ("fornecedor", [forn[0]])
-    x = await _patch({"agente_tipo": "cliente"})
-    assert (x["agente_tipo"], x["agente_ids"], x["agentes"]) == ("cliente", [], [])
+    for tipo in ("fornecedor", "cliente"):
+        x = await _patch({"agente_tipo": tipo})
+        assert (x["agente_tipo"], x["agente_ids"]) == ("todos", [forn[0], loja]), tipo
     x = await _patch({"agente_ids": [loja]})
     assert [a["nome"] for a in x["agentes"]] == ["Loja Teste"]
     # null no tipo da edição não mexe; mexer só no texto não mexe no resto.
     x = await _patch({"agente_tipo": None, "tarefa": "Outra"})
-    assert (x["agente_tipo"], x["agente_ids"], x["tarefa"]) == ("cliente", [loja], "Outra")
+    assert (x["agente_tipo"], x["agente_ids"], x["tarefa"]) == ("todos", [loja], "Outra")
     assert x["centro_custo_ids"] == [insumos, celular]
     # O centro: trocar, tirar todos.
     x = await _patch({"centro_custo_ids": [eletro]})
@@ -534,14 +535,6 @@ async def test_incluir_e_editar_na_contas(
         (_contas(cobranca_tipo="usuario"), "Escolha o usuário da cobrança."),
         (_contas(informativo_tipo="equipe"), svc.FRASE_INFORMATIVO_DA_AREA),
         (_contas(agente_ids=[str(uuid.uuid4())]), svc.FRASE_AGENTE_INVALIDO),
-        (
-            _contas(agente_tipo="fornecedor", agente_ids=cliente),
-            svc.FRASE_AGENTE_DE_OUTRO_TIPO["fornecedor"],
-        ),
-        (
-            _contas(agente_tipo="cliente", agente_ids=forn[:1]),
-            svc.FRASE_AGENTE_DE_OUTRO_TIPO["cliente"],
-        ),
         (_contas(centro_custo_ids=[celular, str(uuid.uuid4())]), svc.FRASE_CENTRO_CUSTO_INVALIDO),
     ]
     for corpo, frase in recusas:
@@ -556,7 +549,6 @@ async def test_incluir_e_editar_na_contas(
         ({"cobranca_tipo": "equipe"}, svc.FRASE_COBRANCA_DA_CONTAS),
         ({"cobranca_tipo": "plataforma"}, svc.FRASE_COBRANCA_DA_CONTAS),
         ({"informativo_tipo": "equipe"}, svc.FRASE_INFORMATIVO_DA_AREA),
-        ({"agente_ids": forn[:1]}, svc.FRASE_AGENTE_DE_OUTRO_TIPO["cliente"]),
         ({"agente_ids": [str(uuid.uuid4())]}, svc.FRASE_AGENTE_INVALIDO),
         ({"centro_custo_ids": [str(uuid.uuid4())]}, svc.FRASE_CENTRO_CUSTO_INVALIDO),
         ({"marca_ids": [str(uuid.uuid4())]}, svc.FRASE_SO_NA_MARKETING),
@@ -570,10 +562,19 @@ async def test_incluir_e_editar_na_contas(
     x = (await client.get("/api/pricing/tarefas", params={"area": "contas"})).json()
     gravada = next(y for y in x if y["id"] == t["id"])
     assert (gravada["agente_tipo"], gravada["agente_ids"], gravada["cobranca_tipo"]) == (
-        "cliente",
+        "todos",
         [loja],
         "nenhuma",
     )
+    # M-1099: "Só fornecedores" com um cliente marcado (a tela antiga) passa e grava "todos".
+    r = await client.post(
+        "/api/pricing/tarefas", json=_contas(agente_tipo="fornecedor", agente_ids=cliente)
+    )
+    assert (r.status_code, r.json()["agente_tipo"], r.json()["agente_ids"]) == (
+        201,
+        "todos",
+        cliente,
+    ), r.text
 
 
 @pytest.mark.asyncio
@@ -694,6 +695,18 @@ async def test_a_lista_da_contas_e_propria(
         ("zeca", "cliente"),
     ]
     assert {x["id"] for x in o["agentes"]} == {str(i) for i in b["agentes"].values()}
+    # M-1099 (18/12/2026): o parceiro INATIVO sai das opções; o já marcado numa tarefa continua
+    # aparecendo nela.
+    zeca = await db.get(FinanceiroAgente, b["agentes"]["zeca"])
+    zeca.ativo = False
+    await db.commit()
+    o2 = (await client.get("/api/pricing/tarefas/opcoes", params={"area": "contas"})).json()
+    assert [x["nome"] for x in o2["agentes"]] == ["Alibaba", "hostinguer", "Loja Teste"]
+    lidas = (await client.get("/api/pricing/tarefas", params={"area": "contas"})).json()
+    gravada = next(t for t in lidas if t["id"] == contas["id"])
+    assert [x["nome"] for x in gravada["agentes"]] == ["Alibaba", "zeca"]
+    zeca.ativo = True
+    await db.commit()
     assert "heisenberg" in {u["nome"] for u in o["usuarios"]}
     assert (o["plataformas"], o["contas"], o["equipes"], o["marcas"], o["redes"]) == (
         [],
@@ -772,11 +785,12 @@ async def test_so_o_administrador_ve_o_gerente_da_contas(
         ("/api/pricing/tarefas/opcoes", {"area": "contas"}),
         ("/api/pricing/resumo", {"area": "contas"}),
     )
-    # M-973 (16/12/2026): a lista do cadastro segue a caixinha da aba (Fornecedor = Pagar, Cliente =
-    # Receber, tests/test_financeiro_contas_grupos_m973.py); sem ela, o 403 da caixinha.
+    # M-1099 (18/12/2026): a lista do Parceiro é de quem vê a Pagar OU a Receber (as rotas antigas
+    # e a nova, tests/test_financeiro_contas_grupos_m973.py); sem nenhuma, o 403 cita a Pagar.
     cadastro = (
         ("/api/financeiro/agentes/fornecedor", "financeiro_pagar"),
-        ("/api/financeiro/agentes/cliente", "financeiro_receber"),
+        ("/api/financeiro/agentes/cliente", "financeiro_pagar"),
+        ("/api/financeiro/parceiros", "financeiro_pagar"),
     )
     leituras = (*gerente, *((caminho, {}) for caminho, _ in cadastro))
     for quem in (tudo, nada, c["londres"], c["so_tabela"]):
@@ -855,7 +869,7 @@ async def test_a_contas_cobra_e_informa_o_usuario_sem_linha_no_resumo(db: AsyncS
     t = await _tarefa_contas(
         db,
         centro_custo_ids=[b["centros"]["Insumos"], b["centros"]["Brinquedos"]],
-        agente_tipo="fornecedor",
+        agente_tipo="todos",  # M-1099: o CHECK só aceita "todos"
         agente_ids=[b["agentes"]["hostinguer"], b["agentes"]["Alibaba"]],
         cobranca_tipo="usuario",
         cobranca_usuario_id=c["londres"].id,
@@ -978,7 +992,7 @@ async def test_o_agente_que_saiu_nunca_vira_todos(
     so_o_que_sumiu = await _tarefa_contas(
         db,
         texto="Cobrar o cliente",
-        agente_tipo="cliente",
+        agente_tipo="todos",  # M-1099: o CHECK só aceita "todos"
         agente_ids=[sumiu],
         cobranca_tipo="usuario",
         cobranca_usuario_id=c["londres"].id,
@@ -986,7 +1000,7 @@ async def test_o_agente_que_saiu_nunca_vira_todos(
     await _tarefa_contas(
         db,
         texto="Cobrar os dois",
-        agente_tipo="cliente",
+        agente_tipo="todos",  # M-1099: o CHECK só aceita "todos"
         agente_ids=[sumiu, loja],
         cobranca_tipo="usuario",
         cobranca_usuario_id=c["israel"].id,
@@ -1001,7 +1015,7 @@ async def test_o_agente_que_saiu_nunca_vira_todos(
     auth_as(c["admin"])
     r = await client.get("/api/pricing/tarefas", params={"area": "contas"})
     x = next(y for y in r.json() if y["id"] == str(so_o_que_sumiu.id))
-    assert (x["agente_tipo"], x["agente_ids"], x["agentes"]) == ("cliente", [str(sumiu)], [])
+    assert (x["agente_tipo"], x["agente_ids"], x["agentes"]) == ("todos", [str(sumiu)], [])
 
 
 @pytest.mark.asyncio
@@ -1105,7 +1119,7 @@ async def test_o_desfazer_da_carga_nao_tira_o_agente_marcado_numa_tarefa(db: Asy
     livre = FinanceiroAgente(papel="fornecedor", nome="Livre", origem=carga.ORIGEM_CARGA)
     db.add_all([marcado, depois, livre])
     await db.commit()
-    await _tarefa_contas(db, agente_tipo="fornecedor", agente_ids=[marcado.id])
+    await _tarefa_contas(db, agente_tipo="todos", agente_ids=[marcado.id])
     plano = await carga.planejar_desfazer(db)
     assert plano.ficam == [("fornecedor", "Marcado", "em uso em 1 tarefa da Contas › Gerente")]
     assert sorted(plano.sair) == [("fornecedor", "Depois"), ("fornecedor", "Livre")]
@@ -1198,7 +1212,7 @@ async def test_o_desfazer_da_carga_espera_a_tarefa_que_esta_gravando(db: AsyncSe
     db.add(
         PricingTarefa(
             area="contas",
-            agente_tipo="fornecedor",
+            agente_tipo="todos",  # M-1099: o CHECK só aceita "todos"
             agente_ids=[xid],
             plataformas=[],
             conta_ids=[],

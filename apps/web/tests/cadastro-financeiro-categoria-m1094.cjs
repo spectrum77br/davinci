@@ -191,11 +191,12 @@ const LISTA = [
   // ─────────────── 1. a aba, a página e a permissão
   {
     const fin = nav.TABS_CADASTROS_GRUPO.find((t) => t.label === 'Financeiro')
-    assert.deepEqual(fin.abas.map((t) => t.label), ['Categoria', 'Cliente', 'Cliente modelo', 'Conta financeira', 'Fornecedor', 'Fornecedor modelo'], 'a Categoria, a primeira na A–Z')
+    assert.deepEqual(fin.abas.map((t) => t.label), ['Categoria', 'Conta financeira', 'Parceiro', 'Parceiro modelo', 'Regra de lançamento'], 'a Categoria, a primeira na A–Z (M-1103: Parceiro e Parceiro modelo; M-1106: Regra de lançamento)')
     assert.deepEqual(fin.abas[0], { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true }, 'a mesma permissão: só administrador')
     assert.ok(fin.abas.every((t) => t.adminOnly === true && !t.resource), 'todas do Financeiro, só administrador')
-    // O clique no grupo abre a primeira (Categoria); quem não é administrador não vê o grupo.
-    assert.equal(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { role: 'admin', status: 'active' }).find((t) => t.label === 'Financeiro').to, '/cadastros/financeiro-categoria')
+    // O clique no grupo abre a primeira (Categoria) — M-1103: abre no Parceiro (a de entrada); quem não é
+    // administrador não vê o grupo.
+    assert.equal(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { role: 'admin', status: 'active' }).find((t) => t.label === 'Financeiro').to, '/cadastros/financeiro-parceiro')
     const tudo = { view: true, edit: true, delete: true }
     assert.ok(!nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { role: 'user', status: 'active', permissions: { cadastro: tudo, cadastro_produtos: tudo, financeiro_pagar: tudo, financeiro_receber: tudo } }).some((t) => t.label === 'Financeiro'))
     assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/financeiro-categoria').label, 'Financeiro')
@@ -203,7 +204,7 @@ const LISTA = [
     assert.match(fonte, /definePageMeta\(\{\s*path: '\/cadastros\/financeiro-categoria',\s*middleware: \['admin'\],\s*\}\)/)
     assert.match(tpl, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/)
     // O grupo de acesso (Usuários › Grupos): a linha Financeiro, só administrador, cita a Categoria.
-    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Categoria, Cliente, Cliente modelo, Conta financeira, Fornecedor, Fornecedor modelo' \}/)
+    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Categoria, Conta financeira, Parceiro, Parceiro modelo, Regra de lançamento' \}/)
     // O servidor: as rotas da M-1093 (só administrador) e o nome da tela no Histórico.
     const rota = ler('../api/app/routers/financeiro_categorias.py')
     assert.match(rota, /prefix="\/api\/financeiro\/categorias"/)
@@ -221,7 +222,7 @@ const LISTA = [
     assert.equal(f.length, 3, 'as três fileiras: Cadastros, os grupos e as abas do Financeiro')
     assert.ok(f[0].includes('*Cadastros'))
     assert.ok(f[1].includes('*Financeiro'))
-    assert.deepEqual(f[2], ['*Categoria', 'Cliente', 'Cliente modelo', 'Conta financeira', 'Fornecedor', 'Fornecedor modelo'])
+    assert.deepEqual(f[2], ['*Categoria', 'Conta financeira', 'Parceiro', 'Parceiro modelo', 'Regra de lançamento'])
     assert.match(h, /<a href="\/cadastros\/financeiro-categoria" class="[^"]*aba-ativa/)
     // A barra: busca | Layout | Atualizar | + Incluir | Selecionar todos | lixeira.
     assert.deepEqual([...h.matchAll(/data-(?:acao|campo)="(busca|layout|atualizar|incluir|selecionar-todos|excluir-selecionados)"/g)].map((m) => m[1]), ['busca', 'layout', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])

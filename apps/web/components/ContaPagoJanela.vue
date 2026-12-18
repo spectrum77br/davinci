@@ -76,7 +76,7 @@ function girarFoco(e: KeyboardEvent) {
       </div>
 
       <dl class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
-        <dt class="text-muted-foreground">Fornecedor</dt>
+        <dt class="text-muted-foreground">Parceiro</dt>
         <dd class="break-words" data-dado="agente">{{ conta.agente || '—' }}</dd>
         <dt class="text-muted-foreground">Valor</dt>
         <dd class="font-semibold tabular-nums" data-dado="valor">{{ valorBr(conta.valor) ? `R$ ${valorBr(conta.valor)}` : '—' }}</dd>
@@ -88,8 +88,8 @@ function girarFoco(e: KeyboardEvent) {
           </span>
           <span v-else class="text-muted-foreground">
             Não está no cadastro. Complete em
-            <NuxtLink v-if="isAdmin" to="/cadastros/financeiro-fornecedor" class="text-primary hover:underline">Cadastros › Financeiro › Fornecedor</NuxtLink>
-            <template v-else>Cadastros › Financeiro › Fornecedor (só o administrador)</template>.
+            <NuxtLink v-if="isAdmin" to="/cadastros/financeiro-parceiro" class="text-primary hover:underline">Cadastros › Financeiro › Parceiro</NuxtLink>
+            <template v-else>Cadastros › Financeiro › Parceiro (só o administrador)</template>.
           </span>
         </dd>
         <dt class="text-muted-foreground">Vencimento</dt>

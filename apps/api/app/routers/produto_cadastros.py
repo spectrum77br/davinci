@@ -137,6 +137,9 @@ da migration 0556 no banco, tudo como antes (sem cidade):
   nas linhas de Tag de envio e `tag_com_fornecedor`; POST "" e PATCH aceitam `fornecedor_id` (um
   fornecedor de Cadastros › Financeiro › Fornecedor, ou null; outro id: 422 fornecedor_invalido);
   GET /fornecedores devolve a lista do campo (id e nome, A–Z) com a permissão do próprio cadastro.
+- M-1105 (18/12/2026): a "Empresa pagadora" da Tag de envio, na mesma linha do fornecedor: GET ""
+  traz `company_id` e `empresa_nome` nas linhas de Tag de envio; POST "" e PATCH aceitam
+  `company_id` (uma empresa de Cadastros › Empresas, ou null; outro id: 422 empresa_invalida).
 - POST "" e PATCH: `cidade` (texto ou null), só na Tag de envio (ignorada nos outros tipos); mais de
   60 letras ou outro tipo de valor: 422. No PATCH, ausente não mexe. Vai na mesma transação do nome.
 
@@ -209,7 +212,13 @@ from app.models.produto_cadastro import (
 )
 from app.services import categorias_venda as cv
 from app.services import categorias_venda_lote as cv_lote
-from app.services import centros_custo, store_info_flex, tag_cidade, tag_fornecedor
+from app.services import (
+    centros_custo,
+    financeiro_contas,
+    store_info_flex,
+    tag_cidade,
+    tag_fornecedor,
+)
 from app.services import produto_cadastros as svc
 from app.services import produto_composicao as pcomp
 from app.services import produto_condicao as pcond
@@ -268,6 +277,9 @@ class CadastroOut(BaseModel):
     # M-869: só nas linhas de Tag de envio (o fornecedor do armazém); null sem fornecedor.
     fornecedor_id: UUID | None = None
     fornecedor_nome: str | None = None
+    # M-1105: só nas linhas de Tag de envio (a Empresa pagadora: id e apelido); null sem empresa.
+    company_id: UUID | None = None
+    empresa_nome: str | None = None
 
 
 class FornecedorOut(BaseModel):
@@ -415,6 +427,8 @@ class CadastroIn(BaseModel):
     cidade: StrictStr | None = None
     # M-869: só na Tag de envio (null = sem fornecedor); ignorado nos outros tipos.
     fornecedor_id: UUID | None = None
+    # M-1105: só na Tag de envio (null = sem Empresa pagadora); ignorada nos outros tipos.
+    company_id: UUID | None = None
 
 
 class CadastroPatch(BaseModel):
@@ -426,6 +440,8 @@ class CadastroPatch(BaseModel):
     cidade: StrictStr | None = None
     # M-869: só na Tag de envio; mandado troca (null tira), não mandado fica como está.
     fornecedor_id: UUID | None = None
+    # M-1105: a Empresa pagadora, só na Tag de envio, com as mesmas regras do fornecedor.
+    company_id: UUID | None = None
     confirmar: bool = False
 
 
@@ -474,6 +490,7 @@ def _cadastro_out(
     centro_nome: str | None = None,
     cidade: str | None = None,
     fornecedor: tuple[UUID, str] | None = None,
+    empresa: tuple[UUID, str] | None = None,
 ) -> CadastroOut:
     """M-203: na Categoria, `centro_nome` é o nome do centro gravado nela (None sem centro). M-208:
     também na Composição e no Modelo; a `estrutura` só na Composição. M-361: a `cidade` só na Tag
@@ -491,6 +508,8 @@ def _cadastro_out(
         cidade=cidade if t.chave == CHAVE_TAG_ENVIO else None,
         fornecedor_id=fornecedor[0] if fornecedor and t.chave == CHAVE_TAG_ENVIO else None,
         fornecedor_nome=fornecedor[1] if fornecedor and t.chave == CHAVE_TAG_ENVIO else None,
+        company_id=empresa[0] if empresa and t.chave == CHAVE_TAG_ENVIO else None,
+        empresa_nome=empresa[1] if empresa and t.chave == CHAVE_TAG_ENVIO else None,
     )
 
 
@@ -505,6 +524,15 @@ async def _fornecedor(session: AsyncSession, fornecedor_id: UUID | None) -> tupl
             detail={"code": "fornecedor_invalido", "mensagem": tag_fornecedor.FORNECEDOR_INVALIDO},
         )
     return fornecedor_id, await tag_fornecedor.nome_de(session, fornecedor_id) or ""
+
+
+async def _empresa(session: AsyncSession, company_id: UUID | None) -> tuple[UUID, str] | None:
+    """M-1105: a Empresa pagadora escolhida existe em Cadastros › Empresas (422 senão; travada até
+    gravar, como na Contas); devolve (id, apelido), ou None sem empresa."""
+    if company_id is None:
+        return None
+    await financeiro_contas.conferir_empresa(session, company_id)
+    return company_id, await tag_fornecedor.nome_da_empresa(session, company_id) or ""
 
 
 def _estrutura(bruta: str | None) -> str | None:
@@ -1102,6 +1130,8 @@ async def listar(
     # M-869: o fornecedor de cada Tag de envio.
     tag_com_fornecedor = await tag_fornecedor.tabela_existe(session)
     fornecedor_por_id = await tag_fornecedor.fornecedores(session) if tag_com_fornecedor else {}
+    # M-1105: a Empresa pagadora de cada Tag de envio (a mesma tabela).
+    empresa_por_id = await tag_fornecedor.empresas(session) if tag_com_fornecedor else {}
     cadastros = [
         _cadastro_out(
             c,
@@ -1109,6 +1139,7 @@ async def listar(
             centro_por_id.get(c.centro_custo_id) if c.centro_custo_id is not None else None,
             cidade_por_id.get(c.id),
             fornecedor_por_id.get(c.id),
+            empresa_por_id.get(c.id),
         )
         for c in (await session.execute(select(ProdutoCadastro))).scalars()
     ]
@@ -1371,14 +1402,15 @@ async def criar(
         and tipo.chave == CHAVE_TAG_ENVIO
         and await tag_cidade.tabela_existe(session)
     )
-    # M-869: o Fornecedor, só na Tag de envio.
-    fornecedor = None
+    # M-869: o Fornecedor, só na Tag de envio. M-1105: e a Empresa pagadora.
+    fornecedor = empresa = None
     if (
-        body.fornecedor_id is not None
+        (body.fornecedor_id is not None or body.company_id is not None)
         and tipo.chave == CHAVE_TAG_ENVIO
         and await tag_fornecedor.tabela_existe(session)
     ):
         fornecedor = await _fornecedor(session, body.fornecedor_id)
+        empresa = await _empresa(session, body.company_id)
     por_centro = tipo.chave in CHAVES_POR_CENTRO
     # M-208: na Composição e no Modelo o centro vem antes (o nome é único no centro).
     centro = await _centro_da_nova_categoria(session, body.centro_custo_id) if por_centro else None
@@ -1401,14 +1433,21 @@ async def criar(
             # M-361: a cidade na mesma transação (o id da tag sai no flush).
             await session.flush()
             await tag_cidade.gravar(session, cad.id, cidade)
-        if fornecedor is not None:
+        if fornecedor is not None or empresa is not None:
             await session.flush()
-            await tag_fornecedor.gravar(session, cad.id, fornecedor[0])
+            await tag_fornecedor.gravar(
+                session,
+                cad.id,
+                fornecedor[0] if fornecedor else None,
+                empresa[0] if empresa else None,
+            )
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
         raise _repetido(e) from e
-    return _cadastro_out(cad, tipo, centro_nome, cidade if grava_cidade else None, fornecedor)
+    return _cadastro_out(
+        cad, tipo, centro_nome, cidade if grava_cidade else None, fornecedor, empresa
+    )
 
 
 @router.patch("/{cadastro_id}", response_model=CadastroOut)
@@ -1457,10 +1496,25 @@ async def editar(
     muda_fornecedor = com_fornecedor and fornecedor_id != fornecedor_atual
     if muda_fornecedor and fornecedor_id is not None:
         await _fornecedor(session, fornecedor_id)
+    # M-1105: a Empresa pagadora da Tag de envio, com as mesmas regras do Fornecedor.
+    empresa_atual = await tag_fornecedor.empresa_de(session, cad.id) if com_fornecedor else None
+    if depois.chave != CHAVE_TAG_ENVIO:
+        company_id = None
+    elif "company_id" not in body.model_fields_set:
+        company_id = empresa_atual
+    else:
+        company_id = body.company_id
+    muda_empresa = com_fornecedor and company_id != empresa_atual
+    if muda_empresa and company_id is not None:
+        await _empresa(session, company_id)
 
     async def fornecedor_de_agora(valor: UUID | None) -> tuple[UUID, str] | None:
         nome_f = await tag_fornecedor.nome_de(session, valor) if com_fornecedor else None
         return (valor, nome_f) if valor is not None and nome_f is not None else None
+
+    async def empresa_de_agora(valor: UUID | None) -> tuple[UUID, str] | None:
+        nome_e = await tag_fornecedor.nome_da_empresa(session, valor) if com_fornecedor else None
+        return (valor, nome_e) if valor is not None and nome_e is not None else None
 
     # M-203: o lápis não muda o centro da Categoria (só o nome). M-208: nem o da Composição e o
     # do Modelo.
@@ -1471,9 +1525,15 @@ async def editar(
         and estrutura == cad.estrutura
         and not muda_cidade
         and not muda_fornecedor
+        and not muda_empresa
     ):
         return _cadastro_out(
-            cad, antes, centro_nome, cidade_atual, await fornecedor_de_agora(fornecedor_atual)
+            cad,
+            antes,
+            centro_nome,
+            cidade_atual,
+            await fornecedor_de_agora(fornecedor_atual),
+            await empresa_de_agora(empresa_atual),
         )
     mudou_tipo = depois.id != antes.id
     # 30/11/2026: Novo e Salvado não trocam de nome nem de tipo (o sistema os procura
@@ -1517,9 +1577,9 @@ async def editar(
             # M-361: dentro do try porque a gravação descarrega antes o nome novo (o índice único
             # responde aqui).
             await tag_cidade.gravar(session, cad.id, cidade)
-        if muda_fornecedor:
+        if muda_fornecedor or muda_empresa:
             await session.flush()
-            await tag_fornecedor.gravar(session, cad.id, fornecedor_id)
+            await tag_fornecedor.gravar(session, cad.id, fornecedor_id, company_id)
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
@@ -1530,6 +1590,7 @@ async def editar(
         centro_nome,
         cidade if com_cidade else None,
         await fornecedor_de_agora(fornecedor_id),
+        await empresa_de_agora(company_id),
     )
 
 

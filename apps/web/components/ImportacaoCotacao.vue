@@ -21,6 +21,9 @@
 //    aberta, cursor num campo ou gravação pendente (o campo que ainda espera a vez ou a gravação no ar); se
 //    alguém digitou ou gravou enquanto lia, a resposta é jogada fora. Saindo da aba (ou trocando de
 //    departamento), o que ainda esperava a vez grava na hora.
+// M-1103 (Financeiro passo 3, 18/12/2026): a coluna, o Filtrar, a busca, a contagem e o "+" dizem "Parceiro"
+// (Fornecedor e Cliente viraram o Parceiro); o "+ Incluir parceiro" cria pela rota da M-1099 (POST
+// /api/financeiro/parceiros, só o administrador). Nomes internos (fornecedor, data-*) não mudam.
 // As regras e os textos estão em lib/importacaoCotacao.ts.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, ChevronRight, Plus, Search, Trash2, X } from 'lucide-vue-next'
@@ -289,7 +292,7 @@ function enter(ev: KeyboardEvent) {
   ;(ev.target as HTMLElement).blur()
 }
 
-// ── Fornecedor da linha (a lista do Cadastros › Financeiro › Fornecedor) ──
+// ── Parceiro da linha (a lista do Cadastros › Financeiro › Parceiro) ──
 async function escolherFornecedor(item: CotacaoItem, f: Fornecedor) {
   const antes = { id: item.fornecedor_id, nome: item.fornecedor_nome }
   item.fornecedor_id = f.id
@@ -303,7 +306,7 @@ async function escolherFornecedor(item: CotacaoItem, f: Fornecedor) {
   } catch (e: any) {
     item.fornecedor_id = antes.id
     item.fornecedor_nome = antes.nome
-    aviso.value = textoDoErro(e, 'Não foi possível gravar o Fornecedor. Tente de novo.')
+    aviso.value = textoDoErro(e, 'Não foi possível gravar o Parceiro. Tente de novo.')
   }
 }
 
@@ -376,7 +379,7 @@ watch(itens, (lista) => {
   if (fotosId.value && !lista.some((i) => i.id === fotosId.value)) fotosId.value = null
 })
 
-// ── + Incluir fornecedor (só o administrador): só o nome, em minúsculas (M-985/M-986) ──
+// ── + Incluir parceiro (só o administrador): só o nome, em minúsculas (M-985/M-986) ──
 const janelaFornecedor = ref(false)
 const nomeFornecedor = ref('')
 const erroFornecedor = ref<string | null>(null)
@@ -406,18 +409,18 @@ function digitarNomeFornecedor(ev: Event) {
 async function incluirFornecedor() {
   const nome = nomeFornecedor.value.trim()
   if (!nome) {
-    erroFornecedor.value = 'Digite o nome do fornecedor.'
+    erroFornecedor.value = 'Digite o nome do parceiro.'
     return
   }
   incluindoFornecedor.value = true
   erroFornecedor.value = null
   try {
-    const f = await chamar('/api/financeiro/agentes/fornecedor', { method: 'POST', body: { nome } })
+    const f = await chamar('/api/financeiro/parceiros', { method: 'POST', body: { nome } })
     janelaFornecedor.value = false
     versaoFornecedores.value++
-    toasts.success('Fornecedor incluído', `${String(f?.nome ?? nome)} já está na lista do Fornecedor.`)
+    toasts.success('Parceiro incluído', `${String(f?.nome ?? nome)} já está na lista do Parceiro.`)
   } catch (e: any) {
-    erroFornecedor.value = textoDoErro(e, 'Não foi possível incluir o fornecedor. Tente de novo.')
+    erroFornecedor.value = textoDoErro(e, 'Não foi possível incluir o parceiro. Tente de novo.')
   } finally {
     incluindoFornecedor.value = false
   }
@@ -523,11 +526,11 @@ defineExpose({ releituraAutomatica, motivoParaPular, ler })
         v-if="admin"
         type="button"
         class="btn btn-sm h-7 py-0"
-        title="Cadastrar um fornecedor novo em Cadastros › Financeiro › Fornecedor"
+        title="Cadastrar um parceiro novo em Cadastros › Financeiro › Parceiro"
         data-acao="incluir-fornecedor"
         @click="abrirIncluirFornecedor"
       >
-        <Plus class="h-4 w-4 mr-1" /> Incluir fornecedor
+        <Plus class="h-4 w-4 mr-1" /> Incluir parceiro
       </button>
       <button
         v-if="podeEditar"
@@ -539,7 +542,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, ler })
       >
         <Plus class="h-4 w-4 mr-1" /> Incluir produto
       </button>
-      <!-- Layout ▾: as colunas (o Produto fica sempre), arrastar muda a ordem; "Filtrar" do Fornecedor. -->
+      <!-- Layout ▾: as colunas (o Produto fica sempre), arrastar muda a ordem; "Filtrar" do Parceiro. -->
       <PopoverRoot :open="menuLayoutAberto" @update:open="(v: boolean) => (menuLayoutAberto = v)">
         <PopoverTrigger as-child>
           <button
@@ -616,7 +619,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, ler })
                     chave="fornecedor"
                     :opcoes="opcoesForn"
                     :desmarcadas="fornecedoresDesmarcados"
-                    placeholder-busca="Buscar fornecedor…"
+                    placeholder-busca="Buscar parceiro…"
                     @update:desmarcadas="(v: string[]) => (fornecedoresDesmarcados = v)"
                   />
                 </div>
@@ -791,7 +794,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, ler })
                     :nome="item.fornecedor_nome"
                     :api="chamar"
                     :desligado="!podeEditar"
-                    rotulo="Fornecedor"
+                    rotulo="Parceiro"
                     compacto
                     @escolher="(f: Fornecedor) => escolherFornecedor(item, f)"
                   />
@@ -859,12 +862,12 @@ defineExpose({ releituraAutomatica, motivoParaPular, ler })
       @fechar="fotosId = null"
     />
 
-    <!-- + Incluir fornecedor: só o nome (o resto se completa em Cadastros › Financeiro › Fornecedor). -->
+    <!-- + Incluir parceiro: só o nome (o resto se completa em Cadastros › Financeiro › Parceiro). -->
     <Teleport v-if="janelaFornecedor" to="body">
       <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4" @click.self="fecharIncluirFornecedor" @keydown="teclaFornecedor">
         <div role="dialog" aria-modal="true" aria-labelledby="incluir-fornecedor-titulo" class="janela-fornecedor rounded-lg bg-background shadow-xl" data-janela-fornecedor>
           <div class="flex items-start justify-between gap-3 border-b px-4 py-3">
-            <h3 id="incluir-fornecedor-titulo" class="text-sm font-semibold">Incluir fornecedor</h3>
+            <h3 id="incluir-fornecedor-titulo" class="text-sm font-semibold">Incluir parceiro</h3>
             <button
               type="button"
               class="text-muted-foreground hover:text-foreground"
@@ -889,7 +892,7 @@ defineExpose({ releituraAutomatica, motivoParaPular, ler })
                 data-campo="nome-fornecedor"
                 @input="digitarNomeFornecedor"
               />
-              <span class="mt-1 block text-[11px] text-muted-foreground">Fica em letras minúsculas. O resto se completa em Cadastros › Financeiro › Fornecedor.</span>
+              <span class="mt-1 block text-[11px] text-muted-foreground">Fica em letras minúsculas. O resto se completa em Cadastros › Financeiro › Parceiro.</span>
             </label>
             <div v-if="erroFornecedor" class="mt-2 text-xs text-destructive" role="alert" data-erro-fornecedor>{{ erroFornecedor }}</div>
             <div class="mt-3 flex justify-end gap-2">

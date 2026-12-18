@@ -32,7 +32,26 @@ pelo `tipo`. Cada linha é UMA conta; o Parcelamento e a Frequência lançam vá
   é preciso desfazer o Pago.
 
 M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria (`financeiro_categorias`,
-a classe FinanceiroCategoria no fim deste arquivo). Ainda NÃO ligada à conta (é a fase 3).
+a classe FinanceiroCategoria no fim deste arquivo). M-1101 (passo 3, migration 0702): ligada à
+conta.
+
+M-1099 (Financeiro passo 3, 18/12/2026, migration 0700): Fornecedor e Cliente viraram um cadastro
+só,
+o PARCEIRO (Cadastros › Financeiro › Parceiro). O `papel` não separa mais nada: fica só como
+informação (vazio no que a tela nova grava); nome e CPF/CNPJ não se repetem na tabela inteira; o
+parceiro ganha `ativo` e `company_id` ("Empresa do grupo"). M-1100 (migration 0701): o Parceiro
+modelo também sem papel, com a Categoria sugerida (`categoria_id`).
+
+M-1101 (Financeiro passo 3, 18/12/2026, migration 0702): a conta ganha Empresa (`company_id`),
+Categoria (`categoria_id`), Nº do documento (`numero_documento`, até 60), Mês de referência
+(`competencia`, sempre o dia 1) e Conta financeira prevista (`banco_id`), todos opcionais no banco
+(a conta antiga fica sem), e `origem_id` (o id do que gerou a conta, par com `origem`; sem FK).
+
+M-1107 (migration 0704): as junções lançam pela porta única (services/financeiro_lancar
+.criar_conta) com origem + origem_id — Reembolso = o reembolso, Compras e DUIMP = o lote,
+Comissão = a foto do mês; as outras seguem pela tabela delas. A conta de lote antiga
+('importacao_lote:<id>') virou 'compras' + o id; a de reembolso ganhou origem_id = reembolso_id.
+Índice único parcial (origem, origem_id, tipo, parcela) onde há origem_id.
 """
 
 from datetime import date
@@ -65,19 +84,23 @@ MODELO_NOME_MAX = 60
 
 class FinanceiroAgenteModelo(Base, TimestampMixin):
     """M-971 (Prévia 171, 16/12/2026): Cadastros › Financeiro › Cliente modelo e › Fornecedor
-    modelo. Uma tabela só, separada pelo `papel` (o mesmo do cliente/fornecedor que usa o modelo).
+    modelo. M-1100 (18/12/2026, migration 0701): um cadastro só, o PARCEIRO MODELO (Cadastros ›
+    Financeiro › Parceiro modelo), sem papel.
 
-    Nome obrigatório, até 60, único no papel sem diferenciar maiúscula ("Loja" e "loja" são o
-    mesmo; o mesmo nome no Cliente e no Fornecedor pode). Nasce VAZIA (o dono cadastra os nomes).
-    O modelo usado por algum cliente/fornecedor não sai (RESTRICT em `FinanceiroAgente.modelo_id`;
-    a rota recusa antes, dizendo quantos usam). Excluir APAGA de vez."""
+    Nome obrigatório, até 60, único na tabela sem diferenciar maiúscula ("Loja" e "loja" são o
+    mesmo). O modelo usado por algum parceiro não sai (RESTRICT em `FinanceiroAgente.modelo_id`; a
+    rota recusa antes, dizendo quantos usam). Excluir APAGA de vez.
+
+    M-1100: `categoria_id` = a "Categoria sugerida" (Cadastros › Financeiro › Categoria, opcional;
+    RESTRICT: a categoria usada por um modelo não sai, só se desativa). A janela Incluir da conta
+    preenche a Categoria com ela."""
 
     __tablename__ = "financeiro_agente_modelos"
     __table_args__ = (
-        CheckConstraint("papel IN ('fornecedor', 'cliente')", name="papel_valido"),
         CheckConstraint("length(btrim(nome)) > 0", name="nome_preenchido"),
         CheckConstraint(f"length(nome) <= {MODELO_NOME_MAX}", name="nome_tamanho"),
-        Index("uq_financeiro_agente_modelos_papel_nome", "papel", text("lower(nome)"), unique=True),
+        Index("uq_financeiro_agente_modelos_nome", text("lower(nome)"), unique=True),
+        Index("ix_financeiro_agente_modelos_categoria_id", "categoria_id"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -86,14 +109,23 @@ class FinanceiroAgenteModelo(Base, TimestampMixin):
         default=uuid4,
         server_default=text("gen_random_uuid()"),
     )
-    papel: Mapped[str] = mapped_column(Text, nullable=False)
     nome: Mapped[str] = mapped_column(Text, nullable=False)
+    categoria_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_categorias.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
 
 class FinanceiroAgente(Base, TimestampMixin):
+    """O Parceiro (M-1099): quem paga ou recebe conta. `papel` ('fornecedor' | 'cliente' | vazio)
+    é só a informação de onde ele nasceu; nada filtra por ele. Nome (sem diferenciar maiúscula) e
+    CPF/CNPJ não se repetem na tabela. `ativo` falso tira o parceiro das listas de escolha (o que já
+    aponta para ele continua); `company_id` = a Empresa do grupo (Cadastros › Empresas) que este
+    parceiro é, opcional (RESTRICT: a empresa que é parceiro não sai)."""
+
     __tablename__ = "financeiro_agentes"
     __table_args__ = (
-        CheckConstraint("papel IN ('fornecedor', 'cliente')", name="papel_valido"),
         CheckConstraint(
             "tipo_pessoa IS NULL OR tipo_pessoa IN ('PJ', 'PF')", name="tipo_pessoa_valido"
         ),
@@ -102,19 +134,20 @@ class FinanceiroAgente(Base, TimestampMixin):
             "forma_pagamento IS NULL OR forma_pagamento IN ('pix', 'transferencia')",
             name="forma_pagamento_valida",
         ),
-        Index("uq_financeiro_agentes_papel_nome", "papel", text("lower(nome)"), unique=True),
+        Index("uq_financeiro_agentes_nome", text("lower(nome)"), unique=True),
         Index(
-            "uq_financeiro_agentes_papel_documento",
-            "papel",
+            "uq_financeiro_agentes_documento",
             "documento",
             unique=True,
             postgresql_where=text("documento IS NOT NULL"),
         ),
         Index("ix_financeiro_agentes_modelo_id", "modelo_id"),
+        Index("ix_financeiro_agentes_company_id", "company_id"),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
-    papel: Mapped[str] = mapped_column(Text)
+    # M-1099: só informação (o cadastro de onde veio); vazio no que a tela do Parceiro grava.
+    papel: Mapped[str | None] = mapped_column(Text, nullable=True)
     nome: Mapped[str] = mapped_column(Text)
     tipo_pessoa: Mapped[str | None] = mapped_column(Text)
     documento: Mapped[str | None] = mapped_column(Text)
@@ -136,6 +169,15 @@ class FinanceiroAgente(Base, TimestampMixin):
         ForeignKey("financeiro_agente_modelos.id", ondelete="RESTRICT"),
         nullable=True,
     )
+    # M-1099 (migration 0700): Ativo (padrão sim) e a Empresa do grupo (opcional).
+    ativo: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    company_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
     @property
     def com_dados_de_pagamento(self) -> bool:
@@ -154,8 +196,10 @@ class FinanceiroAgente(Base, TimestampMixin):
 TIPOS_CONTA = ("pagar", "receber")
 PARCELA_TIPOS = ("so_conta", "parcelamento", "frequencia")
 FREQUENCIAS = ("semanal", "quinzenal", "mensal", "semestral", "anual")
-# O papel do cadastro de cada aba.
+# O papel do cadastro de cada aba. M-1099: só informação (a conta aceita qualquer parceiro).
 PAPEL_DO_TIPO = {"pagar": "fornecedor", "receber": "cliente"}
+# M-1101: o Nº do documento (texto livre, até 60).
+NUMERO_DOCUMENTO_MAX = 60
 
 
 class FinanceiroConta(Base, TimestampMixin):
@@ -175,6 +219,14 @@ class FinanceiroConta(Base, TimestampMixin):
             name="parcela_coerente",
         ),
         CheckConstraint("pago_em IS NULL OR tipo = 'pagar'", name="pago_so_a_pagar"),
+        # M-1101 (migration 0702): o Mês de referência é sempre o dia 1 do mês.
+        CheckConstraint(
+            "competencia IS NULL OR extract(day FROM competencia) = 1", name="competencia_dia_1"
+        ),
+        CheckConstraint(
+            f"numero_documento IS NULL OR length(numero_documento) <= {NUMERO_DOCUMENTO_MAX}",
+            name="numero_documento_tamanho",
+        ),
         Index(
             "uq_financeiro_contas_reembolso_id",
             "reembolso_id",
@@ -186,6 +238,17 @@ class FinanceiroConta(Base, TimestampMixin):
             "lancar_chave",
             unique=True,
             postgresql_where=text("lancar_chave IS NOT NULL"),
+        ),
+        # M-1107 (migration 0704): o mesmo origem + origem_id não lança duas vezes (as parcelas de
+        # um lançamento têm números diferentes).
+        Index(
+            "uq_financeiro_contas_origem_id",
+            "origem",
+            "origem_id",
+            "tipo",
+            text("COALESCE(parcela_numero, 0)"),
+            unique=True,
+            postgresql_where=text("origem_id IS NOT NULL"),
         ),
     )
 
@@ -223,6 +286,25 @@ class FinanceiroConta(Base, TimestampMixin):
     # do corpo: o 2º clique devolve esta conta, e a mesma chave com outro corpo é recusada.
     lancar_chave: Mapped[str | None] = mapped_column(Text)
     lancar_assinatura: Mapped[str | None] = mapped_column(Text)
+    # M-1101 (Financeiro passo 3, 18/12/2026, migration 0702). As três chaves são RESTRICT: a
+    # empresa, a categoria e a conta financeira usadas numa conta não saem.
+    company_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("companies.id", ondelete="RESTRICT"), index=True
+    )
+    categoria_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_categorias.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    numero_documento: Mapped[str | None] = mapped_column(Text)
+    competencia: Mapped[date | None] = mapped_column(Date)
+    # A Conta financeira prevista (Cadastros › Banco, M-1067): de onde se espera pagar/receber.
+    banco_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("bancos.id", ondelete="RESTRICT"), index=True
+    )
+    # O id do que gerou a conta (o lote, o reembolso…), par com `origem`. Sem FK: cada origem é de
+    # uma tabela. As junções gravam (pedido próprio); a conta à mão fica sem.
+    origem_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
 
 
 # M-1093 (Financeiro fase 2, 17/12/2026): os tipos da categoria financeira. 'fora_resultado' = não
@@ -247,8 +329,8 @@ class FinanceiroCategoria(Base, TimestampMixin):
     - `bling_id`: o código da categoria no Bling (as 64 da carga única,
       scripts/financeiro_categorias_carga.py); opcional e único. A tela não mostra nem grava.
 
-    Ainda NÃO é ligada à conta a pagar/receber (fase 3). O Histórico grava pelo gatilho (migration
-    0699)."""
+    M-1101 (fase 3, migration 0702): a conta a pagar/receber aponta para ela (`categoria_id`,
+    RESTRICT: a categoria em uso se desativa). O Histórico grava pelo gatilho (migration 0699)."""
 
     __tablename__ = "financeiro_categorias"
     __table_args__ = (

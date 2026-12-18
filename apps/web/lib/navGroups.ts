@@ -29,7 +29,7 @@ export type RouteTab = {
    *  delas, leva à primeira que ela vê e fica marcada em todas. */
   abas?: RouteTab[]
   /** M-442: a aba que o grupo abre para quem a vê, mesmo com outra antes na fileira
-   *  (destinoDoGrupo). No máximo uma por grupo. */
+   *  (destinoDoGrupo; M-1103: também o link do grupo na fileira, allowedTabs). No máximo uma por grupo. */
   entrada?: boolean
   /** Bolinha vermelha da aba (as pendências que o menu lateral já conta). M-727: 'contas' = as
    *  contas a pagar vencidas ou vencendo (a aba Pagar de Financeiro › Contas). M-789: 'insumos' = os
@@ -66,7 +66,9 @@ export function allowedTabs(tabs: RouteTab[], user: UserLike): RouteTab[] {
       // M-967: sem as de dentro que são só do administrador. Quem tem a aba Usuários só pelo Histórico
       // não acende Cadastros em /tarefas (para ele, o item Tarefas do menu) nem ganha a bolinha delas.
       const abas = !isAdmin && t.abas.some((a) => a.adminOnly) ? t.abas.filter((a) => !a.adminOnly) : t.abas
-      visiveis.push({ ...t, to: dentro[0].to, abas })
+      // M-1103 (18/12/2026): o grupo leva à aba de entrada dele (`entrada`), se a pessoa a vê; senão, à
+      // primeira que ela vê (Cadastros › Financeiro abre no Parceiro, não na Categoria).
+      visiveis.push({ ...t, to: (dentro.find((a) => a.entrada) ?? dentro[0]).to, abas })
       continue
     }
     visiveis.push(t)
@@ -204,13 +206,18 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // M-1094 (Financeiro fase 2, Prévia 188, 17/12/2026): a aba Categoria (pages/cadastro-financeiro-categoria.vue),
   // o cadastro das categorias financeiras (M-1093). Só administrador, como as outras. A–Z: Categoria | Cliente |
   // Cliente modelo | Conta financeira | Fornecedor | Fornecedor modelo; o grupo abre na primeira (Categoria).
-  { to: '/cadastros/financeiro-categoria', label: 'Financeiro', abas: abasEmOrdemAZ([
+  // M-1103 (Financeiro passo 3, 18/12/2026, prévias 189/190): Fornecedor e Cliente viraram o Parceiro
+  // (pages/cadastro-financeiro.vue) e os modelos o Parceiro modelo (pages/cadastro-financeiro-modelo.vue);
+  // os endereços de antes levam para lá (middleware/financeiro-parceiro.global.ts). Só administrador,
+  // A–Z: Categoria | Conta financeira | Parceiro | Parceiro modelo; o grupo abre no Parceiro.
+  // M-1106 (Financeiro passo 4, 18/12/2026): a aba Regra de lançamento (pages/cadastro-financeiro-regra-lancamento.vue),
+  // as 7 junções que lançam contas (M-1105). Só administrador, como as outras; entra no A–Z.
+  { to: '/cadastros/financeiro-parceiro', label: 'Financeiro', abas: abasEmOrdemAZ([
     { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true },
-    { to: '/cadastros/financeiro-cliente', label: 'Cliente', adminOnly: true },
-    { to: '/cadastros/financeiro-cliente-modelo', label: 'Cliente modelo', adminOnly: true },
     { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', adminOnly: true },
-    { to: '/cadastros/financeiro-fornecedor', label: 'Fornecedor', adminOnly: true },
-    { to: '/cadastros/financeiro-fornecedor-modelo', label: 'Fornecedor modelo', adminOnly: true },
+    { to: '/cadastros/financeiro-parceiro', label: 'Parceiro', adminOnly: true, entrada: true },
+    { to: '/cadastros/financeiro-parceiro-modelo', label: 'Parceiro modelo', adminOnly: true },
+    { to: '/cadastros/financeiro-regra-lancamento', label: 'Regra de lançamento', adminOnly: true },
   ]) },
   // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da operação (INPI, domínio) e
   // das contas por plataforma — que depois recebem o envio automático de vídeos.

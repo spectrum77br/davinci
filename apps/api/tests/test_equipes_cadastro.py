@@ -273,8 +273,9 @@ async def test_o_fornecedor_da_equipe(client, db, make_user, auth_as):
 
 async def test_fornecedor_que_nao_e_do_cadastro_e_recusado(client, db, make_user, auth_as):
     await _admin(make_user, auth_as)
-    cliente = await _agente(db, "Cliente Falso", papel="cliente")
-    for errado in (cliente, str(uuid4())):
+    # M-1099 (18/12/2026): o Cliente virou Parceiro (vale; test_financeiro_parceiros_m1099.py); o
+    # que não existe é recusado.
+    for errado in (str(uuid4()),):
         for r in (
             await client.post(ROTA, json={"nome": "Norte", "fornecedor_id": errado}),
             # O nome bom, que veio junto, também não grava.
@@ -283,7 +284,7 @@ async def test_fornecedor_que_nao_e_do_cadastro_e_recusado(client, db, make_user
             assert r.status_code == 422, r.text
             assert r.json()["detail"] == {
                 "code": "fornecedor_invalido",
-                "mensagem": "Escolha um fornecedor de Cadastros › Financeiro › Fornecedor.",
+                "mensagem": "Escolha um parceiro de Cadastros › Financeiro › Parceiro.",
             }
     assert (await client.patch(f"{ROTA}/101", json={"fornecedor_id": "abc"})).status_code == 422
     assert await _cadastradas(db) == [101, 102, 103]
