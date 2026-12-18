@@ -119,7 +119,6 @@ async def run_auto_create_product_from_bling(
         bling_cost_price=parsed.get("bling_cost_price"),
         image_url=parsed.get("image_url"),
         category=parsed.get("category"),
-        observation=parsed.get("observation"),
         situacao=parsed.get("situacao") or "A",
         formato=parsed.get("formato") or "S",
     )

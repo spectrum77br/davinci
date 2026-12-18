@@ -100,7 +100,6 @@ class Product(Base, TimestampMixin):
         nullable=True,
     )
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    observation: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ProductCategory(Base, TimestampMixin):

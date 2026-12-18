@@ -294,7 +294,6 @@ async def create_product(
         min_stock=body.min_stock,
         integration_id=body.integration_id,
         image_url=body.image_url,
-        observation=body.observation,
     )
     session.add(p)
     try:

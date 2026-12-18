@@ -61,7 +61,6 @@ class ProductOut(BaseModel):
     bling_product_id: int | None = None
     integration_id: UUID | None = None
     image_url: str | None = None
-    observation: str | None = None
     created_at: datetime
     updated_at: datetime
     links: list[ProductLinkOut] = Field(default_factory=list)
@@ -94,7 +93,6 @@ class ProductCreate(BaseModel):
     min_stock: int = 0
     integration_id: UUID | None = None
     image_url: str | None = None
-    observation: str | None = None
 
     @field_validator("sku")
     @classmethod
@@ -114,7 +112,6 @@ class ProductPatch(BaseModel):
     stock: int | None = None
     min_stock: int | None = None
     image_url: str | None = None
-    observation: str | None = None
 
 
 class BulkLinkDeleteIn(BaseModel):

@@ -18,7 +18,7 @@ código de um excluído; o DaVinci e o ERP guardam UMA linha por código (P-234)
 6. A linha antiga (produto, kit ou peça) vira a da cópia numa gravação só, depois de criar
    (`reaproveitar`): número e vínculo do cadastro novos (um só), ativa, nome e dados da origem,
    custo manual vazio (como em produto novo), estoque e reserva 0 (a próxima leitura do número
-   novo traz o dele), sem imagem e observações antigas. O código da cópia é o da linha, como está
+   novo traz o dele), sem imagem. O código da cópia é o da linha, como está
    gravado (maiúscula conta). Até lá, kit, Transferir e entrada de estoque não a usam
    (`models.produto_copia.fora_de_copia`); se o robô de estoque trocar o número antes ou se a
    cópia parar no meio, a limpeza termina sozinha (`produto_copiar.terminar_limpezas`), uma vez
@@ -285,7 +285,6 @@ def foto(p: Product) -> dict:
         "segment_id": str(p.segment_id) if p.segment_id else None,
         "integration_id": str(p.integration_id) if p.integration_id else None,
         "image_url": p.image_url,
-        "observation": p.observation,
     }
 
 
@@ -407,7 +406,6 @@ async def reaproveitar(
     p.saldo_virtual_total = None
     p.min_stock = 0
     p.image_url = None
-    p.observation = None
     # O vínculo do cadastro: um só, com o número novo.
     do_cadastro = list(
         (

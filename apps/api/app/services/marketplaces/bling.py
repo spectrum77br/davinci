@@ -1379,10 +1379,11 @@ def bling_e_o_erp() -> bool:
 
 
 def parse_bling_product(raw: dict) -> dict:
-    """Normalize Bling `/produtos` item to the shape used by `BlingPreviewItem`.
+    """Normalize Bling `/produtos` item to the shape the product create/sync code uses.
 
     Bling fields (v3): id, nome, codigo (sku), preco, estoque{saldoVirtualTotal,minimo},
-    preco_custo (varies by endpoint), imagemURL, categoria{descricao}, observacoes.
+    preco_custo (varies by endpoint), imagemURL, categoria{descricao}.
+    M-1041 (17/12/2026): `observacoes` não é mais lida (a coluna products.observation saiu).
     """
     estoque = raw.get("estoque") or {}
     if isinstance(estoque, dict):
@@ -1412,9 +1413,6 @@ def parse_bling_product(raw: dict) -> dict:
             category = str(categoria["id"])
     else:
         category = None
-    observation = raw.get("observacoes")
-    if observation is not None:
-        observation = str(observation).strip() or None
     # situacao: A=Ativo, I=Inativo, E=Excluído (char(1) no DB).
     # formato:  S=Simples, E=Composto/kit.
     # Bling v3 GET /produtos/{id} já retorna esses dois campos com a letra
@@ -1435,7 +1433,6 @@ def parse_bling_product(raw: dict) -> dict:
         "min_stock": int(min_stock) if min_stock is not None else None,
         "image_url": image,
         "category": category,
-        "observation": observation,
         "situacao": situacao,
         "formato": formato,
     }
