@@ -806,6 +806,12 @@ ACOES: dict[tuple[str, str], str] = {
         "POST",
         "/api/comissao/financeiro/lancar",
     ): "lançou a comissão das equipes no Financeiro (Vendas › Faturamento › Comissão)",
+    # M-1108/M-1109 (18/12/2026): o pagamento da DUIMP vai para Contas › Pagar (antes, o Bling).
+    # As contas e o lote vêm do gatilho, nas linhas de `financeiro_contas` e de `import_lotes`.
+    (
+        "POST",
+        "/api/importacao/lotes/{lote_id}/di-pagamento",
+    ): "lançou o pagamento da DUIMP em Contas › Pagar (Compras)",
     # M-532 (06/12/2026): Cadastros › Origem fiscal.
     ("POST", "/api/origens-fiscais"): "cadastrou uma origem fiscal",
     ("PATCH", "/api/origens-fiscais/{codigo}"): "alterou uma origem fiscal",

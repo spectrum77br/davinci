@@ -329,15 +329,34 @@ class ImportLotesResumoOut(BaseModel):
 
 
 class DiPagamentoIn(BaseModel):
-    """Lançamento do pagamento da DI no Bling (contas a pagar).
+    """Lançamento do pagamento da DUIMP em Contas › Pagar (M-1108/M-1109,
+    18/12/2026; antes da M-1109 ia para o Bling).
 
     O valor total é dividido em N parcelas iguais (resto de centavos na
     última), vencimentos espaçados por período a partir do 1º vencimento.
+    `parceiro_id` (obrigatório): o parceiro escolhido na janela (Cadastros ›
+    Financeiro › Parceiro), em nome de quem saem as contas.
     """
+    parceiro_id: UUID
     valor_total: Decimal = Field(gt=0)
     parcelas: int = Field(ge=1, le=60)
     periodo: Literal["mensal", "semanal"] = "mensal"
     primeiro_vencimento: date
+
+
+class DiPagamentoPreviaOut(BaseModel):
+    """M-1109: o que a janela "Pagamento da DUIMP" mostra (GET …/di-pagamento).
+    `parceiro_id`/`parceiro`: o sugerido (a linha DUIMP da Regra de
+    lançamento; vazio sem ele). Empresa, Categoria e Centro: só leitura (vazios
+    = "—"). `lancado`: o pagamento deste lote já foi lançado."""
+    parceiro_id: UUID | None = None
+    parceiro: str | None = None
+    empresa: str | None = None
+    categoria: str | None = None
+    centro_custo: str | None = None
+    numero_documento: str
+    origem: str
+    lancado: bool = False
 
 
 # ── LoteItem (quantity per SKU per lote) ───────────────────────────────

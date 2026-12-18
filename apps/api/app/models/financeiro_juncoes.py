@@ -17,9 +17,11 @@ tem as 7 linhas fixas (a migration 0703 cria e faz a carga; nada inclui nem excl
   opcionais, FK RESTRICT: a empresa, a categoria, o centro e o parceiro usados aqui não saem;
 - `atualizado_por`: o nome de quem gravou por último (vazio = como a carga deixou).
 
-M-1105 NÃO muda as junções: elas lançam como antes (pedidos seguintes). O que já vale: a regra do
-valor da Devolução, da Manutenção e da Conferência é lida e gravada AQUI (services/financeiro_regras
-e services/conferencia_financeiro, pelas rotas de antes). O Histórico grava pelo gatilho.
+A regra do valor da Devolução, da Manutenção e da Conferência é lida e gravada AQUI
+(services/financeiro_regras e services/conferencia_financeiro, pelas rotas de antes).
+M-1107 (18/12): as junções lançam com a empresa, a categoria e o centro daqui
+(services/financeiro_juncoes.da_juncao); na DUIMP (M-1109) o parceiro é só a sugestão da janela.
+O Histórico grava pelo gatilho.
 """
 
 from __future__ import annotations

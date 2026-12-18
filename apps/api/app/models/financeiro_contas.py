@@ -46,6 +46,12 @@ M-1101 (Financeiro passo 3, 18/12/2026, migration 0702): a conta ganha Empresa (
 Categoria (`categoria_id`), Nº do documento (`numero_documento`, até 60), Mês de referência
 (`competencia`, sempre o dia 1) e Conta financeira prevista (`banco_id`), todos opcionais no banco
 (a conta antiga fica sem), e `origem_id` (o id do que gerou a conta, par com `origem`; sem FK).
+
+M-1107 (migration 0704): as junções lançam pela porta única (services/financeiro_lancar
+.criar_conta) com origem + origem_id — Reembolso = o reembolso, Compras e DUIMP = o lote,
+Comissão = a foto do mês; as outras seguem pela tabela delas. A conta de lote antiga
+('importacao_lote:<id>') virou 'compras' + o id; a de reembolso ganhou origem_id = reembolso_id.
+Índice único parcial (origem, origem_id, tipo, parcela) onde há origem_id.
 """
 
 from datetime import date
@@ -232,6 +238,17 @@ class FinanceiroConta(Base, TimestampMixin):
             "lancar_chave",
             unique=True,
             postgresql_where=text("lancar_chave IS NOT NULL"),
+        ),
+        # M-1107 (migration 0704): o mesmo origem + origem_id não lança duas vezes (as parcelas de
+        # um lançamento têm números diferentes).
+        Index(
+            "uq_financeiro_contas_origem_id",
+            "origem",
+            "origem_id",
+            "tipo",
+            text("COALESCE(parcela_numero, 0)"),
+            unique=True,
+            postgresql_where=text("origem_id IS NOT NULL"),
         ),
     )
 

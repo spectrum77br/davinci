@@ -11,7 +11,10 @@
 Só administrador (403 admin_only). Recusas com `message`, nada gravado: 404 peca_nao_encontrada;
 409 ja_lancada, nao_finalizada, fora_da_manutencao, total_mudou, idempotency_conflito; 422
 sem_peca, agente_invalido, vencimento, idempotency_key. A regra (GET/PUT) é a rota comum
-/api/financeiro/regras/manutencao. O cálculo e as travas: services/manutencao_financeiro."""
+/api/financeiro/regras/manutencao. O cálculo e as travas: services/manutencao_financeiro.
+
+M-1107 (Financeiro passo 3, 18/12/2026): a conta sai pela porta única (financeiro_lancar
+.criar_conta) com a empresa e a categoria da Regra de lançamento e o centro de custo das peças."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -29,8 +32,8 @@ from app.deps.auth import require_admin
 from app.models import Devolution, User
 from app.models.financeiro_contas import FinanceiroConta
 from app.routers.pedido_manutencao import _pedidos
+from app.services import financeiro_juncoes, financeiro_regras, pedido_manutencao
 from app.services import financeiro_lancar as lancar
-from app.services import financeiro_regras, pedido_manutencao
 from app.services import manutencao_financeiro as svc
 
 logger = structlog.get_logger(__name__)
@@ -136,15 +139,19 @@ async def lancar_conta(
     lancar.conferir_total(corpo.total, total)
     centro = await svc.centro_das_pecas(session, pecas)
     n = len(pecas)
-    conta = await lancar.criar_conta_pagar(
+    # M-1107: pela porta única — a empresa e a categoria da Regra de lançamento, o centro das peças.
+    regra_da_juncao = await financeiro_juncoes.da_juncao(session, svc.TABELA)
+    (conta,) = await lancar.criar_conta(
         session,
+        tipo="pagar",
         agente_id=corpo.agente_id,
-        vencimento=corpo.vencimento,
-        valor=total,
+        parcelas=[(corpo.vencimento, total)],
         observacao=lancar.observacao(
             f"Manutenção · {n} {'peça' if n == 1 else 'peças'}", await _numeros(session, pecas)
         ),
         origem=svc.TABELA,
+        company_id=regra_da_juncao.empresa_padrao_id,
+        categoria_id=regra_da_juncao.categoria_id,
         centro_custo_id=centro.id if centro is not None else None,
         user_id=user_id,
         chave=chave,

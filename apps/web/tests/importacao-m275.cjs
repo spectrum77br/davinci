@@ -135,7 +135,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.equal(L.perguntaApagarPdf({ nome: 'EL02' }, 'duimp'), 'Apagar o PDF da DUIMP do lote EL02?')
     assert.equal(L.perguntaApagarPdf({ nome: 'AG299' }, 'simulacao'), 'Apagar o PDF da Simulação do lote AG299?')
     assert.equal(L.perguntaTrocarPdf({ nome: 'EL02' }, 'duimp'), 'Trocar o PDF da DUIMP do lote EL02?')
-    assert.equal(L.perguntaPagamento({ nome: 'EL02' }), 'Inserir o pagamento da DUIMP (isatrading) para o lote EL02?')
+    // M-1109: o parceiro se escolhe na janela (não é mais fixo).
+    assert.equal(L.perguntaPagamento({ nome: 'EL02' }), 'Inserir o pagamento da DUIMP para o lote EL02?')
     // Janela do PDF.
     assert.equal(L.tituloJanelaPdf({ nome: 'EL02', di_numero: '26BR0002129910-3' }, 'duimp'), 'DUIMP do lote EL02 · 26BR0002129910-3')
     assert.equal(L.tituloJanelaPdf({ nome: 'EL02', di_numero: '  ' }, 'duimp'), 'DUIMP do lote EL02', 'sem número, só até o lote')
@@ -225,7 +226,9 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
   let avisos = []
   const chamadas = []
   const buscas = []
-  const servidor = { lotes: {}, segurar: {}, falhar: {}, pdf: {} }
+  // M-1109: a prévia da janela do pagamento (dados falsos).
+  const PREVIA_DUIMP = () => ({ parceiro_id: 'p-duimp', parceiro: 'parceiro da duimp', empresa: 'empresa um', categoria: 'Compras › IMPORTADO', centro_custo: 'Celular', lancado: false })
+  const servidor = { lotes: {}, segurar: {}, falhar: {}, pdf: {}, previaDuimp: PREVIA_DUIMP() }
   const segura = () => {
     let soltar
     const promessa = new Promise((r) => { soltar = r })
@@ -260,6 +263,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     if (resto === 'di-pdf' && metodo === 'DELETE') { l.tem_di_pdf = false; return copia(l) }
     if (resto === 'simulacao-pdf' && metodo === 'DELETE') { l.tem_simulacao_pdf = false; return copia(l) }
     if (resto === 'di-pagamento' && metodo === 'POST') { l.di_pagamento = { status: 'ok' }; return copia(l) }
+    // M-1109: a prévia da janela do pagamento (o parceiro sugerido e o que se mostra só para ler).
+    if (resto === 'di-pagamento' && metodo === 'GET') return { ...servidor.previaDuimp, numero_documento: l.nome, origem: `DUIMP · ${l.nome}` }
     throw new Error(`rota inesperada: ${chave}`)
   }
   Object.assign(globalThis, {
@@ -339,7 +344,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     app.component('ImportacaoLotePdf', PDF.C)
     app.component('ImportacaoLotePagamento', PAGAMENTO.C)
     // M-754: a lista do Fornecedor (a de verdade é testada em tests/importacao-m754.cjs).
-    app.component('ImportacaoFornecedor', { props: ['valor', 'nome', 'api', 'desligado', 'rotulo', 'compacto'], emits: ['escolher'], render() { return Vue.h('button', { type: 'button', 'data-fornecedor-lista': '' }, this.nome || 'Escolher fornecedor') } })
+    // M-1109: a janela do pagamento usa a mesma lista para o Parceiro; o clique escolhe "parceiro outro".
+    app.component('ImportacaoFornecedor', { props: ['valor', 'nome', 'api', 'desligado', 'rotulo', 'compacto', 'pelaEsquerda'], emits: ['escolher'], render() { return Vue.h('button', { type: 'button', 'data-fornecedor-lista': '', onClick: () => this.$emit('escolher', { id: 'p-outro', nome: 'parceiro outro' }) }, this.nome || 'Escolher fornecedor') } })
     // M-740: a janela Fechar lote (a de verdade é testada em tests/importacao-m740.cjs); aqui, só
     // o que o painel passa para ela e o que faz com as respostas.
     app.component('ImportacaoFecharLote', {
@@ -925,12 +931,20 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     Object.defineProperty(seletor, 'files', { value: [new window.File(['%PDF'], 'd.pdf', { type: 'application/pdf' })], configurable: true })
     seletor.dispatchEvent(new window.Event('change'))
     await tick()
-    assert.deepEqual(perguntas, ['Trocar o PDF da DUIMP do lote AG299?', 'Inserir o pagamento da DUIMP (isatrading) para o lote AG299?'])
+    assert.deepEqual(perguntas, ['Trocar o PDF da DUIMP do lote AG299?', 'Inserir o pagamento da DUIMP para o lote AG299?'])
     j = janela()
     assert.ok(j.matches('[data-janela-pagamento]'), 'a janela do PDF fecha e a do pagamento abre')
     assert.equal(texto(j.querySelector('[data-titulo-janela]')), 'Pagamento da DUIMP — AG299')
     semBlingNemDi('janela do pagamento', j)
     assert.equal(texto(acao('lancar', j)), 'Lançar pagamento')
+    // M-1109: o texto do topo, o Parceiro sugerido (a linha DUIMP) e o resumo só para ler.
+    assert.equal(texto(j.querySelector('[data-texto-topo]')), 'Lança as contas a pagar em Contas › Pagar, no nome do parceiro escolhido, dividindo o valor total nas parcelas escolhidas.')
+    assert.equal(texto(j.querySelector('[data-campo="parceiro"] span')), 'Parceiro *')
+    assert.equal(texto(j.querySelector('[data-fornecedor-lista]')), 'parceiro da duimp')
+    assert.equal(texto(j.querySelector('[data-resumo="empresa"]')), 'empresa um')
+    assert.equal(texto(j.querySelector('[data-resumo="categoria"]')), 'Compras › IMPORTADO')
+    assert.equal(texto(j.querySelector('[data-resumo="linha"]')), 'Nº do documento: ag299 · Centro de custo: Celular · Origem: DUIMP · ag299')
+    assert.ok(j.querySelector('[data-acao="incluir-parceiro"]'), 'administrador: o "+" do Parceiro')
     // O valor como se digita e a conferência.
     const valor = j.querySelector('[data-campo="valor_total"]')
     digitar(valor, '208.500')
@@ -942,21 +956,22 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     trocar(j.querySelector('[data-campo="parcelas"]'), '3')
     await tick()
     assert.equal(texto(j.querySelector('[data-previa]')), 'R$ 208.500,00 em 3x de R$ 69.500,00')
+    assert.equal(texto(j.querySelector('[data-resumo="linha"]')), 'Nº do documento: ag299/1, ag299/2… · Centro de custo: Celular · Origem: DUIMP · ag299')
     n = chamadas.length
     avisos = []
     clicar(acao('lancar', j))
     await tick()
-    assert.deepEqual(chamadas.slice(n).map((c) => [c.metodo, c.url, c.corpo]), [['POST', '/api/importacao/lotes/ag299/di-pagamento', { valor_total: 208500, parcelas: 3, periodo: 'mensal', primeiro_vencimento: HOJE }]])
-    assert.deepEqual(avisos, [['success', 'Pagamento lançado', '3x (mensal) em nome de isatrading.']])
+    assert.deepEqual(chamadas.slice(n).map((c) => [c.metodo, c.url, c.corpo]), [['POST', '/api/importacao/lotes/ag299/di-pagamento', { parceiro_id: 'p-duimp', valor_total: 208500, parcelas: 3, periodo: 'mensal', primeiro_vencimento: HOJE }]])
+    assert.deepEqual(avisos, [['success', 'Pagamento lançado', '3x (mensal) em nome de parceiro da duimp.']])
     assert.equal(janela(), null, 'fecha')
     assert.equal(texto(linha('pagamento').querySelector('.painel-valor')), 'lançado')
     assert.equal(registro.atualizados.at(-1).di_pagamento.status, 'ok')
     // Erros do lançamento: sem "Bling" nem "DI" nos avisos; parcial relê os lotes.
     for (const [codigo, aviso] of [
       ['di_pagamento_parcial', ['error', 'Lançamento parcial', 'Parte das parcelas falhou (0 lançadas). Confira as contas a pagar antes de tentar de novo.']],
-      ['bling_sem_integracao', ['error', 'Sem integração', 'Configure a integração das contas a pagar primeiro.']],
       ['di_sem_numero', ['warning', 'Falta o nº da DUIMP', 'Preencha o nº da DUIMP no lote antes de lançar.']],
       ['di_pagamento_ja_lancado', ['warning', 'Já lançado', 'O pagamento desta DUIMP já foi lançado.']],
+      ['ja_lancado', ['warning', 'Já lançado', 'O pagamento desta DUIMP já foi lançado.']],
       ['outro', ['error', 'Falha no lançamento', 'Erro ao lançar o pagamento.']],
     ]) {
       servidor.lotes.ag299.di_pagamento = null
@@ -977,6 +992,40 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       delete servidor.falhar['POST /api/importacao/lotes/ag299/di-pagamento']
     }
     assert.equal(janela(), null)
+    // M-1109: sem parceiro sugerido, "Escolha o parceiro." e nada vai; escolhido outro, vai o dele.
+    servidor.previaDuimp = { ...servidor.previaDuimp, parceiro_id: null, parceiro: null }
+    servidor.lotes.ag299.di_pagamento = null
+    estado.lotes[0] = { ...estado.lotes[0], di_pagamento: null }
+    await tick()
+    clicar(acao('lancar-pagamento'))
+    await tick()
+    j = janela()
+    assert.equal(texto(j.querySelector('[data-fornecedor-lista]')), 'Escolher fornecedor')
+    digitar(j.querySelector('[data-campo="valor_total"]'), '10,00')
+    n = chamadas.length
+    avisos = []
+    clicar(acao('lancar', j))
+    await tick()
+    assert.equal(texto(j.querySelector('[data-erro-parceiro]')), 'Escolha o parceiro.')
+    assert.deepEqual(chamadas.slice(n), [], 'sem parceiro, nada vai')
+    assert.deepEqual(avisos, [])
+    clicar(j.querySelector('[data-fornecedor-lista]'))
+    await tick()
+    assert.equal(j.querySelector('[data-erro-parceiro]'), null, 'escolheu: a frase sai')
+    // O parceiro saiu do cadastro com a janela aberta: a frase do servidor, no campo; a janela fica.
+    servidor.falhar['POST /api/importacao/lotes/ag299/di-pagamento'] = 'agente_invalido'
+    clicar(acao('lancar', j))
+    await tick()
+    assert.equal(texto(j.querySelector('[data-erro-parceiro]')), 'Escolha o parceiro.')
+    assert.deepEqual(avisos, [])
+    assert.ok(janela(), 'a janela fica')
+    delete servidor.falhar['POST /api/importacao/lotes/ag299/di-pagamento']
+    n = chamadas.length
+    clicar(acao('lancar', j))
+    await tick()
+    assert.deepEqual(chamadas.slice(n).map((c) => c.corpo.parceiro_id), ['p-outro'])
+    assert.deepEqual(avisos, [['success', 'Pagamento lançado', '1x (mensal) em nome de parceiro outro.']])
+    servidor.previaDuimp = PREVIA_DUIMP()
   }
 
   // ── Simulação: o mesmo botão; sem oferta do pagamento ──

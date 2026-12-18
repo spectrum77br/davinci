@@ -53,12 +53,11 @@ vista guardada 60 s (services/importacao_estoque.campos_do_cadastro). Não lido 
 """
 from __future__ import annotations
 
-import calendar
 import inspect
 import re
 import unicodedata
 from collections.abc import Iterable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from itertools import pairwise
 from typing import Annotated
@@ -123,6 +122,7 @@ from app.schemas.importacao import (
     CotacaoValorOut,
     CotacaoValorUpsert,
     DiPagamentoIn,
+    DiPagamentoPreviaOut,
     EstoqueParteOut,
     ImportConfigOut,
     ImportConfigPatch,
@@ -1689,12 +1689,8 @@ async def exportar_lote_excel(
 # ── Simulação + DI (migration 0214) ────────────────────────────────────
 
 _DI_PDF_MAX_BYTES = 8 * 1024 * 1024  # 8MB
-# isatrading — contato fixo do pagamento da DI. É o `id` do Bling
-# (o 108074 que aparece na tela é o CÓDIGO do contato, não serve na API).
-_DI_CONTATO_BLING_ID = 17052389798
-# Categoria "importado" das contas a pagar — mesmo id usado em todos os
-# lançamentos manuais de lote do usuário (mala04, i14, I36...).
-_DI_CATEGORIA_BLING_ID = 14693438796
+# M-1109 (18/12/2026): o pagamento da DUIMP não vai mais ao Bling (o contato fixo isatrading e a
+# categoria "importado" de lá saíram): lança em Contas › Pagar, no nome do parceiro escolhido.
 
 
 async def _lote_or_404(session: AsyncSession, lote_id: UUID) -> ImportLote:
@@ -1864,8 +1860,9 @@ async def apagar_di_pdf(
     Apaga de vez o PDF da DUIMP do lote (o arquivo e o nome dele; quem
     pergunta antes é a tela) e responde o lote. Lote sem o arquivo: a mesma
     resposta, sem erro. O número (di_numero), o pagamento (di_pagamento e as
-    parcelas já lançadas no Bling), as datas, o Resumo, o estoque e o PDF da
-    Simulação ficam como estão; nada vai ao Bling."""
+    parcelas já lançadas: no Bling as de antes da M-1109, em Contas › Pagar as
+    de depois), as datas, o Resumo, o estoque e o PDF da Simulação ficam como
+    estão; nada vai ao Bling."""
     lote = await _lote_or_404(session, lote_id)
     if lote.di_pdf is not None or lote.di_pdf_filename is not None:
         lote.di_pdf = None
@@ -1875,13 +1872,17 @@ async def apagar_di_pdf(
     return await _enrich_lote(session, lote)
 
 
-def _add_months(d: date, meses: int) -> date:
-    """Soma meses clampando o dia no fim do mês (31/01 + 1m = 28/02)."""
-    total = d.month - 1 + meses
-    ano = d.year + total // 12
-    mes = total % 12 + 1
-    dia = min(d.day, calendar.monthrange(ano, mes)[1])
-    return date(ano, mes, dia)
+@router.get("/lotes/{lote_id}/di-pagamento", response_model=DiPagamentoPreviaOut)
+async def previa_di_pagamento(
+    lote_id: UUID,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_permission("importacao", "view"))],
+) -> DiPagamentoPreviaOut:
+    """M-1109 (18/12/2026): o que a janela "Pagamento da DUIMP" mostra — o parceiro sugerido (o
+    da linha DUIMP da Regra de lançamento, só o id e o nome), a Empresa compradora do lote, a
+    Categoria da linha DUIMP, o centro do lote, o Nº do documento e a Origem. Só lê."""
+    lote = await _lote_or_404(session, lote_id)
+    return DiPagamentoPreviaOut(**await importacao_pagamento.previa_da_duimp(session, lote))
 
 
 @router.post("/lotes/{lote_id}/di-pagamento", response_model=ImportLoteOut)
@@ -1889,81 +1890,59 @@ async def lancar_di_pagamento(
     lote_id: UUID,
     body: DiPagamentoIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _u: Annotated[User, Depends(require_permission("importacao", "edit"))],
+    user: Annotated[User, Depends(require_permission("importacao", "edit"))],
 ) -> ImportLoteOut:
-    """Lança o pagamento da DI no Bling (contas a pagar) em N parcelas
-    no nome do contato isatrading. Divide valor_total igualmente com o
-    resto de centavos na última parcela; vencimentos mensais/semanais."""
-    lote = await _lote_or_404(session, lote_id)
-    if (lote.di_pagamento or {}).get("status") == "ok":
+    """M-1108/M-1109 (18/12/2026): lança o pagamento da DUIMP em Contas › Pagar (a porta única,
+    services/financeiro_lancar), no nome do parceiro escolhido na janela (`parceiro_id`, que existe;
+    inativo aceito), em N parcelas: o total dividido como na Contas (os centavos na última),
+    mensais ou semanais a partir do 1º vencimento. Nada vai para fora (o Bling saiu daqui).
+
+    Com o lote travado: recusa `di_pagamento_ja_lancado` (422) se o pagamento já está "ok" OU se já
+    há conta da DUIMP deste lote, e `di_sem_numero` (422) sem o nº da DUIMP. As contas e o
+    `di_pagamento` (status "ok", destino "contas" e os ids das contas) numa transação só: tudo ou
+    nada. O lote com status "erro" (do Bling, antes) pode lançar."""
+    lote = (
+        await session.execute(
+            select(ImportLote).where(ImportLote.id == lote_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if lote is None:
+        raise HTTPException(404, detail={"code": "lote_not_found"})
+    if (lote.di_pagamento or {}).get("status") == "ok" or await (
+        importacao_pagamento.duimp_lancada(session, lote.id)
+    ):
         raise HTTPException(422, detail={"code": "di_pagamento_ja_lancado"})
-    # Sem o nº da DI o histórico sai "DI — lote X" e o financeiro não
-    # consegue casar a conta a pagar com o despacho.
+    # Sem o nº da DUIMP a observação sai sem referência e o financeiro não casa a conta com o
+    # despacho.
     if not (lote.di_numero or "").strip():
         raise HTTPException(422, detail={"code": "di_sem_numero"})
 
-    from app.services.nf_emissao_gerar import _bling_client_opt
-
-    client = await _bling_client_opt(session)
-    if client is None:
-        raise HTTPException(422, detail={"code": "bling_sem_integracao"})
-
-    n = body.parcelas
-    centavos = Decimal("0.01")
-    valor_parcela = (body.valor_total / n).quantize(centavos)
-    ultima = body.valor_total - valor_parcela * (n - 1)
-    hoje = datetime.now(UTC).date().isoformat()
-    di_ref = f"DI {lote.di_numero}" if lote.di_numero else "DI"
-
-    ids: list[int] = []
-    erro: str | None = None
-    for i in range(n):
-        valor = ultima if i == n - 1 else valor_parcela
-        if body.periodo == "semanal":
-            venc = body.primeiro_vencimento + timedelta(weeks=i)
-        else:
-            venc = _add_months(body.primeiro_vencimento, i)
-        # nº do documento = nome do lote (padrão manual do usuário:
-        # "mala04/2" por parcela quando parcelado, só o nome se única).
-        numero_doc = lote.nome if n == 1 else f"{lote.nome}/{i + 1}"
-        try:
-            criado = await client.create_conta_pagar(
-                contato_id=_DI_CONTATO_BLING_ID,
-                valor=float(valor),
-                vencimento=venc.isoformat(),
-                data_emissao=hoje,
-                historico=f"{di_ref} — lote {lote.nome} — parcela {i + 1}/{n}",
-                categoria_id=_DI_CATEGORIA_BLING_ID,
-                numero_documento=numero_doc,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "di_pagamento_parcela_falhou",
-                lote_id=str(lote_id), parcela=i + 1, error=str(exc),
-            )
-            erro = str(exc)[:300]
-            break
-        conta_id = criado.get("id")
-        if conta_id is not None:
-            ids.append(conta_id)
-
+    contas = await importacao_pagamento.lancar_duimp(
+        session,
+        lote,
+        parceiro_id=body.parceiro_id,
+        valor_total=body.valor_total,
+        parcelas=body.parcelas,
+        periodo=body.periodo,
+        primeiro_vencimento=body.primeiro_vencimento,
+        user_id=user.id,
+    )
     lote.di_pagamento = {
-        "status": "ok" if erro is None else "erro",
-        "erro": erro,
+        "status": "ok",
         "valor_total": str(body.valor_total),
-        "parcelas": n,
+        "parcelas": body.parcelas,
         "periodo": body.periodo,
         "primeiro_vencimento": body.primeiro_vencimento.isoformat(),
         "lancado_em": datetime.now(UTC).isoformat(),
-        "bling_ids": ids,
+        "destino": importacao_pagamento.CONTAS,
+        "conta_ids": [str(c.id) for c in contas],
     }
     await session.commit()
     await session.refresh(lote)
-    if erro is not None:
-        raise HTTPException(
-            502,
-            detail={"code": "di_pagamento_parcial", "lancadas": len(ids), "erro": erro},
-        )
+    logger.info(
+        "di_pagamento_lancado",
+        lote_id=str(lote.id), contas=len(contas), periodo=body.periodo,
+    )
     return await _enrich_lote(session, lote)
 
 
@@ -2223,9 +2202,15 @@ async def fechar_lote(
 
     await importacao_fechar.gravar_divisao(session, row.id, partes)
     row.fechamento = fechamento
-    contas_novas = (
-        importacao_pagamento.gravar(session, row, plano, fechamento, user.id) if plano else []
-    )
+    try:
+        # M-1107: as contas pela porta única (uma recusa dela: 400, nada gravado).
+        contas_novas = (
+            await importacao_pagamento.gravar(session, row, plano, fechamento, user.id)
+            if plano
+            else []
+        )
+    except importacao_fechar.RecusaError as exc:
+        raise _recusa_do_fechar(exc) from None
     await session.flush()
     # A linha do Resumo com o saldo do lote na hora de fechar (como o PATCH fazia).
     enriched = await _enrich_lote(session, row)

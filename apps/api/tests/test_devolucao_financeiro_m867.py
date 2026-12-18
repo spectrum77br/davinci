@@ -31,7 +31,9 @@ from app.config import get_settings
 from app.historico.nomes import nome_campo
 from app.models import (
     BlingOrder,
+    CentroCusto,
     Chamado,
+    Company,
     ConfiguracaoSegura,
     Devolution,
     HistoricoAlteracao,
@@ -42,7 +44,8 @@ from app.models import (
     UserRole,
 )
 from app.models.devolucao_financeiro import MOTIVO_ATE_30_11, DevolucaoPedidoFinanceiro
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.models.produto_cadastro import CHAVE_TAG_ENVIO
 from app.security.jwt import issue_session_token
 from app.services import chamados_cobranca, erp_acesso, financeiro_lancar, financeiro_regras
@@ -761,6 +764,52 @@ async def test_lanca_uma_conta_com_os_pedidos(client, db, admin, fornecedor, aut
     assert {(a.operacao, a.ator_id) for a in altera} == {("I", admin.id)} and len(altera) == 2
     ev = await db.scalar(select(HistoricoEvento).where(HistoricoEvento.req_id == altera[0].req_id))
     assert ev.acao == "lançou uma conta a pagar com pedidos da Devolução (Pedidos)"
+
+
+async def test_m1107_pela_porta_com_a_empresa_a_categoria_e_o_centro_da_regra(
+    client, db, admin, fornecedor
+):
+    """M-1107: a conta sai pela porta única — a Empresa, a categoria e o centro da Regra de
+    lançamento, a emissão de hoje e o Mês de referência dela; sem origem_id (segue pela
+    devolucao_pedido_financeiro)."""
+    empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-dev")
+    categoria = FinanceiroCategoria(nome="m1107 devolução", tipo="despesa")
+    centro = CentroCusto(nome="Centro M1107 dev")
+    db.add_all([empresa, categoria, centro])
+    await db.flush()
+    emp, cat, cc = empresa.id, categoria.id, centro.id
+    db.add(
+        FinanceiroJuncao(
+            chave="devolucao",
+            nome="Devolução",
+            regra={},  # o valor por pedido fica o padrão (R$ 12,00)
+            empresa_origem="escolher",
+            empresa_padrao_id=emp,
+            categoria_id=cat,
+            centro_custo_id=cc,
+        )
+    )
+    await db.commit()
+    try:
+        await _gravar(db, _pedido("301401"), _peca("301401"))
+        r = await _lancar(client, _corpo(fornecedor, "301401", total=12.0))
+        assert r.status_code == 201, r.text
+        [conta] = await _contas(db)
+        hoje = financeiro_lancar.hoje()
+        assert (conta.company_id, conta.categoria_id, conta.centro_custo_id) == (emp, cat, cc)
+        assert (conta.emissao, conta.competencia, conta.origem, conta.origem_id) == (
+            hoje,
+            hoje.replace(day=1),
+            "devolucao",
+            None,
+        )
+    finally:
+        await db.rollback()
+        await db.execute(delete(FinanceiroJuncao))
+        await db.execute(delete(DevolucaoPedidoFinanceiro))
+        await db.execute(delete(FinanceiroConta))
+        await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.id == cat))
+        await db.commit()
 
 
 async def test_lancar_de_novo_recusa_e_um_recusado_recusa_tudo(client, db, admin, fornecedor):

@@ -318,6 +318,10 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Empresa compradora', 'Situação', 
     if (resto === 'di-pdf' && metodo === 'DELETE') { l.tem_di_pdf = false; return saida(l) }
     if (resto === 'simulacao-pdf' && metodo === 'DELETE') { l.tem_simulacao_pdf = false; return saida(l) }
     if (resto === 'di-pagamento' && metodo === 'POST') { l.di_pagamento = { status: 'ok' }; return saida(l) }
+    // M-1109: a prévia da janela do pagamento (o parceiro sugerido; dados falsos).
+    if (resto === 'di-pagamento' && metodo === 'GET') {
+      return { parceiro_id: 'p-duimp', parceiro: 'parceiro da duimp', empresa: null, categoria: null, centro_custo: null, numero_documento: l.nome, origem: `DUIMP · ${l.nome}`, lancado: false }
+    }
     throw new Error(`rota inesperada: ${chave}`)
   }
   const buscas = []
@@ -358,7 +362,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Empresa compradora', 'Situação', 
     app.component('ImportacaoLotePdf', PDF.C)
     app.component('ImportacaoLotePagamento', PAGAMENTO.C)
     // M-754: a lista do Fornecedor do painel (a de verdade é testada em tests/importacao-m754.cjs).
-    app.component('ImportacaoFornecedor', { props: ['valor', 'nome', 'api', 'desligado', 'rotulo', 'compacto'], emits: ['escolher'], render() { return Vue.h('button', { type: 'button', 'data-fornecedor-lista': '' }, this.nome || 'Escolher fornecedor') } })
+    app.component('ImportacaoFornecedor', { props: ['valor', 'nome', 'api', 'desligado', 'rotulo', 'compacto', 'pelaEsquerda'], emits: ['escolher'], render() { return Vue.h('button', { type: 'button', 'data-fornecedor-lista': '' }, this.nome || 'Escolher fornecedor') } })
     // M-740: a janela Fechar lote (a de verdade é testada em tests/importacao-m740.cjs).
     app.component('ImportacaoFecharLote', {
       props: ['lote', 'iso', 'api'],
@@ -1035,7 +1039,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Empresa compradora', 'Situação', 
     Object.defineProperty(seletor, 'files', { value: [new window.File(['%PDF'], 'd.pdf', { type: 'application/pdf' })], configurable: true })
     seletor.dispatchEvent(new window.Event('change'))
     await tick()
-    assert.deepEqual(perguntas, ['Inserir o pagamento da DUIMP (isatrading) para o lote AG232?'])
+    assert.deepEqual(perguntas, ['Inserir o pagamento da DUIMP para o lote AG232?'])
     assert.equal(document.querySelector('[data-janela-pdf]'), null, 'a do PDF fecha')
     assert.ok(document.querySelector('[data-janela-pagamento]'), 'a do pagamento abre')
     assert.equal(texto(document.querySelector('[data-janela-pagamento] [data-titulo-janela]')), 'Pagamento da DUIMP — AG232')
@@ -1047,7 +1051,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Empresa compradora', 'Situação', 
 
   // ── 02/12/2026: a oferta do pagamento depois do PDF da DUIMP inserido pelo painel é do lote do envio,
   // mesmo com o painel já em outro lote (antes, a janela abria com o lote à vista e o "Lançar
-  // pagamento" gravava as parcelas da isatrading no lote errado) ──
+  // pagamento" gravava as parcelas no lote errado) ──
   {
     const lotes = LOTES()
     lotes.find((l) => l.id === 'ag232').di_numero = '26BR0000000001-1'
@@ -1077,7 +1081,7 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Empresa compradora', 'Situação', 
     servidor.segurar['POST /api/importacao/lotes/ag232/di'].soltar()
     delete servidor.segurar['POST /api/importacao/lotes/ag232/di']
     await tick()
-    assert.deepEqual(perguntas, ['Inserir o pagamento da DUIMP (isatrading) para o lote AG232?'])
+    assert.deepEqual(perguntas, ['Inserir o pagamento da DUIMP para o lote AG232?'])
     assert.equal(tituloPagamento(), 'Pagamento da DUIMP — AG232', 'a janela é a do lote do envio')
     assert.equal(painel().getAttribute('data-painel-lote'), 'ag299', 'o painel continua no AG299')
     assert.equal(texto(linhaDe('ag232').querySelector('[data-pdf="duimp"]')), 'PDF', 'o PDF entrou no AG232')
@@ -1088,6 +1092,9 @@ const ROTULOS = ['Lote', 'Centro de custo', 'Empresa compradora', 'Situação', 
     await tick()
     assert.deepEqual(chamadas.slice(n).filter((c) => c.metodo !== 'GET').map((c) => `${c.metodo} ${c.url}`),
       ['POST /api/importacao/lotes/ag232/di-pagamento'], 'lança no lote do envio')
+    // M-1109: a prévia lida é a do lote do envio, e o corpo leva o parceiro sugerido.
+    assert.ok(chamadas.some((c) => c.metodo === 'GET' && c.url === '/api/importacao/lotes/ag232/di-pagamento'))
+    assert.equal(chamadas.slice(n).find((c) => c.metodo === 'POST').corpo.parceiro_id, 'p-duimp')
     assert.deepEqual(servidor.lotes.find((l) => l.id === 'ag232').di_pagamento, { status: 'ok' })
     assert.equal(servidor.lotes.find((l) => l.id === 'ag299').di_pagamento, null, 'o AG299 fica sem pagamento')
     assert.equal(document.querySelector('[data-janela-pagamento]'), null, 'a janela fecha')

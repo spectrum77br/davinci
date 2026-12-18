@@ -14,12 +14,16 @@ Manutenção e Conferência), a empresa, a categoria, o centro de custo e (só D
   financeiro_regras e conferencia_financeiro.valor_de_envio). A empresa, o centro, a categoria
   (inativa também; a de pagar despesa ou fora do resultado, a de receber receita ou fora do
   resultado) e o parceiro (inativo também) precisam existir. Cada campo só vale onde a junção tem.
-- NÃO muda as junções (elas lançam como antes) nem as rotas de regra de antes.
+- A M-1105 não mudou as junções nem as rotas de regra de antes.
+- M-1107 (18/12/2026): as junções lançam pela porta única (services/financeiro_lancar
+  .criar_conta) com o que `da_juncao` lê daqui: a categoria, o centro, a empresa (Devolução e
+  Manutenção) e, na DUIMP (M-1109), o parceiro sugerido da janela.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -81,6 +85,36 @@ async def regra_guardada(session: AsyncSession, chave: str) -> dict[str, Any] | 
     q = select(FinanceiroJuncao.regra).where(FinanceiroJuncao.chave == chave)
     regra = (await session.execute(q)).scalar_one_or_none()
     return dict(regra) if isinstance(regra, Mapping) else {}
+
+
+@dataclass(frozen=True)
+class Regra:
+    """M-1107: o que a junção põe na conta que ela lança (vazio sem a tabela ou sem a linha)."""
+
+    empresa_padrao_id: UUID | None = None
+    categoria_id: UUID | None = None
+    categoria_receber_id: UUID | None = None
+    centro_custo_id: UUID | None = None
+    parceiro_id: UUID | None = None
+
+
+async def da_juncao(session: AsyncSession, chave: str) -> Regra:
+    """M-1107 (Financeiro passo 3): a empresa (só Devolução e Manutenção), as categorias, o centro e
+    (só DUIMP) o parceiro da Regra de lançamento, para o lançamento das junções. Só lê."""
+    if not await tabela_existe(session):
+        return Regra()
+    linha = (
+        await session.execute(select(FinanceiroJuncao).where(FinanceiroJuncao.chave == chave))
+    ).scalar_one_or_none()
+    if linha is None:
+        return Regra()
+    return Regra(
+        empresa_padrao_id=linha.empresa_padrao_id,
+        categoria_id=linha.categoria_id,
+        categoria_receber_id=linha.categoria_receber_id,
+        centro_custo_id=linha.centro_custo_id,
+        parceiro_id=linha.parceiro_id,
+    )
 
 
 def _nova(chave: str):

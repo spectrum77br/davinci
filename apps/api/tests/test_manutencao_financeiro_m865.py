@@ -37,12 +37,13 @@ from app.models import (
     BlingOrder,
     CentroCusto,
     Chamado,
+    Company,
     ConfiguracaoSegura,
     Devolution,
     HistoricoAlteracao,
     UserRole,
 )
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.routers.devolutions import _trava_do_remover
 from app.security.jwt import issue_session_token
@@ -424,6 +425,51 @@ async def test_lanca_uma_conta_e_liga_as_pecas(client, admin, db, fornecedor):
     assert (na_tela["agente"], na_tela["valor"], na_tela["parcela"]) == (
         "fornecedor teste", "10.00", "—",
     )
+
+
+async def test_m1107_pela_porta_com_a_empresa_e_a_categoria_da_regra(client, admin, db, fornecedor):
+    """M-1107: a conta sai pela porta única — a Empresa e a categoria da Regra de lançamento, o
+    centro o das peças (não o da regra), a emissão de hoje e o Mês de referência dela; sem
+    origem_id (segue pela devolutions)."""
+    empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-manut")
+    categoria = FinanceiroCategoria(nome="m1107 manutenção", tipo="despesa")
+    outro = CentroCusto(nome="Centro M1107 da regra")
+    db.add_all([empresa, categoria, outro])
+    await db.flush()
+    emp, cat = empresa.id, categoria.id
+    db.add(
+        FinanceiroJuncao(
+            chave="manutencao",
+            nome="Manutenção",
+            regra={},
+            empresa_origem="escolher",
+            empresa_padrao_id=emp,
+            categoria_id=cat,
+            centro_custo_id=outro.id,
+        )
+    )
+    await db.commit()
+    try:
+        ids = await _exemplo(db)
+        r = await client.post(ROTA, json=_corpo(ids, fornecedor, total=10), headers=_chave())
+        assert r.status_code == 201, r.text
+        (conta,) = await _contas(db)
+        hoje = datetime.now(BRT).date()
+        centro = await db.get(CentroCusto, conta.centro_custo_id)
+        assert (conta.company_id, conta.categoria_id, centro.nome) == (emp, cat, "Celular")
+        assert (conta.emissao, conta.competencia, conta.origem, conta.origem_id) == (
+            hoje,
+            hoje.replace(day=1),
+            "manutencao",
+            None,
+        )
+    finally:
+        await db.rollback()
+        await db.execute(delete(FinanceiroJuncao))
+        await db.execute(update(Devolution).values(financeiro_conta_id=None))
+        await db.execute(delete(FinanceiroConta))
+        await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.id == cat))
+        await db.commit()
 
 
 async def test_lancar_de_novo_e_recusado(client, admin, db, fornecedor):

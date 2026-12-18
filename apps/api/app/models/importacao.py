@@ -228,7 +228,8 @@ class ImportLote(Base, TimestampMixin):
     frete_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
     adicional: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     # Simulação + DI (migration 0214): PDF da simulação anexada ao lote,
-    # nº/PDF da DI anexados manualmente e o estado do pagamento no Bling.
+    # nº/PDF da DI anexados manualmente e o estado do pagamento (no Bling até a
+    # M-1109; desde ela, em Contas › Pagar: destino "contas" e conta_ids).
     simulacao_pdf: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     di_numero: Mapped[str | None] = mapped_column(Text, nullable=True)
     di_pdf: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)

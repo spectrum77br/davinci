@@ -24,6 +24,7 @@ from app.historico import sql as historico_sql
 from app.models import (
     BlingOrder,
     CellStatus,
+    Company,
     ConciliacaoLoja,
     ConciliacaoPedido,
     Equipe,
@@ -38,8 +39,10 @@ from app.models import (
     StoreInfo,
     UserRole,
 )
+from app.models.centro_custo import CentroCusto
 from app.models.comissao import ComissaoPagamento, ComissaoPagamentoPedido, ComissaoPendencias
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.services import comissao as svc
 from app.services import comissao_pendencias, financeiro_lancar
 
@@ -470,6 +473,65 @@ async def test_excluir_a_conta_libera_o_mes(client, db, cena):
     fotos = (await db.scalars(select(ComissaoPagamento))).all()
     assert [(f.faturamento, f.valor, f.pedidos) for f in fotos] == [(D("2235.11"), D("8.94"), 4)]
     assert await db.scalar(select(func.count(ComissaoPagamentoPedido.id))) == 4
+
+
+async def test_m1107_pela_porta_com_a_empresa_da_equipe_e_a_regra(client, db, cena):
+    """M-1107: a conta da Comissão sai pela porta única — a Empresa pagadora da Equipe, a categoria
+    e o centro da Regra de lançamento, o Mês de referência = o mês da comissão e a origem = a foto
+    do mês. A equipe sem empresa grava vazia; o 2º lançamento da mesma foto é recusado."""
+    empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido=f"m1107-{uuid4().hex[:4]}")
+    categoria = FinanceiroCategoria(nome=f"m1107 comissão {uuid4().hex[:4]}", tipo="despesa")
+    centro = CentroCusto(nome=f"Centro M1107 {uuid4().hex[:4]}")
+    db.add_all([empresa, categoria, centro])
+    await db.flush()
+    emp, cat, cc = empresa.id, categoria.id, centro.id  # o rollback do fim expira as instâncias
+    db.add(
+        FinanceiroJuncao(
+            chave="comissao",
+            nome="Comissão",
+            regra={},
+            empresa_origem="equipe",
+            categoria_id=cat,
+            centro_custo_id=cc,
+        )
+    )
+    await db.execute(update(Equipe).where(Equipe.id == 101).values(company_id=emp))
+    await db.commit()
+    try:
+        # Novembro (lançado em 15/12): o Mês de referência é o da comissão, não o da emissão.
+        linhas = await _mes(client, "2026-11")
+        r = await _lancar(client, {101: linhas[101]["a_pagar"]}, mes="2026-11")
+        assert r.status_code == 201, r.text
+        dezembro = await _paga(client, 102)
+        fotos = {f.equipe_id: f for f in (await db.scalars(select(ComissaoPagamento))).all()}
+        contas = {c.id: c for c in (await db.scalars(select(FinanceiroConta))).all()}
+        nov = contas[UUID(r.json()["contas"][0]["conta_id"])]
+        dez = contas[UUID(dezembro[0]["conta_id"])]
+        assert (nov.company_id, nov.categoria_id, nov.centro_custo_id) == (
+            emp,
+            cat,
+            cc,
+        )
+        assert (nov.emissao, nov.competencia, nov.origem, nov.origem_id) == (
+            HOJE,
+            date(2026, 11, 1),
+            "comissao",
+            fotos[101].id,
+        )
+        assert (dez.company_id, dez.categoria_id, dez.competencia, dez.origem_id) == (
+            None,
+            cat,
+            date(2026, 12, 1),
+            fotos[102].id,
+        )
+        assert await financeiro_lancar.ja_lancado(db, "comissao", fotos[102].id)
+    finally:
+        await db.rollback()
+        await db.execute(update(Equipe).values(company_id=None))
+        await db.execute(text("DELETE FROM financeiro_juncoes"))
+        await db.execute(text("DELETE FROM financeiro_contas"))
+        await db.execute(text("DELETE FROM financeiro_categorias WHERE id = :i"), {"i": cat})
+        await db.commit()
 
 
 # -------------------------------------------------------------------------------------- estorno

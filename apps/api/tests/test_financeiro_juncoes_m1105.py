@@ -194,7 +194,12 @@ def test_0703_na_corrente_e_as_juncoes_iguais_ao_model():
     )
     cfg = Config(str(_RAIZ / "alembic.ini"))
     cfg.set_main_option("script_location", str(_RAIZ / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0703_financeiro_juncoes"]
+    # Uma corrente só: depois desta vem só a 0704 (origem_id das contas, M-1107).
+    script = ScriptDirectory.from_config(cfg)
+    assert len(script.get_heads()) == 1
+    assert sorted(script.get_revision("0703_financeiro_juncoes").nextrev) == [
+        "0704_financeiro_contas_origem_id"
+    ]
     assert mod.JUNCOES == JUNCOES
     assert list(JUNCOES) == sorted(JUNCOES)
     # A regra da carga: campo a campo; o torto fica no padrão; a Conferência como está.

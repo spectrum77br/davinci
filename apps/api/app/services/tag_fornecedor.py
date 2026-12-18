@@ -154,3 +154,22 @@ async def por_tag(session: AsyncSession) -> dict[str, tuple[UUID, str]]:
         (tag or "").strip().lower(): (fid, nome)
         for tag, fid, nome in (await session.execute(q)).tuples().all()
     }
+
+
+async def empresas_por_tag(session: AsyncSession) -> dict[str, UUID]:
+    """M-1107: {nome da tag (".cd"): a Empresa pagadora} das Tags de envio com empresa — a empresa
+    da conta da Conferência. Sem a tabela no banco: {}."""
+    if not await tabela_existe(session):
+        return {}
+    q = (
+        select(ProdutoCadastro.nome, ProdutoTagFornecedor.company_id)
+        .join(ProdutoCadastroTipo, ProdutoCadastroTipo.id == ProdutoCadastro.tipo_id)
+        .join(ProdutoTagFornecedor, ProdutoTagFornecedor.produto_cadastro_id == ProdutoCadastro.id)
+        .where(
+            ProdutoCadastroTipo.chave == CHAVE_TAG_ENVIO,
+            ProdutoTagFornecedor.company_id.is_not(None),
+        )
+    )
+    return {
+        (tag or "").strip().lower(): cid for tag, cid in (await session.execute(q)).tuples().all()
+    }

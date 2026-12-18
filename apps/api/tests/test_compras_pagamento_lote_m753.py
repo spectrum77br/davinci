@@ -19,16 +19,18 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 import pytest_asyncio
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     Base,
+    Company,
     ImportLote,
     ImportLoteDivisao,
     ImportLoteItem,
@@ -39,9 +41,10 @@ from app.models import (
     UserRole,
 )
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.models.produto_cadastro import CHAVE_TAG_ENVIO
-from app.services import importacao_estoque, importacao_fechar
+from app.services import financeiro_lancar, importacao_estoque, importacao_fechar
 from app.services import importacao_pagamento as svc
 
 pytestmark = pytest.mark.asyncio
@@ -299,14 +302,16 @@ async def test_ag299_contas_em_3x_sai_da_aba_frete(client, auth_as, cena, db):
         "King Trading",
     )
     contas = await _contas(db)
+    # M-1107: origem 'compras' + o id do lote (antes, 'importacao_lote:<id>').
     assert [
         (c.tipo, c.agente_id, c.valor, c.vencimento, c.parcela_tipo, c.parcela_numero,
-         c.parcela_total, c.centro_custo_id, c.observacao, c.emissao, c.origem, c.created_by)
+         c.parcela_total, c.centro_custo_id, c.observacao, c.emissao, c.origem, str(c.origem_id),
+         c.created_by)
         for c in contas
     ] == [
         ("pagar", cena.king.id, Decimal("19786.64"), date(2027, m, 10), "parcelamento", n, 3,
          cena.centros["Celular"].id, "Lote AG299", date(2026, 12, 11),
-         f"importacao_lote:{lote.id}", cena.compras.id)
+         "compras", str(lote.id), cena.compras.id)
         for n, m in ((1, 1), (2, 2), (3, 3))
     ]
     assert len({c.grupo_id for c in contas}) == 1 and contas[0].grupo_id is not None
@@ -709,6 +714,92 @@ async def test_fornecedor_nao_muda_depois_das_contas_lancadas(client, auth_as, c
     assert r.status_code == 200, r.text
     r = await client.patch(f"{API}/lotes/{frete.id}", json={"fornecedor_id": str(cena.zeta.id)})
     assert (r.status_code, r.json()["fornecedor"]) == (200, "zeta importados")
+
+
+async def test_m1107_pela_porta_e_cada_parcela_sai_sozinha(client, auth_as, cena, db):
+    """M-1107: as contas do Fechar lote saem pela porta única — a Empresa compradora do lote, a
+    categoria da Regra de lançamento, o centro do lote, o Mês de referência = o da emissão
+    (o fechamento) e a origem 'compras' + o id do lote. Excluir em Financeiro › Contas: cada
+    parcela sai sozinha; com uma ainda lá, o lote segue lançado (o Fornecedor não muda); sem
+    nenhuma, o Fornecedor volta a mudar. O 2º lançamento do mesmo lote é recusado pela porta."""
+    empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-compras")
+    categoria = FinanceiroCategoria(nome="m1107 compras", tipo="despesa")
+    db.add_all([empresa, categoria])
+    await db.flush()
+    emp, cat = empresa.id, categoria.id
+    db.add(
+        FinanceiroJuncao(
+            chave="compras", nome="Compras", regra={}, empresa_origem="lote", categoria_id=cat
+        )
+    )
+    await db.commit()
+    try:
+        lote = await cena.ag299()
+        lote_id = UUID(lote.id)
+        await db.execute(update(ImportLote).where(ImportLote.id == lote_id).values(company_id=emp))
+        await db.commit()
+        auth_as(cena.compras)
+        r = await _fechar(
+            client,
+            lote,
+            {
+                "fornecedor_id": str(cena.king.id),
+                "destino": "contas",
+                "prazo": {"parcelas": 2, "vencimento": "2027-01-10"},
+            },
+        )
+        assert r.status_code == 200, r.text
+        contas = await _contas(db)
+        assert [
+            (
+                c.company_id,
+                c.categoria_id,
+                c.centro_custo_id,
+                c.emissao,
+                c.competencia,
+                c.origem,
+                c.origem_id,
+                c.parcela_numero,
+            )
+            for c in contas
+        ] == [
+            (
+                emp,
+                cat,
+                cena.centros["Celular"].id,
+                date(2026, 12, 11),
+                date(2026, 12, 1),
+                "compras",
+                lote_id,
+                n,
+            )
+            for n in (1, 2)
+        ]
+        assert await svc.conta_lancada(db, lote_id)
+        ids, zeta = [c.id for c in contas], cena.zeta.id
+        # A porta não lança o mesmo lote de novo (o par origem + id; o teste da porta é o M-1107).
+        assert await financeiro_lancar.ja_lancado(db, "compras", lote_id)
+
+        auth_as(cena.admin)
+        url = f"{API}/lotes/{lote.id}"
+        r = await client.delete(f"/api/financeiro/contas/pagar/{ids[0]}")
+        assert r.status_code == 204, r.text
+        assert [c.parcela_numero for c in await _contas(db)] == [2]
+        r = await client.patch(url, json={"fornecedor_id": str(zeta)})
+        assert (r.status_code, r.json()["detail"]["code"]) == (400, "fornecedor_lancado")
+        r = await client.delete(f"/api/financeiro/contas/pagar/{ids[1]}")
+        assert r.status_code == 204, r.text
+        assert await _contas(db) == []
+        assert not await svc.conta_lancada(db, lote_id)
+        r = await client.patch(url, json={"fornecedor_id": str(zeta)})
+        assert (r.status_code, r.json()["fornecedor"]) == (200, "zeta importados")
+    finally:
+        await db.rollback()
+        await db.execute(text("DELETE FROM financeiro_juncoes"))
+        await db.execute(text("DELETE FROM financeiro_contas"))
+        await db.execute(text("UPDATE import_lotes SET company_id = NULL"))
+        await db.execute(text("DELETE FROM financeiro_categorias WHERE id = :i"), {"i": cat})
+        await db.commit()
 
 
 async def test_lote_fechado_antes_e_reaberto_fecha_como_antes(client, auth_as, cena, db):

@@ -1454,9 +1454,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "apaga",
         "O PDF novo entra no lugar do que já estava no lote, e o antigo some; baixe uma cópia antes e confira se é o lote certo.",
     ),
+    # M-1108/M-1109 (18/12/2026): a DUIMP lança em Contas › Pagar (não vai mais ao Bling).
     "POST /api/importacao/lotes/{lote_id}/di-pagamento": (
-        "loja",
-        "Lança contas a pagar no Bling; se der erro no meio, não repita sem ver o que já entrou, senão duplica.",
+        "financeiro",
+        "Lança as contas a pagar da DUIMP em Contas › Pagar, no nome do parceiro escolhido, e o lote fica lançado (não lança de novo); confira o parceiro, o valor total, as parcelas e o 1º vencimento com o pedido.",
     ),
     "POST /api/importacao/lotes/{lote_id}/fechar": (
         "estoque",

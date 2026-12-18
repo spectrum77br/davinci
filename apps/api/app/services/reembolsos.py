@@ -32,6 +32,11 @@ A COLUNA CONTAS (`estado`)
   receber     "A receber"    nova, com conta em Contas › Receber
 Financeiro › Contas (M-727) ainda não tem a baixa da conta: quando tiver, a conta paga vira
 "Finalizado" aqui (`estado`), sem mudar a tabela.
+
+M-1107 (Financeiro passo 3, 18/12/2026): a conta sai pela porta única (financeiro_lancar
+.criar_conta) com a empresa da loja do pedido (relido pelo número do sistema; sem pedido ou loja,
+a recusa; lojas de empresas diferentes, vazia), a categoria da Regra de lançamento (pagar = a de
+pagar, receber = a de receber), o centro do reembolso e a origem 'reembolso' + o id do reembolso.
 """
 
 from __future__ import annotations
@@ -60,7 +65,7 @@ from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.pedido_situacao import SITUACOES_DA_CARGA
 from app.models.reembolso import ORIGEM_MIGRADO, Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.services import financeiro_agentes as cadastro
-from app.services import financeiro_lancar
+from app.services import financeiro_juncoes, financeiro_lancar
 from app.services import pedido_manutencao as pm
 from app.services.nfse.texto import cnpj_valido, normalizar_documento
 from app.services.reembolso_sync import muda_a_conta, sync_reembolso_for_pedido
@@ -69,6 +74,9 @@ logger = structlog.get_logger()
 
 BRT = ZoneInfo("America/Sao_Paulo")
 CENTAVO = Decimal("0.01")
+# M-1107: a junção da Regra de lançamento e a origem da conta gerada (origem_id = o reembolso).
+JUNCAO = "reembolsos"
+ORIGEM_CONTA = "reembolso"
 VALOR_MAX = Decimal("999999999.99")
 VALOR_INVALIDO = "Valor inválido. Use o formato 1.500,00 ou -50,00."
 TIPO_MANUTENCAO = "Manutenção"
@@ -340,6 +348,9 @@ class Pedido:
     marketplace: Any = None
     apelido: str | None = None
     skus: list[str] = field(default_factory=list)
+    # M-1107: as lojas ligadas às linhas do pedido e a empresa (Cadastros › Empresas) de cada uma.
+    lojas: set[UUID] = field(default_factory=set)
+    empresas: set[UUID | None] = field(default_factory=set)
 
     @property
     def do_marketplace(self) -> str | None:
@@ -368,6 +379,8 @@ async def pedidos_por_numero(session: AsyncSession, numeros: Iterable[str]) -> d
                 Store.marketplace,
                 Store.apelido_override,
                 BlingOrder.item_codigo,
+                Store.id,
+                Store.company_id,
             )
             .outerjoin(Store, Store.id == func.coalesce(BlingOrder.store_id, loja))
             .where(BlingOrder.numero.in_(alvo))
@@ -375,13 +388,29 @@ async def pedidos_por_numero(session: AsyncSession, numeros: Iterable[str]) -> d
         )
     ).all()
     out: dict[str, Pedido] = {}
-    for numero, numeroloja, data, marketplace, apelido, sku in linhas:
+    for numero, numeroloja, data, marketplace, apelido, sku, loja_id, empresa in linhas:
         p = out.get(numero)
         if p is None:
             p = out[numero] = Pedido(numero, numeroloja, data, marketplace, apelido)
         if _txt(sku) and _txt(sku) not in p.skus:
             p.skus.append(_txt(sku))
+        if loja_id is not None:
+            p.lojas.add(loja_id)
+            p.empresas.add(empresa)
     return out
+
+
+MSG_SEM_LOJA = "O pedido não tem loja ligada: não dá para saber a empresa."
+
+
+async def empresa_do_pedido(session: AsyncSession, numero: str | None) -> UUID | None:
+    """M-1107 (3): a empresa da conta do reembolso = a da loja do pedido (Store.company_id), relida
+    pelo número do sistema. Sem pedido ou sem loja: a recusa. Lojas de empresas diferentes no mesmo
+    número (ou loja sem empresa): vazia."""
+    p = (await pedidos_por_numero(session, [numero or ""])).get(_txt(numero))
+    if p is None or not p.lojas:
+        raise recusa("sem_loja", MSG_SEM_LOJA)
+    return next(iter(p.empresas)) if len(p.empresas) == 1 else None
 
 
 async def achar_pedido(session: AsyncSession, numero: str) -> Pedido | None:
@@ -962,22 +991,33 @@ async def gerar_conta(
                 "O pedido não tem plataforma (Amazon, Mercado Livre, Shopee ou TikTok Shop) em"
                 " Cadastros › Financeiro › Parceiro: não gera conta a receber.",
             )
-    conta = FinanceiroConta(
-        tipo=tipo_conta,
-        centro_custo_id=r.centro_custo_id,
-        agente_id=agente.id,
-        observacao=observacao_da_conta(nome_da_situacao(r.situacao_id), r.pedido, r.chamado),
-        emissao=hoje(),
-        vencimento=vencimento,
-        valor=abs(r.valor),
-        origem="reembolso",
-        reembolso_id=r.id,
-        created_by=user_id,
-        lancar_chave=envio[0] if envio else None,
-        lancar_assinatura=envio[1] if envio else None,
-    )
-    session.add(conta)
-    await session.flush()
+    # M-1107: pela porta única — a empresa da loja do pedido, a categoria da Regra de lançamento
+    # (pagar: a de pagar; receber: a de receber), o centro do reembolso e a origem = o reembolso.
+    empresa = await empresa_do_pedido(session, r.pedido_interno)
+    regra = await financeiro_juncoes.da_juncao(session, JUNCAO)
+    try:
+        (conta,) = await financeiro_lancar.criar_conta(
+            session,
+            tipo=tipo_conta,
+            agente_id=agente.id,
+            parcelas=[(vencimento, abs(r.valor))],
+            observacao=observacao_da_conta(nome_da_situacao(r.situacao_id), r.pedido, r.chamado),
+            origem=ORIGEM_CONTA,
+            origem_id=r.id,
+            reembolso_id=r.id,
+            emissao=hoje(),
+            company_id=empresa,
+            categoria_id=(
+                regra.categoria_id if tipo_conta == "pagar" else regra.categoria_receber_id
+            ),
+            centro_custo_id=r.centro_custo_id,
+            user_id=user_id,
+            chave=envio[0] if envio else None,
+            assinatura=envio[1] if envio else None,
+        )
+    except HTTPException as e:  # a recusa da porta no formato daqui (`mensagem` e `message`)
+        d = e.detail if isinstance(e.detail, dict) else {}
+        raise recusa(str(d.get("code")), str(d.get("message")), e.status_code) from None
     r.conta_id = conta.id
     await session.flush()
     return r, conta, agente
