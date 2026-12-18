@@ -8,7 +8,10 @@
 //  - a aba vai para o endereço ao trocar (?tab=saldo…) e o ?gerente= sai fora do Gerente;
 //  - ?tab=saldo|estoque|resumo abre direto na aba pedida e carrega só ela (como hoje);
 //  - no Gerente: sem o Recarregar, o texto do cabeçalho é o dele e nada cai no ramo do A Receber;
-//  - o endereço mudando com a página aberta (o link do sino) leva à aba e à sub-aba.
+//  - o endereço mudando com a página aberta (o link do sino) leva à aba e à sub-aba;
+//  - M-1064 (17/12/2026): a aba Dashboard por último (depois do Resumo, fora do A–Z), com o api da
+//    Valuation; a página não lê nada por ela (o ValuationDashboard carrega sozinho) e não mostra o
+//    Recarregar nela.
 // Só dados FALSOS.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -123,6 +126,11 @@ async function montar(w) {
       Vue.h('button', { 'data-subaba': 'resumo', onClick: () => emit('update:aba', 'resumo') }, 'Resumo'),
     ]),
   })
+  // O ValuationDashboard dublê (M-1064): guarda o api que recebeu.
+  app.component('ValuationDashboard', {
+    props: ['api'],
+    setup: (p) => { w.dashboardApi = p.api; return () => Vue.h('div', { 'data-dashboard': '' }) },
+  })
   app.mount(el)
   if (w.destravado) w.acesso.token.value = 'chave'
   await esperar()
@@ -146,7 +154,7 @@ async function montar(w) {
     const t = await montar(w)
     assert.deepEqual(w.meta, { middleware: ['admin'] }, 'só administrador, como hoje')
     assert.ok(t.$('.abas-padrao[role="tablist"]'), 'o padrão .abas-padrao')
-    assert.deepEqual(t.abas(), [['Gerente', true], ['A Receber', false], ['Estoque Bling', false], ['Resumo', false]])
+    assert.deepEqual(t.abas(), [['Gerente', true], ['A Receber', false], ['Estoque Bling', false], ['Resumo', false], ['Dashboard', false]])
     assert.ok(t.$$('[data-abas-valuation] button').every((b) => b.classList.contains('aba-padrao')))
     assert.equal(t.$('[data-abas-valuation] .bg-primary'), null, 'sem o estilo antigo (bg-primary)')
     const g = t.$('[data-gerente]')
@@ -183,9 +191,32 @@ async function montar(w) {
     await t.clicar('[data-aba="gerente"]')
     assert.deepEqual(w.trocas.at(-1), { tab: 'gerente', gerente: 'resumo' })
     assert.equal(w.chamadas.length, antes)
-    assert.deepEqual(t.abas().map(([, a]) => a), [true, false, false, false])
+    assert.deepEqual(t.abas().map(([, a]) => a), [true, false, false, false, false])
     t.fechar()
     console.log('PASS Valuation: abre no Gerente (sem ler a Valuation), abas A–Z, ?tab= e ?gerente= no endereço')
+  }
+
+  // ---------- M-1064: a aba Dashboard (a última), com o api da Valuation; a página não lê nada por ela
+  {
+    const w = mundo({ tab: 'dashboard' })
+    const t = await montar(w)
+    assert.deepEqual(t.abas().map(([n, a]) => (a ? n : null)).filter(Boolean), ['Dashboard'])
+    assert.ok(t.$('[data-dashboard]'), 'o ValuationDashboard')
+    assert.equal(w.dashboardApi, w.acesso.api, 'o api da Valuation (manda o X-Valuation-Token)')
+    assert.deepEqual(w.chamadas, [], 'a página não lê nada (nem cai no A Receber)')
+    assert.equal(t.recarregar(), null, 'sem o Recarregar no Dashboard (ele tem o Atualizar dele)')
+    assert.match(texto(t.$('h1').parentElement), /por dia ou mês, com filtros e comparativo/)
+    await t.clicar('[data-aba="resumo"]')
+    assert.equal(t.$('[data-dashboard]'), null)
+    assert.deepEqual(w.chamadas, ['/api/financeiro/valuation'])
+    await t.clicar('[data-aba="dashboard"]')
+    assert.deepEqual(w.trocas.at(-1), { tab: 'dashboard' })
+    assert.deepEqual(w.chamadas, ['/api/financeiro/valuation'])
+    // Trancar: a aba some (o que ela leu vai junto).
+    await t.clicar('[data-bloquear]')
+    assert.equal(t.$('[data-dashboard]'), null)
+    t.fechar()
+    console.log('PASS Valuation: a aba Dashboard por último, com o api da Valuation e sem o Recarregar')
   }
 
   // ---------- links diretos: ?tab=saldo abre no A Receber; ?gerente= fora do Gerente sai
@@ -229,7 +260,7 @@ async function montar(w) {
     w.rota.query = { tab: 'gerente', gerente: 'resumo' }
     await esperar()
     assert.equal(t.$('[data-gerente]').getAttribute('data-sub'), 'resumo')
-    assert.deepEqual(t.abas().map(([, a]) => a), [true, false, false, false])
+    assert.deepEqual(t.abas().map(([, a]) => a), [true, false, false, false, false])
     w.rota.query = { tab: 'resumo' }
     await esperar()
     assert.equal(t.$('[data-gerente]'), null)

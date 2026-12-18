@@ -8,19 +8,21 @@ cacheado pras próximas. Isso evita inventar números.
 """
 
 import asyncio
+import calendar
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import aiofiles
 import fitz
 import httpx
 import structlog
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import ColumnElement, desc, select, text
 from sqlalchemy.exc import IntegrityError
@@ -72,6 +74,8 @@ from app.schemas.financeiro import (
     SimulacaoPatch,
     SuprimentosOut,
     SuprimentosPatch,
+    ValuationDashboardOut,
+    ValuationHorarioOut,
     ValuationMesOut,
     ValuationReportOut,
     ValuationUnlockIn,
@@ -79,7 +83,12 @@ from app.schemas.financeiro import (
 )
 from app.security import senha_extra
 from app.security.senha_extra import require_valuation_unlock
-from app.services import bancos
+from app.services import (
+    bancos,
+    centro_custo_acesso,
+    valuation_dashboard,
+    valuation_estoque_erp,
+)
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.certificacao_produto import (
     Retrato,
@@ -1555,19 +1564,80 @@ def _estoque_bucket_categoria(grp: str) -> str | None:
     return None
 
 
+# M-1065 (Prévia 156, 17/12/2026): de 12/2026 em diante o estoque que sobrou é o do Estoque do
+# DaVinci (o ERP), lido pelo mesmo serviço do Dashboard (services/valuation_estoque_erp, M-1062) e
+# separado em Celular/Mala/Eletro pelo centro de custo do produto (centros_em_lotes, a regra da
+# M-982). Antes de 12/2026, a foto do Bling (valuation_estoque_bling_diario), como sempre.
+_ESTOQUE_ERP_DESDE_MES = date(2026, 12, 1)
+_BUCKETS_DO_CENTRO = {"celular": "Celular", "mala": "Mala", "eletro": "Eletro"}
+
+
+def _ultimo_dia_do_mes(mes: date) -> date:
+    return date(mes.year, mes.month, calendar.monthrange(mes.year, mes.month)[1])
+
+
+async def _estoque_erp_por_bucket(session: AsyncSession, ate: date) -> dict[str, Decimal] | None:
+    """{bucket: valor} do Estoque do DaVinci no fim de `ate`: Celular/Mala/Eletro pelo centro de
+    custo do produto (outro centro ou sem centro fica fora, como o "Outros" do Bling). None = o ERP
+    (ou o centro de custo) não respondeu: "—" naquele mês, sem derrubar o Resumo."""
+    valores = await valuation_estoque_erp.valores_do_estoque(ate)
+    if valores is None:
+        return None
+    try:
+        centros = await centro_custo_acesso.centros_em_lotes(session, valores.keys())
+    except Exception as e:  # noqa: BLE001 — num savepoint; o Resumo abre com "—" no mês
+        logger.warning("valuation_resumo.centro_fora", erro=type(e).__name__)
+        return None
+    buckets: dict[str, Decimal] = {}
+    for numero, valor in valores.items():
+        centro = centros.get(numero)
+        bucket = _BUCKETS_DO_CENTRO.get((centro.nome if centro else "").strip().lower())
+        if bucket is not None:
+            buckets[bucket] = buckets.get(bucket, Decimal(0)) + (valor or Decimal(0))
+    return buckets
+
+
+def _projecao_do_mes(mes: date, hoje: date) -> Decimal:
+    """Quanto o vendido do mês é multiplicado para os Meses p/ vender: no mês em andamento, o
+    vendido até hoje ÷ dias passados × dias do mês (dia de hoje em SP); nos outros, 1."""
+    if mes.year == hoje.year and mes.month == hoje.month:
+        return Decimal(calendar.monthrange(mes.year, mes.month)[1]) / Decimal(hoje.day)
+    return Decimal(1)
+
+
+def _vendido_e_meses(
+    vendido: Decimal, estoque: Decimal | None, projecao: Decimal
+) -> tuple[Decimal | None, Decimal | None]:
+    """(% vendido, Meses p/ vender). % vendido = vendido ÷ (vendido + estoque que sobrou) × 100,
+    nunca acima de 100%; Meses = estoque ÷ vendido do mês (projetado no mês em andamento). Sem
+    estoque: os dois "—"; vendido 0: Meses "—"."""
+    if estoque is None:
+        return None, None
+    base = vendido + estoque
+    pct = min(Decimal(100), vendido / base * 100) if base > 0 else None
+    no_mes = vendido * projecao
+    meses = estoque / no_mes if no_mes > 0 else None
+    return pct, meses
+
+
 def _agg_to_secoes(
     rows: list[dict],
     months: list,
     estoque_by_mes: dict | None = None,
+    hoje: date | None = None,
 ) -> list[FaturamentoMesSecaoOut]:
     """Agrupa as linhas da _agg_sql em uma seção por mês (3 meses).
 
-    Quando `estoque_by_mes` é passado (bloco por CATEGORIA), calcula o Giro:
-    giro = (custo dos produtos vendidos da categoria ÷ estoque Bling do bucket
-    da categoria no fim daquele mês) × 100. O estoque vem do snapshot
-    `valuation_estoque_bling_diario` (último dia com dado do mês). Celular =
-    soma dos 7 armazéns; Mala/Eletro bucket próprio; kit e Acessórios/Insumos
-    caem em Celular. Meses sem snapshot (ex. antes de 23/06) ficam sem giro."""
+    Quando `estoque_by_mes` é passado (bloco por CATEGORIA), calcula o % vendido e os Meses p/
+    vender (M-1065; antes, o Giro, que passava de 100% com pouco estoque ou com reposição):
+      % vendido = custo dos produtos vendidos da categoria (custo_giro) ÷ (esse vendido + o
+      estoque que sobrou no bucket da categoria no fim do mês) × 100;
+      Meses p/ vender = estoque que sobrou ÷ vendido do mês (no mês em andamento, projetado:
+      vendido até hoje ÷ dias passados × dias do mês).
+    O estoque: de 12/2026 em diante, o do Estoque do DaVinci por centro de custo; antes, a foto do
+    Bling (último dia com dado do mês; Celular = soma dos 7 armazéns). Kit e Acessórios/Insumos
+    caem em Celular. Mês sem estoque (sem foto, ou o ERP fora do ar) fica "—"."""
+    hoje = hoje or datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     by_mes: dict = {m: [] for m in months}
     for r in rows:
         if r["mes"] in by_mes:
@@ -1575,13 +1645,11 @@ def _agg_to_secoes(
     out: list[FaturamentoMesSecaoOut] = []
     for mes in months:
         est_mes = estoque_by_mes.get(mes) if estoque_by_mes else None
-        # Estoque total da seção (denominador do Giro total) = soma dos buckets
-        # distintos com dado neste mês.
-        total_estoque = (
-            sum(est_mes.values(), Decimal("0")) if est_mes else Decimal("0")
-        )
+        projecao = _projecao_do_mes(mes, hoje)
+        # Estoque total da seção = soma dos buckets distintos com dado neste mês.
+        total_estoque = sum(est_mes.values(), Decimal("0")) if est_mes else None
         linhas: list[FaturamentoGrpLinhaOut] = []
-        tot_fat = tot_custo = tot_rent = tot_giro_valor = Decimal("0")
+        tot_fat = tot_custo = tot_rent = tot_vendido = Decimal("0")
         for r in sorted(by_mes[mes], key=lambda x: (x["grp"] or "")):
             if not r["grp"]:
                 continue
@@ -1592,30 +1660,34 @@ def _agg_to_secoes(
             custo = Decimal(str(r["custo_margem"] or 0))
             rent = fat - custo
             margem = (rent / fat * 100) if fat != 0 else None
-            giro = None
+            pct_vendido = meses_vender = None
             if estoque_by_mes is not None:
-                giro_valor = Decimal(str(r.get("custo_giro") or 0))
+                vendido = Decimal(str(r.get("custo_giro") or 0))
                 bucket = _estoque_bucket_categoria(r["grp"])
                 est = est_mes.get(bucket) if est_mes and bucket else None
-                if est and Decimal(str(est)) != 0:
-                    giro = giro_valor / Decimal(str(est)) * 100
-                tot_giro_valor += giro_valor
+                pct_vendido, meses_vender = _vendido_e_meses(
+                    vendido, None if est is None else Decimal(str(est)), projecao
+                )
+                tot_vendido += vendido
             linhas.append(FaturamentoGrpLinhaOut(
                 grp=r["grp"], faturamento=_r2(fat), custo=_r2(custo),
-                rentabilidade=_r2(rent), margem=_r2(margem), giro=_r2(giro),
+                rentabilidade=_r2(rent), margem=_r2(margem),
+                pct_vendido=_r2(pct_vendido), meses_vender=_r2(meses_vender),
             ))
             tot_fat += fat
             tot_custo += custo
             tot_rent += rent
         tot_margem = (tot_rent / tot_fat * 100) if tot_fat != 0 else None
-        tot_giro = None
-        if estoque_by_mes is not None and total_estoque != 0:
-            tot_giro = tot_giro_valor / total_estoque * 100
+        tot_pct = tot_meses = None
+        if estoque_by_mes is not None:
+            # Total = vendido de todas as linhas ÷ (esse vendido + Celular + Mala + Eletro); Meses
+            # do Total = soma dos buckets ÷ vendido total (projetado no mês em andamento).
+            tot_pct, tot_meses = _vendido_e_meses(tot_vendido, total_estoque, projecao)
         out.append(FaturamentoMesSecaoOut(
             mes=mes, linhas=linhas,
             total_faturamento=_r2(tot_fat), total_custo=_r2(tot_custo),
             total_rentabilidade=_r2(tot_rent), total_margem=_r2(tot_margem),
-            total_giro=_r2(tot_giro),
+            total_pct_vendido=_r2(tot_pct), total_meses_vender=_r2(tot_meses),
         ))
     return out
 
@@ -1708,11 +1780,11 @@ async def valuation_report(
     mkt_rows = (await session.execute(text(_agg_sql("marketplace")), agg_params)).mappings().all()
     cat_rows = (await session.execute(text(_agg_sql("categoria")), agg_params)).mappings().all()
 
-    # Denominador do Giro por categoria: snapshot de Estoque Bling do último dia
-    # com dado de cada mês (tabela valuation_estoque_bling_diario, por_local
-    # jsonb: PI/SA/SP/RA/CD/CI/US/Eletro/Mala/Outros). Bucket Celular = soma dos
-    # 7 armazéns; Mala/Eletro têm bucket próprio. Meses sem snapshot (antes de
-    # 23/06) não entram → giro em branco naquele mês.
+    # Estoque que sobrou do % vendido / Meses p/ vender por categoria (M-1065). Antes de 12/2026:
+    # snapshot de Estoque Bling do último dia com dado de cada mês (tabela
+    # valuation_estoque_bling_diario, por_local jsonb: PI/SA/SP/RA/CD/CI/US/Eletro/Mala/Outros).
+    # Bucket Celular = soma dos 7 armazéns; Mala/Eletro têm bucket próprio. Meses sem snapshot
+    # (antes de 23/06) não entram → "—" naquele mês.
     estoque_snap_sql = text(f"""
         SELECT DISTINCT ON (date_trunc('month', data))
                date_trunc('month', data)::date AS mes,
@@ -1743,6 +1815,11 @@ async def valuation_report(
         if eletro != 0:
             buckets["Eletro"] = eletro
         estoque_by_mes[r["mes"]] = buckets
+    # M-1065: de 12/2026 em diante, o Estoque do DaVinci no último dia do mês (o mês em andamento:
+    # o de agora). None = o ERP fora do ar: "—" naquele mês.
+    for mes in months:
+        if mes >= _ESTOQUE_ERP_DESDE_MES:
+            estoque_by_mes[mes] = await _estoque_erp_por_bucket(session, _ultimo_dia_do_mes(mes))
 
     # Rentabilidade mensal ao vivo = SUM(faturamento_rent − custo_rent) sobre
     # TODAS as linhas do mês (Em aberto+Em andamento+Entregue). Loja sem
@@ -2054,6 +2131,95 @@ async def valuation_report(
             [dict(r) for r in cat_rows], months, estoque_by_mes
         ),
     )
+
+
+
+# ── Valuation › Dashboard (M-1062, Prévia 156, 17/12/2026) ──────────────
+# Faturamento, Rentabilidade, % vendido do estoque e Meses para vender, por dia ou mês, com filtro e
+# comparativo. A conta mora em services/valuation_dashboard (a régua da Margem operacional do
+# Resumo; o estoque que sobrou, do Estoque do DaVinci). _agg_sql e o Resumo não mudam.
+
+
+def _filtros_do_dashboard(
+    inicio: str | None,
+    fim: str | None,
+    agrupar: str | None,
+    comparar: list[str] | None,
+    plataformas: list[str] | None,
+    centros: list[str] | None,
+    produtos: list[str] | None,
+) -> valuation_dashboard.Filtros:
+    try:
+        return valuation_dashboard.filtros(
+            inicio, fim, agrupar, comparar, plataformas, centros, produtos
+        )
+    except valuation_dashboard.FiltroInvalidoError as e:
+        raise HTTPException(422, detail={"code": "filtro_invalido", "message": str(e)}) from None
+
+
+def _centro_fora() -> HTTPException:
+    return HTTPException(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail={"code": "centro_indisponivel", "message": centro_custo_acesso.MSG_SEM_LEITURA},
+    )
+
+
+@router.get("/valuation/dashboard", response_model=ValuationDashboardOut)
+async def valuation_dashboard_rota(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_admin)],
+    _unlocked: Annotated[None, Depends(require_valuation_unlock)] = None,
+    inicio: Annotated[str | None, Query(max_length=10)] = None,
+    fim: Annotated[str | None, Query(max_length=10)] = None,
+    agrupar: Annotated[str, Query(max_length=3)] = "dia",
+    comparar: Annotated[list[str] | None, Query()] = None,
+    plataformas: Annotated[list[str] | None, Query()] = None,
+    centros: Annotated[list[str] | None, Query()] = None,
+    produtos: Annotated[list[str] | None, Query()] = None,
+) -> ValuationDashboardOut:
+    """A aba Dashboard da Valuation (M-1062): `inicio`/`fim` (AAAA-MM-DD, São Paulo; sem eles, os
+    últimos 30 dias), `agrupar` dia|mes, `comparar` (0 a 3: plataforma, centro, produto, na ordem
+    escolhida) e os filtros `plataformas` (códigos), `centros` (id) e `produtos` (nome), cada lista
+    como chave repetida."""
+    f = _filtros_do_dashboard(inicio, fim, agrupar, comparar, plataformas, centros, produtos)
+    try:
+        dados = await valuation_dashboard.dashboard(session, f)
+    except valuation_dashboard.CentroIndisponivelError as e:
+        logger.warning("valuation_dashboard.centro_fora", erro=str(e))
+        raise _centro_fora() from None
+    return ValuationDashboardOut.model_validate(dados)
+
+
+@router.get("/valuation/dashboard/horario", response_model=ValuationHorarioOut)
+async def valuation_dashboard_horario(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_admin)],
+    _unlocked: Annotated[None, Depends(require_valuation_unlock)] = None,
+    inicio: Annotated[str | None, Query(max_length=10)] = None,
+    fim: Annotated[str | None, Query(max_length=10)] = None,
+    comparar: Annotated[list[str] | None, Query()] = None,
+    plataformas: Annotated[list[str] | None, Query()] = None,
+    centros: Annotated[list[str] | None, Query()] = None,
+    produtos: Annotated[list[str] | None, Query()] = None,
+) -> ValuationHorarioOut:
+    """M-1063: a soma das vendas por hora do dia (para escolher o horário dos Ads), com os MESMOS
+    parâmetros e as MESMAS séries do Dashboard, menos o `agrupar`. Só as vendas que o ERP lê
+    direto das contas têm a hora. ERP fora do ar: 503 (nunca zeros)."""
+    f = _filtros_do_dashboard(inicio, fim, "dia", comparar, plataformas, centros, produtos)
+    try:
+        dados = await valuation_dashboard.horario(session, f)
+    except valuation_dashboard.ErpForaError:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "erp_fora",
+                "message": "Não deu para ler as vendas por horário agora. Tente de novo.",
+            },
+        ) from None
+    except valuation_dashboard.CentroIndisponivelError as e:
+        logger.warning("valuation_dashboard.centro_fora", erro=str(e))
+        raise _centro_fora() from None
+    return ValuationHorarioOut.model_validate(dados)
 
 
 # Ordem fixa dos locais na resposta (mesma do snapshot e da rotina antiga).

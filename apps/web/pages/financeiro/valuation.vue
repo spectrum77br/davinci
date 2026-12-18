@@ -14,6 +14,12 @@
 // sem ?tab=, o Gerente, depois da senha extra como hoje); a sub-aba do Gerente, no ?gerente=
 // (tarefas|resumo; o link do sino abre o Resumo), que sai fora do Gerente. O Gerente não carrega nada
 // da Valuation (nem o Recarregar aparece); as outras abas não mudam por dentro.
+//
+// M-1064 (Prévia 156, 17/12/2026): a aba Dashboard, a ÚLTIMA, depois do Resumo (decisão do dono, fora
+// do A–Z da M-802), com a mesma senha. A tela mora em components/ValuationDashboard.vue (Dia | Mês,
+// filtros, Indicadores, Comparar, gráficos só em barras e Vendas por horário), que recebe o `api` da
+// Valuation (manda o X-Valuation-Token), carrega sozinha ao abrir e tem o próprio Atualizar: aqui o
+// Recarregar some nela (como no Gerente). Trancar desmonta a aba (some tudo o que ela leu).
 import { computed, onMounted, ref, watch } from 'vue'
 import { Info, Loader2, RefreshCw } from 'lucide-vue-next'
 import { usePlataformas } from '~/composables/usePlataformas'
@@ -69,7 +75,9 @@ type FaturamentoGrpLinha = {
   custo: number
   rentabilidade: number
   margem: number | null
-  giro: number | null
+  // M-1065: no lugar do Giro (passava de 100%). Só no bloco por categoria; null = "—".
+  pct_vendido: number | null
+  meses_vender: number | null
 }
 type FaturamentoMesSecao = {
   mes: string
@@ -78,7 +86,8 @@ type FaturamentoMesSecao = {
   total_custo: number
   total_rentabilidade: number
   total_margem: number | null
-  total_giro: number | null
+  total_pct_vendido: number | null
+  total_meses_vender: number | null
 }
 type Report = {
   gerado_em: string
@@ -112,13 +121,15 @@ type SaldoSnapshot = {
   total_disponivel: number
 }
 
-type Tab = 'gerente' | 'saldo' | 'estoque' | 'resumo'
-// M-802: o Gerente primeiro; as demais em A–Z (A Receber, Estoque Bling, Resumo).
+type Tab = 'gerente' | 'saldo' | 'estoque' | 'resumo' | 'dashboard'
+// M-802: o Gerente primeiro; as demais em A–Z (A Receber, Estoque Bling, Resumo). M-1064: o Dashboard
+// por último, depois do Resumo (decisão do dono, fora do A–Z).
 const ABAS: { valor: Tab; rotulo: string }[] = [
   { valor: 'gerente', rotulo: 'Gerente' },
   { valor: 'saldo', rotulo: 'A Receber' },
   { valor: 'estoque', rotulo: 'Estoque Bling' },
   { valor: 'resumo', rotulo: 'Resumo' },
+  { valor: 'dashboard', rotulo: 'Dashboard' },
 ]
 function ehTab(v: unknown): v is Tab {
   return typeof v === 'string' && ABAS.some((a) => a.valor === v)
@@ -173,7 +184,8 @@ type MargemRow = {
   faturamento: (number | null)[]
   valor: (number | null)[]
   pct: (number | null)[]
-  giroPct: (number | null)[]
+  pctVendido: (number | null)[]
+  mesesVender: (number | null)[]
 }
 type MargemTabela = {
   meses: string[]
@@ -181,7 +193,8 @@ type MargemTabela = {
   totalFaturamento: (number | null)[]
   totalValor: (number | null)[]
   totalPct: (number | null)[]
-  totalGiroPct: (number | null)[]
+  totalPctVendido: (number | null)[]
+  totalMesesVender: (number | null)[]
 }
 // M-777: nomes e ordem das plataformas vêm do cadastro (lido uma vez para o app inteiro).
 const plataformas = usePlataformas()
@@ -201,7 +214,8 @@ function pivotMargem(
       faturamento: secs.map((s) => s.linhas.find((l) => l.grp === grp)?.faturamento ?? null),
       valor: secs.map((s) => s.linhas.find((l) => l.grp === grp)?.rentabilidade ?? null),
       pct: secs.map((s) => s.linhas.find((l) => l.grp === grp)?.margem ?? null),
-      giroPct: secs.map((s) => s.linhas.find((l) => l.grp === grp)?.giro ?? null),
+      pctVendido: secs.map((s) => s.linhas.find((l) => l.grp === grp)?.pct_vendido ?? null),
+      mesesVender: secs.map((s) => s.linhas.find((l) => l.grp === grp)?.meses_vender ?? null),
     }))
   return {
     meses,
@@ -209,7 +223,8 @@ function pivotMargem(
     totalFaturamento: secs.map((s) => s.total_faturamento ?? null),
     totalValor: secs.map((s) => s.total_rentabilidade ?? null),
     totalPct: secs.map((s) => s.total_margem ?? null),
-    totalGiroPct: secs.map((s) => s.total_giro ?? null),
+    totalPctVendido: secs.map((s) => s.total_pct_vendido ?? null),
+    totalMesesVender: secs.map((s) => s.total_meses_vender ?? null),
   }
 }
 // Bandas de cor por mês (estilo Excel): cada mês (grupo de colunas) recebe uma
@@ -237,6 +252,14 @@ function mesBand(i: number) {
 }
 
 const catTabela = computed(() => pivotMargem(resumo.value?.por_categoria))
+// M-1065: as dicas (i) das duas colunas novas do bloco por categoria (a mesma explicação do título).
+const DICA_ESTOQUE_QUE_SOBROU = 'Estoque que sobrou no fim do mês: de 12/2026 em diante, o valor do Estoque do DaVinci, '
+  + 'separado em Celular/Mala/Eletro pelo centro de custo do produto; antes, a foto do Estoque Bling (Celular = soma dos 7 '
+  + 'armazéns). Kit, Acessórios e Insumos usam o estoque de Celular. Sem estoque no mês: "—".'
+const DICA_PCT_VENDIDO = '% vendido = custo dos produtos vendidos da categoria no mês ÷ (esse vendido + o estoque que '
+  + `sobrou) × 100. Nunca passa de 100%. ${DICA_ESTOQUE_QUE_SOBROU}`
+const DICA_MESES_VENDER = 'Meses p/ vender o estoque = estoque que sobrou ÷ custo vendido no mês. No mês em andamento a '
+  + 'venda é projetada (vendido até hoje ÷ dias passados × dias do mês). Nada vendido: "—". ' + DICA_ESTOQUE_QUE_SOBROU
 // M-777 (11/12/2026): o bloco plataforma segue a ordem do cadastro de Plataforma (Cadastros › Contas);
 // o que não está no cadastro, inclusive "Sem marketplace", vai para o fim, em A–Z pelo nome que aparece.
 // Só as linhas com venda no período (as que vieram do servidor), como antes.
@@ -247,7 +270,8 @@ function ordemPlataforma(a: string, b: string): number {
     || a.localeCompare(b, 'pt-BR')
 }
 const mktTabela = computed(() => pivotMargem(resumo.value?.por_marketplace, ordemPlataforma))
-// `rich` = bloco por categoria (colunas Faturamento + Rent. + Rent.% + Giro%).
+// `rich` = bloco por categoria (colunas Faturamento + Rent. + Rent.% + % vendido + Meses p/ vender;
+// M-1065: o Giro% saiu, ele passava de 100%).
 // Plataforma segue enxuto (só Valor + %).
 const margemBlocos = computed(() => [
   {
@@ -314,8 +338,9 @@ async function loadSaldo() {
 
 function setTab(t: Tab) {
   tab.value = t
-  // M-802: o Gerente não carrega nada da Valuation (o GerenteArea lê as tarefas dele).
-  if (t === 'gerente') return
+  // M-802: o Gerente não carrega nada da Valuation (o GerenteArea lê as tarefas dele). M-1064: o
+  // Dashboard carrega sozinho ao abrir (ValuationDashboard).
+  if (t === 'gerente' || t === 'dashboard') return
   if (!unlockToken.value) return
   if (t === 'resumo' && !resumo.value && !loadingResumo.value) void loadResumo()
   if (t === 'estoque' && !estoque.value && !loadingEstoque.value) void loadEstoque()
@@ -324,11 +349,12 @@ function setTab(t: Tab) {
 
 function reload() {
   if (!unlockToken.value) return
-  // M-802: no Gerente, nada (sem cair no A Receber).
-  if (tab.value === 'gerente') return
+  // M-802: no Gerente, nada (sem cair no A Receber). M-1064: no Dashboard também (ele tem o
+  // próprio Atualizar e carrega sozinho ao montar, inclusive depois da senha).
+  if (tab.value === 'gerente' || tab.value === 'dashboard') return
   if (tab.value === 'resumo') void loadResumo()
   else if (tab.value === 'estoque') void loadEstoque()
-  else void loadSaldo()
+  else if (tab.value === 'saldo') void loadSaldo()
 }
 
 watch(unlockToken, (chave) => {
@@ -376,6 +402,11 @@ function fmtInt(n: number | null | undefined): string {
 function fmtPct(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '—'
   return `${n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
+}
+// M-1065: Meses p/ vender o estoque, com 1 casa ("5,7"); null (sem estoque ou nada vendido) = "—".
+function fmtMeses(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return '—'
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 }
 function mesLabel(iso: string): string {
   const [y, m] = iso.split('-').map(Number)
@@ -426,7 +457,7 @@ function colTotalDisp(m: string): number {
   return (saldo.value?.lojas ?? []).reduce((s, l) => s + (l.saldos[m]?.disponivel ?? 0), 0)
 }
 const loading = computed(() =>
-  tab.value === 'gerente'
+  tab.value === 'gerente' || tab.value === 'dashboard'
     ? false
     : tab.value === 'resumo'
       ? loadingResumo.value
@@ -448,14 +479,17 @@ const loading = computed(() =>
           ? 'Tarefas e resumo do Gerente da Valuation.'
           : tab === 'resumo'
             ? 'Faturamento, custo, rentabilidade e margem dos últimos 3 meses.'
+            : tab === 'dashboard'
+              ? 'Faturamento, rentabilidade e % vendido do estoque por dia ou mês, com filtros e comparativo.'
             : tab === 'estoque'
               ? 'Estoque Bling por local — snapshot diário.'
               : 'Saldo das contas por marketplace — snapshot diário.' }}
       </span>
       <FinanceiroBloquear class="ml-auto" @click="lockOut" />
-      <!-- M-802: no Gerente, sem o Recarregar (ele não carrega nada da Valuation). -->
+      <!-- M-802: no Gerente, sem o Recarregar (ele não carrega nada da Valuation). M-1064: no
+           Dashboard também (ele tem o Atualizar dele). -->
       <button
-        v-if="tab !== 'gerente'"
+        v-if="tab !== 'gerente' && tab !== 'dashboard'"
         class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
         :disabled="loading"
         @click="reload"
@@ -484,6 +518,9 @@ const loading = computed(() =>
 
     <!-- M-802: o Gerente (Tarefas | Resumo, a lista da Valuation). -->
     <GerenteArea v-if="tab === 'gerente'" v-model:aba="gerenteAba" area="valuation" />
+
+    <!-- M-1064: o Dashboard (a mesma senha: o api da Valuation manda o X-Valuation-Token). -->
+    <ValuationDashboard v-if="tab === 'dashboard'" :api="api" />
 
     <!-- ─────────────────────────────────────────  Aba RESUMO  ───────────────────── -->
     <template v-if="tab === 'resumo'">
@@ -675,13 +712,17 @@ const loading = computed(() =>
              faturamento × 100. Status: Em andamento, Entregue, Perdimento,
              Resolvido, Enviado Fake.
              No bloco por CATEGORIA (rich): Faturamento, Rentabilidade (valor +
-             %) e Giro% (custo dos produtos vendidos ÷ estoque Bling do bucket no
-             fim do mês). Kit, Acessórios e Insumos usam o estoque de Celular
-             (soma dos 7 armazéns); Mala e Eletro têm bucket próprio. -->
+             %), % vendido (custo dos produtos vendidos ÷ (esse vendido + o
+             estoque que sobrou no bucket no fim do mês), até 100%) e Meses p/
+             vender (estoque que sobrou ÷ venda do mês; no mês em andamento a
+             venda é projetada) — M-1065, no lugar do Giro%, que passava de
+             100%. Estoque: de 12/2026 em diante, o do Estoque do DaVinci pelo
+             centro de custo (Celular/Mala/Eletro); antes, a foto do Bling.
+             Kit, Acessórios e Insumos usam o estoque de Celular. -->
         <section v-for="bloco in margemBlocos" :key="bloco.key" class="space-y-2">
           <h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
             {{ bloco.titulo }}
-            <span v-if="bloco.rich" class="normal-case text-xs text-muted-foreground">(Rent.: lucro ÷ faturamento · Giro: custo vendido ÷ estoque Bling da categoria)</span>
+            <span v-if="bloco.rich" class="normal-case text-xs text-muted-foreground">(Rent.: lucro ÷ faturamento · % vendido: vendido ÷ (vendido + estoque que sobrou) · Meses: estoque ÷ venda do mês)</span>
             <span v-else class="normal-case text-xs text-muted-foreground">(valor = lucro do pedido · % = lucro ÷ faturamento)</span>
           </h2>
           <div class="overflow-x-auto rounded border">
@@ -694,7 +735,7 @@ const loading = computed(() =>
                   <th
                     v-for="(m, mi) in bloco.tabela.meses"
                     :key="m"
-                    :colspan="bloco.rich ? 4 : 2"
+                    :colspan="bloco.rich ? 5 : 2"
                     class="text-center px-2 py-1 font-semibold text-[11px] border capitalize"
                     :class="[mesBand(mi).head, mesBand(mi).sep]"
                   >
@@ -720,8 +761,13 @@ const loading = computed(() =>
                         </span>
                       </th>
                       <th class="text-right px-2 py-1 font-medium text-[10px] text-muted-foreground border" :class="mesBand(mi).head">
-                        <span class="inline-flex items-center gap-1 cursor-help" title="% Giro = (custo dos produtos vendidos da categoria no mês ÷ estoque Bling do bucket no fim do mês) × 100. Bucket Celular = soma dos 7 armazéns (PI/SA/SP/RA/CD/CI/US); Mala e Eletro têm bucket próprio; Kit, Acessórios e Insumos usam o estoque de Celular. Meses sem snapshot (antes de 23/06) ficam em branco.">
-                          Giro% <Info class="h-3 w-3 text-muted-foreground/60 shrink-0" />
+                        <span class="inline-flex items-center gap-1 cursor-help whitespace-nowrap" :title="DICA_PCT_VENDIDO">
+                          % vendido <Info class="h-3 w-3 text-muted-foreground/60 shrink-0" />
+                        </span>
+                      </th>
+                      <th class="text-right px-2 py-1 font-medium text-[10px] text-muted-foreground border" :class="mesBand(mi).head">
+                        <span class="inline-flex items-center gap-1 cursor-help whitespace-nowrap" :title="DICA_MESES_VENDER">
+                          Meses p/ vender <Info class="h-3 w-3 text-muted-foreground/60 shrink-0" />
                         </span>
                       </th>
                     </template>
@@ -742,7 +788,7 @@ const loading = computed(() =>
               </thead>
               <tbody>
                 <tr v-if="!bloco.tabela.rows.length">
-                  <td :colspan="bloco.tabela.meses.length * (bloco.rich ? 4 : 2) + 1" class="text-center py-6 text-muted-foreground">
+                  <td :colspan="bloco.tabela.meses.length * (bloco.rich ? 5 : 2) + 1" class="text-center py-6 text-muted-foreground">
                     Sem dados no período.
                   </td>
                 </tr>
@@ -757,7 +803,8 @@ const loading = computed(() =>
                       <td class="px-2 py-1 text-right tabular-nums border" :class="[mesBand(i).cell, mesBand(i).sep]">{{ fmtBRL(row.faturamento[i]) }}</td>
                       <td class="px-2 py-1 text-right tabular-nums border" :class="mesBand(i).cell">{{ fmtBRL(row.valor[i]) }}</td>
                       <td class="px-2 py-1 text-right tabular-nums border" :class="mesBand(i).cell">{{ fmtPct(row.pct[i]) }}</td>
-                      <td class="px-2 py-1 text-right tabular-nums border" :class="mesBand(i).cell">{{ fmtPct(row.giroPct[i]) }}</td>
+                      <td class="px-2 py-1 text-right tabular-nums border" :class="mesBand(i).cell">{{ fmtPct(row.pctVendido[i]) }}</td>
+                      <td class="px-2 py-1 text-right tabular-nums border" :class="mesBand(i).cell">{{ fmtMeses(row.mesesVender[i]) }}</td>
                     </template>
                     <template v-else>
                       <td class="px-2 py-1 text-right tabular-nums border" :class="[mesBand(i).cell, mesBand(i).sep]">{{ fmtBRL(row.valor[i]) }}</td>
@@ -774,7 +821,8 @@ const loading = computed(() =>
                       <td class="px-2 py-1.5 text-right tabular-nums border" :class="mesBand(i).sep">{{ fmtBRL(bloco.tabela.totalFaturamento[i]) }}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums border">{{ fmtBRL(bloco.tabela.totalValor[i]) }}</td>
                       <td class="px-2 py-1.5 text-right tabular-nums border">{{ fmtPct(bloco.tabela.totalPct[i]) }}</td>
-                      <td class="px-2 py-1.5 text-right tabular-nums border">{{ fmtPct(bloco.tabela.totalGiroPct[i]) }}</td>
+                      <td class="px-2 py-1.5 text-right tabular-nums border">{{ fmtPct(bloco.tabela.totalPctVendido[i]) }}</td>
+                      <td class="px-2 py-1.5 text-right tabular-nums border">{{ fmtMeses(bloco.tabela.totalMesesVender[i]) }}</td>
                     </template>
                     <template v-else>
                       <td class="px-2 py-1.5 text-right tabular-nums border" :class="mesBand(i).sep">{{ fmtBRL(bloco.tabela.totalValor[i]) }}</td>

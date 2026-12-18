@@ -368,6 +368,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             elif request.url.path in {
                 "/api/erp-local/store-sales/lista",
                 "/api/erp-local/store-sales/excel",
+                # M-1063: só o período ({"data_de", "data_ate"}); o mesmo teto das irmãs.
+                "/api/erp-local/store-sales/por-hora",
             }:
                 # Data > "Dia do envio": the numbers of the orders shipped in the period come in
                 # the body (store_sales_filtros.MAX_ENVIADOS, about 1 MB of them). With the
@@ -766,6 +768,36 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         with erp.connection() as db:
             db.execute("BEGIN")
             return {"produtos": produtos_numeros_m518.tipos(db)}
+
+    @app.get("/api/erp-local/inventory/values")
+    def inventory_values(request: Request, ate: str | None = Query(None, max_length=10)):
+        """M-1062 (17/12/2026): o valor do Estoque de cada número no fim do dia `ate` (AAAA-MM-DD;
+        sem ele ou de hoje em diante, o de agora), para a Valuation do DaVinci (Dashboard e Resumo).
+        {"valores": {número: valor ou null}}; null = custo desconhecido. Só lê
+        (estoque_valores). Atrás do portão, só para administradores, quem tem a área Compras e o
+        próprio DaVinci (estoque_valores.pode_ler): é o custo médio que o /state esconde dos
+        outros."""
+        from datetime import date
+
+        from app.erp_local import estoque_valores
+
+        if access.enforced():
+            with erp.connection() as db:
+                if not estoque_valores.pode_ler(
+                    db, request.headers.get("x-erp-actor"), request.headers.get("x-erp-role")
+                ):
+                    raise ERPError(
+                        "access_denied", "Seu perfil não permite ver o valor do estoque.", 403
+                    )
+        dia = None
+        if ate:
+            try:
+                dia = date.fromisoformat(ate)
+            except ValueError:
+                raise ERPError("data_invalida", "Data no formato AAAA-MM-DD.", 422) from None
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return {"valores": estoque_valores.valores(db, dia)}
 
     @app.get("/api/erp-local/products/{sku}/links")
     def product_links(sku: str):
@@ -1279,6 +1311,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         with erp.connection() as db:
             db.execute("BEGIN")
             return store_sales_filtros.lista(db, body)
+
+    @app.post("/api/erp-local/store-sales/por-hora")
+    def store_sales_por_hora(body: dict | None = Body(None)):
+        """M-1063 (17/12/2026): as vendas do período por hora do dia, para a Valuation do DaVinci
+        (Dashboard › Vendas por horário). Only reads (consulta.READ_POSTS)."""
+        from app.erp_local import store_sales_filtros
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return store_sales_filtros.por_hora(db, body)
 
     @app.post("/api/erp-local/store-sales/excel")
     def store_sales_excel(body: dict | None = Body(None)):

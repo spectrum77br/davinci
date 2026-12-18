@@ -455,12 +455,16 @@ class FaturamentoGrpLinhaOut(BaseModel):
     custo: float
     rentabilidade: float
     margem: float | None = None  # rentabilidade / custo (%)
-    # Giro (só preenchido no bloco por CATEGORIA; None por plataforma):
-    #   giro = (custo dos produtos vendidos da categoria ÷ estoque Bling da
-    #   categoria no fim do mês) × 100. Kit compartilha o estoque da
-    #   categoria-base (Celular Kit → Celular, Mala Kit → Mala); Acessórios
-    #   Celular e Insumos caem no estoque de Celular.
-    giro: float | None = None
+    # M-1065 (no lugar do Giro, que passava de 100%; só no bloco por CATEGORIA, None por
+    # plataforma):
+    #   pct_vendido = custo dos produtos vendidos da categoria ÷ (esse vendido + o estoque que
+    #   sobrou no fim do mês) × 100, até 100%;
+    #   meses_vender = estoque que sobrou ÷ vendido do mês (no mês em andamento, projetado).
+    # O estoque: de 12/2026 em diante, o do Estoque do DaVinci pelo centro de custo; antes, a foto
+    # do Bling. Kit compartilha o estoque da categoria-base (Celular Kit → Celular, Mala Kit →
+    # Mala); Acessórios Celular e Insumos caem no estoque de Celular.
+    pct_vendido: float | None = None
+    meses_vender: float | None = None
 
 
 class FaturamentoMesSecaoOut(BaseModel):
@@ -470,7 +474,8 @@ class FaturamentoMesSecaoOut(BaseModel):
     total_custo: float
     total_rentabilidade: float
     total_margem: float | None = None
-    total_giro: float | None = None
+    total_pct_vendido: float | None = None
+    total_meses_vender: float | None = None
 
 
 class ValuationReportOut(BaseModel):
@@ -481,6 +486,91 @@ class ValuationReportOut(BaseModel):
     comercial: ComercialSecaoOut
     por_marketplace: list[FaturamentoMesSecaoOut]
     por_categoria: list[FaturamentoMesSecaoOut]
+
+
+# ── Dashboard da Valuation (M-1062, Prévia 156, 17/12/2026) ─────────────
+# GET /api/financeiro/valuation/dashboard (services/valuation_dashboard). A régua é a da Margem
+# operacional do Resumo; o estoque que sobrou é o do Estoque do DaVinci (o ERP).
+
+
+class DashboardPlataformaOut(BaseModel):
+    codigo: str  # "" = sem plataforma
+    nome: str
+
+
+class DashboardCentroOut(BaseModel):
+    id: str  # "" = sem centro de custo
+    nome: str
+
+
+class DashboardOpcoesOut(BaseModel):
+    plataformas: list[DashboardPlataformaOut]
+    centros: list[DashboardCentroOut]
+    produtos: list[str]
+
+
+class DashboardTotaisOut(BaseModel):
+    faturamento: float
+    rentabilidade: float
+    rentabilidade_pct: float | None = None  # rentabilidade ÷ faturamento × 100
+    custo_vendido: float  # preço de custo × quantidade
+    # O estoque que sobrou no fim (null: antes de 03/12/2026 ou o ERP fora do ar).
+    estoque_fim: float | None = None
+    pct_vendido: float | None = None  # vendido ÷ (vendido + estoque) × 100, até 100
+    meses_para_vender: float | None = None  # estoque ÷ (vendido ÷ meses)
+    pedidos: int
+
+
+class DashboardPontoOut(BaseModel):
+    data: date  # o dia, ou o 1º dia do mês
+    faturamento: float
+    rentabilidade: float
+    base: float  # o divisor da Rentabilidade % do ponto
+    custo_vendido: float
+    pedidos: int
+
+
+class DashboardSerieOut(DashboardTotaisOut):
+    chave: str  # "total" sem Comparar; liga a série à rota /horario
+    nome: str
+    pontos: list[DashboardPontoOut]
+
+
+class ValuationDashboardOut(BaseModel):
+    inicio: date
+    fim: date
+    agrupar: str
+    comparar: list[str]
+    opcoes: DashboardOpcoesOut
+    totais: DashboardTotaisOut
+    series: list[DashboardSerieOut]
+
+
+# M-1063: a soma das vendas por hora do dia (GET /api/financeiro/valuation/dashboard/horario), das
+# vendas que o ERP lê direto das contas (a hora existe desde 09/11/2026).
+
+
+class HorarioHoraOut(BaseModel):
+    hora: int  # 0-23, São Paulo
+    valor: float
+    pedidos: int
+    pct: float  # valor da hora ÷ valor da série com hora × 100
+
+
+class HorarioSerieOut(BaseModel):
+    chave: str  # a mesma da série do Dashboard
+    nome: str
+    horas: list[HorarioHoraOut]
+    melhores: list[int]  # as 3 horas de maior valor, em ordem de hora
+
+
+class ValuationHorarioOut(BaseModel):
+    series: list[HorarioSerieOut]
+    pedidos: int  # vendas com hora no conjunto
+    horas: list[HorarioHoraOut]
+    fortes: list[int]  # as 6 de maior valor
+    pct_fortes: float  # quanto do valor as 6 somam (%)
+    fracas: list[int]  # as 5 de menor valor
 
 
 # ── Estoque Bling (aba "Estoque Bling" da página Valuation) ──────────────
