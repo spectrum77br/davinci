@@ -159,9 +159,10 @@ const paginaSfc = sfc('../pages/conciliacao.vue')
 
 // ------------------------------------------------------------------ os dados
 const PEDIDOS = [
-  { id: 'p1', pedido_bling: '300001', data_venda: '2026-11-10T15:00:00Z', bling_total: 100, situacao: 'bateu', situacao_label: 'Bateu', etapa: 'conciliado', sobrou: 30, rateio: null },
-  { id: 'p2', pedido_bling: '300002', data_venda: '2026-11-11T15:00:00Z', bling_total: 50, situacao: 'aguardando', situacao_label: 'Aguardando liberação', etapa: 'aguardando', sobrou: null, rateio: null },
-  { id: 'p3', pedido_bling: '300003', data_venda: '2026-11-12T15:00:00Z', bling_total: 50, situacao: 'vencido', situacao_label: 'Não liberado (vencido)', etapa: 'pendencia', sobrou: null, rateio: 5 },
+  // 17/12 (M-1081): o nº na plataforma (p3 sem ele: balcão, aparece o 300003)
+  { id: 'p1', pedido_bling: '300001', numeroloja: '2000015873341921', data_venda: '2026-11-10T15:00:00Z', bling_total: 100, situacao: 'bateu', situacao_label: 'Bateu', etapa: 'conciliado', sobrou: 30, rateio: null },
+  { id: 'p2', pedido_bling: '300002', numeroloja: '2612162AWPSD54', data_venda: '2026-11-11T15:00:00Z', bling_total: 50, situacao: 'aguardando', situacao_label: 'Aguardando liberação', etapa: 'aguardando', sobrou: null, rateio: null },
+  { id: 'p3', pedido_bling: '300003', numeroloja: null, data_venda: '2026-11-12T15:00:00Z', bling_total: 50, situacao: 'vencido', situacao_label: 'Não liberado (vencido)', etapa: 'pendencia', sobrou: null, rateio: 5 },
 ]
 const DESPESAS = [
   { id: 'm1', origem: 'ml_fatura', tipo: 'fatura_publicidade', tipo_label: 'Fatura: publicidade', data: '2026-11-10T03:00:00Z', descricao: 'Product Ads', valor: 60, classificacao: 'publicidade', dia_fechado: false, tem_credito_igual: false },
@@ -270,6 +271,26 @@ function testarLib() {
 }
 
 // ================================================================ os ajudantes do diálogo
+// 17/12 (M-1081): Margem sem a coluna "Número", Raio-X do saldo sem o "· mkt", frases da
+// lib sem "no Bling" (leitura dos arquivos).
+function testarArquivosM1081() {
+  const ler = (rel) => fs.readFileSync(path.join(__dirname, rel), 'utf8')
+  const margem = ler('../components/MargemPainel.vue')
+  assert.ok(!margem.includes('o mesmo da tela Pedidos'), 'MargemPainel sem a coluna Número')
+  assert.match(margem, /\{\{ r\.pedido_marketplace \|\| r\.pedido_bling \|\| '—' \}\}/, 'Pedido Marketplace com o nº do pedido no balcão')
+  assert.match(margem, /colspan="2">Identificação</)
+  assert.equal((margem.match(/canSeeFreteResultado \? 22 : 21/g) || []).length, 2, 'linhas vazias com uma coluna a menos')
+  assert.match(margem, /:numero="raioXNumero"/)
+  const modal = ler('../components/MargemSaldoRaioXModal.vue')
+  assert.ok(!modal.includes('· mkt'), 'Raio-X do saldo sem o "· mkt"')
+  assert.match(modal, /Raio-X do saldo — pedido <PlataformaSimbolo v-if="temMarketplace"[^>]*\/> \{\{ numeroDoTitulo \}\}/)
+  const lib = ler('../lib/conciliacao.ts')
+  assert.ok(!lib.includes('pelo total do pedido no Bling') && !lib.includes('não tem valor no Bling'), 'lib sem "no Bling" nas frases do proporcional e do base_zero')
+  assert.equal(LIB.ERROS_RATEIO.base_zero, 'Algum pedido não tem valor total: tire o pedido ou use partes iguais.')
+  assert.match(LIB.CRITERIOS_RATEIO.find((c) => c.key === 'proporcional').dica, /\(pelo total do pedido\)$/)
+  console.log('PASS arquivos (M-1081): Margem sem "Número", Raio-X do saldo sem "· mkt", lib sem "no Bling"')
+}
+
 function testarAjudantes() {
   assert.equal(RT.totalDasLinhas([{ valor: 0.1 }, { valor: 0.2 }]), 0.3, 'em centavos (0,1 + 0,2 = 0,30)')
   assert.deepEqual(RT.periodoDoMes('2026-11', '2026-10-24', '2026-11-18'), { de: '2026-11-01', ate: '2026-11-18' }, 'até ontem')
@@ -285,7 +306,7 @@ function testarAjudantes() {
   assert.match(d.problema.replace(/ /g, ' '), /Faltam R\$ 0,01/)
   d = RT.partesDigitadas(ped, { p1: '60,01', p2: '40' }, 100)
   assert.match(d.problema.replace(/ /g, ' '), /passou R\$ 0,01/)
-  assert.match(RT.partesDigitadas(ped, { p1: '100' }, 100).problema, /Digite a parte do pedido 300002/)
+  assert.match(RT.partesDigitadas(ped, { p1: '100' }, 100).problema, /Digite a parte do pedido 2612162AWPSD54/)
   assert.match(RT.partesDigitadas(ped, { p1: '-1', p2: '101' }, 100).problema, /maior que zero/)
   // a prévia só confere com uma parte por pedido marcado e a soma no centavo
   const pv = previaFalsa({ movimento_ids: ['m1', 'm2'], pedido_ids: ['p1', 'p2', 'p3'], criterio: 'iguais' })
@@ -426,7 +447,7 @@ async function testarDialogo() {
     const semBase = [{ ...PEDIDOS[0], bling_total: 0 }, PEDIDOS[1]]
     const m = await montarDialogo({ rotas: { 'GET /api/conciliacao/rateios/pedidos-elegiveis': () => ({ pedidos: semBase, total: 2 }) } })
     assert.equal(m.posts('/api/conciliacao/rateios/previa').length, 0)
-    assert.match(m.estado.bloqueio.value, /300001 não tem valor no Bling: tire o pedido ou use partes iguais/)
+    assert.match(m.estado.bloqueio.value, /O pedido 2000015873341921 não tem valor total: tire o pedido ou use partes iguais/)
   }
 
   // A lista cortada no teto do servidor: avisa para encurtar o período.
@@ -444,7 +465,13 @@ async function testarDialogo() {
     const m = await montarDialogo({ rotas: { 'GET /api/conciliacao/rateios/pedidos-elegiveis': () => ({ pedidos: comDev, total: comDev.length }) } })
     const h = await m.html()
     assert.equal((h.match(/data-devolucao-bling/g) || []).length, 1, 'só o pedido em devolução ganha a etiqueta')
-    assert.match(texto(h), /300002[^]*devolução no Bling/)
+    assert.match(texto(h), /2612162AWPSD54[^]*devolução/)
+    assert.doesNotMatch(texto(h), /Bling/, '17/12 (M-1081): sem "Bling" na janela')
+    assert.match(h, /title="pedido em devolução: se a devolução se confirmar/)
+    assert.match(texto(h), /Total do pedido/)
+    assert.match(texto(h), /300003/, 'sem nº na plataforma: o nº que o pedido já tem')
+    assert.equal(RT.numeroDoPedido({ pedido_bling: '300003', numeroloja: null }), '300003')
+    assert.equal(RT.numeroDoPedido({ pedido_bling: '300002', numeroloja: '2612162AWPSD54' }), '2612162AWPSD54')
     assert.ok(m.estado.pedidosMarcados.value.includes('p2'), 'continua marcado: quem decide é a pessoa')
   }
   // Sem pedido no período: a despesa continua nas Cobranças (decisão 10).
@@ -1390,6 +1417,7 @@ async function principal() {
   await testarDialogo()
   await testarExtrato()
   await testarResumo()
+  testarArquivosM1081()
   await testarPagina()
 }
 principal().catch((error) => {

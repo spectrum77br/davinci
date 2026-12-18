@@ -177,7 +177,7 @@ export function rotuloClassificacao(m: { classificacao: string | null; classific
 export type CriterioRateio = 'proporcional' | 'iguais' | 'digitado'
 // Os 3 critérios do dono, na ordem dele; o proporcional vem marcado (decisão 1).
 export const CRITERIOS_RATEIO: Array<{ key: CriterioRateio; label: string; dica: string }> = [
-  { key: 'proporcional', label: 'Proporcional ao valor do pedido', dica: 'pedido maior leva parte maior (pelo total do pedido no Bling)' },
+  { key: 'proporcional', label: 'Proporcional ao valor do pedido', dica: 'pedido maior leva parte maior (pelo total do pedido)' },
   { key: 'iguais', label: 'Partes iguais', dica: 'o mesmo valor para cada pedido; o centavo que sobra vai para o pedido maior' },
   { key: 'digitado', label: 'Digitar o valor de cada pedido', dica: 'a soma tem de bater no centavo com o total' },
 ]
@@ -360,7 +360,7 @@ export const ERROS_RATEIO: Record<string, string> = {
   pedido_nao_pode_receber: 'Um ou mais pedidos deixaram de ser venda (cancelado, devolvido, estornado, saiu da conta ou venda não lida) e não recebem parte.',
   pedido_nao_encontrado: 'Um ou mais pedidos não existem na Conciliação ou são de outra conta.',
   pedido_repetido: 'O mesmo pedido apareceu duas vezes na lista.',
-  base_zero: 'Algum pedido não tem valor no Bling: tire o pedido ou use partes iguais.',
+  base_zero: 'Algum pedido não tem valor total: tire o pedido ou use partes iguais.',
   soma_nao_bate: 'A soma das partes não bate com o total no centavo.',
   parte_invalida: 'Toda parte tem de ser maior que zero.',
   forbidden: 'Você não tem permissão para ratear (pede Conciliação › editar).',
