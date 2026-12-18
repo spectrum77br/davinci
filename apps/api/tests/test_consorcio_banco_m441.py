@@ -23,7 +23,7 @@ async def c(db, make_user, auth_as):
     db.add(kia)
     await db.flush()
     itau, inter = (
-        Banco(company_id=kia.id, banco=nome, agencia="ag-777", conta="cc-888")
+        Banco(company_id=kia.id, banco=nome, agencia="ag-777", conta="cc-888", nome=nome)
         for nome in ("Itaú", "Inter")
     )
     db.add_all([itau, inter])

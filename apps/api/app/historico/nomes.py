@@ -110,6 +110,9 @@ PAGINAS: dict[str, str] = {
     # M-972 (16/12/2026): os modelos (o casamento é por trecho inteiro: não caem nos de cima).
     "/cadastros/financeiro-cliente-modelo": "Cadastros › Financeiro › Cliente modelo",
     "/cadastros/financeiro-fornecedor-modelo": "Cadastros › Financeiro › Fornecedor modelo",
+    # M-1068 (17/12/2026): a aba Banco (/bancos, acima, fica para os registros antigos) virou a Conta
+    # financeira do grupo Financeiro.
+    "/cadastros/financeiro-conta-financeira": "Cadastros › Financeiro › Conta financeira",
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
     "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
     "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",

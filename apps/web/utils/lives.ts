@@ -6,6 +6,9 @@
 // desligadas no Layout), o texto de cada célula (a tela, a busca e o Excel), os filtros da barra
 // (Plataforma, Conta, Usuário) e as contas da janela (datas em São Paulo, Tempo em minutos,
 // números inteiros) ficam aqui, entre os marcadores.
+//
+// M-1034 (Prévia 184, 17/12/2026): "Quem apresenta" saiu de tudo (coluna, Filtrar, busca, Excel e o
+// tipo); o Usuário da live é o `created_by` (id) e o `created_by_nome`, escolhido na janela.
 
 export type LiveStatus = 'aguardando' | 'gravando' | 'gravada' | 'erro'
 
@@ -29,7 +32,6 @@ export type Live = {
   id: string
   plataforma: 'shopee' | 'tiktok'
   link: string
-  apresentador: string | null
   integration_id: string | null
   loja: string | null
   produtos: string | null
@@ -47,6 +49,8 @@ export type Live = {
   erro: string | null
   robo_visto_em: string | null
   created_at: string
+  // M-1034: o Usuário da live (o id escolhido na janela e o nome).
+  created_by?: string | null
   created_by_nome: string | null
   // M-997: o vídeo no MEGA, os produtos do Estoque e o que veio da plataforma (a janela trava).
   link_mega?: string | null
@@ -56,6 +60,8 @@ export type Live = {
 }
 
 export type LojaLive = { id: string; nome: string; plataforma: 'shopee' | 'tiktok' }
+// M-1034: as opções do campo Usuário (GET /api/marketing/lives/usuarios, os ativos, A–Z).
+export type UsuarioLive = { id: string; nome: string }
 
 export const ERROS_LIVES: Record<string, string> = {
   link_invalido: 'O link precisa ser de uma live da Shopee (live.shopee.com.br, s.shopee.com.br, shp.ee) ou do TikTok (tiktok.com).',
@@ -65,6 +71,8 @@ export const ERROS_LIVES: Record<string, string> = {
   live_nao_deu_erro: 'Só dá pra mandar gravar de novo uma live que deu erro',
   live_nao_apagavel: 'Live gravando ou gravada não pode ser apagada',
   live_nao_encontrada: 'Live não encontrada',
+  // M-1034
+  usuario_invalido: 'Escolha um usuário ativo da lista',
   // M-997
   veio_da_plataforma: 'Esse dado veio da plataforma e não muda pela janela',
   veio_do_gravador: 'O link do MEGA já veio do gravador e não muda pela janela',
@@ -158,7 +166,7 @@ export type ChaveColunaLive =
   | 'plataforma' | 'conta' | 'usuario' | 'descricao' | 'inicio' | 'fim' | 'tempo'
   | 'espectadores_media' | 'total_espectadores' | 'seguidores' | 'live'
   | 'cadastrada' | 'comentarios' | 'compartilhamentos' | 'curtidas' | 'espectadores_pico'
-  | 'link' | 'observacao' | 'apresentador' | 'situacao'
+  | 'link' | 'observacao' | 'situacao'
 export const COLUNAS_LIVES: ReadonlyArray<{ chave: ChaveColunaLive; rotulo: string; esquerda?: boolean }> = [
   { chave: 'plataforma', rotulo: 'Plataforma' },
   { chave: 'conta', rotulo: 'Conta' },
@@ -178,16 +186,15 @@ export const COLUNAS_LIVES: ReadonlyArray<{ chave: ChaveColunaLive; rotulo: stri
   { chave: 'espectadores_pico', rotulo: 'Espectadores pico' },
   { chave: 'link', rotulo: 'Link da plataforma' },
   { chave: 'observacao', rotulo: 'Observação', esquerda: true },
-  { chave: 'apresentador', rotulo: 'Quem apresenta' },
   { chave: 'situacao', rotulo: 'Situação' },
 ]
 // As que nascem desligadas (a pessoa liga no Layout).
 export const COLUNAS_LIVES_DESLIGADAS: ReadonlyArray<ChaveColunaLive> = [
   'cadastrada', 'comentarios', 'compartilhamentos', 'curtidas', 'espectadores_pico',
-  'link', 'observacao', 'apresentador', 'situacao',
+  'link', 'observacao', 'situacao',
 ]
 // As colunas com "Filtrar" no Layout; Plataforma, Conta e Usuário também na barra (o mesmo filtro).
-export const FILTROS_LIVES: ReadonlyArray<ChaveColunaLive> = ['plataforma', 'conta', 'usuario', 'apresentador', 'situacao']
+export const FILTROS_LIVES: ReadonlyArray<ChaveColunaLive> = ['plataforma', 'conta', 'usuario', 'situacao']
 
 // As escondidas guardadas neste navegador; sem nada guardado, as de fábrica.
 export function lerColunasOcultasLives(texto: string | null | undefined): ChaveColunaLive[] {
@@ -287,7 +294,6 @@ export function valorDaColuna(l: Live, chave: ChaveColunaLive, agora: number = D
     case 'espectadores_pico': return metrica(l, 'espectadores_pico')
     case 'link': return l.link || null
     case 'observacao': return l.observacao || null
-    case 'apresentador': return l.apresentador || null
     case 'situacao': return ROTULO_STATUS_LIVE[l.status] || l.status
   }
 }

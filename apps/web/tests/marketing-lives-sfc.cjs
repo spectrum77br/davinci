@@ -74,8 +74,10 @@ assert.deepEqual(H.COLUNAS_LIVES.map((c) => c.rotulo), [
   'Plataforma', 'Conta', 'Usuário', 'Descrição', 'Início', 'Fim', 'Tempo (min)', 'Espectadores média',
   'Espectadores total', 'Seguidores', 'Live',
   'Cadastrada em', 'Comentários', 'Compartilhamentos', 'Curtidas', 'Espectadores pico', 'Link da plataforma',
-  'Observação', 'Quem apresenta', 'Situação',
-], 'as ligadas e, depois, as desligadas A–Z')
+  'Observação', 'Situação',
+], 'as ligadas e, depois, as desligadas A–Z (M-1034: sem "Quem apresenta")')
+assert.ok(!H.FILTROS_LIVES.includes('apresentador'), 'M-1034: sem o Filtrar de "Quem apresenta"')
+assert.deepEqual(H.lerColunasOcultasLives('apresentador,curtidas'), ['curtidas'], 'M-1034: a coluna guardada que saiu é esquecida')
 const desligadas = H.COLUNAS_LIVES.filter((c) => H.COLUNAS_LIVES_DESLIGADAS.includes(c.chave)).map((c) => c.rotulo)
 assert.deepEqual(desligadas, [...desligadas].sort((a, b) => a.localeCompare(b, 'pt-BR')), 'desligadas em A–Z')
 assert.deepEqual(chaves.slice(11), [...H.COLUNAS_LIVES_DESLIGADAS], 'as desligadas no fim')
@@ -121,7 +123,7 @@ const ord = H.ordenarLives([
 assert.deepEqual(ord.map((x) => x.id), ['c', 'b', 'a'])
 // O texto de cada célula, o filtro e o Excel.
 const L = {
-  id: 'x', plataforma: 'tiktok', link: 'https://www.tiktok.com/@mentira/live', apresentador: 'Apresenta', integration_id: null,
+  id: 'x', plataforma: 'tiktok', link: 'https://www.tiktok.com/@mentira/live', integration_id: null,
   loja: 'Loja de mentira', produtos: null, observacao: 'obs', status: 'gravada', titulo: null, canal: null, sala_id: null,
   inicio_em: '2026-12-17T23:00:00Z', fim_em: '2026-12-18T00:30:00Z', duracao_s: 5400, arquivo: null, tamanho_bytes: null,
   metricas: { espectadores_media: 52.4, total_espectadores: 1500, seguidores_ganhos: 7, curtidas: 3, espectadores_pico: 80 },
@@ -133,7 +135,7 @@ assert.deepEqual(txt, {
   plataforma: 'TikTok', conta: 'Loja de mentira', usuario: 'Pessoa de mentira', descricao: 'Mala de mentira',
   inicio: '17/12/2026 20:00', fim: '17/12/2026 21:30', tempo: '90', espectadores_media: '52', total_espectadores: '1.500',
   seguidores: '7', live: 'Abrir', cadastrada: '17/12/2026 09:00', comentarios: '—', compartilhamentos: '—', curtidas: '3',
-  espectadores_pico: '80', link: 'Abrir', observacao: 'obs', apresentador: 'Apresenta', situacao: 'Gravada',
+  espectadores_pico: '80', link: 'Abrir', observacao: 'obs', situacao: 'Gravada',
 })
 assert.equal(H.textoDaColuna({ ...L, link_mega: null }, 'live'), '—', 'sem link do MEGA: "—"')
 assert.equal(H.valorDoFiltroLive(L, 'plataforma'), 'tiktok', 'a plataforma pelo código')

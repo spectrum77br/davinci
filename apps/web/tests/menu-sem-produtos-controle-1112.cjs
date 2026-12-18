@@ -102,7 +102,7 @@ const PAGINAS = {
   '/tarefas': '../pages/tarefas.vue',
   '/403': '../pages/403.vue',
 }
-const GLOBAIS = ['admin-segments.global', 'auth.global', 'operator-domain.global']
+const GLOBAIS = ['admin-segments.global', 'auth.global', 'bancos-conta-financeira.global', 'operator-domain.global']
 // Os globais do teste são os da pasta (na ordem do Nuxt, a alfabética): um global novo tem de entrar aqui, para o
 // teste continuar seguindo todos os desvios de verdade.
 assert.deepEqual(

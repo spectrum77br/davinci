@@ -57,7 +57,15 @@ async def _conta_com_vinculo(db, empresa: Company) -> tuple[Store, Cadastro]:
 
 
 async def _banco(db, empresa: Company) -> None:
-    db.add(Banco(company_id=empresa.id, banco="Banco de teste", agencia="0001", conta="12345-6"))
+    db.add(
+        Banco(
+            company_id=empresa.id,
+            banco="Banco de teste",
+            agencia="0001",
+            conta="12345-6",
+            nome="teste · banco",
+        )
+    )
     await db.commit()
 
 

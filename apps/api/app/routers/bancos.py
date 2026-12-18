@@ -1,6 +1,13 @@
 """Cadastros › Banco (M-439): o CRUD, só de administrador, e a lista de escolha das Contas e do
 Consórcio, que cada tela lê com a permissão dela e vem sem agência, conta e CNPJ.
 
+M-1067 (Financeiro fase 1, 17/12/2026): a linha é a conta financeira (services/bancos.py). O CRUD
+devolve e grava tipo, nome, saldo inicial (com a senha extra), data do saldo, ativa, plataforma e a
+conta de marketplace da carteira; a lista diz também, na carteira, para qual conta financeira ela
+saca (`saca_para`) e, no banco, as contas de Cadastros › Contas ligadas a ele
+(`contas_marketplace`). A lista de escolha segue só com o que tem banco. A IA do Gerente não
+cadastra, não altera nem exclui conta financeira (services/gerente_rotas.py, BLOQUEADAS).
+
 M-554 (07/12/2026, pedido do dono): excluir vários de uma vez (a peça comum da M-550,
 services/excluir_varios). POST /api/bancos/excluir-varios, só administrador (como o DELETE): os ids
 marcados, até 1.000; cada um pela MESMA exclusão do DELETE de um só (`svc.excluir`): o banco em uso
@@ -24,7 +31,7 @@ from app.db import get_session
 from app.deps.auth import require_active_user, require_admin, require_permission, user_scope
 from app.historico.contexto import anotar_itens
 from app.models import Banco, StoreInfo, User
-from app.schemas.bancos import BancoIn, BancoOpcaoOut, BancoOut
+from app.schemas.bancos import BancoIn, BancoOpcaoOut, BancoOut, ContaMarketplaceOut
 from app.services import bancos as svc
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.pedido_transicoes import chave_az
@@ -32,7 +39,12 @@ from app.services.pedido_transicoes import chave_az
 router = APIRouter(prefix="/api/bancos", tags=["bancos"])
 
 
-def _out(banco: Banco, apelido: str) -> BancoOut:
+def _out(
+    banco: Banco,
+    apelido: str | None,
+    saca: dict[UUID, str] | None = None,
+    contas: dict[UUID, list[dict]] | None = None,
+) -> BancoOut:
     return BancoOut(
         id=banco.id,
         company_id=banco.company_id,
@@ -40,7 +52,22 @@ def _out(banco: Banco, apelido: str) -> BancoOut:
         banco=banco.banco,
         agencia=banco.agencia,
         conta=banco.conta,
+        # M-1067: a conta financeira.
+        tipo=banco.tipo,
+        nome=banco.nome,
+        saldo_inicial=banco.saldo_inicial,
+        data_saldo=banco.data_saldo,
+        ativa=banco.ativa,
+        plataforma=banco.plataforma,
+        store_info_id=banco.store_info_id,
+        saca_para=(saca or {}).get(banco.id),
+        contas_marketplace=[ContaMarketplaceOut(**c) for c in (contas or {}).get(banco.id, [])],
     )
+
+
+async def _um(session: AsyncSession, banco: Banco, apelido: str | None) -> BancoOut:
+    saca, contas = await svc.extras(session, [banco])
+    return _out(banco, apelido, saca, contas)
 
 
 @router.get("/opcoes", response_model=list[BancoOpcaoOut], response_model_exclude_unset=True)
@@ -55,7 +82,8 @@ async def opcoes(
         raise HTTPException(400, "Informe conta ou para=consorcio")
     if conta is None:
         await require_permission("financeiro_consorcio", "view")(user)
-        todos = await svc.listar(session)
+        # M-1067: só as que têm banco (as de hoje); as carteiras novas não entram.
+        todos = await svc.opcoes_de_escolha(session)
         todos.sort(key=lambda x: chave_az(x[0].banco))  # e, no mesmo banco, por empresa
         return [BancoOpcaoOut(id=b.id, banco=b.banco, empresa=apelido) for b, apelido in todos]
     await require_permission("lojas_info", "view")(user)
@@ -77,7 +105,9 @@ async def listar(
     session: Annotated[AsyncSession, Depends(get_session)],
     admin: Annotated[User, Depends(require_admin)],
 ) -> list[BancoOut]:
-    saida = [_out(banco, apelido) for banco, apelido in await svc.listar(session)]
+    linhas = await svc.listar(session)
+    saca, contas = await svc.extras(session, [banco for banco, _ in linhas])
+    saida = [_out(banco, apelido, saca, contas) for banco, apelido in linhas]
     if admin.e_gerente_openbot:  # 15/12/2026: a IA do Gerentão não lê agência e conta
         saida = [b.model_copy(update={"agencia": "", "conta": ""}) for b in saida]
     return saida
@@ -87,10 +117,11 @@ async def listar(
 async def criar(
     body: BancoIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    admin: Annotated[User, Depends(require_admin)],
 ) -> BancoOut:
     banco = Banco()
-    return _out(banco, await svc.gravar(session, banco, body.model_dump()))
+    apelido = await svc.gravar(session, banco, body.model_dump(), admin)
+    return await _um(session, banco, apelido)
 
 
 @router.patch("/{banco_id}", response_model=BancoOut)
@@ -98,10 +129,11 @@ async def mudar(
     banco_id: UUID,
     body: BancoIn,
     session: Annotated[AsyncSession, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    admin: Annotated[User, Depends(require_admin)],
 ) -> BancoOut:
     banco = await svc.obter(session, banco_id)
-    return _out(banco, await svc.gravar(session, banco, body.model_dump(exclude_unset=True)))
+    apelido = await svc.gravar(session, banco, body.model_dump(exclude_unset=True), admin)
+    return await _um(session, banco, apelido)
 
 
 @router.delete("/{banco_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -55,8 +55,10 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // M-443 (04/12/2026): "Banco", só de administrador, em 1º.
   // M-496 (05/12/2026): a aba Segmentos saiu.
   // 08/12/2026: "Usuários" (as pessoas e os grupos de permissão), só de administrador, por último.
+  // M-1068 (17/12/2026): "Banco" saiu da fileira: virou Cadastros › Cadastros › Financeiro › Conta
+  // financeira (tests/cadastros-grupo-sfc.cjs); /bancos leva para lá.
   assert.deepEqual(rotulos(nav.TABS_CADASTROS), [
-    'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado',
+    'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado',
     'Integrações', 'Legendas', 'Threema', 'Usuários',
   ], 'Cadastros em ordem alfabética (M-755: E-mails virou Cadastros › Atendimento › E-mails)')
   const aba = (label) => nav.TABS_CADASTROS.find((t) => t.label === label)
@@ -68,7 +70,7 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // Envios Threema (tarefa 16) e Banco (M-443): só para admin.
   // M-968: a Threema virou grupo (Threema | Envios).
   assert.deepEqual([envios.to, envios.abas], ['/envios-threema', nav.TABS_THREEMA])
-  assert.deepEqual(aba('Banco'), { to: '/bancos', label: 'Banco', adminOnly: true })
+  assert.equal(aba('Banco'), undefined, 'M-1068: a aba Banco saiu da fileira')
   // Quem vê só parte das abas: as dele, em A–Z entre si.
   const parcial = P({ role: 'user', permissions: { segmentos: v, empresa: v, cadastro: v, email_padroes: v } })
   // M-496: a permissão `segmentos` continua, mas não abre aba nenhuma.
@@ -80,7 +82,7 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)), ['Contas', 'Empresas'])
   assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, { ...parcial, imobilizado_responsavel: true })), ['Contas', 'Empresas', 'Imobilizado'])
   // M-148: a aba Cadastros leva à primeira sub-aba que a pessoa vê (admin: Centro de custo).
-  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 3), ['/bancos', '/cadastros/centro-custo', '/emissao-servico'])
+  assert.deepEqual(tos(nav.allowedTabs(nav.TABS_CADASTROS, ADMIN)).slice(0, 2), ['/cadastros/centro-custo', '/emissao-servico'])
   assert.equal(nav.destinoDoGrupo(nav.TABS_CADASTROS, ADMIN), '/cadastros/centro-custo', 'admin: começa em Cadastros')
   assert.ok(!tos(nav.allowedTabs(nav.TABS_CADASTROS, parcial)).includes('/email-padroes'), 'M-857: sem a aba E-mails')
   assert.equal(nav.allowedTabs(nav.TABS_CADASTROS, parcial)[0].to, '/cadastros/lojas-celular', 'M-755: só com `cadastro`, Contas leva a Celular')
@@ -98,7 +100,7 @@ const rotulos = (tabs) => tabs.map((t) => t.label)
   // 08/12/2026, Usuários depois de Threema).
   for (const u of [ADMIN, ADMIN_SEM_HISTORICO]) {
     assert.deepEqual(rotulos(nav.allowedTabs(nav.TABS_CADASTROS, u)), [
-      'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado',
+      'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado',
       'Integrações', 'Legendas', 'Threema', 'Usuários',
     ], 'admin: Threema e Usuários no fim (M-755: sem E-mails)')
   }
@@ -217,7 +219,8 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   // M-148: o item Cadastros fica marcado em todas as sub-abas do grupo Cadastros.
   for (const t of nav.TABS_CADASTROS_GRUPO) assert.deepEqual(ativo(ADMIN, t.to), ['Cadastros'], t.to)
   assert.deepEqual(ativo(ADMIN, '/envios-threema'), ['Cadastros'], 'Threema marca o item Cadastros do menu')
-  assert.deepEqual(ativo(ADMIN, '/bancos'), ['Cadastros'], 'Banco também')
+  // M-1068: a aba Banco virou Cadastros › Cadastros › Financeiro › Conta financeira.
+  assert.deepEqual(ativo(ADMIN, '/cadastros/financeiro-conta-financeira'), ['Cadastros'], 'Conta financeira também')
   assert.deepEqual(ativo(ADMIN, '/sincronizacoes'), ['Cadastros'])
   // M-727: um item só, "Contas", no lugar de Contas a pagar e Contas a receber; marcado nas abas.
   // M-800: o item abre o Gerente. M-805: o item Consórcio saiu (é a aba Consórcio da Contas, que
@@ -323,8 +326,9 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
     return new Function(...nomes, transpile(src, ts.ModuleKind.ESNext) + '\nreturn { visible, isActive, temPonto }')(
       ...nomes.map((n) => params[n]))
   }
-  // Em /envios-threema e em /bancos só a aba delas acende (não a aba Cadastros, que acende em /cadastros/*).
-  for (const [rota, label] of [['/envios-threema', 'Threema'], ['/threema-envios', 'Threema'], ['/usuarios-historico', 'Usuários'], ['/bancos', 'Banco']]) {
+  // Em /envios-threema só a aba delas acende (não a aba Cadastros, que acende em /cadastros/*). M-1068: a
+  // Conta financeira (era a aba Banco, /bancos) está em /cadastros/*: acende a aba Cadastros.
+  for (const [rota, label] of [['/envios-threema', 'Threema'], ['/threema-envios', 'Threema'], ['/usuarios-historico', 'Usuários'], ['/cadastros/financeiro-conta-financeira', 'Cadastros']]) {
     const m = montar(nav.TABS_CADASTROS, ADMIN, rota)
     assert.deepEqual(m.visible.value.filter((t) => m.isActive(t)).map((t) => t.label), [label])
   }
@@ -402,7 +406,9 @@ const rotas = (m) => m.visibleSections.value.flatMap((s) => s.items.map((i) => i
   // M-805: a Contas confere quem entra no middleware dela (administrador: tudo; com o Consórcio "ver":
   // só a aba Consórcio; os outros: 403): tests/contas-consorcio-m805.cjs roda o middleware de verdade.
   assert.doesNotMatch(pagina('financeiro/contas.vue'), /TABS_CONFIGURACOES/)
-  for (const p of ['envios-threema.vue', 'bancos.vue']) assert.match(pagina(p), /definePageMeta\(\{ middleware: \['admin'\] \}\)/, p)
+  assert.match(pagina('envios-threema.vue'), /definePageMeta\(\{ middleware: \['admin'\] \}\)/)
+  // M-1068: a aba Banco virou Cadastros › Cadastros › Financeiro › Conta financeira, só administrador.
+  assert.match(pagina('cadastro-conta-financeira.vue'), /definePageMeta\(\{\s*path: '\/cadastros\/financeiro-conta-financeira',\s*middleware: \['admin'\],\s*\}\)/)
   assert.match(pagina('envios-threema.vue'), /<CadastrosTopo>/, 'M-416: a 1ª fileira vem do topo de Cadastros')
   assert.match(pagina('configuracoes.vue'), /permission: \{ resource: 'configuracoes', action: 'view' \}/)
   assert.match(pagina('integrations.vue'), /permission: \{ resource: 'integracoes', action: 'view' \}/)

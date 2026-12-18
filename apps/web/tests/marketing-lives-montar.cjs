@@ -47,7 +47,7 @@ function requerer(nome) {
 
 // As globais do Nuxt que a tela usa (auto-import), trocadas a cada montagem.
 const G = {}
-const NOMES_GLOBAIS = ['useApi', 'useToasts', 'useCan']
+const NOMES_GLOBAIS = ['useApi', 'useToasts', 'useCan', 'useAuthStore']
 function componente(rel) {
   const fonte = ler(rel)
   const { descriptor, errors } = parse(fonte, { filename: rel })
@@ -82,6 +82,14 @@ const LOJAS = [
   { id: uuid(900001), nome: 'Loja TikTok de mentira', plataforma: 'tiktok' },
   { id: uuid(900002), nome: 'Loja Shopee de mentira', plataforma: 'shopee' },
 ]
+// M-1034: os usuários ativos (GET /api/marketing/lives/usuarios, A–Z) e quem está logado (EU).
+const USUARIOS = [
+  { id: uuid(700001), nome: 'Ana de mentira' },
+  { id: uuid(700002), nome: 'Bia de mentira' },
+  { id: uuid(700003), nome: 'Eu de mentira' },
+  { id: uuid(700004), nome: 'Pessoa de mentira' },
+]
+const EU = USUARIOS[2]
 const PRODUTOS = [
   { codigo: 'zz082', descricao: 'Mala de mentira azul 20' },
   { codigo: 'zz017', descricao: 'Mala de mentira preta 24' },
@@ -90,14 +98,14 @@ const PRODUTOS = [
 function live(n, status, extra = {}) {
   const gravou = status === 'gravada' || status === 'gravando'
   return {
-    id: uuid(n), plataforma: 'tiktok', link: `https://www.tiktok.com/@mentira${n}/live`, apresentador: `Apresenta ${n}`,
+    id: uuid(n), plataforma: 'tiktok', link: `https://www.tiktok.com/@mentira${n}/live`,
     integration_id: LOJAS[0].id, loja: LOJAS[0].nome, produtos: 'Mala ABS 28', observacao: null, status,
     titulo: gravou ? `Live de mentira ${n}` : null, canal: gravou ? `mentira${n}` : null, sala_id: null,
     inicio_em: gravou ? quando(n) : null, fim_em: status === 'gravada' ? quando(n + 1) : null,
     duracao_s: status === 'gravada' ? 3600 : null, arquivo: gravou ? `/Users/mentira/lives/${n}.ts` : null,
     tamanho_bytes: status === 'gravada' ? 123456789 : null,
     metricas: gravou ? { espectadores_pico: 80 + n, curtidas: 10, comentarios: 2, serie: [[0, 5, 0], [60, 9, 0]] } : null,
-    erro: null, robo_visto_em: gravou ? quando(n + 1) : null, created_at: quando(n - 2), created_by_nome: 'Pessoa de mentira',
+    erro: null, robo_visto_em: gravou ? quando(n + 1) : null, created_at: quando(n - 2), created_by: USUARIOS[3].id, created_by_nome: 'Pessoa de mentira',
     link_mega: null, produtos_codigos: [], produtos_lista: [],
     da_plataforma: gravou ? ['inicio_em', ...(status === 'gravada' ? ['fim_em', 'duracao_s'] : [])] : [],
     ...extra,
@@ -121,7 +129,14 @@ function dubleServidor({ lives = Array.from({ length: 7 }, (_, i) => live(i + 1,
       l.produtos_codigos = [...b.produtos_codigos]
       l.produtos_lista = b.produtos_codigos.map((c) => ({ codigo: c, descricao: descricao(c) }))
     }
-    for (const k of ['link', 'apresentador', 'observacao']) if (k in b) l[k] = b[k] || null
+    for (const k of ['link', 'observacao']) if (k in b) l[k] = b[k] || null
+    // M-1034: o Usuário escolhido vira o created_by (o servidor devolve o nome).
+    if ('usuario_id' in b) {
+      const u = USUARIOS.find((x) => x.id === b.usuario_id)
+      if (!u) throw erro(422, { code: 'usuario_invalido' })
+      l.created_by = u.id
+      l.created_by_nome = u.nome
+    }
     if ('integration_id' in b) {
       l.integration_id = b.integration_id
       l.loja = LOJAS.find((x) => x.id === b.integration_id)?.nome ?? null
@@ -134,6 +149,7 @@ function dubleServidor({ lives = Array.from({ length: 7 }, (_, i) => live(i + 1,
       return [...banco.lives].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((l) => structuredClone(l))
     }
     if (method === 'GET' && url === '/api/marketing/lives/lojas') return structuredClone(LOJAS)
+    if (method === 'GET' && url === '/api/marketing/lives/usuarios') return structuredClone(USUARIOS)
     if (method === 'GET' && url === '/api/marketing/lives/produtos') {
       if (banco.produtosFora) throw erro(503, { code: 'estoque_fora_do_ar' })
       const q = String(opts.query?.q || '').toLowerCase()
@@ -143,8 +159,9 @@ function dubleServidor({ lives = Array.from({ length: 7 }, (_, i) => live(i + 1,
       const b = opts.body
       const plataforma = /tiktok\.com/.test(b.link) ? 'tiktok' : 'shopee'
       const l = {
-        ...live(++seq, 'aguardando'), plataforma, link: b.link, apresentador: null, integration_id: null, loja: null,
-        produtos: null, observacao: null, created_at: new Date(Date.UTC(2026, 11, 7, 12) + seq).toISOString(), created_by_nome: 'Eu',
+        ...live(++seq, 'aguardando'), plataforma, link: b.link, integration_id: null, loja: null,
+        produtos: null, observacao: null, created_at: new Date(Date.UTC(2026, 11, 7, 12) + seq).toISOString(),
+        created_by: EU.id, created_by_nome: EU.nome,
       }
       aplicar(l, b)
       banco.lives.push(l)
@@ -207,6 +224,7 @@ function montar({ servidor = dubleServidor(), pode = { criativos: true, lives: f
   const avisos = []
   G.useApi = () => ({ api: servidor.api })
   G.useToasts = () => Object.fromEntries(['success', 'error', 'warning', 'info'].map((k) => [k, (...a) => avisos.push([k, ...a])]))
+  G.useAuthStore = () => ({ user: { id: EU.id, name: EU.nome, role: 'user' } })
   G.useCan = (recurso, acao) => Vue.computed(() => acao === 'edit' && ((recurso === 'marketing_criativos' && pode.criativos) || (recurso === 'marketing_lives' && pode.lives)))
 
   const el = document.createElement('div')
@@ -268,4 +286,4 @@ function montar({ servidor = dubleServidor(), pode = { criativos: true, lives: f
   }
 }
 
-module.exports = { Vue, window, TELA, LOJAS, PRODUTOS, uuid, quando, live, erro, dubleServidor, montar, esperar, texto }
+module.exports = { Vue, window, TELA, LOJAS, PRODUTOS, USUARIOS, EU, uuid, quando, live, erro, dubleServidor, montar, esperar, texto }

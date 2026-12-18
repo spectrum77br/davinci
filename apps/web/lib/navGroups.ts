@@ -198,9 +198,13 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // M-972 (Prévia 171, 16/12/2026): Cliente modelo e Fornecedor modelo (pages/cadastro-financeiro-modelo.vue),
   // também só administrador. A–Z: Cliente | Cliente modelo | Fornecedor | Fornecedor modelo; o grupo
   // segue abrindo em Cliente.
+  // M-1068 (Financeiro fase 1, 17/12/2026): a aba Conta financeira (pages/cadastro-conta-financeira.vue),
+  // que era a aba Banco da primeira fileira (/bancos leva para cá). Só administrador, como a de antes.
+  // A–Z: Cliente | Cliente modelo | Conta financeira | Fornecedor | Fornecedor modelo.
   { to: '/cadastros/financeiro-cliente', label: 'Financeiro', abas: abasEmOrdemAZ([
     { to: '/cadastros/financeiro-cliente', label: 'Cliente', adminOnly: true },
     { to: '/cadastros/financeiro-cliente-modelo', label: 'Cliente modelo', adminOnly: true },
+    { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', adminOnly: true },
     { to: '/cadastros/financeiro-fornecedor', label: 'Fornecedor', adminOnly: true },
     { to: '/cadastros/financeiro-fornecedor-modelo', label: 'Fornecedor modelo', adminOnly: true },
   ]) },
@@ -345,9 +349,8 @@ export const TABS_CADASTROS: RouteTab[] = abasEmOrdemAZ([
   // recebe, se está ligado, como foi o último envio. Só admin. M-968: Threema · Envios. Rota fora de
   // /cadastros/ de propósito: a aba Cadastros acende nas rotas /cadastros/* das sub-abas.
   { to: '/envios-threema', label: 'Threema', abas: TABS_THREEMA },
-  // Banco (M-443, 04/12/2026): banco, agência e conta de cada empresa. Só admin. Fica em 1º na
-  // fileira (A–Z), mas o item Cadastros do menu continua abrindo a aba de entrada.
-  { to: '/bancos', label: 'Banco', adminOnly: true },
+  // Banco (M-443, 04/12/2026) saiu da fileira na M-1068 (17/12/2026): virou a aba Conta financeira de
+  // Cadastros › Cadastros › Financeiro; /bancos leva para lá (middleware/bancos-conta-financeira.global.ts).
   // Integrações (17/11/2026): Integrações · Sincronizações · Alertas.
   { to: '/integrations', label: 'Integrações', abas: TABS_INTEGRACOES },
   // Usuários (08/12/2026): Usuários · Grupos · Tarefas (esta desde 09/12/2026) · Histórico (M-967).

@@ -9,6 +9,7 @@ inteira e, com as gravações, a gente tira o padrão de uma boa live.
     GET    /api/marketing/lives            — a lista, mais nova primeiro
     GET    /api/marketing/lives/lojas      — lojas Shopee/TikTok pro select
     GET    /api/marketing/lives/produtos   — busca de produtos Simples do Estoque (M-997)
+    GET    /api/marketing/lives/usuarios   — os usuários ativos, A–Z, pro campo Usuário (M-1033)
     POST   /api/marketing/lives            — cadastra (plataforma sai do link)
     PATCH  /api/marketing/lives/{id}       — corrige o cadastro
     POST   /api/marketing/lives/{id}/regravar — erro → aguardando de novo
@@ -38,6 +39,15 @@ M-997 (Prévia 177, 17/12/2026; migração 0682):
     [{codigo, descricao}]. Só produtos Simples e ativos (services/lives_produtos; 422
     `produto_nao_simples` / `produto_nao_encontrado`). A janela busca em
     GET /api/marketing/lives/produtos?q=… (até 8, A–Z). O texto antigo `produtos` fica.
+
+M-1033 (Prévia 184, 17/12/2026; dono: "Substituir quem apresenta pelo usuário"):
+  - O Usuário da live é o `created_by`: LiveIn e LivePatch aceitam `usuario_id` (tem de existir e
+    estar ativo, senão 422 `usuario_invalido`); sem ele no POST, é quem está logado (como antes).
+    O LiveOut devolve o id (`created_by`) e o nome (`created_by_nome`) também no POST, no PATCH e
+    no regravar.
+  - GET /api/marketing/lives/usuarios: [{id, nome}] dos usuários ativos, A–Z, com a permissão de
+    ver a tela (o /api/users é só do administrador).
+  - O texto `apresentador` saiu da API (entrada e saída). A coluna fica no banco, guardada.
 """
 
 import contextlib
@@ -55,7 +65,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.deps.auth import require_permission_any
-from app.models import Integration, MarketingLive, User
+from app.models import Integration, MarketingLive, User, UserStatus
 from app.models.enums import IntegrationPlatform
 from app.models.marketing_live import (
     STATUS_AGUARDANDO,
@@ -68,6 +78,8 @@ from app.routers.marketing import _require_agent_token
 from app.services import lives_produtos as lprod
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
 from app.services.link_mega import com_https, erro_link_mega
+from app.services.pedido_transicoes import chave_az
+from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/marketing/lives", tags=["marketing_lives"])
@@ -123,7 +135,8 @@ class _CamposDaJanela(BaseModel):
 
 class LiveIn(_CamposDaJanela):
     link: str = Field(min_length=10, max_length=2000)
-    apresentador: str | None = Field(default=None, max_length=200)
+    # M-1033: o Usuário da live (vira o created_by). Sem ele, quem está logado.
+    usuario_id: UUID | None = None
     integration_id: UUID | None = None
     produtos: str | None = Field(default=None, max_length=4000)
     observacao: str | None = Field(default=None, max_length=4000)
@@ -131,7 +144,8 @@ class LiveIn(_CamposDaJanela):
 
 class LivePatch(_CamposDaJanela):
     link: str | None = Field(default=None, min_length=10, max_length=2000)
-    apresentador: str | None = Field(default=None, max_length=200)
+    # M-1033: troca o Usuário da live (o created_by).
+    usuario_id: UUID | None = None
     integration_id: UUID | None = None
     produtos: str | None = Field(default=None, max_length=4000)
     observacao: str | None = Field(default=None, max_length=4000)
@@ -148,7 +162,6 @@ class LiveOut(BaseModel):
     id: UUID
     plataforma: str
     link: str
-    apresentador: str | None
     integration_id: UUID | None
     loja: str | None
     produtos: str | None
@@ -166,6 +179,8 @@ class LiveOut(BaseModel):
     erro: str | None
     robo_visto_em: datetime | None
     created_at: datetime
+    # M-1033: o Usuário da live (id e nome).
+    created_by: UUID | None = None
     created_by_nome: str | None = None
     # M-997
     link_mega: str | None = None
@@ -208,6 +223,26 @@ async def _loja(session: AsyncSession, integration_id: UUID | None, plataforma: 
     if str(integ.platform) != plataforma:
         raise HTTPException(422, detail={"code": "loja_de_outra_plataforma"})
     return integ.name
+
+
+def _ativo(u: User | None) -> bool:
+    """A regra de "ativo" do login: status ativo e não excluído."""
+    return u is not None and u.status == UserStatus.ACTIVE and u.disabled_at is None
+
+
+async def _usuario_ok(session: AsyncSession, usuario_id: UUID | None) -> User:
+    """M-1033: o Usuário escolhido na janela. Tem de existir e estar ativo."""
+    u = await session.get(User, usuario_id) if usuario_id is not None else None
+    if not _ativo(u):
+        raise HTTPException(422, detail={"code": "usuario_invalido"})
+    return u
+
+
+async def _nome_de(session: AsyncSession, user_id: UUID | None) -> str | None:
+    """O nome do Usuário da live, como a lista mostra (users.name)."""
+    if user_id is None:
+        return None
+    return await session.scalar(select(User.name).where(User.id == user_id))
 
 
 def _link_ok(link: str) -> tuple[str, str]:
@@ -448,6 +483,27 @@ async def lojas(
     return [{"id": str(i), "nome": n, "plataforma": str(p)} for i, n, p in rows]
 
 
+class UsuarioDaLive(BaseModel):
+    id: UUID
+    nome: str
+
+
+@router.get("/usuarios", response_model=list[UsuarioDaLive])
+async def usuarios(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(_view)],
+) -> list[UsuarioDaLive]:
+    """M-1033: as opções do campo Usuário da janela — os usuários ativos, A–Z pelo nome. Só id e
+    nome (nunca o e-mail), com a permissão de ver a tela (o /api/users é só do administrador)."""
+    pessoas = (
+        await session.scalars(
+            select(User).where(User.status == UserStatus.ACTIVE, User.disabled_at.is_(None))
+        )
+    ).all()
+    saida = [UsuarioDaLive(id=u.id, nome=nome_do_usuario(u)) for u in pessoas]
+    return sorted(saida, key=lambda p: (chave_az(p.nome), str(p.id)))
+
+
 @router.get("/produtos", response_model=list[ProdutoDaLive])
 async def produtos(
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -470,23 +526,24 @@ async def criar(
     user: Annotated[User, Depends(_edit)],
 ) -> LiveOut:
     link, plataforma = _link_ok(body.link)
+    # M-1033: o Usuário escolhido; sem ele, quem está logado (como antes).
+    dono = user if body.usuario_id is None else await _usuario_ok(session, body.usuario_id)
     live = MarketingLive(
         plataforma=plataforma,
         link=link,
-        apresentador=_limpo(body.apresentador),
         integration_id=body.integration_id,
         loja=await _loja(session, body.integration_id, plataforma),
         produtos=_limpo(body.produtos),
         observacao=_limpo(body.observacao),
         status=STATUS_AGUARDANDO,
-        created_by=user.id,
+        created_by=dono.id,
     )
     await _aplicar_janela(session, live, body)
     session.add(live)
     await session.commit()
     await session.refresh(live)
     logger.info("live_cadastrada", live_id=str(live.id), plataforma=plataforma)
-    return _out(live, user.name)
+    return _out(live, dono.name)
 
 
 @router.patch("/{live_id}", response_model=LiveOut)
@@ -502,8 +559,8 @@ async def editar(
         if live.status != STATUS_AGUARDANDO and body.link.strip() != live.link:
             raise HTTPException(409, detail={"code": "live_ja_comecou"})
         live.link, live.plataforma = _link_ok(body.link)
-    if "apresentador" in campos:
-        live.apresentador = _limpo(body.apresentador)
+    if "usuario_id" in campos:
+        live.created_by = (await _usuario_ok(session, body.usuario_id)).id
     if "produtos" in campos:
         live.produtos = _limpo(body.produtos)
     if "observacao" in campos:
@@ -515,7 +572,7 @@ async def editar(
     await _aplicar_janela(session, live, body)
     await session.commit()
     await session.refresh(live)
-    return _out(live)
+    return _out(live, await _nome_de(session, live.created_by))
 
 
 @router.post("/{live_id}/regravar", response_model=LiveOut)
@@ -532,7 +589,7 @@ async def regravar(
     live.erro = None
     await session.commit()
     await session.refresh(live)
-    return _out(live)
+    return _out(live, await _nome_de(session, live.created_by))
 
 
 @router.delete("/{live_id}", status_code=204)

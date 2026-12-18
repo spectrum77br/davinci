@@ -3,8 +3,8 @@
  * Marketing › Lives (Eduardo, 03/11/2026).
  *
  * "gravar as lives que pessoas reais vão fazer, para medir o padrão de uma boa
- * live" — e, mais tarde, virar persona de IA. Aqui se CADASTRA: quem vai
- * apresentar cola o link de compartilhar da live (Shopee ou TikTok). O robô
+ * live" — e, mais tarde, virar persona de IA. Aqui se CADASTRA: alguém cola
+ * o link de compartilhar da live (Shopee ou TikTok). O robô
  * do Mac mini (~/Desktop/lives-gravador) pega as que estão aguardando, grava
  * o stream inteiro e devolve o caminho do vídeo, os números (espectadores,
  * curtidas...) e o link do vídeo no MEGA — o vídeo fica no Mac.
@@ -29,12 +29,19 @@
  *    seleção da M-562.
  *  - Tabela: a caixinha na 1ª coluna; clicar na linha abre o Editar. Início mais
  *    novo primeiro. As colunas e o texto de cada uma: utils/lives.ts.
- *  - Janela Incluir/Editar: Link da live*, Conta*, Quem apresenta, Descrição (os
+ *  - Janela Incluir/Editar: Link da live*, Conta*, Usuário, Descrição (os
  *    produtos Simples do Estoque, buscando pela Descrição ou pelo código), Live
  *    (o link do MEGA: vem do gravador; enquanto não veio, dá para colar),
  *    NÚMEROS DA LIVE (Início, Fim, espectadores, seguidores e o Tempo calculado;
  *    o que veio da plataforma fica travado) e Observação. Na live com erro, o
  *    "Tentar de novo" fica dentro da janela. O servidor (M-997) confere tudo.
+ *
+ * M-1034 (Prévia 184, 17/12/2026, aprovada pelo dono): "Quem apresenta" virou
+ * "Usuário" (a caixa de escolha com os usuários ativos de
+ * GET /api/marketing/lives/usuarios; no Incluir já vem quem está logado, no
+ * Editar o usuário da live) e saiu de tudo; a coluna e o filtro Usuário mostram o
+ * nome que o servidor devolve. Saíram os textos de ajuda da janela (as travas
+ * continuam iguais).
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { AlertCircle, Download, Loader2, Plus, RefreshCw, RotateCcw, Search, X } from 'lucide-vue-next'
@@ -68,6 +75,7 @@ import {
   type Live,
   type LojaLive,
   type ProdutoLive,
+  type UsuarioLive,
 } from '~/utils/lives'
 
 const { api } = useApi()
@@ -80,6 +88,9 @@ const SEM_PERMISSAO = 'Sem permissão'
 
 const lives = ref<Live[]>([])
 const lojas = ref<LojaLive[]>([])
+// M-1034: as opções do campo Usuário (os ativos, A–Z) e quem está logado (o Usuário do Incluir).
+const usuarios = ref<UsuarioLive[]>([])
+const auth = useAuthStore()
 const carregando = ref(false)
 const carregou = ref(false)
 const erro = ref<string | null>(null)
@@ -109,10 +120,18 @@ async function carregarLojas() {
   }
 }
 
+async function carregarUsuarios() {
+  try {
+    usuarios.value = await api<UsuarioLive[]>('/api/marketing/lives/usuarios')
+  } catch {
+    usuarios.value = []
+  }
+}
+
 // Recarrega sozinho só enquanto tem algo andando.
 let timer: ReturnType<typeof setInterval> | null = null
 onMounted(async () => {
-  await Promise.all([carregar(), carregarLojas()])
+  await Promise.all([carregar(), carregarLojas(), carregarUsuarios()])
   timer = setInterval(() => {
     if (lives.value.some((l) => l.status === 'aguardando' || l.status === 'gravando')) void carregar()
     else agora.value = Date.now()
@@ -235,7 +254,7 @@ function atualizar() {
 type Form = {
   link: string
   integration_id: string
-  apresentador: string
+  usuario_id: string // M-1034: o Usuário da live (created_by)
   produtos: ProdutoLive[]
   link_mega: string
   inicio_em: string // aaaa-mm-ddThh:mm (São Paulo)
@@ -246,7 +265,7 @@ type Form = {
   observacao: string
 }
 const vazio = (): Form => ({
-  link: '', integration_id: '', apresentador: '', produtos: [], link_mega: '', inicio_em: '', fim_em: '',
+  link: '', integration_id: '', usuario_id: '', produtos: [], link_mega: '', inicio_em: '', fim_em: '',
   espectadores_media: '', total_espectadores: '', seguidores_ganhos: '', observacao: '',
 })
 const HORARIOS = ['inicio_em', 'fim_em'] as const
@@ -272,7 +291,6 @@ const lojasDoForm = computed(() =>
 const linkTravado = computed(() => !!editando.value && editando.value.status !== 'aguardando')
 // O que veio da plataforma (ou o link do MEGA que veio do gravador): travado na janela.
 const travado = (campo: string) => !!editando.value?.da_plataforma?.includes(campo)
-const textoAntigo = computed(() => (editando.value?.produtos || '').trim())
 
 function formDe(l: Live): Form {
   const n = (k: CampoNumero) => {
@@ -282,7 +300,7 @@ function formDe(l: Live): Form {
   return {
     link: l.link,
     integration_id: l.integration_id || '',
-    apresentador: l.apresentador || '',
+    usuario_id: l.created_by || '',
     produtos: (l.produtos_lista || []).map((p) => ({ ...p })),
     link_mega: l.link_mega || '',
     inicio_em: campoDataHoraSP(l.inicio_em),
@@ -296,7 +314,8 @@ function formDe(l: Live): Form {
 function abrirJanela(l: Live | null) {
   if (!canEdit.value) return
   editando.value = l
-  Object.assign(form, l ? formDe(l) : vazio())
+  // No Incluir, o Usuário já vem com quem está logado.
+  Object.assign(form, l ? formDe(l) : { ...vazio(), usuario_id: auth.user?.id || '' })
   antes.value = { ...form, produtos: [...form.produtos] }
   erroJanela.value = null
   esquecerBuscaProduto()
@@ -319,6 +338,11 @@ const contaDeAntes = computed(() => !!editando.value?.loja && form.integration_i
 const contaForaDaLista = computed(() => !!editando.value && !!antes.value.integration_id
   && !lojas.value.some((o) => o.id === antes.value.integration_id))
 const faltaConta = computed(() => !form.integration_id && !contaDeAntes.value)
+// Usuário: na live cujo usuário não está entre os ativos (saiu da empresa), fica o de antes.
+const usuarioForaDaLista = computed(() => !!antes.value.usuario_id
+  && !usuarios.value.some((u) => u.id === antes.value.usuario_id))
+const nomeUsuarioDeAntes = computed(() => editando.value?.created_by_nome
+  || (antes.value.usuario_id === auth.user?.id ? auth.user?.name : '') || 'Usuário inativo')
 const camposOk = computed(() => !erroLinkMegaForm.value && !fimAntes.value && NUMEROS.every((k) => !erroNumero(k)))
 // Tempo (min), só leitura: a duração que o robô deu; senão, do Início ao Fim da janela; gravando, até agora.
 const tempoJanela = computed(() => {
@@ -334,11 +358,11 @@ function corpoDaJanela(): Record<string, unknown> {
   const novo = !editando.value
   const corpo: Record<string, unknown> = {}
   const mudou = (k: keyof Form) => novo || JSON.stringify(form[k]) !== JSON.stringify(antes.value[k])
-  const texto = (k: 'apresentador' | 'observacao') => form[k]
   if (novo || form.link.trim() !== antes.value.link.trim()) corpo.link = form.link.trim()
   if (mudou('integration_id')) corpo.integration_id = form.integration_id || null
-  if (mudou('apresentador')) corpo.apresentador = texto('apresentador')
-  if (mudou('observacao')) corpo.observacao = texto('observacao')
+  // M-1034: o Usuário só vai quando mudou (no Incluir, sem mudar, o servidor põe quem está logado).
+  if (form.usuario_id && form.usuario_id !== antes.value.usuario_id) corpo.usuario_id = form.usuario_id
+  if (mudou('observacao')) corpo.observacao = form.observacao
   if (mudou('produtos') && (!novo || form.produtos.length)) corpo.produtos_codigos = form.produtos.map((p) => p.codigo)
   if (!travado('link_mega') && mudou('link_mega') && (!novo || form.link_mega.trim())) corpo.link_mega = form.link_mega.trim() || null
   for (const k of HORARIOS) {
@@ -379,7 +403,7 @@ async function salvar() {
       const r = Object.keys(corpo).length
         ? await api<Live>(`/api/marketing/lives/${atual.id}`, { method: 'PATCH', body: corpo })
         : atual
-      lives.value = ordenarLives(lives.value.map((x) => (x.id === r.id ? { ...r, created_by_nome: x.created_by_nome } : x)))
+      lives.value = ordenarLives(lives.value.map((x) => (x.id === r.id ? r : x)))
       toasts.success('Live atualizada')
     } else {
       const r = await api<Live>('/api/marketing/lives', { method: 'POST', body: corpo })
@@ -404,9 +428,8 @@ async function regravar() {
   erroJanela.value = null
   try {
     const r = await api<Live>(`/api/marketing/lives/${l.id}/regravar`, { method: 'POST' })
-    const nova = { ...r, created_by_nome: l.created_by_nome }
-    lives.value = ordenarLives(lives.value.map((x) => (x.id === r.id ? nova : x)))
-    editando.value = nova
+    lives.value = ordenarLives(lives.value.map((x) => (x.id === r.id ? r : x)))
+    editando.value = r
     toasts.success('Live de volta na fila', 'O robô do Mac tenta gravar de novo.')
   } catch (e: any) {
     erroJanela.value = errMsg(e)
@@ -695,7 +718,6 @@ function teclaProduto(e: KeyboardEvent) {
           <PlataformaSimbolo :plataforma="plataformaForm" :tamanho="16" decorativo /> {{ ROTULO_PLATAFORMA_LIVE[plataformaForm] }}
         </p>
         <p v-else-if="form.link" class="-mt-2 text-xs text-destructive">{{ ERROS_LIVES.link_invalido }}</p>
-        <p v-if="linkTravado" class="-mt-2 text-xs text-muted-foreground">A gravação já começou: o link não muda mais.</p>
 
         <div class="grid grid-cols-2 gap-2">
           <label class="block text-xs text-muted-foreground">
@@ -706,9 +728,14 @@ function teclaProduto(e: KeyboardEvent) {
               <option v-for="o in lojasDoForm" :key="o.id" :value="o.id">{{ o.nome }}</option>
             </select>
           </label>
+          <!-- M-1034: o Usuário da live (no lugar de "Quem apresenta"), a mesma caixa da Conta. -->
           <label class="block text-xs text-muted-foreground">
-            Quem apresenta
-            <input id="live-apresentador" v-model="form.apresentador" type="text" :disabled="salvando" class="mt-1 h-8 w-full rounded border bg-background px-2 text-sm text-foreground" data-campo="apresentador" />
+            Usuário
+            <select id="live-usuario" v-model="form.usuario_id" :disabled="salvando" class="mt-1 h-8 w-full rounded border bg-background px-2 text-sm text-foreground" data-campo="usuario">
+              <option v-if="!antes.usuario_id" value="">—</option>
+              <option v-if="usuarioForaDaLista" :value="antes.usuario_id">{{ nomeUsuarioDeAntes }}</option>
+              <option v-for="u in usuarios" :key="u.id" :value="u.id">{{ u.nome }}</option>
+            </select>
           </label>
         </div>
 
@@ -772,8 +799,6 @@ function teclaProduto(e: KeyboardEvent) {
             </ul>
           </div>
           <p v-if="erroProduto" class="mt-1 text-destructive" data-erro-produto>{{ erroProduto }}</p>
-          <p class="mt-1">Só produtos de composição Simples do Estoque › Produtos; pode escolher vários.</p>
-          <p v-if="textoAntigo" class="mt-0.5" data-texto-antigo>Escrito antes: {{ textoAntigo }}</p>
         </div>
 
         <label class="block text-xs text-muted-foreground">
@@ -803,7 +828,6 @@ function teclaProduto(e: KeyboardEvent) {
                 :disabled="travado(k) || salvando"
                 :data-campo="k"
               />
-              <span v-if="travado(k)" class="mt-0.5 block" :data-veio="k">veio da plataforma</span>
             </label>
             <label v-for="k in NUMEROS" :key="k" class="block text-xs text-muted-foreground">
               {{ ROTULO_NUMERO[k] }}
@@ -816,8 +840,7 @@ function teclaProduto(e: KeyboardEvent) {
                 :disabled="travado(k) || salvando"
                 :data-campo="k"
               />
-              <span v-if="travado(k)" class="mt-0.5 block" :data-veio="k">veio da plataforma</span>
-              <span v-else-if="erroNumero(k)" class="mt-0.5 block text-destructive" :data-erro-campo="k">{{ erroNumero(k) }}</span>
+              <span v-if="erroNumero(k)" class="mt-0.5 block text-destructive" :data-erro-campo="k">{{ erroNumero(k) }}</span>
             </label>
             <label class="block text-xs text-muted-foreground">
               Tempo (min)

@@ -60,7 +60,6 @@ async def test_cadastro_e_robo(db, make_user, auth_as, client, token):
         API,
         json={
             "link": " https://live.shopee.com.br/share?from=live&session=42 ",
-            "apresentador": "Josi",
             "integration_id": str(loja.id),
             "produtos": "Mala ABS 28",
         },
@@ -105,8 +104,8 @@ async def test_cadastro_e_robo(db, make_user, auth_as, client, token):
         f"{API}/{live['id']}", json={"link": "https://live.shopee.com.br/share?session=9"}
     )
     assert r.status_code == 409
-    r = await client.patch(f"{API}/{live['id']}", json={"apresentador": "Neide"})
-    assert r.status_code == 200 and r.json()["apresentador"] == "Neide"
+    r = await client.patch(f"{API}/{live['id']}", json={"observacao": "Neide"})
+    assert r.status_code == 200 and r.json()["observacao"] == "Neide"
     assert r.json()["loja"] == "Barbosa Shopee"
 
     r = await client.post(
@@ -207,7 +206,7 @@ async def test_permissao_so_de_lives(db, make_user, auth_as, client):
     auth_as(lives)
     assert (await client.get(f"{API}/lojas")).status_code == 200
     r = await client.post(
-        API, json={"link": "https://www.tiktok.com/@mini/live", "apresentador": "Londres"}
+        API, json={"link": "https://www.tiktok.com/@mini/live", "observacao": "Londres"}
     )
     assert r.status_code == 201
     lid = r.json()["id"]
