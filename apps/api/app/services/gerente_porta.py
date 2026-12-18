@@ -77,7 +77,6 @@ AREAS_DA_PORTA: tuple[str, ...] = (*AREAS, AREA_SISTEMA)
 # Robô da Ouvidoria (a chave de `ouvidoria.ROBOS`) → a área do Gerente. O robô sem entrada cai em
 # `sistema`; tests/test_gerente_porta.py falha se um robô novo ficar fora daqui.
 AREA_DO_ROBO: Mapping[str, str] = {
-    "vigia_importacao": AREA_PEDIDOS,
     "vigia_ingest_bling": AREA_PEDIDOS,
     "vigia_etiquetas": AREA_PEDIDOS,
     "vigia_nota_cheia": AREA_PEDIDOS,
@@ -549,8 +548,13 @@ _ROBO_COM_ID = "denuncia_relatorio_threema"
 
 async def robos_das_areas(session: AsyncSession, areas: Collection[str]) -> list[OuvidoriaRobo]:
     """Os robôs das áreas, pelo nome. Só lê: o robô que está no código e ainda não tem linha (o
-    worker cria quando sobe) vem montado na hora, sem entrar na sessão."""
-    linhas = {r.chave: r for r in (await session.execute(select(OuvidoriaRobo))).scalars().all()}
+    worker cria quando sobe) vem montado na hora, sem entrar na sessão. A linha do robô excluído do
+    código (M-1021) fica de fora, com as ocorrências dele: é só histórico da Ouvidoria."""
+    linhas = {
+        r.chave: r
+        for r in (await session.execute(select(OuvidoriaRobo))).scalars().all()
+        if r.chave in ouvidoria.ROBOS
+    }
     for d in ouvidoria.ROBOS.values():
         if d.chave not in linhas:
             linhas[d.chave] = OuvidoriaRobo(

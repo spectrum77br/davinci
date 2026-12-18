@@ -17,8 +17,10 @@ from app.services import ouvidoria, threema
 from app.services import threema_catalogo as cat
 from app.services.threema_catalogo import CATALOGO, ENVIOS, K
 
-# Foto congelada das 63 chaves. Renomear uma chave exige migração com UPDATE
-# no registro (e no cadastro, quando existir) e uma entrada em RENOMEADAS.
+# Foto congelada das 61 chaves (63 até a M-1021, que excluiu o Vigia de Importação
+# Pedidos Bling e o envio dele, e a M-1022, que tirou o job do Hermes). Renomear uma
+# chave exige migração com UPDATE no registro (e no cadastro, quando existir) e uma
+# entrada em RENOMEADAS.
 CHAVES = {
     "logistica.mensagem_regra",
     "logistica.informar",
@@ -49,7 +51,6 @@ CHAVES = {
     "margem.reavaliacao",
     "margem.margem_alta",
     "margem.informar",
-    "ouvidoria.vigia_importacao",
     "ouvidoria.vigia_credenciais",
     "ouvidoria.vigia_ingest_bling",
     "ouvidoria.vigia_correios",
@@ -70,7 +71,6 @@ CHAVES = {
     "marketing.conferencia_amazon",
     "marketing.conferencia_tiktok",
     "pedidos.correcao_dia_envio",
-    "controle_estoque.hermes_estoque_negativo",
     "chamados.frete_ml_relatorio_noite",
     "chamados.frete_ml_anuncio_nao_encontrado",
     "chamados.frete_ml_resposta_recebida",
@@ -119,7 +119,6 @@ REMETENTES = {
     K.MARGEM_REAVALIACAO: "margem",
     K.MARGEM_MARGEM_ALTA: "margem",
     K.MARGEM_INFORMAR: "margem",
-    K.OUVIDORIA_VIGIA_IMPORTACAO: "importacao",
     K.OUVIDORIA_VIGIA_CREDENCIAIS: "chamados",
     K.OUVIDORIA_VIGIA_INGEST_BLING: "importacao",
     K.OUVIDORIA_VIGIA_CORREIOS: "logistica",
@@ -149,8 +148,8 @@ def _gerenciados_servidor():
 
 def test_constantes_tem_formato_e_nao_repetem():
     const = cat.constantes()
-    assert len(const) == 63
-    assert len(set(const.values())) == 63
+    assert len(const) == 61
+    assert len(set(const.values())) == 61
     for nome, chave in const.items():
         assert re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", chave), chave
         assert len(chave) <= 60, chave
@@ -160,7 +159,7 @@ def test_constantes_tem_formato_e_nao_repetem():
 
 def test_foto_congelada_das_chaves():
     assert set(CATALOGO) == CHAVES
-    assert len(ENVIOS) == len(CATALOGO) == 63
+    assert len(ENVIOS) == len(CATALOGO) == 61
     # Toda constante aponta para um envio e todo envio tem constante.
     assert set(cat.constantes().values()) == set(CATALOGO)
     # Renomeada aponta para chave que existe e não é ela mesma.
@@ -178,9 +177,10 @@ def test_contagem_por_onde_roda():
         return sum(1 for d in ENVIOS if d.onde_roda == onde and d.gerenciado is gerenciado)
 
     # 47 + Tarefas (M-220) + Conferência do TikTok (M-435) + Flex sem peça (07/12/2026)
-    assert n("servidor", True) == 50
+    # − o vigia de importação (M-1021)
+    assert n("servidor", True) == 49
     assert n("servidor", False) == 1  # a fila sem consumidor
-    assert n("externo", False) == 1  # o job do Hermes
+    assert n("externo", False) == 0  # o job do Hermes saiu na M-1022
     assert n("mac", True) == 9
     assert n("mac", False) == 2  # 56* (agente pausado) e 72 (robô do Tuta antigo)
     assert n("externo", True) == 0
@@ -229,7 +229,6 @@ def test_informativos_e_externos_nao_sao_gerenciados():
     informativos = {d.chave for d in ENVIOS if not d.gerenciado}
     assert informativos == {
         K.PEDIDOS_CORRECAO_DIA_ENVIO,
-        K.CONTROLE_ESTOQUE_HERMES_ESTOQUE_NEGATIVO,
         K.CHAMADOS_AGENTE_ML_AVISOS,
         K.CHAMADOS_ROBO_TUTA_LEGADO,
     }
@@ -297,8 +296,8 @@ MIGRADOS = [
     K.MARGEM_MARGEM_ALTA,
     K.MARGEM_INFORMAR,
     # F3/C10a: o aviso das pendências de cada robô da Ouvidoria (29 a 33 e 35
-    # a 42; o do Robô da Margem, 34, foi com a Margem na C10b)
-    K.OUVIDORIA_VIGIA_IMPORTACAO,
+    # a 42; o do Robô da Margem, 34, foi com a Margem na C10b; o 29, do vigia de
+    # importação, saiu com o robô na M-1021)
     K.OUVIDORIA_VIGIA_CREDENCIAIS,
     K.OUVIDORIA_VIGIA_INGEST_BLING,
     K.OUVIDORIA_VIGIA_CORREIOS,

@@ -73,10 +73,12 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
-from app.models import Integration, IntegrationPlatform, OuvidoriaRobo
+from app.models import Integration, IntegrationPlatform, OuvidoriaRobo, StoreInfo
 from app.models.bling_nota import BlingNota
-from app.services import ouvidoria, vigia_importacao
+from app.security.cipher import decrypt_json, encrypt_json
+from app.services import ouvidoria
 from app.services.advisory_lock import SYNC_NAMESPACE
+from app.services.marketplaces.factory import client_for
 from app.services.marketplaces.tiktok import TikTokClient
 
 logger = structlog.get_logger()
@@ -118,9 +120,9 @@ _CONTADORES = (
     "erro_interno", "novas", "persistem", "sumiram",
 )
 
-# A ocorrência de conta sem acesso mora no vigia de importação por histórico
-# (era ele quem abria até 22/09) — o texto da ação é o mesmo.
-ACAO_REAUTORIZAR = vigia_importacao.ACAO_REAUTORIZAR
+# Ação da ocorrência de conta sem acesso (era do vigia de importação até 22/09;
+# veio para cá com ele excluído, M-1021 em 17/12/2026 — o texto é o mesmo).
+ACAO_REAUTORIZAR = "Reautorizar em Sistema › Integrações"
 # Conta de NF não tem tela: o convite novo é colado direto na coluna.
 ACAO_REAUTORIZAR_NF = (
     "Gerar convite novo no app Bling da conta e colar em "
@@ -129,6 +131,94 @@ ACAO_REAUTORIZAR_NF = (
 LINK_INTEGRACOES = "/integrations"
 # 17/11/2026: Notas fiscais é aba da Logística (/notas-fiscais redireciona).
 LINK_NOTAS = "/logistica?tab=notas"
+
+# Rótulo da plataforma NA FRENTE do nome da conta — pedido do Eduardo
+# (27/08): "tem que ter o nome se é mercado livre se é shopee".
+_ROTULO = {
+    IntegrationPlatform.ML: "Mercado Livre",
+    IntegrationPlatform.SHOPEE: "Shopee",
+    IntegrationPlatform.TIKTOK: "TikTok",
+    IntegrationPlatform.AMAZON: "Amazon",
+}
+
+
+# ─── contas, clients e datas (vieram do vigia de importação, M-1021) ───────
+
+
+def _epoch(raw: object) -> datetime | None:
+    """Epoch em SEGUNDOS → datetime UTC; None quando não dá pra ler.
+
+    O valor vem da plataforma (Shopee `expire_time`, TikTok
+    `refresh_token_expires_at`) e já chegou em milissegundos: aí
+    `fromtimestamp` levanta OverflowError/OSError/ValueError, e quem chama —
+    a prova de vida de uma conta — não tem como se defender de um erro no
+    meio da leitura. Valor torto vira "a plataforma não informou validade",
+    que é o comportamento certo."""
+    try:
+        v = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if v <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(v, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+async def _contas(
+    session: AsyncSession, platform: IntegrationPlatform
+) -> list[tuple[Integration, str]]:
+    """Integrações ATIVAS da plataforma + rótulo "<Plataforma> <conta>"
+    (conta = store_info.account_name; fallback integration.name). store_info
+    pode ter mais de uma linha por integração — o primeiro nome não-vazio
+    ganha."""
+    rows = (
+        await session.execute(
+            select(Integration, StoreInfo.account_name)
+            .outerjoin(StoreInfo, StoreInfo.integration_id == Integration.id)
+            .where(Integration.platform == platform)
+            .where(Integration.status == "active")
+            .where(Integration.archived_at.is_(None))
+            .order_by(Integration.created_at)
+        )
+    ).all()
+    por_id: dict = {}
+    for integration, account_name in rows:
+        atual = por_id.get(integration.id)
+        if atual is None or (atual[1] is None and account_name):
+            por_id[integration.id] = (integration, account_name)
+    rotulo = _ROTULO.get(platform, str(platform.value).title())
+    return [
+        (integration, f"{rotulo} {(nome or integration.name or '').strip()}".strip())
+        for integration, nome in por_id.values()
+    ]
+
+
+def _cliente(session: AsyncSession, integration: Integration) -> tuple[object, dict]:
+    """Client da plataforma + credenciais abertas. O refresh de token é
+    persistido E commitado na hora (padrão do `_bling_client_for_user`): o
+    refresh token do ML é de uso único, então um token novo perdido num
+    rollback deixaria a conta sem acesso até alguém reautorizar."""
+    creds = decrypt_json(integration.credentials)
+
+    async def _persist(new_creds: dict) -> None:
+        integration.credentials = encrypt_json(new_creds)
+        exp = new_creds.get("expires_at") or new_creds.get("token_expires_at")
+        if exp:
+            try:
+                integration.token_expires_at = datetime.fromtimestamp(int(exp), tz=UTC)
+            except (TypeError, ValueError):
+                pass
+        await session.commit()
+
+    client = client_for(
+        integration.platform,
+        creds,
+        on_token_refresh=_persist,
+        integration_id=integration.id,
+    )
+    return client, creds
 
 
 @dataclass
@@ -203,9 +293,10 @@ def _classe_do_erro(erro: str | None) -> str | None:
     instabilidade (rede, cota, bloqueio de borda), que não é culpa de
     ninguém e não deve mandar a pessoa reautorizar.
 
-    Classificador próprio em vez do `vigia_importacao._erro_de_acesso`: as
-    marcas dele ("token", "refresh") são largas demais pra este robô (casariam
-    com "bling_cf_cooldown_active" e com "oauth/token" na URL de um 429) e
+    Classificador próprio em vez do `_erro_de_acesso` do vigia de importação
+    (excluído na M-1021): as marcas dele ("token", "refresh") eram largas
+    demais pra este robô (casariam com "bling_cf_cooldown_active" e com
+    "oauth/token" na URL de um 429) e
     faltam as do TikTok (105002 / "Expired credentials") e o HTML do
     Cloudflare/Azion."""
     texto = (erro or "").lower()
@@ -270,7 +361,7 @@ async def _saude_shopee(client) -> Prova:
         return Prova(ok=False, erro=f"{body.get('error')}: {body.get('message')}")
     return Prova(
         ok=True,
-        vence_em=vigia_importacao._epoch(body.get("expire_time")),  # noqa: SLF001
+        vence_em=_epoch(body.get("expire_time")),
         fonte="shopee_expire_time",
     )
 
@@ -298,7 +389,7 @@ async def _saude_tiktok(client) -> Prova:
         ok=True,
         # Lido DEPOIS do refresh: o TikTok devolve um refresh token novo a
         # cada renovação, com validade nova. 0/ausente = não informou.
-        vence_em=vigia_importacao._epoch(  # noqa: SLF001
+        vence_em=_epoch(
             client.creds.get("refresh_token_expires_at")
         ),
         fonte="tiktok_refresh_token",
@@ -328,11 +419,11 @@ async def _saude_bling_nota(session: AsyncSession, conta: BlingNota) -> Prova:
 async def _prova_de_vida(
     session: AsyncSession, platform: IntegrationPlatform, integration: Integration
 ) -> Prova:
-    """Monta o client da conta (com persistência+commit do refresh, igual ao
-    vigia de importação) e faz a chamada de saúde da plataforma. Credencial
+    """Monta o client da conta (com persistência+commit do refresh) e faz a
+    chamada de saúde da plataforma. Credencial
     que nem abre (cifra corrompida, JSON quebrado) já é falta de acesso."""
     try:
-        client, _creds = vigia_importacao._cliente(session, integration)  # noqa: SLF001
+        client, _creds = _cliente(session, integration)
     except Exception as e:  # noqa: BLE001
         return Prova(ok=False, erro=f"missing_creds: {e}")
     if platform is IntegrationPlatform.SHOPEE:
@@ -539,7 +630,7 @@ async def _registrar_vence(
 
 def _contar(r: ouvidoria.Rodada, row, agora: datetime) -> None:
     """Ocorrência que nasceu nesta rodada é "nova"; a que já estava aberta
-    "persiste" (mesma leitura do vigia de importação)."""
+    "persiste"."""
     if row.fechada_em is None and row.aberta_em == agora:
         r.contadores["novas"] += 1
     else:
@@ -624,8 +715,8 @@ async def _conta_nao_olhada(
     """Erro NOSSO no meio de uma conta (gravar a ocorrência, carimbar o teste,
     commitar): a conta não foi olhada nesta rodada, e a rodada segue.
 
-    É a promessa "best-effort por conta" do topo do módulo, no molde do
-    `vigia_importacao_run`. Sem isto a rodada morria inteira e as contas
+    É a promessa "best-effort por conta" do topo do módulo (o molde era o
+    vigia de importação, excluído na M-1021). Sem isto a rodada morria inteira e as contas
     SEGUINTES — a ordem é estável, `_contas` ordena por `created_at` — ficavam
     sem prova de vida hora após hora, justamente no robô que existe pra ver a
     conta que caiu. `rollback` porque o erro pode ter envenenado a transação
@@ -674,7 +765,7 @@ async def vigia_credenciais_run(session: AsyncSession) -> dict:
             # ler `integration.id` aqui tentaria IO fora do contexto async.
             contas = [
                 (integration.id, conta)
-                for integration, conta in await vigia_importacao._contas(  # noqa: SLF001
+                for integration, conta in await _contas(
                     session, platform
                 )
             ]

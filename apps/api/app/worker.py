@@ -124,7 +124,6 @@ from app.services.valuation_estoque_snapshot import (
     run_valuation_estoque_snapshot,
 )
 from app.services.vigia_estoque_familia import vigia_estoque_familia_sweep
-from app.services.vigia_importacao import vigia_importacao_sweep
 from app.worker_pool import (
     ARQ_FINANCIALS_QUEUE,
     ARQ_MARKETPLACE_QUEUE,
@@ -4989,37 +4988,8 @@ async def flex_emergencia_run(ctx: dict, emergencia_id: int) -> dict:
     return await flex_motor.executar_emergencia(int(emergencia_id))
 
 
-async def vigia_importacao_tick(ctx: dict) -> None:
-    """Vigia de importação (robô da Ouvidoria): pedido PAGO no ML / Shopee /
-    TikTok / Amazon que não caiu no Bling → ocorrência + aviso Threema pra
-    importar manualmente no canal multi loja (Eduardo, 2026-08-27 — a API
-    pública do Bling não expõe essa tela). O modo vem da tela Ouvidoria ›
-    Robôs: `desligado` sai sem rodar nem gravar rodada; `silencioso` roda e
-    registra sem avisar (decidido dentro do sweep). O botão "Rodar agora"
-    não passa por aqui, por isso o gate fica no tick e não no sweep.
-    """
-    try:
-        async with session_scope() as s:
-            modo = await ouvidoria_modo(s, "vigia_importacao")
-        if modo == "desligado":
-            logger.debug("vigia_importacao_desligado")
-            return
-        summary = await vigia_importacao_sweep()
-        if (
-            summary.get("novas")
-            or summary.get("avisadas")
-            or summary.get("contas_falha")
-            or summary.get("sumiram")
-        ):
-            logger.info("vigia_importacao_done", **summary)
-        else:
-            logger.debug("vigia_importacao_noop", **summary)
-    except Exception:  # noqa: BLE001
-        logger.exception("vigia_importacao_unhandled")
-
-
 # ─── Ouvidoria: os 6 robôs de 22/09/2026 ───────────────────────────────────
-# Todos no molde do `vigia_importacao_tick` acima: gate pelo modo da tela
+# Todos no mesmo molde: gate pelo modo da tela
 # (`desligado` sai sem rodar nem gravar rodada; `silencioso` roda e registra
 # sem Threema, decidido dentro do sweep), serialização por advisory lock
 # dentro do serviço, log em info só quando a rodada mexeu em algo.
@@ -6714,7 +6684,6 @@ class WorkerSettings:
         # descoberta das contas antes. Uma tentativa só: o job relido de novo
         # não sabe o que já fez pela metade (apertar o botão de novo continua).
         func(flex_emergencia_run, timeout=1800, max_tries=1),
-        vigia_importacao_tick,
         vigia_estoque_familia_tick,
         # Os 6 robôs da Ouvidoria de 22/09 (cada um sai na hora se o modo da
         # tela estiver `desligado`).
@@ -7540,12 +7509,9 @@ class WorkerSettings:
         *_crons_flex_rapida(),
         # M-365: em :36, entre a rodada de :27 (4 a 8 min) e a de :42.
         cron(flex_tag_conta_tick, minute=36, run_at_startup=False, timeout=900),
-        # Vigia de importação (robô da Ouvidoria: pedido pago no ML/Shopee/
-        # TikTok/Amazon que não caiu no Bling → ocorrência + Threema). 1×/hora
-        # em :09 (minuto livre) — Vinicius, 22/09: de 30 em 30 min era mais
-        # do que a operação precisa; `cadencia_texto` do robô descreve isto.
-        cron(vigia_importacao_tick, minute=9, run_at_startup=False),
-        # Os outros 6 robôs da Ouvidoria (aprovados em 22/09). Minutos fora de
+        # M-1021 (17/12/2026): o Vigia de Importação Pedidos Bling (:09) foi
+        # excluído — o Bling deixou de ser a base dos pedidos.
+        # Os 6 robôs da Ouvidoria (aprovados em 22/09). Minutos fora de
         # fase dos crons pesados e, quando o robô lê o que outro job acabou de
         # gravar, DEPOIS dele: credenciais 1×/h em :21 (uma chamada barata por
         # conta); pedido do Bling que não entra a cada 15 min; Correios 2 min

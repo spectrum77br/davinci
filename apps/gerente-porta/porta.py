@@ -5,7 +5,7 @@
     python3 porta.py eu                                   # quem sou, minhas áreas e meus robôs
     python3 porta.py ocorrencias [--status abertas|fechadas|todas] [--robo CHAVE] [--pessoa] [--dias 7]
     python3 porta.py robos                                # os robôs das minhas áreas e a saúde deles
-    python3 porta.py robo vigia_importacao                # um robô e as últimas rodadas dele
+    python3 porta.py robo vigia_correios                  # um robô e as últimas rodadas dele
     python3 porta.py jobs [--horas 24]                    # trabalhos do sistema que falharam
     python3 porta.py alertas [--dias 7] [--todos]         # avisos do sino (sem --todos, só os não lidos)
     python3 porta.py tarefas [--inativas]                 # as tarefas do Gerente

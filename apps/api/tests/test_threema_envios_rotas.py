@@ -87,7 +87,7 @@ async def test_lista_mostra_a_configuracao_antiga_com_nomes_e_sem_id(
     assert r.status_code == 200, r.text
     _sem_id(r)
     corpo = r.json()
-    assert corpo["total"] == len(ENVIOS) == 63
+    assert corpo["total"] == len(ENVIOS) == 61  # 63 até a M-1021 e a M-1022
     assert corpo["emergencia"] == {
         "usar_legado": False,
         "alterado_por": None,
@@ -171,9 +171,9 @@ async def test_lista_mostra_a_configuracao_antiga_com_nomes_e_sem_id(
     tuta = e[K.DEVOLUCOES_CODIGOS_TUTA_SERVIDOR]
     assert [n["nome"] for n in tuta["quem_recebe"]["nomes"]] == ["thatcher"]
 
-    # Informativos, externo e Mac.
+    # Informativos e Mac (o único externo, o job do Hermes, saiu na M-1022).
     assert e[K.PEDIDOS_CORRECAO_DIA_ENVIO]["situacao"] == "informativo"
-    assert e[K.CONTROLE_ESTOQUE_HERMES_ESTOQUE_NEGATIVO]["situacao"] == "externo"
+    assert "controle_estoque.hermes_estoque_negativo" not in e
     assert e[K.CHAMADOS_AGENTE_ML_AVISOS]["situacao"] == "informativo"
     mac = e[K.DEVOLUCOES_CODIGOS_ML_TUTA]
     assert mac["situacao"] == "mac_env"
@@ -185,7 +185,7 @@ async def test_lista_mostra_a_configuracao_antiga_com_nomes_e_sem_id(
 
     # Contagem do catálogo inteiro.
     assert corpo["contagem"]["informativo"] == 3
-    assert corpo["contagem"]["externo"] == 1
+    assert corpo["contagem"]["externo"] == 0  # o job do Hermes saiu na M-1022
     assert corpo["contagem"]["mac_env"] == 9
     assert sum(1 for x in corpo["envios"] if x["situacao"] == "legado") > 20
     assert c.roma is not None
@@ -200,8 +200,8 @@ async def test_filtros(db, monkeypatch, client, make_user, auth_as):
     await _admin(db, make_user, auth_as)
     ouv = (await client.get("/api/threema/envios", params={"painel": "Ouvidoria"})).json()
     assert {x["painel"] for x in ouv["envios"]} == {"Ouvidoria"}
-    assert len(ouv["envios"]) == 14
-    assert ouv["total"] == 63 and ouv["contagem"]["mac_env"] == 9, "contagem não filtra"
+    assert len(ouv["envios"]) == 13  # 14 até a M-1021 (saiu o vigia de importação)
+    assert ouv["total"] == 61 and ouv["contagem"]["mac_env"] == 9, "contagem não filtra"
     mac = (await client.get("/api/threema/envios", params={"onde_roda": "mac"})).json()
     assert len(mac["envios"]) == 11
     nin = (await client.get("/api/threema/envios", params={"situacao": "ninguem"})).json()
@@ -218,7 +218,7 @@ async def test_filtros(db, monkeypatch, client, make_user, auth_as):
     assert K.LOGISTICA_LOJA_MUDA not in chaves
     # Situação desconhecida é ignorada (não zera a lista).
     tudo = (await client.get("/api/threema/envios", params={"situacao": "xyz"})).json()
-    assert len(tudo["envios"]) == 63
+    assert len(tudo["envios"]) == 61
 
 
 @pytest.mark.asyncio

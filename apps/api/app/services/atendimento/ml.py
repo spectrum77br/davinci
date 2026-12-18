@@ -153,7 +153,7 @@ JANELA_ATIVAS = timedelta(days=2)
 VARREDURA_DIAS = 10
 VARREDURA_PAGINA = 10
 VARRER_DE_NOVO_DEPOIS_DE = timedelta(minutes=30)
-_FORMATO_DATA_PEDIDOS = "%Y-%m-%dT%H:%M:%S.000-00:00"  # o da doc do ML (ver vigia_importacao)
+_FORMATO_DATA_PEDIDOS = "%Y-%m-%dT%H:%M:%S.000-00:00"  # o da doc do ML
 ML_BLOQUEADA = "blocked"
 ML_ATIVA = "active"
 MODERACAO_LIMPA = "clean"

@@ -78,7 +78,6 @@ def settings_do_cenario(variante: str = "cheio") -> dict[str, object]:
             "nf_sem_estoque_threema_recipients": "",
             "tiktok_reembolso_threema_recipients": " ",
             "shipment_muda_threema_recipients": "",
-            "vigia_importacao_threema_recipients": "",
             "ouvidoria_threema_recipients": "",
             "conferencia_shopee_threema": False,
             "conferencia_ml_threema": False,
@@ -91,7 +90,6 @@ def settings_do_cenario(variante: str = "cheio") -> dict[str, object]:
         "nf_sem_estoque_threema_recipients": ids("londres", "harry", "heisenberg", "cairo_sa"),
         "tiktok_reembolso_threema_recipients": "" if reservas else ids("heisenberg", "cairo_sa"),
         "shipment_muda_threema_recipients": "" if reservas else ids("heisenberg"),
-        "vigia_importacao_threema_recipients": ids("londres", "harry"),
         "ouvidoria_threema_recipients": "" if reservas else ids("cairo_sa"),
         "conferencia_shopee_threema": not reservas,
         "conferencia_ml_threema": False,
@@ -174,7 +172,6 @@ async def montar(db, monkeypatch, *, variante: str = "cheio") -> Cenario:
 
     await ouvidoria.sincronizar_catalogo(db)
     listas = {
-        "vigia_importacao": None if reservas else "TSTL0001, TSTH0002, TSTM0005",
         "vigia_correios": f"{ID['londres']}, {ID['harry']}, {ID['cairo_sa']}, "
         f"{ID['joana']}, {ID['roma']}",
         "vigia_margem": "TSTL0001, TSTH0002, TSTM0005",
