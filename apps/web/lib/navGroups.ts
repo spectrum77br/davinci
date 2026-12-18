@@ -201,7 +201,11 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // M-1068 (Financeiro fase 1, 17/12/2026): a aba Conta financeira (pages/cadastro-conta-financeira.vue),
   // que era a aba Banco da primeira fileira (/bancos leva para cá). Só administrador, como a de antes.
   // A–Z: Cliente | Cliente modelo | Conta financeira | Fornecedor | Fornecedor modelo.
-  { to: '/cadastros/financeiro-cliente', label: 'Financeiro', abas: abasEmOrdemAZ([
+  // M-1094 (Financeiro fase 2, Prévia 188, 17/12/2026): a aba Categoria (pages/cadastro-financeiro-categoria.vue),
+  // o cadastro das categorias financeiras (M-1093). Só administrador, como as outras. A–Z: Categoria | Cliente |
+  // Cliente modelo | Conta financeira | Fornecedor | Fornecedor modelo; o grupo abre na primeira (Categoria).
+  { to: '/cadastros/financeiro-categoria', label: 'Financeiro', abas: abasEmOrdemAZ([
+    { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true },
     { to: '/cadastros/financeiro-cliente', label: 'Cliente', adminOnly: true },
     { to: '/cadastros/financeiro-cliente-modelo', label: 'Cliente modelo', adminOnly: true },
     { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', adminOnly: true },
