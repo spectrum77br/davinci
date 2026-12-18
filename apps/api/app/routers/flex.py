@@ -1,8 +1,12 @@
-"""Flex por anúncio — a tela (Pós-venda → Logística, aba Flex › Anúncios).
+"""Flex por anúncio — as rotas da Logística › Flex e do botão Flex de Estoque › Anúncios.
 
 Projeto Flex, etapa 3 (services/flex_motor). Mesmo recurso da Logística:
-`logistica:view` para ver, `logistica:edit` para agir (sincronizar, aprovar,
-emergência); admin passa sempre (`require_permission`).
+`logistica:view` para ver, `logistica:edit` para agir (sincronizar, chaves, local);
+admin passa sempre (`require_permission`). M-1114 (18/12/2026): o Flex só desliga
+no botão Flex de Estoque › Anúncios (PUT /api/flex/tags/{tag}, só administrador);
+saíram a sub-aba Logística › Flex › Anúncios Flex e as rotas que só ela usava
+(…/aprovar e …/desligar por anúncio), e a emergência passou a ser só de
+administrador e a desligar as tags.
 
   GET  /api/flex/config        modo, contas (com o Flex DA CONTA: assinatura
                                do ML / canal da loja Shopee, e a descoberta),
@@ -10,18 +14,16 @@ emergência); admin passa sempre (`require_permission`).
   GET  /api/flex/anuncios      estado por anúncio (filtros, busca e o resumo
                                do topo da tela)
   POST /api/flex/sincronizar   roda o motor agora (job no worker), no modo atual
-  POST /api/flex/anuncios/{conta}/{anuncio}/aprovar   aprova LIGAR (rodada
-                               ocupada: a ligação vai para a fila do worker)
-  POST /api/flex/anuncios/{conta}/{anuncio}/desligar  uma pessoa desliga o
-                               Flex do anúncio agora (só piloto/ativo e conta
-                               pronta; tira a aprovação — "Desligar selecionados")
   POST /api/flex/tag-por-conta/{conta}/liberar   só admin (M-370): o robô passa
                                a mexer na conta pela tag de envio dela
-  POST /api/flex/emergencia    tira as aprovações e põe na fila o job que
-                               desliga tudo das contas permitidas
-                               (observar/desligado: só simula). Desde 12/11/2026
-                               a tela não tem mais o botão ("Desligar tudo"
-                               desligava também o ML de Piracicaba)
+  GET  /api/flex/tags          as tags do botão Flex (M-1112)
+  PUT  /api/flex/tags/{tag}    liga ou desliga o Flex da tag (só administrador)
+  POST /api/flex/emergencia    só administrador (M-1114): desliga TODAS as tags
+                               (a marca do botão Flex, com quem apertou) e põe na
+                               fila o job que desliga as contas delas e as do Flex
+                               sem tag (observar/desligado: o job só simula).
+                               Desde 12/11/2026 a tela não tem o botão (o
+                               Gerentão chama)
   GET  /api/flex/emergencia/ultima   a última emergência (andamento)
   GET  /api/flex/emergencia/{id}     o andamento de uma emergência
   GET  /api/flex/log           últimas linhas da trilha
@@ -39,8 +41,8 @@ documentação (/api/docs).
 `GET /api/flex/acesso` é como a tela descobre se mostra a aba.
 
 Escopo por equipe (deps/team_scope): usuário com equipe só vê e só mexe nas
-contas da equipe — anúncios, resumo, trilha, pedidos, aprovar e emergência
-(admin e quem não tem equipe: tudo), como a Logística (`?envio=flex`).
+contas da equipe — anúncios, resumo, trilha e pedidos (admin e quem não tem
+equipe: tudo), como a Logística (`?envio=flex`).
 """
 
 from __future__ import annotations
@@ -82,11 +84,9 @@ from app.schemas.flex import (
     FlexAjustesOut,
     FlexAnuncioOut,
     FlexAnunciosOut,
-    FlexAprovarOut,
     FlexConfigOut,
     FlexContaOpcaoOut,
     FlexContaOut,
-    FlexDesligarOut,
     FlexEmergenciaOut,
     FlexLiberarIn,
     FlexLiberarOut,
@@ -646,8 +646,8 @@ def _conta_nao_pronta(liberadas: frozenset[UUID]):
 # Flex" (o filtro olhava só o `desejado`; a tela mostra "Pode ter Flex" para
 # quem tem peça e só falta a conta ficar pronta, e — desde hoje — para quem a
 # Shopee recusou por PROMOÇÃO: "ele pode ter flex, eu só preciso tirar a
-# promoção"). Os filtros aqui seguem a mesma régua de `querInfo`/`acaoDe` em
-# components/LogisticaFlexAnuncios.vue.
+# promoção"). Os filtros aqui seguiam a mesma régua de `querInfo`/`acaoDe` de
+# components/LogisticaFlexAnuncios.vue (a sub-aba saiu na M-1114, 18/12/2026).
 _CONFIRMANDO_LIKE = "%esperando ela mostrar%"
 
 
@@ -942,115 +942,6 @@ async def sincronizar(user: Agir) -> FlexSincronizarOut:
     )
 
 
-async def _estado_out(session: AsyncSession, integration_id: UUID, external_id: str):
-    row = (
-        await session.execute(
-            select(FlexAnuncioEstado, Integration.name, _titulo_subq())
-            .outerjoin(Integration, Integration.id == FlexAnuncioEstado.integration_id)
-            .where(
-                FlexAnuncioEstado.integration_id == integration_id,
-                FlexAnuncioEstado.external_id == external_id,
-            )
-        )
-    ).first()
-    if row is None:
-        return None
-    est, nome, titulo = row
-    return _anuncio_out(est, nome, titulo, await _permitidas(session))
-
-
-_ERRO_HTTP = {
-    "conta_nao_permitida": status.HTTP_403_FORBIDDEN,
-    "nao_avaliado": status.HTTP_404_NOT_FOUND,
-}
-
-
-@router.post("/anuncios/{integration_id}/{external_id}/aprovar", response_model=FlexAprovarOut)
-async def aprovar(
-    integration_id: UUID, external_id: str, session: Sessao, user: Agir
-) -> FlexAprovarOut:
-    """Aprova LIGAR o Flex neste anúncio (a orientação do ML é que a ativação
-    seja decisão deliberada do vendedor). Em piloto/ativo o motor aplica na
-    hora; em observar fica registrada. Depois de uma recusa da plataforma,
-    é também o "tente de novo". Conta fora da equipe do usuário: 403."""
-    escopo = await _escopo(session, user)
-    if escopo is not None and integration_id not in escopo:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail={"code": "fora_do_escopo", "detalhe": "a conta não é da sua equipe"},
-        )
-    try:
-        res = await flex_motor.aprovar(integration_id, external_id.strip(), por=user.id)
-    except flex_motor.FlexRegraError as exc:
-        raise HTTPException(
-            _ERRO_HTTP.get(exc.codigo, status.HTTP_409_CONFLICT),
-            detail={"code": exc.codigo, "detalhe": exc.detalhe},
-        ) from exc
-    na_fila = False
-    if res.get("ocupado"):
-        # A rodada do motor estava no meio (segura a trava de 4 a 8 min a cada
-        # 15): em vez de "tenta na próxima rodada" — que esperava a fila
-        # inteira de desligar —, um job tenta de novo daqui a pouco, só para
-        # este anúncio. Um pedido por anúncio (o id do job).
-        ext = external_id.strip()
-        try:
-            pool = await worker_pool.get_arq_pool()
-            job = await pool.enqueue_job(
-                "flex_aprovado_run",
-                str(integration_id),
-                ext,
-                str(user.id),
-                _job_id=f"flex_aprovado:{integration_id}:{ext}",
-                _defer_by=30,
-            )
-            na_fila = True
-            if job is None:
-                logger.info("flex_aprovado_ja_na_fila", external_id=ext)
-        except Exception as exc:  # noqa: BLE001 — sem fila: a varredura liga
-            logger.warning("flex_aprovado_fila_falhou", erro=str(exc)[:200])
-    session.expire_all()
-    return FlexAprovarOut(
-        aprovado=bool(res.get("aprovado")),
-        modo=str(res.get("modo")),
-        aplicado=bool(res.get("aplicado")),
-        motor=res.get("motor"),
-        na_fila=na_fila,
-        estado=await _estado_out(session, integration_id, external_id.strip()),
-    )
-
-
-@router.post("/anuncios/{integration_id}/{external_id}/desligar", response_model=FlexDesligarOut)
-async def desligar(
-    integration_id: UUID, external_id: str, session: Sessao, user: Agir
-) -> FlexDesligarOut:
-    """Uma pessoa desliga o Flex deste anúncio agora ("Desligar selecionados",
-    12/11/2026). Só em piloto/ativo e em conta pronta (o Flex que o sistema
-    controla); tira a aprovação — volta a ligar só com outra. Conta fora da
-    equipe do usuário: 403."""
-    escopo = await _escopo(session, user)
-    if escopo is not None and integration_id not in escopo:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            detail={"code": "fora_do_escopo", "detalhe": "a conta não é da sua equipe"},
-        )
-    ext = external_id.strip()
-    try:
-        res = await flex_motor.desligar(integration_id, ext, por=user.id)
-    except flex_motor.FlexRegraError as exc:
-        raise HTTPException(
-            _ERRO_HTTP.get(exc.codigo, status.HTTP_409_CONFLICT),
-            detail={"code": exc.codigo, "detalhe": exc.detalhe},
-        ) from exc
-    session.expire_all()
-    resultado = str(res.get("resultado"))
-    return FlexDesligarOut(
-        modo=str(res.get("modo")),
-        resultado=resultado,
-        desligado=resultado in ("ok", "ja_desligado"),
-        estado=await _estado_out(session, integration_id, ext),
-    )
-
-
 @router.post("/tag-por-conta/{integration_id}/liberar", response_model=FlexLiberarOut)
 async def liberar_conta(
     integration_id: UUID, body: FlexLiberarIn, session: Sessao, user: Agir
@@ -1168,56 +1059,62 @@ _EMERGENCIA_VALE = timedelta(minutes=10)
 
 @router.post("/emergencia", response_model=FlexEmergenciaOut)
 async def emergencia(session: Sessao, user: Agir) -> FlexEmergenciaOut:
-    """Desliga o Flex de tudo nas contas permitidas e tira toda aprovação.
+    """A emergência do Flex — M-1114 (18/12/2026): só administrador ("somente ADM", como o botão
+    Flex de Estoque › Anúncios); os outros levam 403.
 
-    O pedido HTTP só tira as aprovações (na hora — nada volta a ligar) e põe
-    na fila o job do worker (`flex_emergencia_run`) que desliga. Antes as
-    escritas rodavam aqui dentro, em série, até 300 por clique: minutos com o
-    botão girando e 7 cliques numa conta grande. A tela consulta o andamento
-    em GET /emergencia/{id}. Em observar (ou desligado) só simula — sem
-    efeito nenhum. Usuário com equipe: só as contas da equipe. Já há uma
-    emergência na fila ou rodando: devolve ela (não cria outra)."""
-    escopo = await _escopo(session, user)
-    logger.warning(
-        "flex_emergencia_pedida",
-        user_id=str(user.id),
-        contas_escopo=None if escopo is None else len(escopo),
-    )
+    Desliga TODAS as tags com a mesma marca do botão (com quem apertou): nada volta a ligar até um
+    administrador ligar a tag na janela Flex — antes, a varredura de 1 hora religava tudo. O pedido
+    HTTP só grava as marcas, tira as aprovações e põe na fila o job de sempre
+    (`flex_emergencia_run`), que desliga na hora as contas das tags e as do Flex sem tag. Em
+    observar (ou desligado) o job só simula. Já há uma emergência na fila ou rodando: as tags ficam
+    desligadas do mesmo jeito e ela é devolvida (não cria outra)."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "so_admin",
+                "detalhe": "só um administrador aperta a emergência do Flex",
+            },
+        )
+    logger.warning("flex_emergencia_pedida", user_id=str(user.id))
     corte = datetime.now(UTC) - _EMERGENCIA_VALE
-    filtros = [
-        # M-1112: o trabalho do botão Flex (de uma tag) mora na mesma tabela e não é a emergência.
-        FlexEmergencia.tag_id.is_(None),
-        or_(
-            and_(FlexEmergencia.status == "na_fila", FlexEmergencia.pedido_em >= corte),
-            and_(FlexEmergencia.status == "rodando", FlexEmergencia.atualizado_em >= corte),
-        ),
-    ]
-    if (f := _emergencias_visiveis(user, escopo)) is not None:
-        filtros.append(f)
     andamento = (
         await session.execute(
             select(FlexEmergencia)
-            .where(*filtros)
+            .where(
+                # M-1112: o trabalho do botão Flex (de uma tag) mora na mesma tabela e não é a
+                # emergência.
+                FlexEmergencia.tag_id.is_(None),
+                or_(
+                    and_(FlexEmergencia.status == "na_fila", FlexEmergencia.pedido_em >= corte),
+                    and_(FlexEmergencia.status == "rodando", FlexEmergencia.atualizado_em >= corte),
+                ),
+            )
             .order_by(FlexEmergencia.pedido_em.desc())
             .limit(1)
         )
     ).scalar_one_or_none()
     if andamento is not None:
+        await flex_tags.desligar_todas(session, user, trabalho=False)
+        await session.commit()
         return _emergencia_out(andamento, ja_em_andamento=True)
 
-    prep = await flex_motor.preparar_emergencia(por=user.id, contas_escopo=escopo)
-    if prep.get("id") is None:
-        resumo = {k: v for k, v in prep.items() if k != "id"}
+    linha = await flex_tags.desligar_todas(session, user)
+    await session.commit()
+    if linha is None:
+        m = flex_config.modo()
         return FlexEmergenciaOut(
-            modo=str(prep.get("modo")), escreve=bool(prep.get("escreve")), resumo=resumo
+            modo=m,
+            escreve=flex_config.pode_escrever(m),
+            resumo={"motivo": "nenhuma conta no Flex (nem tag na coluna Flex, nem em flex_contas)"},
         )
-    emergencia_id = int(prep["id"])
+    emergencia_id = int(linha.id)
     try:
         pool = await worker_pool.get_arq_pool()
         await pool.enqueue_job(
             "flex_emergencia_run", emergencia_id, _job_id=f"flex_emergencia:{emergencia_id}"
         )
-    except Exception as exc:  # noqa: BLE001 — sem fila: avisa (as aprovações já saíram)
+    except Exception as exc:  # noqa: BLE001 — sem fila: avisa (as tags já ficaram desligadas)
         logger.error("flex_emergencia_fila_falhou", id=emergencia_id, erro=str(exc)[:200])
         linha = await session.get(FlexEmergencia, emergencia_id)
         if linha is not None:
@@ -1229,7 +1126,10 @@ async def emergencia(session: Sessao, user: Agir) -> FlexEmergenciaOut:
             status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
                 "code": "fila_indisponivel",
-                "detalhe": "as aprovações já saíram, mas o desligamento não começou",
+                "detalhe": (
+                    "as tags já ficaram desligadas, mas o desligamento na loja não começou; "
+                    "a varredura de 1 hora desliga o que estiver ligado nelas"
+                ),
             },
         ) from exc
     linha = await session.get(FlexEmergencia, emergencia_id)

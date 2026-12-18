@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FlexAjuste, FlexLog, UserRole
 from app.services import flex_config, flex_motor
+from tests.flex_aprovacao import aprovar
 from tests.test_flex_motor import (  # noqa: F401 — fixtures
     _estados,
     _trilha,
@@ -99,8 +100,9 @@ async def test_em_observar_nao_aprova(db, mundo, monkeypatch):
 @pytest.mark.asyncio
 async def test_desligado_no_painel_nao_volta_sozinho(db, mundo, monkeypatch):
     """Ligou sozinho; alguém desliga no painel do ML. O sistema não religa: a
-    marca "desligado à mão" fica e o anúncio espera aprovação. A pessoa
-    aprova: liga e a marca some."""
+    marca "desligado à mão" fica e o anúncio espera aprovação. Aprovado (M-1114:
+    o Aprovar de uma pessoa saiu; aqui, como o "Aprovar sozinho" grava): liga e
+    a marca some."""
     _ligar_sozinho(mundo, monkeypatch)
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
@@ -119,29 +121,11 @@ async def test_desligado_no_painel_nao_volta_sozinho(db, mundo, monkeypatch):
     await flex_motor.rodar_motor()
     assert ("ligar", "MLB1") not in ml.chamadas
 
-    res = await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
+    res = await aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
     assert res["aplicado"] is True
     est = (await _estados(db))["MLB1"]
     assert est.observado == "ligado"
     assert (est.desligado_mao_em, est.desligado_mao_por) == (None, None)
-
-
-@pytest.mark.asyncio
-async def test_desligar_selecionado_nao_volta_sozinho(db, mundo, monkeypatch):
-    _ligar_sozinho(mundo, monkeypatch)
-    ml = mundo["ml"]
-    await flex_motor.rodar_motor()
-    res = await flex_motor.desligar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
-    assert res["resultado"] == "ok"
-    est = (await _estados(db))["MLB1"]
-    assert est.desligado_mao_por == mundo["dono_id"] and est.desligado_mao_em is not None
-
-    ml.chamadas.clear()
-    await flex_motor.rodar_motor()
-    assert ("ligar", "MLB1") not in ml.chamadas
-    est = await _estados(db)
-    assert (est["MLB1"].observado, est["MLB1"].aguardando_aprovacao) == ("desligado", True)
-    assert est["MLB2"].observado == "ligado"  # o outro segue ligado
 
 
 @pytest.mark.asyncio

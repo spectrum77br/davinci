@@ -51,7 +51,9 @@ logger = structlog.get_logger()
 ROBO = "vigia_flex"
 _SWEEP_LOCK_KEY = 0x76666C78  # ascii "vflx"
 SP = ZoneInfo("America/Sao_Paulo")
-LINK = "/logistica?tab=flex&sub=anuncios"
+# M-1114 (18/12/2026): a sub-aba Logística › Flex › Anúncios Flex saiu; o anúncio e o Flex
+# dele estão em Estoque › Anúncios (colunas Estoque Flex e Flex), onde mora o botão Flex.
+LINK = "/erp-produtos?aba=anuncios"
 _TENTATIVAS_MINIMAS = 2
 _HORAS_IMPORTACAO = 4
 

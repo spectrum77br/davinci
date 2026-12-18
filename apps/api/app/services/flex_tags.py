@@ -412,6 +412,45 @@ async def mudar(
     return linha
 
 
+async def desligar_todas(
+    session: AsyncSession, user: User, *, trabalho: bool = True
+) -> FlexEmergencia | None:
+    """M-1114: a emergência desliga todas as tags com a mesma marca do botão (com quem apertou) e
+    um trabalho só, que desliga também a conta sem tag (as da lista do Flex). Nada volta até um
+    administrador ligar a tag na janela Flex. O commit e a fila são da rota.
+
+    `trabalho=False`: só as marcas e as aprovações (já há uma emergência rodando). Devolve o
+    trabalho (None: sem `trabalho`, ou nenhuma conta no Flex)."""
+    agora = datetime.now(UTC)
+    contas = await contas_das_tags(session)
+    ja = {d.tag_id for d in (await session.execute(select(FlexTagDesligada))).scalars()}
+    for tag_id, tag in sorted({(c.tag_id, c.tag) for c in contas}, key=lambda x: x[1]):
+        if tag_id in ja:
+            continue
+        session.add(FlexTagDesligada(tag_id=tag_id, desligada_em=agora, desligada_por=user.id))
+        n = sum(1 for c in contas if c.tag_id == tag_id)
+        session.add(_log_troca(tag, False, nome_do_usuario(user), user.id, n))
+        ja.add(tag_id)
+    iids = {c.integration_id for c in contas if c.integration_id} | set(flex_config.contas())
+    if not iids:
+        return None
+    await session.execute(
+        FlexAnuncioEstado.__table__.update()
+        .where(
+            FlexAnuncioEstado.integration_id.in_(list(iids)),
+            FlexAnuncioEstado.aprovado_em.is_not(None),
+        )
+        .values(aprovado_em=None, aprovado_por=None, atualizado_em=agora)
+    )
+    if not trabalho:
+        return None
+    linha = await _trabalho(
+        session, tag_id=None, acao="desligar", iids=sorted(iids, key=str), por=user.id
+    )
+    logger.warning("flex_emergencia_tags", por=str(user.id), tags=len(ja), contas=len(iids))
+    return linha
+
+
 async def guardar_desligados(
     session: AsyncSession, tag_da_conta: dict[UUID, UUID], desligados: list[tuple[UUID, str, str]]
 ) -> None:

@@ -68,6 +68,8 @@ const gerenteInicial = ref('')
 const gerentePedidosInicial = ref('')
 // M-752: a subaba com que o quadro da Pedidos nasce (/erp-pedidos?subaba=reembolsos antes de a Pedidos abrir).
 const subabaPedidosInicial = ref('')
+// M-1114: a aba do Estoque com que o quadro nasce (/erp-produtos?aba=anuncios antes de o Estoque abrir).
+const abaEstoqueInicial = ref('')
 function origem(caminho: string) {
   if (caminho === PEDIDOS && pedidoInicial.value) return `/erp?embed=1#orders/store/${pedidoInicial.value}`
   if (caminho === PEDIDOS && gerentePedidosInicial.value)
@@ -77,6 +79,7 @@ function origem(caminho: string) {
   if (caminho === PRODUTOS && produtoInicial.value)
     return `/erp?embed=1#products/${encodeURIComponent(produtoInicial.value)}`
   if (caminho === PRODUTOS && gerenteInicial.value) return `/erp?embed=1&gerente=${gerenteInicial.value}#products`
+  if (caminho === PRODUTOS && abaEstoqueInicial.value) return `/erp?embed=1&aba=${abaEstoqueInicial.value}#products`
   return TELAS[caminho].src
 }
 // M-792: a próxima entrada na Pedidos é a do "V número" (o watch de `atual`, abaixo, não manda o erp-entrou-pedidos).
@@ -234,6 +237,27 @@ watch(
     else gerenteInicial.value = aba
     const { gerente: _gerente, ...resto } = route.query
     navigateTo({ path: caminho, query: resto, hash: route.hash }, { replace: true })
+  },
+  { immediate: true },
+)
+// M-1114 (18/12/2026): /erp-produtos?aba=anuncios abre o Estoque na aba Anúncios — o link antigo da sub-aba Logística ›
+// Flex › Anúncios Flex (que saiu) leva para lá, onde mora o botão Flex. Com o Estoque já carregado, o quadro recebe
+// {tipo: 'erp-abrir-anuncios'}; senão, nasce com o ?aba=anuncios no endereço. Quem confere se a pessoa vê a aba é o
+// ERP (listings-tab.js). Depois, o ?aba= sai do endereço do DaVinci, para o mesmo link abrir de novo.
+function abaDoEstoque(): string {
+  if (route.path !== PRODUTOS) return ''
+  const a = route.query?.aba
+  return String((Array.isArray(a) ? a[0] : a) ?? '') === 'anuncios' ? 'anuncios' : ''
+}
+watch(
+  abaDoEstoque,
+  (aba) => {
+    if (!aba) return
+    const quadro = abertas.value.includes(PRODUTOS) ? quadros[PRODUTOS] : null
+    if (quadro?.contentWindow) quadro.contentWindow.postMessage({ tipo: 'erp-abrir-anuncios' }, window.location.origin)
+    else abaEstoqueInicial.value = aba
+    const { aba: _aba, ...resto } = route.query
+    navigateTo({ path: PRODUTOS, query: resto, hash: route.hash }, { replace: true })
   },
   { immediate: true },
 )

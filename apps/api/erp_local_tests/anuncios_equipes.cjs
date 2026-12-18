@@ -78,9 +78,10 @@ function fake(){
  };
  return f;
 }
-async function setup(me,prepara){
+// url (M-1114): o endereço em que o quadro nasce (o ?aba=anuncios do link antigo da Logística › Flex › Anúncios Flex).
+async function setup(me,prepara,url='http://127.0.0.1:8765/erp?embed=1#products'){
  const pagina=html.replace('<body>','<body data-erp-portao="1" class="embedded">');
- const dom=new JSDOM(pagina,{url:'http://127.0.0.1:8765/erp?embed=1#products',runScripts:'outside-only'});doms.add(dom);
+ const dom=new JSDOM(pagina,{url,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document,f=fake();if(me)f.me=me;prepara?.(f);
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};
  w.fetch=(url,options)=>f.handle(url,options);
@@ -259,4 +260,20 @@ test('M-1113: quem vê o Flex na consulta lê as tags, vê o botão depois do At
  // Quem não vê o Flex: o DaVinci responde 404 e o botão não aparece.
  const sem=await setup();await sem.aba('listings');
  assert.equal(sem.d.querySelector('[data-anu-flex]'),null);
+});
+
+test('M-1114: o ?aba=anuncios (o link antigo da Logística › Flex › Anúncios Flex) abre os Anúncios de quem vê a aba; quem não a vê fica na Movimentação, sem pedir nada dos anúncios',async()=>{
+ const COM_ABA='http://127.0.0.1:8765/erp?embed=1&aba=anuncios#products';
+ const e=await setup(null,null,COM_ABA);
+ assert.equal(e.ativa(),'listings');
+ assert.equal(e.w.location.search,'?embed=1','o ?aba= saiu do endereço');
+ const sem=await setup({...VENDEDOR,erp_anuncios:false,permissions:{controle_estoque:{view:true,edit:true}}},null,COM_ABA);
+ assert.deepEqual(sem.abas(),['Movimentação']);
+ assert.equal(sem.t.vista(),'movimentacao');
+ assert.ok(!sem.caminhos().some(c=>c.startsWith('/api/estoque-anuncios/')),'nada dos anúncios');
+ // A mensagem da moldura também não abre a aba para quem não a vê.
+ sem.w.dispatchEvent(new sem.w.MessageEvent('message',{data:{tipo:'erp-abrir-anuncios'},origin:sem.w.location.origin,source:sem.w}));
+ await settle(14);
+ assert.equal(sem.t.vista(),'movimentacao');
+ assert.ok(!sem.caminhos().some(c=>c.startsWith('/api/estoque-anuncios/')));
 });

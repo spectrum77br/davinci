@@ -37,8 +37,31 @@ function productsEntrar(){
  if(productsEntrou||page!=='products')return;
  productsEntrou=true;
  if(editingProduct||location.hash.slice(1).split('/')[1])return;
+ if(anuAbaPedida()&&anuAbrirAba())return;
  if(typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel())productsView=GERENTE_VIEW;
 }
+// M-1114 (18/12/2026): o Estoque aberto já na aba Anúncios — /erp?embed=1&aba=anuncios#products (o quadro que nasce
+// pelo link) ou a mensagem erp-abrir-anuncios da moldura (components/ErpTelas.vue, o quadro já carregado). O link
+// antigo da sub-aba Logística › Flex › Anúncios Flex (que saiu) leva para cá, onde mora o botão Flex. Só para quem vê
+// a aba (o completo, ou a consulta com as abas de anúncios); o ?aba= sai do endereço (um F5 não abre de novo).
+const anuAbaPedida=()=>{try{return new URLSearchParams(location.search).get('aba')==='anuncios';}catch(_){return false;}};
+function anuAbrirAba(){
+ if(!(erpNivel==='completo'||erpPessoa?.anuncios===true))return false;
+ page='products';productsView='listings';editingProduct=null;
+ try{
+  const q=new URLSearchParams(location.search);
+  if(q.has('aba')){q.delete('aba');const qs=q.toString();history.replaceState(history.state,'',`${location.pathname}${qs?'?'+qs:''}#products`);}
+ }catch(_){}
+ return true;
+}
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||e.source!==window.parent||e.data?.tipo!=='erp-abrir-anuncios')return;
+ // Um cadastro de produto aberto fica como está (a pessoa está nele).
+ if(editingProduct)return;
+ if(!anuAbrirAba())return;
+ productsEntrou=true;
+ if(erpNivel==='movimentacao'||typeof state!=='undefined'&&state)render();
+});
 function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViewsDaPessoa().map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productViewOn(id)}" class="${productViewOn(id)?'active':''}">${label}</button>`).join('')}</div>`;}
 
 // Colunas na ordem de fábrica (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px

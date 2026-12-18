@@ -26,12 +26,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from arq import Retry
-from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import worker, worker_pool
+from app import worker
 from app.models import (
     FlexAnuncioEstado,
     FlexConta,
@@ -42,13 +40,12 @@ from app.models import (
     ListingStatus,
     Product,
     ProductLink,
-    User,
 )
 from app.security.cipher import encrypt_json
 from app.services import flex_config, flex_motor
-from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.marketplaces import flex_api
 from app.services.marketplaces.flex_api import AssinaturaFlex, ResultadoFlex
+from tests.flex_aprovacao import aprovar
 from tests.test_flex_motor import (  # noqa: F401 — fixtures
     FakeML,
     _estados,
@@ -91,9 +88,9 @@ async def test_aprovacao_velha_nao_religa_sozinha(db, mundo, monkeypatch):
     assert est["MLB2"].aguardando_aprovacao is False
     assert ("pedir_aprovacao", "pendente") not in await _trilha(db, "MLB2")
 
-    # A pessoa aprova mesmo assim (a API deixa: a regra quer ligado). O motor
-    # lê: já está ligado — a aprovação foi "usada" e some, sem ligar nada.
-    res = await flex_motor.aprovar(mundo["conta_id"], "MLB2", por=mundo["dono_id"])
+    # Aprovado mesmo assim (a regra quer ligado). O motor lê: já está
+    # ligado — a aprovação foi "usada" e some, sem ligar nada.
+    res = await aprovar(mundo["conta_id"], "MLB2", por=mundo["dono_id"])
     assert ("ligar", "MLB2") not in ml.escritas
     assert res["aplicado"] is False
     est = (await _estados(db))["MLB2"]
@@ -116,7 +113,7 @@ async def test_aprovacao_some_quando_alguem_liga_no_painel(db, mundo, monkeypatc
     ligar sozinha depois que alguém desligar."""
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
-    await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
+    await aprovar(mundo["conta_id"], "MLB1", por=None)
     assert (await _estados(db))["MLB1"].aprovado_em is not None
     ml.estado["MLB1"] = True
     await flex_motor.rodar_motor()
@@ -144,11 +141,6 @@ async def test_conta_sem_flex_nao_le_nem_escreve(db, mundo, monkeypatch, status)
         assert (e.desejado, e.motivo, e.aguardando_aprovacao) == ("inelegivel", motivo, False)
     conta = await _conta(db, mundo["conta_id"])
     assert (conta.flex_ativo, conta.status) == (False, status)
-
-    # Aprovar: a conta não pode (409 na tela), sem escrever nada.
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
-    assert e.value.codigo == "conta_sem_flex"
 
     # Emergência: a conta fica de fora — antes eram DELETE em todos os
     # anúncios nunca lidos dela.
@@ -252,9 +244,6 @@ async def test_shopee_so_leitura_nao_pede_aprovacao_nem_toma_vaga(db, mundo, sho
     assert est["888"].aguardando_aprovacao is False
     # As 2 vagas da família continuam com o ML.
     assert (est["MLB1"].desejado, est["MLB2"].desejado) == ("ligado", "ligado")
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.aprovar(loja, "888", por=None)
-    assert e.value.codigo == "shopee_so_leitura"
 
 
 @pytest.mark.asyncio
@@ -541,7 +530,7 @@ async def test_desligar_recusado_tenta_de_novo_em_1h(db, mundo, monkeypatch):
 async def test_ligar_aprovado_sai_junto_com_todos_os_desligar(db, mundo, monkeypatch):
     ml = mundo["ml"]
     await flex_motor.rodar_motor()  # observar: MLB1 lido desligado, pede aprovação
-    await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
+    await aprovar(mundo["conta_id"], "MLB1", por=None)
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
     monkeypatch.setattr(mundo["cfg"], "flex_teto_escritas_por_rodada", 2)
     ml.chamadas.clear()
@@ -553,46 +542,8 @@ async def test_ligar_aprovado_sai_junto_com_todos_os_desligar(db, mundo, monkeyp
     assert "adiados_teto" not in resumo
 
 
-@pytest.mark.asyncio
-async def test_aprovar_com_rodada_ocupada_vai_para_a_fila(
-    db, mundo, monkeypatch, client: AsyncClient, auth_as
-):
-    pedidos: list[tuple] = []
-
-    class Pool:
-        async def enqueue_job(self, nome, *args, **kw):
-            pedidos.append((nome, args, kw))
-            return object()
-
-    async def _pool():
-        return Pool()
-
-    monkeypatch.setattr(worker_pool, "get_arq_pool", _pool)
-    ml = mundo["ml"]
-    await flex_motor.rodar_motor()
-    monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
-    auth_as(await db.get(User, mundo["dono_id"]))
-    ml.chamadas.clear()
-    async with flex_motor.session_scope() as rodada:
-        await rodada.execute(
-            text("SELECT pg_advisory_xact_lock(:ns, :k)"),
-            {"ns": SYNC_NAMESPACE, "k": flex_motor._MOTOR_LOCK_KEY},
-        )
-        r = await client.post(f"/api/flex/anuncios/{mundo['conta_id']}/MLB1/aprovar")
-        assert r.status_code == 200, r.text
-        corpo = r.json()
-        assert (corpo["aprovado"], corpo["aplicado"], corpo["na_fila"]) == (True, False, True)
-        nome, args, kw = pedidos[-1]
-        assert nome == "flex_aprovado_run"
-        assert args == (str(mundo["conta_id"]), "MLB1", str(mundo["dono_id"]))
-        assert kw["_job_id"] == f"flex_aprovado:{mundo['conta_id']}:MLB1"
-        # O job com a rodada ainda ocupada: tenta de novo em 1 min.
-        with pytest.raises(Retry):
-            await worker.flex_aprovado_run({}, *args)
-    # A rodada soltou: o job liga.
-    res = await worker.flex_aprovado_run({}, *args)
-    assert res["aplicado"] is True
-    assert ("ligar", "MLB1") in ml.escritas
+# (M-1114, 18/12/2026: saiu o teste do Aprovar com a rodada ocupada — a rota …/aprovar e o job
+# flex_aprovado_run saíram; o 404 está em test_flex_api.)
 
 
 # ---- 7. descoberta dos anúncios da conta ----------------------------------------------

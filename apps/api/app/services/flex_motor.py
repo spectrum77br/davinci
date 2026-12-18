@@ -54,10 +54,12 @@ MODOS (`flex_modo`):
   piloto / ativo  escrevem só nas contas de `flex_contas`. DESLIGAR é
              automático e sem teto por rodada (07/12/2026); LIGAR (até
              `flex_teto_escritas_por_rodada` por rodada) fica
-             `aguardando_aprovacao` até uma pessoa aprovar na tela (o ML
-             pede: "evitar processos automáticos de ativação… decisão
-             deliberada do vendedor"). A aprovação vale para UMA ligação:
-             usada (ou a regra deixou de querer ligar), some.
+             `aguardando_aprovacao` até ser aprovado (o ML pede: "evitar
+             processos automáticos de ativação… decisão deliberada do
+             vendedor"). A aprovação vale para UMA ligação: usada (ou a regra
+             deixou de querer ligar), some. M-1114 (18/12/2026): o Aprovar de
+             uma pessoa saiu; aprova o "Aprovar sozinho" — e, com a chave
+             FLEX_PELO_ESTOQUE (M-1110, ligada de fábrica), nada espera aprovação.
   Shopee: só LÊ, a menos que `flex_shopee_escrita=True` (a escrita por
   anúncio saiu da lista de parâmetros da doc atual do update_item).
 
@@ -113,7 +115,9 @@ posição (ela segue só para a Prioridade, o brinde e a Troca). Desligada, o pa
   • Sem aprovação em NENHUMA posição: o LIGAR não espera pessoa, "Esperando
     aprovação" e "Desligado à mão" saem (a marca velha é limpa na rodada) e o
     desligado por uma pessoa volta pela regra da posição. A recusa da
-    plataforma continua só saindo com "tentar de novo" (POST …/aprovar).
+    plataforma: com a varredura (M-1111) vira Não autorizado, tenta 1 vez por
+    dia por 7 dias e sai sozinha (até 18/12/2026 saía também no "tentar de
+    novo", POST …/aprovar, que a M-1114 tirou).
   • Desligado e Observar: a regra de sempre (products.stock, liga com
     `n_liga`, Bling antes de ligar); em Observar a regra nova só é registrada
     (services/flex_tag_conta, de hora em hora).
@@ -238,15 +242,11 @@ _EMERGENCIA_PROGRESSO_S = 2.0
 # Emergência: quanto espera (s) a trava de um anúncio que a rodada está
 # lendo ou escrevendo — uma chamada à plataforma leva poucos segundos.
 _ESPERA_TRAVA_EMERGENCIA = 10.0
-# Uma pessoa desliga o Flex de um anúncio na tela ("Desligar selecionados",
-# 12/11/2026 — Vinicius trocou o "Desligar tudo" por ele: "dai selecionamos
-# antes"). A escrita é a da emergência, só que de um anúncio e só em conta
-# pronta (ver `desligar`); na trilha vira `desligar` com o `por`.
-_DESLIGAR_PESSOA = "desligar_pessoa"
+# (M-1114, 18/12/2026: saiu o "Desligar selecionados" — `desligar`, a escrita de uma pessoa num
+# anúncio só, de 12/11/2026. O Flex só desliga no botão Flex de Estoque › Anúncios, por tag.)
 # M-1112: ligar de novo, no botão Flex, o anúncio que o botão desligou na conta que o robô ainda
 # não controla pelo saldo (sem a regra, sem o Bling: volta como estava). Na trilha é "ligar".
 _LIGAR_TAG = "ligar_tag"
-MOTIVO_DESLIGADO_POR_PESSOA = "desligado por uma pessoa na tela"
 # Começo do motivo na trilha quando o próprio sistema aprova LIGAR ("Aprovar
 # sozinho", 13/11/2026) — a tela mostra "aprovado pelo sistema".
 MOTIVO_APROVADO_SOZINHO = "aprovado sozinho pelo sistema (tudo certo)"
@@ -307,7 +307,7 @@ SITUACOES_SAIU = (
 _ESPERA_RECUSA_DESLIGAR = timedelta(hours=1)
 # A Shopee aceitou a escrita e a releitura logo depois ainda mostra o anúncio
 # como antes: espera (REPETIR), não erro — a tela mostra em cinza
-# (components/LogisticaFlexAnuncios.vue procura "esperando ela mostrar").
+# (a tela de antes, components/LogisticaFlexAnuncios.vue, procurava "esperando ela mostrar").
 SHOPEE_CONFIRMANDO = "a Shopee aceitou — esperando ela mostrar a mudança"
 _ESPERA_MAXIMA = timedelta(hours=6)
 # DESLIGAR que falhou num anúncio ATIVO (07/12/2026 — pedido 26120798GXWGPP da
@@ -4080,9 +4080,8 @@ async def _escrever(
     `motivo` vai para o estado e para a trilha.
 
     Devolve o tipo do resultado, "ocupado" (outro processo está no anúncio),
-    "mudou" (o estado relido já não pede a escrita) ou, na emergência e no
-    desligar de uma pessoa (`desligar`), "ja_desligado" (relido dentro da
-    trava: nada a desligar)."""
+    "mudou" (o estado relido já não pede a escrita) ou, na emergência (e no
+    botão Flex), "ja_desligado" (relido dentro da trava: nada a desligar)."""
     agora = _agora()
     async with session_scope() as s:
         chave = _chave_trava(integration_id, external_id)
@@ -4115,10 +4114,8 @@ async def _escrever(
             est.aguardando_aprovacao = False
             est.aprovado_em = None
             est.aprovado_por = None
-        elif acao in ("emergencia", _DESLIGAR_PESSOA):
+        elif acao == "emergencia":
             if est is None:
-                if acao == _DESLIGAR_PESSOA:
-                    return "mudou"
                 est = FlexAnuncioEstado(
                     integration_id=integration_id,
                     external_id=external_id,
@@ -4129,11 +4126,8 @@ async def _escrever(
                 )
                 s.add(est)
             est.desejado = DESLIGADO
-            if acao == "emergencia":
-                # M-1112: no botão Flex (e na emergência das tags), o motivo da tag desligada.
-                est.motivo = motivo or "emergência: desligado por uma pessoa"
-            else:
-                est.motivo = MOTIVO_DESLIGADO_POR_PESSOA
+            # M-1112: no botão Flex (e na emergência das tags), o motivo da tag desligada.
+            est.motivo = motivo or "emergência: desligado por uma pessoa"
             est.aguardando_aprovacao = False
             est.aprovado_em = None
             est.aprovado_por = None
@@ -4263,7 +4257,7 @@ async def _escrever(
             res = flex_api.ResultadoFlex(flex_api.ERRO, detalhe=f"inesperado: {str(exc)[:200]}")
         if ao_chamar is not None:
             ao_chamar(res)
-        desligar = acao in ("emergencia", _DESLIGAR_PESSOA, _DESLIGAR_VENDA)
+        desligar = acao in ("emergencia", _DESLIGAR_VENDA)
         na_trilha = "desligar" if desligar else ("ligar" if acao == _LIGAR_TAG else acao)
         _aplicar_resultado(est, res, na_trilha, agora)
         religado = religar and res.ok and est.observado == LIGADO
@@ -5028,158 +5022,10 @@ async def _rodada(
     )
 
 
-async def aprovar(integration_id: UUID, external_id: str, *, por: UUID | None) -> dict:
-    """Uma pessoa aprova LIGAR o Flex no anúncio. Em piloto/ativo o motor roda
-    na hora só para ele (relê o estado, recalcula com o saldo de agora e
-    liga se ainda for o caso); em observar fica só a aprovação.
-
-    Também é o "tente de novo" depois de uma recusa da plataforma — e depois
-    de uma aprovação que ainda não ligou (Bling sem confirmar, rodada
-    ocupada). Com a rodada ocupada, `ocupado=True`: quem chama (a tela)
-    põe na fila um job que tenta de novo em seguida (worker
-    `flex_aprovado_run`) — a aprovação continua valendo."""
-    m = flex_config.modo()
-    if m == flex_config.MODO_DESLIGADO:
-        raise FlexRegraError("flex_desligado", "o Flex está com flex_modo=desligado")
-    await flex_local.carregar()
-    if integration_id not in flex_config.contas():
-        raise FlexRegraError("conta_nao_permitida", "a conta não está em flex_contas")
-    agora = _agora()
-    async with session_scope() as s:
-        est = await s.get(FlexAnuncioEstado, (integration_id, external_id))
-        if est is None:
-            raise FlexRegraError("nao_avaliado", "o motor ainda não avaliou este anúncio")
-        shopee = est.plataforma == flex_envio.PLATAFORMA_SHOPEE
-        if shopee and not flex_config.shopee_escrita():
-            # Aprovar não ligaria nada (e a aprovação ficaria pendurada até
-            # alguém ligar a escrita da Shopee — aí dispararia sozinha).
-            raise FlexRegraError(
-                "shopee_so_leitura",
-                "na Shopee o DaVinci só confere: ligue a Entrega Direta à mão no Seller Center",
-            )
-        conta = await s.get(FlexConta, integration_id)
-        if conta is not None and conta.flex_ativo is False:
-            raise FlexRegraError(
-                "conta_sem_flex",
-                bloqueio_da_conta(est.plataforma, conta_flex_da_linha(conta))
-                or "a conta não pode ter Flex",
-            )
-        if conta is not None and conta.flex_ativo is True:
-            # Saída do Flex fora da cidade do local: aprovar não pode ficar
-            # pendurado até alguém trocar o endereço (aí ligaria sozinho).
-            fora = por_que_nao_mexe(est.plataforma, conta_flex_da_linha(conta), integration_id)
-            if fora:
-                raise FlexRegraError("conta_fora_da_origem", fora)
-        if est.desejado != LIGADO and not est.recusa:
-            raise FlexRegraError("nao_elegivel", est.motivo or "a regra não quer o Flex ligado")
-        recusa_antes = est.recusa
-        est.aprovado_por = por
-        est.aprovado_em = agora
-        est.aguardando_aprovacao = False
-        est.recusa = None
-        # Uma pessoa aprovou: o "desligado à mão" deixa de valer.
-        est.desligado_mao_em = None
-        est.desligado_mao_por = None
-        est.atualizado_em = agora
-        s.add(
-            _log(
-                acao="aprovar",
-                modo=m,
-                resultado="ok",
-                integration_id=integration_id,
-                external_id=external_id,
-                plataforma=est.plataforma,
-                estado_antes=est.observado,
-                estado_depois=LIGADO,
-                saldo_sp=est.saldo_sp,
-                motivo=(
-                    f"tentar de novo depois da recusa: {recusa_antes}"
-                    if recusa_antes
-                    else est.motivo
-                ),
-                por=por,
-            )
-        )
-    out: dict[str, Any] = {"aprovado": True, "modo": m, "aplicado": False, "ocupado": False}
-    if flex_config.pode_escrever(m):
-        out.update(await aplicar_aprovado(integration_id, external_id, por=por, modo=m))
-    return out
-
-
-async def aplicar_aprovado(
-    integration_id: UUID, external_id: str, *, por: UUID | None, modo: str | None = None
-) -> dict:
-    """Roda o motor só para o anúncio aprovado (a aprovação e o job que tenta
-    de novo quando a rodada estava ocupada)."""
-    resumo = await rodar_motor(
-        modo=modo, somente={(integration_id, external_id)}, por=por, origem="aprovacao"
-    )
-    return {
-        "motor": resumo,
-        "aplicado": bool(resumo.get("ligar_ok")),
-        "ocupado": bool(resumo.get("ocupado")),
-    }
-
-
-async def desligar(integration_id: UUID, external_id: str, *, por: UUID | None) -> dict:
-    """Uma pessoa desliga o Flex de UM anúncio (tela: "Desligar selecionados",
-    12/11/2026 — no lugar do "Desligar tudo", que desligava também o Flex das
-    contas do ML que saem de Piracicaba).
-
-    Só em piloto/ativo e só em conta PRONTA — a que o robô controla: loja da
-    Shopee com a Entrega Direta ligada, conta do ML com a saída do Flex no
-    local de saída. O Flex de outra cidade não é desta tela (desliga-se no
-    painel da plataforma).
-
-    Tira a aprovação: com peça no local, a rodada seguinte pede aprovação de
-    novo — o motor nunca religa sozinho. M-707 item 6 (só com a chave das
-    regras novas em "ligado"): sem "desligado à mão" — com peça no local, a
-    regra religa na rodada que relê a conta; a parada de verdade é o Modo do
-    Flex desligado. Devolve `resultado` = o tipo da escrita (`_escrever`: ok,
-    ja_desligado, ocupado, repetir, erro…)."""
-    m = flex_config.modo()
-    if not flex_config.pode_escrever(m):
-        raise FlexRegraError(
-            "nao_escreve", f"o Flex está em {m}: o sistema não mexe nas plataformas"
-        )
-    await flex_local.carregar()
-    if integration_id not in flex_config.contas():
-        raise FlexRegraError("conta_nao_permitida", "a conta não está em flex_contas")
-    async with session_scope() as s:
-        est = await s.get(FlexAnuncioEstado, (integration_id, external_id))
-        if est is None:
-            raise FlexRegraError("nao_avaliado", "o motor ainda não avaliou este anúncio")
-        plataforma = est.plataforma
-        if plataforma == flex_envio.PLATAFORMA_SHOPEE and not flex_config.shopee_escrita():
-            raise FlexRegraError(
-                "shopee_so_leitura",
-                "na Shopee o DaVinci só confere: desligue a Entrega Direta à mão no Seller Center",
-            )
-        conta = await s.get(FlexConta, integration_id)
-        bloqueio = bloqueio_da_conta(
-            plataforma,
-            conta_flex_da_linha(conta) if conta is not None else None,
-            flex_local.da_conta(integration_id),
-        )
-        if bloqueio:
-            raise FlexRegraError("conta_nao_pronta", bloqueio)
-        integ = (await integracoes_permitidas(s, {integration_id})).get(integration_id)
-    if integ is None:
-        raise FlexRegraError("conta_nao_permitida", "a conta não existe mais no DaVinci")
-    cli = await _cliente(integ, {})
-    if cli is None:
-        raise FlexRegraError("sem_acesso", "não deu para acessar a conta na plataforma")
-    tipo = await _escrever(
-        cli,
-        integration_id=integration_id,
-        external_id=external_id,
-        plataforma=plataforma,
-        acao=_DESLIGAR_PESSOA,
-        modo=m,
-        por=por,
-        esperar_trava=_ESPERA_TRAVA_EMERGENCIA,
-    )
-    return {"modo": m, "resultado": tipo}
+# M-1114 (18/12/2026): saíram `aprovar` (o Aprovar por anúncio da sub-aba Anúncios Flex),
+# `aplicar_aprovado` (o job `flex_aprovado_run`, que tentava de novo com a rodada ocupada) e
+# `desligar` (o "Desligar selecionados"). O Flex só desliga no botão Flex de Estoque › Anúncios,
+# por tag (services/flex_tags); com a chave FLEX_PELO_ESTOQUE (M-1110) a regra liga sozinha.
 
 
 # =============================================================================

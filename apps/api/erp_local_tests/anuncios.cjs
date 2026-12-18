@@ -253,9 +253,9 @@ function fake({filler=0,situacoes=false,longos=0,tags=null,antigo=false,rows=nul
 }
 const setup=(opts={})=>setupCom(fake(opts));
 // prazo (M-359): encurta a espera pelas tags (3 s na tela). codigo (M-1113): as telas com alguma troca (o tempo da
-// releitura da janela Flex).
-async function setupCom(f,{prazo=0,codigo=code}={}){
- const dom=new JSDOM(html,{url:'http://127.0.0.1:8765/',runScripts:'outside-only'});doms.add(dom);
+// releitura da janela Flex). url (M-1114): o endereço em que o ERP abre (o ?aba=anuncios do link antigo).
+async function setupCom(f,{prazo=0,codigo=code,url='http://127.0.0.1:8765/'}={}){
+ const dom=new JSDOM(html,{url,runScripts:'outside-only'});doms.add(dom);
  const w=dom.window,d=w.document;
  if(prazo){const st=w.setTimeout.bind(w);w.setTimeout=(fn,ms,...a)=>st(fn,ms===3000?prazo:ms,...a);}
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};
@@ -2623,4 +2623,29 @@ test('M-1113: whoever is not an administrator sees the window with the switches 
  }
  assert.equal(e.confirma(),null);assert.equal(e.puts().length,0);
  assert.match(e.janela().textContent,/Só administrador liga ou desliga\./);
+});
+
+// ─── M-1114 (18/12/2026): a sub-aba Logística › Flex › Anúncios Flex saiu; o link antigo abre o Estoque nos Anúncios ──
+// O DaVinci (components/ErpTelas.vue) abre o quadro em /erp?embed=1&aba=anuncios#products, ou manda {tipo:
+// 'erp-abrir-anuncios'} ao quadro já carregado. O Estoque abre na aba Anúncios (onde mora o botão Flex) e o ?aba= sai.
+test('M-1114: ?aba=anuncios opens the Estoque on Anúncios and leaves the address; the erp-abrir-anuncios message from the frame does the same; other origins are ignored',async()=>{
+ const f=fake();
+ const e=await setupCom(f,{url:'http://127.0.0.1:8765/erp?embed=1&aba=anuncios#products'}),{d,w}=e;
+ await settle(10);
+ assert.equal(d.querySelector('#products-view-tabs .active').dataset.productsView,'listings','abriu nos Anúncios');
+ assert.ok(e.lists().length>=1,'leu a lista dos anúncios');
+ assert.equal(w.location.search,'?embed=1','o ?aba= saiu do endereço (um F5 não abre de novo)');
+ assert.equal(w.location.hash,'#products');
+
+ // Sem o ?aba=: abre como sempre (Produtos).
+ const sem=await setupCom(fake());
+ assert.equal(sem.d.querySelector('#products-view-tabs .active').dataset.productsView,'products');
+ assert.equal(sem.lists().length,0);
+ // A moldura manda abrir os Anúncios (o quadro já carregado): vai para a aba Anúncios.
+ const msg=(origin)=>sem.w.dispatchEvent(new sem.w.MessageEvent('message',{data:{tipo:'erp-abrir-anuncios'},origin,source:sem.w}));
+ msg('https://outro.exemplo.test');await settle(10);
+ assert.equal(sem.d.querySelector('#products-view-tabs .active').dataset.productsView,'products','outra origem: nada');
+ msg(sem.w.location.origin);await settle(10);
+ assert.equal(sem.d.querySelector('#products-view-tabs .active').dataset.productsView,'listings');
+ assert.ok(sem.lists().length>=1);
 });

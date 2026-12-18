@@ -234,29 +234,6 @@ class FlexAnunciosOut(BaseModel):
     resumo: FlexResumoOut = Field(default_factory=FlexResumoOut)
 
 
-class FlexAprovarOut(BaseModel):
-    aprovado: bool
-    modo: str
-    aplicado: bool
-    estado: FlexAnuncioOut | None = None
-    motor: dict[str, Any] | None = None
-    # A rodada do motor estava em andamento: a ligação foi para a fila do
-    # worker (tenta de novo em seguida) — a aprovação continua valendo.
-    na_fila: bool = False
-
-
-class FlexDesligarOut(BaseModel):
-    """Uma pessoa desligou o Flex de um anúncio ("Desligar selecionados")."""
-
-    modo: str
-    # O tipo da escrita: ok, ja_desligado, ocupado (outro processo no anúncio),
-    # repetir (passageiro — inclui a Shopee confirmando), erro, inelegivel…
-    resultado: str
-    # Desligado agora ou já estava desligado na plataforma.
-    desligado: bool
-    estado: FlexAnuncioOut | None = None
-
-
 class FlexLiberarIn(BaseModel):
     """Liberar uma conta pela tag de envio dela (M-370)."""
 

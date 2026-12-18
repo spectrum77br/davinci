@@ -109,7 +109,7 @@ const logistica = sfc('../pages/logistica.vue')
 
   // A barra: as abas da Logística só para quem tem Logística; Notas fiscais por último, com a permissão dela.
   // A <div> da barra ganhou um :key antes do class (f6f7d8900): procura só pela classe.
-  const barra = tpl.slice(tpl.indexOf('class="flex flex-wrap gap-0.5">'), tpl.indexOf('<!-- Flex: Pedidos × Anúncios -->'))
+  const barra = tpl.slice(tpl.indexOf('class="flex flex-wrap gap-0.5">'), tpl.indexOf('<!-- Pedido Flex sem peça em SP'))
   const iLog = barra.indexOf('<template v-if="podeLogistica">')
   const iStatus = barra.indexOf("@click=\"tab = 'status'\"")
   const iNotas = barra.indexOf('data-aba-notas-fiscais')
@@ -119,14 +119,14 @@ const logistica = sfc('../pages/logistica.vue')
   assert.match(botao, /v-if="podeNotas"/)
   assert.match(botao, /@click="tab = 'notas'"/)
   assert.match(botao, />\s*Notas fiscais\s*$/)
-  // Botões da Logística somem na aba Notas fiscais.
+  // Botões da Logística somem na aba Notas fiscais. (M-1114: a sub-aba Anúncios Flex, que também os escondia, saiu.)
   // M-580: o Atualizar dos Casos também limpa a seleção (atualizarCasos chama o recarregar).
-  assert.match(tpl, /<template v-if="tab !== 'status' && tab !== 'notas' && !flexAnuncios">\s*<button[\s\S]{0,400}?@click="atualizarCasos"/)
+  assert.match(tpl, /<template v-if="tab !== 'status' && tab !== 'notas'">\s*<button[\s\S]{0,400}?@click="atualizarCasos"/)
   assert.match(tpl, /v-if="isAdmin && tab !== 'notas'"/)
   // M-580: o "novo caso" virou o "+ Incluir", dentro do mesmo bloco que some em Status/Notas fiscais.
-  assert.match(tpl, /<template v-if="tab !== 'status' && tab !== 'notas' && !flexAnuncios">\s*<button[\s\S]{0,400}?@click="atualizarCasos"[\s\S]{0,200}?<\/button>[\s\S]{0,300}?<button[^>]*?data-acao="incluir"/)
+  assert.match(tpl, /<template v-if="tab !== 'status' && tab !== 'notas'">\s*<button[\s\S]{0,400}?@click="atualizarCasos"[\s\S]{0,200}?<\/button>[\s\S]{0,300}?<button[^>]*?data-acao="incluir"/)
   // O conteúdo: a lista dos marketplaces não aparece; o painel fecha a cadeia v-if.
-  assert.match(tpl, /<!-- ============ ABAS DE MARKETPLACE \(ML\/Shopee\/Amazon\/TikTok\/Flex\) ============ -->\s*<template v-if="tab !== 'status' && tab !== 'notas' && !flexAnuncios">/)
+  assert.match(tpl, /<!-- ============ ABAS DE MARKETPLACE \(ML\/Shopee\/Amazon\/TikTok\/Flex\) ============ -->\s*<template v-if="tab !== 'status' && tab !== 'notas'">/)
   assert.match(tpl, /<template v-else-if="tab === 'status'">[\s\S]*?<\/template>\s*(<!--[\s\S]*?-->\s*)*<NotasFiscaisPainel v-else-if="tab === 'notas'" embutido \/>/)
 }
 

@@ -30,7 +30,7 @@ const FP_POR_PAGINA=50,FP_PARADO_DIAS=3,FP_RELER_MS=30000;
 const FP_FILTRO_PADRAO={plataforma:'',conta:'',mostrar:'acompanhar',situacao:'',de:'',ate:'',busca:''};
 let fpRows=[],fpLido=false,fpPedida=false,fpLoading=false,fpErro='',fpSeq=0,fpTimer=null,fpBuscaTimer=null;
 let fpF={...FP_FILTRO_PADRAO},fpBusca='',fpCartao='all',fpMenu='',fpPagina=1,fpRaio='';
-let fpSemPeca=[],fpAlertas={},fpAguardando=null,fpAtualizando=new Set(),fpAcertando=new Set();
+let fpSemPeca=[],fpAlertas={},fpAtualizando=new Set(),fpAcertando=new Set();
 const fpNorm=s=>String(s||'').trim().toLowerCase();
 const fpEhMl=c=>fpNorm(c.plataforma).includes('mercado');
 const fpEhShopee=c=>fpNorm(c.plataforma).includes('shopee');
@@ -104,7 +104,8 @@ async function fpCarregar(){
 // Informativo: sem os avisos a tela continua funcionando.
 async function fpCarregarAvisos(){
  try{
-  const [pedidos,anuncios]=await Promise.all([fxApi('/api/flex/pedidos?so_alerta=true&abertos=true'),fxApi('/api/flex/anuncios?limit=1').catch(()=>null)]);
+  // M-1114 (18/12/2026): sem a contagem "esperando aprovação" de /api/flex/anuncios (o Aprovar saiu; nada a mostrava).
+  const pedidos=await fxApi('/api/flex/pedidos?so_alerta=true&abertos=true');
   const mapa={},lote=fxLoteLocal();
   for(const p of Array.isArray(pedidos)?pedidos:[]){
    if(!p.numero)continue;
@@ -112,7 +113,6 @@ async function fpCarregarAvisos(){
    else if(p.alerta)mapa[p.numero]=p.alerta;
   }
   fpAlertas=mapa;fpSemPeca=Array.isArray(pedidos)?pedidos:[];
-  if(anuncios?.resumo)fpAguardando=Number(anuncios.resumo.aguardando)||0;
  }catch(_){return;}
  if(flexOnTab())fxRender();
 }

@@ -401,12 +401,6 @@ async def test_desligado_sem_aprovacao_e_religa_o_desligado_a_mao(c, db, estoque
     for e in (await db.execute(select(FlexAnuncioEstado))).scalars():
         assert (e.aguardando_aprovacao, e.desligado_mao_em) == (False, None)
 
-    # Uma pessoa desliga: a rodada seguinte religa pela regra.
-    await flex_motor.desligar(c.iid["atlas"], "MLB1", por=c.dono)
-    assert c.ml.estado["MLB1"] is False
-    await _rodadas()
-    assert c.ml.estado["MLB1"] is True
-
 
 async def test_observar_age_como_desligado_e_so_registra_a_regra_nova(c, db, estoque):  # noqa: F811
     """Item 11: o robô segue a regra de sempre; o que a nova faria vai para o registro."""

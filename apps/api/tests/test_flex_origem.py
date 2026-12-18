@@ -39,6 +39,7 @@ from app.services import flex_config, flex_envio, flex_local, flex_motor, flex_t
 from app.services.marketplaces import flex_api
 from app.services.marketplaces.flex_api import AssinaturaFlex
 from app.services.marketplaces.ml import ML_API_BASE
+from tests.flex_aprovacao import aprovar
 from tests.test_flex_api import cena
 from tests.test_flex_clientes import ASSINATURA, _ml
 from tests.test_flex_motor import ORIGEM_PIRACICABA, ORIGEM_SB, _estados, mundo
@@ -271,10 +272,6 @@ async def test_conta_saindo_de_piracicaba_o_motor_nao_mexe(db, mundo, monkeypatc
         ORIGEM_PIRACICABA,
         "Piracicaba",
     )
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
-    assert e.value.codigo == "conta_fora_da_origem"
-    assert "Piracicaba" in e.value.detalhe
 
     # O Eduardo troca o endereço do Flex para São Bernardo no painel do ML. A
     # rodada do cron ainda usa a leitura de menos de 1 h…
@@ -301,15 +298,15 @@ async def test_conta_saindo_de_piracicaba_o_motor_nao_mexe(db, mundo, monkeypatc
 @pytest.mark.asyncio
 async def test_antes_de_ligar_o_aprovado_a_assinatura_e_relida(db, mundo, monkeypatch):
     """A conta saía de São Bernardo (lida agora há pouco) e o endereço do Flex
-    foi trocado para Piracicaba: aprovar o MLB1 relê a assinatura antes de
-    ligar — não liga (achado da revisão de 08/10/2026)."""
+    foi trocado para Piracicaba: a rodada do MLB1 aprovado relê a assinatura
+    antes de ligar — não liga (achado da revisão de 08/10/2026)."""
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
     lidas = ml.assinaturas_lidas
     ml.assinatura = PIRACICABA
     ml.chamadas.clear()
-    res = await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
+    res = await aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
     assert ml.assinaturas_lidas == lidas + 1
     assert ("ligar", "MLB1") not in ml.chamadas
     assert res["aplicado"] is False
@@ -819,7 +816,7 @@ async def test_in_sem_origin_nao_libera_o_ligar(db, mundo, monkeypatch):
     await flex_motor.rodar_motor()
     ml.assinatura = AssinaturaFlex(True, "in", "assinatura do Flex ativa", origem_ausente=True)
     ml.chamadas.clear()
-    res = await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
+    res = await aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
     assert res["aplicado"] is False
     assert ("ligar", "MLB1") not in ml.escritas
     assert (await _estados(db))["MLB1"].aprovado_em is not None  # a aprovação fica
