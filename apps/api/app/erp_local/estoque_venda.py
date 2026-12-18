@@ -50,7 +50,8 @@ from app.erp_local import product_details, stock_publish_preview
 from app.erp_local.numero import numero as numero_de
 
 # Decisão do dono (10/12, 13:40): o .cd e o .dv não entram no número dos anúncios, de nenhum
-# produto. É o par de reserva_pedidos.FORA_DO_CELULAR (lá só para celular, na escolha da baixa).
+# produto. É o par de reserva_pedidos.FORA_DO_CELULAR (lá, na escolha da reserva e da baixa: nunca
+# para celular; desde 18/12/2026 o .cd é o último recurso dos outros produtos, reserva_pedidos.CD).
 FORA_DA_VENDA = frozenset({".cd", ".dv"})
 
 

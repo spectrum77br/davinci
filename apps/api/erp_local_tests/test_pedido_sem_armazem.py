@@ -137,9 +137,13 @@ def test_celular_nao_sai_do_cd_nem_do_dv_e_o_resto_sai(erp):
     dv = Davinci()
     dv.pedido(1001, "6", itens=(("dg9", 1),))
     dv.pedido(1002, "6", itens=(("a8", 1),))
+    dv.pedido(1003, "6", itens=(("a8", 5),))
     rodar(erp, dv)
     assert item(erp, 1001)["saida"]["armazem"] == ".ci"
-    assert item(erp, 1002, "a8")["saida"]["armazem"] == ".cd"
+    # 18/12/2026 (o dono): fora do celular, o .cd é o último recurso. O a8 sai do .ci, que cobre;
+    # o pedido que nenhum outro armazém cobre (5, com 1 no .ci) sai do .cd.
+    assert item(erp, 1002, "a8")["saida"]["armazem"] == ".ci"
+    assert item(erp, 1003, "a8")["saida"]["armazem"] == ".cd"
 
 
 # ------------------------------------------------- o item segue o produto principal (11/12/2026)
@@ -198,15 +202,17 @@ def test_fone_segue_o_celular_que_ja_chega_com_o_armazem_no_codigo(erp):
 def test_fone_que_nao_cabe_no_armazem_do_celular_fica_no_de_maior_e_nao_muda_depois(erp):
     dv = cena_principal(erp, a8_ci=1)
     dv.pedido(1001, "6", itens=(("dg9", 1), ("a8", 2)))
-    rodar(erp, dv)  # a8.ci tem 1 e o pedido leva 2: fica no de maior Disponível, fora do celular
+    # a8.ci tem 1 e o pedido leva 2: fica no de maior Disponível, fora do celular e, desde
+    # 18/12/2026, fora do .cd (o último recurso, e o .sp cobre): o .sp.
+    rodar(erp, dv)
     lido = item(erp, 1001, "a8")
-    assert (lido["saida"]["armazem"], lido["saida"]["regra"]) == (".cd", "maior")
+    assert (lido["saida"]["armazem"], lido["saida"]["regra"]) == (".sp", "maior")
     assert lido["saida"]["principal"] == ".ci"  # conferido com o principal: não confere de novo
     versao = livro(erp, 1001)["versao"]
     entrada(erp, "a8.ci", 50)  # a reserva fica onde nasceu
     rodar(erp, dv)
     rodar(erp, dv)
-    assert (reservado(erp, "a8.cd"), reservado(erp, "a8.ci")) == (2, 0)
+    assert (reservado(erp, "a8.sp"), reservado(erp, "a8.ci"), reservado(erp, "a8.cd")) == (2, 0, 0)
     assert livro(erp, 1001)["versao"] == versao
 
 
@@ -287,9 +293,10 @@ def test_reserva_viva_de_antes_da_regra_passa_para_o_armazem_do_celular_uma_vez(
 def cena_brinde(erp, a19_ci=97):
     """O brinde do pedido não pago (Atendimento, 11/12/2026): o pedido nasce com o kit do celular
     (dg9+a8) e o AirTag (a19) entra DEPOIS, só com o número, no pedido já reservado. O a19 tem
-    muito mais no .cd: a regra geral o mandaria para lá, longe do celular."""
+    muito mais no .cd e no .sp: a regra geral o mandaria para longe do celular (para o .sp: desde
+    18/12/2026 o .cd é o último recurso de quem não é celular)."""
     saldos = {"dg9.ci": 9, "dg9.sp": 2, "a8.ci": 50, "a8.sp": 80}
-    saldos |= {"a19.ci": a19_ci, "a19.sp": 97, "a19.cd": 2598}
+    saldos |= {"a19.ci": a19_ci, "a19.sp": 197, "a19.cd": 2598}
     for sku, fisico in saldos.items():
         produto(erp, sku, fisico)
     kit(erp, "dg9.ci+a8.ci", ("dg9.ci", 1), ("a8.ci", 1))
@@ -339,8 +346,8 @@ def test_brinde_sem_saldo_no_armazem_do_celular_fica_no_de_maior(erp):
     dv.itens(1001, ("dg9+a8", 1), ("a19", 1))
     rodar(erp, dv)
     saida = item(erp, 1001, "a19")["saida"]
-    assert (saida["armazem"], saida["regra"], saida["principal"]) == (".cd", "maior", ".ci")
-    assert pecas(erp, 1001) == {"a19.cd": "1", "a8.ci": "1", "dg9.ci": "1"}
+    assert (saida["armazem"], saida["regra"], saida["principal"]) == (".sp", "maior", ".ci")
+    assert pecas(erp, 1001) == {"a19.sp": "1", "a8.ci": "1", "dg9.ci": "1"}
 
 
 def test_a_baixa_sem_reserva_tambem_segue_o_armazem_do_celular(erp):
