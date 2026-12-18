@@ -104,11 +104,12 @@ test('M-868 itens 1 a 4: a subaba Devolução logo depois do Gerente, nunca a de
  assert.deepEqual([...d.querySelectorAll('#pdo-bar .catalog-bar-button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Data','Visualização: Expandida','Layout','Excel','Atualizar','Financeiro']);
  const pedido=e.row('d802').querySelector('td.pv-numero');
  assert.equal(pedido.querySelector('.pv-num').textContent,'2000010000000802');assert.equal(pedido.querySelector('[data-copy]').dataset.copy,'2000010000000802');
- assert.equal(pedido.querySelector('.pv-num').title,'No sistema: 313802');
+ // M-1048: sem a dica "No sistema" e sem símbolo (a subaba tem a coluna Plataforma).
+ assert.equal(pedido.querySelector('.pv-num').hasAttribute('title'),false);assert.equal(pedido.querySelector('.store-mark'),null);
  assert.deepEqual(['Descrição','Código','Custo','Data'].map(c=>e.texto('d802',c)),['Uranyx F105 12.64 - Preto','dg010','1.720,00','14/12/2026 09:05']);
  assert.equal(e.texto('d8031','Data'),'13/12/2026 22:30','a hora é a de Brasília: às 22h30 ainda é dia 13');
- // Vazio é "—" em tudo; sem número do marketplace, sem o copiar.
- assert.deepEqual(['Pedido marketplace','Descrição','Código','Custo'].map(c=>e.texto('d806',c)),['—','—','—','—']);assert.equal(e.row('d806').querySelector('[data-copy]'),null);
+ // Vazio é "—" em tudo; sem número do marketplace (M-1048), o nº que o pedido já tem, com o copiar.
+ assert.deepEqual(['Pedido marketplace','Descrição','Código','Custo'].map(c=>e.texto('d806',c)),['290806','—','—','—']);assert.equal(e.row('d806').querySelector('[data-copy]').dataset.copy,'290806');
  // 34px por linha; o Custo na .pv-col-total de 96px; a Financeiro de 96px é a última, centralizada.
  assert.equal(e.css(e.row('d802')).height,'34px');
  const col=k=>d.querySelector(`col[data-pdo-col="${k}"]`);
@@ -298,6 +299,11 @@ test('M-868 item 8, com a janela de verdade (financeiro-lancar.js): 2 pedidos = 
  assert.deepEqual([...j().querySelectorAll('thead th')].map(h=>h.textContent),['Pedido','Peças','Descrição','Data','Valor']);
  const linhas=[...j().querySelectorAll('tbody tr')].map(r=>[...r.cells].map(c=>c.textContent.replace(/\s/g,' ')));
  assert.deepEqual(linhas.map(l=>[l[1],l[4]]),[['1','+ R$ 12,00'],['6','+ R$ 12,00']],'o valor é por PEDIDO: o de 6 peças vale o mesmo que o de 1');assert.equal(linhas[1][3],'13/12/2026 22:30');
+ // M-1048: a coluna Pedido com o símbolo da plataforma do pedido certo (o d902 tem o mesmo 313802, de outro ano, e outro bling_id).
+ const pedidoCel=[...j().querySelectorAll('tbody tr')].map(r=>r.cells[0]);
+ assert.equal(pedidoCel[0].querySelector('.store-mark svg').getAttribute('aria-label'),'ML');assert.equal(pedidoCel[0].textContent,'2000010000000802');
+ assert.equal(pedidoCel[1].querySelector('.store-mark svg').getAttribute('aria-label'),'Shopee');assert.equal(pedidoCel[1].lastChild.textContent,'261124TESTE803');
+ assert.equal(pedidoCel[0].querySelector('.store-mark').nextSibling.nodeType,3,'o símbolo antes do texto');
  assert.match(txt('[data-fin-lancar-total]'),/R\$ 24,00$/);assert.equal(q('[data-fin-lancar-centro]'),null);assert.equal(q('[data-fin-lancar-ir]').disabled,true,'sem fornecedor não lança');
  const agente=q('[data-fin-lancar-agente]');agente.value='22222222-2222-4222-8222-222222222222';e.change(agente);assert.equal(q('[data-fin-lancar-ir]').disabled,false);
  // Outra pessoa lançou o 313802 enquanto a janela estava aberta.
@@ -362,7 +368,7 @@ test('M-868 itens 3, 4 e 6: o Excel (os marcados ou a lista filtrada, as colunas
  assert.deepEqual(linhas[0],['Pedido marketplace','Plataforma','Descrição','Código','Equipe','Centro de custo','Custo','Data','Financeiro']);assert.equal(linhas.length,15);
  assert.deepEqual(linhas[1],['2000010000000802','ML','Uranyx F105 12.64 - Preto','dg010','Equipe 1','Celular',1720,'14/12/2026 09:05']);
  const por=n=>linhas[1+e.linhas().indexOf(n)];
- assert.equal(por('d804')[8],'14/12/2026');assert.equal(por('d806')[8],'Finalizado');assert.equal(por('d806')[0],undefined);assert.equal(por('d805')[8],undefined);
+ assert.equal(por('d804')[8],'14/12/2026');assert.equal(por('d806')[8],'Finalizado');assert.equal(por('d806')[0],'290806','M-1048: sem nº da plataforma, o nº que o pedido já tem');assert.equal(por('d805')[8],undefined);
  assert.deepEqual([1,4,5].map(n=>por('d806')[n]),[undefined,undefined,undefined],'sem plataforma, equipe e centro: célula vazia');assert.equal(por('d805')[5],'Eletro');
  // Marcados: só eles, mesmo fora do filtro; a marca do Financeiro não conta.
  e.change(e.fin('d8031'),true);e.change(e.row('d804').querySelector('[data-pdo-pick]'),true);

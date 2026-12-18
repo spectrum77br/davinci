@@ -142,7 +142,10 @@ test('M-836: Shopee 2612041TSXF7J8 — one row per piece without tag, Manutenç�
  const j=await e.iniciar('2612041TSXF7J8');
  assert.ok(j?.open,'a janela abre');
  assert.equal(e.calls('/api/pedidos-venda/910001/devolucao','GET').length,1);
- assert.match(j.textContent,/Devolução do pedido 2612041TSXF7J8/);
+ // M-1049 (Prévia 185): o aria-label com o nome da plataforma + o nº; o título com o símbolo + o nº (o svg da Shopee tem a letra).
+ assert.equal(j.getAttribute('aria-label'),'Devolução do pedido Shopee 2612041TSXF7J8');
+ assert.ok(j.querySelector('h2 .store-mark'));assert.equal(j.querySelector('h2 .pv-pedido-num').textContent,'2612041TSXF7J8');
+ assert.match(j.querySelector('h2').textContent,/^Devolução do pedido /);assert.doesNotMatch(j.querySelector('h2').textContent,/910001|Bling/);
  assert.equal(e.texto('[data-pdv-sub]'),'Shopee Atlas · Alex P. · 03/12/2026 · Kit Uranyx C68 Plus + Fone + Relógio · R$ 1.199,90');
  assert.equal(e.q('[data-pdv-resp]').value,'u-harry','o Responsável começa em quem abriu');
  assert.match(e.falta(),/^Falta: O pacote chegou\?\.$/);assert.ok(e.salvar().disabled);
@@ -203,7 +206,7 @@ test('M-836: Shopee 2612041TSXF7J8 — one row per piece without tag, Manutenç�
  assert.equal(e.janela(),null,'fecha');
  assert.equal(e.cell('2612041TSXF7J8','Situação').textContent.trim(),'Perdimento');
  assert.equal(e.cell('2612041TSXF7J8','Devolução').textContent,'13/12/2026');
- assert.match(e.notice(),/Devolução do pedido 2612041TSXF7J8 salva\. Situação: Perdimento\./);
+ assert.match(e.notice(),/Devolução do pedido Shopee 2612041TSXF7J8 salva\. Situação: Perdimento\./);
  assert.equal(d.querySelector('[data-pv-devolucao]')?.dataset.pvDevolucao.endsWith('2612041TSXF7J8'),false);
 });
 
@@ -321,6 +324,8 @@ test('M-837: the panel shows "Situação das peças" on top (the order is the wo
  const post=e.calls('/api/pedidos-venda/910005/situacao','POST');assert.equal(post.length,1);
  assert.deepEqual(post[0].body,{de:PERDIMENTO,para:RESOLVIDO,observacao:'achado na caixa',peca:'id-a004',pecas:[{peca:'id-a004',fabrica:null,servicos:[],armazem:'.pi',produto_veio:null}]});
  assert.equal(e.janela(),null);
+ // M-1049: o aviso do modo peça com o nome da plataforma + o nº dela (a rota segue com o 910005).
+ assert.match(e.notice(),/^Pedido Shopee 2612050SALVO01: a004 em Resolvido\. Situação do pedido: Manutenção\.$/);
  assert.equal([...d.querySelectorAll('#pv-painel tr[data-pv-peca]')][2].children[2].textContent,'Resolvido');
  assert.equal(e.cell('2612050SALVO01','Situação').textContent.trim(),'Manutenção','a lista acompanha sem reler');
 });

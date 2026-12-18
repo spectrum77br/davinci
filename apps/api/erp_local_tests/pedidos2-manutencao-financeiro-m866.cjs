@@ -157,6 +157,8 @@ test('M-866: a janela abre com as peças marcadas; lançar mostra a data, tira d
  assert.deepEqual([...j.querySelectorAll('th')].map(t=>t.textContent),['Pedido','Descrição','Técnico','Data','Finalizado','Dias','Situação','Valor']);
  // A Data leva a hora (os dias são contados de 24 em 24 horas); o Finalizado, só o dia.
  assert.deepEqual([...j.querySelectorAll('tbody tr')].map(t=>t.cells[3].textContent),['07/12/2026 23:30','02/12/2026 14:00']);
+ // M-1048: a coluna Pedido com o símbolo da plataforma da peça (pelo id da linha da prévia) antes do nº.
+ assert.deepEqual([...j.querySelectorAll('tbody tr')].map(t=>[t.cells[0].firstElementChild?.className,t.cells[0].lastChild.textContent]),[['store-mark','261028QWSD5BTF'],['store-mark','2000019000000001']]);
  assert.ok([...j.querySelectorAll('tbody tr')].every(t=>/^\d{2}\/\d{2}\/\d{4}$/.test(t.cells[4].textContent)));
  assert.equal(j.querySelector('[data-fin-lancar-centro]').textContent,'Celular');
  assert.match(j.textContent,/Ao lançar: uma conta na Financeiro › Contas › Pagar, e a coluna Financeiro das peças mostra a data\./);

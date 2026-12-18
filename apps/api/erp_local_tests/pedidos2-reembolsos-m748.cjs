@@ -65,7 +65,7 @@ async function setup(opts={}){
    const numero=u.searchParams.get('numero'),itens=r.itens.filter(i=>i.pedido===numero);
    if(r.doPedido[numero]===403)return resposta(403,{detail:{code:'pedido_de_outra_equipe',mensagem:'Este pedido é de uma loja de outra equipe.'}});
    if(r.doPedido[numero]===404)return resposta(404,{detail:{code:'pedido_nao_encontrado',mensagem:'Pedido não encontrado: confira o número.'}});
-   return resposta(200,{pedido:{numero:'310854',pedido:numero,conta:'marquezini',plataforma:'Mercado Livre',recebe_de:r.doPedido.recebe_de===undefined?'Mercado Livre':r.doPedido.recebe_de,documento_do_cliente:r.doPedido.documento_do_cliente??null,data:'2026-11-27'},centros:r.doPedido.centros||[{id:'c-mala',nome:'Mala'}],situacoes:SITUACOES,itens,soma:Math.round(itens.reduce((n,i)=>n+(i.valor||0),0)*100)/100,...(opts.pode||{})});
+   return resposta(200,{pedido:{numero:'310854',pedido:numero,conta:'marquezini',plataforma:r.doPedido.plataforma===undefined?'Mercado Livre':r.doPedido.plataforma,recebe_de:r.doPedido.recebe_de===undefined?'Mercado Livre':r.doPedido.recebe_de,documento_do_cliente:r.doPedido.documento_do_cliente??null,data:'2026-11-27'},centros:r.doPedido.centros||[{id:'c-mala',nome:'Mala'}],situacoes:SITUACOES,itens,soma:Math.round(itens.reduce((n,i)=>n+(i.valor||0),0)*100)/100,...(opts.pode||{})});
   }
   if(p===ROTA&&method==='POST'){
    if(r.incluir)return resposta(...r.incluir);
@@ -181,8 +181,10 @@ test('M-748 itens 2 e 3 (M-833): the columns Centro de custo | Pedido | Situaç�
  const p=e.cell('r1','Pedido');
  assert.equal(p.querySelector('.pv-num').textContent,'2000016301250687');assert.equal(p.querySelector('.pv-num').title,'marquezini · 11/12/2026 · clique para abrir os reembolsos do pedido');
  assert.equal(p.querySelector('[data-copy]').dataset.copy,'2000016301250687');
+ // M-1050 (Prévia 185): o símbolo da plataforma (a linha traz o nome, "Mercado Livre") antes do nº, filho da .pv-pedido.
+ assert.ok(p.querySelector('.pv-pedido>.store-mark+.pv-num'));assert.ok(p.querySelector('.store-mark svg image'),'o símbolo do ML (imagem)');
  // O interno: "—" com o motivo; o número antigo do sistema não aparece em lugar nenhum.
- const interno=e.cell('r5','Pedido');
+ const interno=e.cell('r5','Pedido');assert.equal(interno.querySelector('.store-mark'),null,'o interno sem símbolo');
  assert.equal(interno.textContent,'—');assert.equal(interno.title,'Pedido interno (conta Loja 205660518): o número antigo não tem pedido do marketplace · 02/11/2026');
  assert.doesNotMatch(d.querySelector('table[data-pr-grid]').outerHTML,/205660518-77/);
  assert.deepEqual([e.texto('r5','Centro de custo'),e.texto('r5','Situação'),e.texto('r4','Situação'),e.texto('r1','Situação')],['—','—','—','Manutenção']);
@@ -284,6 +286,8 @@ test('M-748 item 4 (15/12): + Incluir asks only the Pedido and opens the window 
  const p=e.janela('pr-pedido');
  assert.deepEqual(e.calls(`${ROTA}/pedido`,'GET').map(c=>c.params.numero),['NAOTEM','2000016301250687'],'lido uma vez só');
  assert.equal(p.querySelector('h2').textContent,'Reembolsos do pedido 2000016301250687');
+ // M-1050: o título com o símbolo da plataforma; o aria-label com o nome + o nº.
+ assert.ok(p.querySelector('h2 .store-mark'));assert.equal(p.getAttribute('aria-label'),'Reembolsos do pedido Mercado Livre 2000016301250687');
  assert.equal(d.activeElement,e.campo(p,'valor'),'pronto para digitar o Valor');
  assert.equal(e.calls(ROTA,'POST').length,0);
 });
@@ -681,7 +685,7 @@ test('M-750 itens 2 e 3, in the window of the order: "Gerar conta" on a negative
  assert.equal(e.janela('pr-gerar'),null,'sem janela à parte');
  const j=e.janela('pr-pedido');
  assert.deepEqual(e.calls(`${ROTA}/pedido`,'GET').at(-1).params,{numero:'2000016301250687'});
- assert.equal(j.querySelector('h2').textContent,'Reembolsos do pedido 2000016301250687');
+ assert.equal(j.querySelector('h2').textContent,'Reembolsos do pedido 2000016301250687');assert.ok(j.querySelector('h2 .store-mark'));assert.equal(j.getAttribute('aria-label'),'Reembolsos do pedido Mercado Livre 2000016301250687');
  assert.equal(j.querySelector('[data-pr-sub]').textContent,'Gerar conta a pagar');assert.equal(j.querySelector('.pr-tabela'),null,'a etapa no lugar da lista');
  assert.equal(e.calls(`${ROTA}/fornecedores`,'GET').length,1);
  const lista=e.campo(j,'agente');
@@ -846,6 +850,9 @@ test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "�
  assert.deepEqual([pos.textContent,pos.querySelector('.pr-valor').className],['15,00','pr-valor is-pos']);
  assert.equal(sem.textContent,'—');
  for(const c of [neg,pos,sem]){const b=c.querySelector('button.pv-link');assert.equal(b.title,'Soma dos reembolsos do pedido (subaba Reembolsos)');assert.equal(e.css(b).display,'block','a célula inteira');}
+ // M-1050: o aria-label do botão com o nome da plataforma (o que a venda traz: "ML" no dublê) + o nº; a chave da leitura
+ // (data-pv-reembolso-abrir) não muda.
+ assert.equal(neg.querySelector('button').getAttribute('aria-label'),'Reembolsos do pedido ML 2000016301250687');assert.equal(neg.querySelector('button').dataset.pvReembolsoAbrir,'2000016301250687');
  // O clique não abre a ficha do pedido: abre a janela, que lê os reembolsos do pedido no DaVinci.
  e.r.itens.push(item('p1',{centro:'Mala',pedido:'2000016301250687',valor:-20,observacoes:'Manutenção · antigo',antigo:true,estado:'antigo',contas:'—'}),
   item('p2',{centro:'Mala',pedido:'2000016301250687',valor:-45.9,antigo:true,estado:'finalizado',contas:'Finalizado'}));
@@ -854,7 +861,7 @@ test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "�
  const j=e.janela('pr-pedido');
  assert.ok(j);assert.ok(d.querySelector('table.pv-grid'),'a lista segue atrás');
  assert.deepEqual(e.calls(`${ROTA}/pedido`,'GET').at(-1).params,{numero:'2000016301250687'});
- assert.equal(j.querySelector('h2').textContent,'Reembolsos do pedido 2000016301250687');
+ assert.equal(j.querySelector('h2').textContent,'Reembolsos do pedido 2000016301250687');assert.ok(j.querySelector('h2 .store-mark'));assert.equal(j.getAttribute('aria-label'),'Reembolsos do pedido Mercado Livre 2000016301250687');
  assert.equal(j.querySelector('[data-pr-sub]').textContent,'4 reembolsos · o novo que não foi pago pode ser estornado');
  assert.deepEqual([...j.querySelectorAll('.pr-tabela thead th')].map(h=>h.textContent),['Situação','Valor','Contas','Observações','']);
  // A ação: "Estornar" só no novo sem conta; nada com a conta aberta; "Pago" no Finalizado; "Antigo" no antigo.
@@ -959,4 +966,12 @@ test('M-752 + M-792: the old address of DaVinci opens Pedidos already on Reembol
  const m=await setup({me:EQUIPE,pode:{pode_editar:true,pode_conta:false},davinci:true});
  await m.mensagem({tipo:'erp-abrir-subaba',subaba:'reembolsos'});
  assert.deepEqual(m.subabas(),['Manutenção','Pedidos*']);
+});
+
+test('M-1050: o reembolso interno (pedido sem plataforma) abre "Reembolsos do pedido <nº>" sem símbolo, com o aria-label só com o nº',async()=>{
+ const e=await setup();e.r.doPedido.plataforma=null;await e.entrar();
+ await e.click('[data-pr-pedido="2000016301250687"]');const j=e.janela('pr-pedido');
+ assert.equal(j.querySelector('h2').textContent,'Reembolsos do pedido 2000016301250687');assert.equal(j.querySelector('h2 .store-mark'),null);assert.equal(j.querySelector('h2 .pv-plataforma-inicial'),null);
+ assert.equal(j.getAttribute('aria-label'),'Reembolsos do pedido 2000016301250687');
+ assert.doesNotMatch(j.querySelector('h2').outerHTML,/Bling|310854/);
 });

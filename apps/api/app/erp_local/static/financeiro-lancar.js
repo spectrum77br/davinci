@@ -78,8 +78,10 @@ function finLancarCelula(col,linha){
  if(col.tipo==='valor'){const x=finLancarDinheiro(v);return `<td class="fin-lancar-valor${dir} ${x.classe}">${esc(x.texto)}</td>`;}
  const vazio=v===null||v===undefined||v==='';
  const texto=vazio?'—':col.tipo==='data'||col.tipo==='datahora'?finLancarData(v,col.tipo==='datahora'):String(v);
+ // M-1048: a coluna Pedido pode trazer o símbolo da plataforma (col.marca, da tela que abre a janela); sem ele, só o texto.
+ const marca=col.chave==='pedido'&&typeof col.marca==='function'?(col.marca(linha)||''):'';
  // A data e o número do pedido não quebram no meio.
- return `<td class="${`${dir}${['data','datahora'].includes(col.tipo)?' is-data':''}${col.chave==='pedido'?' is-pedido':''}`.trim()}">${esc(texto)}</td>`;
+ return `<td class="${`${dir}${['data','datahora'].includes(col.tipo)?' is-data':''}${col.chave==='pedido'?' is-pedido':''}`.trim()}">${marca}${esc(texto)}</td>`;
 }
 function finLancarTabela(c){
  const cols=c.o.colunas;

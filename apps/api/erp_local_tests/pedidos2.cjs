@@ -1191,6 +1191,17 @@ test('08/12: the sale window corrects the client and the delivery address by han
  assert.ok(d.getElementById('store-sale-edit'));
 });
 
+test('M-1054: a ficha "Pedido de venda - N" sem o selo "lote do Bling" na coluna Código (o servidor segue mandando lot_from_bling)',async()=>{
+ const e=await setup(),d=e.d;
+ e.f.comprador={items:[{name:'Uranyx F105 12.64 - Preto',seller_sku:'dg017.sp',sku:'dg017.sp',linked:true,quantity:'1',unit_price:'100',total:'100',lot_from_bling:true}],item_count:1,quantity_sum:1};
+ e.abrirFicha();await settle();
+ const ficha=d.querySelector('.sale-detail');assert.ok(ficha,'a ficha abriu');
+ const linha=[...ficha.querySelectorAll('tr')].find(tr=>/Uranyx F105/.test(tr.textContent));assert.ok(linha,'a linha do item');
+ assert.ok([...linha.cells].some(td=>td.textContent==='dg017.sp'),'o código sozinho');
+ assert.doesNotMatch(linha.textContent,/lote|Bling/i);assert.equal(ficha.querySelector('[title="Lote que está no Bling"]'),null);
+ assert.doesNotMatch(ficha.textContent,/lote do Bling/);
+});
+
 test('30/11: Situações do pedido joins the occurrences the reader brought with the changes DaVinci recorded, each change once',async()=>{
  const e=await setup(),d=e.d;
  const oc=(id,data,hora,sid,nome,usuario='HEISENBERG',texto='Situação alterada via API v3')=>({id:String(id),data,hora,situacao:{id:String(sid),nome},usuario,texto});
@@ -3305,6 +3316,8 @@ test('14/12 consulta: with the Reembolsos subtab (Pedidos + Reembolso of the gro
  assert.equal(soma.length,1);assert.equal(soma[0].method,'POST');assert.ok(soma[0].body.numeros.includes('310854'));
  const celula=e.row(KIT).querySelector('[data-pv-reembolso-abrir]');
  assert.equal(celula.tagName,'BUTTON');assert.equal(celula.dataset.pvReembolsoAbrir,KIT);assert.equal(celula.textContent,'-70,00');
+ // M-1050: o aria-label com o nome da plataforma que a venda traz ("ML" no dublê) + o nº; a chave acima não muda.
+ assert.equal(celula.getAttribute('aria-label'),'Reembolsos do pedido ML 2000016301250687');
  assert.deepEqual(e.n.barrados(),[]);
  // Sem o Reembolso dos grupos: nem a coluna (no Layout também não) nem a rota.
  const sem=await setupConsulta(EU_VENDAS);

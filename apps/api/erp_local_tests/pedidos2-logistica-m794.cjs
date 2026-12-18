@@ -53,7 +53,7 @@ async function setup(opts={}){
   if(p==='/api/auth/me')return resposta(200,me);
   if(p==='/api/pedidos-consulta/lista')return resposta(200,{items:[],total:0,offset:0,limit:50,situations:{},opcoes:{plataformas:[],contas:[],equipes:[]}});
   if(p==='/api/flex/acesso')return r.flex?resposta(200,{ok:true,cidade:'São Bernardo do Campo',lote:'sp',pode_agir:true}):resposta(403,{});
-  if(p===OPCOES)return resposta(200,{field_order:[],field_labels:{},field_options:{},status_bling_options:SITUACOES});
+  if(p===OPCOES)return resposta(200,{field_order:[],field_labels:{},field_options:{},status_bling_options:opts.situacoes||SITUACOES});
   if(p===ROTA&&method==='GET')return resposta(200,r.regras);
   if(p===ROTA&&method==='POST'){
    if(r.incluir)return resposta(...r.incluir);
@@ -392,4 +392,27 @@ test('M-794 (review 3): another cell of a rule that is still saving opens when t
  await espera();await settle(20);
  assert.equal(d.querySelector('[data-pl-editor]')?.dataset.plEditor,'localizacao');
  assert.equal(f.calls.filter(c=>c.method==='PATCH').length,antes);
+});
+
+test('M-1054: a subaba Logística não escreve "Bling" — o + Incluir mostra "Mensagem no pedido" (o campo grava mensagem_bling como hoje); sem as situações, as notas da janela e da célula Situação dizem "situações do pedido"',async()=>{
+ const e=await setup();await e.entrar();const d=e.d;
+ d.querySelector('[data-pl-incluir]').click();await settle();
+ let j=d.querySelector('dialog.pl-dialog');
+ const rotulos=[...j.querySelectorAll('.pr-campo>span')].map(x=>x.textContent);
+ assert.ok(rotulos.includes('Mensagem no pedido'));assert.ok(!rotulos.includes('Mensagem Bling'));
+ assert.ok(j.querySelector('.pr-campo:has(>[data-pl-novo="mensagem_bling"])>span')?.textContent==='Mensagem no pedido','o rótulo é o do campo mensagem_bling');
+ assert.doesNotMatch(j.textContent,/Bling/);
+ j.querySelector('[data-pl-novo="status_plataforma"]').value='Enviado';j.querySelector('[data-pl-novo="mensagem_bling"]').value='oi';
+ j.querySelector('[data-pl-ir]').click();await settle(20);
+ assert.equal(e.calls(ROTA,'POST').at(-1).body.mensagem_bling,'oi','grava igual');
+ assert.doesNotMatch(d.getElementById('content').textContent,/Bling/);
+ // Sem as situações (a lista ainda não chegou): as duas notas.
+ const v=await setup({situacoes:[]});await v.entrar();
+ v.d.querySelector('[data-pl-incluir]').click();await settle();
+ j=v.d.querySelector('dialog.pl-dialog');
+ assert.equal(j.querySelector('.pl-novo-situacoes .pr-nota').textContent,'As situações do pedido ainda não chegaram.');assert.doesNotMatch(j.textContent,/Bling/);
+ j.querySelector('[data-pl-cancelar],[data-pl-fechar]')?.click();j.close?.();j.remove();await settle();
+ v.cell(4,'Situação').click();await settle();
+ assert.equal(v.cell(4,'Situação').querySelector('.catalog-bar-note').textContent,'Carregando as situações do pedido…');
+ assert.doesNotMatch(v.d.getElementById('content').textContent,/Bling/);
 });

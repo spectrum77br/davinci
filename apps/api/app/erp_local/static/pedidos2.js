@@ -1522,7 +1522,7 @@ function pvCell(c,s,key){
    const dentro=v===null?pvDash:`<span class="pr-valor ${v<0?'is-neg':'is-pos'}">${esc(pvComSinal(v))}</span>`;
    const dica=v===null&&pvReemb.state==='erro'?PV_REEMBOLSO_ERRO:PV_REEMBOLSO_DICA;
    if(!abre)return `<td class="pv-right"${v===null?'':' data-pv-reembolso'}${pvTip(dica)}>${dentro}</td>`;
-   return `<td class="pv-right pv-reembolso-celula"${v===null?'':' data-pv-reembolso'}><button type="button" class="pv-link" data-pv-reembolso-abrir="${esc(numero)}" title="${esc(dica)}" aria-label="Reembolsos do pedido ${esc(numero)}">${dentro}</button></td>`;
+   return `<td class="pv-right pv-reembolso-celula"${v===null?'':' data-pv-reembolso'}><button type="button" class="pv-link" data-pv-reembolso-abrir="${esc(numero)}" title="${esc(dica)}" aria-label="Reembolsos do pedido ${esc(pvPedidoTexto(s))}">${dentro}</button></td>`;
   }
   case 'previsao_entrega':return `<td>${s.previsao_entrega?esc(s.previsao_entrega):pvDash}</td>`;
   case 'status':{

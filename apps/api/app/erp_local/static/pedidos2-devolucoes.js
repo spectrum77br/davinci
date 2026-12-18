@@ -305,13 +305,15 @@ function pdoCelula(k,i){
  if(k==='data')return `<td class="pdo-data">${esc(i._data||pvDash)}</td>`;
  return pdoFinanceiroCelula(i);
 }
+// M-1048 (Prévia 185): o nº do pedido na plataforma; sem ele, o nº que o pedido já tem (sem "No sistema"). Sem símbolo:
+// a subaba tem a coluna Plataforma.
 function pdoLinha(i,cols){
- const numero=i.pedido_marketplace||'';
+ const numero=i.pedido_marketplace||i.pedido_bling||'';
  // No pedido principal a caixinha é do pedido: marcada com todas as peças dele marcadas; clicar marca ou desmarca todas.
  const pick=i._pecas?`<td class="pv-pick"><input type="checkbox" data-pdo-pick-pedido="${esc(i._chave)}" ${pdoIdsDe(i).every(id=>pdoPicks.has(id))?'checked':''} aria-label="Marcar para o Excel as peças do pedido ${esc(pdoNumero(i))}"></td>`
   :`<td class="pv-pick"><input type="checkbox" data-pdo-pick="${esc(i.id)}" ${pdoPicks.has(i.id)?'checked':''} aria-label="Marcar para o Excel a peça do pedido ${esc(pdoNumero(i))}"></td>`;
  const copia=numero?`<button type="button" class="pv-copiar" data-copy="${esc(numero)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(numero)}">${icon('copy')}</button>`:'';
- const pedido=`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(i.pedido_bling?`No sistema: ${i.pedido_bling}`:'')}>${esc(numero||pvDash)}</span>${copia}</span></td>`;
+ const pedido=`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono">${esc(numero||pvDash)}</span>${copia}</span></td>`;
  return `<tr data-pdo-linha="${esc(i.id)}">${pick}${pedido}${cols.map(c=>pdoCelula(c.key,i)).join('')}<td class="pv-resto" aria-hidden="true"></td></tr>`;
 }
 // A página à vista (acertada quando o filtro ou a leitura encurta a lista). No pedido principal, 50 pedidos.
@@ -413,7 +415,7 @@ function pdoExcel(){
  const comMais=(texto,mais)=>[texto,mais].filter(Boolean).join(' ')||null;
  const valor={plataforma:i=>i.plataforma||null,descricao:i=>comMais(i.descricao,pdoMaisTexto(i)),codigo:i=>comMais(i.codigo,pdoMaisTexto(i,true)),equipe:i=>i.equipe||null,centro_custo:i=>i.centro_custo||null,custo:i=>num(i.custo),data:i=>i._data||null,financeiro:fin};
  const larguras={plataforma:14,descricao:60,codigo:14,equipe:18,centro_custo:18,custo:12,data:18,financeiro:14};
- const cabeca=['Pedido marketplace',...cols.map(c=>c.label)],corpo=linhas.map(i=>[i.pedido_marketplace||null,...cols.map(c=>valor[c.key](i))]);
+ const cabeca=['Pedido marketplace',...cols.map(c=>c.label)],corpo=linhas.map(i=>[i.pedido_marketplace||i.pedido_bling||null,...cols.map(c=>valor[c.key](i))]);
  pdoExcelOcupado=true;
  try{
   xlsxDownload(`devolucoes-${localDay()}.xlsx`,xlsxWorkbook('Devolução',cabeca,corpo,{widths:[22,...cols.map(c=>larguras[c.key])],money:cols.flatMap((c,n)=>c.key==='custo'?[n+1]:[]),left:[0,...cols.flatMap((c,n)=>c.key==='descricao'?[n+1]:[])]}));
@@ -438,7 +440,8 @@ function pdoFinanceiro(){
   corpo:{pedidos},
   rotas:{previa:`${PDO_ROTA}/financeiro/previa`,lancar:`${PDO_ROTA}/financeiro`},
   regra:{titulo:'Regra da Devolução',campos:[{chave:'valor_pedido',rotulo:'Valor por pedido (R$)',tipo:'dinheiro'}]},
-  colunas:[{chave:'pedido',rotulo:'Pedido'},{chave:'pecas',rotulo:'Peças',tipo:'inteiro',direita:true},{chave:'descricao',rotulo:'Descrição'},{chave:'data',rotulo:'Data',tipo:'datahora'},{chave:'valor',rotulo:'Valor',tipo:'valor',direita:true}],
+  // M-1048: a coluna Pedido com o símbolo da plataforma (a linha da prévia traz numero e bling_id, a chave da lista).
+  colunas:[{chave:'pedido',rotulo:'Pedido',marca:l=>{const i=pdo.itens.find(x=>x._chave===`${l.numero??''}|${l.bling_id??''}`);return i&&i.plataforma_codigo?pvPlataformaMarca({channel:i.plataforma_codigo,plataforma:i.plataforma||''}):'';}},{chave:'pecas',rotulo:'Peças',tipo:'inteiro',direita:true},{chave:'descricao',rotulo:'Descrição'},{chave:'data',rotulo:'Data',tipo:'datahora'},{chave:'valor',rotulo:'Valor',tipo:'valor',direita:true}],
   mostrarCentro:false,
   nota:'Ao lançar: uma conta na Financeiro › Contas › Pagar, e a coluna Financeiro dos pedidos mostra a data.',
   aoLancar(r){

@@ -97,8 +97,11 @@ let pdv=null;
 function pdvAbrir(venda,opts={}){
  if(pdv?.busy)return null;
  const numero=pvNumeroDe(venda);if(!numero)return null;
- const titulo=`Devolução do pedido ${pvNumeroDaVenda(venda)||numero}`;
+ // M-1049 (Prévia 185): o aria-label com o nome da plataforma + o nº dela ("Devolução do pedido Mercado Livre 2000…");
+ // o título à vista com o símbolo + o nº. Sem nº da plataforma, o nº que o pedido já tem. A chave (numero) não muda.
+ const titulo=`Devolução do pedido ${pvPedidoTexto(venda)||numero}`;
  const d=openProductDialog('pdv-janela',esc(titulo),`<button type="button" class="pm-fin-x" data-pdv-fechar aria-label="Fechar" title="Fechar">×</button><p class="pm-fin-pedido pdv-sub" data-pdv-sub></p><div class="pdv-corpo" data-pdv-corpo></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><span class="pdv-falta" data-pdv-falta></span><button type="button" class="secondary" data-pdv-cancelar>Cancelar</button><button type="button" data-pdv-salvar disabled>Salvar</button></div>`);
+ d.querySelector('h2').innerHTML=`Devolução do pedido ${pvNumeroVisivel(venda)?pvPedidoHtml(venda):esc(numero)}`;
  d.classList.add('pm-fin-dialog','pdv-dialog');d.tabIndex=-1;
  const c=pdv={numero,venda,dialog:d,modo:opts.modo==='peca'?'peca':'devolucao',so:Array.isArray(opts.pecas)?opts.pecas.map(String):null,
   para:opts.para??null,de:opts.de??null,observacao:opts.observacao||'',preset:opts.preset??null,outras:Array.isArray(opts.outras)?opts.outras:[],
@@ -449,7 +452,8 @@ async function pdvSalvar(c){
   document.getElementById('pdv-produto')?.remove();
   if(pdv===c)pdv=null;
   pdvNaLinha(c,r);
-  const nome=r?.situacao?.nome||pdvNome(r?.situacao?.id),n=pvNumeroDaVenda(c.venda)||c.numero;
+  // M-1049: nos avisos (texto puro), o nome da plataforma + o nº dela; a rota e a chave seguem com o c.numero.
+  const nome=r?.situacao?.nome||pdvNome(r?.situacao?.id),n=pvPedidoTexto(c.venda)||c.numero;
   if(c.modo==='peca'){const cods=c.pecas.map(x=>x.info.codigo).join(', ');message(`Pedido ${n}: ${cods} em ${pdvNome(c.para)}.${nome?` Situação do pedido: ${nome}.`:''}`);}
   else message(r?.mensagem||(nome?PDV_MSG(n,nome):`Devolução do pedido ${n} salva.`));
   // O chamado da parte C: deu erro no sistema → a frase dela (as peças ficaram gravadas).
