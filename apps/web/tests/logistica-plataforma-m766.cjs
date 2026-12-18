@@ -381,7 +381,7 @@ const EDITA = { id: 'u2', role: 'user', email: 'equipe@x', permissions: { logist
     assert.equal(sel.value, '', 'nasce em branco, como hoje')
     const campos = m.querySelectorAll('input')
     await t.digitar(campos[0], '2026-12-05')
-    await t.digitar(campos[2], 'NOVO-1')
+    await t.digitar(campos[1], 'NOVO-1') // M-1086: o campo "Pedido Bling" saiu da janela
     await t.escolher(sel, 'Mercado Livre')
     await t.clicar([...m.querySelectorAll('button')].find((b) => texto(b) === 'Salvar'))
     const post = w.chamadas.find(([mt, u]) => mt === 'POST' && u === '/api/logistica')[2]

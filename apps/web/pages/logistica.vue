@@ -297,8 +297,6 @@ type Opcoes = {
   status_bling_options: string[]
 }
 
-type Candidato = { status_bling: string; matches: number }
-
 const rows = ref<Logistica[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -494,7 +492,6 @@ async function recarregar() {
 // ---- Busca + filtros (client-side sobre as linhas já carregadas) ----
 const search = ref('')
 const contaFilter = ref('all')
-const statusBlingFilter = ref('all')
 const dataInicioFilter = ref('')
 const dataFimFilter = ref('')
 // Só na aba Flex (ela junta ML e Shopee): '' = as duas.
@@ -505,17 +502,11 @@ const contas = computed(() =>
     a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }),
   ),
 )
-const statusBlings = computed(() =>
-  [...new Set(rows.value.map((c) => c.status_bling).filter((v): v is string => !!v))].sort((a, b) =>
-    a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }),
-  ),
-)
 
 // ---- Padrão de Chamados/Conciliação (11/11/2026) ----
-// A lista passa por camadas: `baseRows` (tudo menos Status Bling e cartão),
-// depois o Status Bling (etiquetas) e o cartão clicado. Os cartões contam sem o
-// filtro de cartão e as etiquetas sem o de Status Bling — clicar num não zera
-// o outro (mesma régua do resumo do Chamados).
+// A lista passa por camadas: `baseRows` (tudo menos o cartão) e o cartão clicado.
+// Os cartões contam sem o filtro de cartão (mesma régua do resumo do Chamados).
+// M-1086 (Prévia 185): o filtro e as etiquetas do Status Bling saíram.
 type CartaoFiltro =
   | 'all' | 'sem_regra' | 'monitorar' | 'problemas' | 'chamado'
   | 'prazo' | 'previsao' | 'divergencia' | 'correios_parado' | 'problemas_sem_chamado'
@@ -812,7 +803,6 @@ const baseRows = computed(() => {
         c.volta_rastreio,
         c.volta_localizacao,
         c.divergencia,
-        c.status_bling,
         c.status_plataforma,
         c.cliente_nome,
         c.servico_envio,
@@ -827,12 +817,8 @@ const baseRows = computed(() => {
     return true
   })
 })
-function noStatusBling(c: Logistica): boolean {
-  return statusBlingFilter.value === 'all' || (c.status_bling || '') === statusBlingFilter.value
-}
-// Base dos cartões (sem o filtro de cartão) e das etiquetas (sem o de Status Bling).
-const semCartaoRows = computed(() => baseRows.value.filter(noStatusBling))
-const semStatusRows = computed(() => baseRows.value.filter((c) => noCartao(c, cartaoFiltro.value)))
+// Base dos cartões (sem o filtro de cartão).
+const semCartaoRows = baseRows
 const filteredRows = computed(() => semCartaoRows.value.filter((c) => noCartao(c, cartaoFiltro.value)))
 
 const cartoes = computed(() => {
@@ -852,35 +838,6 @@ const cartoes = computed(() => {
 })
 function filtrarCartao(k: CartaoFiltro) {
   cartaoFiltro.value = cartaoFiltro.value === k ? 'all' : k
-}
-
-// Cor do Status Bling (chip da tabela e bolinha das etiquetas).
-const SB_COR: Record<string, string> = {
-  problemas: 'bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-300',
-  entregue: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300',
-  atendido: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
-  'em andamento': 'bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300',
-  'aguardando devolução': 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
-  'aguardando cancelamento': 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
-  manutenção: 'bg-violet-100 text-violet-800 dark:bg-violet-950/50 dark:text-violet-300',
-  'em aberto': 'bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300',
-}
-const SB_DOT: Record<string, string> = {
-  problemas: 'bg-red-600', entregue: 'bg-emerald-600', atendido: 'bg-slate-400', 'em andamento': 'bg-blue-600',
-  'aguardando devolução': 'bg-amber-500', 'aguardando cancelamento': 'bg-amber-500', manutenção: 'bg-violet-500', 'em aberto': 'bg-sky-500',
-}
-function corStatusBling(s: string | null | undefined): string {
-  return SB_COR[normKey(s)] || 'bg-muted text-foreground'
-}
-const statusPills = computed(() => {
-  const cont = new Map<string, number>()
-  for (const r of semStatusRows.value) cont.set(r.status_bling || '', (cont.get(r.status_bling || '') || 0) + 1)
-  return [...cont.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([s, n]) => ({ s, n, rotulo: s || 'sem status', dot: SB_DOT[normKey(s)] || 'bg-slate-300' }))
-})
-function filtrarStatusBling(s: string) {
-  statusBlingFilter.value = statusBlingFilter.value === s ? 'all' : s
 }
 
 // Raio-X: a linha clicada abre à direita (antes abria direto o "Editar caso").
@@ -990,7 +947,6 @@ function produtoTitulo(c: Logistica): string {
 function limparFiltros() {
   search.value = ''
   contaFilter.value = 'all'
-  statusBlingFilter.value = 'all'
   dataInicioFilter.value = ''
   dataFimFilter.value = ''
   flexPlataformaFilter.value = ''
@@ -1156,8 +1112,8 @@ function excelColunas(): ExcelColuna[] {
   const cols: ExcelColuna[] = [
     { titulo: 'Data', tipo: 'data', valor: (c) => c.data },
     ...(amazon ? [{ titulo: 'Envio', valor: (c: Logistica) => AMAZON_ENVIO_LABEL[amazonSubDe(c)] }] : []),
-    { titulo: 'Pedido Bling', valor: (c) => c.pedido_bling },
-    { titulo: 'Pedido Marketplace', valor: (c) => c.pedido_marketplace },
+    // M-1086 (Prévia 185): sai o "Pedido Bling"; sem o nº da plataforma, o nº que o caso tem
+    { titulo: 'Pedido Marketplace', valor: (c) => c.pedido_marketplace || c.pedido_bling },
     { titulo: 'Plataforma', valor: (c) => `${plataformaExibida(c.plataforma)}${c.envio_flex && podeVerFlex.value ? ' · Flex' : ''}` },
     {
       titulo: 'Produto',
@@ -1210,7 +1166,6 @@ function excelColunas(): ExcelColuna[] {
   }
   cols.push(
     { titulo: 'Divergência', valor: (c) => c.divergencia },
-    { titulo: 'Status Bling', valor: (c) => c.status_bling },
   )
   if (amazon) cols.push({ titulo: 'Suspensão', valor: (c) => suspensaoResumo(c) })
   cols.push({
@@ -1278,7 +1233,7 @@ function goToPage(p: number) {
   page.value = Math.min(Math.max(1, p), totalPages.value)
 }
 // Filtros mudaram → volta pra 1ª página.
-watch([search, contaFilter, statusBlingFilter, dataInicioFilter, dataFimFilter, amazonEnvioFilter, flexPlataformaFilter, cartaoFiltro, mostrarTudo], () => {
+watch([search, contaFilter, dataInicioFilter, dataFimFilter, amazonEnvioFilter, flexPlataformaFilter, cartaoFiltro, mostrarTudo], () => {
   page.value = 1
 })
 // Recarregou dados / página ficou fora do intervalo → corrige.
@@ -1290,7 +1245,6 @@ const filtrosAtivos = computed(
   () =>
     !!search.value.trim() ||
     contaFilter.value !== 'all' ||
-    statusBlingFilter.value !== 'all' ||
     !!dataInicioFilter.value ||
     !!dataFimFilter.value ||
     cartaoFiltro.value !== 'all' ||
@@ -1335,14 +1289,12 @@ function emptyForm() {
   for (const f of opcoes.value.field_order) meli[f] = ''
   return {
     data: '',
-    pedido_bling: '',
     pedido_marketplace: '',
     plataforma: '',
     conta: '',
     meli_status: meli,
     rastreio: '',
     localizacao: '',
-    status_bling: '',
     chamado: '',
     observacao: '',
   }
@@ -1353,13 +1305,11 @@ const form = reactive(emptyForm())
 function resetForm(src?: Logistica) {
   const base = emptyForm()
   form.data = src?.data || ''
-  form.pedido_bling = src?.pedido_bling || ''
   form.pedido_marketplace = src?.pedido_marketplace || ''
   form.plataforma = src?.plataforma || ''
   form.conta = src?.conta || ''
   form.rastreio = src?.rastreio || ''
   form.localizacao = src?.localizacao || ''
-  form.status_bling = src?.status_bling || ''
   form.chamado = src?.chamado || ''
   form.observacao = src?.observacao || ''
   const meli = { ...base.meli_status }
@@ -1371,7 +1321,6 @@ function openNew() {
   editingId.value = null
   resetForm()
   formErr.value = null
-  candidatos.value = []
   modalOpen.value = true
 }
 
@@ -1380,7 +1329,6 @@ function openEdit(c: Logistica) {
   resetForm(c)
   formErr.value = null
   modalOpen.value = true
-  suggest()
 }
 
 function closeModal() {
@@ -1409,16 +1357,17 @@ function payload() {
     const v = (form.meli_status[f] || '').trim()
     if (v) meli[f] = v
   }
+  // M-1086 (Prévia 185): pedido_bling e status_bling NÃO vão no corpo (nem null): no Novo caso
+  // o servidor acha o nº antigo pelo nº da plataforma (M-1074); no Editar o PATCH só muda o que
+  // veio, e o nº e a situação gravados ficam.
   return {
     data: form.data || null,
-    pedido_bling: form.pedido_bling.trim() || null,
     pedido_marketplace: form.pedido_marketplace.trim() || null,
     plataforma: form.plataforma.trim() || null,
     conta: form.conta.trim() || null,
     meli_status: meli,
     rastreio: form.rastreio.trim() || null,
     localizacao: form.localizacao.trim() || null,
-    status_bling: form.status_bling.trim() || null,
     chamado: form.chamado.trim() || null,
     observacao: form.observacao.trim() || null,
   }
@@ -1441,41 +1390,6 @@ async function save() {
     saving.value = false
   }
 }
-
-// ---- Sugestão de Status Bling (ao vivo, conforme os status do Meli) ----
-const candidatos = ref<Candidato[]>([])
-let suggestTimer: any = null
-
-async function suggest() {
-  const meli: MeliStatus = {}
-  for (const f of opcoes.value.field_order) {
-    const v = (form.meli_status[f] || '').trim()
-    if (v) meli[f] = v
-  }
-  if (Object.keys(meli).length === 0) {
-    candidatos.value = []
-    return
-  }
-  try {
-    const r = await api<{ candidatos: Candidato[] }>('/api/logistica/sugestao', {
-      method: 'POST',
-      body: { meli_status: meli },
-    })
-    candidatos.value = r.candidatos
-  } catch {
-    candidatos.value = []
-  }
-}
-
-watch(
-  () => ({ ...form.meli_status }),
-  () => {
-    if (!modalOpen.value) return
-    clearTimeout(suggestTimer)
-    suggestTimer = setTimeout(suggest, 250)
-  },
-  { deep: true },
-)
 
 // ---- Helpers de exibição ----
 function fmtDate(s: string | null) {
@@ -2692,7 +2606,7 @@ const selecaoCasos = useSelecaoLote<Logistica>({
   genero: 'o', // "6 casos · 0 selecionados"
   total: () => filteredRows.value.length,
   limparAo: [
-    tab, flexSub, cartaoFiltro, statusBlingFilter, contaFilter, search, dataInicioFilter, dataFimFilter,
+    tab, flexSub, cartaoFiltro, contaFilter, search, dataInicioFilter, dataFimFilter,
     amazonEnvioFilter, flexPlataformaFilter, mostrarTudo, page,
   ],
   excluir: {
@@ -3538,13 +3452,6 @@ async function aplicarStatusBling(c: Logistica) {
             <option value="tudo">Tudo</option>
           </select>
         </label>
-        <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2">
-          <span class="font-semibold text-muted-foreground">Status Bling</span>
-          <select v-model="statusBlingFilter" class="bg-transparent outline-none">
-            <option value="all">Todos</option>
-            <option v-for="s in statusBlings" :key="s" :value="s">{{ s }}</option>
-          </select>
-        </label>
         <label class="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2" title="Período da data do pedido">
           <span class="font-semibold text-muted-foreground">Período</span>
           <input
@@ -3599,24 +3506,6 @@ async function aplicarStatusBling(c: Logistica) {
         </button>
       </div>
 
-      <!-- Status Bling dos casos: clicar numa etiqueta filtra -->
-      <div v-if="statusPills.length" class="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5 text-xs">
-        <span class="text-[13px] font-bold">Status Bling dos casos</span>
-        <button
-          v-for="sp in statusPills"
-          :key="sp.s"
-          type="button"
-          class="inline-flex items-center gap-1.5 rounded bg-muted px-2 py-0.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          :class="statusBlingFilter === sp.s ? 'ring-2 ring-primary' : ''"
-          :title="statusBlingFilter === sp.s ? 'tirar o filtro' : `filtrar: ${sp.rotulo}`"
-          @click="filtrarStatusBling(sp.s)"
-        >
-          <span class="size-[7px] rounded-full" :class="sp.dot" />
-          {{ sp.n }} {{ sp.rotulo }}
-        </button>
-        <span class="ml-auto hidden text-[11px] text-muted-foreground lg:inline">clique numa etiqueta ou num cartão para filtrar</span>
-      </div>
-
       <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
 
       <!-- Desktop: tabela + Onde agir hoje / Raio-X -->
@@ -3624,7 +3513,7 @@ async function aplicarStatusBling(c: Logistica) {
         <div class="flex min-w-0 flex-col rounded-md border bg-card">
           <div class="relative flex items-center justify-center rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
             <span>{{ tituloTabela }}</span>
-            <span class="absolute right-3 hidden text-[11px] font-normal text-slate-300 2xl:block">o que a plataforma diz × o que está no Bling<template v-if="ehFlexTab"> × o que a transportadora diz</template></span>
+            <span class="absolute right-3 hidden text-[11px] font-normal text-slate-300 2xl:block">o que a plataforma diz<template v-if="ehFlexTab"> × o que a transportadora diz</template></span>
           </div>
           <div class="overflow-x-auto">
             <!-- 12/11/2026 (Vinicius: "a localização está muito pequena"): o Produto ficou com
@@ -3646,15 +3535,14 @@ async function aplicarStatusBling(c: Logistica) {
                  Entregar até e Suspensão ficam pra todos e saem "—" no DBA. -->
             <!-- M-580: a coluna da caixinha (32px) entra na frente; a largura mínima cresce o mesmo,
                  para as outras colunas não mudarem. -->
-            <table class="w-full table-fixed border-collapse text-[11.5px]" :class="ehAmazonTab ? 'min-w-[1712px]' : ehFlexTab ? 'min-w-[1712px] [&_td]:text-center [&_th]:text-center' : 'min-w-[1492px]'">
+            <table class="w-full table-fixed border-collapse text-[11.5px]" :class="ehAmazonTab ? 'min-w-[1536px]' : ehFlexTab ? 'min-w-[1532px] [&_td]:text-center [&_th]:text-center' : 'min-w-[1312px]'">
               <colgroup>
-                <col class="w-8" data-coluna="selecao"><col class="w-[46px]"><col v-if="ehAmazonTab" class="w-[96px]"><col class="w-[76px]"><col :class="ehAmazonTab ? 'w-[160px]' : 'w-[150px]'"><col :class="ehAmazonTab ? 'w-[70px]' : 'w-[84px]'">
+                <col class="w-8" data-coluna="selecao"><col class="w-[46px]"><col v-if="ehAmazonTab" class="w-[96px]"><col :class="ehAmazonTab ? 'w-[160px]' : 'w-[150px]'"><col :class="ehAmazonTab ? 'w-[70px]' : 'w-[84px]'">
                 <!-- Aba Flex (16/11/2026): Cliente depois da Conta; sem Localização (quem diz onde está o pacote é o Tracken, que fica com a sobra). -->
                 <col v-if="ehFlexTab" class="w-[150px]">
                 <col class="w-[130px]"><col :class="ehAmazonTab ? 'w-[200px]' : 'w-[250px]'"><col :class="ehAmazonTab ? 'w-[140px]' : 'w-[190px]'"><col v-if="!ehFlexTab">
                 <template v-if="ehAmazonTab"><col class="w-[80px]"><col class="w-[92px]"></template>
                 <col v-if="ehTemuTab" class="w-[92px]">
-                <col :class="ehAmazonTab ? 'w-[100px]' : 'w-[104px]'">
                 <col v-if="ehFlexTab">
                 <col :class="ehAmazonTab ? 'w-[110px]' : 'w-[120px]'"><col :class="ehAmazonTab ? 'w-[80px]' : 'w-[84px]'">
                 <col v-if="ehAmazonTab" class="w-[100px]">
@@ -3663,16 +3551,14 @@ async function aplicarStatusBling(c: Logistica) {
                 <tr>
                   <!-- M-580: a caixinha de seleção na 1ª coluna, com o cabeçalho vazio. -->
                   <th class="w-8 border-b px-2 py-1" rowspan="2" aria-label="Seleção" data-coluna="selecao"></th>
-                  <th class="border-b px-1.5 py-1 text-center font-semibold" :colspan="ehAmazonTab ? 7 : ehFlexTab ? 7 : 6">Pedido</th>
+                  <th class="border-b px-1.5 py-1 text-center font-semibold" :colspan="ehAmazonTab ? 6 : ehFlexTab ? 6 : 5">Pedido</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" :colspan="ehAmazonTab ? 4 : ehFlexTab ? 1 : ehTemuTab ? 3 : 2">Plataforma</th>
-                  <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Bling</th>
                   <th v-if="ehFlexTab" class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Transportadora</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" :colspan="ehAmazonTab ? 3 : 2">Caso</th>
                 </tr>
                 <tr>
                   <th class="border-b px-1.5 py-1 text-center font-semibold">Data</th>
                   <th v-if="ehAmazonTab" class="border-b px-1.5 py-1 text-center font-semibold" title="DBA: a Amazon coleta e entrega · Envio próprio: postamos nos Correios e respondemos pela entrega">Envio</th>
-                  <th class="border-b px-1.5 py-1 text-center font-semibold" title="Número do pedido no Bling">Bling</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold" title="Número do pedido na plataforma (um clique seleciona para copiar)">Nº na plataforma</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold">Conta</th>
                   <th v-if="ehFlexTab" class="border-b px-1.5 py-1 text-left font-semibold" title="Nome do cliente (destinatário do pedido no Bling)">Cliente</th>
@@ -3685,7 +3571,6 @@ async function aplicarStatusBling(c: Logistica) {
                     <th class="border-b px-1.5 py-1 text-center font-semibold" title="Data máxima de entrega da Amazon — depois dela a Amazon reembolsa o cliente">Entregar até</th>
                   </template>
                   <th v-if="ehTemuTab" class="border-b px-1.5 py-1 text-center font-semibold" title="Data máxima de entrega da Temu — depois dela a Temu reembolsa o cliente">Entregar até</th>
-                  <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Status Bling</th>
                   <th v-if="ehFlexTab" class="border-b border-l border-l-slate-300 px-1.5 py-1 text-left font-semibold dark:border-l-slate-600" title="O que a transportadora do Flex (TRACKen) diz do pacote — lido de 30 em 30 min no rastreio dela">Tracken</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600">Chamado</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold" title="Regra da aba Status para a combinação deste pedido">Regra</th>
@@ -3694,7 +3579,7 @@ async function aplicarStatusBling(c: Logistica) {
               </thead>
               <tbody>
                 <tr v-if="loading && !rows.length">
-                  <td :colspan="(ehAmazonTab ? 16 : 12) + (ehFlexTab ? 1 : 0) + (ehTemuTab ? 1 : 0)" class="py-8 text-center text-muted-foreground">
+                  <td :colspan="(ehAmazonTab ? 14 : 10) + (ehFlexTab ? 1 : 0) + (ehTemuTab ? 1 : 0)" class="py-8 text-center text-muted-foreground">
                     <RefreshCw class="mr-1.5 inline size-4 animate-spin" /> carregando…
                   </td>
                 </tr>
@@ -3723,9 +3608,10 @@ async function aplicarStatusBling(c: Logistica) {
                       :title="AMAZON_ENVIO_TITLE[amazonSubDe(c)]"
                     >{{ AMAZON_ENVIO_LABEL[amazonSubDe(c)] }}</span>
                   </td>
-                  <td class="px-1.5 py-1.5 text-center font-mono font-bold">{{ c.pedido_bling || '—' }}</td>
-                  <!-- Um clique seleciona o nº da plataforma pra copiar, sem abrir o Raio-X. -->
-                  <td class="truncate px-1.5 py-1.5 text-center font-mono text-[10.5px]" :title="c.pedido_marketplace || undefined"><span v-if="c.pedido_marketplace" class="cursor-text select-all" @click.stop>{{ c.pedido_marketplace }}</span><span v-else class="text-muted-foreground">—</span></td>
+                  <!-- Um clique seleciona o nº da plataforma pra copiar, sem abrir o Raio-X. M-1086 (Prévia
+                       185): a coluna do nº antigo saiu; o caso feito à mão sem o nº da plataforma mostra
+                       o nº que tem. -->
+                  <td class="truncate px-1.5 py-1.5 text-center font-mono text-[10.5px]" :title="c.pedido_marketplace || c.pedido_bling || undefined"><span v-if="c.pedido_marketplace || c.pedido_bling" class="cursor-text select-all" @click.stop>{{ c.pedido_marketplace || c.pedido_bling }}</span><span v-else class="text-muted-foreground">—</span></td>
                   <td class="px-1.5 py-1.5 text-center">
                     <div class="truncate" :title="c.conta || ''">{{ c.conta || '—' }}</div>
                     <span
@@ -3830,10 +3716,6 @@ async function aplicarStatusBling(c: Logistica) {
                     </template>
                     <span v-else class="text-muted-foreground">—</span>
                   </td>
-                  <td class="border-l border-l-slate-300 px-1.5 py-1.5 text-center dark:border-l-slate-600">
-                    <span v-if="c.status_bling" class="inline-block w-[92px] truncate rounded py-0.5 text-[11px] font-semibold" :class="corStatusBling(c.status_bling)" :title="c.status_bling">{{ c.status_bling }}</span>
-                    <span v-else class="text-muted-foreground">—</span>
-                  </td>
                   <td v-if="ehFlexTab" class="border-l border-l-slate-300 px-1.5 py-1.5 text-[11px] leading-tight dark:border-l-slate-600" data-tracken-celula :title="trackenTitulo(c)">
                     <template v-if="c.tracken?.achado">
                       <div class="truncate font-semibold" :class="trackenCor(c)">{{ c.tracken.status || '—' }}</div>
@@ -3921,7 +3803,7 @@ async function aplicarStatusBling(c: Logistica) {
                   </td>
                 </tr>
                 <tr v-if="!loading && filteredRows.length === 0">
-                  <td :colspan="(ehAmazonTab ? 16 : 12) + (ehFlexTab ? 1 : 0) + (ehTemuTab ? 1 : 0)" class="px-3 py-6 text-center text-muted-foreground">
+                  <td :colspan="(ehAmazonTab ? 14 : 10) + (ehFlexTab ? 1 : 0) + (ehTemuTab ? 1 : 0)" class="px-3 py-6 text-center text-muted-foreground">
                     {{ rows.length === 0 ? 'nenhum caso' : 'nenhum caso com esses filtros' }}
                   </td>
                 </tr>
@@ -4081,8 +3963,7 @@ async function aplicarStatusBling(c: Logistica) {
               </section>
 
               <section>
-                <h3 class="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Bling</h3>
-                <span class="inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold" :class="corStatusBling(raioRow.status_bling)">{{ raioRow.status_bling || 'sem status' }}</span>
+                <h3 class="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Regra</h3>
                 <div v-if="raioRow.divergencia" class="mt-1 text-amber-700 dark:text-amber-400">Divergência: {{ raioRow.divergencia }}</div>
                 <div class="mt-1">
                   <span class="text-muted-foreground">Regra da aba Status:&nbsp;</span>
@@ -4309,7 +4190,6 @@ async function aplicarStatusBling(c: Logistica) {
                 </div>
               </div>
             </div>
-            <span v-if="c.status_bling" class="text-[10px] px-1.5 py-0.5 rounded border border-primary/50 shrink-0">{{ c.status_bling }}</span>
           </div>
           <div v-if="assinatura(c)" class="flex items-start gap-1.5 text-xs text-muted-foreground break-words">
             <span class="flex-1 break-words" :title="statusTooltip(c)">
@@ -5260,10 +5140,6 @@ async function aplicarStatusBling(c: Logistica) {
             <Input v-model="form.data" type="date" :disabled="!canEdit" />
           </div>
           <div>
-            <Label>Pedido Bling</Label>
-            <Input v-model="form.pedido_bling" :disabled="!canEdit" />
-          </div>
-          <div>
             <Label>Pedido Marketplace</Label>
             <Input v-model="form.pedido_marketplace" :disabled="!canEdit" />
           </div>
@@ -5335,31 +5211,6 @@ async function aplicarStatusBling(c: Logistica) {
           </div>
         </div>
 
-        <!-- Sugestão -->
-        <div class="border rounded-md p-3 space-y-2">
-          <div class="text-sm font-medium">Sugestão de Status Bling</div>
-          <div v-if="candidatos.length === 0" class="text-xs text-muted-foreground">
-            preencha os status do Meli acima pra ver os candidatos
-          </div>
-          <div v-else class="flex flex-wrap gap-2">
-            <button
-              v-for="c in candidatos"
-              :key="c.status_bling"
-              type="button"
-              :disabled="!canEdit"
-              class="text-xs px-2 py-1 rounded border hover:bg-muted/40"
-              :class="form.status_bling === c.status_bling ? 'border-primary bg-primary/10' : 'border-border'"
-              @click="form.status_bling = c.status_bling"
-            >
-              {{ c.status_bling }} <span class="text-muted-foreground">({{ c.matches }})</span>
-            </button>
-          </div>
-          <div>
-            <Label class="text-xs">Status Bling (final)</Label>
-            <Input v-model="form.status_bling" placeholder="clique num candidato ou digite" :disabled="!canEdit" />
-          </div>
-        </div>
-
         <div>
           <Label>Observação</Label>
           <textarea
@@ -5403,7 +5254,7 @@ async function aplicarStatusBling(c: Logistica) {
       :open="informarOpen"
       contexto="logistica"
       chave="logistica.informar"
-      descricao="Manda via Threema a lista dos pedidos acompanhados no painel, no formato: pedido marketplace - conta - status plataforma - status bling."
+      descricao="Manda via Threema a lista dos pedidos acompanhados no painel, no formato: pedido marketplace - conta - status plataforma."
       @close="informarOpen = false"
     />
 
