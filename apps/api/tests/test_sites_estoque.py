@@ -8,12 +8,15 @@ fim a lista branca da resposta.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 from uuid import UUID
 
 import pytest
 import structlog
 from httpx import AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -21,6 +24,7 @@ from app.models.enums import IntegrationPlatform, LinkSyncStatus, SyncLogAction
 from app.models.product import Product
 from app.models.sync_log import SyncLog
 from app.routers import sites_estoque as rota
+from app.services import estoque_movimentacao, pedidos_estoque_catalogo, saldo_lojas_erp
 from app.services.rate_limit import RateLimitError
 
 URL = "/api/sites/estoque"
@@ -57,6 +61,26 @@ def chamadas_do_limite(monkeypatch) -> list[str]:
 
     monkeypatch.setattr(rota, "sliding_window_check", _ok)
     return chaves
+
+
+@pytest.fixture(autouse=True)
+def erp_sem_resposta(monkeypatch) -> list[list[str]]:
+    """Por padrão o ERP não responde (a leitura vem incompleta): a lista de sempre, só a cópia.
+    Devolve as perguntas ao cadastro do ERP — sem leitura completa, nenhuma."""
+    perguntas: list[list[str]] = []
+
+    async def _sem_resposta() -> saldo_lojas_erp.Leitura:
+        return saldo_lojas_erp.Leitura(
+            estado=saldo_lojas_erp.LIGADO, chave=saldo_lojas_erp.LIGADO, motivo="sem resposta"
+        )
+
+    async def _cadastro(skus) -> dict[str, dict]:
+        perguntas.append(sorted(skus))
+        raise estoque_movimentacao.ErpForaError
+
+    monkeypatch.setattr(saldo_lojas_erp, "ler_saldos", _sem_resposta)
+    monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", _cadastro)
+    return perguntas
 
 
 async def _dono(make_user) -> UUID:
@@ -486,3 +510,450 @@ async def test_log_sem_token(client: AsyncClient, db: AsyncSession, make_user):
     assert evento["total"] == 1
     assert isinstance(evento["ms"], int)
     assert TOK_CH not in repr(logs)
+
+
+# ─────────────── os códigos que só o ERP tem (17/12/2026) ───────────────
+#
+# O ERP abre um armazém novo para um produto (dg053.pi, kits dg0xx.pi+a00x.pi) e a cópia não
+# ganha linha. A lista de sempre fica igual e os códigos ativos do ERP no recorte, sem linha na
+# cópia, entram somados.
+
+_LER_SALDOS_DE_VERDADE = saldo_lojas_erp.ler_saldos
+_POR_SKU_DE_VERDADE = pedidos_estoque_catalogo.por_sku
+
+
+class _EstoqueFalso:
+    """A leitura do Estoque (`ler_saldos`) e o cadastro do ERP (`por_sku`) de um teste."""
+
+    def __init__(self, perguntas: list[list[str]]) -> None:
+        self.estado = saldo_lojas_erp.LIGADO
+        self.completa = True
+        self.codigos: dict[str, saldo_lojas_erp.CodigoVenda] = {}
+        self.cadastro: dict[str, dict] = {}
+        self.perguntas = perguntas
+
+    def codigo(
+        self,
+        sku: str,
+        disponivel: int,
+        *,
+        kit: bool = False,
+        ativo: bool = True,
+        nome: str | None = "",
+        grafia: str | None = None,
+    ) -> None:
+        """Um código no Estoque (inativo: Disponível 0, como o ERP manda) e, com `nome`, no
+        cadastro (`nome` None = o cadastro não acha o código)."""
+        k = sku.lower()
+        self.codigos[k] = saldo_lojas_erp.CodigoVenda(
+            sku=k,
+            numero=k.split(".", 1)[0],
+            armazem=None,
+            kit=kit,
+            ativo=ativo,
+            disponivel=disponivel if ativo else 0,
+            venda=disponivel,
+        )
+        if nome is not None:
+            # O cadastro traz mais do que o site pode ver: nada disso sai.
+            self.cadastro[k] = {
+                "sku": grafia or sku,
+                "nome": nome or f"Cadastro {sku}",
+                "disponivel": 4242,
+                "custo": 31337,
+            }
+
+    async def ler(self) -> saldo_lojas_erp.Leitura:
+        return saldo_lojas_erp.Leitura(
+            estado=self.estado,
+            chave=self.estado,
+            completa=self.completa,
+            produtos=len(self.codigos),
+            codigos=dict(self.codigos),
+        )
+
+    async def por_sku(self, skus) -> dict[str, dict]:
+        pedidos = sorted(skus)
+        self.perguntas.append(pedidos)
+        return {k: dict(self.cadastro[k]) for k in pedidos if k in self.cadastro}
+
+
+@pytest.fixture
+def estoque(monkeypatch, erp_sem_resposta) -> _EstoqueFalso:
+    e = _EstoqueFalso(erp_sem_resposta)
+    monkeypatch.setattr(saldo_lojas_erp, "ler_saldos", e.ler)
+    monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", e.por_sku)
+    return e
+
+
+def _por_sku(r) -> dict[str, dict]:
+    return {i["sku"]: i for i in r.json()["itens"]}
+
+
+async def test_codigo_so_no_erp_entra_na_uranyx(
+    client: AsyncClient, db: AsyncSession, make_user, estoque: _EstoqueFalso
+):
+    """dg053.pi e o kit dg054.pi+a003.pi não têm linha na cópia: entram com o Disponível do ERP."""
+    await _catalogo(db, await _dono(make_user))
+    estoque.codigo("dg053.ci", 9)  # está na cópia: fica o número da cópia (5)
+    estoque.codigo("dg053.pi", 3, nome="Celular devolvido")
+    estoque.codigo("dg054.pi+a003.pi", 2, kit=True)
+    estoque.codigo("dg087.pi", -1)  # reservado passou do físico: 0, nunca negativo
+    estoque.codigo("dg055.pi", 4, kit=True)  # kit no ERP mesmo sem `+`
+    r = await client.get(URL, headers=UR)
+    assert r.status_code == 200, r.text
+    assert _skus(r) == [
+        "a003.pi",
+        "dg053.ci",
+        "dg053.pi",
+        "dg053.pi+a003.pi",
+        "dg054.pi+a003.pi",
+        "dg055.pi",
+        "dg087.pi",
+        "uaf001m1.110",
+    ]
+    assert r.json()["total"] == 8
+    itens = _por_sku(r)
+    assert itens["dg053.ci"]["estoque"] == 5
+    assert itens["dg053.pi"] == {
+        "sku": "dg053.pi",
+        "nome": "Celular devolvido",
+        "estoque": 3,
+        "kit": False,
+    }
+    assert itens["dg054.pi+a003.pi"] == {
+        "sku": "dg054.pi+a003.pi",
+        "nome": "Cadastro dg054.pi+a003.pi",
+        "estoque": 2,
+        "kit": True,
+    }
+    assert itens["dg087.pi"]["estoque"] == 0
+    assert itens["dg055.pi"]["kit"] is True
+    # O cadastro do ERP só é perguntado pelos que faltam na cópia.
+    assert estoque.perguntas == [["dg053.pi", "dg054.pi+a003.pi", "dg055.pi", "dg087.pi"]]
+    # A Charlots não vê celular, nem do ERP.
+    assert _skus(await client.get(URL, headers=CH)) == [
+        "a003.pi",
+        "b005.20+a075+bp003",
+        "b009.24",
+        "b049",
+        "bp001",
+    ]
+    assert len(estoque.perguntas) == 1
+
+
+async def test_codigo_do_erp_com_a_grafia_do_cadastro(
+    client: AsyncClient, db: AsyncSession, make_user, estoque: _EstoqueFalso
+):
+    await _produto(db, await _dono(make_user), "B009.24")
+    estoque.codigo("B050.20", 6, grafia="B050.20")
+    r = await client.get(URL, headers=CH)
+    assert _skus(r) == ["B009.24", "B050.20"]
+    assert estoque.perguntas == [["b050.20"]]
+
+
+async def test_fora_do_recorte_z_e_inativo_ficam_fora(
+    client: AsyncClient, db: AsyncSession, make_user, estoque: _EstoqueFalso
+):
+    await _produto(db, await _dono(make_user), "a003.pi")
+    estoque.codigo("b050.20", 4)  # mala: só a Charlots
+    estoque.codigo("dg091.pi", 2)  # celular: só a Uranyx
+    estoque.codigo("z0010.pi", 1)  # salvado: de ninguém
+    estoque.codigo("zb009.24", 1)
+    estoque.codigo("dg053.pi+z0001", 1, kit=True)  # kit com peça salvada: de ninguém
+    estoque.codigo("b050.20+z0002.mala", 1, kit=True)
+    estoque.codigo("i15.128", 3)  # Apple: de ninguém
+    estoque.codigo("a100", 3)  # não é a0NN
+    estoque.codigo("bx01", 3)  # `b` sem dígito
+    estoque.codigo("dg090.pi", 5, ativo=False)  # inativo no ERP
+    estoque.codigo("b051.20", 5, ativo=False)
+    assert _skus(await client.get(URL, headers=UR)) == ["a003.pi", "dg091.pi"]
+    assert _skus(await client.get(URL, headers=CH)) == ["a003.pi", "b050.20"]
+    # Nem o salvado, nem o inativo, nem o de fora chegam a ser perguntados ao cadastro.
+    assert estoque.perguntas == [["dg091.pi"], ["b050.20"]]
+
+
+async def test_filtro_sku_vale_para_os_codigos_do_erp(
+    client: AsyncClient, db: AsyncSession, make_user, estoque: _EstoqueFalso
+):
+    await _catalogo(db, await _dono(make_user))
+    estoque.codigo("dg053.pi", 3)
+    estoque.codigo("dg087.pi", 1)
+    r = await client.get(URL, headers=UR, params=[("sku", "DG053.PI"), ("sku", "dg053.ci")])
+    assert _skus(r) == ["dg053.ci", "dg053.pi"]
+    assert r.json()["total"] == 2
+    assert estoque.perguntas == [["dg053.pi"]]
+    # Pedir o celular do ERP com o token da Charlots devolve nada.
+    r = await client.get(URL, headers=CH, params={"sku": "dg053.pi"})
+    assert r.json()["itens"] == [] and r.json()["total"] == 0
+    assert len(estoque.perguntas) == 1
+
+
+async def test_sem_nome_no_cadastro_nao_entra(
+    client: AsyncClient, db: AsyncSession, make_user, estoque: _EstoqueFalso
+):
+    """O cadastro não acha o código (ou acha outro): não entra, nunca com nome inventado."""
+    await _produto(db, await _dono(make_user), "dg053.ci")
+    estoque.codigo("dg093.pi", 2, nome=None)
+    estoque.codigo("dg094.pi", 1, grafia="dg094.ci")
+    estoque.codigo("dg095.pi", 3)
+    assert _skus(await client.get(URL, headers=UR)) == ["dg053.ci", "dg095.pi"]
+
+
+async def test_lista_branca_nos_codigos_do_erp(
+    client: AsyncClient, db: AsyncSession, make_user, estoque: _EstoqueFalso
+):
+    await _produto(db, await _dono(make_user), "dg053.ci")
+    estoque.codigo("dg053.pi", 3, nome="Celular")
+    r = await client.get(URL, headers=UR)
+    corpo = r.json()
+    assert set(corpo) == {"site", "gerado_em", "ultima_releitura_bling_em", "total", "itens"}
+    assert all(set(i) == {"sku", "nome", "estoque", "kit"} for i in corpo["itens"])
+    for proibido in ("4242", "31337", "custo", "disponivel", "numero", "armazem", "venda"):
+        assert proibido not in r.text, f"vazou {proibido!r}"
+
+
+async def test_codigos_da_copia_ficam_iguais(
+    client: AsyncClient, db: AsyncSession, make_user, estoque: _EstoqueFalso
+):
+    """As linhas da cópia saem iguais, na mesma ordem, com o ERP dizendo outra coisa; código com
+    linha na cópia (outra caixa, inativa ou excluída) não entra de novo pelo ERP."""
+    dono = await _dono(make_user)
+    await _catalogo(db, dono)
+    await _produto(db, dono, "DG088.PI", stock=4)
+    await _produto(db, dono, "dg089.pi", stock=7, situacao="I")
+    await _produto(db, dono, "dg096.pi", stock=7, situacao="E")
+    await _produto(db, dono, "dg061.pi+a003.pi", stock=-2, formato="E")
+    estoque.completa = False
+    antes = {s: (await client.get(URL, headers=h)).json() for s, h in (("ch", CH), ("ur", UR))}
+
+    estoque.completa = True
+    estoque.codigo("dg053.ci", 50)
+    estoque.codigo("dg088.pi", 9)
+    estoque.codigo("dg089.pi", 3)
+    estoque.codigo("dg096.pi", 3)
+    estoque.codigo("dg061.pi+a003.pi", 8, kit=True)
+    estoque.codigo("a003.pi", 11)
+    estoque.codigo("b009.24", 0)
+    estoque.codigo("dg092.pi", 1)
+    estoque.codigo("b052.24", 2)
+    for site, headers, novo in (("ch", CH, "b052.24"), ("ur", UR, "dg092.pi")):
+        depois = (await client.get(URL, headers=headers)).json()
+        assert [i for i in depois["itens"] if i["sku"] != novo] == antes[site]["itens"]
+        assert [i["sku"] for i in depois["itens"]].count(novo) == 1
+        assert depois["total"] == antes[site]["total"] + 1
+    assert estoque.perguntas == [["b052.24"], ["dg092.pi"]]
+    assert "dg089.pi" not in _skus(await client.get(URL, headers=UR))
+
+
+async def test_ordem_da_lista_e_a_do_banco(
+    client: AsyncClient, db: AsyncSession, make_user, estoque: _EstoqueFalso
+):
+    """Os do ERP entram no lugar deles pela MESMA ordenação do banco que ordena a cópia."""
+    dono = await _dono(make_user)
+    for sku in ("dg053.ci", "dg0531", "DG053.PI+A003.PI", "a003.pi", "u01"):
+        await _produto(db, dono, sku)
+    for sku in ("dg053.pi", "dg0530.pi", "dg053.pi+a004", "a004", "uaf001m1.110", "dg05"):
+        estoque.codigo(sku, 1)
+    skus = _skus(await client.get(URL, headers=UR))
+    assert len(skus) == 11
+    ordem = (
+        await db.scalars(
+            text("SELECT k FROM unnest(CAST(:k AS text[])) AS t(k) ORDER BY k"),
+            {"k": [s.lower() for s in skus]},
+        )
+    ).all()
+    assert [s.lower() for s in skus] == list(ordem)
+
+
+def test_lotes_cabem_na_url_e_guardam_a_ordem():
+    codigos = [f"dg{n:03d}.pi+a003.pi" for n in range(400)] + ["u" * 99, "a001"]
+    lotes = rota._lotes(codigos)
+    assert len(lotes) > 1
+    assert [c for lote in lotes for c in lote] == codigos
+    assert all(len(urlencode({"sku": lote}, doseq=True)) <= rota.URL_DO_LOTE for lote in lotes)
+    # Cada lote vai cheio: o primeiro do lote seguinte não caberia nele.
+    for lote, seguinte in zip(lotes, lotes[1:], strict=False):
+        assert len(urlencode({"sku": [*lote, seguinte[0]]}, doseq=True)) > rota.URL_DO_LOTE
+    assert rota._lotes([]) == []
+    assert rota._lotes(["dg053.pi"]) == [["dg053.pi"]]
+
+
+async def test_nomes_em_lotes_que_cabem_na_url(
+    client: AsyncClient, db: AsyncSession, make_user, estoque: _EstoqueFalso
+):
+    """Muitos códigos: o cadastro é perguntado em lotes que cabem na URL (passou do limite, o ERP
+    leria o cadastro inteiro) e todos entram."""
+    await _produto(db, await _dono(make_user), "dg053.ci")
+    kits = [f"dg{n}.pi+a003.pi+a019.pi+a020.pi" for n in range(100, 250)]
+    for k in kits:
+        estoque.codigo(k, 1, kit=True)
+    r = await client.get(URL, headers=UR)
+    assert r.json()["total"] == 1 + len(kits)
+    assert len(estoque.perguntas) == 2
+    assert [c for lote in estoque.perguntas for c in lote] == sorted(kits)
+    for lote in estoque.perguntas:
+        assert len(urlencode({"sku": lote}, doseq=True)) <= 3500
+
+
+@pytest.mark.parametrize(
+    "falha",
+    [
+        "incompleta",
+        "desligado",
+        "leitura_quebra",
+        "leitura_lenta",
+        "cadastro_fora",
+        "cadastro_lento",
+    ],
+)
+async def test_erp_fora_igual_a_hoje(
+    client: AsyncClient,
+    db: AsyncSession,
+    make_user,
+    estoque: _EstoqueFalso,
+    monkeypatch,
+    falha: str,
+):
+    """Leitura incompleta, Desligado, ERP quebrado ou lento, cadastro fora: a lista de sempre,
+    letra por letra, 200 e sem erro novo."""
+    await _catalogo(db, await _dono(make_user))
+    estoque.completa = False
+    antes = (await client.get(URL, headers=UR)).json()
+
+    estoque.completa = True
+    estoque.codigo("dg053.pi", 3)
+    estoque.codigo("dg054.pi+a003.pi", 2, kit=True)
+    monkeypatch.setattr(rota, "PRAZO_ERP_S", 0.2)
+
+    async def _quebra(*_a, **_k):
+        raise RuntimeError("ERP caiu")
+
+    async def _lenta_leitura():
+        await asyncio.sleep(2)
+        return await estoque.ler()
+
+    async def _lento_cadastro(skus):
+        await asyncio.sleep(2)
+        return await estoque.por_sku(skus)
+
+    if falha == "incompleta":
+        estoque.completa = False
+    elif falha == "desligado":
+        estoque.estado = saldo_lojas_erp.DESLIGADO
+    elif falha == "leitura_quebra":
+        monkeypatch.setattr(saldo_lojas_erp, "ler_saldos", _quebra)
+    elif falha == "leitura_lenta":
+        monkeypatch.setattr(saldo_lojas_erp, "ler_saldos", _lenta_leitura)
+    elif falha == "cadastro_fora":
+
+        async def _fora(skus):
+            raise estoque_movimentacao.ErpForaError
+
+        monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", _fora)
+    else:
+        monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", _lento_cadastro)
+
+    with structlog.testing.capture_logs() as logs:
+        r = await client.get(URL, headers=UR)
+    assert r.status_code == 200, r.text
+    assert r.json()["itens"] == antes["itens"]
+    assert r.json()["total"] == antes["total"]
+    avisos = [e for e in logs if e["event"] == "sites_estoque_erp_fora"]
+    if falha in ("incompleta", "desligado"):
+        assert avisos == []
+    else:
+        assert len(avisos) == 1
+    assert next(e for e in logs if e["event"] == "sites_estoque")["so_no_erp"] == 0
+
+
+async def test_com_o_erp_de_verdade(
+    client: AsyncClient, db: AsyncSession, make_user, monkeypatch, tmp_path
+):
+    """A leitura do Estoque e o cadastro do ERP de verdade (o app do erp_local num SQLite), sem
+    fingimento no meio: o código do armazém novo entra, o inativo e o salvado não."""
+    import json
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    from app.erp_local import saldo_lojas, tags_envio
+    from app.erp_local.api import create_app
+
+    monkeypatch.setattr(saldo_lojas_erp, "ler_saldos", _LER_SALDOS_DE_VERDADE)
+    monkeypatch.setattr(pedidos_estoque_catalogo, "por_sku", _POR_SKU_DE_VERDADE)
+    monkeypatch.setenv("ERP_ALLOWED_HOSTS", urlsplit(get_settings().erp_interno_url).hostname or "")
+    monkeypatch.setenv("ERP_TRUST_PROXY", "1")
+    monkeypatch.setenv("ERP_ESTOQUE_PONTE", "0")
+    app = create_app(tmp_path / "erp.sqlite3")
+    base = app.state.erp
+    base.command("seed", "demo.seed", {})
+    monkeypatch.setattr(saldo_lojas_erp, "_TRANSPORTE_ERP", httpx.ASGITransport(app=app))
+    monkeypatch.setattr(estoque_movimentacao, "_TRANSPORTE_ERP", httpx.ASGITransport(app=app))
+
+    def _codigo(sku, nome, fisico, *, ativo=True):
+        with base.connection() as con:
+            con.execute("INSERT INTO products VALUES (?,?,?,?)", (sku, nome, "simple", "[]"))
+            con.execute("INSERT INTO balances VALUES (?,?,?,?)", (sku, "geral", str(fisico), "0"))
+            if not ativo:
+                con.execute(
+                    "INSERT INTO catalog_origin VALUES (?,?)",
+                    (sku, json.dumps({"sellable": False})),
+                )
+
+    _codigo("dg053.ci", "Celular CI", 9)
+    _codigo("dg053.pi", "Celular PI devolvido", 3)
+    _codigo("dg087.pi", "Outro celular", 0)
+    _codigo("dg090.pi", "Celular inativo", 5, ativo=False)
+    _codigo("z0010.pi", "Salvado", 1)
+    _codigo("b050.20", "Mala nova", 2)
+    await _catalogo(db, await _dono(make_user))
+
+    # Desligado (a de fábrica): o ERP não manda saldo nenhum — a lista de sempre.
+    antes = {s: (await client.get(URL, headers=h)).json() for s, h in (("ch", CH), ("ur", UR))}
+    assert [i["sku"] for i in antes["ur"]["itens"]] == [
+        "a003.pi",
+        "dg053.ci",
+        "dg053.pi+a003.pi",
+        "uaf001m1.110",
+    ]
+
+    with base.connection() as con:
+        con.execute("UPDATE reserva_pedidos_meta SET estado='ligada' WHERE id=1")
+        con.execute("UPDATE baixa_pedidos_meta SET estado='ligada' WHERE id=1")
+        con.execute(tags_envio.TABLE)
+        con.execute(
+            "INSERT OR REPLACE INTO envio_tags VALUES (1,?,?)",
+            (json.dumps([".cd", ".ci", ".dv", ".pi", ".ra", ".sp"]), base.now()),
+        )
+    saldo_lojas.ligar(base, "teste")
+
+    ur = (await client.get(URL, headers=UR)).json()
+    assert [i["sku"] for i in ur["itens"]] == [
+        "a003.pi",
+        "dg053.ci",
+        "dg053.pi",
+        "dg053.pi+a003.pi",
+        "dg087.pi",
+        "uaf001m1.110",
+    ]
+    itens = {i["sku"]: i for i in ur["itens"]}
+    assert itens["dg053.pi"] == {
+        "sku": "dg053.pi",
+        "nome": "Celular PI devolvido",
+        "estoque": 3,
+        "kit": False,
+    }
+    assert itens["dg087.pi"]["estoque"] == 0
+    # Os da cópia: iguais (dg053.ci segue com o 5 da cópia, não o 9 do ERP).
+    assert [i for i in ur["itens"] if i["sku"] not in ("dg053.pi", "dg087.pi")] == antes["ur"][
+        "itens"
+    ]
+    ch = (await client.get(URL, headers=CH)).json()
+    assert [i for i in ch["itens"] if i["sku"] != "b050.20"] == antes["ch"]["itens"]
+    assert {i["sku"]: i for i in ch["itens"]}["b050.20"] == {
+        "sku": "b050.20",
+        "nome": "Mala nova",
+        "estoque": 2,
+        "kit": False,
+    }
