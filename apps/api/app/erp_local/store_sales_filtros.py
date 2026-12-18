@@ -1966,6 +1966,19 @@ def numeros_da_cerca(visible, pedidos):
     return sorted(achados)
 
 
+def _situacoes_do_menu(built, cerca):
+    """O menu Situação de quem tem cerca. 18/12/2026 (a thatcher, cerca de tag, abria a Pedidos sem
+    "Em aberto" nem "Em digitação" no menu: nenhum pedido das tags dela estava nelas, e a caixinha
+    de fábrica em Em aberto ficava marcada sem aparecer para desmarcar; Eduardo, 17/12: "se marcar
+    que é para ver é para ver"): o menu traz as situações da lista inteira, as mesmas do
+    administrador (só nomes, sem contagem); nunca só as dos pedidos que ela vê agora. O armazém
+    (`cerca.situacoes`) tem só as dele, dessas (a tela dele já mostra as três fixas). As outras
+    opções seguem o que a pessoa vê."""
+    todas = built["options"]["situacoes"]
+    so_estas = cerca.get("situacoes")
+    return todas if so_estas is None else [s for s in todas if s["id"] in so_estas]
+
+
 def lista(db, body=None):
     """POST /api/erp-local/store-sales/lista: the page, the total and the options of the menus.
 
@@ -1991,11 +2004,15 @@ def lista(db, body=None):
     counts = _counts(f)
     chosen, outside = _chosen(visible, f, counts)
     # Com cerca, as opções são as do que a pessoa vê (as tags dos pedidos dela); a Plataforma
-    # mostra também as do cadastro (M-758: só nomes, que já vão a todos no state).
+    # mostra também as do cadastro (M-758: só nomes, que já vão a todos no state). A Situação
+    # não (18/12/2026, a thatcher sem Em digitação no menu): `_situacoes_do_menu`.
     options = (
         built["options"]
         if f["cerca"] is None
-        else _options(visible, built["situations"], plataformas=built["plataformas"])
+        else {
+            **_options(visible, built["situations"], plataformas=built["plataformas"]),
+            "situacoes": _situacoes_do_menu(built, f["cerca"]),
+        }
     )
     items = _page(db, chosen, offset, limit, outside)
     catalogo = stock_consult.dos_pedidos(db, items)

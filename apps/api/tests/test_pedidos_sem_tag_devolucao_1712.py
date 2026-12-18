@@ -677,7 +677,13 @@ async def test_a_lista_e_a_busca_cortam_a_tag_so_no_envio(
     dados = r.json()
     assert dados["total"] == len(VE_A_THATCHER)
     assert sum(dados["contagens"]["previsao"].values()) == len(VE_A_THATCHER)
-    assert {s["id"] for s in dados["opcoes"]["situacoes"]} == {6, 21, 15, 83953, 83957, 9}
+    # 18/12/2026 (a thatcher sem Em digitação no menu): o menu Situação traz as situações da lista
+    # inteira, as mesmas do administrador (só nomes), não só as dos pedidos que ela vê agora.
+    with erp_do_envio.connection() as banco:
+        do_admin = filtros.lista(banco, {})["opcoes"]["situacoes"]
+    assert dados["opcoes"]["situacoes"] == do_admin
+    # Também a situação que ninguém conhece, só com o número (a mala nela segue fora: a tag corta).
+    assert {s["id"] for s in do_admin} == {6, 21, 15, 83953, 83957, 9, 999001}
     # O filtro Situação "Em digitação": só a dela; "Em andamento": a dela e a mala.
     r = await client.post(LISTA, json={"situacoes": ["21"]})
     assert set(numeros(r)) == _externos("DV_21") and r.json()["total"] == 1

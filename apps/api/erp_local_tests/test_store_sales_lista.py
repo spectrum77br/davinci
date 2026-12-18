@@ -956,6 +956,63 @@ def test_the_fence_of_situations_holds_for_everything(base, cerca, expected):
     assert read is None or offered <= {int(x) for x in read}
 
 
+def test_o_menu_situacao_de_quem_tem_cerca_traz_as_situacoes_da_lista_inteira(base):
+    """18/12/2026 (a thatcher, cerca de tag, abria a Pedidos sem "Em aberto" nem "Em digitação" no
+    menu Situação: nenhum pedido das tags dela estava nelas; Eduardo, 17/12: "se marcar que é para
+    ver é para ver"). Com cerca, o menu Situação traz as situações da lista inteira, as mesmas do
+    administrador; o armazém (`cerca.situacoes`) só as dele, dessas. As outras opções (Contas,
+    Equipes, Tags) seguem só o que a pessoa vê."""
+    # Um pedido da .pi em Em digitação (21): fora da cerca da mala, como os 84 de outras tags no ar.
+    sale(
+        base,
+        "shopee",
+        VORTAN,
+        "V4",
+        "READY_TO_SHIP",
+        [("dg090.pi", 1)],
+        created="2026-11-28T10:00:00+00:00",
+    )
+    mirror(base, "V4", "311300", "21", [("dg090.pi", "1")])
+    store_sales_filtros.forget()
+    admin = lista(base, {})["opcoes"]
+    assert admin["situacoes"] == [
+        {"id": 9, "nome": "Atendido"},
+        {"id": 6, "nome": "Em aberto"},
+        {"id": 21, "nome": "Em digitação"},
+    ]
+    # Como a thatcher: a tag corta em Em aberto e Em digitação; nas outras ela vê todos.
+    thatcher = {"cerca": {"tags": ["mala"], "sem_tag_nas_situacoes": ["9"]}}
+    reply = lista(base, thatcher)
+    assert numbers(reply) == ["V2", "2000016301250687"], "nenhum pedido dela em 6 nem em 21"
+    assert reply["opcoes"]["situacoes"] == admin["situacoes"]
+    # Marcar Em digitação não abre pedido de fora: a lista fica vazia, nunca com os dos outros.
+    for situacao in (6, 21):
+        marcada = lista(base, {**thatcher, "situacoes": [situacao]})
+        assert marcada["items"] == [] and marcada["total"] == 0
+    # As outras opções continuam só as do que ela vê (a vortan, da .pi, não aparece).
+    assert [(c["plataforma"], c["nome"]) for c in reply["opcoes"]["contas"]] == [
+        ("ML", "marquezini"),
+        ("Shopee", "kfa"),
+    ]
+    assert reply["opcoes"]["equipes"] == ["1"]
+    assert ".pi" not in reply["opcoes"]["tags"]
+    assert "Celular" not in reply["opcoes"]["categorias"]
+    # O armazém: das da lista inteira, só as dele — também sem pedido dele nelas (Em andamento,
+    # que nenhum pedido tem agora, não aparece nem para o administrador).
+    armazem = {"cerca": {"situacoes": ["6", "21", "15"], "tags": ["mala"]}}
+    reply = lista(base, armazem)
+    assert numbers(reply) == []
+    assert reply["opcoes"]["situacoes"] == [
+        {"id": 6, "nome": "Em aberto"},
+        {"id": 21, "nome": "Em digitação"},
+    ]
+    assert reply["opcoes"]["contas"] == [] and reply["opcoes"]["equipes"] == []
+    reply = lista(base, {"cerca": {"situacoes": ["9"], "tags": ["mala"]}})
+    assert reply["opcoes"]["situacoes"] == [{"id": 9, "nome": "Atendido"}]
+    # Sem cerca, como sempre.
+    assert lista(base, {})["opcoes"] == admin
+
+
 def test_numeros_da_cerca_are_the_numbers_the_list_of_the_person_shows(base):
     """17/12/2026 (revisão do Filtrar de quem só consulta): `numeros_da_cerca` (only DaVinci sends
     it: services/pedidos_consulta.numeros_da_lista_do_erp) answers, of the numbers asked (the

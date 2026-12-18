@@ -460,7 +460,11 @@ function pvOptions(key){
   // situação" (a venda sem pedido no sistema fica fora da cerca dele: nunca traria nada).
   const doArmazem=pvConsulta()?pvDoGrupo().situacoes:null;
   if(doArmazem){const nomes={6:'Em aberto',15:'Em andamento',21:'Em digitação',...pvNames()};return doArmazem.map(id=>[String(id),String(nomes[id]??id)]);}
-  return [...pvSituationList().map(s=>[s.id,s.nome]).sort((a,b)=>pvAZ(a[1],b[1])),['sem','Sem situação']];
+  // 18/12/2026 (a thatcher sem Em digitação no menu, com "Situação (1)" e a lista vazia): a caixinha marcada que a
+  // lista de situações não traz continua no menu, marcada, para poder ser desmarcada.
+  const lista=pvSituationList().map(s=>[s.id,s.nome]),tem=new Set(lista.map(([v])=>v)),nomes=pvNames();
+  for(const v of pvBarChecked('situacao'))if(v!=='sem'&&!tem.has(v)){tem.add(v);lista.push([v,String(nomes[v]??`Situação ${v}`)]);}
+  return [...lista.sort((a,b)=>pvAZ(a[1],b[1])),['sem','Sem situação']];
  }
  if(key==='produtos_categoria')return [...[...pvOpcoes.categorias].sort(pvAZ).map(c=>[c,c]),['sem','Sem categoria']];
  // 11/12/2026, Marco ("esse filtro não devia nem existir e ele não tem em cadastro"): só as tags de Cadastros ›
