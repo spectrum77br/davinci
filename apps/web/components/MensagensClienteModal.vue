@@ -50,7 +50,7 @@ type TesteOut = { assunto: string; corpo: string; pedido: string; cartao: boolea
 const ERROS: Record<string, string> = {
   email_invalido: 'Digite um e-mail válido para receber o teste.',
   teste_nao_vai_para_cliente: 'O teste não pode ir para o endereço do cliente na Amazon. Use um e-mail seu.',
-  pedido_nao_encontrado: 'Não achei esse pedido Bling na aba Amazon. Deixe em branco para usar o exemplo.',
+  pedido_nao_encontrado: 'Não achei esse pedido na aba Amazon. Deixe em branco para usar o exemplo.',
   email_falhou: 'O servidor de e-mail não respondeu. Tente de novo em instantes.',
   mensagem_com_link: 'A Amazon não aceita links na mensagem. Tire o endereço (http, www) do texto.',
   mensagem_com_email: 'A Amazon não aceita e-mails na mensagem. Tire o endereço de e-mail do texto.',
@@ -269,10 +269,12 @@ async function salvar(t: Template) {
             class="h-9 flex-1 min-w-[200px] rounded-md border bg-background px-2 text-sm"
             placeholder="seu e-mail"
           />
+          <!-- M-1088 (Prévia 185, 17/12/2026): o nº do pedido na plataforma (o servidor acha pelos
+               dois números, M-1075); o corpo segue na chave pedido_bling (nome interno). -->
           <input
             v-model="testePedido"
-            class="h-9 w-40 rounded-md border bg-background px-2 text-sm"
-            placeholder="pedido Bling (opcional)"
+            class="h-9 w-64 rounded-md border bg-background px-2 text-sm"
+            placeholder="nº do pedido na plataforma (opcional)"
           />
           <Button size="sm" :disabled="testando || !testeEmail.trim()" @click="enviarTeste">
             <Loader2 v-if="testando" class="size-4 mr-1 animate-spin" />
@@ -297,8 +299,8 @@ async function salvar(t: Template) {
         <div class="flex flex-wrap gap-2">
           <input
             v-model="agoraPedido"
-            class="h-9 w-40 rounded-md border bg-background px-2 text-sm"
-            placeholder="pedido Bling"
+            class="h-9 w-64 rounded-md border bg-background px-2 text-sm"
+            placeholder="nº do pedido na plataforma"
           />
           <select
             v-model="agoraEvento"

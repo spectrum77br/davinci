@@ -108,7 +108,8 @@ const logistica = sfc('../pages/logistica.vue')
   assert.match(setup, /function autoRefreshTick\(\) \{\s*if \(tab\.value === 'notas'\) return/)
 
   // A barra: as abas da Logística só para quem tem Logística; Notas fiscais por último, com a permissão dela.
-  const barra = tpl.slice(tpl.indexOf('<div class="flex flex-wrap gap-0.5">'), tpl.indexOf('<!-- Flex: Pedidos × Anúncios -->'))
+  // A <div> da barra ganhou um :key antes do class (f6f7d8900): procura só pela classe.
+  const barra = tpl.slice(tpl.indexOf('class="flex flex-wrap gap-0.5">'), tpl.indexOf('<!-- Flex: Pedidos × Anúncios -->'))
   const iLog = barra.indexOf('<template v-if="podeLogistica">')
   const iStatus = barra.indexOf("@click=\"tab = 'status'\"")
   const iNotas = barra.indexOf('data-aba-notas-fiscais')
@@ -191,9 +192,11 @@ const ITENS = [
   // Cancelado no Bling com NF: a etiqueta aparece.
   linha('900001', { pedido_cancelado: true, nf_embalagem: nota('e1', '11', true), nf_produto: nota('p1', '21', false) }),
   // Não cancelado: sem etiqueta; NF só no espelho do Bling: XML sem PDF.
-  linha('900002', { nf_produto: nota('p2', '22', false) }),
+  linha('900002', { nf_produto: nota('p2', '22', false), etiqueta_emissao: '2026-11-17 10:00:00' }),
   // Cancelado sem nota nenhuma: nada para conferir.
   linha('900003', { pedido_cancelado: true }),
+  // M-1088: sem o nº da plataforma (caso feito à mão): o nº que o pedido já tem.
+  linha('900004', { pedido_marketplace: null }),
 ]
 
 async function renderizarPainel(props) {
@@ -221,8 +224,23 @@ async function renderizarPainel(props) {
   assert.doesNotMatch(html, /<h1>Notas fiscais<\/h1>/)
   assert.match(html, /Pedidos enviados com as duas notas fiscais de cada envio/)
   // As mesmas colunas, com XML · PDF no lugar de XML.
-  for (const col of ['Data envio', 'Pedido Bling', 'Pedido Marketplace', 'Conta', 'SKU', 'Produto', 'Nome', 'CNPJ', 'Emissão', 'Impressão', 'Imprimir']) {
+  // M-1088 (17/12/2026): sai a coluna "Pedido Bling"; fica só Pedido Marketplace.
+  for (const col of ['Data envio', 'Pedido Marketplace', 'Conta', 'SKU', 'Produto', 'Nome', 'CNPJ', 'Emissão', 'Impressão', 'Imprimir']) {
     assert.ok(html.includes(`>${col}</th>`), `coluna ${col}`)
+  }
+  assert.ok(!html.includes('>Pedido Bling</th>'), 'sem a coluna Pedido Bling')
+  // O que a pessoa vê (texto, dicas, placeholders): sem os comentários do template, que não aparecem.
+  assert.doesNotMatch(html.replace(/<!--[\s\S]*?-->/g, ''), /bling/i, 'nenhum "Bling" no texto, nas dicas ou nos atributos da tela')
+  // Cabeçalho em 2 níveis fecha: Identificação com 2, e os grupos somam as 17 colunas (= colspan das linhas vazias).
+  {
+    const thead = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'))
+    const [nivel1, nivel2] = thead.split('</tr>')
+    assert.match(nivel1, /colspan="2"[^>]*>Identificação<\/th>/)
+    const soma = [...nivel1.matchAll(/colspan="(\d+)"/g)].reduce((a, m) => a + Number(m[1]), 0)
+    const colunas = (nivel2.match(/<th\b/g) || []).length
+    assert.equal(colunas, 17)
+    assert.equal(soma, colunas, 'os grupos cobrem as colunas')
+    assert.equal((painel.template.content.match(/colspan="17"/g) || []).length, 2, 'linhas de carregando/vazio com 17')
   }
   assert.equal((html.match(/>XML · PDF<\/th>/g) || []).length, 2, 'XML · PDF nos dois grupos (embalagem e produto)')
   // XML em toda nota; PDF só onde o XML está guardado.
@@ -230,9 +248,23 @@ async function renderizarPainel(props) {
   assert.equal((html.match(/data-botao-pdf/g) || []).length, 1, 'PDF só na nota com XML guardado')
   // A etiqueta só no pedido cancelado que tem nota.
   assert.equal((html.match(/data-pedido-cancelado/g) || []).length, 1)
-  const i900001 = html.indexOf('900001')
+  const i900001 = html.indexOf('MK900001')
   const iEtiqueta = html.indexOf('Pedido cancelado — conferir NF')
-  assert.ok(iEtiqueta > i900001 && iEtiqueta < html.indexOf('900002'), 'a etiqueta fica na linha do 900001')
+  assert.ok(i900001 > 0 && iEtiqueta > i900001 && iEtiqueta < html.indexOf('MK900002'), 'a etiqueta fica na linha do MK900001')
+  // M-1088: o selo fica embaixo do nº na plataforma, na mesma célula, com a dica nova.
+  const celulas = (html.match(/<td\b[^>]*>[\s\S]*?<\/td>/g) || [])
+  const celula = celulas.find((c) => c.includes('MK900001'))
+  assert.ok(celula, 'célula do MK900001')
+  assert.match(celula, /^<td[^>]*>\s*MK900001\s*(<!--[\s\S]*?-->\s*)*<span[^>]*data-pedido-cancelado[^>]*>Pedido cancelado — conferir NF<\/span>\s*<\/td>$/)
+  assert.ok(celula.includes('title="O pedido está Cancelado. O DaVinci não sabe se a NF também foi cancelada: confira na SEFAZ."'), 'a dica do selo')
+  assert.ok(!celulas.some((c) => />\s*900001\s*</.test(c)), 'o nº antigo não aparece quando há o da plataforma')
+  // Sem o nº da plataforma: o nº que o pedido já tem, na mesma coluna (logo depois da Data envio).
+  const linha4 = html.slice(html.lastIndexOf('<tr', html.indexOf('>900004')), html.indexOf('</tr>', html.indexOf('>900004')))
+  const tds4 = linha4.match(/<td\b[^>]*>[\s\S]*?<\/td>/g)
+  assert.match(tds4[1], /^<td[^>]*>\s*900004\s*(<!--[\s\S]*?-->\s*)*<\/td>$/, 'a 2ª célula mostra o nº que o pedido tem')
+  // O link da etiqueta continua pelo pedido_bling.
+  assert.ok(html.includes('href="/api/estoque/pedidos/900002/etiqueta?carimbar=false"'), 'etiqueta pelo nº de dentro')
+  assert.doesNotMatch(html, /\/api\/estoque\/pedidos\/MK/)
 
   // Fora da Logística (sem `embutido`), o cabeçalho de antes.
   const solto = await renderizarPainel({})
