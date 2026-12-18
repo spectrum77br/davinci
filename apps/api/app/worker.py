@@ -88,6 +88,7 @@ from app.services.logistica_ingest import (
     run_ingest_ml_daily,
     sweeps_pos_venda,
 )
+from app.services.marketing import autopostagem as _autopostagem
 from app.services.marketing import metricas as _metricas
 from app.services.marketplace_financials import (
     run_due_marketplace_financial_retries,
@@ -7406,7 +7407,12 @@ class WorkerSettings:
         # Publicação autônoma: de hora em hora, no minuto 2. A grade é horária
         # (18h, 19h…), então rodar mais vezes não adianta — e cada passada
         # varre os criativos de todas as marcas ligadas.
-        cron(marketing_autopostagem, minute={2}, run_at_startup=False, timeout=300),
+        cron(
+            marketing_autopostagem,
+            minute={_autopostagem.MINUTO_DA_RODADA},
+            run_at_startup=False,
+            timeout=300,
+        ),
         # Marketing: Shopee round-robin MOVED to the agent-node block below —
         # only the dedicated machine (MARKETING_AGENT_NODE=1) talks to Shopee
         # Ads, so the central server never competes on the same partner-id

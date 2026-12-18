@@ -85,6 +85,20 @@ logger = structlog.get_logger()
 # vídeos. Os testes trocam este objeto por um `random.Random(semente)`.
 _sorteio: random.Random = random.SystemRandom()
 
+# O minuto de cada hora em que a `rodada` roda: o cron `marketing_autopostagem` do worker lê
+# daqui. A vaga das 12:00 sai na rodada das 12:02 e a das 18:40, na das 19:02.
+MINUTO_DA_RODADA = 2
+
+
+def rodada_que_atende(horario: datetime) -> datetime:
+    """A primeira rodada do robô que já encontra esta vaga chegada (12:00 → 12:02, 18:40 → 19:02).
+
+    É onde o plantão de aprovação fecha a janela (services/marketing/plantao.py): o que for
+    aprovado até ali sai nesta rodada.
+    """
+    rodada = horario.replace(minute=MINUTO_DA_RODADA, second=0, microsecond=0)
+    return rodada if rodada >= horario else rodada + timedelta(hours=1)
+
 
 async def contas_ligadas(
     session: AsyncSession, *, marca_id: UUID | None = None

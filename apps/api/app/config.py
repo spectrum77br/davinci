@@ -473,10 +473,34 @@ class Settings(BaseSettings):
     # carrega a equipe: é ela que vira WHERE no SELECT, nunca filtro em
     # memória. Revogar uma agência é apagar a linha e subir a api.
     #
+    # Com digital (18/12/2026): "sha256=<64 hex>:equipe". A senha nasce no
+    # computador de quem chama e aqui fica só o sha256 dela; quem lê este
+    # arquivo não entra. É a forma da equipe OpenBot (o gerente de marketing).
+    #
     # VAZIO = PORTAL FECHADO (401), nunca aberto. É o mesmo desenho do
     # `marketing_agent_token` (routers/marketing.py:975) e o oposto do
     # webhook do Bling, que não rejeita nunca.
     portal_tokens: str = ""
+
+    # ─── Plantão de aprovação dos vídeos (18/12/2026) ────────────────────
+    # O gerente de marketing do OpenBot aprova 1 vídeo pendente por marca
+    # quando o robô de postagem ficaria sem vídeo no próximo horário
+    # (services/marketing/plantao.py, rotas em routers/marketing_plantao.py).
+    # Quem chama entra pela porta dos gerentes, com a área Marketing.
+    #
+    # `gerentes`: os NOMES (como em Cadastros › Usuários › Tarefas › Gerentes
+    # do OpenBot) de quem pode aprovar, separados por vírgula. VAZIO = NINGUÉM
+    # APROVA; ler o estado e os pendentes continua valendo para quem tem a área.
+    marketing_plantao_gerentes: str = ""
+    # As marcas do plantão, pelo slug (a Charlots é `poofy`).
+    marketing_plantao_marcas: str = "uranyx,poofy"
+    # Quantos minutos antes do horário a janela abre (12:00 → 11:40). Antes
+    # disso quem escolhe é gente. Ela fecha na rodada do robô que atende a
+    # vaga (12:02 e 19:02), que não se configura aqui.
+    marketing_plantao_abre_min: int = 20
+    # Equipe cujos vídeos o plantão NÃO aprova (esperam uma pessoa). Vazio =
+    # aprova de qualquer equipe.
+    marketing_plantao_equipe_propria: str = ""
 
     # ─── Estoque para os sites Charlots e Uranyx (30/09/2026) ───────────
     # GET /api/sites/estoque, só leitura (routers/sites_estoque.py). O site

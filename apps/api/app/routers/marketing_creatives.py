@@ -868,30 +868,16 @@ def _aplica_feedback(row: MarketingCreative, texto: str | None) -> None:
     row.feedback_em = datetime.now(timezone.utc) if limpo else None
 
 
-@router.post("/{creative_id}/aprovar")
-async def aprovar_creative(
-    creative_id: UUID,
-    payload: AprovarIn,
-    session: Annotated[AsyncSession, Depends(get_session)],
-    user: Annotated[User, Depends(require_admin)],
-) -> dict[str, Any]:
-    row = await _get_row(session, creative_id)
-    _aplica_feedback(row, payload.feedback)
+async def exigencias_do_envio(
+    session: AsyncSession, row: MarketingCreative
+) -> tuple[list[tuple[MarketingCreativeFile, Path]], str, str]:
+    """O que a aprovação exige antes de mandar a linha ao MEGA: arquivo no disco, código do
+    produto, produto na Tabela de Preços e a pasta de fotos dele. Devolve (arquivos, sku, pasta)
+    ou levanta a recusa de sempre.
 
-    if payload.aprovado is False:
-        row.aprovado = False
-        # Reprovado sai da fila do robô de vez. Guardar a posição faria o
-        # vídeo, se um dia voltasse a ser aprovado, reaparecer lá na frente
-        # por uma escolha feita antes da recusa.
-        row.fila_posicao = None
-        await session.commit()
-        return _row_out(row)
-
-    if row.pushed_at is not None:  # já foi pro MEGA — só garante o V
-        row.aprovado = True
-        await session.commit()
-        return await _row_out_com_fila(session, row)
-
+    Separada para o plantão (services/marketing/plantao.py) conferir ANTES, com a mesma regra,
+    o que a aprovação recusaria: não há uma segunda lista de exigências.
+    """
     recs = list(row.files)
     if not recs:
         raise HTTPException(400, detail={"code": "sem_arquivo"})
@@ -925,6 +911,45 @@ async def aprovar_creative(
     dest = (product.fotos_path or "").strip()
     if not dest:
         raise HTTPException(400, detail={"code": "produto_sem_pasta"})
+    return paths, sku, dest
+
+
+@router.post("/{creative_id}/aprovar")
+async def aprovar_creative(
+    creative_id: UUID,
+    payload: AprovarIn,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_admin)],
+) -> dict[str, Any]:
+    row = await _get_row(session, creative_id)
+    return await decidir(session, row, payload, por=str(user.id))
+
+
+async def decidir(
+    session: AsyncSession, row: MarketingCreative, payload: AprovarIn, *, por: str
+) -> dict[str, Any]:
+    """A aprovação (ou a recusa) da linha: a regra ÚNICA, com o envio ao MEGA e o commit.
+
+    Quem chama: o clique do administrador (`aprovar_creative`) e o plantão do gerente de
+    marketing (routers/marketing_plantao.py). `por` é quem decidiu, para o log.
+    """
+    _aplica_feedback(row, payload.feedback)
+
+    if payload.aprovado is False:
+        row.aprovado = False
+        # Reprovado sai da fila do robô de vez. Guardar a posição faria o
+        # vídeo, se um dia voltasse a ser aprovado, reaparecer lá na frente
+        # por uma escolha feita antes da recusa.
+        row.fila_posicao = None
+        await session.commit()
+        return _row_out(row)
+
+    if row.pushed_at is not None:  # já foi pro MEGA — só garante o V
+        row.aprovado = True
+        await session.commit()
+        return await _row_out_com_fila(session, row)
+
+    paths, sku, dest = await exigencias_do_envio(session, row)
 
     try:
         with contextlib.ExitStack() as stack:
@@ -983,7 +1008,7 @@ async def aprovar_creative(
         sku=sku,
         dest=dest,
         n_files=len(paths),
-        user_id=str(user.id),
+        user_id=por,
     )
     out = await _row_out_com_fila(session, row)
     out["enviados"] = len(paths)
