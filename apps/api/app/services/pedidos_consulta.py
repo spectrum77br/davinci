@@ -1069,7 +1069,9 @@ async def numeros_na_cerca(
     `sem_tag_de_quem_devolve` (17/12/2026, Eduardo: "ela tem que ver para poder fazer os
     processos"): para quem faz a devolução pelos grupos a tag só corta nas situações do envio
     (`tags_dos_pedidos`), como na lista; fora delas, só a equipe. Vai nas rotas que só LEEM o
-    pedido (o painel, a ficha do Atendimento, as colunas da lista, a Manutenção) e no
+    pedido (o painel, a ficha do Atendimento, as colunas da lista), na Manutenção (que desde
+    18/12/2026 também grava por ela: PATCH, prévia e Finalizar, que cria z e dá entrada; é o único
+    caso de rota que mexe no estoque com esta chave, de propósito) e no
     Alterar/Incluir/Tirar produto (o passo da devolução: o produto enviado errado se troca no
     pedido antes de salvar a devolução, e a troca devolve ao estoque o que não saiu). Sem a chave
     (o padrão, o lado seguro para rota nova), a tag de sempre: é o caso das rotas que mexem no
