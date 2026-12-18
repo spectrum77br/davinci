@@ -30,7 +30,6 @@ class Refund(Base, TimestampMixin):
     chamado_resolvido: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
-    operacao: Mapped[str | None] = mapped_column(Text, nullable=True)
     conferido: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     # Carimbado por patch_refund quando `conferido` vira true (limpo em true->false).
     # Usado pelo quadro "Operacional — 3 meses" (Valuation) p/ agrupar reembolsos por mês.

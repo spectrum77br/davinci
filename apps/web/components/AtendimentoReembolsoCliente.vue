@@ -1,7 +1,7 @@
 <script lang="ts">
 // REEMBOLSO AO CLIENTE pela conversa (Novos procedimentos 3/6, 17/11/2026). O dono
 // aprovou: o reembolso do tipo Cliente, que a equipe lançava à mão na tela
-// Pós-venda › Reembolso (com o Pix solto em Chamado/Operação), passa a sair daqui,
+// Pós-venda › Reembolso (com o Pix solto no Chamado), passa a sair daqui,
 // da aba Pedido do painel da conversa, logo abaixo de "Valor pago pelo comprador"
 // (e no ramo sem retrato: TikTok, Amazon, Magalu).
 //  - O bloco lista os reembolsos que o pedido JÁ tem, de qualquer tipo, com a
