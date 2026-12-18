@@ -113,6 +113,8 @@ PAGINAS: dict[str, str] = {
     # M-1068 (17/12/2026): a aba Banco (/bancos, acima, fica para os registros antigos) virou a Conta
     # financeira do grupo Financeiro.
     "/cadastros/financeiro-conta-financeira": "Cadastros › Financeiro › Conta financeira",
+    # M-1094 (Financeiro fase 2, 17/12/2026): a aba Categoria (a categoria financeira).
+    "/cadastros/financeiro-categoria": "Cadastros › Financeiro › Categoria",
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
     "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
     "/cadastros/lojas-servidor": "Cadastros › Contas › Servidor",
@@ -316,6 +318,8 @@ API: dict[str, str] = {
     # M-971 (16/12/2026): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo.
     "/api/financeiro/agente-modelos/fornecedor": "Cadastros › Financeiro › Fornecedor modelo",
     "/api/financeiro/agente-modelos/cliente": "Cadastros › Financeiro › Cliente modelo",
+    # M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria.
+    "/api/financeiro/categorias": "Cadastros › Financeiro › Categoria",
     "/api/historico": "Cadastros › Usuários › Histórico",
 }
 
@@ -828,6 +832,16 @@ FRASES: dict[tuple[str, str], str] = {
     ("POST", "/api/gerentes-openbot"): "cadastrou um gerente do OpenBot",
     ("PATCH", "/api/gerentes-openbot/{gerente_id}"): "trocou as áreas de um gerente do OpenBot",
     ("DELETE", "/api/gerentes-openbot/{gerente_id}"): "revogou a senha de um gerente do OpenBot",
+    # M-1093 (17/12/2026): Cadastros › Financeiro › Categoria, a frase de cada ação. Só a frase: o
+    # antes e o depois vêm do gatilho (migration 0699, linhas de `financeiro_categorias`) e o evento
+    # fica só quando algo mudou (o "só conferir" da lixeira e o lote todo recusado não ficam).
+    ("POST", "/api/financeiro/categorias"): "cadastrou uma categoria financeira",
+    ("PATCH", "/api/financeiro/categorias/{categoria_id}"): "alterou uma categoria financeira",
+    ("DELETE", "/api/financeiro/categorias/{categoria_id}"): "excluiu uma categoria financeira",
+    (
+        "POST",
+        "/api/financeiro/categorias/excluir-varios",
+    ): "excluiu categorias financeiras (várias de uma vez)",
 }
 
 # Ver uma senha ou baixar um certificado: não muda nada, mas precisa ficar.
@@ -1066,6 +1080,8 @@ TABELAS: dict[str, str] = {
     "financeiro_agentes": "Fornecedor / Cliente (Cadastros › Financeiro)",
     # M-971 (migration 0675): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo.
     "financeiro_agente_modelos": "Cliente / Fornecedor modelo (Cadastros › Financeiro)",
+    # M-1093 (migration 0699): Cadastros › Financeiro › Categoria.
+    "financeiro_categorias": "Categoria financeira (Cadastros › Financeiro)",
     # M-746: Cadastros › Pedidos › Reembolso (os tipos de reembolso).
     "reembolso_tipos": "Tipo de reembolso (Cadastros › Pedidos)",
     # M-748: os reembolsos da tabela nova (Pedidos › Reembolsos) e a marca da virada.
@@ -1376,6 +1392,8 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     # M-971 (16/12/2026, migration 0675): o Cliente modelo / Fornecedor modelo do cadastro (a FK
     # mostra o nome do modelo).
     ("financeiro_agentes", "modelo_id"): "Modelo",
+    # M-1093 (17/12/2026, migration 0699): o Grupo da categoria financeira (a FK mostra o nome).
+    ("financeiro_categorias", "parent_id"): "Grupo",
     # M-832 (13/12/2026): a coluna da tela Cadastros › Pedidos › Serviços.
     ("pedido_servicos", "valor_maximo"): "Valor máximo",
     # M-833 (13/12/2026, migration 0634): a Situação de Pedidos › Reembolsos (no lugar do Tipo).

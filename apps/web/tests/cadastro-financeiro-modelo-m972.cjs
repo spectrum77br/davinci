@@ -141,13 +141,14 @@ async function montar({ aba = 'financeiro-cliente-modelo', admin = true, estado 
 {
   const g = nav.TABS_CADASTROS_GRUPO.find((t) => t.label === 'Financeiro')
   assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource]), [
+    ['Categoria', '/cadastros/financeiro-categoria', true, undefined], // M-1094
     ['Cliente', '/cadastros/financeiro-cliente', true, undefined],
     ['Cliente modelo', '/cadastros/financeiro-cliente-modelo', true, undefined],
     ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined], // M-1068
     ['Fornecedor', '/cadastros/financeiro-fornecedor', true, undefined],
     ['Fornecedor modelo', '/cadastros/financeiro-fornecedor-modelo', true, undefined],
   ], 'A–Z, todas só administrador')
-  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { role: 'admin' }).find((t) => t.label === 'Financeiro').to, '/cadastros/financeiro-cliente', 'o grupo segue abrindo em Cliente')
+  assert.equal(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, { role: 'admin' }).find((t) => t.label === 'Financeiro').to, '/cadastros/financeiro-categoria', 'M-1094: o grupo abre na primeira (Categoria)')
   for (const to of ['/cadastros/financeiro-cliente-modelo', '/cadastros/financeiro-fornecedor-modelo']) {
     assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, to).label, 'Financeiro', to)
   }
@@ -204,7 +205,7 @@ async function montar({ aba = 'financeiro-cliente-modelo', admin = true, estado 
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[1].includes('*Financeiro'), f[1].join())
-    assert.deepEqual(f[2], ['Cliente', '*Cliente modelo', 'Conta financeira', 'Fornecedor', 'Fornecedor modelo'])
+    assert.deepEqual(f[2], ['Categoria', 'Cliente', '*Cliente modelo', 'Conta financeira', 'Fornecedor', 'Fornecedor modelo'])
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)),
       ['layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
@@ -308,7 +309,7 @@ async function montar({ aba = 'financeiro-cliente-modelo', admin = true, estado 
     const t = await montar({ aba: 'financeiro-fornecedor-modelo', estado: { modelos: [] } })
     const h = await t.html()
     assert.deepEqual(t.chamadas, [['GET', '/api/financeiro/agente-modelos/fornecedor']])
-    assert.deepEqual(fileiras(h)[2], ['Cliente', 'Cliente modelo', 'Conta financeira', 'Fornecedor', '*Fornecedor modelo'])
+    assert.deepEqual(fileiras(h)[2], ['Categoria', 'Cliente', 'Cliente modelo', 'Conta financeira', 'Fornecedor', '*Fornecedor modelo'])
     assert.match(texto(tabela(h)), /Nenhum fornecedor modelo\./)
     assert.equal(contagem(h), '0 fornecedores modelo · 0 selecionados')
     assert.match(h, /<button[^>]*disabled[^>]*data-acao="excel"/, 'Excel desligado sem linha')
