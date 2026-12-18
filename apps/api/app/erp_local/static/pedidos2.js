@@ -208,6 +208,13 @@ function pvSubabaPedidos(){if(pvSubaba==='pedidos')return;pvIrParaSubaba('pedido
 function pvManutencaoPage(){return pmPagina();}
 const pvPresencial=s=>s?.channel==='presencial';
 const pvNumeroDaVenda=s=>pvPresencial(s)?s.bling_number:s.number;
+// M-1045 (17/12/2026, Prévia 185): o pedido para a pessoa é o nº NA PLATAFORMA; sem ele (balcão), o nº que a
+// venda já tem, sem "Bling". As chaves (pvNumeroDaVenda, pvNumeroDe, pvSaleKey, pvPicks, rotas, data-*) não mudam.
+const pvNumeroVisivel=s=>String(s?.number||s?.bling_number||'').trim();
+// texto puro (aviso, aria): o nome da plataforma + o nº ("Shopee 2612162AWPSD54"); balcão ou sem nº da plataforma: só o nº
+const pvPedidoTexto=s=>{const n=pvNumeroVisivel(s);if(!n||pvPresencial(s)||!s.number)return n;const nome=pvPlataformaNome(s);return nome?`${nome} ${n}`:n;};
+// título: símbolo (pvPlataformaMarca) + nº; sem nº da plataforma: sem símbolo
+const pvPedidoHtml=s=>{const n=pvNumeroVisivel(s);if(!n)return pvDash;const m=s.number&&!pvPresencial(s)?pvPlataformaMarca(s):'';return `<span class="pv-pedido-marca">${m}<span class="pv-pedido-num">${esc(n)}</span></span>`;};
 const pvSaleKey=s=>`${s.channel}|${s.store_id}|${pvNumeroDaVenda(s)}`;
 const pvNorm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
 const pvAZ=(a,b)=>String(a).localeCompare(String(b),'pt-BR');

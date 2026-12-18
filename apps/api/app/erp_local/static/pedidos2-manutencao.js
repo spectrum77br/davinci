@@ -709,7 +709,7 @@ function pmFinDesenhar(c,foco=''){
  const d=c.dialog;if(!d.isConnected)return;
  const a=document.activeElement,sel=foco||(a&&a!==d&&d.contains(a)?pmFinFocoDe(a):'');
  d.dataset.busy=c.busy?'1':'';
- const numero=c.previa?.pedido_marketplace||c.previa?.pedido;if(numero)d.querySelector('.pm-fin-pedido').textContent=`Pedido ${numero}`;
+ // M-1049: o cabeçalho "Pedido N" é montado uma vez no pmFinAbrir (com o símbolo); a prévia não o troca mais.
  d.querySelector('[data-pm-fin-corpo]').innerHTML=pmFinCorpo(c);
  const ir=d.querySelector('[data-pm-fin-ir]'),repetir=c.previa?.tentar_de_novo===true;
  ir.textContent=c.busy?(repetir?'Tentando…':'Finalizando…'):(repetir?'Tentar de novo':'Finalizar');ir.disabled=!pmFinPronto(c);
@@ -722,7 +722,10 @@ function pmFinAbrir(id){
  const i=pm.itens.find(x=>x.id===id);if(!i||!pmEdita()||(i.finalizado&&i.tentar_de_novo!==true)||pmFin?.busy)return;
  if(pmMenu||pmServ){pmMenu='';pmServ=null;pmDesenhar();}
  const numero=i.pedido_marketplace||i.pedido_bling||'';
- const d=openProductDialog('pm-fin',PM_FIN_TITULO,`<button type="button" class="pm-fin-x" data-pm-fin-fechar aria-label="Fechar" title="Fechar">×</button><p class="pm-fin-pedido">${esc(i.do_estoque?`Do estoque${i.defeito?` · ${i.defeito}`:''}`:`Pedido ${numero}`)}</p><div class="pm-fin-corpo" data-pm-fin-corpo></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-pm-fin-cancelar>Cancelar</button><button type="button" data-pm-fin-ir disabled>Finalizar</button></div>`);
+ // M-1049 (Prévia 185): "Pedido [símbolo] nº da plataforma" (sem ele, o nº que o pedido já tem), montado uma vez. Só o
+ // número e o defeito passam pelo esc(); o símbolo entra cru.
+ const cabeca=i.do_estoque?esc(`Do estoque${i.defeito?` · ${i.defeito}`:''}`):`Pedido ${pmMarcaPlat(i)}<span class="pv-mono">${esc(numero)}</span>`;
+ const d=openProductDialog('pm-fin',PM_FIN_TITULO,`<button type="button" class="pm-fin-x" data-pm-fin-fechar aria-label="Fechar" title="Fechar">×</button><p class="pm-fin-pedido">${cabeca}</p><div class="pm-fin-corpo" data-pm-fin-corpo></div><p class="p2-dialog-error" role="alert" hidden></p><div class="form-footer"><button type="button" class="secondary" data-pm-fin-cancelar>Cancelar</button><button type="button" data-pm-fin-ir disabled>Finalizar</button></div>`);
  d.classList.add('pm-fin-dialog');d.tabIndex=-1;
  const c=pmFin={id,dialog:d,previa:null,estado:'lendo',condicao:null,armazem:null,armTocado:false,campos:{},busy:false,seq:0};
  // O fundo: o aperto e o clique fora da caixa da janela (o clique no recuo dela, não).

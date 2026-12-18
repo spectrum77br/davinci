@@ -174,6 +174,8 @@ test('M-838: the window — × and "Pedido N", ONE line Descrição · Código �
  const j=await e.abrirCom('m1');
  assert.ok(j);assert.equal(j.querySelector('h2').textContent,'Finalizar manutenção');
  assert.equal(e.q('.pm-fin-pedido').textContent,'Pedido 2000018509205724');
+ // M-1049 (Prévia 185): o símbolo da plataforma antes do nº (o do ML é imagem, sem letra no texto).
+ assert.ok(e.q('.pm-fin-pedido .store-mark'));assert.equal(e.q('.pm-fin-pedido .pv-mono').textContent,'2000018509205724');
  assert.deepEqual(e.qa('.pm-fin-tabela th').map(x=>x.textContent),['Descrição','Código','Quantidade','Armazém*','Condição*']);
  assert.deepEqual(e.qa('.pm-fin-tabela tbody td').slice(0,3).map(x=>x.textContent),['Uranyx F105 12.64 - Preto','dg010','1']);
  assert.equal(e.q('select'),null,'nunca seletor com seta');
@@ -449,4 +451,16 @@ test('M-863: the Novo whose entrada did not finish — "Tentar de novo" with the
  e.f.falharEntrada=false;e.ir().click();await settle();
  assert.deepEqual(e.posts('m1').at(-1).body,{condicao:'Novo',armazem:null,campos:{}});
  assert.equal(e.cell('m1','Finalizado').getAttribute('title'),'Resolvido em 10/12/2026 · volta ao dg010 · armazém pi');
+});
+
+test('M-1049: o cabeçalho "Pedido [símbolo] nº" é montado uma vez — a prévia que chega sem o nº da plataforma (pedido 313500) não o troca, nem marcar uma caixinha',async()=>{
+ const m1={...PREVIAS_M838.m1,pedido:'313500'};delete m1.pedido_marketplace;
+ const e=await setup({previas:{...PREVIAS_M838,m1}});await e.entrar();
+ const cab=()=>e.q('.pm-fin-pedido');
+ await e.abrir('m1');
+ assert.equal(e.calls(`${ROTA}/m1/finalizar`,'GET').length,1,'a prévia foi lida');
+ assert.equal(cab().textContent,'Pedido 2000018509205724');assert.ok(cab().querySelector('.store-mark'));
+ await e.change(e.cond('Salvado'),true);await e.change(e.arm('.sp'),true);
+ assert.equal(cab().textContent,'Pedido 2000018509205724','não vira "Pedido 313500"');assert.ok(cab().querySelector('.store-mark'));
+ assert.ok(semBlingNemDevolucao(e));
 });
