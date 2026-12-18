@@ -479,8 +479,9 @@ async def test_gancho_em_observar_so_guarda_e_nunca_falha(c, estoque, monkeypatc
 def test_o_gancho_esta_na_rodada_do_minuto_depois_da_leitura_completa():
     fonte = inspect.getsource(saldo_lojas_erp.rodada)
     # 11/12: o gancho só roda com a chave das regras novas (com_regras) e leva a posição dela.
-    gancho = fonte.index("flex_motor.estoque_no_minuto(leitura_com_regras(leitura))")
-    assert fonte.index("if com_regras(leitura.estado) != DESLIGADO:") < gancho
+    # M-1110 (18/12): a posição que vale para o Flex (posicao_flex: a chave dele ou a das regras).
+    gancho = fonte.index("flex_motor.estoque_no_minuto(leitura_flex(leitura))")
+    assert fonte.index("if posicao_flex(leitura.estado) != DESLIGADO:") < gancho
     assert fonte.index("if not leitura.completa:") < gancho < fonte.index("== OBSERVAR:")
 
 

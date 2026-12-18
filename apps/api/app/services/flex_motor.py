@@ -106,6 +106,10 @@ M-707 (10/12/2026) — o Flex pela chave "Estoque de venda" (services/saldo_loja
 flex_config.sem_aprovacao). Desligada = o robô de antes, letra por letra (a aprovação, o
 desligado à mão, products.stock e o Bling), em qualquer posição do Estoque de venda; em
 "observar", a regra nova só é registrada (flex_tag_conta).
+M-1110 (18/12/2026): o Flex tem chave própria (FLEX_PELO_ESTOQUE, nasce LIGADA —
+saldo_lojas_erp.flex_pelo_estoque). Ligada, vale a posição do Estoque de venda como o ERP diz
+(`estado_flex`, `ler_saldos_flex`) e o "sem aprovação", com a chave das regras novas em qualquer
+posição (ela segue só para a Prioridade, o brinde e a Troca). Desligada, o parágrafo acima.
   • Sem aprovação em NENHUMA posição: o LIGAR não espera pessoa, "Esperando
     aprovação" e "Desligado à mão" saem (a marca velha é limpa na rodada) e o
     desligado por uma pessoa volta pela regra da posição. A recusa da
@@ -1562,7 +1566,7 @@ async def _ler_estoque() -> tuple[EstoqueFlex | None, str | None]:
     from app.services import saldo_lojas_erp
 
     try:
-        leitura = await saldo_lojas_erp.ler_saldos_regras()
+        leitura = await saldo_lojas_erp.ler_saldos_flex()  # M-1110: a chave do Flex
     except Exception as exc:  # noqa: BLE001 — sem leitura, a rodada não mexe em nada
         logger.warning("flex_estoque_nao_leu", erro=str(exc)[:200])
         return None, "a leitura do Estoque falhou"

@@ -1070,6 +1070,18 @@ def _flex_local_de_fabrica():
 
 
 @pytest.fixture(autouse=True)
+def _flex_pelo_estoque_legado(request, monkeypatch):
+    """M-1110 (18/12/2026): a chave FLEX_PELO_ESTOQUE nasce LIGADA (o Flex pelo Estoque, sem
+    aprovação). Os testes do Flex de ANTES foram escritos com o Flex passando pela trava das regras
+    novas (ESTOQUE_VENDA_PRIORIDADE_FLEX: a aprovação, products.stock e o Bling): para eles a chave
+    fica desligada. O teste marcado `flex_pelo_estoque` (os da M-1110 a M-1114) vê a chave como
+    ela nasce."""
+    if request.node.get_closest_marker("flex_pelo_estoque"):
+        return
+    monkeypatch.setattr(get_settings(), "flex_pelo_estoque", False)
+
+
+@pytest.fixture(autouse=True)
 def _registro_threema_sem_disjuntor():
     """O registro dos envios do Threema pula a gravação por 60 s depois de
     uma falha (disjuntor do processo, `threema_registro`): um teste que
@@ -1192,6 +1204,10 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers", "espera_na_chegada: a espera de silêncio pela chegada ao banco (03/11/2026)"
+    )
+    config.addinivalue_line(
+        "markers",
+        "flex_pelo_estoque: a chave FLEX_PELO_ESTOQUE como ela nasce (ligada, M-1110)",
     )
 
 
