@@ -28,6 +28,8 @@
 //    (marcou = enviar; desmarcou = desligado; a conta em simular que não foi mexida fica como está; o
 //    texto novo vai só para as contas que tinham o texto mostrado, nas partes DELAS).
 //    Sem `atendimento_mexe`: só leitura.
+//    M-1066 (17/12/2026, o dono: o Duoke não faz mais parte da operação): ligar uma conta é só
+//    marcar e Gravar — sem as confirmações de antes. O aviso ao desmarcar uma conta em enviar fica.
 //  - Embaixo, o Histórico: Data | Conta | Pedido | Situação (as 20 últimas).
 
 export type LojaDaMensagem = {
@@ -80,7 +82,7 @@ export const ROTAS = {
 export const LIMITE_HISTORICO = 20
 export type HistoricoLinha = { data: string | null; conta: string; pedido: string; situacao: 'Enviada' | 'Falhou'; tentativas: number }
 export type Parte = LojaDaMensagem['partes'][number]
-export type CorpoRegra = { modo?: 'desligado' | 'enviar'; partes?: Parte[]; desliguei_no_duoke?: boolean; troca_sem_criterio?: boolean }
+export type CorpoRegra = { modo?: 'desligado' | 'enviar'; partes?: Parte[] }
 export type PassoGravar = { integration_id: string; loja: string; liga: boolean; corpo: CorpoRegra }
 
 // Os erros do PUT e do teste da Amazon (os textos de MensagensClienteModal.vue).
@@ -176,9 +178,9 @@ export function subtituloDaFicha(l: LinhaMensagem): string {
   }
   return `${l.plataforma} · chat da loja · liga e desliga por conta`
 }
-// O aviso ao desmarcar uma conta em enviar (o de hoje, AtendimentoAutomaticas.vue).
+// O aviso ao desmarcar uma conta em enviar (o de AtendimentoAutomaticas.vue, sem o Duoke: M-1066).
 export function avisoDesligar(mensagem: string, loja: string): string {
-  return `Tirar "${mensagem}" de ENVIAR em ${loja}?\n\nO DaVinci para de mandar esta mensagem nesta conta. Se ela já foi desligada no Duoke, o comprador fica sem — religue no Duoke antes.`
+  return `Tirar "${mensagem}" de ENVIAR em ${loja}?\n\nO DaVinci para de mandar esta mensagem nesta conta: o comprador fica sem ela.`
 }
 export function rotuloDaParte(tipo: string): string {
   return tipo === 'cartao_pedido' ? 'Cartão do pedido' : tipo === 'figurinha' ? 'Figurinha' : tipo === 'resposta_publica' ? 'Resposta pública' : 'Texto'
@@ -375,12 +377,9 @@ const formAmz = reactive({ ativo: true, assunto: '', corpo: '' })
 const emailTeste = ref('')
 const mudouAmz = computed(() => !!amz.value && (formAmz.ativo !== amz.value.ativo || formAmz.assunto !== amz.value.assunto || formAmz.corpo !== amz.value.corpo))
 
-// Chat: as caixinhas das contas, as partes em edição e a confirmação de ligar.
+// Chat: as caixinhas das contas e as partes em edição.
 const marcadas = reactive<Record<string, boolean>>({})
 const editadas = ref<Parte[]>([])
-const desligueiNoDuoke = ref(false)
-const trocaSemCriterio = ref(false)
-const criterioFalhou = ref<string[]>([])
 const previa = ref<{ partes: Parte[]; motivos: string[] } | null>(null)
 
 const historico = ref<HistoricoLinha[] | null>(null)
@@ -389,9 +388,6 @@ const historicoErro = ref<string | null>(null)
 function prepararFicha() {
   erroFicha.value = null
   previa.value = null
-  desligueiNoDuoke.value = false
-  trocaSemCriterio.value = false
-  criterioFalhou.value = []
   if (amz.value) {
     Object.assign(formAmz, { ativo: amz.value.ativo, assunto: amz.value.assunto, corpo: amz.value.corpo })
     if (!emailTeste.value) emailTeste.value = auth.user?.email || ''
@@ -470,13 +466,7 @@ async function testarAmazon() {
 }
 
 const plano = computed(() => (det.value ? planoDeGravacao(det.value, marcadas, editadas.value) : []))
-const ligando = computed(() => plano.value.filter((p) => p.liga))
-const pedeDuoke = computed(() => !!det.value && !det.value.duoke_nao_manda && ligando.value.length > 0)
-const pedeCriterio = computed(() => !!det.value && !det.value.duoke_nao_manda && ligando.value.some((p) => {
-  const l = det.value!.lojas.find((x) => x.integration_id === p.integration_id)
-  return !l?.pode_trocar || criterioFalhou.value.includes(p.integration_id)
-}))
-const podeGravarChat = computed(() => mexe.value && plano.value.length > 0 && (!pedeDuoke.value || desligueiNoDuoke.value) && (!pedeCriterio.value || trocaSemCriterio.value))
+const podeGravarChat = computed(() => mexe.value && plano.value.length > 0)
 const outroTexto = computed(() => (det.value && !det.value.textos_iguais ? lojasDeOutroTexto(det.value) : []))
 
 function marcarConta(l: LojaDaMensagem, sim: boolean, ev?: Event) {
@@ -512,19 +502,10 @@ async function gravarChat() {
   let feitas = 0
   try {
     for (const p of plano.value) {
-      const corpo: CorpoRegra = { ...p.corpo }
-      if (p.liga && !d.duoke_nao_manda) {
-        corpo.desliguei_no_duoke = true
-        if (pedeCriterio.value) corpo.troca_sem_criterio = true
-      }
       try {
-        await api(ROTAS.regra(d.automacao, p.integration_id), { method: 'PATCH', body: corpo })
+        await api(ROTAS.regra(d.automacao, p.integration_id), { method: 'PATCH', body: p.corpo })
         feitas++
       } catch (e: any) {
-        if (e?.data?.detail?.code === 'criterio_nao_passou') {
-          criterioFalhou.value = [...criterioFalhou.value, p.integration_id]
-          trocaSemCriterio.value = false
-        }
         const er = erroDaAutomacao(e, 'Não consegui gravar')
         erroFicha.value = { texto: `${p.loja}: ${er.texto}`, motivos: er.motivos }
         break
@@ -532,11 +513,9 @@ async function gravarChat() {
     }
     if (feitas) {
       const falhou = erroFicha.value
-      const falhas = criterioFalhou.value
       await depoisDeGravar(`Gravado em ${feitas} ${feitas === 1 ? 'conta' : 'contas'}.`, !falhou)
       if (falhou) {
         erroFicha.value = falhou
-        criterioFalhou.value = falhas
         okFicha.value = null
       }
     }
@@ -763,17 +742,6 @@ function classeDaCelula(c: ChaveColuna, l: LinhaMensagem): string {
           <p v-if="Object.keys(det.campos || {}).length" class="text-xs text-muted-foreground" data-campos>
             Campos: <code v-for="(desc, campo) in det.campos" :key="campo" class="mr-1 font-mono" :title="desc">{{ '{' + campo + '}' }}</code>
           </p>
-          <!-- Ligar uma conta: as confirmações de hoje (AtendimentoAutomaticas). -->
-          <div v-if="pedeDuoke" class="space-y-1 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200" data-confirmar-ligar>
-            <label class="flex items-start gap-1.5">
-              <input v-model="desligueiNoDuoke" type="checkbox" class="mt-0.5 size-4 accent-primary" data-campo="desliguei-no-duoke" />
-              Desliguei estas contas no Duoke: {{ ligando.map((p) => p.loja).join(', ') }}
-            </label>
-            <label v-if="pedeCriterio" class="flex items-start gap-1.5">
-              <input v-model="trocaSemCriterio" type="checkbox" class="mt-0.5 size-4 accent-primary" data-campo="troca-sem-criterio" />
-              Sei que o critério não passou e quero ligar mesmo assim
-            </label>
-          </div>
           <div class="flex flex-wrap items-center justify-end gap-2">
             <button type="button" class="btn btn-sm h-7 py-0" :disabled="ocupado || !editadas.length" data-acao="ver-previa" @click="verPrevia">
               <Eye class="mr-1 size-4" /> Ver prévia

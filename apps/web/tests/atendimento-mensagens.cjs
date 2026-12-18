@@ -76,8 +76,8 @@ const templateSrc = semComentarios(tela.descriptor.template.content)
   assert.match(pagina, /\(a\.value !== 'mensagens' \|\| ehAdmin\.value\)/, 'só o administrador')
   assert.match(pagina, /function abasDe\(veEmail: boolean, veGerente: boolean\)/, 'os 2 argumentos')
   assert.match(pagina, /<LazyAtendimentoMensagens v-if="aba === 'mensagens'" \/>/)
-  // Sem "Bling" e sem símbolos nos títulos.
-  assert.doesNotMatch(templateSrc, /Bling/)
+  // Sem "Bling" e sem símbolos nos títulos; M-1066: nenhum texto de tela cita o Duoke.
+  assert.doesNotMatch(templateSrc, /Bling|Duoke/)
 }
 
 // ------------------------------------------------ o contrato com o backend (M-1059)
@@ -401,18 +401,17 @@ async function principal() {
     assert.equal(t.estado.plano.length, 0)
     assert.match(ficha, /<button[^>]*disabled[^>]*data-acao="gravar-chat"/)
 
-    // Liga a Mega e muda o texto: pede o Duoke; o PATCH só das mudadas.
+    // Liga a Mega e muda o texto. M-1066: ligar não abre quadro nenhum (sem o Duoke e sem o
+    // critério); o PATCH só das mudadas.
     t.estado.marcarConta(t.estado.det.lojas.find((l) => l.integration_id === 's-mega'), true)
     t.estado.mudarTexto(0, 'Sua mala chegou, {comprador}!')
     html = await t.html()
-    assert.match(html, /data-confirmar-ligar[\s\S]*Desliguei estas contas no Duoke: Mega/)
-    assert.doesNotMatch(html, /data-campo="troca-sem-criterio"/, 'a Mega passa no critério')
-    assert.match(html, /<button[^>]*disabled[^>]*data-acao="gravar-chat"/, 'sem o Duoke marcado, não grava')
+    assert.doesNotMatch(html, /data-confirmar-ligar|desliguei-no-duoke|troca-sem-criterio|Duoke/)
+    assert.doesNotMatch(html, /<button[^>]*disabled[^>]*data-acao="gravar-chat"/, 'grava direto')
     // A prévia com as partes em edição.
     await t.estado.verPrevia()
     assert.deepEqual(t.chamadas.at(-1).body, { automacao: 'shopee_entregue', integration_id: 's-kia', partes: [{ tipo: 'texto', texto: 'Sua mala chegou, {comprador}!' }] })
     assert.match(await t.html(), /data-previa[\s\S]*Sua mala chegou, maria\.silva!/)
-    t.estado.desligueiNoDuoke = true
     await t.estado.gravarChat()
     const patches = t.chamadas.filter((c) => c.method === 'PATCH')
     assert.deepEqual(patches.map((c) => c.url.split('/').at(-1)), ['s-bela', 's-kia', 's-luz', 's-mega'], 'só as que mudaram (a Atlas, de outro texto, não)')
@@ -420,7 +419,7 @@ async function principal() {
     // A Bela (desligada, mesmo texto): só as partes DELA com o texto trocado (cartão e figurinha ficam).
     assert.deepEqual(corpo['s-bela'], { partes: [cartao, { tipo: 'texto', texto: 'Sua mala chegou, {comprador}!' }, fig] })
     assert.deepEqual(corpo['s-kia'], { partes: [{ tipo: 'texto', texto: 'Sua mala chegou, {comprador}!' }] })
-    assert.deepEqual(corpo['s-mega'], { modo: 'enviar', partes: [cartao, { tipo: 'texto', texto: 'Sua mala chegou, {comprador}!' }], desliguei_no_duoke: true })
+    assert.deepEqual(corpo['s-mega'], { modo: 'enviar', partes: [cartao, { tipo: 'texto', texto: 'Sua mala chegou, {comprador}!' }] }, 'só o modo e as partes')
     assert.equal(t.chamadas.filter((c) => c.url === M.ROTAS.lista()).length, 2, 'gravou: relê a lista')
     assert.match(await t.html(), /data-ok>Gravado em 4 contas\.</)
 
@@ -432,19 +431,25 @@ async function principal() {
     const kia = t2.estado.det.lojas.find((l) => l.integration_id === 's-kia')
     t2.estado.marcarConta(kia, false)
     assert.equal(avisos.length, 1)
-    assert.match(avisos[0], /^Tirar "Entregue" de ENVIAR em Kia\?/)
+    assert.match(avisos[0], /^Tirar "Entregue" de ENVIAR em Kia\?\n\nO DaVinci para de mandar esta mensagem nesta conta: o comprador fica sem ela\.$/)
+    assert.doesNotMatch(avisos[0], /Duoke/, 'M-1066: nenhum texto de tela cita o Duoke')
     assert.equal(t2.estado.marcadas['s-kia'], true)
-    // A Kia não passa no critério: ligar de novo uma conta assim pede o "sei disso".
+    // Confirmou: desmarca, e o Gravar manda só o modo desligado.
+    const t2b = montar({ respostas: respostas({ ...LISTA, linhas: [ENTREGUE] }), confirmar: () => true })
+    await t2b.montar()
+    t2b.estado.abrir(t2b.estado.naTela[0])
+    t2b.estado.marcarConta(t2b.estado.det.lojas.find((l) => l.integration_id === 's-kia'), false)
+    await t2b.estado.gravarChat()
+    assert.deepEqual(t2b.chamadas.filter((c) => c.method === 'PATCH').map((c) => [c.url.split('/').at(-1), c.body]), [['s-kia', { modo: 'desligado' }]])
+    // A Kia não passa no critério (pode_trocar falso): M-1066, ligar não pede o "sei disso".
     const t3 = montar({ respostas: respostas({ ...LISTA, linhas: [{ ...ENTREGUE, detalhe: { ...ENTREGUE.detalhe, lojas: ENTREGUE.detalhe.lojas.map((l) => (l.integration_id === 's-kia' ? { ...l, modo: 'desligado' } : l)) } }] }) })
     await t3.montar()
     t3.estado.abrir(t3.estado.naTela[0])
     t3.estado.marcarConta(t3.estado.det.lojas.find((l) => l.integration_id === 's-kia'), true)
-    assert.match(await t3.html(), /data-campo="troca-sem-criterio"/)
-    t3.estado.desligueiNoDuoke = true
-    assert.equal(t3.estado.podeGravarChat, false)
-    t3.estado.trocaSemCriterio = true
+    assert.doesNotMatch(await t3.html(), /troca-sem-criterio|data-confirmar-ligar/)
+    assert.equal(t3.estado.podeGravarChat, true)
     await t3.estado.gravarChat()
-    assert.deepEqual(t3.chamadas.find((c) => c.method === 'PATCH').body, { modo: 'enviar', desliguei_no_duoke: true, troca_sem_criterio: true })
+    assert.deepEqual(t3.chamadas.find((c) => c.method === 'PATCH').body, { modo: 'enviar' })
 
     // O brinde (duoke_nao_manda): ligar não pede o Duoke.
     const BRINDE = chat('shopee_nao_pago_brinde', 'Shopee', 'Pedido não pago, com brinde por faixa', 'Não pago → 3 h', [lojaX('s-kia', 'Kia', 'desligado', [cartao, { tipo: 'texto', texto: 'Ganhe um brinde!' }])])
@@ -478,7 +483,6 @@ async function principal() {
     t6.estado.abrir(t6.estado.naTela[0])
     t6.estado.marcarConta(t6.estado.det.lojas.find((l) => l.integration_id === 's-mega'), true)
     t6.estado.mudarTexto(0, 'Sua mala chegou, {comprador}!')
-    t6.estado.desligueiNoDuoke = true
     await t6.estado.gravarChat()
     assert.deepEqual(t6.chamadas.filter((c) => c.method === 'PATCH').map((c) => c.url.split('/').at(-1)), ['s-bela', 's-kia'], 'parou na que falhou')
     assert.equal(t6.chamadas.filter((c) => c.url === M.ROTAS.lista()).length, 2, 'releu a lista')

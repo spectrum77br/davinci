@@ -1806,8 +1806,10 @@ async def test_patch_enviar_recusado_sem_a_chave_e_texto_invalido(db, client, pe
     r = await client.patch(url, json={"modo": "enviar", "desliguei_no_duoke": True})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "envio_geral_desligado"
     _chaves.atendimento_envio_ativo = True
+    # M-1066 (17/12/2026): sem a confirmação do Duoke, ligar é só marcar e gravar.
     r = await client.patch(url, json={"modo": "enviar"})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "confirmar_duoke"
+    assert r.status_code == 200, r.text
+    assert r.json()["regra"]["modo"] == "enviar"
     # Campanha da Shopee sem o auto_reply confirmado.
     r = await client.patch(
         f"/api/atendimento/automacoes/shopee_convite/{integ.id}",
@@ -1824,7 +1826,8 @@ async def test_patch_enviar_recusado_sem_a_chave_e_texto_invalido(db, client, pe
         f"/api/atendimento/automacoes/shopee_opcao_4/{integ.id}", json={"modo": "simular"}
     )
     assert r.status_code == 422 and r.json()["detail"]["code"] == "sem_texto"
-    assert (await db.scalar(select(func.count()).select_from(AtendimentoAutomacaoRegra))) == 0
+    # Só a do menu, que foi para enviar (M-1066); as recusadas não criaram regra.
+    assert (await db.scalar(select(func.count()).select_from(AtendimentoAutomacaoRegra))) == 1
 
 
 async def test_patch_cria_regra_sobe_versao_e_rearma_na_troca(db, client, pessoa, _chaves):
@@ -1868,13 +1871,9 @@ async def test_patch_cria_regra_sobe_versao_e_rearma_na_troca(db, client, pessoa
     await db.commit()
     _chaves.atendimento_automacoes_envio = True
     _chaves.atendimento_envio_ativo = True
-    # O critério da troca não passou NESTA loja (1 caso): pede a confirmação.
-    r = await client.patch(url, json={"modo": "enviar", "desliguei_no_duoke": True})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "criterio_nao_passou"
-    assert "poucos casos (1 de 30)" in r.json()["detail"]["motivos"]
-    r = await client.patch(
-        url, json={"modo": "enviar", "desliguei_no_duoke": True, "troca_sem_criterio": True}
-    )
+    # M-1066 (17/12/2026): o critério da troca não passou NESTA loja (1 caso) e não pede mais
+    # confirmação nenhuma.
+    r = await client.patch(url, json={"modo": "enviar"})
     assert r.status_code == 200, r.text
     assert r.json()["rearmadas"] == 1 and r.json()["regra"]["enviar_desde"]
     [linha] = await _linhas(db)
@@ -1883,8 +1882,8 @@ async def test_patch_cria_regra_sobe_versao_e_rearma_na_troca(db, client, pessoa
 
 async def test_criterio_da_troca_e_da_loja_em_7_dias(db, client, pessoa, _chaves):
     """O selo da automação soma as lojas; a troca é loja por loja: a lista traz o
-    critério de cada loja (sempre 7 dias), e o PATCH para enviar exige o da loja —
-    ou a confirmação explícita de quem troca sem ele."""
+    critério de cada loja (sempre 7 dias). Desde a M-1066 (17/12/2026) o PATCH para
+    enviar não o exige mais (o critério comparava com o Duoke, que saiu da operação)."""
     _chaves.atendimento_automacoes_envio = True
     _chaves.atendimento_envio_ativo = True
     boa, _ = await _loja(db, pessoa, "barbosa")
@@ -1926,20 +1925,17 @@ async def test_criterio_da_troca_e_da_loja_em_7_dias(db, client, pessoa, _chaves
     assert por_loja["barbosa"]["faltam_h"] == 0 and por_loja["barbosa"]["dias_de_dados"] >= 7.9
     # A soma das lojas passaria (43 casos) — e não vale para a loja fraca.
     assert menu["total_periodo"]["pode_trocar"] is True
+    # M-1066 (17/12/2026): o critério continua na lista (informação), mas o PATCH não o pede
+    # mais: a loja fraca também vai para enviar, sem confirmação.
     r = await client.patch(
         f"/api/atendimento/automacoes/shopee_menu/{fraca.id}",
-        json={"modo": "enviar", "desliguei_no_duoke": True},
-    )
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "criterio_nao_passou"
-    assert r.json()["detail"]["motivos"] == ["poucos casos (3 de 30)"]
-    r = await client.patch(
-        f"/api/atendimento/automacoes/shopee_menu/{boa.id}",
-        json={"modo": "enviar", "desliguei_no_duoke": True},
+        json={"modo": "enviar"},
     )
     assert r.status_code == 200, r.text
+    assert r.json()["regra"]["modo"] == "enviar"
     r = await client.patch(
-        f"/api/atendimento/automacoes/shopee_menu/{fraca.id}",
-        json={"modo": "enviar", "desliguei_no_duoke": True, "troca_sem_criterio": True},
+        f"/api/atendimento/automacoes/shopee_menu/{boa.id}",
+        json={"modo": "enviar"},
     )
     assert r.status_code == 200, r.text
 
@@ -1950,8 +1946,8 @@ async def test_lista_e_patch_pedem_7_dias_de_dados_na_loja(db, client, pessoa, _
     Com os números bons, a loja sem 7 dias de dados da regra não troca: a lista
     diz quanto falta ("faltam 6 dias"), a conta do período e a rota da conta
     também, e o PATCH para enviar continua recusando pela chave de envio
-    desligada ANTES de tudo; com as chaves, recusa pelo critério (422), e a
-    marcação "sei disso" troca mesmo assim.
+    desligada ANTES de tudo; com as chaves, desde a M-1066 (17/12/2026), troca
+    sem pedir o critério.
     """
     integ, _ = await _loja(db, pessoa, "atv")
     agora = datetime.now(UTC)
@@ -1998,9 +1994,8 @@ async def test_lista_e_patch_pedem_7_dias_de_dados_na_loja(db, client, pessoa, _
         assert r.status_code == 409 and r.json()["detail"]["code"] == "envio_desligado"
     _chaves.atendimento_automacoes_envio = True
     _chaves.atendimento_envio_ativo = True
-    r = await client.patch(url, json={"modo": "enviar", "desliguei_no_duoke": True})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "criterio_nao_passou"
-    assert r.json()["detail"]["motivos"] == [falta]
+    # M-1066 (17/12/2026): com as chaves, vai para enviar sem pedir o critério (os dois campos
+    # de antes ainda são aceitos e ignorados).
     r = await client.patch(url, json=corpo)
     assert r.status_code == 200, r.text
     assert r.json()["regra"]["modo"] == "enviar"

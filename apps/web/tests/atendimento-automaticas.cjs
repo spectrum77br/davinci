@@ -203,15 +203,16 @@ const constPy = (fonte, prefixo) => Object.fromEntries([...fonte.matchAll(new Re
   assert.match(corpoDef(comparar, 'somar'), /saida\["atraso_mediana_s"\] = /, 'a soma das lojas refaz a mediana do atraso')
   // O critério da troca da loja é sempre de 7 dias (o período da tela muda a conta, não ele).
   assert.match(rota, /^CRITERIO_DIAS = 7$/m)
-  // ... e 7 dias de DADOS da regra na loja (06/10): a lista, a conta e o PATCH.
+  // ... e 7 dias de DADOS da regra na loja (06/10): a lista e a conta.
   assert.match(comparar, /^CRITERIO_DIAS = 7$/m)
   assert.match(listar, /inicios = await comparar\.inicio_dos_dados\(session\)/)
   assert.equal((listar.match(/inicios=inicios/g) || []).length, 3, 'as três contas da lista com os dias')
   assert.match(listar, /criterio = e7\.get\(\(aut\.codigo, integ\.id\)\) or comparar\.com_os_dias\(\n\s+comparar\.resumir\(\{\}, aut\), desde=inicios\.get\(\(aut\.codigo, integ\.id\)\), agora=agora\n\s+\)/)
+  // M-1066 (17/12/2026, o dono: o Duoke não faz mais parte da operação): o PATCH para enviar não
+  // pede mais o critério da troca nem o "desliguei no Duoke"; os bloqueios reais (o 409) ficam.
   const patch = corpoDef(rota, 'mudar_regra')
-  assert.match(patch, /inicios = await comparar\.inicio_dos_dados\(\n\s+session, automacao=aut\.codigo, integration_id=integ\.id\n\s+\)/)
-  assert.match(patch, /inicios=inicios,/)
-  assert.ok(patch.indexOf('_por_que_nao_enviar(aut, canal, chaves())') < patch.indexOf('inicio_dos_dados('), 'o envio desligado recusa antes do critério')
+  assert.doesNotMatch(patch, /inicio_dos_dados\(|comparar\.estatisticas\(|"criterio_nao_passou"|"confirmar_duoke"/)
+  assert.match(patch, /motivos = _por_que_nao_enviar\(aut, canal, chaves\(\)\)/, 'o 409 continua')
   assert.match(corpoDef(rota, 'estatisticas'), /inicios=inicios,/, 'a rota da conta também')
   // O "faltam N dias" da tela = o da API (meio dia arredonda para cima nos dois).
   assert.match(corpoDef(comparar, 'texto_falta'), /d = max\(1, int\(faltam_h \/ 24 \+ 0\.5\)\)/)

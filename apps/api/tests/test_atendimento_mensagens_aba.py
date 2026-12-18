@@ -38,6 +38,8 @@ def _chaves(monkeypatch):
     monkeypatch.setattr(s, "atendimento_automacoes_envio", False)
     monkeypatch.setattr(s, "atendimento_envio_ativo", False)
     monkeypatch.setattr(s, "amazon_mensagens_cliente", False)
+    monkeypatch.setattr(s, "shopee_mensagens_comprador", True)
+    monkeypatch.setattr(s, "atendimento_automacoes_shopee_auto_reply", False)
     monkeypatch.setattr(rota, "SO_ADMIN", False)
     return s
 
@@ -309,3 +311,59 @@ async def test_so_admin_le_e_o_403_vem_antes_do_404(client, make_user, auth_as):
         r = await client.get(caminho)
         assert r.status_code == 403, caminho
         assert r.json()["detail"]["code"] == "admin_only"
+
+
+# ─────────────── M-1066: ligar uma conta sem as confirmações do Duoke e do critério ───────────────
+
+
+@pytest.fixture
+def _envio_ligado(_chaves):
+    _chaves.atendimento_automacoes_envio = True
+    _chaves.atendimento_envio_ativo = True
+    return _chaves
+
+
+@pytest.mark.parametrize(
+    "corpo",
+    [
+        {"modo": "enviar"},
+        # Quem ainda mandar os dois campos de antes não leva erro: são ignorados.
+        {"modo": "enviar", "desliguei_no_duoke": True, "troca_sem_criterio": True},
+        {"modo": "enviar", "desliguei_no_duoke": False, "troca_sem_criterio": False},
+    ],
+)
+async def test_patch_para_enviar_sem_duoke_nem_criterio(db, client, admin, _envio_ligado, corpo):
+    loja, _ = await _loja(db, admin, "mini", "tiktok")
+    # Uma regra em simular sem caso nenhum: o critério da troca NÃO passou nesta loja.
+    await _regra(db, loja, "tiktok_duvida_2h", modo="simular")
+    lista = await client.get(
+        "/api/atendimento/automacoes", params={"plataforma": "tiktok", "dias": 7}
+    )
+    duvida = next(a for a in lista.json()["automacoes"] if a["codigo"] == "tiktok_duvida_2h")
+    assert duvida["lojas"][0]["pode_trocar"] is False
+    r = await client.patch(f"/api/atendimento/automacoes/tiktok_duvida_2h/{loja.id}", json=corpo)
+    assert r.status_code == 200, r.text
+    assert r.json()["regra"]["modo"] == "enviar" and r.json()["regra"]["enviar_desde"]
+    # A lista da aba Mensagens conta a loja ligada.
+    p = _por_chave((await client.get(URL)).json())
+    assert p["tiktok_duvida_2h"]["contas_ligadas"] == "1 de 1"
+
+
+async def test_os_bloqueios_reais_continuam(db, client, admin, _chaves):
+    loja, canal = await _loja(db, admin, "mini", "tiktok")
+    url = f"/api/atendimento/automacoes/tiktok_duvida_2h/{loja.id}"
+    # A chave de envio desligada: 409, como antes.
+    r = await client.patch(url, json={"modo": "enviar"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "envio_desligado"
+    _chaves.atendimento_automacoes_envio = True
+    _chaves.atendimento_envio_ativo = True
+    # A que só simula: 409 so_simulacao.
+    r = await client.patch(
+        f"/api/atendimento/automacoes/tiktok_pedido_recebido/{loja.id}", json={"modo": "enviar"}
+    )
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "so_simulacao"
+    # A loja sem acesso: 409 loja_sem_acesso.
+    canal.status = "sem_escopo"
+    await db.commit()
+    r = await client.patch(url, json={"modo": "enviar"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "loja_sem_acesso"

@@ -28,11 +28,9 @@ Esta é a aba "Automáticas" do /atendimento:
         automática (a chave E o envio por ela no adaptador), na loja sem
         acesso e na regra sem texto — e SEMPRE na automação que só simula
         (`so_simulacao`, também na regra que já estivesse em `enviar`: qualquer
-        mudança nela tem de levá-la para simular ou desligado); e pede (422)
-        a confirmação "desliguei no Duoke" e, se o critério da troca não
-        passou NESTA loja em 7 dias (com os 7 dias de dados da regra nela), a
-        confirmação de que a pessoa sabe disso (`troca_sem_criterio`). A chave
-        de envio desligada recusa (409) antes de tudo isso. O texto passa no
+        mudança nela tem de levá-la para simular ou desligado). Ligar é só
+        marcar e gravar (M-1066, 17/12/2026: o Duoke não faz mais parte da
+        operação). O texto passa no
         validador (422 com os motivos). Sobe a versão, carimba
         `ligada_desde`/`enviar_desde` e, na troca `simular → enviar`, rearma
         as linhas ainda válidas.
@@ -640,10 +638,10 @@ class RegraIn(BaseModel):
     condicoes: dict[str, Any] | None = None
     teto_dia: int | None = Field(default=None, ge=0, le=6000)
     sem_teto: bool = False
-    # "Desliguei esta automação desta loja no Duoke" — obrigatório para `enviar`.
+    # M-1066 (17/12/2026, o dono: "duoke não faz mais parte da nossa operação"): as duas
+    # confirmações de antes para `enviar` ("desliguei no Duoke" e "sei que o critério da troca
+    # não passou") continuam ACEITAS — quem ainda mandar não leva erro — e são IGNORADAS.
     desliguei_no_duoke: bool = False
-    # "Sei que o critério da troca não passou nesta loja e quero trocar mesmo
-    # assim" — obrigatório para `enviar` quando ele não passou (7 dias, §6.5).
     troca_sem_criterio: bool = False
 
 
@@ -815,41 +813,9 @@ async def mudar_regra(
                     "detail": "Esta regra não pode ir para ENVIAR agora.",
                 },
             )
-        if not body.desliguei_no_duoke and not aut.duoke_nao_manda:
-            raise HTTPException(
-                422,
-                detail={
-                    "code": "confirmar_duoke",
-                    "detail": "Marque que desligou esta automação desta loja no Duoke.",
-                },
-            )
-        # A troca é LOJA por loja: o critério desta loja nos últimos 7 dias,
-        # com os 7 dias de dados da regra nela (`com_os_dias`). O que o Duoke não
-        # manda (o brinde, 05/11/2026) não tem com o que comparar: as chaves acima bastam.
-        if not aut.duoke_nao_manda:
-            inicios = await comparar.inicio_dos_dados(
-                session, automacao=aut.codigo, integration_id=integ.id
-            )
-            conta = await comparar.estatisticas(
-                session,
-                desde=agora - timedelta(days=CRITERIO_DIAS),
-                ate=agora,
-                automacao=aut.codigo,
-                integration_id=integ.id,
-                inicios=inicios,
-            )
-            criterio = conta.get((aut.codigo, integ.id)) or comparar.com_os_dias(
-                comparar.resumir({}, aut), desde=inicios.get((aut.codigo, integ.id)), agora=agora
-            )
-            if not criterio["pode_trocar"] and not body.troca_sem_criterio:
-                raise HTTPException(
-                    422,
-                    detail={
-                        "code": "criterio_nao_passou",
-                        "motivos": list(criterio["por_que_nao"]),
-                        "detail": "O critério da troca não passou nesta loja nos últimos 7 dias.",
-                    },
-                )
+        # M-1066 (17/12/2026): sem a confirmação "desliguei no Duoke" (o 422 confirmar_duoke) e
+        # sem o critério da troca (o 422 criterio_nao_passou), que comparava com o que o Duoke
+        # mandava e não vale mais. Os bloqueios reais (o 409 acima) continuam.
     mudou_versao = False
     if body.partes is not None:
         partes = _partes_limpas(body.partes)
@@ -932,7 +898,6 @@ async def mudar_regra(
         para=modo,
         versao=regra.versao,
         rearmadas=rearmadas,
-        troca_sem_criterio=bool(modo == cat.MODO_ENVIAR and body.troca_sem_criterio),
         user_id=str(user.id),
     )
     return {
