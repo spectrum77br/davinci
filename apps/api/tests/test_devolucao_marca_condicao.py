@@ -4,7 +4,7 @@ services/devolution_stock_return, nos caminhos que criam produto no Bling:
 
 - código novo (M-464: z sem tag, para tudo) com condição efetiva Novo → o nome do original e a
   Condição "Novo"; Usado → " SALVADO" no fim do nome e só "Salvado" (M-201, 30/11/2026: uma
-  condição só) — também quando o Usado vem do Trocado ou da Manutenção;
+  condição só) — também quando o Usado vem da Manutenção (o Trocado acabou na M-1040);
 - M-596 (07/12/2026): a Condição sai da Categoria de venda (Salvado só quando voltou Usado): o
   original que JÁ é salvado voltando como Novo não faz mais o z nascer Salvado;
 - a Cor do produto ORIGINAL (pelo sku_base dele) é copiada para o código novo; original sem cor
@@ -241,50 +241,19 @@ async def test_usado_cria_o_z_com_salvado_no_nome_e_marca_so_salvado(db, cena, m
     assert await _marcadas(db) == [("z0001", "Salvado")]
 
 
-async def test_usado_que_vem_do_trocado_e_da_manutencao_tambem_marca_salvado(db, cena, monkeypatch):
+async def test_usado_que_vem_da_manutencao_tambem_marca_salvado(db, cena, monkeypatch):
+    """M-1040 (17/12/2026): o Trocado acabou (a linha antiga não lança mais: ver
+    test_devolucao_trocado_encerrado_m1040); fica a Manutenção com destino Usado."""
     fake = _wire(monkeypatch, _Bling())
-    # Trocado: o item que volta é o `troca_sku`, na condição `troca_condicao`.
-    trocado = _linha(
-        sku="a001.sp",
-        condicao_produto="Trocado",
-        troca_sku="dg019.sp",
-        troca_condicao="Usado",
-        estoque_nova_tag="ra",
-    )
-    sr = await dsr.return_product_to_bling_stock(db, trocado)
-    assert sr["ok"] and sr["sku"] == "z0001", sr
-    # Manutenção com destino Usado.
     manutencao = _linha(
         condicao_produto="Manutenção", manutencao_destino="Usado", estoque_nova_tag="sp"
     )
     sr = await dsr.return_product_to_bling_stock(db, manutencao)
-    assert sr["ok"] and sr["sku"] == "z0002", sr
-    # Trocado com o item voltando Novo: só Novo.
-    novo = _linha(
-        condicao_produto="Trocado",
-        troca_sku="dg019.ra",
-        troca_condicao="Novo",
-        estoque_nova_tag="-",
-    )
-    sr = await dsr.return_product_to_bling_stock(db, novo)
-    assert sr["ok"] and sr["sku"] == "z0003", sr
-    assert [c["name"].removeprefix(TITULO_ORIGINAL) for c in fake.criados] == [
-        " SALVADO",
-        " SALVADO",
-        "",
-    ]
-    assert await _marcadas(db) == [
-        ("z0001", "Salvado"),
-        ("z0002", "Salvado"),
-        ("z0003", "Novo"),
-    ]
-    # A cor veio do item que voltou (o troca_sku dg019), não do sku da linha (a001).
-    assert await _cores(db) == {
-        "dg019": "Vermelho",
-        "z0001": "Vermelho",
-        "z0002": "Vermelho",
-        "z0003": "Vermelho",
-    }
+    assert sr["ok"] and sr["sku"] == "z0001", sr
+    assert [c["name"].removeprefix(TITULO_ORIGINAL) for c in fake.criados] == [" SALVADO"]
+    assert await _marcadas(db) == [("z0001", "Salvado")]
+    # A cor veio do original (dg019).
+    assert await _cores(db) == {"dg019": "Vermelho", "z0001": "Vermelho"}
 
 
 # ================================================================ o original já é salvado

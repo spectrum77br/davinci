@@ -70,7 +70,6 @@ type DevolutionRow = {
   devolver_estoque: boolean
   manutencao: boolean
   observacao: string | null
-  troca_sku: string | null
   troca_condicao: string | null
   estoque_suffix: string | null
   quantidade: number | null
@@ -128,7 +127,6 @@ type DevolutionRow = {
 
 // Campos extras coletados pelos modais antes de chamar o estoque/situação Bling.
 type StockModalFields = {
-  troca_sku: string | null
   troca_condicao: string | null
   estoque_suffix: string | null
   manutencao_destino: string | null
@@ -448,9 +446,12 @@ const CONDICOES_PRODUTO = [
   // Sucata (10/09): mesmo padrão do Extraviado em todas as regras (link de
   // abertura obrigatório, reembolso automático, sem estoque, situação no add).
   'Sucata',
-  'Trocado',
+  // M-1040 (17/12/2026): "Trocado" saiu (o SKU não se troca mais na devolução); a linha antiga
+  // Trocado continua mostrando o valor (opção extra do seletor da linha).
   'Não devolvido',
 ] as const
+// O filtro de condição segue achando as linhas antigas "Trocado" (M-1040).
+const CONDICOES_FILTRO: readonly string[] = [...CONDICOES_PRODUTO, 'Trocado']
 
 const TECNICOS = [
   'SmarPlay',
@@ -472,7 +473,7 @@ const isAdmin = useIsAdmin()
 const informarOpen = ref(false)
 
 // Devolução de estoque é AUTOMÁTICA no insert para todas as condições que
-// disparam estoque (Novo/Usado/Trocado) — sem toggle. A ÚNICA exceção é
+// disparam estoque (Novo/Usado) — sem toggle. A ÚNICA exceção é
 // "Manutenção", que continua manual: aí o toggle aparece e é necessário.
 // Mesmo nas Manutenções, só spectrum77 e sthevem7 podem ver/usar o toggle.
 const _auth = useAuthStore()
@@ -581,7 +582,8 @@ function skuDaEntrada(row: DevolutionRow): string | null {
   if (row.estoque_conferir_sku) return row.estoque_conferir_sku
   if (row.estoque_destino_sku) return row.estoque_destino_sku
   if (row.estoque_nova_tag) return null
-  const efetivo = (row.condicao_produto === 'Trocado' ? row.troca_sku : row.sku) || ''
+  // M-1040: a linha antiga Trocado não tem mais o item da troca (igual ao servidor): null.
+  const efetivo = (row.condicao_produto === 'Trocado' ? null : row.sku) || ''
   const base = efetivo.includes('.') ? efetivo.slice(0, efetivo.lastIndexOf('.')) : efetivo
   if (row.estoque_suffix) return `${base}.${row.estoque_suffix.replace(/^\./, '')}`
   const condicao = row.condicao_produto === 'Trocado' ? row.troca_condicao
@@ -890,29 +892,13 @@ let correcaoSearchTimer: ReturnType<typeof setTimeout> | null = null
 
 // ── Modais de estoque (abrem ANTES das chamadas Bling) ───────────────
 // Condições que disparam estoque/situação ao adicionar ou ligar o toggle.
-const STOCK_TRIGGER_CONDICOES = ['Novo', 'Usado', 'Trocado', 'Manutenção']
+const STOCK_TRIGGER_CONDICOES = ['Novo', 'Usado', 'Manutenção']
 function isStockTrigger(condicao: string | null | undefined) {
   return !!condicao && STOCK_TRIGGER_CONDICOES.includes(condicao)
 }
 // Mala (b+dígito) e Eletro (u…) voltam direto no próprio SKU — sem modal de tag.
 function isMalaOrEletro(sku: string | null | undefined) {
   return /^(b[0-9]|u)/i.test((sku || '').trim())
-}
-
-type TrocaResult = { sku: string; condicao: 'Novo' | 'Usado' }
-const trocaModal = ref<{ open: boolean; soldSku: string | null; resolve: ((v: TrocaResult | null) => void) | null }>(
-  { open: false, soldSku: null, resolve: null },
-)
-function askTrocaSku(soldSku: string | null): Promise<TrocaResult | null> {
-  return new Promise((resolve) => { trocaModal.value = { open: true, soldSku, resolve } })
-}
-function onTrocaConfirm(payload: TrocaResult) {
-  trocaModal.value.resolve?.(payload)
-  trocaModal.value = { open: false, soldSku: null, resolve: null }
-}
-function onTrocaCancel() {
-  trocaModal.value.resolve?.(null)
-  trocaModal.value = { open: false, soldSku: null, resolve: null }
 }
 
 // Modal de Manutenção: Novo / Usado / Sucata.
@@ -1033,11 +1019,11 @@ async function comJanelaDoEstoque<T>(enviar: () => Promise<T>, reaplicar: (r: Es
   }
 }
 // O SKU e a condição (Novo/Usado) que voltam na linha, pela regra do servidor
-// (sku_e_condicao_efetivos): Trocado = o item da troca; Manutenção = o destino.
+// (sku_e_condicao_efetivos): Manutenção = o destino; Trocado (antiga, M-1040) = null.
 function entradaDaLinha(row: DevolutionRow): { sku: string; condicao: string } | null {
   const c = row.condicao_produto
-  const [sku, condicao] = c === 'Trocado' ? [row.troca_sku, row.troca_condicao]
-    : c === 'Manutenção' ? [row.sku, row.manutencao_destino] : [row.sku, c]
+  if (c === 'Trocado') return null
+  const [sku, condicao] = c === 'Manutenção' ? [row.sku, row.manutencao_destino] : [row.sku, c]
   const s = (sku || '').trim()
   return s && (condicao === 'Novo' || condicao === 'Usado') ? { sku: s, condicao } : null
 }
@@ -1060,13 +1046,13 @@ async function resolveStockModals(
   produtos: string | null = null,
 ): Promise<StockModalFields | null> {
   const empty: StockModalFields = {
-    troca_sku: null, troca_condicao: null, estoque_suffix: null,
+    troca_condicao: null, estoque_suffix: null,
     manutencao_destino: null, estoque_destino_sku: null, estoque_nova_tag: null,
   }
   if (!devolverEstoque || !isStockTrigger(condicao)) return empty
 
   const out: StockModalFields = { ...empty }
-  let effSku = (sku || '').trim()
+  const effSku = (sku || '').trim()
   let effCondicao = condicao as string
 
   // Manutenção — escolher Novo / Usado / Sucata. Sucata não mexe no estoque.
@@ -1076,16 +1062,6 @@ async function resolveStockModals(
     out.manutencao_destino = m.tipo
     if (m.tipo === 'Sucata') return out
     effCondicao = m.tipo
-  }
-
-  // Trocado — escolher o SKU que de fato voltou + condição (Novo/Usado).
-  if (condicao === 'Trocado') {
-    const r = await askTrocaSku(sku)
-    if (!r) return null
-    out.troca_sku = r.sku
-    out.troca_condicao = r.condicao
-    effSku = r.sku.trim()
-    effCondicao = r.condicao
   }
 
   // Mala/Eletro NOVO: volta direto no próprio SKU, sem modal de tag/bin.
@@ -2066,7 +2042,6 @@ async function submitCorrecao() {
     produtos: correcaoProduto.value.trim() || null,
     custo_produto: custo,
     observacao: correcaoObs.value.trim() || null,
-    troca_sku: extra.troca_sku,
     troca_condicao: extra.troca_condicao,
     estoque_suffix: extra.estoque_suffix,
     estoque_destino_sku: extra.estoque_destino_sku,
@@ -2151,7 +2126,6 @@ function buildPayload(d: DevolutionDraft) {
     devolver_estoque: d.devolver_estoque,
     observacao: d.observacao || null,
     quantidade: d.quantidade ?? 1,
-    troca_sku: null as string | null,
     troca_condicao: null as string | null,
     estoque_suffix: null as string | null,
     manutencao_destino: null as string | null,
@@ -2162,7 +2136,7 @@ function buildPayload(d: DevolutionDraft) {
 }
 
 // Adiciona TODOS os produtos do rascunho de uma vez. Cada produto pode disparar
-// os modais (manutenção / troca / destino de estoque), resolvidos em sequência.
+// os modais (manutenção / destino de estoque), resolvidos em sequência.
 // Produtos que falharem ou cujo modal for cancelado continuam no rascunho.
 async function createAllDevolutions() {
   if (!canEdit.value || !drafts.value.length) return
@@ -2200,16 +2174,16 @@ async function createAllDevolutions() {
   const pedidoDoRascunho = drafts.value[0]?.pedido_bling || null
   try {
     for (const d of [...drafts.value]) {
-      // No ADD: Novo/Usado/Trocado SEMPRE processam estoque (automático, sem
+      // No ADD: Novo/Usado SEMPRE processam estoque (automático, sem
       // toggle). Manutenção só processa se o operador ligou o toggle (continua
       // manual); senão pode ser devolvida ao estoque depois, pela linha salva.
       // Extraviado, Sucata e demais condições não mexem no estoque.
       const processAtAdd =
-        ['Novo', 'Usado', 'Trocado'].includes(d.condicao_produto) ||
+        ['Novo', 'Usado'].includes(d.condicao_produto) ||
         (d.condicao_produto === 'Manutenção' && d.devolver_estoque)
       let extra: StockModalFields | null = null
       if (processAtAdd) {
-        // Abre os modais (manutenção / troca / destino) antes da chamada Bling.
+        // Abre os modais (manutenção / destino) antes da chamada Bling.
         extra = await resolveStockModals(d.condicao_produto, d.sku, true, false, d.custo_produto, d.produtos ?? null)
         if (extra === null) { remaining.push(d); continue } // modal cancelado → mantém
         d.devolver_estoque = true // processou o estoque → liga o toggle
@@ -2378,7 +2352,6 @@ function rowPatchPayload(row: DevolutionRow) {
     devolver_estoque: row.devolver_estoque,
     observacao: row.observacao || null,
     quantidade: row.quantidade ?? 1,
-    troca_sku: row.troca_sku,
     troca_condicao: row.troca_condicao,
     estoque_suffix: row.estoque_suffix,
     manutencao_destino: row.manutencao_destino,
@@ -2390,7 +2363,6 @@ function rowPatchPayload(row: DevolutionRow) {
 }
 
 function applyStockModalFields(row: DevolutionRow, extra: StockModalFields) {
-  row.troca_sku = extra.troca_sku
   row.troca_condicao = extra.troca_condicao
   row.estoque_suffix = extra.estoque_suffix
   row.manutencao_destino = extra.manutencao_destino
@@ -2451,10 +2423,10 @@ async function changeRowCondicao(row: DevolutionRow, value: string) {
     return
   }
   if (value === 'Extraviado' || value === 'Sucata' || value === 'Manutenção') setRowReembolso(row, true)
-  // Novo/Usado/Trocado: estoque é automático — ao mudar a condição já abre o
+  // Novo/Usado: estoque é automático — ao mudar a condição já abre o
   // modal (quando precisa) e devolve ao estoque, sem depender do toggle.
   // Manutenção: continua manual (só processa se o toggle já estiver ligado).
-  const autoStock = ['Novo', 'Usado', 'Trocado'].includes(value)
+  const autoStock = ['Novo', 'Usado'].includes(value)
   const manualStock = value === 'Manutenção' && row.devolver_estoque
   if (autoStock || manualStock) {
     const extra = await resolveStockModals(value, row.sku, true, false, row.custo_produto, row.produtos ?? null)
@@ -3686,7 +3658,7 @@ onMounted(() => {
       </select>
       <select v-model="condicaoFilter" class="h-9 rounded-md border bg-background px-2 text-sm">
         <option value="all">todas condições</option>
-        <option v-for="c in CONDICOES_PRODUTO" :key="c" :value="c">{{ c }}</option>
+        <option v-for="c in CONDICOES_FILTRO" :key="c" :value="c">{{ c }}</option>
       </select>
       <div class="flex items-center gap-1.5 h-9 rounded-md border bg-background px-2" title="Período da data de devolução">
         <span class="text-xs text-muted-foreground">de</span>
@@ -4412,12 +4384,6 @@ onMounted(() => {
       :sku="manutencaoModal.sku"
       @confirm="onManutencaoConfirm"
       @cancel="onManutencaoCancel"
-    />
-    <DevolucaoTrocaSkuModal
-      :open="trocaModal.open"
-      :sold-sku="trocaModal.soldSku"
-      @confirm="onTrocaConfirm"
-      @cancel="onTrocaCancel"
     />
     <DevolucaoEstoqueModal
       :open="estoqueModal.open"

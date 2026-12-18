@@ -891,9 +891,9 @@ def regra_do_custo(
 
 def _de_volta_novo(d: Devolution) -> bool:
     """A linha de Devoluções pôs o produto de volta no estoque do Bling como novo: a
-    entrada confirmada (ok) e não estornada depois. "Trocado" (voltou outro produto, o
-    `troca_sku`) conta quando entrou Novo (19/11, kfa 306795: "Sim, aplica"); Usado e
-    danificado ficam com a pessoa."""
+    entrada confirmada (ok) e não estornada depois. "Trocado" (linha antiga: voltou outro
+    produto; a troca acabou na M-1040) conta quando entrou Novo (19/11, kfa 306795: "Sim,
+    aplica"); Usado e danificado ficam com a pessoa."""
     condicao = (d.condicao_produto or "").strip().lower()
     novo = condicao == "novo" or (
         condicao == "trocado" and (d.troca_condicao or "").strip().lower() == "novo"

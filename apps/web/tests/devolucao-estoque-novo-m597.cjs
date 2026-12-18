@@ -457,8 +457,9 @@ const erro422 = (detail) => { const e = new Error('422'); e.status = 422; e.data
     p.onEstoqueConfirm({ nova_tag: '-', campos: {} })
     p.soltarJanelaDoEstoque()
     assert.equal(p.estoqueModal.value.open, false)
-    // a linha que voltou: Trocado = o item da troca; Manutenção = o destino; Sucata = nada
-    assert.deepEqual(p.entradaDaLinha({ condicao_produto: 'Trocado', sku: 'f105.ci', troca_sku: ' dg020.ci ', troca_condicao: 'Usado' }), { sku: 'dg020.ci', condicao: 'Usado' })
+    // a linha que voltou: Manutenção = o destino; Sucata = nada; Trocado antigo (M-1040, sem o
+    // item da troca) = nada, igual ao servidor
+    assert.equal(p.entradaDaLinha({ condicao_produto: 'Trocado', sku: 'f105.ci', troca_condicao: 'Usado' }), null)
     assert.deepEqual(p.entradaDaLinha({ condicao_produto: 'Manutenção', sku: 'f105.ci', manutencao_destino: 'Novo' }), { sku: 'f105.ci', condicao: 'Novo' })
     assert.equal(p.entradaDaLinha({ condicao_produto: 'Manutenção', sku: 'f105.ci', manutencao_destino: 'Sucata' }), null)
     assert.deepEqual(p.entradaDaLinha({ condicao_produto: 'Usado', sku: 'b005.20' }), { sku: 'b005.20', condicao: 'Usado' })

@@ -137,7 +137,7 @@ const linha = (over = {}) => ({
   id: 'L1', data: '2026-11-08T12:00:00Z', pedido_bling: '306120', pedido_marketplace: 'MKT1', conta: 'vortan', cliente: 'Marcos',
   situacao_bling_id: 1, situacao_bling_nome: 'Aguardando Devolução', sku: 'f105.ci', produtos: 'Fossibot F105', custo_produto: 612,
   condicao_produto: null, link_abertura: null, reembolso: false, motivo_devolucao: null, link_envio: null, custo_manutencao: null,
-  tecnico: null, devolver_estoque: false, manutencao: false, observacao: null, troca_sku: null, troca_condicao: null,
+  tecnico: null, devolver_estoque: false, manutencao: false, observacao: null, troca_condicao: null,
   estoque_suffix: null, quantidade: 1, estoque_destino_sku: null, estoque_nova_tag: null, manutencao_destino: null, tag: 'ci',
   data_devolvido_estoque: null, prazo: null, prazo_contestacao: null, estoque_mov_sku: null, estoque_mov_bling_id: null,
   estoque_mov_action: null, estoque_mov_qty: null, estoque_mov_revertido_at: null, estoque_status: null, estoque_erro: null,
@@ -160,7 +160,7 @@ async function montar({ pecas = [], linhas = [], props = {} } = {}) {
   const estado = Vue.reactive({ pedido: '306120', fila: 'acompanhamento', videoLink: null, canEdit: true, isAdmin: true, ...props })
   const alvo = Vue.ref(null)
   const app = Vue.createApp({ render: () => Vue.h(Componente, { ...estado, ref: alvo, onMudou: () => mudou.push(1) }) })
-  for (const n of ['DevolucaoManutencaoModal', 'DevolucaoTrocaSkuModal', 'DevolucaoEstoqueModal']) app.component(n, modalDuble(n))
+  for (const n of ['DevolucaoManutencaoModal', 'DevolucaoEstoqueModal']) app.component(n, modalDuble(n))
   const erros = []
   app.config.errorHandler = (e) => { erros.push(e) }
   app.config.warnHandler = (m) => { erros.push(new Error(`aviso do Vue: ${m}`)) }
@@ -202,9 +202,10 @@ const titulos = () => avisos.map((a) => a.title)
     assert.equal(/Link envio|Link abertura|escolher fotos|anexar foto/.test(t.el.textContent), false)
     assert.equal(t.el.querySelector('input[type=file]'), null)
     assert.ok(t.botao(t.el, 'lançar todas as peças'), '2+ rascunhos: botão do topo')
-    // seletor de condição: Novo, Usado, Perdimento(=Sucata) + outros casos; sem Manutenção
+    // seletor de condição: Novo, Usado, Perdimento(=Sucata) + outros casos; sem Manutenção e,
+    // desde a M-1040 (17/12/2026), sem Trocado
     const ops = [...t.campo(cs[1], 'Condição').querySelectorAll('option')].filter((o) => !o.disabled).map((o) => `${o.value}|${o.textContent.trim()}`)
-    assert.deepEqual(ops, ['|—', 'Novo|Novo', 'Usado|Usado', 'Sucata|Perdimento', 'Extraviado|Extraviado', 'Não devolvido|Não devolvido', 'Trocado|Trocado'])
+    assert.deepEqual(ops, ['|—', 'Novo|Novo', 'Usado|Usado', 'Sucata|Perdimento', 'Extraviado|Extraviado', 'Não devolvido|Não devolvido'])
     assert.equal(t.campo(cs[1], 'Condição').querySelector('optgroup').label, 'outros casos')
     assert.deepEqual([...t.campo(cs[1], 'Motivo').querySelectorAll('option')].length, 8)
     assert.equal(t.botao(cs[0], 'salvar'), undefined, 'sem mudança: sem salvar')
@@ -268,7 +269,7 @@ const titulos = () => avisos.map((a) => a.title)
     await t.clicar(t.botao(c, 'lançar'))
     const [b] = corpo('POST', /devolutions$/)
     assert.equal(b.condicao_produto, 'Novo'); assert.equal(b.devolver_estoque, true); assert.equal(b.estoque_destino_sku, 'f105.sa'); assert.equal(b.reembolso, false)
-    assert.equal(b.estoque_nova_tag, null); assert.equal(b.estoque_suffix, null); assert.equal(b.troca_sku, null)
+    assert.equal(b.estoque_nova_tag, null); assert.equal(b.estoque_suffix, null); assert.equal('troca_sku' in b, false)
     assert.deepEqual(corpo('POST', /anexos$/), [{ __arquivo: 'foto1.jpg' }])
     assert.ok(titulos().includes('Bling · estoque atualizado'))
     assert.ok(titulos().some((x) => /fotos não foram pra contestação/.test(x)), 'aviso das fotos depois da contestação')
@@ -315,7 +316,7 @@ const titulos = () => avisos.map((a) => a.title)
     await t.clicar(t.botao(c, 'salvar'))
     let [b] = corpo('PATCH', /L1$/)
     assert.equal('link_envio' in b, false, 'texto legado não tocado não vai no corpo')
-    assert.deepEqual(Object.keys(b).sort(), ['condicao_produto', 'custo_manutencao', 'custo_produto', 'devolver_estoque', 'estoque_destino_sku', 'estoque_nova_tag', 'estoque_suffix', 'link_abertura', 'manutencao_destino', 'motivo_devolucao', 'observacao', 'quantidade', 'reembolso', 'tecnico', 'troca_condicao', 'troca_sku'])
+    assert.deepEqual(Object.keys(b).sort(), ['condicao_produto', 'custo_manutencao', 'custo_produto', 'devolver_estoque', 'estoque_destino_sku', 'estoque_nova_tag', 'estoque_suffix', 'link_abertura', 'manutencao_destino', 'motivo_devolucao', 'observacao', 'quantidade', 'reembolso', 'tecnico', 'troca_condicao'])
     assert.equal(b.observacao, 'obs', 'a observação salva vai como estava'); assert.equal(b.custo_manutencao, 45); assert.equal(b.condicao_produto, 'Não devolvido'); assert.equal(b.custo_produto, 612); assert.equal(b.quantidade, 1)
     assert.equal(t.mudou.length, 1)
     c = t.cartoes()[0]
@@ -568,19 +569,17 @@ const titulos = () => avisos.map((a) => a.title)
     t.fim()
   }
 
-  // 12 ─ Trocado (dois modais), Esc cancela só o modal, anexar/remover foto, rascunho "já voltou do técnico"
+  // 12 ─ linha antiga Trocado (M-1040: a troca acabou; o seletor ainda mostra o valor salvo), Esc
+  // cancela só o modal, anexar/remover foto, rascunho "já voltou do técnico"
   {
-    const t = await montar({ linhas: [linha()] })
+    const t = await montar({ linhas: [linha({ condicao_produto: 'Trocado', troca_condicao: 'Usado', devolver_estoque: true, estoque_status: 'ok', estoque_mov_sku: 'dg020.us', estoque_mov_qty: 1 })] })
     let [c] = t.cartoes()
-    await t.escolher(t.campo(c, 'Condição'), 'Trocado')
-    modalResposta.DevolucaoTrocaSkuModal = { sku: 'dg020.ci', condicao: 'Usado' }
-    modalResposta.DevolucaoEstoqueModal = { destino_sku: 'dg020.us' }
-    rotas.push({ metodo: 'PATCH', url: '/api/devolutions/L1', resposta: ({ body }) => linha({ ...body }) })
-    await t.clicar(t.botao(c, 'salvar'))
-    const [b] = corpo('PATCH', /L1$/)
-    assert.equal(b.troca_sku, 'dg020.ci'); assert.equal(b.troca_condicao, 'Usado'); assert.equal(b.estoque_destino_sku, 'dg020.us'); assert.equal(b.devolver_estoque, true)
-    assert.deepEqual(modalResposta.abertos.map((m) => `${m.nome}:${m.sku}:${m.condicao || ''}`), ['DevolucaoTrocaSkuModal:f105.ci:', 'DevolucaoEstoqueModal:dg020.ci:Usado'])
-    assert.ok(titulos().includes('Lançamento salvo'))
+    const sel = t.campo(c, 'Condição')
+    assert.equal(sel.value, 'Trocado', 'a linha antiga continua Trocado')
+    assert.equal(sel.selectedOptions[0].textContent.trim(), 'Trocado')
+    assert.deepEqual([...sel.querySelectorAll('option')].filter((o) => !o.disabled).map((o) => o.value), ['', 'Novo', 'Usado', 'Sucata', 'Extraviado', 'Não devolvido', 'Trocado'])
+    assert.equal([...sel.querySelector('optgroup').querySelectorAll('option')].some((o) => o.value === 'Trocado'), false, 'Trocado só como valor antigo, fora de "outros casos"')
+    assert.equal(t.botao(c, 'salvar'), undefined, 'sem mudança: sem salvar')
     // anexar e remover: quem manda é o bloco Provas da janela (métodos expostos)
     c = t.cartoes()[0]
     rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/anexos', resposta: () => linha({ condicao_produto: 'Trocado', anexos: [{ id: 'A1', filename: 'v.mp4', content_type: 'video/mp4', size_bytes: 1, ml_file_name: null, created_at: '2026-11-16T11:00:01Z' }] }) })

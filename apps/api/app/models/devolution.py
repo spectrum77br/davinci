@@ -81,7 +81,8 @@ class Devolution(Base, TimestampMixin):
     observacao: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Escolhas dos modais de devolução (ver alembic 0104). Persistidas para
     # auditoria e para o PATCH re-rodar o estoque de forma determinística.
-    troca_sku: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # M-1040 (17/12/2026): `troca_sku` saiu (migration 0697); `troca_condicao` fica (linhas
+    # antigas "Trocado": Conciliação, painel).
     troca_condicao: Mapped[str | None] = mapped_column(Text, nullable=True)
     estoque_suffix: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Unidades a lançar no estoque Bling (ver alembic 0110). Hoje a busca

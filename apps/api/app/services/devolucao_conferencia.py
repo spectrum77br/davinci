@@ -61,7 +61,7 @@ MOTIVOS = (
     "Não recebido",
     "Danificado (Outros)",
 )
-CONDICOES = ("Novo", "Usado", "Perdimento", "Extraviado", "Não devolvido", "Trocado", "Manutenção")
+CONDICOES = ("Novo", "Usado", "Perdimento", "Extraviado", "Não devolvido", "Manutenção")
 
 TIMEOUT_S = 45.0
 MAX_TOKENS = 4096
@@ -87,7 +87,7 @@ que foi enviado.
 
 O que cada CONDIÇÃO quer dizer: Novo e Usado = o produto voltou e entra no estoque; Perdimento = \
 voltou sem conserto; Extraviado = o pacote se perdeu no caminho e nada chegou; Não devolvido = o \
-comprador não devolveu o produto; Trocado = voltou outro produto; Manutenção = foi para o técnico.
+comprador não devolveu o produto; Manutenção = foi para o técnico.
 
 Caso SEM devolução (condição "Não devolvido" — o comprador pediu só o reembolso e o produto \
 não volta): aqui o motivo é a ALEGAÇÃO do comprador que a loja está contestando com o vídeo da \

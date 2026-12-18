@@ -33,7 +33,7 @@ type Recusa = { message: string; campo?: string | null; faltam?: string[] }
 
 const props = defineProps<{
   open: boolean
-  // SKU efetivo que vai voltar ao estoque (Novo/Usado, ou o troca_sku/Manutenção).
+  // SKU efetivo que vai voltar ao estoque (Novo/Usado, ou o destino da Manutenção).
   sku: string
   // Condição efetiva (Novo/Usado).
   condicao?: string

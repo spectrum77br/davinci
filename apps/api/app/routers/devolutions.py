@@ -139,7 +139,6 @@ _CAMPOS_DO_ESTOQUE = (
     "estoque_nova_tag",
     "estoque_novo_campos",  # M-596: as respostas da janela "Criar novo"
     "estoque_suffix",
-    "troca_sku",
     "troca_condicao",
     "manutencao_destino",
     "quantidade",
@@ -149,7 +148,6 @@ _CAMPOS_DO_ESTOQUE = (
 _PECA_E_CONDICAO = (
     "sku",
     "condicao_produto",
-    "troca_sku",
     "troca_condicao",
     "manutencao_destino",
 )
@@ -173,6 +171,18 @@ _MSG_MANUTENCAO_FINALIZADA = (
     "entrada no estoque não mudam mais por aqui. Atualize a tela."
 )
 SAO_PAULO = ZoneInfo("America/Sao_Paulo")
+# M-1040 (17/12/2026, aprovado pelo dono): o SKU não se troca mais na devolução (o envio tem
+# vídeos). A condição "Trocado" não se lança mais; as linhas antigas ficam como estão.
+_MSG_TROCA_ACABOU = "A troca de código na devolução acabou."
+
+
+def _recusar_trocado(condicao: str | None) -> None:
+    """422 para condição NOVA "Trocado" (lançamento, correção de estoque e PATCH que muda a
+    condição para ela)."""
+    if (condicao or "").strip() == "Trocado":
+        raise HTTPException(
+            422, detail={"code": "troca_encerrada", "message": _MSG_TROCA_ACABOU}
+        )
 
 
 def _custo_e_tecnico_preenchidos(row: Devolution) -> bool:
@@ -2776,6 +2786,7 @@ async def stock_correction(
     código novo), porém SEM gravar registro de devolução nem alterar
     a situação de nenhum pedido."""
     condicao = body.condicao_produto
+    _recusar_trocado(condicao)
     if condicao not in _STOCK_TRIGGER_CONDICOES:
         raise HTTPException(
             422,
@@ -2793,7 +2804,6 @@ async def stock_correction(
         custo_produto=body.custo_produto,
         condicao_produto=condicao,
         quantidade=body.quantidade or 1,
-        troca_sku=body.troca_sku,
         troca_condicao=body.troca_condicao,
         estoque_suffix=body.estoque_suffix,
         estoque_destino_sku=body.estoque_destino_sku,
@@ -2872,13 +2882,13 @@ async def create_devolution(
     from app.services.devolucao_pecas import tem_pecas
 
     _recusar_peca_do_pedidos(tem=await tem_pecas(session, body.pedido_bling))
-    # Estoque no ADD: Novo/Usado/Trocado sempre processam (automático). Manutenção
+    _recusar_trocado(body.condicao_produto)
+    # Estoque no ADD: Novo/Usado sempre processam (automático). Manutenção
     # só processa se o operador ligou o toggle no rascunho (já decidiu Novo/Usado/
     # Sucata no modal). Extraviado e Sucata (condição) nunca devolvem estoque.
     devolver_no_add = bool(body.devolver_estoque) and body.condicao_produto in (
         "Novo",
         "Usado",
-        "Trocado",
         "Manutenção",
     )
     row = Devolution(
@@ -2898,7 +2908,6 @@ async def create_devolution(
         tecnico=body.tecnico,
         devolver_estoque=devolver_no_add,
         observacao=body.observacao,
-        troca_sku=body.troca_sku,
         troca_condicao=body.troca_condicao,
         estoque_suffix=body.estoque_suffix,
         quantidade=body.quantidade or 1,
@@ -2915,7 +2924,7 @@ async def create_devolution(
     _exigir_link_envio(row)
     await _exigir_link_envio_mega(session, row, anterior=None)
     # M-596: vai lançar com "Criar novo" e falta campo obrigatório: 422, nada é gravado.
-    if body.condicao_produto in ("Novo", "Usado", "Trocado") or (
+    if body.condicao_produto in ("Novo", "Usado") or (
         body.condicao_produto == "Manutenção" and devolver_no_add
     ):
         await _exigir_campos_do_novo(session, row)
@@ -2942,10 +2951,10 @@ async def create_devolution(
     logger.info("devolution_created", id=str(row.id), pedido_bling=row.pedido_bling)
     out = DevolutionOut.model_validate(row)
 
-    # Gatilho no ADD: Novo/Usado/Trocado processam estoque sempre. Manutenção só
+    # Gatilho no ADD: Novo/Usado processam estoque sempre. Manutenção só
     # quando o toggle veio ligado (devolver_no_add). Extraviado/Sucata não mexem no estoque.
     condicao = body.condicao_produto
-    should_stock = condicao in ("Novo", "Usado", "Trocado") or (
+    should_stock = condicao in ("Novo", "Usado") or (
         condicao == "Manutenção" and devolver_no_add
     )
     if should_stock:
@@ -2976,7 +2985,7 @@ async def create_devolution(
         if sr is not None:
             out.bling_stock_result = BlingStockResultOut(**sr)
     # Situação do pedido: Extraviado, Sucata e Manutenção patcham já no add;
-    # Novo/Usado/Trocado quando processam o estoque.
+    # Novo/Usado quando processam o estoque.
     if (condicao in ("Extraviado", "Sucata", "Manutenção") or should_stock) and row.pedido_bling:
         await apply_order_situacao(session, row.pedido_bling, actor_id=user.id)
         await session.commit()  # persiste a linha de auditoria de situação
@@ -3006,6 +3015,9 @@ async def patch_devolution(
     data = body.model_dump(exclude_unset=True)
     if data.get("conta") is None and "conta" in data:
         raise HTTPException(422, detail={"code": "conta_required"})
+    # M-1040: só a condição que MUDA para Trocado; a linha antiga Trocado segue editável.
+    if "condicao_produto" in data and data["condicao_produto"] != row.condicao_produto:
+        _recusar_trocado(data["condicao_produto"])
     if "estoque_novo_campos" in data:  # M-596
         data["estoque_novo_campos"] = _respostas_do_novo(data["estoque_novo_campos"])
     # Trocar o pedido ou a conta não pode levar a linha para outra equipe (a
