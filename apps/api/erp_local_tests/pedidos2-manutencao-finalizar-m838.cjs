@@ -181,7 +181,8 @@ test('M-838: the window — × and "Pedido N", ONE line Descrição · Código �
  assert.equal(e.q('select'),null,'nunca seletor com seta');
  assert.deepEqual(e.armazens(),[['ci',false],['pi',true],['ra',false],['sp',false]]);
  assert.equal(e.q('[data-pm-fin-z]').textContent,'Cria o z2845 · Uranyx F105 12.64 - Preto · Salvado, Ativo, Vendas Sim, sem kits · Entrada de 1 unidade no armazém escolhido.');
- assert.equal(e.q('[data-pm-fin-celular]').textContent,'Celular não vai para os armazéns cd e dv.');
+ // 18/12/2026: a nota do celular segue a condição marcada (o Salvado aceita o dv; pedidos2-manutencao-dv-grupo-1812.cjs).
+ assert.equal(e.q('[data-pm-fin-celular]').textContent,'Celular salvado ou sucata não vai para o cd.');
  assert.equal(e.q('[data-pm-fin-outras]').textContent,'Outras peças do pedido: a003 Resolvido, a004 Perdimento.');
  assert.ok(semBlingNemDevolucao(e));assert.ok(e.semTag());
  assert.deepEqual([e.ir().textContent,e.ir().disabled],['Finalizar',false]);

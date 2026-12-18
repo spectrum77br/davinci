@@ -53,6 +53,8 @@ pytestmark = pytest.mark.asyncio
 
 HOJE = mf._br(mf.dia(datetime.now(UTC)))
 CELULAR = [".ci", ".pi", ".ra", ".sp"]
+# 18/12/2026: o Salvado e a Sucata do celular também com o .dv (o Novo, não).
+CELULAR_Z = [".ci", ".dv", ".pi", ".ra", ".sp"]
 
 
 @pytest_asyncio.fixture
@@ -168,7 +170,8 @@ async def test_previa_as_3_condicoes_com_os_textos_da_fila(client, db, cena, est
         "exigência de preço.",
     ]
     for c in p["condicoes"]:
-        assert [a["armazem"] for a in c["armazens"]] == CELULAR, c["condicao"]
+        esperados = CELULAR if c["condicao"] == "Novo" else CELULAR_Z
+        assert [a["armazem"] for a in c["armazens"]] == esperados, c["condicao"]
         assert (c["armazem"], c["erro"], c["aviso"], c["faltam"]) == (".sp", None, None, [])
     # Nada gravado, e nenhum texto cita o Bling, a Devolução ou um código com tag.
     assert _cadastros(estoque) == antes and await _regra(db, "z0400") is None
@@ -184,7 +187,8 @@ async def test_sem_condicao_ou_com_outra_e_422_e_nada_grava(client, db, cena, es
         r = await _finalizar(client, row, condicao=condicao, armazem=".pi")
         assert r.status_code == 422, r.text
         assert r.json()["detail"]["message"] == "Escolha a condição: Novo, Salvado ou Sucata."
-    # O armazém continua obrigatório nas 3, e celular nunca vai para .cd nem .dv.
+    # O armazém continua obrigatório nas 3, e celular nunca vai para o .cd (o .dv: só no Salvado e
+    # na Sucata, desde 18/12/2026).
     for condicao in mf.CONDICOES:
         for arm, code in ((None, "armazem_invalido"), (".cd", "armazem_celular")):
             r = await _finalizar(client, row, condicao=condicao, armazem=arm)

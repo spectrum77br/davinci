@@ -3,7 +3,8 @@ manutenção": a prévia da janela (GET /api/pedidos-venda/manutencao/{id}/final
 (POST, com Idempotency-Key). Aqui, a condição SALVADO (M-863: a janela voltou a pedir a condição; o
 Novo e a Sucata estão em test_manutencao_condicao_m863): um z NOVO (o próximo da sequência, também
 quando a peça já é z), Salvado, com a Descrição da origem sem " SALVADO", Vendas Sim, a Tag de envio
-= o armazém escolhido (obrigatório; celular nunca .cd nem .dv); o z e a entrada só no Estoque do
+= o armazém escolhido (obrigatório; celular nunca .cd; o .dv, desde 18/12/2026, sim no Salvado e na
+Sucata: test_manutencao_dv_grupo_1812); o z e a entrada só no Estoque do
 DaVinci (REGRA SEM TAG: nunca z.pi), com chaves de operação (repetir não duplica); a peça vira
 Resolvido e o pedido recalcula pela pior peça (parte B, M-834); a mensagem com a situação real; o
 Tentar de novo na janela quando o z ou a entrada não terminou; a aba de antes (sem condição) recebe
@@ -502,9 +503,10 @@ async def test_previa_do_salvado_o_proximo_z_e_os_armazens(client, db, cena, erp
         "Entrada de 1 unidade no armazém escolhido"
     )
     assert z["faltam"] == [] and z["erro"] is None
-    # Celular: os armazéns ativos sem .cd e .dv; o sugerido é o do código vendido.
+    # Celular: os armazéns ativos sem .cd (18/12/2026: o .dv vale no Salvado; no Novo, não); o
+    # sugerido é o do código vendido.
     assert p["celular"] is True
-    assert [a["armazem"] for a in z["armazens"]] == [".ci", ".pi", ".ra", ".sp"]
+    assert [a["armazem"] for a in z["armazens"]] == [".ci", ".dv", ".pi", ".ra", ".sp"]
     assert z["armazem"] == ".pi"
     # Só leitura: nada reservado nem criado; nenhum texto cita o Bling ou a Devolução.
     assert await _regra(db, "z0400") is None
@@ -603,9 +605,7 @@ async def test_peca_que_ja_e_z_cria_outro_z(client, db, cena, erp, auth_as):
     _sem_bling(cena)
 
 
-async def test_armazem_obrigatorio_celular_sem_cd_dv_e_a_aba_de_antes(
-    client, db, cena, erp, auth_as
-):
+async def test_armazem_obrigatorio_celular_sem_cd_e_a_aba_de_antes(client, db, cena, erp, auth_as):
     await _pedido(db)
     row = await _lanc(db, "dg010.pi")
     antes = _produtos_erp(erp)
@@ -615,7 +615,7 @@ async def test_armazem_obrigatorio_celular_sem_cd_dv_e_a_aba_de_antes(
         ({}, 422, "armazem_invalido"),
         ({"armazem": ".xx"}, 422, "armazem_invalido"),
         ({"armazem": ".cd"}, 422, "armazem_celular"),
-        ({"armazem": ".dv"}, 422, "armazem_celular"),
+        # 18/12/2026: o .dv do celular vale no Salvado (test_manutencao_dv_grupo_1812).
         ({"condicao": None, "armazem": ".pi"}, 422, "condicao_invalida"),
     ):
         r = await _finalizar(client, row, **corpo)
@@ -1091,9 +1091,12 @@ async def test_extraviado_so_deixa_de_segurar_com_a_finalizacao_da_manutencao():
 
 
 async def test_quem_so_consulta_recebe_403(client, db, cena, make_user, auth_as):
+    # 18/12/2026: quem tem a caixinha Editar da linha Manutenção finaliza (o VER daqui tem):
+    # test_manutencao_dv_grupo_1812. Só consulta = a linha com Ver, sem Editar.
     db.add(BlingOrder(bling_id=31, numero="313401", item_codigo="dg090.pi", item_index=0))
     row = await _lanc(db, "dg010.pi", pedido="313401")
-    pi = await make_user(role=UserRole.USER, permissions=VER)
+    so_ver = {**VER, "pedidos_manutencao": {"view": True, "edit": False, "delete": False}}
+    pi = await make_user(role=UserRole.USER, permissions=so_ver)
     pi.stock_tags = ["pi"]
     await db.commit()
     auth_as(pi)

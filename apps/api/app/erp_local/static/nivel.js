@@ -132,10 +132,21 @@ const erpRotaDaJanelaDevolucao=(c,metodo)=>{
  return ERP_ROTA_JANELA_DEVOLUCAO_RE.test(c)&&(m==='GET'||m==='POST')||c==='/api/produtos-incluir/opcoes'&&m==='GET';
 };
 // M-1015 (17/12/2026): a subaba Manutenção da Pedidos para quem tem a linha Manutenção dos grupos (o /me traz
-// erp_manutencao: true), com ou sem o Pedidos. Só a LISTA (GET), na cerca da pessoa: gravar e finalizar continuam só do
-// Pedidos inteiro e não saem daqui.
+// erp_manutencao: true), com ou sem o Pedidos. A LISTA (GET), na cerca da pessoa.
+// 18/12/2026 (Eduardo: "O usuário thatcher não tem acesso para poder finalizar o produto"; "se marcar que é para ver é
+// para ver"): com a caixinha Editar da mesma linha (o /me traz erp_manutencao_editar: true) saem também o PATCH de
+// Técnico, Serviço e Valor (…/manutencao/<lançamento>) e a prévia e o POST do Finalizar (…/<lançamento>/finalizar). O
+// servidor confere a caixinha e a cerca de novo (routers/pedido_manutencao.py); o Financeiro não sai daqui.
 const ERP_ROTA_MANUTENCAO='/api/pedidos-venda/manutencao';
-const erpRotaDeManutencao=(c,metodo)=>erpPessoa?.manutencao===true&&c===ERP_ROTA_MANUTENCAO&&String(metodo||'GET').toUpperCase()==='GET';
+const ERP_ROTA_MANUTENCAO_UMA_RE=/^\/api\/pedidos-venda\/manutencao\/[0-9a-f-]{36}(\/finalizar)?$/i;
+const erpRotaDeManutencao=(c,metodo)=>{
+ if(erpPessoa?.manutencao!==true)return false;
+ const m=String(metodo||'GET').toUpperCase();
+ if(c===ERP_ROTA_MANUTENCAO)return m==='GET';
+ if(erpPessoa?.manutencaoEdita!==true)return false;
+ const r=ERP_ROTA_MANUTENCAO_UMA_RE.exec(c);if(!r)return false;
+ return r[1]?m==='GET'||m==='POST':m==='PATCH';
+};
 // 17/12/2026: o envio do botão Manutenção da página do produto (só POST; o servidor confere a caixinha e a cerca).
 const ERP_ROTA_MANUTENCAO_DO_ESTOQUE='/api/pedidos-venda/manutencao/do-estoque';
 const erpRotaDaManutencaoDoEstoque=(c,metodo)=>erpPessoa?.manutencaoDoEstoque===true&&c===ERP_ROTA_MANUTENCAO_DO_ESTOQUE&&String(metodo||'GET').toUpperCase()==='POST';
@@ -217,6 +228,9 @@ function erpPessoaDe(me){
   // erp_manutencao, erp_acesso.ve_manutencao), com ou sem o Pedidos. Quem tem só ela entra na tela Pedidos e vê só esta
   // subaba (pedidos2.js, pvSemPedidos).
   manutencao:me?.erp_manutencao===true,
+  // 18/12/2026: e grava nela (Técnico, Serviço, Valor e o Finalizar): a caixinha Editar da linha (erp_acesso.
+  // edita_manutencao). Sem a Manutenção "ver" não vale.
+  manutencaoEdita:me?.erp_manutencao===true&&me?.erp_manutencao_editar===true,
   // 11/12/2026: a subaba Reembolsos das equipes de venda (o Pedidos dos grupos + `reembolso` "ver"; "editar" inclui).
   // 16/12/2026: a coluna Nota da Pedidos de consulta (a rota das notas pede Notas fiscais "ver").
   notas:me?.role==='admin'||me?.permissions?.notas_fiscais?.view===true,

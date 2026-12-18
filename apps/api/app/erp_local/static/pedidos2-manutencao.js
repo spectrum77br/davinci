@@ -5,11 +5,13 @@
 // técnico ou já de volta, sem o corte de 180 dias da subaba Pedidos. A lista vem inteira do DaVinci
 // (GET /api/pedidos-venda/manutencao, routers/pedido_manutencao.py: ~60 lançamentos em 09/12): aqui ficam os
 // filtros, a ordem (data da venda ↓), as páginas de 50 e o Excel (xlsx.js, montado no navegador).
-// Técnico e Serviço gravam na peça (PATCH, só no Pedidos inteiro). M-838 (13/12/2026): o Serviço é de VÁRIOS, de
+// Técnico e Serviço gravam na peça (PATCH: o Pedidos inteiro e, desde 18/12/2026, a caixinha Editar da linha
+// Manutenção dos grupos). M-838 (13/12/2026): o Serviço é de VÁRIOS, de
 // todo o cadastro Serviços (Cadastros › Pedidos), cada um com o valor (até o máximo do cadastro); o Valor é a soma,
 // não é digitado; gravar serviço não cria mais linha em Reembolsos. No modo consulta (a linha Manutenção dos grupos,
 // pedidos_manutencao, M-1015; antes, o erp_pedidos) a lista é só leitura:
-// sem caixinha, sem Excel, sem menu e sem campo. O Finalizar (o botão na coluna Finalizado e a janela) é a M-695,
+// sem caixinha, sem Excel, sem menu e sem campo. 18/12/2026: com a caixinha Editar da linha, o menu, os campos e o
+// Finalizar abrem também na consulta (pmEdita); a caixinha e o Excel, não. O Finalizar (o botão na coluna Finalizado e a janela) é a M-695,
 // na seção "Finalizar" no fim deste arquivo. Os cadastros de Técnico e Serviço (P-683) ainda não existem: os menus
 // mostram o nome escrito no lançamento e o aviso de cadastro vazio (o DaVinci manda as listas, hoje vazias).
 // Esta subaba não usa o estado do Pedidos (pvMenu, pvPicks, pvOff…): os atributos dela são data-pm-*.
@@ -65,7 +67,11 @@ let pmFinanceiroPicks=new Set();
 let pmPicks=new Set(),pmGravando=new Set(),pmServ=null,pmExcelOcupado=false,pmRedesenhando=false,pmMenuEm=null;
 const pmNaTela=()=>pvNaTela()&&pvSubaba==='manutencao';
 const pmMarca=()=>!pvConsulta();
-const pmEdita=()=>!pvConsulta()&&pm.podeEditar;
+// 18/12/2026 (Eduardo: "O usuário thatcher não tem acesso para poder finalizar o produto"): grava quem o DaVinci diz
+// (pode_editar: o Pedidos inteiro ou a caixinha Editar da linha Manutenção dos grupos); no modo consulta, só com a
+// caixinha Editar no /me (nivel.js deixa sair o PATCH e o Finalizar). A caixinha da esquerda, o Excel e o Financeiro
+// seguem fora da consulta.
+const pmEdita=()=>pm.podeEditar&&(!pvConsulta()||erpPessoa?.manutencaoEdita===true);
 const pmFinanceiro=()=>!pvConsulta()&&pm.podeFinanceiro;
 const pmDia=iso=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso||''));return m?`${m[3]}/${m[2]}/${m[1]}`:'';};
 
@@ -585,7 +591,8 @@ document.addEventListener('keydown',e=>{
 // do que vai acontecer e as outras peças do pedido com a situação de cada uma. M-863: a Condição é obrigatória, uma só,
 // e nada vem marcado: Novo (a peça volta ao próprio código, sem z), Salvado (um z novo, o próximo da sequência) ou
 // Sucata (um z novo com "SUCATA" no fim do nome, sem exigência de preço na Vendas); a entrada da quantidade é no armazém
-// escolhido, tudo só no DaVinci. Cada condição traz da prévia o texto, os armazéns dela (celular nunca cd nem dv), o
+// escolhido, tudo só no DaVinci. Cada condição traz da prévia o texto, os armazéns dela (celular nunca cd; no Novo,
+// também nunca dv; desde 18/12/2026 o Salvado e a Sucata do celular podem ir para o dv), o
 // sugerido, os campos que faltam para o z e, quando não serve para a peça, o porquê (a caixinha fica desligada). A janela
 // não decide código, armazém nem número de z: tudo vem da prévia do DaVinci (GET …/manutencao/{id}/finalizar).
 // Finalizar (POST com Idempotency-Key): "Finalizando…", um envio só, Esc, ×, Cancelar e o fundo travados enquanto
@@ -677,6 +684,10 @@ function pmFinCampo(c,f){
  }
  return `<label class="pm-fin-campo"><span>${esc(rotulo)}</span><input data-pm-fin-campo="${esc(f.campo)}" value="${esc(atual??'')}" maxlength="120" autocomplete="off" ${c.busy?'disabled':''}></label>`;
 }
+// 18/12/2026 (Eduardo: "Quando ele colocar em salvado, geralmente volta para DV, que é o estoque dela, porque é um
+// usado"): a nota do celular diz a regra da condição marcada (a lista de armazéns já vem dela, da prévia).
+const PM_FIN_CEL_NOVO='Celular novo não vai para os armazéns cd e dv.',PM_FIN_CEL_Z='Celular salvado ou sucata não vai para o cd.';
+const pmFinNotaCelular=cond=>cond?.condicao==='Novo'?PM_FIN_CEL_NOVO:cond?PM_FIN_CEL_Z:`${PM_FIN_CEL_NOVO} ${PM_FIN_CEL_Z}`;
 function pmFinCorpo(c){
  const p=c.previa;
  if(!p)return c.estado==='erro'?'<p class="pm-fin-nota">Não foi possível ler a peça. <button type="button" class="lst-link" data-pm-fin-tentar>Tentar de novo</button></p>':'<p class="pm-fin-nota">Carregando…</p>';
@@ -691,7 +702,7 @@ function pmFinCorpo(c){
  if(!feito&&!repetir&&cond?.aviso)notas.push(`<p class="pm-fin-aviso" data-pm-fin-cond-aviso>${esc(cond.aviso)}</p>`);
  if(!feito&&repetir)notas.push(`<p class="pm-fin-aviso" data-pm-fin-repetir>${esc(`${pmFinPonto(p.erro_entrada||'A entrada no estoque não terminou.')} Use Tentar de novo: ${cond?.condicao==='Novo'?`a mesma entrada no ${cond.codigo}, nada entra duas vezes.`:`o mesmo ${cond?.codigo||'z'}, nada é criado duas vezes.`}`)}</p>`);
  if(!feito&&!repetir&&p.estoque_lido!==false)for(const t of pmFinPorques(c))notas.push(`<p class="pm-fin-nota" data-pm-fin-cond-erro>${esc(t)}</p>`);
- if(!feito&&!repetir&&p.celular===true)notas.push(`<p class="pm-fin-nota" data-pm-fin-celular>Celular não vai para os armazéns cd e dv.</p>`);
+ if(!feito&&!repetir&&p.celular===true)notas.push(`<p class="pm-fin-nota" data-pm-fin-celular>${esc(pmFinNotaCelular(cond))}</p>`);
  // As outras peças do pedido com a situação de cada uma ("a003 Resolvido, a004 Perdimento").
  const outras=(Array.isArray(p.outras_pecas)?p.outras_pecas:[]).filter(o=>o&&o.codigo).map(o=>`${o.codigo} ${o.condicao||o.situacao||''}`.replace(/\s+/g,' ').trim());
  if(outras.length)notas.push(`<p class="pm-fin-nota" data-pm-fin-outras>${esc(`Outras peças do pedido: ${outras.join(', ')}.`)}</p>`);

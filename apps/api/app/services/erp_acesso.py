@@ -164,8 +164,8 @@ def ve_pedidos(user: User) -> bool:
 # as lojas da equipe, routers/pedido_manutencao._na_cerca): sem tag e sem ser
 # gerente de etiquetas não há o que mostrar, então nem entra. Quem tem só ela (sem a Pedidos)
 # entra na tela Pedidos e vê só esta subaba, como a Devolução (`ve_devolucao`). O operador de
-# estoque sem a caixinha continua sem ela (antes de 10/12 também não lia). Gravar segue do Pedidos
-# inteiro.
+# estoque sem a caixinha continua sem ela (antes de 10/12 também não lia). Gravar:
+# `edita_manutencao`, abaixo (18/12/2026).
 def ve_manutencao(user: User) -> bool:
     if user.role == UserRole.ADMIN or getattr(user, "status", None) != UserStatus.ACTIVE:
         return False
@@ -174,6 +174,25 @@ def ve_manutencao(user: User) -> bool:
     if not (isinstance(p, Mapping) and p.get("view") is True):
         return False
     return _tem_tag(user) or permissoes.get("controle_estoque_pedidos_todas_tags") is True
+
+
+# 18/12/2026 (Eduardo, o dono: "O usuário thatcher não tem acesso para poder finalizar o
+# produto"; "isso tem que se basear na configuração de grupo", "não pode ter uma trava", "se marcar
+# que é para ver é para ver"): quem grava na subaba Pedidos › Manutenção — o Técnico, o Serviço e o
+# Valor (PATCH), a prévia e o Finalizar (com o Tentar de novo) — é o Pedidos inteiro (`liberado`) e
+# quem tem a linha Pedidos › Manutenção dos grupos com Ver e Editar (Excluir liga os dois, como
+# `manda_do_estoque`, mas SEM exigir a aba Produtos do Estoque), dentro da cerca da leitura
+# (`ve_manutencao`: a tag de estoque ou o gerente de etiquetas; as linhas, as da lista:
+# routers/pedido_manutencao._na_cerca). Antes era só o Pedidos inteiro
+# (`deps.erp.require_erp_pedidos`). O Financeiro (M-866) continua só do administrador; Ver sem
+# Editar continua só leitura.
+def edita_manutencao(user: User) -> bool:
+    if liberado(user):
+        return True
+    if not ve_manutencao(user):
+        return False
+    p = (user.permissions if isinstance(user.permissions, Mapping) else {}).get(MANUTENCAO)
+    return isinstance(p, Mapping) and (p.get("edit") is True or p.get("delete") is True)
 
 
 # 16/12/2026 (M-959, Prévia 167): a subaba Pedidos › Devolução deixou de ser só de administrador e

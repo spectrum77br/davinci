@@ -18,11 +18,13 @@ O z nasce com:
   Faltou campo: a janela pergunta (422 faltam_campos, nada gravado), como antes. O Novo não pergunta
   nada.
 A janela pede o ARMAZÉM (obrigatório), entre os da lista Tag de envio de Cadastros; celular nunca
-.cd nem .dv. REGRA SEM TAG: o z não tem armazém no código (o Estoque não abre armazém em z:
-erp_local/produto_novo.fica_no_geral); a entrada é no z sem tag e o armazém é a Tag de envio do
-cadastro dele (M-463: "em qual tag conta o estoque"). Nunca cria z2845.pi. No Novo a entrada é no
-mesmo produto (dg009), no armazém escolhido: o armazém vai à parte (`peca_armazem`) e só o Estoque
-junta os dois, na ordem de Entrada (devolucao_pecas.codigo_da_entrada, a mesma da parte B).
+.cd; no Novo, também nunca .dv (18/12/2026: no Salvado e na Sucata o celular pode ir para o .dv, o
+estoque de usados da equipe dela; `fora_do_celular`). REGRA SEM TAG: o z não tem armazém no código
+(o Estoque não abre armazém em z: erp_local/produto_novo.fica_no_geral); a entrada é no z sem
+tag e o armazém é a Tag de envio do cadastro dele (M-463: "em qual tag conta o estoque"). Nunca
+cria z2845.pi. No Novo a entrada é no mesmo produto (dg009), no armazém escolhido: o armazém vai
+à parte (`peca_armazem`) e só o Estoque junta os dois, na ordem de Entrada
+(devolucao_pecas.codigo_da_entrada, a mesma da parte B).
 
 SÓ NO DAVINCI: nada vai ao Bling. O z nasce no Estoque pelo comando do Novo produto
 (product.include: Ativo, sem armazém, sem kits) e no cadastro do DaVinci; a Entrada da quantidade
@@ -258,11 +260,20 @@ MARCA_DAVINCI = "manutencao_davinci"
 # ou a entrada no próprio código (Novo, M-863).
 ACAO_Z = "manutencao_z_davinci"
 ACAO_NOVO = "manutencao_novo_davinci"
-# Celular nunca vai para estes armazéns (M-838 item D; a mesma regra do Resolvido da parte B).
+# Celular nunca vai para estes armazéns (M-838 item D; a mesma regra do Resolvido da parte B, que
+# não muda). 18/12/2026 (Eduardo, o dono: "Quando ele colocar em salvado, geralmente volta para DV,
+# que é o estoque dela, porque é um usado"): na janela daqui, o Salvado e a Sucata (o z novo, de
+# usado) aceitam o .dv para celular; o .cd continua fora nas três. No Novo (a peça volta ao próprio
+# código, estoque de venda) o celular segue sem .cd e sem .dv. O z não tem armazém no código (REGRA
+# SEM TAG): o .dv é a Tag de envio do cadastro dele, e a reserva e o estoque de venda tratam o z
+# pelo próprio código, como os z de celular que já estão no .dv (z2831:
+# erp_local/reserva_pedidos._sem_armazem).
 SEM_CELULAR = frozenset({".cd", ".dv"})
+SEM_CELULAR_NO_Z = frozenset({".cd"})
 CENTRO_CELULAR = "celular"
 MSG_ARMAZEM = "Escolha o armazém."
-MSG_ARMAZEM_CELULAR = "Celular não vai para o .cd nem para o .dv: escolha outro armazém."
+MSG_ARMAZEM_CELULAR = "Celular novo não vai para o .cd nem para o .dv: escolha outro armazém."
+MSG_ARMAZEM_CELULAR_NO_Z = "Celular salvado ou sucata não vai para o .cd: escolha outro armazém."
 MSG_SITUACAO_FALHOU = (
     "A peça entrou no estoque, mas a situação do pedido não foi gravada: use Tentar de novo."
 )
@@ -318,25 +329,43 @@ def condicao_gravada(d: Devolution) -> str | None:
     return CONDICAO_DO_DESTINO.get(destino, destino or None)
 
 
-def armazens_da_janela(tags: Sequence[str], celular: bool) -> list[dict[str, str]]:
+def fora_do_celular(condicao: str) -> frozenset[str]:
+    """PURA. Os armazéns em que o celular não entra, pela condição (18/12/2026): no Novo, .cd e .dv;
+    no Salvado e na Sucata (o z de usado), só o .cd."""
+    return SEM_CELULAR if condicao == NOVO else SEM_CELULAR_NO_Z
+
+
+def msg_armazem_celular(condicao: str) -> str:
+    """PURA. A recusa do armazém que o celular não aceita, pela condição."""
+    return MSG_ARMAZEM_CELULAR if condicao == NOVO else MSG_ARMAZEM_CELULAR_NO_Z
+
+
+def armazens_da_janela(
+    tags: Sequence[str], celular: bool, condicao: str = NOVO
+) -> list[dict[str, str]]:
     """PURA. Os armazéns que a janela oferece: os da lista Tag de envio de Cadastros (os ativos),
-    A–Z; celular sem .cd e .dv. [{armazem: ".pi", nome: "pi"}]."""
+    A–Z; celular sem os de `fora_do_celular(condicao)` (sem a condição, a regra do Novo, a mais
+    estreita: sem .cd e .dv). [{armazem: ".pi", nome: "pi"}]."""
+    fora = fora_do_celular(condicao) if celular else frozenset()
     out = []
     for t in sorted({_txt(t).lower() for t in tags if _txt(t)}):
-        if celular and t in SEM_CELULAR:
+        if t in fora:
             continue
         out.append({"armazem": t, "nome": nome_do_armazem(t) or t})
     return out
 
 
-def armazem_escolhido(escolha: str | None, tags: Sequence[str], celular: bool) -> str:
-    """A tag do armazém escolhido (".pi"), conferida: um dos da janela. Recusa 422."""
+def armazem_escolhido(
+    escolha: str | None, tags: Sequence[str], celular: bool, *, condicao: str
+) -> str:
+    """A tag do armazém escolhido (".pi") no z (Salvado ou Sucata), conferida: um dos da janela
+    daquela condição. Recusa 422."""
     alvo = _txt(escolha).lower()
     if alvo and not alvo.startswith("."):
         alvo = f".{alvo}"
-    if celular and alvo in SEM_CELULAR:
-        raise RecusaError(422, "armazem_celular", MSG_ARMAZEM_CELULAR)
-    if not any(a["armazem"] == alvo for a in armazens_da_janela(tags, celular)):
+    if celular and alvo in fora_do_celular(condicao):
+        raise RecusaError(422, "armazem_celular", msg_armazem_celular(condicao))
+    if not any(a["armazem"] == alvo for a in armazens_da_janela(tags, celular, condicao)):
         raise RecusaError(422, "armazem_invalido", MSG_ARMAZEM)
     return alvo
 
@@ -351,9 +380,10 @@ async def e_celular(session: AsyncSession, row: Devolution) -> bool:
 
 def armazem_sugerido(row: Devolution, tags: Sequence[str], celular: bool) -> str | None:
     """O armazém que a janela já deixa marcado: o do código vendido (".pi" de dg060.pi), se ele é
-    um dos da janela; senão nenhum (a pessoa escolhe)."""
+    um dos da janela; senão nenhum (a pessoa escolhe). Para celular, pela regra do Novo nas três
+    condições: o .dv do Salvado e da Sucata (18/12/2026) nunca vem marcado sozinho."""
     tag = armazem_do_codigo(row.sku, tags)
-    janela = armazens_da_janela(tags, celular)
+    janela = armazens_da_janela(tags, celular, NOVO)
     if tag and "+" not in tag and any(a["armazem"] == tag for a in janela):
         return tag
     return None
@@ -1134,7 +1164,7 @@ async def plano_do_novo(row: Devolution, ctx: Contexto, celular: bool) -> PlanoN
         plano.erro = kit
         return plano
 
-    janela = armazens_da_janela(ctx.tags, celular)
+    janela = armazens_da_janela(ctx.tags, celular, NOVO)
     direto = ctx.estoque.get(codigo.lower())
     no_armazem = {
         a["armazem"]: p
@@ -1186,7 +1216,7 @@ async def plano_do_novo(row: Devolution, ctx: Contexto, celular: bool) -> PlanoN
                 return plano
             if tem > 0:
                 janela = [a for a in janela if a["armazem"] == atual]
-                if not janela and celular and atual in SEM_CELULAR:
+                if not janela and celular and atual in fora_do_celular(NOVO):
                     plano.erro = (
                         f"O {codigo} está no {nome_do_armazem(atual)}, e celular não vai para lá: "
                         f"acerte a Tag de envio dele ou {outra}."
@@ -1227,8 +1257,8 @@ def armazem_do_novo(plano: PlanoNovo, escolha: str | None, celular: bool) -> str
         return alvo
     if not alvo:
         raise RecusaError(422, "armazem_invalido", MSG_ARMAZEM)
-    if celular and alvo in SEM_CELULAR:
-        raise RecusaError(422, "armazem_celular", MSG_ARMAZEM_CELULAR)
+    if celular and alvo in fora_do_celular(NOVO):
+        raise RecusaError(422, "armazem_celular", msg_armazem_celular(NOVO))
     raise RecusaError(422, "armazem_invalido", MSG_ARMAZEM_NOVO)
 
 
@@ -1292,7 +1322,8 @@ async def _opcoes_da_janela(
                 texto=_texto_do_z(z, ficha.nome, qtd, condicao),
                 erro=devolucao_produto_novo.MSG_ERP_FORA if ficha.erp_fora else None,
                 faltam=[] if ficha.erp_fora else await perguntas(session, ficha),
-                armazens=armazens_da_janela(ctx.tags, celular),
+                # 18/12/2026: celular com o .dv no Salvado e na Sucata (o .cd, nunca).
+                armazens=armazens_da_janela(ctx.tags, celular, condicao),
                 armazem=armazem_sugerido(row, ctx.tags, celular),
             )
         )
@@ -1664,7 +1695,7 @@ async def finalizar(
         # a parte B não dá outra entrada a esta peça.
         row.peca_entrada_sku = plano.lancar[tag]
     else:
-        tag = armazem_escolhido(armazem, ctx.tags, celular)
+        tag = armazem_escolhido(armazem, ctx.tags, celular, condicao=escolhida)
         ficha, juntas = await ficha_do_z(
             session,
             row,
@@ -1686,8 +1717,8 @@ async def finalizar(
             )
         if not celular and _txt(ficha.centro).casefold() == CENTRO_CELULAR:
             # O centro do z veio da resposta da janela (o cadastro da peça não tinha): o z é
-            # celular e também não vai para cd nem dv.
-            tag = armazem_escolhido(armazem, ctx.tags, True)
+            # celular e também não vai para o cd (o dv, sim: 18/12/2026).
+            tag = armazem_escolhido(armazem, ctx.tags, True, condicao=escolhida)
         # Commit 1 do z: o z reservado, o cadastro dele e a linha finalizada, juntos. Daqui em
         # diante, nenhuma recusa.
         destino = await reservar_z(session, ctx.estoque)

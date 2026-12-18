@@ -5,6 +5,11 @@ M-179 frete, M-180 alterações) valem para quem abre o Pedidos 2 — e o Pedido
 passa em `services/erp_acesso.liberado` (o Caddy pergunta em /api/erp-gate/authorize e o menu lê a
 chave `erp` do /api/auth/me pela MESMA função). Assim as três nunca discordam: quem não entra no
 ERP também não lê estas rotas por fora.
+
+As subabas que abrem pelos grupos têm a régua delas aqui (a caixinha do cadastro dos grupos
+vale: "se marcar que é para ver é para ver"). 18/12/2026: a gravação da Manutenção
+(`require_manutencao_grava`) passou a valer pela caixinha Editar da linha Pedidos › Manutenção,
+além do Pedidos inteiro.
 """
 
 from typing import Annotated
@@ -66,6 +71,22 @@ async def require_pedidos_manutencao(
     Manutenção dos grupos (`pedidos_manutencao` "ver", `erp_acesso.ve_manutencao`), com ou sem a
     linha Pedidos (`erp_pedidos`); antes era a `erp_pedidos` "ver". A cerca é a mesma de antes."""
     if not (erp_acesso.liberado(user) or erp_acesso.ve_manutencao(user)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
+    return user
+
+
+async def require_manutencao_grava(
+    user: Annotated[User, Depends(require_active_user)],
+) -> User:
+    """18/12/2026 (Eduardo, o dono: "O usuário thatcher não tem acesso para poder finalizar o
+    produto"; "isso tem que se basear na configuração de grupo", "não pode ter uma trava", "se
+    marcar que é para ver é para ver"): quem GRAVA na subaba Pedidos › Manutenção (o PATCH de
+    Técnico, Serviço e Valor; a prévia e o POST do Finalizar, com o Tentar de novo): o Pedidos
+    inteiro (`liberado`) e quem tem a linha Pedidos › Manutenção dos grupos com Ver e Editar
+    (`erp_acesso.edita_manutencao`; Excluir liga os dois). Antes era `require_erp_pedidos`. A rota
+    ainda confere que o lançamento é uma das linhas que a pessoa vê na lista (a cerca da leitura).
+    O Financeiro (M-866) segue só do administrador (routers/manutencao_financeiro)."""
+    if not erp_acesso.edita_manutencao(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "erp_sem_acesso"})
     return user
 

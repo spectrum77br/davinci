@@ -34,10 +34,22 @@ Quem pode:
     era a `erp_pedidos` da linha Pedidos), com ou sem a Pedidos, com a cerca de sempre (as tags de
     estoque e as lojas da equipe, services/pedidos_consulta.numeros_na_cerca, pelo número do
     pedido: lançamento sem número fica fora da cerca; os centros de custo da pessoa não cortam);
-  - gravar: só o Pedidos inteiro (`deps.erp.require_erp_pedidos`); o de consulta é só leitura (403).
-    17/12/2026: menos o POST /manutencao/do-estoque, que vale também pela caixinha do grupo
-    (`erp_acesso.manda_do_estoque`, a linha Pedidos › Manutenção "editar"), dentro das tags de
-    estoque e dos centros de custo da pessoa.
+  - gravar: até 17/12/2026, só o Pedidos inteiro (`deps.erp.require_erp_pedidos`). Desde
+    18/12/2026 (Eduardo, o dono: "O usuário thatcher não tem acesso para poder finalizar o
+    produto"; "isso tem que se basear na configuração de grupo", "não pode ter uma trava", "se
+    marcar que é para ver é para ver"): o Pedidos inteiro e quem tem a linha Pedidos › Manutenção
+    dos grupos com Ver e Editar (Excluir liga os dois; `deps.erp.require_manutencao_grava`,
+    `erp_acesso.edita_manutencao`, sem exigir a aba Produtos do Estoque) gravam o Técnico, o
+    Serviço e o Valor (PATCH), leem a prévia e finalizam (POST, com o Tentar de novo) — só nas
+    linhas que a pessoa vê na lista (a cerca da leitura, `_na_cerca`: o lançamento fora dela, ou
+    sem número e fora do estoque, recebe o mesmo 404 do que não existe). O armazém da janela não é
+    cortado pelas tags da pessoa (quem cuida das devoluções finaliza as de todos; o Novo volta ao
+    armazém da peça). A lista manda `pode_editar` pela mesma régua. Ver sem Editar continua só
+    leitura (403). O Financeiro (M-866) continua só do administrador. O Histórico grava a pessoa,
+    como sempre.
+    17/12/2026: o POST /manutencao/do-estoque vale também pela caixinha do grupo
+    (`erp_acesso.manda_do_estoque`, a linha Pedidos › Manutenção "editar" e a aba Produtos), dentro
+    das tags de estoque e dos centros de custo da pessoa.
 
 A GRAVAÇÃO muda SÓ `tecnico`, `servico` e `custo_manutencao` do lançamento (os mesmos campos da
 Devolução): nada no débito da tela Reembolso, no estoque ou no Bling, por decisão da coordenação
@@ -53,8 +65,11 @@ cobrança do chamado.
 M-695 (Prévia 130 Parte C), M-838 e M-863: a janela "Finalizar manutenção" devolve a peça ao
 estoque do DaVinci (Novo no próprio código, Salvado e Sucata num z novo) e resolve o MESMO
 lançamento; as regras e a ordem das gravações estão em services/manutencao_finalizar.py. As duas
-rotas são de gravação (`require_erp_pedidos`): o de consulta recebe 403 até na prévia. A lista
-ganha `finalizado_resumo` (a dica da coluna Finalizado), `pode_finalizar` e `estoque_status`.
+rotas são de gravação (`require_manutencao_grava`, 18/12/2026: o Pedidos inteiro e a caixinha
+Editar da linha Pedidos › Manutenção, na cerca da lista): Ver sem Editar recebe 403 até na prévia.
+Celular: no Novo, nunca .cd nem .dv; no Salvado e na Sucata (18/12/2026), o .dv vale (o .cd, nunca).
+A lista ganha `finalizado_resumo` (a dica da coluna Finalizado), `pode_finalizar` e
+`estoque_status`.
 
 M-862 (14/12/2026): cada item leva `entrada` (ISO com o fuso), a data e a hora em que a peça entrou
 em Manutenção (`devolutions.manutencao_entrou_em`, gravada uma vez pelo modelo): a coluna Data da
@@ -82,7 +97,7 @@ from sqlalchemy.orm import aliased
 
 from app.db import get_session
 from app.deps.auth import require_active_user
-from app.deps.erp import require_erp_pedidos, require_pedidos_manutencao
+from app.deps.erp import require_manutencao_grava, require_pedidos_manutencao
 from app.models import BlingOrder, Devolution, Store, User, UserRole
 from app.services import erp_acesso
 from app.services import estoque_consulta_produto as consulta_produto
@@ -103,7 +118,10 @@ Sessao = Annotated[AsyncSession, Depends(get_session)]
 # 10/12/2026: o operador de estoque sem a caixinha não lê a Manutenção (custo e valor). M-1015: a
 # caixinha é a da linha Pedidos › Manutenção (`pedidos_manutencao`), não mais a da Pedidos.
 Le = Annotated[User, Depends(require_pedidos_manutencao)]
-Grava = Annotated[User, Depends(require_erp_pedidos)]
+# 18/12/2026: grava o Pedidos inteiro e quem tem a caixinha Editar da linha Pedidos › Manutenção
+# dos grupos (antes, `require_erp_pedidos`: só o Pedidos inteiro). A linha ainda passa pela cerca
+# da lista (`_so_na_cerca`).
+Grava = Annotated[User, Depends(require_manutencao_grava)]
 
 _BRT = ZoneInfo("America/Sao_Paulo")
 # A plataforma pelo marketplace da loja do pedido; sem loja, pela 1ª palavra da conta
@@ -216,6 +234,24 @@ async def _na_cerca(
     return [
         d for d in linhas if _txt(d.pedido_bling) in dentro or (do_estoque and mde.do_estoque(d))
     ]
+
+
+MSG_NAO_ENCONTRADO = "Lançamento não encontrado: atualize a lista."
+
+
+async def _so_na_cerca(session: AsyncSession, user: User, lancamento_id: UUID) -> None:
+    """18/12/2026: quem grava pela caixinha do grupo (não o Pedidos inteiro) só grava nas linhas que
+    vê na lista (`_na_cerca`, a mesma cerca da leitura). Fora dela, ou sem o lançamento: o mesmo 404
+    (não diz se existe). A linha lida aqui sai da sessão: a rota a lê de novo com a trava dela (FOR
+    UPDATE), sem o retrato de antes da trava."""
+    if erp_acesso.liberado(user):
+        return
+    d = await session.get(Devolution, lancamento_id)
+    dentro = d is not None and bool(await _na_cerca(session, user, [d]))
+    if d is not None:
+        session.expunge(d)
+    if not dentro:
+        raise _recusa(404, "lancamento_nao_encontrado", MSG_NAO_ENCONTRADO)
 
 
 def _finalizado(d: Devolution) -> str | None:
@@ -340,7 +376,8 @@ async def lista(session: Sessao, user: Le) -> dict[str, Any]:
             for s in servicos
         ],
         "estoque_lido": estoque is not None,
-        "pode_editar": erp_acesso.liberado(user),
+        # 18/12/2026: a caixinha Editar da linha Pedidos › Manutenção dos grupos também grava.
+        "pode_editar": erp_acesso.edita_manutencao(user),
         "pode_financeiro": admin,
     }
 
@@ -410,6 +447,7 @@ async def gravar(
 ) -> dict[str, Any]:
     from app.services import devolucao_pecas
 
+    await _so_na_cerca(session, user, lancamento_id)
     mudou = corpo.model_fields_set
     if "servicos" in mudou:
         # Conferência no ar 14/12: a trava do PEDIDO antes da da linha, na mesma ordem do Salvar
@@ -430,9 +468,7 @@ async def gravar(
     # o Valor da outra (o gancho do chamado pode levar alguns segundos).
     d = await session.get(Devolution, lancamento_id, with_for_update=True)
     if d is None:
-        raise _recusa(
-            404, "lancamento_nao_encontrado", "Lançamento não encontrado: atualize a lista."
-        )
+        raise _recusa(404, "lancamento_nao_encontrado", MSG_NAO_ENCONTRADO)
     if not pm.na_lista(d):
         raise _recusa(
             409,
@@ -574,9 +610,10 @@ def _chave_da_tela(idempotency_key: str | None) -> str:
 
 
 @router.get("/manutencao/{lancamento_id}/finalizar")
-async def previa_finalizar(lancamento_id: UUID, session: Sessao, _user: Grava) -> dict[str, Any]:
+async def previa_finalizar(lancamento_id: UUID, session: Sessao, user: Grava) -> dict[str, Any]:
     d = await session.get(Devolution, lancamento_id)
-    if d is None:
+    # 18/12/2026: quem grava pela caixinha do grupo, só nas linhas da lista dela (o mesmo 404).
+    if d is None or (not erp_acesso.liberado(user) and not await _na_cerca(session, user, [d])):
         raise _recusa(404, "lancamento_nao_encontrado", mf.MSG_NAO_ENCONTRADO)
     try:
         return await mf.previa(session, d)
@@ -593,6 +630,9 @@ async def finalizar(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     chave = _chave_da_tela(idempotency_key)
+    # 18/12/2026: quem finaliza pela caixinha do grupo, só nas linhas da lista dela; vale também
+    # para o Tentar de novo (a mesma rota).
+    await _so_na_cerca(session, user, lancamento_id)
     try:
         return await mf.finalizar(
             session,

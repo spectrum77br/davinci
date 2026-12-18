@@ -528,6 +528,10 @@ async def me(
     # M-1015 (17/12/2026): Pedidos › Manutenção pelos grupos (`pedidos_manutencao` Ver, com a cerca
     # de tag). Quem só tem ela entra na tela Pedidos e vê só esta subaba. Vem SEMPRE.
     extra["erp_manutencao"] = erp_acesso.ve_manutencao(user)
+    # 18/12/2026 (Eduardo: "O usuário thatcher não tem acesso para poder finalizar o produto"): e
+    # grava nela (Técnico, Serviço, Valor e o Finalizar) pela caixinha Editar da mesma linha
+    # (erp_acesso.edita_manutencao); a tela deixa sair o PATCH e o Finalizar. Vem SEMPRE.
+    extra["erp_manutencao_editar"] = erp_acesso.edita_manutencao(user)
     # 11/12/2026: as abas Anúncios e Produto x Anúncio do Estoque (`produtos` ver). Vem SEMPRE.
     extra["erp_anuncios"] = erp_acesso.ve_anuncios(user)
     await equipes_do_cadastro(session)  # M-917: os nomes e os números de agora
