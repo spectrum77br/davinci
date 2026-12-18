@@ -40,15 +40,37 @@ id interno, preço, custo, conta de marketplace ou link.
 4. **Lista branca na saída.** Campo novo no modelo não vaza sozinho.
 5. **Fora do openapi** (ele é público) e com limite de 30 chamadas/min por
    site. Redis fora do ar não vira 500: o limite falha aberto, com log.
+
+## Os códigos que só o ERP tem (17/12/2026)
+
+O estoque de verdade é o ERP próprio. A cópia (`products`, espelho do Bling)
+não ganha linha quando o ERP abre um armazém novo para um produto (dg053.pi,
+dg054.pi, dg087.pi das devoluções; kits dg0xx.pi+a00x.pi): pela cópia o site
+não via esses códigos. Agora a lista de sempre continua igual, linha por
+linha, e SOMA os códigos da leitura do Estoque (`saldo_lojas_erp.ler_saldos`)
+que estão ativos lá, caem no mesmo recorte do site (o mesmo `ESCOPOS`, o
+mesmo filtro `sku` do request, nenhuma parte `z*`) e não têm NENHUMA linha na
+cópia (`lower(btrim(sku))`, de qualquer situação: o excluído aqui segue fora).
+Para eles: `estoque` = Disponível do código no ERP cortado em 0, `kit` = kit
+no ERP ou `+` no código e `nome` = o do cadastro do ERP
+(`pedidos_estoque_catalogo.por_sku`, em lotes que cabem na URL).
+
+À prova de falha: leitura incompleta, Estoque de venda Desligado, ERP fora ou
+lento (`PRAZO_ERP_S`), ou o cadastro do ERP sem resposta → só a lista de
+sempre, sem erro novo. Código cujo saldo o ERP não sabe, ou sem nome no
+cadastro, não entra (nunca vira 0). Nada aqui grava na cópia, no ERP ou no
+Bling.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
+from urllib.parse import quote_plus
 
 import structlog
 from fastapi import (
@@ -61,7 +83,7 @@ from fastapi import (
     Response,
     status,
 )
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -70,6 +92,7 @@ from app.models.enums import IntegrationPlatform, LinkSyncStatus, SyncLogAction
 from app.models.product import Product
 from app.models.sync_log import SyncLog
 from app.routers.auth import _client_ip
+from app.services import pedidos_estoque_catalogo, saldo_lojas_erp
 from app.services.rate_limit import RateLimitError, sliding_window_check
 
 logger = structlog.get_logger()
@@ -99,6 +122,14 @@ LIMITE_CHAMADAS_MIN = 30
 # Janela do "o DaVinci ainda relê o Bling?". O sync_all diário garante pelo
 # menos uma leva por dia; 48 h dá folga para um dia que falhou.
 JANELA_RELEITURA = timedelta(hours=48)
+# Tempo máximo das duas leituras do ERP somadas (saldos + nomes). Passou disso,
+# o site recebe a lista de sempre, sem esperar o ERP lento.
+PRAZO_ERP_S = 15.0
+# O cadastro do ERP (`por_sku`) só lê os códigos pedidos quando a lista cabe em
+# 3.500 caracteres de URL; passou disso, lê o cadastro inteiro (~3 s em
+# produção, 17/12). Daqui só sai o nome, então os códigos vão em lotes que
+# cabem (144 códigos: 2 lotes, ~0,4 s).
+URL_DO_LOTE = 3500
 
 
 def _nao_autorizado() -> HTTPException:
@@ -176,6 +207,110 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.astimezone(UTC).isoformat(timespec="seconds")
 
 
+def _lotes(codigos: list[str]) -> list[list[str]]:
+    """Os códigos em lotes cujo `sku=…&sku=…` cabe em `URL_DO_LOTE`, na mesma ordem."""
+    lotes: list[list[str]] = []
+    atual: list[str] = []
+    usado = 0
+    for codigo in codigos:
+        tamanho = len("sku=") + len(quote_plus(codigo))
+        if atual and usado + 1 + tamanho > URL_DO_LOTE:
+            lotes.append(atual)
+            atual, usado = [], 0
+        usado += tamanho + (1 if atual else 0)
+        atual.append(codigo)
+    if atual:
+        lotes.append(atual)
+    return lotes
+
+
+async def _nomes(codigos: list[str]) -> dict[str, dict]:
+    """O cadastro do ERP dos códigos, lote a lote. Um lote fora = tudo fora (quem chama volta
+    à lista de sempre)."""
+    cadastro: dict[str, dict] = {}
+    for lote in _lotes(codigos):
+        cadastro.update(await pedidos_estoque_catalogo.por_sku(lote))
+    return cadastro
+
+
+def _tem_z(chave: str) -> bool:
+    """Alguma parte do código (kit incluído) é `z*`, peça salvada de devolução: de ninguém."""
+    return any(parte.strip().startswith("z") for parte in chave.split("+"))
+
+
+async def _so_no_erp(session: AsyncSession, site: str, pedidos: set[str]) -> list[dict[str, Any]]:
+    """Os códigos ativos do ERP no recorte do site que a cópia não tem (ver o alto do arquivo),
+    já no formato da lista branca, fora de ordem. Qualquer falha do lado do ERP: [] — o site
+    recebe só a lista de sempre."""
+    prazo = time.monotonic() + PRAZO_ERP_S
+    try:
+        leitura = await asyncio.wait_for(saldo_lojas_erp.ler_saldos(), PRAZO_ERP_S)
+    except Exception as exc:  # noqa: BLE001 — ERP fora ou lento: a lista de sempre
+        logger.warning("sites_estoque_erp_fora", site=site, etapa="saldos", erro=type(exc).__name__)
+        return []
+    if not leitura.completa or leitura.estado == saldo_lojas_erp.DESLIGADO:
+        return []
+
+    recorte = re.compile(ESCOPOS[site])
+    candidatos: dict[str, saldo_lojas_erp.CodigoVenda] = {}
+    for c in leitura.codigos.values():
+        chave = c.sku.strip().lower()
+        if not c.ativo or not recorte.search(chave) or _tem_z(chave):
+            continue
+        if pedidos and chave not in pedidos:
+            continue  # o filtro `sku` do request estreita aqui também
+        candidatos[chave] = c
+    if not candidatos:
+        return []
+
+    # Na cópia = qualquer linha com o mesmo lower(btrim(sku)), de qualquer situação: esses ficam
+    # exatamente como a consulta de sempre os mostra (ou não mostra). O excluído aqui ('E', a
+    # lixeira do DaVinci) segue fora mesmo ativo no ERP, como o envio às lojas o trata (0).
+    chave_copia = func.lower(func.btrim(Product.sku))
+    na_copia = set(
+        await session.scalars(
+            select(chave_copia).where(chave_copia.op("~")(ESCOPOS[site])).distinct()
+        )
+    )
+    faltantes = sorted(set(candidatos) - na_copia)
+    if not faltantes:
+        return []
+
+    try:
+        cadastro = await asyncio.wait_for(_nomes(faltantes), max(prazo - time.monotonic(), 0.1))
+    except Exception as exc:  # noqa: BLE001 — sem o nome do cadastro, a lista de sempre
+        logger.warning("sites_estoque_erp_fora", site=site, etapa="nomes", erro=type(exc).__name__)
+        return []
+
+    itens: list[dict[str, Any]] = []
+    for chave in faltantes:
+        p = cadastro.get(chave)
+        sku = p.get("sku") if p else None
+        nome = p.get("nome") if p else None
+        if not isinstance(sku, str) or sku.strip().lower() != chave or not isinstance(nome, str):
+            continue  # o cadastro não acha o código: não entra (nunca um nome inventado)
+        c = candidatos[chave]
+        itens.append(
+            {"sku": sku, "nome": nome, "estoque": max(c.disponivel, 0), "kit": c.kit or "+" in sku}
+        )
+    return itens
+
+
+async def _na_ordem_do_banco(
+    session: AsyncSession, itens: list[tuple[str, dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Ordena por `lower(sku)` com a MESMA collation do banco que ordena a lista de sempre (a
+    `en_US` ignora o ponto e o `+`, o `sorted` do Python não): as linhas da cópia ficam na
+    ordem de hoje e as do ERP entram no lugar delas."""
+    chaves = [chave for chave, _ in itens]
+    ordem = await session.scalars(
+        text("SELECT k FROM unnest(CAST(:chaves AS text[])) AS t(k) ORDER BY k"),
+        {"chaves": chaves},
+    )
+    posicao = {chave: i for i, chave in enumerate(ordem)}
+    return [item for _, item in sorted(itens, key=lambda par: posicao[par[0]])]
+
+
 @router.get("/estoque")
 async def estoque(
     request: Request,
@@ -196,6 +331,8 @@ async def estoque(
             Product.name,
             func.greatest(Product.stock, 0).label("estoque"),
             Product.formato,
+            # Só para ordenar junto com os códigos do ERP; não sai na resposta.
+            chave.label("chave"),
         )
         .where(Product.situacao == "A", chave.op("~")(ESCOPOS[site]))
         # Mesmo SKU com dono diferente: fica uma linha só, sempre a mesma.
@@ -226,6 +363,14 @@ async def estoque(
         }
         for r in linhas
     ]
+    # Os códigos que só o ERP tem (17/12/2026): somados, nunca no lugar dos de cima.
+    do_erp = await _so_no_erp(session, site, pedidos)
+    if do_erp:
+        itens = await _na_ordem_do_banco(
+            session,
+            [(r.chave, item) for r, item in zip(linhas, itens, strict=True)]
+            + [(item["sku"].strip().lower(), item) for item in do_erp],
+        )
 
     response.headers["Cache-Control"] = "private, max-age=60"
     response.headers["Vary"] = "Authorization"
@@ -235,6 +380,7 @@ async def estoque(
         site=site,
         ip=_client_ip(request),
         total=len(itens),
+        so_no_erp=len(do_erp),
         filtro=len(pedidos),
         ms=round((time.perf_counter() - inicio) * 1000),
     )
