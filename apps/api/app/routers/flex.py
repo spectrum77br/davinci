@@ -96,6 +96,8 @@ from app.schemas.flex import (
     FlexPedidoOut,
     FlexResumoOut,
     FlexSincronizarOut,
+    FlexTagIn,
+    FlexTagsOut,
 )
 from app.security.cipher import decrypt_json
 from app.services import (
@@ -105,6 +107,7 @@ from app.services import (
     flex_motor,
     flex_pedido_tag,
     flex_tag_em_uso,
+    flex_tags,
     flex_textos,
 )
 from app.services.quem_fez import nome_do_usuario
@@ -1071,6 +1074,71 @@ async def liberar_conta(
     return FlexLiberarOut(**res)
 
 
+# Quem vê o Flex (o router já devolve 404 aos outros): o botão Flex de Estoque › Anúncios não
+# depende da permissão da Logística (a tela é a do Estoque).
+QuemVe = Annotated[User, Depends(get_current_user)]
+
+
+@router.get("/tags", response_model=FlexTagsOut)
+async def tags(session: Sessao, user: QuemVe) -> FlexTagsOut:
+    """M-1112, o botão Flex de Estoque › Anúncios: uma linha por tag da coluna Flex de Cadastros ›
+    Contas (.cd, .sp), A–Z, com as contas, o que está na loja agora e se o Flex da tag está ligado.
+    Para quem vê o Flex (`flex_config.pode_ver`: o 404 do router); `pode_mudar` só para
+    administrador. Só lê."""
+    return FlexTagsOut(**await flex_tags.listar(session, pode_mudar=user.role == UserRole.ADMIN))
+
+
+@router.put("/tags/{tag_id}", response_model=FlexTagsOut)
+async def mudar_tag(tag_id: UUID, body: FlexTagIn, session: Sessao, user: QuemVe) -> FlexTagsOut:
+    """M-1112: liga ou desliga o Flex de TODAS as contas da tag. Só administrador (role ADMIN — o
+    dono: "somente ADM"; não `flex_config.pode_ajustar`, que aceita o e-mail do cairo); os demais
+    levam 403. Desligar começa na hora (job `flex_emergencia_run`, o ritmo da emergência) e nada
+    volta a ligar até um administrador ligar de novo; ligar enfileira uma rodada (tudo volta pela
+    regra do saldo) e o job que liga de novo os que o botão desligou nas contas que o robô ainda
+    não controla. Devolve a lista nova."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail={"code": "so_admin", "detalhe": "só um administrador liga ou desliga o Flex"},
+        )
+    try:
+        trabalho = await flex_tags.mudar(session, tag_id, ligado=body.ligado, user=user)
+    except flex_tags.TagError as exc:
+        code = status.HTTP_404_NOT_FOUND if exc.codigo == "tag_nao_encontrada" else 409
+        raise HTTPException(code, detail={"code": exc.codigo, "detalhe": exc.detalhe}) from exc
+    novo = trabalho is not None and trabalho.status == "na_fila" and trabalho.iniciado_em is None
+    trabalho_id = None if trabalho is None else int(trabalho.id)
+    await session.commit()
+    try:
+        pool = await worker_pool.get_arq_pool()
+        if novo and trabalho_id is not None:
+            await pool.enqueue_job(
+                "flex_emergencia_run", trabalho_id, _job_id=f"flex_emergencia:{trabalho_id}"
+            )
+        if body.ligado:
+            await pool.enqueue_job(
+                "flex_motor_run", str(user.id), _job_id=f"flex_motor_tag:{tag_id}:{trabalho_id}"
+            )
+    except Exception as exc:  # noqa: BLE001 — a tag já mudou; o trabalho não começou
+        logger.error("flex_tag_fila_falhou", tag_id=str(tag_id), erro=str(exc)[:200])
+        if trabalho_id is not None:
+            linha = await session.get(FlexEmergencia, trabalho_id)
+            if linha is not None and linha.status == "na_fila":
+                linha.status = "falhou"
+                linha.erro = f"não deu para pôr o job na fila: {str(exc)[:300]}"
+                linha.terminado_em = datetime.now(UTC)
+                await session.commit()
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "fila_indisponivel",
+                "detalhe": "o Flex da tag mudou, mas o trabalho na loja não começou; "
+                "tente de novo em instantes",
+            },
+        ) from exc
+    return FlexTagsOut(**await flex_tags.listar(session, pode_mudar=True))
+
+
 def _emergencia_out(linha: FlexEmergencia, *, ja_em_andamento: bool = False) -> FlexEmergenciaOut:
     resumo = dict(linha.resumo or {})
     return FlexEmergenciaOut(
@@ -1117,10 +1185,12 @@ async def emergencia(session: Sessao, user: Agir) -> FlexEmergenciaOut:
     )
     corte = datetime.now(UTC) - _EMERGENCIA_VALE
     filtros = [
+        # M-1112: o trabalho do botão Flex (de uma tag) mora na mesma tabela e não é a emergência.
+        FlexEmergencia.tag_id.is_(None),
         or_(
             and_(FlexEmergencia.status == "na_fila", FlexEmergencia.pedido_em >= corte),
             and_(FlexEmergencia.status == "rodando", FlexEmergencia.atualizado_em >= corte),
-        )
+        ),
     ]
     if (f := _emergencias_visiveis(user, escopo)) is not None:
         filtros.append(f)
@@ -1169,8 +1239,14 @@ async def emergencia(session: Sessao, user: Agir) -> FlexEmergenciaOut:
 @router.get("/emergencia/ultima", response_model=FlexEmergenciaOut | None)
 async def emergencia_ultima(session: Sessao, user: Ver) -> FlexEmergenciaOut | None:
     """A última emergência que o usuário pode ver — a tela retoma o
-    andamento depois de recarregar a página."""
-    q = select(FlexEmergencia).order_by(FlexEmergencia.pedido_em.desc()).limit(1)
+    andamento depois de recarregar a página. M-1112: o trabalho do botão Flex de uma tag (mesma
+    tabela) não é a emergência."""
+    q = (
+        select(FlexEmergencia)
+        .where(FlexEmergencia.tag_id.is_(None))
+        .order_by(FlexEmergencia.pedido_em.desc())
+        .limit(1)
+    )
     if (f := _emergencias_visiveis(user, await _escopo(session, user))) is not None:
         q = q.where(f)
     linha = (await session.execute(q)).scalar_one_or_none()

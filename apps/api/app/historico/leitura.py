@@ -61,6 +61,8 @@ ITEM_FKS: dict[str, tuple[str, ...]] = {
     "produto_tag_fornecedores": ("produto_cadastro_id",),
     # M-357 (03/12/2026, migration 0557): o Flex é da conta.
     "store_info_flex": ("store_info_id",),
+    # M-1112 (18/12/2026, migration 0710): o botão Flex é da tag (".cd").
+    "flex_tag_desligada": ("tag_id",),
 }
 
 COM_ERRO = "terminou com erro"

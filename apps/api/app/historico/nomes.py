@@ -957,6 +957,8 @@ TABELAS: dict[str, str] = {
     "store_info": "Conta (Cadastros › Contas)",
     # M-357 (03/12/2026, migration 0557): a coluna Flex (o nome da linha é o da conta).
     "store_info_flex": "Flex da conta (Cadastros › Contas)",
+    # M-1112 (18/12/2026, migration 0710): o botão Flex de Estoque › Anúncios (a linha é a tag).
+    "flex_tag_desligada": "Flex da tag desligado (Estoque › Anúncios › Flex)",
     "stores": "Conta de marketplace",
     "companies": "Empresa",
     "company_certificates": "Certificado digital",
@@ -1360,6 +1362,10 @@ def nome_tabela(t: str) -> str:
 # outras, como denuncia.vendas e conferencia_shopee.vendas; a Garantia da linha da Tabela de Preços
 # continua com o nome de sempre).
 CAMPOS_TABELA: dict[tuple[str, str], str] = {
+    # M-1112 (migration 0710): o botão Flex de Estoque › Anúncios.
+    ("flex_tag_desligada", "tag_id"): "Tag",
+    ("flex_tag_desligada", "desligada_em"): "Desligada em",
+    ("flex_tag_desligada", "desligada_por"): "Desligada por",
     ("produto_regras", "compras"): "Compras (interruptor)",
     # M-674 (09/12/2026, migration 0597): a caixinha "Compras" de Cadastros › Centro de custo.
     ("centros_custo", "compras"): "Compras",

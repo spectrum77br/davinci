@@ -1,0 +1,463 @@
+"""O botão Flex de Estoque › Anúncios (M-1112, 18/12/2026): ligar e desligar o Flex por tag.
+
+Pedido do dono: "Um Botão chamado flex. Nesse botão tem que existir uma forma de desligar o flex
+das tags que podem enviar em massa nos anúncios. Ou seja, o sistema só desliga o flex se dentro
+desse botão for desligado." Quem mexe: "somente ADM" (role ADMIN — não `flex_config.pode_ajustar`,
+que também aceita o e-mail do cairo).
+
+- A tag (linha de Cadastros › Tag de envio: .sp, .cd) desligada fica em `flex_tag_desligada`
+  (sem linha = ligada; entra no Histórico). Vale para TODAS as contas com essa tag na coluna Flex de
+  Cadastros › Contas (a tag do cadastro, não só a em uso: a .cd que espera liberação também).
+- Desligar: a regra do robô quer DESLIGADO nessas contas com o motivo "Desligado no botão Flex por
+  FULANO em dd/mm" (`flex_motor`, `integracoes_desligadas`) e nada é ligado; um job do worker
+  (`flex_emergencia_run`, o caminho da emergência, que passa por cima do bloqueio da conta) desliga
+  na hora todos os anúncios ligados delas e guarda quais (`flex_tag_desligou`).
+- Ligar: apaga a linha, enfileira uma rodada (tudo volta pela regra do saldo) e o job liga de novo
+  exatamente os que o botão desligou nas contas que o robô ainda não controla pelo saldo.
+- Cada troca vira linha no `flex_log` com a ação "tag_flex" (sem anúncio).
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+import structlog
+from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import (
+    FlexAnuncioEstado,
+    FlexEmergencia,
+    FlexLog,
+    FlexTagDesligada,
+    FlexTagDesligou,
+    ProdutoCadastro,
+    StoreInfo,
+    StoreInfoFlex,
+    User,
+)
+from app.services import flex_config
+from app.services.quem_fez import nome_do_usuario
+
+logger = structlog.get_logger()
+
+_SP = ZoneInfo("America/Sao_Paulo")
+MOTIVO_BOTAO = "Desligado no botão Flex"
+PLATAFORMAS = {"ml": "Mercado Livre", "shopee": "Shopee"}
+ESPERA_LIBERACAO = "Espera liberação"
+SEM_TAG_EM_USO = "Sem tag em uso no Flex"
+# O trabalho da tag que parou de gravar andamento há mais que isto morreu (worker reiniciado).
+_TRABALHO_VALE = timedelta(minutes=10)
+
+
+def motivo_desligada(nome: str | None, em: datetime) -> str:
+    """O motivo da regra e da tela: "Desligado no botão Flex por FULANO em dd/mm"."""
+    quando = em.astimezone(_SP).strftime("%d/%m")
+    return f"{MOTIVO_BOTAO} por {nome or '—'} em {quando}"
+
+
+@dataclass(frozen=True)
+class ContaDaTag:
+    """Uma conta de Cadastros › Contas com tag na coluna Flex."""
+
+    store_id: UUID
+    tag_id: UUID
+    tag: str  # ".sp"
+    plataforma: str  # "ml" | "shopee"
+    conta: str
+    integration_id: UUID | None
+    # Por que o robô NÃO liga e desliga pelo saldo nesta conta (None = liga e desliga).
+    porque: str | None
+
+    @property
+    def controla(self) -> bool:
+        return self.porque is None
+
+
+async def contas_das_tags(session: AsyncSession) -> list[ContaDaTag]:
+    """As contas do ML e da Shopee não arquivadas com tag na coluna Flex, com a integração (a regra
+    do robô: `flex_tag_conta`) e o porquê de o robô não mexer pelo saldo. Só lê."""
+    from app.services import flex_tag_conta, flex_tag_em_uso
+
+    linhas = (
+        await session.execute(
+            select(StoreInfoFlex.store_info_id, StoreInfoFlex.flex_tag_id, ProdutoCadastro.nome)
+            .join(ProdutoCadastro, ProdutoCadastro.id == StoreInfoFlex.flex_tag_id)
+            .join(StoreInfo, StoreInfo.id == StoreInfoFlex.store_info_id)
+            .where(StoreInfo.archived_at.is_(None))
+        )
+    ).all()
+    tag_da_loja = {sid: (tid, (nome or "").strip().lower()) for sid, tid, nome in linhas}
+    if not tag_da_loja:
+        return []
+    contas = [c for c in await flex_tag_conta._contas(session) if c.store_id in tag_da_loja]
+    situacoes = await flex_tag_em_uso.situacao(session, contas)
+    ativo = flex_config.tag_por_conta() == flex_config.TAG_ATIVO
+    out: list[ContaDaTag] = []
+    for c in contas:
+        tag_id, tag = tag_da_loja[c.store_id]
+        porque = c.motivo
+        x = situacoes.get(c.store_id)
+        if porque is None and ativo and (x is None or x.tag is None):
+            porque = ESPERA_LIBERACAO if x is not None and x.espera_liberacao else SEM_TAG_EM_USO
+        out.append(
+            ContaDaTag(
+                store_id=c.store_id,
+                tag_id=tag_id,
+                tag=tag,
+                plataforma=c.plataforma,
+                conta=c.conta,
+                integration_id=c.integration_id,
+                porque=porque,
+            )
+        )
+    return out
+
+
+async def _desligadas(session: AsyncSession) -> dict[UUID, tuple[datetime, str]]:
+    """{tag: (quando, quem)} das tags desligadas no botão."""
+    linhas = (
+        await session.execute(
+            select(FlexTagDesligada, User).outerjoin(
+                User, User.id == FlexTagDesligada.desligada_por
+            )
+        )
+    ).all()
+    return {d.tag_id: (d.desligada_em, nome_do_usuario(u)) for d, u in linhas}
+
+
+async def integracoes_desligadas(session: AsyncSession) -> dict[UUID, tuple[UUID, str]]:
+    """{integração: (tag, motivo)} das contas cuja tag na coluna Flex de Cadastros › Contas está
+    desligada no botão Flex — a regra do robô quer DESLIGADO nelas e nada é ligado. Conta que troca
+    de tag no cadastro segue na hora a situação da tag nova. Sem tag desligada: 1 SELECT."""
+    desligadas = await _desligadas(session)
+    if not desligadas:
+        return {}
+    from app.services import flex_tag_conta
+
+    lojas = (
+        await session.execute(
+            select(StoreInfoFlex.store_info_id, StoreInfoFlex.flex_tag_id)
+            .join(StoreInfo, StoreInfo.id == StoreInfoFlex.store_info_id)
+            .where(StoreInfoFlex.flex_tag_id.in_(list(desligadas)), StoreInfo.archived_at.is_(None))
+        )
+    ).all()
+    tag_da_loja = dict(lojas)
+    integracao = await flex_tag_conta.integracao_das_contas(session, list(tag_da_loja))
+    out: dict[UUID, tuple[UUID, str]] = {}
+    for loja, iid in integracao.items():
+        tag = tag_da_loja[loja]
+        em, nome = desligadas[tag]
+        out[iid] = (tag, motivo_desligada(nome, em))
+    return out
+
+
+def _trabalho_vivo(linha: FlexEmergencia | None, agora: datetime) -> bool:
+    if linha is None:
+        return False
+    corte = agora - _TRABALHO_VALE
+    if linha.status == "na_fila":
+        return (linha.atualizado_em or linha.pedido_em) >= corte
+    return linha.status == "rodando" and linha.atualizado_em >= corte
+
+
+def _andamento(linha: FlexEmergencia | None, agora: datetime) -> dict[str, Any] | None:
+    """O andamento do job da tag ("Desligando… N de M" / "Ligando… N de M" na tela)."""
+    if not _trabalho_vivo(linha, agora):
+        return None
+    resumo = dict(linha.resumo or {})
+    total = int(resumo.get("total") or resumo.get("alvos") or 0)
+    feitos = min(int(resumo.get("processados") or 0), total) if total else 0
+    return {"id": linha.id, "acao": linha.acao, "feitos": feitos, "total": total}
+
+
+async def _ultimos_trabalhos(session: AsyncSession) -> dict[UUID | None, FlexEmergencia]:
+    """O trabalho mais novo de cada tag (None = a emergência, todas as tags)."""
+    linhas = (
+        await session.execute(
+            select(FlexEmergencia)
+            .where(FlexEmergencia.pedido_em >= func.now() - timedelta(days=2))
+            .order_by(FlexEmergencia.pedido_em.desc())
+        )
+    ).scalars()
+    out: dict[UUID | None, FlexEmergencia] = {}
+    for linha in linhas:
+        out.setdefault(linha.tag_id, linha)
+    return out
+
+
+async def _contagens(
+    session: AsyncSession, contas: list[ContaDaTag], desligada: bool, agora: datetime
+) -> dict[str, int]:
+    """Na loja agora: ligados; desligados com saldo (só nas contas que o robô controla);
+    não autorizados; religados nos últimos 30 dias por terem sido desligados na conta."""
+    todas = sorted({c.integration_id for c in contas if c.integration_id}, key=str)
+    controla = sorted(
+        {c.integration_id for c in contas if c.integration_id and c.controla}, key=str
+    )
+    if not todas:
+        return {
+            "ligados": 0,
+            "desligados_com_saldo": 0,
+            "nao_autorizados": 0,
+            "nao_autorizados_plataformas": [],
+            "religados_30d": 0,
+        }
+    e = FlexAnuncioEstado
+    com_saldo: Any = and_(e.desejado == "ligado")
+    if desligada:
+        # Com a tag desligada a regra quer desligado: os que voltam a ligar são os com saldo
+        # (o saldo da última decisão do robô).
+        com_saldo = and_(e.motivo.like(f"{MOTIVO_BOTAO}%"), e.saldo_sp >= 1)
+    linha = (
+        await session.execute(
+            select(
+                func.count().filter(e.observado == "ligado"),
+                func.count().filter(
+                    e.integration_id.in_(controla),
+                    e.observado == "desligado",
+                    e.nao_autorizado_em.is_(None),
+                    com_saldo,
+                ),
+                func.count().filter(e.nao_autorizado_em.is_not(None)),
+            ).where(e.integration_id.in_(todas))
+        )
+    ).one()
+    # A tela diz quem recusa ("o Mercado Livre recusa ligar").
+    recusam = (
+        await session.execute(
+            select(e.plataforma)
+            .where(e.integration_id.in_(todas), e.nao_autorizado_em.is_not(None))
+            .group_by(e.plataforma)
+        )
+    ).scalars()
+    from app.services.flex_motor import MOTIVO_RELIGADO
+
+    religados = (
+        await session.execute(
+            select(func.count()).where(
+                FlexLog.acao == "ligar",
+                FlexLog.resultado == "ok",
+                FlexLog.motivo.like(f"{MOTIVO_RELIGADO}%"),
+                FlexLog.criado_em >= agora - timedelta(days=30),
+                FlexLog.integration_id.in_(todas),
+            )
+        )
+    ).scalar_one()
+    return {
+        "ligados": int(linha[0] or 0),
+        "desligados_com_saldo": int(linha[1] or 0),
+        "nao_autorizados": int(linha[2] or 0),
+        "nao_autorizados_plataformas": sorted(PLATAFORMAS.get(p, p) for p in recusam),
+        "religados_30d": int(religados or 0),
+    }
+
+
+async def listar(session: AsyncSession, *, pode_mudar: bool) -> dict[str, Any]:
+    """GET /api/flex/tags: uma linha por tag da coluna Flex de Cadastros › Contas (e a desligada
+    que ficou sem conta), em A–Z. Só lê."""
+    agora = datetime.now(UTC)
+    contas = await contas_das_tags(session)
+    desligadas = await _desligadas(session)
+    trabalhos = await _ultimos_trabalhos(session)
+    por_tag: dict[UUID, list[ContaDaTag]] = defaultdict(list)
+    nomes: dict[UUID, str] = {}
+    for c in contas:
+        por_tag[c.tag_id].append(c)
+        nomes[c.tag_id] = c.tag
+    faltam = [t for t in desligadas if t not in nomes]
+    if faltam:
+        q = select(ProdutoCadastro.id, ProdutoCadastro.nome).where(ProdutoCadastro.id.in_(faltam))
+        nomes |= {i: (n or "").strip().lower() for i, n in (await session.execute(q)).all()}
+    tags: list[dict[str, Any]] = []
+    for tag_id in sorted(nomes, key=lambda t: (nomes[t], str(t))):
+        lista = sorted(por_tag.get(tag_id, []), key=lambda c: (c.plataforma, c.conta.lower()))
+        desligada = desligadas.get(tag_id)
+        por_plataforma: dict[str, list[str]] = defaultdict(list)
+        for c in lista:
+            por_plataforma[c.plataforma].append(c.conta)
+        trabalho = _andamento(trabalhos.get(tag_id), agora) or _andamento(
+            trabalhos.get(None), agora
+        )
+        tags.append(
+            {
+                "tag_id": tag_id,
+                "tag": nomes[tag_id],
+                "ligado": desligada is None,
+                "desligada_em": desligada[0] if desligada else None,
+                "desligada_por": desligada[1] if desligada else None,
+                "contas_por_plataforma": [
+                    {"plataforma": PLATAFORMAS.get(p, p), "contas": sorted(n, key=str.lower)}
+                    for p, n in sorted(
+                        por_plataforma.items(), key=lambda x: PLATAFORMAS.get(x[0], x[0])
+                    )
+                ],
+                "contas": [
+                    {
+                        "store_id": c.store_id,
+                        "plataforma": PLATAFORMAS.get(c.plataforma, c.plataforma),
+                        "conta": c.conta,
+                        "controla": c.controla,
+                        "porque": c.porque,
+                    }
+                    for c in lista
+                ],
+                **await _contagens(session, lista, desligada is not None, agora),
+                "andamento": trabalho,
+            }
+        )
+    return {"tags": tags, "pode_mudar": pode_mudar}
+
+
+class TagError(Exception):
+    def __init__(self, codigo: str, detalhe: str) -> None:
+        super().__init__(detalhe)
+        self.codigo, self.detalhe = codigo, detalhe
+
+
+def _log_troca(tag: str, ligado: bool, nome: str, por: UUID | None, contas: int) -> FlexLog:
+    from app.services import flex_motor
+
+    acao = "ligou" if ligado else "desligou"
+    return flex_motor._log(
+        acao="tag_flex",
+        modo=flex_config.modo(),
+        resultado="ok",
+        estado_antes="desligado" if ligado else "ligado",
+        estado_depois="ligado" if ligado else "desligado",
+        motivo=f"botão Flex: {nome} {acao} o Flex da tag {tag} ({contas} conta(s))",
+        por=por,
+    )
+
+
+async def _trabalho(
+    session: AsyncSession,
+    *,
+    tag_id: UUID | None,
+    acao: str,
+    iids: list[UUID],
+    por: UUID | None,
+) -> FlexEmergencia:
+    from app.services import flex_motor
+
+    m = flex_config.modo()
+    # `botao_flex`: o job alcança exatamente as contas do escopo (a .cd fora da lista do Flex
+    # também), guarda o que desligou e põe o motivo da tag (flex_motor._executar_emergencia).
+    resumo = {**flex_motor._resumo_emergencia(m, flex_config.pode_escrever(m)), "botao_flex": True}
+    linha = FlexEmergencia(
+        por=por,
+        escopo=sorted(str(i) for i in iids),
+        modo=m,
+        status="na_fila",
+        aprovados=[],
+        resumo=resumo,
+        atualizado_em=datetime.now(UTC),
+        tag_id=tag_id,
+        acao=acao,
+    )
+    session.add(linha)
+    await session.flush()
+    return linha
+
+
+async def mudar(
+    session: AsyncSession, tag_id: UUID, *, ligado: bool, user: User
+) -> FlexEmergencia | None:
+    """PUT /api/flex/tags/{tag_id}: liga ou desliga o Flex da tag (o administrador já conferido
+    na rota). Grava a linha (ou apaga), a trilha "tag_flex" e o trabalho do worker; o commit e a
+    fila são da rota. Devolve o trabalho (None = nada a fazer: já estava assim e sem trabalho)."""
+    contas = [c for c in await contas_das_tags(session) if c.tag_id == tag_id]
+    atual = await session.get(FlexTagDesligada, tag_id, with_for_update=True)
+    if not contas and atual is None:
+        tag = await session.get(ProdutoCadastro, tag_id)
+        if tag is None:
+            raise TagError("tag_nao_encontrada", "tag não encontrada")
+        raise TagError("tag_sem_conta", "nenhuma conta usa esta tag na coluna Flex")
+    nome_tag = contas[0].tag if contas else ((await session.get(ProdutoCadastro, tag_id)).nome)
+    iids = sorted({c.integration_id for c in contas if c.integration_id}, key=str)
+    agora = datetime.now(UTC)
+    trabalhos = await _ultimos_trabalhos(session)
+    vivo = trabalhos.get(tag_id)
+    if ligado:
+        if atual is None:
+            return vivo if _trabalho_vivo(vivo, agora) else None
+        await session.delete(atual)
+    else:
+        if atual is not None and _trabalho_vivo(vivo, agora) and vivo.acao == "desligar":
+            return vivo
+        if atual is None:
+            session.add(FlexTagDesligada(tag_id=tag_id, desligada_em=agora, desligada_por=user.id))
+            # As aprovações das contas saem (o motor de antes ligaria com uma aprovação velha).
+            if iids:
+                await session.execute(
+                    FlexAnuncioEstado.__table__.update()
+                    .where(
+                        FlexAnuncioEstado.integration_id.in_(iids),
+                        FlexAnuncioEstado.aprovado_em.is_not(None),
+                    )
+                    .values(aprovado_em=None, aprovado_por=None, atualizado_em=agora)
+                )
+    session.add(_log_troca(nome_tag, ligado, nome_do_usuario(user), user.id, len(contas)))
+    linha = await _trabalho(
+        session, tag_id=tag_id, acao="ligar" if ligado else "desligar", iids=iids, por=user.id
+    )
+    logger.warning(
+        "flex_tag_mudou", tag=nome_tag, ligado=ligado, por=str(user.id), contas=len(contas)
+    )
+    return linha
+
+
+async def guardar_desligados(
+    session: AsyncSession, tag_da_conta: dict[UUID, UUID], desligados: list[tuple[UUID, str, str]]
+) -> None:
+    """Os anúncios que o botão (ou a emergência) desligou, por tag da conta — para ligar de novo
+    exatamente estes nas contas que o robô não controla pelo saldo."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    linhas = [
+        {"tag_id": tag_da_conta[iid], "integration_id": iid, "external_id": ext, "plataforma": p}
+        for iid, ext, p in desligados
+        if iid in tag_da_conta
+    ]
+    for i in range(0, len(linhas), 1000):
+        await session.execute(
+            insert(FlexTagDesligou)
+            .values(linhas[i : i + 1000])
+            .on_conflict_do_nothing(index_elements=["tag_id", "integration_id", "external_id"])
+        )
+
+
+async def para_religar(session: AsyncSession, tag_id: UUID) -> list[FlexTagDesligou]:
+    """Os anúncios que o botão desligou na tag, nas contas que o robô AINDA NÃO controla pelo saldo
+    (os das que ele controla voltam pela regra: saem da lista aqui)."""
+    contas = await contas_das_tags(session)
+    da_tag = {c.integration_id: c for c in contas if c.tag_id == tag_id and c.integration_id}
+    controladas = [iid for iid, c in da_tag.items() if c.controla]
+    if controladas:
+        await session.execute(
+            delete(FlexTagDesligou).where(
+                FlexTagDesligou.tag_id == tag_id,
+                or_(
+                    FlexTagDesligou.integration_id.in_(controladas),
+                    FlexTagDesligou.integration_id.not_in(list(da_tag) or [tag_id]),
+                ),
+            )
+        )
+    return list(
+        (
+            await session.execute(
+                select(FlexTagDesligou)
+                .where(FlexTagDesligou.tag_id == tag_id)
+                .order_by(FlexTagDesligou.integration_id, FlexTagDesligou.external_id)
+            )
+        ).scalars()
+    )
+
+
+async def tag_desligada(session: AsyncSession, tag_id: UUID) -> bool:
+    return await session.get(FlexTagDesligada, tag_id) is not None

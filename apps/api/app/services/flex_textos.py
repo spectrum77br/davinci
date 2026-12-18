@@ -334,6 +334,15 @@ _REGRAS: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
         ),
     ),
     (
+        # M-1112 (18/12/2026): a tag da conta desligada no botão Flex de Estoque › Anúncios.
+        re.compile(r"^Desligado no botão Flex por (?P<quem>.+) em (?P<dia>\d\d/\d\d)$"),
+        lambda m: (
+            f"Desligado no botão Flex (Estoque › Anúncios) por {m['quem']} em {m['dia']}: o "
+            "sistema não liga o Flex nesta conta até um administrador ligar a tag de novo, e "
+            "desliga outra vez se alguém ligar na conta."
+        ),
+    ),
+    (
         # M-1111 (18/12/2026): a recusa que não é passageira, com a varredura de 1 hora.
         re.compile(r"^Não autorizado: (?P<x>.+)$"),
         lambda m: (

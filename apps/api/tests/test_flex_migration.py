@@ -59,6 +59,8 @@ TABELAS = [
     "flex_pedido",
     "flex_robo_nao_mexe",  # 0595: decisão do dono, anúncio a anúncio
     "flex_tag_conta",
+    "flex_tag_desligada",  # 0710 (M-1112): o botão Flex por tag (editado por um administrador)
+    "flex_tag_desligou",
     "flex_tag_leitura",
 ]
 
@@ -184,6 +186,14 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
     await db.execute(text(f'CREATE TABLE "{rascunho}".users (id uuid PRIMARY KEY)'))
     await db.execute(text(f'CREATE TABLE "{rascunho}".integrations (id uuid PRIMARY KEY)'))
     await db.execute(text(f'CREATE TABLE "{rascunho}".logistica (id uuid PRIMARY KEY)'))
+    # 0710 (M-1112): a tag de Cadastros › Tag de envio e o gatilho do Histórico.
+    await db.execute(text(f'CREATE TABLE "{rascunho}".produto_cadastros (id uuid PRIMARY KEY)'))
+    await db.execute(
+        text(
+            f'CREATE FUNCTION "{rascunho}".historico_captura() RETURNS trigger'
+            " LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$"
+        )
+    )
     await db.commit()
 
     def _rodar(conn, passo: str) -> None:
@@ -267,6 +277,32 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         assert "ON DELETE CASCADE" in fks["fk_flex_anuncio_estado_integration_id_integrations"]
         assert "ON DELETE SET NULL" in fks["fk_flex_anuncio_estado_aprovado_por_users"]
         assert "ON DELETE SET NULL" in fks["fk_flex_anuncio_estado_desligado_mao_por_users"]
+        # 0710 (M-1112): a tag apagada leva a linha do botão; quem desligou, apagado, fica vazio.
+        assert "ON DELETE CASCADE" in fks["fk_flex_tag_desligada_tag_id_produto_cadastros"]
+        assert "ON DELETE SET NULL" in fks["fk_flex_tag_desligada_desligada_por_users"]
+        assert "ON DELETE SET NULL" in fks["fk_flex_emergencia_tag_id_produto_cadastros"]
+        gatilhos = (
+            await db.execute(
+                text(
+                    "SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid"
+                    " JOIN pg_namespace n ON n.oid = c.relnamespace"
+                    " WHERE n.nspname = :s AND t.tgname = 'historico_captura'"
+                ),
+                {"s": rascunho},
+            )
+        ).scalars().all()
+        assert gatilhos == ["flex_tag_desligada"]
+        checks = {nome: d for _, nome, tipo, d in da_migration["constraints"] if tipo == "c"}
+        assert "'tag_flex'" in checks["ck_flex_log_acao"]
+        assert "'acertar_estoque'" in checks["ck_flex_log_acao"]
+        assert cols_0710(da_migration) == {
+            ("flex_anuncio_estado", "recusas"): ("NO", "0"),
+            ("flex_anuncio_estado", "recusa_desde"): ("YES", None),
+            ("flex_anuncio_estado", "nao_autorizado_em"): ("YES", None),
+            ("flex_anuncio_estado", "desligado_fora_em"): ("YES", None),
+            ("flex_emergencia", "acao"): ("NO", "'desligar'::text"),
+            ("flex_emergencia", "tag_id"): ("YES", None),
+        }
 
         # As colunas da Logística nascem vazias e sem default (não reescreve).
         cols = {(c[0], c[1]): c for c in da_migration["colunas"]}
@@ -340,6 +376,18 @@ async def test_migration_bate_com_o_model_e_o_downgrade_desfaz(db: AsyncSession)
         await db.commit()
 
 
+def cols_0710(catalogo: dict) -> dict:
+    novas = {
+        ("flex_anuncio_estado", "recusas"),
+        ("flex_anuncio_estado", "recusa_desde"),
+        ("flex_anuncio_estado", "nao_autorizado_em"),
+        ("flex_anuncio_estado", "desligado_fora_em"),
+        ("flex_emergencia", "acao"),
+        ("flex_emergencia", "tag_id"),
+    }
+    return {(c[0], c[1]): (c[3], c[4]) for c in catalogo["colunas"] if (c[0], c[1]) in novas}
+
+
 def test_historico_fica_fora_das_tabelas_do_flex():
     # As da máquina ficam fora; o local de saída e os ajustes (trocados por
     # uma pessoa na aba Flex) ficam COM o gatilho — o Histórico mostra quem trocou.
@@ -348,6 +396,7 @@ def test_historico_fica_fora_das_tabelas_do_flex():
         "flex_ajuste",
         "flex_local",
         "flex_robo_nao_mexe",
+        "flex_tag_desligada",  # M-1112: quem desligou a tag no botão Flex, e quando
         "logistica",
     ]
 

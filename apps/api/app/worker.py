@@ -4983,7 +4983,9 @@ async def flex_aprovado_run(
 async def flex_emergencia_run(ctx: dict, emergencia_id: int) -> dict:
     """Botão "Desligar tudo (emergência)": o job que desliga o Flex das
     contas (POST /api/flex/emergencia já tirou as aprovações e criou a
-    linha). O andamento fica em `flex_emergencia.resumo` — a tela consulta."""
+    linha). O andamento fica em `flex_emergencia.resumo` — a tela consulta.
+    M-1112: também o do botão Flex de Estoque › Anúncios (PUT
+    /api/flex/tags/{tag_id}), que desliga ou liga de novo a tag."""
     await flex_config.carregar(forcar=True)
     return await flex_motor.executar_emergencia(int(emergencia_id))
 
@@ -6683,7 +6685,10 @@ class WorkerSettings:
         # Emergência: até 3.000 anúncios, 4 de cada vez (~12 min) — e a
         # descoberta das contas antes. Uma tentativa só: o job relido de novo
         # não sabe o que já fez pela metade (apertar o botão de novo continua).
-        func(flex_emergencia_run, timeout=1800, max_tries=1),
+        # M-1112: o botão Flex desliga a tag inteira num job só (a .cd tinha
+        # 6.756 ligados e 2.969 nunca lidos em 18/12/2026, perto de 40 min no
+        # mesmo ritmo): 1 h. O que sobrar a rodada desliga.
+        func(flex_emergencia_run, timeout=3600, max_tries=1),
         vigia_estoque_familia_tick,
         # Os 6 robôs da Ouvidoria de 22/09 (cada um sai na hora se o modo da
         # tela estiver `desligado`).

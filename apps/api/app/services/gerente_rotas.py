@@ -2323,6 +2323,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "loja",
         "Trocar o local de saída faz o robô mexer em outras contas e usar outro estoque, e o que ficar ligado fora do local ele deixa de controlar.",
     ),
+    "PUT /api/flex/tags/{tag_id}": (
+        "loja",
+        "Desliga o Flex de todas as contas da tag até um administrador ligar de novo; só com ordem do dono.",
+    ),
     "PUT /api/garantias/sac/{sac_id}/custo": (
         "financeiro",
         "O valor vira prejuízo nos reembolsos do pedido e muda o lucro dele; confira o valor e o protocolo.",

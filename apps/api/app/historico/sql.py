@@ -128,7 +128,9 @@ EXCLUIDAS = re.compile(
     r"|products_audit$|product_links_audit$|audit_em_andamento_data$|margem_audit$"
     r"|bling_envio_evento$|bling_envio_correcao$|prioridade_estoque_movimentos$|nfse_chamada$"
     # Flex: estado e trilha escritos pela máquina
-    r"|flex_(pedido|anuncio_estado|log|conta|emergencia|tag_conta|tag_leitura)$"
+    # (M-1112: e os anúncios que o botão Flex desligou, `flex_tag_desligou`; a tag desligada,
+    # `flex_tag_desligada`, é de um administrador e fica COM o gatilho)
+    r"|flex_(pedido|anuncio_estado|log|conta|emergencia|tag_conta|tag_leitura|tag_desligou)$"
     # Sistema › Mudanças (0493): o pedido é escrito pelo robô e já é a trilha
     # (quem pediu/aprovou/recusou e quando); o diff inteiro seria copiado a
     # cada passo. `sistema_mudanca_aprovador` (quem aprova) fica COM.

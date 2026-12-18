@@ -355,3 +355,57 @@ class FlexPedidoOut(BaseModel):
 class FlexAcertoOut(BaseModel):
     bling_id: int
     acertado_em: datetime
+
+
+# M-1112 (18/12/2026): o botão Flex de Estoque › Anúncios (por tag de armazém).
+class FlexTagContasOut(BaseModel):
+    plataforma: str  # "Mercado Livre" | "Shopee"
+    contas: list[str]
+
+
+class FlexTagContaOut(BaseModel):
+    """Uma conta da tag: se o robô liga e desliga pelo saldo nela, ou por que não."""
+
+    store_id: UUID
+    plataforma: str
+    conta: str
+    controla: bool
+    porque: str | None = None
+
+
+class FlexTagAndamentoOut(BaseModel):
+    """O trabalho do botão em andamento ("Desligando… N de M" / "Ligando… N de M")."""
+
+    id: int
+    acao: Literal["desligar", "ligar"]
+    feitos: int
+    total: int
+
+
+class FlexTagOut(BaseModel):
+    tag_id: UUID
+    tag: str
+    ligado: bool
+    desligada_em: datetime | None = None
+    desligada_por: str | None = None
+    contas_por_plataforma: list[FlexTagContasOut]
+    contas: list[FlexTagContaOut]
+    ligados: int
+    desligados_com_saldo: int
+    nao_autorizados: int
+    # "Mercado Livre", "Shopee": quem recusa ligar (a tela escreve "o Mercado Livre recusa ligar").
+    nao_autorizados_plataformas: list[str] = []
+    religados_30d: int
+    andamento: FlexTagAndamentoOut | None = None
+
+
+class FlexTagsOut(BaseModel):
+    tags: list[FlexTagOut]
+    # Só administrador liga ou desliga (role ADMIN).
+    pode_mudar: bool
+
+
+class FlexTagIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ligado: bool

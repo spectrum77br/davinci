@@ -77,12 +77,18 @@ FLEX_ACOES = (
     "pedido_sp",
     "pedido_sem_sp",
     "acertar_estoque",
+    # M-1112 (18/12/2026): o botão Flex de Estoque › Anúncios ligou ou desligou uma tag (sem
+    # anúncio; NÃO "decidir"/"aprovar": flex_tag_em_uso._trocas lê essas como troca de tag).
+    "tag_flex",
 )
 FLEX_RESULTADOS = ("ok", "erro", "simulado", "pendente", "ignorado")
 # Status do anúncio na plataforma, nos nomes da importação (ListingStatus):
 # o da Shopee (NORMAL, UNLIST…) é traduzido para estes (flex_api).
 FLEX_STATUS_ANUNCIO = ("active", "paused", "under_review", "inactive", "closed")
 FLEX_EMERGENCIA_STATUS = ("na_fila", "rodando", "concluida", "falhou")
+# M-1112 (18/12/2026): o trabalho da linha da `flex_emergencia` — desligar (a emergência e o botão
+# Flex desligando uma tag) ou ligar (o botão Flex ligando a tag de novo).
+FLEX_EMERGENCIA_ACOES = ("desligar", "ligar")
 # Lotes de venda (services/estoque_familia.LOTES_DE_VENDA) — o do Flex é um deles.
 FLEX_LOTES = ("ci", "pi", "ra", "sa", "sp")
 
@@ -440,12 +446,18 @@ class FlexAjuste(Base):
 class FlexEmergencia(Base):
     """Um clique no "Desligar tudo (emergência)". O pedido HTTP só tira as
     aprovações (na hora: nada volta a ligar) e põe o job na fila; o worker
-    desliga e vai gravando o andamento em `resumo`, que a tela consulta."""
+    desliga e vai gravando o andamento em `resumo`, que a tela consulta.
+
+    M-1112 (18/12/2026): também o trabalho do botão Flex de Estoque › Anúncios — `tag_id` (a
+    tag ligada ou desligada; NULL = a emergência, todas) e `acao` (desligar | ligar). Com
+    `tag_id`, o `escopo` são exatamente as contas da tag em Cadastros › Contas (fora da lista do
+    Flex também)."""
 
     __tablename__ = "flex_emergencia"
     __table_args__ = (
         CheckConstraint(_in("status", FLEX_EMERGENCIA_STATUS), name="status"),
         CheckConstraint(_in("modo", FLEX_MODOS), name="modo"),
+        CheckConstraint(_in("acao", FLEX_EMERGENCIA_ACOES), name="acao"),
         Index("ix_flex_emergencia_pedido_em", "pedido_em"),
     )
 
@@ -473,6 +485,57 @@ class FlexEmergencia(Base):
     terminado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     erro: Mapped[str | None] = mapped_column(Text, nullable=True)
     atualizado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    tag_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    acao: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'desligar'"))
+
+
+class FlexTagDesligada(Base):
+    """M-1112 (18/12/2026): a tag de envio (linha de Cadastros › Tag de envio: .sp, .cd) com o
+    Flex desligado no botão Flex de Estoque › Anúncios (ou pela emergência). Sem linha = ligada.
+    Enquanto houver linha, a regra quer DESLIGADO em todas as contas com essa tag na coluna Flex de
+    Cadastros › Contas e nada é ligado nelas. Entra no Histórico."""
+
+    __tablename__ = "flex_tag_desligada"
+
+    tag_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    desligada_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    desligada_por: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class FlexTagDesligou(Base):
+    """M-1112: os anúncios que o botão Flex (ou a emergência) desligou, por tag. Ligar a tag de
+    novo volta a ligar exatamente estes nas contas que o robô ainda não controla pelo saldo (as
+    outras voltam pela regra). Escrita da máquina: fora do Histórico."""
+
+    __tablename__ = "flex_tag_desligou"
+
+    tag_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("produto_cadastros.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    integration_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("integrations.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    external_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    plataforma: Mapped[str] = mapped_column(Text, nullable=False)
+    desligado_em: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
