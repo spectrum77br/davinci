@@ -330,12 +330,13 @@ GERENCIADOS = sorted(d.chave for d in ENVIOS if d.onde_roda == "servidor" and d.
 
 
 def test_a_paridade_cobre_todos_os_envios_gerenciados_do_servidor():
-    assert len(GERENCIADOS) == 50  # 47 + Tarefas, Conferência do TikTok e Flex sem peça
+    # 47 + Tarefas, Conferência do TikTok e Flex sem peça − o vigia de importação (M-1021)
+    assert len(GERENCIADOS) == 49
     robos = {chave_ouvidoria(r) for r in ouvidoria.ROBOS} - {None}
     assert robos <= set(GERENCIADOS)
     # tudo que não é Ouvidoria tem o "hoje" na tabela de _hoje (KeyError lá)
     fora_da_ouvidoria = [c for c in GERENCIADOS if not c.startswith("ouvidoria.")]
-    assert len(fora_da_ouvidoria) == 50 - len(robos)
+    assert len(fora_da_ouvidoria) == 49 - len(robos)
 
 
 @pytest.mark.asyncio
@@ -379,8 +380,8 @@ async def test_o_cenario_exercita_as_reservas(db, monkeypatch):
     # linha existente e vazia = ninguém
     assert await ids(K.DEVOLUCOES_PRAZO_RESPOSTA_LOJA) == []
     assert await ids(K.LOGISTICA_INFORMAR) == []
-    # robô sem Avisar → env do robô; sem env → OUVIDORIA geral (vazio aqui)
-    assert await ids(K.OUVIDORIA_VIGIA_IMPORTACAO) == [ID["londres"], ID["harry"]]
+    # robô sem Avisar e sem env próprio → OUVIDORIA geral (vazio aqui). O único robô com
+    # env próprio era o vigia de importação, excluído na M-1021.
     assert await ids(K.OUVIDORIA_VIGIA_FLEX) == []
     # usuário pelo nome (thatcher) e campo que não existe em Settings (24)
     assert await ids(K.DEVOLUCOES_CODIGOS_TUTA_SERVIDOR) == [ID["thatcher"]]
@@ -406,7 +407,7 @@ async def test_cheio_tem_cada_fonte_principal(db, monkeypatch):
     ]
     assert list((await leg(K.OUVIDORIA_VIGIA_CORREIOS)).ids)[-1] == ID["roma"]
     assert list((await leg(K.OUVIDORIA_CHAMADO_FRETE_ML)).ids) == [ID["cairo_sa"]]  # geral
-    assert "Avisar do robô" in (await leg(K.OUVIDORIA_VIGIA_IMPORTACAO)).fonte
+    assert "Avisar do robô" in (await leg(K.OUVIDORIA_VIGIA_INGEST_BLING)).fonte
     assert not (await leg(K.DENUNCIA_RELATORIO_DIARIO)).ativo  # robô desligado
     assert not (await leg(K.MARGEM_MARGEM_ALTA)).ativo  # caixinha desligada
 

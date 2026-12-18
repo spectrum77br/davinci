@@ -1147,6 +1147,12 @@ class Settings(BaseSettings):
     # NF_AUTO_ENFILEIRAR=true no .env.
     nf_auto_enfileirar: bool = False
 
+    # M-1009 (Prévia 177, 17/12/2026): o recado da nota ("Sem estoque — saldo negativo: …",
+    # "restrição") é gravado no DaVinci (nf_faturamento.recado) e, com esta chave ligada (o
+    # padrão), também nas Observações do pedido no Bling, como sempre. Desligada: só no DaVinci,
+    # sem GET nem PUT do pedido (o 83955 não muda). Ninguém desliga nesta fase.
+    nf_recado_nas_observacoes: bool = True
+
     # Libera ML/Amazon no sweep (dentro das janelas 10h/14h BRT). Desligado
     # por default — usuário quer testar supervisionado antes de ligar
     # ("nao e para ativar mercado livre ainda", 15/08). Ligar via
@@ -1517,11 +1523,8 @@ class Settings(BaseSettings):
     # só pra ele, não pra lista geral de operação. Vazio = cai na lista geral.
     shipment_muda_threema_recipients: str = ""
 
-    # Threema IDs (vírgula) do vigia de importação (pedido PAGO no
-    # marketplace que não caiu no Bling — services/vigia_importacao.py).
-    # Vazio = vigia inteiro desligado (o cron vira no-op). Set via
-    # VIGIA_IMPORTACAO_THREEMA_RECIPIENTS no .env.
-    vigia_importacao_threema_recipients: str = ""
+    # VIGIA_IMPORTACAO_THREEMA_RECIPIENTS saiu com o robô (M-1021, 17/12/2026):
+    # variável velha no .env é ignorada (extra="ignore").
 
     # Vigia da soma por familia: avisa quando um anuncio fica com o numero
     # antigo por mais de algumas horas. Vazio = vigia mede e loga, mas nao
@@ -1529,7 +1532,7 @@ class Settings(BaseSettings):
     vigia_estoque_familia_threema_recipients: str = ""
     # Fallback GENÉRICO da Ouvidoria (services/ouvidoria.py): quem recebe o
     # aviso de um robô que não tem override na tela (ouvidoria_robos.
-    # threema_recipients) nem env próprio (ex.: o vigia acima). Vazio = o
+    # threema_recipients) nem env próprio (RoboDef.env_threema_recipients). Vazio = o
     # robô roda e registra, mas ninguém é avisado. Set via
     # OUVIDORIA_THREEMA_RECIPIENTS no .env.
     ouvidoria_threema_recipients: str = ""

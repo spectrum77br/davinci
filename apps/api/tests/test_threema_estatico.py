@@ -447,7 +447,8 @@ def test_toda_chave_do_servidor_existe_e_todo_envio_gerenciado_le_o_cadastro():
     # e todo `K.NOME` fora das marcas (resolver, ativo, escopo_das_regras…)
     assert _chaves_fora_do_catalogo()[1] == []
     gerenciados = {d.chave for d in CATALOGO.values() if d.onde_roda == "servidor" and d.gerenciado}
-    assert len(gerenciados) == 50  # 47 + Tarefas, Conferência do TikTok e Flex sem peça
+    # 47 + Tarefas, Conferência do TikTok e Flex sem peça − o vigia de importação (M-1021)
+    assert len(gerenciados) == 49
     # F1 a F4 publicadas: nenhum envio do servidor segue a configuração antiga
     nao_migrados = sorted(c for c in gerenciados if not CATALOGO[c].migrado)
     assert nao_migrados == []

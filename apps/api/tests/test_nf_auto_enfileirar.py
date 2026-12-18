@@ -1667,6 +1667,137 @@ async def test_sweep_sem_estoque_bling_recusou_83955_fica_sem_marca(
     assert len(_FakeThreema.enviados) == 1
 
 
+async def _fat(db: AsyncSession, numero: str) -> NfFaturamento | None:
+    db.expire_all()
+    return (
+        await db.execute(select(NfFaturamento).where(NfFaturamento.pedido_bling == numero))
+    ).scalar_one_or_none()
+
+
+@pytest.mark.asyncio
+async def test_m1009_recusa_do_83955_grava_o_recado_sem_marca(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """M-1009: o Bling recusou a 83955. O recado fica no DaVinci (nf_faturamento.recado), o
+    status segue nulo, as Observações recebem o mesmo texto de antes e o pedido volta na passada
+    seguinte (a linha sem status não tira ninguém dos candidatos)."""
+    await _seed_loja(db, admin, plataforma="shopee", bling_store_id="930001")
+    await _seed_pedido(
+        db, numero="830001", loja="930001", sku="b1", bling_id=700001, item_produto_id=555,
+    )
+    await db.commit()
+
+    class _Recusa(_FakeBlingSituacao):
+        async def update_order_situacao(self, bling_order_id: int, situacao_id: int) -> None:
+            raise RuntimeError("400 situação inválida")
+
+    recusa = _Recusa(saldos={555: -1.0}, orders={700001: {"id": 700001, "observacoes": ""}})
+    monkeypatch.setattr(nf_emissao_gerar, "_bling_client_opt", lambda _s: _async_return(recusa))
+    monkeypatch.setattr(
+        get_settings(), "nf_sem_estoque_threema_recipients", "7KMPCBS5", raising=False
+    )
+    _FakeThreema.enviados = []
+    monkeypatch.setattr(threema, "ThreemaClient", _FakeThreema)
+
+    summary = await run_auto_enfileirar_nf()
+    assert summary["sem_estoque_pendente"] == 1
+    [(_bid, body)] = recusa.puts
+    assert body["observacoes"].endswith(" - Sem estoque — saldo negativo: b1")
+    fat = await _fat(db, "830001")
+    assert fat.recado == "Sem estoque — saldo negativo: b1" and fat.recado_em is not None
+    assert (fat.status_faturamento, fat.erro_faturamento) == (None, None)
+
+    ok = _FakeBlingSituacao(saldos={555: -1.0}, orders={700001: {"id": 700001, "observacoes": ""}})
+    monkeypatch.setattr(nf_emissao_gerar, "_bling_client_opt", lambda _s: _async_return(ok))
+    summary2 = await run_auto_enfileirar_nf()
+    assert summary2["candidatos"] == 1 and summary2["sem_estoque"] == 1
+    assert ok.chamadas == [(700001, 83955)]
+    fat = await _fat(db, "830001")
+    assert fat.status_faturamento == "sem_estoque"
+    assert fat.recado == "Sem estoque — saldo negativo: b1"
+
+
+@pytest.mark.asyncio
+async def test_m1009_sem_estoque_aceito_grava_recado_e_marca_juntos(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """M-1009: o 83955 aceito leva a marca e o motivo de sempre (erro_faturamento) e o recado; o
+    PUT das Observações sai igual e antes da situação."""
+    await _seed_loja(db, admin, plataforma="shopee", bling_store_id="930001")
+    await _seed_pedido(db, numero="830001", loja="930001", sku="x1", bling_id=700009)
+    db.add(Product(user_id=admin.id, sku="x1", name="X1", stock=-2))
+    await db.commit()
+    fake = _FakeBlingSituacao(orders={700009: {"id": 700009, "observacoes": ""}})
+    monkeypatch.setattr(nf_emissao_gerar, "_bling_client_opt", lambda _s: _async_return(fake))
+
+    summary = await run_auto_enfileirar_nf()
+    assert summary["sem_estoque"] == 1
+    assert fake.eventos == [("put", 700009), ("situacao", 700009)]
+    [(_put_id, body)] = fake.puts
+    assert body["observacoes"].endswith(" - Sem estoque — saldo negativo: x1")
+    fat = await _fat(db, "830001")
+    assert fat.status_faturamento == "sem_estoque"
+    assert fat.erro_faturamento == "Aguardando Cancelamento — saldo negativo: x1"
+    assert fat.recado == "Sem estoque — saldo negativo: x1"
+
+
+@pytest.mark.asyncio
+async def test_m1009_chave_desligada_o_recado_fica_so_no_davinci(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """M-1009: NF_RECADO_NAS_OBSERVACOES desligada (ninguém desliga nesta fase): sem GET nem PUT
+    do pedido, o recado gravado no DaVinci e o 83955 tentado como sempre."""
+    from structlog.testing import capture_logs
+
+    monkeypatch.setattr(get_settings(), "nf_recado_nas_observacoes", False)
+    await _seed_loja(db, admin, plataforma="shopee", bling_store_id="930001")
+    await _seed_pedido(db, numero="830001", loja="930001", sku="x1", bling_id=700009)
+    db.add(Product(user_id=admin.id, sku="x1", name="X1", stock=-2))
+    await db.commit()
+
+    class _SemGet(_FakeBlingSituacao):
+        async def get_order(self, bling_order_id: int) -> dict:
+            raise AssertionError("com a chave desligada não lê o pedido para as Observações")
+
+    fake = _SemGet()
+    monkeypatch.setattr(nf_emissao_gerar, "_bling_client_opt", lambda _s: _async_return(fake))
+    with capture_logs() as logs:
+        summary = await run_auto_enfileirar_nf()
+    assert summary["sem_estoque"] == 1
+    assert fake.puts == [] and fake.chamadas == [(700009, 83955)]
+    assert any(e["event"] == "nf_sem_estoque_observacao_so_davinci" for e in logs)
+    fat = await _fat(db, "830001")
+    assert fat.recado == "Sem estoque — saldo negativo: x1"
+    assert fat.status_faturamento == "sem_estoque"
+
+
+@pytest.mark.asyncio
+async def test_m1009_falha_no_recado_nao_segura_o_put_nem_o_83955(
+    db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
+):
+    """M-1009: o gravar_recado quebrou: só o log; as Observações, o 83955 e a marca seguem."""
+    from structlog.testing import capture_logs
+
+    await _seed_loja(db, admin, plataforma="shopee", bling_store_id="930001")
+    await _seed_pedido(db, numero="830001", loja="930001", sku="x1", bling_id=700009)
+    db.add(Product(user_id=admin.id, sku="x1", name="X1", stock=-2))
+    await db.commit()
+    fake = _FakeBlingSituacao(orders={700009: {"id": 700009, "observacoes": ""}})
+    monkeypatch.setattr(nf_emissao_gerar, "_bling_client_opt", lambda _s: _async_return(fake))
+
+    async def _quebra(session, textos):
+        await session.execute(text("SELECT 1/0"))
+
+    monkeypatch.setattr(nf_auto_enfileirar, "gravar_recado", _quebra)
+    with capture_logs() as logs:
+        summary = await run_auto_enfileirar_nf()
+    assert summary["sem_estoque"] == 1
+    assert fake.eventos == [("put", 700009), ("situacao", 700009)]
+    assert any(e["event"] == "nf_sem_estoque_observacao_recado_falhou" for e in logs)
+    fat = await _fat(db, "830001")
+    assert fat.status_faturamento == "sem_estoque" and fat.recado is None
+
+
 @pytest.mark.asyncio
 async def test_sweep_negativo_fora_do_lote_nao_move_e_avisa_uma_vez(
     db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
@@ -2008,6 +2139,7 @@ async def test_sweep_restricao_apple_rj_bloqueia(
     assert fat.status_faturamento == "restricao"
     assert "Restrição" in (fat.erro_faturamento or "")
     assert "Iphone 15 Apple 128GB" in (fat.erro_faturamento or "")
+    assert fat.recado == "restrição"  # M-1009: o recado também fica no DaVinci
 
     # tentativa automática única: não re-pega nem re-escreve no Bling
     summary2 = await run_auto_enfileirar_nf()
@@ -2186,6 +2318,7 @@ async def test_sweep_restricao_loja_valor_bloqueia(
     assert fat.status_faturamento == "restricao"
     assert "não envia pro RJ" in (fat.erro_faturamento or "")
     assert "R$ 700,00" in (fat.erro_faturamento or "")
+    assert fat.recado == "restrição"  # M-1009
 
     # tentativa automática única
     summary2 = await run_auto_enfileirar_nf()
@@ -2470,6 +2603,7 @@ async def test_trava_ml_barra_rs_com_automatico_do_ml_desligado(
     ).scalar_one()
     assert fat.status_faturamento == "restricao"
     assert "não envia pro RS" in (fat.erro_faturamento or "")
+    assert fat.recado == "restrição"  # M-1009
 
     # tentativa única: a passada seguinte não mexe em mais nada
     summary2 = await run_auto_enfileirar_nf()
@@ -2506,11 +2640,13 @@ async def test_trava_ml_bling_recusou_tenta_de_novo(
     summary = await run_auto_enfileirar_nf()
     assert summary["restricao_ml"] == 0
     db.expire_all()
-    assert (
+    # M-1009: sem marca (status nulo); a linha só guarda o recado que foi às Observações.
+    fat = (
         await db.execute(
             select(NfFaturamento).where(NfFaturamento.pedido_bling == "830001")
         )
-    ).scalar_one_or_none() is None
+    ).scalar_one()
+    assert (fat.status_faturamento, fat.erro_faturamento, fat.recado) == (None, None, "restrição")
 
     ok = _FakeBlingSituacao(orders={700001: {"id": 700001, "observacoes": ""}})
     monkeypatch.setattr(

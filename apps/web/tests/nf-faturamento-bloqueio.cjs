@@ -629,6 +629,36 @@ async function m1084() {
   t.fim()
 }
 
+// ── 8) M-1009 (17/12/2026): o recado da nota gravado no DaVinci (nf_faturamento.recado). O servidor só manda
+// o campo com a troca ligada (BLING_API_BASE); hoje a linha vem sem ele e a dica é a de antes. Com ele, a
+// dica do selo é o erro_faturamento e, sem erro, o recado. Nenhum texto novo, selo e cores iguais.
+async function recadoNaDica() {
+  const RECADO = 'Sem estoque — saldo negativo: b1'
+  resposta = [
+    linha(830101), // hoje: sem o campo
+    linha(830102, { recado: RECADO }), // a troca ligada, o 83955 recusado: pendente, sem erro
+    linha(830103, { status_faturamento: 'sem_estoque', erro_faturamento: SEM_ESTOQUE_RESERVA, recado: RECADO }),
+    linha(830104, { status_faturamento: 'restricao', erro_faturamento: null, recado: 'restrição' }),
+    linha(830105, { recado: null }),
+  ]
+  auth.user = { role: 'admin', erp: true }
+  const t = await montar(true)
+  const esperado = [
+    ['830101', 'Pendente', ''],
+    ['830102', 'Pendente', RECADO],
+    ['830103', 'Sem estoque', SEM_ESTOQUE_RESERVA],
+    ['830104', 'restricao', 'restrição'], // o rótulo de sempre (badgeLabel não traduz)
+    ['830105', 'Pendente', ''],
+  ]
+  for (const [n, rotulo, title] of esperado) {
+    assert.equal(t.selo(n).textContent.trim(), rotulo, `${n}: o selo de antes`)
+    assert.equal(t.selo(n).getAttribute('title'), title, `${n}: a dica`)
+    assert.equal(t.texto(n), null, `${n}: o recado não vira texto embaixo`)
+  }
+  assert.equal(t.contador(), '5 pedidos · 0 selecionados', 'o recado não conta como bloqueio')
+  t.fim()
+}
+
 async function run() {
   const src = fs.readFileSync(ARQUIVO, 'utf8')
   assert.ok(src.includes(TRAVA), '"Abrir produto" ligado (M-304: a moldura lê o ?sku=)')
@@ -648,6 +678,8 @@ async function run() {
   await bloqueioComANota()
   await m1084()
   console.log('ok — nf-faturamento (M-1084): faixa e avisos com nome + nº da plataforma (cru fora das linhas), corpo pelo nº de hoje, Puxar pelo nº da plataforma, textos sem Bling')
+  await recadoNaDica()
+  console.log('ok — nf-faturamento (M-1009): a dica do selo é o erro e, sem erro, o recado; sem o campo, a de antes')
   console.log('ok — nf-faturamento (M-303 × M-807): pendente + bloqueio + NF embalagem emitida → OK, sem texto, fora do contador')
   console.log('ok — nf-faturamento (M-303): selo "Bloqueado"/texto embaixo, "Abrir produto" (constante ligada), contador, faixa vermelha (fila e planilha, 422, Fechar)')
   console.log('ok — nf-faturamento (M-708): title do selo com o motivo do Estoque de venda (pendente, sem_estoque, erro), aviso amarelo dos pulados e aviso dos avisos (Observar)')

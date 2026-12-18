@@ -65,7 +65,7 @@ from app.models import (
 from app.routers import atendimento as rota
 from app.schemas.atendimento_painel import PainelOut
 from app.security.cipher import decrypt_json, encrypt_json
-from app.services import margem_auto_hold, nf_auto_enfileirar
+from app.services import margem_auto_hold, nf_auto_enfileirar, pedido_nota
 from app.services.atendimento import gravar, painel, troca, troca_sugestoes
 from app.services.marketplaces.bling import BlingCloudflareError
 from tests.lojas_da_pessoa import chave as chave_da_loja
@@ -2121,6 +2121,50 @@ async def test_observacoes_sem_o_recado_da_margem_para_quem_nao_ve(db, make_user
     out = await painel.painel_da_conversa(db, c.conversa, user=c.adm)
     assert out["observacoes_bling"]["observacoes"].startswith(recado)
     assert out["observacoes_bling"]["observacoes_internas"].startswith("Margem DaVinci:")
+
+
+async def test_recado_da_margem_vindo_da_nota_do_pedido_tambem_some(db, make_user, monkeypatch):
+    """M-1012 (17/12/2026): a nota do pedido no DaVinci entra no topo das Observações; o recado
+    do robô da Margem que vier por ela sai do mesmo jeito para quem não vê a Margem."""
+    c = await _cenario(db, make_user, monkeypatch)
+    await _trava_margem(db, c)
+    obs = {
+        "observacoes": "01/10 - cliente pediu nota com CNPJ",
+        "observacoes_internas": None,
+        "lido_em": AGORA.isoformat(),
+        "do_cache": False,
+        "erro": None,
+        "codigo": None,
+    }
+
+    async def _obs(bling_id, *, session=None, forcar=False):
+        return dict(obs)
+
+    monkeypatch.setattr(painel, "observacoes_bling", _obs)
+    recado = "Margem DaVinci: pedido reprovado automaticamente (margem abaixo do mínimo)"
+    hoje = datetime(2026, 12, 17).date()
+    assert await pedido_nota.adicionar(db, NUMEROLOJA, recado, "margem", hoje=hoje)
+    assert await pedido_nota.adicionar(
+        db,
+        NUMEROLOJA,
+        "Trocado o dg053.sp pelo dg054.sp",
+        "troca",
+        integration_id=c.integ.id,
+        hoje=hoje,
+    )
+    await db.commit()
+    leitor = await make_user(permissions=CAIXA)
+    out = await painel.painel_da_conversa(db, c.conversa, user=leitor)
+    assert out["observacoes_bling"]["observacoes"] == (
+        "17/12 - Trocado o dg053.sp pelo dg054.sp\n01/10 - cliente pediu nota com CNPJ"
+    )
+    assert "margem" not in repr(out["observacoes_bling"]).lower()
+    # Quem vê a Margem lê a nota inteira, no topo.
+    out = await painel.painel_da_conversa(db, c.conversa, user=c.adm)
+    assert out["observacoes_bling"]["observacoes"] == (
+        f"17/12 - Trocado o dg053.sp pelo dg054.sp\n17/12 - {recado}\n"
+        "01/10 - cliente pediu nota com CNPJ"
+    )
 
 
 async def test_o_trocar_diz_se_pode(db, client, auth_as, make_user, monkeypatch, _chaves):

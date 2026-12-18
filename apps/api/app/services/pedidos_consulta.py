@@ -476,12 +476,15 @@ async def cerca(session: AsyncSession, user: User) -> dict[str, Any] | None:
     }
 
 
-async def _postar(rota: str, corpo: dict[str, Any]) -> dict[str, Any]:
+async def _postar(
+    rota: str, corpo: dict[str, Any], *, timeout: float = TIMEOUT_ERP
+) -> dict[str, Any]:
     """POST numa rota só de leitura do ERP, pela rede interna, como uma pessoa comum (o ERP confia
-    em X-ERP-Actor/X-ERP-Role só porque o Caddy os apaga do navegador)."""
+    em X-ERP-Actor/X-ERP-Role só porque o Caddy os apaga do navegador). `timeout`: a nota (M-1008)
+    espera menos que a tela."""
     url = get_settings().erp_interno_url.rstrip("/") + rota
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_ERP, transport=_TRANSPORTE_ERP) as client:
+        async with httpx.AsyncClient(timeout=timeout, transport=_TRANSPORTE_ERP) as client:
             r = await client.post(
                 url,
                 json=corpo,

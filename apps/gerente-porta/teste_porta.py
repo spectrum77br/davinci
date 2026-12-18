@@ -132,7 +132,7 @@ def teste_recusa_sem_a_pasta_do_agente() -> None:
 def teste_cabecalho_e_so_get(url: str) -> None:
     responder(corpo={"nome": "Gerente de Pedidos", "areas": [{"chave": "conciliacao", "rotulo": "Conciliação"}]})
     with pasta(f'# do agente\nDAVINCI_URL={url}/\nDAVINCI_GERENTE_TOKEN="{SENHA}"\n') as p:
-        for args in (["eu"], ["ocorrencias"], ["robos"], ["robo", "vigia_importacao"], ["jobs"], ["alertas"],
+        for args in (["eu"], ["ocorrencias"], ["robos"], ["robo", "vigia_correios"], ["jobs"], ["alertas"],
                      ["tarefas"], ["resumo"]):
             r = rodar(*args, DAVINCI_GERENTE_DIR=str(p))
             assert r.returncode == 0 and json.loads(r.stdout)["nome"] == "Gerente de Pedidos", r
@@ -144,7 +144,7 @@ def teste_cabecalho_e_so_get(url: str) -> None:
             assert cab["x-gerente-token"] == SENHA and cab["user-agent"] == "davinci-gerente-porta/1", x
             assert "x-agent-token" not in cab, x
         assert [x["url"] for x in DaVinci.pedidos] == ["/api/gerente-agente/" + rota for rota in (
-            "eu", "ocorrencias", "robos", "robos/vigia_importacao", "jobs-falhos", "alertas", "tarefas", "resumo")]
+            "eu", "ocorrencias", "robos", "robos/vigia_correios", "jobs-falhos", "alertas", "tarefas", "resumo")]
         # A variável de ambiente vale por cima do .env.
         DaVinci.pedidos = []
         rodar("eu", DAVINCI_GERENTE_DIR=str(p), DAVINCI_GERENTE_TOKEN="a-do-ambiente")

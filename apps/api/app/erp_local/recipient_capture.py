@@ -167,6 +167,17 @@ def for_order(db, channel, store, external):
     }
 
 
+def for_sale(db, channel, store, externals):
+    """The reading a sale shows, from the orders of the sale: a complete one wins over the others,
+    else the first kept. None when no order of the sale has one."""
+    shown = None
+    for external in externals:
+        reading = for_order(db, channel, store, external)
+        if reading and (shown is None or reading["ready"]):
+            shown = reading
+    return shown
+
+
 def due(db, channel, store):
     """Orders worth reading now: open at the store and still without a complete reading."""
     latest = {}

@@ -243,6 +243,9 @@ async def test_enfileirar_pula_pedido_sem_estoque(
     fats = {f.pedido_bling: f for f in (await db.execute(select(NfFaturamento))).scalars().all()}
     assert fats["830002"].status_faturamento == "sem_estoque"
     assert fats["830001"].status_faturamento == "processando"
+    # M-1009: o mesmo recado das Observações gravado no DaVinci; o que foi para a fila, sem recado.
+    assert fats["830002"].recado == "Sem estoque — saldo negativo: x1"
+    assert fats["830001"].recado is None
 
 
 @pytest.mark.asyncio

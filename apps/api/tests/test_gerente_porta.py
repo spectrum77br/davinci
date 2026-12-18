@@ -734,6 +734,38 @@ async def test_robos_e_o_detalhe_de_um(client, agente, agente_de_tudo, ouvidos):
         assert "ABCD1234" not in r.text and "XYZ1234" not in r.text
 
 
+async def test_robo_excluido_do_codigo_nao_aparece_nem_as_ocorrencias_dele(
+    client, db, agente, agente_de_tudo, ouvidos
+):
+    """M-1021 (17/12/2026): a linha do Vigia de Importação Pedidos Bling ficou no banco só pelo
+    histórico da Ouvidoria. O Gerentão não vê o robô nem a ocorrência aberta dele (sem ele no mapa
+    de áreas, cairia em `sistema` como se ainda rodasse)."""
+    db.add(OuvidoriaRobo(chave="vigia_importacao", nome="Vigia de Importação Pedidos Bling"))
+    await db.flush()
+    db.add(
+        OuvidoriaOcorrencia(
+            robo_chave="vigia_importacao",
+            chave="shopee:2612065DDMB1DH",
+            titulo="Pago 05/12 13:10 e não caiu no Bling",
+            precisa_pessoa=True,
+            aberta_em=datetime.now(UTC),
+            ultima_vista_em=datetime.now(UTC),
+        )
+    )
+    await db.commit()
+    for senha in (SENHA, SENHA_TUDO):
+        robos = {r["chave"] for r in (await _get(client, "/robos", senha))["itens"]}
+        assert "vigia_importacao" not in robos
+        corpo = await _get(client, "/ocorrencias", senha, status="todas")
+        assert "shopee:2612065DDMB1DH" not in {i["chave"] for i in corpo["itens"]}
+        r = await client.get(f"{BASE}/robos/vigia_importacao", headers=_h(senha))
+        assert r.status_code == 404
+        r = await client.get(
+            f"{BASE}/ocorrencias", headers=_h(senha), params={"robo": "vigia_importacao"}
+        )
+        assert r.status_code == 404
+
+
 # ================================================================ os trabalhos que falharam
 
 

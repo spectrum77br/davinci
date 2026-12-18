@@ -108,6 +108,7 @@ from app.services.bling_situacoes import (
 )
 from app.services.estoque_fifo import PedidoPecas, conferir_fifo, negativos_fifo
 from app.services.excluir_varios import LoteIn, responder_lote
+from app.services.marketplaces.bling import bling_e_o_erp
 from app.services.melhor_envio import (
     MelhorEnvioApiError,
     MelhorEnvioClient,
@@ -827,7 +828,8 @@ def _sql_faturamento(data_expr: str, janela: str):
             COALESCE(nf.status_etiqueta, 'pendente')    AS status_etiqueta,
             nf.erro_etiqueta                      AS erro_etiqueta,
             COALESCE(nf.status_impressao, 'pendente')   AS status_impressao,
-            nf.erro_impressao                     AS erro_impressao
+            nf.erro_impressao                     AS erro_impressao,
+            nf.recado                             AS recado
         FROM "{_SCHEMA}".bling_orders bo
         JOIN "{_SCHEMA}".store_info si
             ON si.bling_store_id::text = bo.loja
@@ -996,6 +998,11 @@ async def list_faturamento(
     # M-772: o cadastro de Plataformas, lido uma vez (o nome de cada linha vem dele).
     cadastro = await plataformas_do_cadastro(session)
     linhas = [_com_plataforma(dict(r), cadastro) for r in rows]
+    # M-1009: o recado da nota gravado no DaVinci só vai à tela com a troca ligada
+    # (BLING_API_BASE); desligada (hoje), a linha sai sem o campo, igual à de antes.
+    if not bling_e_o_erp():
+        for linha in linhas:
+            linha.pop("recado", None)
     if por is not None and linhas:
         scope = await resolve_team_scope(session, _user)
         lojas = None if scope.unrestricted else set(scope.bling_store_ids)
@@ -1121,10 +1128,10 @@ async def conferir_frete_auto(
     """Prefill do confere-frete a partir de um pedido do Bling.
 
     Resolve CEP destino (`bling_orders.cep_destino`), a caixa (dimensões do
-    produto no Bling) e o frete projetado (Tabela de Preços da loja) pra o
-    operador só revisar e cotar. Não cota nem decide `libera` — isso segue no
-    `/conferir-frete`. 400 se o CEP de origem (.env) não estiver configurado;
-    404 se o pedido não existir."""
+    produto no Bling; com a troca ligada, do cadastro do DaVinci — M-1010) e o
+    frete projetado (Tabela de Preços da loja) pra o operador só revisar e cotar.
+    Não cota nem decide `libera` — isso segue no `/conferir-frete`. 400 se o
+    CEP de origem (.env) não estiver configurado; 404 se o pedido não existir."""
     origem_cep = (get_settings().nf_origem_cep or "").strip()
     if not origem_cep:
         raise HTTPException(400, detail={"code": "nf_origem_cep_missing"})

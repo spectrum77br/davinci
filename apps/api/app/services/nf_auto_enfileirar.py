@@ -1634,6 +1634,39 @@ def observacao_sem_estoque(skus: list[str]) -> str:
     return "Sem estoque — saldo negativo: " + ", ".join(skus)
 
 
+# M-1009: quanto o recado espera a linha do pedido presa por outra transação (o botão manual, o
+# Enfileirar) antes de desistir (só log): o PUT das Observações e o 83955 não ficam esperando.
+_RECADO_ESPERA = "2s"
+
+
+async def gravar_recado(session, textos: dict[str, str]) -> None:
+    """M-1009 (Prévia 177): o recado da nota de cada pedido (`textos[numero]`, o mesmo das
+    Observações) gravado no DaVinci, em `nf_faturamento.recado` e `recado_em`.
+
+    Um INSERT … ON CONFLICT (pedido_bling) que só grava o recado e a hora: não mexe em status_*,
+    erro_* nem no `updated_at` (o ON CONFLICT não roda o `onupdate` do model), que o recuperador,
+    a "nota em emissão" e a marca velha do Atendimento leem. A linha nova nasce com os status
+    nulos e o pedido segue candidato (como `routers/nf._anotar_estoque_venda`)."""
+    from uuid import uuid4
+
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    if not textos:
+        return
+    agora = datetime.now(UTC)
+    stmt = pg_insert(NfFaturamento).values(
+        [
+            {"id": uuid4(), "pedido_bling": numero, "recado": texto, "recado_em": agora}
+            for numero, texto in textos.items()
+        ]
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[NfFaturamento.pedido_bling],
+        set_={"recado": stmt.excluded.recado, "recado_em": stmt.excluded.recado_em},
+    )
+    await session.execute(stmt)
+
+
 async def escrever_observacoes(session, textos: dict[str, str], *, evento: str) -> None:
     """Escreve `textos[numero]` nas Observações do pedido no Bling (linha
     datada no topo, sem apagar o que já estava).
@@ -1644,6 +1677,11 @@ async def escrever_observacoes(session, textos: dict[str, str], *, evento: str) 
     falha só loga (`<evento>_falhou`), nunca segura o bloqueio (a situação muda
     mesmo assim). Chamar ANTES do PATCH de situação — o PUT leva o body
     inteiro e um GET stale reverteria o 83955.
+
+    M-1009: antes do Bling, o mesmo recado vai ao DaVinci (`gravar_recado`, num savepoint, com no
+    máximo 2 s de espera pela linha presa; a falha só loga e o PUT segue). Com
+    NF_RECADO_NAS_OBSERVACOES desligada, fica só no DaVinci: sem GET nem PUT (log
+    `<evento>_so_davinci`). Nasce ligada: as Observações seguem de reserva.
     """
     from app.services.logistica_bling import (
         build_observacoes_put_body,
@@ -1652,6 +1690,21 @@ async def escrever_observacoes(session, textos: dict[str, str], *, evento: str) 
 
     numeros = list(textos)
     if not numeros:
+        return
+    try:
+        async with session.begin_nested():
+            # Espera no máximo _RECADO_ESPERA pela linha presa; depois volta o limite de antes
+            # (set_config local: com erro, o savepoint desfaz a troca sozinho).
+            antes = await session.scalar(text("SELECT current_setting('lock_timeout')"))
+            await session.execute(
+                text("SELECT set_config('lock_timeout', :v, true)"), {"v": _RECADO_ESPERA}
+            )
+            await gravar_recado(session, textos)
+            await session.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": antes})
+    except Exception as exc:  # noqa: BLE001 - o recado no DaVinci nunca segura as Observações
+        logger.warning(f"{evento}_recado_falhou", pedidos=numeros, erro=type(exc).__name__)
+    if not get_settings().nf_recado_nas_observacoes:
+        logger.info(f"{evento}_so_davinci", pedidos=numeros)
         return
     client = await nf_emissao_gerar._bling_client_opt(session)
     if client is None:

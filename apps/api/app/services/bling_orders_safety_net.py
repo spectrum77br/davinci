@@ -28,6 +28,7 @@ from sqlalchemy import Date, and_, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import BlingOrder, Integration, IntegrationPlatform
+from app.models.pedido_situacao import PedidoSituacaoLocal
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 
 logger = structlog.get_logger()
@@ -100,6 +101,14 @@ async def find_stale_order_ids(session: AsyncSession) -> list[tuple[int, UUID]]:
         BlingOrder.em_andamento_data >= em_andamento_antigo,
     )
 
+    # M-1011 (17/12/2026): o pedido com a situação dona no DaVinci (pedido_situacao_local) fica
+    # fora: a releitura manteria a marca e o mesmo pedido voltaria a cada 10 min. Tabela vazia
+    # (hoje): a lista é a de sempre.
+    sem_marca = ~(
+        select(PedidoSituacaoLocal.bling_id)
+        .where(PedidoSituacaoLocal.bling_id == BlingOrder.bling_id)
+        .exists()
+    )
     rows = (await session.execute(
         select(BlingOrder.bling_id)
         .where(and_(
@@ -107,6 +116,7 @@ async def find_stale_order_ids(session: AsyncSession) -> list[tuple[int, UUID]]:
             BlingOrder.updated_at < cutoff_staleness,
             BlingOrder.bling_id.isnot(None),
             BlingOrder.item_index == 0,
+            sem_marca,
         ))
         .order_by(BlingOrder.updated_at.asc())
         .limit(_MAX_PER_CYCLE)

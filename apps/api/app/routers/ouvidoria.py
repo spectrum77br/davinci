@@ -94,7 +94,6 @@ def _lock(chave: str) -> Callable[[], tuple[int, int]]:
 
 
 _ROBOS_COM_SWEEP = (
-    "vigia_importacao",
     "vigia_credenciais",
     "vigia_ingest_bling",
     "vigia_correios",
@@ -233,7 +232,10 @@ def _robo_out(
 
 
 async def _get_robo(session: AsyncSession, chave: str) -> OuvidoriaRobo:
-    robo = await session.get(OuvidoriaRobo, chave)
+    """O robô do catálogo. A linha de um robô EXCLUÍDO do código (M-1021, o Vigia
+    de Importação Pedidos Bling) continua no banco só para o histórico das
+    ocorrências dele ter nome: não abre, não muda e não roda (404)."""
+    robo = await session.get(OuvidoriaRobo, chave) if chave in svc.ROBOS else None
     if robo is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail={"code": "robo_nao_encontrado"})
     return robo
@@ -249,13 +251,18 @@ async def listar_robos(
 ) -> list[RoboOut]:
     """Catálogo com contagens (abertas, rodadas hoje) e saúde. Sincroniza o
     catálogo antes de listar: robô novo no código aparece na tela antes do
-    primeiro tick do worker."""
+    primeiro tick do worker. Robô excluído do código (M-1021) sai da lista: a
+    linha dele fica no banco só pelo histórico das ocorrências."""
     await svc.sincronizar_catalogo(session)
     await session.commit()
     agora = datetime.now(UTC)
-    robos = (
-        (await session.execute(select(OuvidoriaRobo).order_by(OuvidoriaRobo.nome))).scalars().all()
-    )
+    robos = [
+        r
+        for r in (
+            await session.execute(select(OuvidoriaRobo).order_by(OuvidoriaRobo.nome))
+        ).scalars()
+        if r.chave in svc.ROBOS
+    ]
     contagens = await svc.contagens_por_robo(session, agora)
     nomes = await _nomes_threema(session)
     quem = await _quem_recebe(session, list(robos))
@@ -661,9 +668,13 @@ async def listar_ocorrencias(
         itens=[_ocorrencia_out(o, robos) for o in rows],
         total=total,
         resumo=ResumoOut(**await svc.resumo_ocorrencias(session, agora)),
+        # O robô excluído do código (M-1021) só ganha chip enquanto ainda tiver
+        # ocorrência aberta (para alguém achar e fechar); o histórico fechado
+        # continua aparecendo na tabela, com o nome dele.
         por_robo=[
             PorRoboOut(chave=ch, nome=nome, abertas=(contagens.get(ch) or {}).get("abertas", 0))
             for ch, nome in sorted(robos.items(), key=lambda kv: kv[1])
+            if ch in svc.ROBOS or (contagens.get(ch) or {}).get("abertas", 0)
         ],
     )
 

@@ -461,6 +461,10 @@ _CLEANUP_TABLES = (
     "pedido_transicoes",
     "pedido_situacao_historico",
     "pedido_alteracoes",
+    # 0684 (M-1011): a situação dona no DaVinci (SET NULL → users).
+    "pedido_situacao_local",
+    # 0685 (M-1012): a nota do pedido (SET NULL → users).
+    "pedido_nota_linha",
     # 0522 (M-122): a Condição marcada no produto (FK RESTRICT → produto_cadastros): antes dos
     # nomes.
     "produto_regra_condicoes",
@@ -1145,6 +1149,20 @@ def _copia_sem_excluidos_do_erp_m618(monkeypatch):
     monkeypatch.setattr(produto_excluido_copia, "_cadastro", _sem_excluidos)
     yield
     produto_excluido_copia.limpar_cache()
+
+
+@pytest.fixture(autouse=True)
+def _nota_sem_comprador_do_erp_m1008(monkeypatch):
+    """17/12/2026 (M-1008): a nota lê o comprador e o endereço que o DaVinci guarda (o ERP, rede
+    interna, `nf_emissao_gerar._comprador_davinci`) para comparar com o Bling. Nos testes não há
+    ERP: a leitura responde vazia e a nota sai como antes (test_nf_command, test_nf_auto_enfileirar,
+    test_simulacao_lote_di e os outros que geram planilha). Os testes da M-1008 usam a de verdade."""
+    from app.services import nf_emissao_gerar
+
+    async def _vazio(numerolojas) -> dict:
+        return {}
+
+    monkeypatch.setattr(nf_emissao_gerar, "_comprador_davinci", _vazio)
 
 
 @pytest.fixture(autouse=True)

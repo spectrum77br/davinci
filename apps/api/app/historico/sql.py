@@ -175,7 +175,10 @@ EXCLUIDAS = re.compile(
     # O quadro `pedido_transicoes` (Cadastros, só administrador) fica COM.
     # O CEP da entrega que a loja diz (0535, 30/11/2026): escrito pelo
     # shipment check a cada leitura que muda — máquina, e é dado do cliente.
-    r"|pedido_(situacao_historico|alteracoes|cep_loja)$"
+    # A situação dona no DaVinci (0684, M-1011): a troca já vai para o histórico de situação
+    # (origem DaVinci, quem, quando, de, para), na mesma transação da marca.
+    # A nota do pedido (0685, M-1012): só se acrescenta linha, e cada linha já diz quem, quando e o quê.
+    r"|pedido_(situacao_historico|alteracoes|cep_loja|situacao_local|nota_linha)$"
     # Agenda de envio do ML e o prazo que sai dela (0536, 30/11/2026): lidas e
     # recalculadas pela máquina (a agenda todo dia, o prazo a cada minuto).
     r"|ml_(agenda_envio|prazo_agenda)$"
@@ -210,7 +213,9 @@ EXCLUIDAS = re.compile(
 # "Recontar fotos e embalagens" virava ~86 "alterações" em nome de quem
 # clicou; as contagens em si continuam registradas quando mudam.
 _RUIDO = ("updated_at", "atualizado_em", "last_used_at", "ultimo_erro", "midias_contadas_em")
-_RUIDO_CRIACAO = ("updated_at", "atualizado_em", "created_at", "criado_em")
+# codigo_vinculo (store_info, M-1005, 17/12/2026): o número próprio da conta é escondido (nenhuma
+# tela mostra) e nunca muda depois de nascer: fica fora da linha inteira da conta criada/apagada.
+_RUIDO_CRIACAO = ("updated_at", "atualizado_em", "created_at", "criado_em", "codigo_vinculo")
 
 # Colunas que identificam a linha na tela ("dg053", "kia", "pedido 293114").
 _IDENT = (

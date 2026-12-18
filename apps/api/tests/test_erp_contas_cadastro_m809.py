@@ -2,10 +2,11 @@
 """M-809 (12/12/2026): a lista "contas_cadastro" de reference.sql, lida no banco de teste.
 
 TODAS as contas de Cadastros › Contas (store_info), as ativas E as arquivadas, com a coluna
-Integração (integration_id; nula quando a conta não está ligada) e o código da loja (M-970:
-bling_store_id, para o nome da conta em Pedidos) — com e sem equipe. As chaves são
-as da projeção do ERP (reference.FIELDS): nada de senha, e-mail, CNPJ ou endereço. Só dados
-FALSOS; nenhuma rede.
+Integração (integration_id; nula quando a conta não está ligada), o código da loja (M-970:
+bling_store_id, para o nome da conta em Pedidos) e o código de vínculo próprio (M-1005:
+codigo_vinculo, em texto, para o pedido do ERP achar a conta sem código) — com e sem equipe.
+As chaves são as da projeção do ERP (reference.FIELDS): nada de senha, e-mail, CNPJ ou endereço.
+Só dados FALSOS; nenhuma rede.
 """
 
 from __future__ import annotations
@@ -79,6 +80,7 @@ async def test_a_copia_traz_todas_as_contas_do_cadastro_com_a_integracao(
             "name": "poofy",
             "integration_id": str(carrefour.id),
             "bling_store_id": "206354372",
+            "codigo_vinculo": str(contas[0].codigo_vinculo),
             "archived": False,
         },
         "VR ": {
@@ -87,6 +89,7 @@ async def test_a_copia_traz_todas_as_contas_do_cadastro_com_a_integracao(
             "name": "VR ",
             "integration_id": None,
             "bling_store_id": None,
+            "codigo_vinculo": str(contas[1].codigo_vinculo),
             "archived": False,
         },
         "antiga": {
@@ -95,6 +98,7 @@ async def test_a_copia_traz_todas_as_contas_do_cadastro_com_a_integracao(
             "name": "antiga",
             "integration_id": None,
             "bling_store_id": None,
+            "codigo_vinculo": str(contas[2].codigo_vinculo),
             "archived": True,
         },
     }
