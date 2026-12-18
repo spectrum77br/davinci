@@ -1988,6 +1988,9 @@ async def test_pedido_em_cancelamento_nao_imprime_nem_avisa_a_amazon(
     await situar(situacao)
     r = await client.post(f"{ROTA}/{NUM}/imprimir")
     assert r.status_code == 409 and f"“{nome}”" in r.json()["detail"]["message"]
+    # Sem o nº de hoje na frase (M-1055): o título do painel já mostra o pedido.
+    assert r.json()["detail"]["message"].startswith("Este pedido está em")
+    assert NUM not in r.json()["detail"]["message"]
     assert "/api/v2/me/shipment/print" not in me_falso.caminhos()
     assert amazon.posts() == []
     d = (await client.get(f"{ROTA}/{NUM}")).json()
@@ -2000,6 +2003,9 @@ async def test_pedido_em_cancelamento_nao_imprime_nem_avisa_a_amazon(
     assert r.json()["amazon"]["pode_avisar"] is False
     r = await client.post(f"{ROTA}/{NUM}/avisar-amazon")
     assert r.status_code == 409 and "a Amazon não é avisada" in r.json()["detail"]["message"]
+    assert r.json()["detail"]["message"] == (
+        f"Este pedido está em “{nome}”: a Amazon não é avisada de que ele saiu."
+    )
     assert amazon.posts() == []
     # O cliente desistiu de cancelar: volta tudo.
     await situar("6")

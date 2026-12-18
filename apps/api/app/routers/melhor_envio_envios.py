@@ -616,7 +616,8 @@ async def _pedido_preso(
         return None
     return {
         "code": preso["code"],
-        "message": f"O pedido {numero} está em “{preso['nome']}”: {consequencia}.",
+        # Sem o nº: o título do painel já mostra o pedido pelo nº da plataforma (M-1055).
+        "message": f"Este pedido está em “{preso['nome']}”: {consequencia}.",
     }
 
 
