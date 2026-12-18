@@ -13,6 +13,8 @@ CUIDADOS: rota -> (fora | fiscal | loja | estoque | financeiro | apaga | massa, 
 from __future__ import annotations
 
 BLOQUEADAS: dict[str, str] = {
+    # M-1067 (17/12/2026): a IA do Gerente não exclui nem altera conta financeira (Cadastros › Banco).
+    "DELETE /api/bancos/{banco_id}": "dinheiro",
     "DELETE /api/claude-conector/{conector_id}": "acesso",
     "DELETE /api/companies/{company_id}/certificates/{cert_id}": "senha",
     "DELETE /api/conciliacao/melhor-envio/token": "senha",
@@ -56,6 +58,7 @@ BLOQUEADAS: dict[str, str] = {
     "POST /api/atendimento/zap/contas/{conta_ref}/token": "senha",
     "POST /api/atendimento/zap/numeros/{numero_ref}/registrar": "senha",
     "POST /api/bancos": "dinheiro",
+    "POST /api/bancos/excluir-varios": "dinheiro",
     "POST /api/auth/senha": "senha",
     "POST /api/celulares": "senha",
     "POST /api/celulares/{celular_id}/abrir": "senha",
@@ -123,10 +126,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "DELETE /api/automacoes/{automacao_id}": (
         "apaga",
         "Apaga a ficha sem volta, e isso não desliga a automação de verdade.",
-    ),
-    "DELETE /api/bancos/{banco_id}": (
-        "apaga",
-        "Apaga a conta bancária do cadastro sem lixeira; confirme qual é antes.",
     ),
     "DELETE /api/cadastros/{cadastro_id}": (
         "apaga",
@@ -1017,10 +1016,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "POST /api/audit/runs/{run_id}/fix-prices": (
         "loja",
         "Sem filtro muda o preço de todos os anúncios divergentes de uma vez: mande a lista escolhida.",
-    ),
-    "POST /api/bancos/excluir-varios": (
-        "apaga",
-        "Apaga vários bancos de uma vez sem volta; rode antes com so_conferir e mostre a lista.",
     ),
     "POST /api/cadastros/excluir-varios": (
         "apaga",

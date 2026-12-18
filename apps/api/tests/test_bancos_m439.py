@@ -75,6 +75,16 @@ async def test_crud_em_ordem(client, db, admin, empresas):
         "banco": "Itaú",
         "agencia": "0001",
         "conta": "12345-x",
+        # M-1067: a conta financeira (sem nome no POST: o sugerido "empresa · banco").
+        "tipo": "banco",
+        "nome": "alfa · itaú",
+        "saldo_inicial": None,
+        "data_saldo": None,
+        "ativa": True,
+        "plataforma": None,
+        "store_info_id": None,
+        "saca_para": None,
+        "contas_marketplace": [],
     }
     await _banco(client, empresas["beta"], "Ágora")
     await _banco(client, empresas["alfa"], "bradesco")
@@ -153,7 +163,7 @@ async def test_texto_comprido_ou_com_unicode_partido(client, db, admin, empresas
 async def test_erro_tecnico_sem_agencia_e_conta(client, db, admin, empresas):
     """A conexão cai no meio da gravação: o erro que vai para o log não leva os dois números."""
     dados = {"banco": "Itaú", "agencia": "AG-777", "conta": "CC-888"}
-    db.add(Banco(company_id=empresas["alfa"], **dados))
+    db.add(Banco(company_id=empresas["alfa"], nome="alfa · banco", **dados))
     await db.flush()
     pedido = client.post(BASE, json=dados | {"company_id": empresas["alfa"]})
     tarefa = asyncio.create_task(pedido)
@@ -198,15 +208,17 @@ async def test_historico_sem_agencia_e_conta(client, db, make_user, empresas):
     r = await client.get("/api/historico")
     assert not any(x in r.text for x in ("AG-777", "CC-888", "CC-999"))
     itens = r.json()["items"]
+    # M-1067: o evento leva o nome da conta financeira (nunca a agência e a conta).
     assert [(i["acao"], i["itens"], i["tela"]) for i in itens if i["acao"]] == [
-        ("alterou um banco", "Itaú", "Cadastros › Banco"),
-        ("cadastrou um banco", None, "Cadastros › Banco"),
+        ("alterou um banco", "alfa · itaú", "Cadastros › Banco"),
+        ("cadastrou um banco", "alfa · itaú", "Cadastros › Banco"),
     ]
     [tirou, escolheu] = [a for i in itens for a in i["alteracoes"]]
     assert (escolheu["tabela"], escolheu["item"]) == ("store_info", "kia")
     campos = [{k: c[k] for k in ("nome", "antes", "depois")} for c in escolheu["campos"]]
-    assert campos == [{"nome": "Banco", "antes": "—", "depois": "Itaú"}]
-    assert tirou["campos"][0]["antes"] == "Itaú"
+    # M-1067: o banco da conta aparece pelo nome da conta financeira ("empresa · banco").
+    assert campos == [{"nome": "Banco", "antes": "—", "depois": "alfa · itaú"}]
+    assert tirou["campos"][0]["antes"] == "alfa · itaú"
 
     assert (await client.delete(rota)).status_code == 204
     assert (await client.get("/api/historico")).json()["items"][0]["acao"] == "excluiu um banco"
@@ -237,7 +249,15 @@ async def test_repetido_na_mesma_empresa(client, db, admin, empresas):
 async def test_repetido_que_so_a_chave_unica_ve(client, db, admin, empresas, editar):
     """O igual ainda não confirmado não aparece na conferência: quem recusa é a chave única."""
     outro = await _banco(client, empresas["alfa"], "Bradesco")
-    db.add(Banco(company_id=empresas["alfa"], banco="Itaú", agencia="0001", conta="12345-x"))
+    db.add(
+        Banco(
+            company_id=empresas["alfa"],
+            banco="Itaú",
+            agencia="0001",
+            conta="12345-x",
+            nome="alfa · itaú",
+        )
+    )
     await db.flush()
     if editar:
         pedido = client.patch(f"{BASE}/{outro['id']}", json={"banco": "itaú"})
@@ -304,7 +324,10 @@ async def test_trocar_a_empresa_de_banco_em_uso(client, db, admin, empresas):
     await db.delete(arquivada)
     await db.commit()
     await _recusa(await client.patch(rota, json=troca), 409, frase.format("1 conta"))
-    assert (await client.get(BASE)).json() == [item]
+    sem_contas = [{k: v for k, v in x.items() if k != "contas_marketplace"} for x in [item]]
+    lista = (await client.get(BASE)).json()
+    assert [{k: v for k, v in x.items() if k != "contas_marketplace"} for x in lista] == sem_contas
+    assert len(lista[0]["contas_marketplace"]) == 1  # M-1067: a conta ligada
     # A mesma empresa, ou outro campo, continua passando.
     r = await client.patch(rota, json={"company_id": empresas["alfa"], "banco": "Itaú SA"})
     assert (r.status_code, r.json()["banco"]) == (200, "Itaú SA")

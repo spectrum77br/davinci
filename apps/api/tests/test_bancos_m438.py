@@ -35,7 +35,7 @@ async def test_repetido_so_na_mesma_empresa(db):
     a_id, b_id = a.id, b.id
 
     def banco(empresa, nome="Itaú", agencia="0001", conta="12345-x") -> Banco:
-        return Banco(company_id=empresa, banco=nome, agencia=agencia, conta=conta)
+        return Banco(company_id=empresa, banco=nome, agencia=agencia, conta=conta, nome=nome)
 
     db.add(banco(a_id))
     await db.commit()
@@ -60,8 +60,8 @@ async def test_repetido_so_na_mesma_empresa(db):
 async def test_em_uso_nao_apaga_nem_pelo_orm(db, make_user):
     a, b = await _empresas(db)
     dono = await make_user()
-    da_conta = Banco(company_id=a.id, banco="Itaú", agencia="0001", conta="1")
-    da_cota = Banco(company_id=b.id, banco="Caixa", agencia="0002", conta="2")
+    da_conta = Banco(company_id=a.id, banco="Itaú", agencia="0001", conta="1", nome="a · itaú")
+    da_cota = Banco(company_id=b.id, banco="Caixa", agencia="0002", conta="2", nome="b · caixa")
     db.add_all([da_conta, da_cota])
     await db.flush()  # sem relationship(), o ORM não ordena os INSERTs sozinho
     conta = StoreInfo(user_id=dono.id, platform="ml", banco_id=da_conta.id)
@@ -118,13 +118,16 @@ async def test_migration_0562_sobe_igual_ao_model_e_desce_so_vazia(db):
     mod = _carregar(_VERSOES / "0562_bancos.py")
     assert mod.down_revision == "0561_conferencia_dia"
     mod.SCHEMA = r
+    # M-1067: a 0698 muda a tabela; o model de hoje é a 0562 com a 0698 por cima.
+    mod_0698 = _carregar(_VERSOES / "0698_contas_financeiras.py")
+    mod_0698.SCHEMA = r
     tabelas = ("companies", "store_info", "financeiro_consorcio")
 
-    async def rodar(passo: str) -> None:
+    async def rodar(passo: str, migracao=mod) -> None:
         def _f(conn) -> None:
             ctx = MigrationContext.configure(conn, opts={"target_metadata": Base.metadata})
             with Operations.context(ctx):
-                getattr(mod, passo)()
+                getattr(migracao, passo)()
 
         await (await db.connection()).run_sync(_f)
         await db.commit()
@@ -175,7 +178,10 @@ async def test_migration_0562_sobe_igual_ao_model_e_desce_so_vazia(db):
 
         await rodar("upgrade")
         com_a_0562 = await _estrutura(db, r)
-        assert com_a_0562 == await _estrutura(db, modelo)
+        await rodar("upgrade", mod_0698)
+        assert await _estrutura(db, r) == await _estrutura(db, modelo)
+        await rodar("downgrade", mod_0698)
+        assert await _estrutura(db, r) == com_a_0562
         assert await dados() == linhas
         assert (await db.execute(text(f'SELECT count(*) FROM "{r}".bancos'))).scalar_one() == 0
         assert await com_banco("store_info") == (10, 0)
