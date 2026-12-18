@@ -1504,6 +1504,8 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-suspensao.is-ok{color:rgb(21,128,61)}
 .pv-painel .pv-botao.pv-suspender{display:flex;margin:4px 0 0;background:#fff;border-color:rgb(252,165,165);color:rgb(185,28,28)}
 .pv-painel .pv-botao.pv-suspender:hover{background:rgb(254,242,242);filter:none}
+/* M-1096: o "Atualizar status" no fim do grupo Status na plataforma (painel "Envio do pedido"), um respiro abaixo do Lido em. */
+.pv-painel .pv-status-atualizar{margin:6px 0 0}
 .pv-etiqueta-azul{display:inline-block;padding:0 4px;border-radius:3px;background:rgb(219,234,254);font-size:10.5px;font-weight:600;line-height:16px;color:rgb(30,64,175)}
 /* Pedido N: grupos (11px/700, maiúsculas, cinza), rótulo de 128px (11px/600) e valor de 12px. */
 /* 03/12/2026: o painel "Envio": o Raio-X do Flex dentro do painel de 480px, nas medidas dos outros grupos. */

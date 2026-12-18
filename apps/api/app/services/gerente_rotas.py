@@ -1949,6 +1949,11 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "estoque",
         "Muda a regra que reserva estoque para todos os pedidos em cerca de um minuto; só se o pedido disser isso com clareza.",
     ),
+    # M-1095 (18/12/2026): o Atualizar da barra da Pedidos.
+    "POST /api/pedidos-venda/atualizar-status": (
+        "massa",
+        "Consulta as plataformas de até 200 pedidos; não rode repetido, o robô já relê a cada 5 minutos.",
+    ),
     "POST /api/pedidos-venda/devolucoes/financeiro": (
         "massa",
         "Cria uma conta a pagar e marca todos os pedidos da lista; confira total, vencimento e quem recebe e use sempre a mesma chave se precisar repetir.",

@@ -1451,7 +1451,7 @@ function pvBar(){
  // M-817 (12/12/2026): depois de Situação/Envio e antes de Data, os filtros rápidos Corte (pedidos2-corte.js) e Etiqueta,
  // cada um só para quem tem a coluna aberta (no lugar dos botões "Liberados"/"Em previsão" de 11/12, que saíram).
  const consulta=pvConsulta();
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido na plataforma (aceita também o número antigo), cliente, conta, código ou produto" autocomplete="off"></label>${['plataforma','conta',...!consulta||pvOpcoes.equipes.length>1?['equipe']:[],'situacao',...pvColunaAberta('envio')?['envio']:[]].map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}${pvReembolsoNaBarra()?'<button type="button" class="catalog-bar-button" data-pv-reembolso-incluir title="Incluir um reembolso pelo número do pedido">+ Reembolso</button>':''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido na plataforma (aceita também o número antigo), cliente, conta, código ou produto" autocomplete="off"></label>${['plataforma','conta',...!consulta||pvOpcoes.equipes.length>1?['equipe']:[],'situacao',...pvColunaAberta('envio')?['envio']:[]].map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}${pvReembolsoNaBarra()?'<button type="button" class="catalog-bar-button" data-pv-reembolso-incluir title="Incluir um reembolso pelo número do pedido">+ Reembolso</button>':''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="${consulta?'Ler de novo os pedidos':'Ler de novo os pedidos e consultar as plataformas dos pedidos desta página'}">${catalogBarIcons.refresh}${!consulta&&pvAtualizando?'Atualizando…':'Atualizar'}</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -1867,6 +1867,77 @@ function pvAlinharCopiar(table){
  if(maior)table.style.setProperty('--pv-num-l',`${maior}px`);
 }
 
+// ─── Atualizar com as plataformas (M-1096, 18/12/2026) ───────────────────────────────────────────
+// Aprovado pelo dono com as fotos da Logística ("Os demais botões estão aprovados para barra e painel"). Para quem tem o
+// Pedidos inteiro, o Atualizar da barra faz o de sempre (a nota, o corte e o #refresh) e, na hora do clique, pede ao
+// DaVinci a consulta às plataformas dos pedidos da página à vista (POST /api/pedidos-venda/atualizar-status, M-1095):
+// só Mercado Livre, Shopee, TikTok e Amazon; a Temu fica fora (o Atualizar status do pedido, no painel Envio, a consulta).
+// A cerca da equipe é do servidor, que conta o que passou. Enquanto o serviço roda, o botão diz "Atualizando…" e não
+// desliga: outro clique só relê a lista. O andamento é lido de 3 em 3 s; no fim, com a lista à vista, ela é relida, o
+// painel Status ou Envio aberto também, e o aviso diz quantos foram conferidos e quantos mudaram. Fora da lista, para.
+// Quem só consulta: o Atualizar de antes, sem consulta às plataformas.
+const PV_ATUALIZAR_NOMES=[['shopee','Shopee'],['tiktok','TikTok'],['ml','Mercado Livre'],['amazon','Amazon']];
+const PV_ATUALIZAR_CHAVES={'mercado livre':'ml',mercadolivre:'ml',ml:'ml',shopee:'shopee',tiktok:'tiktok','tik tok':'tiktok','tiktok shop':'tiktok',amazon:'amazon',temu:'temu'};
+const PV_ATUALIZAR_ESPERA=3000,PV_ATUALIZAR_LIMITE=5*60*1000;
+const PV_ATUALIZAR_JA='Já está atualizando. Tente daqui a pouco.';
+const PV_ATUALIZAR_SEM_FIM='Não foi possível acompanhar a consulta às plataformas; a lista foi relida.';
+let pvAtualizando=null; // {job, desde, timer} enquanto o lote roda
+// A plataforma do pedido pelo nome do cadastro (pvPlataformaNome) e, com um nome que a régua não conhece, pelo código.
+const pvAtualizarChave=s=>PV_ATUALIZAR_CHAVES[pvPlataformaNome(s).toLowerCase()]||PV_ATUALIZAR_CHAVES[String(s?.channel||'').trim().toLowerCase()]||'';
+// Os números da página como a coluna Status os lê (pvStatusEnsure), só das 4 plataformas do lote.
+function pvAtualizarLoteDaPagina(){
+ const numeros=new Set();let temu=false;
+ for(const s of storeSales?.items||[]){
+  const n=String(s.bling_number||'');if(!/^\d{1,20}$/.test(n))continue;
+  const k=pvAtualizarChave(s);if(k==='temu')temu=true;else if(PV_ATUALIZAR_NOMES.some(([c])=>c===k))numeros.add(n);
+ }
+ return numeros.size?{numeros:[...numeros].sort(),temu}:null;
+}
+function pvAtualizarAviso(d,temu){
+ const por=d.por_plataforma&&typeof d.por_plataforma==='object'?d.por_plataforma:{},n=Number(d.pedidos)||0;
+ const partes=PV_ATUALIZAR_NOMES.filter(([k])=>Number(por[k])>0).map(([k,nome])=>`${nome} ${qty(Number(por[k]))}`);
+ return `Consultando as plataformas ${n===1?'do pedido':`dos ${qty(n)} pedidos`} desta página${partes.length?` (${partes.join(', ')})`:''}. Leva de 30 segundos a 2 minutos; a lista continua de pé enquanto isso.${temu?' A Temu fica fora: use o Atualizar status do pedido.':''}`;
+}
+const pvAtualizarDesenhar=()=>{if(pvOnList())pvRender();};
+async function pvAtualizarLote(lote){
+ if(pvAtualizando)return;
+ const atual=pvAtualizando={job:'',desde:Date.now(),timer:0};pvAtualizarDesenhar();
+ let r=null,d=null;
+ try{r=await fetch('/api/pedidos-venda/atualizar-status',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({numeros:lote.numeros})});d=await r.json().catch(()=>null);}
+ catch(_){r=null;d=null;}
+ if(pvAtualizando!==atual)return;
+ if(r?.status===409){pvAtualizando=null;pvAtualizarDesenhar();message(PV_ATUALIZAR_JA);return;}
+ // Falha ao pedir (qualquer erro) ou nenhum pedido da página passou: sem aviso, volta ao "Atualizar".
+ if(!r?.ok||!d||typeof d!=='object'||!d.job_id){pvAtualizando=null;pvAtualizarDesenhar();return;}
+ atual.job=String(d.job_id);
+ message(pvAtualizarAviso(d,lote.temu));
+ atual.timer=setTimeout(()=>pvAtualizarAcompanhar(atual),PV_ATUALIZAR_ESPERA);
+}
+async function pvAtualizarAcompanhar(atual){
+ if(pvAtualizando!==atual)return;
+ if(!pvOnList()){pvAtualizando=null;return;}
+ let d=null;
+ try{const r=await fetch(`/api/pedidos-venda/atualizar-status/${encodeURIComponent(atual.job)}`,{credentials:'same-origin',headers:{Accept:'application/json'}});d=r.ok?await r.json().catch(()=>null):null;}
+ catch(_){d=null;}
+ if(pvAtualizando!==atual)return;
+ if(!pvOnList()){pvAtualizando=null;return;}
+ const st=d&&typeof d==='object'?String(d.status||''):'',resumo=d?.resumo&&typeof d.resumo==='object'?d.resumo:null;
+ if(st==='complete'&&resumo){pvAtualizarFim(resumo);return;}
+ if(!['queued','deferred','in_progress'].includes(st)||Date.now()-atual.desde>=PV_ATUALIZAR_LIMITE){pvAtualizarFim(null);return;}
+ atual.timer=setTimeout(()=>pvAtualizarAcompanhar(atual),PV_ATUALIZAR_ESPERA);
+}
+// O fim (resumo do servidor) ou a falha do acompanhamento (null): a lista é relida e o aviso diz o que houve.
+function pvAtualizarFim(resumo){
+ pvAtualizando=null;
+ document.getElementById('refresh')?.click();
+ pvAtualizarDesenhar();
+ if(!resumo){message(PV_ATUALIZAR_SEM_FIM,true);return;}
+ if(resumo.pulado_ja_rodando){message(PV_ATUALIZAR_JA);return;}
+ if(pvPainel&&(pvPainel.tipo==='status'||pvPainel.tipo==='envio')&&typeof pvLerStatus==='function')pvLerStatus(pvPainel);
+ const n=Number(resumo.conferidos)||0,m=Number(resumo.mudaram)||0;
+ message(`${plural(n,'pedido conferido','pedidos conferidos')}, ${m===1?'1 mudou':`${qty(m)} mudaram`}`);
+}
+
 // ─── Excel (contrato §7.2) ───────────────────────────────────────────────────────────────────────
 // Os marcados ou, sem marcados, a lista filtrada; as colunas do Layout na ordem da tela (Pedido
 // marketplace sempre). Centro de custo, condições e chamado vão do navegador (lidos no DaVinci).
@@ -2105,7 +2176,15 @@ document.addEventListener('click',e=>{
  const step=e.target.closest('[data-pv-page]');
  if(step){if(step.disabled)return;storeSalesOffset=Math.max(0,storeSalesOffset+PV_PAGE*Number(step.dataset.pvPage));pvChanged({keepPage:true});return;}
  if(e.target.closest('[data-pv-excel]')){pvExcel();return;}
- if(e.target.closest('[data-pv-refresh]')){pvNf={...pvNf,gen:pvNf.gen+1};if(typeof pvCorteReler==='function')pvCorteReler();if(pvConsulta())pvConsultaReler(true);else document.getElementById('refresh')?.click();return;}
+ if(e.target.closest('[data-pv-refresh]')){
+  pvNf={...pvNf,gen:pvNf.gen+1};if(typeof pvCorteReler==='function')pvCorteReler();
+  if(pvConsulta()){pvConsultaReler(true);return;}
+  // M-1096: os pedidos da página à vista, lidos antes de a lista ser relida; o lote só sai se nenhum estiver rodando.
+  const lote=pvAtualizando?null:pvAtualizarLoteDaPagina();
+  document.getElementById('refresh')?.click();
+  if(lote)pvAtualizarLote(lote);
+  return;
+ }
  if(e.target.closest('[data-pv-picks-clear]')){pvPicksClear();pvRender();return;}
  if(e.target.closest('[data-pv-retry]')){pvRetry();return;}
  const label=e.target.closest('[data-pv-label]');if(label){pvEtiqueta(label.dataset.pvLabel);return;}

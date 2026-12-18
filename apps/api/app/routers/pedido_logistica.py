@@ -24,8 +24,28 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
   POST /api/pedidos-venda/{numero}/suspender-entrega
        M-1035 (17/12/2026, a tela Logística vai sair do menu): o botão "Suspender entrega"
        (Melhor Envio) do painel, com a regra, a permissão (Logística "editar") e a cerca da equipe
-       da rota antiga da Logística (que fica) → 200 {"numero", "caso"} relido. É a única rota
-       daqui que grava e chama fora (o Melhor Envio).
+       da rota antiga da Logística (que fica) → 200 {"numero", "caso"} relido. Grava e chama
+       fora (o Melhor Envio).
+  POST /api/pedidos-venda/{numero}/atualizar-status
+       M-1095 (18/12/2026, aprovado com as fotos da Logística): o "Atualizar status" do painel
+       "Envio do pedido". Consulta AGORA a plataforma do caso (ML, Shopee, TikTok, Amazon ou
+       Temu, o `enrich_row` de cada uma, como as rotas atualizar-* da Logística) e espelha a
+       situação (`sync_status_bling_row`) → 200 {"numero", "antes", "caso"}: `antes` = o status
+       na plataforma de antes da consulta, `caso` = o painel relido. Pedidos inteiro
+       (`require_erp_pedidos`) e a cerca da equipe do Suspender entrega (sem caso ou de outra
+       equipe = 404); não pede a Logística "editar". Outra plataforma = 422
+       plataforma_sem_atualizar; o erro de negócio da plataforma = 422 com o código dele; a
+       plataforma fora do ar = 502 logistica_<plataforma>_erro.
+  POST /api/pedidos-venda/atualizar-status   {"numeros": ["311431", …]}   (até 200)
+       M-1095: o Atualizar da barra com os pedidos da página. A rota acha os casos e aplica a
+       mesma cerca; só os casos que passam vão ao serviço novo da fila marketplace
+       (worker.pedidos_atualizar_status, services/pedido_atualizar_status), por plataforma. Sem
+       caso e de fora saem sem erro; a Temu só é contada. Já rodando (a trava do serviço no
+       redis) = 409 ja_atualizando → 200 {"job_id", "pedidos", "por_plataforma", "temu"}
+       (`job_id` null quando nenhum pedido passou).
+  GET  /api/pedidos-venda/atualizar-status/{job_id}
+       M-1095: o andamento do lote → 200 {"status", "resumo"} (resumo: "conferidos", "mudaram",
+       "falharam", "temu"), só para o serviço novo; outro job = {"status": "not_found"}.
 
   GET  /api/pedidos-venda/logistica/urgentes
        o filtro "Logística" da barra, ao lado de Situação (pedido do dono, 01/12/2026: "tem
@@ -69,9 +89,11 @@ consulta ganha nos urgentes o filtro "Envio" da barra (`_para_a_consulta`) e, na
 dela, o Filtrar do Status na plataforma (services/pedidos_consulta.lista, com os casos daqui:
 `urgentes_guardados`).
 Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
-chamada de fora (menos o Suspender entrega da M-1035). Atualizar status, atualizar localização,
-editar o caso e as ações da regra continuam na Logística. O número é o do pedido no sistema
-(`bling_orders.numero`, só dígitos).
+chamada de fora, menos o Suspender entrega da M-1035 e o Atualizar status da M-1095 (18/12/2026:
+por pedido e em lote, as consultas às plataformas e a leitura da situação, que gravam aqui o que
+a Logística grava). Atualizar localização, editar o caso e as ações da regra continuam na
+Logística; o lote não roda as ações da aba Status (o robô dela segue fazendo isso a cada 5 min).
+O número é o do pedido no sistema (`bling_orders.numero`, só dígitos).
 """
 
 from __future__ import annotations
@@ -82,8 +104,11 @@ import re
 import time
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import structlog
+from arq.jobs import Job, JobStatus
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -112,14 +137,18 @@ from app.services import (
     envio_modo,
     erp_acesso,
     flex_config,
+    logistica_bling,
     logistica_match,
     logistica_robo,
     logistica_rules,
     logistica_suspensao_me,
+    pedido_atualizar_status,
     pedidos_consulta,
 )
 from app.services.quem_fez import nome_do_usuario
+from app.worker_pool import ARQ_MARKETPLACE_QUEUE, get_arq_marketplace_pool
 
+logger = structlog.get_logger()
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
 Sessao = Annotated[AsyncSession, Depends(get_session)]
@@ -829,3 +858,111 @@ async def suspender_entrega(
             await session.commit()
             await session.refresh(caso)
     return {"numero": numero, "caso": await _painel(session, caso, user)}
+
+
+# ─── Atualizar status (M-1095, 18/12/2026) ───────────────────────────────────────────────────────
+
+
+async def _ids_da_equipe(session: AsyncSession, user: User, ids: list[UUID]) -> set[UUID]:
+    """Dos casos dados, os que passam na cerca da equipe (a do Suspender entrega e da Logística,
+    `tela._team_scope_clause`). Administrador e quem não tem equipe: todos."""
+    if not ids:
+        return set()
+    clausula = tela._team_scope_clause(await resolve_team_scope(session, user))
+    if clausula is None:
+        return set(ids)
+    linhas = await session.execute(select(Logistica.id).where(Logistica.id.in_(ids), clausula))
+    return {i for (i,) in linhas.all()}
+
+
+@router.post("/atualizar-status")
+async def atualizar_status_da_pagina(body: StatusIn, session: Sessao, user: Quem) -> dict[str, Any]:
+    """M-1095: o Atualizar da barra da Pedidos, com os pedidos da página à vista (até 200). Acha
+    os casos, passa pela cerca e manda só os que passam ao serviço da fila marketplace, por
+    plataforma (ML, Shopee, TikTok e Amazon); a Temu só é contada. A consulta leva de 30 s a
+    2 min: a tela acompanha pelo GET /atualizar-status/{job_id}."""
+    pool = await get_arq_marketplace_pool()
+    if await pool.exists(pedido_atualizar_status.LOCK_KEY):
+        raise HTTPException(409, detail={"code": "ja_atualizando"})
+    numeros = sorted({n.strip() for n in body.numeros if _NUMERO.fullmatch(n.strip())})
+    casos = await _casos(session, numeros)
+    dentro = await _ids_da_equipe(session, user, [c.id for c in casos.values()])
+    alvo: dict[str, list[str]] = {k: [] for k in pedido_atualizar_status.DO_LOTE}
+    temu = 0
+    for caso in casos.values():
+        if caso.id not in dentro:
+            continue
+        chave = pedido_atualizar_status.chave_da_plataforma(caso.plataforma)
+        if chave == "temu":
+            temu += 1
+        elif chave in alvo:
+            alvo[chave].append(str(caso.id))
+    pedidos = sum(len(ids) for ids in alvo.values())
+    job_id = None
+    if pedidos:
+        job = await pool.enqueue_job(pedido_atualizar_status.JOB, alvo, temu)
+        job_id = job.job_id if job else None
+        logger.info("pedidos_atualizar_status_enfileirado", job_id=job_id, pedidos=pedidos)
+    return {
+        "job_id": job_id,
+        "pedidos": pedidos,
+        "por_plataforma": {k: len(ids) for k, ids in alvo.items()},
+        "temu": temu,
+    }
+
+
+@router.get("/atualizar-status/{job_id}")
+async def atualizar_status_andamento(
+    job_id: Annotated[str, Path(pattern=r"^[0-9A-Za-z:_-]{1,100}$")], user: Quem
+) -> dict[str, Any]:
+    """M-1095: o andamento do lote, como o GET /api/logistica/recarregar/{job_id}, só para o
+    serviço do Atualizar da Pedidos (o job de outro serviço, o do robô inclusive, é not_found)."""
+    pool = await get_arq_marketplace_pool()
+    job = Job(job_id, pool, _queue_name=ARQ_MARKETPLACE_QUEUE)
+    info = await job.info()
+    if info is None or info.function != pedido_atualizar_status.JOB:
+        return {"status": "not_found", "resumo": None}
+    st = await job.status()
+    if st != JobStatus.complete:
+        return {"status": st.value, "resumo": None}
+    resultado = await job.result_info()
+    if resultado is None:
+        return {"status": "not_found", "resumo": None}
+    if not resultado.success:
+        return {"status": "failed", "resumo": None}
+    resumo = (
+        {k: v for k, v in resultado.result.items() if isinstance(v, int)}
+        if isinstance(resultado.result, dict)
+        else None
+    )
+    return {"status": "complete", "resumo": resumo}
+
+
+@router.post("/{numero}/atualizar-status")
+async def atualizar_status_do_pedido(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
+    """M-1095: o "Atualizar status" do painel "Envio do pedido": consulta agora a plataforma do
+    caso e espelha a situação, como as rotas atualizar-* da Logística (que ficam), e devolve o
+    painel relido com o status de antes (`antes`). Pedidos inteiro e a cerca da equipe do
+    Suspender entrega; não pede a Logística "editar"."""
+    caso = (await _casos(session, [numero])).get(numero)
+    if caso is None or caso.id not in await _ids_da_equipe(session, user, [caso.id]):
+        raise HTTPException(404, detail={"code": "logistica_not_found"})
+    chave = pedido_atualizar_status.chave_da_plataforma(caso.plataforma)
+    if chave is None:
+        raise HTTPException(422, detail={"code": "plataforma_sem_atualizar"})
+    antes = logistica_rules.assinatura_para(caso.plataforma, caso.meli_status or {})
+    consulta = pedido_atualizar_status.CONSULTA[chave]
+    try:
+        await pedido_atualizar_status.consultar_um(session, caso, chave)
+    except consulta.erro as e:
+        raise HTTPException(422, detail={"code": e.code}) from e
+    except Exception as e:  # noqa: BLE001
+        logger.warning("pedido_atualizar_status_falhou", numero=numero, err=str(e)[:200])
+        raise HTTPException(502, detail={"code": consulta.codigo_502}) from e
+    try:
+        await logistica_bling.sync_status_bling_row(session, caso)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("pedido_atualizar_situacao_falhou", numero=numero, err=str(e)[:200])
+    await session.commit()
+    await session.refresh(caso)
+    return {"numero": numero, "antes": antes, "caso": await _painel(session, caso, user)}
