@@ -2001,6 +2001,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "loja",
         "Muda o pedido de verdade no Bling e isso pode soltar nota, etiqueta ou estoque; com peças de devolução, também soma no estoque: confira o número e a situação de agora.",
     ),
+    "POST /api/pedidos-venda/{numero}/suspender-entrega": (
+        "loja",
+        "O pacote volta e não dá para desfazer, e o frete não é devolvido; só se o cliente desistiu mesmo.",
+    ),
     "POST /api/pedidos-venda/{numero}/tirar-produto": (
         "fiscal",
         "Tira o produto do pedido, da nota e, em alguns casos, do pedido no Bling; confira se a nota já saiu.",

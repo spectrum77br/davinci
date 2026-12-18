@@ -62,6 +62,7 @@ const erpRotaDeReembolsos=c=>ERP_ROTAS_REEMBOLSOS.includes(c)||ERP_ROTAS_REEMBOL
 // agir; nada do Flex em si). Nada mais da Logística.
 const ERP_ROTAS_LOGISTICA=['/api/logistica/status','/api/logistica/opcoes'];
 const ERP_ROTA_LOGISTICA_UMA_RE=/^\/api\/logistica\/status\/[0-9a-f-]{36}$/i;
+const ERP_ROTA_SUSPENDER_RE=/^\/api\/pedidos-venda\/[0-9]{1,20}\/suspender-entrega$/;
 const erpMarcaDe=(url,options,nome)=>{const h=options?.headers||url?.headers;if(!h)return '';return String((typeof h.get==='function'?h.get(nome):h[nome])??'');};
 const erpRotaDeLogistica=(c,metodo,url,options)=>{
  if(erpPessoa?.pedidos!==true)return false;
@@ -71,6 +72,8 @@ const erpRotaDeLogistica=(c,metodo,url,options)=>{
  if(c==='/api/flex/acesso')return m==='GET'&&erpPessoa?.logisticaEdita===true&&erpMarcaDe(url,options,'X-DaVinci-Logistica-Plataformas')==='1';
  if(m==='GET')return erpPessoa?.logistica===true&&ERP_ROTAS_LOGISTICA.includes(c);
  if(erpPessoa?.logisticaEdita!==true)return false;
+ // M-1035 (17/12/2026): o "Suspender entrega" do painel "Envio do pedido", só com a Logística "editar".
+ if(m==='POST'&&ERP_ROTA_SUSPENDER_RE.test(c))return true;
  if(m==='POST')return c==='/api/logistica/status'||c==='/api/logistica/status/excluir-varios';
  return m==='PATCH'&&ERP_ROTA_LOGISTICA_UMA_RE.test(c);
 };
@@ -96,8 +99,7 @@ const erpRotaDePedidoProdutos=c=>c==='/api/pedidos-consulta/resumo'||ERP_ROTAS_P
 // um pedido e o remetente padrão. GRAVAR com "editar": o formulário (PUT …/<pedido>), o remetente padrão (PUT …/remetente)
 // e as etapas cotar, autorizar, carrinho, gerar, imprimir e rastreio; comprar, com a linha "comprar" (gasta o saldo);
 // cancelar, com "excluir". 14/12/2026: a etiqueta guardada no DaVinci (GET …/<pedido>/etiqueta, com a DANFE) com
-// "ver"; o aviso à Amazon de novo (POST …/<pedido>/avisar-amazon) e o remetente que o Bling usa (GET …/remetente/bling)
-// com "editar"; o saldo da conta do Melhor Envio (GET …/saldo) com "comprar". O DaVinci confere tudo de novo
+// "ver"; o aviso à Amazon de novo (POST …/<pedido>/avisar-amazon) com "editar"; o saldo da conta do Melhor Envio (GET …/saldo) com "comprar". O DaVinci confere tudo de novo
 // (routers/melhor_envio_envios.py).
 const ERP_ROTA_ME='/api/pedidos-venda/melhor-envio';
 const ERP_ROTA_ME_RE=/^\/api\/pedidos-venda\/melhor-envio\/(?:remetente|[0-9]{1,20})(?:\/(cotar|autorizar|carrinho|comprar|gerar|imprimir|rastreio|cancelar|avisar-amazon|etiqueta))?$/;
@@ -105,7 +107,6 @@ const erpRotaDeMelhorEnvio=(c,metodo)=>{
  if(erpPessoa?.pedidos!==true||erpPessoa?.melhorEnvio!==true)return false;
  const m=String(metodo||'GET').toUpperCase();
  if(c===ERP_ROTA_ME)return m==='GET';
- if(c===`${ERP_ROTA_ME}/remetente/bling`)return m==='GET'&&erpPessoa?.melhorEnvioEdita===true;
  if(c===`${ERP_ROTA_ME}/saldo`)return m==='GET'&&erpPessoa?.melhorEnvioCompra===true;
  const r=ERP_ROTA_ME_RE.exec(c);if(!r)return false;
  if(m==='GET')return !r[1]||(r[1]==='etiqueta'&&!c.includes('/remetente/'));

@@ -13,8 +13,6 @@ as etapas estão em `services/melhor_envio_fluxo.py`.
          envio do Melhor Envio de cada um.
   GET    /api/pedidos-venda/melhor-envio/remetente          o remetente padrão
   PUT    /api/pedidos-venda/melhor-envio/remetente          grava o remetente padrão (Editar)
-  GET    /api/pedidos-venda/melhor-envio/remetente/bling    o remetente que o Bling usa, lido do
-         último envio que ele criou no Melhor Envio (Editar): só preenche a janela, não grava
   GET    /api/pedidos-venda/melhor-envio/saldo              o saldo da conta do Melhor Envio
          (só quem pode comprar)
   GET    /api/pedidos-venda/melhor-envio/{numero}           o formulário (já preenchido)
@@ -66,7 +64,6 @@ from app.services import envio_modo, erp_acesso, pedidos_consulta
 from app.services import melhor_envio as me
 from app.services import melhor_envio_amazon as amz
 from app.services import melhor_envio_fluxo as fx
-from app.services.conciliacao_melhor_envio import etiquetas
 from app.services.nf_etiqueta_nome import nome_da_etiqueta
 from app.services.quem_fez import nome_do_usuario
 
@@ -402,42 +399,6 @@ async def gravar_remetente(body: RemetenteIn, session: Sessao, user: Quem) -> di
     return await ver_remetente(session, user)
 
 
-@router.get("/remetente/bling")
-async def remetente_do_bling(session: Sessao, user: Quem) -> dict[str, Any]:
-    """14/12/2026 (dono: "usa esse mesmo ai"): o remetente do envio mais recente que o Bling criou
-    no Melhor Envio, para a janela do remetente padrão. Só leitura: nada é gravado aqui nem vai
-    para o registro (tem o CPF); quem confere e grava é a pessoa."""
-    _exigir(user, "editar")
-    try:
-        envio = await (await fx.cliente(session)).envio_do_bling()
-    except me.MelhorEnvioConfigError as exc:
-        raise HTTPException(
-            400, detail={"code": "melhor_envio_token_missing", "message": FALTA_LIGAR}
-        ) from exc
-    except me.MelhorEnvioApiError as exc:
-        msg = f"{fx.texto_da_falha(exc)} Tente de novo ou preencha à mão."
-        raise HTTPException(502, detail={"code": "melhor_envio_erro", "message": msg}) from exc
-    except fx.EtapaError as exc:
-        raise _erro_etapa(exc) from exc
-    dados = fx.remetente_do_envio(envio) if envio else {}
-    if not any(dados.values()):
-        raise HTTPException(
-            404,
-            detail={
-                "code": "remetente_do_bling_nao_achado",
-                "message": "Não achei no Melhor Envio nenhum envio recente criado pelo Bling: "
-                "preencha à mão.",
-            },
-        )
-    return {
-        "dados": dados,
-        "faltas": fx.faltas_endereco(dados, quem="Remetente"),
-        # De qual envio veio, para a pessoa conferir.
-        "pedido": etiquetas(envio).get("mi:reference_code") or None,
-        "criado_em": str(envio.get("created_at") or "") or None,
-    }
-
-
 # ─── O saldo da conta ────────────────────────────────────────────────────────────────────────────
 @router.get("/saldo")
 async def saldo(session: Sessao, user: Quem) -> dict[str, Any]:
@@ -471,8 +432,8 @@ async def _sugestao(
     avisos = [a for a in (preso and preso["message"], proibido, aviso) if a]
     if not any(remetente.values()):
         avisos.append(
-            "Sem remetente cadastrado: em “Ver ou mudar o remetente padrão”, use o mesmo do Bling "
-            "(ou preencha aqui; fica guardado como padrão)."
+            "Sem remetente cadastrado: preencha em “Ver ou mudar o remetente padrão” (ou aqui; "
+            "fica guardado como padrão)."
         )
     return {
         "servico_id": fx.SERVICO_SEDEX,
@@ -656,7 +617,8 @@ async def _pedido_preso(
         return None
     return {
         "code": preso["code"],
-        "message": f"O pedido {numero} está em “{preso['nome']}”: {consequencia}.",
+        # Sem o nº: o título do painel já mostra o pedido pelo nº da plataforma (M-1055).
+        "message": f"Este pedido está em “{preso['nome']}”: {consequencia}.",
     }
 
 
@@ -1116,7 +1078,7 @@ async def _mandar_para_o_pessoal(
         mudou = situacao in nf._SITUACOES_ENVIADO_ETIQUETA_STR
         if not mudou:
             aviso = (
-                "A etiqueta está guardada, mas o Bling não aceitou mudar o pedido para Em "
+                "A etiqueta está guardada, mas a situação do pedido não mudou para Em "
                 "digitação agora. Clique em Imprimir de novo daqui a pouco."
             )
     await session.commit()

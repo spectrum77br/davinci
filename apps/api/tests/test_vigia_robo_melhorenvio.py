@@ -223,7 +223,8 @@ async def test_suspensao_parada_na_fila_sobe_e_fecha_quando_conclui(db):
     o = await _por_chave(db, f"comando:{cmd.id}")
     assert o.titulo == "Suspensão da entrega esperando o robô há 40 min"
     assert o.severidade == "pessoa" and o.pedido == "vme-1" and o.conta == "kia"
-    assert "AD952521063BR" in o.detalhe and o.link.endswith("&q=vme-1")
+    # M-1035: abre o pedido na Pedidos (o painel "Envio do pedido" tem o Suspender entrega).
+    assert "AD952521063BR" in o.detalhe and o.link == "/erp-pedidos?pedido=vme-1"
     assert r["resumo"] == "1 esperando · robô ok"
 
     cmd.created_at = _agora() - timedelta(minutes=70)

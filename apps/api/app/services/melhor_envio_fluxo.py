@@ -39,7 +39,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 import structlog
@@ -48,7 +47,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.services import melhor_envio as me
-from app.services.conciliacao_melhor_envio import etiquetas
 
 logger = structlog.get_logger()
 
@@ -725,23 +723,6 @@ class MelhorEnvioEtiquetas:
             raise me.MelhorEnvioApiError(r.status_code, "o arquivo da etiqueta não é um PDF")
         return r.content
 
-    async def envio_do_bling(self) -> dict[str, Any] | None:
-        """O envio mais recente da conta que o Bling criou (só leitura), ou None. A lista vem do
-        mais novo para o mais velho, 10 por página."""
-        for pagina in range(1, PAGINAS_DO_BLING + 1):
-            corpo = await self._pedir("GET", f"/api/v2/me/orders?page={pagina}")
-            envios = corpo.get("data") if isinstance(corpo, dict) else None
-            if not isinstance(envios, list):
-                raise EtapaError(
-                    "melhor_envio_erro", "O Melhor Envio não devolveu a lista dos envios.", 502
-                )
-            if not envios:
-                return None
-            dele = [e for e in envios if isinstance(e, dict) and do_bling(e)]
-            if dele:
-                return max(dele, key=lambda e: str(e.get("created_at") or ""))
-        return None
-
     async def saldo(self) -> Decimal:
         """O saldo da carteira do Melhor Envio (GET /api/v2/me/balance, só leitura):
         {"balance": 408.78, "reserved": 0, "debts": 0} (visto em produção, 14/12/2026)."""
@@ -763,47 +744,6 @@ class MelhorEnvioEtiquetas:
 
 
 MAX_PDF_BYTES = 8 * 1024 * 1024
-# Até onde procurar, na lista do Melhor Envio, um envio feito pelo Bling (100 envios).
-PAGINAS_DO_BLING = 10
-
-
-def do_bling(envio: Mapping[str, Any]) -> bool:
-    """O envio foi criado pelo Bling: a etiqueta `mi:reference_link` aponta para o bling.com.br. A
-    conta tem envios de outras lojas e feitos no site, com outros remetentes. Cancelado não vale."""
-    if envio.get("canceled_at") or str(envio.get("status") or "").lower() == "canceled":
-        return False
-    link = etiquetas(dict(envio)).get("mi:reference_link") or ""
-    try:
-        host = urlsplit(link if "://" in link else f"https://{link}").hostname or ""
-    except ValueError:
-        return False
-    return host == "bling.com.br" or host.endswith(".bling.com.br")
-
-
-def remetente_do_envio(envio: Mapping[str, Any]) -> dict[str, str]:
-    """O `from` de um envio do Melhor Envio com os nomes dos campos do formulário: lá o número é
-    `location_number` e a cidade pode vir como texto ou dentro de um objeto, com a UF."""
-    d = dict(envio.get("from") or {}) if isinstance(envio.get("from"), Mapping) else {}
-    cidade, uf = d.get("city"), d.get("state_abbr")
-    if isinstance(cidade, Mapping):
-        estado = cidade.get("state")
-        uf = uf or (estado.get("state_abbr") if isinstance(estado, Mapping) else None)
-        cidade = cidade.get("city") or cidade.get("name")
-    fone = so_digitos(d.get("phone"))
-    cep = so_digitos(d.get("postal_code"))
-    return limpar_endereco(
-        {
-            **d,
-            "number": d.get("location_number") or d.get("number"),
-            "city": cidade,
-            "state_abbr": uf,
-            "document": so_digitos(d.get("document")) or so_digitos(d.get("company_document")),
-            "company_document": "",
-            "state_register": "",
-            "phone": fone[2:] if len(fone) > 11 and fone.startswith("55") else fone,
-            "postal_code": cep.zfill(8) if cep else "",
-        }
-    )
 
 
 def _json_ou_texto(r: httpx.Response) -> Any:

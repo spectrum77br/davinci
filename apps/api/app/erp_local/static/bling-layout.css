@@ -1497,6 +1497,11 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel .pv-valor .pv-copiar{margin-left:4px;vertical-align:middle}
 .pv-alerta{color:rgb(180,83,9)}
 .pv-grave{font-weight:600;color:rgb(190,18,60)}
+/* M-1035: a linha Suspensão do grupo Envio (painel "Envio do pedido") e o botão "Suspender entrega", de contorno vermelho
+   como o "Cancelar envio" do pé. */
+.pv-suspensao.is-ok{color:rgb(21,128,61)}
+.pv-painel .pv-botao.pv-suspender{display:flex;margin:4px 0 0;background:#fff;border-color:rgb(252,165,165);color:rgb(185,28,28)}
+.pv-painel .pv-botao.pv-suspender:hover{background:rgb(254,242,242);filter:none}
 .pv-etiqueta-azul{display:inline-block;padding:0 4px;border-radius:3px;background:rgb(219,234,254);font-size:10.5px;font-weight:600;line-height:16px;color:rgb(30,64,175)}
 /* Pedido N: grupos (11px/700, maiúsculas, cinza), rótulo de 128px (11px/600) e valor de 12px. */
 /* 03/12/2026: o painel "Envio": o Raio-X do Flex dentro do painel de 480px, nas medidas dos outros grupos. */
@@ -1670,7 +1675,7 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 @media(max-width:1100px){.fx-split{grid-template-columns:minmax(0,1fr);row-gap:16px}.fx-cartoes{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* Pedidos Flex (flex-pedidos.js): a lista com células de mais de uma linha, as etiquetas da situação,
    o aviso "sem peça", o Raio-X na caixa da direita e o quadro dos pedidos sem peça embaixo da lista. */
-.fp-grid .fp-col-data{width:52px}.fp-grid .fp-col-pedido{width:70px}.fp-grid .fp-col-numero{width:150px}.fp-grid .fp-col-conta{width:92px}.fp-grid .fp-col-cliente{width:140px}
+.fp-grid .fp-col-data{width:52px}.fp-grid .fp-col-pedido{width:150px}.fp-grid .fp-col-conta{width:92px}.fp-grid .fp-col-cliente{width:140px}
 .fp-grid .fp-col-sku{width:112px}.fp-grid .fp-col-produto{width:210px}.fp-grid .fp-col-status{width:180px}.fp-grid .fp-col-situacao{width:112px}.fp-grid .fp-col-tracken{width:210px}.fp-grid .fp-col-chamado{width:104px}.fp-grid .fp-col-regra{width:104px}
 .fp-grid>tbody>tr[data-fp-row]{cursor:pointer}
 .fp-grid>tbody>tr[data-fp-row]:hover>td{background:rgb(249,250,251)}
@@ -1680,7 +1685,8 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .fp-forte{font-weight:700}
 .fp-item{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fp-item+.fp-item{margin-top:4px}
 .fp-duas-linhas{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;line-height:14px}
-.fp-plataforma-numero{font-size:10.5px}.fp-plataforma-numero>span{user-select:all}
+.fp-plataforma-numero{font-size:10.5px}.fp-plataforma-numero>span:not(.store-mark){user-select:all}
+.fp-plataforma-numero .store-mark,.fp-sem-peca-grid .store-mark,.fx-agir-texto .store-mark{width:14px;height:14px;margin-right:3px;vertical-align:-3px}.fp-plataforma-numero .store-mark svg,.fp-sem-peca-grid .store-mark svg,.fx-agir-texto .store-mark svg{width:14px;height:14px}
 .fp-status-texto{display:block;font-size:11px;line-height:14px;overflow-wrap:anywhere}
 .fp-copiar{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;min-height:16px;margin:0 0 0 3px;padding:0;border:0;border-radius:3px;background:none;color:rgb(156,163,175);cursor:pointer;box-shadow:none;vertical-align:-3px}
 .fp-copiar:hover{color:var(--tema-texto);background:var(--tema-50);filter:none}.fp-copiar:disabled{opacity:.5;cursor:default}
@@ -1969,8 +1975,6 @@ body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 .pme-historico li strong{font-weight:600}
 .pme-historico li small{grid-column:2/-1;color:rgb(107,114,128)}
 .pme-dialog .pme-rem-campos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.pme-dialog .pme-rem-bling{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 0 8px}
-.pme-dialog .pme-rem-bling .pme-nota{flex:1 1 200px;margin:0}
 /* M-1020 (17/12/2026): o celular e o tablet não aumentam a letra por conta própria (os títulos e as colunas são medidos na letra
    que a tela pede; o zoom de quem usa continua valendo). */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}

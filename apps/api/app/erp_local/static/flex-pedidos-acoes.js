@@ -24,7 +24,6 @@ let fpTkLendo=false,fpTkProgresso='',fpTkIds=new Set(),fpTkUltima=0,fpTkLivreEm=
 let fpTkEspaco=13000,fpTkPausa=130000,fpTkTempoMax=20000;
 const FP_TK_URL='https://tracken.app.br/tracken/api/getconsulta/rastreio',FP_TK_INTERVALO=30*60000,FP_TK_RETOMAR=4*60000;
 const fpDormir=ms=>new Promise(r=>setTimeout(r,ms));
-const fpNumero=c=>c.pedido_bling||c.pedido_marketplace||'pedido';
 // O texto do erro: o da tabela, o que a rota escreveu (`erro`), o código, o número da resposta.
 const fpErroDe=(e,mapa={})=>{const c=fxCodigo(e);return (c&&mapa[c])||(e?.detail&&typeof e.detail==='object'&&!Array.isArray(e.detail)&&e.detail.erro)||fxErroTexto(e,mapa);};
 // A linha que uma rota devolve entra no lugar da antiga; o que só a lista traz (transportadora, aviso do
@@ -47,7 +46,7 @@ function fpFecharJanela(d){if(!d||d.dataset.busy==='1')return;if(typeof d.close=
 async function fpMotorRodar(){
  if(!fxPodeAgir()){fpCarregarTudo();return;}
  if(fpMotor)return;
- const ok=await fxConfirmar('Atualizar os pedidos',['Vai reler na plataforma o status dos pedidos pendentes do painel da Logística (todas as abas, não só o Flex) e aplicar no Bling a mudança de situação dos que já têm regra definida.','Leva uns 2-3 minutos; a lista se atualiza sozinha.'],'Atualizar');
+ const ok=await fxConfirmar('Atualizar os pedidos',['Vai reler na plataforma o status dos pedidos pendentes do painel da Logística (todas as abas, não só o Flex) e aplicar a mudança de situação dos que já têm regra definida.','Leva uns 2-3 minutos; a lista se atualiza sozinha.'],'Atualizar');
  if(!ok)return;
  fpMotor=true;fxRender();let job=null;
  try{const r=await fxApi('/api/logistica/recarregar',{method:'POST'});job=r?.job_id||null;fxAviso('Atualizando em segundo plano','Leva uns 2-3 minutos; a lista se atualiza sozinha.');}
@@ -60,7 +59,7 @@ async function fpMotorRodar(){
    if(st?.status==='complete'){
     const r=st.resumo;
     if(r?.pulado_ja_rodando)fxAviso('Já tinha uma atualização em andamento','Aproveitei a que estava rodando — a lista continua se atualizando sozinha.');
-    else if(r)fxAviso('Atualizado',[`${qty((r.enrich_updated||0)+(r.shopee_enrich_updated||0)+(r.tiktok_enrich_updated||0)+(r.amazon_enrich_updated||0))} pedidos com o status na plataforma atualizado`,`${qty(r.status_aplicados||0)} mudanças de situação aplicadas no Bling`,`${qty(r.cleanup||0)} pedidos finalizados removidos da lista`]);
+    else if(r)fxAviso('Atualizado',[`${qty((r.enrich_updated||0)+(r.shopee_enrich_updated||0)+(r.tiktok_enrich_updated||0)+(r.amazon_enrich_updated||0))} pedidos com o status na plataforma atualizado`,`${qty(r.status_aplicados||0)} mudanças de situação aplicadas`,`${qty(r.cleanup||0)} pedidos finalizados removidos da lista`]);
     else fxAviso('Atualizado','Lista atualizada.');
     break;
    }
@@ -83,7 +82,7 @@ function fpTkVez(){
 }
 // null = a transportadora não respondeu (bloqueio ou sem internet): nada é gravado por esta consulta.
 async function fpTkConsultarUm(a){
- const ceps=fpTkCeps(a);if(!ceps.length)return {logistica_id:a.logistica_id,erro:'sem o CEP do cliente (nem no Bling nem na loja)'};
+ const ceps=fpTkCeps(a);if(!ceps.length)return {logistica_id:a.logistica_id,erro:'sem o CEP do cliente (nem no pedido nem na loja)'};
  const tentativas=fpTkCampos(a);if(!tentativas.length)return {logistica_id:a.logistica_id,erro:'pedido sem número da plataforma e sem rastreio'};
  for(const cep of ceps)for(const [campo,valor] of tentativas){
   const corpo={cpfcnpj:'',notafiscal:'',pedidonf:'',codpedido:'',cepdest:cep,[campo]:valor};
@@ -194,7 +193,9 @@ function fpNeComo(p){
 const FP_JANELA_FECHAR='<div class="form-footer"><button type="button" class="secondary" data-fp-janela-fechar>Fechar</button></div>';
 async function fpAbrirNaoEntregue(id){
  const c=fpRows.find(x=>x.id===id);if(!c||!fpPodeNaoEntregue(c))return;
- const d=openProductDialog('fp-nao-entregue',`Não conseguiu entregar · ${esc(fpNumero(c))}`,`<div class="fp-janela" data-fp-ne><p class="fx-nota">preparando os textos…</p>${FP_JANELA_FECHAR}</div>`);
+ const d=openProductDialog('fp-nao-entregue',`Não conseguiu entregar · ${fpNumeroHtml(c)}`,`<div class="fp-janela" data-fp-ne><p class="fx-nota">preparando os textos…</p>${FP_JANELA_FECHAR}</div>`);
+ // O título leva o símbolo da loja (HTML): o nome da janela, em texto.
+ d.setAttribute('aria-label',`Não conseguiu entregar · ${fpNumero(c)}`);
  d.addEventListener('click',e=>{if(e.target.closest('[data-fp-janela-fechar]'))fpFecharJanela(d);});
  const url=`/api/logistica/${encodeURIComponent(id)}/flex-nao-entregue`,caixa=d.querySelector('[data-fp-ne]');
  let p;
@@ -253,9 +254,9 @@ async function fpAbrirNaoEntregue(id){
 }
 
 // ─── A regra da aba Status: situação, mensagem no pedido, Threema, chamado ao ML ─────────────────
-const FP_ERRO_PEDIDO={logistica_sem_pedido_bling:'Linha sem número de pedido Bling.',logistica_pedido_bling_nao_achado:'Pedido não encontrado no Bling.',logistica_sem_integracao_bling:'Integração Bling não configurada.'};
-const FP_ERRO_SITUACAO={...FP_ERRO_PEDIDO,logistica_sem_status_bling:'Sem regra na aba Status com "Alterar Status Bling" que case com o status na plataforma deste pedido.',logistica_status_bling_desconhecido:'A situação alvo não existe no catálogo do Bling.',logistica_status_atual_divergente:'O pedido não está no "Status Atual" que a regra exige — a mudança não foi aplicada para não regredir.',logistica_promocao_sem_envio_confirmado:'A plataforma ainda não confirmou que o pacote saiu — não foi marcado como "Em andamento".',logistica_status_override_humano:'O sistema já levou este pedido a essa situação e alguém o tirou de lá — não reaplica enquanto o status na plataforma não mudar.'};
-const FP_ERRO_MENSAGEM={...FP_ERRO_PEDIDO,logistica_sem_mensagem_bling:'Sem regra na aba Status com Mensagem Bling que case com o status na plataforma deste pedido.'};
+const FP_ERRO_PEDIDO={logistica_sem_pedido_bling:'Linha sem número de pedido.',logistica_pedido_bling_nao_achado:'Pedido não encontrado.',logistica_sem_integracao_bling:'Integração não configurada.'};
+const FP_ERRO_SITUACAO={...FP_ERRO_PEDIDO,logistica_sem_status_bling:'Sem regra na aba Status com "Nova situação" que case com o status na plataforma deste pedido.',logistica_status_bling_desconhecido:'A situação alvo não existe na lista de situações.',logistica_status_atual_divergente:'O pedido não está no "Status Atual" que a regra exige — a mudança não foi aplicada para não regredir.',logistica_promocao_sem_envio_confirmado:'A plataforma ainda não confirmou que o pacote saiu — não foi marcado como "Em andamento".',logistica_status_override_humano:'O sistema já levou este pedido a essa situação e alguém o tirou de lá — não reaplica enquanto o status na plataforma não mudar.'};
+const FP_ERRO_MENSAGEM={...FP_ERRO_PEDIDO,logistica_sem_mensagem_bling:'Sem regra na aba Status com Mensagem no pedido que case com o status na plataforma deste pedido.'};
 const FP_CHAMADO_ERROS={logistica_sem_mensagem_chamado:'Sem regra na aba Status que case com o status na plataforma deste pedido — cadastre a mensagem do chamado.',logistica_nao_ml:'Só pedidos do Mercado Livre.',logistica_sem_pedido:'Pedido sem número na plataforma.',logistica_sem_integracao:'Conta sem integração do Mercado Livre configurada.',logistica_sem_reclamacao:'Pedido sem reclamação aberta pelo comprador — só dá para abrir chamado no painel do Mercado Livre.',logistica_reclamacao_encerrada:'Reclamação já encerrada no Mercado Livre.',logistica_reclamacao_sem_acao:'O Mercado Livre não liberou falar com o mediador neste chamado.',
  encaminhado_ao_robo:'Encaminhado ao robô (aba Chamados, canal robô): no Mercado Livre pelo formulário de ajuda, na Shopee pelo Seller Center. O protocolo volta para cá quando abrir.',chamado_manual_na_aba:'Já existe chamado deste pedido registrado à mão na aba Chamados, ainda sem protocolo — preencha o nº lá e ele aparece aqui.',chamado_resolvido_na_aba:'O chamado deste pedido foi encerrado na aba Chamados sem protocolo — nada a abrir.',chamado_de_outra_origem:'Já existe chamado aberto deste pedido em outra aba (Devoluções/Vendas/Margem) — o robô não abre um segundo.',robo_sem_protocolo:'O robô disse que abriu, mas não trouxe o nº do chamado — confira na aba Chamados e preencha o protocolo.'};
 const fpTemSituacaoPelaRegra=c=>(c.acao_resumo||[]).some(a=>String(a).startsWith('Status Bling'));
@@ -264,7 +265,7 @@ const fpTemAcao=(c,nome)=>(c.acao_resumo||[]).includes(nome);
 const fpRegraTexto=a=>String(a).replace(/^Status Bling/,'Situação').replace(/^Mensagem Bling$/,'Mensagem no pedido');
 function fpAplicarSituacao(id){
  const c=fpRows.find(x=>x.id===id);if(!c||!fxPodeAgir()||!c.pedido_bling)return;
- const url=`/api/logistica/${encodeURIComponent(id)}/alterar-status-bling`,feito=alvo=>{const l=fpRows.find(x=>x.id===id);if(l)l.status_bling=alvo;fxAviso('Situação alterada',`${c.pedido_bling} → ${alvo}`);};
+ const url=`/api/logistica/${encodeURIComponent(id)}/alterar-status-bling`,feito=alvo=>{const l=fpRows.find(x=>x.id===id);if(l)l.status_bling=alvo;fxAviso('Situação alterada',`${fpNumero(c)} → ${alvo}`);};
  return fpFazer(`situacao:${id}`,async()=>{
   try{
    const prev=await fxApi(`${url}/preview`,{method:'POST'});
@@ -276,7 +277,7 @@ function fpAplicarSituacao(id){
     await fxApi(`${url}?forcar=true`,{method:'POST'});feito(prev.situacao_alvo);return;
    }
    if(!prev.aplicavel){fxAviso('Fora do fluxo',`A regra é "${prev.situacao_de} → ${prev.situacao_alvo}", mas o pedido está em "${atual}". Nada a fazer.`);return;}
-   if(!await fxConfirmar(`Pedido ${c.pedido_bling}: mudar a situação?`,['Vai mudar a situação do pedido no Bling:',`${prev.situacao_de||atual}  →  ${prev.situacao_alvo}`],'Mudar a situação'))return;
+   if(!await fxConfirmar(`Pedido ${fpNumero(c)}: mudar a situação?`,['Vai mudar a situação do pedido:',`${prev.situacao_de||atual}  →  ${prev.situacao_alvo}`],'Mudar a situação'))return;
    await fxApi(url,{method:'POST'});feito(prev.situacao_alvo);
   }catch(e){fxAviso('Não foi possível alterar',fpErroDe(e,FP_ERRO_SITUACAO),true);}
  });
@@ -287,8 +288,8 @@ function fpAplicarMensagem(id){
  return fpFazer(`mensagem:${id}`,async()=>{
   try{
    const prev=await fxApi(`${url}/preview`,{method:'POST'});
-   if(!await fxConfirmar(`Pedido ${c.pedido_bling}: anotar a mensagem?`,['Vai anexar nas Observações do pedido no Bling (linha nova no topo, nada é sobrescrito):',String(prev?.observacoes_novo||'')],'Anotar no pedido'))return;
-   await fxApi(url,{method:'POST'});fxAviso('Mensagem anotada no pedido',c.pedido_bling);
+   if(!await fxConfirmar(`Pedido ${fpNumero(c)}: anotar a mensagem?`,['Vai anexar nas Observações do pedido (linha nova no topo, nada é sobrescrito):',String(prev?.observacoes_novo||'')],'Anotar no pedido'))return;
+   await fxApi(url,{method:'POST'});fxAviso('Mensagem anotada no pedido',fpNumero(c));
   }catch(e){fxAviso('Não foi possível aplicar',fpErroDe(e,FP_ERRO_MENSAGEM),true);}
  });
 }
@@ -309,7 +310,7 @@ function fpEnviarChamadoMl(id){
  const c=fpRows.find(x=>x.id===id);if(!c||!fpPodeChamadoMl(c))return;
  return fpFazer(`chamado:${id}`,async()=>{
   if(!await fxConfirmar('Enviar o chamado ao Mercado Livre?',['Isto abre a mediação do Mercado Livre nesta reclamação (o ML entra como mediador — ação irreversível) e manda a mensagem da regra para o ML.'],'Enviar chamado'))return;
-  try{fpTrocarLinha(await fxApi(`/api/logistica/${encodeURIComponent(id)}/enviar-chamado`,{method:'POST'}));fxAviso('Chamado enviado ao Mercado Livre',fpNumero(c));}
+  try{fpTrocarLinha(await fxApi(`/api/logistica/${encodeURIComponent(id)}/enviar-chamado`,{method:'POST'}));fxAviso('Chamado enviado ao Mercado Livre',c.pedido_marketplace);}
   catch(e){fxAviso('Não foi possível enviar o chamado',fpErroDe(e,FP_CHAMADO_ERROS),true);}
  });
 }
@@ -325,11 +326,11 @@ function fpAtualizarLocalizacao(id){
     case 'encerrado':fxAviso('Rastreio encerrado','O 17track já fechou este rastreio (entregue ou expirado); não virá leitura nova.');break;
     case 'sem_quota':fxAviso('Correios sem saldo no 17track','Os Correios pararam de atualizar: a conta do 17track está sem saldo. Para voltar ao normal é preciso comprar créditos em 17track.net (entrar na conta → Quota).',true);break;
     case 'recusado':fxAviso('O 17track recusou este número',r.detalhe||'Confira se o rastreio está certo.',true);break;
-    case 'sem_rastreio_no_bling':fxAviso('Pedido ainda sem código','O Bling ainda não tem o código dos Correios deste pedido.');break;
+    case 'sem_rastreio_no_bling':fxAviso('Pedido ainda sem código','O pedido ainda não tem o código dos Correios.');break;
     default:fxAviso('17track fora do ar',r?.detalhe||'Tente de novo em instantes.',true);
    }
   }catch(e){
-   if(fxCodigo(e)==='logistica_bling_erro')fxAviso('Bling não respondeu','Não deu para ler o pedido no Bling agora. Tente de novo em instantes.',true);
+   if(fxCodigo(e)==='logistica_bling_erro')fxAviso('Sem resposta','Não deu para ler o pedido agora. Tente de novo em instantes.',true);
    else fxAviso('Não foi possível atualizar a localização',fpErroDe(e),true);
   }
  });
@@ -368,7 +369,7 @@ function fpTrackenBotoes(c){
 const fpNaoEntregouLinha=c=>fpPodeNaoEntregue(c)?`<button type="button" class="fp-nao-entregou${c.tracken?.tentativas?' is-alerta':''}" data-fp-nao-entregue="${esc(c.id)}" title="Não conseguiu entregar: abre o chamado na conta e manda mensagem ao cliente — você confere os dois textos antes">Não entregou</button>`:'';
 function fpChamadoBotoes(c){
  const b=[];
- if(c.chamado_aba&&c.pedido_bling)b.push(`<a class="fx-botao" href="/chamados?search=${encodeURIComponent(c.pedido_bling)}" target="_blank" rel="noopener" title="Ver na aba Chamados (abre em nova guia)" data-fp-ver-chamados>Ver na aba Chamados</a>`);
+ if(c.chamado_aba&&c.pedido_marketplace)b.push(`<a class="fx-botao" href="/chamados?search=${encodeURIComponent(c.pedido_marketplace)}" target="_blank" rel="noopener" title="Ver na aba Chamados (abre em nova guia)" data-fp-ver-chamados>Ver na aba Chamados</a>`);
  if(fpPodeChamadoMl(c))b.push(fpBotao('data-fp-chamado-ml',c.id,'Enviar chamado ao ML','Envia o chamado direto para o Mercado Livre (abre a mediação; pede confirmação)',{ocupado:fpFazendo.has(`chamado:${c.id}`)}));
  return b.length?`<div class="fp-botoes">${b.join('')}</div>`:'';
 }
@@ -380,12 +381,13 @@ function fpBarraAcoes(total){
 }
 
 // ─── Excel: as colunas e o nome do arquivo da aba Flex da Logística ──────────────────────────────
+// M-1052: uma coluna de pedido só, a do nº na plataforma (sem ele, o nº de hoje); "Status Bling" é a Situação.
 const fpEmLinhas=(...p)=>p.filter(Boolean).join('\n');
 function fpExcelColunas(){
- return [['Data',c=>c.data,'data'],['Pedido Bling',c=>c.pedido_bling],['Pedido Marketplace',c=>c.pedido_marketplace],['Plataforma',c=>`${c.plataforma||''}${c.envio_flex?' · Flex':''}`],
+ return [['Data',c=>c.data,'data'],['Pedido Marketplace',c=>c.pedido_marketplace||c.pedido_bling],['Plataforma',c=>`${c.plataforma||''}${c.envio_flex?' · Flex':''}`],
   ['Produto',c=>fpEmLinhas(...(c.produtos||[]).map(p=>`${p.nome||'—'}${p.quantidade&&p.quantidade>1?` ×${p.quantidade}`:''}`))],['SKU',c=>fpEmLinhas(...(c.produtos||[]).map(p=>p.sku||'—'))],['Conta',c=>c.conta],['Cliente',c=>c.cliente_nome],['Status Plataforma',c=>fpChave(c)],
   ['Status desde',c=>{const linhas=(c.status_detalhe||[]).filter(l=>l.em&&fxData(l.em));if(!linhas.length)return '';const top=linhas.reduce((a,b)=>fxData(b.em).getTime()>fxData(a.em).getTime()?b:a);return `${top.fonte&&top.fonte!=='plataforma'?'~':''}${fxDataHora(top.em)}`;}],
-  ['Rastreio',c=>c.rastreio],['Devolução (volta)',c=>c.volta_localizacao||c.volta_rastreio?fpVoltaTitulo(c):''],['Divergência',c=>c.divergencia],['Status Bling',c=>c.status_bling],['Chamado',c=>fpEmLinhas(fpChamadoAbaTexto(c)||c.chamado,fpChamadoAutoAviso(c))]];
+  ['Rastreio',c=>c.rastreio],['Devolução (volta)',c=>c.volta_localizacao||c.volta_rastreio?fpVoltaTitulo(c):''],['Divergência',c=>c.divergencia],['Situação',c=>c.status_bling],['Chamado',c=>fpEmLinhas(fpChamadoAbaTexto(c)||c.chamado,fpChamadoAutoAviso(c))]];
 }
 async function fpBaixarExcel(){
  const linhas=fpFiltradas();if(fpExcelando||!linhas.length)return;
@@ -411,11 +413,12 @@ async function fpAbrirEditar(id){
  const campo=(nome,rotulo,valor,extra='')=>`<label class="fp-janela-campo"><span>${esc(rotulo)}</span><input data-fp-ed="${nome}" value="${esc(valor||'')}" ${extra}></label>`;
  const lista=f=>{const ops=[...(op.field_options?.[f]||[])],v=meli[f]||'';if(v&&!ops.includes(v))ops.push(v);return `<label class="fp-janela-campo"><span>${esc(op.field_labels?.[f]||f)}</span><select data-fp-ed-status="${esc(f)}"><option value="">—</option>${ops.map(o=>`<option value="${esc(o)}" ${o===v?'selected':''}>${esc(o)}</option>`).join('')}</select></label>`;};
  const volta=temVolta?`<div class="fp-janela-aviso${c.volta_grave?' is-grave':''}" data-fp-ed-volta><strong>Devolução (pacote de volta)</strong><div>${esc(c.volta_localizacao||'sem movimentação ainda')}</div><small>${c.volta_rastreio?`Código da volta: ${esc(c.volta_rastreio)}`:''}${c.volta_localizacao_em?`${c.volta_rastreio?' · ':''}último evento em ${esc(fxDataHora(c.volta_localizacao_em))}`:''}</small>${c.volta_grave?'<small class="fx-vermelho-texto">Ocorrência grave: o produto pode estar perdido — veja a devolução na plataforma.</small>':''}</div>`:'';
- const d=openProductDialog('fp-editar',`${le?'Ver':'Editar'} caso · ${esc(fpNumero(c))}`,`<div class="fp-janela fp-janela-larga" data-fp-ed-caixa><div class="fp-janela-grade">${campo('data','Data',c.data,'type="date"')}${campo('pedido_bling','Pedido',c.pedido_bling)}${campo('pedido_marketplace','Nº na plataforma',c.pedido_marketplace)}${campo('plataforma','Plataforma',c.plataforma,'placeholder="ex: Mercado Livre"')}${campo('conta','Conta',c.conta)}${campo('rastreio',temVolta?'Rastreio (ida)':'Rastreio',c.rastreio,'placeholder="número de rastreio"')}${campo('localizacao',temVolta?'Localização (ida)':'Localização',c.localizacao,'placeholder="ex: em trânsito"')}${campo('chamado','Chamado',c.chamado,'placeholder="nº / referência do chamado"')}</div>${volta}`
+ const d=openProductDialog('fp-editar',`${le?'Ver':'Editar'} caso · ${fpNumeroHtml(c)}`,`<div class="fp-janela fp-janela-larga" data-fp-ed-caixa><div class="fp-janela-grade">${campo('data','Data',c.data,'type="date"')}${campo('pedido_marketplace','Pedido na plataforma',c.pedido_marketplace)}${campo('plataforma','Plataforma',c.plataforma,'placeholder="ex: Mercado Livre"')}${campo('conta','Conta',c.conta)}${campo('rastreio',temVolta?'Rastreio (ida)':'Rastreio',c.rastreio,'placeholder="número de rastreio"')}${campo('localizacao',temVolta?'Localização (ida)':'Localização',c.localizacao,'placeholder="ex: em trânsito"')}${campo('chamado','Chamado',c.chamado,'placeholder="nº / referência do chamado"')}</div>${volta}`
   +(ordem.length?`<fieldset class="fp-janela-bloco"><legend>Status na plataforma</legend><div class="fp-janela-grade">${ordem.map(lista).join('')}</div></fieldset>`:'')
   +`<fieldset class="fp-janela-bloco"><legend>Situação</legend><div class="fp-candidatos" data-fp-ed-candidatos></div><label class="fp-janela-campo"><span>Situação (final)</span><input data-fp-ed="status_bling" list="fp-ed-situacoes" value="${esc(c.status_bling||'')}" placeholder="clique num candidato ou digite"><datalist id="fp-ed-situacoes">${(op.status_bling_options||[]).map(s=>`<option value="${esc(s)}"></option>`).join('')}</datalist></label></fieldset>`
   +`<label class="fp-janela-campo"><span>Observação</span><textarea data-fp-ed="observacao" rows="2">${esc(c.observacao||'')}</textarea></label><p class="lst-erro" role="alert" data-fp-ed-erro hidden></p>`
   +(le?FP_JANELA_FECHAR:'<div class="form-footer"><button type="button" class="secondary fp-remover" data-fp-ed-remover>Remover</button><button type="button" class="secondary" data-fp-janela-fechar>Cancelar</button><button type="button" data-fp-ed-salvar>Salvar</button></div>')+'</div>');
+ d.setAttribute('aria-label',`${le?'Ver':'Editar'} caso · ${fpNumero(c)}`);
  const q=s=>d.querySelector(s),todos=s=>[...d.querySelectorAll(s)],situacao=q('[data-fp-ed="status_bling"]'),erro=q('[data-fp-ed-erro]'),salvar=q('[data-fp-ed-salvar]');
  const lerStatus=()=>{const m={};for(const s of todos('[data-fp-ed-status]')){const v=s.value.trim();if(v)m[s.dataset.fpEdStatus]=v;}return m;};
  let candidatos=[],seq=0,relogio=null,ocupado=false;
@@ -438,7 +441,7 @@ async function fpAbrirEditar(id){
   const cand=e.target.closest('[data-fp-ed-candidato]');if(cand){situacao.value=cand.dataset.fpEdCandidato;pintarCandidatos();return;}
   if(e.target.closest('[data-fp-ed-salvar]')){
    if(ocupado)return;
-   const corpo={data:q('[data-fp-ed="data"]').value||null,pedido_bling:texto('pedido_bling'),pedido_marketplace:texto('pedido_marketplace'),plataforma:texto('plataforma'),conta:texto('conta'),meli_status:lerStatus(),rastreio:texto('rastreio'),localizacao:texto('localizacao'),status_bling:texto('status_bling'),chamado:texto('chamado'),observacao:texto('observacao')};
+   const corpo={data:q('[data-fp-ed="data"]').value||null,pedido_marketplace:texto('pedido_marketplace'),plataforma:texto('plataforma'),conta:texto('conta'),meli_status:lerStatus(),rastreio:texto('rastreio'),localizacao:texto('localizacao'),status_bling:texto('status_bling'),chamado:texto('chamado'),observacao:texto('observacao')};
    erro.hidden=true;travar(true);
    try{await fxApi(`/api/logistica/${encodeURIComponent(id)}`,{method:'PATCH',body:corpo});travar(false);fpFecharJanela(d);fxAviso('Caso salvo',fpNumero(c));fpCarregarTudo();}
    catch(err){travar(false);falhou(err);}

@@ -51,7 +51,7 @@ function pvPainelAbrir(tipo,chave,origem=null){
  if(typeof pmeFechou==='function')pmeFechou(pvPainel);
  const p={tipo,chave,venda,seq:++pvPainelSeq,doCliente:!!origem?.classList?.contains('pv-cliente'),origem};
  // O envio é guardado como estava no clique: a lista pode ser relida com o painel aberto.
- if(tipo==='envio'){p.envio=envio;p.flex=envio.modo==='flex';p.me=me?pmeNovo(pvNumeroDe(venda)):null;}
+ if(tipo==='envio'){p.envio=envio;p.flex=envio.modo==='flex';p.me=me?pmeNovo(pvNumeroDe(venda),venda):null;}
  if(tipo==='situacoes'||tipo==='status'||tipo==='envio')p.estado='carregando';
  else{p.aba='pedido';p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;p.detalheEstado=pvConsulta()?'sem':'carregando';}
  pvPainel=p;pvPainelDesenhar({topo:true});pvMarcarLinha();
@@ -342,6 +342,7 @@ function pvStatusHtml(p){
   +(c.entregar_ate?pvCampo('Entregar até',esc(c.entregar_ate)):'')
   +previsao
   +(c.entregue_em?pvCampo('Entregue em',esc(c.entregue_em)):'')
+  +pvSuspensaoHtml(p,c)
   +(c.problema?pvCampo('Problema',`<span class="pv-grave">${esc(c.problema)}</span>`):'')
   +'</section>';
  // Situação: a de agora, a divergência que a Logística viu e o que a regra da aba Status dela faria.
@@ -351,6 +352,47 @@ function pvStatusHtml(p){
  const ch=c.chamado&&typeof c.chamado==='object'?c.chamado:null;
  const chamado=ch?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Chamado</h3>${pvCampo('Protocolo',ch.protocolo?`<span class="pv-mono">${esc(ch.protocolo)}</span>${pvCopiarBotao(ch.protocolo,'o protocolo')}`:pvDash)}${ch.resolvido===null||ch.resolvido===undefined?'':pvCampo('Estado',ch.resolvido?'Encerrado':'Aberto')}${ch.origem?pvCampo('Origem',esc(ch.origem)):''}</section>`:'';
  return status+envio+situacao+chamado;
+}
+
+// ─── Suspender entrega (M-1035, 17/12/2026) ──────────────────────────────────────────────────────
+// A tela Logística vai sair do menu: o botão "Suspender entrega" (Melhor Envio) dela passa a existir também aqui, no
+// grupo Envio do painel "Envio do pedido", com a mesma regra (o servidor diz se pode: `caso.suspensao.pode`, Amazon Envio
+// próprio, rastreio dos Correios, antes da entrega, e quem lê tem a Logística "editar"). O DaVinci pede direto ao Melhor
+// Envio (POST /api/pedidos-venda/<pedido>/suspender-entrega) ou, sem o acesso a ele, manda ao robô. Na consulta, nada.
+const PV_SUSPENDER_RODAPE='Pede ao Melhor Envio para o pacote voltar quando chegar à agência. Só Amazon Envio próprio, Correios, antes da entrega.';
+const PV_SUSPENDER_RECUSA={logistica_nao_envio_proprio:'Só pedido da Amazon de Envio próprio tem a entrega suspensa.',logistica_sem_rastreio_correios:'O pedido não tem rastreio dos Correios.',logistica_ja_entregue:'O pacote já foi entregue: não dá para suspender.',logistica_suspensao_ja_pedida:'A suspensão deste pedido já foi pedida.'};
+const pvSuspensaoEdita=()=>erpPessoa?erpPessoa.logisticaEdita===true:true;
+const pvSuspensaoPode=(p,c)=>p?.tipo==='envio'&&!pvConsulta()&&c?.suspensao?.pode===true&&pvSuspensaoEdita();
+function pvSuspensaoHtml(p,c){
+ const s=c?.suspensao;if(p.tipo!=='envio'||!s||typeof s!=='object')return '';
+ const st=String(s.status||''),pode=pvSuspensaoPode(p,c);
+ const valor=st==='solicitada'?`<span class="pv-suspensao is-ok">solicitada${s.em?` em ${esc(s.em)}`:''}${s.por?` · ${esc(s.por)}`:''}</span>`
+  :st==='pendente'?`<span class="pv-suspensao pv-cinza">na fila do robô${s.em?` desde ${esc(String(s.em).replace(/^(\d{2}\/\d{2})\/\d{4}/,'$1'))}`:''}</span>`
+  :st==='falhou'?`<span class="pv-suspensao pv-grave">falhou${s.motivo?`: ${esc(s.motivo)}`:''}</span>`:pvDash;
+ const botao=pode?`<button type="button" class="pv-botao pv-suspender" data-pv-suspender>${st==='falhou'?'Tentar de novo':'Suspender entrega'}</button>`:'';
+ return `<div data-pv-suspensao>${pvCampo('Suspensão',`${valor}${botao}`)}${pode?`<p class="pv-status-rodape">${esc(PV_SUSPENDER_RODAPE)}</p>`:''}</div>`;
+}
+function pvSuspenderAbrir(){
+ const p=pvPainel,c=p?.caso;if(!pvSuspensaoPode(p,c)||document.getElementById('pv-suspender'))return;
+ const n=pvNumeroDaVenda(p.venda)||pvNumeroDe(p.venda),rastreio=String(c.rastreio||p.venda.rastreio||'');
+ const corpo=`<p class="pr-pergunta">Rastreio <span class="pv-mono">${esc(rastreio||pvDash)}</span> (Correios). O Melhor Envio pede aos Correios para o pacote voltar quando chegar à agência de destino.</p><p class="pme-nota">Motivo enviado: "Meu cliente desistiu da compra". No Melhor Envio não tem volta e o frete não é devolvido.</p>`;
+ pmeJanela('pv-suspender',`Suspender a entrega do pedido ${esc(n)}?`,corpo,'Suspender entrega','danger',async()=>{
+  let r;
+  try{r=await fetch(`/api/pedidos-venda/${encodeURIComponent(pvNumeroDe(p.venda))}/suspender-entrega`,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'}});}
+  catch(_){throw new Error('Sem resposta do DaVinci. Tente de novo.');}
+  let d=null;try{d=await r.json();}catch(_){}
+  if(!r.ok){
+   const code=d?.detail?.code||'';
+   throw new Error(PV_SUSPENDER_RECUSA[code]||(r.status===401?'Sua sessão terminou. Entre de novo no DaVinci.':r.status===403?'Sem a permissão Logística (editar) no DaVinci.':r.status===404?'A Logística não acompanha este pedido.':'Não foi possível pedir a suspensão agora. Tente de novo.'));
+  }
+  const st=String(d?.caso?.suspensao?.status||'');
+  return async()=>{
+   if(pvPainel===p){await pvLerStatus(p);}
+   if(st==='solicitada')message('Suspensão pedida ao Melhor Envio.');
+   else if(st==='falhou')message(`O Melhor Envio não aceitou a suspensão${d.caso.suspensao.motivo?`: ${d.caso.suspensao.motivo}`:'.'}`,true);
+   else message('Suspensão enviada ao robô.');
+  };
+ });
 }
 
 // ─── Envio do pedido N (03/12/2026) ──────────────────────────────────────────────────────────────
@@ -843,6 +885,7 @@ document.addEventListener('click',e=>{
  if(envio&&pvOnList()){pvPainelAbrir('envio',envio.dataset.pvEnvio);return;}
  if(!pvPainel||!e.target.closest('#pv-painel'))return;
  if(e.target.closest('[data-pv-painel-fechar]')){pvPainelFechar({focus:true});return;}
+ if(e.target.closest('[data-pv-suspender]')){pvSuspenderAbrir();return;}
  const aba=e.target.closest('[data-pv-aba]');if(aba){pvAbaTrocar(aba.dataset.pvAba);return;}
  if(e.target.closest('[data-pv-comprador]')){pvCompradorAbrir();return;}
  if(e.target.closest('[data-pv-comprador-cancelar]')){if(pvPainel.editar&&!pvPainel.editar.enviando){pvPainel.editar=null;pvPainelDesenhar();}return;}

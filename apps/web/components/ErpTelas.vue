@@ -261,6 +261,28 @@ watch(
   },
   { immediate: true },
 )
+// M-1035 (17/12/2026): /erp-pedidos?pedido=N abre o pedido N (só dígitos) na Pedidos, como o "V número" (aoMensagem,
+// acima): o sino do Robô do Melhor Envio (services/vigia_robo_melhorenvio.py) leva ao pedido, onde o painel "Envio do
+// pedido" tem o "Suspender entrega". Só para o completo (o mesmo de aoMensagem); depois, o ?pedido= sai do endereço.
+function pedidoDoEndereco(): string {
+  if (route.path !== PEDIDOS) return ''
+  const n = route.query?.pedido
+  return String((Array.isArray(n) ? n[0] : n) ?? '')
+}
+watch(
+  pedidoDoEndereco,
+  (numero) => {
+    if (!numero) return
+    if (completo.value && /^\d{1,20}$/.test(numero)) {
+      const quadro = abertas.value.includes(PEDIDOS) ? quadros[PEDIDOS] : null
+      if (quadro?.contentWindow) quadro.contentWindow.postMessage({ tipo: 'erp-abrir-pedido', numero }, window.location.origin)
+      else pedidoInicial.value = numero
+    }
+    const { pedido: _pedido, ...resto } = route.query
+    navigateTo({ path: PEDIDOS, query: resto, hash: route.hash }, { replace: true })
+  },
+  { immediate: true },
+)
 function avisoDeFalha(e: any) {
   toast.error('Fotos do produto', [
     e?.data?.detail?.message || 'Não foi possível abrir as fotos deste produto agora. Tente de novo.',

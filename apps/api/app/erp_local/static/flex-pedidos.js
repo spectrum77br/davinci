@@ -14,7 +14,7 @@
 //   aviso     "N pedido(s) Flex sem peça em <cidade>" (leva ao quadro, embaixo da lista)
 //   cartões   A acompanhar (ou Pedidos) · Sem regra (decidir) · Monitorar · Problemas · Com chamado
 //   etiquetas a situação dos casos, com a contagem (clicar filtra)
-//   lista     Data, Pedido, Nº na plataforma, Conta (+ "sem peça em <cidade>"), Cliente, SKU, Produto,
+//   lista     Data, Pedido (M-1052: símbolo da loja + nº na plataforma, com copiar), Conta (+ "sem peça em <cidade>"), Cliente, SKU, Produto,
 //             Status (com copiar a chave, atualizar e "desde quando"), Situação, Transportadora (o que o
 //             TRACKen diz, CEP divergente, rastreio com copiar, pacote de volta), Chamado, Regra
 //   direita   Onde agir hoje · Raio-X do pedido clicado (produtos, status campo a campo, envio, situação e
@@ -34,6 +34,13 @@ let fpSemPeca=[],fpAlertas={},fpAguardando=null,fpAtualizando=new Set(),fpAcerta
 const fpNorm=s=>String(s||'').trim().toLowerCase();
 const fpEhMl=c=>fpNorm(c.plataforma).includes('mercado');
 const fpEhShopee=c=>fpNorm(c.plataforma).includes('shopee');
+// M-1051: o pedido como a pessoa o conhece, pelo nº NA PLATAFORMA. Onde cabe desenho, o símbolo da loja + o nº;
+// em texto puro, o nome + o nº ("Shopee 261129H3YNSY25"); sem o nº da plataforma, o nº de hoje, sem palavra nenhuma.
+// O canal só sai do Mercado Livre e da Shopee (as do Flex): storeMark('') desenharia o carrinho.
+const fpCanal=c=>{const p=fpNorm(c.plataforma);return ['mercado livre','mercadolivre','ml'].includes(p)||p.includes('mercado')?'ml':p.includes('shopee')?'shopee':'';};
+const fpMarca=c=>fpCanal(c)?storeMark(fpCanal(c)):'';
+const fpNumero=c=>c.pedido_marketplace?(fpCanal(c)?`${fxPlataforma(fpCanal(c))} ${c.pedido_marketplace}`:String(c.pedido_marketplace)):String(c.pedido_bling||'—');
+const fpNumeroHtml=c=>c.pedido_marketplace?`${fpMarca(c)}<span class="pv-mono">${esc(c.pedido_marketplace)}</span>`:esc(c.pedido_bling||'—');
 const fpChave=c=>String(c.status_plataforma||'');
 // Sem ticket na aba Chamados, vale o protocolo anotado na linha.
 const fpChamadoAberto=c=>c.chamado_aba?!c.chamado_aba.resolvido:!!String(c.chamado||'').trim();
@@ -159,13 +166,17 @@ async function fpAtualizarStatus(id){
  }catch(e){fxAviso('Não foi possível atualizar o status',fxErroTexto(e,FP_ERRO_ATUALIZAR),true);}
  finally{fpAtualizando.delete(id);if(flexOnTab())fxRender();}
 }
+// M-1052: o pedido sem peça pelo nº na plataforma (numeroloja), com o nome da loja; sem ele, o nº de hoje.
+// O bling_id é só a chave das rotas: nunca aparece.
+const fpSemPecaNum=p=>String(p.numeroloja||p.numero||'');
+const fpSemPecaNumero=p=>p.numeroloja?`${p.plataforma?`${fxPlataforma(p.plataforma)} `:''}${p.numeroloja}`:String(p.numero||'—');
 async function fpMarcarAcertado(blingId){
  const p=fpSemPeca.find(x=>String(x.bling_id)===String(blingId));if(!p||!fxPodeAgir()||fpAcertando.has(p.bling_id))return;
  const lote=p.lote||fxLoteLocal();
- const ok=await fxConfirmar(`Pedido ${p.numero||p.bling_id}: o estoque já foi acertado?`,[`Ele saiu pelo Flex (estoque .${lote}), mas o estoque baixou outro lote.`,`Confirme só depois de transferir a peça para o .${lote} — até lá o sistema desconta o pedido das peças livres de lá.`],'Estoque acertado');
+ const ok=await fxConfirmar(`Pedido ${fpSemPecaNumero(p)}: o estoque já foi acertado?`,[`Ele saiu pelo Flex (estoque .${lote}), mas o estoque baixou outro lote.`,`Confirme só depois de transferir a peça para o .${lote} — até lá o sistema desconta o pedido das peças livres de lá.`],'Estoque acertado');
  if(!ok)return;
  fpAcertando.add(p.bling_id);fxRender();
- try{await fxApi(`/api/flex/pedidos/${encodeURIComponent(p.bling_id)}/acertado`,{method:'POST'});fxAviso('Estoque acertado',`Pedido ${p.numero||p.bling_id}.`);}
+ try{await fxApi(`/api/flex/pedidos/${encodeURIComponent(p.bling_id)}/acertado`,{method:'POST'});fxAviso('Estoque acertado',`Pedido ${fpSemPecaNumero(p)}.`);}
  catch(e){fxAviso('Não foi possível marcar',fxErroTexto(e),true);}
  finally{fpAcertando.delete(p.bling_id);fpCarregarTudo();}
 }
@@ -224,17 +235,16 @@ function fpLinha(c){
  const status=`<td class="fp-status"${fxTip(fpStatusLinhas(c).map(l=>`${l.quando?`${l.aprox?'~':''}${l.quando} · `:''}${l.rotulo}: ${l.valor}`).join('\n')||chave)}><span class="fp-status-texto">${esc(chave||'—')}${chave?fpCopiar(chave,'o status (a chave da aba Status)'):''}${fpPodeAtualizar(c)?`<button type="button" class="fp-copiar" data-fp-atualizar-status="${esc(c.id)}" ${ocupado?'disabled':''} title="Consulta a plataforma agora e atualiza o status deste pedido" aria-label="Atualizar o status">${lucide(12,'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>')}</button>`:''}</span>${fpStatusDesde(c)?`<span class="fx-menor">${esc(fpStatusDesde(c))}</span>`:''}</td>`;
  const chamado=`<td class="fx-centro">${sit?fxChip(sit,sit==='Aberto'?'azul':'cinza'):fpProblemaSemChamado(c)?'':'<span class="fx-cinza-texto">—</span>'}${fpProblemaSemChamado(c)?'<span class="fp-sem-chamado" title="Situação Problemas e nenhum chamado aberto: ninguém está olhando este pedido">sem chamado aberto</span>':''}${fpNaoEntregouLinha(c)}</td>`;
  const regra=`<td class="fx-centro">${atencao?fxChip('sem regra Flex','ambar'):c.acao_monitorar?fxChip('monitorar','azul'):'<span class="fx-cinza-texto">—</span>'}</td>`;
- return `<tr data-fp-row="${esc(c.id)}"${cls?` class="${cls}"`:''}${atencao?' title="Pedido Flex sem regra na aba Status para esta combinação"':''}><td class="fx-centro fx-cinza-texto"${fxTip(fpDia(c.data))}>${esc(fpDia(c.data).slice(0,5))}</td><td class="fx-centro pv-mono fp-forte">${esc(c.pedido_bling||'—')}</td>`
-  +`<td class="fx-centro pv-mono fp-plataforma-numero"${fxTip(c.pedido_marketplace)}>${c.pedido_marketplace?`<span>${esc(c.pedido_marketplace)}</span>${fpCopiar(c.pedido_marketplace,'o número do pedido na plataforma')}`:'—'}</td>`
+ return `<tr data-fp-row="${esc(c.id)}"${cls?` class="${cls}"`:''}${atencao?' title="Pedido Flex sem regra na aba Status para esta combinação"':''}><td class="fx-centro fx-cinza-texto"${fxTip(fpDia(c.data))}>${esc(fpDia(c.data).slice(0,5))}</td><td class="fx-centro pv-mono fp-plataforma-numero"${fxTip(fpNumero(c))}>${c.pedido_marketplace?`${fpMarca(c)}<span>${esc(c.pedido_marketplace)}</span>${fpCopiar(c.pedido_marketplace,'o número do pedido na plataforma')}`:esc(c.pedido_bling||'—')}</td>`
   +`<td class="fx-centro"><span class="fx-conta-nome"${fxTip(c.conta)}>${esc(c.conta||'—')}</span>${alerta?`<span class="fp-sem-peca"${fxTip(alerta)}>sem peça em ${esc(fpCidade(c))}</span>`:''}</td><td${fxTip(c.cliente_nome)}><span class="fp-duas-linhas">${esc(c.cliente_nome||'—')}</span></td>`
   +`<td${fxTip(fpProdutoTitulo(c))}>${skus}</td><td${fxTip(fpProdutoTitulo(c))}>${nomes}</td>${status}<td class="fx-centro">${c.status_bling?`<span class="fp-situacao fp-${fpSituacaoCor(c.status_bling)}"${fxTip(c.status_bling)}>${esc(c.status_bling)}</span>`:'<span class="fx-cinza-texto">—</span>'}</td>${fpTrackenCelula(c)}${chamado}${regra}<td class="pv-resto" aria-hidden="true"></td></tr>`;
 }
 function fpTabela(linhas){
- const head=['Data','Pedido','Nº na plataforma','Conta','Cliente','SKU','Produto','Status','Situação','Transportadora','Chamado','Regra'];
- const dicas={Pedido:'Número do pedido no sistema','Nº na plataforma':'Número do pedido na plataforma',Cliente:'Nome do cliente (destinatário do pedido)',SKU:'SKU da venda (o que saiu do estoque)',Status:'Status na plataforma (passe o mouse para ver campo a campo e desde quando)',Transportadora:'O que a transportadora do Flex (TRACKen) diz do pacote — lido de 30 em 30 min no rastreio dela',Regra:'Regra da aba Status para a combinação deste pedido'};
- const centro=new Set(['Data','Pedido','Nº na plataforma','Conta','Situação','Chamado','Regra']);
- const body=linhas.length?linhas.map(fpLinha).join(''):`<tr class="fx-vazio"><td colspan="13">${fpLoading?'Carregando os pedidos…':fpErro&&!fpLido?'Não foi possível ler os pedidos agora.':fpRows.length?'Nenhum pedido com esses filtros.':'Nenhum pedido Flex.'}</td></tr>`;
- return `<div class="p2-frame p2-list-frame fx-frame${fpLoading&&linhas.length?' is-loading':''}" data-fp-frame><table class="p2-grid fx-grid fp-grid"><colgroup><col class="fp-col-data"><col class="fp-col-pedido"><col class="fp-col-numero"><col class="fp-col-conta"><col class="fp-col-cliente"><col class="fp-col-sku"><col class="fp-col-produto"><col class="fp-col-status"><col class="fp-col-situacao"><col class="fp-col-tracken"><col class="fp-col-chamado"><col class="fp-col-regra"><col class="pv-col-resto"></colgroup><thead><tr>${head.map(h=>`<th${centro.has(h)?' class="fx-centro"':''}${fxTip(dicas[h])}>${h}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th></tr></thead><tbody>${body}</tbody></table></div>`;
+ const head=['Data','Pedido','Conta','Cliente','SKU','Produto','Status','Situação','Transportadora','Chamado','Regra'];
+ const dicas={Pedido:'Número do pedido na plataforma',Cliente:'Nome do cliente (destinatário do pedido)',SKU:'SKU da venda (o que saiu do estoque)',Status:'Status na plataforma (passe o mouse para ver campo a campo e desde quando)',Transportadora:'O que a transportadora do Flex (TRACKen) diz do pacote — lido de 30 em 30 min no rastreio dela',Regra:'Regra da aba Status para a combinação deste pedido'};
+ const centro=new Set(['Data','Pedido','Conta','Situação','Chamado','Regra']);
+ const body=linhas.length?linhas.map(fpLinha).join(''):`<tr class="fx-vazio"><td colspan="12">${fpLoading?'Carregando os pedidos…':fpErro&&!fpLido?'Não foi possível ler os pedidos agora.':fpRows.length?'Nenhum pedido com esses filtros.':'Nenhum pedido Flex.'}</td></tr>`;
+ return `<div class="p2-frame p2-list-frame fx-frame${fpLoading&&linhas.length?' is-loading':''}" data-fp-frame><table class="p2-grid fx-grid fp-grid"><colgroup><col class="fp-col-data"><col class="fp-col-pedido"><col class="fp-col-conta"><col class="fp-col-cliente"><col class="fp-col-sku"><col class="fp-col-produto"><col class="fp-col-status"><col class="fp-col-situacao"><col class="fp-col-tracken"><col class="fp-col-chamado"><col class="fp-col-regra"><col class="pv-col-resto"></colgroup><thead><tr>${head.map(h=>`<th${centro.has(h)?' class="fx-centro"':''}${fxTip(dicas[h])}>${h}</th>`).join('')}<th class="pv-resto" aria-hidden="true"></th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function fpRodape(total){
  const paginas=Math.max(1,Math.ceil(total/FP_POR_PAGINA));
@@ -244,17 +254,17 @@ function fpRodape(total){
 }
 // O que depende de uma pessoa agora: o que é um a um abre o Raio-X; o resto vira grupo e filtra o cartão.
 function fpAgirHtml(){
- const base=fpBase(),out=[],pedido=c=>c.pedido_bling||c.pedido_marketplace||'pedido',lista=rs=>rs.slice(0,3).map(pedido).join(' · ')+(rs.length>3?' …':'');
+ const base=fpBase(),out=[],lista=rs=>rs.slice(0,3).map(fpNumero).join(' · ')+(rs.length>3?' …':'');
  const sem=base.filter(fpProblemaSemChamado);
  if(sem.length)out.push({chave:'problemas_sem_chamado',cor:'vermelho',grave:true,titulo:`Problemas sem chamado · ${sem.length}`,detalhe:`ninguém olhando · ${lista(sem)}`,cartao:'problemas_sem_chamado'});
- for(const c of base.filter(r=>r.volta_grave).slice(0,3))out.push({chave:`grave-${c.id}`,cor:'vermelho',titulo:`${pedido(c)} · ${c.volta_localizacao||'ocorrência grave'}`,detalhe:`${c.conta||'—'} · pacote da devolução`,linha:c.id});
- for(const c of base.filter(r=>fpAlerta(r)).slice(0,2))out.push({chave:`flex-${c.id}`,cor:'vermelho',titulo:`${pedido(c)} · Flex sem peça em ${fpCidade(c)}`,detalhe:fpAlerta(c)||'',linha:c.id});
+ for(const c of base.filter(r=>r.volta_grave).slice(0,3))out.push({chave:`grave-${c.id}`,cor:'vermelho',titulo:`${fpNumero(c)} · ${c.volta_localizacao||'ocorrência grave'}`,html:`${fpNumeroHtml(c)} · ${esc(c.volta_localizacao||'ocorrência grave')}`,detalhe:`${c.conta||'—'} · pacote da devolução`,linha:c.id});
+ for(const c of base.filter(r=>fpAlerta(r)).slice(0,2))out.push({chave:`flex-${c.id}`,cor:'vermelho',titulo:`${fpNumero(c)} · Flex sem peça em ${fpCidade(c)}`,html:`${fpNumeroHtml(c)} · Flex sem peça em ${esc(fpCidade(c))}`,detalhe:fpAlerta(c)||'',linha:c.id});
  const grupo=(k,cor,titulo,detalhe)=>{const rs=base.filter(c=>fpNoCartao(c,k));if(rs.length)out.push({chave:k,cor,titulo:`${titulo} · ${rs.length}`,detalhe,cartao:k});};
  grupo('sem_regra','ambar','Sem regra','combinação nova: decidir na aba Status');
  grupo('divergencia','ambar','Divergência','a plataforma e o rastreio dizem coisas diferentes');
  grupo('correios_parado','ambar','Correios parados',`sem movimento há mais de ${FP_PARADO_DIAS} dias`);
  grupo('monitorar','azul','Monitorar','a regra pede acompanhar');
- return fxCaixa('Onde agir hoje',`<div class="fx-agir">${out.length?out.map(a=>`<div class="fx-agir-item${a.grave?' is-grave':''}" data-fp-agir="${esc(a.chave)}"><i class="fx-ponto fx-${a.cor}-fundo"></i><div class="fx-agir-texto"><strong${fxTip(a.titulo)}>${esc(a.titulo)}</strong><span${fxTip(a.detalhe)}>${esc(a.detalhe)}</span></div><button type="button" class="fx-ver" ${a.linha?`data-fp-abrir="${esc(a.linha)}">Abrir`:`data-fp-cartao="${a.cartao}" data-fp-forcar>Ver`}</button></div>`).join(''):'<p class="fx-nada">nada pra agir agora</p>'}</div>`,'data-fp-onde-agir');
+ return fxCaixa('Onde agir hoje',`<div class="fx-agir">${out.length?out.map(a=>`<div class="fx-agir-item${a.grave?' is-grave':''}" data-fp-agir="${esc(a.chave)}"><i class="fx-ponto fx-${a.cor}-fundo"></i><div class="fx-agir-texto"><strong${fxTip(a.titulo)}>${a.html||esc(a.titulo)}</strong><span${fxTip(a.detalhe)}>${esc(a.detalhe)}</span></div><button type="button" class="fx-ver" ${a.linha?`data-fp-abrir="${esc(a.linha)}">Abrir`:`data-fp-cartao="${a.cartao}" data-fp-forcar>Ver`}</button></div>`).join(''):'<p class="fx-nada">nada pra agir agora</p>'}</div>`,'data-fp-onde-agir');
 }
 // O corpo do Raio-X de um caso, sem a moldura. 03/12/2026: é ele que o painel "Envio" do Pedidos desenha
 // para o pedido Flex (pedidos2-paineis.js: pvEnvioHtml), com os mesmos botões.
@@ -282,15 +292,15 @@ function fpRaioCorpo(c){
 function fpRaioHtml(){
  const c=fpRaio?fpRows.find(x=>x.id===fpRaio):null;
  if(!c)return fxCaixa('Raio-X','<p class="fx-nada fp-raio-vazio">Clique num pedido para ver o Raio-X: rastreio de ida e de volta, SKU, histórico do status, transportadora e chamado.</p>','data-fp-raio');
- return fxCaixa(`Raio-X · ${esc(c.pedido_bling||c.pedido_marketplace||'pedido')}<button type="button" class="fp-fechar" data-fp-raio-fechar title="Fechar o Raio-X" aria-label="Fechar o Raio-X">×</button>`,fpRaioCorpo(c),'data-fp-raio');
+ return fxCaixa(`Raio-X · ${fpNumeroHtml(c)}<button type="button" class="fp-fechar" data-fp-raio-fechar title="Fechar o Raio-X" aria-label="Fechar o Raio-X">×</button>`,fpRaioCorpo(c),'data-fp-raio');
 }
 function fpSemPecaHtml(){
  if(!fpSemPeca.length)return '';
  const cidade=fxCidade(),lote=fxLoteLocal(),age=fxPodeAgir(),vencido=p=>{const d=fxData(p.prazo);return !!d&&d.getTime()<Date.now();};
- const linhas=fpSemPeca.map(p=>`<tr data-fp-sem-peca="${esc(p.bling_id)}"><td>${p.numero?`<button type="button" class="lst-link pv-mono fp-forte" data-fp-buscar="${esc(p.numero)}" title="Mostrar este pedido na lista Pedidos Flex">${esc(p.numero)}</button>`:`<span class="fx-cinza-texto">${esc(p.bling_id)}</span>`}<span class="fx-menor"${fxTip(fxDataHora(p.detectado_em))}>visto ${esc(fxDesde(p.detectado_em))}</span></td><td class="pv-mono">${esc(p.numeroloja||'—')}</td><td>${esc(p.conta||'—')}<span class="fx-menor">${esc(fxPlataforma(p.plataforma))}</span></td><td class="pv-mono">${(p.skus||[]).length?p.skus.map(s=>`<span class="fp-item">${esc(s)}</span>`).join(''):'<span class="fx-cinza-texto">—</span>'}</td>`
+ const linhas=fpSemPeca.map(p=>`<tr data-fp-sem-peca="${esc(p.bling_id)}"><td>${storeMarks[String(p.plataforma||'').toLowerCase()]?storeMark(p.plataforma):''}${fpSemPecaNum(p)?`<button type="button" class="lst-link pv-mono fp-forte" data-fp-buscar="${esc(fpSemPecaNum(p))}" title="Mostrar este pedido na lista Pedidos Flex">${esc(fpSemPecaNum(p))}</button>`:'<span class="fx-cinza-texto">—</span>'}<span class="fx-menor"${fxTip(fxDataHora(p.detectado_em))}>visto ${esc(fxDesde(p.detectado_em))}</span></td><td>${esc(p.conta||'—')}<span class="fx-menor">${esc(fxPlataforma(p.plataforma))}</span></td><td class="pv-mono">${(p.skus||[]).length?p.skus.map(s=>`<span class="fp-item">${esc(s)}</span>`).join(''):'<span class="fx-cinza-texto">—</span>'}</td>`
   +`<td class="${vencido(p)?'fx-vermelho-texto is-forte':''}">${p.prazo?esc(fxCurto(p.prazo)):'—'}${vencido(p)?'<span class="fx-menor fx-vermelho-texto">prazo vencido</span>':''}</td><td class="fp-falta">${p.acerto_pendente?`<span class="fx-vermelho-texto is-forte">Já saiu sem passar pelo .${esc(p.lote||lote)} — acerte o estoque (transferência para o .${esc(p.lote||lote)}).</span>`:''}${p.alerta?`<span>${esc(p.alerta)}</span>`:''}${!p.alerta&&!p.acerto_pendente?'—':''}</td>`
   +(age?`<td>${p.acerto_pendente?`<button type="button" class="fx-aprovar" data-fp-acertado="${esc(p.bling_id)}" ${fpAcertando.has(p.bling_id)?'disabled':''} title="Já transferi a peça para o .${esc(p.lote||lote)}: parar de descontar este pedido">Estoque acertado</button>`:'<span class="fx-cinza-texto">—</span>'}</td>`:'')+'</tr>').join('');
- return `<section class="p2-frame fp-sem-peca-quadro" id="fp-sem-peca" data-fp-sem-peca-quadro><h3 class="fx-caixa-titulo">Pedidos Flex sem peça em ${esc(cidade)} · ${fpSemPeca.length}</h3><p class="fx-nota fx-pad">Pedidos Flex saem de ${esc(cidade)}. Nestes, o estoque .${esc(lote)} não tinha a peça e o sistema NÃO trocou o lote. Decida: separar em ${esc(cidade)}, transferir a peça para o .${esc(lote)} ou cancelar o pedido. Os que já <strong>saíram</strong> sem passar pelo .${esc(lote)} ficam aqui até alguém acertar o estoque (baixou outro lote): até lá o sistema desconta o pedido das peças livres em ${esc(cidade)}.</p><div class="fp-sem-peca-moldura"><table class="p2-grid fx-grid fp-sem-peca-grid"><thead><tr><th>Pedido</th><th>Pedido na plataforma</th><th>Conta</th><th>SKU</th><th title="Prazo para despachar dado pela plataforma">Despachar até</th><th>O que falta</th>${age?'<th>Ação</th>':''}</tr></thead><tbody>${linhas}</tbody></table></div></section>`;
+ return `<section class="p2-frame fp-sem-peca-quadro" id="fp-sem-peca" data-fp-sem-peca-quadro><h3 class="fx-caixa-titulo">Pedidos Flex sem peça em ${esc(cidade)} · ${fpSemPeca.length}</h3><p class="fx-nota fx-pad">Pedidos Flex saem de ${esc(cidade)}. Nestes, o estoque .${esc(lote)} não tinha a peça e o sistema NÃO trocou o lote. Decida: separar em ${esc(cidade)}, transferir a peça para o .${esc(lote)} ou cancelar o pedido. Os que já <strong>saíram</strong> sem passar pelo .${esc(lote)} ficam aqui até alguém acertar o estoque (baixou outro lote): até lá o sistema desconta o pedido das peças livres em ${esc(cidade)}.</p><div class="fp-sem-peca-moldura"><table class="p2-grid fx-grid fp-sem-peca-grid"><thead><tr><th title="Número do pedido na plataforma">Pedido</th><th>Conta</th><th>SKU</th><th title="Prazo para despachar dado pela plataforma">Despachar até</th><th>O que falta</th>${age?'<th>Ação</th>':''}</tr></thead><tbody>${linhas}</tbody></table></div></section>`;
 }
 function flexPedidosPage(){
  fpEnsure();

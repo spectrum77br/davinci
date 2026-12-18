@@ -19,6 +19,13 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
        o painel "Status do pedido" → 200 {"numero", "caso": {…} | null}: o que o Raio-X da
        Logística mostra, montado pelo MESMO código dela (`routers/logistica._to_out`, a regra da
        aba Status, o chamado, o pacote de volta), sem o nome nem o e-mail do comprador.
+       M-1035 (17/12/2026): e `"suspensao": {"status", "em", "por", "motivo", "pode"}`, a linha
+       Suspensão do grupo Envio do painel "Envio do pedido".
+  POST /api/pedidos-venda/{numero}/suspender-entrega
+       M-1035 (17/12/2026, a tela Logística vai sair do menu): o botão "Suspender entrega"
+       (Melhor Envio) do painel, com a regra, a permissão (Logística "editar") e a cerca da equipe
+       da rota antiga da Logística (que fica) → 200 {"numero", "caso"} relido. É a única rota
+       daqui que grava e chama fora (o Melhor Envio).
 
   GET  /api/pedidos-venda/logistica/urgentes
        o filtro "Logística" da barra, ao lado de Situação (pedido do dono, 01/12/2026: "tem
@@ -62,13 +69,15 @@ consulta ganha nos urgentes o filtro "Envio" da barra (`_para_a_consulta`) e, na
 dela, o Filtrar do Status na plataforma (services/pedidos_consulta.lista, com os casos daqui:
 `urgentes_guardados`).
 Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
-chamada de fora. Atualizar status, atualizar localização, editar o caso e as ações da regra
-continuam na Logística. O número é o do pedido no sistema (`bling_orders.numero`, só dígitos).
+chamada de fora (menos o Suspender entrega da M-1035). Atualizar status, atualizar localização,
+editar o caso e as ações da regra continuam na Logística. O número é o do pedido no sistema
+(`bling_orders.numero`, só dígitos).
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -81,10 +90,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.deps.auth import require_permission
 from app.deps.erp import (
     require_erp_pedidos,
     require_pedidos_ler,
 )
+from app.deps.team_scope import resolve_team_scope
 from app.models import (
     BlingOrder,
     Logistica,
@@ -102,9 +113,12 @@ from app.services import (
     erp_acesso,
     flex_config,
     logistica_match,
+    logistica_robo,
     logistica_rules,
+    logistica_suspensao_me,
     pedidos_consulta,
 )
+from app.services.quem_fez import nome_do_usuario
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -220,7 +234,40 @@ def status_linhas(out: LogisticaOut) -> list[dict[str, Any]]:
     ]
 
 
-def caso_out(out: LogisticaOut) -> dict[str, Any]:
+def _suspensao_detalhe(detalhe: str | None) -> dict[str, Any]:
+    """O JSON que o Melhor Envio (ou o robô) deixou em `suspensao_detalhe`; texto solto vira o
+    motivo."""
+    if not detalhe:
+        return {}
+    try:
+        d = json.loads(detalhe)
+    except ValueError:
+        return {"reason": detalhe}
+    return d if isinstance(d, dict) else {"reason": detalhe}
+
+
+def suspensao_out(out: LogisticaOut, *, pode: bool = False) -> dict[str, Any]:
+    """M-1035 (17/12/2026): a linha Suspensão do grupo Envio, com o botão "Suspender entrega"
+    (Melhor Envio). `pode` = `logistica_robo.pode_suspender` deixa e quem lê tem a Logística
+    "editar". `motivo` só quando falhou (a mensagem do Melhor Envio ou do robô)."""
+    d = _suspensao_detalhe(out.suspensao_detalhe)
+    status = out.suspensao_status or None
+    motivo = None
+    if status == logistica_robo.STATUS_FALHOU:
+        # Como a Logística mostrava (resumoDetalheRobo): sem "reason" nem "detail", o texto gravado.
+        bruto = d.get("reason") or d.get("detail") or out.suspensao_detalhe or ""
+        motivo = str(bruto).strip()[:300] or None
+    por = d.get("por")
+    return {
+        "status": status,
+        "em": _hora(out.suspensao_em),
+        "por": str(por).strip() or None if por else None,
+        "motivo": motivo,
+        "pode": bool(pode),
+    }
+
+
+def caso_out(out: LogisticaOut, *, pode_suspender: bool = False) -> dict[str, Any]:
     """O que o painel mostra. Nada do comprador (nome, e-mail, mensagens) sai daqui."""
     aba = out.chamado_aba
     protocolo = (out.chamado or "").strip() or ((aba.chamado or "").strip() if aba else "")
@@ -269,6 +316,7 @@ def caso_out(out: LogisticaOut) -> dict[str, Any]:
             if protocolo or aba
             else None
         ),
+        "suspensao": suspensao_out(out, pode=pode_suspender),
     }
 
 
@@ -713,11 +761,15 @@ async def _marketplaces_na_cerca(
     return aceitos, set(dentro), False
 
 
-@router.get("/{numero}/logistica")
-async def logistica_do_pedido(numero: Numero, session: Sessao, _user: Quem) -> dict[str, Any]:
-    caso = (await _casos(session, [numero])).get(numero)
-    if caso is None:
-        return {"numero": numero, "caso": None}
+def _logistica_edita(user: User) -> bool:
+    """A Logística "editar": a do botão da rota antiga (`require_permission`)."""
+    if user.role == UserRole.ADMIN:
+        return True
+    return bool(((user.permissions or {}).get("logistica") or {}).get("edit"))
+
+
+async def _painel(session: AsyncSession, caso: Logistica, user: User) -> dict[str, Any]:
+    numero = (caso.pedido_bling or "").strip()
     regras = list((await session.execute(select(LogisticaStatus))).scalars().all())
     candidatas = logistica_match.find_matching_rules(
         regras,
@@ -731,4 +783,49 @@ async def logistica_do_pedido(numero: Numero, session: Sessao, _user: Quem) -> d
         chamado_aba=(await tela._chamados_aba_map(session, {numero})).get(numero),
         volta=(await tela._voltas_map(session, {numero})).get(numero),
     )
-    return {"numero": numero, "caso": caso_out(out)}
+    pode = logistica_robo.pode_suspender(caso) is None and _logistica_edita(user)
+    return caso_out(out, pode_suspender=pode)
+
+
+@router.get("/{numero}/logistica")
+async def logistica_do_pedido(numero: Numero, session: Sessao, user: Quem) -> dict[str, Any]:
+    caso = (await _casos(session, [numero])).get(numero)
+    if caso is None:
+        return {"numero": numero, "caso": None}
+    return {"numero": numero, "caso": await _painel(session, caso, user)}
+
+
+@router.post("/{numero}/suspender-entrega")
+async def suspender_entrega(
+    numero: Numero,
+    session: Sessao,
+    user: Annotated[User, Depends(require_permission("logistica", "edit"))],
+) -> dict[str, Any]:
+    """M-1035 (17/12/2026, a tela Logística vai sair do menu): o botão "Suspender entrega"
+    (Melhor Envio) no painel "Envio do pedido" da Pedidos. A MESMA regra e a mesma porta da rota
+    antiga (`routers/logistica.suspender_entrega`, que fica): Logística "editar", a cerca da
+    equipe (o caso de outra equipe é 404), `logistica_robo.pode_suspender` e
+    `logistica_suspensao_me.suspender` (direto na API do Melhor Envio; sem o token, a fila do
+    robô). Irreversível lá; o frete não volta. Devolve o painel relido."""
+    caso = (await _casos(session, [numero])).get(numero)
+    if caso is None:
+        raise HTTPException(404, detail={"code": "logistica_not_found"})
+    clausula = tela._team_scope_clause(await resolve_team_scope(session, user))
+    if clausula is not None:
+        linha = await session.execute(select(Logistica.id).where(Logistica.id == caso.id, clausula))
+        if linha.first() is None:
+            raise HTTPException(404, detail={"code": "logistica_not_found"})
+    try:
+        await logistica_suspensao_me.suspender(session, caso, user_id=user.id)
+    except logistica_robo.RoboError as e:
+        raise HTTPException(422, detail={"code": e.code}) from e
+    await session.refresh(caso)
+    # Quem pediu, para a linha "solicitada em … · nome" (o JSON do Melhor Envio não traz).
+    d = _suspensao_detalhe(caso.suspensao_detalhe)
+    if caso.suspensao_detalhe and "por" not in d and d.get("via") == "api":
+        novo = json.dumps({**d, "por": nome_do_usuario(user)}, ensure_ascii=False)
+        if len(novo) <= 2000:  # o mesmo limite do serviço; maior, fica sem o nome
+            caso.suspensao_detalhe = novo
+            await session.commit()
+            await session.refresh(caso)
+    return {"numero": numero, "caso": await _painel(session, caso, user)}
