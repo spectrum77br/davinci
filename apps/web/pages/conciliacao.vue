@@ -830,9 +830,11 @@ async function exportar() {
   }
 }
 
-function verPedido(pedido: string) {
+// 17/12 (M-1082): do Extrato vem a chave (nº de hoje) e o nº na plataforma; o campo de
+// busca recebe o nº na plataforma (o servidor acha pelos dois)
+function verPedido(pedido: string, numero?: string) {
   visao.value = 'pedidos'
-  q.value = pedido
+  q.value = numero || pedido
   situacao.value = ''
   etapa.value = ''
   de.value = inicioPadrao.value

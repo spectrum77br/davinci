@@ -228,7 +228,8 @@ export function linhaDoMovimento(m: { id: string; origem?: string | null; tipo: 
 }
 
 // O rateio como o servidor devolve (GET /rateios, GET /rateios/{id}, POST /rateios).
-export type ParteRateio = { pedido_id?: string | null; pedido_bling: string; base?: number | null; valor: number; situacao?: string | null; situacao_label?: string | null; ativa?: boolean; cancelado?: boolean }
+// 17/12 (M-1082): numeroloja = o nº do pedido na plataforma (o que a tela mostra)
+export type ParteRateio = { pedido_id?: string | null; pedido_bling: string; numeroloja?: string | null; base?: number | null; valor: number; situacao?: string | null; situacao_label?: string | null; ativa?: boolean; cancelado?: boolean }
 // `movimento_id` é a ligação com a linha; o resto é a FOTO da linha na hora do rateio
 export type OrigemRateio = { id?: string; movimento_id?: string | null; origem?: string | null; tipo?: string | null; tipo_label?: string | null; data?: string | null; descricao?: string | null; descricao_linha?: string | null; valor: number; orfa?: boolean }
 export type Rateio = {

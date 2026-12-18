@@ -150,6 +150,43 @@ const propsDoStub = (h) => {
   return m ? JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&')) : null
 }
 
+// 17/12 (M-1082): render no "cliente" com um renderizador mínimo (sem DOM): os @click do
+// template viram props onClick que o teste chama — um clique de verdade no handler.
+function montarNoCliente(sfcx, estado) {
+  const solto = (extra) => ({ props: {}, children: [], parent: null, ...extra })
+  const ops = {
+    insert(filho, pai, ancora) {
+      filho.parent = pai
+      const i = ancora ? pai.children.indexOf(ancora) : -1
+      if (i >= 0) pai.children.splice(i, 0, filho)
+      else pai.children.push(filho)
+    },
+    remove(filho) { const p = filho.parent; if (p) p.children.splice(p.children.indexOf(filho), 1) },
+    // o bastante para as diretivas v-model (escutam eventos e leem options/value)
+    createElement: (tag) => solto({ tag, options: [], style: {}, addEventListener() {}, removeEventListener() {}, setAttribute() {} }),
+    createText: (text) => solto({ text }),
+    createComment: (comentario) => solto({ comentario }),
+    setText(no, text) { no.text = text },
+    setElementText(el, text) { el.children = [solto({ text, parent: el })] },
+    parentNode: (no) => no.parent || null,
+    nextSibling(no) { const p = no.parent; return p ? p.children[p.children.indexOf(no) + 1] || null : null },
+    patchProp(el, chave, _antes, depois) { el.props[chave] = depois },
+    insertStaticContent(conteudo, pai, ancora) { const n = solto({ text: conteudo }); ops.insert(n, pai, ancora); return [n, n] },
+  }
+  const raiz = solto({ tag: 'raiz' })
+  const app = Vue.createRenderer(ops).createApp({ setup: () => estado, render: renderDe(sfcx) })
+  app.config.warnHandler = () => {}
+  for (const nome of new Set([...sfcx.descriptor.template.content.matchAll(/<([A-Z][A-Za-z0-9]*)/g)].map((m) => m[1]))) app.component(nome, { render: () => null })
+  app.mount(raiz)
+  const achar = (no, attr, lista = []) => {
+    if (no.props && no.props[attr] !== undefined) lista.push(no)
+    for (const f of no.children || []) achar(f, attr, lista)
+    return lista
+  }
+  const textoDe = (no) => (no.text || '') + (no.children || []).map(textoDe).join('')
+  return { raiz, achar: (attr) => achar(raiz, attr), textoDe, desmontar: () => app.unmount() }
+}
+
 const RC = requerer('~/components/AtendimentoReembolsoCliente.vue')
 const dialogoSfc = sfc('../components/ConciliacaoRateio.vue')
 const RT = exportsDe(dialogoSfc.descriptor)
@@ -886,7 +923,8 @@ const RATEIO = (extra = {}) => ({
   id: 'r1', integration_id: 'int-kfa', valor_total: 120.5, criterio: 'iguais', n_pedidos: 3, n_linhas: 1, ativo: true, periodo_de: '2026-11-06', periodo_ate: '2026-11-12', descricao: 'Amazon Ads 12/11',
   criado_por: 'fulana', criado_em: '2026-11-13T12:30:00Z',
   origens: [{ movimento_id: 'mv1', origem: 'amazon_transacoes', tipo: 'publicidade', data: '2026-11-12T13:00:00Z', descricao: 'ProductAdsPayment', valor: 120.5 }],
-  partes: [{ pedido_bling: '300001', valor: 40.18, situacao: 'bateu', situacao_label: 'Bateu' }, { pedido_bling: '300002', valor: 40.16, situacao: 'aguardando' }, { pedido_bling: '300003', valor: 40.16, situacao: 'cancelado', situacao_label: 'Cancelado' }],
+  // 17/12 (M-1082): a 1ª parte com o nº na plataforma
+  partes: [{ pedido_bling: '300001', numeroloja: '2612162AWPSD54', valor: 40.18, situacao: 'bateu', situacao_label: 'Bateu' }, { pedido_bling: '300002', valor: 40.16, situacao: 'aguardando' }, { pedido_bling: '300003', valor: 40.16, situacao: 'cancelado', situacao_label: 'Cancelado' }],
   avisos: { tem_pedido_cancelado: true, orfao: false },
   ...extra,
 })
@@ -900,6 +938,7 @@ async function montarExtrato({ canEdit = true, movs = [MOV()], fechado = true, r
   })
   const toasts = toastsFalsos()
   const emitidos = []
+  const perguntas = []
   const estado = await setupDe(extratoSfc, {
     ...LIB, periodoDaSemana: RT.periodoDaSemana, usePlataformas: PLAT.usePlataformas,
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onMounted: () => {},
@@ -907,13 +946,13 @@ async function montarExtrato({ canEdit = true, movs = [MOV()], fechado = true, r
     defineEmits: () => (...a) => emitidos.push(a),
     useApi: () => ({ api: falsa.api }),
     useToasts: () => toasts,
-    confirm: () => true,
+    confirm: (pergunta) => { perguntas.push(pergunta); return true },
     window: { prompt: () => null },
   })
   estado.dia.value = '2026-11-12' // o watch lê o extrato
   await assentar()
   return {
-    p, estado, chamadas: falsa.chamadas, toasts: toasts.lista, emitidos,
+    p, estado, chamadas: falsa.chamadas, toasts: toasts.lista, emitidos, perguntas,
     async abrir(id = 'mv1') { await estado.abrir(estado.dados.value.movimentos.find((m) => m.id === id)); await assentar() },
     html: () => html(extratoSfc, { ...LIB, ...p, props: p, ...estado }),
   }
@@ -987,7 +1026,19 @@ async function testarExtrato() {
     assert.match(h, /data-desfazer-rateio/)
     m.estado.verPartes.value = true
     t = texto(await m.html())
-    assert.match(t, /300001 Bateu − 40,18/)
+    assert.match(t, /2612162AWPSD54 Bateu − 40,18/)
+    assert.match(t, /300002 aguardando − 40,16/, 'parte sem nº na plataforma: o nº que já tem')
+    // 17/12 (M-1082): "ver pedidos" leva a chave e o nº na plataforma
+    {
+      const c = montarNoCliente(extratoSfc, { ...LIB, ...m.p, props: m.p, ...m.estado })
+      const [primeira] = c.achar('data-ver-pedido-parte')
+      assert.equal(c.textoDe(primeira), '2612162AWPSD54')
+      primeira.props.onClick()
+      assert.deepEqual(m.emitidos.at(-1), ['ver-pedido', '300001', '2612162AWPSD54'])
+      c.achar('data-ver-pedido-parte')[1].props.onClick()
+      assert.deepEqual(m.emitidos.at(-1), ['ver-pedido', '300002', ''])
+      c.desmontar()
+    }
 
     // Desfazer: sem motivo (ou curto) não manda; com motivo, POST + aviso do dia reaberto.
     m.estado.pedirDesfazer()
@@ -1046,7 +1097,63 @@ async function testarExtrato() {
     assert.match(hf, /data-desfazer-rateio/, 'desfaz pelo id que veio na linha, mesmo sem o detalhe')
     assert.doesNotMatch(hf, /data-ver-pedidos-rateio/)
   }
-  console.log('PASS extrato: "Ou ratear" fora do bloco do dia fechado, só com canEdit; linha rateada sem Vincular/Classificar; Desfazer com motivo; 409')
+  // 17/12 (M-1082): UMA coluna "Pedido" (13 colunas): a linha vinculada mostra o nº na
+  // plataforma do pedido ligado; a sem vínculo, o nº da própria linha e "?"; a rateada,
+  // "rateada". "Vinculado ao pedido", Desvincular, Vincular e sugestões sem "Bling".
+  {
+    const tpl = extratoSfc.descriptor.template.content
+    const tabela = tpl.slice(tpl.indexOf('<thead class="sticky top-0 z-10">'), tpl.indexOf('v-for="m in movimentosVisiveis"'))
+    const colunas = (tabela.split('</thead>')[0].match(/<th[\s>]/g) || []).length
+    assert.equal(colunas, 13, 'o cabeçalho tem 13 colunas')
+    assert.deepEqual([...tabela.split('</thead>')[1].matchAll(/colspan="(\d+)"/g)].map((x) => Number(x[1])), [13, 13, 13], 'linhas vazias com 13')
+    assert.ok(!/Bling/.test(tpl), 'template sem "Bling"')
+    const script = extratoSfc.descriptor.scriptSetup.content
+    for (const frase of ['não é desta conta', 'do pedido Bling', 'Pedido Bling']) assert.ok(!script.includes(frase), `script sem "${frase}"`)
+    const vinculada = MOV({ id: 'mvA', tipo: 'liberacao', tipo_label: 'Liberação', descricao: null, debito: null, credito: 80, classificacao: null, classificacao_label: null, status: 'manual', pedido_bling: '300001', pedido_numeroloja: '2612162AWPSD54', pedido_situacao: 'bateu', pedido_situacao_label: 'Bateu', vinculado_por: 'fulana', vinculado_em: '2026-11-12T15:00:00Z' })
+    const solta = MOV({ id: 'mvB', tipo: 'liberacao', tipo_label: 'Liberação', descricao: null, debito: null, credito: 30, classificacao: null, classificacao_label: null, status: 'pendente', pedido_marketplace: '2000015873341921' })
+    const rateada = MOV({ id: 'mvC', classificacao: 'rateado', classificacao_label: 'Rateada entre pedidos', rateio: { id: 'r1', valor_total: 120.5, criterio: 'iguais', n_pedidos: 3, criado_por: 'fulana', criado_em: '2026-11-13T12:30:00Z' } })
+    const m = await montarExtrato({ movs: [vinculada, solta, rateada], fechado: false, rotas: {
+      'GET /api/conciliacao/movimentos/mvA/sugestoes': () => ({ sugestoes: [] }),
+      'GET /api/conciliacao/movimentos/mvB/sugestoes': () => ({ sugestoes: [{ pedido_bling: '300009', numeroloja: '2612169SUGEST1', data_pedido: '2026-11-11T12:00:00Z', total: 30, motivo: 'mesmo valor' }] }),
+      'PATCH /api/conciliacao/movimentos/mvA': () => ({ movimento: {}, status: 'pendente', pedido_numeroloja: null }),
+      'PATCH /api/conciliacao/movimentos/mvB': () => erroHttp(404, { code: 'pedido_bling_nao_encontrado', pedido: '999', loja: 'KFA' }),
+    } })
+    let h = await m.html()
+    const ths = [...h.split('<thead')[1].split('</thead>')[0].matchAll(/<th[^>]*>([^<]*)</g)].map((x) => x[1].trim())
+    assert.ok(ths.includes('Pedido') && !ths.includes('Pedido Bling') && !ths.includes('Venda ML'), `cabeçalho: ${ths.join(' | ')}`)
+    const celulas = [...h.matchAll(/<td[^>]*data-celula-pedido[^>]*>([\s\S]*?)<\/td>/g)].map((x) => texto(x[1]))
+    assert.deepEqual(celulas, ['2612162AWPSD54', '2000015873341921 ?', 'rateada'])
+    assert.doesNotMatch(texto(h), /300001/, 'o nº de hoje não aparece na tabela')
+    // a linha vinculada: "Vinculado ao pedido <nº na plataforma>", clique com os dois números
+    await m.abrir('mvA')
+    h = await m.html()
+    assert.match(texto(h), /Vinculado ao pedido 2612162AWPSD54/)
+    assert.match(texto(h), /nº na plataforma —/, 'o nº da própria linha (vazio aqui)')
+    let c = montarNoCliente(extratoSfc, { ...LIB, ...m.p, props: m.p, ...m.estado })
+    c.achar('data-vinculado-pedido')[0].props.onClick()
+    assert.deepEqual(m.emitidos.at(-1), ['ver-pedido', '300001', '2612162AWPSD54'])
+    c.achar('data-celula-pedido')[0].children.find((n) => n.tag === 'button').props.onClick({ stopPropagation() {} })
+    assert.deepEqual(m.emitidos.at(-1), ['ver-pedido', '300001', '2612162AWPSD54'], 'o nº da tabela também')
+    c.desmontar()
+    // Desvincular pergunta com o nome da plataforma + nº nela
+    await m.estado.marcar({ desvincular: true })
+    assert.equal(m.perguntas.at(-1), 'Desvincular esta linha do pedido Amazon 2612162AWPSD54? O robô não religa sozinho.')
+    // sem o nº na plataforma: o nº de hoje, sem o nome
+    m.estado.selecionado.value = { ...m.estado.selecionado.value, pedido_numeroloja: null }
+    await m.estado.marcar({ desvincular: true })
+    assert.equal(m.perguntas.at(-1), 'Desvincular esta linha do pedido 300001? O robô não religa sozinho.')
+    // a linha sem vínculo: Vincular pelo nº na plataforma e a sugestão pelo nº na plataforma
+    await m.abrir('mvB')
+    h = await m.html()
+    const t = texto(h)
+    assert.match(h, /placeholder="nº do pedido na plataforma"/)
+    assert.match(t, /sugestões do robô: 2612169SUGEST1 · 11\/11 · 30,00 mesmo valor/)
+    assert.doesNotMatch(t, /300009/, 'a sugestão não mostra o nº de hoje')
+    assert.doesNotMatch(t, /Bling/)
+    await m.estado.marcar({ pedido_bling: '999' })
+    assert.deepEqual(m.toasts.at(-1), ['erro', 'pedido 999 não achado nesta conta', undefined])
+  }
+  console.log('PASS extrato: "Ou ratear" fora do bloco do dia fechado, só com canEdit; linha rateada sem Vincular/Classificar; Desfazer com motivo; 409; coluna "Pedido" pelo nº na plataforma, ver-pedido com os dois números, sem "Bling"')
 }
 
 // ================================================================ o Resumo
@@ -1275,6 +1382,20 @@ async function testarPagina() {
     await fora.estado.carregar()
     await assentar()
     assert.match(fora.estado.avisoPedido.value, /^O pedido 999 não está na Conciliação\./)
+  }
+
+  // 17/12 (M-1082): do Extrato, "ver pedido" põe no campo o nº na plataforma (sem ele, o
+  // nº de hoje); a aba Pedidos busca pelos dois no servidor.
+  {
+    const m = await montarPagina()
+    m.estado.visao.value = 'extrato'
+    m.estado.verPedido('300001', '2612162AWPSD54')
+    assert.equal(m.estado.visao.value, 'pedidos')
+    assert.equal(m.estado.q.value, '2612162AWPSD54')
+    m.estado.verPedido('300001', '')
+    assert.equal(m.estado.q.value, '300001')
+    m.estado.verPedido('300002')
+    assert.equal(m.estado.q.value, '300002')
   }
 
   // A lista: a marca RAT; vazia, o colspan renderizado bate com o cabeçalho.
