@@ -10,7 +10,7 @@ Nada sai daqui: as plataformas, o Bling, o redis e a fila são de mentira (cada 
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -480,6 +480,8 @@ async def test_o_lote_le_so_os_ids_dados_espelha_a_situacao_e_conta(db, monkeypa
                 .scalars()
                 .all()
             ):
+                # A plataforma respondeu por todos (o 311005 diz o mesmo): o enrich_row carimba.
+                row.status_lido_em = datetime.now(UTC)
                 if row.pedido_bling != "311005":
                     row.meli_status = DEPOIS[_nome]
             await session.commit()
@@ -530,6 +532,7 @@ async def test_plataforma_que_estoura_nao_para_o_lote(db, monkeypatch):
     async def _shopee(session, *, ids=None, only_empty=True, limit=100):
         row = (await session.execute(select(Logistica).where(Logistica.id.in_(ids)))).scalar_one()
         row.meli_status = DEPOIS["Shopee"]
+        row.status_lido_em = datetime.now(UTC)
         await session.commit()
         return {"seen": 1, "updated": 1, "skipped": 0, "failed": 0}
 
@@ -542,7 +545,72 @@ async def test_plataforma_que_estoura_nao_para_o_lote(db, monkeypatch):
     resumo = await pedido_atualizar_status.atualizar_lote(
         db, {"ml": [str(ml.id)], "shopee": [str(shopee.id)]}
     )
-    assert resumo == {"conferidos": 2, "mudaram": 1, "falharam": 1, "temu": 0}
+    # O ML estourou: o caso dele não foi consultado, então não é "conferido" (conta em falharam).
+    assert resumo == {"conferidos": 1, "mudaram": 1, "falharam": 1, "temu": 0}
+    assert proibidos == []
+
+
+async def test_conferidos_nao_conta_o_que_a_plataforma_nao_respondeu(db, monkeypatch):
+    """Revisão 18/12: o "N pedidos conferidos" do aviso não conta o caso que o enrich_recent
+    pulou (conta sem integração, erro de negócio) nem o que falhou: esses não foram consultados e
+    o enrich_row não carimbou o `status_lido_em`. O que mudou pela situação do Bling entra (foi
+    lido), para o aviso nunca dizer mais "mudaram" que "conferidos"; e um carimbo antigo, de
+    antes do lote, não conta."""
+    proibidos = _proibidos(monkeypatch)
+    lido_ontem = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
+    ml_ok = await _caso(db, "311001", "Mercado Livre")
+    ml_sem_conta = await _caso(
+        db, "311002", "Mercado Livre", conta="conta-sem-integracao", status_lido_em=lido_ontem
+    )
+    ml_sem_conta_bling = await _caso(db, "311003", "Mercado Livre", conta="conta-sem-integracao")
+    shopee_ok = await _caso(db, "311004", "Shopee")
+    shopee_falhou = await _caso(db, "311005", "Shopee")
+
+    def _recent_de(nome, pulados, falhos):
+        async def _recent(session, *, ids=None, only_empty=True, limit=100):
+            linhas = (
+                (await session.execute(select(Logistica).where(Logistica.id.in_(ids))))
+                .scalars()
+                .all()
+            )
+            for row in linhas:
+                if row.id not in pulados and row.id not in falhos:
+                    row.meli_status = DEPOIS[nome]
+                    row.status_lido_em = datetime.now(UTC)
+            await session.commit()
+            return {
+                "seen": len(linhas),
+                "updated": len(linhas) - len(pulados) - len(falhos),
+                "skipped": len(pulados),
+                "failed": len(falhos),
+            }
+
+        return _recent
+
+    async def _sync(session, row):
+        if row.id == ml_sem_conta_bling.id:
+            row.status_bling = "Cancelado"  # a situação mudou no Bling
+        return row.status_bling
+
+    monkeypatch.setattr(
+        logistica_meli,
+        "enrich_recent",
+        _recent_de("Mercado Livre", {ml_sem_conta.id, ml_sem_conta_bling.id}, set()),
+    )
+    monkeypatch.setattr(
+        logistica_shopee, "enrich_recent", _recent_de("Shopee", set(), {shopee_falhou.id})
+    )
+    monkeypatch.setattr(logistica_bling, "sync_status_bling_row", _sync)
+    resumo = await pedido_atualizar_status.atualizar_lote(
+        db,
+        {
+            "ml": [str(ml_ok.id), str(ml_sem_conta.id), str(ml_sem_conta_bling.id)],
+            "shopee": [str(shopee_ok.id), str(shopee_falhou.id)],
+        },
+    )
+    # Conferidos: 311001 e 311004 (a plataforma respondeu) e 311003 (mudou no Bling). Fora: 311002
+    # (pulado; o carimbo é de ontem) e 311005 (falhou, conta em falharam).
+    assert resumo == {"conferidos": 3, "mudaram": 3, "falharam": 1, "temu": 0}
     assert proibidos == []
 
 

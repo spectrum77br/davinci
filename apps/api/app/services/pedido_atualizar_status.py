@@ -25,6 +25,7 @@ As consultas às plataformas e ao Bling são só leitura lá fora; aqui gravam o
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -132,6 +133,21 @@ async def _fotos(session: AsyncSession, ids: list[UUID]) -> dict[UUID, tuple[str
     }
 
 
+async def _lidos_desde(session: AsyncSession, ids: list[UUID], desde: datetime) -> set[UUID]:
+    """Os casos que a plataforma respondeu desde `desde`. O `enrich_row` de cada plataforma
+    carimba o `status_lido_em` logo depois de ler, mesmo sem mudança; conta sem integração, erro
+    de negócio (os "skipped" do `enrich_recent`) e falha não carimbam."""
+    return set(
+        (
+            await session.execute(
+                select(Logistica.id).where(Logistica.id.in_(ids), Logistica.status_lido_em >= desde)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
 async def atualizar_lote(
     session: AsyncSession, alvo: dict[str, list[str]], *, temu: int = 0
 ) -> dict[str, int]:
@@ -140,15 +156,19 @@ async def atualizar_lote(
     Guarda o status e a situação de cada caso, chama o `enrich_recent` de ML, Shopee, TikTok e
     Amazon só com os ids dados (nunca `ids=None`, que leria as linhas mais recentes de todo
     mundo) e, depois, o `sync_status_bling_row` caso a caso. Erro numa plataforma ou num caso
-    fica no log, desfaz o que estava aberto e não para o lote. Resumo: `conferidos` (os casos
-    achados), `mudaram` (status ou situação diferente do guardado), `falharam` e `temu` (contada,
-    não consultada)."""
+    fica no log, desfaz o que estava aberto e não para o lote. Resumo: `conferidos` (os casos que
+    a plataforma respondeu durante o lote, pelo `status_lido_em`, mais os que mudaram; sem os que
+    o `enrich_recent` pulou por a conta não ter integração ou por erro de negócio, nem os que
+    falharam, que não foram consultados), `mudaram` (status ou situação diferente do guardado),
+    `falharam` e `temu` (contada, não consultada). Quem mudou entra nos conferidos (foi lido, na
+    plataforma ou no Bling): o aviso nunca diz mais "mudaram" que "conferidos"."""
     por_plataforma = {k: [UUID(str(i)) for i in (alvo.get(k) or [])] for k in DO_LOTE}
     ids = list(dict.fromkeys(i for k in DO_LOTE for i in por_plataforma[k]))
     resumo = {"conferidos": 0, "mudaram": 0, "falharam": 0, "temu": int(temu or 0)}
     if not ids:
         return resumo
     antes = await _fotos(session, ids)
+    inicio = datetime.now(UTC)  # o carimbo de leitura que conta como "conferido" é deste lote
     falhas: set[UUID] = set()
     falhas_de_linha = 0
     for chave in DO_LOTE:
@@ -180,7 +200,9 @@ async def atualizar_lote(
             await _desfaz(session)
             falhas.add(i)
     depois = await _fotos(session, ids)
-    resumo["conferidos"] = len(antes)
-    resumo["mudaram"] = sum(1 for i, foto in antes.items() if depois.get(i, foto) != foto)
+    mudaram = {i for i, foto in antes.items() if depois.get(i, foto) != foto}
+    lidos = await _lidos_desde(session, ids, inicio)
+    resumo["conferidos"] = len((lidos | mudaram) & antes.keys())
+    resumo["mudaram"] = len(mudaram)
     resumo["falharam"] = min(len(antes), len(falhas) + falhas_de_linha)
     return resumo
