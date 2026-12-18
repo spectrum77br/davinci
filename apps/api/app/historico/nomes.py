@@ -216,7 +216,6 @@ API: dict[str, str] = {
     "/api/nf/": "Faturador",
     "/api/devolutions": "Devoluções",
     "/api/devolucoes-painel": "Devoluções",
-    "/api/refunds": "Reembolso",
     "/api/logistica": "Logística",
     "/api/conciliacao": "Conciliação",
     "/api/notas-fiscais": "Logística › Notas fiscais",

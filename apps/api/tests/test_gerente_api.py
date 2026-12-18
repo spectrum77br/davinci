@@ -323,11 +323,9 @@ async def test_nao_le_pix_nem_conta_de_banco(client, db, make_user, gerentao):
     (linha,) = (await client.get(pagar, headers=_h())).json()
     assert (linha["observacao"], linha["pagamento"]) == ("Peça", None)
 
-    from app.routers.refunds import _ve_pix
     from app.services.atendimento import reembolso_conversa
 
     ia = await db.get(User, gerentao.user_id)
-    assert (_ve_pix(adm), _ve_pix(ia)) == (True, False)
     assert (reembolso_conversa._ve_pix(adm), reembolso_conversa._ve_pix(ia)) == (True, False)
 
 

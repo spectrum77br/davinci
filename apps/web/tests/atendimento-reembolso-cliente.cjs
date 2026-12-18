@@ -387,15 +387,6 @@ function testarContrato() {
   // 17/11/2026: o corpo leva o `pedido_bling` que o diálogo mostrou (o ReembolsoIn acima
   // compara com o LancarReembolsoIn) e o servidor recusa com 409 pedido_mudou.
   assert.ok(codigos.has('pedido_mudou'), 'o servidor recusa quando a conversa está em outro pedido')
-  // A tela Reembolso: o 409 `aguardando_adm` e as colunas novas do RefundOut.
-  assert.match(api('routers/refunds.py'), /"code": "aguardando_adm"/)
-  const refundOut = campos('RefundOut', api('schemas/refunds.py'))
-  const pagina = fs.readFileSync(path.resolve(__dirname, '../pages/reembolso.vue'), 'utf8')
-  const linhaDaTela = tipo('RefundRow', pagina)
-  for (const c of ['motivo', 'motivo_detalhe', 'forma_pagamento', 'dados_pagamento', 'requer_aprovacao', 'aprovado_por', 'aprovado_por_nome', 'aprovado_em', 'origem', 'conversa_id']) {
-    assert.ok(linhaDaTela.includes(c), `RefundRow.${c}`)
-    assert.ok(refundOut.includes(c), `RefundOut.${c}`)
-  }
 }
 
 // ================================================ o bloco

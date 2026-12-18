@@ -768,7 +768,9 @@ async def test_refund_proprio_apagado_a_mao_nao_leva_o_da_irma(
     a = await _lancar(client, sku="b045.12", custo=61.90)
     await _por_patch(client, sku="b045.16", custo=68.50)
     r_a, r_b = await _refunds(db)
-    assert (await client.delete(f"/api/refunds/{r_a.id}")).status_code == 204
+    # M-1036: a tela Reembolso antiga saiu; o refund é apagado direto no banco.
+    await db.delete(r_a)
+    await db.commit()
 
     r = await client.delete(f"/api/devolutions/{a['id']}")
     assert r.status_code == 200, r.text
@@ -787,7 +789,9 @@ async def test_refund_proprio_apagado_a_mao_irma_de_mesmo_custo(
     a = await _lancar(client, sku="b045.12", custo=61.90)
     await _por_patch(client, sku="b045.12", custo=61.90)
     r_a, r_b = await _refunds(db)
-    assert (await client.delete(f"/api/refunds/{r_a.id}")).status_code == 204
+    # M-1036: a tela Reembolso antiga saiu; o refund é apagado direto no banco.
+    await db.delete(r_a)
+    await db.commit()
 
     r = await client.delete(f"/api/devolutions/{a['id']}")
     assert r.json()["prejuizos_apagados"]["qtd"] == 0
@@ -862,15 +866,10 @@ async def test_prejuizo_com_protocolo_e_observacao_fica(client, db, make_user, a
     await _seed(db, user)
     linha = await _lancar(client)
     (refund,) = await _refunds(db)
-    p = await client.patch(
-        f"/api/refunds/{refund.id}",
-        json={
-            "chamado": "SC-123456",
-            "chamado_url": "https://seller.shopee.com.br/disputa/123456",
-            "observacao": "Aberta disputa na Shopee, aguardando",
-        },
-    )
-    assert p.status_code == 200, p.text
+    refund.chamado = "SC-123456"
+    refund.chamado_url = "https://seller.shopee.com.br/disputa/123456"
+    refund.observacao = "Aberta disputa na Shopee, aguardando"
+    await db.commit()
 
     r = await client.delete(f"/api/devolutions/{linha['id']}")
     assert r.status_code == 200, r.text
@@ -886,8 +885,8 @@ async def test_prejuizo_com_chamado_resolvido_fica(client, db, make_user, auth_a
     await _seed(db, user)
     linha = await _lancar(client)
     (refund,) = await _refunds(db)
-    p = await client.patch(f"/api/refunds/{refund.id}", json={"chamado_resolvido": True})
-    assert p.status_code == 200, p.text
+    refund.chamado_resolvido = True
+    await db.commit()
 
     r = await client.delete(f"/api/devolutions/{linha['id']}")
     assert "resolvido" in r.json()["prejuizos_mantidos"][0]["motivo"]
@@ -901,8 +900,10 @@ async def test_prejuizo_editado_na_tela_reembolso_fica(client, db, make_user, au
     await _seed(db, user)
     linha = await _lancar(client)
     (refund,) = await _refunds(db)
-    p = await client.patch(f"/api/refunds/{refund.id}", json={"prejuizo": 55})
-    assert p.status_code == 200, p.text
+    # Editado por uma pessoa: o UPDATE vem depois do INSERT (updated_at > created_at).
+    refund.prejuizo = 55
+    refund.updated_at = refund.created_at + timedelta(minutes=1)
+    await db.commit()
 
     r = await client.delete(f"/api/devolutions/{linha['id']}")
     assert r.json()["prejuizos_mantidos"][0]["motivo"] == "foi editado na tela Reembolso"
@@ -918,8 +919,8 @@ async def test_patch_que_sai_de_extraviado_mantem_prejuizo_anotado(
     await _seed(db, user)
     linha = await _lancar(client, motivo_devolucao=None)
     (refund,) = await _refunds(db)
-    p = await client.patch(f"/api/refunds/{refund.id}", json={"observacao": "abri reclamação"})
-    assert p.status_code == 200, p.text
+    refund.observacao = "abri reclamação"
+    await db.commit()
 
     await _patch(client, linha["id"], condicao_produto="Entregue")
     assert await _existe(db, Refund, refund.id)
@@ -1820,8 +1821,8 @@ async def test_segundo_prejuizo_de_patch_nao_fica_fantasma(client, db, make_user
     await _seed(db, user)
     linha = await _lancar(client, motivo_devolucao=None)
     (r1,) = await _refunds(db)
-    p = await client.patch(f"/api/refunds/{r1.id}", json={"observacao": "abri disputa"})
-    assert p.status_code == 200, p.text
+    r1.observacao = "abri disputa"
+    await db.commit()
     await _patch(client, linha["id"], condicao_produto="Entregue")
     await _patch(client, linha["id"], condicao_produto="Extraviado")
     refunds = await _refunds(db)

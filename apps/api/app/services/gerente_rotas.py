@@ -41,7 +41,6 @@ BLOQUEADAS: dict[str, str] = {
     "PATCH /api/gerentes-openbot/{gerente_id}": "acesso",
     "PATCH /api/mail/mailboxes/{mailbox_id}/settings": "acesso",
     "PATCH /api/marketing/accounts/{account_id}/schedule": "dinheiro",
-    "PATCH /api/refunds/{refund_id}": "dinheiro",
     "PATCH /api/users/{user_id}": "acesso",
     "PATCH /api/users/{user_id}/permissions": "acesso",
     "POST /api/acesso/grupos": "acesso",
@@ -83,7 +82,6 @@ BLOQUEADAS: dict[str, str] = {
     "POST /api/pricing/mega/login": "senha",
     "POST /api/redes-sociais/{rede_id}/conectar": "senha",
     "POST /api/redes-sociais/{rede_id}/shopee/iniciar": "senha",
-    "POST /api/refunds": "dinheiro",
     "POST /api/sistema-mudancas/{mudanca_id}/aprovar": "acesso",
     "POST /api/users": "senha",
     "POST /api/users/desabilitar-varios": "acesso",
@@ -441,10 +439,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "DELETE /api/redes-sociais/{rede_id}": (
         "apaga",
         "Apaga a conta da rede com a senha e a conexão dela; para voltar, só o Eduardo reconectando.",
-    ),
-    "DELETE /api/refunds/{refund_id}": (
-        "apaga",
-        "Apaga o reembolso para sempre e muda o lucro do pedido; hoje o caminho certo é Pedidos > Reembolsos.",
     ),
     "DELETE /api/segments/{segment_id}": (
         "apaga",
@@ -2535,10 +2529,6 @@ CONFERIDAS: frozenset[str] = frozenset(
         # Só leitura, e o Gerentão não vê o Histórico (não está na lista nem em grupo): 404 para ele.
         "GET /api/historico/excel",
         "GET /api/ouvidoria/robos/{chave}",
-        "GET /api/refunds",
-        "GET /api/refunds/export.xlsx",
-        "GET /api/refunds/order-cost",
-        "GET /api/refunds/order-lookup",
         "GET /api/threema/envios/{chave}",
         "GET /api/threema/envios/{chave}/quem-recebe",
         "GET /api/threema/envios/{chave}/quem-recebe/regras",

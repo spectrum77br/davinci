@@ -149,7 +149,6 @@ from app.routers import products as products_router
 from app.routers import redes_sociais as redes_sociais_router
 from app.routers import redes_sociais_cadastro as redes_sociais_cadastro_router
 from app.routers import publico_imagens as publico_imagens_router  # M-855
-from app.routers import refunds as refunds_router
 from app.routers import reprovar_margem as reprovar_margem_router
 from app.routers import segments as segments_router
 from app.routers import settings as settings_router
@@ -251,7 +250,6 @@ _OPENAPI_TAGS = [
         "name": "automacoes",
         "description": "Catálogo manual das rotinas/crons do sistema (aba Integrações).",
     },
-    {"name": "refunds", "description": "Reembolsos vinculados aos pedidos da conciliação."},
     {"name": "chamados", "description": "Chamados abertos nas plataformas (Margem/Logística/Devolução) — histórico, réplica manual/automática, status Bling."},
     {"name": "devolutions", "description": "Devoluções por pedido — controle manual de retorno de produto."},
     {
@@ -480,7 +478,6 @@ app.include_router(logistica_track_router.router)
 app.include_router(informar_router.router)
 # Cadastros › Envios Threema (tarefa 16): /api/threema (tela, atalho e robôs do Mac).
 app.include_router(threema_envios_router.router)
-app.include_router(refunds_router.router)
 # Rotas do robô (/api/chamados/agent/*) ANTES das rotas /{chamado_id} da aba.
 app.include_router(chamados_router.agent_router)
 # 15/12/2026: o gerente de chamados procura problema e cria o chamado (/agent/achados, /agent/novo)

@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import {
   ContactRound,
-  Package, DollarSign, Undo2, Warehouse, Receipt,
+  Package, DollarSign, Undo2, Warehouse,
   Settings, BarChart3,
   ClipboardList, ChevronDown, ChevronLeft, ChevronRight,
   Ship, Landmark, Headset,
@@ -300,7 +300,7 @@ const sections = computed<Section[]>(() => [
     ],
   },
   {
-    // Os 10 itens, em A–Z, aparecem para todo administrador, e cada página continua com a regra dela: App Uranyx
+    // Os 9 itens, em A–Z, aparecem para todo administrador, e cada página continua com a regra dela: App Uranyx
     // (APP_URANYX_USUARIOS), Mudanças (os aprovadores) e Auditoria de pedidos (o dono) não abrem para os outros.
     label: 'Retirar',
     adminOnly: true,
@@ -316,8 +316,6 @@ const sections = computed<Section[]>(() => [
       { to: '/mudancas', label: 'Mudanças', icon: GitPullRequest },
       // Anúncios é uma aba de Produtos (/anuncios redireciona para /produtos?aba=anuncios).
       { to: '/produtos', label: 'Produtos', icon: Package, match: ['/produtos', '/anuncios'] },
-      // M-752: para quem abre o Pedidos inteiro, /reembolso leva a Pedidos › Reembolsos.
-      { to: '/reembolso', label: 'Reembolso', icon: Receipt },
       // Os robôs que vigiam a operação (Vigia de importação…) e as ocorrências que eles abrem.
       { to: '/ouvidoria/robos', label: 'Robôs', icon: Radar },
     ].filter((x): x is Item => x !== null),
