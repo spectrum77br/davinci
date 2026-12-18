@@ -977,6 +977,17 @@ const pcmBotoes=e=>[...pcmJanela(e).querySelectorAll('.form-footer button')].fil
 const pcmMotivo=async(e,slug)=>{const s=pcmNa(e,'[data-pcm-motivo]');assert.ok(s,'o seletor do motivo');s.value=slug;s.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle(30);};
 const pcmDigitar=async(e,sel,valor)=>{const el=pcmNa(e,sel);assert.ok(el,sel);el.focus();el.value=valor;el.dispatchEvent(new e.w.Event('input',{bubbles:true}));await settle();return el;};
 const pcmAnexar=async(e,arquivos)=>{const input=pcmNa(e,'[data-pcm-arquivos]');assert.ok(input,'o Anexar arquivo');Object.defineProperty(input,'files',{value:arquivos,configurable:true});input.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();};
+// O Esc com o foco fora da janela, como no Chrome: o × de um anexo redesenha a janela e, enviando, os botões desligam; nos
+// dois casos o foco cai no body. O Chrome manda o keydown ao body (sobe ao document: pedidos2.js → pvPainelEsc) e depois o
+// pedido de fechar ao <dialog> aberto ("cancel"; sem preventDefault, "close"). O jsdom não tem o showModal nem deixa o
+// campo desligado sem foco: o teste tira o foco e faz os dois passos.
+const pcmEscFora=async e=>{
+ e.d.activeElement?.blur?.();assert.equal(e.d.activeElement,e.d.body,'o foco no body');
+ const ev=new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});e.d.body.dispatchEvent(ev);
+ const j=pcmJanela(e);
+ if(!ev.defaultPrevented&&j){const c=new e.w.Event('cancel',{cancelable:true});j.dispatchEvent(c);if(!c.defaultPrevented)j.dispatchEvent(new e.w.Event('close'));}
+ await settle();
+};
 const pcmAbrirPainel=async(opts={},caso=CASO_PCM)=>{const e=await setup(opts);e.f.casos['312500']=plain(caso);await e.entrar();await e.abrir('312500');return e;};
 
 test('M-1098: the Envio panel has "Abrir chamado no Melhor Envio" in two places only with the pode of the DaVinci — the line Chamado of the group Envio (after Suspensão, outside it) and the group Chamado with "Protocolo —" and the footer; never in the Status panel nor in the consulta; with a chamado, no button and the Origem "Melhor Envio" in both panels',async()=>{
@@ -1115,6 +1126,19 @@ test('M-1098: the window, from a to g — the gray box of the pedido without the
  d.querySelector('#pv-painel [data-pcm-grupo] [data-pcm-abrir]').click();await settle(30);
  assert.ok(pcmJanela(e));pcmNa(e,'.form-footer [data-pcm-fechar]').click();await settle();
  assert.equal(pcmJanela(e),null);assert.equal(e.calls(PCM_ROTA,'POST').length,0);
+ // O Esc com o foco fora da janela (o × de um anexo a redesenha e o foco cai no body): fecha só a janela; o painel fica.
+ d.querySelector('#pv-painel [data-pcm-abrir]').click();await settle(30);
+ await pcmMotivo(e,'confrontation');
+ await pcmAnexar(e,[new e.w.File(['png'],'conversa.png',{type:'image/png'}),new e.w.File(['png'],'foto.png',{type:'image/png'})]);
+ const x=pcmJanela(e).querySelectorAll('[data-pcm-tirar]')[0];x.focus();x.click();await settle();
+ assert.deepEqual([...pcmJanela(e).querySelectorAll('[data-pcm-anexos] li span')].map(s=>s.textContent),['foto.png']);
+ await pcmEscFora(e);
+ assert.equal(pcmJanela(e),null,'a janela fecha');
+ assert.ok(e.painel(),'o painel fica');assert.equal(e.w.__pme.painel()?.tipo,'envio');
+ assert.deepEqual(pcmLugares(e).botoes,['Abrir chamado no Melhor Envio','Abrir chamado no Melhor Envio']);
+ assert.equal(e.calls(PCM_ROTA,'POST').length,0);
+ // Sem a janela, o Esc fora dela fecha o painel, como sempre.
+ await pcmEscFora(e);assert.equal(e.painel(),null);
  assert.deepEqual([...e.w.__pme.barrados()],[]);
 });
 
@@ -1169,7 +1193,12 @@ test('M-1098: "Abrir chamado no Melhor Envio" sends the multipart POST (tipo, de
  // Enviando, o Esc não fecha nada (nem a janela, nem o painel).
  pcmNa(e,'[data-pcm-descricao]').dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();
  assert.ok(pcmJanela(e));assert.ok(e.painel());
+ // No Chrome o botão desligado perde o foco (vai ao body): o Esc também não fecha nada, e o painel relê no fim.
+ await pcmEscFora(e);
+ assert.ok(pcmJanela(e),'a janela fica (busy)');assert.equal(pcmJanela(e).dataset.busy,'1');
+ assert.ok(e.painel(),'o painel fica');const antesDoFim=e.w.__pme.painel();assert.equal(antesDoFim?.tipo,'envio');
  e.f.release(PCM_ROTA);await settle(40);
+ assert.equal(e.w.__pme.painel(),antesDoFim,'o mesmo painel');
  assert.equal(pcmJanela(e),null);
  const [post]=e.calls(PCM_ROTA,'POST');
  assert.deepEqual(post.body,{tipo:['confrontation'],descricao:[PCM_TEXTO],recebedor:['Não informado'],files:[{name:'conversa.png',type:'image/png',size:9}]});

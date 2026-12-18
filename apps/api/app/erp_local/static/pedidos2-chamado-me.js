@@ -134,7 +134,8 @@ async function pcmAbrir(){
   if(e.target.matches('[data-pcm-recebedor]')){j.recebedor=e.target.value;pcmPe(j);return;}
   if(e.target.matches('[data-pcm-descricao]')){j.descricao=e.target.value;pcmPe(j);}
  });
- // O Esc fica na janela: fecha só ela, nunca o painel de trás (pedidos2.js, pvPainelEsc).
+ // O Esc fica na janela: fecha só ela, nunca o painel de trás (pedidos2.js, pvPainelEsc). Com o foco fora dela (no body),
+ // o pvPainelEsc se segura enquanto a #pcm-janela existe e o cancel do <dialog> fecha só a janela.
  j.d.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();pcmFechar(j);}});
  pcmDesenhar(j);
  try{const d=await pcmPedir(pcmRota(j));if(!Array.isArray(d.motivos))throw new Error(PCM_SEM_RESPOSTA);j.dados=d;}

@@ -76,7 +76,10 @@ function pvPainelFechar({focus=false}={}){
 function pvPainelEsc(){
  const p=pvPainel;if(!p)return;
  // Uma janela do Flex aberta por cima (confirmação, "Não conseguiu entregar", Editar caso) fecha antes.
- if(document.querySelector('#fx-confirma,#fp-nao-entregue,#fp-editar'))return;
+ // M-1098 (18/12/2026): e a "Abrir chamado no Melhor Envio" (pedidos2-chamado-me.js). Com o foco fora dela (o × de um
+ // anexo redesenha a janela; enviando, os botões desligam) o Esc chega aqui: fecha só a janela (o cancel do <dialog>;
+ // enviando, o busy segura) e nunca o painel de trás.
+ if(document.querySelector('#fx-confirma,#fp-nao-entregue,#fp-editar,#pcm-janela'))return;
  if(pvEnviando(p)||p.mudar?.enviando||p.editar?.enviando)return;
  if(p.editar){p.editar=null;pvPainelDesenhar();return;}
  if(p.trocar||p.incluir||p.tirar){pvFecharCaixas(p);pvPainelDesenhar();return;}
