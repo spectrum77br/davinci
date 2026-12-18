@@ -974,12 +974,6 @@ const amazonCounts = computed(() => {
   }
   return n
 })
-// Contador da sub-aba "Pedidos Flex" (mesma base: respeita "Mostrar tudo").
-const flexPedidosCount = computed(() =>
-  tab.value !== 'flex'
-    ? 0
-    : rows.value.filter((c) => mostrarTudo.value || !escondido(c)).length,
-)
 
 // ---- Flex: avisos que vêm da tela de anúncios (02/10/2026) ----
 // Pedido Flex sem peça em SP (o robô de prioridade não trocou o lote): a

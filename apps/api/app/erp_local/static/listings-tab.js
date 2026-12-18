@@ -585,9 +585,11 @@ function anuFlexBotao(){
  const off=(d.tags||[]).some(t=>!t.ligado);
  return `<button type="button" class="catalog-bar-button${off?' is-filtered':''}" data-anu-flex aria-haspopup="dialog" title="${off?'Há tag com o Flex desligado':'Ligar e desligar o Flex por tag'}">Flex</button>`;
 }
-// "por FULANO em dd/mm às hh:mm" (o horário de Brasília, como o resto da tela).
+// "por FULANO em dd/mm às hh:mm" (o horário de Brasília, como o resto da tela). A data é lida aqui mesmo (revisão de
+// 18/12/2026: o fxData mora no flex-tab.js, que nem toda página carrega).
+const anuFlexData=iso=>{if(!iso)return null;const d=new Date(iso);return Number.isNaN(d.getTime())?null:d;};
 function anuFlexQuando(iso){
- const d=fxData(iso);if(!d)return '';
+ const d=anuFlexData(iso);if(!d)return '';
  const p=k=>d.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',...k});
  return `${p({day:'2-digit',month:'2-digit'})} às ${p({hour:'2-digit',minute:'2-digit',hour12:false})}`;
 }
@@ -608,15 +610,24 @@ function anuFlexNaLoja(t){
  if(fora.length)linhas.push(`<div class="anu-flex-laranja" data-anu-flex-nao-controla>${fora.length===(t.contas||[]).length?esc(ANU_FLEX_NAO_CONTROLA):`O sistema ainda não liga nem desliga pelo saldo em: ${esc(fora.map(c=>c.conta).join(', '))}.`}</div>`);
  return linhas.join('')||'<span class="anu-flex-cinza">—</span>';
 }
+// O andamento do trabalho: "Desligando… N de M"; sem o total ainda (o job conferindo as contas), só "Desligando…".
+function anuFlexAndamento(a){
+ const txt=a.acao==='ligar'?'Ligando…':'Desligando…';
+ return Number(a.total)>0?`${txt} ${anuFlexN(a.feitos)} de ${anuFlexN(a.total)}`:txt;
+}
 function anuFlexLinha(t,pode){
  const j=anuFlexJanela,id=String(t.tag_id),ocupada=j?.ocupada===id;
  const contas=(t.contas_por_plataforma||[]).map(p=>`<div>${esc(p.plataforma)}: ${esc((p.contas||[]).join(', '))}</div>`).join('')||'—';
- const anda=t.andamento?`<div class="anu-flex-anda" data-anu-flex-andamento>${t.andamento.acao==='ligar'?'Ligando…':'Desligando…'} ${anuFlexN(t.andamento.feitos)} de ${anuFlexN(t.andamento.total)}</div>`:'';
+ const anda=t.andamento?`<div class="anu-flex-anda" data-anu-flex-andamento>${anuFlexAndamento(t.andamento)}</div>`:'';
+ // Revisão de 18/12/2026: o que o último Ligar não conseguiu voltar (a tag ligada, nenhum trabalho rodando). Quem pode
+ // mudar tenta de novo (o PUT ligado=true com a tag já ligada põe o job de ligar outra vez).
+ const nv=Number(t.nao_voltaram)||0;
+ const naoVoltaram=t.ligado&&!t.andamento&&nv>0?`<div class="anu-flex-laranja" data-anu-flex-nao-voltaram>${anuFlexN(nv)} ${nv===1?'não voltou':'não voltaram'}${pode?` <button type="button" class="anu-flex-link" data-anu-flex-tentar="${esc(id)}"${ocupada?' disabled':''}>Tentar de novo</button>`:''}</div>`:'';
  const quem=!t.ligado&&(t.desligada_por||t.desligada_em)?`<div class="anu-flex-cinza" data-anu-flex-quem>por ${esc(t.desligada_por||'—')}${t.desligada_em?` em ${esc(anuFlexQuando(t.desligada_em))}`:''}</div>`:'';
  const trava=!pode||ocupada;
  const dica=pode?'':' title="Só administrador liga ou desliga"';
  const chave=`<label class="product-switch anu-flex-chave${trava?' is-apagado':''}"${dica}><span><input type="checkbox" data-anu-flex-tag="${esc(id)}" aria-label="Flex da tag ${esc(t.tag)}"${t.ligado?' checked':''}${trava?' disabled':''}${ocupada?' aria-busy="true"':''}><i></i><small>${t.ligado?'Ligado':'Desligado'}</small></span></label>`;
- return `<tr data-anu-flex-linha="${esc(id)}"><td class="anu-flex-tag">${esc(t.tag)}</td><td>${contas}</td><td>${anuFlexNaLoja(t)}</td><td>${chave}${quem}${anda}</td></tr>`;
+ return `<tr data-anu-flex-linha="${esc(id)}"><td class="anu-flex-tag">${esc(t.tag)}</td><td>${contas}</td><td>${anuFlexNaLoja(t)}</td><td>${chave}${quem}${anda}${naoVoltaram}</td></tr>`;
 }
 function anuFlexDesenhar(){
  const j=anuFlexJanela;if(!j||!j.dialog.isConnected)return;
@@ -631,7 +642,10 @@ function anuFlexAbrir(){
  const d=openProductDialog('anu-flex','Flex',`<button type="button" class="pm-fin-x" data-anu-flex-fechar aria-label="Fechar" title="Fechar">×</button><p class="anu-flex-topo">${esc(ANU_FLEX_TOPO)}</p><div class="anu-flex-corpo" data-anu-flex-corpo></div><p class="p2-dialog-error" role="alert" data-anu-flex-erro hidden></p><p class="anu-flex-rodape">${esc(ANU_FLEX_RODAPE)}</p><div class="form-footer"><button type="button" class="secondary" data-anu-flex-fechar>Fechar</button></div>`);
  d.classList.add('pm-fin-dialog','anu-flex-dialog');d.tabIndex=-1;
  const j={dialog:d,erro:'',ocupada:null,timer:null};anuFlexJanela=j;
- d.addEventListener('click',e=>{if(e.target.closest('[data-anu-flex-fechar]'))anuFlexFechar();});
+ d.addEventListener('click',e=>{
+  if(e.target.closest('[data-anu-flex-fechar]')){anuFlexFechar();return;}
+  const tentar=e.target.closest('[data-anu-flex-tentar]');if(tentar&&!tentar.disabled)anuFlexTentar(tentar.dataset.anuFlexTentar);
+ });
  d.addEventListener('change',e=>{const inp=e.target.closest('[data-anu-flex-tag]');if(inp)anuFlexMudar(inp.dataset.anuFlexTag,inp.checked);});
  d.addEventListener('close',()=>{if(anuFlexJanela===j)anuFlexFechar();});
  // Relê a cada 10 s enquanto a janela está aberta e há trabalho rodando (o andamento de cada tag).
@@ -655,6 +669,34 @@ function anuFlexConfirmar(titulo,corpoHtml,ok,perigo){
   d.querySelector('[data-anu-flex-nao]').focus();
  });
 }
+// O PUT da tag (ligar, desligar ou o "Tentar de novo"): a resposta traz a lista nova. Erro: a mensagem do servidor na
+// própria janela e a lista relida do servidor (revisão de 18/12/2026: no 503 a tag já mudou lá — a fila é que não
+// pegou —, então desvirar o interruptor mostrava o contrário do real).
+async function anuFlexEnviar(j,id,ligar,antesDados=anuFlex.dados){
+ const antes=anuFlexMarca(antesDados);
+ j.erro='';j.ocupada=String(id);
+ anuFlexDesenhar();
+ try{
+  const d=await anuFlexApi(`/api/flex/tags/${encodeURIComponent(id)}`,{method:'PUT',body:{ligado:ligar}});
+  anuFlex={state:'ok',dados:d,erroEm:0,promise:null};
+ }catch(e){
+  j.erro=anuFlexErro(e);
+  if(anuFlexJanela===j)j.ocupada=null;
+  await anuFlexLer();
+  // Sem resposta nem na releitura: a janela volta como estava antes do clique.
+  if(anuFlex.state!=='ok')anuFlex.dados=antesDados;
+ }finally{
+  if(anuFlexJanela===j)j.ocupada=null;
+  anuFlexDesenhar();
+  // O botão da barra troca de cor quando a primeira tag desliga ou a última liga.
+  if(anuFlexMarca(anuFlex.dados)!==antes&&anuOnTab())anuRender();
+ }
+}
+// "Tentar de novo" (o que não voltou no último Ligar): sem confirmação — é ligar de novo o que já devia estar ligado.
+function anuFlexTentar(id){
+ const j=anuFlexJanela;if(!j||j.ocupada)return;
+ return anuFlexEnviar(j,id,true);
+}
 async function anuFlexMudar(id,ligar){
  const j=anuFlexJanela,t=(anuFlex.dados?.tags||[]).find(x=>String(x.tag_id)===String(id));
  if(!j||!t||j.ocupada){anuFlexDesenhar();return;}
@@ -665,23 +707,9 @@ async function anuFlexMudar(id,ligar){
  if(anuFlexJanela!==j)return;
  if(!sim){anuFlexDesenhar();return;}  // o interruptor volta como estava
  // O interruptor muda na hora; a resposta traz a lista nova (com o andamento).
- const antes=anuFlexMarca(anuFlex.dados);
- j.erro='';j.ocupada=String(id);
+ const antesDados=anuFlex.dados;
  anuFlex.dados={...anuFlex.dados,tags:anuFlex.dados.tags.map(x=>String(x.tag_id)===String(id)?{...x,ligado:ligar}:x)};
- anuFlexDesenhar();
- try{
-  const d=await anuFlexApi(`/api/flex/tags/${encodeURIComponent(id)}`,{method:'PUT',body:{ligado:ligar}});
-  anuFlex={state:'ok',dados:d,erroEm:0,promise:null};
- }catch(e){
-  // Erro: a mensagem do servidor na própria janela, e o interruptor volta.
-  j.erro=anuFlexErro(e);
-  anuFlex.dados={...anuFlex.dados,tags:anuFlex.dados.tags.map(x=>String(x.tag_id)===String(id)?{...x,ligado:!ligar}:x)};
- }finally{
-  if(anuFlexJanela===j)j.ocupada=null;
-  anuFlexDesenhar();
-  // O botão da barra troca de cor quando a primeira tag desliga ou a última liga.
-  if(anuFlexMarca(anuFlex.dados)!==antes&&anuOnTab())anuRender();
- }
+ await anuFlexEnviar(j,id,ligar,antesDados);
 }
 document.addEventListener('click',e=>{
  if(!e.target.closest?.('[data-anu-flex]')||!anuOnTab())return;

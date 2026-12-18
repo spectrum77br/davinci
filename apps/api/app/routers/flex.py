@@ -109,6 +109,7 @@ from app.services import (
     flex_tag_em_uso,
     flex_tags,
     flex_textos,
+    saldo_lojas_erp,
 )
 from app.services.quem_fez import nome_do_usuario
 
@@ -382,6 +383,8 @@ async def config(session: Sessao, user: Ver) -> FlexConfigOut:
         n_desliga=cfg.n_desliga,
         kits=cfg.kits,
         aprovar_sozinho=flex_config.aprovar_sozinho(),
+        flex_pelo_estoque=saldo_lojas_erp.flex_pelo_estoque(),
+        teto_ligar_por_conta=flex_motor._TETO_LIGAR_CONTA,
         max_anuncios_por_familia=cfg.max_anuncios_por_familia,
         teto_escritas_por_rodada=max(0, int(s.flex_teto_escritas_por_rodada or 0)),
         shopee_canais=sorted(flex_envio.canais_shopee_flex()),
@@ -986,7 +989,12 @@ async def mudar_tag(tag_id: UUID, body: FlexTagIn, session: Sessao, user: QuemVe
     levam 403. Desligar começa na hora (job `flex_emergencia_run`, o ritmo da emergência) e nada
     volta a ligar até um administrador ligar de novo; ligar enfileira uma rodada (tudo volta pela
     regra do saldo) e o job que liga de novo os que o botão desligou nas contas que o robô ainda
-    não controla. Devolve a lista nova."""
+    não controla. Devolve a lista nova.
+
+    Revisão de 18/12/2026: ligar com o desligamento da tag (ou a emergência) ainda rodando leva
+    409 "desligando" (espere terminar). Ligar com a tag já ligada, sem trabalho rodando e com
+    anúncios que não voltaram no último Ligar (`nao_voltaram`): põe o job de ligar de novo (o
+    "Tentar de novo" da janela)."""
     if user.role != UserRole.ADMIN:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,

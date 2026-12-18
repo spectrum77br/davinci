@@ -12,7 +12,7 @@ Nenhuma chamada externa: os clientes falsos de tests/test_flex_motor.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app import worker
 from app.models import FlexEmergencia, FlexTagDesligada, UserRole
@@ -157,16 +157,21 @@ async def test_emergencia_rodando_so_desliga_as_tags_de_novo(
     c, db, client, make_user, auth_as, estoque
 ):
     """Um 2º clique com a emergência ainda na fila não cria outra: devolve a mesma e só põe de
-    novo a marca nas tags (uma tag ligada no meio tempo volta a ficar desligada)."""
+    novo a marca nas tags (a tag sem a marca — por exemplo a que entrou no cadastro depois — fica
+    desligada). Revisão de 18/12/2026: ligar uma tag com a emergência rodando leva 409."""
     await _cenario(c)
     await db.commit()
     admin = await _admin(db, make_user, auth_as)
     r1 = (await client.post("/api/flex/emergencia")).json()
     await db.refresh(admin)
     r = await client.put(f"/api/flex/tags/{c.tags['.sp']}", json={"ligado": True})
-    assert r.status_code == 200, r.text
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "desligando"), r.text
+    assert "espere o desligamento terminar" in r.json()["detail"]["detalhe"]
     await db.rollback()
-    assert await db.get(FlexTagDesligada, c.tags[".sp"], populate_existing=True) is None
+    assert await db.get(FlexTagDesligada, c.tags[".sp"], populate_existing=True) is not None
+    # A marca some por fora (a tag nova no cadastro): o 2º clique põe de novo.
+    await db.execute(delete(FlexTagDesligada).where(FlexTagDesligada.tag_id == c.tags[".sp"]))
+    await db.commit()
 
     await db.refresh(admin)
     r2 = (await client.post("/api/flex/emergencia")).json()
@@ -175,5 +180,5 @@ async def test_emergencia_rodando_so_desliga_as_tags_de_novo(
     assert await db.get(FlexTagDesligada, c.tags[".sp"], populate_existing=True) is not None
     emergencias = [t for t in await _trabalhos(db) if t.tag_id is None]
     assert [e.id for e in emergencias] == [r1["id"]]
-    assert [nome for nome, _ in estoque.jobs].count("flex_emergencia_run") == 2  # emergência e .sp
+    assert [nome for nome, _ in estoque.jobs].count("flex_emergencia_run") == 1  # só a emergência
     assert isinstance(emergencias[0], FlexEmergencia)

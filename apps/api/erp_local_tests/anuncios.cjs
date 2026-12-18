@@ -2479,7 +2479,7 @@ function flexTags({pode=true,sp={},cd={}}={}){
 const codeFlexRapido=code.replace('const ANU_FLEX_RELER_MS=10000;','const ANU_FLEX_RELER_MS=25;');
 async function setupFlex(opts={}){
  const f=fake(opts);f.flexTags=opts.flexTags===undefined?flexTags():opts.flexTags;
- const e=await setupCom(f,{codigo:codeFlexRapido});await e.listings();
+ const e=await setupCom(f,{codigo:opts.codigo||codeFlexRapido});await e.listings();
  e.janela=()=>e.d.getElementById('anu-flex');
  e.confirma=()=>e.d.getElementById('anu-flex-confirma');
  e.botaoFlex=()=>e.d.querySelector('#anuncios-bar [data-anu-flex]');
@@ -2591,9 +2591,10 @@ test('M-1113: turning a tag off asks first (Voltar keeps it on and sends nothing
  leituras=e.gets().length;await wait(80);assert.equal(e.gets().length,leituras);
 });
 
-test('M-1113: turning a tag back on asks with its own text; a server error shows in the window and the switch goes back',async()=>{
+test('M-1113: turning a tag back on asks with its own text; a server error shows in the window and the window re-reads the server (the 503 already changed the tag there; the 403 did not)',async()=>{
  const e=await setupFlex({flexTags:flexTags({cd:{ligado:false,desligada_em:'2026-12-18T23:30:00Z',desligada_por:'joana',ligados:0}})}),d=e.d;
- e.f.flexPut=()=>[503,{detail:{code:'fila_indisponivel',detalhe:'o Flex da tag mudou, mas o trabalho na loja não começou; tente de novo em instantes'}}];
+ // Revisão de 18/12/2026: no 503 a tag já mudou no servidor (o commit vem antes da fila) — a releitura mostra Ligado.
+ e.f.flexPut=()=>{e.f.flexTags=flexTags();return [503,{detail:{code:'fila_indisponivel',detalhe:'o Flex da tag mudou, mas o trabalho na loja não começou; tente de novo em instantes'}}];};
  e.botaoFlex().click();await settle();
  assert.equal(e.chave(TAG_CD).checked,false);
  e.chave(TAG_CD).click();await settle();
@@ -2601,16 +2602,73 @@ test('M-1113: turning a tag back on asks with its own text; a server error shows
  assert.equal(c.querySelector('h2').textContent,'Ligar o Flex da tag .cd?');
  assert.deepEqual([...c.querySelectorAll('p')].map(p=>p.textContent),['O sistema liga de novo o Flex dos anúncios com saldo no .cd.']);
  assert.deepEqual([...c.querySelectorAll('.form-footer button')].map(b=>[b.textContent,b.classList.contains('danger')]),[['Voltar',false],['Ligar o Flex da .cd',false]]);
+ const gets=e.gets().length;
  c.querySelector('[data-anu-flex-sim]').click();await settle(12);
  assert.deepEqual(e.puts().map(x=>x.body),[{ligado:true}]);
  const erro=e.janela().querySelector('[data-anu-flex-erro]');
  assert.equal(erro.hidden,false);assert.equal(erro.textContent,'o Flex da tag mudou, mas o trabalho na loja não começou; tente de novo em instantes');
- assert.equal(e.chave(TAG_CD).checked,false,'o interruptor volta');
- assert.ok(e.botaoFlex().classList.contains('is-filtered'));
- // 403 (não é administrador): a frase da tela.
+ assert.equal(e.gets().length,gets+1,'releu GET /api/flex/tags');
+ assert.equal(e.chave(TAG_CD).checked,true,'o que o servidor diz: a tag ficou ligada');
+ assert.equal(e.botaoFlex().classList.contains('is-filtered'),false,'tudo ligado: o botão volta a ficar claro');
+ // 403 (não é administrador): a frase da tela, e a releitura mostra a tag como estava.
+ e.f.flexTags=flexTags({cd:{ligado:false,desligada_em:'2026-12-18T23:30:00Z',desligada_por:'joana',ligados:0}});
+ e.janela().querySelector('.pm-fin-x').click();await settle();e.botaoFlex().click();await settle(12);
  e.f.flexPut=()=>[403,{detail:{code:'so_admin',detalhe:'só um administrador liga ou desliga o Flex'}}];
  e.chave(TAG_CD).click();await settle();e.confirma().querySelector('[data-anu-flex-sim]').click();await settle(12);
  assert.equal(e.janela().querySelector('[data-anu-flex-erro]').textContent,'Só administrador liga ou desliga o Flex.');
+ assert.equal(e.chave(TAG_CD).checked,false,'o interruptor volta');
+ // 409 (o desligamento ainda roda): a frase do servidor.
+ e.f.flexPut=()=>[409,{detail:{code:'desligando',detalhe:'espere o desligamento terminar: o desligamento da tag ainda está rodando (a janela mostra o andamento)'}}];
+ e.chave(TAG_CD).click();await settle();e.confirma().querySelector('[data-anu-flex-sim]').click();await settle(12);
+ assert.match(e.janela().querySelector('[data-anu-flex-erro]').textContent,/^espere o desligamento terminar/);
+ assert.equal(e.chave(TAG_CD).checked,false);
+});
+
+// ─── Revisão de 18/12/2026 da janela Flex ────────────────────────────────────────────────────────────────────────
+test('Revisão 18/12: while the job has no total yet the row says just "Desligando…" (never "0 de 0")',async()=>{
+ const e=await setupFlex({flexTags:flexTags({cd:{ligado:false,desligada_em:'2026-12-18T23:30:00Z',desligada_por:'joana',andamento:{id:9,acao:'desligar',feitos:0,total:0}}})});
+ e.botaoFlex().click();await settle();
+ const linha=e.janela().querySelector(`[data-anu-flex-linha="${TAG_CD}"]`);
+ assert.equal(linha.querySelector('[data-anu-flex-andamento]').textContent,'Desligando…');
+ e.f.flexTags=flexTags({cd:{ligado:false,desligada_em:'2026-12-18T23:30:00Z',desligada_por:'joana',andamento:{id:9,acao:'desligar',feitos:12,total:6756}}});
+ await wait(60);await settle();
+ assert.equal(e.janela().querySelector(`[data-anu-flex-linha="${TAG_CD}"] [data-anu-flex-andamento]`).textContent,'Desligando… 12 de 6.756');
+});
+
+test('Revisão 18/12: "N não voltaram" under the switch with "Tentar de novo" (PUT ligado=true, no question asked); only for whoever can change it; hidden while a job runs or the tag is off',async()=>{
+ const e=await setupFlex({flexTags:flexTags({cd:{nao_voltaram:3}})});
+ e.f.flexPut=(id,corpo)=>{assert.equal(id,TAG_CD);return [200,flexTags({cd:{andamento:{id:11,acao:'ligar',feitos:0,total:3}}})];};
+ e.botaoFlex().click();await settle();
+ const linha=()=>e.janela().querySelector(`[data-anu-flex-linha="${TAG_CD}"]`);
+ const nv=linha().querySelector('[data-anu-flex-nao-voltaram]');
+ assert.ok(nv.classList.contains('anu-flex-laranja'));
+ assert.equal(nv.textContent.replace(/\s+/g,' ').trim(),'3 não voltaram Tentar de novo');
+ assert.equal(e.janela().querySelector(`[data-anu-flex-linha="${TAG_SP}"] [data-anu-flex-nao-voltaram]`),null,'0: nada');
+ const css=fs.readFileSync(path.join(assets,'bling-layout.css'),'utf8');
+ assert.ok(css.includes('.anu-flex-dialog .anu-flex-link{'),'o link do tema');
+ nv.querySelector('[data-anu-flex-tentar]').click();await settle(12);
+ assert.equal(e.confirma(),null,'sem pergunta');
+ assert.deepEqual(e.puts().map(c=>[c.path,c.body]),[[`/api/flex/tags/${TAG_CD}`,{ligado:true}]]);
+ assert.equal(linha().querySelector('[data-anu-flex-andamento]').textContent,'Ligando… 0 de 3');
+ assert.equal(linha().querySelector('[data-anu-flex-nao-voltaram]'),null,'com o trabalho rodando, o andamento');
+ // Quem não pode mudar vê o número, sem o botão.
+ const ver=await setupFlex({flexTags:flexTags({pode:false,cd:{nao_voltaram:1}})});
+ ver.botaoFlex().click();await settle();
+ const so=ver.janela().querySelector(`[data-anu-flex-linha="${TAG_CD}"] [data-anu-flex-nao-voltaram]`);
+ assert.equal(so.textContent.trim(),'1 não voltou');assert.equal(so.querySelector('button'),null);
+ // A tag desligada: não aparece (ainda não houve o Ligar).
+ const off=await setupFlex({flexTags:flexTags({cd:{ligado:false,nao_voltaram:2}})});
+ off.botaoFlex().click();await settle();
+ assert.equal(off.janela().querySelector('[data-anu-flex-nao-voltaram]'),null);
+});
+
+test('Revisão 18/12: the Flex window does not need flex-tab.js (its own date: "por FULANO em dd/mm às hh:mm")',async()=>{
+ const semFlexTab=codeFlexRapido.replace(fs.readFileSync(path.join(assets,'flex-tab.js'),'utf8'),'');
+ assert.notEqual(semFlexTab,codeFlexRapido);
+ const e=await setupFlex({codigo:semFlexTab,flexTags:flexTags({cd:{ligado:false,desligada_em:'2026-12-18T23:30:00Z',desligada_por:'joana'}})});
+ assert.ok(!semFlexTab.includes('const fxData='),'sem o fxData do flex-tab.js');
+ e.botaoFlex().click();await settle();
+ assert.equal(e.janela().querySelector(`[data-anu-flex-linha="${TAG_CD}"] [data-anu-flex-quem]`).textContent,'por joana em 18/12 às 20:30');
 });
 
 test('M-1113: whoever is not an administrator sees the window with the switches locked and sends nothing',async()=>{

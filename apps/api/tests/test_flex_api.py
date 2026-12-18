@@ -225,6 +225,9 @@ async def test_config_sem_segredo(client: AsyncClient, cena, auth_as: Callable):
     assert (c["modo"], c["pode_escrever"]) == ("observar", False)
     assert (c["n_liga"], c["n_desliga"], c["max_anuncios_por_familia"]) == (3, 1, 0)
     assert c["shopee_canais"] == ["90022"]
+    # Revisão de 18/12/2026: a chave do Flex pelo Estoque (desligada nos testes de antes, conftest)
+    # e o teto de ligar por conta, para os textos da Logística › Flex.
+    assert (c["flex_pelo_estoque"], c["teto_ligar_por_conta"]) == (False, 500)
     contas = {x["id"]: x for x in c["contas"]}
     assert contas[str(cena["conta_id"])] == {
         "id": str(cena["conta_id"]),

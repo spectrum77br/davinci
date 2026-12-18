@@ -120,13 +120,13 @@ const CONFIG = () => ({
 })
 const EMERGENCIA = (status, resumo) => ({ id: 7, status, modo: 'ativo', escreve: true, erro: null, ja_em_andamento: false, resumo: { botao_flex: true, ...resumo } })
 
-async function montarAjustes({ canEdit = true, emergencia = null } = {}) {
+async function montarAjustes({ canEdit = true, emergencia = null, config = {} } = {}) {
   const w = { chamadas: [], toasts: [], navegacoes: [], confirmacoes: [], mudou: 0, emergencia }
   w.api = async (url, opts = {}) => {
     const metodo = opts.method || 'GET'
     w.chamadas.push([metodo, url])
     await new Promise((r) => esperaDeVerdade(r, 0))
-    if (url === '/api/flex/config') return CONFIG()
+    if (url === '/api/flex/config') return { ...CONFIG(), ...config }
     if (url === '/api/flex/emergencia/ultima') return w.emergencia
     if (url === '/api/flex/emergencia/7') return w.emergencia
     if (url === '/api/flex/sincronizar' && metodo === 'POST') return { enfileirado: true, modo: 'ativo', motivo: null }
@@ -270,6 +270,43 @@ function montarErpTelas(rota, carregados = []) {
     assert.equal(t.$('[data-flex-sincronizar]'), null)
     assert.equal(t.$('[data-flex-emergencia]'), null)
     assert.ok(t.$('[data-flex-grupos]') && t.$('[data-flex-regra]'))
+    t.fechar()
+  }
+
+  // ================================================================ (a2) os textos seguem a chave do Flex pelo Estoque
+  // Revisão de 18/12/2026 (print_flex_1812_6): as Regras diziam "ligando até 50 anúncios por vez" e o "Aprovar
+  // sozinho" falava de "conferidas no Bling" — com a chave FLEX_PELO_ESTOQUE (M-1110/M-1111) não é assim.
+  const trocarAprovar = async (t) => {
+    t.$('[data-flex-ajustes-alterar]').click()
+    await esperar()
+    const caixa = t.$('[data-flex-ajustes-aprovar-sozinho-form] input')
+    caixa.checked = true
+    caixa.dispatchEvent(new window.Event('change', { bubbles: true }))
+    await esperar()
+    ;[...t.$$('[data-flex-ajustes-form] button')].find((b) => texto(b) === 'Salvar').click()
+    await esperar()
+    return t.w.confirmacoes.at(-1) || ''
+  }
+  {
+    const t = await montarAjustes({ config: { flex_pelo_estoque: true, teto_ligar_por_conta: 500, aprovar_sozinho: false } })
+    const regras = [...t.$$('[data-flex-regras] li')].map(texto)
+    assert.ok(regras.includes('Confere sozinho a cada 15 min (ou no Sincronizar Flex), desligando o que for preciso e ligando até 500 anúncios por conta de cada vez. A cada 1 hora confere de novo os que devem estar ligados e liga de novo o que estiver desligado.'), regras.join('\n'))
+    assert.ok(!regras.some((r) => /50 anúncios por vez/.test(r)))
+    const dica = t.$('[data-flex-ajustes-aprovar-sozinho]').getAttribute('title')
+    assert.doesNotMatch(dica, /conferidas no Bling/)
+    assert.match(dica, /pelo Estoque do DaVinci, sem Bling e sem aprovação/)
+    const aviso = await trocarAprovar(t)
+    assert.match(aviso, /Aprovar sozinho: com o Flex pelo Estoque ligado, o sistema já liga sozinho \(sem Bling e sem aprovação\)/)
+    assert.doesNotMatch(aviso, /conferidas no Bling/)
+    t.fechar()
+  }
+  {
+    // A chave desligada (a volta ao de antes): os textos de antes.
+    const t = await montarAjustes({ config: { flex_pelo_estoque: false, aprovar_sozinho: false } })
+    const regras = [...t.$$('[data-flex-regras] li')].map(texto)
+    assert.ok(regras.includes('Confere sozinho a cada 15 min (ou no Sincronizar Flex), desligando o que for preciso e ligando até 50 anúncios por vez.'), regras.join('\n'))
+    assert.match(t.$('[data-flex-ajustes-aprovar-sozinho]').getAttribute('title'), /conferidas no Bling/)
+    assert.match(await trocarAprovar(t), /peças em Cidade Teste conferidas no Bling/)
     t.fechar()
   }
 

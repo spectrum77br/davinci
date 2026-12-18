@@ -153,7 +153,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import and_, delete, func, or_, select, text, true, tuple_, update
+from sqlalchemy import and_, func, or_, select, text, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -233,10 +233,13 @@ _SEM_PERMISSAO_SEGUIDOS = 3
 # dos 1000/min do ML: a maior conta (≈2.000 anúncios) sai num job só.
 _TETO_EMERGENCIA = 3000
 _EMERGENCIA_PARALELO = 4
-# M-1112: o botão Flex desliga a tag inteira num job só (a .cd tinha 6.756 ligados e 2.969 nunca
-# lidos em 18/12/2026; no ritmo da emergência, perto de 40 min — o job tem 1 h). O que sobrar a
-# rodada desliga (a conta da tag desligada é relida de hora em hora).
+# M-1112: o botão Flex desliga a tag inteira num job só. Revisão de 18/12/2026: a .cd tem 6.756
+# ligados e 15.993 nunca lidos (22.749 alvos, acima do teto); cada nunca lido do ML é lido antes de
+# escrever, dentro dos 540/min do processo divididos com a rodada. O job para sozinho em
+# `_PRAZO_BOTAO_FLEX_S` (antes do timeout de 1 h do worker, que o mataria no meio); o que sobrar a
+# rodada desliga e guarda na lista do botão, como o job.
 _TETO_BOTAO_FLEX = 15000
+_PRAZO_BOTAO_FLEX_S = 3000
 # Andamento da emergência gravado no banco (a tela consulta) de tanto em tanto.
 _EMERGENCIA_PROGRESSO_S = 2.0
 # Emergência: quanto espera (s) a trava de um anúncio que a rodada está
@@ -4063,9 +4066,19 @@ async def _escrever(
     bling_id: int | None = None,
     motivo: str | None = None,
     ao_chamar: Callable[[flex_api.ResultadoFlex], None] | None = None,
+    tag_id: UUID | None = None,
+    estava_ligado: bool | None = None,
 ) -> str:
     """Uma escrita, serializada por anúncio: trava → relê o estado → confere
     se ainda é preciso → chama → grava estado + trilha (commit solta a trava).
+
+    `tag_id` (M-1112, revisão de 18/12/2026): a tag da conta no botão Flex. No DESLIGAR
+    ("emergencia" do job do botão e da emergência, "desligar" da rodada) ela tem de continuar
+    desligada, e no `_LIGAR_TAG` ligada — conferido aqui, dentro da trava do anúncio ("tag_mudou":
+    nada escrito). O DESLIGAR que valeu, com o motivo da tag e o anúncio ligado antes, entra na
+    lista `flex_tag_desligou` na mesma transação da trilha; o `_LIGAR_TAG` que valeu (ou que achou
+    o anúncio já ligado) sai dela. `estava_ligado`: o anúncio do ML nunca lido, lido logo antes
+    pelo job (o estado gravado não diz).
 
     `ao_chamar` recebe a resposta da plataforma (só quando ela foi chamada):
     é por ela que `_aplicar` para a conta no 1º 429 / token recusado.
@@ -4092,6 +4105,10 @@ async def _escrever(
         )
         if not travou:
             return "ocupado"
+        if tag_id is not None and acao in ("emergencia", "desligar", _LIGAR_TAG):
+            desligada = await flex_tags.tag_desligada(s, tag_id)
+            if desligada is (acao == _LIGAR_TAG):
+                return "tag_mudou"
         est = await s.get(FlexAnuncioEstado, (integration_id, external_id))
         if acao == _DESLIGAR_VENDA:
             if est is None:
@@ -4146,12 +4163,14 @@ async def _escrever(
                 # chamar — a aprovação já saiu, nada volta a ligar sozinho.
                 est.atualizado_em = agora
                 return "ja_desligado"
+        elif acao == _LIGAR_TAG:
+            if est is None or est.observado == LIGADO:
+                if tag_id is not None:
+                    await flex_tags.tirar_um(s, tag_id, integration_id, external_id)
+                return "mudou" if est is None else "ja_ligado"
+            est.motivo = motivo or est.motivo
         elif est is None:
             return "mudou"
-        elif acao == _LIGAR_TAG:
-            if est.observado == LIGADO:
-                return "ja_ligado"
-            est.motivo = motivo or est.motivo
         elif acao == "ligar" and not (
             est.desejado == LIGADO
             and (flex_config.sem_aprovacao() or est.aprovado_em is not None)
@@ -4263,6 +4282,24 @@ async def _escrever(
         religado = religar and res.ok and est.observado == LIGADO
         if religado:
             est.desligado_fora_em = None
+        if tag_id is not None and res.ok:
+            if acao == _LIGAR_TAG:
+                if est.observado == LIGADO:
+                    await flex_tags.tirar_um(s, tag_id, integration_id, external_id)
+            elif (
+                na_trilha == "desligar"
+                and est.observado == DESLIGADO
+                and (est.motivo or "").startswith(flex_tags.MOTIVO_BOTAO)
+                # Ligado antes: o estado gravado, a leitura do job (ML nunca lido) ou a Shopee,
+                # que lê antes de escrever ("já estava assim" = já estava desligado).
+                and res.detalhe != "já estava assim"
+                and (
+                    antes == LIGADO
+                    or estava_ligado is True
+                    or plataforma == flex_envio.PLATAFORMA_SHOPEE
+                )
+            ):
+                await flex_tags.guardar_um(s, tag_id, integration_id, external_id, plataforma)
         s.add(
             _log(
                 acao="emergencia" if acao == "emergencia" else na_trilha,
@@ -4333,9 +4370,14 @@ async def _aplicar(
     por: UUID | None,
     resumo: dict,
     prazo: float | None = None,
+    tags_desligadas: Mapping[UUID, tuple[UUID, str]] | None = None,
 ) -> None:
     """Faz (ou simula) as escritas da rodada: primeiro TODO desligar, depois os
     ligar aprovados.
+
+    `tags_desligadas` (M-1112, revisão de 18/12/2026): {conta: (tag, motivo)} das tags desligadas
+    no botão Flex — o DESLIGAR nelas confere a tag dentro da trava e entra na lista
+    `flex_tag_desligou` (ligar a tag de novo volta os mesmos), como o do job do botão.
 
     DESLIGAR não tem teto por rodada (07/12/2026 — antes eram 50, e com a fila
     cheia o anúncio que vendia sem peça em SP esperava rodadas): vão todos,
@@ -4461,6 +4503,7 @@ async def _aplicar(
                 resumo["adiados_teto_ligar"] = resumo.get("adiados_teto_ligar", 0) + 1
                 return
             ligar_por_conta[a.integration_id] += 1
+        marca = (tags_desligadas or {}).get(a.integration_id)
         tipo = await _escrever(
             cli,
             integration_id=a.integration_id,
@@ -4471,8 +4514,9 @@ async def _aplicar(
             por=por,
             skus_sp=a.skus_sp,
             ao_chamar=_vigiar(a.integration_id),
+            tag_id=marca[0] if marca is not None and a.acao == "desligar" else None,
         )
-        if tipo in ("ocupado", "mudou"):
+        if tipo in ("ocupado", "mudou", "tag_mudou"):
             resumo[tipo] = resumo.get(tipo, 0) + 1
             if a.acao == "desligar":
                 desligar_por_conta[a.integration_id] -= 1  # não chamou a plataforma
@@ -5018,7 +5062,14 @@ async def _rodada(
     # Tag da conta não lida (M-370): nada é ligado.
     acoes = [a for a in acoes if a.acao != "ligar" or not flex_local.so_desliga(a.integration_id)]
     await _aplicar(
-        acoes, integracoes, clientes, modo=modo, por=por, resumo=resumo, prazo=prazo_escritas
+        acoes,
+        integracoes,
+        clientes,
+        modo=modo,
+        por=por,
+        resumo=resumo,
+        prazo=prazo_escritas,
+        tags_desligadas=desligadas,
     )
 
 
@@ -5354,6 +5405,26 @@ async def _gravar_andamento(
             linha.erro = erro[:500]
 
 
+# Revisão de 18/12/2026: o job "bate o coração" (só `atualizado_em`) de tanto em tanto, também na
+# conferência das contas e na descoberta, que na .cd levam minutos sem gravar andamento — sem isso,
+# 10 min sem gravar parecia job morto (flex_tags._trabalho_vivo) e ligar a tag passava pelo 409.
+_BATIMENTO_S = 60.0
+
+
+async def _batimento(emergencia_id: int) -> None:
+    while True:
+        await asyncio.sleep(_BATIMENTO_S)
+        try:
+            async with session_scope() as s:
+                await s.execute(
+                    update(FlexEmergencia)
+                    .where(FlexEmergencia.id == emergencia_id, FlexEmergencia.status == "rodando")
+                    .values(atualizado_em=_agora())
+                )
+        except Exception as exc:  # noqa: BLE001 — o batimento não derruba o job
+            logger.warning("flex_emergencia_batimento", id=emergencia_id, erro=str(exc)[:200])
+
+
 async def executar_emergencia(emergencia_id: int) -> dict:
     """O job da emergência: desliga o Flex de tudo nas contas da linha.
 
@@ -5398,8 +5469,10 @@ async def executar_emergencia(emergencia_id: int) -> dict:
     # mudado entre o clique e o job — vale o lado seguro).
     escreve = flex_config.pode_escrever(m) and flex_config.pode_escrever()
     resumo["escreve"] = escreve
+    batimento: asyncio.Task | None = None
     try:
         await _gravar_andamento(emergencia_id, resumo, status="rodando")
+        batimento = asyncio.create_task(_batimento(emergencia_id))
         with flex_local.fixar(local):
             if acao_job == "ligar" and tag_id is not None:
                 await _religar_tag(
@@ -5408,12 +5481,15 @@ async def executar_emergencia(emergencia_id: int) -> dict:
             else:
                 await _executar_emergencia(
                     emergencia_id, resumo, modo=m, escreve=escreve, por=por, escopo=escopo,
-                    aprovados=aprovados,
+                    aprovados=aprovados, tag_id=tag_id,
                 )
     except Exception as exc:  # noqa: BLE001 — a tela tem de ver que parou
         logger.exception("flex_emergencia_falhou", id=emergencia_id)
         await _gravar_andamento(emergencia_id, resumo, status="falhou", erro=str(exc))
         raise
+    finally:
+        if batimento is not None:
+            batimento.cancel()
     await _gravar_andamento(emergencia_id, resumo, status="concluida")
     logger.warning("flex_emergencia", id=emergencia_id, por=str(por) if por else None, **resumo)
     return resumo
@@ -5428,8 +5504,18 @@ async def _executar_emergencia(
     por: UUID | None,
     escopo: set[UUID] | None,
     aprovados: set[tuple[UUID, str]],
+    tag_id: UUID | None = None,
 ) -> None:
+    """O desligar da emergência e do botão Flex (`resumo["botao_flex"]`; `tag_id` = a tag do botão,
+    None = a emergência da M-1114, todas as tags).
+
+    Revisão de 18/12/2026: (1) a tag do botão é conferida no começo, a cada gravação do andamento e
+    dentro da trava de cada anúncio (`_escrever`) — religada, o job para; (2) cada anúncio desligado
+    entra na lista `flex_tag_desligou` na hora da escrita (o job que morre no meio não perde
+    nada); (3) o job do botão para sozinho em `_PRAZO_BOTAO_FLEX_S` (o resto, a rodada desliga e
+    guarda)."""
     m = modo
+    inicio = time.monotonic()
     contas = flex_config.contas()
     # M-1112: o botão Flex alcança TODAS as contas da tag (a .cd que espera liberação também),
     # estejam ou não na lista do Flex — o escopo é exatamente o do trabalho.
@@ -5440,19 +5526,13 @@ async def _executar_emergencia(
         contas = frozenset(contas) & frozenset(escopo)
     agora = _agora()
     async with session_scope() as s:
+        if botao and tag_id is not None and not await flex_tags.tag_desligada(s, tag_id):
+            resumo["motivo"] = "a tag foi ligada de novo antes de desligar"
+            return
         integracoes = await integracoes_permitidas(s, contas)
-        # {integração: (tag, motivo)} das tags desligadas; e a tag de cada conta (para guardar os
-        # anúncios que o botão desligou e ligar de novo os mesmos).
+        # {integração: (tag, motivo)} das tags desligadas: o motivo do estado, e a tag que
+        # `_escrever` confere e em cuja lista guarda o anúncio desligado.
         marcas = await flex_tags.integracoes_desligadas(s) if botao else {}
-        tag_da_conta = (
-            {
-                c.integration_id: c.tag_id
-                for c in await flex_tags.contas_das_tags(s)
-                if c.integration_id
-            }
-            if botao
-            else {}
-        )
     if not integracoes:
         resumo["motivo"] = "nenhuma conta permitida ativa (ML/Shopee)"
         return
@@ -5495,9 +5575,20 @@ async def _executar_emergencia(
     resumo["restantes"] = len(alvos)
     resumo["total"] = min(len(alvos), _TETO_BOTAO_FLEX if botao else _TETO_EMERGENCIA)
     lote = alvos[: _TETO_BOTAO_FLEX if botao else _TETO_EMERGENCIA]
-    desligou: list[tuple[UUID, str, str]] = []
+    prazo = inicio + _PRAZO_BOTAO_FLEX_S if botao else None
+    # Religada no meio (a tag do botão): o job para — nada mais é desligado.
+    parou = [False]
+
+    async def _tag_religada() -> bool:
+        if not botao or tag_id is None:
+            return False
+        async with session_scope() as s:
+            return not await flex_tags.tag_desligada(s, tag_id)
+
     # A conferência das contas e a descoberta podem levar um tempo: a tela já
     # vê quantos alvos há (e que o job está vivo) antes da primeira escrita.
+    if await _tag_religada():
+        parou[0] = True
     await _gravar_andamento(emergencia_id, resumo)
 
     shopee_escreve = flex_config.shopee_escrita()
@@ -5505,16 +5596,21 @@ async def _executar_emergencia(
     trava_andamento = asyncio.Lock()
     ultimo = [time.monotonic()]
 
+    def _restantes() -> int:
+        return (len(alvos) - resumo["processados"]) + resumo["ocupados"]
+
     async def _andamento(forcar: bool = False) -> None:
         if not forcar and time.monotonic() - ultimo[0] < _EMERGENCIA_PROGRESSO_S:
             return
         async with trava_andamento:
             ultimo[0] = time.monotonic()
-            resumo["restantes"] = (len(alvos) - resumo["processados"]) + resumo["ocupados"]
+            if not parou[0] and await _tag_religada():
+                parou[0] = True
+            resumo["restantes"] = _restantes()
             await _gravar_andamento(emergencia_id, resumo)
 
     # Os clientes antes (um por conta, sem corrida entre as tarefas).
-    if escreve:
+    if escreve and not parou[0]:
         for iid in sorted({a.integration_id for a in lote}, key=str):
             await _cliente(integracoes[iid], clientes)
 
@@ -5522,6 +5618,13 @@ async def _executar_emergencia(
 
     async def _um(a: Anuncio) -> None:
         async with paralelo:
+            if parou[0]:
+                resumo["parados_tag_ligada"] = resumo.get("parados_tag_ligada", 0) + 1
+                return
+            if prazo is not None and time.monotonic() >= prazo:
+                # O resto fica para a rodada (que desliga e guarda na lista, como o job).
+                resumo["adiados_prazo"] = resumo.get("adiados_prazo", 0) + 1
+                return
             resumo["processados"] += 1
             if not escreve:
                 resumo["simulados"] += 1
@@ -5550,7 +5653,8 @@ async def _executar_emergencia(
                 return
             marca = marcas.get(a.integration_id)
             # M-1112: o botão guarda só o que estava LIGADO (para ligar de novo os mesmos). O
-            # anúncio do ML nunca lido é lido antes: desligado, não há o que desligar.
+            # anúncio do ML nunca lido é lido antes: desligado, não há o que desligar. A leitura
+            # que falhou: desliga do mesmo jeito (na dúvida, desliga) e não guarda.
             estava = True if a.observado == LIGADO else None
             if botao and a.observado is None and a.plataforma == flex_envio.PLATAFORMA_ML:
                 estava = await _ligado_agora(cli, a.external_id)
@@ -5558,7 +5662,8 @@ async def _executar_emergencia(
                 if estava is False:
                     resumo["ja_desligados"] += 1
                     return
-            chamada: list[flex_api.ResultadoFlex] = []
+                if estava is None:
+                    resumo["sem_leitura_antes"] = resumo.get("sem_leitura_antes", 0) + 1
             tipo = await _escrever(
                 cli,
                 integration_id=a.integration_id,
@@ -5569,14 +5674,16 @@ async def _executar_emergencia(
                 por=por,
                 esperar_trava=_ESPERA_TRAVA_EMERGENCIA,
                 motivo=marca[1] if marca else None,
-                ao_chamar=chamada.append,
+                tag_id=marca[0] if marca else None,
+                estava_ligado=estava,
             )
-            if tipo == flex_api.OK and botao:
-                # A Shopee lê antes de escrever: "já estava assim" = estava desligado.
-                ja = bool(chamada) and chamada[0].detalhe == "já estava assim"
-                if estava or (a.plataforma == flex_envio.PLATAFORMA_SHOPEE and not ja):
-                    desligou.append((a.integration_id, a.external_id, a.plataforma))
-            if tipo == "ocupado":
+            if tipo == "tag_mudou":
+                # Religada entre o começo e esta escrita (conferido dentro da trava): não escreveu.
+                resumo["processados"] -= 1
+                resumo["parados_tag_ligada"] = resumo.get("parados_tag_ligada", 0) + 1
+                if tag_id is not None:
+                    parou[0] = True
+            elif tipo == "ocupado":
                 # Outro processo segurou o anúncio além da espera: NÃO foi
                 # desligado — conta em `restantes` (apertar de novo continua).
                 resumo["ocupados"] += 1
@@ -5589,10 +5696,23 @@ async def _executar_emergencia(
         await _andamento()
 
     await asyncio.gather(*(_um(a) for a in lote))
-    resumo["restantes"] = (len(alvos) - resumo["processados"]) + resumo["ocupados"]
+    resumo["restantes"] = _restantes()
+    if parou[0]:
+        resumo["motivo"] = "a tag foi ligada de novo: o desligamento parou"
+    elif resumo.get("adiados_prazo"):
+        resumo["motivo"] = (
+            f"passou de {_PRAZO_BOTAO_FLEX_S // 60} min: o resto a varredura desliga (e guarda)"
+        )
+    extras = "".join(
+        f", {resumo[k]} {texto}"
+        for k, texto in (
+            ("parados_tag_ligada", "parado(s) com a tag ligada de novo"),
+            ("adiados_prazo", "deixado(s) para a varredura (prazo)"),
+            ("sem_leitura_antes", "sem leitura antes (desligado(s) sem guardar)"),
+        )
+        if resumo.get(k)
+    )
     async with session_scope() as s:
-        if desligou:
-            await flex_tags.guardar_desligados(s, tag_da_conta, desligou)
         s.add_all(logs)
         s.add(
             _log(
@@ -5606,6 +5726,7 @@ async def _executar_emergencia(
                     f"{resumo['contas_sem_flex']} conta(s) sem Flex, "
                     f"{resumo['aprovacoes']} aprovação(ões) "
                     + ("retirada(s)" if escreve else "que sairia(m)")
+                    + extras
                 ),
                 por=por,
             )
@@ -5633,9 +5754,11 @@ async def _religar_tag(
 ) -> None:
     """M-1112, o job de LIGAR a tag no botão Flex: nas contas que o robô ainda não controla pelo
     saldo, liga de novo exatamente os anúncios que o botão desligou (`flex_tag_desligou`); nas
-    outras, tudo volta pela regra do saldo na rodada que a rota enfileirou. Sai da lista o que
-    ligou (ou já estava ligado); a falha fica (o próximo Ligar tenta de novo). Em observar só
-    simula. A tag desligada de novo antes do job: não liga nada."""
+    outras, tudo volta pela regra do saldo na rodada que a rota enfileirou. Cada um que ligou (ou
+    já estava ligado) sai da lista na hora da escrita (`_escrever`); a falha fica — a janela mostra
+    "N não voltaram" e o "Tentar de novo" (PUT ligado=true com a tag ligada) põe este job de novo.
+    Em observar só simula. A tag desligada de novo (antes do job ou no meio dele, conferida dentro
+    da trava de cada anúncio): o job para e não liga mais nada."""
     m = modo
     async with session_scope() as s:
         if await flex_tags.tag_desligada(s, tag_id):
@@ -5653,13 +5776,16 @@ async def _religar_tag(
             await _cliente(integracoes[iid], clientes)
     shopee_escreve = flex_config.shopee_escrita()
     motivo = f"Ligado de novo no botão Flex (tag {tag})"
-    feitos: list[tuple[UUID, str]] = []
     paralelo = asyncio.Semaphore(_EMERGENCIA_PARALELO)
     trava_andamento = asyncio.Lock()
     ultimo = [time.monotonic()]
+    parou = [False]
 
     async def _um(x: FlexTagDesligou) -> None:
         async with paralelo:
+            if parou[0]:
+                resumo["parados_tag_desligada"] = resumo.get("parados_tag_desligada", 0) + 1
+                return
             resumo["processados"] += 1
             if not escreve:
                 resumo["simulados"] += 1
@@ -5678,13 +5804,17 @@ async def _religar_tag(
                     por=por,
                     esperar_trava=_ESPERA_TRAVA_EMERGENCIA,
                     motivo=motivo,
+                    tag_id=tag_id,
                 )
-                if tipo == flex_api.OK:
+                if tipo == "tag_mudou":
+                    # Desligada de novo (conferido dentro da trava): para tudo.
+                    parou[0] = True
+                    resumo["processados"] -= 1
+                    resumo["parados_tag_desligada"] = resumo.get("parados_tag_desligada", 0) + 1
+                elif tipo == flex_api.OK:
                     resumo["ligados"] += 1
-                    feitos.append((x.integration_id, x.external_id))
                 elif tipo in ("ja_ligado", "mudou"):
                     resumo["ja_ligados"] += 1
-                    feitos.append((x.integration_id, x.external_id))
                 elif tipo == "ocupado":
                     resumo["ocupados"] += 1
                 else:
@@ -5692,20 +5822,17 @@ async def _religar_tag(
         if time.monotonic() - ultimo[0] >= _EMERGENCIA_PROGRESSO_S:
             async with trava_andamento:
                 ultimo[0] = time.monotonic()
+                if not parou[0]:
+                    async with session_scope() as s:
+                        parou[0] = await flex_tags.tag_desligada(s, tag_id)
                 resumo["restantes"] = len(alvos) - resumo["processados"] + resumo["ocupados"]
                 await _gravar_andamento(emergencia_id, resumo)
 
     await asyncio.gather(*(_um(x) for x in alvos))
     resumo["restantes"] = len(alvos) - resumo["processados"] + resumo["ocupados"]
+    if parou[0]:
+        resumo["motivo"] = "a tag foi desligada de novo: o job de ligar parou"
     async with session_scope() as s:
-        for iid, ext in feitos:
-            await s.execute(
-                delete(FlexTagDesligou).where(
-                    FlexTagDesligou.tag_id == tag_id,
-                    FlexTagDesligou.integration_id == iid,
-                    FlexTagDesligou.external_id == ext,
-                )
-            )
         s.add(
             _log(
                 acao="tag_flex",
@@ -5716,6 +5843,11 @@ async def _religar_tag(
                     f"novo, {resumo['ligados']} ligado(s), {resumo['ja_ligados']} já ligado(s), "
                     f"{resumo['falhas']} falha(s), {resumo['ocupados']} ocupado(s), "
                     f"{resumo['simulados']} simulado(s)"
+                    + (
+                        f", {resumo['parados_tag_desligada']} parado(s) com a tag desligada de novo"
+                        if resumo.get("parados_tag_desligada")
+                        else ""
+                    )
                 ),
                 por=por,
             )

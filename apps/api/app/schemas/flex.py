@@ -140,6 +140,11 @@ class FlexConfigOut(BaseModel):
     kits: bool
     # 0481 (13/11/2026): o sistema aprova sozinho o LIGAR que passou em tudo.
     aprovar_sozinho: bool = False
+    # M-1110 (revisão de 18/12/2026): a chave FLEX_PELO_ESTOQUE — os textos da Logística › Flex
+    # mudam com ela (sem Bling nem aprovação; varredura de 1 hora; até 500 por conta).
+    flex_pelo_estoque: bool = False
+    # M-1111: com a chave, o LIGAR da rodada vai até este tanto por conta (sem o teto geral).
+    teto_ligar_por_conta: int = 0
     max_anuncios_por_familia: int
     teto_escritas_por_rodada: int
     shopee_canais: list[str]
@@ -374,6 +379,9 @@ class FlexTagOut(BaseModel):
     nao_autorizados_plataformas: list[str] = []
     religados_30d: int
     andamento: FlexTagAndamentoOut | None = None
+    # Revisão de 18/12/2026: com a tag ligada e sem trabalho rodando, quantos que o botão desligou
+    # não voltaram no último Ligar (a janela oferece "Tentar de novo").
+    nao_voltaram: int = 0
 
 
 class FlexTagsOut(BaseModel):

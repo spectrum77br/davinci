@@ -1995,6 +1995,10 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .anu-flex-dialog .anu-flex-vermelho{color:rgb(185,28,28)}
 .anu-flex-dialog .anu-flex-cinza{color:rgb(107,114,128)}
 .anu-flex-dialog .anu-flex-anda{margin-top:4px;font-size:11px;line-height:14px;color:rgb(55,65,81)}
+/* Revisão de 18/12/2026: "N não voltaram" (laranja, embaixo do interruptor) e o "Tentar de novo" como link do tema. */
+.anu-flex-dialog [data-anu-flex-nao-voltaram]{margin-top:4px;font-size:11px;line-height:14px}
+.anu-flex-dialog .anu-flex-link{padding:0;margin:0 0 0 4px;border:0;background:none;font:inherit;font-weight:600;color:var(--tema-texto);cursor:pointer;text-decoration:underline}
+.anu-flex-dialog .anu-flex-link:disabled{opacity:.5;cursor:default}
 .anu-flex-dialog .anu-flex-chave{margin:0;font-size:12px;font-weight:400}
 .anu-flex-dialog .anu-flex-chave>span{min-height:20px}
 .anu-flex-dialog .product-switch input[type=checkbox]{width:1px;height:1px;min-height:1px}

@@ -61,6 +61,10 @@ type FlexConfig = {
   kits: boolean
   // 13/11/2026: o sistema aprova sozinho LIGAR o anúncio que passou em tudo.
   aprovar_sozinho?: boolean
+  // M-1110 (revisão de 18/12/2026): a chave FLEX_PELO_ESTOQUE — ligada, o Flex vai pelo Estoque do DaVinci (sem
+  // Bling nem aprovação), com a varredura de 1 hora e o teto de ligar por conta (M-1111); os textos seguem a chave.
+  flex_pelo_estoque?: boolean
+  teto_ligar_por_conta?: number
   max_anuncios_por_familia: number
   teto_escritas_por_rodada: number
   shopee_canais: string[]
@@ -290,6 +294,9 @@ function alternarGrupo(chave: string) {
   else n.add(chave)
   gruposAbertos.value = n
 }
+// Revisão de 18/12/2026: com a chave do Flex pelo Estoque (M-1110), não há Bling nem aprovação — os textos das
+// Regras e do "Aprovar sozinho" dizem isso (a chave só volta a valer se a do Flex pelo Estoque for desligada).
+const pelaChave = computed(() => !!config.value?.flex_pelo_estoque)
 // As regras em tópicos (12/11/2026: "escreve melhor, deixa por tópico tipo
 // regras, 1 tal tal, 2 tal tal") — o forte em negrito, o resto normal.
 const regras = computed<{ forte: string; resto: string; antes?: string }[]>(() => {
@@ -333,12 +340,27 @@ const regras = computed<{ forte: string; resto: string; antes?: string }[]>(() =
         ? `. No máximo ${c.max_anuncios_por_familia} anúncio(s) com Flex por família.`
         : '. Sem limite de anúncios por família.'),
   })
-  out.push({
-    antes: 'Confere sozinho a cada ',
-    forte: `${c.intervalo_min} min`,
-    resto: ` (ou no Sincronizar Flex)${c.pode_escrever ? `, desligando o que for preciso e ligando até ${c.teto_escritas_por_rodada} anúncios por vez` : ''}.`,
-  })
+  out.push(
+    pelaChave.value
+      ? {
+          antes: 'Confere sozinho a cada ',
+          forte: `${c.intervalo_min} min`,
+          resto: ` (ou no Sincronizar Flex)${c.pode_escrever ? `, desligando o que for preciso e ligando até ${c.teto_ligar_por_conta || 500} anúncios por conta de cada vez` : ''}. A cada 1 hora confere de novo os que devem estar ligados e liga de novo o que estiver desligado.`,
+        }
+      : {
+          antes: 'Confere sozinho a cada ',
+          forte: `${c.intervalo_min} min`,
+          resto: ` (ou no Sincronizar Flex)${c.pode_escrever ? `, desligando o que for preciso e ligando até ${c.teto_escritas_por_rodada} anúncios por vez` : ''}.`,
+        },
+  )
   return out
+})
+const aprovarSozinhoDica = computed(() => {
+  const c = config.value
+  if (!c) return ''
+  return pelaChave.value
+    ? `Com o Flex pelo Estoque (ligado), o sistema já liga sozinho o Flex do anúncio com ${c.n_liga}+ peças no armazém da conta, pelo Estoque do DaVinci, sem Bling e sem aprovação: esta chave só vale se o Flex pelo Estoque for desligado.`
+    : `Com SIM, o sistema liga sozinho o Flex do anúncio que passou em tudo (conta pronta, anúncio ativo, ${c.n_liga}+ peças em ${localCidade.value} conferidas no Bling).`
 })
 function fmtDesde(iso: string | null | undefined): string {
   if (!iso) return ''
@@ -708,7 +730,11 @@ async function salvarAjustes() {
   if (saem.length)
     avisos.push('Tirar uma conta NÃO desliga o Flex que já está ligado nos anúncios dela — o sistema só para de mexer nela.')
   if (f.aprovar_sozinho && !c.aprovar_sozinho)
-    avisos.push(`Aprovar sozinho: o sistema passa a LIGAR o Flex, sem esperar ninguém, em todo anúncio (Shopee e Mercado Livre) que passar nas conferências — conta pronta, anúncio ativo, ${c.n_liga}+ peças em ${localCidade.value} conferidas no Bling. Desligar antes é no botão Flex de Estoque › Anúncios, por tag.`)
+    avisos.push(
+      pelaChave.value
+        ? 'Aprovar sozinho: com o Flex pelo Estoque ligado, o sistema já liga sozinho (sem Bling e sem aprovação) — esta chave só vale se o Flex pelo Estoque for desligado. Desligar antes é no botão Flex de Estoque › Anúncios, por tag.'
+        : `Aprovar sozinho: o sistema passa a LIGAR o Flex, sem esperar ninguém, em todo anúncio (Shopee e Mercado Livre) que passar nas conferências — conta pronta, anúncio ativo, ${c.n_liga}+ peças em ${localCidade.value} conferidas no Bling. Desligar antes é no botão Flex de Estoque › Anúncios, por tag.`,
+    )
   if (f.kits && !c.kits)
     avisos.push(`Kits entram: o anúncio de kit (celular + fone, relógio…) passa a valer pelo kit .${localLote.value} do Bling, que tem o estoque da peça mais escassa — sem o kit .${localLote.value} cadastrado, não liga.`)
   const ok = confirm(
@@ -908,7 +934,7 @@ defineExpose({ recarregar: carregarConfig, abrirGrupoContas })
                   <span class="text-muted-foreground">Kits entram:&nbsp;</span>
                   <b :class="config.kits ? 'text-emerald-700 dark:text-emerald-400' : ''">{{ config.kits ? 'SIM' : 'NÃO' }}</b>
                 </div>
-                <div data-flex-ajustes-aprovar-sozinho :title="`Com SIM, o sistema liga sozinho o Flex do anúncio que passou em tudo (conta pronta, anúncio ativo, ${config.n_liga}+ peças em ${localCidade} conferidas no Bling).`">
+                <div data-flex-ajustes-aprovar-sozinho :title="aprovarSozinhoDica">
                   <span class="text-muted-foreground">Aprovar sozinho:&nbsp;</span>
                   <b :class="config.aprovar_sozinho ? 'text-emerald-700 dark:text-emerald-400' : ''">{{ config.aprovar_sozinho ? 'SIM' : 'NÃO' }}</b>
                 </div>
