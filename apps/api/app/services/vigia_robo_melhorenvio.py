@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -129,9 +130,16 @@ def _plural(n: int, singular: str, plural: str) -> str:
     return f"{n} {singular if n == 1 else plural}"
 
 
+# M-1035 (17/12/2026): a tela Logística vai sair do menu e o "Suspender entrega" está também no
+# painel "Envio do pedido" da Pedidos: a ocorrência de um pedido abre o pedido lá
+# (components/ErpTelas.vue lê o ?pedido=). As do executor (sem pedido) seguem no painel acima.
+LINK_PEDIDO = "/erp-pedidos?pedido={numero}"
+
+
 def _link(row: Logistica | None) -> str:
-    if row is not None and row.pedido_bling:
-        return f"{LINK_PAINEL}&q={row.pedido_bling}"
+    numero = (row.pedido_bling or "").strip() if row is not None else ""
+    if numero:
+        return LINK_PEDIDO.format(numero=quote(numero, safe=""))
     return LINK_PAINEL
 
 

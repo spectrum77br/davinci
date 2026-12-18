@@ -62,6 +62,7 @@ const erpRotaDeReembolsos=c=>ERP_ROTAS_REEMBOLSOS.includes(c)||ERP_ROTAS_REEMBOL
 // agir; nada do Flex em si). Nada mais da Logística.
 const ERP_ROTAS_LOGISTICA=['/api/logistica/status','/api/logistica/opcoes'];
 const ERP_ROTA_LOGISTICA_UMA_RE=/^\/api\/logistica\/status\/[0-9a-f-]{36}$/i;
+const ERP_ROTA_SUSPENDER_RE=/^\/api\/pedidos-venda\/[0-9]{1,20}\/suspender-entrega$/;
 const erpMarcaDe=(url,options,nome)=>{const h=options?.headers||url?.headers;if(!h)return '';return String((typeof h.get==='function'?h.get(nome):h[nome])??'');};
 const erpRotaDeLogistica=(c,metodo,url,options)=>{
  if(erpPessoa?.pedidos!==true)return false;
@@ -71,6 +72,8 @@ const erpRotaDeLogistica=(c,metodo,url,options)=>{
  if(c==='/api/flex/acesso')return m==='GET'&&erpPessoa?.logisticaEdita===true&&erpMarcaDe(url,options,'X-DaVinci-Logistica-Plataformas')==='1';
  if(m==='GET')return erpPessoa?.logistica===true&&ERP_ROTAS_LOGISTICA.includes(c);
  if(erpPessoa?.logisticaEdita!==true)return false;
+ // M-1035 (17/12/2026): o "Suspender entrega" do painel "Envio do pedido", só com a Logística "editar".
+ if(m==='POST'&&ERP_ROTA_SUSPENDER_RE.test(c))return true;
  if(m==='POST')return c==='/api/logistica/status'||c==='/api/logistica/status/excluir-varios';
  return m==='PATCH'&&ERP_ROTA_LOGISTICA_UMA_RE.test(c);
 };

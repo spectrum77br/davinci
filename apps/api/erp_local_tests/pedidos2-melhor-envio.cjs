@@ -79,6 +79,7 @@ async function setup(opts={}){
  const r={envios:plain(opts.gravados||{}),falha:{},guardar:opts.guardar!==false,danfe:opts.danfe===true,rastreioNoImprimir:opts.rastreioNoImprimir!==false,amazon:opts.amazon||'Envio de teste (sandbox): a Amazon não é avisada.',ambiente:opts.ambiente||'sandbox',token:opts.token!==false,projetado:opts.projetado===undefined?'35.00':opts.projetado,frete:opts.frete||'32.50',remetente:opts.semRemetente?{dados:{},faltas:['Remetente: Nome','Remetente: CEP'],atualizado_por:null,atualizado_em:null}:{dados:plain(REM),faltas:[],atualizado_por:'adm',atualizado_em:'2026-12-12T20:00:00-03:00'}};
  // O saldo da conta do Melhor Envio (GET …/saldo) e o que o Imprimir fez com a situação do pedido (`pessoal`).
  r.saldo=opts.saldo===undefined?'408.78':opts.saldo;r.pessoal=opts.pessoal===undefined?null:opts.pessoal;
+ r.suspensaoVira={status:'solicitada',em:'17/12/2026 10:00',por:'adm',motivo:null};
  const cab=()=>({ambiente:r.ambiente,token:r.token,etapas:ETAPAS,pode:podeDe(me)});
  const envioOut=e=>e?{...plain(e),status_nome:NOMES[e.status],acoes:acoesDe(e),valor_a_pagar:e.me_preco||e.frete_cotado||null}:null;
  const detalhe=n=>{const p=PEDIDOS.find(x=>x.numero===n)||{numero:n,pedido_marketplace:'MK-'+n,conta:'kia',plataforma:'Amazon',situacao:'Em aberto'};
@@ -94,6 +95,14 @@ async function setup(opts={}){
   const p=u.pathname;
   if(p==='/api/auth/me')return resposta(200,me);
   if(p==='/api/pedidos-consulta/lista')return resposta(200,{items:f.vendas,total:f.vendas.length,offset:0,limit:50,situations:{},opcoes:{plataformas:[],contas:[],equipes:[]}});
+  // M-1035: o "Suspender entrega" do painel (routers/pedido_logistica.suspender_entrega): o caso volta relido.
+  const sus=p.match(/^\/api\/pedidos-venda\/(\d+)\/suspender-entrega$/);
+  if(sus&&method==='POST'){
+   if(r.falhaSuspender){const [s,c]=r.falhaSuspender;r.falhaSuspender=null;return resposta(s,{detail:{code:c}});}
+   const c=f.casos[sus[1]];if(!c)return resposta(404,{detail:{code:'logistica_not_found'}});
+   c.suspensao={...r.suspensaoVira,pode:r.suspensaoVira.status==='falhou'};
+   return resposta(200,{numero:sus[1],caso:plain(c)});
+  }
   if(!p.startsWith(ROTA))return null;
   if(p===ROTA)return resposta(500,{detail:'a tela não usa mais a lista'});
   if(r.fora)return resposta(r.fora,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Envios Melhor Envio no DaVinci.'}});
@@ -824,4 +833,85 @@ test('Melhor Envio in the Envio panel: the balance of the Melhor Envio account s
  const o=await setup({me:ME_EDITA});await o.entrar();await o.abrir('312500');
  assert.equal(o.saldo(),'');assert.equal(o.calls(`${ROTA}/saldo`).length,0);
  for(const x of [e,p,f,o])assert.deepEqual([...x.w.__pme.barrados()],[]);
+});
+
+// ─── M-1035 (17/12/2026): Suspender entrega no painel "Envio do pedido" ────────────────────────────────────────────────
+const CASO_KIA={plataforma:'Amazon',conta:'kia',status:'Shipped',status_linhas:[],status_lido_em:null,rastreio:'AE310579636BR',localizacao:null,correios:true,localizacao_em:null,rastreio_lido_em:null,
+ servico_envio:'SEDEX',postagem:null,previsao_transportadora:null,entregar_ate:null,entregue_em:null,problema:null,volta:null,situacao:'Em andamento',divergencia:null,
+ regra:{casou:true,resumo:[],monitorar:false,resolvido:false},chamado:null,suspensao:{status:null,em:null,por:null,motivo:null,pode:true}};
+const saidaDe=(e,url,method='GET')=>e.w.fetch(url,{method,headers:{'Content-Type':'application/json'},body:method==='GET'?undefined:'{}'}).then(()=>'saiu',()=>'barrada');
+const suspensaoDe=e=>{const l=e.d.querySelector('#pv-painel [data-pv-suspensao]');return l?{grupo:l.closest('.pv-grupo').querySelector('.pv-grupo-titulo').textContent,valor:l.querySelector('.pv-valor').textContent.replace(/\u00a0/g,' '),
+ botao:l.querySelector('[data-pv-suspender]')?.textContent||null,rodape:l.querySelector('.pv-status-rodape')?.textContent||null}:null;};
+
+test('M-1035: the Envio panel has the line Suspensão in the group Envio, after Previsão de entrega, with "Suspender entrega" (red outline) for who can; the window asks first, with Voltar; the answer shows in the line and in the notice; a refusal stays in the window',async()=>{
+ const e=await setup(),{d}=e;e.f.casos['312500']=plain(CASO_KIA);
+ await e.entrar();await e.abrir('312500');
+ assert.deepEqual(suspensaoDe(e),{grupo:'Envio',valor:'—Suspender entrega',botao:'Suspender entrega',rodape:'Pede ao Melhor Envio para o pacote voltar quando chegar à agência. Só Amazon Envio próprio, Correios, antes da entrega.'});
+ const rotulos=[...d.querySelector('#pv-painel [data-pv-suspensao]').closest('.pv-grupo').querySelectorAll('.pv-rotulo')].map(x=>x.textContent);
+ assert.equal(rotulos.at(-1),'Suspensão');assert.equal(rotulos.at(-2),'Previsão de entrega');
+ const b=d.querySelector('[data-pv-suspender]');
+ assert.equal(e.w.getComputedStyle(b).color,'rgb(185, 28, 28)');
+ // A janela: o título com o nº da plataforma, o rastreio, o motivo, Voltar e o botão vermelho. Voltar não pede nada.
+ b.click();await settle(20);
+ let j=e.janela();assert.equal(j.id,'pv-suspender');
+ assert.equal(j.querySelector('h2').textContent,'Suspender a entrega do pedido 701-0952121-6741844?');
+ assert.match(j.textContent,/Rastreio AE310579636BR \(Correios\)\. O Melhor Envio pede aos Correios para o pacote voltar quando chegar à agência de destino\./);
+ assert.match(j.textContent,/Motivo enviado: "Meu cliente desistiu da compra"\. No Melhor Envio não tem volta e o frete não é devolvido\./);
+ assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(x=>[x.textContent,x.className]),[['Voltar','secondary'],['Suspender entrega','danger']]);
+ await e.naJanela('.form-footer [data-pme-fechar]');assert.equal(e.janela(),null);
+ assert.equal(e.calls('/api/pedidos-venda/312500/suspender-entrega').length,0);
+ // Recusa: a frase fica na janela, que continua aberta.
+ d.querySelector('[data-pv-suspender]').click();await settle(20);
+ e.r.falhaSuspender=[422,'logistica_ja_entregue'];
+ await e.naJanela('[data-pme-ir]');j=e.janela();
+ assert.ok(j);assert.equal(j.querySelector('.p2-dialog-error').textContent,'O pacote já foi entregue: não dá para suspender.');assert.equal(j.querySelector('.p2-dialog-error').hidden,false);
+ // Deu certo: fecha, relê o painel e a linha mostra quem pediu e quando; o aviso curto da Logística.
+ const lidas=e.calls('/api/pedidos-venda/312500/logistica').length;
+ await e.naJanela('[data-pme-ir]');
+ assert.equal(e.janela(),null);
+ assert.deepEqual(e.calls('/api/pedidos-venda/312500/suspender-entrega').map(c=>[c.method,c.credentials]),[['POST','same-origin'],['POST','same-origin']]);
+ assert.equal(e.calls('/api/pedidos-venda/312500/logistica').length,lidas+1,'relê o painel');
+ assert.deepEqual(suspensaoDe(e),{grupo:'Envio',valor:'solicitada em 17/12/2026 10:00 · adm',botao:null,rodape:null});
+ assert.equal(e.w.getComputedStyle(d.querySelector('.pv-suspensao')).color,'rgb(21, 128, 61)');
+ assert.match(e.notice(),/Suspensão pedida ao Melhor Envio/);
+ assert.doesNotMatch(e.painel().querySelector('[data-pv-suspensao]').textContent,/Bling/);
+ assert.deepEqual([...e.w.__pme.barrados()],[]);
+});
+
+test('M-1035: pendente, falhou (with "Tentar de novo") and no "pode" show as the Logística did; the Status panel and the panel of the consulta have no Suspensão; the route is only for who has the Logística "editar"',async()=>{
+ const e=await setup(),{d}=e;
+ e.f.casos['312500']={...plain(CASO_KIA),suspensao:{status:'pendente',em:'17/12/2026 09:05',por:null,motivo:null,pode:false}};
+ await e.entrar();await e.abrir('312500');
+ assert.deepEqual(suspensaoDe(e),{grupo:'Envio',valor:'na fila do robô desde 17/12 09:05',botao:null,rodape:null});
+ e.f.casos['312500']={...plain(CASO_KIA),suspensao:{status:'falhou',em:'17/12/2026 09:05',por:null,motivo:'o Melhor Envio recusou a suspensão: Envio já entregue.',pode:true}};
+ e.r.suspensaoVira={status:'pendente',em:'17/12/2026 10:01',por:null,motivo:null};
+ d.querySelector('[data-pv-painel-fechar]').click();await settle();await e.abrir('312500');
+ const s=suspensaoDe(e);assert.equal(s.valor,'falhou: o Melhor Envio recusou a suspensão: Envio já entregue.Tentar de novo');assert.equal(s.botao,'Tentar de novo');
+ assert.equal(e.w.getComputedStyle(d.querySelector('.pv-suspensao')).color,'rgb(190, 18, 60)');
+ // Tentar de novo sem o acesso ao Melhor Envio: vai ao robô.
+ e.f.casos['312500'].suspensao=null;
+ d.querySelector('[data-pv-suspender]').click();await settle(20);await e.naJanela('[data-pme-ir]');
+ assert.match(e.notice(),/Suspensão enviada ao robô/);
+ // Sem "pode" (já entregue, outro canal, sem a Logística "editar"): só o "—".
+ e.f.casos['312500']={...plain(CASO_KIA),suspensao:{status:null,em:null,por:null,motivo:null,pode:false}};
+ d.querySelector('[data-pv-painel-fechar]').click();await settle();await e.abrir('312500');
+ assert.deepEqual(suspensaoDe(e),{grupo:'Envio',valor:'—',botao:null,rodape:null});
+ // O servidor antigo (sem o bloco): nada de linha.
+ delete e.f.casos['312500'].suspensao;d.querySelector('[data-pv-painel-fechar]').click();await settle();await e.abrir('312500');
+ assert.equal(suspensaoDe(e),null);
+ // O painel Status (o clique na coluna Status) não tem a linha.
+ e.f.casos['312500']=plain(CASO_KIA);d.querySelector('[data-pv-painel-fechar]').click();await settle();
+ e.w.__pme.abrirPainel('status','amazon|loja-kia|701-0952121-6741844');await settle(30);
+ assert.equal(e.painel().dataset.tipo,'status');assert.equal(suspensaoDe(e),null);
+ // A consulta não lê o Status (nem a linha); a rota nova só sai com a Logística "editar" (nivel.js).
+ const v=await setup({me:ME_EDITA});v.f.casos['312500']=plain(CASO_KIA);await v.entrar();await v.abrir('312500');
+ assert.equal(suspensaoDe(v),null);assert.equal(v.calls('/api/pedidos-venda/312500/logistica').length,0);
+ assert.equal(await saidaDe(v,'/api/pedidos-venda/312500/suspender-entrega','POST'),'barrada');
+ const LOG_VE={...ME_EDITA,id:'u-lv',permissions:{...ME_EDITA.permissions,logistica:{view:true}}};
+ const LOG_EDITA={...ME_EDITA,id:'u-le',permissions:{...ME_EDITA.permissions,logistica:{view:true,edit:true}}};
+ const lv=await setup({me:LOG_VE});await lv.entrar();assert.equal(await saidaDe(lv,'/api/pedidos-venda/312500/suspender-entrega','POST'),'barrada');
+ const le=await setup({me:LOG_EDITA});await le.entrar();
+ assert.equal(await saidaDe(le,'/api/pedidos-venda/312500/suspender-entrega','POST'),'saiu');
+ assert.equal(await saidaDe(le,'/api/pedidos-venda/312500/suspender-entrega','GET'),'barrada');
+ assert.equal(await saidaDe(le,'/api/pedidos-venda/3125x/suspender-entrega','POST'),'barrada');
 });
