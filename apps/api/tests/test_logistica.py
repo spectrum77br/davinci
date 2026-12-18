@@ -334,6 +334,100 @@ async def test_enviar_chamado_sem_mensagem(
 
 
 @pytest.mark.asyncio
+async def test_caso_novo_so_com_nr_da_plataforma_acha_o_antigo_m1074(
+    client: AsyncClient,
+    admin: User,
+    auth_as: Callable[[User | None], None],
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """M-1074 (Prévia 185): a janela "Novo caso" manda só o nº da plataforma; o servidor acha o
+    nº antigo (um só, mesmo com 2 itens) e puxa a situação, para os botões funcionarem."""
+    from app.models import BlingOrder, Logistica
+    from app.services import logistica_bling
+
+    chamadas: list[str] = []
+
+    async def _sync(session, row):
+        chamadas.append(row.pedido_bling)
+        row.status_bling = "Em andamento"
+        return "Em andamento"
+
+    monkeypatch.setattr(logistica_bling, "sync_status_bling_row", _sync)
+    db.add_all([
+        # um pedido com 2 itens = 2 linhas com o mesmo número
+        BlingOrder(numero="9107401", numeroloja="MK-M1074-A", loja="l1", item_index=0),
+        BlingOrder(numero="9107401", numeroloja="MK-M1074-A", loja="l1", item_index=1),
+        # o mesmo nº da plataforma em dois pedidos (pack do ML): não chuta
+        BlingOrder(numero="9107402", numeroloja="MK-M1074-B", loja="l1"),
+        BlingOrder(numero="9107403", numeroloja="MK-M1074-B", loja="l1"),
+    ])
+    await db.commit()
+    auth_as(admin)
+
+    r = await client.post(
+        "/api/logistica",
+        json={"pedido_marketplace": "MK-M1074-A", "plataforma": "Shopee", "conta": "oliveira"},
+    )
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["pedido_bling"] == "9107401" and out["pedido_marketplace"] == "MK-M1074-A"
+    assert out["status_bling"] == "Em andamento"
+    assert chamadas == ["9107401"]
+    linha = await db.get(Logistica, uuid.UUID(out["id"]))
+    await db.refresh(linha)
+    assert linha.pedido_bling == "9107401" and linha.status_bling == "Em andamento"
+
+    r = await client.post("/api/logistica", json={"pedido_marketplace": "MK-M1074-B"})
+    assert r.status_code == 201 and r.json()["pedido_bling"] is None
+
+    r = await client.post("/api/logistica", json={"pedido_marketplace": "999-nao-existe"})
+    assert r.status_code == 201 and r.json()["pedido_bling"] is None
+    assert chamadas == ["9107401"]  # sem nº antigo, sem consulta da situação
+
+    # nº antigo explícito (robô, Flex, chamadas antigas): igual a hoje, não troca nem consulta
+    r = await client.post(
+        "/api/logistica", json={"pedido_bling": "777", "pedido_marketplace": "MK-M1074-A"}
+    )
+    assert r.status_code == 201 and r.json()["pedido_bling"] == "777"
+    assert chamadas == ["9107401"]
+
+
+@pytest.mark.asyncio
+async def test_caso_novo_restringe_pela_loja_da_conta_m1074(
+    client: AsyncClient,
+    admin: User,
+    auth_as: Callable[[User | None], None],
+    db: AsyncSession,
+):
+    """M-1074: o mesmo nº da plataforma em lojas diferentes; com plataforma e conta no corpo, fica
+    o pedido da loja dessa conta. A situação que falha ao ler fica só no log."""
+    from app.models import BlingOrder, StoreInfo
+
+    db.add_all([
+        StoreInfo(
+            user_id=admin.id, platform="shopee", account_name="m1074sp", bling_store_id="l-1074-sp"
+        ),
+        StoreInfo(
+            user_id=admin.id, platform="ml", account_name="m1074ml", bling_store_id="l-1074-ml"
+        ),
+        BlingOrder(numero="9107411", numeroloja="MK-M1074-C", loja="l-1074-sp"),
+        BlingOrder(numero="9107412", numeroloja="MK-M1074-C", loja="l-1074-ml"),
+    ])
+    await db.commit()
+    auth_as(admin)
+    r = await client.post(
+        "/api/logistica",
+        json={"pedido_marketplace": "MK-M1074-C", "plataforma": "Shopee", "conta": "m1074sp"},
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["pedido_bling"] == "9107411"
+    # sem a conta não dá para escolher: fica vazio
+    r = await client.post("/api/logistica", json={"pedido_marketplace": "MK-M1074-C"})
+    assert r.status_code == 201 and r.json()["pedido_bling"] is None
+
+
+@pytest.mark.asyncio
 async def test_viewer_can_list_not_edit(
     client: AsyncClient, admin: User, viewer: User, auth_as: Callable[[User | None], None]
 ):

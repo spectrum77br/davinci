@@ -53,7 +53,13 @@ from sqlalchemy.orm import selectinload
 
 from app.db import get_session
 from app.deps.auth import get_current_user, require_permission
-from app.deps.team_scope import TeamScope, clausula_conta, resolve_team_scope
+from app.deps.team_scope import (
+    TeamScope,
+    _chave_da_conta,
+    clausula_conta,
+    conta_no_escopo,
+    resolve_team_scope,
+)
 from app.models import (
     BlingOrder,
     Chamado,
@@ -64,6 +70,7 @@ from app.models import (
     LogisticaStatusAnexo,
     LogisticaTracken,
     SituacaoBling,
+    StoreInfo,
     User,
     UserRole,
 )
@@ -1838,10 +1845,21 @@ async def create_logistica(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_permission("logistica", "edit"))],
 ) -> LogisticaOut:
+    pedido_bling = _clean(body.pedido_bling)
+    pedido_marketplace = _clean(body.pedido_marketplace)
+    # M-1074 (Prévia 185): a janela "Novo caso" manda só o nº da plataforma. O nº antigo fica fora
+    # da TELA, não do funcionamento: acha sozinho, para os botões do Raio-X, o cartão "Problemas"
+    # e a cerca da equipe continuarem como num caso do robô.
+    achou_antigo = False
+    if not pedido_bling and pedido_marketplace:
+        pedido_bling = await _pedido_antigo_pela_plataforma(
+            session, pedido_marketplace, _clean(body.plataforma), _clean(body.conta)
+        )
+        achou_antigo = pedido_bling is not None
     c = Logistica(
         data=body.data,
-        pedido_bling=_clean(body.pedido_bling),
-        pedido_marketplace=_clean(body.pedido_marketplace),
+        pedido_bling=pedido_bling,
+        pedido_marketplace=pedido_marketplace,
         plataforma=_clean(body.plataforma),
         conta=_clean(body.conta),
         meli_status=_clean_meli(body.meli_status),
@@ -1859,6 +1877,15 @@ async def create_logistica(
     session.add(c)
     await session.commit()
     await session.refresh(c)
+    if achou_antigo and not c.status_bling:
+        # a situação do pedido, como o "Atualizar" faz (M-1074); falhar só fica no log
+        try:
+            await logistica_bling.sync_status_bling_row(session, c)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("logistica_sync_status_bling_falhou", id=str(c.id), err=str(e)[:200])
+            await session.rollback()  # o caso já está gravado: só a situação fica para depois
+        await session.commit()
+        await session.refresh(c)
     logger.info("logistica_created", id=str(c.id), pedido_bling=c.pedido_bling)
     return _to_out(
         c,
@@ -1868,6 +1895,50 @@ async def create_logistica(
         chamado_aba=await _chamado_aba_for(session, c),
         volta=await _volta_for(session, c),
     )
+
+
+async def _pedido_antigo_pela_plataforma(
+    session: AsyncSession, numeroloja: str, plataforma: str | None, conta: str | None
+) -> str | None:
+    """M-1074: o nº antigo do pedido (bling_orders.numero) pelo nº da plataforma (numeroloja).
+
+    Só quando é UM número (bling_orders tem uma linha por item: distinct). Dois ou mais (pack do
+    ML, ou o mesmo nº em lojas diferentes) não chuta: com plataforma e conta no corpo, tenta
+    restringir às lojas do cadastro dessa conta; se ainda não for um só, fica vazio como antes."""
+    rows = (
+        await session.execute(
+            select(BlingOrder.numero, BlingOrder.loja)
+            .where(BlingOrder.numeroloja == numeroloja, BlingOrder.numero.is_not(None))
+            .distinct()
+        )
+    ).all()
+    numeros = {str(n).strip() for n, _ in rows if str(n or "").strip()}
+    if len(numeros) == 1:
+        return numeros.pop()
+    if len(numeros) < 2 or not plataforma or not conta:
+        return None
+    lojas = (
+        await session.execute(
+            select(StoreInfo.platform, StoreInfo.account_name, StoreInfo.bling_store_id).where(
+                StoreInfo.archived_at.is_(None), StoreInfo.bling_store_id.is_not(None)
+            )
+        )
+    ).all()
+    ids: set[str] = set()
+    for plat, nome, bling_store_id in lojas:
+        chave = _chave_da_conta(plat, nome)
+        if chave and conta_no_escopo(
+            TeamScope(unrestricted=False, platform_accounts={chave}), plataforma, conta
+        ):
+            ids.add(str(bling_store_id).strip())
+    if not ids:
+        return None
+    da_loja = {
+        str(n).strip()
+        for n, loja in rows
+        if str(n or "").strip() and str(loja or "").strip() in ids
+    }
+    return da_loja.pop() if len(da_loja) == 1 else None
 
 
 @router.post("/{logistica_id}/atualizar-meli", response_model=LogisticaOut, dependencies=_DA_EQUIPE)
